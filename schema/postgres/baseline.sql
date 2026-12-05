@@ -695,9 +695,6 @@ CREATE INDEX work_task_run on agent_work_tasks(run_id);
 -- index: work_task_active
 CREATE INDEX work_task_active on agent_work_tasks(deadline_at) where status in ('pending','running','rejected');
 
--- foreign-key: agent_work_tasks.fk0
-alter table "agent_work_tasks" add foreign key ("work_id") references "runs" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: archive_recheck_order
 CREATE INDEX archive_recheck_order on archive_recheck(priority, queued_at);
 
@@ -770,12 +767,6 @@ CREATE INDEX browser_watches_rule on browser_watches(rule_id);
 -- index: browser_watches_url
 CREATE INDEX browser_watches_url on browser_watches(user_id,url_key,created_at);
 
--- foreign-key: browser_watches.fk0
-alter table "browser_watches" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete CASCADE;
-
--- foreign-key: browser_watches.fk1
-alter table "browser_watches" add foreign key ("user_id") references "users" ("id") on update NO ACTION on delete NO ACTION;
-
 -- index: card_ask_id
 CREATE INDEX card_ask_id on card_interactions(omem_compat.json_extract(payload,'$.askId')) where purpose='ask';
 
@@ -812,9 +803,6 @@ CREATE INDEX chunks_text_head on chunks(length(text), substr(text, 1, 80)) where
 -- index: chunks_source
 CREATE INDEX chunks_source on chunks(source_id, ord);
 
--- foreign-key: chunks.fk0
-alter table "chunks" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: ci_watches_commit
 CREATE INDEX ci_watches_commit on ci_watches(repo, sha);
 
@@ -833,12 +821,6 @@ CREATE INDEX cite_anchors_source on cite_anchors(source_id);
 -- index: cloud_tool_usage_at
 CREATE INDEX cloud_tool_usage_at on cloud_tool_usage(at);
 
--- foreign-key: cloud_tool_usage.fk0
-alter table "cloud_tool_usage" add foreign key ("run_id") references "runs" ("id") on update NO ACTION on delete CASCADE;
-
--- foreign-key: code_checkpoints.fk0
-alter table "code_checkpoints" add foreign key ("work_id") references "runs" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: code_refs_from
 CREATE INDEX code_refs_from on code_refs(source_id, from_qname);
 
@@ -848,17 +830,8 @@ CREATE INDEX code_refs_target on code_refs(to_source_id, to_qname);
 -- index: code_refs_to
 CREATE INDEX code_refs_to on code_refs(space_id, to_name);
 
--- foreign-key: code_refs.fk0
-alter table "code_refs" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
-
--- foreign-key: code_task_run_history.fk0
-alter table "code_task_run_history" add foreign key ("work_id","seq") references "code_tasks" ("work_id","seq") on update NO ACTION on delete CASCADE;
-
 -- index: code_tasks_sync
 CREATE UNIQUE INDEX code_tasks_sync on code_tasks(sync_key) where sync_key != '';
-
--- foreign-key: code_tasks.fk0
-alter table "code_tasks" add foreign key ("work_id") references "runs" ("id") on update NO ACTION on delete CASCADE;
 
 -- index: command_trouble_proposals_plugin
 CREATE INDEX command_trouble_proposals_plugin on command_trouble_proposals(plugin, created_at);
@@ -890,9 +863,6 @@ CREATE INDEX credential_application on credential_access(kind,resource,apply_at 
 -- index: credential_access_resource
 CREATE INDEX credential_access_resource on credential_access(resource,kind,observed_at desc);
 
--- foreign-key: credential_access.fk0
-alter table "credential_access" add foreign key ("user_id") references "users" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: credential_lenders
 CREATE INDEX credential_lenders on credential_holds(kind,state,last_used_at desc);
 
@@ -901,9 +871,6 @@ CREATE INDEX credential_check_due on credential_holds(check_day,user_id,kind);
 
 -- index: credential_refresh_due
 CREATE INDEX credential_refresh_due on credential_holds(refresh_at) where state='logged-in';
-
--- foreign-key: credential_run_grants.fk0
-alter table "credential_run_grants" add foreign key ("root") references "runs" ("id") on update NO ACTION on delete CASCADE;
 
 -- index: data_queries_run
 CREATE INDEX data_queries_run on data_queries(run_id);
@@ -941,12 +908,6 @@ CREATE INDEX designs_item on designs(item_id, updated_at);
 -- index: digest_done_sync
 CREATE UNIQUE INDEX digest_done_sync on digest_done(sync_key) where sync_key != '';
 
--- foreign-key: digest_done.fk0
-alter table "digest_done" add foreign key ("job_id") references "digest_jobs" ("id") on update NO ACTION on delete CASCADE;
-
--- foreign-key: digest_jobs.fk0
-alter table "digest_jobs" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION;
-
 -- index: distill_leads_kind_settled
 CREATE INDEX distill_leads_kind_settled on distill_leads(kind,settled_at);
 
@@ -977,9 +938,6 @@ CREATE INDEX distill_nominations_status on distill_nominations(status, space_id,
 -- index: egress_recent
 CREATE INDEX egress_recent on egress_runs(updated_at desc);
 
--- foreign-key: egress_runs.fk0
-alter table "egress_runs" add foreign key ("run_id","seq") references "run_events" ("run_id","seq") on update NO ACTION on delete CASCADE;
-
 -- index: eval_cases_run
 CREATE UNIQUE INDEX eval_cases_run on eval_cases(base_run_id) where kind = 'ask' and base_run_id is not null and status != 'deleted';
 
@@ -994,12 +952,6 @@ CREATE INDEX eval_runs_at on eval_runs(user_id, created_at);
 
 -- index: external_item_links_target
 CREATE INDEX external_item_links_target on external_item_links(target_id,item_id);
-
--- foreign-key: external_item_links.fk0
-alter table "external_item_links" add foreign key ("target_id") references "item_provider_targets" ("id") on update NO ACTION on delete NO ACTION;
-
--- foreign-key: external_item_links.fk1
-alter table "external_item_links" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete CASCADE;
 
 -- index: fed_outbox_waiting
 CREATE INDEX fed_outbox_waiting on fed_outbox(created_at) where status = 'waiting';
@@ -1028,20 +980,8 @@ CREATE INDEX handled_messages_message on handled_messages(message_id);
 -- index: identities_user
 CREATE INDEX identities_user on identities(user_id);
 
--- foreign-key: identities.fk0
-alter table "identities" add foreign key ("user_id") references "users" ("id") on update NO ACTION on delete NO ACTION;
-
 -- index: improve_one_running
 CREATE UNIQUE INDEX improve_one_running on improve_goals(run_id) where state = 'running';
-
--- foreign-key: improve_goals.fk0
-alter table "improve_goals" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION;
-
--- foreign-key: improve_goals.fk1
-alter table "improve_goals" add foreign key ("run_id") references "runs" ("id") on update NO ACTION on delete NO ACTION;
-
--- foreign-key: improve_rounds.fk0
-alter table "improve_rounds" add foreign key ("goal_id") references "improve_goals" ("id") on update NO ACTION on delete NO ACTION;
 
 -- index: incidents_area_last
 CREATE INDEX incidents_area_last on incidents(area,last_at desc);
@@ -1061,9 +1001,6 @@ CREATE INDEX item_change_steps_batch on item_change_steps(batch_id,id);
 -- index: item_change_steps_change
 CREATE INDEX item_change_steps_change on item_change_steps(change_id,id);
 
--- foreign-key: item_change_steps.fk0
-alter table "item_change_steps" add foreign key ("change_id") references "item_changes" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: item_changes_source
 CREATE UNIQUE INDEX item_changes_source on item_changes(item_id,type,source_key) where source_key is not null;
 
@@ -1073,17 +1010,8 @@ CREATE INDEX pending_changes on item_changes(at desc) where status='asked';
 -- index: item_changes_item_at
 CREATE INDEX item_changes_item_at on item_changes(item_id,at);
 
--- foreign-key: item_changes.fk0
-alter table "item_changes" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
-
--- foreign-key: item_chat_follow.fk0
-alter table "item_chat_follow" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: item_checks_sync
 CREATE UNIQUE INDEX item_checks_sync on item_checks(sync_key) where sync_key != '';
-
--- foreign-key: item_checks.fk0
-alter table "item_checks" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete CASCADE;
 
 -- index: item_events_run
 CREATE INDEX item_events_run on item_events(run_id);
@@ -1094,23 +1022,11 @@ CREATE INDEX item_events_item_at on item_events(item_id, at);
 -- index: item_events_sync
 CREATE UNIQUE INDEX item_events_sync on item_events(sync_key) where sync_key != '';
 
--- foreign-key: item_events.fk0
-alter table "item_events" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: item_flow_reviews_flow
 CREATE INDEX item_flow_reviews_flow on item_flow_reviews(flow_id,user_id,ended_at);
 
--- foreign-key: item_flow_reviews.fk0
-alter table "item_flow_reviews" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
-
--- foreign-key: item_flow_rounds.fk0
-alter table "item_flow_rounds" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
-
 -- index: item_flows_unfinished
 CREATE INDEX item_flows_unfinished on item_flows(item_id) where ended_at is null;
-
--- foreign-key: item_flows.fk0
-alter table "item_flows" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
 
 -- index: item_materials_sync
 CREATE UNIQUE INDEX item_materials_sync on item_materials(sync_key) where sync_key != '';
@@ -1118,35 +1034,17 @@ CREATE UNIQUE INDEX item_materials_sync on item_materials(sync_key) where sync_k
 -- index: item_materials_ref
 CREATE INDEX item_materials_ref on item_materials(kind, ref);
 
--- foreign-key: item_materials.fk0
-alter table "item_materials" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: item_next_item
 CREATE INDEX item_next_item on item_next(item_id, status, created_at);
 
--- foreign-key: item_next.fk0
-alter table "item_next" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
-
 -- index: item_provider_targets_enabled
 CREATE INDEX item_provider_targets_enabled on item_provider_targets(enabled);
-
--- foreign-key: item_provider_targets.fk0
-alter table "item_provider_targets" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION;
-
--- foreign-key: item_provider_targets.fk1
-alter table "item_provider_targets" add foreign key ("user_id") references "users" ("id") on update NO ACTION on delete NO ACTION;
-
--- foreign-key: item_provider_writes.fk0
-alter table "item_provider_writes" add foreign key ("item_id") references "external_item_links" ("item_id") on update NO ACTION on delete CASCADE;
 
 -- index: item_stage_log_at
 CREATE INDEX item_stage_log_at on item_stage_log(at);
 
 -- index: item_stage_log_item_at
 CREATE INDEX item_stage_log_item_at on item_stage_log(item_id,at);
-
--- foreign-key: item_stage_log.fk0
-alter table "item_stage_log" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
 
 -- index: flow_runner_deadlines
 CREATE INDEX flow_runner_deadlines on item_stages(omem_compat.json_extract(control,'$.runnerDeadline'))
@@ -1158,17 +1056,11 @@ CREATE INDEX doing_flow_stages on item_stages(item_id,stage_id) where state='doi
 -- index: pending_stages
 CREATE INDEX pending_stages on item_stages(since) where state='gated' or waiting_on='owner' or (state='doing' and "by"='owner');
 
--- foreign-key: item_stages.fk0
-alter table "item_stages" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
-
 -- index: pending_updates
 CREATE INDEX pending_updates on item_update_proposals(user_id,created_at desc) where status='pending';
 
 -- index: item_update_proposals_sync
 CREATE UNIQUE INDEX item_update_proposals_sync on item_update_proposals(sync_key) where sync_key != '';
-
--- foreign-key: item_update_proposals.fk0
-alter table "item_update_proposals" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
 
 -- index: items_parent
 CREATE INDEX items_parent on items(parent_id);
@@ -1217,9 +1109,6 @@ CREATE INDEX lark_message_lines_line on lark_message_lines(source_id,line);
 
 -- index: lark_message_lines_message
 CREATE INDEX lark_message_lines_message on lark_message_lines(message_id);
-
--- foreign-key: lark_message_lines.fk0
-alter table "lark_message_lines" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
 
 -- index: lark_messages_sender
 CREATE INDEX lark_messages_sender on lark_messages(sender_id, chat_id, create_ms);
@@ -1285,21 +1174,9 @@ CREATE INDEX long_tasks_user on long_tasks(user_id, updated_at desc);
 -- index: long_tasks_space
 CREATE INDEX long_tasks_space on long_tasks(space_id, updated_at desc);
 
--- foreign-key: long_tasks.fk0
-alter table "long_tasks" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete CASCADE;
-
--- foreign-key: long_tasks.fk1
-alter table "long_tasks" add foreign key ("thread_id") references "conversations" ("id") on update NO ACTION on delete CASCADE;
-
--- foreign-key: long_tasks.fk2
-alter table "long_tasks" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION;
-
 -- index: remote_grant_candidates
 CREATE INDEX remote_grant_candidates on member_capability_overrides(capability,user_id)
      where capability in ('remote.view','remote.operate') and revoked=0 and effect='allow';
-
--- foreign-key: member_capability_overrides.fk0
-alter table "member_capability_overrides" add foreign key ("user_id") references "users" ("id") on update NO ACTION on delete NO ACTION;
 
 -- index: memories_without_asks
 CREATE INDEX memories_without_asks on memories(space_id,valid_from,valid_to) where asks='[]' and status='active';
@@ -1337,14 +1214,8 @@ CREATE INDEX situation_owner_messages on messages(created_at,id) where role='use
 -- index: messages_conv
 CREATE INDEX messages_conv on messages(conversation_id, created_at);
 
--- foreign-key: messages.fk0
-alter table "messages" add foreign key ("conversation_id") references "conversations" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: metric_points_series_at
 CREATE INDEX metric_points_series_at on metric_points(metric_id,dims,at);
-
--- foreign-key: metric_points.fk0
-alter table "metric_points" add foreign key ("metric_id") references "metrics" ("id") on update NO ACTION on delete CASCADE;
 
 -- index: pending_metrics
 CREATE INDEX pending_metrics on metrics(created_at desc) where status='proposed';
@@ -1358,23 +1229,11 @@ CREATE INDEX mock_proposals_conversation on mock_proposals(conversation_id,statu
 -- index: mock_proposals_set
 CREATE INDEX mock_proposals_set on mock_proposals(set_id,status,id);
 
--- foreign-key: mock_proposals.fk0
-alter table "mock_proposals" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete CASCADE;
-
--- foreign-key: mock_set_revisions.fk0
-alter table "mock_set_revisions" add foreign key ("set_id") references "mock_sets" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: mock_sites_host
 CREATE INDEX mock_sites_host on mock_set_sites(host_pattern,set_id,path_prefix);
 
--- foreign-key: mock_set_sites.fk0
-alter table "mock_set_sites" add foreign key ("set_id") references "mock_sets" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: mock_sets_space
 CREATE INDEX mock_sets_space on mock_sets(space_id,status,id);
-
--- foreign-key: mock_sets.fk0
-alter table "mock_sets" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete CASCADE;
 
 -- index: notifications_pushed_at
 CREATE INDEX notifications_pushed_at on notifications(user_id,omem_compat.json_extract(context,'$.pushed.channel'),omem_compat.json_extract(context,'$.pushed.at') desc)
@@ -1481,9 +1340,6 @@ CREATE INDEX plugin_deliveries_due on plugin_deliveries(subscriber,state,due,seq
 -- index: plugin_deliveries_seq
 CREATE INDEX plugin_deliveries_seq on plugin_deliveries(seq);
 
--- foreign-key: plugin_deliveries.fk0
-alter table "plugin_deliveries" add foreign key ("seq") references "plugin_events" ("seq") on update NO ACTION on delete CASCADE;
-
 -- index: plugin_events_at
 CREATE INDEX plugin_events_at on plugin_events(at);
 
@@ -1529,9 +1385,6 @@ CREATE UNIQUE INDEX profile_proposals_sync on profile_proposals(sync_key) where 
 -- index: profile_proposals_target
 CREATE INDEX profile_proposals_target on profile_proposals(target, status);
 
--- foreign-key: pulled_repositories.fk0
-alter table "pulled_repositories" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: quality_audits_level_review
 CREATE INDEX quality_audits_level_review on quality_audits(space_id, target) where category = 'level' and verdict = 'wrong' and resolved_at is null;
 
@@ -1549,9 +1402,6 @@ CREATE INDEX remote_grants_recent on remote_grants(user_id,revoked_at) where end
 
 -- index: remote_grants_member
 CREATE UNIQUE INDEX remote_grants_member on remote_grants(session_id,user_id) where revoked_at is null;
-
--- foreign-key: remote_grants.fk0
-alter table "remote_grants" add foreign key ("user_id") references "users" ("id") on update NO ACTION on delete NO ACTION;
 
 -- index: remote_recordings_target
 CREATE INDEX remote_recordings_target on remote_recordings(lower(target collate "C")  , skill, created_at, user_id) where skill is not null and skill != '';
@@ -1616,9 +1466,6 @@ CREATE INDEX reply_tasks_place on reply_tasks(place, last_at);
 -- index: repo_lessons_space_state
 CREATE INDEX repo_lessons_space_state on repo_lessons(space_id, state, hits desc, created_at desc);
 
--- foreign-key: repo_lessons.fk0
-alter table "repo_lessons" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: req_links_to
 CREATE INDEX req_links_to on req_links(to_id);
 
@@ -1657,17 +1504,11 @@ CREATE UNIQUE INDEX review_findings_sync on review_findings(sync_key) where sync
 -- index: review_findings_review
 CREATE INDEX review_findings_review on review_findings(review_id);
 
--- foreign-key: review_findings.fk0
-alter table "review_findings" add foreign key ("review_id") references "reviews" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: reviews_sync
 CREATE UNIQUE INDEX reviews_sync on reviews(sync_key) where sync_key != '';
 
 -- index: reviews_run
 CREATE INDEX reviews_run on reviews(code_run_id, round);
-
--- foreign-key: reviews.fk0
-alter table "reviews" add foreign key ("code_run_id") references "runs" ("id") on update NO ACTION on delete CASCADE;
 
 -- index: rule_firings_event
 CREATE INDEX rule_firings_event on rule_firings(event_key);
@@ -1686,12 +1527,6 @@ CREATE INDEX rules_full_access on rules(id,name) where omem_compat.instr(((actio
 
 -- index: rules_by_space
 CREATE INDEX rules_by_space on rules(space_id,created_at);
-
--- foreign-key: rules.fk0
-alter table "rules" add foreign key ("conversation_id") references "conversations" ("id") on update NO ACTION on delete SET NULL;
-
--- foreign-key: rules.fk1
-alter table "rules" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION;
 
 -- index: run_artifacts_sha
 CREATE INDEX run_artifacts_sha on run_artifacts(sha);
@@ -1715,9 +1550,6 @@ CREATE INDEX progress_review_checks on run_events(run_id,omem_compat.json_extrac
 
 -- index: progress_tokens
 CREATE INDEX progress_tokens on run_events(run_id,seq desc) where type='usage' and omem_compat.json_type(data,'$.input')='integer' and omem_compat.json_type(data,'$.output')='integer';
-
--- foreign-key: run_events.fk0
-alter table "run_events" add foreign key ("run_id") references "runs" ("id") on update NO ACTION on delete CASCADE;
 
 -- index: run_scope_key
 CREATE INDEX run_scope_key on run_scope(kind, key);
@@ -1843,9 +1675,6 @@ CREATE INDEX situation_marks_context_kind_at on situation_marks(context_id,kind,
 -- index: situation_seen_instance
 CREATE INDEX situation_seen_instance on situation_seen(instance_id);
 
--- foreign-key: source_access.fk0
-alter table "source_access" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: source_aliases_target
 CREATE INDEX source_aliases_target on source_aliases(source_id);
 
@@ -1870,9 +1699,6 @@ CREATE INDEX source_locations_source on source_locations(source_id);
 -- index: source_locations_sync
 CREATE UNIQUE INDEX source_locations_sync on source_locations(sync_key) where sync_key != '';
 
--- foreign-key: source_locations.fk0
-alter table "source_locations" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: source_moves_source
 CREATE INDEX source_moves_source on source_moves(source_id, id);
 
@@ -1888,20 +1714,11 @@ CREATE UNIQUE INDEX source_notes_sync on source_notes(sync_key) where sync_key !
 -- index: source_notes_source
 CREATE INDEX source_notes_source on source_notes(source_id);
 
--- foreign-key: source_notes.fk0
-alter table "source_notes" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
-
 -- index: source_routes_verdict
 CREATE INDEX source_routes_verdict on source_routes(verdict) where verdict is not null;
 
 -- index: source_routes_sync
 CREATE UNIQUE INDEX source_routes_sync on source_routes(sync_key) where sync_key != '';
-
--- foreign-key: source_routes.fk0
-alter table "source_routes" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
-
--- foreign-key: source_viewers.fk0
-alter table "source_viewers" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
 
 -- index: sources_definitions
 CREATE INDEX sources_definitions on sources(space_id, captured_at, id, title)
@@ -1940,9 +1757,6 @@ CREATE INDEX sources_chat on sources(omem_compat.json_extract(meta, '$.chatId'))
 -- index: sources_space
 CREATE INDEX sources_space on sources(space_id, kind, updated_at);
 
--- foreign-key: sources.fk0
-alter table "sources" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION;
-
 -- index: members_by_user
 CREATE INDEX members_by_user on space_members(user_id,space_id);
 
@@ -1955,32 +1769,17 @@ CREATE INDEX spaces_with_skills on spaces(id) where omem_compat.instr(settings, 
 -- index: spaces_parent
 CREATE INDEX spaces_parent on spaces(parent_id) where parent_id is not null;
 
--- foreign-key: spaces.fk0
-alter table "spaces" add foreign key ("parent_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION;
-
 -- index: stored_files_by_name
 CREATE INDEX stored_files_by_name on stored_file_refs(name,origin,target);
 
 -- index: study_directions_item
 CREATE INDEX study_directions_item on study_directions(item_id,state,round);
 
--- foreign-key: study_directions.fk0
-alter table "study_directions" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
-
 -- index: study_findings_item
 CREATE INDEX study_findings_item on study_findings(item_id,state,created_at);
 
--- foreign-key: study_findings.fk0
-alter table "study_findings" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
-
 -- index: study_pushes_item
 CREATE INDEX study_pushes_item on study_pushes(item_id,at);
-
--- foreign-key: study_pushes.fk0
-alter table "study_pushes" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
-
--- foreign-key: study_scopes.fk0
-alter table "study_scopes" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
 
 -- index: study_trials_fix
 CREATE INDEX study_trials_fix on study_trials(fix_of,work_id,seq);
@@ -1990,12 +1789,6 @@ CREATE INDEX study_trials_round on study_trials(item_id,round,result);
 
 -- index: study_trials_item
 CREATE INDEX study_trials_item on study_trials(item_id,direction_id,state,seq);
-
--- foreign-key: study_trials.fk0
-alter table "study_trials" add foreign key ("direction_id") references "study_directions" ("id") on update NO ACTION on delete NO ACTION;
-
--- foreign-key: study_trials.fk1
-alter table "study_trials" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
 
 -- index: symbols_any_name
 CREATE INDEX symbols_any_name on symbols(name);
@@ -2008,9 +1801,6 @@ CREATE INDEX symbols_source on symbols(source_id);
 
 -- index: symbols_name
 CREATE INDEX symbols_name on symbols(space_id, name);
-
--- foreign-key: symbols.fk0
-alter table "symbols" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
 
 -- index: ui_pages_conversation
 CREATE INDEX ui_pages_conversation on ui_pages(conversation_id);
@@ -2063,6 +1853,216 @@ CREATE INDEX wiki_spaces_status on wiki_spaces(status) where discovered_at is no
 
 -- index: work_record_changes_source
 CREATE INDEX work_record_changes_source on work_record_changes(source_id);
+
+-- foreign-key: agent_work_tasks.fk0
+alter table "agent_work_tasks" add foreign key ("work_id") references "runs" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: browser_watches.fk0
+alter table "browser_watches" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: browser_watches.fk1
+alter table "browser_watches" add foreign key ("user_id") references "users" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: chunks.fk0
+alter table "chunks" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: cloud_tool_usage.fk0
+alter table "cloud_tool_usage" add foreign key ("run_id") references "runs" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: code_checkpoints.fk0
+alter table "code_checkpoints" add foreign key ("work_id") references "runs" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: code_refs.fk0
+alter table "code_refs" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: code_task_run_history.fk0
+alter table "code_task_run_history" add foreign key ("work_id","seq") references "code_tasks" ("work_id","seq") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: code_tasks.fk0
+alter table "code_tasks" add foreign key ("work_id") references "runs" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: credential_access.fk0
+alter table "credential_access" add foreign key ("user_id") references "users" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: credential_run_grants.fk0
+alter table "credential_run_grants" add foreign key ("root") references "runs" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: digest_done.fk0
+alter table "digest_done" add foreign key ("job_id") references "digest_jobs" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: digest_jobs.fk0
+alter table "digest_jobs" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: egress_runs.fk0
+alter table "egress_runs" add foreign key ("run_id","seq") references "run_events" ("run_id","seq") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: external_item_links.fk0
+alter table "external_item_links" add foreign key ("target_id") references "item_provider_targets" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: external_item_links.fk1
+alter table "external_item_links" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: identities.fk0
+alter table "identities" add foreign key ("user_id") references "users" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: improve_goals.fk0
+alter table "improve_goals" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: improve_goals.fk1
+alter table "improve_goals" add foreign key ("run_id") references "runs" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: improve_rounds.fk0
+alter table "improve_rounds" add foreign key ("goal_id") references "improve_goals" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: item_change_steps.fk0
+alter table "item_change_steps" add foreign key ("change_id") references "item_changes" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: item_changes.fk0
+alter table "item_changes" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: item_chat_follow.fk0
+alter table "item_chat_follow" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: item_checks.fk0
+alter table "item_checks" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: item_events.fk0
+alter table "item_events" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: item_flow_reviews.fk0
+alter table "item_flow_reviews" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: item_flow_rounds.fk0
+alter table "item_flow_rounds" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: item_flows.fk0
+alter table "item_flows" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: item_materials.fk0
+alter table "item_materials" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: item_next.fk0
+alter table "item_next" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: item_provider_targets.fk0
+alter table "item_provider_targets" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: item_provider_targets.fk1
+alter table "item_provider_targets" add foreign key ("user_id") references "users" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: item_provider_writes.fk0
+alter table "item_provider_writes" add foreign key ("item_id") references "external_item_links" ("item_id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: item_stage_log.fk0
+alter table "item_stage_log" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: item_stages.fk0
+alter table "item_stages" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: item_update_proposals.fk0
+alter table "item_update_proposals" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: lark_message_lines.fk0
+alter table "lark_message_lines" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: long_tasks.fk0
+alter table "long_tasks" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: long_tasks.fk1
+alter table "long_tasks" add foreign key ("thread_id") references "conversations" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: long_tasks.fk2
+alter table "long_tasks" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: member_capability_overrides.fk0
+alter table "member_capability_overrides" add foreign key ("user_id") references "users" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: messages.fk0
+alter table "messages" add foreign key ("conversation_id") references "conversations" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: metric_points.fk0
+alter table "metric_points" add foreign key ("metric_id") references "metrics" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: mock_proposals.fk0
+alter table "mock_proposals" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: mock_set_revisions.fk0
+alter table "mock_set_revisions" add foreign key ("set_id") references "mock_sets" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: mock_set_sites.fk0
+alter table "mock_set_sites" add foreign key ("set_id") references "mock_sets" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: mock_sets.fk0
+alter table "mock_sets" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: plugin_deliveries.fk0
+alter table "plugin_deliveries" add foreign key ("seq") references "plugin_events" ("seq") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: pulled_repositories.fk0
+alter table "pulled_repositories" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: remote_grants.fk0
+alter table "remote_grants" add foreign key ("user_id") references "users" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: repo_lessons.fk0
+alter table "repo_lessons" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: review_findings.fk0
+alter table "review_findings" add foreign key ("review_id") references "reviews" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: reviews.fk0
+alter table "reviews" add foreign key ("code_run_id") references "runs" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: rules.fk0
+alter table "rules" add foreign key ("conversation_id") references "conversations" ("id") on update NO ACTION on delete SET NULL;
+
+-- foreign-key: rules.fk1
+alter table "rules" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: run_events.fk0
+alter table "run_events" add foreign key ("run_id") references "runs" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: source_access.fk0
+alter table "source_access" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: source_locations.fk0
+alter table "source_locations" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: source_notes.fk0
+alter table "source_notes" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: source_routes.fk0
+alter table "source_routes" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: source_viewers.fk0
+alter table "source_viewers" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
+
+-- foreign-key: sources.fk0
+alter table "sources" add foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: spaces.fk0
+alter table "spaces" add foreign key ("parent_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: study_directions.fk0
+alter table "study_directions" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: study_findings.fk0
+alter table "study_findings" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: study_pushes.fk0
+alter table "study_pushes" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: study_scopes.fk0
+alter table "study_scopes" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: study_trials.fk0
+alter table "study_trials" add foreign key ("direction_id") references "study_directions" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: study_trials.fk1
+alter table "study_trials" add foreign key ("item_id") references "items" ("id") on update NO ACTION on delete NO ACTION;
+
+-- foreign-key: symbols.fk0
+alter table "symbols" add foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE;
 
 -- view: credential_task_runs
 CREATE VIEW credential_task_runs as

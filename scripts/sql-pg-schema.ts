@@ -5,7 +5,7 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { collectInventory } from "./sql-inventory.ts";
 import { translate, type TableShape } from "../src/core/sql-dialect/index.ts";
-import { tokenize, isCode, word } from "../src/core/sql-dialect/lexer.ts";
+import { tokenize, isCode, word, identifier } from "../src/core/sql-dialect/lexer.ts";
 export const quoteName = (name: string) => `"${name.replaceAll('"', '""')}"`;
 interface Column { name: string; type: string; notnull: number; dflt_value: string | null; pk: number }
 interface Index { name: string; unique: number; origin: string; partial: number; columns: Array<{ seqno: number; cid: number; name: string | null }>; sql: string | null }
@@ -95,6 +95,8 @@ export function schemaObjects(schema: CheckSchema, jsonb = false): SchemaObject[
     for (const index of table.indexes.filter(i => i.sql)) {
       const result = translate(index.sql!, "postgres", { tables }); objects.push({ name: index.name, kind: "index", sql: result.sql, unsupported: result.unsupported.map(e => e.code) });
     }
+  }
+  for (const table of tables.filter(t => !t.virtual)) {
     for (const id of new Set(table.foreignKeys.map(f => f.id))) {
       const group = table.foreignKeys.filter(f => f.id === id).sort((a, b) => a.seq - b.seq), first = group[0];
       const target = tables.find(t => t.name === first.table);
@@ -104,6 +106,29 @@ export function schemaObjects(schema: CheckSchema, jsonb = false): SchemaObject[
     }
   }
   return objects;
+}
+function rowidReferences(sql: string, tables: CheckTable[]): { names: Set<string>; unresolved: boolean } {
+  const code = tokenize(sql).tokens.filter(isCode), levels: number[] = []; let depth = 0;
+  for (const t of code) { if (t.text === ")") depth--; levels.push(depth); if (t.text === "(") depth++; }
+  const names = new Set<string>(); let unresolved = false;
+  for (let n = 0; n < code.length; n++) if (word(code[n]) === "rowid" && word(code[n - 1]) !== "as") {
+    let start = n;
+    while (start > 0 && !(word(code[start]) === "select" && levels[start] <= levels[n]) && code[start - 1].text !== ";") start--;
+    const level = levels[start]; let end = start + 1;
+    while (end < code.length && levels[end] >= level && code[end].text !== ";" && !(word(code[end]) === "union" && levels[end] === level)) end++;
+    const refs = new Map<string, string>();
+    for (let i = start; i < end; i++) if (levels[i] === level && ["from", "join", "into", "update"].includes(word(code[i - 1]))) {
+      const table = tables.find(t => t.name.toLowerCase() === identifier(code[i]).toLowerCase());
+      if (!table) continue;
+      refs.set(table.name.toLowerCase(), table.name);
+      const alias = word(code[i + 1]) === "as" ? code[i + 2] : code[i + 1];
+      if (alias?.kind === "identifier" || alias?.kind === "quoted") refs.set(identifier(alias).toLowerCase(), table.name);
+    }
+    const unique = [...new Set(refs.values())];
+    const table = code[n - 1]?.text === "." ? refs.get(identifier(code[n - 2]).toLowerCase()) : unique.length === 1 ? unique[0] : undefined;
+    if (table) names.add(table); else unresolved = true;
+  }
+  return { names, unresolved };
 }
 
 /** Deliverable baseline, generated solely from the final catalogue of a fresh migrated file. */
@@ -120,18 +145,19 @@ export function generateBaseline(root: string): Record<string, string> {
   const baseline = header + "begin;\n" + schema.objects.map(o => `\n-- ${o.kind}: ${o.name}\n${o.sql};\n`).join("") + "\ncommit;\n";
   const inventory = collectInventory(root);
   const uses = inventory.statements.filter(e => e.origin !== "migration" && e.kind !== "ddl" && e.sqlite.includes("rowid"));
+  const mapped = uses.map(entry => ({ entry, ...rowidReferences(entry.sql, schema.tables) }));
   const rowids = schema.tables.filter(t => !t.virtual && t.rowid).map(t => ({ table: t.name, column: t.rowid,
-    references: uses.filter(e => tokenize(e.sql).tokens.filter(isCode).some(token => word(token) === t.name)).map(e => ({ file: e.file, line: e.line, static: e.static })) }));
+    references: mapped.filter(e => e.names.has(t.name)).map(({ entry: e }) => ({ file: e.file, line: e.line, static: e.static })) }));
   const deferred = JSON.stringify({ sqliteVersion: schema.version, objects: schema.deferred.map(o => ({ ...o, ...deferredPurpose(o.name, o.table) })), rowids,
-    unresolvedRowidReferences: uses.filter(e => !rowids.some(t => t.references.some(r => r.file === e.file && r.line === e.line))).map(e => ({ file: e.file, line: e.line, sql: e.sql })) }, null, 2) + "\n";
+    unresolvedRowidReferences: mapped.filter(e => e.unresolved).map(({ entry: e }) => ({ file: e.file, line: e.line, sql: e.sql })) }, null, 2) + "\n";
   return { "baseline.sql": baseline, "compat.sql": "-- 由 node scripts/sql-pg-schema.ts 从翻译层兼容函数生成；不要手改。\n" + readFileSync(join(root, "src/core/sql-dialect/compat.sql"), "utf8"), "deferred.json": deferred };
 }
 function deferredPurpose(name: string, table: string): { module: string; purpose: string } {
   if (name.includes("_sync_")) return { module: "core/pull-data（设备同步）", purpose: name.endsWith("_insert") ? "插入时补 sync_key 和 sync_updated_at" : "内容变化且调用者未改同步时间时，递增 sync_updated_at" };
   if (name.startsWith("file_refs_")) return { module: "core/file-refs（附件引用）", purpose: name.endsWith("_delete") ? "删除原记录时清除 stored_file_refs" : "按附件视图重建原记录的 stored_file_refs" };
   if (name.startsWith("asks_")) return { module: "search/ask-vectors（问题向量）", purpose: name.endsWith("_delete") ? "删除目标的问题向量" : "同步目标的问题列表与空间，保留仍有效的向量" };
-  if (name.startsWith("change_")) return { module: "core/federation（跨服务同步）", purpose: name.endsWith("_delete") ? "追加删除变更到 change_log" : "追加更新到 change_log；原件跨空间时同时记旧空间删除" };
-  if (name.startsWith("vector_log_")) return { module: "search/embedding-index（向量更新）", purpose: "追加向量变化；跨空间通知两边，纯量化格式转换跳过" };
+  if (name.startsWith("change_")) return { module: "core/federation（跨服务同步）", purpose: name.endsWith("_delete") ? "追加删除变更到 change_log" : table === "sources" ? "按墓碑状态追加更新/删除；跨空间更新时同时记旧空间删除" : "追加更新到 change_log" };
+  if (name.startsWith("vector_log_")) return { module: "search/embedding-index（向量更新）", purpose: name.endsWith("_update") ? "追加向量变化；跨空间通知两边，纯量化格式转换跳过" : "插入/删除非空向量时追加 vector_log 增量" };
   const purposes: Record<string, [string, string]> = {
     chunks_fts: ["search/search", "原件片段标题与正文全文检索；id 对应 chunks.id"],
     memories_fts: ["memory/store", "记忆主题与内容全文检索；rowid 经 memory_rowids 映射"],

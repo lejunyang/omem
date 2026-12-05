@@ -51,14 +51,21 @@
 3. 翻译层未导入 `db.ts` 执行路径；服务仍按原 SQLite SQL 执行。
 4. `npx vitest run test/sql-pg-check.test.ts --maxWorkers=2`：找到 PostgreSQL 时起独立实例，元数据导出、兼容函数、代表性 PREPARE、分类和普通字段名都通过，包含 unixepoch、date、json_insert、json_object、json_group_object 的通过样例；SQL 含多条语句时逐句 PREPARE，不执行其中 DDL/DML。callback 异常和 SIGTERM 后，原 pid 与目录消失。
 5. PATH 无 PostgreSQL 时检查文件跳过并说明原因；脚本用退出码 78 报“没找到 PostgreSQL”。Windows 的 Unix socket 实验跳过，不连其他数据库。
-6. `node scripts/sql-pg-check.ts --json <临时输出路径>`：真实全量检查约几十秒完成，生成 `docs/v2/sql-pg-report.md` 与逐条 JSON；主结构和 JSONB 对照分别装入隔离 schema。报告类别之和等于清单执行点总数，SQLite 专用入口与文件模块单列，动态、FTS、触发器不计通过或失败。
+6. `node scripts/sql-pg-check.ts --json <临时输出路径>`：真实全量检查约几十秒完成，生成 `docs/v2/sql-pg-report.md` 与逐条 JSON；默认检查正式 text 基线；另加 `--jsonb` 才跑 JSONB 实验，使用独立 schema。报告类别之和等于清单执行点总数，SQLite 专用入口与文件模块单列，静态清单的动态、FTS、触发器不计通过或失败；第二轮 `--record` 新增的完整动态 SQL 另表报告。
 7. 报告应给 PostgreSQL 版本、日期及其时区（脚本以 UTC 记录）、原 SQL 前 200 字、源码位置、原始 SQLSTATE/报错、每类处理办法与参数候选通过比例；不存在未归因的“其他”大类。JSONB 对照同时保留逐条结果和结构安装问题。
 8. 检查完运行 `pgrep -u "$USER" -a postgres`，本次实例没有残留；再跑 `npm run typecheck`、相关回归和 `node scripts/sql-inventory.ts --check`。逐条 JSON 与日志只作产物，不提交。
 
 
+## 数据库通用化第二轮：实测交付（2026-12-06）
+
+1. `npm run typecheck`；`npx vitest run test/sql-dialect.test.ts test/sql-pg-check.test.ts test/sql-inventory.test.ts test/db-entry.test.ts test/db-entry-transactions.test.ts test/sql-record-check.test.ts test/sql-source-equivalence.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`，另跑受影响的模块测试；不跑全量测试。
+2. `node scripts/sql-inventory.ts --check`；`node scripts/sql-pg-check.ts --record <录制文件> --json <临时逐条输出>`，报告静态、历史、运行脚本和动态的分母分别明确。当前基线 686/686 安装，静态 4,485 条通过/1 条失败，动态新增范围内 300/320 通过；371 个动态点及 3 个片段仍待补。
+3. 检查后 `pgrep -u "$USER" -a postgres` 应无本次实例；临时 omem-pg-*、omem-pg-schema-* 目录消失。录制文件和逐条结果交成产物，根目录不留临时探测文件。
+4. 差分执行器、启动核对、升级脚本和 MySQL 仍是设计；按 external-services.md 的种子、参数及比较契约继续实施。
+
 ## 数据库通用化第二轮：动态 SQL 录制（2026-12-06）
 
-1. `npx vitest run test/db-entry.test.ts test/sql-record-check.test.ts --maxWorkers=2`：默认关闭；开启后 all/one/run/stmt/iterate/exec 只保存 SQL 文本，重复文本去重，绑定值不出现；覆盖区分调用位置和骨架，未知模板不估算覆盖。
+1. `npx vitest run test/db-entry.test.ts test/sql-record-check.test.ts --maxWorkers=2`：默认关闭；开启后 all/one/run/stmt/exec 只保存 SQL 文本（iterate 经 stmt），重复文本去重，绑定值不出现；覆盖区分调用位置和骨架，未知模板不估算覆盖。
 2. 按 sql-inventory.md 动态排行挑相关测试，`OMEM_SQL_RECORD=<临时文件>` 配合 `--maxWorkers=2` 分批运行，总时长不超过 20 分钟，不跑全量测试。结束后撤掉录制环境变量。
 3. `node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>`：录制中静态清单没覆盖的完整 SQL 也翻译、PREPARE 或执行脚本，报告新增 SQL 通过率；非 SQLite 专用动态执行点给覆盖数，历史初始化与骨架估计单列。`sql-pg-uncovered.md` 列全部未覆盖文件和行。
 

@@ -44,7 +44,6 @@ export const RULES: readonly Rule[] = [
   { name: "coalesce-types", match: "coalesce", rewrite: "保留", semantic: "动态类型分支需具有共同类型；空字符串仍与 NULL 不同" },
 ];
 interface Part extends Token { before: string }
-const render = (parts: Part[]) => parts.map(p => p.before + p.text).join("");
 const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
 const nameSql = (s: string) => `"${s.replaceAll('"', '""')}"`;
 const decode = (p: Part | undefined) => p?.kind === "string" ? p.text.slice(1, -1).replaceAll("''", "'") : undefined;
@@ -100,6 +99,17 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
   if (dialect !== "postgres") { fail("dialect-not-implemented", "MySQL 方言预留，尚未实现"); return result; }
   if (lex.issues.length) return result;
   const { parts, tail } = partsOf(lex.tokens);
+  // Keep original bracket identifiers opaque while lexing generated PostgreSQL ARRAY expressions.
+  let opaquePrefix = "__omem_sql_opaque_";
+  if (parts.some(p => p.kind === "quoted" && p.text.startsWith("["))) {
+    const inputNames = sql + (context.tables ?? []).flatMap(t => [t.name, ...t.columns]).join("\n");
+    while (inputNames.includes(opaquePrefix)) opaquePrefix += "_";
+  }
+  const opaque = new Map<string, string>();
+  const render = (value: Part[]) => value.map(p => {
+    if (p.kind !== "quoted" || !p.text.startsWith("[")) return p.before + p.text;
+    const marker = nameSql(opaquePrefix + p.start); opaque.set(marker, p.text); return p.before + marker;
+  }).join("");
   let maxSlot = 0; const names = new Map<string, number>(), positions = new Map<number, number>();
   for (const p of parts) if (p.kind === "parameter") {
     const original = p.text; let slot: number, name: string | undefined;
@@ -375,7 +385,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       if (!depth && p.text === "=") { lhs = false; continue; }
       const column = table.columns.find(c => c.toLowerCase() === word(p));
       if (column && !lhs && parts[n - 1]?.text !== "." && parts[n + 1]?.text !== "." && parts[n + 1]?.text !== "(") {
-        use("conflict-qualify"); p.text = `${target.text}.${nameSql(column)}`;
+        use("conflict-qualify"); p.text = `${render([target]).slice(target.before.length)}.${nameSql(column)}`;
       }
     }
   }
@@ -445,5 +455,6 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     return `$${slot}`;
   }).join("");
   result.parameters = bindings;
+  for (const [marker, original] of opaque) result.sql = result.sql.replaceAll(marker, original);
   return result;
 }

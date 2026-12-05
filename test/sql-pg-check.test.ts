@@ -15,7 +15,7 @@ function entry(sql: string, staticSql = true): SqlEntry {
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 it("正式基线与完整迁移后的元数据逐字节一致（无需 PostgreSQL）", () => {
   for (const [file, expected] of Object.entries(generateBaseline(resolve(".")))) {
-    expect(readFileSync(resolve("schema/postgres", file), "utf8"), `${file} 过期：运行 node scripts/sql-pg-schema.ts 重新生成`).toBe(expected);
+    expect(readFileSync(resolve("schema/postgres", file)).equals(Buffer.from(expected, "utf8")), `${file} 过期：运行 node scripts/sql-pg-schema.ts 重新生成`).toBe(true);
   }
 }, 30000);
 describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` : ""}`, () => {
@@ -40,6 +40,8 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
           create index things_n on things(n) where n>0;
           create index things_json on things(json_extract(label,'$.a'));
           create table children(id text primary key, thing integer references things(id));
+          create table keyed(code text); create unique index keyed_code on keyed(code);
+          create table dependent(code text references keyed(code));
           create view thing_names as select id,label from things;`);
         schema = inspectSchema(db);
       } finally { db.close(); }

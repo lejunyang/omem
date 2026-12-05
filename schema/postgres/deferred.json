@@ -118,14 +118,14 @@
       "table": "memories",
       "sql": "CREATE TRIGGER change_memory_insert after insert on memories begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('memory', new.id, new.space_id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
       "module": "core/federation（跨服务同步）",
-      "purpose": "追加更新到 change_log；原件跨空间时同时记旧空间删除"
+      "purpose": "追加更新到 change_log"
     },
     {
       "name": "change_memory_update",
       "table": "memories",
       "sql": "CREATE TRIGGER change_memory_update after update of content, status on memories begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('memory', new.id, new.space_id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
       "module": "core/federation（跨服务同步）",
-      "purpose": "追加更新到 change_log；原件跨空间时同时记旧空间删除"
+      "purpose": "追加更新到 change_log"
     },
     {
       "name": "change_page_delete",
@@ -139,28 +139,28 @@
       "table": "pages",
       "sql": "CREATE TRIGGER change_page_insert after insert on pages begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('page', new.id, new.space_id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
       "module": "core/federation（跨服务同步）",
-      "purpose": "追加更新到 change_log；原件跨空间时同时记旧空间删除"
+      "purpose": "追加更新到 change_log"
     },
     {
       "name": "change_page_update",
       "table": "pages",
       "sql": "CREATE TRIGGER change_page_update after update of hash, title on pages begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('page', new.id, new.space_id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
       "module": "core/federation（跨服务同步）",
-      "purpose": "追加更新到 change_log；原件跨空间时同时记旧空间删除"
+      "purpose": "追加更新到 change_log"
     },
     {
       "name": "change_source_insert",
       "table": "sources",
       "sql": "CREATE TRIGGER change_source_insert after insert on sources begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('source', new.id, new.space_id, case when new.deleted_at is null then 'upsert' else 'delete' end, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
       "module": "core/federation（跨服务同步）",
-      "purpose": "追加更新到 change_log；原件跨空间时同时记旧空间删除"
+      "purpose": "按墓碑状态追加更新/删除；跨空间更新时同时记旧空间删除"
     },
     {
       "name": "change_source_update",
       "table": "sources",
       "sql": "CREATE TRIGGER change_source_update after update of hash, title, deleted_at, space_id on sources begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('source', new.id, new.space_id, case when new.deleted_at is null then 'upsert' else 'delete' end, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n     insert into change_log(entity, entity_id, space_id, op, at) select 'source', old.id, old.space_id, 'delete', strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where old.space_id != new.space_id;\n   end",
       "module": "core/federation（跨服务同步）",
-      "purpose": "追加更新到 change_log；原件跨空间时同时记旧空间删除"
+      "purpose": "按墓碑状态追加更新/删除；跨空间更新时同时记旧空间删除"
     },
     {
       "name": "chat_settings_sync_insert",
@@ -573,14 +573,14 @@
       "table": "chunks",
       "sql": "CREATE TRIGGER vector_log_delete after delete on chunks when old.embedding is not null begin\n    insert into vector_log(space_id, chunk_id) values (old.space_id, old.id);\n  end",
       "module": "search/embedding-index（向量更新）",
-      "purpose": "追加向量变化；跨空间通知两边，纯量化格式转换跳过"
+      "purpose": "插入/删除非空向量时追加 vector_log 增量"
     },
     {
       "name": "vector_log_insert",
       "table": "chunks",
       "sql": "CREATE TRIGGER vector_log_insert after insert on chunks when new.embedding is not null begin\n    insert into vector_log(space_id, chunk_id) values (new.space_id, new.id);\n  end",
       "module": "search/embedding-index（向量更新）",
-      "purpose": "追加向量变化；跨空间通知两边，纯量化格式转换跳过"
+      "purpose": "插入/删除非空向量时追加 vector_log 增量"
     },
     {
       "name": "vector_log_update",
@@ -660,21 +660,6 @@
           "file": "src/channels/lark-doc-approval.ts",
           "line": 66,
           "static": true
-        },
-        {
-          "file": "src/search/asks-index.ts",
-          "line": 30,
-          "static": true
-        },
-        {
-          "file": "src/search/search.ts",
-          "line": 373,
-          "static": false
-        },
-        {
-          "file": "src/search/search.ts",
-          "line": 415,
-          "static": false
         }
       ]
     },
@@ -747,13 +732,7 @@
     {
       "table": "chunks",
       "column": "id",
-      "references": [
-        {
-          "file": "src/search/search.ts",
-          "line": 312,
-          "static": false
-        }
-      ]
+      "references": []
     },
     {
       "table": "ci_watches",
@@ -845,13 +824,7 @@
     {
       "table": "conversations",
       "column": "rowid",
-      "references": [
-        {
-          "file": "src/situations/teaching.ts",
-          "line": 21,
-          "static": false
-        }
-      ]
+      "references": []
     },
     {
       "table": "credential_access",
@@ -978,18 +951,7 @@
     {
       "table": "external_item_links",
       "column": "rowid",
-      "references": [
-        {
-          "file": "src/items/provider-schema.ts",
-          "line": 32,
-          "static": true
-        },
-        {
-          "file": "src/items/providers.ts",
-          "line": 73,
-          "static": true
-        }
-      ]
+      "references": []
     },
     {
       "table": "fed_outbox",
@@ -1120,13 +1082,7 @@
     {
       "table": "item_materials",
       "column": "id",
-      "references": [
-        {
-          "file": "src/situations/teaching.ts",
-          "line": 21,
-          "static": false
-        }
-      ]
+      "references": []
     },
     {
       "table": "item_next",
@@ -1138,11 +1094,6 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/items/provider-schema.ts",
-          "line": 32,
-          "static": true
-        },
-        {
           "file": "src/items/providers.ts",
           "line": 73,
           "static": true
@@ -1152,13 +1103,7 @@
     {
       "table": "item_provider_writes",
       "column": "rowid",
-      "references": [
-        {
-          "file": "src/items/provider-schema.ts",
-          "line": 32,
-          "static": true
-        }
-      ]
+      "references": []
     },
     {
       "table": "item_repairs",
@@ -1184,11 +1129,6 @@
       "table": "items",
       "column": "rowid",
       "references": [
-        {
-          "file": "src/items/providers.ts",
-          "line": 73,
-          "static": true
-        },
         {
           "file": "src/sources/homing.ts",
           "line": 286,
@@ -1358,26 +1298,6 @@
       "table": "memories",
       "column": "rowid",
       "references": [
-        {
-          "file": "src/agents/conversation-review.ts",
-          "line": 125,
-          "static": false
-        },
-        {
-          "file": "src/memory/quality.ts",
-          "line": 142,
-          "static": false
-        },
-        {
-          "file": "src/search/asks-index.ts",
-          "line": 30,
-          "static": true
-        },
-        {
-          "file": "src/search/search.ts",
-          "line": 415,
-          "static": false
-        },
         {
           "file": "src/sources/homing.ts",
           "line": 289,
@@ -1664,28 +1584,7 @@
     {
       "table": "pages",
       "column": "rowid",
-      "references": [
-        {
-          "file": "src/agents/conversation-review.ts",
-          "line": 129,
-          "static": false
-        },
-        {
-          "file": "src/search/asks-index.ts",
-          "line": 14,
-          "static": true
-        },
-        {
-          "file": "src/search/search.ts",
-          "line": 373,
-          "static": false
-        },
-        {
-          "file": "src/wiki/corrections.ts",
-          "line": 19,
-          "static": true
-        }
-      ]
+      "references": []
     },
     {
       "table": "pair_checks",
@@ -1851,13 +1750,7 @@
     {
       "table": "req_nodes",
       "column": "rowid",
-      "references": [
-        {
-          "file": "src/search/search.ts",
-          "line": 394,
-          "static": false
-        }
-      ]
+      "references": []
     },
     {
       "table": "req_rowids",
@@ -1944,24 +1837,12 @@
     {
       "table": "run_events",
       "column": "rowid",
-      "references": [
-        {
-          "file": "src/situations/teaching.ts",
-          "line": 21,
-          "static": false
-        }
-      ]
+      "references": []
     },
     {
       "table": "run_scope",
       "column": "rowid",
-      "references": [
-        {
-          "file": "src/situations/teaching.ts",
-          "line": 21,
-          "static": false
-        }
-      ]
+      "references": []
     },
     {
       "table": "runs",
@@ -2021,16 +1902,6 @@
           "file": "src/evals/turns.ts",
           "line": 57,
           "static": true
-        },
-        {
-          "file": "src/situations/chat.ts",
-          "line": 43,
-          "static": false
-        },
-        {
-          "file": "src/situations/teaching.ts",
-          "line": 21,
-          "static": false
         },
         {
           "file": "src/sources/archive.ts",
@@ -2169,23 +2040,7 @@
     {
       "table": "sources",
       "column": "rowid",
-      "references": [
-        {
-          "file": "src/channels/lark-knowledge.ts",
-          "line": 832,
-          "static": false
-        },
-        {
-          "file": "src/search/search.ts",
-          "line": 312,
-          "static": false
-        },
-        {
-          "file": "src/situations/teaching.ts",
-          "line": 21,
-          "static": false
-        }
-      ]
+      "references": []
     },
     {
       "table": "space_members",
@@ -2349,6 +2204,16 @@
   ],
   "unresolvedRowidReferences": [
     {
+      "file": "src/agents/code-auto-follow.ts",
+      "line": 59,
+      "sql": "select coalesce(json_extract(c.input,'$.continueFrom'),c.id) id\n      from runs r join runs c on c.id=case r.kind when 'code' then r.id when 'review' then json_extract(r.input,'$.codeRunId')\n        when 'ask' then case json_extract(r.input,'$.handoff.kind') when 'code-tasks' then json_extract(r.input,'$.handoff.workId') end end\n      where r.status in ('queued','running') and c.kind='code'\n      union\n      select coalesce(json_extract(c.input,'$.continueFrom'),c.id) from runs c indexed by runs_done_code_verdict\n      where c.kind='code' and c.status='done' and json_extract(c.output,'$.verdict') in\n        ('awaiting-plan','awaiting-design','awaiting-owner','awaiting-assistant','awaiting-peer','awaiting-peer-code',\n         'paused','changes-requested','sync-conflict')\n      -- A previous round can still carry its waiting verdict after the work advanced or was discarded.\n      and not exists (select 1 from runs n where n.kind='code'\n        and json_extract(n.input,'$.continueFrom')=coalesce(json_extract(c.input,'$.continueFrom'),c.id)\n        and ((n.created_at,n.rowid)>(c.created_at,c.rowid)\n          or json_extract(n.output,'$.discardedAt') is not null or json_extract(n.output,'$.appliedAt') is not null))"
+    },
+    {
+      "file": "src/agents/runs.ts",
+      "line": 637,
+      "sql": "select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)\n       and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null\n         or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?\n         or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))\n       and ${…}\n       and (${…})\n       and (q.kind not in (${…}) or coalesce(q.user_id, 'owner') not in (select value from json_each(?)))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'\n         and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))\n     order by q.created_at limit 100"
+    },
+    {
       "file": "src/core/pull-data.ts",
       "line": 216,
       "sql": "select rowid as _rowid, ${…} from ${…} where rowid > ? order by rowid limit ${…}"
@@ -2394,84 +2259,14 @@
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
-      "file": "src/flows/follow.ts",
-      "line": 210,
-      "sql": "select count(*) count,max(created_at) latest from (${…}) where line_end>? and role='user'"
+      "file": "src/items/provider-schema.ts",
+      "line": 32,
+      "sql": "\n      insert into external_item_links(item_id,target_id,provider,user_id,subjects,external_key,synced_at,snapshot,dismissed,revision,error)\n        select l.item_id,t.id,t.provider,t.user_id,t.subjects,l.external_key,l.synced_at,l.snapshot,l.dismissed,json_extract(l.snapshot,'$.revision'),w.error\n        from item_provider_links l join item_provider_targets t on t.id=l.target_id\n        left join legacy_provider_writes w on w.item_id=l.item_id order by l.rowid\n        on conflict(provider,user_id,subjects,external_key) do nothing;\n      insert into item_provider_writes select w.* from legacy_provider_writes w join external_item_links l on l.item_id=w.item_id;\n      drop table legacy_provider_writes;\n      drop table item_provider_links;\n    "
     },
     {
-      "file": "src/flows/follow.ts",
-      "line": 277,
-      "sql": "select line_end,substr(text,1,1200) text,speaker,asker from (${…}) where line_end>? and role='user' order by line_end limit 200"
-    },
-    {
-      "file": "src/items/requirements.ts",
-      "line": 149,
-      "sql": "delete from reqs_fts where rowid = ?"
-    },
-    {
-      "file": "src/items/requirements.ts",
-      "line": 155,
-      "sql": "insert into reqs_fts(rowid, title, body) values(?,?,?)"
-    },
-    {
-      "file": "src/memory/store.ts",
-      "line": 96,
-      "sql": "delete from memories_fts where rowid = ?"
-    },
-    {
-      "file": "src/memory/store.ts",
-      "line": 98,
-      "sql": "insert into memories_fts(rowid, subject, content) values(?,?,?)"
-    },
-    {
-      "file": "src/search/asks-index.ts",
-      "line": 22,
-      "sql": "delete from pages_fts where rowid=?"
-    },
-    {
-      "file": "src/search/asks-index.ts",
-      "line": 23,
-      "sql": "insert into pages_fts(rowid,title,body) values(?,?,?)"
-    },
-    {
-      "file": "src/search/asks-index.ts",
-      "line": 35,
-      "sql": "delete from memories_fts where rowid=?"
-    },
-    {
-      "file": "src/search/asks-index.ts",
-      "line": 36,
-      "sql": "insert into memories_fts(rowid,subject,content) values(?,?,?)"
-    },
-    {
-      "file": "src/sources/duplicates.ts",
-      "line": 134,
-      "sql": "delete from chunks_fts where rowid = ?"
-    },
-    {
-      "file": "src/sources/store.ts",
-      "line": 199,
-      "sql": "insert into chunks_fts(rowid,title,body) values(?,?,?)"
-    },
-    {
-      "file": "src/sources/store.ts",
-      "line": 222,
-      "sql": "delete from chunks_fts where rowid = ?"
-    },
-    {
-      "file": "src/wiki/store.ts",
-      "line": 123,
-      "sql": "delete from pages_fts where rowid = ?"
-    },
-    {
-      "file": "src/wiki/store.ts",
-      "line": 125,
-      "sql": "insert into pages_fts(rowid,title,body) values(?,?,?)"
-    },
-    {
-      "file": "src/wiki/store.ts",
-      "line": 173,
-      "sql": "delete from pages_fts where rowid = ?"
+      "file": "src/situations/teaching.ts",
+      "line": 21,
+      "sql": "\n    with places as (\n      select c.id from item_materials im join conversations c on im.kind='conversation' and c.id=im.ref where im.item_id=? and c.user_id=?\n      union select c.id from item_materials im join sources s on im.kind='source' and s.id=im.ref\n        join conversations c on s.uri='lark:'||substr(c.external_id,1,instr(c.external_id||'#','#')-1)\n        where im.item_id=? and s.kind='chat' and c.user_id=? and (c.channel='lark' or c.channel glob 'lark:*')\n    ), turns as (\n      select r.id runId, m.id msgId, m.text said, m.created_at at,\n        (select a.text from messages a where a.run_id=r.id and a.role='assistant' and a.conversation_id=c.id order by a.rowid desc limit 1) did,\n        row_number() over(partition by r.id order by m.rowid desc) which\n      from runs r join messages m on m.run_id=r.id join conversations c on c.id=m.conversation_id\n      where r.kind='ask' and r.status='done' and coalesce(r.user_id,'owner')=? and c.user_id=? and m.created_at>=? and m.created_at<=?\n        and ${…} and length(trim(m.text))>0 and (c.id in (select id from places) or exists(select 1 from run_scope where run_id=r.id and kind='item' and key=?))\n    ) select runId,msgId,said,did,at,coalesce((select group_concat(name,'、') from (select distinct json_extract(data,'$.name') name from run_events\n      where run_id=runId and type in ('tool','tool-write') and json_extract(data,'$.name') not in ('omem_help','stay_quiet') limit 8)),'') actions\n    from turns where which=1 and did is not null and length(trim(did))>0 order by at desc limit 12"
     }
   ]
 }

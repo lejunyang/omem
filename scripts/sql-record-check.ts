@@ -47,7 +47,7 @@ export function recordingCoverage(inventory: Inventory, queries: RecordedSql[]):
     const point: CoveragePoint = { entry, ids: [] }, shape = skeleton(entry.sql, entry.static && !complete(entry.sql));
     for (const query of queries.filter(q => complete(q.sql))) {
       let method: CoveragePoint["method"];
-      if (query.sites.some(s => s.frames.some(f => f.file === entry.file && f.line === entry.line))) method = "location";
+      if (query.sites.some(s => s.frames[0]?.file === entry.file && s.frames[0].line === entry.line)) method = "location";
       else if (entry.file === "src/core/db.ts" && query.sites.some(s => s.entry === entry.function)) method = "entry";
       else if (shape?.test(canonicalSql(query.sql)) && query.sites.some(s => s.frames.some(f => f.file === entry.file))) method = "skeleton";
       if (method) { point.ids.push(query.id); if (!point.method || point.method === "skeleton") point.method = method; }
