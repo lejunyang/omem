@@ -204,7 +204,7 @@ export async function probeCloud(app: App, backend: string, execute?: typeof run
       run(app.db, "update runs set status='running' where id=?", probeRun.id);
       let release: (() => void) | undefined;
       try {
-        const exchange = await openRunGit(app, probeRun.id, true);
+        const exchange = await openRunGit(app, probeRun.id, { probe: true });
         const before = await exchangeGit(exchange.path, ["rev-parse", "HEAD"]);
         const issued = issueCloudProbeCredential(app, p, { app, actor: "agent", runId: probeRun.id, userId, spaceId: "personal", spaces: [], tools: new Set() },
           { url, mode: "header", level: 2, identity, probeId: nonce });
@@ -322,7 +322,8 @@ export async function reprobeCloudDue(app: App, at = Date.now(), execute?: typeo
     // Live turns may renew identity, count failures or downgrade while the probe awaits callbacks.
     const current = lastProbe(app, backend.id, previous.userId, true);
     if (JSON.stringify(current) !== JSON.stringify(previous)) continue;
-    if (!result.mode || result.identitySources.length && (!result.environment || !result.identity)) {
+    if (!result.mode || result.identitySources.length && (!result.environment || !result.identity) ||
+      previous.level === 3 && result.level >= 2 && app.config.agents.cloudTools.git && !result.git?.ok) {
       notify(app, { userId: previous.userId, title: "豆包云端重探未完成",
         body: `${backend.name ?? backend.id} 这次重探没跑成，保留已确认的 L${previous.level}，下一小时重试。${result.reason}`, urgency: "normal" });
       continue;
