@@ -103,6 +103,13 @@ function linkTarget(app: App, spaceId: string, to: string) {
   return a ? `${sp}/${a.slug}` : id;
 }
 
+function indexPageText(app: App, id: string, slug: string, meta: PageMeta, body: string) {
+  const r = one<{ rowid: number }>(app.db, "select rowid from page_rowids where page_id = ?", id);
+  if (r) run(app.db, "delete from pages_fts where rowid = ?", r.rowid);
+  const rowid = r?.rowid ?? Number(run(app.db, "insert into page_rowids(page_id) values(?)", id).lastInsertRowid);
+  run(app.db, "insert into pages_fts(rowid,title,body) values(?,?,?)", rowid, indexText(`${meta.title} ${meta.summary ?? ""} ${slug} ${(meta.asks ?? []).join(" ")}`), indexText(body));
+}
+
 /** `keep`: a re-save that is not a re-check (a move, a rewritten link) keeps the original's recorded state of what each citation was when written. */
 function indexPage(app: App, spaceId: string, slug: string, meta: PageMeta, body: string, mtime: string, keep?: { fromId: string }, createdAt?: string) {
   const id = `${spaceId}/${slug}`;
@@ -127,10 +134,7 @@ function indexPage(app: App, spaceId: string, slug: string, meta: PageMeta, body
       JSON.stringify(meta.asks ?? []),
       createdAt ?? null,
     );
-    const r = one<{ rowid: number }>(app.db, "select rowid from page_rowids where page_id = ?", id);
-    if (r) run(app.db, "delete from pages_fts where rowid = ?", r.rowid);
-    const rowid = r?.rowid ?? Number(run(app.db, "insert into page_rowids(page_id) values(?)", id).lastInsertRowid);
-    run(app.db, "insert into pages_fts(rowid,title,body) values(?,?,?)", rowid, indexText(`${meta.title} ${meta.summary ?? ""} ${slug} ${(meta.asks ?? []).join(" ")}`), indexText(body));
+    indexPageText(app, id, slug, meta, body);
     run(app.db, "delete from page_links where from_id = ?", id);
     for (const to of extractLinks(body)) run(app.db, "insert or ignore into page_links(from_id,to_id) values(?,?)", id, linkTarget(app, spaceId, to));
     run(app.db, "delete from page_aliases where space_id = ? and slug = ?", spaceId, slug);
@@ -185,11 +189,22 @@ export function writePage(
 /** Append retrieval metadata without certifying the page's existing citations again. */
 export function addPageAsks(app: App, spaceId: string, slug: string, asks: string[], reason?: string) {
   const page = readPage(app, spaceId, slug);
-  const meta = { ...page.meta, asks: cleanAsks([...(page.meta.asks ?? []), ...asks], page.meta.title, 8) };
+  return replacePageAsks(app, spaceId, page.slug, [...(page.meta.asks ?? []), ...asks], `agent: add asks ${page.id}${reason ? ` — ${reason}` : ""}`);
+}
+
+/** Replace retrieval metadata while keeping the page's writing and citation state. */
+export function replacePageAsks(app: App, spaceId: string, slug: string, asks: string[], message?: string) {
+  const page = readPage(app, spaceId, slug);
+  const meta = { ...page.meta, asks: cleanAsks(asks, page.meta.title, 8) };
   if (JSON.stringify(meta.asks) === JSON.stringify(page.meta.asks ?? [])) return page;
   writeFileSync(pageFile(app, spaceId, page.slug), serializePage(meta, page.body));
-  indexPage(app, spaceId, page.slug, meta, page.body, now(), { fromId: page.id });
-  commitLibrary(app.libraryDir, `agent: add asks ${page.id}${reason ? ` — ${reason}` : ""}`);
+  tx(app.db, () => {
+    run(app.db, "update pages set asks=?, hash=case when hash=? then ? else hash end where id=?",
+      JSON.stringify(meta.asks), sha256(serializePage(page.meta, page.body)), sha256(serializePage(meta, page.body)), page.id);
+    indexPageText(app, page.id, page.slug, meta, page.body);
+  });
+  commitLibrary(app.libraryDir, message ?? `user: 改问法 ${page.id}`);
+  app.emit({ type: "changed", entity: "page", id: page.id, spaceId });
   return readPage(app, spaceId, page.slug);
 }
 

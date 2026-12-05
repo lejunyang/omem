@@ -1451,7 +1451,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | # | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
 | 17 | 运行页“交办”，或问答里说“在 omem 仓库里实现……” | 独立 worktree 编码 → 检查命令 → 独立评审 → 运行页显示 diff 和结论 → “应用到仓库”后变成未提交改动 | 演示仓库云端已验 |
-| REPO-01 | 在本仓库运行 `git check-ignore .review-tmp/run.log`、`git ls-files .review-tmp/`、`git log HEAD -- .review-tmp/`；清理历史后比对备份的文件树、合并关系及完整消息和 trailers | 临时目录被忽略，跟踪列表和分支历史均无该目录；除明确清理的文件及内部署名外，内容、合并结果和任务标记均保留 | 2026-12-05 问法分支实测；清理前 bundle 校验通过 |
+| REPO-01 | 运行 `git check-ignore .review-tmp/run.log .merge-review/run.log`、`git ls-files .review-tmp/ .merge-review/`、`git log HEAD -- .review-tmp/ .merge-review/`；以最新 `origin/main` 为基线检查新增提交的完整消息和 trailers，重放前后对照本次净改动与本地备份文件树 | 两个临时目录被忽略，跟踪列表和分支历史均无临时文件；分支只含本次功能提交及清理提交，旧历史不再带入，功能和其他主干改动保留；`Omem-Task` 标记完整，无自动署名或真实信息 | 2026-12-05 问法分支本地历史与文件树核对；类型检查及定向回归 |
 | IMP-01 | 编码交办一轮结束后 `improve_start`，固定指标、方向、最小增益；末行有整数、小数或文字中的数，再试无数字和失败命令 | 在指定仓库 worktree 量基线；只读最后一个非空行的最后一个数字，无效则拒建；多仓库要选 repo_space | `test/improve.test.ts` |
 | IMP-02 | 改善后交 `improve_round`，再交没有改善的多个提交 | 改善留下；无效新增 revert 提交，原提交仍可查，树与最佳版本一致；Checks 保留在运行页 | 同上 |
 | IMP-03 | 改 `test/**`（含改了又还原）、检查失败、度量失败、不提交，以及两个方向的不足最小增益 | 分别 protected / broken / nothing / reverted，空轮也计预算和停滞；测试用临时 Git 仓库 | 同上 |
@@ -4818,9 +4818,14 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 补写的 30 天窗口 | 31 天前的页面阅读、记忆作答召回和引用不占优先级；近 30 天记录计数，页面日期边界含当天 | test/asks-backfill.test.ts |
 | 手动多批补写与预览 | wiki asks-backfill 与兼容入口 asks backfill 支持 --limit 对象总数（默认 20），5 最多补 5 个、25 分 20＋5，每日只剩一批时截为 20 个；dry-run 同口径列候选且无写入；临时服务等完所有批次；常驻服务和临时服务下，一次 Ctrl+C 同时取消运行中和排队批次；常驻服务带令牌、默认并发 2 时，21 和 41 个对象分别验证两批全在运行、两批运行一批排队，CLI 在取消后退出 | test/asks-cli.test.ts（假 ACP）、test/asks-backfill.test.ts；核对 site/features/wiki.md、site/guide/cli.md 与 asks.md 的命令、对象总数及近 30 天口径 |
 | 现有 HTTP 编辑接口保存问法 | 页面 meta.asks 与记忆 asks 往返可读；页面 replaceAsks 显式清空，更正记忆省略时继承，PATCH 可清空 | test/asks-http.test.ts |
+| 只改问法的 HTTP 接口 | `PUT /api/wiki/:space/asks/*` 支持多层 slug，`PUT /api/memories/:id/asks` 支持整组替换和清空，均返回修剪后的 `{ asks }`；长度、条数、Unicode、去重和标题排除沿用原规则，错误类型返回 400；写作者成功、只读者 403、不可见目标 404；审计记录调用者、对象和前后条数 | test/asks-http.test.ts |
+| 页面问法保留写入与复核状态 | 保存后正文、updated 与 pages.updated_at 不变，引用原件已变化时仍显示变化；不新增 page_writes、不新增后台运行；Git 多一次含“改问法”的提交；全文索引和问法向量行同步替换与清空 | test/asks-http.test.ts |
+| 手工改页后保存问法 | 文件已改标题、摘要、正文、链接、别名和引用，尚未同步时分别替换、追加问法；保存保留旧 hash，syncWiki 随后重建全部页面索引并保留新问法，再次同步不重复重建；已同步页面只改问法也不触发重建 | test/asks-store.test.ts |
+| 记忆问法保留正文向量与版本 | 保存后 created_by、复核时间、结论、复核者、说明及正文 embedding 不变；已有版本链保持、没有新增记忆；全文索引和问法向量行同步替换与清空 | test/asks-http.test.ts |
+| 补写状态缺行与待补总数 | 无 asks-backfill 行时 GET 返回关闭、每日 5 批、下次运行 null，读不建行；PUT 保存建行且后续读取保持配置；pending 只数可见空间、没有问法的页面和现行有效记忆，排除撤回、更正、未来生效及已过期记忆；查询计划使用部分索引；所有记忆类型均计入缺问法总数 | test/asks-settings-http.test.ts |
 | 网页看和改问法 | 演示数据（`node scripts/doc-screens.ts --serve`）打开“退款金额怎么算”：标题下列三条问法；点“改”加一条“太短”保存，提示“第 4 条太短”且不保存；改成合格的保存后刷新仍在。打开没有问法的页面，写作者看到“加一条”，只读成员看不到这一行。记忆页点“金额精度”的“问法”，加到 5 条后“加一条”变灰；保存后这条没有出现“有更早版本” | 人工；截图 `wiki-citations`、`memory` |
 | 搜索结果标出按问法命中 | 搜索面板输入“尾差 分摊”，“退款分摊”记忆一行下多出“按问法命中：分摊后差的一分钱给谁”，没有命中问法的结果行高不变 | 人工；截图 `search-hits` |
-| 设置里的补写问法 | 设置 → 检索与记忆 出现“给旧知识补写问法”，开关和“每天最多几批”（1–50，填大了按 50 存）保存后，定时任务里“补写问法”同步；成员看不到这张卡 | 人工；`#/settings?card=asks-backfill` |
+| 设置里的补写问法 | 设置 → 检索与记忆 出现“给旧知识补写问法”，无调度行也显示；有 pending 时显示“还有 N 个页面、M 条记忆没有问法”，0 也显示，无 pending 时省略这一行；开关和“每天最多几批”（1–50，填大了按 50 存）保存后，定时任务里“补写问法”同步 | test/web-asks.test.ts 验证请求与数量渲染；人工 `#/settings?card=asks-backfill` 验证宽窄屏与保存 |
 | 全文检索前后对比 | T2Retrieval 17,086 篇、前 100 问 nDCG@10 70.79 → 70.79；合成集 24 条改写问题 26.05 → 65.27，12 条标题对照 96.92 → 96.92 | scripts/eval-retrieval.ts、scripts/eval-asks.ts；口径见 evaluation.md |
 
 ## 检索记录与使用漏斗（学习闭环 B，2026-12-05）
