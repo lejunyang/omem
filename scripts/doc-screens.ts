@@ -254,7 +254,7 @@ addSourceNote(app, { sourceId: kbOld, lineStart: 3, lineEnd: 3, kind: "outdated"
 
 // ---- Wiki: one page drawing on several kinds of material ----------------------------------------
 writePage(app, "shop", "refund/amount", {
-  meta: { title: "退款金额怎么算", summary: "部分发货、优惠分摊和尾差的规则，以及它们在代码里的位置", kind: "concept", tags: ["退款"] },
+  meta: { title: "退款金额怎么算", summary: "部分发货、优惠分摊和尾差的规则，以及它们在代码里的位置", kind: "concept", tags: ["退款"], asks: ["部分发货的订单能退多少钱", "优惠分摊的尾差算在哪一行", "退款金额为什么少了几分钱"] },
   body: [
     "部分发货的订单申请退款时，**只退已发货的行**，未发货的行走取消流程（[需求第 7 行](src:" + prd + "#L7-L7)；产品在讨论群里也确认过：[未发货的走取消](src:" + chat + "#L5-L5)）。",
     "",
@@ -281,7 +281,7 @@ const coupon = upsertSource(app, { spaceId: "shop", kind: "doc", uri: "docs/优�
 writePage(app, "shop", "index", { meta: { title: "示例商城 Wiki", summary: "退款改造相关的规则、流程和排查案例", kind: "index" }, body: "从 [[refund/index|退款改造]] 开始读；线上问题先看 [[refund/cases/partial-shipment-over-refund|排查案例]]。\n" }, { actor: "wiki-writer" });
 writePage(app, "shop", "overview", { meta: { title: "项目概览", summary: "示例商城的模块和阅读路线", kind: "guide" }, body: "示例商城分订单、支付、退款三个模块；退款改造见 [[refund/amount]]。\n" }, { actor: "wiki-writer" });
 writePage(app, "shop", "refund/index", { meta: { title: "退款改造", summary: "规则、上线和排查案例", kind: "index" }, body: "退款改造的规则在 [[refund/amount]]，上线步骤在 [[refund/release]]，历史问题按 [[refund/cases/partial-shipment-over-refund|案例]] 查。\n" }, { actor: "wiki-writer" });
-writePage(app, "shop", "refund/cases/partial-shipment-over-refund", { meta: { title: "部分发货多退了钱", summary: "旧算法按整单金额退款，部分发货的订单会多退", kind: "case" }, body: "现象：部分发货的订单退款金额大于已发货金额。原因见 [[refund/amount]]（[群聊](src:" + chat + "#L1-L1)）。\n" }, { actor: "wiki-writer" });
+writePage(app, "shop", "refund/cases/partial-shipment-over-refund", { meta: { title: "部分发货多退了钱", summary: "旧算法按整单金额退款，部分发货的订单会多退", kind: "case", asks: ["用户只收到一件却退了全款", "部分发货多退款怎么排查"] }, body: "现象：部分发货的订单退款金额大于已发货金额。原因见 [[refund/amount]]（[群聊](src:" + chat + "#L1-L1)）。\n" }, { actor: "wiki-writer" });
 writePage(app, "shop", "refund/cases/coupon-negative", { meta: { title: "满减分摊出现负数", summary: "尾差处理不当会让某一行分摊成负数", kind: "case" }, body: "满减分摊时最后一行承担尾差，优惠大于实付时会出现负数（[群聊](src:" + chat + "#L6-L6)）。\n" }, { actor: "wiki-writer" });
 writePage(app, "shop", "ops/coupon-stacking", { meta: { title: "优惠券叠加限制", summary: "同一订单最多叠加几张券", kind: "reference" }, body: "同一订单最多叠加两张券（[规则文档](src:" + coupon + "#L3-L3)）。\n" }, { actor: "wiki-writer" });
 upsertSource(app, { spaceId: "shop", kind: "doc", uri: "docs/优惠券叠加规则.md", title: "优惠券叠加规则", text: "# 优惠券叠加规则\n\n同一订单最多叠加三张券，其中满减券最多一张。\n" });
@@ -298,13 +298,13 @@ upsertSource(app, { spaceId: "shop", kind: "doc", uri: "https://tenant.larkoffic
 
 // ---- memories and items -----------------------------------------------------------------------
 const mem = [
-  { kind: "decision", subject: "退款分摊", content: "订单级优惠按各行实付比例分摊，尾差归最后一行（产品阿青 10-21 确认）", sourceRefs: [`src:${chat}#L3-L3`], folder: "退款改造/规则" },
+  { kind: "decision", subject: "退款分摊", content: "订单级优惠按各行实付比例分摊，尾差归最后一行（产品阿青 10-21 确认）", sourceRefs: [`src:${chat}#L3-L3`], folder: "退款改造/规则", asks: ["满减优惠退款时怎么分到每一行", "分摊后差的一分钱给谁"] },
   { kind: "decision", subject: "未发货的行", content: "未发货的行走取消流程，不在退款里计算", sourceRefs: [`src:${chat}#L5-L5`], folder: "退款改造/规则" },
-  { kind: "fact", subject: "金额精度", content: "退款金额最多两位小数，超出精度报错，不四舍五入", sourceRefs: [`src:${prd}#L10-L10`], folder: "退款改造/规则" },
+  { kind: "fact", subject: "金额精度", content: "退款金额最多两位小数，超出精度报错，不四舍五入", sourceRefs: [`src:${prd}#L10-L10`], folder: "退款改造/规则", asks: ["退款金额能不能有三位小数"] },
   { kind: "person", subject: "小王", content: "小王负责退款接口和发货状态对接", sourceRefs: [`src:${chat}#L1-L1`], folder: "人物" },
   { kind: "preference", subject: "评审", content: "评审退款相关改动时先看金额精度和尾差处理", sourceRefs: [], folder: "工作习惯" },
 ] as const;
-for (const m of mem) remember(app, { spaceId: m.kind === "preference" ? "personal" : "shop", kind: m.kind as never, subject: m.subject, content: m.content, sourceRefs: [...m.sourceRefs], folder: m.folder, createdBy: "agent" });
+for (const m of mem) remember(app, { spaceId: m.kind === "preference" ? "personal" : "shop", kind: m.kind as never, subject: m.subject, content: m.content, sourceRefs: [...m.sourceRefs], folder: m.folder, createdBy: "agent", ...("asks" in m ? { asks: [...m.asks] } : {}) });
 const item = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title: "退款改造周四上线", detail: "部分发货只退已发货行，优惠按比例分摊；上线前回放上月数据", priority: 1, sourceRefs: [`src:${prd}#L1-L14`] }, "agent");
 const requirementPages = saveReqs(app, [
   { op: "add", key: "root", kind: "system", title: "示例商城" },
@@ -1472,6 +1472,67 @@ run(app.db, "update items set updated_at = ? where id = ?", ago(0, 6), ticketLin
   }
 }
 
+// ---- the search log behind 知识用上了没有 (#/insights, docs/v2/learning-loop.md B) ----------------
+// Searches made while answering in the last ten days (recording "started" then): what came back, what
+// was opened and cited; a few pages, memories and a data definition written weeks ago and never found;
+// searches after which nothing was opened, some tied to tasks that went badly. Reuses the month's runs.
+{
+  const ago = (days: number) => new Date(Date.now() - days * 86400_000).toISOString();
+  const memId = (subject: string) => one<{ id: string }>(app.db, "select id from memories where subject = ? and status = 'active'", subject)!.id;
+  const rate = upsertSource(app, { spaceId: "shop", kind: "work", uri: "work/数据/口径/退款率.md", title: "退款率", mime: "text/markdown", text: "# 退款率\n\n- 对象：退款率\n- 算法：当天发起退款的订单数 ÷ 当天支付成功的订单数\n" }).id;
+  const partial = upsertSource(app, { spaceId: "shop", kind: "work", uri: "work/数据/口径/部分退款占比.md", title: "部分退款占比", mime: "text/markdown", text: "# 部分退款占比\n\n- 对象：部分退款占比\n- 算法：部分退款单数 ÷ 全部退款单数\n" }).id;
+  // Written weeks ago; the rest of the demo knowledge counts as three weeks old.
+  run(app.db, "update pages set created_at = ? where space_id = 'shop'", ago(21));
+  run(app.db, "update pages set created_at = ? where id in ('shop/refund/release', 'shop/ops/coupon-stacking', 'shop/refund/cases/coupon-negative', 'shop/overview')", ago(40));
+  run(app.db, "update memories set created_at = ? where space_id = 'shop' and created_by = 'agent'", ago(21));
+  run(app.db, "update memories set created_at = ? where subject in ('未发货的行', '小王')", ago(35));
+  run(app.db, "update sources set captured_at = ? where id in (?, ?)", ago(30), rate, partial);
+  // The nightly backfill of 问法 (设置 → 检索与记忆), off as it ships; the scheduler that adds it does not run here.
+  run(app.db, "insert or ignore into schedules(id,kind,cron,config,enabled) values('asks-backfill','asks-backfill','20 4 * * *','{}',0)");
+  type R = { kind: string; ref: string; space: string };
+  const P = (slug: string): R => ({ kind: "page", ref: `page:shop/${slug}`, space: "shop" });
+  const M = (subject: string): R => ({ kind: "memory", ref: `mem:${memId(subject)}`, space: "shop" });
+  const S = (id: string): R => ({ kind: "chunk", ref: `src:${id}`, space: "shop" });
+  // [query, returned, opened (indexes), cited (indexes)]
+  const found: [string, R[], number[], number[]][] = [
+    ["部分发货 退款金额", [P("refund/amount"), P("refund/cases/partial-shipment-over-refund"), M("退款分摊")], [0], [0]],
+    ["尾差归哪一行", [P("refund/amount"), M("退款分摊")], [1], [1]],
+    ["退款金额小数位", [M("金额精度"), P("refund/amount")], [], [0]],
+    ["退款率怎么算", [S(rate), S(prd)], [0], [0]],
+    ["退款改造上线前要做什么", [P("refund/index"), S(tech)], [0], []],
+    ["满减 分摊 负数", [P("refund/amount"), S(chat)], [0], [0]],
+    ["部分发货多退钱的原因", [P("refund/cases/partial-shipment-over-refund"), P("refund/amount")], [0, 1], [0]],
+  ];
+  const missed = ["退款单号查不到记录", "优惠券退回到账时间", "售后工单超时提醒规则", "退款到账要几天", "仓库拒收后怎么退款"];
+  const answers = all<{ id: string; created_at: string; labelled: number }>(app.db, `select r.id, r.created_at, exists(select 1 from reply_outcomes o where o.run_id = r.id) labelled
+    from runs r where r.id like 'r_demo_insight_%' and r.kind = 'ask' and r.created_at >= ? order by r.created_at`, ago(10));
+  const missRuns = answers.filter((r) => r.labelled).slice(-4).map((r) => r.id);
+  let n = 0;
+  const log = (runId: string, at: string, query: string, results: R[], opened: number[], cited: number[]) => run(app.db,
+    "insert into search_log(id,at,run_id,user_id,purpose,query,query_hash,spaces,results,top_score,opened,cited,opened_other) values(?,?,?,?,'answer',?,?,?,?,?,?,?,0)",
+    `sl_demo_${n++}`, at, runId, "owner", query, `demo-${n}`, 2, JSON.stringify(results.map((r, i) => ({ ...r, rank: i + 1, score: 0.8 - i * 0.1, via: ["fts"] }))), 0.8,
+    JSON.stringify(opened.map((i) => results[i].ref)), JSON.stringify(cited.map((i) => results[i].ref)));
+  answers.forEach((r, i) => {
+    const at = new Date(Date.parse(r.created_at) + 30_000).toISOString();
+    if (missRuns.includes(r.id)) log(r.id, at, missed[missRuns.indexOf(r.id)], [S(prd), P("refund/index")], [], []);
+    else {
+      const [q, res, o, c] = found[i % found.length];
+      log(r.id, at, q, res, o, c);
+      // Now and then a second search in the same answer that opened nothing.
+      if (i % 5 === 2) log(r.id, new Date(Date.parse(at) + 20_000).toISOString(), missed[4], [S(chat)], [], []);
+    }
+  });
+  // The tasks those whole-run misses belonged to, as the sweep left them.
+  const tasks: [string, string, number, number][] = [["退款单号在后台查不到", "unfinished", 0, 1], ["优惠券退回多久到账", "done", 1, 0], ["售后工单超时提醒怎么配", "unfinished", 0, 0]];
+  tasks.forEach(([title, outcome, corrections, supplements], i) => {
+    const runId = missRuns[i];
+    if (!runId) return;
+    const at = answers.find((r) => r.id === runId)!.created_at;
+    run(app.db, "insert into reply_tasks(id,place,first_at,last_at,title,outcome,corrections,supplements,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?)", `rt_demo_${i}`, "退款改造项目群", at, at, title, outcome, corrections, supplements, at, at);
+    run(app.db, "update reply_outcomes set task_id = ? where run_id = ?", `rt_demo_${i}`, runId);
+  });
+}
+
 // Every kind of chart in one view (#/ui/uv_charts_demo), to look at with --serve.
 // In the personal space, so it stays out of the demo project's conversation list in the other shots.
 const chartsDemo = createThread(app, { channel: "web", spaceId: "personal", title: "退款原因与趋势", userId: "owner" });
@@ -2290,6 +2351,14 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "insights-detail", path: "/insights?tab=omem&detail=usage%3Atotal", space: "personal", prepare: async (p) => {
     await p.locator(".sheet .splits").waitFor();
     await p.waitForTimeout(600);
+  } },
+  // 知识用上了没有: the search funnel for pages, memories and definitions, and the knowledge never found, listed.
+  { name: "insights-knowledge", path: "/insights?tab=omem", space: "personal", prepare: async (p) => {
+    await p.locator(".funnel .charts").waitFor();
+    await p.locator(".funnel").getByRole("button", { name: "列出来" }).click();
+    await p.locator(".funnel").evaluate((el) => { const sec = el.closest(".sec") as HTMLElement; sec.style.scrollMarginTop = "56px"; sec.scrollIntoView({ block: "start" }); });
+    await p.mouse.move(4, 4);
+    await p.waitForTimeout(1400);
   } },
   // The proposals to decide, by line; one opened: its chart by device, why it exists, where it came from, 保留 / 改 / 不要.
   { name: "insights-work", path: "/insights?tab=work", space: "shop", prepare: async (p) => {
