@@ -5,11 +5,11 @@ kind: reference
 updated: 2026-12-05
 ---
 
-## 2026-12-05：数据库第 2 步词法翻译骨架
+## 2026-12-05：数据库第 2 步第一轮，词法翻译和真实 PostgreSQL 检查
 
-从 `src/core/sql-dialect/index.ts` 和 `lexer.ts` 读起。纯函数返回参数重排、规则、语义提醒和无法翻译的原因；规则不匹配字符串、引号标识符或注释。JSON、时间、冲突、字符串、rowid 的首版映射由 `test/sql-dialect.test.ts` 覆盖，执行路径仍只走 SQLite。
-
-SQL 来源基线增加的是词法关键词和方言规则说明中的字面量，业务 SQL 执行点数量不变。实际 PostgreSQL 预编译与检查结构在后续检查工具中完成。
+- **结果**：PostgreSQL 16.16 对 5,429 个清单执行点检查，编译通过 4,255，其中 898 条有语义提醒；翻译拒绝 25、PG 报错 364，范围外和 SQLite 专用另计。无方言候选排除专用后通过 3,236/3,258。实测与原 77.4% 估计的口径对照见 `docs/v2/sql-pg-report.md`。
+- **做法**：`src/core/sql-dialect/` 提供词法、参数映射、规则和兼容函数；`scripts/sql-pg-schema.ts` 从全新迁移库的元数据导出检查结构；`scripts/sql-pg-check.ts` 批量 PREPARE，在临时实例中另做 JSONB 对照并保证清理。JSON 文本改成 jsonb 的对照少通过 47 条，正式结构先定类型边界。
+- **从哪读起**：方言层、两个检查脚本及 `test/sql-dialect.test.ts` / `test/sql-pg-check.test.ts`。服务仍走原 SQLite 路径，下一轮先做正式表结构、参数类型和差分回归。SQL 基线增长来自方言层自己的规则和关键词字面量。
 
 ## 2026-12-05：跟进角色能看 PR、检查和失败日志（只读）
 
