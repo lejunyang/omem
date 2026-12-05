@@ -141,6 +141,7 @@ import { closeReadProcess } from "../search/read-process.ts";
 import { importFile, importText, importUrl } from "../sources/import.ts";
 import { readRunFile, type RunFile } from "../agents/run-file.ts";
 import { deleteSource, getSource, listSourcePaths, listSources, readSource, resolveSourceUris, sourceOutline } from "../sources/store.ts";
+import { anchorsOf, citeView } from "../sources/cite-anchors.ts";
 import { MAX_INPUT, parserList, kindList, checkKind } from "../plugins/formats.ts";
 import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, readPage, replacePageAsks, spaceGuide, staleDetail, syncWiki, wikiNav, writePage, writeSpaceGuide } from "../wiki/store.ts";
 import { upkeepStatus } from "../wiki/upkeep.ts";
@@ -1089,7 +1090,12 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/sources/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     // `window`: that many lines to start with, a chat's latest and anything else's first.
-    const o = q(z.object({ from: z.coerce.number().optional(), to: z.coerce.number().optional(), window: z.coerce.number().optional() }), req.query);
+    // `holder`: the material whose citation this is (page:…, mem:…, design:<id>@<版本>, finding:…): `cite` says where its passage is now (sources/cite-anchors.ts).
+    const o = q(z.object({ from: z.coerce.number().optional(), to: z.coerce.number().optional(), window: z.coerce.number().optional(), holder: z.string().max(300).optional() }), req.query);
+    const anchor = o.holder ? anchorsOf(app, o.holder, id, o.from, o.to)[0] : undefined;
+    const cite = anchor ? citeView(app, anchor) : undefined;
+    // A source purged since (a delegation's worktree index): what was cited is all there is.
+    if (anchor && !one(app.db, "select 1 from sources where id = ?", anchor.source_id)) return { gone: true, source: null, text: "", lineStart: anchor.line_start, lineEnd: anchor.line_end, cite };
     const chat = o.window && getSource(app, id).kind === "chat";
     const r = o.window ? readSource(app, id, 1, chat ? undefined : o.window, chat ? o.window : undefined) : readSource(app, id, o.from, o.to);
     // An old id of a merged duplicate opens the copy that was kept.
@@ -1101,10 +1107,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
       if (!access) throw new HttpError(404, "要找的内容不存在");
       const visible = access.kind === "chat" ? access.lines : null;
       const text = visible ? r.text.split("\n").map((l, i) => (visible.has(r.lineStart + i) ? l : "（在你飞书里能看到的历史之前，不显示）")).join("\n") : r.text;
-      return { ...r, text, outline: access.kind === "chat" ? { sections: [], symbols: [] } : sourceOutline(app, sid), citedBy: [], notes: [], asReader: true };
+      return { ...r, text, outline: access.kind === "chat" ? { sections: [], symbols: [] } : sourceOutline(app, sid), citedBy: [], notes: [], asReader: true, ...(cite ? { cite } : {}) };
     }
     const citedBy = all<{ page_id: string; title: string }>(app.db, "select distinct c.page_id, p.title from page_cites c join pages p on p.id = c.page_id where c.source_id = ?", sid);
-    return { ...r, outline: sourceOutline(app, sid), citedBy, notes: sourceNotes(app, sid) };
+    return { ...r, outline: sourceOutline(app, sid), citedBy, notes: sourceNotes(app, sid), ...(cite ? { cite } : {}) };
   });
   // 整理结果与画像 (docs/v2/source-findings.md): each reader gets the findings and facts whose cited sources they may all see.
   /** Whether this person may mark a finding or fact wrong: they may write the space of every source it cites (as the retract endpoints check). */

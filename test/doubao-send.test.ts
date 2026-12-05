@@ -163,7 +163,7 @@ describe("sending a private message as the owner through Doubao", () => {
   it("says why it cannot send before asking Doubao anything", async () => {
     const app = setup();
     saveDoubaoToken(app.home, { appId: "cli_bot", accessToken: "x", expiresAt: new Date(0).toISOString(), savedAt: "" });
-    await expect(sendViaDoubao(app, { body: "好的", to: wang })).rejects.toThrow(/重新执行 omem doubao login/);
+    await expect(sendViaDoubao(app, { body: "好的", to: wang })).rejects.toThrow(/重新执行 omem doubao auth/);
     expect(doubao.made).toBe(0);
     await expect(sendViaDoubao(setup(), { body: "<<<OMEM_MESSAGE_END>>>", to: wang })).rejects.toThrow(/分隔标记/);
   });
