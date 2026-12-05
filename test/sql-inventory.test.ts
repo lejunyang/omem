@@ -1,0 +1,112 @@
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { collectInventory, compareBaseline, createBaseline, renderMarkdown, sqliteFeatures } from "../scripts/sql-inventory.ts";
+import type { Baseline } from "../scripts/sql-inventory.ts";
+
+function fixture(files: Record<string, string>) {
+  const root = mkdtempSync(join(process.cwd(), ".sql-inventory-"));
+  try {
+    for (const [path, code] of Object.entries(files)) {
+      mkdirSync(join(root, path, ".."), { recursive: true });
+      writeFileSync(join(root, path), code);
+    }
+    return collectInventory(root);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+const database = `import { DatabaseSync } from "node:sqlite";
+export type Db = DatabaseSync;
+export function all(db: Db, sql: string) { return db.prepare(sql).all(); }
+export function one(db: Db, sql: string) { return db.prepare(sql).get(); }
+export function run(db: Db, sql: string) { return db.prepare(sql).run(); }
+export function tx(db: Db, fn: () => void) { db.exec("begin"); fn(); }
+export const migrationSql = "create index partial on things(id) where id > 0;";
+export const migrations = [migrationSql, ["things"].map(table => \`create trigger t after insert on \${table} begin select json_each(new.data); end;\`).join("\\n")];`;
+
+describe("SQL AST 清点", () => {
+  it("追踪入口别名与命名空间，排除同名函数、正则 exec 和测试文件", () => {
+    const inventory = fixture({
+      "src/core/db.ts": database,
+      "src/query.ts": `import { DatabaseSync as Connection } from "node:sqlite";
+import { all as query, type Db } from "./core/db.ts";
+import * as store from "./core/db.ts";
+const db = new Connection(":memory:");
+export function read() { query(db, "select id from things"); store.one(db, \`select id from things\`); db.prepare("select 1"); db.exec("pragma foreign_keys = on"); }
+function unrelated(all: (x: string) => void) { all("hello"); /select/.exec("select 1"); const re = new RegExp("pragma"); re.exec("select 1"); }
+const other = { prepare(s: string) {}, exec(s: string) {} }; other.exec("select 1");`,
+      "src/query.test.ts": `new DatabaseSync("ignored");`,
+      "plugins/example/query.ts": `import { run } from "../../src/core/db.ts"; import type { Db } from "../../src/core/db.ts"; export function insert(db: Db) { run(db, "insert into things values (?)"); }`,
+      "packages/example/test/fixture.ts": `new DatabaseSync("ignored");`,
+    });
+    expect(inventory.sqlExports).toEqual(["all", "one", "run"]);
+    expect(inventory.filesScanned).toBe(3);
+    expect(inventory.connections).toMatchObject([{ file: "src/query.ts", line: 4 }]);
+    const queries = inventory.statements.filter(e => e.file === "src/query.ts");
+    expect(queries.map(e => e.origin)).toEqual(["helper", "helper", "prepare", "exec"]);
+    expect(queries.every(e => e.function === "read" && e.static)).toBe(true);
+    expect(inventory.statements.some(e => e.file.startsWith("plugins/"))).toBe(true);
+    const migrations = inventory.statements.filter(e => e.origin === "migration");
+    expect(migrations).toHaveLength(2);
+    expect(migrations[0]).toMatchObject({ static: false, kind: "ddl", sqlite: ["partial-index"] });
+    expect(migrations[1].sql).toContain("create trigger t");
+    expect(migrations[1].sqlite).toEqual(["create trigger", "json_each"]);
+  });
+  it("保留动态骨架、追加和分支片段，不把数据参数里的文字当方言", () => {
+    const inventory = fixture({ "src/core/db.ts": database, "src/query.ts": `import { all, run, type Db } from "./core/db.ts";
+export function read(db: Db, table: string, flag: boolean) {
+  let sql = \`select id from \${table}\`;
+  sql += flag ? " where json_extract(data, '$.id') = ?" : " where id = ?";
+  all(db, sql);
+  run(db, "insert into things values (?)", "json_each(rowid)");
+  all(db, "select " + table + " from things");
+  all(db, \`select id from things where id in (\${table})\`);
+  all(db, opaque());
+}
+function opaque() { return "runtime data"; }` });
+    const entries = inventory.statements.filter(e => e.file === "src/query.ts");
+    expect(entries.map(e => e.static)).toEqual([false, true, false, false, false]);
+    expect(entries[0].sql).toBe("select id from ${…}${…}");
+    expect(entries[0].sqlite).toEqual(["json_extract"]);
+    expect(entries[1].sqlite).toEqual([]);
+    expect(entries[2].sql).toBe("select ${…} from things");
+    expect(entries[4]).toMatchObject({ sql: "${…}", unresolved: true, kind: "other" });
+  });
+  it("解析嵌入的 SQLite 脚本，保持原文件行号并单列连接", () => {
+    const inventory = fixture({ "src/core/db.ts": database, "src/snapshot.ts": `export const script = String.raw\`
+const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+const db = new DatabaseSync('copy.db');
+const re = /\\n/;
+db.prepare('select rowid from things');
+db.exec('vacuum');
+\`;` });
+    expect(inventory.connections).toMatchObject([{ file: "src/snapshot.ts", line: 3, embedded: true }]);
+    expect(inventory.statements.filter(e => e.embedded)).toMatchObject([
+      { line: 5, origin: "prepare", sqlite: ["rowid"] }, { line: 6, origin: "exec", sqlite: ["vacuum"] },
+    ]);
+  });
+  it("写法按语句去重，忽略注释和数据字面量，并分类未知 JSON 写法", () => {
+    expect(sqliteFeatures("SELECT JSON_EXTRACT(x, '$.rowid'), json_extract(x, '$.id'), json_each(x), json_object('a', 1) FROM t ON CONFLICT DO NOTHING RETURNING id")).toEqual(["json_extract", "json_each", "json_object", "on conflict", "returning"]);
+    expect(sqliteFeatures("select 'rowid json_each(x)' as label -- pragma\n from t /* json_set(x) */")).toEqual([]);
+    expect(sqliteFeatures("select json_future(x) from t")).toEqual(["other-sqlite"]);
+    expect(sqliteFeatures("create unique index x on t(id) where id > 0; create trigger y after insert on t begin select 1; end;")).toEqual(["create trigger", "partial-index"]);
+    expect(sqliteFeatures("create index x on t(id); select id from t where id > 0")).toEqual([]);
+  });
+  it("基线指出增长项和新增文件，下降只提示，新增识别类别按零比较", () => {
+    const inventory = fixture({ "src/core/db.ts": database });
+    const baseline = createBaseline(inventory);
+    expect(compareBaseline(inventory, baseline)).toEqual({ errors: [], decreases: [] });
+    const changed = structuredClone(inventory);
+    changed.statements.push({ file: "src/new.ts", line: 1, origin: "prepare", sql: "select json_each(data) from t", static: true, kind: "select", sqlite: ["json_each"], fragments: [], unresolved: false });
+    const comparison = compareBaseline(changed, baseline);
+    expect(comparison.errors.join("\n")).toContain("direct-prepare: 从 0 到 1；新增在 src/new.ts (+1)");
+    expect(comparison.errors.join("\n")).toContain("json_each: 从 1 到 2");
+    expect(comparison.errors.join("\n")).toContain("--update-baseline");
+    expect(comparison.errors.join("\n")).toContain("提交说明写原因");
+    delete baseline.metrics.json_each;
+    expect(compareBaseline(inventory, baseline).errors.join("\n")).toContain("json_each: 从 0 到 1");
+    const smaller = structuredClone(inventory); smaller.statements = [];
+    expect(compareBaseline(smaller, createBaseline(inventory)).errors).toEqual([]);
+    expect(compareBaseline(smaller, createBaseline(inventory)).decreases.length).toBeGreaterThan(0);
+    expect(renderMarkdown(inventory)).toContain("## SQLite 特有写法");
+  });
+});
