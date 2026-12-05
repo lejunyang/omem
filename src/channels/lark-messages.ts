@@ -402,7 +402,7 @@ export function sourceMessages(app: App, sourceId: string, from = 1, to = Number
     app.db,
     `select m.*, coalesce(l.line, case when m.source_id = ? then m.line end) line from lark_messages m left join lark_message_lines l on l.message_id = m.message_id and l.source_id = ?
      where (l.source_id is not null or m.source_id = ?) and (coalesce(l.line, case when m.source_id = ? then m.line end) is null or coalesce(l.line, case when m.source_id = ? then m.line end) between ? and ?)
-     order by m.create_ms, line`,
+     order by m.create_ms, m.line`,
     sourceId, sourceId, sourceId, sourceId, sourceId, from, to,
   );
   const parents = new Set(rows.map((r) => r.parent_id).filter((p): p is string => !!p));

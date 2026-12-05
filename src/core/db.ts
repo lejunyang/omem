@@ -6,6 +6,7 @@ import { FILE_REFS_MIGRATION, FILE_REF_TOMBSTONES_MIGRATION } from "./file-refs.
 import { HOOK_BODY_HASH_MIGRATION, HOOK_INBOX_MIGRATION } from "../plugins/hook-schema.ts";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type FunctionOptions } from "node:sqlite";
 import { noteSync, sqlName } from "./loop-monitor.ts";
+import { SQL_RECORDING, recordSql } from "./sql-record.ts";
 
 /**
  * One SQLite file holds everything that is not a human-readable file:
@@ -3287,6 +3288,7 @@ export interface SqlStatement {
 }
 
 export function stmt(db: Db, sql: string): SqlStatement {
+  if (SQL_RECORDING) recordSql("stmt", sql);
   const name = sqlName(sql);
   const start = performance.now();
   const statement = (() => {
@@ -3339,6 +3341,7 @@ export function iterate<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): 
 
 /** Execute scripts and DDL; parameters belong in run/stmt. */
 export function exec(db: Db, sql: string): void {
+  if (SQL_RECORDING) recordSql("exec", sql);
   const start = performance.now();
   try { db.exec(sql); } finally { noteSync(sqlName(sql), start); }
 }
@@ -3361,16 +3364,19 @@ export function sqliteFunction(db: Db, name: string, options: FunctionOptions, f
 
 // Each call is timed (core/loop-monitor.ts): a query that holds the main thread is named in the stall log.
 export function all<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T[] {
+  if (SQL_RECORDING) recordSql("all", sql);
   const start = performance.now();
   try { const statement = db.prepare(sql); return (statement.all as (...params: SqlParams) => SqlRow[])(...params) as T[]; }
   finally { noteSync(sqlName(sql), start); }
 }
 export function one<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T | undefined {
+  if (SQL_RECORDING) recordSql("one", sql);
   const start = performance.now();
   try { const statement = db.prepare(sql); return (statement.get as (...params: SqlParams) => SqlRow | undefined)(...params) as T | undefined; }
   finally { noteSync(sqlName(sql), start); }
 }
 export function run(db: Db, sql: string, ...params: SqlParams) {
+  if (SQL_RECORDING) recordSql("run", sql);
   const start = performance.now();
   try { const statement = db.prepare(sql); return (statement.run as (...params: SqlParams) => SqlChanges)(...params); }
   finally { noteSync(sqlName(sql), start); }
