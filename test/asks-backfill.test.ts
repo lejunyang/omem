@@ -8,7 +8,7 @@ import { writePage } from "../src/wiki/store.ts";
 import { askCandidates, backfillAsks, planAsksBackfill, scheduleAsksBackfill } from "../src/search/asks-backfill.ts";
 import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { getRun, type RunContext } from "../src/agents/runs.ts";
+import { cancelRun, getRun, type RunContext } from "../src/agents/runs.ts";
 import { runRole } from "../src/agents/runner.ts";
 import { zonedParts, zoneMidnight } from "../src/core/util.ts";
 vi.mock("../src/agents/runner.ts", () => ({ runRole: vi.fn() }));
@@ -133,7 +133,32 @@ describe("question backfill", () => {
     app.db.close();
   });
 
-  it("skips after two unsuccessful batches across restarts and respects the configured daily cap and space", () => {
+  it("keeps pages and memories eligible after two queued batches are cancelled before starting", () => {
+    const app = testApp();
+    ensureDefaultSchedules(app);
+    run(app.db, "update schedules set config=? where id='asks-backfill'", JSON.stringify({ batchesPerDay: 9 }));
+    seed(app, 30);
+    for (let i = 0; i < 30; i++) writePage(app, "personal", `guide-${i}`,
+      { meta: { title: `服务协议 ${i}` }, body: "检查声明" }, { commit: false });
+    const expected = planAsksBackfill(app, { limit: 60 });
+    for (let i = 0; i < 2; i++) {
+      const jobs = scheduleAsksBackfill(app, { limit: 60 });
+      expect(jobs.map(j => j.input.targets)).toEqual(expected.map(batch => batch.map(c => c.target)));
+      expect(planAsksBackfill(app, { limit: 60 })).toEqual([]);
+      for (const job of jobs) {
+        expect(cancelRun(app, job.id)).toMatchObject({ status: "cancelled", startedAt: null });
+      }
+      expect(all(app.db, "select value from kv where key like 'asks_backfill:%'"))
+        .toEqual(jobs.flatMap(job => (job.input.targets as string[]).map(() => ({ value: JSON.stringify({ runId: job.id }) }))));
+    }
+    expect(planAsksBackfill(app, { limit: 60 })).toEqual(expected);
+    app.db.close();
+    const reopened = testApp(app.home);
+    expect(planAsksBackfill(reopened, { limit: 60 })).toEqual(expected);
+    reopened.db.close();
+  });
+
+  it("skips after two unsuccessful batches across restarts and respects the configured daily cap and space", async () => {
     const app = testApp();
     ensureDefaultSchedules(app);
     run(app.db, "update schedules set config=? where id='asks-backfill'", JSON.stringify({ batchesPerDay: 6 }));
@@ -145,6 +170,16 @@ describe("question backfill", () => {
       expect(jobs).toHaveLength(1);
       expect(jobs[0].input.targets).toEqual([`mem:${m.id}`]);
       expect(scheduleAsksBackfill(app, { spaceId: "team" })).toEqual([]);
+      const ctx = { app, run: jobs[0], signal: new AbortController().signal, event: () => {} } as unknown as RunContext;
+      if (i === 0) {
+        vi.mocked(runRole).mockRejectedValueOnce(new Error("model failed"));
+        await expect(backfillAsks(ctx)).rejects.toThrow("model failed");
+      } else {
+        vi.mocked(runRole).mockResolvedValueOnce({ text: "无可补充的问法" } as Awaited<ReturnType<typeof runRole>>);
+        await backfillAsks(ctx);
+      }
+      expect(JSON.parse(one<{ value: string }>(app.db, "select value from kv where key=?", `asks_backfill:mem:${m.id}`)!.value))
+        .toEqual({ attempts: i + 1, runId: jobs[0].id });
       run(app.db, "update runs set status=? where id=?", i ? "done" : "failed", jobs[0].id);
     }
     expect(askCandidates(app, "team")).toEqual([]);
@@ -154,6 +189,32 @@ describe("question backfill", () => {
     expect(askCandidates(reopened, "team")).toEqual([]);
     expect(askCandidates(reopened)).toHaveLength(1);
     reopened.db.close();
+  });
+
+  it.each([false, true])("does not count a cancelled running role (throws: %s), preserving earlier attempts", async throws => {
+    const app = testApp();
+    const [m] = seed(app, 1);
+    const key = `asks_backfill:mem:${m.id}`;
+    run(app.db, "insert into kv(key,value) values(?,?)", key, JSON.stringify({ attempts: 1 }));
+    for (let i = 0; i < 2; i++) {
+      const job = scheduleAsksBackfill(app)[0];
+      run(app.db, "update runs set status='running' where id=?", job.id);
+      expect(askCandidates(app)).toEqual([]);
+      const controller = new AbortController();
+      vi.mocked(runRole).mockImplementationOnce(async () => {
+        controller.abort();
+        if (throws) throw new Error("cancelled");
+        return { text: "已停止" } as Awaited<ReturnType<typeof runRole>>;
+      });
+      const result = backfillAsks({ app, run: job, signal: controller.signal, event: () => {} } as unknown as RunContext);
+      if (throws) await expect(result).rejects.toThrow("cancelled");
+      else await result;
+      expect(JSON.parse(one<{ value: string }>(app.db, "select value from kv where key=?", key)!.value))
+        .toEqual({ attempts: 1, runId: job.id });
+      run(app.db, "update runs set status='cancelled' where id=?", job.id);
+    }
+    expect(planAsksBackfill(app).flat().map(c => c.target)).toEqual([`mem:${m.id}`]);
+    app.db.close();
   });
 
   it("runs the reader/writer role in one space and limits add_asks to this batch", async () => {
