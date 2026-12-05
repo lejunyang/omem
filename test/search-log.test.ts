@@ -64,6 +64,9 @@ describe("search log", () => {
     expect(all(app.db, "select * from search_log")).toEqual([]);
     for (const kind of ["ask", "front", "first-look", "guest", "lark-command"]) expect(isSearchAnswer(kind)).toBe(true);
     expect(isSearchAnswer("agent", { mention: {} })).toBe(true);
+    expect(isSearchAnswer("agent", { spec: "assistant", lineNext: {} })).toBe(true);
+    expect(isSearchAnswer("agent", { spec: "assistant", listenAssist: {} })).toBe(true);
+    expect(isSearchAnswer("agent", { spec: "assistant" })).toBe(false);
     expect(isSearchAnswer("ask", { wake: true })).toBe(false);
     expect(isSearchAnswer("ask", { spec: "wiki-writer" })).toBe(false);
   });
