@@ -6,7 +6,7 @@ import { HttpError, now, webLink } from "../core/util.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "./asks.ts";
 import { confirmLongTaskBrief, changeLongTask, followAiLabel, getLongTask, longTaskName, saveLongTaskReport, type LongTask } from "./long-tasks.ts";
 import { addRunEvent, getRun } from "./runs.ts";
-import { patchSupervisorState, scheduleSupervisorTimer, supervisorFacts, supervisorHours, supervisorUsage, supervisorState } from "./supervisor.ts";
+import { patchSupervisorState, scheduleSupervisorTimer, supervisorFacts, supervisorHours, supervisorUsage, supervisorState, waitingTaskQuestions } from "./supervisor.ts";
 import { longTaskForRun } from "./supervisor-code.ts";
 import { getThread } from "./threads.ts";
 import type { UiField } from "./ui-blocks.ts";
@@ -392,6 +392,16 @@ export async function submitSupervisorReport(app: App, runId: string, report: Re
     const row = ref ? one<{ state: string; origin: string; seq: number }>(app.db, "select state,origin,seq from code_tasks where id=?", Number(ref[1])) : null;
     if (ref && row && (row.state !== "assistant" || JSON.parse(row.origin).questionId !== ref[2]))
       throw new HttpError(400, `askOwner 里的 ${q.questionId}（T${row.seq}）已经处理过，本人回答不了。要本人决定的另一件事（比如给交办追加轮次）不带 questionId 问。`);
+  }
+  // “Waiting on the owner” with nothing asked while a delegation's question waits on the follow-up: the owner
+  // sees only askOwner (a round once wrote in its decisions that it had asked, and no card ever went out).
+  if (report.status === "needs-owner" && !report.askOwner.length) {
+    const carded = new Set(questionsForOwner(app, task).map(q => q.questionId));
+    const settled = new Set((report.answers ?? []).map(a => a.questionId));
+    const open = waitingTaskQuestions(app, task).filter(q => !carded.has(q.questionId) && !settled.has(q.questionId));
+    if (open.length)
+      throw new HttpError(400, `状态写的是等本人决定（needs-owner），askOwner 却是空的：本人只看得到 askOwner 里的问题，写在 decisions、progress 或你自己会话里的问不到本人。还在等你的下游问题：${
+        open.slice(0, 6).map(q => `T${q.seq}（${q.questionId}）「${q.title.slice(0, 40)}」`).join("、")}${open.length > 6 ? ` 等 ${open.length} 个` : ""}。要本人定的写进 askOwner 并带上它的 questionId，你能答的写进 answers。等的只是已经发出的方案卡、交付卡或问题卡时，状态不要写 needs-owner，在 progress 里写明在等哪一张。`);
   }
   const waiting = new Set(deliveriesForOwner(app, task).map(d => d.id));
   for (const id of report.askOwner.flatMap(q => q.deliveries ?? []))

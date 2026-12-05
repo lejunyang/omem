@@ -74,6 +74,27 @@ describe("分组", () => {
   });
 });
 
+describe("跟进角色", () => {
+  it("只拿到看 PR、看检查、看失败日志三个只读工具；插件停用时工具和那一节说明都没有", async () => {
+    const { prepareRun } = await import("../src/agents/runner.ts");
+    const { revokeToolToken } = await import("../src/agents/tools.ts");
+    app.baseUrl = "http://127.0.0.1:1";
+    const prepare = () => {
+      const prep = prepareRun(app, { actor: { role: "supervisor" }, spaceId: "personal", runId: null, scene: { chat: false, kind: "supervise" } });
+      revokeToolToken(prep.token);
+      return prep;
+    };
+    const on = prepare();
+    expect([...on.tools].filter((t) => t.startsWith("github_")).sort()).toEqual(["github_checks", "github_pull", "github_run"]);
+    expect(on.system).toContain("## 已经开了 PR 的交付");
+    await setPluginEnabled(app, "github", false);
+    const off = prepare();
+    expect([...off.tools].filter((t) => t.startsWith("github_"))).toEqual([]);
+    expect(off.system).not.toContain("已经开了 PR 的交付");
+    await setPluginEnabled(app, "github", true);
+  });
+});
+
 describe("插件声明分组", () => {
   it("分组要以插件 id 开头，不能占别人的组；声明的档位只种一次", async () => {
     const { mkdirSync, writeFileSync } = await import("node:fs");

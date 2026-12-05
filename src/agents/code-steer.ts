@@ -1,5 +1,5 @@
 import type { App } from "../core/app.ts";
-import { all, one } from "../core/db.ts";
+import { all, one, run } from "../core/db.ts";
 import { HttpError, newId, now, truncate, localStamp } from "../core/util.ts";
 import { addRunEvent, cancelRun, getRun, setRunOutput, updateQueuedRun, type Run } from "./runs.ts";
 import type { QuotaWait } from "./code-recovery.ts";
@@ -137,7 +137,7 @@ export function setRoundReview(app: App, runId: string, review: RoundReview) {
   const next = { ...((r.input.roundReview ?? {}) as RoundReview), ...review };
   // An empty tier is “back to choosing by the change”.
   if (!next.tier) delete next.tier;
-  app.db.prepare("update runs set input = json_set(input, '$.roundReview', json(?)) where id = ?").run(JSON.stringify(next), r.id);
+  run(app.db, "update runs set input = json_set(input, '$.roundReview', json(?)) where id = ?", JSON.stringify(next), r.id);
   return { runId: r.id, current, review: next };
 }
 

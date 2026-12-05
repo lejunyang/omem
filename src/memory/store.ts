@@ -240,7 +240,13 @@ export function updateMemoryText(app: App, id: string, patch: { content?: string
 /** Retrieval metadata leaves the version, review verdict and body vector intact. */
 export function addMemoryAsks(app: App, id: string, asks: string[]) {
   const m = getMemory(app, id);
-  const merged = cleanAsks([...(m.asks ?? []), ...asks], m.subject, 5);
+  return replaceMemoryAsks(app, id, [...(m.asks ?? []), ...asks]);
+}
+
+/** Replace questions without editing or creating a version of the memory itself. */
+export function replaceMemoryAsks(app: App, id: string, asks: string[]) {
+  const m = getMemory(app, id);
+  const merged = cleanAsks(asks, m.subject, 5);
   if (JSON.stringify(merged) === JSON.stringify(m.asks ?? [])) return m;
   run(app.db, "update memories set asks=?, updated_at=? where id=?", JSON.stringify(merged), now(), id);
   reindexMemory(app, id);
