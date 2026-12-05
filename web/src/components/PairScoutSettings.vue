@@ -9,9 +9,9 @@ import UiSegmented from "./UiSegmented.vue";
 import UiSelect from "./UiSelect.vue";
 
 /**
- * 设置 → 助手 → 自检与复盘 → 搭档：帮查 (`pairing.scout`, docs/v2/pairing.md): a second, cheap agent that
+ * 设置 → 助手 → 自检与复盘 → Pair：帮查 (`pairing.scout`, docs/v2/pairing.md): a second, cheap agent that
  * looks up what the answering one has not seen while it works. Which AI it uses is the role
- * `pair-scout` and the AI rules' 搭档 category: linked, not picked again here.
+ * `pair-scout` and the AI rules' Pair category: linked, not picked again here.
  */
 type Scout = { enabled: boolean; deliver: "hold" | "followup"; budgetSeconds: number; holdSeconds: number; maxNotes: number; channels: string[]; members: boolean };
 const DEFAULTS: Scout = { enabled: false, deliver: "followup", budgetSeconds: 60, holdSeconds: 30, maxNotes: 3, channels: ["web", "lark-p2p"], members: false };
@@ -21,8 +21,8 @@ const off = computed(() => !scout.value.enabled);
 const CHANNELS = [{ value: "web", label: "网页" }, { value: "lark-p2p", label: "飞书私聊" }, { value: "lark-group", label: "飞书群" }];
 const DELIVER = [{ value: "followup", label: "先发后补" }, { value: "hold", label: "查完再发" }] as const;
 const deliverHint = computed(() => scout.value.deliver === "hold"
-  ? "等搭档查完、助手看过它的提醒再发，回答最多晚下面设的秒数"
-  : "回答照常发，不变慢；搭档答完后才查到要紧的，偶尔多一条“补充”");
+  ? "等 Pair 查完、助手看过它的提醒再发，回答最多晚下面设的秒数"
+  : "回答照常发，不变慢；Pair 答完后才查到要紧的，偶尔多一条“补充”");
 
 function save(change: Partial<Scout>) {
   return saveConfig({ pairing: { ...(config.value.pairing ?? {}), scout: { ...scout.value, ...change } } });
@@ -53,8 +53,8 @@ function channels(v: string[]) {
 </script>
 
 <template>
-  <SetCard v-if="config" id="set-pairing" title="搭档：帮查" :keys="['pairing']">
-    <template #help>助手回答时，另起一个便宜的模型在旁边查它没看到的记忆、经验和以前的类似问题，查到了就带着出处递给它，用不用由助手决定。每个问题多一次短的运行，默认用省的那组 AI；用哪个 AI 在 Agent 页的 pair-scout 角色和设置里的 AI 规则（“搭档”这一类）里改。</template>
+  <SetCard v-if="config" id="set-pairing" title="Pair：帮查" :keys="['pairing']">
+    <template #help>助手回答时，另起一个便宜的模型在旁边查它没看到的记忆、经验和以前的类似问题，查到了就带着出处递给它，用不用由助手决定。每个问题多一次短的运行，默认用省的那组 AI；用哪个 AI 在 Agent 页的 pair-scout 角色和设置里的 AI 规则（“Pair”这一类）里改。</template>
     <template #aside>
       <RouterLink class="small" :to="{ path: '/agents', query: { tab: 'agents', role: 'pair-scout' } }">它用哪个 AI</RouterLink>
     </template>
@@ -79,6 +79,6 @@ function channels(v: string[]) {
     <SetRow label="成员自己的提问也跟" hint="成员用自己的 AI 登录时，帮查也用他的" :off="off">
       <UiCheckbox :model-value="scout.members" switch aria-label="成员自己的提问也跟" @change="(v) => save({ members: v })" />
     </SetRow>
-    <div class="set-pad"><p class="muted small">单个对话可以自己改：发 <code>/搭档 帮查</code> 打开，<code>/搭档 查完再发</code> 或 <code>/搭档 先发后补</code> 换发法，<code>/搭档 关</code> 关掉，只发 <code>/搭档</code> 看现在是什么。</p></div>
+    <div class="set-pad"><p class="muted small">单个对话可以自己改：发 <code>/pair 帮查</code> 打开，<code>/pair 查完再发</code> 或 <code>/pair 先发后补</code> 换发法，<code>/pair 关</code> 关掉，只发 <code>/pair</code> 看现在是什么。</p></div>
   </SetCard>
 </template>

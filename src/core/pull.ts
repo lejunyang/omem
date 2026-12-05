@@ -21,7 +21,7 @@ import { commitLibrary, git } from "./git.ts";
 import { listSpaces } from "./spaces.ts";
 import { columns, pauseImportedLongTasks, prepareData, pullTables, rewriteLibrary, type Row } from "./pull-data.ts";
 import { installRepositories, readManifest, registerPulledRepositories, relocate } from "./pull-repos.ts";
-import { sha256 } from "./util.ts";
+import { now, sha256 } from "./util.ts";
 import { PULL_PARTS, type Fetched, type PullPart } from "./pull-transfer.ts";
 export { fetchRemote, fetchPeer, snapshotStream, filesStream, parseParts, PULL_PARTS, PULL_PART_LABELS, type Fetched, type PullPart, type PullSelection } from "./pull-transfer.ts";
 
@@ -346,6 +346,9 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
           }
           run(db, "update or ignore item_materials set ref = ? where kind = 'source' and ref = ?", a.source_id, a.alias_id);
           run(db, "delete from source_routes where source_id = ?", a.alias_id);
+          // Their tombstone usually comes with the sources; one they have since purged does not.
+          const at = now();
+          if (run(db, "update sources set deleted_at = ?, updated_at = ? where id = ? and deleted_at is null", at, at, a.alias_id).changes && !opts.dryRun) reindexSource(app, a.alias_id);
         }
       }
       if (!opts.dryRun) copyArtifacts(db, join(dir, "runs"), app.runsDir);

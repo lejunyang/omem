@@ -51,7 +51,7 @@ it("gates by answer kind, origin, channel, length and member, allowing a convers
   expect(choose()).toBeNull();
   app.config.pairing.scout.channels.push("lark-group");
   expect(choose()).not.toBeNull();
-  t.settings.pairing.scout.enabled = false;
+  t.settings.pairing.scout!.enabled = false;
   app.config.pairing.scout.enabled = true;
   expect(choose()).toBeNull();
   app.db.close();
@@ -91,7 +91,7 @@ describe("paired conversation through ACP and MCP", async () => {
     const r = await begin("live", "@work-gate");
     await ready("live", "work"); await ready("live"); go("live");
     await vi.waitFor(() => expect(pairNotes(app, r.runId!)[0]?.state).toBe("delivered"), { timeout: 10_000 });
-    expect(readFileSync(join(home, "steer.jsonl"), "utf8")).toContain("搭档查到可能相关的");
+    expect(readFileSync(join(home, "steer.jsonl"), "utf8")).toContain("Pair 查到可能相关的");
     go("live", "work");
     expect((await waitForRun(app, r.runId!)).output.pairing).toMatchObject({ notes: 1, beforeAnswer: 1 });
     await settled(r.runId!);

@@ -95,7 +95,7 @@ omem lark kb list | discover | read [--limit 30]        # 查看飞书知识库�
 omem lark kb map <id> accept|map|create|ignore|pause …  # 处理某个飞书知识库的空间归属建议
 omem lark docs-refresh | docs-dedupe [--apply] | docs-missing | docs-check # 刷新文档素材、合并重复原件、重试缺失、检查更新
 omem lark user-permissions [--grant] | bot-permissions [--scan] # 检查并补齐个人 lark-cli 或机器人的飞书权限
-omem doubao status | login [--app <appId>] | send-test  # 查看豆包权限、设备码授权、给自己试发一条私聊并核对
+omem doubao status | auth [--app <appId>] | send-test  # 查看豆包权限、设备码授权、给自己试发一条私聊并核对
 ```
 
 ### 插件、复盘与可选组件安装
@@ -119,6 +119,7 @@ omem replay [list] | omem replay run [--run <id>] [--axis K1] # 查看夜间复�
 omem eval [list] | omem eval add --run <id>              # 看题和最近的评测；默认收整段会话
 omem eval add --run <id> --scope turn                   # 只收这一轮；收整段时可用 --from <id> --to <id> 改起止
 omem eval run --set default --config "" --config "ai=<后端>,<模型>" # 同一批题在几个配置下并排重答（配置还可写 role=、skill=、note=）
+omem eval run --config "pairing=off" --config "pairing=scout;pair-ai=<后端>,<模型>,low" # 对比独立帮查，查完后用最终回答打分
 omem eval show <评测id> --compare A,B                    # 逐题对照两个配置；omem eval case <题id> 看冻结的材料
 omem eval retrieval [--no-rerank] [--rerank-model <id>]  # 不起 Agent，只看当时引用的证据在现在的检索里排第几
 omem decision report [--days N]                         # 查看各决策场景的门槛表现与 AI 组选型完成率

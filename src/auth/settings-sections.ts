@@ -14,8 +14,8 @@ export const settingSections = {
   language: "system", concurrency: "ai", interactiveConcurrency: "ai", dream: "assistant", sessions: "ai",
   agents: "ai", review: "assistant", approvals: "security", asks: "assistant", archive: "knowledge",
   security: "security", credentials: "security", ide: "system", preview: "system", node: "channels", backups: "channels",
-  wiki: "knowledge", replies: "assistant", notes: "knowledge", memory: "knowledge", embeddings: "knowledge",
-  search: "knowledge", rerank: "knowledge", documents: "knowledge", ai: "ai", guard: "security",
+  wiki: "knowledge", replies: "assistant", notes: "knowledge", citations: "knowledge", memory: "knowledge", embeddings: "knowledge",
+  web: "ai", search: "knowledge", rerank: "knowledge", documents: "knowledge", ai: "ai", guard: "security",
   lark: "channels", telegram: "channels", mentions: "assistant", notify: "assistant", mcp: "ai",
   quality: "assistant", heartbeat: "assistant", feedback: "assistant", agentSkills: "ai",
   replay: "assistant", items: "assistant", studies: "assistant", flows: "assistant", workLines: "assistant",
@@ -33,6 +33,7 @@ export const sectionByPath: Record<string, Section> = {
 
 // Identity, credentials, command execution and network destinations stay under the owner's control.
 export const ownerControls: Record<string, string[]> = {
+  "web": ["GET /api/web/settings", "PUT /api/web/settings", "PUT /api/web/providers/:id/key", "POST /api/web/providers/:id/test"],
   "plugins.telemetry": ["PUT /api/plugins/:id/telemetry"],
   "workHours": ["PUT /api/work-hours", "POST /api/work-hours/refresh"],
   "mentions.reply": [
@@ -240,6 +241,17 @@ export function settingsPatch(config: Config, body: unknown): Values {
   const result = { ...config };
   for (const [key, val] of Object.entries(body)) {
     if (!Object.hasOwn(settingSections, key)) throw new HttpError(400, `不认识的设置：${key}`);
+    if (key === "pairing" && object(val)) {
+      const merged: Values = { ...config.pairing, ...val };
+      for (const part of ["scout", "check", "watch"] as const) {
+        if (object(val[part])) merged[part] = { ...config.pairing[part], ...val[part] };
+      }
+      // Old clients echo fixed presets; an explicit custom preset keeps its independent switches.
+      const switchesChanged = (["scout", "check", "watch"] as const).some(p => object(val[p]) && typeof val[p].enabled === "boolean" && val[p].enabled !== config.pairing[p].enabled);
+      if ((!Object.hasOwn(val, "preset") || (val.preset !== "custom" && val.preset === config.pairing.preset)) && switchesChanged) delete merged.preset;
+      Object.assign(result, { pairing: merged });
+      continue;
+    }
     if ((splitRoots.has(key) || key === "node") && object(val)) {
       const merged = { ...(config[key as keyof Config] as Values), ...val };
       if (key === "longTasks" && object(val.auto)) merged.auto = { ...config.longTasks.auto, ...val.auto };

@@ -524,7 +524,7 @@ export function crossCheck(a: ArmCheck, b: ArmCheck) {
 // ------------------------------------------------------------------ arms
 
 /** A child run of the replay, run right here (not through the queue, which the replay itself holds a slot of). */
-export function childRun(app: App, parentId: string | undefined, kind: "replay-arm" | "replay-judge" | "eval-arm" | "eval-judge", title: string, spaceId: string, input: Record<string, unknown>) {
+export function childRun(app: App, parentId: string | undefined, kind: "replay-arm" | "replay-judge" | "eval-arm" | "eval-judge" | "pair-scout", title: string, spaceId: string, input: Record<string, unknown>) {
   const r = createRun(app, { kind, spaceId, title: truncate(title, 80), input, parentId });
   run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
   app.emit({ type: "run", runId: r.id, status: "running" });

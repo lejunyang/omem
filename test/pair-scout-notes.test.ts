@@ -39,7 +39,7 @@ it("delivers a sourced note at the worker's next tool call and backfills use", a
   const ref = `src:${source("refund").id}`;
   expect(await note(ref)).toContain("已记下");
   expect(pairNotes(app, work.id)[0]).toMatchObject({ state: "late", delivered_at: null });
-  expect(takeSteering(app, work.id)).toContain(`搭档查到可能相关的：退款口径限制为七天（${ref}）。供参考，用不上就不用。`);
+  expect(takeSteering(app, work.id)).toContain(`Pair 查到可能相关的：退款口径限制为七天（${ref}）。供参考，用不上就不用。`);
   expect(takeSteering(app, work.id)).toBeNull();
   recordSearchOpen(app, work.id, ref);
   recordSearchCites(app, work.id, `[退款口径](${ref}#L1-L1)`);

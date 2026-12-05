@@ -47,7 +47,8 @@ export function eventKind(e: PhaseEvent): SegmentKind | "verify-side" | null {
 /** The session an event is part of; null for host lines. */
 export function sessionOf(e: PhaseEvent): SessionKey | null {
   const d = e.data ?? {};
-  if (!d.phase) return null;
+  // The host's record of an omem tool call carries its own `phase` (start / end), not a session's.
+  if (!d.phase || e.type === "tool-call") return null;
   if (d.phase === "reviewer") return `${d.verify ? "verify" : "check"}:${d.check ?? ""}`;
   return d.phase;
 }

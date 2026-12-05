@@ -143,6 +143,9 @@ export type AgentRoundInput = {
   queuedBy?: string | null;
   /** Tools lent for this round only, checked against the lender's own (tools.ts lendTools). */
   extraTools?: string[];
+  /** A completed external operation continues this worker with the same permission ceiling. */
+  resumeFromRun?: string;
+  denyTools?: string[];
 };
 
 /** Keep a supervisor's handoffs in its confirmed work topic. Reports return through onWorkRunSettled. */
@@ -165,6 +168,15 @@ export function queueSupervisedAgent(app: App, runId: string, round: AgentRoundI
   });
 }
 
+/** A finished external result can still be received by this task's follow-up. */
+export class AgentWorkBudgetError extends Error {
+  readonly taskId: string;
+  constructor(taskId: string, reason: string) {
+    super(reason);
+    this.taskId = taskId;
+  }
+}
+
 /** Queue the next agent round inside an existing work conversation. */
 export function queueAgentRound(app: App, work: AgentWork, a: AgentRoundInput, longTaskId?: string): string {
   return withinTx(app.db, () => {
@@ -173,14 +185,14 @@ export function queueAgentRound(app: App, work: AgentWork, a: AgentRoundInput, l
     const task = longTaskId ? getLongTask(app, longTaskId) : autoFollowFor(app, "agentWork", work.askRunId);
     if (task) {
       const stop = workBudgetStop(app, task);
-      if (stop) throw new Error(stop);
+      if (stop) throw new AgentWorkBudgetError(task.id, stop);
     }
     const r = createRun(app, {
       kind: "agent",
       spaceId: a.spaceId ?? getThread(app, work.workConversationId).spaceId,
       title: truncate(`${a.agent}：${a.task.split("\n")[0]}`, 80),
       userId: a.assistantScope.userId,
-      input: { ...(longTaskId ? { longTaskId } : {}), ...(a.boardDevice ? { boardDevice: a.boardDevice } : {}), ...(a.taskId ? { boardTaskId: a.taskId } : {}), spaces: a.assistantScope.readScope ?? a.assistantScope.spaces, spec: a.agent, task: a.task, execution: a.execution, assistantScope: a.assistantScope, threadId: work.workConversationId, agentWorkId: work.askRunId, ...(a.queuedBy ? { queuedBy: a.queuedBy } : {}), ...(a.extraTools?.length ? { extraTools: a.extraTools } : {}) },
+      input: { ...(a.resumeFromRun ? { resumeFromRun: a.resumeFromRun, wake: true } : {}), ...(a.denyTools?.length ? { denyTools: a.denyTools } : {}), ...(longTaskId ? { longTaskId } : {}), ...(a.boardDevice ? { boardDevice: a.boardDevice } : {}), ...(a.taskId ? { boardTaskId: a.taskId } : {}), spaces: a.assistantScope.readScope ?? a.assistantScope.spaces, spec: a.agent, task: a.task, execution: a.execution, assistantScope: a.assistantScope, threadId: work.workConversationId, agentWorkId: work.askRunId, ...(a.queuedBy ? { queuedBy: a.queuedBy } : {}), ...(a.extraTools?.length ? { extraTools: a.extraTools } : {}) },
       parentId: work.askRunId,
     });
     recordAgentRound(app, work, r.id, a.agent);

@@ -1,12 +1,18 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { setKey } from "../src/core/ai-keys.ts";
 import { setDecisionFetchForTests } from "../src/core/decision.ts";
-import { allProfiles } from "../src/core/config.ts";
+import { agentProfileSchema, allProfiles } from "../src/core/config.ts";
+import { chooseAI, type ChoiceRecord } from "../src/agents/choose-ai.ts";
+import { policyScope } from "../src/agents/ai-policy.ts";
+import { DOUBAO_SCOPES, saveDoubaoToken } from "../src/agents/doubao.ts";
+import { closeVault, storeConnection } from "../src/auth/vault.ts";
+import { setFeatureOff } from "../src/auth/connections.ts";
 import { downReason, noteFailure } from "../src/agents/capacity.ts";
-import { noteRateLimit } from "../src/agents/quota.ts";
+import { loadAvoid, noteRateLimit, refreshQuota } from "../src/agents/quota.ts";
+import { declarePluginBackends, registerPluginBackends } from "../src/agents/catalog.ts";
 import { receive } from "../src/agents/inbox.ts";
 import { runEvents, waitForRun } from "../src/agents/runs.ts";
 import { breakdownKind, isBackendDown, runRole } from "../src/agents/runner.ts";
@@ -37,6 +43,84 @@ function withDecision(app: App, answer: (body: any) => unknown, status = 200) {
 const statuses = (events: AgentEvent[]) => events.filter((e) => e.type === "status").map((e) => (e as { text: string }).text);
 
 describe("choosing the AI before a run", () => {
+  it.each(["group-no-token", "group-feature-off", "routing-no-token"] as const)("keeps the writing group's local order and records missing Doubao authorization: %s", async mode => {
+    const app = testApp();
+    try {
+      const first = fakeAgent("local-first"), current = fakeAgent("local-current");
+      const cloud = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" });
+      app.config.lark.appId = "demo";
+      if (mode === "group-feature-off") {
+        storeConnection(app, { userId: "owner", provider: "lark", accountId: "owner", accountName: "用户 A", scopes: DOUBAO_SCOPES, accessToken: "fake-owner-token", expiresIn: 7200 });
+        setFeatureOff(app, "owner", "lark", "doubao", true);
+      }
+      app.config.agents.profiles = [current, cloud, first];
+      app.config.agents.routing.automatic = true;
+      app.config.agents.routing.candidates = mode === "routing-no-token" ? [{ profile: cloud.id, when: "写作" }] : [];
+      app.config.agents.groups.push({ id: "writing-test", name: "写作组", items: [
+        ...(mode === "routing-no-token" ? [] : [{ profile: cloud.id }]),
+        { profile: first.id }, { profile: current.id },
+      ] });
+      app.config.agents.policy.classes.writing = { use: ["writing-test"], deny: [], strict: true, order: "fixed", said: [] };
+      const records: ChoiceRecord[] = [];
+      const result = await chooseAI(app, { scope: policyScope(app, undefined, undefined, { class: "writing" }),
+        current, scene: "tasks", who: "assistant", task: "整理文章", userId: "owner", onRecord: r => records.push(r),
+      });
+      expect(result?.order.map(p => p.id)).toEqual([first.id, current.id]);
+      expect(result?.pick?.profile).toBe(first.id);
+      expect(records).toHaveLength(1);
+      expect(records[0].order).toEqual(["local-first · m1", "local-current · m1"]);
+      expect(records[0].excluded).toEqual([expect.stringMatching(/cloud.*没有授权豆包云端 AI/)]);
+    } finally { closeVault(app.home); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  });
+
+  it.each(["class", "authorization", "tools", "class-before-tools"] as const)("records the actual reason a candidate was left out: %s", async why => {
+    const app = testApp();
+    try {
+      const current = fakeAgent("local");
+      const cloud = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" });
+      app.config.lark.appId = "demo";
+      if (why !== "authorization") saveDoubaoToken(app.home, { appId: "demo", accessToken: "fake", expiresAt: new Date(Date.now() + 7200_000).toISOString(), savedAt: "" });
+      app.config.agents.profiles = [current, cloud];
+      app.config.agents.routing.automatic = true;
+      app.config.agents.routing.choose.tasks = "always";
+      app.config.agents.routing.candidates = [{ profile: cloud.id, when: "写作" }];
+      const scope = policyScope(app, undefined, undefined, { class: why.startsWith("class") ? "agents" : "chat" });
+      const records: ChoiceRecord[] = [];
+      expect(await chooseAI(app, { scope, current, scene: "tasks", who: "assistant", task: "任务",
+        accepts: why.includes("tools") ? p => p.id !== cloud.id : undefined,
+        onRecord: r => records.push(r),
+      })).toBeNull();
+      expect(records).toHaveLength(1);
+      expect(records[0].outcome).toBe("skipped");
+      const left = records[0].left?.join("\n");
+      expect(left).toContain(why.startsWith("class") ? "不接" : why === "authorization" ? "没有授权豆包云端 AI" : "本次任务需要 omem 工具");
+      if (why !== "tools") expect(left).not.toContain("本次任务需要 omem 工具");
+    } finally { closeVault(app.home); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  });
+
+  it("records the current backend's class restriction before its tool restriction", async () => {
+    const app = testApp();
+    try {
+      const current = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" });
+      const local = fakeAgent("local");
+      app.config.lark.appId = "demo";
+      saveDoubaoToken(app.home, { appId: "demo", accessToken: "fake", expiresAt: new Date(Date.now() + 7200_000).toISOString(), savedAt: "" });
+      app.config.agents.profiles = [current, local];
+      app.config.agents.routing.automatic = true;
+      app.config.agents.routing.choose.tasks = "decision";
+      app.config.agents.routing.candidates = [{ profile: local.id, when: "任务" }];
+      const bodies = withDecision(app, () => ({ answers: [{ type: "choice", name: "q", choice: "c1", probabilities: [] }] }));
+      const records: ChoiceRecord[] = [];
+      const result = await chooseAI(app, { scope: policyScope(app, undefined, undefined, { class: "agents" }), current, scene: "tasks", who: "assistant", task: "任务",
+        accepts: p => p.id === local.id, onRecord: r => records.push(r),
+      });
+      expect(result?.order.map(p => p.id)).toEqual([local.id]);
+      expect(bodies[0].questions[0].choices.map((c: { value: string }) => c.value)).toEqual(["c1"]);
+      expect(records[0].left?.join("\n")).toContain("不接");
+      expect(records[0].left?.join("\n")).not.toContain("本次任务需要 omem 工具");
+    } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  });
+
   it("asks the decision model among the candidates, and keeps the run's own AI when choice is off or fails", async () => {
     const app = testApp();
     app.baseUrl = "http://127.0.0.1:1";
@@ -286,6 +370,47 @@ describe("moving on when a backend breaks down", () => {
     } finally {
       releaseAll();
       server.close();
+    }
+  }, 60_000);
+
+  it.each([
+    { next: "cold", expected: "cold" },
+    { next: null, expected: "hot" },
+    { next: "unavailable", expected: "hot" },
+  ])("uses a low-load fallback after the healthy primary crashes (next: $next)", async ({ next, expected }) => {
+    const home = mkdtempSync(join(tmpdir(), "omem-load-fallback-"));
+    const loadSource = "sample-load:backend";
+    declarePluginBackends("sample-load", "示例负载", [{ id: "backend", name: "示例", command: process.execPath, quota: {
+      command: process.execPath, args: ["-e", "console.log(process.env.SAMPLE_LOAD)"], soft: true,
+      mapping: { items: ["models"], model: ["id"], usedPercent: ["usage"], resetsAt: ["reset"], resetUnit: "seconds", windowMinutes: 1440, loadPercent: ["load"] },
+    } }]);
+    const unregister = registerPluginBackends("sample-load");
+    const loadEnv = { FAKE_MODE: "thread", FAKE_LEGACY: "1", SAMPLE_LOAD: JSON.stringify({ models: [{ id: "m1", load: 133 }, { id: "m2", load: 10 }] }) };
+    const hot = { ...fakeAgent("hot"), source: loadSource, env: loadEnv };
+    const cold = { ...fakeAgent("cold"), source: loadSource, model: "m2", env: loadEnv };
+    writeFileSync(join(home, "config.json"), JSON.stringify({ agents: {
+      default: "primary", routing: { automatic: false },
+      fallback: [{ profile: "hot" }, ...(next ? [{ profile: next }] : [])],
+      capacity: { limits: next === "unavailable" ? [{ profile: next, max: 0 }] : [] },
+      profiles: [fakeAgent("primary", { FAKE_DIE: "1" }), hot, cold, fakeAgent("unavailable")],
+    } }));
+    const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+    try {
+      const profile = allProfiles(app.config).find(p => p.id === "hot")!;
+      await refreshQuota(app, profile, 0);
+      expect(loadAvoid(app, profile)).toContain("133%");
+      const { runId } = await receive(app, { channel: "web", chatId: "load-fallback", text: "你好", mergeMs: 0 });
+      const result = await waitForRun(app, runId!);
+      expect(result.error).toBeNull();
+      expect(result.profileId).toBe(expected);
+      const failovers = runEvents(app, runId!).flatMap(e => e.type === "status" && (e.data as { failover?: unknown }).failover ? [e.data] : []);
+      expect(failovers).toHaveLength(1);
+      expect(failovers[0]).toMatchObject({ failover: { from: "primary · m1", to: `${expected} · ${expected === "cold" ? "m2" : "m1"}` } });
+    } finally {
+      releaseAll();
+      await server.close();
+      unregister();
+      declarePluginBackends("sample-load", "示例负载", []);
     }
   }, 60_000);
 

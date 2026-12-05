@@ -33,11 +33,13 @@ import { ASSIGNED_SWEEP_RULE, isAssignedSweepRule, notifyAssignedSweep } from ".
 import { listItems, upsertItem, UTC } from "../items/store.ts";
 import { syncDirectorySpace } from "../sources/import.ts";
 import { appendToSource, getSource, ingestedTo, markIngestedTo, sourceLineCount, sourceText } from "../sources/store.ts";
-import { folderOverview, listPages, organizeNeeds, pageExists, syncWiki } from "../wiki/store.ts";
+import { folderOverview, listPages, organizeNeeds, pageExists, staleDetail, syncWiki } from "../wiki/store.ts";
+import { citeChanges, citeChangesText, citedForReview, type CiteChange } from "../sources/cite-anchors.ts";
 import { runCodeTask } from "./code.ts";
 import { deliverToThread, receive, replyAddress } from "./inbox.ts";
 import { homeFor } from "./home.ts";
 import { resolveRunProfile, runRole } from "./runner.ts";
+import { delegatableRole, isBuiltinRole } from "./builtin-roles.ts";
 import { replyOf } from "./types.ts";
 import { quietReason } from "./quiet.ts";
 import { recheckAnswer } from "./awareness.ts";
@@ -54,6 +56,7 @@ import { addRunEvent, createRun, getRun, listRuns, registerRequeueHook, ResumeAf
 import { recordRunStart } from "./run-scope.ts";
 import { aiLoginWait } from "./credential-wait.ts";
 import { markReviewed, similarMemories, spacesWithUnreviewed, unreviewedMemories } from "../memory/quality.ts";
+import { getMemory } from "../memory/store.ts";
 import { relationCandidates } from "../core/space-candidates.ts";
 import { nearMemories, sameTopicPairs } from "../memory/passive.ts";
 import { expireWorkFiles } from "../sources/work.ts";
@@ -419,7 +422,9 @@ async function runAgentTask(ctx: RunContext) {
   if (consultOf !== undefined) throw new Error("请教在服务重启时中断，提问的一方已经结束");
   if ((ctx.run.input as { helperOf?: string }).helperOf) return (await import("./code-helpers.ts")).resumeHelper(ctx);
   if ((ctx.run.input as { secondLookOf?: string }).secondLookOf) return (await import("./code-overlap.ts")).resumeLook(ctx);
-  const spec = name === "assistant" ? undefined : readAgentSpec(ctx.app, name);
+  if (isBuiltinRole(name) && !delegatableRole(name)) throw new Error("这个内置角色只用于宿主流程，不能作为独立任务运行");
+  const role = delegatableRole(name) ? name : "assistant";
+  const spec = isBuiltinRole(name) ? undefined : readAgentSpec(ctx.app, name);
   if (!spec && !assistantScope) throw new Error("临时助手任务缺少调用者权限范围");
   // A round of multi-agent work: the agent continues its own session from its last round in this
   // work, and is told what happened in the work since (the owner's words, other agents' reports).
@@ -443,7 +448,7 @@ async function runAgentTask(ctx: RunContext) {
     if (work) {
       const prev = [...work.rounds].reverse().find((x) => x.agent === name && x.runId !== ctx.run.id && x.status === "done");
       const previous = prev ? getRun(ctx.app, prev.runId) : undefined;
-      const expected = resolveRunProfile(ctx.app, { actor: spec ? { spec } : { role: "assistant" }, ...executionArgs(execution) });
+      const expected = resolveRunProfile(ctx.app, { actor: spec ? { spec } : { role }, ...executionArgs(execution) });
       const ai = { profile: expected.id, model: expected.model, effort: expected.effort };
       const compatible = previous?.output.ai ? JSON.stringify(previous.output.ai) === JSON.stringify(ai) : previous?.profileId === expected.id && !previous.input.execution && !execution;
       resumeSessionId = compatible && JSON.stringify(previous?.input.assistantScope) === JSON.stringify(assistantScope) ? previous?.output.sessionId as string | undefined : undefined;
@@ -466,7 +471,7 @@ async function runAgentTask(ctx: RunContext) {
   const device = ctx.run.input.boardDevice as import("./work-device.ts").BoardDevice | undefined;
   const go = (resume?: string, turnTask = fullTask, stageKey = "agent/task") =>
     runRole(ctx.app, {
-      role: "assistant",
+      role,
       spec,
       stageKey,
       ...(device?.mode === "borrow" ? { borrow: { device: device.device, backend: device.backend! }, boardAccess: "read", requiredTools: ["read_source"] } : {}),
@@ -1174,16 +1179,38 @@ export function scheduleMemoryReview(app: App) {
     add(r.space_id, r.n, one<{ at: string | null }>(app.db, "select min(created_at) at from memories where status = 'active' and created_by = 'agent' and reviewed_at is null and space_id = ?", r.space_id)?.at ?? null);
   for (const r of all<{ space_id: string; n: number; oldest: string | null }>(app.db, "select space_id, count(*) n, min(at) oldest from shadow_writes where verdict is null and tool in ('remember','supersede') and space_id is not null group by space_id"))
     add(r.space_id, r.n, r.oldest);
+  // Memories whose cited passage changed (docs/v2/cite-anchors.md §4), within the day's allowance. Chosen
+  // here and named in the run's input, so runs queued together cannot overrun the allowance.
+  const cited = new Map<string, string[]>();
+  for (const c of citedForReview(app, cfg.citedPerDay - citedToday(app))) {
+    cited.set(c.spaceId, [...(cited.get(c.spaceId) ?? []), c.id]);
+    // A new one not reviewed yet is counted above already.
+    if (!one(app.db, "select 1 from memories where id = ? and created_by = 'agent' and reviewed_at is null", c.id)) add(c.spaceId, 1, c.at);
+  }
   return [...spaces]
     .filter(([spaceId, s]) => reviewDue(app, "memory-review", spaceId, s.n, s.oldest, cfg))
-    .map(([spaceId, s]) => createRun(app, { kind: "memory-review", spaceId, title: `复核新记忆（${s.n}）` }));
+    .map(([spaceId, s]) => {
+      const ids = cited.get(spaceId) ?? [];
+      return createRun(app, { kind: "memory-review", spaceId, title: ids.length ? `复核记忆（${s.n}，其中 ${ids.length} 条引用的原件变了）` : `复核新记忆（${s.n}）`, input: ids.length ? { cited: ids } : {} });
+    });
+}
+
+/** How many memories were sent back to review in the last 24 hours because what they cite changed. */
+function citedToday(app: App) {
+  const since = new Date(Date.now() - 86_400_000).toISOString();
+  return all<{ input: string }>(app.db, "select input from runs where kind = 'memory-review' and created_at >= ?", since)
+    .reduce((n, r) => n + (json<{ cited?: string[] }>(r.input, {}).cited?.length ?? 0), 0);
 }
 
 registerHandler("memory-review", async (ctx) => {
   const app = ctx.app;
   const cfg = app.config.memory.review;
   const spaceId = ctx.run.spaceId!;
-  const mems = unreviewedMemories(app, spaceId, cfg.batch);
+  // Memories sent back because a passage they cite changed (scheduleMemoryReview chose them): those still so.
+  const named = new Set((ctx.run.input as { cited?: string[] }).cited ?? []);
+  const cited = named.size ? citedForReview(app, 500, spaceId).filter((c) => named.has(c.id)).map((c) => getMemory(app, c.id)) : [];
+  const citedIds = new Set(cited.map((m) => m.id));
+  const mems = [...cited, ...unreviewedMemories(app, spaceId, cfg.batch).filter((m) => !citedIds.has(m.id)).slice(0, Math.max(0, cfg.batch - cited.length))];
   const proposals = all<{ id: string; tool: string; args: string }>(
     app.db,
     "select id, tool, args from shadow_writes where verdict is null and tool in ('remember','supersede') and space_id = ? order by at limit ?",
@@ -1191,6 +1218,7 @@ registerHandler("memory-review", async (ctx) => {
     Math.max(0, cfg.batch - mems.length),
   );
   if (!mems.length && !proposals.length) return { quiet: true, summary: "没有待复核的记忆" };
+  const startedAt = now();
   // Blind and mixed: the reviewer must not know which backend/model wrote what.
   // What nightly replay found about them (agents/replay.ts): taken away and the answer got better (sent
   // back for review, review_note says so) or worse (helped). The reviewer sees it before retracting.
@@ -1200,10 +1228,10 @@ registerHandler("memory-review", async (ctx) => {
     return [note?.startsWith("复盘 ") ? `夜间复盘：${note}` : note?.startsWith("回扫 ") ? note : "", helped.get(id) ? `夜间复盘里帮上过忙 ${helped.get(id)} 次（去掉后答得更差）` : ""].filter(Boolean).join("；");
   };
   const entries = [
-    ...mems.map((m) => ({ id: m.id, kind: m.kind, subject: m.subject, content: m.content, refs: m.sourceRefs, replaces: m.supersedes, replay: replayNote(m.id) })),
+    ...mems.map((m) => ({ id: m.id, kind: m.kind, subject: m.subject, content: m.content, refs: m.sourceRefs, replaces: m.supersedes, replay: replayNote(m.id), changes: citedIds.has(m.id) ? citeChanges(app, `mem:${m.id}`) : [] })),
     ...proposals.map((p) => {
       const a = json<Record<string, any>>(p.args, {});
-      return { id: p.id, kind: a.kind ?? "(更正)", subject: a.subject ?? "", content: String(a.content ?? ""), refs: (a.source_refs ?? []) as string[], replaces: a.memory_id ?? null, replay: "" };
+      return { id: p.id, kind: a.kind ?? "(更正)", subject: a.subject ?? "", content: String(a.content ?? ""), refs: (a.source_refs ?? []) as string[], replaces: a.memory_id ?? null, replay: "", changes: [] as CiteChange[] };
     }),
   ].sort(() => Math.random() - 0.5);
   // Related spaces: the reviewer may read them and sees what they already hold on the same thing.
@@ -1216,7 +1244,7 @@ registerHandler("memory-review", async (ctx) => {
     `空间 ${spaceId} 里待复核的 ${entries.length} 条：`,
     ...entries.map(
       (e) =>
-        `- ${e.id} [${e.kind}]${e.subject ? ` ${e.subject}：` : " "}${e.content}\n  来源：${e.refs.join(", ") || "（无）"}${e.replaces ? `；更正自 ${e.replaces}` : ""}${e.content.length > app.config.memory.longChars ? `；${e.content.length} 字，较长：看是否是几条独立结论（split）` : ""}${e.replay ? `\n  ${e.replay}` : ""}${alikeIn(e)}`,
+        `- ${e.id} [${e.kind}]${e.subject ? ` ${e.subject}：` : " "}${e.content}\n  来源：${e.refs.join(", ") || "（无）"}${e.replaces ? `；更正自 ${e.replaces}` : ""}${e.content.length > app.config.memory.longChars ? `；${e.content.length} 字，较长：看是否是几条独立结论（split）` : ""}${e.replay ? `\n  ${e.replay}` : ""}${alikeIn(e)}${e.changes.length ? `\n  复核过，现在送回来是因为引用的原件变了（照现在的原件判断：仍成立 keep，说法要改 rewrite，不再成立 retract）：\n${citeChangesText(e.changes, "  ")}` : ""}`,
     ),
     ...(related.length ? [`\n相关空间：${related.join("、")}。可以用 recall / search 查它们，但只能处理本空间的这几条。`] : []),
   ].join("\n");
@@ -1238,12 +1266,12 @@ registerHandler("memory-review", async (ctx) => {
   // Whatever the reviewer left without a verdict is not picked up again and again.
   let skipped = 0;
   for (const m of mems)
-    if (!one(app.db, "select 1 from memories where id = ? and reviewed_at is not null", m.id)) {
+    if (!one(app.db, "select 1 from memories where id = ? and reviewed_at >= ?", m.id, startedAt)) {
       markReviewed(app, m.id, "unclear", "复核没有给出结论", { agentProfile: r.profileId });
       skipped++;
     }
   for (const p of proposals) run(app.db, "update shadow_writes set verdict = 'unclear' where id = ? and verdict is null", p.id);
-  return { reviewed: entries.length, skipped, summary: r.text.trim() };
+  return { reviewed: entries.length, skipped, ...(cited.length ? { cited: cited.length } : {}), summary: r.text.trim() };
 });
 
 // ------------------------------------------------------------ memory folders
@@ -1556,14 +1584,16 @@ export type PageBrief = { slug: string; title: string; kind: string; question: s
 // The writer writes, the wiki-checker role checks before the page is saved, the writer revises (wiki/verify.ts).
 registerHandler("wiki-write", async (ctx) => (await import("../wiki/verify.ts")).writeAndVerify(ctx));
 
-/** Pages whose cited originals changed since they were written. */
+/** Pages whose cited originals changed since they were written (wiki/store.ts staleDetail: the cited passage, not just the file). */
 export function stalePages(app: App, spaceId: string) {
-  return all<{ page_id: string; uris: string }>(
-    app.db,
-    `select c.page_id, group_concat(distinct s.uri) uris from page_cites c join sources s on s.id = c.source_id
-     join pages p on p.id = c.page_id where p.space_id = ? and (s.hash != c.hash or s.deleted_at is not null) group by c.page_id`,
-    spaceId,
-  );
+  return staleDetail(app, spaceId).map((p) => ({ page_id: `${spaceId}/${p.slug}`, uris: p.sources.map((s) => s.uri).join(",") }));
+}
+
+/** What a wiki-lint run is told about one stale page: its changed sources and, for each cited passage that changed, what it was and what is there now. */
+export function staleBrief(app: App, pageId: string, uris: string) {
+  const changes = citeChanges(app, `page:${pageId}`);
+  const head = `- ${pageId.split("/").slice(1).join("/")}：${uris}`;
+  return changes.length ? `${head}\n  变了的引用（行号是页面里写的；核对后说法仍成立用 confirm_page，不成立就改写）：\n${citeChangesText(changes, "  ")}` : head;
 }
 
 registerHandler("wiki-lint", async (ctx) => {
@@ -1577,7 +1607,7 @@ registerHandler("wiki-lint", async (ctx) => {
   const stale = stalePages(ctx.app, spaceId).filter(s => !selected || selected.has(s.page_id.slice(spaceId.length + 1)));
   if (!stale.length && !recheck.length) return { quiet: true, summary: "没有受影响的页面" };
   const task = [
-    stale.length ? `受影响的页面与变化的原件：\n${stale.map((s) => `- ${s.page_id.split("/").slice(1).join("/")}：${s.uris}`).join("\n")}` : "",
+    stale.length ? `受影响的页面与变化的原件：\n${stale.map((s) => staleBrief(ctx.app, s.page_id, s.uris)).join("\n")}` : "",
     recheck.length ? `需复查的页面：对照它引用的原件和最近的材料逐段核对，过时的改掉或标出：\n${recheck.map((p) => `- ${p.page}：${p.note}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
   const r = await agent(ctx, "wiki-linter", spaceId, task);

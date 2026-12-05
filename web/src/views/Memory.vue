@@ -7,12 +7,15 @@ import MemoryFolderTree, { type FolderSelection } from "../components/MemoryFold
 import Icon from "../components/Icon.vue";
 import UiSegmented from "../components/UiSegmented.vue";
 import VirtualList from "../components/VirtualList.vue";
+import { useCiteMarks } from "../lib/cite-marks";
 import UiSelect from "../components/UiSelect.vue";
 import { confirmDialog, promptDialog } from "../lib/dialog";
 import { fmtTime, memoryKindLabel, openCitation, relTime, runKindLabel, state, statusLabel, toast } from "../store";
 
 const tab = ref<"list" | "quality" | "recall" | "gaps">("list");
 const memories = ref<Memory[]>([]);
+/** Memories whose cited originals changed or are gone get a mark (docs/v2/cite-anchors.md §5). */
+const citeMarks = useCiteMarks(() => memories.value.filter((m) => m.status === "active").map((m) => `mem:${m.id}`));
 const loading = ref(false);
 const q = ref("");
 const kind = ref("");
@@ -423,6 +426,7 @@ const verdictClass = (v: string | null) => (v === "keep" ? "ok" : v === "retract
               <MemoryCard
                 :key="r.m.id"
                 :m="r.m"
+                :cites="citeMarks[`mem:${r.m.id}`]"
                 movable
                 @tag="tag = $event"
                 @history="openCitation({ kind: 'memory', id: $event.id }, true)"
@@ -550,7 +554,7 @@ const verdictClass = (v: string | null) => (v === "keep" ? "ok" : v === "retract
         <template v-if="gaps.retracted.length">
           <h2 class="section-title">复核撤回的记忆</h2>
           <div v-for="g in gaps.retracted" :key="g.id" class="rej">
-            <p class="content"><MemoryText :text="g.content" /></p>
+            <p class="content"><MemoryText :text="g.content" :holder="`mem:${g.id}`" /></p>
             <p v-if="g.note" class="content muted-ink">{{ g.note }}</p>
           </div>
         </template>
@@ -615,7 +619,7 @@ const verdictClass = (v: string | null) => (v === "keep" ? "ok" : v === "retract
                 <p v-if="!c.live.length && !c.rejected.length" class="muted small">没有写记忆</p>
                 <div v-for="m in c.live" :key="m.id" class="prop">
                   <span v-if="m.review_verdict" class="badge" :class="verdictClass(m.review_verdict)">{{ reviewLabel[m.review_verdict] ?? m.review_verdict }}</span>
-                  <MemoryText :text="m.content" />
+                  <MemoryText :text="m.content" :holder="`mem:${m.id}`" />
                 </div>
                 <div v-for="(r, i) in c.rejected" :key="i" class="prop rejected"><span class="badge danger">拒绝：{{ r.codes.map((x) => codeLabel[x] ?? x).join("、") }}</span>{{ r.content }}</div>
               </div>

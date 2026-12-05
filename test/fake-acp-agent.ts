@@ -66,7 +66,7 @@ const configMode = process.env.FAKE_CONFIG_MODE === "1";
 const permissionOptions = () => [{ id: "permission", name: "Permission", category: "mode", type: "select", currentValue: state.mode,
   options: ["default", "read-only", "autoEdit", ...(process.env.FAKE_CONFIG_NO_FULL ? [] : ["bypass_permissions"])].map(value => ({ value, name: value })) }];
 // FAKE_STALL=before: print the traex skills notice, then never answer (provider not starting).
-// FAKE_STALL=after: answer one chunk, then hang (a stalled turn).
+// FAKE_STALL=after: answer one chunk, then hang (a stalled turn). FAKE_STALL=tool: start a command, then hang inside it.
 const stall = process.env.FAKE_STALL;
 // FAKE_QUEUE=ms: report provider queue_begin, wait, queue_end, then answer.
 const queueMs = Number(process.env.FAKE_QUEUE ?? 0);
@@ -234,6 +234,7 @@ new AgentSideConnection(
       // it searches, then does what FAKE_EVAL_PLAN (or the file FAKE_EVAL_PLAN_FILE) says — read a source, call other omem tools, run
       // `acmectl` — and answers with what each gave (and “新做法” when the task carries that note).
       if (process.env.FAKE_MODE === "eval") {
+        if (process.env.FAKE_EVAL_USAGE) await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "usage_update", used: prompt.includes("# 帮查任务\n") ? 30 : 50, size: 1000 } });
         if (prompt.includes("# 这次做哪一种")) {
           // The role's own text names both kinds of task: read only the task, which starts at the question.
           const mode = prompt.slice(prompt.lastIndexOf("# 这次做哪一种"));
@@ -260,18 +261,40 @@ new AgentSideConnection(
           }
           return { stopReason: "end_turn" };
         }
-        const plan = JSON.parse(process.env.FAKE_EVAL_PLAN_FILE ? readFileSync(process.env.FAKE_EVAL_PLAN_FILE, "utf8") : process.env.FAKE_EVAL_PLAN ?? "{}") as { read?: string; calls?: { tool: string; args?: Record<string, unknown> }[]; commands?: string[][]; cite?: string };
+        const plan = JSON.parse(process.env.FAKE_EVAL_PLAN_FILE ? readFileSync(process.env.FAKE_EVAL_PLAN_FILE, "utf8") : process.env.FAKE_EVAL_PLAN ?? "{}") as { read?: string; calls?: { tool: string; args?: Record<string, unknown> }[]; commands?: string[][]; cite?: string; pair?: { read: string; calls?: { tool: string; args?: Record<string, unknown> }[]; delay?: number; workerDelay?: number; fail?: boolean } };
         const message = /本人（[^）]*）：([^\n]*)/.exec(prompt.slice(prompt.lastIndexOf("# 本人新消息")))?.[1] ?? /# 任务\n\n([^\n]*)/.exec(prompt)?.[1] ?? "hello";
         const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
         const env = { ...process.env, ...Object.fromEntries(server.env.map((e) => [e.name, e.value])) } as Record<string, string>;
         const client = new Client({ name: "fake-eval", version: "1" });
         await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env }));
         const listed = (await client.listTools()).tools.map((t) => t.name);
+        let reminded = prompt.includes("# Pair 晚到的提醒");
         const call = async (tool: string, args: Record<string, unknown>) => {
           const r = (await client.callTool(listed.includes(tool) ? { name: tool, arguments: args } : { name: "omem_call", arguments: { tool, args } })) as { isError?: boolean; content?: { text?: string }[] };
-          return `${r.isError ? "ERR " : ""}${(r.content ?? []).map((c) => c.text ?? "").join("")}`;
+          const text = `${r.isError ? "ERR " : ""}${(r.content ?? []).map((c) => c.text ?? "").join("")}`;
+          reminded ||= text.includes("Pair 查到可能相关的");
+          return text;
         };
+        if (prompt.includes("# 帮查任务\n")) {
+          try {
+            await call("pair_progress", {});
+            if (plan.pair?.delay) await new Promise(r => setTimeout(r, plan.pair!.delay));
+            if (plan.pair?.fail) throw new Error("fake scout failed");
+            for (const c of plan.pair?.calls ?? []) await call(c.tool, c.args ?? {});
+            if (plan.pair?.read) {
+              await call("read_source", { source: plan.pair.read });
+              const note = await call("pair_note", { ref: `src:${plan.pair.read}`, why: "用新做法回答", quote: "新做法" });
+              if (note.startsWith("ERR")) throw new Error(note);
+            }
+            await say("帮查完成");
+          } finally { await client.close(); }
+          return { stopReason: "end_turn" };
+        }
         const out: string[] = [`search=${(await call("search", { query: message })).slice(0, 40).replace(/\n/g, " ")}`];
+        if (plan.pair?.workerDelay) {
+          await new Promise(r => setTimeout(r, plan.pair!.workerDelay));
+          await call("recall", { query: message });
+        }
         if (plan.read) out.push(`read=${(await call("read_source", { source: plan.read })).replace(/\n/g, " ⏎ ").slice(0, 400)}`);
         for (const c of plan.calls ?? []) out.push(`${c.tool}=${(await call(c.tool, c.args ?? {})).replace(/\n/g, " ").slice(0, 120)}`);
         await client.close();
@@ -282,7 +305,7 @@ new AgentSideConnection(
         const turn = /这是第 (\d+) 轮。/.exec(prompt)?.[1];
         const solveOn = /在第 (\d+) 轮得出结论/.exec(prompt)?.[1];
         if (turn && turn === solveOn) out.push("已确认出库");
-        await say(`${out.join("\n")}${plan.cite ? `\n依据：[约定](${plan.cite})` : ""}${prompt.includes("用新做法回答") ? "\n新做法" : ""}`);
+        await say(`${out.join("\n")}${plan.cite ? `\n依据：[约定](${plan.cite})` : ""}${(prompt.includes("用新做法回答") || reminded) ? `\n新做法${reminded && plan.pair?.read ? ` [提醒出处](src:${plan.pair.read}#L1-L1)` : ""}` : ""}`);
         return { stopReason: "end_turn" };
       }
       // Replay tests: prefer the arm that read the candidate, consistently in both blind orders.
@@ -1262,6 +1285,11 @@ ${JSON.stringify({ check, tools })}`);
         await say("我先看一下材料。");
         await new Promise(() => {});
       }
+      if (stall === "tool") {
+        await say("跑一下测试。");
+        await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call", toolCallId: "t-stuck", title: "npx vitest run", kind: "execute", status: "in_progress" } });
+        await new Promise(() => {});
+      }
       // FAKE_STALL=cancelled: the agent ends the turn as cancelled by itself (as on a stop signal).
       if (stall === "cancelled") {
         await say("我先看一下材料。");
@@ -1345,13 +1373,15 @@ ${JSON.stringify({ check, tools })}`);
         const home = process.env.FAKE_PAIR_HOME;
         const key = [...prompt.matchAll(/@pair ([a-z-]+)/g)].at(-1)?.[1] ?? "default";
         const scout = prompt.includes("# 帮查任务");
-        const revision = prompt.includes("# 搭档补查");
+        const check = prompt.includes("# 交卷检查");
+        const watching = prompt.includes("# Pair 看进展");
+        const revision = prompt.includes("# Pair 补查");
         const gate = async (part: string) => {
           const path = join(home, `${key}.${part}`);
           writeFileSync(path + ".ready", "");
           const until = Date.now() + 30_000;
           while (!existsSync(path + ".go")) {
-            if (Date.now() > until) throw Error("假搭档门闩未放行");
+            if (Date.now() > until) throw Error("假 Pair 门闩未放行");
             await new Promise(r => setTimeout(r, 15));
           }
         };
@@ -1360,12 +1390,24 @@ ${JSON.stringify({ check, tools })}`);
         await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
         const call = async (name: string, args: Record<string, unknown> = {}) => {
           const result = await client.callTool({ name, arguments: args });
-          appendFileSync(join(home, "pair-tools.jsonl"), JSON.stringify({ key, scout, revision, name, result }) + "\n");
+          appendFileSync(join(home, "pair-tools.jsonl"), JSON.stringify({ key, scout, check, watching, revision, name, result }) + "\n");
           return result;
         };
+        appendFileSync(join(home, "pair-turns.jsonl"), JSON.stringify({ key, scout, check, watching, revision, sessionId: p.sessionId, pid: process.pid }) + "\n");
         const ref = /@ref (src:[A-Za-z0-9_-]+)/.exec(prompt)?.[1];
+        const answer = "原回答：退款需三天。" + (prompt.includes("@long") ? "退款时间按工作日计算，处理范围包含普通订单和取消订单；申请时需要提供订单号，并核对款项状态及收款账户。遇到金额不一致时要联系人工处理，跨月退款仍以申请日为起点。" : "");
+        if (revision) appendFileSync(join(home, "pair-revisions.jsonl"), JSON.stringify({ key, prompt }) + "\n");
         try {
-          if (scout) {
+          if (watching) {
+            await call("pair_progress");
+            const lookNo = /看进展（第 (\d+) 次）/.exec(prompt)?.[1] ?? "1";
+            await gate(`watch-${lookNo}`);
+            const path = join(home, `${key}.watch-verdict`);
+            const verdict = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : { verdict: "ok", text: "按提问核对原文，进展正常" };
+            await call("pair_look", verdict);
+            if (prompt.includes("@watch-gate-after")) await gate(`after-${lookNo}`);
+            await say("看进展结束");
+          } else if (scout) {
             await call("pair_progress");
             const outside = /@outside (src:[A-Za-z0-9_-]+)/.exec(prompt)?.[1];
             if (outside) { await call("read_source", { source: outside }); await call("pair_note", { ref: outside, why: "范围外材料" }); }
@@ -1373,16 +1415,30 @@ ${JSON.stringify({ check, tools })}`);
             if (prompt.includes("@scout-fail")) throw Error("假帮查失败");
             if (ref) await call("pair_note", { ref, why: "这条规则限定退款需要七天" });
             await say("帮查结束");
+          } else if (check) {
+            await call("pair_progress");
+            if (ref) await call("read_source", { source: ref });
+            await gate("check");
+            if (prompt.includes("@check-fail")) throw Error("假检查失败");
+            const pass = prompt.includes("@check-pass");
+            await call("pair_verdict", { items: [1, 2, 3, 4, 5].map(item => ({
+              item, result: item === 2 && !pass ? "no" : "yes",
+              ...(item === 2 && !pass ? { gap: "退款天数与规则不一致", basis: ref ?? "提问要求退款天数", severity: prompt.includes("@check-minor") ? "minor" : "must" } : {}),
+            })) });
+            await say("检查结束");
           } else if (revision) {
+            if (prompt.includes("@revision-gate")) await gate("revision");
             if (prompt.includes("@revision-fail")) throw Error("假补答失败");
-            if (prompt.includes("@quiet")) await call("stay_quiet", { reason: "原回答已经包括这个限制" });
+            if (prompt.includes("@same")) await say(answer);
+            else if (prompt.includes("@quiet")) { await say("清单 2 的 must 不采纳：这个规则不适用于提问的订单类型。"); await call("stay_quiet", { reason: "原回答已经包括这个限制" }); }
             else await say(prompt.includes("改好的完整回答") ? "退款需要七天。" : "补充：退款需要七天。");
           } else {
             inTurn.add(p.sessionId);
             if (ref && prompt.includes("@seen")) await call("read_source", { source: ref });
             if (prompt.includes("@work-gate")) await gate("work");
             if (prompt.includes("@next-tool")) await call("search", { query: "项目 A 退款" });
-            await say("原回答：退款需三天。");
+            if (prompt.includes("@work-quiet")) await call("stay_quiet", { reason: "这一轮选择不回" });
+            await say(answer);
           }
         } finally { inTurn.delete(p.sessionId); await client.close(); }
         return { stopReason: "end_turn" };
