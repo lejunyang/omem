@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
+import { all, one, run, tx } from "../core/db.ts";
 import { defaultBaseRef, fetchBranchAsync, git, resolveRef } from "../core/git.ts";
 import { findSpace, getSpace, listSpaces, type Space } from "../core/spaces.ts";
 import { HttpError, json, now } from "../core/util.ts";
 import { resolveCodeRefs } from "../sources/callgraph.ts";
+import { mergeSources } from "../sources/duplicates.ts";
 import { baselineRef, codeIndexConfig } from "../sources/code-baseline.ts";
 import { purgeSources, upsertSource } from "../sources/store.ts";
 import { ensureGrammars } from "../sources/treesitter.ts";
@@ -41,7 +42,9 @@ type WorktreeSettings = { runId?: string; repo: string; path?: string; base: str
   /** A branch index: the commit's date, and when a search or a review last asked for it (expiry, code-index.ts). */
   committedAt?: string | null; usedAt?: string;
   /** Being dropped (dropWorktreeSpace), since then: no longer anyone's index, its rows still going. */
-  dropping?: string };
+  dropping?: string;
+  /** Set with `dropping`: the repository its branch was merged into, whose files its copies become aliases of. */
+  mergedInto?: string | null };
 
 const MAX_BYTES = 1_000_000;
 
@@ -73,8 +76,46 @@ export function setIndexSliceForTests(ms: number | null) {
 }
 const pause = () => new Promise<void>((r) => setTimeout(r, 10));
 
-/** Index `files` (path → reader returning the text, or null when too big or binary) into space `id`, dropping what is no longer there. */
-async function indexFiles(app: App, id: string, files: [string, () => string | null][], meta: Record<string, unknown>) {
+/**
+ * Copies leaving a branch index whose branch is merged into its base (`repoId`; null: not merged, they
+ * are purged). The repository now has those files: what pointed at a copy — `src:<id>` in pages,
+ * memories, designs, notes — moves to the repository's file of the same path and the old id becomes an
+ * alias of it (sources/duplicates.ts `mergeSources`, notes re-anchored to their passage), so citations
+ * keep resolving. The copy itself goes; the alias records the commit it was read from, where the text
+ * cited is still in Git. A copy whose path the repository has not: purged. How many went, within `budgetMs`.
+ */
+function retireCopies(app: App, repoId: string | null, ids: string[], budgetMs = Infinity) {
+  if (!repoId) return purgeSources(app, ids, budgetMs);
+  const start = performance.now();
+  let n = 0;
+  for (const id of ids) {
+    const s = one<{ uri: string; meta: string; deleted_at: string | null }>(app.db, "select uri, meta, deleted_at from sources where id = ?", id);
+    const keep = s && !s.deleted_at ? one<{ id: string }>(app.db, "select id from sources where space_id = ? and uri = ? and deleted_at is null", repoId, s.uri) : null;
+    if (s && keep)
+      tx(app.db, () => {
+        if (mergeSources(app, id, keep.id, "branch-merged"))
+          run(app.db, "update source_aliases set detail = json_set(detail, '$.commit', ?, '$.uri', ?) where alias_id = ?", json<{ commit?: string }>(s.meta, {}).commit ?? null, s.uri, id);
+      });
+    purgeSources(app, [id]);
+    n++;
+    if (performance.now() - start >= budgetMs) break;
+  }
+  return n;
+}
+
+/** The repository a branch index's branch is merged into (its commit is on the base), else null. */
+function mergedRepo(app: App, st: WorktreeSettings): string | null {
+  if (!st.branch || st.runId || !st.commit || !st.baseRef) return null;
+  const root = findSpace(app, st.repo)?.rootPath;
+  const base = root && existsSync(root) ? resolveRef(root, st.baseRef) : null;
+  return root && base && git(root, ["merge-base", "--is-ancestor", st.commit, base.commit]).ok ? st.repo : null;
+}
+
+/**
+ * Index `files` (path → reader returning the text, or null when too big or binary) into space `id`,
+ * dropping what is no longer there (`mergedInto`: a branch merged into that repository, see retireCopies).
+ */
+async function indexFiles(app: App, id: string, files: [string, () => string | null][], meta: Record<string, unknown>, mergedInto: string | null = null) {
   const keep = new Set<string>();
   await ensureGrammars(files.map(([rel]) => rel));
   // A delegation over a large repository changes thousands of files: indexed in slices, so the
@@ -96,7 +137,7 @@ async function indexFiles(app: App, id: string, files: [string, () => string | n
   }
   const stale = all<{ id: string; uri: string }>(app.db, "select id, uri from sources where space_id = ?", id).filter((s) => !keep.has(s.uri)).map((s) => s.id);
   for (let i = 0; i < stale.length; ) {
-    i += purgeSources(app, stale.slice(i, i + 500), SLICE_MS);
+    i += retireCopies(app, mergedInto, stale.slice(i, i + 500), SLICE_MS);
     if (i < stale.length) await pause();
   }
   resolveCodeRefs(app, id);
@@ -183,7 +224,8 @@ export async function indexBranch(app: App, repoId: string, branch: string, opts
     const r = git(root, ["show", `${tip.commit}:./${rel}`]);
     return !r.ok || r.stdout.slice(0, 8000).includes("\0") ? null : r.stdout;
   }]);
-  const n = await indexFiles(app, id, files, { branch, repo: repo.id, commit: tip.commit });
+  // Merged into the base (its tip is where they meet): the copies' files are in the repository now.
+  const n = await indexFiles(app, id, files, { branch, repo: repo.id, commit: tip.commit }, base === tip.commit ? repo.id : null);
   return { space: id, repo: repo.id, branch, baseRef, base, commit: tip.commit, files: n, deleted: deleted.length, refreshed: true };
 }
 
@@ -219,7 +261,8 @@ export function dropWorktreeSpace(app: App, id: string): Promise<void> {
   run(app.db, "delete from space_members where space_id = ?", id);
   run(app.db, "delete from space_relations where space_a = ? or space_b = ?", id, id);
   const st = json<WorktreeSettings>(s.settings, { repo: "", base: "" });
-  if (!st.dropping) run(app.db, "update spaces set settings = ? where id = ?", JSON.stringify({ repo: st.repo, base: st.base, dropping: now() }), id);
+  // A branch merged into its base: its copies become aliases of the repository's files (retireCopies).
+  if (!st.dropping) run(app.db, "update spaces set settings = ? where id = ?", JSON.stringify({ repo: st.repo, base: st.base, dropping: now(), mergedInto: mergedRepo(app, st) }), id);
   const start = performance.now();
   while (performance.now() - start < SLICE_MS) if (dropSlice(app, id)) return Promise.resolve();
   const p = (async () => {
@@ -243,7 +286,8 @@ export function dropWorktreeSpace(app: App, id: string): Promise<void> {
 function dropSlice(app: App, id: string) {
   const ids = all<{ id: string }>(app.db, "select id from sources where space_id = ? limit 500", id).map((r) => r.id);
   if (ids.length) {
-    purgeSources(app, ids, SLICE_MS);
+    const st = json<WorktreeSettings>(one<{ settings: string }>(app.db, "select settings from spaces where id = ?", id)?.settings, { repo: "", base: "" });
+    retireCopies(app, st.mergedInto ?? null, ids, SLICE_MS);
     return false;
   }
   run(app.db, "delete from spaces where id = ?", id);

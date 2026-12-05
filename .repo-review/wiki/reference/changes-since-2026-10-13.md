@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：分支合进基线后，分支索引里的副本变成仓库文件的别名
+
+方案、记忆、评审意见可能引用分支索引（`br-…`）里的文件。以前分支合并后，刷新时这些文件和基线没有差别，副本被直接删掉，引用就成了“原件不存在”。现在分支的提交已在基线上时，刷新和删除索引都改由 `retireCopies` 把副本并进仓库同路径的文件（`mergeSources`）：指向它的行和标注移过去，旧 id 记成别名（`reason = 'branch-merged'`，`detail` 带副本读自的提交）。没合并的分支、交办工作区索引照旧直接删。从 `src/agents/worktree-index.ts` 的 `retireCopies`、`mergedRepo` 读起，设计在 `docs/v2/code-index.md` 第 5 节，回归在 `test/branch-review.test.ts`。
+
 ## 2026-12-06：交办活动页不再列“0 步”的会话
 
 宿主给选 AI、等模型空位、已连接这类准备行打了会话的标签，所以会话卡在调用第一个工具之前时（豆包超时、排队时被取消、角色文件出错、重启），活动页会多出一行“0 步”。现在这样的行写“准备中”（这一段还在跑）、“没调用工具”（交了结论或写了文字）或“没开始干活”，后面跟它最后一条准备行，清理后端会话的行不算在内。宿主记录 omem 工具调用的 `tool-call` 事件也带 `phase`（start / end），之前被当成两行没有名字的会话，现在不算会话；需求拆分会话显示中文名。改动在 `web/src/components/RoundPhases.vue` 和 `web/src/lib/round-phases.ts` 的 `sessionOf`，回归在 `test/web-code-work.test.ts`。
