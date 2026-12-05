@@ -58,10 +58,12 @@ export function startPairDouble(app: App, rec: PairRecord, cfg: PairDoubleSettin
         const result = await runRole(app, { role: "role" in actor ? actor.role : "assistant", ...("spec" in actor ? { spec: { ...actor.spec, class: "pair" as const } } : {}),
           runId: child.id, userId: rec.userId, spaceId: rec.spaceId, spaces: rec.spaces, readScope: rec.spaces ?? undefined,
           profileId: profile.id, model: profile.model, effort: profile.effort, selectedProfile: profile, fixedAI: true, ownAI: true, noQueue: true,
+          strictSelection: { model: !!profile.model, effort: !!profile.effort },
           fullAccess: false, lark: { chats: [] }, reuseSession: false, noExtraMcp: true, investigationTools: SECOND_TOOLS, requiredTools: [],
           scene: { kind: "ask", chat: true }, task: `# Pair 第二个回答\n独立回答下面的同一问题。\n\n${prompt}`, signal,
           onEvent: e => addRunEvent(app, child.id, e.type, e) });
         signal.throwIfAborted();
+        run(app.db, "update pair_doubles set second_ai=? where run_id=?", JSON.stringify(result.ai), rec.runId);
         if (!result.text.trim()) throw new Error("第二个回答为空");
         secondAnswer = result.text.trim();
         setRunOutput(app, child.id, { answer: secondAnswer });
@@ -88,7 +90,7 @@ export function startPairDouble(app: App, rec: PairRecord, cfg: PairDoubleSettin
       ctx.event("thought-delta", { text: `\n${PAIR_LABELS.doubling}。\n` });
       await until(secondDone, signal);
       if (terminal || secondError) return original;
-      if (independence(getRun(app, rec.runId).ai, getRun(app, secondId).ai) !== "other") { fallback("no-ai", "主回答换了 AI，两个回答不再来自不同厂商"); return original; }
+      if (independence(getRun(app, rec.runId).ai, getRun(app, secondId).ai) !== "other") { fallback("no-ai", "两个回答实际使用的模型不属于不同厂商"); return original; }
       child = createRun(app, { kind: "pair-followup", title: `${PAIR_LABELS.name}：${PAIR_LABELS.double}合成`,
         parentId: rec.runId, spaceId: rec.spaceId, userId: rec.userId, lane: rec.conversationId,
         input: { conversationId: rec.conversationId, spaces: rec.spaces, pairMerge: true, ai: getRun(app, rec.runId).ai ?? undefined } });
