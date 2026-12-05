@@ -6,7 +6,7 @@ import { waitCondition } from "./wait-condition.ts";
 import type { TabPlan, TabSnapshot, TabProposal, TabApplyResult, TabStash, ClosedTab } from "../src/shared/tab-tidy.ts";
 
 /** 用扩展页面发 UI 消息，所有网页与 omem 都是本地假服务；不需要未交付的标签页界面。 */
-const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm" | "large-stash" | "large-undo" | "late-title-stash" | "late-title-undo" | "windows" | "restore-window"], void> = async (ctx, scenario) => {
+const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm" | "large-stash" | "large-undo" | "late-title-stash" | "late-title-undo" | "late-title-encoded-stash" | "late-title-encoded-undo" | "windows" | "restore-window"], void> = async (ctx, scenario) => {
   const { context } = ctx as unknown as { context: BrowserContext };
   const lateTitle = scenario.startsWith("late-title-");
   const fixture = await startBridgeFixture({ pageDelayMs: scenario.startsWith("large-") || scenario === "restore-window" ? 300 : undefined,
@@ -52,8 +52,14 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm
     } else if (scenario === "large-stash" || scenario === "large-undo" || lateTitle || scenario === "restore-window") {
       await ext.evaluate(async origin => { const tabs = (await chrome.tabs.query({})).filter(t => t.url?.startsWith(origin)); await chrome.tabs.remove(tabs.map(t => t.id!)); }, fixture.origin);
       // 无分组和有分组都覆盖；慢响应确保 create 返回时导航仍未提交。
-      for (const grouped of scenario === "large-stash" || scenario === "late-title-stash" ? [false, true] : [scenario === "restore-window"]) {
-        const urls = Array.from({ length: 12 }, (_, i) => fixture.origin + "/page?doc=restore-" + i);
+      for (const grouped of scenario === "large-stash" || (lateTitle && scenario.endsWith("stash")) ? [false, true] : [scenario === "restore-window"]) {
+        const urls = Array.from({ length: 12 }, (_, i) => {
+          if (scenario.startsWith("late-title-encoded-")) {
+            const paths = ["/page?q=%E9%A1%B9%E7%9B%AE", "/page/%E9%A1%B9%E7%9B%AE?doc=path", "/page?q=a%20b"];
+            return fixture.origin + paths[i % paths.length] + "&doc=restore-" + i;
+          }
+          return fixture.origin + "/page?doc=restore-" + i;
+        });
         await ext.evaluate(async urls => { for (const url of urls) await chrome.tabs.create({ url, active: false }); }, urls);
         await waitCondition(async () => await count() === 12);
         if (lateTitle) await waitCondition(async () => (await ext.evaluate(async origin => (await chrome.tabs.query({})).filter(t => t.url?.startsWith(origin)), fixture.origin))
@@ -82,7 +88,7 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm
           assert.notEqual(otherWindow, restoreWindowId);
           assert.equal((await ext.evaluate(() => chrome.windows.getLastFocused())).id, otherWindow);
           await opening;
-        } else if (scenario === "large-undo" || scenario === "late-title-undo") await message({ type: "omem-tabs:undo" });
+        } else if (scenario === "large-undo" || (lateTitle && scenario.endsWith("undo"))) await message({ type: "omem-tabs:undo" });
         else await message({ type: "omem-tabs:stash:open", id: list.stash[0].id });
         const restored = await ext.evaluate(async origin => (await chrome.tabs.query({})).filter(t => t.url?.startsWith(origin)), fixture.origin);
         assert.equal(restored.length, 12); assert.deepEqual(restored.map(t => t.url).sort(), [...urls].sort());

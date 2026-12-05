@@ -13,7 +13,9 @@
 | `shared/tab-tidy-messages.ts` | 扩展页面消息的参数校验、返回类型和广播 |
 | `background/tab-tidy-snapshot.ts` | 普通窗口清单、地址遮盖、最近访问排序和私有地址对照 |
 | `background/tab-tidy-apply.ts` | 逐项复查、先存后关、窗口保留、应用结果和撤销 |
-| `background/tab-tidy-library.ts` | 收起库和最近关闭库的增删、恢复顺序、分组和休眠 |
+| `background/tab-tidy-library.ts` | 收起库和最近关闭库的增删、恢复顺序和分组 |
+| `background/tab-tidy-restore.ts` | 有期限的后台休眠准备、保存标题作为等待依据 |
+| `shared/tab-tidy-restored.ts` | 休眠页的 session 标题元数据，供再次收起或关闭时使用 |
 | `background/tab-tidy-auto.ts` | 每日 alarm、自动收起过滤和上次数量 |
 | `background/tab-tidy-assistant.ts` | 当前连接凭据、发问、轮询、取消及方案校验 |
 | `background/tab-tidy-service.ts` | 统一队列、清单与唯一提案、消息处理、通道等待和广播 |
@@ -40,6 +42,7 @@
 | `omem.tabs.proposal` | session | `{ id, plan, snapshotAt, from: "assistant" \| "ask", taskId? } \| null`。只留一份，重启浏览器清空 |
 | `omem.tabs.snapshots` | session | `[{ snapshot, urls: { [tabId]: 完整地址 }, groupedIds: number[], assistant?: true }]`。最近八份，加待处理方案及最近助手清单，最多十份；浏览器重启清空 |
 | `omem.tabs.lastApply` | session | `{ result: TabApplyResult, tabs: StoredTab[], stashIds: string[] } \| null`。只留最近一次结果和真正关闭的页，供撤销 |
+| `omem.tabs.restoredTitles` | session | `[{ tabId, url, title }]`。已恢复休眠页的完整地址与记录标题；恢复时清理已关闭的编号，浏览器重启清空 |
 | `omem.tabs.auto` | local | `{ at, count }`，最近一次自动收起的时间和数量 |
 
 完整地址只用于扩展的归档、恢复和应用前核对，不发给 omem。列表消息仅供扩展页面读取。
@@ -93,7 +96,9 @@
 
 一组按原标签页顺序恢复，有权限时恢复组名和颜色。首个标签页打开后锁定窗口，后续打开和建组均显式指定它，避免用户切窗口时搬走标签页。
 
-打开超过十个，除第一个外先轮询到地址提交，再等页面加载完成或标题不再是网址，随后 `discard`。地址与标题共用每页 5 秒的期限；超时后地址已提交就休眠，尚未提交则继续正常加载。
+打开超过十个，除第一个外先轮询到地址提交，再等页面加载完成或标题等于保存的标题，随后 `discard`。地址与标题共用每页 5 秒的期限；超时后地址已提交就休眠，尚未提交则继续正常加载。加载中的其他标题不会提前结束等待，不判断临时网址标题的显示格式。
+
+休眠时保留已加载的标题；期限到时标题还没到，用保存的标题作为记录元数据。再次收起或关闭同址休眠页时用这份标题；已唤醒或换地址的页用当前标题。这不设置 Chrome 标签栏标题。
 
 休眠可能替换 tab id，后续分组用返回的新 id。撤销复用同一恢复入口。整组或单个打开默认移除对应收起记录；`keep: true` 保留。
 
