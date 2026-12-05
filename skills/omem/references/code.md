@@ -182,18 +182,20 @@
 
 ## 云端 Git 交换仓库
 
-本轮提供 Git 地址和运行票时，先把票放进 `OMEM_RUN_TICKET`，用凭据助手连接。完整包和轻量包都支持：
+豆包 OpenAPI 已确认到 L3 且开启 Git 后，单仓库编码和评审可使用本轮交换仓库。多仓库交办仍用本机后端，显式允许类别优先。
+
+本轮连接给出 `OMEM_URL`、`OMEM_RUN_TICKET` 和 `OMEM_AUTH_CMD`。按给出的命令设置环境，再取独立身份；完整包和轻量包都支持凭据助手：
 
 ```sh
-git -c credential.helper='!omem git-credential' clone <本轮Git地址>
-# 未安装 omem 时：
-git -c credential.helper='!npx -y @omem-ai/cli git-credential' clone <本轮Git地址>
+OMEM_IDENTITY=$(sh -c "$OMEM_AUTH_CMD")
+git -c http.extraHeader="X-Omem-Identity: $OMEM_IDENTITY" -c credential.helper='!npx -y @omem-ai/cli@<本轮版本> git-credential' clone <本轮Git地址>
 ```
 
-- **提交回传**：在 clone 的交办分支提交，再用同一凭据助手 push。只读票只允许 clone / fetch，写票才能 push；只能推本轮交办分支，`omem-exchange-base` 是只读基线。
-- **检查规则**：不允许删除、非快进、其他引用、含 `.review-tmp/` 文件的新增提交，以及含 `Co-authored-by` 的提交信息。默认单次包上限 50 MB，由宿主设置。
-- **运行结束**：凭据和交换仓库都会清理。收到“之前一次运行”的提示时，改用本轮提供的票和地址。凭据助手的 `store` / `erase` 不保存或修改任何凭据。
-- **宿主接收**：提交只快进导回干净工作区。工作区有未提交改动或分叉时保留原内容，运行事件说明原因。推到项目 origin 仍由宿主按原确认流程执行。
+- **提交回传**：在 clone 的交办分支提交，后续 fetch/push 同样带凭据助手与身份头。身份过期就重新执行身份命令。只读票只能 clone/fetch，写票才能 push；只推本轮交办分支，`omem-exchange-base` 是只读基线。
+- **交单项**：调用 `finish_task` 或结束这一轮之前先 push。工具桥导回后才归属单项提交和验证。测试自报只作参考，`report_tests` 会标明云端来源；宿主继续跑工作区检查与评审。
+- **检查规则**：不允许删除、非快进、其他引用、含 `.review-tmp/` 的新增提交，以及含 `Co-authored-by` 的提交信息。默认单次包上限 50 MB，由宿主设置。
+- **导回失败**：工作区脏、切分支或分叉时保留 `omem-cloud/<运行>` 分支，运行记录给出原因。先处理保留的提交，再继续交付。推到项目 origin 由宿主按原确认流程执行。
+- **结束和接续**：成功、失败、取消都收回已推的提交、撤票和清理交换仓库。重启时保留仓库、原票哈希与范围，继续读原回复；收到 503 表示正在接回，可稍后再请求。收到旧票已作废的提示时只使用新一轮提供的连接。凭据助手的 store/erase 不保存或修改任何凭据。
 
 ## 修改项
 
