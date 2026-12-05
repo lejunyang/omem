@@ -3169,6 +3169,11 @@ export const migrations: readonly string[] = [
   );
   create index pair_looks_at on pair_looks(at);
   create index pair_looks_watch on pair_looks(watch_run_id);`,
+  `alter table session_cleanup add column user_id text not null default 'owner';`,
+  `alter table session_cleanup add column reply_id text;
+   alter table session_cleanup add column reply_run_id text;
+   create index session_cleanup_session on session_cleanup(session_id);
+   create index audit_events_action_target on audit_events(action,target,id);`,
 ];
 
 export type Db = DatabaseSync;

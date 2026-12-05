@@ -27,6 +27,8 @@
 
 每次运行属于一个类别，由运行类型和角色查表得到（`src/agents/run-classes.ts`，新文件）。Agent 档案可以写 `class:` 声明自己属于哪一类。
 
+后端的 `allowClasses` 是硬约束，点名后端也要遵守。豆包 OpenAPI 默认只接 `chat`、`writing`、`lint`、`routine`；其他传输没写时不限类别。Agent 档案的 `cloud: false` 排除云端后端。`GET /api/ai/policy` 的后端信息返回有效 `allowClasses` 和 `allowClassesDefault`，修改沿用 `PUT /api/settings` 的 `agents.profiles`。角色 AI 组也按运行的用户检查可用性；成员自己的豆包云端授权不要求本人的豆包令牌或本机进程沙箱。
+
 | 类别 | 包括（举例） | 特点 |
 | --- | --- | --- |
 | 日常整理 `routine` | ingest、archive、thread-summary、memory-review、item-settle、item-follow、commit-claim、learn-feed、note-review | 每来一批材料就跑，次数多、量大，要省、要稳 |
