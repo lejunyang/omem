@@ -97,7 +97,7 @@ it("resumes a member's saved reply with their credential and records its artifac
     ] });
   });
   try {
-    const result = await runRole(next, { role: "assistant", runId: r.id, task: "读材料", persistSession: true });
+    const result = await runRole(next, { role: "assistant", spaceId: "personal", runId: r.id, task: "读材料", persistSession: true });
     expect(result.text).toContain(`[项目 A](${url})`);
     const records = all<{ user_id: string; detail: string }>(next.db, "select user_id,detail from audit_events where action = 'doubao.artifact' and target = ?", r.id);
     expect(records).toHaveLength(1);
