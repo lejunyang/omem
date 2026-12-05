@@ -13,6 +13,7 @@ export const RULES: readonly Rule[] = [
   { name: "on-conflict", match: "on conflict", rewrite: "保留标准语法；无目标的 DO UPDATE 拒绝" },
   { name: "conflict-qualify", match: "DO UPDATE 中未限定的旧列", rewrite: "用目标表限定 RHS 列名" },
   { name: "is-value", match: "is [not] 数值/字符串", rewrite: "is [not] distinct from 值", semantic: "SQLite 的动态比较与 PostgreSQL 固定类型需回归" },
+  { name: "json-numeric-is", match: "json_extract IS [NOT] 数值", rewrite: "json_numeric IS [NOT] DISTINCT FROM 数值", semantic: "JSON 数字和布尔按数值比较；字符串和 JSON null 不等于数字" },
   { name: "scalar-minmax", match: "min/max 两个以上参数", rewrite: "least/greatest", semantic: "SQLite 任一 NULL 返回 NULL；PostgreSQL 忽略 NULL，接入前必须恢复 NULL 传播" },
   { name: "char", match: "char(n)", rewrite: "chr(n)", semantic: "Unicode 编码范围和非法码点需回归" },
   { name: "cross-join-on", match: "CROSS JOIN … ON", rewrite: "JOIN … ON", semantic: "结果同内连接，SQLite CROSS JOIN 固定的优化顺序不保留" },
@@ -214,6 +215,9 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
         use("indexed-by"); replace(p, i, i + 2, p[i + 1].before + p[i + 2].before);
       } else if (word(p[i]) === "is") {
         const neg = word(p[i + 1]) === "not", rhs = p[i + (neg ? 2 : 1)];
+        if (rhs?.kind === "number" && p[i - 1]?.text.startsWith("omem_compat.json_extract(")) {
+          use("json-numeric-is"); p[i - 1].text = p[i - 1].text.replace("omem_compat.json_extract(", "omem_compat.json_numeric(");
+        }
         if (rhs && ["parameter", "string", "number"].includes(rhs.kind)) { use(rhs.kind === "parameter" ? "is-parameter" : "is-value"); p[i].text = neg ? "is distinct from" : "is not distinct from"; if (neg) p[i + 1].text = ""; }
       } else if (word(p[i]) === "limit" && p[i + 1]?.text === "-" && p[i + 2]?.text === "1") {
         use("limit-negative"); replace(p, i + 1, i + 2, `all${p[i + 2].before}`);

@@ -1,0 +1,2477 @@
+{
+  "sqliteVersion": 254,
+  "objects": [
+    {
+      "name": "chunks_fts",
+      "table": "chunks_fts",
+      "sql": "CREATE VIRTUAL TABLE chunks_fts using fts5(title, body, content='', contentless_delete=1, tokenize=\"unicode61 remove_diacritics 2\")",
+      "module": "search/search",
+      "purpose": "原件片段标题与正文全文检索；id 对应 chunks.id"
+    },
+    {
+      "name": "memories_fts",
+      "table": "memories_fts",
+      "sql": "CREATE VIRTUAL TABLE memories_fts using fts5(subject, content, content='', contentless_delete=1, tokenize=\"unicode61 remove_diacritics 2\")",
+      "module": "memory/store",
+      "purpose": "记忆主题与内容全文检索；rowid 经 memory_rowids 映射"
+    },
+    {
+      "name": "pages_fts",
+      "table": "pages_fts",
+      "sql": "CREATE VIRTUAL TABLE pages_fts using fts5(title, body, content='', contentless_delete=1, tokenize=\"unicode61 remove_diacritics 2\")",
+      "module": "wiki/store",
+      "purpose": "Wiki 标题与正文全文检索；rowid 经 page_rowids 映射"
+    },
+    {
+      "name": "reqs_fts",
+      "table": "reqs_fts",
+      "sql": "CREATE VIRTUAL TABLE reqs_fts using fts5(title, body, content='', contentless_delete=1, tokenize=\"unicode61 remove_diacritics 2\")",
+      "module": "items/requirements",
+      "purpose": "需求标题与正文全文检索；rowid 经 req_rowids 映射"
+    },
+    {
+      "name": "archive_rules_sync_insert",
+      "table": "archive_rules",
+      "sql": "CREATE TRIGGER archive_rules_sync_insert after insert on archive_rules when new.sync_key = '' begin\n      update archive_rules set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "archive_rules_sync_update",
+      "table": "archive_rules",
+      "sql": "CREATE TRIGGER archive_rules_sync_update after update on archive_rules\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update archive_rules set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "asks_memories_delete",
+      "table": "memories",
+      "sql": "CREATE TRIGGER asks_memories_delete after delete on memories begin\n     delete from ask_vectors where target_type='memory' and target_id=old.id;\n   end",
+      "module": "search/ask-vectors（问题向量）",
+      "purpose": "删除目标的问题向量"
+    },
+    {
+      "name": "asks_memories_insert",
+      "table": "memories",
+      "sql": "CREATE TRIGGER asks_memories_insert after insert on memories begin\n        delete from ask_vectors where target_type='memory' and target_id=new.id and ask not in (select value from json_each(new.asks));\n        update ask_vectors set space_id=new.space_id where target_type='memory' and target_id=new.id;\n        insert into ask_vectors(target_type,target_id,space_id,ask)\n          select 'memory',new.id,new.space_id,value from json_each(new.asks) q\n          where not exists (select 1 from ask_vectors v where v.target_type='memory' and v.target_id=new.id and v.ask=q.value);\n      end",
+      "module": "search/ask-vectors（问题向量）",
+      "purpose": "同步目标的问题列表与空间，保留仍有效的向量"
+    },
+    {
+      "name": "asks_memories_update",
+      "table": "memories",
+      "sql": "CREATE TRIGGER asks_memories_update after update of asks,space_id on memories begin\n        delete from ask_vectors where target_type='memory' and target_id=new.id and ask not in (select value from json_each(new.asks));\n        update ask_vectors set space_id=new.space_id where target_type='memory' and target_id=new.id;\n        insert into ask_vectors(target_type,target_id,space_id,ask)\n          select 'memory',new.id,new.space_id,value from json_each(new.asks) q\n          where not exists (select 1 from ask_vectors v where v.target_type='memory' and v.target_id=new.id and v.ask=q.value);\n      end",
+      "module": "search/ask-vectors（问题向量）",
+      "purpose": "同步目标的问题列表与空间，保留仍有效的向量"
+    },
+    {
+      "name": "asks_pages_delete",
+      "table": "pages",
+      "sql": "CREATE TRIGGER asks_pages_delete after delete on pages begin\n     delete from ask_vectors where target_type='page' and target_id=old.id;\n   end",
+      "module": "search/ask-vectors（问题向量）",
+      "purpose": "删除目标的问题向量"
+    },
+    {
+      "name": "asks_pages_insert",
+      "table": "pages",
+      "sql": "CREATE TRIGGER asks_pages_insert after insert on pages begin\n        delete from ask_vectors where target_type='page' and target_id=new.id and ask not in (select value from json_each(new.asks));\n        update ask_vectors set space_id=new.space_id where target_type='page' and target_id=new.id;\n        insert into ask_vectors(target_type,target_id,space_id,ask)\n          select 'page',new.id,new.space_id,value from json_each(new.asks) q\n          where not exists (select 1 from ask_vectors v where v.target_type='page' and v.target_id=new.id and v.ask=q.value);\n      end",
+      "module": "search/ask-vectors（问题向量）",
+      "purpose": "同步目标的问题列表与空间，保留仍有效的向量"
+    },
+    {
+      "name": "asks_pages_update",
+      "table": "pages",
+      "sql": "CREATE TRIGGER asks_pages_update after update of asks,space_id on pages begin\n        delete from ask_vectors where target_type='page' and target_id=new.id and ask not in (select value from json_each(new.asks));\n        update ask_vectors set space_id=new.space_id where target_type='page' and target_id=new.id;\n        insert into ask_vectors(target_type,target_id,space_id,ask)\n          select 'page',new.id,new.space_id,value from json_each(new.asks) q\n          where not exists (select 1 from ask_vectors v where v.target_type='page' and v.target_id=new.id and v.ask=q.value);\n      end",
+      "module": "search/ask-vectors（问题向量）",
+      "purpose": "同步目标的问题列表与空间，保留仍有效的向量"
+    },
+    {
+      "name": "asks_sync_insert",
+      "table": "asks",
+      "sql": "CREATE TRIGGER asks_sync_insert after insert on asks when new.sync_key = '' begin\n      update asks set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "asks_sync_update",
+      "table": "asks",
+      "sql": "CREATE TRIGGER asks_sync_update after update on asks\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update asks set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "attention_rules_sync_insert",
+      "table": "attention_rules",
+      "sql": "CREATE TRIGGER attention_rules_sync_insert after insert on attention_rules when new.sync_key = '' begin\n      update attention_rules set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "attention_rules_sync_update",
+      "table": "attention_rules",
+      "sql": "CREATE TRIGGER attention_rules_sync_update after update on attention_rules\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update attention_rules set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "change_memory_insert",
+      "table": "memories",
+      "sql": "CREATE TRIGGER change_memory_insert after insert on memories begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('memory', new.id, new.space_id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
+      "module": "core/federation（跨服务同步）",
+      "purpose": "追加更新到 change_log；原件跨空间时同时记旧空间删除"
+    },
+    {
+      "name": "change_memory_update",
+      "table": "memories",
+      "sql": "CREATE TRIGGER change_memory_update after update of content, status on memories begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('memory', new.id, new.space_id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
+      "module": "core/federation（跨服务同步）",
+      "purpose": "追加更新到 change_log；原件跨空间时同时记旧空间删除"
+    },
+    {
+      "name": "change_page_delete",
+      "table": "pages",
+      "sql": "CREATE TRIGGER change_page_delete after delete on pages begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('page', old.id, old.space_id, 'delete', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
+      "module": "core/federation（跨服务同步）",
+      "purpose": "追加删除变更到 change_log"
+    },
+    {
+      "name": "change_page_insert",
+      "table": "pages",
+      "sql": "CREATE TRIGGER change_page_insert after insert on pages begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('page', new.id, new.space_id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
+      "module": "core/federation（跨服务同步）",
+      "purpose": "追加更新到 change_log；原件跨空间时同时记旧空间删除"
+    },
+    {
+      "name": "change_page_update",
+      "table": "pages",
+      "sql": "CREATE TRIGGER change_page_update after update of hash, title on pages begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('page', new.id, new.space_id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
+      "module": "core/federation（跨服务同步）",
+      "purpose": "追加更新到 change_log；原件跨空间时同时记旧空间删除"
+    },
+    {
+      "name": "change_source_insert",
+      "table": "sources",
+      "sql": "CREATE TRIGGER change_source_insert after insert on sources begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('source', new.id, new.space_id, case when new.deleted_at is null then 'upsert' else 'delete' end, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
+      "module": "core/federation（跨服务同步）",
+      "purpose": "追加更新到 change_log；原件跨空间时同时记旧空间删除"
+    },
+    {
+      "name": "change_source_update",
+      "table": "sources",
+      "sql": "CREATE TRIGGER change_source_update after update of hash, title, deleted_at, space_id on sources begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('source', new.id, new.space_id, case when new.deleted_at is null then 'upsert' else 'delete' end, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n     insert into change_log(entity, entity_id, space_id, op, at) select 'source', old.id, old.space_id, 'delete', strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where old.space_id != new.space_id;\n   end",
+      "module": "core/federation（跨服务同步）",
+      "purpose": "追加更新到 change_log；原件跨空间时同时记旧空间删除"
+    },
+    {
+      "name": "chat_settings_sync_insert",
+      "table": "chat_settings",
+      "sql": "CREATE TRIGGER chat_settings_sync_insert after insert on chat_settings when new.sync_key = '' begin\n      update chat_settings set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "chat_settings_sync_update",
+      "table": "chat_settings",
+      "sql": "CREATE TRIGGER chat_settings_sync_update after update on chat_settings\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update chat_settings set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "code_task_reassigned",
+      "table": "code_tasks",
+      "sql": "CREATE TRIGGER code_task_reassigned after update of coder_run on code_tasks\n   when old.coder_run is not null and old.coder_run is not new.coder_run begin\n     insert into code_task_run_history(work_id,seq,run_id) values(old.work_id,old.seq,old.coder_run)\n       on conflict(work_id,seq,run_id) do nothing;\n   end",
+      "module": "agents/code-works",
+      "purpose": "编码任务换人时保存旧运行到 code_task_run_history"
+    },
+    {
+      "name": "code_tasks_sync_insert",
+      "table": "code_tasks",
+      "sql": "CREATE TRIGGER code_tasks_sync_insert after insert on code_tasks when new.sync_key = '' begin\n     update code_tasks set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n   end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "code_tasks_sync_update",
+      "table": "code_tasks",
+      "sql": "CREATE TRIGGER code_tasks_sync_update after update on code_tasks\n     when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n     update code_tasks set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n   end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "credential_grant_end",
+      "table": "runs",
+      "sql": "CREATE TRIGGER credential_grant_end after update of status on runs\n     when new.status in ('done','failed','cancelled') and exists(select 1 from credential_run_grants) begin\n       delete from credential_run_grants where root=(select root from credential_task_runs where id=new.id)\n         and root not in (select root from credential_task_runs where status in ('queued','running'));\n     end",
+      "module": "agents/credentials",
+      "purpose": "整棵运行树结束后删除 credential_run_grants"
+    },
+    {
+      "name": "digest_done_sync_insert",
+      "table": "digest_done",
+      "sql": "CREATE TRIGGER digest_done_sync_insert after insert on digest_done when new.sync_key = '' begin\n      update digest_done set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "digest_done_sync_update",
+      "table": "digest_done",
+      "sql": "CREATE TRIGGER digest_done_sync_update after update on digest_done\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update digest_done set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "file_refs_lark_messages_delete",
+      "table": "lark_messages",
+      "sql": "CREATE TRIGGER file_refs_lark_messages_delete after delete on lark_messages begin delete from stored_file_refs where origin='lark_messages' and ref=old.message_id; end",
+      "module": "core/file-refs（附件引用）",
+      "purpose": "删除原记录时清除 stored_file_refs"
+    },
+    {
+      "name": "file_refs_lark_messages_insert",
+      "table": "lark_messages",
+      "sql": "CREATE TRIGGER file_refs_lark_messages_insert after insert on lark_messages begin delete from stored_file_refs where origin='lark_messages' and ref=new.message_id; insert or ignore into stored_file_refs select distinct 'lark_messages',ref,name,target from file_refs_lark_messages\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
+      "module": "core/file-refs（附件引用）",
+      "purpose": "按附件视图重建原记录的 stored_file_refs"
+    },
+    {
+      "name": "file_refs_lark_messages_update",
+      "table": "lark_messages",
+      "sql": "CREATE TRIGGER file_refs_lark_messages_update after update of message_id,resources,source_id on lark_messages begin delete from stored_file_refs where origin='lark_messages' and ref=old.message_id; insert or ignore into stored_file_refs select distinct 'lark_messages',ref,name,target from file_refs_lark_messages\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
+      "module": "core/file-refs（附件引用）",
+      "purpose": "按附件视图重建原记录的 stored_file_refs"
+    },
+    {
+      "name": "file_refs_messages_delete",
+      "table": "messages",
+      "sql": "CREATE TRIGGER file_refs_messages_delete after delete on messages begin delete from stored_file_refs where origin='messages' and ref=old.id; end",
+      "module": "core/file-refs（附件引用）",
+      "purpose": "删除原记录时清除 stored_file_refs"
+    },
+    {
+      "name": "file_refs_messages_insert",
+      "table": "messages",
+      "sql": "CREATE TRIGGER file_refs_messages_insert after insert on messages begin delete from stored_file_refs where origin='messages' and ref=new.id; insert or ignore into stored_file_refs select distinct 'messages',ref,name,target from file_refs_messages\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
+      "module": "core/file-refs（附件引用）",
+      "purpose": "按附件视图重建原记录的 stored_file_refs"
+    },
+    {
+      "name": "file_refs_messages_update",
+      "table": "messages",
+      "sql": "CREATE TRIGGER file_refs_messages_update after update of id,role,meta on messages begin delete from stored_file_refs where origin='messages' and ref=old.id; insert or ignore into stored_file_refs select distinct 'messages',ref,name,target from file_refs_messages\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
+      "module": "core/file-refs（附件引用）",
+      "purpose": "按附件视图重建原记录的 stored_file_refs"
+    },
+    {
+      "name": "file_refs_run_events_delete",
+      "table": "run_events",
+      "sql": "CREATE TRIGGER file_refs_run_events_delete after delete on run_events begin delete from stored_file_refs where origin='run_events' and ref=old.run_id || ':' || old.seq; end",
+      "module": "core/file-refs（附件引用）",
+      "purpose": "删除原记录时清除 stored_file_refs"
+    },
+    {
+      "name": "file_refs_run_events_insert",
+      "table": "run_events",
+      "sql": "CREATE TRIGGER file_refs_run_events_insert after insert on run_events begin delete from stored_file_refs where origin='run_events' and ref=new.run_id || ':' || new.seq; insert or ignore into stored_file_refs select distinct 'run_events',ref,name,target from file_refs_run_events\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
+      "module": "core/file-refs（附件引用）",
+      "purpose": "按附件视图重建原记录的 stored_file_refs"
+    },
+    {
+      "name": "file_refs_run_events_update",
+      "table": "run_events",
+      "sql": "CREATE TRIGGER file_refs_run_events_update after update of run_id,seq,type,data on run_events begin delete from stored_file_refs where origin='run_events' and ref=old.run_id || ':' || old.seq; insert or ignore into stored_file_refs select distinct 'run_events',ref,name,target from file_refs_run_events\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
+      "module": "core/file-refs（附件引用）",
+      "purpose": "按附件视图重建原记录的 stored_file_refs"
+    },
+    {
+      "name": "file_refs_sources_delete",
+      "table": "sources",
+      "sql": "CREATE TRIGGER file_refs_sources_delete after delete on sources begin delete from stored_file_refs where origin='sources' and ref=old.id; end",
+      "module": "core/file-refs（附件引用）",
+      "purpose": "删除原记录时清除 stored_file_refs"
+    },
+    {
+      "name": "file_refs_sources_insert",
+      "table": "sources",
+      "sql": "CREATE TRIGGER file_refs_sources_insert after insert on sources begin delete from stored_file_refs where origin='sources' and ref=new.id; insert or ignore into stored_file_refs select distinct 'sources',ref,name,target from file_refs_sources\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
+      "module": "core/file-refs（附件引用）",
+      "purpose": "按附件视图重建原记录的 stored_file_refs"
+    },
+    {
+      "name": "file_refs_sources_update",
+      "table": "sources",
+      "sql": "CREATE TRIGGER file_refs_sources_update after update of id,meta,deleted_at on sources begin delete from stored_file_refs where origin='sources' and ref=old.id; insert or ignore into stored_file_refs select distinct 'sources',ref,name,target from file_refs_sources\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
+      "module": "core/file-refs（附件引用）",
+      "purpose": "按附件视图重建原记录的 stored_file_refs"
+    },
+    {
+      "name": "item_checks_sync_insert",
+      "table": "item_checks",
+      "sql": "CREATE TRIGGER item_checks_sync_insert after insert on item_checks when new.sync_key = '' begin\n      update item_checks set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "item_checks_sync_update",
+      "table": "item_checks",
+      "sql": "CREATE TRIGGER item_checks_sync_update after update on item_checks\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update item_checks set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "item_events_sync_insert",
+      "table": "item_events",
+      "sql": "CREATE TRIGGER item_events_sync_insert after insert on item_events when new.sync_key = '' begin\n      update item_events set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "item_events_sync_update",
+      "table": "item_events",
+      "sql": "CREATE TRIGGER item_events_sync_update after update on item_events\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update item_events set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "item_materials_sync_insert",
+      "table": "item_materials",
+      "sql": "CREATE TRIGGER item_materials_sync_insert after insert on item_materials when new.sync_key = '' begin\n      update item_materials set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "item_materials_sync_update",
+      "table": "item_materials",
+      "sql": "CREATE TRIGGER item_materials_sync_update after update on item_materials\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update item_materials set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "item_update_proposals_sync_insert",
+      "table": "item_update_proposals",
+      "sql": "CREATE TRIGGER item_update_proposals_sync_insert after insert on item_update_proposals when new.sync_key = '' begin\n      update item_update_proposals set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "item_update_proposals_sync_update",
+      "table": "item_update_proposals",
+      "sql": "CREATE TRIGGER item_update_proposals_sync_update after update on item_update_proposals\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update item_update_proposals set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "lark_messages_sync_insert",
+      "table": "lark_messages",
+      "sql": "CREATE TRIGGER lark_messages_sync_insert after insert on lark_messages when new.sync_key = '' begin\n      update lark_messages set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "lark_messages_sync_update",
+      "table": "lark_messages",
+      "sql": "CREATE TRIGGER lark_messages_sync_update after update on lark_messages\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update lark_messages set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "memory_recalls_sync_insert",
+      "table": "memory_recalls",
+      "sql": "CREATE TRIGGER memory_recalls_sync_insert after insert on memory_recalls when new.sync_key = '' begin\n      update memory_recalls set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "memory_recalls_sync_update",
+      "table": "memory_recalls",
+      "sql": "CREATE TRIGGER memory_recalls_sync_update after update on memory_recalls\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update memory_recalls set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "mock_revisions_trim",
+      "table": "mock_set_revisions",
+      "sql": "CREATE TRIGGER mock_revisions_trim after insert on mock_set_revisions begin\n     delete from mock_set_revisions where set_id=new.set_id and revision <=\n       (select max(revision)-50 from mock_set_revisions where set_id=new.set_id);\n   end",
+      "module": "remote/mock-sets",
+      "purpose": "每套 Mock 只保留最近 50 版"
+    },
+    {
+      "name": "mock_sites_insert",
+      "table": "mock_sets",
+      "sql": "CREATE TRIGGER mock_sites_insert after insert on mock_sets when new.status='active' begin\n     insert into mock_set_sites select new.id, value->>'host', coalesce(value->>'pathPrefix','/') from json_each(new.sites);\n   end",
+      "module": "remote/mock-sets",
+      "purpose": "激活的 Mock 集展开 sites 到 mock_set_sites"
+    },
+    {
+      "name": "mock_sites_update",
+      "table": "mock_sets",
+      "sql": "CREATE TRIGGER mock_sites_update after update of sites,status on mock_sets begin\n     delete from mock_set_sites where set_id=new.id;\n     insert into mock_set_sites select new.id, value->>'host', coalesce(value->>'pathPrefix','/') from json_each(new.sites)\n       where new.status='active';\n   end",
+      "module": "remote/mock-sets",
+      "purpose": "sites 或状态变化时重建有效站点映射"
+    },
+    {
+      "name": "pages_created_at",
+      "table": "pages",
+      "sql": "CREATE TRIGGER pages_created_at after insert on pages when new.created_at is null begin\n     update pages set created_at = new.updated_at where id = new.id;\n   end",
+      "module": "wiki/store",
+      "purpose": "未提供 created_at 时以 updated_at 补齐"
+    },
+    {
+      "name": "profile_proposals_sync_insert",
+      "table": "profile_proposals",
+      "sql": "CREATE TRIGGER profile_proposals_sync_insert after insert on profile_proposals when new.sync_key = '' begin\n      update profile_proposals set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "profile_proposals_sync_update",
+      "table": "profile_proposals",
+      "sql": "CREATE TRIGGER profile_proposals_sync_update after update on profile_proposals\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update profile_proposals set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "review_findings_sync_insert",
+      "table": "review_findings",
+      "sql": "CREATE TRIGGER review_findings_sync_insert after insert on review_findings when new.sync_key = '' begin\n      update review_findings set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "review_findings_sync_update",
+      "table": "review_findings",
+      "sql": "CREATE TRIGGER review_findings_sync_update after update on review_findings\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update review_findings set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "reviews_sync_insert",
+      "table": "reviews",
+      "sql": "CREATE TRIGGER reviews_sync_insert after insert on reviews when new.sync_key = '' begin\n      update reviews set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "reviews_sync_update",
+      "table": "reviews",
+      "sql": "CREATE TRIGGER reviews_sync_update after update on reviews\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update reviews set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "rule_firings_sync_insert",
+      "table": "rule_firings",
+      "sql": "CREATE TRIGGER rule_firings_sync_insert after insert on rule_firings when new.sync_key = '' begin\n      update rule_firings set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "rule_firings_sync_update",
+      "table": "rule_firings",
+      "sql": "CREATE TRIGGER rule_firings_sync_update after update on rule_firings\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update rule_firings set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "search_log_seen",
+      "table": "search_log",
+      "sql": "CREATE TRIGGER search_log_seen after insert on search_log begin\n     insert or ignore into search_seen(ref, space_id, first_at)\n       select distinct json_extract(value, '$.ref'), json_extract(value, '$.space'), new.at from json_each(new.results);\n   end",
+      "module": "search/search-log",
+      "purpose": "检索结果首次出现时补 search_seen"
+    },
+    {
+      "name": "situation_human_insert",
+      "table": "lark_messages",
+      "sql": "CREATE TRIGGER situation_human_insert after insert on lark_messages when new.sender_kind in ('owner','user') begin\n     update situation_instances set quiet_until=strftime('%Y-%m-%dT%H:%M:%fZ',new.create_ms/1000.0,'unixepoch','+' ||\n       (select json_extract(settings,'$.knobs.quietDays') from listen_contexts where id=context_id) || ' days')\n       where chat_id=new.chat_id and status='active' and (quiet_until is null or quiet_until < strftime('%Y-%m-%dT%H:%M:%fZ',new.create_ms/1000.0,'unixepoch','+' ||\n       (select json_extract(settings,'$.knobs.quietDays') from listen_contexts where id=context_id) || ' days'));\n   end",
+      "module": "situations/instances",
+      "purpose": "真人发言按 quietDays 延长活跃态势的 quiet_until"
+    },
+    {
+      "name": "situation_item_change",
+      "table": "item_changes",
+      "sql": "CREATE TRIGGER situation_item_change after insert on item_changes begin\n    insert into situation_feedback(instance_id,run_id,actor,text)\n      select id,new.run_id,new.origin,new.summary || coalesce('；'||new.detail,'') || coalesce('；'||new.risk,'') || coalesce('；'||new.next,'')\n      from situation_instances where item_id=new.item_id and status='active';\n  end",
+      "module": "situations/feedback",
+      "purpose": "事项新变化转成活跃态势反馈"
+    },
+    {
+      "name": "situation_item_change_added",
+      "table": "item_changes",
+      "sql": "CREATE TRIGGER situation_item_change_added after update of added on item_changes when new.added is not old.added begin\n    insert into situation_feedback(instance_id,run_id,actor,text)\n      select id,json_extract(new.added,'$[#-1].runId'),json_extract(new.added,'$[#-1].origin'),new.summary || coalesce('；'||new.detail,'') || coalesce('；'||new.risk,'') || coalesce('；'||new.next,'')\n      from situation_instances where item_id=new.item_id and status='active' and json_array_length(new.added)>0;\n  end",
+      "module": "situations/feedback",
+      "purpose": "变化追加来源时用最新来源生成反馈"
+    },
+    {
+      "name": "situation_item_event",
+      "table": "item_events",
+      "sql": "CREATE TRIGGER situation_item_event after insert on item_events begin\n    insert into situation_feedback(instance_id,run_id,actor,text)\n      select id,new.run_id,new.actor,new.text from situation_instances where item_id=new.item_id and status='active' and length(new.text)>0;\n  end",
+      "module": "situations/feedback",
+      "purpose": "非空事项事件转成活跃态势反馈"
+    },
+    {
+      "name": "source_locations_sync_insert",
+      "table": "source_locations",
+      "sql": "CREATE TRIGGER source_locations_sync_insert after insert on source_locations when new.sync_key = '' begin\n      update source_locations set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "source_locations_sync_update",
+      "table": "source_locations",
+      "sql": "CREATE TRIGGER source_locations_sync_update after update on source_locations\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update source_locations set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "source_moves_sync_insert",
+      "table": "source_moves",
+      "sql": "CREATE TRIGGER source_moves_sync_insert after insert on source_moves when new.sync_key = '' begin\n      update source_moves set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "source_moves_sync_update",
+      "table": "source_moves",
+      "sql": "CREATE TRIGGER source_moves_sync_update after update on source_moves\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update source_moves set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "source_notes_sync_insert",
+      "table": "source_notes",
+      "sql": "CREATE TRIGGER source_notes_sync_insert after insert on source_notes when new.sync_key = '' begin\n      update source_notes set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "source_notes_sync_update",
+      "table": "source_notes",
+      "sql": "CREATE TRIGGER source_notes_sync_update after update on source_notes\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update source_notes set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "source_routes_sync_insert",
+      "table": "source_routes",
+      "sql": "CREATE TRIGGER source_routes_sync_insert after insert on source_routes when new.sync_key = '' begin\n      update source_routes set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "插入时补 sync_key 和 sync_updated_at"
+    },
+    {
+      "name": "source_routes_sync_update",
+      "table": "source_routes",
+      "sql": "CREATE TRIGGER source_routes_sync_update after update on source_routes\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update source_routes set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
+      "module": "core/pull-data（设备同步）",
+      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+    },
+    {
+      "name": "sources_attention_timestamp",
+      "table": "sources",
+      "sql": "CREATE TRIGGER sources_attention_timestamp after update of attention, attention_by on sources\n     when (old.attention is not new.attention or old.attention_by is not new.attention_by) and old.attention_at is new.attention_at begin\n     update sources set attention_at = max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', coalesce(old.attention_at, '1970-01-01'), '+0.001 seconds')),\n       attention_reason = '', attention_run = null where id = new.id;\n   end",
+      "module": "sources/attention",
+      "purpose": "关注度或操作者变化时递增时间，清除旧理由与运行"
+    },
+    {
+      "name": "vector_log_delete",
+      "table": "chunks",
+      "sql": "CREATE TRIGGER vector_log_delete after delete on chunks when old.embedding is not null begin\n    insert into vector_log(space_id, chunk_id) values (old.space_id, old.id);\n  end",
+      "module": "search/embedding-index（向量更新）",
+      "purpose": "追加向量变化；跨空间通知两边，纯量化格式转换跳过"
+    },
+    {
+      "name": "vector_log_insert",
+      "table": "chunks",
+      "sql": "CREATE TRIGGER vector_log_insert after insert on chunks when new.embedding is not null begin\n    insert into vector_log(space_id, chunk_id) values (new.space_id, new.id);\n  end",
+      "module": "search/embedding-index（向量更新）",
+      "purpose": "追加向量变化；跨空间通知两边，纯量化格式转换跳过"
+    },
+    {
+      "name": "vector_log_update",
+      "table": "chunks",
+      "sql": "CREATE TRIGGER vector_log_update after update of embedding, space_id on chunks\n     when (old.embedding is not null or new.embedding is not null)\n      and not (old.embedding is not null and new.embedding is not null and old.space_id = new.space_id\n               and substr(old.embedding, 1, 4) != x'4F563801' and substr(new.embedding, 1, 4) = x'4F563801') begin\n     insert into vector_log(space_id, chunk_id) values (old.space_id, old.id);\n     insert into vector_log(space_id, chunk_id) select new.space_id, new.id where new.space_id != old.space_id;\n   end",
+      "module": "search/embedding-index（向量更新）",
+      "purpose": "追加向量变化；跨空间通知两边，纯量化格式转换跳过"
+    }
+  ],
+  "rowids": [
+    {
+      "table": "agent_hosts",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "agent_work_tasks",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "api_tokens",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "archive_evidence",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "archive_recheck",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "archive_rules",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/sources/archive.ts",
+          "line": 47,
+          "static": true
+        },
+        {
+          "file": "src/sources/archive.ts",
+          "line": 70,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "ask_vectors",
+      "column": "id",
+      "references": []
+    },
+    {
+      "table": "asks",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/agents/code-chain.ts",
+          "line": 351,
+          "static": false
+        },
+        {
+          "file": "src/agents/code-questions.ts",
+          "line": 75,
+          "static": true
+        },
+        {
+          "file": "src/channels/lark-doc-approval.ts",
+          "line": 32,
+          "static": true
+        },
+        {
+          "file": "src/channels/lark-doc-approval.ts",
+          "line": 66,
+          "static": true
+        },
+        {
+          "file": "src/search/asks-index.ts",
+          "line": 30,
+          "static": true
+        },
+        {
+          "file": "src/search/search.ts",
+          "line": 373,
+          "static": false
+        },
+        {
+          "file": "src/search/search.ts",
+          "line": 415,
+          "static": false
+        }
+      ]
+    },
+    {
+      "table": "attention_rules",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/sources/attention.ts",
+          "line": 309,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "audit_events",
+      "column": "id",
+      "references": []
+    },
+    {
+      "table": "auth_sessions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "auth_states",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "board_peer_polls",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "browser_watches",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "card_interactions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "card_reviews",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "cards",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "change_log",
+      "column": "seq",
+      "references": []
+    },
+    {
+      "table": "chat_reads",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "chat_settings",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "chunks",
+      "column": "id",
+      "references": [
+        {
+          "file": "src/search/search.ts",
+          "line": 312,
+          "static": false
+        }
+      ]
+    },
+    {
+      "table": "ci_watches",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/agents/code-ci.ts",
+          "line": 51,
+          "static": true
+        },
+        {
+          "file": "src/agents/code-ci.ts",
+          "line": 231,
+          "static": true
+        },
+        {
+          "file": "src/agents/code-ci.ts",
+          "line": 404,
+          "static": true
+        },
+        {
+          "file": "src/agents/code-ci.ts",
+          "line": 447,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "cite_anchors",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "cli_logins",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "cloud_tool_usage",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "code_checkpoints",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "code_refs",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/sources/callgraph.ts",
+          "line": 52,
+          "static": true
+        },
+        {
+          "file": "src/sources/callgraph.ts",
+          "line": 210,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "code_task_run_history",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "code_tasks",
+      "column": "id",
+      "references": []
+    },
+    {
+      "table": "command_trouble_proposals",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "command_trouble_reports",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "conversation_sessions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "conversations",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/situations/teaching.ts",
+          "line": 21,
+          "static": false
+        }
+      ]
+    },
+    {
+      "table": "credential_access",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "credential_holds",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "credential_kinds",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "credential_onboarding",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "credential_run_grants",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "data_queries",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "decision_sweeps",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/core/decision-log.ts",
+          "line": 190,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "decisions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "design_revisions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "designs",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/designs/store.ts",
+          "line": 110,
+          "static": false
+        },
+        {
+          "file": "src/designs/store.ts",
+          "line": 116,
+          "static": true
+        },
+        {
+          "file": "src/designs/store.ts",
+          "line": 134,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "digest_done",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "digest_jobs",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "distill_leads",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "distill_nominations",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "distill_rechecks",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "egress_runs",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "eval_cases",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "eval_pairs",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "eval_results",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "eval_runs",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "external_item_links",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/items/provider-schema.ts",
+          "line": 32,
+          "static": true
+        },
+        {
+          "file": "src/items/providers.ts",
+          "line": 73,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "fed_outbox",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "feedback",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "file_variants",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "flow_gate_grants",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "flow_objects",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "flow_signals",
+      "column": "id",
+      "references": []
+    },
+    {
+      "table": "git_commit_cursors",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "handled_messages",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "holiday_days",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "holiday_fetches",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "identities",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "improve_goals",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/agents/improve.ts",
+          "line": 42,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "improve_rounds",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "incidents",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "invites",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "item_change_steps",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "item_changes",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "item_chat_follow",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "item_checks",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "item_events",
+      "column": "id",
+      "references": []
+    },
+    {
+      "table": "item_flow_reviews",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "item_flow_rounds",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "item_flows",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "item_follow_cursors",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "item_materials",
+      "column": "id",
+      "references": [
+        {
+          "file": "src/situations/teaching.ts",
+          "line": 21,
+          "static": false
+        }
+      ]
+    },
+    {
+      "table": "item_next",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "item_provider_targets",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/items/provider-schema.ts",
+          "line": 32,
+          "static": true
+        },
+        {
+          "file": "src/items/providers.ts",
+          "line": 73,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "item_provider_writes",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/items/provider-schema.ts",
+          "line": 32,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "item_repairs",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "item_stage_log",
+      "column": "id",
+      "references": []
+    },
+    {
+      "table": "item_stages",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "item_update_proposals",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "items",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/items/providers.ts",
+          "line": 73,
+          "static": true
+        },
+        {
+          "file": "src/sources/homing.ts",
+          "line": 286,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "kv",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "lark_chat_member_sync",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "lark_chat_members",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "lark_cursors",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "lark_doc_links",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "lark_doc_public",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "lark_doc_subscriptions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "lark_kb_failures",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "lark_kb_pending",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/channels/lark-knowledge.ts",
+          "line": 832,
+          "static": false
+        }
+      ]
+    },
+    {
+      "table": "lark_kb_reads",
+      "column": "id",
+      "references": []
+    },
+    {
+      "table": "lark_meeting_lines",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "lark_meetings",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "lark_message_lines",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "lark_messages",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/situations/watch.ts",
+          "line": 107,
+          "static": true
+        },
+        {
+          "file": "src/situations/watch.ts",
+          "line": 108,
+          "static": true
+        },
+        {
+          "file": "src/sources/doc-links.ts",
+          "line": 28,
+          "static": true
+        },
+        {
+          "file": "src/sources/doc-links.ts",
+          "line": 33,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "lark_people",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/channels/lark-people.ts",
+          "line": 43,
+          "static": false
+        },
+        {
+          "file": "src/channels/lark-people.ts",
+          "line": 64,
+          "static": true
+        },
+        {
+          "file": "src/channels/lark-people.ts",
+          "line": 65,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "lark_sent",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "learn_goals",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "learned_command_troubles",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "listen_contexts",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "listen_problems",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "login_links",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "long_tasks",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "member_capability_overrides",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "memories",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/agents/conversation-review.ts",
+          "line": 125,
+          "static": false
+        },
+        {
+          "file": "src/memory/quality.ts",
+          "line": 142,
+          "static": false
+        },
+        {
+          "file": "src/search/asks-index.ts",
+          "line": 30,
+          "static": true
+        },
+        {
+          "file": "src/search/search.ts",
+          "line": 415,
+          "static": false
+        },
+        {
+          "file": "src/sources/homing.ts",
+          "line": 289,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "memory_folders",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "memory_recalls",
+      "column": "id",
+      "references": []
+    },
+    {
+      "table": "memory_rejections",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "memory_rowids",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/agents/conversation-review.ts",
+          "line": 125,
+          "static": false
+        },
+        {
+          "file": "src/memory/quality.ts",
+          "line": 142,
+          "static": false
+        },
+        {
+          "file": "src/memory/store.ts",
+          "line": 95,
+          "static": true
+        },
+        {
+          "file": "src/search/asks-index.ts",
+          "line": 30,
+          "static": true
+        },
+        {
+          "file": "src/search/search.ts",
+          "line": 415,
+          "static": false
+        }
+      ]
+    },
+    {
+      "table": "messages",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/agents/code-auto-follow.ts",
+          "line": 82,
+          "static": true
+        },
+        {
+          "file": "src/agents/conversation-review.ts",
+          "line": 35,
+          "static": true
+        },
+        {
+          "file": "src/agents/conversation-review.ts",
+          "line": 40,
+          "static": true
+        },
+        {
+          "file": "src/agents/inbox.ts",
+          "line": 374,
+          "static": true
+        },
+        {
+          "file": "src/agents/live-progress.ts",
+          "line": 12,
+          "static": true
+        },
+        {
+          "file": "src/agents/live-progress.ts",
+          "line": 77,
+          "static": true
+        },
+        {
+          "file": "src/agents/replay.ts",
+          "line": 164,
+          "static": true
+        },
+        {
+          "file": "src/agents/replay.ts",
+          "line": 167,
+          "static": true
+        },
+        {
+          "file": "src/agents/replay.ts",
+          "line": 169,
+          "static": true
+        },
+        {
+          "file": "src/agents/replay.ts",
+          "line": 183,
+          "static": true
+        },
+        {
+          "file": "src/agents/replay.ts",
+          "line": 186,
+          "static": true
+        },
+        {
+          "file": "src/agents/say.ts",
+          "line": 44,
+          "static": true
+        },
+        {
+          "file": "src/channels/lark-bot.ts",
+          "line": 91,
+          "static": true
+        },
+        {
+          "file": "src/channels/lark-bot.ts",
+          "line": 640,
+          "static": true
+        },
+        {
+          "file": "src/mocks/conversation.ts",
+          "line": 51,
+          "static": true
+        },
+        {
+          "file": "src/remote/demos.ts",
+          "line": 269,
+          "static": true
+        },
+        {
+          "file": "src/situations/chat.ts",
+          "line": 43,
+          "static": false
+        },
+        {
+          "file": "src/situations/teaching.ts",
+          "line": 21,
+          "static": false
+        }
+      ]
+    },
+    {
+      "table": "metric_points",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "metrics",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "mock_proposals",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "mock_set_revisions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "mock_set_sites",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "mock_sets",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "notifications",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/items/change-deadline.ts",
+          "line": 37,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "outlet_deliveries",
+      "column": "seq",
+      "references": []
+    },
+    {
+      "table": "owner_choices",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "page_aliases",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "page_cites",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/sources/homing.ts",
+          "line": 282,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "page_corrections",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/wiki/corrections.ts",
+          "line": 19,
+          "static": true
+        },
+        {
+          "file": "src/wiki/corrections.ts",
+          "line": 27,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "page_links",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "page_reads",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "page_rowids",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/agents/conversation-review.ts",
+          "line": 129,
+          "static": false
+        },
+        {
+          "file": "src/search/asks-index.ts",
+          "line": 14,
+          "static": true
+        },
+        {
+          "file": "src/search/search.ts",
+          "line": 373,
+          "static": false
+        },
+        {
+          "file": "src/wiki/store.ts",
+          "line": 122,
+          "static": true
+        },
+        {
+          "file": "src/wiki/store.ts",
+          "line": 171,
+          "static": true
+        },
+        {
+          "file": "src/wiki/store.ts",
+          "line": 174,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "page_writes",
+      "column": "id",
+      "references": []
+    },
+    {
+      "table": "pages",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/agents/conversation-review.ts",
+          "line": 129,
+          "static": false
+        },
+        {
+          "file": "src/search/asks-index.ts",
+          "line": 14,
+          "static": true
+        },
+        {
+          "file": "src/search/search.ts",
+          "line": 373,
+          "static": false
+        },
+        {
+          "file": "src/wiki/corrections.ts",
+          "line": 19,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "pair_checks",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "pair_looks",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "pair_notes",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "peer_aliases",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "peer_grants",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "peer_shares",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "peer_subscriptions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "platform_watches",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "plugin_blocks",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "plugin_deliveries",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "plugin_events",
+      "column": "seq",
+      "references": []
+    },
+    {
+      "table": "plugin_hook_deliveries",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/plugins/hook-inbox.ts",
+          "line": 36,
+          "static": false
+        },
+        {
+          "file": "src/plugins/hook-inbox.ts",
+          "line": 42,
+          "static": true
+        },
+        {
+          "file": "src/plugins/hook-inbox.ts",
+          "line": 156,
+          "static": true
+        },
+        {
+          "file": "src/plugins/hooks.ts",
+          "line": 94,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "plugin_records",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "plugin_subscriptions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "profile_facts",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "profile_proposals",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "pull_aliases",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "pulled_repositories",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "quality_audits",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "remote_grants",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "remote_recordings",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "replay_effects",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "replays",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "reply_outcomes",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "reply_samples",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "reply_tasks",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "repo_lessons",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "req_links",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "req_nodes",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/search/search.ts",
+          "line": 394,
+          "static": false
+        }
+      ]
+    },
+    {
+      "table": "req_rowids",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/items/requirements.ts",
+          "line": 148,
+          "static": true
+        },
+        {
+          "file": "src/items/requirements.ts",
+          "line": 151,
+          "static": true
+        },
+        {
+          "file": "src/search/search.ts",
+          "line": 394,
+          "static": false
+        }
+      ]
+    },
+    {
+      "table": "req_status",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "req_tests",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/items/req-tests.ts",
+          "line": 146,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "req_versions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "review_findings",
+      "column": "id",
+      "references": []
+    },
+    {
+      "table": "reviews",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "roles",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "rule_firings",
+      "column": "id",
+      "references": []
+    },
+    {
+      "table": "rule_handled",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "rule_run_as",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "rules",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "run_artifacts",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "run_events",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/situations/teaching.ts",
+          "line": 21,
+          "static": false
+        }
+      ]
+    },
+    {
+      "table": "run_scope",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/situations/teaching.ts",
+          "line": 21,
+          "static": false
+        }
+      ]
+    },
+    {
+      "table": "runs",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/agents/code-auto-follow.ts",
+          "line": 59,
+          "static": true
+        },
+        {
+          "file": "src/agents/code-check-state.ts",
+          "line": 16,
+          "static": true
+        },
+        {
+          "file": "src/agents/code-recovery.ts",
+          "line": 103,
+          "static": true
+        },
+        {
+          "file": "src/agents/code-steer.ts",
+          "line": 50,
+          "static": true
+        },
+        {
+          "file": "src/agents/conversation-review.ts",
+          "line": 25,
+          "static": false
+        },
+        {
+          "file": "src/agents/front-desk.ts",
+          "line": 40,
+          "static": true
+        },
+        {
+          "file": "src/agents/improve.ts",
+          "line": 93,
+          "static": true
+        },
+        {
+          "file": "src/agents/jobs.ts",
+          "line": 772,
+          "static": true
+        },
+        {
+          "file": "src/agents/outcome-review.ts",
+          "line": 186,
+          "static": true
+        },
+        {
+          "file": "src/agents/runs.ts",
+          "line": 637,
+          "static": false
+        },
+        {
+          "file": "src/evals/turns.ts",
+          "line": 57,
+          "static": true
+        },
+        {
+          "file": "src/situations/chat.ts",
+          "line": 43,
+          "static": false
+        },
+        {
+          "file": "src/situations/teaching.ts",
+          "line": 21,
+          "static": false
+        },
+        {
+          "file": "src/sources/archive.ts",
+          "line": 258,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "schedules",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "search_log",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "search_seen",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "session_cleanup",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/agents/runs.ts",
+          "line": 533,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "shadow_writes",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "shares",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "situation_escalations",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "situation_feedback",
+      "column": "seq",
+      "references": []
+    },
+    {
+      "table": "situation_guest_asks",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "situation_instances",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/situations/instances.ts",
+          "line": 41,
+          "static": false
+        }
+      ]
+    },
+    {
+      "table": "situation_marks",
+      "column": "seq",
+      "references": []
+    },
+    {
+      "table": "situation_seen",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "source_access",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "source_aliases",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "source_cites",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "source_findings",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "source_locations",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "source_moves",
+      "column": "id",
+      "references": []
+    },
+    {
+      "table": "source_node_levels",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "source_note_hits",
+      "column": "note_id",
+      "references": []
+    },
+    {
+      "table": "source_notes",
+      "column": "id",
+      "references": []
+    },
+    {
+      "table": "source_routes",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "source_viewers",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "sources",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/channels/lark-knowledge.ts",
+          "line": 832,
+          "static": false
+        },
+        {
+          "file": "src/search/search.ts",
+          "line": 312,
+          "static": false
+        },
+        {
+          "file": "src/situations/teaching.ts",
+          "line": 21,
+          "static": false
+        }
+      ]
+    },
+    {
+      "table": "space_members",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "space_relation_declines",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "space_relations",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "spaces",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/studies/scope.ts",
+          "line": 20,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "stored_file_backfill",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "stored_file_uploads",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "study_directions",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/studies/store.ts",
+          "line": 15,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "study_findings",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/studies/store.ts",
+          "line": 17,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "study_pushes",
+      "column": "rowid",
+      "references": [
+        {
+          "file": "src/studies/push.ts",
+          "line": 25,
+          "static": true
+        },
+        {
+          "file": "src/studies/push.ts",
+          "line": 28,
+          "static": true
+        }
+      ]
+    },
+    {
+      "table": "study_scopes",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "study_trials",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "symbols",
+      "column": "id",
+      "references": []
+    },
+    {
+      "table": "task_types",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "ui_pages",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "ui_views",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "users",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "vector_log",
+      "column": "seq",
+      "references": []
+    },
+    {
+      "table": "voice_sessions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "web_research_tasks",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "web_usage",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "wiki_coverage_tries",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "wiki_node_homes",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "wiki_nodes",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "wiki_questions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "wiki_spaces",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "work_record_changes",
+      "column": "id",
+      "references": []
+    }
+  ],
+  "unresolvedRowidReferences": [
+    {
+      "file": "src/core/pull-data.ts",
+      "line": 216,
+      "sql": "select rowid as _rowid, ${…} from ${…} where rowid > ? order by rowid limit ${…}"
+    },
+    {
+      "file": "src/core/pull-data.ts",
+      "line": 300,
+      "sql": "select rowid as _rowid, * from ${…} where source_id is not null"
+    },
+    {
+      "file": "src/core/pull-data.ts",
+      "line": 304,
+      "sql": "update ${…} set line = ?, sync_updated_at = sync_updated_at where rowid = ?"
+    },
+    {
+      "file": "src/core/pull-data.ts",
+      "line": 307,
+      "sql": "update ${…} set line_start = ?, line_end = ? where rowid = ?"
+    },
+    {
+      "file": "src/core/pull-data.ts",
+      "line": 332,
+      "sql": "update ${…} set ${…} where rowid = ?"
+    },
+    {
+      "file": "src/core/pull-data.ts",
+      "line": 402,
+      "sql": "update ${…} set ${…} = ? where rowid = ?"
+    },
+    {
+      "file": "src/core/pull-snapshot.ts",
+      "line": 37,
+      "sql": "select type, name, sql from src.sqlite_master where sql is not null and name not like 'sqlite_%' order by rowid"
+    },
+    {
+      "file": "src/core/pull.ts",
+      "line": 180,
+      "sql": "select rowid as _rowid, * from ${…}"
+    },
+    {
+      "file": "src/core/pull.ts",
+      "line": 182,
+      "sql": "update ${…} set ${…} where rowid = ?"
+    },
+    {
+      "file": "src/flows/follow.ts",
+      "line": 210,
+      "sql": "select count(*) count,max(created_at) latest from (${…}) where line_end>? and role='user'"
+    },
+    {
+      "file": "src/flows/follow.ts",
+      "line": 277,
+      "sql": "select line_end,substr(text,1,1200) text,speaker,asker from (${…}) where line_end>? and role='user' order by line_end limit 200"
+    },
+    {
+      "file": "src/items/requirements.ts",
+      "line": 149,
+      "sql": "delete from reqs_fts where rowid = ?"
+    },
+    {
+      "file": "src/items/requirements.ts",
+      "line": 155,
+      "sql": "insert into reqs_fts(rowid, title, body) values(?,?,?)"
+    },
+    {
+      "file": "src/memory/store.ts",
+      "line": 96,
+      "sql": "delete from memories_fts where rowid = ?"
+    },
+    {
+      "file": "src/memory/store.ts",
+      "line": 98,
+      "sql": "insert into memories_fts(rowid, subject, content) values(?,?,?)"
+    },
+    {
+      "file": "src/search/asks-index.ts",
+      "line": 22,
+      "sql": "delete from pages_fts where rowid=?"
+    },
+    {
+      "file": "src/search/asks-index.ts",
+      "line": 23,
+      "sql": "insert into pages_fts(rowid,title,body) values(?,?,?)"
+    },
+    {
+      "file": "src/search/asks-index.ts",
+      "line": 35,
+      "sql": "delete from memories_fts where rowid=?"
+    },
+    {
+      "file": "src/search/asks-index.ts",
+      "line": 36,
+      "sql": "insert into memories_fts(rowid,subject,content) values(?,?,?)"
+    },
+    {
+      "file": "src/sources/duplicates.ts",
+      "line": 134,
+      "sql": "delete from chunks_fts where rowid = ?"
+    },
+    {
+      "file": "src/sources/store.ts",
+      "line": 199,
+      "sql": "insert into chunks_fts(rowid,title,body) values(?,?,?)"
+    },
+    {
+      "file": "src/sources/store.ts",
+      "line": 222,
+      "sql": "delete from chunks_fts where rowid = ?"
+    },
+    {
+      "file": "src/wiki/store.ts",
+      "line": 123,
+      "sql": "delete from pages_fts where rowid = ?"
+    },
+    {
+      "file": "src/wiki/store.ts",
+      "line": 125,
+      "sql": "insert into pages_fts(rowid,title,body) values(?,?,?)"
+    },
+    {
+      "file": "src/wiki/store.ts",
+      "line": 173,
+      "sql": "delete from pages_fts where rowid = ?"
+    }
+  ]
+}

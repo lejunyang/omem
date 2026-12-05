@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { openSqliteFile, exec } from "../src/core/db.ts";
 import { findPostgres, withPostgres, installSchema, checkEntries, splitStatements, errorKind, renderReport } from "../scripts/sql-pg-check.ts";
-import { inspectSchema, pgType } from "../scripts/sql-pg-schema.ts";
+import { generateBaseline, inspectSchema, pgType } from "../scripts/sql-pg-schema.ts";
 import { sqliteFeatures, type SqlEntry } from "../scripts/sql-inventory.ts";
 const tools = findPostgres();
 const skip = !tools ? "没找到 PostgreSQL（PATH / OMEM_PG_BIN）" : process.platform === "win32" ? "Windows 不提供此实验所需 Unix socket" : process.getuid?.() === 0 ? "initdb 拒绝 root；测试不使用 sudo" : "";
@@ -13,7 +13,22 @@ function entry(sql: string, staticSql = true): SqlEntry {
   return { file: "src/example.ts", line: 1, origin: "helper", sql, static: staticSql, kind: /^insert/.test(sql) ? "insert" : /^select/.test(sql) ? "select" : "other", sqlite: sqliteFeatures(sql), fragments: [], unresolved: !staticSql };
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+it("正式基线与完整迁移后的元数据逐字节一致（无需 PostgreSQL）", () => {
+  for (const [file, expected] of Object.entries(generateBaseline(resolve(".")))) {
+    expect(readFileSync(resolve("schema/postgres", file), "utf8"), `${file} 过期：运行 node scripts/sql-pg-schema.ts 重新生成`).toBe(expected);
+  }
+}, 30000);
 describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` : ""}`, () => {
+  it("仓库基线从空库安装零报错，保留约束和 rowid 游标索引", async () => {
+    await withPostgres(tools!, async pg => {
+      await pg.psql(readFileSync(resolve("schema/postgres/compat.sql"), "utf8"), true);
+      const result = await pg.psql(readFileSync(resolve("schema/postgres/baseline.sql"), "utf8"), true);
+      expect(result.stderr).toBe("");
+      expect((await pg.psql("select to_regclass('chunks_fts') is null;", true)).stdout.trim()).toBe("t");
+      expect((await pg.psql("select count(*)>0 from pg_indexes where tablename='runs' and indexdef like '%UNIQUE%rowid%';", true)).stdout.trim()).toBe("t");
+      expect((await pg.psql("select omem_compat.json_numeric('{\"a\":true}','$.a') is not distinct from 1, omem_compat.json_numeric('{\"a\":\"1\"}','$.a') is distinct from 1;", true)).stdout.trim()).toBe("t|t");
+    });
+  }, 30000);
   it("元数据、真实 PREPARE 和分类链路；结束后目录及进程消失", async () => {
     let dir = "", pid = 0;
     await withPostgres(tools!, async pg => {

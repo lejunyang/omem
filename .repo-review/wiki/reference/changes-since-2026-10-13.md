@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：PostgreSQL 普通表正式基线
+
+- **改了什么**：从完整迁移库元数据生成 schema/postgres 的建表、兼容函数和延后对象清单。JSON/时间保持 text，整数与整数布尔保持 bigint，隐含 rowid 带唯一索引；随机默认值使用 122 位熵的 UUID。80 个触发器和 4 张 FTS 定义注明职责和模块。
+- **从哪读起**：`scripts/sql-pg-schema.ts`、`schema/postgres/`；取舍和启动版本核对设计在 `docs/v2/external-services.md` 第 3 步。测试逐字节重生成，有 PG 时从空库安装。
+
+
 ## 2026-12-06：引用锚第 3 期，网页上看到原件变了
 
 从材料里打开一处引用时，抽屉把材料带上（`CitationTarget` 的 `holder`：Wiki 页面 `page:<空间>/<路径>`、记忆 `mem:`、方案 `design:<id>@<版本>`、评审意见 `finding:<sync_key>`、整理结果 `sf:`、画像 `pf:`），先按引用的原行号问 `GET /api/sources/:id?holder=` 要 `cite`，再在现在的位置附近读原件。顶部一行状态：挪了位置的说原行号和现在的行号并高亮现在的；记录类改了的默认显示引用时的内容，可切到“现在”；现状类改了的显示现在的内容和引用时的段落开头；删了的显示引用时的内容。原件已被清掉时只显示存下的那段。`Markdown`、`RichText`、`MemoryText` 多了 `holder` 属性，`refAction` 多了第三个参数。记忆列表、方案列表和详情、评审意见上，有引用改了或删了的条目带“引用已变”（`CiteMark`，数据来自新接口 `GET /api/cite-anchors/summary?holders=`，只数本人能读原件的空间，一次一条查询）。设置 → 检索与记忆 多了“引用”卡，选代码引用存原文还是记 Git 引用。从 `web/src/lib/cite-state.ts`、`web/src/lib/cite-marks.ts` 读起。
