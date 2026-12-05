@@ -8,9 +8,10 @@ import { previewFromClick } from "../lib/image-preview";
 
 /**
  * `runId`: the text is about a coding run (a review finding); `路径:行` opens that run's file instead of an indexed original.
+ * `holder`: the material this text is (page:…, design:<id>@<版本>, finding:…): citations open with it (lib/cite-click.ts).
  * `compact`: the text sits in a card, a rail or a drawer, not on a reading page (styles.css `.prose.compact`).
  */
-const props = withDefaults(defineProps<{ source: string; space?: string; linkify?: boolean; existingPages?: string[]; breaks?: boolean; runId?: string; compact?: boolean }>(), { linkify: true });
+const props = withDefaults(defineProps<{ source: string; space?: string; linkify?: boolean; existingPages?: string[]; breaks?: boolean; runId?: string; holder?: string; compact?: boolean }>(), { linkify: true });
 const root = ref<HTMLElement>();
 const router = useRouter();
 const emit = defineEmits<{ rendered: [el: HTMLElement] }>();
@@ -42,7 +43,7 @@ watch(html, enhance);
 function onClick(e: MouseEvent) {
   // A picture opens in the page's preview with the text's other pictures, not in a new tab.
   if (previewFromClick(e, root.value)) return;
-  citeClick(e, { space: props.space, runId: props.runId, go: (path) => void router.push(path) });
+  citeClick(e, { space: props.space, runId: props.runId, holder: props.holder, go: (path) => void router.push(path) });
 }
 </script>
 

@@ -4,7 +4,8 @@ import { dayKey, fmt } from "./lib/time";
 import { followMe } from "./lib/caps";
 
 export type CitationTarget =
-  | { kind: "source"; id?: string; uri?: string; space?: string; from?: number; to?: number; label?: string }
+  /** `holder`: the material the citation is in (page:…, mem:…, design:<id>@<版本>, finding:…, sf:…, pf:…), so the drawer can say where its passage is now (docs/v2/cite-anchors.md §5). */
+  | { kind: "source"; id?: string; uri?: string; space?: string; from?: number; to?: number; label?: string; holder?: string }
   | { kind: "memory"; id: string }
   | { kind: "message"; id: string }
   | { kind: "page"; space: string; slug: string }
@@ -128,8 +129,8 @@ export const runKindLabel: Record<string, string> = {
   external: "外部 Agent",
   ask: "问答",
   front: "前台",
-  "pair-scout": "搭档帮查",
-  "pair-followup": "搭档补查",
+  "pair-scout": "Pair 帮查",
+  "pair-followup": "Pair 补查",
   ingest: "整理新材料",
   archive: "原件归档",
   "archive-rule-draft": "编写归档规则",

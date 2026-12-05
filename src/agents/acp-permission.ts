@@ -1,6 +1,7 @@
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { existsSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { git } from "../core/git.ts";
 import type { App } from "../core/app.ts";
 import { credentialCommand } from "./credential-outcome.ts";
 import { gateOperation } from "./command-gate.ts";
@@ -37,6 +38,44 @@ function operations(call: ToolCall, cwd: string): Operation[] {
 }
 
 /**
+ * Whether Git ignores this path in the repository it lies in (dependencies, caches, build output): a run
+ * that may not change the workspace may still write such files, as running its tests does. A tracked file
+ * is never one, even under an ignored pattern. A path below a linked folder (a worktree's node_modules
+ * linked to the main checkout's) counts by the first ignored folder on its way.
+ */
+export function ignoredByGit(path: string): boolean {
+  // The repository the path lies in, from the closest folder that exists: past a linked folder (which
+  // leads into another tree), and with the path spelled through real folders as Git spells its root.
+  let root = "", parts: string[] = [];
+  for (let dir = dirname(path), n = 0; !root && n < 64; n++) {
+    if (existsSync(dir)) {
+      const top = git(dir, ["rev-parse", "--show-toplevel"]);
+      if (top.ok) {
+        const at = resolve(top.stdout.trim());
+        const rest = relative(at, join(realpathSync(dir), relative(dir, path)));
+        if (rest && !isAbsolute(rest) && rest.split(sep)[0] !== "..") { root = at; parts = rest.split(sep).filter(Boolean); }
+      }
+    }
+    const up = dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  if (!root || parts[0] === ".git") return false;
+  for (let i = 1; i <= parts.length; i++) {
+    const prefix = parts.slice(0, i).join("/");
+    if (git(root, ["check-ignore", "-q", "--", prefix]).ok) return true;
+    // Git stops at a link; what lies past it is not this repository's to judge. A linked folder is
+    // still a folder to a `name/` pattern.
+    if (i < parts.length) {
+      let link = false;
+      try { link = lstatSync(resolve(root, prefix)).isSymbolicLink(); } catch { return false; }
+      if (link) return git(root, ["check-ignore", "-q", "--", `${prefix}/`]).ok;
+    }
+  }
+  return false;
+}
+
+/**
  * A permission request's tool call with what the agent already reported for it. In ACP the request carries a
  * tool call update, where a field left out is unchanged: Codex-based adapters ask for a file change by its
  * id and title only ("Editing files"), the paths having come with the earlier tool_call. Without them a change
@@ -66,8 +105,9 @@ export async function acpPermission(request: RequestPermissionRequest, opts: {
   let message: string | undefined;
   const ops = operations(call, opts.cwd);
   // A run that may not change the workspace still keeps files of its own: a change whose every
-  // path lies in the run's folders goes ahead, as the same write by a command already does.
-  const own = changes && ops.length > 0 && ops.every(op => op.kind === "file" && !!opts.scratch?.some(root => under(op.path, root)));
+  // path lies in the run's folders goes ahead, as the same write by a command already does; so does
+  // one to files Git ignores (dependencies, caches, build output), which no review reads as the change.
+  const own = changes && ops.length > 0 && ops.every(op => op.kind === "file" && (!!opts.scratch?.some(root => under(op.path, root)) || (!opts.writable && ignoredByGit(op.path))));
   let allowed = opts.writable || !changes || own;
   const targets = changes && !allowed ? ops.flatMap(op => op.kind === "file" ? [op.path] : []) : [];
   if (opts.app && ops.length) {

@@ -1,6 +1,7 @@
 import { restrictedSourceFilter } from "../auth/visibility.ts";
 import { prepareArchive, finishArchive, moveSource } from "./archive.ts";
 import { applyAttentionRules, effectiveLevel, levelSql, relocateNotes } from "./attention.ts";
+import { goneAnchors, relocateAnchors } from "./cite-anchors.ts";
 import { watchCatalog } from "./catalog.ts";
 import { aliasTarget } from "./duplicates.ts";
 import type { App } from "../core/app.ts";
@@ -179,6 +180,7 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
     }
     writeIndex(app, id, input.spaceId, input.kind, input.uri, input.title, text, input.meta);
     if (before !== null) relocateNotes(app, id, before, text);
+    if (existing) relocateAnchors(app, id, text);
   });
   if (!["code", "conversation", "activity", "work"].includes(input.kind)) applyAttentionRules(app, id, { ...input, text });
   if (prepared) finishArchive(app, id, prepared);
@@ -230,6 +232,7 @@ export function deleteSource(app: App, id: string) {
   tx(app.db, () => {
     clearIndex(app, id);
     run(app.db, "update sources set text = '', deleted_at = ?, updated_at = ? where id = ?", now(), now(), id);
+    goneAnchors(app, id);
   });
   app.emit({ type: "changed", entity: "source", id, spaceId: s.spaceId });
 }
@@ -239,6 +242,7 @@ export function purgeSource(app: App, id: string) {
   tx(app.db, () => {
     clearIndex(app, id);
     run(app.db, "delete from sources where id = ?", id);
+    goneAnchors(app, id);
   });
 }
 
@@ -254,6 +258,7 @@ export function purgeSources(app: App, ids: string[], budgetMs = Infinity) {
     for (const id of ids) {
       clearIndex(app, id);
       run(app.db, "delete from sources where id = ?", id);
+      goneAnchors(app, id);
       n++;
       if (performance.now() - start >= budgetMs) break;
     }

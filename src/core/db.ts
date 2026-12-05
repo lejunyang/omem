@@ -3123,6 +3123,69 @@ export const migrations: readonly string[] = [
    create index distill_leads_kind_created on distill_leads(kind,created_at);
    create index distill_leads_kind_settled on distill_leads(kind,settled_at);
    create index search_log_hash_at on search_log(query_hash,at);`,
+  `create table pair_checks (
+    id text primary key, at text not null, run_id text not null, check_run_id text not null,
+    conversation_id text not null, item integer not null check(item between 1 and 5),
+    result text not null check(result in ('yes','no','na')), gap text not null, basis text not null,
+    severity text check(severity in ('must','minor')),
+    state text not null check(state in ('delivered','late','dropped','passed')),
+    delivered_at text, changed integer check(changed in (0,1)), unique(check_run_id,item)
+  );
+  create index pair_checks_run on pair_checks(run_id,item);
+  create index pair_checks_at on pair_checks(at);
+  create index pair_checks_check on pair_checks(check_run_id);`,
+  `create table web_usage (
+     provider text not null, date text not null, calls integer not null default 0,
+     estimated_usd real not null default 0, last_error text, error_at text,
+     primary key (provider,date)
+   );`,
+  `create table web_research_tasks (
+    id text primary key, provider text not null, remote_id text, question text not null,
+    depth text not null, domains text not null default '[]', space_id text not null,
+    user_id text not null, run_id text, thread_id text, target text not null,
+    status text not null, estimated_usd real not null, created_at text not null,
+    updated_at text not null, expires_at text not null, next_poll_at text not null,
+    report_id text, error text, delivered_at text
+   );
+   create index web_research_due on web_research_tasks(status,next_poll_at);
+   create index web_research_user_created on web_research_tasks(user_id,created_at);
+   create index web_research_month on web_research_tasks(created_at);
+   create index web_research_delivery on web_research_tasks(updated_at) where delivered_at is null and status in ('completed','failed','timeout');`,
+  `create index web_research_run_delivery on web_research_tasks(run_id,delivered_at);`,
+  `alter table web_research_tasks add column delivery_cancelled_at text;
+   alter table web_research_tasks add column delivery_error text;
+   alter table web_research_tasks add column next_delivery_at text not null default '';
+   drop index web_research_delivery;
+   create index web_research_delivery on web_research_tasks(next_delivery_at,updated_at)
+     where delivered_at is null and delivery_cancelled_at is null and status in ('completed','failed','timeout');`,
+  `create table pair_looks (
+    id text primary key, at text not null, run_id text not null, look_no integer not null,
+    watch_run_id text unique, conversation_id text not null, elapsed_ms integer not null, tool_calls integer not null,
+    signals text not null, verdict text check(verdict in ('ok','nudge','ask-owner')),
+    text text not null default '', suggestion text not null default '', basis text not null default '', options text not null default '[]',
+    state text not null default 'recorded' check(state in ('recorded','queued','delivered')),
+    delivered_at text, ask_id text, owner_choice text check(owner_choice in ('continue','suggestion','stop')),
+    skip_reason text, skip_detail text, unique(run_id,look_no)
+  );
+  create index pair_looks_at on pair_looks(at);
+  create index pair_looks_watch on pair_looks(watch_run_id);`,
+  `alter table session_cleanup add column user_id text not null default 'owner';`,
+  `alter table session_cleanup add column reply_id text;
+   alter table session_cleanup add column reply_run_id text;
+   create index session_cleanup_session on session_cleanup(session_id);
+   create index audit_events_action_target on audit_events(action,target,id);`,
+  // Citation anchors (sources/cite-anchors.ts): each `src:<id>#La-Lb` a material cites, the passage
+  // it pointed at and where that passage is now. `space_id`: the space the citation answers to (an
+  // index's copies: their repository), kept for reading it after the source is gone.
+  `create table cite_anchors (
+    holder text not null, source_id text not null, line_start integer not null, line_end integer not null,
+    space_id text, quote text not null default '', quote_hash text not null default '',
+    version text, snapshot text, truncated integer not null default 0,
+    cur_start integer, cur_end integer, state text not null default 'same' check(state in ('same','moved','changed','gone')),
+    checked_at text not null, created_at text not null,
+    primary key (holder, source_id, line_start, line_end)
+  );
+  create index cite_anchors_source on cite_anchors(source_id);`,
   `alter table agent_hosts add column ai text;`,
   `alter table agent_hosts add column relay_hash text;`,
 ];

@@ -25,7 +25,7 @@ async function wrong() {
 
 <template>
   <div class="fact" :class="{ stale: fact.stale }">
-    <p class="ft"><span v-if="label" class="fl">{{ label }}</span><RichText :text="withRefs(readableIds(fact.text), fact.refs)" /></p>
+    <p class="ft"><span v-if="label" class="fl">{{ label }}</span><RichText :text="withRefs(readableIds(fact.text), fact.refs)" :holder="`pf:${fact.id}`" /></p>
     <button v-if="canMark" type="button" class="lnk small wrong" :disabled="busy" :aria-label="`这条画像有误：${fact.text}`" @click="wrong">有误</button>
   </div>
 </template>

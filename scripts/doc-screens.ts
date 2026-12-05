@@ -305,6 +305,19 @@ const mem = [
   { kind: "preference", subject: "评审", content: "评审退款相关改动时先看金额精度和尾差处理", sourceRefs: [], folder: "工作习惯" },
 ] as const;
 for (const m of mem) remember(app, { spaceId: m.kind === "preference" ? "personal" : "shop", kind: m.kind as never, subject: m.subject, content: m.content, sourceRefs: [...m.sourceRefs], folder: m.folder, createdBy: "agent", ...("asks" in m ? { asks: [...m.asks] } : {}) });
+// ---- citation anchors (docs/v2/cite-anchors.md §5): a memory whose cited code moved, one whose passage changed,
+// and a review finding (a record) whose cited passage changed, for the drawer's status line and the lists' marks.
+{
+  const shareV1 = ["// 订单优惠按已发货行分摊", "export function share(lines, discount) {", "  const paid = lines.reduce((s, l) => s + l.paid, 0);", "  const parts = lines.map((l) => Math.floor((discount * l.paid) / paid));", "  const rest = discount - parts.reduce((s, p) => s + p, 0);", "  parts[parts.length - 1] += rest;", "  return parts;", "}", "", "export function cents(amount) {", "  if (Math.round(amount * 100) !== amount * 100) throw new Error(\"金额超过两位小数\");", "  return Math.round(amount * 100);", "}"];
+  const share = upsertSource(app, { spaceId: "shop", kind: "code", uri: "src/refund/share.js", title: "src/refund/share.js", text: shareV1.join("\n") }).id;
+  remember(app, { spaceId: "shop", kind: "fact", subject: "尾差", content: `分摊尾差加在最后一行（src:${share}#L5-L6）`, sourceRefs: [`src:${share}#L5-L6`], folder: "退款改造/规则", createdBy: "agent" });
+  remember(app, { spaceId: "shop", kind: "fact", subject: "金额精度", content: `超过两位小数的金额直接报错（src:${share}#L10-L13）`, sourceRefs: [`src:${share}#L10-L13`], folder: "退款改造/规则", createdBy: "agent" });
+  const cr = createRun(app, { kind: "code", spaceId: "shop", title: "退款分摊的尾差处理", input: { task: "尾差归最后一行，补测试", repos: ["shop"] } });
+  recordReview(app, { codeRunId: cr.id, round: 1, check: "reviewer", tier: "standard", verdict: "changes_requested", summary: "尾差可能让最后一行变成负数。", findings: [{ severity: "major", file: "src/refund/share.js", line: 6, title: "优惠大于最后一行实付时尾差会让它变负", detail: `尾差整笔加在最后一行（[分摊](src:${share}#L4-L6)），最后一行实付很小时会出现负数。`, suggestion: "尾差超过最后一行实付时往前一行挪", evidence: [`src:${share}#L4-L6`], confidence: "high" }] as never, ai: { profile: "codex", model: "gpt-6.1-sol", effort: "low" } });
+  // Later: two header lines added above, and the rounding changed.
+  const shareV2 = ["// 示例商城 · 退款", "// 改动记录见 CHANGELOG", ...shareV1.slice(0, 3), "  const parts = lines.map((l) => Math.round((discount * l.paid) / paid));", ...shareV1.slice(4, 9), "export function cents(amount) {", "  return Math.round(Number(amount.toFixed(2)) * 100);", "}"];
+  upsertSource(app, { spaceId: "shop", kind: "code", uri: "src/refund/share.js", title: "src/refund/share.js", text: shareV2.join("\n") });
+}
 const item = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title: "退款改造周四上线", detail: "部分发货只退已发货行，优惠按比例分摊；上线前回放上月数据", priority: 1, sourceRefs: [`src:${prd}#L1-L14`] }, "agent");
 const requirementPages = saveReqs(app, [
   { op: "add", key: "root", kind: "system", title: "示例商城" },
@@ -1472,7 +1485,7 @@ run(app.db, "update items set updated_at = ? where id = ?", ago(0, 6), ticketLin
   }
 }
 
-// ---- 搭档 · 帮查 (docs/v2/pairing.md): the data page's block, and one answer with the line under it --
+// ---- Pair · 帮查 (docs/v2/pairing.md): the data page's block, and one answer with the line under it --
 // The month's ask runs above are ordinary turns; the partner was switched on twelve days ago and ran
 // beside most of them since. Notes in every state, a few 查完再发 waits, and some rounds without usage.
 let pairThread = "";
@@ -1507,7 +1520,7 @@ let pairThread = "";
   pairThread = th.id;
   const turn = createRun(app, { kind: "ask", lane: th.id, spaceId: "shop", title: "满减券订单部分退款怎么分摊", input: { conversationId: th.id } });
   const scout = createRun(app, { kind: "pair-scout", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn.id, title: "帮查：满减券订单部分退款怎么分摊", input: { conversationId: th.id, deliver: "followup" } });
-  const later = createRun(app, { kind: "pair-followup", lane: th.id, spaceId: "shop", parentId: turn.id, title: "核对搭档补查", input: { conversationId: th.id, pairing: scout.id } });
+  const later = createRun(app, { kind: "pair-followup", lane: th.id, spaceId: "shop", parentId: turn.id, title: "核对 Pair 补查", input: { conversationId: th.id, pairing: scout.id } });
   const started = Date.now() - 40 * 60_000;
   const at = (s: number) => new Date(started + s * 1000).toISOString();
   run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at(0), at(0), at(52), turn.id);
@@ -2236,7 +2249,7 @@ let demoEval = "";
     supervise: { use: ["strong"], deny: [], order: "fixed", strict: true, said: [] },
   } };
   app.config.agents.roles = { ...app.config.agents.roles, summarizer: "antigravity" };
-  // 搭档 · 帮查 switched on (shot settings-pairing); nothing asks during the shots, so it never runs.
+  // Pair · 帮查 switched on (shot settings-pairing); nothing asks during the shots, so it never runs.
   app.config.pairing.scout = { ...app.config.pairing.scout, enabled: true, channels: ["web", "lark-p2p", "lark-group"] };
   saveConfig(app.config, home);
   const label = (ai: { profile: string; model?: string; effort?: string }) => [ai.profile, ai.model, ai.effort].filter(Boolean).join(" · ");
@@ -2538,10 +2551,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "ask-question", path: `/ask/${decide.id}` },
   { name: "ask-form", path: `/ask/${rollout.id}`, prepare: async (p) => { await p.waitForTimeout(800); await p.getByText("先灰度 10%").click(); await p.getByText("逐条确认退款规则").scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: "ask-long-turn", path: `/ask/${longTurn.id}`, prepare: async (p) => { await p.waitForTimeout(1200); } },
-  // 搭档 · 帮查: the line under an answer and the 补充 that followed; its card in 自检与复盘; its block on the data page.
+  // Pair · 帮查: the line under an answer and the 补充 that followed; its card in 自检与复盘; its block on the data page.
   { name: "ask-pairing", path: `/ask/${pairThread}`, prepare: async (p) => { await p.waitForTimeout(1200); } },
   { name: "settings-pairing", path: "/settings?card=pairing", prepare: async (p) => { await p.waitForTimeout(1000); } },
-  { name: "insights-pairing", path: "/insights?tab=omem", space: "personal", prepare: async (p) => { await p.getByRole("heading", { name: "搭档 · 帮查" }).scrollIntoViewIfNeeded(); await p.waitForTimeout(1500); await p.getByRole("heading", { name: "搭档 · 帮查" }).evaluate((el) => el.scrollIntoView({ block: "start" })); await p.waitForTimeout(600); } },
+  { name: "insights-pairing", path: "/insights?tab=omem", space: "personal", prepare: async (p) => { await p.getByRole("heading", { name: "Pair · 帮查" }).scrollIntoViewIfNeeded(); await p.waitForTimeout(1500); await p.getByRole("heading", { name: "Pair · 帮查" }).evaluate((el) => el.scrollIntoView({ block: "start" })); await p.waitForTimeout(600); } },
   { name: "ask-view", path: `/ask/${rollout.id}`, prepare: async (p) => { await p.waitForTimeout(800); await p.locator(".ui-view").first().scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: "ask-page", path: `/ask/${proto.id}`, prepare: async (p) => { await p.waitForTimeout(1500); await p.locator(".ui-page").scrollIntoViewIfNeeded(); await p.waitForTimeout(500); } },
   { name: "plugin-english", path: `/plugin/english?session=${tutor.conversationId}`, prepare: async (p) => { await p.waitForTimeout(1500); } },

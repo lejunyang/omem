@@ -1,5 +1,6 @@
+import { startPairWatch, pairWatchClock } from "./pair-watch.ts";
 import type { App, AppEvent } from "../core/app.ts";
-import type { PairScoutSettings } from "../core/config.ts";
+import type { PairScoutSettings, PairCheckSettings, PairWatchSettings } from "../core/config.ts";
 import { run } from "../core/db.ts";
 import { now, truncate } from "../core/util.ts";
 import { recordIncident } from "../core/incidents.ts";
@@ -13,14 +14,19 @@ import { quietReason } from "./quiet.ts";
 import { renderMessages, threadTurn } from "./sessions.ts";
 import { threadMessages, type Thread, type ThreadMessage } from "./threads.ts";
 import type { ToolContext } from "./tools.ts";
-import { closePairRecord, deliverLateNotes, finishPairWork, openPairRecord, pairNotes, pairSummary, observePairRevision, type PairRecord } from "./pair-notes.ts";
+import { bindPairReader, closePairRecord, deliverLateNotes, finishPairWork, openPairRecord, pairNotes, pairSummary, observePairRevision, type PairRecord } from "./pair-notes.ts";
+import { checkSummary, deliverCheckGaps, pairChecks } from "./pair-checks.ts";
+import { PAIR_LABELS, pairingLine } from "./pair-labels.ts";
 
 export const PAIR_TOOLS = ["search", "recall", "read_page", "read_source", "read_profile", "pair_progress", "pair_note"] as const;
-type Scout = { app: App; rec: PairRecord; settings: PairScoutSettings; controller: AbortController; done: Promise<void>;
-  started: number; elapsedMs: number; holdMs: number; error?: string; incident: boolean; stopped: boolean; answered: boolean;
-  messages: ThreadMessage[]; delivery: Promise<void>; sent: () => void; watch: (e: AppEvent) => void; revisionId?: string };
-const active = new WeakMap<App, Map<string, Scout>>();
-const byRun = new WeakMap<App, Map<string, Scout>>();
+export const CHECK_TOOLS = ["search", "recall", "read_page", "read_source", "read_profile", "pair_progress", "pair_verdict"] as const;
+type Reader = { id: string; controller: AbortController; done: Promise<void>; elapsedMs: number; error?: string };
+type PairTurn = { watcher?: ReturnType<typeof startPairWatch>; app: App; rec: PairRecord; scoutSettings: PairScoutSettings | null; checkSettings: PairCheckSettings | null;
+  scout?: Reader; check?: Reader; controller: AbortController; holdMs: number; deliver: "hold" | "followup";
+  error?: string; incident: boolean; stopped: boolean; answered: boolean; messages: ThreadMessage[];
+  recent: ThreadMessage[]; delivery: Promise<void>; sent: () => void; watch: (e: AppEvent) => void; revisionId?: string };
+const active = new WeakMap<App, Map<string, PairTurn>>();
+const byRun = new WeakMap<App, Map<string, PairTurn>>();
 export function pairForRun(app: App, runId: string) { return byRun.get(app)?.get(runId); }
 /** The Feishu send receipt, so a fast supplement never overtakes the original answer. */
 export function pairAnswerSent(app: App, runId: string, conversationId: string | null) {
@@ -29,8 +35,8 @@ export function pairAnswerSent(app: App, runId: string, conversationId: string |
 }
 
 /** Pure gate: the disabled path does not read a table, start a promise or allocate a timer. */
-export function pairSettings(app: App, thread: Thread, kind: string, input: Record<string, unknown>, messages: ThreadMessage[], userId: string) {
-  const cfg = app.config.pairing.scout, override = thread.settings.pairing?.scout;
+function settings<K extends "scout" | "check" | "watch">(app: App, thread: Thread, kind: string, input: Record<string, unknown>, messages: ThreadMessage[], userId: string, part: K) {
+  const cfg = app.config.pairing[part], override = thread.settings.pairing?.[part];
   if (!(override?.enabled ?? cfg.enabled)) return null;
   if (kind !== "ask" || !isSearchAnswer(kind, input) || input.mention || input.fromAsk || input.itemStepApproval) return null;
   if (!messages.length || messages.some(m => m.role !== "user" || m.meta.asker || m.meta.speaker || m.meta.wake)) return null;
@@ -38,31 +44,44 @@ export function pairSettings(app: App, thread: Thread, kind: string, input: Reco
   if ([...text].length < 6 || text.startsWith("/") || (userId !== "owner" && !cfg.members)) return null;
   const channel = thread.channel === "web" ? "web" : /^lark(?::|$)/.test(thread.channel) ? thread.settings.group ? "lark-group" : "lark-p2p" : null;
   if (!channel || !cfg.channels.includes(channel)) return null;
-  return { ...cfg, enabled: true, deliver: override?.deliver ?? cfg.deliver };
+  return part === "watch" ? { ...cfg, enabled: true } : { ...cfg, enabled: true, deliver: (override as { deliver?: "hold" | "followup" })?.deliver ?? (cfg as PairScoutSettings).deliver };
 }
+export const pairSettings = (app: App, thread: Thread, kind: string, input: Record<string, unknown>, messages: ThreadMessage[], userId: string) =>
+  settings(app, thread, kind, input, messages, userId, "scout") as PairScoutSettings | null;
+export const checkSettings = (app: App, thread: Thread, kind: string, input: Record<string, unknown>, messages: ThreadMessage[], userId: string) =>
+  settings(app, thread, kind, input, messages, userId, "check") as PairCheckSettings | null;
 
-function failed(p: Scout, reason: string) {
+export const watchSettings = (app: App, thread: Thread, kind: string, input: Record<string, unknown>, messages: ThreadMessage[], userId: string) =>
+  settings(app, thread, kind, input, messages, userId, "watch") as PairWatchSettings | null;
+
+function failed(p: PairTurn, reason: string) {
   p.error = reason;
   if (p.incident || p.stopped) return;
   p.incident = true;
-  recordIncident(p.app, { area: "run", code: "pair-failed", severity: "warn", message: `帮查未完成，保留原回答：${reason}`,
+  recordIncident(p.app, { area: "run", code: "pair-failed", severity: "warn", message: `${PAIR_LABELS.name} 未完成，保留原回答：${reason}`,
     runId: p.rec.runId, userId: p.rec.userId, spaceId: p.rec.spaceId, fingerprint: `pair:${p.rec.runId}` });
 }
-function summary(p: Scout) {
-  return { ...pairSummary(p.app, p.rec), deliver: p.settings.deliver, elapsedMs: p.elapsedMs, holdMs: p.holdMs };
+export function pairMeta(p: PairTurn) {
+  const scout = p.scout ? { scoutRunId: p.scout.id, ...pairSummary(p.app, p.rec), deliver: p.deliver, holdMs: p.holdMs } : {};
+  const check = p.check ? { checkRunId: p.check.id, ...checkSummary(p.app, p.rec.runId), checkDeliver: p.deliver, checkHoldMs: p.holdMs } : {};
+  const watch = p.watcher?.meta() ?? {};
+  return { ...scout, ...check, ...watch, line: pairingLine({ ...scout, ...check, ...watch }, true) };
 }
-export function pairMeta(p: Scout) { const s = summary(p); return { scoutRunId: p.rec.scoutRunId, notes: s.notes, beforeAnswer: s.beforeAnswer, deliver: s.deliver, holdMs: s.holdMs }; }
-function saveSummary(p: Scout) {
+function saveSummary(p: PairTurn) {
   const pairing = pairMeta(p);
-  setRunOutput(p.app, p.rec.scoutRunId, { pairing: summary(p) });
+  if (p.scout) setRunOutput(p.app, p.scout.id, { pairing: { ...pairing, elapsedMs: p.scout.elapsedMs } });
+  if (p.check) setRunOutput(p.app, p.check.id, { pairing: { ...pairing, checkElapsedMs: p.check.elapsedMs } });
   setRunOutput(p.app, p.rec.runId, { pairing });
   run(p.app.db, `update messages set meta=json_set(meta,'$.pairing',json(?)) where id in (
     select id from (select id,run_id,meta from messages where conversation_id=? and role='assistant' order by created_at desc limit 64)
     where run_id=? or json_extract(meta,'$.runId')=?)`, JSON.stringify(pairing), p.rec.conversationId, p.rec.runId, p.rec.runId);
 }
-function close(p: Scout) {
+function close(p: PairTurn) {
   if (p.rec.closed) return;
-  run(p.app.db, "update pair_notes set state='dropped' where run_id=? and state='late' and delivered_at is null", p.rec.runId);
+  p.controller.abort();
+  p.watcher?.close();
+  if (p.scout) run(p.app.db, "update pair_notes set state='dropped' where run_id=? and state='late' and delivered_at is null", p.rec.runId);
+  if (p.check) run(p.app.db, "update pair_checks set state='dropped' where run_id=? and state='late' and result='no'", p.rec.runId);
   saveSummary(p);
   closePairRecord(p.app, p.rec);
   byRun.get(p.app)?.delete(p.rec.runId);
@@ -74,95 +93,106 @@ export function stopPair(app: App, threadId: string, userId?: string, exceptRun?
   if (!p || p.rec.runId === exceptRun || (userId && userId !== "owner" && p.rec.userId !== userId)) return false;
   p.stopped = true;
   p.controller.abort();
-  if (p.revisionId) {
-    const { revisionId } = p;
-    // The queued/internal revision is in this turn's own lane and never represents a user's message.
-    run(app.db, "update runs set status='cancelled',finished_at=? where id=? and status='queued'", now(), revisionId);
-  }
+  if (p.revisionId) run(app.db, "update runs set status='cancelled',finished_at=? where id=? and status='queued'", now(), p.revisionId);
   close(p);
   return true;
 }
 
+function startReader(p: PairTurn, role: "pair-scout" | "pair-checker", task: string) {
+  const isCheck = role === "pair-checker", cfg = (isCheck ? p.checkSettings : p.scoutSettings)!;
+  const child = createRun(p.app, { kind: isCheck ? "pair-check" : "pair-scout", title: `${isCheck ? PAIR_LABELS.check : PAIR_LABELS.scout}：${truncate(p.messages.map(m => m.text).join(" "), 60)}`,
+    spaceId: p.rec.spaceId, userId: p.rec.userId, parentId: p.rec.runId, lane: `pair:${p.rec.conversationId}`,
+    input: { conversationId: p.rec.conversationId, spaces: p.rec.spaces, deliver: p.deliver } });
+  const r: Reader = { id: child.id, controller: new AbortController(), done: Promise.resolve(), elapsedMs: 0 };
+  if (isCheck) p.check = r;
+  else { p.scout = r; p.rec.scoutRunId = child.id; }
+  bindPairReader(p.app, p.rec, child.id);
+  run(p.app.db, "update runs set status='running',started_at=? where id=?", now(), child.id);
+  p.app.emit({ type: "run", runId: child.id, status: "running" });
+  const started = Date.now(), untrack = trackAbort(child.id, r.controller);
+  const timer = setTimeout(() => { r.error = `超过${isCheck ? PAIR_LABELS.check : PAIR_LABELS.scout}时限`; failed(p, r.error); r.controller.abort(); }, cfg.budgetSeconds * 1000);
+  const signal = AbortSignal.any([p.controller.signal, r.controller.signal]);
+  r.done = searchRun.run(child.id, async () => {
+    try {
+      const a = p.app.config.agents;
+      const chosen = a.roleGroups[role] || a.policy.classes.pair?.use.length || (p.rec.userId !== "owner" && a.members.order.length > 0)
+        ? {} : await quickRoleAI(p.app, role);
+      signal.throwIfAborted();
+      await runRole(p.app, { role, runId: child.id, userId: p.rec.userId, spaceId: p.rec.spaceId, spaces: p.rec.spaces,
+        readScope: p.rec.spaces ?? undefined, investigationTools: isCheck ? CHECK_TOOLS : PAIR_TOOLS,
+        requiredTools: ["pair_progress", isCheck ? "pair_verdict" : "pair_note"], ...chosen,
+        fullAccess: false, lark: { chats: [] }, reuseSession: false, task, signal,
+        onEvent: e => addRunEvent(p.app, child.id, e.type, e) });
+      if (isCheck && !signal.aborted && !checkSummary(p.app, p.rec.runId).checked) throw new Error("检查未交齐清单");
+    } catch (e) { if (!signal.aborted) { r.error = (e as Error).message; failed(p, r.error); } }
+    finally {
+      clearTimeout(timer); untrack(); releaseRun(child.id);
+      r.elapsedMs = Date.now() - started;
+      const status = p.stopped || (signal.aborted && !r.error) ? "cancelled" : r.error ? "failed" : "done";
+      run(p.app.db, "update runs set status=?,finished_at=?,error=? where id=?", status, now(), r.error ?? null, child.id);
+      if (!p.rec.closed) saveSummary(p);
+      p.app.emit({ type: "run", runId: child.id, status });
+    }
+  });
+  return r;
+}
+
 /** Called with the worker's issued token, after its actual identity and read scope are known. */
-export function startPair(ctx: RunContext, thread: Thread, messages: ThreadMessage[], tool: ToolContext, settings: PairScoutSettings) {
+export function startPair(ctx: RunContext, thread: Thread, messages: ThreadMessage[], tool: ToolContext, scoutSettings: PairScoutSettings | null, checkSettings: PairCheckSettings | null = null, watchSettings: PairWatchSettings | null = null) {
   const app = ctx.app;
   if (tool.sourceSpaces || tool.view || tool.peer || tool.userId === undefined || tool.spaces?.length === 0) return;
   if (pairForRun(app, ctx.run.id)) return;
   stopPair(app, thread.id);
-  const child = createRun(app, { kind: "pair-scout", title: `帮查：${truncate(messages.map(m => m.text).join(" "), 60)}`,
-    spaceId: tool.spaceId, userId: tool.userId, parentId: ctx.run.id, lane: `pair:${thread.id}`,
-    input: { conversationId: thread.id, spaces: tool.spaces, deliver: settings.deliver } });
-  run(app.db, "update runs set status='running',started_at=? where id=?", now(), child.id);
-  const controller = new AbortController();
-  const rec = openPairRecord(app, { runId: ctx.run.id, scoutRunId: child.id, conversationId: thread.id, userId: tool.userId,
-    spaceId: tool.spaceId, spaces: tool.spaces ?? null, maxNotes: settings.maxNotes });
+  const rec = openPairRecord(app, { runId: ctx.run.id, scoutRunId: ctx.run.id, conversationId: thread.id, userId: tool.userId,
+    spaceId: tool.spaceId, spaces: tool.spaces ?? null, maxNotes: scoutSettings?.maxNotes ?? 0, watchSignals: !!watchSettings, clock: watchSettings ? pairWatchClock(app).now : undefined });
   let sent!: () => void;
   const delivery = new Promise<void>(resolve => { sent = resolve; });
   if (!/^lark(?::|$)/.test(thread.channel)) sent();
-  const p: Scout = { app, rec, settings, controller, done: Promise.resolve(), started: Date.now(), elapsedMs: 0, holdMs: 0,
-    incident: false, stopped: false, answered: false, messages, delivery, sent, watch: () => {} };
-  p.watch = e => {
-    if (e.type === "run" && e.runId === rec.runId && (e.status === "failed" || e.status === "cancelled")) {
-      finishPairWork(rec);
-      void p.done.then(() => close(p));
-    }
-  };
-  app.events.on("event", p.watch);
-  let runs = byRun.get(app); if (!runs) byRun.set(app, runs = new Map()); runs.set(ctx.run.id, p);
-  let map = active.get(app); if (!map) active.set(app, map = new Map()); map.set(thread.id, p);
-  app.emit({ type: "run", runId: child.id, status: "running" });
-  const untrack = trackAbort(child.id, controller);
-  const timer = setTimeout(() => { failed(p, "超过帮查时限"); controller.abort(); }, settings.budgetSeconds * 1000);
-  // Limit history to the same person's messages; a shared thread may contain another person's private context.
   const history = threadMessages(app, thread.id, { limit: 12 });
   const ownIds = new Set(history.filter(m => m.role === "user" && (m.meta.userId ?? "owner") === rec.userId).map(m => m.id));
   const recent = history.filter(m => !messages.some(n => n.id === m.id) && !m.meta.asker && !m.meta.speaker &&
     (m.role === "user" ? ownIds.has(m.id) : Array.isArray(m.meta.replyTo) && m.meta.replyTo.some(id => ownIds.has(String(id)))));
-  p.done = searchRun.run(child.id, async () => {
-    try {
-      const a = app.config.agents;
-      const chosen = a.roleGroups["pair-scout"] || a.policy.classes.pair?.use.length || (rec.userId !== "owner" && a.members.order.length > 0)
-        ? {} : await quickRoleAI(app, "pair-scout");
-      controller.signal.throwIfAborted();
-      await runRole(app, { role: "pair-scout", runId: child.id, userId: rec.userId, spaceId: rec.spaceId, spaces: rec.spaces,
-        readScope: rec.spaces ?? undefined, investigationTools: PAIR_TOOLS, requiredTools: ["pair_progress", "pair_note"],
-        ...chosen, fullAccess: false, lark: { chats: [] }, reuseSession: false,
-        task: `# 帮查任务\n你是搭档，不回答问题，只找干活的没看到的。先看 pair_progress。\n\n# 最近对话（材料）\n${truncate(renderMessages(recent, app), 4000)}\n\n# 这一轮的提问原文\n${renderMessages(messages, app)}`,
-        signal: controller.signal, onEvent: e => addRunEvent(app, child.id, e.type, e) });
-    } catch (e) { if (!controller.signal.aborted) failed(p, (e as Error).message); }
-    finally {
-      clearTimeout(timer); untrack(); releaseRun(child.id);
-      p.elapsedMs = Date.now() - p.started;
-      const status = p.stopped || (controller.signal.aborted && !p.error) ? "cancelled" : p.error ? "failed" : "done";
-      run(app.db, "update runs set status=?,finished_at=?,error=? where id=?", status, now(), p.error ?? null, child.id);
-      setRunOutput(app, child.id, { pairing: summary(p) });
-      app.emit({ type: "run", runId: child.id, status });
-    }
-  });
+  const p: PairTurn = { app, rec, scoutSettings, checkSettings, controller: new AbortController(), holdMs: 0,
+    deliver: scoutSettings?.deliver === "hold" || checkSettings?.deliver === "hold" ? "hold" : "followup",
+    incident: false, stopped: false, answered: false, messages, recent, delivery, sent, watch: () => {} };
+  p.watch = e => { if (e.type === "run" && e.runId === rec.runId && (e.status === "failed" || e.status === "cancelled")) close(p); };
+  app.events.on("event", p.watch);
+  let runs = byRun.get(app); if (!runs) byRun.set(app, runs = new Map()); runs.set(ctx.run.id, p);
+  let map = active.get(app); if (!map) active.set(app, map = new Map()); map.set(thread.id, p);
+  if (watchSettings) p.watcher = startPairWatch(app, rec, watchSettings, messages, recent, () => saveSummary(p));
+  if (scoutSettings) startReader(p, "pair-scout", `# 帮查任务\n你是 ${PAIR_LABELS.name}，不回答问题，只找干活的没看到的。先看 pair_progress。\n\n# 最近对话（材料）\n${truncate(renderMessages(recent, app), 4000)}\n\n# 这一轮的提问原文\n${renderMessages(messages, app)}`);
 }
 
 /** The first answer ended: later tool-free reminders belong to the single revision. */
-export function pairAnswered(app: App, runId: string, text: string) { const p = pairForRun(app, runId); if (p) { recordSearchCites(app, runId, text, p.rec.spaceId); finishPairWork(p.rec); } }
+export function pairAnswered(app: App, runId: string, text: string) { const p = pairForRun(app, runId); if (p) { p.watcher?.close(); recordSearchCites(app, runId, text, p.rec.spaceId); finishPairWork(p.rec); } }
+const lateNotes = (p: PairTurn) => p.scout && !p.scout.error ? pairNotes(p.app, p.rec.runId).filter(n => n.state === "late") : [];
+const mustGaps = (p: PairTurn) => p.check && !p.check.error ? pairChecks(p.app, p.rec.runId).filter(g => g.result === "no" && g.severity === "must") : [];
+const needsRevision = (p: PairTurn) => lateNotes(p).length > 0 || mustGaps(p).length > 0;
 
-async function revise(p: Scout, ctx: RunContext, original: string) {
-  const notes = deliverLateNotes(p.app, p.rec);
-  if (!notes.length || p.stopped) return original;
+async function revise(p: PairTurn, ctx: RunContext, original: string) {
+  if (p.stopped || !needsRevision(p)) return original;
+  const notes = lateNotes(p).length ? deliverLateNotes(p.app, p.rec) : [];
+  const gaps = p.check && !p.check.error ? deliverCheckGaps(p.app, p.rec.runId) : [];
   const stopObserve = observePairRevision(p.app, p.rec, ctx.run.id);
   try {
-    const instruction = p.settings.deliver === "hold" ? "会改变结论就给出改好的完整回答；不会，就调用 stay_quiet。"
-      : "会改变你的结论或补上要紧的一点，就用一两句补充说明（开头写‘补充：’）；不会，就调用 stay_quiet。";
+    const instruction = p.deliver === "hold" ? "会改变结论就给出改好的完整回答；不会，就调用 stay_quiet。"
+      : `会改变你的结论或补上要紧的一点，就用简短的补充说明（开头写‘${PAIR_LABELS.correction}’或‘${PAIR_LABELS.supplement}’）；不会，就调用 stay_quiet。`;
+    const checkInstruction = gaps.length ? `\n这是 ${PAIR_LABELS.name} 按固定清单查出的缺口。你可以不采纳，但在补答中对每条 must 说明理由；若全部不采纳，先通过运行输出说明理由，再调用 stay_quiet 保留原回答。\n${gaps.map(g => `- 清单 ${g.item} [${g.severity}] ${g.gap}（依据：${g.basis}）`).join("\n")}\n` : "";
     const r = await threadTurn(ctx, p.rec.conversationId, p.messages, p.rec.userId,
-      `# 搭档补查\n提问原文：\n${renderMessages(p.messages, p.app)}\n\n你答完之后搭档又查到下面几条：\n${notes.map(n => `- ${n.why}（${n.ref}）`).join("\n")}\n\n# 原回答\n${original}\n\n看一下：${instruction}`);
-    if (p.stopped || ctx.signal.aborted || quietReason(p.app, ctx.run.id) || !r.text.trim()) return original;
-    const answer = p.settings.deliver === "followup" && !r.text.trim().startsWith("补充：") ? `补充：${r.text.trim()}` : r.text.trim();
-    if (answer !== original) run(p.app.db, "update pair_notes set changed=1 where run_id=? and state='late' and delivered_at is not null", p.rec.runId);
+      `# ${PAIR_LABELS.name} 补查\n提问原文：\n${renderMessages(p.messages, p.app)}\n\n你答完之后 ${PAIR_LABELS.name} 又查到下面几条：\n${notes.map(n => `- ${n.why}（${n.ref}）`).join("\n")}\n${checkInstruction}\n# 原回答\n${original}\n\n看一下：${instruction}`);
+    const changed = !p.stopped && !ctx.signal.aborted && !quietReason(p.app, ctx.run.id) && !!r.text.trim() && r.text.trim() !== original;
+    if (gaps.length && !p.stopped && !ctx.signal.aborted) run(p.app.db, "update pair_checks set changed=? where run_id=? and state='delivered'", changed ? 1 : 0, p.rec.runId);
+    if (!changed) return original;
+    const answer = p.deliver === "followup" && !r.text.trim().startsWith(PAIR_LABELS.supplement) && !r.text.trim().startsWith(PAIR_LABELS.correction) ? `${PAIR_LABELS.supplement}${r.text.trim()}` : r.text.trim();
+    if (notes.length) run(p.app.db, "update pair_notes set changed=1 where run_id=? and state='late' and delivered_at is not null", p.rec.runId);
     recordSearchCites(p.app, ctx.run.id, answer, p.rec.spaceId);
     return answer;
   } finally { stopObserve(); }
 }
-function revisionRun(p: Scout, original: string) {
-  const r = createRun(p.app, { kind: "pair-followup", title: "核对搭档补查", spaceId: p.rec.spaceId, userId: p.rec.userId,
-    parentId: p.rec.runId, lane: p.rec.conversationId, input: { conversationId: p.rec.conversationId, pairing: p.rec.scoutRunId, answer: original, spaces: p.rec.spaces, ai: getRun(p.app, p.rec.runId).ai ?? undefined } });
+function revisionRun(p: PairTurn, original: string) {
+  const r = createRun(p.app, { kind: "pair-followup", title: PAIR_LABELS.revision, spaceId: p.rec.spaceId, userId: p.rec.userId,
+    parentId: p.rec.runId, lane: p.rec.conversationId, input: { conversationId: p.rec.conversationId,
+      pairing: p.scout?.id ?? p.check?.id, answer: original, spaces: p.rec.spaces, ai: getRun(p.app, p.rec.runId).ai ?? undefined } });
   p.revisionId = r.id;
   return r;
 }
@@ -175,35 +205,51 @@ function until<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
     work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
   });
 }
-export async function finishPairAnswer(ctx: RunContext, p: Scout, original: string): Promise<string> {
-  if (p.answered) return original;
+const budget = (p: PairTurn) => Math.max(p.scoutSettings?.budgetSeconds ?? 0, p.checkSettings?.budgetSeconds ?? 0);
+export async function finishPairAnswer(ctx: RunContext, p: PairTurn, original: string): Promise<string> {
+  if (p.answered || p.stopped) return original;
   p.answered = true;
+  p.watcher?.close();
   finishPairWork(p.rec);
-  if (p.settings.deliver === "followup") {
+  if (quietReason(p.app, ctx.run.id)) { close(p); return original; }
+  if (p.checkSettings && [...original.trim()].length >= p.checkSettings.minAnswerChars) {
+    recordSearchCites(p.app, p.rec.runId, original, p.rec.spaceId);
+    startReader(p, "pair-checker", `# 交卷检查\n按角色的固定清单核对下面的材料，一次交 pair_verdict。先看 pair_progress。\n\n# 最近对话（材料）\n${truncate(renderMessages(p.recent, p.app), 4000)}\n\n# 提问（材料）\n${renderMessages(p.messages, p.app)}\n\n# 回答（材料）\n${original}\n\n# 回答用到的出处\n${[...p.rec.cited].join("\n")}`);
+  } else {
+    p.checkSettings = null;
+    p.deliver = p.scoutSettings?.deliver ?? "followup";
+    if (p.scout) run(p.app.db, "update runs set input=? where id=?", JSON.stringify({ ...getRun(p.app, p.scout.id).input, deliver: p.deliver }), p.scout.id);
+  }
+  if (!p.scout && !p.check) { close(p); return original; }
+  const done = Promise.all([p.scout?.done, p.check?.done]);
+  if (p.deliver === "followup") {
     void (async () => {
-      await p.done;
-      const worker = await waitForRun(p.app, p.rec.runId);
+      const signal = AbortSignal.any([p.controller.signal, AbortSignal.timeout(budget(p) * 1000)]);
+      await until(done, signal);
+      const worker = await until(waitForRun(p.app, p.rec.runId), signal);
       if (p.stopped || worker.status !== "done") return close(p);
-      if (pairNotes(p.app, p.rec.runId).some(n => n.state === "late")) {
-        await until(p.delivery, AbortSignal.any([p.controller.signal, AbortSignal.timeout(p.settings.budgetSeconds * 1000)]));
+      if (needsRevision(p)) {
+        await until(p.delivery, signal);
         if (!p.stopped) revisionRun(p, original);
-      }
-      else close(p);
+      } else close(p);
     })().catch(e => { failed(p, (e as Error).message); close(p); });
     return original;
   }
   const start = Date.now();
   const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), p.settings.holdSeconds * 1000);
+  const holdSeconds = Math.max(p.scoutSettings?.holdSeconds ?? 0, p.checkSettings?.holdSeconds ?? 0);
+  const timer = setTimeout(() => deadline.abort(), holdSeconds * 1000);
   const signal = AbortSignal.any([deadline.signal, ctx.signal, p.controller.signal]);
   let answer = original;
   let child: ReturnType<typeof revisionRun> | undefined;
   let untrack: (() => void) | undefined;
+  let error: string | undefined;
   try {
-    ctx.event("status", { text: "在补查" });
-    ctx.event("thought-delta", { text: "\n在补查。\n" });
-    await until(p.done, signal);
-    if (!p.error && pairNotes(p.app, p.rec.runId).some(n => n.state === "late")) {
+    const status = p.check ? PAIR_LABELS.checking : PAIR_LABELS.scouting;
+    ctx.event("status", { text: status });
+    ctx.event("thought-delta", { text: `\n${status}。\n` });
+    await until(done, signal);
+    if (needsRevision(p)) {
       child = revisionRun(p, original);
       run(p.app.db, "update runs set status='running',started_at=? where id=?", now(), child.id);
       const controller = new AbortController(); untrack = trackAbort(child.id, controller);
@@ -211,12 +257,10 @@ export async function finishPairAnswer(ctx: RunContext, p: Scout, original: stri
         event: (type, data) => addRunEvent(p.app, child!.id, type, data), output: data => setRunOutput(p.app, child!.id, data) }, original)), signal);
       setRunOutput(p.app, child.id, { answer, quiet: answer === original });
     }
-  } catch (e) { failed(p, (e as Error).message); p.controller.abort(); }
+  } catch (e) { error = (e as Error).message; failed(p, error); }
   finally {
-    clearTimeout(timer); untrack?.();
-    p.holdMs = Date.now() - start;
-    if (child) { releaseRun(child.id); run(p.app.db, "update runs set status=?,finished_at=?,error=? where id=?", p.error ? "failed" : "done", now(), p.error ?? null, child.id); }
-    p.controller.abort();
+    clearTimeout(timer); untrack?.(); p.holdMs = Date.now() - start;
+    if (child) { releaseRun(child.id); run(p.app.db, "update runs set status=?,finished_at=?,error=? where id=?", error ? "failed" : "done", now(), error ?? null, child.id); }
     recordSearchCites(p.app, p.rec.runId, answer, p.rec.spaceId);
     close(p);
   }
@@ -227,11 +271,12 @@ registerHandler("pair-followup", async ctx => {
   const p = pairForRun(ctx.app, ctx.run.parentId!);
   if (!p || p.stopped) return { quiet: true };
   const original = String(ctx.run.input.answer);
-  const timer = setTimeout(() => { failed(p, "补答超过时限"); p.controller.abort(); }, p.settings.budgetSeconds * 1000);
+  const timer = setTimeout(() => { failed(p, "补答超过时限"); p.controller.abort(); }, budget(p) * 1000);
   try {
     const answer = await revise(p, { ...ctx, signal: AbortSignal.any([ctx.signal, p.controller.signal]) }, original);
-    if (answer === original || p.stopped) return { quiet: true };
+    if (answer === original || p.stopped || p.controller.signal.aborted) return { quiet: true };
     const { deliverToThread, replyAddress } = await import("./inbox.ts");
+    saveSummary(p);
     ctx.output({ pairing: pairMeta(p) });
     await deliverToThread(ctx.app, p.rec.conversationId, answer, { runId: ctx.run.id, pairing: pairMeta(p), replyTo: p.messages.map(m => m.id), pairFollowup: true, ...replyAddress(p.messages) });
     return { answer };
