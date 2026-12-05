@@ -55,6 +55,7 @@ export function startPairWatch(app: App, rec: PairRecord, cfg: PairWatchSettings
       saveLook(row.id);
       updated();
     }));
+    saveLook(row.id);
     await steerLiveTurn(app, rec.conversationId);
     return "已排入 steering，确认送达才记送达时间。";
   };
