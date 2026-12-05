@@ -7,7 +7,7 @@ updated: 2026-12-05
 
 ## 2026-12-05：软额度和模型负载一起决定换不换模型
 
-从 `src/agents/quota.ts` 的 `loadOf`、`loadAvoid`、`quotaPressure` 读起。额度命令的声明多了 `soft` 和负载字段映射（`quota-command.ts`），TraeX 的目录条目两样都写了。负载按模型存在额度快照里、单独记读取时间，默认 3 分钟内算数；`refreshLoads` 在选型、角色运行和对话每轮之前刷新候选。
+从 `src/agents/quota.ts` 的 `loadOf`、`loadAvoid`、`quotaPressure` 读起。额度命令的声明多了 `soft` 和负载字段映射（`quota-command.ts`），TraeX 的目录条目两样都写了。负载按模型存在额度快照里、单独记读取时间，默认 3 分钟内算数；`refreshLoads` 在选型、角色运行和对话每轮之前刷新候选。`chooseAI` 复用实际参与决策的组成员刷新负载，再生成状态说明；未限定 `use` 的自定义组和 `use` 指定组都覆盖，回归在 `test/quota-command.test.ts`。
 
 - **软额度用完**：负载低于 `softQuotaLoadBelow`（80）照常用，否则按“额度快用完”排后。硬额度不受影响。
 - **负载过高**：不低于 `loadAvoidAbove`（100）时，`acquire`、`profilesFor`、`chooseAI`、`runRole`、对话首选都把它排到备选后面，点名的也让，原因写进换模型提示和选型记录。

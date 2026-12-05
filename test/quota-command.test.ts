@@ -10,6 +10,9 @@ import { pluginBackendSchema } from "../src/plugins/backends.ts";
 import { acquire, downReason, markDown, noteQueueAbandoned, outOfQuotaUntil, queueReport, releaseRun } from "../src/agents/capacity.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { saveProbe } from "../src/agents/probe.ts";
+import { chooseAI } from "../src/agents/choose-ai.ts";
+import { setKey } from "../src/core/ai-keys.ts";
+import { setDecisionFetchForTests } from "../src/core/decision.ts";
 
 const reset = "2099-01-02T00:00:00.000Z";
 const fixture = { models: [{ id: "Sample-Pro", usage: { percent: 100, reset: Date.parse(reset) / 1000 } }, { id: "sample-small", usage: null }] };
@@ -17,7 +20,7 @@ const spec = quotaCommandSchema.parse({ command: process.execPath, args: ["-e", 
   mapping: { items: ["models"], model: ["id"], usedPercent: ["usage", "percent"], resetsAt: ["usage", "reset"], windowMinutes: 1440 } });
 const p = agentProfileSchema.parse({ id: "sample:backend", transport: "acp", command: process.execPath, model: "sample-pro", env: { SAMPLE_QUOTA: JSON.stringify(fixture) } });
 let unregister: (() => void) | undefined;
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); unregister?.(); unregister = undefined; declarePluginBackends("sample", "示例", []); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); setDecisionFetchForTests(null); unregister?.(); unregister = undefined; declarePluginBackends("sample", "示例", []); });
 
 describe("declarative quota adapter", () => {
   it("maps load independently of usage, keeps zeroes and accepts load above 100", () => {
@@ -138,6 +141,42 @@ describe("soft quota and load in selection", () => {
     app.config.agents.profiles.push(p);
     return app;
   };
+
+  it.each([false, true])("refreshes load for custom groups before describing decision candidates (use: %s)", async (use) => {
+    const app = setup(true);
+    try {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const now = Date.now();
+      vi.setSystemTime(now - 4 * 60_000);
+      await refreshQuota(app, withLoad(133, 10), 0);
+      vi.setSystemTime(now);
+      expect(quotaView(app, p)?.loadStale).toBe(true);
+      app.config.agents.profiles[app.config.agents.profiles.findIndex(x => x.id === p.id)] = withLoad(33, 10);
+      app.config.agents.groups = [
+        { id: "custom-strong", name: "自定义强", spread: false, items: [{ profile: p.id }] },
+        { id: "custom-standard", name: "自定义标准", spread: false, items: [{ profile: p.id, model: "sample-small" }] },
+      ];
+      if (use) app.config.agents.policy.classes.chat = { use: ["custom-strong", "custom-standard"], strict: false, order: "choose", deny: [], said: [] };
+      app.config.ai.providers = [{ id: "decision", name: "测试决策", kind: "openai", backends: [] }];
+      app.config.ai.decision.provider = "decision";
+      setKey(app.home, "decision", "test-key");
+      const bodies: any[] = [];
+      setDecisionFetchForTests(async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json({ answers: [{ name: "q", type: "choice", choice: "custom-strong", probabilities: [
+          { value: "custom-strong", probability: 0.8 }, { value: "custom-standard", probability: 0.2 },
+        ] }] });
+      });
+      const current = agentProfileSchema.parse({ id: "current", transport: "acp", command: process.execPath });
+      await chooseAI(app, { scene: "conversation", task: "整理报告", who: "本人", current });
+      expect(bodies).toHaveLength(1);
+      const descriptions = bodies[0].questions[0].choices.map((c: { description: string }) => c.description).join("\n");
+      expect(descriptions).toContain("负载 33%");
+      expect(descriptions).toContain("负载 10%");
+      expect(descriptions).not.toContain("负载未知");
+      expect(quotaView(app, p)).toMatchObject({ loadStale: false, loads: [{ loadPercent: 33 }, { loadPercent: 10 }] });
+    } finally { app.db.close(); }
+  });
 
   it("keeps a spent soft quota usable under low load and sets it aside when the load is unknown or middling", async () => {
     const app = setup(true);
