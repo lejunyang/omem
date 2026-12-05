@@ -1,20 +1,16 @@
 import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
 import { expect, it, vi } from "vitest";
-import { cloudRequest as cloudRequestRaw, cloudTurn, cloudUsage, revokeCloud } from "../src/agents/cloud-tools.ts";
+import { cloudRequest, cloudTurn, cloudUsage, revokeCloud } from "../src/agents/cloud-tools.ts";
 import { confirmProbe, probeCloud } from "../src/agents/cloud-probe.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { createRun, runEvents } from "../src/agents/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import * as toolApi from "../src/agents/tools.ts";
-import { all, one, run } from "../src/core/db.ts";
+import { all, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { testApp } from "./helpers.ts";
-
-// Legacy L1 protocol, with the same independently authenticated user as the run.
-const cloudRequest = (app: ToolContext["app"], secret: string, mode: "header" | "url", name?: string, args?: unknown) =>
-  cloudRequestRaw(app, secret, mode, name, args, { userId: one(app.db, "select 1 from users where id='reader'") ? "reader" : "owner", provider: "token", expiresAt: null });
 
 it.each(["header", "url"] as const)("binds %s grants to one member, scope and turn", async mode => {
   const app = testApp();

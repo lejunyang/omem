@@ -107,10 +107,10 @@ function credential(app: App, secret: string) {
   return g;
 }
 
-/** Tools and Git share the same independent identity and live run binding. */
+/** L1 uses its run ticket; L2 adds independent identity to the shared live run binding. */
 export function validateCloudGitIdentity(app: App, g: Grant, space?: string, identity?: BearerIdentity) {
-  if (!identity || identity.userId !== (g.ctx.userId ?? OWNER) || identity.expiresAt !== null && identity.expiresAt <= Date.now() ||
-    g.access.level === 2 && identity.provider !== g.access.identity?.authenticator) throw new HttpError(403, "运行票与独立身份不匹配：需要本轮用户的有效身份凭据");
+  if (g.access.level === 2 && (!identity || identity.userId !== (g.ctx.userId ?? OWNER) ||
+    identity.expiresAt !== null && identity.expiresAt <= Date.now() || identity.provider !== g.access.identity?.authenticator)) throw new HttpError(403, "运行票与独立身份不匹配：需要本轮用户的有效身份凭据");
   const userId = g.ctx.userId ?? OWNER;
   if (!activeUser(findUser(app, userId)) || runUser(app, g.runId) !== userId) throw new HttpError(403, "凭据与运行身份不匹配或成员已停用");
   const spaces = scopeFor(app, userId, g.ctx.spaces);
