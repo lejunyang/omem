@@ -239,6 +239,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     } catch (e) { console.warn(`[omem] 缩短关注案例的“查了什么”失败：${(e as Error).message}`); }
   }
   startWorker(app);
+  if (opts.background !== false) (await import("./web/research.ts")).startResearchPolling(app);
   startSessionCleanup(app, (runId, e) => {
     if (runId) addRunEvent(app, runId, e.type, e);
     else if (e.type === "status") console.log(`[omem] ${e.text}`);

@@ -93,6 +93,12 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/me/agent-accounts/:backend/quota": "self",
   "DELETE /api/me/agent-accounts/:backend": "self",
   // Everyone's logins (no tokens), the per-backend rule, removing a member's login: the owner's.
+  "GET /api/web/settings": "owner",
+  "PUT /api/web/settings": "owner",
+  "PUT /api/web/providers/:id/key": "owner",
+  "POST /api/web/providers/:id/test": "owner",
+  "GET /api/web/research": "self",
+  "GET /api/web/research/:id": "self",
   "GET /api/tools": "public",
   "POST /api/tools/:name": "public",
   // Checks a run's token and that the request comes from this machine itself (agents/command-gate.ts).

@@ -1,4 +1,5 @@
 import type { SupervisorReport as Report } from "./supervisor-schema.ts";
+import { returnChildReport } from "./wakes.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { deliveryPlan, notify, type NotifyTone } from "../core/notify.ts";
@@ -426,6 +427,11 @@ export async function submitSupervisorReport(app: App, runId: string, report: Re
         throw new HttpError(409, "仍有运行、修改项、任务书提案或问题待处理");
     }
     saveLongTaskReport(app, task.id, runId, report, text);
+    if (report.status === "done" && task.sourceKind === "agentWork" && task.sourceId) {
+      const source = getRun(app, task.sourceId);
+      const target = source.input.returnReportTo;
+      if (typeof target === "string") returnChildReport(app, { id: runId, parentId: source.id }, target, "调研", task.goal, text);
+    }
     // What this round finished or corrected, for the owner's card (ownerNotice); the same entry is kept once.
     const news = [...(prior.news ?? [])];
     for (const entry of [...report.progress.done, ...report.actions.map(action => "纠偏：" + action)])

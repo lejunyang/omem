@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
-import { RETIRED_ROLES, roleNames } from "../core/config.ts";
+import { RETIRED_ROLES, roleNames, type RoleName } from "../core/config.ts";
 import { commitLibrary, fileHistory, git } from "../core/git.ts";
 import { expandTools, ROLE_TOOLS, TOOL_GROUPS, unknownGroups } from "./tool-help.ts";
 import { HttpError } from "../core/util.ts";
@@ -25,6 +25,7 @@ import { HttpError } from "../core/util.ts";
  */
 
 export const roleMetaSchema = z.object({
+  delegate: z.boolean().optional(),
   description: z.string().min(1),
   /** Tool names, `group:<id>` for a whole group, `-<name>` to leave one out (tool-help.ts expandTools). */
   tools: z.array(z.string()).default([]).superRefine((l, ctx) => {
@@ -58,6 +59,11 @@ function check(name: string) {
 
 export function roleSourceText(name: string) {
   return readFileSync(join(rolesDir(), `${check(name)}.md`), "utf8").replace(/\r\n/g, "\n");
+}
+
+/** Only roles explicitly declared as standalone workers may be dispatched through run_agent. */
+export function delegatableRole(name: string): name is RoleName {
+  return isBuiltinRole(name) && parseRoleText(roleSourceText(name)).meta.delegate === true;
 }
 export function roleOverrideText(app: App, name: string): string | null {
   const f = join(dir(app), `${check(name)}.md`);

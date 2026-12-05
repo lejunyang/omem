@@ -50,7 +50,7 @@ import { pluginSourceSpaces } from "../plugins/registry.ts";
 import { trimTools } from "../auth/tools.ts";
 import { agentIndex, listAgentSpecs, DEFAULT_SPEC_TOOLS, skillIndex, skillsOutsideScope, spaceSkillsText, type AgentSpec, type McpServerSpec } from "./specs.ts";
 import { skillBlock, skillSuggestReady, suggestSkills } from "./skill-suggest.ts";
-import { expandTools, ROLE_TOOLS } from "./tool-help.ts";
+import { expandTools, ROLE_TOOLS, WEB_TOOL_NAMES } from "./tool-help.ts";
 import { applyOverlay, GUEST_ROLES, isBuiltinRole, overlayEmpty, roleOverlay, roleOverrideText, rolesDir, type RoleOverlay } from "./builtin-roles.ts";
 import { agentToolEnv } from "./tool-cli.ts";
 import { mcpServersFor } from "./mcp-servers.ts";
@@ -673,6 +673,8 @@ export function prepareRun(
   if (input.investigationTools) for (const t of tools) if (!input.investigationTools.includes(t)) tools.delete(t);
   // Not what the person it works for may not do (src/auth/tools.ts), nor what needs something they lack.
   dropUnavailable(app, userId, tools);
+  if (GUEST_ROLES.includes(roleName) || input.guestTurn)
+    for (const name of WEB_TOOL_NAMES) tools.delete(name);
   // A role may name a plugin's tool outright (the follow-up reads a pull request's checks): while that plugin
   // is off there is no such tool to give, and the role's section about it (`<!-- tools: … -->`) goes with it.
   const registered = new Set(toolList().map(t => t.name));
