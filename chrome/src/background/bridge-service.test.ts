@@ -119,3 +119,11 @@ test.each(["omem.assistant.sites", "omem.connections"])("CDP 开启且 %s 清空
   expect(signal.aborted).toBe(true);
   expect(f.service.journal.entries()[0]?.result?.error).toMatch(/CDP/);
 });
+test("标签页独立开关启用空名单通道，关掉后空名单不再连接", async () => {
+  const f = await fixture();
+  await f.update({ "omem.assistant.sites": [], "omem.tabs.settings": { allowAssistant: true } });
+  expect(f.service.client.config()).toMatchObject({ sites: [], allowTabs: true });
+  expect(f.service.snapshot().enabled).toBe(true);
+  await f.update({ "omem.tabs.settings": { allowAssistant: false } });
+  expect(f.service.client.config()).toBeNull(); expect(f.service.snapshot().enabled).toBe(false);
+});

@@ -39,6 +39,11 @@ test("取消包优先，同包的被取消任务不执行", async () => {
   f.packets.push(f.task("cancelled"), { kind: "cancel", taskId: "cancelled", runId: "run" });
   await f.client.tick(); expect(f.execute).not.toHaveBeenCalled();
 });
+test("独立授权全部标签页时空站点名单也登记，关闭授权后停止", async () => {
+  const f = fixture(); f.client.configure({ ...f.config, sites: [], allowTabs: true }); await f.client.tick();
+  expect(f.request.mock.calls[0]![0]).toContain('/hello'); expect(f.client.config()?.sites).toEqual([]);
+  f.client.configure({ ...f.config, sites: [], allowTabs: false }); expect(f.client.config()).toBeNull();
+});
 test("同页排队，取消排队任务后不执行其步骤", async () => {
   const f = fixture(); let release!: () => void;
   f.execute.mockImplementationOnce(async () => { await new Promise<void>(r => { release = r; }); return { ok: true, result: {} }; });
