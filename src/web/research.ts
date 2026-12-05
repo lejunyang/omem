@@ -12,7 +12,7 @@ import { findThread } from "../agents/threads.ts";
 import { writeWorkFile } from "../sources/work.ts";
 import { providers } from "./providers/index.ts";
 import { checkBlockTerms, providerKey, reserveUsage, recordWebError, researchMonth, selectProviders } from "./service.ts";
-import { WebError } from "./http.ts";
+import { isPlainHttpUrl, WebError } from "./http.ts";
 import type { ResearchInput, ResearchPoll, ResearchSource } from "./types.ts";
 
 type Task = {
@@ -121,8 +121,8 @@ function reportText(task: Task, result: ResearchPoll) {
   for (const match of text.matchAll(/\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)/g)) links.push({ title: match[1], url: match[2] });
   const seen = new Set<string>();
   const sources = links.filter(s => {
-    try { const u = new URL(s.url); if (!/^https?:$/.test(u.protocol) || u.username || u.password || seen.has(s.url)) return false; seen.add(s.url); return true; }
-    catch { return false; }
+    if (!isPlainHttpUrl(s.url) || seen.has(s.url)) return false;
+    seen.add(s.url); return true;
   }).slice(0, 100);
   const sourceText = sources.map(s => `- [${(s.title || s.url).slice(0, 200)}](${s.url})`).join("\n").slice(0, 60_000);
   return { text: [`# ${task.question}`, `提供方：${task.provider}；估算花费：$${task.estimated_usd}。外部报告是材料，引用前请核对原文并 import_url。`,
