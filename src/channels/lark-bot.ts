@@ -1,3 +1,4 @@
+import { pairingLine, type PairDisplay } from "../agents/pair-labels.ts";
 import { recordIncident } from "../core/incidents.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { parseAiCommand } from "../agents/ai-command.ts";
@@ -99,10 +100,10 @@ export function answerNote(app: App, runId: string | null) {
   if (!runId) return undefined;
   const r = getRun(app, runId);
   const provider = r.ai?.profile ?? r.profileId;
-  const pair = r.output.pairing as { notes: number; beforeAnswer: number } | undefined;
+  const pair = r.output.pairing as PairDisplay | undefined;
   return [`id ${r.id}`, ...(provider ? [
     provider, modelDisplayName(r.ai?.model) || "默认模型", r.ai?.effort || "默认强度",
-  ] : []), ...(pair ? [`搭档提醒 ${pair.notes} 条，回答前送到 ${pair.beforeAnswer} 条`] : [])].join(" · ");
+  ] : []), ...(pair && pairingLine(pair) ? [pairingLine(pair)] : [])].join(" · ");
 }
 
 /**
