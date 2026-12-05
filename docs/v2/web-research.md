@@ -98,7 +98,8 @@ Gemini 复用 AI 提供方中 Google 官方地址的密钥。现有配置没有 
 - **预算**：`research.perTaskUsd` 默认 $1，`monthlyUsd` 默认 $10，按估算花费预留。超预算时不发请求，提示 Agent 用 ask_user 问本人。失败预留保留，提供方控制台的其他调用不计入。
 - **恢复**：web_research_tasks 是本机表，按状态/下次轮询时间建索引，每批最多 4 条。正常后台服务每 5 秒调度，任务默认每 15 秒轮询，超时默认 30 分钟；间隔和总时长可配。
 - **报告**：复用工作文件，路径 `work/research/<id>.md`，报告正文最多 300,000 字符，来源最多 100 条。报告按固定路径更新，完成状态登记后交回发起会话或续发起运行；交回与 delivered_at 在同一事务里。
-- **交回生命周期**：交回入口先检查接收长任务。已结束或完成时登记 delivery_cancelled_at 和 delivery_error，保留报告并退出待交回队列。其他交回异常逐条回滚，持久记录错误和 60 秒后的 next_delivery_at；到期才重试，每批最多 4 条，按下次交回时间与完成时间排序。
+- **交回生命周期**：只有交回目标带 spec、发起运行带 longTaskId 时，才检查该接收长任务。已结束或完成时登记 delivery_cancelled_at 和 delivery_error，保留报告并退出待交回队列。普通问答与未带 longTaskId 的新交办沿各自目标交回，不通过会话或父运行查找旧长任务。
+- **续轮失败**：预算耗尽、工作满 30 轮或其他续轮错误，先回滚本次续轮，再将报告链接与停止原因持久交给跟进助手。没有跟进长任务时交给工作发起会话。交付成功登记 delivered_at，不再空重试；跟进交付等其他异常逐条回滚，持久记录错误和 60 秒后的 next_delivery_at，到期才重试。每批最多 4 条，按下次交回时间与完成时间排序。
 - **中断**：拿到外部编号的继续轮询。发起时中断、尚无外部编号的标失败，先核对控制台再重试，避免重复付费。网络和 429 错误继续轮询已有任务；超时停止本机轮询，外部任务可能仍在提供方运行。
 - **查询接口**：`GET /api/web/research?before=<ISO>&limit=50` 和 `GET /api/web/research/:id`，返回状态、空间、时间、估算、报告原件 id/链接、错误、发起运行/会话、交回时间。成员只读自己的任务与当前可访问空间。
 
@@ -173,7 +174,7 @@ Gemini 复用 AI 提供方中 Google 官方地址的密钥。现有配置没有 
 
 每个 task 含 `id/provider/question/depth/domains/space/status`、`estimatedUsd`、`createdAt/updatedAt/expiresAt/nextPollAt`、`reportId/reportUrl`、`error`、`runId/threadId/deliveredAt`、`deliveryCancelledAt/deliveryError/nextDeliveryAt`。状态是 `starting/pending/completed/failed/timeout`；报告未生成时两个报告字段为 null，生成后 reportUrl 是 `#/sources/<原件id>`。不暴露提供方远端任务编号和密钥。
 
-`deliveredAt` 在结果持久交给接收者后登记。正常创建 researcher 续轮才增加工作轮数；长任务轮数或时长耗尽时，通过现有跟进事件交付报告链接与停止原因，跟进助手可汇总结果或申请预算。暂停时事件保留在任务状态里。
+`deliveredAt` 在结果持久交给接收者后登记。正常创建 researcher 续轮才增加工作轮数；预算耗尽、工作满 30 轮或其他续轮失败时，通过现有跟进事件交付报告链接与停止原因，跟进助手可汇总结果或提出下一步。没有跟进长任务时交回工作发起会话。暂停时事件保留在任务状态里。
 
 任务列表需要区分报告状态与交回结果：`deliveryCancelledAt` 非空时显示“交回已作废”，原因取 `deliveryError`，报告仍可打开。交回异常时显示错误和 `nextDeliveryAt` 的重试时间；首次交回、交回成功或作废后，重试时间为 null。作废记录的 `deliveredAt` 保持 null，不再计入长任务的在做项。
 
