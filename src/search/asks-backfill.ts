@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { json, now, zonedParts, zoneMidnight } from "../core/util.ts";
-import { createRun, registerHandler, type RunContext } from "../agents/runs.ts";
+import { createRun, isStopping, registerHandler, ResumeRunAt, type RunContext } from "../agents/runs.ts";
 import { z } from "zod";
 
 export const asksBackfillConfig = z.object({ batchesPerDay: z.number().int().min(1).max(50).default(5) });
@@ -67,17 +67,25 @@ export async function backfillAsks(ctx: RunContext) {
   const spaceId = ctx.run.spaceId!;
   const targets = ctx.run.input.targets as string[];
   const { runRole } = await import("../agents/runner.ts");
+  let attempted = false;
   try {
     const result = await runRole(ctx.app, { role: "asks-writer", spaceId, spaces: [spaceId], readScope: [spaceId],
       task: `给以下对象补问法，先读原文，再用 add_asks 逐个提交。已有问法的跳过。\n${targets.join("\n")}`,
-      runId: ctx.run.id, userId: "owner", signal: ctx.signal, onEvent: e => ctx.event(e.type, e) });
+      runId: ctx.run.id, userId: "owner", signal: ctx.signal, onEvent: e => {
+        if (e.type === "prompt" || e.type === "session") attempted = true;
+        ctx.event(e.type, e);
+      } });
+    attempted = true;
     const written = one<{ n: number }>(ctx.app.db, `select count(*) n from (
       select 'page:'||id target from pages where asks<>'[]'
       union all select 'mem:'||id from memories where asks<>'[]'
     ) where target in (select value from json_each(?))`, JSON.stringify(targets))!.n;
     return { quiet: true, written, attempted: targets.length, summary: result.text };
+  } catch (error) {
+    attempted = attempted && !(error instanceof ResumeRunAt) && !isStopping();
+    throw error;
   } finally {
-    if (!ctx.signal.aborted) tx(ctx.app.db, () => {
+    if (attempted && !ctx.signal.aborted) tx(ctx.app.db, () => {
       for (const target of targets) run(ctx.app.db, `update kv set value=json_set(value,'$.attempts',coalesce(json_extract(value,'$.attempts'),0)+1) where key=?`, `asks_backfill:${target}`);
     });
   }
