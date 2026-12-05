@@ -4,7 +4,7 @@ import { HttpError, now } from "../core/util.ts";
 import { keyHint, keyOf } from "../core/ai-keys.ts";
 import { providers } from "./providers/index.ts";
 import { webKey } from "./keys.ts";
-import { boundedText, isPlainHttpUrl, WebError, webFetch } from "./http.ts";
+import { boundedText, isPlainHttpUrl, publicFetch, WebError } from "./http.ts";
 import type { Capability, ReadResult, SearchInput, WebProvider } from "./types.ts";
 import { htmlToText } from "../sources/import.ts";
 import { addRunEvent } from "../agents/runs.ts";
@@ -132,7 +132,7 @@ export async function webRead(app: App, input: { url: string } & WebCall): Promi
     }
     if (!result) {
       if (candidates.length) throw new HttpError(409, "已配置的正文提供方均不可用");
-      const r = await webFetch(input.url, { headers: { "user-agent": "omem/0.2 (+personal knowledge capture)" } });
+      const r = await publicFetch(input.url, { headers: { "user-agent": "omem/0.2 (+personal knowledge capture)" } });
       const raw = await boundedText(r);
       const x = r.headers.get("content-type")?.includes("html") ? htmlToText(raw.text) : { title: input.url, body: raw.text };
       result = { title: x.title || input.url, url: input.url, text: x.body, truncated: raw.truncated, provider: "host" };
