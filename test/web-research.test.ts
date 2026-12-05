@@ -125,8 +125,41 @@ describe("persistent research tasks", () => {
     const { app, origin } = setup(); setWebFetchForTests(async () => Response.json({ id: "remote-1" })); const task = await startWebResearch(app, input(origin.id));
     run(app.db, "update web_research_tasks set status='starting',remote_id=null,next_poll_at='2000-01-01' where id=?", task.id);
     const f = vi.fn(async () => Response.json({ id: "wrong" })); setWebFetchForTests(f);
-    await expect(pollWebResearch(app, { wake: () => { throw new Error("delivery failed"); } })).rejects.toThrow("delivery failed");
-    expect(researchStatus(app, task.id)).toMatchObject({ status: "failed", deliveredAt: null }); expect(f).not.toHaveBeenCalled();
-    const wake = vi.fn(); await pollWebResearch(app, { wake }); expect(wake).toHaveBeenCalledTimes(1);
+    await pollWebResearch(app, { wake: () => { throw new Error("delivery failed"); } });
+    expect(researchStatus(app, task.id)).toMatchObject({ status: "failed", deliveredAt: null, deliveryError: "delivery failed" }); expect(f).not.toHaveBeenCalled();
+    const wake = vi.fn(); await pollWebResearch(app, { wake }); expect(wake).not.toHaveBeenCalled();
+    run(app.db, "update web_research_tasks set next_delivery_at='2000-01-01' where id=?", task.id);
+    await pollWebResearch(app, { wake }); expect(wake).toHaveBeenCalledTimes(1);
+    expect(researchStatus(app, task.id).deliveryError).toBeNull();
+  });
+  it("isolates each delivery failure, rolls back its wake and persists retries across restart without blocking later reports", async () => {
+    let { app, origin } = setup();
+    setWebFetchForTests(async () => Response.json({ id: "remote-1" }));
+    const old = [];
+    for (let i = 0; i < 4; i++) old.push(await startWebResearch(app, input(origin.id)));
+    const next = await startWebResearch(app, input(origin.id));
+    run(app.db, "update web_research_tasks set next_poll_at='2000-01-01' where id<>?", next.id);
+    run(app.db, "update web_research_tasks set next_poll_at='2001-01-01' where id=?", next.id);
+    setWebFetchForTests(async () => Response.json({ status: "completed", output: { text: "Report", grounding: [] } }));
+    const failedWake = vi.fn(() => {
+      createRun(app, { kind: "wake", title: "Rolled back wake", parentId: origin.id });
+      throw new Error("temporary delivery failure");
+    });
+    await pollWebResearch(app, { wake: failedWake });
+    expect(failedWake).toHaveBeenCalledTimes(4);
+    expect(one<{ n: number }>(app.db, "select count(*) n from runs where title='Rolled back wake'")!.n).toBe(0);
+    for (const task of old) {
+      const state = researchStatus(app, task.id);
+      expect(state).toMatchObject({ status: "completed", deliveredAt: null, reportId: expect.any(String), deliveryError: "temporary delivery failure" });
+      expect(Date.parse(state.nextDeliveryAt!) - Date.now()).toBeGreaterThan(50_000);
+    }
+    const home = app.home; apps.splice(apps.indexOf(app), 1); app.db.close(); app = App.open(home); apps.push(app);
+    const wake = vi.fn(); await pollWebResearch(app, { wake });
+    expect(wake).toHaveBeenCalledTimes(1); expect(wake.mock.calls[0][2].id).toBe(next.id);
+    expect(researchStatus(app, next.id).deliveredAt).toEqual(expect.any(String));
+    await pollWebResearch(app, { wake }); expect(wake).toHaveBeenCalledTimes(1);
+    run(app.db, "update web_research_tasks set next_delivery_at='2000-01-01' where delivered_at is null");
+    await pollWebResearch(app, { wake }); expect(wake).toHaveBeenCalledTimes(5);
+    for (const task of old) expect(researchStatus(app, task.id)).toMatchObject({ deliveredAt: expect.any(String), deliveryError: null });
   });
 });

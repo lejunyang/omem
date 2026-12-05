@@ -3152,6 +3152,12 @@ export const migrations: readonly string[] = [
    create index web_research_month on web_research_tasks(created_at);
    create index web_research_delivery on web_research_tasks(updated_at) where delivered_at is null and status in ('completed','failed','timeout');`,
   `create index web_research_run_delivery on web_research_tasks(run_id,delivered_at);`,
+  `alter table web_research_tasks add column delivery_cancelled_at text;
+   alter table web_research_tasks add column delivery_error text;
+   alter table web_research_tasks add column next_delivery_at text not null default '';
+   drop index web_research_delivery;
+   create index web_research_delivery on web_research_tasks(next_delivery_at,updated_at)
+     where delivered_at is null and delivery_cancelled_at is null and status in ('completed','failed','timeout');`,
 ];
 
 export type Db = DatabaseSync;

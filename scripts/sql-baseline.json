@@ -1488,7 +1488,7 @@
       }
     },
     "indexed by": {
-      "count": 62,
+      "count": 63,
       "files": {
         "src/agents/code-auto-follow.ts": 1,
         "src/agents/credentials.ts": 2,
@@ -1511,6 +1511,7 @@
         "src/search/embedding-index.ts": 14,
         "src/search/embeddings.ts": 3,
         "src/search/search.ts": 1,
+        "src/web/research.ts": 1,
         "src/wiki/distill.ts": 4,
         "src/wiki/miss-leads.ts": 1
       }
@@ -1523,9 +1524,9 @@
       }
     },
     "partial-index": {
-      "count": 80,
+      "count": 81,
       "files": {
-        "src/core/db.ts": 77,
+        "src/core/db.ts": 78,
         "src/core/file-refs.ts": 1,
         "src/plugins/hook-schema.ts": 1,
         "src/situations/schema.ts": 1
