@@ -11,11 +11,13 @@ export class EvalPair {
   notes: EvalNote[] = [];
   queries: string[] = [];
   opened = new Set<string>();
+  cited = new Set<string>();
   scoutRead = new Set<string>();
   beforeAnswer = true;
   closed = false;
   maxNotes: number;
-  constructor(maxNotes: number) { this.maxNotes = maxNotes; }
+  spaceId: string;
+  constructor(maxNotes: number, spaceId = "personal") { this.maxNotes = maxNotes; this.spaceId = spaceId; }
 
   read(name: string, args: unknown, out: { text: string; isError: boolean }, scout: boolean) {
     if (out.isError) return;
@@ -40,28 +42,32 @@ export class EvalPair {
   }
 
   tool(name: string, args: unknown) {
-    if (name === "pair_progress") return { text: JSON.stringify({ queries: this.queries, opened: [...this.opened], cited: [], notes: this.notes }), isError: false };
+    if (name === "pair_progress") return { text: JSON.stringify({ queries: this.queries, opened: [...this.opened], cited: [...this.cited], notes: this.notes }), isError: false };
     if (name !== "pair_note") return undefined;
     const a = args as { ref: string; why: string; quote?: string };
     const ref = refOf(a.ref);
     if (this.closed) return { text: "这一轮帮查已结束", isError: true };
     if (!this.scoutRead.has(ref)) return { text: "先用本轮只读工具打开出处，确认它在本轮可读范围内，再交提醒。", isError: true };
-    if (this.opened.has(ref)) return { text: "干活的已经看过。", isError: false };
+    if (this.opened.has(ref) || this.cited.has(ref)) return { text: "干活的已经看过。", isError: false };
     if (this.notes.some(n => n.ref === ref)) return { text: "这条出处已经交过。", isError: false };
     if (this.notes.length >= this.maxNotes) return { text: "本轮提醒已满。", isError: true };
     this.notes.push({ ref, why: a.why, ...(a.quote ? { quote: a.quote } : {}), delivered: false, beforeAnswer: false, opened: false, cited: false });
     return { text: "已记下提醒。", isError: false };
   }
 
-  deliver() {
+  pending() {
     if (!this.closed) return "";
-    const pending = this.notes.filter(n => !n.delivered);
-    for (const n of pending) { n.delivered = true; n.beforeAnswer = this.beforeAnswer; }
-    return pending.map(n => `搭档查到可能相关的：${n.why}（${n.ref}）。供参考，用不上就不用。${n.quote ? `\n原文摘句：${n.quote}` : ""}`).join("\n\n");
+    return this.notes.filter(n => !n.delivered).map(n => `搭档查到可能相关的：${n.why}（${n.ref}）。供参考，用不上就不用。${n.quote ? `\n原文摘句：${n.quote}` : ""}`).join("\n\n");
+  }
+  deliver() {
+    const text = this.pending();
+    if (text) for (const n of this.notes) if (!n.delivered) { n.delivered = true; n.beforeAnswer = this.beforeAnswer; }
+    return text;
   }
   cite(answer: string) {
     const refs = new Set([...answer.matchAll(/(?:src|mem):[\w-]+/g)].map(m => m[0]));
-    const pages = [...answer.matchAll(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g)].map(m => `page:${m[1].includes(":") ? m[1].replace(":", "/") : `personal/${m[1]}`}`);
+    const pages = [...answer.matchAll(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g)].map(m => `page:${m[1].includes(":") ? m[1].replace(":", "/") : `${this.spaceId}/${m[1]}`}`);
+    for (const ref of [...refs, ...pages]) this.cited.add(ref);
     for (const n of this.notes) n.cited ||= n.delivered && (refs.has(n.ref) || pages.includes(n.ref));
   }
 }

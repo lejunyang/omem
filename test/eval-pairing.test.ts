@@ -103,6 +103,30 @@ describe("evaluation scouts over fake ACP", () => {
     const e = await evaluate({ fail: true });
     expect(e.rows[0].results.B).toMatchObject({ status: "done", score: 0.5, pairing: [{ status: "failed", notes: [], revised: false }] });
   }, 60_000);
+  it("uses the same historical cutoff for the scout and worker", async () => {
+    const later = upsertSource(app, { spaceId: "personal", uri: "later.md", title: "后来的约定", kind: "doc", text: "提问之后才有。" }).id;
+    const e = await evaluate({ read: later });
+    expect(e.rows[0].results.B).toMatchObject({ status: "done", score: 0.5, pairing: [{ status: "failed", notes: [] }] });
+  }, 60_000);
+  it("starts only one scout for a multi-turn case and keeps the arm's own preceding answer", async () => {
+    const conv = ensureConversation(app, { spaceId: "personal" });
+    const ids: string[] = [];
+    for (const [i, question] of ["项目 A 应该怎么处理", "再核对一次项目 A 的处理方式"].entries()) {
+      const at = new Date(Date.now() - (60 - i * 2) * 60_000).toISOString();
+      const msg = addMessage(app, conv, "user", question, null);
+      const r = createRun(app, { kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [msg] } });
+      run(app.db, "update messages set created_at=? where id=?", at, msg);
+      run(app.db, "update runs set status='done',created_at=?,output=? where id=?", at, JSON.stringify({ answer: "旧做法" }), r.id);
+      ids.push(r.id);
+    }
+    const c = await collectCase(app, ids[0], { by: "owner", scope: "session", rubric: ["按新做法处理"] });
+    writeFileSync(planFile, JSON.stringify({ pair: { read: source, delay: 1500 } }));
+    const started = startEval(app, { caseIds: [c.id], configs: [{ label: "", pairing: { mode: "scout" } }] });
+    await waitForRun(app, started.runId);
+    const e = getEval(app, started.id);
+    expect(e.rows[0].results.A).toMatchObject({ turns: 2 });
+    expect(e.rows[0].results.A.pairing).toHaveLength(1);
+  }, 60_000);
   it("enforces the scout time budget and still scores", async () => {
     const budget = app.config.pairing.scout.budgetSeconds;
     app.config.pairing.scout.budgetSeconds = 0.05;

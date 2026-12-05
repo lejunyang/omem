@@ -365,7 +365,7 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
   let peak = 0;
   let calls = 0;
   // Each turn restores recorded command files under its own working directory.
-  const pair = cfg.pairing?.mode === "scout" ? new EvalPair(app.config.pairing.scout.maxNotes) : undefined;
+  const pair = cfg.pairing?.mode === "scout" && (!turn || turn === 1) ? new EvalPair(app.config.pairing.scout.maxNotes, c.spaceId) : undefined;
   let pairing: PairCost | undefined;
   let scout: Promise<PairCost> | undefined;
   const view = { ...base, commandReplay: { root: cwd, live }, ...(pair ? { evalTools: { result: (name: string, args: unknown, out: { text: string; isError: boolean }) => pair.read(name, args, out, false), delivery: () => pair.deliver() } } : {}) };
@@ -407,7 +407,9 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
       }
       return cost;
     })() : undefined;
-    const answerTurn = (task: string) => slots.run(signal, () => runRole(app, {
+    const answerTurn = (task: string, delivered?: () => void) => slots.run(signal, () => {
+      delivered?.();
+      return runRole(app, {
       role: "assistant",
       spaceId: c.spaceId,
       task,
@@ -426,18 +428,18 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
         if (e.type === "tool" && e.status !== "completed" && e.status !== "failed") calls++;
         addRunEvent(app, id, e.type, e);
       },
-    }));
+    }); });
     let res = await answerTurn(task);
     let answer = replyOf(res).trim();
     if (pair && scout) {
       pair.beforeAnswer = false;
       pair.cite(answer);
       pairing = await scout;
-      const late = pair.deliver();
+      const late = pair.pending();
       if (late && !signal.aborted) {
         pairing.revised = true;
         try {
-          const revised = await answerTurn(`${task}\n\n# 原回答\n${answer}\n\n# 搭档晚到的提醒\n${late}\n\n结合提醒核对，给出完整最终回答；用不上时保留原回答。`);
+          const revised = await answerTurn(`${task}\n\n# 原回答\n${answer}\n\n# 搭档晚到的提醒\n${late}\n\n结合提醒核对，给出完整最终回答；用不上时保留原回答。`, () => { pair.deliver(); });
           const final = replyOf(revised).trim();
           if (final) { pairing.changed = final !== answer; answer = final; res = revised; }
         } catch (e) { pairing.error = `补答失败，保留原回答：${(e as Error).message}`; }
