@@ -112,6 +112,8 @@ it.skipIf(process.platform === "win32").each([21, 41])("one SIGINT cancels %i ob
         expect(all(app.db, "select status from runs where kind='asks-backfill'")).toEqual(Array.from({ length: batchCount }, () => ({ status: "cancelled" })));
         expect(child.exitCode).toBe(0);
       }, { timeout: 10_000, interval: 100 });
+      expect(all(app.db, "select distinct coalesce(json_extract(value,'$.attempts'),0) attempts from kv where key like 'asks_backfill:%'"))
+        .toEqual([{ attempts: 0 }]);
       expect(service.exitCode).toBeNull();
     } finally {
       child.kill();
@@ -149,6 +151,8 @@ it.skipIf(process.platform === "win32").each([1, 2])("one SIGINT cancels all req
     await vi.waitFor(() => {
       expect(all(app.db, "select status from runs where kind='asks-backfill'")).toEqual([{ status: "cancelled" }, { status: "cancelled" }]);
     }, { timeout: 10_000, interval: 100 });
+    expect(all(app.db, "select distinct coalesce(json_extract(value,'$.attempts'),0) attempts from kv where key like 'asks_backfill:%'"))
+      .toEqual([{ attempts: 0 }]);
   } finally {
     child.kill();
     await exited;

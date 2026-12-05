@@ -57,8 +57,8 @@ export function scheduleAsksBackfill(app: App, opts: BackfillOptions = {}) {
   return tx(app.db, () => planAsksBackfill(app, opts).map(candidates => {
     const spaceId = candidates[0].spaceId;
     const job = createRun(app, { kind: "asks-backfill", spaceId, title: `补写问法：${candidates.length} 个对象`, userId: "owner", input: { targets: candidates.map(c => c.target), spaces: [spaceId] } });
-    for (const c of candidates) run(app.db, `insert into kv(key,value) values(?,json_object('attempts',1,'runId',?))
-      on conflict(key) do update set value=json_object('attempts',json_extract(kv.value,'$.attempts')+1,'runId',?)`, `asks_backfill:${c.target}`, job.id, job.id);
+    for (const c of candidates) run(app.db, `insert into kv(key,value) values(?,json_object('runId',?))
+      on conflict(key) do update set value=json_set(kv.value,'$.runId',?)`, `asks_backfill:${c.target}`, job.id, job.id);
     return job;
   }));
 }
@@ -67,13 +67,19 @@ export async function backfillAsks(ctx: RunContext) {
   const spaceId = ctx.run.spaceId!;
   const targets = ctx.run.input.targets as string[];
   const { runRole } = await import("../agents/runner.ts");
-  const result = await runRole(ctx.app, { role: "asks-writer", spaceId, spaces: [spaceId], readScope: [spaceId],
-    task: `给以下对象补问法，先读原文，再用 add_asks 逐个提交。已有问法的跳过。\n${targets.join("\n")}`,
-    runId: ctx.run.id, userId: "owner", signal: ctx.signal, onEvent: e => ctx.event(e.type, e) });
-  const written = one<{ n: number }>(ctx.app.db, `select count(*) n from (
-    select 'page:'||id target from pages where asks<>'[]'
-    union all select 'mem:'||id from memories where asks<>'[]'
-  ) where target in (select value from json_each(?))`, JSON.stringify(targets))!.n;
-  return { quiet: true, written, attempted: targets.length, summary: result.text };
+  try {
+    const result = await runRole(ctx.app, { role: "asks-writer", spaceId, spaces: [spaceId], readScope: [spaceId],
+      task: `给以下对象补问法，先读原文，再用 add_asks 逐个提交。已有问法的跳过。\n${targets.join("\n")}`,
+      runId: ctx.run.id, userId: "owner", signal: ctx.signal, onEvent: e => ctx.event(e.type, e) });
+    const written = one<{ n: number }>(ctx.app.db, `select count(*) n from (
+      select 'page:'||id target from pages where asks<>'[]'
+      union all select 'mem:'||id from memories where asks<>'[]'
+    ) where target in (select value from json_each(?))`, JSON.stringify(targets))!.n;
+    return { quiet: true, written, attempted: targets.length, summary: result.text };
+  } finally {
+    if (!ctx.signal.aborted) tx(ctx.app.db, () => {
+      for (const target of targets) run(ctx.app.db, `update kv set value=json_set(value,'$.attempts',coalesce(json_extract(value,'$.attempts'),0)+1) where key=?`, `asks_backfill:${target}`);
+    });
+  }
 }
 registerHandler("asks-backfill", backfillAsks);
