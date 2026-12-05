@@ -4,7 +4,7 @@ import { Cron } from "croner";
 import { all, one, run } from "../core/db.ts";
 import { allProfiles, builtinProfiles, type AgentProfile } from "../core/config.ts";
 import { backendAvailable } from "./availability.ts";
-import { quotaAvoid, quotaOf } from "./quota.ts";
+import { loadAvoid, loadOf, loadSettings, quotaAvoid, quotaOf } from "./quota.ts";
 import { NetworkUnavailableError, networkReason } from "./network-policy.ts";
 import { accountOf } from "./sandbox.ts";
 import { probeFor } from "./probe.ts";
@@ -243,7 +243,7 @@ export function msSinceMidnight(timeZone: string, now = Date.now()): number {
  * timeout only that model. Kept in memory: a restart gives every backend a fresh start.
  */
 const DOWN_MS = 15 * 60_000;
-type Down = { until: number; why: string };
+type Down = { at: number; until: number; why: string };
 // Queue cooldowns have their own map: a source may contain any category-like prefix.
 const downs = new WeakMap<App, { shared: Map<string, Down>; queue: Map<string, Down> }>();
 const strikes = new WeakMap<App, Map<string, number[]>>();
@@ -256,7 +256,7 @@ const queueDownKey = (p: AgentProfile) => accountScope(p) + keyOf(p);
 export function markDown(app: App, p: AgentProfile, why: string, now = Date.now(), scope: "backend" | "model" | "queue" = "backend", ms = DOWN_MS) {
   const m = downMap(app);
   const store = scope === "queue" ? m.queue : m.shared;
-  store.set(scope === "queue" ? queueDownKey(p) : scope === "model" ? keyOf(p) : sourceOf(p), { until: now + ms, why: why.slice(0, 200) });
+  store.set(scope === "queue" ? queueDownKey(p) : scope === "model" ? keyOf(p) : sourceOf(p), { at: now, until: now + ms, why: why.slice(0, 200) });
 }
 /**
  * One failure of a kind that says the backend is not usable right now. `crash` and `queue` set it
@@ -286,6 +286,16 @@ export function noteFailure(app: App, p: AgentProfile, kind: "crash" | "transien
 /** Why this backend or model is set aside for now (it broke down a few minutes ago), or null. */
 export function downReason(app: App, p: AgentProfile, now = Date.now()): string | null {
   const m = downs.get(app);
+  // Only a reading newer than the queue timeout overrides it. Crashes and daily queue bans are separate.
+  for (const q of [p, queueProfileOf(app, p)]) {
+    const key = queueDownKey(q);
+    const e = m?.queue.get(key);
+    const load = e && loadOf(app, q, now);
+    if (e && load?.loadPercent !== undefined && Date.parse(load.readAt) > e.at) {
+      if (load.loadPercent < loadSettings(app, q).avoidAbove) m!.queue.delete(key);
+      else e.until = Math.max(e.until, Date.parse(load.readAt) + DOWN_MS);
+    }
+  }
   for (const e of [m?.shared.get(sourceOf(p)), m?.shared.get(keyOf(p)), m?.queue.get(queueDownKey(p)), m?.queue.get(queueDownKey(queueProfileOf(app, p)))]) {
     if (e && e.until > now) return e.why;
   }
@@ -422,8 +432,8 @@ export function quotaResetAt(message: string, at = new Date(), timeZone?: string
 export async function acquire(app: App, options: AgentProfile[], opts: { runId: string | null; signal?: AbortSignal; onWait?: (text: string) => void; waitUntil?: number }) {
   const allowed = options.filter((p) => !excluded(app, p));
   // Healthy first, then accounts whose plan is nearly used, then backends that just broke down.
-  const rank = (p: AgentProfile) => (downReason(app, p) ? 2 : quotaAvoid(app, p) ? 1 : 0);
-  const usable = [0, 1, 2].flatMap((r) => allowed.filter((p) => rank(p) === r));
+  const rank = (p: AgentProfile) => (downReason(app, p) ? 3 : loadAvoid(app, p) ? 2 : quotaAvoid(app, p) ? 1 : 0);
+  const usable = [0, 1, 2, 3].flatMap((r) => allowed.filter((p) => rank(p) === r));
   if (!usable.length) {
     const index = options.findIndex(p => !queueUnavailableReason(app, queueProfileOf(app, p)));
     if (index < 0) throw new ModelUnavailableError(app, options);
