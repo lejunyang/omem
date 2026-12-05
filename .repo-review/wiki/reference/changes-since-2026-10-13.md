@@ -138,6 +138,23 @@ web_research 接入四家提供方，任务编号与预算预留先落本机表�
 - **接口与前台**：`/api/insights/pairing` 的 `looks` 只给本人，按时间、父轮、记录与用量索引在子进程聚合；缺报单列。前台只加最近一次有结论的看，没盯着计数时不查新表。设置、回答小字、看运行摘要和数据页需网页接字段。
 - **从哪里读**：起停在 `src/agents/pair-scout.ts`、`pair-watch.ts`；信号在 `live-progress.ts`、`pair-signals.ts`；AI 与账号在 `pair-watch-ai.ts`；记录在 `pair-looks.ts`，角色在 `roles/pair-watcher.md`。实际配置、命令、时序与界面字段见 `docs/v2/pairing.md`。
 
+## 2026-12-06：rowid 规则说明与直接改写实现一致
+
+- **改了什么**：规则表和报告统一写明“普通表补同名 identity 列；整数主键别名由翻译层改写”，和检查结构中的主键记录及翻译层的读别名改写一致。
+- **实测**：合并后的 5,442 个执行点中，PostgreSQL 16.16 预编译通过 4,265，含 899 条语义提醒；无方言候选排除专用操作后通过 3,245/3,267。JSONB 对照仍少通过 47 条，报告日期明确标注 UTC。
+- **从哪读起**：`src/core/sql-dialect/index.ts` 的 rowid 项、`docs/v2/sql-pg-report.md` 的规则表；检查由 `scripts/sql-pg-check.ts` 重新生成。
+
+## 2026-12-06：方言测试校验每条规则的目标 SQL
+
+- **改了什么**：42 条逐规则用例增加完整目标 SQL 的记号断言，仅忽略排版空白，保留字符串内容。索引提示的移除同时校验原提示与索引名已消失，注释仍须保留。
+- **真实数据库覆盖**：PostgreSQL 集成用例增加 unixepoch、date、json_insert、json_object、json_group_object，分别验证 PREPARE 成功及语义提醒分类。
+- **从哪读起**：`test/sql-dialect.test.ts` 的期望 SQL 表与逐规则循环；`test/sql-pg-check.test.ts` 的 additionalRules 样例。
+
+## 2026-12-05：数据库第 2 步第一轮，词法翻译和真实 PostgreSQL 检查
+
+- **结果**：PostgreSQL 16.16 对 5,429 个清单执行点检查，编译通过 4,255，其中 898 条有语义提醒；翻译拒绝 25、PG 报错 364，范围外和 SQLite 专用另计。无方言候选排除专用后通过 3,236/3,258。实测与原 77.4% 估计的口径对照见 `docs/v2/sql-pg-report.md`。
+- **做法**：`src/core/sql-dialect/` 提供词法、参数映射、规则和兼容函数；`scripts/sql-pg-schema.ts` 从全新迁移库的元数据导出检查结构；`scripts/sql-pg-check.ts` 批量 PREPARE，在临时实例中另做 JSONB 对照并保证清理。JSON 文本改成 jsonb 的对照少通过 47 条，正式结构先定类型边界。
+- **从哪读起**：方言层、两个检查脚本及 `test/sql-dialect.test.ts` / `test/sql-pg-check.test.ts`。服务仍走原 SQLite 路径，下一轮先做正式表结构、参数类型和差分回归。SQL 基线增长来自方言层自己的规则和关键词字面量。
 
 ## 2026-12-05：编码交办回到本人指定的 AI，不再一直沿用接手过的后端
 
