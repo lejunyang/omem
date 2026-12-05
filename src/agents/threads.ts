@@ -406,7 +406,7 @@ export function addMessage(app: App, conversationId: string, role: "user" | "ass
   emitTelemetry(app, "content.message", () => ({ ...telemetryMessageScope(app, conversationId, runId),
     entity: { kind: "message", id }, fields: { metrics: { role }, content: { text } } }));
   // Which sources answers cite (a light ranking boost, sources/cites.ts).
-  if (role === "assistant") recordCites(app, text, `msg:${id}`);
+  if (role === "assistant") recordCites(app, text, `msg:${id}`, "answer", runId);
   if (role === "assistant" && runId && !meta.command) noteReply(app, { runId, channel: "conversation", conversationId });
   run(
     app.db,

@@ -4167,6 +4167,21 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const { insights, insightFilters } = await import("../insights/insights.ts");
     return insights(app, who(req), q(insightFilters, req.query));
   });
+  server.get("/api/insights/search-funnel", async (req) => {
+    const { normalizeFilters, insightFilters } = await import("../insights/insights.ts");
+    const { searchFunnel } = await import("../insights/search-funnel.ts");
+    const f = normalizeFilters(app, q(insightFilters.pick({ from: true, to: true, space: true }), req.query));
+    const scope = accessibleSpaces(app, who(req));
+    if (f.space && scope && !scope.includes(f.space)) throw new HttpError(403, "没有这个空间的阅读权限");
+    return searchFunnel(app, { from: f.start, to: f.end, spaces: f.space ? [f.space] : scope, ...(who(req) === OWNER ? {} : { userId: who(req) }) });
+  });
+  server.get("/api/insights/search-misses", async (req) => {
+    const { normalizeFilters, insightFilters } = await import("../insights/insights.ts");
+    const { searchMisses } = await import("../insights/search-funnel.ts");
+    const o = q(insightFilters.pick({ from: true, to: true }).extend({ limit: z.coerce.number().int().min(1).max(200).default(50) }), req.query);
+    const f = normalizeFilters(app, o);
+    return searchMisses(app, { from: f.start, to: f.end, limit: o.limit });
+  });
   server.get("/api/insights/records", async (req) => {
     const { insightRecords, insightFilters } = await import("../insights/insights.ts");
     const o = q(insightFilters.extend({ metric: z.string().max(800), offset: z.coerce.number().int().min(0).default(0) }), req.query);

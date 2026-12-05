@@ -1,3 +1,5 @@
+import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
+import { normalizeFilters } from "./insights.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
@@ -120,6 +122,24 @@ export function learningDigest(app: App, since: string, until = now()): Learning
     "select coalesce(sum(added_by = 'owner'), 0) mine, coalesce(sum(added_by = 'assistant'), 0) picked from eval_cases where created_at >= ? and created_at < ? and status != 'deleted'", ...between)!;
   counts.cases = cases.mine + cases.picked;
   if (counts.cases) sections.push(`**评测集**：新收 ${counts.cases} 道题${cases.picked ? `（助手挑的 ${cases.picked} 道，没有参考答案的可以在[评测集](#/evolution?tab=evals)里补）` : ""}。`);
+
+  // Calendar yesterday in the configured timezone, independent of when the previous digest ran.
+  const today = localStamp(until, app.config.timezone).slice(0, 10);
+  const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86400_000).toISOString().slice(0, 10);
+  const period = normalizeFilters(app, { from: yesterday, to: yesterday });
+  const misses = searchMissSummary(app, { from: period.start, to: period.end });
+  const funnel = searchFunnel(app, { from: period.start, to: until, spaces: null });
+  const retrieval: string[] = [];
+  if (misses.searches) {
+    counts.searches = misses.searches;
+    counts.unopenedSearchRate = misses.unopenedRate!;
+    retrieval.push(`昨天（${yesterday}）回答类检索里，什么都没打开的占 ${(misses.unopenedRate! * 100).toFixed(1)}%（${misses.unopened}/${misses.searches} 次）`);
+  }
+  if (funnel.byKind.page.total && (funnel.observation.firstAt || misses.searches)) {
+    counts.neverFoundPages = funnel.byKind.page.neverFound;
+    retrieval.push(`写成超过14天、自启用记录后从没被搜到过的页面 ${counts.neverFoundPages} 页`);
+  }
+  if (retrieval.length) sections.push(`**知识检索**\n\n${retrieval.map(text => `- ${text}。`).join("\n")}\n[看数据](#/insights?tab=omem)`);
 
   if (!sections.length) return null;
   // What only the owner can settle, whenever it came.
