@@ -82,7 +82,7 @@ import { commandPath } from "../channels/lark-cli-tools.ts";
 import { actingFor, actingMember } from "../rules/acting.ts";
 import { needConnection } from "../auth/connect-wait.ts";
 import { hiddenSourceIds, readableSourceIds, hitFilter, isRestricted, requireReadable, sourceReadable, visibleHits } from "../auth/visibility.ts";
-import { anchorsOf, citedPassage, citeText } from "../sources/cite-anchors.ts";
+import { anchorsOf, citedPassage, citeText, refreshAnchors } from "../sources/cite-anchors.ts";
 import { HttpError, newId, now, sameSecret, slugify, truncate, localStamp } from "../core/util.ts";
 import { checkBrief } from "./brief.ts";
 import { createCard } from "../learn/cards.ts";
@@ -3118,6 +3118,8 @@ def({
           out.push(`${m.id} 已撤回`);
         } else {
           markReviewed(ctx.app, m.id, "keep", v.reason, reviewer);
+          // Kept against the sources as they are now: a cited passage that had changed is the one it rests on from here.
+          refreshAnchors(ctx.app, `mem:${m.id}`);
           out.push(`${m.id} 保留`);
         }
       } catch (e) {

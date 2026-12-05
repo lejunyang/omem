@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 625,
+      "count": 627,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -310,7 +310,7 @@
         "src/wiki/coverage.ts": 2,
         "src/wiki/distill.ts": 5,
         "src/wiki/questions.ts": 5,
-        "src/wiki/store.ts": 2,
+        "src/wiki/store.ts": 4,
         "src/wiki/upkeep.ts": 1,
         "src/wiki/verify.ts": 1
       }
@@ -1013,9 +1013,8 @@
       "files": {}
     },
     "group_concat": {
-      "count": 5,
+      "count": 4,
       "files": {
-        "src/agents/jobs.ts": 1,
         "src/agents/run-scope.ts": 1,
         "src/channels/lark-code-progress.ts": 1,
         "src/core/db.ts": 1,

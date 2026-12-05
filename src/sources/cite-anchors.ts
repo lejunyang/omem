@@ -274,25 +274,52 @@ function place(r: Placed, text: string) {
   return { state, start: at?.lineStart ?? null, end: at?.lineEnd ?? null };
 }
 
+/**
+ * Profile facts whose citation changed or went away no longer say how things are: they are marked
+ * stale (read_profile leaves them out by default; the next profile pass cites them again or drops
+ * them). Wiki pages and memories are followed up elsewhere (wiki/upkeep.ts, the memory review).
+ */
+function staleFacts(app: App, holders: Iterable<string>, at: string) {
+  for (const h of new Set(holders))
+    if (h.startsWith("pf:")) run(app.db, "update profile_facts set stale_at = ? where id = ? and stale_at is null and superseded_at is null", at, h.slice(3));
+}
+
 /** A source's text changed (or it came back): each anchor looks for its passage in the new text. */
 export function relocateAnchors(app: App, sourceId: string, text: string) {
   const rows = all<Placed>(app.db, "select holder, line_start, line_end, quote, quote_hash, cur_start, state from cite_anchors where source_id = ?", sourceId);
   if (!rows.length) return { moved: 0, changed: 0 };
   const at = now();
   let moved = 0, changed = 0;
+  const lost: string[] = [];
   for (const r of rows) {
     const p = place(r, text);
     if (p.state === "moved") moved++;
-    if (p.state === "changed") changed++;
+    if (p.state === "changed") changed++, lost.push(r.holder);
     run(app.db, "update cite_anchors set state = ?, cur_start = ?, cur_end = ?, checked_at = ? where holder = ? and source_id = ? and line_start = ? and line_end = ?",
       p.state, p.start, p.end, at, r.holder, sourceId, r.line_start, r.line_end);
   }
+  staleFacts(app, lost, at);
   return { moved, changed };
 }
 
 /** A source was deleted or purged: what cited it is told so, and keeps the passage it had. */
 export function goneAnchors(app: App, sourceId: string) {
-  run(app.db, "update cite_anchors set state = 'gone', cur_start = null, cur_end = null, checked_at = ? where source_id = ? and state <> 'gone'", now(), sourceId);
+  const at = now();
+  const holders = all<{ holder: string }>(app.db, "select holder from cite_anchors where source_id = ? and state <> 'gone'", sourceId).map((r) => r.holder);
+  if (!holders.length) return;
+  run(app.db, "update cite_anchors set state = 'gone', cur_start = null, cur_end = null, checked_at = ? where source_id = ? and state <> 'gone'", at, sourceId);
+  staleFacts(app, holders, at);
+}
+
+/**
+ * A current material was checked against its sources as they are now (a page confirmed, a memory
+ * kept on review, a profile fact seen again) or rewritten: its citations whose passage had changed
+ * are anchored again at the lines they name, so they read `same` until the passage changes again.
+ * Gone ones stay gone (the source is not there to anchor to). Moved ones keep the passage first cited.
+ */
+export function refreshAnchors(app: App, holder: string): number {
+  run(app.db, "delete from cite_anchors where holder = ? and state = 'changed'", holder);
+  return anchorHolder(app, holder);
 }
 
 /** A copy merged into another (sources/duplicates.ts): its anchors move to the copy kept and look for their passage there. */
@@ -307,6 +334,7 @@ export function moveAnchors(app: App, dropId: string, keepId: string, keepText: 
     const p = place(r, keepText);
     run(app.db, "update cite_anchors set source_id = ?, state = ?, cur_start = ?, cur_end = ?, checked_at = ? where holder = ? and source_id = ? and line_start = ? and line_end = ?",
       keepId, p.state, p.start, p.end, at, r.holder, dropId, r.line_start, r.line_end);
+    if (p.state === "changed") staleFacts(app, [r.holder], at);
   }
   return rows.length;
 }
@@ -380,3 +408,69 @@ export function citeText(app: App, holder: string | null | undefined, text: stri
 /** citeText for a review finding's text, by the finding's local id (a lookup only when it cites something). */
 export const citeFinding = (app: App, id: number, text: string, opts: { footer?: boolean } = {}) =>
   text.includes("src:") ? citeText(app, findingHolder(app, id), text, opts) : text;
+
+// ------------------------------------------------------------------ following up (current class)
+
+/** How much of each passage a follow-up prompt shows (the agent reads the rest with read_source). */
+const CHANGE_CHARS = 800;
+const clip = (s: string) => (s.length > CHANGE_CHARS ? `${s.slice(0, CHANGE_CHARS)}…` : s);
+
+export type CiteChange = {
+  sourceId: string; uri: string | null; title: string | null; lines: [number, number]; state: "changed" | "gone";
+  /** The passage as cited: kept text, the file at the commit it was read from, or else only its beginning (`partial`). */
+  cited: string; partial: boolean;
+  /** What the source holds at the cited lines now (null when it is gone or shorter). */
+  now: string | null;
+};
+
+/** A material's citations whose passage changed or whose source is gone, with the passage as cited and what is at those lines now. */
+export function citeChanges(app: App, holder: string): CiteChange[] {
+  const rows = all<Anchor>(app.db, "select * from cite_anchors where holder = ? and state in ('changed','gone') order by source_id, line_start, line_end", holder);
+  const texts = new Map<string, { uri: string; title: string; text: string | null } | null>();
+  return rows.map((r) => {
+    if (!texts.has(r.source_id)) {
+      const s = one<{ uri: string; title: string; text: string; deleted_at: string | null }>(app.db, "select uri, title, text, deleted_at from sources where id = ?", r.source_id);
+      texts.set(r.source_id, s ? { uri: s.uri, title: s.title, text: s.deleted_at ? null : s.text.replace(/\r\n?/g, "\n") } : null);
+    }
+    const s = texts.get(r.source_id);
+    const full = citedPassage(app, r);
+    const lineCount = s?.text ? s.text.split("\n").length : 0;
+    return {
+      sourceId: r.source_id, uri: s?.uri ?? null, title: s?.title ?? null, lines: [r.line_start, r.line_end] as [number, number], state: r.state as "changed" | "gone",
+      cited: full ?? r.quote, partial: full === null,
+      now: r.state === "changed" && s?.text && r.line_end <= lineCount ? passageOf(s.text, r.line_start, r.line_end) : null,
+    };
+  });
+}
+
+/** citeChanges as text for an agent's task: one block per citation, the passage as cited against the lines now. */
+export function citeChangesText(changes: CiteChange[], indent = ""): string {
+  return changes.map((c) => {
+    const at = `src:${c.sourceId}${lineSpec(c.lines[0], c.lines[1])}`;
+    const head = `${indent}- ${at}${c.uri ? `（${c.uri}）` : ""}：${c.state === "gone" ? "原件已删" : "被引的段落改了"}`;
+    const cited = `${indent}  引用时${c.partial ? "（开头一段）" : ""}：${clip(c.cited).replace(/\n/g, `\n${indent}    `)}`;
+    const cur = c.state === "gone" ? "" : c.now === null ? `${indent}  现在：原件已不到这几行` : `${indent}  现在这几行：${clip(c.now).replace(/\n/g, `\n${indent}    `)}`;
+    return [head, cited, cur].filter(Boolean).join("\n");
+  }).join("\n");
+}
+
+/** Source kinds whose changes send a memory citing them back to review (the owner's choice: code and documents). */
+export const RECHECK_KINDS = ["code", "doc", "note", "web"] as const; // also spelled out in citedForReview's query
+
+/**
+ * Active memories one of whose cited passages (in code or a document) changed, or whose source went,
+ * since the memory was last reviewed; oldest change first. A memory kept on review is anchored again
+ * (refreshAnchors) and its review time passes the change, so it comes back only when a passage
+ * changes again. Not done in upsertSource: the memory review's hourly scheduling asks (agents/jobs.ts).
+ */
+export function citedForReview(app: App, limit: number, spaceId?: string): { id: string; spaceId: string; at: string }[] {
+  if (limit <= 0) return [];
+  return all<{ id: string; space_id: string; at: string }>(app.db,
+    `select m.id, m.space_id, min(a.checked_at) at from memories m
+       join cite_anchors a on a.holder = 'mem:' || m.id
+       left join sources s on s.id = a.source_id
+     where m.status = 'active' and (? is null or m.space_id = ?) and a.state in ('changed','gone')
+       and (m.reviewed_at is null or a.checked_at > m.reviewed_at) and (s.id is null or s.kind in ('code','doc','note','web'))
+     group by m.id, m.space_id order by at, m.id limit ?`,
+    spaceId ?? null, spaceId ?? null, limit).map((r) => ({ id: r.id, spaceId: r.space_id, at: r.at }));
+}
