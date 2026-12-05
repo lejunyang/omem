@@ -12,11 +12,20 @@ import { all } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 import { confirmProbe, probeCloud } from "../src/agents/cloud-probe.ts";
 import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
+import { policyScope } from "../src/agents/ai-policy.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
   setDecisionFetchForTests(null);
   resetDecisionCooldownForTests();
+});
+
+it("internal replay/eval kinds get no policy scope", () => {
+  const app = testApp();
+  try {
+    expect(policyScope(app, "replay-arm")).toBeUndefined();
+    expect(policyScope(app, "eval-arm")).toBeUndefined();
+  } finally { app.db.close(); }
 });
 
 it.each(["automatic", "quota", "pinned"] as const)("本机工作区限制覆盖自动选型、额度换后端和流程指派：%s", async route => {
