@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { ref } from "vue";
 import type { Memory } from "../api";
+import AsksEditor from "./AsksEditor.vue";
 import Icon from "./Icon.vue";
+import { ASK_LIMIT, saveMemoryAsks } from "../lib/asks";
 import MemoryText from "./MemoryText.vue";
 import { fmtTime, memoryKindLabel, statusLabel } from "../store";
 
@@ -20,6 +23,10 @@ const emit = defineEmits<{
   (e: "edit", m: Memory): void;
   (e: "move", m: Memory): void;
 }>();
+
+/** 问法 are saved alone: the memory keeps its text and its version (no 更正). */
+const asksEditor = ref<InstanceType<typeof AsksEditor>>();
+const saveAsks = (m: Memory) => async (asks: string[]) => (await saveMemoryAsks(m.id, asks)).asks ?? asks;
 
 const reviewLabel: Record<string, string> = { keep: "复核保留", rewrite: "复核改写", retract: "复核撤回", unclear: "复核未定" };
 function verdictClass(v?: string | null) {
@@ -46,6 +53,7 @@ function verdictClass(v?: string | null) {
         <button v-if="m.sourceRefs.length" class="btn ghost sm" @click="emit('sources', m)"><Icon name="quote" :size="14" />依据</button>
         <button v-if="movable" class="btn ghost sm" :title="m.folder ? `目录：${m.folder}` : '还没放进目录'" @click="emit('move', m)"><Icon name="folder" :size="14" />移动</button>
         <button class="btn ghost sm" @click="emit('tags', m)">标签</button>
+        <button class="btn ghost sm" title="别人会怎么问到这条：只改检索用的说法，不算更正" @click="asksEditor?.edit()">问法</button>
         <button class="btn ghost sm" @click="emit('edit', m)"><Icon name="edit" :size="14" />更正</button>
         <button class="btn ghost sm icon" title="撤回" aria-label="撤回" @click="emit('retract', m)"><Icon name="trash" :size="14" /></button>
       </div>
@@ -54,6 +62,7 @@ function verdictClass(v?: string | null) {
     <p v-else class="content">
       <strong v-if="m.subject" class="subject-line">{{ m.subject }}：</strong><MemoryText :text="m.content" :space="m.spaceId" />
     </p>
+    <AsksEditor ref="asksEditor" class="mem-asks" :asks="m.asks ?? []" :title="m.subject" :limit="ASK_LIMIT.memory" :editable="m.status === 'active'" :save="saveAsks(m)" label="问法" hide-empty />
     <p v-if="m.reviewNote && m.reviewVerdict && m.reviewVerdict !== 'keep'" class="note small muted">复核：{{ m.reviewNote }}</p>
   </div>
 </template>
@@ -91,6 +100,9 @@ function verdictClass(v?: string | null) {
 }
 .note {
   margin: 4px 0 0;
+}
+.mem-asks {
+  margin-top: 6px;
 }
 .mem.superseded .content,
 .mem.retracted .content {

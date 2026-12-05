@@ -14,6 +14,8 @@ import { confirmDialog, promptDialog } from "../lib/dialog";
 import type { NavNode } from "../lib/wikiTree";
 import Markdown from "../components/Markdown.vue";
 import PersonProfile from "../components/PersonProfile.vue";
+import AsksEditor from "../components/AsksEditor.vue";
+import { ASK_LIMIT, savePageAsks } from "../lib/asks";
 import { fmtTime, openCitation, relTime, state, toast } from "../store";
 
 type PageSummary = { slug: string; title: string; summary: string; kind: string; updatedAt: string; staleSources: number };
@@ -21,7 +23,7 @@ type PageData = {
   id: string;
   spaceId: string;
   slug: string;
-  meta: { title: string; summary?: string; kind?: string; updated?: string };
+  meta: { title: string; summary?: string; kind?: string; updated?: string; asks?: string[] };
   body: string;
   updatedAt: string;
   context: {
@@ -356,6 +358,13 @@ function fromMore(fn: () => unknown) {
   void fn();
 }
 const canCorrect = computed(() => state.me?.wiki === null || !!state.me?.wiki?.includes(space.value));
+/** 问法 are saved with the page as it is (its title, summary, kind and body), replacing the list. */
+async function saveAsks(asks: string[]) {
+  const p = page.value!;
+  const saved = await savePageAsks({ space: space.value, slug: p.slug }, p, asks);
+  if (page.value === p) p.meta = { ...p.meta, asks: saved };
+  return saved;
+}
 /** Writing, planning, tidying and editing pages need 写 Wiki in this space (`state.me.wiki`, null = every space). */
 const canWrite = computed(() => !state.me || state.me.wiki === null || !!state.me.wiki?.includes(space.value));
 async function showVersion(hash: string) {
@@ -467,6 +476,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
         </div>
         <h1 class="title">{{ page.meta.title }}</h1>
         <p v-if="page.meta.summary" class="lead">{{ page.meta.summary }}</p>
+        <AsksEditor :key="page.slug" class="page-asks" :asks="page.meta.asks ?? []" :title="page.meta.title" :limit="ASK_LIMIT.page" :editable="canWrite" :save="saveAsks" />
         <div class="meta row wrap">
           <span v-if="page.meta.kind" class="badge kind-badge" :title="kindOf(page.meta.kind)?.describe ?? `类型 ${page.meta.kind}（提供它的插件停用了）`">{{ kindLabel(page.meta.kind) }}</span>
           <span class="muted small">更新于 {{ page.meta.updated ?? fmtTime(page.updatedAt, false) }}</span>
@@ -761,6 +771,9 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
   color: var(--ink-2);
   margin: 0 0 14px;
   line-height: 1.7;
+}
+.page-asks {
+  margin: -4px 0 12px;
 }
 .stale-badge {
   border: 0;

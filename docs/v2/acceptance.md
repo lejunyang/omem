@@ -4754,7 +4754,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 场景 | 预期 | 验证 |
 | --- | --- | --- |
-| 学习闭环文档状态 | learning-loop.md 的六段表、A 节及先后表均标 A 已实现，指向 asks.md；B 的记录、统计接口与摘要标为已实现，界面清单待接 | 对照 asks.md 与 evaluation.md 人工核对 |
+| 学习闭环文档状态 | learning-loop.md 的六段表、A 节及先后表均标 A 已实现，指向 asks.md；B 的记录、统计接口、摘要和数据页界面标为已实现 | 对照 asks.md 与 evaluation.md 人工核对 |
 | 页面、记忆带 asks 写入；页面替换清空、记忆更正继承或替换 | 每条 4–80 字，页面最多 8 条、记忆最多 5 条，修剪去重，全文可检索 | test/asks-store.test.ts、test/asks-tools.test.ts |
 | add_asks 追加已有对象 | 按目标检查 Wiki / 记忆写权限及空间范围；写事件齐全，记忆版本和复核状态不变 | test/asks-tools.test.ts |
 | 写作与核查角色补问法 | wiki-writer、distill-scout、file-scout、dreamer、memory-reviewer 获得 add_asks；复核后给真实记忆补问法，改写或拆分使用返回的新 id，sw 提案不补；草稿带 asks，页面按 wiki-writing 写问法与适用范围 | test/role-tools.test.ts、test/prompt-budget.test.ts |
@@ -4767,6 +4767,9 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 补写的 30 天窗口 | 31 天前的页面阅读、记忆作答召回和引用不占优先级；近 30 天记录计数，页面日期边界含当天 | test/asks-backfill.test.ts |
 | 手动多批补写与预览 | wiki asks-backfill 与兼容入口 asks backfill 支持 --limit 对象总数（默认 20），5 最多补 5 个、25 分 20＋5，每日只剩一批时截为 20 个；dry-run 同口径列候选且无写入；临时服务等完所有批次；常驻服务和临时服务下，一次 Ctrl+C 同时取消运行中和排队批次；常驻服务带令牌、默认并发 2 时，21 和 41 个对象分别验证两批全在运行、两批运行一批排队，CLI 在取消后退出 | test/asks-cli.test.ts（假 ACP）、test/asks-backfill.test.ts；核对 site/features/wiki.md、site/guide/cli.md 与 asks.md 的命令、对象总数及近 30 天口径 |
 | 现有 HTTP 编辑接口保存问法 | 页面 meta.asks 与记忆 asks 往返可读；页面 replaceAsks 显式清空，更正记忆省略时继承，PATCH 可清空 | test/asks-http.test.ts |
+| 网页看和改问法 | 演示数据（`node scripts/doc-screens.ts --serve`）打开“退款金额怎么算”：标题下列三条问法；点“改”加一条“太短”保存，提示“第 4 条太短”且不保存；改成合格的保存后刷新仍在。打开没有问法的页面，写作者看到“加一条”，只读成员看不到这一行。记忆页点“金额精度”的“问法”，加到 5 条后“加一条”变灰；保存后这条没有出现“有更早版本” | 人工；截图 `wiki-citations`、`memory` |
+| 搜索结果标出按问法命中 | 搜索面板输入“尾差 分摊”，“退款分摊”记忆一行下多出“按问法命中：分摊后差的一分钱给谁”，没有命中问法的结果行高不变 | 人工；截图 `search-hits` |
+| 设置里的补写问法 | 设置 → 检索与记忆 出现“给旧知识补写问法”，开关和“每天最多几批”（1–50，填大了按 50 存）保存后，定时任务里“补写问法”同步；成员看不到这张卡 | 人工；`#/settings?card=asks-backfill` |
 | 全文检索前后对比 | T2Retrieval 17,086 篇、前 100 问 nDCG@10 70.79 → 70.79；合成集 24 条改写问题 26.05 → 65.27，12 条标题对照 96.92 → 96.92 | scripts/eval-retrieval.ts、scripts/eval-asks.ts；口径见 evaluation.md |
 
 ## 检索记录与使用漏斗（学习闭环 B，2026-12-05）
@@ -4782,6 +4785,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | sl-07 | 成员查漏斗、查无权空间、查候选；本人查候选 | 漏斗只含可见空间和本人期间检索；无权空间和成员候选403；本人候选默认50、最大200 | `test/search-log-insights.test.ts` |
 | sl-08 | 查询六万次检索、每次十个结果的记录 | 漏斗和候选单次各小于1秒，不扫描运行事件 | `test/search-log-insights.test.ts` |
 | sl-09 | 本地昨日有一半检索没打开，已有旧页面；次日与无数据日各生成摘要 | 按配置时区的昨日计占比，显示旧页面未搜到数；缺数据的对应行省略 | `test/search-log-digest.test.ts`、`test/learning-digest.test.ts` |
+| sl-11 | 演示数据打开数据页 → 知识 → 知识用上了没有 | 页面、记忆、口径条目各一张漏斗，写占现有的比例和“搜到的里多少被打开、被引用”，上方说明检索从哪天起才有记录；“写成超过 14 天，从没被搜到过”按类计数，“列出来”后可按类筛，页面和记忆点“补问法”在右侧抽屉保存；本人看到“搜了，什么都没打开”的摘要和候选（整轮标记、事项结果），成员看不到这一块；同样的数不再出现在上面的格子里；按场景筛选时这一块不显示；1440 与 390 宽、浅色深色无溢出 | 人工；截图 `insights-knowledge` |
 | sl-10 | 假 ACP 回答只调 recall(query)；再按目录、标签、主题、档案和成员能力收窄记忆，连续 search 后 recall；浏览目录、后台和无运行召回，模拟记录失败 | 查询按最终记忆只记一行，保留规范化查询、空间、原分数与途径，最多十条且排名连续；查询返回二十条时仅前十条记打开，`opened_other` 为0；无查询浏览继续逐条记打开。打开归到 recall 行，回答引用回填，旧记忆退出从没搜到清单。筛完为空仍记一行；无查询浏览、后台和无运行不记检索，记录失败仍返回原记忆 | `test/search-log-recall.test.ts` |
 
 ## 整理标签页：omem 这边（2026-12-05，docs/v2/browser-extension.md 第十节）

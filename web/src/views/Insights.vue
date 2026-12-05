@@ -18,6 +18,7 @@ import NotifyEffect from "../components/NotifyEffect.vue";
 import ServiceHealth from "../components/ServiceHealth.vue";
 import MetricFiles from "../components/MetricFiles.vue";
 import InsightDrawer from "../components/InsightDrawer.vue";
+import SearchFunnel from "../components/SearchFunnel.vue";
 import type { ChartSpec, MetricItem } from "@omem-ai/plugin-sdk/charts";
 import { dayKey, fmt, fromWallDate, timeZone } from "../lib/time";
 import { state } from "../store";
@@ -250,7 +251,18 @@ function chartBlocks(s: Section, scenes: readonly string[]): Block[] {
 }
 const dayLabels = (labels: string[]) => labels.length > 1 && labels.every(l => /^\d{4}-\d{2}-\d{2}$/.test(l));
 /** Charts first (a course, a comparison), tables after; computed once per report. */
-const laid = computed(() => new Map((data.value?.sections ?? []).map(s => {
+/**
+ * 知识用上了没有 draws its search funnel, never-found list and searches that opened nothing itself
+ * (components/SearchFunnel); the same numbers the report carries as figures are not repeated.
+ */
+const FUNNEL_KEYS = /^knowledge:(funnel:|searches$|unopened|unopenedRate$|unopenedRuns$)/;
+const funnelShown = computed(() => !["by", "bot", "scene", "profile", "model", "chat"].some(k => q(k)));
+function trimmed(s: Section): Section {
+  if (s.id !== "knowledge" || !funnelShown.value) return s;
+  const metrics = s.metrics.filter(m => !FUNNEL_KEYS.test(m.key));
+  return { ...s, metrics, charts: s.charts.filter(c => !c.points?.some(p => FUNNEL_KEYS.test(p.key))) };
+}
+const laid = computed(() => new Map((data.value?.sections ?? []).map(trimmed).map(s => {
   const blocks = [...chartBlocks(s, data.value?.scenes ?? []), ...tableBlocks(s)].filter(b => !b.empty).map(b => localize(named(b)));
   // What a section shows before it is opened: its main chart or two (a wide one counts as two), a
   // ranking's first rows, and up to six figures (not those already at the top of the page).
@@ -271,7 +283,8 @@ function firstRows(spec: Block["spec"], n: number): Block["spec"] {
 const spaceName = (id: string) => state.spaces.find(s => s.id === id)?.name ?? id;
 const named = (b: Block): Block => b.spec.title === "空间" ? { ...b, spec: { ...b.spec, labels: b.spec.labels.map(spaceName) } } : b;
 const opened = reactive(new Set<string>());
-function notes(s: Section): string[] {
+function notes(section: Section): string[] {
+  const s = trimmed(section);
   const seen = new Set<string>();
   const out: string[] = [];
   for (const m of s.metrics) {
@@ -357,7 +370,7 @@ const answered = computed(() => allMetrics.value.find(m => m.key === "shield:ans
               <HelpText>{{ s.description }}</HelpText>
             </div>
             <p v-if="s.error" role="alert" class="err">这一块没算出来。<button type="button" class="btn sm" @click="load">重试</button></p>
-            <p v-else-if="s.empty" class="muted small">{{ s.empty }}</p>
+            <p v-else-if="s.empty && !(s.id === 'knowledge' && funnelShown)" class="muted small">{{ s.empty }}</p>
             <template v-else-if="laid.get(s.id)">
               <MetricRow v-if="laid.get(s.id)!.figs.length" :items="opened.has(s.id) ? laid.get(s.id)!.figs : laid.get(s.id)!.leadFigs" even />
               <div v-if="laid.get(s.id)!.blocks.length" class="blocks">
@@ -367,6 +380,7 @@ const answered = computed(() => allMetrics.value.find(m => m.key === "shield:ans
                   <TrendChart v-else v-bind="b.spec" />
                 </div>
               </div>
+              <SearchFunnel v-if="s.id === 'knowledge' && funnelShown" :from="data.from" :to="data.to" :space="q('space') || undefined" :owner="data.owner !== false" />
               <div class="sec-foot">
                 <button v-if="laid.get(s.id)!.hidden > 0 || opened.has(s.id)" type="button" class="linkish" :aria-expanded="opened.has(s.id)" @click="opened.has(s.id) ? opened.delete(s.id) : opened.add(s.id)">
                   {{ opened.has(s.id) ? "收起" : `展开这一节 · 还有 ${laid.get(s.id)!.hidden} 项` }}
