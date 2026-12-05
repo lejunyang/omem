@@ -3229,19 +3229,21 @@ export function stmt(db: Db, sql: string): SqlStatement {
       const start = performance.now();
       try { return write(...params); } finally { noteSync(name, start); }
     },
-    *iterate(...params) {
+    iterate(...params) {
       const start = performance.now();
       let iterator: IterableIterator<SqlRow>;
       try { iterator = rows(...params); } finally { noteSync(name, start); }
-      try {
-        for (;;) {
+      return {
+        [Symbol.iterator]() { return this; },
+        next() {
           const start = performance.now();
-          let row: IteratorResult<SqlRow>;
-          try { row = iterator.next(); } finally { noteSync(name, start); }
-          if (row.done) return;
-          yield row.value;
-        }
-      } finally { iterator.return?.(); }
+          try { return iterator.next(); } finally { noteSync(name, start); }
+        },
+        return() {
+          const start = performance.now();
+          try { return iterator.return!(); } finally { noteSync(name, start); }
+        },
+      };
     },
     columns() {
       const start = performance.now();
