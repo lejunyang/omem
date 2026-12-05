@@ -34,3 +34,7 @@ omem 先核对事实，不照你的说法办：
 成功了的、插件已经认出原因的执行不能报告。输出来自别人的登录（兜底或借用）时只能报告没权限。
 
 查谁有某个资源的权限用 `who_can`（在 `read` 组，见 [sources](sources.md)）。
+
+## 核对云端身份
+
+`omem whoami --url <服务地址> [--probe <一次性ID>]` 用 `OMEM_AUTH_CMD` 输出的凭据请求 `POST /api/auth/whoami`，返回 authenticator、用户和凭据有效期。也可用 `--auth-cmd` 或 `--credential` 指定凭据。探测 ID 只在对应探测期间有效，每个来源用一次。

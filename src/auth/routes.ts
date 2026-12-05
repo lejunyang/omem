@@ -43,6 +43,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/tools/turn/:key": "public",
   "GET /api/tools/turn/:key/:name": "public",
   "POST /api/cloud-tools/challenge/:nonce": "public",
+  "POST /api/auth/whoami": "public",
   "GET /api/cloud-tools/challenge/:nonce": "public",
   "GET /api/agents/session-cleanup/failures": "owner",
   "POST /api/agents/session-cleanup/retry": "owner",

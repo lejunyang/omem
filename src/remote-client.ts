@@ -56,6 +56,7 @@ export type RemoteTarget = {
   name?: string;
   url: string;
   credential: Credential | null;
+  runTicket?: string;
 };
 
 /**
@@ -72,7 +73,7 @@ export function resolveRemote(o: { url?: string; remote?: string }, env: NodeJS.
     if (!e) throw new Error(`没有名为 ${name} 的远程地址（omem remote list 查看，omem remote add 添加）`);
     return e;
   };
-  const envCred = (): Credential | null => (env.OMEM_TOKEN ? { kind: "token", value: env.OMEM_TOKEN } : env.OMEM_AUTH_CMD ? { kind: "cmd", command: env.OMEM_AUTH_CMD } : null);
+  const envCred = (): Credential | null => (env.OMEM_AUTH_CMD && env.OMEM_RUN_TICKET ? { kind: "cmd", command: env.OMEM_AUTH_CMD } : env.OMEM_TOKEN ? { kind: "token", value: env.OMEM_TOKEN } : env.OMEM_AUTH_CMD ? { kind: "cmd", command: env.OMEM_AUTH_CMD } : null);
   const entryCred = (e: RemoteEntry | undefined): Credential | null => (e?.authCmd ? { kind: "cmd", command: e.authCmd } : e?.token ? { kind: "token", value: e.token } : null);
   const sameUrl = (url: string) => Object.entries(file.remotes).find(([, e]) => normalizeUrl(e.url) === url);
   // A run's token without an address is for the omem on this machine (what `omem tool` always did).
@@ -80,12 +81,12 @@ export function resolveRemote(o: { url?: string; remote?: string }, env: NodeJS.
   if (direct) {
     const url = normalizeUrl(direct);
     const saved = sameUrl(url);
-    return { name: saved?.[0], url, credential: envCred() ?? entryCred(saved?.[1]) };
+    return { name: saved?.[0], url, credential: envCred() ?? entryCred(saved?.[1]), runTicket: env.OMEM_RUN_TICKET };
   }
   const name = o.remote ?? file.default;
   if (!name) return null;
   const e = entryOf(name);
-  return { name, url: normalizeUrl(e.url), credential: entryCred(e) ?? envCred() };
+  return { name, url: normalizeUrl(e.url), credential: entryCred(e) ?? envCred(), runTicket: env.OMEM_RUN_TICKET };
 }
 
 /** A JWT's expiry (ms), read without checking it (the server checks); null when it is not a JWT. */
@@ -179,7 +180,7 @@ export function remoteApi(target: RemoteTarget, headers: Record<string, string> 
 
 /** The tools of a remote server for `omem tool` / `omem mcp`. */
 export function remoteToolBackend(target: RemoteTarget, info: ClientInfo) {
-  const api = remoteApi(target, clientHeaders(info));
+  const api = remoteApi(target, { ...clientHeaders(info), ...(target.runTicket ? { "x-omem-run-ticket": target.runTicket } : {}) });
   return {
     list: async () => (await api.json<{ tools: { name: string; description: string; inputSchema: Record<string, unknown> }[] }>("/api/tools", { timeoutMs: 30_000 })).tools,
     call: async (name: string, args: unknown): Promise<{ text: string; isError: boolean }> => {
