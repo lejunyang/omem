@@ -122,9 +122,44 @@ fi
 | `ai` | 后端、模型、档位；不写就是主助手现在的 | `ai=<后端>[,<模型>[,<档位>]]` |
 | `role` | 主助手说明的另一版：随 omem 发布的原版、数据目录 Git 里的某次提交、或一份文本 | `role=source`、`role=@<提交>`、`role=file:<路径>` |
 | `skills` | 随任务多给一份技能（可以是草稿或旧版本），或这次不带某个技能 | `skill=+<名字>[@<提交>]`、`skill=-<名字>`、`skill=<名字>@<提交>`（换成那一版） |
+| `pairing` | 关闭搭档，或独立帮查、查完再给最终回答 | `pairing=off`、`pairing=scout` |
+| `pairing.ai` | 帮查的后端、模型、档位；不写沿用 `pair-scout` 的选型 | `pair-ai=<后端>[,<模型>[,<档位>]]` |
 | `note` | 加在任务后面的几句话 | `note=<文字>` |
 
 配置在开跑时解析一次（说明和技能的正文读出来存进 `eval_runs.configs`），整批题用的是同一份。
+
+### 对比独立帮查
+
+```bash
+omem eval run --set default \
+  --config "label=关闭;pairing=off" \
+  --config "label=帮查;pairing=scout;pair-ai=<后端>,<模型>,low"
+```
+
+API 在每个配置里传 `pairing: { mode: "off" }` 或 `pairing: { mode: "scout", ai: { profile, model?, effort? } }`。省略 `pairing` 保持原来的单助手重答，结果也保留原有字段。`pair-ai` 可以单独打开帮查，与 `pairing=off` 同写会报错；字段先后顺序不影响选型。当前只接受 off / scout。
+
+- **独立调查**：每道题的 scout 配置启动一次 `pair-scout` 子运行，多轮题只在第一轮启动。它与工作轮并行，只读该轮的时间视图、冻结证据和外部查询录像。它先看工作轮的查询与已读出处，只能提醒自己经本轮工具成功打开、工作轮还没看过的出处。提醒只存在评测结果中，不写会话的 `pair_notes`。
+- **查完再发**：帮查正常结束后，提醒随工作轮的下一次工具返回送达。工作轮已经答完时，等待帮查；有晚到提醒最多再答一次，给出完整最终回答。无提醒、帮查失败或超时保留原回答，补答失败同样保留原回答。判分、两两盲比和多轮题的查到判定都使用最终回答。
+- **时间与并发**：工作轮、帮查排队、等待和补答共用每轮 30 分钟时限；帮查另受 `pairing.scout.budgetSeconds` 限制，提醒条数用 `pairing.scout.maxNotes`。同题最多同时执行 4 次 Agent 调用，帮查占其中一席；后端额度和容量仍走共同的调度入口。没有另设 token 预算。
+
+### 用量与结果口径
+
+显式选择 off / scout 时，逐题结果和配置汇总新增 `usage`。scout 还新增 `pairing`，逐题列出帮查，汇总合计提醒、送达、采纳与补答改动；多轮题合计各轮工作用量，帮查计一次。
+
+| 字段 | 口径 |
+| --- | --- |
+| `usage.input` / `output` / `cached` | 工作轮 + 最多一次补答 + 帮查的已报告完整 token 用量；不含评判。任一次缺报 cached 时，合计 cached 为 null |
+| `usage.reported` / `missing` | 报告了输入和输出的调用次数 / 缺少完整报告的调用次数；上下文占用不算完整 token 报告 |
+| `pairing[].usage` / 汇总 `pairing.usage` | 帮查用量单列，同时包含在总 `usage` 中 |
+| `ms` / `peak` / `calls` | 总用时包含等待与补答；peak 取工作轮、补答和帮查的最大上下文占用；calls 合计工作轮、补答与帮查的工具调用。帮查另列自己的三项 |
+| `notes` / `beforeAnswer` / `adopted` | 提醒总数 / 原回答前送达数 / 工作轮打开或回答引用的提醒数；`opened`、`cited` 另列，不相加作采纳数 |
+| `revised` / `changed` / `failed` / `timeout` | 尝试补答次数 / 补答实际改变回答次数 / 帮查失败次数 / 帮查超时次数 |
+
+`omem eval show` 的汇总同时写帮查提醒与总用量。缺报次数单列，缺报时总 token 只表示已报告部分。网页的搭档配置与成本明细另行接入。
+
+### 后续交卷检查接入点
+
+独立交卷检查接在 `runArm` 取得最终回答之后、`checkAnswer` 与评判之前；多轮题的查到判定也应使用检查后的答案。检查仍须继承该轮只读视图、时间预算和并发槽，用量单列后计入总量。当前没有 check 配置和检查运行。
 
 ### 打分
 
