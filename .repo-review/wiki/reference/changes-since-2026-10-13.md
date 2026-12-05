@@ -25,6 +25,8 @@ updated: 2026-12-05
 
 字符串设置支持 `secret: true`。读写接口只返回是否已填，插件仍读真实值；密钥留在本机 `secrets/plugin-settings.json`，不进普通设置和场景包，写入立即使遮盖缓存失效。网页密码框留空保留，明确清除发送空串。先读 `src/plugins/settings.ts`、`setting-secrets.ts`、`http.ts`、`pack.ts` 和 `test/plugin-setting-secrets.test.ts`。
 
+场景包扫描插件设置密钥时沿用 AI / MCP 密钥的收集入口：只匹配至少 8 字符的值，JSON 内的值递归展开。短值出现在普通文本时可打包；长密钥及 JSON 展开的长密钥仍拒绝导出，`allow` 不放行密钥。回归在 `test/plugin-pack.test.ts`，验收见 PL4b。
+
 ## 记忆查询只为记录的前十条记打开（2026-12-05）
 
 - **统计口径**：`recall(query)` 返回的记忆仍最多二十条，只对写进检索记录的前十条记打开。第十一条起不再增加 `opened_other`，也不归到更早的检索；无查询的目录浏览仍逐条记打开。
