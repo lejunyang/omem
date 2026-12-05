@@ -18,7 +18,7 @@ const apps: App[] = [];
 function setup(provider = "exa") {
   const app = testApp(); apps.push(app); app.config.web.search.providers = [{ id: provider, enabled: true }]; setWebKey(app.home, provider, "fake-key");
   const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-  const origin = createRun(app, { kind: "agent", title: "research", spaceId: "personal", input: { spec: "assistant", threadId: thread.id } });
+  const origin = createRun(app, { kind: "ask", title: "research", spaceId: "personal", input: { spec: "assistant", threadId: thread.id } });
   return { app, thread, origin };
 }
 const input = (id: string) => ({ question: "Compare databases", depth: "standard" as const, spaceId: "personal", userId: "owner", runId: id });

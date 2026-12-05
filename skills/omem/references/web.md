@@ -12,7 +12,7 @@
 
 ## 异步深度调研
 
-`web_research(question, provider?, depth?, domains?)` 立即返回任务编号；`depth` 是 quick / standard / deep，默认 standard。用 `web_research_status(id)` 查状态，不重复发起。完成、失败或超时后宿主交回发起会话；没有会话时续发起运行。报告是 `work/research/<id>.md` 工作原件，先读，再核对其中来源。
+`web_research(question, provider?, depth?, domains?)` 立即返回任务编号；`depth` 是 quick / standard / deep，默认 standard。用 `web_research_status(id)` 查状态，不重复发起。完成、失败或超时后宿主交回发起会话；由独立 Agent 发起时续同一角色，继承原工具和空间范围。报告是 `work/research/<id>.md` 工作原件，先读，再核对其中来源。
 
 - **花费**：按提供方的固定价格或最高 credits 预留。超出单次或本月预算时用 ask_user 问本人调整；不改写问题绕过预算。Gemini 按每任务 $5 估算，实际账单可能更高。
 - **域名**：Parallel 硬过滤；Tavily 和 Exa 表达来源偏好，仍可能引用其他域名；Gemini 不支持这个参数。
