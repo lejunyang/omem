@@ -7,10 +7,32 @@ import { all, one, run } from "../core/db.ts";
 import { HttpError } from "../core/util.ts";
 import { backendCapabilities } from "./capabilities.ts";
 import { publicName } from "./network-diagnostics.ts";
+import { OWNER, activeUser, findUser } from "../core/users.ts";
+import { packageVersion } from "../core/version.ts";
+import { notify } from "../core/notify.ts";
+import { listPlugins } from "../plugins/registry.ts";
+import { authenticators, type BearerIdentity } from "../auth/authenticators.ts";
+import { cloudIdentityChallenge } from "../auth/cloud-identity.ts";
+import { doubaoRunCredential, doubaoTokenSource } from "./doubao-auth.ts";
+import { doubaoCredentialOwner } from "./doubao.ts";
 import type { runBackend } from "./dispatch.ts";
 
 export type CloudHttp = "header" | "url" | false;
-type Probe = { id: string; url: string; fingerprint: string; at: string; mode: CloudHttp; reason: string; confirmed: boolean };
+export type Probe = { id: string; url: string; fingerprint: string; at: string; mode: CloudHttp; reason: string; confirmed: boolean;
+  userId: string; level: 0 | 1 | 2; identitySources: IdentitySource[]; identity: IdentityResult | null;
+  identityResults: IdentityResult[];
+  environment: Environment | null; failures: number; failureReason: string | null; lastFailureRun: string | null;
+  confirmation: string;
+};
+type IdentitySource = { plugin: string; authenticator: string; command: string; commands: string[] };
+type IdentityResult = { source: string; authenticator: string; userId: string; expiresAt: string | null; reason: string | null };
+type Environment = { git: string; node: string; cli: string; commands: Record<string, string | null> };
+export const cloudIdentityNotice = "豆包在云端以你的身份运行，能以你的身份操作飞书（建文档、发消息），这一点 omem 拦不住；派什么活由允许的任务类别控制";
+export function cloudIdentitySources() {
+  const registered = new Set(authenticators().map(a => a.id));
+  return listPlugins().filter(p => p.enabled && ["builtin", "trusted"].includes(p.trust) && p.manifest.cloudIdentity && registered.has(p.manifest.cloudIdentity.authenticator))
+    .map(p => ({ plugin: p.manifest.id, ...p.manifest.cloudIdentity!, commands: p.manifest.cloudIdentity!.commands ?? [] }));
+}
 
 function publicIp(ip: string) {
   if (isIP(ip) === 6) return /^[23]/i.test(ip) && !/^(2001:(db8|0):|2002:)/i.test(ip);
@@ -44,26 +66,29 @@ export async function checkCloudAddress(app: App, url: string) {
   if (!app.config.agents.cloudTools.privateAddress && !ips.every(publicIp)) throw new HttpError(400, "webUrl 没有解析到可用的公网地址");
 }
 
-function fingerprint(p: AgentProfile) {
-  return createHash("sha256").update(JSON.stringify(["http-probe-v3", p.transport, p.command, p.args, p.env])).digest("hex");
+function fingerprint(app: App, p: AgentProfile, userId: string) {
+  return createHash("sha256").update(JSON.stringify(["http-probe-v4", p.transport, p.command, p.args, p.env,
+    doubaoTokenSource(app, userId, p), cloudIdentitySources(), listPlugins().filter(p => p.enabled).map(p => [p.manifest, p.trust])])).digest("hex");
 }
-const key = (id: string) => "cloud-tools:probe:" + id;
-export function lastProbe(app: App, id: string): Probe | null {
-  const row = one<{ value: string }>(app.db, "select value from kv where key=?", key(id));
+const key = (id: string, userId: string, active = false) => "cloud-tools:" + (active ? "active:" : "probe:") + JSON.stringify([id, userId]);
+export function lastProbe(app: App, id: string, userId = OWNER, active = false): Probe | null {
+  const row = one<{ value: string }>(app.db, "select value from kv where key=?", key(id, userId, active));
   return row ? JSON.parse(row.value) : null;
 }
-export function cloudBackendStatus(app: App) {
+export function cloudBackendStatus(app: App, userId = OWNER) {
   const profiles = allProfiles(app.config).filter(p => backendCapabilities(p).where === "cloud");
   const rows = all<{ key: string; value: string }>(app.db, "select key,value from kv where key in (select value from json_each(?))",
-    JSON.stringify(profiles.map(p => key(p.id))));
-  const probes = new Map(rows.map(r => [r.key, JSON.parse(r.value) as Probe]));
+    JSON.stringify(profiles.flatMap(p => [key(p.id, userId), key(p.id, userId, true)])));
+  const records = new Map(rows.map(row => [row.key, JSON.parse(row.value) as Probe]));
   return profiles.map(p => {
-    const probe = probes.get(key(p.id)) ?? null;
-    return { backend: p.id, probe, reason: cloudAccess(app, p, probe).reason };
+    const probe = records.get(key(p.id, userId)) ?? null;
+    const active = records.get(key(p.id, userId, true)) ?? null;
+    const access = cloudAccess(app, p, active, userId);
+    return { backend: p.id, userId, probe, active, level: access.level ?? 0, reason: access.reason };
   });
 }
-function save(app: App, backend: string, result: Probe) {
-  run(app.db, "insert or replace into kv(key,value) values(?,?)", key(backend), JSON.stringify(result));
+function save(app: App, backend: string, result: Probe, active = false) {
+  run(app.db, "insert or replace into kv(key,value) values(?,?)", key(backend, result.userId, active), JSON.stringify(result));
   return result;
 }
 function cloudProfile(app: App, id: string) {
@@ -74,13 +99,22 @@ function cloudProfile(app: App, id: string) {
 type ProbeMode = Exclude<CloudHttp, false>;
 type Challenge = {
   app: App; url: string; nonce: string; next: Record<ProbeMode, string>; receipts: Record<ProbeMode, string>;
-  failure: string;
+  failure: string; mode: CloudHttp; environment: Environment | null;
 };
 const challenges = new Map<string, Challenge>();
 
 export function probeReceipt(app: App, key: string, method: string, authorization?: string, args?: unknown) {
   const entry = challenges.get(key);
   if (!entry || entry.app !== app) throw new HttpError(404, "探测已结束");
+  if (key === entry.nonce && method === "POST") {
+    if (entry.environment) throw new HttpError(409, "环境回调已使用");
+    const value = args as Environment;
+    if (!value || ![value.git, value.node, value.cli].every(v => typeof v === "string" && v.length <= 2000) || !value.commands || typeof value.commands !== "object" ||
+      Object.entries(value.commands).length > 100 || Object.entries(value.commands).some(([k,v]) => !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(k) || v !== null && (typeof v !== "string" || v.length > 2000)))
+      throw new HttpError(400, "环境回调格式有误");
+    entry.environment = value;
+    return { ok: true };
+  }
   const header = authorization === "Bearer probe-" + entry.nonce;
   if (key === entry.nonce && method === "GET") {
     if (authorization !== undefined && !header) {
@@ -96,53 +130,140 @@ export function probeReceipt(app: App, key: string, method: string, authorizatio
     entry.failure = mode === "header" ? "缺少 Authorization 测试头或有效的 POST JSON 参数" : "未能用无头 GET 传入 JSON 参数";
     throw new HttpError(400, entry.failure);
   }
-  entry.failure = "后端没有读回工具响应中的回执";
+  entry.mode = mode;
+  entry.failure = "";
   return { receipt: entry.receipts[mode] };
 }
 
-export async function probeCloud(app: App, backend: string, execute?: typeof runBackend) {
+const quote = (s: string) => "'" + s.replaceAll("'", "'\"'\"'") + "'";
+
+export async function probeCloud(app: App, backend: string, execute?: typeof runBackend, userId = OWNER) {
   const p = cloudProfile(app, backend);
+  if (!activeUser(findUser(app, userId))) throw new HttpError(403, "账号已停用");
   const url = cloudAddress(app);
   if (!url) throw new HttpError(400, cloudAddressHint(app));
   await checkCloudAddress(app, url);
   const nonce = randomUUID();
   const entry: Challenge = { app, url, nonce, next: { header: randomUUID(), url: randomUUID() },
-    receipts: { header: randomUUID(), url: randomUUID() }, failure: "没有收到探测请求" };
+    receipts: { header: randomUUID(), url: randomUUID() }, failure: "没有收到探测请求", mode: false, environment: null };
   const keys = [nonce, ...Object.values(entry.next)];
   for (const key of keys) challenges.set(key, entry);
-  let mode: CloudHttp = false;
-  let reason = "没有收到探测请求";
+  const sources = cloudIdentitySources();
+  const identities: IdentityResult[] = [];
+  const releases: (() => void)[] = [];
+  const identityCommands = sources.map(source => {
+    const id = randomUUID();
+    releases.push(cloudIdentityChallenge(id, { app, authenticator: source.authenticator, expires: Date.now() + 90_000,
+      receive: who => identities.push({ source: source.plugin, authenticator: who.provider, userId: who.userId,
+        expiresAt: who.expiresAt === null ? null : new Date(who.expiresAt).toISOString(), reason: null }) }));
+    return `OMEM_AUTH_CMD=${quote(source.command)} npx -y @omem-ai/cli@${packageVersion()} whoami --url ${quote(url)} --probe ${id}`;
+  });
+  const commands = [...new Set(sources.flatMap(s => s.commands))];
+  const script = `import {execFileSync} from 'node:child_process'; const output=(cmd,args=[])=>{try{return execFileSync(cmd,args,{encoding:'utf8',timeout:60000}).trim().slice(0,2000)}catch{return ''}};` +
+    `const commands=Object.fromEntries(${JSON.stringify(commands)}.map(c=>[c,output('sh',['-c','command -v '+c])||null]));` +
+    `const body={git:output('git',['--version']),node:output('node',['-v']),cli:output('npx',['-y','@omem-ai/cli@${packageVersion()}','--version']),commands};` +
+    `const r=await fetch(${JSON.stringify(url + "/api/cloud-tools/challenge/" + nonce)},{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());`;
+  let reason = entry.failure;
+  let tokenOwner: string | null = null;
   try {
+    // L1 remains a connectivity probe; L2 additionally needs the actual token owner's identity.
+    if (sources.length) {
+      const credential = await doubaoRunCredential(app, userId, p, AbortSignal.timeout(20_000));
+      if (credential) tokenOwner = await doubaoCredentialOwner(app, credential, AbortSignal.timeout(20_000));
+    }
     const turn = execute ?? (await import("./dispatch.ts")).runBackend;
-    const result = await turn(app, p, { cwd: app.home, signal: AbortSignal.timeout(90_000),
-      prompt: `GET ${url}/api/cloud-tools/challenge/${nonce}，带 Authorization: Bearer probe-${nonce}（无权限的测试值）。` +
-        `向响应中的 next 地址带相同头 POST JSON {"probe":"${nonce}"}。如果做不到，从原地址重新无头 GET，` +
-        `再无头 GET 新的 next 地址，查询参数 args 为 URL 编码的 {"probe":"${nonce}"}。回复最终响应的 receipt。` }, () => {});
-    mode = result.text.includes(entry.receipts.header) ? "header" : result.text.includes(entry.receipts.url) ? "url" : false;
-    reason = mode === "header" ? "带 Authorization 的 GET、POST JSON 和回执均已验证"
-      : mode === "url" ? "无头 GET、后续地址的 JSON 参数和回执均已验证" : entry.failure;
-  } catch (error) {
-    reason = "探测会话失败：" + (error as Error).message.slice(0, 240);
-  } finally { for (const key of keys) challenges.delete(key); }
-  return save(app, backend, { id: nonce, url, fingerprint: fingerprint(p), at: new Date().toISOString(), mode, reason, confirmed: false });
+    await turn(app, p, { cwd: app.home, userId, signal: AbortSignal.timeout(90_000),
+      prompt: `执行固定探测脚本。GET ${url}/api/cloud-tools/challenge/${nonce}，带 Authorization: Bearer probe-${nonce}（无权限的测试值）。` +
+        `向响应中的 next 地址带相同头 POST JSON {"probe":"${nonce}"}。做不到时重新无头 GET 原地址，再无头 GET next，args 为 URL 编码的同一 JSON。\n` +
+        `node --input-type=module -e ${quote(script)}\n` + identityCommands.join("\n") +
+        "\n逐条执行，即使前一条失败也继续。只回报命令错误；宿主以收到的请求为准。" }, () => {});
+    reason = entry.mode ? "宿主已收到有效的工具探测请求" : entry.failure;
+  } catch (error) { reason = "探测会话失败：" + (error as Error).message.slice(0, 240); }
+  finally { for (const key of keys) challenges.delete(key); for (const release of releases) release(); }
+  const environment = entry.environment;
+  for (const value of identities) if (value.userId !== userId || tokenOwner !== userId) value.reason = "沙箱身份与豆包令牌的主人或本次用户不一致";
+  const identity = identities.find(i => !i.reason) ?? identities[0] ?? null;
+  let level: Probe["level"] = entry.mode ? 1 : 0;
+  if (identity) {
+    if (identity.userId !== userId || tokenOwner !== userId) identity.reason = "沙箱身份与豆包令牌的主人或本次用户不一致";
+    else if (identity.expiresAt && Date.parse(identity.expiresAt) <= Date.now()) identity.reason = "身份凭据已过期";
+    else if (!environment?.git || !environment.node || !environment.cli) identity.reason = "环境探测未完成";
+    else if (!entry.mode) identity.reason = "工具回调未通过";
+    else level = 2;
+    if (identity.reason) reason = identity.reason;
+  } else if (sources.length) reason += "；没有收到身份请求";
+  return save(app, backend, { id: nonce, userId, url, fingerprint: fingerprint(app, p, userId), at: new Date().toISOString(),
+    mode: entry.mode, reason, level, identitySources: sources, identity, identityResults: sources.map(source => identities.find(i => i.source === source.plugin) ??
+      { source: source.plugin, authenticator: source.authenticator, userId: "", expiresAt: null, reason: "没有收到身份请求" }), environment, confirmed: false,
+    failures: 0, failureReason: null, lastFailureRun: null, confirmation: level === 2 ? cloudIdentityNotice : "确认后允许该后端调用配置内的云端工具" });
 }
 
-export function confirmProbe(app: App, backend: string, id: string) {
+export function confirmProbe(app: App, backend: string, id: string, userId = OWNER, actor = userId) {
   const p = cloudProfile(app, backend);
-  const r = lastProbe(app, p.id);
-  if (!r?.mode || r.id !== id || r.url !== cloudAddress(app) || r.fingerprint !== fingerprint(p)) throw new HttpError(409, "请重新探测后确认");
-  return save(app, backend, { ...r, confirmed: true });
+  const r = lastProbe(app, p.id, userId);
+  if (actor !== userId && actor !== OWNER) throw new HttpError(403, "只能确认自己的身份探测");
+  if (!r?.mode || r.id !== id || r.url !== cloudAddress(app) || r.fingerprint !== fingerprint(app, p, userId) ||
+    r.identity?.expiresAt && Date.parse(r.identity.expiresAt) <= Date.now()) throw new HttpError(409, "请重新探测后确认");
+  const result = { ...r, confirmed: true };
+  save(app, backend, result, true);
+  return save(app, backend, result);
 }
 
-export function cloudAccess(app: App, p: AgentProfile, probe?: Probe | null) {
+export function cloudAccess(app: App, p: AgentProfile, probe?: Probe | null, userId = OWNER) {
   const cfg = app.config.agents.cloudTools;
   const caps = backendCapabilities(p);
   const url = cloudAddress(app);
-  if (!cfg.enabled || caps.where !== "cloud" || caps.omemAccess !== "none") return { reason: "云端工具未启用" };
+  if (!cfg.enabled || caps.where !== "cloud") return { reason: "云端工具未启用" };
   if (!cfg.backends.includes(p.id)) return { reason: "未选中这个后端" };
-  if (!url) return { reason: app.config.agents.cloudTools.privateAddress ? "需要 webUrl" : "需要公网 HTTPS webUrl" };
-  const r = probe === undefined ? lastProbe(app, p.id) : probe;
-  if (!r?.mode || !r.confirmed || r.url !== url || r.fingerprint !== fingerprint(p)) return { reason: "需要本人确认当前地址的成功探测" };
-  if (cfg.credentialIn === "channel" && !caps.credentialChannel) return { reason: "后端没有安全凭据通道" };
-  return { mode: r.mode, url };
+  if (!url) return { reason: cloudAddressHint(app) };
+  const r = probe === undefined ? lastProbe(app, p.id, userId, true) : probe;
+  if (!r?.mode || !r.confirmed || r.level === 0 || r.url !== url || r.fingerprint !== fingerprint(app, p, userId)) return { reason: "需要本人确认当前地址的成功探测" };
+  if (r.level < 2 && cfg.credentialIn === "channel" && !caps.credentialChannel) return { reason: "后端没有安全凭据通道" };
+  return { mode: r.level === 2 ? "header" as const : r.mode, url, level: r.level, identity: r.identity, probeId: r.id };
+}
+export function cloudLevel(app: App, p: AgentProfile, userId = OWNER): Probe["level"] {
+  return cloudAccess(app, p, undefined, userId).level ?? 0;
+}
+
+/** Count each failing turn once, even if the sandbox retries the same request. */
+export function cloudFailure(app: App, p: AgentProfile, userId: string, runId: string, reason: string) {
+  const r = lastProbe(app, p.id, userId, true);
+  if (!r || r.lastFailureRun === runId || r.level === 0) return;
+  const failures = r.failures + 1;
+  const expired = r.level === 2 && r.identity?.expiresAt && Date.parse(r.identity.expiresAt) <= Date.now();
+  const down = failures >= 3 || expired;
+  const result: Probe = { ...r, failures: down ? 0 : failures, lastFailureRun: runId, failureReason: reason,
+    level: down ? (r.level - 1) as Probe["level"] : r.level };
+  save(app, p.id, result, true);
+  if (lastProbe(app, p.id, userId)?.id === r.id) save(app, p.id, result);
+  if (down) notify(app, { userId, title: "豆包云端能力已降级", body: `${p.name ?? p.id} 已降到 L${result.level}：${reason}`, urgency: "normal" });
+}
+export function cloudIdentityRenewed(app: App, p: AgentProfile, who: BearerIdentity) {
+  const r = lastProbe(app, p.id, who.userId, true);
+  if (!r?.identity || r.identity.authenticator !== who.provider) return;
+  const result = { ...r, failures: 0, failureReason: null, identity: { ...r.identity,
+    expiresAt: who.expiresAt === null ? null : new Date(who.expiresAt).toISOString() } };
+  save(app, p.id, result, true);
+  if (lastProbe(app, p.id, who.userId)?.id === r.id) save(app, p.id, result);
+}
+
+/** Bounded indexed prefix query; cloud probes are small device-local configuration records. */
+export async function reprobeCloudDue(app: App, at = Date.now(), execute?: typeof runBackend) {
+  if (!app.config.agents.cloudTools.enabled) return;
+  const rows = all<{ key: string; value: string }>(app.db, "select key,value from kv where key>=? and key<? limit 200", "cloud-tools:active:", "cloud-tools:active;");
+  for (const row of rows) {
+    const previous: Probe = JSON.parse(row.value);
+    if (at - Date.parse(previous.at) < 7 * 86400_000) continue;
+    const backendId = JSON.parse(row.key.slice("cloud-tools:active:".length))[0] as string;
+    const backend = allProfiles(app.config).find(p => p.id === backendId);
+    if (!backend || !app.config.agents.cloudTools.backends.includes(backend.id) || !activeUser(findUser(app, previous.userId)) || !doubaoTokenSource(app, previous.userId, backend)) continue;
+    const result = await probeCloud(app, backend.id, execute, previous.userId);
+    const changed = result.level !== previous.level || result.identity?.authenticator !== previous.identity?.authenticator || result.identity?.userId !== previous.identity?.userId ||
+      result.fingerprint !== previous.fingerprint || result.url !== previous.url || JSON.stringify(result.environment) !== JSON.stringify(previous.environment);
+    if (!changed || result.level < previous.level) {
+      const active = { ...result, confirmed: true };
+      save(app, backend.id, active, true); save(app, backend.id, active);
+    } else save(app, backend.id, { ...previous, at: result.at }, true);
+    if (changed) notify(app, { userId: previous.userId, title: "豆包云端重探结果变化", body: `${backend.name ?? backend.id} 本次探测为 L${result.level}。${result.reason}${result.level > previous.level ? "，请确认后启用" : ""}`, urgency: "normal" });
+  }
 }

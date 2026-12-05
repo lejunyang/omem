@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：豆包按人分级探测
+
+环境和工具连通性以宿主收到的回调为准；每个插件身份用一次性 whoami ID，与豆包令牌实际主人核对。探测结果和已确认结果分别按后端、用户保存；记录来源、凭据到期、环境与失败原因。本人或成员自己确认后生效，三轮绑定失败或过期降一级，每周重探只在变化时通知。成员接口为 `/api/me/cloud-tools` 及其 probe、probe/confirm；本人管理接口可带 userId。从 `src/agents/cloud-probe.ts` 读起。
+
 ## 2026-12-06：云端身份声明与 whoami
 
 插件用 `cloudIdentity` 声明沙箱凭据命令、authenticator 和待探测命令名。完整和轻量 CLI 共用 `omem whoami`，宿主返回并审计用户、来源与到期时间，一次性 ID 仅用于对应探测。运行票由 CLI 的 `x-omem-run-ticket` 单独携带。从 `src/auth/cloud-identity.ts`、`src/remote-commands.ts` 与 `src/plugins/registry.ts` 读起。

@@ -1,0 +1,8 @@
+id: sandboxkit
+name: 示例沙箱身份
+cloudIdentity:
+  command: printenv SAMPLE_CREDENTIAL
+  authenticator: sandboxkit-login
+  commands: [sample-query]
+permissions:
+  authenticators: [sandboxkit-login]

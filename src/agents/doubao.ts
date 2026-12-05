@@ -52,6 +52,15 @@ export function setDoubaoFetchForTests(f: FetchLike | null) {
 // ---- tokens --------------------------------------------------------------------------------
 
 export type DoubaoToken = { appId: string; accessToken: string; refreshToken?: string; expiresAt: string; refreshExpiresAt?: string; scope?: string; savedAt: string };
+/** Resolve the actual owner of a user access token, independently of where it was saved. */
+export async function doubaoCredentialOwner(app: App, credential: DoubaoCredential, signal?: AbortSignal) {
+  const res = await fetchImpl(`${FEISHU}/authen/v1/user_info`, { headers: { Authorization: `Bearer ${credential.token}` }, signal });
+  const body = await res.json() as { code: number; data?: { open_id?: string; union_id?: string; email?: string } };
+  if (!res.ok || body.code !== 0 || !body.data) throw new Error("无法核对豆包令牌的主人");
+  const { resolveIdentity, emailHolder } = await import("../core/users.ts");
+  const who = body.data;
+  return resolveIdentity(app, "lark", who.open_id) ?? resolveIdentity(app, "lark", who.union_id) ?? emailHolder(app, who.email)?.id ?? null;
+}
 const tokenFile = (home: string) => join(home, "secrets", "doubao.json");
 
 export function readDoubaoTokens(home: string): Record<string, DoubaoToken> {
