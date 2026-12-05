@@ -783,7 +783,7 @@ registerHandler("distill", async (ctx: RunContext) => {
   const on = (e: { type: string }) => ctx.event(e.type, e);
   let summary = "";
   if (group === "page") {
-    const r = await runRole(app, { role: "wiki-planner", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task: pageTask(app, space, list), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: on, addTools: ["settle_nominations", "read_run"], denyTools: NO_METHOD_TOOLS });
+    const r = await runRole(app, { role: "wiki-planner", stageKey: "distill/plan", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task: pageTask(app, space, list), runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: on, addTools: ["settle_nominations", "read_run"], denyTools: NO_METHOD_TOOLS });
     summary = r.text.trim();
     // Pages the plan names, each written and checked by the usual writing run, with the nominations settled into it.
     const plan = (json<{ plan?: { slug: string; title: string; kind: string; question: string; outline: string; entry_points: string[]; section?: string }[] }>(one<{ output: string }>(app.db, "select output from runs where id = ?", ctx.run.id)?.output ?? "{}", {}).plan ?? []);
@@ -793,7 +793,9 @@ registerHandler("distill", async (ctx: RunContext) => {
       into.set(slug, [...(into.get(slug) ?? []), n]);
     }
     const briefs = [...plan, ...[...into].filter(([slug]) => !plan.some((p) => p.slug === slug)).map(([slug, ns]) => briefFor(ns[0], slug))].slice(0, limits(app).writing.pagesPerBatch);
+    const written = new Set(all<{ input: string }>(app.db, "select input from runs where parent_id = ? and kind = 'wiki-write' limit 1000", ctx.run.id).map(r => json<{ brief?: { slug?: string } }>(r.input, {}).brief?.slug));
     for (const b of briefs) {
+      if (written.has(b.slug)) continue;
       const ns = into.get(b.slug) ?? [];
       const material = ns.length ? ns : list;
       const w = createRun(app, { kind: "wiki-write", spaceId: space, title: `沉淀：${b.title}`, parentId: ctx.run.id, userId: OWNER,
@@ -806,7 +808,7 @@ registerHandler("distill", async (ctx: RunContext) => {
     const task = method ? methodTask(app, space, list) : group === "data" ? dataTask(app, space, list) : group === "file" ? fileTask(app, space, list) : experienceTask(app, space, list);
     const tools = ["settle_nominations", "read_run", ...(method ? METHOD_TOOLS : files ? ["write_file"] : ["remember", "supersede", "recall", "list_memory_folders"])];
     const scope = method ? { investigationTools: [...tools, "search", "read_source"] } : { denyTools: NO_METHOD_TOOLS };
-    const r = await runRole(app, { role: "wiki-writer", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task, runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: on, addTools: tools, ...scope });
+    const r = await runRole(app, { role: "wiki-writer", stageKey: "distill/write", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task, runId: ctx.run.id, userId: OWNER, signal: ctx.signal, onEvent: on, addTools: tools, ...scope });
     summary = r.text.trim();
   }
   // What the batch left without a word goes back to wait once more, then to the owner.

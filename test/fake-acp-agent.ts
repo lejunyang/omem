@@ -1330,6 +1330,20 @@ ${JSON.stringify({ check, tools })}`);
       // FAKE_MODE=gap: a turn that spans a restart of omem (test/agent-host.test.ts). It says a first part,
       // waits for FAKE_GAP_FILE, then (FAKE_GAP_ASK) asks a permission and calls omem's search, and
       // answers with what it got and which process it is.
+      if (process.env.FAKE_MODE === "host-network") {
+        const { request } = await import("node:http");
+        const read = (path: string) => new Promise<string>((resolve, reject) => {
+          const req = request({ socketPath: process.env.FAKE_NETWORK_SOCKET, path: process.env.FAKE_NETWORK_URL + path }, res => {
+            let text = "";
+            res.on("data", d => text += String(d)); res.on("end", () => resolve(text)); res.on("error", reject);
+          });
+          req.on("error", reject); req.end();
+        });
+        const first = await read("/stream");
+        const second = await read("/after");
+        await say(JSON.stringify({ first, second, pid: process.pid }));
+        return { stopReason: "end_turn" as const };
+      }
       if (process.env.FAKE_MODE === "gap") {
         gapPrompts++;
         await say("第一段：读过材料。");
@@ -1337,6 +1351,11 @@ ${JSON.stringify({ check, tools })}`);
         const until = Date.now() + 120_000;
         while (process.env.FAKE_GAP_FILE && !existsSync(process.env.FAKE_GAP_FILE) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
         let permission = "";
+        let relay: { status: number; body: string } | undefined;
+        if (process.env.FAKE_RELAY_URL) {
+          const result = await fetch(process.env.FAKE_RELAY_URL, { headers: { authorization: "Bearer " + process.env.OPENAI_API_KEY } });
+          relay = { status: result.status, body: await result.text() };
+        }
         if (process.env.FAKE_GAP_ASK) {
           const { outcome } = await conn.requestPermission({ sessionId: p.sessionId, toolCall: { toolCallId: "g0", kind: "other", title: "看一眼" }, options: [{ kind: "allow_once", optionId: "yes", name: "allow" }, { kind: "reject_once", optionId: "no", name: "reject" }] });
           permission = outcome.outcome === "selected" ? outcome.optionId : outcome.outcome;
@@ -1347,13 +1366,15 @@ ${JSON.stringify({ check, tools })}`);
         const found = (await client.callTool({ name: "search", arguments: { query: "虚构测试材料" } })) as { isError?: boolean; content?: { text?: string }[] };
         await client.close();
         await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "g1", status: "completed" } });
-        await say("\n第二段：" + JSON.stringify({ pid: process.pid, prompts: gapPrompts, toolError: !!found.isError, search: found.content?.[0]?.text?.slice(0, 80) ?? "", permission, url: server.env.find((e) => e.name === "OMEM_URL")?.value ?? "" }));
+        await say("\n第二段：" + JSON.stringify({ pid: process.pid, prompts: gapPrompts, toolError: !!found.isError, search: found.content?.[0]?.text?.slice(0, 80) ?? "", permission, ...(relay ? { relay } : {}), url: server.env.find((e) => e.name === "OMEM_URL")?.value ?? "" }));
         return { stopReason: "end_turn" };
       }
       if (process.env.FAKE_PAIR_HOME) {
         const home = process.env.FAKE_PAIR_HOME;
         const key = [...prompt.matchAll(/@pair ([a-z-]+)/g)].at(-1)?.[1] ?? "default";
-        const scout = prompt.includes("# 帮查任务");
+        const second = prompt.includes("# Pair 第二个回答");
+        const merge = prompt.includes("# Pair 双答合成");
+        const scout = !second && !merge && prompt.includes("# 帮查任务");
         const check = prompt.includes("# 交卷检查");
         const watching = prompt.includes("# Pair 看进展");
         const revision = prompt.includes("# Pair 补查");
@@ -1371,15 +1392,35 @@ ${JSON.stringify({ check, tools })}`);
         await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
         const call = async (name: string, args: Record<string, unknown> = {}) => {
           const result = await client.callTool({ name, arguments: args });
-          appendFileSync(join(home, "pair-tools.jsonl"), JSON.stringify({ key, scout, check, watching, revision, name, result }) + "\n");
+          appendFileSync(join(home, "pair-tools.jsonl"), JSON.stringify({ key, scout, check, watching, revision, second, merge, name, result }) + "\n");
           return result;
         };
-        appendFileSync(join(home, "pair-turns.jsonl"), JSON.stringify({ key, scout, check, watching, revision, sessionId: p.sessionId, pid: process.pid }) + "\n");
+        appendFileSync(join(home, "pair-turns.jsonl"), JSON.stringify({ key, scout, check, watching, revision, second, merge, prompt, sessionId: p.sessionId, pid: process.pid }) + "\n");
         const ref = /@ref (src:[A-Za-z0-9_-]+)/.exec(prompt)?.[1];
         const answer = "原回答：退款需三天。" + (prompt.includes("@long") ? "退款时间按工作日计算，处理范围包含普通订单和取消订单；申请时需要提供订单号，并核对款项状态及收款账户。遇到金额不一致时要联系人工处理，跨月退款仍以申请日为起点。" : "");
         if (revision) appendFileSync(join(home, "pair-revisions.jsonl"), JSON.stringify({ key, prompt }) + "\n");
         try {
-          if (watching) {
+          if (second) {
+            const tools = (await client.listTools()).tools.map(t => t.name);
+            appendFileSync(join(home, "pair-second-tools.jsonl"), JSON.stringify({ key, tools }) + "\n");
+            for (const name of ["remember", "write_page", "upsert_item", "lark_send", "run_agent", "run_command", "browser_act", "pair_progress", "pair_merge", "request_command_approval"])
+              await call(name, {});
+            if (ref) await call("read_source", { source: ref });
+            await gate("second");
+            if (prompt.includes("@second-fail")) throw Error("假第二答失败");
+            await say("第二答：退款需要七天。依据是退款规则。");
+          } else if (merge) {
+            if (prompt.includes("@merge-gate")) await gate("merge");
+            if (prompt.includes("@merge-fail")) throw Error("假合成失败");
+            if (ref) await call("read_source", { source: ref });
+            if (!prompt.includes("@no-summary")) {
+              const summary = prompt.includes("@agree") ? { agreed: 2, oneSided: 0, conflicts: 0, resolved: 0, unresolved: 0 }
+                : prompt.includes("@one-side") ? { agreed: 1, oneSided: 1, conflicts: 0, resolved: 1, unresolved: 0 }
+                : { agreed: 1, oneSided: 0, conflicts: 2, resolved: 1, unresolved: 1 };
+              await call("pair_merge", summary);
+            }
+            await say("最终回答：退款需要七天。两个回答不一致的地方：人工订单仍需补充材料核对。");
+          } else if (watching) {
             await call("pair_progress");
             const lookNo = /看进展（第 (\d+) 次）/.exec(prompt)?.[1] ?? "1";
             await gate(`watch-${lookNo}`);

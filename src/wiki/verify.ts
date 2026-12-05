@@ -15,6 +15,7 @@
  * The host's own checks on every write are in checks.ts. docs/v2/wiki-verify.md.
  */
 import { cleanAsks } from "../search/asks.ts";
+import { stageResult } from "../agents/stage-results.ts";
 import { kindBrief } from "../plugins/formats.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import type { App } from "../core/app.ts";
@@ -118,10 +119,11 @@ export function pageChecks(app: App, spaceId: string, slug: string): CheckRecord
 
 // ---------------------------------------------------------------- one page
 
-async function role(ctx: RunContext, name: RoleName, spaceId: string, task: string, opts: { spaces?: string[]; readSpaces?: string[]; reuse?: boolean; ownAI?: boolean; distillEvidence?: boolean }) {
+async function role(ctx: RunContext, name: RoleName, spaceId: string, task: string, opts: { spaces?: string[]; readSpaces?: string[]; reuse?: boolean; ownAI?: boolean; distillEvidence?: boolean; hostSlot?: string }) {
   const { runRole } = await import("../agents/runner.ts");
   const r = await runRole(ctx.app, {
     role: name,
+    hostSlot: opts.hostSlot,
     spaceId,
     spaces: opts.spaces,
     alsoRead: opts.readSpaces,
@@ -171,12 +173,15 @@ export function citedExcerpts(app: App, body: string, budget = 14000) {
  * Returns the findings, or null when the checker did not hand any conclusion in.
  */
 export async function checkPublished(ctx: RunContext, spaceId: string, page: { slug: string; title: string; summary: string; kind: string; body: string }, readSpaces: string[], focus = ""): Promise<{ findings: Finding[]; summary?: string; ai: string } | null> {
-  const app = ctx.app;
-  const draft: Draft = { slug: page.slug, title: page.title, summary: page.summary, kind: page.kind, body: page.body };
-  const brief: PageBrief = { slug: page.slug, title: page.title, kind: page.kind, question: page.summary || page.title, outline: "", entry_points: [] };
-  const r = await check(ctx, spaceId, [checkerTask(app, spaceId, brief, draft, readSpaces, 1, [], "", [], true), focus].filter(Boolean).join("\n\n"), readSpaces);
-  if (!r.got && r.error) throw new Error(r.error);
-  return r.got ? { ...r.got, ai: r.ai } : null;
+  const slot = `wiki/published/${spaceId}/${page.slug}`;
+  return stageResult(ctx, slot, `《${page.title}》核对`, async () => {
+    const app = ctx.app;
+    const draft: Draft = { slug: page.slug, title: page.title, summary: page.summary, kind: page.kind, body: page.body };
+    const brief: PageBrief = { slug: page.slug, title: page.title, kind: page.kind, question: page.summary || page.title, outline: "", entry_points: [] };
+    const r = await check(ctx, spaceId, [checkerTask(app, spaceId, brief, draft, readSpaces, 1, [], "", [], true), focus].filter(Boolean).join("\n\n"), readSpaces, slot);
+    if (!r.got && r.error) throw new Error(r.error);
+    return r.got ? { ...r.got, ai: r.ai } : null;
+  });
 }
 
 const CHECK_AGAIN = "上一次核对结束时没有交结论。这次核对完一定要调用 submit_page_check 交结论（没有问题就交空的 findings），只写在回复里不算。";
@@ -186,14 +191,15 @@ const CHECK_AGAIN = "上一次核对结束时没有交结论。这次核对完�
  * fails, is the system's own trouble (a turn that stopped early, a backend hiccup): it is run once
  * more before the page counts as unchecked. `got` null: still nothing (`error` when the last try threw).
  */
-async function check(ctx: RunContext, spaceId: string, task: string, readSpaces: string[]) {
+async function check(ctx: RunContext, spaceId: string, task: string, readSpaces: string[], hostSlot = "wiki/check") {
   let error = "";
   let ai = "";
   for (let attempt = 1; attempt <= CHECK_ATTEMPTS; attempt++) {
-    setRunOutput(ctx.app, ctx.run.id, { pageCheck: null });
+    const slot = `${hostSlot}/${attempt}`;
+    if (getRun(ctx.app, ctx.run.id).output.pageCheckSlot !== slot) setRunOutput(ctx.app, ctx.run.id, { pageCheck: null, pageCheckSlot: slot });
     error = "";
     try {
-      const r = await role(ctx, "wiki-checker", spaceId, attempt === 1 ? task : `${CHECK_AGAIN}\n\n${task}`, { spaces: [spaceId], readSpaces, ownAI: true });
+      const r = await role(ctx, "wiki-checker", spaceId, attempt === 1 ? task : `${CHECK_AGAIN}\n\n${task}`, { spaces: [spaceId], readSpaces, ownAI: true, hostSlot: slot });
       ai = [r.ai.profile, modelDisplayName(r.ai.model)].filter(Boolean).join(" · ");
     } catch (e) {
       if (ctx.signal.aborted) throw e;
@@ -295,14 +301,24 @@ export async function writeAndVerify(ctx: RunContext) {
   ]
     .filter(Boolean)
     .join("\n\n");
-  const writer = (t: string) => role(ctx, "wiki-writer", spaceId, t, { spaces: [spaceId], readSpaces, reuse: true, distillEvidence: input.distillEvidence });
-  let reply = (await writer(task)).text;
+  const activeWriter = { stage: getRun(app, ctx.run.id).output.wikiWriterStage, draft: draftOf(app, ctx.run.id) };
+  const writer = async (t: string, stage: string) => {
+    const saved = await stageResult(ctx, stage, "Wiki 写作阶段", async () => {
+      if (activeWriter.stage === stage && activeWriter.draft) setRunOutput(app, ctx.run.id, { draft: activeWriter.draft });
+      setRunOutput(app, ctx.run.id, { wikiWriterStage: stage });
+      const result = await role(ctx, "wiki-writer", spaceId, t, { spaces: [spaceId], readSpaces, reuse: true, distillEvidence: input.distillEvidence, hostSlot: stage });
+      return { result, draft: draftOf(app, ctx.run.id) };
+    });
+    if (saved.draft) setRunOutput(app, ctx.run.id, { draft: saved.draft });
+    return saved.result;
+  };
+  let reply = (await writer(task, "wiki/initial")).text;
   if (!verify) {
     if (!pageExists(app, spaceId, brief.slug)) throw new Error(`写作结束但没有提交页面 ${brief.slug}`);
     recordCheck(app, spaceId, brief.slug, { runId: ctx.run.id, at: now(), status: "off", rounds: 0, fixed: 0, ...writeCounts(app, ctx.run.id), open: [], notes: indexes.notes, history: [] });
     return { summary: reply.trim(), page: `${spaceId}/${brief.slug}`, published: true, check: "off", notes: indexes.notes };
   }
-  if (!draftOf(app, ctx.run.id)) reply = (await writer(`你还没有用 write_page 提交页面 ${brief.slug}。按上面的计划写完并提交；被拒绝的话按返回的原因改了再提交。`)).text;
+  if (!draftOf(app, ctx.run.id)) reply = (await writer(`你还没有用 write_page 提交页面 ${brief.slug}。按上面的计划写完并提交；被拒绝的话按返回的原因改了再提交。`, "wiki/submit")).text;
   const first = draftOf(app, ctx.run.id);
   if (!first) throw new Error(`写作结束但没有提交页面 ${brief.slug}`);
   const history: CheckRecord["history"] = [];
@@ -314,7 +330,7 @@ export async function writeAndVerify(ctx: RunContext) {
   for (let round = 1; round <= CHECK_ROUNDS; round++) {
     const draft = draftOf(app, ctx.run.id)!;
     const checkScope = scopeFor(app, userId, [...new Set([...readSpaces, ...relatedIds(app, spaceId)])]) ?? [...new Set([...readSpaces, ...relatedIds(app, spaceId)])];
-    const checked = await check(ctx, spaceId, checkerTask(app, spaceId, brief, draft, checkScope, round, history, round > 1 ? reply : "", [...((getRun(app, ctx.run.id).output.writeNotes as string[] | undefined) ?? []), ...(/```\s*mermaid/i.test(draft.body) && !(await mermaidCheckable()) ? ["宿主这次没能检查 mermaid 图的语法（mermaid 没有加载成功），请按第 8 条看一下图"] : [])]), checkScope);
+    const checked = await stageResult(ctx, `wiki/check/${round}`, `Wiki 第 ${round} 轮核对`, async () => check(ctx, spaceId, checkerTask(app, spaceId, brief, draft, checkScope, round, history, round > 1 ? reply : "", [...((getRun(app, ctx.run.id).output.writeNotes as string[] | undefined) ?? []), ...(/```\s*mermaid/i.test(draft.body) && !(await mermaidCheckable()) ? ["宿主这次没能检查 mermaid 图的语法（mermaid 没有加载成功），请按第 8 条看一下图"] : [])]), checkScope, `wiki/check/${round}`));
     const got = checked.got;
     if (!got) {
       // Published as it is and marked unchecked: the nightly audit takes such pages first (quality/audit.ts).
@@ -339,7 +355,7 @@ export async function writeAndVerify(ctx: RunContext) {
       break;
     }
     raised += got.findings.length;
-    reply = (await writer(reviseTask(draft, got.findings, round))).text;
+    reply = (await writer(reviseTask(draft, got.findings, round), `wiki/revise/${round}`)).text;
   }
   // Raised before a revision and no longer there afterwards (roughly: an open one may be an old one still standing).
   const fixed = status === "open" ? Math.max(0, raised - open.length) : raised;

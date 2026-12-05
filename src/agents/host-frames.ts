@@ -6,7 +6,7 @@
  * host → omem: `o` the agent's stdout (whole lines), `e` its stderr, `h` the answer to hello (JSON),
  * `x` the agent exited (JSON: code, signal, error).
  */
-export const FRAME = { stdin: 0x69, control: 0x63, stdout: 0x6f, stderr: 0x65, hello: 0x68, exit: 0x78 } as const;
+export const FRAME = { stdin: 0x69, control: 0x63, stdout: 0x6f, stderr: 0x65, hello: 0x68, exit: 0x78, egress: 0x70 } as const;
 
 export function frame(type: number, payload: Buffer | string) {
   const body = typeof payload === "string" ? Buffer.from(payload, "utf8") : payload;

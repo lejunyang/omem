@@ -481,7 +481,7 @@ describe("delegation sandbox mounts", () => {
       return { text: "完成" } as Awaited<ReturnType<typeof runner.runRole>>;
     });
     try {
-      registerRound(round.id, { worktrees: trees, repos: repos.map(repo => getSpace(app, repo.id)), spaces: repos.map(repo => repo.id),
+      registerRound(app, round.id, { worktrees: trees, repos: repos.map(repo => getSpace(app, repo.id)), spaces: repos.map(repo => repo.id),
         signal: new AbortController().signal, event: () => {}, where: dir => dir });
       dispatchTasks(app, round.id, [{ tasks }]);
       writeFileSync(join(trees[0].path, "first"), "lead");

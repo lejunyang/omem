@@ -200,7 +200,7 @@ program
       const held = (await import("./agents/hosted.ts")).detachHostsForShutdown();
       if (held) await (await import("./server/http.ts")).drainToolCalls(5_000);
       const { releaseBackgroundSessions } = await import("./agents/background-sessions.ts");
-      await releaseBackgroundSessions();
+      await releaseBackgroundSessions(undefined, true);
       process.exit(0);
     };
     process.once("SIGINT", shutdown);

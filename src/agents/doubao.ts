@@ -407,22 +407,30 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
     if (!fresh) throw agentRunError("豆包授权已失效，请重新授权豆包云端 AI", "unavailable");
     token = fresh.token;
   };
-  const models = profile.model || req.probe ? await doubaoModels(ctx.home, credential, emit, signal) : [];
+  const models = (profile.model && !req.doubaoTurn) || req.probe ? await doubaoModels(ctx.home, credential, emit, signal) : [];
   if (req.probe) return { text: "", stopReason: "probe", agent: "豆包", probe: {
     agent: "豆包 OpenAPI", modes: [], options: [{ id: "model", category: "model", current: profile.model ?? null, values: models.map(m => m.id) }],
     effortsByModel: Object.fromEntries(models.map(m => [m.id, m.reasoning_efforts])), modelNames: Object.fromEntries(models.map(m => [m.id, m.name])),
     modelNotes: Object.fromEntries(models.filter(m => m.description).map(m => [m.id, m.description!])),
   } };
   const model = models.find(m => m.id === profile.model);
+  if (req.strictSelection?.model && profile.model && !model)
+    throw new Error(`指定模型 ${profile.model} 不可用，可选：${models.map(m => m.id).join(", ") || "无"}`);
+  if (req.strictSelection?.effort && profile.effort && !model?.reasoning_efforts.includes(profile.effort))
+    throw new Error(`模型 ${profile.model ?? "默认模型"} 不支持指定思考强度 ${profile.effort}，可选：${model?.reasoning_efforts.join(", ") || "无"}`);
   const agent_config = profile.model ? { model_config: { model: profile.model, ...(profile.effort && model?.reasoning_efforts.includes(profile.effort) ? { reasoning_effort: profile.effort } : {}) } } : undefined;
   // The standing instructions open a new session; a resumed one already has them. What went is
   // reported once the session is known (a resume that fails becomes a new session).
   const userMessage = async (resumed: boolean) => ({ type: "user.message", contents: await messageContents(token, withInstructions({ resumed }, req.system, resumed ? req.prompt : req.freshPrompt ?? req.prompt), signal) });
   let bounded: AbortSignal | undefined;
   const totalSignal = () => bounded ??= deadline(Math.max(1, until - Date.now()), signal);
-  let sessionId = req.resumeSessionId;
+  let sessionId = req.doubaoTurn?.sessionId ?? req.resumeSessionId;
   let queryId: string;
-  if (sessionId) {
+  if (req.doubaoTurn) {
+    queryId = req.doubaoTurn.queryId;
+    emit({ type: "status", text: "接着读取重启前的豆包回复" });
+    emit({ type: "session", sessionId: req.doubaoTurn.sessionId, resumed: true });
+  } else if (sessionId) {
     try {
       const body = { uuid: randomUUID(), events: [{ ...await userMessage(true), ...(agent_config ? { agent_config } : {}) }] };
       const send = () => api<{ messages: Message[] }>(token, "POST", `/v1/sessions/${sessionId}/events`, body, totalSignal());
@@ -476,18 +484,20 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
     queryId = d.messages[0].id;
     sessionPrompt({ resumed: false }, req, req.freshPrompt ?? req.prompt, emit);
   }
+  req.onDoubaoTurn?.({ sessionId: sessionId!, queryId: queryId!, replyId: req.doubaoTurn?.replyId });
   emit({ type: "status", text: "已连接 豆包" });
 
   const runSignal = totalSignal();
   const texts = new Map<string, string>();
   const order = new Map<string, { id: string; seq: number; kind: "text" | "artifact"; value: string }>();
   const artifacts = new Set(req.app && req.runId ? doubaoArtifacts(req.app, req.runId).map(a => a.artifactId) : []);
-  let replyId: string | undefined;
+  let replyId = req.doubaoTurn?.replyId;
   let status = "in_progress";
   let lastId: string | undefined;
   const rememberReply = (id: string | undefined) => {
     if (!id) return;
     replyId = id;
+    req.onDoubaoTurn?.({ sessionId: sessionId!, queryId: queryId!, replyId });
     if (req.app && req.runId) run(req.app.db, "update session_cleanup set reply_id=?,reply_run_id=? where session_id=? and app_id=? and user_id=?", id, req.runId, sessionId!, credential.appId, credential.userId);
   };
   const addItem = (it: Item) => {
@@ -517,7 +527,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
   const interrupt = () => api(token, "POST", `/v1/sessions/${sessionId}/events`, { uuid: randomUUID(), events: [{ type: "user.interrupt", ...(replyId ? { message_id: replyId } : {}) }] }).catch(() => {});
   let reconnects = 0;
   try {
-    while (!terminal(status)) {
+    while (!terminal(status) && !req.doubaoTurn?.replyId) {
       await refreshToken();
       const ctrl = new AbortController();
       const streamSignal = AbortSignal.any([runSignal, ctrl.signal]);
@@ -591,7 +601,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
       emit({ type: "status", text: `豆包回复流中断，正在第 ${reconnects} 次重连` });
       await waitDoubao(reconnects * 1000, runSignal);
     }
-    if (!terminal(status)) emit({ type: "status", text: "豆包回复流重连失败，改为每 15 秒读取回复" });
+    if (!terminal(status)) emit({ type: "status", text: req.doubaoTurn?.replyId ? "按已保存的回复 ID 接着读取豆包结果" : "豆包回复流重连失败，改为每 15 秒读取回复" });
     while (!terminal(status)) {
       runSignal.throwIfAborted();
       await refreshToken();
@@ -621,6 +631,11 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
   const text = segments.join("\n\n") + links;
   const reply = replyFromSegments(segments);
   return { text, reply: reply ? reply + links : undefined, model: profile.model, stopReason: status === "cancelled" ? "cancelled" : "end_turn", sessionId, agent: "豆包" };
+}
+
+/** Continue a saved cloud turn through the same token refresh, polling and artifact handling. */
+export function resumeDoubaoReply(profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => void, ctx: Parameters<typeof runDoubao>[3]): Promise<AgentResult> {
+  return runDoubao(profile, req, emit, ctx);
 }
 
 /**

@@ -460,7 +460,7 @@ async function followRound(ctx: RunContext) {
     patchSupervisorState(app, task.id, { session: null });
   }
   const { runRole, isRetryableAgentError, isBackendDown } = await import("./runner.ts");
-  const result = await runRole(app, { role: "supervisor", task: prompt, runId: ctx.run.id, userId: task.userId, spaceId: task.spaceId,
+  const result = await runRole(app, { role: "supervisor", stageKey: "supervise/round", task: prompt, runId: ctx.run.id, userId: task.userId, spaceId: task.spaceId,
     spaces: [task.spaceId], readScope: [task.spaceId], fullAccess: false, profileId: task.ai.profile, persistSession: true,
     // Each try waits its own window for a slot; a round that keeps waiting goes back to the queue (waitForAi "slot").
     queueUntil: Date.now() + app.config.agents.queueTimeoutMinutes * minute,
