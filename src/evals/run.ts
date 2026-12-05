@@ -378,7 +378,8 @@ function checkAnswer(app: App, asOf: string, pack: FrozenPack, answer: string, e
   return chk;
 }
 
-async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cfg: EvalConfig, q: Question, base: RunView & { tape: TapeReplay; frozen: FrozenPack }, live: LiveCommandCache, slots: EvalSlots, turn?: number): Promise<ArmTurn> {
+async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cfg: EvalConfig, q: Question, base: RunView & { tape: TapeReplay; frozen: FrozenPack }, shared: Shared, turn?: number): Promise<ArmTurn> {
+  const { live, slots } = shared;
   const ai = cfg.ai!;
   const id = childRun(app, ctx.run.id, "eval-arm", `评测重答（${cfg.label}${turn ? ` · 第 ${turn} 轮` : ""}）：${c.title}`, c.spaceId, { evalId, caseId: c.id, config: cfg.key, asOf: q.asOf, model: ai, ...(turn ? { turn, baseRunId: q.run.id } : {}) });
   const cwd = mkdtempSync(join(tmpdir(), "omem-eval-"));
@@ -413,7 +414,7 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
           role: "pair-scout", runId: scoutId, userId: OWNER, spaceId: c.spaceId,
           ...chosen, fullAccess: false, lark: { chats: [] }, reuseSession: false, cwd,
           investigationTools: PAIR_TOOLS, requiredTools: ["pair_progress", "pair_note"], shadow: { parentRunId: id },
-          replay: { view: { ...view, evalTools: { result: (name, args, out) => pair.read(name, args, out, true), pairTool: (name, args) => pair.tool(name, args) } }, tools: [...PAIR_TOOLS] },
+          replay: { view: { ...view, tape: new TapeReplay(shared.tape, replayIgnoreOptions), frozen: pack.fork(), evalTools: { result: (name, args, out) => pair.read(name, args, out, true), pairTool: (name, args) => pair.tool(name, args) } }, tools: [...PAIR_TOOLS] },
           task: `# 帮查任务\n你是搭档，不回答问题，只找干活的没看到的。先看 pair_progress。\n\n# 最近对话（材料）\n${truncate([q.context, q.dialogue].filter(Boolean).join("\n\n"), 4000)}\n\n# 这一轮的提问原文\n${q.question}`,
           signal: scoutSignal, onEvent: e => { costEvent(cost, e); addRunEvent(app, scoutId, e.type, e); },
         }));
@@ -510,7 +511,7 @@ async function runConfig(app: App, ctx: RunContext, evalId: string, c: EvalCase,
     const q = questionOfCase(c, original);
     if (i) q.dialogue = dialogue(c.turns, turns.map((t) => t.answer));
     const view = { asOf: q.asOf, cache: shared.cache, frozen: pack, tape, hideSkills, hideMessages: shared.hideMessages, ...(session ? { cutFrozen: true as const } : {}) };
-    const turn = await runArm(app, ctx, evalId, c, cfg, q, view, shared.live, shared.slots, session ? i + 1 : undefined);
+    const turn = await runArm(app, ctx, evalId, c, cfg, q, view, shared, session ? i + 1 : undefined);
     turns.push(turn);
     if (turn.error || turn.check.leaks.length || !turn.answer) break;
     if (session && c.reference.trim()) {
