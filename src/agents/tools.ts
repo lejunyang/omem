@@ -1,3 +1,4 @@
+import { pairVerdictSchema } from "./pair-checks.ts";
 import { recordSearch, recordSearchOpen } from "../search/search-log.ts";
 import { argNamesText, checkArgNames, issuesText, meant } from "./tool-args.ts";
 import { isHostBug, noteToolBug } from "../core/tool-bugs.ts";
@@ -2407,7 +2408,18 @@ def({
   schema: z.object({ ref: z.string().min(1).max(500), why: z.string().trim().min(1).max(120), quote: z.string().max(200).optional() }),
   handler: async (ctx, a) => {
     const { pairToolRecord, addPairNote } = await import("./pair-notes.ts");
-    return addPairNote(ctx.app, pairToolRecord(ctx), a);
+    return addPairNote(ctx.app, pairToolRecord(ctx, "pair-scout"), a);
+  },
+});
+
+def({
+  name: "pair_verdict",
+  description: "检查搭档一次交齐五项清单：yes/no/na。每个 no 写缺口、提问或出处依据与 must/minor；没有 no 就通过。",
+  schema: pairVerdictSchema,
+  handler: async (ctx, a) => {
+    const { pairToolRecord } = await import("./pair-notes.ts");
+    const { addPairVerdict } = await import("./pair-checks.ts");
+    return addPairVerdict(ctx.app, pairToolRecord(ctx, "pair-checker"), ctx.runId!, a);
   },
 });
 
