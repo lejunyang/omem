@@ -50,7 +50,7 @@ const cases: Case[] = [
  { file: "src/flows/delivery.ts", needle: "partition by run_id", before: "select distinct run_id from item_events where item_id=? and kind='git-push' and at>? and at<=? order by id desc limit 8", seed: "insert into item_events values(1,'i','git-push','2026-02','a'),(2,'i','git-push','2026-01','b'),(3,'i','git-push','2026-03','a'),(4,'i','git-push','2026-01','c'),(5,'i','other','2026-02','x'),(6,'i','git-push','2026-04',null),(7,'i','git-push','2026-05',null)", params: ["i", "2026", "2027"] },
  { file: "src/channels/lark-messages.ts", needle: "select m.*, coalesce(l.line", before: "select m.*,coalesce(l.line,case when m.source_id=? then m.line end) line from lark_messages m left join lark_message_lines l on l.message_id=m.message_id and l.source_id=? where (l.source_id is not null or m.source_id=?) and (coalesce(l.line,case when m.source_id=? then m.line end) is null or coalesce(l.line,case when m.source_id=? then m.line end) between ? and ?) order by m.create_ms,line", seed: "insert into lark_messages values('a','old',20,1),('b','s',2,1),('c','s',null,1); insert into lark_message_lines values('a','s',1)", params: ["s", "s", "s", "s", "s", 1, 30] },
 ];
-describe("源 SQL 改前/改后 SQLite 同数据回归", () => {
+describe("源 SQL SQLite 回归", () => {
  for (const c of cases) it(c.file + " · " + c.needle, () => {
    const results = [c.before, sourceSql(c.file, c.needle)].map((sql, index) => {
      const db = openSqliteFile(":memory:");
@@ -63,5 +63,17 @@ describe("源 SQL 改前/改后 SQLite 同数据回归", () => {
      } finally { db.close(); }
    });
    expect(results[1]).toEqual(results[0]);
+ });
+ it("delivery 超过 8 个 run 时按首次推送代表 id 倒序截断", () => {
+   const db = openSqliteFile(":memory:");
+   try {
+     exec(db, tables);
+     for (let n = 1; n <= 10; n++) {
+       run(db, "insert into item_events(id,item_id,kind,at,run_id) values(?,?,?,?,?)", n, "i", "git-push", "2026-01-02", `r${n}`);
+       run(db, "insert into item_events(id,item_id,kind,at,run_id) values(?,?,?,?,?)", 21 - n, "i", "git-push", "2026-01-03", `r${n}`);
+     }
+     const rows = all<{ run_id: string }>(db, sourceSql("src/flows/delivery.ts", "partition by run_id"), "i", "2026-01-01", "2026-01-04");
+     expect(rows.map(row => row.run_id)).toEqual(["r10", "r9", "r8", "r7", "r6", "r5", "r4", "r3"]);
+   } finally { db.close(); }
  });
 });
