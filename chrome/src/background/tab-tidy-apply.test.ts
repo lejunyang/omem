@@ -176,6 +176,42 @@ describe('应用和恢复', () => {
     await openStoredTabs(tabs.map(t => ({ ...t, group: { title: '文档', color: 'blue' as const } })));
     expect(fallback.api.tabs.group).toHaveBeenCalledWith({ tabIds: Array.from({ length: 11 }, (_, i) => 100 + i), createProperties: { windowId: 1 } });
   });
+  it.each(['等待途中', '休眠前'] as const)('恢复时在%s激活页面，不休眠正在看的页，后续页和分组照常恢复', async moment => {
+    vi.useFakeTimers(); const f = fixture(); const create = f.api.tabs.create.getMockImplementation()!;
+    const tabs = Array.from({ length: 11 }, (_, i) => ({ url: 'https://example.com/' + i, title: '保存的标题', pinned: false,
+      group: { title: '文档', color: 'blue' as const } }));
+    f.api.tabs.create.mockImplementation(async props => {
+      const t = await create(props);
+      if (t.id === 101 && moment === '等待途中') {
+        Object.assign(t, { status: 'loading', title: t.url });
+        setTimeout(() => { t.active = true; }, 100);
+        setTimeout(() => { t.title = '保存的标题'; t.status = 'complete'; }, 250);
+      }
+      return t;
+    });
+    if (moment === '休眠前') {
+      const get = f.api.tabs.get.getMockImplementation()!; let calls = 0;
+      f.api.tabs.get.mockImplementation(async id => { if (id === 101 && ++calls === 2) f.pages.get(id)!.active = true; return get(id); });
+    }
+    const opening = openStoredTabs(tabs); await vi.runAllTimersAsync(); expect((await opening).opened).toBe(11);
+    expect(f.api.tabs.discard).not.toHaveBeenCalledWith(101); expect(f.pages.get(101)).toMatchObject({ active: true, discarded: false });
+    expect(f.api.tabs.discard).toHaveBeenCalledTimes(9); expect(f.api.tabs.create).toHaveBeenCalledTimes(11);
+    const restored = [...f.pages.values()].filter(t => t.id! >= 100);
+    expect(f.api.tabs.group).toHaveBeenCalledWith({ tabIds: restored.map(t => t.id), createProperties: { windowId: 1 } });
+    expect(f.api.tabGroups.update).toHaveBeenCalledWith(7, { title: '文档', color: 'blue' });
+  });
+  it('休眠被拒绝时保留原编号，继续后续页面和分组恢复', async () => {
+    const f = fixture(); f.api.tabs.discard.mockRejectedValueOnce(Error('cannot discard'));
+    const tabs = Array.from({ length: 11 }, (_, i) => ({ url: 'https://example.com/' + i, title: '页面', pinned: false,
+      group: { title: '文档', color: 'blue' as const } }));
+    await expect(openStoredTabs(tabs)).resolves.toMatchObject({ opened: 11 });
+    expect(f.api.tabs.discard).toHaveBeenCalledTimes(10); expect(f.api.tabs.create).toHaveBeenCalledTimes(11);
+    expect(f.pages.get(101)).toMatchObject({ url: tabs[1].url, discarded: false });
+    const restored = [...f.pages.values()].filter(t => t.id! >= 100);
+    expect(restored.slice(2).every(t => t.discarded)).toBe(true);
+    expect(f.api.tabs.group).toHaveBeenCalledWith({ tabIds: restored.map(t => t.id), createProperties: { windowId: 1 } });
+    expect(f.api.tabGroups.update).toHaveBeenCalledWith(7, { title: '文档', color: 'blue' });
+  });
   it('撤销超过十页的收起，所有地址和分组保留，成功后才移除收起记录', async () => {
     const f = fixture(Array.from({ length: 12 }, (_, i) => makeTab(i + 1, { groupId: 7 })));
     const tabIds = [...f.pages.keys()]; await f.apply({ groups: [], close: [], stash: [{ name: '文档', tabIds }] }, { tabIds, explicitTabIds: [] });

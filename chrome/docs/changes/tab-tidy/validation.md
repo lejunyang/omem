@@ -1,5 +1,16 @@
 # 验证记录
 
+## 2026-12-05 T18 恢复时保护当前页
+
+- **当前页保护**：等待的每次读取和调用休眠前都检查 active；用户点开新页后保持加载。休眠调用被 Chrome 拒绝时沿用原 id，继续打开后续页及恢复分组；成功时使用返回 id。
+- **相关单元**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false exec vitest run src/background/tab-tidy-apply.test.ts src/shared/tab-tidy-restored.test.ts --maxWorkers=2`：2 文件、38 项通过，0 失败、0 跳过。新增等待中激活、休眠前激活、休眠拒绝仍继续恢复分组三项。
+- **扩展检查**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false run check`：类型、101 文件 / 792 项单元、构建通过，0 失败、0 跳过。
+- **相关 e2e**：`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts`：1 文件、14 项通过，0 失败、0 跳过。新增场景在第二页地址已提交、标题尚未到时激活，完成恢复后该页仍为当前、加载完成且未休眠，其余十张后台页休眠，十二张页的组名恢复。T17 编码地址恢复和撤销回归同样通过。
+- **根类型**：`npm run typecheck`：通过。根目录指定六文件回归由同轮 T17 验证，77 项通过；T18 只改扩展恢复、相关用例和开发记录，根目录源码沿用原值。
+- **复现**：修复前 `pnpm --filter omem-chrome --config.verify-deps-before-run=false exec vitest run src/background/tab-tidy-apply.test.ts -t '恢复时在|休眠被拒绝' --maxWorkers=2`：3 项失败，29 项未选中。日志与 JSON 留在 T18 产物，最终相关文件全量重跑通过。
+- **交付资料**：T18 产物包含最终日志与 JSON、修复前复现，以及消息、存储和原因码的完整接口说明。
+- **验证范围**：隔离无头 Chromium、假 omem、本地流式网页。整套 e2e、根全量测试、日常 Chrome 界面和 Windows 真机未跑；按交办只跑相关 e2e。没有扩大恢复途中关页与重试的处理。
+
 ## 2026-12-05 T17 编码地址与标题记录
 
 - **恢复行为**：地址已提交，且加载完成或标题等于保存的标题时提前休眠；否则共用每页五秒期限。期限到但地址未提交时继续加载。加载中的标题不按网址格式判断。
