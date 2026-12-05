@@ -1,3 +1,4 @@
+import { stmt, tx, run, type Db } from "./db.ts";
 /** Indexed reverse lookup of structured storage references. Text links carry no authority. */
 // Plugin-provided metadata on older sources could contain arbitrary file names.
 const hostSource = "(s.meta->>'originKey' is null or s.meta->>'capturedBy' is null)";
@@ -51,22 +52,22 @@ create view file_refs_sources as ${origins[0].rows};
 insert or replace into stored_file_backfill select 'sources',0,max(rowid) from sources having max(rowid)>0;`;
 
 /** On an upgraded database only. The caller runs this in a worker; short transactions yield the writer lock. */
-export function backfillFileRefs(db: import("node:sqlite").DatabaseSync) {
+export function backfillFileRefs(db: Db) {
   for (const { table } of origins) {
-    const pending = db.prepare("select pos,last from stored_file_backfill where origin=?");
-    const fill = db.prepare(`insert or ignore into stored_file_refs select ?,ref,name,target from file_refs_${table}
+    const pending = stmt(db, "select pos,last from stored_file_backfill where origin=?");
+    const fill = stmt(db, `insert or ignore into stored_file_refs select ?,ref,name,target from file_refs_${table}
       where pos>? and pos<=? and typeof(name)='text' and name!='' and target is not null`);
     for (;;) {
-      db.exec("begin immediate");
-      try {
+      const more = tx(db, () => {
         const cursor = pending.get(table);
-        if (!cursor) { db.exec("commit"); break; }
+        if (!cursor) return false;
         const end = Math.min(Number(cursor.last), Number(cursor.pos) + 2048);
         fill.run(table, cursor.pos, end);
-        if (end === cursor.last) db.prepare("delete from stored_file_backfill where origin=?").run(table);
-        else db.prepare("update stored_file_backfill set pos=? where origin=?").run(end, table);
-        db.exec("commit");
-      } catch (e) { db.exec("rollback"); throw e; }
+        if (end === cursor.last) run(db, "delete from stored_file_backfill where origin=?", table);
+        else run(db, "update stored_file_backfill set pos=? where origin=?", end, table);
+        return true;
+      });
+      if (!more) break;
     }
   }
 }

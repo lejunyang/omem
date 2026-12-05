@@ -1,6 +1,7 @@
+import { sqliteOne, iterate, sqliteAll, one, all, openSqliteFile } from "./db.ts";
 import { lstatSync, readdirSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -88,7 +89,7 @@ function walk(path: string, seen: Set<string>): { bytes: number; files: number; 
   return { bytes, files, shared };
 }
 
-const hasTable = (db: DatabaseSync, name: string) => !!db.prepare("select 1 from sqlite_master where type = 'table' and name = ?").get(name);
+const hasTable = (db: DatabaseSync, name: string) => !!sqliteOne(db, "select 1 from sqlite_master where type = 'table' and name = ?", name);
 
 /** Which stored file each origin references (first match wins: chat, then doc media, then imports). */
 function fileOrigins(db: DatabaseSync) {
@@ -97,16 +98,16 @@ function fileOrigins(db: DatabaseSync) {
     if (typeof file === "string" && file && !origins.has(file)) origins.set(file, { origin, label });
   };
   if (hasTable(db, "lark_messages"))
-    for (const r of db.prepare("select json_extract(r.value, '$.file') file, json_extract(r.value, '$.name') name from lark_messages m, json_each(m.resources) r where m.resources != '{}'").iterate() as Iterable<{ file: string; name: string | null }>)
+    for (const r of iterate(db, "select json_extract(r.value, '$.file') file, json_extract(r.value, '$.name') name from lark_messages m, json_each(m.resources) r where m.resources != '{}'") as Iterable<{ file: string; name: string | null }>)
       put(r.file, "chat", r.name ?? undefined);
-  for (const r of db.prepare("select value from kv where key like 'lark_res:%'").iterate() as Iterable<{ value: string }>) put(r.value, "chat");
-  for (const r of db.prepare("select s.title, m.value file from sources s, json_each(s.meta, '$.media') m where json_type(s.meta, '$.media') = 'object'").iterate() as Iterable<{ title: string; file: string }>)
+  for (const r of iterate(db, "select value from kv where key like 'lark_res:%'") as Iterable<{ value: string }>) put(r.value, "chat");
+  for (const r of iterate(db, "select s.title, m.value file from sources s, json_each(s.meta, '$.media') m where json_type(s.meta, '$.media') = 'object'") as Iterable<{ title: string; file: string }>)
     put(r.file, "doc-media", r.title);
-  for (const r of db.prepare("select title, uri, json_extract(meta, '$.original') file from sources where json_extract(meta, '$.original') is not null").iterate() as Iterable<{ title: string; uri: string; file: string }>)
+  for (const r of iterate(db, "select title, uri, json_extract(meta, '$.original') file from sources where json_extract(meta, '$.original') is not null") as Iterable<{ title: string; uri: string; file: string }>)
     put(r.file, r.uri.startsWith("lark:") ? "chat" : "import", r.title);
   // A compressed copy (media.ts) belongs where its original is referenced.
   if (hasTable(db, "file_variants"))
-    for (const r of db.prepare("select original, file from file_variants where status = 'done' and file is not null").iterate() as Iterable<{ original: string; file: string }>) {
+    for (const r of iterate(db, "select original, file from file_variants where status = 'done' and file is not null") as Iterable<{ original: string; file: string }>) {
       const o = origins.get(r.original);
       if (o) put(r.file, o.origin, o.label);
     }
@@ -140,10 +141,10 @@ function scanFiles(filesDir: string, db: DatabaseSync): StorageReport["files"] {
 }
 
 function scanDb(path: string, db: DatabaseSync): StorageReport["db"] {
-  const owner = new Map((db.prepare("select name, tbl_name from sqlite_master where type in ('table', 'index')").all() as { name: string; tbl_name: string }[]).map((r) => [r.name, r.tbl_name]));
-  const types = new Map((db.prepare("select name, type from sqlite_master").all() as { name: string; type: string }[]).map((r) => [r.name, r.type]));
+  const owner = new Map((sqliteAll(db, "select name, tbl_name from sqlite_master where type in ('table', 'index')") as { name: string; tbl_name: string }[]).map((r) => [r.name, r.tbl_name]));
+  const types = new Map((sqliteAll(db, "select name, type from sqlite_master") as { name: string; type: string }[]).map((r) => [r.name, r.type]));
   const tables = new Map<string, { name: string; module: DbModule; bytes: number; indexBytes: number; rows: number | null }>();
-  for (const r of db.prepare("select name, sum(pgsize) bytes from dbstat group by name").all() as { name: string; bytes: number }[]) {
+  for (const r of sqliteAll(db, "select name, sum(pgsize) bytes from dbstat group by name") as { name: string; bytes: number }[]) {
     const table = owner.get(r.name) ?? r.name;
     const t = tables.get(table) ?? { name: table, module: dbModule(table), bytes: 0, indexBytes: 0, rows: null };
     if (types.get(r.name) === "index" || r.name.startsWith("sqlite_autoindex_")) t.indexBytes += r.bytes;
@@ -152,14 +153,14 @@ function scanDb(path: string, db: DatabaseSync): StorageReport["db"] {
   }
   for (const t of tables.values())
     if (types.get(t.name) === "table" && !/_fts_|^sqlite_/.test(t.name))
-      try { t.rows = (db.prepare(`select count(*) n from "${t.name.replace(/"/g, '""')}"`).get() as { n: number }).n; } catch { /* virtual or unreadable */ }
+      try { t.rows = (one(db, `select count(*) n from "${t.name.replace(/"/g, '""')}"`) as { n: number }).n; } catch { /* virtual or unreadable */ }
   const category = `s.kind || case
       when s.uri like 'lark:%' then ':lark'
       when json_extract(s.meta, '$.directoryRoot') is not null then ':dir'
       when json_extract(s.meta, '$.url') is not null or s.uri like 'http%' then ':url'
       else '' end`;
-  const text = new Map((db.prepare(`select ${category} category, count(*) count, sum(length(cast(s.text as blob))) bytes from sources s group by 1`).all() as { category: string; count: number; bytes: number }[]).map((r) => [r.category, r]));
-  const chunks = new Map((db.prepare(`select ${category} category, sum(length(cast(c.text as blob))) bytes, sum(coalesce(length(c.embedding), 0)) vectors from chunks c join sources s on s.id = c.source_id group by 1`).all() as { category: string; bytes: number; vectors: number }[]).map((r) => [r.category, r]));
+  const text = new Map((all(db, `select ${category} category, count(*) count, sum(length(cast(s.text as blob))) bytes from sources s group by 1`) as { category: string; count: number; bytes: number }[]).map((r) => [r.category, r]));
+  const chunks = new Map((all(db, `select ${category} category, sum(length(cast(c.text as blob))) bytes, sum(coalesce(length(c.embedding), 0)) vectors from chunks c join sources s on s.id = c.source_id group by 1`) as { category: string; bytes: number; vectors: number }[]).map((r) => [r.category, r]));
   const sources = [...new Set([...text.keys(), ...chunks.keys()])].map((category) => ({
     category,
     count: text.get(category)?.count ?? 0,
@@ -167,8 +168,8 @@ function scanDb(path: string, db: DatabaseSync): StorageReport["db"] {
     chunkBytes: chunks.get(category)?.bytes ?? 0,
     vectorBytes: chunks.get(category)?.vectors ?? 0,
   }));
-  const pageSize = (db.prepare("pragma page_size").get() as { page_size: number }).page_size;
-  const free = (db.prepare("pragma freelist_count").get() as { freelist_count: number }).freelist_count;
+  const pageSize = (sqliteOne(db, "pragma page_size") as { page_size: number }).page_size;
+  const free = (sqliteOne(db, "pragma freelist_count") as { freelist_count: number }).freelist_count;
   return {
     fileBytes: lstatSync(path, { throwIfNoEntry: false })?.size ?? 0,
     walBytes: lstatSync(`${path}-wal`, { throwIfNoEntry: false })?.size ?? 0,
@@ -181,7 +182,7 @@ function scanDb(path: string, db: DatabaseSync): StorageReport["db"] {
 export function scanStorage(home: string): StorageReport {
   const started = Date.now();
   const dbPath = join(home, "omem.db");
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+  const db = openSqliteFile(dbPath, { readOnly: true });
   try {
     let names: string[] = [];
     try { names = readdirSync(home); } catch { /* empty home */ }
