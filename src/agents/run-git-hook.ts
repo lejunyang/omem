@@ -1,7 +1,7 @@
 /** Installed in each exchange as plain JavaScript; Git for Windows invokes the same Node script. */
 export const runGitHookScript = String.raw`
-const { execFileSync } = require('node:child_process');
-const { readFileSync } = require('node:fs');
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 const allowed = process.argv[2];
 const git = args => execFileSync('git', args, { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
 const reject = message => { console.error('omem: ' + message); process.exit(1); };
