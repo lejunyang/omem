@@ -545,6 +545,18 @@ export const configSchema = z.object({
    */
   timezone: z.string().default(systemZone).transform((z) => (validZone(z) ? z : systemZone())),
   workHours: workHoursSchema.default(defaultWorkHours),
+  /**
+   * The owner's own slash commands (设置 → 系统 → 命令; agents/commands.ts `expandShortcut`): `/name rest`
+   * becomes `text rest` before anything else reads it. The text may be another command (`/agy gemini-4-neon`)
+   * or words for the assistant. Names are checked against the built-in commands, backends and groups when saved.
+   */
+  commands: z.object({
+    shortcuts: z.array(z.object({
+      name: z.string().trim().min(1).max(40).regex(/^[^/\s]+$/, "快捷命令名须是一个不带斜杠的词"),
+      text: z.string().trim().min(1).max(4000),
+      description: z.string().trim().max(200).optional(),
+    })).max(200).default([]),
+  }).default({ shortcuts: [] }),
   language: z.string().default("zh-CN"),
   /** Background runs (ingest, wiki, dream…) at the same time; each model's own limit is agents.capacity. */
   concurrency: z.number().int().min(1).max(32).default(2),

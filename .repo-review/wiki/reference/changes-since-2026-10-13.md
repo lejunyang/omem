@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 换 AI 的命令不再把链接和任务当成模型名；设置里加了命令页（2026-12-05）
+
+- **改了什么**：`/agy neon <链接> 任务` 以前把“neon <链接>”整段当模型名，回“找不到模型”；`/gemini-4-neon …` 被当成 `/gemini` 加模型“-4-neon …”。现在只有第一行里中文和链接之前的词能当模型，取其中能对上模型的最长一段，强度可以跟在后面，剩下的是任务；都对不上时照旧报“找不到模型”（英文任务照旧写在下一行）。后端名后面紧跟 `-`、`_`、`.` 时不算这个后端；整串模型 id、显示名或换了顺序的词（`gemini-neon-4`）都能找到模型和它的后端。
+- **命令页**：设置 → 系统 → 命令（`GET /api/commands`，谁都能看）列出内置命令、各后端的命令名、别名和模型、AI 组、私聊指令；可加删后端别名。新增“我的命令” `commands.shortcuts`（`{ name, text, description? }`，设置区域 ai）：`/名字 后面的话` 在 `receive` 里先换成 `text 后面的话`，只展开一次，访客、旁听、卡片回答和材料不展开；保存时 `validateCommandNames` 和命令、后端、组名查重。
+- **从哪读起**：`src/agents/ai-spec.ts` 的 `argumentsOf`、`modelOwner`、`sameWords`；`src/agents/commands.ts` 的 `expandShortcut`、`builtinCommands`；`web/src/views/settings/Commands.vue`；`test/ai-spec.test.ts`。
+
 ## 记忆也记团队的经验（2026-12-05）
 
 - **改了什么**：“怎么写记忆”的第一问从“这和本人有关吗”改成“这对本人或这个团队以后有用吗”。本人的事照旧；群里同事之间问出来、查出来的结论（原因和机制、系统的行为与限制、谁负责什么、踩过的坑怎么绕），和本人无关也记，记在材料所在的空间。公共通知、一次性的进度、某一张工单的经过、闲聊仍然不记。

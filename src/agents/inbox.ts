@@ -7,7 +7,7 @@ import { HttpError, now, RUN_TITLE_MAX, truncate } from "../core/util.ts";
 import { all, one, run } from "../core/db.ts";
 import { injectionScore } from "../sources/guard.ts";
 import type { CommandTask } from "./ai-command.ts";
-import { reviewReply, runCommand } from "./commands.ts";
+import { expandShortcut, reviewReply, runCommand } from "./commands.ts";
 import { createRun, getRun, queuedInLane, runUser, stopRequested, updateQueuedRun, type Run } from "./runs.ts";
 import { larkBy, userBy } from "../core/run-trigger.ts";
 import { overDailyLimit } from "./assistants.ts";
@@ -113,6 +113,9 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
       return { thread: findThread(app, thread.id)!, messageId: null, runId: null, merged: false, reply, started };
     }
   }
+  // The owner's own commands (设置 → 系统 → 命令) stand for what they say, for people who may use commands.
+  const expanded = !selected && !inb.asker && !inb.speaker && !inb.fromAsk && !inb.meta && text.startsWith("/") ? expandShortcut(app, text) : null;
+  if (expanded !== null) text = expanded;
   if (!selected && text.startsWith("/")) {
     let reply = await runCommand(app, thread, text, inb);
     if (reply !== null && typeof reply !== "string") {

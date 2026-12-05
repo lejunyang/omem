@@ -58,6 +58,49 @@ it.each([
   expect(r.ai?.model).toBe(model);
   expect(r.ai?.effort).toBe(effort);
 });
+it("链接和后面的任务不算进模型名；整串模型 id 或换了顺序的词也能当命令", () => {
+  probe("antigravity", ["gemini-4-neon", "gemini-4-argon", "gemini-pro-orchestrator-neon", "gpt-oss-120b-medium"]);
+  const task = "https://tenant.larkoffice.com/wiki/abc 补充一下这篇文档";
+  for (const text of [`/agy gemini-4-neon ${task}`, `/agy gemini neon 4 ${task}`, `/gemini-4-neon ${task}`, `/gemini-neon-4 ${task}`]) {
+    expect(parseAiCommand(app, text)).toMatchObject({ spec: { ai: { profile: "antigravity", model: "gemini-4-neon" }, rest: task } });
+  }
+  // neon alone matches two models: ask which, keeping the task.
+  expect(parseAiCommand(app, `/agy neon ${task}`)).toMatchObject({ spec: { rest: task, ambiguous: [{ model: "gemini-4-neon" }, { model: "gemini-pro-orchestrator-neon" }] } });
+  expect(parseAiCommand(app, `/neon ${task}`)).toMatchObject({ spec: { rest: task, ambiguous: expect.any(Array) } });
+  expect(parseAiCommand(app, "/agy gemini-4-neon high https://tenant.larkoffice.com/x")).toMatchObject({ spec: { ai: { model: "gemini-4-neon", effort: "high" }, rest: "https://tenant.larkoffice.com/x" } });
+  // A model whose name ends like an effort is that model.
+  expect(parseAiSpec(app, "/agy gpt-oss-120b-medium").ai).toEqual({ profile: "antigravity", model: "gpt-oss-120b-medium" });
+  // A mistyped model before a link is reported; English words that name no model too (the task goes on the next line).
+  expect(parseAiSpec(app, `/agy neonn ${task}`).unknown).toContain("找不到模型 neonn。");
+  expect(parseAiSpec(app, "/claude write a short summary").unknown).toContain("找不到模型 write a short summary");
+  expect(parseAiSpec(app, "/claude opus fix the parser")).toMatchObject({ ai: { model: "claude-opus-5-5" }, rest: "fix the parser" });
+});
+it("我的命令：/名字 换成代表的内容再执行，访客不展开；保存时名字不能和已有命令重复", async () => {
+  probe("antigravity", ["gemini-4-neon", "gemini-pro-orchestrator-neon"]);
+  app.config.commands.shortcuts = [{ name: "neon", text: "/agy gemini-4-neon high" }, { name: "日报", text: "把今天的进展整理成日报" }];
+  const r = await send("/neon 补充一下这篇文档");
+  expect(getRun(app, r.runId!).input.turnAi).toEqual({ profile: "antigravity", model: "gemini-4-neon", effort: "high" });
+  expect(getRun(app, r.runId!).title).toBe("补充一下这篇文档");
+  const daily = await send("/日报只写重点");
+  expect(getRun(app, daily.runId!).title).toContain("把今天的进展整理成日报 只写重点");
+  const guest = await receive(app, { conversationId, asker: "访客", text: "/neon 你好" });
+  expect(getRun(app, guest.runId!).input.turnAi).toBeUndefined();
+  const { startServer } = await import("../src/server/http.ts");
+  const server = await startServer(app, { port: 0, quiet: true });
+  try {
+    const save = (name: string) => server.inject({ method: "PUT", url: "/api/settings", payload: { commands: { shortcuts: [{ name, text: "/agy" }] } } });
+    for (const [name, conflict] of [["help", "命令 /help"], ["agy", "后端 antigravity"], ["强", "组 strong"]]) {
+      const res = await save(name);
+      expect(res.statusCode).toBe(400);
+      expect(res.body).toContain(conflict);
+    }
+    expect((await save("写作")).statusCode).toBe(200);
+    const list = (await server.inject({ method: "GET", url: "/api/commands" })).json() as { builtin: { commands: { name: string }[] }[]; shortcuts: { name: string }[]; backends: { id: string; names: string[] }[] };
+    expect(list.shortcuts.map(s => s.name)).toEqual(["写作"]);
+    expect(list.builtin.flatMap(g => g.commands.map(c => c.name))).toEqual(expect.arrayContaining(["new", "model", "跟进"]));
+    expect(list.backends.find(b => b.id === "antigravity")?.names).toContain("agy");
+  } finally { await server.close(); }
+}, 60000);
 it("告知最新版本、唯一拼写修正和未知模型；陌生命令保留全文", () => {
   expect(parseAiSpec(app, "codex astra").notes.join()).toContain("gpt-6.12-astra（最新的）");
   expect(parseAiSpec(app, "/claudf opus5.5").notes).toContain("按 /claude 理解");

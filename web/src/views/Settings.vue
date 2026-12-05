@@ -20,13 +20,13 @@ const LearnedTroubles = defineAsyncComponent(() => import("../components/Learned
  * the middle (each a component in views/settings/, loaded when first opened), its cards on the right.
  * The configuration is loaded once here and shared with the tabs (settings/ctx.ts).
  */
-type Tab = "spaces" | "connect" | "search" | "storage" | "notify" | "reply" | "advance" | "review" | "schedules" | "agents" | "plugins" | "lark" | "members" | "peers" | "shares" | "security" | "about";
+type Tab = "spaces" | "connect" | "search" | "storage" | "notify" | "reply" | "advance" | "review" | "schedules" | "agents" | "plugins" | "lark" | "members" | "peers" | "shares" | "security" | "commands" | "about";
 const NAV: { label: string; tabs: [Tab, string][] }[] = [
   { label: "知识", tabs: [["spaces", "空间"], ["connect", "采集"], ["search", "检索与记忆"], ["storage", "占用"]] },
   { label: "助手", tabs: [["notify", "通知与打扰"], ["reply", "代你回复"], ["advance", "推进工作"], ["review", "自检与复盘"], ["schedules", "定时任务"]] },
   { label: "AI", tabs: [["agents", "后端与模型"], ["plugins", "插件"]] },
   { label: "渠道与协作", tabs: [["lark", "渠道"], ["members", "成员"], ["peers", "设备"], ["shares", "分享"]] },
-  { label: "系统", tabs: [["security", "安全"], ["about", "外观与说明"]] },
+  { label: "系统", tabs: [["security", "安全"], ["commands", "命令"], ["about", "外观与说明"]] },
 ];
 /**
  * The configuration keys each tab's cards read and write (src/auth/settings-sections.ts says which area
@@ -52,18 +52,20 @@ const TAB_KEYS: Record<Tab, { keys: string[]; legacy?: boolean }> = {
   peers: { keys: ["node", "webUrl", "backups"], legacy: true },
   shares: { keys: ["shares"] },
   security: { keys: ["security", "approvals", "guard", "agents.cloudTools", "agents.ownSandbox", "agents.fullAccess", "credentials", "agents.accountsDefault"] },
+  commands: { keys: ["commands"] },
   about: { keys: [] },
 };
 const owner = computed(() => !state.me || state.me.role === "owner");
 function offered(t: Tab) {
-  if (owner.value || t === "about") return true;
+  // Everyone who talks to the assistant uses commands: the list is theirs to read, the cards say what they may change.
+  if (owner.value || t === "about" || t === "commands") return true;
   const { keys, legacy } = TAB_KEYS[t];
   if (legacy && !hasPerm("settings.manage")) return false;
   return keys.some((k) => settingsKey(k).view) || (t === "security" && hasPerm("users.manage")) || (t === "members" && settingsArea("members", "view"));
 }
 const shownNav = computed(() => NAV.map((g) => ({ ...g, tabs: g.tabs.filter(([t]) => offered(t)) })).filter((g) => g.tabs.length));
 /** Only the members, the trail and one's own look (whoever manages members): the page says so. */
-const full = computed(() => owner.value || shownNav.value.some((g) => g.tabs.some(([t]) => !["members", "security", "about"].includes(t))));
+const full = computed(() => owner.value || shownNav.value.some((g) => g.tabs.some(([t]) => !["members", "security", "commands", "about"].includes(t))));
 /** Some area of the configuration may be seen: it is loaded once for the tabs (settings/ctx.ts). */
 const readable = computed(() => owner.value || settingsAnywhere());
 const TABS = computed(() => shownNav.value.flatMap((g) => g.tabs.map(([t]) => t)));
@@ -85,6 +87,7 @@ const VIEWS: Partial<Record<Tab, ReturnType<typeof defineAsyncComponent>>> = {
   members: defineAsyncComponent(() => import("./settings/Members.vue")),
   peers: defineAsyncComponent(() => import("./settings/Peers.vue")),
   shares: defineAsyncComponent(() => import("../components/ShareSettings.vue")),
+  commands: defineAsyncComponent(() => import("./settings/Commands.vue")),
 };
 /**
  * Cards that can be linked to (`?card=<id>`, the card's element id is `set-<id>`), by the tab they are in.
@@ -100,6 +103,7 @@ const CARDS: Record<string, Tab> = {
   "agent-accounts": "members", "credential-holds": "members", desktop: "peers", "web-url": "peers", "accept-work": "peers",
   "lark-docs": "connect", "lark-recent-docs": "connect", "lark-kb": "connect", "lark-capture": "connect", platforms: "connect", "source-parsers": "connect",
   timezone: "schedules",
+  shortcuts: "commands", "ai-commands": "commands", "builtin-commands": "commands",
   "operation-rules": "security", "rule-packs": "security", sandbox: "security", "full-access": "security", "tool-approvals": "security", egress: "security", "cloud-tools": "security", credentials: "security", "learned-troubles": "security", trail: "security",
 };
 /** Cards that were renamed: the old link lands on the new card. */
