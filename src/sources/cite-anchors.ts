@@ -371,6 +371,24 @@ export function citeView(app: App, r: Anchor) {
   };
 }
 
+export type CiteCounts = { moved: number; changed: number; gone: number };
+
+/**
+ * How many of each material's citations moved, changed or are gone (a list's marks, docs/v2/cite-anchors.md §5),
+ * counting only citations of spaces in `spaces` (null: every space). Materials with none are left out. One query.
+ */
+export function anchorSummary(app: App, holders: string[], spaces: string[] | null): Record<string, CiteCounts> {
+  const want = [...new Set(holders)].filter(Boolean);
+  if (!want.length || spaces?.length === 0) return {};
+  const marks = (n: number) => Array(n).fill("?").join(",");
+  const rows = all<{ holder: string; state: CiteState; n: number }>(app.db,
+    `select holder, state, count(*) as n from cite_anchors where holder in (${marks(want.length)}) and state in ('moved', 'changed', 'gone')${spaces ? ` and space_id in (${marks(spaces.length)})` : ""} group by holder, state`,
+    ...want, ...(spaces ?? []));
+  const out: Record<string, CiteCounts> = {};
+  for (const r of rows) (out[r.holder] ??= { moved: 0, changed: 0, gone: 0 })[r.state as keyof CiteCounts] = r.n;
+  return out;
+}
+
 const lineSpec = (a: number, b: number) => (a === b ? `#L${a}` : `#L${a}-L${b}`);
 
 /**
