@@ -48,7 +48,7 @@ export class EvalPair {
     }
     let ref: string | undefined;
     if (name === "read_source") {
-      const match = /引用格式：[^\n]*\(((?:src|mem):[\w-]+)/.exec(out.text.slice(0, 1600));
+      const match = /^引用格式：[^\n]*\(((?:src|mem):[\w-]+)/m.exec(out.text);
       if (match) ref = match[1];
     }
     if (name === "read_page") {
