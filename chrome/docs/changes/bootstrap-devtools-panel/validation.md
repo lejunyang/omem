@@ -1,5 +1,30 @@
 # 验证记录
 
+## 2026-12-05 大组恢复等流式标题
+
+- **Chrome API**：打开超过十页的收起组和撤销时，地址提交后继续等加载完成或标题不再是网址。地址和标题共用每页五秒期限；标题超时但地址已提交时照常休眠，地址未提交时继续加载。
+- **验证**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false run check`：类型、100 文件 / 779 项单元、构建通过。`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts`：11 项通过。均为 0 失败、0 跳过。
+- **标题验证**：假页面先发首段，150ms 后才发 `<title>`。十二页无分组、有分组恢复和撤销后，十一页休眠仍有页面标题；不激活就再次收起，存储标题与完整地址保留。命令、报告和未验范围见 `../tab-tidy/validation.md`。
+
+## 2026-12-05 分组指定目标窗口
+
+- **Chrome API**：应用按最后核对的 windowId 分批，tabs.group 显式指定 createProperties.windowId。恢复分组使用首个新标签页锁定的窗口，避免 Chrome 把其他窗口的页面搬到当前窗口。
+- **验证**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false run check`：100 文件、774 项单元通过，类型和构建通过。`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T13/标签页端到端-最终.json"`：9 项通过。均为 0 失败、0 跳过。
+- **窗口验证**：两个窗口各两页，分组后逐页核对窗口不变；十二页恢复过程中创建另一个有焦点的窗口，核对原恢复窗口、分组名、组所属窗口和完整地址。无头窗口焦点与测试校正记录见 `../tab-tidy/validation.md`。日常 Chrome 界面和 Windows 真机未验。
+
+## 2026-12-05 大组恢复先等地址提交
+
+- **Chrome API**：恢复超过十页的收起组和撤销，先等地址提交再 discard，最多等 5 秒；超时继续加载。分组使用 discard 返回的新 id，避免无地址的休眠页和失效的分组 id。
+- **验证**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false run check`：100 文件、771 项单元通过，类型和构建通过。`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T12/标签页端到端.json"`：7 项通过；十二页慢响应恢复和撤销后逐页激活，完整地址保留。均为 0 失败、0 跳过。
+- **边界**：隔离无头 Chromium 复验，日常 Chrome 界面和 Windows 真机未验。完整记录见 `../tab-tidy/validation.md`。
+
+## 2026-12-05 整理标签页后台
+
+- **后台**：新增 `omem-tabs:` 消息、普通窗口清单、三条本地规则、归档后应用和恢复、每日收起、助手提案。完整地址只在扩展本地和 session 中。所有存储经过 `extension-storage.ts`，Chrome 读回时重排对象键也能正确核对。
+- **权限**：发布 manifest 只新增可选 `tabGroups`；未授权可创建无名组，组名和颜色由本人点击授权后使用。
+- **每日调度**：启用时核对已有 alarm 的周期，正确则保留执行时间。后台重启和普通设置保存不再重新等待一天，缺失或周期变化时补建，关闭时清除。
+- **验证**：扩展 check 类型、100 文件 / 769 项单测及构建通过。每日调度回归覆盖原截止时间收起，详情在 `../tab-tidy/validation.md`。
+
 ## 操作截图的任务卡定位（2026-12-02）
 
 - **原因**：刚结束的任务卡继续展示 30 秒，脚本点第一个“停下”可能点旧卡。按 taskId 找当前卡，并等该任务交回结果后再排下一项。
