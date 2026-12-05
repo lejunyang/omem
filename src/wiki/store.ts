@@ -186,11 +186,11 @@ export function writePage(
 export function addPageAsks(app: App, spaceId: string, slug: string, asks: string[], reason?: string) {
   const page = readPage(app, spaceId, slug);
   const meta = { ...page.meta, asks: cleanAsks([...(page.meta.asks ?? []), ...asks], page.meta.title, 8) };
-  if (JSON.stringify(meta.asks) === JSON.stringify(page.meta.asks ?? [])) return page;
+  if (JSON.stringify(meta.asks) === JSON.stringify(page.meta.asks ?? [])) return { page, changed: false };
   writeFileSync(pageFile(app, spaceId, page.slug), serializePage(meta, page.body));
   indexPage(app, spaceId, page.slug, meta, page.body, now(), { fromId: page.id });
   commitLibrary(app.libraryDir, `agent: add asks ${page.id}${reason ? ` — ${reason}` : ""}`);
-  return readPage(app, spaceId, page.slug);
+  return { page: readPage(app, spaceId, page.slug), changed: true };
 }
 
 export function deletePage(app: App, spaceId: string, slugInput: string, actor = "user") {

@@ -3106,6 +3106,10 @@ export const migrations: readonly string[] = [
       end;`;
   })).join("\n"),
   `create index page_links_to on page_links(to_id);`,
+  `alter table distill_leads add column miss text not null default '{}';
+   create index distill_leads_kind_created on distill_leads(kind,created_at);
+   create index distill_leads_kind_settled on distill_leads(kind,settled_at);
+   create index search_log_hash_at on search_log(query_hash,at);`,
 ];
 
 export type Db = DatabaseSync;

@@ -9,7 +9,7 @@
   - mermaid 图在写入时用 mermaid 的解析器检查，画不出来的拒写（返回第几张图、正文第几行）；节点或连线文字里有括号、以 `/` 开头的，用双引号包起来。
   - 拿不准的内容不写进页面，也不写“待确认”小节：放进 `questions`，每条可以是一句话，或 `{question, why, refs}`（为什么拿不准、相关引用）。它们记成这页的未决问题，不在正文里；之后由 Agent 再查，材料里查不到的留在这页上，不会拿去问本人，以后有人用到这页时再确认（见下面的 `answer_wiki_question`）。
 - `write_page` 可传 `asks`（每条 4–80 字，最多 8 条）：默认合并旧问法，`replace_asks: true` 替换，配合 `asks: []` 清空。规划的 `submit_plan.pages[].asks` 交给写作者核对后写入。
-- `add_asks(target, asks, reason?)`：读过原文后给已有对象追加问法，`target` 为 `page:<space>/<slug>` 或 `mem:<id>`。只改检索元数据；不改正文、不生成记忆新版本、不重新复核。目标空间须可写，页面按 Wiki 写权限、记忆按记忆写权限检查。
+- `add_asks(target, asks, reason?, lead?)`：读过原文后给已有对象追加问法，`target` 为 `page:<space>/<slug>` 或 `mem:<id>`。只改检索元数据；不改正文、不生成记忆新版本、不重新复核。目标空间须可写，页面按 Wiki 写权限、记忆按记忆写权限检查。miss-scout 必须带 lead，只补线索所在空间、原提问人读得到的对象，问法去掉个人信息和一次性编号，单轮最多调用二十次。
 - `generate_wiki(space?, focus?, source_spaces?, auto_write?, execution?, pages?)`：与网页和命令行共用 Wiki 生成流程，先规划再逐页写作。只改已有的一两页时传 `pages`（slug 列表）并在 `focus` 里写清改什么：不规划，每页直接交给写作。
   - `focus` 传完整要求、资料优先级和草稿线索，每页都会收到。
   - `source_spaces` 指定额外只读材料空间，默认读取目标的相关空间。写入限于目标空间，须有写权限。
@@ -39,7 +39,8 @@
 - **谁提名**：主助手回答时用到的页面、口径条目、工作文件、记忆或技能缺了这次查清的东西或已经过时；回扫（outcome-reviewer）判完一件；事项收尾（item-follow）关掉一件；本人复盘；口径线索核查（distill-scout）。提名的一方不改正文。
 - **口径线索**：以前回扫记下的查数记录、整理读到的数据定义（`definition` 整理结果）不直接成提名，排进核查（`distill-scout`，每批 20 条、每天最多 60 批、同时最多 3 个）。核查对照已有条目，用 `read_run`、`read_source`、`search` 深查，值得写的带草稿提名（`leads` 写来自哪几条），其余用 `settle_leads` 交结论。
 - **以前写的工作文件**：上线时已有的工作文件每份一条线索，由 `file-scout` 核查（每批 8 份、每天最多 60 批、同时最多 3 个）：过时或缺东西的、里面该留到口径条目、页面、记忆、技能却还没留的，带草稿提名（一份可以提几条）。之后新写的不排。
-- **`settle_leads(leads: [{ id, outcome, note }])`**：`covered`（已有的写清了）/ `not_definition`（口径线索不是在定义数据对象）/ `nothing`（工作文件没有要改或要留的）/ `unclear`（判断不了）。没给结论的线索再等一次，两次都没有就放下；运行失败不算没结论，失败 5 次才放下。两种核查用的 AI 各自在角色上设。
+- **没搜到的问题**：miss-scout 回头核查未打开查询，一轮一条线索；每批十条、并行二、每天默认六批，定时默认关。按原回答和原提问人的读范围核查，也读相关空间；答案在别的可读空间时交 covered 并写在哪，不补问法。同空间找到页面/记忆就补当时问法；已有口径文件缺问法时带草稿提名修改原件。库里缺但对话后来有答案的提名；没有答案交 nothing 并写缺什么。
+- **`settle_leads(leads: [{ id, outcome, note }])`**：`covered`（已有的写清了）/ `not_definition`（口径线索不是在定义数据对象）/ `not_knowledge`（闲聊、一次性或权限外）/ `nothing`（工作文件没有要留的，或没搜到的问题确认库里缺，note 写缺什么）/ `unclear`（判断不了）。没给结论的线索再等一次，两次都没有就放下；运行失败不算没结论，失败 5 次才放下。三个核查角色用的 AI 各自在角色上设。
 
 - `nominate_distill(kind, conclusion, detail, target?, task?, item?, why?, space?, refs?, wrong?, object?, leads?)`：回扫用 `task`（这次交的件，或补提名运行给的件），收尾用 `item`（这次收尾的事项），别的运行都不填。`kind`：`case` 排查案例、`knowledge` 知识点、`experience` 经验、`method` 查法、`data` 数据口径、`file` 工作文件（目录、计划、说明）。
   - **`target`**：要改的那一份。`data`、`file` 写 `src:<工作文件 id>`，`case`、`knowledge` 写 `page:<路径>`，`experience` 写 `mem:<id>` 或 `page:`，`method` 写 `skill:<名>`。宿主核对它存在、调用者读得到，提名写进它所在的空间。是新的才不填；`data` 不填 `target` 时要写 `object`，这个对象已有口径条目就被拒，返回那份的 `src:`。
