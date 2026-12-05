@@ -108,15 +108,18 @@ function liveWindows(snap: QuotaSnapshot | null, model?: string | null, now = Da
     && (w.models === undefined || !model || w.models.some(m => `-${model.toLowerCase()}-`.includes(`-${m}-`))));
 }
 
-/**
- * Why this account should go after the others now, or null: a window used past `quotaAvoidAbove`,
- * or a window of a day or longer with less than `quotaPerDayBelow` percent left per day until it
- * resets (a day at least: the last hours before a reset are not stretched out).
- */
+/** Why this model should go after the others now, or null: a fresh load past `loadAvoidAbove`, or planAvoid. */
 export function quotaAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
+  return loadAvoid(app, p, now) ?? planAvoid(app, p, now);
+}
+
+/**
+ * The account's own reason: a window used past `quotaAvoidAbove`, or a window of a day or longer with
+ * less than `quotaPerDayBelow` percent left per day until it resets (a day at least: the last hours
+ * before a reset are not stretched out). A spent soft window counts only while the load is not low.
+ */
+function planAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
   if (!app.db || !quotaKind(p)) return null;
-  const busy = loadAvoid(app, p, now);
-  if (busy) return busy;
   const cap = app.config.agents.capacity;
   const own = cap.quotaBySource?.[sourceOf(p)] ?? {};
   const quotaAvoidAbove = own.avoidAbove ?? cap.quotaAvoidAbove ?? 90;
@@ -137,17 +140,18 @@ export function quotaAvoid(app: App, p: AgentProfile, now = Date.now()): string 
   return null;
 }
 
-/** Automatic turns preserve hard-quota pressure even when early avoidance is disabled. */
-export function selectionPressure(app: App, p: AgentProfile) {
-  const kind = quotaKind(p);
-  return typeof kind === "object" && kind.soft ? quotaAvoid(app, p) : loadAvoid(app, p) ?? quotaPressure(app, p).reason;
-}
-
-/** A known window for this model, including a spent window even when early avoidance is disabled. */
+/**
+ * A known window for this model, including a spent window even when early avoidance is disabled.
+ * A spent soft window still serves requests: quotaAvoid weighs it against the load.
+ */
 export function quotaPressure(app: App, p: AgentProfile) {
   const windows = liveWindows(quotaOf(app, p), p.model).filter(w => !w.models || p.model);
-  const spent = windows.find(w => w.usedPercent >= 100);
-  return { known: windows.length > 0, reason: spent ? `${spent.name} 已用完` : quotaAvoid(app, p) };
+  const kind = quotaKind(p);
+  const spent = !(typeof kind === "object" && kind.soft) && windows.find(w => w.usedPercent >= 100);
+  const load = loadAvoid(app, p);
+  // `plan`: the account's own pressure. Load belongs to the model, so another account of it does not escape it.
+  const plan = spent ? `${spent.name} 已用完` : planAvoid(app, p);
+  return { known: windows.length > 0, reason: load ?? plan, plan };
 }
 
 const days = (w: QuotaWindow, now: number) => (w.resetsAt ? Math.round(((Date.parse(w.resetsAt) - now) / DAY) * 10) / 10 : null);
