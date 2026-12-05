@@ -132,7 +132,7 @@ import { saveRuleWithConfirmation } from "../rules/confirmation.ts";
 import { noteRuleWrite, recordIdsIn } from "../rules/own-writes.ts";
 import { currentChatIn } from "../rules/conditions.ts";
 import { assignedInput, assignedToolInput, syncAssigned } from "../items/assigned-sweep.ts";
-import { CODE_STARTERS, WORK_BOARD_TOOLS, helpText, MERGED_TOOLS, metaSchemas, ROLE_TOOLS, TOOL_GROUPS, splitDirect } from "./tool-help.ts";
+import { CODE_STARTERS, WORK_BOARD_TOOLS, WEB_TOOL_NAMES, helpText, MERGED_TOOLS, metaSchemas, ROLE_TOOLS, TOOL_GROUPS, splitDirect } from "./tool-help.ts";
 import { pluginStore } from "../plugins/store.ts";
 import { docEditDecision, docPreview, wikiWriteDecision, WIKI_WRITE_OPERATIONS, type DocEditScope, type WikiWriteOperation, type WikiWriteScope, type WikiWriteTarget } from "../channels/lark-doc-approval.ts";
 import { asOfContent, cached, filterHits, memoryWhere, sourceHidden, sourceRows, TIME_CUT_KINDS, visibleLines, visibleMemories, type RunView } from "./replay-view.ts";
@@ -9272,7 +9272,7 @@ export function contextToolNames(ctx: ToolContext) {
   const names = new Set(toolList(ctx.tools).map(tool => tool.name));
   trimTools(ctx.app, ctx.userId ?? OWNER, names, ctx);
   dropUnavailable(ctx.app, ctx.userId ?? OWNER, names);
-  if (ctx.role === "guest" || ctx.role === "gatekeeper") for (const name of ["web_search", "web_read", "web_research", "web_research_status"]) names.delete(name);
+  if (ctx.role === "guest" || ctx.role === "gatekeeper") for (const name of WEB_TOOL_NAMES) names.delete(name);
   return names;
 }
 
@@ -9446,7 +9446,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
       ctx = { ...ctx, sourceSpaces: undefined };
     }
   }
-  if ((ctx.role === "guest" || ctx.role === "gatekeeper") && ["web_search", "web_read", "web_research", "web_research_status"].includes(name))
+  if ((ctx.role === "guest" || ctx.role === "gatekeeper") && WEB_TOOL_NAMES.some(tool => tool === name))
     return { text: "访客运行没有外部搜索工具。", isError: true };
   const scope = memberToolAccess(ctx.app, ctx.userId ?? OWNER, ctx)(name);
   if ("deniedCapability" in scope) return {

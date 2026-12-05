@@ -29,6 +29,7 @@ export const CODE_STARTERS = ["delegate_code", "review_branch", "continue_code_r
 
 /** Local conversation work. The writes require run_agent; none are lent to workers. */
 export const WORK_BOARD_TOOLS = ["dispatch_work", "work_status", "work_review", "work_cancel"];
+export const WEB_TOOL_NAMES = ["web_search", "web_read", "web_research", "web_research_status"] as const;
 
 export const ROLE_TOOLS = ["pair_progress", "pair_note","submit_tab_plan", "name_work_branch", "claim_commits", "note_item_change", "submit_item_step", "describe_source", "classify_source", "propose_archive_rule", "review_notes", "review_memories", "settle_items", "submit_plan", "submit_review", "submit_change_points", "review_task", "code_workspace", "rule_review", "propose_knowledge_mapping", "plan_tasks", "finish_task", "report_task", "ask_reviewer", "dispatch_tasks", "verify_tasks", "plan_review", "rule_dispute", "attach_artifact", "report_tests", "submit_brief", "submit_design", "reply_to_asker", "submit_page_check", "submit_level_check", "settle_wiki_question", "meeting_suggest", "submit_playbook", "review_reply_outcomes", "settle_leads", "settle_nominations", "submit_line_state", "propose_lines", "meeting_outcomes", "read_flow_object", "submit_flow_reconcile", "update_situation", "escalate_situation", "mark_situation", "read_situation_review", "propose_situation", "sync_assigned_item", "first_look_outcome", "mention_result"];
 for (const t of ROLE_TOOLS) CORE_TOOLS.add(t);
@@ -56,8 +57,8 @@ export const DIRECT_ALL = 30;
  * groups share one; plugin groups have none), what omem_help(<group>) returns.
  */
 export type ToolCapability = Capability | GlobalPerm | "memory.write" | "wiki.write" | "owner";
-export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: string; doc?: string; tools: string[] }[] = [
-  { id: "web", capability: "search.use", label: "外部搜索与调研", doc: "web", tools: ["web_search", "web_read", "web_research", "web_research_status"] },
+export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: string; doc?: string; tools: readonly string[] }[] = [
+  { id: "web", capability: "search.use", label: "外部搜索与调研", doc: "web", tools: WEB_TOOL_NAMES },
   { id: "study", capability: "owner", label: "研究：方向、试验和发现", doc: "flows", tools: ["propose_directions", "trial_report", "read_ledger", "record_finding", "revise_study_finding", "queue_study_fixes", "close_direction", "study_push"] },
   { id: "flow", capability: "owner", label: "流程：一件事的阶段和关卡", doc: "flows", tools: ["list_flows", "save_flow", "flow_start", "stage_report", "stage_reopen", "note_item_change", "submit_item_step", "claim_commits", "attach_object", "read_flow_reviews", "read_flow_object", "submit_flow_reconcile"] },
   { id: "read", capability: "sources.view", label: "查找与阅读原件", doc: "sources", tools: ["list_spaces", "search", "scan", "read_source", "source_outline", "list_sources", "find_symbol", "list_conversations", "read_conversation", "peer_search", "peer_read", "who_can", "read_situation_review", "read_findings", "read_profile"] },
