@@ -4760,8 +4760,9 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 记忆适用范围写法 | _common.md 与 memory.md 同步要求经验、知识类记忆首句后写适用范围，说明对象与相近症状的适用或排除条件，可带 0–3 条 asks；宁可不记等门槛保持 | test/prompt-budget.test.ts；人工核对两份“写法”一致 |
 | 按技能直接写口径条目 | data-sources 模板含“问法”小节，别名和适用问题改写成读者会说的话，与两个 scout 和沉淀批次要求一致 | 对照 skills/library/data-sources/SKILL.md、roles/distill-scout.md、roles/file-scout.md 与 src/wiki/distill.ts |
 | 问法向量、被动召回和任务经验 | 每条独立向量，所属对象取最高分；模型清空可重算，无问法顺序和分数不变 | test/asks-search.test.ts |
-| 补写开关、批量、排序及失败重试 | 默认关；每批最多 20、默认每日最多 5 批；页面近 30 天未打开、记忆近 30 天未实际引用优先，同档更新时间降序；被首页链接的冷页面、带过没引用的记忆仍进优先档；排队只登记运行，模型正常结束或失败才计次；两次没写成跳过，重启后仍保留；dry-run 仅列候选 | test/asks-backfill.test.ts |
+| 补写开关、批量、排序及失败重试 | 默认关；每批最多 20、默认每日最多 5 批；页面近 30 天未打开、记忆近 30 天未实际引用优先，同档更新时间降序；被首页链接的冷页面、带过没引用的记忆仍进优先档；排队只登记运行，模型正常结束或开始处理后失败才计次；两次没写成跳过，重启后仍保留；dry-run 仅列候选 | test/asks-backfill.test.ts |
 | 取消补写不消耗尝试次数 | 60 个页面和记忆连续两轮排队后立即取消，第三轮及重启后仍全数入选；运行中取消无论模型返回还是抛错，均保留此前次数；排队和运行中不重复排 | test/asks-backfill.test.ts |
+| 补写等待与停机恢复 | strict 范围唯一后端满载时，真实 runRole 连续两次抛 ResumeRunAt，取消后页面和记忆仍可入选；开始处理后重排、启动前等空位超时均不计次；stopWorker 后会话断开且 signal 未取消也不计次 | test/asks-backfill-lifecycle.test.ts、test/asks-backfill.test.ts |
 | 补写的 30 天窗口 | 31 天前的页面阅读、记忆作答召回和引用不占优先级；近 30 天记录计数，页面日期边界含当天 | test/asks-backfill.test.ts |
 | 手动多批补写与预览 | wiki asks-backfill 与兼容入口 asks backfill 支持 --limit 对象总数（默认 20），5 最多补 5 个、25 分 20＋5，每日只剩一批时截为 20 个；dry-run 同口径列候选且无写入；临时服务等完所有批次；常驻服务和临时服务下，一次 Ctrl+C 同时取消运行中和排队批次；常驻服务带令牌、默认并发 2 时，21 和 41 个对象分别验证两批全在运行、两批运行一批排队，CLI 在取消后退出 | test/asks-cli.test.ts（假 ACP）、test/asks-backfill.test.ts；核对 site/features/wiki.md、site/guide/cli.md 与 asks.md 的命令、对象总数及近 30 天口径 |
 | 现有 HTTP 编辑接口保存问法 | 页面 meta.asks 与记忆 asks 往返可读；页面 replaceAsks 显式清空，更正记忆省略时继承，PATCH 可清空 | test/asks-http.test.ts |
