@@ -1429,6 +1429,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | # | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
 | 17 | 运行页“交办”，或问答里说“在 omem 仓库里实现……” | 独立 worktree 编码 → 检查命令 → 独立评审 → 运行页显示 diff 和结论 → “应用到仓库”后变成未提交改动 | 演示仓库云端已验 |
+| REPO-01 | 在本仓库运行 `git check-ignore .review-tmp/run.log`、`git ls-files .review-tmp/`、`git log HEAD -- .review-tmp/`；清理历史后比对备份的文件树、合并关系及完整消息和 trailers | 临时目录被忽略，跟踪列表和分支历史均无该目录；除明确清理的文件及内部署名外，内容、合并结果和任务标记均保留 | 2026-12-05 问法分支实测；清理前 bundle 校验通过 |
 | IMP-01 | 编码交办一轮结束后 `improve_start`，固定指标、方向、最小增益；末行有整数、小数或文字中的数，再试无数字和失败命令 | 在指定仓库 worktree 量基线；只读最后一个非空行的最后一个数字，无效则拒建；多仓库要选 repo_space | `test/improve.test.ts` |
 | IMP-02 | 改善后交 `improve_round`，再交没有改善的多个提交 | 改善留下；无效新增 revert 提交，原提交仍可查，树与最佳版本一致；Checks 保留在运行页 | 同上 |
 | IMP-03 | 改 `test/**`（含改了又还原）、检查失败、度量失败、不提交，以及两个方向的不足最小增益 | 分别 protected / broken / nothing / reverted，空轮也计预算和停滞；测试用临时 Git 仓库 | 同上 |
@@ -4755,7 +4756,26 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ld-02 | 上次通知之后什么都没变 | 不发通知 | `test/learning-digest.test.ts` |
 | ld-03 | 有几百条数据口径提名和几条经验提名，写作批次已经写过一批数据口径 | 下一批先排经验，不再一整天只排数据口径 | `test/distill.test.ts` |
 
-### 检索记录与使用漏斗（学习闭环 B，2026-12-05）
+## 问法写入与召回
+
+| 场景 | 预期 | 验证 |
+| --- | --- | --- |
+| 学习闭环文档状态 | learning-loop.md 的六段表、A 节及先后表均标 A 已实现，指向 asks.md；B 的记录、统计接口与摘要标为已实现，界面清单待接 | 对照 asks.md 与 evaluation.md 人工核对 |
+| 页面、记忆带 asks 写入；页面替换清空、记忆更正继承或替换 | 每条 4–80 字，页面最多 8 条、记忆最多 5 条，修剪去重，全文可检索 | test/asks-store.test.ts、test/asks-tools.test.ts |
+| add_asks 追加已有对象 | 按目标检查 Wiki / 记忆写权限及空间范围；写事件齐全，记忆版本和复核状态不变 | test/asks-tools.test.ts |
+| 写作与核查角色补问法 | wiki-writer、distill-scout、file-scout、dreamer、memory-reviewer 获得 add_asks；复核后给真实记忆补问法，改写或拆分使用返回的新 id，sw 提案不补；草稿带 asks，页面按 wiki-writing 写问法与适用范围 | test/role-tools.test.ts、test/prompt-budget.test.ts |
+| 记忆适用范围写法 | _common.md 与 memory.md 同步要求经验、知识类记忆首句后写适用范围，说明对象与相近症状的适用或排除条件，可带 0–3 条 asks；宁可不记等门槛保持 | test/prompt-budget.test.ts；人工核对两份“写法”一致 |
+| 按技能直接写口径条目 | data-sources 模板含“问法”小节，别名和适用问题改写成读者会说的话，与两个 scout 和沉淀批次要求一致 | 对照 skills/library/data-sources/SKILL.md、roles/distill-scout.md、roles/file-scout.md 与 src/wiki/distill.ts |
+| 问法向量、被动召回和任务经验 | 每条独立向量，所属对象取最高分；模型清空可重算，无问法顺序和分数不变 | test/asks-search.test.ts |
+| 补写开关、批量、排序及失败重试 | 默认关；每批最多 20、默认每日最多 5 批；页面近 30 天未打开、记忆近 30 天未实际引用优先，同档更新时间降序；被首页链接的冷页面、带过没引用的记忆仍进优先档；排队只登记运行，模型正常结束或开始处理后失败才计次；两次没写成跳过，重启后仍保留；dry-run 仅列候选 | test/asks-backfill.test.ts |
+| 取消补写不消耗尝试次数 | 60 个页面和记忆连续两轮排队后立即取消，第三轮及重启后仍全数入选；运行中取消无论模型返回还是抛错，均保留此前次数；排队和运行中不重复排 | test/asks-backfill.test.ts |
+| 补写等待与停机恢复 | strict 范围唯一后端满载时，真实 runRole 连续两次抛 ResumeRunAt，取消后页面和记忆仍可入选；开始处理后重排、启动前等空位超时均不计次；stopWorker 后会话断开且 signal 未取消也不计次 | test/asks-backfill-lifecycle.test.ts、test/asks-backfill.test.ts |
+| 补写的 30 天窗口 | 31 天前的页面阅读、记忆作答召回和引用不占优先级；近 30 天记录计数，页面日期边界含当天 | test/asks-backfill.test.ts |
+| 手动多批补写与预览 | wiki asks-backfill 与兼容入口 asks backfill 支持 --limit 对象总数（默认 20），5 最多补 5 个、25 分 20＋5，每日只剩一批时截为 20 个；dry-run 同口径列候选且无写入；临时服务等完所有批次；常驻服务和临时服务下，一次 Ctrl+C 同时取消运行中和排队批次；常驻服务带令牌、默认并发 2 时，21 和 41 个对象分别验证两批全在运行、两批运行一批排队，CLI 在取消后退出 | test/asks-cli.test.ts（假 ACP）、test/asks-backfill.test.ts；核对 site/features/wiki.md、site/guide/cli.md 与 asks.md 的命令、对象总数及近 30 天口径 |
+| 现有 HTTP 编辑接口保存问法 | 页面 meta.asks 与记忆 asks 往返可读；页面 replaceAsks 显式清空，更正记忆省略时继承，PATCH 可清空 | test/asks-http.test.ts |
+| 全文检索前后对比 | T2Retrieval 17,086 篇、前 100 问 nDCG@10 70.79 → 70.79；合成集 24 条改写问题 26.05 → 65.27，12 条标题对照 96.92 → 96.92 | scripts/eval-retrieval.ts、scripts/eval-asks.ts；口径见 evaluation.md |
+
+## 检索记录与使用漏斗（学习闭环 B，2026-12-05）
 
 | 编号 | 操作 | 预期 | 验证 |
 | --- | --- | --- | --- |

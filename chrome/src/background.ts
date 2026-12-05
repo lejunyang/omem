@@ -31,6 +31,7 @@ import { createTabOperationQueue } from "./background/tab-operation-queue";
 import { installMockLibrary } from "./background/mock-library-service.ts";
 import { handleUserStateCookieChange, handleUserStateMessage, observeUserStateTab } from "./background/user-state-service.ts";
 import { executeLoginStateTask } from "./background/login-state-task.ts";
+import { createTabTidyService } from "./background/tab-tidy-service.ts";
 import { createResourceSearchService } from "./background/resource-search-service";
 import { isUserStateMessage } from "./shared/user-state-messages";
 import { isResourceSearchMessage } from "./shared/resource-search-messages";
@@ -172,8 +173,11 @@ diagnosticService.install();
 createContextService().install();
 createWatchService().install();
 // 登录态任务不碰页面，交后台登录态服务；其余都交给页面执行器（判定与租约在里面）。
+const tabTidyService = createTabTidyService();
+tabTidyService.install();
 const browserBridge = createBridgeService((task, control) =>
-  task.kind === "login-state" ? executeLoginStateTask(task, control, browserBridge) : browserActuator.execute(task, control));
+  task.kind === "tabs-overview" || task.kind === "tabs-propose" ? tabTidyService.execute(task, control)
+    : task.kind === "login-state" ? executeLoginStateTask(task, control, browserBridge) : browserActuator.execute(task, control));
 const browserGate = createBridgeGate(browserBridge);
 const browserActuator = createActuatorService(browserGate);
 browserGate.install();

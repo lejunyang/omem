@@ -1,3 +1,4 @@
+import { scheduleAsksBackfill } from "./search/asks-backfill.ts";
 import { recordIncident, installIncidentHandlers } from "./core/incidents.ts";
 import "./agents/jobs.ts";
 // Registers the run handler, so a review queued before a restart still runs.
@@ -13,13 +14,14 @@ import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "
 import { useProcessZone } from "./core/util.ts";
 import { runCoverage } from "./wiki/coverage.ts";
 import { ensurePersonalSpace, listSpaces } from "./core/spaces.ts";
-import { embedPending, embedPendingMemories } from "./search/embeddings.ts";
+import { embedPending, embedPendingMemories, embedPendingAsks } from "./search/embeddings.ts";
 import { readProcess } from "./search/read-process.ts";
 import { startMemoryWatch } from "./core/memory-watch.ts";
 import { mark, startLoopMonitor } from "./core/loop-monitor.ts";
 import { startServer } from "./server/http.ts";
 import { syncWiki } from "./wiki/store.ts";
 
+registerScheduleKind("asks-backfill", (app, s) => { scheduleAsksBackfill(app, { spaceId: s.spaceId ?? undefined }); });
 registerScheduleKind("wiki-coverage", (app) => { runCoverage(app); });
 registerScheduleKind("heartbeat", (app) => {
   if (!listRuns(app, { kind: "heartbeat", status: "running" }).length && !listRuns(app, { kind: "heartbeat", status: "queued" }).length)
@@ -354,6 +356,18 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     setInterval(() => {
       void import("./search/vectors.ts").then((m) => m.pruneVectorLog(app)).catch((e) => console.warn("[omem] 清理向量变更记录失败：", (e as Error).message));
     }, 3600_000).unref();
+    // Rebuild question/tag FTS rows after an upgrade, independently of the vector provider.
+    void import("./search/asks-index.ts").then((m) => {
+      const step = () => {
+        try {
+          if (m.rebuildAsksIndexBatch(app) > 0) setTimeout(step, 1000).unref();
+        } catch (e) {
+          console.warn("[omem] 问法全文索引重建失败：", (e as Error).message);
+          setTimeout(step, 60_000).unref();
+        }
+      };
+      setTimeout(step, 3000).unref();
+    });
     // Vectors stored as float32 values are stored packed, a small batch a second, until none are left (search/vectors.ts).
     void import("./search/vectors.ts").then((m) => {
       const step = () => {
@@ -371,6 +385,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
         try {
           while ((await embedPending(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
           while ((await embedPendingMemories(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
+          while ((await embedPendingAsks(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
         } catch (e) {
           console.warn("[omem] 向量化失败：", (e as Error).message);
         }

@@ -9,6 +9,7 @@ import { replayFailure, replayTaskFields } from "../shared/bridge-replay.ts";
 import { ActuatorError } from "../shared/actuator.ts";
 import { actuatorScene } from "./actuator-page.ts";
 import type { CdpMode } from "../shared/cdp-mode.ts";
+import { TABS_CAPABILITY } from "../shared/tab-tidy.ts";
 
 export interface TaskControl {
   signal: AbortSignal;
@@ -18,6 +19,8 @@ export interface TaskControl {
 }
 export interface BridgeConfig {
   identity: BridgeIdentity; owner: string; sites: string[]; version: string; request: BridgeHttp;
+  /** 全部标签页清单独立授权；没有页面站点名单时也可登记这一项能力。 */
+  allowTabs?: boolean;
   endpoint: { base: string; token: string };
 }
 export interface BridgeClientDeps {
@@ -42,12 +45,13 @@ export function createBridgeClient(deps: BridgeClientDeps) {
   function publish(error?: string) { deps.changed(connected, error); }
 
   function configure(next: BridgeConfig | null, mode: CdpMode = "off") {
-    next = next?.sites.length ? { ...next, sites: [...new Set(next.sites)].sort() } : null;
+    next = next && (next.sites.length || next.allowTabs) ? { ...next, sites: [...new Set(next.sites)].sort() } : null;
     // storage 会因别的连接、显示名或默认空间变化而通知；只比较实际通道，不能用新建的 request 闭包判变化。
     if (cdpMode === mode && (config === next || (config && next && config.owner === next.owner &&
       config.endpoint.base === next.endpoint.base && config.endpoint.token === next.endpoint.token &&
       config.identity.id === next.identity.id && config.identity.name === next.identity.name &&
       config.version === next.version &&
+      Boolean(config.allowTabs) === Boolean(next.allowTabs) &&
       JSON.stringify(config.sites) === JSON.stringify(next.sites)))) return false;
     epoch++;
     config = next;
@@ -121,7 +125,7 @@ export function createBridgeClient(deps: BridgeClientDeps) {
       abort.signal.throwIfAborted();
     };
     // 宿主已串行跨页任务；本地仍给未指定页面的任务一条队列，实际页面的锁由执行器持有。
-    void queue(packet.tabId ?? -1, async () => {
+    const execute = async () => {
       try {
         await checkpoint();
         await update({ phase: "running" });
@@ -143,7 +147,10 @@ export function createBridgeClient(deps: BridgeClientDeps) {
       publish();
       // 切换连接后保留原归属，不能把旧结果发给新服务器。
       if (config?.owner === c.owner) await deliver(c, entry);
-    }).catch(() => { /* 交结果失败保留 outbox，下次轮询先补交。 */ });
+    };
+    // 清单和待处理方案没有页面动作；允许后来的提案替换正在等待本人的旧提案。
+    const scheduled = packet.kind === "tabs-overview" || packet.kind === "tabs-propose" ? execute() : queue(packet.tabId ?? -1, execute);
+    void scheduled.catch(() => { /* 交结果失败保留 outbox，下次轮询先补交。 */ });
     await acknowledge();
   }
   async function pollOnce() {
@@ -155,7 +162,7 @@ export function createBridgeClient(deps: BridgeClientDeps) {
     try {
       if (!connected) {
         await c.request(BRIDGE_PATH + "/hello", { body: { browserId: c.identity.id, name: c.identity.name,
-          version: c.version, sites: registrationSites(c.sites), capabilities: ["tabs", "read", "act", "fetch", "replay", "login-state"].map(k => "bridge-v1:" + k) }, signal: pollAbort.signal, timeoutMs: 10_000 });
+          version: c.version, sites: registrationSites(c.sites), capabilities: [TABS_CAPABILITY, ...["read", "act", "fetch", "replay", "login-state"].map(k => "bridge-v1:" + k)] }, signal: pollAbort.signal, timeoutMs: 10_000 });
         if (epoch !== generation) return;
         connected = true; publish();
       }

@@ -1,7 +1,9 @@
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { matchQuery, terms } from "./tokenize.ts";
-import { vectorSearch } from "./embeddings.ts";
+import { matchedAsk } from "./asks.ts";
+import { askVectorMatches } from "./ask-vectors.ts";
+import { embedQuery, embeddingSpaces, vectorSearch } from "./embeddings.ts";
 import { retrieve, pluginHitFilter, type SharedSearchAccess, type Retrieved } from "./providers.ts";
 import { rerankScores } from "./rerank.ts";
 import { countNoteHits, LEVEL_WEIGHT, levelSql, noteFactor, notesOf, notesOn, noteText, type Level, type SourceNote } from "../sources/attention.ts";
@@ -44,6 +46,8 @@ export type Hit = {
   later?: boolean;
   /** The reranker's relevance when it reordered this hit (search/rerank.ts). */
   rerank?: number;
+  /** The retrieval question that contributed this hit. */
+  matchedAsk?: string;
 };
 
 export type SearchOptions = {
@@ -223,13 +227,13 @@ function chunkHit(r: ChunkRow, query: string): Ranked["hit"] {
     hash: r.hash,
   };
 }
-type PageRow = { id: string; space_id: string; slug: string; title: string; summary: string; body: string };
+type PageRow = { id: string; space_id: string; slug: string; title: string; summary: string; body: string; asks?: string };
 function pageHit(r: PageRow, query: string): Ranked["hit"] {
-  return { type: "page", id: r.id, spaceId: r.space_id, title: r.title, path: r.slug, snippet: r.summary || snippet(r.body, query) };
+  return { type: "page", id: r.id, spaceId: r.space_id, title: r.title, path: r.slug, snippet: r.summary || snippet(r.body, query), ...matchedAsk(r.asks, query) };
 }
-type MemoryRow = { id: string; space_id: string; kind: string; subject: string; content: string; status: string };
-function memoryHit(r: MemoryRow): Ranked["hit"] {
-  return { type: "memory", id: r.id, spaceId: r.space_id, title: r.subject || r.kind, path: r.kind, snippet: r.content, status: r.status };
+type MemoryRow = { id: string; space_id: string; kind: string; subject: string; content: string; status: string; asks?: string };
+function memoryHit(r: MemoryRow, query = ""): Ranked["hit"] {
+  return { type: "memory", id: r.id, spaceId: r.space_id, title: r.subject || r.kind, path: r.kind, snippet: r.content, status: r.status, ...matchedAsk(r.asks, query) };
 }
 
 /** Bounded primary-key reads. Source ids reuse a ranked chunk when possible, then the source/ord index. */
@@ -368,7 +372,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     const sf = spaceFilter("p.space_id", opts.spaces);
     const rows = await searchRows<PageRow>(
       app, "pages",
-      `select p.id, p.space_id, p.slug, p.title, p.summary, p.body from pages_fts f join page_rowids r on r.rowid = f.rowid join pages p on p.id = r.page_id
+      `select p.id, p.space_id, p.slug, p.title, p.summary, p.body, p.asks from pages_fts f join page_rowids r on r.rowid = f.rowid join pages p on p.id = r.page_id
        where pages_fts match ? ${sf.sql} order by bm25(pages_fts, 4.0, 1.0) limit ?`,
       match,
       ...sf.params,
@@ -410,7 +414,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     const status = opts.includeHistory ? "" : " and m.status = 'active'";
     const rows = await searchRows<MemoryRow>(
       app, "memories",
-      `select m.id, m.space_id, m.kind, m.subject, m.content, m.status from memories_fts f join memory_rowids r on r.rowid = f.rowid join memories m on m.id = r.memory_id
+      `select m.id, m.space_id, m.kind, m.subject, m.content, m.status, m.asks from memories_fts f join memory_rowids r on r.rowid = f.rowid join memories m on m.id = r.memory_id
        where memories_fts match ? ${sf.sql} ${status} order by bm25(memories_fts, 2.0, 1.0) limit ?`,
       match,
       ...sf.params,
@@ -421,7 +425,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
         key: `memory:${r.id}`,
         rank: i,
         via: "记忆",
-        hit: memoryHit(r),
+        hit: memoryHit(r, query),
       })),
     );
   }
@@ -452,6 +456,26 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     }
   }
 
+  // Pages have no body vectors. Memories already do; only owners with questions enter this new route,
+  // so a library without questions keeps precisely the previous lists and RRF scores.
+  if (route.vector && (types.has("page") || types.has("memory")) && app.config.embeddings.provider !== "none" &&
+      one(app.db, "select 1 from ask_vectors indexed by ask_vectors_embedded where embedding is not null limit 1")) {
+    const spaces = embeddingSpaces(app, opts.spaces ?? null);
+    const q = await embedQuery(app, query, "query", spaces, opts.sourceSpaces).catch(() => null);
+    if (q && (!spaces || spaces.length)) {
+      const vec = await askVectorMatches(app, q, { spaces: spaces ?? undefined, types: [...types].filter(t => t === "page" || t === "memory"), limit: pool, includeHistory: opts.includeHistory }).catch(() => []);
+      const pageIds = vec.filter(h => h.type === "page").map(h => h.id);
+      const memIds = vec.filter(h => h.type === "memory").map(h => h.id);
+      const byKey = new Map<string, Ranked["hit"]>();
+      if (pageIds.length) for (const r of await searchRows<PageRow>(app, "asks.pages", "select id,space_id,slug,title,summary,body from pages where id in (select value from json_each(?))", JSON.stringify(pageIds))) byKey.set("page:" + r.id, pageHit(r, query));
+      if (memIds.length) for (const r of await searchRows<MemoryRow>(app, "asks.memories", `select id,space_id,kind,subject,content,status from memories where id in (select value from json_each(?)) ${opts.includeHistory ? "" : "and status='active'"}`, JSON.stringify(memIds))) byKey.set("memory:" + r.id, memoryHit(r));
+      lists.push(vec.flatMap((v, rank) => {
+        const key = v.type + ":" + v.id, hit = byKey.get(key);
+        return hit && !excluded.has(hit.spaceId) ? [{ key, rank, via: "问法语义", hit: { ...hit, ...(v.matchedAsk ? { matchedAsk: v.matchedAsk } : {}) } }] : [];
+      }));
+    }
+  }
+
   if (plugins) {
     const existing = lists.flat().filter(r => r.hit.type === "chunk").sort((a, b) => a.rank - b.rank);
     const best = new Map<string, string>();
@@ -472,6 +496,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
       const add = (item.via === "全文" ? ftsWeight : 1) / (RRF_K + item.rank + 1);
       if (prev) {
         prev.score += add;
+        if (item.hit.matchedAsk) prev.matchedAsk = item.hit.matchedAsk;
         if (!prev.via.includes(item.via)) prev.via.push(item.via);
       } else fused.set(item.key, { ...item.hit, score: add, via: [item.via] });
     }

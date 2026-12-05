@@ -99,6 +99,11 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
     if (cap === "owner") return userId === OWNER && access.preset === "owner"
       ? scope : { ...denied, reason: `这项操作仅限${nameForOthers(app, OWNER)}` };
     if (access.preset === "owner") return scope;
+    // Retrieval metadata can belong to either kind; the handler checks the target permission.
+    if (name === "add_asks") {
+      const writable = writableInRun([...new Set([...(spacesWith(app, userId, "wiki.write") ?? []), ...(spacesWith(app, userId, "memory.write") ?? [])])]);
+      return writable.length ? { ...allowedScope, writable } : denied;
+    }
     if (cap === "memory.write" || cap === "wiki.write") {
       if (!legacy.has(cap)) legacy.set(cap, writableInRun(spacesWith(app, userId, cap) ?? []));
       const writable = legacy.get(cap)!;
