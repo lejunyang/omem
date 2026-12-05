@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：跟进每天的轮数，失败的不算，本人发起的不受限
+
+- **出过的事**：一件研究的跟进一天 41 轮（其中 6 轮失败，多是跟进的 AI 排队超时），撞上每日 40 次的上限，下一轮排到零点；这期间交办的问题没人答，本人也没有办法叫它一轮。
+- **失败不计数**：`runSupervisor` 里一轮开始时照旧记一次（`counted`），这一轮失败（AI 没排上、没交报告、被取消）就退回；交了报告的照算。隔天才失败的不退。
+- **本人发起的不受限**：叫醒事件带 `owner`（本人的补充、回答问题、继续、确认任务书、改预算或换 AI）。当天次数用完后，宿主自己起的轮次仍排到零点，带 `owner` 的照样跑并计数。
+- **现在跟进一轮**：`PATCH /api/long-tasks/:id {"action":"wake"}`；次数用完时进度卡写明“今天的 N 轮跟进用完了”，多这个按钮（`long-task:wake:<id>`），并新发一条，一天一次。暂停着的任务不能点。
+- **从哪读起**：`src/agents/supervisor.ts`（`runSupervisor`、`refundWake`、`wakesToday`、`wakeSupervisor`）、`src/agents/long-tasks.ts`、`src/agents/supervisor-report.ts` 的 `ownerNotice`、`src/channels/long-task-card.ts`；`test/supervisor.test.ts`。卡片的新按钮没有用 `scripts/card-preview.ts` 看过。
+
 ## 2026-12-05：跟进角色能看 PR、检查和失败日志（只读）
 
 - **改了什么**：`roles/supervisor.md` 的工具清单加了 `github_pull`、`github_checks`、`github_run` 三个只读工具，和一节“已经开了 PR 的交付”（只在这三个工具有的运行里出现）。开 PR、推送、合并仍由本人定，写入工具没有给。起因是一件研究的跟进看不到自己交付的 PR 检查结果，向本人要 GitHub 写入口。
