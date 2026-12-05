@@ -566,8 +566,16 @@ export const pairWatchSchema = z.object({
   members: z.boolean().default(false),
 });
 export type PairWatchSettings = z.infer<typeof pairWatchSchema>;
-export function pairPreset(scout: boolean, check: boolean, watch = false) {
-  if (watch) return "custom" as const;
+export const pairDoubleSchema = z.object({
+  enabled: z.boolean().default(false),
+  ai: z.union([z.string().trim(), z.object({ profile: z.string().min(1), model: z.string().min(1).optional(), effort: z.string().min(1).optional() }).strict()]).default(""),
+  timeoutSeconds: z.number().int().min(10).max(600).default(300),
+  channels: z.array(z.enum(["web", "lark-p2p", "lark-group"])).default(["web", "lark-p2p"]),
+  members: z.boolean().default(false),
+});
+export type PairDoubleSettings = z.infer<typeof pairDoubleSchema>;
+export function pairPreset(scout: boolean, check: boolean, watch = false, double = false) {
+  if (watch || double) return "custom" as const;
   return check ? scout ? "steady" as const : "custom" as const : scout ? "frugal" as const : "off" as const;
 }
 export const pairingSchema = z.object({
@@ -575,11 +583,13 @@ export const pairingSchema = z.object({
   scout: pairScoutSchema.default(() => pairScoutSchema.parse({})),
   check: pairCheckSchema.default(() => pairCheckSchema.parse({})),
   watch: pairWatchSchema.default(() => pairWatchSchema.parse({})),
+  double: pairDoubleSchema.default(() => pairDoubleSchema.parse({})),
 }).transform(s => {
-  const preset = s.preset ?? pairPreset(s.scout.enabled, s.check.enabled, s.watch.enabled);
+  const preset = s.preset ?? pairPreset(s.scout.enabled, s.check.enabled, s.watch.enabled, s.double.enabled);
   return { preset, scout: { ...s.scout, enabled: preset === "custom" ? s.scout.enabled : preset !== "off" },
     check: { ...s.check, enabled: preset === "custom" ? s.check.enabled : preset === "steady" },
-    watch: { ...s.watch, enabled: preset === "custom" && s.watch.enabled } };
+    watch: { ...s.watch, enabled: preset === "custom" && s.watch.enabled },
+    double: { ...s.double, enabled: preset === "custom" && s.double.enabled } };
 });
 
 export const configSchema = z.object({
@@ -834,7 +844,13 @@ export const configSchema = z.object({
         limits: z.array(z.object({ profile: z.string().min(1), model: z.string().optional(), max: z.number().int().min(0).max(32), perDay: z.number().int().min(0).max(100000).optional() })).max(100).default([]),
         quotaAvoidAbove: z.number().min(50).max(100).default(90),
         quotaPerDayBelow: z.number().min(0).max(100).default(0),
-        quotaBySource: z.record(z.string(), z.object({ avoidAbove: z.number().min(50).max(100).optional(), perDayBelow: z.number().min(0).max(100).optional() })).default({}),
+        loadMaxAgeMinutes: z.number().positive().max(60).optional(),
+        softQuotaLoadBelow: z.number().nonnegative().max(1000).optional(),
+        loadAvoidAbove: z.number().positive().max(1000).optional(),
+        quotaBySource: z.record(z.string(), z.object({
+          avoidAbove: z.number().min(50).max(100).optional(), perDayBelow: z.number().min(0).max(100).optional(),
+          loadMaxAgeMinutes: z.number().positive().max(60).optional(), softQuotaLoadBelow: z.number().nonnegative().max(1000).optional(), loadAvoidAbove: z.number().positive().max(1000).optional(),
+        })).default({}),
       }).default(() => ({ perModel: 3, limits: [], quotaAvoidAbove: 90, quotaPerDayBelow: 0, quotaBySource: {} })),
       routing: z.object({
         automatic: z.boolean().default(true),

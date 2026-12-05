@@ -29,7 +29,9 @@ import { all, one, run } from "../core/db.ts";
 import { now } from "../core/util.ts";
 import type { HostLifecycle, HostSpec } from "./agent-host.ts";
 import { FRAME, frame, frameReader } from "./host-frames.ts";
-import { egressRequested, egressSupport, omemInstallDir } from "./sandbox.ts";
+import { omemInstallDir } from "./sandbox.ts";
+import type { egressPolicy } from "./egress-policy.ts";
+import type { Destination } from "./egress-proxy.ts";
 
 const hostScript = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./agent-host.ts" : "./agent-host.js", import.meta.url));
 
@@ -38,15 +40,17 @@ export type HostRow = {
   agent: string; caps: string; system: number; resumed: number; host_pid: number | null; agent_pid: number | null;
   socket: string; key: string; token_hash: string | null; private_tmp: string | null; owner: string;
   created_at: string; updated_at: string;
+  ai: string | null;
+  relay_hash: string | null;
 };
 /** What the host says when omem connects; `turn` only when omem comes back for one. */
 export type HostHello = {
   ok: boolean; error?: string; hostPid?: number; agentPid?: number | null; proxy?: string | null;
-  token?: string | null; stderr?: string;
+  token?: string | null; relayToken?: string | null; stderr?: string;
   turn?: { sessionId: string | null; log: string[]; first: number; delivered: number; done: boolean } | null;
 };
 /** Where a host is started from inside spawn.ts launch: the process's own id, hold and omem's address. */
-export type HostLaunch = { home: string; runId: string; id: string; graceMs: number; upstream?: string; token?: string };
+export type HostLaunch = { home: string; runId: string; id: string; graceMs: number; upstream?: string; token?: string; relayToken?: string; egress?: HostSpec["egress"] };
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const owners = new WeakMap<App, string>();
@@ -131,6 +135,8 @@ export class HostedChild extends EventEmitter {
   /** Left for the next omem (detachHostsForShutdown): nothing more is sent or reported. */
   private inert = false;
   private stopAsked = false;
+  private policy?: ReturnType<typeof egressPolicy>;
+  private policyQueue: { id: number; data: { url: string; body?: string; needsBody?: boolean } & Omit<Destination, "url" | "body"> }[] = [];
 
   constructor(o: { id: string; socket: string; key: string; attach: boolean; stdio?: unknown[] }) {
     super();
@@ -175,6 +181,7 @@ export class HostedChild extends EventEmitter {
       else if (type === FRAME.stderr) this.stderr.write(payload);
       else if (type === FRAME.hello) hello?.(JSON.parse(payload.toString("utf8")));
       else if (type === FRAME.exit) this.gone(JSON.parse(payload.toString("utf8")));
+      else if (type === FRAME.egress) { this.policyQueue.push(JSON.parse(payload.toString("utf8"))); this.answerPolicies(); }
     }));
     sock.on("close", () => { if (!this.inert) this.gone({ error: "Agent 宿主断开" }); });
     sock.write(frame(FRAME.control, JSON.stringify({ op: "hello", key, attach })));
@@ -183,13 +190,25 @@ export class HostedChild extends EventEmitter {
     this.pid = h.agentPid ?? undefined;
     this.hostPid = h.hostPid;
     this.sock = sock;
+    this.answerPolicies();
     for (const f of this.queue.splice(0)) sock.write(f);
     if (this.stopAsked) this.control({ op: "kill" });
     return h;
   }
 
   private control(m: Record<string, unknown>) {
+    if (this.inert || this.exited) return;
     this.sock?.write(frame(FRAME.control, JSON.stringify(m)));
+  }
+
+  setPolicy(policy: ReturnType<typeof egressPolicy>) { this.policy = policy; this.answerPolicies(); }
+  private answerPolicies() {
+    if (!this.policy || !this.sock) return;
+    for (const { id, data } of this.policyQueue.splice(0)) {
+      if (data.needsBody) { this.control({ op: "egress", id, result: { allowed: this.policy.needsBody(new URL(data.url)) } }); continue; }
+      const d = { ...data, url: new URL(data.url), body: data.body ? Buffer.from(data.body, "base64") : undefined };
+      void this.policy.check(d).then(result => this.control({ op: "egress", id, result }), () => this.control({ op: "egress", id, result: { allowed: false, reason: "出网判定失败" } }));
+    }
   }
 
   private gone(info: { code?: number | null; signal?: string | null; error?: string }) {
@@ -220,6 +239,14 @@ export class HostedChild extends EventEmitter {
     live.delete(this);
     this.sock?.end();
   }
+
+  bind(runId: string) { this.control({ op: "bind", runId }); }
+}
+
+/** A warm session starts a new run's turn; its host follows the turn's identity. */
+export function retargetHost(app: App, child: HostedChild, slot: { runId: string; slot: string }) {
+  run(app.db, "update agent_hosts set run_id = ?, slot = ?, updated_at = ? where id = ? and owner = ?", slot.runId, slot.slot, now(), child.id, ownerId(app));
+  child.bind(slot.runId);
 }
 
 /** A restart is coming (cli-main.ts serve): every hosted agent keeps its turn for the omem that comes back. */
@@ -236,7 +263,7 @@ export function startHosted(file: string, args: string[], o: { cwd: string; env:
   const socket = socketPath(dir, h.id);
   const key = randomBytes(24).toString("base64url");
   const env = Object.fromEntries(Object.entries(o.env).filter((e): e is [string, string] => typeof e[1] === "string"));
-  const spec: HostSpec = { lifecycle: o.lifecycle, file, args, cwd: o.cwd, env, socket, key, graceMs: h.graceMs, upstream: h.upstream, token: h.token, fds: o.extra.length, log: join(dir, `${h.id}.log`) };
+  const spec: HostSpec = { lifecycle: o.lifecycle, file, args, cwd: o.cwd, env, socket, key, graceMs: h.graceMs, upstream: h.upstream, token: h.token, relayToken: h.relayToken, egress: h.egress, fds: o.extra.length, log: join(dir, `${h.id}.log`) };
   const specPath = join(dir, `${h.id}.json`);
   writeFileSync(specPath, JSON.stringify(spec), { mode: 0o600 });
   const launcher = spawn(process.execPath, [hostScript, "launch", specPath], { cwd: dir, stdio: ["ignore", "ignore", "ignore", ...o.extra], detached: true, windowsHide: true });
@@ -252,27 +279,25 @@ const keys = new Map<string, string>();
 const sockets = new Map<string, string>();
 
 /**
- * Whether this turn may run under a host, and how. Not for a backend on a key relayed through omem
- * (the relay's token and the model's requests live in this process) or one whose traffic goes through
- * the egress proxy (it lives here too): those start as before and begin again after a restart.
+ * New hosted turns use an HTTP(S) tool base. Stdio MCP bridges use that same base through their env.
+ * The host owns the egress proxy; key relay tokens are restored when the host is claimed.
  */
 export function hostPlan(app: App, profile: AgentProfile, o: { host?: { runId: string; slot: string }; ownSandbox?: unknown; mcp?: { baseUrl: string; token: string } }) {
   if (!o.host || !app.config.agents.restartHold.enabled) return null;
-  if (profile.keyRelay) return null;
-  if (egressRequested(app.config, profile, !!o.ownSandbox) && egressSupport().ok) return null;
-  if (o.mcp && !/^http:\/\//.test(o.mcp.baseUrl)) return null;
+  if (o.mcp && !/^https?:\/\//.test(o.mcp.baseUrl)) return null;
   const launch: HostLaunch = { home: app.home, runId: o.host.runId, id: `h${Date.now().toString(36)}${randomBytes(5).toString("hex")}`, graceMs: hostGraceMs(app), upstream: o.mcp?.baseUrl, token: o.mcp?.token };
   return launch;
 }
 
 /** Record a hosted agent's session once it has one: from now on a restart leaves its turn to the next omem. */
-export function recordHost(app: App, child: HostedChild, slot: { runId: string; slot: string }, s: { profileId: string; cwd: string; sessionId: string; agent: string; caps: unknown; system: boolean; resumed: boolean; token?: string; privateTmp?: string }) {
+export function recordHost(app: App, child: HostedChild, slot: { runId: string; slot: string }, s: { profileId: string; model?: string | null; effort?: string | null; relayToken?: string; cwd: string; sessionId: string; agent: string; caps: unknown; system: boolean; resumed: boolean; token?: string; privateTmp?: string }) {
   const at = now();
   run(app.db, `insert or replace into agent_hosts(id,run_id,slot,profile_id,cwd,session_id,agent,caps,system,resumed,host_pid,agent_pid,socket,key,token_hash,private_tmp,owner,created_at,updated_at)
     values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   child.id, slot.runId, slot.slot, s.profileId, s.cwd, s.sessionId, s.agent, JSON.stringify(s.caps ?? {}), s.system ? 1 : 0, s.resumed ? 1 : 0,
   child.hostPid ?? null, child.pid ?? null, sockets.get(child.id) ?? "", keys.get(child.id) ?? "", s.token ? sha(s.token) : null, s.privateTmp ?? null, ownerId(app), at, at);
   keys.delete(child.id);
+  run(app.db, "update agent_hosts set ai = ?, relay_hash = ? where id = ?", JSON.stringify({ model: s.model ?? null, effort: s.effort ?? null }), s.relayToken ? sha(s.relayToken) : null, child.id);
   sockets.delete(child.id);
   child.once("exit", () => forgetHost(app, child.id));
   protectSession(app, s.sessionId, child.hostPid);
@@ -296,6 +321,12 @@ export async function forgetHost(app: App, id: string) {
   try {
     const status = join(hostDir(app.home), id + ".status");
     if (existsSync(status)) await collectHostStatus(app, status);
+    const usage = join(hostDir(app.home), id + ".egress");
+    if (existsSync(usage)) {
+      const row = one<{ run_id: string }>(app.db, "select run_id from agent_hosts where id = ?", id);
+      if (row) (await import("./egress-run.ts")).summarize(app, row.run_id, JSON.parse(readFileSync(usage, "utf8")));
+      rmSync(usage);
+    }
     run(app.db, "delete from agent_hosts where id = ?", id);
   } catch { return; /* a restarted omem collects the report if the database has closed */ }
   for (const ext of [".json", ".log"]) rmSync(join(hostDir(app.home), id + ext), { force: true });
@@ -305,6 +336,12 @@ function alive(pid: number | null) {
   if (!pid) return false;
   try { process.kill(pid, 0); return true; }
   catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+}
+
+/** Indexed lookup before routing: this AI already owns the running turn. */
+export function heldHost(app: App, slot: { runId: string; slot: string }) {
+  const rows = all<HostRow>(app.db, "select * from agent_hosts where run_id = ? and slot = ? and owner != ? limit 2", slot.runId, slot.slot, ownerId(app));
+  return rows.length === 1 && alive(rows[0].host_pid) ? rows[0] : undefined;
 }
 
 /** Ask a host to stop its agent and exit, through its socket (never by a pid that may have been reused). */
@@ -365,6 +402,19 @@ export async function claimHost(app: App, slot: { runId: string; slot: string },
   child.once("exit", () => forgetHost(app, pick.id));
   protectSession(app, pick.session_id, hello.hostPid);
   return { child, row: pick, hello };
+}
+
+export async function configureHost(app: App, child: HostedChild, profile: AgentProfile, token: string | undefined, relayEvent: (text: string) => void, signal?: AbortSignal, taken?: Attached) {
+  const { toolContextForToken } = await import("./tools.ts");
+  const { backendHosts, egressPolicy } = await import("./egress-policy.ts");
+  const ctx = token && toolContextForToken(app, token);
+  if (ctx) child.setPolicy(egressPolicy(ctx, backendHosts(profile), signal));
+  const relay = taken?.hello.relayToken;
+  if (relay && taken.row.relay_hash === sha(relay)) {
+    const { restoreRelayClient } = await import("../core/ai-relay-addr.ts");
+    const close = restoreRelayClient(profile.id, relay, relayEvent);
+    child.once("exit", close);
+  }
 }
 
 /**

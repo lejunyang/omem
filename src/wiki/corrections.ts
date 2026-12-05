@@ -7,6 +7,7 @@ import { OWNER, scopeFor } from "../core/users.ts";
 import { can } from "../auth/permissions.ts";
 import { HttpError, newId, now, truncate } from "../core/util.ts";
 import { createRun, registerHandler, runUser } from "../agents/runs.ts";
+import { stageResult } from "../agents/stage-results.ts";
 import { search } from "../search/search.ts";
 import { generateWiki, sendPagesBack } from "./generate.ts";
 import { readPage } from "./store.ts";
@@ -96,7 +97,7 @@ registerHandler("wiki-sweep", async (ctx) => {
   if ((allowed && !allowed.includes(c.space_id)) || !can(app, userId, "wiki.write", c.space_id)) throw new HttpError(403, "已不能修改这个空间的 Wiki");
   const original = await settledGeneration(app, String(ctx.run.input.generation), ctx.signal);
   ctx.output({ original: original.report });
-  const candidates = await correctionCandidates(app, c);
+  const candidates = await stageResult(ctx, "wiki/sweep/candidates", "Wiki 回扫范围", () => correctionCandidates(app, c));
   const readSpaces = [c.space_id, ...relatedIds(app, c.space_id).filter((id) => !allowed || allowed.includes(id))];
   const focus = `本人指出过这类错误：${c.wrong} → 应该是 ${c.right}。这一页有没有同样的问题？本次只提交同类问题的 findings，没有同类问题就交空 findings。`;
   const wrong: { slug: string; findings: Finding[] }[] = [];
@@ -118,7 +119,7 @@ registerHandler("wiki-sweep", async (ctx) => {
   }
   let fixed: string[] = [];
   if (wrong.length) {
-    const writes = sendPagesBack(app, { spaceId: c.space_id, pages: wrong, focus: `${focus}\n你负责的是任务开头写的那一页，只修改它名下的问题，其余正确内容保留。`, userId, parentId: ctx.run.id, readable: allowed, notify: false });
+    const writes = await stageResult(ctx, "wiki/sweep/writes", "Wiki 回扫修改批次", async () => sendPagesBack(app, { spaceId: c.space_id, pages: wrong, focus: `${focus}\n你负责的是任务开头写的那一页，只修改它名下的问题，其余正确内容保留。`, userId, parentId: ctx.run.id, readable: allowed, notify: false }));
     ctx.output({ generation: writes.generation, writeRuns: writes.writeRuns, found: wrong.map((p) => p.slug) });
     const g = await settledGeneration(app, writes.generation, ctx.signal);
     fixed = g.pages.filter((p) => {

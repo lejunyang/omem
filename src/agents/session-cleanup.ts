@@ -18,6 +18,7 @@ import { NetworkUnavailableError, networkProfile, networkReason, withNetworkPoli
 import { recordedAccount } from "./accounts.ts";
 import { accountOf } from "./sandbox.ts";
 import { pruneUnusableSessions } from "./person-sessions.ts";
+import type { CloudTurn } from "./dispatch.ts";
 
 type Pending = {
   backend_key: string; session_id: string; transport: string; profile_id: string | null;
@@ -374,11 +375,17 @@ function releaseRetainedSessions(app: App) {
 /** Recorded disposable sessions only; a live omem process retains ownership, including pool idle time. */
 export async function recoverSessionCleanup(app: App, emit: (runId: string | null, e: AgentEvent) => void) {
   releaseRetainedSessions(app);
-  const pending = all<Pending>(app.db, "select * from session_cleanup where ready >= 0 and failed_at is null and retry_at <= ? order by retry_at", now());
+  const pending = all<Pending & { run_status: string | null; run_output: string | null }>(app.db, `select s.*,r.status run_status,r.output run_output from session_cleanup s left join runs r on r.id = s.run_id
+    where s.ready >= 0 and s.failed_at is null and s.retry_at <= ?
+    order by s.retry_at limit 100`, now());
   // One queue per backend, side by side: a slow one (a Doubao CLI delete takes a minute or two) must not
   // hold back the others' sub-second archives. Within a backend, one at a time and at most 20 per sweep.
   const queues = new Map<string, Pending[]>();
   for (const p of pending) {
+    if (p.transport === "doubao" && ["queued", "running"].includes(p.run_status ?? "")) {
+      const turns = json<{ doubaoTurns?: Record<string, CloudTurn> }>(p.run_output, {}).doubaoTurns ?? {};
+      if (Object.values(turns).some(t => t.sessionId === p.session_id && !t.done)) continue;
+    }
     if (!p.ready && alive(p.owner_pid)) continue;
     const queue = queues.get(p.backend_key) ?? [];
     if (queue.length < 20) queues.set(p.backend_key, [...queue, p]);

@@ -1,7 +1,8 @@
 import { one } from "../core/db.ts";
 import { mayStayQuiet, quietReason } from "./quiet.ts";
 import { replyProblem, reviseNote, type ReplyContext } from "./reply-quality.ts";
-import { getRun, setRunOutput, type RunContext } from "./runs.ts";
+import { getRun, isStopping, setRunOutput, type RunContext } from "./runs.ts";
+import { stageResult } from "./stage-results.ts";
 
 /** Tools that arrange for the turn to come back: after one of them “我去看看” is a true statement. */
 const FOLLOW_UP = ["wake", "delegate_code", "continue_code_run", "review_branch", "run_agent", "ask_agent", "ask_user", "generate_wiki", "digest_sources", "split_requirements"];
@@ -19,7 +20,11 @@ function turnContext(ctx: Pick<RunContext, "app" | "run">): ReplyContext {
  * an internal marker, which is never a reply: where nobody waits on the turn that counts as staying
  * quiet. `rerun` gives the agent one more turn in the same session and returns its reply.
  */
-export async function reviseHollow(ctx: Pick<RunContext, "app" | "run" | "event">, draft: string, rerun: (prompt: string) => Promise<string>): Promise<string> {
+export async function reviseHollow(ctx: Pick<RunContext, "app" | "run" | "event"> & Partial<Pick<RunContext, "signal">>, draft: string, rerun: (prompt: string) => Promise<string>): Promise<string> {
+  return stageResult({ ...ctx, signal: ctx.signal ?? new AbortController().signal }, "reply/rewrite", "回复校验", () => rewrite(ctx, draft, rerun));
+}
+
+async function rewrite(ctx: Pick<RunContext, "app" | "run" | "event"> & Partial<Pick<RunContext, "signal">>, draft: string, rerun: (prompt: string) => Promise<string>): Promise<string> {
   const { app } = ctx;
   const runId = ctx.run.id;
   if (!app.config.replies.check || quietReason(app, runId)) return draft;
@@ -32,6 +37,7 @@ export async function reviseHollow(ctx: Pick<RunContext, "app" | "run" | "event"
   try {
     next = (await rerun(reviseNote(problem, quietAllowed))).trim();
   } catch (e) {
+    if (ctx.signal?.aborted || isStopping() || (e as Error).message === "CANCELLED") throw e;
     ctx.event("status", { text: `重写这条回复时出错（${(e as Error).message}），按原样处理` });
   }
   const wentQuiet = !!quietReason(app, runId);

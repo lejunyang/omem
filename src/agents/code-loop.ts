@@ -29,6 +29,7 @@ import { runRole } from "./runner.ts";
 import { addRunEvent, getRun, runUser, setRunOutput, type Run } from "./runs.ts";
 import { reviewWorkspace, workDirOf } from "./workspaces.ts";
 import { designDigest } from "../designs/work.ts";
+import { reviewHeadsOf, sameReviewHeads } from "./review-resume.ts";
 
 /**
  * What happens after a coding round of a delegation driven by tasks (docs/v2/coding-loop.md §4):
@@ -242,11 +243,13 @@ async function planStage(app: App, run: Run, rc: RoundContext, since: Record<str
     reviewCheckFacts(app, run),
     `## 交办任务（本人的原话）\n\n${truncate(String(input.task ?? ""), 6000)}`,
   ].filter(Boolean).join("\n\n");
-  setRunOutput(app, run.id, { reviewPlanDraft: null, reviewStage: "plan" });
+  const previous = getRun(app, run.id).output;
+  setRunOutput(app, run.id, { reviewPlanDraft: previous.reviewStage === "plan" ? previous.reviewPlanDraft ?? null : null, reviewStage: "plan" });
   rc.event("status", { text: "评审负责人决定这次评审看什么" });
   try {
     await runRole(app, {
       role: "review-lead",
+      hostSlot: "review-plan",
       reviewLead: true,
       addTools: ["plan_review"],
       spaceId: run.spaceId!,
@@ -284,8 +287,15 @@ async function stageReview(app: App, run: Run, rc: RoundContext) {
   const w = workState(app, rootId);
   const since = w.stageAt ? headsAt(app, rootId, worktrees, w.stageAt) : undefined;
   const latest = listCheckpoints(app, rootId).at(-1)?.seq ?? 0;
-  const plan = await planStage(app, run, rc, since);
-  setRunOutput(app, run.id, { reviewPlan: plan });
+  const heads = reviewHeadsOf(worktrees);
+  const saved = getRun(app, run.id).output;
+  const samePlan = saved.reviewCheckpoint === latest && sameReviewHeads(saved.reviewPlanHeads, heads);
+  const reuse = saved.reviewPlan && samePlan;
+  if (!samePlan) setRunOutput(app, run.id, { reviewPlan: null, reviewPlanDraft: null, reviewStage: null });
+  setRunOutput(app, run.id, { reviewCheckpoint: latest, reviewPlanHeads: heads });
+  const plan = reuse ? saved.reviewPlan as ReviewPlan : await planStage(app, run, rc, since);
+  if (reuse) rc.event("status", { text: "沿用这一检查点的评审计划" });
+  setRunOutput(app, run.id, { reviewPlan: plan, reviewCheckpoint: latest, reviewPlanHeads: heads });
   const workArrived = () => pendingNotes(app, run.id).length || hasBranchSyncRequests(app, rootId) || listTasks(app, rootId).some(task => ["todo", "coding", "verify", "disputed"].includes(task.state));
   if (workArrived()) return;
   const draft = getRun(app, run.id).output.reviewPlanDraft as { repositoryChecks?: RepositoryCheckChoice[] } | null;
