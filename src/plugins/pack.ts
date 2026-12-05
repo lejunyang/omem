@@ -55,7 +55,7 @@ function secretValues(app: App) {
   };
   Object.values(readKeys(app.home)).forEach(add);
   for (const record of Object.values(readSettingSecrets(app.home)))
-    for (const value of Object.values(record)) if (value) values.add(value);
+    for (const value of Object.values(record)) add(value);
   return [...values];
 }
 
