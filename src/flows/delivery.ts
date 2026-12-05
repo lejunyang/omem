@@ -15,7 +15,7 @@ export function recordFlowPush(app: App, runId: string, actor: string) {
 export function deliveryFacts(app: App, item: Item, since: string, through: string) {
   const stages = all<{ note: string; refs: string }>(app.db, `select note,refs from item_stage_log l where item_id=? and at>? and at<=? and to_state='done' and from_state!='done'
     and not exists (select 1 from runs where id=l.run_id and kind='flow-reconcile') order by id desc limit 8`, item.id, since, through);
-  const pushes = all<{ run_id: string }>(app.db, `select distinct run_id from item_events where item_id=? and kind='git-push' and at>? and at<=? order by id desc limit 8`, item.id, since, through);
+  const pushes = all<{ run_id: string }>(app.db, `select run_id from (select run_id,id,row_number() over (partition by run_id order by at,id) occurrence from item_events where item_id=? and kind='git-push' and at>? and at<=?) pushes where occurrence=1 order by id desc limit 8`, item.id, since, through);
   const approved = deliveryCodeRounds(app, item, since, through, true);
   return [...stages.map(stage => `阶段完成：${stage.note} ${stage.refs}`), ...approved.map(round => `编码第 ${round.round} 轮评审通过：${round.id}`), ...pushes.map(push => `编码交办已推到远端：${push.run_id}`)];
 }

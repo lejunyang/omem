@@ -24,7 +24,7 @@ export function savePage(app: App, input: { pageId?: string; title: string; html
   let id = input.pageId;
   let version = 1;
   if (id) {
-    const last = one<{ user_id: string; version: number }>(app.db, "select user_id, max(version) version from ui_pages where id = ?", id);
+    const last = one<{ user_id: string; version: number }>(app.db, "select user_id, version from ui_pages where id = ? order by version desc limit 1", id);
     if (!last?.version) throw new HttpError(404, `没有交互页 ${id}：新建时不给 page_id`);
     if (last.user_id !== input.userId) throw new HttpError(403, `交互页 ${id} 不是这个人的`);
     version = last.version + 1;

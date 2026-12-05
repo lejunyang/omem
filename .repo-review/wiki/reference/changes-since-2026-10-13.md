@@ -5,6 +5,11 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：PostgreSQL 静态 SQL 类型与脚本检查
+
+- **改了什么**：JSON 数值、绑定值编码、动态路径、布尔聚合、NULL 传播和目录查询补规则；历史迁移由基线替代，运行脚本在隔离 schema 实执行。14 处源语句补 SQLite 改前/改后对照。
+- **从哪读起**：`src/core/sql-dialect/index.ts`、`compat.sql`、`scripts/sql-pg-check.ts`；源语句逐项清单和参数约定在 external-services.md 第 2 步第二轮，回归在 `test/sql-source-equivalence.test.ts`。
+
 ## 2026-12-06：PostgreSQL 普通表正式基线
 
 - **改了什么**：从完整迁移库元数据生成 schema/postgres 的建表、兼容函数和延后对象清单。JSON/时间保持 text，整数与整数布尔保持 bigint，隐含 rowid 带唯一索引；随机默认值使用 122 位熵的 UUID。80 个触发器和 4 张 FTS 定义注明职责和模块。

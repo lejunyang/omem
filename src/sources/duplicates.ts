@@ -124,7 +124,7 @@ function mergePair(app: App, p: Pick<DuplicatePair, "docx" | "wiki">, reason = "
     const left = Number(run(app.db, `delete from ${t} where source_id = ?`, p.docx.id).changes);
     if (n || left) moved[t] = n;
   }
-  const materials = Number(run(app.db, "update or ignore item_materials set ref = ? where kind = 'source' and ref = ?", p.wiki.id, p.docx.id).changes);
+  const materials = Number(run(app.db, "update item_materials set ref = ? where kind = 'source' and ref = ? and not exists (select 1 from item_materials kept where kept.item_id = item_materials.item_id and kept.kind = item_materials.kind and kept.ref = ? and kept.id != item_materials.id)", p.wiki.id, p.docx.id, p.wiki.id).changes);
   if (materials) moved.item_materials = materials;
   run(app.db, "delete from source_routes where source_id = ?", p.docx.id);
   detail.moved = moved;
