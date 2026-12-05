@@ -18,6 +18,9 @@ import TaskBoard from "../components/TaskBoard.vue";
 import ProgressBoard from "../components/ProgressBoard.vue";
 import ContextUsage from "../components/ContextUsage.vue";
 import FirstLookStages from "../components/FirstLookStages.vue";
+import PairScoutSummary from "../components/PairScoutSummary.vue";
+import PairNoteLine from "../components/PairNoteLine.vue";
+import { isPairMeta } from "../lib/pairing";
 import { msText } from "../lib/first-look";
 import { fmtTime, relTime, runKindLabel, runStatusText, state, statusLabel, toast } from "../store";
 import { promptDialog } from "../lib/dialog";
@@ -26,6 +29,8 @@ const route = useRoute();
 const router = useRouter();
 /** Coding and review runs are listed as their work under 编码 → 交办 (views/Code.vue), not one row per round here. */
 const CODE_KINDS = "code,review";
+/** The 帮查 partner and its follow-up hang under the turn they ran beside: their kind is said on the row. */
+const PAIR_KINDS = new Set(["pair-scout", "pair-followup"]);
 const runs = ref<Run[]>([]);
 const total = ref(0);
 // About two screens of rows; scrolling loads more.
@@ -440,6 +445,13 @@ const kindOptions = computed(() => [
           </div>
         </section>
 
+        <section v-if="detail.run.kind === 'pair-scout' && out.pairing" class="card pad block">
+          <div class="section-title">搭档提醒的去向</div>
+          <PairScoutSummary :pairing="out.pairing" />
+        </section>
+        <section v-else-if="isPairMeta(out.pairing) && out.pairing.notes > 0" class="block">
+          <PairNoteLine :pairing="out.pairing" />
+        </section>
         <section v-if="detail.run.kind === 'first-look' && out.stages" class="card pad block">
           <div class="section-title">各层用了多久、结果如何</div>
           <FirstLookStages :stages="out.stages" :outcome="out.outcome" />
@@ -487,7 +499,7 @@ const kindOptions = computed(() => [
         <section v-if="detail.children.length" class="block">
           <div class="section-title">后续任务</div>
           <div class="list">
-            <router-link v-for="c in detail.children" :key="c.id" :to="`/runs/${c.id}`" class="li"><span class="st" :class="c.status" /><span class="grow ellipsis" :title="c.title">{{ c.title }}</span><span class="muted small">{{ statusLabel[c.status] }}</span></router-link>
+            <router-link v-for="c in detail.children" :key="c.id" :to="`/runs/${c.id}`" class="li"><span class="st" :class="c.status" /><span class="grow ellipsis" :title="c.title">{{ c.title }}</span><span v-if="PAIR_KINDS.has(c.kind)" class="child-kind muted small"><Icon :name="c.kind === 'pair-scout' ? 'search' : 'plus'" :size="12" />{{ runKindLabel[c.kind] }}</span><span class="muted small">{{ statusLabel[c.status] }}</span></router-link>
           </div>
         </section>
       </template>
@@ -760,6 +772,13 @@ const kindOptions = computed(() => [
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+}
+.child-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  white-space: nowrap;
 }
 .ctx-steps .li {
   display: flex;
