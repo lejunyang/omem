@@ -97,7 +97,8 @@ import { TAPE_BODY_LIMIT, tapeFilesSchema } from "../evals/tape-files.ts";
 import { liveCommand } from "../evals/live-command.ts";
 import { listNotifications, markRead, notificationHistory } from "../core/notify.ts";
 import { deleteIgnoreRule, listIgnoreRules } from "../core/notify-lessons.ts";
-import { listSchedules, nextRuns, rezoneScheduler, scheduleLabels, triggerSchedule, upsertSchedule } from "../core/scheduler.ts";
+import { defaultSchedule, listSchedules, nextRuns, rezoneScheduler, scheduleLabels, triggerSchedule, upsertSchedule } from "../core/scheduler.ts";
+import { asksBackfillConfig, pendingAsks } from "../search/asks-backfill.ts";
 import { businessOf, createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent, relatedSpaces, relateSpaces, setSpaceParent, spaceFamily, unrelateSpaces, updateSpace } from "../core/spaces.ts";
 import { COMMAND_OUTPUT_LIMIT, HttpError, slugify, useProcessZone, validZone } from "../core/util.ts";
 import { loopbackIp, trustedLocal, viaProxy } from "./origin.ts";
@@ -3428,14 +3429,16 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   server.get("/api/schedules", async req => {
     const visible = accessibleSpaces(app, who(req));
-    const schedules = listSchedules(app).filter(s => !s.spaceId || !visible || visible.includes(s.spaceId));
+    const stored = listSchedules(app);
+    if (!stored.some(s => s.id === "asks-backfill")) stored.push({ ...defaultSchedule("asks-backfill")!, config: asksBackfillConfig.parse({}) });
+    const schedules = stored.filter(s => !s.spaceId || !visible || visible.includes(s.spaceId));
     const next = nextRuns(app);
     return { schedules: schedules.map(s => who(req) === OWNER ? s : { ...s, config: undefined }),
-      next: Object.fromEntries(schedules.map(s => [s.id, next[s.id]])), labels: scheduleLabels };
+      next: Object.fromEntries(schedules.map(s => [s.id, next[s.id] ?? null])), labels: scheduleLabels, pending: pendingAsks(app, visible) };
   });
   server.put("/api/schedules/:id", async (req) => {
     const id = (req.params as { id: string }).id;
-    const existing = listSchedules(app).find((s) => s.id === id);
+    const existing = listSchedules(app).find((s) => s.id === id) ?? (id === "asks-backfill" ? { ...defaultSchedule(id)!, config: asksBackfillConfig.parse({}) } : undefined);
     if (!existing) throw new HttpError(404, "定时任务不存在");
     const b = q(z.object({ cron: z.string().optional(), enabled: z.boolean().optional(), config: z.record(z.string(), z.unknown()).optional() }), req.body);
     if (who(req) !== OWNER) {

@@ -63,6 +63,12 @@ export function listSchedules(app: App) {
   return all<Row>(app.db, "select * from schedules order by id").map(toSchedule);
 }
 
+/** An API can display a built-in task before the scheduler has seeded its row. */
+export function defaultSchedule(id: string): Schedule | undefined {
+  const d = DEFAULTS.find(d => d.id === id);
+  return d ? { id: d.id, kind: d.kind, cron: d.cron, enabled: d.enabled, spaceId: null, config: {}, lastRunAt: null } : undefined;
+}
+
 export function upsertSchedule(app: App, input: Partial<Schedule> & { kind: string; cron: string }) {
   new Cron(input.cron, { paused: true, timezone: app.config.timezone }).stop(); // validates
   const id = input.id ?? newId("sch");
