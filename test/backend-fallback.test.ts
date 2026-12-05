@@ -1,3 +1,5 @@
+import { saveDoubaoToken } from "../src/agents/doubao.ts";
+
 import { threadTurn } from "../src/agents/sessions.ts";
 import { addMessage, createThread, threadMessages } from "../src/agents/threads.ts";
 import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
@@ -48,6 +50,7 @@ it.each([true, false])("skips text-only profiles for item upkeep (cloud primary 
   app.baseUrl = "http://127.0.0.1:1";
   const local = { id: "local", transport: "acp" as const, command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo" }, idleTimeoutMs: 20_000 };
   app.config.agents.profiles = [local, { ...local, id: "cloud", transport: "doubao" }];
+  saveDoubaoToken(app.home, { appId: "fake", accessToken: "fake-token", expiresAt: new Date(Date.now() + 7200_000).toISOString(), savedAt: "" });
   app.config.agents.default = cloudFirst ? "cloud" : "local";
   app.config.agents.fallback = [{ profile: cloudFirst ? "local" : "cloud" }];
   app.config.webUrl = "https://8.8.8.8";
@@ -106,7 +109,7 @@ it("continues a cloud HTTP conversation on the configured fallback after a queue
   confirmProbe(app, "cloud", probe.id);
   const doubao = await import("../src/agents/doubao.ts");
   vi.spyOn(doubao, "doubaoApps").mockResolvedValue([{ appId: "fake", secret: "unused" }]);
-  vi.spyOn(doubao, "doubaoTokenExists").mockReturnValue(true);
+  saveDoubaoToken(app.home, { appId: "fake", accessToken: "fake-token", expiresAt: new Date(Date.now() + 7200_000).toISOString(), savedAt: "" });
   const calls: string[] = [];
   const fake = vi.spyOn(doubao, "runDoubao").mockImplementation(async (profile, req) => {
     calls.push(profile.id);

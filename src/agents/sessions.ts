@@ -1,3 +1,5 @@
+import { backendEligibilityReason } from "./backend-eligibility.ts";
+
 import { recordIncident } from "../core/incidents.ts";
 import { pairSettings, startPair, stopPair } from "./pair-scout.ts";
 import type { BrowserOrigin } from "../remote/browser-tools.ts";
@@ -514,7 +516,6 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const login = aiLoginWait(app, ctx.run.id);
   if (login && (!member || login.userId !== userId)) throw new Error("等待登录的成员已不可用");
   const needsHost = "spec" in actor && !!(actor.spec.cwd || actor.spec.writes);
-  const accepts = (profile: AgentProfile) => !needsHost || hasHostTools(profile);
   const personal = member ? memberThreadAi(app, t, userId) : {};
   // An explicit switch_run_ai replaces a command that was already in the lane.
   const turnAi = !ctx.run.input.ai ? ctx.run.input.turnAi as import("./ai-spec.ts").AiPick | undefined : undefined;
@@ -530,6 +531,8 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const turnClass = unattendedTurn && !(sessionOn && t.settings.autoClass && t.settings.autoClass !== "watch") ? "watch" as const : undefined;
   const scope = actorScope(app, actor, ctx.run.kind, turnClass);
   const classNow = scope?.classId ?? "chat";
+  const eligibility = (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId, classId: classNow, cloud: "spec" in actor ? actor.spec.cloud : undefined, guest: guestTurn });
+  const accepts = (profile: AgentProfile) => !eligibility(profile) && (!needsHost || hasHostTools(profile));
   const classChanged = t.channel === "listen" && !pinned && !!mine?.session && (t.settings.autoClass ?? (turnClass ? "chat" : classNow)) !== classNow;
   const useMemberOrder = member && app.config.agents.members.order.length > 0 && !pinned && !login &&
     !ctx.run.input.ai && scope?.classId !== "coding" && scope?.classId !== "review" && !("spec" in actor && (actor.spec.agent || actor.spec.model || actor.spec.effort));
@@ -548,7 +551,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   // again once one can.
   const needsCommands = !guestTurn && prefersProtectedCommands(app, { classId: scope?.classId, situation: !!situation, parentRunId: ctx.run.parentId });
   const steerCommands = needsCommands && !pinned && !memberOrder && !login;
-  const commandsReady = (p: AgentProfile) => runsProtectedCommands(p) && accepts(p) && !policyReason(scope, p) && !excluded(app, p) && !downReason(app, p) && backendAvailable(p, app.home);
+  const commandsReady = (p: AgentProfile) => runsProtectedCommands(p) && accepts(p) && !policyReason(scope, p) && !excluded(app, p) && !downReason(app, p) && backendAvailable(p, app.home, app, userId);
   const keptWithoutCommands = steerCommands && !!previousAuto && !runsProtectedCommands(resolveRunProfile(app, { actor, profileId: previousAuto.profile, model: previousAuto.model, effort: previousAuto.effort }))
     && failoverProfiles(app, actor, resolveRunProfile(app, { actor }), undefined, member ? userId : undefined, scope ?? null).some(commandsReady);
   // The AI is chosen when the person's own session starts; their later turns keep it (memberAuto / auto).
@@ -582,8 +585,10 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const named = pinned && !member && userId === "owner" && !guestTurn && !ctx.run.input.ai && (turnAi || t.settings.ownerNamedAi) && !messages.some(m => m.meta.speaker);
   if (conflict && named) ctx.event("status", { text: "本人点名，越过了「" + conflict + "」" });
   if (!memberOrder && ((conflict && !named) || !accepts(raw))) {
-    const reason = accepts(raw) ? conflict! : "这个档案需要能访问本机工作区和命令的后端";
-    if (specified || login || (!accepts(raw) && pinned && app.config.agents.routing.pinnedFallback === "never")) throw new Error(reason);
+    const hard = eligibility(raw);
+    const reason = hard ?? (accepts(raw) ? conflict! : "这个档案需要能访问本机工作区和命令的后端");
+    if (hard) ctx.event("status", { text: `跳过后端 ${raw.id}：${hard}` });
+    if (!hard && (specified || login || (!accepts(raw) && pinned && app.config.agents.routing.pinnedFallback === "never"))) throw new Error(reason);
     const next = scopedProfiles(app, scope, failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(accepts), true).find(accepts);
     if (!next && scope?.strict) await waitForPolicy(app, scope, ctx.run.id);
     if (!next) throw new Error(reason);
@@ -605,8 +610,8 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
       }
     }
   }
-  if (!memberOrder && scope?.strict && !named && (!hasRoom(app, raw) || excluded(app, raw) || !backendAvailable(raw, app.home))) {
-    const next = scopedProfiles(app, scope, []).find(p => accepts(p) && hasRoom(app, p) && !excluded(app, p) && backendAvailable(p, app.home));
+  if (!memberOrder && scope?.strict && !named && (!hasRoom(app, raw) || excluded(app, raw) || !backendAvailable(raw, app.home, app, userId))) {
+    const next = scopedProfiles(app, scope, []).find(p => accepts(p) && hasRoom(app, p) && !excluded(app, p) && backendAvailable(p, app.home, app, userId));
     if (!next) await waitForPolicy(app, scope, ctx.run.id);
     if (next) {
       raw = next;
@@ -804,6 +809,7 @@ ${WAKE_NOTE}`
   const canSwitchAccount = (p: AgentProfile) => member && selectedMemberAccount(p)?.holder === "owner" && selectedMemberAccount(p)?.use !== "shared" && !ctx.signal.aborted && !promptOverride && !writeCount();
   const fallback = memberOrder ? memberOrderCandidates(app, userId, memberOrder) : failoverProfiles(app, actor, prep.profile, own, member ? userId : undefined, scope ?? null);
   const chain = distinctProfiles([prep.profile, ...(chosen?.order ?? []), ...fallback]).flatMap((p, i) => {
+    if (eligibility(p)) return [];
     if (i === 0) return [p];
     if (!accepts(p) || policyReason(scope, p)) return [];
     if (!member) return !excluded(app, p) && !accountBlocked(app, userId, p) ? [accountFor(app, userId, p)] : [];
@@ -819,7 +825,7 @@ ${WAKE_NOTE}`
     emit({ type: "status", text: protectedCommandsMissing(p, !steerCommands) });
   };
   const skip = (p: AgentProfile) => excluded(app, p) || !!downReason(app, p);
-  const quotaReady = (p: AgentProfile) => !skip(p) && backendAvailable(p, app.home) && !quotaPressure(app, p).reason;
+  const quotaReady = (p: AgentProfile) => !skip(p) && backendAvailable(p, app.home, app, userId) && !quotaPressure(app, p).reason;
   const quotaWhy = !pinned && !promptOverride && !approvedStep && chain.length > 1 ? quotaPressure(app, prep.profile).reason : null;
   const avoidPrimary = !!quotaWhy && chain.slice(1).some(quotaReady);
   let firstFailure: Error | undefined;
@@ -838,6 +844,7 @@ ${WAKE_NOTE}`
           {
             cwd: prep.cwd,
             runId: ctx.run.id,
+            userId, guest: guestTurn,
             capabilities: prep.capabilities,
             strictSelection: memberOrder ? { model: !!prep.profile.model, effort: !!prep.profile.effort } : specified ? { model: !!choice.model, effort: !!choice.effort } : undefined,
             system: prep.system,
@@ -947,6 +954,7 @@ ${WAKE_NOTE}`
           {
             cwd: curPrep.cwd,
             runId: ctx.run.id,
+            userId, guest: guestTurn,
             capabilities: curPrep.capabilities,
             strictSelection,
             system: curPrep.system,

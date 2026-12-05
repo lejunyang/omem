@@ -3731,8 +3731,13 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const id = (req.params as { id: string }).id;
     const p = allProfiles(app.config).find((x) => x.id === id);
     if (!p) throw new HttpError(404, "没有这个 Agent 配置");
+    if (p.transport === "doubao") {
+      const probe = await probeProfile(p, app, userId);
+      if (!probe.error) saveProbe(app, id, probe, userId === OWNER ? undefined : userId);
+      return probe;
+    }
     if (userId !== OWNER) return { agent: id, ...(cachedProbeViews(app, [id], userId).get(id) ?? { models: [], efforts: [] }), cached: true, readOnly: true };
-    const cached = p.keyModels || p.transport === "doubao" ? null : cachedProbe(app, id);
+    const cached = p.keyModels ? null : cachedProbe(app, id);
     if (cached && !body?.refresh) return { ...cached, cached: true };
     const probe = await probeProfile(p, app);
     if (!probe.error) saveProbe(app, id, probe);
