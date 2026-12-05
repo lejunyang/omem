@@ -2,7 +2,8 @@ import { redactedBodyPaths } from "../shared/bridge-redaction.ts";
 import { redactBody } from "../shared/recording.ts";
 import { requestId } from "./request-id.ts";
 import { gateForm, submitGateForm } from "./gate-form.ts";
-import { GATE_FAILURE, GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, GATE_SYNC, GATE_HANDSHAKE, inactiveGate, parseGateFailure, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type HookGateState } from "../shared/bridge-hook.ts";
+import { createHandshakeDiagnostic } from "./gate-diagnostics.ts";
+import { GATE_FAILURE, GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, GATE_SYNC, GATE_HANDSHAKE, GATE_HANDSHAKE_TIMEOUT, inactiveGate, parseGateFailure, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type HandshakeStage, type HookGateState } from "../shared/bridge-hook.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { needsBridgeJudge } from "../shared/bridge-state.ts";
 
@@ -11,27 +12,55 @@ export function installGateBridge() {
   let state = inactiveGate();
   let generation = 0;
   let synchronizing: Promise<void> | undefined;
+  const diagnostic = createHandshakeDiagnostic();
   const push = () => document.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify(state) }));
+  /** 有界地等后台，失效的 worker 不会占着握手 Promise 让以后保存也无法重新查询。 */
+  async function handshakeMessage(message: object) {
+    let timer!: ReturnType<typeof setTimeout>;
+    try {
+      return await Promise.race([
+        chrome.runtime.sendMessage(message),
+        new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(GATE_HANDSHAKE_TIMEOUT)), 7000); })
+      ]);
+    } finally { clearTimeout(timer); }
+  }
   async function sync() {
     const turn = ++generation;
-    const response = await chrome.runtime.sendMessage({ type: "omem-bridge:hook-state" });
-    if (turn !== generation) return;
-    const next: HookGateState = response?.state ?? inactiveGate();
-    // 只有后台按实际 documentId 确认的文档才能解除启动闸并下发可发送状态。
-    if (!response?.ok || !next.documentId) throw new Error("页面握手失败，请求未发送");
-    if (next.active) {
-      const ready = await chrome.runtime.sendMessage({ type: "omem-bridge:hook-ready", epoch: next.epoch, documentId: next.documentId });
-      if (!ready?.ok) throw new Error("页面握手失败，请求未发送");
+    let stage: HandshakeStage = "hook-state";
+    try {
+      const response = await handshakeMessage({ type: "omem-bridge:hook-state" });
+      if (turn !== generation) return;
+      if (!response?.ok) throw new Error(response?.error ?? "后台没有返回握手状态，请刷新页面后再试");
+      const next: HookGateState = response.state;
+      // 只有后台按实际 documentId 确认的文档才能解除启动闸并下发可发送状态。
+      stage = "document";
+      if (!next?.documentId) throw new Error("扩展没有确认当前页面，请刷新页面后再试");
+      if (next.active) {
+        stage = "hook-ready";
+        const ready = await handshakeMessage({ type: "omem-bridge:hook-ready", epoch: next.epoch, documentId: next.documentId });
+        if (!ready?.ok) throw new Error(ready?.error ?? "助手任务的页面确认失败，请刷新页面后再试");
+      }
+      if (turn !== generation) return;
+      state = next; push();
+    } catch (error) {
+      if (turn === generation) diagnostic(stage, error);
+      throw error;
     }
-    if (turn !== generation) return;
-    state = next; push();
   }
   /** 首次唤醒失败后，下一笔写请求重新问后台；并发请求共用一次握手，不把默认 inactive 当作无任务。 */
   function requestSync() {
-    synchronizing ??= sync().finally(() => { synchronizing = undefined; });
+    if (!synchronizing) {
+      const pending = sync().finally(() => { if (synchronizing === pending) synchronizing = undefined; });
+      synchronizing = pending;
+    }
     return synchronizing;
   }
   document.addEventListener(GATE_HANDSHAKE, () => { void requestSync().catch(() => undefined); });
+  // BFCache 沿用同一份脚本；离开后清掉文档确认，恢复时必须重新问后台，旧回包不能复活旧任务。
+  window.addEventListener("pagehide", () => { ++generation; synchronizing = undefined; state = inactiveGate(); });
+  window.addEventListener("pageshow", event => {
+    if ((event as PageTransitionEvent).persisted) void requestSync().catch(() => undefined);
+  });
   chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     if (message?.type !== GATE_SYNC) return;
     void sync().then(() => reply({ ok: true }), error => reply({ ok: false, error: String(error) }));
@@ -76,7 +105,7 @@ export function installGateBridge() {
   /** 已拦下的表单只恢复原生提交，不再派一次 submit 给页面框架。 */
   async function sendForm(form: HTMLFormElement, submitter: HTMLButtonElement | HTMLInputElement | null, value: ReturnType<typeof gateForm>) {
     const scope = state.documentId ? state : undefined;
-    await initialization;
+    if (!state.documentId) await requestSync();
     if (scope && (scope.active !== state.active || scope.epoch !== state.epoch || scope.documentId !== state.documentId)) throw new Error("页面或任务范围已变化，请求未发送");
     if (!state.documentId) throw new Error("页面握手失败，请求未发送");
     if (JSON.stringify(gateForm(form, submitter)) !== JSON.stringify(value)) throw new Error("等待期间表单已变化，请重新提交");
@@ -105,6 +134,5 @@ export function installGateBridge() {
     event.preventDefault();
     void sendForm(form, submitter, value).catch(error => { failure(error); form.dispatchEvent(new CustomEvent("omem:request-denied", { bubbles: true, detail: String(error) })); });
   });
-  const initialization = requestSync();
-  void initialization.catch(() => { /* 握手失败时未初始化的写请求由各入口明确拒绝。 */ });
+  void requestSync().catch(() => { /* 失败已写入诊断，未初始化的写请求由各入口明确拒绝。 */ });
 }

@@ -1,6 +1,7 @@
 import { requestId } from "./request-id.ts";
 import { gateForm, submitGateForm } from "./gate-form.ts";
-import { GATE_FAILURE, GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, GATE_HANDSHAKE, inactiveGate, type HookGateState } from "../shared/bridge-hook.ts";
+import { createHandshakeDiagnostic } from "./gate-diagnostics.ts";
+import { GATE_FAILURE, GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, GATE_HANDSHAKE, GATE_HANDSHAKE_TIMEOUT, inactiveGate, type HookGateState } from "../shared/bridge-hook.ts";
 import type { BridgeRequest } from "../shared/bridge-protocol.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { needsBridgeJudge } from "../shared/bridge-state.ts";
@@ -11,12 +12,14 @@ export type HookGate = ReturnType<typeof createHookGate>;
 export function createHookGate(mode: "bridge" | "observer" = "bridge") {
   let bridgeRequired = mode === "bridge";
   let state = inactiveGate();
+  const diagnostic = createHandshakeDiagnostic();
   const permits = new Set<{ epoch: string; revoke(): void }>();
-  const readyWaiters = new Set<() => void>();
+  const readyWaiters = new Set<(error?: unknown) => void>();
   const pending = new Map<string, { epoch: string; done(ok: boolean, error?: string): void }>();
   // 离开的文档可能进 BFCache；恢复旧页面也不能继续使用离开前尚未发送的许可。
   window.addEventListener("pagehide", () => {
-    state = { ...state, active: false };
+    state = { ...state, active: false, documentId: undefined };
+    for (const wait of readyWaiters) wait(new Error("原文档已离开，请求未发送"));
     for (const permit of permits) permit.revoke();
     for (const wait of pending.values()) wait.done(false, "原文档已离开，请求未发送");
   });
@@ -57,8 +60,11 @@ export function createHookGate(mode: "bridge" | "observer" = "bridge") {
         clearTimeout(timer); readyWaiters.delete(done); signal?.removeEventListener("abort", stop);
         if (error) reject(error); else resolve();
       };
-      const done = () => finish(); const stop = () => finish(signal!.reason);
-      const timer = setTimeout(() => finish(new Error("页面握手超时，请求未发送")), 7000);
+      const done = (error?: unknown) => finish(error); const stop = () => finish(signal!.reason);
+      const timer = setTimeout(() => {
+        diagnostic("timeout", GATE_HANDSHAKE_TIMEOUT);
+        finish(new Error(GATE_HANDSHAKE_TIMEOUT));
+      }, 7000);
       readyWaiters.add(done); signal?.addEventListener("abort", stop, { once: true });
       if (signal?.aborted) stop();
       else document.dispatchEvent(new Event(GATE_HANDSHAKE));

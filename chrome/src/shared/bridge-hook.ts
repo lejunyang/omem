@@ -9,6 +9,18 @@ export const GATE_SEND_REPLY = "omem:gate-send-reply";
 export const GATE_OBSERVED = "omem:gate-observed";
 export const GATE_SYNC = "omem-bridge:gate-sync";
 export const GATE_HANDSHAKE = "omem:gate-handshake";
+export const GATE_HANDSHAKE_FAILURE = "omem:gate-handshake-failure";
+export const GATE_HANDSHAKE_TIMEOUT = "omem 扩展没响应，刷新页面后再试";
+export type HandshakeStage = "hook-state" | "document" | "hook-ready" | "timeout";
+/** 诊断事件也是页面材料：只接受固定阶段和有界错误，不执行其中的内容。 */
+export function parseHandshakeFailure(raw: unknown): { stage: HandshakeStage; error: string } | null {
+  if (typeof raw !== "string" || raw.length > 5000) return null;
+  try {
+    const v = JSON.parse(raw);
+    return v && ["hook-state", "document", "hook-ready", "timeout"].includes(v.stage) && typeof v.error === "string" && v.error.length <= 2000
+      ? { stage: v.stage, error: v.error } : null;
+  } catch { return null; }
+}
 export interface HookGateState { active: boolean; expiresAt: number; sites: string[]; watch: BridgeWatch; epoch: string; documentId?: string }
 export const inactiveGate = (): HookGateState => ({ active: false, expiresAt: 0, sites: [], watch: { revision: "", watch: [], siteWriteMethods: [] }, epoch: "" });
 export interface HookGateRequest extends BridgeRequest { id: string; epoch: string }

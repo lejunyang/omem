@@ -1,5 +1,6 @@
 import { DIAGNOSTIC_READY, DIAGNOSTIC_CHANGED, DIAGNOSTIC_CONSOLE_OFF, DIAGNOSTIC_CONSOLE_ON } from "../../shared/diagnostic-console";
 import { parseV8Stack } from "../../shared/page-hook-protocol";
+import { GATE_HANDSHAKE_FAILURE, parseHandshakeFailure } from "../../shared/bridge-hook.ts";
 
 interface RuntimeEntry {
   type: "error" | "unhandledrejection" | "resource" | "console.warn" | "console.error";
@@ -92,6 +93,11 @@ export function installRuntimeBuffer(late: boolean): void {
     if (group.length > (isConsole ? 50 : 20)) entries.splice(entries.indexOf(group[0]), 1);
     document.dispatchEvent(new Event(DIAGNOSTIC_CHANGED));
   }
+  // 保存失败通常被页面捕获，不能指望 unhandledrejection；扩展失效时 MAIN 仍能留下超时记录。
+  document.addEventListener(GATE_HANDSHAKE_FAILURE, event => observe(() => {
+    const failure = parseHandshakeFailure((event as CustomEvent).detail);
+    if (failure) add({ type: "error", at: Date.now(), message: `omem 握手失败（${failure.stage}）：${failure.error}`.slice(0, MESSAGE_LIMIT) });
+  }));
 
   window.addEventListener("error", (event: Event) => observe(() => {
     const at = Date.now();

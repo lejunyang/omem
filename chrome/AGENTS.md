@@ -86,6 +86,7 @@
 - 任务 fetch 与异步 XHR 的原生发送统一走 `inject/hook-send.ts`，Mock 透传也用它；许可重查后 manual 发送，重定向通过原请求完成错误报告。XHR 的下载状态 / 事件在 `hook-xhr-response.ts`；不能可靠保留的上传、显式凭据及 XML 专有语义在发送前拒绝，手动请求保留原路径。
 - `page-hook.ts` 与隔离桥成对注册，`page-hook-observer.ts` 只供 DevTools 调用栈补注入，两者共用 `hook-install.ts`。观察入口不等待不存在的文档握手；任务入口可升级已有钩子，不能降级。
 - 新文档写请求先等 documentId 握手（最多 7 秒）。后台无租约时直接返回当前文档无任务，不依赖 omem 连接；只有这份明确回包可放行手动请求，默认 inactive 不代表无任务。首次握手失败后，下一笔写请求重新查询后台。许可及发送范围仍绑定该文档，hook-ready 携带后台返回的 documentId，后台与 sender.documentId 核对后才解除任务启动阻断。
+- 握手失败与恢复：后台七秒不响应时提示“omem 扩展没响应，刷新页面后再试”；状态查询、文档编号、启动确认和超时的失败进入现有诊断报错缓冲。BFCache 恢复重新握手，旧许可不复活。
 - CDP 开启时拒绝助手任务，不能借它跳过请求判定。后台临时 DNR 规则只用 1600000–1699999 号段。
 - 界面只读 `omem-bridge:` 消息（纯函数 `shared/bridge-view.ts`，状态 `shared/use-bridge-state.ts`），不改上面三个后台文件；侧边栏的长连接只在壳里连一次（`sidepanel/use-bridge.ts` 的 `provideBridge`），popup 和管理页不连（它们开着不算侧边栏开着）。后台还没给的字段（回放、记录的依据、待批准的请求内容）界面按“有就显示”读，字段名写在设计文档里。
 - 页面顶部的胶囊：`background/agent-capsule-service.ts` 听 `omem.bridge.session` 的变化，只在任务的标签页、名单内的页面上注入 `inject/agent-capsule.js`；胶囊上的按钮发 `omem-act:capsule`（只认任务自己的标签页，只能暂停、继续、停下）。
