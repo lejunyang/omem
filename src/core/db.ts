@@ -3158,6 +3158,17 @@ export const migrations: readonly string[] = [
    drop index web_research_delivery;
    create index web_research_delivery on web_research_tasks(next_delivery_at,updated_at)
      where delivered_at is null and delivery_cancelled_at is null and status in ('completed','failed','timeout');`,
+  `create table pair_looks (
+    id text primary key, at text not null, run_id text not null, look_no integer not null,
+    watch_run_id text unique, conversation_id text not null, elapsed_ms integer not null, tool_calls integer not null,
+    signals text not null, verdict text check(verdict in ('ok','nudge','ask-owner')),
+    text text not null default '', suggestion text not null default '', basis text not null default '', options text not null default '[]',
+    state text not null default 'recorded' check(state in ('recorded','queued','delivered')),
+    delivered_at text, ask_id text, owner_choice text check(owner_choice in ('continue','suggestion','stop')),
+    skip_reason text, skip_detail text, unique(run_id,look_no)
+  );
+  create index pair_looks_at on pair_looks(at);
+  create index pair_looks_watch on pair_looks(watch_run_id);`,
   `alter table session_cleanup add column user_id text not null default 'owner';`,
   `alter table session_cleanup add column reply_id text;
    alter table session_cleanup add column reply_run_id text;

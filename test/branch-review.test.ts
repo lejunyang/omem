@@ -10,7 +10,8 @@ import { __testHandlers, addRunEvent, cancelRun, createRun, getRun, listRuns, ru
 import { createThread } from "../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { branchIndexes, indexBranch, sweepWorktreeSpaces } from "../src/agents/worktree-index.ts";
-import { run } from "../src/core/db.ts";
+import { one, run } from "../src/core/db.ts";
+import { getSource, upsertSource } from "../src/sources/store.ts";
 import { listBranches, resolveRef } from "../src/core/git.ts";
 import { createSpace, getSpace, updateSpace } from "../src/core/spaces.ts";
 import { managedSlot } from "../src/agents/workspaces.ts";
@@ -103,11 +104,60 @@ describe("branches of a repository space", () => {
     expect(moved.refreshed).toBe(true);
     expect(moved.commit).not.toBe(first.commit);
     expect((await search(app, "movedOn", { spaces: ["shop-api", moved.space] })).some((h) => h.spaceId === moved.space)).toBe(true);
+    const oldId = sourceAt(moved.space, "refund.ts")!.id;
     git("branch", "-q", "-D", "tmp/old");
     sweepWorktreeSpaces(app);
     expect(branchIndexes(app, "shop-api").map((s) => s.settings.branch)).toEqual(["feature/refund"]);
+    // Never merged: its copies are gone, ids and all.
+    expect(() => getSource(app, oldId)).toThrow(/原件不存在/);
+  });
+
+  it("once a branch is merged into its base, citations of its copies resolve to the repository's files", async () => {
+    // Merged into a base of their own (tmp/base), so main and the repository's other files stay as the other tests expect.
+    git("checkout", "-q", "-b", "tmp/base", "main");
+    commit({ "fees.ts": "export function fee() {\n  return 0;\n}\n" }, "基线上的文件");
+    git("checkout", "-q", "main");
+    const branch = (name: string, files: Record<string, string>) => {
+      git("checkout", "-q", "-b", name, "tmp/base");
+      commit(files, `改 ${name}`);
+      git("checkout", "-q", "main");
+    };
+    const merge = async (name: string, files: string[]) => {
+      git("checkout", "-q", "tmp/base");
+      git("merge", "-q", "--no-ff", "-m", `合并 ${name}`, name);
+      // The repository's index has the merged files (its baseline caught up).
+      for (const f of files) upsertSource(app, { spaceId: "shop-api", kind: "code", uri: f, title: f, text: readFileSync(join(dir, f), "utf8") });
+      git("checkout", "-q", "main");
+    };
+    // Re-read after the merge: the copies become aliases of the repository's files.
+    branch("tmp/merged", { "fees.ts": "export function fee() {\n  return 'mergedFee';\n}\n", "merged.ts": "export const mergedOnly = 1;\n" });
+    const idx = await indexBranch(app, "shop-api", "tmp/merged", { base: "tmp/base" });
+    const refund = sourceAt(idx.space, "fees.ts")!;
+    const added = sourceAt(idx.space, "merged.ts")!;
+    const note = run(app.db, "insert into source_notes(source_id, line_start, line_end, kind, note, by, created_at) values(?, 2, 2, 'key', '退款金额', 'agent', ?)", refund.id, new Date().toISOString());
+    await merge("tmp/merged", ["fees.ts", "merged.ts"]);
+    const again = await indexBranch(app, "shop-api", "tmp/merged");
+    expect(again).toMatchObject({ refreshed: true, files: 0 });
+    expect(sourceAt(idx.space, "fees.ts")).toBeUndefined();
+    for (const [old, uri] of [[refund.id, "fees.ts"], [added.id, "merged.ts"]]) expect(getSource(app, old)).toMatchObject({ spaceId: "shop-api", uri });
+    const alias = JSON.parse(one<{ detail: string }>(app.db, "select detail from source_aliases where alias_id = ?", refund.id)!.detail);
+    expect(alias).toMatchObject({ commit: idx.commit, uri: "fees.ts" });
+    // Notes on the copy moved with it, to the same passage in the repository's file.
+    expect(one(app.db, "select source_id sourceId, line_start lineStart from source_notes where id = ?", Number(note.lastInsertRowid))).toEqual({ sourceId: getSource(app, refund.id).id, lineStart: 2 });
+
+    // Merged and deleted before anyone re-read it: dropping the index does the same.
+    branch("tmp/gone", { "gone.ts": "export const goneSoon = 1;\n" });
+    const gone = await indexBranch(app, "shop-api", "tmp/gone", { base: "tmp/base" });
+    const copy = sourceAt(gone.space, "gone.ts")!;
+    await merge("tmp/gone", ["gone.ts"]);
+    git("branch", "-q", "-D", "tmp/gone");
+    sweepWorktreeSpaces(app);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(getSource(app, copy.id)).toMatchObject({ spaceId: "shop-api", uri: "gone.ts" });
+    expect(branchIndexes(app, "shop-api").map((s) => s.settings.branch).sort()).toEqual(["feature/refund", "tmp/merged"]);
   });
 });
+const sourceAt = (space: string, uri: string) => one<{ id: string }>(app.db, "select id from sources where space_id = ? and uri = ?", space, uri);
 
 describe("reviewing an existing branch", () => {
   const fake = () => {
