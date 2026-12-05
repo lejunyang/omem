@@ -3,7 +3,7 @@ import { computed, watch } from "vue";
 import { toast } from "../../store";
 import { useBackends, useSettings } from "./ctx";
 import ReplaySettings from "../../components/ReplaySettings.vue";
-import PairScoutSettings from "../../components/PairScoutSettings.vue";
+import PairSettings from "../../components/PairSettings.vue";
 import SetGate from "../../components/SetGate.vue";
 import { hasPerm } from "../../lib/caps";
 import { state } from "../../store";
@@ -59,7 +59,7 @@ function auditNumber(event: Event, key: string, max: number, percentage = false)
         <UiSegmented :model-value="config.quality.audit.fix" size="sm" aria-label="抽检后交回修改" :options="[{ value: 'off', label: '不交回' }, { value: 'wrong', label: '有事实问题的' }, { value: 'all', label: '写法问题也交回' }]" @change="(v) => saveAudit({ fix: v })" />
       </SetRow>
     </SetCard>
-    <PairScoutSettings />
+    <PairSettings />
     <SetGate v-if="config.replay && hasPerm('agents.manage')" :keys="['replay']"><ReplaySettings id="set-replay" :value="config.replay" :backends="profileOptions" :model-options="modelOptionsFor" @save="(replay, note) => saveConfig({ replay }, note)" /></SetGate>
   </div>
 </template>

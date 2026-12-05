@@ -1,5 +1,5 @@
 ---
-description: 交卷检查搭档
+description: 交卷检查的 Pair
 writes: false
 tools: [search, recall, read_page, read_source, read_profile, pair_progress, pair_verdict]
 ---

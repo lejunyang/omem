@@ -20,7 +20,10 @@ import ContextUsage from "../components/ContextUsage.vue";
 import FirstLookStages from "../components/FirstLookStages.vue";
 import PairScoutSummary from "../components/PairScoutSummary.vue";
 import PairNoteLine from "../components/PairNoteLine.vue";
-import { isPairMeta } from "../lib/pairing";
+import PairCheckSummary from "../components/PairCheckSummary.vue";
+import PairWatchSummary from "../components/PairWatchSummary.vue";
+import PairDoubleSummary from "../components/PairDoubleSummary.vue";
+import { isPairMeta, pairLineShown } from "../lib/pairing";
 import { msText } from "../lib/first-look";
 import { fmtTime, relTime, runKindLabel, runStatusText, state, statusLabel, toast } from "../store";
 import { promptDialog } from "../lib/dialog";
@@ -29,8 +32,11 @@ const route = useRoute();
 const router = useRouter();
 /** Coding and review runs are listed as their work under 编码 → 交办 (views/Code.vue), not one row per round here. */
 const CODE_KINDS = "code,review";
-/** The 帮查 partner and its follow-up hang under the turn they ran beside: their kind is said on the row. */
-const PAIR_KINDS = new Set(["pair-scout", "pair-followup"]);
+/** Pair's runs hang under the turn they ran beside: their kind is said on the row (双答's merge is a `pair-followup` with `pairMerge`). */
+const PAIR_KINDS = new Set(["pair-scout", "pair-check", "pair-watch", "pair-second", "pair-followup"]);
+const PAIR_ICONS: Record<string, string> = { "pair-scout": "search", "pair-check": "check", "pair-watch": "eye", "pair-second": "layers", "pair-followup": "plus" };
+const isMerge = (r: Run) => r.kind === "pair-followup" && !!(r.input as { pairMerge?: boolean } | undefined)?.pairMerge;
+const childKind = (r: Run) => isMerge(r) ? { icon: "layers", label: "Pair 双答合成" } : { icon: PAIR_ICONS[r.kind] ?? "plus", label: runKindLabel[r.kind] ?? r.kind };
 const runs = ref<Run[]>([]);
 const total = ref(0);
 // About two screens of rows; scrolling loads more.
@@ -449,9 +455,27 @@ const kindOptions = computed(() => [
           <div class="section-title">Pair 提醒的去向</div>
           <PairScoutSummary :pairing="out.pairing" />
         </section>
-        <section v-else-if="isPairMeta(out.pairing) && out.pairing.notes > 0" class="block">
-          <PairNoteLine :pairing="out.pairing" />
+        <section v-else-if="detail.run.kind === 'pair-check' && out.pairing" class="card pad block">
+          <div class="section-title">Pair 交卷检查的清单</div>
+          <PairCheckSummary :pairing="out.pairing" :space="detail.run.spaceId ?? undefined" />
         </section>
+        <section v-else-if="detail.run.kind === 'pair-watch'" class="card pad block">
+          <div class="section-title">Pair 这一次看到的进展</div>
+          <PairWatchSummary :input="detail.run.input ?? {}" :pairing="out.pairing" :space="detail.run.spaceId ?? undefined" />
+        </section>
+        <section v-else-if="(detail.run.kind === 'pair-second' || isMerge(detail.run)) && out.pairing?.double" class="card pad block">
+          <div class="section-title">{{ detail.run.kind === "pair-second" ? "Pair 双答：这是第二个回答" : "Pair 双答：核对和合成" }}</div>
+          <PairDoubleSummary :double="out.pairing.double" :here="detail.run.kind === 'pair-second' ? 'second' : 'merge'" :second-elapsed-ms="out.secondElapsedMs" />
+        </section>
+        <template v-else-if="isPairMeta(out.pairing)">
+          <section v-if="pairLineShown(out.pairing)" class="block">
+            <PairNoteLine :pairing="out.pairing" />
+          </section>
+          <section v-if="out.pairing.double && detail.run.kind !== 'pair-followup'" class="card pad block">
+            <div class="section-title">Pair 双答</div>
+            <PairDoubleSummary :double="out.pairing.double" here="turn" />
+          </section>
+        </template>
         <section v-if="detail.run.kind === 'first-look' && out.stages" class="card pad block">
           <div class="section-title">各层用了多久、结果如何</div>
           <FirstLookStages :stages="out.stages" :outcome="out.outcome" />
@@ -499,7 +523,7 @@ const kindOptions = computed(() => [
         <section v-if="detail.children.length" class="block">
           <div class="section-title">后续任务</div>
           <div class="list">
-            <router-link v-for="c in detail.children" :key="c.id" :to="`/runs/${c.id}`" class="li"><span class="st" :class="c.status" /><span class="grow ellipsis" :title="c.title">{{ c.title }}</span><span v-if="PAIR_KINDS.has(c.kind)" class="child-kind muted small"><Icon :name="c.kind === 'pair-scout' ? 'search' : 'plus'" :size="12" />{{ runKindLabel[c.kind] }}</span><span class="muted small">{{ statusLabel[c.status] }}</span></router-link>
+            <router-link v-for="c in detail.children" :key="c.id" :to="`/runs/${c.id}`" class="li"><span class="st" :class="c.status" /><span class="grow ellipsis" :title="c.title">{{ c.title }}</span><span v-if="PAIR_KINDS.has(c.kind)" class="child-kind muted small"><Icon :name="childKind(c).icon" :size="12" />{{ childKind(c).label }}</span><span class="muted small">{{ statusLabel[c.status] }}</span></router-link>
           </div>
         </section>
       </template>
