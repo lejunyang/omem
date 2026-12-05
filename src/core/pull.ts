@@ -1,5 +1,8 @@
 import { recordIncident } from "./incidents.ts";
 import { providerDeviceTables } from "../items/provider-schema.ts";
+import { listPlugins } from "../plugins/registry.ts";
+import { changedTelemetryDestination } from "../plugins/telemetry-destinations.ts";
+import { OWNER } from "./users.ts";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -243,6 +246,11 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
   // A dry run never fetches into existing checkouts or restores files.
   const { paths, copies } = opts.dryRun ? { paths: new Map<string, string>(), copies: [] } : installRepositories(app.home, db, dir, log);
   const prepared = prepareData(db, dir, paths);
+  const destinations = opts.dryRun ? [] : listPlugins().flatMap(plugin => {
+    const declared = plugin.manifest.permissions.telemetry;
+    return declared?.sendsTo.some(entry => entry.startsWith("setting:"))
+      ? [{ plugin, declared, before: plugin.env.settings(app, OWNER) }] : [];
+  });
   db.prepare("attach database ? as r").run(prepared.databasePath);
   try {
     tx(db, () => {
@@ -359,6 +367,8 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
   } catch (e) { if (!(e instanceof DryRun)) { recordIncident(app, { area: "sync", code: "merge-failed", severity: "error", message: String(e) }); throw e; } }
   finally { db.exec("detach database r"); }
   if (!opts.dryRun) {
+    for (const { plugin, declared, before } of destinations)
+      changedTelemetryDestination(app, plugin.manifest.id, plugin.manifest.name, declared, OWNER, before, plugin.env.settings(app, OWNER));
     rewriteLibrary(lib, prepared, paths);
     report.wiki = mergeWikiFiles(app, lib, log, !!opts.preferRemote);
     for (const s of listSpaces(app)) syncWiki(app, s.id);
