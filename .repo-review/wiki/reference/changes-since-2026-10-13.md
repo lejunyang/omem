@@ -13,7 +13,7 @@ researcher 按 research 技能调查，run_agent 可直接交办这个内置角�
 
 ## 2026-12-05：异步深度调研与恢复轮询
 
-web_research 接入四家提供方，任务编号与预算预留先落本机表。按索引每批最多 4 条轮询，重启后接着查；报告按固定 work/research 路径写原件，完成、失败、超时都交回发起会话或运行。结果交回与标记在事务中登记，失败可重试。Gemini 复用 AI 提供方里的 Google 密钥。
+web_research 接入四家提供方，任务编号与预算预留先落本机表。按索引每批最多 4 条轮询，重启后接着查；报告按固定 work/research 路径写原件，完成、失败、超时都交回发起会话或运行。工作空间与发起会话可不同：分别核验报告编辑权限、原运行和原会话的用户及访问范围。结果交回与标记在事务中登记，失败可重试。Gemini 复用 AI 提供方里的 Google 密钥。
 
 先读 `src/web/research.ts`，官方契约在 `src/web/providers/`，预算和接口见 `docs/v2/web-research.md`。Exa 用当前 Agent Runs 与固定 effort；Tavily 用最高 credits 预留。Gemini 按 $5 估算，实际账单可能更高。测试从 `test/web-research-providers.test.ts`、`test/web-research.test.ts` 读起。
 

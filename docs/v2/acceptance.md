@@ -10,6 +10,7 @@
 | web-p2-timeout | 令任务超过等待时限；令提供方失败 | 状态为 timeout/failed，发起会话收到说明 |
 | web-p2-budget | 单次超过上限、并发发起使月预算超上限 | 请求前事务拦截；返回 ask_user 提示 |
 | web-p2-scope | 拦词、成员 off/search/all、访客、跨用户与跨空间查状态 | 拦词不外发；只有 all 档成员可发起；任务与报告范围不扩大 |
+| web-p2-cross-space | 在个人会话用 run_agent 将 researcher 交到项目空间，再通过 web_research 发起；另测跨用户、无权限的原运行、原会话与报告空间 | 报告写入项目空间，续回 researcher 后交回个人会话；无权请求在外发前拒绝 |
 | web-p2-role | 加载 researcher；通过 run_agent 派给它；尝试派宿主专用角色 | research 技能与 web/read 工具齐全；按调用者工具、空间和成员权限裁剪；专用角色不独立交办 |
 | web-p2-command | /调研 问题；执行工作轮并完成跟进报告；重复提交报告 | 创建 active 长任务与 researcher 工作轮，进度链接有效；最终报告只交回发起会话一次 |
 | web-p2-resume-role | researcher 调 web_research 后结束；完成轮询；等待期间尝试交完成报告 | 续给 researcher 并继承工具与空间范围；工作板记录续轮与预算；外部任务未交回时长任务不能提前完成 |

@@ -21,6 +21,8 @@ import { loadRole, prepareRun } from "../src/agents/runner.ts";
 import { callTool, revokeToolToken } from "../src/agents/tools.ts";
 import { roleGroupOf } from "../src/core/config.ts";
 import { setWebKey } from "../src/web/keys.ts";
+import { researchStatus } from "../src/web/research.ts";
+import { sourceText } from "../src/sources/store.ts";
 const apps: ReturnType<typeof testApp>[] = [];
 function setup() {
   const app = testApp(); apps.push(app); app.baseUrl = "http://127.0.0.1:4317";
@@ -100,6 +102,35 @@ describe("researcher role and command", () => {
     expect(all(app.db, "select id from runs where kind='wake' and parent_id=?", origin.id)).toHaveLength(0);
     await pollWebResearch(app);
     expect(all(app.db, "select id from runs where parent_id=? and kind='agent'", origin.id)).toHaveLength(1);
+  });
+  it("delegates from personal to a project, writes the report there and returns through researcher to the original conversation", async () => {
+    const app = setup(); createSpace(app, { id: "project-a", name: "Project A" });
+    app.config.web.search.providers = [{ id: "exa", enabled: true }]; setWebKey(app.home, "exa", "fake-key");
+    const root = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
+    const ask = createRun(app, { kind: "ask", title: "Question", spaceId: "personal", input: { conversationId: root.id } });
+    const ctx = { app, runId: ask.id, spaceId: "personal", spaces: ["personal", "project-a"], writable: ["personal", "project-a"],
+      tools: new Set(["run_agent", "web_research", "read_source"]), actor: "agent" as const, role: "assistant", userId: "owner" };
+    expect((await callTool(ctx, "run_agent", { name: "researcher", space: "project-a", task: "Compare databases" })).isError).toBe(false);
+    const worker = getRun(app, one<{ id: string }>(app.db, "select id from runs where parent_id=? and kind='agent'", ask.id)!.id);
+    expect(worker).toMatchObject({ spaceId: "project-a", input: { threadId: root.id } });
+    setWebFetchForTests(async () => Response.json({ id: "remote-1" }));
+    const started = await callTool({ ...ctx, runId: worker.id, spaceId: "project-a", role: "researcher" }, "web_research", { question: "Compare databases" });
+    expect(started.isError).toBe(false);
+    const id = one<{ id: string }>(app.db, "select id from web_research_tasks")!.id;
+    run(app.db, "update runs set status='done' where id in (?,?)", ask.id, worker.id);
+    run(app.db, "update web_research_tasks set next_poll_at='2000-01-01' where id=?", id);
+    setWebFetchForTests(async () => Response.json({ status: "completed", output: { text: "Database comparison", grounding: [] } }));
+    await pollWebResearch(app);
+    const done = researchStatus(app, id);
+    expect(done).toMatchObject({ space: "project-a", threadId: root.id, status: "completed", deliveredAt: expect.any(String) });
+    expect(one<{ space_id: string }>(app.db, "select space_id from sources where id=?", done.reportId!)!.space_id).toBe("project-a");
+    expect(sourceText(app, done.reportId!)).toContain("Database comparison");
+    const resumed = getRun(app, one<{ id: string }>(app.db, "select id from runs where parent_id=? and kind='agent'", worker.id)!.id);
+    expect(resumed).toMatchObject({ spaceId: "project-a", input: { spec: "researcher", threadId: root.id, resumeFromRun: worker.id,
+      assistantScope: worker.input.assistantScope, denyTools: expect.arrayContaining(["write_page"]) } });
+    vi.spyOn(runner, "runRole").mockResolvedValue({ text: "数据库比较结论", profileId: "demo", ai: { profile: "demo" }, agent: "demo", stopReason: "end_turn" });
+    await handlers.get("agent")!({ app, run: resumed, signal: new AbortController().signal, event: () => {}, output: () => {} });
+    expect(one<{ text: string }>(app.db, "select text from messages where conversation_id=? and json_extract(meta,'$.runId')=?", root.id, resumed.id)!.text).toContain("数据库比较结论");
   });
   it("waits for the specialist to finish before resuming async research and charges the resumed work round", async () => {
     const app = setup(); app.config.web.search.providers = [{ id: "exa", enabled: true }]; setWebKey(app.home, "exa", "fake-key");
