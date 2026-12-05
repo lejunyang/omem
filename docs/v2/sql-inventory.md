@@ -2,21 +2,21 @@
 
 由 `node scripts/sql-inventory.ts` 生成。扫描 `src/`、`plugins/`、`packages/` 的非测试 TypeScript，不连接数据库。逐条 JSON 用 `--json <路径>` 导出，不提交。
 
-共 **5387** 个 SQL 执行点或迁移项，涉及 **474** 个文件；静态 **4778**（88.7%），动态 **609**（11.3%）。扫描 811 个文件。SQL 参数入口：`all`、`one`、`run`。
+共 **5403** 个 SQL 执行点或迁移项，涉及 **478** 个文件；静态 **4783**（88.5%），动态 **620**（11.5%）。扫描 818 个文件。SQL 参数入口：`stmt`、`iterate`、`exec`、`sqliteAll`、`sqliteOne`、`sqliteRun`、`sqliteExec`、`all`、`one`、`run`。
 
 执行点按调用位置和迁移数组元素计，不按运行次数，也不把一个 exec/迁移里的多条 SQL 拆开。变量传入即算动态，即使能追到字符串初始化；插值统一记为 `${…}`，额外保留可见静态片段。
 
-方言基线按来源计数：共 **5316** 个像 SQL 的字符串或模板字面量，涉及 **482** 个文件。每种写法在同一个字面量内只计一次，同一来源被多个执行点使用也只计一次；不同位置的相同文本分别计数。数组元素、push、join、对象字段和函数返回值中的 SQL 片段均在自身位置识别，不依赖执行点追踪。
+方言基线按来源计数：共 **5324** 个像 SQL 的字符串或模板字面量，涉及 **486** 个文件。每种写法在同一个字面量内只计一次，同一来源被多个执行点使用也只计一次；不同位置的相同文本分别计数。数组元素、push、join、对象字段和函数返回值中的 SQL 片段均在自身位置识别，不依赖执行点追踪。
 
 直接 prepare/exec 包含 db.ts 内的参数转发和迁移派发。SQL 参数还沿自定义转发函数追到调用方，带 sql 的类型化任务对象也纳入清点，因此同一执行链可以有多个位置。嵌入的 node:sqlite 子进程脚本另经 AST 扫描，标记 embedded；迁移的 map/join 保留生成模板而不执行代码。
 
-静态、无已识别方言且为 DML 的“只换占位符”候选 **3312**（61.5%）。这是语法筛选估计，类型、排序和数据库语义仍需目标库预编译与回归；动态语句不会被判为完全标准。
+静态、无已识别方言且为 DML 的“只换占位符”候选 **3328**（61.6%）。这是语法筛选估计，类型、排序和数据库语义仍需目标库预编译与回归；动态语句不会被判为完全标准。
 
 ## 按顶层目录
 
 | 目录 | 语句 | 静态 | 动态 | 文件 |
 | --- | ---: | ---: | ---: | ---: |
-| src | 5387 | 4778 | 609 | 474 |
+| src | 5403 | 4783 | 620 | 478 |
 | plugins | 0 | 0 | 0 | 0 |
 | packages | 0 | 0 | 0 | 0 |
 
@@ -26,20 +26,20 @@
 
 | 写法 | 来源字面量数 | 文件数 | 前 5 个文件（字面量数） |
 | --- | ---: | ---: | --- |
-| json | 32 | 26 | `src/flows/engine.ts` (3)、`src/agents/credential-wait.ts` (2)、`src/agents/runs.ts` (2)、`src/core/db.ts` (2)、`src/sources/work.ts` (2) |
-| json_extract | 690 | 243 | `src/core/db.ts` (40)、`src/agents/tools.ts` (25)、`src/agents/runs.ts` (17)、`src/agents/behavior-changes.ts` (15)、`src/agents/command-gate.ts` (15) |
-| json_each | 283 | 132 | `src/wiki/distill.ts` (14)、`src/search/search.ts` (8)、`src/sources/profiles.ts` (8)、`src/core/db.ts` (7)、`src/agents/conversation-review.ts` (6) |
+| json | 33 | 27 | `src/flows/engine.ts` (3)、`src/agents/credential-wait.ts` (2)、`src/agents/runs.ts` (2)、`src/core/db.ts` (2)、`src/sources/work.ts` (2) |
+| json_extract | 692 | 245 | `src/core/db.ts` (40)、`src/agents/tools.ts` (25)、`src/agents/runs.ts` (17)、`src/agents/behavior-changes.ts` (15)、`src/agents/command-gate.ts` (15) |
+| json_each | 287 | 133 | `src/wiki/distill.ts` (14)、`src/search/search.ts` (8)、`src/sources/profiles.ts` (8)、`src/core/db.ts` (7)、`src/agents/conversation-review.ts` (6) |
 | json_tree | 0 | 0 | — |
 | json_group_array | 5 | 5 | `src/agents/turn-focus.ts` (1)、`src/core/db.ts` (1)、`src/core/shares.ts` (1)、`src/remote/grants.ts` (1)、`src/search/search-log.ts` (1) |
-| json_group_object | 0 | 0 | — |
+| json_group_object | 1 | 1 | `src/insights/pairing.ts` (1) |
 | json_object | 7 | 7 | `src/agents/long-tasks.ts` (1)、`src/agents/runs.ts` (1)、`src/core/db.ts` (1)、`src/core/notify.ts` (1)、`src/items/work.ts` (1) |
 | json_array | 5 | 3 | `src/flows/blocker-facts.ts` (3)、`src/agents/sessions.ts` (1)、`src/core/message-origins.ts` (1) |
-| json_set | 82 | 44 | `src/agents/command-gate.ts` (8)、`src/core/notify.ts` (5)、`src/agents/work-board.ts` (4)、`src/channels/lark-bot.ts` (4)、`src/core/db.ts` (4) |
+| json_set | 83 | 45 | `src/agents/command-gate.ts` (8)、`src/core/notify.ts` (5)、`src/agents/work-board.ts` (4)、`src/channels/lark-bot.ts` (4)、`src/core/db.ts` (4) |
 | json_patch | 9 | 8 | `src/data/metrics.ts` (2)、`src/agents/asks.ts` (1)、`src/agents/auto-follow.ts` (1)、`src/agents/inbox.ts` (1)、`src/agents/supervisor-report.ts` (1) |
 | json_insert | 3 | 2 | `src/agents/long-tasks.ts` (2)、`src/agents/work-board.ts` (1) |
 | json_replace | 0 | 0 | — |
 | json_remove | 16 | 9 | `src/agents/asks.ts` (3)、`src/core/db.ts` (3)、`src/core/notify.ts` (3)、`src/agents/behavior-changes.ts` (2)、`src/agents/long-tasks.ts` (1) |
-| json_type | 25 | 17 | `src/core/db.ts` (7)、`src/agents/behavior-changes.ts` (2)、`src/agents/session-cleanup.ts` (2)、`src/agents/ai-policy.ts` (1)、`src/agents/egress-run.ts` (1) |
+| json_type | 26 | 18 | `src/core/db.ts` (7)、`src/agents/behavior-changes.ts` (2)、`src/agents/session-cleanup.ts` (2)、`src/agents/ai-policy.ts` (1)、`src/agents/egress-run.ts` (1) |
 | json_valid | 3 | 2 | `src/core/db.ts` (2)、`src/data/omem-usage.ts` (1) |
 | json_quote | 0 | 0 | — |
 | json_array_length | 8 | 8 | `src/agents/behavior-changes.ts` (1)、`src/agents/code-works.ts` (1)、`src/auth/run-scope.ts` (1)、`src/core/db.ts` (1)、`src/core/message-origins.ts` (1) |
@@ -76,15 +76,15 @@
 | returning | 8 | 8 | `src/agents/asks.ts` (1)、`src/agents/long-tasks.ts` (1)、`src/agents/review-fix.ts` (1)、`src/browser/watch-results.ts` (1)、`src/data/http.ts` (1) |
 | rowid | 127 | 59 | `src/core/file-refs.ts` (8)、`src/core/pull-data.ts` (6)、`src/search/asks-index.ts` (6)、`src/wiki/store.ts` (6)、`src/agents/conversation-review.ts` (5) |
 | glob | 26 | 21 | `src/core/db.ts` (3)、`src/agents/board-lark-read.ts` (2)、`src/items/assigned-sweep.ts` (2)、`src/items/chat-follow-state.ts` (2)、`src/agents/accounts.ts` (1) |
-| pragma | 18 | 10 | `src/cli-main.ts` (3)、`src/core/db.ts` (3)、`src/core/pull-snapshot.ts` (3)、`src/core/pull-data.ts` (2)、`src/core/storage-scan.ts` (2) |
+| pragma | 18 | 10 | `src/core/db.ts` (3)、`src/core/pull-snapshot.ts` (3)、`src/core/sqlite-file.ts` (3)、`src/core/pull-data.ts` (2)、`src/core/storage-scan.ts` (2) |
 | match | 7 | 3 | `src/search/search.ts` (4)、`src/agents/conversation-review.ts` (2)、`src/memory/quality.ts` (1) |
 | fts5 | 2 | 1 | `src/core/db.ts` (2) |
 | without rowid | 1 | 1 | `src/core/file-refs.ts` (1) |
 | create trigger | 15 | 3 | `src/core/db.ts` (13)、`src/core/file-refs.ts` (1)、`src/situations/schema.ts` (1) |
 | create view | 4 | 2 | `src/core/db.ts` (2)、`src/core/file-refs.ts` (2) |
 | attach | 2 | 2 | `src/core/pull-snapshot.ts` (1)、`src/core/pull.ts` (1) |
-| vacuum | 4 | 3 | `src/cli-main.ts` (2)、`src/core/pull-data.ts` (1)、`src/core/pull-snapshot.ts` (1) |
-| indexed by | 59 | 20 | `src/search/embedding-index.ts` (14)、`src/agents/outcome-review.ts` (9)、`src/agents/reply-outcomes.ts` (4)、`src/agents/supervisor.ts` (4)、`src/wiki/distill.ts` (4) |
+| vacuum | 4 | 4 | `src/cli-main.ts` (1)、`src/core/pull-data.ts` (1)、`src/core/pull-snapshot.ts` (1)、`src/core/sqlite-file.ts` (1) |
+| indexed by | 60 | 21 | `src/search/embedding-index.ts` (14)、`src/agents/outcome-review.ts` (9)、`src/agents/reply-outcomes.ts` (4)、`src/agents/supervisor.ts` (4)、`src/wiki/distill.ts` (4) |
 | collate nocase | 3 | 2 | `src/search/browser-context-query.ts` (2)、`src/core/db.ts` (1) |
 | partial-index | 78 | 4 | `src/core/db.ts` (75)、`src/core/file-refs.ts` (1)、`src/plugins/hook-schema.ts` (1)、`src/situations/schema.ts` (1) |
 | other-sqlite | 98 | 44 | `src/core/db.ts` (22)、`src/core/pull-snapshot.ts` (7)、`src/core/file-refs.ts` (5)、`src/core/storage-scan.ts` (4)、`src/core/media.ts` (3) |
@@ -93,7 +93,7 @@
 
 | 文件 | 动态语句 |
 | --- | ---: |
-| src/core/db.ts | 26 |
+| src/core/db.ts | 34 |
 | src/core/pull.ts | 23 |
 | src/core/pull-data.ts | 18 |
 | src/agents/tools.ts | 13 |
@@ -124,22 +124,70 @@
 | src/channels/listen-http.ts | 5 |
 | src/flows/reconcile.ts | 5 |
 
-## 直接开连接（10 处）
+## 直接开连接（4 处）
 
 | 文件 | 行 | 函数 | 嵌入脚本 |
 | --- | ---: | --- | --- |
-| src/auth/vault.ts | 54 | db | 否 |
-| src/core/db.ts | 3114 | openDb | 否 |
-| src/core/file-refs-worker.ts | 5 | 模块顶层 | 否 |
-| src/core/peer-exec.ts | 767 | run | 否 |
+| src/core/db.ts | 3127 | openSqliteFile | 否 |
 | src/core/pull-snapshot.ts | 34 | 模块顶层 | 是 |
 | src/core/pull-snapshot.ts | 68 | 模块顶层 | 是 |
 | src/core/pull-snapshot.ts | 71 | 模块顶层 | 是 |
-| src/core/storage-scan.ts | 184 | scanStorage | 否 |
-| src/migrate-v1.ts | 14 | importV1 | 否 |
-| src/search/read-worker.ts | 8 | 模块顶层 | 否 |
 
-## 迁移中的 DDL（242 项迁移）
+## 入口之外的直接调用
+
+其余模块必须为 0；专用模块与显式例外按基线只减不增。专用模块的非嵌入连接同样必须经 openSqliteFile。
+
+| 调用 | SQLite 文件专用模块 | 其余模块 | 显式例外 |
+| --- | ---: | ---: | ---: |
+| prepare | 10 | 0 | 0 |
+| exec | 15 | 0 | 0 |
+| connection | 3 | 0 | 0 |
+| isTransaction | 0 | 0 | 0 |
+| driver | 0 | 0 | 0 |
+
+### SQLite 文件专用模块
+
+| 文件 | 理由 |
+| --- | --- |
+| src/core/pull.ts | 将设备快照附加到本机文件并合并、覆盖 |
+| src/core/pull-data.ts | 准备设备 SQLite 副本，按目录与行号换算标识 |
+| src/core/pull-snapshot.ts | 独立子进程生成可传输的 SQLite 文件快照 |
+| src/core/pull-repos.ts | 恢复随快照传输的 Git 仓库并登记文件副本 |
+| src/core/storage-scan.ts | 只读扫描 SQLite 文件页、dbstat 与附件占用 |
+| src/core/file-refs-worker.ts | 直接打开本机库文件执行引用索引回填 |
+| src/search/read-worker.ts | 独立进程打开本机只读文件，执行检索任务 |
+| src/migrate-v1.ts | 只读打开 v1 文件进行一次性导入 |
+| src/auth/vault.ts | 独立密钥库文件，有自己的表结构与连接生命周期 |
+| src/core/sqlite-file.ts | 按文件只读查询、空闲页统计与 vacuum 压缩 |
+
+### 入口函数用量
+
+按入口外的源码调用位置计，含 SQLite 文件专用模块；句柄的 get/all/run/iterate 次数由实际循环决定，不计为再次编译。
+
+| 函数 | 调用位置 |
+| --- | ---: |
+| all | 1411 |
+| exec | 5 |
+| inTx | 4 |
+| iterate | 8 |
+| one | 2011 |
+| openDb | 9 |
+| openSqliteFile | 6 |
+| run | 1550 |
+| sqliteAll | 4 |
+| sqliteExec | 7 |
+| sqliteFunction | 2 |
+| sqliteOne | 8 |
+| sqliteRun | 2 |
+| stmt | 41 |
+| tx | 133 |
+| withinTx | 78 |
+
+### 显式例外
+
+无。快照子进程的三处连接属于专用模块内的嵌入脚本，保留原样。
+
+## 迁移中的 DDL（243 项迁移）
 
 一项迁移可同时包含 DDL 和数据搬迁。下表列迁移项中已展开的写法，包含表达式索引、触发器体和生成模板；条数按迁移项计。经对象字段或任意函数返回值拼入的片段可能未展开，其方言仍在来源字面量表和基线中计数。
 
@@ -175,7 +223,7 @@
 
 ## 覆盖范围
 
-执行点的静态片段通过 TypeScript 符号追踪变量初值、字符串相加、追加、分支和生成回调。SQL 参数沿转发函数向上追踪，包括嵌入模板或相加后再执行的参数；包含 87 个转发调用点和 3 个任务对象。26 个执行位置完全未展开，其他带插值的骨架也在 JSON 中标记 unresolved。
+执行点的静态片段通过 TypeScript 符号追踪变量初值、字符串相加、追加、分支和生成回调。SQL 参数沿转发函数向上追踪，包括嵌入模板或相加后再执行的参数；包含 88 个转发调用点和 4 个任务对象。35 个执行位置完全未展开，其他带插值的骨架也在 JSON 中标记 unresolved。
 
 来源字面量独立扫描，以 SQL 起始关键字、条件/排序等子句，或带 SQL 语法字符的已识别方言筛选。纯表名、纯列名和拼在不同字面量之间才形成的方言词可能漏掉；SQL 形状的示例或数据文本也会保守计入。来源记录含行、列、骨架和写法，在 JSON 的 literals 中，不增加执行点总数。
 
