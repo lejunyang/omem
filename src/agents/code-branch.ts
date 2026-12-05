@@ -274,11 +274,11 @@ export function placeOnBranch(root: string, wt: WorktreeRef, opts: { fresh?: boo
 
 export type Settled = { committed: string | null; branch: string; renamed?: string; followed?: string; followError?: string; left?: string[] };
 
-/** Take the coder's pending paths before checks start. Unclaimed new tests stay for inspection. */
+/** Take the coder's pending paths before checks start, including new tests. */
 export function roundCommitFiles(wt: WorktreeRef) {
   const dir = workDirOf(wt);
   const tracked = git(dir, ["diff", "HEAD", "--name-only", "-z"]).stdout.split("\0").filter(Boolean);
-  const untracked = git(dir, ["ls-files", "--others", "--exclude-standard", "-z"]).stdout.split("\0").filter(p => p && !/(^|\/)(__tests__|tests?|spec)\/|\.(test|spec)\.[jt]sx?$/.test(p));
+  const untracked = git(dir, ["ls-files", "--others", "--exclude-standard", "-z"]).stdout.split("\0").filter(Boolean);
   return [...new Set([...tracked, ...untracked])].filter(p => !p.split("/").includes(".review-tmp"));
 }
 

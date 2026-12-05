@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：收尾提交保留编码 Agent 的新测试
+
+从 `src/agents/code-branch.ts` 的 `roundCommitFiles` 和 `src/agents/code.ts` 的检查前路径快照读起。检查前已存在的未跟踪文件纳入本轮提交，包含编码 Agent 新写但未暂存的测试。`.review-tmp/` 始终排除，检查后出现的文件即使已暂存也留在工作区，状态列出留下的路径。
+
+`test/review-restart.test.ts` 验证新测试进入提交、检查前后的临时目录都排除，以及检查后已暂存的临时测试撤出暂存区并留在工作区。
+
 ## 2026-12-05：恢复查询使用普通 SQL 候选
 
 从 `src/agents/code-helpers.ts`、`code-overlap.ts`、`jobs.ts`、`session-cleanup.ts` 读起。助手、未完成复看、Wiki 写作查重及豆包待完成会话保护先查有上限的候选，再在 JavaScript 中比对 JSON。移除重启功能新增的四处 `json_extract` 和一处 `json_each`，保留 SQL 清单基线；助手恢复直接读取运行列表，避免逐条查库。
