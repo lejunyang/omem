@@ -138,23 +138,34 @@ export function setAuthFetchForTests(fn: typeof fetch | null) {
 }
 /** Failures where the request never left this machine: safe to send again, even a POST. */
 const NOT_SENT = new Set(["UND_ERR_CONNECT_TIMEOUT", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"]);
-const causeOf = (e: unknown) => ((e as { cause?: { code?: string; message?: string } })?.cause ?? {});
+/** Failures that may have reached the platform: only a read is sent again. */
+const BROKEN = new Set(["ECONNRESET", "ETIMEDOUT", "EPIPE", "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
+type Cause = { code?: string; message?: string };
+const causeOf = (e: unknown): Cause => ((e as { cause?: Cause })?.cause ?? {});
 const resendable = (body: unknown) => body == null || typeof body === "string" || body instanceof URLSearchParams;
+/** A reset during the TLS handshake: nothing of the request was sent either. */
+const beforeTls = (c: Cause) => c.code === "ECONNRESET" && /before secure TLS connection was established/i.test(c.message ?? "");
+const RETRY_PAUSES = [500, 1500];
 
 /**
  * Calls to a platform (token exchange, refresh, a connection's API): a connection that failed before anything
- * was sent is tried once more after a short pause (a slow TLS handshake to github.com timed out a login once),
- * and a network failure says which host and why instead of undici's bare "fetch failed".
+ * was sent is tried again after a short pause, twice at most (a slow TLS handshake to github.com timed out a
+ * login once; a machine behind an unsteady link had the handshake reset on one call in three), and so is a
+ * read whose connection broke midway. A network failure says which host and why instead of undici's bare
+ * "fetch failed".
  */
 export const authFetch: typeof fetch = async (input, init) => {
+  const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+  const read = (method === "GET" || method === "HEAD") && init?.body == null;
   for (let attempt = 0; ; attempt++) {
     try {
       return await fetcher(input, init);
     } catch (e) {
       if (!(e instanceof TypeError) || init?.signal?.aborted) throw e;
       const c = causeOf(e);
-      if (attempt === 0 && c.code && NOT_SENT.has(c.code) && resendable(init?.body)) {
-        await new Promise((r) => setTimeout(r, 1000));
+      const notSent = !!c.code && (NOT_SENT.has(c.code) || beforeTls(c)) && resendable(init?.body);
+      if (attempt < RETRY_PAUSES.length && (notSent || (read && !!c.code && BROKEN.has(c.code)))) {
+        await new Promise((r) => setTimeout(r, RETRY_PAUSES[attempt]));
         continue;
       }
       let host = "";
