@@ -15,7 +15,7 @@ export const settingSections = {
   agents: "ai", review: "assistant", approvals: "security", asks: "assistant", archive: "knowledge",
   security: "security", credentials: "security", ide: "system", preview: "system", node: "channels", backups: "channels",
   wiki: "knowledge", replies: "assistant", notes: "knowledge", memory: "knowledge", embeddings: "knowledge",
-  search: "knowledge", rerank: "knowledge", documents: "knowledge", ai: "ai", guard: "security",
+  web: "ai", search: "knowledge", rerank: "knowledge", documents: "knowledge", ai: "ai", guard: "security",
   lark: "channels", telegram: "channels", mentions: "assistant", notify: "assistant", mcp: "ai",
   quality: "assistant", heartbeat: "assistant", feedback: "assistant", agentSkills: "ai",
   replay: "assistant", items: "assistant", studies: "assistant", flows: "assistant", workLines: "assistant",
@@ -33,6 +33,7 @@ export const sectionByPath: Record<string, Section> = {
 
 // Identity, credentials, command execution and network destinations stay under the owner's control.
 export const ownerControls: Record<string, string[]> = {
+  "web": ["GET /api/web/settings", "PUT /api/web/settings", "PUT /api/web/providers/:id/key", "POST /api/web/providers/:id/test"],
   "plugins.telemetry": ["PUT /api/plugins/:id/telemetry"],
   "workHours": ["PUT /api/work-hours", "POST /api/work-hours/refresh"],
   "mentions.reply": [

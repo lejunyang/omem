@@ -1,5 +1,41 @@
 # v2 验收清单
 
+## 异步深度调研第 2 期（2026-12-05）
+
+| 验收项 | 步骤 | 预期 |
+| --- | --- | --- |
+| web-p2-adapter | 用假 fetch 发起 Parallel / Tavily / Exa / Gemini，返回 pending、completed、failed、401、429 | 请求路径、密钥头、深度映射和来源解析正确；不启动真实 Agent |
+| web-p2-life | 发起后分次轮询，完成时用桩接唤醒；重复轮询 | 工作原件路径固定且含来源，完成与交回各登记一次 |
+| web-p2-restart | 发起后重开数据库；另测发起尚无外部编号、报告交回失败 | 已知编号继续 GET，不重发 POST；未知编号标失败；交回失败可重试 |
+| web-p2-timeout | 令任务超过等待时限；令提供方失败 | 状态为 timeout/failed，发起会话收到说明 |
+| web-p2-budget | 单次超过上限、并发发起使月预算超上限 | 请求前事务拦截；返回 ask_user 提示 |
+| web-p2-scope | 拦词、成员 off/search/all、访客、跨用户与跨空间查状态 | 拦词不外发；只有 all 档成员可发起；任务与报告范围不扩大 |
+| web-p2-cross-space | 在个人会话用 run_agent 将 researcher 交到项目空间，再通过 web_research 发起；另测跨用户、无权限的原运行、原会话与报告空间 | 报告写入项目空间，续回 researcher 后交回个人会话；无权请求在外发前拒绝 |
+| web-p2-role | 加载 researcher；通过 run_agent 派给它；尝试派宿主专用角色 | research 技能与 web/read 工具齐全；按调用者工具、空间和成员权限裁剪；专用角色不独立交办 |
+| web-p2-command | /调研 问题；执行工作轮并完成跟进报告；重复提交报告 | 创建 active 长任务与 researcher 工作轮，进度链接有效；最终报告只交回发起会话一次 |
+| web-p2-resume-role | researcher 调 web_research 后结束；完成轮询；等待期间尝试交完成报告 | 续给 researcher 并继承工具与空间范围；工作板记录续轮与预算；外部任务未交回时长任务不能提前完成 |
+| web-p2-result-budget | 最后一个工作轮发起异步调研；另测工作时长耗尽后报告完成 | 报告链接和停止原因持久交给跟进助手，登记 deliveredAt；工作轮与预算不增加，在做项归零，跟进助手可完成任务并交回原会话 |
+| web-p2-ended-receiver | 长任务发起异步调研，工作轮结束后通过 PATCH /api/long-tasks/:id 的 end 操作结束；再发起另一件调研，完成两件报告；另测接收者 done | 旧记录持久登记 deliveryCancelledAt 与原因，报告保留、退出待交回与在做项；旧长任务不再唤醒，下一件报告成功交回 |
+| web-p2-delivery-retry | 四条报告交回各自抛错，其中先创建唤醒再抛错；重开数据库，完成下一件报告；将重试时间推进到期再轮询 | 每条唤醒事务回滚，错误和 60 秒后的 nextDeliveryAt 保留；旧记录等待期间下一件成功交回；到期逐条重试成功并清除错误 |
+| web-p2-command-fail | 缺问题、替别人说话、只读成员、缺跟进 AI | 返回原因；创建失败不留发起运行、事项或长任务 |
+| web-p2-manual | 本人填真实搜索密钥；Gemini 复用 Google AI 密钥；发起一项小调研后重启服务 | 真实报告落工作原件并交回；在提供方控制台对照账单，Gemini 的本机 $5 仅为估算 |
+
+自动用例：`test/web-research-providers.test.ts`、`test/web-research.test.ts`、`test/researcher.test.ts`；角色组和指令预算见 `test/role-groups.test.ts`、`test/prompt-budget.test.ts`。网页接口与字段见 [接入清单](web-research.md#网页接入清单)。真实密钥、真实报告质量和实际账单待手动核验。
+
+## 外部搜索与读取第 1 期（2026-12-05）
+
+| 验收项 | 步骤 | 预期 |
+| --- | --- | --- |
+| web-p1-provider | 假 fetch 分别检查 AnySearch、Exa、Tavily、Brave、Serper 搜索及 Exa、Tavily、Jina 读取 | URL、密钥头、参数映射和结果解析正确；401 报错，402/429/5xx 可切换 |
+| web-p1-select | 按用途排顺序，令第一个网络失败或达到日/月上限；再明确指定它 | 自动请求下一个且写明换了；明确指定时只报该提供方失败 |
+| web-p1-boundary | 大小写不同的拦词、访客、gatekeeper、成员 off/search/all | 拦词请求不外发；访客没有工具；成员档位在工具列表和直接调用一致 |
+| web-p1-read | 不配置正文提供方，读取 HTML 和超长页面 | 复用宿主 HTML 转正文、不入库，返回上限和截断提示 |
+| web-p1-settings | 本人保存设置和密钥、读用量；成员访问设置写接口 | 密钥只存 secrets，响应只有尾号；用量为 UTC 本机估算；成员 403 |
+| web-p1-manual | 本人填真实密钥、启用提供方后逐个执行 `omem web test <提供方>` | 搜索提供方返回一条通用结果，Jina 返回 example.com 正文；记录用量与错误。没有真实密钥时留待手动验 |
+
+自动用例：`test/web-providers.test.ts`、`test/web-search.test.ts`。真实密钥和真实 Agent 行为检查待手动验。
+
+
 ## 数据库通用化第 0 步：SQL 清点（2026-12-05）
 
 1. 运行 `node scripts/sql-inventory.ts`，核对 `docs/v2/sql-inventory.md` 的总数、目录表、方言表、动态排行、连接位置和迁移 DDL 表。运行 `node scripts/sql-inventory.ts --json <路径>`，逐条 JSON 的 statements 含位置、函数、来源、种类、静态标记、骨架、可见片段和 SQLite 写法；literals 含独立 SQL 字面量的行列、骨架和方言；JSON 不提交。

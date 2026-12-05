@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 624,
+      "count": 625,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -305,6 +305,7 @@
         "src/sources/work.ts": 1,
         "src/studies/auto-follow.ts": 1,
         "src/studies/fixes.ts": 1,
+        "src/web/research.ts": 1,
         "src/wiki/checks.ts": 5,
         "src/wiki/coverage.ts": 2,
         "src/wiki/distill.ts": 5,
@@ -347,7 +348,7 @@
       }
     },
     "json_extract": {
-      "count": 700,
+      "count": 701,
       "files": {
         "src/agents/agent-work.ts": 6,
         "src/agents/ai-policy.ts": 1,
@@ -591,6 +592,7 @@
         "src/sources/work.ts": 3,
         "src/studies/auto-follow.ts": 1,
         "src/studies/fix-queue.ts": 1,
+        "src/web/research.ts": 1,
         "src/wiki/coverage.ts": 2,
         "src/wiki/distill.ts": 10,
         "src/wiki/miss-leads.ts": 2,
@@ -599,7 +601,7 @@
       }
     },
     "json_each": {
-      "count": 295,
+      "count": 296,
       "files": {
         "src/agents/agent-work.ts": 1,
         "src/agents/artifacts.ts": 1,
@@ -731,6 +733,7 @@
         "src/sources/run-context.ts": 6,
         "src/sources/store.ts": 1,
         "src/sources/work.ts": 1,
+        "src/web/research.ts": 1,
         "src/wiki/coverage.ts": 2,
         "src/wiki/distill.ts": 14,
         "src/wiki/generate.ts": 1,
@@ -1169,7 +1172,7 @@
       }
     },
     "on conflict": {
-      "count": 226,
+      "count": 228,
       "files": {
         "src/agents/accounts.ts": 2,
         "src/agents/approval-ladder.ts": 2,
@@ -1308,6 +1311,7 @@
         "src/sources/people-work.ts": 1,
         "src/sources/store.ts": 2,
         "src/studies/scope.ts": 1,
+        "src/web/service.ts": 2,
         "src/wiki/distill.ts": 1,
         "src/wiki/migrate.ts": 1,
         "src/wiki/store.ts": 1,
@@ -1484,7 +1488,7 @@
       }
     },
     "indexed by": {
-      "count": 62,
+      "count": 63,
       "files": {
         "src/agents/code-auto-follow.ts": 1,
         "src/agents/credentials.ts": 2,
@@ -1507,6 +1511,7 @@
         "src/search/embedding-index.ts": 14,
         "src/search/embeddings.ts": 3,
         "src/search/search.ts": 1,
+        "src/web/research.ts": 1,
         "src/wiki/distill.ts": 4,
         "src/wiki/miss-leads.ts": 1
       }
@@ -1519,9 +1524,9 @@
       }
     },
     "partial-index": {
-      "count": 79,
+      "count": 81,
       "files": {
-        "src/core/db.ts": 76,
+        "src/core/db.ts": 78,
         "src/core/file-refs.ts": 1,
         "src/plugins/hook-schema.ts": 1,
         "src/situations/schema.ts": 1
