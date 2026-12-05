@@ -1,3 +1,4 @@
+import { pairLookSchema } from "./pair-looks.ts";
 import { pairVerdictSchema } from "./pair-checks.ts";
 import { recordSearch, recordSearchOpen } from "../search/search-log.ts";
 import { argNamesText, checkArgNames, issuesText, meant } from "./tool-args.ts";
@@ -2422,6 +2423,17 @@ def({
     return addPairVerdict(ctx.app, pairToolRecord(ctx, "pair-checker"), ctx.runId!, a);
   },
 });
+def({
+  name: "pair_look",
+  description: "Pair 盯着交一次进展结论：正常、具体建议或请本人定方向。拿不准交正常。",
+  schema: pairLookSchema,
+  handler: async (ctx, a) => {
+    const { pairToolRecord } = await import("./pair-notes.ts");
+    const rec = pairToolRecord(ctx, "pair-watcher");
+    return rec.look!(ctx.runId!, a);
+  },
+});
+
 
 def({
   name: "pass_to_turn", write: true,
