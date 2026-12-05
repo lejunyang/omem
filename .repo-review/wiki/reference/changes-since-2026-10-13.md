@@ -88,6 +88,13 @@ updated: 2026-12-05
 - **从哪读起**：`roles/_common.md` 的“怎么写记忆”（`skills/omem/references/memory.md` 里是同一段），`roles/ingest.md` 第 2 步，`roles/memory-reviewer.md`（“和本人无关”不再是撤回的理由）。写入前的确定性检查 `src/memory/quality.ts` 没动。
 - **没验**：没有用真实模型跑过；上线后看团队空间里新记忆的数量和复核的撤回比例。
 
+## 跟进说“等本人决定”却没带问题的报告拒收（2026-12-05）
+
+- **出过的事**：一件研究的跟进在报告的 decisions 里写“已请本人选择”，状态写 `needs-owner`，`askOwner` 却是空的。交办里那一项一直停在等跟进，本人没有收到任何问题卡，后面几轮报告还写着“等本人答复”。
+- **改了什么**：`submitSupervisorReport` 收到 `needs-owner` 且 `askOwner` 为空的报告时，查这件长任务各交办里还在等跟进的修改项问题（`code_tasks.state='assistant'`，`supervisor.ts` 的 `waitingTaskQuestions`）；有既没在本人的问题卡上、这一轮也没答的，就拒收，报错里列出编号和 `questionId`，说明要本人定的写进 `askOwner`、能答的写 `answers`、只是等已发出的卡时状态不要写 `needs-owner`。角色说明加了一句“本人只看得到 askOwner 里的问题”。
+- **没管的**：报告带着别的问题、却漏了这一个的情况不拦（跟进可以有意先压着一个下游问题）。
+- **从哪读起**：`src/agents/supervisor-report.ts` 的 `submitSupervisorReport`，`roles/supervisor.md`，`test/supervisor-code.test.ts`。
+
 ## GitHub 失败日志的摘要不再花在运行器的输出上（2026-12-05）
 
 - **改了什么**：`github_run logs="failed"` 和推送后盯 CI 的失败摘要，原来有一半以上是步骤开头的 `env:` 变量表和出错之后的收尾清理（恢复缓存、清 git 配置）。现在 `env:` 块收成一行“env: …（N 个变量）”，最后一个 `##[error]` 之后从“Post job cleanup.”起的内容不要；收尾步骤自己失败时它的报错在后面，照常保留。

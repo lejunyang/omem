@@ -129,6 +129,20 @@ const workers = `with recursive task as (select id,source_kind,source_id,status,
   from related cross join runs r on r.id=related.id where r.kind in ('agent','code','review')
 )`;
 
+/**
+ * Task questions of the task's delegations that wait on the follow-up (state `assistant`), under the ids a
+ * report answers them by or puts to the owner with (`task:<id>:<questionId>`).
+ */
+export function waitingTaskQuestions(app: App, task: LongTask) {
+  return all<{ id: number; seq: number; title: string; origin: string }>(app.db, workers + `
+    select t.id, t.seq, t.title, t.origin from code_tasks t
+    where t.work_id in (select id from workers) and t.state='assistant' order by t.updated_at, t.id`, task.id, laneOf(task.id))
+    .flatMap(t => {
+      const asked = (JSON.parse(t.origin) as { questionId?: string }).questionId;
+      return asked ? [{ questionId: `task:${t.id}:${asked}`, seq: t.seq, title: t.title }] : [];
+    });
+}
+
 export function supervisorRounds(app: App, task: LongTask, rootId?: string) {
   return one<{ total: number; local: number }>(app.db, workers + `
     select count(*) total, count(case when kind='code' and (id=? or root=?) then 1 end) local
