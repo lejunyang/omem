@@ -220,7 +220,10 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
   if (inb.speaker) meta.speaker = inb.speaker;
   if (inb.asker) meta.asker = inb.asker;
   if (inb.asker && inb.askerId) meta.askerId = inb.askerId;
-  if (!inb.asker && !inb.speaker && !inb.fromAsk && !inb.meta) pairDouble ||= consumeDoubleRequest(app, thread, text, userId);
+  if (!inb.asker && !inb.speaker && !inb.fromAsk && !inb.meta) {
+    const pendingDouble = consumeDoubleRequest(app, thread, text, userId);
+    pairDouble ||= pendingDouble;
+  }
   if (pairDouble) meta.pairDouble = true;
   const messageId = addMessage(app, thread.id, "user", text, null, meta);
   // The owner replying to a message of some work carries that work on here (agents/home.ts).

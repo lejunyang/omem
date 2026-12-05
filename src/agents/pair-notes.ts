@@ -1,3 +1,4 @@
+import { prunePairDoubles } from "./pair-doubles.ts";
 import { prunePairLooks, pairLooks, type PairLookInput } from "./pair-looks.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
@@ -129,6 +130,7 @@ export function pairSummary(app: App, rec: PairRecord) {
     states: Object.fromEntries(["delivered", "late", "seen", "dropped"].map(s => [s, notes.filter(n => n.state === s).length])) };
 }
 export function prunePairNotes(app: App, at = Date.now()) {
+  prunePairDoubles(app, at);
   prunePairChecks(app, at);
   prunePairLooks(app, at);
   return Number(run(app.db, "delete from pair_notes where id in (select id from pair_notes where at<? order by at limit 2000)", new Date(at - 90 * 86400_000).toISOString()).changes);

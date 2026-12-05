@@ -1,6 +1,6 @@
 import { PAIR_LABELS } from "./pair-labels.ts";
 import { recordIncident } from "../core/incidents.ts";
-import { pairSettings, checkSettings, watchSettings, startPair, stopPair } from "./pair-scout.ts";
+import { pairSettings, checkSettings, watchSettings, doubleSettings, pairHistory, pairWorkerPrompt, startPair, stopPair } from "./pair-scout.ts";
 import type { BrowserOrigin } from "../remote/browser-tools.ts";
 import { hasRoom } from "./capacity.ts";
 import { pickOf, policyReason, scopedProfiles, waitForPolicy } from "./ai-policy.ts";
@@ -494,7 +494,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   // that answers someone (quiet.ts), and only the turns allowed to stay quiet mention it.
   const guestSenderId = guestSender(messages);
   const addTools = ["stay_quiet", ...(situation ? ["update_situation", "escalate_situation", "mark_situation", "read_situation_review"] : t.channel === "listen" ? ["track_problem"] : []),
-    ...((situationReply === "draft" || situationReply === "auto" || situationReply === "shadow") && !denyTools?.includes("lark_send") ? ["lark_send"] : []), ...(approvedStep ? ["submit_item_step"] : []),
+    ...((situationReply === "draft" || situationReply === "auto" || situationReply === "shadow") && !denyTools?.includes("lark_send") ? ["lark_send"] : []), ...(approvedStep ? ["submit_item_step"] : []), ...(ctx.run.input.pairMerge ? ["pair_merge"] : []),
     ...(t.settings.conversationReview && userId === "owner" && guestSenderId === undefined ? ["nominate_distill", "collect_eval_case"] : [])];
   // A turn answering a colleague in a group (ownerPresent gated / free) runs with the guest setting.
   const guestTurn = guestSenderId !== undefined;
@@ -520,7 +520,8 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   // An explicit switch_run_ai replaces a command that was already in the lane.
   const turnAi = !ctx.run.input.ai ? ctx.run.input.turnAi as import("./ai-spec.ts").AiPick | undefined : undefined;
   const specified = !!((member && turnAi) || personal.profile || personal.model || personal.effort);
-  const choice = login?.pick ?? turnAi ?? (specified ? { ...personal, profile: personal.profile ?? t.settings.profile } : { profile: t.settings.profile, model: t.settings.model ?? undefined, effort: t.settings.effort ?? undefined });
+  const mergeAI = ctx.run.input.pairMerge ? ctx.run.input.ai as { profile: string; model?: string; effort?: string } : undefined;
+  const choice = mergeAI ?? login?.pick ?? turnAi ?? (specified ? { ...personal, profile: personal.profile ?? t.settings.profile } : { profile: t.settings.profile, model: t.settings.model ?? undefined, effort: t.settings.effort ?? undefined });
   const pinned = !!(choice.profile || choice.model || choice.effort);
   // A 关注's or a follow-up's turn no person is part of — what others said in its groups, the host's notes,
   // a wake — is routine watching (class `watch`), whatever the run's kind; the owner's words or a member's
@@ -583,6 +584,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const named = pinned && !member && userId === "owner" && !guestTurn && !ctx.run.input.ai && (turnAi || t.settings.ownerNamedAi) && !messages.some(m => m.meta.speaker);
   if (conflict && named) ctx.event("status", { text: "本人点名，越过了「" + conflict + "」" });
   if (!memberOrder && ((conflict && !named) || !accepts(raw))) {
+    if (mergeAI) throw new Error(conflict ?? "原回答的 AI 无法继续合成");
     const reason = accepts(raw) ? conflict! : "这个档案需要能访问本机工作区和命令的后端";
     if (specified || login || (!accepts(raw) && pinned && app.config.agents.routing.pinnedFallback === "never")) throw new Error(reason);
     const next = scopedProfiles(app, scope, failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(accepts), true).find(accepts);
@@ -619,11 +621,12 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const prep = prepareRun(app, { ...profileArgs, profile, scene, browser, spaceId: space, runId: ctx.run.id, userId, lark, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
   if (!promptOverride) {
     const pair = pairSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
-    const check = checkSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
+    const double = doubleSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
+    const check = double ? null : checkSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
     const watch = watchSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
-    if (pair || check || watch) {
+    if (pair || check || watch || double) {
       const tool = toolContextForToken(app, prep.token);
-      if (tool) try { startPair(ctx, t, messages, tool, pair, check, watch); }
+      if (tool) try { startPair(ctx, t, messages, tool, pair, check, watch, double, actor, prep.profile); }
       catch (e) {
         recordIncident(app, { area: "run", code: "pair-failed", severity: "warn", message: `${PAIR_LABELS.name} 启动失败，继续原回答：${(e as Error).message}`, runId: ctx.run.id });
       }
@@ -648,7 +651,9 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     ? "|http:" + [selected.capabilities.cloudHttp, ...selected.tools].join(",") : "";
   const sessionKey = keyOf(prep) + cloudKey(prep);
   const tooLong = (mine?.turns ?? 0) >= maxTurns;
-  const canResume = !!mine?.session && mine.key === sessionKey && mine.cwd === prep.cwd && !tooLong;
+  const doubleHistory = !promptOverride ? pairHistory(app, ctx.run.id) : undefined;
+  if (doubleHistory !== undefined) release(threadId);
+  const canResume = doubleHistory === undefined && !!mine?.session && mine.key === sessionKey && mine.cwd === prep.cwd && !tooLong;
   // What others said since this person's last turn, for a session that continues (live or resumed).
   const since = person && mine && !promptOverride ? sinceLastTurn(app, threadId, person, mine, messages[0]?.createdAt) : "";
   const said = coordinate || handoff || watched || woken ? "" : messages.filter((m) => m.role === "user").map((m) => m.text).join("\n");
@@ -758,7 +763,7 @@ ${WAKE_NOTE}`
         : watched
         ? (withTools ? watchedText!.full : watchedText!.facts)
         : `# ${userId === "owner" ? "本人新消息" : `${userName(app, userId)}的新消息`}\n\n${renderMessages(messages, app)}\n\n${withTools ? NEW_TURN_NOTE : "回答本人的新消息。"}${recalled ? `\n\n${recalled}` : ""}${briefNew ? `\n\n# 本人近况（会话开始后重新整理过）\n\n${currentBrief}` : ""}`) + (promptOverride ? "" : withTools ? awareness : awarenessNote(app, ctx.run.id, false, resolved, guestTurn)) + (sentFocus ? `\n\n${focus!.text}` : "") + (asked ? `\n\n${asked.text}` : "");
-    const context = fresh ? `# 会话背景\n\n${coldContext(app, getThread(app, threadId), messages[0], ownerCold(currentBrief), withTools)}\n\n---\n\n` : "";
+    const context = doubleHistory !== undefined ? `# 最近对话（材料）\n${doubleHistory}\n\n` : fresh ? `# 会话背景\n\n${coldContext(app, getThread(app, threadId), messages[0], ownerCold(currentBrief), withTools)}\n\n---\n\n` : "";
     const reverts = promptOverride ? [] : all<{ text: string }>(app.db, `select text from messages where conversation_id = ? and json_extract(meta,'$.behaviorReverted') is not null
       and created_at >= coalesce((select max(started_at) from runs where id != ? and lane = ? and status = 'done'), '') order by created_at desc limit 6`, threadId, ctx.run.id, threadId);
     const reverted = reverts.length ? `\n\n# 本人撤回的设置改动\n\n${reverts.reverse().map((m) => m.text).join("\n")}` : "";
@@ -768,7 +773,9 @@ ${WAKE_NOTE}`
       ? `宿主已将会话的 AI 设为 ${aiLabel(switched)}，本轮由 ${aiLabel({ profile: selected.profile.id, model: selected.profile.model, effort: selected.profile.effort })} 接手。如果本条消息只是要求切换，直接告知结果。如果还交代了任务，接着完成。\n\n`
       : "";
     const between = !fresh && since ? `${since}\n\n---\n\n` : "";
-    return { prompt: `${turnHeader(selected)}\n\n${context}${between}${switchNote}${browserNote}${review ? `${review}\n\n---\n\n` : ""}${newPart}${groupReply && !promptOverride ? `\n\n${groupReply}` : ""}${sceneUpdate}${reverted}${carry ? `\n\n---\n\n${carry}` : ""}`, contextChars: context.length };
+    const prompt = `${turnHeader(selected)}\n\n${context}${between}${switchNote}${browserNote}${review ? `${review}\n\n---\n\n` : ""}${newPart}${groupReply && !promptOverride ? `\n\n${groupReply}` : ""}${sceneUpdate}${reverted}${carry ? `\n\n---\n\n${carry}` : ""}`;
+    if (!promptOverride) pairWorkerPrompt(app, ctx.run.id, prompt);
+    return { prompt, contextChars: context.length };
   };
   if (tooLong) emit({ type: "status", text: `${who === "本人" ? "" : who + "在"}本会话已进行 ${mine?.turns ?? 0} 轮，换用新的 Agent 会话（带摘要）` });
 
@@ -813,7 +820,7 @@ ${WAKE_NOTE}`
     const plan = memberAccountPlan(app, userId, p, !!login && p.id === login.pick.profile);
     return plan.kind === "ready" && !excluded(app, plan.profile) ? [plan.profile] : [];
   });
-  if (member && (specified || login) && app.config.agents.routing.pinnedFallback === "never") chain.splice(1);
+  if (mergeAI || member && (specified || login) && app.config.agents.routing.pinnedFallback === "never") chain.splice(1);
   if (steerCommands) chain.splice(1, chain.length - 1, ...protectedFirst(chain.slice(1)));
   let commandsMissingSaid = false;
   const noteCommands = (p: AgentProfile) => {

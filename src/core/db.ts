@@ -3169,6 +3169,15 @@ export const migrations: readonly string[] = [
   );
   create index pair_looks_at on pair_looks(at);
   create index pair_looks_watch on pair_looks(watch_run_id);`,
+  `create table pair_doubles (
+    run_id text primary key, at text not null, conversation_id text not null,
+    second_run_id text, second_ai text, merge_run_id text,
+    result text not null check(result in ('running','merged','first','cancelled')), reason text, detail text,
+    agreed integer, one_sided integer, conflicts integer, resolved integer, unresolved integer, wait_ms integer
+  );
+  create index pair_doubles_at on pair_doubles(at);
+  create index pair_doubles_second on pair_doubles(second_run_id);
+  create index pair_doubles_merge on pair_doubles(merge_run_id);`,
 ];
 
 export type Db = DatabaseSync;
