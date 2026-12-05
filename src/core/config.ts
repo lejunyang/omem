@@ -200,6 +200,8 @@ export const agentProfileSchema = z.object({
   env: z.record(z.string(), z.string()).default({}),
   /** Abort when the agent produces no event for this long. */
   idleTimeoutMs: z.number().int().positive().default(600_000),
+  /** Cloud turn total limit, including reconnects and polling; default two hours. */
+  runTimeoutMs: z.number().int().positive().optional(),
   /**
    * The account behind it: profiles with the same source (an ACP agent and its CLI fallback) share
    * one quota, so they share capacity and are never offered as two separate choices.
