@@ -24,6 +24,22 @@ updated: 2026-12-05
 - **会话**：标题截到 60 字，默认放进 omem 项目；`agents.doubao.project` 为空时不放项目。项目 ID 保存在本机文件。长提示上传 Markdown，消息仅留附件和一句阅读说明。
 - **从哪读起**：`src/agents/doubao.ts`、`src/agents/probe.ts`；回归在 `test/doubao.test.ts`。
 
+## 2026-12-05：任务还没开始就失败时提醒本人
+
+从 `src/core/run-setup.ts` 读起。运行在 Agent 启动前因 omem 自己的配置失败（缺少必需工具、范围内没有能接的 AI）时，`src/agents/runner.ts` 抛 `RunSetupError` 并记一条 run/setup-* 异常，按角色、运行类型和原因归并。`src/core/health.ts` 的 `judgeRunSetup` 每分钟看最近一天的这类异常：缺工具第一次就提醒本人，没有能接的 AI 出现 3 次起提醒；第二天还在发生再提醒一次，一天没再出现后发“已恢复”。提醒走服务状态那一套（只给本人，数据页“服务状态”同时显示），状态存在异常表里，重启不丢。测试在 `test/run-setup.test.ts`。
+
+## 2026-12-05：收窄过工具的运行不再被要求带着被拿走的交结果工具
+
+从 `src/agents/runner.ts` 的 `handInTools` 读起。一次运行必须带着的工具，原来是角色声明的全部交结果工具；用 `investigationTools` 收窄的运行（沉淀里“查法”那一批只留技能工具）把角色平时用的 `settle_wiki_question` 拿走了，却仍被要求带着它，于是每次都以“本次运行缺少必需工具”失败。现在被收窄拿走的不再要求。`test/distill.test.ts` 的假角色直接调 `prepareRun`、绕过了这项检查，所以以前没测出来；新测试在 `test/role-tools.test.ts`。
+
+## 2026-12-05：按运行的 Git 交换仓库
+
+从 `src/agents/run-git.ts` 读起。运行的交办工作区只导出工作分支和基线到数据目录里的裸仓库，`run-git-hook.ts` 生成跨平台 Node 钩子限制推送。回传提交只快进导回干净工作区；保留 origin 的现有确认推送流程。配置 `agents.cloudTools.git` 默认关，`gitMaxInputMB` 默认 50。真实 Git 验证见 `test/run-git.test.ts`，设计和验收同步到 `docs/v2/`。
+
+`run-git-http.ts` 流式转发 smart HTTP 与 gzip 请求。`cloud-tools.ts` 的运行票新增 Git 读写范围，Basic 与 Bearer 只绑定一个活跃运行，核对当前用户和空间；运行结束撤销票、清理交换仓库，启动清理一天前的残留。HTTP 路由在 `src/auth/routes.ts` 登记为独立凭据校验，真实往返见 `test/run-git-http.test.ts`。
+
+`src/remote-commands.ts` 给完整和轻量 CLI 提供共用的 `omem git-credential`，只从 `OMEM_RUN_TICKET` 读取票，不保存票。用法同步到工具说明 `skills/omem/references/code.md`、文档站 CLI 页和外部访问说明；往返测试直接使用轻量 CLI 的助手。
+
 ## Wiki 巡检和写作分成两类，各配各的 AI（2026-12-05）
 
 - **改了什么**：AI 规则里的类别多了“Wiki 巡检”（`lint`：`wiki-lint` 运行、`wiki-linter` 角色），从“写作”里拆出来。写作类的规则（只用哪些、排除哪些、要不要只在范围里换）不再管巡检；巡检没有自己的规则时不受限，照角色的设置和省的那一组走。
@@ -43,6 +59,34 @@ updated: 2026-12-05
 - **数据页**：omem 自己 → 回答 一节下多一块“搭档 · 帮查”，读 `/api/insights/pairing`，只给本人；从没开过时是空状态并链到设置卡。
 - **没有的**：逐条提醒没有网页接口，页面只有计数。
 - **从哪读起**：`web/src/components/PairScoutSettings.vue`、`PairNoteLine.vue`、`PairScoutSummary.vue`、`PairingInsights.vue`、`web/src/lib/pairing.ts`；演示数据在 `scripts/doc-screens.ts` 的“搭档 · 帮查”一段，截图 `ask-pairing`、`settings-pairing`、`insights-pairing`。
+
+## 数据库方言层估算排除隐含 rowid 依赖（2026-12-05）
+
+- **改了什么**：固定映射的静态 DML 候选从 4,252 条扣除 81 条 rowid 语句，改为 4,171 条（77.4%）。rowid 单列，依赖第 3 步建表时补同名自增列并核对游标和排序语义，或逐条改写。
+- **从哪读起**：`docs/v2/external-services.md` 的第 2 步估算表；`docs/v2/acceptance.md` 的 JSON 复算口径。来源方言基线与执行点估算继续分别计数。
+
+## SQL 清点补齐结构类型的数据库句柄（2026-12-05）
+
+- **改了什么**：直接 prepare/exec 除 DatabaseSync 外，也识别首参数接收字符串的结构类型及 SQL 关键字开头的字面量参数；RegExp.exec（含交叉类型）排除。模型探测缓存的两处 prepare 入清单，db.ts 外直接 prepare 从 154 到 156；总执行点或迁移项 5,387，静态 4,778，动态 609。
+- **基线**：重建直接调用基线源于补齐遗漏。方言已按来源扫描，saveProbe 的 on conflict 来源此前已计入，来源数量仍为 226。
+- **从哪读起**：`scripts/sql-inventory.ts` 的 databaseCall；`test/sql-inventory.test.ts` 的结构类型与前缀用例；`docs/v2/sql-inventory.md`、`docs/v2/external-services.md`。
+
+## SQL 方言在来源字面量处计数（2026-12-05）
+
+- **改了什么**：方言基线独立扫描像 SQL 的字面量，每个来源位置计一次；数组 push/join、对象字段和返回值中的片段不再依赖执行点追踪。JSON 增加 literals；模板和相加前缀中的 SQL 参数也认作转发，包含返回对象再解构的 rows。
+- **清单**：5,385 个执行点或迁移项（静态 4,776、动态 609），5,316 个来源字面量；json_each 283、json_extract 690。基线重建源于覆盖修正；完整语句仍有未展开的数据流，范围见清单末尾。
+- **从哪读起**：`scripts/sql-inventory.ts` 的 registerParameter、来源扫描和 createBaseline；`test/sql-inventory.test.ts` 的四类片段增长用例；`docs/v2/sql-inventory.md` 与 `docs/v2/external-services.md`。
+
+## SQL 入口分类兼容 Windows 路径（2026-12-05）
+
+- **改了什么**：入口所属文件与 TypeScript 的数据库文件名比较，避免 Windows 反斜杠把 all、one、run 的调用误记为转发。
+- **从哪读起**：`scripts/sql-inventory.ts` 的 helper/forwarded 分类，`test/sql-inventory.test.ts` 的入口别名与命名空间用例。
+
+## 数据库通用化先清点 SQL，数量只减不增（2026-12-05）
+
+- **改了什么**：新增 TypeScript AST 清点工具，汇总 5,332 个 SQL 调用点、任务对象或迁移项（静态 4,743、动态 589），支持逐条 JSON 导出。SQL 参数沿转发函数追到调用方，含快照的嵌入脚本；共 10 处连接，`db.ts` 外直接 prepare 154、exec 43。
+- **基线**：连接、直接调用、动态 SQL 和每种 SQLite 写法分别限量；增长报类别和新增文件，减少只提示下调，`--update-baseline` 可更新。业务 SQL、数据库运行方式和网页保持原行为。
+- **从哪读起**：`docs/v2/sql-inventory.md` 的口径和汇总，`scripts/sql-inventory.ts` 的识别常量及 AST 入口，`scripts/sql-baseline.json` 和 `test/sql-inventory.test.ts`。后续入口收拢及方言层的估计更新在 `docs/v2/external-services.md`。
 
 ## 换 AI 的命令不再把链接和任务当成模型名；设置里加了命令页（2026-12-05）
 

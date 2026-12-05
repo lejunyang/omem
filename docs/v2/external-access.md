@@ -109,11 +109,11 @@ create table shares (
 
 云端就跑在同一个内网里时（实测豆包 OpenAPI 的云端沙箱能访问公司内网 IP），本人可以打开“允许内网地址”（`agents.cloudTools.privateAddress`），`webUrl` 用内网的 http 地址，例如 `http://10.0.0.5:4317`。凭据会以明文在内网里传；探测照样要通过、要本人确认。
 
-可选的工具除了读材料的 `search`、`read_source`、`read_page`、`read_item`，还有 `stage_report` 和研究交结果用的 `read_ledger`、`propose_directions`、`trial_report`、`record_finding`、`close_direction`。签发时只选配置和本轮权限都有的工具，写入照样校验事项和空间权限。试验、编码和评审仅用本机后端。
+可选的工具除了读材料的 `search`、`read_source`、`read_page`、`read_item`，还有 `stage_report` 和研究交结果用的 `read_ledger`、`propose_directions`、`trial_report`、`record_finding`、`close_direction`。签发时只选配置和本轮权限都有的工具，写入照样校验事项和空间权限。试验、编码和评审的调度仍仅用本机后端。按运行的 Git 端点已独立实现，供后续云端编码集成使用。
 
 沙箱内的文件用工具交正文。`trial_report`、`stage_report` 和 `record_finding` 的 `evidence_text` 最多 4000 字符，保存为本轮的文本产物。无头 GET 还受请求地址长度限制，长输出请摘录关键部分。
 
-公网入口只转发探测和云端工具请求。下面的 Nginx 配置适用于独立域名、路径从根开始的部署。把 `map` 放进 `http` 块，把 `location` 放进该域名已有证书的 HTTPS `server` 块。带头工具请求必须携带云端运行凭据，宿主再检查有效期、次数和本轮权限。
+公网入口只转发探测、云端工具和按运行的 Git 请求。下面的 Nginx 配置适用于独立域名、路径从根开始的部署。把 `map` 放进 `http` 块，把 `location` 放进该域名已有证书的 HTTPS `server` 块。带头工具请求必须携带云端运行凭据，宿主再检查有效期、次数和本轮权限。
 
 ```nginx
 map "$request_method:$uri:$http_authorization" $cloud_tools_allowed {
@@ -122,6 +122,8 @@ map "$request_method:$uri:$http_authorization" $cloud_tools_allowed {
     "~^GET:/api/tools:Bearer oct_[A-Za-z0-9_-]+$" 1;
     "~^POST:/api/tools/[a-z_]+:Bearer oct_[A-Za-z0-9_-]+$" 1;
     "~^GET:/api/tools/turn/oct_[A-Za-z0-9_-]+(/[a-z_]+)?:$" 1;
+    "~^GET:/api/runs/[A-Za-z0-9_-]+/git/info/refs:(Basic [A-Za-z0-9+/=]+|Bearer oct_[A-Za-z0-9_-]+)?$" 1;
+    "~^POST:/api/runs/[A-Za-z0-9_-]+/git/git-(upload|receive)-pack:(Basic [A-Za-z0-9+/=]+|Bearer oct_[A-Za-z0-9_-]+)$" 1;
 }
 
 location / {
@@ -131,6 +133,12 @@ location / {
     proxy_pass_request_headers off;
     proxy_set_header Authorization $http_authorization;
     proxy_set_header Content-Type $content_type;
+    proxy_set_header Content-Encoding $http_content_encoding;
+    proxy_set_header Git-Protocol $http_git_protocol;
+    client_max_body_size 50m;
+    proxy_http_version 1.1;
+    proxy_request_buffering off;
+    proxy_buffering off;
     proxy_pass http://127.0.0.1:4317/;
 }
 ```
@@ -155,5 +163,7 @@ location / {
 选 **message** 意味着这串凭据会留在云端那次会话的历史里，直到会话被删除。它只限本轮，可调用勾选且本轮有权使用的工具，沿用本轮的空间权限。宿主只保存凭据的哈希。只支持 URL 的后端每请求一次就换一个地址，沿响应的 `next` 继续。对外反向代理应关闭这些工具路径的原始 URL 访问日志。
 
 在运行页查看工具名、参数和结果状态，对应事件带 `via: cloud-http`，失败时记录截断、脱敏的错误原因。调用名单外的工具会收到本轮工具名和用途；无头 GET 的名单外工具错误和工具返回的参数错误都保留 `next`。凭据签发和作废进审计记录。单个工具结果超过 32 KB 时只保留开头并提示缩小范围。次数用完或授权结束时应停止请求。
+
+按运行的 Git 交换端点是 `<webUrl>/api/runs/<运行id>/git`。`agents.cloudTools.git` 默认关闭；打开后由后端显式开放本次交办工作区，并给运行票指定 `git: read` 或 `write`。Basic 的用户名随意、密码是运行票，也接受 Bearer。没有凭据时返回 401 的 Basic challenge；运行结束后票和交换仓库一起清理。只读票能 clone / fetch，写票只能推交办分支；origin 的确认推送仍由宿主执行。`gitMaxInputMB` 默认 50 MB，修改它时需同步反向代理的请求体上限。凭据助手用法为 `git -c credential.helper='!omem git-credential' clone <本轮Git地址>`，票放在 `OMEM_RUN_TICKET`。轻量客户端也支持这个助手。详细边界见 [豆包云端后端](doubao-cloud-backend.md#51-代码怎么进沙箱怎么回来)。
 
 本人可用 `GET /api/cloud-tools` 看地址、各后端最近的探测时间和结论、当前有效凭据数，以及最近 50 个使用记录中的次数和错误。设置页的探测操作调用 `POST /api/cloud-tools/probe`，请求体为 `{"backend":"档案 ID"}`。全部作废用 `POST /api/cloud-tools/revoke`，返回本次撤销的数量。要阻止后续运行签发新凭据，同时关闭总开关。

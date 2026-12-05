@@ -1,10 +1,19 @@
 # v2 验收清单
 
+## 数据库通用化第 0 步：SQL 清点（2026-12-05）
+
+1. 运行 `node scripts/sql-inventory.ts`，核对 `docs/v2/sql-inventory.md` 的总数、目录表、方言表、动态排行、连接位置和迁移 DDL 表。运行 `node scripts/sql-inventory.ts --json <路径>`，逐条 JSON 的 statements 含位置、函数、来源、种类、静态标记、骨架、可见片段和 SQLite 写法；literals 含独立 SQL 字面量的行列、骨架和方言；JSON 不提交。
+2. 运行 `node scripts/sql-inventory.ts --check`：与基线相同或减少时退出 0，减少时提示下调；方言按来源字面量计，不按执行点展开结果计；增长时非零退出，说明类别、旧值、新值、新增文件和处理办法。确有必要的增长用 `node scripts/sql-inventory.ts --update-baseline` 更新，并在提交说明写原因。
+3. 运行 `npx vitest run test/sql-inventory.test.ts --maxWorkers=2`：库函数扫描仓库一次，验证基线；样例覆盖入口别名和命名空间、同名函数及正则 exec 排除、动态变量及追加、迁移生成模板、嵌入脚本和原文件行号、来源写法去重、where.push/数组 join/对象字段/前缀转发中新增 json_each 的增长失败与下降提示。检查只读源码，不连接数据库或启动 Agent；入口分类比较 TypeScript 自身的规范化文件名，Windows 上入口别名和命名空间同样应归为 helper，Windows 真机待验。
+4. 结构类型句柄的 prepare/exec 首参数接收字符串时应纳入直接调用；类型未知但实参以 SQL 关键字开头时也应纳入。普通数值参数方法和 RegExp.exec（含交叉类型）应排除。模型探测缓存的两处 prepare 应出现在 `src/agents/probe.ts`，db.ts 外直接 prepare 共 156 处。
+5. 用逐条 JSON 的 statements 复算第 2 步估计：静态 DML 排除 JSON 展开、FTS、触发器、视图、文件管理和 other-sqlite 后为 4,252 条，其中 81 条含 rowid；固定映射候选应再扣除这 81 条，得到 4,171 条（77.4%）。方案把 rowid 单列，注明依赖第 3 步的同名自增列或逐条改写；此估算不使用来源字面量的方言计数。
+
 ## 工具出错的提醒、参数名写错的提示（2026-12-04）
 
 - 用 `omem tool read_source '{"source":"<原件>","from_line":1,"to_line":2}'`：返回“参数错误：read_source 没有参数 from_line（应为 from）、to_line（应为 to）”，不再读全文。`read_conversation` 传 `conversation_id`、`read_item` 传 `id` 同样给出正确的名字。
 - 传一个认不出的多余参数（如 `verbose`）：照常返回结果，末尾一行说明忽略了它、列出这个工具的参数。
 - 让一个工具在一小时里因同一个宿主异常失败 3 次：本人收到“omem 的工具在出错”，写着哪个工具、几次、几次运行和报错原文；服务的错误日志里有调用栈；一小时内不再出现后，30 分钟检查都正常就发“已恢复”。数据页“服务状态”里同时显示这条提醒。
+- 让一类后台任务因缺少必需工具起不来（例如给角色的一次运行指定它没有的必需工具）：一分钟内本人收到“任务还没开始就失败（omem 的配置问题）”，写着任务标题、角色、最近一天几次和报错原文，并说明重试没有用；“最近的错误”里有这一条，能点到那次运行。同一问题当天只提醒一次，第二天还在发生再提醒一次；一天没再出现后发“已恢复”。没有能接的 AI 这种一天里出现 3 次才提醒。
 - 对没有进行中流程、但有适用流程的事项用 `read_item`：`flow` 只有 `running: null` 和适用流程的 id、名字。
 - 在运行里用 `lark_read` 读 `["sheets", "--help"]`：返回 lark-cli 的帮助文本，不报 `Unexpected token`。
 
@@ -2634,6 +2643,17 @@ TraeX 与其他 ACP 的清理补验：
 9. 网页请求（要带请求闸门的 aad）：写一条 HTTP 规则“某主机的 POST 要批准”，让 Agent 用 aad 在那个站点上做一次会发 POST 的操作。请求没有发出，审批卡片写着“方法 主机 路径”和所在页面，Agent 的动作结果里说明在等批准；批准后 Agent 重做那一步，请求发出，再做一次又要批准。改成“拒绝”后同样的操作直接被拦，Agent 得到规则不允许的说明。GET 和别的主机不受影响；删掉规则后不再拦。设置 → 安全 → 记录 里各有一行。没有 aad 时用 `test/http-gate.test.ts` 核对接口：范围、拒绝、正文字段、批准一次只放行一次、只认本机带运行令牌的请求。
 11. 在含 GET、HEAD、埋点及两个不同订单号的录制中，要求取消订单须审批。核对一张草稿，显示所选请求、步骤、泛化后的接口和命中次数。选择不用后规则列表和 aad 的 `watch` 保持原样。再起草并点启用，规则排在覆盖该接口的放行规则前，`watch` 出现该主机和方法。成员调用工具或回答启用卡片应被拒绝。用例见 `test/recording-rule.test.ts`。
 12. 将 `POST ^/api/` 下正文含 `state=open` 的请求设为放行。录制取消订单，正文同时含 `state=open` 和 `intent=cancel`。分别启用不限正文的取消审批草稿、只限 `intent=cancel` 的草稿。两次重放取消请求都应得到 `approve`。在第二种配置下，去掉 `intent` 再发，仍应命中原放行规则。
+
+### 按运行的 Git 交换仓库（2026-12-05）
+
+- 临时工作区另建分支、标签和远端引用。开放交换仓库后只看到交办分支与 `omem-exchange-base`，没有 origin 配置；默认包上限 50 MB，可改为 1 MB。
+- 用真实 Git 提交并推送交办分支，工作区快进，运行事件写“云端推回 N 个提交”。推其他分支、标签、删除、强推、含 `.review-tmp/` 的历史和含 `Co-authored-by` 的提交均拒收。
+- 工作区有未提交内容或历史分叉时保留原 HEAD 和文件，记录原因；detached HEAD 干净且可快进时能导回。超过一天的残留目录在启动清理。
+- 真实 HTTP clone / fetch 用 Basic 凭据助手或 Bearer。缺票返回 401 并带 Basic challenge；只读票和默认 `none` 票不能 push，错运行、身份变化和空间越界返回 403。网页登录和 API 令牌不授予 Git 访问。
+- 关闭 `agents.cloudTools.git` 时返回 404。成功、失败、取消后交换仓库消失，旧票返回 401 并提示“之前一次运行”；每次读写有 `via: git-http` 事件，记录中不含票。
+- gzip 的 upload-pack 请求原样转发，收到真实 PACK 数据；拒收的 push 记失败，工作分支保持原值。
+- 完整 CLI 与轻量 CLI 的 `git-credential get` 只输出 `username=omem` 和 `OMEM_RUN_TICKET`，`store` / `erase` 不输出、不保存；没有票时不借用 `OMEM_TOKEN`。用轻量 CLI 的真实凭据助手完成 clone 和 push。
+- 验证：`test/run-git.test.ts`、`test/run-git-http.test.ts`、`test/git-credential.test.ts`，真实 Git、HTTP 与 CLI；未安装 Git 时只跳过 Git 用例。
 
 ## 角色与权限（2026-11-05，docs/v2/multi-user.md 第 2 期）
 
