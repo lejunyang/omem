@@ -5,6 +5,11 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## GitHub 失败日志的摘要不再花在运行器的输出上（2026-12-05）
+
+- **改了什么**：`github_run logs="failed"` 和推送后盯 CI 的失败摘要，原来有一半以上是步骤开头的 `env:` 变量表和出错之后的收尾清理（恢复缓存、清 git 配置）。现在 `env:` 块收成一行“env: …（N 个变量）”，最后一个 `##[error]` 之后从“Post job cleanup.”起的内容不要；收尾步骤自己失败时它的报错在后面，照常保留。
+- **从哪读起**：`plugins/github/ci.ts` 的 `dropRunnerNoise`（`logExcerpt` 和 `actions.ts` 的 `cutLog` 都先过它），`test/github-ci-provider.test.ts`。
+
 ## 连平台的请求在网络不稳时多试两次（2026-12-05）
 
 - **改了什么**：`authFetch`（登录换令牌、刷新、连接的 API 调用、插件的 `api.fetch` 都走它）原来只对“连接没建立”的几种错误重试一次。现在最多再试两次（隔 0.5 秒、1.5 秒）：TLS 握手完成前被重置的请求什么都没发出去，写请求也重发；读请求（GET / HEAD、没有请求体）在中途断开时重发；中途断开的写请求仍然不重发。调用方自己的超时不重试。

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { checkRunState, githubCi, githubRemote, logExcerpt, overall, SUMMARY_LIMIT } from "../plugins/github/ci.ts";
+import { checkRunState, dropRunnerNoise, githubCi, githubRemote, logExcerpt, overall, SUMMARY_LIMIT } from "../plugins/github/ci.ts";
+import { cutLog } from "../plugins/github/actions.ts";
 import type { CallContext, PluginConnection } from "../src/plugins/types.ts";
 
 const sha = "c".repeat(40);
@@ -99,6 +100,23 @@ describe("GitHub 的 CI 提供者", () => {
     expect(out).toContain("##[error]boom");
     expect(out).toContain("after 4999");
     expect(SUMMARY_LIMIT).toBe(12000);
+  });
+
+  it("摘要不花在运行器自己的输出上：env 块收成一行，出错之后的收尾清理不要", () => {
+    const step = ["##[group]Run make helper", "make helper", "shell: /usr/bin/bash -e {0}", "env:", ...Array.from({ length: 14 }, (_, i) => `  CACHE_DIR_${i}: /tmp/cache/${i}`), "##[endgroup]",
+      "helper.cpp:12:5: error: ignoring return value of 'write'", "##[error]Process completed with exit code 1."];
+    const post = ["Post job cleanup.", "[command]/usr/bin/git version", ...Array.from({ length: 40 }, (_, i) => `[command]/usr/bin/git config --local --unset-all key${i}`), "Cleaning up orphan processes"];
+    const out = logExcerpt([...Array.from({ length: 300 }, (_, i) => `build ${i}`), ...step, ...post].join("\n"), 4000);
+    expect(out).toContain("env: …（14 个变量）");
+    expect(out).not.toContain("CACHE_DIR_3");
+    expect(out).toContain("helper.cpp:12:5: error");
+    expect(out).not.toMatch(/Post job cleanup|git config|orphan/);
+    expect(cutLog([...step, ...post].join("\n"), 4000)).not.toMatch(/Post job cleanup|CACHE_DIR_3/);
+    // A post step that failed is part of what went wrong: it stays.
+    const failedPost = dropRunnerNoise([...step, "Post job cleanup.", "##[error]cache upload failed"]);
+    expect(failedPost.at(-1)).toBe("##[error]cache upload failed");
+    // No error at all (a log cut short): nothing is dropped from the end.
+    expect(dropRunnerNoise(["a", "Post job cleanup.", "b"])).toEqual(["a", "Post job cleanup.", "b"]);
   });
 
   it("运行器起不来、被取消、拉依赖的网络错误算 infra", async () => {
