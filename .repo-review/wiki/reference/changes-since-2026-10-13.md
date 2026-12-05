@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：评测集对比独立帮查，查完再判最终回答
+
+评测配置新增 off / scout 与独立帮查 AI，CLI 使用 `pairing` / `pair-ai`，API 使用 `pairing.mode` / `pairing.ai`。默认单助手重答保留原有结果字段。
+
+每道题的 scout 配置并行启动一次 `pair-scout`，多轮题只在第一轮启动。帮查复用该轮时间截断、冻结证据与回放工具范围。正常结束后才递出处；晚到提醒最多触发一次补答，最终回答进入判分、盲比和多轮查到判定。提醒留在评测结果，不写 `pair_notes`。
+
+帮查与工作轮、等待、补答共用每轮 30 分钟和同题 4 次 Agent 调用上限，帮查另受 scout 时限和提醒条数限制。结果单列帮查用量，并计入总 token；上下文占用只用于 peak，完整用量缺报单列。评判成本不含在臂的总用量里。
+
+实现入口为 `src/evals/pairing.ts`、`run.ts`，工具回传接在 `src/agents/tools.ts` 的回放视图。假 ACP 验证见 `test/eval-pairing.test.ts`，时间与冻结范围沿用回放测试。配置例子、成本口径和后续交卷检查入口见 `docs/v2/evals.md`；网页配置与真实模型另验。
+
 ## 2026-12-05：跟进角色能看 PR、检查和失败日志（只读）
 
 - **改了什么**：`roles/supervisor.md` 的工具清单加了 `github_pull`、`github_checks`、`github_run` 三个只读工具，和一节“已经开了 PR 的交付”（只在这三个工具有的运行里出现）。开 PR、推送、合并仍由本人定，写入工具没有给。起因是一件研究的跟进看不到自己交付的 PR 检查结果，向本人要 GitHub 写入口。
