@@ -45,6 +45,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/agents/session-cleanup/failures": "owner",
   "POST /api/agents/session-cleanup/retry": "owner",
   "GET /api/ai/policy": cap("settings.ai.view"),
+  "GET /api/commands": "self",
   "GET /api/ai/model-names": "self",
   "PUT /api/ai/policy": cap("settings.ai.edit"),
   "PUT /api/ai/groups": cap("settings.ai.edit"),
