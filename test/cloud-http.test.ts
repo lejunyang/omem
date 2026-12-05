@@ -57,6 +57,7 @@ function publicIngress(upstream: string) {
     if (!allow.some(rule => rule.test(`${req.method}:${path}:${authorization}`))) return null;
     const headers: OutgoingHttpHeaders = {};
     if (authorization) headers.authorization = authorization;
+    for (const name of ["x-omem-identity", "x-omem-run-ticket"]) if (req.headers[name]) headers[name] = req.headers[name];
     if (req.headers["content-type"]) headers["content-type"] = req.headers["content-type"];
     return headers;
   });
@@ -152,10 +153,11 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
     } else {
       expect(req.system).toContain("## 云端工具");
       expect(req.system).not.toContain("oct_");
+      const identityHeaders = { "x-omem-identity": owner.authorization.slice(7) };
       const conn = req.cloudChannel ?? JSON.parse(req.prompt.split("\n").at(-1)!);
       bearer = JSON.stringify(conn).match(/oct_[\w-]+/)![0];
       expect(req.prompt.includes(bearer)).toBe(credentialIn === "message");
-      const listed = await fetch(ingress.base + new URL(conn.url).pathname, { headers: conn.headers });
+      const listed = await fetch(ingress.base + new URL(conn.url).pathname, { headers: { ...conn.headers, ...identityHeaders } });
       expect(listed.status).toBe(200);
       const list = await listed.json();
       expect(list.tools.map((t: {name: string}) => t.name)).toContain("read_source");
@@ -164,8 +166,8 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
       const mcp = await server.inject({ method: "POST", url: "/mcp", headers: { authorization: "Bearer " + bearer } });
       expect(mcp.statusCode).toBe(403);
       const args = { source: source.id };
-      const read = mode === "header" ? await fetch(ingress.base + "/api/tools/read_source", { method: "POST", headers: { ...conn.headers, "content-type": "application/json" }, body: JSON.stringify(args) })
-        : await fetch(ingress.base + new URL(list.next).pathname + "/read_source?" + new URLSearchParams({ args: JSON.stringify(args) }));
+      const read = mode === "header" ? await fetch(ingress.base + "/api/tools/read_source", { method: "POST", headers: { ...conn.headers, ...identityHeaders, "content-type": "application/json" }, body: JSON.stringify(args) })
+        : await fetch(ingress.base + new URL(list.next).pathname + "/read_source?" + new URLSearchParams({ args: JSON.stringify(args) }), { headers: identityHeaders });
       const local = await server.inject({ method: "POST", url: "/api/tools/read_source", headers: { authorization: "Bearer " + mcpToken }, payload: args });
       expect(local.json().isError).toBe(false);
       expect(await read.json()).toMatchObject(local.json());
@@ -186,7 +188,8 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
       const invalid = await server.inject({ method, url: "/api/" + path, headers: { authorization: "Bearer invalid" } });
       expect([401, 403]).toContain(invalid.statusCode);
     }
-    expect((await fetch(ingress.base + "/api/tools", { headers: owner })).status).toBe(403);
+    // Identity without a run ticket uses the external client's own tool permissions.
+    expect((await fetch(ingress.base + "/api/tools", { headers: owner })).status).toBe(200);
     expect((await update({}, cfg)).statusCode).toBe(403);
     expect((await update(admin, cfg)).statusCode).toBe(403);
     expect((await update(owner, { ...cfg, tools: ["write_page"] })).statusCode).toBe(400);
@@ -204,6 +207,7 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
     const confirmed = await server.inject({ method: "POST", url: "/api/cloud-tools/probe/confirm", headers: owner, payload: { backend: "doubao", id: probe.json().id } });
     expect(confirmed.statusCode).toBe(200);
     const prep = prepareRun(app, { actor: { role: "assistant" }, runId: id, spaceId: "personal", profileId: "doubao" });
+    expect(prep.system).toContain("## 云端工具");
     try {
       mcpToken = prep.token;
       await runBackend(app, prep.profile, { ...prep, runId: id, prompt: "核对材料" }, e => addRunEvent(app, id, e.type, e));

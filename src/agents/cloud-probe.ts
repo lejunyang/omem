@@ -5,7 +5,7 @@ import type { App } from "../core/app.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError } from "../core/util.ts";
-import { backendCapabilities } from "./capabilities.ts";
+import { backendCapabilities, registerCloudCapability } from "./capabilities.ts";
 import { publicName } from "./network-diagnostics.ts";
 import { OWNER, activeUser, findUser } from "../core/users.ts";
 import { packageVersion } from "../core/version.ts";
@@ -172,7 +172,7 @@ export async function probeCloud(app: App, backend: string, execute?: typeof run
       if (credential) tokenOwner = await doubaoCredentialOwner(app, credential, AbortSignal.timeout(20_000));
     }
     const turn = execute ?? (await import("./dispatch.ts")).runBackend;
-    await turn(app, p, { cwd: app.home, userId, signal: AbortSignal.timeout(90_000),
+    await turn(app, p, { cwd: app.home, userId, capabilities: { ...backendCapabilities(p), omemAccess: "none" }, signal: AbortSignal.timeout(90_000),
       prompt: `执行固定探测脚本。GET ${url}/api/cloud-tools/challenge/${nonce}，带 Authorization: Bearer probe-${nonce}（无权限的测试值）。` +
         `向响应中的 next 地址带相同头 POST JSON {"probe":"${nonce}"}。做不到时重新无头 GET 原地址，再无头 GET next，args 为 URL 编码的同一 JSON。\n` +
         `node --input-type=module -e ${quote(script)}\n` + identityCommands.join("\n") +
@@ -224,6 +224,12 @@ export function cloudAccess(app: App, p: AgentProfile, probe?: Probe | null, use
 export function cloudLevel(app: App, p: AgentProfile, userId = OWNER): Probe["level"] {
   return cloudAccess(app, p, undefined, userId).level ?? 0;
 }
+registerCloudCapability((app, profile, userId) => {
+  const probe = lastProbe(app, profile.id, userId, true);
+  const access = cloudAccess(app, profile, probe, userId);
+  return { ...access, commands: access.level === 2 && !!probe?.environment &&
+    probe.identitySources.some(s => s.commands.some(c => !!probe.environment!.commands[c])) };
+});
 
 /** Count each failing turn once, even if the sandbox retries the same request. */
 export function cloudFailure(app: App, p: AgentProfile, userId: string, runId: string, reason: string) {
@@ -241,19 +247,30 @@ export function cloudFailure(app: App, p: AgentProfile, userId: string, runId: s
 export function cloudIdentityRenewed(app: App, p: AgentProfile, who: BearerIdentity) {
   const r = lastProbe(app, p.id, who.userId, true);
   if (!r?.identity || r.identity.authenticator !== who.provider) return;
-  const result = { ...r, failures: 0, failureReason: null, identity: { ...r.identity,
+  const result = { ...r, identity: { ...r.identity,
     expiresAt: who.expiresAt === null ? null : new Date(who.expiresAt).toISOString() } };
   save(app, p.id, result, true);
   if (lastProbe(app, p.id, who.userId)?.id === r.id) save(app, p.id, result);
+}
+export function cloudTurnSucceeded(app: App, p: AgentProfile, userId: string) {
+  const r = lastProbe(app, p.id, userId, true);
+  if (!r?.failures) return;
+  const result = { ...r, failures: 0, failureReason: null };
+  save(app, p.id, result, true);
+  if (lastProbe(app, p.id, userId)?.id === r.id) save(app, p.id, result);
 }
 
 /** Bounded indexed prefix query; cloud probes are small device-local configuration records. */
 export async function reprobeCloudDue(app: App, at = Date.now(), execute?: typeof runBackend) {
   if (!app.config.agents.cloudTools.enabled) return;
-  const rows = all<{ key: string; value: string }>(app.db, "select key,value from kv where key>=? and key<? limit 200", "cloud-tools:active:", "cloud-tools:active;");
+  const cursor = one<{ value: string }>(app.db, "select value from kv where key='cloud-tools:reprobe-cursor'")?.value ?? "cloud-tools:active:";
+  const rows = all<{ key: string; value: string }>(app.db, "select key,value from kv where key>? and key<? order by key limit 200", cursor, "cloud-tools:active;");
+  run(app.db, "insert into kv(key,value) values('cloud-tools:reprobe-cursor',?) on conflict(key) do update set value=excluded.value",
+    rows.length === 200 ? rows.at(-1)!.key : "cloud-tools:active:");
   for (const row of rows) {
     const previous: Probe = JSON.parse(row.value);
-    if (at - Date.parse(previous.at) < 7 * 86400_000) continue;
+    const expired = previous.level === 2 && previous.identity?.expiresAt && Date.parse(previous.identity.expiresAt) <= at;
+    if (!expired && at - Date.parse(previous.at) < 7 * 86400_000) continue;
     const backendId = JSON.parse(row.key.slice("cloud-tools:active:".length))[0] as string;
     const backend = allProfiles(app.config).find(p => p.id === backendId);
     if (!backend || !app.config.agents.cloudTools.backends.includes(backend.id) || !activeUser(findUser(app, previous.userId)) || !doubaoTokenSource(app, previous.userId, backend)) continue;
