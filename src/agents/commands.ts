@@ -550,6 +550,9 @@ const commands: Record<string, Command> = {
       if (action === "off" || action === "steady" || action === "frugal") {
         pairing.scout = { ...pairing.scout, enabled: action !== "off" };
         pairing.check = { ...pairing.check, enabled: action === "steady" };
+        pairing.watch = { enabled: false };
+      } else if (action === "watch" || action === "watch-off") {
+        pairing.watch = { enabled: action === "watch" };
       } else if (action?.startsWith("scout")) {
         pairing.scout = { enabled: true, deliver: action === "scout-hold" ? "hold" : action === "scout-followup" ? "followup" : pairing.scout?.deliver };
       } else if (action?.startsWith("check")) {
@@ -561,7 +564,7 @@ const commands: Record<string, Command> = {
         const enabled = override?.enabled ?? cfg.enabled, deliver = override?.deliver ?? cfg.deliver;
         return `${enabled ? `${PAIR_LABELS[part]} · ${deliver === "hold" ? part === "check" ? PAIR_LABELS.checkHold : PAIR_LABELS.hold : PAIR_LABELS.followup}` : "关"}（${override ? "会话设置" : "跟随总设置"}）`;
       };
-      return `本会话 ${PAIR_LABELS.name}：${status("scout")}；${PAIR_LABELS.check}：${status("check")}。`;
+      return `本会话 ${PAIR_LABELS.name}：${status("scout")}；${PAIR_LABELS.check}：${status("check")}；${PAIR_LABELS.watch}：${(pairing.watch?.enabled ?? app.config.pairing.watch.enabled) ? "开" : "关"}（${pairing.watch ? "会话设置" : "跟随总设置"}）。`;
     },
   },
   whoami: {

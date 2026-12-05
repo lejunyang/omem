@@ -535,17 +535,32 @@ export const pairCheckSchema = z.object({
   members: z.boolean().default(false),
 }).refine(s => s.holdSeconds <= s.budgetSeconds, { path: ["holdSeconds"], message: "回答等待时间不能超过检查时限" });
 export type PairCheckSettings = z.infer<typeof pairCheckSchema>;
-export function pairPreset(scout: boolean, check: boolean) {
+export const pairWatchSchema = z.object({
+  enabled: z.boolean().default(false),
+  afterMinutes: z.number().min(2).max(60).default(5),
+  afterToolCalls: z.number().int().min(1).max(1000).default(40),
+  everyMinutes: z.number().min(2).max(60).default(5),
+  maxLooks: z.number().int().min(1).max(8).default(4),
+  budgetSeconds: z.number().int().min(10).max(600).default(60),
+  askOwner: z.boolean().default(false),
+  channels: z.array(z.enum(["web", "lark-p2p", "lark-group"])).default(["web", "lark-p2p"]),
+  members: z.boolean().default(false),
+});
+export type PairWatchSettings = z.infer<typeof pairWatchSchema>;
+export function pairPreset(scout: boolean, check: boolean, watch = false) {
+  if (watch) return "custom" as const;
   return check ? scout ? "steady" as const : "custom" as const : scout ? "frugal" as const : "off" as const;
 }
 export const pairingSchema = z.object({
   preset: z.enum(["off", "frugal", "steady", "custom"]).optional(),
   scout: pairScoutSchema.default(() => pairScoutSchema.parse({})),
   check: pairCheckSchema.default(() => pairCheckSchema.parse({})),
+  watch: pairWatchSchema.default(() => pairWatchSchema.parse({})),
 }).transform(s => {
-  const preset = s.preset ?? pairPreset(s.scout.enabled, s.check.enabled);
+  const preset = s.preset ?? pairPreset(s.scout.enabled, s.check.enabled, s.watch.enabled);
   return { preset, scout: { ...s.scout, enabled: preset === "custom" ? s.scout.enabled : preset !== "off" },
-    check: { ...s.check, enabled: preset === "custom" ? s.check.enabled : preset === "steady" } };
+    check: { ...s.check, enabled: preset === "custom" ? s.check.enabled : preset === "steady" },
+    watch: { ...s.watch, enabled: preset === "custom" && s.watch.enabled } };
 });
 
 export const configSchema = z.object({
