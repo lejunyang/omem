@@ -14,6 +14,7 @@ const examples: Record<string, string> = {
   "json-each-number": "select id from things where id in (select value from json_each(?))",
   "sqlite-catalogue": "select name from sqlite_master",
   "join-without-on": "select * from things join json_each(label) j where j.value='a'",
+  "keyword-alias": "select json_extract(label,'$.month') month from things",
 
   "cross-join-on": "select * from things t cross join things b on t.id=b.id",
   ifnull: "select ifnull(x,0) from things", instr: "select instr(label,'a') from things", "group-concat": "select group_concat(id) from things",
@@ -45,6 +46,7 @@ const expectedSql: Record<string, string> = {
   "json-each-number": "select id from things where id in (select (value)::bigint from omem_compat.json_each($1))",
   "sqlite-catalogue": "select name from omem_compat.catalogue()",
   "join-without-on": "select * from things cross join omem_compat.json_each(label) j where j.value='a'",
+  "keyword-alias": "select omem_compat.json_extract(label,'$.month') as month from things",
 
   "scalar-minmax": "select (case when array_position(array[count,1],null) is not null then null else greatest(count,1) end) from things",
   char: "select chr(10)",
