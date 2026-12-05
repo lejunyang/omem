@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
-import { all, exec, openSqliteFile, run, type SqlParams } from "../src/core/db.ts";
+import { all, exec, openSqliteFile, openDb, sqliteFunction, run, type SqlParams } from "../src/core/db.ts";
 
 // Read the delivered SQL, so a later source edit must still preserve these fixtures.
 function sourceSql(file: string, needle: string): string {
@@ -76,4 +76,33 @@ describe("源 SQL SQLite 回归", () => {
      expect(rows.map(row => row.run_id)).toEqual(["r10", "r9", "r8", "r7", "r6", "r5", "r4", "r3"]);
    } finally { db.close(); }
  });
+ it("missCandidates 的分组列由 run 唯一决定，SQLite 改前改后同结果", async () => {
+   const { knowledgeQuery } = await import("../src/wiki/miss-leads.ts");
+   const after = sourceSql("src/wiki/miss-leads.ts", "recent as materialized");
+   const db = openDb(":memory:");
+   try {
+     sqliteFunction(db, "miss_knowledge_query", { deterministic: true }, v => knowledgeQuery(String(v)) ? 1 : 0);
+     run(db, "insert into spaces(id,name,kind,created_at,updated_at) values('a','项目 A','project','2026','2026')");
+     run(db, "insert into runs(id,kind,status,space_id,input,output,created_at) values('r','ask','done','a','{}','{}','2026')");
+     for (const [id,query] of [["q1","退款流程"],["q2","1234"]]) run(db, "insert into search_log(id,run_id,user_id,query,query_hash,at,purpose) values(?,?,?,?,?,?,?)", id,"r","owner",query,id,"2026-01-02","answer");
+     const params = { recent:"2026-01-01",week:"2025-12-25",month:"2025-12-01",at:"2026-01-03",space:null,limit:60 };
+     expect(all(db, after, params)).toEqual(all(db, after.replace("group by run_id, space_id, user_id", "group by run_id"), params));
+     expect(all(db, after, params)).toHaveLength(1);
+   } finally { db.close(); }
+ });
+ it("itemRuns 聚合重复 scope，同一运行优先 item，SQLite 改前改后同结果", () => {
+   const source = readFileSync("src/items/places.ts","utf8");
+   const text = source.slice(source.indexOf("`select r.id, r.kind, r.title"));
+   const template = text.slice(1,text.indexOf("`,"));
+   const after = template.replace(/\$\{shared[^}]+\}/g,"coalesce(r.user_id, 'owner')=?").replace(/\$\{visible[^}]+\}/g,"").replace(/\$\{convs[^}]+\}/g,"''").replace(/\$\{chatIds[^}]+\}/g,"''");
+   const db = openDb(":memory:");
+   try {
+     run(db,"insert into runs(id,kind,status,title,input,output,user_id,created_at) values('r','ask','running','任务 A','{}','{}','owner','2026')");
+     run(db,"insert into run_scope(run_id,kind,key,at) values('r','item','i','2026')");
+     const before = after.replace("min(case when s.kind = 'item' then 'item' else 'place' end)","case when s.kind = 'item' then 'item' else 'place' end");
+     expect(all(db,after,"owner","i")).toEqual(all(db,before,"owner","i"));
+     expect(all(db,after,"owner","i")).toHaveLength(1);
+   } finally { db.close(); }
+ });
+
 });

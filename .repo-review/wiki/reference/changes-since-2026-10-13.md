@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：PostgreSQL 编译收尾与应用 SQL 函数
+
+裸数值条件在翻译层比较非零，typeof 按 PG 列类型返回 SQLite 类型名。查询形状函数提供真实 SQL 实现，Unicode 类展开保留应用契约；URL 两个函数依赖 WHATWG URL，列为应用/驱动能力。miss 分组补空间与用户，itemRuns 聚合 via 明确 item 优先。先读 `src/core/sql-dialect/index.ts`、`compat.sql` 和 `docs/v2/external-services.md` 第三轮编译收尾；SQLite 等价与真实 PG 函数测试在 `test/sql-source-equivalence.test.ts`、`test/sql-pg-check.test.ts`。
+
 ## 2026-12-06：评审换“不同家”模型时不带它不支持的思考强度
 
 评审为了和编码错开模型族，会从轮换或候选里挑另一个模型（`review-chain.ts` 的 `crossFamilyExecution`）。原来照搬那一项写的思考强度，换到的模型检测结果里没有这一档时，运行在开始前就被拒（“思考强度 high 不适用于该模型”），评审项自动重试一次仍失败。现在按这个模型检测到的档位核对：没有这一档、或检测到它一档都没有时用模型默认。没检测过的照旧。回归在 `test/review-cross-family.test.ts`。

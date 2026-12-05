@@ -1093,9 +1093,10 @@
       "files": {}
     },
     "typeof": {
-      "count": 2,
+      "count": 3,
       "files": {
-        "src/core/file-refs.ts": 2
+        "src/core/file-refs.ts": 2,
+        "src/core/sql-dialect/index.ts": 1
       }
     },
     "total": {

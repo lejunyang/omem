@@ -221,6 +221,18 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 
 上一轮延后的标量 min/max NULL 传播已在这一轮补上。编译通过的语义提醒仍交差分回归，当前服务继续执行原 SQLite SQL。
 
+### 第三轮：编译收尾（2026-12-06）
+
+条件边界的裸数值常量改译为非零比较，不推断动态参数或 JSON 标量。`typeof` 兼容函数按 PG 列类型返回 SQLite 类型名；JSON 标量经过 text 视图后原类型已丢失，这个边界留给差分和附件一致性迁移。
+
+| JavaScript 注册函数 | PostgreSQL 对应办法 | 本轮结果 |
+| --- | --- | --- |
+| `miss_knowledge_query` | SQL 实现查询形状正则，Unicode 汉字、标点、空白类展开为固定字符范围；ASCII 单词边界与应用保持一致 | 已实现并与应用函数逐项实执行比较 |
+| `browser_host` | WHATWG URL 解析含 IDNA、IPv6、大小写、非法 URL；应用先规范化并传参，或驱动提供应用函数 | 需要应用/驱动能力，未用简化正则替代 |
+| `browser_match` | WHATWG URL + 查询参数排序、追踪字段移除、敏感字段清理 | 需要应用/驱动能力，保留原 SQLite 注册 |
+
+源 SQL 两处小改：`wiki/miss-leads.ts` 在 run 分组加空间与用户列（每个 run 唯一决定）；`items/places.ts` 用 min 聚合 scope 的 via，每运行仍一行、item 优先。后者原先重复 scope 时取任意代表，现明确优先级。`test/sql-source-equivalence.test.ts` 比较 SQLite 改前/改后；多个 scope 的旧任意选择单列为行为收敛。清单 typeof 增加 1 个来自翻译规则的说明字面量，更新基线不增加业务 SQLite 特有写法。
+
 ### 差分回归：接入执行路径之前（设计，2026-12-06）
 
 下一轮在同一份种子数据上，把同一条原 SQL 分别交给 SQLite 入口和 PostgreSQL 翻译/执行通道，比较读结果、写后状态和约束错误。1,035 条语义提醒按规则和模块分组；没有提醒的语句也选代表案例，尤其是参数、列名和分页行为。这里先定测试接口，不实现通用差分执行器。

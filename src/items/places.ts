@@ -257,7 +257,7 @@ export function itemRuns(app: App, itemId: string, userId: string, shared = fals
   });
   const convs = places.filter((p) => p.kind === "conversation").map((p) => p.ref);
   const rows = all<{ id: string; kind: string; title: string; status: string; started_at: string | null; output: string; via: string }>(app.db,
-    `select r.id, r.kind, r.title, r.status, r.started_at, r.output, case when s.kind = 'item' then 'item' else 'place' end via
+    `select r.id, r.kind, r.title, r.status, r.started_at, r.output, min(case when s.kind = 'item' then 'item' else 'place' end) via
        from run_scope s join runs r on r.id = s.run_id
       where r.status in ('queued','running') and ${shared ? "s.kind='item'" : "coalesce(r.user_id, 'owner')=?"}
         ${visible ? "and "+visible.sql : ""}
