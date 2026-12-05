@@ -157,7 +157,7 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
     : ts.isElementAccessExpression(node) && ts.isStringLiteral(node.argumentExpression) ? { receiver: node.expression, name: node.argumentExpression.text, key: node.argumentExpression } : undefined;
   function sqliteMember(declaration: ts.Declaration | undefined): boolean {
     const owner = declaration?.parent;
-    if (!owner || !ts.isClassDeclaration(owner) || owner.name?.text !== "DatabaseSync") return false;
+    if (!owner || !ts.isClassDeclaration(owner) || !["DatabaseSync", "StatementSync"].includes(owner.name?.text ?? "")) return false;
     for (let at: ts.Node | undefined = owner.parent; at; at = at.parent) {
       if (ts.isModuleDeclaration(at) && ts.isStringLiteral(at.name) && at.name.text === "node:sqlite") return true;
     }
@@ -171,6 +171,18 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
       if (type.isStringLiteral()) return type.value;
     }
   }
+  function databaseMethod(type: ts.Type, at: ts.Node): boolean {
+    const signatures = type.getCallSignatures();
+    if (signatures.some(s => {
+      const owner = s.getDeclaration()?.parent;
+      return owner && ts.isInterfaceDeclaration(owner) && owner.name.text === "RegExp";
+    })) return false;
+    return signatures.some(signature => {
+      if (sqliteMember(signature.getDeclaration())) return true;
+      const parameter = signature.parameters[0];
+      return parameter && checker.isTypeAssignableTo(checker.getStringType(), checker.getTypeOfSymbolAtLocation(parameter, at));
+    });
+  }
   function databaseCall(call: ts.CallExpression): boolean {
     const callee = call.expression;
     const access = accessOf(callee);
@@ -178,14 +190,9 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
     const receiver = checker.getTypeAtLocation(access.receiver);
     const declarations = symbolOf(access.key)?.declarations ?? [];
     if (receiver.getSymbol()?.name === "RegExp" || declarations.some(d => ts.isInterfaceDeclaration(d.parent) && d.parent.name.text === "RegExp")) return false;
-    if (receiver.getSymbol()?.name === "DatabaseSync") return true;
-    const acceptsString = checker.getTypeAtLocation(callee).getCallSignatures().some(signature => {
-      const parameter = signature.parameters[0];
-      return parameter && checker.isTypeAssignableTo(checker.getStringType(), checker.getTypeOfSymbolAtLocation(parameter, callee));
-    });
     const argument = call.arguments[0];
     const prefix = literal(argument) ? argument.text : ts.isTemplateExpression(argument) ? argument.head.text : "";
-    return acceptsString || /^(?:select|insert|update|delete|with|create|alter|drop|pragma|attach|detach|vacuum|reindex|begin|commit|rollback|savepoint|release)\b/.test(normalizeSql(prefix));
+    return databaseMethod(checker.getTypeAtLocation(callee), callee) || /^(?:select|insert|update|delete|with|create|alter|drop|pragma|attach|detach|vacuum|reindex|begin|commit|rollback|savepoint|release)\b/.test(normalizeSql(prefix));
   }
   // Follow SQL parameters through local wrappers and typed worker jobs without executing code.
   const wrappers = new Map<ts.Symbol, number>();
@@ -355,8 +362,13 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
       if (!embedded && ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) {
         const name = bindingKey(node);
         // catch bindings are unknown/any; their driver origin cannot be resolved statically.
-        if ((name === "prepare" || name === "exec") && checker.getTypeAtLocation(node.name).getCallSignatures().some(s => sqliteMember(s.getDeclaration()))) {
+        if ((name === "prepare" || name === "exec") && databaseMethod(checker.getTypeAtLocation(node.name), node.name)) {
           direct(node, name, "stmt / exec；不要借出驱动方法");
+        } else if (name === "isTransaction" || name === "location" || name && DRIVER_METHODS.includes(name)) {
+          const declarations = checker.getPropertyOfType(checker.getTypeAtLocation(node.parent), name)?.declarations ?? [];
+          if (declarations.some(sqliteMember) || checker.getTypeAtLocation(node.name).getCallSignatures().some(s => sqliteMember(s.getDeclaration()))) {
+            direct(node, name === "isTransaction" ? "isTransaction" : "driver", name === "isTransaction" ? "inTx / withinTx" : name === "location" ? "db.ts 中的 SQLite 文件位置入口" : "db.ts 中的 SQLite 专用能力入口");
+          }
         }
       }
       if (!embedded && ts.isFunctionLike(node) && "body" in node && node.body) {
@@ -515,7 +527,8 @@ export function renderMarkdown(inventory: Inventory): string {
   }
   rows.push("", "## 覆盖范围", "", `执行点的静态片段通过 TypeScript 符号追踪变量初值、字符串相加、追加、分支和生成回调。SQL 参数沿转发函数向上追踪，包括嵌入模板或相加后再执行的参数；包含 ${entries.filter(e => e.origin === "forwarded").length} 个转发调用点和 ${entries.filter(e => e.origin === "job").length} 个任务对象。${entries.filter(e => e.sql === HOLE).length} 个执行位置完全未展开，其他带插值的骨架也在 JSON 中标记 unresolved。`, "",
     "来源字面量独立扫描，以 SQL 起始关键字、条件/排序等子句，或带 SQL 语法字符的已识别方言筛选。纯表名、纯列名和拼在不同字面量之间才形成的方言词可能漏掉；SQL 形状的示例或数据文本也会保守计入。来源记录含行、列、骨架和写法，在 JSON 的 literals 中，不增加执行点总数。", "",
-    "直接 prepare/exec 识别 DatabaseSync、方法首参数接收字符串的结构类型，或以 SQL 关键字开头的字面量参数；RegExp.exec 始终排除。对象解构沿方法签名的 node:sqlite DatabaseSync 声明识别，包括匿名类型、Pick、泛型约束、重命名和函数参数；计算键支持字符串字面量及字符串常量。catch 的 unknown/any 无法静态溯源，不在解构识别范围。db.ts 自身不纳入入口外直接调用。结构相同的其他 API 可能保守计入。", "",
+    "直接 prepare/exec 调用和解构借出共用方法签名判断：识别 node:sqlite 声明或首参数接收字符串的结构类型；直接调用另按 SQL 关键字开头的实参兜底。RegExp.exec 始终排除，结构相同的其他 API 可能保守计入。", "",
+    "对象解构覆盖匿名类型、Pick、泛型约束、交叉类型、重命名及函数参数；计算键支持字符串字面量和字符串常量。isTransaction、location 和其他驱动能力借出按 node:sqlite 的 DatabaseSync / StatementSync 声明识别。catch 的 unknown/any 无法静态溯源，不在解构识别范围。db.ts 自身不纳入入口外直接调用。", "",
     "执行点清单仍不展开数组 push/join、对象字段、任意函数返回值和运行时配置，不保证列出完整语句或全部执行调用；这些位置的独立 SQL 字面量会受方言基线约束。外部文件、跨语言脚本和纯运行时生成的写法不在此检查范围。SQLite 子进程脚本经单独 AST 扫描，外层脚本文本不重复计数；识别表在 SQLITE_PATTERNS 常量中，other-sqlite 收录目录表、扩展函数、IS 参数比较等可疑方言。", "");
   return rows.join("\n");
 }

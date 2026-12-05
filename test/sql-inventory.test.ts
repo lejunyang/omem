@@ -98,6 +98,39 @@ declare const other: DatabaseSync; const { prepare: otherPrepare, exec: otherExe
     const errors = compareBaseline(inventory, createBaseline(inventory)).errors;
     for (const { line, kind } of accesses) expect(errors.some(e => e.includes(`src/query.ts:${line} 直接 ${kind}：改用`) && e.includes("其余模块必须为 0"))).toBe(true);
   });
+  it("结构与交叉类型解构和直接调用共用口径，其他驱动能力借出也失败", () => {
+    const inventory = fixture({ "src/core/db.ts": database,
+      "src/query.ts": `import type { Db } from "./core/db.ts";
+type Store = { prepare(sql: string): unknown; exec(sql: string): void };
+declare const structural: Store; const { prepare, exec } = structural;
+function nested({ db: { prepare, exec } }: { db: Store }) {}
+declare const mixed: Db & { tag: string }; const { prepare: p, exec: e } = mixed;
+function generic<T extends Store>({ prepare, exec }: T) {}
+declare const db: Db; const { isTransaction, location, function: register, aggregate, loadExtension } = db;
+function mapped({ isTransaction, location, function: register }: Pick<Db, "isTransaction" | "location" | "function">) {}
+const key = "function"; const { [key]: computedRegister } = mixed;
+function anonymous({ function: register }: { function: Db["function"] }) {}
+declare const statement: ReturnType<Db["prepare"]>; const { setReadBigInts, setAllowBareNamedParameters } = statement;
+const { exec: regexExec } = /select/;
+declare const taggedRegex: RegExp & { tag: string }; const { exec: taggedExec } = taggedRegex;
+const { prepare: otherPrepare, exec: otherExec } = { prepare(n: number) {}, exec(n: number) {} };
+const { isTransaction: otherState, location: otherLocation, function: otherFunction } = { isTransaction: true, location: "value", function(sql: string) {} };`,
+    });
+    const accesses = inventory.direct.filter(e => e.file === "src/query.ts");
+    expect(accesses.map(({ line, kind, scope }) => ({ line, kind, scope }))).toEqual([
+      { line: 3, kind: "prepare", scope: "other" }, { line: 3, kind: "exec", scope: "other" },
+      { line: 4, kind: "prepare", scope: "other" }, { line: 4, kind: "exec", scope: "other" },
+      { line: 5, kind: "prepare", scope: "other" }, { line: 5, kind: "exec", scope: "other" },
+      { line: 6, kind: "prepare", scope: "other" }, { line: 6, kind: "exec", scope: "other" },
+      { line: 7, kind: "isTransaction", scope: "other" }, ...Array.from({ length: 4 }, () => ({ line: 7, kind: "driver", scope: "other" })),
+      { line: 8, kind: "isTransaction", scope: "other" }, ...Array.from({ length: 2 }, () => ({ line: 8, kind: "driver", scope: "other" })),
+      { line: 9, kind: "driver", scope: "other" }, { line: 10, kind: "driver", scope: "other" },
+      ...Array.from({ length: 2 }, () => ({ line: 11, kind: "driver", scope: "other" })),
+    ]);
+    const errors = compareBaseline(inventory, createBaseline(inventory)).errors;
+    expect(errors).toHaveLength(accesses.length);
+    for (const { line, kind, replacement } of accesses) expect(errors.some(e => e.includes(`src/query.ts:${line} 直接 ${kind}：改用 ${replacement}`) && e.includes("其余模块必须为 0"))).toBe(true);
+  });
   it("专用模块与例外清单有明确理由，新增文件或转移直接调用仍失败", () => {
     expect(new Set(SQLITE_FILE_MODULES.map(e => e.file)).size).toBe(SQLITE_FILE_MODULES.length);
     expect(SQLITE_FILE_MODULES.every(e => e.reason.trim())).toBe(true);
