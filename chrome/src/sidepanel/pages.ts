@@ -5,11 +5,12 @@ import DiagnosticPanel from "./DiagnosticPanel.vue";
 import MockPanel from "./MockPanel.vue";
 import PickPanel from "./PickPanel.vue";
 import RecordPanel from "./RecordPanel.vue";
+import TabsPanel from "./TabsPanel.vue";
 import WatchPanel from "./WatchPanel.vue";
 
 // 侧边栏里的各页。壳（SidepanelApp.vue）只管连接行、横幅、「这一页」、导航和放页面的位置，页面自己管自己的内容。
 // 加一页：写一个组件（props 收 omem 和 demo，需要角标就 emit("status", …)），在下面加一个条目（带图标）。
-// 导航是六格等分（设计说明 3.2 方案 A）：页面不足六个时按六格的宽度靠左排，加到六页正好铺满；七页还放得下，八页以上要换做法。
+// 导航是等分的格子（设计说明 3.2 方案 A）：六格起，现在七页（第七格「标签页」，320 宽每格约 45px，三个字还放得下）；八页以上要换做法。
 // 不要为还没做的页放占位：点不开的格子比没有更糟。
 // 页面 id 会存进 chrome.storage.local（上次停在哪一页）、也会出现在打开侧边栏的消息里（omem-side:open 的 view），
 // 改 id 等于让旧的记录失效（读到不认识的 id 时用第一页，不会出错）。
@@ -102,6 +103,16 @@ export const SIDEPANEL_PAGES: SidepanelPage[] = [
     hint: "这个标签页的 Mock：切场景、维度和开关，看命中了哪些接口，跟助手说要什么数据",
     component: MockPanel,
     // 开着时导航上的绿点要跟着当前标签页一直更新；页面看得见时才采样（见 MockPanel.vue）
+    persistent: true
+  },
+  // 第七格（方案第十节）：整理标签页。id 是 tabs：后台收到助手的提议时用 omem-side:open { view: "tabs" } 把开着的侧边栏切过来
+  {
+    id: "tabs",
+    title: "标签页",
+    icon: "tabs",
+    hint: "整理开着的标签页：分组、关掉重复的、收起很久没看的；先出方案，你点「应用」才会动",
+    component: TabsPanel,
+    // 导航角标是待处理的方案（助手在对话里提的），要一直报；清单等这一页第一次看得见时才取
     persistent: true
   }
 ];
