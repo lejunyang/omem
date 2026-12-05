@@ -11,6 +11,12 @@ updated: 2026-12-05
 - **命令页**：设置 → 系统 → 命令（`GET /api/commands`，谁都能看）列出内置命令、各后端的命令名、别名和模型、AI 组、私聊指令；可加删后端别名。新增“我的命令” `commands.shortcuts`（`{ name, text, description? }`，设置区域 ai）：`/名字 后面的话` 在 `receive` 里先换成 `text 后面的话`，只展开一次，访客、旁听、卡片回答和材料不展开；保存时 `validateCommandNames` 和命令、后端、组名查重。
 - **从哪读起**：`src/agents/ai-spec.ts` 的 `argumentsOf`、`modelOwner`、`sameWords`；`src/agents/commands.ts` 的 `expandShortcut`、`builtinCommands`；`web/src/views/settings/Commands.vue`；`test/ai-spec.test.ts`。
 
+## 搭档第一期：帮查遗漏的材料（2026-12-05）
+
+- **行为**：默认关闭。普通回答旁并行运行只读帮查，继承工作轮身份和范围，提醒经现有递话通道送达。先发后补档有变化才补一句；查完再发档在时限内核对，失败仍发原回答。
+- **记录与展示**：本机 `pair_notes` 留九十天，回填打开、引用和改答；回答 meta 与飞书末尾小字带提醒数。本人统计接口 `/api/insights/pairing` 汇总状态占比、采纳率、等待时间与用量。网页设置卡和数据区待接入。
+- **从哪读起**：`docs/v2/pairing.md`、`src/agents/pair-scout.ts`、`pair-notes.ts`、`src/insights/pairing.ts`。`test/pair-scout*.test.ts` 使用假 ACP 验证并发、身份、两种发法和统计；真实模型验收办法写在设计文档。
+
 ## 记忆也记团队的经验（2026-12-05）
 
 - **改了什么**：“怎么写记忆”的第一问从“这和本人有关吗”改成“这对本人或这个团队以后有用吗”。本人的事照旧；群里同事之间问出来、查出来的结论（原因和机制、系统的行为与限制、谁负责什么、踩过的坑怎么绕），和本人无关也记，记在材料所在的空间。公共通知、一次性的进度、某一张工单的经过、闲聊仍然不记。
@@ -398,23 +404,4 @@ Wiki 写作者、两个 scout 和 dreamer 可用 add_asks 补已有知识的问�
 - **已有内容**：TraeX 记忆里本人纠正过、omem 还没有的几条偏好已写进 omem 记忆（带原话的 `msg:` 来源）；原文件不删。
 - 测试：`test/catalog.test.ts`、`test/cli-args.test.ts`。
 
-## 命令失败的原因：扩到所有经 omem 运行的命令，凭据插件可以用代码判断（2026-12-04）
-
-- `report_command_trouble` 的 `kind` 增加 `sandbox`（`target` 写路径 / 网络地址 / 程序，路径带 `access`）和 `missing_tool`；`[omem]` 提示改成通用的一行，每轮每个程序一次（`command-record.ts` 的 `failureHint`）。
-- 执行记录移到 `src/agents/command-record.ts`，多记 cwd、是否在沙箱、归哪个插件；不归凭据插件、被垫片接管的命令失败时由垫片 `POST /api/command-gate/failed` 上报（门控决定里的 `watch`，只在这一轮有这个工具时接管输出）。omem 没看到的执行，报登录或权限问题时回答“omem 没看到这条命令的执行”。
-- 分流在 `src/agents/command-trouble.ts`：凭据命令照旧（`credential-report.ts`）；本人的 lark-cli 走 `ownerLoginGone()` 重发授权；其他登录、权限问题记成运行问题（`run-trouble.ts` 新增 `login` / `denied` / `missing-tool`）；沙箱按本轮计划回答（`src/agents/sandbox-access.ts` 的 `sandboxView` / `pathAccess`），本人沙箱里 HOME 内的只读路径和被默认出网策略拒绝的主机问本人（ask handler `command-trouble-setting`，写 `agents.ownSandbox.writable` 或追加一条 `egress-allow/<主机>` 规则）；`missing_tool` 查本轮 PATH。
-- 凭据命令新增可选 `outcome(call, ctx)`：每次执行结束和 Agent 报告（`call.reported`）时调用，3 秒、出错算没意见；和 `outcomes` 都有答案时以它为准，对报告说 `failed` / `ok` 时宿主不按报告处理。插件工具的 ctx 多 `credential(id)`。示例 acmeauth 改用 `outcome` 并带一个演示工具。
-- 工具只给 omem 看得到命令的运行：有凭据命令、启用的命令规则、受保护命令、账号沙箱或本人沙箱打开（`runner.ts`）。
-
-## 群里的图片和文件按群成员读，只存一份（2026-12-04）
-
-- **现象**：成员在群里 @ 机器人、同一条里贴图（富文本消息），助手用 `lark_message_file` 读图总是报“附件尚未存为原件，本次运行不能在消息所在空间保存附件”（11-27 以来 11 次，全是成员的一轮）。12-03 的改法把附件另存进成员自己的个人空间，一天里散出 8 份，同群的其他人看不到，别人读时还会再存一份。
-- **原因**：12-02 的“按飞书权限放开”只覆盖群聊记录（`lark:chat:<群>`），群里的附件存成原件后不在其中；`messageFile` 又把补存附件当成调用者往群所在空间写，要求运行能写那个空间。另外机器人收消息时只保存单独发的图片和文件，富文本里的图要等读的时候才下载。
-- **改法**：
-  - `src/channels/lark-message-files.ts`：附件一律存进群所在的空间（撤掉 12-03 的另存）。运行就在这个群里，或飞书成员名单里有它的用户（`reader`，按他能看的历史起点），就能补存；只读运行（`writable` 为空，跨设备任务板）仍只给已存的。`tools.ts` 的 `messageFileText` 读这份原件时认同一套条件，受限原件不放开。
-  - `src/auth/chat-readers.ts` 的 `chatAttachments`：地址为 `lark:<群>/…` 的非聊天原件（归档到别处也算）和群聊记录一样按成员名单可读，只从某条消息起能看的人只给那之后消息里的。检索、`read_source`、网页原件页都经 `readerAccess` 生效。
-  - `src/channels/lark-bot.ts` 的 `saveResource`：机器人收到保留记录的群里的富文本消息时，保存里面的图片，地址与 `lark_message_file` 相同（`lark:<群>/<消息>/<key>/<key>`），之后读时直接用这份。
-  - 12-03 另存的 8 份里，6 份所在的群本来就归成员自己的空间，原地不动；另 2 份移回了群所在的空间（本人的个人空间）。
-- 测试：`test/lark-message-files.test.ts`、`test/lark-answers.test.ts`。
-
-更早的 2026-12-03 改动见 [归档](changes-2026-12-03.md)。
+更早的 2026-12-04 改动见 [归档](changes-2026-12-04.md)。
