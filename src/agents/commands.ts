@@ -1,4 +1,5 @@
 import { PAIR_LABELS, PAIR_COMMAND_ALIASES, pairUsage } from "./pair-labels.ts";
+import { doubleRequestAllowed } from "./pair-double-request.ts";
 import { stopPair } from "./pair-scout.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { aiCommand, applyAiSpec, checkCommandPick, type CommandTask } from "./ai-command.ts";
@@ -544,6 +545,15 @@ const commands: Record<string, Command> = {
     help: `查看或设置这个会话的 ${PAIR_LABELS.name}，单独打开可越过总开关`,
     run: ({ app, thread, args, inb }) => {
       if (inb.asker || inb.speaker) return `${PAIR_LABELS.name} 只跟本人和成员自己的提问。`;
+      const doubleWord = Object.entries(PAIR_COMMAND_ALIASES.actions).find(([, action]) => action === "double")![0];
+      const doubleQuestion = args.startsWith(doubleWord + " ") && args.trim().replace(/\s+/g, " ") !== doubleWord + " 关" ? args.slice(doubleWord.length).trim() : "";
+      if (args.trim() === doubleWord || doubleQuestion) {
+        if (!app.config.pairing.double.enabled) return PAIR_LABELS.doubleDisabled;
+        if (!doubleRequestAllowed(app, thread, inb.userId ?? OWNER)) return `${PAIR_LABELS.double} 没有对这个渠道或成员打开。`;
+        if (doubleQuestion) return { thread, task: doubleQuestion, pairDouble: true };
+        updateThread(app, thread.id, { settings: { pairing: { ...thread.settings.pairing, double: { pendingFor: inb.userId ?? OWNER } } } });
+        return `下一问${PAIR_LABELS.double}，用掉一次后恢复平时的回答。`;
+      }
       const action = PAIR_COMMAND_ALIASES.actions[args.trim().replace(/\s+/g, " ") as keyof typeof PAIR_COMMAND_ALIASES.actions];
       if (args && !action) return `用法：${pairUsage()}`;
       const pairing = { ...thread.settings.pairing };
@@ -551,6 +561,9 @@ const commands: Record<string, Command> = {
         pairing.scout = { ...pairing.scout, enabled: action !== "off" };
         pairing.check = { ...pairing.check, enabled: action === "steady" };
         pairing.watch = { enabled: false };
+        pairing.double = { pendingFor: null };
+      } else if (action === "double-off") {
+        pairing.double = { pendingFor: null };
       } else if (action === "watch" || action === "watch-off") {
         pairing.watch = { enabled: action === "watch" };
       } else if (action?.startsWith("scout")) {
@@ -564,7 +577,7 @@ const commands: Record<string, Command> = {
         const enabled = override?.enabled ?? cfg.enabled, deliver = override?.deliver ?? cfg.deliver;
         return `${enabled ? `${PAIR_LABELS[part]} · ${deliver === "hold" ? part === "check" ? PAIR_LABELS.checkHold : PAIR_LABELS.hold : PAIR_LABELS.followup}` : "关"}（${override ? "会话设置" : "跟随总设置"}）`;
       };
-      return `本会话 ${PAIR_LABELS.name}：${status("scout")}；${PAIR_LABELS.check}：${status("check")}；${PAIR_LABELS.watch}：${(pairing.watch?.enabled ?? app.config.pairing.watch.enabled) ? "开" : "关"}（${pairing.watch ? "会话设置" : "跟随总设置"}）。`;
+      return `本会话 ${PAIR_LABELS.name}：${status("scout")}；${PAIR_LABELS.check}：${status("check")}；${PAIR_LABELS.watch}：${(pairing.watch?.enabled ?? app.config.pairing.watch.enabled) ? "开" : "关"}（${pairing.watch ? "会话设置" : "跟随总设置"}）；${PAIR_LABELS.double}：${pairing.double?.pendingFor === (inb.userId ?? OWNER) ? "下一问待用" : "没有待用的一次"}。`;
     },
   },
   调研: {
