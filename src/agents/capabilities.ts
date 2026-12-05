@@ -3,8 +3,12 @@ import type { App } from "../core/app.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { one } from "../core/db.ts";
 import { doubaoFeatures } from "./doubao-cli.ts";
-import { cloudAccess, lastProbe } from "./cloud-probe.ts";
 import { OWNER } from "../core/users.ts";
+type CloudCapability = { mode?: "header" | "url"; level?: number; commands: boolean };
+let cloudCapability: (app: App, profile: AgentProfile, userId: string) => CloudCapability = () => ({ commands: false });
+/** The cloud integration supplies user-specific state without loading its runtime into local backends. */
+export function registerCloudCapability(provider: typeof cloudCapability) { cloudCapability = provider; }
+export const backendCloudLevel = (app: App, profile: AgentProfile, userId = OWNER) => cloudCapability(app, profile, userId).level ?? 0;
 
 export type BackendCapabilities = {
   omemAccess: "mcp" | "shell-bridge" | "http" | "cloud-cli" | "none";
@@ -33,7 +37,7 @@ const transports = {
 export function backendCapabilities(profile: Pick<AgentProfile, "transport"> & Partial<AgentProfile>, app?: App, userId = OWNER): BackendCapabilities {
   if (profile.transport === "doubao-cli" && profile.command && doubaoFeatures({ command: profile.command, args: profile.args ?? [], peer: profile.peer }).acp) return { ...local, protectedCommands: false };
   if (profile.transport === "doubao" && app) {
-    const access = cloudAccess(app, profile as AgentProfile, undefined, userId);
+    const access = cloudCapability(app, profile as AgentProfile, userId);
     if (access.mode) return { ...transports.doubao, omemAccess: access.level === 2 ? "cloud-cli" : "http", cloudHttp: access.mode };
   }
   return transports[profile.transport];
@@ -46,9 +50,7 @@ export const hasHostTools = (profile: AgentProfile) => !profile.peer && backendC
 export const runsProtectedCommands = (profile: Pick<AgentProfile, "transport"> & Partial<AgentProfile>, app?: App, userId = OWNER, readOnly = false) => {
   if (!profile.peer && backendCapabilities(profile).protectedCommands) return true;
   if (!app || !readOnly || profile.transport !== "doubao" || !profile.cloudCommands || !profile.id) return false;
-  const access = cloudAccess(app, profile as AgentProfile, undefined, userId);
-  const probe = access.level === 2 ? lastProbe(app, profile.id, userId, true) : null;
-  return !!probe?.environment && probe.identitySources.some(s => s.commands.some(c => !!probe.environment!.commands[c]));
+  return cloudCapability(app, profile as AgentProfile, userId).commands;
 };
 
 /**

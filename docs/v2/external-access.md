@@ -119,8 +119,9 @@ create table shares (
 map "$request_method:$uri:$http_authorization" $cloud_tools_allowed {
     default 0;
     "~^(GET|POST):/api/cloud-tools/challenge/[a-f0-9-]+:(Bearer probe-[a-f0-9-]+)?$" 1;
-    "~^GET:/api/tools:Bearer oct_[A-Za-z0-9_-]+$" 1;
-    "~^POST:/api/tools/[a-z_]+:Bearer oct_[A-Za-z0-9_-]+$" 1;
+    "~^POST:/api/auth/whoami:Bearer .+$" 1;
+    "~^GET:/api/tools:Bearer .+$" 1;
+    "~^POST:/api/tools/[a-z][a-z0-9_]*:Bearer .+$" 1;
     "~^GET:/api/tools/turn/oct_[A-Za-z0-9_-]+(/[a-z_]+)?:$" 1;
     "~^GET:/api/runs/[A-Za-z0-9_-]+/git/info/refs:(Basic [A-Za-z0-9+/=]+|Bearer oct_[A-Za-z0-9_-]+)?$" 1;
     "~^POST:/api/runs/[A-Za-z0-9_-]+/git/git-(upload|receive)-pack:(Basic [A-Za-z0-9+/=]+|Bearer oct_[A-Za-z0-9_-]+)$" 1;
@@ -132,6 +133,8 @@ location / {
     if ($cloud_tools_allowed = 0) { return 403; }
     proxy_pass_request_headers off;
     proxy_set_header Authorization $http_authorization;
+    proxy_set_header X-Omem-Run-Ticket $http_x_omem_run_ticket;
+    proxy_set_header X-Omem-Identity $http_x_omem_identity;
     proxy_set_header Content-Type $content_type;
     proxy_set_header Content-Encoding $http_content_encoding;
     proxy_set_header Git-Protocol $http_git_protocol;
