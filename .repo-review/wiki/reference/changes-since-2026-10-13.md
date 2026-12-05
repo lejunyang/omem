@@ -7,6 +7,11 @@ updated: 2026-12-06
 
 较早记录续见 [[reference/changes-2026-12-05-second-half]]。
 
+## 2026-12-06：交付窗口的八个运行固定按首次推送代表截断
+
+- **改了什么**：补十个运行、每运行两条推送且首次/末次 id 顺序相反的回归，固定按窗口内首次推送代表 id 倒序列出八个运行。文档说明旧 DISTINCT 代表行依赖执行计划，超过八个运行时成员可能不同；确定语义只影响对账报告的截断展示。
+- **从哪读起**：`test/sql-source-equivalence.test.ts` 的 delivery 边界用例、`docs/v2/external-services.md` 的源语句表；查询在 `src/flows/delivery.ts`。
+
 ## 2026-12-06：SQL 录制复用清单分类
 
 - **改了什么**：recordedEntry 共用 sql-inventory 的 kindOf，识别 WITH 外层 DML 和 pragma。18 条录制 WITH 进入候选，排除范围外后的录制候选分母 304 → 322；输出 SQL 与检查类别相同。合并后的清单为 5,580，基线重生成至结构版本 258，690 个对象安装成功。
