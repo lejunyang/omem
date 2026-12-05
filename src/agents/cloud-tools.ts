@@ -228,8 +228,10 @@ export async function cloudRequest(app: App, secret: string, mode: Access["mode"
     if (g.access.mode !== mode) throw new HttpError(403, "凭据与本轮请求不符，请停止重试");
     try { validateCloudGitIdentity(app, g, undefined, identity); current(g); }
     catch (error) {
-      g.failure = (error as Error).message;
-      cloudFailure(app, g.profile, g.ctx.userId ?? OWNER, g.runId, g.failure);
+      if (!g.failure) {
+        g.failure = (error as Error).message;
+        cloudFailure(app, g.profile, g.ctx.userId ?? OWNER, g.runId, g.failure);
+      }
       g.stop?.();
       throw error;
     }
