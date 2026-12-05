@@ -390,21 +390,21 @@
       "name": "mock_revisions_trim",
       "table": "mock_set_revisions",
       "sql": "CREATE TRIGGER mock_revisions_trim after insert on mock_set_revisions begin\n     delete from mock_set_revisions where set_id=new.set_id and revision <=\n       (select max(revision)-50 from mock_set_revisions where set_id=new.set_id);\n   end",
-      "module": "remote/mock-sets",
+      "module": "mocks/store",
       "purpose": "每套 Mock 只保留最近 50 版"
     },
     {
       "name": "mock_sites_insert",
       "table": "mock_sets",
       "sql": "CREATE TRIGGER mock_sites_insert after insert on mock_sets when new.status='active' begin\n     insert into mock_set_sites select new.id, value->>'host', coalesce(value->>'pathPrefix','/') from json_each(new.sites);\n   end",
-      "module": "remote/mock-sets",
+      "module": "mocks/store",
       "purpose": "激活的 Mock 集展开 sites 到 mock_set_sites"
     },
     {
       "name": "mock_sites_update",
       "table": "mock_sets",
       "sql": "CREATE TRIGGER mock_sites_update after update of sites,status on mock_sets begin\n     delete from mock_set_sites where set_id=new.id;\n     insert into mock_set_sites select new.id, value->>'host', coalesce(value->>'pathPrefix','/') from json_each(new.sites)\n       where new.status='active';\n   end",
-      "module": "remote/mock-sets",
+      "module": "mocks/store",
       "purpose": "sites 或状态变化时重建有效站点映射"
     },
     {
@@ -488,21 +488,21 @@
       "name": "situation_item_change",
       "table": "item_changes",
       "sql": "CREATE TRIGGER situation_item_change after insert on item_changes begin\n    insert into situation_feedback(instance_id,run_id,actor,text)\n      select id,new.run_id,new.origin,new.summary || coalesce('；'||new.detail,'') || coalesce('；'||new.risk,'') || coalesce('；'||new.next,'')\n      from situation_instances where item_id=new.item_id and status='active';\n  end",
-      "module": "situations/feedback",
+      "module": "situations/schema",
       "purpose": "事项新变化转成活跃态势反馈"
     },
     {
       "name": "situation_item_change_added",
       "table": "item_changes",
       "sql": "CREATE TRIGGER situation_item_change_added after update of added on item_changes when new.added is not old.added begin\n    insert into situation_feedback(instance_id,run_id,actor,text)\n      select id,json_extract(new.added,'$[#-1].runId'),json_extract(new.added,'$[#-1].origin'),new.summary || coalesce('；'||new.detail,'') || coalesce('；'||new.risk,'') || coalesce('；'||new.next,'')\n      from situation_instances where item_id=new.item_id and status='active' and json_array_length(new.added)>0;\n  end",
-      "module": "situations/feedback",
+      "module": "situations/schema",
       "purpose": "变化追加来源时用最新来源生成反馈"
     },
     {
       "name": "situation_item_event",
       "table": "item_events",
       "sql": "CREATE TRIGGER situation_item_event after insert on item_events begin\n    insert into situation_feedback(instance_id,run_id,actor,text)\n      select id,new.run_id,new.actor,new.text from situation_instances where item_id=new.item_id and status='active' and length(new.text)>0;\n  end",
-      "module": "situations/feedback",
+      "module": "situations/schema",
       "purpose": "非空事项事件转成活跃态势反馈"
     },
     {

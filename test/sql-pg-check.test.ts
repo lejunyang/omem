@@ -69,6 +69,7 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
         { rule: "json_insert", sql: "select json_insert(label,'$.a',1) from things" },
         { rule: "json_object", sql: "select json_object('a',1)" },
         { rule: "json_group_object", sql: "select json_group_object(id,label) from things" },
+        { rule: "keyword-alias", sql: "select json_extract(label,'$.month') month from things" },
       ];
       const results = await checkEntries(pg, [...sql, ...additionalRules.map(r => r.sql)].map(s => entry(s)), schema);
       const categories = results.map(r => r.category);

@@ -21,6 +21,7 @@ export const RULES: readonly Rule[] = [
   { name: "json-each-number", match: "整数列和 json_each.value 比较", rewrite: "在展开边界将 value 转 bigint", semantic: "该上下文的 JSON 数组须只含整数标识" },
   { name: "sqlite-catalogue", match: "sqlite_master / pragma_table_info / pragma table_info", rewrite: "兼容函数查询 PostgreSQL 当前 schema 元数据", semantic: "不含 FTS 影子表及 SQLite 内部表；运行时元数据范围需回归" },
   { name: "join-without-on", match: "省略 ON/USING 的 JOIN", rewrite: "按查询层级输出 CROSS JOIN" },
+  { name: "keyword-alias", match: "表达式后的隐式日期单位别名", rewrite: "补 AS，保留原列名" },
   { name: "scalar-minmax", match: "min/max 两个以上参数", rewrite: "CASE 保持 NULL 传播，再用 least/greatest", semantic: "共同类型、排序规则及重复求值的表达式需回归" },
   { name: "char", match: "char(n)", rewrite: "chr(n)", semantic: "Unicode 编码范围和非法码点需回归" },
   { name: "cross-join-on", match: "CROSS JOIN … ON", rewrite: "JOIN … ON", semantic: "结果同内连接，SQLite CROSS JOIN 固定的优化顺序不保留" },
@@ -31,7 +32,7 @@ export const RULES: readonly Rule[] = [
   { name: "nocase", match: "x collate nocase", rewrite: "lower(x collate \"C\")", semantic: "SQLite NOCASE 只折叠 ASCII；需核对排序、索引与 Unicode" },
   { name: "indexed-by", match: "indexed by name", rewrite: "移除 SQLite 索引提示" },
   { name: "is-parameter", match: "is [not] 参数", rewrite: "is [not] distinct from 参数" },
-  ...["strftime", "julianday", "unixepoch", "datetime", "date"].map(name => ({ name, match: `${name}(…)`, rewrite: "PostgreSQL 时间表达式；只支持列值、now 和已知字面量修饰符", semantic: "UTC、精度、非法日期及数字时间输入要回归" })),
+  ...["strftime", "julianday", "unixepoch", "datetime", "date"].map(name => ({ name, match: `${name}(…)`, rewrite: "PostgreSQL 时间表达式；支持列值、now、已知字面量与动态间隔", semantic: "UTC、精度、非法日期及数字时间输入要回归" })),
   ...["json_extract", "json_each", "json_type", "json_valid", "json_array_length"].map(name => ({ name, match: `${name}(…)`, rewrite: `omem_compat.${name}(…)`, semantic: "JSON 文本边界；取值和展开返回 text，SQLite 动态标量类型需回归" })),
   ...["json_set", "json_remove", "json_patch", "json_insert", "json_object", "json_array", "json_group_array", "json_group_object", "json"].map(name => ({ name, match: `${name}(…)`, rewrite: "jsonb 原生操作/构造/聚合；结果按 JSON 文本边界返回", semantic: "JSON 子类型、参数类型、嵌套路径、空聚合与空值行为需回归" })),
   { name: "json-arrow", match: "x -> / ->> key/path", rewrite: "jsonb 路径操作", semantic: "text 转 jsonb，JSON 标量的动态类型和路径要回归" },
@@ -379,6 +380,15 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     }
   }
   functions(parts);
+  for (let i = 1; i < parts.length; i++) {
+    if (["year", "month", "day", "hour", "minute", "second"].includes(word(parts[i]))
+      && ([",", ";"].includes(parts[i + 1]?.text ?? ";") || word(parts[i + 1]) === "from")) {
+      const previous = parts[i - 1];
+      if (["number", "string"].includes(previous.kind) || previous.kind === "punctuation" && previous.text.includes("(") && previous.text !== "(") {
+        use("keyword-alias"); parts[i].text = `as ${parts[i].text}`;
+      }
+    }
+  }
   for (let i = 0; i < parts.length; i++) if (word(parts[i]) === "join") {
     let depth = 0, conditioned = false;
     for (let n = i + 1; n < parts.length; n++) {

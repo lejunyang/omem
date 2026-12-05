@@ -56,6 +56,12 @@
 8. 检查完运行 `pgrep -u "$USER" -a postgres`，本次实例没有残留；再跑 `npm run typecheck`、相关回归和 `node scripts/sql-inventory.ts --check`。逐条 JSON 与日志只作产物，不提交。
 
 
+## 数据库通用化第二轮：动态 SQL 录制（2026-12-06）
+
+1. `npx vitest run test/db-entry.test.ts test/sql-record-check.test.ts --maxWorkers=2`：默认关闭；开启后 all/one/run/stmt/iterate/exec 只保存 SQL 文本，重复文本去重，绑定值不出现；覆盖区分调用位置和骨架，未知模板不估算覆盖。
+2. 按 sql-inventory.md 动态排行挑相关测试，`OMEM_SQL_RECORD=<临时文件>` 配合 `--maxWorkers=2` 分批运行，总时长不超过 20 分钟，不跑全量测试。结束后撤掉录制环境变量。
+3. `node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>`：录制中静态清单没覆盖的完整 SQL 也翻译、PREPARE 或执行脚本，报告新增 SQL 通过率；非 SQLite 专用动态执行点给覆盖数，历史初始化与骨架估计单列。`sql-pg-uncovered.md` 列全部未覆盖文件和行。
+
 ## 数据库通用化第 2 步第二轮：静态失败收敛（2026-12-06）
 
 1. `npx vitest run test/sql-dialect.test.ts test/sql-source-equivalence.test.ts test/sql-pg-check.test.ts --maxWorkers=2`：每个规则断言目标 SQL；14 个源语句在同一份种子数据上比较改前/改后结果或写后状态，递归无排序结果按集合比较。

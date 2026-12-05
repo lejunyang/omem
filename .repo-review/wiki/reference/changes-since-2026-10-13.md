@@ -5,6 +5,11 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：SQL 录制与动态语句检查
+
+- **改了什么**：数据库入口增加默认关闭的 OMEM_SQL_RECORD，只写去重 SQL 文本和仓库内调用位置；检查器接受 --record，增量检查完整 SQL，区分位置确认/骨架估计，输出全部未覆盖点。
+- **从哪读起**：`src/core/sql-record.ts`、`scripts/sql-record-check.ts`、`scripts/sql-pg-check.ts`；用法与误差在 external-services.md，回归在 `test/db-entry.test.ts`、`test/sql-record-check.test.ts`。
+
 ## 2026-12-06：PostgreSQL 静态 SQL 类型与脚本检查
 
 - **改了什么**：JSON 数值、绑定值编码、动态路径、布尔聚合、NULL 传播和目录查询补规则；历史迁移由基线替代，运行脚本在隔离 schema 实执行。14 处源语句补 SQLite 改前/改后对照。
