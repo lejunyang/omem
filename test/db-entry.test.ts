@@ -40,6 +40,14 @@ describe("SQL 入口", () => {
     expect(read.columns().map(c => c.name)).toEqual(["id", "value"]);
     for (const row of read.iterate({ from: 1 })) { expect(row.id).toBe(1); break; }
     expect(read.all({ from: 100 })).toHaveLength(1);
+    const params = { from: 99 };
+    const cursor = read.iterate(params);
+    params.from = 100;
+    expect(cursor.next().value).toMatchObject({ id: 99 });
+    cursor.return!();
+    const unused = read.iterate({ from: 1 });
+    unused.return!();
+    expect(read.get({ from: 100 })).toMatchObject({ id: 100 });
     expect([...iterate(db, "select id from things where id >= ? order by id", 99)]).toEqual([{ id: 99 }, { id: 100 }]);
     expect(all(db, "select value from things where id = ?", 1)).toEqual([{ value: "A1" }]);
     expect(one(db, "select value from things where id = :id", { id: 1 })).toMatchObject({ value: "A1" });
