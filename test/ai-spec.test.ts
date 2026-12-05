@@ -257,7 +257,7 @@ it("自定义编号按启动命令文件名、目录程序和中文别名解析�
   expect(result.runId).toBeFalsy();
 });
 
-it("本机和设备同用 Claude 时给出其他入口，并可按设备名限定", () => {
+it("本机和设备同用 Claude 时给出其他入口，并可按设备名限定", async () => {
   const p = app.config.agents.profiles.find(p => p.id === "claude")!;
   app.config.agents.profiles.push({ ...p, id: "remote-writer", peer: { id: "device-a", agent: "claude" } });
   savePeers(app, [{ id: "device-a", url: "https://example.test", addedAt: "2026-01-01", token: "", back: { token: "", since: "2026-01-01", name: "设备甲" } }]);
@@ -267,6 +267,9 @@ it("本机和设备同用 Claude 时给出其他入口，并可按设备名限�
   expect(parseAiSpec(app, "/claude").notes.join()).not.toContain("claude-cli");
   expect(parseAiSpec(app, "/claude-cli").ai?.profile).toBe("claude-cli");
   for (const word of ["设备甲", "device-a"]) expect(parseAiSpec(app, "/claude " + word).ai?.profile).toBe("remote-writer");
+  // It runs through this machine's own runtime: that program's name is not a name for it.
+  const { automaticNames } = await import("../src/agents/backend-names.ts");
+  expect(automaticNames(app.config.agents.profiles.find(p => p.id === "remote-writer")!, "设备甲")).not.toContain("node");
 });
 
 it("设置保存别名和组名时检查命令、组与其他后端，拒绝后仍保留上次配置", async () => {
