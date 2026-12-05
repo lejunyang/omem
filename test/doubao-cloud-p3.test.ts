@@ -411,3 +411,35 @@ it.skipIf(!hasGit).each(["cancelled", "failed"])("revokes held grants and import
   const res = await fetch(sent.url + "/info/refs?service=git-upload-pack", { headers: { authorization: "Bearer " + issued.secret } });
   expect(res.status).toBe(401);
 }, 60000);
+
+it.skipIf(!hasGit)("probes L3 through two fake OpenAPI sessions and host Git callbacks", async () => {
+  const f = await fixture();
+  const created = fakeApi(async prompt => {
+    if (prompt.includes("/challenge/")) await receipts(f.app, prompt);
+    else await pushProbe(f, prompt);
+  });
+  const result = await probeCloud(f.app, profile.id);
+  expect(created()).toBe(2);
+  expect(result, result.reason).toMatchObject({ level: 3, git: { ok: true, author: "omem-probe <probe@example.com>" } });
+  expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(f.base);
+}, 60000);
+
+it.skipIf(!hasGit)("reads an older reply without issuing tools after L3 was enabled", async () => {
+  const f = await fixture(); await promote(f);
+  setRunOutput(f.app, f.id, { doubaoTurns: { assistant: {
+    profileId: profile.id, sessionId: "S-old", queryId: "Q-old", replyId: "A-old", done: false,
+  } } });
+  f.app.baseUrl = "";
+  const reads: string[] = [];
+  setDoubaoFetchForTests(async (url, init) => {
+    expect(init?.method).toBe("GET");
+    reads.push(String(url));
+    expect(String(url)).toContain("/sessions/S-old/messages/A-old");
+    return new Response(JSON.stringify({ code: 0, data: { id: "A-old", status: "completed", items: [{ id: "t-old", type: "text", text: "原回复完成" }] } }));
+  });
+  const result = await runRole(f.app, { role: "assistant", runId: f.id, spaceId: "repo", task: "", persistSession: true });
+  expect(result.text).toBe("原回复完成");
+  expect(reads).toHaveLength(1);
+  expect(getRun(f.app, f.id).output.cloudGrants).toBeUndefined();
+  expect(existsSync(join(f.app.home, "git-exchange", `${f.id}.git`))).toBe(false);
+}, 60000);
