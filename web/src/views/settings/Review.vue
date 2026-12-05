@@ -3,6 +3,7 @@ import { computed, watch } from "vue";
 import { toast } from "../../store";
 import { useBackends, useSettings } from "./ctx";
 import ReplaySettings from "../../components/ReplaySettings.vue";
+import PairScoutSettings from "../../components/PairScoutSettings.vue";
 import SetGate from "../../components/SetGate.vue";
 import { hasPerm } from "../../lib/caps";
 import { state } from "../../store";
@@ -12,7 +13,7 @@ import Skeleton from "../../components/Skeleton.vue";
 import UiCheckbox from "../../components/UiCheckbox.vue";
 import UiSegmented from "../../components/UiSegmented.vue";
 
-/** 设置 → 助手 → 自检与复盘: the nightly check of pages the assistant wrote, and the nightly replay of recent questions. */
+/** 设置 → 助手 → 自检与复盘: the nightly check of pages the assistant wrote, the nightly replay of recent questions, and the 帮查 partner beside each answer. */
 const { config, profiles, saveConfig } = useSettings();
 const owner = computed(() => !state.me || state.me.role === "owner");
 const { profileOptions, modelOptionsFor, loadProbes } = useBackends(profiles);
@@ -58,6 +59,7 @@ function auditNumber(event: Event, key: string, max: number, percentage = false)
         <UiSegmented :model-value="config.quality.audit.fix" size="sm" aria-label="抽检后交回修改" :options="[{ value: 'off', label: '不交回' }, { value: 'wrong', label: '有事实问题的' }, { value: 'all', label: '写法问题也交回' }]" @change="(v) => saveAudit({ fix: v })" />
       </SetRow>
     </SetCard>
+    <PairScoutSettings />
     <SetGate v-if="config.replay && hasPerm('agents.manage')" :keys="['replay']"><ReplaySettings id="set-replay" :value="config.replay" :backends="profileOptions" :model-options="modelOptionsFor" @save="(replay, note) => saveConfig({ replay }, note)" /></SetGate>
   </div>
 </template>
