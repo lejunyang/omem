@@ -1,3 +1,4 @@
+import { noteLiveToolInput } from "../agents/live-progress.ts";
 import { groupsSchema, policySchema } from "../core/ai-policy-schema.ts";
 import { policyBackends, policyUsage, validatePolicy } from "../agents/ai-policy.ts";
 import { classIds, runClasses } from "../agents/run-classes.ts";
@@ -342,7 +343,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const label = name === "omem_call" ? `omem_call → ${String((args as { tool?: unknown } | null)?.tool ?? "")}` : name;
     const runId = ctx.runId && one(app.db, "select 1 from runs where id = ?", ctx.runId) ? ctx.runId : null;
     const started = Date.now();
-    if (runId) addRunEvent(app, runId, "tool-call", { name: label, phase: "start" });
+    if (runId) {
+      noteLiveToolInput(app, runId, label, name === "omem_call" ? (args as { args?: unknown })?.args : args);
+      addRunEvent(app, runId, "tool-call", { name: label, phase: "start" });
+    }
     // A backend that shows nothing of its own work (the Doubao CLI): its omem calls are its steps.
     const step = runId && shellToolRuns.has(runId) ? `omem-${started}-${Math.random().toString(36).slice(2, 8)}` : null;
     if (step) addRunEvent(app, runId!, "tool", { id: step, title: label, kind: "omem", status: "in_progress", input: JSON.stringify(args ?? {}).slice(0, 2000) });

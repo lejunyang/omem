@@ -37,6 +37,29 @@ web_research 接入四家提供方，任务编号与预算预留先落本机表�
 
 设置与密钥 API 只给本人，密钥存 secrets；用量按 UTC 预留，本机次数和估算花费记录在 web_usage，运行记录增加 web 事件。先读 `src/web/service.ts`、`src/web/providers/`、`src/web/routes.ts`，接口与边界见 `docs/v2/web-research.md`。测试从 `test/web-providers.test.ts`、`test/web-search.test.ts` 读起。
 
+## 2026-12-06：Pair 建议排队时同步看运行摘要
+
+- **状态回填**：看运行结束后本人选“照建议改”，建议登记 steering 时立即回填子运行摘要为 queued；确认送达再写 delivered 与送达时间。两个状态沿用同一摘要入口，等待下一次工具返回时摘要与表记录一致。
+- **验证与入口**：从 `src/agents/pair-watch.ts` 的 `nudge` 与 `saveLook` 读起。`test/pair-watch.test.ts` 用假 ACP 禁用即时 steering，覆盖看先结束、本人再选择，核对工具调用前后两处状态与送达结果。
+
+## 2026-12-06：Pair 按实际工具归一包装调用
+
+- **调用计数与信号**：`omem_call` 的 ACP 包装事件和宿主实际工具事件在内存入口统一身份与内层参数，再合并成一次调用。调用 id 和晚到参数更新继续保留，连续四次同工具同参数可产生重复信号。
+- **验证与入口**：从 `src/agents/pair-signals.ts` 的 `toolInput` 与事件合并读起。`test/pair-watch-signals.test.ts` 覆盖两路开始和完成顺序、直接与 MCP 包装参数、参数晚到；实时投影不查历史、不起计时器、不保留参数原值。
+
+## 2026-12-06：Pair 第一次看完后按后续间隔调度
+
+- **调度**：第一次看完后，工作轮继续调用工具或更新计划，下次定时只排到上次起看加 `everyMinutes`。首次门槛和提前信号仅参与第一次调度，避免重排到已经过去的首次时间。
+- **验证与入口**：`test/pair-watch.test.ts` 用假 ACP 覆盖工具开始、结束和计划更新后的间隔；手动时钟持续执行到期回调并识别同一时间的重复重排。从 `src/agents/pair-watch.ts` 的 `tick` 读起。
+
+## 2026-12-05：Pair 在长的普通回答里看进展
+
+- **触发与出手**：默认关。时间、工具数或内存信号起短的只读 `pair-watch`，提前信号最早 2 分钟；正常只记录，具体建议经 steering 送达，一轮最多两条自动建议且中间另看一次。允许问本人时通知选继续、照建议改或停下，结束会取消看与旧按钮。
+- **模型与记录**：角色与 AI 规则优先，否则找确认同档或更强、优先不同厂商的 AI；名额和额度不足跳过，不排队。本机表 `pair_looks` 保留 90 天，和前两种一起清理。固定预设都关盯着，单独开启用 custom 或 `/pair 盯着`。
+- **接口与前台**：`/api/insights/pairing` 的 `looks` 只给本人，按时间、父轮、记录与用量索引在子进程聚合；缺报单列。前台只加最近一次有结论的看，没盯着计数时不查新表。设置、回答小字、看运行摘要和数据页需网页接字段。
+- **从哪里读**：起停在 `src/agents/pair-scout.ts`、`pair-watch.ts`；信号在 `live-progress.ts`、`pair-signals.ts`；AI 与账号在 `pair-watch-ai.ts`；记录在 `pair-looks.ts`，角色在 `roles/pair-watcher.md`。实际配置、命令、时序与界面字段见 `docs/v2/pairing.md`。
+
+
 ## 2026-12-05：编码交办回到本人指定的 AI，不再一直沿用接手过的后端
 
 - **出过的事**：交办指定 traex 的 gpt-6.1-sol。有一轮 traex 排满，编码换到豆包命令行的同一个模型。之后每一轮都去接那个会话，接不上就在豆包命令行上开新会话，连着三轮刚连上就“Local wait timed out”，一直没回到 traex。
@@ -86,7 +109,7 @@ web_research 接入四家提供方，任务编号与预算预留先落本机表�
 
 ## 2026-12-05：Pair 分期标明已完成的评测 off/scout
 
-`docs/v2/pairing.md` 的“怎么知道值不值”说明已支持 off/scout 对照，链接到 `docs/v2/evals.md` 的配置与用量口径。分期表标明评测 off/scout 已于 2026-12-05 实现，交卷检查等待第二期接入；检查、长对话的盯着与双答仍未实现。
+`docs/v2/pairing.md` 的“怎么知道值不值”说明已支持 off/scout 对照，链接到 `docs/v2/evals.md` 的配置与用量口径。分期表标明评测 off/scout 已于 2026-12-05 实现，评测的交卷检查等待接入；普通回答的检查与盯着已实现，双答仍未做。
 
 从 `docs/v2/pairing.md` 的价值评测和分期表读起，配置取值与成本统计以 `docs/v2/evals.md` 为准。
 
