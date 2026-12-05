@@ -25,7 +25,7 @@ export function listCorrections(app: App, spaceId: string, limit = 20) {
 
 /** The checker learns only the owner's corrections in the space being checked. */
 export function correctionLessons(app: App, spaceId: string) {
-  const rows = all<{ wrong: string; right: string }>(app.db, "select wrong, right from page_corrections where space_id = ? order by at desc, rowid desc limit 20", spaceId);
+  const rows = all<{ wrong: string; right: string }>(app.db, `select wrong, "right" from page_corrections where space_id = ? order by at desc, rowid desc limit 20`, spaceId);
   return rows.length ? `## 本人指正过的错误\n\n${rows.map((r) => `- ${truncate(`${r.wrong.replace(/\s+/g, " ")} → ${r.right.replace(/\s+/g, " ")}`, 200)}`).join("\n")}` : "";
 }
 
@@ -40,7 +40,7 @@ export function createCorrection(app: App, spaceId: string, input: z.input<typeo
     `select r.kind from page_writes w left join runs r on r.id = w.run_id
      where w.space_id = ? and w.slug = ? order by w.id desc limit 1`, spaceId, page.slug)?.kind ?? null;
   const id = newId("wc"), at = now();
-  run(app.db, 'insert into page_corrections(id,space_id,slug,wrong,right,"by",at,pipeline,updated_at) values(?,?,?,?,?,?,?,?,?)', id, spaceId, page.slug, data.wrong, data.right, userId, at, pipeline, at);
+  run(app.db, 'insert into page_corrections(id,space_id,slug,wrong,"right","by",at,pipeline,updated_at) values(?,?,?,?,?,?,?,?,?)', id, spaceId, page.slug, data.wrong, data.right, userId, at, pipeline, at);
   const focus = `本人指出这一页有错：${data.wrong} → 应该是 ${data.right}。按这条指正修改，查阅原件和代码，其余正确内容保留。`;
   const rewrite = generateWiki(app, { spaceId, pages: [page.slug], focus, userId, parentId: opts.parentId, readable: allowed, writable: opts.writable, notify: false }) as ReturnType<typeof generateWiki> & { generation: string; writeRuns: string[] };
   if (!app.config.wiki.corrections.sweep) {

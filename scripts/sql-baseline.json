@@ -937,10 +937,8 @@
       "files": {}
     },
     "jsonb_set": {
-      "count": 1,
-      "files": {
-        "src/core/sql-dialect/index.ts": 1
-      }
+      "count": 0,
+      "files": {}
     },
     "jsonb_patch": {
       "count": 0,
@@ -1505,12 +1503,11 @@
       }
     },
     "indexed by": {
-      "count": 65,
+      "count": 64,
       "files": {
         "src/agents/code-auto-follow.ts": 1,
         "src/agents/credentials.ts": 2,
         "src/agents/egress-run.ts": 1,
-        "src/agents/front-desk.ts": 1,
         "src/agents/outcome-review.ts": 9,
         "src/agents/own-run.ts": 1,
         "src/agents/progress-runs.ts": 2,

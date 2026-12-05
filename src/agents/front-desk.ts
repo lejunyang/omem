@@ -98,8 +98,8 @@ function publicWork(app: App, working: Run) {
   const states = all<{ status: string }>(app.db, "select status from agent_work_tasks where work_id=? order by seq",
     typeof working.output.boardId === "string" ? working.output.boardId : working.id);
   const children = states.length ? states : all<{ status: string }>(app.db, `with recursive tree(id) as (
-    values(?) union select r.id from tree join runs r on r.parent_id=tree.id
-    union select r.id from tree cross join runs r indexed by runs_continue_from on json_extract(r.input,'$.continueFrom')=+tree.id
+    values(?) union select r.id from tree join runs r
+      on r.parent_id=tree.id or json_extract(r.input,'$.continueFrom')=+tree.id
   ) select status from tree join runs using(id) where tree.id!=?`, working.id, working.id);
   const counts = new Map<string, number>();
   for (const { status } of children) counts.set(status, (counts.get(status) ?? 0) + 1);
