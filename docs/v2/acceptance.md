@@ -54,6 +54,8 @@
 - 编码交办分别在计划完成、三个检查完成两个、负责人汇总中模拟重启：原计划不再运行，只运行剩余检查或汇总；已交检查的记录不变，同轮需求拆分沿用。变更仓库提交后重新定计划并检查（`test/review-restart.test.ts`、`test/code-loop.test.ts`）。
 - 编码检查后留下 `.review-tmp/` 与新建测试，含已暂存的临时文件：收尾提交只包含检查前的编码路径，临时文件留在工作区。已完成编码的恢复不再自动提交（`test/review-restart.test.ts`）。
 - 编码助手的一轮正在执行时重启：保存的工作树、作用域不变，接回同一进程，只发一次提示；父轮取回原子运行结果，合并完成的助手不再次拣选（`test/helper-restart.test.ts`、`test/code-loop.test.ts` 的并行助手用例）。
+- Wiki 初稿完成、核对中断后恢复：初稿只写一次，只接核对；一个批次核完第一页、第二页中断后，第一页不再核对（`test/wiki-restart.test.ts`）。抽检样本和修复批次保留，见 `test/quality-audit-run.test.ts`。
+- 对话回答恢复后再次进入同一运行：只收到一条最终回复；发出前复核保存的提示在重启后继续读，完成后不再复核（`test/agent-host.test.ts`、`test/answer-restart.test.ts`）。
 - 群里点名 `/claude` 问一个要跑一阵命令的问题，Agent 正在调工具时重启服务：群里不出现“（Agent 没有给出文字回答）”，重启后这一轮在同一会话里接着做并补发回复。替身按 `cancelled` 自己结束一轮时运行报失败、不交出已说的半截话（`test/stall.test.ts`）。
 - 一启动就退出的后端（成员沙箱挂载失败、命令没登录）经宿主跑时，运行的错误里有它打在 stderr 上的原因（“不能隔离成员的运行：…”“需要登录…”），不是“Agent 进程退出（1）”或 10 秒没有活动（2026-11-28 修：宿主在 omem 第一次连上前收下 stderr 和退出码，`test/agent-host.test.ts`）。
 

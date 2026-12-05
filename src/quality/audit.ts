@@ -5,6 +5,7 @@ import { findSpace, relatedIds } from "../core/spaces.ts";
 import { OWNER, scopeFor } from "../core/users.ts";
 import { json, newId, now, truncate } from "../core/util.ts";
 import { createRun, registerHandler, type RunContext } from "../agents/runs.ts";
+import { stageResult } from "../agents/stage-results.ts";
 import { readPage } from "../wiki/store.ts";
 import { checkPublished, FACT_KINDS, pageChecks, type Finding } from "../wiki/verify.ts";
 import { auditLevel, levelCandidates } from "./levels.ts";
@@ -250,49 +251,53 @@ export function scheduleAudit(app: App) {
 registerHandler("quality-audit", async (ctx: RunContext) => {
   const app = ctx.app;
   const cfg = app.config.quality.audit;
-  const picks = pickSamples(auditCandidates(app), { max: cfg.max, perPipeline: cfg.perPipeline, strictMax: cfg.strictMax, flagged: new Set(flaggedPipelines(app)) });
-  const levels = levelCandidates(app);
+  const { picks, levels } = await stageResult(ctx, "audit/samples", "抽检样本", async () => ({
+    picks: pickSamples(auditCandidates(app), { max: cfg.max, perPipeline: cfg.perPipeline, strictMax: cfg.strictMax, flagged: new Set(flaggedPipelines(app)) }), levels: levelCandidates(app),
+  }));
   if (!picks.length && !levels.length) return { quiet: true, summary: "没有要抽检的页面或定级" };
   const done: AuditRow[] = [];
   for (const c of picks) {
-    if (ctx.signal.aborted) break;
-    let page;
-    try {
-      page = readPage(app, c.spaceId, c.slug);
-    } catch {
-      continue;
-    }
-    ctx.event("status", { text: `抽检 ${c.spaceId}/${c.slug}（${c.pipeline} 写的；${c.why}）` });
-    const scope = [...new Set([c.spaceId, ...relatedIds(app, c.spaceId)])];
-    let got: Awaited<ReturnType<typeof checkPublished>> = null;
-    try {
-      got = await checkPublished(ctx, c.spaceId, { slug: page.slug, title: page.meta.title, summary: page.meta.summary ?? "", kind: page.meta.kind ?? "page", body: page.body }, scopeFor(app, OWNER, scope) ?? scope);
-    } catch (e) {
-      if (ctx.signal.aborted) throw e;
-      ctx.event("status", { text: `这一页没核完：${truncate((e as Error).message, 160)}` });
-    }
-    const v = verdictOf(got?.findings ?? null);
-    const row: AuditRow = {
-      id: newId("qa"), at: now(), pipeline: c.pipeline, spaceId: c.spaceId, target: page.slug, writtenAt: c.writtenAt, writerRun: c.runId, writerAi: c.ai, checkerAi: got?.ai ?? "",
-      auditRun: ctx.run.id, verdict: v.verdict, wrong: v.wrong, style: v.style, findings: got?.findings ?? [], why: c.why, fixRun: null,
-    };
-    run(
-      app.db,
-      "insert into quality_audits(id, at, pipeline, space_id, target, written_at, writer_run, writer_ai, checker_ai, audit_run, verdict, wrong, style, findings, why) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-      row.id, row.at, row.pipeline, row.spaceId, row.target, row.writtenAt, row.writerRun, row.writerAi, row.checkerAi, row.auditRun, row.verdict, row.wrong, row.style, JSON.stringify(row.findings), row.why,
-    );
-    done.push(row);
-    ctx.event("status", { text: v.verdict === "ok" ? "没有问题" : v.verdict === "unchecked" ? "没核完" : `${v.wrong} 处事实问题，${v.style} 处写法问题` });
+    ctx.signal.throwIfAborted();
+    const row = await stageResult(ctx, `audit/page/${c.spaceId}/${c.slug}`, `《${c.slug}》抽检`, async () => {
+      let page;
+      try {
+        page = readPage(app, c.spaceId, c.slug);
+      } catch {
+        return null;
+      }
+      ctx.event("status", { text: `抽检 ${c.spaceId}/${c.slug}（${c.pipeline} 写的；${c.why}）` });
+      const scope = [...new Set([c.spaceId, ...relatedIds(app, c.spaceId)])];
+      let got: Awaited<ReturnType<typeof checkPublished>> = null;
+      try {
+        got = await checkPublished(ctx, c.spaceId, { slug: page.slug, title: page.meta.title, summary: page.meta.summary ?? "", kind: page.meta.kind ?? "page", body: page.body }, scopeFor(app, OWNER, scope) ?? scope);
+      } catch (e) {
+        if (ctx.signal.aborted) throw e;
+        ctx.event("status", { text: `这一页没核完：${truncate((e as Error).message, 160)}` });
+      }
+      const v = verdictOf(got?.findings ?? null);
+      const row: AuditRow = {
+        id: newId("qa"), at: now(), pipeline: c.pipeline, spaceId: c.spaceId, target: page.slug, writtenAt: c.writtenAt, writerRun: c.runId, writerAi: c.ai, checkerAi: got?.ai ?? "",
+        auditRun: ctx.run.id, verdict: v.verdict, wrong: v.wrong, style: v.style, findings: got?.findings ?? [], why: c.why, fixRun: null,
+      };
+      run(
+        app.db,
+        "insert into quality_audits(id, at, pipeline, space_id, target, written_at, writer_run, writer_ai, checker_ai, audit_run, verdict, wrong, style, findings, why) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        row.id, row.at, row.pipeline, row.spaceId, row.target, row.writtenAt, row.writerRun, row.writerAi, row.checkerAi, row.auditRun, row.verdict, row.wrong, row.style, JSON.stringify(row.findings), row.why,
+      );
+      ctx.event("status", { text: v.verdict === "ok" ? "没有问题" : v.verdict === "unchecked" ? "没核完" : `${v.wrong} 处事实问题，${v.style} 处写法问题` });
+      return row;
+    });
+    if (row) done.push(row);
   }
   const levelDone = [];
   for (const c of levels) {
-    if (ctx.signal.aborted) break;
+    ctx.signal.throwIfAborted();
     ctx.event("status", { text: `抽检定级 ${c.spaceId}/${c.key}` });
-    const checked = await auditLevel(ctx, c);
+    const checked = await stageResult(ctx, `audit/level/${c.spaceId}/${c.key}`, `《${c.key}》定级抽检`, () => auditLevel(ctx, c));
     if (checked) levelDone.push(checked);
   }
   const levelResult = { audited: levelDone.length, wrong: levelDone.filter((r) => r.verdict === "wrong").length, unchecked: levelDone.filter((r) => r.verdict === "unchecked").length };
-  const fixing = cfg.fix === "off" ? [] : await sendBack(ctx, done.filter((r) => r.verdict === "wrong" || (cfg.fix === "all" && r.verdict === "style")));
+  const fixing = cfg.fix === "off" ? [] : await stageResult(ctx, "audit/fixes", "抽检修改批次", () => sendBack(ctx, done.filter((r) => r.verdict === "wrong" || (cfg.fix === "all" && r.verdict === "style"))));
   const flags = updateFlags(app);
   const text = reportText(app, done, fixing.length, flags, levelResult);
   const count = (v: Verdict) => done.filter((r) => r.verdict === v).length;

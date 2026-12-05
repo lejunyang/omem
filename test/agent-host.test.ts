@@ -6,7 +6,8 @@ import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { detachHostsForShutdown, HostedChild, setHostGraceForTests, sweepAgentHosts, type HostRow } from "../src/agents/hosted.ts";
 import { runRole } from "../src/agents/runner.ts";
-import { addRunEvent, createRun, flushRunText, getRun, setRunOutput, markRestarted } from "../src/agents/runs.ts";
+import { __testHandlers, addRunEvent, createRun, flushRunText, getRun, setRunOutput, markRestarted } from "../src/agents/runs.ts";
+import "../src/agents/jobs.ts";
 import { forgetToolTokensForTests } from "../src/agents/tools.ts";
 import type { AgentEvent } from "../src/agents/types.ts";
 import type { App } from "../src/core/app.ts";
@@ -69,6 +70,34 @@ it("takes back an in-progress conversation turn without a second prompt", async 
   expect(result.mode).toBe("resumed");
   const saved = one<{ agent_session: string; turns: number }>(next.db, "select agent_session,turns from conversation_sessions where conversation_id = ? and person = 'owner'", t.id);
   expect(saved).toMatchObject({ agent_session: host.session_id, turns: 1 });
+});
+
+it("posts a restarted conversation's answer once, and keeps the delivered turn", async () => {
+  const home = mkdtempSync(join(tmpdir(), "omem-held-reply-"));
+  const env = { FAKE_MODE: "gap", FAKE_GAP_FILE: join(home, "go"), FAKE_PROMPT_LOG: join(home, "prompts") };
+  const first = omem(home, env);
+  const server = await startServer(first, { port: 0, quiet: true });
+  const port = Number(new URL(first.baseUrl).port);
+  const t = createThread(first, { channel: "web", spaceId: "personal", userId: "owner" });
+  const messageId = addMessage(first, t.id, "user", "查示例材料");
+  const r = createRun(first, { kind: "ask", spaceId: "personal", title: "查材料", input: { conversationId: t.id, messageIds: [messageId] } });
+  run(first.db, "update runs set status = 'running' where id = ?", r.id);
+  const context = (app: App) => ({ app, run: getRun(app, r.id), signal: new AbortController().signal,
+    event: (type: string, data: unknown) => { addRunEvent(app, r.id, type, data); }, output: (data: Record<string, unknown>) => setRunOutput(app, r.id, data) });
+  const answer = __testHandlers.get("ask")!;
+  void answer(context(first)).catch(() => {});
+  await until(() => existsSync(env.FAKE_PROMPT_LOG));
+  const host = one<HostRow>(first.db, "select * from agent_hosts where run_id = ?", r.id)!;
+  detachHostsForShutdown(); releaseAll(); await server.close(); forgetToolTokensForTests();
+  cleanups.push(() => { flushRunText(first, r.id); first.db.close(); });
+  const next = await comeBack(home, port, env);
+  writeFileSync(env.FAKE_GAP_FILE, "go");
+  const out = await answer(context(next)) as { answer: string };
+  expect(out.answer).toContain(`"pid":${host.agent_pid}`);
+  expect(await answer(context(next))).toEqual(out);
+  expect(threadMessages(next, t.id).filter(m => m.role === "assistant")).toHaveLength(1);
+  expect(readFileSync(env.FAKE_PROMPT_LOG, "utf8").trim().split("\n")).toHaveLength(1);
+  flushRunText(next, r.id);
 });
 
 /*
