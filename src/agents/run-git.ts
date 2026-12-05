@@ -41,6 +41,14 @@ function activeExchanges(app: App) {
   return active;
 }
 
+/** Resolve the same bound workspace for backend selection, exchange opening and restart cleanup. */
+export async function runGitWorktrees(app: App, runId: string) {
+  const { worktreesOf } = await import("./code.ts");
+  const run = getRun(app, runId);
+  const worktrees = worktreesOf(app, runId);
+  return worktrees.length ? worktrees : worktreesOf(app, String(run.input.codeRunId ?? run.input.helperOf ?? run.input.continueFrom ?? runId));
+}
+
 /** Opened explicitly by a backend integration; does not change backend selection or prompts. */
 export function openRunGit(app: App, runId: string, options: { probe?: boolean; deferred?: boolean; readOnly?: boolean } = {}): Promise<GitExchange> {
   const { probe = false, deferred = false, readOnly = false } = options;
@@ -50,10 +58,8 @@ export function openRunGit(app: App, runId: string, options: { probe?: boolean; 
   const existing = active.get(runId);
   if (existing) return existing;
   const opening = (async () => {
-    const { worktreesOf } = await import("./code.ts");
     const run = getRun(app, runId);
-    const worktrees = worktreesOf(app, runId);
-    const trees = worktrees.length ? worktrees : worktreesOf(app, String(run.input.codeRunId ?? run.input.helperOf ?? run.input.continueFrom ?? runId));
+    const trees = await runGitWorktrees(app, runId);
     if (!probe && trees.length !== 1) throw new HttpError(409, "Git 交换端点需要本次运行绑定一个仓库工作区");
     const wt = trees[0];
     const workspace = probe ? join(root(app), `${runId}-probe`) : workDirOf(wt);
@@ -215,10 +221,7 @@ export async function cleanStaleRunGit(app: App) {
     }
     const saved = state && JSON.parse(state.output).gitExchange as { branch: string; deferred?: boolean; status: string } | undefined;
     if (state && ["queued", "running"].includes(state.status) && saved) {
-      const { worktreesOf } = await import("./code.ts");
-      const r = getRun(app, id);
-      const own = worktreesOf(app, id);
-      const trees = own.length ? own : worktreesOf(app, String(r.input.codeRunId ?? r.input.helperOf ?? r.input.continueFrom ?? id));
+      const trees = await runGitWorktrees(app, id);
       if (trees.length === 1) activeExchanges(app).set(id, Promise.resolve({ runId: id, path, workspace: workDirOf(trees[0]),
         branch: saved.branch, space: trees[0].space, deferred: saved.deferred, users: 0, children: new Set(), stopped: false }));
       continue;
