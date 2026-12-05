@@ -118,7 +118,7 @@ export function registerRunGitRoutes(server: FastifyInstance, app: App) {
           const after = write ? await exchangeGit(exchange.path, ["rev-parse", `refs/heads/${exchange.branch}`]) : "";
           const accepted = status === 200 && (!write || before !== after);
           gitRunEvent(app, id, title, accepted ? "completed" : "failed", write && before === after ? "交换分支未更新，推送被拒收或没有新提交" : undefined);
-          if (write && before !== after) await importRunGit(app, exchange);
+          if (write && before !== after && !exchange.deferred && !exchange.probe) await importRunGit(app, exchange);
         }
         reply.raw.end();
       } catch (error) {
