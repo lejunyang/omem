@@ -2,21 +2,21 @@
 
 由 `node scripts/sql-inventory.ts` 生成。扫描 `src/`、`plugins/`、`packages/` 的非测试 TypeScript，不连接数据库。逐条 JSON 用 `--json <路径>` 导出，不提交。
 
-共 **5403** 个 SQL 执行点或迁移项，涉及 **478** 个文件；静态 **4783**（88.5%），动态 **620**（11.5%）。扫描 818 个文件。SQL 参数入口：`stmt`、`iterate`、`exec`、`sqliteAll`、`sqliteOne`、`sqliteRun`、`sqliteExec`、`all`、`one`、`run`。
+共 **5403** 个 SQL 执行点或迁移项，涉及 **479** 个文件；静态 **4783**（88.5%），动态 **620**（11.5%）。扫描 819 个文件。SQL 参数入口：`stmt`、`iterate`、`exec`、`sqliteAll`、`sqliteOne`、`sqliteRun`、`sqliteExec`、`all`、`one`、`run`。
 
 执行点按调用位置和迁移数组元素计，不按运行次数，也不把一个 exec/迁移里的多条 SQL 拆开。变量传入即算动态，即使能追到字符串初始化；插值统一记为 `${…}`，额外保留可见静态片段。
 
-方言基线按来源计数：共 **5324** 个像 SQL 的字符串或模板字面量，涉及 **486** 个文件。每种写法在同一个字面量内只计一次，同一来源被多个执行点使用也只计一次；不同位置的相同文本分别计数。数组元素、push、join、对象字段和函数返回值中的 SQL 片段均在自身位置识别，不依赖执行点追踪。
+方言基线按来源计数：共 **5324** 个像 SQL 的字符串或模板字面量，涉及 **487** 个文件。每种写法在同一个字面量内只计一次，同一来源被多个执行点使用也只计一次；不同位置的相同文本分别计数。数组元素、push、join、对象字段和函数返回值中的 SQL 片段均在自身位置识别，不依赖执行点追踪。
 
 直接 prepare/exec 包含 db.ts 内的参数转发和迁移派发。SQL 参数还沿自定义转发函数追到调用方，带 sql 的类型化任务对象也纳入清点，因此同一执行链可以有多个位置。嵌入的 node:sqlite 子进程脚本另经 AST 扫描，标记 embedded；迁移的 map/join 保留生成模板而不执行代码。
 
-静态、无已识别方言且为 DML 的“只换占位符”候选 **3328**（61.6%）。这是语法筛选估计，类型、排序和数据库语义仍需目标库预编译与回归；动态语句不会被判为完全标准。
+静态、无已识别方言且为 DML 的“只换占位符”候选 **3330**（61.6%）。这是语法筛选估计，类型、排序和数据库语义仍需目标库预编译与回归；动态语句不会被判为完全标准。
 
 ## 按顶层目录
 
 | 目录 | 语句 | 静态 | 动态 | 文件 |
 | --- | ---: | ---: | ---: | ---: |
-| src | 5403 | 4783 | 620 | 478 |
+| src | 5403 | 4783 | 620 | 479 |
 | plugins | 0 | 0 | 0 | 0 |
 | packages | 0 | 0 | 0 | 0 |
 
@@ -76,7 +76,7 @@
 | returning | 8 | 8 | `src/agents/asks.ts` (1)、`src/agents/long-tasks.ts` (1)、`src/agents/review-fix.ts` (1)、`src/browser/watch-results.ts` (1)、`src/data/http.ts` (1) |
 | rowid | 127 | 59 | `src/core/file-refs.ts` (8)、`src/core/pull-data.ts` (6)、`src/search/asks-index.ts` (6)、`src/wiki/store.ts` (6)、`src/agents/conversation-review.ts` (5) |
 | glob | 26 | 21 | `src/core/db.ts` (3)、`src/agents/board-lark-read.ts` (2)、`src/items/assigned-sweep.ts` (2)、`src/items/chat-follow-state.ts` (2)、`src/agents/accounts.ts` (1) |
-| pragma | 18 | 10 | `src/core/db.ts` (3)、`src/core/pull-snapshot.ts` (3)、`src/core/sqlite-file.ts` (3)、`src/core/pull-data.ts` (2)、`src/core/storage-scan.ts` (2) |
+| pragma | 16 | 9 | `src/core/db.ts` (3)、`src/core/pull-snapshot.ts` (3)、`src/core/sqlite-file.ts` (3)、`src/core/pull-data.ts` (2)、`src/auth/vault.ts` (1) |
 | match | 7 | 3 | `src/search/search.ts` (4)、`src/agents/conversation-review.ts` (2)、`src/memory/quality.ts` (1) |
 | fts5 | 2 | 1 | `src/core/db.ts` (2) |
 | without rowid | 1 | 1 | `src/core/file-refs.ts` (1) |
@@ -166,18 +166,18 @@
 
 | 函数 | 调用位置 |
 | --- | ---: |
-| all | 1411 |
+| all | 1412 |
 | exec | 5 |
 | inTx | 4 |
 | iterate | 8 |
-| one | 2011 |
+| one | 2012 |
 | openDb | 9 |
 | openSqliteFile | 6 |
 | run | 1550 |
 | sqliteAll | 4 |
 | sqliteExec | 7 |
 | sqliteFunction | 2 |
-| sqliteOne | 8 |
+| sqliteOne | 6 |
 | sqliteRun | 2 |
 | stmt | 41 |
 | tx | 133 |
@@ -227,6 +227,6 @@
 
 来源字面量独立扫描，以 SQL 起始关键字、条件/排序等子句，或带 SQL 语法字符的已识别方言筛选。纯表名、纯列名和拼在不同字面量之间才形成的方言词可能漏掉；SQL 形状的示例或数据文本也会保守计入。来源记录含行、列、骨架和写法，在 JSON 的 literals 中，不增加执行点总数。
 
-直接 prepare/exec 识别 DatabaseSync、方法首参数接收字符串的结构类型，或以 SQL 关键字开头的字面量参数；RegExp.exec 始终排除。结构相同的其他 API 可能保守计入。
+直接 prepare/exec 识别 DatabaseSync、方法首参数接收字符串的结构类型，或以 SQL 关键字开头的字面量参数；RegExp.exec 始终排除。DatabaseSync 的对象解构、重命名解构和函数参数解构在借出方法处计数，db.ts 自身不纳入入口外直接调用。结构相同的其他 API 可能保守计入。
 
 执行点清单仍不展开数组 push/join、对象字段、任意函数返回值和运行时配置，不保证列出完整语句或全部执行调用；这些位置的独立 SQL 字面量会受方言基线约束。外部文件、跨语言脚本和纯运行时生成的写法不在此检查范围。SQLite 子进程脚本经单独 AST 扫描，外层脚本文本不重复计数；识别表在 SQLITE_PATTERNS 常量中，other-sqlite 收录目录表、扩展函数、IS 参数比较等可疑方言。

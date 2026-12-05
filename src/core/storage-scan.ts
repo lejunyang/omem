@@ -1,4 +1,5 @@
 import { sqliteOne, iterate, sqliteAll, one, all, openSqliteFile } from "./db.ts";
+import { sqliteFreeBytes } from "./sqlite-file.ts";
 import { lstatSync, readdirSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -168,12 +169,10 @@ function scanDb(path: string, db: DatabaseSync): StorageReport["db"] {
     chunkBytes: chunks.get(category)?.bytes ?? 0,
     vectorBytes: chunks.get(category)?.vectors ?? 0,
   }));
-  const pageSize = (sqliteOne(db, "pragma page_size") as { page_size: number }).page_size;
-  const free = (sqliteOne(db, "pragma freelist_count") as { freelist_count: number }).freelist_count;
   return {
     fileBytes: lstatSync(path, { throwIfNoEntry: false })?.size ?? 0,
     walBytes: lstatSync(`${path}-wal`, { throwIfNoEntry: false })?.size ?? 0,
-    freeBytes: free * pageSize,
+    freeBytes: sqliteFreeBytes(db),
     tables: [...tables.values()].sort((a, b) => b.bytes + b.indexBytes - a.bytes - a.indexBytes),
     sources: sources.sort((a, b) => b.textBytes + b.chunkBytes + b.vectorBytes - a.textBytes - a.chunkBytes - a.vectorBytes),
   };

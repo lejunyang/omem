@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：SQL 清点补齐解构识别，文件空闲页统计共用入口
+
+从 `scripts/sql-inventory.ts` 的 `visit` 读起。对象解构借出的 prepare / exec 纳入入口外调用，包括重命名和 Db 类型的函数参数解构；普通模块出现这些写法，更新基线仍会失败。入口文件自身不写入直接调用分类，统计口径保持一致。
+
+`src/core/db.ts` 的 inTx 直接返回事务状态，不读时钟；openSqliteFile 的计时保留。`src/core/storage-scan.ts` 共用 sqliteFreeBytes，空闲字节仍为空闲页数乘页大小。验证在 `test/sql-inventory.test.ts`、`test/db-entry.test.ts`、`test/storage.test.ts`，清单与验收已同步。
+
 ## 2026-12-05：数据库通用化第 1 步，SQL 收到统一入口
 
 从 `src/core/db.ts` 读起：增加自有预编译句柄、逐行读取、脚本执行、事务状态、无迁移文件连接与 SQLite 专用入口。循环预编译仍只做一次，每次执行计时；位置与命名参数、查询结果、SQL 原文和迁移保持原样。

@@ -49,10 +49,28 @@ if (db.isTransaction) db.function("value", v => v);`,
     const inventory = fixture({ "src/core/db.ts": database,
       "src/query.ts": `import type { Db } from "./core/db.ts"; declare const db: Db;
 db["prepare"]("select 1"); db["exec"]("vacuum");
-const prepare = db.prepare.bind(db); const active = db["isTransaction"];`,
+const bound = db.prepare.bind(db); const active = db["isTransaction"];
+declare const app: { db: Db };
+const { prepare } = app.db;
+const { prepare: p } = app.db;
+const { exec } = app.db;
+const { exec: execute } = app.db;
+function f({ prepare, exec }: Db) {}
+const { exec: regexExec } = /select/;
+const { prepare: otherPrepare, exec: otherExec } = { prepare(n: number) {}, exec(n: number) {} };`,
     });
-    expect(inventory.direct.filter(e => e.file === "src/query.ts").map(e => e.kind)).toEqual(["prepare", "exec", "prepare", "isTransaction"]);
-    expect(compareBaseline(inventory, createBaseline(inventory)).errors).toHaveLength(4);
+    const accesses = inventory.direct.filter(e => e.file === "src/query.ts");
+    expect(accesses).toMatchObject([
+      { line: 2, kind: "prepare" }, { line: 2, kind: "exec" }, { line: 3, kind: "prepare" }, { line: 3, kind: "isTransaction" },
+      { line: 5, kind: "prepare" }, { line: 6, kind: "prepare" }, { line: 7, kind: "exec" }, { line: 8, kind: "exec" },
+      { line: 9, kind: "prepare" }, { line: 9, kind: "exec" },
+    ]);
+    expect(inventory.direct.some(e => e.file === "src/core/db.ts")).toBe(false);
+    const errors = compareBaseline(inventory, createBaseline(inventory)).errors;
+    expect(errors).toHaveLength(10);
+    for (const { line, kind } of accesses) {
+      expect(errors.some(e => e.includes(`src/query.ts:${line} 直接 ${kind}：改用`) && e.includes("其余模块必须为 0"))).toBe(true);
+    }
   });
   it("专用模块与例外清单有明确理由，新增文件或转移直接调用仍失败", () => {
     expect(new Set(SQLITE_FILE_MODULES.map(e => e.file)).size).toBe(SQLITE_FILE_MODULES.length);
