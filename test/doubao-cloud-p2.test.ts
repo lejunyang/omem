@@ -152,6 +152,7 @@ it("weekly reprobe keeps unchanged confirmation and only notifies when the resul
   run(app.db, "update kv set value=? where key=?", JSON.stringify(old), 'cloud-tools:active:["cloud-p2","owner"]');
   await reprobeCloudDue(app, Date.now(), async (_a, _p, req) => receiveP2(app, req.prompt));
   expect(cloudLevel(app, profile)).toBe(2);
+  expect(lastProbe(app, profile.id, "owner", true)?.id).toBe(old.id);
   expect(all(app.db, "select id from notifications where title='豆包云端重探结果变化'")).toHaveLength(0);
   run(app.db, "update kv set value=? where key=?", JSON.stringify(old), 'cloud-tools:active:["cloud-p2","owner"]');
   await reprobeCloudDue(app, Date.now(), async (_a, _p, req) => receiveP2(app, req.prompt, "other"));
@@ -198,6 +199,48 @@ async function confirmedP2() {
   const ctx = { app, actor: "agent" as const, runId: id, userId: "owner", spaceId: "personal", spaces: ["personal"], tools: new Set(["list_spaces", "write_page"]) };
   return { app, id, ctx, token: `sample:owner:${Date.now() + 3600_000}` };
 }
+
+it("keeps an issued L2 turn connected through an unchanged weekly reprobe", async () => {
+  const { app, id, ctx, token } = await confirmedP2();
+  const previous = { ...lastProbe(app, profile.id, "owner", true)!, at: new Date(Date.now() - 8 * 86400_000).toISOString() };
+  run(app.db, "update kv set value=? where key=?", JSON.stringify(previous), 'cloud-tools:active:["cloud-p2","owner"]');
+  const identity = await authenticateCloudIdentity(app, token);
+  let turns = 0;
+  await cloudTurn(app, profile, ctx, { cwd: app.home, runId: id, prompt: "读资料" }, () => {}, async turn => {
+    turns++;
+    const ticket = turn.prompt.match(/OMEM_RUN_TICKET='(oct_[\w-]+)'/)![1];
+    expect(await cloudRequest(app, ticket, "header", "list_spaces", {}, identity)).toMatchObject({ isError: false });
+    await reprobeCloudDue(app, Date.now(), async (_a, _p, req) => receiveP2(app, req.prompt));
+    expect(cloudAccess(app, profile).probeId).toBe(previous.id);
+    expect(await cloudRequest(app, ticket, "header", "list_spaces", {}, identity)).toMatchObject({ isError: false });
+    return { text: "已读资料", agent: "fake", stopReason: "end_turn" };
+  });
+  expect(turns).toBe(1);
+  expect(lastProbe(app, profile.id, "owner", true)).toMatchObject({ id: previous.id, level: 2, failures: 0 });
+  expect(all(app.db, "select id from notifications where title='豆包云端重探结果变化'")).toHaveLength(0);
+});
+
+it.each([1, 3])("does not replace live failure state recorded during reprobe (%s failing turns)", async failures => {
+  const { app } = await confirmedP2();
+  const previous = { ...lastProbe(app, profile.id, "owner", true)!, at: new Date(Date.now() - 8 * 86400_000).toISOString() };
+  run(app.db, "update kv set value=? where key=?", JSON.stringify(previous), 'cloud-tools:active:["cloud-p2","owner"]');
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const reprobe = reprobeCloudDue(app, Date.now(), async (_a, _p, req) => {
+    started.resolve();
+    await resume.promise;
+    return receiveP2(app, req.prompt);
+  });
+  await started.promise;
+  for (let i = 0; i < failures; i++) cloudFailure(app, profile, "owner", `live-turn-${i}`, "身份绑定失败");
+  const current = lastProbe(app, profile.id, "owner", true);
+  resume.resolve();
+  await reprobe;
+  expect(lastProbe(app, profile.id, "owner", true)).toEqual(current);
+  expect(cloudLevel(app, profile)).toBe(failures === 3 ? 1 : 2);
+  expect(lastProbe(app, profile.id)).toMatchObject({ level: 2, confirmed: false });
+  expect(all(app.db, "select id from notifications where title='豆包云端重探结果变化'")).toHaveLength(0);
+});
 
 it.each(["ticket only", "different person"])("rejects a run ticket with no matching identity (%s)", async variant => {
   const { app, id, ctx } = await confirmedP2();
