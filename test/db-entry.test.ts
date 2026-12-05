@@ -78,9 +78,14 @@ describe("SQL 入口", () => {
     vi.spyOn(performance, "now").mockImplementation(() => clock += 101);
     const read = stmt(db, "select id from things order by id");
     read.get(); read.all(); read.columns(); [...read.iterate()];
-    exec(db, "create table more(id integer)"); one(db, "select id from things"); all(db, "select id from things"); run(db, "insert into more values(1)"); inTx(db);
+    exec(db, "create table more(id integer)"); one(db, "select id from things"); all(db, "select id from things"); run(db, "insert into more values(1)");
     expect(loopStats().slowestSync.some(s => s.name === "sql select id from things order by id" && s.n >= 8)).toBe(true);
-    expect(loopStats().slowestSync.some(s => s.name === "sql transaction state")).toBe(true);
+    const now = vi.mocked(performance.now);
+    now.mockClear();
+    expect(inTx(db)).toBe(false);
+    expect(now).not.toHaveBeenCalled();
+    openSqliteFile(":memory:").close();
+    expect(loopStats().slowestSync.some(s => s.name === "sqlite open file")).toBe(true);
     resetLoopStats();
     vi.mocked(performance.now).mockImplementation(() => clock);
     for (const row of read.iterate()) { clock += 1000; expect(row.id).toBeGreaterThan(0); }

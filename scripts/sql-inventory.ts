@@ -22,7 +22,7 @@ export const DIRECT_SQL_EXCEPTIONS: ReadonlyArray<{ file: string; kind: DirectKi
 const DRIVER_METHODS = ["function", "aggregate", "loadExtension", "enableLoadExtension", "setReadBigInts", "setAllowBareNamedParameters", "setAllowUnknownNamedParameters", "setReturnArrays", "createSession", "applyChangeset", "createTagStore", "setAuthorizer"];
 export interface DirectAccess extends Location {
   kind: DirectKind;
-  scope: "entry" | "sqlite-file" | "exception" | "other";
+  scope: "sqlite-file" | "exception" | "other";
   replacement: string;
 }
 
@@ -319,11 +319,12 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
     }
     const location = (node: ts.Node): Location => ({ file, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1 + baseLine, function: enclosingFunction(node), ...embedded ? { embedded: true } : {} });
     function direct(node: ts.Node, kind: DirectKind, replacement: string) {
+      if (file === "src/core/db.ts") return;
       const at = location(node);
       const line = DIRECT_SQL_EXCEPTIONS.length ? source.text.split("\n")[at.line - 1 - baseLine] : "";
       const exception = DIRECT_SQL_EXCEPTIONS.some(e => e.file === file && e.kind === kind
         && (e.function ? e.function === at.function : !!e.marker && line.includes(e.marker)));
-      const scope = file === "src/core/db.ts" ? "entry" : exception ? "exception"
+      const scope = exception ? "exception"
         : SQLITE_FILE_MODULES.some(e => e.file === file) ? "sqlite-file" : "other";
       result.direct.push({ ...at, kind, scope, replacement });
     }
@@ -335,6 +336,13 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
       result.statements.push({ ...location(site), origin, sql, static: literal(node), kind: kindOf(sql === HOLE ? pieces.find(p => kindOf(p) !== "other") ?? sql : sql), sqlite, fragments: pieces, unresolved: sql.includes(HOLE), ...migration !== undefined ? { migration } : {} });
     }
     function visit(node: ts.Node) {
+      if (!embedded && ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) {
+        const key = node.propertyName ?? node.name;
+        const name = ts.isIdentifier(key) || ts.isStringLiteral(key) ? key.text : undefined;
+        if ((name === "prepare" || name === "exec") && checker.getTypeAtLocation(node.parent).getSymbol()?.name === "DatabaseSync") {
+          direct(node, name, "stmt / exec；不要借出驱动方法");
+        }
+      }
       if (!embedded && ts.isFunctionLike(node) && "body" in node && node.body) {
         const async = ts.canHaveModifiers(node) && ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword);
         result.functions[async ? "async" : "sync"]++;
@@ -491,7 +499,7 @@ export function renderMarkdown(inventory: Inventory): string {
   }
   rows.push("", "## 覆盖范围", "", `执行点的静态片段通过 TypeScript 符号追踪变量初值、字符串相加、追加、分支和生成回调。SQL 参数沿转发函数向上追踪，包括嵌入模板或相加后再执行的参数；包含 ${entries.filter(e => e.origin === "forwarded").length} 个转发调用点和 ${entries.filter(e => e.origin === "job").length} 个任务对象。${entries.filter(e => e.sql === HOLE).length} 个执行位置完全未展开，其他带插值的骨架也在 JSON 中标记 unresolved。`, "",
     "来源字面量独立扫描，以 SQL 起始关键字、条件/排序等子句，或带 SQL 语法字符的已识别方言筛选。纯表名、纯列名和拼在不同字面量之间才形成的方言词可能漏掉；SQL 形状的示例或数据文本也会保守计入。来源记录含行、列、骨架和写法，在 JSON 的 literals 中，不增加执行点总数。", "",
-    "直接 prepare/exec 识别 DatabaseSync、方法首参数接收字符串的结构类型，或以 SQL 关键字开头的字面量参数；RegExp.exec 始终排除。结构相同的其他 API 可能保守计入。", "",
+    "直接 prepare/exec 识别 DatabaseSync、方法首参数接收字符串的结构类型，或以 SQL 关键字开头的字面量参数；RegExp.exec 始终排除。DatabaseSync 的对象解构、重命名解构和函数参数解构在借出方法处计数，db.ts 自身不纳入入口外直接调用。结构相同的其他 API 可能保守计入。", "",
     "执行点清单仍不展开数组 push/join、对象字段、任意函数返回值和运行时配置，不保证列出完整语句或全部执行调用；这些位置的独立 SQL 字面量会受方言基线约束。外部文件、跨语言脚本和纯运行时生成的写法不在此检查范围。SQLite 子进程脚本经单独 AST 扫描，外层脚本文本不重复计数；识别表在 SQLITE_PATTERNS 常量中，other-sqlite 收录目录表、扩展函数、IS 参数比较等可疑方言。", "");
   return rows.join("\n");
 }

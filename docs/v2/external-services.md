@@ -84,7 +84,7 @@ omem 现在几乎所有东西都在本机的数据目录里：一个 SQLite 文�
 | `openDb` / `openSqliteFile` | 前者沿用应用迁移，后者只打开文件，可只读；不设置 pragma，不跑迁移 |
 | `sqliteAll` / `sqliteOne` / `sqliteRun` / `sqliteExec` / `sqliteFunction` | SQLite 文件管理、目录查询、pragma 和 SQL 函数注册 |
 
-入口与句柄的编译、执行、取行、关闭游标均经 `noteSync`。句柄在创建时生成计时标签，逐行读取只计驱动操作，不把消费者处理一行的耗时算作 SQL。`all/one/run` 不加语句缓存。
+入口与句柄的编译、执行、取行、关闭游标均经 `noteSync`，`openSqliteFile` 的打开操作也计时。`inTx` 只读内存中的事务布尔值，不计时。句柄在创建时生成计时标签，逐行读取只计驱动操作，不把消费者处理一行的耗时算作 SQL。`all/one/run` 不加语句缓存。
 
 SQLite 文件专用模块按用途圈定，以下路径均在 `src/` 下；完整理由在生成清单里：
 
@@ -99,6 +99,8 @@ SQLite 文件专用模块按用途圈定，以下路径均在 `src/` 下；完�
 `peer-exec.ts` 的按文件只读查询和 `cli-main.ts` 的空闲页、压缩操作已挪进 `sqlite-file.ts`，其余业务代码照常经入口。`file-refs.ts` 和 `items/provider-schema.ts` 参与应用库初始化，按普通模块管理；`browser-context-worker.ts` 使用调用方提供的连接，也按普通模块管理。
 
 **保留项**：`pull-snapshot.ts` 的独立子进程脚本保持原样：10 处 prepare、15 处 exec、3 处连接。它属于专用模块。显式例外表为空；没有保留含 await 的手写业务事务。专用模块外直接调用必须为 0，更新基线也不放行；非嵌入连接即使在专用模块也必须经 `openSqliteFile`。
+
+清点在属性访问和对象解构处识别借出的 `prepare` / `exec`，包括重命名和 `Db` 类型的函数参数解构。入口文件自身不纳入“入口外直接调用”。文件扫描与压缩命令共用 `sqliteFreeBytes`，空闲字节仍按空闲页数乘页大小计算。
 
 | 事务位置 | 原来 | 现在与异常边界 |
 | --- | --- | --- |
