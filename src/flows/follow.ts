@@ -715,7 +715,7 @@ registerHandler("item-follow", async (ctx) => {
     const spaces = ctx.run.input.spaces as string[];
     const known = await itemRunContext(ctx.app, [id], item.userId, spaces, [...batch.parts.flatMap((p) => speakersOfLines(ctx.app, p.source, p.from, p.to, 4)), ...sendersOfFindings(ctx.app, batch.findings?.ids ?? [])]);
     const task = known ? `${String(ctx.run.input.task)}\n\n${known}` : String(ctx.run.input.task);
-    const result = await runRole(ctx.app, { role: ITEM_ROLE, ...itemRoleTools("item-follow"), spaceId: item.spaceId, spaces, task, runId: ctx.run.id, userId: item.userId, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
+    const result = await runRole(ctx.app, { role: ITEM_ROLE, stageKey: "item-follow/batch", ...itemRoleTools("item-follow"), spaceId: item.spaceId, spaces, task, runId: ctx.run.id, userId: item.userId, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
     await finishFollow(ctx.app, ctx.run);
     return { quiet: true, text: result.text };
   } catch (e) {
