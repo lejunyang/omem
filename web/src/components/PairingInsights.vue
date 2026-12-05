@@ -9,7 +9,7 @@ import ShareChart from "./charts/ShareChart.vue";
 import { PAIR_STATES, type PairState } from "../lib/pairing";
 
 /**
- * 数据 → omem 自己 → 回答 → 搭档 · 帮查 (`GET /api/insights/pairing`, src/insights/pairing.ts; only the
+ * 数据 → omem 自己 → 回答 → Pair · 帮查 (`GET /api/insights/pairing`, src/insights/pairing.ts; only the
  * owner): rounds with and without the partner, what became of its notes, the extra wait of 查完再发, and
  * its tokens with the rounds that did not report them. Counts side by side, no claim of cause.
  */
@@ -49,7 +49,7 @@ const figures = computed<MetricItem[]>(() => {
   const all = d.rounds.withPair + d.rounds.withoutPair;
   return [
     { label: "跟了帮查的回答", value: d.rounds.withPair, unit: "轮", note: `同期没跟的 ${d.rounds.withoutPair} 轮`, hint: all ? `同期普通回答 ${all} 轮里起过帮查的` : undefined },
-    { label: "提醒", value: d.notes.total, unit: "条", note: `收下 ${d.notes.accepted} 条`, hint: "搭档交上来的全部提醒；收下的是送到或晚到的，干活的已看过和超了上限的不算" },
+    { label: "提醒", value: d.notes.total, unit: "条", note: `收下 ${d.notes.accepted} 条`, hint: "Pair 交上来的全部提醒；收下的是送到或晚到的，干活的已看过和超了上限的不算" },
     { label: "采纳率", value: pct(d.notes.adoptionRate), unit: d.notes.adoptionRate == null ? "" : "%", note: `用上 ${d.notes.adopted} 条`, hint: "干活的打开、引用了，或补答因此改了回答，除以收下的提醒" },
   ];
 });
@@ -83,7 +83,7 @@ const share = computed(() => {
 <template>
   <div class="pairing">
     <div class="head">
-      <h3>搭档 · 帮查</h3>
+      <h3>Pair · 帮查</h3>
       <HelpText>回答时另起的便宜模型在旁边查漏看的材料。这里只并排列出数，开了帮查的和没开的问题本来就可能不一样，不能直接说明帮查让回答变好了。</HelpText>
     </div>
     <p v-if="error" role="alert" class="err">这一块没算出来：{{ error }} <button type="button" class="btn sm" @click="load">重试</button></p>

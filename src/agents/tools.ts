@@ -1,3 +1,4 @@
+import { pairVerdictSchema } from "./pair-checks.ts";
 import { recordSearch, recordSearchOpen } from "../search/search-log.ts";
 import { argNamesText, checkArgNames, issuesText, meant } from "./tool-args.ts";
 import { isHostBug, noteToolBug } from "../core/tool-bugs.ts";
@@ -2408,7 +2409,18 @@ def({
   schema: z.object({ ref: z.string().min(1).max(500), why: z.string().trim().min(1).max(120), quote: z.string().max(200).optional() }),
   handler: async (ctx, a) => {
     const { pairToolRecord, addPairNote } = await import("./pair-notes.ts");
-    return addPairNote(ctx.app, pairToolRecord(ctx), a);
+    return addPairNote(ctx.app, pairToolRecord(ctx, "pair-scout"), a);
+  },
+});
+
+def({
+  name: "pair_verdict",
+  description: "检查搭档一次交齐五项清单：yes/no/na。每个 no 写缺口、提问或出处依据与 must/minor；没有 no 就通过。",
+  schema: pairVerdictSchema,
+  handler: async (ctx, a) => {
+    const { pairToolRecord } = await import("./pair-notes.ts");
+    const { addPairVerdict } = await import("./pair-checks.ts");
+    return addPairVerdict(ctx.app, pairToolRecord(ctx, "pair-checker"), ctx.runId!, a);
   },
 });
 
@@ -9397,7 +9409,15 @@ export async function itemStepOperation(app: App, userId: string, spaceId: strin
  * evaluation set later has what it needs. `omem_call` is recorded as the tool it names.
  */
 export async function callTool(ctx: ToolContext, name: string, args: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"]; deniedCapability?: string }> {
-  if (name === "omem_help" || name === "omem_call" || ctx.actor !== "agent" || !isTaped(ctx.app, ctx.runId)) return forReader(ctx, await callToolNow(ctx, name, args));
+  if (name === "omem_help" || name === "omem_call" || ctx.actor !== "agent" || !isTaped(ctx.app, ctx.runId)) {
+    const out = forReader(ctx, await callToolNow(ctx, name, args));
+    if (name !== "omem_call" && name !== "omem_help" && ctx.view?.evalTools) {
+      ctx.view.evalTools.result(name, args, out);
+      const delivery = ctx.view.evalTools.delivery?.();
+      if (delivery) out.text += `\n\n${delivery}`;
+    }
+    return out;
+  }
   const started = Date.now();
   const out = forReader(ctx, await callToolNow(ctx, name, args));
   recordTool(ctx.app, ctx.runId, name, args, out, Date.now() - started, !!tools.find((t) => t.name === name)?.write);
@@ -9502,6 +9522,8 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   }
   // An evaluation arm: library reads are done live as of the question's time; everything else is
   // answered from the case's recording, or told there was no such data then. Nothing outside is asked.
+  const pairResult = ctx.view?.evalTools?.pairTool?.(name, parsed.data);
+  if (pairResult) return pairResult;
   if (ctx.view?.tape && !LIVE_TOOLS.has(name)) return ctx.view.tape.tool(name, parsed.data);
   const op = { kind: "tool" as const, name, args: parsed.data };
   const who = operationWho(ctx);

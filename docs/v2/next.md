@@ -197,7 +197,7 @@ Chrome 扩展从“往 omem 送材料”变成助手在本人浏览器里的眼�
 | 插件上报运行数据和错误，敏感数据要声明并由本人打开 | [plugin-telemetry.md](plugin-telemetry.md) | 设计已定，宿主部分在做，网页未做 |
 | 整理标签页（扩展） | [browser-extension.md](browser-extension.md) 第十节 | omem、扩展后台和界面都已做（2026-12-05）；还没在日常 Chrome 里走过 |
 | 学到的东西有没有被用上：问法、检索记录、没搜到的回头补、题库和回归 | [learning-loop.md](learning-loop.md) | 第一批（问法、检索记录）在做，其余等数据和本人定参数 |
-| 搭档：一轮对话里两个 Agent 一起跑（帮查、交卷检查、盯着、双答） | [pairing.md](pairing.md) | 方案，等本人定先做哪种 |
+| Pair：一轮对话里两个 Agent 一起跑（帮查、交卷检查、盯着、双答） | [pairing.md](pairing.md) | 方案，等本人定先做哪种 |
 | 外部服务：备份到对象存储、文件 / 向量 / 运行事件拆到可换的接口、数据库的几条路线 | [external-services.md](external-services.md) | 方案，等本人定目标 |
 | 外部搜索与调研 Agent：搜索提供方、`web_search` / `web_read` / `web_research`、`researcher` 角色、插件提供方 | [web-research.md](web-research.md) | 第 1、2 期已实现（2026-12-05），插件和网页入口未接；接口与字段见方案的网页接入清单 |
 
