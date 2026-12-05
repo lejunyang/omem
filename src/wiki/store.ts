@@ -104,7 +104,7 @@ function linkTarget(app: App, spaceId: string, to: string) {
 }
 
 /** `keep`: a re-save that is not a re-check (a move, a rewritten link) keeps the original's recorded state of what each citation was when written. */
-function indexPage(app: App, spaceId: string, slug: string, meta: PageMeta, body: string, mtime: string, keep?: { fromId: string }) {
+function indexPage(app: App, spaceId: string, slug: string, meta: PageMeta, body: string, mtime: string, keep?: { fromId: string }, createdAt?: string) {
   const id = `${spaceId}/${slug}`;
   const hash = sha256(serializePage(meta, body));
   const existing = one<{ hash: string }>(app.db, "select hash from pages where id = ?", id);
@@ -113,7 +113,7 @@ function indexPage(app: App, spaceId: string, slug: string, meta: PageMeta, body
     const was = new Map(keep ? all<{ source_id: string; hash: string }>(app.db, "select source_id, hash from page_cites where page_id = ?", keep.fromId).map((r) => [r.source_id, r.hash]) : []);
     run(
       app.db,
-      `insert into pages(id,space_id,slug,title,summary,kind,body,hash,updated_at,asks) values(?,?,?,?,?,?,?,?,?,?)
+      `insert into pages(id,space_id,slug,title,summary,kind,body,hash,updated_at,asks,created_at) values(?,?,?,?,?,?,?,?,?,?,?)
        on conflict(id) do update set title=excluded.title, summary=excluded.summary, kind=excluded.kind, body=excluded.body, hash=excluded.hash, updated_at=excluded.updated_at, asks=excluded.asks`,
       id,
       spaceId,
@@ -125,6 +125,7 @@ function indexPage(app: App, spaceId: string, slug: string, meta: PageMeta, body
       hash,
       mtime,
       JSON.stringify(meta.asks ?? []),
+      createdAt ?? null,
     );
     const r = one<{ rowid: number }>(app.db, "select rowid from page_rowids where page_id = ?", id);
     if (r) run(app.db, "delete from pages_fts where rowid = ?", r.rowid);
@@ -541,13 +542,17 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
   const read = moves.map((m) => {
     const { meta, body } = parsePage(readFileSync(pageFile(app, spaceId, m.from), "utf8"));
     const was = all<{ source_id: string; hash: string }>(app.db, "select source_id, hash from page_cites where page_id = ?", `${spaceId}/${m.from}`);
-    return { ...m, meta, body, was };
+    const stored = one<{ created_at: string; first_at: string | null }>(app.db,
+      "select p.created_at, s.first_at from pages p left join search_seen s on s.ref = 'page:' || p.id where p.id = ?", `${spaceId}/${m.from}`);
+    return { ...m, meta, body, was, createdAt: stored?.created_at, firstAt: stored?.first_at };
   });
   const root = wikiDir(app, spaceId);
   // 2. Old files and index rows out, new files in.
   for (const r of read) {
     rmSync(pageFile(app, spaceId, r.from));
     removeIndex(app, `${spaceId}/${r.from}`);
+    // A reused path must get the incoming page's observation, including never having been found.
+    run(app.db, "delete from search_seen where ref = ?", `page:${spaceId}/${r.to}`);
   }
   const map = new Map(moves.map((m) => [m.from, m.to]));
   for (const r of read) {
@@ -558,7 +563,8 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
     const file = pageFile(app, spaceId, r.to);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, serializePage(meta, body));
-    indexPage(app, spaceId, r.to, meta, body.trim() + "\n", statSync(file).mtime.toISOString());
+    indexPage(app, spaceId, r.to, meta, body.trim() + "\n", statSync(file).mtime.toISOString(), undefined, r.createdAt);
+    if (r.firstAt) run(app.db, "insert into search_seen(ref,space_id,first_at) values(?,?,?)", `page:${spaceId}/${r.to}`, spaceId, r.firstAt);
     // The page did not change, so what it cited was checked as long ago as before the move.
     for (const c of r.was) run(app.db, "update page_cites set hash = ? where page_id = ? and source_id = ?", c.hash, `${spaceId}/${r.to}`, c.source_id);
   }
