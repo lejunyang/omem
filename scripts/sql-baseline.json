@@ -869,7 +869,7 @@
       }
     },
     "json_type": {
-      "count": 26,
+      "count": 27,
       "files": {
         "src/agents/ai-policy.ts": 1,
         "src/agents/behavior-changes.ts": 2,
@@ -884,6 +884,7 @@
         "src/core/pull-repos.ts": 1,
         "src/core/storage-scan.ts": 1,
         "src/evals/cases.ts": 1,
+        "src/evals/pairing.ts": 1,
         "src/insights/pairing.ts": 1,
         "src/mocks/conversation.ts": 1,
         "src/mocks/sites.ts": 1,
@@ -1483,7 +1484,7 @@
       }
     },
     "indexed by": {
-      "count": 61,
+      "count": 62,
       "files": {
         "src/agents/code-auto-follow.ts": 1,
         "src/agents/credentials.ts": 2,
@@ -1496,6 +1497,7 @@
         "src/agents/reply-outcomes.ts": 4,
         "src/agents/supervisor.ts": 4,
         "src/core/notify-outcome.ts": 1,
+        "src/evals/pairing.ts": 1,
         "src/insights/insights.ts": 2,
         "src/insights/pairing.ts": 1,
         "src/insights/search-funnel.ts": 1,
@@ -1526,7 +1528,7 @@
       }
     },
     "other-sqlite": {
-      "count": 99,
+      "count": 100,
       "files": {
         "src/agents/agent-skills.ts": 1,
         "src/agents/cloud-probe.ts": 1,
@@ -1545,7 +1547,7 @@
         "src/core/media.ts": 3,
         "src/core/mesh.ts": 1,
         "src/core/message-origins.ts": 3,
-        "src/core/pull-data.ts": 3,
+        "src/core/pull-data.ts": 4,
         "src/core/pull-snapshot.ts": 7,
         "src/core/pull.ts": 2,
         "src/core/spaces.ts": 1,
