@@ -82,6 +82,13 @@ Wiki 写作者、两个 scout 和 dreamer 可用 add_asks 补已有知识的问�
 
 现有页面与记忆 HTTP 编辑接口支持 asks，页面用 replaceAsks 显式替换；读取返回已保存问法，搜索可返回 matchedAsk 供界面提示。存储、接口和界面配合见 docs/v2/asks.md。公开集前 100 问全文 nDCG@10 70.79 → 70.79；合成集 24 条改写问题 26.05 → 65.27，标题对照不变，口径见 docs/v2/evaluation.md。
 
+## 扩展的「标签页」页：整理标签页的界面（2026-12-05）
+
+- **侧边栏**：导航第七格「标签页」（页面 id `tabs`，`chrome/src/sidepanel/TabsPanel.vue`）。上面是三条本地规则的按钮（带数）和「让助手整理」（可附一句话、能取消）；中间是方案（`TabsPlan.vue`：分组、收起、关掉三块，逐页勾选、组名和收起名就地改，固定 / 出声 / 当前默认不勾），应用后是结果和「撤销上一次」（`TabsOutcome.vue`）；下面是收起来的和最近关掉的（`TabsLibrary.vue`）。导航角标是待处理方案的数。
+- **只在点「应用」时动标签页**：界面只发 `omem-tabs:` 消息（`use-tabs.ts`），apply 的 selection 由纯函数 `tabs-view.ts` 的 `buildSelection` 拼：亲自勾的保护项进 `explicitTabIds`，只带改过的名字。勾中的里有分组又没 `tabGroups` 权限时，「应用」的点击里先 `chrome.permissions.request`，拒绝了照样应用。
+- **popup 和管理页**：popup 开关区最后一行“标签页 · N 个开着”（`popup/PopupTabs.vue`），有待处理方案时一个蓝点；管理页新分类「标签页」（`options/TabsSection.vue`）四项设置。
+- **从哪读起**：接法表在 `chrome/docs/changes/tab-tidy/design.md`「界面」；e2e `chrome/e2e/tabs-ui.e2e.test.ts`，截图 `chrome/scripts/shots-tabs.mjs`；用户说明在文档站 `site/features/chrome.md` 第 8 节。
+
 ## 记忆查询只为记录的前十条记打开（2026-12-05）
 
 - **统计口径**：`recall(query)` 返回的记忆仍最多二十条，只对写进检索记录的前十条记打开。第十一条起不再增加 `opened_other`，也不归到更早的检索；无查询的目录浏览仍逐条记打开。

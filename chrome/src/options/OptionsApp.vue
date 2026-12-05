@@ -11,11 +11,12 @@ import MockSetsSection from "./MockSetsSection.vue";
 import OtherSection from "./OtherSection.vue";
 import PageSection from "./PageSection.vue";
 import SitesSection from "./SitesSection.vue";
+import TabsSection from "./TabsSection.vue";
 import { useAdminSettings } from "./use-admin-settings";
 
 // 扩展的管理页（manifest 的 options_page，设计说明第 6 节，稿子 admin-*）：照 omem 设置页的骨架，
 // 页头一句话；左边按事分组，右边一类的几张卡片，一张卡一件事；窄屏（≤760）分类变成一行横向滚动。
-// 只放有后台的几类：连接、允许助手使用的站点、这一页、诊断和盯住、Mock 集、其他（录制时页面上的控制条、CDP、快捷键）。登录态档案等它的功能，不放入口。
+// 只放有后台的几类：连接、允许助手使用的站点、这一页、诊断和盯住、标签页（整理标签页的设置）、Mock 集、其他（录制时页面上的控制条、CDP、快捷键）。登录态档案等它的功能，不放入口。
 // 分类记在地址的 # 里（#sites），刷新、从别处带 # 打开都落在那一类；侧边栏「管理连接」用 openOptionsPage 打开，落在第一类。
 
 interface Category {
@@ -28,6 +29,7 @@ const CATEGORIES: Category[] = [
   { id: "connections", group: "连接", title: "omem 连接", icon: "plug" },
   { id: "sites", group: "助手", title: "允许助手使用的站点", icon: "globe" },
   { id: "page", group: "助手", title: "这一页、诊断和盯住", icon: "page" },
+  { id: "tabs", group: "助手", title: "标签页", icon: "tabs" },
   { id: "mocks", group: "数据", title: "Mock 集", icon: "mock" },
   { id: "other", group: "其他", title: "录制、CDP、快捷键", icon: "gear" }
 ];
@@ -88,6 +90,7 @@ onBeforeUnmount(() => window.removeEventListener("hashchange", fromHash));
         <ConnectionsSection v-if="current === 'connections'" :omem="omem" />
         <SitesSection v-else-if="current === 'sites'" :settings="settings" :omem="omem" />
         <PageSection v-else-if="current === 'page'" :settings="settings" />
+        <TabsSection v-else-if="current === 'tabs'" />
         <MockSetsSection v-else-if="current === 'mocks'" :omem="omem" />
         <OtherSection v-else :settings="settings" />
       </main>
