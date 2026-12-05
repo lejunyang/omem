@@ -5,15 +5,17 @@ import { all, one, run } from "../core/db.ts";
 import { activeUser, findUser, OWNER, scopeFor } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { searchRun } from "../search/trace.ts";
-import { addRunEvent } from "./runs.ts";
+import { addRunEvent, runUser } from "./runs.ts";
 import { callTool, toolList, toolSchemas, type ToolContext } from "./tools.ts";
 import { cloudToolNames, type AgentProfile } from "../core/config.ts";
 import { checkCloudAddress, cloudAccess } from "./cloud-probe.ts";
 import type { AgentEvent, AgentRequest, AgentResult } from "./types.ts";
 
 type Access = { mode: "header" | "url"; url: string };
-type Grant = { ctx: ToolContext; runId: string; profile: AgentProfile; access: Access; hash: string; expires: number; limit: number; session?: string };
+export type CloudGitAccess = "none" | "read" | "write";
+type Grant = { ctx: ToolContext; runId: string; profile: AgentProfile; access: Access; hash: string; expires: number; limit: number; session?: string; git: CloudGitAccess };
 const grants = new Map<string, Grant>();
+const watched = new WeakSet<App>();
 const hash = (secret: string) => createHash("sha256").update(secret).digest("hex");
 const sanitized = (text: string) => text.replace(/oct_[\w-]+/g, "[云端凭据]");
 const purposes: Record<(typeof cloudToolNames)[number], string> = {
@@ -71,6 +73,56 @@ function remaining(g: Grant) {
 }
 const signedPath = (g: Grant, secret: string) => `${g.access.url}/api/tools/turn/${secret}`;
 
+/** Backend-owned issuance; Git remains none unless an integration explicitly requests it. */
+export function issueCloudCredential(app: App, profile: AgentProfile, ctx: ToolContext, options: { git?: CloudGitAccess; session?: string } = {}) {
+  const access = cloudAccess(app, profile);
+  if (!ctx.runId || !access.mode) throw new HttpError(403, access.reason ?? "缺少对应的云端运行");
+  if (!one(app.db, "select 1 from runs where id=? and status='running'", ctx.runId)) throw new HttpError(403, "运行已结束");
+  if (runUser(app, ctx.runId) !== (ctx.userId ?? OWNER)) throw new HttpError(403, "凭据与运行身份不匹配");
+  const cfg = app.config.agents.cloudTools;
+  const g: Grant = { ctx: { ...ctx, itemDiscoverySpaces: undefined, tools: new Set(cfg.tools.filter(t => ctx.tools?.has(t))) },
+    runId: ctx.runId, profile, access, hash: "", expires: Date.now() + cfg.ttlMinutes * 60000, limit: cfg.maxCalls,
+    session: options.session, git: options.git ?? "none" };
+  if (!watched.has(app)) {
+    watched.add(app);
+    app.events.on("event", event => {
+      if (event.type === "run" && ["done", "failed", "cancelled"].includes(event.status))
+        for (const grant of grants.values()) if (grant.ctx.app === app && grant.runId === event.runId) revoke(grant, "运行结束");
+    });
+  }
+  const secret = rotate(g);
+  return { secret, grant: g, release: () => revoke(g, "本轮结束") };
+}
+
+function credential(app: App, secret: string) {
+  const key = hash(secret);
+  const g = grants.get(key);
+  if (!g && retired.has(key)) throw new HttpError(401, "这是之前一次运行的凭据，已作废：只用本轮提供的连接信息重新请求");
+  if (!g || g.ctx.app !== app) throw new HttpError(401, "凭据无效、已使用或已作废，请停止重试");
+  return g;
+}
+
+/** Phase 2 will require the independently authenticated cloud identity here as well. */
+export function validateCloudGitIdentity(app: App, g: Grant, space?: string) {
+  const userId = g.ctx.userId ?? OWNER;
+  if (!activeUser(findUser(app, userId)) || runUser(app, g.runId) !== userId) throw new HttpError(403, "凭据与运行身份不匹配或成员已停用");
+  const spaces = scopeFor(app, userId, g.ctx.spaces);
+  if (space !== undefined && spaces && !spaces.includes(space)) throw new HttpError(403, "仓库不在本轮可访问空间内");
+}
+
+export function authorizeCloudGit(app: App, secret: string, runId: string, write: boolean, space?: string) {
+  const g = credential(app, secret);
+  if (g.runId !== runId) throw new HttpError(403, "凭据与本次运行不匹配");
+  if (!one(app.db, "select 1 from runs where id=? and status='running'", runId)) {
+    revoke(g, "运行结束");
+    throw new HttpError(401, "这是之前一次运行的凭据，运行已结束");
+  }
+  current(g);
+  validateCloudGitIdentity(app, g, space);
+  if (g.git === "none" || (write && g.git !== "write")) throw new HttpError(403, write ? "本轮凭据不允许 push" : "本轮凭据不允许 clone / fetch");
+  return g;
+}
+
 export async function cloudTurn(app: App, profile: AgentProfile, ctx: ToolContext, req: AgentRequest,
   emit: (e: AgentEvent) => void, execute: (req: AgentRequest, emit: (e: AgentEvent) => void) => Promise<AgentResult>) {
   const access = cloudAccess(app, profile);
@@ -84,9 +136,7 @@ export async function cloudTurn(app: App, profile: AgentProfile, ctx: ToolContex
   req.signal?.throwIfAborted();
   if (cloudAccess(app, profile).mode !== access.mode) throw new HttpError(403, "云端权限已变化");
   const cfg = app.config.agents.cloudTools;
-  const g: Grant = { ctx: { ...ctx, itemDiscoverySpaces: undefined, tools: new Set(cfg.tools.filter(t => ctx.tools?.has(t))) },
-    runId: ctx.runId, profile, access, hash: "", expires: Date.now() + cfg.ttlMinutes * 60000, limit: cfg.maxCalls, session: req.resumeSessionId };
-  const secret = rotate(g);
+  const { grant: g, secret } = issueCloudCredential(app, profile, ctx, { session: req.resumeSessionId });
   const stop = () => revoke(g, "取消运行");
   req.signal?.addEventListener("abort", stop, { once: true });
   try {
@@ -143,9 +193,7 @@ function logFailure(g: Grant, error: string) {
 }
 
 export async function cloudRequest(app: App, secret: string, mode: Access["mode"], name?: string, args?: unknown) {
-  const g = grants.get(hash(secret));
-  if (!g && retired.has(hash(secret))) throw new HttpError(401, "这是之前一次运行的凭据，已作废：沙箱里早先留下的脚本或文件里的地址和凭据都不能用。只用本轮消息（或安全通道）里给的连接信息重新请求");
-  if (!g || g.ctx.app !== app) throw new HttpError(401, "凭据无效、已使用或已作废，请停止重试");
+  const g = credential(app, secret);
   try {
     if (g.access.mode !== mode) throw new HttpError(403, "凭据与本轮请求不符，请停止重试");
     current(g);
