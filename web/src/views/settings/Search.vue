@@ -157,6 +157,10 @@ function removeCompare(i: number) {
           <UiSelect :model-value="config.memory.review.effort ?? ''" size="sm" width="120px" aria-label="复核强度" :options="modelOptionsFor(config.memory.review.profile, 'effort', config.memory.review.effort, config.memory.review.model)" @change="(v) => saveReview({ effort: v || undefined })" />
         </div>
       </SetRow>
+      <SetRow label="引用变了的记忆每天复核" :off="!config.memory.review.enabled">
+        <template #hint><HelpText>复核过的记忆引用的代码或文档，被引的那段后来改了或删了，就再交给复核模型看一次：对照引用时的内容和现在的内容，保留、改写或撤回。最近 24 小时最多复核这么多条（0 是不复核），跟新记忆一起排。</HelpText></template>
+        <input class="input set-num" type="number" min="0" max="200" aria-label="引用变了的记忆每天复核" :value="config.memory.review.citedPerDay ?? 20" @change="(e) => saveReview({ citedPerDay: intIn(e, 0, 200, 20) })" />
+      </SetRow>
       <SetRow label="复核原件标注">
         <template #hint><HelpText>Agent 给原件加的标注先按一半的分量起作用；攒够一批（或等满一段时间，在“定时任务 → 复核原件标注”里改）由另一个模型对照原文和依据复核，保留的按八成分量起作用，撤回的不再起作用，拿不准的留给你；只有你自己确认的“有误”“不检索”才会把段落从检索结果里拿掉。复核用的模型在 Agent 页给 note-reviewer 选，最好和写标注的不是同一个。</HelpText></template>
         <UiCheckbox :model-value="config.notes.review.enabled" switch aria-label="复核原件标注" @change="(v) => saveNoteReview({ enabled: v })" />
