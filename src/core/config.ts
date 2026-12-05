@@ -524,6 +524,29 @@ export const pairScoutSchema = z.object({
 }).refine(s => s.holdSeconds <= s.budgetSeconds, { path: ["holdSeconds"], message: "回答等待时间不能超过帮查时限" });
 export type PairScoutSettings = z.infer<typeof pairScoutSchema>;
 
+export const pairCheckSchema = z.object({
+  enabled: z.boolean().default(false),
+  deliver: z.enum(["hold", "followup"]).default("followup"),
+  budgetSeconds: z.number().int().min(10).max(600).default(45),
+  holdSeconds: z.number().int().min(0).max(600).default(45),
+  minAnswerChars: z.number().int().min(0).max(10000).default(80),
+  channels: z.array(z.enum(["web", "lark-p2p", "lark-group"])).default(["web", "lark-p2p"]),
+  members: z.boolean().default(false),
+}).refine(s => s.holdSeconds <= s.budgetSeconds, { path: ["holdSeconds"], message: "回答等待时间不能超过检查时限" });
+export type PairCheckSettings = z.infer<typeof pairCheckSchema>;
+export function pairPreset(scout: boolean, check: boolean) {
+  return check ? scout ? "steady" as const : "custom" as const : scout ? "frugal" as const : "off" as const;
+}
+export const pairingSchema = z.object({
+  preset: z.enum(["off", "frugal", "steady", "custom"]).optional(),
+  scout: pairScoutSchema.default(() => pairScoutSchema.parse({})),
+  check: pairCheckSchema.default(() => pairCheckSchema.parse({})),
+}).transform(s => {
+  const preset = s.preset ?? pairPreset(s.scout.enabled, s.check.enabled);
+  return { preset, scout: { ...s.scout, enabled: preset === "custom" ? s.scout.enabled : preset !== "off" },
+    check: { ...s.check, enabled: preset === "custom" ? s.check.enabled : preset === "steady" } };
+});
+
 export const configSchema = z.object({
   browserBridge: z.object({ timeoutSeconds: z.number().int().min(1).max(600).default(120) }).default({ timeoutSeconds: 120 }),
   /**
@@ -646,8 +669,7 @@ export const configSchema = z.object({
     chatChars: z.number().int().min(1).max(20000).default(500),
     chatWaitMinutes: z.number().int().min(1).max(240).default(15),
   }).default(() => ({ chatLines: 15, chatChars: 500, chatWaitMinutes: 15 })),
-  pairing: z.object({ scout: pairScoutSchema.default(() => pairScoutSchema.parse({})) })
-    .default(() => ({ scout: pairScoutSchema.parse({}) })),
+  pairing: pairingSchema.default(() => pairingSchema.parse({})),
   sessions: z
     .object({
       others: sessionOthersSchema.default("follow"),
