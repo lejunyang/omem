@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as doubao from "../src/agents/doubao.ts";
 import { DOUBAO_STDIN_SHELL, doubaoAcpNote, deleteDoubaoCliSession, doubaoAcpSessionId, localConversationOf, doubaoCommand, doubaoCwdOptionFromHelp, doubaoFeatures, doubaoFeaturesFromHelp, modelList, probeDoubaoCli, runDoubaoCli, withoutRunToken } from "../src/agents/doubao-cli.ts";
 import { agentProfileSchema, type AgentProfile } from "../src/core/config.ts";
 import { agentRunError, type AgentEvent } from "../src/agents/types.ts";
@@ -33,6 +34,11 @@ import { startServer } from "../src/server/http.ts";
 const fake: AgentProfile = { id: "doubao-cli", transport: "doubao-cli", command: process.execPath, args: [resolve("test/fake-doubao-cli.ts")], env: {}, idleTimeoutMs: 60_000 };
 
 describe("doubao cli", () => {
+  beforeEach(() => {
+    // These fake CLI processes must not inherit the coding agent's real connection.
+    for (const name of ["OMEM_TOKEN", "OMEM_RUN_TICKET", "OMEM_URL"]) vi.stubEnv(name, "");
+  });
+  afterEach(() => vi.unstubAllEnvs());
   it("binds concurrent turns to their own tools even when the daemon passes an old token and URL", async () => {
     const app = testApp();
     const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
@@ -413,11 +419,18 @@ describe("doubao cli", () => {
     }
   });
 
-  it("without the OpenAPI on this machine, says the conversation stays", async () => {
+  it("without the OpenAPI on this machine, retains cleanup until the creator authorizes", async () => {
     const app = testApp();
     const events: AgentEvent[] = [];
-    await runBackend(app, fake, { cwd: process.cwd(), prompt: "one-off" }, (e) => events.push(e));
-    expect(events.some((e) => e.type === "status" && e.text.includes("留在豆包历史里"))).toBe(true);
+    const apps = vi.spyOn(doubao, "doubaoApps").mockResolvedValue([]);
+    try {
+      await runBackend(app, fake, { cwd: process.cwd(), prompt: "one-off" }, (e) => events.push(e));
+      expect(events.some((e) => e.type === "status" && e.text.includes("创建会话的人没有授权豆包云端 AI"))).toBe(true);
+      const pending = all<{ attempts: number; retry_at: string | null }>(app.db, "select attempts,retry_at from session_cleanup where session_id='s-1'");
+      expect(pending).toHaveLength(1);
+      expect(pending[0].attempts).toBe(1);
+      expect(pending[0].retry_at).toBeTruthy();
+    } finally { apps.mockRestore(); app.db.close(); }
   });
 
   it("probes models and each model's effort levels from argument errors", async () => {
