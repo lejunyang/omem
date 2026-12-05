@@ -1,5 +1,13 @@
 # v2 验收清单
 
+## 数据库通用化第 0 步：SQL 清点（2026-12-05）
+
+1. 运行 `node scripts/sql-inventory.ts`，核对 `docs/v2/sql-inventory.md` 的总数、目录表、方言表、动态排行、连接位置和迁移 DDL 表。运行 `node scripts/sql-inventory.ts --json <路径>`，逐条 JSON 的 statements 含位置、函数、来源、种类、静态标记、骨架、可见片段和 SQLite 写法；literals 含独立 SQL 字面量的行列、骨架和方言；JSON 不提交。
+2. 运行 `node scripts/sql-inventory.ts --check`：与基线相同或减少时退出 0，减少时提示下调；方言按来源字面量计，不按执行点展开结果计；增长时非零退出，说明类别、旧值、新值、新增文件和处理办法。确有必要的增长用 `node scripts/sql-inventory.ts --update-baseline` 更新，并在提交说明写原因。
+3. 运行 `npx vitest run test/sql-inventory.test.ts --maxWorkers=2`：库函数扫描仓库一次，验证基线；样例覆盖入口别名和命名空间、同名函数及正则 exec 排除、动态变量及追加、迁移生成模板、嵌入脚本和原文件行号、来源写法去重、where.push/数组 join/对象字段/前缀转发中新增 json_each 的增长失败与下降提示。检查只读源码，不连接数据库或启动 Agent；入口分类比较 TypeScript 自身的规范化文件名，Windows 上入口别名和命名空间同样应归为 helper，Windows 真机待验。
+4. 结构类型句柄的 prepare/exec 首参数接收字符串时应纳入直接调用；类型未知但实参以 SQL 关键字开头时也应纳入。普通数值参数方法和 RegExp.exec（含交叉类型）应排除。模型探测缓存的两处 prepare 应出现在 `src/agents/probe.ts`，db.ts 外直接 prepare 共 156 处。
+5. 用逐条 JSON 的 statements 复算第 2 步估计：静态 DML 排除 JSON 展开、FTS、触发器、视图、文件管理和 other-sqlite 后为 4,252 条，其中 81 条含 rowid；固定映射候选应再扣除这 81 条，得到 4,171 条（77.4%）。方案把 rowid 单列，注明依赖第 3 步的同名自增列或逐条改写；此估算不使用来源字面量的方言计数。
+
 ## 工具出错的提醒、参数名写错的提示（2026-12-04）
 
 - 用 `omem tool read_source '{"source":"<原件>","from_line":1,"to_line":2}'`：返回“参数错误：read_source 没有参数 from_line（应为 from）、to_line（应为 to）”，不再读全文。`read_conversation` 传 `conversation_id`、`read_item` 传 `id` 同样给出正确的名字。
