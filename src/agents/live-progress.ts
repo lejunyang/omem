@@ -1,4 +1,4 @@
-import type { App } from "../core/app.ts";
+import type { App, AppEvent } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { HttpError, json, truncate } from "../core/util.ts";
 import { progressText, runProgress } from "./progress.ts";
@@ -114,4 +114,25 @@ export function workTreeText(app: App, id: string, reader: Reader, graph?: Fores
     if (e instanceof HttpError && e.status === 413) return `运行 ${id} 的关联工作过多，请按子运行细看。`;
     throw e;
   }
+}
+
+/** Paired turns subscribe while running. No event history or tool arguments are read. */
+export function trackLiveProgress(app: App, runId: string) {
+  let plan: { content: string; status: string }[] = [];
+  const tools = new Map<string, { title: string; status: string }>();
+  const watch = (e: AppEvent) => {
+    if (e.type !== "run-event" || e.runId !== runId) return;
+    const d = e.event.data as { entries?: typeof plan; id?: string; title?: string; name?: string; status?: string; phase?: string; ok?: boolean };
+    if (e.event.type === "plan") plan = (d.entries ?? []).slice(0, 10).map(p => ({ content: truncate(p.content, 110), status: p.status }));
+    if (e.event.type !== "tool" && e.event.type !== "tool-call") return;
+    const key = d.id ?? d.name;
+    if (!key) return;
+    const prev = tools.get(key);
+    tools.delete(key);
+    tools.set(key, { title: truncate(d.title ?? d.name ?? prev?.title ?? "工具", 150),
+      status: d.status ?? (d.phase === "end" ? d.ok ? "completed" : "failed" : "in_progress") });
+    if (tools.size > RECENT_CALLS) tools.delete(tools.keys().next().value!);
+  };
+  app.events.on("event", watch);
+  return { read: () => ({ plan, tools: [...tools.values()].reverse() }), close: () => { app.events.off("event", watch); } };
 }

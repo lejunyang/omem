@@ -2393,6 +2393,25 @@ def({
 });
 
 def({
+  name: "pair_progress",
+  description: "帮查搭档读本轮工作进展：最近十条检索、已打开或引用的出处、计划和工具标题、已交的提醒。",
+  schema: z.object({}),
+  handler: async ctx => {
+    const { pairToolRecord, pairProgress } = await import("./pair-notes.ts");
+    return JSON.stringify(pairProgress(ctx.app, pairToolRecord(ctx)));
+  },
+});
+def({
+  name: "pair_note",
+  description: "帮查搭档交一条相关材料，写明出处和为什么相关。已看过的不再送，超出本轮上限会拒绝。",
+  schema: z.object({ ref: z.string().min(1).max(500), why: z.string().trim().min(1).max(120), quote: z.string().max(200).optional() }),
+  handler: async (ctx, a) => {
+    const { pairToolRecord, addPairNote } = await import("./pair-notes.ts");
+    return addPairNote(ctx.app, pairToolRecord(ctx), a);
+  },
+});
+
+def({
   name: "pass_to_turn", write: true,
   description: "把和手头工作有关的消息交给工作轮。多个工作轮时填快照的 run_id。只转交一次。",
   schema: z.object({ run_id: z.string().optional() }),
