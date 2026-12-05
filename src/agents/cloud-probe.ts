@@ -218,7 +218,7 @@ export function cloudAccess(app: App, p: AgentProfile, probe?: Probe | null, use
   if (!url) return { reason: cloudAddressHint(app) };
   const r = probe === undefined ? lastProbe(app, p.id, userId, true) : probe;
   if (!r?.mode || !r.confirmed || r.level === 0 || r.url !== url || r.fingerprint !== fingerprint(app, p, userId)) return { reason: "需要本人确认当前地址的成功探测" };
-  if (r.level < 2 && cfg.credentialIn === "channel" && !caps.credentialChannel) return { reason: "后端没有安全凭据通道" };
+  if (r.level < 2 && cfg.credentialIn === "channel" && !caps.credentialChannel) return { level: r.level, reason: "后端没有安全凭据通道" };
   return { mode: r.level === 2 ? "header" as const : r.mode, url, level: r.level, identity: r.identity, probeId: r.id };
 }
 export function cloudLevel(app: App, p: AgentProfile, userId = OWNER): Probe["level"] {
