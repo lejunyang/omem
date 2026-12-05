@@ -1,0 +1,65 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { testApp } from "./helpers.ts";
+import { startServer } from "../src/server/http.ts";
+import { all } from "../src/core/db.ts";
+import { forgetPlugin, getPlugin, loadPlugins, manifestSchema } from "../src/plugins/registry.ts";
+import { describeTelemetry } from "../src/plugins/telemetry.ts";
+import { telemetryGrant } from "../src/plugins/telemetry-schema.ts";
+import { trustState, setTrust } from "../src/plugins/trust.ts";
+let app: ReturnType<typeof testApp>;
+beforeEach(async () => {
+  app = testApp();
+  const root = join(app.home, "plugins"), dir = join(root, "destination");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "plugin.yaml"), `id: destination
+name: 示例
+settings: [{ key: url, label: 地址, type: text }, { key: other, label: 其他, type: text }]
+permissions:
+  telemetry: { events: [run, content], level: content, content: [session], sendsTo: ["setting:url", "https://static.example.org"] }
+`);
+  await loadPlugins(app, [{ dir: root, source: "data" }]);
+});
+afterEach(() => { forgetPlugin("destination"); app.events.emit("close"); app.db.close(); });
+it("resolves this plugin's owner setting, marks unset, and keeps the declaration for trust comparisons", () => {
+  const p = getPlugin("destination");
+  expect(describeTelemetry(app, p.manifest)?.declared).toMatchObject({ sendsTo: ["还没填地址", "https://static.example.org"], sendsToDeclared: ["setting:url", "https://static.example.org"] });
+  setTrust(app, "destination", p.dir, "inprocess", true, undefined, false, [], undefined, false, false, p.manifest.permissions.telemetry);
+  p.env.saveSettings!(app, "owner", { url: "https://collector.example.org" });
+  p.env.saveSettings!(app, "member", { url: "https://member.example.org" });
+  expect(describeTelemetry(app, p.manifest)?.declared.sendsTo[0]).toBe("https://collector.example.org");
+  expect(trustState(app, "destination", p.dir, true, undefined, false, [], undefined, false, p.manifest.permissions.telemetry)).toBe("trusted");
+  expect(p.manifest.permissions.telemetry?.sendsTo[0]).toBe("setting:url");
+});
+it.each(["metrics", "meta", "content"] as const)("audits destination changes at %s and revokes enabled content grants only", level => {
+  const p = getPlugin("destination");
+  app.config.plugins.telemetry.destination = telemetryGrant.parse({ enabled: true, level, content: level === "content" ? ["session"] : [] });
+  p.env.saveSettings!(app, "owner", { url: "https://collector.example.org" });
+  expect(app.config.plugins.telemetry.destination.enabled).toBe(level !== "content");
+  const rows = all<{ detail: string }>(app.db, "select detail from audit_events where action = 'plugins.telemetry.destination'");
+  expect(rows).toHaveLength(1);
+  expect(JSON.parse(rows[0].detail)).toMatchObject({ before: ["还没填地址", "https://static.example.org"], after: ["https://collector.example.org", "https://static.example.org"], disabled: level === "content" });
+  p.env.saveSettings!(app, "owner", { url: "https://collector.example.org", other: "changed" });
+  expect(all(app.db, "select id from audit_events where action = 'plugins.telemetry.destination'")).toHaveLength(1);
+  expect(all(app.db, "select id from notifications where title like '%上报授权已关闭%'")).toHaveLength(level === "content" ? 1 : 0);
+});
+it("HTTP content confirmation uses the resolved address and settings PUT revokes authorization", async () => {
+  const server = await startServer(app, { port: 0 });
+  try {
+    await server.inject({ method: "PUT", url: "/api/plugins/destination/settings", payload: { url: "https://collector.example.org" } });
+    const grant = { enabled: true, level: "content", content: ["session"] };
+    const refused = await server.inject({ method: "PUT", url: "/api/plugins/destination/telemetry", payload: grant });
+    expect(refused.statusCode).toBe(400);
+    expect(refused.body).toContain("https://collector.example.org");
+    expect(refused.body).not.toContain("setting:url");
+    expect((await server.inject({ method: "PUT", url: "/api/plugins/destination/telemetry", payload: { ...grant, confirmContent: true } })).statusCode).toBe(200);
+    await server.inject({ method: "PUT", url: "/api/plugins/destination/settings", payload: { url: "" } });
+    expect(app.config.plugins.telemetry.destination.enabled).toBe(false);
+  } finally { await server.close(); }
+});
+
+it("setting destinations reject missing, numeric and secret fields", () => {
+  for (const settings of [[], [{ key: "url", label: "地址", type: "number" }], [{ key: "url", label: "密钥", type: "text", secret: true }]])
+    expect(manifestSchema.safeParse({ id: "sample", name: "示例", settings, permissions: { telemetry: { events: ["run"], sendsTo: ["setting:url"] } } }).success).toBe(false);
+});

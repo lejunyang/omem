@@ -134,6 +134,12 @@ export const manifestSchema = z.object({
 }).refine((m) => Object.keys(m.mcp).every((n) => /^[a-z][a-z0-9-]{0,39}$/.test(`${m.id}-${n}`)), "MCP 服务加插件前缀后最多 40 个字符")
   .refine((m) => m.agents.every((n) => `${m.id}-${n}`.length <= 48), "档案加插件前缀后最多 48 个字符")
   .superRefine((m, ctx) => {
+    for (const entry of m.permissions.telemetry?.sendsTo ?? []) {
+      if (!entry.startsWith("setting:")) continue;
+      const field = m.settings.find(f => f.key === entry.slice(8));
+      if (!field || field.secret || !["text", "select"].includes(field.type))
+        ctx.addIssue({ code: "custom", path: ["permissions", "telemetry", "sendsTo"], message: `${entry} 须引用本插件的非密钥字符串设置` });
+    }
     const spaces = pluginSpaces(m);
     if (new Set(spaces.map((s) => s.id)).size !== spaces.length) ctx.addIssue({ code: "custom", message: "space 和 spaces 的空间 id 不能重复" });
     for (const s of spaces) for (const skill of s.skills ?? [])
@@ -277,7 +283,7 @@ async function register(app: App, dir: string, manifest: PluginManifest, source:
       sourceSetting: manifest.settings.find(f => f.type === "source-spaces")?.key,
       def: (kind) => blocks.get(kind),
       settings: (app, userId) => pluginSettings(app, manifest.id, manifest.settings, userId),
-      saveSettings: (app, userId, patch) => savePluginSettings(app, manifest.id, manifest.settings, userId, manifest.space?.id ?? "personal", patch),
+      saveSettings: (app, userId, patch) => savePluginSettings(app, manifest.id, manifest.settings, userId, manifest.space?.id ?? "personal", patch, manifest),
       sessionFor: (spec) => {
         const s = p.specs.find((x) => x.name === spec) ?? p.specs[0];
         return s ? { agent: s.name, spaceId: s.space ?? manifest.space?.id ?? "personal" } : null;
@@ -314,6 +320,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
     ...processApi(p),
     answerAsk: outletAnswerFor(app, p),
     id: manifest.id,
+    dataDir: join(app.home, "plugin-data", manifest.id),
     object(def) { p.connectors.push(registerObject(manifest.id, def)); },
     hook(def) { p.connectors.push(registerHook(manifest.id, def)); },
     z,
@@ -501,7 +508,7 @@ async function loadIsolated(app: App, p: LoadedPlugin) {
     connected: connectedTo(manifest.id),
     settings: (userId) => pluginSettings(app, manifest.id, manifest.settings, userId),
     saveSettings: (userId, patch) => {
-      const values = savePluginSettings(app, manifest.id, manifest.settings, userId, manifest.space?.id ?? "personal", patch);
+      const values = savePluginSettings(app, manifest.id, manifest.settings, userId, manifest.space?.id ?? "personal", patch, manifest);
       app.emit({ type: "plugin", plugin: manifest.id, conversationId: "", settings: true });
       return values;
     },
@@ -787,22 +794,46 @@ export function setPluginIcon(app: App, id: string, icon: string) {
   return describePlugin(p);
 }
 
-/** Without roots: the built-in plugins, the data directory's, then the ones linked on this device (links.ts). */
-export async function loadPlugins(app: App, roots?: { dir: string; source: LoadedPlugin["source"] }[], include?: (m: PluginManifest) => boolean) {
-  host = app;
-  const loaded: { p: LoadedPlugin; name: string }[] = [];
+function* pluginDirectories(app: App, roots?: { dir: string; source: LoadedPlugin["source"] }[]) {
   for (const root of roots ?? [{ dir: builtinPluginsDir(), source: "builtin" }, { dir: dataPluginsDir(app), source: "data" }]) {
     if (!existsSync(root.dir)) continue;
     for (const entry of readdirSync(root.dir, { withFileTypes: true })) {
       const dir = join(root.dir, entry.name);
       if (!entry.isDirectory() || !existsSync(join(dir, "plugin.yaml"))) continue;
-      const p = await loadDir(app, dir, root.source, entry.name, false, include);
-      if (p) loaded.push({ p, name: entry.name });
+      yield { dir, source: root.source, name: entry.name, linked: false };
     }
   }
   if (!roots) for (const [id, link] of Object.entries(readLinks(app))) {
-    const p = await loadDir(app, link.dir, "data", id, true, include);
-    if (p) loaded.push({ p, name: id });
+    yield { dir: link.dir, source: "data" as const, name: id, linked: true };
+  }
+}
+
+function readPluginManifest(dir: string, name: string, linked: boolean) {
+  const manifest = manifestSchema.parse(YAML.parse(readFileSync(join(dir, "plugin.yaml"), "utf8")));
+  if (manifest.id !== name) throw new Error(linked ? `链接时它是 ${name}，现在 plugin.yaml 写的是 ${manifest.id}：重新 omem plugin link` : `目录名 ${name} 与插件 id ${manifest.id} 不一致`);
+  return manifest;
+}
+
+/** The same installed and linked directories as loading, without running code or seeding anything. */
+export function readPluginManifests(app: App) {
+  const manifests = new Map<string, PluginManifest>();
+  for (const { dir, name, linked } of pluginDirectories(app)) {
+    try {
+      const manifest = readPluginManifest(dir, name, linked);
+      if (manifests.has(manifest.id)) throw new Error("已有同名插件");
+      manifests.set(manifest.id, manifest);
+    } catch (e) { console.warn(`[omem] 跳过插件 ${name}：${(e as Error).message}`); }
+  }
+  return [...manifests.values()];
+}
+
+/** Without roots: the built-in plugins, the data directory's, then the ones linked on this device (links.ts). */
+export async function loadPlugins(app: App, roots?: { dir: string; source: LoadedPlugin["source"] }[], include?: (m: PluginManifest) => boolean) {
+  host = app;
+  const loaded: { p: LoadedPlugin; name: string }[] = [];
+  for (const { dir, source, name, linked } of pluginDirectories(app, roots)) {
+    const p = await loadDir(app, dir, source, name, linked, include);
+    if (p) loaded.push({ p, name });
   }
   // What they bring goes in once every plugin's code has run: a pack's flow may name another plugin's object kind.
   for (const { p, name } of loaded) seedLoaded(app, p, name);
@@ -813,9 +844,8 @@ export async function loadPlugins(app: App, roots?: { dir: string; source: Loade
 async function loadDir(app: App, dir: string, source: LoadedPlugin["source"], name: string, linked = false, include?: (m: PluginManifest) => boolean): Promise<LoadedPlugin | null> {
   try {
     if (linked && !existsSync(join(dir, "plugin.yaml"))) throw new Error(`链接的目录 ${dir} 不在了或没有 plugin.yaml`);
-    const manifest = manifestSchema.parse(YAML.parse(readFileSync(join(dir, "plugin.yaml"), "utf8")));
+    const manifest = readPluginManifest(dir, name, linked);
     if (include && !include(manifest)) return null;
-    if (manifest.id !== name) throw new Error(linked ? `链接时它是 ${name}，现在 plugin.yaml 写的是 ${manifest.id}：重新 omem plugin link` : `目录名 ${name} 与插件 id ${manifest.id} 不一致`);
     let p = plugins.get(manifest.id);
     if (p && p.dir !== dir) throw new Error(`已有同名插件（${p.source === "builtin" ? "内置" : p.dir}）`);
     if (!p) {

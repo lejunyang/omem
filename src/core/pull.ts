@@ -1,5 +1,10 @@
 import { recordIncident } from "./incidents.ts";
 import { providerDeviceTables } from "../items/provider-schema.ts";
+import { readPluginManifests } from "../plugins/registry.ts";
+import { pluginSettings, resolveSettings } from "../plugins/settings.ts";
+import { readSettingsRecord } from "../plugins/store.ts";
+import { changedTelemetryDestination } from "../plugins/telemetry-destinations.ts";
+import { OWNER } from "./users.ts";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +15,7 @@ import { reindexReq } from "../items/requirements.ts";
 import { reindexSource } from "../sources/store.ts";
 import { refTables } from "../sources/duplicates.ts";
 import { syncWiki } from "../wiki/store.ts";
-import type { App } from "./app.ts";
+import { App } from "./app.ts";
 import { all, one, openDb, run, tx } from "./db.ts";
 import { commitLibrary, git } from "./git.ts";
 import { listSpaces } from "./spaces.ts";
@@ -189,6 +194,20 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
     rmSync(backup, { recursive: true, force: true });
     throw e;
   }
+  // Only a completed replacement changes destinations. Keep revocation outside the rollback path:
+  // its configuration and notification must describe the database that remains in use.
+  const app = App.open(home);
+  const old = existsSync(join(backup, "omem.db")) ? openDb(join(backup, "omem.db")) : null;
+  try {
+    for (const manifest of readPluginManifests(app)) {
+      const declared = manifest.permissions.telemetry;
+      if (!declared?.sendsTo.some(entry => entry.startsWith("setting:"))) continue;
+      const fields = manifest.settings.filter(field => declared.sendsTo.includes(`setting:${field.key}`));
+      const before = resolveSettings(fields, old ? readSettingsRecord({ db: old }, manifest.id, OWNER) : {});
+      const after = resolveSettings(fields, readSettingsRecord(app, manifest.id, OWNER));
+      changedTelemetryDestination(app, manifest.id, manifest.name, declared, OWNER, before, after);
+    }
+  } finally { old?.close(); app.db.close(); }
   return backup;
 }
 
@@ -244,6 +263,11 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
   // A dry run never fetches into existing checkouts or restores files.
   const { paths, copies } = opts.dryRun ? { paths: new Map<string, string>(), copies: [] } : installRepositories(app.home, db, dir, log);
   const prepared = prepareData(db, dir, paths);
+  const destinations = opts.dryRun ? [] : readPluginManifests(app).flatMap(manifest => {
+    const declared = manifest.permissions.telemetry;
+    return declared?.sendsTo.some(entry => entry.startsWith("setting:"))
+      ? [{ manifest, declared, before: pluginSettings(app, manifest.id, manifest.settings, OWNER) }] : [];
+  });
   db.prepare("attach database ? as r").run(prepared.databasePath);
   try {
     tx(db, () => {
@@ -360,6 +384,8 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
   } catch (e) { if (!(e instanceof DryRun)) { recordIncident(app, { area: "sync", code: "merge-failed", severity: "error", message: String(e) }); throw e; } }
   finally { db.exec("detach database r"); }
   if (!opts.dryRun) {
+    for (const { manifest, declared, before } of destinations)
+      changedTelemetryDestination(app, manifest.id, manifest.name, declared, OWNER, before, pluginSettings(app, manifest.id, manifest.settings, OWNER));
     rewriteLibrary(lib, prepared, paths);
     report.wiki = mergeWikiFiles(app, lib, log, !!opts.preferRemote);
     for (const s of listSpaces(app)) syncWiki(app, s.id);

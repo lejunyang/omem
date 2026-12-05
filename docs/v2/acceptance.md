@@ -944,6 +944,8 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 | 验收点 | 操作与预期 | 自动验证 |
 | --- | --- | --- |
 | 声明与授权 | 未知域、类别、非法 content 声明报错；未声明域不能订阅；空间、服务、成员分别过滤，旧 eventSpaces 不影响新域。 | `test/plugin-telemetry.test.ts` |
+| 内置导出 | 内置加载默认启用但授权关；关闭时无文件、请求和定时器。授权后收持久及尽力批，文件按天分组、按字节换序号、小时清过期；假 HTTP 验证 JSONL、OTLP 三端点、鉴权、10 秒期限；503 抛错，宿主持久重试保持 id 且本地一份。 | `test/telemetryexport.test.ts` |
+| 动态接收地址 | setting 引用只读本插件的本人设置，空值显示未填，原文参与信任比较；保存及设备合并改变地址时写审计，已打开的内容级别授权关闭并通知，其他级别保持授权；内容确认 400 列实际地址。真实 CLI 在有服务和无服务时均检查地址，不加载插件或播种空间；内置及链接清单同样被发现。有服务时命令返回前同步授权，排队内容批和新事件停止投递，成员不能调用刷新接口。重复拉取、旧记录、成员设置、预演和回滚按边界处理。整库替换按本机清单比较备份库与新库的本人设置，地址变化写审计并持久撤回内容授权；覆盖较旧记录、空地址、缺项默认值、链接插件、无关及成员设置、替换回滚和真实 overwrite CLI 均覆盖。 | `test/plugin-telemetry-destinations.test.ts`、`test/plugin-telemetry-pull.test.ts` |
 | 字段与密钥 | 三个级别分别放独立的标题、提示词、输出、参数、密钥标记；metrics 无文字标记，meta 无正文和工具参数标记。metrics 内敏感键的字符串在所有级别均遮盖，错误 code 和数值指标保持原值；content 工具参数中的 code、otp 仍遮盖。所有级别无密钥标记，凭据文件输出整体遮盖。 | 同上、`test/plugin-telemetry-producers.test.ts` |
 | 持久投递 | 服务事件可入队；同订阅无实体保序，失败重试保持 id；降级裁剪，停用保留进度，六次失败留下 incident。 | 同上、`test/plugin-event-delivery.test.ts` |
 | 尽力投递 | 等待或凑满批量触发；慢回调与超时不重叠；5,000 条满后丢最旧的，下一批首条报告 count/since，批大小为 1 也遵守上限。 | `test/plugin-telemetry.test.ts` |
@@ -957,7 +959,7 @@ npx vitest run test/item-providers.test.ts test/platform-packs.test.ts test/plug
 | 入口覆盖 | 工具、沙箱、命令、额度与后端、运行、服务状态、长连接、调度、备份、共享同步、检索和投递暂停各触发错误记录；日志与提醒保持。 | `test/plugin-telemetry-producers.test.ts`、`test/plugin-telemetry-channel.test.ts`、`test/peer-backup.test.ts`、`test/federation.test.ts` |
 | 本机表与权限 | incidents 列入本机表，错误读取要求 settings.system.view，授权修改仅本人。 | `test/pull-complete.test.ts`、`test/pull.test.ts`、`test/permissions.test.ts` |
 
-完整字段表、接口和当前口径写在协议文档。宿主构建与 SDK 构建分别验证；发布包需包含 `dist/packages/plugin-sdk/telemetry.js`。
+完整字段表、接口和当前口径写在协议文档。宿主构建与 SDK 构建分别验证；发布包需包含 `dist/packages/plugin-sdk/telemetry.js` 和内置导出使用的 `otlp.js`。
 
 2026-12-05 验证：24 个相关测试文件各自的最近结果合计 211 项通过，0 失败，0 跳过；类型检查、宿主构建、SDK 构建及发布清单检查通过。运行用假 ACP，渠道用假客户端。
 
@@ -2132,6 +2134,9 @@ TraeX 与其他 ACP 的清理补验：
 
 ## 插件第二期：设置、表单与图表、数据目录插件、题库、链接（2026-10-28）
 
+- 密钥设置（2026-12-05）：读写接口只返回 `{ set }`；普通保存不传密钥时保留，空串清除。插件与隔离进程读到真实值，普通设置记录无密钥，写入后遮盖立即生效，场景包阻止带密钥的文件。自动验证：`test/plugin-setting-secrets.test.ts`。
+- 插件密钥表单（2026-12-05）：保存中保留刚填的密钥，成功后清空；网络错误或 HTTP 400 时保留输入并提示原因，再次保存成功后清空。普通字段保存后保留输入，空密钥不发请求。组件验证：`test/web-plugin-settings.test.ts`。
+
 - 英语练习页右上角“设置”打开外壳的设置弹窗（出题方式、每组题数、朗读口音、语速、每天目标题数），改了马上生效：学习情况显示“今天 N / 目标 题”；朗读按设置的口音和语速；改“每组题数”后“下一组”的题数跟着变。填不合法的值（目标 1 题）被拒绝并提示。
 - 出题方式“题库”、新场景（题库里没有）：点“开始”由陪练出第一组；提交后陪练评完翻译、点评，并用 `english_bank_add` 补题（陪练不再出下一组）。之后“下一组”几秒内出现，标题是“<场景>（题库）”，题目偏向答错和薄弱的知识点；题库数在按钮旁边。题库不够时“下一组”提示由陪练现出，并请陪练补题。
 - 出题方式“陪练现出”：“下一组”发给陪练，陪练用 `english_quiz` 出。
@@ -2722,6 +2727,7 @@ TraeX 与其他 ACP 的清理补验：
 | PL3 | `omem plugin pack` 或设置页打包档案、技能、规则、MCP，再在另一个数据目录 `plugin install <目录>` | 全部技能资源被复制；规则停用；MCP 无值；缺技能 / MCP 的档案有提醒；安装是副本，无代码不要求信任，命令 MCP 仍要求 | `test/plugin-pack.test.ts`；网页表单见下方验证记录 |
 | PL4 | 复制文本含已存密钥（含跨行）、用户目录路径；逐文件 `--allow`；非本人调用打包 API | 未放行时报告文件和行、没有输出；放行只针对精确文件、只放行用户目录路径，已存密钥放行了也拒绝；MCP 值不导出；不能写入 live / 仓库 plugins 或已有目录；非本人 403 | `test/plugin-pack.test.ts` |
 | PL4a | 打包一条带脚本的规则；打包一条带完全访问和所属空间的规则；装一个规则里带脚本、转发、完全访问的包 | 带脚本的拒绝打包；完全访问、未打包的空间、会话、指定的 AI 不进包并有提醒；导入时带脚本或转发的不创建、插件详情写明原因，其余规则停用着导入且没有完全访问；包里档案写的不是包自带的 MCP 服务名被忽略 | `test/plugin-pack.test.ts` |
+| PL4b | 在另一个插件的密钥设置中保存 1、6、7 字符短值，打包含该值的普通文本；再保存 8 字符及更长的密钥、嵌套 JSON 密钥并打包含密钥的文本 | 短值不阻断打包，文本原样保留且清单设置为空；长密钥和 JSON 展开的长密钥拒绝打包并报告文件与行，长密钥用 `allow` 也不放行，失败不写输出目录 | `test/plugin-pack.test.ts` |
 | PL5 | 在临时数据目录安装渠道测试插件，隔离信任，再选择在 omem 里运行；绑定本人并收发；未绑定人和未 addressed 群消息 | 隔离模式明确拒绝；未绑定时不启动运行；本人发言经假 ACP Agent 的真实 ACP/MCP 桥跑完一轮、回复经 send；后续线程发送和本人 / 成员通知到对的 chat / topic | `test/plugin-channels.test.ts` |
 | PL6 | 渠道 send 抛错；停用，再启用和撤销信任 | 出错只记录，不抛进运行；设置 → 渠道 有最近错误和插件设置链接；停用后 sender / sink / 旧 receive 都失效，重启不重复注册 | `test/plugin-channels.test.ts`；1440 / 390 界面检查见下方验证记录 |
 | PL7 | 打包多个空间、挂载技能、空间内的规则和档案，装到全新数据目录并启用 | 清单只带结构，无原件、页面、记忆、成员、路径、会话或其他设置；按清单顺序创建、未知字段忽略、技能挂到 settings.skills，档案和规则落到该空间，规则停用；旧 space 与 spaces 合并，详情显示创建状态 | `test/plugin-pack.test.ts` |
