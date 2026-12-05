@@ -24,7 +24,8 @@ export const defaultModelFamilies: Readonly<Record<string, string>> = {
 /** The same names are offered as commands and reserved when settings are saved. */
 export function automaticNames(p: AgentProfile, device?: string) {
   const program = backendProgram(p);
-  const command = commandName(p.command);
+  // A device's backend is started through this machine's own runtime (node … peer acp): not a name for it.
+  const command = p.peer ? undefined : commandName(p.command);
   const catalogId = acpCatalog.find(e => commandName(e.command) === command)?.id;
   const names = [p.id, p.name, program, catalogId, command, p.source, p.peer?.agent, p.peer?.id, device,
     ...Object.keys(commonBackendAliases).filter(k => commonBackendAliases[k] === program)];
