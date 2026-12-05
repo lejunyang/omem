@@ -21,6 +21,7 @@ export const settingSections = {
   replay: "assistant", items: "assistant", studies: "assistant", flows: "assistant", workLines: "assistant",
   workState: "assistant", media: "knowledge", onebot: "channels", ingest: "knowledge",
   firstLook: "assistant", longTasks: "assistant", workHours: "assistant", commands: "ai",
+  pairing: "assistant",
 } satisfies Record<keyof Config, Section>;
 export const sectionByPath: Record<string, Section> = {
   ...settingSections, "longTasks.auto": "assistant", "agents.accounts": "members", "agents.members": "members", "agents.accountsDefault": "security", "agents.accountIsolation": "members",
