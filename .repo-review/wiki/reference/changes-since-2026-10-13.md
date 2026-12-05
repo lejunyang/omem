@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：问法和检索漏斗接上网页
+
+- **问法**：Wiki 页面标题下列“怎么会被问到”，写作者可增删改；记忆行有“问法”按钮；搜索面板对靠问法找到的结果标“按问法命中”。编辑器在保存前按服务端规则提示（4–80 字、去重、页面 8 条、记忆 5 条）。设置 → 检索与记忆 加“给旧知识补写问法”卡片，管 `asks-backfill` 定时任务的开关和每日批数。
+- **检索漏斗**：数据页“知识用上了没有”画页面、记忆、口径条目三张漏斗，列出写成两周以上从没被搜到的知识（页面和记忆可就地补问法），本人另看“搜了什么都没打开”的占比和候选。
+- **从哪读起**：`web/src/lib/asks.ts`、`web/src/components/AsksEditor.vue`、`web/src/components/SearchFunnel.vue`、`web/src/components/AsksBackfillSettings.vue`；说明在 `docs/v2/asks.md`“网页”与 `docs/v2/learning-loop.md` B 节。演示数据和截图 `insights-knowledge` 在 `scripts/doc-screens.ts`。
+
 ## 2026-12-05：评审临时副本排除版本管理
 
 - **历史清理**：问法分支移除误提交的 `.review-tmp/` 副本及其日志，清除提交消息中的内部署名。其他文件的内容、后续合并结果和任务标记保持不变。
