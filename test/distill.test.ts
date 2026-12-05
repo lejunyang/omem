@@ -433,6 +433,10 @@ describe("数据口径条目", () => {
     distill.startBacklog(app, ["lookups"]);
     expect(distill.queueLeads(app)).toBe(2);
     expect(distill.queueLeads(app)).toBe(0);
+    run(app.db, `insert into distill_leads(id,kind,ref_id,space_id,object,created_at) values
+      ('other-file','file','file-ref','shop','工作文件',?),('other-miss','miss','miss-ref','shop','检索线索',?)`, ago(1), ago(1));
+    expect((await distill.backlogEstimate(app)).lookups).toEqual({ waiting: 2, batches: 1 });
+    run(app.db, "delete from distill_leads where id in ('other-file','other-miss')");
     // A lookup recorded after the change is the sweep's to nominate: not a lead.
     run(app.db, `insert into data_queries(id, task_id, run_id, space_id, question, definition, sources, result, at, updated_at) values('dq2', null, ?, 'shop', '今天退款数', '', '[]', '', ?, ?)`, answer.id, new Date(Date.now() + 1000).toISOString(), new Date().toISOString());
     // A definition 整理 found in a document.

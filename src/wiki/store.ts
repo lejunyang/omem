@@ -189,7 +189,8 @@ export function writePage(
 /** Append retrieval metadata without certifying the page's existing citations again. */
 export function addPageAsks(app: App, spaceId: string, slug: string, asks: string[], reason?: string) {
   const page = readPage(app, spaceId, slug);
-  return replacePageAsks(app, spaceId, page.slug, [...(page.meta.asks ?? []), ...asks], `agent: add asks ${page.id}${reason ? ` — ${reason}` : ""}`);
+  const next = replacePageAsks(app, spaceId, page.slug, [...(page.meta.asks ?? []), ...asks], `agent: add asks ${page.id}${reason ? ` — ${reason}` : ""}`);
+  return { page: next, changed: JSON.stringify(next.meta.asks ?? []) !== JSON.stringify(page.meta.asks ?? []) };
 }
 
 /** Replace retrieval metadata while keeping the page's writing and citation state. */

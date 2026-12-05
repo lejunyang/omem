@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 623,
+      "count": 624,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -127,7 +127,7 @@
         "src/agents/credentials.ts": 2,
         "src/agents/digest.ts": 4,
         "src/agents/dream-consolidate.ts": 2,
-        "src/agents/evolution.ts": 7,
+        "src/agents/evolution.ts": 8,
         "src/agents/heartbeat-gate.ts": 3,
         "src/agents/jobs.ts": 1,
         "src/agents/live-progress.ts": 1,
@@ -347,7 +347,7 @@
       }
     },
     "json_extract": {
-      "count": 692,
+      "count": 700,
       "files": {
         "src/agents/agent-work.ts": 6,
         "src/agents/ai-policy.ts": 1,
@@ -389,7 +389,7 @@
         "src/agents/drift.ts": 1,
         "src/agents/egress-run.ts": 1,
         "src/agents/evolution-follow.ts": 3,
-        "src/agents/evolution.ts": 3,
+        "src/agents/evolution.ts": 4,
         "src/agents/front-desk.ts": 2,
         "src/agents/home.ts": 2,
         "src/agents/improve.ts": 1,
@@ -517,7 +517,7 @@
         "src/flows/store.ts": 1,
         "src/flows/takeover.ts": 2,
         "src/insights/insights.ts": 4,
-        "src/insights/learning-digest.ts": 2,
+        "src/insights/learning-digest.ts": 3,
         "src/insights/pairing.ts": 1,
         "src/insights/search-funnel.ts": 1,
         "src/items/assigned-sweep.ts": 5,
@@ -592,12 +592,14 @@
         "src/studies/auto-follow.ts": 1,
         "src/studies/fix-queue.ts": 1,
         "src/wiki/coverage.ts": 2,
-        "src/wiki/distill.ts": 7,
+        "src/wiki/distill.ts": 10,
+        "src/wiki/miss-leads.ts": 2,
+        "src/wiki/miss-scout.ts": 1,
         "src/wiki/questions.ts": 2
       }
     },
     "json_each": {
-      "count": 288,
+      "count": 295,
       "files": {
         "src/agents/agent-work.ts": 1,
         "src/agents/artifacts.ts": 1,
@@ -731,7 +733,9 @@
         "src/sources/work.ts": 1,
         "src/wiki/coverage.ts": 2,
         "src/wiki/distill.ts": 14,
-        "src/wiki/generate.ts": 1
+        "src/wiki/generate.ts": 1,
+        "src/wiki/miss-leads.ts": 6,
+        "src/wiki/miss-scout.ts": 1
       }
     },
     "json_tree": {
@@ -739,13 +743,14 @@
       "files": {}
     },
     "json_group_array": {
-      "count": 5,
+      "count": 6,
       "files": {
         "src/agents/turn-focus.ts": 1,
         "src/core/db.ts": 1,
         "src/core/shares.ts": 1,
         "src/remote/grants.ts": 1,
-        "src/search/search-log.ts": 1
+        "src/search/search-log.ts": 1,
+        "src/wiki/miss-leads.ts": 1
       }
     },
     "json_group_object": {
@@ -775,7 +780,7 @@
       }
     },
     "json_set": {
-      "count": 83,
+      "count": 85,
       "files": {
         "src/agents/agent-work.ts": 1,
         "src/agents/asks.ts": 2,
@@ -821,7 +826,8 @@
         "src/sources/import.ts": 1,
         "src/sources/ingest-homing.ts": 1,
         "src/sources/work.ts": 3,
-        "src/studies/service.ts": 1
+        "src/studies/service.ts": 1,
+        "src/wiki/miss-scout.ts": 2
       }
     },
     "json_patch": {
@@ -1477,7 +1483,7 @@
       }
     },
     "indexed by": {
-      "count": 60,
+      "count": 61,
       "files": {
         "src/agents/code-auto-follow.ts": 1,
         "src/agents/credentials.ts": 2,
@@ -1499,7 +1505,8 @@
         "src/search/embedding-index.ts": 14,
         "src/search/embeddings.ts": 3,
         "src/search/search.ts": 1,
-        "src/wiki/distill.ts": 4
+        "src/wiki/distill.ts": 4,
+        "src/wiki/miss-leads.ts": 1
       }
     },
     "collate nocase": {
@@ -1519,7 +1526,7 @@
       }
     },
     "other-sqlite": {
-      "count": 98,
+      "count": 99,
       "files": {
         "src/agents/agent-skills.ts": 1,
         "src/agents/cloud-probe.ts": 1,
@@ -1563,7 +1570,7 @@
         "src/sources/duplicates.ts": 2,
         "src/sources/store.ts": 2,
         "src/sources/work.ts": 3,
-        "src/wiki/distill.ts": 1,
+        "src/wiki/distill.ts": 2,
         "src/wiki/store.ts": 1
       }
     }
