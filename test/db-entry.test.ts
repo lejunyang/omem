@@ -26,7 +26,7 @@ describe("SQL 入口", () => {
       for(let i=0;i<3;i++) all(db,'select id from things where value=?','private-bound-value');
       one(db,'select id from things where value=?','private-bound-value');
       stmt(db,'select id from things').all(); [...iterate(db,'select value from things')]; db.close();`;
-    const env = { ...process.env }; delete env.OMEM_SQL_RECORD;
+    const env = { ...process.env }; delete env.OMEM_SQL_RECORD; delete env.OMEM_SQL_RECORD_RESULTS;
     execFileSync(process.execPath, ["--input-type=module", "-e", source], { env, stdio: "pipe" });
     expect(existsSync(file)).toBe(false);
     execFileSync(process.execPath, ["--input-type=module", "-e", source], { env: { ...env, OMEM_SQL_RECORD: file }, stdio: "pipe" });
@@ -36,6 +36,32 @@ describe("SQL 入口", () => {
     expect(new Set(queries.map(r => r.sql)).size).toBe(queries.length);
     expect(queries.filter(r => r.sql === "select id from things where value=?")).toHaveLength(1);
     expect(new Set(records.filter(r => r.kind === "site").map(r => r.entry))).toEqual(new Set(["all", "one", "run", "stmt", "exec"]));
+  });
+  it("参数结果录制默认关闭，各读写方法只在开启后记录摘要和绑定值", () => {
+    const dir=mkdtempSync(join(tmpdir(),"omem-result-record-"));dirs.push(dir);
+    const file=join(dir,"results.jsonl");
+    const source=`import {all,one,run,stmt,iterate,exec,openSqliteFile} from './src/core/db.ts';
+      const db=openSqliteFile(':memory:');exec(db,'create table t(id integer,value text)');
+      run(db,'insert into t values(?,?)',1,'bound');
+      all(db,'select * from t');one(db,'select * from t');stmt(db,'select * from t').all();
+      stmt(db,'select * from t').get();stmt(db,'update t set value=?').run('changed');
+      [...iterate(db,'select * from t')];
+      const params={from:new Uint8Array([0])};const cursor=stmt(db,'select :from x').iterate(params);
+      params.from[0]=255;const row=cursor.next().value;row.x[0]=42;cursor.return();db.close();`;
+    const env={...process.env};delete env.OMEM_SQL_RECORD;delete env.OMEM_SQL_RECORD_RESULTS;
+    execFileSync(process.execPath,["--input-type=module","-e",source],{env,stdio:"pipe"});expect(existsSync(file)).toBe(false);
+    execFileSync(process.execPath,["--input-type=module","-e",source],{env:{...env,OMEM_SQL_RECORD_RESULTS:file},stdio:"pipe"});
+    const calls=readFileSync(file,"utf8").trim().split("\n").map(line=>JSON.parse(line)).filter(r=>r.kind==='call');
+    expect(calls).toHaveLength(9);expect(calls[1].params).toEqual([1,'bound']);expect(calls[1].result).toEqual({changes:1});
+    expect(calls[2].result).toMatchObject({rows:1,preview:[{id:1,value:'bound'}]});
+    expect(calls.at(-2).method).toBe('iterate');expect(calls.at(-2).result.preview).toEqual([{id:1,value:'changed'}]);
+    expect(calls.at(-1).params).toEqual([{named:{from:{blob:'00'}}}]);expect(calls.at(-1).result.preview).toEqual([{x:{blob:'00'}}]);
+    // The disabled branch must not allocate a wrapper or encode values.
+    const dbSource=readFileSync(new URL('../src/core/db.ts',import.meta.url),'utf8');
+    for(const name of ['all','one','run']) {
+      const body=dbSource.slice(dbSource.indexOf('export function '+name+'<')>=0?dbSource.indexOf('export function '+name+'<'):dbSource.indexOf('export function '+name+'(')).split('\n}')[0];
+      expect((body.match(/SQL_RECORDING/g)??[]).length).toBe(1);expect(body).not.toContain('SQL_RESULT_RECORDING');
+    }
   });
   it("文件连接不跑迁移、不改 pragma，只读连接拒绝写入", () => {
     const dir = mkdtempSync(join(tmpdir(), "omem-sql-entry-")); dirs.push(dir);

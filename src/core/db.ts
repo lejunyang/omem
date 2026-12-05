@@ -6,7 +6,7 @@ import { FILE_REFS_MIGRATION, FILE_REF_TOMBSTONES_MIGRATION } from "./file-refs.
 import { HOOK_BODY_HASH_MIGRATION, HOOK_INBOX_MIGRATION } from "../plugins/hook-schema.ts";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type FunctionOptions } from "node:sqlite";
 import { noteSync, sqlName } from "./loop-monitor.ts";
-import { SQL_RECORDING, recordSql } from "./sql-record.ts";
+import { SQL_RECORDING, recordSql, recordCall, recordIterator } from "./sql-record.ts";
 
 /**
  * One SQLite file holds everything that is not a human-readable file:
@@ -3288,17 +3288,24 @@ export interface SqlStatement {
 }
 
 export function stmt(db: Db, sql: string): SqlStatement {
-  if (SQL_RECORDING) recordSql("stmt", sql);
   const name = sqlName(sql);
   const start = performance.now();
   const statement = (() => {
     try { return db.prepare(sql); }
     finally { noteSync(name, start); }
   })();
-  const readAll = statement.all.bind(statement) as (...params: SqlParams) => SqlRow[];
-  const readOne = statement.get.bind(statement) as (...params: SqlParams) => SqlRow | undefined;
-  const write = statement.run.bind(statement) as (...params: SqlParams) => SqlChanges;
-  const rows = statement.iterate.bind(statement) as (...params: SqlParams) => IterableIterator<SqlRow>;
+  let readAll = statement.all.bind(statement) as (...params: SqlParams) => SqlRow[];
+  let readOne = statement.get.bind(statement) as (...params: SqlParams) => SqlRow | undefined;
+  let write = statement.run.bind(statement) as (...params: SqlParams) => SqlChanges;
+  let rows = statement.iterate.bind(statement) as (...params: SqlParams) => IterableIterator<SqlRow>;
+  if (SQL_RECORDING) {
+    recordSql("stmt", sql);
+    const actualAll = readAll, actualOne = readOne, actualWrite = write, actualRows = rows;
+    readAll = (...params) => recordCall(db, "stmt", "all", sql, params, () => actualAll(...params));
+    readOne = (...params) => recordCall(db, "stmt", "get", sql, params, () => actualOne(...params));
+    write = (...params) => recordCall(db, "stmt", "run", sql, params, () => actualWrite(...params));
+    rows = (...params) => recordIterator(db, sql, params, actualRows(...params)) as IterableIterator<SqlRow>;
+  }
   return {
     all(...params) {
       const start = performance.now();
@@ -3316,7 +3323,7 @@ export function stmt(db: Db, sql: string): SqlStatement {
       const start = performance.now();
       let iterator: IterableIterator<SqlRow>;
       try { iterator = rows(...params); } finally { noteSync(name, start); }
-      return {
+      const timed: IterableIterator<SqlRow> = {
         [Symbol.iterator]() { return this; },
         next() {
           const start = performance.now();
@@ -3327,6 +3334,7 @@ export function stmt(db: Db, sql: string): SqlStatement {
           try { return iterator.return!(); } finally { noteSync(name, start); }
         },
       };
+      return timed;
     },
     columns() {
       const start = performance.now();
@@ -3341,9 +3349,8 @@ export function iterate<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): 
 
 /** Execute scripts and DDL; parameters belong in run/stmt. */
 export function exec(db: Db, sql: string): void {
-  if (SQL_RECORDING) recordSql("exec", sql);
   const start = performance.now();
-  try { db.exec(sql); } finally { noteSync(sqlName(sql), start); }
+  try { if (SQL_RECORDING) recordCall(db,"exec","exec",sql,[],()=>db.exec(sql)); else db.exec(sql); } finally { noteSync(sqlName(sql), start); }
 }
 
 /** SQLite file management and catalogue reads, separate from portable SQL. */
@@ -3364,20 +3371,26 @@ export function sqliteFunction(db: Db, name: string, options: FunctionOptions, f
 
 // Each call is timed (core/loop-monitor.ts): a query that holds the main thread is named in the stall log.
 export function all<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T[] {
-  if (SQL_RECORDING) recordSql("all", sql);
   const start = performance.now();
-  try { const statement = db.prepare(sql); return (statement.all as (...params: SqlParams) => SqlRow[])(...params) as T[]; }
+  try {
+    if (SQL_RECORDING) return recordCall(db, "all", "all", sql, params, () => (db.prepare(sql).all as (...params: SqlParams) => SqlRow[])(...params)) as T[];
+    const statement = db.prepare(sql); return (statement.all as (...params: SqlParams) => SqlRow[])(...params) as T[];
+  }
   finally { noteSync(sqlName(sql), start); }
 }
 export function one<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T | undefined {
-  if (SQL_RECORDING) recordSql("one", sql);
   const start = performance.now();
-  try { const statement = db.prepare(sql); return (statement.get as (...params: SqlParams) => SqlRow | undefined)(...params) as T | undefined; }
+  try {
+    if (SQL_RECORDING) return recordCall(db, "one", "get", sql, params, () => (db.prepare(sql).get as (...params: SqlParams) => SqlRow | undefined)(...params)) as T | undefined;
+    const statement = db.prepare(sql); return (statement.get as (...params: SqlParams) => SqlRow | undefined)(...params) as T | undefined;
+  }
   finally { noteSync(sqlName(sql), start); }
 }
 export function run(db: Db, sql: string, ...params: SqlParams) {
-  if (SQL_RECORDING) recordSql("run", sql);
   const start = performance.now();
-  try { const statement = db.prepare(sql); return (statement.run as (...params: SqlParams) => SqlChanges)(...params); }
+  try {
+    if (SQL_RECORDING) return recordCall(db, "run", "run", sql, params, () => (db.prepare(sql).run as (...params: SqlParams) => SqlChanges)(...params));
+    const statement = db.prepare(sql); return (statement.run as (...params: SqlParams) => SqlChanges)(...params);
+  }
   finally { noteSync(sqlName(sql), start); }
 }
