@@ -210,7 +210,7 @@ export async function finishPairAnswer(ctx: RunContext, p: PairTurn, original: s
   } else {
     p.checkSettings = null;
     p.deliver = p.scoutSettings?.deliver ?? "followup";
-    if (p.scout) run(p.app.db, "update runs set input=json_set(input,'$.deliver',?) where id=?", p.deliver, p.scout.id);
+    if (p.scout) run(p.app.db, "update runs set input=? where id=?", JSON.stringify({ ...getRun(p.app, p.scout.id).input, deliver: p.deliver }), p.scout.id);
   }
   if (!p.scout && !p.check) { close(p); return original; }
   const done = Promise.all([p.scout?.done, p.check?.done]);
