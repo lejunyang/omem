@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 254,
+  "sqliteVersion": 258,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1372,7 +1372,7 @@
         },
         {
           "file": "src/agents/inbox.ts",
-          "line": 374,
+          "line": 382,
           "static": true
         },
         {
@@ -1520,12 +1520,12 @@
       "references": [
         {
           "file": "src/wiki/corrections.ts",
-          "line": 19,
+          "line": 20,
           "static": true
         },
         {
           "file": "src/wiki/corrections.ts",
-          "line": 27,
+          "line": 28,
           "static": true
         }
       ]
@@ -1588,6 +1588,11 @@
     },
     {
       "table": "pair_checks",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "pair_doubles",
       "column": "rowid",
       "references": []
     },
@@ -1885,7 +1890,7 @@
         },
         {
           "file": "src/agents/jobs.ts",
-          "line": 772,
+          "line": 777,
           "static": true
         },
         {

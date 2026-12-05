@@ -11,14 +11,14 @@
 | src/agents/awareness.ts:157 | ownerMoves | 动态 | select m.id, m.conversation_id, m.text, m.created_at, json_extract(m.meta, '$.externalId') ext, c.title from messages m join conversations c on c.id = m.conversation_id         whe |
 | src/agents/behavior-changes.ts:569 | settleOldChanges | 动态 | update notifications set read_at=coalesce(read_at, ?), context=json_remove(context,'$.held') where json_extract(context,'$.askId') in (${…}) |
 | src/agents/board-lark-read.ts:23 | boardLarkDocument | 动态 | select 1 from sources where ${…} and kind='doc' and deleted_at is null     and exists (select 1 from json_each(?) where value=space_id) limit 1 |
-| src/agents/code-branch.ts:566 | landingBranch | 动态 | select json_extract(w.value, '$.cutFrom') cut from runs r, json_each(r.output, '$.worktrees') w     where r.kind = 'code' and r.space_id in (${…}) and r.id != ?       and json_extr |
-| src/agents/code-branch.ts:741 | settleCodeWorks | 动态 | select 1 from runs where kind = 'review' and status in ('queued', 'running') and parent_id in (${…}) |
+| src/agents/code-branch.ts:580 | landingBranch | 动态 | select json_extract(w.value, '$.cutFrom') cut from runs r, json_each(r.output, '$.worktrees') w     where r.kind = 'code' and r.space_id in (${…}) and r.id != ?       and json_extr |
+| src/agents/code-branch.ts:755 | settleCodeWorks | 动态 | select 1 from runs where kind = 'review' and status in ('queued', 'running') and parent_id in (${…}) |
 | src/agents/code-chain.ts:541 | reportedSince | 动态 | select text from messages where id in (${…}) |
 | src/agents/code-ci.ts:113 | update | 动态 | update ci_watches set ${…}, updated_at = ? where id = ? |
 | src/agents/code-lessons.ts:94 | proposeLesson | 动态 | select ${…} from review_findings f join reviews r on r.id = f.review_id join runs x on x.id = r.code_run_id where f.id = ? |
 | src/agents/code-lessons.ts:152 | previousLessonMaterial | 动态 | select f.id, f.title, r.created_at, ${…} from reviews r join runs x on x.id = r.code_run_id join review_findings f on f.review_id = r.id       where r.created_at >= ? and ${…} orde |
-| src/agents/code-loop.ts:186 | checkHistory | 动态 | select ${…} from runs x join reviews r on r.code_run_id = x.id join review_findings f on f.review_id = r.id where x.kind = 'code' and x.space_id in (${…}) and x.created_at >= ? and |
-| src/agents/code-loop.ts:187 | checkHistory | 动态 | select ${…} from runs x join reviews r on r.code_run_id = x.id join review_findings f on f.review_id = r.id where x.id = ? or json_extract(x.input, '$.continueFrom') = ? |
+| src/agents/code-loop.ts:187 | checkHistory | 动态 | select ${…} from runs x join reviews r on r.code_run_id = x.id join review_findings f on f.review_id = r.id where x.kind = 'code' and x.space_id in (${…}) and x.created_at >= ? and |
+| src/agents/code-loop.ts:188 | checkHistory | 动态 | select ${…} from runs x join reviews r on r.code_run_id = x.id join review_findings f on f.review_id = r.id where x.id = ? or json_extract(x.input, '$.continueFrom') = ? |
 | src/agents/command-gate.ts:979 | usePreCommand | 动态 | update asks set context=json_set(context,'${…}.wrapperTurn',?) where id=?       and json_extract(context,'${…}.wrapperTurn') is null and coalesce(json_extract(context,'${…}.used'), |
 | src/agents/command-gate.ts:981 | usePreCommand | 动态 | update asks set context=json_set(context,'${…}.used',1) where id=?     and (json_extract(context,'${…}.wrapperTurn') is null or json_extract(context,'${…}.wrapperTurn')=?)     and  |
 | src/agents/command-gate.ts:989 | markPre | 动态 | update asks set context=json_set(context,'${…}.outcome',?${…}) where id=?${…} |
@@ -35,21 +35,21 @@
 | src/agents/heartbeat-gate.ts:38 | gateMaterial | 动态 | select id, case when kind = 'chat' then substr(text, -${…}) else substr(text, 1, ${…}) end snip from sources where id in (${…}) |
 | src/agents/heartbeat-gate.ts:108 | sweepDue | 动态 | select id, space_id, uri, title, kind from sources where deleted_at is null and id in (${…}) order by updated_at desc |
 | src/agents/heartbeat-gate.ts:120 | swept | 动态 | select id from sources where deleted_at is null and id in (${…}) |
-| src/agents/jobs.ts:1852 |  | 动态 | select id, space_id, kind, title, status, remind_at, due_at from items where updated_at > ? or (status in ('open','waiting','snoozed') and coalesce(${…}, ${…}, '9999') < ?) order b |
+| src/agents/jobs.ts:1861 |  | 动态 | select id, space_id, kind, title, status, remind_at, due_at from items where updated_at > ? or (status in ('open','waiting','snoozed') and coalesce(${…}, ${…}, '9999') < ?) order b |
 | src/agents/live-progress.ts:19 | seesProgress | 动态 | select 1 from runs r where r.id=? and ${…} |
 | src/agents/long-tasks.ts:80 | getLongTask | 动态 | select ${…} from long_tasks where id=? |
 | src/agents/owner-now.ts:44 | ownerSessions | 动态 | select c.id, c.title, max(m.created_at) last from messages m join conversations c on c.id = m.conversation_id       where c.user_id = ? and m.created_at >= ? and m.created_at <= ?  |
 | src/agents/owner-now.ts:133 | toldOwner | 动态 | select m.text from messages m join conversations c on c.id = m.conversation_id         where c.user_id = ? and m.created_at >= ? and ${…} and trim(m.text) != ''           and c.id  |
-| src/agents/pair-notes.ts:88 | checkedRef | 动态 | select space_id from sources where id=? and deleted_at is null |
+| src/agents/pair-notes.ts:89 | checkedRef | 动态 | select space_id from sources where id=? and deleted_at is null |
 | src/agents/peer-agent.ts:148 | sessionRun | 动态 | select id, status from runs where kind = 'peer-agent' and coalesce(user_id, 'owner') = ? and json_extract(input, '$.caller') = ? and json_extract(input, '$.session') = ? order by c |
 | src/agents/peer-agent.ts:202 | peerToolCall | 动态 | select id, status from runs where kind = 'peer-agent' and coalesce(user_id, 'owner') = ? and json_extract(input, '$.caller') = ? and json_extract(input, '$.session') = ? order by c |
 | src/agents/proactive.ts:32 | freshCases | 动态 | select id, context_id, chat_id, chat_kind, chat_name, settled_at, asker_id, asker_name, ask, draft, decision, final, reason, owner_reply, verdict, note, scene, checked, created_at, |
-| src/agents/profile-jobs.ts:73 | assistantRuns | 动态 | select ${…} from runs where kind = 'agent' and created_at > ? and json_extract(input, '$.mention') is not null and status in ('done','failed') and (quiet = 0 or ${…}) ${…} |
-| src/agents/profile-jobs.ts:74 | assistantRuns | 动态 | select ${…} from runs where kind = 'ask' and created_at > ? and ${…} and status in ('done','failed') and (quiet = 0 or ${…}) ${…} |
-| src/agents/profile-jobs.ts:75 | assistantRuns | 动态 | select ${…} from runs where kind = 'ask' and created_at > ? and not coalesce(${…}, 0) and status in ('done','failed') and quiet = 0 order by ${…} > 0 desc, created_at desc limit ? |
-| src/agents/profile-jobs.ts:88 | recentRuns | 动态 | select ${…} from runs where kind in (${…}) and created_at > ? and status in ('done','failed') and quiet = 0 order by ${…} > 0 desc, created_at desc limit ? |
-| src/agents/profile-jobs.ts:90 | recentRuns | 动态 | select ${…} from runs where kind = 'agent' and json_extract(input, '$.spec') = ? and created_at > ? and status in ('done','failed') order by ${…} > 0 desc, created_at desc limit ? |
-| src/agents/profile-jobs.ts:114 | caseSignal | 动态 | select 1 from runs where id = ? and ${…} |
+| src/agents/profile-jobs.ts:74 | assistantRuns | 动态 | select ${…} from runs where kind = 'agent' and created_at > ? and json_extract(input, '$.mention') is not null and status in ('done','failed') and (quiet = 0 or ${…}) ${…} |
+| src/agents/profile-jobs.ts:75 | assistantRuns | 动态 | select ${…} from runs where kind = 'ask' and created_at > ? and ${…} and status in ('done','failed') and (quiet = 0 or ${…}) ${…} |
+| src/agents/profile-jobs.ts:76 | assistantRuns | 动态 | select ${…} from runs where kind = 'ask' and created_at > ? and not coalesce(${…}, 0) and status in ('done','failed') and quiet = 0 order by ${…} > 0 desc, created_at desc limit ? |
+| src/agents/profile-jobs.ts:89 | recentRuns | 动态 | select ${…} from runs where kind in (${…}) and created_at > ? and status in ('done','failed') and quiet = 0 order by ${…} > 0 desc, created_at desc limit ? |
+| src/agents/profile-jobs.ts:91 | recentRuns | 动态 | select ${…} from runs where kind = 'agent' and json_extract(input, '$.spec') = ? and created_at > ? and status in ('done','failed') order by ${…} > 0 desc, created_at desc limit ? |
+| src/agents/profile-jobs.ts:115 | caseSignal | 动态 | select 1 from runs where id = ? and ${…} |
 | src/agents/progress-evidence.ts:23 | stageEvidence | 动态 | select 'run' kind,r.id,r.title,null space from runs r     where r.id in (select value from json_each(?)) and ${…}     union all select 'design',id,title,space_id from designs where |
 | src/agents/progress-runs.ts:40 | rootRun | 动态 | with recursive ancestors(id,parent,depth) as (     select r.id,coalesce(r.parent_id,json_extract(r.input,'$.continueFrom')),0 from runs r where r.id=? and ${…}     union all select |
 | src/agents/progress-runs.ts:53 | runForest | 动态 | with recursive tree(id) as (     select r.id from runs r where r.id in (select value from json_each(?)) and ${…}     union select r.id from tree cross join runs r indexed by runs_p |
@@ -95,24 +95,24 @@
 | src/agents/supervisor.ts:184 | supervisorFacts | 动态 | with recursive task as (select id,source_kind,source_id,status,created_at from long_tasks where id=?), related(id) as (   select id from runs where lane=?   union select r.id from  |
 | src/agents/task-types.ts:25 | listTaskTypes | 动态 | select * from task_types ${…} order by created_at |
 | src/agents/threads.ts:369 | listThreads | 动态 | select c.*, (select count(*) from messages m where m.conversation_id = c.id) messages from conversations c ${…} order by c.updated_at desc limit ? |
-| src/agents/tools.ts:942 | handler | 动态 | select id, uri, title, text, kind, captured_at, updated_at, ${…} level, coalesce(json_extract(meta,'$.date'), captured_at) as date from sources where ${…} order by date |
-| src/agents/tools.ts:973 | handler | 动态 | select m.id, m.kind, m.subject, m.content, m.valid_from from memories m where ${…} ${…} and (${…}) limit 60 |
-| src/agents/tools.ts:1201 | lookup | 动态 | select y.id, y.source_id, y.space_id, s.uri, y.qname, y.kind, y.line_start, y.line_end, y.signature from symbols y join sources s on s.id = y.source_id where y.${…} = ? ${…} and s. |
-| src/agents/tools.ts:1217 | handler | 动态 | ${…} where r.to_source_id = ? and r.to_qname = ? and r.kind = 'call' and s.deleted_at is null limit 40 |
-| src/agents/tools.ts:1218 | handler | 动态 | ${…} where r.source_id = ? and r.from_qname = ? and r.kind = 'call' order by r.line limit 60 |
-| src/agents/tools.ts:1219 | handler | 动态 | ${…} where r.to_source_id = ? and r.kind = 'import' and s.deleted_at is null limit 30 |
-| src/agents/tools.ts:1229 | handler | 动态 | ${…} where r.to_name = ? and r.kind = 'call' and r.to_qname is null ${…} and s.deleted_at is null limit 40 |
-| src/agents/tools.ts:2280 | handler | 动态 | select parent_id, count(*) n from items where parent_id in (${…}) and (? is null or space_id in (select value from json_each(?))) and status not in ('done','cancelled','expired','c |
-| src/agents/tools.ts:4456 | larkPost | 动态 | select 1 from lark_people where ${…}user_id = ? |
-| src/agents/tools.ts:4458 | nameOf | 动态 | select name from lark_people where ${…}user_id = ? limit 1 |
-| src/agents/tools.ts:6513 | requesterOf | 动态 | select json_extract(meta, '$.askerId') id, json_extract(meta, '$.asker') name from messages where id in (${…}) and role = 'user' and json_extract(meta, '$.askerId') is not null ord |
-| src/agents/tools.ts:7724 | handler | 动态 | select json_extract(meta, '$.asker') asker from messages where id in (${…}) and role = 'user' |
+| src/agents/tools.ts:943 | handler | 动态 | select id, uri, title, text, kind, captured_at, updated_at, ${…} level, coalesce(json_extract(meta,'$.date'), captured_at) as date from sources where ${…} order by date |
+| src/agents/tools.ts:974 | handler | 动态 | select m.id, m.kind, m.subject, m.content, m.valid_from from memories m where ${…} ${…} and (${…}) limit 60 |
+| src/agents/tools.ts:1202 | lookup | 动态 | select y.id, y.source_id, y.space_id, s.uri, y.qname, y.kind, y.line_start, y.line_end, y.signature from symbols y join sources s on s.id = y.source_id where y.${…} = ? ${…} and s. |
+| src/agents/tools.ts:1218 | handler | 动态 | ${…} where r.to_source_id = ? and r.to_qname = ? and r.kind = 'call' and s.deleted_at is null limit 40 |
+| src/agents/tools.ts:1219 | handler | 动态 | ${…} where r.source_id = ? and r.from_qname = ? and r.kind = 'call' order by r.line limit 60 |
+| src/agents/tools.ts:1220 | handler | 动态 | ${…} where r.to_source_id = ? and r.kind = 'import' and s.deleted_at is null limit 30 |
+| src/agents/tools.ts:1230 | handler | 动态 | ${…} where r.to_name = ? and r.kind = 'call' and r.to_qname is null ${…} and s.deleted_at is null limit 40 |
+| src/agents/tools.ts:2281 | handler | 动态 | select parent_id, count(*) n from items where parent_id in (${…}) and (? is null or space_id in (select value from json_each(?))) and status not in ('done','cancelled','expired','c |
+| src/agents/tools.ts:4467 | larkPost | 动态 | select 1 from lark_people where ${…}user_id = ? |
+| src/agents/tools.ts:4469 | nameOf | 动态 | select name from lark_people where ${…}user_id = ? limit 1 |
+| src/agents/tools.ts:6524 | requesterOf | 动态 | select json_extract(meta, '$.askerId') id, json_extract(meta, '$.asker') name from messages where id in (${…}) and role = 'user' and json_extract(meta, '$.askerId') is not null ord |
+| src/agents/tools.ts:7735 | handler | 动态 | select json_extract(meta, '$.asker') asker from messages where id in (${…}) and role = 'user' |
 | src/agents/turn-focus.ts:71 | changes | 动态 | select at,type,summary,status,due from item_changes where item_id in (select value from json_each(?)) and noise=0     and ${…} order by at desc,id desc limit ? |
 | src/agents/work-board.ts:222 | current | 动态 | select * from agent_work_tasks where id=? and run_id=? and status in ${…} |
 | src/agents/work-state.ts:84 | mergePersonCards | 动态 | select cli_open_id from lark_people where name = ? and cli_open_id is not null${…} |
 | src/auth/audit-view.ts:182 | auditRows | 动态 | select id, at, actor, action, target, detail from audit_events where ${…} order by id desc limit ? |
 | src/auth/permissions.ts:150 | can | 动态 | select space_id from ${…} where id=? |
-| src/auth/routes.ts:721 | locate | 动态 | select space_id from ${…} where id=? |
+| src/auth/routes.ts:724 | locate | 动态 | select space_id from ${…} where id=? |
 | src/auth/stored-files.ts:30 | storedFileReadable | 动态 | select 1 from stored_file_uploads where user_id=? and name in (${…}) limit 1 |
 | src/auth/stored-files.ts:32 | storedFileReadable | 动态 |      with names as (${…}), refs as (       select origin,ref,target from stored_file_refs where name in (select name from names)     ), chats as (       select ref id from refs whe |
 | src/auth/visibility.ts:76 | readableSourceIds | 动态 | select sources.id from sources join spaces on spaces.id=sources.space_id     where sources.id in (select value from json_each(?)) and ${…}     ${…}     and ((coalesce(json_extract( |
@@ -171,13 +171,13 @@
 | src/core/db.ts:2635 |  | 历史初始化 | create index sources_uri_browser on sources(uri collate nocase, id, title, kind, space_id, updated_at, visibility) where deleted_at is null;    create index sources_page_url on sou |
 | src/core/db.ts:2831 |  | 历史初始化 | alter table situation_instances add column watch text not null default '[]'; |
 | src/core/db.ts:3098 |  | 历史初始化 | drop trigger asks_${…}_${…};       create trigger asks_${…}_${…} after ${…} on ${…} begin         delete from ask_vectors where target_type='${…}' and target_id=new.id and ask not  |
-| src/core/db.ts:3223 | openDb | 历史初始化 | create index if not exists metric_points_series_at on metric_points(metric_id,dims,at); |
-| src/core/db.ts:3225 | openDb | 历史初始化 | pragma user_version = ${…} |
-| src/core/db.ts:3245 | tx | 动态 | ${…} |
-| src/core/db.ts:3337 | sqliteAll | 动态 | ${…} |
-| src/core/db.ts:3340 | sqliteOne | 动态 | ${…} |
-| src/core/db.ts:3343 | sqliteRun | 动态 | ${…} |
-| src/core/db.ts:3345 | sqliteExec | 动态 | ${…} |
+| src/core/db.ts:3237 | openDb | 历史初始化 | create index if not exists metric_points_series_at on metric_points(metric_id,dims,at); |
+| src/core/db.ts:3239 | openDb | 历史初始化 | pragma user_version = ${…} |
+| src/core/db.ts:3259 | tx | 动态 | ${…} |
+| src/core/db.ts:3351 | sqliteAll | 动态 | ${…} |
+| src/core/db.ts:3354 | sqliteOne | 动态 | ${…} |
+| src/core/db.ts:3357 | sqliteRun | 动态 | ${…} |
+| src/core/db.ts:3359 | sqliteExec | 动态 | ${…} |
 | src/core/handling.ts:161 | handlingOfLines | 动态 | select distinct message_id from handled_messages where message_id in (${…}) and channel not like 'lark-bot%' |
 | src/core/handling.ts:162 | handlingOfLines | 动态 | select distinct key from rule_handled where key in (${…}) |
 | src/core/handling.ts:179 | yieldsOf | 动态 | select * from handled_messages where message_id in (${…}) and channel like 'yield:%' order by at desc limit ? |
@@ -227,7 +227,7 @@
 | src/insights/insights.ts:342 | deliverySection | 动态 | select ${…} from runs indexed by runs_insights where created_at >= ? and kind = 'code' |
 | src/insights/insights.ts:448 | studySection | 动态 | select ${…} from runs where id=? |
 | src/insights/insights.ts:700 | insightBreakdown | 动态 | select ${…} from runs where id in (${…}) |
-| src/insights/pairing.ts:101 | pairingInsights | 动态 | with turns as materialized (   select id from runs indexed by runs_insights where created_at>=? and created_at<? and kind='ask'     and json_extract(output,'$.personalTurn')=1      |
+| src/insights/pairing.ts:134 | pairingInsights | 动态 | with turns as materialized (   select id,json_extract(output,'$.pairing.double') double_info from runs indexed by runs_insights where created_at>=? and created_at<? and kind='ask'  |
 | src/insights/search-funnel.ts:50 | searchMissSummary | 动态 | with ${…} select count(*) searches, coalesce(sum(opened = '[]' and opened_other = 0),0) unopened,     count(distinct run_id) runs, (select count(*) from miss_runs) unopenedRuns fro |
 | src/insights/search-funnel.ts:52 | searchMissSummary | 动态 | with ${…} select count(*) total, coalesce(sum(outcome = 'unfinished'),0) unfinished,     coalesce(sum(corrections > 0),0) corrected, coalesce(sum(supplements > 0),0) supplement fro |
 | src/insights/search-funnel.ts:61 | searchMisses | 动态 | with ${…} select id, run_id runId, query, at, run_id in (select run_id from miss_runs) wholeRun     from logs where opened = '[]' and opened_other = 0 order by at desc, id limit :l |
@@ -327,11 +327,11 @@
 | src/search/search.ts:578 | rerankHits | 动态 | select id, text from chunks where id in (${…}) |
 | src/search/vectors.ts:152 | patch | 动态 | select id, embedding from chunks where space_id = ? and embedding is not null and id in (${…}) |
 | src/server/http.ts:850 | startServer | 动态 | select id,title from runs where id in (${…}) limit 100 |
-| src/server/http.ts:1389 | startServer | 动态 | select * from conversations where ${…} order by updated_at desc limit 100 |
-| src/server/http.ts:1818 | startServer | 动态 | select id, title, space_id, kind from pages ${…} |
-| src/server/http.ts:2796 | startServer | 动态 | select distinct f.fixed_by b from review_findings f join reviews r on r.id = f.review_id where r.code_run_id in (${…}) and f.fixed_by is not null |
-| src/server/http.ts:3491 | startServer | 动态 | select c.chat_id chatId, sources.title name, sources.space_id spaceId, c.kind,         case when c.last_time>0 then strftime('%Y-%m-%dT%H:%M:%fZ',c.last_time/1000.0,'unixepoch') en |
-| src/server/http.ts:4732 | runContext | 动态 | select text from messages where conversation_id = ? and role = 'user' and id in (${…}) order by created_at |
+| src/server/http.ts:1397 | startServer | 动态 | select * from conversations where ${…} order by updated_at desc limit 100 |
+| src/server/http.ts:1826 | startServer | 动态 | select id, title, space_id, kind from pages ${…} |
+| src/server/http.ts:2804 | startServer | 动态 | select distinct f.fixed_by b from review_findings f join reviews r on r.id = f.review_id where r.code_run_id in (${…}) and f.fixed_by is not null |
+| src/server/http.ts:3499 | startServer | 动态 | select c.chat_id chatId, sources.title name, sources.space_id spaceId, c.kind,         case when c.last_time>0 then strftime('%Y-%m-%dT%H:%M:%fZ',c.last_time/1000.0,'unixepoch') en |
+| src/server/http.ts:4740 | runContext | 动态 | select text from messages where conversation_id = ? and role = 'user' and id in (${…}) order by created_at |
 | src/server/long-tasks-http.ts:36 | registerLongTaskRoutes | 动态 | select id,space_id spaceId,user_id userId,thread_id threadId,item_id itemId,source_kind sourceKind,source_id sourceId,goal,status,       created_at createdAt,updated_at updatedAt f |
 | src/situations/awareness.ts:27 | situationOwnerMoves | 动态 | select m.id,json_extract(m.meta,'$.externalId') ext,m.text,m.created_at,c.title,m.conversation_id,       exists(select 1 from item_materials where item_id=? and kind='conversation' |
 | src/situations/chat.ts:43 | situationQuestionOfRun | 动态 | select json_extract(m.meta,'$.situationQuestion.messageId') messageId,     json_extract(m.meta,'$.situationQuestion.senderId') senderId,json_extract(m.meta,'$.situationQuestion.top |
@@ -339,7 +339,7 @@
 | src/sources/catalog.ts:429 | treeChildren | 动态 | select n.source_id, count(*) n from source_notes n join sources s on s.id = n.source_id     where s.space_id = ? and s.deleted_at is null and ${…} group by 1 |
 | src/sources/chat-brief.ts:127 | organizedChats | 动态 | select s.id from sources s where s.kind = 'chat' and s.deleted_at is null and s.space_id in (select value from json_each(?))        and exists (select 1 from source_findings f wher |
 | src/sources/chat-brief.ts:131 | organizedChats | 动态 | select count(*) n from sources s where s.kind = 'chat' and s.deleted_at is null and s.space_id in (select value from json_each(?))        and not exists (select 1 from source_findi |
-| src/sources/cite-anchors.ts:384 | anchorSummary | 动态 | select holder, state, count(*) as n from cite_anchors where holder in (${…}) and state in ('moved', 'changed', 'gone')${…} group by holder, state |
+| src/sources/cite-anchors.ts:456 | anchorSummary | 动态 | select holder, state, count(*) as n from cite_anchors where holder in (${…}) and state in ('moved', 'changed', 'gone')${…} group by holder, state |
 | src/sources/code-index.ts:207 | delegationOver | 动态 | select count(*) n from runs where status in ('queued','running') and parent_id in (${…}) |
 | src/sources/duplicates.ts:49 | findDuplicateDocs | 动态 | select id, space_id, uri, title, json_extract(meta, '$.documentId') document_id, json_extract(meta, '$.token') token, json_extract(meta, '$.wikiNodeToken') node      from sources w |
 | src/sources/duplicates.ts:123 | mergePair | 动态 | update or ignore ${…} set source_id = ? where source_id = ? |
@@ -374,7 +374,7 @@
 | src/wiki/store.ts:581 | movePages | 动态 | select distinct from_id from page_links where to_id in (${…}) |
 | src/wiki/store.ts:734 | staleDetail | 动态 | select distinct c.page_id, c.source_id, s.uri, s.title, s.kind, s.updated_at, s.deleted_at from page_cites c join sources s on s.id = c.source_id      join pages p on p.id = c.page |
 | src/wiki/upkeep.ts:53 | pagesToCheck | 动态 | select slug, kind, updated_at from pages where space_id = ? and kind in (${…}) |
-| src/wiki/verify.ts:417 | generationQuestions | 动态 | select id from wiki_questions where space_id = ? and run_id in (${…}) |
-| src/agents/session-cleanup.ts:172 | perform | 静态片段 | app_id = ? |
-| src/agents/tools.ts:1208 | handler | 静态片段 | name |
-| src/agents/tools.ts:1208 | handler | 静态片段 | qname |
+| src/wiki/verify.ts:433 | generationQuestions | 动态 | select id from wiki_questions where space_id = ? and run_id in (${…}) |
+| src/agents/session-cleanup.ts:173 | perform | 静态片段 | app_id = ? |
+| src/agents/tools.ts:1209 | handler | 静态片段 | name |
+| src/agents/tools.ts:1209 | handler | 静态片段 | qname |

@@ -7,6 +7,11 @@ updated: 2026-12-06
 
 较早记录续见 [[reference/changes-2026-12-05-second-half]]。
 
+## 2026-12-06：SQL 录制复用清单分类
+
+- **改了什么**：recordedEntry 共用 sql-inventory 的 kindOf，识别 WITH 外层 DML 和 pragma。18 条录制 WITH 进入候选，排除范围外后的录制候选分母 304 → 322；输出 SQL 与检查类别相同。合并后的清单为 5,580，基线重生成至结构版本 258，690 个对象安装成功。
+- **从哪读起**：`scripts/sql-inventory.ts`、`scripts/sql-record-check.ts`、`test/sql-record-check.test.ts`；分母对照在 `docs/v2/external-services.md`，全量结果在 `sql-pg-report.md`。
+
 ## 2026-12-06：数据库通用化第二轮实测与接入设计
 
 - **结果**：正式基线 686 个对象安装零错误。5,536 执行点中静态编译通过 4,485，剩 1 条应用函数缺失；历史迁移 267、脚本实执行 2。三批测试 227 用例通过，动态覆盖 202/573，新完整 SQL 范围内通过 300/320，剩整数条件、附件类型与动态分组 20 条。
