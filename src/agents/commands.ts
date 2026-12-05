@@ -1,3 +1,4 @@
+import { stopPair } from "./pair-scout.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { aiCommand, applyAiSpec, checkCommandPick, type CommandTask } from "./ai-command.ts";
 import { parseAiSpec } from "./ai-spec.ts";
@@ -43,7 +44,8 @@ import {
 export function stopConversationRuns(app: App, threadId: string, runId?: string) {
   const runs = runsInLane(app, threadId).filter(r => !runId || r.id === runId);
   for (const r of runs) cancelRun(app, r.id);
-  return runs.length;
+  const paired = stopPair(app, threadId);
+  return runs.length + (paired ? 1 : 0);
 }
 
 /**
@@ -142,8 +144,9 @@ const commands: Record<string, Command> = {
       const { isTurnAuthor, turnPerson } = await import("./turn-others.ts");
       const person = inb.asker ? (inb.larkSenderId || inb.askerId ? `guest:${inb.larkSenderId ?? inb.askerId}` : "guest:") : inb.userId ?? OWNER;
       const lane = runsInLane(app, thread.id);
+      const paired = !inb.asker && !inb.speaker && person !== OWNER && stopPair(app, thread.id, person);
       const count = person === OWNER && !inb.speaker ? stopConversationRuns(app, thread.id) : lane.filter(r => r.kind === "ask" && !inb.speaker && isTurnAuthor(person, turnPerson(app, r)))
-        .map(r => cancelRun(app, r.id)).length;
+        .map(r => cancelRun(app, r.id)).length + (paired ? 1 : 0);
       if (!count && lane.length) return `只有这轮的发起人或${nameForOthers(app, OWNER)}可以停止它。`;
       return count ? `已停止 ${count} 个任务。` : "没有正在运行的任务。";
     },

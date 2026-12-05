@@ -36,6 +36,14 @@ export function openPairRecord(app: App, binding: PairBinding): PairRecord {
   return rec;
 }
 
+export function observePairRevision(app: App, rec: PairRecord, runId: string) {
+  return observeSearchRun(app, runId, {
+    search() {},
+    open(refs) { run(app.db, "update pair_notes set opened=1 where run_id=? and delivered_at is not null and ref in (select value from json_each(?))", rec.runId, JSON.stringify(refs)); },
+    cite(refs) { run(app.db, "update pair_notes set cited=1 where run_id=? and delivered_at is not null and ref in (select value from json_each(?))", rec.runId, JSON.stringify(refs)); },
+  });
+}
+
 export function finishPairWork(rec: PairRecord) {
   rec.active = false;
   for (const cancel of rec.pending.splice(0)) cancel();
