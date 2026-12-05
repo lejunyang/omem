@@ -141,7 +141,7 @@ import { closeReadProcess } from "../search/read-process.ts";
 import { importFile, importText, importUrl } from "../sources/import.ts";
 import { readRunFile, type RunFile } from "../agents/run-file.ts";
 import { deleteSource, getSource, listSourcePaths, listSources, readSource, resolveSourceUris, sourceOutline } from "../sources/store.ts";
-import { anchorsOf, citeView } from "../sources/cite-anchors.ts";
+import { anchorsOf, anchorSummary, citeView } from "../sources/cite-anchors.ts";
 import { MAX_INPUT, parserList, kindList, checkKind } from "../plugins/formats.ts";
 import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, readPage, replacePageAsks, spaceGuide, staleDetail, syncWiki, wikiNav, writePage, writeSpaceGuide } from "../wiki/store.ts";
 import { upkeepStatus } from "../wiki/upkeep.ts";
@@ -1087,6 +1087,13 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     return space;
   }
   server.get("/api/sources/parsers", async req => parserList(formatScope(req, "sources.view"), who(req)));
+  // Marks on lists (designs, review findings, memories): per material, how many of its citations moved, changed or are gone,
+  // counting only citations of spaces this person may read originals of (docs/v2/cite-anchors.md §5).
+  server.get("/api/cite-anchors/summary", async (req) => {
+    const o = q(z.object({ holders: z.string().max(20000) }), req.query);
+    const holders = o.holders.split(",").map((h) => h.trim()).filter(Boolean).slice(0, 300);
+    return { holders: anchorSummary(app, holders, spacesWithCapability(app, who(req), "sources.view")) };
+  });
   server.get("/api/sources/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     // `window`: that many lines to start with, a chat's latest and anything else's first.

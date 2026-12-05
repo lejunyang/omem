@@ -13,6 +13,7 @@ import SetGate from "../../components/SetGate.vue";
 import SetRow from "../../components/SetRow.vue";
 import Skeleton from "../../components/Skeleton.vue";
 import UiCheckbox from "../../components/UiCheckbox.vue";
+import UiSegmented from "../../components/UiSegmented.vue";
 import UiSelect from "../../components/UiSelect.vue";
 
 /** 设置 → 知识 → 检索与记忆: vectors, reranking, memories brought into a conversation, and checking what gets written as memory. */
@@ -65,6 +66,14 @@ function saveReview(patch: Record<string, unknown>) {
   const memory = config.value.memory;
   void saveConfig({ memory: { ...memory, review: { ...memory.review, ...patch } } }, "已保存记忆复核设置");
 }
+/** How designs, review findings and chats' findings keep the code they cite (docs/v2/cite-anchors.md §9): the whole `citations` object, a PUT replaces it. */
+function saveCodeSnapshot(v: "text" | "git") {
+  void saveConfig({ citations: { ...config.value.citations, codeSnapshot: v } }, v === "git" ? "代码引用改为记 Git 引用" : "代码引用改为存原文");
+}
+const CODE_SNAPSHOT_OPTIONS = [
+  { value: "text" as const, label: "存原文", title: "默认：交办丢弃或压提交后也能看到当时的代码" },
+  { value: "git" as const, label: "记 Git 引用", title: "只记提交，在仓库里留引用防回收" },
+];
 function saveNoteReview(patch: Record<string, unknown>) {
   void saveConfig({ notes: { ...config.value.notes, review: { ...config.value.notes.review, ...patch } } }, "已保存标注复核设置");
 }
@@ -169,6 +178,14 @@ function removeCompare(i: number) {
           <input v-else v-model="compareDraft.effort" class="input sm" style="width: 110px" placeholder="强度（可选）" aria-label="对比强度" />
           <button class="btn sm" :disabled="!compareDraft.profile" @click="addCompare">添加</button>
         </div>
+      </SetRow>
+    </SetCard>
+
+    <SetCard v-if="config.citations" id="set-citations" title="引用" :keys="['citations']">
+      <template #help>方案、评审意见和聊天整理结果里的引用，会记下被引的那一段；原件后来改了或删了，打开引用时仍能看到当时写的是什么。Wiki 页面和记忆只记段落的指纹，原件改了就排进复查。</template>
+      <SetRow label="代码引用怎么留" block>
+        <template #hint><HelpText>存原文：每处引用存下被引的那段代码（最多 8 KB），交办丢弃或工作分支压成一个提交后也能看到当时的代码。记 Git 引用：只记提交和路径，并在仓库里留一个引用防止那次提交被回收；对不上提交的（交办工作区里没提交的改动、换行不同）仍存原文。文档、网页等其他原件总是存原文。</HelpText></template>
+        <UiSegmented :model-value="config.citations.codeSnapshot ?? 'text'" size="sm" aria-label="代码引用怎么留" :options="CODE_SNAPSHOT_OPTIONS" @change="saveCodeSnapshot" />
       </SetRow>
     </SetCard>
   </div>

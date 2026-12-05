@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { get, onServerEvent, onServerResync, post } from "../api";
+import CiteMark from "./CiteMark.vue";
 import DesignConcerns from "./DesignConcerns.vue";
 import DiffFile from "./DiffFile.vue";
 import DiffName from "./DiffName.vue";
@@ -12,6 +13,7 @@ import UiSelect from "./UiSelect.vue";
 import { promptDialog } from "../lib/dialog";
 import { diffLayout, diffLayoutOptions } from "../lib/diffLayout";
 import { refAction } from "../lib/refs";
+import { useCiteMarks } from "../lib/cite-marks";
 import { parsePatches } from "../lib/reviews";
 import {
   changeLine, concernTally, countParts, DECISION_FIELDS, DONE_LABELS, draftingText, fileGroups, hasChange, KIND_CLS, KIND_LABELS, ORIGIN_LABELS, reqPoints, statusText, STATUS_CLS,
@@ -87,7 +89,11 @@ function sourceLabel(s: string) {
   return s;
 }
 const workRun = computed(() => detail.value?.work?.rootId);
-const refOpen = (r: string) => refAction(r, workRun.value);
+/** This version of the design as a material citing originals (docs/v2/cite-anchors.md): its citations open with it. */
+const holder = computed(() => (detail.value?.revision ? `design:${detail.value.id}@${detail.value.revision}` : undefined));
+const refOpen = (r: string) => refAction(r, workRun.value, holder.value);
+/** This version's citations whose originals changed or are gone: a mark beside the version. */
+const citeMarks = useCiteMarks(() => [holder.value]);
 
 // ---- requirement points: picking one highlights its decisions ----------------------------------
 const activeReq = ref<string | null>(null);
@@ -280,6 +286,7 @@ watch(() => props.designId, () => {
           <span class="badge" :class="STATUS_CLS[detail.status]">{{ statusText(detail) }}</span>
           <UiSelect v-if="detail.revisions.length > 1" v-model="shownRevision" size="sm" width="auto" aria-label="看哪一版" :options="revisionOptions" />
           <span v-else-if="detail.revision" class="muted">第 {{ detail.revision }} 版</span>
+          <CiteMark :counts="holder ? citeMarks[holder] : null" still />
           <span class="muted">{{ spaceName(detail.spaceId) }} · {{ relTime(detail.updatedAt) }}更新</span>
           <button v-if="detail.origin === 'external' && detail.status === 'assessed' && current" class="lnk" :disabled="working" @click="reassess">重新评估</button>
         </div>
@@ -314,7 +321,7 @@ watch(() => props.designId, () => {
           <div class="section-title">影响方案的事实</div>
           <ul class="facts">
             <li v-for="(f, i) in body.facts" :key="i">
-              <Markdown class="inline-md" :source="f.text" :space="detail.spaceId" :run-id="workRun" />
+              <Markdown class="inline-md" :source="f.text" :space="detail.spaceId" :run-id="workRun" :holder="holder" />
               <span v-if="f.refs?.length" class="refs small">
                 <template v-for="r in f.refs" :key="r"><a v-if="refOpen(r)" href="#" class="mono" @click.prevent="refOpen(r)!()">{{ r }}</a><span v-else class="mono muted">{{ r }}</span></template>
               </span>
@@ -323,15 +330,15 @@ watch(() => props.designId, () => {
         </section>
         <section v-if="body.matrix" class="block">
           <div class="section-title">整体的行为表<template v-if="body.matrix.title">：{{ body.matrix.title }}</template></div>
-          <Markdown :source="tableMd(body.matrix)" :space="detail.spaceId" />
+          <Markdown :source="tableMd(body.matrix)" :space="detail.spaceId" :holder="holder" />
         </section>
         <section v-if="body.gaps?.length" class="block">
           <div class="section-title">和要求不一致的地方</div>
-          <ul class="facts"><li v-for="(g, i) in body.gaps" :key="i"><Markdown class="inline-md" :source="g" :space="detail.spaceId" /></li></ul>
+          <ul class="facts"><li v-for="(g, i) in body.gaps" :key="i"><Markdown class="inline-md" :source="g" :space="detail.spaceId" :holder="holder" /></li></ul>
         </section>
         <section v-if="body.concerns?.length" class="block">
           <div class="section-title">整份方案的意见</div>
-          <DesignConcerns :concerns="body.concerns!" :editable="current" :space="detail.spaceId" :run-id="workRun" @mark="markConcern" />
+          <DesignConcerns :concerns="body.concerns!" :editable="current" :space="detail.spaceId" :run-id="workRun" :holder="holder" @mark="markConcern" />
         </section>
 
         <!-- requirement points | decisions -->
@@ -383,9 +390,9 @@ watch(() => props.designId, () => {
                   <div class="fl small">{{ f.label }}</div>
                   <template v-if="f.value">
                     <p class="fb">{{ f.value.brief }}</p>
-                    <Markdown v-if="f.value.text" class="small" :source="f.value.text" :space="detail.spaceId" :run-id="workRun" />
+                    <Markdown v-if="f.value.text" class="small" :source="f.value.text" :space="detail.spaceId" :run-id="workRun" :holder="holder" />
                     <Markdown v-if="f.value.code" class="code" :source="fence(f.value.code, f.value.lang)" :linkify="false" />
-                    <Markdown v-if="f.value.table" class="small" :source="tableMd(f.value.table)" :space="detail.spaceId" />
+                    <Markdown v-if="f.value.table" class="small" :source="tableMd(f.value.table)" :space="detail.spaceId" :holder="holder" />
                   </template>
                   <p v-else class="muted small">（方案没写）</p>
                 </div>
@@ -414,7 +421,7 @@ watch(() => props.designId, () => {
 
                 <div v-if="d.concerns?.length" class="field-block">
                   <div class="fl small">意见</div>
-                  <DesignConcerns :concerns="d.concerns!" :editable="current" :space="detail.spaceId" :run-id="workRun" @mark="markConcern" />
+                  <DesignConcerns :concerns="d.concerns!" :editable="current" :space="detail.spaceId" :run-id="workRun" :holder="holder" @mark="markConcern" />
                 </div>
 
                 <!-- after coding / reviewing the branch -->
@@ -427,8 +434,8 @@ watch(() => props.designId, () => {
                   </div>
                   <ul v-if="changeOf(d)?.tasks.length" class="small tasks"><li v-for="t in changeOf(d)!.tasks" :key="t.seq"><span class="mono muted">T{{ t.seq }}</span> {{ t.title }}</li></ul>
                   <p v-if="d.after?.done" class="small"><span class="muted">做了没有：</span>{{ DONE_LABELS[d.after.done].text }}</p>
-                  <div v-if="d.after?.deviation" class="small"><span class="muted">偏差：</span><Markdown class="inline-md" :source="d.after.deviation" :space="detail.spaceId" :run-id="workRun" /></div>
-                  <div v-if="d.after?.simpler" class="small"><span class="muted">更简单的做法：</span><Markdown class="inline-md" :source="d.after.simpler" :space="detail.spaceId" :run-id="workRun" /></div>
+                  <div v-if="d.after?.deviation" class="small"><span class="muted">偏差：</span><Markdown class="inline-md" :source="d.after.deviation" :space="detail.spaceId" :run-id="workRun" :holder="holder" /></div>
+                  <div v-if="d.after?.simpler" class="small"><span class="muted">更简单的做法：</span><Markdown class="inline-md" :source="d.after.simpler" :space="detail.spaceId" :run-id="workRun" :holder="holder" /></div>
                   <p v-if="!hasChange(changeOf(d)) && hasAfter(d)" class="small"><button class="lnk" @click="showDiff(d.id, `${d.id} 的改动`)">{{ shown?.key === d.id ? "收起 diff" : "看 diff" }}</button></p>
                 </div>
                 <div v-if="shown?.key === d.id" class="shown">

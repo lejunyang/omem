@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 627,
+      "count": 628,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -293,6 +293,7 @@
         "src/sources/attention.ts": 6,
         "src/sources/catalog.ts": 2,
         "src/sources/chat-brief.ts": 2,
+        "src/sources/cite-anchors.ts": 1,
         "src/sources/code-index.ts": 1,
         "src/sources/duplicates.ts": 4,
         "src/sources/findings.ts": 1,
