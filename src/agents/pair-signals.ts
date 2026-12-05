@@ -22,7 +22,11 @@ export function progressSignals(clock: () => number) {
       const host = type === "tool-call", name = nameOf(d.name ?? d.title ?? "工具");
       const existing = !host && recent.find(c => c.id === d.id);
       const ending = host ? d.phase === "end" : d.status === "completed" || d.status === "failed";
-      if (existing) { if (ending) existing.end = clock(); return; }
+      if (existing) {
+        if (!existing.fingerprint && d.input !== undefined) existing.fingerprint = toolFingerprint(d.input);
+        if (ending) existing.end = clock();
+        return;
+      }
       if (ending) { const c = recent.findLast(c => c.host === host && c.name === name && c.end === undefined); if (c) c.end = clock(); return; }
       const index = host ? inputs.findIndex(i => i.name === name) : -1;
       const fingerprint = index >= 0 ? inputs.splice(index, 1)[0].fingerprint : d.input === undefined ? undefined : toolFingerprint(d.input);
