@@ -9367,7 +9367,15 @@ export async function itemStepOperation(app: App, userId: string, spaceId: strin
  * evaluation set later has what it needs. `omem_call` is recorded as the tool it names.
  */
 export async function callTool(ctx: ToolContext, name: string, args: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"]; deniedCapability?: string }> {
-  if (name === "omem_help" || name === "omem_call" || ctx.actor !== "agent" || !isTaped(ctx.app, ctx.runId)) return forReader(ctx, await callToolNow(ctx, name, args));
+  if (name === "omem_help" || name === "omem_call" || ctx.actor !== "agent" || !isTaped(ctx.app, ctx.runId)) {
+    const out = forReader(ctx, await callToolNow(ctx, name, args));
+    if (name !== "omem_call" && name !== "omem_help" && ctx.view?.evalTools) {
+      ctx.view.evalTools.result(name, args, out);
+      const delivery = ctx.view.evalTools.delivery?.();
+      if (delivery) out.text += `\n\n${delivery}`;
+    }
+    return out;
+  }
   const started = Date.now();
   const out = forReader(ctx, await callToolNow(ctx, name, args));
   recordTool(ctx.app, ctx.runId, name, args, out, Date.now() - started, !!tools.find((t) => t.name === name)?.write);
@@ -9470,6 +9478,8 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   }
   // An evaluation arm: library reads are done live as of the question's time; everything else is
   // answered from the case's recording, or told there was no such data then. Nothing outside is asked.
+  const pairResult = ctx.view?.evalTools?.pairTool?.(name, parsed.data);
+  if (pairResult) return pairResult;
   if (ctx.view?.tape && !LIVE_TOOLS.has(name)) return ctx.view.tape.tool(name, parsed.data);
   const op = { kind: "tool" as const, name, args: parsed.data };
   const who = operationWho(ctx);

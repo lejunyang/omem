@@ -3578,8 +3578,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   // The evaluation set (src/evals, docs/v2/evals.md): the owner's cases, evaluations of them under
   // one or more configurations, and the retrieval measure on their evidence. All the owner's.
+  const { evalPairingSchema } = await import("../evals/pairing.ts");
   const evalConfigSchema = z.object({
     label: z.string().max(80).default(""),
+    pairing: evalPairingSchema.optional(),
     ai: z.object({ profile: z.string().min(1).max(80), model: z.string().max(120).optional(), effort: z.string().max(20).optional() }).optional(),
     role: z.object({ rev: z.string().regex(/^[0-9a-f]{7,40}$/).optional(), source: z.boolean().optional(), text: z.string().max(200_000).optional() }).optional(),
     skills: z.array(z.object({ name: z.string().min(1).max(80), mode: z.enum(["add", "off"]), rev: z.string().regex(/^[0-9a-f]{7,40}$/).optional() })).max(12).optional(),
