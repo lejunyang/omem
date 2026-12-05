@@ -85,6 +85,14 @@
 2. `miss_knowledge_query` 在 PostgreSQL 实执行并与 JavaScript 比较，覆盖标点、数字、术语、汉字、消息/文件定位与空白；`typeof` 覆盖 NULL、整数、实数、text 和二进制。URL 两个应用函数按 external-services.md 的能力边界继续处理。
 3. `node scripts/sql-pg-check.ts`：静态应用函数失败及其遮住的布尔聚合、分组一并检查；不装编译占位函数。
 
+## 数据库通用化第三轮：同数据只读差分（2026-12-06）
+
+1. `npx vitest run test/db-entry.test.ts test/sql-pg-diff.test.ts test/sql-pg-diff-cases.test.ts --maxWorkers=2`：默认开关关闭，不编码参数/结果；新档包含每次读写摘要，迭代只记录实际消费；参数、CSV、比较逻辑不依赖 PostgreSQL。
+2. 参数覆盖文本引号、反斜杠、换行、数值、NULL、二进制、命名槽位和 JSON 独立编码。比较覆盖重复行、行顺序、NULL/空串、JSON 标量、时间文本、数值文本及超过安全整数范围的精度。JSON 数字精确保留，JSON null 与 SQL NULL 通过返回编码区分；结构差异保留为失败。
+3. 有 PostgreSQL 时实际 CSV 导入包含 NULL、空文本、换行、引号和 BLOB，序列从最大 id 后分配；批量执行坏语句后仍能读到下一条结果。没有工具、root 或 Windows 的 Unix socket 场景跳过真实实例测试。
+4. `node scripts/sql-pg-diff.ts`：默认三个模块及 JSON 读边界夹具，录制文件、快照、CSV 都在系统临时目录。两库在同一终态快照上执行，报告不同读 SQL、调用次数、五类结果和语义规则覆盖；写回放留后续。
+5. 检查报告的 rowid、输出列名、JSON 数值条件与聚合差异，按报告建议处理；范围外的表/能力另列。禁止在常驻服务开启 `OMEM_SQL_RECORD_RESULTS`。结束后本次 PostgreSQL 和临时目录全部消失。
+
 ## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
 
 1. `node scripts/sql-pg-schema.ts` 生成 `schema/postgres/baseline.sql`、`compat.sql`、`deferred.json`；从完整迁移后的 SQLite 元数据读取，不重放 PostgreSQL 历史迁移。

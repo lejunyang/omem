@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：同数据只读差分回归首版
+
+测试可另外记录参数和结果摘要，默认关闭；同一份测试终态 SQLite 快照导入临时 PostgreSQL，批量回放翻译后的 SELECT/CTE。结果按一致、类型表示不同、不同、PG 错误和范围外分别统计。rowid 混入 SELECT *、输出列名和 JSON 动态类型成为接入前必须处理的边界。先读 `scripts/sql-pg-diff.ts`、`src/core/sql-values.ts`、`docs/v2/sql-pg-diff-report.md`；纯逻辑与实际 PG 导入在 `test/sql-pg-diff.test.ts`，JSON 边界在 `test/sql-pg-diff-cases.test.ts`。写差分仍按用例分段设计，尚未回放。
+
 ## 2026-12-06：PostgreSQL 编译收尾与应用 SQL 函数
 
 裸数值条件在翻译层比较非零，typeof 按 PG 列类型返回 SQLite 类型名。查询形状函数提供真实 SQL 实现，Unicode 类展开保留应用契约；URL 两个函数依赖 WHATWG URL，列为应用/驱动能力。miss 分组补空间与用户，itemRuns 聚合 via 明确 item 优先。先读 `src/core/sql-dialect/index.ts`、`compat.sql` 和 `docs/v2/external-services.md` 第三轮编译收尾；SQLite 等价与真实 PG 函数测试在 `test/sql-source-equivalence.test.ts`、`test/sql-pg-check.test.ts`。

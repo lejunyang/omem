@@ -1,0 +1,223 @@
+# PostgreSQL 同数据只读差分回归
+
+日期：2026-12-05（UTC）。测试：`test/miss-scout.test.ts`、`test/pending.test.ts`、`test/rules.test.ts`、`test/sql-pg-diff-cases.test.ts`。快照 58 份，用时 85.2 秒。不同的范围内读查询 98 条，读候选 1436 次，实际回放 1378 次。
+
+同一份测试结束前快照导入 PostgreSQL，SQLite 也在该快照重新执行原语句与原参数。调用时录下的结果摘要供排查时点变化；不把测试中的中间状态当作终态快照的基准。每条回放都只读，写调用只录影响行数。
+
+| 类别 | 调用次数 | 不同 SQL |
+| --- | ---: | ---: |
+| 结果一样 | 790 | 75 |
+| 只有类型表示不同 | 28 | 5 |
+| 不一样 | 560 | 27 |
+| PostgreSQL 执行报错 | 0 | 0 |
+| 范围外 | 58 | 1 |
+
+同一条 SQL 在不同参数或快照下可落入不同类别，表中不同 SQL 列不能相加；调用次数互斥。
+
+## 比较规则
+
+行数、列名、NULL/空字符串严格比较。JSON 对象/数组文本解析后按值比较，时间文本逐字比较。数值 1/1.0 相同；整数文本与数字、布尔与 0/1 相同值归为类型表示差异，单列且不计通过。BLOB 按字节。无外层排序或排序键在结果中有并列时比较保留重复次数的多重集合；只有投影中可确认且唯一的外层排序键才逐行比较。未投影、复杂排序表达式保守按集合。
+
+## 语义提醒规则覆盖
+
+第二轮有 1,035 个语义待复核执行点；下面统计实际回放 SQL 和调用，不能与执行点直接相减。所有语义提醒规则都列出，0 表示未回放。规则可重叠，行数不相加。诊断列只校正新增 rowid 与别名大小写，主分类仍计失败；用于识别被列形状差异遮住的值差异。
+
+| 规则 | 不同 SQL | 调用 | 不一样 | 列形状校正后仍不同（诊断） | 类型表示 | PG 报错 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| boolean-arithmetic | 1 | 54 | 22 | 0 | 0 | 0 |
+| char | 1 | 11 | 0 | 0 | 0 | 0 |
+| coalesce-types | 17 | 99 | 42 | 0 | 0 | 0 |
+| concat | 0 | 0 | 0 | 0 | 0 | 0 |
+| cross-join-on | 0 | 0 | 0 | 0 | 0 | 0 |
+| date | 0 | 0 | 0 | 0 | 0 | 0 |
+| datetime | 0 | 0 | 0 | 0 | 0 | 0 |
+| division | 0 | 0 | 0 | 0 | 0 | 0 |
+| glob | 0 | 0 | 0 | 0 | 0 | 0 |
+| group-concat | 0 | 0 | 0 | 0 | 0 | 0 |
+| ifnull | 0 | 0 | 0 | 0 | 0 | 0 |
+| insert-ignore | 0 | 0 | 0 | 0 | 0 | 0 |
+| insert-replace | 0 | 0 | 0 | 0 | 0 | 0 |
+| instr | 0 | 0 | 0 | 0 | 0 | 0 |
+| integer-predicate | 8 | 29 | 17 | 0 | 0 | 0 |
+| is-value | 2 | 3 | 3 | 0 | 0 | 0 |
+| json | 0 | 0 | 0 | 0 | 0 | 0 |
+| json-arrow | 0 | 0 | 0 | 0 | 0 | 0 |
+| json-each-number | 0 | 0 | 0 | 0 | 0 | 0 |
+| json-numeric | 3 | 58 | 24 | 1 | 0 | 0 |
+| json-numeric-is | 2 | 3 | 3 | 0 | 0 | 0 |
+| json-parameter | 0 | 0 | 0 | 0 | 0 | 0 |
+| json_array | 0 | 0 | 0 | 0 | 0 | 0 |
+| json_array_length | 0 | 0 | 0 | 0 | 0 | 0 |
+| json_each | 20 | 195 | 48 | 0 | 1 | 0 |
+| json_extract | 20 | 110 | 39 | 2 | 14 | 0 |
+| json_group_array | 3 | 56 | 24 | 2 | 0 | 0 |
+| json_group_object | 0 | 0 | 0 | 0 | 0 | 0 |
+| json_insert | 0 | 0 | 0 | 0 | 0 | 0 |
+| json_object | 0 | 0 | 0 | 0 | 0 | 0 |
+| json_patch | 0 | 0 | 0 | 0 | 0 | 0 |
+| json_remove | 0 | 0 | 0 | 0 | 0 | 0 |
+| json_set | 0 | 0 | 0 | 0 | 0 | 0 |
+| json_type | 2 | 59 | 0 | 0 | 0 | 0 |
+| json_valid | 0 | 0 | 0 | 0 | 0 | 0 |
+| julianday | 0 | 0 | 0 | 0 | 0 | 0 |
+| miss_knowledge_query | 1 | 54 | 22 | 0 | 0 | 0 |
+| nocase | 0 | 0 | 0 | 0 | 0 | 0 |
+| rowid | 2 | 6 | 0 | 0 | 0 | 0 |
+| scalar-minmax | 0 | 0 | 0 | 0 | 0 | 0 |
+| sqlite-catalogue | 0 | 0 | 0 | 0 | 0 | 0 |
+| strftime | 1 | 3 | 3 | 0 | 0 | 0 |
+| typeof | 0 | 0 | 0 | 0 | 0 | 0 |
+| unary-plus | 0 | 0 | 0 | 0 | 0 | 0 |
+| unixepoch | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## 差异与范围外的原因
+
+| 类别 / 原因 | 调用 | 处理建议 |
+| --- | ---: | --- |
+| JSON 数值文本条件 | 1 | 本次由 JSON 数值文本触发：按字段契约收紧数据类型，混合类型比较需要单独兼容规则。 |
+| JSON 空聚合 | 1 | 空数组/对象聚合用 COALESCE 补 []/{}，保留有行但值为 NULL 的情形。 |
+| JSON 聚合标量类型/内部顺序 | 1 | 标量先保留 JSON 类型再聚合，空数组/对象聚合补默认值；内部顺序须有明确来源。 |
+| SQLite 文件元数据 | 58 | 保持 SQLite 文件检查专用入口，外部数据库不重放。 |
+| type-only | 28 | 在驱动值编码边界明确数字文本、布尔与 0/1 的返回契约，继续单列直到调用方核对。 |
+| 输出别名大小写折叠 | 43 | 在翻译边界给输出别名加双引号，保留接口字段大小写，包括 CTE 与 RETURNING。 |
+| 隐含 rowid 混进 SELECT * | 487 | 按原 SQLite 列清单展开 * 与表别名.*，保留显式 rowid 投影；不能在结果里一律删 rowid。 |
+| 默认表达式列名不同 | 27 | 给未命名投影保留原 SQLite 的默认列名，或逐条补等价显式别名。 |
+
+## 不一样例子
+
+- **规则**：parameters；位置 omem · src/core/spaces.ts:53；入口 one/get；参数形状 string。
+
+```sql
+select * from spaces where id = ?
+```
+
+原因：隐含 rowid 混进 SELECT *。SQLite：{"rowCount":1,"rows":[{}],"missing":["rowid"]}；PostgreSQL：{"rowCount":1,"rows":[{"rowid":2}],"missing":[]}。
+
+- **规则**：parameters；位置 omem · src/agents/threads.ts:132；入口 one/get；参数形状 string。
+
+```sql
+select * from conversations where id = ?
+```
+
+原因：隐含 rowid 混进 SELECT *。SQLite：{"rowCount":1,"rows":[{}],"missing":["rowid"]}；PostgreSQL：{"rowCount":1,"rows":[{"rowid":1}],"missing":[]}。
+
+- **规则**：parameters；位置 omem · src/rules/engine.ts:130；入口 one/get；参数形状 string, string。
+
+```sql
+select 1 from rule_handled where rule_id = ? and key = ?
+```
+
+原因：默认表达式列名不同。SQLite：{"rowCount":1,"rows":[{"1":1}],"missing":["?column?"]}；PostgreSQL：{"rowCount":1,"rows":[{"?column?":1}],"missing":["1"]}。
+
+- **规则**：parameters；位置 omem · src/rules/engine.ts:242；入口 one/get；参数形状 string。
+
+```sql
+select 1 from runs where lane = ? and status = 'queued'
+```
+
+原因：默认表达式列名不同。SQLite：{"rowCount":1,"rows":[{"1":1}],"missing":["?column?"]}；PostgreSQL：{"rowCount":1,"rows":[{"?column?":1}],"missing":["1"]}。
+
+- **规则**：parameters, json_each；位置 omem · src/wiki/miss-leads.ts:50；入口 all/all；参数形状 JSON 文本。
+
+```sql
+select distinct o.run_id runId,t.id,t.title,t.outcome,t.corrections,t.supplements
+    from reply_outcomes o join reply_tasks t on t.id=o.task_id where o.run_id in (select value from json_each(?))
+    order by o.run_id,t.id
+```
+
+原因：输出别名大小写折叠。SQLite：{"rowCount":1,"rows":[{"runId":"r0mxazi0vg524e060f3e"}],"missing":["runid"]}；PostgreSQL：{"rowCount":1,"rows":[{"runid":"r0mxazi0vg524e060f3e"}],"missing":["runId"]}。
+
+- **规则**：parameters, parameter-null, json_each, indexed-by, boolean-arithmetic, json_extract, json-numeric, coalesce-types, miss_knowledge_query, json_group_array；位置 omem · src/wiki/miss-leads.ts:86；入口 stmt/all；参数形状 命名参数 {recent:string,week:string,month:string,at:string,space:null,limit:number}。
+
+```sql
+with
+    recent as materialized (select s.*, r.space_id from search_log s indexed by search_log_at join runs r on r.id=s.run_id
+      join spaces p on p.id=r.space_id where s.at>=:recent and s.at<:at and s.purpose='answer'
+      and r.status not in ('queued','running') and p.kind<>'worktree' and (:space is null or r.space_id=:space)
+      and (r.scope is null or r.space_id in (select value from json_each(r.scope)))),
+    repeats as materialized (select s.query_hash, s.user_id, r.space_id, count(*) n from search_log s indexed by search_log_at
+      join runs r on r.id=s.run_id where s.at>=:week and s.at<:at and s.purpose='answer'
+      group by s.query_hash,s.user_id,r.space_id having count(*)>=2 and max(s.opened<>'[]' or s.opened_other>0)=0),
+    cooled as materialized (select distinct json_extract(q.value,'$.hash') hash, l.space_id,
+      json_extract(l.miss,'$.userId') user_id from distill_leads l, json_each(l.miss,'$.queries') q
+      where l.kind='miss' and l.outcome in ('covered','nothing') and l.settled_at>=:month
+      and json_extract(q.value,'$.eligible')=1),
+    eligible as materialized (select s.*, coalesce(p.n,0) repeated,
+      exists(select 1 from reply_outcomes o join reply_tasks t on t.id=o.task_id where o.run_id=s.run_id
+        and (t.outcome='unfinished' or t.corrections>0 or t.supplements>0)) bad,
+      not exists(select 1 from search_log x where x.run_id=s.run_id and (x.opened<>'[]' or x.opened_other>0)) whole
+      from recent s left join repeats p on p.query_hash=s.query_hash and p.user_id=s.user_id and p.space_id=s.space_id
+      where s.opened='[]' and s.opened_other=0 and miss_knowledge_query(s.query)=1
+      and not exists(select 1 from cooled c where c.hash=s.query_hash and c.space_id=s.space_id and c.user_id=s.user_id)
+      and not exists(select 1 from distill_leads l where l.kind='miss' and l.ref_id=s.run_id))
+    select run_id runId, space_id spaceId, user_id userId, min(at) at, max(bad) bad, max(whole) wholeRun, max(repeated) repeated,
+      json_group_array(id) eligibleIds from eligible where bad or whole or repeated>=2
+    group by run_id, space_id, user_id order by bad desc, repeated desc, at desc, run_id limit :limit
+```
+
+原因：输出别名大小写折叠。SQLite：{"rowCount":1,"rows":[{"runId":"r0mxazhxswf28a974b8a","spaceId":"personal","userId":"owner","wholeRun":1,"eligibleIds":"[\"r0mxazhxswf28a974b8a-0\"]"}],"missing":["runid","spaceid","userid","wholerun","eligibleids"]}；PostgreSQL：{"rowCount":1,"rows":[{"runid":"r0mxazhxswf28a974b8a","spaceid":"personal","userid":"owner","wholerun":1,"eligibleids":{"json":["r0mxazhxswf28a974b8a-0"]}}],"missing":["runId","spaceId","userId","wholeRun","eligibleIds"]}。
+
+- **规则**：json_extract, json-numeric；位置 测试夹具；入口 all/all；参数形状 。
+
+```sql
+select key from kv where key like 'diff-%' and json_extract(value,'$.n')>0 order by key
+```
+
+原因：JSON 数值文本条件。SQLite：{"rowCount":4,"rows":[{"key":"diff-0"},{"key":"diff-1"},{"key":"diff-2"}],"missing":[]}；PostgreSQL：{"rowCount":2,"rows":[{"key":"diff-0"},{"key":"diff-2"}],"missing":[]}。
+
+- **规则**：json_extract, json_group_array；位置 测试夹具；入口 all/all；参数形状 。
+
+```sql
+select json_group_array(json_extract(value,'$.n')) values_json from (select value from kv where key like 'diff-%' order by key)
+```
+
+原因：JSON 聚合标量类型/内部顺序。SQLite：{"rowCount":1,"rows":[{"values_json":"[1,\"1\",1,null,0,\"0\"]"}],"missing":[]}；PostgreSQL：{"rowCount":1,"rows":[{"values_json":{"json":["1","1","1",null,"0","0"]}}],"missing":[]}。
+
+- **规则**：json_group_array；位置 测试夹具；入口 all/all；参数形状 。
+
+```sql
+select json_group_array(value) values_json from kv where key='diff-missing'
+```
+
+原因：JSON 空聚合。SQLite：{"rowCount":1,"rows":[{"values_json":"[]"}],"missing":[]}；PostgreSQL：{"rowCount":1,"rows":[{"values_json":null}],"missing":[]}。
+
+
+## 只有类型表示不同例子
+
+- **规则**：parameters；位置 omem · src/auth/capabilities.ts:83；入口 one/get；参数形状 string。
+
+```sql
+select role, kind, status='active' and disabled_at is null active from users where id=?
+```
+
+原因：type-only。SQLite：{"rowCount":1,"rows":[{"active":1}],"missing":[]}；PostgreSQL：{"rowCount":1,"rows":[{"active":true}],"missing":[]}。
+
+- **规则**：json_extract；位置 omem · src/auth/capabilities.ts:95；入口 all/all；参数形状 。
+
+```sql
+select id,kind,owner_id,parent_id,json_extract(settings,'$.mirror') is not null mirror from spaces
+```
+
+原因：type-only。SQLite：{"rowCount":2,"rows":[{"mirror":0},{"mirror":0}],"missing":[]}；PostgreSQL：{"rowCount":2,"rows":[{"mirror":false},{"mirror":false}],"missing":[]}。
+
+## 覆盖范围
+
+| 来源模块 | 不同 SQL | 范围内调用 | 范围外调用 |
+| --- | ---: | ---: | ---: |
+| src/agents | 16 | 273 | 0 |
+| src/auth | 10 | 233 | 0 |
+| src/channels | 5 | 10 | 0 |
+| src/core | 13 | 400 | 0 |
+| src/evals | 1 | 3 | 0 |
+| src/items | 19 | 56 | 58 |
+| src/rules | 13 | 146 | 0 |
+| src/situations | 4 | 24 | 0 |
+| src/sources | 1 | 11 | 0 |
+| src/wiki | 6 | 199 | 0 |
+| 测试夹具 | 14 | 23 | 0 |
+
+导入跳过的 FTS/派生表及相关视图：`ask_vectors`、`change_log`、`chunks_fts`、`code_task_run_history`、`memories_fts`、`mock_set_sites`、`pages_fts`、`reqs_fts`、`search_seen`、`situation_feedback`、`stored_file_refs`、`vector_log`。
+
+## 范围与后续
+
+普通表导入跳过 FTS 与触发器写入的表，关联查询也列范围外。URL 应用函数、当前时间/随机函数、SQLite 元数据和非基线夹具另列。写操作下一版按测试用例分段：段前双库同快照，按调用次序执行写，比较变化数和约束类别；段后核对所有受影响普通表及序列，再恢复下一段快照。FTS 和派生表待统一能力后纳入。
