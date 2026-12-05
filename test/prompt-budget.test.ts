@@ -19,7 +19,8 @@ import { testApp } from "./helpers.ts";
 // 实测 2026-12-05：记忆首句后加适用范围，仅更新带 memory-write 段落的角色。
 const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground: number, noneChat: number, noneBackground: number]> = {
   // 实测 2026-11-28：加了“确认跑偏后先停下这一轮再发话”之后。
-supervisor: ["supervise", 5596, 5543, 2553, 2500],
+  // 实测 2026-12-05：加了“本人只看得到 askOwner 里的问题”一句之后。
+supervisor: ["supervise", 5703, 5650, 2612, 2559],
   // 实测 2026-12-01：只挂确定属于在办事项的提交、不问本人之后。
 "commit-claim": ["commit-claim", 4527, 4579, 2125, 2072],
   // The item-follow role now classifies actual next steps and records their completion conditions.
