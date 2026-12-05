@@ -3322,7 +3322,6 @@ export function stmt(db: Db, sql: string): SqlStatement {
 }
 
 export function iterate<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): IterableIterator<T> {
-  if (SQL_RECORDING) recordSql("iterate", sql);
   return stmt(db, sql).iterate(...params) as IterableIterator<T>;
 }
 

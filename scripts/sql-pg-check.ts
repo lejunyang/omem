@@ -214,7 +214,7 @@ export function renderReport(report: FullReport): string {
   for (const category of categories) { const group = results.filter(r => r.category === category); lines.push(`| ${label[category]} | ${group.length} | ${files(group)} |`); }
   const firstRound: Record<string, number> = { "type-mismatch": 73, ambiguity: 48, "unsupported-preparation": 198, "incomplete-sql": 26, "missing-column": 4, "missing-table": 6, grouping: 2, "distinct-order": 1, "quoted-alias": 1, "recursive-cte": 1, "reserved-identifier": 2, "update-conflict-mode": 1, "join-without-condition": 2 };
   lines.push("", "## 第一轮与第二轮对照", "",
-    "第一轮是 2026-12-05 UTC 的 5,442 个执行点。本分支改前清单已是 5,536 个，原检查器实测 PG 报错 375（DDL/事务 206、歧义 50），其他分类与第一轮同量。清单新增来自合并后的源码；本轮改动没有增加执行点。", "",
+    "第一轮是 2026-12-05 UTC 的 5,442 个执行点。本分支改前清单已是 5,536 个，原检查器实测 PG 报错 375（DDL/事务 206、歧义 50，类型仍为 73）。清单新增来自合并后的源码；本轮改动没有增加执行点。", "",
     "| 分类 | 第一轮 | 当前静态清单 | 当前去处 |", "| --- | ---: | ---: | --- |");
   for (const [reason, count] of Object.entries(firstRound)) {
     const current = results.filter(r => r.category === "pg-error" && r.reason === reason).length;
@@ -237,11 +237,11 @@ export function renderReport(report: FullReport): string {
       `录制比静态清单新增 ${recorded.length} 条不同 SQL；范围内 ${checked.length}，通过 ${ok.length}（${checked.length ? (100 * ok.length / checked.length).toFixed(1) : "0.0"}%）。仅从测试夹具调用、没有应用调用位置的 ${coverage.fixtures} 条不混入应用 SQL 检查。`, "",
       "| 录制新增 SQL 分类 | 条数 |", "| --- | ---: |");
     for (const category of categories) lines.push(`| ${label[category]} | ${recorded.filter(r => r.category === category).length} |`);
-    lines.push("", "定位先用调用栈中的文件和行，再用同文件的 SQL 骨架。入口只确认 db.ts 自己的对应包装函数。骨架估计会合并同文件的相同生成器；完全未知模板只按位置确认。记录的是入口收到的 SQL，不含绑定值，也不代表所有参数组合都执行成功。", "",
+    lines.push("", "定位先用直接 SQL 调用的文件和行，再用同文件的 SQL 骨架。入口只确认 db.ts 自己的对应包装函数。骨架估计会合并同文件的相同生成器；完全未知模板只按直接位置确认；转发/对象定义只在祖先调用栈里且没有可匹配骨架时，计为未覆盖。记录的是入口收到的 SQL，不含绑定值，也不代表所有参数组合都执行成功。", "",
       "| 新增 SQL 仍失败的执行位置 | 原因 | 去处 |", "| --- | --- | --- |");
     for (const r of recorded.filter(r => ["pg-error", "unsupported"].includes(r.category))) lines.push(`| ${r.entry.file}:${r.entry.line}（录制 #${r.id}） | ${r.reason} | ${ACTIONS[r.reason] ?? unsupportedAction(r.reason)} |`);
   }
-  lines.push("", `“只换占位符”语法候选当前 ${candidates.length} 条（旧清单 3,312 条）；排除 SQLite 专用后 ${eligible.length} 条，实际编译通过 ${cp.length} 条（${(100 * cp.length / eligible.length).toFixed(1)}%），其中 ${cp.filter(r => r.category === "semantic").length} 条带语义提醒。`, "",
+  lines.push("", `“只换占位符”语法候选当前 ${candidates.length} 条（旧清单 3,312 条）；排除 SQLite 专用与历史迁移后 ${eligible.length} 条，实际编译通过 ${cp.length} 条（${(100 * cp.length / eligible.length).toFixed(1)}%），其中 ${cp.filter(r => r.category === "semantic").length} 条带语义提醒。`, "",
     `原“77.4% 可自动翻译”估计为 4,171 / 5,387。本次全部编译通过为 ${passes.length} / ${results.length}（${(100 * passes.length / results.length).toFixed(1)}%）；限定本轮可检查静态 DML 后为 ${passes.length} / ${results.filter(r => ["placeholders", "translated", "semantic", "unsupported", "pg-error"].includes(r.category)).length}。历史迁移、运行脚本和静态片段单列，编译率仍不等同于语义兼容率。`);
   const excluded = new Set(["rowid", "json_each", "json_tree", "fts5", "match", "bm25", "snippet", "highlight", "other-sqlite", "pragma", "attach", "vacuum", "create view", "create trigger"]);
   const fixed = results.filter(r => r.entry.static && ["select", "insert", "update", "delete"].includes(r.entry.kind) && r.entry.sqlite.every(f => !excluded.has(f)));
@@ -256,7 +256,7 @@ export function renderReport(report: FullReport): string {
   }
   const dynamic = results.filter(r => !r.entry.static);
   lines.push("", `动态执行点总数 ${dynamic.length}；其中 SQLite 专用 ${dynamic.filter(r => r.category === "sqlite-only").length}，其余 ${dynamic.filter(r => r.category !== "sqlite-only").length}。静态 SQL 片段与动态完整语句可以同属一条执行链，清单不把它们去重。`, "",
-    "SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片段拼入完整 UPDATE；清单同时列出静态片段和动态执行入口。这些片段的 PREPARE 失败归 incomplete-sql，后续应完善生成骨架检查。", "");
+    "SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片段拼入完整 UPDATE；清单同时列出静态片段和动态执行入口。第一轮把这些片段归为 incomplete-sql；第二轮转到录制的完整语句检查，覆盖与未覆盖数见上表。", "");
   for (const category of categories) {
     const group = results.filter(r => r.category === category); if (!group.length) continue;
     lines.push("", `## ${label[category]}`, "", "| 原因 / 规则 | 条数 | 文件数 | 处理办法 |", "| --- | ---: | ---: | --- |");
@@ -285,7 +285,7 @@ export function renderReport(report: FullReport): string {
   }
   lines.push("", "## 规则与兼容函数的选择", "", "| 规则 | 匹配 | 做法 | 语义注意 |", "| --- | --- | --- | --- |");
   for (const r of RULES) lines.push(`| ${r.name} | ${escape(r.match)} | ${escape(r.rewrite)} | ${escape(r.semantic ?? "固定语法映射")} |`);
-  lines.push("", "兼容函数见 src/core/sql-dialect/compat.sql。instr 和 glob 用函数统一匹配算法；json_path/json_scalar/json_kind 支撑 JSON 读边界，json_extract/json_each/json_type/json_valid/json_array_length 用函数处理运行时 JSON 类型和对象/数组形状。json_patch 递归实现 RFC 7396，json_insert 保留已有路径。其他 JSON 写入、构造、聚合和时间用原生表达式。函数没有试图向 PostgreSQL 引入全局动态类型。", "",
+  lines.push("", "兼容函数见 src/core/sql-dialect/compat.sql。instr 和 glob 用函数统一匹配算法；json_path/json_scalar/json_kind 支撑 JSON 读边界，json_extract/json_each/json_type/json_valid/json_array_length 用函数处理运行时 JSON 类型和对象/数组形状。json_patch 递归实现 RFC 7396；json_mutate/json_write 处理写路径、中间对象和数组尾部。JSON 写入参数有单独编码槽位，构造/聚合和时间仍用原生表达式。函数没有试图向 PostgreSQL 引入全局动态类型。", "",
     "## 下一轮", "", "PostgreSQL 普通表基线已经交付。接下来补未覆盖动态点、整数谓词、附件类型和动态分组，适配 JavaScript SQL 函数；再按同种子数据执行 SQLite/PostgreSQL 差分回归。参数通道、种子与比较约定见 external-services.md。检索、触发器、启动版本校验和升级脚本完成后，才接 stmt/exec 和驱动。", "",
     "MySQL 方言工作仍预计一到两周；本次 PostgreSQL 编译率不能套用到 MySQL。时间预算先覆盖表结构决定和差分回归，再估接驱动的时间。", "",
     "MySQL 另需占位符、NULL 安全比较、JSON_TABLE、写入冲突和 RETURNING 适配；条件/表达式索引先定生成列方案。同步驱动并不会解决本次暴露的类型与语义差异。动态语句应记录真实生成骨架及参数类型，按输入组合跑，而非把插值当作固定 SQL。", "");
