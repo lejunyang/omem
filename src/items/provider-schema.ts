@@ -1,13 +1,13 @@
-import { tx, type Db } from "../core/db.ts";
+import { tx, type Db, sqliteOne, exec } from "../core/db.ts";
 
 // Child-first for clearing a snapshot with foreign keys enabled.
 export const providerDeviceTables = ["item_provider_writes", "external_item_links", "item_provider_targets"] as const;
 
 export function migrateItemProviders(db: Db) {
   tx(db, () => {
-    const legacy = db.prepare("select 1 from sqlite_master where name='item_provider_links'").get();
-    if (legacy) db.exec("alter table item_provider_writes rename to legacy_provider_writes");
-    db.exec(`
+    const legacy = sqliteOne(db, "select 1 from sqlite_master where name='item_provider_links'");
+    if (legacy) exec(db, "alter table item_provider_writes rename to legacy_provider_writes");
+    exec(db, `
       create table if not exists item_provider_targets (
         id text primary key, provider text not null, target text not null,
         user_id text not null references users(id), space_id text not null references spaces(id),
@@ -29,7 +29,7 @@ export function migrateItemProviders(db: Db) {
       create index if not exists external_item_links_target on external_item_links(target_id,item_id);
       create index if not exists item_provider_targets_enabled on item_provider_targets(enabled);
     `);
-    if (legacy) db.exec(`
+    if (legacy) exec(db, `
       insert into external_item_links(item_id,target_id,provider,user_id,subjects,external_key,synced_at,snapshot,dismissed,revision,error)
         select l.item_id,t.id,t.provider,t.user_id,t.subjects,l.external_key,l.synced_at,l.snapshot,l.dismissed,json_extract(l.snapshot,'$.revision'),w.error
         from item_provider_links l join item_provider_targets t on t.id=l.target_id

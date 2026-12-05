@@ -288,7 +288,15 @@ async function taskLessons(app: App, spaceId: string, userId: string, own: strin
   const exp = mine.filter((r) => r.kind === "experience");
   const shared = rows.filter((r) => !r.agent);
   const q = shared.length || exp.length > OWN_WHOLE ? await embedQuery(app, about.slice(0, ABOUT_CHARS), "query", [spaceId]).catch(() => null) : null;
-  const questionScores = q ? new Map((await askVectorMatches(app, q, { types: ["memory"], ids: rows.map(r => r.id), spaces: embeddingSpaces(app, null) ?? undefined, includeHistory: !!view, limit: rows.length })).map(h => [h.id, h.score])) : new Map<string, number>();
+  // The questions' vectors are read in the search process, behind whatever its lane is doing: after a
+  // restart that is loading every vector, for minutes on a large library. No answer in time (or the
+  // process gone) leaves the memories' own vectors to decide, as before there were question vectors;
+  // it is no reason for the run not to start (one taken back after a restart failed here).
+  const asked = q ? await askVectorMatches(app, q, { types: ["memory"], ids: rows.map(r => r.id), spaces: embeddingSpaces(app, null) ?? undefined, includeHistory: !!view, limit: rows.length }).catch((e) => {
+    console.warn("[omem] 挑经验时没查到问法向量，只按经验自己的向量挑：", (e as Error).message);
+    return [];
+  }) : [];
+  const questionScores = new Map(asked.map(h => [h.id, h.score]));
   const floor = app.config.memory.lessonFloor;
   /** `whole`: a list this short is told whole (a profile's own experience while it is small). */
   const closest = (list: Lesson[], n: number, whole: number) => {
@@ -667,6 +675,10 @@ export function prepareRun(
   if (input.investigationTools) for (const t of tools) if (!input.investigationTools.includes(t)) tools.delete(t);
   // Not what the person it works for may not do (src/auth/tools.ts), nor what needs something they lack.
   dropUnavailable(app, userId, tools);
+  // A role may name a plugin's tool outright (the follow-up reads a pull request's checks): while that plugin
+  // is off there is no such tool to give, and the role's section about it (`<!-- tools: … -->`) goes with it.
+  const registered = new Set(toolList().map(t => t.name));
+  for (const t of tools) if (!registered.has(t)) tools.delete(t);
   const baseCapabilities = backendCapabilities(profile);
   const access = input.runId && baseCapabilities.where === "cloud" ? cloudAccess(app, profile) : null;
   const capabilities: BackendCapabilities = access?.mode ? { ...baseCapabilities, omemAccess: "http", cloudHttp: access.mode } : baseCapabilities;
