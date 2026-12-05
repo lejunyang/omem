@@ -1,3 +1,4 @@
+import { pairMergeSchema } from "./pair-doubles.ts";
 import { pairLookSchema } from "./pair-looks.ts";
 import { pairVerdictSchema } from "./pair-checks.ts";
 import { recordSearch, recordSearchOpen } from "../search/search-log.ts";
@@ -2392,6 +2393,16 @@ def({
       "select text from messages where run_id = ? and role = 'assistant' order by created_at desc limit 1", id)?.text) : undefined;
     const answer = originalAnswer ? `回答全文：\n${originalAnswer}\n` : "";
     return `${progress ? `飞书进度投递：${JSON.stringify(progress)}\n` : ""}${thinking ? `思考气泡投递（独立于任务状态）：${JSON.stringify(thinking)}\n` : ""}运行 ${r.id} [${r.kind}/${r.status}] ${r.title}\n输出：${truncate(JSON.stringify(r.output, null, 1), 3000)}\n${r.error ? "错误：" + r.error + "\n" : ""}${findingText}${outcomeText}${childText}${live ? `${live}\n` : ""}${callDirectory}${runSteps(events, r.status)}${answer}最后的说明：\n${truncate(text.slice(-3000), 3000)}`;
+  },
+});
+
+def({
+  name: "pair_merge",
+  description: "Pair 双答合成交摘要：一致、只有一边有、矛盾、已核对、留给本人各几点。完整最终回答照常输出。",
+  schema: pairMergeSchema,
+  handler: async (ctx, a) => {
+    const { addPairMerge } = await import("./pair-doubles.ts");
+    return addPairMerge(ctx, a);
   },
 });
 

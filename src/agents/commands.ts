@@ -546,7 +546,8 @@ const commands: Record<string, Command> = {
     run: ({ app, thread, args, inb }) => {
       if (inb.asker || inb.speaker) return `${PAIR_LABELS.name} 只跟本人和成员自己的提问。`;
       const doubleWord = Object.entries(PAIR_COMMAND_ALIASES.actions).find(([, action]) => action === "double")![0];
-      const doubleQuestion = args.startsWith(doubleWord + " ") && args.trim().replace(/\s+/g, " ") !== doubleWord + " 关" ? args.slice(doubleWord.length).trim() : "";
+      const words = args.trim().match(/^(\S+)(?:\s+([\s\S]*))?$/);
+      const doubleQuestion = words?.[1] === doubleWord && args.trim().replace(/\s+/g, " ") !== doubleWord + " 关" ? words[2]?.trim() ?? "" : "";
       if (args.trim() === doubleWord || doubleQuestion) {
         if (!app.config.pairing.double.enabled) return PAIR_LABELS.doubleDisabled;
         if (!doubleRequestAllowed(app, thread, inb.userId ?? OWNER)) return `${PAIR_LABELS.double} 没有对这个渠道或成员打开。`;
@@ -563,6 +564,7 @@ const commands: Record<string, Command> = {
         pairing.watch = { enabled: false };
         pairing.double = { pendingFor: null };
       } else if (action === "double-off") {
+        if ((inb.userId ?? OWNER) !== OWNER && pairing.double?.pendingFor !== inb.userId) return `本会话没有你待用的${PAIR_LABELS.double}。`;
         pairing.double = { pendingFor: null };
       } else if (action === "watch" || action === "watch-off") {
         pairing.watch = { enabled: action === "watch" };

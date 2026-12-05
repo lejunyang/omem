@@ -2,7 +2,7 @@ import type { App } from "../core/app.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { independence } from "./families.ts";
 import { codingTierRank } from "./code-recovery.ts";
-import { groupProfiles, groupItems, inHours, policyReason, policyScope } from "./ai-policy.ts";
+import { groupProfiles, groupItems, inHours, policyReason } from "./ai-policy.ts";
 import { backendCapabilities } from "./capabilities.ts";
 import { cloudAccess } from "./cloud-probe.ts";
 import { backendAvailable } from "./availability.ts";
@@ -10,13 +10,13 @@ import { downReason, hasRoom, queueProfileOf, excluded, outOfQuotaUntil, dailyCa
 import { quotaPressure } from "./quota.ts";
 import { memberAccountPlan } from "./accounts.ts";
 import { memberRunOrder } from "./member-run-ai.ts";
-import { resolveRunProfile, type Actor } from "./runner.ts";
+import { resolveRunProfile, actorScope, type Actor } from "./runner.ts";
 
 /** The role stays the worker's; only the model changes. Never queue an optional second answer. */
 export function doubleAI(app: App, worker: AgentProfile, actor: Actor, userId: string):
   { profile: AgentProfile } | { skip: "no-ai" | "capacity" | "quota"; reason: string } {
   const cfg = app.config.agents, ai = app.config.pairing.double.ai;
-  const scope = policyScope(app, "pair-second", "role" in actor ? actor.role : undefined);
+  const scope = actorScope(app, "spec" in actor ? { spec: { ...actor.spec, class: "pair" } } : actor, "pair-second");
   const tiers = ["cheap", "standard", "strong"].map(id => groupProfiles(app, id));
   const rank = codingTierRank(worker, tiers);
   const group = typeof ai === "string" && ai ? ai : null;
