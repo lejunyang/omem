@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：SQL 解构清点沿方法声明识别类型与计算键
+
+从 `scripts/sql-inventory.ts` 的 `sqliteMember` 和 `bindingKey` 读起。解构借出的 prepare / exec 沿方法签名回到 `node:sqlite` 的 DatabaseSync 声明，覆盖匿名属性类型、Pick、泛型约束、嵌套解构与字符串计算键。普通模块出现这些写法，更新基线仍失败。
+
+`catch` 的 unknown/any 无法静态溯源，保留为识别边界。同名自定义类的数值参数方法不计入。验证在 `test/sql-inventory.test.ts`，方案、状态、生成清单和验收已同步。
+
 ## 2026-12-05：SQL 清点补齐解构识别，文件空闲页统计共用入口
 
 从 `scripts/sql-inventory.ts` 的 `visit` 读起。对象解构借出的 prepare / exec 纳入入口外调用，包括重命名和 Db 类型的函数参数解构；普通模块出现这些写法，更新基线仍会失败。入口文件自身不写入直接调用分类，统计口径保持一致。
