@@ -2,6 +2,13 @@ import { afterAll, describe, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { boot } from "../src/main.ts";
 import { stopWorker } from "../src/agents/runs.ts";
+import { all, one, run } from "../src/core/db.ts";
+import { git } from "../src/core/git.ts";
+import { createSpace } from "../src/core/spaces.ts";
+import { addMember, createApiToken, createUser } from "../src/core/users.ts";
+import { getMemory, memoryHistory, remember, supersede } from "../src/memory/store.ts";
+import { upsertSource } from "../src/sources/store.ts";
+import { pageContext, readPage, writePage } from "../src/wiki/store.ts";
 
 describe("question fields through the existing editor API", async () => {
   const fixture = testApp();
@@ -29,5 +36,101 @@ describe("question fields through the existing editor API", async () => {
     expect(next.json().asks).toEqual([ask]);
     const clear = await server.inject({ method: "PATCH", url: `/api/memories/${next.json().id}`, payload: { asks: [] } });
     expect(clear.json()).toMatchObject({ id: next.json().id, content: "核对协议版本", asks: [] });
+  });
+});
+
+describe("dedicated question replacement APIs", async () => {
+  const fixture = testApp();
+  const home = fixture.home;
+  fixture.db.close();
+  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  stopWorker();
+  afterAll(async () => { await server.close(); stopWorker(); app.db.close(); });
+  const ask = "按钮点了没有反应";
+  const nextAsk = "页面打开以后一直空白";
+
+  it("replaces and clears page questions without writing or certifying the page again", async () => {
+    const source = upsertSource(app, { spaceId: "personal", kind: "note", uri: "guide", title: "协议", text: "旧协议" });
+    const p = writePage(app, "personal", "guides/questions", { meta: { title: "协议校验", asks: [ask], updated: "2026-01-01" }, body: `检查协议 [依据](src:${source.id}#L1-L1)` });
+    upsertSource(app, { spaceId: "personal", kind: "note", uri: "guide", title: "协议", text: "新协议" });
+    const before = readPage(app, "personal", p.slug);
+    const row = one(app.db, "select updated_at from pages where id=?", p.id);
+    const cites = all(app.db, "select * from page_cites where page_id=?", p.id);
+    const writes = all(app.db, "select * from page_writes where space_id='personal' and slug=?", p.slug);
+    const runs = all(app.db, "select id from runs");
+    const commits = Number(git(app.libraryDir, ["rev-list", "--count", "HEAD"]).stdout);
+    const url = "/api/wiki/personal/asks/guides/questions";
+    const saved = await server.inject({ method: "PUT", url, payload: { asks: [nextAsk] } });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json()).toEqual({ asks: [nextAsk] });
+    expect(readPage(app, "personal", p.slug)).toMatchObject({ meta: { ...before.meta, asks: [nextAsk] }, body: before.body });
+    expect(one(app.db, "select updated_at from pages where id=?", p.id)).toEqual(row);
+    expect(all(app.db, "select * from page_cites where page_id=?", p.id)).toEqual(cites);
+    expect(pageContext(app, "personal", p.slug).sources[0].stale).toBe(true);
+    expect(all(app.db, "select * from page_writes where space_id='personal' and slug=?", p.slug)).toEqual(writes);
+    expect(all(app.db, "select id from runs")).toEqual(runs);
+    expect(Number(git(app.libraryDir, ["rev-list", "--count", "HEAD"]).stdout)).toBe(commits + 1);
+    expect(git(app.libraryDir, ["log", "-1", "--format=%s"]).stdout).toContain("改问法");
+    expect(all(app.db, "select ask from ask_vectors where target_id=?", p.id)).toEqual([{ ask: nextAsk }]);
+    expect(all(app.db, "select rowid from pages_fts where pages_fts match '空白'")).toHaveLength(1);
+    expect((await server.inject({ method: "PUT", url, payload: { asks: [] } })).json()).toEqual({ asks: [] });
+    expect(readPage(app, "personal", p.slug).meta.asks).toEqual([]);
+    expect(all(app.db, "select ask from ask_vectors where target_id=?", p.id)).toHaveLength(0);
+    expect(all(app.db, "select rowid from pages_fts where pages_fts match '空白'")).toHaveLength(0);
+    const audit = all<{ actor: string; detail: string }>(app.db, "select actor,detail from audit_events where action='wiki.asks' and target=? order by id", p.id);
+    expect(audit.map(a => [a.actor, JSON.parse(a.detail)])).toEqual([["owner", { before: 1, after: 1 }], ["owner", { before: 1, after: 0 }]]);
+  });
+
+  it("replaces and clears memory questions preserving author, review, vector and version chain", async () => {
+    const original = remember(app, { spaceId: "personal", kind: "experience", subject: "协议校验", content: "核对协议版本" });
+    const m = supersede(app, original.id, { content: "核对版本再检查声明", asks: [ask] });
+    run(app.db, "update memories set reviewed_at='2026-12-01',review_verdict='rewrite',reviewed_by='reviewer',review_note='原结论',embedding=? where id=?", new Uint8Array([1, 2, 3]), m.id);
+    const before = one<Record<string, unknown>>(app.db, "select * from memories where id=?", m.id)!;
+    const history = memoryHistory(app, m.id);
+    const count = one(app.db, "select count(*) n from memories");
+    const url = `/api/memories/${m.id}/asks`;
+    expect((await server.inject({ method: "PUT", url, payload: { asks: [nextAsk] } })).json()).toEqual({ asks: [nextAsk] });
+    expect(getMemory(app, m.id).asks).toEqual([nextAsk]);
+    const after = one<Record<string, unknown>>(app.db, "select * from memories where id=?", m.id)!;
+    expect({ ...after, asks: before.asks, updated_at: before.updated_at }).toEqual(before);
+    expect(memoryHistory(app, m.id).map(x => x.id)).toEqual(history.map(x => x.id));
+    expect(one(app.db, "select count(*) n from memories")).toEqual(count);
+    expect(all(app.db, "select rowid from memories_fts where memories_fts match '空白'")).toHaveLength(1);
+    expect((await server.inject({ method: "PUT", url, payload: { asks: [] } })).json()).toEqual({ asks: [] });
+    expect(all(app.db, "select ask from ask_vectors where target_id=?", m.id)).toHaveLength(0);
+    expect(all(app.db, "select rowid from memories_fts where memories_fts match '空白'")).toHaveLength(0);
+    const audit = all<{ actor: string; detail: string }>(app.db, "select actor,detail from audit_events where action='memory.asks' and target=? order by id", m.id);
+    expect(audit.map(a => [a.actor, JSON.parse(a.detail)])).toEqual([["owner", { before: 1, after: 1 }], ["owner", { before: 1, after: 0 }]]);
+  });
+
+  it("validates request shape and applies existing trimming, Unicode length, title and duplicate limits", async () => {
+    const p = writePage(app, "personal", "validation", { meta: { title: "协议校验" }, body: "正文" });
+    const m = remember(app, { spaceId: "personal", kind: "fact", subject: "协议校验", content: "核对协议" });
+    for (const [url, limit] of [[`/api/wiki/personal/asks/${p.slug}`, 8], [`/api/memories/${m.id}/asks`, 5]] as const) {
+      for (const payload of [{}, { asks: "文字" }, { asks: [123] }]) expect((await server.inject({ method: "PUT", url, payload })).statusCode).toBe(400);
+      const questions = ["  ABCD？  ", "abcd", "协议校验？", "短", "😀".repeat(81), "😀".repeat(4), ...Array.from({ length: 10 }, (_, i) => `如何校验协议${i}`)];
+      const result = await server.inject({ method: "PUT", url, payload: { asks: questions } });
+      expect(result.statusCode).toBe(200);
+      expect(result.json().asks).toEqual(["ABCD？", "😀".repeat(4), ...questions.slice(6)].slice(0, limit));
+    }
+  });
+
+  it("allows writers, rejects readers with 403 and hides invisible or absent targets with 404", async () => {
+    createSpace(app, { id: "team", name: "项目 A" });
+    writePage(app, "team", "guides/private", { meta: { title: "协议校验" }, body: "正文" });
+    const m = remember(app, { spaceId: "team", kind: "fact", content: "核对协议" });
+    for (const [id, role] of [["reader", "reader"], ["writer", "editor"], ["outsider", null]] as const) {
+      createUser(app, { id, name: id });
+      if (role) addMember(app, "team", id, role);
+      const headers = { authorization: `Bearer ${createApiToken(app, id, "test")}` };
+      for (const url of ["/api/wiki/team/asks/guides/private", `/api/memories/${m.id}/asks`]) {
+        const response = await server.inject({ method: "PUT", url, headers, payload: { asks: [ask] } });
+        expect(response.statusCode).toBe(role === "editor" ? 200 : role === "reader" ? 403 : 404);
+      }
+      for (const url of ["/api/wiki/team/asks/missing", "/api/memories/missing/asks"]) {
+        const response = await server.inject({ method: "PUT", url, headers, payload: { asks: [ask] } });
+        expect(response.statusCode).toBe(url.includes("wiki") && role === "reader" ? 403 : 404);
+      }
+    }
   });
 });

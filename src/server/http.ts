@@ -138,7 +138,7 @@ import { importFile, importText, importUrl } from "../sources/import.ts";
 import { readRunFile, type RunFile } from "../agents/run-file.ts";
 import { deleteSource, getSource, listSourcePaths, listSources, readSource, resolveSourceUris, sourceOutline } from "../sources/store.ts";
 import { MAX_INPUT, parserList, kindList, checkKind } from "../plugins/formats.ts";
-import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, readPage, spaceGuide, staleDetail, syncWiki, wikiNav, writePage, writeSpaceGuide } from "../wiki/store.ts";
+import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, readPage, replacePageAsks, spaceGuide, staleDetail, syncWiki, wikiNav, writePage, writeSpaceGuide } from "../wiki/store.ts";
 import { upkeepStatus } from "../wiki/upkeep.ts";
 import { mark } from "../core/loop-monitor.ts";
 import { CATEGORY_KINDS, categoryStatus, decisionStatus, decisionStatuses, findAnthropicUrl, inheritedKeyVars, keyHint, keyOf, MODEL_CACHE_MS, type ModelField, modelChoices, readKeys, noteModelAccess, readModelCache, refreshModels, setKey, testProvider, tryBackendModel } from "../core/ai-keys.ts";
@@ -1733,6 +1733,14 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const { correctionInput, createCorrection } = await import("../wiki/corrections.ts");
     return createCorrection(app, space, q(correctionInput, req.body), { userId: who(req) });
   });
+  server.put("/api/wiki/:space/asks/*", async (req) => {
+    const { space, "*": slug } = req.params as { space: string; "*": string };
+    const b = q(z.object({ asks: z.array(z.string()) }), req.body);
+    const before = readPage(app, space, slug);
+    const saved = replacePageAsks(app, space, slug, b.asks);
+    audit(app, who(req), "wiki.asks", saved.id, { before: (before.meta.asks ?? []).length, after: (saved.meta.asks ?? []).length });
+    return { asks: saved.meta.asks ?? [] };
+  });
   server.put("/api/wiki/:space/page/*", async (req) => {
     const { space, "*": slug } = req.params as { space: string; "*": string };
     const b = q(z.object({ title: z.string(), summary: z.string().optional(), kind: z.string().optional(), body: z.string(), asks: z.array(z.string()).optional(), replaceAsks: z.boolean().optional() }), req.body);
@@ -1922,6 +1930,15 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.post("/api/memories/:id/supersede", async (req) => {
     const b = q(z.object({ content: z.string().min(1), reason: z.string().optional(), asks: z.array(z.string()).optional() }), req.body);
     return supersede(app, (req.params as { id: string }).id, { content: b.content, reason: b.reason, asks: b.asks, createdBy: "user" });
+  });
+  server.put("/api/memories/:id/asks", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const b = q(z.object({ asks: z.array(z.string()) }), req.body);
+    const before = getMemory(app, id);
+    const { replaceMemoryAsks } = await import("../memory/store.ts");
+    const saved = replaceMemoryAsks(app, id, b.asks);
+    audit(app, who(req), "memory.asks", saved.id, { before: (before.asks ?? []).length, after: (saved.asks ?? []).length });
+    return { asks: saved.asks ?? [] };
   });
   server.patch("/api/memories/:id", async (req) => {
     const b = q(z.object({ content: z.string().optional(), subject: z.string().optional(), kind: z.enum(["fact", "agreement", "preference", "experience", "person", "decision"]).optional(), tags: z.array(z.string()).optional(), asks: z.array(z.string()).optional() }), req.body);
