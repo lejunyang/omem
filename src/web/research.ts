@@ -2,8 +2,8 @@ import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { HttpError, newId, now } from "../core/util.ts";
 import { OWNER, canWrite, accessibleSpaces } from "../core/users.ts";
-import { can } from "../auth/permissions.ts";
-import { getRun, createRun, addRunEvent } from "../agents/runs.ts";
+import { can, canAccessRun } from "../auth/permissions.ts";
+import { getRun, createRun, addRunEvent, runUser } from "../agents/runs.ts";
 import { queueAgentRound, refreshWork } from "../agents/agent-work.ts";
 import { type WakeTarget } from "../agents/wakes.ts";
 import { findThread } from "../agents/threads.ts";
@@ -50,10 +50,14 @@ export async function startWebResearch(app: App, input: ResearchInput & { provid
   const id = newId("wr"), at = now(), cost = p.prices.research![input.depth];
   let target: ResearchTarget = {};
   const origin = input.runId ? getRun(app, input.runId) : null;
+  if (origin && (runUser(app, origin.id) !== input.userId || !canAccessRun(app, input.userId, origin.id, "runs.view")
+    || origin.spaceId && !can(app, input.userId, "space.read", origin.spaceId)))
+    throw new HttpError(403, "调研发起运行不属于当前用户或可访问范围");
   const threadId = input.threadId ?? (origin?.input.threadId ?? origin?.input.conversationId) as string | undefined;
   if (threadId) {
     const thread = findThread(app, threadId);
-    if (!thread || thread.userId !== input.userId || thread.spaceId !== input.spaceId) throw new HttpError(403, "调研发起会话不属于当前用户和空间");
+    if (!thread || thread.userId !== input.userId || !can(app, input.userId, "space.read", thread.spaceId))
+      throw new HttpError(403, "调研发起会话不属于当前用户或可访问范围");
     target = { conversationId: threadId, ...(origin?.kind === "agent" ? { spec: String(origin.input.spec ?? "assistant"), resumeRunId: origin.id } : {}) };
   } else if (origin) target = { spec: String(origin.input.spec ?? "assistant"), resumeRunId: origin.id };
   else throw new HttpError(400, "深度调研需要发起的运行或会话，用于交回结果");

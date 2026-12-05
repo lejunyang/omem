@@ -88,6 +88,25 @@ describe("persistent research tasks", () => {
     const ctx = { app, runId: origin.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
     for (const role of ["guest", "gatekeeper"]) expect((await callTool({ ...ctx, role }, "web_research", { question: "q" })).isError).toBe(true);
   });
+  it("rejects other users' origins and inaccessible origin, conversation or report spaces before sending", async () => {
+    const { app, origin } = setup(); app.config.web.search.members = "all";
+    createUser(app, { id: "member-a", name: "User A", role: "member" });
+    createSpace(app, { id: "project-a", name: "Project A" }); addMember(app, "project-a", "member-a", "editor");
+    const memberThread = createThread(app, { spaceId: "project-a", channel: "web", userId: "member-a" });
+    const foreignThread = createThread(app, { spaceId: "project-a", channel: "web", userId: "owner" });
+    const inaccessibleThread = createThread(app, { spaceId: "personal", channel: "web", userId: "member-a" });
+    const worker = (spaceId: string, threadId: string, userId = "member-a") => createRun(app, { kind: "agent", title: "Research", spaceId, userId, input: { spec: "researcher", threadId } });
+    const f = vi.fn(async () => Response.json({ id: "remote-1" })); setWebFetchForTests(f);
+    const ctx = { app, spaceId: "project-a", spaces: ["project-a"], writable: ["project-a"], tools: new Set(["web_research"]), actor: "agent" as const, role: "researcher", userId: "member-a" };
+    for (const r of [origin, worker("project-a", memberThread.id, "owner"), worker("personal", memberThread.id), worker("project-a", foreignThread.id), worker("project-a", inaccessibleThread.id)]) {
+      const result = await callTool({ ...ctx, runId: r.id }, "web_research", { question: "Compare databases" });
+      expect(result.isError).toBe(true);
+    }
+    const valid = worker("project-a", memberThread.id);
+    const forbidden = await callTool({ ...ctx, runId: valid.id, spaceId: "personal", spaces: null, writable: undefined }, "web_research", { question: "Compare databases" });
+    expect(forbidden.isError).toBe(true);
+    expect(f).not.toHaveBeenCalled(); expect(one<{ n: number }>(app.db, "select count(*) n from web_research_tasks")!.n).toBe(0);
+  });
   it("estimates Tavily's remaining credits from research cost", async () => {
     const { app, origin } = setup("tavily"); app.config.web.search.research.perTaskUsd = 2;
     setWebFetchForTests(async () => Response.json({ request_id: "remote-1" }));
