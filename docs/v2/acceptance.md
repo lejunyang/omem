@@ -2632,6 +2632,13 @@ TraeX 与其他 ACP 的清理补验：
 11. 在含 GET、HEAD、埋点及两个不同订单号的录制中，要求取消订单须审批。核对一张草稿，显示所选请求、步骤、泛化后的接口和命中次数。选择不用后规则列表和 aad 的 `watch` 保持原样。再起草并点启用，规则排在覆盖该接口的放行规则前，`watch` 出现该主机和方法。成员调用工具或回答启用卡片应被拒绝。用例见 `test/recording-rule.test.ts`。
 12. 将 `POST ^/api/` 下正文含 `state=open` 的请求设为放行。录制取消订单，正文同时含 `state=open` 和 `intent=cancel`。分别启用不限正文的取消审批草稿、只限 `intent=cancel` 的草稿。两次重放取消请求都应得到 `approve`。在第二种配置下，去掉 `intent` 再发，仍应命中原放行规则。
 
+### 按运行的 Git 交换仓库（2026-12-05）
+
+- 临时工作区另建分支、标签和远端引用。开放交换仓库后只看到交办分支与 `omem-exchange-base`，没有 origin 配置；默认包上限 50 MB，可改为 1 MB。
+- 用真实 Git 提交并推送交办分支，工作区快进，运行事件写“云端推回 N 个提交”。推其他分支、标签、删除、强推、含 `.review-tmp/` 的历史和含 `Co-authored-by` 的提交均拒收。
+- 工作区有未提交内容或历史分叉时保留原 HEAD 和文件，记录原因；detached HEAD 干净且可快进时能导回。超过一天的残留目录在启动清理。
+- 验证：`test/run-git.test.ts`，真实 Git；未安装 Git 时跳过。
+
 ## 角色与权限（2026-11-05，docs/v2/multi-user.md 第 2 期）
 
 - 用有成员管理权限的账号读取 `GET /api/capabilities`。给测试账号分配一个项目的 reader，再向 `PUT /api/members/:id/capabilities` 提交 `{"preset":"observer","overrides":[]}`。

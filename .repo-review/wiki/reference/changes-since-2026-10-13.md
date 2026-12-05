@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：按运行的 Git 交换仓库
+
+从 `src/agents/run-git.ts` 读起。运行的交办工作区只导出工作分支和基线到数据目录里的裸仓库，`run-git-hook.ts` 生成跨平台 Node 钩子限制推送。回传提交只快进导回干净工作区；保留 origin 的现有确认推送流程。配置 `agents.cloudTools.git` 默认关，`gitMaxInputMB` 默认 50。真实 Git 验证见 `test/run-git.test.ts`，设计和验收同步到 `docs/v2/`。
+
 ## Wiki 巡检和写作分成两类，各配各的 AI（2026-12-05）
 
 - **改了什么**：AI 规则里的类别多了“Wiki 巡检”（`lint`：`wiki-lint` 运行、`wiki-linter` 角色），从“写作”里拆出来。写作类的规则（只用哪些、排除哪些、要不要只在范围里换）不再管巡检；巡检没有自己的规则时不受限，照角色的设置和省的那一组走。
