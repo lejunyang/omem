@@ -1,0 +1,118 @@
+import { describe, expect, it, vi } from "vitest";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { openSqliteFile, exec } from "../src/core/db.ts";
+import { findPostgres, withPostgres, installSchema, checkEntries, splitStatements, errorKind, renderReport } from "../scripts/sql-pg-check.ts";
+import { inspectSchema, pgType } from "../scripts/sql-pg-schema.ts";
+import { sqliteFeatures, type SqlEntry } from "../scripts/sql-inventory.ts";
+const tools = findPostgres();
+const skip = !tools ? "没找到 PostgreSQL（PATH / OMEM_PG_BIN）" : process.platform === "win32" ? "Windows 不提供此实验所需 Unix socket" : process.getuid?.() === 0 ? "initdb 拒绝 root；测试不使用 sudo" : "";
+function entry(sql: string, staticSql = true): SqlEntry {
+  return { file: "src/example.ts", line: 1, origin: "helper", sql, static: staticSql, kind: /^insert/.test(sql) ? "insert" : /^select/.test(sql) ? "select" : "other", sqlite: sqliteFeatures(sql), fragments: [], unresolved: !staticSql };
+}
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` : ""}`, () => {
+  it("元数据、真实 PREPARE 和分类链路；结束后目录及进程消失", async () => {
+    let dir = "", pid = 0;
+    await withPostgres(tools!, async pg => {
+      dir = pg.dir; pid = pg.pid;
+      const db = openSqliteFile(join(pg.dir, "fixture.sqlite"));
+      let schema;
+      try {
+        exec(db, `create table things(id integer primary key, label text default '{}', n integer check(n>=0), unique(label));
+          create index things_n on things(n) where n>0;
+          create index things_json on things(json_extract(label,'$.a'));
+          create table children(id text primary key, thing integer references things(id));
+          create view thing_names as select id,label from things;`);
+        schema = inspectSchema(db);
+      } finally { db.close(); }
+      expect(schema.tables.find(t => t.name === "things")!.primaryKey).toEqual(["id"]);
+      expect(schema.tables.find(t => t.name === "children")!.foreignKeys).toHaveLength(1);
+      expect(schema.jsonColumns).toEqual([{ table: "things", column: "label" }]);
+      expect(schema.objects.some(o => o.kind === "index" && o.sql.includes("omem_compat.json_extract"))).toBe(true);
+      await pg.psql(readFileSync(resolve("src/core/sql-dialect/compat.sql"), "utf8"), true);
+      const installed = await installSchema(pg, schema.objects);
+      expect(installed.filter(r => r.error || r.unsupported)).toEqual([]);
+      const sql = [
+        "select id from things where id=?", "select '?' as label", "select id from things indexed by things_n",
+        "select label is ? from things", "select instr(label,'a') from things", "select group_concat(id) from things",
+        "select json_extract(label,'$.a') from things", "select value from json_each('[1,2]')",
+        "select json_array_length(label) from things", "select json_valid(label) from things",
+        "select json_type(label,'$.a') from things", "select json_set(label,'$.a',1) from things",
+        "select datetime('now')", "select julianday('now')", "select * from things where label glob 'a*'",
+        "select * from things limit -1", "select rowid from things", "select label collate nocase from things",
+        "select json_extract(label,'$.a')=1 from things", "select 1+(id in (1,2)) from things",
+        "select json_set(label,?,1) from things", "select id from missing_table", "select ? is null",
+        "insert into things(id,n) values(?,1) on conflict(id) do update set n=n+1",
+        "create table accidental(id integer); insert into accidental values(1)",
+      ];
+      const additionalRules = [
+        { rule: "unixepoch", sql: "select unixepoch('now')" },
+        { rule: "date", sql: "select date('now')" },
+        { rule: "json_insert", sql: "select json_insert(label,'$.a',1) from things" },
+        { rule: "json_object", sql: "select json_object('a',1)" },
+        { rule: "json_group_object", sql: "select json_group_object(id,label) from things" },
+      ];
+      const results = await checkEntries(pg, [...sql, ...additionalRules.map(r => r.sql)].map(s => entry(s)), schema);
+      const categories = results.map(r => r.category);
+      expect(categories.slice(0, 4)).toEqual(["placeholders", "placeholders", "translated", "translated"]);
+      expect(categories.slice(4, 15).every(c => c === "semantic")).toBe(true);
+      expect(categories[15]).toBe("translated"); expect(categories[16]).toBe("semantic");
+      expect(results[18].reason).toBe("type-mismatch"); expect(results[19].reason).toBe("type-mismatch");
+      expect(results[20].category).toBe("unsupported"); expect(results[21].reason).toBe("missing-table");
+      expect(results[22].reason).toBe("ambiguity"); expect(results[23].category).toBe("translated");
+      expect(results[24].reason).toBe("unsupported-preparation");
+      for (const [i, sample] of additionalRules.entries()) {
+        const result = results[sql.length + i];
+        expect(result.category, sample.rule).toBe("semantic");
+        expect(result.translation!.rules).toContain(sample.rule);
+      }
+      expect((await pg.psql("select to_regclass('accidental') is null;", true)).stdout.trim()).toBe("t");
+      const extra = await checkEntries(pg, [entry("select * from t where t match ?"), entry("create trigger t after insert on things begin select 1; end"), entry("select ${…}", false)], schema);
+      expect(extra.map(r => r.reason)).toEqual(["全文检索", "触发器", "动态拼接"]);
+      const ordinary = await checkEntries(pg, [entry("select 1 as trigger"), entry("drop trigger old_trigger")], schema);
+      expect(ordinary.map(r => r.category)).toEqual(["placeholders", "out-of-scope"]);
+      // A few actual executions verify that compatibility helpers are implementations, not compile stubs.
+      vi.stubEnv("PGHOSTADDR", "198.51.100.1");
+      let values;
+      try { values = await pg.psql("select omem_compat.instr('abc','b'), omem_compat.glob('a*','abc'), omem_compat.json_extract('{\"a\":2}','$.a'), omem_compat.json_type('{\"a\":true}','$.a');", true); } finally { vi.unstubAllEnvs(); }
+      expect(values.stdout.trim()).toBe("2|t|2|true");
+      const patch = await pg.psql("select omem_compat.json_patch('{\"a\":{\"x\":1,\"y\":2}}','{\"a\":{\"x\":null}}') = '{\"a\":{\"y\":2}}'::jsonb;", true);
+      expect(patch.stdout.trim()).toBe("t");
+      const text = renderReport({ version: "PostgreSQL 16", date: "2026-12-05", results, schema, schemaResults: installed, durationMs: 1 });
+      expect(text).toContain("PostgreSQL 报错"); expect(text).toContain("type-mismatch");
+      expect(text).toContain("只换占位符"); expect(text).not.toContain("| version");
+    });
+    expect(existsSync(dir)).toBe(false); expect(alive(pid)).toBe(false);
+  }, 30000);
+  it("callback 抛错时也关闭实例并清理目录", async () => {
+    let dir = "", pid = 0;
+    await expect(withPostgres(tools!, async pg => { dir = pg.dir; pid = pg.pid; throw new Error("fixture failure"); })).rejects.toThrow("fixture failure");
+    expect(existsSync(dir)).toBe(false); expect(alive(pid)).toBe(false);
+  }, 30000);
+  it("收到 SIGTERM 时清理自己启动的实例", async () => {
+    const source = `import {withPostgres,findPostgres} from './scripts/sql-pg-check.ts';
+      await withPostgres(findPostgres(), async pg => { console.log(JSON.stringify({dir:pg.dir,pid:pg.pid})); process.stdin.resume(); await new Promise(()=>{}); });`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", source], { cwd: resolve("."), stdio: ["pipe", "pipe", "pipe"] });
+    const closed = once(child, "exit"); let dir = "", pid = 0;
+    try {
+      const started = await new Promise<{ dir: string; pid: number }>((resolveStart, reject) => {
+        let out = "", err = "";
+        child.stdout.on("data", chunk => { out += chunk; if (out.includes("\n")) { try { resolveStart(JSON.parse(out.trim())); } catch (e) { reject(e); } } });
+        child.stderr.on("data", chunk => { err += chunk; });
+        child.on("error", reject); child.on("exit", () => reject(new Error(err || "子进程提前退出")));
+      });
+      dir = started.dir; pid = started.pid; child.kill("SIGTERM");
+      expect((await closed)[0]).toBe(143);
+      expect(existsSync(dir)).toBe(false); expect(alive(pid)).toBe(false);
+    } finally { if (child.exitCode === null) { child.kill("SIGTERM"); await closed; } }
+  }, 30000);
+  it("发现工具、分句与类型分类不依赖全量扫描", () => {
+    expect(findPostgres({ PATH: "", OMEM_PG_BIN: join(resolve("."), "not-installed") })).toBeUndefined();
+    expect(splitStatements("select ';'; -- ;\nselect 2 /* ; */; ")).toHaveLength(2);
+    expect(pgType("INTEGER")).toBe("bigint"); expect(pgType("BLOB")).toBe("bytea"); expect(pgType("REAL")).toBe("double precision");
+    expect(errorKind({ code: "42804", message: "could not determine polymorphic type because input has type unknown" })).toBe("ambiguity");
+  });
+});
