@@ -414,6 +414,10 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
     modelNotes: Object.fromEntries(models.filter(m => m.description).map(m => [m.id, m.description!])),
   } };
   const model = models.find(m => m.id === profile.model);
+  if (req.strictSelection?.model && profile.model && !model)
+    throw new Error(`指定模型 ${profile.model} 不可用，可选：${models.map(m => m.id).join(", ") || "无"}`);
+  if (req.strictSelection?.effort && profile.effort && !model?.reasoning_efforts.includes(profile.effort))
+    throw new Error(`模型 ${profile.model ?? "默认模型"} 不支持指定思考强度 ${profile.effort}，可选：${model?.reasoning_efforts.join(", ") || "无"}`);
   const agent_config = profile.model ? { model_config: { model: profile.model, ...(profile.effort && model?.reasoning_efforts.includes(profile.effort) ? { reasoning_effort: profile.effort } : {}) } } : undefined;
   // The standing instructions open a new session; a resumed one already has them. What went is
   // reported once the session is known (a resume that fails becomes a new session).

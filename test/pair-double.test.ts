@@ -1,4 +1,7 @@
 import { setPairWatchClockForTests } from "../src/agents/pair-watch.ts";
+import { DOUBAO_SCOPES, saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
+import { confirmProbe, probeCloud } from "../src/agents/cloud-probe.ts";
+import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -126,6 +129,48 @@ describe("double through fake ACP and the real MCP bridge", async () => {
       expect(children(r.runId!, "pair-followup")).toEqual([]);
       expect(turns(key).every(t => !t.second && !t.merge)).toBe(true);
     } finally { second.env = env; }
+  });
+  it("falls back without merging when the cloud second model does not support the selected effort", async () => {
+    const cloud = agentProfileSchema.parse({ id: "cloud-second", transport: "doubao", command: "unused", model: "claude-opus", effort: "high", allowClasses: ["pair"] });
+    const webUrl = app.config.webUrl, cloudTools = app.config.agents.cloudTools;
+    app.config.agents.profiles.push(cloud);
+    app.config.webUrl = "https://8.8.8.8";
+    app.config.agents.cloudTools = { ...cloudTools, enabled: true, credentialIn: "message", backends: [cloud.id] };
+    saveDoubaoToken(app.home, { appId: "fake-double", accessToken: "fake-token", scope: DOUBAO_SCOPES.join(" "),
+      expiresAt: new Date(Date.now() + 7200_000).toISOString(), savedAt: "" });
+    const ok = (data: unknown) => new Response(JSON.stringify({ code: 0, msg: "success", data }), { headers: { "content-type": "application/json" } });
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+      if (String(url).endsWith("/models")) return ok({ models: [{ id: "claude-opus", name: "模型 A", reasoning_efforts: ["low"] }] });
+      if (String(url).endsWith("/projects") && init?.method !== "POST") return ok({ projects: [] });
+      if (init?.method === "POST") return ok({ id: "cloud-session", messages: [{ id: "cloud-question" }] });
+      if (init?.method === "DELETE") return ok({});
+      return new Response('event: text\ndata: {"id":"t1","text":"第二答：项目 A 退款需要七天。","seq":1}\n\nevent: message.completed\ndata: {}\n\n',
+        { headers: { "content-type": "text/event-stream" } });
+    });
+    setDoubaoFetchForTests(fetch);
+    try {
+      const probe = await probeCloud(app, cloud.id, async (_app, _profile, req) => ({
+        text: fakeCloudReceipt(app, req.prompt.match(/challenge\/([\w-]+)/)![1], "header"), agent: "test", stopReason: "end_turn",
+      }));
+      confirmProbe(app, cloud.id, probe.id);
+      app.config.pairing.double.ai = { profile: cloud.id, model: cloud.model, effort: cloud.effort };
+      const r = await begin("cloud-effort-unavailable");
+      const result = await waitForRun(app, r.runId!);
+      expect(result.output.answer).toContain("原回答："); expect(messages(r.conversationId)).toHaveLength(1);
+      expect((messages(r.conversationId)[0].meta.pairing as { line: string }).line).toContain("第二个回答没等到，这是第一个的回答");
+      const record = pairDouble(app, r.runId!);
+      expect(record).toMatchObject({ result: "first", reason: "second-failed", merge_run_id: null });
+      expect(record.detail).toContain("不支持指定思考强度 high");
+      const child = children(r.runId!, "pair-second")[0];
+      expect(child.status).toBe("failed"); expect(getRun(app, child.id).error).toContain("不支持指定思考强度 high");
+      expect(children(r.runId!, "pair-followup")).toEqual([]);
+      expect(fetch).toHaveBeenCalledTimes(1); expect(String(fetch.mock.calls[0][0])).toContain("/v1/models");
+      expect(turns("cloud-effort-unavailable").every(t => !t.second && !t.merge)).toBe(true);
+    } finally {
+      setDoubaoFetchForTests(null);
+      app.config.agents.profiles = app.config.agents.profiles.filter(p => p.id !== cloud.id);
+      app.config.webUrl = webUrl; app.config.agents.cloudTools = cloudTools;
+    }
   });
   it("records the second's backend-confirmed model ID in both the run and Pair summary", async () => {
     const second = app.config.agents.profiles.find(p => p.id === "second")!;
