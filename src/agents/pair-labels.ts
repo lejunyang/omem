@@ -1,8 +1,9 @@
 /** User-facing names and command aliases; storage and role ids stay stable. */
+const PAIR_NAME = "搭档";
 export const PAIR_LABELS = {
-  name: "搭档", scout: "帮查", check: "检查", checking: "在复核", scouting: "在补查",
+  name: PAIR_NAME, scout: "帮查", check: "检查", checking: "在复核", scouting: "在补查",
   followup: "先发后补", hold: "查完再发", checkHold: "先拦", supplement: "补充：", correction: "更正：",
-  revision: "核对搭档补查", settingsTitle: "搭档：帮查", checkSettingsTitle: "搭档：交卷检查",
+  revision: `核对${PAIR_NAME}补查`, settingsTitle: `${PAIR_NAME}：帮查`, checkSettingsTitle: `${PAIR_NAME}：交卷检查`,
   presets: { off: "关", frugal: "省", steady: "稳", custom: "自定义" },
 } as const;
 export const PAIR_COMMAND_ALIASES = {
