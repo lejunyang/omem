@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +17,26 @@ afterEach(() => {
 });
 
 describe("SQL 入口", () => {
+  it("录制默认关闭；打开后各入口保存去重文本，不保存绑定值", () => {
+    const dir = mkdtempSync(join(tmpdir(), "omem-sql-record-")); dirs.push(dir);
+    const file = join(dir, "queries.jsonl");
+    const source = `import {all,one,run,stmt,iterate,exec,openSqliteFile} from './src/core/db.ts';
+      const db=openSqliteFile(':memory:'); exec(db,'create table things(id integer,value text)');
+      run(db,'insert into things values(?,?)',1,'private-bound-value');
+      for(let i=0;i<3;i++) all(db,'select id from things where value=?','private-bound-value');
+      one(db,'select id from things where value=?','private-bound-value');
+      stmt(db,'select id from things').all(); [...iterate(db,'select value from things')]; db.close();`;
+    const env = { ...process.env }; delete env.OMEM_SQL_RECORD;
+    execFileSync(process.execPath, ["--input-type=module", "-e", source], { env, stdio: "pipe" });
+    expect(existsSync(file)).toBe(false);
+    execFileSync(process.execPath, ["--input-type=module", "-e", source], { env: { ...env, OMEM_SQL_RECORD: file }, stdio: "pipe" });
+    const text = readFileSync(file, "utf8"), records = text.trim().split("\n").map(line => JSON.parse(line));
+    expect(text).not.toContain("private-bound-value");
+    const queries = records.filter(r => r.kind === "sql");
+    expect(new Set(queries.map(r => r.sql)).size).toBe(queries.length);
+    expect(queries.filter(r => r.sql === "select id from things where value=?")).toHaveLength(1);
+    expect(new Set(records.filter(r => r.kind === "site").map(r => r.entry))).toEqual(new Set(["all", "one", "run", "stmt", "exec"]));
+  });
   it("文件连接不跑迁移、不改 pragma，只读连接拒绝写入", () => {
     const dir = mkdtempSync(join(tmpdir(), "omem-sql-entry-")); dirs.push(dir);
     const path = join(dir, "copy.db");
