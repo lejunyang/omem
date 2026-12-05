@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：SQL 解构与直接调用共用签名判断，补齐驱动能力借出
+
+从 `scripts/sql-inventory.ts` 的 `databaseMethod` 读起。prepare / exec 的调用和对象解构共用方法签名判断，首参接收字符串的结构类型、泛型约束及 Db 交叉类型均纳入入口外清单；正则 exec 和数值参数方法保持排除。解构借出的 isTransaction、location 和其他驱动能力沿 node:sqlite 声明识别，包含 StatementSync 的设置方法。
+
+`test/sql-inventory.test.ts` 验证这些写法被归为 other，compareBaseline 即使拿更新后的基线也失败，并验证同名非驱动属性的排除。方案、状态、验收与生成清单已同步。
+
 ## 2026-12-05：SQL 解构清点沿方法声明识别类型与计算键
 
 从 `scripts/sql-inventory.ts` 的 `sqliteMember` 和 `bindingKey` 读起。解构借出的 prepare / exec 沿方法签名回到 `node:sqlite` 的 DatabaseSync 声明，覆盖匿名属性类型、Pick、泛型约束、嵌套解构与字符串计算键。普通模块出现这些写法，更新基线仍失败。
