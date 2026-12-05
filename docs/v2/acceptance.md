@@ -56,6 +56,13 @@
 8. 检查完运行 `pgrep -u "$USER" -a postgres`，本次实例没有残留；再跑 `npm run typecheck`、相关回归和 `node scripts/sql-inventory.ts --check`。逐条 JSON 与日志只作产物，不提交。
 
 
+## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
+
+1. `node scripts/sql-pg-schema.ts` 生成 `schema/postgres/baseline.sql`、`compat.sql`、`deferred.json`；从完整迁移后的 SQLite 元数据读取，不重放 PostgreSQL 历史迁移。
+2. `npx vitest run test/sql-pg-check.test.ts --maxWorkers=2`：无 PostgreSQL 也逐字节核对基线，过期时提示重新生成命令；有 PostgreSQL 时从空库安装兼容函数和基线，零报错，rowid 唯一索引存在，FTS 占位表不存在。
+3. 核对 `deferred.json` 的 80 个最终触发器和 4 张 FTS 表，每项都有定义、模块和职责；rowid 候选引用与无法展开的动态引用单列。JSON text、整数布尔、时间文本、随机默认值、主键 NULL 差异和游标迁入约定见 external-services.md。
+4. 启动只核对版本、独立升级脚本和语义差分回归目前是设计，尚未接入服务。
+
 ## 数据库通用化第 1 步：统一入口（2026-12-05）
 
 1. 运行 `node scripts/sql-inventory.ts --check` 和 `npx vitest run test/sql-inventory.test.ts --maxWorkers=2`。普通模块直接 prepare、exec、连接、isTransaction 和其他驱动能力均为 0；新增绕过入口即使更新基线也失败，报文件、行与替代入口。专用模块清单、其中的直接调用和显式例外只减不增，新增文件与把调用转到另一文件也失败。

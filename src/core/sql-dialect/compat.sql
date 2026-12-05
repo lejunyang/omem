@@ -29,6 +29,12 @@ language sql immutable strict as $$
 $$;
 create function omem_compat.json_extract(doc text, path text) returns text
 language sql immutable strict as $$ select omem_compat.json_scalar(doc::jsonb #> omem_compat.json_path(path)) $$;
+create function omem_compat.json_numeric(doc text, path text) returns numeric
+language sql immutable strict as $$
+  select case jsonb_typeof(value) when 'number' then value::text::numeric
+    when 'boolean' then case when value='true'::jsonb then 1 else 0 end else null end
+  from (select doc::jsonb #> omem_compat.json_path(path) value) v
+$$;
 create function omem_compat.json_kind(value jsonb) returns text
 language sql immutable strict as $$
   select case jsonb_typeof(value) when 'string' then 'text' when 'boolean' then value::text
