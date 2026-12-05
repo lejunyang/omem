@@ -11,7 +11,7 @@ import { workDirOf } from "./workspaces.ts";
 import { runGitHookScript } from "./run-git-hook.ts";
 
 export type GitExchange = { runId: string; path: string; workspace: string; space: string; branch: string;
-  children: Set<ChildProcess>; stopped: boolean; importing?: Promise<void> };
+  children: Set<ChildProcess>; stopped: boolean; probe?: boolean; importing?: Promise<void> };
 const exchanges = new WeakMap<App, Map<string, Promise<GitExchange>>>();
 const BASE = "omem-exchange-base";
 const root = (app: App) => join(app.home, "git-exchange");
@@ -29,7 +29,7 @@ function live(app: App, id: string) {
 }
 
 /** Opened explicitly by a backend integration; does not change backend selection or prompts. */
-export function openRunGit(app: App, runId: string): Promise<GitExchange> {
+export function openRunGit(app: App, runId: string, probe = false): Promise<GitExchange> {
   if (!app.config.agents.cloudTools.git) throw new HttpError(404, "Git 端点未开启");
   live(app, runId);
   let active = exchanges.get(app);
@@ -47,17 +47,22 @@ export function openRunGit(app: App, runId: string): Promise<GitExchange> {
     const run = getRun(app, runId);
     const worktrees = worktreesOf(app, runId);
     const trees = worktrees.length ? worktrees : worktreesOf(app, String(run.input.continueFrom ?? runId));
-    if (trees.length !== 1) throw new HttpError(409, "Git 交换端点需要本次运行绑定一个仓库工作区");
+    if (!probe && trees.length !== 1) throw new HttpError(409, "Git 交换端点需要本次运行绑定一个仓库工作区");
     const wt = trees[0];
-    const workspace = workDirOf(wt);
-    const branch = wt.branch;
+    const workspace = probe ? join(root(app), `${runId}-probe`) : workDirOf(wt);
+    const branch = probe ? "probe/roundtrip" : wt.branch;
     if (!branch || branch === BASE) throw new HttpError(409, "工作分支未准备好或与交换基线重名");
-    await exchangeGit(workspace, ["check-ref-format", `refs/heads/${branch}`]);
-    const head = await exchangeGit(workspace, ["rev-parse", "HEAD"]);
-    const base = await exchangeGit(workspace, ["rev-parse", "--verify", `${wt.diffBase ?? wt.base}^{commit}`]);
     const path = join(root(app), `${runId}.git`);
-    const exchange: GitExchange = { runId, path, workspace, branch, space: wt.space, children: new Set(), stopped: false };
     try {
+      if (probe) {
+        await mkdir(workspace, { recursive: true, mode: 0o700 });
+        await exchangeGit(workspace, ["-c", "init.templateDir=", "init", "-b", branch]);
+        await exchangeGit(workspace, ["-c", "core.hooksPath=", "-c", "user.name=omem-probe", "-c", "user.email=probe@example.com", "commit", "--allow-empty", "-m", "Git 往返探测基线"]);
+      }
+      await exchangeGit(workspace, ["check-ref-format", `refs/heads/${branch}`]);
+      const head = await exchangeGit(workspace, ["rev-parse", "HEAD"]);
+      const base = probe ? head : await exchangeGit(workspace, ["rev-parse", "--verify", `${wt.diffBase ?? wt.base}^{commit}`]);
+      const exchange: GitExchange = { runId, path, workspace, branch, space: probe ? run.spaceId ?? "personal" : wt.space, probe, children: new Set(), stopped: false };
       await mkdir(root(app), { recursive: true, mode: 0o700 });
       // No template hooks, remotes, tags or other workspace refs are copied.
       await exchangeGit(root(app), ["-c", "init.templateDir=", "init", "--bare", path]);
@@ -75,6 +80,7 @@ export function openRunGit(app: App, runId: string): Promise<GitExchange> {
       return exchange;
     } catch (error) {
       await rm(path, REMOVE);
+      if (probe) await rm(workspace, REMOVE);
       throw error;
     }
   })();
@@ -138,6 +144,7 @@ export async function closeRunGit(app: App, runId: string) {
     }));
     await exchange.importing;
     await rm(exchange.path, REMOVE);
+    if (exchange.probe) await rm(exchange.workspace, REMOVE);
   }
   if (active?.get(runId) === opening) active.delete(runId);
 }

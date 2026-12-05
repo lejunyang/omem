@@ -15,7 +15,7 @@ import type { AgentEvent, AgentRequest, AgentResult } from "./types.ts";
 
 type Access = { mode: "header" | "url"; url: string; level?: number; identity?: { authenticator: string } | null; probeId?: string };
 export type CloudGitAccess = "none" | "read" | "write";
-type Grant = { ctx: ToolContext; runId: string; profile: AgentProfile; access: Access; hash: string; expires: number; limit: number; session?: string; git: CloudGitAccess; failure?: string; stop?: () => void };
+type Grant = { ctx: ToolContext; runId: string; profile: AgentProfile; access: Access; hash: string; expires: number; limit: number; session?: string; git: CloudGitAccess; probe?: boolean; failure?: string; stop?: () => void };
 const grants = new Map<string, Grant>();
 const watched = new WeakSet<App>();
 const hash = (secret: string) => createHash("sha256").update(secret).digest("hex");
@@ -82,11 +82,20 @@ export function issueCloudCredential(app: App, profile: AgentProfile, ctx: ToolC
   const access = cloudAccess(app, profile, undefined, ctx.userId ?? OWNER);
   if (!ctx.runId || !access.mode) throw new HttpError(403, access.reason ?? "缺少对应的云端运行");
   if (!one(app.db, "select 1 from runs where id=? and status='running'", ctx.runId)) throw new HttpError(403, "运行已结束");
+  return issue(app, profile, ctx, access, options);
+}
+
+/** A short-lived Git-only grant after the probe has verified the token owner and independent identity. */
+export function issueCloudProbeCredential(app: App, profile: AgentProfile, ctx: ToolContext, access: Access) {
+  return issue(app, profile, { ...ctx, tools: new Set() }, access, { git: "write" }, true);
+}
+
+function issue(app: App, profile: AgentProfile, ctx: ToolContext, access: Access, options: { git?: CloudGitAccess; session?: string }, probe = false) {
   const git = options.git ?? "none";
   const cfg = app.config.agents.cloudTools;
-  const g: Grant = { ctx: { ...ctx, itemDiscoverySpaces: undefined, tools: access.level === 2 ? new Set(ctx.tools) : new Set(cfg.tools.filter(t => ctx.tools?.has(t))) },
-    runId: ctx.runId, profile, access, hash: "", expires: Date.now() + cfg.ttlMinutes * 60000, limit: cfg.maxCalls,
-    session: options.session, git };
+  const g: Grant = { ctx: { ...ctx, itemDiscoverySpaces: undefined, tools: (access.level ?? 0) >= 2 ? new Set(ctx.tools) : new Set(cfg.tools.filter(t => ctx.tools?.has(t))) },
+    runId: ctx.runId!, profile, access, hash: "", expires: Date.now() + (probe ? 120000 : cfg.ttlMinutes * 60000), limit: cfg.maxCalls,
+    session: options.session, git, probe };
   if (!watched.has(app)) {
     watched.add(app);
     app.events.on("event", event => {
@@ -109,7 +118,7 @@ function credential(app: App, secret: string) {
 
 /** L1 uses its run ticket; L2 adds independent identity to the shared live run binding. */
 export function validateCloudGitIdentity(app: App, g: Grant, space?: string, identity?: BearerIdentity) {
-  if (g.access.level === 2 && (!identity || identity.userId !== (g.ctx.userId ?? OWNER) ||
+  if ((g.access.level ?? 0) >= 2 && (!identity || identity.userId !== (g.ctx.userId ?? OWNER) ||
     identity.expiresAt !== null && identity.expiresAt <= Date.now() || identity.provider !== g.access.identity?.authenticator)) throw new HttpError(403, "运行票与独立身份不匹配：需要本轮用户的有效身份凭据");
   const userId = g.ctx.userId ?? OWNER;
   if (!activeUser(findUser(app, userId)) || runUser(app, g.runId) !== userId) throw new HttpError(403, "凭据与运行身份不匹配或成员已停用");
@@ -166,7 +175,7 @@ export async function cloudTurn(app: App, profile: AgentProfile, ctx: ToolContex
       url: access.url + "/api/tools", headers: { Authorization: "Bearer " + secret },
     };
     const turn = { ...req, signal: req.signal ? AbortSignal.any([req.signal, controller.signal]) : controller.signal, mcp: undefined, extraMcp: undefined };
-    if (access.level === 2) {
+    if ((access.level ?? 0) >= 2) {
       const source = cloudIdentitySources().find(s => s.authenticator === access.identity?.authenticator)!;
       const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
       const connection = `\n\n## 本轮连接（仅用于请求，不要复述）\nOMEM_URL=${quote(access.url)} OMEM_RUN_TICKET=${quote(secret)} OMEM_AUTH_CMD=${quote(source.command)} npx -y @omem-ai/cli@${packageVersion()} tool <工具> '<参数>'`;
@@ -205,7 +214,8 @@ export async function cloudTurn(app: App, profile: AgentProfile, ctx: ToolContex
 
 function current(g: Grant) {
   const { app } = g.ctx;
-  const access = cloudAccess(app, g.profile, undefined, g.ctx.userId ?? OWNER);
+  const access = g.probe ? g.access : cloudAccess(app, g.profile, undefined, g.ctx.userId ?? OWNER);
+  if (g.probe && Date.now() >= g.expires) throw new HttpError(403, "探测凭据已过期");
   if (g.failure || !grants.has(g.hash) || access.url !== g.access.url || access.mode !== g.access.mode || access.level !== g.access.level || access.probeId !== g.access.probeId ||
     !one(app.db, "select 1 from runs where id=? and status='running'", g.runId))
     throw new HttpError(403, "本轮授权已结束，请停止重试");
@@ -235,7 +245,7 @@ export async function cloudRequest(app: App, secret: string, mode: Access["mode"
       g.stop?.();
       throw error;
     }
-    if (identity && g.access.level === 2) cloudIdentityRenewed(app, g.profile, identity);
+    if (identity && (g.access.level ?? 0) >= 2) cloudIdentityRenewed(app, g.profile, identity);
     if (!remaining(g)) throw new HttpError(429, "本次运行的调用次数已用完，请停止重试");
   } catch (e) {
     const reason = logFailure(g, (e as Error).message);
@@ -247,7 +257,7 @@ export async function cloudRequest(app: App, secret: string, mode: Access["mode"
   run(app.db, `insert into cloud_tool_usage(run_id,calls,at) values(?,1,?) on conflict(run_id)
     do update set calls=calls+1,at=excluded.at`, g.runId, new Date().toISOString());
   const user = g.ctx.userId ?? OWNER;
-  const tools = g.access.level === 2 ? new Set(g.ctx.tools) : new Set(app.config.agents.cloudTools.tools.filter(t => g.ctx.tools?.has(t)));
+  const tools = (g.access.level ?? 0) >= 2 ? new Set(g.ctx.tools) : new Set(app.config.agents.cloudTools.tools.filter(t => g.ctx.tools?.has(t)));
   const id = randomUUID();
   const input = JSON.stringify(args ?? {});
   const title = sanitized(name ?? "/api/tools").slice(0, 80);

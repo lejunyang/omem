@@ -38,7 +38,7 @@ export function backendCapabilities(profile: Pick<AgentProfile, "transport"> & P
   if (profile.transport === "doubao-cli" && profile.command && doubaoFeatures({ command: profile.command, args: profile.args ?? [], peer: profile.peer }).acp) return { ...local, protectedCommands: false };
   if (profile.transport === "doubao" && app) {
     const access = cloudCapability(app, profile as AgentProfile, userId);
-    if (access.mode) return { ...transports.doubao, omemAccess: access.level === 2 ? "cloud-cli" : "http", cloudHttp: access.mode };
+    if (access.mode) return { ...transports.doubao, omemAccess: (access.level ?? 0) >= 2 ? "cloud-cli" : "http", cloudHttp: access.mode };
   }
   return transports[profile.transport];
 }
