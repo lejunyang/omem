@@ -22,7 +22,7 @@ import { clearPersonSessions } from "./person-sessions.ts";
  */
 export type ThreadSettings = {
   /** Only this conversation; enabled explicitly overrides the global scout switch. */
-  pairing?: { watch?: { enabled: boolean }; scout?: { enabled: boolean; deliver?: "hold" | "followup" }; check?: { enabled: boolean; deliver?: "hold" | "followup" } };
+  pairing?: { double?: { pendingFor: string | null }; watch?: { enabled: boolean }; scout?: { enabled: boolean; deliver?: "hold" | "followup" }; check?: { enabled: boolean; deliver?: "hold" | "followup" } };
   /** Agent spec that answers in this thread instead of the assistant. */
   spec?: string;
   /** Backend agent profile override (codex, claude…). */

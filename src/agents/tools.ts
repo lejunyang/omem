@@ -1,3 +1,4 @@
+import { pairMergeSchema } from "./pair-doubles.ts";
 import { pairLookSchema } from "./pair-looks.ts";
 import { pairVerdictSchema } from "./pair-checks.ts";
 import { recordSearch, recordSearchOpen } from "../search/search-log.ts";
@@ -1387,11 +1388,11 @@ def({
       now: `${new Intl.DateTimeFormat("zh-CN", { timeZone: tz, dateStyle: "full", timeStyle: "short" }).format(new Date())}（${tz}）`,
       routing: ctx.app.config.agents.routing,
       devices: await (await import("./work-device.ts")).workDevices(ctx.app,ctx.userId ?? OWNER),
-      note: "limit 为 0 的模型本人不想自动使用，不要选；带 unavailable 的模型现在用不了（额度用完、到了每天的上限、刚出过故障），也不要选；today 是今天已用/本人设的每天上限。modelNotes 是后端对各模型的说明（可能写着限额）。quota 是账号的套餐额度：windows 里 used 是已用百分比，resetsIn 是多久后重置，perDayLeft 是周额度剩下的平均到距重置的每一天（%/天）；有 avoid 的账号快用完了，同样合适时选别的。doubao 没有 omem 工具，只用于把材料原文写进任务的纯调研和写作。只需更多模型空位时，dispatch_work 指定 device 用 borrow；需要对方的仓库、目录或登录时用 remote。devices 只列在线设备的后端空位和仓库空间名称。候选说明里写了时段的，按 now 对照。replay28d 是夜间复盘近 28 天的单变量对比（type 题型，vs 对照的模型，w/t/l 胜/平/负，tokens 上下文峰值之比），样本小，只作参考。",
+      note: "limit 为 0 的模型本人不想自动使用，不要选；带 unavailable 的模型现在用不了（额度用完、到了每天的上限、刚出过故障），也不要选；today 是今天已用/本人设的每天上限。modelNotes 是后端对各模型的说明（可能写着限额）。quota 是账号的套餐额度：windows 里 used 是已用百分比，resetsIn 是多久后重置，perDayLeft 是周额度剩下的平均到距重置的每一天（%/天）；有 avoid 的账号快用完了，同样合适时选别的。soft 为真表示额度用完后仍能用、只是排队靠后；loads 是各模型的负载，loadStale 为真或数值为 null 表示读数过期、负载未知，负载高同样合适时选别的。doubao 没有 omem 工具，只用于把材料原文写进任务的纯调研和写作。只需更多模型空位时，dispatch_work 指定 device 用 borrow；需要对方的仓库、目录或登录时用 remote。devices 只列在线设备的后端空位和仓库空间名称。候选说明里写了时段的，按 now 对照。replay28d 是夜间复盘近 28 天的单变量对比（type 题型，vs 对照的模型，w/t/l 胜/平/负，tokens 上下文峰值之比），样本小，只作参考。",
       backends: backends.filter((p) => p.installed && choosable.has(p.id) && (!a.profile || p.id === a.profile)).map((p) => {
         const probe = probeFor(ctx.app, mine(p));
         const q = quota.quotaView(ctx.app, mine(p));
-        return { id: p.id, name: p.name, ...(ctx.userId && { memberAccount: memberBackendAccountView(ctx.app, ctx.userId, p) }), transport: p.transport, tools: p.transport !== "doubao", model: p.model, effort: p.effort, backendLimit: backendLimitOf(ctx.app, p), models: models(p), queue: queueReport(ctx.app, mine({ ...p, model: undefined })), efforts: probe?.effortsByModel ?? probe?.efforts, ...(probe?.modelNotes ? { modelNotes: probe.modelNotes } : {}), ...(q ? { quota: { plan: q.plan, windows: q.windows, ...(q.avoid ? { avoid: q.avoid } : {}), ...(q.error && !q.windows.length ? { error: q.error } : {}) } } : {}) };
+        return { id: p.id, name: p.name, ...(ctx.userId && { memberAccount: memberBackendAccountView(ctx.app, ctx.userId, p) }), transport: p.transport, tools: p.transport !== "doubao", model: p.model, effort: p.effort, backendLimit: backendLimitOf(ctx.app, p), models: models(p), queue: queueReport(ctx.app, mine({ ...p, model: undefined })), efforts: probe?.effortsByModel ?? probe?.efforts, ...(probe?.modelNotes ? { modelNotes: probe.modelNotes } : {}), ...(q ? { quota: q } : {}) };
       }),
     });
   },
@@ -2416,6 +2417,16 @@ def({
       "select text from messages where run_id = ? and role = 'assistant' order by created_at desc limit 1", id)?.text) : undefined;
     const answer = originalAnswer ? `回答全文：\n${originalAnswer}\n` : "";
     return `${progress ? `飞书进度投递：${JSON.stringify(progress)}\n` : ""}${thinking ? `思考气泡投递（独立于任务状态）：${JSON.stringify(thinking)}\n` : ""}运行 ${r.id} [${r.kind}/${r.status}] ${r.title}\n输出：${truncate(JSON.stringify(r.output, null, 1), 3000)}\n${r.error ? "错误：" + r.error + "\n" : ""}${findingText}${outcomeText}${childText}${live ? `${live}\n` : ""}${callDirectory}${runSteps(events, r.status)}${answer}最后的说明：\n${truncate(text.slice(-3000), 3000)}`;
+  },
+});
+
+def({
+  name: "pair_merge",
+  description: "Pair 双答合成交摘要：一致、只有一边有、矛盾、已核对、留给本人各几点。完整最终回答照常输出。",
+  schema: pairMergeSchema,
+  handler: async (ctx, a) => {
+    const { addPairMerge } = await import("./pair-doubles.ts");
+    return addPairMerge(ctx, a);
   },
 });
 

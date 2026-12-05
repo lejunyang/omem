@@ -65,6 +65,38 @@ Agent 仍是理解、调查、写作和编码的主体。语音、决策、图�
 
 目录条目的 `quota` 声明只读命令、参数和字段路径，`quota-command.ts` 将输出映射为带 `model` / `models` 的 `QuotaWindow`，接入既有 `quotaAvoid`。模型名单来自目录，运行时不按后端名或模型名分支。声明同样供受信任插件使用，读取继承账号环境、账号沙箱和网络策略，限 20 秒、1 MiB；失败保留上次窗口和错误。只在提供方报出每日窗口的模型上使用额度避让。
 
+### 软额度与模型负载（2026-12-05）
+
+TraeX 的每日额度是软额度：用完后仍能请求，只是排队优先级变低。目录条目在 `quota` 上写 `soft: true`，映射里再加 `loadPercent`、`queueSize`、`outQpm`、`totalQpm` 四个字段路径（TraeX 取 `business_metadata.load` 下的 `load_percent`、`queue_size`、`out_qpm`、`total_qpm`）。负载按模型存进同一份额度快照的 `loads`，单独记 `loadReadAt`；某个模型没有额度窗口时也照样留下负载。插件声明的后端写法相同。
+
+**读取与新鲜度**
+
+- 自动选型（`chooseAI`）、角色运行（`runRole`）和对话的每一轮在挑模型前，各对候选里声明了负载映射的账号刷新一次（`refreshLoads`）。自动选型直接刷新参与决策的候选，包括未限定 `use` 的自定义组和 `use` 指定组，再生成各组的状态说明。同一账号同时只跑一条命令。
+- 读数超过 `agents.capacity.loadMaxAgeMinutes`（默认 3 分钟）就按“负载未知”处理，界面上数值显示为空。
+- 读取失败时保留上次的额度窗口和负载读取时间，过一个新鲜度间隔再试，不走只读额度时的 6 小时退避。
+
+**阈值**（都可在 `quotaBySource.<来源>` 下按账号覆盖）
+
+| 配置 | 默认 | 作用 |
+| --- | --- | --- |
+| `loadMaxAgeMinutes` | 3 | 负载读数多久内算数 |
+| `softQuotaLoadBelow` | 80 | 软额度用完后，负载低于它照常用 |
+| `loadAvoidAbove` | 100 | 负载达到它，有备选时排到后面；也用来解除或延长排队冷却 |
+
+**规则的先后**
+
+1. 后端故障、上游错误、手动停用、因反复排队的每日避让、硬额度用完：照旧，负载不改变它们。
+2. 排队超时后的 15 分钟冷却：只有读取时间晚于这次超时的负载读数才改它。低于 `loadAvoidAbove` 立刻解除；仍然不低于时，从这次读数起再冷却 15 分钟。
+3. 负载不低于 `loadAvoidAbove`：有备选时排到后面（`acquire`、分组顺序、对话首选与故障后的备选链都一样，点名的 AI 在允许换的范围内也让），换模型的提示和选型记录写“某模型负载 N%，排队可能很久”；只剩它一个时照常用。空位选择和分组排序共用 `capacity.ts` 的 `pressureRank`：正常 0、额度紧张 1、高负载 2、故障 3；分组不可用为 4，时段和满员仍为 1。
+4. 软额度用完：负载低于 `softQuotaLoadBelow` 照常用；负载在两个阈值之间或未知时，按“额度快用完”排在后面，原因写“额度用完·负载 N%”或“额度用完·负载未知”。
+5. 硬额度（没写 `soft` 的）：用完和快用完的判断不变，低负载不会让它变得可用。
+
+组里标了“额度充足时才用”（`quota: ok`）的项和成员借用本人登录的判断只看账号额度本身（`quotaPressure().plan`）。负载属于模型，换个账号也一样忙，所以负载高时这些项仍算可用，只是排到后面。
+
+自动选型交给决策模型的各组说明后面带上候选的现状（额度用完、负载、排队人数、QPM，或“负载未知”），选型记录里被排除的候选写同样的原因。
+
+**接口字段**：额度视图（`GET /api/ai/policy` 的 `backends[].quota`、`GET /api/agents/load` 的 `quota[]`、`list_ai_backends` 的 `quota`、`peer call <设备> agents`）新增 `soft`、`loads`（`[{ model, loadPercent, queueSize, outQpm, totalQpm }]`，过期时数值为 `null`）、`loadReadAt` 和 `loadStale`。
+
 ## 按后端选择自身完全访问
 
 `agents.backendFullAccess: string[]` 保存后端的 source。列出的 ACP 后端在本人和成员的可写运行（`allowWrites: true`）中，选择它自身的完全访问模式，运行状态沿用“完全访问”。同 source 的后端别名同样适用。

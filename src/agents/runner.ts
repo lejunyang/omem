@@ -38,7 +38,7 @@ import { NetworkUnavailableError, networkReason, refreshForRun } from "./network
 import { acquire, hasRoom, choosableProfiles, clearDown, dailyCapReached, downReason, excluded, isModelQuotaMessage, isQuotaMessage, markOutOfQuota, ModelUnavailableError, noteFailure, outOfQuotaUntil, sourceOf } from "./capacity.ts";
 import type { RunClass } from "./run-classes.ts";
 import { aiLabel, candidateProfiles, routingCandidates, candidateWhen, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChoiceRecord, type ChooseResult, type ChooseScene, type OrderSource } from "./choose-ai.ts";
-import { quotaAvoid, quotaPressure } from "./quota.ts";
+import { loadAvoid, quotaAvoid, quotaPressure, refreshLoads } from "./quota.ts";
 import { catalogEntry, installHint, PluginBackendUnavailable, pluginBackendStatus, referencedPluginProfiles } from "./catalog.ts";
 import { cloudAccess } from "./cloud-probe.ts";
 import { cloudToolGuide } from "./cloud-tools.ts";
@@ -46,7 +46,7 @@ import { backendCapabilities, hasHostTools, prefersProtectedCommands, protectedC
 import { DOUBAO_CLI_INSTALL, DOUBAO_TOOL_NOTE, doubaoFeatures } from "./doubao-cli.ts";
 import { dropUnavailable, issueToolToken, onToolTokenRevoked, revokeToolToken, toolList } from "./tools.ts";
 import { runSetupFault } from "../core/run-setup.ts";
-import { agentRunError, aiUsageText, isAgentRunError, type AgentEvent, type AgentResult, type InstructionParts, type McpAccess } from "./types.ts";
+import { agentRunError, aiUsageText, isAgentRunError, type AgentEvent, type AgentRequest, type AgentResult, type InstructionParts, type McpAccess } from "./types.ts";
 import { nameForOthers, OWNER, personalSpaceId, scopeFor, userName } from "../core/users.ts";
 import { pluginSourceSpaces } from "../plugins/registry.ts";
 import { trimTools } from "../auth/tools.ts";
@@ -66,7 +66,7 @@ import { accountBlocked, accountPolicy, accountFor, isAiMember, memberAccountPla
 import { memberAi } from "./member-ai.ts";
 import { memberOrderCandidates, memberRunOrder, QUIET_MEMBER_KINDS, selectMemberRunAccount } from "./member-run-ai.ts";
 import { aiLoginWait } from "./credential-wait.ts";
-import { addRunEvent, ResumeRunAt, runUser, stoppedMeanwhile } from "./runs.ts";
+import { addRunEvent, getRun, ResumeRunAt, runUser, stoppedMeanwhile } from "./runs.ts";
 import type { CodingRecovery } from "./code-recovery.ts";
 import { SandboxStartError } from "./spawn.ts";
 import { canonical, runAccess, under } from "./own-sandbox.ts";
@@ -335,6 +335,10 @@ export async function lessonsForTask(app: App, input: LessonInput) {
 }
 
 export type RoleRunInput = {
+  /** Use the initiating conversation scene for an independent answer with the same role. */
+  scene?: InstructionScene;
+  /** Confine a comparison to omem tools, including when a profile has read-only extra servers. */
+  noExtraMcp?: boolean;
   borrow?: { device: string; backend: string };
   boardAccess?: "read" | "write";
   itemTakeoverRead?: boolean;
@@ -352,6 +356,8 @@ export type RoleRunInput = {
   noQueue?: boolean;
   /** An observer already resolved identity, AI policy and capacity without waiting. */
   selectedProfile?: AgentProfile;
+  /** Require the backend to honor this turn's selected model and thinking level. */
+  strictSelection?: AgentRequest["strictSelection"];
   /** Which choice setting applies when nothing pins the AI (choose-ai.ts): a rule's run, or any other task (the default). */
   choose?: ChooseScene;
   role: RoleName;
@@ -401,6 +407,9 @@ export type RoleRunInput = {
   preCheck?: boolean;
   /** The check's name when it is not the role's or spec's own: a second look by another model (`<check>@复看`, code-overlap.ts). */
   checkName?: string;
+  /** Distinct phases of one role must not claim each other's turns. */
+  hostSlot?: string;
+  stageKey?: string;
   /** Hand-in tools this run gets on top of its role's (and after a review run is cut to read-only): a task-driven delegation's plan_tasks, verify_tasks… */
   addTools?: string[];
   /** Running as review-lead of a delegation round: read-only tools plus rule_review. */
@@ -556,7 +565,7 @@ export function recordIsolation(app: App, runId: string | null, userId: string, 
   const choice = selectedMemberAccount(profile);
   if (choice) {
     if (!isAiMember(app, userId)) throw new Error("成员已停用");
-    if (choice.holder === OWNER && choice.use !== "shared" && (outOfQuotaUntil(app, profile) || quotaPressure(app, profile).reason || choice.use === "owner" && memberAccountPlan(app, userId, profile).kind !== "ready"))
+    if (choice.holder === OWNER && choice.use !== "shared" && (outOfQuotaUntil(app, profile) || quotaPressure(app, profile).plan || choice.use === "owner" && memberAccountPlan(app, userId, profile).kind !== "ready"))
       throw new MemberOwnerQuotaChanged("本人额度刚变紧张，需要改用成员的 AI 账号");
     if (runId) addRunEvent(app, runId, "status", { text: choice.reason, account: { ...choice, profile: profile.id } });
   }
@@ -616,7 +625,7 @@ export function sandboxKind(input: { scene?: { kind?: string }; reviewCheck?: bo
 
 export function prepareRun(
   app: App,
-  input: { actor: Actor; browser?: import("../remote/browser-tools.ts").BrowserOrigin; investigationTools?: readonly string[]; itemTakeoverRead?: boolean; boardAccess?: "read" | "write"; scene?: InstructionScene; awarenessNote?: (withTools: boolean) => string; profile?: AgentProfile; spaceId: string; spaces?: string[] | null; alsoRead?: string[]; readScope?: string[]; runId: string | null; cwd?: string; profileId?: string; userId?: string; model?: string; effort?: string; lark?: LarkAccess; shadow?: { parentRunId: string | null }; denyTools?: string[]; reviewCheck?: boolean; checkName?: string; guestTurn?: boolean; guestSenderId?: string; reviewLead?: boolean; addTools?: string[]; lessons?: string; recallNote?: string; lessonIds?: string[]; replay?: ReplayArm; fullAccess?: boolean; worktrees?: WorktreeRef[]; reviewTrees?: WorktreeRef[]; worktreeAccess?: "read" | "commit"; inbox?: string },
+  input: { actor: Actor; noExtraMcp?: boolean; browser?: import("../remote/browser-tools.ts").BrowserOrigin; investigationTools?: readonly string[]; itemTakeoverRead?: boolean; boardAccess?: "read" | "write"; scene?: InstructionScene; awarenessNote?: (withTools: boolean) => string; profile?: AgentProfile; spaceId: string; spaces?: string[] | null; alsoRead?: string[]; readScope?: string[]; runId: string | null; cwd?: string; profileId?: string; userId?: string; model?: string; effort?: string; lark?: LarkAccess; shadow?: { parentRunId: string | null }; denyTools?: string[]; reviewCheck?: boolean; checkName?: string; guestTurn?: boolean; guestSenderId?: string; reviewLead?: boolean; addTools?: string[]; lessons?: string; recallNote?: string; lessonIds?: string[]; replay?: ReplayArm; fullAccess?: boolean; worktrees?: WorktreeRef[]; reviewTrees?: WorktreeRef[]; worktreeAccess?: "read" | "commit"; inbox?: string },
 ): PreparedRun {
   const userId = input.userId ?? runUser(app, input.runId);
   const spec = "spec" in input.actor ? input.actor.spec : null;
@@ -879,7 +888,7 @@ export function prepareRun(
     } },
     // Its own MCP servers: the ones written into the profile, and the ones it names from the owner's list
     // (mcp-servers.ts) — those only on the owner's own runs, since they carry the owner's keys.
-    extraMcp: (input.boardAccess && profile.peer) || input.reviewCheck || input.reviewLead || (roleName === "front-desk" || roleName === "tab-organizer" || roleName === "pair-scout" || roleName === "pair-checker") ? {} : extraMcpFor({ ...(guest || userId !== OWNER ? {} : mcpServersFor(app, spec ? spec.mcpServers : (roleOverlay(app, roleName).mcp ?? []))), ...(spec?.mcp ?? {}) }, readOnly),
+    extraMcp: (input.boardAccess && profile.peer) || input.noExtraMcp || input.reviewCheck || input.reviewLead || (roleName === "front-desk" || roleName === "tab-organizer" || roleName === "pair-scout" || roleName === "pair-checker") ? {} : extraMcpFor({ ...(guest || userId !== OWNER ? {} : mcpServersFor(app, spec ? spec.mcpServers : (roleOverlay(app, roleName).mcp ?? []))), ...(spec?.mcp ?? {}) }, readOnly),
     allowWrites,
     modes: readOnly ? ["read-only", "default", "plan"] : spec ? (spec.writes ? ["acceptEdits", "default"] : ["read-only", "default", "plan"]) : role!.modes,
     label: spec ? spec.name : roleName,
@@ -1094,6 +1103,14 @@ export function handInTools(input: Pick<RoleRunInput, "reviewLead" | "reviewChec
 }
 
 export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec; userId?: string }): Promise<AgentResult & { profileId: string; ai: { profile: string; model?: string; effort?: string } }> {
+  if (!input.stageKey || !input.runId) return runRoleOnce(app, input);
+  const { stageResult } = await import("./stage-results.ts");
+  return stageResult({ app, run: getRun(app, input.runId), signal: input.signal ?? new AbortController().signal,
+    event: (type, data) => input.onEvent ? input.onEvent({ ...data as AgentEvent, type } as AgentEvent) : addRunEvent(app, input.runId!, type, data),
+  }, input.stageKey, input.spec?.name ?? input.role, () => runRoleOnce(app, { ...input, hostSlot: input.hostSlot ?? input.stageKey }));
+}
+
+async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; userId?: string }): Promise<AgentResult & { profileId: string; ai: { profile: string; model?: string; effort?: string } }> {
   input = { ...input, userId: input.userId ?? runUser(app, input.runId) };
   await refreshForRun(app);
   const row = input.runId ? one<{ kind: RunKind; input: string; parent_id: string | null }>(app.db, "select kind, input, parent_id from runs where id = ?", input.runId) : undefined;
@@ -1102,6 +1119,40 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
     input.worktreeAccess || input.reviewCheck || input.reviewLead || input.preCheck || input.role === "coder" ||
     runKind === "code" || runKind === "review" || runKind === "study-trial" || runKind === "peer-trial");
   const actor: Actor = input.spec ? { spec: input.spec } : { role: input.role };
+  const hostSlot = input.runId && !input.shadow && !input.replay ? { runId: input.runId, slot: input.hostSlot ?? input.checkName ?? input.spec?.name ?? input.role } : undefined;
+  if (hostSlot) {
+    const { pendingCloudTurn } = await import("./dispatch.ts");
+    const cloud = pendingCloudTurn(app, hostSlot.runId, hostSlot.slot);
+    const cloudProfile = cloud && allProfiles(app.config).find(p => p.id === cloud.profileId);
+    if (cloud && cloudProfile) {
+      takeRestart(app, hostSlot.runId);
+      const result = await runBackend(app, { ...cloudProfile, model: cloud.model, effort: cloud.effort }, { cwd: input.cwd ?? app.home, runId: input.runId, hostSlot: hostSlot.slot, prompt: "", signal: input.signal, persistSession: input.persistSession }, input.onEvent ?? (() => {}));
+      return { ...result, profileId: cloud.profileId, ai: { profile: cloud.profileId, model: cloud.model, effort: cloud.effort } };
+    }
+    const { heldHost, claimHost } = await import("./hosted.ts");
+    const held = heldHost(app, hostSlot);
+    const profile = held && allProfiles(app.config).find(p => p.id === held.profile_id);
+    if (held && profile) {
+      const ai = held.ai ? JSON.parse(held.ai) as { model: string | null; effort: string | null } : { model: profile.model, effort: profile.effort };
+      const prep = prepareRun(app, { ...input, actor, profile: { ...profile, model: ai.model ?? undefined, effort: ai.effort ?? undefined } });
+      const attached = await claimHost(app, hostSlot, held.profile_id, prep.cwd, prep.mcp.token);
+      if (attached) {
+        takeRestart(app, hostSlot.runId);
+        const { openAcp } = await import("./acp.ts");
+        try {
+          const handle = await openAcp(prep.profile, {
+            app, host: hostSlot, attached, cwd: prep.cwd, mcp: prep.mcp, workspace: prep.workspace,
+            ownSandbox: prep.isolation.box, signal: input.signal,
+          }, input.onEvent ?? (() => {}));
+          try {
+            const result = await handle.prompt("", input.onEvent ?? (() => {}), input.signal);
+            return { ...result, profileId: profile.id, ai: { profile: profile.id, model: ai.model ?? undefined, effort: ai.effort ?? undefined } };
+          } finally { handle.close(); }
+        } finally { revokeToolToken(prep.token); }
+      }
+      revokeToolToken(prep.token);
+    }
+  }
   const scope = actorScope(app, actor, input.reviewCheck || input.reviewLead ? "review" : runKind);
   const runInput = json<{ ai?: Execution; turnContext?: unknown; conversationId?: string; threadId?: string; ownAccountOnly?: boolean }>(row?.input ?? "{}", {});
   const ownAI = input.ownAI || runKind === "code" || runKind === "review";
@@ -1221,6 +1272,11 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
     }
   }
   const borrowed = input.borrow;
+  if (!borrowed) {
+    const current = resolveRunProfile(app, { ...input, actor });
+    await refreshLoads(app, failoverProfiles(app, actor, current, own, member, scope ?? null)
+      .filter(p => backendAvailable(p, app.home, app, input.userId)).map(p => accountFor(app, input.userId, p)));
+  }
   const raw = member && !input.selectedProfile ? resolveRunProfile(app, { ...input, actor }) : undefined;
   const supervising = input.role === "supervisor";
   const memberOptions = { userId: input.userId!, runId: input.runId, threadId: runInput.conversationId ?? runInput.threadId, pinned: specified || execution?.source === "user" || supervising, ownOnly: runInput.ownAccountOnly, waitForLogin: supervising, signal: input.signal, order: memberOrder, quiet: !!runKind && QUIET_MEMBER_KINDS.has(runKind) };
@@ -1241,7 +1297,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   const { awarenessNote } = await import("./awareness.ts");
   const prepare = (profile: AgentProfile) => prepareRun(app, {
     ...input, actor, profile, reviewTrees, inbox, lessons, lessonIds: told.ids, recallNote: told.recallNote,
-    scene: { kind: runKind, chat: !internal && (runKind === "ask" || runKind === "guest" || runKind === "lark-command"), awareness: !internal && !!runInput.turnContext, data: runKind !== "guest" && dataActive(app, [input.spaceId, ...(input.spaces ?? []), ...(input.alsoRead ?? [])]) },
+    scene: input.scene ?? { kind: runKind, chat: !internal && (runKind === "ask" || runKind === "guest" || runKind === "lark-command"), awareness: !internal && !!runInput.turnContext, data: runKind !== "guest" && dataActive(app, [input.spaceId, ...(input.spaces ?? []), ...(input.alsoRead ?? [])]) },
     awarenessNote: internal ? undefined : withTools => awarenessNote(app, input.runId, withTools),
   });
   if (execution && primary.id === execution.profile) validateExecution(app, { ...execution, model: primary.model, effort: primary.effort }, input.userId, !!coding, scope ?? null);
@@ -1445,7 +1501,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
       }
       let slot;
       try {
-        slot = await acquire(app, retry || (coding || pinned) && i === 0 ? [chain[i]] : chain.slice(i), { runId: input.runId, signal: input.signal, waitUntil: input.queueUntil, noWait: input.noQueue, onWait: (text) => emit({ type: "status", text }) });
+        slot = await acquire(app, retry || (coding || pinned) && i === 0 && !loadAvoid(app, chain[i]) ? [chain[i]] : chain.slice(i), { runId: input.runId, signal: input.signal, waitUntil: input.queueUntil, noWait: input.noQueue, onWait: (text) => emit({ type: "status", text }) });
       } catch (e) {
         if (i === 0) revokeToolToken(base.token);
         if (coding && !input.signal?.aborted && (isBackendDown(e) || e instanceof ModelUnavailableError) && i < chain.length - 1) {
@@ -1491,7 +1547,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
           userId: input.userId, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper",
           selection: pinned && i === 0 ? execution : undefined,
           codeReview,
-          strictSelection: memberOrder ? { model: !!profile.model, effort: !!profile.effort } : pinned && profile.id === primary.id ? { model: !!(login?.pick.model ?? execution?.model ?? personal.model), effort: !!(login?.pick.effort ?? execution?.effort ?? personal.effort) } : undefined,
+          strictSelection: input.strictSelection ?? (memberOrder ? { model: !!profile.model, effort: !!profile.effort } : pinned && profile.id === primary.id ? { model: !!(login?.pick.model ?? execution?.model ?? personal.model), effort: !!(login?.pick.effort ?? execution?.effort ?? personal.effort) } : undefined),
           cwd: prep.cwd,
           workspace,
           ownSandbox: prep.isolation.box,
@@ -1513,7 +1569,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
           resumeSessionId,
           persistSession: input.persistSession ?? !!input.resumeSessionId,
           // The turn may live on through a restart of omem; the re-run takes it back by run and role or check (hosted.ts).
-          hostSlot: input.runId && !input.shadow && !input.replay ? input.checkName ?? input.spec?.name ?? input.role : undefined,
+          hostSlot: hostSlot?.slot,
           queueTimeoutMs: input.queueUntil === undefined ? app.config.agents.queueTimeoutMinutes * 60_000 : Math.max(1, input.queueUntil - Date.now()),
         };
         if (i > 0 && !retry) {
@@ -1522,8 +1578,9 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
             ? `${leftBecause.first ? firstWho : "上一个后端"}${leftBecause.untouched ? "没有开始工作就失败了" : "中途出错"}（${leftBecause.why}）`
             : failed && !moved ? `${firstWho}不可用（${leftBecause?.why ?? "排队、限流或额度用完"}）`
             : failed ? "重试时原来的模型已满"
-            : nearlySpent ? `${firstWho}的额度快用完了（${nearlySpent}）`
-            : `${firstWho}的模型已满`;
+            : loadAvoid(app, chain[0]) ?? (nearlySpent ? `${firstWho}的额度快用完了（${nearlySpent}）` : null)
+            ?? downReason(app, chain[0])
+            ?? `${firstWho}的模型已满`;
           const to = aiLabel({ profile: profile.id, model: profile.model, effort: profile.effort });
           emit({ type: "status", text: `${why}，改用 ${profile.name ?? profile.id}${profile.model ? ` · ${profile.model}` : ""}（${ORDER_LABEL[orderBy]}）`, failover: { inScope: !policyReason(scope, profile), from: aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort }), to, why, orderBy: ORDER_LABEL[orderBy], ...(orderReason ? { orderReason } : {}), ...(pinned ? { pinned: true } : {}), ...(own ? { chosen: true } : {}), ...(i >= belowFrom ? { belowFloor: belowWhy } : {}) } });
         }
@@ -1555,6 +1612,10 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
           result = { text: "", stopReason: "end_turn", agent: prep.profile.name ?? prep.profile.id };
         }
         revokeToolToken(prep.token);
+        if (result.model) {
+          ai.model = result.model;
+          if (!input.shadow) recordRunAI(app, input.runId, { ...prep.profile, model: result.model }, runKind !== "code" || !(input.reviewCheck || input.reviewLead));
+        }
         clearDown(app, prep.profile, result.model ?? prep.profile.model);
         return { ...result, profileId: prep.profile.id, ai };
       } catch (e) {

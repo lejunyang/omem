@@ -112,6 +112,8 @@ export type AgentRequest = {
    * omem under an agent host and be taken back by the re-run (agents/hosted.ts). Set by the runner.
    */
   hostSlot?: string;
+  doubaoTurn?: { sessionId: string; queryId: string; replyId?: string };
+  onDoubaoTurn?: (turn: NonNullable<AgentRequest["doubaoTurn"]>) => void;
 };
 
 export function aiUsageText(profile: AgentProfile, access?: string, selection?: Execution) {

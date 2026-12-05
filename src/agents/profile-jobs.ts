@@ -9,6 +9,7 @@ import { profileDetail } from "./profiles.ts";
 import { quietReason } from "./quiet.ts";
 import { loadRole, runRole } from "./runner.ts";
 import { createRun, registerHandler, runsInLane } from "./runs.ts";
+import { stageResult } from "./stage-results.ts";
 import { listAgentSpecs, readAgentSpec } from "./specs.ts";
 import { runReactions, runReactionsText } from "../channels/lark-feedback.ts";
 import { replayCoachText } from "./replay.ts";
@@ -202,13 +203,17 @@ export function reviewTask(app: App, name: string, since: string) {
 registerHandler("profile-review", async (ctx) => {
   const { target } = ctx.run.input as { target: string };
   const key = `profile_review_at:${target}`;
-  const since = one<{ value: string }>(ctx.app.db, "select value from kv where key = ?", key)?.value ?? new Date(Date.now() - 14 * 86400_000).toISOString();
-  const { runs, task } = reviewTask(ctx.app, target, since);
-  run(ctx.app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key, now());
+  const prepared = await stageResult(ctx, "profile/review/input", "档案复盘材料", async () => {
+    const since = one<{ value: string }>(ctx.app.db, "select value from kv where key = ?", key)?.value ?? new Date(Date.now() - 14 * 86400_000).toISOString();
+    const { runs, task } = reviewTask(ctx.app, target, since);
+    return { runs, task, at: now() };
+  });
+  const { runs, task } = prepared;
   if (!runs) return { quiet: true, summary: "上次复盘以来没有它的运行" };
   const before = one<{ n: number }>(ctx.app.db, "select count(*) n from profile_proposals where target = ? and status = 'pending'", target)!.n;
   // Reviewing a profile is not the place to redraft a flow definition (flows/review.ts does that, with the flow's reviews).
-  const r = await runRole(ctx.app, { role: "coach", spaceId: ctx.run.spaceId ?? "personal", task, runId: ctx.run.id, signal: ctx.signal, denyTools: ["save_flow", "read_flow_reviews"], onEvent: (e) => ctx.event(e.type, e) });
+  const r = await runRole(ctx.app, { role: "coach", stageKey: "profile/review", spaceId: ctx.run.spaceId ?? "personal", task, runId: ctx.run.id, signal: ctx.signal, denyTools: ["save_flow", "read_flow_reviews"], onEvent: (e) => ctx.event(e.type, e) });
+  run(ctx.app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key, prepared.at);
   run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   const reason = quietReason(ctx.app, ctx.run.id);
   const summary = r.text.trim() || reason || "";
