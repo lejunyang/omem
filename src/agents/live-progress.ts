@@ -1,3 +1,4 @@
+import { progressSignals } from "./pair-signals.ts";
 import type { App, AppEvent } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { HttpError, json, truncate } from "../core/util.ts";
@@ -117,12 +118,22 @@ export function workTreeText(app: App, id: string, reader: Reader, graph?: Fores
 }
 
 /** Paired turns subscribe while running. No event history or tool arguments are read. */
-export function trackLiveProgress(app: App, runId: string) {
+const signalRuns = new WeakMap<App, Map<string, ReturnType<typeof progressSignals>>>();
+export function noteLiveToolInput(app: App, runId: string, name: string, args: unknown) {
+  signalRuns.get(app)?.get(runId)?.input(name, args);
+}
+export function trackLiveProgress(app: App, runId: string, options: { signals?: boolean; now?: () => number } = {}) {
+  const metrics = options.signals ? progressSignals(options.now ?? Date.now) : undefined;
+  if (metrics) {
+    let map = signalRuns.get(app); if (!map) signalRuns.set(app, map = new Map());
+    map.set(runId, metrics);
+  }
   let plan: { content: string; status: string }[] = [];
   const tools = new Map<string, { title: string; status: string }>();
   const watch = (e: AppEvent) => {
     if (e.type !== "run-event" || e.runId !== runId) return;
-    const d = e.event.data as { entries?: typeof plan; id?: string; title?: string; name?: string; status?: string; phase?: string; ok?: boolean };
+    const d = e.event.data as { entries?: typeof plan; id?: string; title?: string; name?: string; status?: string; phase?: string; ok?: boolean; input?: unknown };
+    metrics?.event(e.event.type, d);
     if (e.event.type === "plan") plan = (d.entries ?? []).slice(0, 10).map(p => ({ content: truncate(p.content, 110), status: p.status }));
     if (e.event.type !== "tool" && e.event.type !== "tool-call") return;
     const key = d.id ?? d.name;
@@ -134,5 +145,7 @@ export function trackLiveProgress(app: App, runId: string) {
     if (tools.size > RECENT_CALLS) tools.delete(tools.keys().next().value!);
   };
   app.events.on("event", watch);
-  return { read: () => ({ plan, tools: [...tools.values()].reverse() }), close: () => { app.events.off("event", watch); } };
+  return { read: () => ({ plan, tools: [...tools.values()].reverse(), ...(metrics ? metrics.read() : {}) }),
+    opened: (refs: string[]) => metrics?.open(refs),
+    close: () => { app.events.off("event", watch); if (metrics) signalRuns.get(app)?.delete(runId); } };
 }
