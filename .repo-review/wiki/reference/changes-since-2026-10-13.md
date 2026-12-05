@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：数据库通用化第 1 步，SQL 收到统一入口
+
+从 `src/core/db.ts` 读起：增加自有预编译句柄、逐行读取、脚本执行、事务状态、无迁移文件连接与 SQLite 专用入口。循环预编译仍只做一次，每次执行计时；位置与命名参数、查询结果、SQL 原文和迁移保持原样。
+
+普通模块直接 prepare / exec / 连接 / 事务状态读取为 0。`src/core/sqlite-file.ts` 承接远程按文件查询和 CLI 空闲页、压缩操作，大文件不整体划入专用模块。文件引用与提供方初始化经普通入口。五处手写事务改用 tx，保留普通 BEGIN、立即事务、提前返回与先提交再关闭询问的边界。
+
+`scripts/sql-inventory.ts` 明列 10 个 SQLite 文件专用模块及理由；专用调用和显式例外只减不增，普通调用硬性为 0。快照嵌入脚本保留 prepare 10 / exec 15 / 连接 3，显式例外为空。说明和逐处事务核对见 `docs/v2/external-services.md`，验证见 `test/db-entry.test.ts`、`test/db-entry-transactions.test.ts` 和 SQL 清单测试。
+
 ## 2026-12-05：按运行的 Git 交换仓库
 
 从 `src/agents/run-git.ts` 读起。运行的交办工作区只导出工作分支和基线到数据目录里的裸仓库，`run-git-hook.ts` 生成跨平台 Node 钩子限制推送。回传提交只快进导回干净工作区；保留 origin 的现有确认推送流程。配置 `agents.cloudTools.git` 默认关，`gitMaxInputMB` 默认 50。真实 Git 验证见 `test/run-git.test.ts`，设计和验收同步到 `docs/v2/`。

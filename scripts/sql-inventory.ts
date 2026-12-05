@@ -3,6 +3,29 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+/** Only these modules operate on SQLite files; ordinary application stores are excluded. */
+export const SQLITE_FILE_MODULES: ReadonlyArray<{ file: string; reason: string }> = [
+  { file: "src/core/pull.ts", reason: "将设备快照附加到本机文件并合并、覆盖" },
+  { file: "src/core/pull-data.ts", reason: "准备设备 SQLite 副本，按目录与行号换算标识" },
+  { file: "src/core/pull-snapshot.ts", reason: "独立子进程生成可传输的 SQLite 文件快照" },
+  { file: "src/core/pull-repos.ts", reason: "恢复随快照传输的 Git 仓库并登记文件副本" },
+  { file: "src/core/storage-scan.ts", reason: "只读扫描 SQLite 文件页、dbstat 与附件占用" },
+  { file: "src/core/file-refs-worker.ts", reason: "直接打开本机库文件执行引用索引回填" },
+  { file: "src/search/read-worker.ts", reason: "独立进程打开本机只读文件，执行检索任务" },
+  { file: "src/migrate-v1.ts", reason: "只读打开 v1 文件进行一次性导入" },
+  { file: "src/auth/vault.ts", reason: "独立密钥库文件，有自己的表结构与连接生命周期" },
+  { file: "src/core/sqlite-file.ts", reason: "按文件只读查询、空闲页统计与 vacuum 压缩" },
+];
+export type DirectKind = "prepare" | "exec" | "connection" | "isTransaction" | "driver";
+/** An exception must name a function or an inline marker and explain the preserved behavior. */
+export const DIRECT_SQL_EXCEPTIONS: ReadonlyArray<{ file: string; kind: DirectKind; function?: string; marker?: string; reason: string }> = [];
+const DRIVER_METHODS = ["function", "aggregate", "loadExtension", "enableLoadExtension", "setReadBigInts", "setAllowBareNamedParameters", "setAllowUnknownNamedParameters", "setReturnArrays", "createSession", "applyChangeset", "createTagStore", "setAuthorizer"];
+export interface DirectAccess extends Location {
+  kind: DirectKind;
+  scope: "entry" | "sqlite-file" | "exception" | "other";
+  replacement: string;
+}
+
 export const SQLITE_PATTERNS: ReadonlyArray<{ name: string; pattern: RegExp }> = [
   ...["json", "json_extract", "json_each", "json_tree", "json_group_array", "json_group_object", "json_object", "json_array", "json_set", "json_patch", "json_insert", "json_replace", "json_remove", "json_type", "json_valid", "json_quote", "json_array_length", "json_error_position", "json_pretty", "jsonb", "jsonb_extract", "jsonb_set", "jsonb_patch", "jsonb_array", "jsonb_object", "jsonb_group_array", "jsonb_group_object",
     "strftime", "julianday", "unixepoch", "datetime", "date", "time", "timediff", "group_concat", "bm25", "snippet", "highlight", "ifnull", "iif", "instr", "printf", "typeof", "total"]
@@ -44,6 +67,8 @@ export interface Inventory {
   /** SQL-looking literals, counted once at their own source position. */
   literals: SqlLiteral[];
   connections: Location[];
+  direct: DirectAccess[];
+  entryCalls: Array<Location & { name: string }>;
 }
 const HOLE = "${…}";
 const slash = (path: string) => path.replaceAll("\\", "/");
@@ -115,22 +140,27 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
   const dbFile = join(root, "src/core/db.ts");
   const database = program.getSourceFile(dbFile);
   const sqlExports: string[] = [];
+  const entryNames = new Set<string>();
   if (database) for (const declaration of database.statements) {
     if (ts.isFunctionDeclaration(declaration) && declaration.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
+      entryNames.add(declaration.name!.text);
       // SQL-taking exports; tx/withinTx accept callbacks, openDb accepts a path.
       if (declaration.parameters.some(p => ts.isIdentifier(p.name) && p.name.text === "sql")) sqlExports.push(declaration.name!.text);
     }
   }
-  const result: Inventory = { version: 2, filesScanned: files.length, sqlExports, functions: { sync: 0, async: 0 }, statements: [], literals: [], connections: [] };
+  const result: Inventory = { version: 2, filesScanned: files.length, sqlExports, functions: { sync: 0, async: 0 }, statements: [], literals: [], connections: [], direct: [], entryCalls: [] };
   const symbolOf = (node: ts.Node) => {
     const symbol = checker.getSymbolAtLocation(node);
     return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
   };
+  const accessOf = (node: ts.Node) => ts.isPropertyAccessExpression(node) ? { receiver: node.expression, name: node.name.text, key: node.name }
+    : ts.isElementAccessExpression(node) && ts.isStringLiteral(node.argumentExpression) ? { receiver: node.expression, name: node.argumentExpression.text, key: node.argumentExpression } : undefined;
   function databaseCall(call: ts.CallExpression): boolean {
     const callee = call.expression;
-    if (!ts.isPropertyAccessExpression(callee) || !["prepare", "exec"].includes(callee.name.text) || !call.arguments[0]) return false;
-    const receiver = checker.getTypeAtLocation(callee.expression);
-    const declarations = symbolOf(callee.name)?.declarations ?? [];
+    const access = accessOf(callee);
+    if (!access || !["prepare", "exec"].includes(access.name) || !call.arguments[0]) return false;
+    const receiver = checker.getTypeAtLocation(access.receiver);
+    const declarations = symbolOf(access.key)?.declarations ?? [];
     if (receiver.getSymbol()?.name === "RegExp" || declarations.some(d => ts.isInterfaceDeclaration(d.parent) && d.parent.name.text === "RegExp")) return false;
     if (receiver.getSymbol()?.name === "DatabaseSync") return true;
     const acceptsString = checker.getTypeAtLocation(callee).getCallSignatures().some(signature => {
@@ -176,7 +206,10 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
   for (const file of files) {
     const source = program.getSourceFile(file)!;
     const index = (node: ts.Node) => {
-      if (ts.isImportSpecifier(node)) imports.push(node);
+      if (ts.isImportSpecifier(node)) {
+        imports.push(node);
+        if (database && symbolOf(node.name)?.valueDeclaration?.getSourceFile().fileName === database.fileName) entryNames.add(node.name.text);
+      }
       if (ts.isCallExpression(node)) {
         calls.push(node);
         if (databaseCall(node)) registerParameter(node.arguments[0]);
@@ -285,6 +318,15 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
       return [];
     }
     const location = (node: ts.Node): Location => ({ file, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1 + baseLine, function: enclosingFunction(node), ...embedded ? { embedded: true } : {} });
+    function direct(node: ts.Node, kind: DirectKind, replacement: string) {
+      const at = location(node);
+      const line = DIRECT_SQL_EXCEPTIONS.length ? source.text.split("\n")[at.line - 1 - baseLine] : "";
+      const exception = DIRECT_SQL_EXCEPTIONS.some(e => e.file === file && e.kind === kind
+        && (e.function ? e.function === at.function : !!e.marker && line.includes(e.marker)));
+      const scope = file === "src/core/db.ts" ? "entry" : exception ? "exception"
+        : SQLITE_FILE_MODULES.some(e => e.file === file) ? "sqlite-file" : "other";
+      result.direct.push({ ...at, kind, scope, replacement });
+    }
     function add(node: ts.Expression, origin: SqlEntry["origin"], site: ts.Node, migration?: number) {
       const pieces = [...new Set(fragments(node))];
       const visible = skeleton(node);
@@ -299,7 +341,10 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
       }
       if (ts.isNewExpression(node)) {
         const symbol = embedded ? undefined : symbolOf(node.expression);
-        if (symbol?.name === "DatabaseSync" || /(?:^|\.)DatabaseSync$/.test(node.expression.getText(source))) result.connections.push(location(node));
+        if (symbol?.name === "DatabaseSync" || /(?:^|\.)DatabaseSync$/.test(node.expression.getText(source))) {
+          result.connections.push(location(node));
+          direct(node, "connection", "openSqliteFile（无迁移）或 openDb");
+        }
       }
       if (ts.isVariableDeclaration(node) && node.name.getText(source) === "migrations" && node.initializer && ts.isArrayLiteralExpression(node.initializer)) {
         node.initializer.elements.forEach((element, i) => add(element, "migration", element, i + 1));
@@ -309,12 +354,31 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
         const name = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
         const symbol = !embedded && ts.isIdentifier(name) && helperNames.has(name.text) ? symbolOf(name) : undefined;
         const declaration = symbol?.valueDeclaration;
+        const entry = !embedded && ts.isIdentifier(name) && entryNames.has(name.text) ? symbol ?? symbolOf(name) : undefined;
+        if (entry && entry.valueDeclaration?.getSourceFile().fileName === database?.fileName) result.entryCalls.push({ ...location(node), name: entry.name });
         const sqlIndex = symbol ? parameterIndex(node, symbol) : undefined;
         if (sqlIndex !== undefined && node.arguments[sqlIndex]) add(node.arguments[sqlIndex], declaration?.getSourceFile().fileName === database?.fileName ? "helper" : "forwarded", node);
-        if (ts.isPropertyAccessExpression(callee) && ["prepare", "exec"].includes(callee.name.text) && node.arguments[0]) {
-          const receiver = callee.expression;
+        const access = accessOf(callee);
+        if (access && ["prepare", "exec"].includes(access.name) && node.arguments[0]) {
+          const receiver = access.receiver;
           const sqliteReceiver = embedded ? handles.has(receiver.getText(source)) : databaseCall(node);
-          if (sqliteReceiver) add(node.arguments[0], callee.name.text as "prepare" | "exec", node);
+          if (sqliteReceiver) {
+            add(node.arguments[0], access.name as "prepare" | "exec", node);
+            direct(node, access.name as "prepare" | "exec", access.name === "prepare" ? "one / all / run / iterate；循环复用用 stmt" : "exec（脚本 / DDL）、tx / withinTx（事务）或 sqliteExec（文件管理）");
+          }
+        }
+        if (access && DRIVER_METHODS.includes(access.name)) {
+          const receiver = embedded ? handles.has(access.receiver.getText(source)) : checker.getTypeAtLocation(access.receiver).getSymbol()?.name;
+          if (receiver === "DatabaseSync" || receiver === "StatementSync" || receiver === true) direct(node, "driver", "db.ts 中的 SQLite 专用能力入口");
+        }
+        if (!embedded && name.getText(source) === "backup" && symbolOf(name)?.name === "backup" && symbolOf(name)?.declarations?.some(d => d.getSourceFile().fileName.endsWith("sqlite.d.ts"))) direct(node, "driver", "db.ts 中的 SQLite 文件备份入口");
+      }
+      const property = accessOf(node);
+      if (property && ["isTransaction", "location", "prepare", "exec"].includes(property.name)) {
+        const receiver = embedded ? handles.has(property.receiver.getText(source)) : checker.getTypeAtLocation(property.receiver).getSymbol()?.name === "DatabaseSync";
+        if (receiver) {
+          if (property.name === "isTransaction" || property.name === "location") direct(node, property.name === "isTransaction" ? "isTransaction" : "driver", property.name === "isTransaction" ? "inTx / withinTx" : "db.ts 中的 SQLite 文件位置入口");
+          else if (!(ts.isCallExpression(node.parent) && node.parent.expression === node)) direct(node, property.name as "prepare" | "exec", "stmt / exec；不要借出驱动方法");
         }
       }
       if (ts.isObjectLiteralExpression(node) && jobs.has(node)) add(jobs.get(node)!, "job", node);
@@ -351,6 +415,11 @@ export function createBaseline(inventory: Inventory): Baseline {
   put("connections", inventory.connections);
   put("direct-prepare", inventory.statements.filter(e => e.origin === "prepare" && e.file !== "src/core/db.ts"));
   put("direct-exec", inventory.statements.filter(e => e.origin === "exec" && e.file !== "src/core/db.ts"));
+  for (const kind of ["prepare", "exec", "connection", "isTransaction", "driver"] as const) {
+    for (const scope of ["sqlite-file", "other", "exception"] as const) put(`${scope}-${kind}`, inventory.direct.filter(e => e.kind === kind && e.scope === scope));
+  }
+  put("sqlite-file-modules", SQLITE_FILE_MODULES.map(e => ({ file: e.file, line: 1 })));
+  put("exceptions", DIRECT_SQL_EXCEPTIONS.map(e => ({ file: `${e.file}:${e.kind}:${e.function ?? e.marker}`, line: 1 })));
   put("dynamic", inventory.statements.filter(e => !e.static));
   for (const { name } of SQLITE_PATTERNS) put(name, inventory.literals.filter(e => e.sqlite.includes(name)));
   return { version: 2, metrics };
@@ -358,8 +427,18 @@ export function createBaseline(inventory: Inventory): Baseline {
 export function compareBaseline(inventory: Inventory, baseline: Baseline): { errors: string[]; decreases: string[] } {
   const current = createBaseline(inventory);
   const errors: string[] = [], decreases: string[] = [];
+  for (const e of DIRECT_SQL_EXCEPTIONS) if (!e.reason.trim() || !!e.function === !!e.marker) errors.push(`${e.file} 的 SQL 例外必须指定一个函数或行内标记，并写原因。`);
+  for (const e of SQLITE_FILE_MODULES) if (!e.reason.trim()) errors.push(`${e.file} 的 SQLite 文件专用模块必须写原因。`);
+  for (const e of inventory.direct) {
+    if (e.scope === "other" || (e.kind === "connection" && e.scope === "sqlite-file" && !e.embedded)) {
+      errors.push(`${e.file}:${e.line} 直接 ${e.kind}：改用 ${e.replacement}；其余模块必须为 0，更新基线也不放行。`);
+    }
+  }
   for (const [name, metric] of Object.entries(current.metrics)) {
     const old = baseline.metrics[name] ?? { count: 0, files: {} };
+    if (name.startsWith("sqlite-file-") || name.startsWith("exception")) {
+      for (const [file, count] of Object.entries(metric.files)) if (count > (old.files[file] ?? 0)) errors.push(`${name}: ${file} 从 ${old.files[file] ?? 0} 到 ${count}；专用模块和例外只减不增，修改清单与基线时写清原因。`);
+    }
     if (metric.count > old.count) {
       const files = Object.entries(metric.files).filter(([file, count]) => count > (old.files[file] ?? 0)).map(([file, count]) => `${file} (+${count - (old.files[file] ?? 0)})`);
       errors.push(`${name}: 从 ${old.count} 到 ${metric.count}；新增在 ${files.join("、")}。改用标准 SQL / 统一数据库入口；确有必要时运行 node scripts/sql-inventory.ts --update-baseline，并在提交说明写原因。`);
@@ -397,6 +476,13 @@ export function renderMarkdown(inventory: Inventory): string {
   for (const [file, n] of ranking(entries.filter(e => !e.static)).slice(0, 30)) rows.push(`| ${file} | ${n} |`);
   rows.push("", `## 直接开连接（${inventory.connections.length} 处）`, "", "| 文件 | 行 | 函数 | 嵌入脚本 |", "| --- | ---: | --- | --- |");
   for (const e of inventory.connections) rows.push(`| ${e.file} | ${e.line} | ${e.function ?? "模块顶层"} | ${e.embedded ? "是" : "否"} |`);
+  rows.push("", "## 入口之外的直接调用", "", "其余模块必须为 0；专用模块与显式例外按基线只减不增。专用模块的非嵌入连接同样必须经 openSqliteFile。", "", "| 调用 | SQLite 文件专用模块 | 其余模块 | 显式例外 |", "| --- | ---: | ---: | ---: |");
+  for (const kind of ["prepare", "exec", "connection", "isTransaction", "driver"] as const) rows.push(`| ${kind} | ${inventory.direct.filter(e => e.kind === kind && e.scope === "sqlite-file").length} | ${inventory.direct.filter(e => e.kind === kind && e.scope === "other").length} | ${inventory.direct.filter(e => e.kind === kind && e.scope === "exception").length} |`);
+  rows.push("", "### SQLite 文件专用模块", "", "| 文件 | 理由 |", "| --- | --- |");
+  for (const e of SQLITE_FILE_MODULES) rows.push(`| ${e.file} | ${e.reason} |`);
+  rows.push("", "### 入口函数用量", "", "按入口外的源码调用位置计，含 SQLite 文件专用模块；句柄的 get/all/run/iterate 次数由实际循环决定，不计为再次编译。", "", "| 函数 | 调用位置 |", "| --- | ---: |");
+  for (const name of [...new Set(inventory.entryCalls.map(e => e.name))].sort()) rows.push(`| ${name} | ${inventory.entryCalls.filter(e => e.name === name && e.file !== "src/core/db.ts").length} |`);
+  rows.push("", "### 显式例外", "", ...(DIRECT_SQL_EXCEPTIONS.length ? DIRECT_SQL_EXCEPTIONS.map(e => `- ${e.file} · ${e.function ?? e.marker} · ${e.kind}：${e.reason}`) : ["无。快照子进程的三处连接属于专用模块内的嵌入脚本，保留原样。"]));
   const migrations = entries.filter(e => e.origin === "migration");
   rows.push("", `## 迁移中的 DDL（${migrations.length} 项迁移）`, "", "一项迁移可同时包含 DDL 和数据搬迁。下表列迁移项中已展开的写法，包含表达式索引、触发器体和生成模板；条数按迁移项计。经对象字段或任意函数返回值拼入的片段可能未展开，其方言仍在来源字面量表和基线中计数。", "", "| 写法 | 迁移项数 | 迁移序号 |", "| --- | ---: | --- |");
   for (const { name } of SQLITE_PATTERNS) {
