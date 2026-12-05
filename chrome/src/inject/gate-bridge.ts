@@ -2,7 +2,7 @@ import { redactedBodyPaths } from "../shared/bridge-redaction.ts";
 import { redactBody } from "../shared/recording.ts";
 import { requestId } from "./request-id.ts";
 import { gateForm, submitGateForm } from "./gate-form.ts";
-import { GATE_FAILURE, GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, GATE_SYNC, inactiveGate, parseGateFailure, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type HookGateState } from "../shared/bridge-hook.ts";
+import { GATE_FAILURE, GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, GATE_SYNC, GATE_HANDSHAKE, inactiveGate, parseGateFailure, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type HookGateState } from "../shared/bridge-hook.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { needsBridgeJudge } from "../shared/bridge-state.ts";
 
@@ -10,6 +10,7 @@ import { needsBridgeJudge } from "../shared/bridge-state.ts";
 export function installGateBridge() {
   let state = inactiveGate();
   let generation = 0;
+  let synchronizing: Promise<void> | undefined;
   const push = () => document.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify(state) }));
   async function sync() {
     const turn = ++generation;
@@ -25,6 +26,12 @@ export function installGateBridge() {
     if (turn !== generation) return;
     state = next; push();
   }
+  /** 首次唤醒失败后，下一笔写请求重新问后台；并发请求共用一次握手，不把默认 inactive 当作无任务。 */
+  function requestSync() {
+    synchronizing ??= sync().finally(() => { synchronizing = undefined; });
+    return synchronizing;
+  }
+  document.addEventListener(GATE_HANDSHAKE, () => { void requestSync().catch(() => undefined); });
   chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     if (message?.type !== GATE_SYNC) return;
     void sync().then(() => reply({ ok: true }), error => reply({ ok: false, error: String(error) }));
@@ -98,6 +105,6 @@ export function installGateBridge() {
     event.preventDefault();
     void sendForm(form, submitter, value).catch(error => { failure(error); form.dispatchEvent(new CustomEvent("omem:request-denied", { bubbles: true, detail: String(error) })); });
   });
-  const initialization = sync();
+  const initialization = requestSync();
   void initialization.catch(() => { /* 握手失败时未初始化的写请求由各入口明确拒绝。 */ });
 }

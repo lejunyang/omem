@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：无任务页面保存可恢复握手
+
+- **行为**：无租约时后台按 Chrome 的 documentId 直接确认无任务，不等 omem 或站点设置。首次握手失败后，下一笔写请求重新查询，并发请求共用一次握手；未确认的默认 inactive 仍挡写请求。
+- **入口**：先读 `chrome/src/inject/gate-bridge.ts`、`hook-gate.ts`，后台租约判断在 `chrome/src/background/bridge-gate.ts`。页面钩子的自动注册依据是 Chrome 授权站点，见 `page-hook-registration.ts`；录制、采样可补注入，DevTools 单独补注入沿用观察模式。
+- **回归**：`gate-bridge.test.ts` 复现首次回包失败后保存不再查询后台的路径，`bridge-gate.test.ts` 检查无连接、无租约不读连接和站点设置。有任务、缺文档编号和启动确认失败仍保留原保护。
+
 ## 2026-12-05：任务还没开始就失败时提醒本人
 
 从 `src/core/run-setup.ts` 读起。运行在 Agent 启动前因 omem 自己的配置失败（缺少必需工具、范围内没有能接的 AI）时，`src/agents/runner.ts` 抛 `RunSetupError` 并记一条 run/setup-* 异常，按角色、运行类型和原因归并。`src/core/health.ts` 的 `judgeRunSetup` 每分钟看最近一天的这类异常：缺工具第一次就提醒本人，没有能接的 AI 出现 3 次起提醒；第二天还在发生再提醒一次，一天没再出现后发“已恢复”。提醒走服务状态那一套（只给本人，数据页“服务状态”同时显示），状态存在异常表里，重启不丢。测试在 `test/run-setup.test.ts`。

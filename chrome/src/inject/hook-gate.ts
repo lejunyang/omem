@@ -1,6 +1,6 @@
 import { requestId } from "./request-id.ts";
 import { gateForm, submitGateForm } from "./gate-form.ts";
-import { GATE_FAILURE, GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, inactiveGate, type HookGateState } from "../shared/bridge-hook.ts";
+import { GATE_FAILURE, GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, GATE_HANDSHAKE, inactiveGate, type HookGateState } from "../shared/bridge-hook.ts";
 import type { BridgeRequest } from "../shared/bridge-protocol.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { needsBridgeJudge } from "../shared/bridge-state.ts";
@@ -61,6 +61,7 @@ export function createHookGate(mode: "bridge" | "observer" = "bridge") {
       const timer = setTimeout(() => finish(new Error("页面握手超时，请求未发送")), 7000);
       readyWaiters.add(done); signal?.addEventListener("abort", stop, { once: true });
       if (signal?.aborted) stop();
+      else document.dispatchEvent(new Event(GATE_HANDSHAKE));
     });
   }
   /** 取正文、等待 Mock 时范围可能改变；无许可的旧请求同样不能借新任务发送。 */
