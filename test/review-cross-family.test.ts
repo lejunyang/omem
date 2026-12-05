@@ -10,6 +10,7 @@ import { addTask, taskList, thirdFixText } from "../src/agents/code-tasks.ts";
 import { run } from "../src/core/db.ts";
 import { startServer } from "../src/server/http.ts";
 import { markDown } from "../src/agents/capacity.ts";
+import { saveProbe } from "../src/agents/probe.ts";
 import type { Execution } from "../src/agents/execution.ts";
 
 const metrics = { "change.lines": 40, "change.codeLines": 40, "change.files": 1, "change.repos": 1, "change.paths": ["refund.ts"], "change.checksPassed": true, "task.text": "退款" };
@@ -139,6 +140,21 @@ describe("cross-family review", () => {
       expect(pick()).toMatchObject({ profile: "third" });
       markDown(o.app, o.app.config.agents.profiles.find((p) => p.id === "third")!, "暂不可用");
       expect(pick()).toBeUndefined();
+    } finally { o.app.db.close(); }
+  });
+
+  it("keeps a rotation's thinking level only where the other model was detected with it", () => {
+    const o = setup();
+    try {
+      o.app.config.review.rotation = [{ profile: "other", effort: "high" }];
+      const pick = () => crossFamilyExecution(o.app, o.id, { role: "reviewer" });
+      expect(pick()).toMatchObject({ profile: "other", model: "claude-test", effort: "high" });
+      saveProbe(o.app, "other", { at: new Date().toISOString(), agent: "fake", models: ["claude-test"], efforts: ["low"], effortsByModel: { "claude-test": ["low", "medium"] } });
+      expect(pick()).toMatchObject({ profile: "other", model: "claude-test", effort: undefined });
+      saveProbe(o.app, "other", { at: new Date().toISOString(), agent: "fake", models: ["claude-test"], efforts: [], effortsByModel: { "claude-test": [] } });
+      expect(pick()?.effort).toBeUndefined();
+      saveProbe(o.app, "other", { at: new Date().toISOString(), agent: "fake", models: ["claude-test"], efforts: [], effortsByModel: { "claude-test": ["low", "high"] } });
+      expect(pick()?.effort).toBe("high");
     } finally { o.app.db.close(); }
   });
 

@@ -21,6 +21,7 @@ import {
 import { loadRole, runRole, resolveRunProfile, type Actor } from "./runner.ts";
 import { requireReviewModel, reviewProfileAllowed } from "./models.ts";
 import { reviewerFor } from "./families.ts";
+import { cachedProbe, effortsFor } from "./probe.ts";
 import { backendAvailable } from "./availability.ts";
 import { excluded, downReason } from "./capacity.ts";
 import { quotaAvoid } from "./quota.ts";
@@ -310,7 +311,11 @@ export function crossFamilyExecution(app: App, codeRunId: string, actor: Actor):
     const p = profiles.find((p) => p.id === c.profile);
     if (!p || !backendAvailable(p, app.home)) return [];
     const model = c.model || p.model;
-    const effort = c.effort || (model === p.model ? p.effort : undefined);
+    const wanted = c.effort || (model === p.model ? p.effort : undefined);
+    // A level the model's detected list leaves out (or a model detected with none) would refuse the run: its default instead.
+    const probe = cachedProbe(app, p.id), levels = model ? effortsFor(probe, model) : [];
+    const listed = !!model && !!probe?.effortsByModel && Object.hasOwn(probe.effortsByModel, model);
+    const effort = wanted && (levels.length ? levels.includes(wanted) : !listed) ? wanted : undefined;
     const resolved = { ...p, model, effort };
     if (policyReason(scope, resolved) || !reviewProfileAllowed(resolved, app.config.review.excludedModels) || excluded(app, resolved) || downReason(app, resolved) || quotaAvoid(app, resolved)) return [];
     return [{ profile: p.id, model, effort }];
