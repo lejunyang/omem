@@ -25,6 +25,7 @@ import { createServer } from "vite";
 import { createActApi, shootAct } from "./shots-act.mjs";
 import { createMockApi, shootMock } from "./shots-mock.mjs";
 import { shootLogin } from "./shots-login.mjs";
+import { createTabsApi, shootTabs } from "./shots-tabs.mjs";
 
 /** 诊断测试页上两个接口和那张图：真实的失败状态码（和 e2e/diagnostic-panel-commands.ts 一样）。 */
 async function routeDiagnosticFixture(page) {
@@ -84,6 +85,8 @@ const context = {
 const mockApi = createMockApi();
 /** 助手浏览器通道的几个接口（shots-act.mjs）：「操作」页那几张用 */
 const actApi = createActApi();
+/** 整理标签页的两个接口（shots-tabs.mjs）：「让助手整理」那几张用 */
+const tabsApi = createTabsApi();
 /** 盯住的六个接口（方案第五节）：登记、列表、改、删、检查、变化；down 为真时整个假 omem 都答 502（“没连上 omem”的截图） */
 const watches = { rows: new Map(), down: false };
 async function answerWatch(req, res, path) {
@@ -116,6 +119,7 @@ const fake = createHttpServer(async (req, res) => {
   }
   if (mockApi.handle(req, res)) return;
   if (actApi.handle(req, res)) return;
+  if (tabsApi.handle(req, res)) return;
   if (path.startsWith("/api/browser/watches")) return answerWatch(req, res, path);
   const answers = {
     "/api/me": { id: "owner", name: "小王", writes: null },
@@ -652,6 +656,9 @@ try {
 
   // ---------- 登录态的两样设定、现在是谁、切换后的提示（shots-login.mjs） ----------
   await shootLogin({ browser, extUrl, shoot, wanted });
+
+  // ---------- 整理标签页：侧边栏「标签页」、popup 的入口、管理页（shots-tabs.mjs，另起一个浏览器） ----------
+  await shootTabs({ extensionPath, manifestPath, profile, dark, shoot, wanted, omemUrl, api: tabsApi, widths });
 
   // ---------- 管理页：1440 和 390，各分类（整页） ----------
   {
