@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { tokenize, isCode, word, identifier } from "../src/core/sql-dialect/lexer.ts";
 import type { SqlRecording, SqlFrame, SqlEntryName } from "../src/core/sql-record.ts";
-import { SQLITE_FILE_MODULES, type Inventory, type SqlEntry } from "./sql-inventory.ts";
+import { kindOf, SQLITE_FILE_MODULES, type Inventory, type SqlEntry } from "./sql-inventory.ts";
 
 export interface RecordedSql { id: string; sql: string; sites: Array<{ entry: SqlEntryName; frames: SqlFrame[] }> }
 export function readRecording(file: string): RecordedSql[] {
@@ -64,7 +64,5 @@ export function recordingCoverage(inventory: Inventory, queries: RecordedSql[]):
 export function recordedEntry(query: RecordedSql): SqlEntry {
   const callers = query.sites.flatMap(s => s.frames.length ? [s.frames[0]] : []);
   const frame = callers.find(f => !SQLITE_FILE_MODULES.some(m => m.file === f.file)) ?? callers[0];
-  const first = word(tokenize(query.sql).tokens.filter(isCode)[0]);
-  const kind = ["select", "insert", "update", "delete"].includes(first) ? first as SqlEntry["kind"] : ["create", "alter", "drop"].includes(first) ? "ddl" : "other";
-  return { file: frame?.file ?? "recording", line: frame?.line ?? 0, origin: "helper", sql: query.sql, static: true, kind, sqlite: [], fragments: [query.sql], unresolved: false };
+  return { file: frame?.file ?? "recording", line: frame?.line ?? 0, origin: "helper", sql: query.sql, static: true, kind: kindOf(query.sql), sqlite: [], fragments: [query.sql], unresolved: false };
 }

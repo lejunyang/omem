@@ -1,18 +1,18 @@
 # PostgreSQL SQL 预编译实测
 
-检查日期：2026-12-05（UTC）；PostgreSQL 16.16 on x86_64-conda-linux-gnu, compiled by x86_64-conda-linux-gnu-cc (conda-forge gcc 15.3.0-7) 15.3.0, 64-bit。用时 29.5 秒。普通 DML 在新建临时实例中 PREPARE；运行脚本在隔离 schema 真正执行并清理。服务仍只跑 SQLite。
+检查日期：2026-12-05（UTC）；PostgreSQL 16.16 on x86_64-conda-linux-gnu, compiled by x86_64-conda-linux-gnu-cc (conda-forge gcc 15.3.0-7) 15.3.0, 64-bit。用时 31.8 秒。普通 DML 在新建临时实例中 PREPARE；运行脚本在隔离 schema 真正执行并清理。服务仍只跑 SQLite。
 
-本轮共 5536 个清单执行点。通过 4485 个，其中 1034 个需要语义复核。“通过”只表示 PostgreSQL 能分析类型和名字。
+本轮共 5580 个清单执行点。通过 4525 个，其中 1035 个需要语义复核。“通过”只表示 PostgreSQL 能分析类型和名字。
 
 ## 总表
 
 | 类别 | 执行点 | 文件数 |
 | --- | ---: | ---: |
-| 通过：只换占位符 | 3217 | 433 |
+| 通过：只换占位符 | 3256 | 436 |
 | 通过：翻译规则 | 234 | 141 |
-| 通过：语义需复核 | 1034 | 316 |
+| 通过：语义需复核 | 1035 | 317 |
 | 运行脚本实执行 | 2 | 1 |
-| 历史迁移（基线替代） | 267 | 2 |
+| 历史迁移（基线替代） | 271 | 2 |
 | 翻译层拒绝 | 0 | 0 |
 | PostgreSQL 报错 | 1 | 1 |
 | 本轮范围外 | 590 | 201 |
@@ -39,21 +39,21 @@
 | join-without-condition | 2 | 0 | 规则或 SQLite 等价源 SQL 已处理 |
 | missing-function（新暴露） | 0 | 1 | JavaScript 注册的查询形状函数，须在应用/驱动函数边界适配 |
 | 翻译拒绝 | 25 | 0 | JSON 路径 8、时间 2、REPLACE 1 已补；SQLite DDL 11 与管理 3 单列历史/专用操作 |
-| 编译通过 | 4265 | 4485 | 含语义待复核：899 → 1034 |
-| 历史迁移 | 未单列 | 267 | 含动态历史初始化，FTS 与触发器定义仍交后续步骤 |
+| 编译通过 | 4265 | 4525 | 含语义待复核：899 → 1035 |
+| 历史迁移 | 未单列 | 271 | 含动态历史初始化，FTS 与触发器定义仍交后续步骤 |
 | 运行脚本实执行 | 未单列 | 2 | 不计为 DML 编译通过 |
 
 ## 动态语句录制覆盖
 
-非 SQLite 专用动态执行点 573（含历史初始化 23）；出现过完整 SQL 的 202，覆盖率 35.3%。调用位置或入口确认 195，同文件骨架估计 7。SQLite 专用动态点 55 单列。
+非 SQLite 专用动态执行点 573（含历史初始化 23）；出现过完整 SQL 的 202，覆盖率 35.3%。调用位置或入口确认 191，同文件骨架估计 11。SQLite 专用动态点 55 单列。
 
 静态片段 26 个，已对应完整录制 SQL 23 个。未覆盖点全部列在 [待补清单](sql-pg-uncovered.md)。
 
-录制比静态清单新增 333 条不同 SQL；范围内 320，通过 300（93.8%）。仅从测试夹具调用、没有应用调用位置的 184 条不混入应用 SQL 检查。
+录制比静态清单新增 335 条不同 SQL；范围内 322，通过 302（93.8%）。仅从测试夹具调用、没有应用调用位置的 184 条不混入应用 SQL 检查。
 
 | 录制新增 SQL 分类 | 条数 |
 | --- | ---: |
-| 通过：只换占位符 | 160 |
+| 通过：只换占位符 | 162 |
 | 通过：翻译规则 | 13 |
 | 通过：语义需复核 | 127 |
 | 运行脚本实执行 | 0 |
@@ -75,24 +75,24 @@
 | src/items/pending.ts:47（录制 #67） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
 | src/items/pending.ts:47（录制 #68） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
 | src/items/pending.ts:47（录制 #69） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
-| src/agents/code-works.ts:155（录制 #113） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
-| src/core/file-refs.ts:58（录制 #122） | sqlite-typeof | 附件引用展开用 JSON 类型或列类型判断，保留字符串/数值差别；交应用一致性适配 |
+| src/agents/code-works.ts:155（录制 #114） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
 | src/core/file-refs.ts:58（录制 #123） | sqlite-typeof | 附件引用展开用 JSON 类型或列类型判断，保留字符串/数值差别；交应用一致性适配 |
 | src/core/file-refs.ts:58（录制 #124） | sqlite-typeof | 附件引用展开用 JSON 类型或列类型判断，保留字符串/数值差别；交应用一致性适配 |
 | src/core/file-refs.ts:58（录制 #125） | sqlite-typeof | 附件引用展开用 JSON 类型或列类型判断，保留字符串/数值差别；交应用一致性适配 |
-| src/items/places.ts:100（录制 #153） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
-| src/flows/follow-evidence.ts:54（录制 #156） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
-| src/sources/work.ts:138（录制 #182） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
-| src/items/places.ts:259（录制 #183） | grouping | 改源语句：补 GROUP BY 或把取任意行改成明确的排序/聚合 |
-| src/auth/permissions.ts:226（录制 #211） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
-| src/agents/runs.ts:290（录制 #212） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
-| src/flows/follow-places.ts:31（录制 #236） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
+| src/core/file-refs.ts:58（录制 #126） | sqlite-typeof | 附件引用展开用 JSON 类型或列类型判断，保留字符串/数值差别；交应用一致性适配 |
+| src/items/places.ts:100（录制 #154） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
+| src/flows/follow-evidence.ts:54（录制 #157） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
+| src/sources/work.ts:138（录制 #183） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
+| src/items/places.ts:259（录制 #184） | grouping | 改源语句：补 GROUP BY 或把取任意行改成明确的排序/聚合 |
+| src/auth/permissions.ts:226（录制 #213） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
+| src/agents/runs.ts:290（录制 #214） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
+| src/flows/follow-places.ts:31（录制 #238） | integer-predicate | 整数标志在条件边界显式比较非零；先补该生成语句的 SQLite 等价回归 |
 
-“只换占位符”语法候选当前 3429 条（旧清单 3,312 条）；排除 SQLite 专用与历史迁移后 3345 条，实际编译通过 3345 条（100.0%），其中 125 条带语义提醒。
+“只换占位符”语法候选当前 3469 条（旧清单 3,312 条）；排除 SQLite 专用与历史迁移后 3385 条，实际编译通过 3385 条（100.0%），其中 126 条带语义提醒。
 
-原“77.4% 可自动翻译”估计为 4,171 / 5,387。本次全部编译通过为 4485 / 5536（81.0%）；限定本轮可检查静态 DML 后为 4485 / 4486。历史迁移、运行脚本和静态片段单列，编译率仍不等同于语义兼容率。
+原“77.4% 可自动翻译”估计为 4,171 / 5,387。本次全部编译通过为 4525 / 5580（81.1%）；限定本轮可检查静态 DML 后为 4525 / 4526。历史迁移、运行脚本和静态片段单列，编译率仍不等同于语义兼容率。
 
-同原固定映射筛选口径（静态 DML，排除 rowid、JSON 展开、FTS 和其他可疑方言）：当前候选 4296，本轮范围内 4196，编译通过 4196，失败 0。不带现有语义提醒的全部通过语句共 3451；提醒按规则保守标记，接入前仍需差分回归。
+同原固定映射筛选口径（静态 DML，排除 rowid、JSON 展开、FTS 和其他可疑方言）：当前候选 4336，本轮范围内 4236，编译通过 4236，失败 0。不带现有语义提醒的全部通过语句共 3490；提醒按规则保守标记，接入前仍需差分回归。
 
 ## 只换占位符候选的失败
 
@@ -108,7 +108,7 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 
 | 原因 / 规则 | 条数 | 文件数 | 处理办法 |
 | --- | ---: | ---: | --- |
-| placeholders | 3217 | 433 | 保留此范围和参数映射 |
+| placeholders | 3256 | 436 | 保留此范围和参数映射 |
 
 
 - placeholders：`src/agents/accounts.ts:226`（#0）：`select value from kv where key = ?`。
@@ -131,25 +131,25 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 
 - conflict-qualify：`src/agents/cloud-tools.ts:215`（#175）：`insert into cloud_tool_usage(run_id,calls,at) values(?,1,?) on conflict(run_id)     do update set calls=calls+1,at=excluded.at`。
 
-- indexed-by：`src/agents/credentials.ts:660`（#466）：`select * from credential_holds indexed by credential_check_due where check_day<? order by check_day limit 32`。
+- indexed-by：`src/agents/credentials.ts:660`（#468）：`select * from credential_holds indexed by credential_check_due where check_day<? order by check_day limit 32`。
 
-- indexed-by：`src/agents/outcome-review.ts:85`（#714）：`select run_id, at, chat_id, conversation_id, sweep_tries from reply_outcomes indexed by reply_outcomes_unswept where swept_at is null and at >= ? and at <= ? order by at`。
+- indexed-by：`src/agents/outcome-review.ts:85`（#721）：`select run_id, at, chat_id, conversation_id, sweep_tries from reply_outcomes indexed by reply_outcomes_unswept where swept_at is null and at >= ? and at <= ? order by at`。
 
 - is-parameter：`src/agents/code-ci.ts:145`（#228）：`select lineage from ci_watches where root_run_id is ? and repo = ? and branch = ? order by created_at desc limit 1`。
 
-- is-parameter：`src/agents/review-sync.ts:145`（#1106）：`update review_findings set external=? where id=? and external is ?`。
+- is-parameter：`src/agents/review-sync.ts:145`（#1126）：`update review_findings set external=? where id=? and external is ?`。
 
-- limit-negative：`src/agents/retry.ts:113`（#1070）：`select data from run_events where run_id = ? and type = 'tool-write' order by seq limit -1 offset ?`。
+- limit-negative：`src/agents/retry.ts:113`（#1090）：`select data from run_events where run_id = ? and type = 'tool-write' order by seq limit -1 offset ?`。
 
-- limit-negative：`src/evals/cases.ts:656`（#3292）：`select id from eval_cases where added_by = 'assistant' and status in ('active', 'stale') and pinned = 0 and reference = '' and rubric = '[]'       order by created_at desc limit -1 offset ?`。
+- limit-negative：`src/evals/cases.ts:656`（#3316）：`select id from eval_cases where added_by = 'assistant' and status in ('active', 'stale') and pinned = 0 and reference = '' and rubric = '[]'       order by created_at desc limit -1 offset ?`。
 
 - on-conflict：`src/agents/accounts.ts:230`（#1）：`insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value`。
 
 - on-conflict：`src/agents/accounts.ts:318`（#3）：`insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value`。
 
-- parameter-null：`src/agents/outcome-review.ts:260`（#730）：`select at from reply_outcomes where (conversation_id = ? or (? is null and chat_id = ?)) and at > ? order by at limit 1`。
+- parameter-null：`src/agents/outcome-review.ts:260`（#737）：`select at from reply_outcomes where (conversation_id = ? or (? is null and chat_id = ?)) and at > ? order by at limit 1`。
 
-- parameter-null：`src/flows/follow-evidence.ts:44`（#3426）：`select stage_id,refs from item_stage_log     where item_id=? and event='reopen' and at>=? and (? is null or stage_id=?) order by at`。
+- parameter-null：`src/flows/follow-evidence.ts:44`（#3450）：`select stage_id,refs from item_stage_log     where item_id=? and event='reopen' and at>=? and (? is null or stage_id=?) order by at`。
 
 同一句可含多个规则/原因，分列条数不相加。逐条结果用 --json 导出。
 
@@ -159,7 +159,7 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 | --- | ---: | ---: | --- |
 | boolean-arithmetic | 18 | 14 | 保持 NULL 传播；表达式类型和聚合空集需回归 |
 | char | 7 | 7 | Unicode 编码范围和非法码点需回归 |
-| coalesce-types | 250 | 134 | 动态类型分支需具有共同类型；空字符串仍与 NULL 不同 |
+| coalesce-types | 251 | 135 | 动态类型分支需具有共同类型；空字符串仍与 NULL 不同 |
 | concat | 38 | 34 | 动态转换、二进制和 JSONB 的拼接语义需回归 |
 | cross-join-on | 3 | 3 | 结果同内连接，SQLite CROSS JOIN 固定的优化顺序不保留 |
 | date | 1 | 1 | UTC、精度、非法日期及数字时间输入要回归 |
@@ -198,33 +198,33 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 
 - boolean-arithmetic：`src/agents/board-lark-read.ts:47`（#156）：`select space_id, max(uri=?) current from sources     where (uri=? or uri glob ?) and kind='chat' and deleted_at is null group by space_id`。
 
-- boolean-arithmetic：`src/agents/replay-skills.ts:32`（#942）：`select coalesce(sum(effect = 'helped'), 0) wins, coalesce(sum(effect = 'hurt'), 0) losses,       coalesce(max(effect = 'adopt'), 0) adopted from replay_effects where target_kind = 'skill' and target_i`。
+- boolean-arithmetic：`src/agents/replay-skills.ts:32`（#962）：`select coalesce(sum(effect = 'helped'), 0) wins, coalesce(sum(effect = 'hurt'), 0) losses,       coalesce(max(effect = 'adopt'), 0) adopted from replay_effects where target_kind = 'skill' and target_i`。
 
-- char：`src/agents/jobs.ts:1495`（#652）：`select uri, length(text) - length(replace(text, char(10), '')) + 1 lines from sources where space_id = ? and deleted_at is null order by uri`。
+- char：`src/agents/jobs.ts:1500`（#658）：`select uri, length(text) - length(replace(text, char(10), '')) + 1 lines from sources where space_id = ? and deleted_at is null order by uri`。
 
-- char：`src/agents/meeting-outcomes.ts:93`（#704）：`select length(text) - length(replace(text, char(10), '')) + 1 n from sources where id = ? and deleted_at is null`。
+- char：`src/agents/meeting-outcomes.ts:93`（#711）：`select length(text) - length(replace(text, char(10), '')) + 1 n from sources where id = ? and deleted_at is null`。
 
 - coalesce-types：`src/agents/agent-work.ts:64`（#13）：`update runs set output=json_set(coalesce(output,'{}'),'$.agentWork',json(?))     where id in (select value from json_each(?))`。
 
 - coalesce-types：`src/agents/agent-work.ts:115`（#14）：`select coalesce(json_extract(output,'$.turnContext.item.id'),json_extract(input,'$.itemId')) id from runs where id=?`。
 
-- concat：`src/agents/command-learning.ts:283`（#400）：`select * from learned_command_troubles where substr(plugin, 1, length(?) + 1) = ? \|\| ':' and disabled=0 order by coalesce(last_hit_at, confirmed_at) desc limit 200`。
+- concat：`src/agents/command-learning.ts:283`（#402）：`select * from learned_command_troubles where substr(plugin, 1, length(?) + 1) = ? \|\| ':' and disabled=0 order by coalesce(last_hit_at, confirmed_at) desc limit 200`。
 
-- concat：`src/agents/command-learning.ts:342`（#404）：`select * from learned_command_troubles where substr(plugin, 1, length(?) + 1) = ? \|\| ':' and disabled=0     and covered_at is null and proposal_id is null order by confirmed_at`。
+- concat：`src/agents/command-learning.ts:342`（#406）：`select * from learned_command_troubles where substr(plugin, 1, length(?) + 1) = ? \|\| ':' and disabled=0     and covered_at is null and proposal_id is null order by confirmed_at`。
 
-- cross-join-on：`src/agents/progress.ts:114`（#892）：`select distinct e.run_id, json_extract(e.data,'$.text') text     from json_each(?) rounds cross join run_events e indexed by progress_code_takeovers on e.run_id=rounds.value     where e.type='status' `。
+- cross-join-on：`src/agents/progress.ts:114`（#912）：`select distinct e.run_id, json_extract(e.data,'$.text') text     from json_each(?) rounds cross join run_events e indexed by progress_code_takeovers on e.run_id=rounds.value     where e.type='status' `。
 
-- cross-join-on：`src/core/message-origins.ts:105`（#2866）：`select count(*) n, max(m.created_at) at from json_each(?) i cross join messages m on m.id=i.value       where m.conversation_id=? and m.role='user'`。
+- cross-join-on：`src/core/message-origins.ts:105`（#2890）：`select count(*) n, max(m.created_at) at from json_each(?) i cross join messages m on m.id=i.value       where m.conversation_id=? and m.role='user'`。
 
-- date：`src/search/asks-backfill.ts:23`（#4467）：`with candidates as (     select 'page:'\|\|p.id target, p.space_id spaceId, p.title, p.updated_at updatedAt,       coalesce((select sum(n) from page_reads where space_id=p.space_id and slug=p.slug and d`。
+- date：`src/search/asks-backfill.ts:23`（#4491）：`with candidates as (     select 'page:'\|\|p.id target, p.space_id spaceId, p.title, p.updated_at updatedAt,       coalesce((select sum(n) from page_reads where space_id=p.space_id and slug=p.slug and d`。
 
-- datetime：`src/channels/lark-actions.ts:447`（#1815）：`update card_interactions set status='done', handled_at=datetime('now'), handled_by=? where id=?`。
+- datetime：`src/channels/lark-actions.ts:447`（#1835）：`update card_interactions set status='done', handled_at=datetime('now'), handled_by=? where id=?`。
 
-- datetime：`src/channels/lark-actions.ts:471`（#1817）：`update card_interactions set status='done', handled_at=datetime('now'), handled_by=? where id=?`。
+- datetime：`src/channels/lark-actions.ts:471`（#1837）：`update card_interactions set status='done', handled_at=datetime('now'), handled_by=? where id=?`。
 
-- division：`src/channels/listen.ts:353`（#2373）：`update situation_instances set quiet_until=case when ? is null then null else strftime('%Y-%m-%dT%H:%M:%fZ',       coalesce((select create_ms/1000.0 from lark_messages where chat_id=situation_instance`。
+- division：`src/channels/listen.ts:353`（#2393）：`update situation_instances set quiet_until=case when ? is null then null else strftime('%Y-%m-%dT%H:%M:%fZ',       coalesce((select create_ms/1000.0 from lark_messages where chat_id=situation_instance`。
 
-- division：`src/flows/blocker-facts.ts:107`（#3330）：`with scoped as (select *, (sender_id in (select value from json_each(?)) or (?='owner' and sender_kind='owner'       and not exists(select 1 from identities i where i.channel like 'lark%' and i.extern`。
+- division：`src/flows/blocker-facts.ts:107`（#3354）：`with scoped as (select *, (sender_id in (select value from json_each(?)) or (?='owner' and sender_kind='owner'       and not exists(select 1 from identities i where i.channel like 'lark%' and i.extern`。
 
 - glob：`src/agents/accounts.ts:1000`（#5）：`select key,value from kv where key glob ?`。
 
@@ -232,7 +232,7 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 
 - insert-ignore：`src/agents/attachments.ts:32`（#115）：`insert or ignore into stored_file_uploads(name,user_id) values(?,?)`。
 
-- insert-ignore：`src/agents/inbox.ts:377`（#587）：`insert or ignore into kv(key,value) values(?,?)`。
+- insert-ignore：`src/agents/inbox.ts:385`（#593）：`insert or ignore into kv(key,value) values(?,?)`。
 
 - insert-replace：`src/agents/agent-skills.ts:690`（#11）：`insert or replace into kv(key, value) values(?, ?)`。
 
@@ -240,7 +240,7 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 
 - instr：`src/agents/behavior-changes.ts:134`（#135）：`select 1 from messages where id=? and conversation_id=? and role='user' and instr(text, ?) > 0     and json_extract(meta,'$.speaker') is null and json_extract(meta,'$.asker') is null and json_extract(`。
 
-- instr：`src/agents/own-run.ts:162`（#771）：`select id,name from rules indexed by rules_full_access       where instr(json(actions), '"fullAccess":true') > 0 order by id`。
+- instr：`src/agents/own-run.ts:162`（#778）：`select id,name from rules indexed by rules_full_access       where instr(json(actions), '"fullAccess":true') > 0 order by id`。
 
 - is-value：`src/agents/code-chain.ts:557`（#220）：`select id, question, options from asks where status = 'pending' and created_at >= ? and json_extract(context, '$.notificationOnly') is not 1 and json_extract(context, '$.handler') is not null and (run`。
 
@@ -250,11 +250,11 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 
 - json：`src/agents/asks.ts:439`（#96）：`update asks set context=json_patch(context,json(?)) where id=?`。
 
-- json-arrow：`src/core/message-origins.ts:67`（#2862）：`select meta -> '$.watchMaterialSpaces' saved from messages where id=?`。
+- json-arrow：`src/core/message-origins.ts:67`（#2886）：`select meta -> '$.watchMaterialSpaces' saved from messages where id=?`。
 
-- json-arrow：`src/core/message-origins.ts:78`（#2864）：`select coalesce(r.input ->> '$.messageIds[0]', r.input ->> '$.messageId') anchor     from runs r join conversations c on c.id=(r.input ->> '$.conversationId')     where r.id=? and r.kind='ask' and c.c`。
+- json-arrow：`src/core/message-origins.ts:78`（#2888）：`select coalesce(r.input ->> '$.messageIds[0]', r.input ->> '$.messageId') anchor     from runs r join conversations c on c.id=(r.input ->> '$.conversationId')     where r.id=? and r.kind='ask' and c.c`。
 
-- json-each-number：`src/agents/review-sync.ts:123`（#1104）：`select f.* from review_findings f join reviews r on r.id=f.review_id     where r.code_run_id=? and f.id in (select value from json_each(?)) order by f.id`。
+- json-each-number：`src/agents/review-sync.ts:123`（#1124）：`select f.* from review_findings f join reviews r on r.id=f.review_id     where r.code_run_id=? and f.id in (select value from json_each(?)) order by f.id`。
 
 - json-numeric：`src/agents/asks.ts:338`（#80）：`select * from asks where run_id = ? and (kind = 'suggestion' or json_extract(context, '$.afterReply') = 1) and status = 'pending' and shown_at is null order by created_at`。
 
@@ -268,13 +268,13 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 
 - json-parameter：`src/agents/asks.ts:405`（#89）：`update asks set status = 'cancelled', answered_at = ?, context = json_set(coalesce(context, '{}'), '$.lapsed', ?, '$.lapsedAs', ?) where id = ? and status = 'pending'`。
 
-- json_array：`src/agents/sessions.ts:297`（#1273）：`select 1 from runs r join json_each(coalesce(json_extract(r.input,'$.messageIds'),json_array(json_extract(r.input,'$.messageId')))) j       join messages u on u.id=j.value where r.id=? and u.conversat`。
+- json_array：`src/agents/sessions.ts:297`（#1293）：`select 1 from runs r join json_each(coalesce(json_extract(r.input,'$.messageIds'),json_array(json_extract(r.input,'$.messageId')))) j       join messages u on u.id=j.value where r.id=? and u.conversat`。
 
-- json_array：`src/core/message-origins.ts:89`（#2865）：`select c.id conversation, c.space_id space, w.space_id watchSpace,             (c.parent_id is not null or coalesce(json_array_length(c.settings, '$.links'), 0) > 0) linked,             coalesce(json_`。
+- json_array：`src/core/message-origins.ts:89`（#2889）：`select c.id conversation, c.space_id space, w.space_id watchSpace,             (c.parent_id is not null or coalesce(json_array_length(c.settings, '$.links'), 0) > 0) linked,             coalesce(json_`。
 
-- json_array_length：`src/core/message-origins.ts:89`（#2865）：`select c.id conversation, c.space_id space, w.space_id watchSpace,             (c.parent_id is not null or coalesce(json_array_length(c.settings, '$.links'), 0) > 0) linked,             coalesce(json_`。
+- json_array_length：`src/core/message-origins.ts:89`（#2889）：`select c.id conversation, c.space_id space, w.space_id watchSpace,             (c.parent_id is not null or coalesce(json_array_length(c.settings, '$.links'), 0) > 0) linked,             coalesce(json_`。
 
-- json_array_length：`src/flows/engine.ts:1523`（#3413）：`select id from runs where id in (select value from json_each(?)) and json_array_length(json_extract(input,'$.items')) > 1`。
+- json_array_length：`src/flows/engine.ts:1523`（#3437）：`select id from runs where id in (select value from json_each(?)) and json_array_length(json_extract(input,'$.items')) > 1`。
 
 - json_each：`src/agents/agent-work.ts:64`（#13）：`update runs set output=json_set(coalesce(output,'{}'),'$.agentWork',json(?))     where id in (select value from json_each(?))`。
 
@@ -284,17 +284,17 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 
 - json_extract：`src/agents/agent-work.ts:228`（#15）：`select output from runs where json_extract(output,'$.agentWork.workConversationId') = ? and json_extract(output,'$.agentWork.askRunId') = id order by created_at desc limit 1`。
 
-- json_group_array：`src/agents/turn-focus.ts:22`（#1480）：`with recursive series(metric_id,dims) as (     select value, (select min(dims) from metric_points where metric_id=keys.value) from json_each(?) keys     union all select metric_id, (select min(p.dims)`。
+- json_group_array：`src/agents/turn-focus.ts:22`（#1500）：`with recursive series(metric_id,dims) as (     select value, (select min(dims) from metric_points where metric_id=keys.value) from json_each(?) keys     union all select metric_id, (select min(p.dims)`。
 
-- json_group_array：`src/core/shares.ts:318`（#3116）：`select *, (select json_group_array(json_extract(j.value, '$.label')) from json_each(shares.items) j) labels from shares where user_id = ? order by created_at desc limit ?`。
+- json_group_array：`src/core/shares.ts:318`（#3140）：`select *, (select json_group_array(json_extract(j.value, '$.label')) from json_each(shares.items) j) labels from shares where user_id = ? order by created_at desc limit ?`。
 
-- json_insert：`src/agents/long-tasks.ts:231`（#690）：`update long_tasks set supplements=json_insert(supplements,'$[#]',json_object('at',?,'text',?)),updated_at=? where id=?`。
+- json_insert：`src/agents/long-tasks.ts:231`（#697）：`update long_tasks set supplements=json_insert(supplements,'$[#]',json_object('at',?,'text',?)),updated_at=? where id=?`。
 
-- json_insert：`src/agents/long-tasks.ts:288`（#695）：`update long_tasks set notes=json_insert(notes,'$[#]',json(?)), updated_at=?,       status=case when ?='done' then 'done' else status end where id=?`。
+- json_insert：`src/agents/long-tasks.ts:288`（#702）：`update long_tasks set notes=json_insert(notes,'$[#]',json(?)), updated_at=?,       status=case when ?='done' then 'done' else status end where id=?`。
 
-- json_object：`src/agents/long-tasks.ts:231`（#690）：`update long_tasks set supplements=json_insert(supplements,'$[#]',json_object('at',?,'text',?)),updated_at=? where id=?`。
+- json_object：`src/agents/long-tasks.ts:231`（#697）：`update long_tasks set supplements=json_insert(supplements,'$[#]',json_object('at',?,'text',?)),updated_at=? where id=?`。
 
-- json_object：`src/core/notify.ts:603`（#2906）：`update notifications set context = json_set(coalesce(context, '{}'), '$.pushed', json_object('channel', ?, 'at', ?, 'messageId', ?)) where id = ?`。
+- json_object：`src/core/notify.ts:603`（#2930）：`update notifications set context = json_set(coalesce(context, '{}'), '$.pushed', json_object('channel', ?, 'at', ?, 'messageId', ?)) where id = ?`。
 
 - json_patch：`src/agents/asks.ts:439`（#96）：`update asks set context=json_patch(context,json(?)) where id=?`。
 
@@ -308,35 +308,35 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 
 - json_set：`src/agents/asks.ts:138`（#67）：`update asks set context = json_remove(json_set(coalesce(context,'{}'), '$.sentAt', ?), '$.deferredUntil') where id = ?`。
 
-- json_type：`src/agents/ai-policy.ts:209`（#27）：`select r.kind,     json_extract(e.data,'$.choice.class') classId,     json_extract(e.data,'$.choice.ai') pick,     coalesce(json_extract(e.data,'$.choice.picked'),json_extract(e.data,'$.choice.current`。
+- json_type：`src/agents/ai-policy.ts:210`（#27）：`select r.kind,     json_extract(e.data,'$.choice.class') classId,     json_extract(e.data,'$.choice.ai') pick,     coalesce(json_extract(e.data,'$.choice.picked'),json_extract(e.data,'$.choice.current`。
 
 - json_type：`src/agents/behavior-changes.ts:551`（#139）：`select json_extract(context, ?) text, json_type(context, ?) had from asks where id = ?`。
 
-- julianday：`src/agents/drift.ts:12`（#505）：`select (julianday(json_extract(origin,'$.finishedAt'))-julianday(json_extract(origin,'$.startedAt')))*86400000 ms     from code_tasks where work_id=? and state='done' and id!=? and (julianday(json_ext`。
+- julianday：`src/agents/drift.ts:12`（#507）：`select (julianday(json_extract(origin,'$.finishedAt'))-julianday(json_extract(origin,'$.startedAt')))*86400000 ms     from code_tasks where work_id=? and state='done' and id!=? and (julianday(json_ext`。
 
-- julianday：`src/agents/replay.ts:208`（#959）：`select (julianday(finished_at) - julianday(started_at)) * 86400000 ms from runs where kind = ? and status = 'done' and started_at is not null and finished_at > ?`。
+- julianday：`src/agents/replay.ts:208`（#979）：`select (julianday(finished_at) - julianday(started_at)) * 86400000 ms from runs where kind = ? and status = 'done' and started_at is not null and finished_at > ?`。
 
 - rowid：`src/agents/code-auto-follow.ts:59`（#182）：`select coalesce(json_extract(c.input,'$.continueFrom'),c.id) id       from runs r join runs c on c.id=case r.kind when 'code' then r.id when 'review' then json_extract(r.input,'$.codeRunId')         w`。
 
 - rowid：`src/agents/code-auto-follow.ts:82`（#184）：`select text from messages where conversation_id=? and role='user'         and json_extract(meta,'$.agentWork')=1 order by rowid limit 1`。
 
-- scalar-minmax：`src/agents/outcome-review.ts:432`（#751）：`update reply_tasks set title = ?, type_id = ?, topics = ?, outcome = ?, note = ?, last_at = max(last_at, ?), "by" = ?, run_id = ?, updated_at = ? where id = ?`。
+- scalar-minmax：`src/agents/outcome-review.ts:432`（#758）：`update reply_tasks set title = ?, type_id = ?, topics = ?, outcome = ?, note = ?, last_at = max(last_at, ?), "by" = ?, run_id = ?, updated_at = ? where id = ?`。
 
-- scalar-minmax：`src/agents/reply-outcomes.ts:107`（#1018）：`insert into reply_outcomes(run_id, at, channel, chat_id, conversation_id, message_id, due_at) values(?,?,?,?,?,?,?)      on conflict(run_id) do update set at = max(at, excluded.at), due_at = max(due_a`。
+- scalar-minmax：`src/agents/reply-outcomes.ts:107`（#1038）：`insert into reply_outcomes(run_id, at, channel, chat_id, conversation_id, message_id, due_at) values(?,?,?,?,?,?,?)      on conflict(run_id) do update set at = max(at, excluded.at), due_at = max(due_a`。
 
-- sqlite-catalogue：`src/core/spaces.ts:278`（#3147）：`select name from sqlite_master where type = 'table'`。
+- sqlite-catalogue：`src/core/spaces.ts:278`（#3171）：`select name from sqlite_master where type = 'table'`。
 
-- sqlite-catalogue：`src/sources/duplicates.ts:78`（#4928）：`select m.name from sqlite_master m join pragma_table_info(m.name) p on p.name = 'source_id' where m.type = 'table'`。
+- sqlite-catalogue：`src/sources/duplicates.ts:78`（#4971）：`select m.name from sqlite_master m join pragma_table_info(m.name) p on p.name = 'source_id' where m.type = 'table'`。
 
-- strftime：`src/channels/listen.ts:353`（#2373）：`update situation_instances set quiet_until=case when ? is null then null else strftime('%Y-%m-%dT%H:%M:%fZ',       coalesce((select create_ms/1000.0 from lark_messages where chat_id=situation_instance`。
+- strftime：`src/channels/listen.ts:353`（#2393）：`update situation_instances set quiet_until=case when ? is null then null else strftime('%Y-%m-%dT%H:%M:%fZ',       coalesce((select create_ms/1000.0 from lark_messages where chat_id=situation_instance`。
 
-- strftime：`src/flows/blocker-facts.ts:107`（#3330）：`with scoped as (select *, (sender_id in (select value from json_each(?)) or (?='owner' and sender_kind='owner'       and not exists(select 1 from identities i where i.channel like 'lark%' and i.extern`。
+- strftime：`src/flows/blocker-facts.ts:107`（#3354）：`with scoped as (select *, (sender_id in (select value from json_each(?)) or (?='owner' and sender_kind='owner'       and not exists(select 1 from identities i where i.channel like 'lark%' and i.extern`。
 
-- unary-plus：`src/agents/front-desk.ts:100`（#538）：`with recursive tree(id) as (     values(?) union select r.id from tree join runs r       on r.parent_id=tree.id or json_extract(r.input,'$.continueFrom')=+tree.id   ) select status from tree join runs`。
+- unary-plus：`src/agents/front-desk.ts:100`（#540）：`with recursive tree(id) as (     values(?) union select r.id from tree join runs r       on r.parent_id=tree.id or json_extract(r.input,'$.continueFrom')=+tree.id   ) select status from tree join runs`。
 
-- unixepoch：`src/channels/listen.ts:353`（#2373）：`update situation_instances set quiet_until=case when ? is null then null else strftime('%Y-%m-%dT%H:%M:%fZ',       coalesce((select create_ms/1000.0 from lark_messages where chat_id=situation_instance`。
+- unixepoch：`src/channels/listen.ts:353`（#2393）：`update situation_instances set quiet_until=case when ? is null then null else strftime('%Y-%m-%dT%H:%M:%fZ',       coalesce((select create_ms/1000.0 from lark_messages where chat_id=situation_instance`。
 
-- unixepoch：`src/situations/chat.ts:92`（#4672）：`update situation_instances set chat_id=?,quiet_until=case when ? is null then null else strftime('%Y-%m-%dT%H:%M:%fZ',     coalesce((select create_ms/1000.0 from lark_messages where chat_id=? and send`。
+- unixepoch：`src/situations/chat.ts:92`（#4696）：`update situation_instances set chat_id=?,quiet_until=case when ? is null then null else strftime('%Y-%m-%dT%H:%M:%fZ',     coalesce((select create_ms/1000.0 from lark_messages where chat_id=? and send`。
 
 同一句可含多个规则/原因，分列条数不相加。逐条结果用 --json 导出。
 
@@ -347,20 +347,20 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 | 运行脚本实执行 | 2 | 1 | 在隔离 schema 执行并清理；接入时走脚本执行入口 |
 
 
-- 运行脚本实执行：`src/core/db.ts:3250`（#2715）：`commit`。
+- 运行脚本实执行：`src/core/db.ts:3264`（#2739）：`commit`。
 
-- 运行脚本实执行：`src/core/db.ts:3254`（#2716）：`rollback`。
+- 运行脚本实执行：`src/core/db.ts:3268`（#2740）：`rollback`。
 
 ## 历史迁移（基线替代）
 
 | 原因 / 规则 | 条数 | 文件数 | 处理办法 |
 | --- | ---: | ---: | --- |
-| 历史迁移 | 267 | 2 | 新库安装最终基线，不重放 SQLite 历史迁移；数据种子另按应用初始化契约提供 |
+| 历史迁移 | 271 | 2 | 新库安装最终基线，不重放 SQLite 历史迁移；数据种子另按应用初始化契约提供 |
 
 
-- 历史迁移：`src/core/db.ts:114`（#2450）：`   create table spaces (     id text primary key,     name text not null,     kind text not null default 'topic',      -- personal \| project \| repo \| learning \| topic（界面显示“通用”）     description text no`。
+- 历史迁移：`src/core/db.ts:114`（#2470）：`   create table spaces (     id text primary key,     name text not null,     kind text not null default 'topic',      -- personal \| project \| repo \| learning \| topic（界面显示“通用”）     description text no`。
 
-- 历史迁移：`src/core/db.ts:329`（#2451）：`   alter table code_refs add column qualifier text;   alter table code_refs add column bindings text;   alter table code_refs add column to_source_id text;   alter table code_refs add column to_qname `。
+- 历史迁移：`src/core/db.ts:329`（#2471）：`   alter table code_refs add column qualifier text;   alter table code_refs add column bindings text;   alter table code_refs add column to_source_id text;   alter table code_refs add column to_qname `。
 
 ## PostgreSQL 报错
 
@@ -369,7 +369,7 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 | missing-function | 1 | 1 | 有固定契约的加兼容函数/翻译规则；动态类型和多态参数先明确类型 |
 
 
-- missing-function：`src/wiki/miss-leads.ts:64`（#5435）：`with     recent as materialized (select s.*, r.space_id from search_log s indexed by search_log_at join runs r on r.id=s.run_id       join spaces p on p.id=r.space_id where s.at>=:recent and s.at<:at `。PostgreSQL：`function miss_knowledge_query(text) does not exist`（42883）
+- missing-function：`src/wiki/miss-leads.ts:64`（#5479）：`with     recent as materialized (select s.*, r.space_id from search_log s indexed by search_log_at join runs r on r.id=s.run_id       join spaces p on p.id=r.space_id where s.at>=:recent and s.at<:at `。PostgreSQL：`function miss_knowledge_query(text) does not exist`（42883）
 
 ## 本轮范围外
 
@@ -380,17 +380,17 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 | 静态片段待录制 | 26 | 4 | 在录制的完整语句中检查，未覆盖片段列入待补清单 |
 
 
-- 全文检索：`src/items/requirements.ts:149`（#3962）：`delete from reqs_fts where rowid = ?`。
+- 全文检索：`src/items/requirements.ts:149`（#3986）：`delete from reqs_fts where rowid = ?`。
 
-- 全文检索：`src/items/requirements.ts:155`（#3965）：`insert into reqs_fts(rowid, title, body) values(?,?,?)`。
+- 全文检索：`src/items/requirements.ts:155`（#3989）：`insert into reqs_fts(rowid, title, body) values(?,?,?)`。
 
 - 动态拼接：`src/agents/artifacts.ts:186`（#35）：`select coalesce(sum(size), 0) n from run_artifacts where run_id = ? and work_id is null`。
 
 - 动态拼接：`src/agents/artifacts.ts:483`（#45）：`select id from run_artifacts where work_id = ?`。
 
-- 静态片段待录制：`src/agents/session-cleanup.ts:101`（#1231）：`ready = 1`。
+- 静态片段待录制：`src/agents/session-cleanup.ts:102`（#1251）：`ready = 1`。
 
-- 静态片段待录制：`src/agents/session-cleanup.ts:172`（#1235）：`app_id = ?`。
+- 静态片段待录制：`src/agents/session-cleanup.ts:173`（#1255）：`app_id = ?`。
 
 ## SQLite 专用（单独计数）
 
@@ -400,11 +400,11 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 | sqlite 专用入口 | 1 | 1 | 保留此范围和参数映射 |
 
 
-- SQLite 文件专用模块：`src/auth/vault.ts:59`（#1753）：`pragma journal_mode = wal; pragma busy_timeout = 5000;     create table if not exists connections (       id text primary key,       user_id text not null,       provider text not null,       account_`。
+- SQLite 文件专用模块：`src/auth/vault.ts:59`（#1773）：`pragma journal_mode = wal; pragma busy_timeout = 5000;     create table if not exists connections (       id text primary key,       user_id text not null,       provider text not null,       account_`。
 
-- SQLite 文件专用模块：`src/auth/vault.ts:116`（#1754）：`select * from connections where user_id = ? and provider = ?`。
+- SQLite 文件专用模块：`src/auth/vault.ts:116`（#1774）：`select * from connections where user_id = ? and provider = ?`。
 
-- sqlite 专用入口：`src/items/provider-schema.ts:8`（#3911）：`select 1 from sqlite_master where name='item_provider_links'`。
+- sqlite 专用入口：`src/items/provider-schema.ts:8`（#3935）：`select 1 from sqlite_master where name='item_provider_links'`。
 
 ## 检查结构与第 3 步取舍
 
@@ -415,7 +415,7 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 - 索引使用最终 sqlite_schema 定义，表达式/条件索引和视图走翻译；安装失败逐项保留，绝不补占位视图掩盖缺失。
 - FTS5 虚拟表和影子表不建，触发器不装；完整定义列入 deferred.json，交给第 4、5 步。检查也不创建占位表。
 
-读取 232 个表的元数据，其中 FTS 4 个不建表，最终触发器 80 个不安装。正式基线结构对象 686 个，安装成功 686 个。
+读取 233 个表的元数据，其中 FTS 4 个不建表，最终触发器 80 个不安装。正式基线结构对象 690 个，安装成功 690 个。
 
 | 安装问题 | 对象 | 处理办法 |
 | --- | --- | --- |

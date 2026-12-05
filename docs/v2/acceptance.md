@@ -61,7 +61,7 @@
 ## 数据库通用化第二轮：实测交付（2026-12-06）
 
 1. `npm run typecheck`；`npx vitest run test/sql-dialect.test.ts test/sql-pg-check.test.ts test/sql-inventory.test.ts test/db-entry.test.ts test/db-entry-transactions.test.ts test/sql-record-check.test.ts test/sql-source-equivalence.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`，另跑受影响的模块测试；不跑全量测试。
-2. `node scripts/sql-inventory.ts --check`；`node scripts/sql-pg-check.ts --record <录制文件> --json <临时逐条输出>`，报告静态、历史、运行脚本和动态的分母分别明确。当前基线 686/686 安装，静态 4,485 条通过/1 条失败，动态新增范围内 300/320 通过；371 个动态点及 3 个片段仍待补。
+2. `node scripts/sql-inventory.ts --check`；`node scripts/sql-pg-check.ts --record <录制文件> --json <临时逐条输出>`，报告静态、历史、运行脚本和动态的分母分别明确。合并后基线 690/690 安装，静态 4,525 条通过/1 条失败，动态新增范围内 302/322 通过；371 个动态点及 3 个片段仍待补。
 3. 检查后 `pgrep -u "$USER" -a postgres` 应无本次实例；临时 omem-pg-*、omem-pg-schema-* 目录消失。录制文件和逐条结果交成产物，根目录不留临时探测文件。
 4. 差分执行器、启动核对、升级脚本和 MySQL 仍是设计；按 external-services.md 的种子、参数及比较契约继续实施。
 
@@ -70,6 +70,7 @@
 1. `npx vitest run test/db-entry.test.ts test/sql-record-check.test.ts --maxWorkers=2`：默认关闭；开启后 all/one/run/stmt/exec 只保存 SQL 文本（iterate 经 stmt），重复文本去重，绑定值不出现；覆盖区分调用位置和骨架，未知模板不估算覆盖。
 2. 按 sql-inventory.md 动态排行挑相关测试，`OMEM_SQL_RECORD=<临时文件>` 配合 `--maxWorkers=2` 分批运行，总时长不超过 20 分钟，不跑全量测试。结束后撤掉录制环境变量。
 3. `node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>`：录制中静态清单没覆盖的完整 SQL 也翻译、PREPARE 或执行脚本，报告新增 SQL 通过率；非 SQLite 专用动态执行点给覆盖数，历史初始化与骨架估计单列。`sql-pg-uncovered.md` 列全部未覆盖文件和行。
+4. `npx vitest run test/sql-record-check.test.ts test/sql-inventory.test.ts --maxWorkers=2`：录制与静态共用 kindOf；WITH/递归 CTE 取外层 DML，pragma 与带注释的 DDL 分类正确。同一录制文件全量检查，18 条 WITH 进入候选，静态候选分母、输出 SQL 和检查类别不变。
 
 ## 数据库通用化第 2 步第二轮：静态失败收敛（2026-12-06）
 
