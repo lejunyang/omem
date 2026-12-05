@@ -75,6 +75,49 @@ it("链接和后面的任务不算进模型名；整串模型 id 或换了顺序
   expect(parseAiSpec(app, "/claude write a short summary").unknown).toContain("找不到模型 write a short summary");
   expect(parseAiSpec(app, "/claude opus fix the parser")).toMatchObject({ ai: { model: "claude-opus-5-5" }, rest: "fix the parser" });
 });
+it("匹配方式可调：只写模型名的宽严、拼写纠正；几个后端同名时按本人选的", async () => {
+  probe("antigravity", ["gemini-4-neon", "gemini-pro-orchestrator-g1-pro"]);
+  const pick = (text: string) => (parseAiCommand(app, text) as { spec: { ai?: { profile: string; model?: string } } } | null)?.spec.ai ?? null;
+  // A word of one or two letters says too little by itself.
+  expect(pick("/g1")).toBeNull();
+  expect(pick("/agy g1")).toEqual({ profile: "antigravity", model: "gemini-pro-orchestrator-g1-pro" });
+  const match = app.config.commands.match;
+  match.bareModel = "exact";
+  expect(pick("/neon4")).toBeNull();
+  expect(pick("/gemini-4-neon")).toEqual({ profile: "antigravity", model: "gemini-4-neon" });
+  match.bareModel = "words";
+  expect(pick("/neon4")).toEqual({ profile: "antigravity", model: "gemini-4-neon" });
+  expect(pick("/opus")).toBeNull();
+  match.bareModel = "off";
+  expect(pick("/gemini-4-neon")).toBeNull();
+  match.bareModel = "prefix";
+  match.typo = false;
+  expect(parseAiSpec(app, "/claudf opus5.5").ai).toBeUndefined();
+  match.typo = true;
+
+  // Gemini CLI also answers to "gemini", and has the same model.
+  app.config.agents.profiles.push({ ...app.config.agents.profiles[0], id: "gemini" });
+  probe("gemini", ["gemini-4-neon"]);
+  const { commandConflicts } = await import("../src/agents/ai-spec.ts");
+  expect(commandConflicts(app)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ word: "gemini", kind: "backend", current: "antigravity" }),
+    expect.objectContaining({ word: "gemini-4-neon", kind: "model" }),
+  ]));
+  const modelNow = commandConflicts(app).find(c => c.word === "gemini-4-neon")!.current;
+  const other = modelNow === "gemini" ? "antigravity" : "gemini";
+  app.config.commands.prefer = { gemini: "gemini", "gemini-4-neon": other };
+  expect(parseAiSpec(app, "/gemini").ai?.profile).toBe("gemini");
+  expect(pick("/gemini-4-neon")).toEqual({ profile: other, model: "gemini-4-neon" });
+  expect(commandConflicts(app).find(c => c.word === "gemini")).toMatchObject({ current: "gemini", preferred: "gemini" });
+  expect(parseAiSpec(app, "/agy").ai?.profile).toBe("antigravity");
+  const { startServer } = await import("../src/server/http.ts");
+  const server = await startServer(app, { port: 0, quiet: true });
+  try {
+    const res = await server.inject({ method: "PUT", url: "/api/settings", payload: { commands: { ...app.config.commands, prefer: { gemini: "missing" } } } });
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toContain("missing");
+  } finally { await server.close(); }
+}, 60000);
 it("我的命令：/名字 换成代表的内容再执行，访客不展开；保存时名字不能和已有命令重复", async () => {
   probe("antigravity", ["gemini-4-neon", "gemini-pro-orchestrator-neon"]);
   app.config.commands.shortcuts = [{ name: "neon", text: "/agy gemini-4-neon high" }, { name: "日报", text: "把今天的进展整理成日报" }];

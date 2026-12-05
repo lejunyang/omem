@@ -104,24 +104,74 @@ function sameWords(query: string, m: { id: string; name: string }) {
   return q.length > 1 && [m.id, m.name].some(s => { const own = new Set(wordsOf(s)); return q.every(w => own.has(w)); });
 }
 
-// The profile whose models include one named by this word: a model's name or id has a part that
-// starts with it (opus → claude-opus-5-5), or contains it when it carries a version (opus5.5).
+// The profile whose models include one named by this word, as loosely as `commands.match.bareModel`
+// allows: the whole id or name; its words in any order (neon4); a name a model's word starts with
+// (opus → claude-opus-5-5), or one contained with its version (opus5.5).
 function modelOwner(app: App, profiles: AgentProfile[], word: string, userId?: string): { profile: AgentProfile; exact: boolean } | undefined {
+  const level = app.config.commands?.match.bareModel ?? "prefix";
+  if (level === "off") return undefined;
   const role = app.config.agents.roles.assistant ?? app.config.agents.default;
   const configured = new Set(app.config.agents.profiles.map(p => p.id));
-  const order = [...profiles].filter(p => backendAvailable(p, app.home)).sort((a, b) =>
-    Number(b.id === role) - Number(a.id === role) || Number(!!a.peer) - Number(!!b.peer) || Number(configured.has(b.id)) - Number(configured.has(a.id)));
-  // The whole model id or name (/gemini-4-neon, /claude-opus-5-5), or its words in another order.
+  const preferred = app.config.commands?.prefer[word];
+  const order = [...profiles].filter(p => backendAvailable(p, app.home)).sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred)
+    || Number(b.id === role) - Number(a.id === role) || Number(!!a.peer) - Number(!!b.peer) || Number(configured.has(b.id)) - Number(configured.has(a.id)));
   const q = compact(word);
-  const exact = (m: { id: string; name: string }) => m.id.toLowerCase() === word || (q.length > 2 && compact(m.name) === q) || sameWords(word, m);
+  // Words of letters shorter than 3 (the g of g1) say too little to stand for a model by themselves.
+  const wordsCount = level !== "exact" && wordsOf(word).every(w => /\d/.test(w) || w.length >= 3);
+  const exact = (m: { id: string; name: string }) => m.id.toLowerCase() === word || (q.length > 2 && compact(m.name) === q) || (wordsCount && sameWords(word, m));
   const named = order.find(p => modelsFor(app, p, userId).some(exact));
   if (named) return { profile: named, exact: true };
+  if (level !== "prefix") return undefined;
   const letters = /^([a-z][a-z-]*?)(\d[\d.]*)?$/.exec(word);
   if (!letters || letters[1].length < 3) return undefined;
   const matches = (m: { id: string; name: string }) => [m.id, m.name].some(s =>
     letters[2] ? compact(s).includes(q) : s.toLowerCase().split(/[^a-z0-9]+/).some(part => part.startsWith(letters[1])));
   const guess = order.find(p => modelsFor(app, p, userId).some(matches));
   return guess && { profile: guess, exact: false };
+}
+
+/** Every word a backend answers to as a command (its automatic names and aliases), lower case. */
+function backendWords(profiles: AgentProfile[], devices: Map<string, string | undefined>) {
+  const names = new Map<string, AgentProfile[]>();
+  for (const p of profiles) {
+    for (const alias of [...automaticNames(p, p.peer && devices.get(p.peer.id)), ...(p.aliases ?? [])]) {
+      const key = alias.toLowerCase();
+      const list = names.get(key) ?? [];
+      if (!list.includes(p)) list.push(p);
+      names.set(key, list);
+    }
+  }
+  return names;
+}
+
+export type CommandConflict = { word: string; kind: "backend" | "model"; backends: { id: string; name: string }[]; current: string | null; preferred: string | null };
+
+/**
+ * Words that more than one usable backend answers to (设置 → 系统 → 命令): a backend name several share
+ * (gemini, codex with a key), and a model id several backends have (/claude-opus-5-5). An ACP backend and
+ * its CLI fallback are one choice. `current` is the one the word picks now, `preferred` the owner's choice.
+ */
+export function commandConflicts(app: App): CommandConflict[] {
+  const profiles = allProfiles(app.config).filter(p => backendAvailable(p, app.home));
+  const devices = new Map(pairedIn(app.home).map(p => [p.id, p.back?.name]));
+  const choice = (p: AgentProfile) => p.keyRef || p.peer ? p.id : backendProgram(p);
+  const label = (p: AgentProfile) => ({ id: p.id, name: p.name ?? p.id });
+  const out: CommandConflict[] = [];
+  for (const [word, list] of backendWords(profiles, devices)) {
+    if (/s/.test(word) || new Set(list.map(choice)).size < 2) continue;
+    out.push({ word, kind: "backend", backends: list.map(label), current: parseAiSpec(app, "/" + word).ai?.profile ?? null, preferred: app.config.commands?.prefer[word] ?? null });
+  }
+  const byModel = new Map<string, AgentProfile[]>();
+  for (const p of profiles) for (const m of modelsFor(app, p)) {
+    const key = m.id.toLowerCase();
+    if (!byModel.has(key)) byModel.set(key, []);
+    if (!byModel.get(key)!.includes(p)) byModel.get(key)!.push(p);
+  }
+  for (const [word, list] of byModel) {
+    if (/s/.test(word) || new Set(list.map(choice)).size < 2) continue;
+    out.push({ word, kind: "model", backends: list.map(label), current: modelOwner(app, allProfiles(app.config), word)?.profile.id ?? null, preferred: app.config.commands?.prefer[word] ?? null });
+  }
+  return out.sort((a, b) => a.kind.localeCompare(b.kind) || a.word.localeCompare(b.word));
 }
 
 export function validateCommandNames(config: App["config"], home: string, commands: string[]) {
@@ -141,6 +191,8 @@ export function validateCommandNames(config: App["config"], home: string, comman
   for (const g of config.agents.groups) for (const name of [g.id, g.name]) register(name, "组 " + g.id, true);
   for (const p of profiles) for (const name of p.aliases ?? []) register(name, "后端 " + p.id, true);
   for (const s of config.commands?.shortcuts ?? []) register(s.name, "快捷命令 /" + s.name, true);
+  for (const [word, id] of Object.entries(config.commands?.prefer ?? {}))
+    if (!profiles.some(p => p.id === id)) throw new HttpError(400, `命令词「${word}」选的后端 ${id} 不存在`);
 }
 
 export function parseAiSpec(app: App, text: string, { userId = OWNER, waitForLogin = false, bareModel = false }: { userId?: string; waitForLogin?: boolean; bareModel?: boolean } = {}): AiSpec {
@@ -148,17 +200,8 @@ export function parseAiSpec(app: App, text: string, { userId = OWNER, waitForLog
   const lower = body.toLowerCase();
   const result: AiSpec = { rest: text.trim(), notes: [] };
   const profiles = allProfiles(app.config);
-  const names = new Map<string, AgentProfile[]>();
   const devices = new Map(pairedIn(app.home).map(p => [p.id, p.back?.name]));
-  for (const p of profiles) {
-    const aliases = [...automaticNames(p, p.peer && devices.get(p.peer.id)), ...(p.aliases ?? [])];
-    for (const alias of aliases) {
-      const key = alias.toLowerCase();
-      const list = names.get(key) ?? [];
-      if (!list.includes(p)) list.push(p);
-      names.set(key, list);
-    }
-  }
+  const names = backendWords(profiles, devices);
   const groups = app.config.agents.groups;
   const groupNames = groups.flatMap(g => [g.id, g.name].map(n => n.toLowerCase()));
   // /claudeopus5.5 runs into its arguments, but /gemini-4-neon is a model id, not /gemini with "-4-neon".
@@ -166,7 +209,7 @@ export function parseAiSpec(app: App, text: string, { userId = OWNER, waitForLog
     .sort((a, b) => b.length - a.length)[0];
   let length = name?.length ?? 0;
   const word = lower.split(/\s/, 1)[0].split(/(?=\p{Script=Han})/u, 1)[0];
-  if (!name || (word !== name && word.length === name.length + 1)) {
+  if ((!name || (word !== name && word.length === name.length + 1)) && app.config.commands?.match.typo !== false) {
     const close = [...names.keys()].filter(k => oneLetterAway(word, k));
     if (close.length === 1) {
       name = close[0];
@@ -225,7 +268,10 @@ export function parseAiSpec(app: App, text: string, { userId = OWNER, waitForLog
   const configured = new Set(app.config.agents.profiles.map(p => p.id));
   const accountRank = (p: AgentProfile) => p.keyRef || p.peer ? 2 : login(p) === "logged-in" ? 0 : 1;
   const matchesAlias = (p: AgentProfile) => commonBackendAliases[name] === backendProgram(p);
-  accessible.sort((a, b) => accountRank(a) - accountRank(b)
+  // The backend the owner chose for this word (设置 → 系统 → 命令), else the automatic order.
+  const preferred = app.config.commands?.prefer[name];
+  accessible.sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred)
+    || accountRank(a) - accountRank(b)
     || Number(matchesAlias(b)) - Number(matchesAlias(a))
     || Number(a.id.endsWith("-cli")) - Number(b.id.endsWith("-cli"))
     || Number(configured.has(b.id)) - Number(configured.has(a.id))
@@ -246,7 +292,7 @@ export function parseAiSpec(app: App, text: string, { userId = OWNER, waitForLog
   // A CLI fallback of the same program as the ACP backend picked is not another choice (a subset of it).
   const fallback = (q: AgentProfile) => p.transport === "acp" && q.transport !== "acp" && !q.peer && !q.keyRef && backendProgram(q) === backendProgram(p);
   const others = accessible.filter(q => q !== p && !fallback(q));
-  if (others.length) result.notes.push("还有 " + others.map(q => q.peer ? `/${backendProgram(q)} ${devices.get(q.peer.id) || q.peer.id}` : "/" + q.id).join("、") + "，可用对应命令或设备名选");
+  if (others.length && p.id !== preferred) result.notes.push("还有 " + others.map(q => q.peer ? `/${backendProgram(q)} ${devices.get(q.peer.id) || q.peer.id}` : "/" + q.id).join("、") + "，可用对应命令或设备名选");
   const base: AiPick = { profile: p.id, ...(effort ? { effort } : {}) };
   if (!model) return { ...result, ai: base };
   if (!hits.length) return { ...result, unknown: "找不到模型 " + model + "。可选：" + (models.map(m => m.name).join("、") || "还没有检测到模型") };

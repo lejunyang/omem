@@ -4408,6 +4408,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // on agents.profiles, shortcuts on commands), which checks the names against each other.
   server.get("/api/commands", async (req) => {
     const { builtinCommands } = await import("../agents/commands.ts");
+    const { commandConflicts } = await import("../agents/ai-spec.ts");
     const configured = new Set(app.config.agents.profiles.map(p => p.id));
     const aliases = new Map(allProfiles(app.config).map(p => [p.id, p.aliases ?? []]));
     const owner = who(req) === OWNER;
@@ -4416,6 +4417,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
       backends: policyBackends(app).map(b => ({ ...b, aliases: aliases.get(b.id) ?? [], configured: configured.has(b.id) })),
       groups: app.config.agents.groups.map(g => ({ id: g.id, name: g.name, size: g.items.length })),
       shortcuts: app.config.commands.shortcuts,
+      match: app.config.commands.match,
+      prefer: app.config.commands.prefer,
+      conflicts: commandConflicts(app),
       ...(owner ? { privateChat: { enabled: app.config.lark.commands.enabled, ai: app.config.lark.commands.ai, group: app.config.lark.commands.group } } : {}),
     };
   });
