@@ -1,7 +1,7 @@
 import { workBudgetStop, createCodeRound, longTaskForRun, signalCodeWork } from "./supervisor-code.ts";
 import type { Execution } from "./execution.ts";
 import type { App } from "../core/app.ts";
-import { all, one, run, withinTx } from "../core/db.ts";
+import { all, one, run, withinTx, tx } from "../core/db.ts";
 import { HttpError, newId, now, truncate } from "../core/util.ts";
 import { getThread } from "./threads.ts";
 import type { Run } from "./runs.ts";
@@ -204,8 +204,7 @@ export function codeChainRounds(app: App, askRunId: string): Run[] {
 export function settleCodeChain(app: App, runId: string) {
   const before = getRun(app, runId);
   if (!before.output.codeChain || !["done", "failed", "cancelled"].includes(before.status)) return;
-  app.db.exec("BEGIN IMMEDIATE");
-  try {
+  tx(app.db, () => {
     const r = getRun(app, runId);
     const chain = (r.output.codeChain as CodeChain | undefined);
     if (!chain || chain.lastCodeRunId !== r.id || !["done", "failed", "cancelled"].includes(r.status)) return;
@@ -250,7 +249,7 @@ export function settleCodeChain(app: App, runId: string) {
       run(app.db, "update conversations set updated_at=? where id=?", now(), to);
       setRunOutput(app, r.id, { codeResultMessageId: messageId });
     }
-  } catch (e) { app.db.exec("ROLLBACK"); throw e; } finally { if (app.db.isTransaction) app.db.exec("COMMIT"); }
+  });
 }
 
 /** Bookkeeping must never change a run's outcome or interrupt terminal event delivery. */

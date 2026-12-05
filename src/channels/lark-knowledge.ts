@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
-import { all, one, run, tx } from "../core/db.ts";
+import { all, one, run, tx, stmt } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
 import { createSpace, findSpace, kindLabel, listSpaces, relatedSpaces } from "../core/spaces.ts";
 import { HttpError, json, now, slugify } from "../core/util.ts";
@@ -808,7 +808,7 @@ export const digestBudget = (app: App) => app.config.lark.knowledge?.digestDocs 
 /** Docs a crawl read wait here (searchable at once) until the digest hands them to understanding. */
 export function deferDigest(app: App, kbId: string, spaceId: string, sourceIds: string[]) {
   const at = now();
-  const ins = app.db.prepare("insert or ignore into lark_kb_pending(source_id, kb_id, space_id, read_at) values(?,?,?,?)");
+  const ins = stmt(app.db, "insert or ignore into lark_kb_pending(source_id, kb_id, space_id, read_at) values(?,?,?,?)");
   for (const id of sourceIds) ins.run(id, kbId, spaceId, at);
 }
 
@@ -867,7 +867,7 @@ export async function digestPending(app: App, opts: { limit?: number; kb?: strin
       scheduleIngest(app, space, ids, `飞书知识库《${name}》`);
       handed.set(space, (handed.get(space) ?? 0) + ids.length);
     }
-    const del = app.db.prepare("delete from lark_kb_pending where source_id = ?");
+    const del = stmt(app.db, "delete from lark_kb_pending where source_id = ?");
     for (const r of batch) del.run(r.source_id);
     report.handed += batch.length;
   }
@@ -958,7 +958,7 @@ export async function retryFailures(app: App, opts: { kb?: string; kinds?: Failu
         };
       }));
       const at = now();
-      const mark = app.db.prepare("update lark_kb_failures set retry_at = ? where space_id = ? and url = ? and part = ?");
+      const mark = stmt(app.db, "update lark_kb_failures set retry_at = ? where space_id = ? and url = ? and part = ?");
       for (const r of rows) mark.run(at, r.space_id, r.url, r.part);
       out.requeued += rows.length;
       out.kbs.push({ kb: kb.id, name: kb.name, requeued: Math.max(n, urls.length) });
@@ -1003,7 +1003,7 @@ export function backfillFailures(app: App) {
         const i = e.indexOf("：");
         if (i > 0 && !/^飞书 CLI/.test(e)) said.set(e.slice(0, i), e.slice(i + 1));
       }
-      const ins = app.db.prepare("insert or ignore into lark_kb_failures(space_id, url, part, kb_id, crawl_id, token, title, kind, error, tries, at) values(?,?,'page',?,?,?,?,?,?,1,?)");
+      const ins = stmt(app.db, "insert or ignore into lark_kb_failures(space_id, url, part, kb_id, crawl_id, token, title, kind, error, tries, at) values(?,?,'page',?,?,?,?,?,?,1,?)");
       for (const n of all<{ token: string; title: string }>(app.db, "select token, title from wiki_nodes where wiki_space_id = ? and source_id is null and obj_type in ('docx', 'doc')", kb.id)) {
         const url = `${origin}/wiki/${n.token}`;
         if (!seen.has(url) || queued.has(url)) continue;

@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import type { Db } from "../core/db.ts";
-import { all, one, run } from "../core/db.ts";
+import { all, one, run, stmt, tx } from "../core/db.ts";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
@@ -414,16 +414,11 @@ export function packStoredVectors(app: App, batch = 500): number {
     set("vector_packed", "1");
     return 0;
   }
-  const upd = app.db.prepare("update chunks set embedding = ? where id = ?");
-  app.db.exec("begin immediate");
-  try {
+  const upd = stmt(app.db, "update chunks set embedding = ? where id = ?");
+  tx(app.db, () => {
     for (const r of rows) if (r.embedding && !isPacked(r.embedding) && r.embedding.byteLength % 4 === 0) upd.run(pack(new Float32Array(r.embedding.buffer.slice(r.embedding.byteOffset, r.embedding.byteOffset + r.embedding.byteLength))), r.id);
     set("vector_pack_cursor", String(rows[rows.length - 1].id));
-    app.db.exec("commit");
-  } catch (e) {
-    app.db.exec("rollback");
-    throw e;
-  }
+  });
   return rows.length;
 }
 

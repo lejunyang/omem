@@ -1,9 +1,9 @@
-import { DatabaseSync } from "node:sqlite";
+import { openSqliteFile, sqliteExec } from "./db.ts";
 import { workerData } from "node:worker_threads";
 import { backfillFileRefs } from "./file-refs.ts";
 
-const db = new DatabaseSync(workerData);
+const db = openSqliteFile(workerData);
 try {
-  db.exec("pragma busy_timeout=5000");
+  sqliteExec(db, "pragma busy_timeout=5000");
   backfillFileRefs(db);
 } finally { db.close(); }

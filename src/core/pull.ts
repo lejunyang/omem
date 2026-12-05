@@ -16,7 +16,7 @@ import { reindexSource } from "../sources/store.ts";
 import { refTables } from "../sources/duplicates.ts";
 import { syncWiki } from "../wiki/store.ts";
 import { App } from "./app.ts";
-import { all, one, openDb, run, tx } from "./db.ts";
+import { all, one, openDb, run, tx, sqliteRun, sqliteExec } from "./db.ts";
 import { commitLibrary, git } from "./git.ts";
 import { listSpaces } from "./spaces.ts";
 import { columns, pauseImportedLongTasks, prepareData, pullTables, rewriteLibrary, type Row } from "./pull-data.ts";
@@ -93,8 +93,8 @@ function copyArtifacts(db: DatabaseSync, from: string, to: string) {
     }
   };
   for (const name of readdirSync(from)) {
-    const remote = db.prepare("select coalesce(finished_at, started_at, created_at) at from r.runs where id = ?").get(name) as { at: string } | undefined;
-    const local = db.prepare("select status, coalesce(finished_at, started_at, created_at) at from main.runs where id = ?").get(name) as { at: string; status: string } | undefined;
+    const remote = one(db, "select coalesce(finished_at, started_at, created_at) at from r.runs where id = ?", name) as { at: string } | undefined;
+    const local = one(db, "select status, coalesce(finished_at, started_at, created_at) at from main.runs where id = ?", name) as { at: string; status: string } | undefined;
     if (local && ["queued", "running"].includes(local.status)) continue;
     if (!local || (remote && remote.at >= local.at)) copy(join(from, name), join(to, name));
   }
@@ -145,20 +145,20 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
         for (const table of deviceTables) {
           run(db, `delete from ${table}`);
           const cols = columns(db, table);
-          for (const row of deviceData.get(table) ?? []) db.prepare(`insert into ${table}(${cols.join(",")}) values(${cols.map(() => "?").join(",")})`).run(...cols.map((c) => row[c]));
+          for (const row of deviceData.get(table) ?? []) run(db, `insert into ${table}(${cols.join(",")}) values(${cols.map(() => "?").join(",")})`, ...cols.map((c) => row[c]));
         }
         // Credentials and pending external actions belong to this device. A full overwrite may
         // remove local users, spaces or items; restore links only where the item's owner still matches.
         for (const table of providerDeviceTables) run(db, `delete from ${table}`);
         for (const table of [...providerDeviceTables].reverse()) {
           for (const row of deviceData.get(table) ?? []) {
-            if (table === "item_provider_targets" && !db.prepare("select 1 from users, spaces where users.id=? and spaces.id=?").get(row.user_id, row.space_id)) continue;
-            if (table === "external_item_links" && !db.prepare(`select 1 from items i join item_provider_targets t on i.user_id=t.user_id and i.space_id=t.space_id
-                where i.id=? and t.id=?`).get(row.item_id, row.target_id)) {
+            if (table === "item_provider_targets" && !one(db, "select 1 from users, spaces where users.id=? and spaces.id=?", row.user_id, row.space_id)) continue;
+            if (table === "external_item_links" && !one(db, `select 1 from items i join item_provider_targets t on i.user_id=t.user_id and i.space_id=t.space_id
+                where i.id=? and t.id=?`, row.item_id, row.target_id)) {
               run(db, "update item_provider_targets set cursor=null where id=?", row.target_id);
               continue;
             }
-            if (table === "item_provider_writes" && !db.prepare("select 1 from external_item_links where item_id=?").get(row.item_id)) continue;
+            if (table === "item_provider_writes" && !one(db, "select 1 from external_item_links where item_id=?", row.item_id)) continue;
             const cols = Object.keys(row);
             run(db, `insert into ${table}(${cols.join(",")}) values(${cols.map(() => "?").join(",")})`, ...cols.map(c => row[c]));
           }
@@ -179,7 +179,7 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
         for (const t of ["runs", "reviews", "item_materials", "sources"])
           for (const row of all<Row>(db, `select rowid as _rowid, * from ${t}`)) {
             const changes = Object.entries(row).filter(([c, v]) => c !== "_rowid" && (t !== "sources" || c === "meta") && typeof v === "string" && relocate(v, paths) !== v);
-            if (changes.length) db.prepare(`update ${t} set ${changes.map(([c]) => `${c} = ?`).join(",")} where rowid = ?`).run(...changes.map(([, v]) => relocate(v as string, paths)), row._rowid);
+            if (changes.length) run(db, `update ${t} set ${changes.map(([c]) => `${c} = ?`).join(",")} where rowid = ?`, ...changes.map(([, v]) => relocate(v as string, paths)), row._rowid);
           }
         localize(db, "main");
         pauseImportedLongTasks(db);
@@ -268,10 +268,10 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
     return declared?.sendsTo.some(entry => entry.startsWith("setting:"))
       ? [{ manifest, declared, before: pluginSettings(app, manifest.id, manifest.settings, OWNER) }] : [];
   });
-  db.prepare("attach database ? as r").run(prepared.databasePath);
+  sqliteRun(db, "attach database ? as r", prepared.databasePath);
   try {
     tx(db, () => {
-      for (const alias of prepared.aliases) db.prepare("insert into pull_aliases(table_name,remote_key,local_key) values(?,?,?) on conflict(table_name,remote_key) do update set local_key = excluded.local_key").run(...alias);
+      for (const alias of prepared.aliases) run(db, "insert into pull_aliases(table_name,remote_key,local_key) values(?,?,?) on conflict(table_name,remote_key) do update set local_key = excluded.local_key", ...alias);
       // A space under another (a repository in its business space) goes in after the one it is under.
       const under = columns(db, "spaces", "r").includes("parent_id") ? "parent_id" : "null";
       const fresh = all<{ id: string; root_path: string | null; parent_id: string | null }>(db, `select id, root_path, ${under} as parent_id from r.spaces where id not in (select id from main.spaces)`);
@@ -286,7 +286,7 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
       for (const s of ordered) {
         const cols = columns(db, "spaces").filter((c) => columns(db, "spaces", "r").includes(c));
         run(db, `insert into main.spaces(${cols.join(",")}) select ${cols.join(",")} from r.spaces where id = ?`, s.id);
-        const settings = db.prepare("select settings from spaces where id = ?").get(s.id) as { settings: string };
+        const settings = one(db, "select settings from spaces where id = ?", s.id) as { settings: string };
         run(db, "update spaces set settings = ? where id = ?", relocate(settings.settings, paths), s.id);
         if (s.root_path) run(db, "update spaces set settings = json_set(settings, '$.remoteRootPath', root_path), root_path = ? where id = ?", paths.get(s.root_path) ?? null, s.id);
         tally("spaces").added++;
@@ -298,12 +298,12 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
       // brought. First of all: the place one left may be where a new source of theirs goes.
       let moved = 0;
       for (const m of prepared.moves) {
-        const cur = db.prepare("select space_id, uri, deleted_at from sources where id = ?").get(m.id) as { space_id: string; uri: string; deleted_at: string | null } | undefined;
-        if (!cur || cur.deleted_at || cur.space_id === m.to || !db.prepare("select 1 from spaces where id = ?").get(m.to)) continue;
-        const theirs = (db.prepare("select max(at) at from r.source_moves where source_id = ?").get(m.id) as { at: string | null }).at;
-        const mine = (db.prepare("select max(at) at from main.source_moves where source_id = ?").get(m.id) as { at: string | null }).at;
+        const cur = one(db, "select space_id, uri, deleted_at from sources where id = ?", m.id) as { space_id: string; uri: string; deleted_at: string | null } | undefined;
+        if (!cur || cur.deleted_at || cur.space_id === m.to || !one(db, "select 1 from spaces where id = ?", m.to)) continue;
+        const theirs = (one(db, "select max(at) at from r.source_moves where source_id = ?", m.id) as { at: string | null }).at;
+        const mine = (one(db, "select max(at) at from main.source_moves where source_id = ?", m.id) as { at: string | null }).at;
         if (mine && (!theirs || theirs < mine)) continue;
-        if (db.prepare("select 1 from sources where space_id = ? and uri = ? and id != ?").get(m.to, cur.uri, m.id)) continue;
+        if (one(db, "select 1 from sources where space_id = ? and uri = ? and id != ?", m.to, cur.uri, m.id)) continue;
         run(db, "insert or ignore into source_locations(origin_space,uri,source_id) values(?,?,?)", cur.space_id, cur.uri, m.id);
         run(db, "update sources set space_id = ? where id = ?", m.to, m.id);
         for (const table of ["chunks", "symbols", "code_refs"]) run(db, `update ${table} set space_id = ? where source_id = ?`, m.to, m.id);
@@ -312,17 +312,17 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
       let blocked = 0;
       for (const s of prepared.sources) {
         const id = prepared.ids.get(s.id)!;
-        const have = db.prepare("select text, updated_at, deleted_at from sources where id = ?").get(id) as { text: string; updated_at: string; deleted_at: string | null } | undefined;
+        const have = one(db, "select text, updated_at, deleted_at from sources where id = ?", id) as { text: string; updated_at: string; deleted_at: string | null } | undefined;
         const growing = (s.kind === "chat" || s.kind === "conversation") && !s.deleted_at && !have?.deleted_at;
         const wins = !have || (growing ? s.text !== have.text || s.updated_at > have.updated_at : s.updated_at > have.updated_at);
         if (!wins) { tally("sources").kept++; continue; }
         // One source at an address in a space. Another one of this side's is there (it could not follow
         // a move, or was captured here on its own after theirs left): theirs is left out, not the whole pull.
-        if (db.prepare("select 1 from sources where space_id = ? and uri = ? and id != ?").get(s.space_id, s.uri, id)) { blocked++; continue; }
+        if (one(db, "select 1 from sources where space_id = ? and uri = ? and id != ?", s.space_id, s.uri, id)) { blocked++; continue; }
         const cols = columns(db, "sources").filter((c) => c !== "id");
         const vals = cols.map((c) => s[c]);
-        if (have) db.prepare(`update sources set ${cols.map((c) => `${c} = ?`).join(",")} where id = ?`).run(...vals, id);
-        else db.prepare(`insert into sources(id,${cols.join(",")}) values(?,${cols.map(() => "?").join(",")})`).run(id, ...vals);
+        if (have) run(db, `update sources set ${cols.map((c) => `${c} = ?`).join(",")} where id = ?`, ...vals, id);
+        else run(db, `insert into sources(id,${cols.join(",")}) values(?,${cols.map(() => "?").join(",")})`, id, ...vals);
         if (!opts.dryRun) reindexSource(app, id);
         tally("sources")[have ? "updated" : "added"]++;
       }
@@ -364,15 +364,15 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
           const update = cols.filter((c) => !t.key.includes(c));
           updated = Number(run(db, `update main.${t.name} as l set ${update.map((c) => `${quoted(c)} = ${t.name === "digest_jobs" && c === "status" ? "case when x.status = 'active' then 'paused' else x.status end" : `x.${quoted(c)}`}`).join(",")} from r.${t.name} x where ${match} and ${stamp("x")} > ${stamp("l")}${sourceCheck}${t.name === "runs" ? " and l.status not in ('queued','running')" : ""}`).changes);
         }
-        const total = Number((db.prepare(`select count(*) n from r.${t.name}`).get() as { n: number }).n);
+        const total = Number((one(db, `select count(*) n from r.${t.name}`) as { n: number }).n);
         Object.assign(tally(t.name), { added: Number(added), updated, kept: total - Number(added) - updated });
       }
       // Directory entries from chat senders are portable; existing identities remain authoritative.
       for (const p of all<Row>(db, "select * from r.lark_people")) {
-        const found = db.prepare("select 1 from lark_people where (email is not null and email = ?) or (cli_open_id is not null and cli_open_id = ?) or (bot_open_id is not null and bot_open_id = ?) or (user_id is not null and user_id = ?) or (email is null and cli_open_id is null and bot_open_id is null and user_id is null and name = ?)").get(p.email, p.cli_open_id, p.bot_open_id, p.user_id, p.name);
+        const found = one(db, "select 1 from lark_people where (email is not null and email = ?) or (cli_open_id is not null and cli_open_id = ?) or (bot_open_id is not null and bot_open_id = ?) or (user_id is not null and user_id = ?) or (email is null and cli_open_id is null and bot_open_id is null and user_id is null and name = ?)", p.email, p.cli_open_id, p.bot_open_id, p.user_id, p.name);
         if (!found) {
           const cols = columns(db, "lark_people");
-          db.prepare(`insert into lark_people(${cols.join(",")}) values(${cols.map(() => "?").join(",")})`).run(...cols.map((c) => p[c]));
+          run(db, `insert into lark_people(${cols.join(",")}) values(${cols.map(() => "?").join(",")})`, ...cols.map((c) => p[c]));
           tally("lark_people").added++;
         }
       }
@@ -382,7 +382,7 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
       if (opts.dryRun) throw new DryRun();
     });
   } catch (e) { if (!(e instanceof DryRun)) { recordIncident(app, { area: "sync", code: "merge-failed", severity: "error", message: String(e) }); throw e; } }
-  finally { db.exec("detach database r"); }
+  finally { sqliteExec(db, "detach database r"); }
   if (!opts.dryRun) {
     for (const { manifest, declared, before } of destinations)
       changedTelemetryDestination(app, manifest.id, manifest.name, declared, OWNER, before, pluginSettings(app, manifest.id, manifest.settings, OWNER));
