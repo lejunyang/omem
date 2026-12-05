@@ -6,7 +6,7 @@ import { HttpError, now, webLink } from "../core/util.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "./asks.ts";
 import { confirmLongTaskBrief, changeLongTask, followAiLabel, getLongTask, longTaskName, saveLongTaskReport, type LongTask } from "./long-tasks.ts";
 import { addRunEvent, getRun } from "./runs.ts";
-import { patchSupervisorState, scheduleSupervisorTimer, supervisorFacts, supervisorHours, supervisorUsage, supervisorState, waitingTaskQuestions } from "./supervisor.ts";
+import { patchSupervisorState, scheduleSupervisorTimer, supervisorFacts, supervisorHours, supervisorUsage, supervisorState, waitingTaskQuestions, wakesToday } from "./supervisor.ts";
 import { longTaskForRun } from "./supervisor-code.ts";
 import { getThread } from "./threads.ts";
 import type { UiField } from "./ui-blocks.ts";
@@ -112,6 +112,8 @@ export function ownerNotice(app: App, task: LongTask, report: Report | null = la
   const stall = !closed && task.status !== "paused" ? state.stalled : undefined;
   const blocked = stall ? clip(stall.why, 80).replace(/[。.；;，,\s]+$/, "") : "";
   const stuck = task.status === "active" && report?.status === "stuck";
+  // The day's rounds are used up: the host starts none by itself until midnight (the owner still can).
+  const today = wakesToday(app, task), spent = task.status === "active" && !stall && today.spent;
   // Waiting on the owner without a question of its own (a plan or a delivery has its card; or it only says so).
   // A report whose questions are all answered is about to be followed by the next round.
   const asking = task.status === "active" && report?.status === "needs-owner" && !report.askOwner.length;
@@ -130,7 +132,8 @@ export function ownerNotice(app: App, task: LongTask, report: Report | null = la
     task.status === "paused" ? "跟进停在这里，不再推进，也不再提醒。有空了点「继续」。"
       : task.status === "ended" ? (task.sourceKind ? "已经不跟进了，这件事按原来的方式继续，之前的报告都保留。" : "跟进已结束，之前的报告和工作都保留。")
       // What the host's own records explain (a spent quota, a backend turned off) it sees clear by itself.
-      : stall ? `跟进的 AI（${followAiLabel(task.ai)}）现在用不了：${blocked}。${stall.watch ? "它恢复以后会自己接着跟进；不想等" : "跟进先停在这里，不会自己再试；要继续"}就换一个跟进的 AI，或点「再试一次」。` : "",
+      : stall ? `跟进的 AI（${followAiLabel(task.ai)}）现在用不了：${blocked}。${stall.watch ? "它恢复以后会自己接着跟进；不想等" : "跟进先停在这里，不会自己再试；要继续"}就换一个跟进的 AI，或点「再试一次」。`
+      : spent ? `今天的 ${today.limit} 轮跟进用完了，零点以后接着跟进。要它现在就看，点「现在跟进一轮」，或直接在这件任务的话题里说。` : "",
     [report ? `**${report.stage}**` : "", numbers].filter(Boolean).join("　"),
     section("等你", [...waits.slice(0, WAITS_SHOWN), ...(waits.length > WAITS_SHOWN ? [`另有 ${waits.length - WAITS_SHOWN} 件`] : [])]),
     questions.length ? "问题在另一张卡片上选。" : "",
@@ -146,9 +149,11 @@ export function ownerNotice(app: App, task: LongTask, report: Report | null = la
     // What waits on the owner has a card of its own that asks (a question, a plan, a delivery, the brief): that
     // card is the message, this one only says so. Waiting on them with nothing asked anywhere is said here.
     ...(asking && !waits.length ? [`asking:${report!.stage}`] : []),
+    // Said once a day: from here it only moves when the owner says so.
+    ...(spent ? [`spent:${today.day}`] : []),
   ];
   return { title, headline, body: text(numbers), gist: title + "\n" + text(numbers.replace(/[\d.]+/g, "")), keys,
-    ...(task.status === "done" ? { tone: "done" as const } : waits.length || blocked || stuck || asking ? { tone: "warning" as const } : {}) };
+    ...(task.status === "done" ? { tone: "done" as const } : waits.length || blocked || stuck || asking || spent ? { tone: "warning" as const } : {}) };
 }
 
 function lastReport(app: App, id: string) {
