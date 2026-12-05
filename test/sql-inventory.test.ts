@@ -24,6 +24,13 @@ export const migrationSql = "create index partial on things(id) where id > 0;";
 export const migrations = [migrationSql, ["things"].map(table => \`create trigger t after insert on \${table} begin select json_each(new.data); end;\`).join("\\n")];`;
 
 describe("SQL AST 清点", () => {
+  it("仓库的连接、直接调用、动态 SQL 和每种 SQLite 写法只减不增", () => {
+    const inventory = collectInventory();
+    const baseline = JSON.parse(readFileSync(new URL("../scripts/sql-baseline.json", import.meta.url), "utf8")) as Baseline;
+    const comparison = compareBaseline(inventory, baseline);
+    for (const note of comparison.decreases) console.warn(note);
+    expect(comparison.errors, comparison.errors.join("\n")).toEqual([]);
+  }, 60_000);
   it("追踪入口别名与命名空间，排除同名函数、正则 exec 和测试文件", () => {
     const inventory = fixture({
       "src/core/db.ts": database,
