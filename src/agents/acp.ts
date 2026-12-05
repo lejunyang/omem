@@ -119,6 +119,7 @@ export type AcpOpenOptions = {
    * its roles or checks. One a host already holds for it is taken back instead of starting a new one.
    */
   host?: { runId: string; slot: string };
+  attached?: import("./hosted.ts").Attached;
 };
 
 /**
@@ -134,6 +135,7 @@ export type AcpHandle = {
   /** true when the standing instructions went in as the session's system prompt. */
   system: boolean;
   alive(): boolean;
+  retargetHost?(runId: string, slot: string): void;
   prompt(text: string, emit: (e: AgentEvent) => void, signal?: AbortSignal): Promise<AgentResult>;
   close(): void;
   stopped?: Promise<void>;
@@ -212,16 +214,15 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   // holds this one; otherwise start the agent under a new host when this turn may live on, as before when not.
   const hosted = opts.host && opts.app && !opts.probe ? await import("./hosted.ts") : null;
   const hostLaunch = hosted ? hosted.hostPlan(opts.app!, profile, opts) : null;
-  const attached = hosted && opts.host ? await hosted.claimHost(opts.app!, opts.host, profile.id, opts.cwd, hostLaunch ? opts.mcp?.token : undefined) : null;
-  if (attached && !hostLaunch) { attached.child.hostedStop(); }
-  const taken = attached && hostLaunch ? attached : null;
+  const taken = opts.attached ?? (hosted && opts.host ? await hosted.claimHost(opts.app!, opts.host, profile.id, opts.cwd, opts.mcp?.token) : null);
   const relay = !taken && profile.keyRelay && !opts.probe ? registerRelayClient(profile.id, (text) => {
     touch();
     emit({ type: "status", text });
   }) : undefined;
+  if (hostLaunch && relay) hostLaunch.relayToken = relay.token;
   const overrides = { ...atLaunch, ...opts.mcp?.env, ...opts.env };
   const env = { ...profile.env, ...overrides };
-  const child = taken ? taken.child as unknown as ReturnType<typeof launch> : await (await import("./egress-run.ts")).launchRun(profile, opts, (sandbox, ownSandbox) => {
+  const child = taken ? taken.child as unknown as ReturnType<typeof launch> : await (await import("./egress-run.ts")).launchRun(profile, { ...opts, hostLaunch: hostLaunch ?? undefined }, (sandbox, ownSandbox) => {
     requirePluginBackend(profile);
     const memoryOff = ownMemoryOff(profile);
     const launchEnv = { ...memoryOff.env, ...profile.env, ...keyEnv(profile, relay?.token), ...overrides };
@@ -233,6 +234,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   const guardedToken = env.OMEM_COMMAND_GATE && env.OMEM_TOKEN === opts.mcp?.token ? opts.mcp?.token : undefined;
   const stopped = new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.once("error", () => resolve()); });
   void stopped.then(() => relay?.close());
+  if (hosted && child instanceof hosted.HostedChild) await hosted.configureHost(opts.app!, child, profile, opts.mcp?.token, text => { touch(); emit({ type: "status", text }); }, opts.signal, taken ?? undefined);
   let stderr = "";
   child.stderr.on("data", (d: Buffer) => {
     stderr = (stderr + d.toString()).slice(-4000);
@@ -571,7 +573,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     // From here a restart leaves this turn to the next omem (hosted.ts).
     if (hosted && hostLaunch && !taken && child instanceof hosted.HostedChild) {
       await Promise.race([child.ready, failed]);
-      hosted.recordHost(opts.app!, child, opts.host!, { profileId: profile.id, cwd: opts.cwd, sessionId, agent: init.agentInfo?.name ?? profile.command, caps, system: "systemPrompt" in system, resumed, token: opts.mcp?.token, privateTmp: opts.workspace?.privateTmp ?? opts.ownSandbox?.plan.privateTmp ?? opts.ownSandbox?.plan.work.privateTmp });
+      hosted.recordHost(opts.app!, child, opts.host!, { profileId: profile.id, model: profile.model, effort: profile.effort, relayToken: relay?.token, cwd: opts.cwd, sessionId, agent: init.agentInfo?.name ?? profile.command, caps, system: "systemPrompt" in system, resumed, token: opts.mcp?.token, privateTmp: opts.workspace?.privateTmp ?? opts.ownSandbox?.plan.privateTmp ?? opts.ownSandbox?.plan.work.privateTmp });
     }
     touch();
     // Permission mode: prefer the role's choice when the agent offers it.
@@ -742,6 +744,9 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       resumed,
       system: "systemPrompt" in system,
       alive: () => !dead,
+      retargetHost: (runId, slot) => {
+        if (hosted && child instanceof hosted.HostedChild) hosted.retargetHost(opts.app!, child, { runId, slot });
+      },
       close,
       stopped,
       discard: discard!,
@@ -762,7 +767,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         if (signal?.aborted) { if (signal.reason instanceof NetworkUnavailableError) close(); throw new Error("CANCELLED"); }
         if (dead) throw new Error("Agent 进程已结束");
         if (busy) throw new Error("这个 Agent 会话正在处理上一条消息");
-        const unavailable = opts.app && queueUnavailableReason(opts.app, profile);
+        const unavailable = !heldTurn && opts.app && queueUnavailableReason(opts.app, profile);
         if (unavailable) throw agentRunError(unavailable, "unavailable", false, profile.model);
         busy = true;
         opts.cleanup?.active?.(sessionId, true);

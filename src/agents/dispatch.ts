@@ -15,6 +15,13 @@ import { networkEnvironment, withNetworkPolicy } from "./network-policy.ts";
 import { cloudTurn } from "./cloud-tools.ts";
 import { relayFailure } from "../core/ai-relay.ts";
 import { contextToolNames, mcpTools, toolContextForToken, revokeToolToken } from "./tools.ts";
+import { getRun, setRunOutput } from "./runs.ts";
+
+export type CloudTurn = { profileId: string; model?: string; effort?: string; sessionId: string; queryId: string; replyId?: string; done?: boolean };
+export function pendingCloudTurn(app: App, runId: string, slot: string): CloudTurn | undefined {
+  const saved = (getRun(app, runId).output.doubaoTurns as Record<string, CloudTurn> | undefined)?.[slot];
+  return saved && !saved.done ? saved : undefined;
+}
 
 /** One turn on any backend: ACP, a CLI fallback, the Doubao CLI or the Doubao OpenAPI. */
 export async function runBackend(app: App, profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => void): Promise<AgentResult> {
@@ -104,7 +111,8 @@ async function runOn(app: App, profile: AgentProfile, req: AgentRequest, emit: (
       if (r.sessionId && r.sessionId !== req.resumeSessionId && !discardAfterTurn.has(r.sessionId)) remember(r.sessionId);
       return r;
     } finally {
-      for (const [id, discard] of discardAfterTurn) if (discard) await cleanup.discard(id);
+      const pending = req.runId ? pendingCloudTurn(app, req.runId, req.hostSlot ?? "conversation") : undefined;
+      for (const [id, discard] of discardAfterTurn) if (discard && (pending?.sessionId !== id || req.signal?.aborted)) await cleanup.discard(id);
     }
   }
   // The CLIs take no system prompt here: the instructions open a new session, a resumed one has them
@@ -117,7 +125,17 @@ async function runDoubaoTurn(app: App, profile: AgentProfile, req: AgentRequest,
     const da = doubaoAppFor(app.home, profile, await doubaoApps(app.home, app.config));
     if (!da) throw new Error("豆包需要一个绑定了 App Secret 的飞书应用（omem setup → 飞书机器人），再运行 omem doubao login 授权");
     if (req.mcp || Object.keys(req.extraMcp ?? {}).length) emit({ type: "status", text: "豆包在云端运行，用不了 omem 的工具；只按提示里给的材料回答" });
-    return runDoubao(profile, req, emit, { home: app.home, app: da });
+    const slot = req.hostSlot ?? "conversation";
+    const saved = req.runId ? pendingCloudTurn(app, req.runId, slot) : undefined;
+    const update = (turn: NonNullable<AgentRequest["doubaoTurn"]>, done = false) => {
+      if (!req.runId) return;
+      const turns = (getRun(app, req.runId).output.doubaoTurns ?? {}) as Record<string, CloudTurn>;
+      setRunOutput(app, req.runId, { doubaoTurns: { ...turns, [slot]: { ...turn, done, profileId: profile.id, model: profile.model, effort: profile.effort } } });
+    };
+    const result = await runDoubao(profile, { ...req, doubaoTurn: saved, onDoubaoTurn: turn => update(turn) }, emit, { home: app.home, app: da });
+    const last = req.runId ? pendingCloudTurn(app, req.runId, slot) : undefined;
+    if (last) update(last, true);
+    return result;
   }
   if (Object.keys(req.extraMcp ?? {}).length) emit({ type: "status", text: "豆包 CLI 接不了额外的 MCP 服务器，只用 omem 的工具" });
   // The CLI requires its exact offered spelling, including spaces and capitalization.
