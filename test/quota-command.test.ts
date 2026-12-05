@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { declarePluginBackends, registerPluginBackends } from "../src/agents/catalog.ts";
 import { parseCommandQuota, quotaCommandSchema, readCommandQuota } from "../src/agents/quota-command.ts";
-import { quotaAvoid, quotaView, refreshQuota } from "../src/agents/quota.ts";
+import { loadOf, loadSettings, quotaAvoid, quotaView, refreshLoads, refreshQuota } from "../src/agents/quota.ts";
+import { policyBackends } from "../src/agents/ai-policy.ts";
+import { acpCatalog } from "../src/agents/catalog.ts";
 import { pluginBackendSchema } from "../src/plugins/backends.ts";
 import { noteQueueAbandoned, outOfQuotaUntil, queueReport } from "../src/agents/capacity.ts";
 
@@ -13,9 +15,56 @@ const spec = quotaCommandSchema.parse({ command: process.execPath, args: ["-e", 
   mapping: { items: ["models"], model: ["id"], usedPercent: ["usage", "percent"], resetsAt: ["usage", "reset"], windowMinutes: 1440 } });
 const p = agentProfileSchema.parse({ id: "sample:backend", transport: "acp", command: process.execPath, model: "sample-pro", env: { SAMPLE_QUOTA: JSON.stringify(fixture) } });
 let unregister: (() => void) | undefined;
-afterEach(() => { unregister?.(); unregister = undefined; declarePluginBackends("sample", "示例", []); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); unregister?.(); unregister = undefined; declarePluginBackends("sample", "示例", []); });
 
 describe("declarative quota adapter", () => {
+  it("maps load independently of usage, keeps zeroes and accepts load above 100", () => {
+    const mapping = { ...spec.mapping!, loadPercent: ["load", "percent"], queueSize: ["load", "queue"], outQpm: ["load", "out"], totalQpm: ["load", "total"] };
+    expect(parseCommandQuota({ models: [
+      { ...fixture.models[0], load: { percent: 133, queue: 0, out: 4, total: 8 } },
+      { id: "sample-small", usage: null, load: { percent: 33, queue: null } },
+      { id: "unknown", usage: null, load: null },
+    ] }, { ...spec, mapping })).toMatchObject({ windows: [{ usedPercent: 100 }], loads: [
+      { model: "sample-pro", loadPercent: 133, queueSize: 0, outQpm: 4, totalQpm: 8 },
+      { model: "sample-small", loadPercent: 33 },
+    ] });
+    const traex = acpCatalog.find(e => e.id === "traex")!.quota!;
+    expect(typeof traex).toBe("object");
+    expect(parseCommandQuota({ models: [{ slug: "Sample-Pro", business_metadata: { load: { load_percent: 33, queue_size: null }, internal_daily_usage: null } }] }, traex as typeof spec))
+      .toEqual({ windows: [], loads: [{ model: "sample-pro", loadPercent: 33 }] });
+  });
+
+  it("refreshes once per account, expires load separately and preserves its read time on failure", async () => {
+    const app = testApp();
+    try {
+      const adapter = { ...spec, soft: true, mapping: { ...spec.mapping!, loadPercent: ["load", "percent"] } };
+      const entry = pluginBackendSchema.parse({ id: "backend", name: "示例", command: process.execPath, quota: adapter });
+      const { env, ...backend } = entry;
+      declarePluginBackends("sample", "示例", [{ ...backend, envNames: env }]); unregister = registerPluginBackends("sample");
+      app.config.agents.profiles.push(p);
+      const profile = { ...p, env: { SAMPLE_QUOTA: JSON.stringify({ models: [{ ...fixture.models[0], load: { percent: 33 } }] }) } };
+      await Promise.all([refreshLoads(app, [profile, { ...profile, model: "sample-small" }]), refreshLoads(app, [profile])]);
+      const view = quotaView(app, profile)!;
+      expect(loadOf(app, profile)).toMatchObject({ loadPercent: 33, readAt: view.loadReadAt });
+      expect(policyBackends(app).find(b => b.id === p.id)?.quota).toEqual(view);
+      const at = Date.parse(view.loadReadAt!);
+      expect(loadOf(app, profile, at + 3 * 60_000)).toBeNull();
+      expect(quotaView(app, profile, at + 3 * 60_000)).toMatchObject({ windows: [{ used: 100 }], loads: [{ loadPercent: null }], loadStale: true });
+      app.config.agents.capacity.quotaBySource[p.id] = { loadMaxAgeMinutes: 5, loadAvoidAbove: 120, softQuotaLoadBelow: 50 };
+      expect(loadSettings(app, profile)).toEqual({ maxAgeMs: 300_000, avoidAbove: 120, softBelow: 50 });
+      expect(loadOf(app, profile, at + 3 * 60_000)).not.toBeNull();
+      const invalid = { ...profile, env: { SAMPLE_QUOTA: "invalid" } };
+      await refreshLoads(app, [invalid]);
+      expect(quotaView(app, profile)?.error).toBeUndefined();
+      await refreshQuota(app, invalid, 0);
+      expect(quotaView(app, profile)).toMatchObject({ loadReadAt: view.loadReadAt, error: expect.any(String) });
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(at + 6 * 60_000);
+      await refreshLoads(app, [profile]);
+      expect(quotaView(app, profile)?.loadStale).toBe(false);
+      expect(quotaView(app, profile)?.error).toBeUndefined();
+    } finally { app.db.close(); }
+  });
   it("maps provider JSON to model windows, skipping models with no reported usage", () => {
     expect(parseCommandQuota(fixture, spec)).toEqual({ windows: [{ name: "sample-pro · 1440m", usedPercent: 100, model: "sample-pro", models: ["sample-pro"], resetsAt: reset, windowMinutes: 1440 }] });
     expect(() => parseCommandQuota({}, spec)).toThrow();

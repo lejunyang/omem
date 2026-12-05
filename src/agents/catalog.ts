@@ -109,9 +109,11 @@ export const acpCatalog: CatalogEntry[] = [
   // headless_queue_status: traex reports the provider queue as session_info_update._meta.trae.queueStatus.
   {
     id: "traex", statePaths: ["${TRAE_HOME:-~/.trae}"], name: "TraeX", command: "traex", args: ["acp", "serve", "-c", "features.headless_queue_status=true"], ownMemoryOff: { args: ["-c", "features.memories=false"] }, archiveArgs: ["archive"], previousArgs: [["acp", "serve"]], model: "gpt-6.1-sol", effort: "low", install: "安装 TraeX CLI", skills: { read: ["${TRAE_HOME:-~/.trae}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
-    quota: { command: "traex", args: ["debug", "models", "--remote"], mapping: {
+    quota: { command: "traex", args: ["debug", "models", "--remote"], soft: true, mapping: {
       items: ["models"], model: ["slug"], usedPercent: ["business_metadata", "internal_daily_usage", "usagePercent"],
       resetsAt: ["business_metadata", "internal_daily_usage", "resetTime"], windowMinutes: 1440, resetUnit: "seconds",
+      loadPercent: ["business_metadata", "load", "load_percent"], queueSize: ["business_metadata", "load", "queue_size"],
+      outQpm: ["business_metadata", "load", "out_qpm"], totalQpm: ["business_metadata", "load", "total_qpm"],
     } },
     // Its socket folder and temp folder must be private (0700) and not links.
     account: { env: { TRAE_HOME: "{home}/.trae", XDG_RUNTIME_DIR: "{home}/.run", TMPDIR: "{home}/.tmp" }, dirs: [".trae", ".run", ".tmp"], owns: [".trae"], login: { args: ["login", "--sso-device"], url: LOGIN_URL, code: DEVICE_CODE, timeoutMs: 900_000 }, status: { args: ["login", "status"], user: "(?:as|user:?|account:?)\\s+([^\\s()]+)" }, logout: { args: ["logout"] } },

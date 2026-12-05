@@ -10,7 +10,7 @@ import { automaticNames, backendProgram, commonBackendAliases, defaultModelFamil
 import { pairedIn } from "../core/peers.ts";
 import { cachedProbe } from "./probe.ts";
 import { modelFamily } from "./families.ts";
-import { quotaAvoid, quotaPressure } from "./quota.ts";
+import { quotaAvoid, quotaPressure, quotaView } from "./quota.ts";
 import { runClass, runClasses, type RunClass } from "./run-classes.ts";
 import type { AgentSpec } from "./specs.ts";
 
@@ -195,6 +195,7 @@ export function policyBackends(app: App) {
     const probe = cachedProbe(app, p.id);
     return {
       id: p.id, name: p.name ?? p.id, program: backendProgram(p), installed: backendAvailable(p, app.home),
+      quota: quotaView(app, p),
       ...(p.keyRef ? { key: { id: p.keyRef, name: keys.get(p.keyRef) ?? p.keyRef } } : {}),
       models: [...new Set([p.model, ...(p.keyModels ?? []), ...(probe?.models ?? [])].filter((m): m is string => !!m))],
       ...(probe?.modelNames ? { modelNames: probe.modelNames } : {}),
