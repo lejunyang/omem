@@ -13,13 +13,13 @@ export const pairingSql = `with turns as materialized (
   select s.id,s.parent_id,s.input,s.output from turns t cross join runs s indexed by runs_parent
     on s.parent_id=t.id where s.kind='pair-scout'
 ), check_runs as materialized (
-  select c.id,c.parent_id,c.input,c.output from turns t cross join runs c indexed by runs_parent
+  select c.id,c.parent_id,c.status,c.input,c.output from turns t cross join runs c indexed by runs_parent
     on c.parent_id=t.id where c.kind='pair-check'
 ), check_rows as materialized (
-  select c.* from check_runs r cross join pair_checks c indexed by pair_checks_check on c.check_run_id=r.id
+  select c.*,r.status run_status from check_runs r cross join pair_checks c indexed by pair_checks_check on c.check_run_id=r.id
 ), check_stats as (
-  select check_run_id,count(*) items,sum(case when result='no' then 1 else 0 end) gaps,
-    max(changed) changed from check_rows group by check_run_id
+  select check_run_id,run_status,count(*) items,sum(case when result='no' then 1 else 0 end) gaps,
+    max(changed) changed from check_rows group by check_run_id,run_status
 ), check_distribution as (select item,count(*) n from check_rows where result='no' group by item),
 check_held as (select json_extract(output,'$.pairing.checkHoldMs') ms from check_runs
   where json_extract(input,'$.deliver')='hold' and json_type(output,'$.pairing.checkHoldMs') in ('integer','real')),
@@ -52,8 +52,8 @@ select (select count(distinct parent_id) from scouts) withPair,
   (select coalesce(sum(o),0) from usage where component='scout') outputTokens,
   (select sum(c) from usage where component='scout') cachedTokens,
   (select count(distinct parent_id) from check_runs) checkRounds,
-  (select count(*) from check_stats where items=5) checkCompleted,
-  (select count(*) from check_stats where items=5 and gaps=0) checkPassed,
+  (select count(*) from check_stats where run_status='done' and items=5) checkCompleted,
+  (select count(*) from check_stats where run_status='done' and items=5 and gaps=0) checkPassed,
   (select count(*) from check_rows where result='no') checkGaps,
   (select count(*) from check_rows where result='no' and severity='must') checkMust,
   (select json_group_object(item,n) from check_distribution) checkDistribution,
@@ -93,5 +93,5 @@ export async function pairingInsights(app: App, from: string, to: string) {
     notes: { total: r.total, accepted: r.accepted, adopted: r.adopted, adoptionRate: r.accepted ? r.adopted / r.accepted : null, states },
     hold: { rounds: r.holdRounds, medianMs: r.medianMs, maxMs: r.maxMs },
     usage: { input: r.inputTokens, output: r.outputTokens, cached: r.cachedTokens, reported: r.reported, missing: r.missing },
-    retentionDays: 90, note: "按普通回答轮的开始日期计；采纳指打开、引用或补答改变回答，分母为接收的提醒。仅列同期数量，不作因果结论。提醒与清单保留 90 天；通过率以仍留有五项完整清单的检查为分母；缺口与改答按留存清单统计。失败或缺记录不当作通过。" };
+    retentionDays: 90, note: "按普通回答轮的开始日期计；采纳指打开、引用或补答改变回答，分母为接收的提醒。仅列同期数量，不作因果结论。提醒与清单保留 90 天；通过率以成功结束且仍留有五项完整清单的检查为分母；缺口与改答按留存清单统计。失败运行保留轮数与用量。" };
 }
