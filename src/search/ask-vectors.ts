@@ -1,6 +1,6 @@
 import type { SQLInputValue } from "node:sqlite";
 import type { App } from "../core/app.ts";
-import { all, type Db } from "../core/db.ts";
+import { all, type Db, iterate } from "../core/db.ts";
 import { readProcess } from "./read-process.ts";
 
 export type AskVectorHit = { type: "page" | "memory"; id: string; score: number; matchedAsk?: string };
@@ -27,9 +27,9 @@ export function scanAskVectors(db: Db, q: Float32Array, opts: AskVectorOptions):
   if (opts.types) { where.push("a.target_type in (select value from json_each(?))"); params.push(JSON.stringify(opts.types)); }
   if (opts.ids) { where.push("a.target_id in (select value from json_each(?))"); params.push(JSON.stringify(opts.ids)); }
   const best = new Map<string, AskVectorHit>();
-  const rows = db.prepare(`select a.target_type,a.target_id,a.ask,a.embedding,m.embedding body_embedding
+  const rows = iterate(db, `select a.target_type,a.target_id,a.ask,a.embedding,m.embedding body_embedding
     from ask_vectors a left join memories m on a.target_type='memory' and m.id=a.target_id
-    where ${where.join(" and ")}`).iterate(...params);
+    where ${where.join(" and ")}`, ...params);
   for (const row of rows) {
     const r = row as { target_type: "page" | "memory"; target_id: string; ask: string; embedding: Uint8Array; body_embedding: Uint8Array | null };
     const key = r.target_type + ":" + r.target_id;
@@ -47,7 +47,7 @@ export function askVectorMatches(app: App, q: Float32Array, opts: AskVectorOptio
 /** Passive recall keeps its original row order (including tie order), and hydrates questions in bounded batches. */
 export function scanMemoryVectors(db: Db, q: Float32Array, sql: string, params: SQLInputValue[], threshold: number, limit: number): MemoryVectorHit[] {
   const scored: MemoryVectorHit[] = [];
-  const iterator = db.prepare(sql).iterate(...params);
+  const iterator = iterate(db, sql, ...params);
   let batch: { id: string; embedding: Uint8Array | null }[] = [];
   const flush = () => {
     const asks = all<{ target_id: string; ask: string; embedding: Uint8Array }>(db,

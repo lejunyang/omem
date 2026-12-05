@@ -2,6 +2,8 @@ import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import type { Notification } from "../core/notify.ts";
 import { canWrite } from "../core/users.ts";
+import { getLongTask } from "../agents/long-tasks.ts";
+import { wakesToday } from "../agents/supervisor.ts";
 import { webLink } from "../core/util.ts";
 import { resolveCitationsSync } from "./citations.ts";
 import { buildCard, type CardButton } from "./lark-send.ts";
@@ -16,7 +18,10 @@ export function longTaskCard(app: App, n: Pick<Notification, "title" | "body" | 
   const task = one<{ id: string; status: string; auto: number; stalled: number }>(app.db,
     "select id, status, source_kind is not null auto, json_extract(state,'$.stalled') is not null stalled from long_tasks where item_id=?", n.entityId ?? "");
   const closed = !task || task.status === "ended" || task.status === "done";
+  // The day's rounds are used up (agents/supervisor.ts wakesToday): only the owner starts one before midnight.
+  const spent = !closed && task.status === "active" && !task.stalled && wakesToday(app, getLongTask(app, task.id)).spent;
   const controls: CardButton[] = closed ? [] : [
+    ...(spent ? [{ text: "现在跟进一轮", value: `long-task:wake:${task.id}`, style: "primary" as const }] : []),
     // Its AI could not run and it stopped trying (agents/supervisor.ts waitForAi): the owner starts it again.
     ...(task.status !== "paused" && task.stalled ? [{ text: "再试一次", value: `long-task:resume:${task.id}`, style: "primary" as const }, { text: "换跟进的 AI", value: `long-task:ai:${task.id}` }] : []),
     task.status === "paused" ? { text: "继续", value: `long-task:resume:${task.id}`, style: "primary" } : { text: "暂停", value: `long-task:pause:${task.id}` },
@@ -47,7 +52,7 @@ type CardAction = { toast: { type: string; content: string }; card?: Record<stri
  * card was sent for, `askId` the question the button sits beside: a button only acts on the task of that item or
  * question, and only for the person who started it. The card comes back as the task reads after the change.
  */
-export async function longTaskCardAction(app: App, input: { taskId: string; op: "pause" | "resume" | "end" | "detach" | "ai"; itemId?: string; askId?: string; userId: string | null }): Promise<CardAction> {
+export async function longTaskCardAction(app: App, input: { taskId: string; op: "pause" | "resume" | "end" | "detach" | "ai" | "wake"; itemId?: string; askId?: string; userId: string | null }): Promise<CardAction> {
   const { changeLongTask, getLongTask } = await import("../agents/long-tasks.ts");
   const { ownerNotice } = await import("../agents/supervisor-report.ts");
   let task;
@@ -65,7 +70,7 @@ export async function longTaskCardAction(app: App, input: { taskId: string; op: 
       return { toast: { type: "info", content: "在这件任务的会话里选跟进的 AI" } };
     }
     await changeLongTask(app, task.id, { action: input.op });
-    toast = { type: "success", content: { pause: "已暂停，不会再提醒", resume: "已继续跟进", end: "已结束", detach: "已退出跟进" }[input.op] };
+    toast = { type: "success", content: { pause: "已暂停，不会再提醒", resume: "已继续跟进", end: "已结束", detach: "已退出跟进", wake: "已叫它现在跟进一轮" }[input.op] };
   } catch (error) {
     // Already ended, or not paused any more: the card below shows how it stands.
     toast = { type: "info", content: (error as Error).message.slice(0, 80) };
