@@ -47,6 +47,7 @@ export const longTaskCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("end") }), z.strictObject({ action: z.literal("ai"), ai: supervisorAiSchema }),
   z.strictObject({ action: z.literal("budget"), budget: budgetPatch }),
   z.strictObject({ action: z.literal("supplement"), text: verbatim }),
+  z.strictObject({ action: z.literal("wake") }),
 ]);
 export type LongTaskCommand = z.infer<typeof longTaskCommandSchema>;
 type SupervisorAi = z.infer<typeof supervisorAiSchema>;
@@ -220,6 +221,11 @@ function saveLongTaskChange(app: App, id: string, command: LongTaskCommand): Lon
         if (status === "active") scheduleSupervisorTimer(app, task, "check", new Date(Date.now() + app.config.longTasks.checkMinutes * 60_000).toISOString());
         break;
       }
+      case "wake":
+        // “现在跟进一轮”: nothing about the task changes; the round runs whatever the day's count says.
+        if (task.status !== "active") throw new HttpError(409, task.status === "paused" ? "这件长任务暂停着，先点继续" : "任务书确认以后才能跟进");
+        note = "本人让跟进现在再跟进一轮";
+        break;
       case "supplement":
         note = c.text;
         run(app.db, "update long_tasks set supplements=json_insert(supplements,'$[#]',json_object('at',?,'text',?)),updated_at=? where id=?", at, c.text, at, id);
