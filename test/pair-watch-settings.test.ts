@@ -64,3 +64,15 @@ it("projection combines MCP and ACP without queries or timers and retains no raw
     expect(prepare).not.toHaveBeenCalled(); expect(vi.getTimerCount()).toBe(timers);
   } finally { p.close(); vi.useRealTimers(); prepare.mockRestore(); app.db.close(); }
 });
+
+it("uses arguments arriving in ACP tool updates without counting the call twice", () => {
+  const progress = progressSignals(() => 0);
+  for (let n = 1; n <= 3; n++) {
+    const id = `tool-${n}`;
+    progress.event("tool", { id, title: "search", status: "pending" });
+    progress.event("tool", { id, title: "search", status: "in_progress", input: { query: "退款规则" } });
+    progress.event("tool", { id, title: "search", status: "completed" });
+  }
+  expect(progress.read().toolCalls).toBe(3);
+  expect(progress.read().signals[0]).toContain("连续调用了 3 次");
+});
