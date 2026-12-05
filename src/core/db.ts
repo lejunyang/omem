@@ -3118,6 +3118,10 @@ export const migrations: readonly string[] = [
   create index pair_notes_scout on pair_notes(scout_run_id);
   create index pair_notes_conversation on pair_notes(conversation_id, at);`,
   `alter table session_cleanup add column user_id text not null default 'owner';`,
+  `alter table session_cleanup add column reply_id text;
+   alter table session_cleanup add column reply_run_id text;
+   create index session_cleanup_session on session_cleanup(session_id);
+   create index audit_events_action_target on audit_events(action,target,id);`,
 
 ];
 
