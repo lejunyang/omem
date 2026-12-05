@@ -104,6 +104,8 @@ import { loopbackIp, trustedLocal, viaProxy } from "./origin.ts";
 import { listenSecure, type SecureListener } from "./secure.ts";
 import { AUTH_LIMITED, AUTH_PUBLIC, bearerToken, registerAuthRoutes, resolveAuth, type RequestAuth } from "../auth/http.ts";
 import { cloudRequest, cloudUsage, revokeCloud } from "../agents/cloud-tools.ts";
+import { registerRunGitRoutes, RUN_GIT_ROUTE } from "../agents/run-git-http.ts";
+import { cleanStaleRunGit, closeAllRunGit } from "../agents/run-git.ts";
 import { cloudBackendStatus, cloudAddress, cloudAddressHint, checkCloudAddress, confirmProbe, probeCloud, probeReceipt } from "../agents/cloud-probe.ts";
 import { externalCaller, externalToolBackend } from "../auth/external-tools.ts";
 import { checkBearer } from "../auth/authenticators.ts";
@@ -176,6 +178,7 @@ export async function drainToolCalls(ms: number) {
 }
 
 export async function startServer(app: App, opts: { port?: number; host?: string; quiet?: boolean; secure?: boolean } = {}) {
+  await cleanStaleRunGit(app);
   const server = Fastify({ logger: false, bodyLimit: 50 * 1024 * 1024 });
   server.addHook("onRequest", async (req, reply) => {
     if (!TOOL_CALL.test(req.url)) return;
@@ -185,6 +188,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   let secure: SecureListener | null = null;
   server.addHook("onClose", async () => {
+    await closeAllRunGit(app);
     const s = secure;
     secure = null;
     await s?.close();
@@ -219,6 +223,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.addHook("onRequest", async (req, reply) => {
     const route = req.routeOptions.url;
     mark(`${req.method} ${route ?? req.url.split("?")[0]}`);
+    if (route === RUN_GIT_ROUTE) return; // Run credentials only, including Basic; never a login session.
     if (route?.startsWith("/api/hooks/")) return;
     const token = bearer(req);
     if (typeof token === "string" && token.startsWith("oct_") && !(req.headers.authorization?.startsWith("Bearer oct_") &&
@@ -259,6 +264,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerFederationRoutes(server, app, who);
   registerCodeIndexRoutes(server, app, who);
   registerWorkHoursRoutes(server, app);
+  registerRunGitRoutes(server, app);
   // Plugin callbacks from outside (plugins/hooks.ts): the secret in the path, no login.
   await registerHookRoutes(server, app);
 
