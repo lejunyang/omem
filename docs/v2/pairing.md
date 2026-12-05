@@ -258,7 +258,9 @@ pairing:
 
 `pair_looks` 是本机表，与提醒、清单一起保留 90 天。每个检查点记 `id, at, run_id, look_no, watch_run_id, conversation_id, elapsed_ms, tool_calls, signals, verdict, text, suggestion, basis, options, state, delivered_at, ask_id, owner_choice, skip_reason, skip_detail`。跳过没有子运行与结论；看失败或取消可以没有结论。`state` 为 recorded/queued/delivered，`owner_choice` 为 continue/suggestion/stop。
 
-主轮 `output.pairing` 和回答 `meta.pairing` 增加 `looks, nudges, askedOwner, watchRunIds, lookSkipped`，分别表示实际起看的次数、送达建议数、是否问过本人、看的子运行及跳过数。只看正常时小字不显示；出手时由 `pair-labels.ts` 拼“看了 N 次进展，提醒 M 条”。子运行 `output.pairing.look` 是这一次的记录，`watchElapsedMs` 是看的耗时。前两种的字段并列保留。
+主轮 `output.pairing` 和回答 `meta.pairing` 增加 `looks, nudges, askedOwner, watchRunIds, lookSkipped`，分别表示实际起看的次数、送达建议数、是否问过本人、看的子运行及跳过数。只看正常时小字不显示；出手时由 `pair-labels.ts` 拼“看了 N 次进展，提醒 M 条”。前两种的字段并列保留。
+
+子运行 `output.pairing.look` 是这一次的记录，`watchElapsedMs` 是看的耗时。建议登记 steering 后立即通过同一摘要入口回填 `state=queued`；确认送达再回填 `state=delivered` 和 `delivered_at`。看运行结束后本人选“照建议改”也按这两个状态更新，等待下一次工具返回时即可看到排队状态。
 
 #### 盯着统计、前台与网页接入
 

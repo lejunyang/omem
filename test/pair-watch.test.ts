@@ -194,6 +194,35 @@ describe("watch live answers with fake ACP and an injected clock", async () => {
     expect(pairLooks(app, r.runId).filter(r => r.verdict === "nudge" && r.delivered_at)).toHaveLength(2);
     expect(pairLooks(app, r.runId).at(-1)?.delivered_at).toBeTruthy();
   });
+  it("owner suggestion after the look ends keeps queued and delivered summaries in sync without instant steering", async () => {
+    app.config.pairing.watch.askOwner = true;
+    const env = app.config.agents.profiles[0].env!, steer = env.FAKE_STEER;
+    env.FAKE_STEER = "";
+    try {
+      const key = "owner-queued", r = await begin(key, "@next-tool");
+      verdict(key, "ask-owner"); time.advance(300_000); await finishLook(key, r.runId, 1);
+      const row = pairLooks(app, r.runId)[0];
+      const elapsed = (getRun(app, row.watch_run_id!).output.pairing as { watchElapsedMs: number }).watchElapsedMs;
+      const expectState = (state: "recorded" | "queued" | "delivered", deliveredAt: unknown) => {
+        expect(pairLooks(app, r.runId)[0]).toMatchObject({ state, delivered_at: deliveredAt });
+        const child = getRun(app, row.watch_run_id!);
+        expect(child.status).toBe("done");
+        expect(child.output.pairing).toMatchObject({ look: { state, delivered_at: deliveredAt }, watchElapsedMs: elapsed });
+      };
+      expectState("recorded", null);
+      await answerAsk(app, row.ask_id!, { choice: 1, by: "owner" });
+      expect(getRun(app, r.runId).status).toBe("running");
+      expectState("queued", null);
+      expect(getRun(app, row.watch_run_id!).output.pairing).toMatchObject({ look: { owner_choice: "suggestion" } });
+      go(key, "work"); await waitForRun(app, r.runId);
+      const deliveredAt = pairLooks(app, r.runId)[0].delivered_at;
+      expect(deliveredAt).toEqual(expect.any(String));
+      expectState("delivered", deliveredAt);
+      const calls = readFileSync(join(home, "pair-tools.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+      const search = calls.find(call => call.key === key && !call.watching && call.name === "search");
+      expect(JSON.stringify(search.result)).toContain("Pair 看进展后的建议（本人选择照建议改）");
+    } finally { env.FAKE_STEER = steer; }
+  });
   it.each(["answer", "stop", "new"])("cancels an unfinished look on %s and never delivers it later", async mode => {
     const key = `end-${mode}`, r = await begin(key); time.advance(300_000); await ready(key, "watch-1");
     const child = children(r.runId)[0];
