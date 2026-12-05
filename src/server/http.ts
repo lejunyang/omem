@@ -4182,6 +4182,12 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const f = normalizeFilters(app, o);
     return searchMisses(app, { from: f.start, to: f.end, limit: o.limit });
   });
+  server.get("/api/insights/knowledge-gaps", async (req) => {
+    const { normalizeFilters, insightFilters } = await import("../insights/insights.ts");
+    const { knowledgeGaps } = await import("../wiki/miss-leads.ts");
+    const f = normalizeFilters(app, q(insightFilters.pick({ from: true, to: true, space: true }), req.query));
+    return knowledgeGaps(app, { from: f.start, to: f.end, spaceId: f.space });
+  });
   server.get("/api/insights/records", async (req) => {
     const { insightRecords, insightFilters } = await import("../insights/insights.ts");
     const o = q(insightFilters.extend({ metric: z.string().max(800), offset: z.coerce.number().int().min(0).default(0) }), req.query);

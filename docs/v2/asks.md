@@ -29,7 +29,9 @@
 | `POST /api/memories/:id/supersede` | 接受 `asks`，省略继承、数组替换 |
 | `PATCH /api/memories/:id` | 接受 `asks` 以替换；沿用本人编辑记忆的复核和正文向量更新行为 |
 
-`add_asks` 按目标检查 Wiki 或记忆写权限及可写空间，并留下变更事件。补写运行只能更新本批目标。工具分组是 `distill`，补写角色只拿到阅读和追加问法的工具。Wiki 写作、两个 scout、dreamer 和 memory-reviewer 都可补问法。memory-reviewer 先用 `review_memories` 集中交结论，再为保留、改写或拆出的真实记忆补问法；改写或拆分使用返回的新 id，未入库的 `sw` 提案不补。
+`add_asks` 按目标检查 Wiki 或记忆写权限及可写空间，并留下变更事件。补写运行只能更新本批目标。工具分组是 `distill`，补写角色只拿到阅读和追加问法的工具。Wiki 写作、三个 scout、dreamer 和 memory-reviewer 都可补问法。memory-reviewer 先用 `review_memories` 集中交结论，再为保留、改写或拆出的真实记忆补问法；改写或拆分使用返回的新 id，未入库的 `sw` 提案不补。
+
+问法的第三个来源是 miss-scout：回头核查未打开的查询，找到能回答的对象后补当时的问法；只写线索所在空间、原提问人读得到的页面或记忆，每轮最多调用 add_asks 二十次，必须带 lead。口径文件的问法仍随草稿提名交给写作者。
 
 ## 网页
 

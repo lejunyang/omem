@@ -2579,12 +2579,12 @@ def({
 def({
   name: "settle_leads",
   description:
-    "交线索的结论（只给核查口径线索、核查工作文件的角色用）：不提名的线索一条交一项。outcome：covered（已有的写清了，note 写是哪份）/ not_definition（口径线索不是在定义数据对象，比如查日志、查某一单）/ nothing（工作文件没有要改或要留的，比如一次性的过程记录）/ unclear（查了还判断不了，note 写卡在哪）。要提名的用 nominate_distill，leads 写它来自哪几条。",
+    "交线索的结论（只给核查口径、工作文件、没搜到问题的角色用）：不提名的线索一条交一项。outcome：covered（已有的写清了，note 写是哪份）/ not_definition（口径线索不是在定义数据对象，比如查日志、查某一单）/ not_knowledge（没搜到的问题不算知识）/ nothing（工作文件没有要留的，或检索线索确认库里缺，note 写缺什么）/ unclear（查了还判断不了，note 写卡在哪）。要提名的用 nominate_distill，leads 写它来自哪几条。",
   write: true,
   schema: z.object({
     leads: z.array(z.object({
       id: z.string().max(40),
-      outcome: z.enum(["covered", "not_definition", "nothing", "unclear"]),
+      outcome: z.enum(["covered", "not_definition", "not_knowledge", "nothing", "unclear"]),
       note: z.string().trim().max(300),
     })).min(1).max(30),
   }),
@@ -2812,7 +2812,7 @@ def({
   name: "add_asks",
   description: "给已有页面或记忆追加读者会问的话，只改问法，不改正文。每条 4–80 字，页面最多 8 条、记忆最多 5 条，自动去重修剪。记忆不生成新版本、不重新复核。",
   write: true,
-  schema: z.object({ target: z.string().describe("page:<space>/<slug> 或 mem:<id>"), asks: z.array(z.string()), reason: z.string().optional() }),
+  schema: z.object({ target: z.string().describe("page:<space>/<slug> 或 mem:<id>"), asks: z.array(z.string()), reason: z.string().optional(), lead: z.string().optional().describe("miss-scout 必填：本批这条线索 id") }),
   handler: async (ctx, a) => {
     const job = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
     if (job?.kind === "asks-backfill" && !(job.input.targets as string[]).includes(a.target)) throw new HttpError(403, "只能补写本批列出的对象");
@@ -2820,7 +2820,10 @@ def({
       const old = getMemory(ctx.app, a.target.slice(4));
       writeSpace(ctx, old.spaceId);
       const { addMemoryAsks } = await import("../memory/store.ts");
+      const { checkMissAskTarget, noteMissAsk } = await import("../wiki/miss-scout.ts");
+      const lead = ctx.runId ? checkMissAskTarget(ctx.app, ctx.runId, a.lead, a.target, old.spaceId) : null;
       const m = addMemoryAsks(ctx.app, old.id, a.asks);
+      noteMissAsk(ctx.app, lead, a.target, JSON.stringify(old.asks) !== JSON.stringify(m.asks));
       if (ctx.runId) ctx.app.emit({ type: "run-event", runId: ctx.runId, seq: -1, event: { type: "change", data: { entity: "memory", id: m.id }, at: now() } });
       return JSON.stringify({ target: a.target, asks: m.asks });
     }
@@ -2828,7 +2831,10 @@ def({
     if (!page) throw new HttpError(400, "target 应为 page:<space>/<slug> 或 mem:<id>");
     const spaceId = wikiSpace(ctx, page[1]);
     const { addPageAsks } = await import("../wiki/store.ts");
-    const p = addPageAsks(ctx.app, spaceId, page[2], a.asks, a.reason);
+    const { checkMissAskTarget, noteMissAsk } = await import("../wiki/miss-scout.ts");
+    const lead = ctx.runId ? checkMissAskTarget(ctx.app, ctx.runId, a.lead, a.target, spaceId) : null;
+    const { page: p, changed } = addPageAsks(ctx.app, spaceId, page[2], a.asks, a.reason);
+    noteMissAsk(ctx.app, lead, `page:${p.id}`, changed);
     if (ctx.runId) ctx.app.emit({ type: "run-event", runId: ctx.runId, seq: -1, event: { type: "change", data: { entity: "page", id: p.id }, at: now() } });
     return JSON.stringify({ target: `page:${p.id}`, asks: p.meta.asks });
   },

@@ -4823,3 +4823,20 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | tt-17 | 管理页「标签页」打开再关掉“允许助手查看全部标签页”；“多久算没看”填 0 | 后台的设置跟着变；0 提示“填 1 到 3650 之间的整数”、不保存 | `chrome/e2e/tabs-ui.e2e.test.ts`、`tabs-view.test.ts` |
 | tt-18 | 收起来的、最近关掉的：展开一组，单个打开、× 删掉、改名、整组打开（新窗口 / 留一份）、删整组、清空最近关掉的 | 删整组和清空先确认；列表跟着后台变；关掉的按时间倒序，一次 50 条 | 收起和打开的后台行为在 `chrome/e2e/tab-tidy.e2e.test.ts`；界面看 `side-tabs-*-lists` 截图 |
 | tt-19 | 后台核对：重复关闭和找回、整组收起恢复组名颜色、假 omem 方案经界面消息应用、通道提案不执行且回 `pending`、每日 alarm、十二页恢复和撤销 | 都通过 | `chrome/e2e/tab-tidy.e2e.test.ts` |
+
+## 没搜到的问题回头核查（学习闭环 C）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 三种线索来源 | 整轮未打开、事项未完成/更正/补充、七天重复且全未打开；一轮合并，最多八条查询 | test/miss-scout.test.ts |
+| 去噪与限额 | 排除短查询、数字编号、裸 LogID/提交号/订单号、具体消息编号和整句文件名请求；保留 Node.js、config.json、message idempotency、消息ID规则、utf8mb4、oauth2、k8s、es2022 等技术问题；同人同空间同 hash 已有 covered/nothing 三十天不重排；每日六十条，失败事项和高频优先 | test/miss-scout.test.ts |
+| 知识缺口 | knowledge-gaps 接口仅本人可读；只列 nothing，含备注、次数、最近时间和当前事项结果，按次数和时间排序；排线索后才回扫的结果及后续更正同时进入核查材料、缺口接口和进化条目 | test/miss-scout.test.ts |
+| 第三个角色与手动入口 | 定时默认关；手动 limit 是线索总数，dry-run 无写入；每批十条、并行二、每日默认六批，配置可调 | test/miss-scout-runtime.test.ts |
+| AI 不可用 | 手动入口先检查 roleBlocked，输出其具体原因；不插入线索、不创建运行、不消耗每日线索名额；dry-run 仍可看候选 | test/miss-scout-runtime.test.ts |
+| 读写范围 | 同批只含同空间、同原提问人、同原运行范围的线索；核查读取原范围与当前权限的交集及相关空间，判库里缺前用 space="*" 查全部可读空间；跨空间答案交 covered，不补问法；空范围访客不排；失去线索空间权限时预览不列、执行直接 skipped，不消耗新批次或失败次数；其他原范围外读取仍拒绝，提名扩大受众仍待本人确认 | test/miss-scout-runtime.test.ts，假 ACP/MCP |
+| 问法和结论 | add_asks 必须带 lead；同空间且原提问人可读，单轮最多二十次；covered/nothing/not_knowledge/unclear、带草稿提名均落到对应线索 | test/miss-scout-runtime.test.ts，假 ACP/MCP |
+| 失败重排 | 正常结束未交结论累计 tries，两次跳过；失败/取消只累计 failures，五次才跳过 | test/miss-scout-runtime.test.ts |
+| 昨日学习摘要 | 按配置时区昨天的结论时间统计核查、实际补问法、提名和确认缺口；没有数据时不显示，skipped 不计，重复问法只计一次 | test/miss-scout-learning.test.ts、test/learning-digest.test.ts |
+| 进化接口 | search-miss 条目带 learning 查询、结论、备注、问法目标、提名与事项结果；仅实际补问法、提名、确认缺进入列表；待核查与无产出结论不计等本人决定或生效，无撤回或接着改动作 | test/miss-scout-learning.test.ts、test/evolution.test.ts |
+
+真实模型验收（2026-12-05）：Claude Code 核查两条虚构问题，使用 `space="*"` 搜索全部可读空间；无关联空间中的服务续期页面交 covered，缺少离线授权码续期资料的交 nothing。跨空间答案没有补问法或提名。自动回归仍使用假 ACP。
