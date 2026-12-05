@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { applyProposal, createProposal } from "../src/agents/proposals.ts";
 import { skillCandidates } from "../src/agents/replay-skills.ts";
 import { roleState, roleTools, setRoleTools } from "../src/agents/builtin-roles.ts";
-import { loadRole, prepareRun } from "../src/agents/runner.ts";
+import { handInTools, loadRole, prepareRun } from "../src/agents/runner.ts";
 import { DEFAULT_SPEC_TOOLS, readAgentSpec, saveAgentSpec, saveSkill, setSkillStatus, skillHeld } from "../src/agents/specs.ts";
 import { expandTools } from "../src/agents/tool-help.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
@@ -133,5 +133,23 @@ it("gives all five writing and reviewing roles add_asks alongside memory verdict
     revokeToolToken(prep.token);
   }
   expect(loadRole("memory-reviewer", app).tools).toContain("review_memories");
+  app.db.close();
+});
+
+it("does not require a hand-in tool that a narrowed run had taken away", () => {
+  const app = testApp();
+  app.baseUrl = "http://127.0.0.1:1";
+  // The Wiki writer hands open questions in with settle_wiki_question; a method batch narrows it to the skill tools.
+  const declared = loadRole("wiki-writer", app).tools;
+  expect(declared).toContain("settle_wiki_question");
+  const method = ["settle_nominations", "read_run", "list_skills", "read_skill", "save_skill", "search", "read_source"];
+  const selected = [...declared, "settle_nominations", "read_run", "list_skills", "save_skill"];
+  expect(handInTools({}, selected)).toEqual(expect.arrayContaining(["settle_wiki_question", "settle_nominations"]));
+  const required = handInTools({ investigationTools: method }, selected);
+  expect(required).toContain("settle_nominations");
+  expect(required).not.toContain("settle_wiki_question");
+  const prep = prepareRun(app, { actor: { role: "wiki-writer" }, spaceId: "personal", runId: null, scene: { chat: false, kind: "distill" }, addTools: ["settle_nominations", "read_run", "list_skills", "save_skill"], investigationTools: method });
+  expect(required.filter((t) => !prep.tools.has(t))).toEqual([]);
+  revokeToolToken(prep.token);
   app.db.close();
 });

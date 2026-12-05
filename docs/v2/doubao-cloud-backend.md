@@ -124,19 +124,31 @@ L2 起工具清单按角色给（和本机后端一样，经 `omem_call` 用的�
 
 ### 5.1 代码怎么进沙箱、怎么回来
 
-omem 新增**按运行的 Git 端点**：`<webUrl>/api/runs/<运行>/git`，背后是这次交办在 ljy1 上的工作区（仓库在别的设备时经配对的设备转发，和现有 peer 调用一样只读写这一个仓库）。实现用 `git http-backend`，凭据由命令行里的 `omem git-credential` 提供（同样要票 + 身份）。
+Git 端点与交换仓库已实现（2026-12-05，`src/agents/run-git.ts`）。每次运行显式调用 `openRunGit(app, runId)`，从运行的 `output.worktrees` 取工作区；续轮沿用交办根运行的工作区。一条运行绑定一个仓库，多仓库交办须先由后续集成拆成各仓库运行。
 
-| 操作 | 允许 |
+- **分支**：沿用交办分支名；基线快照固定为只读的 `omem-exchange-base`。裸仓库在 `<home>/git-exchange/<运行id>.git`，只放这两条分支，不复制其他分支、标签、远端引用或 origin 凭据。
+- **限制**：`agents.cloudTools.git` 默认关闭；`gitMaxInputMB` 默认 50，范围 1–1024 MB，对应 `receive.maxInputSize`。同时禁止删除和非快进。Node 推送钩子只接受工作分支，逐个检查新增提交，拒收 `.review-tmp/` 文件和含 `Co-authored-by` 的提交信息。
+- **导回**：从交换仓库 fetch 工作分支，只做快进；工作区有未提交改动、已切到其他分支或历史分叉时保留工作区，并记运行事件。工作区池的 detached HEAD 可以快进。
+
+`<webUrl>/api/runs/<运行>/git` 提供 `info/refs`、`git-upload-pack` 和 `git-receive-pack`。`src/agents/run-git-http.ts` 按 CGI 调用当前 Git 安装里的 `git-http-backend`，请求体与响应流式转发，gzip 请求体保持原样。只缓冲至多 16 KB 的 CGI 头，不把 Git 包读进主线程内存。
+
+凭据沿用 `cloud-tools.ts` 的 `oct_` 运行票，新增 `git: none | read | write`，默认 `none`。后端集成显式调用 `issueCloudCredential(..., {git: "read" | "write"})`；本期不向豆包提示注入 Git 信息，不改变调度。
+
+| 请求 | 校验与结果 |
 | --- | --- |
-| clone / fetch | 这个空间允许的仓库和分支；默认浅克隆 |
-| push | 只能推到这次运行的分支（`omem/<运行>` 或交办分支）；不许强推别的分支；单次大小有上限；拒收 `.review-tmp` 之类的工作区残留 |
-| 推到 origin | 不给。仍由 omem 在 ljy1 上用自己的凭据推，走现有的“确认推送”卡片 |
+| clone / fetch | Basic 密码或 Bearer 为运行票；`read` / `write` 均可读 |
+| push | 只有 `write`，且只能更新交办分支 |
+| 缺票 / 旧票 | 401，带 `WWW-Authenticate: Basic realm="omem"`；旧票提示来自之前一次运行 |
+| 错误运行 / 身份变化 / 空间越界 | 403；`validateCloudGitIdentity` 是第 2 期独立云端身份接入点，目前核对运行用户、账号状态和可访问空间 |
+| 开关关闭 / 尚未开放仓库 | 404 |
 
-沙箱在会话之间会留文件，同一个仓库可以按仓库名缓存在沙箱里，下次只 fetch。
+每次 Git 数据请求记 `via: git-http` 运行事件，不记录票。工作区脏或不能快进时，交换分支保留收到的提交，并记录未导回原因。成功、失败、取消后撤销票并删除仓库；服务启动异步清理超过一天的残留，仅遍历交换目录。
 
-推上来以后照现有交办流程走：宿主在 ljy1 的工作区里跑一遍相关检查（沙箱里自报的测试结果只作参考，不当关卡），再交评审。
+推到 origin 仍由宿主按现有的确认推送流程执行，交换仓库不带 origin 凭据。
 
-**后备**：Git 端点不通时，用 `submit_patch` 工具交 `git format-patch` 的内容，宿主在工作区里 `git am`。只适合小改动。
+完整与轻量 CLI 共用 `omem git-credential`，`get` 输出用户名 `omem` 和环境变量 `OMEM_RUN_TICKET` 的票；`store` / `erase` 不保存任何信息。连接时用 `git -c credential.helper='!omem git-credential' clone <本轮Git地址>`，未安装时可用 `!npx -y @omem-ai/cli git-credential`。
+
+推上来以后照现有交办流程走：宿主在工作区里运行相关检查，再交评审。沙箱自报的测试结果只作参考。
 
 ### 5.2 评审
 
@@ -184,7 +196,7 @@ omem 新增**按运行的 Git 端点**：`<webUrl>/api/runs/<运行>/git`，背�
 | --- | --- | --- |
 | 1（已做，2026-12-05） | 指定模型、模型列表、项目、长提示走文件、流重连和轮询；按人用豆包令牌（飞书连接的“豆包云端 AI”）；`allowClasses` | 飞书后台开通新权限，各人重新授权；假接口回归已通过，真实账号验证见第 9 节 |
 | 2 | 身份探测、分级、票 + 身份、沙箱里用 omem 命令行（L2）；`cloudCommands` | 1；组织插件声明 `cloudIdentity` |
-| 3 | Git 端点、编码和评审上云（L3） | 2（Git 端点本身可以和 1 并行做，鉴权先用现有的云端运行凭据） |
+| 3 | Git 端点已实现（2026-12-05）；编码和评审上云（L3）待接入 | 2（Git 端点本身可以和 1 并行做，鉴权先用现有的云端运行凭据） |
 | 4 | omem 的豆包插件（MCP、静态 Bearer，之后 OAuth DCR） | 暂不做（本人 12-05） |
 
 第 1 期做完，不用工具的角色（写作、总结、复核）就可以从豆包命令行换到 OpenAPI。

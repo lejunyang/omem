@@ -45,6 +45,7 @@ import { cloudToolGuide } from "./cloud-tools.ts";
 import { backendCapabilities, hasHostTools, prefersProtectedCommands, protectedCommandsMissing, protectedFirst, runsProtectedCommands, type BackendCapabilities } from "./capabilities.ts";
 import { DOUBAO_CLI_INSTALL, DOUBAO_TOOL_NOTE, doubaoFeatures } from "./doubao-cli.ts";
 import { dropUnavailable, issueToolToken, onToolTokenRevoked, revokeToolToken, toolList } from "./tools.ts";
+import { runSetupFault } from "../core/run-setup.ts";
 import { agentRunError, aiUsageText, isAgentRunError, type AgentEvent, type AgentResult, type InstructionParts, type McpAccess } from "./types.ts";
 import { nameForOthers, OWNER, personalSpaceId, scopeFor, userName } from "../core/users.ts";
 import { pluginSourceSpaces } from "../plugins/registry.ts";
@@ -1045,6 +1046,20 @@ export function fallbackProfiles(
  * A model swapped in for one run (generate_wiki's execution, switch_run_ai), kept as the run's
  * input.ai. Coding and review runs choose per role (coder / reviewer) instead.
  */
+/**
+ * The tools a run must end up holding: the hand-in tools among those selected for it. A run narrowed to
+ * `investigationTools` or to a replay's tools has the others taken away on purpose, so they are not asked of it:
+ * a role that declares a hand-in tool for its usual work (the Wiki writer's `settle_wiki_question`) would
+ * otherwise fail every narrowed run with "缺少必需工具".
+ */
+export function handInTools(input: Pick<RoleRunInput, "reviewLead" | "reviewCheck" | "replay" | "investigationTools">, selected: readonly string[]): string[] {
+  if (input.reviewLead) return ["rule_review"];
+  if (input.reviewCheck) return ["submit_review"];
+  return [...new Set(selected.filter(t => ROLE_TOOLS.includes(t)
+    && (!input.replay || input.replay.tools.includes(t))
+    && (!input.investigationTools || input.investigationTools.includes(t))))];
+}
+
 export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec; userId?: string }): Promise<AgentResult & { profileId: string; ai: { profile: string; model?: string; effort?: string } }> {
   input = { ...input, userId: input.userId ?? runUser(app, input.runId) };
   await refreshForRun(app);
@@ -1099,8 +1114,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   }
   const declared = input.spec ? (input.spec.tools.length ? expandTools(input.spec.tools) : DEFAULT_SPEC_TOOLS) : loadRole(input.role, app).tools;
   const selectedTools = [...declared.filter(t => !input.denyTools?.includes(t)), ...(input.addTools ?? [])];
-  const handIn = input.reviewLead ? ["rule_review"] : input.reviewCheck ? ["submit_review"] : selectedTools.filter(t => ROLE_TOOLS.includes(t) && (!input.replay || input.replay.tools.includes(t)));
-  const required = input.requiredTools ?? [...new Set(handIn)];
+  const required = input.requiredTools ?? handInTools(input, selectedTools);
   const textAnswer = (input.role === "assistant" || input.role === "guest") && !input.choose && !input.spec;
   const needsAccess = required.length > 0 || (input.requiredTools === undefined && declared.length > 0 && !textAnswer);
   const requirement = required.length ? required.join("、") : "omem 工具";
@@ -1271,8 +1285,10 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
       ...(actual && (scope?.use.length || scope?.deny.length) && { picked: aiLabel(pickOf(actual)), order: chain.map(p => aiLabel(pickOf(p))) })
     });
   }
-  if (!chain.length && scope?.deny.length) throw new Error(policyReason(scope, primary) ?? "范围内没有可用后端");
-  if (!chain.length) throw new Error(`没有可交付这次任务的后端：需要 ${[needsHost && "能访问本机工作区或本机命令的后端", needsAccess && requirement].filter(Boolean).join("、")}${codeReview && app.config.review.excludedModels?.length ? "，且模型须符合编码评审的限制" : ""}`);
+  // Neither is the agent's failure: the owner hears of a kind of task nothing may take (core/run-setup.ts).
+  const setupAt = { runId: input.runId, role: input.spec?.name ?? input.role, kind: runKind ?? "" };
+  if (!chain.length && scope?.deny.length) throw runSetupFault(app, "no-backend", policyReason(scope, primary) ?? "范围内没有可用后端", setupAt);
+  if (!chain.length) throw runSetupFault(app, "no-backend", `没有可交付这次任务的后端：需要 ${[needsHost && "能访问本机工作区或本机命令的后端", needsAccess && requirement].filter(Boolean).join("、")}${codeReview && app.config.review.excludedModels?.length ? "，且模型须符合编码评审的限制" : ""}`, setupAt);
   const primaryKept = primary === chain[0];
   const pinned = !!(execution || specified || login) && primaryKept;
   const base = prepare(chain[0]);
@@ -1281,7 +1297,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
     revokeToolToken(base.token);
     const reason = `本次运行缺少必需工具：${missing.join("、")}`;
     say(reason);
-    throw new Error(reason);
+    throw runSetupFault(app, "missing-tools", reason, setupAt);
   }
   if (!primaryKept && !input.shadow) recordRunAI(app, input.runId, base.profile, runKind !== "code" || !(input.reviewCheck || input.reviewLead));
   let orderBy: OrderSource = chosen ? chosen.by : "static";

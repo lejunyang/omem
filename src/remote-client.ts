@@ -46,6 +46,11 @@ export const clientName = () => hostname().split(".")[0] || "remote";
 
 type Credential = { kind: "token"; value: string } | { kind: "cmd"; command: string };
 
+/** Git credential helper output. Git appends get/store/erase; only get exposes the current ticket. */
+export function gitCredential(action: string, env: NodeJS.ProcessEnv = process.env) {
+  return action === "get" && env.OMEM_RUN_TICKET ? `username=omem\npassword=${env.OMEM_RUN_TICKET}\n\n` : "";
+}
+
 export type RemoteTarget = {
   /** The saved remote's name, when it came from client.json. */
   name?: string;
