@@ -121,7 +121,7 @@ const optional = (b: BotCheck) => b.events.missing.filter((e) => e.optional);
           <template v-if="b.members">
             <dt>成员连接飞书</dt>
             <dd>
-              <template v-if="b.members.missing.length">{{ b.members.features.join("、") }}还缺 {{ b.members.missing.length }} 项用户身份的权限<div class="muted mono break">{{ b.members.missing.join("、") }}</div></template>
+              <template v-if="b.members.missing.length">{{ b.members.features.join("、") }}还缺 {{ b.members.missing.length }} 项用户身份的权限<div class="muted mono break">{{ b.members.missing.join("、") }}</div><a v-if="b.members.link" class="small" :href="b.members.link" target="_blank" rel="noopener">在开发者后台申请这些权限</a></template>
               <span v-else class="badge accent">齐全</span>
             </dd>
           </template>
