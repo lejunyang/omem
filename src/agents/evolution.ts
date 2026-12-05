@@ -1,3 +1,4 @@
+import { missTasks, type MissContext } from "../wiki/miss-leads.ts";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { listIgnoreRules, deleteIgnoreRule } from "../core/notify-lessons.ts";
@@ -39,7 +40,7 @@ export type EvolutionEntry = {
   /** Who made or proposed it, by a name the owner knows. */
   by: { key: keyof typeof BY; name: string };
   /** What was changed: its kind, its name, and where it is shown now. */
-  object: { type: "skill" | "profile" | "rule" | "watch" | "playbook" | "skill-groups" | "repo-lesson" | "reply-level" | "notify-rule"; label: string; name: string; link: string | null };
+  object: { type: "skill" | "profile" | "rule" | "watch" | "playbook" | "skill-groups" | "repo-lesson" | "reply-level" | "notify-rule" | "search-miss"; label: string; name: string; link: string | null };
   /** What will differ from now on, in a sentence or two. */
   effect: string;
   reason: string | null;
@@ -53,6 +54,9 @@ export type EvolutionEntry = {
   runs: string[];
   /** Replays that tried it: how many said better, how many worse. */
   tally: { wins: number; losses: number } | null;
+  /** Retrieval investigations, with the conclusion beside its queries and evidence. */
+  learning?: { leadId: string; runId: string; spaceId: string; outcome: string | null; note: string; nomination: string | null;
+    queries: MissContext["queries"]; tasks: MissContext["tasks"]; askTarget: string | null };
 };
 /** Another entry, as the one that points to it names it. */
 export type EvolutionRef = { id: string; at: string; by: string; what: string; state: EvolutionState };
@@ -168,7 +172,33 @@ function notifyRules(app: App, f: EvolutionFilter, since: string | undefined, id
   }));
 }
 
-const SOURCES = { change: changes, proposal: proposals, lesson: lessons, replay: adoptions, "reply-level": replyLevels, "notify-rule": notifyRules };
+/** Search misses are learning records; they have no behavior-change undo or revise action. */
+function searchMissLearning(app: App, f: EvolutionFilter, since: string | undefined, id?: string): EvolutionEntry[] {
+  if (!id && (f.skill || (f.profile && f.profile !== "miss-scout"))) return [];
+  const where = id ? "id=?" : since ? "settled_at>=?" : "1=1";
+  const args = id ? [id] : since ? [since] : [];
+  const leads = all<{ id: string; ref_id: string; space_id: string; object: string; outcome: string | null; note: string; nomination: string | null;
+    run_id: string | null; created_at: string; settled_at: string | null; miss: string }>(app.db,
+    `select id,ref_id,space_id,object,outcome,note,nomination,run_id,created_at,settled_at,miss from distill_leads
+      where kind='miss' and (outcome='nothing' or (outcome='nominated' and nomination is not null)
+        or (outcome='covered' and json_extract(miss,'$.asksAdded')>0))
+        and ${where} order by settled_at desc,id limit 200`, ...args);
+  const tasks = missTasks(app, leads.map(l => l.ref_id));
+  return leads.map(l => {
+    const context = json<MissContext & { askTarget?: string }>(l.miss, {} as MissContext);
+    return {
+      id: `search-miss:${l.id}`, at: l.settled_at ?? l.created_at, by: by("background", "没搜到问题的核查"),
+      object: { type: "search-miss", label: "检索核查", name: l.object, link: `#/runs/${l.run_id ?? l.ref_id}` },
+      effect: l.outcome === "nothing" ? "确认库里缺资料" : l.outcome === "covered" ? `已有知识覆盖${context.askTarget ? `，问法补到 ${context.askTarget}` : ""}` : "已提名",
+      reason: l.note || null, state: "applied", actions: [], daysLeft: null, compare: null,
+      runs: [l.ref_id, ...(l.run_id ? [l.run_id] : [])], tally: null,
+      learning: { leadId: l.id, runId: l.ref_id, spaceId: l.space_id, outcome: l.outcome, note: l.note, nomination: l.nomination,
+        queries: context.queries, tasks: tasks.get(l.ref_id)!, askTarget: context.askTarget ?? null },
+    };
+  });
+}
+
+const SOURCES = { change: changes, proposal: proposals, lesson: lessons, replay: adoptions, "reply-level": replyLevels, "notify-rule": notifyRules, "search-miss": searchMissLearning };
 
 /** What the assistant has tools to change (save_skill, save_agent, save_rule, the 关注's own, revise_proposal): the rest is the owner's own setting or kept elsewhere. */
 const REVISABLE = new Set<EvolutionEntry["object"]["type"]>(["skill", "profile", "rule", "watch", "playbook", "skill-groups"]);
