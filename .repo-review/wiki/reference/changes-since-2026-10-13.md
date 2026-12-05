@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：检查通过率仅计成功结束的完整清单
+
+从 `src/insights/pairing.ts` 的 `check_runs` 与 `check_stats` 读起。检查运行状态随候选进入聚合，completed/passed 只计成功结束且留有五项清单的运行；交齐通过清单后失败、取消或仍在运行都排除，rounds 与用量继续保留。`test/pair-check-insights.test.ts` 覆盖这些状态、成功但缺项及完整成功对照；统计口径与验收已同步。
+
 ## 2026-12-05：自定义搭档档位随独立开关保存
 
 从 `src/auth/settings-sections.ts` 的 `settingsPatch` 读起。明确提交 `preset: custom` 时保留自定义档，包括已有预设也是 custom 的情况；分别切换帮查和检查不再切成固定档。旧客户端回传未变固定预设时仍按开关推导。`test/pair-check-settings.test.ts` 覆盖四种初始开关组合和连续单独保存，规则与验收同步到搭档文档。
