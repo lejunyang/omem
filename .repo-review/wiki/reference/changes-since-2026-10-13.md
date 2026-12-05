@@ -62,7 +62,7 @@ updated: 2026-12-05
 
 ## 2026-12-05：Pair 分期标明已完成的评测 off/scout
 
-`docs/v2/pairing.md` 的“怎么知道值不值”说明已支持 off/scout 对照，链接到 `docs/v2/evals.md` 的配置与用量口径。分期表标明评测 off/scout 已于 2026-12-05 实现，交卷检查等待第二期接入；检查、长对话的盯着与双答仍未实现。
+`docs/v2/pairing.md` 的“怎么知道值不值”说明已支持 off/scout 对照，链接到 `docs/v2/evals.md` 的配置与用量口径。分期表标明评测 off/scout 已于 2026-12-05 实现，评测的交卷检查等待接入；普通回答的检查与盯着已实现，双答仍未做。
 
 从 `docs/v2/pairing.md` 的价值评测和分期表读起，配置取值与成本统计以 `docs/v2/evals.md` 为准。
 
