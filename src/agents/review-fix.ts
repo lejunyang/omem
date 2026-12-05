@@ -4,6 +4,7 @@ import type { App } from "../core/app.ts";
 import { findingEvent } from "../plugins/event-store.ts";
 import { all, one, run, withinTx, tx } from "../core/db.ts";
 import { HttpError, now, truncate } from "../core/util.ts";
+import { anchorHolder, citeFinding, findingHolder } from "../sources/cite-anchors.ts";
 import { cancelHostAsks, ROUND_ASKS } from "./asks.ts";
 import { isBranchReview, othersReviewOf, worktreesOf } from "./code.ts";
 import { canReborrowWorkspace, isBranchWork } from "./code-branch.ts";
@@ -83,6 +84,7 @@ export function reviseFinding(app: App, runId: string, findingId: number, next: 
   const title = next.title?.trim() || f.title;
   const suggestion = next.suggestion?.trim() ? next.suggestion.trim() : f.suggestion;
   run(app.db, "update review_findings set title = ?, detail = ?, suggestion = ?, revised = ? where id = ?", title, next.detail.trim(), suggestion, original, findingId);
+  anchorHolder(app, findingHolder(app, findingId));
   return { id: findingId, title };
 }
 
@@ -316,7 +318,7 @@ export async function startFix(app: App, runId: string, req: { findingIds: numbe
     `# 按评审修改：${last.title}`,
     chosen.length ? `本人从评审（运行 ${runs[0]}${others.length ? `，以及同一分支的 ${others.map((o) => o.rootId).join("、")}` : ""}）里选定要改的问题：\n\n${chosen.map((f, i) => [
       `${i + 1}. [${SEVERITY_LABEL[f.severity]}] ${f.title}${where(f) ? ` — ${where(f)}` : ""}`,
-      f.detail && `   问题：${truncate(f.detail, 1500)}`,
+      f.detail && `   问题：${citeFinding(app, f.id, truncate(f.detail, 1500))}`,
       f.owner_suggestion?.trim() ? `   建议（本人改写，以此为准）：${truncate(f.owner_suggestion.trim(), 2000)}` : f.suggestion && `   建议：${truncate(f.suggestion, 1000)}`,
       f.triage_note && `   评审负责人：${f.triage_note}`,
     ].filter(Boolean).join("\n")).join("\n")}` : "",

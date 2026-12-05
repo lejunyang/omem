@@ -1093,6 +1093,16 @@ export const configSchema = z.object({
       }).default(() => ({ enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 })),
     }).default(() => ({ enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 } })),
   }).default(() => ({ check: true, outcome: { enabled: true, afterHours: 6, threshold: 0.6, review: { enabled: true, max: 200, batch: 15, days: 3, fromHour: 0, toHour: 7 } } })),
+  /**
+   * Citation anchors (sources/cite-anchors.ts, docs/v2/cite-anchors.md). `codeSnapshot`: how records
+   * (design versions, review findings, chat findings) keep the code they cite. "text" stores the
+   * passage (first 8 KB); "git" stores the commit it was read from (`git:<commit>:<path>`) and pins it
+   * with `refs/omem/cited/<commit>`, falling back to text when the file at that commit is not exactly
+   * the text cited (a delegation's worktree, uncommitted changes). Other sources always keep text.
+   */
+  citations: z.object({
+    codeSnapshot: z.enum(["text", "git"]).default("text"),
+  }).default(() => ({ codeSnapshot: "text" as const })),
   notes: z.object({
     /** The hourly firing waits for `minBatch` notes in a space, or `maxWaitHours` since its last review (or its oldest waiting note). */
     review: z.object({
