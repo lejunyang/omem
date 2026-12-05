@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 628,
+      "count": 632,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -190,7 +190,7 @@
         "src/channels/listen.ts": 1,
         "src/channels/owner-notification-knowledge.ts": 1,
         "src/channels/watch-trial.ts": 1,
-        "src/core/db.ts": 34,
+        "src/core/db.ts": 38,
         "src/core/file-refs.ts": 1,
         "src/core/handling.ts": 3,
         "src/core/health.ts": 2,
