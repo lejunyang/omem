@@ -15,18 +15,21 @@ import { authenticators, type BearerIdentity } from "../auth/authenticators.ts";
 import { cloudIdentityChallenge } from "../auth/cloud-identity.ts";
 import { doubaoRunCredential, doubaoTokenSource } from "./doubao-auth.ts";
 import { doubaoCredentialOwner } from "./doubao.ts";
+import { createRun } from "./runs.ts";
+import { closeRunGit, exchangeGit, openRunGit } from "./run-git.ts";
+import { issueCloudProbeCredential } from "./cloud-tools.ts";
 import type { runBackend } from "./dispatch.ts";
 
 export type CloudHttp = "header" | "url" | false;
 export type Probe = { id: string; url: string; fingerprint: string; at: string; mode: CloudHttp; reason: string; confirmed: boolean;
-  userId: string; level: 0 | 1 | 2; identitySources: IdentitySource[]; identity: IdentityResult | null;
+  userId: string; level: 0 | 1 | 2 | 3; identitySources: IdentitySource[]; identity: IdentityResult | null;
   identityResults: IdentityResult[];
-  environment: Environment | null; failures: number; failureReason: string | null; lastFailureRun: string | null;
+  environment: Environment | null; git?: { ok: boolean; reason: string; commit?: string; author?: string }; failures: number; failureReason: string | null; lastFailureRun: string | null;
   confirmation: string;
 };
 type IdentitySource = { plugin: string; authenticator: string; command: string; commands: string[] };
 type IdentityResult = { source: string; authenticator: string; userId: string; expiresAt: string | null; reason: string | null };
-type Environment = { git: string; node: string; cli: string; commands: Record<string, string | null> };
+type Environment = { git: string; node: string; cli: string; npx?: string; commands: Record<string, string | null> };
 export const cloudIdentityNotice = "豆包在云端以你的身份运行，能以你的身份操作飞书（建文档、发消息），这一点 omem 拦不住；派什么活由允许的任务类别控制";
 export function cloudIdentitySources() {
   const registered = new Set(authenticators().map(a => a.id));
@@ -109,7 +112,7 @@ export function probeReceipt(app: App, key: string, method: string, authorizatio
   if (key === entry.nonce && method === "POST") {
     if (entry.environment) throw new HttpError(409, "环境回调已使用");
     const value = args as Environment;
-    if (!value || ![value.git, value.node, value.cli].every(v => typeof v === "string" && v.length <= 2000) || !value.commands || typeof value.commands !== "object" ||
+    if (!value || ![value.git, value.node, value.cli].every(v => typeof v === "string" && v.length <= 2000) || (value.npx !== undefined && (typeof value.npx !== "string" || value.npx.length > 2000)) || !value.commands || typeof value.commands !== "object" ||
       Object.entries(value.commands).some(([k,v]) => !entry.commands.has(k) || v !== null && (typeof v !== "string" || v.length > 2000)))
       throw new HttpError(400, "环境回调格式有误");
     entry.environment = value;
@@ -161,7 +164,7 @@ export async function probeCloud(app: App, backend: string, execute?: typeof run
   });
   const script = `import {execFileSync} from 'node:child_process'; const output=(cmd,args=[])=>{try{return execFileSync(cmd,args,{encoding:'utf8',timeout:60000}).trim().slice(0,2000)}catch{return ''}};` +
     `const commands=Object.fromEntries(${JSON.stringify(commands)}.map(c=>[c,output('sh',['-c','command -v '+c])||null]));` +
-    `const body={git:output('git',['--version']),node:output('node',['-v']),cli:output('npx',['-y','@omem-ai/cli@${packageVersion()}','--version']),commands};` +
+    `const body={git:output('git',['--version']),node:output('node',['-v']),npx:output('npx',['--version']),cli:output('npx',['--registry=https://registry.npmjs.org','-y','@omem-ai/cli@${packageVersion()}','--version']),commands};` +
     `const r=await fetch(${JSON.stringify(url + "/api/cloud-tools/challenge/" + nonce)},{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());`;
   let reason = entry.failure;
   let tokenOwner: string | null = null;
@@ -192,10 +195,51 @@ export async function probeCloud(app: App, backend: string, execute?: typeof run
     else level = 2;
     if (identity.reason) reason = identity.reason;
   } else if (sources.length) reason += "；没有收到身份请求";
+  let git: Probe["git"];
+  if (level === 2 && app.config.agents.cloudTools.git) {
+    git = { ok: false, reason: "Git 往返未完成" };
+    if (!environment?.npx) git.reason = "环境探测未完成：缺少 npx 输出";
+    else {
+      const probeRun = createRun(app, { kind: "probe", title: "云端 Git 往返探测", userId });
+      run(app.db, "update runs set status='running' where id=?", probeRun.id);
+      let release: (() => void) | undefined;
+      try {
+        const exchange = await openRunGit(app, probeRun.id, true);
+        const before = await exchangeGit(exchange.path, ["rev-parse", "HEAD"]);
+        const issued = issueCloudProbeCredential(app, p, { app, actor: "agent", runId: probeRun.id, userId, spaceId: "personal", spaces: [], tools: new Set() },
+          { url, mode: "header", level: 2, identity, probeId: nonce });
+        release = issued.release;
+        const source = sources.find(s => s.authenticator === identity!.authenticator)!;
+        const gitUrl = `${url}/api/runs/${probeRun.id}/git`;
+        const gitScript = `import {execFileSync} from 'node:child_process';import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';` +
+          `const dir=mkdtempSync(join(tmpdir(),'omem-probe-'));` +
+          `const identity=execFileSync('sh',['-c',process.env.OMEM_AUTH_CMD],{encoding:'utf8'}).trim();` +
+          `const git=args=>execFileSync('git',['-c','credential.helper=!npx -y @omem-ai/cli@${packageVersion()} git-credential','-c','http.extraHeader=X-Omem-Identity: '+identity,...args],{cwd:dir,stdio:'pipe'});` +
+          `try{git(['clone',${JSON.stringify(gitUrl)},'.']);writeFileSync(join(dir,'roundtrip.txt'),${JSON.stringify(nonce)});git(['add','roundtrip.txt']);git(['-c','core.hooksPath=','-c','user.name=omem-probe','-c','user.email=probe@example.com','commit','-m','Git 往返探测']);git(['push','origin','HEAD:probe/roundtrip']);}finally{rmSync(dir,{recursive:true,force:true});}`;
+        const turn = execute ?? (await import("./dispatch.ts")).runBackend;
+        await turn(app, p, { cwd: app.home, userId, capabilities: { ...backendCapabilities(p), omemAccess: "none" }, signal: AbortSignal.timeout(120000),
+          prompt: `执行 Git 往返探测，只推 probe/roundtrip，不改其他仓库。\nOMEM_URL=${quote(url)} OMEM_RUN_TICKET=${quote(issued.secret)} OMEM_AUTH_CMD=${quote(source.command)} node --input-type=module -e ${quote(gitScript)}\n只回报错误，宿主核对收到的提交。` }, () => {});
+        const commit = await exchangeGit(exchange.path, ["rev-parse", "HEAD"]);
+        if (before === commit) throw new Error("宿主没有收到新提交");
+        if (await exchangeGit(exchange.path, ["rev-list", "--count", `${before}..${commit}`]) !== "1" ||
+          await exchangeGit(exchange.path, ["show", `${commit}:roundtrip.txt`]) !== nonce) throw new Error("收到的提交与探测文件不匹配");
+        const author = await exchangeGit(exchange.path, ["show", "-s", "--format=%an <%ae>", commit]);
+        if (author !== "omem-probe <probe@example.com>") throw new Error("收到的提交作者与探测作者不匹配");
+        git = { ok: true, reason: "宿主已核对 Git 往返提交和作者", commit, author };
+        level = 3;
+      } catch (error) { git.reason = "Git 往返失败：" + (error as Error).message.replace(/oct_[\w-]+/g, "[云端凭据]").slice(0, 240); }
+      finally {
+        release?.();
+        await closeRunGit(app, probeRun.id);
+        run(app.db, "update runs set status=?,finished_at=? where id=?", git.ok ? "done" : "failed", new Date().toISOString(), probeRun.id);
+      }
+    }
+    reason = git.reason;
+  }
   return save(app, backend, { id: nonce, userId, url, fingerprint: fingerprint(app, p, userId), at: new Date().toISOString(),
     mode: entry.mode, reason, level, identitySources: sources, identity, identityResults: sources.map(source => identities.find(i => i.source === source.plugin) ??
-      { source: source.plugin, authenticator: source.authenticator, userId: "", expiresAt: null, reason: "没有收到身份请求" }), environment, confirmed: false,
-    failures: 0, failureReason: null, lastFailureRun: null, confirmation: level === 2 ? cloudIdentityNotice : "确认后允许该后端调用配置内的云端工具" });
+      { source: source.plugin, authenticator: source.authenticator, userId: "", expiresAt: null, reason: "没有收到身份请求" }), environment, git, confirmed: false,
+    failures: 0, failureReason: null, lastFailureRun: null, confirmation: level >= 2 ? cloudIdentityNotice + (level === 3 ? "；编码时代码会进入豆包云端沙箱，推回 omem 后照常检查和评审，推到 origin 仍由本人确认" : "") : "确认后允许该后端调用配置内的云端工具" });
 }
 
 export function confirmProbe(app: App, backend: string, id: string, userId = OWNER, actor = userId) {
@@ -203,7 +247,7 @@ export function confirmProbe(app: App, backend: string, id: string, userId = OWN
   const r = lastProbe(app, p.id, userId);
   if (actor !== userId && actor !== OWNER) throw new HttpError(403, "只能确认自己的身份探测");
   if (!r?.mode || r.id !== id || r.url !== cloudAddress(app) || r.fingerprint !== fingerprint(app, p, userId) ||
-    r.level === 2 && r.identity?.expiresAt && Date.parse(r.identity.expiresAt) <= Date.now()) throw new HttpError(409, "请重新探测后确认");
+    r.level >= 2 && r.identity?.expiresAt && Date.parse(r.identity.expiresAt) <= Date.now()) throw new HttpError(409, "请重新探测后确认");
   const result = { ...r, confirmed: true };
   save(app, backend, result, true);
   return save(app, backend, result);
@@ -219,7 +263,7 @@ export function cloudAccess(app: App, p: AgentProfile, probe?: Probe | null, use
   const r = probe === undefined ? lastProbe(app, p.id, userId, true) : probe;
   if (!r?.mode || !r.confirmed || r.level === 0 || r.url !== url || r.fingerprint !== fingerprint(app, p, userId)) return { reason: "需要本人确认当前地址的成功探测" };
   if (r.level < 2 && cfg.credentialIn === "channel" && !caps.credentialChannel) return { level: r.level, reason: "后端没有安全凭据通道" };
-  return { mode: r.level === 2 ? "header" as const : r.mode, url, level: r.level, identity: r.identity, probeId: r.id };
+  return { mode: r.level >= 2 ? "header" as const : r.mode, url, level: r.level, identity: r.identity, probeId: r.id };
 }
 export function cloudLevel(app: App, p: AgentProfile, userId = OWNER): Probe["level"] {
   return cloudAccess(app, p, undefined, userId).level ?? 0;
@@ -227,7 +271,7 @@ export function cloudLevel(app: App, p: AgentProfile, userId = OWNER): Probe["le
 registerCloudCapability((app, profile, userId) => {
   const probe = lastProbe(app, profile.id, userId, true);
   const access = cloudAccess(app, profile, probe, userId);
-  return { ...access, commands: access.level === 2 && !!probe?.environment &&
+  return { ...access, commands: (access.level ?? 0) >= 2 && !!probe?.environment &&
     probe.identitySources.some(s => s.commands.some(c => !!probe.environment!.commands[c])) };
 });
 
@@ -236,10 +280,10 @@ export function cloudFailure(app: App, p: AgentProfile, userId: string, runId: s
   const r = lastProbe(app, p.id, userId, true);
   if (!r || r.lastFailureRun === runId || r.level === 0) return;
   const failures = r.failures + 1;
-  const expired = r.level === 2 && r.identity?.expiresAt && Date.parse(r.identity.expiresAt) <= Date.now();
+  const expired = r.level >= 2 && r.identity?.expiresAt && Date.parse(r.identity.expiresAt) <= Date.now();
   const down = failures >= 3 || expired;
   const result: Probe = { ...r, failures: down ? 0 : failures, lastFailureRun: runId, failureReason: reason,
-    level: down ? (r.level - 1) as Probe["level"] : r.level };
+    level: down ? (expired ? 1 : r.level - 1) as Probe["level"] : r.level };
   save(app, p.id, result, true);
   if (lastProbe(app, p.id, userId)?.id === r.id) save(app, p.id, result);
   if (down) notify(app, { userId, title: "豆包云端能力已降级", body: `${p.name ?? p.id} 已降到 L${result.level}：${reason}`, urgency: "normal" });
@@ -269,7 +313,7 @@ export async function reprobeCloudDue(app: App, at = Date.now(), execute?: typeo
     rows.length === 200 ? rows.at(-1)!.key : "cloud-tools:active:");
   for (const row of rows) {
     const previous: Probe = JSON.parse(row.value);
-    const expired = previous.level === 2 && previous.identity?.expiresAt && Date.parse(previous.identity.expiresAt) <= at;
+    const expired = previous.level >= 2 && previous.identity?.expiresAt && Date.parse(previous.identity.expiresAt) <= at;
     if (!expired && at - Date.parse(previous.at) < 7 * 86400_000) continue;
     const backendId = JSON.parse(row.key.slice("cloud-tools:active:".length))[0] as string;
     const backend = allProfiles(app.config).find(p => p.id === backendId);
