@@ -17,6 +17,10 @@ export function createSidepanelService() {
   async function handleMessage(message: SidepanelOpenMessage, sender: chrome.runtime.MessageSender): Promise<{ ok: boolean; error?: string }> {
     const windowId = message.windowId ?? sender.tab?.windowId;
     if (typeof windowId !== "number") return { ok: false, error: "没有找到窗口。" };
+    if (message.onlyIfOpen) {
+      if (message.view) await savePendingView(chrome.storage.session, { view: message.view, windowId, at: Date.now() });
+      return { ok: true };
+    }
     // 从页面里的按钮转过来时手势可能已经不算数而被拒，页面会提示改用快捷键。
     return openSidepanel(windowId, message.view).then(
       () => ({ ok: true }),

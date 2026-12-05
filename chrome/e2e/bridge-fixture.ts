@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
 import type { BrowserCancel, BrowserResult, BrowserTask, JudgeInput } from "../src/shared/bridge-protocol.ts";
+import type { TabSnapshot } from "../src/shared/tab-tidy.ts";
 
 export const bridgeHtml = `<!doctype html><html><head><meta charset="utf-8"><title>项目 A 操作页</title></head><body>
 <h1>项目 A</h1><p id="text">订单列表</p><input id="controlled" aria-label="订单号"><output id="controlled-result"></output>
@@ -24,10 +25,11 @@ async function jsonBody(req: IncomingMessage, allowText = false) {
   const text = Buffer.concat(chunks).toString() || "{}";
   try { return JSON.parse(text); } catch (error) { if (allowText) return text; throw error; }
 }
-export async function startBridgeFixture(options: { mockUnavailable?: boolean; delayMs?: number; redirectDelayMs?: number; writeDelayMs?: number; concurrentWrites?: boolean; redirectMock?: boolean; holdWrites?: boolean } = {}) {
+export async function startBridgeFixture(options: { mockUnavailable?: boolean; delayMs?: number; pageDelayMs?: number; pageTitleDelayMs?: number; redirectDelayMs?: number; writeDelayMs?: number; concurrentWrites?: boolean; redirectMock?: boolean; holdWrites?: boolean } = {}) {
   const approvals = new EventEmitter();
   const queue: (BrowserTask | BrowserCancel)[] = [];
   const results = new Map<string, BrowserResult>();
+  const tabPlans: { snapshot: TabSnapshot; instruction?: string; browser?: string }[] = [];
   const judges: JudgeInput[] = [];
   const hellos: unknown[] = [];
   const writes: string[] = [];
@@ -84,9 +86,18 @@ export async function startBridgeFixture(options: { mockUnavailable?: boolean; d
         </script></head><body><h1>项目 A 初始化</h1></body></html>`);
       }
       if (url.pathname === "/save-status") return json({ saved: writes.includes("/write/pending") });
-      if (["/", "/page", "/form", "/list"].includes(url.pathname)) {
+      if (["/", "/page", "/form", "/list"].includes(url.pathname) || url.pathname.startsWith("/page/")) {
         if (req.method === "POST") writes.push(url.pathname);
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); return res.end(bridgeHtml);
+        if (options.pageDelayMs) await new Promise(resolve => setTimeout(resolve, options.pageDelayMs));
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+        if (options.pageTitleDelayMs) {
+          // 首段足以提交地址，但标题稍后才到，覆盖流式响应被过早休眠的情况。
+          const titleAt = bridgeHtml.indexOf("<title>");
+          res.write(bridgeHtml.slice(0, titleAt) + " ".repeat(1024));
+          await new Promise(resolve => setTimeout(resolve, options.pageTitleDelayMs));
+          return res.end(bridgeHtml.slice(titleAt));
+        }
+        return res.end(bridgeHtml);
       }
       if (url.pathname.startsWith("/write/")) {
         writeBodies.push(await jsonBody(req, true)); writeHeaders.push(req.headers);
@@ -98,6 +109,11 @@ export async function startBridgeFixture(options: { mockUnavailable?: boolean; d
         return json({ ok: true, value: 1, token: "secret" });
       }
       if (url.pathname === "/read") return json({ ok: true, value: 7, token: "secret" });
+      if (url.pathname === "/api/browser/tabs/plan") { tabPlans.push(await jsonBody(req)); return json({ runId: String(tabPlans.length) }); }
+      if (/^\/api\/browser\/tabs\/plan\/\d+$/.test(url.pathname)) {
+        const input = tabPlans[Number(url.pathname.split("/").at(-1)) - 1];
+        return json({ status: "done", plan: { groups: [], stash: [], close: input.snapshot.tabs.filter(t => t.duplicateOf !== undefined).map(t => ({ tabId: t.tabId, reason: "和另一个标签页重复" })) } });
+      }
       if (url.pathname === "/api/browser/bridge/hello") { hellos.push(await jsonBody(req)); return json({ ok: true }); }
       if (url.pathname === "/api/browser/bridge/poll") { if (!queue.length) await new Promise(r => setTimeout(r, 100)); if (res.destroyed) return; // poll 在途可能被在场变化取消。任务保留到 ack / result，cancel 包只交一次。
         const tasks = [...queue];
@@ -142,7 +158,7 @@ export async function startBridgeFixture(options: { mockUnavailable?: boolean; d
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  return { origin, results, judges, hellos, writes, writeBodies, writeHeaders, writeResults, redirectResults, events, loginVisits, asks, queue, disconnect: () => { disconnected = true; },
+  return { origin, results, tabPlans, judges, hellos, writes, writeBodies, writeHeaders, writeResults, redirectResults, events, loginVisits, asks, queue, disconnect: () => { disconnected = true; },
     waitResult(task: { taskId: string; expiresAt?: number }) {
       if (results.has(task.taskId)) return Promise.resolve(results.get(task.taskId)!);
       return new Promise<BrowserResult>((resolve, reject) => {
