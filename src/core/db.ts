@@ -3032,6 +3032,29 @@ export const migrations: readonly string[] = [
    create index incidents_fingerprint on incidents(area,code,fingerprint,last_at desc);
    create index incidents_last on incidents(last_at desc,id);
    create index incidents_area_last on incidents(area,last_at desc);`,
+  // Local observations; the first-hit summary survives the thirty-day detail log.
+  `create table search_log (
+     id text primary key, at text not null, run_id text not null, user_id text not null,
+     purpose text not null check(purpose = 'answer'), query text not null, query_hash text not null,
+     spaces integer, results text not null default '[]', top_score real,
+     opened text not null default '[]', cited text not null default '[]', opened_other integer not null default 0
+   );
+   create index search_log_run on search_log(run_id);
+   create index search_log_at on search_log(at);
+   create table search_seen (ref text primary key, space_id text not null, first_at text not null);
+   create index search_seen_first on search_seen(first_at);
+   create trigger search_log_seen after insert on search_log begin
+     insert or ignore into search_seen(ref, space_id, first_at)
+       select distinct json_extract(value, '$.ref'), json_extract(value, '$.space'), new.at from json_each(new.results);
+   end;
+   create index reply_tasks_run on reply_tasks(run_id);
+   alter table pages add column created_at text;
+   update pages set created_at = updated_at;
+   create trigger pages_created_at after insert on pages when new.created_at is null begin
+     update pages set created_at = new.updated_at where id = new.id;
+   end;`,
+  `create index sources_definitions on sources(space_id, captured_at, id, title)
+     where kind = 'work' and deleted_at is null and uri like 'work/数据/口径/%';`,
 ];
 
 export type Db = DatabaseSync;
