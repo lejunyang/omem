@@ -13,6 +13,7 @@ import { manifestSchema } from "../src/plugins/registry.ts";
 import { ROUTE_RULES } from "../src/auth/routes.ts";
 import { startServer } from "../src/server/http.ts";
 import { packPlugin } from "../src/plugins/pack.ts";
+import { savePluginSettings, settingFieldSchema } from "../src/plugins/settings.ts";
 import { installPlugin, removeInstalled } from "../src/plugins/install.ts";
 import { describePlugin, forgetPlugin, getPlugin, loadPlugins, reloadPlugin, setPluginEnabled, trustPlugin } from "../src/plugins/registry.ts";
 import { deleteRule, getRule, listRules, saveRule } from "../src/rules/store.ts";
@@ -25,6 +26,7 @@ afterEach(() => {
   for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
 const rule = { name: "项目 A 提醒", description: "项目 A 有新消息时通知本人", judge: "ai" as const, actions: [{ type: "notify" as const }] };
+const secretFields = [settingFieldSchema.parse({ key: "token", label: "密钥", type: "text", secret: true })];
 function fixture(app: ReturnType<typeof testApp>, id: string, manifest: string, files: Record<string, string> = {}) {
   ids.add(id);
   const dir = join(app.home, "plugins", id);
@@ -268,6 +270,34 @@ describe("场景包与插件带来的配置", () => {
     expect(full.spaceId).toBeUndefined();
     expect(full.actions[0]).not.toHaveProperty("fullAccess");
     expect(full.actions[0]).not.toHaveProperty("ai");
+  });
+
+  it.each(["a", "abc123", "abc1234"])("插件设置的短密钥 %s 出现在普通文本时仍可打包", (value) => {
+    const app = testApp();
+    savePluginSettings(app, "otherplugin", secretFields, "owner", "personal", { token: value });
+    const body = `普通文本示例：${value}。`;
+    saveSkill(app, { name: "sample", description: "示例", body });
+    const packed = packPlugin(app, { id: "shortkeypack", name: "示例", skills: ["sample"] });
+    expect(packed.warnings).toEqual([]);
+    expect(readFileSync(join(packed.dir, "skills/sample/SKILL.md"), "utf8")).toContain(body);
+    expect(YAML.parse(readFileSync(join(packed.dir, "plugin.yaml"), "utf8")).settings).toEqual([]);
+  });
+
+  it.each(["abcdefgh", "opaque-plugin-key-value"])("插件设置的长密钥 %s 出现在文本时阻止打包，allow 也不放行", (value) => {
+    const app = testApp();
+    savePluginSettings(app, "otherplugin", secretFields, "owner", "personal", { token: value });
+    saveSkill(app, { name: "unsafe", description: "示例", body: `普通文本示例：${value}。` });
+    expect(() => packPlugin(app, { id: "longkeypack", name: "示例", skills: ["unsafe"], allow: ["skills/unsafe/SKILL.md"] })).toThrow(/SKILL.md:\d+：存储的密钥/);
+    expect(existsSync(join(app.home, "plugins-out/longkeypack"))).toBe(false);
+  });
+
+  it("插件设置的 JSON 密钥展开后仍拦截文本里的长密钥", () => {
+    const app = testApp();
+    const value = "json-plugin-key-value";
+    savePluginSettings(app, "otherplugin", secretFields, "owner", "personal", { token: JSON.stringify({ headers: { Authorization: value } }) });
+    saveSkill(app, { name: "unsafe", description: "示例", body: `普通文本示例：${value}。` });
+    expect(() => packPlugin(app, { id: "jsonkeypack", name: "示例", skills: ["unsafe"] })).toThrow(/SKILL.md:\d+：存储的密钥/);
+    expect(existsSync(join(app.home, "plugins-out/jsonkeypack"))).toBe(false);
   });
 
   it("扫描 JSON 里的 MCP 密钥及 Windows 路径，不把值写进错误", () => {
