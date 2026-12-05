@@ -10,6 +10,7 @@ import { OWNER } from "../core/users.ts";
 import { sessionCleanup } from "./session-cleanup.ts";
 import { accountFor } from "./accounts.ts";
 import { accountOf } from "./sandbox.ts";
+import { doubaoAccessToken, doubaoAppFor, doubaoApps, doubaoModels, readDoubaoTokens } from "./doubao.ts";
 
 /**
  * The models and effort levels an ACP backend actually offers. Probes open
@@ -160,8 +161,14 @@ async function probeOn(profile: AgentProfile, app?: App, signal?: AbortSignal): 
       ...(Object.keys(modelNames).length ? { modelNames } : {}), ...(Object.keys(inputsByModel).length ? { inputsByModel } : {}),
       ...(profile.keyModels.length ? {} : { error: "这个 key 还没有可用的模型：到 API key 页点“检查”读模型列表，或手动添加模型" }) };
   }
-  if (profile.transport === "doubao")
-    return { at: new Date().toISOString(), agent: "豆包 OpenAPI", models: [], efforts: [], error: "豆包后端没有可选模型和思考强度；授权状态用 omem doubao status 查看" };
+  if (profile.transport === "doubao") {
+    const da = app && doubaoAppFor(app.home, profile, await doubaoApps(app.home, app.config));
+    const token = da && await doubaoAccessToken(app!.home, da, signal);
+    if (!da || !token) return { at: new Date().toISOString(), agent: "豆包 OpenAPI", models: [], efforts: [], error: "重新授权豆包：账号页或 omem doubao login" };
+    const models = await doubaoModels(app!.home, { token, appId: da.appId, userId: OWNER, scope: readDoubaoTokens(app!.home)[da.appId]?.scope }, undefined, signal);
+    const effortsByModel = Object.fromEntries(models.map(m => [m.id, m.reasoning_efforts]));
+    return { at: new Date().toISOString(), agent: "豆包 OpenAPI", models: models.map(m => m.id), efforts: [...new Set(models.flatMap(m => m.reasoning_efforts))], effortsByModel, modelNames: Object.fromEntries(models.map(m => [m.id, m.name])), modelNotes: Object.fromEntries(models.filter(m => m.description).map(m => [m.id, m.description!])), ...(!models.length ? { error: "重新授权豆包以读取模型列表" } : {}) };
+  }
   if (profile.transport === "doubao-cli" && commandExists(profile.command))
     try {
       const { models, effortsByModel } = await probeDoubaoCli(profile);
