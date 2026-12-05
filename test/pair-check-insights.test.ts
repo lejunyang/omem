@@ -1,5 +1,5 @@
 import { afterAll, expect, it } from "vitest";
-import { run } from "../src/core/db.ts";
+import { all, run } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { pairingInsights, pairingSql } from "../src/insights/pairing.ts";
 import { closeReadProcess } from "../src/search/read-process.ts";
@@ -37,9 +37,27 @@ it("counts completed checks, passes, checklist gaps, must share, actual revision
   expect(checks.byItem[4]).toEqual({ count: 0, share: 0 });
   expect(checks.hold).toEqual({ rounds: 2, medianMs: 30, maxMs: 40 });
   expect(checks.usage).toEqual({ input: 200, output: 20, cached: 10, reported: 1, missing: 3 });
-  const plan = app.db.prepare(`explain query plan ${pairingSql}`).all(from, to).map(r => r.detail).join("\n");
+  const plan = all<{ detail: string }>(app.db, `explain query plan ${pairingSql}`, from, to).map(r => r.detail).join("\n");
   for (const index of ["runs_insights", "runs_parent", "pair_checks_check", "progress_tokens"]) expect(plan).toContain(index);
 });
+it.each([["failed", 5], ["cancelled", 5], ["running", 5], ["done", 4], ["done", 5]] as const)(
+  "only completes successful checks with a full checklist: %s with %s items", async (status, items) => {
+    const sample = testApp();
+    try {
+      run(sample.db, "insert into runs(id,kind,status,title,created_at,space_id,input,output) values('turn','ask','done','测试',?,'personal','{}',?)",
+        at, JSON.stringify({ personalTurn: true }));
+      run(sample.db, "insert into runs(id,kind,status,title,created_at,space_id,input,output,parent_id) values('check','pair-check','running','检查',?,'personal','{}','{}','turn')", at);
+      for (let item = 1; item <= items; item++) run(sample.db,
+        "insert into pair_checks(id,at,run_id,check_run_id,conversation_id,item,result,gap,basis,state) values(?,?,'turn','check','chat',?,'yes','','','passed')",
+        `item${item}`, at, item);
+      run(sample.db, "insert into run_events(run_id,seq,at,type,data) values('check',1,?,'usage',?)", at, JSON.stringify({ input: 30, output: 3 }));
+      run(sample.db, "update runs set status=? where id='check'", status);
+      const { checks } = await pairingInsights(sample, from, to);
+      const completed = status === "done" && items === 5 ? 1 : 0;
+      expect(checks).toMatchObject({ rounds: 1, completed, passed: completed, passRate: completed ? 1 : null });
+      expect(checks.usage).toEqual({ input: 30, output: 3, cached: null, reported: 1, missing: 0 });
+    } finally { closeReadProcess(sample); sample.db.close(); }
+  });
 it("empty windows have no percentages and do not treat missing checks as passed", async () => {
   const { checks } = await pairingInsights(app, to, "2026-12-03T00:00:00.000Z");
   expect(checks).toMatchObject({ rounds: 0, completed: 0, passRate: null, mustShare: null, changeRate: null });

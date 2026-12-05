@@ -190,14 +190,14 @@ pairing:
 
 | `checks` 字段 | 口径 |
 | --- | --- |
-| `rounds / completed / passed / passRate` | 实际起检查的轮数 / 留有五项清单的检查数 / 全部通过或不适用数 / passed ÷ completed |
+| `rounds / completed / passed / passRate` | 实际起检查的轮数（含失败） / 成功结束且留有五项清单的检查数 / 其中全部通过或不适用数 / passed ÷ completed |
 | `gaps / must / mustShare` | 留存清单里的缺口数 / 要紧缺口数 / must ÷ gaps |
 | `byItem.<1..5>.count / share` | 各清单项的缺口数及占比 |
 | `revised / changed / changeRate` | 完成补答的检查轮数 / 改答轮数 / changed ÷ revised |
 | `hold.rounds / medianMs / maxMs` | 实际先拦轮数、等待中位数和最大值；联合先拦也计入 |
 | `usage.input / output / cached / reported / missing` | 检查用量、完整报数的运行数与缺报数；缺报不当零消耗 |
 
-无分母时比例为 null，检查失败与清单缺记录不算通过。清单留 90 天，较早窗口仍能看到起过检查的轮数及用量；通过率和缺口只统计留存记录。
+无分母时比例为 null。仅 status=done 且留有五项完整清单的运行进入 completed/passed；失败、取消、仍在运行或清单缺项均排除，即使已交出五项通过。rounds 与用量仍包含失败运行。清单留 90 天，较早窗口仍能看到起过检查的轮数及用量；通过率和缺口只统计留存记录。
 
 #### 按问题类型自动开：暂缓
 
