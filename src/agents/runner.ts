@@ -1043,6 +1043,20 @@ export function fallbackProfiles(
  * A model swapped in for one run (generate_wiki's execution, switch_run_ai), kept as the run's
  * input.ai. Coding and review runs choose per role (coder / reviewer) instead.
  */
+/**
+ * The tools a run must end up holding: the hand-in tools among those selected for it. A run narrowed to
+ * `investigationTools` or to a replay's tools has the others taken away on purpose, so they are not asked of it:
+ * a role that declares a hand-in tool for its usual work (the Wiki writer's `settle_wiki_question`) would
+ * otherwise fail every narrowed run with "缺少必需工具".
+ */
+export function handInTools(input: Pick<RoleRunInput, "reviewLead" | "reviewCheck" | "replay" | "investigationTools">, selected: readonly string[]): string[] {
+  if (input.reviewLead) return ["rule_review"];
+  if (input.reviewCheck) return ["submit_review"];
+  return [...new Set(selected.filter(t => ROLE_TOOLS.includes(t)
+    && (!input.replay || input.replay.tools.includes(t))
+    && (!input.investigationTools || input.investigationTools.includes(t))))];
+}
+
 export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec; userId?: string }): Promise<AgentResult & { profileId: string; ai: { profile: string; model?: string; effort?: string } }> {
   input = { ...input, userId: input.userId ?? runUser(app, input.runId) };
   await refreshForRun(app);
@@ -1097,8 +1111,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
   }
   const declared = input.spec ? (input.spec.tools.length ? expandTools(input.spec.tools) : DEFAULT_SPEC_TOOLS) : loadRole(input.role, app).tools;
   const selectedTools = [...declared.filter(t => !input.denyTools?.includes(t)), ...(input.addTools ?? [])];
-  const handIn = input.reviewLead ? ["rule_review"] : input.reviewCheck ? ["submit_review"] : selectedTools.filter(t => ROLE_TOOLS.includes(t) && (!input.replay || input.replay.tools.includes(t)));
-  const required = input.requiredTools ?? [...new Set(handIn)];
+  const required = input.requiredTools ?? handInTools(input, selectedTools);
   const textAnswer = (input.role === "assistant" || input.role === "guest") && !input.choose && !input.spec;
   const needsAccess = required.length > 0 || (input.requiredTools === undefined && declared.length > 0 && !textAnswer);
   const requirement = required.length ? required.join("、") : "omem 工具";
