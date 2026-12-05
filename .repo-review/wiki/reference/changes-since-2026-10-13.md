@@ -5,6 +5,17 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：软额度和模型负载一起决定换不换模型
+
+从 `src/agents/quota.ts` 的 `loadOf`、`loadAvoid`、`quotaPressure` 读起。额度命令的声明多了 `soft` 和负载字段映射（`quota-command.ts`），TraeX 的目录条目两样都写了。负载按模型存在额度快照里、单独记读取时间，默认 3 分钟内算数；`refreshLoads` 在选型、角色运行和对话每轮之前刷新候选。
+
+- **软额度用完**：负载低于 `softQuotaLoadBelow`（80）照常用，否则按“额度快用完”排后。硬额度不受影响。
+- **负载过高**：不低于 `loadAvoidAbove`（100）时，`acquire`、`profilesFor`、`chooseAI`、`runRole`、对话首选都把它排到备选后面，点名的也让，原因写进换模型提示和选型记录。
+- **排队冷却**：`capacity.ts` 的 `downReason` 只认晚于这次超时的负载读数，低了就解除，仍高就延长 15 分钟。
+- **只看额度的地方**：`quotaPressure` 多了 `plan` 字段，组里 `quota: ok` 的项和成员借用本人登录只看它。
+
+额度视图多了 `soft`、`loads`、`loadReadAt`、`loadStale`，规则先后写在 `docs/v2/ai-models.md`，测试在 `test/quota-command.test.ts`。
+
 ## 2026-12-05：任务还没开始就失败时提醒本人
 
 从 `src/core/run-setup.ts` 读起。运行在 Agent 启动前因 omem 自己的配置失败（缺少必需工具、范围内没有能接的 AI）时，`src/agents/runner.ts` 抛 `RunSetupError` 并记一条 run/setup-* 异常，按角色、运行类型和原因归并。`src/core/health.ts` 的 `judgeRunSetup` 每分钟看最近一天的这类异常：缺工具第一次就提醒本人，没有能接的 AI 出现 3 次起提醒；第二天还在发生再提醒一次，一天没再出现后发“已恢复”。提醒走服务状态那一套（只给本人，数据页“服务状态”同时显示），状态存在异常表里，重启不丢。测试在 `test/run-setup.test.ts`。
