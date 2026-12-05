@@ -2,8 +2,14 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-05
+updated: 2026-12-06
 ---
+
+## 2026-12-06：结束调研长任务后作废报告交回，其他报告继续交付
+
+结果交回入口先检查接收长任务。已结束或完成时，记录作废时间与原因，保留报告，不再排工作续轮或唤醒跟进助手，也不再计入长任务的在做项。其他交回异常按记录隔离，回滚本条唤醒，登记错误与 60 秒后的重试时间；旧记录等待重试期间，后面的报告继续交回。
+
+从 `src/web/research.ts`、`src/core/db.ts` 的最后一条迁移和 `src/agents/supervisor.ts` 的在做项查询读起。任务列表与详情接口新增 `deliveryCancelledAt`、`deliveryError`、`nextDeliveryAt`，含义见 `docs/v2/web-research.md`。回归在 `test/researcher.test.ts` 使用真实结束接口，在 `test/web-research.test.ts` 覆盖四条交回失败、重启恢复与重试。
 
 ## 2026-12-05：调研角色与长任务入口
 

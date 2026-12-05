@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import Fastify from "fastify";
+import { registerLongTaskRoutes } from "../src/server/long-tasks-http.ts";
 import * as runner from "../src/agents/runner.ts";
 import "../src/agents/jobs.ts";
 import { __testHandlers as handlers, setRunOutput } from "../src/agents/runs.ts";
@@ -222,11 +224,53 @@ describe("researcher role and command", () => {
       expect(done).toMatchObject({ status: "completed", deliveredAt: expect.any(String) });
       expect(JSON.parse(one<{ state: string }>(app.db, "select state from long_tasks where id=?", task.id)!.state).pausedEvents).toEqual(expect.arrayContaining([expect.objectContaining({ note: expect.stringContaining(`#/sources/${done.reportId}`) })]));
     } else {
-      await expect(pollWebResearch(app)).rejects.toThrow("长任务当前未在推进");
-      expect(researchStatus(app, id)).toMatchObject({ status: "completed", deliveredAt: null });
+      const wake = vi.fn(); await pollWebResearch(app, { wake });
+      expect(researchStatus(app, id)).toMatchObject({ status: "completed", reportId: expect.any(String), deliveredAt: null,
+        deliveryCancelledAt: expect.any(String), deliveryError: expect.stringContaining("已完成") });
+      expect(supervisorFacts(app, getLongTask(app, task.id)).active).toBe(0);
+      await pollWebResearch(app, { wake }); expect(wake).not.toHaveBeenCalled();
     }
     expect(all(app.db, "select id from runs where kind='agent'")).toHaveLength(1);
     expect(all(app.db, "select id from runs where kind='supervise' and status='queued'")).toHaveLength(0);
+  });
+  it("ends a long task waiting for an external report through the actual API and still delivers the next research", async () => {
+    const app = setup(); app.config.agents.autoAdvance.codeRoundsMax = 1;
+    app.config.web.search.providers = [{ id: "exa", enabled: true }]; setWebKey(app.home, "exa", "fake-key");
+    const root = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
+    setWebFetchForTests(async () => Response.json({ id: "remote-1" }));
+    const start = async (question: string) => {
+      await runCommand(app, root, `/调研 ${question}`, { channel: "web", text: `/调研 ${question}`, userId: "owner" });
+      const task = getLongTask(app, one<{ id: string }>(app.db, "select id from long_tasks where goal=?", question)!.id);
+      const worker = getRun(app, one<{ id: string }>(app.db, "select id from runs where kind='agent' and json_extract(input,'$.longTaskId')=?", task.id)!.id);
+      const started = await callTool({ app, runId: worker.id, spaceId: "personal", spaces: ["personal"], writable: ["personal"], tools: new Set(["web_research"]), actor: "agent", role: "researcher", userId: "owner" }, "web_research", { question });
+      expect(started.isError).toBe(false);
+      const research = one<{ id: string }>(app.db, "select id from web_research_tasks where run_id=?", worker.id)!;
+      run(app.db, "update runs set status='done' where id=?", worker.id);
+      onWorkRunSettled(app, getRun(app, worker.id));
+      return { task, research };
+    };
+    const old = await start("比较数据库");
+    expect(supervisorFacts(app, old.task).active).toBe(1);
+    const server = Fastify(); registerLongTaskRoutes(server, app, () => "owner");
+    try {
+      const response = await server.inject({ method: "PATCH", url: `/api/long-tasks/${old.task.id}`, payload: { action: "end" } });
+      expect(response.statusCode).toBe(200); expect(response.json().status).toBe("ended");
+    } finally { await server.close(); }
+    const before = all(app.db, "select id,input from runs where json_extract(input,'$.longTaskId')=?", old.task.id);
+    const next = await start("比较存储方案");
+    run(app.db, "update web_research_tasks set next_poll_at='2000-01-01' where id=?", old.research.id);
+    run(app.db, "update web_research_tasks set next_poll_at='2001-01-01' where id=?", next.research.id);
+    setWebFetchForTests(async () => Response.json({ status: "completed", output: { text: "Database comparison report", grounding: [] } }));
+    await pollWebResearch(app);
+    const cancelled = researchStatus(app, old.research.id), delivered = researchStatus(app, next.research.id);
+    expect(cancelled).toMatchObject({ status: "completed", deliveredAt: null, deliveryCancelledAt: expect.any(String), deliveryError: expect.stringContaining("已结束") });
+    expect(sourceText(app, cancelled.reportId!)).toContain("Database comparison report");
+    expect(delivered).toMatchObject({ status: "completed", deliveredAt: expect.any(String), deliveryCancelledAt: null });
+    const follow = getRun(app, one<{ id: string }>(app.db, "select id from runs where kind='supervise' and status='queued' and json_extract(input,'$.longTaskId')=?", next.task.id)!.id);
+    expect(follow.input.events).toEqual(expect.arrayContaining([expect.objectContaining({ note: expect.stringContaining(`#/sources/${delivered.reportId}`) })]));
+    expect(supervisorFacts(app, getLongTask(app, old.task.id)).active).toBe(0);
+    expect(all(app.db, "select id,input from runs where json_extract(input,'$.longTaskId')=?", old.task.id)).toEqual(before);
+    const wake = vi.fn(); await pollWebResearch(app, { wake }); expect(wake).not.toHaveBeenCalled();
   });
   it("rejects readers and does not leave partial tasks when the follow-up AI is missing", async () => {
     const app = setup(); createUser(app, { id: "reader-a", name: "Reader A", role: "member" }); createSpace(app, { id: "project-a", name: "Project A" }); addMember(app, "project-a", "reader-a", "reader");

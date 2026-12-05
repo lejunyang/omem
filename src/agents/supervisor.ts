@@ -191,7 +191,7 @@ export function supervisorFacts(app: App, task: LongTask) {
     )
     select (select count(*) from workers where status in ('running','queued')) +
       exists(select 1 from study where ended_at is null and (round_closed_at is null or next_round_at is not null)) +
-      (select count(*) from web_research_tasks where run_id in (select id from workers) and delivered_at is null) active,
+      (select count(*) from web_research_tasks where run_id in (select id from workers) and delivered_at is null and delivery_cancelled_at is null) active,
       (select count(*) from workers where charged) rounds,
       (select count(*) from asks where status='pending' and json_extract(context,'$.supervisorTaskId')=?) pendingQuestions,
       count(*) total, count(case when done then 1 end) done,
