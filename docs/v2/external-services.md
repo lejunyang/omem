@@ -197,7 +197,7 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 | 布尔与 NULL | 布尔 SUM/MIN/MAX 和布尔加法先转 integer；标量 min/max 用同类型数组检查 NULL，保留任一 NULL 即 NULL。裸参数 IS NULL 显式转 text；不向 PostgreSQL 添加全局隐式类型转换 |
 | 元数据 | 普通业务目录查询经当前 schema 的 catalogue/table_info 兼容函数。文件管理仍只用于 SQLite；FTS 影子表和 SQLite 内部目录不进入 PG 结果 |
 
-源 SQL 的 14 处调整都有 `test/sql-source-equivalence.test.ts` 的改前/改后同数据对照，实际读取交付后的源字面量：
+源 SQL 的 14 处调整都有 `test/sql-source-equivalence.test.ts` 的改前/改后同数据对照，实际读取交付后的源字面量。delivery 另有超过 8 个运行的边界用例，锁定下表说明的确定语义：
 
 | 文件 | 调整 |
 | --- | --- |
@@ -212,8 +212,10 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 | wiki/corrections.ts | SELECT 与 INSERT 两处将 right 列写为带引号的标识符 |
 | sources/duplicates.ts | item_materials 的 UPDATE OR IGNORE 改成按现有唯一键排除冲突；保留冲突行和其他材料类型 |
 | agents/credential-confirm.ts | REPLACE 加与原表顺序一致的显式列清单 |
-| flows/delivery.ts | 先按 at/id 选每个运行第一条记录，再按代表 id 倒序；保留原时间索引扫描选代表行的行为，包含重复运行和空运行 id |
+| flows/delivery.ts | 窗口内每个运行按 at/id 取首次推送代表，再按代表 id 倒序取 8 个；重复运行和空运行 id 有回归，超过 8 个运行时按首次代表截断 |
 | channels/lark-messages.ts | 排序明确用 m.line；原 SQLite 对重复输出列名 line 采用原表列排序，输出仍为合并行号 |
+
+窗口内超过 8 个推送运行时，旧 DISTINCT 查询选择的代表行依赖 SQLite 执行计划。新查询固定为每个运行的首次推送代表，截断成员可能与旧实现不同，这是把未定义行为改为确定行为。边界用例使用 10 个运行、每个运行两条事件，首次与末次事件 id 顺序相反，固定列出 r10 至 r3；影响仅限对账报告列出的 8 个运行。
 
 静态检查留下的应用函数是 `wiki/miss-leads.ts` 注册的 `miss_knowledge_query`：它调用 JavaScript 的查询形状判断。PostgreSQL 没有该函数。下一步把这个边界做成查询候选的应用层过滤或注册可执行的驱动函数；还要回归该查询中依赖 CTE 的聚合列。检查不装编译占位函数，不把这一条计为通过。
 
