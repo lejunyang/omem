@@ -1,5 +1,5 @@
 import { withNetworkPolicy } from "./network-policy.ts";
-import { readCommandQuota } from "./quota-command.ts";
+import { readCommandQuota, type ModelLoad } from "./quota-command.ts";
 import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -39,7 +39,7 @@ export type QuotaWindow = {
   /** Model names advertised by a provider's group; [] means display only (scope unknown). */
   models?: string[];
 };
-export type QuotaSnapshot = { at: string; via: "codex-app-server" | "claude-usage" | "antigravity-usage" | "command" | "event"; plan?: string; windows: QuotaWindow[]; error?: string };
+export type QuotaSnapshot = { at: string; via: "codex-app-server" | "claude-usage" | "antigravity-usage" | "command" | "event"; plan?: string; windows: QuotaWindow[]; loads?: ModelLoad[]; loadReadAt?: string; error?: string };
 
 const KEY = "agent_quota";
 const DAY = 86_400_000;
@@ -75,6 +75,30 @@ export function forgetQuota(app: App, userId: string, source?: string) {
 
 export function quotaOf(app: App, p: AgentProfile): QuotaSnapshot | null {
   return quotaKind(p) ? store(app)[quotaKey(p)] ?? null : null;
+}
+
+export function loadSettings(app: App, p: AgentProfile) {
+  const cap = app.config.agents.capacity;
+  const own = cap.quotaBySource?.[sourceOf(p)];
+  return {
+    maxAgeMs: (own?.loadMaxAgeMinutes ?? cap.loadMaxAgeMinutes ?? 3) * 60_000,
+    softBelow: own?.softQuotaLoadBelow ?? cap.softQuotaLoadBelow ?? 80,
+    avoidAbove: own?.loadAvoidAbove ?? cap.loadAvoidAbove ?? 100,
+  };
+}
+
+/** Only a fresh reading of this model can affect selection. Missing fields stay unknown. */
+export function loadOf(app: App, p: AgentProfile, now = Date.now()) {
+  const snap = quotaOf(app, p);
+  if (!snap?.loadReadAt || now - Date.parse(snap.loadReadAt) >= loadSettings(app, p).maxAgeMs || !p.model) return null;
+  const load = snap.loads?.find(l => l.model.toLowerCase() === p.model!.toLowerCase());
+  return load ? { ...load, readAt: snap.loadReadAt } : null;
+}
+
+export function loadAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
+  const load = loadOf(app, p, now);
+  return load?.loadPercent !== undefined && load.loadPercent >= loadSettings(app, p).avoidAbove
+    ? `${p.model} 负载 ${load.loadPercent}%，排队可能很久` : null;
 }
 
 /** Windows still running (their reset not past) and relevant to the profile's model. */
@@ -136,7 +160,13 @@ export function quotaView(app: App, p: AgentProfile, now = Date.now()) {
     return { name: w.name, used: Math.round(w.usedPercent), ...(w.model ? { model: w.model } : {}), ...(w.resetsAt ? { resetsAt: w.resetsAt, resetsIn: resetsIn(w.resetsAt, now) } : {}), ...(perDay !== null ? { perDayLeft: Math.round(perDay * 10) / 10 } : {}) };
   });
   const avoid = quotaAvoid(app, p, now);
-  return { source: sourceOf(p), plan: snap.plan ?? null, readAt: snap.at, windows, ...(avoid ? { avoid } : {}), ...(snap.error ? { error: snap.error } : {}) };
+  const kind = quotaKind(p);
+  const soft = typeof kind === "object" && kind.soft === true;
+  const loadStale = !snap.loadReadAt || now - Date.parse(snap.loadReadAt) >= loadSettings(app, p).maxAgeMs;
+  const loads = (snap.loads ?? []).map(l => ({ model: l.model, loadPercent: loadStale ? null : l.loadPercent ?? null,
+    queueSize: loadStale ? null : l.queueSize ?? null, outQpm: loadStale ? null : l.outQpm ?? null, totalQpm: loadStale ? null : l.totalQpm ?? null }));
+  return { source: sourceOf(p), plan: snap.plan ?? null, readAt: snap.at, windows, soft, loads, loadReadAt: snap.loadReadAt ?? null, loadStale,
+    ...(avoid ? { avoid } : {}), ...(snap.error ? { error: snap.error } : {}) };
 }
 
 // ---------------------------------------------------------------- reading
@@ -315,16 +345,19 @@ export async function refreshQuota(app: App, p: AgentProfile, maxAgeMs = 10 * 60
   const source = quotaKey(p);
   const old = store(app)[source];
   // maxAgeMs 0: the owner asked to read now, failed or not.
-  if (old && maxAgeMs > 0 && Date.now() - Date.parse(old.at) < (old.error && old.via !== "event" ? Math.max(maxAgeMs, RETRY_AFTER_ERROR) : maxAgeMs)) return old;
+  if (old && maxAgeMs > 0 && Date.now() - Date.parse(old.at) < (old.error && old.via !== "event" ? (typeof kind === "object" && kind.mapping?.loadPercent ? maxAgeMs : Math.max(maxAgeMs, RETRY_AFTER_ERROR)) : maxAgeMs)) return old;
   let map = inflight.get(app);
   if (!map) { map = new Map(); inflight.set(app, map); }
   const running = map.get(source);
   if (running) return running;
   const job = (async () => {
     try {
-      const r = await withNetworkPolicy(app, p, {}, (profile, signal) => typeof kind === "object" ? readCommandQuota(profile, kind, signal) : kind === "codex-app-server" ? readCodex(profile, signal)
+      const r: { plan?: string; windows: QuotaWindow[]; loads?: ModelLoad[] } = await withNetworkPolicy(app, p, {}, (profile, signal) => typeof kind === "object" ? readCommandQuota(profile, kind, signal) : kind === "codex-app-server" ? readCodex(profile, signal)
         : kind === "antigravity-usage" ? readAntigravityQuota(profile, signal) : readClaude(app, profile, signal));
-      const snap: QuotaSnapshot = { at: new Date().toISOString(), via, ...(r.plan ? { plan: r.plan } : {}), windows: r.windows };
+      const at = new Date().toISOString();
+      const loads = r.loads;
+      const snap: QuotaSnapshot = { at, via, ...(r.plan ? { plan: r.plan } : {}), windows: r.windows,
+        ...(loads ? { loads, loadReadAt: at } : {}) };
       save(app, source, snap);
       return snap;
     } catch (e) {
@@ -337,6 +370,18 @@ export async function refreshQuota(app: App, p: AgentProfile, maxAgeMs = 10 * 60
   })();
   map.set(source, job);
   return job;
+}
+
+/** Refresh only adapters that report load. One command per account and freshness interval. */
+export async function refreshLoads(app: App, profiles: AgentProfile[]) {
+  const seen = new Set<string>();
+  await Promise.all(profiles.flatMap(p => {
+    const kind = quotaKind(p);
+    if (p.peer || p.keyRef || typeof kind !== "object" || !kind.mapping?.loadPercent || seen.has(quotaKey(p))) return [];
+    seen.add(quotaKey(p));
+    // Load reads retry after one freshness interval, rather than the quota-only six-hour backoff.
+    return [refreshQuota(app, p, loadSettings(app, p).maxAgeMs)];
+  }));
 }
 
 /** Every account worth reading on this machine (installed, plan-backed), one profile each. */
