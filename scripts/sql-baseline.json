@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "metrics": {
     "connections": {
       "count": 10,
@@ -76,7 +76,7 @@
       }
     },
     "dynamic": {
-      "count": 589,
+      "count": 609,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -168,9 +168,9 @@
         "src/core/mesh-write.ts": 1,
         "src/core/notify.ts": 6,
         "src/core/peer-exec.ts": 2,
-        "src/core/pull-data.ts": 16,
+        "src/core/pull-data.ts": 18,
         "src/core/pull-snapshot.ts": 8,
-        "src/core/pull.ts": 20,
+        "src/core/pull.ts": 23,
         "src/core/run-trigger.ts": 1,
         "src/core/shares.ts": 1,
         "src/core/space-candidates.ts": 1,
@@ -207,7 +207,7 @@
         "src/items/lines.ts": 2,
         "src/items/member-work.ts": 3,
         "src/items/notice.ts": 2,
-        "src/items/pending.ts": 1,
+        "src/items/pending.ts": 9,
         "src/items/places.ts": 6,
         "src/items/req-tests.ts": 2,
         "src/items/requirements.ts": 5,
@@ -241,11 +241,11 @@
         "src/search/ask-vectors.ts": 2,
         "src/search/browser-context-query.ts": 1,
         "src/search/browser-context-worker.ts": 1,
-        "src/search/embedding-index.ts": 1,
+        "src/search/embedding-index.ts": 7,
         "src/search/embeddings.ts": 4,
         "src/search/present.ts": 4,
         "src/search/read-process.ts": 1,
-        "src/search/read-worker.ts": 1,
+        "src/search/read-worker.ts": 2,
         "src/search/search.ts": 11,
         "src/search/vectors.ts": 1,
         "src/server/http.ts": 6,
@@ -281,12 +281,13 @@
       }
     },
     "json": {
-      "count": 31,
+      "count": 32,
       "files": {
         "src/agents/agent-work.ts": 1,
         "src/agents/asks.ts": 1,
         "src/agents/code-chain.ts": 1,
         "src/agents/code-steer.ts": 1,
+        "src/agents/command-gate.ts": 1,
         "src/agents/credential-wait.ts": 2,
         "src/agents/front-separate.ts": 1,
         "src/agents/home.ts": 1,
@@ -311,33 +312,33 @@
       }
     },
     "json_extract": {
-      "count": 656,
+      "count": 690,
       "files": {
         "src/agents/agent-work.ts": 6,
         "src/agents/ai-policy.ts": 1,
         "src/agents/approval-ladder.ts": 1,
-        "src/agents/ask-expiry.ts": 12,
+        "src/agents/ask-expiry.ts": 11,
         "src/agents/ask-urgency.ts": 3,
-        "src/agents/asks.ts": 9,
+        "src/agents/asks.ts": 10,
         "src/agents/assistants.ts": 1,
         "src/agents/awareness.ts": 2,
-        "src/agents/behavior-changes.ts": 12,
+        "src/agents/behavior-changes.ts": 15,
         "src/agents/capacity.ts": 2,
         "src/agents/cloud-tools.ts": 1,
         "src/agents/code-auto-follow.ts": 6,
         "src/agents/code-branch.ts": 8,
-        "src/agents/code-chain.ts": 9,
+        "src/agents/code-chain.ts": 10,
         "src/agents/code-check-state.ts": 1,
         "src/agents/code-ci.ts": 1,
         "src/agents/code-confirm-hold.ts": 2,
         "src/agents/code-history.ts": 2,
-        "src/agents/code-lessons.ts": 2,
+        "src/agents/code-lessons.ts": 1,
         "src/agents/code-loop.ts": 11,
         "src/agents/code-questions.ts": 4,
         "src/agents/code-recovery.ts": 2,
         "src/agents/code-steer.ts": 3,
         "src/agents/code-tasks.ts": 1,
-        "src/agents/code-works.ts": 6,
+        "src/agents/code-works.ts": 9,
         "src/agents/code.ts": 6,
         "src/agents/command-gate-watch.ts": 1,
         "src/agents/command-gate.ts": 15,
@@ -345,7 +346,7 @@
         "src/agents/command-trouble.ts": 1,
         "src/agents/commands.ts": 2,
         "src/agents/conversation-review.ts": 2,
-        "src/agents/credential-access.ts": 2,
+        "src/agents/credential-access.ts": 1,
         "src/agents/credential-confirm.ts": 2,
         "src/agents/credential-wait.ts": 3,
         "src/agents/credentials.ts": 1,
@@ -353,7 +354,7 @@
         "src/agents/drift.ts": 1,
         "src/agents/egress-run.ts": 1,
         "src/agents/evolution-follow.ts": 3,
-        "src/agents/evolution.ts": 2,
+        "src/agents/evolution.ts": 3,
         "src/agents/front-desk.ts": 2,
         "src/agents/home.ts": 2,
         "src/agents/improve.ts": 1,
@@ -363,8 +364,8 @@
         "src/agents/long-tasks.ts": 1,
         "src/agents/meeting-outcomes.ts": 1,
         "src/agents/outcome-review.ts": 2,
-        "src/agents/owner-now.ts": 5,
-        "src/agents/peer-agent.ts": 2,
+        "src/agents/owner-now.ts": 3,
+        "src/agents/peer-agent.ts": 1,
         "src/agents/peer-code.ts": 1,
         "src/agents/peer-work.ts": 3,
         "src/agents/proactive.ts": 1,
@@ -380,12 +381,12 @@
         "src/agents/reply-check.ts": 1,
         "src/agents/reply-outcomes.ts": 2,
         "src/agents/review-fix.ts": 6,
-        "src/agents/review-sync.ts": 5,
+        "src/agents/review-sync.ts": 6,
         "src/agents/review.ts": 1,
         "src/agents/run-scope.ts": 1,
         "src/agents/run-writes.ts": 1,
         "src/agents/runner.ts": 3,
-        "src/agents/runs.ts": 11,
+        "src/agents/runs.ts": 17,
         "src/agents/sandbox-data.ts": 1,
         "src/agents/say.ts": 1,
         "src/agents/session-cleanup.ts": 5,
@@ -395,13 +396,13 @@
         "src/agents/supervisor-branches.ts": 1,
         "src/agents/supervisor-code.ts": 3,
         "src/agents/supervisor-report.ts": 6,
-        "src/agents/supervisor.ts": 4,
-        "src/agents/threads.ts": 4,
-        "src/agents/tools.ts": 23,
+        "src/agents/supervisor.ts": 3,
+        "src/agents/threads.ts": 3,
+        "src/agents/tools.ts": 25,
         "src/agents/turn-context.ts": 3,
         "src/agents/wakes.ts": 5,
         "src/agents/weekly-report.ts": 2,
-        "src/agents/work-board.ts": 5,
+        "src/agents/work-board.ts": 7,
         "src/agents/worktree-index.ts": 1,
         "src/auth/capabilities.ts": 1,
         "src/auth/chat-readers.ts": 4,
@@ -417,10 +418,10 @@
         "src/channels/lark-asks.ts": 10,
         "src/channels/lark-bot.ts": 9,
         "src/channels/lark-bots.ts": 1,
-        "src/channels/lark-code-progress.ts": 8,
+        "src/channels/lark-code-progress.ts": 7,
         "src/channels/lark-doc-approval.ts": 1,
         "src/channels/lark-doc-events.ts": 2,
-        "src/channels/lark-docs.ts": 5,
+        "src/channels/lark-docs.ts": 6,
         "src/channels/lark-feedback.ts": 2,
         "src/channels/lark-guest.ts": 1,
         "src/channels/lark-knowledge.ts": 3,
@@ -440,48 +441,50 @@
         "src/channels/notify-read.ts": 5,
         "src/channels/owner-notification-knowledge.ts": 1,
         "src/channels/watch-trial.ts": 3,
-        "src/core/db.ts": 43,
+        "src/core/db.ts": 40,
         "src/core/decision-log.ts": 2,
+        "src/core/file-refs.ts": 1,
         "src/core/mesh.ts": 1,
         "src/core/message-origins.ts": 1,
         "src/core/notify-outcome.ts": 1,
         "src/core/notify-reactions.ts": 1,
         "src/core/notify.ts": 11,
         "src/core/peer-exec.ts": 1,
-        "src/core/run-trigger.ts": 1,
+        "src/core/run-trigger.ts": 2,
         "src/core/shares.ts": 1,
         "src/core/space-repos.ts": 1,
-        "src/core/storage-scan.ts": 4,
+        "src/core/storage-scan.ts": 3,
         "src/data/http.ts": 1,
         "src/data/metrics.ts": 1,
+        "src/data/omem-usage.ts": 2,
         "src/designs/assess.ts": 2,
         "src/designs/changes.ts": 1,
         "src/designs/store.ts": 1,
         "src/designs/work.ts": 1,
-        "src/evals/cases.ts": 2,
+        "src/evals/cases.ts": 3,
         "src/evals/turns.ts": 1,
         "src/flows/blocker-facts.ts": 2,
         "src/flows/blocker-review.ts": 4,
         "src/flows/commits.ts": 2,
-        "src/flows/delivery.ts": 1,
+        "src/flows/delivery.ts": 2,
         "src/flows/engine.ts": 4,
         "src/flows/follow-budget.ts": 1,
         "src/flows/follow-findings.ts": 1,
-        "src/flows/follow.ts": 5,
+        "src/flows/follow.ts": 4,
         "src/flows/http.ts": 2,
         "src/flows/objects.ts": 3,
         "src/flows/owner-turn.ts": 1,
         "src/flows/plugin-gates.ts": 1,
-        "src/flows/reconcile.ts": 7,
+        "src/flows/reconcile.ts": 11,
         "src/flows/signals.ts": 1,
         "src/flows/stage-notice.ts": 2,
         "src/flows/store.ts": 1,
         "src/flows/takeover.ts": 2,
-        "src/insights/insights.ts": 7,
+        "src/insights/insights.ts": 4,
         "src/insights/learning-digest.ts": 2,
         "src/insights/search-funnel.ts": 1,
         "src/items/assigned-sweep.ts": 5,
-        "src/items/auto.ts": 1,
+        "src/items/auto.ts": 3,
         "src/items/chain.ts": 2,
         "src/items/change-deadline.ts": 1,
         "src/items/deadline-check.ts": 6,
@@ -491,6 +494,7 @@
         "src/items/materials.ts": 2,
         "src/items/member-progress.ts": 1,
         "src/items/notice.ts": 1,
+        "src/items/pending.ts": 5,
         "src/items/places.ts": 2,
         "src/items/provider-schema.ts": 1,
         "src/items/store.ts": 1,
@@ -519,53 +523,57 @@
         "src/rules/quiet-stats.ts": 2,
         "src/rules/store.ts": 4,
         "src/search/asks-backfill.ts": 2,
+        "src/search/browser-context-query.ts": 2,
         "src/search/search-log.ts": 1,
         "src/search/search.ts": 1,
         "src/server/design-http.ts": 2,
         "src/server/http.ts": 7,
         "src/server/long-tasks-http.ts": 1,
-        "src/situations/awareness.ts": 3,
-        "src/situations/chat.ts": 3,
+        "src/situations/awareness.ts": 4,
+        "src/situations/chat.ts": 4,
         "src/situations/instances.ts": 1,
         "src/situations/marks.ts": 2,
+        "src/situations/schema.ts": 3,
         "src/situations/settings.ts": 2,
         "src/situations/teaching.ts": 4,
         "src/sources/archive.ts": 1,
+        "src/sources/attention.ts": 2,
         "src/sources/catalog.ts": 1,
         "src/sources/chat-brief.ts": 1,
         "src/sources/chat-copies.ts": 1,
         "src/sources/code-baseline.ts": 1,
         "src/sources/code-index.ts": 1,
         "src/sources/duplicates.ts": 1,
-        "src/sources/homing.ts": 4,
+        "src/sources/homing.ts": 5,
         "src/sources/import.ts": 1,
         "src/sources/ingest-homing.ts": 1,
         "src/sources/kb-home.ts": 1,
         "src/sources/member-homing.ts": 1,
         "src/sources/profiles.ts": 1,
         "src/sources/store.ts": 1,
-        "src/sources/work.ts": 1,
+        "src/sources/work.ts": 3,
         "src/studies/auto-follow.ts": 1,
         "src/studies/fix-queue.ts": 1,
         "src/wiki/coverage.ts": 2,
-        "src/wiki/distill.ts": 6,
+        "src/wiki/distill.ts": 7,
         "src/wiki/questions.ts": 2
       }
     },
     "json_each": {
-      "count": 250,
+      "count": 283,
       "files": {
         "src/agents/agent-work.ts": 1,
         "src/agents/artifacts.ts": 1,
-        "src/agents/behavior-changes.ts": 1,
+        "src/agents/behavior-changes.ts": 2,
         "src/agents/board-lark-read.ts": 2,
         "src/agents/capacity.ts": 1,
         "src/agents/cloud-probe.ts": 1,
         "src/agents/cloud-tools.ts": 1,
         "src/agents/code-branch.ts": 2,
         "src/agents/code-chain.ts": 1,
-        "src/agents/conversation-review.ts": 5,
-        "src/agents/credential-access.ts": 2,
+        "src/agents/code-works.ts": 1,
+        "src/agents/conversation-review.ts": 6,
+        "src/agents/credential-access.ts": 1,
         "src/agents/egress-run.ts": 1,
         "src/agents/inbox.ts": 1,
         "src/agents/jobs.ts": 3,
@@ -577,7 +585,7 @@
         "src/agents/progress.ts": 4,
         "src/agents/quiet-followup.ts": 1,
         "src/agents/quota.ts": 2,
-        "src/agents/replay-view.ts": 5,
+        "src/agents/replay-view.ts": 6,
         "src/agents/replay.ts": 5,
         "src/agents/reply-outcomes.ts": 5,
         "src/agents/review-sync.ts": 2,
@@ -592,13 +600,15 @@
         "src/agents/work-board.ts": 2,
         "src/auth/chat-readers.ts": 6,
         "src/auth/lark-readers-sync.ts": 1,
-        "src/auth/visibility.ts": 2,
+        "src/auth/run-scope.ts": 2,
+        "src/auth/visibility.ts": 3,
         "src/browser/watches.ts": 1,
         "src/channels/lark-bot.ts": 2,
         "src/channels/lark-code-progress.ts": 1,
         "src/channels/listen-http.ts": 1,
         "src/channels/listen.ts": 1,
         "src/core/db.ts": 7,
+        "src/core/file-refs.ts": 3,
         "src/core/media.ts": 1,
         "src/core/message-origins.ts": 2,
         "src/core/notify.ts": 1,
@@ -609,22 +619,23 @@
         "src/core/storage-scan.ts": 2,
         "src/data/definitions.ts": 3,
         "src/data/http.ts": 3,
-        "src/evals/cases.ts": 3,
+        "src/data/metrics.ts": 1,
+        "src/evals/cases.ts": 5,
         "src/evals/run.ts": 1,
         "src/evals/turns.ts": 1,
         "src/flows/blocker-facts.ts": 2,
         "src/flows/engine.ts": 4,
-        "src/flows/follow-evidence.ts": 1,
+        "src/flows/follow-evidence.ts": 2,
         "src/flows/follow-findings.ts": 2,
         "src/flows/follow-places.ts": 1,
         "src/flows/follow.ts": 2,
-        "src/flows/http.ts": 1,
+        "src/flows/http.ts": 4,
         "src/flows/owner-turn.ts": 1,
         "src/flows/plugin-gates.ts": 2,
         "src/flows/reconcile.ts": 1,
         "src/flows/signals.ts": 1,
         "src/insights/search-funnel.ts": 3,
-        "src/items/assigned-sweep.ts": 4,
+        "src/items/assigned-sweep.ts": 3,
         "src/items/auto.ts": 2,
         "src/items/chain.ts": 4,
         "src/items/changes.ts": 1,
@@ -632,31 +643,36 @@
         "src/items/expiry.ts": 4,
         "src/items/member-work.ts": 5,
         "src/items/notice.ts": 1,
-        "src/items/pending.ts": 1,
+        "src/items/pending.ts": 5,
         "src/items/places.ts": 2,
         "src/items/req-tests.ts": 1,
+        "src/items/store.ts": 1,
         "src/items/tentative.ts": 1,
         "src/items/today.ts": 1,
         "src/items/tree.ts": 1,
         "src/items/work-http.ts": 1,
         "src/memory/folders.ts": 1,
-        "src/memory/store.ts": 1,
+        "src/memory/passive.ts": 1,
+        "src/memory/store.ts": 2,
         "src/mentions/mentions.ts": 1,
         "src/mocks/proposals.ts": 1,
-        "src/mocks/sites.ts": 1,
+        "src/mocks/sites.ts": 2,
+        "src/mocks/store.ts": 2,
         "src/plugins/blocks.ts": 1,
         "src/plugins/notifier.ts": 1,
-        "src/plugins/settings.ts": 1,
+        "src/plugins/settings.ts": 2,
         "src/quality/levels.ts": 1,
         "src/remote/grants.ts": 1,
         "src/remote/sessions.ts": 1,
         "src/rules/store.ts": 1,
-        "src/search/ask-vectors.ts": 1,
+        "src/search/ask-vectors.ts": 4,
         "src/search/asks-backfill.ts": 2,
+        "src/search/browser-context-query.ts": 1,
         "src/search/search-log.ts": 1,
         "src/search/search.ts": 8,
         "src/server/design-http.ts": 1,
         "src/server/http.ts": 2,
+        "src/server/long-tasks-http.ts": 2,
         "src/situations/chat.ts": 1,
         "src/situations/escalations.ts": 1,
         "src/situations/instances.ts": 1,
@@ -664,7 +680,7 @@
         "src/situations/tools.ts": 1,
         "src/situations/watch.ts": 1,
         "src/sources/archive.ts": 1,
-        "src/sources/attention.ts": 1,
+        "src/sources/attention.ts": 2,
         "src/sources/chat-brief.ts": 2,
         "src/sources/cites.ts": 2,
         "src/sources/duplicates.ts": 1,
@@ -699,14 +715,15 @@
       "files": {}
     },
     "json_object": {
-      "count": 6,
+      "count": 7,
       "files": {
         "src/agents/long-tasks.ts": 1,
         "src/agents/runs.ts": 1,
         "src/core/db.ts": 1,
         "src/core/notify.ts": 1,
         "src/items/work.ts": 1,
-        "src/search/asks-backfill.ts": 1
+        "src/search/asks-backfill.ts": 1,
+        "src/search/browser-context-query.ts": 1
       }
     },
     "json_array": {
@@ -745,7 +762,7 @@
         "src/channels/lark-bot.ts": 4,
         "src/channels/lark-code-progress.ts": 2,
         "src/channels/lark-work-progress.ts": 1,
-        "src/core/db.ts": 5,
+        "src/core/db.ts": 4,
         "src/core/message-origins.ts": 1,
         "src/core/notify-reactions.ts": 3,
         "src/core/notify.ts": 5,
@@ -757,6 +774,7 @@
         "src/items/today-time.ts": 1,
         "src/items/today.ts": 2,
         "src/search/asks-backfill.ts": 2,
+        "src/situations/schema.ts": 1,
         "src/situations/teaching.ts": 1,
         "src/sources/code-baseline.ts": 1,
         "src/sources/import.ts": 1,
@@ -826,9 +844,10 @@
       }
     },
     "json_valid": {
-      "count": 2,
+      "count": 3,
       "files": {
-        "src/core/db.ts": 2
+        "src/core/db.ts": 2,
+        "src/data/omem-usage.ts": 1
       }
     },
     "json_quote": {
@@ -836,14 +855,16 @@
       "files": {}
     },
     "json_array_length": {
-      "count": 7,
+      "count": 8,
       "files": {
         "src/agents/behavior-changes.ts": 1,
         "src/agents/code-works.ts": 1,
-        "src/core/db.ts": 2,
+        "src/auth/run-scope.ts": 1,
+        "src/core/db.ts": 1,
         "src/core/message-origins.ts": 1,
         "src/flows/engine.ts": 1,
-        "src/insights/learning-digest.ts": 1
+        "src/insights/learning-digest.ts": 1,
+        "src/situations/schema.ts": 1
       }
     },
     "json_error_position": {
@@ -887,23 +908,26 @@
       "files": {}
     },
     "strftime": {
-      "count": 12,
+      "count": 13,
       "files": {
         "src/channels/listen.ts": 1,
         "src/core/db.ts": 8,
         "src/flows/blocker-facts.ts": 1,
+        "src/items/store.ts": 1,
         "src/server/http.ts": 1,
         "src/situations/chat.ts": 1
       }
     },
     "julianday": {
-      "count": 5,
+      "count": 7,
       "files": {
         "src/agents/drift.ts": 1,
         "src/agents/replay.ts": 1,
         "src/agents/supervisor.ts": 1,
         "src/core/db.ts": 1,
-        "src/core/health.ts": 1
+        "src/core/health.ts": 1,
+        "src/data/omem-usage.ts": 1,
+        "src/search/browser-context-query.ts": 1
       }
     },
     "unixepoch": {
@@ -922,10 +946,10 @@
       }
     },
     "date": {
-      "count": 4,
+      "count": 2,
       "files": {
         "src/search/asks-backfill.ts": 1,
-        "src/wiki/questions.ts": 3
+        "src/wiki/questions.ts": 1
       }
     },
     "time": {
@@ -937,11 +961,11 @@
       "files": {}
     },
     "group_concat": {
-      "count": 6,
+      "count": 5,
       "files": {
         "src/agents/jobs.ts": 1,
         "src/agents/run-scope.ts": 1,
-        "src/channels/lark-code-progress.ts": 2,
+        "src/channels/lark-code-progress.ts": 1,
         "src/core/db.ts": 1,
         "src/situations/teaching.ts": 1
       }
@@ -971,14 +995,15 @@
       "files": {}
     },
     "instr": {
-      "count": 39,
+      "count": 45,
       "files": {
         "src/agents/behavior-changes.ts": 1,
         "src/agents/own-run.ts": 1,
         "src/agents/proposals.ts": 1,
         "src/agents/runner.ts": 1,
+        "src/agents/runs.ts": 1,
         "src/agents/specs.ts": 1,
-        "src/agents/tools.ts": 1,
+        "src/agents/tools.ts": 2,
         "src/agents/wakes.ts": 1,
         "src/auth/stored-files.ts": 1,
         "src/channels/lark-host.ts": 1,
@@ -996,7 +1021,9 @@
         "src/items/chat-follow-state.ts": 1,
         "src/mentions/rule-return.ts": 1,
         "src/mocks/sites.ts": 1,
+        "src/mocks/store.ts": 1,
         "src/situations/teaching.ts": 1,
+        "src/sources/attention.ts": 3,
         "src/sources/cites.ts": 1,
         "src/sources/findings.ts": 1,
         "src/sources/profiles.ts": 1,
@@ -1012,8 +1039,7 @@
     "typeof": {
       "count": 2,
       "files": {
-        "src/core/db.ts": 1,
-        "src/core/file-refs.ts": 1
+        "src/core/file-refs.ts": 2
       }
     },
     "total": {
@@ -1035,9 +1061,9 @@
         "src/channels/lark-watch.ts": 2,
         "src/channels/lark-wiki.ts": 1,
         "src/channels/watch-trial.ts": 1,
-        "src/core/db.ts": 5,
+        "src/core/db.ts": 4,
         "src/core/decision-log.ts": 1,
-        "src/core/file-refs.ts": 1,
+        "src/core/file-refs.ts": 2,
         "src/core/handling.ts": 1,
         "src/core/pull.ts": 1,
         "src/core/scheduler.ts": 1,
@@ -1073,7 +1099,8 @@
         "src/agents/hosted.ts": 1,
         "src/agents/outcome-review.ts": 2,
         "src/agents/reply-outcomes.ts": 1,
-        "src/core/db.ts": 3,
+        "src/core/db.ts": 2,
+        "src/core/file-refs.ts": 1,
         "src/core/media.ts": 3,
         "src/core/mesh.ts": 1,
         "src/core/storage.ts": 1,
@@ -1112,6 +1139,7 @@
         "src/agents/machine-login.ts": 1,
         "src/agents/person-sessions.ts": 1,
         "src/agents/previews.ts": 1,
+        "src/agents/probe.ts": 1,
         "src/agents/profile-jobs.ts": 1,
         "src/agents/proposals.ts": 3,
         "src/agents/quota.ts": 2,
@@ -1225,7 +1253,7 @@
         "src/sources/chat-copies.ts": 1,
         "src/sources/code-index.ts": 1,
         "src/sources/doc-links.ts": 1,
-        "src/sources/homing.ts": 8,
+        "src/sources/homing.ts": 7,
         "src/sources/kb-home.ts": 2,
         "src/sources/member-homing.ts": 2,
         "src/sources/people-work.ts": 1,
@@ -1252,7 +1280,7 @@
       }
     },
     "rowid": {
-      "count": 122,
+      "count": 127,
       "files": {
         "src/agents/code-auto-follow.ts": 2,
         "src/agents/code-chain.ts": 1,
@@ -1275,14 +1303,15 @@
         "src/channels/lark-doc-approval.ts": 2,
         "src/channels/lark-knowledge.ts": 1,
         "src/channels/lark-people.ts": 3,
-        "src/core/db.ts": 6,
+        "src/core/db.ts": 4,
         "src/core/decision-log.ts": 1,
+        "src/core/file-refs.ts": 8,
         "src/core/pull-data.ts": 6,
         "src/core/pull-snapshot.ts": 1,
         "src/core/pull.ts": 2,
         "src/designs/store.ts": 3,
         "src/evals/turns.ts": 1,
-        "src/flows/follow.ts": 2,
+        "src/flows/follow.ts": 1,
         "src/items/change-deadline.ts": 1,
         "src/items/provider-schema.ts": 1,
         "src/items/providers.ts": 1,
@@ -1315,7 +1344,7 @@
       }
     },
     "glob": {
-      "count": 28,
+      "count": 26,
       "files": {
         "src/agents/accounts.ts": 1,
         "src/agents/board-lark-read.ts": 2,
@@ -1327,11 +1356,12 @@
         "src/auth/stored-files.ts": 1,
         "src/channels/lark-docs.ts": 1,
         "src/channels/lark-messages.ts": 1,
-        "src/core/db.ts": 4,
+        "src/core/db.ts": 3,
+        "src/core/file-refs.ts": 1,
         "src/core/pull-data.ts": 1,
         "src/flows/follow-places.ts": 1,
         "src/flows/follow.ts": 1,
-        "src/items/assigned-sweep.ts": 4,
+        "src/items/assigned-sweep.ts": 2,
         "src/items/chat-follow-state.ts": 2,
         "src/situations/awareness.ts": 1,
         "src/situations/chat.ts": 1,
@@ -1371,19 +1401,22 @@
     "without rowid": {
       "count": 1,
       "files": {
-        "src/core/db.ts": 1
+        "src/core/file-refs.ts": 1
       }
     },
     "create trigger": {
       "count": 15,
       "files": {
-        "src/core/db.ts": 15
+        "src/core/db.ts": 13,
+        "src/core/file-refs.ts": 1,
+        "src/situations/schema.ts": 1
       }
     },
     "create view": {
       "count": 4,
       "files": {
-        "src/core/db.ts": 4
+        "src/core/db.ts": 2,
+        "src/core/file-refs.ts": 2
       }
     },
     "attach": {
@@ -1394,15 +1427,15 @@
       }
     },
     "vacuum": {
-      "count": 3,
+      "count": 4,
       "files": {
-        "src/cli-main.ts": 1,
+        "src/cli-main.ts": 2,
         "src/core/pull-data.ts": 1,
         "src/core/pull-snapshot.ts": 1
       }
     },
     "indexed by": {
-      "count": 46,
+      "count": 59,
       "files": {
         "src/agents/code-auto-follow.ts": 1,
         "src/agents/credentials.ts": 2,
@@ -1413,32 +1446,37 @@
         "src/agents/progress-runs.ts": 2,
         "src/agents/progress.ts": 3,
         "src/agents/reply-outcomes.ts": 4,
-        "src/agents/supervisor.ts": 5,
+        "src/agents/supervisor.ts": 4,
         "src/core/notify-outcome.ts": 1,
         "src/insights/insights.ts": 2,
-        "src/insights/search-funnel.ts": 2,
+        "src/insights/search-funnel.ts": 1,
         "src/memory/passive.ts": 1,
         "src/mocks/sites.ts": 1,
-        "src/search/embedding-index.ts": 2,
+        "src/search/browser-context-query.ts": 3,
+        "src/search/embedding-index.ts": 14,
         "src/search/embeddings.ts": 3,
         "src/search/search.ts": 1,
         "src/wiki/distill.ts": 4
       }
     },
     "collate nocase": {
-      "count": 1,
+      "count": 3,
       "files": {
-        "src/core/db.ts": 1
+        "src/core/db.ts": 1,
+        "src/search/browser-context-query.ts": 2
       }
     },
     "partial-index": {
       "count": 78,
       "files": {
-        "src/core/db.ts": 78
+        "src/core/db.ts": 75,
+        "src/core/file-refs.ts": 1,
+        "src/plugins/hook-schema.ts": 1,
+        "src/situations/schema.ts": 1
       }
     },
     "other-sqlite": {
-      "count": 95,
+      "count": 98,
       "files": {
         "src/agents/agent-skills.ts": 1,
         "src/agents/cloud-probe.ts": 1,
@@ -1452,7 +1490,8 @@
         "src/agents/replay-skills.ts": 1,
         "src/agents/reply-outcomes.ts": 1,
         "src/agents/review-sync.ts": 2,
-        "src/core/db.ts": 23,
+        "src/core/db.ts": 22,
+        "src/core/file-refs.ts": 5,
         "src/core/media.ts": 3,
         "src/core/mesh.ts": 1,
         "src/core/message-origins.ts": 3,
@@ -1464,7 +1503,7 @@
         "src/core/storage.ts": 1,
         "src/flows/commits.ts": 1,
         "src/flows/definitions.ts": 2,
-        "src/flows/follow.ts": 4,
+        "src/flows/follow.ts": 3,
         "src/flows/plugin-gates.ts": 1,
         "src/flows/plugin-objects.ts": 1,
         "src/flows/signals.ts": 2,
