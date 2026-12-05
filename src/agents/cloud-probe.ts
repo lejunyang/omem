@@ -203,7 +203,7 @@ export function confirmProbe(app: App, backend: string, id: string, userId = OWN
   const r = lastProbe(app, p.id, userId);
   if (actor !== userId && actor !== OWNER) throw new HttpError(403, "只能确认自己的身份探测");
   if (!r?.mode || r.id !== id || r.url !== cloudAddress(app) || r.fingerprint !== fingerprint(app, p, userId) ||
-    r.identity?.expiresAt && Date.parse(r.identity.expiresAt) <= Date.now()) throw new HttpError(409, "请重新探测后确认");
+    r.level === 2 && r.identity?.expiresAt && Date.parse(r.identity.expiresAt) <= Date.now()) throw new HttpError(409, "请重新探测后确认");
   const result = { ...r, confirmed: true };
   save(app, backend, result, true);
   return save(app, backend, result);
