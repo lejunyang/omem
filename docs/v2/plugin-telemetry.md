@@ -2,7 +2,7 @@
 
 插件可以订阅 omem 的运行数据（运行的开始和结束、工具调用、用量、排队和换后端、服务状态、各类错误），自己发到外部的监控或日志系统。数据分三个级别，带会话内容的一级要插件在清单里声明，再由本人单独授权。宿主接口和网页都已实现。
 
-2026-12-05 已实现第一期、第二期的内容事件、成员运行和 `toOtlp`，以及第三期的网页。下文记录实际协议；内置的 `telemetry-http` 仍待实现。
+2026-12-05 已实现第一期、第二期的内容事件、成员运行和 `toOtlp`，以及第三期的网页。下文记录实际协议；内置的 `telemetryexport` 已实现本地 JSON Lines 和远端 JSONL / OTLP 导出。
 
 ## 接入方式
 
@@ -88,11 +88,13 @@ permissions:
     level: meta                                  # metrics | meta | content，不写是 metrics
     content: [session, messages]                 # level 为 content 时必填：session（提示词、输出、思考）、tool-io（工具参数和结果）、messages（会话消息）
     members: false                               # 要不要成员的运行，不写是只要本人的和服务级的
-    sendsTo: ["https://telemetry.example.com"]   # 数据发去哪，给本人看的说明
+    sendsTo: ["setting:url"]                     # 引用本插件的非密钥字符串设置，也可写静态地址
 ```
 
 - `events` 里没有的域，订阅时直接拒绝。`content` 域必须 `level: content` 且列出要哪几类。
-- `sendsTo` 现在只用于展示：隔离运行的插件网络不受限，宿主核对不了它实际发去哪，插件页上会写明这一点。
+- `sendsTo` 可引用 `setting:<键名>`，插件视图解析本人在本插件的非密钥字符串设置，未填显示“还没填地址”，`sendsToDeclared` 保留原条目。信任比较看清单原文；设置地址改变写审计，已打开的内容级别授权关闭并通知本人重新打开，其他级别只写审计。它只用于展示：隔离运行的插件网络不受限，宿主核对不了它实际发去哪，插件页上会写明这一点。
+- **设备拉取**：合并和整库替换都从内置、数据和链接目录只解析本机清单，不加载插件代码或播种技能、空间。合并在事务提交后比较本人的接收地址；`--overwrite` 在替换成功后，用备份库和新库的本人设置分别解析地址，沿用同一套审计、内容授权撤回和通知。引用的设置按记录主键读取，缺项沿用清单默认值；地址不变、成员设置变化、预演及回滚不触发撤回。合并保留较新的记录，整库替换不比较记录时间。
+- **运行中的服务**：`omem peer pull` 合并后调用本人专用的 `POST /api/plugins/telemetry/reload`，让同一数据目录的服务读入已保存的上报授权，随后才报告合并完成。刷新失败会报错；后续事件和排队批次都按刷新后的授权裁剪。整库替换要求先停服务，撤回写入本机配置，重启服务时即生效。
 - 声明变宽（多了域、级别升高、多了内容类别、`members` 从否到是）算一次权限变化，要本人重新确认；`sendsTo` 改变也算权限变化。永久信任继续有效，但声明变宽会关闭该插件的上报授权，并通知本人重新查看声明。
 
 ## 五、本人怎么授权
@@ -138,16 +140,16 @@ SDK 已提供 `toOtlp(events, { serviceName?, resource? })`，从主入口与 `/
 
 ## 七、内置的例子
 
-后续提供一个最小的上报插件 `telemetry-http`：把事件按 JSON Lines 写到自己的数据目录（按天分文件、限大小），设置里填了地址就同时 POST 过去（可选 OTLP 格式）。它声明 `level: meta`，默认不启用。用途有两个：本人不写插件也能把数据接出去；测试和文档有一个真实的例子。
+内置“运行数据导出” `telemetryexport` 把获准事件写到 `<数据目录>/plugin-data/telemetryexport/` 的 JSON Lines 文件。文件按 UTC 日期分组、按大小续序号，默认单文件 50 MB，保留 7 天。设置里填了 http / https 地址就同时 POST；远端格式可选 JSONL 或 SDK 转换的 OTLP。请求超时 10 秒，失败交宿主重试，同批重试不重复写本地。
 
-目前内置插件没有默认停用机制，按实现前提暂停这一项。清单 id 的连字符、密钥设置、内置插件隔离运行和动态接收地址也需宿主支持，详见 [实现前提](plugins.md#telemetry-http-的实现前提)。
+插件默认启用，独立上报授权默认关闭；没有收到事件时不写文件、不发请求、不起定时器。它声明 `level: meta`，只申请 run / tool / usage / error / health / audit / notify，不申请 content 和成员运行。鉴权值用 `secret: true` 保存，地址声明为 `setting:url`。完整设置表和文件命名见 [运行数据导出](plugins.md#内置的运行数据导出-telemetryexport)。
 
 ## 分期
 
 | 期 | 内容 | 状态 |
 | --- | --- | --- |
 | 一 | 信封和级别、`incidents` 表和 `recordIncident()`、把散落的错误接进来、`api.telemetry` 和两种投递、清单声明和授权的配置、服务级事件、`run` / `tool` / `usage` / `error` / `health` / `audit` / `notify` 各域 | 已实现 |
-| 二 | `content` 域（声明、内容确认、遮盖）、成员的运行、`toOtlp` 和内置的 `telemetry-http` | 内容域、成员运行、转换函数已实现；内置的 `telemetry-http` 待做 |
+| 二 | `content` 域（声明、内容确认、遮盖）、成员的运行、`toOtlp` 和内置的 `telemetryexport` | 已实现（2026-12-05），包括内置导出、密钥设置与动态接收地址 |
 | 三 | 网页：插件卡片上的上报一行、授权开关和空间选择、内容级别的确认、成员账号页的提示、服务状态页的错误记录列表 | 已实现（2026-12-05）：卡片常显一行（级别、域、范围、24 小时交出 / 失败 / 丢弃，内容级别带“含会话内容”标记），“上报设置”展开开关、级别（限声明）、内容类别、服务级、空间多选、成员、`sendsTo` 与核对不了的说明；升到内容级或多勾类别先弹确认再带 `confirmContent`；信任弹窗列出声明；成员账号页列出插件、级别和类别；数据页“服务状态”下列最近的错误（按来源筛选、链到运行）。非本人拿不到 `telemetry` 字段，只读状态目前看不到 |
 
 ## 实际字段表
@@ -209,6 +211,7 @@ SDK 已提供 `toOtlp(events, { serviceName?, resource? })`，从主入口与 `/
 | --- | --- |
 | `GET /api/plugins`（及单个插件接口） | 插件视图新增 `telemetry: { declared, grant, effective: { level, content, events }, stats: { delivered, failed, dropped } }`；未声明返回 null。成员的插件列表沿用权限视图裁剪。 |
 | `PUT /api/plugins/:id/telemetry` | 只有本人可改，提交完整授权对象，省略字段取默认值。升为内容级、重开内容授权或增加内容类别时带 `confirmContent: true`；缺少时返回 400，说明类别和 `sendsTo`。每次成功修改写 `plugins.telemetry` 审计。通用设置保存不能绕过这个接口。 |
+| `POST /api/plugins/telemetry/reload` | 只有本人可用，供本机 CLI 合并后同步服务。只从服务自己的配置文件重读 `plugins.telemetry`，不接受授权值或文件路径，返回 `{ ok: true }`。 |
 | `GET /api/me` | `telemetry` 数组只含适用于该账号的插件 `{ name, level, content }`，不暴露地址、配置和其他人的范围。 |
 | `GET /api/incidents?area=&since=&limit=` | 本人及 `settings.system.view` 可读。area 为错误域，since 为带时区的 ISO 时间；默认 100，最多 500。按 lastAt 倒序，返回错误字段、计数与首末时间；detail 是存储的 JSON 字符串或 null。 |
 

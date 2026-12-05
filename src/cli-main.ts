@@ -310,9 +310,10 @@ peer
     }
     const target = resolve(to) === resolve(local.home) ? local : App.open(to);
     if (target !== local) ensurePersonalSpace(target);
-    if (await runningServer(target)) {
+    const targetService = await runningServer(target);
+    if (targetService) {
       if (o.overwrite) throw new Error(`${target.home} 的服务正在运行；先 omem service stop（或停掉 omem serve）再覆盖。`);
-      log("这个数据目录的服务正在运行：合并照常进行，完成后建议 omem service restart。");
+      log("这个数据目录的服务正在运行：合并完成后同步上报授权。");
     }
     // Since the last pull from this machine that got through (the other side's clock, an hour of slack):
     // the sources and run events unchanged since then are already here.
@@ -336,6 +337,13 @@ peer
         return;
       }
       const r = mergeLibrary(target, fetched, { dryRun: o.dryRun, log, preferRemote: !!o.preferRemote });
+      if (!o.dryRun && targetService) {
+        const response = await fetch(`${targetService}/api/plugins/telemetry/reload`, {
+          method: "POST", headers: target.config.token ? { authorization: `Bearer ${target.config.token}` } : {},
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!response.ok) throw new Error(`数据已合并，但服务未同步上报授权（HTTP ${response.status}）：重启服务后再继续使用内容上报。`);
+      }
       const names: Record<string, string> = { spaces: "空间", sources: "原件", memories: "记忆", memory_folders: "记忆目录", items: "事项", item_events: "事项时间线", conversations: "会话", messages: "消息", runs: "运行", run_events: "运行事件", cards: "卡片", card_reviews: "复习记录", notifications: "通知", files: "原件文件" };
       for (const [k, v] of Object.entries(r))
         if (k !== "wiki" && "added" in v && (v.added || v.updated)) console.log(`${(names[k] ?? k).padEnd(8)} 新增 ${v.added}${v.updated ? `，更新 ${v.updated}` : ""}${v.kept ? `，保留本地 ${v.kept}` : ""}`);

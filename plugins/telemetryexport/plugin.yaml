@@ -1,0 +1,16 @@
+id: telemetryexport
+name: 运行数据导出
+description: 把获准的运行数据和错误写到本地文件，也可发送到自己的监控；上报授权默认关闭
+icon: activity
+permissions:
+  telemetry:
+    events: [run, tool, usage, error, health, audit, notify]
+    level: meta
+    sendsTo: ["setting:url"]
+settings:
+  - { key: url, label: 接收地址, type: text, description: 留空只写本地文件；填写 http 或 https 地址后同时发送 }
+  - { key: format, label: 远端格式, type: select, options: [jsonl, otlp], default: jsonl }
+  - { key: authHeader, label: 鉴权请求头, type: text, default: Authorization }
+  - { key: authValue, label: 鉴权值, type: text, secret: true }
+  - { key: keepDays, label: 本地保留天数, type: number, min: 1, default: 7 }
+  - { key: maxFileMb, label: 单个文件大小（MB）, type: number, min: 0.001, default: 50 }

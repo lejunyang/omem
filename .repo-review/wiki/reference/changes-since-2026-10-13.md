@@ -11,6 +11,33 @@ updated: 2026-12-05
 - **检索漏斗**：数据页“知识用上了没有”画页面、记忆、口径条目三张漏斗，列出写成两周以上从没被搜到的知识（页面和记忆可就地补问法），本人另看“搜了什么都没打开”的占比和候选。
 - **从哪读起**：`web/src/lib/asks.ts`、`web/src/components/AsksEditor.vue`、`web/src/components/SearchFunnel.vue`、`web/src/components/AsksBackfillSettings.vue`；说明在 `docs/v2/asks.md`“网页”与 `docs/v2/learning-loop.md` B 节。演示数据和截图 `insights-knowledge` 在 `scripts/doc-screens.ts`。
 
+## 设备拉取插件设置也检查上报地址（2026-12-05）
+
+从另一台设备合并或整库替换 `_settings` 时，宿主只解析内置、数据和链接目录的本机插件清单，不执行插件代码或播种空间。合并在事务提交后比较本人的接收地址；整库替换完成后比较备份库和新库，缺项取清单默认值。地址改变写审计，已打开的内容级别授权同时关闭并通知本人重新查看；其他级别保留授权。地址不变、成员设置、预演及回滚不触发撤回，合并仍按时间保留新记录。
+
+服务运行时，CLI 合并后调用本人专用的授权刷新接口；服务读入配置里的撤回结果后，命令才报告合并完成。后续事件与排队内容批按新授权裁剪。整库替换要求先停服务，撤回写入本机配置，重启后即生效。
+
+先读 `src/core/pull.ts`、`src/plugins/registry.ts`、`src/cli-main.ts` 和 `src/plugins/http.ts`。`test/plugin-telemetry-pull.test.ts` 用临时库、假插件和真实 CLI 验证两条拉取路径、清单发现、授权同步及上述边界；规则见 `docs/v2/plugin-telemetry.md`，验收见 `docs/v2/acceptance.md`。
+
+## 插件密钥保存失败保留输入（2026-12-05）
+
+- **表单行为**：`PluginSettings.vue` 等保存成功后才清空密码框。保存失败保留输入并显示错误提示，可以再次保存。
+- **验证入口**：`test/web-plugin-settings.test.ts` 用现有 Vue 组件测试方式覆盖保存中、成功、网络错误、HTTP 400、失败后重试，以及普通字段和空密钥。
+
+## 内置运行数据导出 telemetryexport（2026-12-05）
+
+插件默认启用、上报授权默认关闭。获准概况事件写到 `plugin-data/telemetryexport/` 的 UTC 日文件，按大小续序号、每小时最多清一次过期文件；可同时发送 JSONL 或 SDK 转换的 OTLP，带密钥鉴权，远端 10 秒超时，失败交宿主重试，最近一批 id 避免重复写本地。进程内插件新增 `api.dataDir` 路径，加载时不创建目录；发布清单加入 `otlp.js`。先读 `plugins/telemetryexport/plugin.yaml`、`server.ts` 和 `test/telemetryexport.test.ts`，设置与格式见 `docs/v2/plugins.md`。
+
+## 上报接收地址引用插件设置（2026-12-05）
+
+`sendsTo` 支持 `setting:<键名>`，视图解析本插件的本人设置，未填显示“还没填地址”；`sendsToDeclared` 保留原条目，信任比较不随设置改变。修改地址写审计，已打开的内容级别授权关闭并通知本人重新打开；其他级别保持授权。先读 `src/plugins/telemetry-destinations.ts`、`settings.ts`、`telemetry.ts`、`http.ts` 和 `test/plugin-telemetry-destinations.test.ts`。
+
+## 插件字符串密钥设置（2026-12-05）
+
+字符串设置支持 `secret: true`。读写接口只返回是否已填，插件仍读真实值；密钥留在本机 `secrets/plugin-settings.json`，不进普通设置和场景包，写入立即使遮盖缓存失效。网页密码框留空保留，明确清除发送空串。先读 `src/plugins/settings.ts`、`setting-secrets.ts`、`http.ts`、`pack.ts` 和 `test/plugin-setting-secrets.test.ts`。
+
+场景包扫描插件设置密钥时沿用 AI / MCP 密钥的收集入口：只匹配至少 8 字符的值，JSON 内的值递归展开。短值出现在普通文本时可打包；长密钥及 JSON 展开的长密钥仍拒绝导出，`allow` 不放行密钥。回归在 `test/plugin-pack.test.ts`，验收见 PL4b。
+
 ## 2026-12-05：评审临时副本排除版本管理
 
 - **历史清理**：问法分支移除误提交的 `.review-tmp/` 副本及其日志，清除提交消息中的内部署名。其他文件的内容、后续合并结果和任务标记保持不变。
@@ -110,7 +137,7 @@ Wiki 写作者、两个 scout 和 dreamer 可用 add_asks 补已有知识的问�
 
 - **做了什么**：新增纯函数 `toOtlp` 与 `OTLP_ATTRIBUTES`，SDK 主入口和 `/server` 都导出。运行结束、工具调用成 span，日志与内容保留 AnyValue，服务采样按字段含义成 gauge 或 delta sum；未知类型成 log。
 - **从哪读**：`packages/plugin-sdk/otlp.ts`；映射与属性表在 `docs/v2/plugins.md` 的“转成 OTLP/HTTP JSON”，用例在 `test/plugin-otlp.test.ts`。
-- **待做前提**：`telemetry-http` 按默认停用要求暂停。当前内置插件默认启用、直接在宿主运行，清单不允许带连字符的 id，settings 没有密钥字段；`sendsTo` 不跟随 url 设置变化。说明见同页“telemetry-http 的实现前提”。
+- **内置导出**：`telemetryexport` 已实现，默认启用而上报授权默认关闭；密钥设置和动态地址由宿主提供，按现状在宿主进程运行。设置、格式和文件位置见同页“内置的运行数据导出 telemetryexport”。
 
 ## 记忆查询按最终返回补齐检索记录（2026-12-05）
 

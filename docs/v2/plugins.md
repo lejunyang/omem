@@ -143,7 +143,14 @@ voice: true                                             # 页面可以开语音�
 settings:                                               # 本人的设置，外壳统一渲染
   - { key: quizSize, label: 每组题数, type: select, options: ["6", "8", "10", "12"], default: "8" }
   - { key: dailyGoal, label: 每天目标题数, type: number, min: 5, max: 300, default: 30 }
+  - { key: authValue, label: 鉴权值, type: text, secret: true }
 ```
+
+字符串设置可标 `secret: true`（默认值须为空）。
+
+- **本机保管**：密钥按插件和用户保存在 `secrets/plugin-settings.json`，沿用 API key 文件的目录权限 0700、文件权限 0600。不进入配置、普通设置记录或场景包，写入立即使已知密钥遮盖缓存失效。
+- **接口与插件**：`GET` / `PUT /api/plugins/:id/settings` 的 `values` 对密钥只返回 `{ set: true/false }`。保存时不传表示不变，空串表示清除；插件的 `api.settings()` / `ctx.settings()` 和隔离进程仍读取真实值。
+- **密码表单**：已填时提示“已填，留空不改”，清除按钮发送空串。
 
 - `spaces` 每项含 `id`、`name`、`kind`、`description`，`kind` 可用 `project` / `learning` / `topic`（默认 `topic`），`description` 默认空。可选 `skills` 指向本包 `skills` 列出的技能，挂载在空间的 `settings.skills`。原有 `space` 仍可用，也计入本包；它仍是档案没有写 `space` 时的默认空间，`spaces` 列表不隐式指定默认空间。
 - 两种空间声明共用 id 检查：须是规范化后的 id（最长 80 字符，不以下划线开头、不用路径）；重复 id、包外技能都在读清单时拒绝。空间声明与相邻的清单对象一样忽略未知字段，未声明字段不会参与创建。启用时按清单顺序创建（旧 `space` 在 `spaces` 列表之前），按 id 判断是否已存在；已有空间的全部字段均不改动，详情显示“已有同名空间，没有改动”，新建的显示“已创建”。空间本身没有插件来源字段，创建结果保存在插件的安装记录中；停用和卸载都不删除空间。
@@ -460,7 +467,7 @@ api.subscribe({
 
 ## 上报运行数据和错误
 
-插件可以接收运行、错误和服务状态，发往自己的监控或日志系统。宿主在发送前按插件声明与本人的授权裁剪字段；默认不发送。协议与完整字段表见 [插件上报](plugin-telemetry.md)。当前提供宿主接口，网页另做。
+插件可以接收运行、错误和服务状态，发往自己的监控或日志系统。宿主在发送前按插件声明与本人的授权裁剪字段；默认不发送。协议与完整字段表见 [插件上报](plugin-telemetry.md)。宿主接口和网页均已实现。
 
 ### 声明和授权
 
@@ -478,7 +485,7 @@ permissions:
 - **内容类别**：`session` 给提示词、输出和思考；`tool-io` 给工具参数与结果；`messages` 给会话消息。未知类别报错。默认类别为空，`members` 为 false，`sendsTo` 为空。
 - **独立授权**：`plugins.telemetry.sample` 默认 `{ enabled: false, service: false, spaces: [], level: "metrics", content: [], members: false }`。级别取声明与授权中的较低值，内容类别取交集。带空间的事件只给获准空间；无空间事件要求 `service: true`；成员运行要求两边的 `members` 都为 true。
 - **声明改变**：新增域、提升级别、增加内容类别、打开成员范围或改变接收地址，都要求重新确认信任。永久信任保留，但宿主关闭上报授权并通知本人重新查看。
-- **接收地址**：`sendsTo` 是告知本人用途的声明，目前不限制插件出网地址。
+- **接收地址**：`sendsTo` 可写静态地址或 `setting:url`，后者须引用本插件的非密钥字符串设置。插件视图的 `declared.sendsTo` 给出本人当前填的地址，空值显示“还没填地址”；`declared.sendsToDeclared` 保留原条目。信任比较始终看清单原文。修改本人填的地址会写 `plugins.telemetry.destination` 审计；已打开的内容级别授权同时关闭，并通知本人查看新地址后重新打开。其他级别只写审计。`sendsTo` 不限制插件出网地址。
 
 本人用 `PUT /api/plugins/:id/telemetry` 提交完整授权对象。改为内容级别、重开内容授权或新增内容类别时，要加 `confirmContent: true`；否则返回 400，并说明类别和接收地址。成功修改写审计，通用设置保存不能改这项授权。
 
@@ -586,13 +593,25 @@ const payloads = toOtlp(events, {
 
 现有事件没有输入、输出或缓存的计费 token 字段，因此不导出 `omem.usage.input_tokens` 等属性。
 
-### telemetry-http 的实现前提
+### 内置的运行数据导出 telemetryexport
 
-`telemetry-http` 仍待实现，计划把概况事件写入本地 JSON Lines，并可发到设置里填的地址。现有加载器默认启用所有内置插件，只能由本人在 `plugins.disabled` 中停用；清单没有默认停用声明。按该插件必须默认停用的要求，先保留为待做。
+内置“运行数据导出”默认启用，上报授权默认关闭。本人在 设置 → 插件 打开“允许上报”，再选择服务级事件或空间；插件只收概况及以下级别，不申请会话内容和成员运行。没收到事件时不写文件、不发请求、不起定时器。
 
-后续还需解决：清单 id 当前不允许连字符；普通 settings 没有密钥类型；内置代码直接在宿主运行，隔离运行只适用于数据目录的插件。隔离进程已有 `OMEM_PLUGIN_DATA` 和限于该目录的写权限，但读取 SDK 新文件需要宿主补充允许路径。
+| 设置 | 默认值 | 行为 |
+| --- | --- | --- |
+| `url` | 空 | 留空只写本地；填 http / https 地址后同时 POST |
+| `format` | `jsonl` | 远端可选 `jsonl` 或 `otlp`；本地始终 JSON Lines |
+| `authHeader` | `Authorization` | 远端鉴权请求头的名字 |
+| `authValue` | 空 | `secret: true`，真实值仅交插件，不在读设置的接口里返回 |
+| `keepDays` | 7 | 删除日期早于 UTC 当天减去保留天数的导出文件 |
+| `maxFileMb` | 50 | 单个文件上限，按 1 MB = 1024² 字节计算；单条事件不拆开 |
 
-`sendsTo` 当前只取静态清单，保存 url 设置后不会展示实际目的地。实现插件时应在说明中明确“发到设置里填的地址”，实际地址展示需网页与宿主配合。
+- **本地文件**：在 `<数据目录>/plugin-data/telemetryexport/`，按处理时的 UTC 日期命名为 `YYYY-MM-DD.jsonl`。本批写入会超过上限时继续写 `YYYY-MM-DD-1.jsonl`、`-2.jsonl`；单条事件大于上限时独占文件。处理事件时顺手删过期文件，每小时最多一次。
+- **JSONL 请求**：向 `url` POST，一行一个完整事件，`Content-Type: application/x-ndjson`。填了鉴权值就带上指定请求头。
+- **OTLP 请求**：用 SDK `toOtlp` 转换，向 `url` 路径下的 `/v1/traces`、`/v1/logs`、`/v1/metrics` 分别 POST `application/json`，只发本批有数据的部分。
+- **失败处理**：远端请求共用 10 秒期限，使用宿主 `fetch`。失败抛错，持久重试和尽力事件丢弃由宿主管；插件只记最近一批写成功的事件 id，同批重试不会重复追加本地文件。重启和批间交错不提供跨批去重。
+
+插件通过 `api.dataDir` 取得自己的本机数据路径；进程内宿主只给路径，不在加载时创建目录，隔离插件从已有 `OMEM_PLUGIN_DATA` 环境变量取得同一路径。内置插件直接在宿主进程运行。
 
 ## 把评审问题同步到平台
 

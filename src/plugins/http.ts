@@ -1,5 +1,5 @@
 import { telemetryGrant } from "./telemetry-schema.ts";
-import { saveConfig } from "../core/config.ts";
+import { loadConfig, saveConfig } from "../core/config.ts";
 import { audit } from "../auth/permissions.ts";
 import { describeTelemetry } from "./telemetry.ts";
 import { createReadStream, existsSync, statSync } from "node:fs";
@@ -23,7 +23,7 @@ import { loadSlot, slotsAt } from "./slots.ts";
 import { packChoices, packPlugin, packSchema } from "./pack.ts";
 import { setTrust } from "./trust.ts";
 import { ensureService, serviceStatus, stopService, streamUse } from "./services.ts";
-import { savePluginSettings, settingsFields } from "./settings.ts";
+import { publicSettings, savePluginSettings, settingsFields } from "./settings.ts";
 import { pluginStore } from "./store.ts";
 import { createHookSecret, describeHooks, pluginHook, revokeHookSecret } from "./hooks.ts";
 import { recentHookDeliveries } from "./hook-inbox.ts";
@@ -80,6 +80,11 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   });
   server.get("/api/plugins/pack", async () => packChoices(app));
   server.post("/api/plugins/pack", async (req) => packPlugin(app, parse(packSchema, req.body)));
+  // CLI pulls save revocations on disk; the running service must apply them before the command returns.
+  server.post("/api/plugins/telemetry/reload", async () => {
+    app.config.plugins.telemetry = loadConfig(app.home).plugins.telemetry;
+    return { ok: true };
+  });
   server.put("/api/plugins/:id/telemetry", async req => {
     const p = plugin(req), id = p.manifest.id;
     const declared = p.manifest.permissions.telemetry;
@@ -87,7 +92,7 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
     const { confirmContent, ...grant } = parse(telemetryGrant.extend({ confirmContent: z.boolean().optional() }), req.body);
     const before = app.config.plugins.telemetry[id];
     if (grant.level === "content" && (before?.level !== "content" || (!before.enabled && grant.enabled) || grant.content.some(c => !before.content.includes(c))) && confirmContent !== true)
-      throw new HttpError(400, `请确认内容上报：类别 ${grant.content.join("、") || declared.content.join("、")}；接收地址 ${declared.sendsTo.join("、") || "插件未声明"}。这些内容可能包含提示词、模型输出、思考、工具参数与结果或消息正文。确认后带 confirmContent: true。`);
+      throw new HttpError(400, `请确认内容上报：类别 ${grant.content.join("、") || declared.content.join("、")}；接收地址 ${describeTelemetry(app, p.manifest)!.declared.sendsTo.join("、") || "插件未声明"}。这些内容可能包含提示词、模型输出、思考、工具参数与结果或消息正文。确认后带 confirmContent: true。`);
     app.config.plugins.telemetry[id] = grant;
     saveConfig(app.config, app.home);
     audit(app, who(req), "plugins.telemetry", id, { before, after: grant });
@@ -147,13 +152,13 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   });
   server.get("/api/plugins/:id/settings", async (req) => {
     const p = plugin(req);
-    return { fields: settingsFields(app, p.manifest.settings, who(req)), values: p.env.settings(app, who(req)) };
+    return { fields: settingsFields(app, p.manifest.settings, who(req)), values: publicSettings(p.manifest.settings, p.env.settings(app, who(req))) };
   });
   server.put("/api/plugins/:id/settings", async (req) => {
     const p = plugin(req);
-    const values = savePluginSettings(app, p.manifest.id, p.manifest.settings, who(req), p.manifest.space?.id ?? "personal", parse(z.record(z.string(), z.unknown()), req.body));
+    const values = savePluginSettings(app, p.manifest.id, p.manifest.settings, who(req), p.manifest.space?.id ?? "personal", parse(z.record(z.string(), z.unknown()), req.body), p.manifest);
     app.emit({ type: "plugin", plugin: p.manifest.id, conversationId: "", settings: true });
-    return { fields: settingsFields(app, p.manifest.settings, who(req)), values };
+    return { fields: settingsFields(app, p.manifest.settings, who(req)), values: publicSettings(p.manifest.settings, values) };
   });
   server.get("/api/plugins/:id/data/:collection", async (req) => {
     const p = plugin(req);

@@ -531,6 +531,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   // Values are kept per person (plugins/settings.ts): anyone saves their own, as a tool can with ctx.saveSettings.
   "PUT /api/plugins/:id/settings": "self",
   "PUT /api/plugins/:id/telemetry": "owner",
+  "POST /api/plugins/telemetry/reload": "owner",
   "PUT /api/plugins/:id/icon": cap("settings.ai.edit"),
   "GET /api/agents": cap("agents.view"),
   "GET /api/skills": cap("agents.view"),
