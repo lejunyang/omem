@@ -53,7 +53,7 @@ export function resolveAuth(app: App, req: FastifyRequest): RequestAuth | null {
     const userId = localProbe ? OWNER : userForToken(app, token);
     if (userId) return { userId, via: "token", restricted: false, sessionHash: null };
     // One an authenticator plugin checked before this request was resolved (authenticators.ts checkBearer).
-    const b = knownBearer(token);
+    const b = knownBearer(token, app);
     const u = b ? findUser(app, b.userId) : null;
     return b && u && !u.disabledAt ? { userId: b.userId, via: "token", restricted: false, sessionHash: null, provider: b.provider } : null;
   }

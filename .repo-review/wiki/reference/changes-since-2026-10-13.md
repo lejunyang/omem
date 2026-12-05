@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：云端身份声明与 whoami
+
+插件用 `cloudIdentity` 声明沙箱凭据命令、authenticator 和待探测命令名。完整和轻量 CLI 共用 `omem whoami`，宿主返回并审计用户、来源与到期时间，一次性 ID 仅用于对应探测。运行票由 CLI 的 `x-omem-run-ticket` 单独携带。从 `src/auth/cloud-identity.ts`、`src/remote-commands.ts` 与 `src/plugins/registry.ts` 读起。
+
 ## 2026-12-06：豆包权限缺哪几项、一次申请的链接
 
 - **命令行**：`checkDoubaoApp` 除了必需的三项（`missing`），还列出应用没开通的可选豆包权限（`optional`：读模型、项目、附件、会话列表等），有缺的就给 `applyLink`：开发者后台一次申请全部缺项（用户身份，`larkScopeLink(..., "user")`）。`omem doubao status` 和 `omem doubao login` 把它们打出来。

@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { App } from "../core/app.ts";
 import type { PluginStore } from "./store.ts";
+export type { CloudIdentity } from "../../packages/plugin-sdk/cloud-identity.ts";
 
 export type { PluginStore };
 

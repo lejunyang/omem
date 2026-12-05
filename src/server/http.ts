@@ -231,7 +231,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (typeof token === "string" && token.startsWith("oct_") && !(req.headers.authorization?.startsWith("Bearer oct_") &&
       ((req.method === "GET" && route === "/api/tools") || (req.method === "POST" && route === "/api/tools/:name"))))
       throw new HttpError(403, "云端凭据只能用于 GET /api/tools（看工具和参数）和 POST /api/tools/<工具名>（正文是 JSON 参数），请求头 Authorization: Bearer <凭据>");
-    if (req.routeOptions.url === "/api/cloud-tools/challenge/:nonce") return;
+    if (req.routeOptions.url === "/api/cloud-tools/challenge/:nonce" || req.routeOptions.url === "/api/auth/whoami") return;
     // Tool routes check their own (per-run) token.
     // So does the code change notification (its hook token, sources/code-index-http.ts).
     if (req.routeOptions.url === "/api/credentials/outcome" || req.routeOptions.url === "/api/remote/agent-browser") return; // Authenticated by gateCaller.
@@ -263,6 +263,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   const who = (req: FastifyRequest) => (req as FastifyRequest & { userId?: string }).userId ?? OWNER;
   const authOf = (req: FastifyRequest) => (req as FastifyRequest & { auth?: RequestAuth }).auth ?? null;
   registerAuthRoutes(server, app, who, authOf);
+  server.post("/api/auth/whoami", async (req, reply) => {
+    reply.header("cache-control", "no-store");
+    const body = z.object({ probe: z.string().uuid().optional() }).parse(req.body ?? {});
+    return (await import("../auth/cloud-identity.ts")).cloudWhoami(app, bearerToken(req), body.probe);
+  });
   registerFederationRoutes(server, app, who);
   registerCodeIndexRoutes(server, app, who);
   registerWorkHoursRoutes(server, app);
