@@ -103,7 +103,7 @@ const itemLink = (id: string) => (hasCap("work.view") ? `/work/${id}` : `/items/
       <li v-for="f in list" :key="f.id" class="f" :class="findingTone(f.kind)">
         <span class="dot" aria-hidden="true" />
         <div class="fb">
-          <RichText tag="p" class="sum" :text="withRefs(readableIds(f.summary), f.refs)" />
+          <RichText tag="p" class="sum" :text="withRefs(readableIds(f.summary), f.refs)" :holder="`sf:${f.id}`" />
           <p class="meta small">
             <span class="tag">{{ FINDING_KIND_LABEL[f.kind] ?? f.kind }}</span>
             <span>{{ fmtTime(f.createdAt) }}</span>

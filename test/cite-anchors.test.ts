@@ -11,7 +11,7 @@ import { all, one } from "../src/core/db.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { remember } from "../src/memory/store.ts";
 import { startServer } from "../src/server/http.ts";
-import { citeText, findingHolder, gitBlobId, holderAnchors, type Anchor } from "../src/sources/cite-anchors.ts";
+import { anchorSummary, citeText, findingHolder, gitBlobId, holderAnchors, type Anchor } from "../src/sources/cite-anchors.ts";
 import { mergeSources } from "../src/sources/duplicates.ts";
 import { deleteSource, upsertSource } from "../src/sources/store.ts";
 import { writePage } from "../src/wiki/store.ts";
@@ -90,6 +90,25 @@ describe("citation anchors", () => {
     expect(anchor(holder).state).toBe("same");
     deleteSource(app, id);
     expect(anchor(holder).state).toBe("gone");
+  });
+
+  it("counts each material's moved, changed and gone citations for a list's marks, within the spaces allowed", async () => {
+    const a = code("src/refund-mark.ts", refund);
+    const b = code("src/refund-mark2.ts", refund);
+    const m = remember(app, { spaceId: "shop", kind: "fact", content: `已支付订单直接退款（src:${a}#L2-L4，src:${b}#L5-L6）`, sourceRefs: [`src:${a}#L2-L4`, `src:${b}#L5-L6`] });
+    const f = finding(`src:${a}#L2-L4`);
+    code("src/refund-mark.ts", refund.replace("issueRefund(order.id)", "issueRefund(order.id, true)"));
+    code("src/refund-mark2.ts", `// 退款\n${refund}`);
+    const holders = [`mem:${m.id}`, f, "mem:nothing"];
+    expect(anchorSummary(app, holders, null)).toEqual({ [`mem:${m.id}`]: { moved: 1, changed: 1, gone: 0 }, [f]: { moved: 0, changed: 1, gone: 0 } });
+    expect(anchorSummary(app, holders, ["elsewhere"])).toEqual({});
+    expect(anchorSummary(app, holders, [])).toEqual({});
+    deleteSource(app, a);
+    const server = await startServer(app, { port: 0, quiet: true });
+    try {
+      const r = (await server.inject({ url: `/api/cite-anchors/summary?holders=${encodeURIComponent(holders.join(","))}` })).json();
+      expect(r.holders).toEqual({ [`mem:${m.id}`]: { moved: 1, changed: 0, gone: 1 }, [f]: { moved: 0, changed: 0, gone: 1 } });
+    } finally { await server.close(); }
   });
 
   it("keeps a review finding's cited text after the delegation's worktree index is dropped", async () => {

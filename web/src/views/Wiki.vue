@@ -505,7 +505,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
             </div>
           </div>
         </div>
-        <Markdown :source="page.body" :space="space" :existing-pages="slugs" @rendered="onRendered" />
+        <Markdown :source="page.body" :space="space" :holder="`page:${space}/${page.slug}`" :existing-pages="slugs" @rendered="onRendered" />
         <PersonProfile v-if="personCard" :key="page.slug" :slug="page.slug" />
         <footer v-if="page.context.backlinks.length" class="backlinks">
           <div class="section-title">链接到本页</div>
