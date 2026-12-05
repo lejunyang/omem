@@ -23,6 +23,63 @@ updated: 2026-12-05
 
 API key 后端经宿主代理调用中转，接回时校验并恢复原客户端令牌。豆包 OpenAPI 在 `dispatch.ts` 保存会话、请求及回复 ID，恢复时续读原回复；`doubao.ts` 的 `resumeDoubaoReply` 留给流与轮询改造接入。具体范围及仍需补的 CLI、云端工具授权见 `docs/v2/restart-hold.md`。测试从 `test/agent-host.test.ts`、`test/host-network.test.ts`、`test/doubao-restart.test.ts` 读起。
 
+## 2026-12-05：跟进每天的轮数，失败的不算，本人发起的不受限
+
+- **出过的事**：一件研究的跟进一天 41 轮（其中 6 轮失败，多是跟进的 AI 排队超时），撞上每日 40 次的上限，下一轮排到零点；这期间交办的问题没人答，本人也没有办法叫它一轮。
+- **失败不计数**：`runSupervisor` 里一轮开始时照旧记一次（`counted`），这一轮失败（AI 没排上、没交报告、被取消）就退回；交了报告的照算。隔天才失败的不退。
+- **本人发起的不受限**：叫醒事件带 `owner`（本人的补充、回答问题、继续、确认任务书、改预算或换 AI）。当天次数用完后，宿主自己起的轮次仍排到零点，带 `owner` 的照样跑并计数。
+- **现在跟进一轮**：`PATCH /api/long-tasks/:id {"action":"wake"}`；次数用完时进度卡写明“今天的 N 轮跟进用完了”，多这个按钮（`long-task:wake:<id>`），并新发一条，一天一次。暂停着的任务不能点。
+- **从哪读起**：`src/agents/supervisor.ts`（`runSupervisor`、`refundWake`、`wakesToday`、`wakeSupervisor`）、`src/agents/long-tasks.ts`、`src/agents/supervisor-report.ts` 的 `ownerNotice`、`src/channels/long-task-card.ts`；`test/supervisor.test.ts`。卡片的新按钮没有用 `scripts/card-preview.ts` 看过。
+
+## 2026-12-05：跟进角色能看 PR、检查和失败日志（只读）
+
+- **改了什么**：`roles/supervisor.md` 的工具清单加了 `github_pull`、`github_checks`、`github_run` 三个只读工具，和一节“已经开了 PR 的交付”（只在这三个工具有的运行里出现）。开 PR、推送、合并仍由本人定，写入工具没有给。起因是一件研究的跟进看不到自己交付的 PR 检查结果，向本人要 GitHub 写入口。
+- **顺带的通用处理**：角色直接写了某个插件的工具名、而插件停用或没装时，`prepareRun` 把没注册的工具名从这次运行里去掉，角色里只给这些工具看的小节也跟着不出现（原来名字会留在工具集里，说明照样进提示词）。
+- **从哪读起**：`roles/supervisor.md`，`src/agents/runner.ts` 的 `prepareRun`（`dropUnavailable` 之后），`test/github-tools.test.ts` 的“跟进角色”。
+
+## 2026-12-05：SQL 解构与直接调用共用签名判断，补齐驱动能力借出
+
+从 `scripts/sql-inventory.ts` 的 `databaseMethod` 读起。prepare / exec 的调用和对象解构共用方法签名判断，首参接收字符串的结构类型、泛型约束及 Db 交叉类型均纳入入口外清单；正则 exec 和数值参数方法保持排除。解构借出的 isTransaction、location 和其他驱动能力沿 node:sqlite 声明识别，包含 StatementSync 的设置方法。
+
+`test/sql-inventory.test.ts` 验证这些写法被归为 other，compareBaseline 即使拿更新后的基线也失败，并验证同名非驱动属性的排除。方案、状态、验收与生成清单已同步。
+
+## 2026-12-05：SQL 解构清点沿方法声明识别类型与计算键
+
+从 `scripts/sql-inventory.ts` 的 `sqliteMember` 和 `bindingKey` 读起。解构借出的 prepare / exec 沿方法签名回到 `node:sqlite` 的 DatabaseSync 声明，覆盖匿名属性类型、Pick、泛型约束、嵌套解构与字符串计算键。普通模块出现这些写法，更新基线仍失败。
+
+`catch` 的 unknown/any 无法静态溯源，保留为识别边界。同名自定义类的数值参数方法不计入。验证在 `test/sql-inventory.test.ts`，方案、状态、生成清单和验收已同步。
+
+## 2026-12-05：SQL 清点补齐解构识别，文件空闲页统计共用入口
+
+从 `scripts/sql-inventory.ts` 的 `visit` 读起。对象解构借出的 prepare / exec 纳入入口外调用，包括重命名和 Db 类型的函数参数解构；普通模块出现这些写法，更新基线仍会失败。入口文件自身不写入直接调用分类，统计口径保持一致。
+
+`src/core/db.ts` 的 inTx 直接返回事务状态，不读时钟；openSqliteFile 的计时保留。`src/core/storage-scan.ts` 共用 sqliteFreeBytes，空闲字节仍为空闲页数乘页大小。验证在 `test/sql-inventory.test.ts`、`test/db-entry.test.ts`、`test/storage.test.ts`，清单与验收已同步。
+
+## 2026-12-05：数据库通用化第 1 步，SQL 收到统一入口
+
+从 `src/core/db.ts` 读起：增加自有预编译句柄、逐行读取、脚本执行、事务状态、无迁移文件连接与 SQLite 专用入口。循环预编译仍只做一次，每次执行计时；位置与命名参数、查询结果、SQL 原文和迁移保持原样。
+
+普通模块直接 prepare / exec / 连接 / 事务状态读取为 0。`src/core/sqlite-file.ts` 承接远程按文件查询和 CLI 空闲页、压缩操作，大文件不整体划入专用模块。文件引用与提供方初始化经普通入口。五处手写事务改用 tx，保留普通 BEGIN、立即事务、提前返回与先提交再关闭询问的边界。
+
+`scripts/sql-inventory.ts` 明列 10 个 SQLite 文件专用模块及理由；专用调用和显式例外只减不增，普通调用硬性为 0。快照嵌入脚本保留 prepare 10 / exec 15 / 连接 3，显式例外为空。说明和逐处事务核对见 `docs/v2/external-services.md`，验证见 `test/db-entry.test.ts`、`test/db-entry-transactions.test.ts` 和 SQL 清单测试。
+
+## 2026-12-05：重启后接回的运行不再因为查不到问法向量而失败
+
+从 `src/agents/runner.ts` 的 `taskLessons` 读起。运行开始前按任务挑经验时，要到检索进程的向量通道查这些记忆的问法向量（`askVectorMatches`，等 30 秒）。服务重启后这条通道先装载全部向量（`src/main.ts` 发的 `prepare`），向量上百万条的库要几分钟，别的请求都排在它后面。
+
+- **原来**：这次查询超时或检索进程断开时没人接住，`runRole` 直接抛“检索通道超时”或“检索进程通信失败”。被“重启不打断”接回的编码轮、跟进轮还没走到接回 Agent 就失败了，只能手动重试那一轮。
+- **现在**：查不到就只按经验自己的向量挑（有问法向量之前的做法），日志里留一句“挑经验时没查到问法向量”，运行照常开始。
+- **同一段路上的其他向量查询**：任务的相关记忆、相近的技能、`search` 里的问法向量，本来就是查不到就不带，没有改。
+
+`test/memory-recall-scope.test.ts` 用假 ACP 复现：向量通道每次都超时，这一轮照常跑完，共享经验仍在说明里。真实大库重启后的预热没有在开发机上复现过。
+
+## 2026-12-05：无任务页面保存可恢复握手
+
+- **行为**：无租约时后台按 Chrome 的 documentId 直接确认无任务，不等 omem 或站点设置。首次握手失败后，下一笔写请求重新查询，并发请求共用一次握手；未确认的默认 inactive 仍挡写请求。
+- **入口**：先读 `chrome/src/inject/gate-bridge.ts`、`hook-gate.ts`，后台租约判断在 `chrome/src/background/bridge-gate.ts`。页面钩子的自动注册依据是 Chrome 授权站点，见 `page-hook-registration.ts`；录制、采样可补注入，DevTools 单独补注入沿用观察模式。
+- **诊断与恢复**：后台七秒无响应提示刷新页面；状态查询、文档编号、启动确认和超时失败进入现有诊断报错缓冲，console 关闭时也可见。查询 Promise 有七秒上限，下一笔保存能重查。BFCache 恢复重新握手，迟到回包和旧许可不复活。
+- **回归**：`gate-bridge.test.ts` 复现首次回包失败后保存不再查询后台的路径，`bridge-gate.test.ts` 检查无连接、无租约不读连接和站点设置，以及 worker 重启后旧请求撤销和手动请求恢复。`chrome/e2e/bridge-handshake.e2e.test.ts` 用真实扩展验证无任务页面 PUT。有任务、缺文档编号和启动确认失败仍保留原保护。
+
 ## 2026-12-05：任务还没开始就失败时提醒本人
 
 从 `src/core/run-setup.ts` 读起。运行在 Agent 启动前因 omem 自己的配置失败（缺少必需工具、范围内没有能接的 AI）时，`src/agents/runner.ts` 抛 `RunSetupError` 并记一条 run/setup-* 异常，按角色、运行类型和原因归并。`src/core/health.ts` 的 `judgeRunSetup` 每分钟看最近一天的这类异常：缺工具第一次就提醒本人，没有能接的 AI 出现 3 次起提醒；第二天还在发生再提醒一次，一天没再出现后发“已恢复”。提醒走服务状态那一套（只给本人，数据页“服务状态”同时显示），状态存在异常表里，重启不丢。测试在 `test/run-setup.test.ts`。
@@ -38,6 +95,24 @@ API key 后端经宿主代理调用中转，接回时校验并恢复原客户端
 `run-git-http.ts` 流式转发 smart HTTP 与 gzip 请求。`cloud-tools.ts` 的运行票新增 Git 读写范围，Basic 与 Bearer 只绑定一个活跃运行，核对当前用户和空间；运行结束撤销票、清理交换仓库，启动清理一天前的残留。HTTP 路由在 `src/auth/routes.ts` 登记为独立凭据校验，真实往返见 `test/run-git-http.test.ts`。
 
 `src/remote-commands.ts` 给完整和轻量 CLI 提供共用的 `omem git-credential`，只从 `OMEM_RUN_TICKET` 读取票，不保存票。用法同步到工具说明 `skills/omem/references/code.md`、文档站 CLI 页和外部访问说明；往返测试直接使用轻量 CLI 的助手。
+
+## 2026-12-05：问法分支只保留本次功能提交
+
+- **改了什么**：分支以最新主干为基线，依次重放问法接口、补写设置、文档和未同步页面索引修复。清除旧历史与误收的合并核对临时文件，保留各项 `Omem-Task` 标记；提交消息和 trailers 不带自动署名。
+- **临时文件**：`.merge-review/` 与 `.review-tmp/` 都排除版本管理。SQL 基线保留本功能在合并时补入的计数和索引项。
+- **从哪读起**：`.gitignore`、`docs/v2/acceptance.md` 的 `REPO-01`；功能契约仍见 `docs/v2/asks.md`。
+
+## 2026-12-05：保存问法保留未同步的文件差异
+
+- **改了什么**：页面 hash 只在它与保存前文件一致时推进。手工改文件后尚未同步，替换或追加问法保留旧 hash，下一次同步会按文件重建标题、摘要、正文、链接、别名和引用索引。已同步页面只改问法仍跳过重建。
+- **从哪读起**：`src/wiki/store.ts` 的 `replacePageAsks`，回归在 `test/asks-store.test.ts`；保存契约见 `docs/v2/asks.md`，验收见 `docs/v2/acceptance.md`。
+
+## 2026-12-05：改问法使用专用接口
+
+- **保存问法**：新增 `PUT /api/wiki/:space/asks/*` 与 `PUT /api/memories/:id/asks`，只传数组、整组替换或清空，返回修剪后的问法。页面保留日期、写入记录和引用复核状态，Git 提交说明为“改问法”；记忆保留作者、复核、正文向量和版本链。成功保存记录调用者、对象与前后条数的审计。
+- **补写设置**：`GET /api/schedules` 增加可见空间里的 `pending` 总数，查询使用部分索引。无调度行时显示关闭、每日 5 批，保存时才建行。数量包含所有现行有效记忆，补写候选仍只取事实和经验。
+- **SQL 基线**：将缺问法计数的两条动态查询、一个 `json_each` 来源和两个部分索引所在的一个迁移项纳入 `scripts/sql-baseline.json`。这部分在 SQL 清点建立基线前并行开发，其他数量限制保持不变。
+- **从哪读起**：`src/server/http.ts` 的 Wiki、记忆与 schedules 路由，`src/auth/routes.ts` 的权限登记，`src/wiki/store.ts` 和 `src/memory/store.ts` 的问法保存；网页入口是 `web/src/lib/asks.ts` 与 `web/src/components/AsksBackfillSettings.vue`。说明见 `docs/v2/asks.md`，回归见 `test/asks-http.test.ts`、`test/asks-settings-http.test.ts`、`test/web-asks.test.ts`。
 
 ## Wiki 巡检和写作分成两类，各配各的 AI（2026-12-05）
 
@@ -106,6 +181,13 @@ API key 后端经宿主代理调用中转，接回时校验并恢复原客户端
 - **从哪读起**：`roles/_common.md` 的“怎么写记忆”（`skills/omem/references/memory.md` 里是同一段），`roles/ingest.md` 第 2 步，`roles/memory-reviewer.md`（“和本人无关”不再是撤回的理由）。写入前的确定性检查 `src/memory/quality.ts` 没动。
 - **没验**：没有用真实模型跑过；上线后看团队空间里新记忆的数量和复核的撤回比例。
 
+## 跟进说“等本人决定”却没带问题的报告拒收（2026-12-05）
+
+- **出过的事**：一件研究的跟进在报告的 decisions 里写“已请本人选择”，状态写 `needs-owner`，`askOwner` 却是空的。交办里那一项一直停在等跟进，本人没有收到任何问题卡，后面几轮报告还写着“等本人答复”。
+- **改了什么**：`submitSupervisorReport` 收到 `needs-owner` 且 `askOwner` 为空的报告时，查这件长任务各交办里还在等跟进的修改项问题（`code_tasks.state='assistant'`，`supervisor.ts` 的 `waitingTaskQuestions`）；有既没在本人的问题卡上、这一轮也没答的，就拒收，报错里列出编号和 `questionId`，说明要本人定的写进 `askOwner`、能答的写 `answers`、只是等已发出的卡时状态不要写 `needs-owner`。角色说明加了一句“本人只看得到 askOwner 里的问题”。
+- **没管的**：报告带着别的问题、却漏了这一个的情况不拦（跟进可以有意先压着一个下游问题）。
+- **从哪读起**：`src/agents/supervisor-report.ts` 的 `submitSupervisorReport`，`roles/supervisor.md`，`test/supervisor-code.test.ts`。
+
 ## GitHub 失败日志的摘要不再花在运行器的输出上（2026-12-05）
 
 - **改了什么**：`github_run logs="failed"` 和推送后盯 CI 的失败摘要，原来有一半以上是步骤开头的 `env:` 变量表和出错之后的收尾清理（恢复缓存、清 git 配置）。现在 `env:` 块收成一行“env: …（N 个变量）”，最后一个 `##[error]` 之后从“Post job cleanup.”起的内容不要；收尾步骤自己失败时它的报错在后面，照常保留。
@@ -149,6 +231,15 @@ API key 后端经宿主代理调用中转，接回时校验并恢复原客户端
 字符串设置支持 `secret: true`。读写接口只返回是否已填，插件仍读真实值；密钥留在本机 `secrets/plugin-settings.json`，不进普通设置和场景包，写入立即使遮盖缓存失效。网页密码框留空保留，明确清除发送空串。先读 `src/plugins/settings.ts`、`setting-secrets.ts`、`http.ts`、`pack.ts` 和 `test/plugin-setting-secrets.test.ts`。
 
 场景包扫描插件设置密钥时沿用 AI / MCP 密钥的收集入口：只匹配至少 8 字符的值，JSON 内的值递归展开。短值出现在普通文本时可打包；长密钥及 JSON 展开的长密钥仍拒绝导出，`allow` 不放行密钥。回归在 `test/plugin-pack.test.ts`，验收见 PL4b。
+
+## 2026-12-05：按回答运行保留没搜到的问题和知识缺口
+
+- **线索**：最近三天的整轮未打开、结果不好的事项、七天反复未打开的查询合并为每轮一条 miss 线索。宿主排除编号和具体消息/文件请求，保留包含文件名、消息ID术语和短数字术语的技术问题；裸长十六进制编号、含连续五位数字的单词不排，按优先级每天最多排六十条，保留最多八条查询。
+- **核查**：miss-scout 每批十条、并行二、每天默认六批，定时默认关闭；手动 wiki miss-scout 支持 limit/dry-run，AI 不可用时先输出原因，不排新线索。核查按原提问人和原回答范围分批，也读相关空间；空范围访客不排，失权旧线索直接跳过，判缺资料前用 space="*" 查全部可读空间；跨空间答案交 covered，同空间页面或记忆补问法，后来有答案就提名，剩下交缺口或不算知识。
+- **缺口**：仅本人可读的 knowledge-gaps 接口按查询 hash 列 nothing 备注、出现次数、最近时间和当前事项结果。核查材料、缺口和进化条目读取时批量关联原回答的回扫结果。
+- **补提名进度**：口径等待条数只计查数和定义线索，工作文件和检索线索各自核查。
+- **学习产出**：早报按昨天的结论计核查、实际补问法、提名与确认缺口；进化接口只列实际补问法、提名和确认缺口的 search-miss 条目，带查询、结论和备注，界面清单待接。
+- **从哪读起**：`src/wiki/miss-leads.ts`、`src/wiki/miss-scout.ts`、`src/insights/learning-digest.ts`、`src/agents/evolution.ts`，设计和验收在 `docs/v2/learning-loop.md` 与 `docs/v2/acceptance.md`。
 
 ## 2026-12-05：评审临时副本排除版本管理
 

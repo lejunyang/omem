@@ -15,7 +15,8 @@ import { followAiLabel, getLongTask, type LongTask } from "./long-tasks.ts";
 import { createRun, getRun, queuedInLane, ResumeRunAt, updateQueuedRun, type RunContext } from "./runs.ts";
 import { getThread } from "./threads.ts";
 
-type WakeEvent = { note: string; drift: boolean };
+/** `owner`: the owner themself asked for this round (their words, an answer, 继续, “现在跟进一轮”). */
+type WakeEvent = { note: string; drift: boolean; owner?: boolean };
 type Session = { id: string; stage: string; ai: LongTask["ai"] };
 type SupervisorState = {
   day?: string; wakes?: number; lastWake?: string; session?: Session; stage?: string;
@@ -61,13 +62,15 @@ export function wakeSupervisor(app: App, id: string, note: string, options: { im
     const task = getLongTask(app, id);
     if (task.status === "ended" || task.status === "done") return;
     const lane = laneOf(id);
-    const event: WakeEvent = { note, drift: !!options.drift };
+    const event: WakeEvent = { note, drift: !!options.drift, ...(options.owner ? { owner: true } : {}) };
     const queued = queuedInLane(app, lane, "supervise");
     const { pausedEvents, stalled } = supervisorState(app, id);
     const queuedEvents = (queued?.input.events ?? []) as WakeEvent[];
     const eventsByNote = new Map<string, WakeEvent>();
     for (const e of [...queuedEvents, ...(pausedEvents ?? []), event]) {
-      if (!eventsByNote.has(e.note) || e.drift) eventsByNote.set(e.note, e);
+      const known = eventsByNote.get(e.note);
+      if (!known || e.drift) eventsByNote.set(e.note, known?.owner ? { ...e, owner: true } : e);
+      else if (e.owner) eventsByNote.set(e.note, { ...known, owner: true });
     }
     const events = [...eventsByNote.values()];
     // Paused, or its AI cannot run: what happens meanwhile is kept for the round that starts it again, and no
@@ -128,6 +131,20 @@ const workers = `with recursive task as (select id,source_kind,source_id,status,
        or json_extract(r.input,'$.agentWorkId') in (select source_id from task where source_kind='agentWork'))) charged
   from related cross join runs r on r.id=related.id where r.kind in ('agent','code','review')
 )`;
+
+/**
+ * Task questions of the task's delegations that wait on the follow-up (state `assistant`), under the ids a
+ * report answers them by or puts to the owner with (`task:<id>:<questionId>`).
+ */
+export function waitingTaskQuestions(app: App, task: LongTask) {
+  return all<{ id: number; seq: number; title: string; origin: string }>(app.db, workers + `
+    select t.id, t.seq, t.title, t.origin from code_tasks t
+    where t.work_id in (select id from workers) and t.state='assistant' order by t.updated_at, t.id`, task.id, laneOf(task.id))
+    .flatMap(t => {
+      const asked = (JSON.parse(t.origin) as { questionId?: string }).questionId;
+      return asked ? [{ questionId: `task:${t.id}:${asked}`, seq: t.seq, title: t.title }] : [];
+    });
+}
 
 export function supervisorRounds(app: App, task: LongTask, rootId?: string) {
   return one<{ total: number; local: number }>(app.db, workers + `
@@ -324,7 +341,40 @@ function studyFindingsBrief(app: App, task: LongTask) {
   return lines.length ? ["# 研究的发现（read_ledger 读全文）", ...lines] : [];
 }
 
+/** Today's rounds of the follow-up against the owner's daily limit (rounds that failed are given back). */
+export function wakesToday(app: App, task: LongTask) {
+  const state = supervisorState(app, task.id);
+  const day = zonedParts(Date.now(), app.config.timezone).date;
+  const used = state.day === day ? state.wakes ?? 0 : 0;
+  return { day, used, limit: task.budget.dailyWakes, spent: used >= task.budget.dailyWakes };
+}
+
+/**
+ * One round of the follow-up. A round that fails (its AI never got a turn, or it ended without a report) is not
+ * one of the day's wakes: the limit is on rounds that followed the work, and a provider's queue gave the owner none.
+ */
 export async function runSupervisor(ctx: RunContext) {
+  try { return await followRound(ctx); }
+  catch (error) {
+    if (!(error instanceof ResumeRunAt)) refundWake(ctx);
+    throw error;
+  }
+}
+
+function refundWake(ctx: RunContext) {
+  const { app } = ctx;
+  const output = getRun(app, ctx.run.id).output;
+  if (!output.counted || output.supervisorReport) return;
+  const id = String(ctx.run.input.longTaskId);
+  withinTx(app.db, () => {
+    const state = supervisorState(app, id);
+    // Counted yesterday and failed today: yesterday's count is gone with the day.
+    if (state.day === output.countedDay && (state.wakes ?? 0) > 0) patchSupervisorState(app, id, { wakes: state.wakes! - 1 });
+    ctx.output({ counted: false });
+  });
+}
+
+async function followRound(ctx: RunContext) {
   const { app } = ctx;
   const task = getLongTask(app, String(ctx.run.input.longTaskId));
   if (stopped(task)) return { quiet: true };
@@ -332,7 +382,13 @@ export async function runSupervisor(ctx: RunContext) {
   const state = supervisorState(app, task.id);
   const day = zonedParts(Date.now(), app.config.timezone).date;
   const wakes = state.day === day ? state.wakes ?? 0 : 0;
-  if (!ctx.run.output.counted && wakes >= task.budget.dailyWakes) throw new ResumeRunAt(nextDay(app));
+  // The day's limit holds back the rounds the host starts by itself. A round the owner asked for runs anyway
+  // (and counts): they are told the day is used up, and what they say next should not wait for midnight.
+  const asked = ((ctx.run.input.events ?? []) as WakeEvent[]).some(e => e.owner);
+  if (!ctx.run.output.counted && wakes >= task.budget.dailyWakes && !asked) {
+    (await import("./supervisor-report.ts")).tellOwner(app, task.id);
+    throw new ResumeRunAt(nextDay(app));
+  }
   if (ctx.run.output.supervisorReport) return { summary: "本轮报告已保存" };
   const profile = allProfiles(app.config).find(p => p.id === task.ai.profile);
   let selected: AgentProfile | undefined = profile && { ...profile, ...task.ai };
@@ -357,7 +413,7 @@ export async function runSupervisor(ctx: RunContext) {
   if (busy) return waitForAi(ctx, task, busy, "slot");
   withinTx(app.db, () => {
     patchSupervisorState(app, task.id, { day, wakes: wakes + (ctx.run.output.counted ? 0 : 1), lastWake: now() });
-    ctx.output({ counted: true, queueSince: ctx.run.output.queueSince ?? Date.now() });
+    ctx.output({ counted: true, countedDay: day, queueSince: ctx.run.output.queueSince ?? Date.now() });
   });
   const events = ctx.run.input.events as WakeEvent[];
   const { supervisorBranches } = await import("./supervisor-branches.ts");

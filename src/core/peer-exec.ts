@@ -2,11 +2,11 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { unpackWorkCommand, workCommands, type WorkCaller } from "../agents/peer-work.ts";
 import { z } from "zod";
 import type { App } from "./app.ts";
 import { all, one } from "./db.ts";
+import { sqliteReadOnlyQuery } from "./sqlite-file.ts";
 import { codeVersion, listPeers, nodeId } from "./peers.ts";
 import { listSchedules, nextRuns, triggerSchedule, upsertSchedule } from "./scheduler.ts";
 import { currentRoleName, REPLAY_AXES, roleNames } from "./config.ts";
@@ -764,12 +764,7 @@ export const peerCommands: Record<string, Command> = {
     schema: z.object({ query: z.string().min(1).max(5000) }),
     run: (app, a) => {
       if (!/^\s*(select|with|pragma\s+table_info|pragma\s+index_list|explain)\b/i.test(a.query) || /;\s*\S/.test(a.query)) throw new HttpError(400, "只允许单条 select / with / pragma table_info 查询");
-      const db = new DatabaseSync(join(app.home, "omem.db"), { readOnly: true });
-      try {
-        return db.prepare(a.query).all().slice(0, 500);
-      } finally {
-        db.close();
-      }
+      return sqliteReadOnlyQuery(join(app.home, "omem.db"), a.query);
     },
   },
   git: {

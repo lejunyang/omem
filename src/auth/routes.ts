@@ -25,7 +25,7 @@ import { readerAccessNow } from "./chat-readers.ts";
  *   `note:p.id` (a note on a source).
  * - `{ run }`: the run in `:id` must be one the user may read (permissions.ts canReadRun).
  */
-export type RouteRule = "handler" | "public" | "self" | "owner" | { cap: Capability; at: string } | { member: MemberAction; target?: boolean } | { g: GlobalPerm } | { s: SpacePerm; at: string } | { run: "read" };
+export type RouteRule = "handler" | "public" | "self" | "owner" | { cap: Capability; at: string } | { member: MemberAction; target?: boolean } | { g: GlobalPerm } | { s: SpacePerm; at: string; visible?: Capability } | { run: "read" };
 
 const g = (perm: GlobalPerm): RouteRule => ({ g: perm });
 const s = (perm: SpacePerm, at: string): RouteRule => ({ s: perm, at });
@@ -60,6 +60,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/insights/pairing": "owner",
   "GET /api/insights/search-funnel": "self",
   "GET /api/insights/search-misses": "owner",
+  "GET /api/insights/knowledge-gaps": "owner",
   "GET /api/insights/export": "self",
   "GET /api/insights/records": "self",
   "GET /api/insights/breakdown": "self",
@@ -261,6 +262,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/wiki/:space": cap("wiki.view", "p.space"),
   "GET /api/wiki/:space/page/*": cap("wiki.view", "p.space"),
   "PUT /api/wiki/:space/page/*": s("wiki.write", "p.space"),
+  "PUT /api/wiki/:space/asks/*": { s: "wiki.write", at: "p.space", visible: "wiki.view" },
   "DELETE /api/wiki/:space/page/*": s("wiki.write", "p.space"),
   "POST /api/wiki/:space/plan": s("wiki.write", "p.space"),
   "POST /api/wiki/:space/write": s("wiki.write", "p.space"),
@@ -285,6 +287,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/memories": s("memory.write", "b.space"),
   "POST /api/memories/:id/supersede": s("memory.write", "mem:p.id"),
   "PATCH /api/memories/:id": s("memory.write", "mem:p.id"),
+  "PUT /api/memories/:id/asks": { s: "memory.write", at: "mem:p.id", visible: "memories.view" },
   "DELETE /api/memories/:id": s("memory.write", "mem:p.id"),
   "GET /api/memory-folders": cap("memories.view", "list"),
   "POST /api/memory-folders": s("memory.write", "b.space"),
@@ -781,6 +784,8 @@ export async function checkRoute(app: App, req: FastifyRequest, userId: string) 
     return;
   }
   const space = locate(app, req, rule.at);
+  // Metadata writes hide inaccessible targets just like their detail reads.
+  if ("s" in rule && rule.visible && (!space || !can(app, userId, rule.visible, space))) throw new HttpError(404, "要找的内容不存在");
   if ("cap" in rule && rule.cap === "flows.view" && rule.at === "item:p.id") {
     if (!space || !can(app, userId, rule.cap, space)) throw new HttpError(404, "事项不存在");
     return;

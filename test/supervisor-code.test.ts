@@ -363,6 +363,34 @@ describe("助手的编码交办", () => {
     expect(getLongTask(app, task.id).supplements.at(-1)?.text).toBe("示例怎么处理？：替换（回答时这一项已经处理过，请按这个选择接着做）");
   });
 
+  it("报“等本人决定”却没带问题、而交办的问题还在等跟进时拒收；带进 askOwner 或已经在本人卡上就收", async () => {
+    const { app, task, lead, delegate } = await setup();
+    confirmLongTaskBrief(app, task.id, { doneWhen: ["说明已校对"] });
+    const worker = delegate();
+    codeChainFor(app, worker);
+    const item = addTask(app, worker.id, { kind: "build", title: "核对示例" }, "coder");
+    const question = { question: "示例怎么处理？", options: ["保留", "替换"], why: "需要确定示例" };
+    const id = `task:${item.id}:${toDecide(app, worker.id, item.seq, question).origin.questionId}`;
+    const cards = () => listAsks(app, { conversationId: task.threadId, status: "pending" });
+    // One round reports once: each report below is a round of its own.
+    const round = () => run(app.db, "update runs set status='running', output=json_remove(output,'$.supervisorReport') where id=?", lead.id);
+    const report = { stage: "校对", goalCheck: [], progress: { done: [], doing: [], next: [] }, decisions: [{ what: "示例的处理请本人选", why: "业务取舍" }], actions: [], askOwner: [] };
+
+    round();
+    await expect(submitSupervisorReport(app, lead.id, { ...report, status: "needs-owner" })).rejects.toThrow(`T${item.seq}（${id}）「核对示例」`);
+    await expect(submitSupervisorReport(app, lead.id, { ...report, status: "needs-owner" })).rejects.toThrow(/askOwner 却是空的/);
+    expect(cards()).toHaveLength(0);
+    // Still looking into it: the question may wait another round, nobody is told it waits on the owner.
+    await submitSupervisorReport(app, lead.id, { ...report, status: "on-track" });
+    round();
+    await submitSupervisorReport(app, lead.id, { ...report, status: "needs-owner", askOwner: [{ ...question, questionId: id, prefer: "保留" }] });
+    expect(cards()).toHaveLength(1);
+    // The owner has it on a card now: a later round that only waits does not repeat it.
+    round();
+    await submitSupervisorReport(app, lead.id, { ...report, status: "needs-owner" });
+    expect(cards()).toHaveLength(1);
+  });
+
   it("检查点按路径边界识别范围外文件", async () => {
     const { app, delegate } = await setup();
     const worker = delegate();

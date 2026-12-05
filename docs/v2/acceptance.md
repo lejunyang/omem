@@ -5,8 +5,20 @@
 1. 运行 `node scripts/sql-inventory.ts`，核对 `docs/v2/sql-inventory.md` 的总数、目录表、方言表、动态排行、连接位置和迁移 DDL 表。运行 `node scripts/sql-inventory.ts --json <路径>`，逐条 JSON 的 statements 含位置、函数、来源、种类、静态标记、骨架、可见片段和 SQLite 写法；literals 含独立 SQL 字面量的行列、骨架和方言；JSON 不提交。
 2. 运行 `node scripts/sql-inventory.ts --check`：与基线相同或减少时退出 0，减少时提示下调；方言按来源字面量计，不按执行点展开结果计；增长时非零退出，说明类别、旧值、新值、新增文件和处理办法。确有必要的增长用 `node scripts/sql-inventory.ts --update-baseline` 更新，并在提交说明写原因。
 3. 运行 `npx vitest run test/sql-inventory.test.ts --maxWorkers=2`：库函数扫描仓库一次，验证基线；样例覆盖入口别名和命名空间、同名函数及正则 exec 排除、动态变量及追加、迁移生成模板、嵌入脚本和原文件行号、来源写法去重、where.push/数组 join/对象字段/前缀转发中新增 json_each 的增长失败与下降提示。检查只读源码，不连接数据库或启动 Agent；入口分类比较 TypeScript 自身的规范化文件名，Windows 上入口别名和命名空间同样应归为 helper，Windows 真机待验。
-4. 结构类型句柄的 prepare/exec 首参数接收字符串时应纳入直接调用；类型未知但实参以 SQL 关键字开头时也应纳入。普通数值参数方法和 RegExp.exec（含交叉类型）应排除。模型探测缓存的两处 prepare 应出现在 `src/agents/probe.ts`，db.ts 外直接 prepare 共 156 处。
+4. 结构类型句柄的 prepare/exec 首参数接收字符串时应纳入直接调用；类型未知但实参以 SQL 关键字开头时也应纳入。普通数值参数方法和 RegExp.exec（含交叉类型）应排除。第 0 步初始基线中模型探测缓存有两处 prepare；第 1 步后它们经 one/run，db.ts 外仅快照嵌入脚本保留 prepare 10 处。
 5. 用逐条 JSON 的 statements 复算第 2 步估计：静态 DML 排除 JSON 展开、FTS、触发器、视图、文件管理和 other-sqlite 后为 4,252 条，其中 81 条含 rowid；固定映射候选应再扣除这 81 条，得到 4,171 条（77.4%）。方案把 rowid 单列，注明依赖第 3 步的同名自增列或逐条改写；此估算不使用来源字面量的方言计数。
+
+## 数据库通用化第 1 步：统一入口（2026-12-05）
+
+1. 运行 `node scripts/sql-inventory.ts --check` 和 `npx vitest run test/sql-inventory.test.ts --maxWorkers=2`。普通模块直接 prepare、exec、连接、isTransaction 和其他驱动能力均为 0；新增绕过入口即使更新基线也失败，报文件、行与替代入口。专用模块清单、其中的直接调用和显式例外只减不增，新增文件与把调用转到另一文件也失败。
+2. 运行 `npx vitest run test/db-entry.test.ts test/db-entry-transactions.test.ts --maxWorkers=2`。位置与命名参数的结果保持一致，循环 100 次只编译一次；取行绑定参数的时机与裸句柄相同，提前结束和未读取即关闭都释放游标。编译、执行、列信息和迭代计时，消费者停留时间不计入 SQL。`inTx` 不读取时钟，`openSqliteFile` 仍记录打开耗时。
+3. 同一测试验证五处事务：交回消息失败回滚链状态；备注交付失败回滚新轮次，提交后关闭询问失败保留新轮次；插件规则登记失败回滚新规则并继续其他规则；向量游标失败回滚整个批次；文件引用进度写入失败回滚当前批，重试正常结束。普通 BEGIN 与 BEGIN IMMEDIATE 各自保留，提前返回提交，withinTx 加入已有事务。
+4. 运行 `npm run typecheck`、`npm run build`，以及 threads、pull*、stored-file-access、vectors*、search*、code-chain、review-fix、plugin-pack 和共同回归。只使用假 ACP、假客户端和临时数据库，不启动真实 Agent 或浏览器。
+5. `openSqliteFile` 不运行迁移，不设置 pragma；只读连接读结果正常、写入被拒。工作进程的只读与原 pragma 保留。Windows 上关闭连接后才删除临时目录；Windows 真机运行待验。
+6. 比对改前、改后 SQL 字符串：查询、DDL 与迁移原文相同，只移除交给 tx 的事务控制字符串。快照子进程脚本保持原样，显式例外表为空。当前总数因新增入口内的参数转发改变，业务 SQL 不新增。
+7. 运行 `npx vitest run test/storage.test.ts --maxWorkers=2`，删除临时表生成非零空闲页。核对 `sqliteFreeBytes` 和存储扫描报告的空闲字节均逐字节等于 `pragma freelist_count` 乘 `pragma page_size`，扫描仍使用独立只读连接。
+8. SQL 清单测试覆盖解构借出：匿名属性类型、`Pick<Db, …>`、泛型约束、交叉类型、嵌套及重命名解构、字符串字面量和字符串常量计算键均计为 other，并由 compareBaseline 报文件、行与替代入口。首参接收字符串的结构类型与直接调用共用口径；正则 exec（含交叉类型）、数值参数方法及同名自定义类的数值方法应排除。
+9. 名义 Db、Pick 和交叉类型解构借出的 isTransaction、location、function 及其他 SQLite 驱动能力均应失败；StatementSync 的设置方法同样覆盖。其他对象同名的布尔、位置属性与函数不计入驱动能力。`catch` 的 `unknown/any` 无法静态溯源，保留为识别边界。
 
 ## 工具出错的提醒、参数名写错的提示（2026-12-04）
 
@@ -58,6 +70,7 @@
 - 对话回答恢复后再次进入同一运行：只收到一条最终回复；发出前复核保存的提示在重启后继续读，完成后不再复核（`test/agent-host.test.ts`、`test/answer-restart.test.ts`）。
 - 群里点名 `/claude` 问一个要跑一阵命令的问题，Agent 正在调工具时重启服务：群里不出现“（Agent 没有给出文字回答）”，重启后这一轮在同一会话里接着做并补发回复。替身按 `cancelled` 自己结束一轮时运行报失败、不交出已说的半截话（`test/stall.test.ts`）。
 - 一启动就退出的后端（成员沙箱挂载失败、命令没登录）经宿主跑时，运行的错误里有它打在 stderr 上的原因（“不能隔离成员的运行：…”“需要登录…”），不是“Agent 进程退出（1）”或 10 秒没有活动（2026-11-28 修：宿主在 omem 第一次连上前收下 stderr 和退出码，`test/agent-host.test.ts`）。
+- 向量上百万条的库上有几条交办和跟进在跑时重启：检索进程还在装载向量的那几分钟里，接回的各轮都不以“检索通道超时”或“检索进程通信失败”失败；日志里可以有“挑经验时没查到问法向量”，这些轮照常接着跑（2026-12-05 修，`test/memory-recall-scope.test.ts`；真实大库上还没验）。
 
 ### Linux 本人沙箱
 
@@ -1446,7 +1459,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | # | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
 | 17 | 运行页“交办”，或问答里说“在 omem 仓库里实现……” | 独立 worktree 编码 → 检查命令 → 独立评审 → 运行页显示 diff 和结论 → “应用到仓库”后变成未提交改动 | 演示仓库云端已验 |
-| REPO-01 | 在本仓库运行 `git check-ignore .review-tmp/run.log`、`git ls-files .review-tmp/`、`git log HEAD -- .review-tmp/`；清理历史后比对备份的文件树、合并关系及完整消息和 trailers | 临时目录被忽略，跟踪列表和分支历史均无该目录；除明确清理的文件及内部署名外，内容、合并结果和任务标记均保留 | 2026-12-05 问法分支实测；清理前 bundle 校验通过 |
+| REPO-01 | 运行 `git check-ignore .review-tmp/run.log .merge-review/run.log`、`git ls-files .review-tmp/ .merge-review/`、`git log HEAD -- .review-tmp/ .merge-review/`；以最新 `origin/main` 为基线检查新增提交的完整消息和 trailers，重放前后对照本次净改动与本地备份文件树 | 两个临时目录被忽略，跟踪列表和分支历史均无临时文件；分支只含本次功能提交及清理提交，旧历史不再带入，功能和其他主干改动保留；`Omem-Task` 标记完整，无自动署名或真实信息 | 2026-12-05 问法分支本地历史与文件树核对；类型检查及定向回归 |
 | IMP-01 | 编码交办一轮结束后 `improve_start`，固定指标、方向、最小增益；末行有整数、小数或文字中的数，再试无数字和失败命令 | 在指定仓库 worktree 量基线；只读最后一个非空行的最后一个数字，无效则拒建；多仓库要选 repo_space | `test/improve.test.ts` |
 | IMP-02 | 改善后交 `improve_round`，再交没有改善的多个提交 | 改善留下；无效新增 revert 提交，原提交仍可查，树与最佳版本一致；Checks 保留在运行页 | 同上 |
 | IMP-03 | 改 `test/**`（含改了又还原）、检查失败、度量失败、不提交，以及两个方向的不足最小增益 | 分别 protected / broken / nothing / reverted，空轮也计预算和停滞；测试用临时 Git 仓库 | 同上 |
@@ -2810,6 +2823,7 @@ TraeX 与其他 ACP 的清理补验：
 - 让它“关掉 #7”“删掉 feat/x 分支”“把 v1.2 发布出去”：每个都先出批准卡片；批准后才调用。让它删默认分支：拒绝并说明。
 - 设置 → 安全 → 工具审批：搜 `github_`，能把任意一个工具放到每次问 / 做完告诉 / 不用问；改了以后重启 omem，档位不变。
 - 设置 → 安全 → 操作规则：加一条 omem 工具规则 `github_pr_create`、`$.base` 匹配 `^main$`、要批准：往 main 开 PR 出批准卡，往别的分支开不出。
+- 一件长任务的交付已经开了 PR：跟进这一轮能用 `github_pull`、`github_checks`、`github_run` 看它能不能合、检查结果和失败日志，报告里写的是核实过的结果；它没有开 PR、合并、重跑这类写入工具。停用 GitHub 平台包后，跟进的工具里没有这三个，提示词里也没有“已经开了 PR 的交付”一节（`test/github-tools.test.ts`）。
 - 在一个限制了 OAuth 应用的组织仓库上调用：通知里的链接指向 GitHub 的授权应用页面，不登记“授权回来接着做”。账号只有读权限的仓库上开 issue：回复让去找仓库管理员，没有通知。
 
 ## 和别人的 omem 共享（2026-11-05，docs/v2/multi-user.md 第 5 期）
@@ -3232,6 +3246,9 @@ TraeX 与其他 ACP 的清理补验：
 | 点击后 expect.appears 对上两个同名按钮，后面再放一个填写步骤 | 在 15 秒预期超时前立即返回 ambiguous 与两个候选；停在当前步骤，保留之前的结果，后续填写不执行。missing 仍等到出现或超时。 |
 | 非回环 HTTP 测试页没有 crypto.randomUUID，点击写请求分别被规则拒绝和登记前内部错误拦下 | 判定能正常发起；两种情况都返回失败和具体原因，当前点击不记成功，后续步骤不执行；单测验证消息 id 有界且唯一。 |
 | 假连接的 Mock 列表返回 404，再运行本地集的选择与录制用例 | 先明确复现连接污染的 404；辅助函数隔离连接后仍可建集、选集和记录，清理后恢复原连接。 |
+| 授权站点无任务、没有 omem 连接时发 PUT；首次 hook-state 返回失败后再保存 | 后台只按本地租约返回当前 documentId 的无任务状态；再次保存重新握手并直接发送，不调用 judge。默认 inactive 和缺 documentId 回包仍不放行。 |
+| 后台完全不回话，再恢复后台后重试保存；诊断开关关闭时读取报错 | 七秒后请求失败，提示“omem 扩展没响应，刷新页面后再试”；下一笔写请求重新握手。诊断仍显示状态查询、缺文档编号、启动确认或超时阶段，不依赖 console 开关。 |
+| Service Worker 重启后恢复原文档；BFCache 返回旧页面 | 重启按 session 的旧租约标签页通知重新握手，未完成的旧请求撤销，后续手动请求可发送；BFCache 恢复清掉旧文档确认并重查，迟到旧回包和旧许可不复活。 |
 | 无任务时本人提交；任务内分别返回 allow、deny、pending 后批准、超时、服务断线 | 无任务不调用 judge；allow 才发送。拒绝、超时和失联不发送；审批超时用例先等该任务的 pending 事件，再由假服务令审批过期，不用 1.5 秒任务期限猜时机。批准需带原 askId 复判。fetch、XHR、原生表单及 browser_fetch 使用同一入口。 |
 | 页面出现密码框或跳转到名单外登录主机，处理后发 resume；等待步骤中发 pause / resume / stop；发送取消包 | 密码框高亮并切前台；名单外登录导航先阻止再交给本人。本人的登录处理不受任务拦截；继续后从当前步接着做；暂停等候，停下和取消不执行后续步骤。 |
 | 只执行单步保存，不写请求预期；fetch / XHR 获批后使用 4 秒延迟的透传后改 | 网站实际收到保存，页面收到修改后的响应，原任务结果晚于网站收件且为成功。 |
@@ -4494,6 +4511,8 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 7. 同一件长任务有两张内容完全相同的待答问题卡时重启：较早的一张变成已取消（“同一个问题有更新的卡片，在那张上回答”），启动日志有一行“关掉 N 张重复提问的旧卡片”。
 8. 网页通知页：一件长任务只占一条，标题是最新状态；点“这条之前更新过 N 次”列出之前各次的时间和标题，点标题看当时的正文。
 9. 卡片正文里的运行引用点开是网页的运行页，看不到 `run:` 和运行 id。
+10. 交办里有一项在等跟进答复（编码报了要上级定的问题），让跟进交一份状态是“等本人决定”、`askOwner` 为空的报告：被拒收，提示里列出那一项的编号和 `questionId`，本人这边没有新卡；把问题带进 `askOwner` 再交：收下，本人收到一张问题卡。状态不是“等本人决定”的报告不受影响（`test/supervisor-code.test.ts`）。
+11. 把一件长任务的每日唤醒上限设成 2：让一轮跟进失败（跟进的 AI 排不上队，或没交报告），当天次数不增加；跑成两轮后，定时检查发现新进展也不再起新的一轮，进度卡写“今天的 2 轮跟进用完了，零点以后接着跟进”，多一个“现在跟进一轮”，并新发一条（一天一次）。点这个按钮，或在话题里说一句、回答它的问题：马上跑一轮。暂停着的任务点不动，提示先点继续（`test/supervisor.test.ts`）。
 
 ### 助手自己的改动与进化页
 
@@ -4812,9 +4831,14 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 补写的 30 天窗口 | 31 天前的页面阅读、记忆作答召回和引用不占优先级；近 30 天记录计数，页面日期边界含当天 | test/asks-backfill.test.ts |
 | 手动多批补写与预览 | wiki asks-backfill 与兼容入口 asks backfill 支持 --limit 对象总数（默认 20），5 最多补 5 个、25 分 20＋5，每日只剩一批时截为 20 个；dry-run 同口径列候选且无写入；临时服务等完所有批次；常驻服务和临时服务下，一次 Ctrl+C 同时取消运行中和排队批次；常驻服务带令牌、默认并发 2 时，21 和 41 个对象分别验证两批全在运行、两批运行一批排队，CLI 在取消后退出 | test/asks-cli.test.ts（假 ACP）、test/asks-backfill.test.ts；核对 site/features/wiki.md、site/guide/cli.md 与 asks.md 的命令、对象总数及近 30 天口径 |
 | 现有 HTTP 编辑接口保存问法 | 页面 meta.asks 与记忆 asks 往返可读；页面 replaceAsks 显式清空，更正记忆省略时继承，PATCH 可清空 | test/asks-http.test.ts |
+| 只改问法的 HTTP 接口 | `PUT /api/wiki/:space/asks/*` 支持多层 slug，`PUT /api/memories/:id/asks` 支持整组替换和清空，均返回修剪后的 `{ asks }`；长度、条数、Unicode、去重和标题排除沿用原规则，错误类型返回 400；写作者成功、只读者 403、不可见目标 404；审计记录调用者、对象和前后条数 | test/asks-http.test.ts |
+| 页面问法保留写入与复核状态 | 保存后正文、updated 与 pages.updated_at 不变，引用原件已变化时仍显示变化；不新增 page_writes、不新增后台运行；Git 多一次含“改问法”的提交；全文索引和问法向量行同步替换与清空 | test/asks-http.test.ts |
+| 手工改页后保存问法 | 文件已改标题、摘要、正文、链接、别名和引用，尚未同步时分别替换、追加问法；保存保留旧 hash，syncWiki 随后重建全部页面索引并保留新问法，再次同步不重复重建；已同步页面只改问法也不触发重建 | test/asks-store.test.ts |
+| 记忆问法保留正文向量与版本 | 保存后 created_by、复核时间、结论、复核者、说明及正文 embedding 不变；已有版本链保持、没有新增记忆；全文索引和问法向量行同步替换与清空 | test/asks-http.test.ts |
+| 补写状态缺行与待补总数 | 无 asks-backfill 行时 GET 返回关闭、每日 5 批、下次运行 null，读不建行；PUT 保存建行且后续读取保持配置；pending 只数可见空间、没有问法的页面和现行有效记忆，排除撤回、更正、未来生效及已过期记忆；查询计划使用部分索引；所有记忆类型均计入缺问法总数 | test/asks-settings-http.test.ts |
 | 网页看和改问法 | 演示数据（`node scripts/doc-screens.ts --serve`）打开“退款金额怎么算”：标题下列三条问法；点“改”加一条“太短”保存，提示“第 4 条太短”且不保存；改成合格的保存后刷新仍在。打开没有问法的页面，写作者看到“加一条”，只读成员看不到这一行。记忆页点“金额精度”的“问法”，加到 5 条后“加一条”变灰；保存后这条没有出现“有更早版本” | 人工；截图 `wiki-citations`、`memory` |
 | 搜索结果标出按问法命中 | 搜索面板输入“尾差 分摊”，“退款分摊”记忆一行下多出“按问法命中：分摊后差的一分钱给谁”，没有命中问法的结果行高不变 | 人工；截图 `search-hits` |
-| 设置里的补写问法 | 设置 → 检索与记忆 出现“给旧知识补写问法”，开关和“每天最多几批”（1–50，填大了按 50 存）保存后，定时任务里“补写问法”同步；成员看不到这张卡 | 人工；`#/settings?card=asks-backfill` |
+| 设置里的补写问法 | 设置 → 检索与记忆 出现“给旧知识补写问法”，无调度行也显示；有 pending 时显示“还有 N 个页面、M 条记忆没有问法”，0 也显示，无 pending 时省略这一行；开关和“每天最多几批”（1–50，填大了按 50 存）保存后，定时任务里“补写问法”同步 | test/web-asks.test.ts 验证请求与数量渲染；人工 `#/settings?card=asks-backfill` 验证宽窄屏与保存 |
 | 全文检索前后对比 | T2Retrieval 17,086 篇、前 100 问 nDCG@10 70.79 → 70.79；合成集 24 条改写问题 26.05 → 65.27，12 条标题对照 96.92 → 96.92 | scripts/eval-retrieval.ts、scripts/eval-asks.ts；口径见 evaluation.md |
 
 ## 检索记录与使用漏斗（学习闭环 B，2026-12-05）
@@ -4861,3 +4885,20 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | tt-17 | 管理页「标签页」打开再关掉“允许助手查看全部标签页”；“多久算没看”填 0 | 后台的设置跟着变；0 提示“填 1 到 3650 之间的整数”、不保存 | `chrome/e2e/tabs-ui.e2e.test.ts`、`tabs-view.test.ts` |
 | tt-18 | 收起来的、最近关掉的：展开一组，单个打开、× 删掉、改名、整组打开（新窗口 / 留一份）、删整组、清空最近关掉的 | 删整组和清空先确认；列表跟着后台变；关掉的按时间倒序，一次 50 条 | 收起和打开的后台行为在 `chrome/e2e/tab-tidy.e2e.test.ts`；界面看 `side-tabs-*-lists` 截图 |
 | tt-19 | 后台核对：重复关闭和找回、整组收起恢复组名颜色、假 omem 方案经界面消息应用、通道提案不执行且回 `pending`、每日 alarm、十二页恢复和撤销 | 都通过 | `chrome/e2e/tab-tidy.e2e.test.ts` |
+
+## 没搜到的问题回头核查（学习闭环 C）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 三种线索来源 | 整轮未打开、事项未完成/更正/补充、七天重复且全未打开；一轮合并，最多八条查询 | test/miss-scout.test.ts |
+| 去噪与限额 | 排除短查询、数字编号、裸 LogID/提交号/订单号、具体消息编号和整句文件名请求；保留 Node.js、config.json、message idempotency、消息ID规则、utf8mb4、oauth2、k8s、es2022 等技术问题；同人同空间同 hash 已有 covered/nothing 三十天不重排；每日六十条，失败事项和高频优先 | test/miss-scout.test.ts |
+| 知识缺口 | knowledge-gaps 接口仅本人可读；只列 nothing，含备注、次数、最近时间和当前事项结果，按次数和时间排序；排线索后才回扫的结果及后续更正同时进入核查材料、缺口接口和进化条目 | test/miss-scout.test.ts |
+| 第三个角色与手动入口 | 定时默认关；手动 limit 是线索总数，dry-run 无写入；每批十条、并行二、每日默认六批，配置可调 | test/miss-scout-runtime.test.ts |
+| AI 不可用 | 手动入口先检查 roleBlocked，输出其具体原因；不插入线索、不创建运行、不消耗每日线索名额；dry-run 仍可看候选 | test/miss-scout-runtime.test.ts |
+| 读写范围 | 同批只含同空间、同原提问人、同原运行范围的线索；核查读取原范围与当前权限的交集及相关空间，判库里缺前用 space="*" 查全部可读空间；跨空间答案交 covered，不补问法；空范围访客不排；失去线索空间权限时预览不列、执行直接 skipped，不消耗新批次或失败次数；其他原范围外读取仍拒绝，提名扩大受众仍待本人确认 | test/miss-scout-runtime.test.ts，假 ACP/MCP |
+| 问法和结论 | add_asks 必须带 lead；同空间且原提问人可读，单轮最多二十次；covered/nothing/not_knowledge/unclear、带草稿提名均落到对应线索 | test/miss-scout-runtime.test.ts，假 ACP/MCP |
+| 失败重排 | 正常结束未交结论累计 tries，两次跳过；失败/取消只累计 failures，五次才跳过 | test/miss-scout-runtime.test.ts |
+| 昨日学习摘要 | 按配置时区昨天的结论时间统计核查、实际补问法、提名和确认缺口；没有数据时不显示，skipped 不计，重复问法只计一次 | test/miss-scout-learning.test.ts、test/learning-digest.test.ts |
+| 进化接口 | search-miss 条目带 learning 查询、结论、备注、问法目标、提名与事项结果；仅实际补问法、提名、确认缺进入列表；待核查与无产出结论不计等本人决定或生效，无撤回或接着改动作 | test/miss-scout-learning.test.ts、test/evolution.test.ts |
+
+真实模型验收（2026-12-05）：Claude Code 核查两条虚构问题，使用 `space="*"` 搜索全部可读空间；无关联空间中的服务续期页面交 covered，缺少离线授权码续期资料的交 nothing。跨空间答案没有补问法或提名。自动回归仍使用假 ACP。

@@ -21,7 +21,7 @@ import { executionArgs, type Execution } from "./execution.ts";
 import type { App } from "../core/app.ts";
 import type { RoleName } from "../core/config.ts";
 import type { RuleTrigger } from "../rules/actions.ts";
-import { all, one, run, tx } from "../core/db.ts";
+import { all, one, run, tx, inTx } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
 import { findSpace, getSpace, listSpaces, relatedIds, relatedSpaces, updateSpace } from "../core/spaces.ts";
 import { json, sha256, newId, now, truncate, localStamp } from "../core/util.ts";
@@ -727,7 +727,7 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
     return first ? getRun(app, first.id) : null;
   };
   // Attachment parsing already holds a write transaction.
-  return app.db.isTransaction ? enqueue() : tx(app.db, enqueue);
+  return inTx(app.db) ? enqueue() : tx(app.db, enqueue);
 }
 
 /** How many sources one 整理 run reads; what is beyond waits for the next run of the space. */

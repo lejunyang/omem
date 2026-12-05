@@ -78,8 +78,9 @@ test("新文档等待握手，默认 inactive 不解除；无任务状态确认�
 test("握手超时与调用者取消都明确失败", async () => {
   vi.useFakeTimers(); const doc = new EventTarget(); vi.stubGlobal("document", doc);
   const gate = createHookGate();
-  const waiting = expect(gate.ready("POST")).rejects.toThrow("握手超时");
-  await vi.advanceTimersByTimeAsync(7000); await waiting;
+  const waiting = expect(gate.ready("POST")).rejects.toThrow("omem 扩展没响应，刷新页面后再试");
+  await vi.advanceTimersByTimeAsync(6999); expect(gate.initialized()).toBe(false);
+  await vi.advanceTimersByTimeAsync(1); await waiting;
   const abort = new AbortController(); const cancelled = expect(gate.ready("POST", abort.signal)).rejects.toThrow("停止");
   abort.abort(new Error("停止")); await cancelled;
 });
@@ -162,4 +163,13 @@ test("登记之前的内部错误也带任务 epoch 回传，手动请求不报�
   doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify({ ...inactiveGate(), active: true, epoch: "task" }) }));
   gate.failure(new Error("正文读取失败"));
   expect(failures).toEqual([{ epoch: "task", error: expect.stringContaining("正文读取失败") }]);
+});
+
+test("尚在等握手的旧写请求离开文档即失败，BFCache 确认不让它继续发送", async () => {
+  const doc = new EventTarget(); vi.stubGlobal("document", doc); const gate = createHookGate();
+  const waiting = expect(gate.ready("PUT")).rejects.toThrow("原文档已离开");
+  window.dispatchEvent(new Event("pagehide")); await waiting;
+  expect(gate.initialized()).toBe(false);
+  doc.dispatchEvent(new CustomEvent(GATE_STATE, { detail: JSON.stringify({ ...inactiveGate(), documentId: "restored" }) }));
+  expect(gate.ready("PUT")).toBeUndefined();
 });

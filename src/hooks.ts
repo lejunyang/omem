@@ -1,3 +1,4 @@
+import { one } from "./core/db.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import type { App } from "./core/app.ts";
@@ -79,7 +80,7 @@ export function captureCodexNotify(app: App, payload: { type?: string; cwd?: str
   const turns: Turn[] = [...(payload["input-messages"] ?? []).map((text) => ({ role: "user" as const, text, at })), ...(payload["last-assistant-message"] ? [{ role: "assistant" as const, text: payload["last-assistant-message"], at }] : [])];
   if (!turns.length) return null;
   const uri = `agent:codex:${key}`;
-  const prev = app.db.prepare("select text from sources where space_id = ? and uri = ? and deleted_at is null").get(spaceId, uri) as { text: string } | undefined;
+  const prev = one(app.db, "select text from sources where space_id = ? and uri = ? and deleted_at is null", spaceId, uri) as { text: string } | undefined;
   return upsertSource(app, {
     spaceId,
     kind: "chat",
