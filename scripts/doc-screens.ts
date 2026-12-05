@@ -1472,7 +1472,7 @@ run(app.db, "update items set updated_at = ? where id = ?", ago(0, 6), ticketLin
   }
 }
 
-// ---- 搭档 · 帮查 (docs/v2/pairing.md): the data page's block, and one answer with the line under it --
+// ---- Pair · 帮查 (docs/v2/pairing.md): the data page's block, and one answer with the line under it --
 // The month's ask runs above are ordinary turns; the partner was switched on twelve days ago and ran
 // beside most of them since. Notes in every state, a few 查完再发 waits, and some rounds without usage.
 let pairThread = "";
@@ -1507,7 +1507,7 @@ let pairThread = "";
   pairThread = th.id;
   const turn = createRun(app, { kind: "ask", lane: th.id, spaceId: "shop", title: "满减券订单部分退款怎么分摊", input: { conversationId: th.id } });
   const scout = createRun(app, { kind: "pair-scout", lane: `pair:${th.id}`, spaceId: "shop", parentId: turn.id, title: "帮查：满减券订单部分退款怎么分摊", input: { conversationId: th.id, deliver: "followup" } });
-  const later = createRun(app, { kind: "pair-followup", lane: th.id, spaceId: "shop", parentId: turn.id, title: "核对搭档补查", input: { conversationId: th.id, pairing: scout.id } });
+  const later = createRun(app, { kind: "pair-followup", lane: th.id, spaceId: "shop", parentId: turn.id, title: "核对 Pair 补查", input: { conversationId: th.id, pairing: scout.id } });
   const started = Date.now() - 40 * 60_000;
   const at = (s: number) => new Date(started + s * 1000).toISOString();
   run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at(0), at(0), at(52), turn.id);
@@ -2236,7 +2236,7 @@ let demoEval = "";
     supervise: { use: ["strong"], deny: [], order: "fixed", strict: true, said: [] },
   } };
   app.config.agents.roles = { ...app.config.agents.roles, summarizer: "antigravity" };
-  // 搭档 · 帮查 switched on (shot settings-pairing); nothing asks during the shots, so it never runs.
+  // Pair · 帮查 switched on (shot settings-pairing); nothing asks during the shots, so it never runs.
   app.config.pairing.scout = { ...app.config.pairing.scout, enabled: true, channels: ["web", "lark-p2p", "lark-group"] };
   saveConfig(app.config, home);
   const label = (ai: { profile: string; model?: string; effort?: string }) => [ai.profile, ai.model, ai.effort].filter(Boolean).join(" · ");
@@ -2538,10 +2538,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "ask-question", path: `/ask/${decide.id}` },
   { name: "ask-form", path: `/ask/${rollout.id}`, prepare: async (p) => { await p.waitForTimeout(800); await p.getByText("先灰度 10%").click(); await p.getByText("逐条确认退款规则").scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: "ask-long-turn", path: `/ask/${longTurn.id}`, prepare: async (p) => { await p.waitForTimeout(1200); } },
-  // 搭档 · 帮查: the line under an answer and the 补充 that followed; its card in 自检与复盘; its block on the data page.
+  // Pair · 帮查: the line under an answer and the 补充 that followed; its card in 自检与复盘; its block on the data page.
   { name: "ask-pairing", path: `/ask/${pairThread}`, prepare: async (p) => { await p.waitForTimeout(1200); } },
   { name: "settings-pairing", path: "/settings?card=pairing", prepare: async (p) => { await p.waitForTimeout(1000); } },
-  { name: "insights-pairing", path: "/insights?tab=omem", space: "personal", prepare: async (p) => { await p.getByRole("heading", { name: "搭档 · 帮查" }).scrollIntoViewIfNeeded(); await p.waitForTimeout(1500); await p.getByRole("heading", { name: "搭档 · 帮查" }).evaluate((el) => el.scrollIntoView({ block: "start" })); await p.waitForTimeout(600); } },
+  { name: "insights-pairing", path: "/insights?tab=omem", space: "personal", prepare: async (p) => { await p.getByRole("heading", { name: "Pair · 帮查" }).scrollIntoViewIfNeeded(); await p.waitForTimeout(1500); await p.getByRole("heading", { name: "Pair · 帮查" }).evaluate((el) => el.scrollIntoView({ block: "start" })); await p.waitForTimeout(600); } },
   { name: "ask-view", path: `/ask/${rollout.id}`, prepare: async (p) => { await p.waitForTimeout(800); await p.locator(".ui-view").first().scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: "ask-page", path: `/ask/${proto.id}`, prepare: async (p) => { await p.waitForTimeout(1500); await p.locator(".ui-page").scrollIntoViewIfNeeded(); await p.waitForTimeout(500); } },
   { name: "plugin-english", path: `/plugin/english?session=${tutor.conversationId}`, prepare: async (p) => { await p.waitForTimeout(1500); } },

@@ -12,15 +12,28 @@ export const pairingSql = `with turns as materialized (
 ), scouts as materialized (
   select s.id,s.parent_id,s.input,s.output from turns t cross join runs s indexed by runs_parent
     on s.parent_id=t.id where s.kind='pair-scout'
-), notes as materialized (
+), check_runs as materialized (
+  select c.id,c.parent_id,c.status,c.input,c.output from turns t cross join runs c indexed by runs_parent
+    on c.parent_id=t.id where c.kind='pair-check'
+), check_rows as materialized (
+  select c.*,r.status run_status from check_runs r cross join pair_checks c indexed by pair_checks_check on c.check_run_id=r.id
+), check_stats as (
+  select check_run_id,run_status,count(*) items,sum(case when result='no' then 1 else 0 end) gaps,
+    max(changed) changed from check_rows group by check_run_id,run_status
+), check_distribution as (select item,count(*) n from check_rows where result='no' group by item),
+check_held as (select json_extract(output,'$.pairing.checkHoldMs') ms from check_runs
+  where json_extract(input,'$.deliver')='hold' and json_type(output,'$.pairing.checkHoldMs') in ('integer','real')),
+check_ordered as (select ms,row_number() over(order by ms) pos,count(*) over() total from check_held),
+readers as (select id,'scout' component from scouts union all select id,'check' component from check_runs),
+notes as materialized (
   select n.state,n.opened,n.cited,n.changed from scouts s cross join pair_notes n indexed by pair_notes_scout on n.scout_run_id=s.id
 ), states as (select state,count(*) n from notes group by state),
 held as (select json_extract(output,'$.pairing.holdMs') ms from scouts
   where json_extract(input,'$.deliver')='hold' and json_type(output,'$.pairing.holdMs') in ('integer','real')),
 ordered as (select ms,row_number() over(order by ms) pos,count(*) over() total from held),
 usage as materialized (
-  select e.run_id,json_extract(e.data,'$.input') i,json_extract(e.data,'$.output') o,json_extract(e.data,'$.cached') c
-  from scouts s left join run_events e on e.run_id=s.id and e.seq=(
+  select s.component,e.run_id,json_extract(e.data,'$.input') i,json_extract(e.data,'$.output') o,json_extract(e.data,'$.cached') c
+  from readers s left join run_events e on e.run_id=s.id and e.seq=(
     select max(seq) from run_events indexed by progress_tokens where run_id=s.id and type='usage'
       and json_type(data,'$.input')='integer' and json_type(data,'$.output')='integer')
 )
@@ -33,15 +46,34 @@ select (select count(distinct parent_id) from scouts) withPair,
   (select count(*) from held) holdRounds,
   (select avg(ms) from ordered where pos in ((total+1)/2,(total+2)/2)) medianMs,
   (select max(ms) from held) maxMs,
-  (select count(run_id) from usage) reported,
-  (select count(*)-count(run_id) from usage) missing,
-  (select coalesce(sum(i),0) from usage) inputTokens,
-  (select coalesce(sum(o),0) from usage) outputTokens,
-  (select sum(c) from usage) cachedTokens`;
+  (select count(run_id) from usage where component='scout') reported,
+  (select count(*)-count(run_id) from usage where component='scout') missing,
+  (select coalesce(sum(i),0) from usage where component='scout') inputTokens,
+  (select coalesce(sum(o),0) from usage where component='scout') outputTokens,
+  (select sum(c) from usage where component='scout') cachedTokens,
+  (select count(distinct parent_id) from check_runs) checkRounds,
+  (select count(*) from check_stats where run_status='done' and items=5) checkCompleted,
+  (select count(*) from check_stats where run_status='done' and items=5 and gaps=0) checkPassed,
+  (select count(*) from check_rows where result='no') checkGaps,
+  (select count(*) from check_rows where result='no' and severity='must') checkMust,
+  (select json_group_object(item,n) from check_distribution) checkDistribution,
+  (select count(*) from check_stats where changed is not null) checkRevised,
+  (select count(*) from check_stats where changed=1) checkChanged,
+  (select count(*) from check_held) checkHoldRounds,
+  (select avg(ms) from check_ordered where pos in ((total+1)/2,(total+2)/2)) checkMedianMs,
+  (select max(ms) from check_held) checkMaxMs,
+  (select count(run_id) from usage where component='check') checkReported,
+  (select count(*)-count(run_id) from usage where component='check') checkMissing,
+  (select coalesce(sum(i),0) from usage where component='check') checkInputTokens,
+  (select coalesce(sum(o),0) from usage where component='check') checkOutputTokens,
+  (select sum(c) from usage where component='check') checkCachedTokens`;
 
 type Row = { withPair: number; withoutPair: number; total: number; accepted: number; adopted: number; states: string;
   holdRounds: number; medianMs: number | null; maxMs: number | null; reported: number; missing: number;
-  inputTokens: number; outputTokens: number; cachedTokens: number | null };
+  inputTokens: number; outputTokens: number; cachedTokens: number | null; checkRounds: number; checkCompleted: number; checkPassed: number;
+  checkGaps: number; checkMust: number; checkDistribution: string; checkRevised: number; checkChanged: number;
+  checkHoldRounds: number; checkMedianMs: number | null; checkMaxMs: number | null; checkReported: number;
+  checkMissing: number; checkInputTokens: number; checkOutputTokens: number; checkCachedTokens: number | null };
 export async function pairingInsights(app: App, from: string, to: string) {
   const [r] = await readProcess(app).request<Row[]>({ op: "sql", sql: pairingSql, params: [from, to] });
   const counts = JSON.parse(r.states) as Record<string, number>;
@@ -49,9 +81,17 @@ export async function pairingInsights(app: App, from: string, to: string) {
     const count = counts[state] ?? 0;
     return [state, { count, share: r.total ? count / r.total : null }];
   }));
-  return { from, to, rounds: { withPair: r.withPair, withoutPair: r.withoutPair },
+  const distribution = JSON.parse(r.checkDistribution) as Record<string, number>;
+  const checks = { rounds: r.checkRounds, completed: r.checkCompleted, passed: r.checkPassed,
+    passRate: r.checkCompleted ? r.checkPassed / r.checkCompleted : null,
+    gaps: r.checkGaps, must: r.checkMust, mustShare: r.checkGaps ? r.checkMust / r.checkGaps : null,
+    byItem: Object.fromEntries([1, 2, 3, 4, 5].map(item => { const count = distribution[item] ?? 0; return [item, { count, share: r.checkGaps ? count / r.checkGaps : null }]; })),
+    revised: r.checkRevised, changed: r.checkChanged, changeRate: r.checkRevised ? r.checkChanged / r.checkRevised : null,
+    hold: { rounds: r.checkHoldRounds, medianMs: r.checkMedianMs, maxMs: r.checkMaxMs },
+    usage: { input: r.checkInputTokens, output: r.checkOutputTokens, cached: r.checkCachedTokens, reported: r.checkReported, missing: r.checkMissing } };
+  return { from, to, checks, rounds: { withPair: r.withPair, withoutPair: r.withoutPair },
     notes: { total: r.total, accepted: r.accepted, adopted: r.adopted, adoptionRate: r.accepted ? r.adopted / r.accepted : null, states },
     hold: { rounds: r.holdRounds, medianMs: r.medianMs, maxMs: r.maxMs },
     usage: { input: r.inputTokens, output: r.outputTokens, cached: r.cachedTokens, reported: r.reported, missing: r.missing },
-    retentionDays: 90, note: "按普通回答轮的开始日期计；采纳指打开、引用或补答改变回答，分母为接收的提醒。仅列同期数量，不作因果结论。提醒保留 90 天。" };
+    retentionDays: 90, note: "按普通回答轮的开始日期计；采纳指打开、引用或补答改变回答，分母为接收的提醒。仅列同期数量，不作因果结论。提醒与清单保留 90 天；通过率以成功结束且仍留有五项完整清单的检查为分母；缺口与改答按留存清单统计。失败运行保留轮数与用量。" };
 }
