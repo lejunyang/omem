@@ -11,7 +11,8 @@ import { DOUBAO_SCOPES, saveDoubaoToken } from "../src/agents/doubao.ts";
 import { closeVault, storeConnection } from "../src/auth/vault.ts";
 import { setFeatureOff } from "../src/auth/connections.ts";
 import { downReason, noteFailure } from "../src/agents/capacity.ts";
-import { noteRateLimit } from "../src/agents/quota.ts";
+import { loadAvoid, noteRateLimit, refreshQuota } from "../src/agents/quota.ts";
+import { declarePluginBackends, registerPluginBackends } from "../src/agents/catalog.ts";
 import { receive } from "../src/agents/inbox.ts";
 import { runEvents, waitForRun } from "../src/agents/runs.ts";
 import { breakdownKind, isBackendDown, runRole } from "../src/agents/runner.ts";
@@ -369,6 +370,47 @@ describe("moving on when a backend breaks down", () => {
     } finally {
       releaseAll();
       server.close();
+    }
+  }, 60_000);
+
+  it.each([
+    { next: "cold", expected: "cold" },
+    { next: null, expected: "hot" },
+    { next: "unavailable", expected: "hot" },
+  ])("uses a low-load fallback after the healthy primary crashes (next: $next)", async ({ next, expected }) => {
+    const home = mkdtempSync(join(tmpdir(), "omem-load-fallback-"));
+    const loadSource = "sample-load:backend";
+    declarePluginBackends("sample-load", "示例负载", [{ id: "backend", name: "示例", command: process.execPath, quota: {
+      command: process.execPath, args: ["-e", "console.log(process.env.SAMPLE_LOAD)"], soft: true,
+      mapping: { items: ["models"], model: ["id"], usedPercent: ["usage"], resetsAt: ["reset"], resetUnit: "seconds", windowMinutes: 1440, loadPercent: ["load"] },
+    } }]);
+    const unregister = registerPluginBackends("sample-load");
+    const loadEnv = { FAKE_MODE: "thread", FAKE_LEGACY: "1", SAMPLE_LOAD: JSON.stringify({ models: [{ id: "m1", load: 133 }, { id: "m2", load: 10 }] }) };
+    const hot = { ...fakeAgent("hot"), source: loadSource, env: loadEnv };
+    const cold = { ...fakeAgent("cold"), source: loadSource, model: "m2", env: loadEnv };
+    writeFileSync(join(home, "config.json"), JSON.stringify({ agents: {
+      default: "primary", routing: { automatic: false },
+      fallback: [{ profile: "hot" }, ...(next ? [{ profile: next }] : [])],
+      capacity: { limits: next === "unavailable" ? [{ profile: next, max: 0 }] : [] },
+      profiles: [fakeAgent("primary", { FAKE_DIE: "1" }), hot, cold, fakeAgent("unavailable")],
+    } }));
+    const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+    try {
+      const profile = allProfiles(app.config).find(p => p.id === "hot")!;
+      await refreshQuota(app, profile, 0);
+      expect(loadAvoid(app, profile)).toContain("133%");
+      const { runId } = await receive(app, { channel: "web", chatId: "load-fallback", text: "你好", mergeMs: 0 });
+      const result = await waitForRun(app, runId!);
+      expect(result.error).toBeNull();
+      expect(result.profileId).toBe(expected);
+      const failovers = runEvents(app, runId!).flatMap(e => e.type === "status" && (e.data as { failover?: unknown }).failover ? [e.data] : []);
+      expect(failovers).toHaveLength(1);
+      expect(failovers[0]).toMatchObject({ failover: { from: "primary · m1", to: `${expected} · ${expected === "cold" ? "m2" : "m1"}` } });
+    } finally {
+      releaseAll();
+      await server.close();
+      unregister();
+      declarePluginBackends("sample-load", "示例负载", []);
     }
   }, 60_000);
 

@@ -225,6 +225,17 @@ web_research 接入四家提供方，任务编号与预算预留先落本机表�
 
 实现入口为 `src/evals/pairing.ts`、`run.ts`，工具回传接在 `src/agents/tools.ts` 的回放视图。假 ACP 验证见 `test/eval-pairing.test.ts`，时间与冻结范围沿用回放测试。配置例子、成本口径和后续交卷检查入口见 `docs/v2/evals.md`；网页配置与真实模型另验。
 
+## 2026-12-05：软额度和模型负载一起决定换不换模型
+
+从 `src/agents/quota.ts` 的 `loadOf`、`loadAvoid`、`quotaPressure` 读起。额度命令的声明多了 `soft` 和负载字段映射（`quota-command.ts`），TraeX 的目录条目两样都写了。负载按模型存在额度快照里、单独记读取时间，默认 3 分钟内算数；`refreshLoads` 在选型、角色运行和对话每轮之前刷新候选。`chooseAI` 复用实际参与决策的组成员刷新负载，再生成状态说明；未限定 `use` 的自定义组和 `use` 指定组都覆盖，回归在 `test/quota-command.test.ts`。
+
+- **软额度用完**：负载低于 `softQuotaLoadBelow`（80）照常用，否则按“额度快用完”排后。硬额度不受影响。
+- **负载过高**：不低于 `loadAvoidAbove`（100）时，`acquire`、`profilesFor`、`chooseAI`、`runRole`、对话首选和故障后的备选链都把它排到低负载备选后面，点名的也让，原因写进换模型提示和选型记录。`capacity.ts` 的 `pressureRank` 共用额度、负载和故障的先后；对话后面没有可用低负载候选时仍用高负载模型。两类对话回归在 `test/choose-ai.test.ts`。
+- **排队冷却**：`capacity.ts` 的 `downReason` 只认晚于这次超时的负载读数，低了就解除，仍高就延长 15 分钟。
+- **只看额度的地方**：`quotaPressure` 多了 `plan` 字段，组里 `quota: ok` 的项和成员借用本人登录只看它。
+
+额度视图多了 `soft`、`loads`、`loadReadAt`、`loadStale`，规则先后写在 `docs/v2/ai-models.md`，测试在 `test/quota-command.test.ts`。
+
 ## 2026-12-05：跟进每天的轮数，失败的不算，本人发起的不受限
 
 - **出过的事**：一件研究的跟进一天 41 轮（其中 6 轮失败，多是跟进的 AI 排队超时），撞上每日 40 次的上限，下一轮排到零点；这期间交办的问题没人答，本人也没有办法叫它一轮。
