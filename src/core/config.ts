@@ -480,6 +480,36 @@ export const supervisorAiSchema = z.object({
 export const sessionOthersSchema = z.enum(["follow", "material", "separate"]);
 export type SessionOthers = z.infer<typeof sessionOthersSchema>;
 
+const scoutLimits = (batch: number) => z.object({
+  /** 一次核查运行交多少条线索。 */
+  batch: z.number().int().min(1).max(50).default(batch),
+  /** 一天最多几次核查运行；0 是停掉。 */
+  perDay: z.number().int().min(0).max(500).default(60),
+  /** 同时最多几次。 */
+  parallel: z.number().int().min(1).max(8).default(3),
+}).default(() => ({ batch, perDay: 60, parallel: 3 }));
+export const distillLimitsSchema = z.object({
+  writing: z.object({
+    /** 一天最多几批写作；0 是停掉。 */
+    runsPerDay: z.number().int().min(0).max(200).default(8),
+    /** 一批最多几条提名（页面、经验、查法、工作文件）。 */
+    batch: z.number().int().min(1).max(50).default(10),
+    /** 口径类一批最多几条。 */
+    dataBatch: z.number().int().min(1).max(100).default(25),
+    /** 一批最多写几个页面，多出来的留给下一批。 */
+    pagesPerBatch: z.number().int().min(1).max(12).default(4),
+  }).default(() => ({ runsPerDay: 8, batch: 10, dataBatch: 25, pagesPerBatch: 4 })),
+  /** 按核查角色的运行类型：distill-scout 核查口径线索，file-scout 核查以前写的工作文件。 */
+  scouts: z.object({ "distill-scout": scoutLimits(20), "file-scout": scoutLimits(8) })
+    .default(() => ({ "distill-scout": { batch: 20, perDay: 60, parallel: 3 }, "file-scout": { batch: 8, perDay: 60, parallel: 3 } })),
+  /** 补提名：给以前的事回头提名。 */
+  backfill: z.object({
+    runsPerDay: z.number().int().min(0).max(100).default(6),
+    batch: z.number().int().min(1).max(50).default(15),
+  }).default(() => ({ runsPerDay: 6, batch: 15 })),
+});
+export type DistillLimits = z.infer<typeof distillLimitsSchema>;
+
 export const pairScoutSchema = z.object({
   enabled: z.boolean().default(false),
   deliver: z.enum(["hold", "followup"]).default("followup"),
@@ -958,7 +988,7 @@ export const configSchema = z.object({
     coverage: z.object({ nightly: z.number().int().min(0).default(3), perSpace: z.number().int().min(0).default(2) }).default(() => ({ nightly: 3, perSpace: 2 })),
     corrections: z.object({ sweep: z.number().int().min(0).default(15) }).default(() => ({ sweep: 15 })),
     questions: z.object({ nightly: z.number().int().min(0).default(20), expireDays: z.number().int().min(1).default(45) }).default(() => ({ nightly: 20, expireDays: 45 })),
-  }).default(() => ({ questions: { nightly: 20, expireDays: 45 }, coverage: { nightly: 3, perSpace: 2 }, corrections: { sweep: 15 } })),
+  }).default(() => ({ distill: distillLimitsSchema.parse({}), questions: { nightly: 20, expireDays: 45 }, coverage: { nightly: 3, perSpace: 2 }, corrections: { sweep: 15 } })),
   /** A reply that says nothing (only an intent, an acknowledgement, a way out) goes back to the agent once before it is posted (agents/reply-check.ts). */
   replies: z.object({
     check: z.boolean().default(true),
@@ -967,6 +997,11 @@ export const configSchema = z.object({
       enabled: z.boolean().default(true),
       afterHours: z.number().min(1).max(72).default(6),
       threshold: z.number().min(0).max(1).default(0.6),
+    /**
+     * 提名、核查和写作各自的批次上限（wiki/distill.ts）。默认值就是原来写死的数；
+     * 本人在 设置 → 检索与记忆 → “提名、核查与写作的批次” 里改。
+     */
+    distill: distillLimitsSchema.default(() => distillLimitsSchema.parse({})),
       /**
        * The sweep (agents/outcome-review.ts, docs/v2/reply-sweep.md): every answer a day old, up to `days`
        * days back, is read again by the role outcome-reviewer with its conversation, `batch` answers to a
