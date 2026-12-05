@@ -5,14 +5,17 @@ import { backOnly, pairedIn } from "../core/peers.ts";
 import { backOnline } from "../core/peer-back.ts";
 import { keyOf } from "../core/ai-keys.ts";
 import { pluginBackendStatus } from "./catalog.ts";
+import type { App } from "../core/app.ts";
+import { OWNER } from "../core/users.ts";
+import { doubaoTokenSource } from "./doubao-auth.ts";
 
 const available = new Map<string, boolean>();
 /** Look for the commands again (after an adapter was installed, upgraded or broke halfway: agents/adapter.ts). */
 export function forgetAvailability() {
   available.clear();
 }
-export function backendAvailable(profile: AgentProfile, home: string) {
-  if (profile.transport === "doubao") return doubaoTokenExists(home);
+export function backendAvailable(profile: AgentProfile, home: string, app?: App, userId = OWNER) {
+  if (profile.transport === "doubao") return app ? !!doubaoTokenSource(app, userId, profile) : doubaoTokenExists(home);
   // Whether the device still answers is the run's to find out; unpaired, it is gone.
   // One reached only over the connection it keeps here is there while that connection is.
   if (profile.peer) {

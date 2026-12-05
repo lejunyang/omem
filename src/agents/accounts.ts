@@ -1,3 +1,5 @@
+import { doubaoAuthorizationReason, doubaoTokenSource } from "./doubao-auth.ts";
+
 import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, readdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, sep } from "node:path";
@@ -283,6 +285,7 @@ export function isolationStatus(app: App) {
 export const MY_AI_ACCOUNTS = "omem 网页左下角的人员图标（账号页）里的「我的 AI 账号」";
 
 export function accountBlocked(app: App, userId: string, p: AgentProfile): string | null {
+  if (p.transport === "doubao") return null;
   if (!member(app, userId)) return null;
   const strict = app.config.agents.accountIsolation === "require";
   if (!SAFE_ID.test(userId)) return strict ? "这台机器不能隔离成员的运行：成员 ID 不适合作为账号目录" : null;
@@ -337,6 +340,7 @@ export async function remindOwnAiLogin(app: App, userId: string, p: AgentProfile
 }
 
 export function unisolatedReason(app: App, userId: string, p: AgentProfile): string | undefined {
+  if (p.transport === "doubao") return;
   if (accountOf(p) || !member(app, userId)) return;
   return isolationCapability(p).reason ?? (accountEntryFor(app, p) ? "这个后端借用本人的登录" : "这个后端沿用服务进程的环境");
 }
@@ -388,6 +392,9 @@ type AccountPlan<P> = { kind: "ready"; profile: P; reason?: string } | { kind: "
 
 /** Resolve before checking capacity. The owner's spent marks must not hide a member's own account. */
 export function memberAccountPlan<P extends AgentProfile>(app: App, userId: string, p: P, ownOnly = false, waitForLogin = false, use: MemberAccountUse | undefined = selectedMemberAccount(p)?.use): AccountPlan<P> {
+  if (p.transport === "doubao") return doubaoTokenSource(app, userId, p)
+    ? { kind: "ready", profile: p, reason: "使用自己的豆包云端授权" }
+    : { kind: "blocked", reason: doubaoAuthorizationReason(app, userId) };
   if (!isAiMember(app, userId)) return { kind: "ready", profile: p };
   const entry = accountEntryFor(app, p);
   const backend = sourceOf(p);

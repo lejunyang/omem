@@ -1,4 +1,10 @@
+import { doubaoAuthorizationReason, doubaoRunCredential } from "./doubao-auth.ts";
+import { runUser } from "./runs.ts";
+import { agentRunError } from "./types.ts";
+import type { DoubaoCredential } from "./doubao.ts";
+
 import type { App } from "../core/app.ts";
+import { one } from "../core/db.ts";
 import type { AgentProfile } from "../core/config.ts";
 import { credentialSucceeded } from "./credentials.ts";
 import { findAcpSession, runAcp } from "./acp.ts";
@@ -87,7 +93,10 @@ async function runOn(app: App, profile: AgentProfile, req: AgentRequest, emit: (
   if (profile.transport === "doubao" || profile.transport === "doubao-cli") {
     // Doubao keeps every conversation in the owner's account: a one-off turn's session is deleted
     // once the turn is over, failed or not (ACP agents do the same with session/delete).
-    const cleanup = await sessionCleanup(app, profile, req, emit);
+    const userId = req.runId ? runUser(app, req.runId) : req.userId ?? "owner";
+    const credential = profile.transport === "doubao" && !req.guest ? await doubaoRunCredential(app, userId, profile, req.signal) : null;
+    if (profile.transport === "doubao" && !credential) throw agentRunError(doubaoAuthorizationReason(app, userId), "unavailable");
+    const cleanup = await sessionCleanup(app, profile, { ...req, userId, doubaoAppId: credential?.appId }, emit);
     const discardAfterTurn = new Map<string, boolean>();
     const remember = (id: string) => {
       // A create receipt arriving after cancellation has no caller to retain the new session.
@@ -100,7 +109,7 @@ async function runOn(app: App, profile: AgentProfile, req: AgentRequest, emit: (
       emit(e);
     };
     try {
-      const r = await runDoubaoTurn(app, profile, req, track);
+      const r = await runDoubaoTurn(app, profile, req, track, credential ?? undefined);
       if (r.sessionId && r.sessionId !== req.resumeSessionId && !discardAfterTurn.has(r.sessionId)) remember(r.sessionId);
       return r;
     } finally {
@@ -112,12 +121,13 @@ async function runOn(app: App, profile: AgentProfile, req: AgentRequest, emit: (
   return runCli(profile, { ...req, app, prompt: sessionPrompt({ resumed: !!req.resumeSessionId }, req, req.prompt, emit), system: undefined }, emit);
 }
 
-async function runDoubaoTurn(app: App, profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => void): Promise<AgentResult> {
+async function runDoubaoTurn(app: App, profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => void, credential?: DoubaoCredential): Promise<AgentResult> {
   if (profile.transport === "doubao") {
-    const da = doubaoAppFor(app.home, profile, await doubaoApps(app.home, app.config));
+    const da = credential ? { appId: credential.appId, secret: "" } : doubaoAppFor(app.home, profile, await doubaoApps(app.home, app.config));
     if (!da) throw new Error("豆包需要一个绑定了 App Secret 的飞书应用（omem setup → 飞书机器人），再运行 omem doubao login 授权");
     if (req.mcp || Object.keys(req.extraMcp ?? {}).length) emit({ type: "status", text: "豆包在云端运行，用不了 omem 的工具；只按提示里给的材料回答" });
-    return runDoubao(profile, req, emit, { home: app.home, app: da });
+    const title = req.runId ? one<{ title: string }>(app.db, "select title from runs where id = ?", req.runId)?.title : undefined;
+    return runDoubao(profile, { ...req, app }, emit, { home: app.home, app: da, project: app.config.agents.doubao.project, title, credential });
   }
   if (Object.keys(req.extraMcp ?? {}).length) emit({ type: "status", text: "豆包 CLI 接不了额外的 MCP 服务器，只用 omem 的工具" });
   // The CLI requires its exact offered spelling, including spaces and capitalization.

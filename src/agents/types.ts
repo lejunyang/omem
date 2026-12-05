@@ -56,6 +56,8 @@ export type AgentRequest = {
   cwd: string;
   /** Run owning this turn, for cleanup that may outlive the process. */
   runId?: string | null;
+  userId?: string;
+  guest?: boolean;
   cleanup?: SessionCleanup;
   /** This turn's text. */
   prompt: string;
