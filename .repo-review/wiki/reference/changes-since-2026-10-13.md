@@ -2,8 +2,32 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-05
+updated: 2026-12-06
 ---
+
+## 2026-12-06：结束调研长任务后作废报告交回，其他报告继续交付
+
+结果交回入口先检查接收长任务。已结束或完成时，记录作废时间与原因，保留报告，不再排工作续轮或唤醒跟进助手，也不再计入长任务的在做项。其他交回异常按记录隔离，回滚本条唤醒，登记错误与 60 秒后的重试时间；旧记录等待重试期间，后面的报告继续交回。
+
+从 `src/web/research.ts`、`src/core/db.ts` 的最后一条迁移和 `src/agents/supervisor.ts` 的在做项查询读起。任务列表与详情接口新增 `deliveryCancelledAt`、`deliveryError`、`nextDeliveryAt`，含义见 `docs/v2/web-research.md`。回归在 `test/researcher.test.ts` 使用真实结束接口，在 `test/web-research.test.ts` 覆盖四条交回失败、重启恢复与重试。
+
+## 2026-12-05：调研角色与长任务入口
+
+researcher 按 research 技能调查，run_agent 可直接交办这个内置角色，工具与空间继承调用者的范围。/调研 创建长任务和首个调研轮，由既有跟进助手接手；最终报告只交回发起会话一次。异步服务交回时续原角色，保留权限范围，创建续轮才登记工作轮数。工作轮数或时长耗尽时，报告链接和停止原因持久交给跟进助手，由它汇总结果或申请预算；暂停期间保留结果。外部任务交回后退出在做项统计。报告链接使用网页的 hash 路由。
+
+从 `roles/researcher.md`、`src/web/command.ts`、`src/agents/jobs.ts` 读起；最终交回在 `src/agents/supervisor-report.ts`。网页设置、用量、任务详情与运行事件的字段在 `docs/v2/web-research.md` 的“网页接入清单”。回归见 `test/researcher.test.ts`、`test/web-research.test.ts` 和指令预算测试。
+
+## 2026-12-05：异步深度调研与恢复轮询
+
+web_research 接入四家提供方，任务编号与预算预留先落本机表。按索引每批最多 4 条轮询，重启后接着查；报告按固定 work/research 路径写原件，完成、失败、超时都交回发起会话或运行。工作空间与发起会话可不同：分别核验报告编辑权限、原运行和原会话的用户及访问范围。结果交回与标记在事务中登记，失败可重试。Gemini 复用 AI 提供方里的 Google 密钥。
+
+先读 `src/web/research.ts`，官方契约在 `src/web/providers/`，预算和接口见 `docs/v2/web-research.md`。Exa 用当前 Agent Runs 与固定 effort；Tavily 用最高 credits 预留。Gemini 按 $5 估算，实际账单可能更高。测试从 `test/web-research-providers.test.ts`、`test/web-research.test.ts` 读起。
+
+## 2026-12-05：外部搜索与读取第 1 期
+
+新增六个公开提供方适配器和 web_search / web_read。搜索按用途顺序选择，网络、限流、额度错误换下一个；明确指定时只调用它。拦词先拒绝，访客拿不到工具，成员按设置裁剪。正文上限 60,000 字符，没有正文提供方时复用 HTML 提取，不入库。
+
+设置与密钥 API 只给本人，密钥存 secrets；用量按 UTC 预留，本机次数和估算花费记录在 web_usage，运行记录增加 web 事件。先读 `src/web/service.ts`、`src/web/providers/`、`src/web/routes.ts`，接口与边界见 `docs/v2/web-research.md`。测试从 `test/web-providers.test.ts`、`test/web-search.test.ts` 读起。
 
 ## 2026-12-05：编码交办回到本人指定的 AI，不再一直沿用接手过的后端
 

@@ -60,6 +60,13 @@ async function loadImportFormats(app: App) {
 }
 
 decisionCommands(program, open);
+program.command("web").description("外部搜索提供方").command("test <provider>")
+  .description("用已填写的密钥搜一次或读取正文，计入用量")
+  .action(async (provider: string) => {
+    const app = open();
+    try { console.log(JSON.stringify(await (await import("./web/service.ts")).testWebProvider(app, provider), null, 2)); }
+    finally { app.db.close(); }
+  });
 
 asksBackfillCommand(program.command("asks").description("页面和记忆的检索问法").command("backfill"), open, runJob);
 
