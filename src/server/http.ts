@@ -4167,6 +4167,12 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const { insights, insightFilters } = await import("../insights/insights.ts");
     return insights(app, who(req), q(insightFilters, req.query));
   });
+  server.get("/api/insights/pairing", async (req) => {
+    const { normalizeFilters, insightFilters } = await import("../insights/insights.ts");
+    const { pairingInsights } = await import("../insights/pairing.ts");
+    const f = normalizeFilters(app, q(insightFilters.pick({ from: true, to: true }), req.query));
+    return pairingInsights(app, f.start, f.end);
+  });
   server.get("/api/insights/search-funnel", async (req) => {
     const { normalizeFilters, insightFilters } = await import("../insights/insights.ts");
     const { searchFunnel } = await import("../insights/search-funnel.ts");
