@@ -261,7 +261,7 @@ new AgentSideConnection(
           }
           return { stopReason: "end_turn" };
         }
-        const plan = JSON.parse(process.env.FAKE_EVAL_PLAN_FILE ? readFileSync(process.env.FAKE_EVAL_PLAN_FILE, "utf8") : process.env.FAKE_EVAL_PLAN ?? "{}") as { read?: string; calls?: { tool: string; args?: Record<string, unknown> }[]; commands?: string[][]; cite?: string; pair?: { read: string; delay?: number; workerDelay?: number; fail?: boolean } };
+        const plan = JSON.parse(process.env.FAKE_EVAL_PLAN_FILE ? readFileSync(process.env.FAKE_EVAL_PLAN_FILE, "utf8") : process.env.FAKE_EVAL_PLAN ?? "{}") as { read?: string; calls?: { tool: string; args?: Record<string, unknown> }[]; commands?: string[][]; cite?: string; pair?: { read: string; calls?: { tool: string; args?: Record<string, unknown> }[]; delay?: number; workerDelay?: number; fail?: boolean } };
         const message = /本人（[^）]*）：([^\n]*)/.exec(prompt.slice(prompt.lastIndexOf("# 本人新消息")))?.[1] ?? /# 任务\n\n([^\n]*)/.exec(prompt)?.[1] ?? "hello";
         const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
         const env = { ...process.env, ...Object.fromEntries(server.env.map((e) => [e.name, e.value])) } as Record<string, string>;
@@ -280,6 +280,7 @@ new AgentSideConnection(
             await call("pair_progress", {});
             if (plan.pair?.delay) await new Promise(r => setTimeout(r, plan.pair!.delay));
             if (plan.pair?.fail) throw new Error("fake scout failed");
+            for (const c of plan.pair?.calls ?? []) await call(c.tool, c.args ?? {});
             if (plan.pair?.read) {
               await call("read_source", { source: plan.pair.read });
               const note = await call("pair_note", { ref: `src:${plan.pair.read}`, why: "用新做法回答", quote: "新做法" });

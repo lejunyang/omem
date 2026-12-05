@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：评测帮查与工作轮各自消费录像、记录冻结材料
+
+帮查与工作轮继续共用提问时刻、检索缓存和可读材料。帮查单独创建录像回放和冻结包视图，录像未命中、答案消费顺序与冻结材料使用记录各自计算，工作轮结果和判分提示只包含工作轮自己的读取记录。
+
+从 `src/evals/run.ts` 的 `runArm` 读起。`test/eval-pairing.test.ts` 用假 ACP 覆盖未录制的 `read_profile`、同参数的两份录像答案与帮查独自读取冻结原件；配置与结果口径见 `docs/v2/evals.md`。
+
 ## 2026-12-05：评测集对比独立帮查，查完再判最终回答
 
 评测配置新增 off / scout 与独立帮查 AI，CLI 使用 `pairing` / `pair-ai`，API 使用 `pairing.mode` / `pairing.ai`。默认单助手重答保留原有结果字段。
