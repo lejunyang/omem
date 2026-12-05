@@ -61,6 +61,16 @@ Wiki 写作者、两个 scout 和 dreamer 可用 add_asks 补已有知识的问�
 
 现有页面与记忆 HTTP 编辑接口支持 asks，页面用 replaceAsks 显式替换；读取返回已保存问法，搜索可返回 matchedAsk 供界面提示。存储、接口和界面配合见 docs/v2/asks.md。公开集前 100 问全文 nDCG@10 70.79 → 70.79；合成集 24 条改写问题 26.05 → 65.27，标题对照不变，口径见 docs/v2/evaluation.md。
 
+## 记忆查询只为记录的前十条记打开（2026-12-05）
+
+- **统计口径**：`recall(query)` 返回的记忆仍最多二十条，只对写进检索记录的前十条记打开。第十一条起不再增加 `opened_other`，也不归到更早的检索；无查询的目录浏览仍逐条记打开。
+- **从哪读起**：`src/agents/tools.ts` 的 `recall`；`test/search-log-recall.test.ts` 验证二十条正文、前十记录与打开、结果外计数为零，以及无查询浏览的打开记数。
+
+## 成员读到正文也计入检索打开（2026-12-05）
+
+- **打开统计**：`read_source` 在权限核对和群历史过滤后统一记打开。可读全部历史的群聊和借阅文档进入使用统计；请求区间全被挡时仍提前返回。
+- **从哪读起**：`src/agents/tools.ts` 的 `read_source`；`test/search-log-source-read.test.ts` 覆盖三种群历史范围、借阅文档、最近匹配归属与未打开候选统计。
+
 ## 插件上报的网页（2026-12-05）
 
 - **插件卡片**：`web/src/components/PluginTelemetry.vue` 在 设置 → 插件 的卡片正面常显一行上报状态（级别、域、范围、24 小时交出 / 失败 / 丢弃），内容级别带“含会话内容”标记；“上报设置”展开授权，每次改动整份 `PUT /api/plugins/:id/telemetry`。升到内容级、重新打开内容级或多勾类别时先 `confirmDialog`，再带 `confirmContent: true`；服务端仍返回 400 时把原因写在设置下面。信任弹窗的权限清单加了声明（`lib/telemetry.ts` 的 `declaredLine`）。
@@ -73,6 +83,32 @@ Wiki 写作者、两个 scout 和 dreamer 可用 add_asks 补已有知识的问�
 - **做了什么**：新增纯函数 `toOtlp` 与 `OTLP_ATTRIBUTES`，SDK 主入口和 `/server` 都导出。运行结束、工具调用成 span，日志与内容保留 AnyValue，服务采样按字段含义成 gauge 或 delta sum；未知类型成 log。
 - **从哪读**：`packages/plugin-sdk/otlp.ts`；映射与属性表在 `docs/v2/plugins.md` 的“转成 OTLP/HTTP JSON”，用例在 `test/plugin-otlp.test.ts`。
 - **待做前提**：`telemetry-http` 按默认停用要求暂停。当前内置插件默认启用、直接在宿主运行，清单不允许带连字符的 id，settings 没有密钥字段；`sendsTo` 不跟随 url 设置变化。说明见同页“telemetry-http 的实现前提”。
+
+## 记忆查询按最终返回补齐检索记录（2026-12-05）
+
+- **记录时机**：`recall(query)` 完成权限、回放视图、目录、标签、主题、档案过滤和截断后写一行 `search_log`，仅保留实际返回前十条及原命中的分数和途径。筛完为空也记一行，无查询的目录浏览不计检索。
+- **使用统计**：先记命中再记前十条已打开，记忆归到这次召回；第十一条起仍返回，不计结果外读取，无查询浏览继续逐条记打开；只用 recall 的回答进入记忆漏斗和首次命中表，旧记忆不再被列成从没搜到。查询使用 recall 的规范化结果，空间沿用该次查询范围。
+- **从哪读起**：`src/agents/tools.ts` 的 recall；`test/search-log-recall.test.ts` 覆盖最终筛选、成员权限、前十排名、打开归属、空结果和失败隔离，假 ACP/MCP 覆盖引用回填与漏斗。
+
+## 检索记录跟随调用者最终可见结果（2026-12-05）
+
+- **记录时机**：从 `src/search/search.ts` 出口移到 `src/agents/tools.ts` 的 `search` 工具最终列表。成员能力过滤和 reader 补检索合并后，一次工具调用只记一行，隐藏的页面和记忆不进入 `search_log` 或 `search_seen`。
+- **空间与排序**：记录实际返回前十条的顺序，空间数取主检索与 reader 补检索范围的并集。底层检索的运行诊断仍照常记录。
+- **验证入口**：`test/search-log-members.test.ts` 覆盖权限过滤、reader 合并、返回条数限制和打开归属；`test/search-log.test.ts` 覆盖假 ACP/MCP 与记录失败隔离。
+
+## 原件打开记录统一入口（2026-12-05）
+
+- **打开归属**：`src/agents/tools.ts` 的 `read_source` 先生成借用群身份可见的正文，再经过唯一的 `recordSearchOpen` 调用。普通阅读和通过权限核对的借用身份阅读均在返回正文时记录，包含全部群历史、部分可见行和借阅文档。
+- **沿用的边界**：请求区间全被历史起点挡住、重答和影子运行不记录。
+- **验证入口**：`test/search-log-source-read.test.ts` 通过成员上下文验证四种借用身份阅读；`test/search-log.test.ts` 覆盖普通原件、页面、记忆打开与引用回填。
+
+## 回答类检索记录、知识使用漏斗与未打开候选（2026-12-05）
+
+- **记录**：`search_log` 记回答类检索前十结果、打开和引用，按运行内存归属；失败只警告，小时清理30天前明细。`search_seen` 保留各引用的首次命中，两张表为本机表；页面补首次写成时间，旧页以迁移时更新时间起算。
+- **统计**：`GET /api/insights/search-funnel` 按可见空间返回页面、有效记忆、口径工作文件的漏斗与最多50条旧知识清单；成员期间使用只计自己的检索。本人专用 `search-misses` 返回未打开次数、占比、整轮数和候选，结果经 `reply_outcomes.task_id` 对上回扫任务；`reply_tasks.run_id` 是回扫运行。
+- **摘要与界面**：早上“学到了什么”加配置时区的昨日未打开占比和旧页面未搜到数量，缺数据省略。数据页已有字段保留，新增漏斗和指标；旧知识清单与候选界面待接。
+- **从哪读起**：`src/search/search-log.ts`；检索出口 `src/search/search.ts`，打开 `src/agents/tools.ts`，回答提取 `src/sources/cites.ts` / `src/agents/threads.ts`，收尾 `src/agents/runs.ts`，统计 `src/insights/search-funnel.ts`，摘要 `src/insights/learning-digest.ts`。做法和返回结构见 `docs/v2/learning-loop.md` 的 B。
+- **验证**：`test/search-log.test.ts` 用假的 ACP/MCP 跑搜索、打开和引用；`test/search-log-insights.test.ts` 验口径、权限、六万次检索的耗时；`test/search-log-digest.test.ts` 验本地昨日边界。
 
 ## 整理标签页复用通用的受限运行参数（2026-12-05）
 

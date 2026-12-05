@@ -1,3 +1,4 @@
+import { recordSearch, recordSearchOpen } from "../search/search-log.ts";
 import { argNamesText, checkArgNames, issuesText, meant } from "./tool-args.ts";
 import { isHostBug, noteToolBug } from "../core/tool-bugs.ts";
 import { checkSupervisorBasis, createWorkerAsk, longTaskForRun } from "./supervisor-code.ts";
@@ -661,9 +662,10 @@ def({
   handler: async (ctx, a) => {
     const onBranch = a.branch ? await branchSpaces(ctx, a.space, a.branch) : null;
     const underSpace = a.under ? space(ctx, a.space && a.space !== "*" ? a.space : undefined) : null;
+    let searchedSpaces = underSpace ? [underSpace] : (onBranch?.spaces ?? spacesFor(ctx, a.space));
     const hits = await viewSearch(ctx, a.query, {
       sourceSpaces: await querySourceSpaces(ctx),
-      spaces: underSpace ? [underSpace] : (onBranch?.spaces ?? spacesFor(ctx, a.space)),
+      spaces: searchedSpaces,
       types: sourceKinds[a.scope ?? "all"],
       limit: a.limit ?? 12,
       sourceKinds: a.source_kind ? [a.source_kind] : undefined,
@@ -675,6 +677,7 @@ def({
     if (reader) {
       const extra = readerSources(ctx.app, reader);
       if (extra.ids.length) {
+        if (searchedSpaces) searchedSpaces = [...new Set([...searchedSpaces, ...extra.spaces])];
         const more = (await search(ctx.app, a.query, { spaces: extra.spaces, sourceIds: extra.ids, types: ["chunk"], limit: a.limit ?? 12, userId: reader, sourceKinds: a.source_kind ? [a.source_kind] : undefined }))
           .flatMap((h) => {
             const access = h.sourceId ? readerAccess(ctx.app, reader, h.sourceId) : null;
@@ -696,6 +699,7 @@ def({
       }
     }
     const head = onBranch ? `分支 ${onBranch.idx.branch}（${onBranch.idx.commit.slice(0, 8)}）相对 ${onBranch.idx.baseRef} 改了 ${onBranch.idx.files} 个文件、删了 ${onBranch.idx.deleted} 个，这些按分支上的版本（空间 ${onBranch.idx.space}），其余按 ${onBranch.idx.repo}。\n\n` : "";
+    recordSearch(ctx.app, a.query, searchedSpaces, hits);
     if (!hits.length) return `${head}没有命中。换个说法、换关键词、去掉限定或搜索其他空间。`;
     // Memories a search turned up count as looked up, like recall's (recall-stats.ts); a replay arm's are its own business.
     const found = hits.flatMap((h) => (h.type === "memory" ? [h.id] : []));
@@ -777,7 +781,9 @@ def({
     }
     if (id.startsWith("__mem__:")) {
       if (view && !visibleMemories(ctx.app, view, [id.slice(8)]).size) throw new HttpError(404, `记忆不存在：${id.slice(8)}`);
-      return renderMemorySource(ctx, id.slice(8));
+      const text = renderMemorySource(ctx, id.slice(8));
+      if (!view && !ctx.shadow) recordSearchOpen(ctx.app, ctx.runId, `mem:${id.slice(8)}`);
+      return text;
     }
     if (view) {
       const row = sourceRows(ctx.app, [id]).get(id);
@@ -788,14 +794,17 @@ def({
     const s = r.source;
     if (s.deletedAt) return `原件 ${s.id}（${s.uri}）已在 ${s.deletedAt} 移除，内容不可用。`;
     noteRead(ctx, { sourceId: s.id, from: r.lineStart, to: r.lineEnd });
+    let chatText: string | undefined;
     if (asReader?.kind === "chat" && asReader.lines) {
       const visible = asReader.lines;
       const lines = r.text.split("\n").map((l, i) => ({ l, n: r.lineStart + i })).filter((x) => visible.has(x.n));
       const hidden = r.lineEnd - r.lineStart + 1 - lines.length;
       if (!lines.length) return `原件 ${s.id} 第 ${r.lineStart}-${r.lineEnd} 行在你飞书里能看到的历史之前，不提供；能看的从第 ${Math.min(...visible)} 行起。`;
       const body = lines.map((x) => `${String(x.n).padStart(5)}│${x.l}`).join("\n");
-      return `原件 ${s.id} · ${s.uri} · chat（你所在的会话，记在别处的空间）\n${hidden ? `这一段有 ${hidden} 行在你飞书里能看到的历史之前，没有显示。\n` : ""}引用格式：[文字](src:${s.id}#L${lines[0].n}-L${lines[lines.length - 1].n})\n\n${body}`;
+      chatText = `原件 ${s.id} · ${s.uri} · chat（你所在的会话，记在别处的空间）\n${hidden ? `这一段有 ${hidden} 行在你飞书里能看到的历史之前，没有显示。\n` : ""}引用格式：[文字](src:${s.id}#L${lines[0].n}-L${lines[lines.length - 1].n})\n\n${body}`;
     }
+    if (!view && !ctx.shadow) recordSearchOpen(ctx.app, ctx.runId, `src:${s.id}`);
+    if (chatText) return chatText;
     // A replay arm: chats cut to the lines before the question, later documents flagged.
     let replayNote = "";
     if (view?.asOf && TIME_CUT_KINDS.has(s.kind)) {
@@ -2134,6 +2143,7 @@ def({
     const then = asOf && p.updatedAt > asOf ? pageAsOf(ctx.app, id, p.slug, asOf) : null;
     if (then) return `页面 ${id}/${p.slug} ·${then.meta.kind ?? "page"} · 提问时的版本（${then.at.slice(0, 10)}）\n---\n# ${then.meta.title}\n${then.meta.summary ? "> " + then.meta.summary + "\n" : ""}\n${then.body}`;
     const c = pageContext(ctx.app, id, p.slug);
+    if (!ctx.view && !ctx.shadow) recordSearchOpen(ctx.app, ctx.runId, `page:${id}/${p.slug}`, c.sources.map(s => `src:${s.sourceId}`));
     const stale = c.sources.filter((s) => s.stale || s.deleted);
     // What the page leaves open (wiki/questions.ts): whoever uses the page learns the point is not settled,
     // and a run that can hand an answer in is told how. Not in a replay (it sees the page as it was).
@@ -2175,9 +2185,12 @@ def({
     const folder = a.folder === undefined ? undefined : a.folder.trim() === "未归档" ? null : normalizeFolder(a.folder) || undefined;
     // A replay arm sees memories as they were at the question's time (replay-view.ts): no history, no later versions.
     const view = ctx.view;
+    // Keep hit metadata for accounting after all recall filters have narrowed the returned memories.
+    const hits = query
+      ? await viewSearch(ctx, query, { spaces: sp, types: ["memory"], limit: folder !== undefined || a.agent || a.tag || a.subject ? 100 : 20, includeHistory: a.include_history })
+      : [];
     let mems = query
-      ? // A folder or one profile's memories narrow the hits afterwards: search wider so the narrowing still leaves the closest.
-        (await viewSearch(ctx, query, { spaces: sp, types: ["memory"], limit: folder !== undefined || a.agent || a.tag || a.subject ? 100 : 20, includeHistory: a.include_history })).map((h) => getMemory(ctx.app, h.id))
+      ? hits.map((h) => getMemory(ctx.app, h.id))
       : listMemories(ctx.app, { spaceIds: sp ?? undefined, status: a.include_history || view?.asOf ? "all" : "active", subject: a.subject, tag: a.tag, folder, agent: a.agent ?? ownProfile(ctx) ?? undefined, limit: (a.limit ?? (folder !== undefined ? 200 : 50)) + 1, offset: a.offset });
     if (view) {
       const ok = visibleMemories(ctx.app, view, mems.map((m) => m.id));
@@ -2195,6 +2208,10 @@ def({
     const limit = a.limit ?? (folder !== undefined ? 200 : 50);
     const more = !query && mems.length > limit;
     if (more) mems = mems.slice(0, limit);
+    if (query) {
+      const returned = new Set(mems.map((m) => m.id));
+      recordSearch(ctx.app, query, sp, hits.filter((h) => returned.has(h.id)));
+    }
     if (!mems.length) return "没有相关记忆。";
     // Recall accounting (best effort): which memories surfaced for this run, so their value
     // can be measured. Marking "used" happens when the run finishes (see runs worker).
@@ -2203,6 +2220,7 @@ def({
       try {
         const { recordRecalls } = await import("../memory/recall-stats.ts");
         recordRecalls(ctx.app, mems.map((m) => m.id), { runId: ctx.runId, profile: ctx.agentProfile, spec: ownProfile(ctx) ?? undefined });
+        if (!ctx.shadow) for (const m of query ? mems.slice(0, 10) : mems) recordSearchOpen(ctx.app, ctx.runId, `mem:${m.id}`);
       } catch {}
     return mems
       .map((m) => {
