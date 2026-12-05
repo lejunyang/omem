@@ -402,7 +402,7 @@ export function memberAccountPlan<P extends AgentProfile>(app: App, userId: stri
   const supported = SAFE_ID.test(userId) && isolationCapability(p).supported;
   const own = !!entry && supported && loggedIn(app, userId, entry.id);
   const pressure = quotaPressure(app, p);
-  const tight = outOfQuotaUntil(app, p) ? "额度已用完" : pressure.reason;
+  const tight = outOfQuotaUntil(app, p) ? "额度已用完" : pressure.plan;
   const selected = (profile: P, holder: string, reason: string, ownerPressure?: string): AccountPlan<P> => ({
     kind: "ready", reason, profile: { ...profile, [memberAccountChoice]: { holder, reason, ownerPressure, use } },
   });

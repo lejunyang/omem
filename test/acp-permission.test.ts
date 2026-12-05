@@ -1,5 +1,7 @@
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { startServer } from "../src/server/http.ts";
@@ -117,6 +119,41 @@ it("lets a run that may not change the workspace write files in its own folders"
   // No path reported, or no folders of its own (not in a sandbox): as before.
   expect(await ask({ toolCallId: "f", kind: "edit", title: "Editing files" })).toEqual({ optionId: "no", message: "拒绝操作：Editing files" });
   expect(await ask({ toolCallId: "g", kind: "edit", title: "Editing files", locations: at("/tmp/a.ts") }, [])).toMatchObject({ optionId: "no" });
+});
+
+it("lets a run that may not change the workspace write what Git ignores, not what it tracks", async () => {
+  const { acpPermission, ignoredByGit } = await import("../src/agents/acp-permission.ts");
+  const repo = mkdtempSync(join(tmpdir(), "omem-ignored-"));
+  const deps = mkdtempSync(join(tmpdir(), "omem-deps-"));
+  cleanup.push(() => { rmSync(repo, { recursive: true, force: true }); rmSync(deps, { recursive: true, force: true }); });
+  const g = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "pipe" });
+  g("init", "-q");
+  writeFileSync(join(repo, ".gitignore"), ["node_modules", "dist/", "*.log", ""].join("\n"));
+  mkdirSync(join(repo, "dist"));
+  writeFileSync(join(repo, "dist", "kept.js"), "tracked anyway");
+  writeFileSync(join(repo, "a.ts"), "x");
+  g("add", "-f", ".gitignore", "a.ts", "dist/kept.js");
+  // The worktree's dependencies are the main checkout's, linked in (and a linked build folder for a `dist/` pattern).
+  symlinkSync(deps, join(repo, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+  expect(ignoredByGit(join(repo, "node_modules", ".vite-temp", "vitest.config.mjs"))).toBe(true);
+  expect(ignoredByGit(join(repo, "dist", "new.js"))).toBe(true);
+  expect(ignoredByGit(join(repo, "test.log"))).toBe(true);
+  // Tracked, even where a pattern would ignore it; the source; Git's own folder; outside any repository.
+  expect(ignoredByGit(join(repo, "dist", "kept.js"))).toBe(false);
+  expect(ignoredByGit(join(repo, "a.ts"))).toBe(false);
+  expect(ignoredByGit(join(repo, ".git", "config"))).toBe(false);
+  expect(ignoredByGit(join(deps, "x.js"))).toBe(false);
+  const options = [{ kind: "allow_once" as const, optionId: "yes", name: "yes" }, { kind: "reject_once" as const, optionId: "no", name: "no" }];
+  const ask = (...paths: string[]) => acpPermission({ sessionId: "s", toolCall: { toolCallId: "e", kind: "edit", title: "Editing files", locations: paths.map(path => ({ path })) }, options }, { backend: "fake", cwd: repo, writable: false, scratch: [] });
+  expect(await ask("node_modules/.vite-temp/c.mjs", "dist/out.js")).toMatchObject({ optionId: "yes" });
+  expect(await ask("node_modules/.vite-temp/c.mjs", "a.ts")).toMatchObject({ optionId: "no" });
+  expect(await ask("dist/kept.js")).toMatchObject({ optionId: "no" });
+  // The same folders, as a read-only review's sandbox mounts them writable: a linked one by where it leads.
+  const { ignoredDirs } = await import("../src/agents/workspaces.ts");
+  const real = (p: string) => realpathSync(p);
+  mkdirSync(join(repo, ".cache"));
+  writeFileSync(join(repo, ".gitignore"), ["node_modules", "dist/", "*.log", ".cache/", ""].join("\n"));
+  expect(ignoredDirs(repo).map(real).sort()).toEqual([real(deps), real(join(repo, ".cache"))].sort());
 });
 
 it("judges a file change asked for by id alone with the paths its tool call reported", async () => {

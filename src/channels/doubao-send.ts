@@ -63,8 +63,8 @@ async function senderApp(app: App): Promise<{ app: DoubaoApp } | { reason: strin
   const apps = await doubaoApps(app.home, app.config);
   if (!apps.length) return { reason: "omem 还没有绑定带 App Secret 的飞书应用（omem setup → 飞书机器人），豆包没法授权" };
   const da = doubaoAppFor(app.home, { env: {} }, apps)!;
-  if (!readDoubaoTokens(app.home)[da.appId]) return { app: da, reason: "豆包还没有授权：在运行 omem 的电脑上执行 omem doubao login" };
-  if (!(await doubaoAccessToken(app.home, da).catch(() => null))) return { app: da, reason: "豆包的授权已过期，刷新不了：重新执行 omem doubao login" };
+  if (!readDoubaoTokens(app.home)[da.appId]) return { app: da, reason: "豆包还没有授权：在运行 omem 的电脑上执行 omem doubao auth" };
+  if (!(await doubaoAccessToken(app.home, da).catch(() => null))) return { app: da, reason: "豆包的授权已过期，刷新不了：重新执行 omem doubao auth" };
   return { app: da };
 }
 

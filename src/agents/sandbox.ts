@@ -145,7 +145,13 @@ export type SandboxPlan = {
   args: string[];
 };
 
-export type WorkspaceMounts = Pick<SandboxPlan, "ro" | "rw" | "links" | "pointers" | "privateTmp">;
+export type WorkspaceMounts = Pick<SandboxPlan, "ro" | "rw" | "links" | "pointers" | "privateTmp"> & {
+  /**
+   * Folders Git ignores in a worktree mounted read-only (dependencies, caches, build output; a linked one by
+   * where it leads): writable even inside the read-only tree, so a review can run its tests (workspaces.ts).
+   */
+  ignored?: string[];
+};
 
 /**
  * Build the mount arguments and collect snapshot entries to pin at launch. Mounts go from the shallowest path to the deepest, so a
