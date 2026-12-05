@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { one } from "../src/core/db.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { checkDoubaoApp, doubaoAccessToken, readDoubaoTokens, runDoubao, saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
+import { DOUBAO_SCOPES, checkDoubaoApp, doubaoAccessToken, doubaoModels, readDoubaoTokens, runDoubao, saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
 import type { AgentEvent } from "../src/agents/types.ts";
 import { runBackend } from "../src/agents/dispatch.ts";
 import { createRun } from "../src/agents/runs.ts";
@@ -28,6 +28,97 @@ function authorizedApp() {
 }
 
 describe("doubao backend", () => {
+  it("caches model IDs and effort lists by owner and app for ten minutes", async () => {
+    const app = testApp();
+    let reads = 0;
+    setDoubaoFetchForTests(async url => {
+      expect(String(url)).toContain("/v1/models");
+      reads++;
+      return ok({ models: [{ id: "endpoint-a", name: "模型 A", reasoning_efforts: ["low"], default_reasoning_effort: "low" }] });
+    });
+    const c = { token: "u", appId: "app-a", userId: "user-a", scope: DOUBAO_SCOPES.join(" ") };
+    expect((await doubaoModels(app.home, c))[0].id).toBe("endpoint-a");
+    await doubaoModels(app.home, c);
+    expect(reads).toBe(1);
+    await doubaoModels(app.home, { ...c, userId: "user-b" });
+    await doubaoModels(app.home, { ...c, appId: "app-b" });
+    expect(reads).toBe(3);
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 601_000);
+    try { await doubaoModels(app.home, c); expect(reads).toBe(4); } finally { now.mockRestore(); }
+  });
+
+  it.each([undefined, "low", "invalid"])("pins the model on create and resume with effort %s", async effort => {
+    const app = authorizedApp();
+    const c = { token: "u", appId: botApp.appId, userId: "owner", scope: DOUBAO_SCOPES.join(" ") };
+    const bodies: any[] = [];
+    setDoubaoFetchForTests(async (url, init) => {
+      if (String(url).endsWith("/models")) return ok({ models: [{ id: "endpoint-a", name: "模型 A", reasoning_efforts: ["low"] }] });
+      if (init?.method === "POST") {
+        bodies.push(JSON.parse(String(init.body)));
+        return ok({ id: "S1", messages: [{ id: "Q1" }] });
+      }
+      return stream([["message.completed", {}]]);
+    });
+    const selected = { ...profile, model: "endpoint-a", effort };
+    await runDoubao(selected, { cwd: app.home, prompt: "任务" }, () => {}, { home: app.home, app: botApp, credential: c, project: "" });
+    await runDoubao(selected, { cwd: app.home, prompt: "继续", resumeSessionId: "S1" }, () => {}, { home: app.home, app: botApp, credential: c });
+    const expected = { model_config: { model: "endpoint-a", ...(effort === "low" ? { reasoning_effort: "low" } : {}) } };
+    expect(bodies[0].agent_config).toEqual(expected);
+    expect(bodies[1].events[0].agent_config).toEqual(expected);
+  });
+
+  it.each([true, false])("lists projects before creating one, then reuses its local ID (exists=%s)", async exists => {
+    const app = authorizedApp();
+    const c = { token: "u", appId: botApp.appId, userId: "owner", scope: DOUBAO_SCOPES.join(" ") };
+    const calls: string[] = [];
+    setDoubaoFetchForTests(async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      calls.push(`${init?.method ?? "GET"} ${path}`);
+      if (path.endsWith("/projects") && !init?.method?.includes("POST")) return ok({ projects: exists ? [{ id: "P1", name: "项目 A" }] : [] });
+      if (path.endsWith("/projects")) {
+        expect(JSON.parse(String(init?.body))).toMatchObject({ name: "项目 A", uuid: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+        return ok({ id: "P1" });
+      }
+      if (path.endsWith("/sessions")) {
+        expect(JSON.parse(String(init?.body))).toMatchObject({ name: "题".repeat(60), project_id: "P1" });
+        expect(JSON.parse(String(init?.body)).agent_config).toBeUndefined();
+        return ok({ id: "S1", messages: [{ id: "Q1" }] });
+      }
+      return stream([["message.completed", {}]]);
+    });
+    for (let i = 0; i < 2; i++) await runDoubao(profile, { cwd: app.home, prompt: "题".repeat(70) }, () => {}, { home: app.home, app: botApp, credential: c, project: "项目 A" });
+    expect(calls.filter(s => s.endsWith("/projects"))).toHaveLength(exists ? 1 : 2);
+  });
+
+  it("uploads the whole long prompt as Markdown followed by one instruction", async () => {
+    const app = authorizedApp();
+    const text = "正文".repeat(30_001);
+    setDoubaoFetchForTests(async (url, init) => {
+      if (String(url).endsWith("/files")) {
+        const form = init?.body as FormData;
+        expect(form.get("filename")).toBe("完整提示.md");
+        expect(await (form.get("file") as Blob).text()).toBe("说明\n\n---\n\n" + text);
+        expect(form.get("uuid")).toMatch(/^[0-9a-f-]{36}$/);
+        return ok({ uri: "file://prompt" });
+      }
+      if (init?.method === "POST") {
+        expect(JSON.parse(String(init.body)).initial_events[0].contents).toEqual([{ type: "file", uri: "file://prompt", name: "完整提示.md" }, { type: "text", text: "完整内容在附件 完整提示.md 里，请先读它。" }]);
+        return ok({ id: "S1", messages: [{ id: "Q1" }] });
+      }
+      return stream([["message.completed", {}]]);
+    });
+    await runDoubao(profile, { cwd: app.home, prompt: text, system: "说明" }, () => {}, { home: app.home, app: botApp });
+  });
+
+  it("degrades optional features for old tokens and permission refusals", async () => {
+    const app = authorizedApp();
+    const events: AgentEvent[] = [];
+    setDoubaoFetchForTests(async () => new Response(JSON.stringify({ code: 99991668, msg: "missing scope" }), { status: 403 }));
+    const c = { token: "u", appId: botApp.appId, userId: "owner", scope: DOUBAO_SCOPES.join(" ") };
+    expect(await doubaoModels(app.home, c, e => events.push(e))).toEqual([]);
+    expect(await doubaoModels(app.home, { ...c, scope: "" }, e => events.push(e))).toEqual([]);
+    expect(events.every(e => e.type === "status" && e.text.includes("重新授权豆包"))).toBe(true);
+  });
   it("creates a session, streams the reply and keeps the session to continue", async () => {
     const app = testApp();
     saveDoubaoToken(app.home, { appId: "cli_bot", accessToken: "u-1", expiresAt: future(), savedAt: new Date().toISOString() });
