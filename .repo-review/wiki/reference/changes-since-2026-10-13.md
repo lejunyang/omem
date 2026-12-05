@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 搭档 · 帮查接上网页（2026-12-05）
+
+- **设置**：设置 → 自检与复盘 加一张“搭档：帮查”卡（`#/settings?card=pairing`，`keys: ['pairing']`，助手区域）：开关、先发后补 / 查完再发、帮查时限、查完再发时的等待上限（只在选了查完再发时出现，不超过时限；时限改小时等待跟着改小）、每轮条数、渠道多选、成员。用哪个 AI 不在这里选，链到 Agent 页的 `pair-scout`。
+- **对话和运行页**：回答消息带 `meta.pairing` 且提醒数大于 0 时，正文下一行“搭档提醒了 N 条，回答前送到 M 条”，链到帮查运行；`meta.pairFollowup` 的消息顶上标“补充 · 搭档后来查到的”。`pair-scout` 运行页按 `output.pairing.states` 列四种去向；父轮的“后续任务”给 `pair-scout`、`pair-followup` 写中文名（`runKindLabel` 也补了 `front`）。
+- **数据页**：omem 自己 → 回答 一节下多一块“搭档 · 帮查”，读 `/api/insights/pairing`，只给本人；从没开过时是空状态并链到设置卡。
+- **没有的**：逐条提醒没有网页接口，页面只有计数。
+- **从哪读起**：`web/src/components/PairScoutSettings.vue`、`PairNoteLine.vue`、`PairScoutSummary.vue`、`PairingInsights.vue`、`web/src/lib/pairing.ts`；演示数据在 `scripts/doc-screens.ts` 的“搭档 · 帮查”一段，截图 `ask-pairing`、`settings-pairing`、`insights-pairing`。
+
 ## 换 AI 的命令不再把链接和任务当成模型名；设置里加了命令页（2026-12-05）
 
 - **改了什么**：`/agy neon <链接> 任务` 以前把“neon <链接>”整段当模型名，回“找不到模型”；`/gemini-4-neon …` 被当成 `/gemini` 加模型“-4-neon …”。现在只有第一行里中文和链接之前的词能当模型，取其中能对上模型的最长一段，强度可以跟在后面，剩下的是任务；都对不上时照旧报“找不到模型”（英文任务照旧写在下一行）。后端名后面紧跟 `-`、`_`、`.` 时不算这个后端；整串模型 id、显示名或换了顺序的词（`gemini-neon-4`、`neon 4`）都能找到模型和它的后端；字母和数字连写时拆成两个词（`/neon4`、`/4neon`）。
