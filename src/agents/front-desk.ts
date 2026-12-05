@@ -1,3 +1,4 @@
+import { PAIR_LABELS } from "./pair-labels.ts";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { relatedSpaces } from "../core/spaces.ts";
@@ -123,6 +124,9 @@ export function workSnapshot(app: App, threadId: string, working: Run, reader: R
   const tree = (full && workTreeText(app, working.id, reader)) || publicWork(app, working);
   const other = otherWork(app, threadId, working.id, reader, !full || person.startsWith("guest:") ? person : undefined);
   const progress = (full && liveProgress(app, working, reader, threadId)) || interimProgress(app, working.id, threadId);
+  const paired = working.output.pairing as { looks?: number } | undefined;
+  const look = full && paired?.looks && seesProgress(app, working.id, reader) ? one<{ verdict: "ok" | "nudge" | "ask-owner"; text: string; suggestion: string }>(app.db,
+    "select verdict,text,suggestion from pair_looks where run_id=? and verdict is not null order by look_no desc limit 1", working.id) : undefined;
   const describ = rule && full && (findRule(app, rule.id)?.description ?? rule.name);
   const policy = !isTurnAuthor(person, turnPerson(app, working)) ? ` · 别人的补充：${othersForTurn(app, working)} · 你不能停止这轮` : "";
   const noMerge = rule && (rule.merge === false || rule.mergeReply === "separate" || working.input.firstLook);
@@ -132,6 +136,7 @@ export function workSnapshot(app: App, threadId: string, working: Run, reader: R
     describ && `规则说明：${truncate(describ, 450)}`,
     initial && `${rule ? "触发事件摘要" : "用户原话"}：\n${truncate(initial, 850)}`,
     joined && `已并入的消息：\n${truncate(joined, 450)}`,
+    look && `${PAIR_LABELS.name} 最近看进展：${PAIR_LABELS.watchVerdicts[look.verdict]} · ${truncate(look.text, 180)}${look.suggestion ? `\n建议：${truncate(look.suggestion, 180)}` : ""}`,
     tree && `### 派出的工作\n${truncate(tree, 1350)}`,
     progress && `### 工作轮的进展\n${progress}`,
     other && `## 会话里其他还没结束的工作\n${other}`,
