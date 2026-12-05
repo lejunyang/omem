@@ -77,7 +77,7 @@
       }
     },
     "dynamic": {
-      "count": 611,
+      "count": 613,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -242,6 +242,7 @@
         "src/rules/engine.ts": 1,
         "src/rules/store.ts": 1,
         "src/search/ask-vectors.ts": 2,
+        "src/search/asks-backfill.ts": 2,
         "src/search/browser-context-query.ts": 1,
         "src/search/browser-context-worker.ts": 1,
         "src/search/embedding-index.ts": 7,
@@ -566,7 +567,7 @@
       }
     },
     "json_each": {
-      "count": 287,
+      "count": 288,
       "files": {
         "src/agents/agent-work.ts": 1,
         "src/agents/artifacts.ts": 1,
@@ -673,7 +674,7 @@
         "src/remote/sessions.ts": 1,
         "src/rules/store.ts": 1,
         "src/search/ask-vectors.ts": 4,
-        "src/search/asks-backfill.ts": 2,
+        "src/search/asks-backfill.ts": 3,
         "src/search/browser-context-query.ts": 1,
         "src/search/search-log.ts": 1,
         "src/search/search.ts": 8,
@@ -1479,9 +1480,9 @@
       }
     },
     "partial-index": {
-      "count": 78,
+      "count": 79,
       "files": {
-        "src/core/db.ts": 75,
+        "src/core/db.ts": 76,
         "src/core/file-refs.ts": 1,
         "src/plugins/hook-schema.ts": 1,
         "src/situations/schema.ts": 1
