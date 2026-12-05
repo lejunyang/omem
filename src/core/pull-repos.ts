@@ -1,3 +1,4 @@
+import { stmt, all, one, run } from "./db.ts";
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -11,14 +12,14 @@ export const PULLED_REPOSITORIES_MIGRATION = `create table pulled_repositories (
 type PulledRepository = { space: string; checkout: string };
 
 export function registerPulledRepositories(db: DatabaseSync, copies: PulledRepository[]) {
-  const insert = db.prepare("insert into pulled_repositories(space_id, checkout) values(?, ?) on conflict do nothing");
+  const insert = stmt(db, "insert into pulled_repositories(space_id, checkout) values(?, ?) on conflict do nothing");
   for (const copy of copies) insert.run(copy.space, copy.checkout);
 }
 
 /** Older pulls recorded the remote root on the space only when they adopted its checkout. */
 export function backfillPulledRepositories(db: DatabaseSync, home: string) {
-  const spaces = db.prepare(`select id, root_path from spaces where kind='repo' and root_path is not null
-    and json_type(settings, '$.remoteRootPath')='text'`).all() as { id: string; root_path: string }[];
+  const spaces = all(db, `select id, root_path from spaces where kind='repo' and root_path is not null
+    and json_type(settings, '$.remoteRootPath')='text'`) as { id: string; root_path: string }[];
   const pulled = resolve(home, "repos", "pulled");
   registerPulledRepositories(db, spaces.filter(s => dirname(s.root_path) === pulled
     && existsSync(join(s.root_path, ".git", "omem-pull-revision")))
@@ -88,7 +89,7 @@ export function installRepositories(home: string, db: DatabaseSync, fetchedDir: 
   for (const repo of manifest.repositories) {
     if (!/^\d+$/.test(repo.key) || !/^[a-f0-9]{20}$/.test(repo.revision)) throw new Error("仓库快照标识不合法");
     const asset = inside(join(fetchedDir, "repositories"), repo.key);
-    const saved = repo.space ? db.prepare("select root_path from spaces where id = ?").get(repo.space) as { root_path: string | null } | undefined : undefined;
+    const saved = repo.space ? one(db, "select root_path from spaces where id = ?", repo.space) as { root_path: string | null } | undefined : undefined;
     const local = saved?.root_path;
     let target: string;
     if (repo.parent != null) {
@@ -117,13 +118,13 @@ export function installRepositories(home: string, db: DatabaseSync, fetchedDir: 
       const branch = git(local, ["symbolic-ref", "--quiet", "--short", "HEAD"]).stdout.trim();
       const clean = !check(local, ["status", "--porcelain"]);
       const remoteClean = !check(target, ["status", "--porcelain"]);
-      const busy = db.prepare("select 1 from runs where kind = 'code' and status in ('queued','running') and (space_id = ? or exists(select 1 from json_each(runs.input, '$.repos') where value = ?)) limit 1").get(repo.space, repo.space);
+      const busy = one(db, "select 1 from runs where kind = 'code' and status in ('queued','running') and (space_id = ? or exists(select 1 from json_each(runs.input, '$.repos') where value = ?)) limit 1", repo.space, repo.space);
       if (!busy && repo.head && repo.branch === branch && clean && remoteClean && git(local, ["merge-base", "--is-ancestor", "HEAD", repo.head]).ok)
         check(local, ["merge", "--ff-only", "--no-edit", repo.head]);
       log(`仓库 ${repo.space}：保留本地工作区，远端工作区副本在 ${relative(home, target)}`);
       // Run records must refer to the saved remote checkout, not a different local revision.
     } else {
-      db.prepare("update spaces set root_path = ?, settings = json_set(settings, '$.remoteRootPath', ?) where id = ?").run(target, repo.root, repo.space);
+      run(db, "update spaces set root_path = ?, settings = json_set(settings, '$.remoteRootPath', ?) where id = ?", target, repo.root, repo.space);
       log(`仓库 ${repo.space}：已保存到 ${relative(home, target)}`);
     }
   }

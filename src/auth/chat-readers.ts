@@ -1,5 +1,5 @@
 import type { App } from "../core/app.ts";
-import { all, one } from "../core/db.ts";
+import { all, one, stmt } from "../core/db.ts";
 import { findUser, OWNER } from "../core/users.ts";
 import { spacesWithCapability } from "./capabilities.ts";
 import { askFeishuAbout } from "./visibility.ts";
@@ -102,9 +102,9 @@ function readerChatSources(app: App, userId: string): Map<string, number | null>
 function chatAttachments(app: App, chats: Chats, readable: Set<string>): Map<string, null> {
   const out = new Map<string, null>();
   // A range on the indexed address: every `lark:<chat>/…` ('0' sorts right after '/').
-  const files = app.db.prepare(`select id, space_id, uri from sources where uri > ? and uri < ? and kind != 'chat' and deleted_at is null and visibility != 'restricted'`);
-  const sent = app.db.prepare("select create_ms from lark_messages where message_id = ?");
-  const naming = app.db.prepare("select m.create_ms from lark_messages m, json_each(m.resources) r where m.chat_id = ? and json_extract(r.value, '$.sourceId') = ? limit 1");
+  const files = stmt(app.db, `select id, space_id, uri from sources where uri > ? and uri < ? and kind != 'chat' and deleted_at is null and visibility != 'restricted'`);
+  const sent = stmt(app.db, "select create_ms from lark_messages where message_id = ?");
+  const naming = stmt(app.db, "select m.create_ms from lark_messages m, json_each(m.resources) r where m.chat_id = ? and json_extract(r.value, '$.sourceId') = ? limit 1");
   for (const [chat, since] of chats) {
     for (const r of files.all(`lark:${chat}/`, `lark:${chat}0`) as { id: string; space_id: string; uri: string }[]) {
       if (readable.has(r.space_id)) continue;

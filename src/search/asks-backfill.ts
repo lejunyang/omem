@@ -7,6 +7,17 @@ import { z } from "zod";
 export const asksBackfillConfig = z.object({ batchesPerDay: z.number().int().min(1).max(50).default(5) });
 export type AskCandidate = { target: string; spaceId: string; title: string; updatedAt: string; opened: number; cited: number };
 
+/** Counts missing metadata, independently of backfill eligibility or previous attempts. */
+export function pendingAsks(app: App, spaceIds: string[] | null) {
+  const scope = spaceIds === null ? "" : " and space_id in (select value from json_each(?))";
+  const params = spaceIds === null ? [] : [JSON.stringify(spaceIds)];
+  const pages = one<{ n: number }>(app.db, `select count(*) n from pages where asks='[]'${scope}`, ...params)!.n;
+  const at = now();
+  const memories = one<{ n: number }>(app.db, `select count(*) n from memories where asks='[]' and status='active'
+    and (valid_from is null or valid_from<=?) and (valid_to is null or valid_to>?)${scope}`, at, at, ...params)!.n;
+  return { pages, memories };
+}
+
 /** Opening/citation counters already exist independently of search logging. */
 export function askCandidates(app: App, spaceId?: string, exclude: string[] = []): AskCandidate[] {
   const candidates = all<AskCandidate>(app.db, `with candidates as (

@@ -1,6 +1,6 @@
 import { currentBot } from "../core/bot-context.ts";
 import type { App } from "../core/app.ts";
-import { all, one, run, tx } from "../core/db.ts";
+import { all, one, run, tx, inTx } from "../core/db.ts";
 import { HttpError, now } from "../core/util.ts";
 import { larkCli } from "./lark-cli.ts";
 
@@ -58,7 +58,7 @@ export function rememberPerson(app: App, p: Partial<Person> & { name?: string })
     // An id a row kept apart already holds is that person's: the row that stays keeps its own.
     for (const r of apart) for (const k of ID_COLUMNS) if (r[k] && merged[k] === r[k]) merged[k] = target[k];
     const name = p.name || target.name || rest.find((r) => r.name)?.name || "";
-    const write = (fn: () => void) => (app.db.isTransaction ? fn() : tx(app.db, fn));
+    const write = (fn: () => void) => (inTx(app.db) ? fn() : tx(app.db, fn));
     write(() => {
       // The other rows go first: the unique ids they hold move to the one that stays.
       for (const r of rest) run(app.db, "delete from lark_people where rowid = ?", r.id);

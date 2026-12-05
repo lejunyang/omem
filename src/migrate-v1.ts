@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import { openSqliteFile, sqliteOne, all } from "./core/db.ts";
 import type { App } from "./core/app.ts";
 import { json } from "./core/util.ts";
 import { upsertItem } from "./items/store.ts";
@@ -11,15 +11,13 @@ import { upsertSource, type SourceKind } from "./sources/store.ts";
  * Repository review material is skipped: re-create a repo space instead.
  */
 export function importV1(app: App, dbPath: string, opts: { spaceId?: string; dryRun?: boolean } = {}) {
-  const v1 = new DatabaseSync(dbPath, { readOnly: true });
+  const v1 = openSqliteFile(dbPath, { readOnly: true });
   const spaceId = opts.spaceId ?? "personal";
   const report = { sources: 0, skippedSources: 0, memories: 0, items: 0 };
-  const has = (t: string) => !!v1.prepare("select 1 from sqlite_master where type='table' and name=?").get(t);
+  const has = (t: string) => !!sqliteOne(v1, "select 1 from sqlite_master where type='table' and name=?", t);
 
   if (has("sources") && has("revisions")) {
-    const rows = v1
-      .prepare("select s.namespace, s.external_id, r.title, r.body, r.created_at from sources s join revisions r on r.id = s.head")
-      .all() as { namespace: string; external_id: string; title: string; body: string; created_at: string }[];
+    const rows = all(v1, "select s.namespace, s.external_id, r.title, r.body, r.created_at from sources s join revisions r on r.id = s.head") as { namespace: string; external_id: string; title: string; body: string; created_at: string }[];
     for (const r of rows) {
       if (/review|code|repo/i.test(r.namespace)) {
         report.skippedSources++;
@@ -41,9 +39,7 @@ export function importV1(app: App, dbPath: string, opts: { spaceId?: string; dry
   }
 
   if (has("memories") && has("memory_revisions")) {
-    const rows = v1
-      .prepare("select m.kind, m.scope, r.body, r.valid_from, r.created_at from memories m join memory_revisions r on r.id = m.head_revision_id where m.status = 'active'")
-      .all() as { kind: string; scope: string; body: string; valid_from: string | null; created_at: string }[];
+    const rows = all(v1, "select m.kind, m.scope, r.body, r.valid_from, r.created_at from memories m join memory_revisions r on r.id = m.head_revision_id where m.status = 'active'") as { kind: string; scope: string; body: string; valid_from: string | null; created_at: string }[];
     for (const r of rows) {
       const parsed = json<{ text?: string; statement?: string; content?: string; subject?: string }>(r.body, {});
       const content = parsed.text ?? parsed.statement ?? parsed.content ?? (r.body.startsWith("{") ? "" : r.body);
@@ -55,7 +51,7 @@ export function importV1(app: App, dbPath: string, opts: { spaceId?: string; dry
   }
 
   if (has("tasks")) {
-    const rows = v1.prepare("select * from tasks where status = 'open'").all() as Record<string, string | null>[];
+    const rows = all(v1, "select * from tasks where status = 'open'") as Record<string, string | null>[];
     for (const t of rows) {
       const follow = json<{ waiting_on?: string | null; next_check_at?: string | null; snoozed_until?: string | null }>(t.follow_up, {});
       if (!opts.dryRun)

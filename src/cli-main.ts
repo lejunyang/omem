@@ -1,3 +1,6 @@
+import { one, run } from "./core/db.ts";
+import { sqliteFreeBytes, sqliteCompact } from "./core/sqlite-file.ts";
+import { missScoutCommand } from "./cli-miss-scout.ts";
 import { localStamp, slugify, useProcessZone } from "./core/util.ts";
 import { generateWiki } from "./wiki/generate.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -88,7 +91,7 @@ function abortQuiet(booted: { server: { close(): unknown } } | null) {
   } catch {}
 }
 
-async function runJob(make: (app: App) => Run | Run[] | { runId: string | null; reply?: string | null } | Promise<{ runId: string | null; reply?: string | null }>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
+async function runJob(make: (app: App) => Run | Run[] | { runId: string | null; reply?: string | null } | Promise<Run[] | { runId: string | null; reply?: string | null }>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
   const local = open();
   const remote = await runningServer(local);
   const booted = remote ? null : await boot(home(), { port: 0, quiet: true, background: false });
@@ -204,12 +207,12 @@ program
     const app = open();
     const file = join(app.home, "omem.db");
     const gb = () => `${(statSync(file).size / 1e9).toFixed(2)} GB`;
-    const kv = (k: string) => (app.db.prepare("select value from kv where key = ?").get(k) as { value: string } | undefined)?.value;
+    const kv = (k: string) => (one(app.db, "select value from kv where key = ?", k) as { value: string } | undefined)?.value;
     const packed = kv("vector_packed") === "1";
-    const last = Number((app.db.prepare("select coalesce(max(id), 0) n from chunks").get() as { n: number }).n);
+    const last = Number((one(app.db, "select coalesce(max(id), 0) n from chunks") as { n: number }).n);
     const progress = packed ? "已全部是紧凑格式" : last ? `改存紧凑格式进行到 ${Math.min(100, Math.round((Number(kv("vector_pack_cursor") ?? 0) / last) * 100))}%（服务运行时在后台进行）` : "还没有向量";
     if (!action || action === "status") {
-      const free = Number((app.db.prepare("pragma freelist_count").get() as { freelist_count: number }).freelist_count) * Number((app.db.prepare("pragma page_size").get() as { page_size: number }).page_size);
+      const free = sqliteFreeBytes(app.db);
       console.log(`${file}：${gb()}，其中空闲页 ${(free / 1e9).toFixed(2)} GB（vacuum 后归还磁盘）\n向量：${progress}`);
       return;
     }
@@ -218,8 +221,7 @@ program
     if (!packed && last) console.error(`注意：向量${progress}，现在 vacuum 回收不到那部分；等它做完再来一次更划算。`);
     const before = gb();
     console.error("正在整理数据库，请不要中断…");
-    app.db.exec("vacuum");
-    app.db.exec("pragma wal_checkpoint(truncate)");
+    sqliteCompact(app.db);
     console.log(`完成：${before} → ${gb()}`);
   });
 
@@ -318,7 +320,7 @@ peer
     // Since the last pull from this machine that got through (the other side's clock, an hour of slack):
     // the sources and run events unchanged since then are already here.
     const sinceKey = `pull_since:${host}`;
-    const last = !o.overwrite && !o.full ? (target.db.prepare("select value from kv where key = ?").get(sinceKey) as { value: string } | undefined)?.value : undefined;
+    const last = !o.overwrite && !o.full ? (one(target.db, "select value from kv where key = ?", sinceKey) as { value: string } | undefined)?.value : undefined;
     const since = last && !Number.isNaN(Date.parse(last)) ? new Date(Date.parse(last) - 3600_000).toISOString() : undefined;
     if (since) log(`上次从 ${host} 拉取成功是 ${new Date(last!).toLocaleString("zh-CN", { hour12: false })}：原件和运行事件只取那之后变过的（--full 拉完整的）。`);
     const fetchOpts = {
@@ -350,7 +352,7 @@ peer
       if (r.wiki?.conflicts.length) console.log(`知识库冲突 ${r.wiki.conflicts.length} 处：${o.preferRemote ? "用了对方的版本，本机的存为同名 .local.md" : "保留本地版本，远端版本存为同名 .remote.md"}：\n  ${r.wiki.conflicts.join("\n  ")}`);
       // What the next pull from here starts from: when this snapshot was taken, by the other side's clock.
       const taken = readPullManifest(fetched.dbDir)?.takenAt;
-      if (!o.dryRun && taken) target.db.prepare("insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value").run(sinceKey, taken);
+      if (!o.dryRun && taken) run(target.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", sinceKey, taken);
       console.log(o.dryRun ? "（预览，未写入）" : `合并完成（${target.home}）。新原件的向量会由服务在后台补齐。`);
     } finally {
       cleanupFetched(fetched);
@@ -1323,6 +1325,7 @@ space
 
 const wiki = program.command("wiki").description("Wiki：规划、写作、检查");
 asksBackfillCommand(wiki.command("asks-backfill"), open, runJob);
+missScoutCommand(wiki.command("miss-scout"), open, runJob);
 wiki
   .command("plan <space>")
   .description("调查空间并规划目录，随后逐页写作")

@@ -23,7 +23,7 @@ const ownerMessage = `msg.role='user' and trim(msg.text)!=''
 // and delivery checks. They never refresh an object, fetch a document, or read its body.
 export function itemFacts(app: App, item: Item, since: string, through: string, chatSince = since, ownerTurns = false): ItemFact[] {
   const args = { item: item.id, user: item.userId, since, through };
-  const local = app.db.prepare(`select * from (
+  const local = all(app.db, `select * from (
     select coalesce(json_extract(c.added,'$[#-1].at'),c.at) at, substr(c.summary,1,300) summary, c.refs, c.origin='owner' owner, null source, null space
       from item_changes c left join runs r on r.id=c.run_id
       where c.item_id=$item and c.updated_at>$since and c.updated_at<=$through
@@ -83,7 +83,7 @@ export function itemFacts(app: App, item: Item, since: string, through: string, 
     select a.answered_at,'本人已处理提问：' || substr(coalesce(nullif(a.answer,''),a.question),1,180),'[]',1,null,null
       from asks a where a.status='answered' and a.user_id=$user and a.answered_at>$since and a.answered_at<=$through
         and json_extract(a.context,'$.itemId')=$item
-  ) where at>$since order by at desc limit 100`).all(args) as FactRow[];
+  ) where at>$since order by at desc limit 100`, args) as FactRow[];
 
   const coding = deliveryCodeRounds(app, item, since, through).map(r => {
     const outcome = r.status === "done" && r.verdict === "approved" ? "评审通过" : ({ done: "结束", cancelled: "取消" }[r.status] ?? "失败");

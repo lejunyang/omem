@@ -1,7 +1,7 @@
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
-import { all, openDb, run } from "./db.ts";
+import { all, openDb, run, sqliteAll, stmt, sqliteRun, sqliteExec, exec, sqliteOne, one } from "./db.ts";
 import { now, sha256 } from "./util.ts";
 import { relocate } from "./pull-repos.ts";
 
@@ -146,7 +146,7 @@ export const pullTables: Table[] = [
 ];
 
 export function columns(db: DatabaseSync, table: string, schema = "main") {
-  return (db.prepare(`pragma ${schema}.table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+  return (sqliteAll(db, `pragma ${schema}.table_info(${table})`) as { name: string }[]).map((c) => c.name);
 }
 
 type Source = Row & { id: string; space_id: string; uri: string; kind: string; text: string; updated_at: string; deleted_at: string | null };
@@ -211,7 +211,7 @@ export function pauseImportedLongTasks(db: DatabaseSync) {
  * change the rows it was given (by rowid); it does not add any.
  */
 function* paged(db: DatabaseSync, table: string, fields: string, size = 2000): Generator<Row> {
-  const page = db.prepare(`select rowid as _rowid, ${fields} from ${table} where rowid > ? order by rowid limit ${size}`);
+  const page = stmt(db, `select rowid as _rowid, ${fields} from ${table} where rowid > ? order by rowid limit ${size}`);
   for (let last = Number.MIN_SAFE_INTEGER; ; ) {
     const rows = page.all(last) as Row[];
     if (!rows.length) return;
@@ -223,30 +223,30 @@ function* paged(db: DatabaseSync, table: string, fields: string, size = 2000): G
 export function prepareData(local: DatabaseSync, dir: string, paths: Map<string, string>): Prepared {
   const original = openDb(join(dir, "omem.db"));
   const databasePath = join(mkdtempSync(join(dir, "merge-")), "omem.db");
-  original.prepare("vacuum into ?").run(databasePath);
+  sqliteRun(original, "vacuum into ?", databasePath);
   original.close();
   const remote = openDb(databasePath);
-  remote.exec("pragma foreign_keys = off");
-  for (const t of all<{ name: string }>(remote, "select name from sqlite_master where type = 'trigger' and name glob '*_sync_*'")) remote.exec(`drop trigger ${t.name}`);
+  sqliteExec(remote, "pragma foreign_keys = off");
+  for (const t of all<{ name: string }>(remote, "select name from sqlite_master where type = 'trigger' and name glob '*_sync_*'")) exec(remote, `drop trigger ${t.name}`);
   const prepared: Prepared = { databasePath, sources: [], ids: new Map(), lines: new Map(), aliases: [], moves: [] };
   try {
     pauseImportedLongTasks(remote);
     run(remote, "delete from situation_instances where status='active'");
-    const lookup = local.prepare("select * from sources where space_id = ? and uri = ?");
+    const lookup = stmt(local, "select * from sources where space_id = ? and uri = ?");
     // A source the other side has moved to another space is not at its new place here. It is the one
     // where it used to be (a move records the place it leaves in `source_locations`), unless the other
     // side has something else there now; a copy made by an earlier pull also still has its id.
-    const named = !!remote.prepare("select 1 from sqlite_master where name = 'pull_source_keys'").get();
-    if (named) remote.exec("create index if not exists pull_source_keys_place on pull_source_keys(space_id, uri)");
+    const named = !!sqliteOne(remote, "select 1 from sqlite_master where name = 'pull_source_keys'");
+    if (named) exec(remote, "create index if not exists pull_source_keys_place on pull_source_keys(space_id, uri)");
     const earlier = new Map<string, string[]>();
     for (const p of all<{ source_id: string; origin_space: string }>(remote, "select source_id, origin_space from source_locations")) earlier.set(p.source_id, [...(earlier.get(p.source_id) ?? []), p.origin_space]);
-    const other = remote.prepare(`select 1 from sources where space_id = ? and uri = ? and id != ? and deleted_at is null${named ? " union all select 1 from pull_source_keys where space_id = ? and uri = ? and id != ?" : ""} limit 1`);
-    const byId = local.prepare("select * from sources where id = ?");
+    const other = stmt(remote, `select 1 from sources where space_id = ? and uri = ? and id != ? and deleted_at is null${named ? " union all select 1 from pull_source_keys where space_id = ? and uri = ? and id != ?" : ""} limit 1`);
+    const byId = stmt(local, "select * from sources where id = ?");
     // A source here that the other side has too, under the same id, is that one. It does not stand for
     // another of theirs that now sits at its place: they moved it elsewhere and something new came
     // there, and matched by place the two would become one source here (and collide wherever a table
     // holds one row per source).
-    const theirs = remote.prepare(`select 1 from sources where id = ?${named ? " union all select 1 from pull_source_keys where id = ?" : ""} limit 1`);
+    const theirs = stmt(remote, `select 1 from sources where id = ?${named ? " union all select 1 from pull_source_keys where id = ?" : ""} limit 1`);
     const taken = (s: Source, id: string) => s.id !== id && !!theirs.get(...(named ? [s.id, s.id] : [s.id]));
     const find = (id: string, space: string, uri: string) => {
       const here = lookup.get(space, uri) as Source | undefined;
@@ -295,10 +295,10 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
         const map = prepared.lines.get(row.source_id as string);
         if (!map) continue;
         if (name === "lark_messages" && row.line)
-          remote.prepare(`update ${name} set line = ?, sync_updated_at = sync_updated_at where rowid = ?`).run(map[Number(row.line) - 1] ?? row.line, row._rowid);
+          run(remote, `update ${name} set line = ?, sync_updated_at = sync_updated_at where rowid = ?`, map[Number(row.line) - 1] ?? row.line, row._rowid);
         if (name === "source_notes" && row.line_start) {
           const [a, b] = mapRange(map, Number(row.line_start), Number(row.line_end ?? row.line_start));
-          remote.prepare(`update ${name} set line_start = ?, line_end = ? where rowid = ?`).run(a, b, row._rowid);
+          run(remote, `update ${name} set line_start = ?, line_end = ? where rowid = ?`, a, b, row._rowid);
         }
       }
 
@@ -323,13 +323,13 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
           catch { next = rewrite(v) as string; }
           if (next !== v) changes.push([c, next]);
         }
-        if (changes.length) remote.prepare(`update ${t.name} set ${changes.map(([c]) => `"${c.replaceAll('"', '""')}" = ?`).join(",")} where rowid = ?`).run(...changes.map(([, v]) => v), row._rowid);
+        if (changes.length) run(remote, `update ${t.name} set ${changes.map(([c]) => `"${c.replaceAll('"', '""')}" = ?`).join(",")} where rowid = ?`, ...changes.map(([, v]) => v), row._rowid);
       }
     }
 
     const idMaps = new Map<string, Map<number, number>>();
     for (const t of pullTables.filter((t) => t.integer)) {
-      let next = Number((local.prepare(`select coalesce(max(id), 0) n from ${t.name}`).get() as { n: number }).n);
+      let next = Number((one(local, `select coalesce(max(id), 0) n from ${t.name}`) as { n: number }).n);
       const idMap = new Map<number, number>();
       idMaps.set(t.name, idMap);
       // One lookup after another, each by an index: the row with the same sync key (the index on it
@@ -337,10 +337,10 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
       // then the natural key, which also recognises copies made before portable identities were
       // introduced. As one statement joined with "or" none of the indexes was used, and every row
       // taken read the whole table here: a hundred and fifty thousand recall records took hours.
-      const bySync = local.prepare(`select id, sync_key from ${t.name} where sync_key = ? and sync_key != '' limit 1`);
-      const paired = local.prepare("select local_key from pull_aliases where table_name = ? and remote_key = ?");
-      const natural = t.natural!.length === 1 && t.natural![0] === "sync_key" ? null : local.prepare(`select id, sync_key from ${t.name} where ${t.natural!.map((k) => `${k} is ?`).join(" and ")} limit 1`);
-      const renumber = remote.prepare(`update ${t.name} set id = ?, sync_key = ? where id = ?`);
+      const bySync = stmt(local, `select id, sync_key from ${t.name} where sync_key = ? and sync_key != '' limit 1`);
+      const paired = stmt(local, "select local_key from pull_aliases where table_name = ? and remote_key = ?");
+      const natural = t.natural!.length === 1 && t.natural![0] === "sync_key" ? null : stmt(local, `select id, sync_key from ${t.name} where ${t.natural!.map((k) => `${k} is ?`).join(" and ")} limit 1`);
+      const renumber = stmt(remote, `update ${t.name} set id = ?, sync_key = ? where id = ?`);
       for (const row of all<Row>(remote, `select * from ${t.name} order by id`)) {
         const key = String(row.sync_key ?? "");
         let have = (key ? bySync.get(key) : undefined) as { id: number; sync_key: string } | undefined;
@@ -354,17 +354,17 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
         idMap.set(Number(row.id), id);
         renumber.run(-Number(row.id), have?.sync_key ?? (row.sync_key as string), row.id as number);
       }
-      const settle = remote.prepare(`update ${t.name} set id = ? where id = ?`);
+      const settle = stmt(remote, `update ${t.name} set id = ? where id = ?`);
       for (const [from, to] of idMap) settle.run(to, -from);
       if (t.name === "code_tasks") {
         // A finding's task, and a task's findings (already renumbered above), in local ids.
         for (const row of all<Row>(remote, "select id, task_id from review_findings where task_id is not null"))
-          remote.prepare("update review_findings set task_id = ? where id = ?").run(idMap.get(Number(row.task_id)) ?? null, row.id);
+          run(remote, "update review_findings set task_id = ? where id = ?", idMap.get(Number(row.task_id)) ?? null, row.id);
         const findings = idMaps.get("review_findings") ?? new Map<number, number>();
         for (const row of all<Row>(remote, "select id, origin from code_tasks")) {
           const origin = JSON.parse(String(row.origin ?? "{}")) as { findings?: number[] };
           if (!origin.findings?.length) continue;
-          remote.prepare("update code_tasks set origin = ? where id = ?").run(JSON.stringify({ ...origin, findings: origin.findings.map((f) => findings.get(f) ?? f) }), row.id);
+          run(remote, "update code_tasks set origin = ? where id = ?", JSON.stringify({ ...origin, findings: origin.findings.map((f) => findings.get(f) ?? f) }), row.id);
         }
       }
       if (t.name === "review_findings") {
@@ -372,10 +372,10 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
         for (const row of all<Row>(remote, "select id, evidence from repo_lessons")) {
           const evidence = JSON.parse(String(row.evidence)) as { finding?: number }[];
           for (const e of evidence) if (e.finding != null) e.finding = idMap.get(e.finding) ?? e.finding;
-          remote.prepare("update repo_lessons set evidence=? where id=?").run(JSON.stringify(evidence), row.id);
+          run(remote, "update repo_lessons set evidence=? where id=?", JSON.stringify(evidence), row.id);
         }
         for (const row of all<Row>(remote, "select id, merged_into from review_findings where merged_into is not null"))
-          remote.prepare("update review_findings set merged_into = ? where id = ?").run(idMap.get(Number(row.merged_into)) ?? null, row.id);
+          run(remote, "update review_findings set merged_into = ? where id = ?", idMap.get(Number(row.merged_into)) ?? null, row.id);
         // These are actionable numeric references, unlike the historical prose in reports.
         const remap = (v: unknown, key = ""): unknown => {
           if (typeof v === "number" && ["findingId", "findingIds", "into"].includes(key)) return idMap.get(v) ?? v;
@@ -393,7 +393,7 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
               if (typeof row[field] !== "string") continue;
               try {
                 const value = JSON.stringify(remap(JSON.parse(row[field] as string)));
-                if (value !== row[field]) remote.prepare(`update ${table} set ${field} = ? where rowid = ?`).run(value, row._rowid);
+                if (value !== row[field]) run(remote, `update ${table} set ${field} = ? where rowid = ?`, value, row._rowid);
               } catch { /* Plain historical text has no actionable numeric references. */ }
             }
         }

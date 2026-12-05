@@ -5,7 +5,7 @@ import { embeddingId, storedModel, recordModel, adoptLegacyIndex, checkIndexDime
 import { apiEmbedder, encodeBatch, type EmbeddingProvider, type Kind } from "./embedding-provider.ts";
 import { vectorIndex } from "./vectors.ts";
 import { pack, toFloats } from "./vector-codec.ts";
-import { all, one, run, tx } from "../core/db.ts";
+import { all, one, run, tx, stmt } from "../core/db.ts";
 import { readProcess } from "./read-process.ts";
 import { searchStage } from "./trace.ts";
 import { modelSource, onnxThreads, osdkModelDir, prepareLocalModel } from "./local-models.ts";
@@ -179,9 +179,7 @@ export async function embedPending(app: App, batch = 32): Promise<number> {
   if (!rows.length) return 0;
   // Text already embedded elsewhere (another copy of the same chat or document, docs/v2/multi-user.md):
   // its vector is copied instead of asking the model again.
-  const twin = app.db.prepare(
-    "select embedding from chunks where length(text) = ? and substr(text, 1, 80) = ? and embedding is not null and text = ? and (case when path != '' then path else title end) = ? and id != ? limit 1",
-  );
+  const twin = stmt(app.db, "select embedding from chunks where length(text) = ? and substr(text, 1, 80) = ? and embedding is not null and text = ? and (case when path != '' then path else title end) = ? and id != ? limit 1");
   const known = new Map<number, Float32Array>();
   for (const r of rows) {
     const t = twin.get(r.text.length, r.text.slice(0, 80), r.text, r.path || r.title, r.id) as { embedding: Uint8Array } | undefined;
@@ -195,7 +193,7 @@ export async function embedPending(app: App, batch = 32): Promise<number> {
   if (!made || !stillSelected(app, e)) return 0;
   const byInput = new Map(fresh.map((t, i) => [t, made[i]]));
   for (const r of rows) if (!known.has(r.id)) known.set(r.id, byInput.get(input(r))!);
-  const upd = app.db.prepare("update chunks set embedding = ? where id = ?");
+  const upd = stmt(app.db, "update chunks set embedding = ? where id = ?");
   tx(app.db, () => {
     for (const r of rows) upd.run(pack(known.get(r.id)!), r.id);
   });
@@ -213,7 +211,7 @@ export async function embedPendingMemories(app: App, batch = 32): Promise<number
   if (!rows.length) return 0;
   const vecs = await encode(app, e, rows.map((r) => (r.subject ? `${r.subject}：${r.content}` : r.content).slice(0, 2000)), "passage", true);
   if (!vecs || !stillSelected(app, e)) return 0;
-  const upd = app.db.prepare("update memories set embedding = ? where id = ?");
+  const upd = stmt(app.db, "update memories set embedding = ? where id = ?");
   tx(app.db, () => rows.forEach((r, i) => upd.run(new Uint8Array(vecs[i].buffer, vecs[i].byteOffset, vecs[i].byteLength), r.id)));
   return rows.length;
 }
@@ -231,7 +229,7 @@ export async function embedPendingAsks(app: App, batch = 32): Promise<number> {
   if (!rows.length) return 0;
   const vecs = await encode(app, e, rows.map(r => r.ask), "passage", true);
   if (!vecs || !stillSelected(app, e)) return 0;
-  const upd = app.db.prepare("update ask_vectors set embedding=? where id=? and ask=?");
+  const upd = stmt(app.db, "update ask_vectors set embedding=? where id=? and ask=?");
   tx(app.db, () => rows.forEach((r, i) => upd.run(new Uint8Array(vecs[i].buffer, vecs[i].byteOffset, vecs[i].byteLength), r.id, r.ask)));
   return rows.length;
 }
