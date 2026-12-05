@@ -73,12 +73,31 @@ export function stripLog(text: string) {
 }
 
 /**
+ * What the runner itself prints around a failed step, taken out of cleaned log lines so the excerpt is
+ * spent on the failure: a step's `env:` block becomes one line, and what follows the job's last error
+ * from "Post job cleanup." on (cache restore, git config clean-up) is dropped. A post step that failed
+ * has its own `##[error]` after that line and stays.
+ */
+export function dropRunnerNoise(lines: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] !== "env:") { out.push(lines[i]); continue; }
+    let n = 0;
+    while (i + 1 < lines.length && /^ {2}\S/.test(lines[i + 1])) { i++; n++; }
+    out.push(n ? `env: …（${n} 个变量）` : "env:");
+  }
+  const lastError = out.findLastIndex((l) => l.includes("##[error]"));
+  const post = lastError < 0 ? -1 : out.findIndex((l, i) => i > lastError && l.startsWith("Post job cleanup."));
+  return post < 0 ? out : out.slice(0, post);
+}
+
+/**
  * The part of a job's log that tells what failed: from where the failing step's output starts (its
  * `##[group]`, or some lines before the first `##[error]`) to just after the error, and the last lines;
  * within `limit` characters, the end of each part kept when it has to be cut.
  */
 export function logExcerpt(text: string, limit: number): string {
-  const lines = stripLog(text);
+  const lines = dropRunnerNoise(stripLog(text));
   while (lines.length && !lines.at(-1)!.trim()) lines.pop();
   const err = lines.findIndex((l) => l.includes("##[error]"));
   const parts: [number, number][] = [];

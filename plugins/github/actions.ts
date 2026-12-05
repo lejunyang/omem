@@ -1,4 +1,5 @@
 import { gh, refused, type Hub } from "./api.ts";
+import { dropRunnerNoise } from "./ci.ts";
 
 /**
  * GitHub Actions: a run's jobs and steps, and the logs of what failed, cut to what helps (the lines
@@ -36,7 +37,7 @@ export function cleanLog(raw: string) {
  * characters. Without step markers, the end.
  */
 export function cutLog(raw: string, max: number, tail = 60) {
-  const lines = cleanLog(raw);
+  const lines = dropRunnerNoise(cleanLog(raw));
   const keep = new Set<number>();
   lines.forEach((l, i) => {
     if (/##\[error\]|::error|\bError:|FAILED|✗|Process completed with exit code [1-9]/.test(l)) for (let k = Math.max(0, i - 25); k <= Math.min(lines.length - 1, i + 5); k++) keep.add(k);
