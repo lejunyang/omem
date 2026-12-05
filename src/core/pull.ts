@@ -1,7 +1,8 @@
 import { recordIncident } from "./incidents.ts";
 import { providerDeviceTables } from "../items/provider-schema.ts";
 import { readPluginManifests } from "../plugins/registry.ts";
-import { pluginSettings } from "../plugins/settings.ts";
+import { pluginSettings, resolveSettings } from "../plugins/settings.ts";
+import { readSettingsRecord } from "../plugins/store.ts";
 import { changedTelemetryDestination } from "../plugins/telemetry-destinations.ts";
 import { OWNER } from "./users.ts";
 import { spawnSync } from "node:child_process";
@@ -14,7 +15,7 @@ import { reindexReq } from "../items/requirements.ts";
 import { reindexSource } from "../sources/store.ts";
 import { refTables } from "../sources/duplicates.ts";
 import { syncWiki } from "../wiki/store.ts";
-import type { App } from "./app.ts";
+import { App } from "./app.ts";
 import { all, one, openDb, run, tx } from "./db.ts";
 import { commitLibrary, git } from "./git.ts";
 import { listSpaces } from "./spaces.ts";
@@ -193,6 +194,20 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
     rmSync(backup, { recursive: true, force: true });
     throw e;
   }
+  // Only a completed replacement changes destinations. Keep revocation outside the rollback path:
+  // its configuration and notification must describe the database that remains in use.
+  const app = App.open(home);
+  const old = existsSync(join(backup, "omem.db")) ? openDb(join(backup, "omem.db")) : null;
+  try {
+    for (const manifest of readPluginManifests(app)) {
+      const declared = manifest.permissions.telemetry;
+      if (!declared?.sendsTo.some(entry => entry.startsWith("setting:"))) continue;
+      const fields = manifest.settings.filter(field => declared.sendsTo.includes(`setting:${field.key}`));
+      const before = resolveSettings(fields, old ? readSettingsRecord({ db: old }, manifest.id, OWNER) : {});
+      const after = resolveSettings(fields, readSettingsRecord(app, manifest.id, OWNER));
+      changedTelemetryDestination(app, manifest.id, manifest.name, declared, OWNER, before, after);
+    }
+  } finally { old?.close(); app.db.close(); }
   return backup;
 }
 
