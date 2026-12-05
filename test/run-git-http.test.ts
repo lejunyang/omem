@@ -36,20 +36,21 @@ async function httpFixture() {
   const url = app.baseUrl + `/api/runs/${id}/git`;
   const clone = join(app.home, "clone");
   // Same executable used for CGI hooks; shell quoting is handled by Git's helper shell on Windows too.
+  const identityToken = createApiToken(app, "owner", "git-test");
   const helper = resolve("packages/cli/src/main.ts");
   const quote = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
   const helperCmd = "!" + quote(process.execPath.replace(/\\/g, "/")) + " " + quote(helper.replace(/\\/g, "/")) + " git-credential";
-  const command = async (ticket: string, cwd: string, args: string[]) => promisify(execFile)("git", ["-c", "credential.helper=", "-c", "credential.helper=" + helperCmd, ...args],
+  const command = async (ticket: string, cwd: string, args: string[]) => promisify(execFile)("git", ["-c", "http.extraHeader=x-omem-identity: " + identityToken, "-c", "credential.helper=", "-c", "credential.helper=" + helperCmd, ...args],
     { cwd, windowsHide: true, env: { ...process.env, OMEM_RUN_TICKET: ticket, GIT_TERMINAL_PROMPT: "0" } });
   const stop = async () => { read.release(); write.release(); none.release(); await closeRunGit(app, id); await server.close(); app.db.close(); };
-  return { ...f, profile, ctx, read, write, none, server, exchange, url, clone, command, stop };
+  return { ...f, profile, ctx, read, write, none, server, exchange, url, clone, command, identityToken, stop };
 }
 
 it.skipIf(!hasGit)("clones and pushes over smart HTTP with per-run read/write tickets", async () => {
   const f = await httpFixture();
   const { app, id, read, write, none, server, workspace, clone, url, command, base } = f;
   const info = url + "/info/refs?service=git-upload-pack";
-  const bearer = (secret: string) => ({ authorization: "Bearer " + secret });
+  const bearer = (secret: string) => ({ authorization: "Bearer " + secret, "x-omem-identity": f.identityToken });
   try {
     const missing = await fetch(info);
     expect(missing.status).toBe(401);
@@ -123,12 +124,12 @@ it.skipIf(!hasGit)("passes gzip requests through to Git and checks current ident
     // Git protocol v0 upload-pack request, compressed exactly as a Git HTTP client sends it.
     const want = `want ${f.base}\n`;
     const packet = (Buffer.byteLength(want) + 4).toString(16).padStart(4, "0") + want + "00000009done\n";
-    const res = await fetch(f.url + "/git-upload-pack", { method: "POST", headers: { authorization: "Bearer " + f.read.secret,
+    const res = await fetch(f.url + "/git-upload-pack", { method: "POST", headers: { authorization: "Bearer " + f.read.secret, "x-omem-identity": f.identityToken,
       "content-type": "application/x-git-upload-pack-request", "content-encoding": "gzip" }, body: gzipSync(packet) });
     expect(res.status).toBe(200);
     expect(Buffer.from(await res.arrayBuffer()).includes(Buffer.from("PACK"))).toBe(true);
     const scoped = issueCloudCredential(f.app, f.profile, { ...f.ctx, spaces: ["personal"] }, { git: "read" });
-    expect(() => authorizeCloudGit(f.app, scoped.secret, f.id, false, "repo")).toThrow(/空间/);
+    expect(() => authorizeCloudGit(f.app, scoped.secret, f.id, false, "repo", { userId: "owner", provider: "token", expiresAt: null })).toThrow(/空间/);
     scoped.release();
     createUser(f.app, { id: "member", name: "成员" });
     expect(() => issueCloudCredential(f.app, f.profile, { ...f.ctx, userId: "member" }, { git: "write" })).toThrow(/身份/);

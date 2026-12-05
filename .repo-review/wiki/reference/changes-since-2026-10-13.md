@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：L2 运行票、角色工具和云端只读命令
+
+云端工具和 Git 身份接入点同时校验运行票与独立身份。L2 在提示里给出轻量 CLI 的本轮连接，授予角色工具，间接工具经 omem_call；票在回复与运行事件中打码。身份失败中止工具连接，本轮回到已有材料。默认类别随用户级别变化，cloudCommands 只把已探测命令计入只读候选；需要命令审批的写操作、编码和评审排除豆包。运行的 output.cloudExecution 供界面显示云端执行说明。从 `src/agents/cloud-tools.ts`、`capabilities.ts`、`backend-eligibility.ts` 与 `dispatch.ts` 读起。
+
 ## 2026-12-06：豆包按人分级探测
 
 环境和工具连通性以宿主收到的回调为准；每个插件身份用一次性 whoami ID，与豆包令牌实际主人核对。探测结果和已确认结果分别按后端、用户保存；记录来源、凭据到期、环境与失败原因。本人或成员自己确认后生效，三轮绑定失败或过期降一级，每周重探只在变化时通知。成员接口为 `/api/me/cloud-tools` 及其 probe、probe/confirm；本人管理接口可带 userId。从 `src/agents/cloud-probe.ts` 读起。

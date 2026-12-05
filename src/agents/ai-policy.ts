@@ -190,14 +190,14 @@ export function validatePolicy(app: Pick<App, "config">, policy: Policy, groups 
  * rule matches, the key a `key:` rule matches, the models known without asking the backend (its default,
  * a key's models, the last detection), and the command words it answers to besides its own aliases.
  */
-export function policyBackends(app: App) {
+export function policyBackends(app: App, userId = "owner") {
   const devices = new Map(pairedIn(app.home).map(p => [p.id, p.back?.name]));
   const keys = new Map(app.config.ai.providers.map(p => [p.id, p.name || p.id]));
   return allProfiles(app.config).map(p => {
     const probe = cachedProbe(app, p.id);
     return {
       id: p.id, name: p.name ?? p.id, program: backendProgram(p), installed: backendAvailable(p, app.home, app),
-      allowClasses: backendAllowedClasses(p), allowClassesDefault: p.transport === "doubao" && p.allowClasses === undefined,
+      allowClasses: backendAllowedClasses(p, app, userId), allowClassesDefault: p.transport === "doubao" && p.allowClasses === undefined,
       ...(p.keyRef ? { key: { id: p.keyRef, name: keys.get(p.keyRef) ?? p.keyRef } } : {}),
       models: [...new Set([p.model, ...(p.keyModels ?? []), ...(probe?.models ?? [])].filter((m): m is string => !!m))],
       ...(probe?.modelNames ? { modelNames: probe.modelNames } : {}),
