@@ -1,7 +1,25 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { installGateBridge } from "./gate-bridge.ts";
+import { createHookGate } from "./hook-gate.ts";
 import { GATE_REQUEST, GATE_STATE, inactiveGate, parseGateRequest } from "../shared/bridge-hook.ts";
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+test("首次握手失败后，保存重新查询后台；无任务时立即恢复", async () => {
+  vi.useFakeTimers();
+  const document = new EventTarget(); vi.stubGlobal("document", document); vi.stubGlobal("window", new EventTarget());
+  const sendMessage = vi.fn().mockResolvedValueOnce({ ok: false, error: "后台启动中" })
+    .mockResolvedValue({ ok: true, state: { ...inactiveGate(), documentId: "document" } });
+  vi.stubGlobal("chrome", { runtime: { sendMessage, onMessage: { addListener: vi.fn() } } });
+  const gate = createHookGate(); installGateBridge();
+  await vi.advanceTimersByTimeAsync(0);
+  const waiting = gate.ready("PUT")!;
+  void waiting.catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sendMessage).toHaveBeenCalledTimes(2);
+  await waiting;
+  expect(gate.initialized()).toBe(true);
+  expect(gate.before({ method: "PUT", url: "https://example.test/save" })).toBeUndefined();
+});
 
 test("按文档完成后台握手后才向 MAIN 下发状态", async () => {
   const document = new EventTarget(); vi.stubGlobal("document", document); vi.stubGlobal("window", new EventTarget());
