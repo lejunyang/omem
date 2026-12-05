@@ -1326,19 +1326,19 @@ def({
     const { accountOf } = await import("./sandbox.ts");
     // A member logged in to a backend sees their own account's models and quota (agents/accounts.ts).
     const mine = <P extends import("../core/config.ts").AgentProfile>(p: P) => accountFor(ctx.app, ctx.userId, p);
-    const backends = listAgentProfiles(ctx.app);
+    const backends = listAgentProfiles(ctx.app, ctx.userId);
     if (a.profile) {
       const p = backends.find((p) => p.id === a.profile);
       if (!p?.installed) throw new HttpError(400, "后端不可用");
-      const own = accountOf(mine(p))?.userId;
-      if (a.refresh || !cachedProbe(ctx.app, p.id, own)) { const probe = await probeProfile(mine(p), ctx.app); if (!probe.error) saveProbe(ctx.app, p.id, probe, own); else return JSON.stringify({ profile: p.id, error: probe.error, routing: ctx.app.config.agents.routing }); }
+      const own = p.transport === "doubao" && ctx.userId !== "owner" ? ctx.userId : accountOf(mine(p))?.userId;
+      if (p.transport === "doubao" || a.refresh || !cachedProbe(ctx.app, p.id, own)) { const probe = await probeProfile(mine(p), ctx.app, ctx.userId); if (!probe.error) saveProbe(ctx.app, p.id, probe, own); else return JSON.stringify({ profile: p.id, error: probe.error, routing: ctx.app.config.agents.routing }); }
     }
     const { backendLimitOf, choosableProfiles, downReason, excludedReason, limitOf, perDayOf, recentStats, usedOf, usedToday, queueReport } = await import("./capacity.ts");
     const quota = await import("./quota.ts");
     // Plan limits read in the last 10 minutes are used as they are; older ones are read again (not longer than 15 s).
     const readable = (await quota.quotaProfiles(ctx.app)).filter((p) => !a.profile || p.id === a.profile).map(mine);
     await Promise.race([Promise.all(readable.map((p) => quota.refreshQuota(ctx.app, p))), new Promise((r) => setTimeout(r, 15_000))]);
-    const choosable = new Set(choosableProfiles(ctx.app).map((p) => p.id));
+    const choosable = new Set(choosableProfiles(ctx.app, ctx.userId).map((p) => p.id));
     const stats = recentStats(ctx.app);
     // Nightly replay's single-variable comparisons of the last 28 days (replay.ts), n < 3 left out.
     const replayed = (await import("./replay.ts")).replayModelEvidence(ctx.app);

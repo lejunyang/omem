@@ -1,3 +1,5 @@
+import { doubaoRunCredential } from "./doubao-auth.ts";
+
 import { withNetworkPolicy } from "./network-policy.ts";
 import type { AgentProfile } from "../core/config.ts";
 import { commandExists } from "./spawn.ts";
@@ -10,6 +12,7 @@ import { OWNER } from "../core/users.ts";
 import { sessionCleanup } from "./session-cleanup.ts";
 import { accountFor } from "./accounts.ts";
 import { accountOf } from "./sandbox.ts";
+import { doubaoModels } from "./doubao.ts";
 
 /**
  * The models and effort levels an ACP backend actually offers. Probes open
@@ -89,8 +92,9 @@ export function cachedProbeViews(app: App, ids: string[], userId: string) {
   const keys = ids.flatMap(id => userId === OWNER ? [probeKey(id)] : [probeKey(id), probeKey(id, userId)]);
   const rows = new Map(all<{ key: string; value: string }>(app.db,
     "select key,value from kv where key in (select value from json_each(?))", JSON.stringify(keys)).map(r => [r.key, r.value]));
+  const cloud = new Set(allProfiles(app.config).filter(p => p.transport === "doubao").map(p => p.id));
   return new Map(ids.map(id => {
-    const raw = rows.get(probeKey(id, userId)) ?? rows.get(probeKey(id));
+    const raw = rows.get(probeKey(id, userId === OWNER ? undefined : userId)) ?? (cloud.has(id) && userId !== OWNER ? undefined : rows.get(probeKey(id)));
     let p: ProbeInfo | null = null;
     try { p = raw ? withKeyListing(id, JSON.parse(raw) as ProbeInfo) : null; } catch {}
     return [id, p ? { at: p.at, models: p.models, efforts: p.efforts, effortsByModel: p.effortsByModel, ...(p.modelNames ? { modelNames: p.modelNames } : {}) } : null];
@@ -121,6 +125,7 @@ export function recordModelId(app: App, p: AgentProfile, model: string) {
 export function userProbe(app: App, userId: string | undefined, profileId: string): ProbeInfo | null {
   if (userId && userId !== OWNER) {
     const p = allProfiles(app.config).find((x) => x.id === profileId);
+    if (p?.transport === "doubao") return cachedProbe(app, profileId, userId);
     if (p && accountOf(accountFor(app, userId, p))) return cachedProbe(app, profileId, userId) ?? cachedProbe(app, profileId);
   }
   return cachedProbe(app, profileId);
@@ -136,13 +141,13 @@ export async function probeAccount(app: App, userId: string, backend: string) {
 }
 
 /** Probe a profile now (spawns the CLI briefly). */
-export async function probeProfile(profile: AgentProfile, app?: App): Promise<ProbeInfo> {
+export async function probeProfile(profile: AgentProfile, app?: App, userId = OWNER): Promise<ProbeInfo> {
   try {
-    return app ? await withNetworkPolicy(app, profile, {}, (p, signal) => probeOn(p, app, signal)) : await probeOn(profile);
+    return app ? await withNetworkPolicy(app, profile, {}, (p, signal) => probeOn(p, app, signal, userId)) : await probeOn(profile);
   } catch (e) { return { at: new Date().toISOString(), agent: profile.command, models: [], efforts: [], error: (e as Error).message.slice(0, 300) }; }
 }
 
-async function probeOn(profile: AgentProfile, app?: App, signal?: AbortSignal): Promise<ProbeInfo> {
+async function probeOn(profile: AgentProfile, app?: App, signal?: AbortSignal, userId = OWNER): Promise<ProbeInfo> {
   // A third party's key: its models are the key's (config.ts keyedProfiles), not what the agent lists for its
   // vendor, and each model's thinking levels are what the key's listing says (Ark: `effort.supported_levels`).
   // Nothing to start. A model the listing says nothing about (an endpoint ID) gets none: the provider's default.
@@ -160,8 +165,13 @@ async function probeOn(profile: AgentProfile, app?: App, signal?: AbortSignal): 
       ...(Object.keys(modelNames).length ? { modelNames } : {}), ...(Object.keys(inputsByModel).length ? { inputsByModel } : {}),
       ...(profile.keyModels.length ? {} : { error: "这个 key 还没有可用的模型：到 API key 页点“检查”读模型列表，或手动添加模型" }) };
   }
-  if (profile.transport === "doubao")
-    return { at: new Date().toISOString(), agent: "豆包 OpenAPI", models: [], efforts: [], error: "豆包后端没有可选模型和思考强度；授权状态用 omem doubao status 查看" };
+  if (profile.transport === "doubao") {
+    const credential = app && await doubaoRunCredential(app, userId, profile, signal);
+    if (!app || !credential) return { at: new Date().toISOString(), agent: "豆包 OpenAPI", models: [], efforts: [], error: "重新授权豆包：账号页或 omem doubao login" };
+    const models = await doubaoModels(app.home, credential, undefined, signal);
+    const effortsByModel = Object.fromEntries(models.map(m => [m.id, m.reasoning_efforts]));
+    return { at: new Date().toISOString(), agent: "豆包 OpenAPI", models: models.map(m => m.id), efforts: [...new Set(models.flatMap(m => m.reasoning_efforts))], effortsByModel, modelNames: Object.fromEntries(models.map(m => [m.id, m.name])), modelNotes: Object.fromEntries(models.filter(m => m.description).map(m => [m.id, m.description!])), ...(!models.length ? { error: "重新授权豆包以读取模型列表" } : {}) };
+  }
   if (profile.transport === "doubao-cli" && commandExists(profile.command))
     try {
       const { models, effortsByModel } = await probeDoubaoCli(profile);

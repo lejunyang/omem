@@ -12,6 +12,7 @@ import { all } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 import { confirmProbe, probeCloud } from "../src/agents/cloud-probe.ts";
 import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
+import { policyScope } from "../src/agents/ai-policy.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -19,19 +20,27 @@ afterEach(() => {
   resetDecisionCooldownForTests();
 });
 
+it("internal replay/eval kinds get no policy scope", () => {
+  const app = testApp();
+  try {
+    expect(policyScope(app, "replay-arm")).toBeUndefined();
+    expect(policyScope(app, "eval-arm")).toBeUndefined();
+  } finally { app.db.close(); }
+});
+
 it.each(["automatic", "quota", "pinned"] as const)("本机工作区限制覆盖自动选型、额度换后端和流程指派：%s", async route => {
   const app = testApp();
   app.baseUrl = "http://127.0.0.1:1";
   try {
     const [local, cloud, backup] = ["local", "cloud", "backup"].map(id => ({
-      id, transport: id === "cloud" ? "doubao" as const : "acp" as const, command: process.execPath, args: [], env: {}, idleTimeoutMs: 1000,
+      id, transport: id === "cloud" ? "doubao" as const : "acp" as const, allowClasses: id === "cloud" ? ["flows" as const] : undefined, command: process.execPath, args: [], env: {}, idleTimeoutMs: 1000,
     }));
     app.config.agents.profiles.push(local, cloud, backup);
     app.config.agents.default = local.id;
     app.config.agents.fallback = [{ profile: cloud.id }, { profile: backup.id }];
     app.config.webUrl = "https://8.8.8.8";
     mkdirSync(join(app.home, "secrets"), { recursive: true });
-    writeFileSync(join(app.home, "secrets", "doubao.json"), JSON.stringify({ demo: {} }));
+    writeFileSync(join(app.home, "secrets", "doubao.json"), JSON.stringify({ demo: { appId: "demo", accessToken: "fake", expiresAt: new Date(Date.now() + 7200_000).toISOString() } }));
     Object.assign(app.config.agents.cloudTools, { enabled: true, backends: [cloud.id], credentialIn: "message", tools: ["trial_report"] });
     const probe = await probeCloud(app, cloud.id, async (_app, _profile, req) => ({
       text: fakeCloudReceipt(app, req.prompt.match(/challenge\/([\w-]+)/)![1], "header"), agent: cloud.id, stopReason: "end_turn",
