@@ -5,8 +5,20 @@
 1. 运行 `node scripts/sql-inventory.ts`，核对 `docs/v2/sql-inventory.md` 的总数、目录表、方言表、动态排行、连接位置和迁移 DDL 表。运行 `node scripts/sql-inventory.ts --json <路径>`，逐条 JSON 的 statements 含位置、函数、来源、种类、静态标记、骨架、可见片段和 SQLite 写法；literals 含独立 SQL 字面量的行列、骨架和方言；JSON 不提交。
 2. 运行 `node scripts/sql-inventory.ts --check`：与基线相同或减少时退出 0，减少时提示下调；方言按来源字面量计，不按执行点展开结果计；增长时非零退出，说明类别、旧值、新值、新增文件和处理办法。确有必要的增长用 `node scripts/sql-inventory.ts --update-baseline` 更新，并在提交说明写原因。
 3. 运行 `npx vitest run test/sql-inventory.test.ts --maxWorkers=2`：库函数扫描仓库一次，验证基线；样例覆盖入口别名和命名空间、同名函数及正则 exec 排除、动态变量及追加、迁移生成模板、嵌入脚本和原文件行号、来源写法去重、where.push/数组 join/对象字段/前缀转发中新增 json_each 的增长失败与下降提示。检查只读源码，不连接数据库或启动 Agent；入口分类比较 TypeScript 自身的规范化文件名，Windows 上入口别名和命名空间同样应归为 helper，Windows 真机待验。
-4. 结构类型句柄的 prepare/exec 首参数接收字符串时应纳入直接调用；类型未知但实参以 SQL 关键字开头时也应纳入。普通数值参数方法和 RegExp.exec（含交叉类型）应排除。模型探测缓存的两处 prepare 应出现在 `src/agents/probe.ts`，db.ts 外直接 prepare 共 156 处。
+4. 结构类型句柄的 prepare/exec 首参数接收字符串时应纳入直接调用；类型未知但实参以 SQL 关键字开头时也应纳入。普通数值参数方法和 RegExp.exec（含交叉类型）应排除。第 0 步初始基线中模型探测缓存有两处 prepare；第 1 步后它们经 one/run，db.ts 外仅快照嵌入脚本保留 prepare 10 处。
 5. 用逐条 JSON 的 statements 复算第 2 步估计：静态 DML 排除 JSON 展开、FTS、触发器、视图、文件管理和 other-sqlite 后为 4,252 条，其中 81 条含 rowid；固定映射候选应再扣除这 81 条，得到 4,171 条（77.4%）。方案把 rowid 单列，注明依赖第 3 步的同名自增列或逐条改写；此估算不使用来源字面量的方言计数。
+
+## 数据库通用化第 1 步：统一入口（2026-12-05）
+
+1. 运行 `node scripts/sql-inventory.ts --check` 和 `npx vitest run test/sql-inventory.test.ts --maxWorkers=2`。普通模块直接 prepare、exec、连接、isTransaction 和其他驱动能力均为 0；新增绕过入口即使更新基线也失败，报文件、行与替代入口。专用模块清单、其中的直接调用和显式例外只减不增，新增文件与把调用转到另一文件也失败。
+2. 运行 `npx vitest run test/db-entry.test.ts test/db-entry-transactions.test.ts --maxWorkers=2`。位置与命名参数的结果保持一致，循环 100 次只编译一次；取行绑定参数的时机与裸句柄相同，提前结束和未读取即关闭都释放游标。编译、执行、列信息和迭代计时，消费者停留时间不计入 SQL。`inTx` 不读取时钟，`openSqliteFile` 仍记录打开耗时。
+3. 同一测试验证五处事务：交回消息失败回滚链状态；备注交付失败回滚新轮次，提交后关闭询问失败保留新轮次；插件规则登记失败回滚新规则并继续其他规则；向量游标失败回滚整个批次；文件引用进度写入失败回滚当前批，重试正常结束。普通 BEGIN 与 BEGIN IMMEDIATE 各自保留，提前返回提交，withinTx 加入已有事务。
+4. 运行 `npm run typecheck`、`npm run build`，以及 threads、pull*、stored-file-access、vectors*、search*、code-chain、review-fix、plugin-pack 和共同回归。只使用假 ACP、假客户端和临时数据库，不启动真实 Agent 或浏览器。
+5. `openSqliteFile` 不运行迁移，不设置 pragma；只读连接读结果正常、写入被拒。工作进程的只读与原 pragma 保留。Windows 上关闭连接后才删除临时目录；Windows 真机运行待验。
+6. 比对改前、改后 SQL 字符串：查询、DDL 与迁移原文相同，只移除交给 tx 的事务控制字符串。快照子进程脚本保持原样，显式例外表为空。当前总数因新增入口内的参数转发改变，业务 SQL 不新增。
+7. 运行 `npx vitest run test/storage.test.ts --maxWorkers=2`，删除临时表生成非零空闲页。核对 `sqliteFreeBytes` 和存储扫描报告的空闲字节均逐字节等于 `pragma freelist_count` 乘 `pragma page_size`，扫描仍使用独立只读连接。
+8. SQL 清单测试覆盖解构借出：匿名属性类型、`Pick<Db, …>`、泛型约束、交叉类型、嵌套及重命名解构、字符串字面量和字符串常量计算键均计为 other，并由 compareBaseline 报文件、行与替代入口。首参接收字符串的结构类型与直接调用共用口径；正则 exec（含交叉类型）、数值参数方法及同名自定义类的数值方法应排除。
+9. 名义 Db、Pick 和交叉类型解构借出的 isTransaction、location、function 及其他 SQLite 驱动能力均应失败；StatementSync 的设置方法同样覆盖。其他对象同名的布尔、位置属性与函数不计入驱动能力。`catch` 的 `unknown/any` 无法静态溯源，保留为识别边界。
 
 ## 工具出错的提醒、参数名写错的提示（2026-12-04）
 

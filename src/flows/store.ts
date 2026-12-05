@@ -1,5 +1,5 @@
 import type { App } from "../core/app.ts";
-import { all, one, run, tx } from "../core/db.ts";
+import { all, one, run, tx, inTx } from "../core/db.ts";
 import { markReadIds, notify } from "../core/notify.ts";
 import { runImages } from "../agents/artifacts.ts";
 import { HttpError, json, now, truncate } from "../core/util.ts";
@@ -75,7 +75,7 @@ export function getStage(app: App, itemId: string, id: string) {
 export type StageLog = { id: number; stageId: string; round: number; at: string; fromState: StageState | null; toState: StageState; actor: string; runId: string | null; refs: string[]; note: string };
 export const stageLog = (app: App, id: string, limit = 50): StageLog[] => all<{ id: number; stage_id: string; round: number; at: string; from_state: StageState | null; to_state: StageState; actor: string; run_id: string | null; refs: string; note: string }>(app.db, "select * from item_stage_log where item_id = ? order by id desc limit ?", id, limit).map((l) => ({ id: l.id, stageId: l.stage_id, round: l.round, at: l.at, fromState: l.from_state, toState: l.to_state, actor: l.actor, runId: l.run_id, refs: json(l.refs, []), note: l.note }));
 export const roundHistory = (app: App, f: ItemFlow) => all<{ round: number; ended_at: string; stages: string }>(app.db, "select round,ended_at,stages from item_flow_rounds where item_id=? and started_at=? order by round desc limit 10", f.itemId, f.startedAt).map((r) => ({ round: r.round, endedAt: r.ended_at, stages: json<StageRow[]>(r.stages, []) }));
-export const atomic = <T>(app: App, fn: () => T): T => app.db.isTransaction ? fn() : tx(app.db, fn);
+export const atomic = <T>(app: App, fn: () => T): T => inTx(app.db) ? fn() : tx(app.db, fn);
 const LABEL: Record<StageState, string> = { pending: "未到", gated: "等你确认", doing: "进行中", blocked: "卡住", done: "完成", skipped: "跳过", stale: "待复核" };
 
 /** All stage writes, including initial rows and same-state decisions, have one audit path. */

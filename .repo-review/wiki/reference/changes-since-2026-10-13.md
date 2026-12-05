@@ -5,6 +5,32 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：SQL 解构与直接调用共用签名判断，补齐驱动能力借出
+
+从 `scripts/sql-inventory.ts` 的 `databaseMethod` 读起。prepare / exec 的调用和对象解构共用方法签名判断，首参接收字符串的结构类型、泛型约束及 Db 交叉类型均纳入入口外清单；正则 exec 和数值参数方法保持排除。解构借出的 isTransaction、location 和其他驱动能力沿 node:sqlite 声明识别，包含 StatementSync 的设置方法。
+
+`test/sql-inventory.test.ts` 验证这些写法被归为 other，compareBaseline 即使拿更新后的基线也失败，并验证同名非驱动属性的排除。方案、状态、验收与生成清单已同步。
+
+## 2026-12-05：SQL 解构清点沿方法声明识别类型与计算键
+
+从 `scripts/sql-inventory.ts` 的 `sqliteMember` 和 `bindingKey` 读起。解构借出的 prepare / exec 沿方法签名回到 `node:sqlite` 的 DatabaseSync 声明，覆盖匿名属性类型、Pick、泛型约束、嵌套解构与字符串计算键。普通模块出现这些写法，更新基线仍失败。
+
+`catch` 的 unknown/any 无法静态溯源，保留为识别边界。同名自定义类的数值参数方法不计入。验证在 `test/sql-inventory.test.ts`，方案、状态、生成清单和验收已同步。
+
+## 2026-12-05：SQL 清点补齐解构识别，文件空闲页统计共用入口
+
+从 `scripts/sql-inventory.ts` 的 `visit` 读起。对象解构借出的 prepare / exec 纳入入口外调用，包括重命名和 Db 类型的函数参数解构；普通模块出现这些写法，更新基线仍会失败。入口文件自身不写入直接调用分类，统计口径保持一致。
+
+`src/core/db.ts` 的 inTx 直接返回事务状态，不读时钟；openSqliteFile 的计时保留。`src/core/storage-scan.ts` 共用 sqliteFreeBytes，空闲字节仍为空闲页数乘页大小。验证在 `test/sql-inventory.test.ts`、`test/db-entry.test.ts`、`test/storage.test.ts`，清单与验收已同步。
+
+## 2026-12-05：数据库通用化第 1 步，SQL 收到统一入口
+
+从 `src/core/db.ts` 读起：增加自有预编译句柄、逐行读取、脚本执行、事务状态、无迁移文件连接与 SQLite 专用入口。循环预编译仍只做一次，每次执行计时；位置与命名参数、查询结果、SQL 原文和迁移保持原样。
+
+普通模块直接 prepare / exec / 连接 / 事务状态读取为 0。`src/core/sqlite-file.ts` 承接远程按文件查询和 CLI 空闲页、压缩操作，大文件不整体划入专用模块。文件引用与提供方初始化经普通入口。五处手写事务改用 tx，保留普通 BEGIN、立即事务、提前返回与先提交再关闭询问的边界。
+
+`scripts/sql-inventory.ts` 明列 10 个 SQLite 文件专用模块及理由；专用调用和显式例外只减不增，普通调用硬性为 0。快照嵌入脚本保留 prepare 10 / exec 15 / 连接 3，显式例外为空。说明和逐处事务核对见 `docs/v2/external-services.md`，验证见 `test/db-entry.test.ts`、`test/db-entry-transactions.test.ts` 和 SQL 清单测试。
+
 ## 2026-12-05：任务还没开始就失败时提醒本人
 
 从 `src/core/run-setup.ts` 读起。运行在 Agent 启动前因 omem 自己的配置失败（缺少必需工具、范围内没有能接的 AI）时，`src/agents/runner.ts` 抛 `RunSetupError` 并记一条 run/setup-* 异常，按角色、运行类型和原因归并。`src/core/health.ts` 的 `judgeRunSetup` 每分钟看最近一天的这类异常：缺工具第一次就提醒本人，没有能接的 AI 出现 3 次起提醒；第二天还在发生再提醒一次，一天没再出现后发“已恢复”。提醒走服务状态那一套（只给本人，数据页“服务状态”同时显示），状态存在异常表里，重启不丢。测试在 `test/run-setup.test.ts`。
