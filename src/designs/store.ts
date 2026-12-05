@@ -1,6 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all, one, run, tx, inTx } from "../core/db.ts";
 import { HttpError, json, newId, now } from "../core/util.ts";
+import { anchorHolder } from "../sources/cite-anchors.ts";
 import {
   CODE_LINES_MAX, CONCERN_LEVELS, DECISION_FIELDS, DERIVED_FIELD, designBodySchema, EXPANDED_FIELDS, KIND_LABELS, emptyBody,
   type Concern, type ConcernLevel, type ConcernState, type Decision, type DesignBody, type DesignOrigin, type DesignStatus,
@@ -256,6 +257,7 @@ export function submitRevision(app: App, id: string, input: unknown, opts: { run
     const at = now();
     run(app.db, "insert into design_revisions(design_id,revision,body,run_id,note,at) values(?,?,?,?,?,?)", id, revision, JSON.stringify(body), opts.runId ?? null, opts.note?.trim() ?? "", at);
     run(app.db, "update designs set body = ?, revision = ?, status = ?, run_id = ?, updated_at = ? where id = ?", JSON.stringify(body), revision, NEXT_STATUS[d.origin], opts.runId ?? null, at, id);
+    anchorHolder(app, `design:${id}@${revision}`);
     touched(app, d);
     return getDesign(app, id);
   });
@@ -269,6 +271,7 @@ function rewriteCurrent(app: App, d: Design, body: DesignBody) {
   const at = now();
   run(app.db, "update designs set body = ?, updated_at = ? where id = ?", JSON.stringify(body), at, d.id);
   if (d.revision > 0) run(app.db, "update design_revisions set body = ? where design_id = ? and revision = ?", JSON.stringify(body), d.id, d.revision);
+  if (d.revision > 0) anchorHolder(app, `design:${d.id}@${d.revision}`);
   touched(app, d);
 }
 

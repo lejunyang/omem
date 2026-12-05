@@ -9,6 +9,18 @@ updated: 2026-12-06
 
 这条命令经飞书机器人应用（默认主机器人，`--app` 换别的）拿本人的用户令牌，让豆包 OpenAPI 以本人身份跑，和豆包命令行自己的 `doubao login` 无关。旧名不保留。提示文字、文档和测试一起改了；`src/agents/doubao-cli.ts` 里的 `doubao login` 是豆包命令行自己的命令，没动。
 
+## 2026-12-06：引用锚，原件变了以后引用跟着走
+
+材料里的 `src:<id>#L起-L止` 以前只按写下时的行号存，原件前面加几行就指错地方，交办工作区索引一删评审意见的引用就打不开。现在页面、记忆、画像、方案各版、评审意见、整理结果保存时，宿主把每处带行号的引用记进 `cite_anchors`：段落开头和哈希、代码来自哪次提交；记录类（方案、评审意见、整理结果）还存引用时的原文（每处最多 8 KB），或在本人选了 `citations.codeSnapshot = "git"` 时记 `git:<提交>:<路径>` 并在仓库建 `refs/omem/cited/<提交>`（核对不上就退回存原文）。原件更新时只对有锚的原件重新定位，删除标 gone，重复合并时锚跟到留下的那份。材料正文不改：`read_page`、`read_design`、`read_findings`、`read_profile`、`recall` 和评审意见进提示词时把引用换成现在的行号，标“原件已改 / 原件已删”；`read_source` 的 `as_cited` 读引用时的内容；`GET /api/sources/:id?holder=` 返回 `cite`。聊天类原件不建锚。从 `src/sources/cite-anchors.ts` 读起，设计和本人的决定在 `docs/v2/cite-anchors.md`，回归在 `test/cite-anchors.test.ts`。
+
+## 2026-12-06：评审可以只放进本人沙箱；评审能写被 Git 忽略的文件；卡在工具调用上不算后端故障
+
+起因：评审阶段的后端没有完全访问，在自己的沙箱里跑 vitest 时写不了 `node_modules/.vite-temp`（只读文件系统），于是申请跳出沙箱。有的后端先把这类申请交给本机用户配置的 hook（桌面上的审批面板），omem 收不到，没人点就一直等，直到 600 秒空闲时限把它停掉，还把这个后端记成“刚出故障”，15 分钟内别的运行都绕开它。改了三处：
+
+- 沙箱按运行类型放行时，交办的评审项和评审负责人算 `review`（`runner.ts` 的 `sandboxKind`），`agents.ownSandbox.includeKinds` 里只放 `review` 就能让评审进沙箱、编码留在外面；配合 `agents.fullAccess = "sandboxed"`，评审在沙箱里用后端的完全访问，不再申请跳出沙箱。后端自己的 hook 不动。
+- 不能改工作区的运行经 ACP 申请改被 Git 忽略的文件时放行（`acp-permission.ts` 的 `ignoredByGit`：从最近的现有目录找仓库，跨过链接进来的目录，按第一个被忽略的目录算；被跟踪的文件即使匹配忽略规则也不算）。评审说明改成“被 Git 跟踪的不改，被忽略的可以写”（`review-chain.ts`）。
+- ACP 会话停在一个开始了、没结束的工具调用里超过空闲时限时，报错写出调用名（`acp.ts` 的 `inTool`），`noteBreakdown` 照样换后端，但不记“刚出故障”。回归在 `test/stall.test.ts`、`test/acp-permission.test.ts`、`test/own-run.test.ts`。
+
 ## 2026-12-06：豆包权限缺哪几项、一次申请的链接
 
 - **命令行**：`checkDoubaoApp` 除了必需的三项（`missing`），还列出应用没开通的可选豆包权限（`optional`：读模型、项目、附件、会话列表等），有缺的就给 `applyLink`：开发者后台一次申请全部缺项（用户身份，`larkScopeLink(..., "user")`）。`omem doubao status` 和 `omem doubao login` 把它们打出来。
