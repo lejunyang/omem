@@ -278,7 +278,7 @@ export const roleNames = [
   "gatekeeper",
   "front-desk",
   "pair-scout",
-  "pair-checker",
+  "pair-checker", "pair-watcher",
   "guest",
   "review-business",
   "review-arch",
@@ -307,7 +307,7 @@ export type RoleName = (typeof roleNames)[number];
  */
 export const roleGroups: readonly { id: string; title: string; roles: readonly RoleName[] }[] = [
   { id: "research", title: "调研", roles: ["researcher"] },
-  { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "pair-scout", "pair-checker", "gatekeeper", "guest", "first-look", "mention-triage", "summarizer", "tab-organizer"] },
+  { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "pair-scout", "pair-checker", "pair-watcher", "gatekeeper", "guest", "first-look", "mention-triage", "summarizer", "tab-organizer"] },
   { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-follow", "flow-reconcile", "commit-claim", "work-state", "supervisor"] },
   { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "designer", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "kb-scout", "note-reviewer"] },
@@ -338,7 +338,7 @@ export const roleGroupOf = (name: string) => roleGroups.find((g) => (g.roles as 
 export const upkeepRoles: ReadonlySet<string> = new Set<RoleName>([
   "ingest", "archivist", "archive-rule-writer", "wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "wiki-checker",
   "asks-writer", "dreamer", "curator", "triager", "distiller", "summarizer", "memory-reviewer", "note-reviewer", "memory-organizer", "skill-organizer", "item-follow", "coach",
-  "replay-judge", "eval-judge", "kb-scout", "req-splitter", "tutor", "work-state", "pair-scout", "pair-checker",
+  "replay-judge", "eval-judge", "kb-scout", "req-splitter", "tutor", "work-state", "pair-scout", "pair-checker", "pair-watcher",
 ]);
 
 /**
@@ -551,17 +551,32 @@ export const pairCheckSchema = z.object({
   members: z.boolean().default(false),
 }).refine(s => s.holdSeconds <= s.budgetSeconds, { path: ["holdSeconds"], message: "回答等待时间不能超过检查时限" });
 export type PairCheckSettings = z.infer<typeof pairCheckSchema>;
-export function pairPreset(scout: boolean, check: boolean) {
+export const pairWatchSchema = z.object({
+  enabled: z.boolean().default(false),
+  afterMinutes: z.number().min(2).max(60).default(5),
+  afterToolCalls: z.number().int().min(1).max(1000).default(40),
+  everyMinutes: z.number().min(2).max(60).default(5),
+  maxLooks: z.number().int().min(1).max(8).default(4),
+  budgetSeconds: z.number().int().min(10).max(600).default(60),
+  askOwner: z.boolean().default(false),
+  channels: z.array(z.enum(["web", "lark-p2p", "lark-group"])).default(["web", "lark-p2p"]),
+  members: z.boolean().default(false),
+});
+export type PairWatchSettings = z.infer<typeof pairWatchSchema>;
+export function pairPreset(scout: boolean, check: boolean, watch = false) {
+  if (watch) return "custom" as const;
   return check ? scout ? "steady" as const : "custom" as const : scout ? "frugal" as const : "off" as const;
 }
 export const pairingSchema = z.object({
   preset: z.enum(["off", "frugal", "steady", "custom"]).optional(),
   scout: pairScoutSchema.default(() => pairScoutSchema.parse({})),
   check: pairCheckSchema.default(() => pairCheckSchema.parse({})),
+  watch: pairWatchSchema.default(() => pairWatchSchema.parse({})),
 }).transform(s => {
-  const preset = s.preset ?? pairPreset(s.scout.enabled, s.check.enabled);
+  const preset = s.preset ?? pairPreset(s.scout.enabled, s.check.enabled, s.watch.enabled);
   return { preset, scout: { ...s.scout, enabled: preset === "custom" ? s.scout.enabled : preset !== "off" },
-    check: { ...s.check, enabled: preset === "custom" ? s.check.enabled : preset === "steady" } };
+    check: { ...s.check, enabled: preset === "custom" ? s.check.enabled : preset === "steady" },
+    watch: { ...s.watch, enabled: preset === "custom" && s.watch.enabled } };
 });
 
 export const configSchema = z.object({
