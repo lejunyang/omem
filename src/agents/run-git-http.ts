@@ -39,7 +39,8 @@ async function backend(app: App, exchange: GitExchange, req: FastifyRequest, rep
   let stderr = "";
   child.stderr.on("data", chunk => { if (stderr.length < 2000) stderr += chunk.toString().slice(0, 2000 - stderr.length); });
   child.stdin.on("error", () => {}); // Backend may reject before it consumes the request.
-  const disconnect = () => { if (!reply.raw.writableEnded) child.kill(); };
+  const disconnected = new AbortController();
+  const disconnect = () => { if (!reply.raw.writableEnded) { disconnected.abort(); child.kill(); } };
   reply.raw.once("close", disconnect);
   req.raw.pipe(child.stdin);
   let header = Buffer.alloc(0);
@@ -54,6 +55,7 @@ async function backend(app: App, exchange: GitExchange, req: FastifyRequest, rep
           if (header.length > 16384) throw new Error("Git CGI 响应头过长");
           continue;
         }
+        if (match.index > 16384) throw new Error("Git CGI 响应头过长");
         const status: { code: number } = { code: 200 };
         const headers: Record<string, string> = {};
         for (const line of header.subarray(0, match.index).toString("latin1").split(/\r?\n/)) {
@@ -69,7 +71,7 @@ async function backend(app: App, exchange: GitExchange, req: FastifyRequest, rep
         header = Buffer.alloc(0);
         headersDone = true;
       }
-      if (body.length && !reply.raw.write(body)) await once(reply.raw, "drain");
+      if (body.length && !reply.raw.write(body)) await once(reply.raw, "drain", { signal: disconnected.signal });
     }
     const code = await done;
     if (code !== 0 || !headersDone) throw new Error("Git HTTP 后端失败：" + stderr);

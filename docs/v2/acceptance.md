@@ -2637,7 +2637,10 @@ TraeX 与其他 ACP 的清理补验：
 - 临时工作区另建分支、标签和远端引用。开放交换仓库后只看到交办分支与 `omem-exchange-base`，没有 origin 配置；默认包上限 50 MB，可改为 1 MB。
 - 用真实 Git 提交并推送交办分支，工作区快进，运行事件写“云端推回 N 个提交”。推其他分支、标签、删除、强推、含 `.review-tmp/` 的历史和含 `Co-authored-by` 的提交均拒收。
 - 工作区有未提交内容或历史分叉时保留原 HEAD 和文件，记录原因；detached HEAD 干净且可快进时能导回。超过一天的残留目录在启动清理。
-- 验证：`test/run-git.test.ts`，真实 Git；未安装 Git 时跳过。
+- 真实 HTTP clone / fetch 用 Basic 凭据助手或 Bearer。缺票返回 401 并带 Basic challenge；只读票和默认 `none` 票不能 push，错运行、身份变化和空间越界返回 403。网页登录和 API 令牌不授予 Git 访问。
+- 关闭 `agents.cloudTools.git` 时返回 404。成功、失败、取消后交换仓库消失，旧票返回 401 并提示“之前一次运行”；每次读写有 `via: git-http` 事件，记录中不含票。
+- gzip 的 upload-pack 请求原样转发，收到真实 PACK 数据；拒收的 push 记失败，工作分支保持原值。
+- 验证：`test/run-git.test.ts`、`test/run-git-http.test.ts`，真实 Git 与 HTTP；未安装 Git 时跳过。
 
 ## 角色与权限（2026-11-05，docs/v2/multi-user.md 第 2 期）
 
