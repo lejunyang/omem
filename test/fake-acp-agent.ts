@@ -234,6 +234,7 @@ new AgentSideConnection(
       // it searches, then does what FAKE_EVAL_PLAN (or the file FAKE_EVAL_PLAN_FILE) says — read a source, call other omem tools, run
       // `acmectl` — and answers with what each gave (and “新做法” when the task carries that note).
       if (process.env.FAKE_MODE === "eval") {
+        if (process.env.FAKE_EVAL_USAGE) await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "usage_update", used: prompt.includes("# 帮查任务\n") ? 30 : 50, size: 1000 } });
         if (prompt.includes("# 这次做哪一种")) {
           // The role's own text names both kinds of task: read only the task, which starts at the question.
           const mode = prompt.slice(prompt.lastIndexOf("# 这次做哪一种"));
