@@ -1121,7 +1121,16 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
     const resumed = { profileId: profile, model, effort };
     let usable = false;
     // A weaker model that took over for a spent quota (`quotaSwitch`, below) keeps its session while the quota is still out.
-    try { usable = meetsFloor(resolveRunProfile(app, { actor, ...resumed })) || (!!coding.quotaSwitch && !!asked && outOfQuotaUntil(app, accountFor(app, input.userId, asked)) !== null); } catch { /* The saved backend was removed. */ }
+    const spent = !!asked && outOfQuotaUntil(app, accountFor(app, input.userId, asked)) !== null;
+    // The AI the owner named for the coding takes the round back once it can: a backend that took over while it was
+    // busy keeps its session only while the named one's quota is still out, even when it serves the same model.
+    const named = execution?.source === "user" ? execution.profile : undefined;
+    const elsewhere = !!named && profile !== named && !groupProfiles(app, named).some(p => p.id === profile);
+    try { usable = (!elsewhere || spent) && (meetsFloor(resolveRunProfile(app, { actor, ...resumed })) || (!!coding.quotaSwitch && spent)); } catch { /* The saved backend was removed. */ }
+    if (!usable && elsewhere) {
+      const back = { type: "status" as const, text: `上一轮的会话在 ${aiLabel({ profile, model, effort })} 上（当时 ${aiLabel(execution!)} 没空），这一轮回到本人指定的 AI，开新会话从工作分支接着做` };
+      if (input.onEvent) input.onEvent(back); else if (input.runId) addRunEvent(app, input.runId, "status", back);
+    }
     input = usable ? { ...input, ...resumed } : { ...input, resumeSessionId: undefined };
   }
   const declared = input.spec ? (input.spec.tools.length ? expandTools(input.spec.tools) : DEFAULT_SPEC_TOOLS) : loadRole(input.role, app).tools;
