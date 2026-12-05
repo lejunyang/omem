@@ -21,21 +21,23 @@ const returnTo = document.activeElement as HTMLElement | null;
 
 const options = (f: Field) => f.options.map((o) => (typeof o === "string" ? { value: o, label: o } : o));
 
-async function save(key: string, value: unknown) {
+async function save(key: string, value: unknown): Promise<boolean> {
   try {
     const r = await put<{ values: Record<string, Value> }>(`/api/plugins/${props.plugin}/settings`, { [key]: value });
     values.value = r.values;
     toast("已保存", "ok");
     emit("saved");
+    return true;
   } catch (e) {
     toast((e as Error).message, "error");
+    return false;
   }
 }
-function saveInput(f: Field, e: Event) {
+async function saveInput(f: Field, e: Event) {
   const input = e.target as HTMLInputElement;
   if (f.secret && !input.value) return;
-  void save(f.key, input.value);
-  if (f.secret) input.value = "";
+  const saved = await save(f.key, input.value);
+  if (f.secret && saved) input.value = "";
 }
 function secretSet(key: string) {
   const value = values.value[key];

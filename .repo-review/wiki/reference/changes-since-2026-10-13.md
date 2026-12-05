@@ -13,6 +13,11 @@ updated: 2026-12-05
 
 先读 `src/core/pull.ts`、`src/plugins/registry.ts`、`src/cli-main.ts` 和 `src/plugins/http.ts`。`test/plugin-telemetry-pull.test.ts` 用临时库、假插件和真实 CLI 验证两种服务状态、清单发现、授权同步及上述边界；规则见 `docs/v2/plugin-telemetry.md`，验收见 `docs/v2/acceptance.md`。
 
+## 插件密钥保存失败保留输入（2026-12-05）
+
+- **表单行为**：`PluginSettings.vue` 等保存成功后才清空密码框。保存失败保留输入并显示错误提示，可以再次保存。
+- **验证入口**：`test/web-plugin-settings.test.ts` 用现有 Vue 组件测试方式覆盖保存中、成功、网络错误、HTTP 400、失败后重试，以及普通字段和空密钥。
+
 ## 内置运行数据导出 telemetryexport（2026-12-05）
 
 插件默认启用、上报授权默认关闭。获准概况事件写到 `plugin-data/telemetryexport/` 的 UTC 日文件，按大小续序号、每小时最多清一次过期文件；可同时发送 JSONL 或 SDK 转换的 OTLP，带密钥鉴权，远端 10 秒超时，失败交宿主重试，最近一批 id 避免重复写本地。进程内插件新增 `api.dataDir` 路径，加载时不创建目录；发布清单加入 `otlp.js`。先读 `plugins/telemetryexport/plugin.yaml`、`server.ts` 和 `test/telemetryexport.test.ts`，设置与格式见 `docs/v2/plugins.md`。
