@@ -783,7 +783,7 @@
       }
     },
     "json_set": {
-      "count": 85,
+      "count": 86,
       "files": {
         "src/agents/agent-work.ts": 1,
         "src/agents/asks.ts": 2,
@@ -803,7 +803,7 @@
         "src/agents/session-cleanup.ts": 1,
         "src/agents/steer.ts": 2,
         "src/agents/work-board.ts": 4,
-        "src/agents/worktree-index.ts": 1,
+        "src/agents/worktree-index.ts": 2,
         "src/browser/watch-results.ts": 1,
         "src/channels/citations.ts": 1,
         "src/channels/lark-actions.ts": 1,
