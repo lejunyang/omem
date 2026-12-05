@@ -95,8 +95,10 @@ function resolveModel(models: ReturnType<typeof modelsFor>, query: string) {
   return contained.length ? contained : models.filter(m => sameWords(query, m));
 }
 
-const wordsOf = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}.]+/u).map(w => w.replace(/^\.+|\.+$/g, "")).filter(Boolean);
-/** Every word of the query is a word of the model's id or name, in any order: gemini-neon-4, neon 4. */
+// Letters and digits written together are two words (neon4, 4neon, g1), on both sides alike.
+const wordsOf = (s: string) => s.toLowerCase().replace(/(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/gu, " ")
+  .split(/[^\p{L}\p{N}.]+/u).map(w => w.replace(/^\.+|\.+$/g, "")).filter(Boolean);
+/** Every word of the query is a word of the model's id or name, in any order: gemini-neon-4, neon 4, neon4. */
 function sameWords(query: string, m: { id: string; name: string }) {
   const q = wordsOf(query);
   return q.length > 1 && [m.id, m.name].some(s => { const own = new Set(wordsOf(s)); return q.every(w => own.has(w)); });

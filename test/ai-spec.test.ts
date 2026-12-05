@@ -61,7 +61,7 @@ it.each([
 it("链接和后面的任务不算进模型名；整串模型 id 或换了顺序的词也能当命令", () => {
   probe("antigravity", ["gemini-4-neon", "gemini-4-argon", "gemini-pro-orchestrator-neon", "gpt-oss-120b-medium"]);
   const task = "https://tenant.larkoffice.com/wiki/abc 补充一下这篇文档";
-  for (const text of [`/agy gemini-4-neon ${task}`, `/agy gemini neon 4 ${task}`, `/gemini-4-neon ${task}`, `/gemini-neon-4 ${task}`]) {
+  for (const text of [`/agy gemini-4-neon ${task}`, `/agy gemini neon 4 ${task}`, `/gemini-4-neon ${task}`, `/gemini-neon-4 ${task}`, `/neon4 ${task}`, `/4neon ${task}`, `/neon 4 ${task}`, `/agy neon4 ${task}`]) {
     expect(parseAiCommand(app, text)).toMatchObject({ spec: { ai: { profile: "antigravity", model: "gemini-4-neon" }, rest: task } });
   }
   // neon alone matches two models: ask which, keeping the task.
