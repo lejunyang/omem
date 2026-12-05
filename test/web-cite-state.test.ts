@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { citeMarkTitle } from "../web/src/lib/cite-marks.ts";
-import { citeCommit, citeNotice, citeSpan, type CiteView } from "../web/src/lib/cite-state.ts";
+import { citeCommit, citeMarkTitle, citeNotice, citeSpan, type CiteView } from "../web/src/lib/cite-state.ts";
 
 const view = (over: Partial<CiteView>): CiteView => ({ holder: "mem:1", class: "current", state: "same", lines: [50, 104], current: [50, 104], version: null, snapshot: null, truncated: false, quote: "export function refund", ...over });
 
