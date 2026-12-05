@@ -37,6 +37,47 @@ web_research 接入四家提供方，任务编号与预算预留先落本机表�
 
 设置与密钥 API 只给本人，密钥存 secrets；用量按 UTC 预留，本机次数和估算花费记录在 web_usage，运行记录增加 web 事件。先读 `src/web/service.ts`、`src/web/providers/`、`src/web/routes.ts`，接口与边界见 `docs/v2/web-research.md`。测试从 `test/web-providers.test.ts`、`test/web-search.test.ts` 读起。
 
+## 清理豆包选型计数临时测试（2026-12-06）
+
+- **测试清理**：删除 `test/tmp-eligibility-count.test.ts`，移除重复场景和调试输出。
+- **从哪读起**：`test/choose-ai.test.ts`；常设用例覆盖未授权豆包被跳过后，本机候选顺序与授权提示保持正确。
+
+## AI 组选型保留豆包授权提示（2026-12-05）
+
+- **资格检查**：组成员先经过统一资格判断，再过滤可用性；豆包未授权或关闭功能时，选型记录的 `excluded` 保留授权原因。旧候选列表的预过滤原因也写入同一记录。
+- **候选顺序**：可用后端沿用组内原有排序。
+- **从哪读起**：`src/agents/choose-ai.ts`；常设回归在 `test/choose-ai.test.ts`，覆盖写作组无令牌、功能关闭和旧候选预过滤。
+
+## 选型记录保留候选跳过的实际原因（2026-12-05）
+
+- **原因**：类别限制、豆包未授权和策略限制沿用资格判断的说明，只有工具约束失败时写“本次任务需要 omem 工具”。当前后端也用同一判断记录原因。
+- **预过滤**：没有豆包授权的候选在可用性过滤时留下授权原因，选型记录的 `left` 可以看到。
+- **从哪读起**：`src/agents/choose-ai.ts`；回归在 `test/choose-ai.test.ts`。
+
+## 豆包资格断言归入常设测试（2026-12-05）
+
+- **策略范围**：`replay-arm`、`eval-arm` 不带策略范围的断言归入 `test/policy-routing.test.ts`。
+- **类别资格**：默认类别拦下豆包、对话类别放行的断言归入 `test/doubao-auth.test.ts` 的类别用例。断言内容沿用原值，删除临时测试文件。
+
+## 豆包 OpenAPI 长运行恢复与产物元数据（2026-12-05）
+
+- **恢复**：回复流按最后 SSE ID 重连，最多五次，失败后每十五秒读取消息。无帧时先查会话状态，仍在生成则继续；后端档案的 `runTimeoutMs` 未设置时为两小时。
+- **冲突**：409 先核对清理账本里的上一轮回复和运行身份；本运行的旧回复先等待，十分钟后中断再发，其他运行的冲突作为可重试错误。
+- **产物**：正文保留链接，审计写入 `doubao.artifact` 元数据，运行详情 `cloudArtifacts` 按索引返回最多 200 条。界面展示另行实现。
+- **从哪读起**：`src/agents/doubao.ts`、`src/server/http.ts`；测试 `test/doubao.test.ts`。一期实现见 `docs/v2/doubao-cloud-backend.md` 第 8 节。
+
+## 豆包云端按人授权和按类别派活（2026-12-05）
+
+- **授权**：账号页新增豆包云端 AI，申请对应权限。运行使用记录里的用户身份；成员只用自己的连接，本人优先独立豆包令牌。访客和无授权者跳过豆包。清理账本保存用户，恢复删除也按创建者令牌执行。
+- **派活**：后端 `allowClasses` 校验已知类别，豆包默认对话、写作、Wiki 巡检、日常整理。自动候选、点名和后备共用硬约束；档案 `cloud: false` 排除云端。角色 AI 组按运行用户检查可用性，成员的云端授权不要求本机沙箱。策略接口带有效类别和默认标记。
+- **从哪读起**：`src/agents/doubao-auth.ts`、`backend-eligibility.ts`；路由在 `choose-ai.ts`、`runner.ts`、`sessions.ts`。
+
+## 豆包 OpenAPI 可选模型、项目和提示附件（2026-12-05）
+
+- **模型**：后端探测返回模型 ID、名称和各模型的思考强度，按令牌主人与应用缓存十分钟。新建与续接传指定模型，强度只传接口列出的值。
+- **会话**：标题截到 60 字，默认放进 omem 项目；`agents.doubao.project` 为空时不放项目。项目 ID 保存在本机文件。长提示上传 Markdown，消息仅留附件和一句阅读说明。
+- **从哪读起**：`src/agents/doubao.ts`、`src/agents/probe.ts`；回归在 `test/doubao.test.ts`。
+
 ## 2026-12-05：编码交办回到本人指定的 AI，不再一直沿用接手过的后端
 
 - **出过的事**：交办指定 traex 的 gpt-6.1-sol。有一轮 traex 排满，编码换到豆包命令行的同一个模型。之后每一轮都去接那个会话，接不上就在豆包命令行上开新会话，连着三轮刚连上就“Local wait timed out”，一直没回到 traex。

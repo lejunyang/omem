@@ -59,6 +59,7 @@ export const agentSpecSchema = z.object({
   tools: z.array(z.string()).default([]),
   /** May edit files in its working directory. */
   writes: z.boolean().default(false),
+  cloud: z.boolean().optional(),
   /**
    * The owner's 完全访问: its commands run outside the backend's sandbox without approvals (codex
    * agent-full-access, Claude bypassPermissions). Only the owner sets it, on the Agent page.

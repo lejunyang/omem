@@ -3158,6 +3158,11 @@ export const migrations: readonly string[] = [
    drop index web_research_delivery;
    create index web_research_delivery on web_research_tasks(next_delivery_at,updated_at)
      where delivered_at is null and delivery_cancelled_at is null and status in ('completed','failed','timeout');`,
+  `alter table session_cleanup add column user_id text not null default 'owner';`,
+  `alter table session_cleanup add column reply_id text;
+   alter table session_cleanup add column reply_run_id text;
+   create index session_cleanup_session on session_cleanup(session_id);
+   create index audit_events_action_target on audit_events(action,target,id);`,
 ];
 
 export type Db = DatabaseSync;

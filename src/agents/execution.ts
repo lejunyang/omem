@@ -9,6 +9,7 @@ import { backendAvailable } from "./availability.ts";
 import { resolveModelOption } from "./models.ts";
 import { excluded, excludedReason } from "./capacity.ts";
 import { entryForProfile } from "./catalog.ts";
+import { backendEligibilityReason } from "./backend-eligibility.ts";
 
 /** A temporary choice, recorded with the task, never written back to a profile. */
 export const executionSchema = z.object({
@@ -58,14 +59,16 @@ export function validateExecution(app: App, choice?: Execution, userId?: string,
     Object.assign(e, pick);
   }
   const backend = allProfiles(app.config).find((p) => p.id === e.profile);
-  if (!backend || (!recorded && !backendAvailable(backend, app.home))) throw new HttpError(400, `后端 ${e.profile} 不可用，请先 list_ai_backends 核对`);
+  if (!backend) throw new HttpError(400, `后端 ${e.profile} 不可用，请先 list_ai_backends 核对`);
+  const ineligible = backendEligibilityReason(app, backend, { userId, classId: scope?.classId });
+  if (!recorded && !ineligible && !backendAvailable(backend, app.home, app, userId)) throw new HttpError(400, `后端 ${e.profile} 不可用，请先 list_ai_backends 核对`);
   const { candidate, plan, probe, model } = executionContext(app, backend, e, userId, ownAccountOnly);
   if (!model.matched) throw new HttpError(400, `模型 ${e.model} 不在 ${e.profile} 的检测结果中`);
   if (e.model) e.model = model.value;
   const effective = plan?.kind === "ready" ? { ...plan.profile, model: e.model ?? backend.model } : candidate;
   const reason = policyReason(scope ?? undefined, { ...effective, model: e.model ?? effective.model, effort: e.effort ?? effective.effort });
   if (reason && !ownerNamed) throw new HttpError(400, "所选 AI 不符合规则：" + reason);
-  if (!recorded && e.source === "auto" && (plan?.kind === "blocked" || (plan?.kind !== "login" && excluded(app, effective))))
+  if (!recorded && e.source === "auto" && !ineligible && (plan?.kind === "blocked" || (plan?.kind !== "login" && excluded(app, effective))))
     throw new HttpError(400, `${e.profile}${e.model ? ` · ${e.model}` : ""} 当前不可自动使用：${plan?.kind === "blocked" ? plan.reason : excludedReason(app, effective) ?? "不可用"}，换一个`);
   const levels = e.model ? effortsFor(probe, e.model) : [];
   // A backend that takes the level at launch (catalog launchConfig: Codex) runs on it even when its stale model

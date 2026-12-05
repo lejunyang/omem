@@ -2267,6 +2267,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const board = typeof boardId === "string" && one(app.db, "select 1 from agent_work_tasks where work_id=? limit 1", boardId)
       && canReadRun(app, who(req), boardId) ? { workId: boardId, taskId: r.input.boardTaskId } : undefined;
     return {
+      cloudArtifacts: showReview ? (await import("../agents/doubao.ts")).doubaoArtifacts(app, id) : [],
       can: { operate: canAccessRun(app, who(req), id, "runs.operate"), edit: can(app, who(req), "code.delegate") && (who(req) === OWNER || mine), prompts: who(req) === OWNER || mine }, board, run: { ...r, ...(!showReview ? {input:{},output:{},error:null} : diff ? { output: diff.output } : {}), waiting: queueReason(app, r) }, events: events.map(e => visibleRunEvent(app, who(req), e, showReview)), children, patches: diff?.patches.filter(p => !reviewerSpaces || reviewerSpaces.includes(p.space)), context: runContext(app, r, who(req)), writes: runWrites(app, r).filter(w => writeVisible(app, who(req), w)), reply: (await import("../agents/reply-outcomes.ts")).replyOutcome(app, id)
     };
   });
@@ -3760,6 +3761,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const id = (req.params as { id: string }).id;
     const p = allProfiles(app.config).find((x) => x.id === id);
     if (!p) throw new HttpError(404, "没有这个 Agent 配置");
+    if (p.transport === "doubao") {
+      const probe = await probeProfile(p, app, userId);
+      if (!probe.error) saveProbe(app, id, probe, userId === OWNER ? undefined : userId);
+      return probe;
+    }
     if (userId !== OWNER) return { agent: id, ...(cachedProbeViews(app, [id], userId).get(id) ?? { models: [], efforts: [] }), cached: true, readOnly: true };
     const cached = p.keyModels ? null : cachedProbe(app, id);
     if (cached && !body?.refresh) return { ...cached, cached: true };
