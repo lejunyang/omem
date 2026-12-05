@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { translate, tokenize, RULES } from "../src/core/sql-dialect/index.ts";
-const tables = [{ name: "things", columns: ["id", "label", "count"], primaryKey: ["id"], uniqueKeys: [], rowid: "rowid" }];
+const tables = [{ name: "things", columns: ["id", "label", "count"], primaryKey: ["id"], uniqueKeys: [], rowid: "rowid", columnTypes: { id: "bigint", count: "bigint", label: "text" } }];
 const examples: Record<string, string> = {
   parameters: "select ?", "insert-ignore": "insert or ignore into things(id) values (?)",
   "insert-replace": "insert or replace into things(id,label) values (?,?)", "on-conflict": "insert into things(id) values (?) on conflict(id) do nothing",
   "conflict-qualify": "insert into things(id,count) values (?,1) on conflict(id) do update set count=count+1",
   "is-value": "select label is not 'a' from things", "scalar-minmax": "select max(count,1) from things", char: "select char(10)",
   "json-numeric-is": "select json_extract(label,'$.a') is not 1 from things",
+  "json-numeric": "select json_extract(label,'$.a')=1 from things",
+  "json-parameter": "select json_set(label,'$.a',?) from things",
+  "parameter-null": "select ? is null",
+  "unary-plus": "select label=+id from things",
+  "json-each-number": "select id from things where id in (select value from json_each(?))",
+  "sqlite-catalogue": "select name from sqlite_master",
+  "join-without-on": "select * from things join json_each(label) j where j.value='a'",
+
   "cross-join-on": "select * from things t cross join things b on t.id=b.id",
   ifnull: "select ifnull(x,0) from things", instr: "select instr(label,'a') from things", "group-concat": "select group_concat(id) from things",
   glob: "select * from things where label not glob 'a*'", nocase: "select label from things order by label collate nocase",
@@ -30,7 +38,15 @@ const expectedSql: Record<string, string> = {
   "conflict-qualify": 'insert into things(id,count) values ($1,1) on conflict(id) do update set count=things."count"+1',
   "is-value": "select label is distinct from 'a' from things",
   "json-numeric-is": "select omem_compat.json_numeric(label,'$.a') is distinct from 1 from things",
-  "scalar-minmax": "select greatest(count,1) from things",
+  "json-numeric": "select omem_compat.json_numeric(label,'$.a')=1 from things",
+  "json-parameter": "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,($1)::jsonb,'set'))::text from things",
+  "parameter-null": "select ($1)::text is null",
+  "unary-plus": "select label=id from things",
+  "json-each-number": "select id from things where id in (select (value)::bigint from omem_compat.json_each($1))",
+  "sqlite-catalogue": "select name from omem_compat.catalogue()",
+  "join-without-on": "select * from things cross join omem_compat.json_each(label) j where j.value='a'",
+
+  "scalar-minmax": "select (case when array_position(array[count,1],null) is not null then null else greatest(count,1) end) from things",
   char: "select chr(10)",
   "cross-join-on": "select * from things t join things b on t.id=b.id",
   ifnull: "select coalesce(x,0) from things",
@@ -50,19 +66,19 @@ const expectedSql: Record<string, string> = {
   json_type: "select omem_compat.json_type(label,'$.a') from things",
   json_valid: "select omem_compat.json_valid(label) from things",
   json_array_length: "select omem_compat.json_array_length(label) from things",
-  json_set: "select (jsonb_set((label)::jsonb,array['a']::text[],to_jsonb(1),true))::text from things",
-  json_remove: "select (((label)::jsonb #- array['a']::text[]))::text from things",
+  json_set: "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,coalesce(to_jsonb(1),'null'::jsonb),'set'))::text from things",
+  json_remove: "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,'null'::jsonb,'remove'))::text from things",
   json_patch: "select omem_compat.json_patch((label)::jsonb,('{}')::jsonb)::text from things",
-  json_insert: "select (omem_compat.json_insert((label)::jsonb,array['a']::text[],to_jsonb(1)))::text from things",
-  json_object: "select jsonb_build_object('a',1)::text",
-  json_array: "select jsonb_build_array(1,2)::text",
+  json_insert: "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,coalesce(to_jsonb(1),'null'::jsonb),'insert'))::text from things",
+  json_object: "select jsonb_build_object('a',coalesce(to_jsonb(1),'null'::jsonb))::text",
+  json_array: "select jsonb_build_array(coalesce(to_jsonb(1),'null'::jsonb),coalesce(to_jsonb(2),'null'::jsonb))::text",
   json_group_array: "select jsonb_agg(id)::text from things",
   json_group_object: "select jsonb_object_agg(id,label)::text from things",
   json: "select (label)::jsonb from things",
   "json-arrow": "select omem_compat.json_extract((label)::text,'$.a') from things",
   rowid: "select rowid from things",
   "limit-negative": "select * from things limit all",
-  "boolean-arithmetic": "select 1 + (id in (1,2)) from things",
+  "boolean-arithmetic": "select 1 + ((id in (1,2)))::integer from things",
   division: "select id / 2 from things",
   concat: "select id || label from things",
   "coalesce-types": "select coalesce(id,'') from things",
@@ -124,14 +140,22 @@ describe("词法 SQL 方言", () => {
     }
   });
   it.each([
-    ["select json_set(x, ?, 1)", "json-path"], ["select json_set(x, '$[#]', 1)", "json-path"],
-    ["select strftime('%Q','now')", "time-format"], ["select datetime('now', ?)", "time-modifier"],
+    ["select strftime('%Q','now')", "time-format"], ["select datetime('now', 'unsupported')", "time-modifier"],
     ["insert into things values (?) on conflict do update set label=excluded.label", "conflict-target"],
     ["select json_extract(x,'$.a','$.b')", "function-arity"], ["select ?0", "parameter-index"], ["insert or replace", "insert-shape"],
     ["select 'unfinished", "unterminated-quote"], ["select 1 /* unfinished", "unterminated-comment"],
   ])("无法翻译时保留结构化原因：%s", (sql, code) => expect(translate(sql, "postgres").unsupported.some(e => e.code === code)).toBe(true));
   it("整数主键的 rowid 读别名按表元数据改写", () => {
     expect(translate("select t.rowid from things t", "postgres", { tables: [{ ...tables[0], rowid: "id" }] }).sql).toBe('select t."id" from things t');
+  });
+  it("JSON 参数标记编码，路径参数保持 text；尾部追加和倒数路径都保留", () => {
+    const result = translate("select json_set(label, ?, ?, '$[#-1].at', ?) from things", "postgres", { tables });
+    expect(result.sql).toBe("select (omem_compat.json_mutate(omem_compat.json_mutate((label)::jsonb,( $1)::text,( $2)::jsonb,'set'),( '$[#-1].at')::text,( $3)::jsonb,'set'))::text from things");
+    expect(result.parameters).toEqual([{ postgres: 1, sqlite: 1 }, { postgres: 2, sqlite: 2, encoding: "json" }, { postgres: 3, sqlite: 3, encoding: "json" }]);
+    expect(translate("select json_insert(label,'$[#]',json(?))", "postgres").sql).toBe("select (omem_compat.json_mutate((label)::jsonb,('$[#]')::text,coalesce(to_jsonb(($1)::jsonb),'null'::jsonb),'insert'))::text");
+    const repeated = translate("update things set label=json_set(label,'$.a',:v) where label=:v", "postgres");
+    expect(repeated.sql).toBe("update things set label=(omem_compat.json_mutate((label)::jsonb,('$.a')::text,($1)::jsonb,'set'))::text where label=$2");
+    expect(repeated.parameters).toEqual([{ postgres: 1, sqlite: 1, name: ":v", encoding: "json" }, { postgres: 2, sqlite: 1, name: ":v" }]);
   });
   it("MySQL 预留接口明确返回未实现", () => expect(translate("select ?", "mysql").unsupported[0].code).toBe("dialect-not-implemented"));
 });

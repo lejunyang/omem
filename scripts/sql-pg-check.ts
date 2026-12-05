@@ -16,7 +16,7 @@ export function findPostgres(env: NodeJS.ProcessEnv = process.env): PgTools | un
   const tools = Object.fromEntries(["initdb", "pg_ctl", "psql"].map(name => [name, dirs.map(dir => join(dir, name + suffix)).find(existsSync)]));
   return tools.initdb && tools.pg_ctl && tools.psql ? tools as unknown as PgTools : undefined;
 }
-export interface PgInstance { dir: string; pid: number; useSchema: (name: string) => void; psql: (sql: string, strict?: boolean) => Promise<{ stdout: string; stderr: string }>; prepare: (sql: Array<{ id: number; sql: string }>) => Promise<Map<number, PgError>> }
+export interface PgInstance { dir: string; pid: number; useSchema: (name: string) => string; psql: (sql: string, strict?: boolean) => Promise<{ stdout: string; stderr: string }>; prepare: (sql: Array<{ id: number; sql: string }>) => Promise<Map<number, PgError>> }
 export interface PgError { code: string; message: string }
 export function splitStatements(sql: string): string[] {
   const result: string[] = []; let start = 0;
@@ -45,11 +45,11 @@ export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance)
   });
   try {
     execFileSync(tools.initdb, ["-D", data, "--no-locale", "--encoding=UTF8", "--auth=trust", "-U", "postgres"], { stdio: "pipe", timeout: 30000 });
-    writeFileSync(join(data, "postgresql.auto.conf"), ["listen_addresses = ''", `unix_socket_directories = '${socket.replaceAll("'", "''")}'`, "unix_socket_permissions = 0700", "fsync = off", "synchronous_commit = off", "full_page_writes = off", "shared_buffers = '8MB'", "max_connections = 5", "work_mem = '1MB'", "max_wal_size = '64MB'", "min_wal_size = '32MB'"].join("\n") + "\n");
+    writeFileSync(join(data, "postgresql.auto.conf"), ["listen_addresses = ''", `unix_socket_directories = '${socket.replaceAll("'", "''")}'`, "unix_socket_permissions = 0700", "fsync = off", "synchronous_commit = off", "full_page_writes = off", "shared_buffers = '8MB'", "max_connections = 5", "max_locks_per_transaction = 2048", "work_mem = '1MB'", "max_wal_size = '64MB'", "min_wal_size = '32MB'"].join("\n") + "\n");
     execFileSync(tools.pg_ctl, ["-D", data, "-l", join(dir, "server.log"), "-w", "-t", "15", "start"], { stdio: "pipe", timeout: 20000 });
     const pid = Number(readFileSync(join(data, "postmaster.pid"), "utf8").split("\n")[0]);
     let batch = 0, namespace = "public";
-    const useSchema = (name: string) => { if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new Error("检查 schema 名字无效"); namespace = name; };
+    const useSchema = (name: string) => { if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new Error("检查 schema 名字无效"); const previous = namespace; namespace = name; return previous; };
     const psql = (sql: string, strict = false): Promise<{ stdout: string; stderr: string }> => new Promise((resolveResult, reject) => {
       const file = join(dir, `batch-${batch++}.sql`); writeFileSync(file, sql);
       const child = spawn(tools.psql, ["-X", "--no-password", "-h", socket, "-U", "postgres", "-d", "postgres", "-q", "-A", "-t", "-v", `ON_ERROR_STOP=${strict ? 1 : 0}`, "-f", file], { env: { ...pgEnv, PGCLIENTENCODING: "UTF8", PSQL_PAGER: "", PGOPTIONS: `-c search_path=${namespace}` }, stdio: ["ignore", "pipe", "pipe"] });
@@ -86,7 +86,7 @@ export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance)
     try { cleanup(); } finally { signals.forEach((signal, n) => process.off(signal, handlers[n])); }
   }
 }
-export type Category = "placeholders" | "translated" | "semantic" | "unsupported" | "pg-error" | "out-of-scope" | "sqlite-only";
+export type Category = "placeholders" | "translated" | "semantic" | "script" | "historical" | "unsupported" | "pg-error" | "out-of-scope" | "sqlite-only";
 export interface Result { id: number; entry: SqlEntry; category: Category; reason: string; translation?: Translation; error?: PgError; candidate: boolean }
 export const ACTIONS: Record<string, string> = {
   "type-mismatch": "先定列类型与参数类型；JSON 数值和布尔算术按用途改源语句，避免全局隐式转换",
@@ -128,6 +128,7 @@ export function errorKind(error: PgError): string {
 export function scopeReason(entry: SqlEntry, schema: CheckSchema, inventory?: Inventory): string | undefined {
   if (SQLITE_FILE_MODULES.some(m => m.file === entry.file)) return "SQLite 文件专用模块";
   if (inventory?.entryCalls.some(c => c.file === entry.file && c.line === entry.line && c.name.startsWith("sqlite"))) return "sqlite 专用入口";
+  if (entry.origin === "migration" || entry.file === "src/items/provider-schema.ts" && entry.function === "migrateItemProviders" || entry.file === "src/core/db.ts" && entry.function === "openDb") return "历史迁移";
   if (!entry.static) return "动态拼接";
   if (entry.sqlite.includes("create trigger") || tokenize(entry.sql).tokens.filter(isCode).some((t, n, code) => word(t) === "trigger" && ["create", "drop", "alter"].includes(word(code[n - 1])))) return "触发器";
   const identifiers = tokenize(entry.sql).tokens.filter(isCode).map(t => word(t) || (t.kind === "quoted" ? t.text.slice(1, -1).toLowerCase() : ""));
@@ -138,11 +139,26 @@ export async function checkEntries(pg: PgInstance, entries: SqlEntry[], schema: 
   const results: Result[] = entries.map((entry, id) => {
     const candidate = entry.static && !entry.sqlite.length && ["select", "insert", "update", "delete"].includes(entry.kind);
     const scope = scopeReason(entry, schema, inventory);
-    if (scope) return { id, entry, candidate, category: scope.startsWith("SQLite") || scope.startsWith("sqlite") ? "sqlite-only" : "out-of-scope", reason: scope };
+    if (scope) return { id, entry, candidate, category: scope === "历史迁移" ? "historical" : scope.startsWith("SQLite") || scope.startsWith("sqlite") ? "sqlite-only" : "out-of-scope", reason: scope };
+    if (!["select", "insert", "update", "delete", "ddl"].includes(entry.kind) && !/^(?:with|create|alter|drop|begin|commit|rollback|pragma)\b/i.test(entry.sql.trim())) return { id, entry, candidate, category: "out-of-scope", reason: "静态片段待录制" };
     const translation = translate(entry.sql, "postgres", { tables: schema.tables });
     return { id, entry, candidate, translation, category: "unsupported", reason: translation.unsupported.map(e => e.code).join(",") };
   });
-  const pending = results.filter(r => r.translation && !r.translation.unsupported.length);
+  const scripts = results.filter(r => r.translation && !r.translation.unsupported.length && splitStatements(r.translation.sql).some(s => /^(?:create|alter|drop|begin|commit|rollback)\b/i.test(s.trim())));
+  for (const r of scripts) {
+    // Each runtime script owns an isolated namespace and is really executed. Roll back any DML.
+    const ns = `omem_script_${r.id}`;
+    await pg.psql(`create schema ${ns};`, true); const previous = pg.useSchema(ns);
+    try {
+      const installed = await installSchema(pg, schema.objects);
+      if (installed.some(s => s.error || s.unsupported)) throw new Error("脚本检查前基线安装失败");
+      const output = await pg.psql("\\set VERBOSITY verbose\nbegin;\n" + r.translation!.sql + "\n;\nrollback;\n");
+      const errors = [...output.stderr.matchAll(/ERROR:\s+([0-9A-Z]{5}): ([\s\S]*?)(?=^psql:|$(?![\s\S]))/gm)];
+      if (errors.length) { r.category = "pg-error"; r.error = { code: errors[0][1], message: errors[0][2].trim() }; r.reason = errorKind(r.error); }
+      else { r.category = "script"; r.reason = "运行脚本实执行"; }
+    } finally { pg.useSchema(previous); await pg.psql(`drop schema ${ns} cascade;`, true); }
+  }
+  const pending = results.filter(r => r.translation && !r.translation.unsupported.length && !scripts.includes(r));
   const errors = await pg.prepare(pending.map(r => ({ id: r.id, sql: r.translation!.sql })));
   for (const r of pending) {
     const error = errors.get(r.id);
@@ -176,7 +192,7 @@ export async function installSchema(pg: PgInstance, objects: SchemaObject[]): Pr
   if ((out.stderr.match(/ERROR:/g) ?? []).length !== records.length) throw new Error(`表结构安装有未识别报错：${out.stderr}`);
   return results;
 }
-const label: Record<Category, string> = { placeholders: "通过：只换占位符", translated: "通过：翻译规则", semantic: "通过：语义需复核", unsupported: "翻译层拒绝", "pg-error": "PostgreSQL 报错", "out-of-scope": "本轮范围外", "sqlite-only": "SQLite 专用（单独计数）" };
+const label: Record<Category, string> = { placeholders: "通过：只换占位符", translated: "通过：翻译规则", semantic: "通过：语义需复核", script: "运行脚本实执行", historical: "历史迁移（基线替代）", unsupported: "翻译层拒绝", "pg-error": "PostgreSQL 报错", "out-of-scope": "本轮范围外", "sqlite-only": "SQLite 专用（单独计数）" };
 const escape = (s: string) => s.replaceAll("|", "\\|").replaceAll("\n", " ").replaceAll("\r", "");
 const files = (results: Result[]) => new Set(results.map(r => r.entry.file)).size;
 export interface FullReport { version: string; date: string; results: Result[]; schema: CheckSchema; schemaResults: SchemaResult[]; jsonb?: { columns: number; before: number; after: number; gained: number; lost: number; schemaErrors: number; results: Result[]; schemaResults: SchemaResult[] }; durationMs: number }

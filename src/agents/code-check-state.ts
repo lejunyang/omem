@@ -14,7 +14,7 @@ export function checkCommandOf(app: App, run: Run, space: string): string | unde
 
 export function checkHistoryOf(app: App, root: string) {
   return all<{ evidence: string }>(app.db, `select json_extract(output, '$.repositoryCheckEvidence') as evidence from runs
-    where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) and evidence is not null order by rowid desc`, root, root)
+    where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) and json_extract(output, '$.repositoryCheckEvidence') is not null order by rowid desc`, root, root)
     .flatMap(row => JSON.parse(row.evidence) as CheckEvidence[]);
 }
 

@@ -75,10 +75,10 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
       expect(categories.slice(0, 4)).toEqual(["placeholders", "placeholders", "translated", "translated"]);
       expect(categories.slice(4, 15).every(c => c === "semantic")).toBe(true);
       expect(categories[15]).toBe("translated"); expect(categories[16]).toBe("semantic");
-      expect(results[18].reason).toBe("type-mismatch"); expect(results[19].reason).toBe("type-mismatch");
-      expect(results[20].category).toBe("unsupported"); expect(results[21].reason).toBe("missing-table");
-      expect(results[22].reason).toBe("ambiguity"); expect(results[23].category).toBe("translated");
-      expect(results[24].reason).toBe("unsupported-preparation");
+      expect(results[18].category).toBe("semantic"); expect(results[19].category).toBe("semantic");
+      expect(results[20].category).toBe("semantic"); expect(results[21].reason).toBe("missing-table");
+      expect(results[22].category).toBe("translated"); expect(results[23].category).toBe("translated");
+      expect(results[24].category).toBe("script");
       for (const [i, sample] of additionalRules.entries()) {
         const result = results[sql.length + i];
         expect(result.category, sample.rule).toBe("semantic");
@@ -97,7 +97,7 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
       const patch = await pg.psql("select omem_compat.json_patch('{\"a\":{\"x\":1,\"y\":2}}','{\"a\":{\"x\":null}}') = '{\"a\":{\"y\":2}}'::jsonb;", true);
       expect(patch.stdout.trim()).toBe("t");
       const text = renderReport({ version: "PostgreSQL 16", date: "2026-12-05", results, schema, schemaResults: installed, durationMs: 1 });
-      expect(text).toContain("PostgreSQL 报错"); expect(text).toContain("type-mismatch");
+      expect(text).toContain("PostgreSQL 报错"); expect(text).toContain("missing-table");
       expect(text).toContain("只换占位符"); expect(text).not.toContain("| version");
     });
     expect(existsSync(dir)).toBe(false); expect(alive(pid)).toBe(false);
@@ -106,6 +106,22 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
     let dir = "", pid = 0;
     await expect(withPostgres(tools!, async pg => { dir = pg.dir; pid = pg.pid; throw new Error("fixture failure"); })).rejects.toThrow("fixture failure");
     expect(existsSync(dir)).toBe(false); expect(alive(pid)).toBe(false);
+  }, 30000);
+  it("JSON 写入保留中间对象、追加/倒数、null 和嵌套构造；min/max 保持 NULL", async () => {
+    await withPostgres(tools!, async pg => {
+      await pg.psql(readFileSync(resolve("src/core/sql-dialect/compat.sql"), "utf8"), true);
+      const result = await pg.psql(`select
+        omem_compat.json_mutate('{}','$.a.b','1','set')='{"a":{"b":1}}'::jsonb,
+        omem_compat.json_mutate('[1]','$[#]','2','insert')='[1,2]'::jsonb,
+        omem_compat.json_mutate('[{"a":1}]','$[#-1].a','2','set')='[{"a":2}]'::jsonb,
+        omem_compat.json_mutate('{}','$.a','null','set')='{"a":null}'::jsonb;`, true);
+      expect(result.stdout.trim()).toBe("t|t|t|t");
+      const { translate } = await import("../src/core/sql-dialect/index.ts");
+      const nested = await pg.psql(translate("select json_set('{}','$.a',json_object('b',1))", "postgres").sql + ";", true);
+      expect(JSON.parse(nested.stdout.trim())).toEqual({ a: { b: 1 } });
+      const nulls = await pg.psql(translate("select min(1,null) is null, max(1,null) is null", "postgres").sql + ";", true);
+      expect(nulls.stdout.trim()).toBe("t|t");
+    });
   }, 30000);
   it("收到 SIGTERM 时清理自己启动的实例", async () => {
     const source = `import {withPostgres,findPostgres} from './scripts/sql-pg-check.ts';

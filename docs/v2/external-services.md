@@ -160,6 +160,42 @@ SQLite 文件专用模块按用途圈定，以下路径均在 `src/` 下；完�
 - **语义回归**：使用虚构数据，覆盖 JSON 数字/字符串/布尔/NULL/嵌套对象、空字符串、布尔聚合、整数除法、拼接、冲突和 rowid 游标。比较结果值、类型、排序和写后状态，最后再接驱动。
 
 
+### 第 2 步第二轮：类型边界与静态语句（2026-12-06）
+
+正式基线现在用于检查。清单中的历史迁移和 `openDb` / 提供者旧结构转换单列为历史迁移，PostgreSQL 新库只装基线。运行时 DDL/事务脚本在独立 schema 真正执行，执行后删除该 schema；普通 DML 仍只 PREPARE。26 个静态片段进入动态录制检查，不修改片段。
+
+| 边界 | 统一约定 |
+| --- | --- |
+| JSON 写入/构造的参数 | `Translation.parameters` 对这些绑定标 `encoding: json`；外部执行通道须对原值 JSON.stringify，再绑定到显式 jsonb 参数。已有 `json(?)` 的参数本来就是 JSON 文本，不再编码。一个 SQLite 槽位同时作普通文本和 JSON 值时生成两个 PG 槽位，各自按编码取值 |
+| 路径参数 | 保持 text；兼容写函数处理静态/动态路径、`$[#]` 追加、`$[#-1]` 倒数路径与缺失中间对象。非法路径执行时明确报错 |
+| JSON 常量与子类型 | 字符串常量显式转 text；SQL NULL 写成 JSON null；直接嵌套 JSON 构造/写入保留 jsonb，JSON 提取的对象/数组保留形状，提取的布尔按 SQLite 的整数 0/1 编码 |
+| 数值上下文 | JSON 标量的数字/布尔经 json_numeric 返回 numeric；数值 COALESCE、算术和比较在此边界转换。这里要求存的是数字/布尔；数字字符串、跨类型排序与非数值算术仍要差分回归 |
+| JSON 展开的整数标识 | 与 bigint 主键比较或 IN 时，在展开的 value 上显式转 bigint；输入数组须只含整数标识 |
+| 布尔与 NULL | 布尔 SUM/MIN/MAX 和布尔加法先转 integer；标量 min/max 用同类型数组检查 NULL，保留任一 NULL 即 NULL。裸参数 IS NULL 显式转 text；不向 PostgreSQL 添加全局隐式类型转换 |
+| 元数据 | 普通业务目录查询经当前 schema 的 catalogue/table_info 兼容函数。文件管理仍只用于 SQLite；FTS 影子表和 SQLite 内部目录不进入 PG 结果 |
+
+源 SQL 的 14 处调整都有 `test/sql-source-equivalence.test.ts` 的改前/改后同数据对照，实际读取交付后的源字面量：
+
+| 文件 | 调整 |
+| --- | --- |
+| agents/code-check-state.ts | WHERE 重复 JSON 提取表达式，避免引用 SELECT 别名 evidence |
+| agents/drift.ts | WHERE 重复耗时表达式，避免引用别名 ms |
+| agents/ui-pages.ts | 按版本倒序取一行，代替聚合时同时取非分组列 |
+| channels/lark-knowledge.ts | HAVING 使用 sum(read)，代替别名 n |
+| flows/signals.ts | WHERE 使用 JSON 提取表达式，代替别名 signal |
+| insights/learning-digest.ts | GROUP BY 加 p.title；每个页面 id 对应一个标题 |
+| agents/front-desk.ts | 两条递归 UNION 合成一个递归项的 OR 连接，保留 UNION 去重和 SQLite 的去亲和性 +；两个分支都有索引 |
+| plugins/notifier.ts | grant 别名用双引号 |
+| wiki/corrections.ts | SELECT 与 INSERT 两处将 right 列写为带引号的标识符 |
+| sources/duplicates.ts | item_materials 的 UPDATE OR IGNORE 改成按现有唯一键排除冲突；保留冲突行和其他材料类型 |
+| agents/credential-confirm.ts | REPLACE 加与原表顺序一致的显式列清单 |
+| flows/delivery.ts | 先按 at/id 选每个运行第一条记录，再按代表 id 倒序；保留原时间索引扫描选代表行的行为，包含重复运行和空运行 id |
+| channels/lark-messages.ts | 排序明确用 m.line；原 SQLite 对重复输出列名 line 采用原表列排序，输出仍为合并行号 |
+
+静态检查留下的应用函数是 `wiki/miss-leads.ts` 注册的 `miss_knowledge_query`：它调用 JavaScript 的查询形状判断。PostgreSQL 没有该函数。下一步把这个边界做成查询候选的应用层过滤或注册可执行的驱动函数；还要回归该查询中依赖 CTE 的聚合列。检查不装编译占位函数，不把这一条计为通过。
+
+上一轮延后的标量 min/max NULL 传播已在这一轮补上。编译通过的语义提醒仍交差分回归，当前服务继续执行原 SQLite SQL。
+
 ### 附：libSQL 同步驱动的本机试验（2026-12-05，libsql 同步驱动 0.5.29，Windows，本地文件，没有连远端）
 
 - **能跑的**：235 条迁移全部通过；FTS5 无内容表和 `bm25`、JSON 函数、`on conflict`、触发器、命名参数、`vacuum into`、`ATTACH`、`user_version`、只读打开都正常。方言这一关基本没有问题。
