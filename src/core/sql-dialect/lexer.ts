@@ -4,7 +4,7 @@ export interface LexIssue { code: string; message: string; offset: number }
 const keywords = new Set("select from where insert into or ignore replace values update set delete on conflict do nothing returning as and not is null in like glob collate indexed by group order having limit offset asc desc distinct create table index unique view trigger alter drop join left inner outer cross union all case when then else end primary key default check references without rowid with recursive".split(" "));
 
 /** SQLite lexical tokens. Quoted data and comments never enter the rule matcher. */
-export function tokenize(sql: string): { tokens: Token[]; issues: LexIssue[] } {
+export function tokenize(sql: string, dialect: "sqlite" | "postgres" = "sqlite"): { tokens: Token[]; issues: LexIssue[] } {
   const tokens: Token[] = [], issues: LexIssue[] = [];
   let i = 0;
   const add = (kind: TokenKind, start: number) => tokens.push({ kind, text: sql.slice(start, i), start, end: i });
@@ -16,7 +16,7 @@ export function tokenize(sql: string): { tokens: Token[]; issues: LexIssue[] } {
       const end = sql.indexOf("*/", i + 2); i = end < 0 ? sql.length : end + 2;
       if (end < 0) issues.push({ code: "unterminated-comment", message: "块注释未结束", offset: start });
       add("comment", start);
-    } else if ("'\"`[".includes(ch)) {
+    } else if ("'\"`".includes(ch) || ch === "[" && dialect === "sqlite") {
       const close = ch === "[" ? "]" : ch; i++; let closed = false;
       while (i < sql.length) {
         if (sql[i++] === close) {
@@ -28,7 +28,7 @@ export function tokenize(sql: string): { tokens: Token[]; issues: LexIssue[] } {
       add(ch === "'" ? "string" : "quoted", start);
     } else if (ch === "?") {
       i++; while (i < sql.length && /\d/.test(sql[i])) i++; add("parameter", start);
-    } else if (":@$".includes(ch) && /[\p{L}_]/u.test(sql[i + 1] ?? "")) {
+    } else if (":@$".includes(ch) && /[\p{L}\p{N}_]/u.test(sql[i + 1] ?? "")) {
       i += 2; while (i < sql.length && /[\p{L}\p{N}_]/u.test(sql[i])) i++; add("parameter", start);
     } else if (/\d/.test(ch) || ch === "." && /\d/.test(sql[i + 1] ?? "")) {
       const match = /^(?:0[xX][\da-fA-F]+|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)/.exec(sql.slice(i))!;

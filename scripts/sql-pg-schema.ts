@@ -38,7 +38,7 @@ export function inspectSchema(db: Db): CheckSchema {
     const noRowid = tokenize(row.sql ?? "").tokens.filter(isCode).some((t, n, ts) => word(t) === "without" && word(ts[n + 1]) === "rowid");
     const alias = primaryKey.length === 1 && columnInfo.find(c => c.name === primaryKey[0])?.type.toUpperCase() === "INTEGER" && !noRowid && !indexes.some(i => i.origin === "pk") ? primaryKey[0] : "rowid";
     const uniqueKeys = indexes.filter(i => i.unique && !i.partial && i.columns.every(c => c.name !== null)).map(i => i.columns.map(c => c.name!));
-    tables.push({ name: row.name, columns: columnInfo.map(c => c.name), primaryKey, uniqueKeys, rowid: noRowid ? undefined : alias,
+    tables.push({ name: row.name, columns: columnInfo.map(c => c.name), columnTypes: Object.fromEntries(columnInfo.map(c => [c.name, pgType(c.type)])), primaryKey, uniqueKeys, rowid: noRowid ? undefined : alias,
       sqliteSql: row.sql ?? "", columnInfo, indexes, foreignKeys: sqliteAll<ForeignKey>(db, `pragma foreign_key_list(${quoteName(row.name)})`), checks: checks(row.sql ?? ""), virtual });
     for (const c of columnInfo) if (c.type.toLowerCase().includes("text") && ["'{}'", "'[]'"].includes(c.dflt_value ?? "")) jsonColumns.push({ table: row.name, column: c.name });
   }
