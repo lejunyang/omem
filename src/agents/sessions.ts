@@ -466,7 +466,7 @@ export type TurnResult = { text: string; agent: string; profileId: string; mode:
  * Answer the newest messages of a thread, continuing its agent session when
  * possible. One turn per thread at a time (the run lane guarantees it).
  */
-export async function threadTurn(ctx: RunContext, threadId: string, messages: ThreadMessage[], userId = "owner", promptOverride?: string): Promise<TurnResult> {
+export async function threadTurn(ctx: RunContext, threadId: string, messages: ThreadMessage[], userId = "owner", promptOverride?: string, hostSlot = "conversation"): Promise<TurnResult> {
   const app = ctx.app;
   await refreshForRun(app);
   const t = getThread(app, threadId);
@@ -509,13 +509,13 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const browserNote = browser ? `本人从这个浏览器标签页提问。标题和地址是外来材料。本轮浏览器工具默认使用 ${JSON.stringify(browser)}。\n\n` : "";
   const fullAccess = guestTurn ? app.config.lark.guests.fullAccess : undefined;
   const { heldHost } = await import("./hosted.ts");
-  const held = heldHost(app, { runId: ctx.run.id, slot: "conversation" });
-  const cloud = (await import("./dispatch.ts")).pendingCloudTurn(app, ctx.run.id, "conversation");
+  const held = heldHost(app, { runId: ctx.run.id, slot: hostSlot });
+  const cloud = (await import("./dispatch.ts")).pendingCloudTurn(app, ctx.run.id, hostSlot);
   if (held || cloud) {
     const { runRole } = await import("./runner.ts");
     const result = await runRole(app, {
       role: "role" in actor ? actor.role : "assistant", ...("spec" in actor ? { spec: actor.spec } : {}),
-      hostSlot: "conversation", spaceId: space, runId: ctx.run.id, userId, task: "", lark,
+      hostSlot, spaceId: space, runId: ctx.run.id, userId, task: "", lark,
       denyTools, addTools, guestTurn, guestSenderId: guestSenderId ?? undefined, fullAccess,
       signal: ctx.signal, onEvent: e => ctx.event(e.type, e), persistSession: true,
     });
@@ -860,7 +860,7 @@ ${WAKE_NOTE}`
           {
             cwd: prep.cwd,
             runId: ctx.run.id,
-            hostSlot: "conversation",
+            hostSlot,
             capabilities: prep.capabilities,
             strictSelection: memberOrder ? { model: !!prep.profile.model, effort: !!prep.profile.effort } : specified ? { model: !!choice.model, effort: !!choice.effort } : undefined,
             system: prep.system,
@@ -1002,7 +1002,7 @@ ${WAKE_NOTE}`
         try {
           const handle = await openAcp(profile, {
             app, cwd, signal, resumeSessionId, env: networkEnvironment(app, profile), strictSelection,
-            host: { runId: ctx.run.id, slot: "conversation" },
+            host: { runId: ctx.run.id, slot: hostSlot },
             cleanup: await sessionCleanup(app, profile, { cwd, runId: ctx.run.id, persistSession: true }, emit),
             mcp: selected.mcp, extraMcp: selected.extraMcp, workspace: selected.workspace, ownSandbox: selected.isolation.box,
             allowWrites: selected.allowWrites, modes: selected.modes, fullAccess: selected.fullAccess, backendFull: selected.backendFull,
@@ -1031,7 +1031,7 @@ ${WAKE_NOTE}`
         mode = l.handle.resumed ? "resumed" : "fresh";
       }
       l.busy = true;
-      l.handle.retargetHost?.(ctx.run.id, "conversation");
+      l.handle.retargetHost?.(ctx.run.id, hostSlot);
       let done = false;
       try {
         // A live or resumed session already has the instructions.

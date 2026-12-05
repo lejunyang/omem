@@ -403,7 +403,7 @@ ${focus.facts.map(fact => fact.unlinked ? "本人的其他会话有新消息" : 
     const reading = ["omem_help", "search", "read_source", "read_item", "read_run", "read_conversation", "list_skills", "read_skill", "lark_read", "lark_doc_fetch", "read_flow_object", "stage_report", "stage_reopen", "submit_flow_reconcile"];
     const { toolList } = await import("../agents/tools.ts");
     const { runRole } = await import("../agents/runner.ts");
-    await runRole(app, { role: "flow-reconcile", runId: r.id, userId: item.userId, spaceId: item.spaceId, spaces: itemFlowSpaces(app, item), alsoRead: [...new Set([...chats.spaces, ...await materialSpaces(app, itemId, item.userId), ...focus?.facts.flatMap(fact => fact.space ? [fact.space] : []) ?? []])],
+    await runRole(app, { role: "flow-reconcile", stageKey: "flow/reconcile", runId: r.id, userId: item.userId, spaceId: item.spaceId, spaces: itemFlowSpaces(app, item), alsoRead: [...new Set([...chats.spaces, ...await materialSpaces(app, itemId, item.userId), ...focus?.facts.flatMap(fact => fact.space ? [fact.space] : []) ?? []])],
       task, signal: ctx.signal, fullAccess: false, denyTools: toolList().filter(t => !reading.includes(t.name)).map(t => t.name),
       addTools: ["read_flow_object", "submit_flow_reconcile"], requiredTools: ["submit_flow_reconcile"], onEvent: e => ctx.event(e.type, e) });
     const result = getRun(app, r.id).output.reconcileResult as { summary: string; next: Next[] } | undefined;

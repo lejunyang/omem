@@ -1699,6 +1699,9 @@ async function prepareStage(ctx: Parameters<Parameters<typeof registerHandler>[1
     if (flow.endedAt || current.control.runId !== ctx.run.id || current.state !== "doing") return false;
     // Enqueue may wake a worker while the item queue is still preparing its workspace.
     Object.assign(input, getRun(ctx.app, ctx.run.id).input);
+    const held = (await import("../agents/hosted.ts")).heldHost(ctx.app, { runId: ctx.run.id, slot: "flow/agent" });
+    const cloud = (await import("../agents/dispatch.ts")).pendingCloudTurn(ctx.app, ctx.run.id, "flow/agent");
+    if (held || cloud || (getRun(ctx.app, ctx.run.id).output.stageResults as Record<string, unknown> | undefined)?.["flow/agent"]) return true;
     const d = definition(flow, stageId), at = new Date();
     try {
       const timing = stageTiming(at, ctx.app.config.timezone, d, new Date(flow.roundStartedAt));
@@ -1756,7 +1759,7 @@ async function runStageAgent(ctx: Parameters<Parameters<typeof registerHandler>[
   // the role's own tools) are welcome but optional, so a backend that reaches only a few tools (a cloud one
   // over HTTP, cloud-tools.ts) can still take the stage.
   const requiredTools = [ctx.run.kind === "study-trial" ? "trial_report" : planner ? "propose_directions" : "stage_report"];
-  const result = await runRole(ctx.app, { role, spec: spec ?? undefined, execution: input.execution as Execution | undefined, ownAI: input.ownAI === true, spaceId: item.spaceId, requiredTools, requiresLocal: localStage(d), spaces: ctx.run.kind === "study-trial" ? input.spaces as string[] : stageSpaces, cwd: typeof input.cwd === "string" ? input.cwd : undefined, task, runId: ctx.run.id, userId: item.userId, signal: ctx.signal, addTools, denyTools: planner ? ["study_push", "read_ledger", "record_finding", "revise_study_finding", "queue_study_fixes", "close_direction", "read_item", "read_run", "list_runs", "stage_report"] : ctx.run.kind === "study-trial" ? ["read_ledger", "record_finding", "revise_study_finding", "queue_study_fixes", "close_direction", "read_item", "read_run", "list_runs", "stage_report", "delegate_code", ...(canPush ? [] : ["study_push"])] : ["study_push", "revise_study_finding", "queue_study_fixes"], artifacts: true, onEvent: (e) => ctx.event(e.type, e) });
+  const result = await runRole(ctx.app, { role, spec: spec ?? undefined, stageKey: "flow/agent", execution: input.execution as Execution | undefined, ownAI: input.ownAI === true, spaceId: item.spaceId, requiredTools, requiresLocal: localStage(d), spaces: ctx.run.kind === "study-trial" ? input.spaces as string[] : stageSpaces, cwd: typeof input.cwd === "string" ? input.cwd : undefined, task, runId: ctx.run.id, userId: item.userId, signal: ctx.signal, addTools, denyTools: planner ? ["study_push", "read_ledger", "record_finding", "revise_study_finding", "queue_study_fixes", "close_direction", "read_item", "read_run", "list_runs", "stage_report"] : ctx.run.kind === "study-trial" ? ["read_ledger", "record_finding", "revise_study_finding", "queue_study_fixes", "close_direction", "read_item", "read_run", "list_runs", "stage_report", "delegate_code", ...(canPush ? [] : ["study_push"])] : ["study_push", "revise_study_finding", "queue_study_fixes"], artifacts: true, onEvent: (e) => ctx.event(e.type, e) });
   return { text: result.text, ai: result.ai, sessionId: result.sessionId };
 }
 registerHandler("flow-stage", runFlowStage);

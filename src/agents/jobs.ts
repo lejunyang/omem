@@ -42,6 +42,7 @@ import { replyOf } from "./types.ts";
 import { quietReason } from "./quiet.ts";
 import { recheckAnswer } from "./awareness.ts";
 import { reviseHollow } from "./reply-check.ts";
+import { stageResult } from "./stage-results.ts";
 import { retireRecordedSession } from "./session-cleanup.ts";
 import { maybeSummarize, threadTurn } from "./sessions.ts";
 import { readAgentSpec } from "./specs.ts";
@@ -117,6 +118,7 @@ async function agent(ctx: RunContext, role: RoleName, spaceId: string, task: str
   const attempt = () =>
     runRole(ctx.app, {
       role,
+      stageKey: `agent/${role}`,
       ...(deny.length ? { denyTools: deny } : {}),
       requiredTools: item?.requiredTools,
       ...(item?.addTools ? { addTools: item.addTools } : {}),
@@ -194,6 +196,10 @@ registerHandler("ask", async ctx => {
 });
 
 async function runAsk(ctx: RunContext) {
+  return stageResult(ctx, "conversation/turn", "对话轮次", () => answerTurn(ctx));
+}
+
+async function answerTurn(ctx: RunContext) {
   const input = ctx.run.input as { conversationId: string; messageIds?: string[]; messageId?: string; userId?: string };
   const ids = input.messageIds ?? (input.messageId ? [input.messageId] : []);
   const all = threadMessages(ctx.app, input.conversationId, { limit: 400 });
@@ -242,7 +248,7 @@ async function runAsk(ctx: RunContext) {
   }
   let r;
   try {
-    r = await threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id));
+    r = await stageResult(ctx, "conversation/answer", "对话回答", () => threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id)));
     pairAnswered(ctx.app, ctx.run.id, r.text);
   } catch (e) {
     // A restart cut it off: it continues after the restart, nothing to say.
@@ -273,9 +279,9 @@ async function runAsk(ctx: RunContext) {
   }
   // Nobody waits on it and the owner spoke in its scope meanwhile: one more turn with their words first (awareness.ts).
   if (!ctx.run.input.itemStepApproval) {
-    answer = await recheckAnswer(ctx, answer, async (prompt) => (await threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id), prompt)).text);
+    answer = await recheckAnswer(ctx, answer, async (prompt) => (await threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id), prompt, "conversation/recheck")).text);
     // A reply that says nothing (only what it is about to do, a bare “收到”, only ways out): back to it once (reply-check.ts).
-    answer = await reviseHollow(ctx, answer, async (prompt) => (await threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id), prompt)).text);
+    answer = await reviseHollow(ctx, answer, async (prompt) => (await threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id), prompt, "conversation/revise")).text);
   }
   const pair = pairForRun(ctx.app, ctx.run.id);
   if (pair) answer = await finishPairAnswer(ctx, pair, answer);
@@ -458,10 +464,11 @@ async function runAgentTask(ctx: RunContext) {
     ? [spaceId, ...spec.spaces].filter(id => !assistantScope.spaces || assistantScope.spaces.includes(id))
     : assistantScope?.spaces;
   const device = ctx.run.input.boardDevice as import("./work-device.ts").BoardDevice | undefined;
-  const go = (resume?: string, turnTask = fullTask) =>
+  const go = (resume?: string, turnTask = fullTask, stageKey = "agent/task") =>
     runRole(ctx.app, {
       role: "assistant",
       spec,
+      stageKey,
       ...(device?.mode === "borrow" ? { borrow: { device: device.device, backend: device.backend! }, boardAccess: "read", requiredTools: ["read_source"] } : {}),
       // With no AI named (by the rule, or the assistant handing it on), it is chosen per settings → AI → 任务选型.
       choose: rule ? "rules" : "tasks",
@@ -518,12 +525,12 @@ async function runAgentTask(ctx: RunContext) {
   if (!silent && !meeting && !handedIn) {
     const session = r.sessionId;
     answer = await recheckAnswer(ctx, answer, async (prompt) => {
-      const again = await go(session, prompt).catch((e) => (session && !ctx.signal.aborted ? go(undefined, prompt) : Promise.reject(e)));
+      const again = await go(session, prompt, "agent/recheck").catch((e) => (session && !ctx.signal.aborted ? go(undefined, prompt, "agent/recheck") : Promise.reject(e)));
       return replyOf(again).trim();
     }, fullTask);
     // And one that says nothing goes back once (reply-check.ts).
     answer = await reviseHollow(ctx, answer, async (prompt) => {
-      const again = await go(session, prompt).catch((e) => (session && !ctx.signal.aborted ? go(undefined, prompt) : Promise.reject(e)));
+      const again = await go(session, prompt, "agent/revise").catch((e) => (session && !ctx.signal.aborted ? go(undefined, prompt, "agent/revise") : Promise.reject(e)));
       return replyOf(again).trim();
     });
   }
@@ -1535,7 +1542,8 @@ registerHandler("wiki-plan", async (ctx) => {
   const pages = (submitted ?? []) as PageBrief[];
   if (autoWrite && pages.length) {
     // Pages are written with the AI the plan was given, if any; the generation is settled and reported when the last one ends (wiki/verify.ts).
-    const writes = pages.map((page) => ({ slug: page.slug, title: page.title, runId: createRun(ctx.app, { kind: "wiki-write", spaceId, title: `写作：${page.title}`, input: { brief: page, instructions: focus, readSpaces, ai: ctx.run.input.ai, generation: ctx.run.id }, parentId: ctx.run.id, userId }).id }));
+    const existingWrites = all<{ id: string; slug: string }>(ctx.app.db, "select id, json_extract(input,'$.brief.slug') slug from runs where parent_id = ? and kind = 'wiki-write' limit 1000", ctx.run.id);
+    const writes = pages.map((page) => ({ slug: page.slug, title: page.title, runId: existingWrites.find(w => w.slug === page.slug)?.id ?? createRun(ctx.app, { kind: "wiki-write", spaceId, title: `写作：${page.title}`, input: { brief: page, instructions: focus, readSpaces, ai: ctx.run.input.ai, generation: ctx.run.id }, parentId: ctx.run.id, userId }).id }));
     const { startGeneration } = await import("../wiki/verify.ts");
     startGeneration(ctx.app, { id: ctx.run.id, spaceId, userId, planRunId: ctx.run.id, notes: indexes.notes, writes });
   }
@@ -1809,6 +1817,8 @@ export function dreamStockBatch(app: App, since: string, limit = DREAM_STOCK_BAT
 
 registerHandler("dream", async (ctx) => {
   const app = ctx.app;
+  const saved = ctx.run.output.dreamPreparation as { task: string; consolidate: ReturnType<typeof dreamFolders> } | undefined;
+  if (saved) return finishDream(ctx, saved.task, saved.consolidate);
   const since = dreamSince(app);
   // Recorded only when it really looks: what comes meanwhile is still after it, and a skipped night keeps collecting.
   const startedAt = now();
@@ -1895,12 +1905,18 @@ ${shortcomingsText(gaps)}
   ]
     .filter(Boolean)
     .join("\n\n");
+  ctx.output({ dreamPreparation: { task, consolidate } });
+  return finishDream(ctx, task, consolidate);
+});
+
+async function finishDream(ctx: RunContext, task: string, consolidate: ReturnType<typeof dreamFolders>) {
+  const app = ctx.app;
   const r = await agent(ctx, "dreamer", ctx.run.spaceId ?? "personal", task, null);
   if (ctx.signal.aborted) throw new Error("CANCELLED");
   const drafts = markDreamFolders(app, consolidate, ctx.run.id);
   // The report is its last message; the narration before it was progress.
   return { summary: [replyOf(r).trim(), drafts.length ? `经验目录提炼的技能（已经生效）：\n${drafts.map((s) => `- ${s.skill}（${s.profile} · ${s.folder}）`).join("\n")}` : ""].filter(Boolean).join("\n\n") };
-});
+}
 
 // -------------------------------------------------------------------- brief
 

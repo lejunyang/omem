@@ -330,6 +330,7 @@ async function runBatch(ctx: Parameters<Parameters<typeof registerHandler>[1]>[0
   try {
     const r = await runRole(ctx.app, {
       role: mode === "triage" ? "triager" : "distiller",
+      stageKey: "digest/batch",
       execution: b.execution as Execution | undefined,
       spaceId: job.spaceId,
       spaces: [job.spaceId],

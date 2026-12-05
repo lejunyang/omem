@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：写作、抽检和对话保留完成阶段
+
+从 `src/agents/stage-results.ts`、`jobs.ts`、`src/wiki/verify.ts` 读起。通用角色批次、初稿、每轮核对及修改保存结果；逐页核查使用独立槽。Wiki 计划和沉淀批次按子运行查重，抽检保存样本、逐页结论和修改批次。梦中整理、工作近况与档案复盘保留准备材料，避免游标推进后跳过原批次。
+
+对话保存回答及最终投递结果，发出前复核保存待完成的提示，回复校验被重启打断时继续该轮；每个阶段用独立槽。流程阶段及试验已经在宿主或云端执行时保留准入。测试从 `test/wiki-restart.test.ts`、`test/answer-restart.test.ts`、`test/agent-host.test.ts` 读起。`docs/v2/restart-hold.md` 的恢复表覆盖 `run-classes.ts` 全部类型，列出脚本、同步请教、搭档和内部评测仍需补的交接协议。
+
 ## 2026-12-05：编码评审保留完成的阶段，接回不提交临时文件
 
 从 `src/agents/code-loop.ts` 的 `stageReview`、`review-chain.ts` 的 `reviewRound` 读起。计划按检查点和全部仓库提交保存，同轮已交结论与需求拆分沿用；汇总单独接回，状态写出保留与重跑的检查。提交变化时重新评审，明确重跑某项后重新汇总。
