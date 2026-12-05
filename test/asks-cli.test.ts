@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { Command } from "commander";
 import { expect, it, vi } from "vitest";
@@ -69,6 +70,59 @@ it("reports completion only after every requested batch finishes (fake ACP)", as
   }
   app.db.close();
 }, 60_000);
+
+it.skipIf(process.platform === "win32").each([21, 41])("one SIGINT cancels %i objects in running and queued batches through the service (fake ACP)", async limit => {
+  const app = testApp();
+  const port = await new Promise<number>((done, fail) => {
+    const server = createServer();
+    server.once("error", fail).listen(0, "127.0.0.1", () => {
+      const port = (server.address() as { port: number }).port;
+      server.close(() => done(port));
+    });
+  });
+  const token = "test-cli-token";
+  writeFileSync(join(app.home, "config.json"), JSON.stringify({
+    port, token,
+    agents: { default: "fake", restartHold: { enabled: false }, profiles: [{
+      id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_DELAY: "30000" },
+    }] },
+    search: { embeddings: { provider: "none" }, rerank: { enabled: false } },
+  }));
+  for (let i = 0; i < limit; i++) remember(app, { spaceId: "personal", kind: "experience", content: `核对协议第 ${i} 项`, createdBy: "user" });
+  const env = { ...process.env, OMEM_URL: "", OMEM_TOKEN: "" };
+  const service = execFile(process.execPath, ["src/cli.ts", "--home", app.home, "serve", "--no-background"], { env, timeout: 60_000 });
+  const serviceExited = new Promise<void>(done => service.once("exit", () => done()));
+  try {
+    await vi.waitFor(async () => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/settings`, { headers: { authorization: `Bearer ${token}` } });
+      expect(res.status).toBe(200);
+      expect((await res.json()).home).toBe(app.home);
+    }, { timeout: 25_000, interval: 100 });
+    const child = execFile(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "asks-backfill", "--limit", String(limit)], { env, timeout: 45_000 });
+    const exited = new Promise<void>(done => child.once("exit", () => done()));
+    try {
+      const batchCount = Math.ceil(limit / 20);
+      await vi.waitFor(() => {
+        const statuses = all<{ status: string }>(app.db, "select status from runs where kind='asks-backfill'").map(r => r.status);
+        expect(statuses.filter(s => s === "running")).toHaveLength(2);
+        expect(statuses.filter(s => s === "queued")).toHaveLength(batchCount - 2);
+      }, { timeout: 25_000, interval: 100 });
+      child.kill("SIGINT");
+      await vi.waitFor(() => {
+        expect(all(app.db, "select status from runs where kind='asks-backfill'")).toEqual(Array.from({ length: batchCount }, () => ({ status: "cancelled" })));
+        expect(child.exitCode).toBe(0);
+      }, { timeout: 10_000, interval: 100 });
+      expect(service.exitCode).toBeNull();
+    } finally {
+      child.kill();
+      await exited;
+    }
+  } finally {
+    service.kill();
+    await serviceExited;
+    app.db.close();
+  }
+}, 75_000);
 
 it.skipIf(process.platform === "win32").each([1, 2])("one SIGINT cancels all requested batches with concurrency %i (fake ACP)", async concurrency => {
   // Windows process.kill cannot deliver a catchable SIGINT to this CLI subprocess.

@@ -137,7 +137,15 @@ async function runJob(make: (app: App) => Run | Run[] | { runId: string | null; 
   let awaiting = runId;
   const cancelRequested = () => {
     for (const id of new Set([runId, awaiting, ...remaining.map(r => r.id)])) {
-      if (["queued", "running"].includes(getRun(app, id).status)) cancelRun(app, id);
+      if (!["queued", "running"].includes(getRun(app, id).status)) continue;
+      // Running jobs must be stopped by the service that owns their abort controllers.
+      if (remote) void fetch(`${remote}/api/runs/${id}/cancel`, {
+        method: "POST", headers: app.config.token ? { authorization: `Bearer ${app.config.token}` } : {},
+      }).then(async res => {
+        const out = await res.json() as { error?: string };
+        if (!res.ok) throw new Error(out.error ?? res.statusText);
+      }).catch(e => console.error(`取消运行 ${id} 失败：${(e as Error).message}`));
+      else cancelRun(app, id);
     }
   };
   process.on("SIGINT", cancelRequested);
