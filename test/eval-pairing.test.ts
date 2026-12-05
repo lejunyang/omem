@@ -1,0 +1,114 @@
+import { rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { FastifyInstance } from "fastify";
+import type { App } from "../src/core/app.ts";
+import { one, run } from "../src/core/db.ts";
+import { createRun, startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
+import { addMessage, ensureConversation } from "../src/agents/threads.ts";
+import { collectCase } from "../src/evals/cases.ts";
+import { compareConfigs, getEval, startEval } from "../src/evals/run.ts";
+import { EvalPair, EvalSlots } from "../src/evals/pairing.ts";
+import { startServer } from "../src/server/http.ts";
+import { upsertSource } from "../src/sources/store.ts";
+import { testApp } from "./helpers.ts";
+
+vi.mock("../src/core/git.ts", async original => ({ ...await original<typeof import("../src/core/git.ts")>(), ensureLibraryRepo: () => {}, commitLibrary: () => null }));
+
+it("counts scouts in the four-call ceiling and cancels queued calls without leaking slots", async () => {
+  const slots = new EvalSlots(4);
+  let active = 0, peak = 0;
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const work = Array.from({ length: 8 }, () => slots.run(new AbortController().signal, async () => {
+    active++; peak = Math.max(peak, active); await hold; active--;
+  }));
+  const abort = new AbortController();
+  const queued = slots.run(abort.signal, async () => { throw new Error("should not run"); });
+  const rejected = expect(queued).rejects.toThrow();
+  abort.abort(new Error("budget reached"));
+  await rejected;
+  release(); await Promise.all(work);
+  expect(peak).toBe(4); expect(slots.active).toBe(0);
+});
+
+it("only accepts references read through this arm's view, bounds notes and records delivery and adoption", () => {
+  const pair = new EvalPair(1);
+  expect(pair.tool("pair_note", { ref: "src:outside", why: "x" })?.isError).toBe(true);
+  pair.read("read_source", { source: "outside" }, { text: "not allowed", isError: true }, true);
+  expect(pair.tool("pair_note", { ref: "src:outside", why: "x" })?.isError).toBe(true);
+  pair.read("read_source", { source: "s1" }, { text: "引用格式：[出处](src:s1#L1-L1)\n原文", isError: false }, true);
+  expect(pair.tool("pair_note", { ref: "src:s1#L1", why: "相关" })?.isError).toBe(false);
+  expect(pair.deliver()).toBe(""); // wait until the scout finishes
+  pair.read("read_source", { source: "s2" }, { text: "引用格式：[出处](src:s2#L1-L1)\n原文", isError: false }, true);
+  expect(pair.tool("pair_note", { ref: "src:s2", why: "相关" })?.isError).toBe(true);
+  pair.closed = true;
+  expect(pair.deliver()).toContain("搭档查到");
+  pair.read("read_source", { source: "s1" }, { text: "引用格式：[出处](src:s1#L1-L1)\n原文", isError: false }, false);
+  pair.cite("[出处](src:s1#L1-L2)");
+  expect(pair.notes[0]).toMatchObject({ beforeAnswer: true, opened: true, cited: true });
+  expect(pair.deliver()).toBe("");
+});
+
+describe("evaluation scouts over fake ACP", () => {
+  let app: App, server: FastifyInstance, caseId: string, source: string;
+  let planFile: string;
+  beforeAll(async () => {
+    app = testApp(); planFile = join(app.home, "pair-plan.json");
+    writeFileSync(planFile, "{}");
+    const fake = { transport: "acp" as const, command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], idleTimeoutMs: 60_000, env: { FAKE_MODE: "eval", FAKE_EVAL_PLAN_FILE: planFile } };
+    app.config.agents.profiles = [{ id: "fake", ...fake }];
+    app.config.agents.default = "fake";
+    app.config.agents.roles["eval-judge"] = "fake";
+    app.config.agents.roles["pair-scout"] = "fake";
+    server = await startServer(app, { port: 0, quiet: true });
+    startWorker(app);
+    const old = new Date(Date.now() - 3600_000).toISOString();
+    source = upsertSource(app, { spaceId: "personal", uri: "pair-plan.md", title: "项目 A 约定", kind: "doc", text: "按新做法处理。" }).id;
+    run(app.db, "update sources set captured_at=?,updated_at=? where id=?", old, old, source);
+    const conv = ensureConversation(app, { spaceId: "personal" });
+    const msg = addMessage(app, conv, "user", "项目 A 应该怎么处理", null);
+    run(app.db, "update messages set created_at=? where id=?", old, msg);
+    const asked = createRun(app, { kind: "ask", spaceId: "personal", title: "项目 A", input: { conversationId: conv, messageIds: [msg] } });
+    run(app.db, "update runs set status='done',created_at=?,output=? where id=?", old, JSON.stringify({ answer: "旧做法" }), asked.id);
+    caseId = (await collectCase(app, asked.id, { by: "owner", rubric: ["按新做法处理"] })).id;
+  });
+  afterAll(async () => {
+    stopWorker(); await server?.close(); app?.db.close();
+    await new Promise(r => setTimeout(r, 500));
+    rmSync(app.home, { recursive: true, force: true });
+  });
+  const evaluate = async (pair: object) => {
+    writeFileSync(planFile, JSON.stringify({ pair: { read: source, ...pair } }));
+    const started = startEval(app, { caseIds: [caseId], configs: [{ label: "关闭", pairing: { mode: "off" } }, { label: "帮查", pairing: { mode: "scout" } }] });
+    const done = await waitForRun(app, started.runId);
+    expect(done.error).toBeNull();
+    return getEval(app, started.id);
+  };
+  it("scores the final revised answer, compares off/scout, and never writes live notes", async () => {
+    const e = await evaluate({ delay: 1500 });
+    expect(e.rows[0].results.A).toMatchObject({ status: "done", score: 0.5 });
+    const b = e.rows[0].results.B;
+    expect(b).toMatchObject({ status: "done", score: 1, pairing: [{ status: "done", revised: true, changed: true, notes: [{ delivered: true, beforeAnswer: false, cited: true }] }] });
+    expect(b.answer).toContain("新做法");
+    expect(compareConfigs(app, e.id, "A", "B").tally.b).toBe(1);
+    expect(one<{ n: number }>(app.db, "select count(*) n from pair_notes")!.n).toBe(0);
+    expect(one(app.db, "select id from runs where parent_id=? and kind='pair-scout'", b.runId)).toBeTruthy();
+  }, 60_000);
+  it("delivers completed scout notes before the answer through a tool result", async () => {
+    const e = await evaluate({ workerDelay: 2000 });
+    expect(e.rows[0].results.B).toMatchObject({ score: 1, pairing: [{ revised: false, notes: [{ beforeAnswer: true, cited: true }] }] });
+  }, 60_000);
+  it("still scores the original answer when the scout fails", async () => {
+    const e = await evaluate({ fail: true });
+    expect(e.rows[0].results.B).toMatchObject({ status: "done", score: 0.5, pairing: [{ status: "failed", notes: [], revised: false }] });
+  }, 60_000);
+  it("enforces the scout time budget and still scores", async () => {
+    const budget = app.config.pairing.scout.budgetSeconds;
+    app.config.pairing.scout.budgetSeconds = 0.05;
+    try {
+      const e = await evaluate({ delay: 2000 });
+      expect(e.rows[0].results.B).toMatchObject({ status: "done", score: 0.5, pairing: [{ status: "timeout", notes: [], revised: false }] });
+    } finally { app.config.pairing.scout.budgetSeconds = budget; }
+  }, 60_000);
+});

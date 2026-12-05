@@ -17,6 +17,9 @@ import { resolveRunProfile, roleFromText, runRole } from "../agents/runner.ts";
 import { addRunEvent, createRun, registerHandler, type RunContext } from "../agents/runs.ts";
 import { readSkill } from "../agents/specs.ts";
 import { toolList } from "../agents/tools.ts";
+import { PAIR_TOOLS } from "../agents/pair-scout.ts";
+import { quickRoleAI } from "../agents/quick-role-ai.ts";
+import { EvalPair, EvalSlots, costEvent, type EvalPairing, type PairCost } from "./pairing.ts";
 import { replyOf, type AgentEvent } from "../agents/types.ts";
 import { caseHealth, getCase, loadFrozen, noteHealth, resolveSet, type EvalCase, type Health, type RubricPoint } from "./cases.ts";
 import type { FrozenPack } from "./frozen.ts";
@@ -57,6 +60,7 @@ export type EvalConfig = {
   skills?: EvalSkill[];
   /** A few lines added to the task. */
   note?: string;
+  pairing?: EvalPairing;
 };
 
 const ARM_MINUTES = 30;
@@ -157,7 +161,7 @@ export function resolveConfigs(app: App, input: Omit<EvalConfig, "key">[]): Eval
       ...skills.filter((s) => s.mode === "off" && !skills.some((x) => x.mode === "add" && x.name === s.name)).map((s) => `-${s.name}`),
       c.note ? "补充说明" : "",
     ].filter(Boolean);
-    return { key: KEYS[i], label: c.label?.trim() || parts.join("，") || `现在的设置（${aiLabel(ai)}）`, ai, ...(role ? { role } : {}), ...(skills.length ? { skills } : {}), ...(c.note?.trim() ? { note: c.note.trim() } : {}) };
+    return { ...(c.pairing ? { pairing: c.pairing } : {}), key: KEYS[i], label: c.label?.trim() || parts.join("，") || `现在的设置（${aiLabel(ai)}）`, ai, ...(role ? { role } : {}), ...(skills.length ? { skills } : {}), ...(c.note?.trim() ? { note: c.note.trim() } : {}) };
   });
 }
 
@@ -215,7 +219,7 @@ function caseHead(app: App, c: EvalCase, points: RubricPoint[]) {
   ].filter(Boolean).join("\n\n");
 }
 
-type ArmTurn = { runId: string; answer: string; error: string | null; ms: number; peak: number; calls: number; check: ArmCheck };
+type ArmTurn = { runId: string; answer: string; error: string | null; ms: number; peak: number; calls: number; pairing?: PairCost; check: ArmCheck };
 type Arm = ArmTurn & { cfg: EvalConfig; turns: ArmTurn[]; resolvedAt: number | null; resolutionChecked: boolean; misses: TapeMiss[]; live: TapeLiveCall[]; frozenUsed: string[] };
 
 function turnText(turn: EvalTurn, answer: string, number: number) {
@@ -353,7 +357,7 @@ function checkAnswer(app: App, asOf: string, pack: FrozenPack, answer: string, e
   return chk;
 }
 
-async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cfg: EvalConfig, q: Question, base: RunView & { tape: TapeReplay; frozen: FrozenPack }, live: LiveCommandCache, turn?: number): Promise<ArmTurn> {
+async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cfg: EvalConfig, q: Question, base: RunView & { tape: TapeReplay; frozen: FrozenPack }, live: LiveCommandCache, slots: EvalSlots, turn?: number): Promise<ArmTurn> {
   const ai = cfg.ai!;
   const id = childRun(app, ctx.run.id, "eval-arm", `评测重答（${cfg.label}${turn ? ` · 第 ${turn} 轮` : ""}）：${c.title}`, c.spaceId, { evalId, caseId: c.id, config: cfg.key, asOf: q.asOf, model: ai, ...(turn ? { turn, baseRunId: q.run.id } : {}) });
   const cwd = mkdtempSync(join(tmpdir(), "omem-eval-"));
@@ -361,16 +365,49 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
   let peak = 0;
   let calls = 0;
   // Each turn restores recorded command files under its own working directory.
-  const view = { ...base, commandReplay: { root: cwd, live } };
+  const pair = cfg.pairing?.mode === "scout" ? new EvalPair(app.config.pairing.scout.maxNotes) : undefined;
+  let pairing: PairCost | undefined;
+  let scout: Promise<PairCost> | undefined;
+  const view = { ...base, commandReplay: { root: cwd, live }, ...(pair ? { evalTools: { result: (name: string, args: unknown, out: { text: string; isError: boolean }) => pair.read(name, args, out, false), delivery: () => pair.deliver() } } : {}) };
   const { tape, frozen: pack } = view;
   const missedBefore = tape.misses.length, liveBefore = tape.live.length;
   const deadline = AbortSignal.timeout(ARM_MINUTES * 60_000);
   const signal = AbortSignal.any([deadline, ctx.signal]);
-  const done = (answer: string, error: string | null): ArmTurn => ({ runId: id, answer, error, ms: Date.now() - started, peak, calls, check: checkAnswer(app, q.asOf, pack, answer, error, view.hideMessages) });
+  const done = (answer: string, error: string | null): ArmTurn => ({ runId: id, answer, error, ms: Date.now() - started, peak, calls, ...(pairing ? { pairing } : {}), check: checkAnswer(app, q.asOf, pack, answer, error, view.hideMessages) });
   try {
     const note = configNote(cfg) + (turn ? `\n\n这是第 ${turn} 轮。后续的用户原话是他们对当时原回答的反应，可能和你前面给的回答对不上。按实际情况理解；补充的时间、截图等材料照样用。` : "");
     const task = await armTask(app, q, view, null, null, undefined, note);
-    const res = await runRole(app, {
+    scout = pair ? (async () => {
+      const scoutId = childRun(app, id, "pair-scout", `评测帮查：${c.title}`, c.spaceId, { evalId, caseId: c.id, config: cfg.key, asOf: q.asOf });
+      const scoutDeadline = AbortSignal.timeout(app.config.pairing.scout.budgetSeconds * 1000);
+      const scoutSignal = AbortSignal.any([signal, scoutDeadline]);
+      const cost: PairCost = { runId: scoutId, status: "done", ms: 0, peak: 0, calls: 0, notes: pair.notes, revised: false, changed: false };
+      const scoutStarted = Date.now();
+      try {
+        const a = app.config.agents;
+        const chosen = cfg.pairing?.ai ? { profileId: cfg.pairing.ai.profile, model: cfg.pairing.ai.model, effort: cfg.pairing.ai.effort }
+          : a.roleGroups["pair-scout"] || a.policy.classes.pair?.use.length ? {} : await quickRoleAI(app, "pair-scout");
+        const res = await slots.run(scoutSignal, () => runRole(app, {
+          role: "pair-scout", runId: scoutId, userId: OWNER, spaceId: c.spaceId,
+          ...chosen, fullAccess: false, lark: { chats: [] }, reuseSession: false, cwd,
+          investigationTools: PAIR_TOOLS, requiredTools: ["pair_progress", "pair_note"], shadow: { parentRunId: id },
+          replay: { view: { ...view, evalTools: { result: (name, args, out) => pair.read(name, args, out, true), pairTool: (name, args) => pair.tool(name, args) } }, tools: [...PAIR_TOOLS] },
+          task: `# 帮查任务\n你是搭档，不回答问题，只找干活的没看到的。先看 pair_progress。\n\n# 最近对话（材料）\n${truncate([q.context, q.dialogue].filter(Boolean).join("\n\n"), 4000)}\n\n# 这一轮的提问原文\n${q.question}`,
+          signal: scoutSignal, onEvent: e => { costEvent(cost, e); addRunEvent(app, scoutId, e.type, e); },
+        }));
+        run(app.db, "update runs set ai = ?, profile_id = ? where id = ?", JSON.stringify(res.ai), res.profileId, scoutId);
+      } catch (e) {
+        cost.status = scoutSignal.aborted ? "timeout" : "failed";
+        cost.error = scoutSignal.aborted ? "超过帮查或评测臂时限" : (e as Error).message;
+        pair.notes.splice(0);
+      } finally {
+        cost.ms = Date.now() - scoutStarted;
+        pair.closed = true;
+        finishChild(app, scoutId, cost.error ?? null, { evalPairing: cost });
+      }
+      return cost;
+    })() : undefined;
+    const answerTurn = (task: string) => slots.run(signal, () => runRole(app, {
       role: "assistant",
       spaceId: c.spaceId,
       task,
@@ -389,14 +426,31 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
         if (e.type === "tool" && e.status !== "completed" && e.status !== "failed") calls++;
         addRunEvent(app, id, e.type, e);
       },
-    });
-    const answer = replyOf(res).trim();
+    }));
+    let res = await answerTurn(task);
+    let answer = replyOf(res).trim();
+    if (pair && scout) {
+      pair.beforeAnswer = false;
+      pair.cite(answer);
+      pairing = await scout;
+      const late = pair.deliver();
+      if (late && !signal.aborted) {
+        pairing.revised = true;
+        try {
+          const revised = await answerTurn(`${task}\n\n# 原回答\n${answer}\n\n# 搭档晚到的提醒\n${late}\n\n结合提醒核对，给出完整最终回答；用不上时保留原回答。`);
+          const final = replyOf(revised).trim();
+          if (final) { pairing.changed = final !== answer; answer = final; res = revised; }
+        } catch (e) { pairing.error = `补答失败，保留原回答：${(e as Error).message}`; }
+      }
+      pair.cite(answer);
+    }
     if (res.contextUsage) peak = Math.max(peak, res.contextUsage.used);
     run(app.db, "update runs set ai = ?, profile_id = ? where id = ?", JSON.stringify(res.ai), res.profileId, id);
     finishChild(app, id, null, { answer, ai: res.ai, misses: tape.misses.length - missedBefore, live: tape.live.length - liveBefore, frozenUsed: [...pack.used] });
     return done(answer, null);
   } catch (e) {
     const msg = deadline.aborted && !ctx.signal.aborted ? `超过 ${ARM_MINUTES} 分钟，已停止` : (e as Error).message;
+    if (scout) pairing = await scout;
     finishChild(app, id, msg, {});
     if (ctx.signal.aborted) throw e;
     return done("", msg);
@@ -405,7 +459,7 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
   }
 }
 
-type Shared = { cache: Map<string, unknown>; pack: FrozenPack; tape: TapeEntry[]; live: LiveCommandCache; hideMessages?: ReadonlySet<string> };
+type Shared = { cache: Map<string, unknown>; pack: FrozenPack; tape: TapeEntry[]; live: LiveCommandCache; slots: EvalSlots; hideMessages?: ReadonlySet<string> };
 
 async function runConfig(app: App, ctx: RunContext, evalId: string, c: EvalCase, cfg: EvalConfig, shared: Shared, judge: AgentProfile): Promise<Arm> {
   const pack = shared.pack.fork();
@@ -420,7 +474,7 @@ async function runConfig(app: App, ctx: RunContext, evalId: string, c: EvalCase,
     const q = questionOfCase(c, original);
     if (i) q.dialogue = dialogue(c.turns, turns.map((t) => t.answer));
     const view = { asOf: q.asOf, cache: shared.cache, frozen: pack, tape, hideSkills, hideMessages: shared.hideMessages, ...(session ? { cutFrozen: true as const } : {}) };
-    const turn = await runArm(app, ctx, evalId, c, cfg, q, view, shared.live, session ? i + 1 : undefined);
+    const turn = await runArm(app, ctx, evalId, c, cfg, q, view, shared.live, shared.slots, session ? i + 1 : undefined);
     turns.push(turn);
     if (turn.error || turn.check.leaks.length || !turn.answer) break;
     if (session && c.reference.trim()) {
@@ -463,7 +517,7 @@ async function evalCase(app: App, ctx: RunContext, evalId: string, c: EvalCase, 
     noteHealth(app, c, health.health);
     return;
   }
-  const shared = { cache: new Map<string, unknown>(), pack, tape, live, hideMessages: c.kind === "session" ? answerMessageIds(app, c.turns.map((t) => t.runId)) : undefined };
+  const shared = { cache: new Map<string, unknown>(), slots: new EvalSlots(MAX_CONFIGS), pack, tape, live, hideMessages: c.kind === "session" ? answerMessageIds(app, c.turns.map((t) => t.runId)) : undefined };
   // The arms of a case start together: the same library, the same moment.
   const arms = await Promise.all(configs.map((cfg) => runConfig(app, ctx, evalId, c, cfg, shared, judge)));
   const points = scoringPoints(c);
@@ -481,7 +535,7 @@ async function evalCase(app: App, ctx: RunContext, evalId: string, c: EvalCase, 
       points: scores[i].points,
       misses: a.misses,
       frozenUsed: a.frozenUsed,
-      cost: { ms: a.ms, peak: a.peak, calls: a.calls, live: a.live.map(x => ({ ...x, args: truncate(JSON.stringify(x.args), 300) })), judgeRun: scores[i].runId, ...(a.check.problems.length ? { problems: a.check.problems.slice(0, 5) } : {}), ...(a.check.leaks.length ? { leaks: a.check.leaks.slice(0, 5) } : {}) },
+      cost: { ...(a.cfg.pairing?.mode === "scout" ? { pairing: a.turns.flatMap(t => t.pairing ? [t.pairing] : []) } : {}), ms: a.ms, peak: a.peak, calls: a.calls, live: a.live.map(x => ({ ...x, args: truncate(JSON.stringify(x.args), 300) })), judgeRun: scores[i].runId, ...(a.check.problems.length ? { problems: a.check.problems.slice(0, 5) } : {}), ...(a.check.leaks.length ? { leaks: a.check.leaks.slice(0, 5) } : {}) },
       error: a.error ?? (a.check.leaks.length ? `引用了提问之后的材料：${a.check.leaks[0]}` : !a.answer.trim() ? "没有给出回答" : null),
     });
   });
@@ -634,7 +688,7 @@ export function listEvals(app: App, opts: { userId?: string; limit?: number } = 
   return all<EvalRow>(app.db, "select * from eval_runs where user_id = ? order by created_at desc limit ?", opts.userId ?? OWNER, Math.min(opts.limit ?? 50, 200)).map((r) => toItem(app, r));
 }
 
-export type ResultView = { config: string; status: string; health: string; healthNote: string; answer: string; score: number | null; turns: number; resolvedAt: number | null; resolutionChecked: boolean; points: (PointVerdict & { text: string })[]; misses: { t: string; name: string; args: string }[]; live: (Omit<TapeLiveCall, "args"> & { args: string })[]; frozenUsed: string[]; runId: string | null; ms: number; peak: number; calls: number; error: string | null };
+export type ResultView = { config: string; status: string; health: string; healthNote: string; answer: string; score: number | null; turns: number; resolvedAt: number | null; resolutionChecked: boolean; points: (PointVerdict & { text: string })[]; misses: { t: string; name: string; args: string }[]; live: (Omit<TapeLiveCall, "args"> & { args: string })[]; frozenUsed: string[]; runId: string | null; ms: number; peak: number; calls: number; pairing?: PairCost[]; error: string | null };
 export type CaseRow = { caseId: string; title: string; question: string; reference: boolean; addedBy: string; deleted: boolean; results: Record<string, ResultView>; pairs: { a: string; b: string; verdict: string; agree: boolean; reason: string }[] };
 
 /** One evaluation with every case's results under each configuration. */
@@ -651,9 +705,9 @@ export function getEval(app: App, id: string, userId = OWNER) {
     const rubric = c ? scoringPoints({ rubric: json<RubricPoint[]>(c.rubric, []), reference: c.reference, original: json(c.original, { answer: "" }), turns: json(c.turns, []) }) : [];
     const mine: Record<string, ResultView> = {};
     for (const x of results.filter((x) => x.case_id === caseId)) {
-      const cost = json<{ ms?: number; peak?: number; calls?: number; live?: ResultView["live"] }>(x.cost, {});
+      const cost = json<{ ms?: number; peak?: number; calls?: number; pairing?: PairCost[]; live?: ResultView["live"] }>(x.cost, {});
       mine[x.config] = {
-        config: x.config, status: x.status, health: x.health, healthNote: x.health_note, answer: x.answer, score: x.score, turns: x.turns, resolvedAt: x.resolved_at, resolutionChecked: !!x.resolution_checked,
+        ...(cost.pairing ? { pairing: cost.pairing } : {}), config: x.config, status: x.status, health: x.health, healthNote: x.health_note, answer: x.answer, score: x.score, turns: x.turns, resolvedAt: x.resolved_at, resolutionChecked: !!x.resolution_checked,
         points: json<PointVerdict[]>(x.points, []).map((p) => ({ ...p, text: rubric.find((q) => q.id === p.id)?.text ?? "" })),
         misses: json(x.misses, []), live: cost.live ?? [], frozenUsed: json(x.frozen_used, []), runId: x.run_id, ms: cost.ms ?? 0, peak: cost.peak ?? 0, calls: cost.calls ?? 0, error: x.error,
       };
