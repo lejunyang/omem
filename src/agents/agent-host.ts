@@ -13,11 +13,14 @@
  *
  * Run as `node agent-host.js launch <spec>`: that starts the host itself detached and returns at once,
  * so the host is not a child of omem (a supervisor stopping omem's process tree leaves it alone).
- * Node builtins only, so it starts fast and does not load omem.
+ * The protocol and network proxy run here; permission decisions and database writes stay in omem.
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer as netServer, type Socket } from "node:net";
 import { createServer as httpServer, request as httpRequest, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { startProxy, type Destination } from "./egress-proxy.ts";
+import { rm } from "node:fs/promises";
 import { openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 import { FRAME, frame, frameReader, lineReader } from "./host-frames.ts";
@@ -41,6 +44,8 @@ export type HostSpec = {
   upstream?: string;
   /** The tool token the agent was launched with, given to the omem that takes the turn back. */
   token?: string;
+  relayToken?: string;
+  egress?: { socket: string; dir: string; home: string; inspect: string[]; env: Record<string, string>; callback?: { origin: string; token: string } };
   /** How many descriptors after stdio the host was given and passes on at the same numbers (sandbox config, pinned mounts). */
   fds: number;
   /** The host's own log (what it did, why it stopped). */
@@ -102,11 +107,15 @@ async function host(specPath: string) {
   let first: NodeJS.Timeout | undefined;
   let exiting = false;
   let liveWaiters: { resolve: () => void; reject: (e: Error) => void }[] = [];
+  type Allowed = { allowed: boolean; reason?: string; backend?: boolean };
+  const policies = new Map<number, { data: unknown; resolve: (r: Allowed) => void }>();
+  let policySeq = 0;
 
   const sendOut = (line: string) => { client?.write(frame(FRAME.stdout, line + "\n")); };
   const goLive = () => {
     mode = "live";
     for (const w of liveWaiters.splice(0)) w.resolve();
+    for (const [id, p] of policies) client?.write(frame(FRAME.egress, JSON.stringify({ id, data: p.data })));
   };
   const whenLive = () => mode === "live" && client ? Promise.resolve() : exiting ? Promise.reject(new Error("gone")) : new Promise<void>((resolve, reject) => liveWaiters.push({ resolve, reject }));
 
@@ -121,14 +130,34 @@ async function host(specPath: string) {
     proxyBase = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
   }
   const env = { ...spec.env };
-  if (proxyBase && env.OMEM_URL === spec.upstream) env.OMEM_URL = proxyBase;
+  // In a private network namespace the relay listens on the original callback port. The egress
+  // proxy forwards that address to proxyBase outside; its random port is not reachable inside.
+  if (proxyBase && spec.upstream && !spec.egress) for (const name of Object.keys(env)) env[name] = env[name].replaceAll(spec.upstream, proxyBase);
   const rewrite = (m: { params?: { mcpServers?: { url?: unknown; env?: { name?: unknown; value?: unknown }[] }[] } }) => {
     for (const s of m.params?.mcpServers ?? []) {
-      if (typeof s.url === "string" && spec.upstream && s.url.startsWith(spec.upstream)) s.url = proxyBase + s.url.slice(spec.upstream.length);
-      for (const e of Array.isArray(s.env) ? s.env : []) if (e?.name === "OMEM_URL" && e.value === spec.upstream) e.value = proxyBase;
+      if (!spec.egress && typeof s.url === "string" && spec.upstream && s.url.startsWith(spec.upstream)) s.url = proxyBase + s.url.slice(spec.upstream.length);
+      for (const e of Array.isArray(s.env) ? s.env : []) if (!spec.egress && e?.name === "OMEM_URL" && e.value === spec.upstream) e.value = proxyBase;
     }
     return m;
   };
+
+  const net = spec.egress;
+  const tls = net?.inspect.length ? await (await import("./egress-ca.ts")).inspection(net.home, net.dir, net.inspect) : undefined;
+  const askPolicy = (data: unknown) => new Promise<Allowed>(resolve => {
+    const id = ++policySeq;
+    policies.set(id, { data, resolve });
+    if (mode === "live") client?.write(frame(FRAME.egress, JSON.stringify({ id, data })));
+  });
+  const egress = net ? await startProxy(net.socket, {
+    needsBody: url => askPolicy({ url: url.href, needsBody: true }).then(r => r.allowed),
+    callback: net.callback && { ...net.callback, target: proxyBase }, inspect: tls?.inspect,
+    upstreamProxy: protocol => {
+      const name = protocol === "https:" ? "HTTPS_PROXY" : "HTTP_PROXY";
+      const value = net.env[name.toLowerCase()] ?? net.env[name] ?? net.env.all_proxy ?? net.env.ALL_PROXY;
+      return value ? new URL(value) : undefined;
+    },
+    check: (d: Destination) => askPolicy({ ...d, url: d.url.href, body: d.body?.toString("base64") }),
+  }) : undefined;
 
   // ---- the agent
   const agent: ChildProcess = spawn(spec.file, spec.args, {
@@ -170,6 +199,13 @@ async function host(specPath: string) {
   const exited = (info: { code?: number | null; signal?: string | null; error?: string }) => {
     if (agentGone) return;
     agentGone = true;
+    if (egress) {
+      egress.close();
+      for (const p of policies.values()) p.resolve({ allowed: false, reason: "运行已结束" });
+      policies.clear();
+      if (spec.log) writeFileSync(spec.log.replace(/\.log$/, ".egress"), JSON.stringify([...egress.usage.values()]), { mode: 0o600 });
+      void rm(net!.dir, { recursive: true, force: true });
+    }
     if (spec.lifecycle) {
       const { finish, statusFile, runId } = spec.lifecycle;
       let text;
@@ -296,7 +332,7 @@ async function host(specPath: string) {
     clearTimeout(first);
     const t = turn as Turn | null;
     const hello = { ok: true, hostPid: process.pid, agentPid: agent.pid ?? null, proxy: proxyBase ?? null,
-      ...(attach ? { token: spec.token ?? null, stderr: stderrTail, turn: t ? { sessionId: t.sessionId ?? null, log: t.log, first: t.total - t.log.length, delivered: t.delivered, done: !!t.response } : null } : {}) };
+      ...(attach ? { token: spec.token ?? null, relayToken: spec.relayToken ?? null, stderr: stderrTail, turn: t ? { sessionId: t.sessionId ?? null, log: t.log, first: t.total - t.log.length, delivered: t.delivered, done: !!t.response } : null } : {}) };
     sock.write(frame(FRAME.hello, JSON.stringify(hello)));
     if (attach) {
       mode = "attaching";
@@ -334,9 +370,11 @@ async function host(specPath: string) {
       if (sock !== client) return;
       if (type === FRAME.stdin) stdin(payload);
       else if (type === FRAME.control) {
-        let m: { op?: string } = {};
+        let m: { op?: string; runId?: string; id?: number; result?: Allowed } = {};
         try { m = JSON.parse(payload.toString("utf8")); } catch { /* ignored */ }
         if (m.op === "kill") finish("omem 要求停止");
+        else if (m.op === "egress" && m.id && m.result) { policies.get(m.id)?.resolve(m.result); policies.delete(m.id); }
+        else if (m.op === "bind" && m.runId && spec.lifecycle) spec.lifecycle.runId = m.runId;
         // omem is going away on purpose (a restart): hold the turn from now on.
         else if (m.op === "detach") { lost(sock); sock.destroy(); }
       }
@@ -385,7 +423,7 @@ async function proxied(upstream: URL, req: IncomingMessage, res: ServerResponse,
       const headers = forwardHeaders(req.headers);
       headers.host = upstream.host;
       if (body) headers["content-length"] = body.length;
-      const up = httpRequest({ protocol: upstream.protocol, hostname: upstream.hostname, port: upstream.port, method: req.method, path: req.url, headers }, (r) => {
+      const up = (upstream.protocol === "https:" ? httpsRequest : httpRequest)({ protocol: upstream.protocol, hostname: upstream.hostname, port: upstream.port, method: req.method, path: req.url, headers }, (r) => {
         const back = forwardHeaders(r.headers);
         res.writeHead(r.statusCode ?? 502, back);
         r.pipe(res);

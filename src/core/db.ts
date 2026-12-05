@@ -3198,6 +3198,8 @@ export const migrations: readonly string[] = [
   create index pair_doubles_at on pair_doubles(at);
   create index pair_doubles_second on pair_doubles(second_run_id);
   create index pair_doubles_merge on pair_doubles(merge_run_id);`,
+  `alter table agent_hosts add column ai text;`,
+  `alter table agent_hosts add column relay_hash text;`,
 ];
 
 export type Db = DatabaseSync;

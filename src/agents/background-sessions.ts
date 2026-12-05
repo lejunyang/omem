@@ -30,7 +30,14 @@ async function release(app: App, entry: Live, force = false) {
   await entry.releasing;
 }
 
-export async function releaseBackgroundSessions(app?: App) {
+export async function releaseBackgroundSessions(app?: App, shutdown = false) {
+  if (shutdown) {
+    for (const [owner, pool] of pools) if (!app || owner === app) {
+      for (const entry of pool) { clearTimeout(entry.timer); entry.handle.close(); revokeToolToken(entry.token); }
+      pools.delete(owner);
+    }
+    return;
+  }
   await Promise.all([...pools].filter(([owner]) => !app || owner === app).flatMap(([owner, pool]) => [...pool].map((entry) => release(owner, entry))));
 }
 
@@ -78,7 +85,7 @@ async function pooledTurn(app: App, prep: PreparedRun, req: AgentRequest, task: 
     const token = issueToolToken({ ...scope, runId });
     try {
       const mcp = { ...prep.mcp, token, env: { ...prep.mcp.env, OMEM_TOKEN: token } };
-      const handle = await openAcp(prep.profile, { ...req, app, mcp }, emit);
+      const handle = await openAcp(prep.profile, { ...req, app, mcp, host: req.hostSlot && runId ? { runId, slot: req.hostSlot } : undefined }, emit);
       if (req.signal?.aborted) { await handle.discard(); throw new Error("CANCELLED"); }
       entry = { key, token, handle, busy: true, usedAt: Date.now() };
       // Another completed entry may have removed the empty pool while this one connected.
@@ -93,6 +100,7 @@ async function pooledTurn(app: App, prep: PreparedRun, req: AgentRequest, task: 
   };
   req.signal?.addEventListener("abort", networkStop, { once: true });
   try {
+    if (runId && req.hostSlot) entry.handle.retargetHost?.(runId, req.hostSlot);
     if (req.signal?.aborted) { networkStop(); throw new Error("CANCELLED"); }
     const prompt = continuing
       ? sessionPrompt({ resumed: true }, req, `（${prep.now}）\n\n# 本轮独立任务\n\n${task}\n\n只处理本轮列出的材料；历史任务不重复执行，旧材料需要时重新读取。`, emit)
