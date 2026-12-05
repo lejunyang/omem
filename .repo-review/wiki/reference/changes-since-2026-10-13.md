@@ -25,6 +25,34 @@ updated: 2026-12-05
 - **没有的**：逐条提醒没有网页接口，页面只有计数。
 - **从哪读起**：`web/src/components/PairScoutSettings.vue`、`PairNoteLine.vue`、`PairScoutSummary.vue`、`PairingInsights.vue`、`web/src/lib/pairing.ts`；演示数据在 `scripts/doc-screens.ts` 的“搭档 · 帮查”一段，截图 `ask-pairing`、`settings-pairing`、`insights-pairing`。
 
+## 数据库方言层估算排除隐含 rowid 依赖（2026-12-05）
+
+- **改了什么**：固定映射的静态 DML 候选从 4,252 条扣除 81 条 rowid 语句，改为 4,171 条（77.4%）。rowid 单列，依赖第 3 步建表时补同名自增列并核对游标和排序语义，或逐条改写。
+- **从哪读起**：`docs/v2/external-services.md` 的第 2 步估算表；`docs/v2/acceptance.md` 的 JSON 复算口径。来源方言基线与执行点估算继续分别计数。
+
+## SQL 清点补齐结构类型的数据库句柄（2026-12-05）
+
+- **改了什么**：直接 prepare/exec 除 DatabaseSync 外，也识别首参数接收字符串的结构类型及 SQL 关键字开头的字面量参数；RegExp.exec（含交叉类型）排除。模型探测缓存的两处 prepare 入清单，db.ts 外直接 prepare 从 154 到 156；总执行点或迁移项 5,387，静态 4,778，动态 609。
+- **基线**：重建直接调用基线源于补齐遗漏。方言已按来源扫描，saveProbe 的 on conflict 来源此前已计入，来源数量仍为 226。
+- **从哪读起**：`scripts/sql-inventory.ts` 的 databaseCall；`test/sql-inventory.test.ts` 的结构类型与前缀用例；`docs/v2/sql-inventory.md`、`docs/v2/external-services.md`。
+
+## SQL 方言在来源字面量处计数（2026-12-05）
+
+- **改了什么**：方言基线独立扫描像 SQL 的字面量，每个来源位置计一次；数组 push/join、对象字段和返回值中的片段不再依赖执行点追踪。JSON 增加 literals；模板和相加前缀中的 SQL 参数也认作转发，包含返回对象再解构的 rows。
+- **清单**：5,385 个执行点或迁移项（静态 4,776、动态 609），5,316 个来源字面量；json_each 283、json_extract 690。基线重建源于覆盖修正；完整语句仍有未展开的数据流，范围见清单末尾。
+- **从哪读起**：`scripts/sql-inventory.ts` 的 registerParameter、来源扫描和 createBaseline；`test/sql-inventory.test.ts` 的四类片段增长用例；`docs/v2/sql-inventory.md` 与 `docs/v2/external-services.md`。
+
+## SQL 入口分类兼容 Windows 路径（2026-12-05）
+
+- **改了什么**：入口所属文件与 TypeScript 的数据库文件名比较，避免 Windows 反斜杠把 all、one、run 的调用误记为转发。
+- **从哪读起**：`scripts/sql-inventory.ts` 的 helper/forwarded 分类，`test/sql-inventory.test.ts` 的入口别名与命名空间用例。
+
+## 数据库通用化先清点 SQL，数量只减不增（2026-12-05）
+
+- **改了什么**：新增 TypeScript AST 清点工具，汇总 5,332 个 SQL 调用点、任务对象或迁移项（静态 4,743、动态 589），支持逐条 JSON 导出。SQL 参数沿转发函数追到调用方，含快照的嵌入脚本；共 10 处连接，`db.ts` 外直接 prepare 154、exec 43。
+- **基线**：连接、直接调用、动态 SQL 和每种 SQLite 写法分别限量；增长报类别和新增文件，减少只提示下调，`--update-baseline` 可更新。业务 SQL、数据库运行方式和网页保持原行为。
+- **从哪读起**：`docs/v2/sql-inventory.md` 的口径和汇总，`scripts/sql-inventory.ts` 的识别常量及 AST 入口，`scripts/sql-baseline.json` 和 `test/sql-inventory.test.ts`。后续入口收拢及方言层的估计更新在 `docs/v2/external-services.md`。
+
 ## 换 AI 的命令不再把链接和任务当成模型名；设置里加了命令页（2026-12-05）
 
 - **改了什么**：`/agy neon <链接> 任务` 以前把“neon <链接>”整段当模型名，回“找不到模型”；`/gemini-4-neon …` 被当成 `/gemini` 加模型“-4-neon …”。现在只有第一行里中文和链接之前的词能当模型，取其中能对上模型的最长一段，强度可以跟在后面，剩下的是任务；都对不上时照旧报“找不到模型”（英文任务照旧写在下一行）。后端名后面紧跟 `-`、`_`、`.` 时不算这个后端；整串模型 id、显示名或换了顺序的词（`gemini-neon-4`、`neon 4`）都能找到模型和它的后端；字母和数字连写时拆成两个词（`/neon4`、`/4neon`）。
