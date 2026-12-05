@@ -51,7 +51,7 @@ it("gates by answer kind, origin, channel, length and member, allowing a convers
   expect(choose()).toBeNull();
   app.config.pairing.scout.channels.push("lark-group");
   expect(choose()).not.toBeNull();
-  t.settings.pairing.scout.enabled = false;
+  t.settings.pairing.scout!.enabled = false;
   app.config.pairing.scout.enabled = true;
   expect(choose()).toBeNull();
   app.db.close();

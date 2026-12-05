@@ -1,9 +1,14 @@
 ---
+
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
 updated: 2026-12-05
 ---
+
+## 2026-12-05：搭档检查配置、预设和会话命令
+
+先从 `src/core/config.ts` 的 `pairingSchema` 读起，再看 `src/auth/settings-sections.ts` 的部分保存规则和 `src/agents/commands.ts`。新增检查设置、关/省/稳/自定义；旧配置按开关推导，显式预设优先。会话可独立开检查、选发法或切预设。宿主展示名称集中到 `src/agents/pair-labels.ts`，飞书小字使用同一入口。
 
 ## 2026-12-05：跟进角色能看 PR、检查和失败日志（只读）
 
