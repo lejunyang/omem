@@ -1,8 +1,9 @@
+import { PAIR_LABELS } from "./pair-labels.ts";
 /** Stable policy categories shared by settings, the scheduler and the routing model. */
 export const runClasses = {
   routine: { name: "日常整理", description: "每来一批材料就跑，次数多、量大，要省、要稳", kinds: ["ingest", "ingest-shadow", "archive", "archive-rule-draft", "thread-summary", "memory-review", "memory-organize", "skill-organize", "item-settle", "item-follow", "item-takeover", "commit-claim", "learn-feed", "note-review", "curate", "sync", "role-merge", "lark-resource-parse", "distill-scout", "file-scout", "miss-scout", "asks-backfill"], roles: ["ingest", "distill-scout", "file-scout", "miss-scout", "asks-writer", "archivist", "archive-rule-writer", "summarizer", "memory-reviewer", "memory-organizer", "skill-organizer", "item-follow", "commit-claim", "note-reviewer", "curator"] },
   watch: { name: "巡检与分诊", description: "频繁触发，需要快速发现和分诊问题", kinds: ["heartbeat", "triage", "mention", "first-look", "digest", "problem-follow", "item-deadline-check", "kb-scout", "wake", "listen-coach"], roles: ["heartbeat", "triager", "mention-triage", "first-look", "distiller", "kb-scout", "listen-coach"] },
-  pair: { name: "搭档", description: "替正在回答的助手查遗漏的材料，短时并行，默认用省组", kinds: ["pair-scout"], roles: ["pair-scout"] },
+  pair: { name: PAIR_LABELS.name, description: "替正在回答的助手查遗漏的材料，短时并行，默认用省组", kinds: ["pair-scout", "pair-check"], roles: ["pair-scout", "pair-checker"] },
   chat: { name: "对话", description: "有人在等回答", kinds: ["ask", "pair-followup", "front", "lark-command", "guest", "tutor", "tab-plan"], roles: ["assistant", "front-desk", "gatekeeper", "guest", "tutor", "coach", "tab-organizer"] },
   writing: { name: "写作", description: "写作与组织知识，输出长", kinds: ["wiki-plan", "wiki-write", "wiki-organize", "wiki-resolve", "wiki-migrate", "wiki-sweep", "distill", "brief", "dream", "work-state"], roles: ["wiki-planner", "wiki-writer", "wiki-organizer", "wiki-checker", "brief", "dreamer", "work-state"] },
   // 巡检和写作分开：写的要强，巡检次数多、用省的就行，两边的规则互不影响。
