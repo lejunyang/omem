@@ -8,6 +8,13 @@ export function dayIso(iso = new Date().toISOString()) {
   return iso.slice(0, 10);
 }
 
+export function isPlainHttpUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return /^https?:$/.test(url.protocol) && !url.username && !url.password;
+  } catch { return false; }
+}
+
 let fetcher: typeof fetch = (...args) => fetch(...args);
 export function setWebFetchForTests(f: typeof fetch | null) {
   fetcher = f ?? ((...args) => fetch(...args));
