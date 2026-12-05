@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { openPairRecord, closePairRecord, finishPairWork, pairNotes, pairProgress, pairSummary, prunePairNotes } from "../src/agents/pair-notes.ts";
+import { openPairRecord, closePairRecord, finishPairWork, pairNotes, pairProgress, pairSummary, prunePairNotes, deliverLateNotes, observePairRevision } from "../src/agents/pair-notes.ts";
 import { beginSearchLog, recordSearch, recordSearchOpen, recordSearchCites } from "../src/search/search-log.ts";
 import { searchRun } from "../src/search/trace.ts";
 import { takeSteering, injectSteering } from "../src/agents/steer.ts";
@@ -76,6 +76,20 @@ it("rejects over-budget notes, keeps late notes, and does not call a model for p
   expect(progress.tools[0]).toMatchObject({ title: "查找退款口径", status: "failed" });
   expect(prepare.mock.calls.some(([sql]) => /from run_events/i.test(sql))).toBe(false);
   expect(pairProgress(app, rec).notes.map(n => n.state)).toEqual(["late", "dropped"]);
+});
+it("backfills late-note opening and citation from the internal revision", async () => {
+  const { app, work, rec, source, note } = fixture();
+  finishPairWork(rec);
+  const ref = `src:${source("late-citation").id}`;
+  await note(ref);
+  deliverLateNotes(app, rec);
+  const revision = createRun(app, { kind: "pair-followup", title: "核对晚到材料", parentId: work.id });
+  app.db.prepare("update runs set status='running' where id=?").run(revision.id);
+  const unobserve = observePairRevision(app, rec, revision.id);
+  recordSearchOpen(app, revision.id, ref);
+  recordSearchCites(app, revision.id, `[规则](${ref}#L1-L1)`);
+  unobserve();
+  expect(pairNotes(app, work.id)[0]).toMatchObject({ state: "late", opened: 1, cited: 1, delivered_at: expect.any(String) });
 });
 it("binds the role, member, spaces and source visibility", async () => {
   const { app, work, ctx, source, note } = fixture("member");
