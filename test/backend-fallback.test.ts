@@ -5,7 +5,7 @@ import "../src/agents/jobs.ts";
 import { __testHandlers, createRun } from "../src/agents/runs.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { remember } from "../src/memory/store.ts";
-import { one } from "../src/core/db.ts";
+import { one, run } from "../src/core/db.ts";
 import { resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 import { confirmProbe, probeCloud } from "../src/agents/cloud-probe.ts";
@@ -119,9 +119,10 @@ it("continues a cloud HTTP conversation on the configured fallback after a queue
   try {
     const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: "cloud" } });
     addMessage(app, thread.id, "user", "查看材料");
-    const run = createRun(app, { kind: "ask", title: "查看材料", input: { conversationId: thread.id } });
+    const turn = createRun(app, { kind: "ask", title: "查看材料", input: { conversationId: thread.id } });
+    run(app.db, "update runs set status='running' where id=?", turn.id);
     const events: unknown[] = [];
-    const result = await threadTurn({ app, run, signal: new AbortController().signal, event: (_, e) => events.push(e), output() {} },
+    const result = await threadTurn({ app, run: turn, signal: new AbortController().signal, event: (_, e) => events.push(e), output() {} },
       thread.id, threadMessages(app, thread.id));
     expect(result).toMatchObject({ profileId: "spare", text: "已完成" });
     expect(calls).toEqual(["cloud", "spare"]);
