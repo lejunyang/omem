@@ -31,6 +31,16 @@ updated: 2026-12-05
 
 `scripts/sql-inventory.ts` 明列 10 个 SQLite 文件专用模块及理由；专用调用和显式例外只减不增，普通调用硬性为 0。快照嵌入脚本保留 prepare 10 / exec 15 / 连接 3，显式例外为空。说明和逐处事务核对见 `docs/v2/external-services.md`，验证见 `test/db-entry.test.ts`、`test/db-entry-transactions.test.ts` 和 SQL 清单测试。
 
+## 2026-12-05：重启后接回的运行不再因为查不到问法向量而失败
+
+从 `src/agents/runner.ts` 的 `taskLessons` 读起。运行开始前按任务挑经验时，要到检索进程的向量通道查这些记忆的问法向量（`askVectorMatches`，等 30 秒）。服务重启后这条通道先装载全部向量（`src/main.ts` 发的 `prepare`），向量上百万条的库要几分钟，别的请求都排在它后面。
+
+- **原来**：这次查询超时或检索进程断开时没人接住，`runRole` 直接抛“检索通道超时”或“检索进程通信失败”。被“重启不打断”接回的编码轮、跟进轮还没走到接回 Agent 就失败了，只能手动重试那一轮。
+- **现在**：查不到就只按经验自己的向量挑（有问法向量之前的做法），日志里留一句“挑经验时没查到问法向量”，运行照常开始。
+- **同一段路上的其他向量查询**：任务的相关记忆、相近的技能、`search` 里的问法向量，本来就是查不到就不带，没有改。
+
+`test/memory-recall-scope.test.ts` 用假 ACP 复现：向量通道每次都超时，这一轮照常跑完，共享经验仍在说明里。真实大库重启后的预热没有在开发机上复现过。
+
 ## 2026-12-05：任务还没开始就失败时提醒本人
 
 从 `src/core/run-setup.ts` 读起。运行在 Agent 启动前因 omem 自己的配置失败（缺少必需工具、范围内没有能接的 AI）时，`src/agents/runner.ts` 抛 `RunSetupError` 并记一条 run/setup-* 异常，按角色、运行类型和原因归并。`src/core/health.ts` 的 `judgeRunSetup` 每分钟看最近一天的这类异常：缺工具第一次就提醒本人，没有能接的 AI 出现 3 次起提醒；第二天还在发生再提醒一次，一天没再出现后发“已恢复”。提醒走服务状态那一套（只给本人，数据页“服务状态”同时显示），状态存在异常表里，重启不丢。测试在 `test/run-setup.test.ts`。
