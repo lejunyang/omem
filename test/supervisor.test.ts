@@ -14,8 +14,8 @@ import { handleCardAction } from "../src/channels/lark-actions.ts";
 import Fastify from "fastify";
 import { registerLongTaskRoutes } from "../src/server/long-tasks-http.ts";
 import { reattachThread, setChatSettings, updateThread } from "../src/agents/threads.ts";
-import { type LongTask, confirmLongTaskBrief, getLongTask, startLongTask } from "../src/agents/long-tasks.ts";
-import { wakeSupervisor, checkSupervisorTimer, patchSupervisorState, runSupervisor } from "../src/agents/supervisor.ts";
+import { type LongTask, changeLongTask, confirmLongTaskBrief, getLongTask, startLongTask } from "../src/agents/long-tasks.ts";
+import { wakeSupervisor, checkSupervisorTimer, patchSupervisorState, runSupervisor, supervisorState } from "../src/agents/supervisor.ts";
 import { flushSupervisorPush, submitSupervisorReport } from "../src/agents/supervisor-report.ts";
 import { reportSchema } from "../src/agents/supervisor-schema.ts";
 import { deliverToThread, receive } from "../src/agents/inbox.ts";
@@ -397,6 +397,62 @@ describe("长任务跟进", () => {
     await checkSupervisorTimer(app, task.id, "check");
     expect(all(app.db, "select id from runs where kind='supervise'")).toHaveLength(1);
     expect(pendingWakes(app)).toEqual([]);
+  });
+
+  it("失败的轮次不算当天的次数：没交报告的退回，交了报告的照算", async () => {
+    const { app, task } = await setup();
+    const day = new Intl.DateTimeFormat("sv-SE", { timeZone: app.config.timezone }).format(new Date());
+    patchSupervisorState(app, task.id, { day, wakes: 5 });
+    const stub = vi.spyOn(runner, "runRole").mockImplementation(async () => ({ profileId: "stub", ai: task.ai, agent: "stub", text: "只回了一段话", stopReason: "end_turn" }));
+    try {
+      const failed = turn(app, task);
+      await expect(runSupervisor(failed)).rejects.toThrow(/没有提交 supervise_report/);
+      expect(supervisorState(app, task.id).wakes).toBe(5);
+      expect(getRun(app, failed.run.id).output.counted).toBe(false);
+      run(app.db, "update runs set status='failed' where id=?", failed.run.id);
+      stub.mockImplementation(async (_app, input) => {
+        setRunOutput(app, input.runId!, { supervisorReport: { stage: "核对" } });
+        return { profileId: "stub", ai: task.ai, agent: "stub", text: "", stopReason: "end_turn" };
+      });
+      await runSupervisor(turn(app, task));
+      expect(supervisorState(app, task.id).wakes).toBe(6);
+    } finally { stub.mockRestore(); }
+  });
+
+  it("当天次数用完后宿主自己不再起一轮，本人发起的照样跑；卡片写明用完了并给“现在跟进一轮”", async () => {
+    const { app, task } = await setup();
+    confirmLongTaskBrief(app, task.id, { doneWhen: ["核对说明"] });
+    for (const id of all<{ id: string }>(app.db, "select id from runs where kind='supervise' and status='queued'")) run(app.db, "update runs set status='done' where id=?", id.id);
+    const day = new Intl.DateTimeFormat("sv-SE", { timeZone: app.config.timezone }).format(new Date());
+    patchSupervisorState(app, task.id, { day, wakes: task.budget.dailyWakes });
+    const stub = vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
+      setRunOutput(app, input.runId!, { supervisorReport: { stage: "核对" } });
+      return { profileId: "stub", ai: task.ai, agent: "stub", text: "", stopReason: "end_turn" };
+    });
+    try {
+      const own = turn(app, task);
+      await expect(runSupervisor(own)).rejects.toMatchObject({ at: expect.any(String) });
+      expect(stub).not.toHaveBeenCalled();
+      const { ownerNotice } = await import("../src/agents/supervisor-report.ts");
+      const { longTaskCard } = await import("../src/channels/long-task-card.ts");
+      const current = getLongTask(app, task.id);
+      const notice = ownerNotice(app, current);
+      expect(notice.body).toContain(`今天的 ${task.budget.dailyWakes} 轮跟进用完了`);
+      expect(notice.keys).toContain(`spent:${day}`);
+      expect(JSON.stringify(longTaskCard(app, { title: notice.title, body: notice.body, link: null, entityId: current.itemId, runId: null, tone: notice.tone }))).toContain(`long-task:wake:${task.id}`);
+      // The owner asks: the round that was put off to tomorrow is the one that runs, now.
+      run(app.db, "update runs set status='queued' where id=?", own.run.id);
+      await changeLongTask(app, task.id, { action: "wake" });
+      const queued = getRun(app, own.run.id);
+      expect(queued.input.events).toEqual(expect.arrayContaining([expect.objectContaining({ note: "本人让跟进现在再跟进一轮", owner: true })]));
+      await runSupervisor(context(app, own.run.id));
+      expect(stub).toHaveBeenCalledTimes(1);
+      expect(supervisorState(app, task.id).wakes).toBe(task.budget.dailyWakes + 1);
+      // Paused: nothing to wake.
+      run(app.db, "update runs set status='done' where id=?", own.run.id);
+      await changeLongTask(app, task.id, { action: "pause" });
+      await expect(changeLongTask(app, task.id, { action: "wake" })).rejects.toThrow(/先点继续/);
+    } finally { stub.mockRestore(); }
   });
 
   it("定时检查只把最近有事实的在跑工作交给助手跟进", async () => {

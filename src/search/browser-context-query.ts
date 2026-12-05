@@ -1,5 +1,5 @@
+import { sqliteFunction, all, type Db } from "../core/db.ts";
 import type { SQLInputValue } from "node:sqlite";
-import type { Db } from "../core/db.ts";
 import { browserHostRanges, browserHostname, normalizeBrowserUrl } from "./browser-url.ts";
 
 import type { BrowserWatch, WatchState } from "../browser/watches.ts";
@@ -21,8 +21,8 @@ export type BrowserContextScope = { sources: string[] | null; pages: string[] | 
 
 /** Built-in SQL functions only in indexes; normalization runs on indexed host candidates in the reader. */
 export function registerBrowserUrlFunctions(db: Db) {
-  db.function("browser_host", { deterministic: true }, value => typeof value === "string" ? browserHostname(value) : null);
-  db.function("browser_match", { deterministic: true }, (value, host, path, key) => {
+  sqliteFunction(db, "browser_host", { deterministic: true }, value => typeof value === "string" ? browserHostname(value) : null);
+  sqliteFunction(db, "browser_match", { deterministic: true }, (value, host, path, key) => {
     if (typeof value !== "string") return -1;
     let url: URL;
     try { url = new URL(value); } catch { return -1; }
@@ -90,7 +90,7 @@ export function browserSourceQuery(url: string, scope: BrowserContextScope) {
 
 export function queryBrowserSources(db: Db, url: string, scope: BrowserContextScope): BrowserContextResult {
   const query = browserSourceQuery(url, scope);
-  const rows = db.prepare(query.sql).all(...query.params) as { group_id: "url-sources" | "site-sources" | "wiki"; total: number; item: string }[];
+  const rows = all(db, query.sql, ...query.params) as { group_id: "url-sources" | "site-sources" | "wiki"; total: number; item: string }[];
   const groups: BrowserContextGroup[] = [];
   for (const id of ["url-sources", "site-sources", "wiki"] as const) {
     const own = rows.filter(r => r.group_id === id);

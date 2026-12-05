@@ -1,7 +1,8 @@
+import { openSqliteFile, sqliteExec, one, all, run } from "../core/db.ts";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import type { App } from "../core/app.ts";
 import { newId, now } from "../core/util.ts";
 import { markSecretsChanged } from "../core/secret-revision.ts";
@@ -51,11 +52,11 @@ function db(app: App) {
   if (d) return d;
   mkdirSync(join(app.home, "secrets"), { recursive: true, mode: 0o700 });
   const file = join(app.home, "secrets", "vault.db");
-  d = new DatabaseSync(file);
+  d = openSqliteFile(file);
   try {
     chmodSync(file, 0o600);
   } catch {}
-  d.exec(`pragma journal_mode = wal; pragma busy_timeout = 5000;
+  sqliteExec(d, `pragma journal_mode = wal; pragma busy_timeout = 5000;
     create table if not exists connections (
       id text primary key,
       user_id text not null,
@@ -112,26 +113,26 @@ const toConnection = (r: Row): Connection => ({
 });
 
 export function findConnection(app: App, userId: string, provider: string): Connection | null {
-  const r = db(app).prepare("select * from connections where user_id = ? and provider = ?").get(userId, provider) as Row | undefined;
+  const r = one(db(app), "select * from connections where user_id = ? and provider = ?", userId, provider) as Row | undefined;
   return r ? toConnection(r) : null;
 }
 export function getConnection(app: App, id: string): Connection | null {
-  const r = db(app).prepare("select * from connections where id = ?").get(id) as Row | undefined;
+  const r = one(db(app), "select * from connections where id = ?", id) as Row | undefined;
   return r ? toConnection(r) : null;
 }
 export function listConnections(app: App, userId?: string): Connection[] {
-  const rows = (userId ? db(app).prepare("select * from connections where user_id = ? order by created_at").all(userId) : db(app).prepare("select * from connections order by created_at").all()) as Row[];
+  const rows = (userId ? all(db(app), "select * from connections where user_id = ? order by created_at", userId) : all(db(app), "select * from connections order by created_at")) as Row[];
   return rows.map(toConnection);
 }
 export function connectionSecrets(app: App, id: string): Secrets | null {
-  const r = db(app).prepare("select secret from connections where id = ?").get(id) as { secret: string } | undefined;
+  const r = one(db(app), "select secret from connections where id = ?", id) as { secret: string } | undefined;
   return r ? open(app, r.secret) : null;
 }
 
 /** Secret values for outbound telemetry redaction, read together without per-connection queries. */
 export function telemetrySecrets(app: App): Secrets[] {
   if (!existsSync(join(app.home, "secrets", "vault.db"))) return [];
-  const rows = db(app).prepare("select secret from connections limit 20001").all() as { secret: string }[];
+  const rows = all(db(app), "select secret from connections limit 20001") as { secret: string }[];
   if (rows.length > 20000) throw new Error("连接密钥超过上报遮盖上限");
   return rows.map(row => open(app, row.secret));
 }
@@ -149,13 +150,9 @@ export function storeConnection(
   const scopes = [...new Set([...(old && old.accountId === input.accountId ? old.scopes : []), ...input.scopes])].sort();
   const t = now();
   const refreshExpires = input.refreshToken ? at(input.refreshExpiresIn) : keepRefresh ? old!.refreshExpiresAt : null;
-  db(app)
-    .prepare(
-      `insert into connections(id,user_id,provider,account_id,account_name,scopes,status,expires_at,refresh_expires_at,last_error,secret,created_at,updated_at) values(?,?,?,?,?,?,'active',?,?,null,?,?,?)
+  run(db(app), `insert into connections(id,user_id,provider,account_id,account_name,scopes,status,expires_at,refresh_expires_at,last_error,secret,created_at,updated_at) values(?,?,?,?,?,?,'active',?,?,null,?,?,?)
        on conflict(user_id, provider) do update set account_id = excluded.account_id, account_name = excluded.account_name, scopes = excluded.scopes, status = 'active',
-         expires_at = excluded.expires_at, refresh_expires_at = excluded.refresh_expires_at, last_error = null, secret = excluded.secret, updated_at = excluded.updated_at`,
-    )
-    .run(old?.id ?? newId("cn"), input.userId, input.provider, input.accountId, input.accountName, JSON.stringify(scopes), at(input.expiresIn), refreshExpires, secret, old?.createdAt ?? t, t);
+         expires_at = excluded.expires_at, refresh_expires_at = excluded.refresh_expires_at, last_error = null, secret = excluded.secret, updated_at = excluded.updated_at`, old?.id ?? newId("cn"), input.userId, input.provider, input.accountId, input.accountName, JSON.stringify(scopes), at(input.expiresIn), refreshExpires, secret, old?.createdAt ?? t, t);
   markSecretsChanged(app.home);
   return findConnection(app, input.userId, input.provider)!;
 }
@@ -165,22 +162,20 @@ export function replaceTokens(app: App, id: string, t: { accessToken: string; re
   const old = connectionSecrets(app, id);
   const refresh = t.refreshToken ?? old?.refreshToken ?? null;
   const c = getConnection(app, id);
-  db(app)
-    .prepare("update connections set secret = ?, expires_at = ?, refresh_expires_at = coalesce(?, refresh_expires_at), scopes = coalesce(?, scopes), status = 'active', last_error = null, updated_at = ? where id = ?")
-    .run(seal(app, { accessToken: t.accessToken, refreshToken: refresh }), at(t.expiresIn), t.refreshToken ? at(t.refreshExpiresIn) : null, t.scope ? JSON.stringify([...new Set([...(c?.scopes ?? []), ...t.scope.split(/\s+/).filter(Boolean)])].sort()) : null, now(), id);
+  run(db(app), "update connections set secret = ?, expires_at = ?, refresh_expires_at = coalesce(?, refresh_expires_at), scopes = coalesce(?, scopes), status = 'active', last_error = null, updated_at = ? where id = ?", seal(app, { accessToken: t.accessToken, refreshToken: refresh }), at(t.expiresIn), t.refreshToken ? at(t.refreshExpiresIn) : null, t.scope ? JSON.stringify([...new Set([...(c?.scopes ?? []), ...t.scope.split(/\s+/).filter(Boolean)])].sort()) : null, now(), id);
   markSecretsChanged(app.home);
 }
 
 /** The access token was turned down before its time: the next use refreshes it (connections.ts). */
 export function expireAccessToken(app: App, id: string) {
-  db(app).prepare("update connections set expires_at = ?, updated_at = ? where id = ?").run(now(), now(), id);
+  run(db(app), "update connections set expires_at = ?, updated_at = ? where id = ?", now(), now(), id);
 }
 
 export function markConnection(app: App, id: string, status: ConnectionStatus, error: string | null) {
-  db(app).prepare("update connections set status = ?, last_error = ?, updated_at = ? where id = ?").run(status, error?.slice(0, 500) ?? null, now(), id);
+  run(db(app), "update connections set status = ?, last_error = ?, updated_at = ? where id = ?", status, error?.slice(0, 500) ?? null, now(), id);
 }
 export function deleteConnection(app: App, id: string) {
-  const deleted = Number(db(app).prepare("delete from connections where id = ?").run(id).changes) > 0;
+  const deleted = Number(run(db(app), "delete from connections where id = ?", id).changes) > 0;
   if (deleted) markSecretsChanged(app.home);
   return deleted;
 }
