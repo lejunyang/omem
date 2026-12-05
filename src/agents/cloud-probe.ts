@@ -99,7 +99,7 @@ function cloudProfile(app: App, id: string) {
 type ProbeMode = Exclude<CloudHttp, false>;
 type Challenge = {
   app: App; url: string; nonce: string; next: Record<ProbeMode, string>; receipts: Record<ProbeMode, string>;
-  failure: string; mode: CloudHttp; environment: Environment | null;
+  failure: string; mode: CloudHttp; environment: Environment | null; commands: Set<string>;
 };
 const challenges = new Map<string, Challenge>();
 
@@ -110,7 +110,7 @@ export function probeReceipt(app: App, key: string, method: string, authorizatio
     if (entry.environment) throw new HttpError(409, "环境回调已使用");
     const value = args as Environment;
     if (!value || ![value.git, value.node, value.cli].every(v => typeof v === "string" && v.length <= 2000) || !value.commands || typeof value.commands !== "object" ||
-      Object.entries(value.commands).length > 100 || Object.entries(value.commands).some(([k,v]) => !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(k) || v !== null && (typeof v !== "string" || v.length > 2000)))
+      Object.entries(value.commands).some(([k,v]) => !entry.commands.has(k) || v !== null && (typeof v !== "string" || v.length > 2000)))
       throw new HttpError(400, "环境回调格式有误");
     entry.environment = value;
     return { ok: true };
@@ -144,11 +144,12 @@ export async function probeCloud(app: App, backend: string, execute?: typeof run
   if (!url) throw new HttpError(400, cloudAddressHint(app));
   await checkCloudAddress(app, url);
   const nonce = randomUUID();
+  const sources = cloudIdentitySources();
+  const commands = [...new Set(sources.flatMap(s => s.commands))];
   const entry: Challenge = { app, url, nonce, next: { header: randomUUID(), url: randomUUID() },
-    receipts: { header: randomUUID(), url: randomUUID() }, failure: "没有收到探测请求", mode: false, environment: null };
+    receipts: { header: randomUUID(), url: randomUUID() }, failure: "没有收到探测请求", mode: false, environment: null, commands: new Set(commands) };
   const keys = [nonce, ...Object.values(entry.next)];
   for (const key of keys) challenges.set(key, entry);
-  const sources = cloudIdentitySources();
   const identities: IdentityResult[] = [];
   const releases: (() => void)[] = [];
   const identityCommands = sources.map(source => {
@@ -158,7 +159,6 @@ export async function probeCloud(app: App, backend: string, execute?: typeof run
         expiresAt: who.expiresAt === null ? null : new Date(who.expiresAt).toISOString(), reason: null }) }));
     return `OMEM_AUTH_CMD=${quote(source.command)} npx -y @omem-ai/cli@${packageVersion()} whoami --url ${quote(url)} --probe ${id}`;
   });
-  const commands = [...new Set(sources.flatMap(s => s.commands))];
   const script = `import {execFileSync} from 'node:child_process'; const output=(cmd,args=[])=>{try{return execFileSync(cmd,args,{encoding:'utf8',timeout:60000}).trim().slice(0,2000)}catch{return ''}};` +
     `const commands=Object.fromEntries(${JSON.stringify(commands)}.map(c=>[c,output('sh',['-c','command -v '+c])||null]));` +
     `const body={git:output('git',['--version']),node:output('node',['-v']),cli:output('npx',['-y','@omem-ai/cli@${packageVersion()}','--version']),commands};` +
