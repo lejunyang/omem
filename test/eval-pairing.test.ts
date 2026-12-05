@@ -14,6 +14,7 @@ import { startServer } from "../src/server/http.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { addSourceNote } from "../src/sources/attention.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
+import * as runner from "../src/agents/runner.ts";
 import { testApp } from "./helpers.ts";
 
 vi.mock("../src/core/git.ts", async original => ({ ...await original<typeof import("../src/core/git.ts")>(), ensureLibraryRepo: () => {}, commitLibrary: () => null }));
@@ -255,6 +256,46 @@ describe("evaluation scouts over fake ACP", () => {
       expect(b.usage).toEqual({ input: 0, output: 0, cached: null, reported: 0, missing: 3 });
       expect(e.summary?.configs[1].usage).toEqual(b.usage);
     } finally { env.FAKE_EVAL_USAGE = usageFlag; }
+  }, 60_000);
+  it("gives the third scout a full budget after waiting for a slot among four configurations", async () => {
+    const budget = app.config.pairing.scout.budgetSeconds;
+    app.config.pairing.scout.budgetSeconds = 2;
+    let active = 0, peak = 0;
+    const starts: number[] = [];
+    const mock = vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
+      const result = (text: string) => ({ text, stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } });
+      if (input.role === "eval-judge") return result(JSON.stringify(input.task.includes("# 要判的回答")
+        ? { points: [{ id: 1, verdict: "partial", reason: "旧做法" }], note: "" } : { better: "平", reason: "回答相同" }));
+      const scout = input.role === "pair-scout";
+      if (scout) starts.push(Date.now());
+      active++; peak = Math.max(peak, active);
+      try {
+        const signal = input.signal!;
+        signal.throwIfAborted();
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => { signal.removeEventListener("abort", abort); resolve(); }, scout ? 1500 : 4500);
+          const abort = () => { clearTimeout(timer); reject(signal.reason); };
+          signal.addEventListener("abort", abort, { once: true });
+        });
+        return result(scout ? "帮查完成" : "旧做法");
+      } finally { active--; }
+    });
+    try {
+      const started = startEval(app, { caseIds: [caseId], configs: [
+        { label: "帮查一", pairing: { mode: "scout", ai: { profile: "fake" } } },
+        { label: "帮查二", pairing: { mode: "scout", ai: { profile: "fake" } } },
+        { label: "帮查三", pairing: { mode: "scout", ai: { profile: "fake" } } },
+        { label: "关闭", pairing: { mode: "off" } },
+      ] });
+      expect((await waitForRun(app, started.runId)).error).toBeNull();
+      const e = getEval(app, started.id);
+      expect(starts).toHaveLength(3);
+      expect(starts[2] - starts[0]).toBeGreaterThanOrEqual(1400);
+      for (const key of ["A", "B", "C"]) expect(e.rows[0].results[key]).toMatchObject({ status: "done", score: 0.5, pairing: [{ status: "done", notes: [] }] });
+      expect(e.rows[0].results.C.pairing![0].ms).toBeGreaterThan(2000);
+      expect(peak).toBe(4);
+      expect(active).toBe(0);
+    } finally { mock.mockRestore(); app.config.pairing.scout.budgetSeconds = budget; }
   }, 60_000);
   it("enforces the scout time budget and still scores", async () => {
     const budget = app.config.pairing.scout.budgetSeconds;
