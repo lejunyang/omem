@@ -1,5 +1,5 @@
 import type { WebProvider } from "../types.ts";
-import { webJson } from "../http.ts";
+import { dayIso, siteClause, webJson } from "../http.ts";
 
 export const serper: WebProvider = {
   id: "serper", name: "Serper", capabilities: ["search"],
@@ -8,9 +8,9 @@ export const serper: WebProvider = {
   async search(key, input) {
     const r = await webJson<{ organic?: { title: string; link: string; snippet?: string; date?: string }[] }>(
       "https://google.serper.dev/search", { "X-API-KEY": key }, {
-        q: input.domains?.length ? `${input.query} (${input.domains.map(d => `site:${d}`).join(" OR ")})` : input.query,
+        q: siteClause(input.query, input.domains),
         num: input.limit, ...(input.language ? { hl: input.language } : {}),
-        ...(input.since ? { tbs: `cdr:1,cd_min:${input.since.slice(0, 10)},cd_max:${new Date().toISOString().slice(0, 10)}` } : {}),
+        ...(input.since ? { tbs: `cdr:1,cd_min:${dayIso(input.since)},cd_max:${dayIso()}` } : {}),
       });
     return (r.organic ?? []).map(x => ({ title: x.title, url: x.link, snippet: x.snippet ?? "", published: x.date, provider: "serper" }));
   },

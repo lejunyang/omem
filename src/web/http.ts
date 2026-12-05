@@ -1,5 +1,13 @@
 import { HttpError } from "../core/util.ts";
 
+export function siteClause(query: string, domains?: string[]) {
+  return domains?.length ? `${query} (${domains.map(d => `site:${d}`).join(" OR ")})` : query;
+}
+
+export function dayIso(iso = new Date().toISOString()) {
+  return iso.slice(0, 10);
+}
+
 let fetcher: typeof fetch = (...args) => fetch(...args);
 export function setWebFetchForTests(f: typeof fetch | null) {
   fetcher = f ?? ((...args) => fetch(...args));

@@ -1,5 +1,5 @@
 import type { ResearchSource, WebProvider } from "../types.ts";
-import { WebError, webJson } from "../http.ts";
+import { dayIso, WebError, webJson } from "../http.ts";
 
 export const tavily: WebProvider = {
   id: "tavily", name: "Tavily", capabilities: ["search", "read", "research"],
@@ -10,7 +10,7 @@ export const tavily: WebProvider = {
     const r = await webJson<{ results: { title: string; url: string; content: string; published_date?: string; score?: number }[] }>(
       "https://api.tavily.com/search", { authorization: `Bearer ${key}` }, {
         query: input.query, search_depth: "basic", max_results: input.limit, topic: input.purpose === "news" ? "news" : "general",
-        ...(input.since ? { start_date: input.since.slice(0, 10) } : {}), ...(input.domains?.length ? { include_domains: input.domains } : {}),
+        ...(input.since ? { start_date: dayIso(input.since) } : {}), ...(input.domains?.length ? { include_domains: input.domains } : {}),
       });
     return r.results.map(x => ({ title: x.title, url: x.url, snippet: x.content, published: x.published_date, provider: "tavily", extra: { score: x.score } }));
   },
