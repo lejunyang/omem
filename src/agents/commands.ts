@@ -63,9 +63,9 @@ const commands: Record<string, Command> = {
   help: {
     usage: "/help [all]",
     help: "列出命令",
-    run: ({ args }) => args.toLowerCase() !== "all" ? [
-      line("topic"), "/<后端> [模型] [强度] [任务] — 换 AI，带任务只用一轮；也可用组名",
-      "/跟进 [AI] 任务 — 让指定的 AI 持续跟进", line("stop"), line("new"), "后端名、启动命令名、你加的别名都能当命令。完整清单见 /help all。",
+    run: ({ app, args }) => args.toLowerCase() !== "all" ? [
+      line("topic"), "/<后端> [模型] [强度] [任务] — 换 AI，带任务时立刻开做，之后的对话也接着用（/ai off 恢复）；也可用组名",
+      "/跟进 [AI] 任务 — 让指定的 AI 持续跟进", line("stop"), line("new"), "后端名、启动命令名、你加的别名都能当命令。完整清单见 /help all，或网页 设置 → 系统 → 命令。",
     ].join("\n") : [
         "/<后端或组名> [模型] [强度] [任务] — 换 AI。后端名、启动命令名、你加的别名都能当命令。",
         "**会话**",
@@ -77,6 +77,7 @@ const commands: Record<string, Command> = {
         "**快捷**",
         ...["remember", "todo", "search", "review", "复盘", "跟进", "runs", "whoami", "login", "演示", "演示结束"].map(line),
         "",
+        ...((s) => s.length ? ["**我的命令**", ...s.map(c => `/${c.name} — ${c.description || c.text}`), ""] : [])(app.config.commands?.shortcuts ?? []),
         "其他文字照常交给助理。",
       ].join("\n"),
   },
@@ -692,6 +693,36 @@ export async function runCommand(app: App, thread: Thread, text: string, inb: In
 }
 
 export const commandNames = Object.keys(commands);
+
+/**
+ * The owner's own command (`commands.shortcuts`) the text starts with: `/neon 改一下` with `neon` →
+ * `/agy gemini-4-neon` gives `/agy gemini-4-neon 改一下`. A Chinese name may run into its words like the
+ * built-in ones. Expanded once: the text it gives is read as typed, never as another shortcut.
+ */
+export function expandShortcut(app: App, text: string): string | null {
+  const m = /^\/(\S+)([\s\S]*)$/.exec(text.trim());
+  if (!m) return null;
+  const word = m[1].toLowerCase();
+  const shortcut = (app.config.commands?.shortcuts ?? []).map(s => ({ ...s, key: s.name.toLowerCase() }))
+    .filter(s => word === s.key || (/^\p{Script=Han}/u.test(s.key) && word.startsWith(s.key)))
+    .sort((a, b) => b.key.length - a.key.length)[0];
+  if (!shortcut) return null;
+  const rest = (m[1].slice(shortcut.key.length) + m[2]).trim();
+  return rest ? `${shortcut.text} ${rest}` : shortcut.text;
+}
+
+/** Every command for 设置 → 系统 → 命令, by what it is for (the groups of /help all). */
+export const builtinCommands = () => {
+  const groups: [string, string[]][] = [
+    ["会话", ["new", "topic", "status", "stop", "sessions", "resume", "link", "summary", "compact"]],
+    ["选 AI 与路由", ["ai", "model", "agent", "as", "agents", "skills", "approve", "space", "mode", "idle", "watch"]],
+    ["快捷", ["remember", "todo", "search", "review", "复盘", "跟进", "演示", "演示结束", "runs", "whoami", "login", "help"]],
+  ];
+  const listed = new Set(groups.flatMap(([, names]) => names));
+  const others = commandNames.filter(n => !listed.has(n));
+  if (others.length) groups.push(["其他", others]);
+  return groups.map(([group, names]) => ({ group, commands: names.filter(n => commands[n]).map(name => ({ name, usage: commands[name].usage, help: commands[name].help })) }));
+};
 
 /** Keep routing and posting permissions, but leave history and temporary model/review state behind. */
 function freshSettings(thread: Thread): Thread["settings"] {
