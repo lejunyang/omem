@@ -4312,7 +4312,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     next.agents.networkPolicies = app.config.agents.networkPolicies;
     const save = prepareConfigSave(next, app.home);
     const candidate = save.candidate;
-    if (proposed.ai?.some(path => ["agents.groups", "agents.profiles", "ai.providers", "ai"].includes(path))) validateCommandNames(candidate, app.home, commandNames);
+    if (proposed.ai?.some(path => ["agents.groups", "agents.profiles", "ai.providers", "ai", "commands"].includes(path))) validateCommandNames(candidate, app.home, commandNames);
     if (proposed.ai?.some(path => path === "agents.groups" || path === "agents.policy")) validatePolicy({ config: candidate }, candidate.agents.policy);
     // Which cloud backends may call tools over HTTP is the owner's, signed in as themselves (not a request trusted only for coming from this machine).
     if (JSON.stringify(candidate.agents.cloudTools) !== JSON.stringify(app.config.agents.cloudTools) && (who(req) !== OWNER || authOf(req)?.via === "local"))
@@ -4398,6 +4398,21 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/ai/policy", async () => ({
     classes: Object.fromEntries(classIds.map(id => [id, { ...runClasses[id], order: app.config.agents.policy.classes[id]?.order ?? (id === "coding" || id === "review" ? "fixed" : "choose") }])), groups: app.config.agents.groups, policy: app.config.agents.policy, usage: policyUsage(app), backends: policyBackends(app),
   }));
+  // 设置 → 系统 → 命令: every slash command in one list. Changes go through PUT /api/settings (aliases
+  // on agents.profiles, shortcuts on commands), which checks the names against each other.
+  server.get("/api/commands", async (req) => {
+    const { builtinCommands } = await import("../agents/commands.ts");
+    const configured = new Set(app.config.agents.profiles.map(p => p.id));
+    const aliases = new Map(allProfiles(app.config).map(p => [p.id, p.aliases ?? []]));
+    const owner = who(req) === OWNER;
+    return {
+      builtin: builtinCommands(),
+      backends: policyBackends(app).map(b => ({ ...b, aliases: aliases.get(b.id) ?? [], configured: configured.has(b.id) })),
+      groups: app.config.agents.groups.map(g => ({ id: g.id, name: g.name, size: g.items.length })),
+      shortcuts: app.config.commands.shortcuts,
+      ...(owner ? { privateChat: { enabled: app.config.lark.commands.enabled, ai: app.config.lark.commands.ai, group: app.config.lark.commands.group } } : {}),
+    };
+  });
   const putAiSettings = (field: "groups" | "policy", req: FastifyRequest) => {
     const next = structuredClone(app.config);
     if (field === "policy") next.agents.policy = q(policySchema, req.body);
