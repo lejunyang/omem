@@ -42,7 +42,19 @@
 2. 运行 `node scripts/sql-inventory.ts --check`：与基线相同或减少时退出 0，减少时提示下调；方言按来源字面量计，不按执行点展开结果计；增长时非零退出，说明类别、旧值、新值、新增文件和处理办法。确有必要的增长用 `node scripts/sql-inventory.ts --update-baseline` 更新，并在提交说明写原因。
 3. 运行 `npx vitest run test/sql-inventory.test.ts --maxWorkers=2`：库函数扫描仓库一次，验证基线；样例覆盖入口别名和命名空间、同名函数及正则 exec 排除、动态变量及追加、迁移生成模板、嵌入脚本和原文件行号、来源写法去重、where.push/数组 join/对象字段/前缀转发中新增 json_each 的增长失败与下降提示。检查只读源码，不连接数据库或启动 Agent；入口分类比较 TypeScript 自身的规范化文件名，Windows 上入口别名和命名空间同样应归为 helper，Windows 真机待验。
 4. 结构类型句柄的 prepare/exec 首参数接收字符串时应纳入直接调用；类型未知但实参以 SQL 关键字开头时也应纳入。普通数值参数方法和 RegExp.exec（含交叉类型）应排除。第 0 步初始基线中模型探测缓存有两处 prepare；第 1 步后它们经 one/run，db.ts 外仅快照嵌入脚本保留 prepare 10 处。
-5. 用逐条 JSON 的 statements 复算第 2 步估计：静态 DML 排除 JSON 展开、FTS、触发器、视图、文件管理和 other-sqlite 后为 4,252 条，其中 81 条含 rowid；固定映射候选应再扣除这 81 条，得到 4,171 条（77.4%）。方案把 rowid 单列，注明依赖第 3 步的同名自增列或逐条改写；此估算不使用来源字面量的方言计数。
+5. 第 0 步初始清单的估计留作对照：静态 DML 排除 JSON 展开、FTS、触发器、视图、文件管理和 other-sqlite 后为 4,252 条，其中 81 条含 rowid；固定映射候选应再扣除这 81 条，得到 4,171 条（77.4%）。方案把 rowid 单列，注明依赖第 3 步的同名自增列或逐条改写；此估算不使用来源字面量的方言计数；最新实际编译率与分母见第 2 步实测报告。
+
+## 数据库通用化第 2 步第一轮：词法翻译与 PostgreSQL 预编译（2026-12-05）
+
+1. `npx vitest run test/sql-dialect.test.ts --maxWorkers=2`：每项规则同时断言完整目标 SQL 的记号序列，保留字面量内容、仅忽略排版空白；indexed-by 还断言提示和索引名已消失。字符串、引号标识符和注释保留；参数包含位置、编号位置和三种命名格式，重复槽位映射为同一 PostgreSQL 参数。
+2. `translate(sql, "postgres", context)` 返回 SQL、参数映射、规则、语义提醒与结构化拒绝；MySQL 明确返回未实现。整数主键的 rowid 读别名依表元数据改写，普通表的检查结构补同名 identity 列；规则表和报告的说明与实现一致。
+3. 翻译层未导入 `db.ts` 执行路径；服务仍按原 SQLite SQL 执行。
+4. `npx vitest run test/sql-pg-check.test.ts --maxWorkers=2`：找到 PostgreSQL 时起独立实例，元数据导出、兼容函数、代表性 PREPARE、分类和普通字段名都通过，包含 unixepoch、date、json_insert、json_object、json_group_object 的通过样例；SQL 含多条语句时逐句 PREPARE，不执行其中 DDL/DML。callback 异常和 SIGTERM 后，原 pid 与目录消失。
+5. PATH 无 PostgreSQL 时检查文件跳过并说明原因；脚本用退出码 78 报“没找到 PostgreSQL”。Windows 的 Unix socket 实验跳过，不连其他数据库。
+6. `node scripts/sql-pg-check.ts --json <临时输出路径>`：真实全量检查约几十秒完成，生成 `docs/v2/sql-pg-report.md` 与逐条 JSON；主结构和 JSONB 对照分别装入隔离 schema。报告类别之和等于清单执行点总数，SQLite 专用入口与文件模块单列，动态、FTS、触发器不计通过或失败。
+7. 报告应给 PostgreSQL 版本、日期及其时区（脚本以 UTC 记录）、原 SQL 前 200 字、源码位置、原始 SQLSTATE/报错、每类处理办法与参数候选通过比例；不存在未归因的“其他”大类。JSONB 对照同时保留逐条结果和结构安装问题。
+8. 检查完运行 `pgrep -u "$USER" -a postgres`，本次实例没有残留；再跑 `npm run typecheck`、相关回归和 `node scripts/sql-inventory.ts --check`。逐条 JSON 与日志只作产物，不提交。
+
 
 ## 数据库通用化第 1 步：统一入口（2026-12-05）
 
