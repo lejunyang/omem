@@ -794,22 +794,46 @@ export function setPluginIcon(app: App, id: string, icon: string) {
   return describePlugin(p);
 }
 
-/** Without roots: the built-in plugins, the data directory's, then the ones linked on this device (links.ts). */
-export async function loadPlugins(app: App, roots?: { dir: string; source: LoadedPlugin["source"] }[], include?: (m: PluginManifest) => boolean) {
-  host = app;
-  const loaded: { p: LoadedPlugin; name: string }[] = [];
+function* pluginDirectories(app: App, roots?: { dir: string; source: LoadedPlugin["source"] }[]) {
   for (const root of roots ?? [{ dir: builtinPluginsDir(), source: "builtin" }, { dir: dataPluginsDir(app), source: "data" }]) {
     if (!existsSync(root.dir)) continue;
     for (const entry of readdirSync(root.dir, { withFileTypes: true })) {
       const dir = join(root.dir, entry.name);
       if (!entry.isDirectory() || !existsSync(join(dir, "plugin.yaml"))) continue;
-      const p = await loadDir(app, dir, root.source, entry.name, false, include);
-      if (p) loaded.push({ p, name: entry.name });
+      yield { dir, source: root.source, name: entry.name, linked: false };
     }
   }
   if (!roots) for (const [id, link] of Object.entries(readLinks(app))) {
-    const p = await loadDir(app, link.dir, "data", id, true, include);
-    if (p) loaded.push({ p, name: id });
+    yield { dir: link.dir, source: "data" as const, name: id, linked: true };
+  }
+}
+
+function readPluginManifest(dir: string, name: string, linked: boolean) {
+  const manifest = manifestSchema.parse(YAML.parse(readFileSync(join(dir, "plugin.yaml"), "utf8")));
+  if (manifest.id !== name) throw new Error(linked ? `链接时它是 ${name}，现在 plugin.yaml 写的是 ${manifest.id}：重新 omem plugin link` : `目录名 ${name} 与插件 id ${manifest.id} 不一致`);
+  return manifest;
+}
+
+/** The same installed and linked directories as loading, without running code or seeding anything. */
+export function readPluginManifests(app: App) {
+  const manifests = new Map<string, PluginManifest>();
+  for (const { dir, name, linked } of pluginDirectories(app)) {
+    try {
+      const manifest = readPluginManifest(dir, name, linked);
+      if (manifests.has(manifest.id)) throw new Error("已有同名插件");
+      manifests.set(manifest.id, manifest);
+    } catch (e) { console.warn(`[omem] 跳过插件 ${name}：${(e as Error).message}`); }
+  }
+  return [...manifests.values()];
+}
+
+/** Without roots: the built-in plugins, the data directory's, then the ones linked on this device (links.ts). */
+export async function loadPlugins(app: App, roots?: { dir: string; source: LoadedPlugin["source"] }[], include?: (m: PluginManifest) => boolean) {
+  host = app;
+  const loaded: { p: LoadedPlugin; name: string }[] = [];
+  for (const { dir, source, name, linked } of pluginDirectories(app, roots)) {
+    const p = await loadDir(app, dir, source, name, linked, include);
+    if (p) loaded.push({ p, name });
   }
   // What they bring goes in once every plugin's code has run: a pack's flow may name another plugin's object kind.
   for (const { p, name } of loaded) seedLoaded(app, p, name);
@@ -820,9 +844,8 @@ export async function loadPlugins(app: App, roots?: { dir: string; source: Loade
 async function loadDir(app: App, dir: string, source: LoadedPlugin["source"], name: string, linked = false, include?: (m: PluginManifest) => boolean): Promise<LoadedPlugin | null> {
   try {
     if (linked && !existsSync(join(dir, "plugin.yaml"))) throw new Error(`链接的目录 ${dir} 不在了或没有 plugin.yaml`);
-    const manifest = manifestSchema.parse(YAML.parse(readFileSync(join(dir, "plugin.yaml"), "utf8")));
+    const manifest = readPluginManifest(dir, name, linked);
     if (include && !include(manifest)) return null;
-    if (manifest.id !== name) throw new Error(linked ? `链接时它是 ${name}，现在 plugin.yaml 写的是 ${manifest.id}：重新 omem plugin link` : `目录名 ${name} 与插件 id ${manifest.id} 不一致`);
     let p = plugins.get(manifest.id);
     if (p && p.dir !== dir) throw new Error(`已有同名插件（${p.source === "builtin" ? "内置" : p.dir}）`);
     if (!p) {
