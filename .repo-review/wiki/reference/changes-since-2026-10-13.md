@@ -13,6 +13,14 @@ updated: 2026-12-05
 
 `scripts/sql-inventory.ts` 明列 10 个 SQLite 文件专用模块及理由；专用调用和显式例外只减不增，普通调用硬性为 0。快照嵌入脚本保留 prepare 10 / exec 15 / 连接 3，显式例外为空。说明和逐处事务核对见 `docs/v2/external-services.md`，验证见 `test/db-entry.test.ts`、`test/db-entry-transactions.test.ts` 和 SQL 清单测试。
 
+## 2026-12-05：任务还没开始就失败时提醒本人
+
+从 `src/core/run-setup.ts` 读起。运行在 Agent 启动前因 omem 自己的配置失败（缺少必需工具、范围内没有能接的 AI）时，`src/agents/runner.ts` 抛 `RunSetupError` 并记一条 run/setup-* 异常，按角色、运行类型和原因归并。`src/core/health.ts` 的 `judgeRunSetup` 每分钟看最近一天的这类异常：缺工具第一次就提醒本人，没有能接的 AI 出现 3 次起提醒；第二天还在发生再提醒一次，一天没再出现后发“已恢复”。提醒走服务状态那一套（只给本人，数据页“服务状态”同时显示），状态存在异常表里，重启不丢。测试在 `test/run-setup.test.ts`。
+
+## 2026-12-05：收窄过工具的运行不再被要求带着被拿走的交结果工具
+
+从 `src/agents/runner.ts` 的 `handInTools` 读起。一次运行必须带着的工具，原来是角色声明的全部交结果工具；用 `investigationTools` 收窄的运行（沉淀里“查法”那一批只留技能工具）把角色平时用的 `settle_wiki_question` 拿走了，却仍被要求带着它，于是每次都以“本次运行缺少必需工具”失败。现在被收窄拿走的不再要求。`test/distill.test.ts` 的假角色直接调 `prepareRun`、绕过了这项检查，所以以前没测出来；新测试在 `test/role-tools.test.ts`。
+
 ## 2026-12-05：按运行的 Git 交换仓库
 
 从 `src/agents/run-git.ts` 读起。运行的交办工作区只导出工作分支和基线到数据目录里的裸仓库，`run-git-hook.ts` 生成跨平台 Node 钩子限制推送。回传提交只快进导回干净工作区；保留 origin 的现有确认推送流程。配置 `agents.cloudTools.git` 默认关，`gitMaxInputMB` 默认 50。真实 Git 验证见 `test/run-git.test.ts`，设计和验收同步到 `docs/v2/`。
