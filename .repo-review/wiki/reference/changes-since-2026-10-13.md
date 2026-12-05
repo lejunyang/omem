@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：编码评审保留完成的阶段，接回不提交临时文件
+
+从 `src/agents/code-loop.ts` 的 `stageReview`、`review-chain.ts` 的 `reviewRound` 读起。计划按检查点和全部仓库提交保存，同轮已交结论与需求拆分沿用；汇总单独接回，状态写出保留与重跑的检查。提交变化时重新评审，明确重跑某项后重新汇总。
+
+`code.ts` 在检查前捕获待提交路径，`code-branch.ts` 收尾排除 `.review-tmp/` 与未归属的新测试；已经写完代码的恢复不自动提交剩余改动。`code-helpers.ts` 保存助手的上下文与工作树，父轮按子运行接回助手和交付状态。两个 App 的阶段恢复、暂存临时文件及助手原进程接回分别在 `test/review-restart.test.ts`、`test/helper-restart.test.ts`。
+
 ## 2026-12-05：接回运行保留原 AI，出网代理和会话接入宿主
 
 从 `src/agents/runner.ts` 的 `runRoleOnce`、`hosted.ts` 读起。选 AI 前按运行和槽查存活宿主，接回原后端、模型和强度，额度、规则及角色设置只影响新轮次。前台对话使用 `conversation` 槽，后台复用会话每轮更新宿主归属。出网代理移到 `agent-host.ts`，网络连接由宿保持有，判定和审批仍交给 omem；断开期间的新判定等待接回。

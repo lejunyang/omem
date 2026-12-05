@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../core/app.ts";
 import type { RoleName } from "../core/config.ts";
-import { run as sql } from "../core/db.ts";
+import { one, run as sql } from "../core/db.ts";
 import { git } from "../core/git.ts";
 import { HttpError, now, truncate } from "../core/util.ts";
 import { checkCommandOf, latestCheck, worktreesOf } from "./code.ts";
@@ -16,7 +16,8 @@ import type { Execution } from "./execution.ts";
 import { reviewContext, taskCheckBrief, TASK_RULING, crossFamilyExecution } from "./review-chain.ts";
 import { checkBrief, checkLabel, independenceWarnings, isLook, namedReviewAI, lookBase, lookName, recordReview, reviewChecks, reviewPickAllowed, reviewFor, roundFindings, SEVERITY_LABEL, type LeadResult, type ReviewPlan } from "./review.ts";
 import { runRole } from "./runner.ts";
-import { addRunEvent, createRun, flushRunText, getRun, runUser, setRunOutput, trackAbort, type Run } from "./runs.ts";
+import { addRunEvent, createRun, flushRunText, getRun, isStopping, runUser, setRunOutput, trackAbort, type Run, type RunContext } from "./runs.ts";
+import { stageResult } from "./stage-results.ts";
 import { readAgentSpec } from "./specs.ts";
 import { replyOf, type AgentEvent } from "./types.ts";
 import { retireRecordedSession } from "./session-cleanup.ts";
@@ -140,7 +141,7 @@ export async function checkScope(app: App, run: Run) {
  * under `base` (HEAD of each worktree, or `heads`), so a check reads what it judges while the coder
  * goes on in the work's own worktrees. `release` removes them.
  */
-export function snapshot(worktrees: WorktreeRef[], base: string, heads?: Record<string, string>) {
+export function snapshot(worktrees: WorktreeRef[], base: string, heads?: Record<string, string>, reuse = false) {
   mkdirSync(base, { recursive: true });
   const made: { from: string; path: string }[] = [];
   const dirs: Record<string, string> = {};
@@ -152,6 +153,9 @@ export function snapshot(worktrees: WorktreeRef[], base: string, heads?: Record<
       const from = workDirOf(wt);
       const at = heads?.[wt.space] ?? git(from, ["rev-parse", "HEAD"]).stdout.trim();
       const path = join(base, wt.space);
+      if (reuse && existsSync(path) && git(path, ["rev-parse", "HEAD"]).stdout.trim() === at) {
+        made.push({ from, path }); dirs[wt.space] = path; continue;
+      }
       if (existsSync(path)) drop(from, path);
       // No hooks: what a post-checkout hook does (installing, building) is not what reading needs.
       const r = git(from, ["-c", `core.hooksPath=${join(base, ".no-hooks")}`, "worktree", "add", "--detach", "--force", path, at]);
@@ -442,6 +446,14 @@ export function startLook(app: App, rootId: string): Promise<void> | null {
 }
 export const lookRunning = (rootId: string) => looking.get(rootId) ?? null;
 
+export async function resumeLook(ctx: RunContext) {
+  const rootId = String(ctx.run.input.workId);
+  await startLook(ctx.app, rootId);
+  const r = getRun(ctx.app, ctx.run.id);
+  if (r.status === "failed") throw new Error(r.error!);
+  return r.output;
+}
+
 function lookBrief(label: string, ai: string, first: { title: string; severity: string; file_path: string | null }[], focus: string) {
   return [
     "## 这次是复看",
@@ -459,7 +471,8 @@ async function runLook(app: App, rootId: string, look: LookState) {
   const ais = workState(app, rootId).lookAI ?? {};
   const names = look.checks.map((c) => lookName(c.name));
   const title = `复看：${look.checks.map((c) => `${checkLabel(infos, c.name)}（${aiText(ais[c.name])}）`).join("、")}`;
-  const child = createRun(app, {
+  const saved = one<{ id: string }>(app.db, "select id from runs where parent_id = ? and json_extract(input,'$.secondLookOf') = ? and status in ('queued','running') order by created_at desc limit 1", reviewed.id, reviewed.id);
+  const child = saved ? getRun(app, saved.id) : createRun(app, {
     kind: "agent",
     spaceId: reviewed.spaceId,
     title: truncate(title, 80),
@@ -476,7 +489,7 @@ async function runLook(app: App, rootId: string, look: LookState) {
   tell(`${title}，和修改同时进行`);
   let snap: ReturnType<typeof snapshot> | null = null;
   try {
-    snap = snapshot(worktreesOf(app, rootId), join(app.runsDir, child.id, "snap"), look.heads);
+    snap = snapshot(worktreesOf(app, rootId), join(app.runsDir, child.id, "snap"), look.heads, !!saved);
     setRunOutput(app, reviewed.id, { lookReviewHeads: look.heads, reviewPlan: { ...plan, looks: [...new Set([...(plan.looks ?? []), ...names])] } });
     const ctx = await reviewContext(app, reviewed.id, undefined, { since: look.since, to: look.heads, dirs: snap.dirs, cwd: snap.cwd });
     const round = look.round;
@@ -506,7 +519,7 @@ async function runLook(app: App, rootId: string, look: LookState) {
     const fresh = roundFindings(app, reviewed.id, round).filter((f) => names.includes(f.check_name) && f.state === "open" && !(f as { task_id?: number | null }).task_id);
     const made: CodeTask[] = [];
     if (fresh.length && !controller.signal.aborted) {
-      const lead = await lookRuling(app, rootId, reviewed, round, fresh, ctx.reviewTask, child.id, controller.signal, event);
+      const lead = await stageResult({ app, run: child, signal: controller.signal, event }, "look/ruling", "复看负责人汇总", () => lookRuling(app, rootId, reviewed, round, fresh, ctx.reviewTask, child.id, controller.signal, event));
       const ids = new Set(fresh.map((f) => f.id));
       // Without a ruling only what is still open (never ruled on) becomes a task.
       const ruled = roundFindings(app, reviewed.id, round).filter((x) => ids.has(x.id) && (lead.by === "lead" || x.state === "open"));
@@ -523,6 +536,7 @@ async function runLook(app: App, rootId: string, look: LookState) {
     app.emit({ type: "run", runId: child.id, status: "done" });
     tell(`复看完成：${summary}`);
   } catch (e) {
+    if (isStopping()) return;
     flushRunText(app, child.id);
     const cancelled = controller.signal.aborted;
     // Not tried again by itself: the next stage review may ask for another.
@@ -532,7 +546,7 @@ async function runLook(app: App, rootId: string, look: LookState) {
     app.emit({ type: "run", runId: child.id, status: cancelled ? "cancelled" : "failed" });
     tell(`复看没有完成：${truncate((e as Error).message, 300)}`);
   } finally {
-    snap?.release();
+    if (!isStopping()) snap?.release();
     untrack();
   }
 }
