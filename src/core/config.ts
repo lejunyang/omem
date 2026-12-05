@@ -1,7 +1,7 @@
 import { telemetryGrant } from "../plugins/telemetry-schema.ts";
 import { markSecretsChanged } from "./secret-revision.ts";
 import { jsonPathPattern } from "./json-path.ts";
-import { emptyGroups, groupsSchema, policySchema } from "./ai-policy-schema.ts";
+import { classSchema, emptyGroups, groupsSchema, policySchema } from "./ai-policy-schema.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -196,6 +196,7 @@ export const agentProfileSchema = z.object({
   sessionHistory: z.object({ format: z.literal("codex-rollout"), root: z.string().min(1), env: z.string().optional() }).optional(),
   model: z.string().optional(),
   effort: z.string().optional(),
+  allowClasses: z.array(classSchema).optional(),
   env: z.record(z.string(), z.string()).default({}),
   /** Abort when the agent produces no event for this long. */
   idleTimeoutMs: z.number().int().positive().default(600_000),

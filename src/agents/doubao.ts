@@ -500,9 +500,9 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
  * Delete a session omem made (`DELETE /v1/sessions/:id`), so finished one-off conversations do not
  * pile up in the owner's Doubao history. Also takes the Doubao CLI's conversation ids: same account.
  */
-export async function deleteDoubaoSession(home: string, app: DoubaoApp, sessionId: string) {
+export async function deleteDoubaoSession(home: string, app: DoubaoApp, sessionId: string, accessToken?: string) {
   if (!/^[\w-]+$/.test(sessionId)) throw new Error("无效的豆包会话 id");
-  const token = await doubaoAccessToken(home, app);
+  const token = accessToken ?? await doubaoAccessToken(home, app);
   if (!token) throw new Error("豆包 OpenAPI 未授权");
   try {
     await api(token, "DELETE", `/v1/sessions/${sessionId}`);
@@ -512,9 +512,9 @@ export async function deleteDoubaoSession(home: string, app: DoubaoApp, sessionI
 }
 
 /** Recovery must wait for a detached CLI task to finish before removing its session. */
-export async function doubaoSessionStatus(home: string, app: DoubaoApp, sessionId: string): Promise<string | null> {
+export async function doubaoSessionStatus(home: string, app: DoubaoApp, sessionId: string, accessToken?: string): Promise<string | null> {
   if (!/^[\w-]+$/.test(sessionId)) throw new Error("无效的豆包会话 id");
-  const token = await doubaoAccessToken(home, app);
+  const token = accessToken ?? await doubaoAccessToken(home, app);
   if (!token) throw new Error("豆包 OpenAPI 未授权");
   try {
     const data = await api<{ session: { status: string } }>(token, "GET", `/v1/sessions/${sessionId}`);

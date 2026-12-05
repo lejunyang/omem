@@ -1,3 +1,5 @@
+import { backendAllowedClasses } from "./backend-eligibility.ts";
+
 import type { App } from "../core/app.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { all } from "../core/db.ts";
@@ -81,12 +83,12 @@ export function groupProfiles(app: Pick<App, "config">, id: string): AgentProfil
  * only while its account's quota is known and not under pressure, and then before the others. `spread`: among items equally usable,
  * the one with the most free slots goes first (ties keep the owner's order), so busy ones hand over to the others.
  */
-export function profilesFor(app: App, items: AiGroup["items"], profiles: AgentProfile[], spread = false) {
+export function profilesFor(app: App, items: AiGroup["items"], profiles: AgentProfile[], spread = false, userId?: string) {
   const time = new Date().toLocaleTimeString("en-GB", { timeZone: app.config.timezone, hour: "2-digit", minute: "2-digit", hour12: false });
   const room = (p: AgentProfile) => Math.max(0, limitOf(app, p) - usedOf(app, p));
   return itemProfiles(items, profiles).map(({ p, item, index }) => {
     const ample = item.quota !== "ok" || (() => { const q = quotaPressure(app, p); return q.known && !q.reason; })();
-    const available = ample && backendAvailable(p, app.home) && !excluded(app, p);
+    const available = ample && backendAvailable(p, app.home, app, userId) && !excluded(app, p);
     const delayed = !inHours(item.hours, time) || !hasRoom(app, p) || !!quotaAvoid(app, p) || !!downReason(app, p);
     return { p, item, available, rank: available ? Number(delayed) : 2, ample: Number(item.quota === "ok"), free: spread ? room(p) : 0, index };
   }).sort((a, b) => a.rank - b.rank || b.ample - a.ample || b.free - a.free || a.index - b.index);
@@ -147,12 +149,12 @@ export function policyReason(scope: PolicyScope | undefined, p: PolicyAI): strin
   if (blocked) return blocked.rule + " 不用 " + blocked.selector;
   if (scope.use.length && !scope.members.some(m => sameAI(m, p))) return runClasses[scope.classId].name + " 只用 " + scope.use.join("、");
 }
-export function scopedProfiles(app: App, scope: PolicyScope | undefined, options: AgentProfile[], includeOther = false) {
+export function scopedProfiles(app: App, scope: PolicyScope | undefined, options: AgentProfile[], includeOther = false, userId?: string) {
   if (!scope || (!scope.use.length && !scope.deny.length)) return options;
   const catalog = allProfiles(app.config);
   const spreads = (id: string) => !!app.config.agents.groups.find(g => g.id === id)?.spread;
-  const ordered = scope.groups.flatMap(g => profilesFor(app, g.items, catalog, spreads(g.id)).filter(x => x.available).map(x => x.p));
-  const available = (p: AgentProfile) => backendAvailable(p, app.home) && !excluded(app, p);
+  const ordered = scope.groups.flatMap(g => profilesFor(app, g.items, catalog, spreads(g.id), userId).filter(x => x.available).map(x => x.p));
+  const available = (p: AgentProfile) => backendAvailable(p, app.home, app, userId) && !excluded(app, p);
   const needAlternative = includeOther && !scope.use.length && !options.some(p => !policyReason(scope, p) && available(p));
   const rest = needAlternative ? catalog.filter(available) : [];
   const seen = new Set<string>();
@@ -194,7 +196,8 @@ export function policyBackends(app: App) {
   return allProfiles(app.config).map(p => {
     const probe = cachedProbe(app, p.id);
     return {
-      id: p.id, name: p.name ?? p.id, program: backendProgram(p), installed: backendAvailable(p, app.home),
+      id: p.id, name: p.name ?? p.id, program: backendProgram(p), installed: backendAvailable(p, app.home, app),
+      allowClasses: backendAllowedClasses(p), allowClassesDefault: p.transport === "doubao" && p.allowClasses === undefined,
       ...(p.keyRef ? { key: { id: p.keyRef, name: keys.get(p.keyRef) ?? p.keyRef } } : {}),
       models: [...new Set([p.model, ...(p.keyModels ?? []), ...(probe?.models ?? [])].filter((m): m is string => !!m))],
       ...(probe?.modelNames ? { modelNames: probe.modelNames } : {}),

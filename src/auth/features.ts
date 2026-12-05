@@ -1,3 +1,5 @@
+import { DOUBAO_SCOPES } from "../agents/doubao.ts";
+
 /**
  * What a person can turn on for a connected platform, and the scopes each asks for (docs/v2/multi-user.md,
  * “飞书提供方”). Feishu grants scopes incrementally: turning a feature on sends the person to the
@@ -53,6 +55,7 @@ export const FEATURES: Record<string, Feature[]> = {
         LARK_COMMENT_READ_SCOPE,
       ],
     },
+    { id: "doubao", label: "豆包云端 AI", description: "让 omem 用你的豆包在云端跑任务，豆包以你的身份运行", scopes: DOUBAO_SCOPES },
     { id: "sheets", label: "表格与多维表格", description: "读你能看到的电子表格和多维表格", scopes: ["sheets:spreadsheet:read", "sheets:spreadsheet.meta:read", "base:app:read", "base:table:read", "base:field:read", "base:record:read", "base:view:read"] },
     { id: "calendar", label: "日程", description: "读你的日程", scopes: ["calendar:calendar:read", "calendar:calendar.event:read"] },
     { id: "minutes", label: "妙记与会议", description: "读你的妙记，知道你加入了哪个会议", scopes: ["minutes:minutes:readonly", "minutes:minutes.artifacts:read", "vc:meeting.meetingevent:read"] },

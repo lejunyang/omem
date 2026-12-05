@@ -1,3 +1,5 @@
+import { backendEligibilityReason } from "./backend-eligibility.ts";
+
 import { routeGroups } from "./route-groups.ts";
 import { profilesFor, groupItems, policyScope, policyReason, scopedProfiles, pickOf, type PolicyScope } from "./ai-policy.ts";
 import { builtinGroups, type AiGroup } from "../core/ai-policy-schema.ts";
@@ -111,7 +113,7 @@ function unrestrictedGroups(app: App, scope: PolicyScope, current: AgentProfile)
 export function candidateProfiles(app: App, left?: string[], userId?: string): (AgentProfile & { when: string })[] {
   const r = app.config.agents.routing;
   if (!r.automatic) return [];
-  const usable = new Set(choosableProfiles(app).map((p) => p.id));
+  const usable = new Set(choosableProfiles(app, userId).map((p) => p.id));
   const specs = allProfiles(app.config);
   const candidates = routingCandidates(app);
   return candidates.flatMap((c) => {
@@ -166,7 +168,7 @@ export async function chooseAI(
   const scope = "scope" in o ? o.scope : policyScope(app, o.scene === "conversation" ? "ask" : undefined, o.who);
   const rejected: string[] = [];
   const accept = (p: AgentProfile) => {
-    const why = policyReason(scope, p);
+    const why = backendEligibilityReason(app, p, { userId: o.userId, classId: scope?.classId }) ?? policyReason(scope, p);
     if (why) rejected.push(label(pickOf(p)) + "（" + why + "）");
     return !why && (!o.accepts || o.accepts(p));
   };
@@ -185,7 +187,7 @@ export async function chooseAI(
     const choose = scope.order === "choose" && !["coding", "review"].includes(scope.classId)
       && r.automatic && (scope.use.length > 0 || r.choose[o.scene] !== "off");
     const eligible = (scope.use.length ? scope.groups : choose ? configuredGroups : []).flatMap(g => {
-      const entries = profilesFor(app, g.items, catalog, !!app.config.agents.groups.find(x => x.id === g.id)?.spread).filter(x => x.available && usable(x.p));
+      const entries = profilesFor(app, g.items, catalog, !!app.config.agents.groups.find(x => x.id === g.id)?.spread, o.userId).filter(x => x.available && usable(x.p));
       return entries.length ? [{ id: g.id, name: g.name, items: entries.map(x => x.item), profiles: entries.map(x => x.p) }] : [];
     });
     const ranking = choose && eligible.length > 1 ? await routeGroups(app, {
@@ -194,7 +196,7 @@ export async function chooseAI(
     }) : undefined;
     const ordered = [...(ranking?.order ?? []).flatMap(id => eligible.filter(g => g.id === id)),
       ...eligible.filter(g => !ranking?.order.includes(g.id))].flatMap(g => g.profiles);
-    const rest = scopedProfiles(app, scope, candidates, true).filter(usable);
+    const rest = scopedProfiles(app, scope, candidates, true, o.userId).filter(usable);
     const seen = new Set<string>();
     const listed = [...ordered, ...rest];
     const order = (o.protectedCommands ? protectedFirst(listed) : listed).filter(p => {
@@ -231,9 +233,9 @@ export async function chooseAI(
     const effective = plan?.profile ?? p;
     return [selectedMemberAccount(effective)?.reason, state(app, effective)].filter(Boolean).join("，");
   };
-  const others = candidateProfiles(app, left, member).filter((c) => {
+  const others = candidateProfiles(app, left, o.userId).filter((c) => {
     if (same({ profile: c.id, model: c.model, effort: c.effort })) return false;
-    if (o.accepts && !o.accepts(c)) {
+    if (!accept(c)) {
       left.push(`${c.id}：本次任务需要 omem 工具`);
       return false;
     }
@@ -250,9 +252,8 @@ export async function chooseAI(
     return null;
   }
   const strip = ({ when: _, ...p }: AgentProfile & { when: string }) => p as AgentProfile;
-  const opts: Record<string, { pick: AiPick | null; profile: AgentProfile; text: string }> = {
-    keep: { pick: null, profile: o.current, text: `按原来的设置用 ${current}（${status(o.current)}）` },
-  };
+  const opts: Record<string, { pick: AiPick | null; profile: AgentProfile; text: string }> = {};
+  if (accept(o.current)) opts.keep = { pick: null, profile: o.current, text: `按原来的设置用 ${current}（${status(o.current)}）` };
   if (o.accepts && !o.accepts(o.current)) {
     delete opts.keep;
     left.push(`${current}：本次任务需要 omem 工具`);
