@@ -16,6 +16,14 @@ updated: 2026-12-05
 
 额度视图多了 `soft`、`loads`、`loadReadAt`、`loadStale`，规则先后写在 `docs/v2/ai-models.md`，测试在 `test/quota-command.test.ts`。
 
+## 2026-12-05：跟进每天的轮数，失败的不算，本人发起的不受限
+
+- **出过的事**：一件研究的跟进一天 41 轮（其中 6 轮失败，多是跟进的 AI 排队超时），撞上每日 40 次的上限，下一轮排到零点；这期间交办的问题没人答，本人也没有办法叫它一轮。
+- **失败不计数**：`runSupervisor` 里一轮开始时照旧记一次（`counted`），这一轮失败（AI 没排上、没交报告、被取消）就退回；交了报告的照算。隔天才失败的不退。
+- **本人发起的不受限**：叫醒事件带 `owner`（本人的补充、回答问题、继续、确认任务书、改预算或换 AI）。当天次数用完后，宿主自己起的轮次仍排到零点，带 `owner` 的照样跑并计数。
+- **现在跟进一轮**：`PATCH /api/long-tasks/:id {"action":"wake"}`；次数用完时进度卡写明“今天的 N 轮跟进用完了”，多这个按钮（`long-task:wake:<id>`），并新发一条，一天一次。暂停着的任务不能点。
+- **从哪读起**：`src/agents/supervisor.ts`（`runSupervisor`、`refundWake`、`wakesToday`、`wakeSupervisor`）、`src/agents/long-tasks.ts`、`src/agents/supervisor-report.ts` 的 `ownerNotice`、`src/channels/long-task-card.ts`；`test/supervisor.test.ts`。卡片的新按钮没有用 `scripts/card-preview.ts` 看过。
+
 ## 2026-12-05：跟进角色能看 PR、检查和失败日志（只读）
 
 - **改了什么**：`roles/supervisor.md` 的工具清单加了 `github_pull`、`github_checks`、`github_run` 三个只读工具，和一节“已经开了 PR 的交付”（只在这三个工具有的运行里出现）。开 PR、推送、合并仍由本人定，写入工具没有给。起因是一件研究的跟进看不到自己交付的 PR 检查结果，向本人要 GitHub 写入口。
@@ -57,6 +65,13 @@ updated: 2026-12-05
 - **同一段路上的其他向量查询**：任务的相关记忆、相近的技能、`search` 里的问法向量，本来就是查不到就不带，没有改。
 
 `test/memory-recall-scope.test.ts` 用假 ACP 复现：向量通道每次都超时，这一轮照常跑完，共享经验仍在说明里。真实大库重启后的预热没有在开发机上复现过。
+
+## 2026-12-05：无任务页面保存可恢复握手
+
+- **行为**：无租约时后台按 Chrome 的 documentId 直接确认无任务，不等 omem 或站点设置。首次握手失败后，下一笔写请求重新查询，并发请求共用一次握手；未确认的默认 inactive 仍挡写请求。
+- **入口**：先读 `chrome/src/inject/gate-bridge.ts`、`hook-gate.ts`，后台租约判断在 `chrome/src/background/bridge-gate.ts`。页面钩子的自动注册依据是 Chrome 授权站点，见 `page-hook-registration.ts`；录制、采样可补注入，DevTools 单独补注入沿用观察模式。
+- **诊断与恢复**：后台七秒无响应提示刷新页面；状态查询、文档编号、启动确认和超时失败进入现有诊断报错缓冲，console 关闭时也可见。查询 Promise 有七秒上限，下一笔保存能重查。BFCache 恢复重新握手，迟到回包和旧许可不复活。
+- **回归**：`gate-bridge.test.ts` 复现首次回包失败后保存不再查询后台的路径，`bridge-gate.test.ts` 检查无连接、无租约不读连接和站点设置，以及 worker 重启后旧请求撤销和手动请求恢复。`chrome/e2e/bridge-handshake.e2e.test.ts` 用真实扩展验证无任务页面 PUT。有任务、缺文档编号和启动确认失败仍保留原保护。
 
 ## 2026-12-05：任务还没开始就失败时提醒本人
 
