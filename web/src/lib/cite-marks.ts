@@ -1,8 +1,8 @@
 import { ref, watch, type Ref } from "vue";
 import { get } from "../api";
+import type { CiteCounts } from "./cite-state";
 
-/** Per material, how many of its citations moved, changed or are gone (`GET /api/cite-anchors/summary`, docs/v2/cite-anchors.md §5). */
-export type CiteCounts = { moved: number; changed: number; gone: number };
+export { citeMarkTitle, type CiteCounts } from "./cite-state";
 
 const CHUNK = 300;
 
@@ -31,11 +31,4 @@ export function useCiteMarks(holders: () => (string | null | undefined)[]): Ref<
     { immediate: true },
   );
   return marks;
-}
-
-/** The mark's tooltip, or null when nothing a reader should look at (only moved citations are followed silently). */
-export function citeMarkTitle(c: CiteCounts | null | undefined): string | null {
-  if (!c || c.changed + c.gone === 0) return null;
-  const parts = [c.changed ? `${c.changed} 处原件已改` : "", c.gone ? `${c.gone} 处原件已删` : "", c.moved ? `${c.moved} 处只是挪了位置` : ""].filter(Boolean);
-  return `引用的原件变了：${parts.join("，")}`;
 }
