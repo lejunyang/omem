@@ -86,7 +86,7 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `supervise` | 开长任务、转达本人补充、看进展，提交每轮跟进报告 | [references/supervise.md](references/supervise.md) |
 | `delegate` | 交给别的 Agent、请教、选 AI、看运行记录 | [references/agents.md](references/agents.md) |
 | `evals` | 评测集：收录问答、参考答案和评分要点（仅本人的运行） | [references/agents.md](references/agents.md) |
-| `pair` | 帮查搭档读工作进展、交出处提醒（角色专用） | [references/agents.md](references/agents.md) |
+| `pair` | Pair 读工作进展、交出处提醒或五项检查清单（角色专用） | [references/agents.md](references/agents.md) |
 | `front` | 前台轮转交消息、停止工作轮（角色专用） | [references/agents.md](references/agents.md) |
 | `skills` | 技能与 Agent 档案 | 同上 |
 | `mock` | 按站点读 Mock 集、提议改动、确认站点与仓库的关系 | [references/mock.md](references/mock.md) |

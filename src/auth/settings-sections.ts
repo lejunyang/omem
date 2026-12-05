@@ -241,6 +241,17 @@ export function settingsPatch(config: Config, body: unknown): Values {
   const result = { ...config };
   for (const [key, val] of Object.entries(body)) {
     if (!Object.hasOwn(settingSections, key)) throw new HttpError(400, `不认识的设置：${key}`);
+    if (key === "pairing" && object(val)) {
+      const merged: Values = { ...config.pairing, ...val };
+      for (const part of ["scout", "check"] as const) {
+        if (object(val[part])) merged[part] = { ...config.pairing[part], ...val[part] };
+      }
+      // Old clients echo fixed presets; an explicit custom preset keeps its independent switches.
+      const switchesChanged = (["scout", "check"] as const).some(p => object(val[p]) && typeof val[p].enabled === "boolean" && val[p].enabled !== config.pairing[p].enabled);
+      if ((!Object.hasOwn(val, "preset") || (val.preset !== "custom" && val.preset === config.pairing.preset)) && switchesChanged) delete merged.preset;
+      Object.assign(result, { pairing: merged });
+      continue;
+    }
     if ((splitRoots.has(key) || key === "node") && object(val)) {
       const merged = { ...(config[key as keyof Config] as Values), ...val };
       if (key === "longTasks" && object(val.auto)) merged.auto = { ...config.longTasks.auto, ...val.auto };
