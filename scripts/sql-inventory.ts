@@ -260,7 +260,7 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
         const symbol = !embedded && ts.isIdentifier(name) && helperNames.has(name.text) ? symbolOf(name) : undefined;
         const declaration = symbol?.valueDeclaration;
         const sqlIndex = symbol ? wrappers.get(symbol) : undefined;
-        if (sqlIndex !== undefined && node.arguments[sqlIndex]) add(node.arguments[sqlIndex], declaration?.getSourceFile().fileName === dbFile ? "helper" : "forwarded", node);
+        if (sqlIndex !== undefined && node.arguments[sqlIndex]) add(node.arguments[sqlIndex], declaration?.getSourceFile().fileName === database?.fileName ? "helper" : "forwarded", node);
         if (ts.isPropertyAccessExpression(callee) && ["prepare", "exec"].includes(callee.name.text) && node.arguments[0]) {
           const receiver = callee.expression;
           const type = embedded ? undefined : checker.getTypeAtLocation(receiver);
