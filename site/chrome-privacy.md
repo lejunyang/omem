@@ -95,7 +95,7 @@ Watch keeps the original normalized baseline and pending change text in local st
 | Select records and screenshots | IndexedDB `omem-pick` | Until you delete or clear them |
 | A recording in progress | IndexedDB `omem-record` | Until you upload or discard it |
 | Mock sets kept in this browser, cached copies of omem Mock sets, Mock samples | IndexedDB `omem-mock` | Until you delete them; cached omem copies are cleared when the server refuses access |
-| "This page" results, failed-request lists, Mock hit lists, the assistant's task log, pending tab plans (`omem.tabs.proposal`), local URL comparison tables (`omem.tabs.snapshots`) and the last tab-tidying undo record (`omem.tabs.lastApply`) | `chrome.storage.session` | Cleared when the browser closes ("This page" results are reused for 15 minutes, at most 200 pages) |
+| "This page" results, failed-request lists, Mock hit lists, the assistant's task log, pending tab plans (`omem.tabs.proposal`), local URL comparison tables (`omem.tabs.snapshots`), the last tab-tidying undo record (`omem.tabs.lastApply`) and restored-tab title metadata with complete URLs (`omem.tabs.restoredTitles`) | `chrome.storage.session` | Cleared when the browser closes ("This page" results are reused for 15 minutes, at most 200 pages) |
 | Recent page errors | The page's own memory | Until the page is closed or reloaded |
 
 To delete data:

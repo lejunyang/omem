@@ -8,7 +8,7 @@ import { DEFAULT_TAB_SETTINGS as settings, TAB_STASH_KEY, TAB_CLOSED_KEY, type T
 import type { StorageItems } from "../shared/extension-storage.ts";
 const now = Date.now();
 const makeTab = (id: number, extra = {}) => ({ id, url: `https://example.com/${id}`, title: `页面 ${id}`, windowId: 1, index: id,
-  pinned: false, active: false, audible: false, discarded: false, groupId: -1, lastAccessed: now - 8 * 86400000, ...extra }) as chrome.tabs.Tab;
+  pinned: false, active: false, audible: false, discarded: false, status: 'complete', groupId: -1, lastAccessed: now - 8 * 86400000, ...extra }) as chrome.tabs.Tab;
 const plan: TabPlan = { groups: [], stash: [], close: [{ tabId: 1, reason: '不用了' }] };
 const selection: TabSelection = { tabIds: [1], explicitTabIds: [] };
 function area(events: string[], data: StorageItems = {}, fail = false) { return { data, async get() { return data; }, async set(items: StorageItems) {
@@ -99,7 +99,7 @@ describe('应用和恢复', () => {
     const f = fixture(); const tabs = Array.from({ length: 11 }, (_, i) => ({ url: 'https://example.com/' + i + '?token=secret', title: '页面', pinned: false, group: { title: '文档', color: 'blue' as const } }));
     const create = f.api.tabs.create.getMockImplementation()!;
     f.api.tabs.create.mockImplementation(async props => { const tab = await create(props);
-      if (!props.active) { tab.pendingUrl = tab.url; tab.url = ''; setTimeout(() => { tab.url = tab.pendingUrl; delete tab.pendingUrl; }, 100); } return tab; });
+      if (!props.active) { tab.pendingUrl = tab.url; tab.url = ''; tab.status = 'loading'; setTimeout(() => { tab.url = tab.pendingUrl; delete tab.pendingUrl; }, 100); } return tab; });
     const opened = openStoredTabs(tabs); await vi.runAllTimersAsync(); await opened;
     expect(f.api.tabs.discard).toHaveBeenCalledTimes(10); expect(f.api.tabs.create.mock.calls.map(c => c[0].url)).toEqual(tabs.map(t => t.url));
     const restored = [...f.pages.values()].filter(t => t.id! >= 100);
@@ -107,14 +107,14 @@ describe('应用和恢复', () => {
     expect(f.api.tabs.group).toHaveBeenCalledWith({ tabIds: restored.map(t => t.id), createProperties: { windowId: 1 } });
     expect(f.api.tabGroups.update).toHaveBeenCalledWith(7, { title: '文档', color: 'blue' });
   });
-  it.each(['完整网址', '省略协议的网址', '空标题', '加载完成'] as const)('地址提交后继续等标题（%s）再休眠', async kind => {
+  it.each(['完整网址', '省略协议的网址', '空标题', '加载完成', '中文查询', '中文路径', '空格'] as const)('地址提交后继续等标题（%s）再休眠', async kind => {
     vi.useFakeTimers(); const f = fixture(); const create = f.api.tabs.create.getMockImplementation()!;
-    const tabs = Array.from({ length: 11 }, (_, i) => ({ url: 'https://example.com/' + i, title: '页面', pinned: false }));
+    const tabs = Array.from({ length: 11 }, (_, i) => ({ url: 'https://example.com/' + i + (kind === '中文查询' ? '?q=%E9%A1%B9%E7%9B%AE' : kind === '中文路径' ? '/%E9%A1%B9%E7%9B%AE' : kind === '空格' ? '?q=a%20b' : ''), title: '项目 A 文档', pinned: false }));
     f.api.tabs.create.mockImplementation(async props => {
       const tab = await create(props);
       if (!props.active) {
         tab.pendingUrl = tab.url; tab.url = ''; tab.status = 'loading';
-        tab.title = kind === '空标题' ? '' : kind === '省略协议的网址' ? String(props.url).replace(/^https?:\/\//, '') : String(props.url);
+        tab.title = ['中文查询', '中文路径', '空格'].includes(kind) ? decodeURI(String(props.url)).replace(/^https?:\/\//, '') : kind === '空标题' ? '' : kind === '省略协议的网址' ? String(props.url).replace(/^https?:\/\//, '') : String(props.url);
         setTimeout(() => { tab.url = tab.pendingUrl; delete tab.pendingUrl; }, 100);
         setTimeout(() => { if (kind === '加载完成') tab.status = 'complete'; else tab.title = '项目 A 文档'; }, 250);
       }
@@ -141,6 +141,30 @@ describe('应用和恢复', () => {
     const opened = openStoredTabs(tabs); await vi.runAllTimersAsync(); await opened;
     expect(Date.now() - startedAt).toBe(5000); expect(f.api.tabs.discard).toHaveBeenCalledTimes(10);
     expect([...f.pages.values()].find(t => t.discarded && t.url === tabs[1].url)).toMatchObject({ title: tabs[1].url });
+    // 等待超时无法设置标签栏标题；不唤醒就再次收起时，保存的记录仍用原有标题。
+    const restored = [...f.pages.values()].filter(t => t.discarded);
+    const record = buildTabSnapshot([{ id: 1, type: 'normal', tabs: restored } as chrome.windows.Window], settings);
+    const tabIds = restored.map(t => t.id!);
+    await applyTabPlan({ plan: { groups: [], close: [], stash: [{ name: '再次收起', tabIds }] }, snapshotAt: record.snapshot.takenAt,
+      selection: { tabIds, explicitTabIds: [] } }, record, f.store, f.session);
+    expect((await f.store.stash())[0].tabs.find(t => t.url === tabs[1].url)?.title).toBe('页面');
+  });
+  it('加载中标题与保存的标题不同，即使不是网址也等到期限；已唤醒或换地址时用当前标题', async () => {
+    vi.useFakeTimers(); const f = fixture(); const create = f.api.tabs.create.getMockImplementation()!;
+    const tabs = Array.from({ length: 11 }, (_, i) => ({ url: 'https://example.com/' + i, title: '原有标题', pinned: false }));
+    f.api.tabs.create.mockImplementation(async props => { const t = await create(props); if (!props.active) Object.assign(t, { status: 'loading', title: '中间标题' }); return t; });
+    const started = Date.now(); const opened = openStoredTabs(tabs); await vi.runAllTimersAsync(); await opened;
+    expect(Date.now() - started).toBe(50000);
+    const restored = [...f.pages.values()].filter(t => t.discarded);
+    Object.assign(restored[0], { discarded: false, title: '唤醒后的标题' });
+    Object.assign(restored[1], { url: 'https://example.com/changed', title: '新页面标题' });
+    const record = buildTabSnapshot([{ id: 1, type: 'normal', tabs: restored } as chrome.windows.Window], settings);
+    const tabIds = restored.map(t => t.id!);
+    await applyTabPlan({ plan: { groups: [], stash: [], close: tabIds.map(tabId => ({ tabId, reason: '不用了' })) },
+      snapshotAt: record.snapshot.takenAt, selection: { tabIds, explicitTabIds: [] } }, record, f.store, f.session);
+    const closed = await f.store.closed();
+    expect(closed.map(t => t.title).slice(0, 2)).toEqual(['唤醒后的标题', '新页面标题']);
+    expect(closed.slice(2).every(t => t.title === '原有标题')).toBe(true);
   });
   it('地址提交超时继续加载，不调用休眠；discard 没返回标签页时沿用原 id', async () => {
     vi.useFakeTimers(); const f = fixture(); const create = f.api.tabs.create.getMockImplementation()!;

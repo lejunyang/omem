@@ -1,5 +1,17 @@
 # 验证记录
 
+## 2026-12-05 T17 编码地址与标题记录
+
+- **恢复行为**：地址已提交，且加载完成或标题等于保存的标题时提前休眠；否则共用每页五秒期限。期限到但地址未提交时继续加载。加载中的标题不按网址格式判断。
+- **记录保底**：休眠页的标题元数据留在 `omem.tabs.restoredTitles`，只在扩展 session 内。再次收起或关闭同址休眠页时保留记录标题，已唤醒或换地址时用当前标题。这不设置 Chrome 标签栏标题。
+- **相关单元**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false exec vitest run src/background/tab-tidy-apply.test.ts src/shared/tab-tidy-restored.test.ts --maxWorkers=2`：2 文件、35 项通过，0 失败、0 跳过。包含中文查询、中文路径、空格、共用期限、超时后再收起，以及新键坏值不回写和数字键迁移。
+- **扩展检查**：`pnpm --filter omem-chrome --config.verify-deps-before-run=false run check`：类型、101 文件 / 789 项单元、构建通过，0 失败、0 跳过。
+- **相关 e2e**：`node chrome/scripts/run-e2e.mjs e2e/tab-tidy.e2e.test.ts`：1 文件、13 项通过，0 失败、0 跳过。新增编码中文查询、中文路径和空格的流式标题恢复及撤销；直接核对十一张休眠页的 Chrome 标题，再不激活就重新收起，核对标题、地址和分组。
+- **根类型**：`npm run typecheck`：通过。
+- **根指定回归**：`npx vitest run test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2`：6 文件、77 项通过，0 失败、0 跳过。与 e2e 分开运行。
+- **产物**：上述命令的日志与单元、根回归、端到端 JSON 报告在交单中按 T17 保存。
+- **验证范围**：隔离无头 Chromium、假 omem 和本地流式网页。整套 e2e、根目录全量测试、日常 Chrome 界面和 Windows 真机未跑；本项按交办只跑相关 e2e 文件。公开契约、界面消息、原因码和权限沿用原值。
+
 ## 2026-12-05 T15 流式标题保留
 
 - **恢复行为**：超过十页时，地址提交后继续等页面加载完成或标题不再是网址。地址和标题共用每页五秒期限；标题超时但地址已提交时休眠，地址尚未提交时继续加载。打开收起组和撤销共用此入口。
