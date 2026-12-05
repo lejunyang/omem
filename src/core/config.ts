@@ -524,7 +524,21 @@ export const pairScoutSchema = z.object({
 }).refine(s => s.holdSeconds <= s.budgetSeconds, { path: ["holdSeconds"], message: "回答等待时间不能超过帮查时限" });
 export type PairScoutSettings = z.infer<typeof pairScoutSchema>;
 
+export const webSearchSchema = z.object({
+  providers: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/), enabled: z.boolean().default(false),
+    dailyCap: z.number().int().nonnegative().optional(), monthlyCap: z.number().int().nonnegative().optional() }).strict()).max(50)
+    .refine(xs => new Set(xs.map(x => x.id)).size === xs.length, "提供方重复").default([]),
+  order: z.object({ general: z.array(z.string()).max(50).default([]), code: z.array(z.string()).max(50).default([]),
+    academic: z.array(z.string()).max(50).default([]), news: z.array(z.string()).max(50).default([]) }).default(() => ({ general: [], code: [], academic: [], news: [] })),
+  blockTerms: z.array(z.string().trim().min(1).max(200)).max(200).default([]),
+  members: z.enum(["off", "search", "all"]).default("search"),
+  research: z.object({ perTaskUsd: z.number().nonnegative().default(1), monthlyUsd: z.number().nonnegative().default(10),
+    pollSeconds: z.number().int().min(5).max(300).default(15), timeoutMinutes: z.number().int().min(1).max(120).default(30) })
+    .default(() => ({ perTaskUsd: 1, monthlyUsd: 10, pollSeconds: 15, timeoutMinutes: 30 })),
+}).strict();
+
 export const configSchema = z.object({
+  web: z.object({ search: webSearchSchema.default(() => webSearchSchema.parse({})) }).default(() => ({ search: webSearchSchema.parse({}) })),
   browserBridge: z.object({ timeoutSeconds: z.number().int().min(1).max(600).default(120) }).default({ timeoutSeconds: 120 }),
   /**
    * Listen address. All interfaces by default, so other devices can pair with this one;

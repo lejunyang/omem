@@ -94,6 +94,8 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
     const cap = toolCapability(name);
     const denied = { deniedCapability: cap, reason: "在本次范围内没有这项权限" };
     if (!access.active) return { ...denied, reason: "成员账号未启用" };
+    if (name.startsWith("web_") && userId !== OWNER && app.config.web.search.members === "off")
+      return { ...denied, reason: "外部搜索已对成员关闭" };
     if (["create_space", "connect_repository"].includes(name) && scope.spaces !== null)
       return { ...denied, reason: `这项操作需要${nameForOthers(app, OWNER)}在不限空间的会话中发起` };
     if (cap === "owner") return userId === OWNER && access.preset === "owner"

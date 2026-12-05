@@ -1,5 +1,19 @@
 # v2 验收清单
 
+## 外部搜索与读取第 1 期（2026-12-05）
+
+| 验收项 | 步骤 | 预期 |
+| --- | --- | --- |
+| web-p1-provider | 假 fetch 分别检查 AnySearch、Exa、Tavily、Brave、Serper 搜索及 Exa、Tavily、Jina 读取 | URL、密钥头、参数映射和结果解析正确；401 报错，402/429/5xx 可切换 |
+| web-p1-select | 按用途排顺序，令第一个网络失败或达到日/月上限；再明确指定它 | 自动请求下一个且写明换了；明确指定时只报该提供方失败 |
+| web-p1-boundary | 大小写不同的拦词、访客、gatekeeper、成员 off/search/all | 拦词请求不外发；访客没有工具；成员档位在工具列表和直接调用一致 |
+| web-p1-read | 不配置正文提供方，读取 HTML 和超长页面 | 复用宿主 HTML 转正文、不入库，返回上限和截断提示 |
+| web-p1-settings | 本人保存设置和密钥、读用量；成员访问设置写接口 | 密钥只存 secrets，响应只有尾号；用量为 UTC 本机估算；成员 403 |
+| web-p1-manual | 本人填真实密钥、启用提供方后逐个执行 `omem web test <提供方>` | 搜索提供方返回一条通用结果，Jina 返回 example.com 正文；记录用量与错误。没有真实密钥时留待手动验 |
+
+自动用例：`test/web-providers.test.ts`、`test/web-search.test.ts`。真实密钥和真实 Agent 行为检查待手动验。
+
+
 ## 数据库通用化第 0 步：SQL 清点（2026-12-05）
 
 1. 运行 `node scripts/sql-inventory.ts`，核对 `docs/v2/sql-inventory.md` 的总数、目录表、方言表、动态排行、连接位置和迁移 DDL 表。运行 `node scripts/sql-inventory.ts --json <路径>`，逐条 JSON 的 statements 含位置、函数、来源、种类、静态标记、骨架、可见片段和 SQLite 写法；literals 含独立 SQL 字面量的行列、骨架和方言；JSON 不提交。
