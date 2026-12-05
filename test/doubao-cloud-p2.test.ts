@@ -175,6 +175,9 @@ it.each(["ticket only", "different person"])("rejects a run ticket with no match
   try {
     const identity = variant === "ticket only" ? undefined : await authenticateCloudIdentity(app, `sample:other:${Date.now() + 3600_000}`);
     await expect(cloudRequest(app, grant.secret, "header", "list_spaces", {}, identity)).rejects.toThrow("独立身份不匹配");
+    cloudFailure(app, profile, "owner", "another-running-turn", "另一个并发运行失败");
+    await expect(cloudRequest(app, grant.secret, "header", "list_spaces", {}, identity)).rejects.toThrow("独立身份不匹配");
+    expect(lastProbe(app, profile.id, "owner", true)).toMatchObject({ level: 2, failures: 2 });
     expect(runEvents(app, id).some(e => e.type === "tool" && (e.data as { status: string }).status === "failed")).toBe(true);
   } finally { grant.release(); }
 });
