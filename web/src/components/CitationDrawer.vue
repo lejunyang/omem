@@ -177,10 +177,7 @@ const title = computed(() => {
       </header>
       <!-- Text here can be quoted into a run page's question or next fix (Runs.vue). -->
       <div class="body" data-quotable data-lines :data-ask-label="title">
-        <Skeleton v-if="loading" variant="lines" :rows="8" />
-        <div v-else-if="error" class="err"><Icon name="alert" /> {{ error }}</div>
-
-        <!-- The citation's passage when the original changed or is gone: what was cited (docs/v2/cite-anchors.md §5). -->
+        <!-- Before the chain below (its own v-if). The citation's passage when the original changed or is gone: what was cited (docs/v2/cite-anchors.md §5). -->
         <template v-if="!loading && !error && cite && notice">
           <div class="cite-note" :class="notice.tone" role="status">
             <Icon :name="notice.tone === 'info' ? 'info' : 'alert'" :size="15" />
@@ -199,6 +196,8 @@ const title = computed(() => {
           </div>
         </template>
 
+        <Skeleton v-if="loading" variant="lines" :rows="8" />
+        <div v-else-if="error" class="err"><Icon name="alert" /> {{ error }}</div>
         <template v-else-if="source && !showCited">
           <div class="meta row wrap">
             <span class="badge">{{ source.source.kind }}</span>

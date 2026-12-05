@@ -43,3 +43,13 @@ export function citeSpan(c: CiteView | null | undefined, from?: number, to?: num
   if (c?.state === "moved" && c.current?.[0] && c.current[1]) return { from: c.current[0], to: c.current[1] };
   return { from, to: to ?? from };
 }
+
+/** Per material, how many of its citations moved, changed or are gone (`GET /api/cite-anchors/summary`, lib/cite-marks.ts). */
+export type CiteCounts = { moved: number; changed: number; gone: number };
+
+/** The mark's tooltip, or null when nothing a reader should look at (only moved citations are followed silently). */
+export function citeMarkTitle(c: CiteCounts | null | undefined): string | null {
+  if (!c || c.changed + c.gone === 0) return null;
+  const parts = [c.changed ? `${c.changed} 处原件已改` : "", c.gone ? `${c.gone} 处原件已删` : "", c.moved ? `${c.moved} 处只是挪了位置` : ""].filter(Boolean);
+  return `引用的原件变了：${parts.join("，")}`;
+}
