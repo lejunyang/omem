@@ -4777,3 +4777,18 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | tt-07 | 没看清单就提议、拿另一台浏览器的清单提议、方案里有清单外的编号 | 都不派任务，返回要先看或要改的问题 | `test/browser-tabs-tools.test.ts` |
 | tt-08 | 扩展对提议分别回 `pending`、`applied`、`edited`、`dismissed` | 任务期限 150 秒；`pending` 说方案留在侧边栏、不要重复提交，其余写本人的处理和数量、跳过的原因；审计 `browser.tabs.propose` 只有数量 | `test/browser-tabs-tools.test.ts` |
 | tt-09 | 扩展交回 300 个长标题、长地址的清单 | 完整通过通道，没被截断；清单每个标签页一行，标明外来材料和省略数 | `test/browser-tabs-tools.test.ts` |
+
+## 整理标签页：扩展（2026-12-05，docs/v2/browser-extension.md 第十节）
+
+| 编号 | 做什么 | 应当看到 | 怎么验 |
+| --- | --- | --- | --- |
+| tt-10 | 开三个标签页（两个地址相同），在侧边栏「标签页」点「重复的」 | 按钮上写 1；出一份方案，关掉一块一行、默认勾着，摘要“分组 0 · 关掉 1 · 收起 0”；这时标签页数没变 | `chrome/e2e/tabs-ui.e2e.test.ts` |
+| tt-11 | 取消勾选那一行，再勾回来，点「应用」 | 取消时摘要全 0、「应用」不能点；应用后真的关掉一页，结果写“关掉 1”，「最近关掉的」多一条 | `chrome/e2e/tabs-ui.e2e.test.ts` |
+| tt-12 | 点「撤销上一次」 | 写“打开回来 1 个”，那一页回来了 | `chrome/e2e/tabs-ui.e2e.test.ts` |
+| tt-13 | 写一句话点「让助手整理」，然后点「不用了」 | 那句话发给了 omem；方案标“你让助手整理的”，导航「标签页」角标 1，标签页数没变；popup 那一行有蓝点；「不用了」后角标消失、后台没有待处理的方案 | `chrome/e2e/tabs-ui.e2e.test.ts` |
+| tt-14 | 方案里有固定的、正在出声的、各窗口正在看的标签页 | 默认不勾，行下写原因；本人勾上后应用，它们进 `explicitTabIds` | `chrome/src/sidepanel/tabs-view.test.ts`、`use-tabs.test.ts` |
+| tt-15 | 方案里有分组，没给过「标签页分组」权限时点「应用」；在 Chrome 的弹窗里拒绝 | 点击里先弹一次权限；拒绝后照样应用，结果写“分组没有名字和颜色” | `use-tabs.test.ts`；真实弹窗要在日常 Chrome 里看 |
+| tt-16 | 助手方案生成后关掉其中一页、换掉另一页的地址，再应用 | 结果里逐个写“已经关掉了”“方案出来以后换了地址”，没勾的只数一下 | `chrome/scripts/shots-tabs.mjs` 的 `side-tabs-*-result`；后台行为见 `chrome/e2e/tab-tidy.e2e.test.ts` |
+| tt-17 | 管理页「标签页」打开再关掉“允许助手查看全部标签页”；“多久算没看”填 0 | 后台的设置跟着变；0 提示“填 1 到 3650 之间的整数”、不保存 | `chrome/e2e/tabs-ui.e2e.test.ts`、`tabs-view.test.ts` |
+| tt-18 | 收起来的、最近关掉的：展开一组，单个打开、× 删掉、改名、整组打开（新窗口 / 留一份）、删整组、清空最近关掉的 | 删整组和清空先确认；列表跟着后台变；关掉的按时间倒序，一次 50 条 | 收起和打开的后台行为在 `chrome/e2e/tab-tidy.e2e.test.ts`；界面看 `side-tabs-*-lists` 截图 |
+| tt-19 | 后台核对：重复关闭和找回、整组收起恢复组名颜色、假 omem 方案经界面消息应用、通道提案不执行且回 `pending`、每日 alarm、十二页恢复和撤销 | 都通过 | `chrome/e2e/tab-tidy.e2e.test.ts` |
