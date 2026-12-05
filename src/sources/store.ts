@@ -4,7 +4,7 @@ import { applyAttentionRules, effectiveLevel, levelSql, relocateNotes } from "./
 import { watchCatalog } from "./catalog.ts";
 import { aliasTarget } from "./duplicates.ts";
 import type { App } from "../core/app.ts";
-import { all, one, run, tx } from "../core/db.ts";
+import { all, one, run, tx, stmt } from "../core/db.ts";
 import { HttpError, json, newId, now, sha256, sliceLines } from "../core/util.ts";
 import { indexText } from "../search/tokenize.ts";
 import { readProcess } from "../search/read-process.ts";
@@ -193,16 +193,16 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
 function writeIndex(app: App, id: string, spaceId: string, kind: SourceKind, uri: string, title: string, text: string, meta?: Record<string, unknown>) {
   const display = meta?.parser && meta.display ? sourceDisplaySchema.safeParse(meta.display).data : undefined;
   const { chunks, outline } = chunkSource(kind, uri, title, text, display);
-  const insChunk = app.db.prepare("insert into chunks(source_id,space_id,ord,kind,title,path,line_start,line_end,text) values(?,?,?,?,?,?,?,?,?)");
-  const insFts = app.db.prepare("insert into chunks_fts(rowid,title,body) values(?,?,?)");
+  const insChunk = stmt(app.db, "insert into chunks(source_id,space_id,ord,kind,title,path,line_start,line_end,text) values(?,?,?,?,?,?,?,?,?)");
+  const insFts = stmt(app.db, "insert into chunks_fts(rowid,title,body) values(?,?,?)");
   chunks.forEach((c, i) => {
     const r = insChunk.run(id, spaceId, i, c.kind, c.title, c.path, c.lineStart, c.lineEnd, c.text);
     insFts.run(r.lastInsertRowid, indexText(`${title} ${c.title} ${c.path} ${uri}`), indexText(c.text));
   });
   if (outline) {
-    const insSym = app.db.prepare("insert into symbols(source_id,space_id,name,qname,kind,line_start,line_end,signature,exported) values(?,?,?,?,?,?,?,?,?)");
+    const insSym = stmt(app.db, "insert into symbols(source_id,space_id,name,qname,kind,line_start,line_end,signature,exported) values(?,?,?,?,?,?,?,?,?)");
     for (const s of outline.symbols) insSym.run(id, spaceId, s.name, s.qname, s.kind, s.lineStart, s.lineEnd, s.signature, s.exported ? 1 : 0);
-    const insRef = app.db.prepare("insert into code_refs(source_id,space_id,from_qname,to_name,kind,line,qualifier,bindings) values(?,?,?,?,?,?,?,?)");
+    const insRef = stmt(app.db, "insert into code_refs(source_id,space_id,from_qname,to_name,kind,line,qualifier,bindings) values(?,?,?,?,?,?,?,?)");
     for (const r of outline.refs) insRef.run(id, spaceId, r.fromQname, r.toName, r.kind, r.line, r.qualifier ?? null, r.bindings ? JSON.stringify(r.bindings) : null);
   }
 }
@@ -217,7 +217,7 @@ export function reindexSource(app: App, id: string) {
 function clearIndex(app: App, id: string) {
   const rows = all<{ id: number }>(app.db, "select id from chunks where source_id = ?", id);
   vectorIndex().forget(rows.map((r) => r.id));
-  const del = app.db.prepare("delete from chunks_fts where rowid = ?");
+  const del = stmt(app.db, "delete from chunks_fts where rowid = ?");
   for (const r of rows) del.run(r.id);
   run(app.db, "delete from chunks where source_id = ?", id);
   run(app.db, "delete from symbols where source_id = ?", id);

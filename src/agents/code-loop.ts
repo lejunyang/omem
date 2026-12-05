@@ -2,7 +2,7 @@ import { checkTaskDuration } from "./drift.ts";
 import { workBudgetStop, longTaskForRun, signalCodeWork } from "./supervisor-code.ts";
 import type { App } from "../core/app.ts";
 import type { Execution } from "./execution.ts";
-import { all, one } from "../core/db.ts";
+import { all, one, run } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
 import { git } from "../core/git.ts";
 import { HttpError, truncate } from "../core/util.ts";
@@ -144,7 +144,7 @@ export function recordVerification(app: App, codeRunId: string, check: string, r
     if (r.verdict === "fixed") updateTask(app, rootId, t.seq, { state: "done" }, note);
     else if (r.verdict === "withdrawn") {
       updateTask(app, rootId, t.seq, { state: "wontdo" }, note);
-      for (const id of t.origin.findings ?? []) app.db.prepare("update review_findings set state = 'rejected', triage_note = ? where id = ?").run(`验证时撤回：${truncate(r.note ?? "", 900)}`, id);
+      for (const id of t.origin.findings ?? []) run(app.db, "update review_findings set state = 'rejected', triage_note = ? where id = ?", `验证时撤回：${truncate(r.note ?? "", 900)}`, id);
     } else if (r.verdict === "regressed" && t.reverts < 1 && revertsCleanly(app, rootId, worktrees, t.seq)) {
       updateTask(app, rootId, t.seq, {}, note);
       scheduleRevert(app, rootId, t.seq, r.note!.trim(), check);
@@ -184,8 +184,8 @@ function changeFacts(dir: string, from: string): string {
 export function checkHistory(app: App, rootId: string, repositorySpaces?: string[]) {
   const fields = "r.check_name as check_name, f.state as state, f.task_id as task_id";
   const rows = repositorySpaces
-    ? repositorySpaces.length ? app.db.prepare(`select ${fields} from runs x join reviews r on r.code_run_id = x.id join review_findings f on f.review_id = r.id where x.kind = 'code' and x.space_id in (${repositorySpaces.map(() => "?").join(",")}) and x.created_at >= ? and x.id != ? and coalesce(json_extract(x.input, '$.continueFrom'), '') != ?`).all(...repositorySpaces, new Date(Date.now() - 30 * 86400_000).toISOString(), rootId, rootId) : []
-    : app.db.prepare(`select ${fields} from runs x join reviews r on r.code_run_id = x.id join review_findings f on f.review_id = r.id where x.id = ? or json_extract(x.input, '$.continueFrom') = ?`).all(rootId, rootId);
+    ? repositorySpaces.length ? all(app.db, `select ${fields} from runs x join reviews r on r.code_run_id = x.id join review_findings f on f.review_id = r.id where x.kind = 'code' and x.space_id in (${repositorySpaces.map(() => "?").join(",")}) and x.created_at >= ? and x.id != ? and coalesce(json_extract(x.input, '$.continueFrom'), '') != ?`, ...repositorySpaces, new Date(Date.now() - 30 * 86400_000).toISOString(), rootId, rootId) : []
+    : all(app.db, `select ${fields} from runs x join reviews r on r.code_run_id = x.id join review_findings f on f.review_id = r.id where x.id = ? or json_extract(x.input, '$.continueFrom') = ?`, rootId, rootId);
   const by = new Map<string, { raised: number; accepted: number; rejected: number }>();
   for (const r of rows as { check_name: string; state: string; task_id: number | null }[]) {
     const c = by.get(r.check_name) ?? { raised: 0, accepted: 0, rejected: 0 };
@@ -203,7 +203,7 @@ export function checkHistory(app: App, rootId: string, repositorySpaces?: string
  * fix was made since it last looked (the next patch on that spot is better not written at all).
  */
 export function simplifyDue(app: App, rootId: string, codeLines: number): string | null {
-  const last = app.db.prepare("select max(r.created_at) as at from reviews r join runs x on x.id = r.code_run_id where (x.id = ? or json_extract(x.input, '$.continueFrom') = ?) and r.check_name = 'review-simplify'").get(rootId, rootId) as { at: string | null } | undefined;
+  const last = one(app.db, "select max(r.created_at) as at from reviews r join runs x on x.id = r.code_run_id where (x.id = ? or json_extract(x.input, '$.continueFrom') = ?) and r.check_name = 'review-simplify'", rootId, rootId) as { at: string | null } | undefined;
   if (!last?.at && codeLines >= SIMPLIFY_LINES) return `改动已有 ${codeLines} 行代码，还没有看过能不能写得更少`;
   const deep = listTasks(app, rootId).filter((t) => t.kind === "fix" && (!last?.at || t.createdAt > last.at) && followDepth(app, rootId, t.seq) >= 2);
   return deep.length ? `${deep.map((t) => taskLabel(t.seq)).join("、")} 是在修过的地方又修：先看这一处能不能收敛成更简单的写法` : null;
@@ -642,7 +642,7 @@ function queueRound(app: App, rootId: string, last: Run, label?: string): Run | 
  */
 export function advanceWork(app: App, rootId: string, opts: { owner?: boolean } = {}): Run | null {
   const last = lastRound(app, rootId);
-  const rounds = app.db.prepare("select output from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?)").all(rootId, rootId) as { output: string }[];
+  const rounds = all(app.db, "select output from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?)", rootId, rootId) as { output: string }[];
   if (rounds.some((r) => { const o = JSON.parse(r.output); return o.appliedAt || o.discardedAt; })) throw new HttpError(409, "这次交办已经确认或丢弃了，新的要求请重新交办");
   if (last.output.verdict === "sync-conflict" && last.output.syncConflict) return null;
   if (opts.owner) renewBudget(app, rootId, roundOf(last));
@@ -731,7 +731,7 @@ export function ruleDispute(app: App, rootId: string, seq: number, a: { decision
   const note = { by: "review-lead", kind: "lead" as const, text: `裁决：${{ coder: "异议成立，不做", reviewer: "照评审的意见改", owner: "交给本人" }[a.decision]}：${a.note.trim()}` };
   if (a.decision === "coder") {
     updateTask(app, rootId, seq, { state: "wontdo" }, note);
-    for (const id of t.origin.findings ?? []) app.db.prepare("update review_findings set state = 'rejected', triage_note = ? where id = ?").run(`评审负责人裁决异议成立：${truncate(a.note, 900)}`, id);
+    for (const id of t.origin.findings ?? []) run(app.db, "update review_findings set state = 'rejected', triage_note = ? where id = ?", `评审负责人裁决异议成立：${truncate(a.note, 900)}`, id);
   } else if (a.decision === "reviewer") updateTask(app, rootId, seq, { state: "todo" }, note);
   else toDecide(app, rootId, seq, { question: a.question!.trim(), options: a.options ?? [], why: a.note.trim(), from: "评审负责人" }, note);
   return `已裁决 ${taskLabel(seq)}：${note.text.slice(3, 40)}。`;
@@ -868,7 +868,7 @@ export function settleTask(app: App, rootId: string, seq: number, a: { action: "
 
 /** The findings behind a review fix the assistant turned down: rejected, with its reason, as review-lead's would be. */
 function rejectFindings(app: App, t: CodeTask, why: string) {
-  for (const id of t.origin.findings ?? []) app.db.prepare("update review_findings set state = 'rejected', triage_note = ? where id = ?").run(`助手驳回：${truncate(why, 900)}`, id);
+  for (const id of t.origin.findings ?? []) run(app.db, "update review_findings set state = 'rejected', triage_note = ? where id = ?", `助手驳回：${truncate(why, 900)}`, id);
 }
 
 /** Tasks the assistant may add on its own to one delegation (what the requirement asked and nobody did). */

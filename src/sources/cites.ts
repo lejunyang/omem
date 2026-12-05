@@ -1,5 +1,5 @@
 import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
+import { all, one, run, stmt } from "../core/db.ts";
 import { now } from "../core/util.ts";
 import { recordSearchCites } from "../search/search-log.ts";
 
@@ -24,7 +24,7 @@ export function recordCites(app: App, text: string, ref: string, kind = "answer"
   for (const m of text.matchAll(/\bsrc:([A-Za-z0-9_-]+)/g)) ids.add(m[1]);
   if (!ids.size) return 0;
   const at = now();
-  const ins = app.db.prepare("insert or ignore into source_cites(source_id, ref, kind, at) select id, ?, ?, ? from sources where id = ?");
+  const ins = stmt(app.db, "insert or ignore into source_cites(source_id, ref, kind, at) select id, ?, ?, ? from sources where id = ?");
   let n = 0;
   for (const id of ids) n += Number(ins.run(ref, kind, at, id).changes);
   return n;

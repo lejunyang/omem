@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import type { App } from "../core/app.ts";
-import { all, tx } from "../core/db.ts";
+import { all, tx, stmt } from "../core/db.ts";
 import type { ImportBinding } from "./code.ts";
 import { sourceText } from "./store.ts";
 
@@ -207,7 +207,7 @@ export function resolveCodeRefs(app: App, spaceId: string): { resolved: number; 
     updates.push([t?.sourceId ?? null, t && !("module" in t) ? t.qname : null, r.rowid]);
   }
   tx(app.db, () => {
-    const st = app.db.prepare("update code_refs set to_source_id = ?, to_qname = ? where rowid = ?");
+    const st = stmt(app.db, "update code_refs set to_source_id = ?, to_qname = ? where rowid = ?");
     for (const u of updates) st.run(...u);
   });
   return { resolved, total };
