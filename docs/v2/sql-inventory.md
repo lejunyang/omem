@@ -2,21 +2,21 @@
 
 由 `node scripts/sql-inventory.ts` 生成。扫描 `src/`、`plugins/`、`packages/` 的非测试 TypeScript，不连接数据库。逐条 JSON 用 `--json <路径>` 导出，不提交。
 
-共 **5404** 个 SQL 执行点或迁移项，涉及 **479** 个文件；静态 **4783**（88.5%），动态 **621**（11.5%）。扫描 819 个文件。SQL 参数入口：`stmt`、`iterate`、`exec`、`sqliteAll`、`sqliteOne`、`sqliteRun`、`sqliteExec`、`all`、`one`、`run`。
+共 **5408** 个 SQL 执行点或迁移项，涉及 **479** 个文件；静态 **4785**（88.5%），动态 **623**（11.5%）。扫描 819 个文件。SQL 参数入口：`stmt`、`iterate`、`exec`、`sqliteAll`、`sqliteOne`、`sqliteRun`、`sqliteExec`、`all`、`one`、`run`。
 
 执行点按调用位置和迁移数组元素计，不按运行次数，也不把一个 exec/迁移里的多条 SQL 拆开。变量传入即算动态，即使能追到字符串初始化；插值统一记为 `${…}`，额外保留可见静态片段。
 
-方言基线按来源计数：共 **5325** 个像 SQL 的字符串或模板字面量，涉及 **487** 个文件。每种写法在同一个字面量内只计一次，同一来源被多个执行点使用也只计一次；不同位置的相同文本分别计数。数组元素、push、join、对象字段和函数返回值中的 SQL 片段均在自身位置识别，不依赖执行点追踪。
+方言基线按来源计数：共 **5330** 个像 SQL 的字符串或模板字面量，涉及 **487** 个文件。每种写法在同一个字面量内只计一次，同一来源被多个执行点使用也只计一次；不同位置的相同文本分别计数。数组元素、push、join、对象字段和函数返回值中的 SQL 片段均在自身位置识别，不依赖执行点追踪。
 
 直接 prepare/exec 包含 db.ts 内的参数转发和迁移派发。SQL 参数还沿自定义转发函数追到调用方，带 sql 的类型化任务对象也纳入清点，因此同一执行链可以有多个位置。嵌入的 node:sqlite 子进程脚本另经 AST 扫描，标记 embedded；迁移的 map/join 保留生成模板而不执行代码。
 
-静态、无已识别方言且为 DML 的“只换占位符”候选 **3330**（61.6%）。这是语法筛选估计，类型、排序和数据库语义仍需目标库预编译与回归；动态语句不会被判为完全标准。
+静态、无已识别方言且为 DML 的“只换占位符”候选 **3331**（61.6%）。这是语法筛选估计，类型、排序和数据库语义仍需目标库预编译与回归；动态语句不会被判为完全标准。
 
 ## 按顶层目录
 
 | 目录 | 语句 | 静态 | 动态 | 文件 |
 | --- | ---: | ---: | ---: | ---: |
-| src | 5404 | 4783 | 621 | 479 |
+| src | 5408 | 4785 | 623 | 479 |
 | plugins | 0 | 0 | 0 | 0 |
 | packages | 0 | 0 | 0 | 0 |
 
@@ -28,7 +28,7 @@
 | --- | ---: | ---: | --- |
 | json | 33 | 27 | `src/flows/engine.ts` (3)、`src/agents/credential-wait.ts` (2)、`src/agents/runs.ts` (2)、`src/core/db.ts` (2)、`src/sources/work.ts` (2) |
 | json_extract | 692 | 245 | `src/core/db.ts` (40)、`src/agents/tools.ts` (25)、`src/agents/runs.ts` (17)、`src/agents/behavior-changes.ts` (15)、`src/agents/command-gate.ts` (15) |
-| json_each | 287 | 133 | `src/wiki/distill.ts` (14)、`src/search/search.ts` (8)、`src/sources/profiles.ts` (8)、`src/core/db.ts` (7)、`src/agents/conversation-review.ts` (6) |
+| json_each | 288 | 133 | `src/wiki/distill.ts` (14)、`src/search/search.ts` (8)、`src/sources/profiles.ts` (8)、`src/core/db.ts` (7)、`src/agents/conversation-review.ts` (6) |
 | json_tree | 0 | 0 | — |
 | json_group_array | 5 | 5 | `src/agents/turn-focus.ts` (1)、`src/core/db.ts` (1)、`src/core/shares.ts` (1)、`src/remote/grants.ts` (1)、`src/search/search-log.ts` (1) |
 | json_group_object | 1 | 1 | `src/insights/pairing.ts` (1) |
@@ -86,7 +86,7 @@
 | vacuum | 4 | 4 | `src/cli-main.ts` (1)、`src/core/pull-data.ts` (1)、`src/core/pull-snapshot.ts` (1)、`src/core/sqlite-file.ts` (1) |
 | indexed by | 60 | 21 | `src/search/embedding-index.ts` (14)、`src/agents/outcome-review.ts` (9)、`src/agents/reply-outcomes.ts` (4)、`src/agents/supervisor.ts` (4)、`src/wiki/distill.ts` (4) |
 | collate nocase | 3 | 2 | `src/search/browser-context-query.ts` (2)、`src/core/db.ts` (1) |
-| partial-index | 78 | 4 | `src/core/db.ts` (75)、`src/core/file-refs.ts` (1)、`src/plugins/hook-schema.ts` (1)、`src/situations/schema.ts` (1) |
+| partial-index | 79 | 4 | `src/core/db.ts` (76)、`src/core/file-refs.ts` (1)、`src/plugins/hook-schema.ts` (1)、`src/situations/schema.ts` (1) |
 | other-sqlite | 98 | 44 | `src/core/db.ts` (22)、`src/core/pull-snapshot.ts` (7)、`src/core/file-refs.ts` (5)、`src/core/storage-scan.ts` (4)、`src/core/media.ts` (3) |
 
 ## 动态语句按文件排行（前 30）
@@ -128,7 +128,7 @@
 
 | 文件 | 行 | 函数 | 嵌入脚本 |
 | --- | ---: | --- | --- |
-| src/core/db.ts | 3127 | openSqliteFile | 否 |
+| src/core/db.ts | 3129 | openSqliteFile | 否 |
 | src/core/pull-snapshot.ts | 34 | 模块顶层 | 是 |
 | src/core/pull-snapshot.ts | 68 | 模块顶层 | 是 |
 | src/core/pull-snapshot.ts | 71 | 模块顶层 | 是 |
@@ -170,24 +170,24 @@
 | exec | 5 |
 | inTx | 4 |
 | iterate | 8 |
-| one | 2012 |
+| one | 2014 |
 | openDb | 9 |
 | openSqliteFile | 6 |
-| run | 1550 |
+| run | 1551 |
 | sqliteAll | 4 |
 | sqliteExec | 7 |
 | sqliteFunction | 2 |
 | sqliteOne | 6 |
 | sqliteRun | 2 |
 | stmt | 41 |
-| tx | 133 |
+| tx | 134 |
 | withinTx | 78 |
 
 ### 显式例外
 
 无。快照子进程的三处连接属于专用模块内的嵌入脚本，保留原样。
 
-## 迁移中的 DDL（243 项迁移）
+## 迁移中的 DDL（244 项迁移）
 
 一项迁移可同时包含 DDL 和数据搬迁。下表列迁移项中已展开的写法，包含表达式索引、触发器体和生成模板；条数按迁移项计。经对象字段或任意函数返回值拼入的片段可能未展开，其方言仍在来源字面量表和基线中计数。
 
@@ -218,7 +218,7 @@
 | create trigger | 15 | 40, 60, 65, 86, 99, 110, 148, 168, 180, 184, 205, 214, 237, 240, 241 |
 | create view | 4 | 148, 149, 180, 194 |
 | collate nocase | 1 | 204 |
-| partial-index | 78 | 12, 35, 37, 40, 48, 52, 53, 60, 64, 67, 70, 73, 75, 93, 94, 95, 96, 98, 100, 104, 105, 110, 111, 112, 116, 140, 144, 145, 146, 148, 152, 153, 154, 157, 159, 160, 161, 162, 163, 164, 166, 167, 169, 170, 171, 172, 174, 175, 177, 178, 180, 184, 185, 188, 193, 195, 196, 197, 198, 199, 202, 204, 207, 208, 209, 213, 214, 215, 216, 217, 220, 224, 229, 230, 233, 234, 238, 240 |
+| partial-index | 79 | 12, 35, 37, 40, 48, 52, 53, 60, 64, 67, 70, 73, 75, 93, 94, 95, 96, 98, 100, 104, 105, 110, 111, 112, 116, 140, 144, 145, 146, 148, 152, 153, 154, 157, 159, 160, 161, 162, 163, 164, 166, 167, 169, 170, 171, 172, 174, 175, 177, 178, 180, 184, 185, 188, 193, 195, 196, 197, 198, 199, 202, 204, 207, 208, 209, 213, 214, 215, 216, 217, 220, 224, 229, 230, 233, 234, 238, 240, 244 |
 | other-sqlite | 20 | 16, 20, 22, 27, 29, 33, 34, 40, 59, 60, 63, 65, 102, 115, 117, 149, 154, 205, 230, 240 |
 
 ## 覆盖范围

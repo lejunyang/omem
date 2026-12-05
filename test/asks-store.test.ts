@@ -6,8 +6,9 @@ import { all, one, run } from "../src/core/db.ts";
 import { cleanAsks } from "../src/search/asks.ts";
 import { rebuildAsksIndexBatch } from "../src/search/asks-index.ts";
 import { search } from "../src/search/search.ts";
-import { parsePage, readPage, writePage } from "../src/wiki/store.ts";
+import { addPageAsks, parsePage, readPage, replacePageAsks, serializePage, syncWiki, writePage } from "../src/wiki/store.ts";
 import { getMemory, remember, supersede, updateMemoryText } from "../src/memory/store.ts";
+import { upsertSource } from "../src/sources/store.ts";
 
 const opts = { commit: false };
 describe("retrieval questions in storage", () => {
@@ -41,6 +42,30 @@ describe("retrieval questions in storage", () => {
     expect(next.tags).toEqual(m.tags);
     expect(supersede(app, next.id, { content: "新的步骤", asks: [] }).asks).toEqual([]);
     expect(updateMemoryText(app, m.id, { asks: ["按钮按下毫无反应"] }).asks).toEqual(["按钮按下毫无反应"]);
+    app.db.close();
+  });
+
+  it.each([{ name: "replacePageAsks", saveAsks: replacePageAsks }, { name: "addPageAsks", saveAsks: addPageAsks }])("keeps unsynced file edits discoverable after $name", ({ saveAsks }) => {
+    const app = testApp();
+    const oldSource = upsertSource(app, { spaceId: "personal", kind: "note", uri: "old-protocol", title: "旧协议", text: "旧声明" });
+    const newSource = upsertSource(app, { spaceId: "personal", kind: "note", uri: "new-protocol", title: "新协议", text: "新声明" });
+    const page = writePage(app, "personal", "guide", { meta: { title: "旧协议", summary: "旧摘要", aliases: ["old-guide"] }, body: `旧正文 [[old-target]] [依据](src:${oldSource.id}#L1-L1)` }, opts);
+    saveAsks(app, "personal", page.slug, ["如何核对协议版本"]);
+    expect(syncWiki(app, "personal").indexed).toBe(0);
+    const before = one<{ hash: string }>(app.db, "select hash from pages where id=?", page.id)!;
+    const edited = {
+      meta: { ...readPage(app, "personal", page.slug).meta, title: "新协议", summary: "新摘要", aliases: ["new-guide"] },
+      body: `新正文 [[new-target]] [依据](src:${newSource.id}#L1-L1)\n`,
+    };
+    writeFileSync(join(app.libraryDir, "personal/wiki/guide.md"), serializePage(edited.meta, edited.body));
+    const saved = saveAsks(app, "personal", page.slug, ["更新后的协议怎么检查"]);
+    expect(one(app.db, "select hash from pages where id=?", page.id)).toEqual(before);
+    expect(syncWiki(app, "personal").indexed).toBe(1);
+    expect(one(app.db, "select title,summary,body,asks from pages where id=?", page.id)).toEqual({ title: "新协议", summary: "新摘要", body: edited.body, asks: JSON.stringify(saved.meta.asks) });
+    expect(all(app.db, "select to_id from page_links where from_id=?", page.id)).toEqual([{ to_id: "personal/new-target" }]);
+    expect(all(app.db, "select source_id from page_cites where page_id=?", page.id)).toEqual([{ source_id: newSource.id }]);
+    expect(all(app.db, "select alias from page_aliases where space_id='personal' and slug=?", page.slug)).toEqual([{ alias: "new-guide" }]);
+    expect(syncWiki(app, "personal").indexed).toBe(0);
     app.db.close();
   });
 
