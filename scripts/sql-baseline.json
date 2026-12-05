@@ -77,7 +77,7 @@
       }
     },
     "dynamic": {
-      "count": 609,
+      "count": 611,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -104,6 +104,7 @@
         "src/agents/live-progress.ts": 1,
         "src/agents/long-tasks.ts": 2,
         "src/agents/owner-now.ts": 3,
+        "src/agents/pair-notes.ts": 1,
         "src/agents/peer-agent.ts": 2,
         "src/agents/proactive.ts": 1,
         "src/agents/profile-jobs.ts": 6,
@@ -196,6 +197,7 @@
         "src/flows/reconcile.ts": 5,
         "src/flows/review.ts": 2,
         "src/insights/insights.ts": 4,
+        "src/insights/pairing.ts": 1,
         "src/insights/search-funnel.ts": 5,
         "src/items/assigned-sweep.ts": 5,
         "src/items/auto-cases.ts": 1,
@@ -282,7 +284,7 @@
       }
     },
     "json": {
-      "count": 32,
+      "count": 33,
       "files": {
         "src/agents/agent-work.ts": 1,
         "src/agents/asks.ts": 1,
@@ -294,6 +296,7 @@
         "src/agents/home.ts": 1,
         "src/agents/long-tasks.ts": 1,
         "src/agents/own-run.ts": 1,
+        "src/agents/pair-scout.ts": 1,
         "src/agents/review-fix.ts": 1,
         "src/agents/runner.ts": 1,
         "src/agents/runs.ts": 2,
@@ -313,7 +316,7 @@
       }
     },
     "json_extract": {
-      "count": 690,
+      "count": 692,
       "files": {
         "src/agents/agent-work.ts": 6,
         "src/agents/ai-policy.ts": 1,
@@ -366,6 +369,7 @@
         "src/agents/meeting-outcomes.ts": 1,
         "src/agents/outcome-review.ts": 2,
         "src/agents/owner-now.ts": 3,
+        "src/agents/pair-scout.ts": 1,
         "src/agents/peer-agent.ts": 1,
         "src/agents/peer-code.ts": 1,
         "src/agents/peer-work.ts": 3,
@@ -483,6 +487,7 @@
         "src/flows/takeover.ts": 2,
         "src/insights/insights.ts": 4,
         "src/insights/learning-digest.ts": 2,
+        "src/insights/pairing.ts": 1,
         "src/insights/search-funnel.ts": 1,
         "src/items/assigned-sweep.ts": 5,
         "src/items/auto.ts": 3,
@@ -561,7 +566,7 @@
       }
     },
     "json_each": {
-      "count": 283,
+      "count": 287,
       "files": {
         "src/agents/agent-work.ts": 1,
         "src/agents/artifacts.ts": 1,
@@ -580,6 +585,7 @@
         "src/agents/jobs.ts": 3,
         "src/agents/live-progress.ts": 1,
         "src/agents/outcome-review.ts": 5,
+        "src/agents/pair-notes.ts": 4,
         "src/agents/probe.ts": 1,
         "src/agents/progress-evidence.ts": 1,
         "src/agents/progress-runs.ts": 2,
@@ -712,8 +718,10 @@
       }
     },
     "json_group_object": {
-      "count": 0,
-      "files": {}
+      "count": 1,
+      "files": {
+        "src/insights/pairing.ts": 1
+      }
     },
     "json_object": {
       "count": 7,
@@ -736,7 +744,7 @@
       }
     },
     "json_set": {
-      "count": 82,
+      "count": 83,
       "files": {
         "src/agents/agent-work.ts": 1,
         "src/agents/asks.ts": 2,
@@ -749,6 +757,7 @@
         "src/agents/front-separate.ts": 1,
         "src/agents/home.ts": 1,
         "src/agents/inbox.ts": 1,
+        "src/agents/pair-scout.ts": 1,
         "src/agents/review-fix.ts": 1,
         "src/agents/runner.ts": 1,
         "src/agents/runs.ts": 3,
@@ -823,7 +832,7 @@
       }
     },
     "json_type": {
-      "count": 25,
+      "count": 26,
       "files": {
         "src/agents/ai-policy.ts": 1,
         "src/agents/behavior-changes.ts": 2,
@@ -838,6 +847,7 @@
         "src/core/pull-repos.ts": 1,
         "src/core/storage-scan.ts": 1,
         "src/evals/cases.ts": 1,
+        "src/insights/pairing.ts": 1,
         "src/mocks/conversation.ts": 1,
         "src/mocks/sites.ts": 1,
         "src/remote/browser-bridge-gate.ts": 1,
@@ -1436,7 +1446,7 @@
       }
     },
     "indexed by": {
-      "count": 59,
+      "count": 60,
       "files": {
         "src/agents/code-auto-follow.ts": 1,
         "src/agents/credentials.ts": 2,
@@ -1450,6 +1460,7 @@
         "src/agents/supervisor.ts": 4,
         "src/core/notify-outcome.ts": 1,
         "src/insights/insights.ts": 2,
+        "src/insights/pairing.ts": 1,
         "src/insights/search-funnel.ts": 1,
         "src/memory/passive.ts": 1,
         "src/mocks/sites.ts": 1,
