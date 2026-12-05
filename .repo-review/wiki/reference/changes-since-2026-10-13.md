@@ -7,9 +7,11 @@ updated: 2026-12-05
 
 ## 设备合并插件设置也检查上报地址（2026-12-05）
 
-从另一台设备合并 `_settings` 后，宿主在数据库事务提交后比较已加载插件的本人接收地址。地址改变写审计，已打开的内容级别授权同时关闭并通知本人重新查看；其他级别保留授权。重复拉取不重复通知，成员设置、旧记录、预演及事务回滚不触发撤回。
+从另一台设备合并 `_settings` 时，宿主只解析内置、数据和链接目录的插件清单，不执行插件代码或播种空间。事务提交后比较本人的接收地址，地址改变写审计，已打开的内容级别授权同时关闭并通知本人重新查看；其他级别保留授权。重复拉取不重复通知，成员设置、旧记录、预演及回滚不触发撤回。
 
-先读 `src/core/pull.ts` 和 `src/plugins/telemetry-destinations.ts`。`test/plugin-telemetry-pull.test.ts` 用临时库与假插件验证地址变化、持久化撤权和上述边界；规则见 `docs/v2/plugin-telemetry.md`，验收见 `docs/v2/acceptance.md`。
+服务运行时，CLI 合并后调用本人专用的授权刷新接口；服务读入配置里的撤回结果后，命令才报告合并完成。后续事件与排队内容批按新授权裁剪。
+
+先读 `src/core/pull.ts`、`src/plugins/registry.ts`、`src/cli-main.ts` 和 `src/plugins/http.ts`。`test/plugin-telemetry-pull.test.ts` 用临时库、假插件和真实 CLI 验证两种服务状态、清单发现、授权同步及上述边界；规则见 `docs/v2/plugin-telemetry.md`，验收见 `docs/v2/acceptance.md`。
 
 ## 内置运行数据导出 telemetryexport（2026-12-05）
 

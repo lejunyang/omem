@@ -1,5 +1,5 @@
 import { telemetryGrant } from "./telemetry-schema.ts";
-import { saveConfig } from "../core/config.ts";
+import { loadConfig, saveConfig } from "../core/config.ts";
 import { audit } from "../auth/permissions.ts";
 import { describeTelemetry } from "./telemetry.ts";
 import { createReadStream, existsSync, statSync } from "node:fs";
@@ -80,6 +80,11 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   });
   server.get("/api/plugins/pack", async () => packChoices(app));
   server.post("/api/plugins/pack", async (req) => packPlugin(app, parse(packSchema, req.body)));
+  // CLI pulls save revocations on disk; the running service must apply them before the command returns.
+  server.post("/api/plugins/telemetry/reload", async () => {
+    app.config.plugins.telemetry = loadConfig(app.home).plugins.telemetry;
+    return { ok: true };
+  });
   server.put("/api/plugins/:id/telemetry", async req => {
     const p = plugin(req), id = p.manifest.id;
     const declared = p.manifest.permissions.telemetry;
