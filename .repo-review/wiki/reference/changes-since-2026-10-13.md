@@ -9,6 +9,15 @@ updated: 2026-12-06
 
 评审为了和编码错开模型族，会从轮换或候选里挑另一个模型（`review-chain.ts` 的 `crossFamilyExecution`）。原来照搬那一项写的思考强度，换到的模型检测结果里没有这一档时，运行在开始前就被拒（“思考强度 high 不适用于该模型”），评审项自动重试一次仍失败。现在按这个模型检测到的档位核对：没有这一档、或检测到它一档都没有时用模型默认。没检测过的照旧。回归在 `test/review-cross-family.test.ts`。
 
+## 2026-12-06：Pair 四种的网页（设置、回答小字、运行页、数据页）
+
+- **一张设置卡**：设置 → 自检与复盘 的 Pair 卡（`set-pairing`）先选关 / 省 / 稳 / 自定义，再列帮查、交卷检查、盯着、双答各一行开关，细项折在每行下面。固定档时帮查和检查的开关只显示由档决定，盯着和双答不在任何档里，只在自定义可开。前三种链到 Agent 页的 `pair-scout` / `pair-checker` / `pair-watcher`，双答的第二答 AI 在细项里选（自动、AI 组、指定一个）。
+- **保存**：每次带整个 `pairing` 和明确的 `preset`（`web/src/lib/pairing.ts` 的 `pairingChange`）；`test/web-pairing.test.ts` 把请求过一遍 `settingsPatch` 和配置校验，核对档位与开关。
+- **回答小字**：用消息 `meta.pairing.line`（服务端 `pairingLine` 拼的），旧消息网页照同样规则拼，测试逐例比对。只有一种出声时链到那个 Pair 运行，几种同时出声链到主轮；任一 Pair 子运行结束时问答页重读消息。补答消息标“Pair 之后补的”或“Pair 复核后的更正”。
+- **运行页**：`PairCheckSummary`（五项、缺口、依据、要紧程度、补答结果）、`PairWatchSummary`（第几次、信号、结论、建议、送达、本人选择）、`PairDoubleSummary`（结果、五个数、第二答 AI、等待，主轮 / 第二答 / 合成互链）；“后续任务”里每种 Pair 子运行写中文名，合成写“Pair 双答合成”。
+- **数据页**：`PairingInsights` 改成“Pair”一块，帮查、交卷检查、盯着、双答各一部分，用量缺报单列。
+- **名称**：网页从 `/api/pairing/display` 取名称，取不到用同一套默认值（测试核对与 `PAIR_LABELS` 一致）。演示数据（`scripts/doc-screens.ts`）加了检查、盯着、双答的对话和月度统计，新截图 `runs-pair-check`、`runs-pair-watch`、`runs-pair-double`。
+
 ## 2026-12-06：Pair 云端第二答按目录校验严格模型与强度
 
 - **请求前校验**：豆包 OpenAPI 构造请求前检查 `strictSelection`。严格模型不存在或目录不支持指定强度时直接报错，普通调用仍省略不支持的强度。
