@@ -118,7 +118,12 @@ export function candidateProfiles(app: App, left?: string[], userId?: string): (
   const candidates = routingCandidates(app);
   return candidates.flatMap((c) => {
     const p = specs.find((x) => x.id === c.profile);
-    if (!p || !usable.has(p.id)) return [];
+    if (!p) return [];
+    if (!usable.has(p.id)) {
+      const why = p.transport === "doubao" ? backendEligibilityReason(app, p, { userId }) : undefined;
+      if (why) left?.push(`${label({ profile: p.id, model: c.model || p.model, effort: c.effort || p.effort })}：${why}`);
+      return [];
+    }
     // An empty model or effort in the settings means the backend's own (not a model named "").
     const model = c.model || undefined;
     const out = { ...p, model: model ?? p.model, effort: c.effort || (model && model !== p.model ? undefined : p.effort), when: candidateWhen(candidates, c) };
@@ -167,10 +172,11 @@ export async function chooseAI(
   const current = label({ profile: o.current.id, model: o.current.model, effort: o.current.effort });
   const scope = "scope" in o ? o.scope : policyScope(app, o.scene === "conversation" ? "ask" : undefined, o.who);
   const rejected: string[] = [];
-  const accept = (p: AgentProfile) => {
-    const why = backendEligibilityReason(app, p, { userId: o.userId, classId: scope?.classId }) ?? policyReason(scope, p);
+  const rejectReason = (p: AgentProfile) => {
+    const why = backendEligibilityReason(app, p, { userId: o.userId, classId: scope?.classId }) ?? policyReason(scope, p)
+      ?? (o.accepts && !o.accepts(p) ? "本次任务需要 omem 工具" : undefined);
     if (why) rejected.push(label(pickOf(p)) + "（" + why + "）");
-    return !why && (!o.accepts || o.accepts(p));
+    return why;
   };
   const record = (x: Omit<ChoiceRecord, "scene" | "current">) => o.onRecord?.({ scene: o.scene, current, ai: pickOf(o.current), ...(scope && { class: scope.classId, scope: scope.groups.map(g => g.name), deny: scope.deny.map(d => d.selector), said: scope.said, excluded: [...new Set(rejected)] }), ...x });
   const skip = (reason: string) => {
@@ -180,10 +186,10 @@ export async function chooseAI(
   const configuredGroups = scope && !scope.use.length ? unrestrictedGroups(app, scope, o.current) : [];
   if (scope && (scope.use.length || scope.deny.length || scope.order === "fixed" || configuredGroups.length || ["coding", "review"].includes(scope.classId))) {
     const candidates = [o.current, ...candidateProfiles(app, undefined, o.userId)];
-    candidates.forEach(accept);
+    candidates.forEach(rejectReason);
     const catalog = allProfiles(app.config);
     const member = o.userId && isAiMember(app, o.userId) ? o.userId : undefined;
-    const usable = (p: AgentProfile) => accept(p) && (!member || memberAccountPlan(app, member, p).kind === "ready");
+    const usable = (p: AgentProfile) => !rejectReason(p) && (!member || memberAccountPlan(app, member, p).kind === "ready");
     const choose = scope.order === "choose" && !["coding", "review"].includes(scope.classId)
       && r.automatic && (scope.use.length > 0 || r.choose[o.scene] !== "off");
     const eligible = (scope.use.length ? scope.groups : choose ? configuredGroups : []).flatMap(g => {
@@ -235,8 +241,9 @@ export async function chooseAI(
   };
   const others = candidateProfiles(app, left, o.userId).filter((c) => {
     if (same({ profile: c.id, model: c.model, effort: c.effort })) return false;
-    if (!accept(c)) {
-      left.push(`${c.id}：本次任务需要 omem 工具`);
+    const rejectedFor = rejectReason(c);
+    if (rejectedFor) {
+      left.push(`${label(pickOf(c))}：${rejectedFor}`);
       return false;
     }
     const plan = member ? memberAccountPlan(app, member, c) : null;
@@ -253,11 +260,9 @@ export async function chooseAI(
   }
   const strip = ({ when: _, ...p }: AgentProfile & { when: string }) => p as AgentProfile;
   const opts: Record<string, { pick: AiPick | null; profile: AgentProfile; text: string }> = {};
-  if (accept(o.current)) opts.keep = { pick: null, profile: o.current, text: `按原来的设置用 ${current}（${status(o.current)}）` };
-  if (o.accepts && !o.accepts(o.current)) {
-    delete opts.keep;
-    left.push(`${current}：本次任务需要 omem 工具`);
-  }
+  const currentReason = rejectReason(o.current);
+  if (currentReason) left.push(`${current}：${currentReason}`);
+  else opts.keep = { pick: null, profile: o.current, text: `按原来的设置用 ${current}（${status(o.current)}）` };
   others.forEach((c, i) => {
     opts[`c${i + 1}`] = { pick: { profile: c.id, model: c.model, effort: c.effort }, profile: strip(c), text: `${label({ profile: c.id, model: c.model, effort: c.effort })}：${c.when}（${status(c)}）` };
   });
