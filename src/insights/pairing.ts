@@ -93,5 +93,5 @@ export async function pairingInsights(app: App, from: string, to: string) {
     notes: { total: r.total, accepted: r.accepted, adopted: r.adopted, adoptionRate: r.accepted ? r.adopted / r.accepted : null, states },
     hold: { rounds: r.holdRounds, medianMs: r.medianMs, maxMs: r.maxMs },
     usage: { input: r.inputTokens, output: r.outputTokens, cached: r.cachedTokens, reported: r.reported, missing: r.missing },
-    retentionDays: 90, note: "按普通回答轮的开始日期计；采纳指打开、引用或补答改变回答，分母为接收的提醒。仅列同期数量，不作因果结论。提醒与清单保留 90 天；通过率、缺口分布和改答比例只统计仍有完整记录的检查，不把失败或缺记录当作通过。" };
+    retentionDays: 90, note: "按普通回答轮的开始日期计；采纳指打开、引用或补答改变回答，分母为接收的提醒。仅列同期数量，不作因果结论。提醒与清单保留 90 天；通过率以仍留有五项完整清单的检查为分母；缺口与改答按留存清单统计。失败或缺记录不当作通过。" };
 }
