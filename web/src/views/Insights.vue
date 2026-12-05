@@ -19,6 +19,7 @@ import ServiceHealth from "../components/ServiceHealth.vue";
 import MetricFiles from "../components/MetricFiles.vue";
 import InsightDrawer from "../components/InsightDrawer.vue";
 import SearchFunnel from "../components/SearchFunnel.vue";
+import PairingInsights from "../components/PairingInsights.vue";
 import type { ChartSpec, MetricItem } from "@omem-ai/plugin-sdk/charts";
 import { dayKey, fmt, fromWallDate, timeZone } from "../lib/time";
 import { state } from "../store";
@@ -391,6 +392,10 @@ const answered = computed(() => allMetrics.value.find(m => m.key === "shield:ans
                 </details>
               </div>
             </template>
+          </div>
+          <!-- 搭档 · 帮查 has its own interface, only the owner's (GET /api/insights/pairing). -->
+          <div v-if="c.id === 'answers' && data.owner !== false" class="sec">
+            <PairingInsights :from="data.from" :to="data.to" />
           </div>
           <div v-if="c.id === 'notify'" class="sec notify-effect">
             <NotifyEffect />
