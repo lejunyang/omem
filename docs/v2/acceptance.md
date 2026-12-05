@@ -93,6 +93,12 @@
 4. `node scripts/sql-pg-diff.ts`：默认三个模块及 JSON 读边界夹具，录制文件、快照、CSV 都在系统临时目录。两库在同一终态快照上执行，报告不同读 SQL、调用次数、五类结果和语义规则覆盖；写回放留后续。
 5. 检查报告的 rowid、输出列名、JSON 数值条件与聚合差异，按报告建议处理；范围外的表/能力另列。禁止在常驻服务开启 `OMEM_SQL_RECORD_RESULTS`。结束后本次 PostgreSQL 和临时目录全部消失。
 
+## 数据库通用化第三轮：总报告复验（2026-12-06）
+
+1. `node scripts/sql-pg-check.ts --record <临时录制文件> --json <临时逐条结果>`：基线安装零错误，静态 PG 错误为 0；动态覆盖的新分母与位置/骨架确认分开记录。按未覆盖点逐项说明测试没跑、分支没走到或没有测试；动态覆盖目标大于 80%。
+2. `node scripts/sql-pg-diff.ts`：五类调用互斥，规则计数可重叠；返回列形状继续算不同，不能用删 rowid/小写列名把主统计改成通过。报告保留 JSON 数字文本、聚合标量类型和空聚合例子。
+3. 对照第二轮 4,525 编译通过、1,035 语义提醒和 202/573 动态覆盖，记录第三轮真实数字。后续预算、写差分分段、同步驱动代价和 MySQL 独立检查见 external-services.md。
+
 ## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
 
 1. `node scripts/sql-pg-schema.ts` 生成 `schema/postgres/baseline.sql`、`compat.sql`、`deferred.json`；从完整迁移后的 SQLite 元数据读取，不重放 PostgreSQL 历史迁移。
