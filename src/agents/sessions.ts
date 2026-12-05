@@ -978,12 +978,14 @@ ${WAKE_NOTE}`
       if (curPrep.isolation.note) emit({ type: "status", text: curPrep.isolation.note });
       if (used.transport !== "acp") {
         beginPrompt();
+        rememberTurn(true, curPrep);
         const r = await runBackend(
           app,
           used,
           {
             cwd: curPrep.cwd,
             runId: ctx.run.id,
+            hostSlot,
             userId, guest: guestTurn,
             capabilities: curPrep.capabilities,
             strictSelection,
