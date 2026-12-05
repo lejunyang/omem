@@ -72,7 +72,7 @@ const commands: Record<string, Command> = {
     ].join("\n") : [
         "/<后端或组名> [模型] [强度] [任务] — 换 AI。后端名、启动命令名、你加的别名都能当命令。",
         "**会话**",
-        ...["new", "topic", "status", "stop", "sessions", "resume", "link", "summary", "compact", "搭档"].map(line),
+        ...["new", "topic", "status", "stop", "sessions", "resume", "link", "summary", "compact", PAIR_COMMAND_ALIASES.name].map(line),
         "",
         "**路由**",
         ...["space", "agent", "model", "ai", "as", "agents", "skills", "approve", "mode", "idle", "watch"].map(line),

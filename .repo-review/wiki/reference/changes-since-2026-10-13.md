@@ -5,6 +5,11 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：搭档第二期清单检查共用一次补答
+
+从 `src/agents/pair-scout.ts` 的 `startReader` 与 `finishPairAnswer` 读起：检查在答案生成后起，和帮查共享进展、停止、发送回执及一次 `pair-followup`。任一先拦时等待取较长上限，包含补答；先发后补只在 must 或晚到提醒需要时排补答。`roles/pair-checker.md` 用固定五项清单，`pair_verdict` 只给该角色；`pair-checks.ts` 记录各项、依据、严重程度和是否改答，新增本机表保留 90 天。短回答、主动不回、关闭及成员渠道限制均在入口处理。
+
+
 ## 2026-12-05：搭档检查配置、预设和会话命令
 
 先从 `src/core/config.ts` 的 `pairingSchema` 读起，再看 `src/auth/settings-sections.ts` 的部分保存规则和 `src/agents/commands.ts`。新增检查设置、关/省/稳/自定义；旧配置按开关推导，改变预设的请求优先；旧网页回传未变预设并改开关时重新推导。会话可独立开检查、选发法或切预设。宿主展示名称集中到 `src/agents/pair-labels.ts`，飞书小字使用同一入口。

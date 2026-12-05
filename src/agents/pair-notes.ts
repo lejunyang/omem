@@ -8,6 +8,8 @@ import { readPage } from "../wiki/store.ts";
 import { observeSearchRun } from "../search/search-log.ts";
 import { trackLiveProgress } from "./live-progress.ts";
 import { queueRunSteering } from "./steer.ts";
+import { prunePairChecks } from "./pair-checks.ts";
+import { PAIR_LABELS } from "./pair-labels.ts";
 
 export type PairNote = { id: string; at: string; run_id: string; scout_run_id: string; conversation_id: string; ref: string; why: string;
   state: "delivered" | "late" | "seen" | "dropped"; delivered_at: string | null; opened: number; cited: number; changed: number };
@@ -25,11 +27,11 @@ export function openPairRecord(app: App, binding: PairBinding): PairRecord {
     search(query) { rec.queries.push(query.slice(0, 500)); if (rec.queries.length > 10) rec.queries.shift(); },
     open(refs) {
       for (const ref of refs) rec.opened.add(ref);
-      run(app.db, "update pair_notes set opened=1 where run_id=? and delivered_at is not null and ref in (select value from json_each(?))", binding.runId, JSON.stringify(refs));
+      if (rec.maxNotes) run(app.db, "update pair_notes set opened=1 where run_id=? and delivered_at is not null and ref in (select value from json_each(?))", binding.runId, JSON.stringify(refs));
     },
     cite(refs) {
       for (const ref of refs) rec.cited.add(ref);
-      run(app.db, "update pair_notes set cited=1 where run_id=? and delivered_at is not null and ref in (select value from json_each(?))", binding.runId, JSON.stringify(refs));
+      if (rec.maxNotes) run(app.db, "update pair_notes set cited=1 where run_id=? and delivered_at is not null and ref in (select value from json_each(?))", binding.runId, JSON.stringify(refs));
     },
   });
   map.set(binding.scoutRunId, rec);
@@ -53,16 +55,17 @@ export function closePairRecord(app: App, rec: PairRecord) {
   rec.closed = true;
   rec.unsubscribe();
   rec.progress.close();
-  records.get(app)?.delete(rec.scoutRunId);
+  for (const [id, r] of records.get(app) ?? []) if (r === rec) records.get(app)!.delete(id);
 }
-export function pairToolRecord(ctx: { app: App; runId: string | null; userId?: string; role?: string }) {
+export function bindPairReader(app: App, rec: PairRecord, runId: string) { records.get(app)!.set(runId, rec); }
+export function pairToolRecord(ctx: { app: App; runId: string | null; userId?: string; role?: string }, role?: "pair-scout" | "pair-checker") {
   const rec = ctx.runId && records.get(ctx.app)?.get(ctx.runId);
-  if (ctx.role !== "pair-scout" || !rec || rec.closed || rec.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只有本轮帮查搭档可以交提醒或读进展");
+  if (!(role ? ctx.role === role : ctx.role === "pair-scout" || ctx.role === "pair-checker") || !rec || rec.closed || rec.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, `只有本轮${PAIR_LABELS.name}可以交结果或读进展`);
   return rec;
 }
 export const pairNotes = (app: App, runId: string) => all<PairNote>(app.db, "select * from pair_notes where run_id=? order by at limit 64", runId);
 export function pairProgress(app: App, rec: PairRecord) {
-  return { queries: [...rec.queries], opened: [...rec.opened], cited: [...rec.cited], ...rec.progress.read(), notes: pairNotes(app, rec.runId) };
+  return { queries: [...rec.queries], opened: [...rec.opened], cited: [...rec.cited], ...rec.progress.read(), notes: rec.maxNotes ? pairNotes(app, rec.runId) : [] };
 }
 
 async function checkedRef(app: App, rec: PairRecord, raw: string) {
@@ -102,7 +105,7 @@ export async function addPairNote(app: App, rec: PairRecord, input: { ref: strin
   if (state === "seen") return "干活的已经看过。";
   if (state === "dropped") throw new HttpError(409, "本轮提醒已满，不再接收。" );
   if (rec.active) {
-    const text = `搭档查到可能相关的：${input.why}（${ref}）。供参考，用不上就不用。${input.quote ? `\n原文摘句：${input.quote}` : ""}`;
+    const text = `${PAIR_LABELS.name}查到可能相关的：${input.why}（${ref}）。供参考，用不上就不用。${input.quote ? `\n原文摘句：${input.quote}` : ""}`;
     rec.pending.push(queueRunSteering(app, rec.runId, text, () => {
       run(app.db, "update pair_notes set state='delivered',delivered_at=? where id=?", now(), id);
     }));
@@ -124,5 +127,6 @@ export function pairSummary(app: App, rec: PairRecord) {
     states: Object.fromEntries(["delivered", "late", "seen", "dropped"].map(s => [s, notes.filter(n => n.state === s).length])) };
 }
 export function prunePairNotes(app: App, at = Date.now()) {
+  prunePairChecks(app, at);
   return Number(run(app.db, "delete from pair_notes where id in (select id from pair_notes where at<? order by at limit 2000)", new Date(at - 90 * 86400_000).toISOString()).changes);
 }

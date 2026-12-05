@@ -277,6 +277,7 @@ export const roleNames = [
   "gatekeeper",
   "front-desk",
   "pair-scout",
+  "pair-checker",
   "guest",
   "review-business",
   "review-arch",
@@ -304,7 +305,7 @@ export type RoleName = (typeof roleNames)[number];
  * exactly one group (test/role-groups.test.ts); a new role goes into the group of its use.
  */
 export const roleGroups: readonly { id: string; title: string; roles: readonly RoleName[] }[] = [
-  { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "pair-scout", "gatekeeper", "guest", "first-look", "mention-triage", "summarizer", "tab-organizer"] },
+  { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "pair-scout", "pair-checker", "gatekeeper", "guest", "first-look", "mention-triage", "summarizer", "tab-organizer"] },
   { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-follow", "flow-reconcile", "commit-claim", "work-state", "supervisor"] },
   { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "designer", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "kb-scout", "note-reviewer"] },
@@ -335,7 +336,7 @@ export const roleGroupOf = (name: string) => roleGroups.find((g) => (g.roles as 
 export const upkeepRoles: ReadonlySet<string> = new Set<RoleName>([
   "ingest", "archivist", "archive-rule-writer", "wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "wiki-checker",
   "asks-writer", "dreamer", "curator", "triager", "distiller", "summarizer", "memory-reviewer", "note-reviewer", "memory-organizer", "skill-organizer", "item-follow", "coach",
-  "replay-judge", "eval-judge", "kb-scout", "req-splitter", "tutor", "work-state", "pair-scout",
+  "replay-judge", "eval-judge", "kb-scout", "req-splitter", "tutor", "work-state", "pair-scout", "pair-checker",
 ]);
 
 /**
