@@ -90,6 +90,8 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
 "coach": ["profile-review", 6890, 7002, 1757, 1704],
 "front-desk": ["front", 1593, 1593, 994, 994],
 "pair-scout": ["pair-scout", 4412, 4359, 1814, 1761],
+// 实测：五项清单角色只读核对，和帮查共用进展工具。
+"pair-checker": ["pair-check", 4603, 4550, 2005, 1952],
 "gatekeeper": ["guest", 3381, 3328, 2366, 2313],
 "guest": ["guest", 3960, 3907, 2056, 2003],
 "review-business": ["review", 4883, 4830, 2309, 2256],

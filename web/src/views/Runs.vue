@@ -446,7 +446,7 @@ const kindOptions = computed(() => [
         </section>
 
         <section v-if="detail.run.kind === 'pair-scout' && out.pairing" class="card pad block">
-          <div class="section-title">搭档提醒的去向</div>
+          <div class="section-title">Pair 提醒的去向</div>
           <PairScoutSummary :pairing="out.pairing" />
         </section>
         <section v-else-if="isPairMeta(out.pairing) && out.pairing.notes > 0" class="block">

@@ -3123,6 +3123,17 @@ export const migrations: readonly string[] = [
    create index distill_leads_kind_created on distill_leads(kind,created_at);
    create index distill_leads_kind_settled on distill_leads(kind,settled_at);
    create index search_log_hash_at on search_log(query_hash,at);`,
+  `create table pair_checks (
+    id text primary key, at text not null, run_id text not null, check_run_id text not null,
+    conversation_id text not null, item integer not null check(item between 1 and 5),
+    result text not null check(result in ('yes','no','na')), gap text not null, basis text not null,
+    severity text check(severity in ('must','minor')),
+    state text not null check(state in ('delivered','late','dropped','passed')),
+    delivered_at text, changed integer check(changed in (0,1)), unique(check_run_id,item)
+  );
+  create index pair_checks_run on pair_checks(run_id,item);
+  create index pair_checks_at on pair_checks(at);
+  create index pair_checks_check on pair_checks(check_run_id);`,
   `alter table session_cleanup add column user_id text not null default 'owner';`,
   `alter table session_cleanup add column reply_id text;
    alter table session_cleanup add column reply_run_id text;
