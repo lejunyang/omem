@@ -8,6 +8,8 @@ import { policyBackends, profilesFor } from "../src/agents/ai-policy.ts";
 import { acpCatalog } from "../src/agents/catalog.ts";
 import { pluginBackendSchema } from "../src/plugins/backends.ts";
 import { acquire, downReason, markDown, noteQueueAbandoned, outOfQuotaUntil, queueReport, releaseRun } from "../src/agents/capacity.ts";
+import { callTool } from "../src/agents/tools.ts";
+import { saveProbe } from "../src/agents/probe.ts";
 
 const reset = "2099-01-02T00:00:00.000Z";
 const fixture = { models: [{ id: "Sample-Pro", usage: { percent: 100, reset: Date.parse(reset) / 1000 } }, { id: "sample-small", usage: null }] };
@@ -47,6 +49,11 @@ describe("declarative quota adapter", () => {
       const view = quotaView(app, profile)!;
       expect(loadOf(app, profile)).toMatchObject({ loadPercent: 33, readAt: view.loadReadAt });
       expect(policyBackends(app).find(b => b.id === p.id)?.quota).toEqual(view);
+      saveProbe(app, p.id, { at: new Date().toISOString(), agent: "fake", models: [], efforts: [] });
+      const listing = await callTool({ app, actor: "agent", tools: new Set(["list_ai_backends"]), runId: null, spaceId: "personal", spaces: ["personal"] }, "list_ai_backends", { profile: p.id });
+      expect(listing.isError, listing.text).toBe(false);
+      const listed = JSON.parse(listing.text).backends.find((b: { id: string }) => b.id === p.id);
+      expect(listed.quota).toMatchObject({ soft: true, loads: [{ model: "sample-pro", loadPercent: 33 }], loadReadAt: view.loadReadAt, loadStale: false });
       const at = Date.parse(view.loadReadAt!);
       expect(loadOf(app, profile, at + 3 * 60_000)).toBeNull();
       expect(quotaView(app, profile, at + 3 * 60_000)).toMatchObject({ windows: [{ used: 100 }], loads: [{ loadPercent: null }], loadStale: true });
