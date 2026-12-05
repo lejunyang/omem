@@ -77,3 +77,12 @@ it("console 开关缺省为关，只有显式 true 才启用，读取不覆盖�
   await saveDiagnosticConsole(false);
   expect(await loadDiagnosticConsole()).toBe(false);
 });
+
+it("保存捕获的握手错误仍进报错缓冲，console 关闭也可见，伪造坏事件不入库", () => {
+  const { api, errors } = page(); api.setConsoleEnabled(false);
+  for (const detail of [null, "not-json", "x".repeat(5001), JSON.stringify({ stage: "execute", error: "伪造" }), JSON.stringify({ stage: "hook-state", error: "x".repeat(2001) })])
+    document.dispatchEvent(new CustomEvent("omem:gate-handshake-failure", { detail }));
+  expect(errors()).toEqual([]);
+  document.dispatchEvent(new CustomEvent("omem:gate-handshake-failure", { detail: JSON.stringify({ stage: "hook-state", error: "omem 扩展没响应，刷新页面后再试", action: "execute" }) }));
+  expect(errors()).toEqual([{ type: "error", at: expect.any(Number), message: "omem 握手失败（hook-state）：omem 扩展没响应，刷新页面后再试" }]);
+});
