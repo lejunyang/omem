@@ -245,8 +245,9 @@ export function settingsPatch(config: Config, body: unknown): Values {
       for (const part of ["scout", "check"] as const) {
         if (object(val[part])) merged[part] = { ...config.pairing[part], ...val[part] };
       }
-      // An explicit preset wins. Legacy clients changing switches infer an equivalent preset.
-      if (!Object.hasOwn(val, "preset") && ["scout", "check"].some(p => object(val[p]) && Object.hasOwn(val[p], "enabled"))) delete merged.preset;
+      // Old clients echo the saved pairing object, including a preset they do not understand.
+      const switchesChanged = (["scout", "check"] as const).some(p => object(val[p]) && typeof val[p].enabled === "boolean" && val[p].enabled !== config.pairing[p].enabled);
+      if ((!Object.hasOwn(val, "preset") || val.preset === config.pairing.preset) && switchesChanged) delete merged.preset;
       Object.assign(result, { pairing: merged });
       continue;
     }
