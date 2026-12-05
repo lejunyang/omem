@@ -31,7 +31,7 @@ it("requires a confirmed callback and an independently returned receipt", async 
   app.db.close();
 });
 
-it.each(["GET only", "stripped Authorization", "missing JSON", "missing receipt", "URL without arguments"])(
+it.each(["GET only", "stripped Authorization", "missing JSON", "URL without arguments"])(
   "rejects an incomplete probe (%s)", async limitation => {
     const app = testApp();
     app.config.webUrl = "https://8.8.8.8";
@@ -41,14 +41,25 @@ it.each(["GET only", "stripped Authorization", "missing JSON", "missing receipt"
       const { next } = probeReceipt(app, nonce, "GET", auth);
       const call = () => probeReceipt(app, next!.split("/").pop()!, auth ? "POST" : "GET",
         limitation === "stripped Authorization" ? undefined : auth, limitation === "missing JSON" || !auth ? {} : { probe: nonce });
-      if (limitation === "missing receipt") call();
-      else if (limitation !== "GET only") expect(call).toThrow();
+      if (limitation !== "GET only") expect(call).toThrow();
       return { text: "", agent: "test", stopReason: "end_turn" };
     });
     expect(probe.mode).toBe(false);
     expect(probe.reason).toMatch(/Authorization|JSON|回执/);
     app.db.close();
   });
+
+it("accepts a completed host callback even when the model omits the receipt", async () => {
+  const app = testApp();
+  app.config.webUrl = "https://8.8.8.8";
+  try {
+    const probe = await probeCloud(app, "doubao", async (_app, _p, req) => {
+      fakeCloudReceipt(app, req.prompt.match(/challenge\/([\w-]+)/)![1], "header");
+      return { text: "", agent: "test", stopReason: "end_turn" };
+    });
+    expect(probe.mode).toBe("header");
+  } finally { app.db.close(); }
+});
 
 it.each(["Bearer probe-wrong", ""])("rejects an incorrect Authorization value on the initial GET (%j)", async authorization => {
   const app = testApp();

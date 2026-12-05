@@ -81,6 +81,11 @@ export const manifestSchema = z.object({
   spaces: z.array(pluginSpaceSchema).default([]),
   agents: z.array(z.string().regex(SPEC)).default([]),
   skills: z.array(z.string()).default([]),
+  cloudIdentity: z.object({
+    command: z.string().trim().min(1).max(2000).regex(/^[^\r\n]+$/, "凭据命令须写在一行"),
+    authenticator: z.string().regex(/^[a-z][a-z0-9-]{1,80}$/),
+    commands: z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/)).max(50).optional(),
+  }).strict().optional(),
   rules: z.array(z.string().regex(SPEC)).default([]),
   /** Flow definitions (`flows/<id>.yaml`), added to the owner's flows when they have none of that id (contributions.ts). */
   flows: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/, "流程 id 只能用小写字母、数字和连字符，最长 48 字符")).default([]),
@@ -134,6 +139,8 @@ export const manifestSchema = z.object({
 }).refine((m) => Object.keys(m.mcp).every((n) => /^[a-z][a-z0-9-]{0,39}$/.test(`${m.id}-${n}`)), "MCP 服务加插件前缀后最多 40 个字符")
   .refine((m) => m.agents.every((n) => `${m.id}-${n}`.length <= 48), "档案加插件前缀后最多 48 个字符")
   .superRefine((m, ctx) => {
+    if (m.cloudIdentity && (!m.cloudIdentity.authenticator.startsWith(m.id + "-") || !m.permissions.authenticators.includes(m.cloudIdentity.authenticator)))
+      ctx.addIssue({ code: "custom", path: ["cloudIdentity", "authenticator"], message: "云端身份须由本插件声明的 authenticator 识别" });
     for (const entry of m.permissions.telemetry?.sendsTo ?? []) {
       if (!entry.startsWith("setting:")) continue;
       const field = m.settings.find(f => f.key === entry.slice(8));

@@ -205,3 +205,7 @@ export default function register(api) {
 ```
 
 清单加 `settings: [{ key: ownerId, label: 本人在这个平台上的 id, type: text }]`。渠道只能在 omem 进程里运行，信任并启用后才注册；不支持隔离模式。宿主管身份和会话，群里只回答 `addressed` 的消息；通知给平台身份 id 对应的私聊。停用或撤销信任后宿主注销发送器和通知 sink，旧 `receive` 失效，发送错误只记录。
+
+## 云端身份声明
+
+插件清单可声明 `cloudIdentity: { command, authenticator, commands? }`。`command` 是在云端沙箱输出凭据的一行命令；`authenticator` 必须属于本插件且列入 `permissions.authenticators`。`commands` 是探测时查找的命令名，最多 50 个。宿主不执行凭据命令，也不保存凭据。SDK 的 `CloudIdentity` 类型从 `@omem-ai/plugin-sdk/server` 导出。

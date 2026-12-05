@@ -172,14 +172,14 @@ export async function chooseAI(
   app: App,
   o: { scope?: PolicyScope; runId?: string; scene: ChooseScene; task: string; who: string; current: AgentProfile; accepts?: (profile: AgentProfile) => boolean; userId?: string; signal?: AbortSignal; onStatus?: (text: string) => void; onRecord?: (r: ChoiceRecord) => void;
     /** The run checks things with the protected commands (capabilities.ts prefersProtectedCommands): the backends that can run them go first, in the order chosen. */
-    protectedCommands?: boolean },
+    protectedCommands?: boolean; protectedCommandWrite?: boolean },
 ): Promise<ChooseResult | null> {
   const r = app.config.agents.routing;
   const current = label({ profile: o.current.id, model: o.current.model, effort: o.current.effort });
   const scope = "scope" in o ? o.scope : policyScope(app, o.scene === "conversation" ? "ask" : undefined, o.who);
   const rejected: string[] = [];
   const rejectReason = (p: AgentProfile) => {
-    const why = backendEligibilityReason(app, p, { userId: o.userId, classId: scope?.classId }) ?? policyReason(scope, p)
+    const why = backendEligibilityReason(app, p, { userId: o.userId, classId: scope?.classId, protectedCommands: o.protectedCommands, protectedCommandWrite: o.protectedCommandWrite }) ?? policyReason(scope, p)
       ?? (o.accepts && !o.accepts(p) ? "本次任务需要 omem 工具" : undefined);
     if (why) rejected.push(label(pickOf(p)) + "（" + why + "）");
     return why;
@@ -219,7 +219,7 @@ export async function chooseAI(
     const rest = scopedProfiles(app, scope, candidates, true, o.userId).flatMap(usable);
     const seen = new Set<string>();
     const listed = [...ordered, ...rest];
-    const order = (o.protectedCommands ? protectedFirst(listed) : listed).filter(p => {
+    const order = (o.protectedCommands ? protectedFirst(listed, app, o.userId, !o.protectedCommandWrite) : listed).filter(p => {
       const key = JSON.stringify(pickOf(p));
       if (seen.has(key)) return false;
       seen.add(key);
@@ -298,7 +298,7 @@ export async function chooseAI(
     "和每个候选的适用场景对照任务和时间。同样合适时选空闲、额度宽裕、已能运行的，快用完和刚出过故障的排到后面。拿不准就按原来的设置。";
   const nameOf = (k: string) => (opts[k].pick ? label(opts[k].pick!) : `原来的 ${current}`);
   const done = (ranking: string[], given: string, by: OrderSource): ChooseResult => {
-    const order = o.protectedCommands ? [...ranking.filter(k => runsProtectedCommands(opts[k].profile)), ...ranking.filter(k => !runsProtectedCommands(opts[k].profile))] : ranking;
+    const order = o.protectedCommands ? [...ranking.filter(k => runsProtectedCommands(opts[k].profile, app, o.userId, !o.protectedCommandWrite)), ...ranking.filter(k => !runsProtectedCommands(opts[k].profile, app, o.userId, !o.protectedCommandWrite))] : ranking;
     const reason = given + (order[0] !== ranking[0] ? PROTECTED_FIRST : "");
     const pick = opts[order[0]].pick;
     record({ outcome: pick ? "chosen" : "kept", ...(pick ? { ai: pick, picked: label(pick) } : {}), by: by === "decision" ? "决策模型" : "通用模型", reason, options, order: order.map(nameOf), ...(left.length ? { left } : {}) });
