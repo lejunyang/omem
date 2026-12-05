@@ -24,6 +24,7 @@ const DEFAULTS: { id: string; kind: string; cron: string; enabled: boolean; labe
   { id: "brief", kind: "brief", cron: "45 8 * * 1-5", enabled: false, label: "工作日早上的简报：今天最要紧的、替你备好的、清单里没有的变化；早上的“今天”开着时是那张卡的开头一段，不单独发" },
   { id: "weekly-report", kind: "weekly-report", cron: "0 17 * * 5", enabled: true, label: "周报：每周五下午把这周的关注、事项和流程、编码、会议、指标和本人近况写成个人空间里的 周报/<年>-W<周>.md，发一条不急的通知；本人在文件里改过的地方，下周照着写" },
   { id: "asks-backfill", kind: "asks-backfill", cron: "20 4 * * *", enabled: false, label: "补写问法：每批最多 20 个页面或记忆，每天默认最多 5 批；两次没有写成的跳过（config.batchesPerDay 可调每日批数）" },
+  { id: "miss-scout", kind: "miss-scout", cron: "30 4 * * *", enabled: false, label: "核查没搜到的问题：每晚最多 60 条新线索，每批 10 条、并行 2，每天默认最多 6 批（config.batchesPerDay 可调）" },
   { id: "wiki-resolve", kind: "wiki-resolve", cron: "40 5 * * *", enabled: true, label: "Wiki 未决问题：每晚先查被读得最多的页面上的几个，长期没人读的页面上的旧问题不再追（没有未决问题时什么都不做）" },
   { id: "note-review", kind: "note-review", cron: "35 * * * *", enabled: true, label: "复核原件标注：另一个模型保留、撤回，拿不准的留给本人（一个空间攒够一批、或等满设定的小时数才复核）" },
   { id: "memory-review", kind: "memory-review", cron: "20 * * * *", enabled: true, label: "复核新写入的记忆：保留、改写或撤回（可配置成与写入不同的模型；一个空间攒够一批、或等满设定的小时数才复核，没有新记忆时什么都不做）" },

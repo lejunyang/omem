@@ -60,6 +60,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/insights/pairing": "owner",
   "GET /api/insights/search-funnel": "self",
   "GET /api/insights/search-misses": "owner",
+  "GET /api/insights/knowledge-gaps": "owner",
   "GET /api/insights/export": "self",
   "GET /api/insights/records": "self",
   "GET /api/insights/breakdown": "self",

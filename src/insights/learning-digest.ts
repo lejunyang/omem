@@ -48,9 +48,9 @@ export function learningDigest(app: App, since: string, until = now()): Learning
   // Whenever nominated: what still waits for a writer, so a writer that falls behind shows.
   const queued = all<{ kind: NominationKind; n: number }>(app.db, "select kind, count(*) n from distill_nominations where status = 'pending' group by kind order by n desc");
   // The lead check: data lookups and definitions found, looked into before anything is nominated.
-  const leads = all<{ outcome: string; n: number }>(app.db, "select outcome, count(*) n from distill_leads where settled_at >= ? and settled_at < ? group by outcome order by n desc", ...between);
+  const leads = all<{ outcome: string; n: number }>(app.db, "select outcome, count(*) n from distill_leads where kind <> 'miss' and settled_at >= ? and settled_at < ? group by outcome order by n desc", ...between);
   const files = one<{ n: number }>(app.db, "select count(*) n from distill_leads where kind = 'file' and settled_at >= ? and settled_at < ?", ...between)?.n ?? 0;
-  const leadsLeft = one<{ n: number }>(app.db, "select count(*) n from distill_leads where outcome is null")?.n ?? 0;
+  const leadsLeft = one<{ n: number }>(app.db, "select count(*) n from distill_leads where kind <> 'miss' and outcome is null")?.n ?? 0;
   counts.swept = swept;
   counts.nominated = nominated.reduce((n, r) => n + r.n, 0);
   counts.written = settled.length;
@@ -129,6 +129,17 @@ export function learningDigest(app: App, since: string, until = now()): Learning
   const period = normalizeFilters(app, { from: yesterday, to: yesterday });
   const misses = searchMissSummary(app, { from: period.start, to: period.end });
   const funnel = searchFunnel(app, { from: period.start, to: until, spaces: null });
+  const checked = one<{ n: number; asks: number; nominated: number; gaps: number }>(app.db, `select count(*) n,
+    coalesce(sum(coalesce(json_extract(miss,'$.asksAdded'),0)>0),0) asks,
+    coalesce(sum(outcome='nominated'),0) nominated,coalesce(sum(outcome='nothing'),0) gaps
+    from distill_leads where kind='miss' and outcome <> 'skipped' and settled_at>=? and settled_at<?`, period.start, period.end)!;
+  if (checked.n) {
+    counts.missChecked = checked.n;
+    counts.missAsksAdded = checked.asks;
+    counts.missNominated = checked.nominated;
+    counts.knowledgeGaps = checked.gaps;
+    sections.push(`昨天（${yesterday}）核查没搜到的线索 ${checked.n} 条，补问法 ${checked.asks} 条、提名 ${checked.nominated} 条、确认缺 ${checked.gaps} 条。`);
+  }
   const retrieval: string[] = [];
   if (misses.searches) {
     counts.searches = misses.searches;
