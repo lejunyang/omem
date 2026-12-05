@@ -3189,6 +3189,15 @@ export const migrations: readonly string[] = [
   // Anchors made afterwards for materials written before anchors existed (sources/cite-backfill.ts):
   // backfill | git-backfill | git-repair; null for those made when the material was saved.
   `alter table cite_anchors add column origin text;`,
+  `create table pair_doubles (
+    run_id text primary key, at text not null, conversation_id text not null,
+    second_run_id text, second_ai text, merge_run_id text,
+    result text not null check(result in ('running','merged','first','cancelled')), reason text, detail text,
+    agreed integer, one_sided integer, conflicts integer, resolved integer, unresolved integer, wait_ms integer
+  );
+  create index pair_doubles_at on pair_doubles(at);
+  create index pair_doubles_second on pair_doubles(second_run_id);
+  create index pair_doubles_merge on pair_doubles(merge_run_id);`,
 ];
 
 export type Db = DatabaseSync;

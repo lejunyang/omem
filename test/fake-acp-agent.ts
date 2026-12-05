@@ -1353,7 +1353,9 @@ ${JSON.stringify({ check, tools })}`);
       if (process.env.FAKE_PAIR_HOME) {
         const home = process.env.FAKE_PAIR_HOME;
         const key = [...prompt.matchAll(/@pair ([a-z-]+)/g)].at(-1)?.[1] ?? "default";
-        const scout = prompt.includes("# 帮查任务");
+        const second = prompt.includes("# Pair 第二个回答");
+        const merge = prompt.includes("# Pair 双答合成");
+        const scout = !second && !merge && prompt.includes("# 帮查任务");
         const check = prompt.includes("# 交卷检查");
         const watching = prompt.includes("# Pair 看进展");
         const revision = prompt.includes("# Pair 补查");
@@ -1371,15 +1373,35 @@ ${JSON.stringify({ check, tools })}`);
         await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
         const call = async (name: string, args: Record<string, unknown> = {}) => {
           const result = await client.callTool({ name, arguments: args });
-          appendFileSync(join(home, "pair-tools.jsonl"), JSON.stringify({ key, scout, check, watching, revision, name, result }) + "\n");
+          appendFileSync(join(home, "pair-tools.jsonl"), JSON.stringify({ key, scout, check, watching, revision, second, merge, name, result }) + "\n");
           return result;
         };
-        appendFileSync(join(home, "pair-turns.jsonl"), JSON.stringify({ key, scout, check, watching, revision, sessionId: p.sessionId, pid: process.pid }) + "\n");
+        appendFileSync(join(home, "pair-turns.jsonl"), JSON.stringify({ key, scout, check, watching, revision, second, merge, prompt, sessionId: p.sessionId, pid: process.pid }) + "\n");
         const ref = /@ref (src:[A-Za-z0-9_-]+)/.exec(prompt)?.[1];
         const answer = "原回答：退款需三天。" + (prompt.includes("@long") ? "退款时间按工作日计算，处理范围包含普通订单和取消订单；申请时需要提供订单号，并核对款项状态及收款账户。遇到金额不一致时要联系人工处理，跨月退款仍以申请日为起点。" : "");
         if (revision) appendFileSync(join(home, "pair-revisions.jsonl"), JSON.stringify({ key, prompt }) + "\n");
         try {
-          if (watching) {
+          if (second) {
+            const tools = (await client.listTools()).tools.map(t => t.name);
+            appendFileSync(join(home, "pair-second-tools.jsonl"), JSON.stringify({ key, tools }) + "\n");
+            for (const name of ["remember", "write_page", "upsert_item", "lark_send", "run_agent", "run_command", "browser_act", "pair_progress", "pair_merge", "request_command_approval"])
+              await call(name, {});
+            if (ref) await call("read_source", { source: ref });
+            await gate("second");
+            if (prompt.includes("@second-fail")) throw Error("假第二答失败");
+            await say("第二答：退款需要七天。依据是退款规则。");
+          } else if (merge) {
+            if (prompt.includes("@merge-gate")) await gate("merge");
+            if (prompt.includes("@merge-fail")) throw Error("假合成失败");
+            if (ref) await call("read_source", { source: ref });
+            if (!prompt.includes("@no-summary")) {
+              const summary = prompt.includes("@agree") ? { agreed: 2, oneSided: 0, conflicts: 0, resolved: 0, unresolved: 0 }
+                : prompt.includes("@one-side") ? { agreed: 1, oneSided: 1, conflicts: 0, resolved: 1, unresolved: 0 }
+                : { agreed: 1, oneSided: 0, conflicts: 2, resolved: 1, unresolved: 1 };
+              await call("pair_merge", summary);
+            }
+            await say("最终回答：退款需要七天。两个回答不一致的地方：人工订单仍需补充材料核对。");
+          } else if (watching) {
             await call("pair_progress");
             const lookNo = /看进展（第 (\d+) 次）/.exec(prompt)?.[1] ?? "1";
             await gate(`watch-${lookNo}`);

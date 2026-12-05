@@ -5,6 +5,25 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：Pair 云端第二答按目录校验严格模型与强度
+
+- **请求前校验**：豆包 OpenAPI 构造请求前检查 `strictSelection`。严格模型不存在或目录不支持指定强度时直接报错，普通调用仍省略不支持的强度。
+- **回退第一答**：云端第二答无法满足强度时记 `second-failed`，不创建合成运行，只发第一答并带回退小字。具体错误进入第二答运行和双答记录的 `detail`。
+- **从哪里读**：请求校验在 `src/agents/doubao.ts`；回退沿用 `pair-double.ts`。`test/doubao.test.ts` 覆盖创建和续接边界、正常严格调用与非严格兼容，`test/pair-double.test.ts` 用 OpenAPI 假客户端核对完整双答回退。
+
+## 2026-12-06：Pair 第二答锁定模型，合成按实际厂商核对
+
+- **指定模型不可用时退回第一答**：第二答在 `runRole` 请求生成边界传入模型和思考强度约束。后端只提供同一家模型时按第二答失败处理，回答下说明回退原因。
+- **实际模型进入记录**：后台运行与普通回答将后端确认的模型回填到运行 AI；第二答成功后同步 `pair_doubles.second_ai` 和摘要。合成前按两边实际模型核对厂商，同一家或厂商未知时只发第一答。会话状态保存确认的模型，输入名称和后端 id 不同也能续用原会话。
+- **从哪里读**：请求与回填在 `src/agents/runner.ts`、`sessions.ts`；第二答约束、记录和合成核对在 `pair-double.ts`。回归见 `test/pair-double.test.ts`、`test/backend-fallback.test.ts`，覆盖 config options、旧式模型目录、强度不可用及实际模型 id。
+
+## 2026-12-06：Pair 点名双答后核对分歧，合成一条回答
+
+- **点名与选型**：新增默认关闭的 `pairing.double`，直接问或留下一问；固定预设不含双答。第二答严格来自另一家，自动按同档选，沿用账号、规则、名额和额度判断。
+- **时序与权限**：第二答沿用主答角色和技能，在独立会话里只读同一范围、同一提问与历史。主答结束后继续其会话合成；不再起交卷检查，帮查和盯着只跟第一答。失败或超时保留第一答并说明，新轮及 stop 共用取消入口。
+- **记录与接口**：本机 `pair_doubles` 留九十天；`pair_merge` 仅给合成轮交摘要，主轮及消息增加 `pairing.double`，显示小字沿用 `pair-labels.ts`。本人统计接口增加 doubles，分别列第二答和合成的用量及缺报，查询在子进程按索引聚合。
+- **从哪里读**：起停与发答在 `src/agents/pair-scout.ts`、`pair-double.ts`；点名在 `pair-double-request.ts` 和 `commands.ts`；选型在 `pair-double-ai.ts`；记录在 `pair-doubles.ts`；统计在 `src/insights/pairing.ts`。实际配置、时序、运行和网页字段见 `docs/v2/pairing.md`，验证见 `test/pair-double*.test.ts`。网页和真实模型待验，评测仍为 off/scout。
+
 ## 2026-12-06：引用锚第 4 期，补建已有材料的锚
 
 第 1 期以前写下的材料没有锚，失效的评审意见和方案引用点开就是“原件不存在”。新的后台任务 `src/sources/cite-backfill.ts` 按评审意见、方案各版、记忆、画像、整理结果、页面的顺序逐条补：已有锚的跳过，每条和进度（`kv` 的 `cite_anchors_backfill`）同一个事务，按约 150 ms 一片让出主线程，重启接着走。服务启动一分钟后，从没跑完就自动开始或继续；本人用 `GET` / `POST /api/cite-anchors/backfill` 看报告、再跑。
