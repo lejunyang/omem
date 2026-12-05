@@ -37,3 +37,18 @@ test("子文档握手可报告内部失败，不能解除主文档启动保护�
   expect(() => gate.assert("task")).toThrow("子文档内部错误，请求未发出");
   await gate.suspend("task");
 });
+
+test("无租约时离线后台也返回真实文档的无任务状态，不读连接和站点", async () => {
+  let listener!: (message: unknown, sender: chrome.runtime.MessageSender, reply: (value: any) => void) => unknown;
+  const event = () => ({ addListener: vi.fn() });
+  const local = { get: vi.fn(async () => { throw new Error("不应读取站点"); }) };
+  vi.stubGlobal("chrome", { storage: { local, session: { get: async () => ({}), set: async () => {} } },
+    runtime: { onMessage: { addListener: (value: typeof listener) => { listener = value; } } },
+    tabs: { onUpdated: event(), onRemoved: event() },
+    webRequest: { onSendHeaders: event(), onHeadersReceived: event(), onErrorOccurred: event(), onCompleted: event() } });
+  const gate = createBridgeGate({} as Parameters<typeof createBridgeGate>[0]); gate.install();
+  const sender = { tab: { id: 1 }, frameId: 0, documentId: "manual", url: "https://example.test/page" } as chrome.runtime.MessageSender;
+  const response = await new Promise<any>(resolve => listener({ type: "omem-bridge:hook-state" }, sender, resolve));
+  expect(response).toMatchObject({ ok: true, state: { active: false, documentId: "manual" } });
+  expect(local.get).not.toHaveBeenCalled(); expect(guard.arm).not.toHaveBeenCalled();
+});
