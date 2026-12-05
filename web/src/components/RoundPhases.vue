@@ -133,6 +133,7 @@ function sessionLabel(key: string) {
   if (key === "pre-check") return "编码前检查";
   if (key === "design") return "写方案";
   const [kind, check] = key.split(":");
+  if (check === "split") return "需求拆分";
   return kind === "verify" ? `逐项验证 · ${props.label(check)}` : props.label(check);
 }
 type Entry = { id: string; kind: "tool" | "text" | "thought" | "status"; text: string; status?: string; at: string };
@@ -159,8 +160,10 @@ function entriesOf(s: Segment, key: string): Entry[] {
   }
   return out;
 }
+/** Housekeeping after a session (its backend session cleared up): not where the session got to. */
+const CLEANUP = /^(已清理后端会话|后端会话清理)/;
 function sessionStat(s: Segment, key: string) {
-  let first = "", last = "";
+  let first = "", last = "", spoke = false, line = "";
   const tools = new Set<string>();
   for (const i of s.events) {
     const e = all.value[i];
@@ -168,8 +171,24 @@ function sessionStat(s: Segment, key: string) {
     first ||= e.at;
     last = e.at;
     if (e.type === "tool") tools.add(String(e.data?.id ?? e.seq));
+    else if (e.type === "text" || e.type === "thought") spoke ||= Boolean(e.data?.text);
+    else if (e.type === "status" && !CLEANUP.test(String(e.data?.text ?? ""))) line = String(e.data?.text ?? "").split("\n").map((x) => x.trim()).filter(Boolean).at(-1) ?? line;
   }
-  return { steps: tools.size, span: first ? spanText(first, last, clock) : "" };
+  return { steps: tools.size, spoke, line, span: first ? spanText(first, last, clock) : "" };
+}
+/**
+ * A session that made no tool call (the host tags its setup lines — which AI, waiting for a slot,
+ * connected — with the session, so one that stops there still gets a row): instead of “0 步”, where
+ * it got to. Still under way: 准备中. A check that handed in a verdict, or a session that wrote text,
+ * did work without tools; otherwise it never started working.
+ */
+function idleState(s: Segment, i: number, key: string) {
+  const st = sessionStat(s, key);
+  if (st.steps) return null;
+  const row = rowOf(key);
+  const label = running(i) && (!row || ["queued", "running"].includes(row.state)) ? "准备中"
+    : st.spoke || (row && ["approved", "changes_requested"].includes(row.state)) ? "没调用工具" : "没开始干活";
+  return { label, line: st.line };
 }
 /** A session's result: a check of the stage review by its row, a verification by nothing more. */
 const rowOf = (key: string) => (key.startsWith("check:") ? props.checks?.find((c) => c.name === key.slice(6)) ?? null : null);
@@ -213,7 +232,11 @@ const MAX_LOG = 20000;
             <Icon :name="openSessions.has(sessionKey(i, k)) ? 'down' : 'right'" :size="13" />
             <span class="sl">{{ sessionLabel(k) }}</span>
             <span v-if="rowOf(k)" class="badge" :class="CHECK_STATE[rowOf(k)!.state].cls">{{ CHECK_STATE[rowOf(k)!.state].text }}</span>
-            <span class="muted">{{ sessionStat(s, k).steps }} 步</span>
+            <template v-if="idleState(s, i, k)">
+              <span class="badge" :class="{ accent: idleState(s, i, k)!.label === '准备中' }">{{ idleState(s, i, k)!.label }}</span>
+              <span v-if="idleState(s, i, k)!.line" class="muted last" :title="idleState(s, i, k)!.line">{{ idleState(s, i, k)!.line }}</span>
+            </template>
+            <span v-else class="muted">{{ sessionStat(s, k).steps }} 步</span>
             <span class="spacer" />
             <span class="muted nowrap">{{ sessionStat(s, k).span }}</span>
           </button>
@@ -277,6 +300,7 @@ const MAX_LOG = 20000;
 .sess-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; width: 100%; padding: 5px 4px; border: 0; border-radius: 6px; background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; min-width: 0; }
 .sess-head:hover { background: var(--hover); }
 .sl { font-weight: 550; }
+.sess-head .last { flex: 0 1 auto; min-width: 0; max-width: 32em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .entries { padding: 2px 0 6px 18px; min-width: 0; }
 .tool { display: flex; align-items: center; gap: 8px; color: var(--ink-2); min-width: 0; padding: 2px 0; }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); flex: none; }
