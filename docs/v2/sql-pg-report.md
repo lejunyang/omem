@@ -1,6 +1,6 @@
 # PostgreSQL SQL 预编译实测
 
-检查日期：2026-12-05；PostgreSQL 16.16 on x86_64-conda-linux-gnu, compiled by x86_64-conda-linux-gnu-cc (conda-forge gcc 15.3.0-7) 15.3.0, 64-bit。用时 45.6 秒。只对新建临时实例做 PREPARE；没有执行应用 DML，也没有接入运行时。
+检查日期：2026-12-05；PostgreSQL 16.16 on x86_64-conda-linux-gnu, compiled by x86_64-conda-linux-gnu-cc (conda-forge gcc 15.3.0-7) 15.3.0, 64-bit。用时 22.7 秒。只对新建临时实例做 PREPARE；没有执行应用 DML，也没有接入运行时。
 
 本轮共 5429 个清单执行点。通过 4255 个，其中 898 个需要语义复核。“通过”只表示 PostgreSQL 能分析类型和名字。
 
