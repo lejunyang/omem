@@ -319,6 +319,15 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
         use("limit-negative"); replace(p, i + 1, i + 2, `all${p[i + 2].before}`);
       }
     }
+    // BETWEEN's AND is not a boolean boundary, even with a complex lower bound.
+    const betweenConjunctions = new Set<number>(), betweenDepths = new Set<number>();
+    let conditionDepth = 0;
+    for (let i = 0; i < p.length; i++) {
+      if (p[i].text === "(") conditionDepth++;
+      else if (p[i].text === ")") conditionDepth--;
+      else if (word(p[i]) === "between") betweenDepths.add(conditionDepth);
+      else if (word(p[i]) === "and" && betweenDepths.delete(conditionDepth)) betweenConjunctions.add(i);
+    }
     // A literal is a predicate only between condition boundaries, never in SELECT or BETWEEN.
     for (let i = 0; i < p.length; i++) {
       if (p[i].kind !== "number") continue;
@@ -327,8 +336,8 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       while (p[right]?.text === ")") right++;
       if (["where", "having", "on", "when", "and", "or", "not"].includes(word(p[left]))
         && (!p[right] || ["and", "or", "then", "group", "order", "limit", "union", "returning"].includes(word(p[right])) || p[right].text === ";")
-        && !p.slice(Math.max(0, left - 3), left).some(t => word(t) === "between")) {
-        use("integer-predicate"); p[i].text = `(${p[i].text} <> 0)`;
+        && !betweenConjunctions.has(left)) {
+        use("integer-predicate"); replace(p, i, i, `(${p[i].text} <> 0)`);
       }
     }
     return p;
