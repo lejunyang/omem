@@ -3261,13 +3261,13 @@ export function exec(db: Db, sql: string): void {
 }
 
 /** SQLite file management and catalogue reads, separate from portable SQL. */
-export function sqliteAll<T = SqlRow>(db: Db, sql: string, ...params: SQLInputValue[]): T[] {
+export function sqliteAll<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T[] {
   return all<T>(db, sql, ...params);
 }
-export function sqliteOne<T = SqlRow>(db: Db, sql: string, ...params: SQLInputValue[]): T | undefined {
+export function sqliteOne<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T | undefined {
   return one<T>(db, sql, ...params);
 }
-export function sqliteRun(db: Db, sql: string, ...params: SQLInputValue[]): SqlChanges {
+export function sqliteRun(db: Db, sql: string, ...params: SqlParams): SqlChanges {
   return run(db, sql, ...params);
 }
 export function sqliteExec(db: Db, sql: string): void { exec(db, sql); }
@@ -3277,18 +3277,18 @@ export function sqliteFunction(db: Db, name: string, options: FunctionOptions, f
 }
 
 // Each call is timed (core/loop-monitor.ts): a query that holds the main thread is named in the stall log.
-export function all<T = SqlRow>(db: Db, sql: string, ...params: SQLInputValue[]): T[] {
+export function all<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T[] {
   const start = performance.now();
-  try { return db.prepare(sql).all(...params) as T[]; }
+  try { const statement = db.prepare(sql); return (statement.all as (...params: SqlParams) => SqlRow[])(...params) as T[]; }
   finally { noteSync(sqlName(sql), start); }
 }
-export function one<T = SqlRow>(db: Db, sql: string, ...params: SQLInputValue[]): T | undefined {
+export function one<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T | undefined {
   const start = performance.now();
-  try { return db.prepare(sql).get(...params) as T | undefined; }
+  try { const statement = db.prepare(sql); return (statement.get as (...params: SqlParams) => SqlRow | undefined)(...params) as T | undefined; }
   finally { noteSync(sqlName(sql), start); }
 }
-export function run(db: Db, sql: string, ...params: SQLInputValue[]) {
+export function run(db: Db, sql: string, ...params: SqlParams) {
   const start = performance.now();
-  try { return db.prepare(sql).run(...params); }
+  try { const statement = db.prepare(sql); return (statement.run as (...params: SqlParams) => SqlChanges)(...params); }
   finally { noteSync(sqlName(sql), start); }
 }

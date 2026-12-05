@@ -42,6 +42,9 @@ describe("SQL 入口", () => {
     expect(read.all({ from: 100 })).toHaveLength(1);
     expect([...iterate(db, "select id from things where id >= ? order by id", 99)]).toEqual([{ id: 99 }, { id: 100 }]);
     expect(all(db, "select value from things where id = ?", 1)).toEqual([{ value: "A1" }]);
+    expect(one(db, "select value from things where id = :id", { id: 1 })).toMatchObject({ value: "A1" });
+    expect(all(db, "select id from things where id = :id", { id: 2 })).toEqual([{ id: 2 }]);
+    expect(run(db, "update things set value=:value where id=:id", { id: 1, value: "B" }).changes).toBe(1);
   });
   it.each(["immediate", "deferred"] as const)("%s 事务异常回滚，提前返回提交，withinTx 加入已有事务", mode => {
     const db = memory(); exec(db, "create table things(id integer)");
