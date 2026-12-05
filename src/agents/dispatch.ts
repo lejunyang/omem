@@ -1,4 +1,5 @@
 import type { App } from "../core/app.ts";
+import { one } from "../core/db.ts";
 import type { AgentProfile } from "../core/config.ts";
 import { credentialSucceeded } from "./credentials.ts";
 import { findAcpSession, runAcp } from "./acp.ts";
@@ -117,7 +118,8 @@ async function runDoubaoTurn(app: App, profile: AgentProfile, req: AgentRequest,
     const da = doubaoAppFor(app.home, profile, await doubaoApps(app.home, app.config));
     if (!da) throw new Error("豆包需要一个绑定了 App Secret 的飞书应用（omem setup → 飞书机器人），再运行 omem doubao login 授权");
     if (req.mcp || Object.keys(req.extraMcp ?? {}).length) emit({ type: "status", text: "豆包在云端运行，用不了 omem 的工具；只按提示里给的材料回答" });
-    return runDoubao(profile, req, emit, { home: app.home, app: da });
+    const title = req.runId ? one<{ title: string }>(app.db, "select title from runs where id = ?", req.runId)?.title : undefined;
+    return runDoubao(profile, req, emit, { home: app.home, app: da, project: app.config.agents.doubao.project, title });
   }
   if (Object.keys(req.extraMcp ?? {}).length) emit({ type: "status", text: "豆包 CLI 接不了额外的 MCP 服务器，只用 omem 的工具" });
   // The CLI requires its exact offered spelling, including spaces and capitalization.
