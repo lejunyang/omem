@@ -155,8 +155,38 @@ it("weekly reprobe keeps unchanged confirmation and only notifies when the resul
   expect(all(app.db, "select id from notifications where title='豆包云端重探结果变化'")).toHaveLength(0);
   run(app.db, "update kv set value=? where key=?", JSON.stringify(old), 'cloud-tools:active:["cloud-p2","owner"]');
   await reprobeCloudDue(app, Date.now(), async (_a, _p, req) => receiveP2(app, req.prompt, "other"));
+  expect(cloudLevel(app, profile)).toBe(2);
+  const pending = lastProbe(app, profile.id)!;
+  expect(pending).toMatchObject({ level: 1, confirmed: false });
+  const notifications = all<{ body: string }>(app.db, "select body from notifications where title='豆包云端重探结果变化'");
+  expect(notifications).toHaveLength(1);
+  expect(notifications[0].body).toContain("结果待确认，当前仍使用已确认的 L2");
+  confirmProbe(app, profile.id, pending.id);
   expect(cloudLevel(app, profile)).toBe(1);
-  expect(all(app.db, "select id from notifications where title='豆包云端重探结果变化'")).toHaveLength(1);
+});
+
+it.each(["session error", "incomplete receipts"])("keeps confirmed L2 after an expired credential reprobe fails (%s)", async failure => {
+  const app = await cloudP2App();
+  const result = await probeCloud(app, profile.id, async (_a, _p, req) => receiveP2(app, req.prompt));
+  confirmProbe(app, profile.id, result.id);
+  const previous = { ...result, confirmed: true, at: new Date(Date.now() - 8 * 86400_000).toISOString(),
+    identity: { ...result.identity!, expiresAt: new Date(Date.now() - 1000).toISOString() } };
+  run(app.db, "update kv set value=? where key=?", JSON.stringify(previous), 'cloud-tools:active:["cloud-p2","owner"]');
+  let attempts = 0;
+  const execute = async (_a: unknown, _p: unknown, req: { prompt: string }) => {
+    attempts++;
+    if (failure === "session error") throw new Error("temporary session timeout");
+    return receiveP2(app, req.prompt, "owner", false);
+  };
+  const now = Date.now();
+  await reprobeCloudDue(app, now, execute);
+  expect(lastProbe(app, profile.id, "owner", true)).toEqual(previous);
+  expect(cloudLevel(app, profile)).toBe(2);
+  expect(lastProbe(app, profile.id)).toMatchObject({ confirmed: false });
+  expect(all<{ body: string }>(app.db, "select body from notifications where title='豆包云端重探未完成'")[0].body).toContain("这次重探没跑成");
+  await reprobeCloudDue(app, now + 3600_000, execute);
+  expect(attempts).toBe(2);
+  expect(lastProbe(app, profile.id, "owner", true)).toEqual(previous);
 });
 
 async function confirmedP2() {
