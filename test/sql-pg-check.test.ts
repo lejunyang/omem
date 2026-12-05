@@ -48,7 +48,14 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
         "insert into things(id,n) values(?,1) on conflict(id) do update set n=n+1",
         "create table accidental(id integer); insert into accidental values(1)",
       ];
-      const results = await checkEntries(pg, sql.map(s => entry(s)), schema);
+      const additionalRules = [
+        { rule: "unixepoch", sql: "select unixepoch('now')" },
+        { rule: "date", sql: "select date('now')" },
+        { rule: "json_insert", sql: "select json_insert(label,'$.a',1) from things" },
+        { rule: "json_object", sql: "select json_object('a',1)" },
+        { rule: "json_group_object", sql: "select json_group_object(id,label) from things" },
+      ];
+      const results = await checkEntries(pg, [...sql, ...additionalRules.map(r => r.sql)].map(s => entry(s)), schema);
       const categories = results.map(r => r.category);
       expect(categories.slice(0, 4)).toEqual(["placeholders", "placeholders", "translated", "translated"]);
       expect(categories.slice(4, 15).every(c => c === "semantic")).toBe(true);
@@ -57,6 +64,11 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
       expect(results[20].category).toBe("unsupported"); expect(results[21].reason).toBe("missing-table");
       expect(results[22].reason).toBe("ambiguity"); expect(results[23].category).toBe("translated");
       expect(results[24].reason).toBe("unsupported-preparation");
+      for (const [i, sample] of additionalRules.entries()) {
+        const result = results[sql.length + i];
+        expect(result.category, sample.rule).toBe("semantic");
+        expect(result.translation!.rules).toContain(sample.rule);
+      }
       expect((await pg.psql("select to_regclass('accidental') is null;", true)).stdout.trim()).toBe("t");
       const extra = await checkEntries(pg, [entry("select * from t where t match ?"), entry("create trigger t after insert on things begin select 1; end"), entry("select ${…}", false)], schema);
       expect(extra.map(r => r.reason)).toEqual(["全文检索", "触发器", "动态拼接"]);
