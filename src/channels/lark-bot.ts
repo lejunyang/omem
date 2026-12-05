@@ -1,7 +1,7 @@
 import { recordIncident } from "../core/incidents.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { parseAiCommand } from "../agents/ai-command.ts";
-import { commandNames, parseCommand } from "../agents/commands.ts";
+import { commandNames, expandShortcut, parseCommand } from "../agents/commands.ts";
 import { updateThread, type Thread } from "../agents/threads.ts";
 import { homeOf, noteAnchor, noteTopicRoot, replyAnchor } from "../agents/home.ts";
 import { isApp, persistChatMessages, type LarkMessage } from "./lark-messages.ts";
@@ -943,7 +943,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     if (text.startsWith("/")) {
       const command = parseCommand(text);
       if (command?.name === "跟进") return topic.id;
-      if ((command && commandNames.includes(command.name)) || parseAiCommand(app, text, userId)) return;
+      if ((command && commandNames.includes(command.name)) || expandShortcut(app, text)?.startsWith("/") || parseAiCommand(app, text, userId)) return;
     }
     if (topic.status !== "ended" && topic.status !== "done") return topic.id;
   };

@@ -34,19 +34,48 @@ function oneLetterAway(a: string, b: string) {
   return a.slice(i + Number(a.length >= b.length)) === b.slice(i + Number(b.length >= a.length));
 }
 
-function argumentsOf(text: string) {
+function effortOf(args: string) {
+  const level = effortEnd.exec(args);
+  const shorthand = level?.[2]?.toLowerCase();
+  const effort = level?.[1]?.toLowerCase() ?? (shorthand && (effortValues[shorthand] ?? shorthand));
+  return { model: (level ? args.slice(0, level.index) : args).trim(), effort };
+}
+
+const isLink = (token: string) => /:\/\/|^www\./i.test(token);
+
+type Arguments = { model: string; effort?: string; rest: string };
+
+/**
+ * The model, effort and task after a backend name. Only the first line, up to its first Chinese
+ * sentence or link, can name the AI. Of those words, the longest beginning that names a model the
+ * backend has is the model (`opus 5.5`, `gemini-4-neon`), an effort may follow it, and the rest is the
+ * task: `/agy neon https://… 改一下` is neon plus a task. When no beginning names a model, those words
+ * are reported as an unknown model: an English task goes on the next line.
+ */
+function argumentsOf(text: string, resolves: (model: string) => boolean): Arguments {
   const [line, ...lines] = text.replace(/^[^\S\n]+/, "").split(/\r?\n/);
   // A Chinese effort is still an AI argument. A following Chinese sentence starts the task.
   const han = line.search(/\p{Script=Han}/u);
   let end = han < 0 ? line.length : han;
   const levelInChinese = /^(极高|最高|低|中|高)(?=\s|$)/.exec(line.slice(end));
   if (levelInChinese) end += levelInChinese[0].length;
-  const args = line.slice(0, end).trim();
-  const level = effortEnd.exec(args);
-  const shorthand = level?.[2]?.toLowerCase();
-  const effort = level?.[1]?.toLowerCase() ?? (shorthand && (effortValues[shorthand] ?? shorthand));
-  return { model: (level ? args.slice(0, level.index) : args).trim(), effort,
-    rest: [line.slice(end).trimStart(), ...lines].join("\n").trim() };
+  const tokens: { text: string; end: number }[] = [];
+  for (const m of line.slice(0, end).matchAll(/\S+/g)) {
+    if (isLink(m[0])) break;
+    tokens.push({ text: m[0], end: m.index + m[0].length });
+  }
+  const restAfter = (k: number) => [line.slice(k ? tokens[k - 1].end : 0).trimStart(), ...lines].join("\n").trim();
+  for (let k = tokens.length; k > 0; k--) {
+    const words = line.slice(tokens[0].end - tokens[0].text.length, tokens[k - 1].end);
+    // A model whose own name ends like an effort (…-medium) is that model, not the effort.
+    if (resolves(words)) return { model: words, rest: restAfter(k) };
+    const { model, effort } = effortOf(words);
+    if (effort && (!model || resolves(model))) return { model, effort, rest: restAfter(k) };
+  }
+  if (!tokens.length) return { model: "", rest: restAfter(0) };
+  // Nothing matches: the words were meant as the model (an English task goes on the next line).
+  const { model, effort } = effortOf(line.slice(tokens[0].end - tokens[0].text.length, tokens.at(-1)!.end));
+  return { model, effort, rest: restAfter(tokens.length) };
 }
 
 function modelsFor(app: App, profile: AgentProfile, userId?: string) {
@@ -62,22 +91,35 @@ function resolveModel(models: ReturnType<typeof modelsFor>, query: string) {
   if (exact.length) return exact;
   const normalized = models.filter(m => compact(m.name) === q);
   if (normalized.length) return normalized;
-  return q ? models.filter(m => compact(m.name).includes(q) || compact(m.id).includes(q)) : [];
+  const contained = q ? models.filter(m => compact(m.name).includes(q) || compact(m.id).includes(q)) : [];
+  return contained.length ? contained : models.filter(m => sameWords(query, m));
+}
+
+const wordsOf = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}.]+/u).map(w => w.replace(/^\.+|\.+$/g, "")).filter(Boolean);
+/** Every word of the query is a word of the model's id or name, in any order: gemini-neon-4, neon 4. */
+function sameWords(query: string, m: { id: string; name: string }) {
+  const q = wordsOf(query);
+  return q.length > 1 && [m.id, m.name].some(s => { const own = new Set(wordsOf(s)); return q.every(w => own.has(w)); });
 }
 
 // The profile whose models include one named by this word: a model's name or id has a part that
 // starts with it (opus → claude-opus-5-5), or contains it when it carries a version (opus5.5).
-function modelOwner(app: App, profiles: AgentProfile[], word: string, userId?: string) {
-  const letters = /^([a-z][a-z-]*?)(\d[\d.]*)?$/.exec(word);
-  if (!letters || letters[1].length < 3) return undefined;
-  const q = compact(word);
-  const matches = (m: { id: string; name: string }) => [m.id, m.name].some(s =>
-    letters[2] ? compact(s).includes(q) : s.toLowerCase().split(/[^a-z0-9]+/).some(part => part.startsWith(letters[1])));
+function modelOwner(app: App, profiles: AgentProfile[], word: string, userId?: string): { profile: AgentProfile; exact: boolean } | undefined {
   const role = app.config.agents.roles.assistant ?? app.config.agents.default;
   const configured = new Set(app.config.agents.profiles.map(p => p.id));
   const order = [...profiles].filter(p => backendAvailable(p, app.home)).sort((a, b) =>
     Number(b.id === role) - Number(a.id === role) || Number(!!a.peer) - Number(!!b.peer) || Number(configured.has(b.id)) - Number(configured.has(a.id)));
-  return order.find(p => modelsFor(app, p, userId).some(matches));
+  // The whole model id or name (/gemini-4-neon, /claude-opus-5-5), or its words in another order.
+  const q = compact(word);
+  const exact = (m: { id: string; name: string }) => m.id.toLowerCase() === word || (q.length > 2 && compact(m.name) === q) || sameWords(word, m);
+  const named = order.find(p => modelsFor(app, p, userId).some(exact));
+  if (named) return { profile: named, exact: true };
+  const letters = /^([a-z][a-z-]*?)(\d[\d.]*)?$/.exec(word);
+  if (!letters || letters[1].length < 3) return undefined;
+  const matches = (m: { id: string; name: string }) => [m.id, m.name].some(s =>
+    letters[2] ? compact(s).includes(q) : s.toLowerCase().split(/[^a-z0-9]+/).some(part => part.startsWith(letters[1])));
+  const guess = order.find(p => modelsFor(app, p, userId).some(matches));
+  return guess && { profile: guess, exact: false };
 }
 
 export function validateCommandNames(config: App["config"], home: string, commands: string[]) {
@@ -96,6 +138,7 @@ export function validateCommandNames(config: App["config"], home: string, comman
   for (const p of profiles) for (const name of automaticNames(p, p.peer && devices.get(p.peer.id))) register(name, "后端 " + p.id, false);
   for (const g of config.agents.groups) for (const name of [g.id, g.name]) register(name, "组 " + g.id, true);
   for (const p of profiles) for (const name of p.aliases ?? []) register(name, "后端 " + p.id, true);
+  for (const s of config.commands?.shortcuts ?? []) register(s.name, "快捷命令 /" + s.name, true);
 }
 
 export function parseAiSpec(app: App, text: string, { userId = OWNER, waitForLogin = false, bareModel = false }: { userId?: string; waitForLogin?: boolean; bareModel?: boolean } = {}): AiSpec {
@@ -116,9 +159,11 @@ export function parseAiSpec(app: App, text: string, { userId = OWNER, waitForLog
   }
   const groups = app.config.agents.groups;
   const groupNames = groups.flatMap(g => [g.id, g.name].map(n => n.toLowerCase()));
-  let name = [...names.keys(), ...groupNames].filter(k => lower.startsWith(k)).sort((a, b) => b.length - a.length)[0];
+  // /claudeopus5.5 runs into its arguments, but /gemini-4-neon is a model id, not /gemini with "-4-neon".
+  let name = [...names.keys(), ...groupNames].filter(k => lower.startsWith(k) && !/^[-_.]/.test(lower.slice(k.length)))
+    .sort((a, b) => b.length - a.length)[0];
   let length = name?.length ?? 0;
-  const word = lower.split(/\s/, 1)[0];
+  const word = lower.split(/\s/, 1)[0].split(/(?=\p{Script=Han})/u, 1)[0];
   if (!name || (word !== name && word.length === name.length + 1)) {
     const close = [...names.keys()].filter(k => oneLetterAway(word, k));
     if (close.length === 1) {
@@ -133,8 +178,9 @@ export function parseAiSpec(app: App, text: string, { userId = OWNER, waitForLog
     // free text after /topic or /跟进, whose first English word may happen to begin a model name.
     const owner = bareModel && word ? modelOwner(app, profiles, word, userId) : undefined;
     if (!owner) return result;
-    const named = parseAiSpec(app, "/" + owner.id + " " + body, { userId, waitForLogin });
-    return named.ai || named.ambiguous ? named : result;
+    const named = parseAiSpec(app, "/" + owner.profile.id + " " + body, { userId, waitForLogin });
+    // A word that is exactly one of the models answers for itself, also when that backend cannot be used now.
+    return named.ai || named.ambiguous || (owner.exact && named.unknown) ? named : result;
   }
   let tail = body.slice(length);
   const group = groups.find(g => [g.name, g.id].some(n => n.toLowerCase() === name));
@@ -165,8 +211,6 @@ export function parseAiSpec(app: App, text: string, { userId = OWNER, waitForLog
     }
     if (/\p{Script=Han}/u.test(token[0]) && !Object.hasOwn(effortValues, token[0])) break;
   }
-  const { model, effort, rest } = argumentsOf(tail);
-  result.rest = rest;
   const login = (p: AgentProfile) => cachedMachineLoginState(app, p.loginDir ? p.id : backendProgram(p));
   const available = candidates.filter(p => backendAvailable(p, app.home)
     && (userId !== OWNER || p.peer || p.keyRef || login(p) !== "none"));
@@ -184,17 +228,19 @@ export function parseAiSpec(app: App, text: string, { userId = OWNER, waitForLog
     || Number(a.id.endsWith("-cli")) - Number(b.id.endsWith("-cli"))
     || Number(configured.has(b.id)) - Number(configured.has(a.id))
     || Number(b.id.toLowerCase() === name) - Number(a.id.toLowerCase() === name));
-  let p = accessible[0];
-  let models = modelsFor(app, p, userId);
-  let hits = model ? resolveModel(models, model) : [];
-  if (model && !hits.length) {
-    const keys = accessible.filter(q => q.keyRef);
-    if (keys.length === 1 && p !== keys[0]) {
-      const alternatives = modelsFor(app, keys[0], userId);
-      const found = resolveModel(alternatives, model);
-      if (found.length) { p = keys[0]; models = alternatives; hits = found; }
-    }
-  }
+  const first = accessible[0];
+  const keys = accessible.filter(q => q.keyRef);
+  const lookup = (query: string) => {
+    const own = modelsFor(app, first, userId);
+    const hits = resolveModel(own, query);
+    if (hits.length || keys.length !== 1 || keys[0] === first) return { p: first, models: own, hits };
+    const alternatives = modelsFor(app, keys[0], userId);
+    const found = resolveModel(alternatives, query);
+    return found.length ? { p: keys[0], models: alternatives, hits: found } : { p: first, models: own, hits };
+  };
+  const { model, effort, rest } = argumentsOf(tail, query => lookup(query).hits.length > 0);
+  result.rest = rest;
+  let { p, models, hits } = model ? lookup(model) : { p: first, models: modelsFor(app, first, userId), hits: [] as ReturnType<typeof modelsFor> };
   // A CLI fallback of the same program as the ACP backend picked is not another choice (a subset of it).
   const fallback = (q: AgentProfile) => p.transport === "acp" && q.transport !== "acp" && !q.peer && !q.keyRef && backendProgram(q) === backendProgram(p);
   const others = accessible.filter(q => q !== p && !fallback(q));
