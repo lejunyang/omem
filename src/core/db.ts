@@ -3128,6 +3128,18 @@ export const migrations: readonly string[] = [
      estimated_usd real not null default 0, last_error text, error_at text,
      primary key (provider,date)
    );`,
+  `create table web_research_tasks (
+    id text primary key, provider text not null, remote_id text, question text not null,
+    depth text not null, domains text not null default '[]', space_id text not null,
+    user_id text not null, run_id text, thread_id text, target text not null,
+    status text not null, estimated_usd real not null, created_at text not null,
+    updated_at text not null, expires_at text not null, next_poll_at text not null,
+    report_id text, error text, delivered_at text
+   );
+   create index web_research_due on web_research_tasks(status,next_poll_at);
+   create index web_research_user_created on web_research_tasks(user_id,created_at);
+   create index web_research_month on web_research_tasks(created_at);
+   create index web_research_delivery on web_research_tasks(updated_at) where delivered_at is null and status in ('completed','failed','timeout');`,
 ];
 
 export type Db = DatabaseSync;
