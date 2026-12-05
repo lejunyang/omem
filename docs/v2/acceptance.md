@@ -10,9 +10,13 @@
 | web-p2-timeout | 令任务超过等待时限；令提供方失败 | 状态为 timeout/failed，发起会话收到说明 |
 | web-p2-budget | 单次超过上限、并发发起使月预算超上限 | 请求前事务拦截；返回 ask_user 提示 |
 | web-p2-scope | 拦词、成员 off/search/all、访客、跨用户与跨空间查状态 | 拦词不外发；只有 all 档成员可发起；任务与报告范围不扩大 |
+| web-p2-role | 加载 researcher；通过 run_agent 派给它；尝试派宿主专用角色 | research 技能与 web/read 工具齐全；按调用者工具、空间和成员权限裁剪；专用角色不独立交办 |
+| web-p2-command | /调研 问题；执行工作轮并完成跟进报告；重复提交报告 | 创建 active 长任务与 researcher 工作轮，进度链接有效；最终报告只交回发起会话一次 |
+| web-p2-resume-role | researcher 调 web_research 后结束；完成轮询；等待期间尝试交完成报告 | 续给 researcher 并继承工具与空间范围；工作板记录续轮与预算；外部任务未交回时长任务不能提前完成 |
+| web-p2-command-fail | 缺问题、替别人说话、只读成员、缺跟进 AI | 返回原因；创建失败不留发起运行、事项或长任务 |
 | web-p2-manual | 本人填真实搜索密钥；Gemini 复用 Google AI 密钥；发起一项小调研后重启服务 | 真实报告落工作原件并交回；在提供方控制台对照账单，Gemini 的本机 $5 仅为估算 |
 
-自动用例：`test/web-research-providers.test.ts`、`test/web-research.test.ts`。真实密钥、真实报告质量和实际账单待手动核验。
+自动用例：`test/web-research-providers.test.ts`、`test/web-research.test.ts`、`test/researcher.test.ts`；角色组和指令预算见 `test/role-groups.test.ts`、`test/prompt-budget.test.ts`。网页接口与字段见 [接入清单](web-research.md#网页接入清单)。真实密钥、真实报告质量和实际账单待手动核验。
 
 ## 外部搜索与读取第 1 期（2026-12-05）
 

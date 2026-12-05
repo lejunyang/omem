@@ -1,6 +1,6 @@
 # 外部搜索与调研 Agent
 
-状态：第 1 期与第 2 期异步调研已做，调研角色和命令入口在做（2026-12-05）。
+状态：第 1、2 期已实现（2026-12-05）。插件提供方和网页设置入口未接；网页所需接口与字段见“网页接入清单”。
 
 ## 一、现状和缺口
 
@@ -125,8 +125,64 @@ Gemini 复用 AI 提供方中 Google 官方地址的密钥。现有配置没有 
 - 入口：
   - 主助手 `run_agent researcher`（问题大、要查很久时）。
   - 会话命令 `/调研 <问题>`：建一个长任务，结论和报告链接回到发起的会话。
-- 预算：每次调研默认上限（轮数、时长、深度调研次数），沿用长任务的预算字段。
-- `research` 技能改一处：外部搜索先用 `web_search` / `web_read`，档案上挂的 MCP 作为补充。
+- 预算：沿用长任务的 `codeRounds`（工作轮数）、`hours`（实际工作时长）、`dailyWakes`（跟进每天唤醒数）。默认 8 小时、每天 40 次唤醒，轮数取 `agents.autoAdvance.codeRoundsMax`；深度调研另按 `web.search.research` 限制单次与月度估算花费。没有新增“深度调研次数”预算字段。
+- 交办：`run_agent(name="researcher", task=…)` 使用内置角色，不需要先建档案。角色的 frontmatter 用 `delegate: true` 声明可独立交办；宿主专用角色仍不可交办。researcher 的工具与空间不超过调用者范围，最终工具集照常按成员权限裁剪。
+- 命令：`src/web/command.ts` 原子创建已完成的发起运行、长任务和首个 researcher 工作轮。沿用 supervisor 起草任务书、暂停、续轮与报告链。失败时事务回滚，不留半个长任务。
+- 交回：独立 Agent 发起异步调研时，报告续给同一角色，保留工具与空间范围；普通问答发起时交回原会话。`/调研` 的最终跟进报告在完成事务中登记交回，通过既有 `returnChildReport` 交给发起会话的助理，整理后发出，重复交报告不会重复唤醒。
+- 等待：外部任务还未交回时计入长任务的在做项，跟进不能提前标完成。服务报告续轮走现有 `queueAgentRound`，工作板轮数与预算都记录这次续轮。
+- SQL 清点：外部任务列表使用动态空间过滤与 JSON 展开，结果交回检查会话目标；用量预留和错误记录使用 upsert，待交回任务使用部分索引。T1、T2 新增的这些写法已补入 SQL 基线，驱动直接调用仍为 0；T3 另加按发起运行和交回时间的索引，供长任务检查待交回任务。
+- `research` 技能已优先使用 `web_search` / `web_read`，档案上挂的 MCP 作为补充。
+
+## 网页接入清单
+
+网页直接复用现有鉴权和请求封装。设置、密钥与连通测试只给本人；成员只查自己的异步任务，并受当前空间读权限限制。`/调研` 是 Agent 长任务，`web_research` 是第三方的一次异步请求，两者编号与状态分开显示。
+
+### 设置、用量与检测
+
+| 接口 | 请求 | 返回与界面用途 |
+| --- | --- | --- |
+| `GET /api/web/settings` | 无 | `{ settings, providers, researchBudget }`；加载全部设置、能力和估算用量 |
+| `PUT /api/web/settings` | 完整 `settings` 对象，不包 `web` 或 `search` | 同 GET 返回；省略字段按 schema 默认值重置，不是局部 patch |
+| `PUT /api/web/providers/:id/key` | `{ key: string \| null }` | 同 GET 返回；null 删除，原密钥不回显。Gemini 在 AI 提供方保存密钥 |
+| `POST /api/web/providers/:id/test` | 无 | `{ ok, detail, result? }`；搜索/读取测试计用量，调研专用服务返回说明，不自动发起付费调研 |
+
+| `settings` 字段 | 类型、默认值 | 界面 |
+| --- | --- | --- |
+| `providers` | `{ id, enabled, dailyCap?, monthlyCap? }[]`，默认空；上限为非负整数 | 启用开关、日/月请求上限 |
+| `order` | `general/code/academic/news: string[]`，默认各为空 | 各用途排序；为空按 providers 顺序 |
+| `blockTerms` | `string[]`，默认空 | 查询和网址的拦词列表 |
+| `members` | `off/search/all`，默认 search | 成员关闭、仅搜读、全部 |
+| `research.perTaskUsd`、`monthlyUsd` | 非负数，默认 1、10 | 单任务与月度估算美元预算 |
+| `research.geminiKeyRef` | AI 提供方 id，默认空字符串 | Google AI 密钥来源；空着自动选首个 Google 地址提供方 |
+| `research.pollSeconds` | 整数 5–300，默认 15 | 异步请求轮询间隔（秒） |
+| `research.timeoutMinutes` | 整数 1–120，默认 30 | 本机停止等待的时长（分钟） |
+
+`providers` 每行返回 `id/name/capabilities/supports/prices/free/docs`、`keyHint`（只有尾号）、`ready`。`supports` 含 `since/domains/language/limit`；`researchDomains` 为 `filter/preference/none`。不支持的选项禁用或说明为来源偏好。
+
+用量 `usage` 是 `{ today, month, estimatedUsd, lastError: {message, at} | null }`；`freeRemaining` 是 `{ unit: requests | credits | USD, amount }` 或 null。`researchBudget` 是 `{ tasks, estimatedUsd, remainingUsd, perTaskUsd, monthlyUsd }`。次数和金额按 UTC 日/月与本机预留统计，失败请求也计；不要把它写成提供方账号的实时余额。
+
+### 异步任务、报告与运行记录
+
+| 接口 | 请求 | 返回与界面用途 |
+| --- | --- | --- |
+| `GET /api/web/research` | `before?: ISO`，`limit?: 1–100`，默认 50 | `{ tasks }`；按 createdAt 倒序，下一页用最后一条 createdAt |
+| `GET /api/web/research/:id` | 本机调研编号 | 单个 task；失去权限时 404 |
+| `GET /api/runs/:id` | 可选 `after` 事件序号 | 现有运行详情和 events；选择 `type: web` 展示外部调用 |
+
+每个 task 含 `id/provider/question/depth/domains/space/status`、`estimatedUsd`、`createdAt/updatedAt/expiresAt/nextPollAt`、`reportId/reportUrl`、`error`、`runId/threadId/deliveredAt`。状态是 `starting/pending/completed/failed/timeout`；报告未生成时两个报告字段为 null，生成后 reportUrl 是 `#/sources/<原件id>`。不暴露提供方远端任务编号和密钥。
+
+`web` 事件的数据含 `operation`（search/read/research/research-complete）、`provider/query/count/elapsedMs/estimatedUsd`。搜索可能带 `switched`；异步请求带 `taskId`，完成事件另含 `status/reportId/pollElapsedMs`。完成事件估算金额为 0，避免与发起预留重复相加。
+
+### 调研长任务入口
+
+| 接口 | 请求 | 返回与界面用途 |
+| --- | --- | --- |
+| `POST /api/ask` | `{ text: "/调研 <问题>", conversationId?, space? }` | 复用问答命令；返回 `{ conversationId, messageId, runId, reply, merged }`；命令不创建普通问答轮，reply 含工作会话进度链接 |
+| `GET /api/long-tasks` | `space?`、`limit`、`offset` | `{ tasks }`；通过 sourceKind=agentWork、sourceId 关联发起运行 |
+| `GET /api/long-tasks/:id` | 长任务编号 | 目标、状态、AI、brief、budget、report、progress、usage、timeline、progressText |
+| `PATCH /api/long-tasks/:id` | `{ action: pause/resume/end }`，或现有 brief/budget/ai/supplement 命令 | 当前任务；只有发起人可操作，复用既有长任务控件 |
+
+工作会话用 `#/ask/<threadId>` 打开。沿用问答和长任务已有事件刷新；第三方任务状态按列表/详情接口读取，不要求新增事件协议。前端后续只接设置卡、web 事件和调研入口，不新增第二套调度、预算或报告交回流程。
 
 ## 八、前沿跟踪（第 4 期，先不做）
 

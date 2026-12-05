@@ -4,6 +4,7 @@ import { HttpError, newId, now } from "../core/util.ts";
 import { OWNER, canWrite, accessibleSpaces } from "../core/users.ts";
 import { can } from "../auth/permissions.ts";
 import { getRun, createRun, addRunEvent } from "../agents/runs.ts";
+import { queueAgentRound, refreshWork } from "../agents/agent-work.ts";
 import { type WakeTarget } from "../agents/wakes.ts";
 import { findThread } from "../agents/threads.ts";
 import { writeWorkFile } from "../sources/work.ts";
@@ -19,10 +20,11 @@ type Task = {
   created_at: string; updated_at: string; expires_at: string; next_poll_at: string;
   report_id: string | null; error: string | null; delivered_at: string | null;
 };
+type ResearchTarget = WakeTarget & { denyTools?: string[] };
 const taskRow = (app: App, id: string) => one<Task>(app.db, "select * from web_research_tasks where id=?", id);
 const taskView = (t: Task) => ({ id: t.id, provider: t.provider, question: t.question, depth: t.depth, domains: JSON.parse(t.domains),
   space: t.space_id, status: t.status, estimatedUsd: t.estimated_usd, createdAt: t.created_at, updatedAt: t.updated_at,
-  expiresAt: t.expires_at, nextPollAt: t.next_poll_at, reportId: t.report_id, reportUrl: t.report_id ? `/sources/${t.report_id}` : null,
+  expiresAt: t.expires_at, nextPollAt: t.next_poll_at, reportId: t.report_id, reportUrl: t.report_id ? `#/sources/${t.report_id}` : null,
   error: t.error, runId: t.run_id, threadId: t.thread_id, deliveredAt: t.delivered_at });
 
 export function researchStatus(app: App, id: string, userId = OWNER, spaces: string[] | null = null) {
@@ -38,7 +40,7 @@ export function researchTasks(app: App, userId: string, before?: string, limit =
     userId, before ?? "9999", ...(spaces ? [JSON.stringify(spaces)] : []), limit).map(taskView);
 }
 
-export async function startWebResearch(app: App, input: ResearchInput & { provider?: string; spaceId: string; userId: string; runId?: string | null; threadId?: string }) {
+export async function startWebResearch(app: App, input: ResearchInput & { provider?: string; spaceId: string; userId: string; runId?: string | null; threadId?: string; denyTools?: string[] }) {
   if (!canWrite(app, input.userId, input.spaceId)) throw new HttpError(403, "需要调研报告所在空间的编辑权限");
   if (input.userId !== OWNER && app.config.web.search.members !== "all") throw new HttpError(403, "深度调研未对成员开放");
   checkBlockTerms(app, [input.question, ...(input.domains ?? [])].join("\n"));
@@ -46,15 +48,16 @@ export async function startWebResearch(app: App, input: ResearchInput & { provid
   if (!p) throw new HttpError(409, "没有可用的深度调研提供方");
   if (input.domains?.length && p.research!.domains === "none") throw new HttpError(400, `${p.name} 不支持域名参数`);
   const id = newId("wr"), at = now(), cost = p.prices.research![input.depth];
-  let target: WakeTarget = {};
+  let target: ResearchTarget = {};
   const origin = input.runId ? getRun(app, input.runId) : null;
   const threadId = input.threadId ?? (origin?.input.threadId ?? origin?.input.conversationId) as string | undefined;
   if (threadId) {
     const thread = findThread(app, threadId);
     if (!thread || thread.userId !== input.userId || thread.spaceId !== input.spaceId) throw new HttpError(403, "调研发起会话不属于当前用户和空间");
-    target = { conversationId: threadId };
+    target = { conversationId: threadId, ...(origin?.kind === "agent" ? { spec: String(origin.input.spec ?? "assistant"), resumeRunId: origin.id } : {}) };
   } else if (origin) target = { spec: String(origin.input.spec ?? "assistant"), resumeRunId: origin.id };
   else throw new HttpError(400, "深度调研需要发起的运行或会话，用于交回结果");
+  if (input.denyTools?.length) target.denyTools = input.denyTools;
   withinTx(app.db, () => {
     const budget = app.config.web.search.research;
     if (Math.round(cost * 1e6) > Math.round(budget.perTaskUsd * 1e6) || Math.round((researchMonth(app).estimatedUsd + cost) * 1e6) > Math.round(budget.monthlyUsd * 1e6))
@@ -80,14 +83,22 @@ export async function startWebResearch(app: App, input: ResearchInput & { provid
   return researchStatus(app, id, input.userId);
 }
 
-type Wake = (app: App, target: WakeTarget, task: Task, note: string) => void;
+type Wake = (app: App, target: ResearchTarget, task: Task, note: string) => void;
 const wakeResult: Wake = (app, target, task, note) => {
-  if (target.conversationId) createRun(app, { kind: "wake", title: "外部调研交回", spaceId: task.space_id, userId: task.user_id, parentId: task.run_id,
+  if (target.conversationId && !target.spec) createRun(app, { kind: "wake", title: "外部调研交回", spaceId: task.space_id, userId: task.user_id, parentId: task.run_id,
     input: { note, target, setAt: task.created_at, setBy: { runId: task.run_id, agent: "外部调研" } } });
   else if (task.run_id) {
     const origin = getRun(app, task.run_id);
-    createRun(app, { kind: "agent", title: "外部调研交回", spaceId: task.space_id, userId: task.user_id, parentId: task.run_id,
-      input: { ...origin.input, task: note, wake: true, resumeFromRun: origin.id } });
+    const assistantScope = origin.input.assistantScope as import("../agents/agent-work.ts").AssistantScope | undefined
+      ?? { userId: task.user_id, spaces: [task.space_id], readScope: [task.space_id], denyTools: target.denyTools ?? [], lark: { chats: [] } };
+    const input = { ...origin.input, spec: target.spec, task: note, wake: true, resumeFromRun: origin.id,
+      denyTools: [...new Set([...(origin.input.denyTools as string[] | undefined ?? []), ...(target.denyTools ?? [])])], assistantScope };
+    const work = typeof origin.input.agentWorkId === "string" ? refreshWork(app, origin.input.agentWorkId) : null;
+    if (work) {
+      queueAgentRound(app, work, { agent: target.spec!, task: note, spaceId: task.space_id, assistantScope, queuedBy: origin.id,
+        resumeFromRun: origin.id, denyTools: input.denyTools,
+        execution: origin.input.execution as import("../agents/execution.ts").Execution | undefined }, origin.input.longTaskId as string | undefined);
+    } else createRun(app, { kind: "agent", title: "外部调研交回", spaceId: task.space_id, userId: task.user_id, parentId: task.run_id, input });
   }
 };
 
@@ -149,10 +160,10 @@ export async function pollWebResearch(app: App, options: { wake?: Wake; stopped?
       if (task.run_id) addRunEvent(app, task.run_id, "web", { operation: "research-complete", taskId: task.id, provider: task.provider, query: task.question, count: report?.count ?? 0, elapsedMs: Date.now() - Date.parse(task.created_at), pollElapsedMs: Date.now() - start, estimatedUsd: 0, status, reportId: file?.id ?? null });
     });
   }
-  const finished = all<Task>(app.db, "select t.* from web_research_tasks t left join runs r on r.id=t.run_id where t.status in ('completed','failed','timeout') and t.delivered_at is null and (t.thread_id is not null or r.id is null or r.status not in ('queued','running')) order by t.updated_at limit 4");
+  const finished = all<Task>(app.db, "select t.* from web_research_tasks t left join runs r on r.id=t.run_id where t.status in ('completed','failed','timeout') and t.delivered_at is null and (t.thread_id is not null and json_extract(t.target,'$.spec') is null or r.id is null or r.status not in ('queued','running')) order by t.updated_at limit 4");
   for (const task of finished) withinTx(app.db, () => {
     if (taskRow(app, task.id)?.delivered_at) return;
-    const note = task.report_id ? `深度调研 ${task.id} 已完成。报告：[${task.question}](/sources/${task.report_id})。用 read_source source=${task.report_id} 读取；核对来源后给发起人结论。`
+    const note = task.report_id ? `深度调研 ${task.id} 已完成。报告：[${task.question}](#/sources/${task.report_id})。用 read_source source=${task.report_id} 读取；核对来源后给发起人结论。`
       : `深度调研 ${task.id} ${task.status === "timeout" ? "超时" : "失败"}：${task.error}。`;
     (options.wake ?? wakeResult)(app, JSON.parse(task.target), task, note);
     run(app.db, "update web_research_tasks set delivered_at=? where id=?", now(), task.id);
