@@ -1,3 +1,4 @@
+import { pairAnswered, pairForRun, finishPairAnswer, pairMeta } from "./pair-scout.ts";
 import "../search/asks-backfill.ts";
 import "../core/holidays.ts";
 import { logCleanupError, pruneSandboxTmp } from "./sandbox-tmp.ts";
@@ -242,6 +243,7 @@ async function runAsk(ctx: RunContext) {
   let r;
   try {
     r = await threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id));
+    pairAnswered(ctx.app, ctx.run.id, r.text);
   } catch (e) {
     // A restart cut it off: it continues after the restart, nothing to say.
     const { graceForInterrupt, isStopping } = await import("./runs.ts");
@@ -275,6 +277,10 @@ async function runAsk(ctx: RunContext) {
     // A reply that says nothing (only what it is about to do, a bare “收到”, only ways out): back to it once (reply-check.ts).
     answer = await reviseHollow(ctx, answer, async (prompt) => (await threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id), prompt)).text);
   }
+  const pair = pairForRun(ctx.app, ctx.run.id);
+  if (pair) answer = await finishPairAnswer(ctx, pair, answer);
+  const pairing = pair ? { pairing: pairMeta(pair) } : {};
+  if (pair) ctx.output(pairing);
   // What the command noted (another backend that answers to the same name) is for whoever typed it, in the run's
   // steps, not in the answer the chat gets.
   const notes = ctx.run.input.commandNotes as string[] | undefined;
@@ -289,10 +295,10 @@ async function runAsk(ctx: RunContext) {
     const { workInConversation, onlyMovedOn } = await import("./agent-work.ts");
     const work = workInConversation(ctx.app, input.conversationId);
     if (work && onlyMovedOn(ctx.app, ctx.run.id, work.askRunId, ids)) {
-      const id = addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { agent: r.agent, session: r.mode, replyTo: ids, progressOnly: true });
+      const id = addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { ...pairing, agent: r.agent, session: r.mode, replyTo: ids, progressOnly: true });
       return { answer, messageId: id, session: r.mode };
     }
-    await deliverToThread(ctx.app, input.conversationId, answer, { runId: ctx.run.id, agent: r.agent, session: r.mode, replyTo: ids });
+    await deliverToThread(ctx.app, input.conversationId, answer, { ...pairing, runId: ctx.run.id, agent: r.agent, session: r.mode, replyTo: ids });
     maybeSummarize(ctx.app, input.conversationId);
     return { answer, session: r.mode };
   }
@@ -301,7 +307,7 @@ async function runAsk(ctx: RunContext) {
   }
   // A watched group's batch with nothing to do: kept in the conversation, out of the run list.
   if (msgs.every((m) => typeof m.meta.speaker === "string") && quiet) {
-    const id = addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { agent: r.agent, session: r.mode, replyTo: ids });
+    const id = addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { ...pairing, agent: r.agent, session: r.mode, replyTo: ids });
     return { answer, messageId: id, quiet: true, session: r.mode };
   }
   // Woken by a result (a coding delegation ended) or by tasks waiting on it: nobody waits on this turn, so it is posted.
@@ -313,17 +319,17 @@ async function runAsk(ctx: RunContext) {
     if ((handoff?.kind === "code-tasks" || handoff?.kind === "design" || handoff?.kind === "code") && quiet && !left.length) return { answer, quiet: true, session: r.mode };
     const note = left.length ? `\n\n（${left.map((t) => `${taskLabel(t.seq)}「${truncate(t.title, 40)}」`).join("、")} 交给了助手，这一轮还没处理，交办在这几项上停着。）` : "";
     answer = `${quiet ? "" : answer}${note}`.trim() || answer;
-    await deliverToThread(ctx.app, input.conversationId, answer, { runId: ctx.run.id, agent: r.agent, session: r.mode, replyTo: ids, ...passedAddress });
+    await deliverToThread(ctx.app, input.conversationId, answer, { ...pairing, runId: ctx.run.id, agent: r.agent, session: r.mode, replyTo: ids, ...passedAddress });
     maybeSummarize(ctx.app, input.conversationId);
     return { answer, session: r.mode, channelDelivered: true };
   }
   const login = aiLoginWait(ctx.app, ctx.run.id);
   if ((ctx.run.input.recoverReply || login) && !ctx.signal.aborted) {
-    await deliverToThread(ctx.app, input.conversationId, answer, { runId: ctx.run.id, agent: r.agent, session: r.mode, replyTo: ids, recoverReply: true, ...(login?.replyTo ? { larkReplyTo: login.replyTo, larkInThread: !!login.inThread } : {}) });
+    await deliverToThread(ctx.app, input.conversationId, answer, { ...pairing, runId: ctx.run.id, agent: r.agent, session: r.mode, replyTo: ids, recoverReply: true, ...(login?.replyTo ? { larkReplyTo: login.replyTo, larkInThread: !!login.inThread } : {}) });
     maybeSummarize(ctx.app, input.conversationId);
     return { answer, session: r.mode, channelDelivered: true };
   }
-  const id = addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { agent: r.agent, session: r.mode, replyTo: ids });
+  const id = addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { ...pairing, agent: r.agent, session: r.mode, replyTo: ids });
   maybeSummarize(ctx.app, input.conversationId);
   return { answer, messageId: id, session: r.mode };
 }
