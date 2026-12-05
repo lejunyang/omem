@@ -1,5 +1,5 @@
 import type { App } from "./app.ts";
-import { all, one, run } from "./db.ts";
+import { all, one, run, stmt } from "./db.ts";
 import { OWNER, personalSpaceId } from "./users.ts";
 import { can } from "../auth/permissions.ts";
 import { findSpace } from "./spaces.ts";
@@ -30,7 +30,7 @@ export function ownerCaptureSpaces(app: App, chatIds: string[]): Map<string, str
   const mapped = mappedGroups(app);
   const spaces = new Set(all<{ id: string }>(app.db, "select id from spaces").map((s) => s.id));
   // One indexed lookup per unbound chat (sources_uri); a `like` over sources would scan the whole table.
-  const existing = app.db.prepare("select space_id from sources where uri = ? and deleted_at is null order by captured_at");
+  const existing = stmt(app.db, "select space_id from sources where uri = ? and deleted_at is null order by captured_at");
   const def = spaces.has(app.config.lark.capture.space) ? app.config.lark.capture.space : "personal";
   return new Map(
     chatIds.map((id) => {

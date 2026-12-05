@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { roleNames, upkeepRoles } from "../src/core/config.ts";
 import { all, run } from "../src/core/db.ts";
 import { addMember, createUser } from "../src/core/users.ts";
@@ -16,6 +16,7 @@ import { ensureFolder, ownFolderNote } from "../src/memory/folders.ts";
 import { remember } from "../src/memory/store.ts";
 import { markUsed, memoriesWithRecall, recallPurpose, recallStats, recordRecalls } from "../src/memory/recall-stats.ts";
 import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/search/embeddings.ts";
+import { readProcess, SearchTimeout } from "../src/search/read-process.ts";
 import { fakeEmbedder, testApp } from "./helpers.ts";
 
 type TestApp = ReturnType<typeof testApp>;
@@ -193,6 +194,30 @@ describe("recall scope over ACP", () => {
       expect(JSON.parse(upkeep.text).prompt).not.toContain("## 可能相关的记忆");
       expect(all(app.db, "select * from memory_recalls where run_id = ?", upkeepRun.id)).toEqual([]);
     } finally { releaseAll(); await server.close(); }
+  }, 60000);
+
+  // After a restart the vector process loads its matrices for minutes and everything else on its lane
+  // waits behind that: a run starting then (or taken back by restart hold) must still start.
+  it("starts the turn when the question-vector lookup for its lessons times out", async () => {
+    const { app, server } = await backend("echo");
+    const lane = vi.spyOn(readProcess(app, "vector"), "request").mockRejectedValue(new SearchTimeout());
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // Shared experience: which of it a task is told is decided by vectors, the questions' among them.
+      const shared = memory(app, "项目 A 周二发布前跑回归测试");
+      await vectors(app);
+      const r = createRun(app, { kind: "agent", spaceId: "personal", title: "发布检查", input: { inline: true } });
+      run(app.db, "update runs set status = 'done' where id = ?", r.id);
+      const result = await runRole(app, { role: "assistant", spaceId: "personal", task: "项目 A 周二发布前跑回归测试", runId: r.id, profileId: "fake" });
+      expect(lane.mock.calls.map(([job]) => job.op)).toContain("ask-vectors");
+      // Chosen by the memory's own vector, as before there were question vectors.
+      expect(JSON.stringify(JSON.parse(result.text))).toContain(shared.content);
+      expect(await lessonIdsForTask(app, { role: "assistant", spaceId: "personal", task: "项目 A 周二发布前跑回归测试" })).toContain(shared.id);
+      expect(warn.mock.calls.some(([text]) => String(text).includes("问法向量"))).toBe(true);
+      // Any other failure of the search process (it died, the channel broke) is no reason to fail the run either.
+      lane.mockRejectedValue(new Error("检索进程通信失败"));
+      expect(await lessonIdsForTask(app, { role: "assistant", spaceId: "personal", task: "项目 A 周二发布前跑回归测试" })).toContain(shared.id);
+    } finally { lane.mockRestore(); warn.mockRestore(); releaseAll(); await server.close(); }
   }, 60000);
 
   it("does not repeat a standing preference in chat, and passively adds accepted shared experience", async () => {

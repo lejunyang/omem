@@ -4,7 +4,7 @@ import { SITUATIONS_MIGRATION, SITUATION_CHAT_MIGRATION, SITUATION_RULE_NAME_MIG
 import { migrateItemProviders } from "../items/provider-schema.ts";
 import { FILE_REFS_MIGRATION, FILE_REF_TOMBSTONES_MIGRATION } from "./file-refs.ts";
 import { HOOK_BODY_HASH_MIGRATION, HOOK_INBOX_MIGRATION } from "../plugins/hook-schema.ts";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type FunctionOptions } from "node:sqlite";
 import { noteSync, sqlName } from "./loop-monitor.ts";
 
 /**
@@ -3117,14 +3117,27 @@ export const migrations: readonly string[] = [
   create index pair_notes_at on pair_notes(at);
   create index pair_notes_scout on pair_notes(scout_run_id);
   create index pair_notes_conversation on pair_notes(conversation_id, at);`,
+  `create index pages_without_asks on pages(space_id) where asks='[]';
+   create index memories_without_asks on memories(space_id,valid_from,valid_to) where asks='[]' and status='active';`,
+  `alter table distill_leads add column miss text not null default '{}';
+   create index distill_leads_kind_created on distill_leads(kind,created_at);
+   create index distill_leads_kind_settled on distill_leads(kind,settled_at);
+   create index search_log_hash_at on search_log(query_hash,at);`,
   `alter table agent_hosts add column ai text;`,
   `alter table agent_hosts add column relay_hash text;`,
 ];
 
 export type Db = DatabaseSync;
 
+/** Open a SQLite file without application migrations or connection pragmas. */
+export function openSqliteFile(path: string, options: { readOnly?: boolean } = {}): Db {
+  const start = performance.now();
+  try { return new DatabaseSync(path, options); }
+  finally { noteSync("sqlite open file", start); }
+}
+
 export function openDb(path: string): Db {
-  const db = new DatabaseSync(path);
+  const db = openSqliteFile(path);
   db.exec("pragma journal_mode = wal; pragma foreign_keys = on; pragma busy_timeout = 5000;");
   let version = (db.prepare("pragma user_version").get() as { user_version: number }).user_version;
   // Plugin and operation branches used the first file-reference slot for their own schema.
@@ -3160,15 +3173,15 @@ export function openDb(path: string): Db {
 
 /** Join the caller's transaction when composing synchronous store operations. */
 export function withinTx<T>(db: Db, fn: () => T): T {
-  return db.isTransaction ? fn() : tx(db, fn);
+  return inTx(db) ? fn() : tx(db, fn);
 }
 
-export function tx<T>(db: Db, fn: () => T): T {
+export function tx<T>(db: Db, fn: () => T, options: { mode?: "deferred" | "immediate" } = {}): T {
   // Both can hold the main thread: waiting for another process's write lock (busy_timeout, up to
   // 5 s), and the commit's sync to disk. Timed so a stall names them.
   let start = performance.now();
-  db.exec("begin immediate");
-  noteSync("sql begin immediate（等写锁）", start);
+  db.exec(options.mode === "deferred" ? "begin" : "begin immediate");
+  noteSync(options.mode === "deferred" ? "sql begin" : "sql begin immediate（等写锁）", start);
   try {
     const result = fn();
     start = performance.now();
@@ -3176,24 +3189,114 @@ export function tx<T>(db: Db, fn: () => T): T {
     noteSync("sql commit", start);
     return result;
   } catch (error) {
-    db.exec("rollback");
+    exec(db, "rollback");
     throw error;
   }
 }
 
+export function inTx(db: Db): boolean {
+  return db.isTransaction;
+}
+
+export type SqlRow = Record<string, SQLOutputValue>;
+export type SqlParams = SQLInputValue[] | [Record<string, SQLInputValue>, ...SQLInputValue[]];
+export type SqlChanges = { changes: number | bigint; lastInsertRowid: number | bigint };
+export type SqlColumn = { column: string | null; database: string | null; name: string; table: string | null; type: string | null };
+/** A reusable statement owned by the SQL entry, with no driver methods exposed. */
+export interface SqlStatement {
+  all(...params: SqlParams): SqlRow[];
+  get(...params: SqlParams): SqlRow | undefined;
+  run(...params: SqlParams): SqlChanges;
+  iterate(...params: SqlParams): IterableIterator<SqlRow>;
+  columns(): SqlColumn[];
+}
+
+export function stmt(db: Db, sql: string): SqlStatement {
+  const name = sqlName(sql);
+  const start = performance.now();
+  const statement = (() => {
+    try { return db.prepare(sql); }
+    finally { noteSync(name, start); }
+  })();
+  const readAll = statement.all.bind(statement) as (...params: SqlParams) => SqlRow[];
+  const readOne = statement.get.bind(statement) as (...params: SqlParams) => SqlRow | undefined;
+  const write = statement.run.bind(statement) as (...params: SqlParams) => SqlChanges;
+  const rows = statement.iterate.bind(statement) as (...params: SqlParams) => IterableIterator<SqlRow>;
+  return {
+    all(...params) {
+      const start = performance.now();
+      try { return readAll(...params); } finally { noteSync(name, start); }
+    },
+    get(...params) {
+      const start = performance.now();
+      try { return readOne(...params); } finally { noteSync(name, start); }
+    },
+    run(...params) {
+      const start = performance.now();
+      try { return write(...params); } finally { noteSync(name, start); }
+    },
+    iterate(...params) {
+      const start = performance.now();
+      let iterator: IterableIterator<SqlRow>;
+      try { iterator = rows(...params); } finally { noteSync(name, start); }
+      return {
+        [Symbol.iterator]() { return this; },
+        next() {
+          const start = performance.now();
+          try { return iterator.next(); } finally { noteSync(name, start); }
+        },
+        return() {
+          const start = performance.now();
+          try { return iterator.return!(); } finally { noteSync(name, start); }
+        },
+      };
+    },
+    columns() {
+      const start = performance.now();
+      try { return statement.columns(); } finally { noteSync(name, start); }
+    },
+  };
+}
+
+export function iterate<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): IterableIterator<T> {
+  return stmt(db, sql).iterate(...params) as IterableIterator<T>;
+}
+
+/** Execute scripts and DDL; parameters belong in run/stmt. */
+export function exec(db: Db, sql: string): void {
+  const start = performance.now();
+  try { db.exec(sql); } finally { noteSync(sqlName(sql), start); }
+}
+
+/** SQLite file management and catalogue reads, separate from portable SQL. */
+export function sqliteAll<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T[] {
+  return all<T>(db, sql, ...params);
+}
+export function sqliteOne<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T | undefined {
+  return one<T>(db, sql, ...params);
+}
+export function sqliteRun(db: Db, sql: string, ...params: SqlParams): SqlChanges {
+  return run(db, sql, ...params);
+}
+export function sqliteExec(db: Db, sql: string): void { exec(db, sql); }
+export function sqliteFunction(db: Db, name: string, options: FunctionOptions, fn: (...args: SQLOutputValue[]) => SQLInputValue): void {
+  const start = performance.now();
+  try { db.function(name, options, fn); } finally { noteSync(`sqlite function ${name}`, start); }
+}
+
 // Each call is timed (core/loop-monitor.ts): a query that holds the main thread is named in the stall log.
-export function all<T>(db: Db, sql: string, ...params: SQLInputValue[]): T[] {
+export function all<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T[] {
   const start = performance.now();
-  try { return db.prepare(sql).all(...params) as T[]; }
+  try { const statement = db.prepare(sql); return (statement.all as (...params: SqlParams) => SqlRow[])(...params) as T[]; }
   finally { noteSync(sqlName(sql), start); }
 }
-export function one<T>(db: Db, sql: string, ...params: SQLInputValue[]): T | undefined {
+export function one<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T | undefined {
   const start = performance.now();
-  try { return db.prepare(sql).get(...params) as T | undefined; }
+  try { const statement = db.prepare(sql); return (statement.get as (...params: SqlParams) => SqlRow | undefined)(...params) as T | undefined; }
   finally { noteSync(sqlName(sql), start); }
 }
-export function run(db: Db, sql: string, ...params: SQLInputValue[]) {
+export function run(db: Db, sql: string, ...params: SqlParams) {
   const start = performance.now();
-  try { return db.prepare(sql).run(...params); }
+  try { const statement = db.prepare(sql); return (statement.run as (...params: SqlParams) => SqlChanges)(...params); }
   finally { noteSync(sqlName(sql), start); }
 }

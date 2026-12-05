@@ -19,7 +19,8 @@ import { testApp } from "./helpers.ts";
 // 实测 2026-12-05：记忆首句后加适用范围，仅更新带 memory-write 段落的角色。
 const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground: number, noneChat: number, noneBackground: number]> = {
   // 实测 2026-11-28：加了“确认跑偏后先停下这一轮再发话”之后。
-supervisor: ["supervise", 5596, 5543, 2553, 2500],
+  // 实测 2026-12-05：加了“本人只看得到 askOwner 里的问题”一句之后。
+supervisor: ["supervise", 5703, 5650, 2612, 2559],
   // 实测 2026-12-01：只挂确定属于在办事项的提交、不问本人之后。
 "commit-claim": ["commit-claim", 4527, 4579, 2125, 2072],
   // The item-follow role now classifies actual next steps and records their completion conditions.
@@ -121,6 +122,8 @@ supervisor: ["supervise", 5596, 5543, 2553, 2500],
   // 实测 2026-12-05：新角色，核查以前写的工作文件。
 "file-scout": ["file-scout", 5775, 5385, 2840, 2787],
   // 实测：补问法仅授予读取页面、原件和 add_asks。
+  // 实测 2026-12-05：判库里缺之前要求搜索全部可读空间。
+"miss-scout": ["miss-scout", 5333, 5280, 2398, 2345],
 "asks-writer": ["asks-backfill", 3957, 3904, 1762, 1709],
   // 实测：首句、短要点和改写对照，加上 text 原样发出、evidence 分条之后，MCP 为 4871 字符，无工具为 2297。
   // 实测 2026-12-01：加了“有人找本人”时的 point、连贯的 evidence 和 owner 的 options 之后，为 5308 / 2734。

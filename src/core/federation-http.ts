@@ -1,3 +1,4 @@
+import { one } from "./db.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "./app.ts";
@@ -105,6 +106,6 @@ export function registerFederationRoutes(server: FastifyInstance, app: App, who:
 
 /** Sync subscriptions are followed every half hour (settings → 定时任务 can change it). */
 export function ensureSyncSchedule(app: App) {
-  const has = app.db.prepare("select 1 from schedules where kind = 'peer-sync'").get();
+  const has = one(app.db, "select 1 from schedules where kind = 'peer-sync'");
   if (!has) upsertSchedule(app, { id: "peer-sync", kind: "peer-sync", cron: "*/30 * * * *", enabled: true, config: {} });
 }

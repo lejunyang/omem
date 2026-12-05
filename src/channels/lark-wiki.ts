@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { LARK_WIKI_NODE_READ, LARK_WIKI_SPACE_READ } from "../auth/features.ts";
 import { asRuleLarkUser, type RuleLarkUser } from "../auth/lark-user.ts";
-import { all, one, run } from "../core/db.ts";
+import { all, one, run, stmt } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
 import { HttpError, json, newId } from "../core/util.ts";
 import { asOwner } from "./lark-auth.ts";
@@ -68,7 +68,7 @@ export type WikiLocation = { node: WikiNode | null; spaceName?: string; parentTi
  */
 export function recordWikiNodes(app: App, nodes: WikiNode[], opts: { sourceId?: string; spaceName?: string; error?: string | null } = {}) {
   const at = new Date().toISOString();
-  const up = app.db.prepare(`insert into wiki_nodes(token, wiki_space_id, parent_token, title, obj_token, obj_type, node_type, has_child, source_id, checked_at, error)
+  const up = stmt(app.db, `insert into wiki_nodes(token, wiki_space_id, parent_token, title, obj_token, obj_type, node_type, has_child, source_id, checked_at, error)
     values(?,?,?,?,?,?,?,?,?,?,null) on conflict(token) do update set wiki_space_id = excluded.wiki_space_id, parent_token = excluded.parent_token,
     title = case when excluded.title != '' then excluded.title else wiki_nodes.title end, obj_token = excluded.obj_token, obj_type = excluded.obj_type,
     node_type = excluded.node_type, has_child = excluded.has_child, checked_at = excluded.checked_at, error = null,
@@ -78,8 +78,8 @@ export function recordWikiNodes(app: App, nodes: WikiNode[], opts: { sourceId?: 
   // A node seen for the first time moves a source only when something already hangs under it (a chain that
   // was broken is now whole) or it comes with its copy (`sourceId`, below): a crawl listing pages nobody
   // has a copy of only changes what the trees show.
-  const was = app.db.prepare("select wiki_space_id, parent_token, title, error from wiki_nodes where token = ?");
-  const hasChild = app.db.prepare("select 1 from wiki_nodes where parent_token = ? limit 1");
+  const was = stmt(app.db, "select wiki_space_id, parent_token, title, error from wiki_nodes where token = ?");
+  const hasChild = stmt(app.db, "select 1 from wiki_nodes where parent_token = ? limit 1");
   let moved = false, renamed = false, added = false;
   // Judged against what was there before this call: the chain being written is its own nodes' parents.
   for (const n of nodes) {

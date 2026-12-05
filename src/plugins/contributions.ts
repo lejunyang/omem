@@ -3,7 +3,7 @@ import { join } from "node:path";
 import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
-import { one, run } from "../core/db.ts";
+import { one, run, tx } from "../core/db.ts";
 import { findSpace } from "../core/spaces.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError, now } from "../core/util.ts";
@@ -110,7 +110,6 @@ export function seedContributions(app: App, p: LoadedPlugin) {
   const errors: Record<string, string> = {};
   for (const file of p.manifest.rules) {
     if (Object.hasOwn(names, file)) continue;
-    let began = false;
     try {
       const raw = YAML.parse(readFileSync(join(p.dir, "rules", `${file}.yaml`), "utf8"));
       const input = portableRule(ruleInputSchema.parse({ ...raw, enabled: false }), (id) => !!findSpace(app, id));
@@ -118,16 +117,13 @@ export function seedContributions(app: App, p: LoadedPlugin) {
         if ((a.type === "agent" || a.type === "watch" || a.type === "meeting-bot") && a.spec && p.manifest.agents.includes(a.spec)) return { ...a, spec: `${p.manifest.id}-${a.spec}` };
         return a;
       });
-      app.db.exec("begin");
-      began = true;
-      const rule = saveRule(app, input, "user", OWNER, { origin: { plugin: p.manifest.id, name: p.manifest.name, file } });
-      names[file] = rule.id;
-      remember(app, p, names);
-      app.db.exec("commit");
-      began = false;
+      tx(app.db, () => {
+        const rule = saveRule(app, input, "user", OWNER, { origin: { plugin: p.manifest.id, name: p.manifest.name, file } });
+        names[file] = rule.id;
+        remember(app, p, names);
+      }, { mode: "deferred" });
     } catch (e) {
       // One rule that cannot come in does not keep the plugin (or its other rules) out.
-      if (began) app.db.exec("rollback");
       delete names[file];
       errors[file] = (e as Error).message;
       console.warn(`[omem] 插件 ${p.manifest.id} 的规则 ${file} 没有创建：${errors[file]}`);

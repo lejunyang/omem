@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { collectInventory, compareBaseline, createBaseline, renderMarkdown, sqliteFeatures } from "../scripts/sql-inventory.ts";
+import { collectInventory, compareBaseline, createBaseline, renderMarkdown, sqliteFeatures, SQLITE_FILE_MODULES, DIRECT_SQL_EXCEPTIONS } from "../scripts/sql-inventory.ts";
 import type { Baseline } from "../scripts/sql-inventory.ts";
 
 function fixture(files: Record<string, string>) {
@@ -31,6 +31,155 @@ describe("SQL AST 清点", () => {
     for (const note of comparison.decreases) console.warn(note);
     expect(comparison.errors, comparison.errors.join("\n")).toEqual([]);
   }, 60_000);
+  it("普通模块绕过入口即使更新基线也失败，专用连接同样必须经过入口", () => {
+    const inventory = fixture({ "src/core/db.ts": database,
+      "src/query.ts": `import { DatabaseSync } from "node:sqlite";
+const db = new DatabaseSync(":memory:");
+db.prepare("select 1"); db.exec("begin");
+if (db.isTransaction) db.function("value", v => v);`,
+      "src/core/storage-scan.ts": `import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync(":memory:"); db.prepare("select 1");`,
+    });
+    const comparison = compareBaseline(inventory, createBaseline(inventory));
+    expect(inventory.direct.filter(e => e.scope === "other").map(e => e.kind)).toEqual(["connection", "prepare", "exec", "isTransaction", "driver"]);
+    expect(comparison.errors.join("\n")).toContain("src/query.ts:3 直接 prepare：改用 one / all / run / iterate；循环复用用 stmt");
+    expect(comparison.errors.join("\n")).toContain("src/query.ts:4 直接 isTransaction：改用 inTx / withinTx");
+    expect(comparison.errors.join("\n")).toContain("src/core/storage-scan.ts:1 直接 connection：改用 openSqliteFile");
+  });
+  it("括号调用和借出驱动方法同样算绕过入口", () => {
+    const inventory = fixture({ "src/core/db.ts": database,
+      "src/query.ts": `import type { Db } from "./core/db.ts"; declare const db: Db;
+db["prepare"]("select 1"); db["exec"]("vacuum");
+const bound = db.prepare.bind(db); const active = db["isTransaction"];
+declare const app: { db: Db };
+const { prepare } = app.db;
+const { prepare: p } = app.db;
+const { exec } = app.db;
+const { exec: execute } = app.db;
+function f({ prepare, exec }: Db) {}
+const { exec: regexExec } = /select/;
+const { prepare: otherPrepare, exec: otherExec } = { prepare(n: number) {}, exec(n: number) {} };`,
+    });
+    const accesses = inventory.direct.filter(e => e.file === "src/query.ts");
+    expect(accesses).toMatchObject([
+      { line: 2, kind: "prepare" }, { line: 2, kind: "exec" }, { line: 3, kind: "prepare" }, { line: 3, kind: "isTransaction" },
+      { line: 5, kind: "prepare" }, { line: 6, kind: "prepare" }, { line: 7, kind: "exec" }, { line: 8, kind: "exec" },
+      { line: 9, kind: "prepare" }, { line: 9, kind: "exec" },
+    ]);
+    expect(inventory.direct.some(e => e.file === "src/core/db.ts")).toBe(false);
+    const errors = compareBaseline(inventory, createBaseline(inventory)).errors;
+    expect(errors).toHaveLength(10);
+    for (const { line, kind } of accesses) {
+      expect(errors.some(e => e.includes(`src/query.ts:${line} 直接 ${kind}：改用`) && e.includes("其余模块必须为 0"))).toBe(true);
+    }
+  });
+  it("沿 SQLite 方法声明识别匿名、映射、泛型及计算键解构", () => {
+    const inventory = fixture({ "src/core/db.ts": database,
+      "src/query.ts": `import type { Db } from "./core/db.ts"; declare const db: Db;
+function anonymous({ prepare }: { prepare: Db["prepare"] }) {}
+function mapped({ exec }: Pick<Db, "exec">) {}
+function generic<T extends Db>({ prepare, exec }: T) {}
+const { ["prepare"]: p } = db;
+const key = "exec"; const { [key]: execute } = db;
+declare const app: { db: Db }; const { db: { prepare } } = app;
+for (const { exec } of [db]) {}
+const { prepare: fallback = db.prepare } = db;
+try {} catch ({ prepare, exec }) {}
+class DatabaseSync { prepare(n: number) {} exec(n: number) {} }
+declare const other: DatabaseSync; const { prepare: otherPrepare, exec: otherExec } = other;`,
+    });
+    const accesses = inventory.direct.filter(e => e.file === "src/query.ts");
+    expect(accesses.map(({ line, kind, scope }) => ({ line, kind, scope }))).toEqual([
+      { line: 2, kind: "prepare", scope: "other" }, { line: 3, kind: "exec", scope: "other" },
+      { line: 4, kind: "prepare", scope: "other" }, { line: 4, kind: "exec", scope: "other" },
+      { line: 5, kind: "prepare", scope: "other" }, { line: 6, kind: "exec", scope: "other" },
+      { line: 7, kind: "prepare", scope: "other" }, { line: 8, kind: "exec", scope: "other" },
+      { line: 9, kind: "prepare", scope: "other" }, { line: 9, kind: "prepare", scope: "other" },
+    ]);
+    const errors = compareBaseline(inventory, createBaseline(inventory)).errors;
+    for (const { line, kind } of accesses) expect(errors.some(e => e.includes(`src/query.ts:${line} 直接 ${kind}：改用`) && e.includes("其余模块必须为 0"))).toBe(true);
+  });
+  it("结构与交叉类型解构和直接调用共用口径，其他驱动能力借出也失败", () => {
+    const inventory = fixture({ "src/core/db.ts": database,
+      "src/query.ts": `import type { Db } from "./core/db.ts";
+type Store = { prepare(sql: string): unknown; exec(sql: string): void };
+declare const structural: Store; const { prepare, exec } = structural;
+function nested({ db: { prepare, exec } }: { db: Store }) {}
+declare const mixed: Db & { tag: string }; const { prepare: p, exec: e } = mixed;
+function generic<T extends Store>({ prepare, exec }: T) {}
+declare const db: Db; const { isTransaction, location, function: register, aggregate, loadExtension } = db;
+function mapped({ isTransaction, location, function: register }: Pick<Db, "isTransaction" | "location" | "function">) {}
+const key = "function"; const { [key]: computedRegister } = mixed;
+function anonymous({ function: register }: { function: Db["function"] }) {}
+declare const statement: ReturnType<Db["prepare"]>; const { setReadBigInts, setAllowBareNamedParameters } = statement;
+const { exec: regexExec } = /select/;
+declare const taggedRegex: RegExp & { tag: string }; const { exec: taggedExec } = taggedRegex;
+const { prepare: otherPrepare, exec: otherExec } = { prepare(n: number) {}, exec(n: number) {} };
+const { isTransaction: otherState, location: otherLocation, function: otherFunction } = { isTransaction: true, location: "value", function(sql: string) {} };`,
+    });
+    const accesses = inventory.direct.filter(e => e.file === "src/query.ts");
+    expect(accesses.map(({ line, kind, scope }) => ({ line, kind, scope }))).toEqual([
+      { line: 3, kind: "prepare", scope: "other" }, { line: 3, kind: "exec", scope: "other" },
+      { line: 4, kind: "prepare", scope: "other" }, { line: 4, kind: "exec", scope: "other" },
+      { line: 5, kind: "prepare", scope: "other" }, { line: 5, kind: "exec", scope: "other" },
+      { line: 6, kind: "prepare", scope: "other" }, { line: 6, kind: "exec", scope: "other" },
+      { line: 7, kind: "isTransaction", scope: "other" }, ...Array.from({ length: 4 }, () => ({ line: 7, kind: "driver", scope: "other" })),
+      { line: 8, kind: "isTransaction", scope: "other" }, ...Array.from({ length: 2 }, () => ({ line: 8, kind: "driver", scope: "other" })),
+      { line: 9, kind: "driver", scope: "other" }, { line: 10, kind: "driver", scope: "other" },
+      ...Array.from({ length: 2 }, () => ({ line: 11, kind: "driver", scope: "other" })),
+    ]);
+    const errors = compareBaseline(inventory, createBaseline(inventory)).errors;
+    expect(errors).toHaveLength(accesses.length);
+    for (const { line, kind, replacement } of accesses) expect(errors.some(e => e.includes(`src/query.ts:${line} 直接 ${kind}：改用 ${replacement}`) && e.includes("其余模块必须为 0"))).toBe(true);
+  });
+  it("专用模块与例外清单有明确理由，新增文件或转移直接调用仍失败", () => {
+    expect(new Set(SQLITE_FILE_MODULES.map(e => e.file)).size).toBe(SQLITE_FILE_MODULES.length);
+    expect(SQLITE_FILE_MODULES.every(e => e.reason.trim())).toBe(true);
+    expect(DIRECT_SQL_EXCEPTIONS.every(e => e.reason.trim() && !!e.function !== !!e.marker)).toBe(true);
+    const inventory = fixture({ "src/core/db.ts": database,
+      "src/core/storage-scan.ts": `import type { Db } from "./db.ts"; declare const db: Db; db.prepare("select 1");`,
+    });
+    const baseline = createBaseline(inventory);
+    delete baseline.metrics["sqlite-file-modules"].files["src/core/storage-scan.ts"];
+    expect(compareBaseline(inventory, baseline).errors.join("\n")).toContain("sqlite-file-modules: src/core/storage-scan.ts 从 0 到 1");
+    baseline.metrics["sqlite-file-modules"] = createBaseline(inventory).metrics["sqlite-file-modules"];
+    baseline.metrics["sqlite-file-prepare"].files = { "src/core/pull.ts": 1 };
+    expect(compareBaseline(inventory, baseline).errors.join("\n")).toContain("sqlite-file-prepare: src/core/storage-scan.ts 从 0 到 1");
+  });
+  it("显式例外按函数匹配，条数进基线且只减不增", () => {
+    const baseline = createBaseline(fixture({ "src/core/db.ts": database }));
+    const exceptions = DIRECT_SQL_EXCEPTIONS as Array<(typeof DIRECT_SQL_EXCEPTIONS)[number]>;
+    exceptions.push({ file: "src/query.ts", kind: "exec", function: "preserve", reason: "示例异步事务要保留跨 await 的边界" });
+    try {
+      const inventory = fixture({ "src/core/db.ts": database,
+        "src/query.ts": `import type { Db } from "./core/db.ts";
+export async function preserve(db: Db) { db.exec("begin"); await Promise.resolve(); db.exec("commit"); }`,
+      });
+      expect(inventory.direct.filter(e => e.file === "src/query.ts").every(e => e.scope === "exception")).toBe(true);
+      expect(createBaseline(inventory).metrics.exceptions.count).toBe(1);
+      expect(compareBaseline(inventory, baseline).errors.join("\n")).toContain("exceptions: 从 0 到 1");
+      expect(compareBaseline(inventory, createBaseline(inventory)).errors).toEqual([]);
+      const unmatched = fixture({ "src/core/db.ts": database,
+        "src/query.ts": `import type { Db } from "./core/db.ts"; export function other(db: Db) { db.exec("begin"); }`,
+      });
+      expect(compareBaseline(unmatched, createBaseline(unmatched)).errors.join("\n")).toContain("其余模块必须为 0");
+    } finally { exceptions.pop(); }
+  });
+  it("嵌入快照属于专用模块，句柄和管理入口识别为 helper", () => {
+    const inventory = fixture({ "src/core/db.ts": database + `
+export function stmt(db: Db, sql: string) { return db.prepare(sql); }
+export function sqliteExec(db: Db, sql: string) { db.exec(sql); }`,
+      "src/core/pull-snapshot.ts": `export const script = String.raw\`
+const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+const db = new DatabaseSync('snapshot.db');
+db.exec('vacuum');
+\`;`,
+      "src/read.ts": `import { stmt, sqliteExec, type Db } from "./core/db.ts"; declare const db: Db;
+stmt(db, "select 1").get(); sqliteExec(db, "pragma query_only=on");`,
+    });
+    expect(inventory.direct.filter(e => e.file === "src/core/pull-snapshot.ts")).toMatchObject([{ kind: "connection", scope: "sqlite-file", embedded: true }, { kind: "exec", scope: "sqlite-file", embedded: true }]);
+    expect(inventory.statements.filter(e => e.file === "src/read.ts").map(e => e.origin)).toEqual(["helper", "helper"]);
+    expect(compareBaseline(inventory, createBaseline(inventory)).errors).toEqual([]);
+  });
   it("追踪入口别名与命名空间，排除同名函数、正则 exec 和测试文件", () => {
     const inventory = fixture({
       "src/core/db.ts": database,
@@ -50,6 +199,7 @@ const other = { prepare(s: number) {}, exec(s: number) {} }; other.exec(1);`,
     expect(inventory.connections).toMatchObject([{ file: "src/query.ts", line: 4 }]);
     const queries = inventory.statements.filter(e => e.file === "src/query.ts");
     expect(queries.map(e => e.origin)).toEqual(["helper", "helper", "prepare", "exec"]);
+    expect(inventory.entryCalls.filter(e => e.file === "src/query.ts").map(e => e.name)).toEqual(["all", "one"]);
     expect(queries.every(e => e.function === "read" && e.static)).toBe(true);
     expect(inventory.statements.some(e => e.file.startsWith("plugins/"))).toBe(true);
     const migrations = inventory.statements.filter(e => e.origin === "migration");

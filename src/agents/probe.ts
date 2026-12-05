@@ -3,7 +3,7 @@ import type { AgentProfile } from "../core/config.ts";
 import { commandExists } from "./spawn.ts";
 import { runAcp } from "./acp.ts";
 import { probeDoubaoCli } from "./doubao-cli.ts";
-import { all } from "../core/db.ts";
+import { all, one, run } from "../core/db.ts";
 import type { App } from "../core/app.ts";
 import { allProfiles, listedModelsOf } from "../core/config.ts";
 import { OWNER } from "../core/users.ts";
@@ -49,8 +49,8 @@ export function effortsFor(probe: ProbeInfo | null | undefined, model?: string |
 /** `probe:<profile>`, and `probe:<profile>@acct:<user>` for one user's own account (plans differ: so may the models). */
 const probeKey = (profileId: string, userId?: string) => `probe:${profileId}${userId ? `@acct:${userId}` : ""}`;
 
-export function cachedProbe(app: { db: { prepare: (sql: string) => { get(...p: unknown[]): unknown } } }, profileId: string, userId?: string): ProbeInfo | null {
-  const row = app.db.prepare("select value from kv where key = ?").get(probeKey(profileId, userId)) as { value: string } | undefined;
+export function cachedProbe(app: Pick<App, "db">, profileId: string, userId?: string): ProbeInfo | null {
+  const row = one(app.db, "select value from kv where key = ?", probeKey(profileId, userId)) as { value: string } | undefined;
   if (!row) return null;
   try {
     return withKeyListing(profileId, JSON.parse(row.value) as ProbeInfo);
@@ -97,8 +97,8 @@ export function cachedProbeViews(app: App, ids: string[], userId: string) {
   }));
 }
 
-export function saveProbe(app: { db: { prepare: (sql: string) => { run(...p: unknown[]): unknown } } }, profileId: string, probe: ProbeInfo, userId?: string) {
-  app.db.prepare("insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value").run(probeKey(profileId, userId), JSON.stringify(probe));
+export function saveProbe(app: Pick<App, "db">, profileId: string, probe: ProbeInfo, userId?: string) {
+  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", probeKey(profileId, userId), JSON.stringify(probe));
 }
 
 /** What a run on this profile can choose from: its user's own account's probe when it runs with one (falling back to the machine's). */
