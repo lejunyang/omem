@@ -39,6 +39,17 @@ it("legacy web saves can toggle scout when they echo an unchanged preset", () =>
   expect(next.pairing).toMatchObject({ preset: "frugal", scout: { enabled: true }, check: { enabled: false } });
   expect(configSchema.parse(settingsPatch(next, { pairing: { preset: "off", scout: { enabled: true } } })).pairing.scout.enabled).toBe(false);
 });
+it.each([[false, false], [true, false], [true, true], [false, true]])(
+  "keeps explicit custom on successive individual switch saves from %s/%s", (scout, check) => {
+    let config = configSchema.parse({ pairing: { preset: "custom", scout: { enabled: scout }, check: { enabled: check } } });
+    for (const part of ["scout", "check"] as const) {
+      const enabled = !config.pairing[part].enabled;
+      const other = part === "scout" ? "check" : "scout";
+      const otherEnabled = config.pairing[other].enabled;
+      config = configSchema.parse(settingsPatch(config, { pairing: { preset: "custom", [part]: { enabled } } }));
+      expect(config.pairing).toMatchObject({ preset: "custom", [part]: { enabled }, [other]: { enabled: otherEnabled } });
+    }
+  });
 it("check commands retain the prior delivery and presets affect both switches", async () => {
   const app = testApp(); apps.push(app);
   const thread = createThread(app, { spaceId: "personal", channel: "web" });
