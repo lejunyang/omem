@@ -1,16 +1,19 @@
 import { z } from "zod";
 import type { AgentProfile } from "../core/config.ts";
-import type { QuotaWindow } from "./quota.ts";
 import { accountOf } from "./sandbox.ts";
 import { launch, stop } from "./spawn.ts";
 
 const path = z.array(z.string().min(1)).min(1);
 export const quotaCommandSchema = z.object({
   command: z.string().min(1), args: z.array(z.string()),
+  /** Spent quota still permits requests, with lower queue priority. */
+  soft: z.boolean().optional(),
   mapping: z.object({
     items: path, model: path, usedPercent: path, resetsAt: path,
     resetUnit: z.enum(["seconds", "milliseconds", "iso"]).default("seconds"),
     windowMinutes: z.number().positive(),
+    loadPercent: path.optional(), queueSize: path.optional(),
+    outQpm: path.optional(), totalQpm: path.optional(),
   }).strict().optional(),
 }).strict();
 export type QuotaCommand = z.infer<typeof quotaCommandSchema>;
@@ -22,10 +25,16 @@ const normalizedQuotaSchema = z.object({
     windowMinutes: z.number().positive().optional(), resetsAt: z.iso.datetime({ offset: true }).optional(),
     model: z.string().optional(), models: z.array(z.string()).optional(),
   })),
+  loads: z.array(z.object({
+    model: z.string().min(1), loadPercent: z.number().nonnegative().optional(),
+    queueSize: z.number().nonnegative().optional(), outQpm: z.number().nonnegative().optional(), totalQpm: z.number().nonnegative().optional(),
+  })).optional(),
 });
+export type ModelLoad = NonNullable<z.infer<typeof normalizedQuotaSchema>["loads"]>[number];
+type CommandQuota = z.infer<typeof normalizedQuotaSchema>;
 
 /** The catalog owns provider-specific commands and field mappings. */
-export async function readCommandQuota(p: AgentProfile, spec: QuotaCommand, signal?: AbortSignal, timeoutMs = 20_000): Promise<{ plan?: string; windows: QuotaWindow[] }> {
+export async function readCommandQuota(p: AgentProfile, spec: QuotaCommand, signal?: AbortSignal, timeoutMs = 20_000): Promise<CommandQuota> {
   const account = accountOf(p);
   const child = launch(spec.command, spec.args, { cwd: account?.home ?? process.cwd(), env: p.env, sandbox: account });
   try {
@@ -59,7 +68,7 @@ export async function readCommandQuota(p: AgentProfile, spec: QuotaCommand, sign
 const atPath = (value: unknown, keys: string[]): unknown => keys.reduce<unknown>((v, k) => v && typeof v === "object" ? (v as Record<string, unknown>)[k] : undefined, value);
 
 /** Null usage means the provider has no window for that model; a model name is never guessed. */
-export function parseCommandQuota(value: unknown, spec: QuotaCommand): { plan?: string; windows: QuotaWindow[] } {
+export function parseCommandQuota(value: unknown, spec: QuotaCommand): CommandQuota {
   const m = spec.mapping;
   if (!m) return normalizedQuotaSchema.parse(value);
   const items = z.array(z.unknown()).parse(atPath(value, m.items));
@@ -71,5 +80,13 @@ export function parseCommandQuota(value: unknown, spec: QuotaCommand): { plan?: 
     const resetsAt = m.resetUnit === "iso" ? z.string().parse(reset) : new Date(z.number().parse(reset) * (m.resetUnit === "seconds" ? 1000 : 1)).toISOString();
     return [{ name: `${model} · ${m.windowMinutes}m`, model, models: [model], usedPercent: used, resetsAt, windowMinutes: m.windowMinutes }];
   });
-  return normalizedQuotaSchema.parse({ windows });
+  const fields = ["loadPercent", "queueSize", "outQpm", "totalQpm"] as const;
+  const loads = fields.some(k => m[k]) ? items.flatMap(item => {
+    const values = Object.fromEntries(fields.flatMap(k => {
+      const value = m[k] ? atPath(item, m[k]) : undefined;
+      return value == null ? [] : [[k, z.number().nonnegative().parse(value)]];
+    }));
+    return Object.keys(values).length ? [{ model: z.string().min(1).parse(atPath(item, m.model)).toLowerCase(), ...values }] : [];
+  }) : undefined;
+  return normalizedQuotaSchema.parse({ windows, ...(loads ? { loads } : {}) });
 }

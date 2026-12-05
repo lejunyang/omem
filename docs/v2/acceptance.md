@@ -3265,6 +3265,17 @@ TraeX 与其他 ACP 的清理补验：
 - **编码同档接手**：标准组配置 A、B，思考强度相同，编码指定 A；假 ACP 排队触发 A 的每日避让后，由 B 带已有进展接手，A 的提示日志和放弃次数保持不变。分别覆盖两个后端、同一后端的两个模型；B 也不可用时结束尝试，低档模型、强度不足的同档模型和规则排除的模型均不收到提示。
 - **编码排队直接换备选**：设置 `dailyAfter` 大于 1，让原模型首次排队超限；原会话仅收到一次提示、放弃次数为 1，备选接手。后端断开和原会话丢失的恢复用例仍通过。
 - **接口**：`PUT /api/settings` 保存完整 `agents.queue` 数组，空数组清除。`GET /api/agents/load.queue` 返回当天次数、until、message；`DELETE /api/agents/quota/<编码后的 source|model>` 同时清除次数和模型停用，之后恢复选型。
+
+软额度与模型负载（2026-12-05，`npx vitest run test/quota-command.test.ts`，规则见 [ai-models.md](ai-models.md#软额度与模型负载2026-12-05)）：
+
+- **负载读取**：假命令输出带负载的模型目录。负载 133%、队列 0 都原样保留，没有额度窗口的模型也有负载；同一账号同时刷新只跑一次命令；3 分钟后额度视图里负载为 `null`、`loadStale` 为真；`quotaBySource` 改成 5 分钟后同一读数又算数。读取失败保留上次额度和 `loadReadAt`，过一个新鲜度间隔能再读到。
+- **选型候选刷新**：未限定 `use` 的自定义强/标准组，以及 `use` 指定的同一组各跑一次。先缓存 4 分钟前的 133% 负载，假命令改回 33%；决策请求的组说明显示新鲜的 33% 和备选的 10%，没有“负载未知”，额度视图的 `loadStale` 为假。
+- **软额度**：每日额度用完、声明 `soft`。负载 33% 时不避让；90% 时原因是“额度用完·负载 90%”；负载为空或读数过期时是“额度用完·负载未知”。
+- **硬额度不变**：去掉 `soft`，同样用完、负载 33%，仍按“已用 100%”避让，`quotaPressure` 报已用完。
+- **高负载换备选**：负载 133% 的模型和一个负载 10% 的模型一起排队取空位，拿到的是后者；只有前者时照常拿到；分组顺序里前者排第二、仍可用。把 `loadAvoidAbove` 调到 150 后不再避让。
+- **压力级与对话兜底**：`test/quota-command.test.ts` 核对共用压力级 0/1/2/3，以及分组的时段 1、不可用 4。`test/choose-ai.test.ts` 让首选假 ACP 崩溃，备选依次为负载 133% 和 10%，由低负载模型接手；只剩高负载、或后面候选被停用时，高负载仍接手。核对只记录一次实际换后端。
+- **排队冷却**：排队超时前的低负载读数不解除冷却；超时后读到 10% 立即解除；再超时后读到 120%，冷却延到读数后 15 分钟；后端崩溃的冷却不因低负载解除。
+- **界面字段**：`GET /api/ai/policy` 的 `backends[].quota` 与额度视图一致，带 `soft`、`loads`、`loadReadAt`、`loadStale`。
 - **额度适配**：目录或受信任插件的 `quota` 命令输出规范窗口，或按清单字段映射解析模型、比例和重置时间；只避开窗口指定模型。错误、超时和取消保留错误读数，测试只启动 Node 假命令。
 
 
@@ -5047,3 +5058,15 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 没有锚的旧页面 | 引用没有锚时仍按整份原件的哈希判断，原件任何改动都让页面过期 | test/cite-followups.test.ts |
 | 记忆复查 | 复核过的记忆引用的文档段落改了：每小时的调度把它排进 memory-review（`input.cited`），24 小时内最多 `memory.review.citedPerDay` 条（默认 20），超出的等下一天；复核 keep 后锚回到 `same`，不再排进来；没给结论的记成 unclear，也不再排进来，直到段落再变 | test/cite-followups.test.ts |
 | 画像 | 画像事实引用的段落只挪了位置时 `stale_at` 不变；段落改了以后记上 `stale_at` | test/cite-followups.test.ts |
+
+## 引用锚：补建已有材料（第 4 期，2026-12-06，docs/v2/cite-anchors.md）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 非代码引用 | 第 1 期以前写下的页面和记忆按现在的原件建锚，`state = same`，`origin = backfill` | test/cite-backfill.test.ts |
+| 代码按当时的提交 | 一月写下的记忆引用的文件二月在前面加了三行：锚按一月的提交建（`git:<一月的提交>:<路径>`，`origin = git-backfill`），状态 `moved`、现在的行号往后三行，读材料时引用换成新行号；二月以后写的同一位置是 `same`；记录类存一月的原文；报告里 `oldCommit` 计数、偏移中位数和最大值都是 3 | test/cite-backfill.test.ts |
+| 补回失效引用 | 交办工作区索引删掉以后：评审员读过那份副本的评审意见按运行记录找到路径、按 `reviewed_head` 读回原文；只写了文件的评审意见按 `file_path` 读回；分支索引过期后的方案按运行记录里印的分支提交读回；都是 `gone`、`origin = git-repair`，`read_source as_cited` 和 `GET /api/sources/:id?holder=` 显示引用时的内容；什么线索都没有的列进“补不回”并写原因 | test/cite-backfill.test.ts |
+| 反复跑 | 再跑一遍不新增任何锚，只有还没锚的材料会再走一次 | test/cite-backfill.test.ts |
+| 重启接着走 | 走完一条后进程重启：启动时接着走剩下的，不从头来；跑完后再启动不会再跑 | test/cite-backfill.test.ts |
+| 报告和入口 | `GET /api/cite-anchors/backfill` 返回状态、各类计数、补回方式、补不回的列表和表里补建锚按来源的计数；`POST` 重新开始；两个接口只有本人能用 | test/cite-backfill.test.ts；权限在 `src/auth/routes.ts` 登记为 owner |
+
