@@ -260,18 +260,39 @@ new AgentSideConnection(
           }
           return { stopReason: "end_turn" };
         }
-        const plan = JSON.parse(process.env.FAKE_EVAL_PLAN_FILE ? readFileSync(process.env.FAKE_EVAL_PLAN_FILE, "utf8") : process.env.FAKE_EVAL_PLAN ?? "{}") as { read?: string; calls?: { tool: string; args?: Record<string, unknown> }[]; commands?: string[][]; cite?: string };
+        const plan = JSON.parse(process.env.FAKE_EVAL_PLAN_FILE ? readFileSync(process.env.FAKE_EVAL_PLAN_FILE, "utf8") : process.env.FAKE_EVAL_PLAN ?? "{}") as { read?: string; calls?: { tool: string; args?: Record<string, unknown> }[]; commands?: string[][]; cite?: string; pair?: { read: string; delay?: number; workerDelay?: number; fail?: boolean } };
         const message = /本人（[^）]*）：([^\n]*)/.exec(prompt.slice(prompt.lastIndexOf("# 本人新消息")))?.[1] ?? /# 任务\n\n([^\n]*)/.exec(prompt)?.[1] ?? "hello";
         const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
         const env = { ...process.env, ...Object.fromEntries(server.env.map((e) => [e.name, e.value])) } as Record<string, string>;
         const client = new Client({ name: "fake-eval", version: "1" });
         await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env }));
         const listed = (await client.listTools()).tools.map((t) => t.name);
+        let reminded = prompt.includes("# 搭档晚到的提醒");
         const call = async (tool: string, args: Record<string, unknown>) => {
           const r = (await client.callTool(listed.includes(tool) ? { name: tool, arguments: args } : { name: "omem_call", arguments: { tool, args } })) as { isError?: boolean; content?: { text?: string }[] };
-          return `${r.isError ? "ERR " : ""}${(r.content ?? []).map((c) => c.text ?? "").join("")}`;
+          const text = `${r.isError ? "ERR " : ""}${(r.content ?? []).map((c) => c.text ?? "").join("")}`;
+          reminded ||= text.includes("搭档查到可能相关的");
+          return text;
         };
+        if (prompt.includes("# 帮查任务\n")) {
+          try {
+            await call("pair_progress", {});
+            if (plan.pair?.delay) await new Promise(r => setTimeout(r, plan.pair!.delay));
+            if (plan.pair?.fail) throw new Error("fake scout failed");
+            if (plan.pair?.read) {
+              await call("read_source", { source: plan.pair.read });
+              const note = await call("pair_note", { ref: `src:${plan.pair.read}`, why: "用新做法回答", quote: "新做法" });
+              if (note.startsWith("ERR")) throw new Error(note);
+            }
+            await say("帮查完成");
+          } finally { await client.close(); }
+          return { stopReason: "end_turn" };
+        }
         const out: string[] = [`search=${(await call("search", { query: message })).slice(0, 40).replace(/\n/g, " ")}`];
+        if (plan.pair?.workerDelay) {
+          await new Promise(r => setTimeout(r, plan.pair!.workerDelay));
+          await call("recall", { query: message });
+        }
         if (plan.read) out.push(`read=${(await call("read_source", { source: plan.read })).replace(/\n/g, " ⏎ ").slice(0, 400)}`);
         for (const c of plan.calls ?? []) out.push(`${c.tool}=${(await call(c.tool, c.args ?? {})).replace(/\n/g, " ").slice(0, 120)}`);
         await client.close();
@@ -282,7 +303,7 @@ new AgentSideConnection(
         const turn = /这是第 (\d+) 轮。/.exec(prompt)?.[1];
         const solveOn = /在第 (\d+) 轮得出结论/.exec(prompt)?.[1];
         if (turn && turn === solveOn) out.push("已确认出库");
-        await say(`${out.join("\n")}${plan.cite ? `\n依据：[约定](${plan.cite})` : ""}${prompt.includes("用新做法回答") ? "\n新做法" : ""}`);
+        await say(`${out.join("\n")}${plan.cite ? `\n依据：[约定](${plan.cite})` : ""}${(prompt.includes("用新做法回答") || reminded) ? `\n新做法${reminded && plan.pair?.read ? ` [提醒出处](src:${plan.pair.read}#L1-L1)` : ""}` : ""}`);
         return { stopReason: "end_turn" };
       }
       // Replay tests: prefer the arm that read the candidate, consistently in both blind orders.
