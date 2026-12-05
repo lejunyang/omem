@@ -105,6 +105,18 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
     });
     expect(existsSync(dir)).toBe(false); expect(alive(pid)).toBe(false);
   }, 30000);
+  it("应用查询形状函数与 JavaScript 实现相同，typeof 保留列类型", async () => {
+    const { knowledgeQuery } = await import("../src/wiki/miss-leads.ts");
+    const queries = ["", " abc ", "h2o", "1234", "123，45", "abcdef1", "abcd", "ABCD", "这是知识问题", "\u{20000}问题说明", "src:a", "id:123", "订单号 123", "abc-123", "查那条消息", "具体知识问题", "message id: 42", "file name demo.txt", "打开 demo.md", "demo/file.vue", "退款流程", "....", "a12345b", "\u00a0退款流程\u00a0"];
+    await withPostgres(tools!, async pg => {
+      await pg.psql(readFileSync(resolve("src/core/sql-dialect/compat.sql"), "utf8"), true);
+      for (const query of queries) {
+        const literal = "'" + query.replaceAll("'", "''") + "'";
+        expect((await pg.psql(`select omem_compat.miss_knowledge_query(${literal});`, true)).stdout.trim(), query).toBe(knowledgeQuery(query) ? "1" : "0");
+      }
+      expect((await pg.psql("select omem_compat.typeof(null::text),omem_compat.typeof(1::bigint),omem_compat.typeof(1.2::float8),omem_compat.typeof('x'::text),omem_compat.typeof('\\x00'::bytea);", true)).stdout.trim()).toBe("null|integer|real|text|blob");
+    });
+  }, 30000);
   it("callback 抛错时也关闭实例并清理目录", async () => {
     let dir = "", pid = 0;
     await expect(withPostgres(tools!, async pg => { dir = pg.dir; pid = pg.pid; throw new Error("fixture failure"); })).rejects.toThrow("fixture failure");

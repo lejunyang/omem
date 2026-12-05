@@ -83,7 +83,7 @@ export function missCandidates(app: App, opts: { at?: string; limit?: number; sp
       and not exists(select 1 from distill_leads l where l.kind='miss' and l.ref_id=s.run_id))
     select run_id runId, space_id spaceId, user_id userId, min(at) at, max(bad) bad, max(whole) wholeRun, max(repeated) repeated,
       json_group_array(id) eligibleIds from eligible where bad or whole or repeated>=2
-    group by run_id order by bad desc, repeated desc, at desc, run_id limit :limit`).all({
+    group by run_id, space_id, user_id order by bad desc, repeated desc, at desc, run_id limit :limit`).all({
       recent: new Date(Date.parse(at) - 3 * DAY).toISOString(), week: new Date(Date.parse(at) - 7 * DAY).toISOString(),
       month: new Date(Date.parse(at) - 30 * DAY).toISOString(), at, space: opts.spaceId ?? null, limit,
     }) as { runId: string; spaceId: string; userId: string; at: string; bad: number; wholeRun: number; repeated: number; eligibleIds: string }[];
