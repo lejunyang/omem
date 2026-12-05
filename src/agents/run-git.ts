@@ -15,6 +15,8 @@ export type GitExchange = { runId: string; path: string; workspace: string; spac
 const exchanges = new WeakMap<App, Map<string, Promise<GitExchange>>>();
 const BASE = "omem-exchange-base";
 const root = (app: App) => join(app.home, "git-exchange");
+/** Windows keeps pack files locked briefly after git exits (and while scanners look at them). */
+const REMOVE = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 } as const;
 
 export async function exchangeGit(path: string, args: string[]) {
   const result = await gitAsync(path, args, { maxBuffer: 1024 * 1024 });
@@ -72,7 +74,7 @@ export function openRunGit(app: App, runId: string): Promise<GitExchange> {
       live(app, runId);
       return exchange;
     } catch (error) {
-      await rm(path, { recursive: true, force: true });
+      await rm(path, REMOVE);
       throw error;
     }
   })();
@@ -135,7 +137,7 @@ export async function closeRunGit(app: App, runId: string) {
       await stopped;
     }));
     await exchange.importing;
-    await rm(exchange.path, { recursive: true, force: true });
+    await rm(exchange.path, REMOVE);
   }
   if (active?.get(runId) === opening) active.delete(runId);
 }
@@ -151,6 +153,6 @@ export async function cleanStaleRunGit(app: App) {
   for await (const entry of entries) {
     if (!entry.isDirectory() || !entry.name.endsWith(".git")) continue;
     const path = join(root(app), entry.name);
-    if ((await stat(path)).mtimeMs < Date.now() - 86400_000) await rm(path, { recursive: true, force: true });
+    if ((await stat(path)).mtimeMs < Date.now() - 86400_000) await rm(path, REMOVE);
   }
 }
