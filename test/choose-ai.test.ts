@@ -1,10 +1,13 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { setKey } from "../src/core/ai-keys.ts";
 import { setDecisionFetchForTests } from "../src/core/decision.ts";
-import { allProfiles } from "../src/core/config.ts";
+import { agentProfileSchema, allProfiles } from "../src/core/config.ts";
+import { chooseAI, type ChoiceRecord } from "../src/agents/choose-ai.ts";
+import { policyScope } from "../src/agents/ai-policy.ts";
+import { saveDoubaoToken } from "../src/agents/doubao.ts";
 import { downReason, noteFailure } from "../src/agents/capacity.ts";
 import { noteRateLimit } from "../src/agents/quota.ts";
 import { receive } from "../src/agents/inbox.ts";
@@ -37,6 +40,54 @@ function withDecision(app: App, answer: (body: any) => unknown, status = 200) {
 const statuses = (events: AgentEvent[]) => events.filter((e) => e.type === "status").map((e) => (e as { text: string }).text);
 
 describe("choosing the AI before a run", () => {
+  it.each(["class", "authorization", "tools", "class-before-tools"] as const)("records the actual reason a candidate was left out: %s", async why => {
+    const app = testApp();
+    try {
+      const current = fakeAgent("local");
+      const cloud = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" });
+      app.config.lark.appId = "demo";
+      if (why !== "authorization") saveDoubaoToken(app.home, { appId: "demo", accessToken: "fake", expiresAt: new Date(Date.now() + 7200_000).toISOString(), savedAt: "" });
+      app.config.agents.profiles = [current, cloud];
+      app.config.agents.routing.automatic = true;
+      app.config.agents.routing.choose.tasks = "always";
+      app.config.agents.routing.candidates = [{ profile: cloud.id, when: "写作" }];
+      const scope = policyScope(app, undefined, undefined, { class: why.startsWith("class") ? "agents" : "chat" });
+      const records: ChoiceRecord[] = [];
+      expect(await chooseAI(app, { scope, current, scene: "tasks", who: "assistant", task: "任务",
+        accepts: why.includes("tools") ? p => p.id !== cloud.id : undefined,
+        onRecord: r => records.push(r),
+      })).toBeNull();
+      expect(records).toHaveLength(1);
+      expect(records[0].outcome).toBe("skipped");
+      const left = records[0].left?.join("\n");
+      expect(left).toContain(why.startsWith("class") ? "不接" : why === "authorization" ? "没有授权豆包云端 AI" : "本次任务需要 omem 工具");
+      if (why !== "tools") expect(left).not.toContain("本次任务需要 omem 工具");
+    } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  });
+
+  it("records the current backend's class restriction before its tool restriction", async () => {
+    const app = testApp();
+    try {
+      const current = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" });
+      const local = fakeAgent("local");
+      app.config.lark.appId = "demo";
+      saveDoubaoToken(app.home, { appId: "demo", accessToken: "fake", expiresAt: new Date(Date.now() + 7200_000).toISOString(), savedAt: "" });
+      app.config.agents.profiles = [current, local];
+      app.config.agents.routing.automatic = true;
+      app.config.agents.routing.choose.tasks = "decision";
+      app.config.agents.routing.candidates = [{ profile: local.id, when: "任务" }];
+      const bodies = withDecision(app, () => ({ answers: [{ type: "choice", name: "q", choice: "c1", probabilities: [] }] }));
+      const records: ChoiceRecord[] = [];
+      const result = await chooseAI(app, { scope: policyScope(app, undefined, undefined, { class: "agents" }), current, scene: "tasks", who: "assistant", task: "任务",
+        accepts: p => p.id === local.id, onRecord: r => records.push(r),
+      });
+      expect(result?.order.map(p => p.id)).toEqual([local.id]);
+      expect(bodies[0].questions[0].choices.map((c: { value: string }) => c.value)).toEqual(["c1"]);
+      expect(records[0].left?.join("\n")).toContain("不接");
+      expect(records[0].left?.join("\n")).not.toContain("本次任务需要 omem 工具");
+    } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  });
+
   it("asks the decision model among the candidates, and keeps the run's own AI when choice is off or fails", async () => {
     const app = testApp();
     app.baseUrl = "http://127.0.0.1:1";
