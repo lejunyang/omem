@@ -1,5 +1,7 @@
 import { STASH_LIMIT, STASH_TAB_LIMIT, type TabTidyReason, type StoredTab, type TabStash, type TabGroupColor } from "../shared/tab-tidy.ts";
 import type { TabTidyStore } from "../shared/tab-tidy-store.ts";
+import { discardRestoredTab } from "./tab-tidy-restore.ts";
+import { saveRestoredTabTitles, type RestoredTabTitle } from "../shared/tab-tidy-restored.ts";
 
 export class TabTidyError extends Error {
   readonly reason: TabTidyReason;
@@ -13,25 +15,11 @@ export async function archiveTabStash(store: TabTidyStore, group: TabStash): Pro
   if (group.tabs.length > STASH_TAB_LIMIT) throw new TabTidyError("stash_group_full", "一组最多收起 300 个标签页");
   await store.saveStash([...old, group]);
 }
-/** 流式响应可能先提交地址、后解析标题；两者共用五秒期限，避免休眠页只留下临时网址标题。 */
-async function waitBeforeDiscard(id: number): Promise<boolean> {
-  const deadline = Date.now() + 5000;
-  while (true) {
-    const tab = await chrome.tabs.get(id);
-    // Chromium 的临时标题可能省略协议和末尾斜杠；加载完成的无标题页也可以休眠。
-    const title = tab.title?.replace(/^https?:\/\//, "").replace(/\/$/, "");
-    const address = tab.url?.replace(/^https?:\/\//, "").replace(/\/$/, "");
-    if (tab.url && (tab.status === "complete" || title && title !== address)) return true;
-    const remaining = deadline - Date.now();
-    // 标题一直不到也不延长加载；只有地址尚未提交时才保留正常加载，避免导航丢失。
-    if (remaining <= 0) return Boolean(tab.url);
-    await new Promise(resolve => setTimeout(resolve, Math.min(50, remaining)));
-  }
-}
 /** 一组按原顺序打开；超过十个时除第一个外等地址和标题再休眠，地址未提交则继续加载，失败保留原记录。 */
 export async function openStoredTabs(tabs: StoredTab[], newWindow = false): Promise<{ opened: number; groupMetadata: boolean }> {
   const permitted = await chrome.permissions.contains({ permissions: ["tabGroups"] });
   const grouped = new Map<string, { ids: number[]; title: string; color: TabGroupColor }>();
+  const titles: RestoredTabTitle[] = [];
   let windowId: number | undefined;
   if (newWindow) windowId = (await chrome.windows.create({ type: "normal", url: "about:blank" })).id;
   let placeholder: number | undefined;
@@ -42,9 +30,9 @@ export async function openStoredTabs(tabs: StoredTab[], newWindow = false): Prom
     // 锁定第一项的窗口，后续不随用户切换窗口而分散。
     windowId ??= created.windowId;
     let id = created.id!;
-    if (tabs.length > 10 && i > 0 && await waitBeforeDiscard(id)) {
-      // discard 可能替换标签页；恢复分组必须使用返回的新 id。
-      const discarded = await chrome.tabs.discard(id); id = discarded?.id ?? id;
+    if (tabs.length > 10 && i > 0) {
+      const restored = await discardRestoredTab(id, stored); id = restored.id;
+      if (restored.title !== undefined) titles.push({ tabId: id, url: stored.url, title: restored.title });
     }
     if (permitted && stored.group && !stored.pinned) {
       const key = JSON.stringify(stored.group); const group = grouped.get(key) ?? { ...stored.group, ids: [] };
@@ -57,6 +45,7 @@ export async function openStoredTabs(tabs: StoredTab[], newWindow = false): Prom
     await chrome.tabGroups.update(id, { title: group.title, color: group.color });
   }
   if (placeholder !== undefined) await chrome.tabs.remove(placeholder);
+  if (titles.length) await saveRestoredTabTitles(chrome.storage.session, titles, new Set((await chrome.tabs.query({})).map(t => t.id!)));
   return { opened: tabs.length, groupMetadata: permitted };
 }
 /** 所有修改由服务的全局队列串行调用，避免应用和改名互相覆盖。 */

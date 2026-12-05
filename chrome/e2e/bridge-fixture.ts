@@ -86,7 +86,7 @@ export async function startBridgeFixture(options: { mockUnavailable?: boolean; d
         </script></head><body><h1>项目 A 初始化</h1></body></html>`);
       }
       if (url.pathname === "/save-status") return json({ saved: writes.includes("/write/pending") });
-      if (["/", "/page", "/form", "/list"].includes(url.pathname)) {
+      if (["/", "/page", "/form", "/list"].includes(url.pathname) || url.pathname.startsWith("/page/")) {
         if (req.method === "POST") writes.push(url.pathname);
         if (options.pageDelayMs) await new Promise(resolve => setTimeout(resolve, options.pageDelayMs));
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });

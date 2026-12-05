@@ -4,6 +4,7 @@ import { tabApplyResultSchema } from "../../../src/remote/browser-tabs-contract.
 import { tabUrlIdentity, type TabSnapshotRecord } from "./tab-tidy-snapshot.ts";
 import { archiveTabStash, openStoredTabs, TabTidyError } from "./tab-tidy-library.ts";
 import type { TabTidyStore } from "../shared/tab-tidy-store.ts";
+import { loadRestoredTabTitles } from "../shared/tab-tidy-restored.ts";
 export type { TabSelection, TabApplyInput, TabApplyProgress } from "../shared/tab-tidy.ts";
 export interface TabLastApply { result: TabApplyResult; tabs: StoredTab[]; stashIds: string[] }
 /** worker 重启后仍能显示最近结果和撤销；坏值不写回。 */
@@ -40,10 +41,14 @@ export async function applyTabPlan(input: TabApplyInput, record: TabSnapshotReco
   }
   const saveLast = () => setStorageItems(session, { [TAB_LAST_APPLY_KEY]: last });
   const permitted = await chrome.permissions.contains({ permissions: ["tabGroups"] });
+  const restoredTitles = new Map((await loadRestoredTabTitles(session)).map(t => [t.tabId, t]));
   /** 单项执行前重读，不把生成方案时的 flags 当现在的保护状态。 */
   async function stored(tab: chrome.tabs.Tab): Promise<StoredTab> {
     const group = permitted && tab.groupId !== -1 ? await chrome.tabGroups.get(tab.groupId).catch(() => undefined) : undefined;
-    return { url: tab.url!, title: tab.title ?? "", pinned: tab.pinned, ...(tab.favIconUrl ? { favIconUrl: tab.favIconUrl } : {}),
+    const restored = restoredTitles.get(tab.id!);
+    // 休眠页可能仍显示临时网址标题；只对同址且未唤醒的页使用恢复时记录的标题。
+    const title = tab.discarded && restored && tabUrlIdentity(restored.url) === tabUrlIdentity(tab.url!) ? restored.title : tab.title ?? "";
+    return { url: tab.url!, title, pinned: tab.pinned, ...(tab.favIconUrl ? { favIconUrl: tab.favIconUrl } : {}),
       ...(group ? { group: { title: group.title ?? "", color: group.color } } : {}) };
   }
   /** 最后一批离开前先开替代页；未勾选或跳过的页也算窗口里剩下的页。 */
