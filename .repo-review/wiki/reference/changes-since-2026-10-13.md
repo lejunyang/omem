@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-05
 ---
 
+## 2026-12-05：跟进角色能看 PR、检查和失败日志（只读）
+
+- **改了什么**：`roles/supervisor.md` 的工具清单加了 `github_pull`、`github_checks`、`github_run` 三个只读工具，和一节“已经开了 PR 的交付”（只在这三个工具有的运行里出现）。开 PR、推送、合并仍由本人定，写入工具没有给。起因是一件研究的跟进看不到自己交付的 PR 检查结果，向本人要 GitHub 写入口。
+- **顺带的通用处理**：角色直接写了某个插件的工具名、而插件停用或没装时，`prepareRun` 把没注册的工具名从这次运行里去掉，角色里只给这些工具看的小节也跟着不出现（原来名字会留在工具集里，说明照样进提示词）。
+- **从哪读起**：`roles/supervisor.md`，`src/agents/runner.ts` 的 `prepareRun`（`dropUnavailable` 之后），`test/github-tools.test.ts` 的“跟进角色”。
+
 ## 2026-12-05：SQL 解构与直接调用共用签名判断，补齐驱动能力借出
 
 从 `scripts/sql-inventory.ts` 的 `databaseMethod` 读起。prepare / exec 的调用和对象解构共用方法签名判断，首参接收字符串的结构类型、泛型约束及 Db 交叉类型均纳入入口外清单；正则 exec 和数值参数方法保持排除。解构借出的 isTransaction、location 和其他驱动能力沿 node:sqlite 声明识别，包含 StatementSync 的设置方法。
