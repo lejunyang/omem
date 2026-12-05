@@ -7,7 +7,9 @@ import { setDecisionFetchForTests } from "../src/core/decision.ts";
 import { agentProfileSchema, allProfiles } from "../src/core/config.ts";
 import { chooseAI, type ChoiceRecord } from "../src/agents/choose-ai.ts";
 import { policyScope } from "../src/agents/ai-policy.ts";
-import { saveDoubaoToken } from "../src/agents/doubao.ts";
+import { DOUBAO_SCOPES, saveDoubaoToken } from "../src/agents/doubao.ts";
+import { closeVault, storeConnection } from "../src/auth/vault.ts";
+import { setFeatureOff } from "../src/auth/connections.ts";
 import { downReason, noteFailure } from "../src/agents/capacity.ts";
 import { noteRateLimit } from "../src/agents/quota.ts";
 import { receive } from "../src/agents/inbox.ts";
@@ -40,6 +42,36 @@ function withDecision(app: App, answer: (body: any) => unknown, status = 200) {
 const statuses = (events: AgentEvent[]) => events.filter((e) => e.type === "status").map((e) => (e as { text: string }).text);
 
 describe("choosing the AI before a run", () => {
+  it.each(["group-no-token", "group-feature-off", "routing-no-token"] as const)("keeps the writing group's local order and records missing Doubao authorization: %s", async mode => {
+    const app = testApp();
+    try {
+      const first = fakeAgent("local-first"), current = fakeAgent("local-current");
+      const cloud = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" });
+      app.config.lark.appId = "demo";
+      if (mode === "group-feature-off") {
+        storeConnection(app, { userId: "owner", provider: "lark", accountId: "owner", accountName: "用户 A", scopes: DOUBAO_SCOPES, accessToken: "fake-owner-token", expiresIn: 7200 });
+        setFeatureOff(app, "owner", "lark", "doubao", true);
+      }
+      app.config.agents.profiles = [current, cloud, first];
+      app.config.agents.routing.automatic = true;
+      app.config.agents.routing.candidates = mode === "routing-no-token" ? [{ profile: cloud.id, when: "写作" }] : [];
+      app.config.agents.groups.push({ id: "writing-test", name: "写作组", items: [
+        ...(mode === "routing-no-token" ? [] : [{ profile: cloud.id }]),
+        { profile: first.id }, { profile: current.id },
+      ] });
+      app.config.agents.policy.classes.writing = { use: ["writing-test"], deny: [], strict: true, order: "fixed", said: [] };
+      const records: ChoiceRecord[] = [];
+      const result = await chooseAI(app, { scope: policyScope(app, undefined, undefined, { class: "writing" }),
+        current, scene: "tasks", who: "assistant", task: "整理文章", userId: "owner", onRecord: r => records.push(r),
+      });
+      expect(result?.order.map(p => p.id)).toEqual([first.id, current.id]);
+      expect(result?.pick?.profile).toBe(first.id);
+      expect(records).toHaveLength(1);
+      expect(records[0].order).toEqual(["local-first · m1", "local-current · m1"]);
+      expect(records[0].excluded).toEqual([expect.stringMatching(/cloud.*没有授权豆包云端 AI/)]);
+    } finally { closeVault(app.home); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  });
+
   it.each(["class", "authorization", "tools", "class-before-tools"] as const)("records the actual reason a candidate was left out: %s", async why => {
     const app = testApp();
     try {
