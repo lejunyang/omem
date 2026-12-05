@@ -4,6 +4,8 @@ import YAML from "yaml";
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { canonicalSourceId } from "../sources/duplicates.ts";
+import { APPEND_ONLY } from "../sources/anchor.ts";
+import { anchorHolder, dropHolder, holderAnchors, inheritAnchors } from "../sources/cite-anchors.ts";
 import { commitLibrary, fileAt, fileDiff, fileHistory, git } from "../core/git.ts";
 import { getSpace, spaceDir } from "../core/spaces.ts";
 import { HttpError, now, sha256 } from "../core/util.ts";
@@ -29,7 +31,7 @@ export type Page = { id: string; spaceId: string; slug: string; meta: PageMeta; 
  * Originals that only grow (chat lines are appended, never rewritten): new lines leave the cited ones as
  * they were, so such an original having grown is not "changed" for the page (not counted, not checked).
  */
-export const APPEND_ONLY = new Set(["chat", "conversation", "activity", "meeting"]);
+export { APPEND_ONLY };
 const APPEND_ONLY_SQL = [...APPEND_ONLY].map((k) => `'${k}'`).join(",");
 
 /** `stale`: changed since the page was written (an original that only grew is `grew` instead). */
@@ -144,6 +146,7 @@ function indexPage(app: App, spaceId: string, slug: string, meta: PageMeta, body
       const s = resolveSourceRef(app, spaceId, c.ref);
       if (s) run(app.db, "insert into page_cites(page_id,source_id,line_start,line_end,hash) values(?,?,?,?,?)", id, s.id, c.lineStart, c.lineEnd, was.get(s.id) ?? s.hash);
     }
+    anchorHolder(app, `page:${id}`);
   });
   app.emit({ type: "changed", entity: "page", id, spaceId });
   return true;
@@ -158,6 +161,7 @@ function removeIndex(app: App, id: string) {
   run(app.db, "delete from pages where id = ?", id);
   run(app.db, "delete from page_links where from_id = ?", id);
   run(app.db, "delete from page_cites where page_id = ?", id);
+  dropHolder(app, `page:${id}`);
   const sp = id.slice(0, id.indexOf("/"));
   run(app.db, "delete from page_aliases where space_id = ? and slug = ?", sp, id.slice(sp.length + 1));
 }
@@ -560,7 +564,7 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
     const was = all<{ source_id: string; hash: string }>(app.db, "select source_id, hash from page_cites where page_id = ?", `${spaceId}/${m.from}`);
     const stored = one<{ created_at: string; first_at: string | null }>(app.db,
       "select p.created_at, s.first_at from pages p left join search_seen s on s.ref = 'page:' || p.id where p.id = ?", `${spaceId}/${m.from}`);
-    return { ...m, meta, body, was, createdAt: stored?.created_at, firstAt: stored?.first_at };
+    return { ...m, meta, body, was, anchors: holderAnchors(app, `page:${spaceId}/${m.from}`), createdAt: stored?.created_at, firstAt: stored?.first_at };
   });
   const root = wikiDir(app, spaceId);
   // 2. Old files and index rows out, new files in.
@@ -583,6 +587,7 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
     if (r.firstAt) run(app.db, "insert into search_seen(ref,space_id,first_at) values(?,?,?)", `page:${spaceId}/${r.to}`, spaceId, r.firstAt);
     // The page did not change, so what it cited was checked as long ago as before the move.
     for (const c of r.was) run(app.db, "update page_cites set hash = ? where page_id = ? and source_id = ?", c.hash, `${spaceId}/${r.to}`, c.source_id);
+    inheritAnchors(app, `page:${spaceId}/${r.to}`, r.anchors);
   }
   for (const r of read) pruneEmptyDirs(dirname(pageFile(app, spaceId, r.from)), root);
   // A page's open questions (wiki/questions.ts) go with it.
