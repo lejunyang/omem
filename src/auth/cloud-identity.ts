@@ -1,11 +1,20 @@
 import type { App } from "../core/app.ts";
-import { activeUser, findUser } from "../core/users.ts";
+import { activeUser, findUser, userForToken } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { audit } from "./permissions.ts";
 import { checkBearer, knownBearer, type BearerIdentity } from "./authenticators.ts";
 
 type Challenge = { app: App; authenticator: string; expires: number; receive: (identity: BearerIdentity) => void };
 const challenges = new Map<string, Challenge>();
+
+/** Independent of the run ticket: an API token or a plugin-verified credential. */
+export async function authenticateCloudIdentity(app: App, token: string): Promise<BearerIdentity> {
+  await checkBearer(app, token);
+  const userId = userForToken(app, token);
+  const identity = userId ? { userId, provider: "token", expiresAt: null } : knownBearer(token, app);
+  if (!identity || !activeUser(findUser(app, identity.userId))) throw new HttpError(401, "运行票还需要独立的有效身份凭据");
+  return identity;
+}
 
 /** Each source has one one-time id, valid only while its probe is running. */
 export function cloudIdentityChallenge(id: string, challenge: Challenge) {
