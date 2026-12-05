@@ -422,10 +422,10 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
       return { toast: { type: "success", content: op === "reopen" ? `已恢复「${item.title}」` : `已保留「${item.title}」，期限重新计算` } };
     }
     // A long task's own card (long-task-card.ts): pause, resume, end or stop following. The card stays open and is redrawn.
-    const longTask = /^long-task:(pause|resume|end|detach|ai):([^:]+)$/.exec(act);
+    const longTask = /^long-task:(pause|resume|end|detach|ai|wake):([^:]+)$/.exec(act);
     if (itemId && longTask) {
       const { longTaskCardAction } = await import("./long-task-card.ts");
-      const r = await longTaskCardAction(app, { taskId: longTask[2], op: longTask[1] as "pause" | "resume" | "end" | "detach" | "ai", itemId, userId: operatorUser() ?? null });
+      const r = await longTaskCardAction(app, { taskId: longTask[2], op: longTask[1] as "pause" | "resume" | "end" | "detach" | "ai" | "wake", itemId, userId: operatorUser() ?? null });
       return { toast: r.toast, ...(r.card ? { card: rawCard(r.card) } : {}) };
     }
     // An item notice's own answers (items/notice-actions.ts): a next step from its buttons, or the
