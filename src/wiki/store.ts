@@ -199,7 +199,8 @@ export function replacePageAsks(app: App, spaceId: string, slug: string, asks: s
   if (JSON.stringify(meta.asks) === JSON.stringify(page.meta.asks ?? [])) return page;
   writeFileSync(pageFile(app, spaceId, page.slug), serializePage(meta, page.body));
   tx(app.db, () => {
-    run(app.db, "update pages set asks=?, hash=? where id=?", JSON.stringify(meta.asks), sha256(serializePage(meta, page.body)), page.id);
+    run(app.db, "update pages set asks=?, hash=case when hash=? then ? else hash end where id=?",
+      JSON.stringify(meta.asks), sha256(serializePage(page.meta, page.body)), sha256(serializePage(meta, page.body)), page.id);
     indexPageText(app, page.id, page.slug, meta, page.body);
   });
   commitLibrary(app.libraryDir, message ?? `user: 改问法 ${page.id}`);

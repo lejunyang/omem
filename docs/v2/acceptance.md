@@ -4794,6 +4794,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 现有 HTTP 编辑接口保存问法 | 页面 meta.asks 与记忆 asks 往返可读；页面 replaceAsks 显式清空，更正记忆省略时继承，PATCH 可清空 | test/asks-http.test.ts |
 | 只改问法的 HTTP 接口 | `PUT /api/wiki/:space/asks/*` 支持多层 slug，`PUT /api/memories/:id/asks` 支持整组替换和清空，均返回修剪后的 `{ asks }`；长度、条数、Unicode、去重和标题排除沿用原规则，错误类型返回 400；写作者成功、只读者 403、不可见目标 404；审计记录调用者、对象和前后条数 | test/asks-http.test.ts |
 | 页面问法保留写入与复核状态 | 保存后正文、updated 与 pages.updated_at 不变，引用原件已变化时仍显示变化；不新增 page_writes、不新增后台运行；Git 多一次含“改问法”的提交；全文索引和问法向量行同步替换与清空 | test/asks-http.test.ts |
+| 手工改页后保存问法 | 文件已改标题、摘要、正文、链接、别名和引用，尚未同步时分别替换、追加问法；保存保留旧 hash，syncWiki 随后重建全部页面索引并保留新问法，再次同步不重复重建；已同步页面只改问法也不触发重建 | test/asks-store.test.ts |
 | 记忆问法保留正文向量与版本 | 保存后 created_by、复核时间、结论、复核者、说明及正文 embedding 不变；已有版本链保持、没有新增记忆；全文索引和问法向量行同步替换与清空 | test/asks-http.test.ts |
 | 补写状态缺行与待补总数 | 无 asks-backfill 行时 GET 返回关闭、每日 5 批、下次运行 null，读不建行；PUT 保存建行且后续读取保持配置；pending 只数可见空间、没有问法的页面和现行有效记忆，排除撤回、更正、未来生效及已过期记忆；查询计划使用部分索引；所有记忆类型均计入缺问法总数 | test/asks-settings-http.test.ts |
 | 网页看和改问法 | 演示数据（`node scripts/doc-screens.ts --serve`）打开“退款金额怎么算”：标题下列三条问法；点“改”加一条“太短”保存，提示“第 4 条太短”且不保存；改成合格的保存后刷新仍在。打开没有问法的页面，写作者看到“加一条”，只读成员看不到这一行。记忆页点“金额精度”的“问法”，加到 5 条后“加一条”变灰；保存后这条没有出现“有更早版本” | 人工；截图 `wiki-citations`、`memory` |
