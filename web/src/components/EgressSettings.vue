@@ -211,6 +211,10 @@ const runs = computed(() => (status.value?.runs ?? []).slice(0, allRuns.value ? 
   font-size: 13px;
   color: var(--ink-2);
 }
+/* A grid item (.set-pad is a grid): without this it grows to a long run title (a URL with no spaces). */
+.eg-run {
+  min-width: 0;
+}
 .eg-run-row {
   display: flex;
   align-items: center;

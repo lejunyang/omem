@@ -3,6 +3,9 @@ import { larkProvider } from "../auth/lark.ts";
 import type { App } from "../core/app.ts";
 import { reactionEventsQuiet } from "./lark-feedback.ts";
 import { DOC_SCOPES } from "./lark-doc-events.ts";
+import { DOUBAO_REQUIRED, DOUBAO_SCOPES } from "../agents/doubao.ts";
+import { doubaoTokenSource } from "../agents/doubao-auth.ts";
+import { OWNER } from "../core/users.ts";
 import { checkLarkApp, larkAppSecret, larkEventLink, larkScopeLink, LARK_BOT_ADDONS, LARK_BOT_CALLBACKS, LARK_BOT_EVENTS, registerLarkBot, saveLarkSecret, type LarkCheck } from "./lark-setup.ts";
 
 /**
@@ -30,6 +33,8 @@ export type BotCheck = {
   members?: { missing: string[]; features: string[]; link: string | null };
   /** The main app only: what rules on document changes need (lark-doc-events.ts); absent when unreadable. */
   docs?: { missing: string[]; link: string | null };
+  /** Every app: Doubao OpenAPI through it (user scopes required / optional, one link) and whether the owner authorized through it. */
+  doubao?: { missing: string[]; optional: string[]; link: string | null; authorized: boolean };
   events: {
     /** null: the app info did not list them. */
     subscribed: string[] | null;
@@ -78,6 +83,7 @@ export function summarizeCheck(app: App, ref: string, appId: string, check: Lark
     },
     callbacks: { subscribed: check.callbacks ?? null, missing: check.callbacks ? LARK_BOT_CALLBACKS.filter((c) => !cbHave.has(norm(c.name))) : [], mode: check.callbackMode ?? null },
     reactionsQuiet: reactionEventsQuiet(app),
+    ...(check.grantedScopes ? { doubao: doubaoScopes(app, appId, new Set(check.grantedScopes)) } : {}),
     ...(ref === "main" && check.grantedScopes ? { members: memberScopes(appId, new Set(check.grantedScopes)), docs: docScopes(appId, new Set(check.grantedScopes)) } : {}),
   };
 }
@@ -88,6 +94,15 @@ function memberScopes(appId: string, have: Set<string>) {
   const lacking = [login, ...featuresOf("lark")].filter((f) => f.scopes.some((s) => !have.has(s)));
   const missing = [...new Set(lacking.flatMap((f) => f.scopes.filter((s) => !have.has(s))))];
   return { missing, features: lacking.map((f) => f.label), link: missing.length ? larkScopeLink(appId, missing, undefined, "user") : null };
+}
+
+/** Doubao OpenAPI through this app: which user scopes it still lacks, one link for all of them, and whether the owner authorized through it. */
+function doubaoScopes(app: App, appId: string, have: Set<string>) {
+  const missing = DOUBAO_REQUIRED.filter((s) => !have.has(s));
+  const optional = DOUBAO_SCOPES.filter((s) => !DOUBAO_REQUIRED.includes(s) && !have.has(s));
+  return { missing, optional, link: missing.length || optional.length ? larkScopeLink(appId, [...missing, ...optional], undefined, "user") : null,
+    // The owner, through this app: `omem doubao auth`, or (the main bot) the account page connection.
+    authorized: !!doubaoTokenSource(app, OWNER, { env: { DOUBAO_APP_ID: appId } }) };
 }
 
 function docScopes(appId: string, have: Set<string>) {

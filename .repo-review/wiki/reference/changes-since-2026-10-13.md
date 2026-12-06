@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：机器人检查加“豆包云端 AI”，云端探测给 5 分钟并说清卡在哪，出网代理的运行列表不再溢出
+
+- **机器人检查**：设置 → 飞书 → 机器人权限与事件，每个机器人多一行“豆包云端 AI”：缺的必需和可选用户权限、一次申请的链接、本人是否经这个应用授权过（`omem doubao auth`，主机器人也认账号页的连接）。数据在 `src/channels/lark-bot-check.ts` 的 `doubaoScopes`，按已开通的权限算，不多调接口。
+- **云端探测**：探测会话原来只给 90 秒，豆包要先起沙箱、再 npx 拉命令行，常常没跑完就报“探测会话失败：CANCELLED”。现在给 5 分钟（`cloud-probe.ts` 的 `PROBE_TURN_MS`，Git 往返同样），没跑完时写“云端会话 5 分钟内没跑完（宿主这边：…）”，括号里是宿主当时收到了什么，比如“没有收到探测请求”就是云端连不上回调地址。
+- **出网代理**：设置 → 安全 → 出网代理的“最近的运行连了哪些主机”，运行标题是没有空格的长网址时撑破了卡片：列表项是 grid 的子项，缺 `min-width: 0`。
+
 ## 2026-12-06：豆包云端级别、模型负载和云端运行的网页
 
 - **云端级别**：`components/CloudLevelPanel.vue` 显示一个后端对一个人的生效级别（L0–L3）和最近一次探测（时间、身份来源、有效期、环境、Git 往返、原因），带“探测”“确认”；L2 及以上确认前用 `confirmDialog` 显示服务端 `confirmation` 原文（`lib/cloud-tools.ts` 的 `confirmCloudProbe`）。用在 设置 → 安全 → 云端后端调工具（`CloudToolsSettings`）、后端与模型的豆包一块（`DoubaoCloudPart`）和成员账号页（`MyCloudLevels`，走 `/api/me/cloud-tools`）。`cloudBackendStatus` 多返回一个 `name`，给看不了设置的成员显示后端名。
