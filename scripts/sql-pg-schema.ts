@@ -13,7 +13,7 @@ interface ForeignKey { id: number; seq: number; table: string; from: string; to:
 export interface CheckTable extends TableShape { sqliteSql: string; columnInfo: Column[]; indexes: Index[]; foreignKeys: ForeignKey[]; checks: string[]; virtual: boolean }
 export interface SchemaObject { name: string; kind: "table" | "index" | "foreign-key" | "view"; sql: string; unsupported: string[] }
 export interface DeferredObject { name: string; table: string; sql: string }
-export interface CheckSchema { tables: CheckTable[]; objects: SchemaObject[]; jsonColumns: Array<{ table: string; column: string }>; notes: string[]; triggers: string[]; deferred: DeferredObject[]; version: number }
+export interface CheckSchema { tables: CheckTable[]; views?: TableShape[]; objects: SchemaObject[]; jsonColumns: Array<{ table: string; column: string }>; notes: string[]; triggers: string[]; deferred: DeferredObject[]; version: number }
 function checks(sql: string): string[] {
   const tokens = tokenize(sql).tokens.filter(isCode), result: string[] = [];
   for (let i = 0; i < tokens.length; i++) if (word(tokens[i]) === "check" && tokens[i + 1]?.text === "(") {
@@ -46,8 +46,9 @@ export function inspectSchema(db: Db): CheckSchema {
     deferred: catalogue.filter(r => r.type === "trigger" || tables.some(t => t.virtual && t.name === r.name)).map(r => ({ name: r.name, table: r.tbl_name, sql: r.sql! })),
     version: sqliteOne<{ user_version: number }>(db, "pragma user_version")!.user_version };
   schema.objects = schemaObjects(schema);
+  schema.views = catalogue.filter(r => r.type === "view").map(r => ({ name: r.name, columns: sqliteAll<Column>(db, `pragma table_info(${quoteName(r.name)})`).map(c => c.name), primaryKey: [], uniqueKeys: [] }));
   for (const row of catalogue.filter(r => r.type === "view")) {
-    const result = translate(row.sql!, "postgres", { tables });
+    const result = translate(row.sql!, "postgres", { tables: [...tables, ...schema.views] });
     schema.objects.push({ name: row.name, kind: "view", sql: result.sql, unsupported: result.unsupported.map(e => e.code) });
   }
   notes.push("INTEGER→bigint，REAL/FLOAT/DOUBLE→double precision，BLOB→bytea，NUMERIC→numeric，TEXT→text；JSON 文本列保持 text。");
@@ -150,7 +151,10 @@ export function generateBaseline(root: string): Record<string, string> {
     references: mapped.filter(e => e.names.has(t.name)).map(({ entry: e }) => ({ file: e.file, line: e.line, static: e.static })) }));
   const deferred = JSON.stringify({ sqliteVersion: schema.version, objects: schema.deferred.map(o => ({ ...o, ...deferredPurpose(o.name, o.table) })), rowids,
     unresolvedRowidReferences: mapped.filter(e => e.unresolved).map(({ entry: e }) => ({ file: e.file, line: e.line, sql: e.sql })) }, null, 2) + "\n";
-  return { "baseline.sql": baseline, "compat.sql": "-- 由 node scripts/sql-pg-schema.ts 从翻译层兼容函数生成；不要手改。\n" + readFileSync(join(root, "src/core/sql-dialect/compat.sql"), "utf8"), "deferred.json": deferred };
+  // One relation per line: adding a column changes one line, and the file stays a third of the indented size.
+  const columns = "[\n" + [...schema.tables, ...(schema.views ?? [])].map(({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes, indexes }) => JSON.stringify({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes,
+    ...(indexes ? { indexes: indexes.map(({ unique, partial, columns }) => ({ unique, partial, columns })) } : {}) })).join(",\n") + "\n]\n";
+  return { "baseline.sql": baseline, "compat.sql": "-- 由 node scripts/sql-pg-schema.ts 从翻译层兼容函数生成；不要手改。\n" + readFileSync(join(root, "src/core/sql-dialect/compat.sql"), "utf8"), "deferred.json": deferred, "columns.json": columns };
 }
 function deferredPurpose(name: string, table: string): { module: string; purpose: string } {
   if (name.includes("_sync_")) return { module: "core/pull-data（设备同步）", purpose: name.endsWith("_insert") ? "插入时补 sync_key 和 sync_updated_at" : "内容变化且调用者未改同步时间时，递增 sync_updated_at" };

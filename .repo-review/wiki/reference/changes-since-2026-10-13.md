@@ -26,6 +26,20 @@ updated: 2026-12-06
 - **云端探测**：探测会话原来只给 90 秒，豆包要先起沙箱、再 npx 拉命令行，常常没跑完就报“探测会话失败：CANCELLED”。现在给 5 分钟（`cloud-probe.ts` 的 `PROBE_TURN_MS`，Git 往返同样），没跑完时写“云端会话 5 分钟内没跑完（宿主这边：…）”，括号里是宿主当时收到了什么，比如“没有收到探测请求”就是云端连不上回调地址。
 - **出网代理**：设置 → 安全 → 出网代理的“最近的运行连了哪些主机”，运行标题是没有空格的长网址时撑破了卡片：列表项是 grid 的子项，缺 `min-width: 0`。
 
+## 2026-12-06：WITH INSERT 的返回 rowid 纳入写差分
+
+写差分从深度 0 的操作类型识别 INSERT，WITH/递归 CTE、块注释和行注释开头的 run 插入都比较 lastInsertRowid。PG 提前消耗序列后，影响行相同而返回 rowid 不同的调用归为 different。先读 `scripts/sql-pg-diff.ts` 的 `mainTable` 与 `diffWriteSegments`；真实双库回归在 `test/sql-pg-diff-write.test.ts`，实测口径见 `docs/v2/sql-pg-diff-report.md`。
+
+## 2026-12-06：扩大 PostgreSQL 读写差分与同步驱动选型
+
+- **实测范围**：五批 17 文件、216 段，每批最多两个 worker，523.1 秒。读 19,519 次：18,895 一致、597 类型差异、3 次目录范围差异、24 次动态类型/递归错误；三类列形状与原 JSON 三处差异均为 0。先读 `docs/v2/sql-pg-diff-report.md` 的对照、规则覆盖与写操作节。
+- **写回放**：SQLite 用段前快照副本，与 PG 按同一参数顺序执行，保留事务、失败调用、约束类别与 RETURNING。4,957 次写候选中 3,771 一致、177 不同、7 次 PG 错误、1,002 次范围外；碰过的主表与级联表单列，序列实际分配下一值。同步默认列和触发器/FTS 边界显式保留。代码从 `scripts/sql-pg-diff-batches.ts`、`sql-pg-diff.ts`、`sql-pg-diff-capture.ts` 读起。
+- **修复与选型**：JSON 负数比较、限定关键字列短名与 UTC 日期补了断言及双库用例，回放 JSON 包装保留驼峰，子进程不继承私有录制路径。推荐 pg + synckit，pg-cursor 分批读；本地带参查询 p50 0.0559 ms，驱动估 6–10 工程日，正式初始化另 4–7 日。详情、返回约定和剩余工作在 `docs/v2/external-services.md`、`sql-driver-comparison.md`。服务执行路径和仓库依赖保持现状。
+
+## 2026-12-06：PostgreSQL 输出列与 JSON 边界
+
+星号按最终 SQLite 表和视图的原列清单展开，避免补出的行号混入结果。表达式默认名称、CTE/子查询/RETURNING 别名和派生引用保留大小写；未知星号来源明确拒绝。JSON 数值文本比较、聚合空集和标量类型使用兼容规则，DISTINCT 保持首次出现顺序。先读 `src/core/sql-dialect/shape.ts`、`schema/postgres/columns.json` 和 `docs/v2/external-services.md` 的第四轮及返回约定；回归在 `test/sql-shape.test.ts`，全静态清单 PG 错误为 0。第四轮扩大读写差分和驱动调查已交付，结果与边界见上节。
+
 ## 2026-12-06：豆包云端级别、模型负载和云端运行的网页
 
 - **云端级别**：`components/CloudLevelPanel.vue` 显示一个后端对一个人的生效级别（L0–L3）和最近一次探测（时间、身份来源、有效期、环境、Git 往返、原因），带“探测”“确认”；L2 及以上确认前用 `confirmDialog` 显示服务端 `confirmation` 原文（`lib/cloud-tools.ts` 的 `confirmCloudProbe`）。用在 设置 → 安全 → 云端后端调工具（`CloudToolsSettings`）、后端与模型的豆包一块（`DoubaoCloudPart`）和成员账号页（`MyCloudLevels`，走 `/api/me/cloud-tools`）。`cloudBackendStatus` 多返回一个 `name`，给看不了设置的成员显示后端名。
