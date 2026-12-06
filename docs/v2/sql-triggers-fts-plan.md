@@ -108,14 +108,73 @@
 
 ## 全文检索的四个索引
 
-| 表 | 索引内容与写入点 | 查询点 | FTS5 用法 |
+| 表 | 索引内容 | 查询点 | FTS5 用法 |
 | --- | --- | --- | --- |
-| `chunks_fts` | 原件标题、片段标题、路径和 URI；片段正文。`src/sources/store.ts:198` | `src/search/search.ts:309` | MATCH；bm25 标题/正文权重 4:1 |
-| `pages_fts` | 页面标题、摘要、slug、问法；正文。`src/wiki/store.ts:125` | `src/search/search.ts:376`；`src/agents/conversation-review.ts:131` | MATCH；bm25 4:1；回顾时排除已用页面并限定更新时间 |
-| `memories_fts` | 主题、问法、标签；内容。`src/memory/store.ts:98` | `src/search/search.ts:418`；`src/memory/quality.ts:145`；`src/agents/conversation-review.ts:127` | MATCH；bm25 2:1；复核排除同运行、回顾排除已用记忆 |
-| `reqs_fts` | 需求路径标题；正文和验收内容。`src/items/requirements.ts:155` | `src/search/search.ts:391` | MATCH；bm25 3:1 |
+| `chunks_fts` | 原件标题、片段标题、路径和 URI；片段正文 | `src/search/search.ts:309` | MATCH；bm25 标题/正文权重 4:1 |
+| `pages_fts` | 页面标题、摘要、slug、问法；正文 | `src/search/search.ts:376`；`src/agents/conversation-review.ts:131` | MATCH；bm25 4:1；回顾时排除已用页面并限定更新时间 |
+| `memories_fts` | 主题、问法、标签；内容 | `src/search/search.ts:418`；`src/memory/quality.ts:145`；`src/agents/conversation-review.ts:127` | MATCH；bm25 2:1；复核排除同运行、回顾排除已用记忆 |
+| `reqs_fts` | 需求路径标题；正文和验收内容 | `src/search/search.ts:391` | MATCH；bm25 3:1 |
 
 四表均为 contentless FTS5，`contentless_delete=1`，数据库不存原文。`src/search/tokenize.ts` 入库前生成中文双字、标识符整词和驼峰/数字拆词；FTS5 unicode61 再处理大小写、标点和变音符。查询由 `matchQuery` 生成最多 64 个精确词的 OR。当前查询没有 FTS5 的 snippet/highlight、前缀、NEAR、rank 列；`src/search/search.ts:121` 的 snippet 是应用自己的窗口选择。
+
+### 原始写语句与调用路径
+
+四张 FTS 表共有 14 处原始 DML，分布在 6 个文件；按源码语句位置计数，预编译语句的声明与循环执行合计一处。下表排除建表迁移和测试，列出当前事务边界。后面的调用表补充共用语句背后的独立入口。
+
+| 表 | 原始 SQL（参数为 `?`） | 文件与行号 | 当前事务边界 |
+| --- | --- | --- | --- |
+| `chunks_fts` | `insert into chunks_fts(rowid,title,body) values(?,?,?)` | `src/sources/store.ts:199`，执行在 `:202` | `writeIndex` 由调用者持有事务；片段 INSERT 与 FTS INSERT 同事务 |
+| `chunks_fts` | `delete from chunks_fts where rowid = ?` | `src/sources/store.ts:222`，执行在 `:223` | `clearIndex` 跟随更新、删除、清除或重建的外层事务，先删 FTS 再删片段 |
+| `chunks_fts` | `delete from chunks_fts where rowid = ?` | `src/sources/duplicates.ts:134`，执行在 `:135` | `mergePair` 跟随每对合并的事务，删除旧片段与建立重定向同事务 |
+| `pages_fts` | `delete from pages_fts where rowid = ?` | `src/wiki/store.ts:123` | `indexPageText` 跟随 `indexPage` 或 `replacePageAsks` 的事务 |
+| `pages_fts` | `insert into pages_fts(rowid,title,body) values(?,?,?)` | `src/wiki/store.ts:125` | 同上，与主表及映射分配同事务 |
+| `pages_fts` | `delete from pages_fts where rowid = ?` | `src/wiki/store.ts:173` | `removeIndex` 自己不建事务；当前删除、同步清理、移动入口逐条提交 |
+| `pages_fts` | `delete from pages_fts where rowid=?` | `src/search/asks-index.ts:22` | 页面批次的 `tx`（`:18`），与问法 UPDATE、插入和游标推进同事务 |
+| `pages_fts` | `insert into pages_fts(rowid,title,body) values(?,?,?)` | `src/search/asks-index.ts:23` | 同上，沿用已有映射行号 |
+| `memories_fts` | `delete from memories_fts where rowid = ?` | `src/memory/store.ts:96` | `index` 跟随调用者；新增、更正和 pull 有外层事务，直接编辑、改问法没有 |
+| `memories_fts` | `insert into memories_fts(rowid, subject, content) values(?,?,?)` | `src/memory/store.ts:98` | 同上，替换时先删后插，保留已有映射行号 |
+| `memories_fts` | `delete from memories_fts where rowid=?` | `src/search/asks-index.ts:35` | 记忆批次的 `tx`（`:32`），与主表 UPDATE、插入和游标推进同事务 |
+| `memories_fts` | `insert into memories_fts(rowid,subject,content) values(?,?,?)` | `src/search/asks-index.ts:36` | 同上，沿用已有映射行号 |
+| `reqs_fts` | `delete from reqs_fts where rowid = ?` | `src/items/requirements.ts:149` | `indexReq` 跟随 `saveReqs` 或 pull 的外层事务；非 active 或 test 节点只删除 |
+| `reqs_fts` | `insert into reqs_fts(rowid, title, body) values(?,?,?)` | `src/items/requirements.ts:155` | 同上，主表、版本、映射与索引同事务 |
+
+| 独立调用路径 | 文件与行号 | 迁移后的归属与事务要求 |
+| --- | --- | --- |
+| 原件新增、更新与片段重建 | `src/sources/store.ts:147`、`:181`；`reindexSource` 在 `:213`，删/插调用在 `:215`、`:216` | 在原事务中 `remove('chunk', 旧片段 ids)` 再 `put('chunk', 新片段 records)`；片段 id 必须取本次真实 INSERT 的结果 |
+| 原件删除、单个/批量清除 | `src/sources/store.ts:233`、`:243`、`:259` | `clearIndex` 的所有入口都经过 `remove`，与墓碑或主表删除同事务 |
+| 原件合并重定向 | `src/sources/duplicates.ts:152`、`:169`；调用方 `src/sources/kb-home.ts:235`、`:245`、`src/agents/worktree-index.ts:96` | `mergePair` 删除旧片段走 `remove`；保留每对合并的事务，包含别名和引用迁移 |
+| pull 的原件覆盖及重定向清理 | `src/core/pull.ts:326`、`:351` | 两处 `reindexSource` 均在 `:273` 的合并事务内；墓碑只删索引 |
+| 页面保存、文件同步、移动及链接/别名改写 | `src/wiki/store.ts:203`、`:354`、`:607`、`:628`、`:695`、`:710` | 经 `indexPage` → `put('page', records)`，沿用各次页面写入的事务；移动的旧 id 删除和新 id 写入目前分开提交 |
+| 页面问法修改 | `src/wiki/store.ts:224`（`addPageAsks` 经 `replacePageAsks`） | 经 `indexPageText` → `put`，与问法 UPDATE 同事务（`:221`） |
+| 页面删除、文件同步清理与移动旧路径 | `src/wiki/store.ts:235`、`:362`、`:594` | 三处 `removeIndex` → `remove('page', ids)`；分期 C 补齐主表、映射、FTS 的删除事务，文件操作另按现有流程处理 |
+| 记忆新增、更正、文本编辑与问法修改 | 四处 `reindexMemory`：`src/memory/store.ts:164`、`:206`、`:238`、`:256` | 全部经 `put('memory', records)`；前两处已有 `tx`，后两处在分期 C 将主表 UPDATE 与索引替换收进同一事务 |
+| 需求批量新增、修改、删除、恢复及祖先标题变化 | `src/items/requirements.ts:349`，外层 `tx` 在 `:247` | 遍历 `touched` 后走 `put/remove('requirement', …)`，覆盖受祖先路径变化影响的后代；只索引 active 且非 test 的节点 |
+| pull 的记忆和需求批量重建 | `src/core/pull.ts:383`、`:384` | 已合并记录分别经 `reindexMemory/reindexReq` → `put/remove`，仍在 `:273` 的同一合并事务；dryRun 不写索引 |
+| pull 后 Wiki 文件合并重建 | `src/core/pull.ts:393`、`:394` | 数据合并事务结束后 `syncWiki`，保存与删除分别走上述页面入口，不误标成整个 pull 同事务 |
+| 启动游标式增量重建 | `src/main.ts:389` → `src/search/asks-index.ts:8` | 通过下述 `reindex` 批次接口；页面、记忆各批次把问法、FTS 和游标一起提交 |
+
+记忆取代与撤回保留旧主表及其映射、FTS，供历史状态检索；`supersede` 只重建新版本，`retract`（`src/memory/store.ts:215`）没有原始 FTS DELETE。迁移时保持查询侧状态过滤，不能把撤回擅自变成物理移除。
+
+### 三张行号映射表
+
+| 映射表（建表位置） | 分配点 | 删除点 | 复用与独立读路径 |
+| --- | --- | --- | --- |
+| `page_rowids`（`src/core/db.ts:194`） | `src/wiki/store.ts:124`：`insert into page_rowids(page_id) values(?)` | `src/wiki/store.ts:174`：`delete from page_rowids where rowid = ?`，先删 FTS，再删映射和页面 | `:122` 查已有值；启动批次在 `src/search/asks-index.ts:15` JOIN 映射，不另分配。移动旧路径删除后，新页面 id 重新分配 |
+| `memory_rowids`（`src/core/db.ts:217`） | `src/memory/store.ts:97`：`insert into memory_rowids(memory_id) values(?)` | 当前 `src/` 没有专门删除语句；更正、取代、撤回均保留旧映射 | `:95` 查已有值；启动批次在 `src/search/asks-index.ts:31` JOIN 映射，不另分配。更正的新版本是新 id，另分配行号 |
+| `req_rowids`（`src/core/db.ts:1173`） | `src/items/requirements.ts:154`：`insert into req_rowids(node_id) values(?)` | `src/items/requirements.ts:151`：`delete from req_rowids where rowid = ?`；非 active 或 test 节点先删 FTS，再删映射 | `:148` 查已有值；恢复为 active 的非 test 节点重新分配。pull 经 `reindexReq` 复用或分配 |
+
+推荐把三张映射表的查找、分配、删除与查询 JOIN 全部收进 `TextIndex` 实现内部。调用方只传业务 id，启动与 pull 也不再直接访问映射表。映射继续保留在 SQLite 与 PG 基线中，以便导入已有行号并对照派生状态；这项设计不要求删除表或迁移业务主键。
+
+| 操作 | SQLite 实现 | PostgreSQL 实现 |
+| --- | --- | --- |
+| `put` | 按业务 id 复用映射；不存在时 INSERT 分配整数 rowid；删除该 rowid 的旧 FTS 行，再插完整词表 | 按业务 id 复用映射；不存在时 INSERT 并用 `RETURNING rowid` 取实际分配值；以该行号 UPSERT 两列词向量。序列允许跳号，不要求两库行号相等 |
+| `remove` | 查映射，先删除 FTS，再删除映射；业务主表由调用者写 | 查映射，先删除词向量行，再删除映射；业务主表由调用者写 |
+| `query` | FTS rowid JOIN 映射取得业务 id，再按主表过滤 | 词向量行 JOIN 映射取得业务 id，再按主表过滤 |
+| `reindex` | 批次只通过内部 `put/remove`，复用已有映射 | 同一批次规则，使用 PG 的内部 `put/remove`，不复制 SQLite 的原始 FTS SQL |
+
+`chunk` 已有整数主键 `chunks.id`，没有第四张映射表。草案的字符串 id 是该整数的十进制表示，索引内部按整数绑定；`remove` 必须在片段主表删除前拿到旧 ids。所有映射与索引写都使用调用者的同一数据库连接和事务。普通 `put` 保留行号；显式 `remove` 后再插允许新行号。记忆的状态变化不调用 `remove`。
+
+### TextIndex 与游标批次接口
 
 `TextIndex` 草案把主键与过滤一起放到检索边界。空间和权限须在候选截断前生效，否则先取 topN 再过滤会漏掉可见命中。
 
@@ -133,12 +192,29 @@ interface TextIndex {
     visibility: TextVisibility; weights: [number, number];
   }): { id: string; rank: number; score?: number }[];
   rebuild(kind: TextKind): void;
+  reindex(kind: TextKind, args: {
+    job: 'asks-upgrade' | 'full'; after: string; limit: number;
+  }): { scanned: number; indexed: number; nextCursor: string; done: boolean };
 }
 ```
 
 `TextVisibility` 应表达当前主表查询中的有效状态、归档、使用者和可见范围，不接受任意 SQL。七个查询点还要表达排除记录、排除写入运行、有效期和更新时间上界。具体字段在第一期按这些查询提取；接口同步门面由数据库工作线程执行，将来异步版共享相同参数。
 
-增删索引和主表写在同一事务。`put` 接收完整两列词表，用稳定 id 替换原索引；SQLite contentless_delete 仍先删后插。外部搜索服务不具备同事务能力时需 outbox 与明确的可见延迟契约。`create/rebuild` 另由有建索引权限的初始化命令执行，服务运行账号只用增删改查。
+增删索引和主表写在同一事务。`put` 接收完整两列词表，用稳定 id 替换原索引；SQLite contentless_delete 仍先删后插。分期 C 补齐上表列出的页面删除和记忆编辑事务，再验回滚行为。外部搜索服务不具备同事务能力时需 outbox 与明确的可见延迟契约。
+
+`create/rebuild` 由有建索引权限的初始化命令执行；`rebuild` 是管理入口，逐批调用 `reindex(job: 'full')`，不在一次事务中扫描全索引。`reindex` 属于共用的批次协调层：按类型读取主表与原文、准备词表、执行元数据更新、调用所选数据库的 `put/remove`，并提交任务游标。两种数据库共用这套流程，各自只实现索引与映射的内部操作。
+
+`rebuildAsksIndexBatch` 保留启动调度职责，改为读取 `asks_fts_cursor` 并调用 `reindex(job: 'asks-upgrade')`。这个任务只用于 page/memory，迁移时保持以下行为：
+
+- **扫描与限额**：主表业务 id 升序、`id > after`，默认 100、限制在 1–500；每批至多读这些页面的文件。首次等价迁移沿用已有映射的 JOIN 范围，缺映射修复另走 full 任务，不能在升级批次中悄悄扩大范围。
+- **准备与提交**：页面文件在写事务前读取；在批次事务内更新页面 asks、替换 FTS，并推进 `kv` 游标。记忆保留 `update memories set asks=asks`，让问法向量触发器收到升级事件；FTS 替换与游标同事务。批次失败整体回滚，重试同一游标。
+- **游标含义**：`scanned` 按选出的主表行计，`indexed` 按实际写入的记录计；有扫描行时，`nextCursor` 取最后扫描的业务 id，即使该页文件不存在也推进游标。`full` 任务另按页面同步规则清理缺文件的索引。
+- **阶段与恢复**：空页面批次返回 `done: true`、`nextCursor: ''`，在同一事务把 checkpoint 换成 `{kind: 'memory', after: ''}`；调度仍继续下一批。空记忆批次完成并删除 checkpoint，后续启动返回 0。有后续批次时，返回的 `nextCursor` 与持久 checkpoint 的 after 一致；进程重启从最后提交批次恢复，不改页面/记忆的正文、更新时间和引用复核状态。
+- **权限**：启动升级使用已建好的索引，只需数据 DML 与任务游标权限；不要求服务账号获得 DDL 权限。初始化全重建有独立的管理权限，不把启动批次停留在直接写 FTS 表的路径上。
+
+分期 C/D 的对照夹具应逐条走上面的独立入口。除查询结果外，按业务 id 比较三张映射与索引的成员集合，检查孤立索引、重复映射、删除后残留及替换时行号稳定性；跨库按映射对应，不要求序列值相等。
+
+专门覆盖缺页面文件、空页面阶段、批次失败后重试与重启恢复，以及 pull 合并失败时主表/映射/索引一起回滚。当前启动恢复的基准夹具在 `test/asks-store.test.ts`，需求、重定向、页面移动和 pull 的基准分别在 `test/requirements.test.ts`、`test/source-duplicates.test.ts`、`test/wiki-tree.test.ts`、`test/pull.test.ts`。
 
 PostgreSQL 初版用 `to_tsvector('simple', terms.join(' '))`，不使用英语词干和停词表。标题/正文分别 setweight 后合并，用 GIN 筛选和 `ts_rank` 排序。ts_rank权重数组按接口的标题/正文比例归一化，4:1时A=1、D=0.25，不直接使用默认10:1。simple 仍会重新分词和折叠，Unicode 变音符与 unicode61 的行为需要专项夹具；要求完全保留词时应由词位清单构造 tsvector，转义单引号、反斜线和位置，不能直接拼不可信文本。
 
@@ -173,7 +249,7 @@ PostgreSQL 初版用 `to_tsvector('simple', terms.join(' '))`，不使用英语�
 | --- | --- | --- |
 | A 触发器契约 | 逐组夹具、派生表导入/比较、触发器时机与外键闭包 | 2–3 工程日 |
 | B PG 一致性 | 80 个触发器的 PG 版本、基线安装与全组回滚/差分 | 4–6 工程日 |
-| C TextIndex SQLite | 四表接口、同事务写、过滤前置、行为完全等价 | 3–5 工程日 |
+| C TextIndex SQLite | 收口14处FTS语句、三张映射及全部调用入口；补页面删除/记忆编辑事务、游标批次与过滤前置 | 3–5 工程日 |
 | D PostgreSQL 检索 | tsvector/GIN、重建、公开集对照、排序预算 | 3–5 工程日 |
 | E MySQL | 触发器/JSON/全文部署参数与同一套夹具 | 另 5–8 工程日 |
 
