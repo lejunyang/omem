@@ -140,13 +140,13 @@ interface TextIndex {
 
 增删索引和主表写在同一事务。`put` 接收完整两列词表，用稳定 id 替换原索引；SQLite contentless_delete 仍先删后插。外部搜索服务不具备同事务能力时需 outbox 与明确的可见延迟契约。`create/rebuild` 另由有建索引权限的初始化命令执行，服务运行账号只用增删改查。
 
-PostgreSQL 初版用 `to_tsvector('simple', terms.join(' '))`，不使用英语词干和停词表。标题/正文分别 setweight 后合并，用 GIN 筛选和 `ts_rank` 排序。simple 仍会重新分词和折叠，Unicode 变音符与 unicode61 的行为需要专项夹具；要求完全保留词时应由词位清单构造 tsvector，转义单引号、反斜线和位置，不能直接拼不可信文本。
+PostgreSQL 初版用 `to_tsvector('simple', terms.join(' '))`，不使用英语词干和停词表。标题/正文分别 setweight 后合并，用 GIN 筛选和 `ts_rank` 排序。ts_rank权重数组按接口的标题/正文比例归一化，4:1时A=1、D=0.25，不直接使用默认10:1。simple 仍会重新分词和折叠，Unicode 变音符与 unicode61 的行为需要专项夹具；要求完全保留词时应由词位清单构造 tsvector，转义单引号、反斜线和位置，不能直接拼不可信文本。
 
 融合使用 `src/search/search.ts:486` 的 RRF：每个候选贡献 `weight / (K + rank + 1)`，不使用 BM25 原分数。因此不要求两家分数同尺度，但名次变化仍会影响 topN 候选与融合结果。MySQL FULLTEXT 的最短词长、停词和中文双字须先验证部署参数；不满足时允许外部索引插件，不在调用点加特判。
 
 ## 夹具实测
 
-40 条虚构文档，五个主题，包含中文、驼峰和下划线词。12 条查询；两边同词、同 OR 条件，SQLite bm25 4:1，PostgreSQL simple + ts_rank A:D，同分按 id 升序。只比较候选集合，不作为公开检索评测。
+40 条虚构文档，五个主题，包含中文、驼峰和下划线词。12 条查询；两边同词、同 OR 条件，SQLite bm25 4:1，PostgreSQL simple + ts_rank A:D=1:0.25，同分按 id 升序。只比较候选集合，不作为公开检索评测。
 
 | 查询 | 前十重合 / 最大命中数 |
 | --- | ---: |
