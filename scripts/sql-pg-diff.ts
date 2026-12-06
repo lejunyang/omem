@@ -481,7 +481,7 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
           rows=rows.map(({next})=>({next}));
         }
         const records=rows;
-        for(const row of records) if(row.diff_rowid!==undefined&&(row.diff_inserted===true||/\binsert\s+or\s+replace\b/i.test(r.sql)))history=row.diff_rowid;
+        for(const row of records) if(row.diff_rowid!==undefined&&row.diff_inserted===true)history=row.diff_rowid;
         if('changes' in p.expected) {
           const actual:ValueRow={changes:rows.length},expected:ValueRow={changes:p.expected.changes!};
           if(p.insert){actual.lastInsertRowid=history;expected.lastInsertRowid=p.expected.lastInsertRowid!;}
