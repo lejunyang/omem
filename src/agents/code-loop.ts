@@ -1075,10 +1075,14 @@ export function workNote(app: App, runId: string, text: string, by: string): str
   if (stage === "coding" || stage === "queued") return `已交给第 ${roundOf(getRun(app, at))} 轮 ${at}，跟着它；不用再起一轮，不是卡住。`;
   const next = advanceWork(app, rootId, { owner: true });
   if (next) return `第 ${next.input.round ?? "?"} 轮 ${next.id} 开始做，这段话作为这一轮的交代交给编码 Agent。`;
-  const waiting = listTasks(app, rootId).filter((t) => t.state === "owner" || t.state === "assistant");
+  const tasks = listTasks(app, rootId);
+  const waiting = tasks.filter((t) => t.state === "owner" || t.state === "assistant");
   const w = workState(app, rootId);
+  // There is work to do but no round started: a long task's budget refuses it inside queueRound; say so.
+  const task = tasks.some((t) => t.state === "todo") ? longTaskForRun(app, rootId) : null;
+  const stop = task && workBudgetStop(app, task, rootId);
   return [
-    `记下了，下一轮开始时交给编码 Agent。${w.paused ? `交办暂停着（${w.paused}），` : roundOf(lastRound(app, rootId)) >= w.until ? `自动推进的 ${w.until} 轮用完了，` : "现在没有待做的修改项，"}所以没有开新的一轮。`,
+    `记下了，下一轮开始时交给编码 Agent。${w.paused ? `交办暂停着（${w.paused}），` : stop ? `${stop}，` : roundOf(lastRound(app, rootId)) >= w.until ? `自动推进的 ${w.until} 轮用完了，` : "现在没有待做的修改项，"}所以没有开新的一轮。`,
     waiting.length ? `在等处理的：${waiting.map((t) => `${taskLabel(t.seq)}「${truncate(t.title, 40)}」${t.state === "assistant" ? "（等你处理）" : "（等本人决定）"}`).join("、")}。等你处理的用 settle_code_task 处理；等本人决定的，本人在这一轮回答了才用 settle_code_task（action=retry）转达。` : "",
     "要加一项新的修改，再调用一次并传 new_item=true。",
   ].filter(Boolean).join("\n");
