@@ -41,6 +41,7 @@ import { registerCredential, setCredentialSharing, startCredentialLogin } from "
 import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
 import { closeVault } from "../src/auth/vault.ts";
 import { all, one, run } from "../src/core/db.ts";
+import { audit } from "../src/auth/permissions.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace, ensurePersonalSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
@@ -2415,6 +2416,36 @@ let demoEval = "";
 await attachBrief(app, `今天最要紧的是回小李：上月退款单的回放用哪个月的数据，他排在推送之后等你一句话。已备好：对账单里金额对不上的 3 单查过了，都是满减按整单比例分摊的旧路径（[差异表](#/items/${refundLine.id})）。`);
 await sendToday(app);
 
+// ---- 豆包云端 (docs/v2/external-access.md “豆包按人探测和运行票”, doubao-cloud-backend.md): a round that ran
+// in the cloud (commands not approved here, its Git exchange kept a commit aside, two documents it made),
+// and probes of the built-in Doubao profile: the owner's confirmed L2 with an L3 result waiting, 小林's L2
+// waiting. Cloud tools are off in the demo, so the level in effect reads 0 with the reason why.
+const cloudRun = createRun(app, { kind: "agent", spaceId: "shop", title: "评审退款分摊的改动（豆包云端）", input: { spec: "assistant", task: "在云端评审退款分摊的改动，结论交回来" } });
+setRunOutput(app, cloudRun.id, {
+  answer: "分摊和尾差的改动没问题；精度检查还是四舍五入，和需求里“超出精度直接报错”不一致，建议改。",
+  cloudExecution: { backend: "doubao", commandsApproved: false, notice: "在豆包云端执行，命令未经 omem 审批" },
+  gitExchange: { branch: "feat/refund-split", endpoint: `/api/runs/${cloudRun.id}/git`, status: "closed",
+    import: { status: "retained", reason: "工作区有未提交的改动，保留工作区", ref: `refs/heads/omem-cloud/${cloudRun.id}` } },
+});
+run(app.db, "update runs set status='done', created_at=?, started_at=?, finished_at=?, ai=? where id=?", new Date(Date.now() - 51 * 60_000).toISOString(), new Date(Date.now() - 50 * 60_000).toISOString(), new Date(Date.now() - 38 * 60_000).toISOString(), JSON.stringify({ profile: "doubao", model: "doubao-demo-pro" }), cloudRun.id);
+for (const a of [{ type: "doc", name: "退款分摊评审意见", url: "https://docs.example.com/d/refund-review" }, { type: "file", name: "分摊尾差对照表.xlsx", url: "https://files.example.com/f/refund-split.xlsx" }])
+  audit(app, "owner", "doubao.artifact", cloudRun.id, { runId: cloudRun.id, artifactId: `art_${a.type}`, ...a });
+{
+  const at = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+  const identity = (userId: string, days: number) => ({ source: "acmeauth", authenticator: "acme", userId, expiresAt: new Date(Date.now() + days * 86400_000).toISOString(), reason: null });
+  const environment = { git: "git version 2.43.0", node: "v22.18.0", npx: "10.9.2", cli: "0.3.1", commands: { "acme-cli": "/usr/local/bin/acme-cli" } };
+  const probe = (id: string, userId: string, level: number, h: number, confirmed: boolean) => ({ id, userId, url: "https://omem.example.com", fingerprint: "demo", at: at(h), mode: "header", level, confirmed,
+    reason: level === 3 ? "宿主已核对 Git 往返提交和作者" : "宿主已收到有效的工具探测请求", identitySources: [{ plugin: "acmeauth", authenticator: "acme", command: "acme token", commands: ["acme-cli"] }],
+    identity: identity(userId, 6), identityResults: [identity(userId, 6)], environment,
+    ...(level === 3 ? { git: { ok: true, reason: "宿主已核对 Git 往返提交和作者", commit: "4f1c2a9e0b7d", author: "omem-probe <probe@example.com>" } } : {}),
+    failures: 0, failureReason: null, lastFailureRun: null,
+    confirmation: "豆包在云端以你的身份运行，能以你的身份操作飞书（建文档、发消息），这一点 omem 拦不住；派什么活由允许的任务类别控制" + (level === 3 ? "；编码时代码会进入豆包云端沙箱，推回 omem 后照常检查和评审，推到 origin 仍由本人确认" : "") });
+  const put = (kind: "probe" | "active", userId: string, value: unknown) => run(app.db, "insert or replace into kv(key,value) values(?,?)", `cloud-tools:${kind}:${JSON.stringify(["doubao", userId])}`, JSON.stringify(value));
+  put("active", "owner", probe("demo-l2", "owner", 2, 7 * 24, true));
+  put("probe", "owner", probe("demo-l3", "owner", 3, 2, false));
+  put("probe", xiaolin.id, probe("demo-xl", xiaolin.id, 2, 5, false));
+}
+
 // ---- capture ----------------------------------------------------------------------------------
 const server = await startServer(app, { port: Number(process.env.DEMO_PORT ?? 0), host: "127.0.0.1", quiet: true });
 const url = app.baseUrl;
@@ -2425,6 +2456,7 @@ if (serveOnly) {
   console.log(`快速通道：${url}/#/rules/probes；${url}/#/rules?id=${FAST_RULE}；帮你回复 ${url}/#/runs/${fl?.lookRun}；持续跟进 ${url}/#/rules?id=situation:${DRILL}&tab=rounds、事项 ${url}/#/items/${fl?.drillItem}`);
   console.log(`演示数据：${url}/#/code/${r.id}（Ctrl+C 结束）；九轮的长交办 ${url}/#/code/${longWork}；流程 ${url}/#/items/${flowItem.id}；插件拦下的 ${url}/#/work/${blockedItem.id}、等标记的 ${url}/#/work/${waitingItem.id}（标记文件 ${join(home, "plugin-data", "stagekit", "ready.txt")}）；分头在做的 ${url}/#/runs/${boardAsk.id}、${url}/#/work/${flowItem.id}；分享页 ${url}/#/share/${shareToken}；数据页 ${url}/#/insights；各种图表 ${url}/#/ui/uv_charts_demo`);
   console.log(`进行中的长轮次（中途消息、前台回应）：${url}/#/ask/${longTurn.id}`);
+  console.log(`在豆包云端跑的一轮（交换仓库、产物）：${url}/#/runs/${cloudRun.id}；云端级别（本人带令牌）${url}/?token=${ownerToken}#/settings?card=cloud-tools、小林的账号页 ${url}/?token=${xiaolinToken}#/account`);
   console.log(`向量和重排的假云端接口：${fakeApiUrl}（模型名写 missing-model 会失败）`);
   console.log(`以别人的身份看（演示令牌）：小周（只读观察者）${url}/?token=${xiaozhouToken}；小林（成员，另设几项）${url}/?token=${xiaolinToken}；小吴（成员）${url}/?token=${xiaowuToken}；本人带令牌（云端工具要它）${url}/?token=${ownerToken}`);
   const cleanup = async () => { await server.close(); for (const id of ["stagekit", "helperkit", "acmeauth"]) forgetPlugin(id); app.events.emit("close"); app.db.close(); closeVault(home); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); process.exit(); };
@@ -2930,8 +2962,18 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
         { name: "read_item", description: "读取一件事项的全貌。" },
       ],
       profiles: [
-        { backend: "doubao-cloud", probe: { id: "p1", url: "https://omem.example.com", at: new Date(Date.now() - 2 * 86400_000).toISOString(), mode: "header", reason: "", confirmed: true } },
-        { backend: "web-agent", probe: { id: "p2", url: "https://omem.example.com", at: new Date(Date.now() - 3600_000).toISOString(), mode: "url", reason: "", confirmed: false }, reason: "需要本人确认当前地址的成功探测" },
+        // The Doubao profile: a confirmed L2 in effect and an L3 result waiting (fictional identity plugin).
+        (() => {
+          const identity = { source: "acmeauth", authenticator: "acme", userId: "owner", expiresAt: new Date(Date.now() + 6 * 86400_000).toISOString(), reason: null };
+          const environment = { git: "git version 2.43.0", node: "v22.18.0", npx: "10.9.2", cli: "0.3.1", commands: { "acme-cli": "/usr/local/bin/acme-cli" } };
+          const common = { url: "https://omem.example.com", mode: "header", identitySources: [{ plugin: "acmeauth", authenticator: "acme" }], identity, identityResults: [identity], environment, failures: 0, failureReason: null, lastFailureRun: null };
+          const active = { ...common, id: "p1", at: new Date(Date.now() - 7 * 86400_000).toISOString(), level: 2, confirmed: true, reason: "宿主已收到有效的工具探测请求", confirmation: "" };
+          const probe = { ...common, id: "p3", at: new Date(Date.now() - 2 * 3600_000).toISOString(), level: 3, confirmed: false, reason: "宿主已核对 Git 往返提交和作者",
+            git: { ok: true, reason: "宿主已核对 Git 往返提交和作者", commit: "4f1c2a9e0b7d", author: "omem-probe <probe@example.com>" },
+            confirmation: "豆包在云端以你的身份运行，能以你的身份操作飞书（建文档、发消息），这一点 omem 拦不住；派什么活由允许的任务类别控制；编码时代码会进入豆包云端沙箱，推回 omem 后照常检查和评审，推到 origin 仍由本人确认" };
+          return { backend: "doubao-cloud", userId: "owner", level: 2, probe, active };
+        })(),
+        { backend: "web-agent", userId: "owner", level: 0, active: null, probe: { id: "p2", url: "https://omem.example.com", at: new Date(Date.now() - 3600_000).toISOString(), mode: "url", level: 1, reason: "宿主已收到有效的工具探测请求", confirmed: false, confirmation: "确认后允许该后端调用配置内的云端工具" }, reason: "需要本人确认当前地址的成功探测" },
       ],
     } }));
   }, prepare: async (p) => {
