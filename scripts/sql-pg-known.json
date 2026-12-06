@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "hash": "a0e03204e27cf8ab007c59eda1f8061c6352049ca0ef772b9936df1425341dfb",
+      "mode": "json-set",
+      "columns": [
+        "eligibleIds"
+      ],
+      "evidence": [
+        "src/wiki/miss-leads.ts:97",
+        "src/wiki/miss-leads.ts:105"
+      ],
+      "why": "eligibleIds 只用于 SQL IN 和 Set 成员判断，不读取聚合数组顺序",
+      "excludedTables": []
+    },
+    {
+      "hash": "1d68bf9d439a7c153c66c3eeda473d227641521f47972f72707443f9f4c3b6a6",
+      "mode": "unused-rowid",
+      "columns": [
+        "rowid"
+      ],
+      "evidence": [
+        "schema/postgres/deferred.json",
+        "src/core/pull-data.ts"
+      ],
+      "why": "隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较",
+      "excludedTables": []
+    },
+    {
+      "hash": "9f373904fd4c3f422c9e0b5c434364a0178435ac76362a24069d748fc4e1d0f2",
+      "mode": "unused-rowid",
+      "columns": [
+        "rowid"
+      ],
+      "evidence": [
+        "schema/postgres/deferred.json",
+        "src/core/pull-data.ts"
+      ],
+      "why": "隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较",
+      "excludedTables": []
+    },
+    {
+      "hash": "2a780b041bbbea7b1cf2787b8c2cbb01df819ca71bbdb6cdc42862608214ab4b",
+      "mode": "unused-rowid",
+      "columns": [
+        "rowid"
+      ],
+      "evidence": [
+        "schema/postgres/deferred.json",
+        "src/core/pull-data.ts"
+      ],
+      "why": "隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较",
+      "excludedTables": []
+    },
+    {
+      "hash": "9803d7da4bc35012795e59df5064664944d2fbd06e1a21586a5b2cf9d036c448",
+      "mode": "catalogue",
+      "columns": [],
+      "excludedTables": [
+        "sqlite_sequence",
+        "chunks_fts",
+        "chunks_fts_data",
+        "chunks_fts_idx",
+        "chunks_fts_docsize",
+        "chunks_fts_config",
+        "memories_fts",
+        "memories_fts_data",
+        "memories_fts_idx",
+        "memories_fts_docsize",
+        "memories_fts_config",
+        "pages_fts",
+        "pages_fts_data",
+        "pages_fts_idx",
+        "pages_fts_docsize",
+        "pages_fts_config",
+        "reqs_fts",
+        "reqs_fts_data",
+        "reqs_fts_idx",
+        "reqs_fts_docsize",
+        "reqs_fts_config"
+      ],
+      "evidence": [
+        "src/core/spaces.ts:278"
+      ],
+      "why": "spaceContent 逐表检查 space_id；这21张 FTS/影子/内部表没有该列，不进入内容统计"
+    }
+  ]
+}

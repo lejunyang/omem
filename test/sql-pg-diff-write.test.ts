@@ -50,7 +50,7 @@ describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实
     ],'create table things(id integer primary key,label text not null)');
     expect(results.filter(r=>r.phase==='call').map(r=>r.category)).toEqual(['same','same','same']);
     expect(results.find(r=>r.phase==='table')?.category).toBe('same');
-    expect(results.find(r=>r.phase==='sequence')).toMatchObject({category:'different',sqlite:{preview:[{next:1}]},postgres:{preview:[{next:2}]}});
+    expect(results.find(r=>r.phase==='sequence')).toMatchObject({category:'known-unneeded',sqlite:{preview:[{next:1}]},postgres:{preview:[{next:2}]}});
   });
   const insertForms=[
     "insert into things(label) values('a')",
@@ -105,6 +105,15 @@ describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实
     const results=await replay([call('begin immediate','exec'),call("insert into things values(1,'a')"),call("insert into things values(1,'b')",'run',[],'unique'),call("update things set label='c' where id=1"),call('rollback','exec'),call("insert into things values(2,'d')")],"create table things(id integer primary key,label text)");
     expect(results.filter(r=>r.phase==='call')[3]).toMatchObject({category:'pg-error',postgresError:'sqlstate-25P02'});
     expect(results.find(r=>r.phase==='table')?.category).toBe('same');
+  });
+  it('COMMIT 在 PG 失败事务里实际回滚，命令标签单列 different',async()=>{
+    const results=await replay([call('begin','exec'),call("insert into things values(1,'a')"),call("insert into things values(1,'b')",'run',[],'unique'),call('commit','exec')],"create table things(id integer primary key,label text)");
+    expect(results.find(r=>r.sql==='commit')).toMatchObject({category:'different',reason:'COMMIT 实际回滚',sqlite:{preview:[{command:'COMMIT'}]},postgres:{preview:[{command:'ROLLBACK'}]}});
+  });
+  it('冲突忽略和 UPSERT 更新保留连接历史，零行也比较行号',async()=>{
+    const results=await replay([call("insert into things values(9,'new')"),call("insert or ignore into things values(1,'ignored')"),call("insert into things values(1,'updated') on conflict(id) do update set label=excluded.label")],"create table things(id integer primary key,label text)","insert into things values(1,'old')");
+    expect(results.filter(r=>r.phase==='call').map(r=>r.category)).toEqual(['same','same','same']);
+    expect(results.filter(r=>r.phase==='call').at(-1)?.postgres?.preview).toEqual([{changes:1,lastInsertRowid:9}]);
   });
   it('段后比较包含外键级联影响的普通表，不扫描未碰过的表',async()=>{
     const results=await replay([call('delete from parents where id=1')],

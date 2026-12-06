@@ -287,7 +287,68 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 | BLOB / bytea | Uint8Array，按字节等价 | Buffer 可作为 Uint8Array 的实现；参数不能先转字符串 |
 | SQL NULL | null | 与空字符串、JSON 文本 `null` 区分 |
 
-`run().lastInsertRowid` 需要连接历史：UPSERT 的更新/忽略分支不改变 SQLite 的最后插入值，PG RETURNING 给的是本次目标行，不能直接代替。驱动须区分真正插入与更新，并保留历史值；UPDATE/DELETE 也沿用历史。REPLACE 的删除再插入和 PG DO UPDATE 对 rowid、默认值、级联的影响仍需单独收敛。
+### 写契约一：插入返回的行号
+
+`SqlChanges` 沿用 `changes` 和 `lastInsertRowid`。保留连接历史：普通插入、显式整数主键插入和 REPLACE 的实际插入更新历史；忽略冲突、UPSERT 的更新分支、UPDATE/DELETE、失败语句保持旧值。连接新开且还没有插入时返回 0。事务回滚不倒退历史值，SQLite 的连接状态也是如此。
+
+| 情况 | RETURNING 与返回值 |
+| --- | --- |
+| 有 rowid/整数主键的 INSERT | 适配层按表元数据补内部 RETURNING；应用原 RETURNING 列保留，内部行号和插入分支标识隐藏 |
+| 多行 INSERT | 历史取最后实际插入的行号；驱动要保留写执行顺序，不能任取返回数组首行 |
+| 冲突忽略或更新，无实际插入 | 返回连接历史；没有返回行也要返回历史，不是 undefined/NULL |
+| REPLACE | 当前译成 DO UPDATE，行号与删除/级联还需独立判定；不能把“目标行号”当作已恢复 SQLite 插入语义 |
+| changes | 从驱动 command/rowCount 获取；参考回放的普通 DML RETURNING 计数只用于本轮实验，不替代正式驱动的命令信息 |
+
+`scripts/sql-write-contracts.ts` 从属性消费回追到 `run` 或句柄 `.run`。共 13 处代码读取属性，12 处用于应用结果，分布在 11 个文件；剩 1 处 helper 返回值的全部应用调用方均忽略。应用真正消费的 12 处全部在普通 INSERT 后，没有冲突分支读行号。
+
+| 文件与执行位置 | 怎么使用 |
+| --- | --- |
+| `src/agents/review-fix.ts:53` | 新事项事件的引用锚点 |
+| `src/agents/review.ts:476` | 新评审问题的引用锚点 |
+| `src/agents/tools.ts:4171`、`:4252` | 新事项事件的引用锚点 |
+| `src/items/requirements.ts:154` | 需求 FTS 映射 |
+| `src/items/store.ts:140` | 新事项事件的引用锚点 |
+| `src/items/update-proposals.ts:37` | 新事项事件的引用锚点 |
+| `src/memory/store.ts:97` | 记忆 FTS 映射 |
+| `src/plugins/event-store.ts:30` | 事件序号传给交付记录 |
+| `src/sources/attention.ts:412` | 新标注 id 返回给调用方 |
+| `src/sources/store.ts:198`（句柄）、`:201`（执行） | 片段 id 传给 FTS |
+| `src/wiki/store.ts:124` | 页面 FTS 映射 |
+| `src/situations/marks.ts:12` | INSERT OR IGNORE 后返回行号；全部应用调用方只记标记，忽略返回值 |
+
+PG 16.16 的参考通道在 `scripts/sql-pg-diff.ts` 用内部 RETURNING 与 `xmax=0` 判插入分支，逐调用维护历史。该标识只在离线回放使用，正式驱动须把分支识别连同并发冲突、批量插入一起验证。历史不依赖 any sequence/currval。行号不同但该调用的应用不消费时列为“已知且不影响”，实际消费点仍严格比较；不合并进“一样”。
+
+### 写契约二：自增值的分配
+
+外部库允许序列跳号、回滚后不回收和删除后不复用。导入保持原 rowid；下一值必须大于表中最大行号、不小于 AUTOINCREMENT 历史水位、并且每次自动分配保持单调。显式整数主键写入后，适配层也须推进相应序列水位。不能只信任 identity 默认值，因为显式 INSERT 不自动更新 PG 序列。
+
+差分仍实际调用两边的下一值探针。PG 同时检查表中最大值和连续两次实际分配。相等列“一样”；不低于两库下界且连续递增的跳号单列“已知且不影响”；低于下界或不单调继续失败。每次写后推进显式主键对应的水位，不回退原序列。这里只放宽允许跳号这一项，不关闭探针。
+
+| REPLACE 且没有显式整数主键的表 | 行号依赖与差异 |
+| --- | --- |
+| `kv` | 按 key 读取配置/游标；保存的游标值属于别的表，不是 kv 自身 rowid |
+| `page_aliases` | 按空间与 alias 解析 slug，不按自身 rowid 排序 |
+| `credential_run_grants` | 授权按 root/requester/holder/kind/resource 判断，changes 用于确认写入；不读自身 rowid |
+| `agent_hosts` | 按 host id 管理生命周期，不读自身 rowid |
+| `stored_file_backfill` | 自身自然键定位；pos 是被扫描主表的 rowid，不是本表 rowid |
+| `peer_grants` | 按 user/kind/name 读取授权，不读自身 rowid |
+| `file_variants` | 按原文件、模式与格式读取，不读自身 rowid |
+| `source_aliases` | 按 alias_id 解析，递归按 depth 选择，不读自身 rowid |
+
+八表在 `schema/postgres/deferred.json` 的 rowid 引用清单均为 0；额外检索各表与 rowid 的组合也没有自身排序/分页消费点。DO UPDATE 保留旧行号对这八表的读取顺序没有影响。这个结论只覆盖行号；REPLACE 的省略列默认值、触发器和外键级联仍要逐表比较。普通插入生成的事件 id、FTS 映射和分页 rowid 继续严格检查。
+
+### 写契约三：失败后的事务
+
+一个事务固定一条连接。语句失败的 SQLSTATE 和事务状态一起返回；COMMIT 实际返回 ROLLBACK 时向宿主报告事务失败。捕获错误后还要继续写的路径必须显式选择冲突语句、保存点或整体回滚重做，不为所有语句自动加保存点。
+
+| 捕获路径 | 查实行为 | 处理 |
+| --- | --- | --- |
+| `src/agents/auto-follow.ts:25` / `:32` | withinTx 回调捕获 startLongTask 的 HttpError；设置/业务校验失败时保留原工作方式。SQL 约束错误会重新抛出 | 当前契约保留，SQL 异常整体回滚；以后新增可继续的 SQL 错误必须放到保存点内 |
+| `src/mocks/proposals.ts:148` / `:162` | tx 中捕获纯内存 applyChanges 的 HttpError，转换成 MockConflict 后抛出 | 整体回滚，当前不需要保存点 |
+| `src/agents/supervisor-report.ts:416` | 回放中 PG 递归错误后继续执行的段；SQLite 原调用没有失败。继续执行来自离线差分通道，不是应用吞掉 SQL 错误 | 翻译递归收敛后复验；正式驱动错误要抛出，让 tx 回滚，不能重演回放通道的继续策略 |
+| `test/fixtures/sql-pg-diff.fixture.ts` 的故障夹具 | 唯一约束失败被测试捕获，同一事务最后提交 | 显式保存点可恢复语句；不把该测试行为当作应用约定 |
+
+动态录制按“同一事务里 SQLite 调用有 error，之后还有调用，最后 COMMIT”查找，范围内模块没有应用实例。原先 25P02 是 PG 单边失败，差分继续后 COMMIT 回滚导致后续 asks 更新少行；已增加真实命令标签回归。两个静态 try 路径没有可用冲突语句消除的 SQL 捕获，本轮源 SQL 只改进度别名那一条。
 
 ### 差分回归：接入执行路径之前（读写分段版，2026-12-06）
 
