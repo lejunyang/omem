@@ -1,4 +1,3 @@
-import { workerData } from "node:worker_threads";
 import { driverRequire } from "./dependencies.ts";
 import { openPostgres } from "./postgres.ts";
 import { driverError } from "./errors.ts";
@@ -9,9 +8,6 @@ let transport: Transport;
 let lifecycle: Int32Array;
 const cursors = new Map<number, Cursor>();
 let nextCursor = 0;
-// synckit bootstraps without application configuration; its first RPC registers this module.
-const port = workerData.workerPort;
-port.on("message", (message: { cmd?: string }) => { if (message.cmd === "retire") process.exit(0); });
 process.on("exit", () => { if (lifecycle) { Atomics.store(lifecycle, 1, 1); Atomics.notify(lifecycle, 1); } });
 
 // The startup import supplies only the driver location; connection secrets arrive in the first RPC.

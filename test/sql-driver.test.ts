@@ -106,4 +106,10 @@ describe("synchronous facade", () => {
     expect(output.sql).toContain("omem_compat.json_value"); expect(output.outputs).toEqual({ 0: "json-scalar" });
     expect(scalarProjections("select name from spaces where omem_compat.json_extract('{}','$.n') = '1'").outputs).toEqual({});
   });
+  it("describes RETURNING outputs without treating INSERT SELECT inputs as output columns", () => {
+    const inserted = translate("insert into spaces(name) select json_extract('{}','$.n') returning name", "postgres");
+    expect(scalarProjections(inserted.sql).outputs).toEqual({});
+    const updated = translate("update spaces set name='A' returning json_extract('{}','$.n') as n", "postgres");
+    expect(scalarProjections(updated.sql).outputs).toEqual({ 0: "json-scalar" });
+  });
 });
