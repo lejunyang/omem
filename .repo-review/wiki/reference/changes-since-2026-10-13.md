@@ -5,6 +5,20 @@ kind: reference
 updated: 2026-12-07
 ---
 
+## 2026-12-07：团队协作第 3b 期，共同的线、跟进人、按人分发
+
+- **表**：`item_people(item_id, user_id, role, focus, added_by, added_at, muted, part, part_at, part_run, updated_at)`，一人一行；`line_joins`（谁的哪件、`hung` / `moved` / `linked`、原来的空间和上层、依据、`undone_at`）。两张都随 `pull` 同步（`pull-data.ts`）。取舍新增一种 `line-join`（目标“线:事项”）。
+- **判定**（`items/people.ts`）：共享空间（不是个人空间、不是工作树）里的顶层 `kind=line`，`item_people` 有人时是共同的线（`sharedLine` / `isShared`）；加第一个人时主人自动在上面，`kv` 记 `line_people_told:<线>` 的起点。`mayFollow`：在用的人（本人总可以）并且有线的空间的 `work.view`。`managesLine`：线的主人和本人。`setLineOwner` 同时改 `listen_contexts.user_id`。
+- **挂上去**（`items/shared-lines.ts` 的 `joinLine`）：`parent.ts` 的 `setParent` 在目标是共同的线、事项是别人的或在别的空间时改走它；`tree.ts` 的 `checkParent`、`access.ts` 的 `writableParents`、`read-for.ts` 的 `mayHangFor` / `theirItems` 都放开到共同的线。个人空间的事项：引用和材料在线的空间都有副本（`copyIn`，聊天按 `message_id` 换行号）且他能在那里记事项时 `moved`（`moveInto` 改空间、引用和材料），否则 `linked`（只在两边时间线记一笔）。`undoJoin` 放回、记取舍、他没别的东西在线上时把他移出。
+- **心跳**（`jobs.ts` 每 15 分钟，`sharedLinesDue`）：`autoJoin` 取线和线下事项的材料 `origin_key`、需求点、流程对象和关注读的群，在可能相关的人的个人空间里找开着的顶层事项；文档 / 需求点 / 对象优先，只按群时要唯一。`tellLineChanges` 按游标取新变化，按人筛（不含自己事项的、`visibleTree` 看不到的；主人不按 `focusMatches` 筛；`muted` 不发），每人每线一条 `entity: "item"`、`later` 的通知；`notify.ts` 现在没有 `entityId` 也保留 `entity`，好让 `item-push.ts` 按推送设置管。
+- **看线**（`listen-assist.ts` 的 `lineStateTask`）：共同的线只取线空间里的后代、变化（`lineTimeline` 的 `spaces`）和材料（`materialsBrief` 的 `spaces`），不带 `lineEndCases`，加“跟进人”一节（`peopleTask`）。`lines.ts` 的 `submitLineState`：共同的线的依据只能在线的空间；`for_people`（`line-schemas.ts`，最多 12 个）经 `setPart` 变了才存，`proposeFocus` 只填没设过的；运行输出 `lineState.parts`。
+- **整理**：`jobs.ts` 加 `sharedLinesTask`（每份材料上已有的共同的线、跟进人、线下事项；共享空间里有几位用户又没有线时可以建一条）。`upsert_item` 在整理里新建共享空间的 `kind: line` 时（`startsShared`）要 `why`、同空间同名开着的线拒绝、不过事项闸门，建成暂定的线并把主人加为第一个人。
+- **可见性**（`member-work.ts`）：`seesItem` / `seesLine` 加 `shared` 参数，共同的线下别人的事项按本人事项的规则（要 `items.view`、不含私有状态）；`memberOverview` 列出他跟进的共同的线；`memberDetail` / `workDetail` 在顶层线上加 `linePeopleView`（“和你有关的”只给本人自己和本人看，`linked` 的标题只给它的主人和本人）；线卡片加 `sharedView`（`shared`、`people`、`you`）。`childrenOf` 的每项多了 `userId`。
+- **每天的卡**（`today.ts` 的 `sharedPart`）：他跟进、别人是主人的线，`part_at` 晚于上张卡时列“共同的线里和你有关的”。
+- **工具与接口**：`line_people`（新分组 `lines`，主助手 `group:lines`，`skills/omem/references/items.md` 加“共同的线”一段）；`POST/PATCH/DELETE /api/work/:id/people`、`PUT /api/work/:id/owner`（本人）、`POST /api/line-joins/:id/undo`（`routes.ts` 已登记）。`roles/ingest.md` 加一条。
+- **网页**：`web/src/components/LinePeople.vue`（跟进的人、改角色和关注点、关通知、退出、设为主人、挂上来的事项和“不是同一件事”），`WorkDetail.vue` 的“人和群”和工作项，`WorkLine.vue` 的“共同的线 · N 人”和“你的部分”。
+- **没做**：成员新建关注时，群已有共同的线在读就提示改成跟进人（第 2 期的关注文件），接入点是 `sharedLinesReading(app, chatId)`。设计和差异在 `docs/v2/team-work.md` 文末“第 3b 期实现记录”。测试 `test/shared-lines.test.ts`。
+
 ## 2026-12-07：团队协作第 3a 期，一份材料为几个人整理
 
 - **群**：整理读一个群时，只要群里还有别的 omem 用户（飞书成员名单或各人的副本，只有一人采集也算），`jobs.ts` 的 `readOnce` 就把他们放进 `groupUsers`（`groupReadFor`），任务由 `items/read-for.ts` 的 `readForTask` 列出他们和他们跟这份材料有关的开着的事项和所在的线（`theirItems`，按 `item_materials` 和 `source_refs` 对所有副本）。
