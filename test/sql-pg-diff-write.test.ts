@@ -20,12 +20,25 @@ it('SQLite 实际自增探针保留删除后的 AUTOINCREMENT 水位且不修改
     expect(all(db,'select * from things')).toEqual([]);expect(one(db,"select seq from sqlite_sequence where name='things'")).toEqual({seq:9});
   }finally{db.close();}
 });
-it('只排除同表触发维护的易变默认列，普通业务列仍比较',()=>{
+it('识别同表触发维护的生成列，普通业务列仍比较',()=>{
   const db=openSqliteFile(':memory:');
   try {
     exec(db,"create table things(id integer primary key,sync_key text default(lower(hex(randomblob(16)))),label text default '');create trigger sync after update on things begin update things set sync_key=lower(hex(randomblob(16))) where id=new.id;end");
     expect([...syncDefaultColumns(inspectSchema(db),'things')]).toEqual(['sync_key']);
   }finally{db.close();}
+});
+it('段前快照缺少应用同步表时保留导入错误并列范围外，不继续登记缺表的键',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'omem-write-missing-')),path=join(dir,'local.sqlite');
+  const db=openSqliteFile(path),baseline=openSqliteFile(':memory:');
+  try {
+    exec(db,"create table fixture_local(key text);insert into fixture_local values('example')");
+    exec(baseline,'create table fixture_required(sync_key text)');
+    const schema=inspectSchema(baseline);db.close();
+    const pg={dir,pid:0,useSchema:()=> 'public',prepare:async()=>new Map(),psql:async()=>({stdout:'',stderr:''})};
+    const result=await diffWriteSegments(pg,schema,[{snapshot:path,phase:'before',calls:[call('select key from fixture_local','all')],transaction:false,foreignKeys:false,test:'本机表快照'}],dir);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({category:'out-of-scope',reason:'段前快照导入失败：Error: no such table: fixture_required'});
+  }finally{if(db.isOpen)db.close();baseline.close();rmSync(dir,{recursive:true,force:true});}
 });
 const tools=findPostgres();
 describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实际双库分段写差分',()=>{
