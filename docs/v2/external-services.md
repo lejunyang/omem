@@ -334,6 +334,8 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 
 数据库选择是 `config.json` 的 `database.backend`，默认 `sqlite`；`OMEM_DATABASE_BACKEND` 可覆盖为 `postgres`。连接选项在 `database.postgres`，连接串不允许带密码。密码由 `database.postgres.passwordEnv`（默认 `OMEM_POSTGRES_PASSWORD`）或权限为 `0600` 的 `secrets/postgres.json` 提供；环境变量优先。`OMEM_POSTGRES_URL` 可提供整个保密连接串，不写回配置。TLS 与连接串 TLS 参数混用会报配置错误，避免 URL 覆盖证书校验。
 
+密钥文件读取前校验普通文件，拒绝目录和符号链接。POSIX 下若 `(mode & 0o077) !== 0`，报错并提示 `chmod 600 secrets/postgres.json`；错误不包含密码和连接串。Windows 仅跳过 mode 位判断。密码环境变量已提供时不读取文件，保存权限仍为 `0600`。
+
 有 osdk 时，在独立安装目录运行 `osdk exec --no-deps -- npm ci --omit=dev --ignore-scripts --no-audit --no-fund`。它使用该目录适用的 osdk npm 源/镜像，不改应用的 `osdk.toml`。本轮实际运行成功；无 osdk 或这条命令失败时退回 `npm ci --omit=dev --ignore-scripts --no-audit --no-fund`。安装先写入暂存目录，核对版本和原生产物后替换旧目录；失败保留旧安装。摘要涵盖清单和锁，升级后可识别版本漂移。
 
 同步门面与工作线程传输在 `src/core/sql-driver/`。直接 JSON 标量投影使用现有 `json_value` 通道；`json_each` 的直接输出使用 type/fullkey/path 元数据，普通 text 不猜类型。INSERT 的内部 RETURNING 列隐藏，冲突更新/忽略沿用连接的插入历史。`MetadataProvider` 留出 SQL、rowid/插入标记和输出类型的接口，等待写契约分支统一 REPLACE、identity 与事务失败恢复。细节、类型未覆盖项和插件模块位置见 [PostgreSQL 驱动第一期](postgres-driver.md)。

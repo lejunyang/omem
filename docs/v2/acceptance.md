@@ -125,6 +125,7 @@
 ## PostgreSQL 驱动第一期：可选依赖（2026-12-06）
 
 1. `npx vitest run test/sql-driver-dependencies.test.ts --maxWorkers=2`：缺包、直接/传递版本不符、清单/锁摘要变化、osdk/npm 两条命令、失败保留旧安装、原生产物拒绝、配置/密钥解析通过。检测不联网。
+   密钥读取回归：POSIX 下创建 `0644` 文件应报错并提示 `chmod 600 secrets/postgres.json`，改为 `0600` 后返回密码。目录、符号链接（含悬空链接）应拒绝，错误不含密码或连接串；环境变量优先，文件权限过宽或路径是目录时仍使用环境变量。Windows 不检查 POSIX mode；目录用例照常运行，mode 和需要创建符号链接的用例按平台跳过。
 2. 根 `package.json` 三类依赖和 `pnpm-lock.yaml` 不含 pg、synckit、pg-cursor；`npm pack --dry-run` 包含独立清单和锁。没有可选依赖时，源代码及构建产物仍能加载。
 3. 安装只在数据目录运行，包脚本不执行；osdk 使用独立目录的源配置，失败退回 npm。`installed.json` 记录清单/锁摘要，应用升级后发现变化。
 4. `npx vitest run test/sql-driver.test.ts --maxWorkers=2`：值转换、错误分类（EPIPE/ETIMEDOUT 不冒充 SQLSTATE）、参数槽（含命名/匿名混用）、插入历史、隐藏列、游标批次、COMMIT 回滚响应、失败回滚保留原异常通过。

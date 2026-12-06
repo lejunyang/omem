@@ -13,7 +13,7 @@ PostgreSQL 还在开发，服务不会用它。新驱动提供独立同步门面
 | `OMEM_DATABASE_BACKEND` | 覆盖数据库选择，不触发服务后端切换 |
 | `OMEM_POSTGRES_URL` | 整个保密连接串，不写回配置，不显示 |
 | `database.postgres.passwordEnv` | 密码环境变量名称，默认 `OMEM_POSTGRES_PASSWORD` |
-| `secrets/postgres.json` | `{ "password": "…" }`，权限 `0600`，环境变量优先 |
+| `secrets/postgres.json` | `{ "password": "…" }`，普通文件、权限 `0600`，环境变量优先 |
 | `OMEM_SQL_DRIVER_DIR` | 覆盖驱动安装目录；实验指向系统临时目录 |
 | `installed.json` | 记录清单与锁的 SHA-256 摘要及实际安装器 |
 
@@ -33,6 +33,8 @@ PostgreSQL 还在开发，服务不会用它。新驱动提供独立同步门面
 ```
 
 持久配置的 URL 禁止密码及 `password` 查询参数。密钥文件沿用已有私有文件的保存方式，不依赖需要 App/数据库的连接令牌库。配置权限归本人；成员不能改数据库位置和凭据来源。生产连接应提供可信 CA 并校验主机，显式 TLS 配置不能与 URL 的 TLS 选项混用。
+
+读取密钥文件前用 `lstatSync` 校验普通文件，目录和符号链接均拒绝。POSIX 下要求 `(mode & 0o077) === 0`；权限过宽时提示执行 `chmod 600 secrets/postgres.json`，错误不含密码和连接串。Windows 跳过 POSIX mode 位判断，仍校验文件类型。密码环境变量已提供时直接使用，不读取文件；保存仍设置 `0600`。
 
 ```bash
 omem setup database                                  # 交互：选择、检测、确认安装、检查连接
