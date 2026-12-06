@@ -21,10 +21,10 @@ export const stageCardLabels = { resume: "让助手接着做", handled: "我已�
 
 export function stageCard(app: App, item: Item, stage: { id: string; name: string }, kind: string,
   parts: { current?: string; before?: string; result?: string; problem?: string; plan?: string; next?: string; evidence?: string; textAction?: string; choices?: StageChoice[] }): StageCard {
-  const status = kind === "owner-turn" || kind === "owner" ? "到你了" : kind === "blocked" ? "卡住了" : kind === "gate" || kind === "when" ? "等你确认开始" : kind === "done" ? "等你确认做完" : "需要你";
+  const status = kind === "owner-turn" || kind === "owner" || kind === "person" ? "到你了" : kind === "blocked" ? "卡住了" : kind === "gate" || kind === "when" ? "等你确认开始" : kind === "done" ? "等你确认做完" : "需要你";
   const title = `「${stage.name}」${status}`;
   const sections = ([["现在", parts.current], ["前面", parts.before], ["结果", parts.result],
-    [kind === "owner-turn" ? "这一段要做什么" : kind === "blocked" ? "卡点" : kind === "gate" ? "为什么问你" : "要你定的事", parts.problem],
+    [kind === "owner-turn" || kind === "person" ? "这一段要做什么" : kind === "blocked" ? "卡点" : kind === "gate" ? "为什么问你" : "要你定的事", parts.problem],
     [kind === "blocked" ? "建议的做法" : "这一段做什么", parts.plan], ["接下来", parts.next], ["依据", parts.evidence]] as [string, string | undefined][])
     .flatMap(([label, text]) => text?.trim() ? [{ label, text }] : []);
   return { title, itemTitle: item.title, flowUrl: webLink(app, `#/items/${item.id}/flow?stage=${encodeURIComponent(stage.id)}`),

@@ -3208,6 +3208,11 @@ export const migrations: readonly string[] = [
   // members' lines were saved as the owner's.
   `update listen_contexts set user_id = coalesce((select coalesce(items.user_id, 'owner') from items where items.id = listen_contexts.item_id), user_id)
      where kind = 'item' and item_id is not null;`,
+
+  // Who a flow stage waits on now when it is a named person's (flows/people.ts): theirs to do (`by: person`)
+  // or to let start (`gate: person`). Their 等我的 and daily card read it by this index.
+  `alter table item_stages add column assignee text;
+  create index person_stages on item_stages(assignee);`,
 ];
 
 export type Db = DatabaseSync;

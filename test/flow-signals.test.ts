@@ -82,12 +82,12 @@ afterEach(async () => {
 });
 
 describe("Git 完成信号", () => {
-  it("只允许 owner / wait，给出中文完成条件", () => {
-    for (const by of ["owner", "wait"]) for (const type of ["git.pushed", "git.merged"] as const) {
+  it("只允许 person / owner / wait，给出中文完成条件", () => {
+    for (const by of ["owner", "wait", { person: "小王" }]) for (const type of ["git.pushed", "git.merged"] as const) {
       const f = parseFlow(YAML.stringify({ id: "demo", name: "示例", stages: [{ id: "push", name: "推送", by, done: { signal: type } }] }));
-      expect(describeStage(f.stages[0]).done).toBe(type === "git.pushed" ? "改动推到远端就算做完（你也可以自己点做完）" : "改动合进目标分支就算做完");
+      expect(describeStage(f.stages[0]).done).toBe(type === "git.pushed" ? `改动推到远端就算做完（${typeof by === "object" ? "小王或你" : "你"}也可以自己点做完）` : "改动合进目标分支就算做完");
     }
-    for (const by of [{ run: {} }, { object: "code-work" }]) expect(() => parseFlow(YAML.stringify({ id: "demo", name: "示例", stages: [{ id: "push", name: "推送", by, done: { signal: "git.pushed" } }] }))).toThrow("Git 信号只允许用于 owner 或 wait");
+    for (const by of [{ run: {} }, { object: "code-work" }]) expect(() => parseFlow(YAML.stringify({ id: "demo", name: "示例", stages: [{ id: "push", name: "推送", by, done: { signal: "git.pushed" } }] }))).toThrow("Git 信号只允许用于 person、owner 或 wait");
   });
   it("推送前不完成，推送后下一次检查完成并开始部署，依据和宿主日志可查", async () => {
     const t = await setup();

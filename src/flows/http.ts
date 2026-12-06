@@ -9,19 +9,20 @@ import { itemScope, requireItem } from "../items/access.ts";
 import { hasRunner, runnerApproved, flowVisibleIn, listFlows, parseFlow, parseFlowForSave, unavailableFlowReferences, summarizeStage, removeFlow, saveFlow, describeStage, describeFlow, budgetSchema } from "./definitions.ts";
 import { proposeFlow, flowView, flowStageCards, followStudyNow, ownerAction, recordStage, signStageTest, startFlow, startRound, stopFlow, updateStageBudget, type OwnerAction } from "./engine.ts";
 import { itemStages } from "./store.ts";
+import { displayName, holdsStage, personLabel } from "./people.ts";
 import { settleChange } from "./follow.ts";
 import { all } from "../core/db.ts";
 import { gateGrants, revokeGate } from "./gates.ts";
 
-type CurrentStage = { item_id: string; title: string; space_id: string; user_id: string; due_at: string | null; flow_id: string; flow_name: string; round: number; stage_id: string; name: string; state: string; by: string | null; waiting_on: string | null; since: string };
+type CurrentStage = { item_id: string; title: string; space_id: string; user_id: string; due_at: string | null; flow_id: string; flow_name: string; round: number; stage_id: string; name: string; state: string; by: string | null; waiting_on: string | null; since: string; assignee: string | null };
 /** Shared selection for lists and the board: owner/blocked, doing, then the next pending/stale stage. */
 function currentStages(app: App, scope: { ids?: string[]; spaceIds?: string[]; sharedSpaces?: string[]; userId?: string }) {
   return all<CurrentStage>(app.db, `
     select * from (select f.item_id, i.title, i.space_id, coalesce(i.user_id,'owner') user_id, i.due_at,
       f.flow_id, json_extract(f.definition,'$.name') flow_name, f.round,
-      s.stage_id, json_extract(d.value, '$.name') name, s.state, s."by", s.waiting_on, s.since,
+      s.stage_id, json_extract(d.value, '$.name') name, s.state, s."by", s.waiting_on, s.since, s.assignee,
       row_number() over (partition by f.item_id order by case
-        when s.state in ('gated','blocked') or s.waiting_on='owner' or s.state='doing' and s."by"='owner' then 0
+        when s.state in ('gated','blocked') or s.waiting_on='owner' or s.state='doing' and s."by"='owner' or s.assignee is not null then 0
         when s.state='doing' then 1 else 2 end, cast(d.key as integer)) position
     from item_flows f join items i on i.id=f.item_id join item_stages s on s.item_id=f.item_id
     join json_each(f.definition, '$.stages') d on json_extract(d.value, '$.id')=s.stage_id
@@ -32,7 +33,9 @@ function currentStages(app: App, scope: { ids?: string[]; spaceIds?: string[]; s
       and s.state in ('gated','doing','blocked','stale','pending')
     ) where position=1 order by since,item_id`, ...(scope.ids ? [JSON.stringify(scope.ids)] : []), ...(scope.userId ? [scope.userId, JSON.stringify(scope.sharedSpaces ?? [])] : []), ...(scope.spaceIds ? [JSON.stringify(scope.spaceIds)] : []));
 }
-const waitsForOwner = (r: CurrentStage) => r.state === "gated" || r.state === "doing" && r.by === "owner" || r.waiting_on === "owner";
+/** A stage a named person other than the item's owner holds: it waits on them (flows/people.ts). */
+const heldByOther = (r: CurrentStage) => !!r.assignee && r.waiting_on !== "owner";
+const waitsForOwner = (r: CurrentStage) => r.state === "gated" && !heldByOther(r) || r.state === "doing" && r.by === "owner" || r.waiting_on === "owner";
 /** One bounded query for the already permission-filtered item list; never loads flow bodies. */
 export function itemFlowSummaries(app: App, ids: string[]) {
   const result = new Map<string, { stage: string; name: string; waiting: boolean }>();
@@ -43,9 +46,13 @@ export function itemFlowSummaries(app: App, ids: string[]) {
 export function flowBoard(app: App, userId: string, only?: "mine" | "blocked") {
   const scope = itemScope(app, userId);
   const flowSpaces = spacesWithCapability(app, userId, "flows.view");
-  return currentStages(app, { ...scope, spaceIds: scope.spaceIds?.filter(id => !flowSpaces || flowSpaces.includes(id)) }).filter((r) => only === "mine" ? r.user_id === userId && waitsForOwner(r) : only === "blocked" ? r.state === "blocked" : true).map((r) => ({
+  return currentStages(app, { ...scope, spaceIds: scope.spaceIds?.filter(id => !flowSpaces || flowSpaces.includes(id)) }).filter((r) => only === "mine" ? r.user_id === userId && waitsForOwner(r) || heldByOther(r) && r.assignee === userId : only === "blocked" ? r.state === "blocked" : true).map((r) => ({
     itemId: r.item_id, title: r.title, spaceId: r.space_id, flowId: r.flow_id, flowName: r.flow_name, round: r.round,
-    stage: { id: r.stage_id, name: r.name, state: r.state }, waiting: waitsForOwner(r) ? "owner" as const : r.state === "blocked" ? "blocked" as const : null,
+    stage: { id: r.stage_id, name: r.name, state: r.state },
+    // `person`: a named person holds it (`waitingOn` is their name); `you` when that is whoever is looking.
+    // Someone else's own turn on their item reads as theirs too (“等 小林”), not as the reader's.
+    waiting: waitsForOwner(r) ? r.user_id === userId ? "owner" as const : "person" as const : heldByOther(r) ? r.assignee === userId ? "you" as const : "person" as const : r.state === "blocked" ? "blocked" as const : null,
+    ...(heldByOther(r) ? { waitingOn: r.waiting_on } : waitsForOwner(r) && r.user_id !== userId ? { waitingOn: displayName(app, r.user_id) } : {}),
     since: r.since, stale: Date.now() - Date.parse(r.since) > app.config.flows.staleDays * 86400000, dueAt: r.due_at,
   }));
 }
@@ -103,7 +110,7 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
     const raw = body(z.object({ yaml: z.string().max(60000) }), req.body).yaml;
     try {
       const f = parseFlowForSave(app, raw);
-      return { ok: true, unavailableReferences: unavailableFlowReferences(f), unavailableChecks: gateSettingsForFlow(app, f.id).unavailableChecks, id: f.id, name: f.name, description: f.description, repeat: f.repeat ?? null, repeatDescription: describeFlow(f), stages: f.stages.map((s) => ({ id: s.id, name: s.name, ...describeStage(s), needs: s.needs })) };
+      return { ok: true, unavailableReferences: unavailableFlowReferences(f), unavailableChecks: gateSettingsForFlow(app, f.id).unavailableChecks, id: f.id, name: f.name, description: f.description, repeat: f.repeat ?? null, repeatDescription: describeFlow(f), stages: f.stages.map((s) => ({ id: s.id, name: s.name, ...describeStage(s, personLabel(app, true)), needs: s.needs })) };
     } catch (e) { return { ok: false, problem: (e as Error).message }; }
   });
   server.put("/api/flows/:id", async (req) => {
@@ -136,8 +143,13 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
     const patch = body(z.object({ budget: budgetSchema.optional(), escalate: z.object({ max: z.number().int().min(0).max(100) }).strict().optional(), ai: ai.nullable().optional() }).strict(), req.body);
     return view(app, id, who(req), await updateStageBudget(app, id, stage, patch, who(req)));
   });
+  // The person a stage is handed to may answer it with only read access to the item; the engine checks what is theirs.
+  const stageItem = (req: FastifyRequest, record = false) => {
+    const { id, stage } = req.params as { id: string; stage: string };
+    return { id: itemId(req, !holdsStage(app, id, stage, who(req), record)), stage };
+  };
   server.post("/api/items/:id/flow/stages/:stage/record", async (req) => {
-    const id = itemId(req, true), { stage } = req.params as { stage: string };
+    const { id, stage } = stageItem(req, true);
     const b = body(z.object({ note: z.string().trim().min(1).max(4000), refs: z.array(z.string()).max(100).optional() }), req.body);
     return view(app, id, who(req), await recordStage(app, id, stage, b.note, b.refs, who(req)));
   });
@@ -147,7 +159,7 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
     return view(app, id, who(req), await signStageTest(app, id, stage, test, b.verdict, b.note, who(req)));
   });
   for (const action of ["confirm", "hold", "skip", "done", "reopen"] as OwnerAction[]) server.post(`/api/items/:id/flow/stages/:stage/${action}`, async (req) => {
-    const id = itemId(req, true), { stage } = req.params as { stage: string };
+    const { id, stage } = ["confirm", "hold", "done"].includes(action) ? stageItem(req) : { id: itemId(req, true), stage: (req.params as { stage: string }).stage };
     const b = body(z.object({ note: z.string().max(4000).optional() }), req.body ?? {});
     return view(app, id, who(req), await ownerAction(app, id, stage, action, b.note, who(req)));
   });

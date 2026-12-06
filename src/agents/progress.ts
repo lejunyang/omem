@@ -7,7 +7,7 @@ import { stageEvidence, type EvidenceTarget } from "./progress-evidence.ts";
 import type { Item } from "../items/store.ts";
 import { requireItem } from "../items/access.ts";
 import { describeStage } from "../flows/definitions.ts";
-import { itemFlow, itemStages, waitText, type ItemFlow } from "../flows/store.ts";
+import { held, itemFlow, itemStages, waitText, type ItemFlow } from "../flows/store.ts";
 import { findings, isStudy, type Direction, type Trial } from "../studies/store.ts";
 import { listCheckpoints, recordedTasks, type TaskState } from "./code-tasks.ts";
 import { reviewsOf } from "./review.ts";
@@ -244,7 +244,8 @@ function flowView(app: App, reader: Reader, graph: Forest, f: ItemFlow, instance
     const s = rows.find(s => s.id === d.id);
     if (!graph.sees(s?.control.runId)) return [];
     const ids = instance.filter(r => r.stage === d.id && r.round === f.round).map(r => r.id);
-    const wait = s?.state === "gated" ? "等本人确认" : s?.waitingOn ? waitText(s.waitingOn) : undefined;
+    // A start handed to a person (flows/people.ts) waits on them, not on the owner.
+    const wait = s?.state === "gated" ? held(s) ? `等${s.waitingOn}确认` : "等本人确认" : s?.waitingOn ? waitText(s.waitingOn) : undefined;
     const status = s?.state ?? "pending";
     return [task(graph, [...ids, s?.control.runId], {
       id: d.id, href: flowHref(id) + "?stage=" + encodeURIComponent(d.id), title: d.name, goal: d.note, accept: describeStage(d).done, needs: d.needs,
