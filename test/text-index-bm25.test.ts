@@ -96,7 +96,7 @@ describe.skipIf(!!reason).each(["maintained", "computed"] as const)("PostgreSQL 
     };
     try {
       for (let i = 0; i < 5; i++) put("small-" + i, ["other" + String.fromCharCode(97 + i)]);
-      const before = all(db, "select singleton,documents,total_length from pages_bm25_stats");
+      const before = all(db, "select shard,documents,total_length from pages_bm25_stats order by shard");
       const words = Array.from({ length: 17000 }, (_, i) => "word" + [Math.floor(i / 676), Math.floor(i / 26) % 26, i % 26].map(n => String.fromCharCode(97 + n)).join(""));
       put("large-page", words);
       const args = { terms: [words.at(-1)!], limit: 1 };
@@ -106,7 +106,7 @@ describe.skipIf(!!reason).each(["maintained", "computed"] as const)("PostgreSQL 
       expect(pg[0].score).toBeCloseTo(-sq[0].score, 9);
       expect(all(db, "select count(*) n from pages_bm25_terms where id='large-page'")).toEqual([{ n: 17000 }]);
       large.remove("page", ["large-page"]);
-      expect(all(db, "select singleton,documents,total_length from pages_bm25_stats")).toEqual(before);
+      expect(all(db, "select shard,documents,total_length from pages_bm25_stats order by shard")).toEqual(before);
     } finally {
       exec(db, "set search_path=public; drop schema large_page cascade;");
       oracleApp.db.close(); rmSync(oracleApp.home, { recursive: true, force: true });
@@ -162,7 +162,7 @@ describe.skipIf(!!reason).each(["maintained", "computed"] as const)("PostgreSQL 
     for (const kind of kinds) {
       const owner = index.owners(kind, "", 1, false)[0];
       const t = bm25Tables[kind];
-      const statisticsBefore = [all(db, `select term,documents from ${t}_df order by term`), all(db, `select singleton,documents,total_length from ${t}_stats`), all(db, `select term,id,title_tf,body_tf from ${t}_terms order by term,id`)];
+      const statisticsBefore = [all(db, `select term,shard,documents from ${t}_df order by term,shard`), all(db, `select shard,documents,total_length from ${t}_stats order by shard`), all(db, `select term,id,title_tf,body_tf from ${t}_terms order by term,id`)];
       const before = all(db, `select id,space_id,title_length,body_length from ${bm25Tables[kind]} order by id`);
       const original = all(db, `select id from ${kind === "chunk" ? "chunks" : kind === "page" ? "pages" : kind === "memory" ? "memories" : "req_nodes"} order by id`);
       expect(() => tx(db, () => {
@@ -172,7 +172,7 @@ describe.skipIf(!!reason).each(["maintained", "computed"] as const)("PostgreSQL 
         throw new Error("rollback");
       })).toThrow("rollback");
       expect(all(db, `select id,space_id,title_length,body_length from ${bm25Tables[kind]} order by id`)).toEqual(before);
-      expect([all(db, `select term,documents from ${t}_df order by term`), all(db, `select singleton,documents,total_length from ${t}_stats`), all(db, `select term,id,title_tf,body_tf from ${t}_terms order by term,id`)]).toEqual(statisticsBefore);
+      expect([all(db, `select term,shard,documents from ${t}_df order by term,shard`), all(db, `select shard,documents,total_length from ${t}_stats order by shard`), all(db, `select term,id,title_tf,body_tf from ${t}_terms order by term,id`)]).toEqual(statisticsBefore);
       expect(all(db, `select id from ${kind === "chunk" ? "chunks" : kind === "page" ? "pages" : kind === "memory" ? "memories" : "req_nodes"} order by id`)).toEqual(original);
       const main = kind === "chunk" ? "chunks" : kind === "page" ? "pages" : kind === "memory" ? "memories" : "req_nodes";
       const clone = all<Record<string, string | number | null>>(app.db, `select * from ${main} where id=?`, kind === "chunk" ? Number(owner.id) : owner.id)[0];
