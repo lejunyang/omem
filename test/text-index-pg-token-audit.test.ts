@@ -14,7 +14,7 @@ describe("public token audit", () => {
     expect(queryLexemes("'订单' | 'can''t' | 'a\\\\b'")).toEqual(["订单","can't","a\\b"]);
   });
   it.skipIf(!!textPostgresSkipReason())("audits the complete vector and query in three databases", async () => {
-    const result = await audit([{id:"doc-a",text:"订单退款 ① 项目A"}], [{id:"query-a",text:"订单退款"}]);
+    const result = await audit([{id:"doc-a",text:"订单退款 ① 项目A"}], [{id:"doc-a",text:"订单退款"}]);
     expect(result.results).toHaveLength(3);
     const c = result.results.find(r=>r.locale==="C")!;
     expect(c.settings.encoding).toBe("UTF8");
