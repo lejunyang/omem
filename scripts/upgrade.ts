@@ -22,6 +22,9 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { httpsOf } from "./git-url.ts";
+import { loadConfig } from "../src/core/config.ts";
+import { omemHome } from "../src/core/home.ts";
+import { driverStatus, upgradeDriver, POSTGRES_DEVELOPMENT } from "../src/core/sql-driver/setup.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
@@ -95,6 +98,12 @@ if (!has("--no-global")) {
   for (const old of ["omem", "omem-assistant"])
     if (globalRoot && existsSync(join(globalRoot, old))) step(`移除旧名字的全局 omem（npm uninstall -g ${old}）`, "npm", ["uninstall", "-g", old], { optional: true });
   step("安装为全局 omem（npm install -g .）", "npm", ["install", "-g", "."], { optional: true });
+}
+const databaseConfig = loadConfig(home ?? omemHome());
+if (driverStatus(databaseConfig, home ?? omemHome())) {
+  console.log(POSTGRES_DEVELOPMENT);
+  try { upgradeDriver(databaseConfig, home ?? omemHome()); console.log(driverStatus(databaseConfig, home ?? omemHome())!.message); }
+  catch (error) { console.error((error as Error).message); process.exitCode = 1; }
 }
 if (has("--restart")) step("重启后台服务", process.execPath, [join(root, "dist", "src", "cli.js"), ...(home ? ["--home", home] : []), "service", "restart"]);
 console.log("\n✓ 完成");

@@ -16,6 +16,9 @@ import { ensureDefaultSchedules, listSchedules, scheduleLabels } from "./core/sc
 import { larkCliInteractive, larkCliText, larkCliWithInput, OWNER_LOGIN_DOMAINS } from "./channels/lark-cli.ts";
 import { checkLarkApp, knownLarkApps, larkAppSecret, larkCliState, registerLarkBot, saveLarkSecret, type LarkAppCredentials, type LarkCliState } from "./channels/lark-setup.ts";
 import { doclingScript } from "./sources/import.ts";
+import { databaseSchema, postgresOptions, savePostgresPassword } from "./core/sql-driver/config.ts";
+import { driverDirectory, inspectDriver, installDriver, installSource, postgresManifest } from "./core/sql-driver/dependencies.ts";
+import { checkPostgres, POSTGRES_DEVELOPMENT } from "./core/sql-driver/setup.ts";
 
 /**
  * `omem setup`: one interactive place for everything that is not a daily
@@ -834,6 +837,43 @@ async function setupFfmpegSection(config: Config) {
 
 // ---- entry ----------------------------------------------------------------
 
+export async function setupDatabaseSection(config: Config, home: string, options: { installDriver?: boolean; check?: boolean; backend?: string } = {}) {
+  out(POSTGRES_DEVELOPMENT);
+  const noninteractive = options.installDriver || options.check || options.backend;
+  const backend = options.backend ?? (options.installDriver ? "postgres" : noninteractive ? config.database.backend : await select({ message: "数据库", default: config.database.backend, choices: [{ value: "sqlite", name: "SQLite（默认，服务正在使用）" }, { value: "postgres", name: "PostgreSQL（开发中，检测驱动与连接）" }] }));
+  if (backend === "sqlite") { config.database = { backend: "sqlite" }; return true; }
+  const database = databaseSchema.parse({ ...config.database, backend, postgres: config.database.postgres ?? {} });
+  if (!noninteractive) {
+    const connectionString = await input({ message: "PostgreSQL 连接串（不带密码）", default: database.postgres!.connectionString ?? "postgresql://postgres@localhost/postgres" });
+    const parsed = databaseSchema.safeParse({ backend: "postgres", postgres: { ...database.postgres, connectionString } });
+    if (!parsed.success) throw new Error("请填写有效的 PostgreSQL 连接串，不带密码；密码在下一项输入");
+    database.postgres!.connectionString = connectionString;
+    const secret = await password({ message: "数据库密码（留空使用环境变量或已有密钥）" });
+    if (secret) savePostgresPassword(home, secret);
+  }
+  config.database = databaseSchema.parse(database);
+  const dir = driverDirectory(home), status = inspectDriver(dir);
+  out(status.message);
+  if (!status.ready) {
+    if (options.check && !options.installDriver) return false;
+    const dependencies = (JSON.parse(postgresManifest.manifest) as { dependencies: Record<string, string> }).dependencies;
+    out(`要安装 ${Object.entries(dependencies).map(([name, version]) => `${name}@${version}`).join("、")}\n目录：${dir}\n源：${installSource(home)}\n不会运行安装脚本；osdk 失败时退回 npm 配置的源。`);
+    if (options.installDriver || !noninteractive && await confirm({ message: "安装 PostgreSQL 驱动依赖？", default: false })) {
+      installDriver(dir); out(inspectDriver(dir).message);
+    } else return false;
+  }
+  if (options.check || !noninteractive) {
+    // Validate TLS/secret sources before starting a worker; never print the connection options.
+    postgresOptions(config.database, home);
+    const result = checkPostgres(config, home);
+    out(`连接成功：${result.version}\n基线：缺 ${result.missingTables.length} 张表，缺 ${result.missingFunctions.length} 个兼容函数。`);
+    if (result.missingTables.length) out(`缺表：${result.missingTables.join("、")}`);
+    if (result.missingFunctions.length) out(`缺函数：${result.missingFunctions.join("、")}`);
+    return !result.missingTables.length && !result.missingFunctions.length;
+  }
+  return true;
+}
+
 export async function setupInteractive(app: App) {
   const config = app.config;
   out(`omem 设置 · 数据目录 ${app.home}`);
@@ -842,6 +882,7 @@ export async function setupInteractive(app: App) {
   const sections = await checkbox({
     message: "要设置哪些部分（空格选择，回车确认）",
     choices: [
+      { value: "database", name: "数据库：SQLite / PostgreSQL（开发中）" },
       { value: "agents", name: "Agent 后端与模型", checked: !config.agents.default },
       { value: "embeddings", name: "向量检索模型", checked: config.embeddings.provider === "none" },
       { value: "rerank", name: "重排模型（可选）" },
@@ -857,6 +898,7 @@ export async function setupInteractive(app: App) {
   const before = JSON.stringify(config.embeddings);
   for (const s of sections) {
     try {
+      if (s === "database") await setupDatabaseSection(config, app.home);
       if (s === "agents") await setupAgentsSection(config, app.home);
       if (s === "embeddings") {
         const draft = { ...config };
