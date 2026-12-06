@@ -131,7 +131,7 @@ export async function workOverview(app: App, userId: string) {
   const allowed = accessibleSpaces(app, userId);
   const { pending, asks, gates, candidates, changes, drafts, roots } = await pendingView(app, userId);
   const changeViews = changes.map(r => changeLite(app, r, roots));
-  const places = listContexts(app, { kind: "place", activeOnly: true }).map((c) => ({
+  const places = listContexts(app, { kind: "place", activeOnly: true, userId }).map((c) => ({
     id: c.id, name: c.name, openProblems: one<{ n: number }>(app.db, "select count(*) n from listen_problems where context_id = ? and state != 'closed'", c.id)?.n ?? 0,
   }));
   // Lines that ended lately (items/lifecycle.ts); older ones page through /api/work/ended.

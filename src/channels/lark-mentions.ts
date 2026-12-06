@@ -11,9 +11,10 @@ import { flattenReplies, isApp, mentionIds, messageText, timeMs, type LarkMessag
 import { larkCli } from "./lark-cli.ts";
 import { ownerAlreadyHandled } from "./notify-gate.ts";
 import { contextsOfChat } from "./listen.ts";
+import { OWNER } from "../core/users.ts";
 
 /** A 关注 that may reply reads this group: it handles the messages for the owner there (one that only reads leaves them to this path). */
-const repliedByContext = (app: App, chatId: string) => contextsOfChat(app, chatId).some((c) => c.knobs.reply !== "none");
+const repliedByContext = (app: App, chatId: string) => contextsOfChat(app, chatId, OWNER).some((c) => c.knobs.reply !== "none");
 import { draftMentionReply, replyHow, sendMentionReply, settleAnsweredDrafts } from "./mention-reply.ts";
 
 /**
