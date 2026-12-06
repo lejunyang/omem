@@ -12,7 +12,7 @@ import { materialsBrief } from "../items/materials.ts";
 import { getItem, type Item } from "../items/store.ts";
 import { descendantIds } from "../items/tree.ts";
 import { metricLessons } from "../data/metrics.ts";
-import { mayRunRoutine, ownAccountProblem } from "../items/member-routine.ts";
+import { accountProblem, byHandRunInput, mayRunRoutine, routineRunInput } from "../items/member-routine.ts";
 import { OWNER } from "../core/users.ts";
 import { itemContext, listContexts, type ListenContext } from "./listen.ts";
 
@@ -47,7 +47,7 @@ function lastMoved(app: App, item: Item) {
   return r?.at ?? item.updatedAt;
 }
 
-function queue(app: App, c: ListenContext, item: Item, mode: "suggest" | "act", why: string) {
+function queue(app: App, c: ListenContext, item: Item, mode: "suggest" | "act", why: string, byHand = false) {
   return import("../agents/runs.ts").then(async ({ createRun }) => {
     const focus = itemFocus(app, item, "explicit");
     const r = createRun(app, {
@@ -63,8 +63,8 @@ function queue(app: App, c: ListenContext, item: Item, mode: "suggest" | "act", 
         listenAssist: c.id,
         lineState: item.id,
         why,
-        // A member's line never runs on the owner's login (agents/runner.ts).
-        ...(item.userId !== OWNER ? { ownAccountOnly: true } : {}),
+        // A member's line: on the account sources the owner allows for them, in order (items/member-routine.ts).
+        ...(byHand ? byHandRunInput(app, item.userId) : routineRunInput(app, item.userId)),
         assistantScope: { spaces: [...new Set([item.spaceId, "personal"])], userId: item.userId, denyTools: lineStateDenied(mode), lark: { chats: [], draft: true } },
       },
     });
@@ -73,22 +73,25 @@ function queue(app: App, c: ListenContext, item: Item, mode: "suggest" | "act", 
   });
 }
 
-/** Heartbeat: top-level item 关注 with `assist` on whose matter is alive get their look, at most once in 20 hours. */
+/**
+ * Heartbeat: top-level item 关注 with `assist` on whose matter is alive get their look, at most once in 20
+ * hours, and at most PER_DAY looks a day for each person's lines.
+ */
 export async function assistDue(app: App, at = Date.now()) {
   const { runsInLane } = await import("../agents/runs.ts");
   const start = new Date(at);
   start.setHours(0, 0, 0, 0);
-  let today = one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'agent' and json_extract(input, '$.listenAssist') is not null and created_at >= ?", start.toISOString())?.n ?? 0;
+  const today = new Map(all<{ u: string; n: number }>(app.db, "select coalesce(user_id, 'owner') u, count(*) n from runs where kind = 'agent' and json_extract(input, '$.listenAssist') is not null and created_at >= ? group by coalesce(user_id, 'owner')", start.toISOString()).map((r) => [r.u, r.n]));
   const created: string[] = [];
   for (const c of listContexts(app, { kind: "item", activeOnly: true })) {
-    if (today >= PER_DAY) break;
     const mode = c.knobs.assist ?? "act";
     if (mode === "off" || !c.itemId) continue;
     let item: Item;
     try { item = getItem(app, c.itemId); } catch { continue; }
     // A work item under a line is looked at with its line (its own 关注 folds into the line's).
     if (item.parentId || !["open", "waiting", "snoozed"].includes(item.status)) continue;
-    // A member's line: only with the routine on and their own AI account (items/member-routine.ts).
+    if ((today.get(item.userId) ?? 0) >= PER_DAY) continue;
+    // A member's line: only with the routine on, an account source that can take it, under their daily cap (items/member-routine.ts).
     if (item.userId !== OWNER && !mayRunRoutine(app, item.userId)) continue;
     const last = one<{ value: string }>(app.db, "select value from kv where key = ?", key(c.id))?.value;
     const changed = !last || lastMoved(app, item) > last || !!one(app.db, `select 1 from item_changes where item_id in (${[item.id, ...descendantIds(app, item.id)].map(() => "?").join(",")}) and at > ? limit 1`, item.id, ...descendantIds(app, item.id), last);
@@ -99,7 +102,7 @@ export async function assistDue(app: App, at = Date.now()) {
     if (runsInLane(app, lane(c.id)).length) continue;
     const r = await queue(app, c, item, mode as "suggest" | "act", changed ? "有新变化" : "截止时间近了");
     created.push(r.id);
-    today++;
+    today.set(item.userId, (today.get(item.userId) ?? 0) + 1);
   }
   return created;
 }
@@ -112,8 +115,8 @@ export async function refreshLine(app: App, itemId: string, by: string) {
   const item = getItem(app, itemId);
   if (item.userId !== by) throw new HttpError(403, "只能更新自己的工作线");
   if (item.parentId) throw new HttpError(400, "这件事挂在上层下面：在它的工作线上更新");
-  // A member's “更新” runs on their own AI account, never the owner's (items/member-routine.ts).
-  const problem = ownAccountProblem(app, item.userId);
+  // A member's “更新” runs on the account sources the owner allows for them, in order (items/member-routine.ts).
+  const problem = accountProblem(app, item.userId);
   if (problem) throw new HttpError(409, problem);
   let c = itemContext(app, item.id);
   if (!c || c.status !== "active") {
@@ -124,7 +127,7 @@ export async function refreshLine(app: App, itemId: string, by: string) {
   const busy = runsInLane(app, lane(c.id));
   if (busy.length) return getRun(app, busy[0].id);
   const mode = c.knobs.assist && c.knobs.assist !== "off" ? c.knobs.assist : "suggest";
-  return queue(app, c, item, mode, "本人点了更新");
+  return queue(app, c, item, mode, "本人点了更新", true);
 }
 
 const STATE: Record<string, string> = { pending: "未到", gated: "等你开始", doing: "进行中", blocked: "卡住", done: "完成", skipped: "跳过", stale: "待复核" };
