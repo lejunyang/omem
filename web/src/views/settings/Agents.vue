@@ -124,6 +124,8 @@ function saveCapacity(v: { concurrency: number; interactiveConcurrency: number; 
 async function saveAgents(patch: Record<string, unknown>, note: string) {
   await saveConfig({ agents: { ...config.value.agents, ...patch } }, note);
   void load();
+  // What a backend may take (allowClasses) and its quota view come with the rules' backends.
+  if (patch.profiles) void loadAiPolicy(true);
 }
 /** The installed backends by account: an ACP agent and its CLI fallback are one (their `source`), ACP first. */
 const backendGroups = computed(() => {
