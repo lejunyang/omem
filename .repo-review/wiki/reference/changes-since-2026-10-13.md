@@ -2,8 +2,15 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-06
+updated: 2026-12-07
 ---
+
+## 2026-12-07：PostgreSQL 全文三排序、自动选择和切换
+
+- **共用读路径**：三种后端共用 owners、可见性过滤和投影；pg_textsearch 从片段实验转为四类材料的独立实现，DDL 不并入基线。扩展默认用单字段 BM25，显式字段权重按字段分数加权。入口从 `src/search/postgres-pg-textsearch-index.ts`、`postgres-text-read.ts` 读起。
+- **慢题与并发**：原六个慢题是缺主表统计导致主键逐条取文打分；重建后刷新统计，恢复 Top-K。SQL BM25 的 N/长度和 df 一起分16片；四写者31.0→52.1篇/秒，锁等待采样下降约91%。完整结果见 `docs/v2/text-index-postgres-report.md` 末节。
+- **排序选择**：`database.postgres.textRanking` 默认auto：PG17+可用扩展优先，否则按实际向量提供者选择ts_rank或SQL BM25。强制失效回退并记事故；setup --check与服务状态只读显示选择。选择入口 `postgres-text-ranking.ts`，配置在 `src/core/sql-driver/config.ts`。
+- **重建恢复**：`text_index_state` 保存当前、目标和游标；后台批次同事务双写，旧索引继续查询，真实PG重启后恢复，完成后切换并删旧表。入口 `postgres-text.ts`、`postgres-text-switch.ts`。SQLite服务入口和PG基线保持现状。
 
 ## 2026-12-06：已开始的流程可以换某一段的 AI
 
