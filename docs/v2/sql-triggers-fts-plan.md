@@ -108,7 +108,7 @@
 
 ## 全文检索的四个索引
 
-C 期 SQLite 收口已完成（2026-12-06）：14 处写语句、七处查询、三张映射和全部独立入口都经 `TextIndex`。下表保留抽取前清单，实际接口、逐项迁移及实测见 [C 期交付报告](text-index-sqlite-report.md)。本轮按交办要求保持行为不变，页面删除、记忆编辑事务与权限过滤前置另做。
+C 期 SQLite 收口已完成（2026-12-06）：14 处写语句、七处查询、三张映射和全部独立入口都经 `TextIndex`。下表保留抽取前清单，实际接口、逐项迁移及实测见 [C 期交付报告](text-index-sqlite-report.md)。C 期按交办要求保持行为不变，页面删除、记忆编辑事务与权限过滤前置另做。D 期已交付独立 PostgreSQL 后端、四表 DDL、批次重建与公开集对照，服务仍使用 SQLite；结果见 [D 期交付报告](text-index-postgres-report.md)。
 
 | 表 | 索引内容 | 查询点 | FTS5 用法 |
 | --- | --- | --- | --- |
@@ -165,14 +165,14 @@ C 期 SQLite 收口已完成（2026-12-06）：14 处写语句、七处查询、
 | `memory_rowids`（`src/core/db.ts:217`） | `src/memory/store.ts:97`：`insert into memory_rowids(memory_id) values(?)` | 当前 `src/` 没有专门删除语句；更正、取代、撤回均保留旧映射 | `:95` 查已有值；启动批次在 `src/search/asks-index.ts:31` JOIN 映射，不另分配。更正的新版本是新 id，另分配行号 |
 | `req_rowids`（`src/core/db.ts:1173`） | `src/items/requirements.ts:154`：`insert into req_rowids(node_id) values(?)` | `src/items/requirements.ts:151`：`delete from req_rowids where rowid = ?`；非 active 或 test 节点先删 FTS，再删映射 | `:148` 查已有值；恢复为 active 的非 test 节点重新分配。pull 经 `reindexReq` 复用或分配 |
 
-推荐把三张映射表的查找、分配、删除与查询 JOIN 全部收进 `TextIndex` 实现内部。调用方只传业务 id，启动与 pull 也不再直接访问映射表。映射继续保留在 SQLite 与 PG 基线中，以便导入已有行号并对照派生状态；这项设计不要求删除表或迁移业务主键。
+推荐把三张映射表的查找、分配、删除与查询 JOIN 全部收进 `TextIndex` 实现内部。调用方只传业务 id，启动与 pull 也不再直接访问映射表。SQLite 继续维护映射。2026-12-06 的 D 期交办改为 PostgreSQL 直接用业务 id：三张旧映射仍留在 PG 基线，但新后端不读写它们。独立 DDL 暂不并入基线，等触发器分支合并后再更新 deferred 清单。
 
 | 操作 | SQLite 实现 | PostgreSQL 实现 |
 | --- | --- | --- |
-| `put` | 按业务 id 复用映射；不存在时 INSERT 分配整数 rowid；删除该 rowid 的旧 FTS 行，再插完整词表 | 按业务 id 复用映射；不存在时 INSERT 并用 `RETURNING rowid` 取实际分配值；以该行号 UPSERT 两列词向量。序列允许跳号，不要求两库行号相等 |
-| `remove` | 查映射，先删除 FTS，再删除映射；业务主表由调用者写 | 查映射，先删除词向量行，再删除映射；业务主表由调用者写 |
-| `query` | FTS rowid JOIN 映射取得业务 id，再按主表过滤 | 词向量行 JOIN 映射取得业务 id，再按主表过滤 |
-| `reindex` | 批次只通过内部 `put/remove`，复用已有映射 | 同一批次规则，使用 PG 的内部 `put/remove`，不复制 SQLite 的原始 FTS SQL |
+| `put` | 按业务 id 复用映射；不存在时 INSERT 分配整数 rowid；删除该 rowid 的旧 FTS 行，再插完整词表 | 直接按业务 id UPSERT 加权词向量；片段 id 为 bigint，其余为 text 主键，不分配映射行号 |
+| `remove` | 查映射，先删除 FTS，再删除映射；业务主表由调用者写 | 按业务 id 删除词向量行；业务主表由调用者写 |
+| `query` | FTS rowid JOIN 映射取得业务 id，再按主表过滤 | 词向量行直接 JOIN 主表，全部结构化过滤在 LIMIT 前生效 |
+| `reindex` | 批次只通过内部 `put/remove`，复用已有映射 | 同一批次规则；显式传入 PG 执行连接，页面 asks 与 PG 索引同批提交 |
 
 `chunk` 已有整数主键 `chunks.id`，没有第四张映射表。草案的字符串 id 是该整数的十进制表示，索引内部按整数绑定；`remove` 必须在片段主表删除前拿到旧 ids。所有映射与索引写都使用调用者的同一数据库连接和事务。普通 `put` 保留行号；显式 `remove` 后再插允许新行号。记忆的状态变化不调用 `remove`。
 
@@ -252,7 +252,7 @@ PostgreSQL 初版用 `to_tsvector('simple', terms.join(' '))`，不使用英语�
 | A 触发器契约 | 逐组夹具、派生表导入/比较、触发器时机与外键闭包 | 2–3 工程日 |
 | B PG 一致性 | 80 个触发器的 PG 版本、基线安装与全组回滚/差分 | 4–6 工程日 |
 | C TextIndex SQLite | 已完成行为不变的收口：14处写语句、七查询点、三张映射、独立入口与游标批次；事务缺口和权限过滤前置另做。308组基准一致，公开集 nDCG@10 69.01 → 69.01 | 已交付（2026-12-06） |
-| D PostgreSQL 检索 | tsvector/GIN、重建、公开集对照、排序预算 | 3–5 工程日 |
+| D PostgreSQL 检索 | 已交付独立 tsvector/GIN 后端、业务主键、过滤对照、同事务 full 重建及公开集预算对照；服务接入、并入基线与 BM25 取舍另做 | 已交付（2026-12-06），见 D 期报告 |
 | E MySQL | 触发器/JSON/全文部署参数与同一套夹具 | 另 5–8 工程日 |
 
 PG 部分合计 12–19 工程日。原先检索/一致性合计 1–2 周应上调为约 2.5–4 周；正式驱动与初始化另算。
