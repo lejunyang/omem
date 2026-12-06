@@ -114,7 +114,7 @@ describe("a group several people capture is read once (sources/chat-copies.ts)",
     const reading = scheduleIngest(app, "personal", [mine])!;
     await runIngest(app, reading.id, async (call) => {
       const base = { title: "看退款单 A", kind: "todo", why: "群里点名", follow: "审核通过为止" };
-      expect((await call("upsert_item", { ...base, for_user: "cat", source_refs: [`src:${mine}#L1`] })).text).toMatch(/不在这次整理的群里/);
+      expect((await call("upsert_item", { ...base, for_user: "cat", source_refs: [`src:${mine}#L1`] })).text).toMatch(/不在这次整理的群或文档里/);
       expect((await call("upsert_item", { ...base, for_user: "ann", source_refs: [`src:${elsewhere}`] })).text).toMatch(/只能引用/);
       expect((await call("upsert_item", { ...base, for_user: "ann" })).text).toMatch(/只能引用/);
     });
