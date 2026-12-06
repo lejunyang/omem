@@ -15,6 +15,7 @@ import { SLOW_SEARCH_MS, takeSearchWindow } from "../search/trace.ts";
 import { isInteractiveKind } from "../agents/runs.ts";
 import { recentToolBugs, takeToolBugWindow, TOOL_BUGS_BAD } from "./tool-bugs.ts";
 import { recentSetupFaults, setupFaultIsBad, setupFaultLines } from "./run-setup.ts";
+import { driverStatus, POSTGRES_DEVELOPMENT } from "./sql-driver/setup.ts";
 
 /**
  * The service's own health, kept and watched (docs/v2/status.md “服务状态”). Every few minutes the
@@ -279,7 +280,7 @@ export function searchStages(app: App, hours = 24, now = Date.now()) {
 
 // ---- judging -----------------------------------------------------------------------------------------
 
-export type AlertKind = "loop" | "search" | "crash" | "memory" | "collect" | "tool" | "run-setup" | "command-gate-bypass";
+export type AlertKind = "loop" | "search" | "crash" | "memory" | "collect" | "tool" | "run-setup" | "sql-driver" | "command-gate-bypass";
 type Open = { id: string; since: string; good: number; last: string };
 const ALERTS_KEY = "health_alerts";
 const loadAlerts = (app: App): Partial<Record<AlertKind, Open>> => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", ALERTS_KEY)?.value ?? "{}");
@@ -387,6 +388,11 @@ export function judgeRunSetup(app: App, now = Date.now()): Verdict {
   };
 }
 
+export function judgeSqlDriver(app: App): Verdict {
+  const status = driverStatus(app.config, app.home);
+  return { kind: "sql-driver", bad: !!status && !status.ready, title: "PostgreSQL 驱动依赖未就绪", body: status ? `${status.message}。${POSTGRES_DEVELOPMENT}` : "" };
+}
+
 const LINK = "#/insights?tab=omem&health=1";
 
 /**
@@ -469,7 +475,7 @@ export function startHealth(app: App, opts: { now?: () => number } = {}) {
       const crashes = one<{ n: number }>(app.db, "select coalesce(sum(value), 0) n from metric_points where metric_id = 'omem.health.search' and at = ? and dims = ?", hourKey(t), dimsKey({ m: "crashes" }))?.n ?? 0;
       applyVerdicts(app, [...judgeNow(app, mem, crashes + readCrashes.length), judgeTools(t)], 30, { update: false });
       // Still failing the day after: said again, as a kind of task that never runs is easy to forget.
-      applyVerdicts(app, [judgeRunSetup(app, t)], 30, { repeatDaily: true });
+      applyVerdicts(app, [judgeRunSetup(app, t), judgeSqlDriver(app)], 30, { repeatDaily: true });
       failures = 0;
     } catch (e) {
       // The numbers themselves cannot be had: after a few minutes of that, the owner hears of it.

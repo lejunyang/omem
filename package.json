@@ -66,6 +66,9 @@
     "vue-tsc": "3.1.4"
   },
   "files": [
+    "drivers/postgres/package.json",
+    "drivers/postgres/package-lock.json",
+    "dist/drivers/postgres/baseline-check.json",
     "flows/library/*.yaml",
     "dist/src/**/*.js",
     "dist/schema/postgres/columns.json",

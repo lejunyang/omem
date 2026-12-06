@@ -20,7 +20,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { httpsOf } from "./git-url.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -95,6 +95,21 @@ if (!has("--no-global")) {
   for (const old of ["omem", "omem-assistant"])
     if (globalRoot && existsSync(join(globalRoot, old))) step(`移除旧名字的全局 omem（npm uninstall -g ${old}）`, "npm", ["uninstall", "-g", old], { optional: true });
   step("安装为全局 omem（npm install -g .）", "npm", ["install", "-g", "."], { optional: true });
+}
+// The optional PostgreSQL packages, only where PostgreSQL is selected. Loaded from the fresh build: this script
+// itself must start on a checkout that has no node_modules yet, and its own imports predate the pull.
+try {
+  const built = (file: string) => import(pathToFileURL(join(root, "dist", "src", "core", file)).href);
+  const [{ loadConfig }, { omemHome }, { driverStatus, upgradeDriver, POSTGRES_DEVELOPMENT }] = await Promise.all([built("config.js"), built("home.js"), built("sql-driver/setup.js")]);
+  const dataHome = home ?? omemHome(), databaseConfig = loadConfig(dataHome);
+  if (driverStatus(databaseConfig, dataHome)) {
+    console.log(`\n▶ ${POSTGRES_DEVELOPMENT}`);
+    upgradeDriver(databaseConfig, dataHome);
+    console.log(driverStatus(databaseConfig, dataHome)!.message);
+  }
+} catch (error) {
+  // The service still runs on SQLite: a driver that cannot be installed is said here and in the service state, and the update goes on.
+  console.log(`  跳过：PostgreSQL 驱动依赖没有装好（${(error as Error).message}）`);
 }
 if (has("--restart")) step("重启后台服务", process.execPath, [join(root, "dist", "src", "cli.js"), ...(home ? ["--home", home] : []), "service", "restart"]);
 console.log("\n✓ 完成");

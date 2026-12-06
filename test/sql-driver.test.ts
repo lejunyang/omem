@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { outputValue, reorderParameters, safeInteger } from "../src/core/sql-driver/values.ts";
+import { driverError, SqlDriverError } from "../src/core/sql-driver/errors.ts";
+import { sqliteErrorKind } from "../src/core/sql-record.ts";
+import { isHostBug } from "../src/core/tool-bugs.ts";
+import { translate } from "../src/core/sql-dialect/index.ts";
+import { PostgresDriver, type SyncBridge } from "../src/core/sql-driver/index.ts";
+import { appendRowid, defaultMetadata, scalarProjections, eachProjections } from "../src/core/sql-driver/metadata.ts";
+import type { Request, Response } from "../src/core/sql-driver/types.ts";
+
+const column = (oid: number) => ({ oid, type: String(oid), name: "value" });
+describe("driver values and parameters", () => {
+  it.each([0, 42, Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER])("reads safe integer %s", n => { expect(safeInteger(String(n))).toBe(n); });
+  it.each(["9007199254740992", "-9007199254740992"])("rejects integer overflow %s", n => { expect(() => outputValue(n, column(20))).toThrow(SqlDriverError); });
+  it("keeps boolean/NULL/empty/text/JSON/time contracts", () => {
+    expect(outputValue(true, column(16))).toBe(1); expect(outputValue(false, column(16))).toBe(0);
+    expect(outputValue(null, column(16))).toBeNull(); expect(outputValue("", column(25))).toBe("");
+    expect(outputValue("42", column(25))).toBe("42"); expect(outputValue('{"a":1}', column(3802))).toBe('{"a":1}');
+    expect(outputValue("2026-01-01 12:00:00.123456+08", column(1184))).toBe("2026-01-01 12:00:00.123456+08");
+  });
+  it("preserves byte view offsets and copies only its bytes", () => {
+    const bytes = new Uint8Array([5, 0, 255, 39, 10, 6]); const result = outputValue(bytes.subarray(1, 5), column(17));
+    expect(result).toEqual(new Uint8Array([0, 255, 39, 10]));
+  });
+  it("keeps numeric text unless an exact decimal contract is supplied", () => {
+    expect(outputValue("1.2500", column(1700))).toBe("1.2500"); expect(outputValue("1.2500", column(1700), "decimal-number")).toBe(1.25);
+    expect(() => outputValue("1.00000000000000001", column(1700), "decimal-number")).toThrow(SqlDriverError);
+  });
+  it.each([NaN, Infinity, -Infinity])("preserves nonfinite float %s", n => { expect(outputValue(n, column(701))).toBe(n); });
+  it.each([["42", 42], ['"42"', "42"], ["true", 1], ["null", null], ['{"a":1}', '{"a":1}']] as const)("reads typed JSON %s", (text, value) => { expect(outputValue(text, column(3802), "json-scalar")).toEqual(value); });
+  it("maps numbered, repeated and named bindings once, including NULL", () => {
+    const numbered = translate("select ?2 as a, ?1 as b, ?2 as c", "postgres"); expect(reorderParameters(numbered.parameters, [11, 22])).toEqual([22, 11]);
+    const named = translate("select :x as a, :x as b, @y as c", "postgres"); expect(reorderParameters(named.parameters, [{ ":x": null, x: 99, y: "value" }])).toEqual([null, "value"]);
+    expect(() => reorderParameters(numbered.parameters, [])).toThrow(SqlDriverError);
+    const mixed = translate("select :x as a, ? as b", "postgres"); expect(reorderParameters(mixed.parameters, [{ x: 10 }, 20])).toEqual([10, 20]);
+  });
+  it("uses JSON parameter metadata while preserving BLOB bytes", () => {
+    expect(reorderParameters([{ postgres: 1, sqlite: 1, encoding: "json" }], ["text"])).toEqual(['"text"']);
+    expect(reorderParameters([{ postgres: 1, sqlite: 1, encoding: "json" }], [9007199254740993n])).toEqual(["9007199254740993"]);
+    expect(() => reorderParameters([{ postgres: 1, sqlite: 1, encoding: "json" }], [Infinity])).toThrow("range");
+    expect(() => reorderParameters([{ postgres: 1, sqlite: 1, encoding: "json" }], [new Uint8Array([1])])).toThrow("type");
+    expect(reorderParameters([{ postgres: 1, sqlite: 1 }], [new Uint8Array([0, 255])])).toEqual([new Uint8Array([0, 255])]);
+  });
+});
+describe("driver errors", () => {
+  it.each([["23505", "unique"], ["23502", "not-null"], ["23514", "check"], ["23503", "foreign-key"]])("maps %s to SQLite's recognized constraint kind", (code, category) => {
+    const error = driverError({ code, constraint: "fixture_constraint", message: "secret-value" }); expect(error.category).toBe(category); expect(error.sqlState).toBe(code); expect(sqliteErrorKind(error)).toBe(category); expect(error.message).not.toContain("secret-value");
+  });
+  it.each([["25P02", "failed-transaction"], ["57014", "timeout"], ["55P03", "timeout"], ["57P01", "disconnected"], ["08006", "disconnected"], ["22012", "sql"]])("classifies %s", (code, category) => { expect(driverError({ code }).category).toBe(category); });
+  it("marks commit disconnect or bridge deadline as unknown result", () => {
+    expect(driverError({ code: "ECONNRESET" }, true).category).toBe("unknown-result");
+    expect(driverError({ message: "Internal error: Atomics.wait() failed: timed-out" }, true).category).toBe("unknown-result");
+  });
+  it.each([["EPIPE", "disconnected"], ["ETIMEDOUT", "timeout"], ["ECONNRESET", "disconnected"]])("classifies transport errno %s without inventing SQLSTATE", (code, category) => {
+    expect(driverError({ code })).toMatchObject({ category, sqlState: undefined });
+    expect(driverError({ code }, true).category).toBe("unknown-result");
+  });
+  it("distinguishes a known server commit rejection from a transport deadline", () => {
+    expect(driverError({ code: "57014" }, true)).toMatchObject({ category: "timeout", sqlState: "57014" });
+    expect(driverError(new SqlDriverError("timeout"), true).category).toBe("unknown-result");
+    expect(driverError(new SqlDriverError("disconnected", { sqlState: "57P01" }), true)).toMatchObject({ category: "unknown-result", sqlState: "57P01" });
+  });
+  it("keeps SQL driver failures visible to the existing host-fault classifier", () => { expect(isHostBug(new SqlDriverError("unique", { sqlState: "23505" }))).toBe(true); });
+});
+const fakeDriver = (handler: (request: Request, bridge: SyncBridge) => Response) => {
+  let connections = 0, retired = 0;
+  const bridge = (): SyncBridge => { connections++; const value: SyncBridge = { transaction: "idle", retire() { retired++; value.transaction = "idle"; }, close() {}, call(request) { return handler(request, value); } }; return value; };
+  return { driver: new PostgresDriver({ dir: "unused", connection: {}, bridge }), connections: () => connections, retired: () => retired };
+};
+const result = (rows: (number | null)[][] = [[1]]) => ({ result: { columns: [column(23)], rows, affected: 1, command: "SELECT", transaction: "idle" as const }, transaction: "idle" as const });
+describe("synchronous facade", () => {
+  it("loads native ESM without optional packages", () => {
+    expect(execFileSync(process.execPath, ["--input-type=module", "-e", "await import('./src/core/sql-driver/index.ts'); console.log('loaded')"], { encoding: "utf8", env: { ...process.env, OMEM_SQL_DRIVER_DIR: "missing-driver" } }).trim()).toBe("loaded");
+  });
+  it("get returns undefined for zero rows; columns use describe without execution", () => {
+    const calls: string[] = []; const { driver } = fakeDriver(request => { calls.push(request.method); return request.method === "describe" ? { columns: [column(23)], transaction: "idle" } : result([]); });
+    expect(driver.get("select 1 as value")).toBeUndefined(); expect(driver.stmt("select 1 as value").columns()[0].name).toBe("value"); expect(calls).toEqual(["execute", "describe"]);
+  });
+  it("uses affected count and hides insert bookkeeping while preserving connection history", () => {
+    const { driver } = fakeDriver(request => {
+      if (request.method === "execute" && request.sql.toLowerCase().startsWith("insert")) return { result: { columns: [column(20), column(16)], rows: [[42, 1]], affected: 9, command: "INSERT", transaction: "idle" }, transaction: "idle" };
+      return result([]);
+    });
+    expect(driver.run("insert into spaces(id,name,created_at) values('fixture','Fixture','2026-01-01')")).toEqual({ changes: 9, lastInsertRowid: 42 });
+    expect(driver.run("update spaces set name='Changed' where id='fixture'").lastInsertRowid).toBe(42);
+  });
+  it("batches iterators by 256 and closes on early return", () => {
+    const calls: Request[] = []; const { driver } = fakeDriver(request => { calls.push(request); if (request.method === "cursor-open") return { cursor: 1, columns: [column(23)], transaction: "idle" }; if (request.method === "cursor-read") return { rows: [[1], [2]], transaction: "idle" }; return { transaction: "idle" }; });
+    for (const row of driver.iterate("select 1 as value")) { expect(row).toEqual({ value: 1 }); break; }
+    expect(calls.map(c => c.method)).toEqual(["cursor-open", "cursor-read", "cursor-close"]); expect(calls[1]).toMatchObject({ count: 256 });
+  });
+  it("rejects COMMIT answered as ROLLBACK and preserves original error on rollback failure", () => {
+    const original = new Error("callback"); const { driver, retired } = fakeDriver((request, bridge) => {
+      if (request.method !== "execute") return result();
+      if (request.sql === "BEGIN") bridge.transaction = "active";
+      if (request.sql === "COMMIT") { bridge.transaction = "idle"; return { ...result(), result: { ...result().result, command: "ROLLBACK" } }; }
+      if (request.sql === "ROLLBACK") throw new SqlDriverError("sql");
+      return { transaction: bridge.transaction };
+    });
+    expect(() => driver.tx(() => 1)).toThrow("failed-transaction");
+    expect(() => driver.tx(() => { throw original; })).toThrow(original); expect(retired()).toBe(1);
+  });
+  it("does not reconnect inside a broken transaction or replay its write", () => {
+    const { driver, connections } = fakeDriver((request, bridge) => { if (request.method === "execute" && request.sql === "BEGIN") { bridge.transaction = "active"; return { transaction: "active" }; } throw new SqlDriverError("disconnected"); });
+    expect(() => driver.tx(() => { try { driver.get("select 1 as value"); } catch {} driver.get("select 2 as value"); })).toThrow("disconnected"); expect(connections()).toBe(1);
+  });
+  it("provides a replaceable write contract and hides trailing metadata after explicit RETURNING", () => {
+    const translation = translate("insert into spaces(id,name,created_at) values('a','A','2026') returning id", "postgres");
+    const metadata = defaultMetadata("", translation, [{ name: "spaces", columns: ["id"], primaryKey: ["id"], uniqueKeys: [], rowid: "rowid" }]);
+    expect(metadata.write?.rowidExpression).toBe('"rowid"'); expect(appendRowid(translation.sql, metadata.write!)).toContain('"__omem_rowid"');
+  });
+  it("rewrites only direct JSON scalar projections, never ordinary text or predicates", () => {
+    const translated = translate("select json_extract('{}','$.n') as n, '42' as text", "postgres"); const output = scalarProjections(translated.sql);
+    expect(output.sql).toContain("omem_compat.json_value"); expect(output.outputs).toEqual({ 0: "json-scalar" });
+    expect(scalarProjections("select name from spaces where omem_compat.json_extract('{}','$.n') = '1'").outputs).toEqual({});
+  });
+  it("describes RETURNING outputs without treating INSERT SELECT inputs as output columns", () => {
+    const inserted = translate("insert into spaces(name) select json_extract('{}','$.n') returning name", "postgres");
+    expect(scalarProjections(inserted.sql).outputs).toEqual({});
+    expect(eachProjections("insert into target(value) select value from omem_compat.json_each($1) returning value").outputs).toEqual({});
+    const updated = translate("update spaces set name='A' returning json_extract('{}','$.n') as n", "postgres");
+    expect(scalarProjections(updated.sql).outputs).toEqual({ 0: "json-scalar" });
+  });
+});
