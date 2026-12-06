@@ -15,7 +15,8 @@ import { noteReviewCandidates, NOTE_LABELS } from "../sources/attention.ts";
 import { can } from "../auth/permissions.ts";
 import { canFile, ingestJudges, queueArchive, sourceRoute, moveSource, prepareArchive } from "../sources/archive.ts";
 import { memberOfSpace, teamSpacesFor } from "../sources/member-homing.ts";
-import { peopleInGroup, planCopyRead, type CopyPlan } from "../sources/chat-copies.ts";
+import { groupReadFor, peopleInGroup, planCopyRead, type CopyPlan } from "../sources/chat-copies.ts";
+import { docReadFor, planDocRead } from "../sources/doc-copies.ts";
 import { archiveEvidenceFor, noteJudged, previousJudgement, type Evidence } from "../sources/homing.ts";
 import { executionArgs, type Execution } from "./execution.ts";
 import type { App } from "../core/app.ts";
@@ -697,6 +698,13 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
       unread();
       continue;
     }
+    // A document several people keep: this version is read through another copy (sources/doc-copies.ts).
+    const doc = s.kind === "chat" ? null : planDocRead(app, id);
+    if (doc && !doc.read) {
+      startOf.delete(id);
+      unread();
+      continue;
+    }
     groups.set(s.spaceId, [...(groups.get(s.spaceId) ?? []), id]);
   }
   const enqueue = () => {
@@ -844,8 +852,10 @@ function takeIngestBatch(ctx: RunContext): IngestInput {
 /**
  * A group several people capture is read once (sources/chat-copies.ts): what another copy's 整理 read
  * or will read is left out of this batch — a copy with nothing left is dropped and its cursor moved on —
- * and the rest is recorded as read by this run. The batch says who else here is in each such group
- * (`groupUsers`), for items made for them (upsert_item for_user).
+ * and the rest is recorded as read by this run. A document several people keep is read once per
+ * version the same way (sources/doc-copies.ts). The batch says who else here is in each group, or can
+ * read each document (`groupUsers`, by source), for what is theirs in it (upsert_item for_user): also
+ * when only this copy is captured, as everyone in the group is read for.
  */
 function readOnce(ctx: RunContext, input: IngestInput): IngestInput {
   const app = ctx.app;
@@ -854,14 +864,37 @@ function readOnce(ctx: RunContext, input: IngestInput): IngestInput {
   const copySkips: Record<string, string> = {};
   const groupUsers: Record<string, string[]> = {};
   const said: string[] = [];
+  const reader = runUser(app, ctx.run.id);
+  const by = (who: string) => who.startsWith("copy:") ? `材料 ${who.slice(5)} 的整理` : `运行 ${who}`;
   for (const id of input.sourceIds ?? []) {
+    const kind = one<{ kind: string }>(app.db, "select kind from sources where id = ?", id)?.kind;
+    if (!kind) { keep.push(id); continue; }
+    if (kind !== "chat") {
+      let doc: ReturnType<typeof planDocRead> = null;
+      try { doc = planDocRead(app, id, ctx.run.id); } catch (e) { ctx.event("status", { text: `材料 ${id} 没能和同一篇文档的其他副本对齐，照常读：${(e as Error).message}` }); }
+      if (doc && !doc.read) {
+        said.push(`材料 ${id} 的这一版已由${by(doc.by!)}读过或会读，这一批不再读`);
+        if (sourceRoute(app, id)?.pending && canFile(app)) queueArchive(app, id);
+        continue;
+      }
+      keep.push(id);
+      const readers = docReadFor(app, id, reader);
+      if (readers) groupUsers[id] = readers.people;
+      continue;
+    }
     let plan: CopyPlan | null = null;
     try { plan = planCopyRead(app, id, starts[id] ?? 1, ctx.run.id); } catch (e) { ctx.event("status", { text: `材料 ${id} 没能和同一个群的其他副本对齐，照常读：${(e as Error).message}` }); }
-    if (!plan) { keep.push(id); continue; }
-    const by = [...new Set(plan.skipped.map((x) => x.by))].map((b) => b.startsWith("copy:") ? `材料 ${b.slice(5)} 的整理` : `运行 ${b}`).join("、");
+    if (!plan) {
+      keep.push(id);
+      // Captured by this copy alone, yet others here are in the group: read for them too.
+      const group = groupReadFor(app, id, reader);
+      if (group) groupUsers[id] = group.people;
+      continue;
+    }
+    const whom = [...new Set(plan.skipped.map((x) => x.by))].map(by).join("、");
     if (!plan.read.length) {
       markIngestedTo(app, id);
-      said.push(`材料 ${id} 的新消息已由${by}读过或会读，这一批不再读`);
+      said.push(`材料 ${id} 的新消息已由${whom}读过或会读，这一批不再读`);
       // Where this copy belongs is still to be judged: not by another copy's 整理, by the 归属判断 run.
       if (sourceRoute(app, id)?.pending && canFile(app)) queueArchive(app, id);
       continue;
@@ -870,10 +903,11 @@ function readOnce(ctx: RunContext, input: IngestInput): IngestInput {
     starts[id] = plan.read[0];
     const inside = plan.skipped.filter((x) => x.from > plan.read[0]);
     if (inside.length) copySkips[id] = inside.map((x) => x.from === x.to ? `第 ${x.from} 行` : `第 ${x.from}–${x.to} 行`).join("、");
-    if (plan.skipped.length) said.push(`材料 ${id} 有 ${plan.skipped.reduce((n, x) => n + x.to - x.from + 1, 0)} 行由${by}读`);
-    groupUsers[id] = peopleInGroup(app, plan.chatId);
+    if (plan.skipped.length) said.push(`材料 ${id} 有 ${plan.skipped.reduce((n, x) => n + x.to - x.from + 1, 0)} 行由${whom}读`);
+    const people = peopleInGroup(app, plan.chatId);
+    if (people.some((p) => p !== reader)) groupUsers[id] = people;
   }
-  if (said.length) ctx.event("status", { text: `同一个群在几个人的空间里各有一份，每条消息只读一次：${said.join("；")}` });
+  if (said.length) ctx.event("status", { text: `同一个群或同一篇文档在几个人的空间里各有一份，每条消息、每一版只读一次：${said.join("；")}` });
   const changed = keep.length !== (input.sourceIds ?? []).length || Object.keys(groupUsers).length || Object.keys(copySkips).length;
   if (!changed) return input;
   const out: IngestInput = { ...partOf({ ...input, sourceStarts: starts }, keep), ...(Object.keys(copySkips).length ? { copySkips } : {}), ...(Object.keys(groupUsers).length ? { groupUsers } : {}) };
@@ -958,7 +992,7 @@ registerHandler("ingest", async (ctx) => {
   const batch = takeIngestBatch(ctx) as IngestInput & { copySkips?: Record<string, string>; groupUsers?: Record<string, string[]> };
   const { note, sourceStarts, sourceNotes, copySkips, groupUsers } = batch;
   // Everything in it was read through another person's copy of the same group (readOnce).
-  if (!batch.sourceIds.length) return { quiet: true, summary: "这批消息已由同一个群的其他副本读过" };
+  if (!batch.sourceIds.length) return { quiet: true, summary: "这批材料已由同一个群或同一篇文档的其他副本读过" };
   // Where the material that no setting or rule placed belongs is judged in this same reading (sources/ingest-homing.ts).
   const firstLine = (id: string) => {
     try { return sourceStarts?.[id] ?? (getSource(ctx.app, id).meta as { appendedFrom?: number }).appendedFrom; } catch { return undefined; }
@@ -1052,11 +1086,9 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   // Who “本人” is in these chats: @ someone else is not looking for them.
   const me = nameForOthers(ctx.app, user);
   const whoNote = `\n\n这次整理是替 ${me} 做的：材料里的“本人”是 ${me}（聊天里标“（本人）”的发言人）；@ 别人的消息不是找 ${me}。`;
-  // A group several people here are in, read once for all of them (readOnce): who they are, for items that are theirs.
-  const others = Object.entries(groupUsers ?? {}).map(([id, people]) => [id, people.filter((p) => p !== user)] as const).filter(([, people]) => people.length);
-  const groupNote = others.length
-    ? `\n\n这些群也有 omem 的其他用户在，这次整理替所有人读一遍，他们不会再读：${others.map(([id, people]) => `材料 ${id}：${people.map((p) => `${nameForOthers(ctx.app, p)}（${p}）`).join("、")}`).join("；")}。消息里点名找他们、指派给他们、或他们自己答应要做的事，用 upsert_item 加 for_user=<他们的 id> 建在他们名下（同样要 why 和 follow，来源只能引用这个群里的消息）；不要建成${me}的事项，也不要为他们 notify。`
-    : "";
+  // A group several people here are in, or a document several can read, read once for all of them
+  // (readOnce): who they are and their items tied to it, for what is theirs (items/read-for.ts).
+  const groupNote = (await import("../items/read-for.ts")).readForTask(ctx.app, user, groupUsers ?? {});
   const task = `新进入的材料：\n${lines.join("\n")}${noteText}${whoNote}${groupNote}${mentions}${outsideNote}${chatsBefore}${judging.section}${known}${lessons ? `\n\n${lessons}` : ""}`;
   // Comparison: the same material through other backends/models; their writes are only recorded.
   for (const c of ctx.app.config.memory.compare)
@@ -1068,7 +1100,13 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
       parentId: ctx.run.id,
     });
   // Judging where material belongs needs these two; a batch with nothing to judge goes without them (and their instructions).
-  const r = await agent(ctx, "ingest", ctx.run.spaceId!, task, undefined, undefined, judging.candidates.length ? undefined : ["classify_source", "list_spaces"]);
+  let r: Awaited<ReturnType<typeof agent>>;
+  try {
+    r = await agent(ctx, "ingest", ctx.run.spaceId!, task, undefined, undefined, judging.candidates.length ? undefined : ["classify_source", "list_spaces"]);
+  } finally {
+    // Those it wrote for are told once, whatever became of the rest of the run (items/read-for.ts).
+    if (groupNote) try { (await import("../items/read-for.ts")).tellReadFor(ctx.app, ctx.run.id); } catch (e) { ctx.event("status", { text: `没能告诉被整理的人：${(e as Error).message}` }); }
+  }
   // Not what it filed elsewhere or left unjudged: that is read where it goes (sources/ingest-homing.ts).
   const notHere = new Set(judging.candidates.map((c) => c.id).filter((id) => {
     try { return getSource(ctx.app, id).spaceId !== ctx.run.spaceId || !!sourceRoute(ctx.app, id)?.pending; } catch { return true; }

@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 261,
+  "sqliteVersion": 262,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1981,7 +1981,7 @@
         },
         {
           "file": "src/agents/jobs.ts",
-          "line": 779,
+          "line": 787,
           "static": true
         },
         {
@@ -2121,6 +2121,11 @@
     {
       "table": "source_notes",
       "column": "id",
+      "references": []
+    },
+    {
+      "table": "source_reads",
+      "column": "rowid",
       "references": []
     },
     {
