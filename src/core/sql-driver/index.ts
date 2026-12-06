@@ -34,7 +34,7 @@ export class PostgresDriver {
     try { return this.bridge.call(request); }
     catch (e) {
       const error = driverError(e);
-      if (["disconnected", "unknown-result"].includes(error.category) || error.category === "timeout" && this.bridge.transaction === "idle") {
+      if (["disconnected", "unknown-result"].includes(error.category) || error.category === "timeout" && !error.sqlState) {
         this.bridge.retire(); this.bridge = undefined; this.activeCursor = undefined; this.generation++;
       }
       throw error;
