@@ -172,3 +172,26 @@ language sql immutable strict as $$ select omem_compat.json_array_length(doc::te
 create function omem_compat.json_each(doc jsonb, path_arg text default '$')
 returns table(key text, value text, type text, atom text, id bigint, parent bigint, fullkey text, path text)
 language sql immutable strict as $$ select * from omem_compat.json_each(doc::text,path_arg) $$;
+
+-- SQLite storage type names. JSON text loses its original scalar type at the view boundary.
+create function omem_compat.typeof(value anyelement) returns text
+language sql immutable as $$ select case
+ when value is null then 'null'
+ when pg_typeof(value)::text in ('smallint','integer','bigint','boolean') then 'integer'
+ when pg_typeof(value)::text in ('real','double precision','numeric') then 'real'
+ when pg_typeof(value)::text='bytea' then 'blob' else 'text' end $$;
+
+-- Unicode classes expanded from ECMAScript Script=Han / P / whitespace; no locale classes.
+create function omem_compat.miss_knowledge_query(value text) returns integer
+language sql immutable strict as $$
+ with trimmed as (select btrim(value,E'\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff') collate "C" q)
+ select ((length(q)>=4 or q ~* E'^(?=.*[a-z])(?=.*[0-9])[a-z0-9]{3}$')
+ and q !~ E'^[0-9\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff!-#%-*,-/:-;?-@[-\\]_{}¡§«¶-·»¿;·՚-՟։-֊־׀׃׆׳-״؉-؊،-؍؛؝-؟٪-٭۔܀-܍߷-߹࠰-࠾࡞।-॥॰৽੶૰౷಄෴๏๚-๛༄-༒༔༺-༽྅࿐-࿔࿙-࿚၊-၏჻፠-፨᐀᙮᚛-᚜᛫-᛭᜵-᜶។-៖៘-៚᠀-᠊᥄-᥅᨞-᨟᪠-᪦᪨-᪭᭎-᭏᭚-᭠᭽-᭿᯼-᯿᰻-᰿᱾-᱿᳀-᳇᳓‐-‧‰-⁃⁅-⁑⁓-⁞⁽-⁾₍-₎⌈-⌋〈-〉❨-❵⟅-⟆⟦-⟯⦃-⦘⧘-⧛⧼-⧽⳹-⳼⳾-⳿⵰⸀-⸮⸰-⹏⹒-⹝、-〃〈-】〔-〟〰〽゠・꓾-꓿꘍-꘏꙳꙾꛲-꛷꡴-꡷꣎-꣏꣸-꣺꣼꤮-꤯꥟꧁-꧍꧞-꧟꩜-꩟꫞-꫟꫰-꫱꯫﴾-﴿︐-︙︰-﹒﹔-﹡﹣﹨﹪-﹫！-＃％-＊，-／：-；？-＠［-］＿｛｝｟-･𐄀-𐄂𐎟𐏐𐕯𐡗𐤟𐤿𐩐-𐩘𐩿𐫰-𐫶𐬹-𐬿𐮙-𐮜𐵮𐺭𐻐𐽕-𐽙𐾆-𐾉𑁇-𑁍𑂻-𑂼𑂾-𑃁𑅀-𑅃𑅴-𑅵𑇅-𑇈𑇍𑇛𑇝-𑇟𑈸-𑈽𑊩𑏔-𑏕𑏗-𑏘𑑋-𑑏𑑚-𑑛𑑝𑓆𑗁-𑗗𑙁-𑙃𑙠-𑙬𑚹𑜼-𑜾𑠻𑥄-𑥆𑧢𑨿-𑩆𑪚-𑪜𑪞-𑪢𑬀-𑬉𑯡𑱁-𑱅𑱰-𑱱𑻷-𑻸𑽃-𑽏𑿿𒑰-𒑴𒿱-𒿲𖩮-𖩯𖫵𖬷-𖬻𖭄𖵭-𖵯𖺗-𖺚𖿢𛲟𝪇-𝪋𞗿𞥞-𞥟]+$'
+ and not (q !~ E'[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff⺀-⺙⺛-⻳⼀-⿕々〇〡-〩〸-〻㐀-䶿一-鿿豈-舘並-龎𖿢-𖿣𖿰-𖿶𠀀-𪛟𪜀-𫠝𫠠-𬺭𬺰-𮯠𮯰-𮹝丽-𪘀𰀀-𱍊𱍐-𳑹]' and ((length(q)>=7 and q ~* E'^[a-f0-9]+$' and q ~ E'[0-9]') or q ~ E'[0-9]{5,}'))
+ and q !~* E'^(?:(?:id|uid|订单号|编号)[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]*[:：=]?[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]*[a-z0-9_-]*[0-9][a-z0-9_-]*|(?=.*[0-9])[a-z0-9]+(?:[-_][a-z0-9]+)+)$'
+ and q !~* E'^(?:src|msg|mem|run):[^\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]+$'
+ and q !~* E'(?<![A-Za-z0-9_])[0-9a-f]{8}-[0-9a-f-]{27,}(?![A-Za-z0-9_])'
+ and q !~* E'(?:找|查|搜|定位).{0,8}(?:那条|这条|某条|原始).{0,8}(?:消息|聊天|文件)|^(?:找|查|搜|定位).{0,4}具体(?:消息|聊天|文件)$|(?:消息|文件)(?:编号|id)[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]*[:：=]?[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]*[a-z0-9_-]*[0-9][a-z0-9_-]*|(?<![A-Za-z0-9_])(?:message|file)[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]+id(?![A-Za-z0-9_])[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]*[:：=]?[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]*[a-z0-9_-]*[0-9][a-z0-9_-]*|(?<![A-Za-z0-9_])(?:message|file)[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]+name(?![A-Za-z0-9_])[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]+[^\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]+'
+ and q !~* E'^(?:(?:找|查找|搜索|搜|打开|定位)[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]*)?[/\\\\]?(?:[A-Za-z0-9_一-鿿.:~-]+[/\\\\])*[A-Za-z0-9_一-鿿.-]+\\.(?:md|txt|pdf|docx?|xlsx?|pptx?|json|csv|log|png|jpg|ts|js|vue)$'
+ )::integer from trimmed
+$$;
