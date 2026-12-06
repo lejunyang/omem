@@ -2,7 +2,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
 import { audit } from "../auth/permissions.ts";
-import { OWNER } from "../core/users.ts";
+import { larkOpenIdOf, OWNER, userName } from "../core/users.ts";
 import { HttpError, json, newId, now, truncate } from "../core/util.ts";
 import { addMessage, type WatchBrief } from "../agents/threads.ts";
 import type { Content, Delivery, Interaction, Target } from "./lark-send.ts";
@@ -85,6 +85,23 @@ export async function ownerCard(app: App, chatId: string | null, card: Record<st
   send.recordInteraction(app, { messageId, chatId: inGroup ? chatId : null, conversationId, runId, purpose, allowed: owner ? [owner] : [], payload, bot: "main" });
   return { messageId, inGroup };
 }
+
+/**
+ * The same card for the person whose 关注 it is: the owner as above; a member (listen-member.ts) in his
+ * private chat with omem's main bot, and only he can press it. Never anyone else's card, never as him.
+ */
+export async function personCard(app: App, userId: string, chatId: string | null, card: Record<string, unknown>, purpose: Interaction["purpose"], payload: Record<string, unknown>, conversationId: string | null, runId: string | null = null) {
+  if (userId === OWNER) return ownerCard(app, chatId, card, purpose, payload, conversationId, runId);
+  const send = await import("./lark-send.ts");
+  const openId = larkOpenIdOf(app, userId);
+  if (!openId) throw new HttpError(400, `主机器人还不知道${userName(app, userId)}是谁（他还没在飞书里和机器人说过话），没法发只给他看的卡片`);
+  const { messageId } = await send.sendLark({ userId: openId, bot: "main", runId, purpose: "card" }, { card });
+  send.recordInteraction(app, { messageId, chatId: null, conversationId, runId, purpose, allowed: [openId], payload, bot: "main" });
+  return { messageId, inGroup: false };
+}
+
+/** Who a 关注's cards and notes speak to: 本人, or the member by name. */
+const whose = (app: App, c: Pick<ListenContext, "userId">) => (c.userId === OWNER ? "本人" : userName(app, c.userId));
 
 const lines = (s: unknown) => String(s ?? "").split(/\n+/).map((x) => x.replace(/^\s*[-*•\d.、）)]+\s*/, "").trim()).filter(Boolean);
 const listMd = (xs: string[]) => xs.map((x) => `- ${x}`).join("\n") || "（没写）";
@@ -174,7 +191,8 @@ export async function directExperience(app: App, p: { chatId: string; text: stri
   const { accessibleSpaces } = await import("../core/users.ts");
   const allowed = p.userId === OWNER ? null : accessibleSpaces(app, p.userId);
   // The one that answers in the group first (as for a message's lead), then the others.
-  const ctxs = contextsOfChat(app, p.chatId).filter((c) => c.kind !== "default" && (!allowed || (c.spaceId && allowed.includes(c.spaceId))))
+  // The owner's 关注, and the asker's own: what a member's 关注 learned from his drafts is his.
+  const ctxs = contextsOfChat(app, p.chatId).filter((c) => c.kind !== "default" && (c.userId === OWNER || c.userId === p.userId) && (!allowed || (c.spaceId && allowed.includes(c.spaceId))))
     .sort((a, b) => Number(b.knobs.reply !== "none") - Number(a.knobs.reply !== "none"));
   for (const c of ctxs) {
     const x = await watchExperience(app, c, { text: p.text, askerName: p.askerName, chatId: p.chatId });
@@ -219,7 +237,7 @@ export async function askBrief(app: App, contextId: string, revised: boolean) {
   const c = getContext(app, contextId);
   if (!c?.brief) return null;
   const { buildCard } = await import("./lark-send.ts");
-  return ownerCard(app, c.chats[0] ?? null, buildCard(briefCardSpec(c, revised) as never), "watch-brief", { contextId, at: c.brief.at }, c.conversationId);
+  return personCard(app, c.userId, c.chats[0] ?? null, buildCard(briefCardSpec(c, revised) as never), "watch-brief", { contextId, at: c.brief.at }, c.conversationId);
 }
 
 /** The owner confirmed (maybe edited) the brief, or stopped the 关注. Returns the card to show instead. */
@@ -231,7 +249,7 @@ export async function decideBrief(app: App, p: { contextId: string; at: string }
   if (c.brief?.at !== p.at) return buildCard({ title: "关注说明已经变更", color: "grey", blocks: decidedBlocks({ ...decided, verdict: "这张卡片过期了" }) });
   if (act === "stop") {
     saveContext(app, { id: c.id, kind: c.kind, status: "paused" });
-    audit(app, OWNER, "lark.watch.stop", c.id, {});
+    audit(app, c.userId, "lark.watch.stop", c.id, {});
     return buildCard({ title: `不再关注「${c.name}」`, color: "grey", blocks: decidedBlocks({ ...decided, verdict: "不关注了" }) });
   }
   if (!form) throw new HttpError(400, "没有收到填写的内容");
@@ -243,7 +261,7 @@ export async function decideBrief(app: App, p: { contextId: string; at: string }
     confirmedAt: now(),
   };
   const next = saveContext(app, { id: c.id, kind: c.kind, brief });
-  if (c.conversationId) addMessage(app, c.conversationId, "user", `（本人确认了关注说明）\n${briefText(next)}`, null, { command: true });
+  if (c.conversationId) addMessage(app, c.conversationId, "user", `（${whose(app, c)}确认了关注说明）\n${briefText(next)}`, null, { command: true });
   return buildCard({
     title: `按这个关注「${c.name}」`,
     color: "green",
@@ -283,9 +301,12 @@ export function claimReply(app: App, c: ListenContext, replyTo: string | undefin
   return null;
 }
 
-/** The reply goes as a draft whatever the mode: the 关注 is on drafts, or it answers something put to the owner and `ownerAsks` says draft. */
+/**
+ * The reply goes as a draft whatever the mode: the 关注 is on drafts, it answers something put to the owner
+ * and `ownerAsks` says draft, or it is a member's 关注 (his replies always go to him first: listen-member.ts).
+ */
 export function mustDraft(app: App, c: ListenContext, replyTo: string | undefined) {
-  if (c.knobs.reply !== "auto") return true;
+  if (c.knobs.reply !== "auto" || c.userId !== OWNER) return true;
   return c.knobs.ownerAsks === "draft" && !!askOf(app, c, replyTo)?.toOwner;
 }
 
@@ -309,7 +330,7 @@ export async function draftWatchReply(app: App, d: { contextId: string; chatId: 
     ],
   });
   const payload: WatchDraft = { ...d, caseId, draft: text, ask };
-  await ownerCard(app, d.chatId, card, "watch-draft", payload as never, c.conversationId, d.runId);
+  await personCard(app, c.userId, d.chatId, card, "watch-draft", payload as never, c.conversationId, d.runId);
 }
 
 /** Drafts sent unchanged since the last correction or the last time the owner was asked. */
@@ -335,13 +356,14 @@ export async function decideWatchDraft(app: App, p: WatchDraft, act: string, edi
     const reason = act.slice(5) || null;
     decideCase(app, p.caseId, "dropped", { reason });
     const why = reason && reason in WATCH_DROP_REASONS ? WATCH_DROP_REASONS[reason as DropReason] : "";
-    if (conv) addMessage(app, conv, "user", `（本人没发这条草稿${why ? `：${why}` : ""}）\n${truncate(p.draft, 400)}`, null, { command: true });
+    if (conv) addMessage(app, conv, "user", `（${c ? whose(app, c) : "本人"}没发这条草稿${why ? `：${why}` : ""}）\n${truncate(p.draft, 400)}`, null, { command: true });
     return buildCard({ title: "没有发", color: "grey", blocks: [{ markdown: truncate(p.draft, 1500) }, ...decidedBlocks({ ...decided, verdict: why ? `决定不发（${why}）` : "决定不发" })] });
   }
   const unchanged = text === p.draft.trim();
   const sent = await deliverLark({ ...p.target, runId: p.runId, conversationId: conv }, unchanged ? p.content : withText(p.content, text), p.delivery);
   decideCase(app, p.caseId, unchanged ? "sent" : "edited", { final: unchanged ? null : text, replyId: sent.messageId });
-  if (conv) addMessage(app, conv, "user", unchanged ? "（本人确认，草稿已发出）" : `（本人改过后发出）\n${truncate(text, 400)}`, null, { command: true });
+  const by_ = c ? whose(app, c) : "本人";
+  if (conv) addMessage(app, conv, "user", unchanged ? `（${by_}确认，草稿已发出）` : `（${by_}改过后发出）\n${truncate(text, 400)}`, null, { command: true });
   if (unchanged && c) await maybeAskPromotion(app, c.id).catch((e) => console.warn(`[omem] 关注回复升档询问失败：${(e as Error).message}`));
   return buildCard({ title: "已发送", color: "green", blocks: [{ markdown: truncate(text, 1500) }, ...decidedBlocks({ ...decided, verdict: unchanged ? "确认发送" : "改过后发送" })] });
 }
@@ -349,7 +371,8 @@ export async function decideWatchDraft(app: App, p: WatchDraft, act: string, edi
 /** Enough drafts sent as they were: ask once whether this 关注's replies may go out by themselves. */
 export async function maybeAskPromotion(app: App, contextId: string) {
   const c = getContext(app, contextId);
-  if (!c || c.knobs.reply !== "draft" || streak(app, c) < c.knobs.promoteAfter) return false;
+  // A member's 关注 stays on drafts (listen-member.ts): nothing to promote it to.
+  if (!c || c.userId !== OWNER || c.knobs.reply !== "draft" || streak(app, c) < c.knobs.promoteAfter) return false;
   if (!c.knobs.wantsAuto && c.knobs.promoteAskedAt && Date.now() - Date.parse(c.knobs.promoteAskedAt) < ASK_AGAIN_MS) return false;
   saveContext(app, { id: c.id, kind: c.kind, knobs: { promoteAskedAt: now() } });
   const { buildCard } = await import("./lark-send.ts");
@@ -371,6 +394,7 @@ export async function decidePromotion(app: App, p: { contextId: string }, act: s
   const c = getContext(app, p.contextId);
   const decided = { by, at: now(), timeZone: app.config.timezone };
   if (!c) return buildCard({ title: "已经不关注了", color: "grey", blocks: decidedBlocks({ ...decided, verdict: "这张卡片过期了" }) });
+  if (c.userId !== OWNER) return buildCard({ title: "成员的关注回复只出草稿", color: "grey", blocks: decidedBlocks({ ...decided, verdict: "这张卡片过期了" }) });
   const auto = act === "auto";
   saveContext(app, { id: c.id, kind: c.kind, knobs: { reply: auto ? "auto" : "draft", wantsAuto: false, promoteAskedAt: now() } });
   audit(app, OWNER, "lark.watch.reply", c.id, { reply: auto ? "auto" : "draft" });
@@ -386,8 +410,8 @@ export async function dislikedWatchReply(app: App, messageId: string) {
   decideCase(app, row.id, "disliked");
   if (c.knobs.reply !== "auto") return;
   saveContext(app, { id: c.id, kind: c.kind, knobs: { reply: "draft", promoteAskedAt: now() } });
-  audit(app, OWNER, "lark.watch.reply", c.id, { reply: "draft", messageId });
-  notify(app, { title: `关注「${c.name}」的回复改回先给你看`, body: `你对一条自动发出的回复表示了不满意：${truncate(row.final ?? "", 200)}\n之后的回复先作为草稿给你，草稿卡片上可以选为什么不发。`, urgency: "later" });
+  audit(app, c.userId, "lark.watch.reply", c.id, { reply: "draft", messageId });
+  notify(app, { userId: c.userId, title: `关注「${c.name}」的回复改回先给你看`, body: `你对一条自动发出的回复表示了不满意：${truncate(row.final ?? "", 200)}\n之后的回复先作为草稿给你，草稿卡片上可以选为什么不发。`, urgency: "later" });
 }
 
 /** A reply a 关注 posted by itself, kept for the dislike above and for its cases. */

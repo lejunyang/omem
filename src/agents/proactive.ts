@@ -3,6 +3,7 @@ import { all, one } from "../core/db.ts";
 import { json, localStamp, truncate } from "../core/util.ts";
 import { casesText, NOT_MEETING, type CaseLite } from "../channels/listen-cases.ts";
 import { listContexts, type ListenContext } from "../channels/listen.ts";
+import { OWNER } from "../core/users.ts";
 import { CASE_REASONS, creatorLabel } from "../items/auto-cases.ts";
 import { changeOf, describeChange, listMetrics, metricPoints, type Metric } from "../data/metrics.ts";
 import { listRules, type Firing } from "../rules/store.ts";
@@ -66,7 +67,8 @@ function summaryOf(app: App, c: ListenContext, since: string) {
  * on one line. `fresh`: how many 关注 had anything new.
  */
 export function listenDigest(app: App, since: string, opts: { examples?: number; summaryChars?: number; knobs?: boolean; when?: string } = {}) {
-  const live = listContexts(app, { activeOnly: true });
+  // The owner's own 关注: a member's are his (channels/listen-member.ts).
+  const live = listContexts(app, { activeOnly: true, userId: OWNER });
   const blocks: string[] = [];
   const quiet: string[] = [];
   for (const c of live) {
@@ -177,7 +179,7 @@ export function flaggedMetrics(app: App, since: string): { metric: Metric; line:
 /** What the owner works on, and which items already have a 关注 or metrics: for proposing either where one is missing. */
 export function coverageText(app: App, workState: string) {
   if (!workState) return "";
-  const items = listContexts(app, { kind: "item", activeOnly: true }).filter((c) => c.itemId);
+  const items = listContexts(app, { kind: "item", activeOnly: true, userId: OWNER }).filter((c) => c.itemId);
   const metricItems = new Map<string, number>();
   for (const m of listMetrics(app, { activeOnly: true })) if (m.itemId) metricItems.set(m.itemId, (metricItems.get(m.itemId) ?? 0) + 1);
   const title = (id: string) => one<{ title: string }>(app.db, "select title from items where id = ?", id)?.title ?? "";
