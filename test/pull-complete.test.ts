@@ -93,7 +93,9 @@ describe("complete portable pulls", () => {
       // Who can see what in Feishu (auth/lark-readers-sync.ts): kept up by this device's own background listing.
       "lark_chat_members", "lark_chat_member_sync", "lark_doc_public",
       // Which copy of a group this device's 整理 read each message through (sources/chat-copies.ts): with its ingest cursors.
-      "chat_reads"]);
+      "chat_reads",
+      // PostgreSQL ranking metadata and rebuilding cursors belong to this device.
+      "text_index_state"]);
     const covered = new Set(["spaces", "sources", "lark_people", ...pullTables.map((t) => t.name)]);
     const tables = all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%_fts%' and name not like 'memory_fts%'");
     expect(tables.map((t) => t.name).filter((n) => !derived.has(n) && !device.has(n) && !covered.has(n))).toEqual([]);

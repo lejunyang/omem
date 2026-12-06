@@ -1,3 +1,4 @@
+import { postgresTextStatus, postgresTextStatusLine } from "../search/postgres-text-status.ts";
 import { recordIncident } from "./incidents.ts";
 import { emitTelemetry } from "../plugins/telemetry.ts";
 import { cleanupIncidents } from "./incidents.ts";
@@ -390,7 +391,8 @@ export function judgeRunSetup(app: App, now = Date.now()): Verdict {
 
 export function judgeSqlDriver(app: App): Verdict {
   const status = driverStatus(app.config, app.home);
-  return { kind: "sql-driver", bad: !!status && !status.ready, title: "PostgreSQL 驱动依赖未就绪", body: status ? `${status.message}。${POSTGRES_DEVELOPMENT}` : "" };
+  const ranking = postgresTextStatus(app);
+  return { kind: "sql-driver", bad: !!status && !status.ready || !!ranking?.selection.fallback, title: ranking?.selection.fallback ? "PostgreSQL 全文排序已回退" : "PostgreSQL 驱动依赖未就绪", body: ranking?.selection.fallback ? postgresTextStatusLine(app)! : status ? `${status.message}。${POSTGRES_DEVELOPMENT}` : "" };
 }
 
 const LINK = "#/insights?tab=omem&health=1";
@@ -514,6 +516,7 @@ export function healthReport(app: App, now = Date.now()) {
     days,
     sources: stallSources(app, 24, now),
     searchStages: searchStages(app, 24, now),
+    postgresTextRanking: postgresTextStatus(app),
     memory: { mainRssMb: mem.main.rssMb, heapUsedMb: mem.main.heapUsedMb, heapShare: Math.round(mem.heapShare * 100) / 100, searchRssMb: mem.search.rssMb, lanes: mem.search.lanes, availableShare: mem.availableShare === null ? null : Math.round(mem.availableShare * 100) / 100 },
     thresholds: { badHours: BAD_HOURS, timesUsual: TIMES_USUAL, minStalls: MIN_STALLS, stallMsBad: STALL_MS_BAD, p99BadMs: P99_BAD_MS, minSlowSearches: MIN_SLOW_SEARCHES, slowSearchMs: SLOW_SEARCH_MS },
   };
@@ -524,12 +527,13 @@ export function healthLines(app: App, now = Date.now()): string[] {
   const open = loadAlerts(app);
   const titles = Object.values(open).map((a) => one<{ title: string }>(app.db, "select title from notifications where id = ?", a!.id)?.title).filter(Boolean) as string[];
   const [prev, cur] = healthSeries(app, { hours: 2, now });
-  if (!titles.length && !prev.searches && !prev.stalls && !cur.searches && !cur.stalls && !prev.mainRssMb && !cur.mainRssMb) return ["服务状态：还没有记录（服务启动后每 5 分钟记一次）"];
+  if (!titles.length && !prev.searches && !prev.stalls && !cur.searches && !cur.stalls && !prev.mainRssMb && !cur.mainRssMb) return ["服务状态：还没有记录（服务启动后每 5 分钟记一次）", ...[postgresTextStatusLine(app)].filter((s): s is string => !!s)];
   const h = { stalls: prev.stalls + cur.stalls, stallMs: prev.stallMs + cur.stallMs, slow: prev.slow + cur.slow, searches: prev.searches + cur.searches };
   const top = stallSources(app, 2, now)[0];
   return [
     `服务状态：${titles.length ? `有问题：${titles.join("；")}` : "正常"}`,
     `  最近两小时：主线程卡了 ${h.stalls} 次（合计 ${seconds(h.stallMs)}），检索 ${h.searches} 次、其中慢的 ${h.slow} 次${top ? `；卡得最多的是「${top.label}」` : ""}`,
+    ...[postgresTextStatusLine(app)].filter((s): s is string => !!s),
     "  走势和明细：网页 数据 → omem 自己 → 服务状态，或 omem diag",
   ];
 }

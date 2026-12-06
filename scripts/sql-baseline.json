@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 664,
+      "count": 672,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -207,6 +207,7 @@
         "src/core/space-candidates.ts": 1,
         "src/core/spaces.ts": 4,
         "src/core/sql-driver/index.ts": 4,
+        "src/core/sql-driver/setup.ts": 2,
         "src/core/sqlite-file.ts": 1,
         "src/core/storage-scan.ts": 3,
         "src/core/users.ts": 1,
@@ -278,8 +279,11 @@
         "src/search/browser-context-worker.ts": 1,
         "src/search/embedding-index.ts": 7,
         "src/search/embeddings.ts": 4,
-        "src/search/postgres-bm25-text-index.ts": 16,
-        "src/search/postgres-text-index.ts": 6,
+        "src/search/postgres-bm25-text-index.ts": 13,
+        "src/search/postgres-pg-textsearch-index.ts": 4,
+        "src/search/postgres-text-index.ts": 4,
+        "src/search/postgres-text-read.ts": 2,
+        "src/search/postgres-text-switch.ts": 5,
         "src/search/present.ts": 4,
         "src/search/read-process.ts": 1,
         "src/search/read-worker.ts": 2,
@@ -1029,8 +1033,9 @@
       }
     },
     "bm25": {
-      "count": 1,
+      "count": 2,
       "files": {
+        "src/search/postgres-pg-textsearch-schema.ts": 1,
         "src/search/sqlite-text-index.ts": 1
       }
     },
@@ -1182,7 +1187,7 @@
       }
     },
     "on conflict": {
-      "count": 239,
+      "count": 242,
       "files": {
         "src/agents/accounts.ts": 2,
         "src/agents/approval-ladder.ts": 2,
@@ -1309,8 +1314,11 @@
         "src/rules/run-as.ts": 1,
         "src/rules/store.ts": 1,
         "src/search/asks-backfill.ts": 1,
+        "src/search/postgres-bm25-schema.ts": 1,
         "src/search/postgres-bm25-text-index.ts": 1,
+        "src/search/postgres-pg-textsearch-index.ts": 1,
         "src/search/postgres-text-index.ts": 1,
+        "src/search/postgres-text-switch.ts": 1,
         "src/search/vectors.ts": 2,
         "src/server/http.ts": 1,
         "src/situations/chat.ts": 1,
@@ -1550,7 +1558,7 @@
       }
     },
     "other-sqlite": {
-      "count": 105,
+      "count": 103,
       "files": {
         "src/agents/agent-skills.ts": 1,
         "src/agents/cloud-probe.ts": 1,
@@ -1591,8 +1599,7 @@
         "src/plugins/process-hooks.ts": 1,
         "src/search/embedding-index.ts": 3,
         "src/search/embeddings.ts": 1,
-        "src/search/postgres-bm25-text-index.ts": 2,
-        "src/search/postgres-text-index.ts": 2,
+        "src/search/postgres-text-read.ts": 2,
         "src/sources/cites.ts": 1,
         "src/sources/duplicates.ts": 2,
         "src/sources/store.ts": 2,

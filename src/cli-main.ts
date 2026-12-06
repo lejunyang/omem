@@ -2077,7 +2077,7 @@ program
     const setup = await import("./setup.ts");
     if (component === "database") {
       try {
-        const ready = await setup.setupDatabaseSection(app.config, app.home, o);
+        const ready = await setup.setupDatabaseSection(app.config, app.home, { ...o, app });
         if (!o.check || o.installDriver || o.backend) saveConfig(app.config, app.home);
         if (o.check && !ready) process.exitCode = 1;
       }

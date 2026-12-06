@@ -6,6 +6,7 @@ import { join } from "node:path";
 export const databaseSchema = z.object({
   backend: z.enum(["sqlite", "postgres"]).default("sqlite"),
   postgres: z.object({
+    textRanking: z.enum(["auto", "ts_rank", "bm25", "pg_textsearch"]).default("auto"),
     connectionString: z.string().refine(value => {
       try { const url = new URL(value); return ["postgres:", "postgresql:"].includes(url.protocol) && !url.password && !url.searchParams.has("password"); }
       catch { return false; }
@@ -22,7 +23,7 @@ export const databaseSchema = z.object({
   }).strict().optional(),
 }).strict().default({ backend: "sqlite" });
 export type DatabaseConfig = z.infer<typeof databaseSchema>;
-export type PostgresOptions = Omit<NonNullable<DatabaseConfig["postgres"]>, "deadlineMillis" | "passwordEnv" | "connectionTimeoutMillis"> & { password?: string; connectionTimeoutMillis?: number };
+export type PostgresOptions = Omit<NonNullable<DatabaseConfig["postgres"]>, "deadlineMillis" | "passwordEnv" | "connectionTimeoutMillis" | "textRanking"> & { password?: string; connectionTimeoutMillis?: number };
 
 export function databaseSelection(config: DatabaseConfig, env: NodeJS.ProcessEnv = process.env): DatabaseConfig {
   const backend = env.OMEM_DATABASE_BACKEND;
@@ -30,7 +31,7 @@ export function databaseSelection(config: DatabaseConfig, env: NodeJS.ProcessEnv
   return backend ? { ...config, backend: backend as "sqlite" | "postgres" } : config;
 }
 export function postgresOptions(config: DatabaseConfig, home: string, env: NodeJS.ProcessEnv = process.env): { connection: PostgresOptions; deadlineMillis: number } {
-  const { deadlineMillis, passwordEnv, ...connection } = databaseSchema.parse({ backend: "postgres", postgres: config.postgres ?? {} }).postgres!;
+  const { deadlineMillis, passwordEnv, textRanking: _textRanking, ...connection } = databaseSchema.parse({ backend: "postgres", postgres: config.postgres ?? {} }).postgres!;
   const file = join(home, "secrets", "postgres.json");
   let password = env[passwordEnv];
   if (password === undefined) {
