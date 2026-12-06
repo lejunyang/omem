@@ -1,5 +1,24 @@
 # PostgreSQL 同数据只读差分回归
 
+## 第四轮：列形状和 JSON 规则复验（2026-12-06）
+
+原四文件重新录制并回放：58 份快照、99 条范围内不同 SQL、1,379 次范围内调用，用时 86.8 秒。三类列形状差异均为 0，原三处 JSON 值差异也为 0。当前回放脚本对驼峰 JSON 聚合字段仍按小写构造包装查询，造成 54 次 `missing-column`；需随写差分一起更新字段映射，再核对扩大后的结果。
+
+| 结果 | 第三轮 | 列规则复验 |
+| --- | ---: | ---: |
+| 一样 | 790 | 1,297 |
+| 只有类型表示不同 | 28 | 28 |
+| 列形状不同 | 557 | 0 |
+| JSON 实际值不同 | 3 | 0 |
+| PG 执行错误 | 0 | 54 |
+| 范围外 | 58 | 58 |
+
+列规则和 JSON 边界另由 `test/sql-shape.test.ts` 在真实双库比较。覆盖 USING/NATURAL 合并列、FULL JOIN 未匹配行、CTE 显式列名、递归 CTE、子查询重复列、无别名子查询、视图、显式 rowid、数值文本比较、空数组/对象聚合与 DISTINCT 的首次出现顺序。
+
+以下保留第三轮的实测范围、规则覆盖和诊断，扩大回放及写操作结果另行补齐。
+
+第四轮列规则验证：`npm run typecheck` 通过；`npx vitest run test/sql-*.test.ts test/db-entry*.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2` 覆盖 21 个文件、276 个用例，275 通过，1 个词法断言失败。修正后 `npx vitest run test/sql-dialect.test.ts --maxWorkers=2` 的 77 个用例全部通过。列形状、JSON 与 PG 检查的三文件复验通过 103 个用例，剩下的是同一个已修正断言。`node scripts/sql-inventory.ts --check` 和 `node scripts/sql-pg-check.ts` 通过；`npx tsc -p tsconfig.build.json` 与 `npm pack --dry-run --json` 核对包内静态元数据。
+
 日期：2026-12-05（UTC）。测试：`test/miss-scout.test.ts`、`test/pending.test.ts`、`test/rules.test.ts`、`test/sql-pg-diff-cases.test.ts`。快照 58 份，用时 86.5 秒。不同的范围内读查询 98 条，读候选 1436 次，实际回放 1378 次。
 
 同一份测试结束前快照导入 PostgreSQL，SQLite 也在该快照重新执行原语句与原参数。调用时录下的结果摘要供排查时点变化；不把测试中的中间状态当作终态快照的基准。每条回放都只读，写调用只录影响行数。

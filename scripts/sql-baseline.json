@@ -1330,13 +1330,14 @@
       }
     },
     "returning": {
-      "count": 9,
+      "count": 10,
       "files": {
         "src/agents/asks.ts": 1,
         "src/agents/long-tasks.ts": 1,
         "src/agents/review-fix.ts": 1,
         "src/browser/watch-results.ts": 1,
         "src/core/sql-dialect/lexer.ts": 1,
+        "src/core/sql-dialect/shape.ts": 1,
         "src/data/http.ts": 1,
         "src/items/providers.ts": 1,
         "src/mocks/store.ts": 1,
@@ -1504,7 +1505,7 @@
       }
     },
     "indexed by": {
-      "count": 64,
+      "count": 65,
       "files": {
         "src/agents/code-auto-follow.ts": 1,
         "src/agents/credentials.ts": 2,
@@ -1518,6 +1519,7 @@
         "src/core/notify-outcome.ts": 1,
         "src/core/sql-dialect/index.ts": 1,
         "src/core/sql-dialect/lexer.ts": 1,
+        "src/core/sql-dialect/shape.ts": 1,
         "src/evals/pairing.ts": 1,
         "src/insights/insights.ts": 2,
         "src/insights/pairing.ts": 1,

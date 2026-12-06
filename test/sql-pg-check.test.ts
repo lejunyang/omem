@@ -76,7 +76,7 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
       ];
       const results = await checkEntries(pg, [...sql, ...additionalRules.map(r => r.sql)].map(s => entry(s)), schema);
       const categories = results.map(r => r.category);
-      expect(categories.slice(0, 4)).toEqual(["placeholders", "placeholders", "translated", "translated"]);
+      expect(categories.slice(0, 4)).toEqual(["placeholders", "translated", "translated", "translated"]);
       expect(categories.slice(4, 15).every(c => c === "semantic")).toBe(true);
       expect(categories[15]).toBe("translated"); expect(categories[16]).toBe("semantic");
       expect(results[18].category).toBe("semantic"); expect(results[19].category).toBe("semantic");
@@ -92,7 +92,7 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
       const extra = await checkEntries(pg, [entry("select * from t where t match ?"), entry("create trigger t after insert on things begin select 1; end"), entry("select ${…}", false)], schema);
       expect(extra.map(r => r.reason)).toEqual(["全文检索", "触发器", "动态拼接"]);
       const ordinary = await checkEntries(pg, [entry("select 1 as trigger"), entry("drop trigger old_trigger")], schema);
-      expect(ordinary.map(r => r.category)).toEqual(["placeholders", "out-of-scope"]);
+      expect(ordinary.map(r => r.category)).toEqual(["translated", "out-of-scope"]);
       // A few actual executions verify that compatibility helpers are implementations, not compile stubs.
       vi.stubEnv("PGHOSTADDR", "198.51.100.1");
       let values;
