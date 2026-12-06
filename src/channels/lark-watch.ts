@@ -11,6 +11,10 @@ import { chatListened, contextOfConversation, contextsOfChat, expireContexts, LI
 import { briefText, lessonsText } from "./watch-trial.ts";
 import { followProblemMessages, problemsText } from "./listen-problems.ts";
 import { HANDLERS, noteYield } from "../core/handling.ts";
+import { accessibleSpaces, OWNER, personalSpaceId } from "../core/users.ts";
+import { queuedInLane } from "../agents/runs.ts";
+import { listenRunInput, memberRunBlock, noteSkip, personOf, stillReads, type Person } from "./listen-member.ts";
+import { needsTriage, queueTriage } from "./listen-triage.ts";
 
 /**
  * Feishu messages of the groups 「关注」 read (channels/listen.ts). Messages arrive from the bot (real
@@ -28,11 +32,12 @@ export const SYSTEM_SPEAKER = "系统消息";
 
 export type ChatMessage = { id: string; time: string; sender: string; senderId?: string; text: string; topicId?: string; mentions?: string[] };
 
-type Who = { ownerOpenId?: string; botOpenId?: string | null; ownerName?: string };
+/** Whom a 关注 reads messages for (the owner, or the member whose 关注 it is: listen-member.ts personOf), and the bot. */
+type Who = { person: Person; botOpenId?: string | null };
 
 function mentioned(m: ChatMessage, who: Who) {
   const ids = m.mentions ?? [];
-  return (!!who.ownerOpenId && ids.includes(who.ownerOpenId)) || (!!who.botOpenId && ids.includes(who.botOpenId)) || (!!who.ownerName && m.text.includes(`@${who.ownerName}`));
+  return who.person.ids.some((id) => ids.includes(id)) || (!!who.botOpenId && ids.includes(who.botOpenId)) || (!!who.person.name && m.text.includes(`@${who.person.name}`));
 }
 
 /** When a message was sent, in ms (the bot gives ms as a string, capture may give ISO or seconds); null when unknown. */
@@ -49,7 +54,7 @@ function sentMs(t: string | undefined) {
 /** Who a message is for, as the handler should read it: the owner (theirs to answer or decide), someone else, or nobody in particular. */
 function addressee(m: ChatMessage, who: Who) {
   const ids = m.mentions ?? [];
-  if (who.ownerOpenId && ids.includes(who.ownerOpenId)) return "，@了本人";
+  if (who.person.ids.some((id) => ids.includes(id))) return who.person.owner ? "，@了本人" : `，@了${who.person.label}`;
   if (ids.some((id) => id !== who.botOpenId)) return "，@了别人";
   return "";
 }
@@ -70,7 +75,31 @@ function takes(c: ListenContext, m: ChatMessage, who: Who, at: number | null) {
   return true;
 }
 
-/** Hand new messages of a group to the 关注 reading it. Returns how many messages were handed over. */
+/**
+ * A member's 关注 reads a group only while he may still watch it and still reads it, and its runs only
+ * while one of his AI account sources can take one and his daily cap has room (listen-member.ts). A
+ * batch already queued in its conversation takes more messages at no cost. Why not is kept for his page.
+ */
+function memberMayTake(app: App, c: ListenContext, chatId: string) {
+  if (c.userId === OWNER) return true;
+  if (!stillReads(app, c.userId, chatId)) {
+    noteSkip(app, c.userId, `关注「${c.name}」：你已经不在群 ${chatId} 里，也没有采集它`);
+    return false;
+  }
+  const joining = !!c.conversationId && !!queuedInLane(app, c.conversationId, "ask");
+  const block = memberRunBlock(app, c, { joining });
+  if (block) noteSkip(app, c.userId, `关注「${c.name}」：${block}`);
+  return !block;
+}
+
+/**
+ * Hand new messages of a group to the 关注 reading it. Returns how many messages were handed over.
+ *
+ * Each 关注 reads them for its own person: what @s the owner counts as addressed for the owner's, what @s
+ * the member for his. When the 关注 that take a message belong to more than one person, the message is
+ * stored in each conversation and the group's batch goes to one triage (listen-triage.ts) that tells
+ * which of them handle it; one person's 关注 alone go on as before.
+ */
 export async function routeWatchedMessages(app: App, chatId: string, chatName: string, messages: ChatMessage[], opts: { botOpenId?: string | null; ownerId?: string } = {}) {
   // A problem 有人找你 is following here (listen-problems.ts): its follow-up looks at the new messages a while later.
   followProblemMessages(app, chatId, messages, opts);
@@ -81,7 +110,13 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
   const ctxs = contextsOfChat(app, chatId).filter((c) => c.kind !== "item" || c.knobs.reply !== "none");
   if (!ctxs.length) return 0;
   // Capture (lark-cli) sees people with its own ids: the owner as capture knows them.
-  const who = { ownerOpenId: opts.ownerId ?? app.config.lark.ownerOpenId, botOpenId: opts.botOpenId };
+  const ownerIds = [opts.ownerId, app.config.lark.ownerOpenId];
+  const people = new Map<string, Who>();
+  const whoOf = (c: ListenContext) => {
+    let w = people.get(c.userId);
+    if (!w) people.set(c.userId, (w = { person: personOf(app, c.userId, ownerIds), botOpenId: opts.botOpenId }));
+    return w;
+  };
   const origins = messageSourceSpaces(app, messages.map(m => ({ id: m.id, chatId })));
   let n = 0;
   for (const [index, m] of messages.entries()) {
@@ -94,23 +129,32 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
     // Never react to our own posts (the bot's open_id in real time, its app id when captured).
     if (m.senderId && (m.senderId === opts.botOpenId || m.senderId === app.config.lark.appId)) continue;
     const at = sentMs(m.time);
-    const takers = ctxs.filter((c) => takes(c, m, who, at));
+    const takers = ctxs.filter((c) => takes(c, m, whoOf(c), at) && memberMayTake(app, c, chatId));
     if (!takers.length) continue;
     const lead = takers.find((c) => c.knobs.reply !== "none");
     // No 关注 here replies (only reading ones): “someone looks for you” still handles what is for the owner.
     run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,at) values('lark',?,?,?)", m.id, lead ? lead.id : `read:${takers[0].id}`, now());
-    const addressed = mentioned(m, who);
-    const to = addressee(m, who);
+    const joint = needsTriage(takers);
+    const toTriage: { contextId: string; messageId: string }[] = [];
+    let triageMs = Infinity;
+    let anyAddressed = false;
     const before = at !== null && at < Date.parse(takers[0].since);
     for (const c of takers) {
       if (!c.conversationId) continue;
       // A rule already handed this message to this 关注 (rules/actions.ts, action `context`).
       if (one(app.db, "select 1 from handled_messages where channel = ? and message_id = ?", `listen:${c.id}`, m.id)) continue;
+      const who = whoOf(c);
+      const addressed = mentioned(m, who);
+      anyAddressed ||= addressed;
+      const to = addressee(m, who);
       const batch = c.knobs.batchMinutes * 60_000;
+      const mergeMs = addressed ? Math.min(batch, MENTION_MS) : batch;
       const others = takers.filter((x) => x.id !== c.id).map((x) => x.name);
       const r = await receive(app, {
         conversationId: c.conversationId,
         channel: LISTEN_CHANNEL,
+        // His own 关注 runs as him: his spaces, his AI account sources, his cap (listen-member.ts).
+        userId: c.userId,
         // Never empty: a message without a speaker reads as the owner's own words (the batch would skip the screening and could not stay quiet).
         speaker: m.sender || SYSTEM_SPEAKER,
         text: `${m.text}
@@ -119,22 +163,30 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
         meta: {
           chatId,
           sourceSpaces: origins[index],
-          // Addressed to the owner or the bot: never screened out (prefilterBatch).
+          // Addressed to the 关注's person or the bot: never screened out (prefilterBatch).
           ...(addressed ? { addressed: true } : {}),
-          ...(to === "，@了本人" ? { toOwner: true } : {}),
+          ...(to && who.person.ids.some((id) => (m.mentions ?? []).includes(id)) ? { toOwner: true } : {}),
           ...(before ? { backlog: true } : {}),
           ...(lead && lead.id !== c.id ? { lead: lead.id, leadName: lead.name } : {}),
           ...(others.length ? { alsoIn: others } : {}),
         },
-        mergeMs: addressed ? Math.min(batch, MENTION_MS) : batch,
+        mergeMs,
         // A busy group must not keep pushing the batch back: the window starts with its first message.
         fixedWindow: true,
+        ...(joint ? { hold: true as const } : { runInput: listenRunInput(app, c.userId) }),
       });
-      if (r.runId && c.id === takers[0].id) run(app.db, "update handled_messages set run_id = ? where channel = 'lark' and message_id = ?", r.runId, m.id);
+      if (joint && r.messageId) {
+        toTriage.push({ contextId: c.id, messageId: r.messageId });
+        triageMs = Math.min(triageMs, mergeMs);
+      } else if (r.runId && c.id === takers[0].id) run(app.db, "update handled_messages set run_id = ? where channel = 'lark' and message_id = ?", r.runId, m.id);
+    }
+    if (joint) {
+      const triage = queueTriage(app, { id: chatId, name: chatName }, toTriage, Number.isFinite(triageMs) ? triageMs : 0, takers);
+      if (triage) run(app.db, "update handled_messages set run_id = ? where channel = 'lark' and message_id = ?", triage, m.id);
     }
     // 快速通道: the one 关注 that answers here (or the first reading one) looks first, without waiting for its batch.
     const fast = (lead ?? takers[0]).knobs.firstLook ? (lead ?? takers[0]) : null;
-    if (fast && !before) (await import("./listen-first-look.ts")).queueListenLook(app, fast, { id: chatId, name: chatName }, { id: m.id, text: m.text, sender: m.sender || SYSTEM_SPEAKER, topicId: m.topicId ?? null, at: at ? new Date(at).toISOString() : now() }, { addressed });
+    if (fast && !before) (await import("./listen-first-look.ts")).queueListenLook(app, fast, { id: chatId, name: chatName }, { id: m.id, text: m.text, sender: m.sender || SYSTEM_SPEAKER, topicId: m.topicId ?? null, at: at ? new Date(at).toISOString() : now() }, { addressed: fast ? mentioned(m, whoOf(fast)) : anyAddressed });
     n++;
   }
   return n;
@@ -152,7 +204,7 @@ export function answeredDirectly(app: App, chatId: string, messageId: string) {
 
 /** What the owner wants from a group, for the run that answers someone @-ing the bot there. */
 export function watchPurpose(app: App, chatId: string) {
-  const ctxs = contextsOfChat(app, chatId);
+  const ctxs = contextsOfChat(app, chatId, OWNER);
   if (!ctxs.length) return "";
   const lines = ctxs.map((c) => `「${c.name}」：${c.note ?? "（没有写目的）"}${c.brief ? `\n${briefText(c)}` : ""}`);
   return `本人关注着这个群：\n${lines.join("\n")}\n这条消息 @ 了你，由你在这里回答，关注那一路不再处理它；群里别的消息仍由那一路看。`;
@@ -163,7 +215,7 @@ export { inviteOwnBot } from "./lark-invite.ts";
 
 /** Groups that a 关注 reads, for the rules page (each place 关注, by its first group). */
 export function listWatches(app: App) {
-  return listContexts(app, { kind: "place", activeOnly: true }).map((c) => ({
+  return listContexts(app, { kind: "place", activeOnly: true, userId: OWNER }).map((c) => ({
     contextId: c.id,
     chatId: c.chats[0],
     chats: c.chats,
@@ -202,6 +254,8 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
   if (!ctx) return null;
   const limit = batch.some((m) => m.meta.addressed) ? null : watchBatchLimit(app, ctx, conversationId);
   if (limit) return limit;
+  // The group's triage already picked these for this 关注 (listen-triage.ts): not screened a second time.
+  if (batch.length && batch.every((m) => m.meta.triaged)) return null;
   if (ctx.knobs.listen !== "relevant" || !(ctx.knobs.prefilter ?? app.config.lark.watchPrefilter !== false)) return null;
   if (batch.some((m) => m.meta.addressed)) return null;
   const { decisionReady } = await import("../core/decision.ts");
@@ -228,7 +282,8 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
       本人对回复的决定: lessonsText(app, ctx, 8) || "（还没有）",
       本人在这里的指示: owner.map((m) => m.text.slice(0, 400)).join("\n") || "（无）",
       管这些群的规则: ctx.chats.map((c) => rulesNaming(app, c, null)).filter(Boolean).join("\n") || "（无）",
-      ...ownerContextParts(app, { chatId: ctx.chats[0] }),
+      // How the owner uses this group: only for the owner's own 关注 (a member's reads for him).
+      ...(ctx.userId === OWNER ? ownerContextParts(app, { chatId: ctx.chats[0] }) : {}),
       相关的记忆: (await memoriesFor(app, `${ctx.name} ${ctx.note ?? ""}\n${batchText}`.slice(0, 2000), ctx, batch)) || "（无）",
       之前的摘要: t?.summary || "（无）",
       最近的处理: said.map((m) => m.text.slice(0, 400)).join("\n---\n") || "（无）",
@@ -253,12 +308,16 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
   }
 }
 
-/** The owner's memories closest to the groups and the batch (instructions and lessons included), a few lines. */
-export async function memoriesFor(app: App, text: string, { spaceId }: Pick<ListenContext, "spaceId">, batch: { meta: Record<string, unknown> }[], limit = 5) {
+/**
+ * The memories of the 关注's person (the owner, or the member whose 关注 it is) closest to the groups and
+ * the batch (instructions and lessons included), a few lines: his personal space and the 关注's space.
+ */
+export async function memoriesFor(app: App, text: string, { spaceId, userId = OWNER }: Pick<ListenContext, "spaceId"> & { userId?: string }, batch: { meta: Record<string, unknown> }[], limit = 5) {
   try {
     const { nearMemories } = await import("../memory/passive.ts");
     const sourceSpaces = app.config.embeddings.provider.startsWith("plugin:") ? watchSourceSpaces(app, spaceId, batch) : undefined;
-    const hits = await nearMemories(app, { text, sourceSpaces, spaces: [...new Set(["personal", ...(spaceId ? [spaceId] : [])])], userId: "owner", threshold: app.config.memory.passive.threshold, limit });
+    const spaces = [...new Set([personalSpaceId(userId), ...(spaceId && (accessibleSpaces(app, userId)?.includes(spaceId) ?? true) ? [spaceId] : [])])];
+    const hits = await nearMemories(app, { text, sourceSpaces, spaces, userId, threshold: app.config.memory.passive.threshold, limit });
     return hits.map(({ memory: m }) => `- ${m.subject ? `${m.subject}：` : ""}${m.content.replace(/\s+/g, " ").slice(0, 300)}`).join("\n");
   } catch {
     return "";
@@ -328,7 +387,7 @@ export async function seedContext(app: App, c: ListenContext) {
  */
 export async function watchChat(app: App, chatId: string, w: { spec: string; on: "all" | "mention" | "keyword"; pattern?: string; reply: "none" | "draft" | "auto"; note?: string }) {
   const { saveContext } = await import("./listen.ts");
-  const prev = contextsOfChat(app, chatId).find((c) => c.kind === "place" && c.chats.length === 1);
+  const prev = contextsOfChat(app, chatId, OWNER).find((c) => c.kind === "place" && c.chats.length === 1);
   return saveContext(app, {
     id: prev?.id,
     kind: "place",
@@ -343,7 +402,7 @@ export async function watchChat(app: App, chatId: string, w: { spec: string; on:
 /** Stop the place 关注 of a group (by 关注 id, or every place 关注 with that group). */
 export async function unwatchChat(app: App, idOrChat: string) {
   const { getContext, saveContext } = await import("./listen.ts");
-  const ctxs = idOrChat.startsWith("oc_") ? contextsOfChat(app, idOrChat).filter((c) => c.kind === "place") : [getContext(app, idOrChat)].filter((c): c is ListenContext => !!c);
+  const ctxs = idOrChat.startsWith("oc_") ? contextsOfChat(app, idOrChat, OWNER).filter((c) => c.kind === "place") : [getContext(app, idOrChat)].filter((c): c is ListenContext => !!c && c.userId === OWNER);
   for (const c of ctxs) saveContext(app, { id: c.id, kind: c.kind, status: "paused" });
   return ctxs.length;
 }

@@ -296,6 +296,15 @@ watch(openUser, async (id) => {
     if ((e as { status?: number }).status !== 404) routines.value = { ...routines.value, [u.id]: null };
   }
 });
+// A member's own 关注 (观察自己的群, docs/v2/team-work.md 第 3 节), read-only for the owner: read when their row opens.
+type MemberListens = { allowed: boolean; skipped: { at: string; reason: string } | null; contexts: { id: string; name: string; kind: string; status: string; groups: { name: string }[] }[] };
+const listens = ref<Record<string, MemberListens | null>>({});
+watch(openUser, async (id) => {
+  const u = id ? users.value?.find((x) => x.id === id) : null;
+  if (!u || u.role === "owner" || !isOwner.value || id! in listens.value) return;
+  listens.value = { ...listens.value, [u.id]: await get<MemberListens>(`/api/members/${encodeURIComponent(u.id)}/listen`).catch(() => null) };
+});
+const listenTitle = (l: MemberListens["contexts"][number]) => `${l.status === "active" ? "关注中" : "已暂停"}：${l.groups.map((g) => g.name).join("、") || "还没有群"}`;
 const liveInvites = computed(() => invites.value.filter((i) => !i.revokedAt && !i.usedAt && Date.parse(i.expiresAt) > Date.now()).length);
 /** Names by id, for who a credential is lent to (components/CredentialHolds). */
 const names = computed(() => Object.fromEntries((users.value ?? []).map((u) => [u.id, u.name])));
@@ -472,6 +481,17 @@ onMounted(() => load().catch(fail));
               </span>
             </div>
             <MemberAssistSettings v-if="isOwner && assistFor === u.id && !u.disabledAt" :user="u.id" :user-name="u.name" class="p-assist" @changed="(r) => (routines = { ...routines, [u.id]: r })" />
+            <div v-if="u.role !== 'owner' && isOwner && !u.disabledAt && listens[u.id] !== undefined" class="p-line small">
+              <span class="p-k">关注</span>
+              <span class="chips">
+                <span v-if="listens[u.id] === null" class="muted">读不到</span>
+                <template v-else>
+                  <router-link v-for="l in listens[u.id]!.contexts" :key="l.id" :to="`/listen/${encodeURIComponent(l.id)}`" class="badge" :class="{ accent: l.status === 'active' }" :title="listenTitle(l)">{{ l.name }}</router-link>
+                  <span v-if="!listens[u.id]!.contexts.length" class="muted">{{ listens[u.id]!.allowed ? "他还没有建关注" : "没给“观察自己的群”：在上面的“单独设”里打开观察" }}</span>
+                  <span v-if="listens[u.id]!.skipped" class="warn-text" :title="fmtTime(listens[u.id]!.skipped!.at)">最近一次没处理：{{ listens[u.id]!.skipped!.reason }}</span>
+                </template>
+              </span>
+            </div>
             <div v-if="u.role !== 'owner' && mayManage && !u.disabledAt" class="p-line small">
               <span class="p-k">通知出口</span>
               <span><button type="button" class="link-btn" :aria-expanded="outletsFor === u.id" @click="outletsFor = outletsFor === u.id ? null : u.id">{{ outletsFor === u.id ? "收起" : "查看和设置" }}</button></span>

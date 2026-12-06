@@ -289,6 +289,8 @@ async function contextAction(app: App, rule: Rule, a: Extract<RuleAction, { type
   let c = getContext(app, a.context);
   if (!c || c.kind === "default") throw new HttpError(404, `没有这个关注：${a.context}`);
   if (c.status !== "active" || (c.expiresAt && c.expiresAt <= now())) throw new HttpError(409, `关注「${c.name}」已经停下，没有交过去；要接着交，先在 连接 → 飞书会话 里重新打开它`);
+  // A member's own 关注 (channels/listen-member.ts) is his: the owner's rules do not hand it work.
+  if (c.kind === "place" && c.userId !== OWNER) throw new HttpError(403, `关注「${c.name}」是成员自己的，规则不能交给它`);
   if (c.kind === "situation") {
     const { yielded, ...r } = await (await import("../situations/instances.ts")).routeSituation(app, c, e, rule.id);
     return { action: yielded ? "skip" : "context", ok: true, ...r };
@@ -321,6 +323,9 @@ async function contextAction(app: App, rule: Rule, a: Extract<RuleAction, { type
   const r = await receive(app, {
     conversationId,
     channel: LISTEN_CHANNEL,
+    // The 关注's person: a line's 关注 belongs to the item's person, and runs as him.
+    userId: c.userId,
+    runInput: (await import("../channels/listen-member.ts")).listenRunInput(app, c.userId),
     // Never the owner's own words: a person's message keeps its sender, anything else is the rule's.
     speaker: e.sender?.name || `规则「${rule.name}」`,
     text,

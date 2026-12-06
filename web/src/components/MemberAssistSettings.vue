@@ -106,7 +106,7 @@ const HINT: Record<SwitchKey, string> = {
   today: "要他定的下一步、等他做的事、三天内到期的事。绑了飞书由机器人私聊发，没绑只在工作页看。成员自己能关",
   flowReview: "他事项上的流程走完或停下时，写好的回顾发给他",
   push: "助手自己发起的事项提醒（整理、巡检、事项跟进和收尾、流程、事项汇总）推到他的飞书私聊；不推的照样记在网页的通知里。成员自己能关",
-  listen: "替他看他所在的群和会话。成员的观察还没做好，现在打开只是先记下",
+  listen: "他能在自己的关注页建关注：看他采集的群和机器人也在、他也在的群，用他的身份和上面的 AI 账号来源运行，算进每天的次数；回群里的先拟成草稿私聊给他，他点发送后由机器人发。和能力表里的“观察自己的群”是同一项",
 };
 const ROWS: SwitchKey[] = ["routine", "today", "flowReview", "push", "listen"];
 const selfOff = (key: "push" | "today") => one.value?.self[key] === false;
