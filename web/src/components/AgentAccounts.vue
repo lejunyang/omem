@@ -7,6 +7,8 @@ import { credAnchor, suppliedBy, type Credential } from "../lib/credentials";
 import CredentialList from "./CredentialList.vue";
 import Markdown from "./Markdown.vue";
 import UiSelect from "./UiSelect.vue";
+import QuotaLoad from "./QuotaLoad.vue";
+import type { QuotaView } from "../lib/quota-load";
 
 /**
  * 我的 AI 账号 (docs/v2/agent-accounts.md): the backends a person can log in to with their own
@@ -16,7 +18,7 @@ import UiSelect from "./UiSelect.vue";
  * and out there, not here.
  */
 type Policy = "owner" | "own" | "own-or-other";
-type Quota = { plan: string | null; readAt: string; windows: { name: string; used: number; resetsIn?: string; perDayLeft?: number }[]; avoid?: string; error?: string };
+type Quota = QuotaView & { readAt: string };
 type Method = { id: string; label: string; plugin?: string };
 type Backend = {
   id: string;
@@ -231,6 +233,7 @@ function reveal(kind: string) {
             <span class="spacer" />
             <button class="btn ghost sm" :disabled="!!busy" @click="readQuota(b)">{{ busy === `${b.id}:quota` ? "读取中…" : "重新读取" }}</button>
           </div>
+          <QuotaLoad v-if="b.state === 'logged-in' && b.quota" :quota="b.quota" />
           <span class="muted small">{{ POLICY[b.policy] }}{{ b.methodLabel && b.state !== "none" && !source(b) ? ` · 用${b.methodLabel}登录` : "" }}{{ b.expiresAt && b.state === "logged-in" ? ` · ${fmtTime(b.expiresAt)} 到期，到期前自动续` : "" }}{{ b.checkedAt ? ` · 上次检查 ${fmtTime(b.checkedAt)}` : "" }}</span>
           <div v-if="b.verifyUrl && b.state !== 'logging-in'" class="stack tight login" role="alert">
             <span class="small"><strong>还要你打开一个链接处理。</strong>登录检查没通过，{{ b.name }} 给了这个链接（常见的是账号提供方要求先验证账号）。用登录时的同一个账号打开，处理完点“检查”。</span>

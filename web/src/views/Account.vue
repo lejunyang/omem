@@ -5,6 +5,7 @@ import { del, get, logout, patch, post, put } from "../api";
 import UiSelect from "../components/UiSelect.vue";
 import AssistantsSettings from "../components/AssistantsSettings.vue";
 import AgentAccounts from "../components/AgentAccounts.vue";
+import MyCloudLevels from "../components/MyCloudLevels.vue";
 import NotifyOutlets from "../components/NotifyOutlets.vue";
 import UiCheckbox from "../components/UiCheckbox.vue";
 import Skeleton from "../components/Skeleton.vue";
@@ -427,6 +428,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
       <p v-if="conns && !shownProviders.length && state.me?.role !== 'owner'" class="muted small">omem 还没有可以连接的平台。</p>
 
       <AgentAccounts />
+      <MyCloudLevels />
 
       <!-- The routine look at one's own lines (src/items/member-routine.ts): off unless turned on, on one's own AI account. -->
       <template v-if="routine">
