@@ -376,7 +376,7 @@ export async function probeDoubaoCli(profile: AgentProfile): Promise<{ models: s
   const account = accountOf(profile);
   // Newer CLIs list them: names (what `--model` takes and the ACP model option shows) and each one's levels.
   const listed = doubaoFeatures(profile).modelList ? modelList((await check(exe, [...profile.args, "model", "list", "--json"], account)).out) : null;
-  if (listed) return listed;
+  if (listed) return { models: listed.models, effortsByModel: listed.effortsByModel };
   const base = [...profile.args, "--resume", "1", "-p", "x"];
   const first = await check(exe, [...base, "--model", "__omem_probe__"], account);
   const models = listAfter(first.out, "Available models");
@@ -397,21 +397,39 @@ export async function probeDoubaoCli(profile: AgentProfile): Promise<{ models: s
   return { models, effortsByModel };
 }
 
+/** One model as `doubao model list --json` lists it: the id is what the Doubao OpenAPI takes as `model_config.model` too. */
+export type DoubaoCliModel = { id?: string; name: string; efforts: string[]; defaultEffort?: string };
+
 /** `doubao model list --json`: one result line among log lines; null when this CLI has no such command. */
-export function modelList(out: string): { models: string[]; effortsByModel: Record<string, string[]> } | null {
+export function modelList(out: string): { models: string[]; effortsByModel: Record<string, string[]>; entries: DoubaoCliModel[] } | null {
   for (const line of out.split("\n")) {
     if (!line.startsWith("{")) continue;
     try {
       const models = JSON.parse(line)?.result?.models;
       if (!Array.isArray(models) || !models.length) continue;
-      const named = models.filter((m): m is { name: string; efforts?: unknown } => typeof m?.name === "string" && !!m.name);
-      return {
-        models: named.map(m => m.name),
-        effortsByModel: Object.fromEntries(named.map(m => [m.name, Array.isArray(m.efforts) ? m.efforts.filter((e): e is string => typeof e === "string") : []])),
-      };
+      const named = models.filter((m): m is { id?: unknown; name: string; efforts?: unknown; default_effort?: unknown } => typeof m?.name === "string" && !!m.name);
+      const entries = named.map((m): DoubaoCliModel => ({
+        ...(typeof m.id === "string" && m.id ? { id: m.id } : {}),
+        name: m.name,
+        efforts: Array.isArray(m.efforts) ? m.efforts.filter((e): e is string => typeof e === "string") : [],
+        ...(typeof m.default_effort === "string" ? { defaultEffort: m.default_effort } : {}),
+      }));
+      return { models: entries.map(m => m.name), effortsByModel: Object.fromEntries(entries.map(m => [m.name, m.efforts])), entries };
     } catch {}
   }
   return null;
+}
+
+/**
+ * The models the Doubao CLI on this machine lists (with ids), from the machine's own login: the first
+ * `doubao-cli` profile that is neither on another device nor a member's account and has `model list`.
+ * Null when there is none or it lists nothing. The OpenAPI backend falls back to this (doubao.ts).
+ */
+export async function doubaoCliModels(profiles: AgentProfile[]): Promise<DoubaoCliModel[] | null> {
+  const profile = profiles.find(p => p.transport === "doubao-cli" && !p.peer && !accountOf(p) && doubaoFeatures(p).modelList);
+  if (!profile) return null;
+  const listed = modelList((await check(doubaoExecutable(profile), [...profile.args, "model", "list", "--json"])).out);
+  return listed?.entries.filter(m => m.id).length ? listed.entries.filter(m => m.id) : null;
 }
 
 /**
