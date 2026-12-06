@@ -114,17 +114,17 @@ export function checkMemory(app: App, m: CheckInput): MemoryProblem[] {
   if (PROCESS.test(text) || (m.kind === "experience" && /(排查|查看|读取|核对)了.*(然后|之后|再)/.test(text)))
     problems.push({ code: "process-log", message: "这是在叙述你这次做了什么（运行流水），不是以后可直接照做的做法或事实。experience 写成“遇到 X 时，做 Y（因为 Z）”；只是记录过程就不记。" });
   if (RESTATES.test(text))
-    problems.push({ code: "restates-source", message: "这是在转述一份原件（“截至…收录的《…》说明…”）。原件本身可检索，不用抄进记忆；只记从中得出的、与本人直接相关的结论（例如本人的职责、承诺、决定），并用主语开头。" });
+    problems.push({ code: "restates-source", message: "这是在转述一份材料（“截至…收录的《…》说明…”）。材料本身可检索，不用抄进记忆；只记从中得出的、与本人直接相关的结论（例如本人的职责、承诺、决定），并用主语开头。" });
   if (!problems.some((p) => p.code === "restates-source") && EVENT_LOG.test(text))
     problems.push({ code: "event-log", message: "以“日期 + 某人说/问/反馈了什么”开头，是事件复述。写成以主语开头的结论（谁、什么、多少），日期填 valid_from；只是别人的问答或工单就不记。" });
   if (SELF_REPORT.test(text))
     problems.push({ code: "self-report", message: "这是助理自己的汇报，不是事实来源。本人确认过的结论直接写结论本身（例如“omem 仓库在 /home/…”），助理做了什么不需要记。" });
   const refs = m.sourceRefs ?? [];
-  if (m.requireSource && !refs.length) problems.push({ code: "no-source", message: "需要 source_refs：写明支撑这条记忆的原件行（src:<原件id>#L起-L止）、消息或记忆。找不到来源说明这条不该记。" });
+  if (m.requireSource && !refs.length) problems.push({ code: "no-source", message: "需要 source_refs：写明支撑这条记忆的材料行（src:<材料id>#L起-L止）、消息或记忆。找不到来源说明这条不该记。" });
   const missing = refs
     .map((r) => /^src:([\w-]+)/.exec(r)?.[1])
     .filter((id): id is string => !!id && !one(app.db, "select 1 from sources where id = ?", id));
-  if (missing.length) problems.push({ code: "bad-source", message: `这些原件不存在：${missing.join(", ")}。引用要用 read_source 给出的原件 id。` });
+  if (missing.length) problems.push({ code: "bad-source", message: `这些材料不存在：${missing.join(", ")}。引用要用 read_source 给出的材料 id。` });
   const dup = nearDuplicate(app, [m.spaceId], text, m.subject, m.replacing, duplicate, m.ignoreRunId ?? null)[0];
   if (dup)
     problems.push({

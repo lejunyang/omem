@@ -31,7 +31,7 @@ export function variantTag(variant: Variant): string {
   return String(variant.status ?? 200);
 }
 
-/** 代码出处的引用是 omem 原件的行（src:<原件 id>#L起-L止）：写成“第 12–40 行”，原件 id 留给链接 */
+/** 代码出处的引用是 omem 材料的行（src:<材料 id>#L起-L止）：写成“第 12–40 行”，材料 id 留给链接 */
 export function codeRef(ref: string): { source: string | null; text: string } {
   const match = /^src:([\w-]+)#L(\d+)-L(\d+)$/.exec(ref);
   if (!match) return { source: null, text: ref };

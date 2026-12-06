@@ -164,7 +164,7 @@ function deferredPurpose(name: string, table: string): { module: string; purpose
   if (name.startsWith("change_")) return { module: "core/federation（跨服务同步）", purpose: name.endsWith("_delete") ? "追加删除变更到 change_log" : table === "sources" ? "按墓碑状态追加更新/删除；跨空间更新时同时记旧空间删除" : "追加更新到 change_log" };
   if (name.startsWith("vector_log_")) return { module: "search/embedding-index（向量更新）", purpose: name.endsWith("_update") ? "追加向量变化；跨空间通知两边，纯量化格式转换跳过" : "插入/删除非空向量时追加 vector_log 增量" };
   const purposes: Record<string, [string, string]> = {
-    chunks_fts: ["search/search", "原件片段标题与正文全文检索；id 对应 chunks.id"],
+    chunks_fts: ["search/search", "材料片段标题与正文全文检索；id 对应 chunks.id"],
     memories_fts: ["memory/store", "记忆主题与内容全文检索；rowid 经 memory_rowids 映射"],
     pages_fts: ["wiki/store", "Wiki 标题与正文全文检索；rowid 经 page_rowids 映射"],
     reqs_fts: ["items/requirements", "需求标题与正文全文检索；rowid 经 req_rowids 映射"],

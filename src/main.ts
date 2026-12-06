@@ -338,7 +338,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     // Answers given before citations were counted count too (once).
     import("./sources/cites.ts")
       .then((m) => m.backfillCites(app))
-      .catch((e) => console.warn("[omem] 统计原件被引用次数失败：", e.message));
+      .catch((e) => console.warn("[omem] 统计材料被引用次数失败：", e.message));
     // Citations written before anchors existed get theirs, once, in slices; one cut short by a restart
     // continues (sources/cite-backfill.ts). A minute after start, when the start's own work has settled.
     setTimeout(() => {

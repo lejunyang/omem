@@ -11,7 +11,7 @@ import { WATCH_STATE_LABELS, watchShownState, watchStateTone } from "../shared/w
 import type { HereWatches } from "./use-here-watches";
 
 /**
- * 「这一页」点开的单子（设计稿 side-here）：按组列出这一页在 omem 里的原件、Wiki、相近的页面和记忆、技能，
+ * 「这一页」点开的单子（设计稿 side-here）：按组列出这一页在 omem 里的材料、Wiki、相近的页面和记忆、技能，
  * 每项链到 omem 网页上对应的地方（webUrl 由连接算；经配对设备转的连接没有网页地址，就只列不链）。
  * 盯着这一页的任务放在最后，每条写条件那句话（长了省略）：本地的可以暂停 / 继续、点了跳到「盯住」页那一条；
  * 别的浏览器建的标出来，链到规则页（「盯住」页里可以接手）。有定位的每条后面一个「在页面上看」：滚到并闪一下那一块。

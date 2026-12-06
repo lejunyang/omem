@@ -12,7 +12,7 @@ import { clearPickRecords } from "./pick-browser-commands";
 import type { ClipRequest } from "../src/shared/omem-client.ts";
 
 // 侧边栏「选择」页 → omem：起一个真实的 omem（仓库源码，临时数据目录），在扩展管理页连接它（真实确认页点「允许」），
-// 记一条元素，存为原件、再问 omem，回到 omem 的接口核对内容。需要先构建 omem 的网页（web/dist）。
+// 记一条元素，存为材料、再问 omem，回到 omem 的接口核对内容。需要先构建 omem 的网页（web/dist）。
 
 export interface OmemSendScenarioResult {
   connected: boolean;
@@ -170,7 +170,7 @@ const runOmemSendScenario: BrowserCommand<[string], OmemSendScenarioResult> = as
     // 2. 在页面上记一条元素
     await pickSubmit(side, page, origin, 1, "?token=fixture-token&order=42#/details?secret=fixture-route");
 
-    // 3. 写描述、引用，存为原件
+    // 3. 写描述、引用，存为材料
     await side.bringToFront();
     await side.locator(".record-card").first().waitFor();
     await side.getByTestId("pick-composer").click();

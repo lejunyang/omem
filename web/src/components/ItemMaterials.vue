@@ -54,7 +54,7 @@ async function remove(m: Material) {
 const adding = ref(false);
 type AddKind = "source" | "req" | "repo" | "space" | "run";
 const kind = ref<AddKind>("source");
-const kindOptions = [{ value: "source" as const, label: "原件" }, { value: "req" as const, label: "需求点" }, { value: "repo" as const, label: "仓库分支" }, { value: "space" as const, label: "空间" }, { value: "run" as const, label: "运行" }];
+const kindOptions = [{ value: "source" as const, label: "材料" }, { value: "req" as const, label: "需求点" }, { value: "repo" as const, label: "仓库分支" }, { value: "space" as const, label: "空间" }, { value: "run" as const, label: "运行" }];
 // The req-splitter role reads the materials and writes the requirement tree (src/agents/req-split.ts).
 const splitting = ref(false);
 async function split() {
@@ -130,7 +130,7 @@ function addCurrent() {
     <div v-if="adding && !readonly" class="add card pad">
       <UiSegmented v-model="kind" size="sm" :options="kindOptions" aria-label="材料类型" />
       <template v-if="kind === 'source'">
-        <input v-model="query" class="input sm" placeholder="按标题搜索原件，或粘贴 src:… 引用" aria-label="搜索原件" @keydown.enter="addCurrent" />
+        <input v-model="query" class="input sm" placeholder="按标题搜索材料，或粘贴 src:… 引用" aria-label="搜索材料" @keydown.enter="addCurrent" />
         <button v-for="s in found" :key="s.id" class="hit" @click="add(s.id)">
           <span class="ellipsis">{{ s.title }}</span><span class="muted small">{{ spaceName(s.spaceId) }} · {{ s.kind }}</span>
         </button>
@@ -163,7 +163,7 @@ function addCurrent() {
           <span v-if="m.run" class="badge" :class="runBadge(m).cls">{{ runBadge(m).text }}</span>
           <span v-if="m.missing" class="badge danger">已删除</span>
           <span v-else-if="!m.readable" class="badge">无权查看</span>
-          <span v-else-if="m.changed" class="badge warn" title="加进来之后原件有更新，依据它的结论可能过期">有更新</span>
+          <span v-else-if="m.changed" class="badge warn" title="加进来之后材料有更新，依据它的结论可能过期">有更新</span>
           <button v-if="!readonly" class="btn ghost sm icon rm" :aria-label="`移除 ${m.title}`" title="移除" @click="remove(m)"><Icon name="x" :size="12" /></button>
         </div>
         <div v-if="m.run?.summary" class="muted small clamp">{{ m.run.summary }}</div>

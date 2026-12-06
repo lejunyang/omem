@@ -86,7 +86,7 @@ it("档案覆盖报告在当前表结构下读取空库，计数保持零", () =
   });
 });
 
-it("回放读到去重原件；记忆排除名单和时间截点在生产查询中生效", () => {
+it("回放读到去重材料；记忆排除名单和时间截点在生产查询中生效", () => {
   const app = fixture(); memory(app, "early"); memory(app, "excluded");
   expect([...visibleMemories(app, { asOf: "2026-01-02", memoryFilter: { exclude: ["excluded"] } }, ["early", "excluded"])]).toEqual(["early"]);
   expect([...visibleMemories(app, { asOf: "2025-12-31" }, ["early"])]).toEqual([]);
@@ -95,7 +95,7 @@ it("回放读到去重原件；记忆排除名单和时间截点在生产查询�
   expect(sourceRows(app, ["missing"]).size).toBe(0);
 });
 
-it("聊天整理缺口和工作原件归属只统计对应来源，空锚点汇总保持空", () => {
+it("聊天整理缺口和工作材料归属只统计对应来源，空锚点汇总保持空", () => {
   const app = fixture();
   upsertSource(app, { spaceId: "personal", kind: "chat", uri: "example:chat", title: "示例讨论", text: "示例消息" });
   const work = upsertSource(app, { spaceId: "personal", kind: "work", uri: "example:work", title: "示例工作记录", text: "示例记录", meta: { links: { item: "example-item" } } });

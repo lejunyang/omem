@@ -125,7 +125,7 @@ it.each(["read","write"])("remote %s 使用接活设备的技能和认证只读 
   expect(getSource(f.there, moved.id)).toEqual(archived);
   expect(report.saved[0].text).toContain(`src:${saved.id}`);
   expect(report.pendingDenied).toBe(true);
-  expect(report.pending[0].text).toContain("附件尚未存为原件");
+  expect(report.pending[0].text).toContain("附件尚未存为材料");
   expect(resources()).toEqual(before);
   expect(all(f.there.db, "select id from sources where uri like 'lark:oc_reports/om_reports/%'")).toHaveLength(0);
   expect(listMemories(f.there,{})).toHaveLength(0);
@@ -263,7 +263,7 @@ it("未开启接活、空间缺失、非映射成员、未配对及旧协议均�
   await expect(selectDevice(f.here,{device:"lab",mode:"remote"},"owner","missing")).rejects.toThrow();
   await expect(selectDevice(f.here,{device:"lab",mode:"remote"},"reader","personal")).rejects.toThrow("未映射");
   await expect(selectDevice(f.here,{device:"unknown"},"owner","personal")).rejects.toThrow("未配对");
-  createUser(f.there,{id:"reader",name:"读者"});
+  createUser(f.there,{id:"reader",name:"用户"});
   const peers = listPeers(f.here);
   savePeers(f.here,[{...peers[0],token:createApiToken(f.there,"reader","peer:reader")}]);
   await expect(selectDevice(f.here,{device:"lab",mode:"remote"},"owner","personal")).rejects.toThrow();

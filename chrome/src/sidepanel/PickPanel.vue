@@ -108,7 +108,7 @@ const sendHint = computed(() => {
 /** 底部按钮左边那一句：有要提醒的先提醒，否则演示中写记进哪次演示、平时写引用了几条 */
 const footHint = computed(() => sendHint.value || (demoCurrent.value ? `指给助手看：记进演示「${demoCurrent.value.goal}」` : citedCount.value ? `引用 ${citedCount.value} 条` : ""));
 
-/** 问 omem：作为一条消息发到问答（新对话）；存为原件：存成一篇笔记；演示中记进演示。截图都会变成图片原件。 */
+/** 问 omem：作为一条消息发到问答（新对话）；存为材料：存成一篇笔记；演示中记进演示。截图都会变成图片材料。 */
 function send(mode: SendMode): void {
   const clip = buildClip(draft.value, records.value);
   if (!clip) return;
@@ -205,7 +205,7 @@ function time(value: number): string {
         <UiButton v-else size="sm" variant="ghost" icon="copy" label="复制成 Markdown" :disabled="!hasDraft" data-testid="pick-copy-markdown" @click="copyMarkdown" />
         <UiButton v-if="demoCurrent" size="sm" variant="primary" :disabled="!canSend" data-testid="pick-demo" title="记进这次演示（截图和元素上下文一起），演示结束时交给助手整理" @click="send('demo')">记进演示</UiButton>
         <template v-else>
-          <UiButton size="sm" :disabled="!canSend" data-testid="pick-save-source" title="存成 omem 的一篇笔记原件，截图一起存" @click="send('source')">存为原件</UiButton>
+          <UiButton size="sm" :disabled="!canSend" data-testid="pick-save-source" title="存成 omem 的一篇笔记材料，截图一起存" @click="send('source')">存为材料</UiButton>
           <UiButton size="sm" variant="primary" :disabled="!canSend" data-testid="pick-ask" title="作为问题发到 omem 的问答" @click="send('ask')">问 omem</UiButton>
         </template>
       </div>

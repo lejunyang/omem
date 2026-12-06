@@ -78,7 +78,7 @@ describe("remote clients", async () => {
   });
 
   it("applies scoped grants and revocations to both directories, direct calls and omem_call", async () => {
-    const user = createUser(app, { id: "tool-reader", name: "项目读者" });
+    const user = createUser(app, { id: "tool-reader", name: "项目用户" });
     addMember(app, "proj-a", user.id, "reader");
     addMember(app, "proj-b", user.id, "contributor");
     const api = createApiToken(app, user.id);

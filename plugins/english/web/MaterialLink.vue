@@ -16,8 +16,8 @@ function go() {
 <template>
   <span class="material small muted">
     出自
-    <button v-if="at && api" type="button" class="linkish" :title="material.summary" @click="go">{{ material.title || "原件" }}</button>
-    <span v-else :title="material.summary">{{ material.title || "原件" }}</span>
+    <button v-if="at && api" type="button" class="linkish" :title="material.summary" @click="go">{{ material.title || "材料" }}</button>
+    <span v-else :title="material.summary">{{ material.title || "材料" }}</span>
   </span>
 </template>
 

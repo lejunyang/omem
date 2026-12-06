@@ -105,12 +105,12 @@ onBeforeUnmount(() => { clearTimeout(timer); returnTo?.focus?.(); });
           <div v-if="sources.length" class="chips">
             <span v-for="s in sources" :key="s.ref" class="chip" :title="s.ref"><span class="ellipsis">{{ s.label }}</span><button type="button" class="x" :aria-label="`移除 ${s.label}`" @click="sources = sources.filter((x) => x.ref !== s.ref)">×</button></span>
           </div>
-          <input v-model="query" class="input sm" placeholder="按标题搜索原件，或粘贴 src:… / 文档链接" aria-label="搜索方案文档" @keydown.enter.prevent="addPasted" />
+          <input v-model="query" class="input sm" placeholder="按标题搜索材料，或粘贴 src:… / 文档链接" aria-label="搜索方案文档" @keydown.enter.prevent="addPasted" />
           <button v-for="s in found" :key="s.id" type="button" class="hit" @click="addSource(`src:${s.id}`, s.title)">
             <span class="ellipsis">{{ s.title }}</span><span class="muted small">{{ spaceName(s.spaceId) }}</span>
           </button>
           <button v-if="pasted" type="button" class="hit" @click="addPasted"><span class="ellipsis mono">{{ pasted }}</span><span class="muted small">加上</span></button>
-          <span class="hint">文档要先收进来（原件页“保存材料”，或对助手说“收下这个链接”）；粘贴的链接要是收进来时用的那个。</span>
+          <span class="hint">文档要先收进来（材料页“保存材料”，或对助手说“收下这个链接”）；粘贴的链接要是收进来时用的那个。</span>
         </div>
         <div class="field">
           <span>要核对的仓库</span>

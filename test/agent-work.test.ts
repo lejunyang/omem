@@ -214,7 +214,7 @@ describe("replies", () => {
     const answer = `结论：${"这里是完整的回答，包含需要的数据和依据。".repeat(5)}`;
     expect(replyFromSegments(["我先核对一下。", "查到 3 条。", answer])).toBe(answer);
     // A short closing line after a final tool call (a write) keeps the answer before it.
-    expect(replyFromSegments(["我先查。", "答案是 42，依据是原件第 3 行。", "已记下。"])).toBe("答案是 42，依据是原件第 3 行。\n\n已记下。");
+    expect(replyFromSegments(["我先查。", "答案是 42，依据是材料第 3 行。", "已记下。"])).toBe("答案是 42，依据是材料第 3 行。\n\n已记下。");
   });
 
   it("keeps the answer together across attaching buttons and loading tools", () => {

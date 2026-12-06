@@ -64,9 +64,9 @@ describe("citations in answers and item timelines", () => {
     } finally { await server.close(); }
 
     const conv = await tool("read_conversation", { conversation });
-    expect(conv).toContain("（原件已改）");
+    expect(conv).toContain("（材料已改）");
     expect(conv).toContain(`as_cited="msg:<那条回答的 id>"`);
-    expect(await tool("read_source", { source: `msg:${msg}` })).toContain("原件已改");
+    expect(await tool("read_source", { source: `msg:${msg}` })).toContain("材料已改");
     const cited = await tool("read_source", { source: id, as_cited: `msg:${msg}`, from: 2, to: 4 });
     expect(cited).toContain("return issueRefund(order.id);");
     expect(cited).not.toContain("reason: order.reason");
@@ -97,7 +97,7 @@ describe("citations in answers and item timelines", () => {
     code("src/item-refund.ts", `import { issueRefund } from "./pay";\n// 退款入口\n\n${refund.replace("issueRefund(order.id)", "issueRefund(order.id, order.amount)")}`);
     const again = JSON.parse(await tool("read_item", { item_id: item.id }));
     const changed = again.events.find((x: { id: number }) => x.id === e.id);
-    expect(changed.text).toContain("（原件已改）");
+    expect(changed.text).toContain("（材料已改）");
     expect(changed.asCited).toBe(holder);
     expect(again.citeNote).toContain("asCited");
 
@@ -161,7 +161,7 @@ describe("citations in answers and item timelines", () => {
     // The run behind the answer read a branch index's copy, long expired, and printed the index's commit.
     const asker = createRun(app, { kind: "agent", spaceId: "shop", title: "回答退款备注", input: {} });
     addRunEvent(app, asker.id, "tool", { type: "tool", id: "t1", title: "Tool: omem/read_source", status: "completed",
-      output: `原件 s0ansbranch00000 · br-shop-api-feat-refund-note-1a2b3c:note.ts · code · 共 2 行 · 更新于 2026-01-03\n代码来自：分支 feat/refund-note 的提交 ${branchHead.slice(0, 8)}（2026-01-03），相对 origin/main 改过的文件；其余文件按 shop-api\n\n    1│// 退款备注` });
+      output: `材料 s0ansbranch00000 · br-shop-api-feat-refund-note-1a2b3c:note.ts · code · 共 2 行 · 更新于 2026-01-03\n代码来自：分支 feat/refund-note 的提交 ${branchHead.slice(0, 8)}（2026-01-03），相对 origin/main 改过的文件；其余文件按 shop-api\n\n    1│// 退款备注` });
     const msg = addMessage(app, conversation, "assistant", "备注取订单上的字段，见 [备注](src:s0ansbranch00000#L2-L2)", asker.id);
     unanchor(`msg:${msg}`);
 
@@ -173,7 +173,7 @@ describe("citations in answers and item timelines", () => {
     expect(r.kinds.msg).toMatchObject({ dead: 1, repaired: 1 });
     expect(r.repairedVia).toMatchObject({ "运行记录+分支索引的提交": 1 });
     const cited = await tool("read_source", { source: "s0ansbranch00000", as_cited: `msg:${msg}`, from: 2, to: 2 });
-    expect(cited).toContain("原件已删");
+    expect(cited).toContain("材料已删");
     expect(cited).toContain("order.note");
   });
 });

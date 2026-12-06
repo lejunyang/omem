@@ -132,7 +132,7 @@ function onKey(e: KeyboardEvent) {
     </header>
     <div ref="scroller" class="body">
       <slot />
-      <p v-if="!messages.length && !$slots.default" class="muted small">选中改动、任务、评审或打开的原件里的一段文字，点“加入提问”，问题会带上这些内容（按 [1]、[2] 编号）。要引用多处：点“缩小”，选好下一段再加入。回答只读这次交办的材料，不会改代码。</p>
+      <p v-if="!messages.length && !$slots.default" class="muted small">选中改动、任务、评审或打开的材料里的一段文字，点“加入提问”，问题会带上这些内容（按 [1]、[2] 编号）。要引用多处：点“缩小”，选好下一段再加入。回答只读这次交办的材料，不会改代码。</p>
       <div v-for="m in messages" :key="m.id" class="msg" :class="m.role">
         <Markdown :source="shownText(m)" :space="spaceId ?? undefined" />
       </div>

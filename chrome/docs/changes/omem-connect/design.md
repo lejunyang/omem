@@ -1,6 +1,6 @@
 # 连接 omem 与把页面上选中的内容发给 omem
 
-日期：2026-11-10。接着 [不用 CDP 的默认模式与「选择」](../no-cdp-and-pick/design.md)：扩展能存多条 omem 连接并切换，侧边栏「选择」页里记下的内容可以「问 omem」或「存为原件」，带上页面和元素的上下文。
+日期：2026-11-10。接着 [不用 CDP 的默认模式与「选择」](../no-cdp-and-pick/design.md)：扩展能存多条 omem 连接并切换，侧边栏「选择」页里记下的内容可以「问 omem」或「存为材料」，带上页面和元素的上下文。
 
 ## 1. 连接
 
@@ -14,7 +14,7 @@
 
 ### 能不能直接用浏览器里已登录的 cookie
 
-读可以，写不行：扩展对已授权的主机发请求时浏览器会带上 cookie，`GET /api/me` 能认出是谁；但 omem 对带 cookie 的写请求要求 Origin 和自己同源（防 CSRF，`src/auth/http.ts` 的 `resolveAuth`），扩展的 Origin 是 `chrome-extension://…`，提问和存原件都会被拒绝。为扩展放开这条检查，等于让任何拿到主机权限的扩展都能借用户的登录态写 omem，不放开。
+读可以，写不行：扩展对已授权的主机发请求时浏览器会带上 cookie，`GET /api/me` 能认出是谁；但 omem 对带 cookie 的写请求要求 Origin 和自己同源（防 CSRF，`src/auth/http.ts` 的 `resolveAuth`），扩展的 Origin 是 `chrome-extension://…`，提问和存材料都会被拒绝。为扩展放开这条检查，等于让任何拿到主机权限的扩展都能借用户的登录态写 omem，不放开。
 
 所以用 omem 已有的命令行登录（`omem login`，docs/v2/remote-clients.md §4.2）换一个只给扩展用的 `om_` 令牌：
 
@@ -50,9 +50,9 @@
 
 `src/sources/clips.ts`，权限是目标空间的 `source.write`：
 
-- 每张截图校验是 PNG / JPEG / WebP、不超过 15 MB，存进 `files/`，建成图片原件（`kind: image`、`meta.original`、`meta.pageUrl`）。Agent 用 read_source 读到的是图片路径，能用自己的图片工具看；之后也能 describe_source 补描述、被检索和引用。
-- 正文里的 `{{image:key}}` 换成 `![标题](omem-file:<文件>)` 和「截图原件 src:<id>」；网页照常把它显示成图片。
-- `mode: "source"`：存成一篇笔记原件（`uri: clip/<id>`），和截图一起排进整理。
+- 每张截图校验是 PNG / JPEG / WebP、不超过 15 MB，存进 `files/`，建成图片材料（`kind: image`、`meta.original`、`meta.pageUrl`）。Agent 用 read_source 读到的是图片路径，能用自己的图片工具看；之后也能 describe_source 补描述、被检索和引用。
+- 正文里的 `{{image:key}}` 换成 `![标题](omem-file:<文件>)` 和「截图材料 src:<id>」；网页照常把它显示成图片。
+- `mode: "source"`：存成一篇笔记材料（`uri: clip/<id>`），和截图一起排进整理。
 - `mode: "ask"`：作为一条消息走问答（和网页上提问同一个入口），返回对话 id；扩展每 3 秒看一次，5 分钟内把助手的回答显示在侧栏里。
 - `mode: "ask"` 带 `conversationId` 和 `turn: false`：只记进那个对话（必须是发的人自己的），不起一轮，回答 `mode: "note"`。扩展只在演示中这样发（`src/shared/demo.ts` 的 `clipForDemo`，发到演示的对话、截图存进演示所在的空间），演示结束时 omem 把它和录制、本人的飞书消息一起交给助手（仓库 `docs/v2/remote.md`「演示」）。
 

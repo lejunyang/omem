@@ -13,12 +13,12 @@ description: 修改 omem v2 的 Vue 网页（web/）时使用：阅读优先的�
 5. 表单控件用 `components/UiSelect`（下拉）、`UiCheckbox`（勾选 / switch）、`UiSegmented`（少量互斥选项）、`UiDateTime`（日期时间），确认和输入用 `lib/dialog` 的 `confirmDialog` / `promptDialog`；不用原生 select、checkbox、datetime-local、confirm、prompt。弹层用 Teleport 到 body，自带键盘操作和 Esc。放在标签、胶囊或一句话里的选择（成员的空间角色）用 `UiSelect` 的 `variant="inline"`：没有边框，只有文字和小箭头，和胶囊同高；不要把带边框的下拉塞进 20px 高的 `.badge`。
    空间等可多选的范围也用 `UiSelect`，传 `multiple` 与数组；选项显示名称，ID 放 hint，保存仍用 ID。选中后保持展开，再点取消，Esc 关闭；说明清空后的范围，不让人手写逗号分隔的 ID。
    文本输入继续使用原生 input / textarea 和 Vue v-model；入口统一 `.use(compositionGuard)`（`lib/composition.ts`），插件 iframe 的独立 Vue 入口也要接入。组合输入期间的键盘事件在捕获阶段隔离，不触发回车发送、弹窗确认、选项导航或全局快捷键；只取消同次确认回车引起的表单提交，不取消输入法按键的默认行为。用 `node scripts/check-composition.ts` 回归。
-6. 大列表和长文本（原件列表、长原件、聊天、运行、记忆）用 `components/VirtualList`（动态行高，跟随最近的滚动容器，`scrollToIndex` 定位）；加载中用 `components/Skeleton`，和“没有数据”的空状态分开。聊天类原件用 `components/ChatView`（解析见 `lib/chat.ts`）。
+6. 大列表和长文本（材料列表、长材料、聊天、运行、记忆）用 `components/VirtualList`（动态行高，跟随最近的滚动容器，`scrollToIndex` 定位）；加载中用 `components/Skeleton`，和“没有数据”的空状态分开。聊天类材料用 `components/ChatView`（解析见 `lib/chat.ts`）。
 7. 浏览器直接加载的 `/api/...` 地址（`<img>`、下载链接）要经 `api.ts` 的 `authUrl` 带上令牌，否则从其他设备打开时加载不出来；普通请求走 `get` / `post`，401 时会提示填写令牌。
 8. 所有可点击元素可键盘操作；弹层 Esc 关闭并归还焦点；不依赖 hover 才能看到关键操作。≤860px 侧栏折叠，≤760px 单列。
 9. 改完运行 `pnpm run typecheck`，再 `pnpm run build && node scripts/doc-screens.ts --serve` 起演示数据，用 `ROUTES=<改到的页面,逗号分隔> node scripts/screens.ts <它打印的地址> <dir>` 截 1440 和 390 宽度并检查溢出：脚本找出超出视口的元素、伸出自己框的文字或子块（框是 `overflow-x: visible`）、被 `overflow: hidden` 裁掉又不是省略号的文字，逐条打印选择器路径和像素，有就退出码非零（`OVERFLOW_REPORT_ONLY=1` 或 `--report-only` 只报告）。横向滚动的容器（写明 `overflow-x: auto | scroll` 的、`pre`、表格外框）里面不算；确实要伸出的给元素加 `data-overflow-ok`。页面本身裁掉了两侧，所以“整页没有横向滚动条”不等于没有溢出，以脚本为准，再看一遍截图。`doc-screens.ts` 截图时也跑同一个检查并打印结果。
 
-一件事分给几个 Agent 做到哪了（任务板、编码交办、评审、流程、研究，`GET /api/runs/:id/progress` / `/api/items/:id/progress`）只用 `components/ProgressBoard` 画：一块一行摘要（种类的描边小胶囊、标题、状态字、“3 / 5 完成”、在等什么、用量，缺报写“有 N 个没有用量数据”），展开是任务的紧凑行（小圆点、标题链到它的页面、模型和耗时、“第 N 次”按钮列历次尝试、“等 T2”虚线小胶囊、产出、验收结果），不画连线和卡片。只有三种显眼：等本人（`--warn`，等的话用 `--warn-soft` 胶囊）、失败或阻塞（`--danger`）、正在跑（`--accent`）；完成的只有点是 `--ok`，字是次要色。总览不放操作按钮，操作留在各自的详细界面；一块时默认展开，多块时都收起。原始 id 不露出：提交号等宽不链，流程证据写“原件 / 方案 / 运行”。
+一件事分给几个 Agent 做到哪了（任务板、编码交办、评审、流程、研究，`GET /api/runs/:id/progress` / `/api/items/:id/progress`）只用 `components/ProgressBoard` 画：一块一行摘要（种类的描边小胶囊、标题、状态字、“3 / 5 完成”、在等什么、用量，缺报写“有 N 个没有用量数据”），展开是任务的紧凑行（小圆点、标题链到它的页面、模型和耗时、“第 N 次”按钮列历次尝试、“等 T2”虚线小胶囊、产出、验收结果），不画连线和卡片。只有三种显眼：等本人（`--warn`，等的话用 `--warn-soft` 胶囊）、失败或阻塞（`--danger`）、正在跑（`--accent`）；完成的只有点是 `--ok`，字是次要色。总览不放操作按钮，操作留在各自的详细界面；一块时默认展开，多块时都收起。原始 id 不露出：提交号等宽不链，流程证据写“材料 / 方案 / 运行”。
 
 同一页面的几类对象（Agent 档案 / 技能、任务规则 / 归档规则 / 流程）用列表顶部的标签切换，不在侧栏加二级菜单。这些标签在窄窄的列表栏里，只放“左边列表、右边详情”的同类对象，数量以一行放得下为限；占整页的内容（时间线、报表）不塞进去，另开导航项，页内再用 `UiSegmented` 分栏（进化页的“改动 / 评测集”、数据页）。
 
@@ -26,7 +26,7 @@ description: 修改 omem v2 的 Vue 网页（web/）时使用：阅读优先的�
 
 列表列顶上的筛选最多两行：一行搜索，一行最常用的那一组（运行页是状态）；其余（范围、类型、触发人、开关）收进“筛选”展开，按钮上用小数字写改过几项（运行页 `Runs.vue` 的做法）。列表行的第二行只写短的元信息，长的后端、模型名只写最短的那一段，全名放悬停。
 
-Agent 写的文字里的长串（运行 id、事项 id、提交号、分支和接口路径）不原样露出：先过 `lib/work.ts` 的 `readableIds`——服务端在 `refTargets` 里认出的事项和运行换成“事项：标题 / 运行：标题”的链接，原件 id 变成引用，其余写成行内代码（等宽小号，样式上给 `code` 加 `overflow-wrap: anywhere; word-break: break-all`），再交给 `RichText` 或 `Markdown`。引用列表用 `refLabel` 的“原件 1 / 消息 2”，不拿 `src:` 原文当链接文字。列表行的悬停底色要超出文字时用 `box-shadow` 向两侧延伸，不用负外边距（会把列撑宽、出现横向溢出）。工作线和工作项的页面（`GET /api/work/:id`）自己带一份页面级的 `refTargets`：服务端扫过目标、现状、每周一句、下一步和变化的文字，把里面本人的事项和运行 id 配上标题（`src/items/changes.ts` 的 `textTargets`），页面把它和各条变化自带的合在一起传给 `readableIds`；别的页面要显示这类文字时照这个做，不在前端另查。
+Agent 写的文字里的长串（运行 id、事项 id、提交号、分支和接口路径）不原样露出：先过 `lib/work.ts` 的 `readableIds`——服务端在 `refTargets` 里认出的事项和运行换成“事项：标题 / 运行：标题”的链接，材料 id 变成引用，其余写成行内代码（等宽小号，样式上给 `code` 加 `overflow-wrap: anywhere; word-break: break-all`），再交给 `RichText` 或 `Markdown`。引用列表用 `refLabel` 的“材料 1 / 消息 2”，不拿 `src:` 原文当链接文字。列表行的悬停底色要超出文字时用 `box-shadow` 向两侧延伸，不用负外边距（会把列撑宽、出现横向溢出）。工作线和工作项的页面（`GET /api/work/:id`）自己带一份页面级的 `refTargets`：服务端扫过目标、现状、每周一句、下一步和变化的文字，把里面本人的事项和运行 id 配上标题（`src/items/changes.ts` 的 `textTargets`），页面把它和各条变化自带的合在一起传给 `readableIds`；别的页面要显示这类文字时照这个做，不在前端另查。
 
 列表加详情的页面（任务规则、流程定义）用同一个骨架：左边 300px 的列表列，顶部是标签和 ＋，条目是名字、两行以内的说明和一行灰色的概况；右边是选中的那一项，没选中时是居中的说明和一个能执行的动作。窄屏列表在上（最高 36vh），详情在下。不要把列表做成一张张带边框的卡片再把编辑器接在下面。
 
@@ -45,7 +45,7 @@ Agent 写的文字里的长串（运行 id、事项 id、提交号、分支和�
    - 设置按区域给人（`GET /api/settings/sections`）：卡片给 `SetCard` 传 `keys`（它读写的配置键），看不了的不出现，只能看的照样显示、标题旁一个灰色“只读”或“只有××能改”，控件留在原处但够不着（`inert`），不整张变灰；一张卡跨两个区域时有差别的行给 `SetRow` 自己的 `keys`。不是一张 SetCard 的组件用 `SetGate` 包起来，靠只答本人的接口取数据的加 `owner`。判断只走 `lib/caps.ts` 的 `settingsArea` / `settingsKey` / `settingsCard`，不在页面里写 `role === 'owner'`。
    - 卡片可以被链接：`#/settings?card=<id>`（卡片元素的 id 是 `set-<id>`，`Settings.vue` 的 `CARDS` 登记它在哪个分类），卡片换了分类时改 `CARDS`，旧链接照样能落到。别处要提到某个设置时链到这里，不在别处另放一份；新增设置放进已有分类的一张卡片里，卡片标题不超过 24 个字。
 
-Agent 写的文字不要直接 `{{ }}` 出来（里面的 `src:`、`**`、`#` 会原样露出）：一句话（原因、小结、列表行的副标题）用 `components/RichText`（行内 Markdown，引用变成可点的小标签，`lines` 限行数，`breaks` 保留换行）；列表行的标题用 `lib/plain.ts` 的 `plainLine` 取第一行的纯文字；卡片、侧栏、抽屉里的几段正文用 `Markdown` 加 `compact`（14px / 1.7，标题不用衬线和底线），只有阅读页（Wiki、回答、原件）用不带 `compact` 的正文。点引用的处理在 `lib/cite-click.ts`，两个组件共用。
+Agent 写的文字不要直接 `{{ }}` 出来（里面的 `src:`、`**`、`#` 会原样露出）：一句话（原因、小结、列表行的副标题）用 `components/RichText`（行内 Markdown，引用变成可点的小标签，`lines` 限行数，`breaks` 保留换行）；列表行的标题用 `lib/plain.ts` 的 `plainLine` 取第一行的纯文字；卡片、侧栏、抽屉里的几段正文用 `Markdown` 加 `compact`（14px / 1.7，标题不用衬线和底线），只有阅读页（Wiki、回答、材料）用不带 `compact` 的正文。点引用的处理在 `lib/cite-click.ts`，两个组件共用。
 
 谁能看到什么按能力判断（`web/src/lib/caps.ts`：`hasCap` 全局能力、`capIn` 某个空间、`capAnywhere` 任一空间，`own` 算上自己的事项和运行；旧权限用 `hasPerm`）：侧栏每项写它要的能力，对象详情的按钮按服务端给的 `can.edit` / `can.operate`，不在页面里自己拼 `userId === state.me.id` 这类判断。没有权限的动作不显示，而不是显示了点下去被拒；只读的人看到的是同一个页面去掉动作（组件加 `readonly`），不另做一套页面。一个人的逐项能力（`components/MemberCaps.vue`）是一行一项的紧凑表：名字和一行灰字说明、小圆点加“有 / 没有 · 从哪来”、行尾 `UiSegmented` 三选（窄屏换到名字下面），区域标题粘在顶部，按空间的项默认收起、有另设的在行上标出个数；改动留在抽屉里，底部一句话写改了什么再整份保存。
 

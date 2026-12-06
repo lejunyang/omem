@@ -4,7 +4,7 @@ import { redactUrl } from "./recording.ts";
 
 // 把侧边栏「选择」页的输入框内容和引用到的记录整理成发给 omem 的一段 Markdown：
 // 正文在前（引用写成 [#3 标题]），后面逐条列出页面、截图位置、元素的位置 / 属性 / 文本 / 精简 HTML / 样式 / 间距。
-// 截图用 {{image:<key>}} 占位，由 omem 换成图片原件（服务端 sources/clips.ts）。
+// 截图用 {{image:<key>}} 占位，由 omem 换成图片材料（服务端 sources/clips.ts）。
 
 type ClipRecord = Pick<PickRecord, "id" | "seq" | "kind" | "title" | "note" | "pageUrl" | "pageTitle" | "imageSize" | "elements" | "spacings" | "notice"> & {
   pageContext?: PageContext;

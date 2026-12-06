@@ -157,7 +157,7 @@ export function listWorkFiles(app: App, opts: { item?: string; rule?: string; sp
 export function moveWorkFile(app: App, id: string, target: string, reason: string, mode: "manual" | "follow" = "manual", path?: string) {
   const s = getSource(app, id);
   if (s.kind !== "work") throw new HttpError(400, "不是工作文件");
-  if (s.deletedAt) throw new HttpError(409, "原件已删除");
+  if (s.deletedAt) throw new HttpError(409, "材料已删除");
   if (getSpace(app, target).kind === "worktree") throw new HttpError(400, "不能放进临时工作区");
   const uri = path ? workUri(path) : s.uri;
   if (s.spaceId === target && uri === s.uri) return s;

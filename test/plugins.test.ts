@@ -262,7 +262,7 @@ describe("plugins", () => {
     const material = { ref: `src:${id}#L2-L2`, title: "打包笔记", summary: "请店员打包。" };
     const expression = { zh: "打包", en: "to go" };
     const items = [
-      { ...quiz.items[0], material: { ...material, title: "标题以原件为准" }, expression },
+      { ...quiz.items[0], material: { ...material, title: "标题以材料为准" }, expression },
       ...["bad", "src:missing#L1-L1", `src:${id}#L2-L1`, `src:${id}#L1-L3`, `src:${other}#L1-L1`].map(ref => ({ ...quiz.items[1], material: { ...material, ref } })),
       { ...quiz.items[2], material: { title: "缺少引用" } },
     ];

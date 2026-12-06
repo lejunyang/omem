@@ -7,7 +7,7 @@ import type { OmemContext } from "./use-omem";
 import { redactUrl } from "../shared/recording.ts";
 
 // 侧边栏里“把一份材料交给 omem”的发送：「选择」页和「诊断」页共用（内容不同，发出去以后怎么显示一样）。
-// 三种去向：问 omem（新对话，发出后每 3 秒看一次助手回答，最多等 5 分钟）、存为原件（一篇笔记）、
+// 三种去向：问 omem（新对话，发出后每 3 秒看一次助手回答，最多等 5 分钟）、存为材料（一篇笔记）、
 // 演示中记进演示（演示的对话里一条本人的消息，不起一轮）。界面是 SendResult.vue。
 
 export type SendMode = "ask" | "source" | "demo";

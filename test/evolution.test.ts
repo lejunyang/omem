@@ -29,9 +29,9 @@ describe("进化: one list of what changed how the assistant works", () => {
     saveSkill(app, { name: "notes", description: "记笔记", body: "旧做法" }, "user");
     await callTool(ctxFor("ask"), "save_skill", { name: "notes", description: "记笔记", body: "新做法", attach: false, change_effect: "以前按时间记 → 现在按主题记。" });
     const prompt = createProposal(app, { target: "reviewer", kind: "prompt", title: "先报阻塞问题", reason: "本人两次纠正", content: { prompt: "按约定评审。阻塞问题放最前面。" }, runId: review.runId });
-    const tried = createProposal(app, { target: "assistant", kind: "skill", title: "回答前核对", reason: "反复使用", content: { name: "audit", description: "退款核对", body: "先查原件" }, runId: ctxFor("ask").runId });
+    const tried = createProposal(app, { target: "assistant", kind: "skill", title: "回答前核对", reason: "反复使用", content: { name: "audit", description: "退款核对", body: "先查材料" }, runId: ctxFor("ask").runId });
     const base = ctxFor("ask").runId!, replay = newId("rp");
-    run(app.db, "insert into replays(id, signal, axis, variant, as_of, base_run_id, status, verdict, judge, at) values(?,?,?,?,?,?,?,?,?,?)", replay, "correction", "K1", JSON.stringify({ candidateId: `proposal:${tried}`, question: "退款到账要几天" }), now(), base, "done", "win", JSON.stringify({ reason: "加上技能后引了原件" }), now());
+    run(app.db, "insert into replays(id, signal, axis, variant, as_of, base_run_id, status, verdict, judge, at) values(?,?,?,?,?,?,?,?,?,?)", replay, "correction", "K1", JSON.stringify({ candidateId: `proposal:${tried}`, question: "退款到账要几天" }), now(), base, "done", "win", JSON.stringify({ reason: "加上技能后引了材料" }), now());
     run(app.db, "insert into replay_effects(id, replay_id, target_kind, target_id, effect, note, status, at) values(?,?,?,?,?,?,?,?)", newId("fx"), replay, "skill", `proposal:${tried}`, "helped", "", "applied", now());
     run(app.db, "insert into audit_events(at, actor, action, target, detail) values(?,?,?,?,?)", now(), "owner", "mention-reply.demote", "lark:group", JSON.stringify({ runId: base }));
     const rule = addIgnoreRule(app, "构建成功的例行通知不用提醒", "构建成功");
@@ -55,7 +55,7 @@ describe("进化: one list of what changed how the assistant works", () => {
 
     // Opened: the proposal in full, the runs behind it, and each replay as sample, two answers, verdict.
     expect(evolutionDetail(app, `proposal:${tried}`)).toMatchObject({ proposal: { kind: "skill", content: { name: "audit" } }, runs: [{ kind: "ask" }],
-      replays: [{ id: replay, axis: "K1", verdict: "win", question: "退款到账要几天", baseRunId: base, reason: "加上技能后引了原件" }] });
+      replays: [{ id: replay, axis: "K1", verdict: "win", question: "退款到账要几天", baseRunId: base, reason: "加上技能后引了材料" }] });
     expect(() => evolutionDetail(app, "proposal:none")).toThrow("没有这条记录");
 
     // Acting goes through each source's own handling.
@@ -135,9 +135,9 @@ describe("进化: one list of what changed how the assistant works", () => {
   it("接着改 on a waiting proposal: the version asked for takes effect as a change, and the proposal gives way to it", async () => {
     const review = ctxFor("profile-review", { target: "reviewer" });
     const prompt = createProposal(app, { target: "reviewer", kind: "prompt", title: "先报阻塞问题", reason: "本人两次纠正", content: { prompt: "按约定评审。阻塞问题放最前面。" }, runId: review.runId });
-    const skill = createProposal(app, { target: "assistant", kind: "skill", title: "回答前核对", reason: "反复使用", content: { name: "audit", description: "退款核对", body: "先查原件" }, runId: review.runId });
+    const skill = createProposal(app, { target: "assistant", kind: "skill", title: "回答前核对", reason: "反复使用", content: { name: "audit", description: "退款核对", body: "先查材料" }, runId: review.runId });
     expect(evolutionDetail(app, `proposal:${prompt}`).compare).toMatchObject([{ name: "提示词", status: "changed" }]);
-    expect(evolutionDetail(app, `proposal:${skill}`).compare).toMatchObject([{ name: "技能正文", status: "added", blocks: [{ kind: "add", text: "先查原件" }] }]);
+    expect(evolutionDetail(app, `proposal:${skill}`).compare).toMatchObject([{ name: "技能正文", status: "added", blocks: [{ kind: "add", text: "先查材料" }] }]);
     expect(readChange(app, `proposal:${prompt}`)).toContain("阻塞问题放最前面");
 
     // Only in the conversation the owner opened from that proposal.
@@ -158,7 +158,7 @@ describe("进化: one list of what changed how the assistant works", () => {
     // A skill proposal: the assistant saves the text the owner asked for with save_skill, and the proposal gives way the same.
     const b = followUp(`proposal:${skill}`);
     expect((await callTool(b.ctx(), "revise_proposal", { id: skill, prompt: "x" })).text).toContain("save_skill");
-    await callTool(b.ctx(), "save_skill", { name: "audit", description: "退款核对", body: "先查原件，再对金额", agent: "assistant", change_effect: "回答退款前先查原件再对金额。" });
+    await callTool(b.ctx(), "save_skill", { name: "audit", description: "退款核对", body: "先查材料，再对金额", agent: "assistant", change_effect: "回答退款前先查材料再对金额。" });
     entries = listEvolution(app).entries;
     expect(entries.find((e) => e.id === `proposal:${skill}`)).toMatchObject({ state: "superseded", followedBy: [{ what: "技能「audit」" }] });
     expect(listEvolution(app).summary.pending).toBe(0);

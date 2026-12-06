@@ -54,7 +54,7 @@ describe("K1 candidates, rotation and expiry", () => {
       expect(await fittingSkills(app, q)).toEqual([]);
       expect(await fittingSkills(app, { ...q, spec: null })).toEqual([]);
       expect((await fittingSkills(app, { ...q, spec: "accounting" }))[0].id).toBe(`proposal:${own}`);
-      const proposal = createProposal(app, { target: "assistant", kind: "skill", title: "核对", reason: "反复使用", content: { name: "audit", description: q.question, body: "先查原件" }, runId: null });
+      const proposal = createProposal(app, { target: "assistant", kind: "skill", title: "核对", reason: "反复使用", content: { name: "audit", description: q.question, body: "先查材料" }, runId: null });
       expect((await fittingSkills(app, { ...q, spec: null }))[0].id).toBe(`proposal:${proposal}`);
       expect(skillCandidates(app)).toHaveLength(2);
       run(app.db, "insert into replays(id, axis, signal, variant, base_run_id, as_of, status, at) values('rp-tried', 'K1', 'normal', ?, ?, ?, 'done', ?)", JSON.stringify({ candidateId: `proposal:${proposal}` }), q.run.id, at(-1), at(-1));
@@ -105,7 +105,7 @@ describe("K1 candidates, rotation and expiry", () => {
   it("keeps a winning proposal while it awaits more wins, including when automatic adoption is disabled", async () => {
     const app = testApp();
     {
-      const id = createProposal(app, { target: "assistant", kind: "skill", title: "核对", reason: "反复使用", content: { name: "audit", description: "退款核对", body: "先查原件" }, runId: null });
+      const id = createProposal(app, { target: "assistant", kind: "skill", title: "核对", reason: "反复使用", content: { name: "audit", description: "退款核对", body: "先查材料" }, runId: null });
       const ignored = createProposal(app, { target: "assistant", kind: "skill", title: "其他", reason: "建议", content: { name: "other", description: "其他", body: "做法" }, runId: null });
       run(app.db, "update profile_proposals set created_at = ?, expiry_notice_at = ?", at(-30 * 1440), at(-5 * 1440));
       run(app.db, "insert into replays(id, axis, signal, variant, base_run_id, as_of, status, verdict, at) values('rp-expiry', 'K1', 'normal', ?, 'r0', ?, 'done', 'win', ?)", JSON.stringify({ candidateId: `proposal:${id}` }), at(-60), at(-1));
@@ -447,7 +447,7 @@ describe("K1 end to end over ACP", async () => {
   }
 
   it("injects only candidate text, records helped, adopts the proposal after the second win, notifies once with later", async () => {
-    const body = `先核对流水，再读原件。${"候选正文".repeat(1800)}尾部不应传入`;
+    const body = `先核对流水，再读材料。${"候选正文".repeat(1800)}尾部不应传入`;
     const id = createProposal(app, { target: "assistant", kind: "skill", title: "对账", reason: "复用", content: { name: "refund", description: "退款对账如何核对", body }, runId: null });
     const first = await replay();
     expect(first.verdict).toBe("win");
@@ -475,7 +475,7 @@ describe("K1 end to end over ACP", async () => {
   }, 180_000);
 
   it("applies a proposal through its existing path after two wins, attributed to the replay", async () => {
-    const id = createProposal(app, { target: "assistant", kind: "skill", title: "对账做法", reason: "复用", content: { name: "audit", description: "退款对账如何核对", body: "查原件，逐笔核对" }, runId: null });
+    const id = createProposal(app, { target: "assistant", kind: "skill", title: "对账做法", reason: "复用", content: { name: "audit", description: "退款对账如何核对", body: "查材料，逐笔核对" }, runId: null });
     await replay();
     expect(one<any>(app.db, "select status from profile_proposals where id = ?", id)!.status).toBe("pending");
     const second = await replay();

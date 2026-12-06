@@ -75,7 +75,7 @@ export function levelEvidence(app: App, c: LevelCandidate) {
       `select s.id, s.title from json_each(?) picked cross join sources s on s.id = picked.value
        where s.space_id = ? and s.deleted_at is null`, JSON.stringify(sample), c.spaceId) : [];
     const byId = new Map(titles.map((s) => [s.id, s.title]));
-    parts.push(`目录下 ${c.sources} 份原件；分散抽出的标题：`, ...sample.filter((id) => byId.has(id)).map((id) => `- ${truncate(byId.get(id)!, 200)}`));
+    parts.push(`目录下 ${c.sources} 份材料；分散抽出的标题：`, ...sample.filter((id) => byId.has(id)).map((id) => `- ${truncate(byId.get(id)!, 200)}`));
   }
   return parts.join("\n");
 }

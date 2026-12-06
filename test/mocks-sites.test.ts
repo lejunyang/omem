@@ -23,7 +23,7 @@ beforeEach(() => {
   app = testApp();
   createSpace(app, { id: space, name: "示例商城" });
   createSpace(app, { id: repo, name: "目录仓库", kind: "repo", rootPath: app.home, parentId: space });
-  createUser(app, { id: "reader", name: "读者" });
+  createUser(app, { id: "reader", name: "用户" });
 });
 afterEach(() => app.db.close());
 

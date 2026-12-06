@@ -61,7 +61,7 @@ describe("a space has one home: writes into its mirror go there", async () => {
   it("refuses what cites something the home does not have", async () => {
     const stray = importText(B, "notes", { title: "草稿", text: "只在笔记本上的草稿", kind: "note" });
     const r = await callTool(ctx(), "remember", { kind: "fact", content: "引用了本机的草稿", source_refs: [`src:${stray.id}#L1`], space: mirror });
-    expect(r).toMatchObject({ isError: true, text: expect.stringContaining("主（server）上没有的原件") });
+    expect(r).toMatchObject({ isError: true, text: expect.stringContaining("主（server）上没有的材料") });
     expect(memoriesOn(A, "handbook")).toHaveLength(1);
   });
 

@@ -54,7 +54,7 @@ const token = issueToolToken({ runId: input.runId, spaceId: space.id, spaces, to
 3. **空间范围**：handler 里用两个辅助函数。`space(ctx, requested)` 把可选的 `space` 参数解析为空间 id，空间不存在报 400，不在 `ctx.spaces` 里报 403（[tools.ts:45-50](../../../src/agents/tools.ts#L45-L50)）；`inScope(ctx, spaceId, what)` 用于“按对象 id 修改”的工具，先查出对象所在空间再检查（[tools.ts:52-54](../../../src/agents/tools.ts#L52-L54)）。`write_page` 的第一行就是 `space(ctx, a.space)`（[tools.ts:538](../../../src/agents/tools.ts#L538)）；`supersede`、`forget` 这类用记忆 id 的工具走 `inScope`。
 4. **记录**：工具声明了 `write: true` 且有 `runId` 时，成功后发出 `tool-write` 事件，带上工具名和参数（[tools.ts:799](../../../src/agents/tools.ts#L799)）。`write_page` 另外发一个 `change` 事件指向页面 id，并写页面 Git 历史，message 里带 run id（[tools.ts:541-543](../../../src/agents/tools.ts#L541-L543)）。
 
-有现成测试覆盖前三条：[library.test.ts:109-121](../../../test/library.test.ts#L109-L121) 构造 `spaces: ["personal"]`、`tools: {read_source, search}` 的上下文，断言读 `secret` 空间的原件失败、`search` 指定 `secret` 返回“不能访问”、`remember` 返回“不可用”；换成 `tools: null` 后，`supersede`/`forget` 仍因 `inScope` 被拒。
+有现成测试覆盖前三条：[library.test.ts:109-121](../../../test/library.test.ts#L109-L121) 构造 `spaces: ["personal"]`、`tools: {read_source, search}` 的上下文，断言读 `secret` 空间的材料失败、`search` 指定 `secret` 返回“不能访问”、`remember` 返回“不可用”；换成 `tools: null` 后，`supersede`/`forget` 仍因 `inScope` 被拒。
 
 两点要看清，别高估这套机制：
 

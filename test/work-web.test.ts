@@ -54,7 +54,7 @@ describe("工作页的呈现（web/src/lib/work）", () => {
   });
 
   it("来源只把 src / mem / msg 写成引用链接", () => {
-    expect(refsMarkdown(["src:s1#L3-L9", "r0abc", "mem:m1"])).toBe("[原件 1](src:s1#L3-L9)　[记忆 2](mem:m1)");
+    expect(refsMarkdown(["src:s1#L3-L9", "r0abc", "mem:m1"])).toBe("[材料 1](src:s1#L3-L9)　[记忆 2](mem:m1)");
   });
 
   it("其余的来源：事项和运行按服务端给的标题链接，方案链到方案，认不出的只写字", () => {
@@ -83,10 +83,10 @@ describe("工作页的呈现（web/src/lib/work）", () => {
     expect(out).toContain("`/api/a/b-c`");
     expect(out).toContain("`ask0mwbbbbbbbb3333444`");
     expect(out).toContain("src:s0mwcccccccc55556666");
-    expect(out).not.toContain("[原件](src:");
+    expect(out).not.toContain("[材料](src:");
     expect(out).toContain("[文档](https://tenant.larkoffice.com/a/b/c)");
     expect(out).toContain("PC/H5 不动，20261113 不动");
-    expect(readableIds("编号 s0mwdddddddd77778888 的原件")).toBe("编号 [原件](src:s0mwdddddddd77778888) 的原件");
+    expect(readableIds("编号 s0mwdddddddd77778888 的材料")).toBe("编号 [材料](src:s0mwdddddddd77778888) 的材料");
   });
 
   it("已结束的线按本人时区的月份分组，一行写小结的第一句，没有就写原因", () => {

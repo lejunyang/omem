@@ -61,7 +61,7 @@ async function answer(allow: boolean) {
       <template v-else>
         <h2>允许它使用 omem？</h2>
         <p class="muted">
-          <strong class="ink">{{ info.client }}</strong> 请求以 <strong class="ink">{{ info.user.name }}</strong> 的身份使用 omem：检索、阅读你能看的空间，按你的权限写记忆、页面和原件。
+          <strong class="ink">{{ info.client }}</strong> 请求以 <strong class="ink">{{ info.user.name }}</strong> 的身份使用 omem：检索、阅读你能看的空间，按你的权限写记忆、页面和材料。
         </p>
         <div class="code mono">{{ info.code }}</div>
         <p class="muted small">先确认上面的确认码和发起登录的地方（终端里的 omem login，或 omem 浏览器扩展）显示的一样；不是你刚才发起的，就点“拒绝”。</p>

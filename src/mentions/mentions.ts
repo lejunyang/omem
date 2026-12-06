@@ -497,7 +497,7 @@ export function mentionInfo(channel: MentionChannel, input: MentionRunInput, ope
 
 function messageLines(app: App, channel: MentionChannel, open: MentionMessage[]) {
   return open.map((m) => [
-    `- ${m.sender}，${localTime(app, m.atMs)}，${channel.label}消息 ${m.id}${m.topicId ? `，话题 ${m.topicId}` : ""}${m.ref ? `，原件 ${m.ref}` : "（没有存进原件）"}`,
+    `- ${m.sender}，${localTime(app, m.atMs)}，${channel.label}消息 ${m.id}${m.topicId ? `，话题 ${m.topicId}` : ""}${m.ref ? `，材料 ${m.ref}` : "（没有存进材料）"}`,
     ...(m.quoted ? [`  引用了：${m.quoted}`] : []),
     `  ${truncate(m.text, 1500).replace(/\n/g, "\n  ")}`,
   ].join("\n")).join("\n");
@@ -550,7 +550,7 @@ export function startHandling(app: App, channel: MentionChannel, from: { id: str
       `1. 读全上下文：用 read_source 读引用前后的聊天和被引用的消息；${channel.readHint}`,
       "2. 弄清对方要本人做什么、这件事现在卡在哪一步。查清能查的：已有事项（list_items(space: \"*\") / read_item）、记忆、Wiki 和案例页里的结论；对方要的数据或结论能只读查到就查到。上面有对方的人物卡和本人近况时，按它们判断对方通常要什么、这件事和本人手上哪条线有关（全文用 read_page 读 personal 空间的 people/… 和 state/work）。",
       "   这件事本人和你都处理不了、该由别人或别的机器人接手的：按人物卡和近况找出合适的人或机器人，在提醒里向本人提出“拉谁进来、为什么”，不要自己去拉。",
-      "3. 先看 read_item 的材料和阶段。如果消息所在的会话已经是本人一件事项的材料、这件事有在推进的流程，而且查清的问题属于已定范围，就用 stage_reopen 重开需要返工的阶段。refs 带触发这次处理的原件行和调查依据，reason 写结论、要做什么和怎样验证。已经按同一段话重开时沿着现有阶段看进度。编码由流程交办。只有要本人拍板、要本人的权限或只有本人能做时，才写进“还差你”。",
+      "3. 先看 read_item 的材料和阶段。如果消息所在的会话已经是本人一件事项的材料、这件事有在推进的流程，而且查清的问题属于已定范围，就用 stage_reopen 重开需要返工的阶段。refs 带触发这次处理的材料行和调查依据，reason 写结论、要做什么和怎样验证。已经按同一段话重开时沿着现有阶段看进度。编码由流程交办。只有要本人拍板、要本人的权限或只有本人能做时，才写进“还差你”。",
       "   已有事项需要补记其他进展时，用 upsert_item 记一笔这次的进展（source_refs 带这次的消息）；是新的、要本人亲自做的事才新建，新建时 why 写一句本人为什么会要它（本人说过的话带引用、它属于哪个「关注」、或它服务本人近况里的哪条线），说不出来就不建、只在提醒里说。要本人过后才能做的事（等上线、等某个时间、等别人回复），在事项里写清到时候具体做什么、在哪里做、还缺什么，remind_at 定在该动手的时候，不要只记“对方提醒了”。回完还要接着看对方或别人的进展（等值班同学处理、等对方补材料、等对方试一下）不用问本人：用第 7 步的 track_problem 记下来，之后宿主会把有新信息的消息交回给你，只读地往下查；要由机器人长期在那个会话里直接回答的，在提醒里写出这个做法，本人回一句你就接着做。",
       `4. ${replyStep}`,
       `5. ${handIn}只有回复本身能推进事情（给出答案、核实的原因和流程进展、或明确的决定）时才拟一段可以照发的话；“收到，会处理”这类话不写。手机一屏内，没查到的集中写一句。`,

@@ -270,7 +270,7 @@ describe("complete portable pulls", () => {
     run(remote.db, "insert into review_findings(review_id,severity,title,merged_into,state) values('review_1','P2','重复问题',1,'merged')");
     run(remote.db, "update runs set output = ?, status = 'done', finished_at = '2026-01-02' where id = ?", JSON.stringify({ reviewLead: { rulings: [{ id: 2, decision: "merge", into: 1 }] } }), runs[1].id);
     run(remote.db, "update review_findings set state='accepted' where id=1");
-    const lesson = proposeLesson(remote, "coach", { space: "lesson-demo", text: "查询原件时必须同时限定当前空间", findings: [1] });
+    const lesson = proposeLesson(remote, "coach", { space: "lesson-demo", text: "查询材料时必须同时限定当前空间", findings: [1] });
     let f = await snapshot(remote);
     try { mergeLibrary(local, f); } finally { cleanupFetched(f); }
     const findings = all<{ id: number; title: string; merged_into: number | null }>(local.db, "select id,title,merged_into from review_findings");

@@ -56,7 +56,7 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
     deps.broadcast();
   }
 
-  /** 连接失败时保留原件和待发正文，由闹钟重试对账。GET 成功后才根据缺席项判断删除。 */
+  /** 连接失败时保留材料和待发正文，由闹钟重试对账。GET 成功后才根据缺席项判断删除。 */
   async function sync(tasks: StoredWatchTask[], connection: WatchConnection): Promise<StoredWatchTask[]> {
     let next = tasks;
     let rows: RemoteWatch[] | undefined;

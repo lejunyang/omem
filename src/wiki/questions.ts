@@ -173,7 +173,7 @@ export function readerNote(app: App, spaceId: string, page: string, opts: { canA
     ...shown.map(line),
     list.length > shown.length ? `…另有 ${list.length - shown.length} 个` : "",
     opts.canAnswer
-      ? "你要用的结论落在其中一点上时：回答里明说这一点还没确认；它对眼下的事要紧，就问正在和你说话的人，或指出该找谁确认；拿到答案（对方说的，或你自己在原件、代码里查到的）用 answer_wiki_question(id, answer, from) 交回，宿主会补进页面并关掉这条。"
+      ? "你要用的结论落在其中一点上时：回答里明说这一点还没确认；它对眼下的事要紧，就问正在和你说话的人，或指出该找谁确认；拿到答案（对方说的，或你自己在材料、代码里查到的）用 answer_wiki_question(id, answer, from) 交回，宿主会补进页面并关掉这条。"
       : opts.canSettle
         ? "这次读到的材料能定下其中一点时：把结论写进页面（带引用），再 settle_wiki_question(id, outcome=resolved, note)。"
         : "你要用的结论落在其中一点上时，回答里明说这一点还没确认，不要猜。",

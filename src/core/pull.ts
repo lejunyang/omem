@@ -326,11 +326,11 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
         if (!opts.dryRun) reindexSource(app, id);
         tally("sources")[have ? "updated" : "added"]++;
       }
-      if (blocked) log(`${blocked} 份原件没有合并：它的地址上本机已有另一份原件`);
+      if (blocked) log(`${blocked} 份材料没有合并：它的地址上本机已有另一份材料`);
       if (moved) {
         tally("sources").updated += moved;
         tally("sources").kept = Math.max(0, tally("sources").kept - moved);
-        log(`${moved} 份原件跟着对方换了空间`);
+        log(`${moved} 份材料跟着对方换了空间`);
       }
       // Copies the other side has since merged into another source (sources/duplicates.ts): what hung
       // on the dropped copy hangs on the kept one there, the rows themselves unchanged. The same is

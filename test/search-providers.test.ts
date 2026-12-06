@@ -37,7 +37,7 @@ const route = { provider: "demo:lookup", limit: 20, timeoutMs: 400 };
 it("按调用人和空间回读 id，融合重复命中，忽略受限、越界和不存在的记录", async () => {
   const { app, api } = setup(["team"]);
   createSpace(app, { id: "team", name: "项目" });
-  createUser(app, { id: "reader", name: "读者" });
+  createUser(app, { id: "reader", name: "用户" });
   addMember(app, "team", "reader");
   const doc = (spaceId: string, text: string) => upsertSource(app, { spaceId, uri: text, title: text, text, kind: "doc" }).id;
   const good = doc("team", "测试采购");

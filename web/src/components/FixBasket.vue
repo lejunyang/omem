@@ -54,7 +54,7 @@ async function start() {
       <button class="btn ghost sm icon" aria-label="关闭" @click="emit('close')"><Icon name="x" :size="16" /></button>
     </header>
     <div class="body">
-      <p class="muted small">在改动、评审或打开的原件里选中一段，点“加入修改点”，攒在这里；每处写一句要怎么改，再一起开始修改。关闭后还在，右下角的图标能再打开。</p>
+      <p class="muted small">在改动、评审或打开的材料里选中一段，点“加入修改点”，攒在这里；每处写一句要怎么改，再一起开始修改。关闭后还在，右下角的图标能再打开。</p>
       <p v-if="!quotes.length" class="muted">还没有加入的修改点。</p>
       <div v-for="(q, i) in quotes" :key="q.id" class="quote">
         <div class="row small muted"><span class="num">[{{ i + 1 }}]</span><span class="grow ellipsis" :title="q.label">{{ q.label }}</span><button class="btn ghost sm icon" :aria-label="`去掉修改点 ${i + 1}`" @click="removeQuote(runId, 'fix', q.id)"><Icon name="x" :size="13" /></button></div>

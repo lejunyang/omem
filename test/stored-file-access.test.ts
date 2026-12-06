@@ -11,7 +11,7 @@ import { deleteSource, upsertSource } from "../src/sources/store.ts";
 import { startServer } from "../src/server/http.ts";
 import { testApp } from "./helpers.ts";
 
-it("用原件、聊天上传者或运行的当前权限读取文件，包括压缩副本和历史附件", async () => {
+it("用材料、聊天上传者或运行的当前权限读取文件，包括压缩副本和历史附件", async () => {
   const app = testApp();
   const server = await startServer(app, { port: 0, quiet: true });
   createSpace(app, { id: "team", name: "团队" });
@@ -24,7 +24,7 @@ it("用原件、聊天上传者或运行的当前权限读取文件，包括压�
   const get = async (name: string, user = "a") => (await server.inject({ url: "/api/files/" + name, headers: tokens.has(user) ? { authorization: "Bearer " + tokens.get(user) } : {} })).statusCode;
   const file = (content: string) => saveAttachment(app, Buffer.from(content), "file.txt").name;
   try {
-    const pdf = file("原件"), media = file("插图"), copy = file("压缩"), other = file("个人"), orphan = file("无归属");
+    const pdf = file("材料"), media = file("插图"), copy = file("压缩"), other = file("个人"), orphan = file("无归属");
     const source = upsertSource(app, { spaceId: "team", kind: "doc", uri: "guide", title: "指引", text: "正文", meta: { original: pdf, media: { cover: media } } });
     upsertSource(app, { spaceId: "personal-b", kind: "doc", uri: "private", title: "个人", text: "", meta: { original: other } });
     run(app.db, "insert into file_variants(original,file,status,mode,original_bytes,created_at) values(?,?,'done','test',10,'2026-11-01')", pdf, copy);
@@ -73,7 +73,7 @@ it("用原件、聊天上传者或运行的当前权限读取文件，包括压�
   } finally { await server.close(); app.db.close(); }
 });
 
-it("同一群消息的各人聊天副本与解析原件分别授权附件", async () => {
+it("同一群消息的各人聊天副本与解析材料分别授权附件", async () => {
   const app = testApp();
   const server = await startServer(app, { port: 0, quiet: true });
   try {
