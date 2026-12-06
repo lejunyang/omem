@@ -27,3 +27,10 @@ it('目录判定只接受已审计的内部表差异，普通表丢失继续失�
   expect(knownDifference(sql,[{name:'sources'},{name:'chunks_fts_data'}],[{name:'sources'}])).toContain('spaceContent');
   expect(knownDifference(sql,[{name:'sources'},{name:'chunks_fts_data'}],[])).toBeUndefined();
 });
+it('按消息自然键关联的发送记录可不同rowid，普通值和消费游标的表仍严格比较',()=>{
+  const sql='select "rowid","message_id","chat_id","run_id","conversation_id","purpose","bot","at" from "lark_sent"';
+  const left=[{rowid:1,message_id:'m',at:'2026-12-06'}],right=[{rowid:3,message_id:'m',at:'2026-12-06'}];
+  expect(knownDifference(sql,left,right)).toContain('message_id');
+  expect(knownDifference(sql,left,[{...right[0],at:'2026-12-07'}])).toBeUndefined();
+  expect(knownDifference('select rowid,message_id from lark_messages',left,right)).toBeUndefined();
+});
