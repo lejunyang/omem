@@ -83,7 +83,7 @@ import { commandPath } from "../channels/lark-cli-tools.ts";
 import { actingFor, actingMember } from "../rules/acting.ts";
 import { needConnection } from "../auth/connect-wait.ts";
 import { hiddenSourceIds, readableSourceIds, hitFilter, isRestricted, requireReadable, sourceReadable, visibleHits } from "../auth/visibility.ts";
-import { anchorsOf, citedPassage, citeText, refreshAnchors } from "../sources/cite-anchors.ts";
+import { anchorItemEvent, anchorsOf, citedFooter, citedPassage, citeText, citeTranslate, refreshAnchors } from "../sources/cite-anchors.ts";
 import { HttpError, newId, now, sameSecret, slugify, truncate, localStamp } from "../core/util.ts";
 import { checkBrief } from "./brief.ts";
 import { createCard } from "../learn/cards.ts";
@@ -354,7 +354,7 @@ function renderMessageSource(ctx: ToolContext, id: string): string {
     "select m.*, c.space_id from messages m join conversations c on c.id=m.conversation_id where m.id=?", id);
   if (!m) throw new HttpError(404, `找不到消息 ${id}`);
   recordReadMessages(ctx.app, ctx.runId, m.space_id, [{ meta: JSON.parse(m.meta) }]);
-  return `消息 ${m.id} · ${m.role === "user" ? "本人" : "助理"} · ${m.created_at} · 会话 ${m.conversation_id}\n引用格式：[文字](msg:${m.id})\n\n${m.text}`;
+  return `消息 ${m.id} · ${m.role === "user" ? "本人" : "助理"} · ${m.created_at} · 会话 ${m.conversation_id}\n引用格式：[文字](msg:${m.id})\n\n${m.role === "assistant" ? citeText(ctx.app, `msg:${m.id}`, m.text) : m.text}`;
 }
 
 function renderMemorySource(ctx: ToolContext, id: string): string {
@@ -734,6 +734,14 @@ def({
         const { recordRecalls } = await import("../memory/recall-stats.ts");
         recordRecalls(ctx.app, found, { runId: ctx.runId, profile: ctx.agentProfile, spec: ownProfile(ctx) ?? undefined });
       } catch { /* accounting only */ }
+    // A memory's citations as they read now (sources/cite-anchors.ts), as recall gives them; a replay arm reads them as they stood.
+    let marked = false;
+    const snippetOf = (h: (typeof hits)[number]) => {
+      if (h.type !== "memory" || ctx.view) return h.snippet;
+      const t = citeTranslate(ctx.app, `mem:${h.id}`, h.snippet);
+      marked ||= t.flagged && t.kept;
+      return t.text;
+    };
     return head + codeVersionHead(ctx, hits) + hits
       .map((h, i) => {
         const where =
@@ -750,9 +758,9 @@ def({
         const twins = h.sameAs?.length ? `\n   （另有 ${h.sameAs.length} 份相同内容：${h.sameAs.slice(0, 5).map((s) => s.sourceId).join("、")}${h.sameAs.length > 5 ? "…" : ""}）` : "";
         const copies = h.elsewhere?.length ? `\n   （同一个聊天或文档另有 ${h.elsewhere.length} 处：${h.elsewhere.slice(0, 5).map((s) => `${s.sourceId}〔${s.spaceId}〕`).join("、")}）` : "";
         const later = h.later ? "（提问之后改过，只有最新版，可能泄题）" : "";
-        return `${i + 1}. ${elsewhere}${level}${where}${later}  [${h.via.join("+")}]${notes}${twins}${copies}\n${truncate(h.snippet, 500).replace(/^/gm, "   ")}`;
+        return `${i + 1}. ${elsewhere}${level}${where}${later}  [${h.via.join("+")}]${notes}${twins}${copies}\n${truncate(snippetOf(h), 500).replace(/^/gm, "   ")}`;
       })
-      .join("\n\n");
+      .join("\n\n") + (marked ? citedFooter("mem:<记忆 id>") : "");
   },
 });
 
@@ -773,7 +781,7 @@ def({
     from: z.number().int().min(1).optional(),
     to: z.number().int().min(1).optional(),
     space: z.string().optional(),
-    as_cited: z.string().max(300).optional().describe("读某份材料引用这个材料时的内容（材料后来改了或删了也能读）：填材料，如 finding:<…>、design:<方案id>@<版本>、sf:<id>、page:<空间>/<路径>、mem:<id>；from/to 填引用写的行"),
+    as_cited: z.string().max(300).optional().describe("读某份材料引用这个材料时的内容（材料后来改了或删了也能读）：填材料，如 finding:<…>、design:<方案id>@<版本>、sf:<id>、page:<空间>/<路径>、mem:<id>、msg:<回答id>、item-event:<…>；from/to 填引用写的行"),
   }),
   handler: async (ctx, a) => {
     if (a.as_cited) return asCitedText(ctx, a.as_cited, a.source, a.from, a.to);
@@ -1269,7 +1277,16 @@ def({
     recordReadMessages(ctx.app, ctx.runId, t.spaceId, msgs, t);
     const head = describeThread(t, ctx.app.config.timezone);
     const who = (m: (typeof msgs)[number]) => m.role === "user" ? "本人" : handedReportAgent(m.meta) ? `${handedReportAgent(m.meta)} 交回的报告` : "助理";
-    return `${head}\n\n${msgs.map((m) => `[${localStamp(m.createdAt, ctx.app.config.timezone)}] ${who(m)}（msg:${m.id}）：${truncate(m.text, 2000)}`).join("\n\n")}`;
+    // Answers' citations as they read now (sources/cite-anchors.ts): moved lines followed, changed or gone ones marked.
+    let flagged = false;
+    const said = (m: (typeof msgs)[number]) => {
+      if (m.role !== "assistant") return m.text;
+      const t = citeText(ctx.app, `msg:${m.id}`, m.text, { footer: false });
+      flagged ||= t !== m.text && /（材料已[改删]）/.test(t);
+      return t;
+    };
+    const body = msgs.map((m) => `[${localStamp(m.createdAt, ctx.app.config.timezone)}] ${who(m)}（msg:${m.id}）：${truncate(said(m), 2000)}`).join("\n\n");
+    return `${head}\n\n${body}${flagged ? "\n\n（回答里标“材料已改 / 材料已删”的引用，引用时的内容用 read_source 读：source 填那个材料 id，as_cited=\"msg:<那条回答的 id>\"）" : ""}`;
   },
 });
 
@@ -3831,8 +3848,15 @@ const EVENTS_SHOWN = 40;
 /** The newest events of an item's timeline (before `before`, an event id, when paging back), and how many are older. */
 function itemTimeline(app: App, id: string, before?: number) {
   const events = itemEvents(app, id).filter((e) => !before || e.id < before);
-  const shown = events.slice(-EVENTS_SHOWN);
-  return { events: shown, ...(events.length > shown.length ? { earlierEvents: { count: events.length - shown.length, before: shown[0].id } } : {}) };
+  // Each entry's citations as they read now (sources/cite-anchors.ts); one whose citation changed or went says how to read it as cited.
+  const shown = events.slice(-EVENTS_SHOWN).map(({ syncKey, ...e }) => {
+    if (!syncKey || !(e.text.includes("src:") || e.sourceRefs.some((r) => r.includes("src:")))) return e;
+    const holder = `item-event:${syncKey}`;
+    const text = citeText(app, holder, e.text, { footer: false }), sourceRefs = e.sourceRefs.map((r) => citeText(app, holder, r, { footer: false }));
+    const flagged = [text, ...sourceRefs].some((t) => /（材料已[改删]）/.test(t)) && !/（材料已[改删]）/.test([e.text, ...e.sourceRefs].join("\n"));
+    return { ...e, text, sourceRefs, ...(flagged ? { asCited: holder } : {}) };
+  });
+  return { events: shown, ...(shown.some((e) => "asCited" in e) ? { citeNote: "时间线里标“材料已改 / 材料已删”的引用，引用时的内容用 read_source 读：source 填那个材料 id，as_cited 填那条的 asCited" } : {}),...(events.length > shown.length ? { earlierEvents: { count: events.length - shown.length, before: shown[0].id } } : {}) };
 }
 
 def({
@@ -4144,7 +4168,7 @@ def({
     tx(ctx.app.db, () => {
       if (a.action === "apply") {
         run(ctx.app.db, "update items set source_refs=?,updated_at=? where id=?", JSON.stringify([...new Set([...item.sourceRefs, ...sourceRefs])]), now(), item.id);
-        run(ctx.app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor) values(?,?,?,?,?,?)", item.id, now(), "note", `${p.note}\n复核：${a.reason}（提案 ${p.id}）`, JSON.stringify(sourceRefs), ctx.actor);
+        anchorItemEvent(ctx.app, run(ctx.app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor) values(?,?,?,?,?,?)", item.id, now(), "note", `${p.note}\n复核：${a.reason}（提案 ${p.id}）`, JSON.stringify(sourceRefs), ctx.actor).lastInsertRowid);
       }
       run(ctx.app.db, "update item_update_proposals set status=?, applied_at=?, resolution=?, resolved_by=?, resolved_run_id=? where id=?", a.action, now(), a.reason, ctx.userId ?? OWNER, ctx.runId, p.id);
     });
@@ -4225,7 +4249,7 @@ def({
       run(ctx.app.db, "update items set source_refs=?, updated_at=? where id=?", JSON.stringify(remaining), now(), from.id);
       run(ctx.app.db, "update items set source_refs=?, updated_at=? where id=?", JSON.stringify([...new Set([...to.sourceRefs, ...a.source_refs])]), now(), to.id);
       for (const e of events) run(ctx.app.db, "update item_events set item_id=? where id=? and item_id=?", to.id, e.id, from.id);
-      for (const item of [from, to]) run(ctx.app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor) values(?,?,?,?,?,?)", item.id, now(), "association-repaired", `${a.reason}；${from.id} → ${to.id}；审计 ${audit}`, JSON.stringify(item.id === from.id ? [] : a.source_refs), ctx.actor);
+      for (const item of [from, to]) anchorItemEvent(ctx.app, run(ctx.app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor) values(?,?,?,?,?,?)", item.id, now(), "association-repaired", `${a.reason}；${from.id} → ${to.id}；审计 ${audit}`, JSON.stringify(item.id === from.id ? [] : a.source_refs), ctx.actor).lastInsertRowid);
       for (const n of notifications) run(ctx.app.db, "update notifications set title=?,body=?,link=?,context=? where id=?", a.title!, a.body!, `#/items/${to.id}`, JSON.stringify({ ...JSON.parse(n.context), entity: "item", entityId: to.id, sourceRefs: a.source_refs, eventId: events.at(-1)!.id, runId: a.run_id }), n.id);
       for (const inter of interactions) run(ctx.app.db, "update card_interactions set status='expired',payload=? where id=?", JSON.stringify({ ...JSON.parse(inter.payload), itemId: to.id, repairId: audit }), inter.id);
       // Preserve the run's original result; attach an explicit correction instead of rewriting history.

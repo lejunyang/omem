@@ -91,6 +91,20 @@ const startingDesign = ref(false);
 const mine = computed(() => !!detail.value && (!state.me || detail.value.item.userId === state.me.id));
 const canEdit = computed(() => detail.value?.can ? detail.value.can.edit : mine.value);
 const canOperate = computed(() => detail.value?.can ? detail.value.can.operate : mine.value);
+/** A timeline entry's citations are held by `item-event:<syncKey>`: the drawer then says whether the cited lines moved or changed (docs/v2/cite-anchors.md §15). */
+const eventHolder = (e: ItemEvent) => (e.syncKey ? `item-event:${e.syncKey}` : undefined);
+/** An entry's own references to originals that its text does not already cite (the item's references are listed above). */
+const eventRefs = (e: ItemEvent) => [...new Set(e.sourceRefs)].filter((r) => r.startsWith("src:") && !e.text.includes(r));
+/** Entries with many references show the first few until opened. */
+const EV_REFS_SHOWN = 3;
+const openRefs = ref(new Set<number>());
+/** What a reference shows: the original's title if the item's excerpts have it, and the lines. */
+function refLabel(r: string) {
+  const lines = /#L(\d+)(?:-L?(\d+))?/.exec(r);
+  const at = lines ? ` · 第 ${lines[1]}${lines[2] && lines[2] !== lines[1] ? `–${lines[2]}` : ""} 行` : "";
+  const title = detail.value?.excerpts?.[r]?.title ?? detail.value?.excerpts?.[r.replace(/#.*$/, "")]?.title ?? "材料";
+  return title + at;
+}
 /** In the list: ticking an item done is moving one's own item along in a space that allows it. */
 const mayTick = (i: Item) => (!state.me || i.userId === state.me.id) && capIn("items.operate", i.spaceId);
 const mayAdd = computed(() => capIn("items.edit", state.space));
@@ -456,7 +470,11 @@ async function addNote() {
           <ol>
             <li v-for="e in detail.events.slice().reverse()" :key="e.id">
               <div class="small muted">{{ fmtTime(e.at) }} · {{ e.actor === "user" ? "本人" : "助理" }}</div>
-              <Markdown :source="e.text" class="small-prose" />
+              <Markdown :source="e.text" class="small-prose" :holder="eventHolder(e)" />
+              <div v-if="eventRefs(e).length" class="ev-refs small">
+                <a v-for="r in openRefs.has(e.id) ? eventRefs(e) : eventRefs(e).slice(0, EV_REFS_SHOWN)" :key="r" href="#" class="ev-ref" :title="r" @click.prevent="refAction(r, undefined, eventHolder(e))?.()">{{ refLabel(r) }}</a>
+                <button v-if="!openRefs.has(e.id) && eventRefs(e).length > EV_REFS_SHOWN" type="button" class="ev-more" @click="openRefs = new Set(openRefs).add(e.id)">还有 {{ eventRefs(e).length - EV_REFS_SHOWN }} 处</button>
+              </div>
             </li>
           </ol>
           <form v-if="canOperate" class="row" @submit.prevent="addNote">
@@ -905,9 +923,36 @@ async function addNote() {
 }
 .timeline li {
   padding-left: 10px;
+  min-width: 0;
 }
 .small-prose {
   font-size: 13.5px;
   line-height: 1.6;
+}
+.ev-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-top: 2px;
+  min-width: 0;
+}
+.ev-ref {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.ev-ref:hover,
+.ev-more:hover {
+  color: var(--accent);
+}
+.ev-more {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
 }
 </style>

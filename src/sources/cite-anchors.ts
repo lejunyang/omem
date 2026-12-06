@@ -5,7 +5,19 @@ import { all, one, run } from "../core/db.ts";
 import { git } from "../core/git.ts";
 import { json, now } from "../core/util.ts";
 import { APPEND_ONLY, hashOf, locate, passageOf, quoteOf } from "./anchor.ts";
-import { canonicalSourceId } from "./duplicates.ts";
+
+/**
+ * Where a merged copy's id now lives (sources/duplicates.ts keeps the aliases), else the id itself.
+ * Read here with the same SQL as `aliasTargets` there: importing duplicates.ts would pull search into
+ * every module that anchors (items, threads), closing an import cycle.
+ */
+function canonicalSourceId(app: App, id: string): string {
+  const r = one<{ target: string }>(app.db, `with recursive chain(target, depth) as (
+    select source_id, 1 from source_aliases where alias_id = ?
+    union all select a.source_id, c.depth + 1 from chain c join source_aliases a on a.alias_id = c.target where c.depth < 5
+  ) select target from chain order by depth desc limit 1`, id);
+  return r?.target ?? id;
+}
 
 /**
  * Citation anchors (docs/v2/cite-anchors.md): every `src:<id>#La-Lb` a material cites is recorded with
@@ -89,6 +101,22 @@ export const HOLDERS: Record<string, HolderKind> = {
       return r ? { text: lines(r.summary, ...json<string[]>(r.refs, [])) } : null;
     },
   },
+  /** `msg:<id>`: an answer (an assistant message), as it was delivered. */
+  msg: {
+    class: "record",
+    read: (app, id) => {
+      const r = one<{ text: string }>(app.db, "select text from messages where id = ? and role = 'assistant'", id);
+      return r ? { text: r.text } : null;
+    },
+  },
+  /** `item-event:<sync_key>`: an entry of an item's timeline (its integer id is local to a device). */
+  "item-event": {
+    class: "record",
+    read: (app, key) => {
+      const r = one<{ text: string; source_refs: string }>(app.db, "select text, source_refs from item_events where sync_key = ?", key);
+      return r ? { text: lines(r.text, ...json<string[]>(r.source_refs, [])) } : null;
+    },
+  },
 };
 
 function holderOf(holder: string) {
@@ -104,6 +132,23 @@ export function findingHolder(app: App, id: number): string | null {
   const r = one<{ sync_key: string }>(app.db, "select sync_key from review_findings where id = ?", id);
   return r?.sync_key ? `finding:${r.sync_key}` : null;
 }
+
+/**
+ * Anchor an item timeline entry just written (or whose text or refs changed), by its (local) id;
+ * nothing to do when it cites nothing. Like anchorHolder it never throws.
+ */
+export function anchorItemEvent(app: App, id: number | bigint): number {
+  try {
+    const r = one<{ sync_key: string; text: string; source_refs: string }>(app.db, "select sync_key, text, source_refs from item_events where id = ?", Number(id));
+    return r?.sync_key && (r.text.includes("src:") || r.source_refs.includes("src:")) ? anchorHolder(app, `item-event:${r.sync_key}`) : 0;
+  } catch (e) {
+    console.warn(`[omem] 没记下事项时间线 ${id} 的引用锚：${(e as Error).message}`);
+    return 0;
+  }
+}
+
+/** Anchor an answer just stored (an assistant message); with its `text` at hand, nothing is read when it cites nothing. */
+export const anchorAnswer = (app: App, id: string, text?: string) => (text === undefined || text.includes("src:") ? anchorHolder(app, `msg:${id}`) : 0);
 
 // ------------------------------------------------------------------ citations in a text
 
@@ -461,6 +506,37 @@ export function anchorSummary(app: App, holders: string[], spaces: string[] | nu
   return out;
 }
 
+/** One citation of a material that is not `same` any more, as the list mark's popover shows it. */
+export type CiteListed = {
+  sourceId: string; title: string | null; uri: string | null; lines: [number, number]; current: [number, number] | null;
+  state: Exclude<CiteState, "same">; /** The passage as cited can be read (text kept, or a commit to read it from). */ kept: boolean;
+};
+
+/**
+ * Which of a material's citations moved, changed or are gone (what the list mark stands for), counting only
+ * citations of spaces in `spaces` (null: every space), as anchorSummary does. Title and path are null when the
+ * source is gone. One static query.
+ */
+export function holderCiteList(app: App, holder: string, spaces: string[] | null): CiteListed[] {
+  if (!holder || spaces?.length === 0) return [];
+  const rows = all<{ source_id: string; line_start: number; line_end: number; cur_start: number | null; cur_end: number | null; state: CiteState; kept: number; space_id: string | null; sid: string | null; title: string | null; uri: string | null; deleted_at: string | null }>(app.db,
+    `select a.source_id, a.line_start, a.line_end, a.cur_start, a.cur_end, a.state, case when a.snapshot is not null or a.version is not null then 1 else 0 end as kept, a.space_id, s.id as sid, s.title, s.uri, s.deleted_at
+       from cite_anchors a left join sources s on s.id = a.source_id
+     where a.holder = ? and a.state in ('moved', 'changed', 'gone')
+     order by a.source_id, a.line_start, a.line_end`,
+    holder);
+  // A material has a handful of citations: the spaces are checked here, keeping the query static.
+  const allowed = spaces ? new Set(spaces) : null;
+  return rows.filter((r) => !allowed || (r.space_id !== null && allowed.has(r.space_id))).map((r) => {
+    const gone = r.sid === null || !!r.deleted_at;
+    return {
+      sourceId: r.source_id, title: gone ? null : r.title, uri: gone ? null : r.uri, lines: [r.line_start, r.line_end],
+      current: r.state === "moved" && r.cur_start !== null && r.cur_end !== null ? [r.cur_start, r.cur_end] : null,
+      state: r.state as CiteListed["state"], kept: !!r.kept,
+    };
+  });
+}
+
 const lineSpec = (a: number, b: number) => (a === b ? `#L${a}` : `#L${a}-L${b}`);
 
 /**
@@ -469,10 +545,22 @@ const lineSpec = (a: number, b: number) => (a === b ? `#L${a}` : `#L${a}-L${b}`)
  * `footer`: say once how to read what was cited (when there is something kept to read).
  */
 export function citeText(app: App, holder: string | null | undefined, text: string, opts: { footer?: boolean } = {}): string {
+  const t = citeTranslate(app, holder, text);
+  return t.flagged && t.kept && opts.footer !== false ? t.text + citedFooter(holder!) : t.text;
+}
+
+/** How an agent reads what a citation marked 材料已改 / 材料已删 pointed at (`holder`: the material, or a pattern such as `mem:<记忆 id>`). */
+export const citedFooter = (holder: string) => `\n（标“材料已改 / 材料已删”的引用，引用时的内容用 read_source 读：source 填那个材料 id，as_cited="${holder}"）`;
+
+/**
+ * citeText without the footer, saying whether a citation was marked (`flagged`) and has its passage as cited
+ * to read (`kept`): a tool listing several materials (search results) says once at its end how to read them.
+ */
+export function citeTranslate(app: App, holder: string | null | undefined, text: string): { text: string; flagged: boolean; kept: boolean } {
   const h = holder ? holderOf(holder) : null;
-  if (!holder || !h || !text.includes("src:")) return text;
+  if (!holder || !h || !text.includes("src:")) return { text, flagged: false, kept: false };
   const rows = all<Anchor>(app.db, "select * from cite_anchors where holder = ? and state <> 'same'", holder);
-  if (!rows.length) return text;
+  if (!rows.length) return { text, flagged: false, kept: false };
   const by = new Map(rows.map((r) => [keyOf(r.source_id, r.line_start, r.line_end), r]));
   const resolve = resolver(app, !!h.kind.pageRefs, h.kind.pageRefs ? h.id.slice(0, h.id.indexOf("/")) : null);
   let out = "", last = 0, flagged = false, kept = false;
@@ -491,8 +579,7 @@ export function citeText(app: App, holder: string | null | undefined, text: stri
     }
   }
   out += text.slice(last);
-  if (flagged && kept && opts.footer !== false) out += `\n（标“材料已改 / 材料已删”的引用，引用时的内容用 read_source 读：source 填那个材料 id，as_cited="${holder}"）`;
-  return out;
+  return { text: out, flagged, kept };
 }
 
 /** citeText for a review finding's text, by the finding's local id (a lookup only when it cites something). */

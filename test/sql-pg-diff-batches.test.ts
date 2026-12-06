@@ -1,0 +1,24 @@
+import { expect, it } from "vitest";
+import { ruleCoverage, renderBatches, writeQuery } from "../scripts/sql-pg-diff-batches.ts";
+import { jsonFields, redactReportPaths, type DiffResult, type SegmentResult } from "../scripts/sql-pg-diff.ts";
+const result=(sql:string,category:DiffResult['category'],warnings:string[],location?:string):DiffResult=>({sql,category,warnings,location,rules:warnings,entry:'all',method:'all',shape:[]});
+it("规则覆盖按原 SQL 去重，结果可重叠，应用与夹具分别列出",()=>{
+  const reads=[result('select json_extract(x)', 'same',['json_extract'],'src/core/example.ts:1'),result('select json_extract(x)','different',['json_extract'],'src/core/example.ts:1'),result('select json_extract(y)','type-only',['json_extract'])];
+  const writes:SegmentResult[]=[{...result('insert or ignore into example values(1)','same',['insert-ignore']),phase:'call',segment:0,test:'fixture'},
+    {...result('select * from example','different',['insert-ignore']),phase:'table',segment:0,test:'fixture'}];
+  const rows=ruleCoverage(reads,writes,[{category:'semantic',translation:{warnings:[{rule:'json_extract'}]}},{category:'translated',translation:{warnings:[{rule:'json_extract'}]}}]);
+  expect(rows.find(r=>r.rule==='json_extract')).toMatchObject({points:1,reads:2,writes:0,application:1,fixtures:1,same:1,different:1,types:1,errors:0});
+  expect(rows.find(r=>r.rule==='insert-ignore')).toMatchObject({reads:0,writes:1,same:1,different:0});
+  const text=renderBatches([{results:writes,reads,tests:['test/example.test.ts'],snapshots:1,durationMs:1000,skipped:[]}]);
+  expect(text).toContain('第三轮与第四轮');expect(text).toContain('写操作差分');expect(text).toContain('应用 SQL 与边界夹具分别计数');
+  expect(writeQuery('begin immediate')).toBe(false);
+  expect(writeQuery("select 'insert' from example")).toBe(false);
+  expect(writeQuery('with ids as (select id from example) delete from example where id in (select id from ids)')).toBe(true);
+});
+it("驼峰 JSON 输出不折叠；路径脱敏保留日志行号、网址和普通文本",()=>{
+  expect(jsonFields("select json_group_array(id) eligibleIds from example")).toEqual([{sqlite:'eligibleIds',postgres:'eligibleIds',native:false}]);
+  expect(redactReportPaths('psql:/tmp/example/file.sql:48: ERROR')).toBe('psql:<测试路径>:48: ERROR');
+  expect(redactReportPaths('C:\\Users\\example\\fixture.json')).toBe('<测试路径>');
+  expect(redactReportPaths('/tmp/fixture.json')).toBe('<测试路径>');
+  expect(redactReportPaths('https://example.test/a/b/c')).toBe('https://example.test/a/b/c');
+});

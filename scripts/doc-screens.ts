@@ -331,6 +331,26 @@ addItemEvent(app, item.id, "note", "交办编码完成第 1 轮，评审要求�
 upsertItem(app, undefined, { spaceId: "shop", kind: "waiting", title: "等小李确认满减券的分摊口径", waitingOn: "小李", priority: 2, sourceRefs: [`src:${chat}#L2-L2`] }, "agent");
 upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "周五和小王对发货状态接口", priority: 2 }, "agent");
 
+// Anchors on an answer and on item timeline entries (docs/v2/cite-anchors.md §15): the replay notes they
+// cite gain two header lines and one changed result afterwards. Seeded only with --serve so the
+// existing shots of the item and the answer stay as they are.
+function seedCiteAnswers() {
+  const v1 = ["# 退款回放对比", "", "回放上月部分发货退款 2000 笔。", "新旧结果一致 1962 笔，差一分钱的 31 笔。", "", "差额超过一元的 7 笔，都是满减券叠加的订单。", "", "结论：尾差规则可以上线，满减叠加另开一项。"];
+  const uri = "docs/退款回放对比.md";
+  const replay = upsertSource(app, { spaceId: "shop", kind: "doc", uri, title: "退款回放对比", text: v1.join("\n") }).id;
+  const th = createThread(app, { channel: "web", spaceId: "shop", title: "回放结果怎么样？", userId: "owner" });
+  addMessage(app, th.id, "user", "上月部分发货退款的回放结果怎么样？能上线吗？");
+  addMessage(app, th.id, "assistant", [
+    `回放了 2000 笔，新旧结果一致 1962 笔、差一分钱的 31 笔（[回放记录](src:${replay}#L3-L4)）。`,
+    "",
+    `差额超过一元的 7 笔都是满减券叠加的订单（[回放记录](src:${replay}#L6-L6)），建议尾差规则照常上线，满减叠加另开一项。`,
+  ].join("\n"));
+  addItemEvent(app, item.id, "note", "回放上月部分发货退款：结果基本一致，满减叠加的几笔另开一项", "agent", [`src:${replay}#L3-L4`, `src:${replay}#L6-L6`]);
+  addItemEvent(app, item.id, "note", "上线检查清单逐条核对完，回放、监控、回滚步骤都有依据", "agent", [`src:${replay}#L1-L1`, `src:${replay}#L3-L3`, `src:${replay}#L4-L4`, `src:${replay}#L6-L6`, `src:${replay}#L8-L8`]);
+  upsertSource(app, { spaceId: "shop", kind: "doc", uri, title: "退款回放对比", text: ["# 退款回放对比", "", "> 第二次回放：修了满减分摊之后重跑", "", ...v1.slice(2, 5), "差额超过一元的 2 笔，都是跨店满减的订单。", ...v1.slice(6)].join("\n") });
+  return th.id;
+}
+
 // ---- a question answered with sources ---------------------------------------------------------
 const t = createThread(app, { channel: "web", spaceId: "shop", title: "退款金额现在怎么算？", userId: "owner" });
 addMessage(app, t.id, "user", "部分发货的订单，退款金额现在怎么算？优惠券怎么处理？依据在哪？");
@@ -2452,6 +2472,8 @@ const url = app.baseUrl;
 if (serveOnly) {
   const fl = await fastLane();
   await seedFindings();
+  const citeThread = seedCiteAnswers();
+  console.log(`引用锚（回答和事项时间线引用的段落后来变了）：回答 ${url}/#/ask/${citeThread}、事项 ${url}/#/items/${item.id}`);
   console.log(`整理结果与画像：群 ${url}/#/sources/${chat}、测试群 ${url}/#/sources/${qaChat}、工作线 ${url}/#/work/${refundLine.id}?tab=findings、事项 ${url}/#/items/${negDefect.id}、人物卡 ${url}/#/wiki/personal/people/${encodeURIComponent("小王-xiaowang")}`);
   console.log(`快速通道：${url}/#/rules/probes；${url}/#/rules?id=${FAST_RULE}；帮你回复 ${url}/#/runs/${fl?.lookRun}；持续跟进 ${url}/#/rules?id=situation:${DRILL}&tab=rounds、事项 ${url}/#/items/${fl?.drillItem}`);
   console.log(`演示数据：${url}/#/code/${r.id}（Ctrl+C 结束）；九轮的长交办 ${url}/#/code/${longWork}；流程 ${url}/#/items/${flowItem.id}；插件拦下的 ${url}/#/work/${blockedItem.id}、等标记的 ${url}/#/work/${waitingItem.id}（标记文件 ${join(home, "plugin-data", "stagekit", "ready.txt")}）；分头在做的 ${url}/#/runs/${boardAsk.id}、${url}/#/work/${flowItem.id}；分享页 ${url}/#/share/${shareToken}；数据页 ${url}/#/insights；各种图表 ${url}/#/ui/uv_charts_demo`);
