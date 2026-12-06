@@ -600,6 +600,9 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/remote/grant-candidates": "self",
   "GET /api/remote/screens": "handler", // remote/http.ts: the owner, or someone with remote.browser (a browser only)
   "GET /api/remote/browser-profiles": g("desktop.control"),
+  "GET /api/remote/profiles": "handler", // remote/http.ts: one's own profiles, for whoever may open a browser
+  "DELETE /api/remote/profiles/:name": "handler", // remote/http.ts: same
+  "PATCH /api/remote/profiles/:name": "handler", // remote/http.ts: same
   "POST /api/remote/sessions": "handler", // remote/http.ts: the owner, or someone with remote.browser (a browser only)
   "POST /api/remote/sessions/:id/view": "handler",
   "POST /api/remote/sessions/:id/grants": "self",

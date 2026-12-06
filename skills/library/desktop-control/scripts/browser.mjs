@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 // A Chrome on a long-lived profile, for agents that drive web pages with aad.
 //
-//   node browser.mjs open <profile> [--url U] [--visible] [--chrome PATH] [--header host=Name:Value]...
+//   node browser.mjs open <profile> [--url U] [--visible] [--temp DAYS] [--chrome PATH] [--header host=Name:Value]...
 //   node browser.mjs shot <profile> --out FILE [--page TEXT] [--full]
 //   node browser.mjs close <profile>
 //   node browser.mjs list
 //
 // The profile lives in <OMEM_HOME>/remote/profiles/<profile> (the same place the 远程 page keeps
 // its profiles), so cookies and logins stay between runs: log in once per account, not per task.
-// A profile already open is reused (a new tab when --url is given). Every launch:
+// A profile renamed on the 远程 page still opens under its old name (<root>/.omem-aliases.json); the output
+// then says which profile it is now. --temp DAYS makes a new profile temporary: omem deletes it once it is
+// DAYS old and nothing uses it (<profile>/.omem-profile.json). A profile already open is reused (a new tab
+// when --url is given). Every launch:
 //   - blocks pages from opening other programs (custom-scheme links such as app deep links make
 //     Chrome ask "Open xdg-open?", a native dialog that also swallows page input);
 //   - adds the --header values to requests for those hosts (a test lane, say), so no routing
@@ -28,7 +31,8 @@ import { dirname, join, resolve } from "node:path";
 
 const home = process.env.OMEM_HOME || join(homedir(), ".omem");
 const root = process.env.OMEM_BROWSER_PROFILES || join(home, "remote", "profiles");
-const [cmd, name, ...rest] = process.argv.slice(2);
+const [cmd, asked, ...rest] = process.argv.slice(2);
+let name = asked;
 
 const fail = (msg) => {
   console.error(msg);
@@ -42,8 +46,14 @@ const opt = (flag) => {
 const has = (flag) => rest.includes(flag);
 const dirOf = (n) => {
   if (!/^[\p{L}\p{N}_-]{1,40}$/u.test(n ?? "")) fail("profile name: letters, digits, _ and - (up to 40)");
+  // Renamed on the 远程 page: the old name leads to the new one.
+  let aliases = {};
+  try { aliases = JSON.parse(readFileSync(join(root, ".omem-aliases.json"), "utf8")); } catch { /* none */ }
+  for (let i = 0; i < 8 && !existsSync(join(root, n)) && typeof aliases[n] === "string"; i++) n = aliases[n];
+  name = n;
   return join(root, n);
 };
+const renamed = () => (name !== asked ? { renamedFrom: asked } : {});
 
 async function alive(dir) {
   const f = join(dir, "DevToolsActivePort");
@@ -187,7 +197,7 @@ async function shot() {
 }
 
 async function announce(port, details, tab, navigate) {
-  const opened = { profile: name, port, ...details };
+  const opened = { profile: name, ...renamed(), port, ...details };
   if (process.env.OMEM_BROWSER_PROFILES) {
     const page = tab ?? (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === "page");
     if (!page?.id) fail("browser has no page to register");
@@ -207,7 +217,13 @@ async function announce(port, details, tab, navigate) {
 
 async function open() {
   const dir = dirOf(name);
-  mkdirSync(dir, { recursive: true });
+  const temp = opt("--temp")[0];
+  if (temp !== undefined && !/^\d{1,3}d?$/.test(temp)) fail(`--temp ${temp}: expected a number of days, such as 7`);
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true });
+    const days = temp ? parseInt(temp, 10) : 0;
+    writeFileSync(join(dir, ".omem-profile.json"), JSON.stringify({ createdAt: new Date().toISOString(), ...(days ? { expiresAt: new Date(Date.now() + days * 86_400_000).toISOString() } : {}) }, null, 2));
+  }
   const url = opt("--url")[0];
   // Attach aad assist (which owns the request gate) on a blank page before the first navigation.
   const deferred = process.env.OMEM_BROWSER_EXECUTOR && url;
@@ -262,7 +278,7 @@ async function open() {
 
 async function close() {
   const port = await alive(dirOf(name));
-  if (!port) return console.log(JSON.stringify({ profile: name, closed: false }));
+  if (!port) return console.log(JSON.stringify({ profile: name, ...renamed(), closed: false }));
   const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
   await new Promise((resolve) => {
     const ws = new WebSocket(webSocketDebuggerUrl);
@@ -275,7 +291,12 @@ async function close() {
 
 async function list() {
   const out = [];
-  if (existsSync(root)) for (const n of readdirSync(root)) if (!n.startsWith("@")) out.push({ profile: n, port: await alive(join(root, n)) });
+  if (existsSync(root)) for (const e of readdirSync(root, { withFileTypes: true })) {
+    if (!e.isDirectory() || e.name.startsWith("@")) continue;
+    let meta = {};
+    try { meta = JSON.parse(readFileSync(join(root, e.name, ".omem-profile.json"), "utf8")); } catch { /* none */ }
+    out.push({ profile: e.name, port: await alive(join(root, e.name)), ...(meta.expiresAt ? { expiresAt: meta.expiresAt } : {}) });
+  }
   console.log(JSON.stringify(out));
 }
 
@@ -301,4 +322,4 @@ else if (cmd === "register") {
 else if (cmd === "shot") await shot();
 else if (cmd === "close") await close();
 else if (cmd === "list") await list();
-else fail("usage: browser.mjs open <profile> [--url U] [--visible] [--size WxH] [--chrome PATH] [--header host=Name:Value]... | shot <profile> --out FILE [--page TEXT] [--full] | close <profile> | list");
+else fail("usage: browser.mjs open <profile> [--url U] [--visible] [--temp DAYS] [--size WxH] [--chrome PATH] [--header host=Name:Value]... | shot <profile> --out FILE [--page TEXT] [--full] | close <profile> | list");
