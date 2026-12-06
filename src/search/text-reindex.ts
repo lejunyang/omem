@@ -1,12 +1,12 @@
 import type { App } from "../core/app.ts";
-import { run, tx } from "../core/db.ts";
+import { run, tx, type Db } from "../core/db.ts";
 import { json } from "../core/util.ts";
 import { pageExists, readPage } from "../wiki/store.ts";
 import { terms } from "./tokenize.ts";
 import type { TextKind, TextBatch, TextBatchResult, TextRecord, TextIndexBackend } from "./text-index.ts";
 
 /** Bounded preparation shared by indexes; files are read before the write transaction. */
-export function reindexTextBatch(app: App, storage: TextIndexBackend, kind: TextKind, args: TextBatch): TextBatchResult {
+export function reindexTextBatch(app: App, storage: TextIndexBackend, kind: TextKind, args: TextBatch, db: Db = app.db): TextBatchResult {
   const limit = Math.max(1, Math.min(500, args.limit));
   const upgrade = args.job === "asks-upgrade";
   if (upgrade && kind !== "page" && kind !== "memory") throw new Error("asks-upgrade only indexes pages and memories");
@@ -28,15 +28,15 @@ export function reindexTextBatch(app: App, storage: TextIndexBackend, kind: Text
     records.push({ id, spaceId, titleTerms: terms(title), bodyTerms: terms(body) });
   }
   const nextCursor = rows.length ? rows.at(-1)!.id : "";
-  tx(app.db, () => {
-    if (kind === "page") for (const [id, questions] of asks) run(app.db, "update pages set asks=? where id=?", JSON.stringify(questions), id);
-    if (upgrade && kind === "memory") for (const { id } of rows) run(app.db, "update memories set asks=asks where id=?", id);
+  tx(db, () => {
+    if (kind === "page") for (const [id, questions] of asks) run(db, "update pages set asks=? where id=?", JSON.stringify(questions), id);
+    if (upgrade && kind === "memory") for (const { id } of rows) run(db, "update memories set asks=asks where id=?", id);
     storage.remove(kind, removed);
     storage.put(kind, records);
     if (upgrade) {
-      if (kind === "page") run(app.db, "update kv set value=? where key='asks_fts_cursor'", JSON.stringify(rows.length ? { kind, after: nextCursor } : { kind: "memory", after: "" }));
-      else if (rows.length) run(app.db, "update kv set value=? where key='asks_fts_cursor'", JSON.stringify({ kind, after: nextCursor }));
-      else run(app.db, "delete from kv where key='asks_fts_cursor'");
+      if (kind === "page") run(db, "update kv set value=? where key='asks_fts_cursor'", JSON.stringify(rows.length ? { kind, after: nextCursor } : { kind: "memory", after: "" }));
+      else if (rows.length) run(db, "update kv set value=? where key='asks_fts_cursor'", JSON.stringify({ kind, after: nextCursor }));
+      else run(db, "delete from kv where key='asks_fts_cursor'");
     }
   });
   return { scanned: rows.length, indexed: records.length, nextCursor, done: rows.length === 0 };
