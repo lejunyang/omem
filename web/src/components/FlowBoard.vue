@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { get, onServerEvent, onServerResync } from "../api";
-import { boardLine, type BoardRow, type FlowFile } from "../lib/flow";
+import { boardLine, boardYours, type BoardRow, type FlowFile } from "../lib/flow";
 import Skeleton from "./Skeleton.vue";
 import UiSegmented from "./UiSegmented.vue";
 import { fmtTime, state } from "../store";
@@ -29,7 +29,10 @@ const off = onServerEvent((e) => { if (e.type === "changed" && e.entity === "ite
 const resync = onServerResync(() => void load());
 onBeforeUnmount(() => { ++seq; off(); resync(); clearInterval(clock); });
 
-const mine = computed(() => (rows.value ?? []).filter((r) => r.waiting === "owner"));
+// Yours: your own turn, or a stage handed to you on someone else's item.
+const mine = computed(() => (rows.value ?? []).filter(boardYours));
+/** Worth a look from whoever reads the board: their turn or a stuck stage; a stage handed to someone else is only noted. */
+const urgent = (r: BoardRow) => !!r.waiting && r.waiting !== "person" || r.stage.state === "blocked";
 const blocked = computed(() => (rows.value ?? []).filter((r) => r.stage.state === "blocked"));
 const shown = computed(() => only.value === "mine" ? mine.value : only.value === "blocked" ? blocked.value : rows.value ?? []);
 const filters = computed(() => [
@@ -46,8 +49,8 @@ const sections = computed(() => {
     const extra = list.filter((r) => !defined.some((s) => s.id === r.stage.id)).map((r) => ({ id: r.stage.id, name: r.stage.name }));
     const stages = [...defined, ...extra.filter((s, i) => extra.findIndex((x) => x.id === s.id) === i)];
     return { id, name: list[0].flowName, count: list.length, lanes: stages.map((s) => {
-      const here = list.filter((r) => r.stage.id === s.id).sort((a, b) => Number(!!b.waiting) - Number(!!a.waiting) || (a.since ?? "").localeCompare(b.since ?? ""));
-      return { ...s, rows: here, tone: here.some((r) => r.waiting) ? "warn" : here.some((r) => r.stage.state === "doing") ? "accent" : "quiet" };
+      const here = list.filter((r) => r.stage.id === s.id).sort((a, b) => Number(urgent(b)) - Number(urgent(a)) || (a.since ?? "").localeCompare(b.since ?? ""));
+      return { ...s, rows: here, tone: here.some(urgent) ? "warn" : here.some((r) => r.stage.state === "doing" || r.waiting === "person") ? "accent" : "quiet" };
     }) };
   }).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 });
@@ -69,10 +72,10 @@ const sections = computed(() => {
       <div class="lanes">
         <div v-for="l in f.lanes" :key="l.id" class="lane" :class="[l.tone, { bare: !l.rows.length }]">
           <div class="lane-head"><span class="lane-bar" /><span class="lane-name">{{ l.name }}</span><span v-if="l.rows.length" class="count">{{ l.rows.length }}</span></div>
-          <router-link v-for="r in l.rows" :key="r.itemId" :to="!state.me || state.me.role === 'owner' ? `/work/${r.itemId}` : `/items/${r.itemId}/flow`" class="entry" :class="{ waiting: !!r.waiting }">
+          <router-link v-for="r in l.rows" :key="r.itemId" :to="!state.me || state.me.role === 'owner' ? `/work/${r.itemId}` : `/items/${r.itemId}/flow`" class="entry" :class="{ waiting: urgent(r) }">
             <span class="entry-title">{{ r.title }}</span>
             <span class="entry-meta">
-              <span :class="{ warn: !!r.waiting }">{{ boardLine(r, now) }}</span>
+              <span :class="{ warn: urgent(r) }">{{ boardLine(r, now) }}</span>
               <span v-if="r.round && r.round > 1">第 {{ r.round }} 轮</span>
               <span v-if="r.dueAt">截止 {{ fmtTime(r.dueAt) }}</span>
               <span v-if="r.stale" class="warn">停了很久</span>
