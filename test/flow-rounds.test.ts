@@ -161,6 +161,15 @@ describe("档位、预算与升档", () => {
     await expect(updateStageBudget(app, id, "work", { budget: { minutes: 10 } }, "another")).rejects.toThrow("本人");
     await updateStageBudget(app, id, "work", { budget: { minutes: 300, trials: 4 }, escalate: { max: 1 } }, "owner");
     expect(flowView(app, id).stages[0]).toMatchObject({ budget: { minutes: 300, trials: 4 }, escalate: { max: 1 }, usedMinutes: 240 });
+    // The AI of this item's copy of the stage: a tier, a named backend (checked now), or back to the default.
+    await updateStageBudget(app, id, "work", { ai: "strong" }, "owner");
+    expect(flowView(app, id).stages[0]).toMatchObject({ ai: "strong", budget: { minutes: 300 } });
+    await expect(updateStageBudget(app, id, "work", { ai: { profile: "no-such-backend" } }, "owner")).rejects.toThrow("不可用");
+    expect(flowView(app, id).stages[0]).toMatchObject({ ai: "strong" });
+    // Back to the default is refused while the stage escalates: escalation needs a stage AI.
+    await expect(updateStageBudget(app, id, "work", { ai: null }, "owner")).rejects.toThrow("升档");
+    await updateStageBudget(app, id, "work", { ai: { profile: app.config.agents.profiles[0].id } }, "owner");
+    expect(flowView(app, id).stages[0]).toMatchObject({ ai: { profile: app.config.agents.profiles[0].id } });
   });
   it.each(["terminal", "unsure"])("%s 升档带反馈重做，用完卡住，下一轮重新计数", async (mode) => {
     const { app, id, s } = await setup([work({ ai: "cheap", escalate: { to: "strong", max: 1 } })], { repeat: { from: "work" } }, ai);
