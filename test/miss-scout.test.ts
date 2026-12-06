@@ -13,7 +13,11 @@ const AT = "2026-12-05T02:00:00.000Z";
 const RECENT = "2026-12-04T02:00:00.000Z";
 const apps: App[] = [];
 function setup() { const app = testApp(); apps.push(app); return app; }
-afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
+afterEach(async () => {
+  for (const app of apps.splice(0)) app.db.close();
+  // Yield between synchronous migration fixtures so Vitest can acknowledge progress RPCs.
+  await new Promise<void>(resolve => setImmediate(resolve));
+});
 function turn(app: App, queries: { query: string; opened?: boolean; at?: string }[], bad?: Partial<{ outcome: string; corrections: number; supplements: number }>) {
   const job = createRun(app, { kind: "ask", spaceId: "personal", title: "查服务协议", userId: "owner" });
   run(app.db, "update runs set status='done' where id=?", job.id);

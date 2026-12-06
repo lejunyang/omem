@@ -7,6 +7,9 @@ export interface Parameter { postgres: number; sqlite: number; name?: string; en
 export interface Rule { name: string; match: string; rewrite: string; semantic?: string }
 export interface Translation { sql: string; parameters: Parameter[]; rules: string[]; warnings: Array<{ rule: string; message: string }>; unsupported: Array<{ code: string; message: string; offset?: number }> }
 export const RULES: readonly Rule[] = [
+  { name: "integer-predicate", match: "条件位置的裸数值常量", rewrite: "显式比较非零；保留 NULL", semantic: "仅处理确定的数值常量，不推断动态标量类型" },
+  { name: "typeof", match: "typeof(x)", rewrite: "omem_compat.typeof(x)", semantic: "按 PostgreSQL 列类型返回 SQLite 类型名；JSON 标量已变 text 的边界须核对" },
+  { name: "miss_knowledge_query", match: "miss_knowledge_query(x)", rewrite: "omem_compat.miss_knowledge_query(x)", semantic: "Unicode 查询形状规则与应用函数逐项比较" },
   { name: "parameters", match: "? / ?N / :name / @name / $name", rewrite: "$N，按 SQLite 槽位映射为连续位置" },
   { name: "insert-ignore", match: "insert or ignore", rewrite: "insert … on conflict do nothing", semantic: "SQLite 还忽略 NOT NULL/CHECK 违规；PostgreSQL 只忽略唯一冲突" },
   { name: "insert-replace", match: "insert or replace", rewrite: "依元数据生成 on conflict … do update", semantic: "SQLite 删除后重插；更新的外键、触发器、rowid 和省略列默认值要回归" },
@@ -157,6 +160,11 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     if (value.trim().startsWith("omem_compat.json_extract(")) value = value.replace("omem_compat.json_extract(", "omem_compat.json_value(");
     return `coalesce(to_jsonb(${value}),'null'::jsonb)`;
   };
+  const booleanAliases = new Set<string>();
+  for (let i = 0; i < parts.length; i++) if (word(parts[i]) === "exists" && parts[i + 1]?.text === "(") {
+    const end = closing(parts, i + 1), alias = word(parts[end + 1]) === "as" ? parts[end + 2] : parts[end + 1];
+    if (alias?.kind === "identifier" && [",", "from"].includes(word(parts[end + 2]) || parts[end + 2]?.text)) booleanAliases.add(word(alias));
+  }
   const booleanExpression = (sql: string): boolean => {
     if (sql.trim().endsWith("::integer")) return false;
     const code = tokenize(sql).tokens.filter(isCode);
@@ -165,7 +173,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       for (let n = 0; n < code.length; n++) { if (code[n].text === "(") d++; else if (code[n].text === ")" && --d === 0) { end = n; break; } }
       if (end !== code.length - 1) break; code.shift(); code.pop();
     }
-    if (word(code[0]) === "exists") return true;
+    if (word(code[0]) === "exists" || code.length === 1 && booleanAliases.has(word(code[0]))) return true;
     let depth = 0;
     return code.some(t => { if (t.text === "(") depth++; else if (t.text === ")") depth--; return !depth && (["in", "is", "like", "glob", "and", "or", "between"].includes(word(t)) || ["=", "!=", "<>", "<", ">", "<=", ">="].includes(t.text)); });
   };
@@ -185,7 +193,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       else if (["sum", "min", "max"].includes(name) && a.length === 1 && booleanExpression(a[0])) { use("boolean-arithmetic"); out = `${name}((${a[0]})::integer)`; }
       else if (name === "char") { use("char"); if (arity(1)) out = `chr(${a[0]})`; }
       else if (name === "ifnull") { use(name); if (arity(2)) out = `coalesce(${a.join(",")})`; }
-      else if (["instr", "json_extract", "json_each", "json_type", "json_valid", "json_array_length"].includes(name)) {
+      else if (["typeof", "miss_knowledge_query", "instr", "json_extract", "json_each", "json_type", "json_valid", "json_array_length"].includes(name)) {
         use(name);
         const counts = name === "instr" || name === "json_extract" ? [2] : ["json_type", "json_each", "json_array_length"].includes(name) ? [1, 2] : [1];
         if (arity(...counts)) {
@@ -309,6 +317,27 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
         if (word(rhs) === "null" && p[i - 1]?.kind === "parameter") { use("parameter-null"); replace(p, i - 1, i - 1, `(${p[i - 1].text})::text`); }
       } else if (word(p[i]) === "limit" && p[i + 1]?.text === "-" && p[i + 2]?.text === "1") {
         use("limit-negative"); replace(p, i + 1, i + 2, `all${p[i + 2].before}`);
+      }
+    }
+    // BETWEEN's AND is not a boolean boundary, even with a complex lower bound.
+    const betweenConjunctions = new Set<number>(), betweenDepths = new Set<number>();
+    let conditionDepth = 0;
+    for (let i = 0; i < p.length; i++) {
+      if (p[i].text === "(") conditionDepth++;
+      else if (p[i].text === ")") conditionDepth--;
+      else if (word(p[i]) === "between") betweenDepths.add(conditionDepth);
+      else if (word(p[i]) === "and" && betweenDepths.delete(conditionDepth)) betweenConjunctions.add(i);
+    }
+    // A literal is a predicate only between condition boundaries, never in SELECT or BETWEEN.
+    for (let i = 0; i < p.length; i++) {
+      if (p[i].kind !== "number") continue;
+      let left = i - 1, right = i + 1;
+      while (p[left]?.text === "(") left--;
+      while (p[right]?.text === ")") right++;
+      if (["where", "having", "on", "when", "and", "or", "not"].includes(word(p[left]))
+        && (!p[right] || ["and", "or", "then", "group", "order", "limit", "union", "returning"].includes(word(p[right])) || p[right].text === ";")
+        && !betweenConjunctions.has(left)) {
+        use("integer-predicate"); replace(p, i, i, `(${p[i].text} <> 0)`);
       }
     }
     return p;
