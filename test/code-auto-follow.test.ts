@@ -19,6 +19,7 @@ import { createAgentWork, onWorkRunSettled, queueAgentRound } from "../src/agent
 import { changeLongTask } from "../src/agents/long-tasks.ts";
 import { __testHandlers, addRunEvent, createRun, getRun, queuedInLane, setRunOutput } from "../src/agents/runs.ts";
 import { retryRun } from "../src/agents/retry.ts";
+import { workNote } from "../src/agents/code-loop.ts";
 import { supervisorFacts, supervisorUsage } from "../src/agents/supervisor.ts";
 import { createWorkerAsk, longTaskForRun } from "../src/agents/supervisor-code.ts";
 import { upsertItem } from "../src/items/store.ts";
@@ -212,6 +213,18 @@ it("检出前失败的编码轮重试仍受原跟进的预算限制", async () =
   run(app.db, "update long_tasks set budget=json_set(budget,'$.codeRounds',1) where id=?", task.id);
   await expect(retryRun(app, root.id)).rejects.toThrow(/已用完/);
   expect(supervisorFacts(app, task).rounds).toBe(1);
+});
+
+it("有待做项但跟进的轮次用完时，交代说明是预算用完，不说没有待做项", () => {
+  const { app, delegate } = setup();
+  const root = delegate(3);
+  const task = autoFollowFor(app, "code", root.id)!;
+  run(app.db, "update runs set status='done',output=json_object('verdict','awaiting-assistant') where id=?", root.id);
+  addTask(app, root.id, { title: "补一条用例", kind: "fix" }, "assistant");
+  run(app.db, "update long_tasks set budget=json_set(budget,'$.codeRounds',1) where id=?", task.id);
+  const text = workNote(app, root.id, "接着做", "assistant");
+  expect(text).toContain("已用完 1 个工作轮次");
+  expect(text).not.toContain("没有待做的修改项");
 });
 
 it("网页发起的无会话交办完成时，把结果交回跟进助手", () => {

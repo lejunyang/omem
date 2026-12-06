@@ -119,3 +119,25 @@ it("takes an internal http address only when the owner allows it, and still chec
     }
   } finally { app.db.close(); }
 });
+
+it("says why a confirmed probe stopped applying", async () => {
+  const app = testApp();
+  const profile = agentProfileSchema.parse({ transport: "doubao", id: "cloud-a", command: "unused" });
+  app.config.agents.profiles = [profile];
+  Object.assign(app.config.agents.cloudTools, { enabled: true, backends: [profile.id], credentialIn: "message" });
+  app.config.webUrl = "https://8.8.8.8";
+  expect(cloudAccess(app, profile).reason).toBe("还没确认过探测");
+  const probe = await probeCloud(app, profile.id, async (_app, _p, req) =>
+    ({ text: fakeCloudReceipt(app, req.prompt.match(/challenge\/([\w-]+)/)![1], "header"), agent: "test", stopReason: "end_turn" }));
+  expect(cloudAccess(app, profile).reason).toBe("还没确认过探测");
+  expect(cloudAccess(app, profile, { ...probe, mode: false }).reason).toBe("需要本人确认一次成功的探测");
+  confirmProbe(app, profile.id, probe.id);
+  expect(cloudAccess(app, profile).level).toBe(1);
+  profile.args = ["--other"];
+  expect(cloudAccess(app, profile)).toEqual({ reason: expect.stringContaining("启动配置") });
+  profile.args = [];
+  expect(cloudAccess(app, profile).level).toBe(1);
+  app.config.webUrl = "https://8.8.4.4";
+  expect(cloudAccess(app, profile).reason).toContain("回调地址换过");
+  app.db.close();
+});

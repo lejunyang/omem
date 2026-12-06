@@ -152,8 +152,9 @@ export function generateBaseline(root: string): Record<string, string> {
   const deferred = JSON.stringify({ sqliteVersion: schema.version, objects: schema.deferred.map(o => ({ ...o, ...deferredPurpose(o.name, o.table) })), rowids,
     unresolvedRowidReferences: mapped.filter(e => e.unresolved).map(({ entry: e }) => ({ file: e.file, line: e.line, sql: e.sql })) }, null, 2) + "\n";
   // One relation per line: adding a column changes one line, and the file stays a third of the indented size.
-  const columns = "[\n" + [...schema.tables, ...(schema.views ?? [])].map(({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes, indexes }) => JSON.stringify({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes,
-    ...(indexes ? { indexes: indexes.map(({ unique, partial, columns }) => ({ unique, partial, columns })) } : {}) })).join(",\n") + "\n]\n";
+  const columns = "[\n" + [...schema.tables, ...(schema.views ?? [])].map(({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes, columnInfo, checks, indexes }) => JSON.stringify({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes,
+    ...(columnInfo ? { columnInfo: columnInfo.map(({name,notnull}) => ({name,notnull})), checks } : {}),
+    ...(indexes ? { indexes: indexes.map(({ unique, partial, columns, sql }) => ({ unique, partial, columns, ...(unique ? {sql} : {}) })) } : {}) })).join(",\n") + "\n]\n";
   return { "baseline.sql": baseline, "compat.sql": "-- 由 node scripts/sql-pg-schema.ts 从翻译层兼容函数生成；不要手改。\n" + readFileSync(join(root, "src/core/sql-dialect/compat.sql"), "utf8"), "deferred.json": deferred, "columns.json": columns };
 }
 function deferredPurpose(name: string, table: string): { module: string; purpose: string } {

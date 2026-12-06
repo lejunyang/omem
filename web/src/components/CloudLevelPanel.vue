@@ -28,6 +28,8 @@ const base = computed(() => (props.mine ? "/api/me/cloud-tools" : "/api/cloud-to
 const who = computed(() => (!props.mine && props.userId ? { userId: props.userId } : {}));
 const level = computed<CloudLevel>(() => props.status.level ?? 0);
 const active = computed(() => props.status.active ?? (props.status.probe?.confirmed ? props.status.probe : null));
+/** A confirmed probe that no longer applies (address, backend or plugins changed since): kept for reference, not "in effect". */
+const lapsed = computed(() => !!active.value && level.value < (active.value.level ?? 1));
 const pending = computed(() => pendingProbe(props.status));
 const canConfirm = computed(() => confirmable(pending.value, props.url ?? null));
 const pendingTitle = computed(() => {
@@ -76,8 +78,8 @@ async function confirm() {
     </div>
     <p v-if="status.reason" class="cl-reason small" :title="status.reason">现在：{{ status.reason }}</p>
     <div class="cl-cols">
-      <section class="cl-col" aria-label="生效中">
-        <h5>生效中</h5>
+      <section class="cl-col" :class="{ lapsed }" :aria-label="lapsed ? '确认过 · 现在不生效' : '生效中'">
+        <h5>{{ lapsed ? "确认过 · 现在不生效" : "生效中" }}</h5>
         <dl v-if="active" class="cl-facts">
           <template v-for="f in probeFacts(active)" :key="`a-${f.label}`">
             <dt>{{ f.label }}</dt>
@@ -134,6 +136,9 @@ async function confirm() {
   padding: 8px 10px;
   border-radius: var(--radius-sm);
   background: var(--sunken);
+}
+.cl-col.lapsed {
+  color: var(--muted);
 }
 .cl-col.pending {
   background: var(--warn-soft);
