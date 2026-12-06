@@ -289,8 +289,9 @@ export function addChange(app: App, c: Omit<ChangeInput, "origin"> & { origin: E
  * paging), with the title of the item each belongs to. Changes the owner marked as of no use are left
  * out unless `noise` is asked for.
  */
-export function lineTimeline(app: App, itemId: string, opts: { limit?: number; before?: string; noise?: boolean } = {}): ChangeLite[] {
-  const ids = [itemId, ...descendantIds(app, itemId)];
+export function lineTimeline(app: App, itemId: string, opts: { limit?: number; before?: string; noise?: boolean; spaces?: string[] } = {}): ChangeLite[] {
+  // `spaces`: only the items kept there (a shared line's look reads its own space, items/people.ts).
+  const ids = [itemId, ...descendantIds(app, itemId, opts.spaces)];
   const rows = all<Row>(app.db, `select ${CHANGE_COLS} from item_changes c join items i on i.id = c.item_id
     where c.item_id in (${ids.map(() => "?").join(",")}) ${opts.before ? "and c.at < ?" : ""} ${opts.noise ? "" : "and c.noise = 0"}
     order by c.at desc, c.id desc limit ?`, ...ids, ...(opts.before ? [opts.before] : []), opts.limit ?? 50);

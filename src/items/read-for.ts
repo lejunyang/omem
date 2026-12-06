@@ -7,6 +7,7 @@ import { readOnceKey } from "../sources/doc-copies.ts";
 import { HttpError, truncate } from "../core/util.ts";
 import { addRunEvent, getRun, setRunOutput } from "../agents/runs.ts";
 import { itemAccess } from "./access.ts";
+import { mayFollow, sharedLine } from "./people.ts";
 import { findItem, isClosed, type Item } from "./store.ts";
 
 /**
@@ -19,13 +20,15 @@ import { findItem, isClosed, type Item } from "./store.ts";
 const OPEN = ["open", "waiting", "snoozed"];
 
 /**
- * Whether an item of `userId`'s may go under `parentId` when someone else's 整理 writes it: only under
- * one of their own, still open. The one place that decides it, so a line several people share (3b) can
- * be let in here. Returns the parent.
+ * Whether an item of `userId`'s may go under `parentId` when someone else's 整理 writes it: under one of
+ * their own, or under a shared line they may be on (items/people.ts; they are put on it), still open. The
+ * one place that decides it. Returns the parent.
  */
 export function mayHangFor(app: App, userId: string, parentId: string): Item {
   const parent = findItem(app, parentId);
-  if (!parent || parent.userId !== userId) throw new HttpError(403, `只能挂到${nameForOthers(app, userId)}自己的线（事项）下`);
+  const shared = parent && parent.userId !== userId ? sharedLine(app, parent.id) : null;
+  if (!parent || (parent.userId !== userId && !(shared && mayFollow(app, userId, shared))))
+    throw new HttpError(403, `只能挂到${nameForOthers(app, userId)}自己的线（事项）或他能跟进的共同的线下`);
   if (isClosed(parent.status)) throw new HttpError(409, `「${parent.title}」已经结束，不再往下挂`);
   return parent;
 }
@@ -96,7 +99,8 @@ export function theirItems(app: App, userId: string, originKey: string, limit = 
   for (const r of rows) {
     if (!r.parent_id || parents.has(r.parent_id)) continue;
     const p = one<{ id: string; title: string; status: string; user_id: string | null }>(app.db, "select id, title, status, user_id from items where id = ?", r.parent_id);
-    if (p && (p.user_id ?? "owner") === userId && OPEN.includes(p.status)) parents.set(p.id, { id: p.id, title: p.title });
+    // Their own line, or a shared line they follow (items/people.ts).
+    if (p && OPEN.includes(p.status) && ((p.user_id ?? "owner") === userId || sharedLine(app, p.id))) parents.set(p.id, { id: p.id, title: p.title });
   }
   return rows.map((r) => ({ id: r.id, title: r.title, kind: r.kind, status: r.status, parent: r.parent_id ? parents.get(r.parent_id) ?? null : null }));
 }
@@ -127,7 +131,7 @@ export function readForTask(app: App, reader: string, groupUsers: Record<string,
   return `\n\n这次整理也替下面这些人读（他们不会再读一遍；没开采集、没开任何设置的人也算）：\n${blocks.join("\n")}\n` +
     `点名找他们、指派给他们、他们自己答应要做的事，整理到他们名下：用 upsert_item 加 for_user=<他的 id>。\n` +
     `- 他已经有同一件事的事项（上面列出的）时，带 id 更新那一件：note 记进展，status 改状态；不要再建一件。\n` +
-    `- 新建的同样要写 why 和 follow；能归到他自己的线就用 parent 填那条线的 id（只能是他自己的）。\n` +
+    `- 新建的同样要写 why 和 follow；能归到他自己的线就用 parent 填那条线的 id（只能是他自己的，或下面列出的共同的线）。\n` +
     `- source_refs 只能引用这份材料里的行；record_findings 的 item_id 只填${me}的事项。\n` +
     `- 不要建成${me}的事项，也不用为他们 notify：宿主按各人的推送设置告诉他们，一轮合成一条。`;
 }

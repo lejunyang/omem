@@ -607,7 +607,7 @@
       }
     },
     "json_each": {
-      "count": 294,
+      "count": 298,
       "files": {
         "src/agents/agent-work.ts": 1,
         "src/agents/artifacts.ts": 1,
@@ -694,6 +694,7 @@
         "src/items/pending.ts": 5,
         "src/items/places.ts": 2,
         "src/items/req-tests.ts": 1,
+        "src/items/shared-lines.ts": 4,
         "src/items/store.ts": 1,
         "src/items/tentative.ts": 1,
         "src/items/today.ts": 1,
@@ -1183,7 +1184,7 @@
       }
     },
     "on conflict": {
-      "count": 239,
+      "count": 242,
       "files": {
         "src/agents/accounts.ts": 2,
         "src/agents/approval-ladder.ts": 2,
@@ -1285,9 +1286,11 @@
         "src/items/materials.ts": 1,
         "src/items/member-progress.ts": 1,
         "src/items/member-routine.ts": 1,
+        "src/items/people.ts": 2,
         "src/items/provider-schema.ts": 1,
         "src/items/providers.ts": 1,
         "src/items/requirements.ts": 2,
+        "src/items/shared-lines.ts": 1,
         "src/items/tentative.ts": 1,
         "src/items/today.ts": 1,
         "src/mentions/mentions.ts": 1,

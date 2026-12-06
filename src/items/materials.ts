@@ -225,9 +225,10 @@ const KIND_LABEL: Record<MaterialKind, string> = { source: "材料", conversatio
  * delegation's earlier rounds were built before them). `background`: the work only uses the item as
  * background (workItem): no requirement points, and the brief says so.
  */
-export async function materialsBrief(app: App, itemId: string, userId: string, opts: { since?: string; compact?: boolean; background?: boolean } = {}) {
+export async function materialsBrief(app: App, itemId: string, userId: string, opts: { since?: string; compact?: boolean; background?: boolean; spaces?: string[] } = {}) {
   const item = getItem(app, itemId);
-  const all_ = (await materialViews(app, itemId, userId)).filter((m) => m.readable && !m.missing);
+  // `spaces`: only what is kept there (a shared line's look, items/people.ts); platform objects belong to no space.
+  const all_ = (await materialViews(app, itemId, userId)).filter((m) => m.readable && !m.missing && (!opts.spaces || !m.spaceId || opts.spaces.includes(m.spaceId)));
   const reqs = opts.background ? [] : all_.filter((m) => m.kind === "req").map((m) => m.ref);
   const every = all_.filter((m) => m.kind !== "req");
   // A flow stage reads what it needs with tools: the latest materials and a short description are

@@ -36,6 +36,9 @@ export const pullTables: Table[] = [
   { name: "item_changes", key: ["id"], newer: "updated_at" },
   // A line's suggested next steps (items/lines.ts): travel with the item, the owner's latest answer wins.
   { name: "item_next", key: ["id"], newer: "updated_at" },
+  // Who follows a shared line and what they care about (items/people.ts); the items put on one (items/shared-lines.ts).
+  { name: "item_people", key: ["item_id", "user_id"], newer: "updated_at" },
+  { name: "line_joins", key: ["id"], newer: "updated_at" },
   // What the owner (or a member) kept, dropped or put off among proposals (items/choices.ts): the latest answer wins.
   { name: "owner_choices", key: ["user_id", "kind", "target"], newer: "updated_at" },
   { name: "conversations", key: ["id"], newer: "updated_at", local: ["agent_session", "agent_cwd"] },

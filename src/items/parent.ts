@@ -1,13 +1,35 @@
 import type { App } from "../core/app.ts";
+import { one } from "../core/db.ts";
 import { foldChildContexts, syncRootContext } from "../channels/listen-items.ts";
+import { sharedLine } from "./people.ts";
+import { joinLine } from "./shared-lines.ts";
+import { getItem } from "./store.ts";
 import { rootOf, writeParent } from "./tree.ts";
 
 /**
  * Hang an item under another, or take it out (`parent` null), checked as items/tree.ts checkParent
  * says. The item's own 关注 folds into its top-level one, and the groups of the line it went to and of
  * the one it left follow (channels/listen-items.ts).
+ *
+ * Onto a shared line (items/people.ts) the item of someone else, or one kept in another space than the
+ * line, goes the way items/shared-lines.ts joinLine says: hung, moved into the line's space and hung, or
+ * only noted on the line as theirs too (then it stays where it is, and is returned so).
  */
 export function setParent(app: App, id: string, parent: string | null, actor: "agent" | "user" = "user", runId?: string) {
+  const line = parent ? sharedLine(app, parent) : null;
+  if (line) {
+    const item = getItem(app, id);
+    if (item.parentId !== line.id && (item.userId !== line.userId || item.spaceId !== line.spaceId)) {
+      // A 整理 putting someone's item on a line is the host's own choice (自动并入): they are told and may undo it.
+      const auto = actor === "agent" && !!runId && one<{ kind: string }>(app.db, "select kind from runs where id = ?", runId)?.kind === "ingest";
+      return joinLine(app, line.id, id, { basis: auto ? "整理时判断是同一件事" : "", actor, auto, runId }).item;
+    }
+  }
+  return hang(app, id, parent, actor, runId);
+}
+
+/** setParent without the shared line's way: write the parent and fold the 关注 (items/shared-lines.ts uses it once it decided). */
+export function hang(app: App, id: string, parent: string | null, actor: "agent" | "user" = "user", runId?: string) {
   const { item, before, changed } = writeParent(app, id, parent, actor, runId);
   if (!changed) return item;
   try {

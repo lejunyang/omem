@@ -3,6 +3,7 @@ import { capabilityAccess } from "../auth/capabilities.ts";
 import type { App } from "../core/app.ts";
 import { OWNER, scopeFor } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
+import { mayFollow, sharedLine } from "./people.ts";
 import { getItem, type Item } from "./store.ts";
 
 export function itemScope(app: App, userId: string, spaces: string[] | null = null) {
@@ -28,8 +29,16 @@ export function requireItem(app: App, id: string, userId: string, mode: Mode) {
   return item;
 }
 
-/** Moving a child writes an event to the old and new parent's timelines. */
+/**
+ * Moving a child writes an event to the old and new parent's timelines. A shared line (items/people.ts)
+ * takes the items of anyone who may be on it, and lets them take theirs off again, without their writing it.
+ */
 export function writableParents(app: App, userId: string, before: string | null, after: string | null | undefined) {
   if (after === undefined || before === after) return [];
-  return [before, after].flatMap(id => id ? [requireItem(app, id, userId, "write")] : []);
+  return [before, after].flatMap(id => {
+    if (!id) return [];
+    const line = sharedLine(app, id);
+    if (line && mayFollow(app, userId, line)) return [];
+    return [requireItem(app, id, userId, "write")];
+  });
 }
