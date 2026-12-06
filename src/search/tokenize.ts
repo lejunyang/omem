@@ -52,13 +52,18 @@ const STOP = new Set([
   "什么", "怎么", "如何", "哪里", "哪些", "为什么", "是否", "一下", "我们", "你们", "他们", "这个", "那个", "之前", "现在", "的是", "是什", "么时", "时候", "可以", "需要", "有没", "没有",
 ]);
 
-/** Build an FTS5 MATCH expression (OR of distinct quoted terms), or null if empty. */
-export function matchQuery(query: string): string | null {
+/** Distinct search terms, with the existing stop-word fallback and candidate budget. */
+export function queryTerms(query: string): string[] {
   const unique = [...new Set(terms(query))].filter((t) => !STOP.has(t));
   const chosen = unique.length ? unique : [...new Set(terms(query))];
+  return chosen.slice(0, 64);
+}
+
+/** SQLite expression retained for callers outside the text-index boundary. */
+export function matchQuery(query: string): string | null {
+  const chosen = queryTerms(query);
   if (!chosen.length) return null;
   return chosen
-    .slice(0, 64)
     .map((t) => `"${t.replace(/"/g, '""')}"`)
     .join(" OR ");
 }

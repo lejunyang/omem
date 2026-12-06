@@ -1,5 +1,6 @@
+import { textIndex } from "../search/text-index.ts";
 import type { App } from "../core/app.ts";
-import { all, one, run, tx, stmt } from "../core/db.ts";
+import { all, one, run, tx } from "../core/db.ts";
 import { json, now } from "../core/util.ts";
 import { vectorIndex } from "../search/vectors.ts";
 import { hashOf, locate, passageOf, quoteOf } from "./anchor.ts";
@@ -131,8 +132,7 @@ function mergePair(app: App, p: Pick<DuplicatePair, "docx" | "wiki">, reason = "
   // A tombstone that keeps its text: out of search and listings, there to inspect or undo the merge.
   const chunks = all<{ id: number }>(app.db, "select id from chunks where source_id = ?", p.docx.id);
   vectorIndex().forget(chunks.map((c) => c.id));
-  const del = stmt(app.db, "delete from chunks_fts where rowid = ?");
-  for (const c of chunks) del.run(c.id);
+  textIndex(app).remove("chunk", chunks.map(c => String(c.id)));
   for (const t of ["chunks", "symbols", "code_refs"]) run(app.db, `delete from ${t} where source_id = ?`, p.docx.id);
   run(app.db, "update sources set deleted_at = ?, updated_at = ? where id = ?", now(), now(), p.docx.id);
   run(app.db, "update source_aliases set source_id = ? where source_id = ?", p.wiki.id, p.docx.id);
