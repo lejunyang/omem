@@ -4,6 +4,7 @@ import type { App } from "../core/app.ts";
 import type { ReadJob } from "./read-process.ts";
 import type { VectorChange } from "./vectors.ts";
 import { registerBrowserUrlFunctions } from "./browser-context-query.ts";
+import { SQLiteTextIndex } from "./sqlite-text-index.ts";
 
 const db = openSqliteFile(process.argv[2], { readOnly: true });
 registerBrowserUrlFunctions(db);
@@ -43,6 +44,7 @@ process.on("message", (message: { id: number; job: ReadJob; op?: string; change?
     try {
       let result: unknown;
       if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => all(db, job.sql, ...job.params));
+      else if (job.op === "text-query") result = await measure(`${job.stage}.sql`, async () => new SQLiteTextIndex(db).query(job.kind, job.args));
       else if (job.op === "ask-vectors" || job.op === "memory-vectors") {
         const { scanAskVectors, scanMemoryVectors } = await import("./ask-vectors.ts");
         result = job.op === "ask-vectors" ? scanAskVectors(db, job.vector, job.options) : scanMemoryVectors(db, job.vector, job.sql, job.params, job.threshold, job.limit);

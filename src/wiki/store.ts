@@ -10,7 +10,8 @@ import { commitLibrary, fileAt, fileDiff, fileHistory, git } from "../core/git.t
 import { getSpace, spaceDir } from "../core/spaces.ts";
 import { HttpError, now, sha256 } from "../core/util.ts";
 import { cleanAsks } from "../search/asks.ts";
-import { indexText } from "../search/tokenize.ts";
+import { terms } from "../search/tokenize.ts";
+import { textIndex } from "../search/text-index.ts";
 
 export type PageMeta = {
   title: string;
@@ -119,10 +120,7 @@ function linkTarget(app: App, spaceId: string, to: string) {
 }
 
 function indexPageText(app: App, id: string, slug: string, meta: PageMeta, body: string) {
-  const r = one<{ rowid: number }>(app.db, "select rowid from page_rowids where page_id = ?", id);
-  if (r) run(app.db, "delete from pages_fts where rowid = ?", r.rowid);
-  const rowid = r?.rowid ?? Number(run(app.db, "insert into page_rowids(page_id) values(?)", id).lastInsertRowid);
-  run(app.db, "insert into pages_fts(rowid,title,body) values(?,?,?)", rowid, indexText(`${meta.title} ${meta.summary ?? ""} ${slug} ${(meta.asks ?? []).join(" ")}`), indexText(body));
+  textIndex(app).put("page", [{ id, spaceId: id.slice(0, id.indexOf("/")), titleTerms: terms(`${meta.title} ${meta.summary ?? ""} ${slug} ${(meta.asks ?? []).join(" ")}`), bodyTerms: terms(body) }]);
 }
 
 /** `keep`: a re-save that is not a re-check (a move, a rewritten link) keeps the original's recorded state of what each citation was when written. */
@@ -168,11 +166,7 @@ function indexPage(app: App, spaceId: string, slug: string, meta: PageMeta, body
 }
 
 function removeIndex(app: App, id: string) {
-  const r = one<{ rowid: number }>(app.db, "select rowid from page_rowids where page_id = ?", id);
-  if (r) {
-    run(app.db, "delete from pages_fts where rowid = ?", r.rowid);
-    run(app.db, "delete from page_rowids where rowid = ?", r.rowid);
-  }
+  textIndex(app).remove("page", [id]);
   run(app.db, "delete from pages where id = ?", id);
   run(app.db, "delete from page_links where from_id = ?", id);
   run(app.db, "delete from page_cites where page_id = ?", id);
