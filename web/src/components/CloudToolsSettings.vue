@@ -54,6 +54,13 @@ async function privateAddress(v: boolean) {
   }))) return;
   await save({ privateAddress: v }, v ? "允许用内网地址" : "只用公网 HTTPS 地址");
 }
+async function cloudGit(v: boolean) {
+  if (v && !(await confirmDialog("允许云端编码和评审？", {
+    message: "打开后，下一次探测在 L2 之后多做一次 Git 往返：云端从这台 omem 拉一个临时仓库、推回一个提交，宿主核对后到 L3，还要你再确认一次才生效。生效后豆包能接编码和评审：交办的代码会进豆包的云端沙箱，推回 omem 后照常检查和评审，推到 origin 仍由你确认。",
+    okText: "允许",
+  }))) return;
+  await save({ git: v }, v ? "允许云端编码和评审，重新探测并确认后生效" : "云端不再接编码和评审");
+}
 async function credentialIn(v: string) {
   if (v === "message" && !(await confirmDialog("把凭据写进消息？", {
     message: "凭据会留在云端那次会话的历史里，直到会话被删除。它几分钟内有效、只能调上面选的这几个工具，本轮结束就作废。后端有安全通道时用安全通道更好。",
@@ -119,6 +126,9 @@ const off = computed(() => !status.value?.enabled);
       </SetRow>
       <SetRow label="允许内网地址" :hint="status.privateAddress ? 'webUrl 可以是内网的 http 地址，云端要和这台机器在同一个网络' : '只用公网 HTTPS 地址'" :off="off">
         <UiCheckbox :model-value="!!status.privateAddress" switch aria-label="允许内网地址" @change="privateAddress" />
+      </SetRow>
+      <SetRow label="允许云端编码和评审（L3）" :hint="status.git ? '探测会多做一次 Git 往返，通过并确认后到 L3；先要有 L2' : '关着：最高到 L2，编码和评审只派给本机后端'" :off="off">
+        <UiCheckbox :model-value="!!status.git" switch aria-label="允许云端编码和评审" @change="cloudGit" />
       </SetRow>
       <div class="set-pad">
         <span class="ct-k">云端后端</span>

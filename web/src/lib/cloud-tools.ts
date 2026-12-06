@@ -3,7 +3,8 @@
  * cloud-probe.ts; the setting is `agents.cloudTools`). Off by default; a backend is used only when it is
  * named, its probe at the current address succeeded and the owner confirmed it. Pure.
  */
-export type CloudToolsConfig = { enabled: boolean; privateAddress?: boolean; tools: string[]; ttlMinutes: number; maxCalls: number; backends: string[]; credentialIn: "channel" | "message" };
+/** `git`: cloud coding and review (L3) through the run's Git endpoint; `gitMaxInputMB`: the largest push taken back. */
+export type CloudToolsConfig = { enabled: boolean; privateAddress?: boolean; git?: boolean; gitMaxInputMB?: number; tools: string[]; ttlMinutes: number; maxCalls: number; backends: string[]; credentialIn: "channel" | "message" };
 export type CloudLevel = 0 | 1 | 2 | 3;
 /** Who the sandbox said it was (`omem whoami --probe`), checked against the Doubao token's owner. */
 export type CloudIdentity = { source: string; authenticator: string; userId: string; expiresAt: string | null; reason: string | null };
@@ -39,7 +40,9 @@ export function toolOptions(s: Pick<CloudStatus, "availableTools" | "tools">): {
   return s.availableTools.map((t) => ({ value: t.name, label: t.description.split(/[：:，,。；;（(]/)[0].trim() || t.name, hint: t.name }));
 }
 
-export const cloudConfig = (s: CloudToolsConfig): CloudToolsConfig => ({ enabled: s.enabled, privateAddress: !!s.privateAddress, tools: [...s.tools], ttlMinutes: s.ttlMinutes, maxCalls: s.maxCalls, backends: [...s.backends], credentialIn: s.credentialIn });
+/** The whole `agents.cloudTools` to save: a save replaces the object, so every field travels (one left out falls back to its default). */
+export const cloudConfig = (s: CloudToolsConfig): CloudToolsConfig => ({ enabled: s.enabled, privateAddress: !!s.privateAddress, git: !!s.git,
+  ...(s.gitMaxInputMB !== undefined ? { gitMaxInputMB: s.gitMaxInputMB } : {}), tools: [...s.tools], ttlMinutes: s.ttlMinutes, maxCalls: s.maxCalls, backends: [...s.backends], credentialIn: s.credentialIn });
 
 /** What a backend's probe says, in a few words, and whether it waits for the owner's confirmation. */
 export function probeState(p: CloudProbe | null, url: string | null): { text: string; tone: "ok" | "warn" | "muted"; confirm: boolean } {
