@@ -72,7 +72,7 @@ export function renderBatches(batches:BatchResult[],staticResults:StaticResult[]
   };
   if(different.length){lines.push("","| 写差异维度 | 调用 | 不同 SQL |","| --- | ---: | ---: |");for(const d of [...new Set(different.map(dimension))]){const g=different.filter(r=>dimension(r)===d);lines.push(`| ${d} | ${g.length} | ${distinct(g)} |`);}}
   const triggerWrites=writes.filter(r=>r.phase==='call'&&writeQuery(r.sql)&&r.warnings.some(w=>w.startsWith('触发器主表：')));
-  if(triggerWrites.length){lines.push("","SQLite 主表保留触发器；PG 未安装这些触发器，派生表仍范围外。逐调用的触发器标记保存在统计里，下面按主表汇总。","",
+  if(triggerWrites.length){lines.push("","两库均安装主表触发器；派生表已进入导入和比较。逐调用保存实际触发器执行及写入目标，下面按主表汇总入口。","",
     "| 主表 | 原触发器 | 录制写调用 |","| --- | --- | ---: |");
     for(const table of [...new Set(triggerWrites.map(r=>r.table))].sort()){
       const g=triggerWrites.filter(r=>r.table===table),names=[...new Set(g.flatMap(r=>r.warnings.filter(w=>w.startsWith('触发器主表：')).flatMap(w=>w.slice('触发器主表：'.length).split(','))))];
