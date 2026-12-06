@@ -1,13 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { all, exec, openSqliteFile, run } from "../src/core/db.ts";
 import { encodeValue, summarizeRows } from "../src/core/sql-values.ts";
 import { translate } from "../src/core/sql-dialect/index.ts";
-import { pgLiteral, csvValue, bindParameters, compareRows, deterministicOrder, readQuery, jsonFields, derivedTables, parsePgRows, replayBatch, importSnapshot } from "../scripts/sql-pg-diff.ts";
+import { pgLiteral, csvValue, bindParameters, compareRows, deterministicOrder, readQuery, jsonFields, derivedTables, parsePgRows, replayBatch, importSnapshot, diffSnapshots } from "../scripts/sql-pg-diff.ts";
 import { inspectSchema } from "../scripts/sql-pg-schema.ts";
-import { findPostgres, withPostgres, installSchema } from "../scripts/sql-pg-check.ts";
+import { findPostgres, withPostgres, installSchema, type PgInstance } from "../scripts/sql-pg-check.ts";
+import type { SqlInvocation } from "../src/core/sql-record.ts";
 
 it("参数字面量保留引号、反斜杠、换行、数字、NULL 与字节",()=>{
   expect(pgLiteral("a'\\b\n\r")).toBe("E'a''\\\\b\\n\\r'");
@@ -74,6 +75,45 @@ it("JSON 投影识别显式别名，保留引号与大小写，联合/标量提�
   expect(jsonFields("select *,json(?) j from t")).toEqual([]);
   expect(jsonFields("select 1 j,json(?) j from t")).toEqual([]);
   expect(jsonFields("select json_extract(n,'$.x') x from t")).toEqual([]);
+});
+it("自建表读收到 42P01 时列范围外并保留表名，CTE 和普通执行错误分别统计",async()=>{
+  const dir=mkdtempSync(join(tmpdir(),"omem-diff-scope-")),snapshot=join(dir,"snapshot.sqlite");
+  const db=openSqliteFile(snapshot);
+  try {
+    exec(db,"create table things(id integer primary key);insert into things values(1)");
+    const schema=inspectSchema(db);
+    exec(db,"create table tmp_adhoc(id integer primary key);insert into tmp_adhoc values(1)");
+    const queries=["select id from tmp_adhoc order by id","with tmp_adhoc as (select id from things) select t.id from tmp_adhoc t","select id from things"];
+    const calls:SqlInvocation[]=queries.map(sql=>({kind:"call",sql,entry:"all",method:"all",params:[],database:"fixture",frames:[],result:summarizeRows(all(db,sql))}));
+    db.close();
+    const pg:PgInstance={dir,pid:0,useSchema:()=>"public",prepare:async()=>new Map(),psql:vi.fn(async sql=>{
+      if(!sql.includes("OMEM_DIFF_BEGIN_"))return {stdout:"",stderr:""};
+      return {
+        stdout:'OMEM_DIFF_BEGIN_0\nOMEM_DIFF_END_0\nOMEM_DIFF_BEGIN_1\n[{"id":1}]\nOMEM_DIFF_END_1\nOMEM_DIFF_BEGIN_2\nOMEM_DIFF_END_2\n',
+        stderr:'OMEM_DIFF_BEGIN_0\nERROR: 42P01: relation "tmp_adhoc" does not exist\nERROR: 26000: prepared statement "diff_0" does not exist\nOMEM_DIFF_END_0\nOMEM_DIFF_BEGIN_1\nOMEM_DIFF_END_1\nOMEM_DIFF_BEGIN_2\nERROR: 42703: column "unknown" does not exist\nOMEM_DIFF_END_2\n',
+      };
+    })};
+    const results=await diffSnapshots(pg,schema,[{snapshot,calls}],dir);
+    expect(results.map(r=>r.category)).toEqual(["out-of-scope","same","pg-error"]);
+    expect(results[0].reason).toBe('missing-table: relation "tmp_adhoc" does not exist');
+    expect(results[2].reason).toBe('missing-column: column "unknown" does not exist');
+  }finally{if(db.isOpen)db.close();rmSync(dir,{recursive:true,force:true});}
+});
+it("快照缺基线表时保留 SQLite 原始导入错误，整份快照的读列范围外",async()=>{
+  const dir=mkdtempSync(join(tmpdir(),"omem-diff-scope-")),snapshot=join(dir,"snapshot.sqlite");
+  const db=openSqliteFile(snapshot);
+  try {
+    exec(db,"create table things(id integer primary key);create table fixture_required(id integer primary key)");
+    const schema=inspectSchema(db);
+    exec(db,"drop table fixture_required");
+    db.close();
+    const pg:PgInstance={dir,pid:0,useSchema:()=>"public",prepare:async()=>new Map(),psql:vi.fn(async()=>({stdout:"",stderr:""}))};
+    const calls:SqlInvocation[]=["select id from things","select count(*) n from things"].map(sql=>({kind:"call",sql,entry:"all",method:"all",params:[],database:"fixture",frames:[],result:summarizeRows([])}));
+    const results=await diffSnapshots(pg,schema,[{snapshot,calls}],dir);
+    expect(results.map(r=>r.category)).toEqual(["out-of-scope","out-of-scope"]);
+    for(const result of results)expect(result.reason).toBe("快照导入失败：Error: no such table: fixture_required");
+    expect(pg.psql).not.toHaveBeenCalledWith(expect.stringContaining("PREPARE"));
+  }finally{if(db.isOpen)db.close();rmSync(dir,{recursive:true,force:true});}
 });
 const tools=findPostgres();
 describe.skipIf(!tools || process.platform==='win32' || process.getuid?.()===0)("实际 PostgreSQL 导入与批量回放",()=>{

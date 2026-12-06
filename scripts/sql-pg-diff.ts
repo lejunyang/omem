@@ -224,7 +224,7 @@ export function renderDiffReport(results:DiffResult[], tests:string[], snapshots
     const g=results.filter(r=>moduleOf(r)===module);lines.push(`| ${module} | ${new Set(g.map(r=>r.sql)).size} | ${g.filter(r=>r.category!=="out-of-scope").length} | ${g.filter(r=>r.category==="out-of-scope").length} |`);
   }
   if(skipped.length)lines.push("", "导入跳过的 FTS/派生表及相关视图："+skipped.sort().map(n=>'`'+n+'`').join('、')+"。", "");
-  lines.push("## 范围与后续", "", "普通表导入跳过 FTS 与触发器写入的表，关联查询也列范围外。URL 应用函数、当前时间/随机函数、SQLite 元数据和非基线夹具另列。写操作下一版按测试用例分段：段前双库同快照，按调用次序执行写，比较变化数和约束类别；段后核对所有受影响普通表及序列，再恢复下一段快照。FTS 和派生表待统一能力后纳入。", "");return lines.join("\n");
+  lines.push("## 范围与后续", "", "普通表导入跳过 FTS 与触发器写入的表，关联查询也列范围外。URL 应用函数、当前时间/随机函数和 SQLite 元数据另列。快照中的非基线表不导入；回放返回 missing-table（42P01）时列范围外，原因保留 PostgreSQL 给出的表名和错误文本。快照缺基线表等导入失败使该快照的读调用列范围外，原因保留完整原始错误。", "", "写操作下一版按测试用例分段：段前双库同快照，按调用次序执行写，比较变化数和约束类别；段后核对所有受影响普通表及序列，再恢复下一段快照。FTS 和派生表待统一能力后纳入。", "");return lines.join("\n");
 }
 const DEFAULT_TESTS=["test/miss-scout.test.ts","test/pending.test.ts","test/rules.test.ts","test/sql-pg-diff-cases.test.ts"];
 async function runTests(root:string, directory:string, tests:string[]) {
@@ -245,7 +245,7 @@ export async function diffSnapshots(pg:PgInstance, schema:CheckSchema, manifests
     try {
       let importError:string|undefined;
       const dir=join(directory,`import-${index}`);mkdirSync(dir,{mode:0o700});
-      try {await importSnapshot(pg,db,schema,dir,skipped);}catch(e){importError=String(e).match(/ERROR: ([^\n]*)/)?.[1]??"基线与测试快照结构不同";}
+      try {await importSnapshot(pg,db,schema,dir,skipped);}catch(e){importError=String(e);}
       for(const call of calls){
         const translation=translate(call.sql.replace(/;\s*$/,""),"postgres",{tables:schema.tables});
         const result:DiffResult={sql:call.sql,entry:call.entry,method:call.method,location:call.frames?.[0]?`${call.frames[0].file}:${call.frames[0].line}`:undefined,shape:call.params.map(parameterShape),category:"out-of-scope",rules:translation.rules,warnings:translation.warnings.map(w=>w.rule)};
@@ -264,7 +264,7 @@ export async function diffSnapshots(pg:PgInstance, schema:CheckSchema, manifests
       const replay=await replayBatch(pg,batch);
       for(const [n,actual] of replay.entries()){
         const result=pending[n];
-        if(actual.error){result.category="pg-error";result.reason=actual.error+": "+actual.detail;continue;}
+        if(actual.error){result.category=actual.error==="missing-table"?"out-of-scope":"pg-error";result.reason=actual.error+": "+actual.detail;continue;}
         let rows=actual.rows!;if(result.method==='get')rows=rows.slice(0,1);
         const binaryColumns=new Set(expected[n].flatMap(row=>Object.entries(row).filter(([,v])=>v!==null&&typeof v==='object'&&'blob' in v).map(([key])=>key)));
         rows=rows.map(row=>Object.fromEntries(Object.entries(row).map(([key,value])=>[key,binaryColumns.has(key)&&typeof value==='string'&&value.startsWith('\\x')?{blob:value.slice(2)}:value])) as ValueRow);
