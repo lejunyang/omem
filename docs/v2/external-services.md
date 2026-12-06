@@ -352,7 +352,7 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 
 前三条 pg 路线和原生路线各预热 100 次，再交错跑三批、共 3,000 次带变化参数的小查询。psql、Postgres.js 独立补测，sync-rpc 为 100 次。Unix socket 数据不含 TLS、连接代理和远端 RTT；方法、包版本、原始资料及结果边界见 [驱动选型与实测](sql-driver-comparison.md)。
 
-10,000 行、约 1.33 MiB 的结果，直接 pg 的 p50 为 6.29 ms，synckit 为 11.04 ms。`iterate()` 每批缓冲 256 行，提前结束关闭 portal；`all()` 保留完整结果。大结果复制和远端往返比小查询的线程通知更影响延迟。
+10,000 行、约 1.33 MiB 的结果，原型直接 pg 的 p50 为 6.29 ms，synckit 为 11.04 ms。第一期门面的 all 为 11.89 ms，完整 iterate 为 15.71 ms；小查询缓存命中/未命中为 0.0652/0.2623 ms，各 3,000 次。对照方法和 p95 见 [驱动实测](sql-driver-comparison.md)。`iterate()` 每批缓冲 256 行，提前结束关闭 portal；`all()` 保留完整结果。
 
 | 接入边界 | 推荐方案的做法 |
 | --- | --- |
