@@ -26,6 +26,15 @@ updated: 2026-12-06
 - **记忆的引用**：`search` 结果里的记忆、任务和对话开头带上的偏好与经验（`runner.ts` 的 `lessonSet`）、被动回忆的记忆块（`memory/passive.ts` 的 `passiveBlock`，传 `app` 时）输出前过 `citeText`：挪了位置的引用换成现在的行号，改了或删了的注明“原件已改 / 原件已删”。`search` 在有标出的引用且留着引用时的内容时，末尾说一次怎么用 `as_cited` 读（`citedFooter`；按材料返回是否标出的是 `citeTranslate`）。回放照旧不翻译。
 - **哪几处变了**：`GET /api/cite-anchors?holder=`（`holderCiteList`，权限同 summary）列出一份材料里 moved / changed / gone 的引用和原件标题、原行号、现在的行号、是否留着内容。网页 `CiteMark` 带 `holder` 时点开是浮层（`lib/cite-state.ts` 的 `citeRow`、`citeRowOrder`），每行打开带 holder 的引用抽屉；`openLabel` 在浮层头部留原来的去处（记忆卡片“看这条记忆”、评审意见“展开这条意见”）；方案详情的标记改为可点。见 `docs/v2/cite-anchors.md` 第 14 节。
 
+## 2026-12-06：豆包 OpenAPI 读不了模型列表时用本机豆包命令行的
+
+飞书应用申请不到 `doubao:model:read` 时，`GET /v1/models` 回 99991679，Agent 页的豆包 OpenAPI 没有模型可选。实测命令行 `doubao model list --json` 的长数字 ID 和 `5101`、`seed-lite-7b` 能直接当 `model_config.model` 用，强度表也一致；`9`（Auto）、`5`、`4` 和展示名不行（`3440001`）。
+
+- **做法**：`doubaoModels` 多一个 `cli` 参数（`doubaoCliModelSource(app)`，找本机自己登录、有 `model list` 的 `doubao-cli` 档案）。缺权限或接口拒绝时取命令行的列表，每个 ID 建一个不带 `initial_events` 的空会话试，接受的留下、马上删会话，结果缓存 6 小时；说明写“列表取自本机的豆包命令行”。运行和探测（`probe.ts`）都走这里。
+- `modelList` 现在也返回带 `id` 和 `defaultEffort` 的 `entries`。
+- **import 环**：`DOUBAO_SCOPES` / `DOUBAO_REQUIRED` 挪到 `src/agents/doubao-scopes.ts`。原来 `doubao.ts` → … → `lark-setup` → `features` → `doubao.ts` 成环，先加载 `doubao.ts` 的入口会崩。`permissionError` 认 99991679。
+- 实测记录和被拒的 ID 见 `docs/v2/doubao-cloud-backend.md` 4.1，测试在 `test/doubao.test.ts`。
+
 ## 2026-12-06：机器人检查加“豆包云端 AI”，云端探测给 5 分钟并说清卡在哪，出网代理的运行列表不再溢出
 
 - **机器人检查**：设置 → 飞书 → 机器人权限与事件，每个机器人多一行“豆包云端 AI”：缺的必需和可选用户权限、一次申请的链接、本人是否经这个应用授权过（`omem doubao auth`，主机器人也认账号页的连接）。数据在 `src/channels/lark-bot-check.ts` 的 `doubaoScopes`，按已开通的权限算，不多调接口。
