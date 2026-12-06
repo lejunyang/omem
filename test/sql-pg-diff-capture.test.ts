@@ -1,11 +1,13 @@
 import { expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { one, openSqliteFile } from '../src/core/db.ts';
 import type { SqlSegment } from '../scripts/sql-pg-diff-capture.ts';
+import { findPostgres } from '../scripts/sql-pg-check.ts';
 it('真实测试生命周期捕获段前、失败调用、原生事务与复用句柄的新段',()=>{
   const dir=mkdtempSync(join(tmpdir(),'omem-capture-test-')),root=resolve('.');
   try {
@@ -26,3 +28,18 @@ it('真实测试生命周期捕获段前、失败调用、原生事务与复用�
     const transaction=segments.find(s=>s.test.includes('新句柄'))!;expect(transaction.transaction).toBe(true);expect(read(transaction.snapshot,'tx')).toBeUndefined();expect(read(transaction.endSnapshot!,'tx')).toBe('visible');
   }finally{rmSync(dir,{recursive:true,force:true});}
 },35000);
+
+it.skipIf(!findPostgres()||process.platform==='win32'||process.getuid?.()===0)('录制阶段收到 SIGTERM 时终止测试子进程并清理目录',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'omem-capture-stop-'));
+  const child=spawn(process.execPath,['scripts/sql-pg-diff.ts','test/sql-pg-semantic-cases.test.ts'],{env:{...process.env,TMPDIR:dir,TMP:dir,TEMP:dir},stdio:['ignore','pipe','pipe']});
+  let output='';
+  try {
+    const code=await new Promise<number|null>((done,reject)=>{
+      child.on('error',reject);child.on('close',done);
+      child.stdout.on('data',data=>{output+=data;if(output.includes('RUN'))child.kill('SIGTERM');});
+      child.stderr.on('data',data=>{output+=data;});
+    });
+    expect(code).not.toBe(0);expect(output).toContain('录制测试被中断');
+    expect(readdirSync(dir)).toEqual([]);
+  }finally{child.kill('SIGTERM');rmSync(dir,{recursive:true,force:true});}
+},30000);

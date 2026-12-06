@@ -7,6 +7,7 @@ const quote = (s: string) => `"${s.replaceAll('"', '""')}"`;
 const key = (s: string) => s.toLowerCase();
 const named = (t: Token | undefined) => t && ["identifier", "quoted"].includes(t.kind);
 const aliasKeywords = new Set("key rowid trigger view index table default check primary references by".split(" "));
+const columnToken = (t: Token | undefined) => named(t) || aliasKeywords.has(word(t));
 const boundaries = new Set("where group having order limit offset union intersect except returning window".split(" "));
 const joinWords = new Set("join left right full inner outer cross natural on using indexed by".split(" "));
 
@@ -178,7 +179,7 @@ export function outputShape(sql: string, tables: TableShape[]) {
       else {
         let b = s, z = exprEnd;
         while (ts[b]?.text === "(" && pairs.get(b) === z - 1) { b++; z--; }
-        const bare = z === b + 1 && (named(ts[b]) || word(ts[b]) === "rowid") || z === b + 3 && ts[b + 1].text === "." && (named(ts[b + 2]) || word(ts[b + 2]) === "rowid");
+        const bare = z === b + 1 && columnToken(ts[b]) || z === b + 3 && ts[b + 1].text === "." && columnToken(ts[b + 2]);
         if (bare) {
           const raw = identifier(ts[z - 1]);
           const rs = z === b + 3 ? outputRelations.filter(r => key(r.name) === key(identifier(ts[b]))) : outputRelations;
