@@ -13,7 +13,8 @@ import { getItem, type Item } from "../items/store.ts";
 import { descendantIds } from "../items/tree.ts";
 import { metricLessons } from "../data/metrics.ts";
 import { accountProblem, byHandRunInput, mayRunRoutine, routineRunInput } from "../items/member-routine.ts";
-import { OWNER } from "../core/users.ts";
+import { nameForOthers, OWNER } from "../core/users.ts";
+import { focusSet, focusText, isShared, linePeople } from "../items/people.ts";
 import { itemContext, listContexts, type ListenContext } from "./listen.ts";
 
 /**
@@ -65,7 +66,8 @@ function queue(app: App, c: ListenContext, item: Item, mode: "suggest" | "act", 
         why,
         // A member's line: on the account sources the owner allows for them, in order (items/member-routine.ts).
         ...(byHand ? byHandRunInput(app, item.userId) : routineRunInput(app, item.userId)),
-        assistantScope: { spaces: [...new Set([item.spaceId, "personal"])], userId: item.userId, denyTools: lineStateDenied(mode), lark: { chats: [], draft: true } },
+        // A shared line (items/people.ts) is read in its own space only: what everyone on it reads is written from there.
+        assistantScope: { spaces: isShared(app, item) ? [item.spaceId] : [...new Set([item.spaceId, "personal"])], userId: item.userId, denyTools: lineStateDenied(mode), lark: { chats: [], draft: true } },
       },
     });
     run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key(c.id), now());
@@ -148,16 +150,36 @@ function itemLine(app: App, it: { id: string; title: string; kind: string; statu
   return `${"  ".repeat(depth)}- ${it.id}「${truncate(it.title, 60)}」[${it.kind}/${it.status}]${it.due_at ? ` 截止 ${it.due_at.slice(0, 10)}` : ""}${it.waiting_on ? ` 等 ${it.waiting_on}` : ""}${flow ? `；${flow}` : ""}`;
 }
 
+/**
+ * A shared line's people as the look writes for them (items/people.ts): each one but its 主人, their role and
+ * focus, the items under the line they may see (the rest is not theirs to read: not written to them), and
+ * the last sentence the line said to them.
+ */
+async function peopleTask(app: App, line: Item, ids: string[]) {
+  const people = linePeople(app, line.id).filter((p) => !p.owner);
+  if (!people.length) return "";
+  const { viewerOf, visibleTree } = await import("../items/member-work.ts");
+  const rows = people.map((p) => {
+    const sees = p.userId === OWNER ? ids : [...visibleTree(app, viewerOf(app, p.userId), line.id).visible].filter((x) => ids.includes(x));
+    const items = sees.filter((x) => x !== line.id);
+    return `- ${p.name}（user_id ${p.userId}）：${p.role ? `角色 ${p.role}` : "没写角色"}；关注 ${focusText(p.focus)}${focusSet(p.focus) ? "" : "（还没设）"}；他能看到的事项：${items.length ? items.join("、") : "只有这条线本身"}${p.muted ? "；他关了这条线的通知" : ""}\n  上次写给他的：${p.part ?? "（还没有）"}`;
+  });
+  return `\n## 跟进人（共同的线上和主人一起推进的人）\n\n${rows.join("\n")}`;
+}
+
 export async function lineStateTask(app: App, c: ListenContext, item: Item, mode: "suggest" | "act", focus = itemFocus(app, item, "explicit")) {
   const tz = app.config.timezone;
-  const ids = [item.id, ...descendantIds(app, item.id)];
+  // A shared line: only what is kept in its own space goes into what everyone on it reads (docs/v2/team-work.md 5.3).
+  const shared = isShared(app, item);
+  const inSpace = shared ? [item.spaceId] : undefined;
+  const ids = [item.id, ...descendantIds(app, item.id, inSpace)];
   type Row = { id: string; title: string; kind: string; status: string; due_at: string | null; waiting_on: string | null; parent_id: string | null };
   const rows = all<Row>(app.db, `select id, title, kind, status, due_at, waiting_on, parent_id from items where id in (${ids.map(() => "?").join(",")}) order by created_at`, ...ids);
   const tree: string[] = [];
   const walk = (parent: string, depth: number) => { for (const r of rows.filter((x) => x.parent_id === parent)) { tree.push(itemLine(app, r, depth)); walk(r.id, depth + 1); } };
   walk(item.id, 0);
   const ownFlow = flowText(app, item.id, focus.flow, focus.stages);
-  const changes = lineTimeline(app, item.id, { limit: 20 });
+  const changes = lineTimeline(app, item.id, { limit: 20, spaces: inSpace });
   const metrics = all<{ name: string; item_id: string; status: string }>(app.db, `select name, item_id, status from metrics where status in ('active','proposed') and item_id in (${ids.map(() => "?").join(",")})`, ...ids);
   const plan = one<{ id: string }>(app.db, `select id from sources where kind = 'work' and deleted_at is null and uri like 'work/观测/%' and json_extract(meta, '$.links.item') in (${ids.map(() => "?").join(",")}) limit 1`, ...ids);
   const summary = c.conversationId ? one<{ summary: string | null }>(app.db, "select summary from conversations where id = ?", c.conversationId)?.summary : null;
@@ -165,23 +187,27 @@ export async function lineStateTask(app: App, c: ListenContext, item: Item, mode
   const open = nextOf(app, item.id, ["open", "doing"]);
   const local = localStamp(new Date(), tz).slice(0, 10);
   const watching = item.phase === "watching";
-  const cases = lineEndCases(app, item.userId, 10);
+  // The person's own past calls on other lines are their own business: not on a shared line.
+  const cases = shared ? [] : lineEndCases(app, item.userId, 10);
   // What the owner kept and dropped of the metrics agents proposed, for a run that may propose more.
-  const lessons = mode === "act" ? metricLessons(app, { spaces: [...new Set([item.spaceId, "personal"])] }) : "";
+  const lessons = mode === "act" ? metricLessons(app, { spaces: shared ? [item.spaceId] : [...new Set([item.spaceId, "personal"])] }) : "";
+  const people = shared ? await peopleTask(app, item, ids) : "";
   return [
     `# 看这条${item.kind === "line" ? "工作线" : "事"}现在的样子：${item.title}（${item.id}）`,
     "",
     `今天是 ${local}。状态 ${item.status}${item.dueAt ? `，截止 ${item.dueAt.slice(0, 16).replace("T", " ")}` : "，没有截止时间"}${ownFlow ? `；${ownFlow}` : ""}。`,
+    shared ? `\n这是一条共同的线：在共享空间 ${item.spaceId} 里，主人是 ${nameForOthers(app, item.userId)}，几个人一起跟。现状、每周和下一步线上的人都看得到：只用这个空间里的事项和材料写（下面只列了这些），不写任何人个人空间里的事，也不要去别处找材料补进来。` : "",
     watching ? `\n## 这条线在观察中（${item.phaseSince ? md(app, item.phaseSince) : ""}起，到 ${item.watchUntil ? md(app, item.watchUntil) : ""}）\n\n它看起来已经做完、上线了。观察期里宿主照读它的群、照取指标，期满没有新问题会自动结束。这次的下一步只写上线后的事：看上线后的数据、查上线后冒出的问题、回答还没结的疑问；没有这类事就不写下一步。` : "",
     item.detail ? `\n目标：${truncate(item.detail, 600)}` : "",
     tree.length ? `\n## 下面的工作项\n\n${tree.join("\n")}` : "\n## 下面的工作项\n\n（没有，这件事自己就是一项工作）",
-    `\n${await materialsBrief(app, item.id, item.userId, { compact: true })}`,
+    `\n${await materialsBrief(app, item.id, item.userId, { compact: true, spaces: inSpace })}`,
     summary ? `\n## 它的群里最近在聊\n\n${truncate(summary, 1500)}` : "",
     changes.length ? `\n## 关键变化（新的在前，含下面的工作项）\n\n${changes.map((x) => `- ${localStamp(x.at, tz).slice(5)} [${x.type}·${x.origin}]${x.itemId !== item.id ? `「${truncate(x.itemTitle, 30)}」` : ""} ${truncate(x.summary, 160)}${x.steps?.length ? `\n  ${truncate(stepBrief(x.steps), 320)}` : ""}`).join("\n")}` : "\n## 关键变化\n\n（还没有记下的变化）",
     `\n## 数据\n\n${plan ? "已有观测计划。" : "还没有观测计划。"}${metrics.length ? `指标：${metrics.map((m) => `${m.name}${m.status === "proposed" ? "（AI 提议，待本人确认）" : ""}`).join("、")}（metric_read 看变化）。` : "还没有指标。"}${lessons ? `\n\n${lessons}` : ""}`,
     item.now ? `\n## 上次写的现状（${localStamp(item.now.at, tz)}）\n\n${item.now.text}${item.now.people.length ? `\n人：${item.now.people.map((p) => `${p.name}（${p.role}）`).join("、")}` : ""}${item.now.weeks.length ? `\n${item.now.weeks.map((w) => `${w.label}：${w.text}`).join("\n")}` : ""}` : "",
     open.length ? `\n## 还没定的下一步（这次交的会替换没开始的那些）\n\n${open.map((n) => `- [${n.status === "doing" ? "在做" : "没定"}] ${n.text}`).join("\n")}` : "",
     declined.length ? `\n## 本人说“不用”的下一步（不要再提同样的）\n\n${declined.map((n) => `- ${n.text}${n.why ? `（当时的理由：${truncate(n.why, 80)}）` : ""}`).join("\n")}` : "",
+    people,
     cases.length ? `\n## 本人以前怎么定的（各条线什么时候算结束，新的在前）\n\n${cases.map((c) => `- ${localStamp(c.at, tz).slice(5, 10)}「${truncate(c.title, 30)}」${truncate(c.text, 200)}`).join("\n")}\n\n本人恢复过、说过“还没完”的那类情况，判断时更保守；本人自己结束、自动结束后没恢复的那类，可以照着判断。` : "",
     "",
     "# 要你做的",
@@ -201,6 +227,7 @@ export async function lineStateTask(app: App, c: ListenContext, item: Item, mode
     mode === "act"
       ? "交之前，能只读完成的先做：用 upsert_item 的 materials_add 把找到的材料挂上，已有的指标用 metric_record 记下新取到的数。这里不新建指标：一件事做到第几步、一次试验量出来的值写进现状或下一步里；这条线确实缺上线后要长期看的业务数字时，提一条 data 的下一步（按 observation-plan 写观测计划）。改代码、发消息、改事项状态都只作为下一步提出来。"
       : "只看不动手：要做的都写成下一步。",
+    people ? "6. for_people：给上面每个跟进人写一句“和你有关的”（text，60 字以内），按他的角色和关注点，只用他能看到的事项（上面列出的）和这条线的材料写，不提他看不到的事项；和“上次写给他的”意思一样就不交这一项。他还没设关注点的，按他的角色在 focus 里提议一次（例如测试：words 填 提测、缺陷、发布；types 可选 scope、decision、deadline、blocker、stage、result 等）。" : "",
     "不要用 notify，也不要在群里说话：宿主会把你交的放到工作页和每天的卡片上。和上次写的现状比没有新东西、下一步也一样时，调用 stay_quiet。",
   ].filter((x) => x !== "").join("\n");
 }

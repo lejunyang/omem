@@ -33,7 +33,8 @@ import { personStagesFor } from "../flows/people.ts";
  *    each on one card; 快到期: the owner's own items due within three days, a line.
  * 3. 我在跟的: the lines whose “截至今天” changed since the last card, a sentence each, with what the
  *    assistant did on them by itself. A line with nothing new is not listed; a line the assistant put
- *    together (items/tentative.ts) only comes up through a step under 1.
+ *    together (items/tentative.ts) only comes up through a step under 1. Then the shared lines they follow
+ *    and someone else keeps, by what the line says is theirs, when that changed (items/people.ts).
  * 4. One closing line: what closed by itself (a record, with the page that undoes it), how many changes
  *    the reviews proposed since the last card or are about to lapse (a link, nothing to pick; on other
  *    days they are not mentioned), the week's report on a Friday, and the work page for everything else.
@@ -177,6 +178,19 @@ function linesPart(app: App, userId: string, since: string) {
   return [`**我在跟的**`, ...shown, hidden ? `还有 ${hidden} 条线有新进展，在工作页。` : ""].filter(Boolean).join("\n");
 }
 
+/**
+ * Shared lines this person follows and does not keep (items/people.ts): the line's word on what is theirs
+ * (“和你有关的”), when it changed since the last card. Their own lines are under 我在跟的.
+ */
+function sharedPart(app: App, userId: string, since: string) {
+  const rows = all<{ id: string; title: string; part: string }>(app.db, `select i.id, i.title, p.part from item_people p join items i on i.id = p.item_id
+    where p.user_id = ? and p.part is not null and p.part_at > ? and coalesce(i.user_id,'owner') <> ? and i.status not in ('done','cancelled','expired','candidate')
+    order by p.part_at desc limit ?`, userId, since, userId, TODAY_MAX.lines + 1);
+  if (!rows.length) return "";
+  return [`**共同的线里和你有关的**`, ...rows.slice(0, TODAY_MAX.lines).map((r) => `- ${link(app, cardLine(r.title, 20), `#/work/${r.id}`)}：${cardLine(r.part, 70)}`),
+    rows.length > TODAY_MAX.lines ? "还有几条在工作页。" : ""].filter(Boolean).join("\n");
+}
+
 /** One line for what needs no answer: what closed by itself, what the reviews proposed, where the rest is. */
 async function tailPart(app: App, at: Date, userId: string, moreSteps: number, since: string) {
   const parts: string[] = [];
@@ -243,11 +257,12 @@ export async function buildToday(app: App, at = new Date(), userId = OWNER): Pro
   const handed = handedPart(app, userId);
   const due = duePart(app, at, userId);
   const lines = linesPart(app, userId, since);
+  const shared = sharedPart(app, userId, since);
   const brief = userId === OWNER ? briefPart(app, at) : "";
-  if (!brief && !decide.text && !own && !handed && !due && !lines) return null;
+  if (!brief && !decide.text && !own && !handed && !due && !lines && !shared) return null;
   const tail = await tailPart(app, at, userId, decide.more, since);
   return {
-    question: [`**${todayTitle(app, at)}**`, brief, decide.text, own, handed, due, lines, tail.text].filter(Boolean).join("\n\n"),
+    question: [`**${todayTitle(app, at)}**`, brief, decide.text, own, handed, due, lines, shared, tail.text].filter(Boolean).join("\n\n"),
     fields,
     context: { handler: "today", day: zonedParts(at, app.config.timezone).date, ...decide.ctx, ...(tail.digest ? { digest: true } : {}), replayRan: tail.replayRan, ...(brief ? { brief: true } : {}) },
   };

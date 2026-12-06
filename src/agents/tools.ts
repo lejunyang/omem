@@ -95,7 +95,7 @@ import { CHAT_ASPECTS, currentFact, PERSON_ASPECTS, readProfile, retractProfileF
 import { CHANGE_TYPES, addChange } from "../items/changes.ts";
 import { outcomesSchema, submitOutcomes } from "./meeting-outcomes.ts";
 import { ancestorIds, MAX_DEPTH } from "../items/tree.ts";
-import { ITEM_KINDS, listItems, upsertItem, getItem, itemEvents, findItem } from "../items/store.ts";
+import { ITEM_KINDS, listItems, upsertItem, getItem, itemEvents, findItem, addItemEvent } from "../items/store.ts";
 import { lineStateSchema, NEXT_KINDS, proposeSchema } from "../items/line-schemas.ts";
 import { metricViewSchema } from "../data/metrics.ts";
 import { getMemory, listMemories, memoryHistory, remember, retract, supersede, type MemoryKind } from "../memory/store.ts";
@@ -3496,6 +3496,55 @@ def({
   },
 });
 def({
+  name: "line_people",
+  description: "共同的线（共享空间里的顶层工作线，几个人一起跟）的跟进人：list 看谁在跟、各自的角色和关注点（关注哪些变化）；set 把人加上去或改他的角色、关注点（只能加在这个空间里有“看工作线”的人；改别人只有线的主人和本人能做，跟进人自己能改自己的、muted 只能自己设）；remove 把人移走（自己退出，或主人、本人移走别人；主人移不走）。共享空间里还没人跟的线，set 第一个人后就成了共同的线，主人自动在上面。每个人只收到他关注点内的变化，主人收到全部。在对话里本人或同事说“小林也在跟这条线、他只关心提测和缺陷”这类话时用。",
+  write: true,
+  schema: z.object({
+    line: z.string().trim().min(1).describe("工作线的事项 id"),
+    action: z.enum(["list", "set", "remove"]),
+    user: z.string().trim().max(100).optional().describe("user_id 或 omem 里的名字；set / remove 不填就是自己"),
+    role: z.string().trim().max(40).optional().describe("他在这条线上做什么：产品、研发、测试……"),
+    focus: z.object({
+      types: z.array(z.enum(CHANGE_TYPES)).max(11).optional().describe("关心的变化种类：scope 范围 / decision 决定 / deadline 时间 / blocker 阻塞 / info 其他 / stage 阶段 / result 结果 / owner 负责人 / resolved 风险解除 / todo 待办 / question 问题"),
+      words: z.array(z.string().trim().min(1).max(12)).max(8).optional().describe("变化里提到就算的词，如 提测、缺陷"),
+      note: z.string().trim().max(120).optional().describe("一句话说他关心什么"),
+    }).optional().describe("关注点：都不填就是全部变化"),
+    muted: z.boolean().optional().describe("只能给自己设：true 不再收这条线的变化"),
+  }),
+  handler: async (ctx, a) => {
+    const actor = ctx.userId ?? OWNER;
+    const people = await import("../items/people.ts");
+    const { seesLine, viewerOf } = await import("../items/member-work.ts");
+    const line = findItem(ctx.app, a.line);
+    if (!line || (actor !== OWNER && line.userId !== actor && !seesLine(viewerOf(ctx.app, actor), line, people.isShared(ctx.app, line)))) throw new HttpError(404, "工作线不存在");
+    if (ctx.spaces && !ctx.spaces.includes(line.spaceId)) throw new HttpError(403, "这条线不在这次运行能用的空间里");
+    if (!people.joinableLine(ctx.app, line)) throw new HttpError(400, "只有共享空间里的顶层工作线有跟进人：个人空间的线只给自己看");
+    const view = () => ({ line: { id: line.id, title: line.title, owner: nameForOthers(ctx.app, line.userId) },
+      people: people.linePeople(ctx.app, line.id).map((p) => ({ user_id: p.userId, name: p.name, role: p.role, focus: people.focusText(p.focus), ...(p.owner ? { owner: true } : {}), ...(p.muted ? { muted: true } : {}) })) });
+    if (a.action === "list") return JSON.stringify(view());
+    const { listUsers } = await import("../core/users.ts");
+    const wanted = a.user?.trim();
+    const named = wanted ? listUsers(ctx.app).filter((u) => u.name === wanted) : [];
+    if (named.length > 1) throw new HttpError(409, `叫“${wanted}”的有 ${named.length} 位，请用 user_id`);
+    const target = !wanted ? actor : (findUser(ctx.app, wanted)?.id ?? named[0]?.id ?? (wanted === OWNER ? OWNER : null));
+    if (!target) throw new HttpError(404, `omem 里没有“${wanted}”这个人：只能加用 omem 的人`);
+    const manages = people.managesLine(line, actor);
+    if (target !== actor && !manages) throw new HttpError(403, "只有这条线的主人和本人能加、改或移走别人；你只能改自己的");
+    if (a.action === "remove") {
+      if (!people.personOn(ctx.app, line.id, target)) throw new HttpError(404, `${nameForOthers(ctx.app, target)}不在这条线上`);
+      people.removePerson(ctx.app, line.id, target, actor);
+      return JSON.stringify(view());
+    }
+    if (a.muted !== undefined && target !== actor) throw new HttpError(403, "收不收这条线的变化由那个人自己定");
+    if (people.personOn(ctx.app, line.id, target)) people.updatePerson(ctx.app, line.id, target, { role: a.role, focus: a.focus, muted: a.muted });
+    else {
+      people.addPerson(ctx.app, line.id, target, { role: a.role, focus: a.focus }, actor);
+      if (a.muted) people.updatePerson(ctx.app, line.id, target, { muted: true });
+    }
+    return JSON.stringify(view());
+  },
+});
+def({
   name: "propose_lines", description: "每晚整理近况时，把本人这几周在推动、还没结束的几条线交给宿主：名字、目标、为什么算本人在推动（why）、相关事项、群和文档。和已有工作线对得上的（同名，或列了它下面的事项）宿主直接补材料、把没挂的事项挂上去；新的、里面有本人还开着的事项的，宿主直接归成一条助手自己跟着的线，不问本人（工作页上能改名、解散）。已经结束的事、别人负责的事不交。只给 work-state 角色交结果。",
   write: true, schema: proposeSchema,
   handler: async (ctx, a) => {
@@ -3651,12 +3700,12 @@ def({
 def({
   name: "upsert_item",
   description:
-    "创建或更新事项。带标题且无 id 为新建；本人正在讨论工作线时，省略 parent 默认归线，单独传 note 给该线记进展。kind：todo 待办 / waiting 等待某人回复 / reminder 定时提醒 / watch 持续关注某项目或讨论 / decision 需要本人决定 / line 工作线（本人这几周在推进的一条线，只有本人这一轮亲口要时才建）。parent 把事项挂到上层：需求、缺陷、评审挂到它所属的工作线下，缺陷也可以挂在它的需求下，最多三层；null 移出。时间用带时区的 ISO 格式。note 写这次变化的原因，会进入事项时间线。一个需求、一次评审这类要反复回来看的事，用 materials_add 把相关材料挂上：需求和技术文档、群聊（材料）、会话、仓库和分支、要对照的空间；之后 review_branch / delegate_code 传 item_id，评审者和编码 Agent 会读到这些材料。会话和群聊也是这件事“在哪里进行”：你写了事项，宿主会把它关联到你这次所在的会话或群；同一件事在别的会话里也在谈，用 materials_add（kind=conversation，或群聊材料 kind=source）关联过去，不是同一件事用 materials_remove 取消。不是本人这一轮亲口要你建的（整理、巡检、简报、有人找你、规则、唤醒后的轮次）新建时必须写清两件事：why（为什么这是本人的事、而且还没结束）和 follow（要跟的到底是什么：盯什么结果、什么信号算完）；你自己能动手推进的，再用 my_step 写一步。说不清的不要建。宿主再判断一次：站得住的直接建；把握不够的由助手先自己跟着（不提醒、不进列表，也不问本人要不要，有了结果或需要本人时再说）；不是本人的事、已经结束或说不清要跟什么的不建。",
+    "创建或更新事项。带标题且无 id 为新建；本人正在讨论工作线时，省略 parent 默认归线，单独传 note 给该线记进展。kind：todo 待办 / waiting 等待某人回复 / reminder 定时提醒 / watch 持续关注某项目或讨论 / decision 需要本人决定 / line 工作线（本人这几周在推进的一条线，只有本人这一轮亲口要时才建；整理任务里写了可以建共同的线时例外）。parent 把事项挂到上层：需求、缺陷、评审挂到它所属的工作线下，缺陷也可以挂在它的需求下，最多三层；null 移出。共同的线（共享空间里几个人一起跟的线）也能挂：事项仍是自己的，挂上去就成了它的跟进人。时间用带时区的 ISO 格式。note 写这次变化的原因，会进入事项时间线。一个需求、一次评审这类要反复回来看的事，用 materials_add 把相关材料挂上：需求和技术文档、群聊（材料）、会话、仓库和分支、要对照的空间；之后 review_branch / delegate_code 传 item_id，评审者和编码 Agent 会读到这些材料。会话和群聊也是这件事“在哪里进行”：你写了事项，宿主会把它关联到你这次所在的会话或群；同一件事在别的会话里也在谈，用 materials_add（kind=conversation，或群聊材料 kind=source）关联过去，不是同一件事用 materials_remove 取消。不是本人这一轮亲口要你建的（整理、巡检、简报、有人找你、规则、唤醒后的轮次）新建时必须写清两件事：why（为什么这是本人的事、而且还没结束）和 follow（要跟的到底是什么：盯什么结果、什么信号算完）；你自己能动手推进的，再用 my_step 写一步。说不清的不要建。宿主再判断一次：站得住的直接建；把握不够的由助手先自己跟着（不提醒、不进列表，也不问本人要不要，有了结果或需要本人时再说）；不是本人的事、已经结束或说不清要跟什么的不建。",
   write: true,
   schema: z.object({
     id: z.string().optional(),
     kind: z.enum(ITEM_KINDS).optional(),
-    parent: z.string().nullable().optional().describe("上层事项的 id（它属于的工作线，或缺陷所属的需求）；null 从上层移出。最多三层，只能挂到本人自己的事项下"),
+    parent: z.string().nullable().optional().describe("上层事项的 id（它属于的工作线，或缺陷所属的需求）；null 从上层移出。最多三层，只能挂到本人自己的事项下，或他能跟进的共同的线下"),
     title: z.string().optional(),
     why: z.string().trim().max(400).optional().describe("新建、且不是本人这一轮亲口要的事项时必填：一句话说清谁要本人做什么、为什么是他的事——本人自己的话并带引用（src:…#L… 或 msg:…），或它属于本人的哪个「关注」或哪条规则（写名字），或它服务本人近况里正在推进的哪条线。别人负责的事、已经有结果的事不建；说不出来就不要建：有价值的结论写进记忆或页面"),
     follow: z.string().trim().max(300).optional().describe("新建、且不是本人这一轮亲口要的事项时必填：要跟的到底是什么——盯什么结果、出现什么信号算完（“对方给出口径并在群里确认”“缺陷修复上线、提的人回归通过”）。只写得出“留意一下”“跟进一下”的不要建"),
@@ -3686,7 +3735,7 @@ def({
       note: z.string().max(300).optional().describe("这份材料是什么、怎么用（如“只作参考，实际接口在前端 BFF”）"),
     })).optional(),
     materials_remove: z.array(z.string()).optional().describe("要移除的材料：材料编号，或 kind:ref"),
-    for_user: z.string().optional().describe("只在整理有多位 omem 用户的群或文档时：写在这位用户名下（任务里列出的 id）。不带 id 是新建，进他的个人空间（材料在他也能记事项的共享空间里时进那个空间）；带 id 是更新他已有的那件（记进展、改状态）。parent 只能填他自己的线。来源只能引用那个群或文档的行"),
+    for_user: z.string().optional().describe("只在整理有多位 omem 用户的群或文档时：写在这位用户名下（任务里列出的 id）。不带 id 是新建，进他的个人空间（材料在他也能记事项的共享空间里时进那个空间）；带 id 是更新他已有的那件（记进展、改状态）。parent 只能填他自己的线，或任务里列出的共同的线（挂上去他就成了跟进人）。来源只能引用那个群或文档的行"),
   }),
   handler: async (ctx, a) => {
     // Written for someone else in a group or document read once for everyone (items/read-for.ts).
@@ -3732,10 +3781,21 @@ def({
     if (!existing && !itemAccess(ctx.app, userId, { spaceId, userId }, "write")) throw new HttpError(403, "不能在这个空间创建事项");
     // Removal may revoke stale/deleted refs, but must match this item's exact old set.
     if (a.source_refs_mode !== "remove") validateItemRefs(ctx.app, a.source_refs ?? [], ctx.userId ?? OWNER, ctx.spaces, runThread(ctx));
-    if (!existing) await notOwnersBusiness(ctx, a.source_refs ?? []);
+    // A 整理 may start a shared line (共同的线, items/shared-lines.ts sharedLinesTask) in a shared space where
+    // several people push on one matter: the person it reads for is its 主人; the others join as their items go on it.
+    const people = await import("../items/people.ts");
+    const startsShared = onItsOwn && a.kind === "line" && !existing && !readFor && !!ctx.runId && getRun(ctx.app, ctx.runId).kind === "ingest" && people.isSharedSpace(ctx.app, spaceId);
+    if (!existing && !startsShared) await notOwnersBusiness(ctx, a.source_refs ?? []);
     // Not the owner's own turn: a new item has to say why the owner would want it, and may start as a candidate (items/auto.ts).
     // A work line is the owner's to make (or to take from the nightly proposal card): never on its own.
-    if (onItsOwn && a.kind === "line" && existing?.kind !== "line") throw new HttpError(403, "工作线只由本人建：这不是本人这一轮亲口要的。觉得这几件事该成一条线，在给本人的话里提出来（每晚的近况整理也会提议）");
+    if (onItsOwn && a.kind === "line" && existing?.kind !== "line" && !startsShared) throw new HttpError(403, "工作线只由本人建：这不是本人这一轮亲口要的。觉得这几件事该成一条线，在给本人的话里提出来（每晚的近况整理也会提议）");
+    if (startsShared) {
+      if (!a.why?.trim()) throw new HttpError(400, "建共同的线要用 why 写依据：谁和谁在这里分工推进同一件事（带引用）");
+      const norm = (s: string) => s.replace(/[\s「」“”"'·・\-—_/]+/g, "").toLowerCase();
+      const same = all<{ id: string; title: string }>(ctx.app.db, "select id, title from items where kind = 'line' and parent_id is null and space_id = ? and status not in ('done','cancelled','expired','candidate') limit 200", spaceId)
+        .find((l) => norm(l.title) === norm(a.title ?? ""));
+      if (same) throw new HttpError(409, `这个空间已经有这条线：${same.id}「${same.title}」。用 parent=${same.id} 把事项挂上去，不要再建`);
+    }
     const implicit = !existing && line &&
       (!line.parent_id || ancestorIds(ctx.app, line.id).length + 2 <= MAX_DEPTH) ? line : undefined;
     const parent = a.parent === undefined ? implicit?.id : a.parent;
@@ -3749,7 +3809,7 @@ def({
     // The owner's own turn keeping or dropping an item the assistant made on its own is the owner's choice (items/auto-cases.ts).
     const actor = existing && a.status && a.status !== existing.status && !onItsOwn && (await import("../items/auto-cases.ts")).autoInfo(ctx.app, existing.id) ? "user" : ctx.actor;
     let gate: import("../items/auto.ts").GateVerdict | null = null;
-    if (!existing && onItsOwn) {
+    if (!existing && onItsOwn && !startsShared) {
       const auto = await import("../items/auto.ts");
       if (!a.why) throw new HttpError(400, "这件事不是本人这一轮要你建的：用 why 写一句本人为什么会要它（本人自己的话并带 src:/msg: 引用、它属于哪个「关注」或规则、或它服务本人近况里的哪条线）。说不出来就不要建，有价值的结论写进记忆或页面。");
       if (!a.follow) throw new HttpError(400, "还要用 follow 写清要跟的是什么：盯什么结果、出现什么信号算这件事完了。只写得出“留意一下”的不要建，有价值的结论写进记忆或页面。");
@@ -3795,11 +3855,20 @@ def({
       // The one step the assistant offers to take: put to the owner once (items/lines.ts newNextSteps).
       if (myStep) auto.offerStep(ctx.app, item.id, myStep, ctx.runId);
     }
+    // A shared line the 整理 started: the assistant's own until its 主人 keeps it (items/tentative.ts), and its 主人 on it.
+    let sharedNote = "";
+    if (startsShared) {
+      (await import("../items/tentative.ts")).markTentative(ctx.app, item.id);
+      addItemEvent(ctx.app, item.id, "note", `整理时建的共同的线：${a.why}`, "agent", [], ctx.runId ?? undefined);
+      people.addPerson(ctx.app, item.id, item.userId, {}, "agent");
+      sharedNote = `\n这是一条共同的线（主人：${nameForOthers(ctx.app, item.userId)}）。把各人在这件事上的事项用 parent=${item.id} 挂上来，挂上来的人自动成为跟进人。`;
+    }
     // Hung under a line (or a requirement), or taken out: items/parent.ts checks the levels and folds its 关注.
     let parentLine = "";
     if (parent !== undefined && (parent ?? null) !== item.parentId) {
       item = (await import("../items/parent.ts")).setParent(ctx.app, item.id, parent, ctx.actor, ctx.runId ?? undefined);
-      parentLine = implicit ? `\n已挂到《${implicit.title}》下，不属于它的话用 parent: null 移出。` : parent ? `\n归到 ${parent}「${getItem(ctx.app, parent).title}」下面。` : "\n已从上层移出。";
+      const linked = !!parent && item.parentId !== parent;
+      parentLine = implicit ? `\n已挂到《${implicit.title}》下，不属于它的话用 parent: null 移出。` : linked ? `\n它引用了只有${nameForOthers(ctx.app, item.userId)}读得到的材料，留在原处；共同的线 ${parent}「${getItem(ctx.app, parent!).title}」上登记了他也在跟。` : parent ? `\n归到 ${parent}「${getItem(ctx.app, parent).title}」下面${item.spaceId !== (existing?.spaceId ?? spaceId) ? `（移进了空间 ${item.spaceId}）` : ""}。` : "\n已从上层移出。";
     }
     const { addMaterials, removeMaterials } = await import("../items/materials.ts");
     const added = materialsAdd?.length ? await addMaterials(ctx.app, item.id, materialsAdd, ctx.userId ?? OWNER, !existing && !onItsOwn ? "user" : ctx.actor, ctx.runId ?? undefined) : [];
@@ -3813,7 +3882,7 @@ def({
     // For someone else: on the run's record, and in the one notice they get when the 整理 is done.
     if (readFor && ctx.runId) (await import("../items/read-for.ts")).recordReadFor(ctx.app, ctx.runId, { userId: readFor.user, itemId: item.id, title: item.title, created: !existing, status: item.status, refs: a.source_refs ?? [], via: readFor.via, ...(readFor.said ? { note: readFor.said } : {}) });
     const forWhom = readFor ? `（${nameForOthers(ctx.app, readFor.user)}的${item.status === "candidate" ? "" : "，宿主会在这次整理结束时告诉他"}）` : "";
-    return `${existing ? "已更新" : "已创建"}${forWhom}事项 ${item.id}：[${item.kind}/${item.status}] ${item.title}${expiry ? `（期限：${expiry.text}，之后自动过期）` : ""}${candidate}${parentLine}${materialsLine}${closedWithHistory ? "\n这件事经过了几轮进展才结束。如果是排查或解决了一个问题，并且以后可能再遇到，写成案例：write_page（kind=case，page=cases/<主题>，写现象、怎么判断的、原因、解法、适用条件，引用材料），再 remember 一条 experience 记忆指向这页；只是普通待办就不用。" : ""}`;
+    return `${existing ? "已更新" : "已创建"}${forWhom}事项 ${item.id}：[${item.kind}/${item.status}] ${item.title}${expiry ? `（期限：${expiry.text}，之后自动过期）` : ""}${candidate}${sharedNote}${parentLine}${materialsLine}${closedWithHistory ? "\n这件事经过了几轮进展才结束。如果是排查或解决了一个问题，并且以后可能再遇到，写成案例：write_page（kind=case，page=cases/<主题>，写现象、怎么判断的、原因、解法、适用条件，引用材料），再 remember 一条 experience 记忆指向这页；只是普通待办就不用。" : ""}`;
   },
 });
 
