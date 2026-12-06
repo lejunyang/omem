@@ -47,6 +47,13 @@ export type Inbound = Partial<ThreadAddress> & {
   mergeMs?: number;
   /** Later messages do not extend the wait (only shorten it): a watched chat's batch window. */
   fixedWindow?: boolean;
+  /**
+   * Store the message and queue no turn: a group in several people's 关注 is triaged once for all of them
+   * (channels/listen-triage.ts), and that run starts the turns of the 关注 that should handle the batch.
+   */
+  hold?: boolean;
+  /** Extra input for the turn this message starts (a member's 关注: his routine account order). */
+  runInput?: Record<string, unknown>;
   /** Who sent it (resolved from the channel identity); the owner by default. */
   userId?: string;
   /** For watched chats: the person who actually wrote it (not a user of omem). */
@@ -231,6 +238,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
   }
   if (pairDouble) meta.pairDouble = true;
   const messageId = addMessage(app, thread.id, "user", text, null, meta);
+  if (inb.hold) return { thread, messageId, runId: null, merged: false, reply: null, started };
   // The owner replying to a message of some work carries that work on here (agents/home.ts).
   if (inb.quote?.messageId && userId === OWNER && !inb.speaker && !inb.asker) followQuoted(app, inb.quote.messageId, thread.id, inb.externalMessageId);
   const mergeMs = inb.mergeMs ?? (inb.conversationId || !inb.channel || inb.channel === "web" || inb.channel === "cli" ? 0 : app.config.sessions.mergeMs);
@@ -249,6 +257,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
   }
   const queued = queueTurn(app, thread, messages, {
     ...opts, checkLimit: true, input: {
+      ...inb.runInput,
       ...(turnAi ? { turnAi } : {}), ...(commandNotes?.length ? { commandNotes } : {}),
       ...(inb.fromAsk ? { fromAsk: true } : {}),
       ...(inb.postAnswer ? { postAnswer: true } : {}),

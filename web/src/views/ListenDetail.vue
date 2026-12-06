@@ -2,12 +2,12 @@
 import { computed, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { del, get, put } from "../api";
-import { fmtTime, memoryKindLabel, openCitation, relTime, toast } from "../store";
+import { fmtTime, memoryKindLabel, openCitation, relTime, state, toast } from "../store";
 import { confirmDialog, promptDialog } from "../lib/dialog";
 import {
-  ASSIST_OPTIONS, BACKLOG_OPTIONS, batchOptions, DEPTH_OPTIONS, groupOptions, KIND_LABEL, KNOB, lines, LISTEN_OPTIONS, MEETING_OPTIONS, oneLine, OTHERS_ASKS_OPTIONS, OUTCOME_LABEL,
+  ASSIST_OPTIONS, BACKLOG_OPTIONS, batchOptions, DEPTH_OPTIONS, groupOptions, KIND_LABEL, KNOB, lines, LISTEN_OPTIONS, MEETING_OPTIONS, MEMBER_REPLY_OPTIONS, observableOptions, oneLine, OTHERS_ASKS_OPTIONS, OUTCOME_LABEL,
   OWNER_ASKS_OPTIONS, perDayOptions, PREFILTER_OPTIONS, REPLY_OPTIONS, replyLabel, STRICTNESS_OPTIONS,
-  type ChatDetail, type ListenDetail, type ListenKnobs, type ListenMemory, type ListenView,
+  type ChatDetail, type ListenChats, type ListenDetail, type ListenKnobs, type ListenMemory, type ListenView,
 } from "../lib/listen";
 import type { FirstLookFields as FirstLook } from "../lib/first-look";
 import FirstLookFields from "../components/FirstLookFields.vue";
@@ -31,6 +31,8 @@ import UiSelect from "../components/UiSelect.vue";
  * one), then its cases and memories.
  * `id` + `embedded`: one 关注 inside a work line's page (views/WorkDetail.vue, its 关注设置 tab): no title
  * and no groups (the line's page has its own, and its 人和群 tab edits them), only 设置 and 经验和案例.
+ * A member with 观察自己的群 opens his own here (docs/v2/team-work.md 第 3 节): the groups he may watch,
+ * replies only as drafts to him; the owner reads a member's (`readonly`) without the settings or the switches.
  */
 const props = defineProps<{ id?: string; embedded?: boolean }>();
 const route = useRoute();
@@ -43,6 +45,10 @@ const chat = ref<ChatDetail | null>(null);
 const loading = ref(true);
 const error = ref("");
 const c = computed(() => detail.value?.context ?? null);
+/** Who is looking: the owner, or a member at his own 关注. */
+const owner = computed(() => !state.me || state.me.role === "owner");
+/** The owner reading a member's 关注: nothing to change here. */
+const readonly = computed(() => !!c.value?.readonly);
 let seq = 0;
 
 async function load(quiet = false) {
@@ -83,10 +89,14 @@ watch([listenId, chatId], () => void load(), { immediate: true });
 // Groups a 关注 can read (the chat list, with when each last had a message), and on a group's page the 关注 it can join.
 type Captured = { chatId: string; name: string; kind: string; lastMessageAt?: string | null };
 const captured = ref<Captured[]>([]);
-if (!props.embedded) void get<{ chats: Captured[] }>("/api/lark/captured").then((r) => (captured.value = r.chats)).catch(() => {});
+// A member picks from the groups he may watch (his captured ones, the bot's groups he is in).
+const observable = ref<ListenChats | null>(null);
+if (!props.embedded && owner.value) void get<{ chats: Captured[] }>("/api/lark/captured").then((r) => (captured.value = r.chats)).catch(() => {});
+if (!props.embedded && !owner.value) void get<ListenChats>("/api/listen/chats").then((r) => (observable.value = r)).catch(() => {});
 const allListens = ref<ListenView[]>([]);
 watch(chatId, (id) => id && void get<ListenView[]>("/api/listen").then((r) => (allListens.value = r)).catch(() => {}), { immediate: true });
-const groupOpts = computed(() => groupOptions(captured.value, c.value?.groups ?? (chat.value ? [chat.value.chat] : [])));
+const groupOpts = computed(() => (owner.value ? groupOptions(captured.value, c.value?.groups ?? (chat.value ? [chat.value.chat] : [])) : observableOptions(observable.value?.chats ?? [], c.value?.groups ?? [])));
+const replyOptions = computed(() => (owner.value ? REPLY_OPTIONS : MEMBER_REPLY_OPTIONS));
 
 // ---- the header ------------------------------------------------------------------------------------
 const isDefault = computed(() => c.value?.kind === "default");
@@ -111,14 +121,14 @@ const tabs = computed<{ key: Tab; label: string }[]>(() => {
   if (!c.value) return [];
   const lessons = { key: "lessons" as Tab, label: `经验和案例${num(cases.value.length)}` };
   const settings = { key: "settings" as Tab, label: "设置" };
-  if (props.embedded) return [settings, lessons];
+  if (props.embedded) return readonly.value ? [lessons] : [settings, lessons];
   if (isDefault.value) return [lessons, settings];
   return [
     { key: "summary", label: "在聊什么" },
     lessons,
     { key: "memories", label: `记忆${num(memories.value.length)}` },
     { key: "handling", label: "处理记录" },
-    settings,
+    ...(readonly.value ? [] : [settings]),
   ];
 });
 // The page keeps its tab in the address; inside a line's page (which has its own tabs there) it keeps it here.
@@ -260,7 +270,7 @@ async function remove() {
   try {
     await del(`/api/listen/${encodeURIComponent(v.id)}`);
     toast(`已删除：${v.name}`, "ok");
-    void router.push("/");
+    void router.push(owner.value ? "/" : "/listen");
   } catch (e) {
     toast((e as Error).message, "error");
   }
@@ -296,7 +306,9 @@ const outcomeTone = { handled: "ok", quiet: "", screened: "" } as const;
 
 <template>
   <div class="listen-page" :class="{ embedded }">
-    <nav v-if="!embedded" class="crumbs small muted"><router-link to="/">工作</router-link><span>/</span><span>{{ chatId ? "飞书群" : "关注" }}</span></nav>
+    <nav v-if="!embedded" class="crumbs small muted">
+      <router-link v-if="owner" to="/">工作</router-link><router-link v-else to="/listen">我的关注</router-link><span>/</span><span>{{ chatId ? "飞书群" : "关注" }}</span>
+    </nav>
     <Skeleton v-if="loading" variant="text" :rows="7" />
     <div v-else-if="error && !detail && !chat" class="empty">
       <h3>打不开这一页</h3>
@@ -310,9 +322,9 @@ const outcomeTone = { handled: "ok", quiet: "", screened: "" } as const;
         <div class="title-row">
           <div class="title">
             <h1>{{ c.name }}</h1>
-            <button v-if="!isDefault" type="button" class="btn ghost sm icon" title="改名" aria-label="改名" @click="rename"><Icon name="edit" :size="15" /></button>
+            <button v-if="!isDefault && !readonly" type="button" class="btn ghost sm icon" title="改名" aria-label="改名" @click="rename"><Icon name="edit" :size="15" /></button>
           </div>
-          <div v-if="!isDefault" class="head-acts row">
+          <div v-if="!isDefault && !readonly" class="head-acts row">
             <UiCheckbox switch size="sm" :model-value="c.status === 'active'" :aria-label="`关注 ${c.name}`" @change="setStatus">{{ c.status === "active" ? "关注中" : "已暂停" }}</UiCheckbox>
             <button type="button" class="btn ghost sm danger" @click="remove"><Icon name="trash" :size="14" />删除</button>
           </div>
@@ -320,25 +332,28 @@ const outcomeTone = { handled: "ok", quiet: "", screened: "" } as const;
         <p class="facts small muted">
           <span v-if="c.item"><router-link :to="`/work/${c.item.id}`">{{ c.item.title === c.name ? "这条工作线" : `工作线「${c.item.title}」` }}</router-link>的关注</span>
           <span v-else>{{ isDefault ? "所有私聊和 @ 你的消息" : `${KIND_LABEL[c.kind]}关注` }}</span>
+          <template v-if="readonly"><span>·</span><span>{{ c.person }}的，只读</span><span>·</span><span>{{ c.status === "active" ? "关注中" : "已暂停" }}</span><span>·</span><span>回复：{{ replyLabel(c.knobs) }}</span></template>
           <template v-if="!isDefault"><span>·</span><span :title="fmtTime(c.since)">{{ fmtTime(c.since, false) }} 开始</span></template>
           <template v-if="c.expiresAt"><span>·</span><span :title="fmtTime(c.expiresAt)">{{ dayLabel(c.expiresAt) }}停</span></template>
-          <span>·</span><span>案例 {{ c.stats.cases }}<template v-if="c.stats.corrections"> · 你纠正过 {{ c.stats.corrections }}</template><template v-if="c.stats.ownReplies"> · 你自己回了 {{ c.stats.ownReplies }}</template></span>
+          <span>·</span><span>案例 {{ c.stats.cases }}<template v-if="c.stats.corrections"> · {{ readonly ? "他" : "你" }}纠正过 {{ c.stats.corrections }}</template><template v-if="c.stats.ownReplies"> · {{ readonly ? "他" : "你" }}自己回了 {{ c.stats.ownReplies }}</template></span>
         </p>
         <div v-if="groupRows.length" class="groups">
           <button v-if="groupRows.length > 1" type="button" class="groups-toggle small" :aria-expanded="groupsOpen" aria-controls="ls-groups" @click="groupsOpen = !groupsOpen">
             {{ groupRows.length }} 个群<Icon name="down" :size="14" class="caret" :class="{ open: groupsOpen }" />
           </button>
-          <span v-else class="small muted one-group">1 个群：<router-link :to="`/lark/chats/${encodeURIComponent(groupRows[0].id)}`">{{ groupRows[0].name }}</router-link></span>
+          <span v-else class="small muted one-group">1 个群：<router-link v-if="owner" :to="`/lark/chats/${encodeURIComponent(groupRows[0].id)}`">{{ groupRows[0].name }}</router-link><template v-else>{{ groupRows[0].name }}</template></span>
           <ul v-if="groupsOpen && groupRows.length > 1" id="ls-groups" class="group-list">
             <li v-for="g in groupRows" :key="g.id">
-              <router-link :to="`/lark/chats/${encodeURIComponent(g.id)}`" class="gname" :title="g.name">{{ g.name }}</router-link>
-              <span class="small muted gwhen" :title="g.lastAt ? fmtTime(g.lastAt) : ''">{{ g.lastAt ? `最近一条 ${relTime(g.lastAt)}` : "还没采集到消息" }}</span>
+              <router-link v-if="owner" :to="`/lark/chats/${encodeURIComponent(g.id)}`" class="gname" :title="g.name">{{ g.name }}</router-link>
+              <span v-else class="gname" :title="g.name">{{ g.name }}</span>
+              <span v-if="owner" class="small muted gwhen" :title="g.lastAt ? fmtTime(g.lastAt) : ''">{{ g.lastAt ? `最近一条 ${relTime(g.lastAt)}` : "还没采集到消息" }}</span>
             </li>
           </ul>
         </div>
         <p v-if="watching" class="watch-note small" role="note"><Icon name="eye" :size="14" />这条线在观察中<template v-if="watching.watchUntil">（到 {{ dayLabel(watching.watchUntil) }}）</template>：已经上线，助手只关心报错、用户反馈和数据异常，普通讨论不处理。</p>
-        <p v-if="unconfirmed && tab !== 'settings'" class="confirm-note small" role="note">关注说明是助手{{ c.brief?.confirmedAt ? "改过" : "拟" }}的，还没经你确认。<button type="button" class="lnk" @click="tab = 'settings'">去看看</button></p>
-        <DemoControl :context-id="c.id" :name="c.name" />
+        <p v-if="!owner && observable?.skipped" class="confirm-note small" role="note">最近一次没处理：{{ observable.skipped.reason }}（{{ relTime(observable.skipped.at) }}）</p>
+        <p v-if="unconfirmed && !readonly && tab !== 'settings'" class="confirm-note small" role="note">关注说明是助手{{ c.brief?.confirmedAt ? "改过" : "拟" }}的，还没经你确认。<button type="button" class="lnk" @click="tab = 'settings'">去看看</button></p>
+        <DemoControl v-if="owner && !readonly" :context-id="c.id" :name="c.name" />
       </header>
 
       <!-- one group -->
@@ -377,7 +392,8 @@ const outcomeTone = { handled: "ok", quiet: "", screened: "" } as const;
 
       <!-- inside a line's page: on/off and where the full page is, then the two parts as a switch -->
       <div v-if="embedded && c" class="embed-bar row wrap">
-        <UiCheckbox switch size="sm" :model-value="c.status === 'active'" :aria-label="`关注 ${c.name}`" @change="setStatus">{{ c.status === "active" ? "关注中" : "已暂停" }}</UiCheckbox>
+        <UiCheckbox v-if="!readonly" switch size="sm" :model-value="c.status === 'active'" :aria-label="`关注 ${c.name}`" @change="setStatus">{{ c.status === "active" ? "关注中" : "已暂停" }}</UiCheckbox>
+        <span v-else class="muted small">{{ c.person }}的关注，只读</span>
         <span class="muted small">案例 {{ c.stats.cases }}<template v-if="c.stats.corrections"> · 你纠正过 {{ c.stats.corrections }}</template></span>
         <span class="spacer" />
         <UiSegmented v-model="tab" size="sm" aria-label="关注的哪一部分" :options="tabOptions" />
@@ -398,7 +414,7 @@ const outcomeTone = { handled: "ok", quiet: "", screened: "" } as const;
         </section>
 
         <!-- 经验和案例 -->
-        <ListenLessons v-else-if="tab === 'lessons' && detail && c" :context-id="c.id" :detail="detail" @changed="load(true)" />
+        <ListenLessons v-else-if="tab === 'lessons' && detail && c" :context-id="c.id" :detail="detail" :readonly="readonly" :can-coach="owner && !readonly" @changed="load(true)" />
 
         <!-- a group's cases -->
         <section v-else-if="tab === 'cases' && chat" class="chapter">
@@ -444,7 +460,8 @@ const outcomeTone = { handled: "ok", quiet: "", screened: "" } as const;
           <p v-if="isDefault" class="muted small">
             有人找你的回复方式、分诊和每天的次数在 <router-link to="/settings?card=mentions">设置 → 代你回复 → 有人找你</router-link> 里调；这里写它该处理什么。
           </p>
-          <p v-else class="tell small">也可以直接跟助手说，比如“把「{{ c.name }}」的关注改成只看 @ 我的”“这个关注别自动回了”：它改的就是这一页的设置。</p>
+          <p v-else-if="owner" class="tell small">也可以直接跟助手说，比如“把「{{ c.name }}」的关注改成只看 @ 我的”“这个关注别自动回了”：它改的就是这一页的设置。</p>
+          <p v-else class="tell small">用你的身份和本人给你的 AI 账号运行，算进你每天的次数。要回群里的先拟成草稿私聊发给你，你点发送后由机器人发，不会以你的名义发消息。</p>
           <div class="card pad form">
             <div class="section-title">它要做什么</div>
             <label v-if="!isDefault" class="field"><span>你想让它做什么</span>
@@ -468,7 +485,7 @@ const outcomeTone = { handled: "ok", quiet: "", screened: "" } as const;
               <div class="section-title knobs-title">回复</div>
               <div class="knobs">
                 <div class="field"><span>{{ KNOB.reply.label }}</span>
-                  <UiSegmented v-model="form.knobs.reply" class="knob" size="sm" :aria-label="KNOB.reply.label" :options="REPLY_OPTIONS" />
+                  <UiSegmented v-model="form.knobs.reply" class="knob" size="sm" :aria-label="KNOB.reply.label" :options="replyOptions" />
                   <span v-if="c.knobs.wantsAuto && c.knobs.reply === 'draft' && form.knobs.reply === 'draft'" class="hint"><span class="badge warn">试运行中</span> 草稿连续照发 {{ c.knobs.promoteAfter }} 条后问你要不要直接回</span>
                   <span v-else class="hint">{{ readsOnly ? "不回时，这些群的新消息由每天的跟进读，记成这件事的变化；打开回复后，再设看哪些消息、要不要去查。" : KNOB.reply.hint }}</span>
                 </div>
@@ -500,7 +517,7 @@ const outcomeTone = { handled: "ok", quiet: "", screened: "" } as const;
 
               <div class="section-title knobs-title">其他</div>
               <div class="knobs">
-                <div class="field"><span>{{ KNOB.meetings.label }}</span><UiSegmented v-model="form.knobs.meetings" class="knob" size="sm" :aria-label="KNOB.meetings.label" :options="MEETING_OPTIONS" /><span class="hint">{{ KNOB.meetings.hint }}</span></div>
+                <div v-if="owner" class="field"><span>{{ KNOB.meetings.label }}</span><UiSegmented v-model="form.knobs.meetings" class="knob" size="sm" :aria-label="KNOB.meetings.label" :options="MEETING_OPTIONS" /><span class="hint">{{ KNOB.meetings.hint }}</span></div>
                 <div v-if="c.kind === 'item'" class="field"><span>{{ KNOB.assist.label }}</span><UiSegmented v-model="form.knobs.assist" class="knob" size="sm" :aria-label="KNOB.assist.label" :options="ASSIST_OPTIONS" /><span class="hint">{{ KNOB.assist.hint }}</span></div>
               </div>
             </template>
@@ -515,7 +532,7 @@ const outcomeTone = { handled: "ok", quiet: "", screened: "" } as const;
       </div>
     </template>
 
-    <ListenNewDialog v-if="creating && chat" :groups="groupOpts" :preset="[chat.chat.id]" @close="creating = false" @created="created" />
+    <ListenNewDialog v-if="creating && chat" :groups="groupOpts" :preset="[chat.chat.id]" :member="!owner" @close="creating = false" @created="created" />
   </div>
 </template>
 

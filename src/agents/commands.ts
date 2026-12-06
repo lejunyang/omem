@@ -526,7 +526,7 @@ const commands: Record<string, Command> = {
       const { contextsOfChat } = await import("../channels/listen.ts");
       const spec = parts[0];
       if (!spec) {
-        const rs = contextsOfChat(app, chatId);
+        const rs = contextsOfChat(app, chatId, OWNER);
         return rs.length ? rs.map((r) => `${chatId} 在关注「${r.name}」里，交给 ${r.spec} 处理：${r.knobs.listen}${r.knobs.pattern ? ` ${r.knobs.pattern}` : ""}，回复 ${r.knobs.reply}`).join("\n") : `${chatId} 没有设置关注。`;
       }
       if (spec === "off") {
@@ -633,7 +633,7 @@ const commands: Record<string, Command> = {
       }
       const L = await import("../channels/listen.ts");
       // Sent in a 关注's handling conversation or in one of its groups: the demonstration is about it.
-      const context = L.contextOfConversation(app, thread.id) ?? (thread.key ? L.contextsOfChat(app, chatKey(thread))[0] ?? null : null);
+      const context = L.contextOfConversation(app, thread.id) ?? (thread.key ? L.contextsOfChat(app, chatKey(thread), OWNER)[0] ?? null : null);
       const d = demos.startDemo(app, OWNER, { goal, contextId: context?.id ?? null });
       return [
         `开始演示「${d.goal}」（${d.id}${d.context ? `，关注「${d.context.name}」` : ""}）。`,

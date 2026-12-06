@@ -8,7 +8,9 @@ import { captureSpace, sharedCopyFor } from "../core/capture-space.ts";
 import { one, run } from "../core/db.ts";
 import { json } from "../core/util.ts";
 import { larkCli } from "./lark-cli.ts";
-import { persistChatMessages, timeMs, type LarkMessage } from "./lark-messages.ts";
+import { mentionIds, messageText, persistChatMessages, timeMs, type LarkMessage } from "./lark-messages.ts";
+import { routeWatchedMessages } from "./lark-watch.ts";
+import { chatListened } from "./listen.ts";
 import { docCaptureOf } from "./lark-doc-filter.ts";
 import { captureCalendar, captureMinutes, captureRecentDocs, fetchMessages } from "./lark-personal.ts";
 
@@ -20,7 +22,8 @@ import { captureCalendar, captureMinutes, captureRecentDocs, fetchMessages } fro
  * the chat is bound to when they may capture there. A chat that already has a copy in a space they
  * can read (a group the owner or the bot captures into a project space) is not read again: they are
  * only recorded as able to see it (source_viewers). Their cursors are their own (kv), so the owner's
- * capture is untouched; rules, watches and subscriptions stay the owner's.
+ * capture is untouched; rules and subscriptions stay the owner's. New messages of a group some 关注 reads
+ * (theirs with 观察自己的群, or the owner's) are handed to it as the owner's capture hands them.
  */
 const CHATS = 30;
 const LOOKBACK_MS = 3 * 86400_000;
@@ -83,6 +86,19 @@ async function captureChats(app: App, userId: string, touched: Map<string, Set<s
         kept += fresh.length;
       }
       saveCursor(app, userId, chat.chat_id, fresh, prev);
+      // A group in someone's 关注 (his own, the owner's) gets what his capture saw first: each message once,
+      // whichever path sees it first (lark-watch.ts). Private chats are never in a 关注.
+      if (fresh.length && chat.chat_mode !== "p2p" && chatListened(app, chat.chat_id)) {
+        await routeWatchedMessages(app, chat.chat_id, chat.name || chat.chat_id, fresh.map((m) => ({
+          id: m.message_id,
+          time: m.create_time,
+          sender: m.sender?.name ?? m.sender?.id ?? "?",
+          senderId: m.sender?.id,
+          text: messageText(m),
+          topicId: m.thread_id,
+          mentions: mentionIds(m),
+        })));
+      }
     } catch (e) {
       console.warn(`[omem] 读取 ${userName(app, userId)} 的飞书会话失败 ${chat.name ?? chat.chat_id}：${(e as Error).message}`);
     }

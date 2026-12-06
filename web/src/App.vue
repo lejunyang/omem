@@ -46,6 +46,8 @@ const nav = ref<NavEntry[]>([
   { to: "/ask", label: "问答", icon: "chat", member: true },
   { to: "/wiki", label: "Wiki", icon: "book", space: "wiki.view" },
   { to: "/items", label: "事项", icon: "checkbox", space: "items.view", own: true },
+  // A member's own 关注 (观察自己的群, views/Listens.vue); the owner's are under 设置 → 采集 and on his lines.
+  { to: "/listen", label: "关注", icon: "eye", cap: "listen.own" },
   // Items moving through a flow, by stage: for the owner it is the work page's 按阶段 (no entry of its own);
   // everyone else keeps the board here.
   { to: "/board", label: "流程", icon: "branch", space: "flows.view" },
@@ -112,7 +114,7 @@ const allowed = (n: NavEntry) =>
 // The owner finds the flow board on the work page (按阶段); everyone else in the nav.
 const shownNav = computed(() => nav.value
   .map(n => n.to === "/agents" && !hasPerm("agents.manage") ? reviewEntry : n)
-  .filter(allowed).filter(n => !(n.to === "/board" && owner.value)));
+  .filter(allowed).filter(n => !((n.to === "/board" || n.to === "/listen") && owner.value)));
 // Pages someone other than the owner may open: the nav they see, a line's page under 工作, the graph (Wiki), their account.
 const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.value.some((n) => n.to === "/") ? ["/work"] : []), "/graph", "/account", ...(settingsEntry.value ? ["/settings"] : []),
   // 远程 joins the nav only after asking whether this machine has it: a link opened straight at it is judged before that.
