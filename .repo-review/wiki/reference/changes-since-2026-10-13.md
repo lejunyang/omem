@@ -10,6 +10,26 @@ updated: 2026-12-06
 - Codex 用 ChatGPT 账号登录时，不让用的模型（如 `gpt-6.2-sol`）不报错，而是把“The '…' model is not supported when using Codex with a ChatGPT account.”当成回答发回来。之前这一轮按正常结束，编码轮判“还有项没做”接着开下一轮，空转好几轮；流程的小结阶段把这句话当成小结。
 - `src/agents/acp.ts` 的 `codexErrorReply` 认出这句话，抛 `unavailable`（带模型名）：有备选的运行换后端或模型，钉死了 AI 的运行直接失败并显示原因。测试在 `test/ai-relay.test.ts`。
 
+## 2026-12-06：PostgreSQL 全文排序的测量
+
+- **测量入口**：从 `scripts/text-index-pg-token-audit.ts` 与 `scripts/eval-text-index-postgres.ts` 读起。三库核对200文档/100问；`--rank-sweep` 测11个表达式，`--token-audit` 加两个直接词位变体，`--vector` 走原融合，开关默认关闭。
+- **排序结果**：T2同一17,086篇/400问，最佳仍ts_rank(0)55.16%，归一化与ts_rank_cd均未提高；所有PG变体的完整匹配集合逐问一致。C保留全部抽样词；C.UTF-8少量编号词丢失或改写，查询全保留；直接词位在C库指标相同。
+- **融合与建议**：BGE-small-zh-v1.5 q8向量从零建成，1,387.9秒；PG融合83.94%，SQLite86.48%，差2.54个百分点。按2–3个百分点标准，建议开启向量时保留ts_rank(0)。全部数字、前20种词变化与候选对照见 `docs/v2/text-index-postgres-report.md` 文末。服务继续使用SQLite，取舍由用户决定。
+
+## 2026-12-06：PostgreSQL 的 80 个 AFTER 触发器
+
+从 `scripts/sql-pg-triggers.ts` 与 `scripts/sql-pg-triggers.sql` 读起：80 个 AFTER 行级触发器，同步列共用模板，其他函数集中维护 SQL 源。安装顺序为兼容函数、基线、触发器。`test/sql-pg-triggers.test.ts` 用 13 组 247 条夹具验主表/派生表、返回、回滚和递归。
+
+易变列按契约比较，主表按结构主键配对，派生 identity 按自然键或事件次序对应；NULL 检索引用的主键差异单列。`scripts/sql-pg-trigger-audit.ts` 只在临时差分库记录实际执行及目标表。规则见 `docs/v2/sql-triggers-fts-plan.md`。
+
+28 文件 330 项通过；六批 258 段的范围内按序调用 33,768 → 33,919，不同 804 → 137，PG 错误 0。十张维护表 908 次进入段后比较。前后范围与逐 SQL 判定见 `docs/v2/sql-pg-diff-report.md`。
+
+## 2026-12-06：独立 PostgreSQL 全文后端与 D 期公开集对照
+
+- **索引与过滤**：从 `src/search/postgres-text-index.ts` 读起。四张业务主键表用 simple tsvector、GIN 和 ts_rank，全部结构化过滤在 LIMIT 前完成；独立 DDL 是 `schema/postgres/text-index.sql`，暂不并入基线。
+- **事务和重建**：`src/core/db.ts` 的执行适配入口接同步门面；`src/search/text-reindex.ts` 可显式在 PG 连接提交 full 批次，页面 asks 和索引一起回滚。服务和只读检索进程仍用 SQLite，C 期 gzip 基准保持原样。
+- **对照与建议**：77 组夹具的过滤集合一致，另验每项过滤、增删改、owners 与回滚。T2 子集 nDCG@10：SQLite 69.01、PG 55.16；预算 60/120/240 补回 0 个百分点。全部指标、逐问重合和 BM25/MySQL 建议见 `docs/v2/text-index-postgres-report.md`。
+
 ## 2026-12-06：飞书消息快捷操作，在消息上直接交给助手
 
 - **入口**：消息上“更多 → omem”打开 `/lark/`，`web/src/lark/LarkHome.vue` 看到 `bdp_launch_query` / `from=message_action` / `required_launch_ability=message_action` 就显示 `MessageAction.vue`，不跳首页。免登退到授权页时回跳地址保留这三个参数（`LarkApp.vue`，`src/auth/http.ts` 的 `back` 认 `/lark/?…`）。

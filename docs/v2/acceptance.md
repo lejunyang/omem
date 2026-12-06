@@ -100,6 +100,20 @@
 
 页面删除、记忆编辑的事务缺口和权限回调晚于候选截断，按行为不变的要求留作后续修正。PostgreSQL、MySQL及持久full任务另做。
 
+## 全文检索 D 期：独立 PostgreSQL（2026-12-06）
+
+| 验收点 | 办法与预期 |
+| --- | --- |
+| 独立 DDL | `node scripts/sql-pg-text-schema.ts` 再生成与 `schema/postgres/text-index.sql` 逐字节一致；临时 PG 完整基线装好后 create 四类索引，重复安装零错误 |
+| 同夹具对照 | `test/text-index-postgres.test.ts` 复用 C 期虚构数据：240 片段、120 页面、120 记忆、120 需求，11 问 × 7 档；完整候选 id 集合相同，前 10/60 重合逐问列在报告 |
+| 过滤 | 排除空间、材料类型/id、显式与继承忽略档、历史状态、排除记录/运行、页面与记忆 as-of，空名单和组合条件；小 LIMIT 结果等于完整过滤候选的前缀 |
+| 生命周期与回滚 | 四类 put 替换、新增、remove、full 重建按业务 id 对照；删除主表与索引后抛错一起回滚；缺页面文件清索引，失败批次回滚页面 asks 与已写索引后重试 |
+| 查询契约 | 默认与自定义权重比例；同分按业务主键排序；中文双字、标识符、停词、引号/反斜线/OR 操作符转义；变音符差异单列，不放宽主夹具的集合断言 |
+| 公开评测 | `scripts/eval-text-index-postgres.ts` 默认不开 PG，`--postgres` 用临时实例取全文候选；固定 T2 子集报告原始排序和现有融合、预算 60/120/240、建索引/查询耗时，详见 [D 期报告](text-index-postgres-report.md) |
+| 词位与区域设置核对 | `scripts/text-index-pg-token-audit.ts`：种子7抽200文档/100问，环境、C、C.UTF-8三库逐词及位置对照，记录丢词/拆词/改写/额外词和前20项；查询侧同样核对。`test/text-index-pg-token-audit.test.ts` 验同id的文档与问题分别对齐 |
+| 排序与向量测量 | `--rank-sweep` 默认关闭，测11个排序表达式、匹配全集/前240集合和必要的两个直接词位变体；`--vector` 使用BGE-small-zh-v1.5 q8，全文权重0.5。`test/text-index-eval.test.ts` 验真实钩子、直接词位及离线模型缺失后继续全文；数字和复现见 D 期报告文末。主脚本42.68分钟，PG进程/目录清理完成 |
+| 环境与清理 | 无驱动目录或工具时跳过并打印原因；Windows/root 按临时实例约束跳过。使用 PG 16.16 真跑，finally 关闭驱动与临时实例，断言目录消失 |
+
 ## 数据库通用化第五轮：逐SQL写差异、契约和迁移设计（2026-12-06）
 
 | 验收点 | 实际办法 | 预期 |
@@ -116,7 +130,7 @@
 | 精度与文本 | `test/sql-pg-round5.test.ts` 耗时与批量中文插入；`test/sql-pg-check.test.ts` 大文本管道 | 儒略日先毫秒整数再double，严格比值相同；跨块UTF-8完整 |
 | 迁移设计 | 读 `sql-triggers-fts-plan.md`，复跑 `node scripts/sql-fts-experiment.ts` | 80触发器逐组、写入点、三种成本与推荐；4索引7查询点；40文档12查询的前十重合数字可复现 |
 | FTS写入盘点（T6） | 按四张FTS表和三张映射表搜索 `src/` 的原始DML，对照设计的语句及调用表 | 14处FTS语句、5处映射分配/删除语句全部对上；启动删插、原件重定向、页面删除、记忆更正/编辑、需求批量与pull重建都有文件行号和当前事务边界；记忆无映射删除路径如实注明 |
-| TextIndex落地边界（待实现） | 用 `test/asks-store.test.ts` 的有界恢复夹具对照现状；实施时追加缺文件、批次回滚、重启、删除和映射夹具 | put/remove在SQLite及PG内部维护映射；启动用reindex分批，问法/索引/游标原子提交，空页面批次转记忆、空记忆批次结束；页面删除与记忆编辑补齐同事务，历史记忆状态检索保留 |
+| TextIndex落地边界（C/D已实现，故障修正待做） | 用 `test/asks-store.test.ts` 的有界恢复夹具对照现状；实施时追加缺文件、批次回滚、重启、删除和映射夹具 | put/remove在SQLite内部维护映射，PG直接用业务主键；full可在PG同连接分批提交，启动仍用SQLite的reindex分批，问法/索引/游标原子提交，空页面批次转记忆、空记忆批次结束；页面删除与记忆编辑补齐同事务，历史记忆状态检索保留 |
 | 完整检查 | 类型、相关SQL/入口及共同用例、清单、结构重生成、全量PREPARE、六批差分 | 原样命令与计数见 `sql-pg-diff-report.md`；临时实例和录制材料清理；服务SQLite路径继续按原入口执行 |
 
 ## 数据库通用化第四轮：扩大读写差分与驱动调查（2026-12-06）
@@ -165,10 +179,19 @@
 7. `npx vitest run test/sql-driver-setup.test.ts --maxWorkers=2`：SQLite 选择不检查/安装驱动；PostgreSQL 缺包照常打开 SQLite、记事故并进入服务状态；非交互 `--check` 不安装、不保存配置。`omem setup database --backend postgres --install-driver --check` 明确提示开发状态，检查版本、正式基线表和兼容函数。
 8. `node scripts/bench-sql-driver.ts` 在临时实例量缓存命中/未命中的小查询及 10,000 行 all/iterate，报告实际分位数。结束后测试/实验实例和安装目录消失；`npm pack --dry-run` 有清单、锁及构建后的检测清单，无 node_modules/实验文件。
 
+## 数据库通用化触发器 A、B 期（2026-12-06）
+
+1. `npx vitest run test/sql-pg-triggers.test.ts test/sql-pg-trigger-audit.test.ts --maxWorkers=2`：13 组 247 条组内夹具用同一份输入在现有 SQLite 和新 PostgreSQL 触发器上执行，比较主表、派生表、AFTER 返回行、错误及回滚。重复问法/站点沿用唯一约束错误；NULL 检索引用的主键差异单列。
+2. 凭据按根/子/孙节点、排队、失败/取消、继续链及独立树验保留与撤销。附件按四类来源验正文/字段更新、改名、空值、重复值、JSON 类型、级联删除；两组各验事务回滚后派生表恢复。
+3. 独立固定同毫秒时钟，PG 当前行内部再入结束、其他触发器和其他行仍级联；SQLite 默认递归关闭和打开后的行为单独记录。未来关注时间连续三写严格各增 1 ms，理由与运行清空。
+4. `test/sql-pg-check.test.ts` 从空库依次安装 `compat.sql`、`baseline.sql`、`triggers.sql`，80 个触发器全部为 AFTER 行级；生成后逐字节一致。临时 pid、目录在正常结束、异常和 SIGTERM 后消失。
+5. `node scripts/sql-pg-check.ts` 每批至多 200 个 PREPARE，批间停 250 ms；`node scripts/sql-pg-diff-batches.ts` 六批各两个 worker、批间停 3 秒。派生表导入时关闭触发器，回放恢复；记录每条写实际执行的触发器与目标表。前后范围、每条不同 SQL 的判定及实际数字见 `sql-pg-diff-report.md`。
+6. 生成列不再排除：键查格式、唯一性和跨调用对应，时间查时窗与维护关系。主表按结构主键配对；隐藏 rowid 不同、结果换序时，正确键无误报，交换键仍报错。派生 identity 按自然键或事件次序对应，下一值仍验下界/单调；调用返回 id、普通 text、NULL/空串与 BLOB 继续严格比较。规则表见 `sql-triggers-fts-plan.md`。
+
 ## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
 
 1. `node scripts/sql-pg-schema.ts` 生成 `schema/postgres/baseline.sql`、`compat.sql`、`deferred.json`；从完整迁移后的 SQLite 元数据读取，不重放 PostgreSQL 历史迁移。
-2. `npx vitest run test/sql-pg-check.test.ts --maxWorkers=2`：无 PostgreSQL 也逐字节核对基线，过期时提示重新生成命令；有 PostgreSQL 时从空库安装兼容函数和基线，零报错，rowid 唯一索引存在，FTS 占位表不存在。
+2. `npx vitest run test/sql-pg-check.test.ts --maxWorkers=2`：无 PostgreSQL 也逐字节核对基线，过期时提示重新生成命令；有 PostgreSQL 时从空库依次安装兼容函数、基线和 `triggers.sql`，零报错，非内部触发器恰为 80 个且全部为 AFTER，rowid 唯一索引存在，FTS 占位表不存在。
 3. 核对 `deferred.json` 的 80 个最终触发器和 4 张 FTS 表，每项都有定义、模块和职责；rowid 候选引用与无法展开的动态引用单列。JSON text、整数布尔、时间文本、随机默认值、主键 NULL 差异和游标迁入约定见 external-services.md。
 4. 启动只核对版本、独立升级脚本和语义差分回归目前是设计，尚未接入服务。
 
