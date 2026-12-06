@@ -32,7 +32,8 @@ import { isTentative } from "./tentative.ts";
  * (auth/routes.ts); everything is the caller's own items in the spaces they may read.
  */
 export type ItemLite = { id: string; title: string; kind: string; status: string; dueAt: string | null; remindAt: string | null; waitingOn: string | null; spaceId: string; updatedAt: string };
-export type StageLite = { id: string; name: string; state: string; enteredAt: string | null; doneAt: string | null; waitingOn: string | null };
+/** `assignee`: who holds the stage now (flows/people.ts); a person other than the owner when `waitingOn` is their name. */
+export type StageLite = { id: string; name: string; state: string; enteredAt: string | null; doneAt: string | null; waitingOn: string | null; assignee?: string | null };
 export type FlowLite = { name: string; stages: StageLite[]; current: { id: string; name: string; state: string } | null };
 export type Child = { id: string; title: string; kind: string; status: string; dueAt: string | null; parentId: string | null; waitingOn: string | null; flow: FlowLite | null; children?: Child[] };
 export type Line = {
@@ -57,10 +58,10 @@ export function flowLite(app: App, itemId: string): FlowLite | null {
   const f = one<{ definition: string; ended_at: string | null }>(app.db, "select definition, ended_at from item_flows where item_id = ?", itemId);
   if (!f) return null;
   const def = json<{ name?: string; stages?: { id: string; name: string }[] }>(f.definition, {});
-  const rows = new Map(all<{ stage_id: string; state: string; entered_at: string | null; done_at: string | null; waiting_on: string | null; by: string | null }>(app.db, `select stage_id, state, entered_at, done_at, waiting_on, "by" from item_stages where item_id = ?`, itemId).map((r) => [r.stage_id, r]));
+  const rows = new Map(all<{ stage_id: string; state: string; entered_at: string | null; done_at: string | null; waiting_on: string | null; by: string | null; assignee: string | null }>(app.db, `select stage_id, state, entered_at, done_at, waiting_on, "by", assignee from item_stages where item_id = ?`, itemId).map((r) => [r.stage_id, r]));
   const stages = (def.stages ?? []).map((s) => {
     const r = rows.get(s.id);
-    return { id: s.id, name: s.name, state: r?.state ?? "pending", enteredAt: r?.entered_at ?? null, doneAt: r?.done_at ?? null, waitingOn: r?.waiting_on ?? null, by: r?.by ?? null };
+    return { id: s.id, name: s.name, state: r?.state ?? "pending", enteredAt: r?.entered_at ?? null, doneAt: r?.done_at ?? null, waitingOn: r?.waiting_on ?? null, by: r?.by ?? null, assignee: r?.assignee ?? null };
   });
   const pick = f.ended_at ? undefined
     : stages.find((s) => s.state === "gated" || s.state === "blocked" || s.waitingOn === "owner" || (s.state === "doing" && s.by === "owner"))

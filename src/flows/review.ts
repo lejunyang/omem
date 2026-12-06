@@ -99,7 +99,8 @@ export function inferEvent(r: ReviewLogRow): StageEvent | null {
 }
 /** Whether a row's stretch waited on the owner; rows without `waitingOn` (written before it was kept) are inferred. */
 function onOwner(r: ReviewLogRow, d: ReviewStageDef | undefined) {
-  if (r.toState === "gated") return true;
+  // A gate a named person answers waits on them (`waitingOn` is their name), not on the owner.
+  if (r.toState === "gated") return !r.waitingOn || r.waitingOn === "owner";
   if (r.waitingOn) return r.waitingOn === "owner";
   return r.toState === "doing" && d?.by === "owner" || r.toState === "blocked" && r.actor === "host";
 }

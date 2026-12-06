@@ -7,7 +7,7 @@ import { hasHostTools } from "../agents/capabilities.ts";
 import { continuedUpstream, finishStage, overrideStageGate } from "./plugin-gates.ts";
 import { pollFlowSignal } from "./plugin-signals.ts";
 import { spacesWithCapability } from "../auth/capabilities.ts";
-import { requireItem } from "../items/access.ts";
+import { itemAccess, requireItem } from "../items/access.ts";
 import type { App, AppEvent } from "../core/app.ts";
 import { latestEach, testsOfRuns } from "../items/req-tests.ts";
 import { artifactsByIds, attachText, runImages } from "../agents/artifacts.ts";
@@ -42,7 +42,9 @@ import { attachFixQueue } from "../studies/fix-queue.ts";
 import { pushAuthorized, pushSummary } from "../studies/push.ts";
 import { isClosed } from "../items/store.ts";
 import { initFollow, followContexts, followLimit, followView, shownChanges, changesBrief } from "./follow.ts";
-import { atomic, changeStage, flushProgress, markProgress, getStage, itemFlow, itemStages, ownerWait, stageLog, roundHistory, type FlowActor, type ItemFlow, type StageRow, type StageChoice, type StageControl, type StageLink } from "./store.ts";
+import { asksBeforeStart, assigneeFor, byPerson, checkPeopleForItem, definedPerson, displayName, gatePerson, humanStage, personLabel, type Assignee } from "./people.ts";
+import { OWNER } from "../core/users.ts";
+import { atomic, changeStage, flushProgress, held, markProgress, getStage, itemFlow, itemStages, ownerWait, stageLog, roundHistory, type FlowActor, type ItemFlow, type StageRow, type StageChoice, type StageControl, type StageLink } from "./store.ts";
 import { saveReview, storedReview, type FlowEnd } from "./review.ts";
 import { stopCodeWork } from "../agents/code-steer.ts";
 import { inlineDefinition, inlineId, inlineTemplate, type InlineStart } from "./inline.ts";
@@ -165,11 +167,13 @@ type AskParts = { ask: string; result?: string; evidence?: string[]; plan?: bool
  * then only what bears on it (the result, what the stage will do, what is done before it, what starts
  * after it, how much evidence) as short labelled paragraphs. Internal ids stay on the item page.
  */
-function questionCard(app: App, f: ItemFlow, d: FlowStage, s: StageRow, kind: string, p: AskParts) {
+/** `to`: the card goes to someone other than the item's owner, who reads the owner's own stage by the owner's name, not as “你来做”. */
+function questionCard(app: App, f: ItemFlow, d: FlowStage, s: StageRow, kind: string, p: AskParts, to?: string) {
   const rows = itemStages(app, f.itemId), item = getItem(app, f.itemId);
   const ups = d.needs.map((id) => ({ def: f.definition.stages.find((x) => x.id === id), row: rows.find((r) => r.id === id) })).filter((u) => u.def && u.row && ["done", "skipped"].includes(u.row.state));
   const next = f.definition.stages.filter((x) => x.needs.includes(d.id)).map((x) => x.name);
-  const w = describeStage(d);
+  const said = describeStage(d, personLabel(app));
+  const w = to && d.by === "owner" ? { ...said, carrier: `${displayName(app, item.userId)}来做` } : said;
   const work = [s.by, ...(p.evidence ?? [])].find((ref) => ref?.startsWith("code-work:"));
   const codeStage = [d.by, d.done].some(spec => typeof spec === "object" && "object" in spec && spec.object === "code-work")
     || typeof d.done === "object" && "signal" in d.done && ["git.pushed", "git.merged"].includes(d.done.signal);
@@ -180,7 +184,8 @@ function questionCard(app: App, f: ItemFlow, d: FlowStage, s: StageRow, kind: st
   ].filter(Boolean).join("　");
   // Who does it and when it counts as done are sentences of their own, not a bracket after the plan;
   // the default "交了结果就算做完" says nothing and is left out.
-  const doneLine = w.done && w.done !== "交了结果就算做完" ? `怎样算做完：${w.done}` : "";
+  // How the owner's own stage counts as done is the owner's business, not that of the person letting it start.
+  const doneLine = w.done && w.done !== "交了结果就算做完" && !(to && d.by === "owner") ? `怎样算做完：${w.done}` : "";
   return stageCard(app, item, d, kind, {
     problem: p.ask,
     result: p.result ? askNote(p.result) : "",
@@ -193,7 +198,7 @@ function questionCard(app: App, f: ItemFlow, d: FlowStage, s: StageRow, kind: st
     plan: p.plan ? [/[。！？]$/.test(w.carrier) ? w.carrier : `${w.carrier}。`, d.note ? askNote(d.note, 400) : "", doneLine].filter(Boolean).join("\n") : "",
     next: p.after && next.length ? `${kind === "done" ? "确认后" : "做完后"}接着：${next.join("、")}` : "",
     evidence: [links, flowEvidenceLinks(app, item.id, p.evidence ?? []), stageLinks(s)].filter(Boolean).join("\n\n"),
-    textAction: kind === "gate" || kind === "when" ? "按这句话开始" : kind === "done" || kind === "refuse" ? "按这句话重做" : kind === "skip" ? "按这句话跳过" : "",
+    textAction: kind === "gate" || kind === "when" ? "按这句话开始" : kind === "done" || kind === "refuse" ? "按这句话重做" : kind === "skip" ? "按这句话跳过" : kind === "person" ? "记一笔" : "",
   });
 }
 // The owner's "确认" overwrites a stage's latest line; what the stage produced is the last thing its
@@ -224,12 +229,20 @@ function leadSentence(note: string) {
 }
 const askNote = (note: string, max = Infinity) => truncate(note.replace(/\s*[（(]?`?\b(?:ask|r|n|i)0m[0-9a-z]{10,}\b`?[）)]?/g, "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim(), max);
 
-function question(app: App, f: ItemFlow, d: FlowStage, s: StageRow, kind: NonNullable<StageRow["control"]["question"]>, parts: AskParts, labels: string[], follow: LongTask | null = null) {
-  if (s.askId && getAsk(app, s.askId).status === "pending" && s.control.question === kind) return s.askId;
+/**
+ * `to`: the named person the stage is handed to (flows/people.ts). The card goes to them, through their
+ * own channels; the context says so, which is what lets them, and not only the item's owner, answer it.
+ */
+function question(app: App, f: ItemFlow, d: FlowStage, s: StageRow, kind: NonNullable<StageRow["control"]["question"]>, parts: AskParts, labels: string[], follow: LongTask | null = null, to?: string) {
+  const owner = getItem(app, f.itemId).userId, person = to && to !== owner ? to : undefined;
+  if (s.askId && s.control.question === kind) {
+    const old = getAsk(app, s.askId);
+    if (old.status === "pending" && old.userId === (person ?? owner)) return s.askId;
+  }
   withdraw(app, s);
-  const card = questionCard(app, f, d, s, kind, parts);
-  return studyGate(app, follow, { runId: null, userId: getItem(app, f.itemId).userId, question: stageCardText(card), options: labels.map((label) => ({ label })), allowText: true,
-    context: { handler: "flow-stage", itemId: f.itemId, stageId: d.id, startedAt: f.startedAt, round: f.round, kind, stageCard: card } }).id;
+  const card = questionCard(app, f, d, s, kind, parts, person);
+  return studyGate(app, person ? null : follow, { runId: null, userId: person ?? owner, question: stageCardText(card), options: labels.map((label) => ({ label })), allowText: true,
+    context: { handler: "flow-stage", itemId: f.itemId, stageId: d.id, startedAt: f.startedAt, round: f.round, kind, stageCard: card, ...(person ? { person } : {}) } }).id;
 }
 function reviseCompletionAsk(app: App, askId: string, card: StageCard) {
   const old = getAsk(app, askId).question;
@@ -320,6 +333,12 @@ export async function answerBlockerNow(app: App, f: ItemFlow, d: FlowStage, s: S
     } else await actionNow(app, f.itemId, s.id, "reopen", decision, by);
     return;
   }
+  // A stage a named person does, back with the owner: handled hands it back to them.
+  if (byPerson(d) && s.state === "blocked" && (choice === stageCardLabels.handled || ask.choice === null && text)) {
+    resetStreak(app, f.itemId);
+    await actionNow(app, f.itemId, s.id, "reopen", text || "本人已处理卡点，交回去接着做", by);
+    return;
+  }
   if (canResume && (ask.choice === null || choice === stageCardLabels.resume || choice === stageCardLabels.handled)) {
     const action = text || (choice === stageCardLabels.handled ? `本人已处理卡点，先核对再继续。${instruction}` : instruction);
     resetStreak(app, f.itemId);
@@ -354,12 +373,28 @@ function askBlocker(app: App, item: Item, f: ItemFlow, d: FlowStage, s: StageRow
  */
 function gate(app: App, f: ItemFlow, d: FlowStage, s: StageRow, kind: "when" | "gate", round = false) {
   const limit = kind === "gate" && round;
+  // A gate a named person answers: the card goes to them; one who cannot take it now leaves the stage with the owner.
+  const ref = kind === "gate" && !limit ? gatePerson(d) : null;
+  let who: Assignee | null = null;
+  if (ref) {
+    const item = getItem(app, f.itemId);
+    try { who = assigneeFor(app, ref, item); }
+    catch (e) {
+      withdraw(app, s);
+      changeStage(app, f.itemId, d.id, "blocked", { askId: null, waitingOn: "owner", control: { ...s.control, question: undefined } }, host, `无法开始：${(e as Error).message}`);
+      return;
+    }
+  }
+  const other = !!who && who.waitingOn !== "owner";
   // The title already says it waits for the owner to start; the card says why only when that is not
   // simply how the stage was set up.
   const why = kind === "when" ? `这一段要做吗？条件是：${d.when}` : limit ? `这份流程会自己开始下一轮，已经连着自己做了 ${f.autoStreak} 段；开始新的一轮前先问你一次。`
-    : d.gate === "confirm" && s.control.rework ? "这一段要重做，按设定开始前先问你。" : "";
-  const askId = question(app, f, d, s, kind, { ask: why, plan: true, before: true }, kind === "when" ? ["要做", "跳过"] : ["开始", "先别做", "跳过这一段"]);
-  changeStage(app, f.itemId, d.id, "gated", { askId, waitingOn: "owner", control: { ...s.control, question: kind, gateLimit: limit } }, host, kind === "when" ? "等本人判断这一段是否需要" : "等本人确认开始", [], kind === "when" ? "when-ask" : limit ? "limit-ask" : "gate-ask");
+    : asksBeforeStart(d) && s.control.rework ? "这一段要重做，按设定开始前先问你。"
+    : other ? `这件事是${displayName(app, getItem(app, f.itemId).userId)}的，按流程的设定，这一段开始前由你确认。` : "";
+  const askId = question(app, f, d, s, kind, { ask: why, plan: true, before: true }, kind === "when" ? ["要做", "跳过"] : other ? ["开始", "先别做"] : ["开始", "先别做", "跳过这一段"], null, who?.id);
+  changeStage(app, f.itemId, d.id, "gated", { askId, waitingOn: who?.waitingOn ?? "owner", assignee: who?.id ?? null, control: { ...s.control, question: kind, gateLimit: limit } }, host,
+    kind === "when" ? "等本人判断这一段是否需要" : other ? `等${who!.name}确认开始` : "等本人确认开始", [], kind === "when" ? "when-ask" : limit ? "limit-ask" : "gate-ask");
+  if (other) markProgress(app, f.itemId, { head: `「${d.name}」等${who!.name}确认开始`, announce: true });
 }
 
 // The few most recent places; read_item lists them all with their latest lines.
@@ -570,10 +605,34 @@ async function start(app: App, item: Item, f: ItemFlow, d: FlowStage, s: StageRo
       return true;
     }
   }
-  function started(carrier: string | null, waitingOn: string | null, askId: string | null, control: StageControl, note: string) {
+  function started(carrier: string | null, waitingOn: string | null, askId: string | null, control: StageControl, note: string, assignee: string | null = null) {
     run(app.db, "update item_flows set auto_streak=?,updated_at=? where item_id=?", confirmed ? 0 : f.autoStreak + (s.control.admitted || s.control.rework ? 0 : 1), at, item.id);
-    changeStage(app, item.id, d.id, "doing", { by: carrier, waitingOn, askId, attempt: s.attempt + 1, enteredAt: at, evidence: [], control },
+    changeStage(app, item.id, d.id, "doing", { by: carrier, waitingOn, askId, attempt: s.attempt + 1, enteredAt: at, evidence: [], control, assignee },
       { ...host, runId: control.runId }, note, [], control.grantedGate ? "granted-start" : undefined);
+  }
+  const personRef = byPerson(d);
+  if (personRef) {
+    // Handed to a named person: it waits on them (their name, or `owner` when that is the item's own owner)
+    // and the card goes to them. One who cannot take it now fails the start, which leaves it with the owner.
+    const who = assigneeFor(app, personRef, item);
+    const control: StageControl = { ...s.control, question: undefined, confirmed: undefined, reported: false, waitUntil: undefined, admitted: undefined, runId: undefined };
+    withdraw(app, s);
+    const gitType = typeof d.done === "object" && "signal" in d.done && (d.done.signal === "git.pushed" || d.done.signal === "git.merged") ? d.done.signal : null;
+    const checked = gitType ? await inspectGitSignal(app, item.id, gitType, false) : null;
+    if (gitType && checked?.ready && findObject(app, item, "code-work")?.link === checked.object?.link) {
+      started(`person:${who.id}`, null, null, control, "检查远端已有的交付");
+      const current = getStage(app, item.id, d.id);
+      recordGitSignal(app, item.id, d.id, gitType, current.enteredAt ?? current.since, checked);
+      await finishStage(app, item.id, d.id, "done", { waitingOn: null, evidence: checked.evidence, control: { ...control, reported: true } }, host, checked.note, checked.evidence);
+      return true;
+    }
+    const other = who.waitingOn !== "owner";
+    const ask = other ? `这件事是${displayName(app, item.userId)}的，这一段交给你来做。做完了点“做完了”；做不了点“做不了”并写一句原因，会交回给${displayName(app, item.userId)}。`
+      : "这一段由你来做。做完了点“做完了”。";
+    const askId = question(app, f, d, { ...s, askId: null }, "person", { ask, plan: true, before: true, after: true }, ["做完了", "做不了"], null, who.id);
+    started(`person:${who.id}`, who.waitingOn, askId, { ...control, question: "person" }, other ? `交给${who.name}来做` : "等你来做", who.id);
+    if (other) markProgress(app, item.id, { head: `「${d.name}」交给${who.name}`, note: d.note ? askNote(d.note, 300) : undefined, announce: true });
+    return true;
   }
   if (typeof d.by === "object" && "runner" in d.by) {
     const runner = d.by.runner;
@@ -743,6 +802,8 @@ export async function startFlow(app: App, itemId: string, flowId: string | Inlin
     if (isClosed(item.status)) throw new HttpError(409, "事项已结束");
     if (hasRunner(f) && !runnerApproved(app, f)) throw new HttpError(403, "含插件运行器的流程需要本人确认");
     if (visibleSpaces && !flowAppliesTo(f, item)) throw new HttpError(400, "这个流程不适用于该事项");
+    // Everyone the flow names must be able to take this item's stages: an active person who can read it.
+    checkPeopleForItem(app, f.stages, item);
     if (by.userId && item.userId !== by.userId) throw new HttpError(403, "只能开始自己的事项流程");
     if (itemFlow(app, itemId)?.endedAt === null) throw new HttpError(409, "事项已经在走一个流程");
     atomic(app, () => {
@@ -779,7 +840,7 @@ async function advanceNow(app: App, itemId: string, _cause: string, at = new Dat
         const upstream = missing();
         const carrier = upstream && s.control.runId ? getRun(app, s.control.runId) : null;
         if (upstream && (!carrier || carrier.status !== "running" && !carrier.startedAt)
-          && (!s.by || s.by === "owner" || s.by === s.control.runId) && prematureStart(app, f, d, s, upstream)) {
+          && (!s.by || s.by === "owner" || s.by.startsWith("person:") || s.by === s.control.runId) && prematureStart(app, f, d, s, upstream)) {
           const note = `『${d.name}』开早了：上游『${stageName(f, upstream)}』还没完成，已收回`;
           withdraw(app, s);
           changeStage(app, itemId, s.id, "pending", { by: null, enteredAt: null, askId: null, waitingOn: null,
@@ -815,10 +876,11 @@ async function advanceNow(app: App, itemId: string, _cause: string, at = new Dat
           changed = true; continue;
         }
         // A start card from when a count of unattended stages asked between the stages of a round: taken back, the stage starts.
-        const counted = !!s.control.gateLimit && d.gate !== "confirm" && !(f.definition.repeat?.from === d.id && f.round > 1 && s.attempt === 0);
-        if (ownerSignal(d) || d.by === "owner" && (d.gate !== "confirm" || s.control.gateLimit) || counted) {
+        const counted = !!s.control.gateLimit && !asksBeforeStart(d) && !(f.definition.repeat?.from === d.id && f.round > 1 && s.attempt === 0);
+        // A stage a person does needs no count of unattended stages; a gate a named person answers stays theirs.
+        if (ownerSignal(d) && !gatePerson(d) || humanStage(d) && (!asksBeforeStart(d) || s.control.gateLimit) || counted) {
           withdraw(app, s);
-          s = changeStage(app, itemId, d.id, "pending", { askId: null, waitingOn: null, control: { ...s.control, question: undefined, gateLimit: undefined, admitted: true } }, host, "收回旧的开始确认");
+          s = changeStage(app, itemId, d.id, "pending", { askId: null, waitingOn: null, control: { ...s.control, question: undefined, gateLimit: undefined, admitted: !gatePerson(d) } }, host, "收回旧的开始确认");
           changed = true;
         }
       }
@@ -855,7 +917,8 @@ async function advanceNow(app: App, itemId: string, _cause: string, at = new Dat
           changed = true;
           if (!yes) continue;
         }
-        if (!ownerSignal(d) && d.gate === "confirm" && (s.control.rework || !gateGranted(app, f.id, d, item.userId)) && !s.control.confirmed && !s.control.admitted) { gate(app, f, d, s, "gate"); changed = true; continue; }
+        const asks = gatePerson(d) ? true : !ownerSignal(d) && d.gate === "confirm" && (s.control.rework || !gateGranted(app, f.id, d, item.userId));
+        if (asks && !s.control.confirmed && !s.control.admitted) { gate(app, f, d, s, "gate"); changed = true; continue; }
         try { changed = await start(app, item, f, d, s, !!s.control.confirmed, at) || changed; }
         catch (e) { changeStage(app, itemId, d.id, "blocked", { waitingOn: "owner" }, host, `无法开始：${(e as Error).message}`); }
       }
@@ -1058,7 +1121,7 @@ export function reportStage(app: App, itemId: string, stageId: string, report: S
     if (report.evidence_text && (!by.runId || fromReconcile)) throw new HttpError(400, "evidence_text 需要一个交结果的运行；对账请在 evidence 引用已有依据");
     if (report.already_resolved) {
       if (!fromReconcile) throw new HttpError(403, "只有对账能补记现实已经完成或越过的阶段");
-      if (report.state === "blocked" || !(s.state === "gated" && s.control.question === "gate" || s.state === "blocked" && !s.control.question) || s.control.gateReview || s.control.budgetExceeded || d.by === "owner" || typeof d.done === "object" || typeof d.by === "object" && !("run" in d.by)) throw new HttpError(409, "这一段仍有要本人决定或由宿主检查的条件，不能由对账补记");
+      if (report.state === "blocked" || !(s.state === "gated" && s.control.question === "gate" || s.state === "blocked" && !s.control.question) || s.control.gateReview || s.control.budgetExceeded || humanStage(d) || s.state === "gated" && !!gatePerson(d) || typeof d.done === "object" || typeof d.by === "object" && !("run" in d.by)) throw new HttpError(409, "这一段仍有要本人决定或由宿主检查的条件，不能由对账补记");
       const evidence = report.evidence!;
       if (!report.note.trim() || evidence.some(ref => !validEvidence(app, ref))) throw new HttpError(400, "补记需要说明谁做了什么，并附可复核的依据");
       withdraw(app, s);
@@ -1098,12 +1161,17 @@ export function reportStage(app: App, itemId: string, stageId: string, report: S
     if (by.runId && getRun(app, by.runId).input.flowStartedAt && (stageItemStart(getRun(app, by.runId).input, itemId) !== f.startedAt || getRun(app, by.runId).input.stageId !== stageId || s.control.runId !== by.runId)) throw new HttpError(409, "这次运行所属的流程、阶段或尝试已变化");
     const evidence = [...new Set([...(report.evidence ?? []), ...(report.evidence_text ? [`run:${by.runId}`] : [])])];
     const settledOwner = fromReconcile && observableOwnerTurn(d, s);
-    if (report.state === "skip" && by.actor !== "owner" && (d.gate === "confirm" || d.done === "confirm" || d.by === "owner")
-      && !(settledOwner && d.gate !== "confirm" && hasFocusedOwnerWords(app, by.runId!, stageId, evidence))) throw new HttpError(403, "这一段要本人确认或由本人承担，不能由你跳过：由本人明确说明，或在卡片或事项页上跳过");
+    if (report.state === "skip" && by.actor !== "owner" && (asksBeforeStart(d) || d.done === "confirm" || humanStage(d))
+      && !(settledOwner && !asksBeforeStart(d) && hasFocusedOwnerWords(app, by.runId!, stageId, evidence))) throw new HttpError(403, "这一段要本人确认或由本人承担，不能由你跳过：由本人明确说明，或在卡片或事项页上跳过");
     const missingRedoWork = typeof d.by === "object" && "object" in d.by && d.by.object === "code-work" && s.control.objectAfter && !stageObject(app, getItem(app, itemId), s, "code-work");
-    const asksOwner = report.state === "done" && !missingRedoWork && (d.done === "confirm" || d.by === "owner" && by.actor !== "owner" && !settledOwner);
+    // A stage handed to a named person: what he says himself (his own run, his own call) is his word; anyone
+    // else saying it is done asks him first, as an owner stage asks the owner.
+    const holder = byPerson(d) && s.assignee && s.assignee !== getItem(app, itemId).userId ? s.assignee : null;
+    const hisWord = !!holder && by.userId === holder;
+    const asksPerson = report.state === "done" && !!holder && !hisWord && !fromReconcile && s.control.question !== "done";
+    const asksOwner = !asksPerson && report.state === "done" && !missingRedoWork && (d.done === "confirm" || d.by === "owner" && by.actor !== "owner" && !settledOwner);
     if (asksOwner && pendingPushConfirmation(app, getItem(app, itemId), d)) return flowView(app, itemId);
-    if (report.state === "done" && !asksOwner && (!evidence.length || evidence.some((r) => !validEvidence(app, r)))) throw new HttpError(400, "做完需要至少一项依据（src: 引用、运行 id 或对象引用）");
+    if (report.state === "done" && !asksOwner && !asksPerson && (!evidence.length || evidence.some((r) => !validEvidence(app, r)))) throw new HttpError(400, "做完需要至少一项依据（src: 引用、运行 id 或对象引用）");
     if (report.links?.some(l => !/^https?:\/\//i.test(l.url))) throw new HttpError(400, "链接要以 http:// 或 https:// 开头");
     if (report.retry_at && (report.state !== "blocked" || s.state !== "doing" || !by.runId || s.control.runId !== by.runId || ownerWait(report.waitingOn) || !report.waitingOn?.trim()))
       throw new HttpError(409, "只有阶段自己的运行可为暂时的外部卡点安排重试");
@@ -1124,21 +1192,24 @@ export function reportStage(app: App, itemId: string, stageId: string, report: S
     s.control.choices = report.state === "blocked" && report.choices?.length ? report.choices : undefined;
     if (report.retry_at) {
       scheduleStageRetry(app, f, d, { ...s, waitingOn: report.waitingOn!, note: report.note }, report.retry_at, "先重新核对外部状态和写入结果，只补还没完成的部分，不重复提交。", evidence, by);
-    } else if (asksOwner) {
+    } else if (asksOwner || asksPerson) {
       const pending = s.control.question === "done" && s.askId && getAsk(app, s.askId).status === "pending";
       const refs = pending ? [...new Set([...s.evidence, ...evidence])] : evidence;
-      const parts = { ask: d.by === "owner" ? "这一段是你来做的，助手说已经做完了。是这样吗？" : "助手说这一段做完了，确认吗？不对就点“还不行”写意见。", result: report.note, evidence: refs, after: true };
-      const follow = d.confirm === "supervisor" ? autoFollowFor(app, "study", itemId) : null;
-      const askId = question(app, f, d, s, "done", parts, ["确认", "还不行"], follow);
+      const parts = { ask: d.by === "owner" || asksPerson ? "这一段是你来做的，助手说已经做完了。是这样吗？" : hisWord ? `${displayName(app, holder!)}说这一段做完了，确认吗？不对就点“还不行”写意见。` : "助手说这一段做完了，确认吗？不对就点“还不行”写意见。", result: report.note, evidence: refs, after: true };
+      const follow = d.confirm === "supervisor" && !asksPerson ? autoFollowFor(app, "study", itemId) : null;
+      const askId = question(app, f, d, s, "done", parts, ["确认", "还不行"], follow, asksPerson ? holder! : undefined);
       if (pending) await reviseCompletionAsk(app, askId, questionCard(app, f, d, s, "done", parts));
-      changeStage(app, itemId, stageId, "doing", { askId, evidence: refs, waitingOn: follow ? "跟进助手" : "owner", control: { ...s.control, question: "done", reported: true } }, by, report.note, evidence);
+      changeStage(app, itemId, stageId, "doing", { askId, evidence: refs, waitingOn: asksPerson ? s.waitingOn : follow ? "跟进助手" : "owner", assignee: asksPerson ? holder : null, control: { ...s.control, question: "done", reported: true } }, by, report.note, evidence);
       if (fromReconcile) await enrichReconcileAsk(app, { ...s, askId }, report);
-    } else if (report.state === "done" && (typeof d.done === "object" || typeof d.by === "object" && "object" in d.by)) {
+    } else if (report.state === "done" && !hisWord && (typeof d.done === "object" || typeof d.by === "object" && "object" in d.by)) {
       withdraw(app, s);
       changeStage(app, itemId, stageId, "doing", { askId: null, evidence, control: { ...s.control, reported: true } }, by, report.note, evidence);
     } else {
       withdraw(app, s);
-      await finishStage(app, itemId, stageId, report.state === "skip" ? "skipped" : report.state, { askId: null, evidence, waitingOn: report.state === "blocked" ? report.waitingOn?.trim() || "待处理" : null, control: { ...s.control, question: undefined, reported: true } }, by, report.note, evidence);
+      const waitingOn = report.state === "blocked" ? report.waitingOn?.trim() || "待处理" : null;
+      // He is stuck on something outside: the stage stays his to say done once it comes.
+      const keeps = report.state === "blocked" && hisWord && !ownerWait(waitingOn);
+      await finishStage(app, itemId, stageId, report.state === "skip" ? "skipped" : report.state, { askId: null, evidence, waitingOn, ...(keeps ? { assignee: holder } : {}), control: { ...s.control, question: undefined, reported: true } }, by, report.note, evidence);
       if (report.state === "skip") notify(app, { userId: getItem(app, itemId).userId, title: `「${d.name}」已跳过`, body: report.note, urgency: "later" });
     }
     await advanceNow(app, itemId, "承担者交结果");
@@ -1182,9 +1253,43 @@ function validEvidence(app: App, ref: string) {
 }
 
 export type OwnerAction = "confirm" | "hold" | "skip" | "done" | "reopen";
+type Caller = { by: FlowActor; name: string; proxy: string | null };
+/**
+ * Who may act on a stage, and how the record names them. The item's owner may do everything, and 本人 may
+ * too on a stage that names a person; done on a stage someone else holds, the record says it was done for
+ * them. The person a stage is handed to may do only what is theirs: say it is done, let it start or hold
+ * it, answer the “做完了吗” put to them, and 补录 a stage of theirs not reached yet. That gives them no
+ * other say over the item.
+ */
+export function stageCaller(app: App, itemId: string, stageId: string, userId: string, action: OwnerAction | "record", denied = "只有事项本人能处理流程"): Caller {
+  const item = getItem(app, itemId), f = itemFlow(app, itemId);
+  const d = f?.definition.stages.find((x) => x.id === stageId);
+  const s = d ? getStage(app, itemId, stageId) : null;
+  const named = !!d && (!!byPerson(d) || !!gatePerson(d));
+  if (userId === item.userId || userId === OWNER && named) {
+    const holder = s?.assignee && s.assignee !== userId && s.assignee !== item.userId ? s.assignee : null;
+    return { by: { actor: "owner", userId }, name: userId === OWNER ? "本人" : displayName(app, userId), proxy: holder ? displayName(app, holder) : null };
+  }
+  const theirs = !!s && s.assignee === userId;
+  const ok = !!d && !!s && (action === "done" ? theirs && !!byPerson(d) && ["doing", "blocked"].includes(s.state)
+    : action === "confirm" ? theirs && (s.state === "gated" && s.control.question === "gate" || s.state === "doing" && s.control.question === "done")
+    : action === "hold" ? theirs && s.state === "gated" && s.control.question === "gate"
+    : action === "record" ? ["pending", "gated"].includes(s.state) && definedPerson(app, itemId, d)?.id === userId
+    : false);
+  if (!ok || !itemAccess(app, userId, item, "read")) throw new HttpError(403, d && named && (theirs || action === "record") ? "这一段交给你的部分只能做完、确认或补录，别的由事项主人处理" : denied);
+  return { by: { actor: "person", userId }, name: displayName(app, userId), proxy: null };
+}
+/** What a click without words says, by who clicked it: the person themself, or someone doing it for them. */
+function callerNote(c: Caller, action: OwnerAction, question: StageControl["question"], note: string) {
+  const what = action === "done" ? "做完了" : action === "hold" ? "先不开始" : action === "confirm" ? question === "done" ? "确认做完了" : "同意开始" : "";
+  if (!what) return note;
+  if (c.by.actor === "person") return note.trim() ? `${c.name}：${note.trim()}` : `${c.name}${what}`;
+  if (c.proxy) return `${c.name}代${c.proxy}${note.trim() ? `：${note.trim()}` : what}`;
+  return note;
+}
 export function recordStage(app: App, itemId: string, stageId: string, note: string, refs: string[] = [], userId = "owner", expected?: { startedAt: string }) {
   return serial(app, itemId, async () => {
-    if (getItem(app, itemId).userId !== userId) throw new HttpError(403, "只有事项本人能补录");
+    const caller = stageCaller(app, itemId, stageId, userId, "record", "只有事项本人能补录");
     const currentFlow = itemFlow(app, itemId);
     if (expected && (!currentFlow || currentFlow.endedAt || currentFlow.startedAt !== expected.startedAt || !["pending", "gated"].includes(getStage(app, itemId, stageId).state))) return flowView(app, itemId);
     const f = running(app, itemId);
@@ -1195,7 +1300,8 @@ export function recordStage(app: App, itemId: string, stageId: string, note: str
     if (refs.some((r) => !/^(src:|run:|design:)/.test(r) || !validEvidence(app, r))) throw new HttpError(400, "补录依据需要有效的 src:、run: 或 design: 引用");
     withdraw(app, s);
     resetStreak(app, itemId);
-    await finishStage(app, itemId, stageId, "done", { askId: null, by: "owner", waitingOn: null, evidence: refs, control: { ...s.control, question: undefined, recorded: true, reported: true } }, { actor: "owner", userId }, `补录：${note.trim()}`, refs, "record");
+    const person = caller.by.actor === "person";
+    await finishStage(app, itemId, stageId, "done", { askId: null, by: person ? `person:${userId}` : "owner", waitingOn: null, evidence: refs, control: { ...s.control, question: undefined, recorded: true, reported: true } }, caller.by, `${person ? caller.name : ""}补录：${note.trim()}`, refs, "record");
     await advanceNow(app, itemId, "本人补录");
     return flowView(app, itemId);
   });
@@ -1219,8 +1325,9 @@ function ownerFeedback(app: App, f: ItemFlow, s: StageRow, note: string) {
 }
 export function ownerAction(app: App, itemId: string, stageId: string, action: OwnerAction, note = "", userId = "owner") {
   return serial(app, itemId, async () => {
-    if (getItem(app, itemId).userId !== userId) throw new HttpError(403, "只有事项本人能处理流程");
-    await actionNow(app, itemId, stageId, action, note, { actor: "owner", userId });
+    const caller = stageCaller(app, itemId, stageId, userId, action);
+    const question = itemFlow(app, itemId)?.definition.stages.some((d) => d.id === stageId) ? getStage(app, itemId, stageId).control.question : undefined;
+    await actionNow(app, itemId, stageId, action, callerNote(caller, action, question, note), caller.by);
     return flowView(app, itemId);
   });
 }
@@ -1251,12 +1358,23 @@ async function actionNow(app: App, itemId: string, stageId: string, action: Owne
   const d = definition(f, stageId);
   let s = getStage(app, itemId, stageId);
   // The owner's own turn done needs no reason: doing it was the point.
-  if (action === "done" && d.by === "owner" && s.state === "doing" && !note.trim()) note = "本人做完了";
+  if (action === "done" && humanStage(d) && s.state === "doing" && !note.trim()) note = "本人做完了";
   if (["skip", "done", "reopen"].includes(action) && !note.trim()) throw new HttpError(400, "需要写明原因或说明");
   if (action === "skip" && s.state === "done") throw new HttpError(409, "已完成阶段不能跳过，请先重开");
   if (action === "done" && !["doing", "blocked", "gated"].includes(s.state)) throw new HttpError(409, "只能手动完成进行中、卡住或等确认的阶段");
   if (["hold", "confirm"].includes(action) && s.state !== "gated" && !(action === "confirm" && s.state === "doing" && s.control.question === "done") && !(action === "hold" && s.state === "doing" && s.control.grantedGate)) throw new HttpError(409, "这一段没有等确认的关卡");
   const userId = getItem(app, itemId).userId;
+  // The person a stage is handed to said it is done, and it needs the owner's nod (`done: confirm`): the
+  // owner is asked, as when an assistant says an owner stage is done.
+  if (by.actor === "person" && d.done === "confirm" && (action === "done" || action === "confirm" && s.control.question === "done")) {
+    withdraw(app, s);
+    const parts = { ask: `${displayName(app, by.userId!)}说这一段做完了，确认吗？不对就点“还不行”写意见。`, result: note, evidence: s.evidence, after: true };
+    const askId = question(app, f, d, { ...s, askId: null }, "done", parts, ["确认", "还不行"]);
+    changeStage(app, itemId, stageId, "doing", { askId, waitingOn: "owner", assignee: null, control: { ...s.control, question: "done", reported: true } }, by, note);
+    resetStreak(app, itemId);
+    await advanceNow(app, itemId, "承担人说做完了");
+    return;
+  }
   // The owner deciding on this stage answers the upstream card too.
   s = dropUpstream(app, s, "本人已经处理了这一段");
   if (["hold", "skip"].includes(action)) resetGateStreak(app, f.id, stageId, userId);
@@ -1311,7 +1429,7 @@ async function reopenNow(app: App, itemId: string, stageId: string, reason: stri
   if (isFixes(stage)) await cancelFixReruns(app, itemId);
   if (isTrials(stage)) await cancelTrials(app, itemId);
   const s = dropUpstream(app, getStage(app, itemId, stageId), "这一段自己重开了");
-  const rework = by.actor !== "owner" && refs.length > 0 && stage.by !== "owner" && (stage.gate === "confirm" || s.state === "done" || !!one(app.db, `select 1 from item_stage_log
+  const rework = by.actor !== "owner" && refs.length > 0 && !humanStage(stage) && (asksBeforeStart(stage) || s.state === "done" || !!one(app.db, `select 1 from item_stage_log
     where item_id=? and stage_id=? and at>=? and (to_state='done' or event in ('gate-agree','gate-agree-note','limit-agree')) limit 1`, itemId, stageId, f.startedAt));
   if (by.actor === "owner" && s.control.grantedGate) revokeGate(app, f.id, stageId, getItem(app, itemId).userId, itemId);
   withdraw(app, s);
@@ -1326,12 +1444,12 @@ async function reopenNow(app: App, itemId: string, stageId: string, reason: stri
     const row = dropUpstream(app, getStage(app, itemId, d.id), "上游重开了");
     if (row.state === "gated" && row.control.question === "gate") {
       withdrawStartGate(app, row, stage.name, by, refs);
-    } else if (row.state === "doing" && d.by !== "owner" && !row.control.gateReview && !f.endedAt) {
+    } else if (row.state === "doing" && !humanStage(d) && !row.control.gateReview && !f.endedAt) {
       await pauseDownstream(app, f, d, row, stageName(f, stageId), reason, refs, by);
-    } else if (row.state === "done" || row.control.gateReview || row.state === "doing" && d.by === "owner") {
+    } else if (row.state === "done" || row.control.gateReview || row.state === "doing" && humanStage(d)) {
       withdraw(app, row);
       const note = `上游「${stageName(f, stageId)}」重开，等复核`;
-      changeStage(app, itemId, d.id, "stale", { askId: null, waitingOn: null, control: { ...row.control, gateReview: undefined, gateReviewResult: undefined, rework: d.by !== "owner" } },
+      changeStage(app, itemId, d.id, "stale", { askId: null, waitingOn: null, control: { ...row.control, gateReview: undefined, gateReviewResult: undefined, rework: !humanStage(d) } },
         by, note, refs, "stale");
       if (by.actor === "owner") markProgress(app, itemId, { head: `「${d.name}」要复核`, note });
     }
@@ -1346,7 +1464,7 @@ async function end(app: App, id: string, note: string, how: FlowEnd, reconcile?:
     withdraw(app, row);
     const s = dropUpstream(app, row, "流程结束了");
     if (s.control.runId && (how === "stopped" || s.state === "doing")) await stopStageRun(app, id, s.control.runId);
-    if (how === "stopped") run(app.db, `update item_stages set ask_id=null,waiting_on=null,control=json_remove(control,'$.question','$.waitUntil') where item_id=? and stage_id=?`, id, s.id);
+    if (how === "stopped") run(app.db, `update item_stages set ask_id=null,waiting_on=null,assignee=null,control=json_remove(control,'$.question','$.waitUntil') where item_id=? and stage_id=?`, id, s.id);
   }
   run(app.db, "update item_flows set ended_at=?,next_round_at=null,updated_at=? where item_id=?", now(), now(), id);
   // Keep ending on the same audit/timeline path (no extra completion ping).
@@ -1390,6 +1508,32 @@ export async function stopFlowNow(app: App, id: string, userId: string, reconcil
   await end(app, id, reconcile ? `对账收口：${reconcile.reason}` : "本人停止了流程", "stopped", reconcile);
 }
 
+/** The person a stage is handed to answers its card: done, cannot do it, a word for the record; let it start or hold it; or say whether the reported result is right. */
+async function personAnswer(app: App, f: ItemFlow, d: FlowStage, s: StageRow, kind: string, choice: number | null, text: string, c: Caller) {
+  const itemId = f.itemId, to = c.by.actor === "person" ? c.by.userId : undefined;
+  const again = (ask: string) => question(app, f, d, { ...s, askId: null }, "person", { ask, plan: true, after: true }, ["做完了", "做不了"], null, to);
+  if (kind === "person") {
+    if (choice === 0) return actionNow(app, itemId, d.id, "done", callerNote(c, "done", s.control.question, text), c.by);
+    if (choice === 1) {
+      changeStage(app, itemId, d.id, "blocked", { askId: null, waitingOn: "owner", control: { ...s.control, question: undefined, reported: true } }, c.by, `${c.name}说做不了${text ? `：${text}` : ""}`);
+      resetStreak(app, itemId);
+      return advanceNow(app, itemId, "承担人说做不了");
+    }
+    // Words without a button go on the stage's record; the card asks again.
+    if (text) changeStage(app, itemId, d.id, s.state, { askId: again("记下了。做完了点“做完了”；做不了点“做不了”并写原因。") }, c.by, `${c.name}：${text}`);
+    return;
+  }
+  if (kind === "gate") {
+    if (choice === 0 || choice === null && text) return actionNow(app, itemId, d.id, "confirm", callerNote(c, "confirm", "gate", text), c.by);
+    if (choice === 1) return actionNow(app, itemId, d.id, "hold", callerNote(c, "hold", "gate", text), c.by);
+    return;
+  }
+  if (kind === "done") {
+    if (choice === 0) return actionNow(app, itemId, d.id, "confirm", callerNote(c, "confirm", "done", text), c.by);
+    // Not done yet: the stage is theirs again, with what they said.
+    if (choice === 1 || text) changeStage(app, itemId, d.id, "doing", { askId: again("你说还没做完。做完了点“做完了”；做不了点“做不了”并写原因。"), control: { ...s.control, question: "person", reported: false } }, c.by, `${c.name}说还没做完${text ? `：${text}` : ""}`);
+  }
+}
 // A button's label is the carrier's own words now (stage_report choices): matched literally.
 const answerText = (ask: Ask) => (ask.answer ?? "").replace(new RegExp(`^${ask.options[ask.choice ?? -1]?.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") ?? "(?!)"}[：:，,\\s]*`), "").trim();
 registerAskHandler("flow-stage", async (app, ask, ctx) => {
@@ -1406,6 +1550,12 @@ registerAskHandler("flow-stage", async (app, ask, ctx) => {
   }
   if ((ctx.kind === "gate" || ctx.kind === "when") && ask.options[ask.choice ?? -1]?.label === RECONCILED_DONE)
     return actionNow(app, itemId, stageId, "done", `本人确认已做完：${s.note.replace(/^对账依据：/, "")}`, { actor: "owner", userId: ask.userId });
+  // A card put to the person a stage is handed to (or the item's owner's own “到你了” of such a stage).
+  const person = typeof ctx.person === "string" ? ctx.person : null;
+  if (person || ctx.kind === "person") {
+    const caller: Caller = person ? { by: { actor: "person", userId: person }, name: displayName(app, person), proxy: null } : { by: { actor: "owner", userId: ask.userId }, name: "本人", proxy: null };
+    return personAnswer(app, f, d, s, String(ctx.kind), ask.choice, answerText(ask), caller);
+  }
   let text = answerText(ask) || (supervised && ask.choice === 1 ? "请重新核对阶段结果和依据" : "");
   // Words without a button: on "start?" they start the stage with them, on "done?" they send it back
   // with them; the owner's own stage takes only its buttons.
@@ -1442,7 +1592,11 @@ registerAskHandler("flow-stage", async (app, ask, ctx) => {
   }
   if (ask.userId !== by) throw new HttpError(403, "流程关卡只能由事项本人回答");
   const itemId = String(ctx.itemId);
-  if (requireItem(app, itemId, by, "flow").userId !== by) throw new HttpError(403, "流程关卡只能由事项本人回答");
+  // A card put to the person a stage is handed to: theirs to answer while they can still read the item
+  // and the stage is still theirs.
+  if (typeof ctx.person === "string") {
+    if (ctx.person !== by || !itemAccess(app, by, getItem(app, itemId), "read") || getStage(app, itemId, String(ctx.stageId)).assignee !== by) throw new HttpError(403, "这张卡已经不归你回答");
+  } else if (requireItem(app, itemId, by, "flow").userId !== by) throw new HttpError(403, "流程关卡只能由事项本人回答");
   const f = running(app, itemId);
   const s = getStage(app, itemId, String(ctx.stageId));
   const current = ctx.kind === "upstream" ? s.control.upstream?.askId === ask.id && s.state === "doing" : s.askId === ask.id && (ctx.kind === "blocked" ? s.state === "blocked" && !s.control.gateReview : s.control.question === ctx.kind);
@@ -1477,7 +1631,7 @@ registerAskHandler("flow-plugin-gate", async (app, ask, ctx) => {
 
 export function proposeFlow(app: App, raw: string, by: FlowActor, inline?: {itemId: string; startedAt: string}) {
   const f = parseFlowForSave(app, raw);
-  return createAsk(app, { runId: by.runId ?? null, userId: hasRunner(f) ? "owner" : by.userId ?? "owner", question: `${inline ? `这次的「${f.name}」已走完，要存成以后可复用的模板吗？` : `启用流程「${f.name}」吗？`}\n${describeFlow(f)}\n${f.stages.map((s) => { const w = describeStage(s); return `- ${s.name}：${w.carrier}；${w.gate}，${w.done}${w.when ? `；${w.when}` : ""}${[w.ai, w.time, w.budget].filter(Boolean).map((v) => `；${v}`).join("")}`; }).join("\n")}`,
+  return createAsk(app, { runId: by.runId ?? null, userId: hasRunner(f) ? "owner" : by.userId ?? "owner", question: `${inline ? `这次的「${f.name}」已走完，要存成以后可复用的模板吗？` : `启用流程「${f.name}」吗？`}\n${describeFlow(f)}\n${f.stages.map((s) => { const w = describeStage(s, personLabel(app, true)); return `- ${s.name}：${w.carrier}；${w.gate}，${w.done}${w.when ? `；${w.when}` : ""}${[w.ai, w.time, w.budget].filter(Boolean).map((v) => `；${v}`).join("")}`; }).join("\n")}`,
     options: [{ label: inline ? "存成模板" : "启用" }, { label: "不用" }], allowText: false, context: { handler: "flow-save", raw, ...(inline ? { itemId: inline.itemId, inlineStartedAt: inline.startedAt } : {}) } });
 }
 registerAskHandler("flow-save", async (app, ask, ctx) => {
@@ -1534,6 +1688,18 @@ function stageShots(app: App, itemId: string, stageId: string, since: string, ro
   return unique.map((a) => ({ ...a, ...(hasLatest && a.runId !== latest ? { earlier: true } : {}) }));
 }
 
+/**
+ * The people a stage names, for the page: who does it, who lets it start, and who holds it now (the one
+ * it waits on, who may click 做完了 / 确认 on it). Names only; ids so the page can tell whether it is you.
+ */
+function people(app: App, d: FlowStage, s: StageRow) {
+  const name = personLabel(app), by = byPerson(d), gateBy = gatePerson(d);
+  return {
+    personBy: by ? { ref: by, name: name(by) } : null,
+    personGate: gateBy ? { ref: gateBy, name: name(gateBy) } : null,
+    assignee: s.assignee ? { id: s.assignee, name: displayName(app, s.assignee) } : null,
+  };
+}
 /** "等到 01:00 再开始" with no reason in front: the stage's time line already says it. */
 const WAITING_NOTE = /^等到 .+ 再开始$/;
 export function flowView(app: App, id: string) {
@@ -1548,17 +1714,18 @@ export function flowView(app: App, id: string) {
     flow: f ? { id: f.id, name: f.definition.name, startedAt: f.startedAt, endedAt: f.endedAt, autoStreak: f.autoStreak, followCapped: followLimit(app, id).capped, study: isStudy(f), idleRounds: idleRounds(app, id), round: f.round, repeat: f.definition.repeat ?? null, roundStartedAt: f.roundStartedAt, roundClosedAt: f.roundClosedAt, nextRoundAt: f.nextRoundAt, canStartRound: !f.endedAt && !!f.definition.repeat && roundComplete(app, f), repeatDescription: describeFlow(f.definition) } : null,
     stages: f?.definition.stages.map((d) => {
       const s = rows.find((r) => r.id === d.id)!;
-      const kind = typeof d.by === "object" ? "object" in d.by ? d.by.object : "run" : d.by;
-      const object = kind !== "run" && kind !== "owner" && kind !== "wait" ? findObject(app, item, kind) : typeof d.done === "object" && "object" in d.done ? findObject(app, item, d.done.object) : null;
+      const kind = typeof d.by === "object" ? "object" in d.by ? d.by.object : "person" in d.by ? "person" : "run" : d.by;
+      const object = kind !== "run" && kind !== "owner" && kind !== "wait" && kind !== "person" ? findObject(app, item, kind) : typeof d.done === "object" && "object" in d.done ? findObject(app, item, d.done.object) : null;
       const signal = waitingSignal(app, id, d);
       const review = s.control.gateReview ?? s.control.gateReviewResult?.review;
       const reviewAskId = s.control.gateReview ? s.askId : s.control.gateReviewResult?.askId;
       const pluginEvidence = review
         ? [...(s.control.pluginEvidence ?? s.evidence.map(text => ({ text }))), ...review.failed.flatMap(v => v.evidence ?? [])]
         : s.control.pluginEvidence ?? [];
-      return { id: d.id, name: d.name, instruction: d.note ?? "", state: s.state, recorded: !!s.control.recorded, autoStarted: !!s.control.grantedGate, attempt: s.attempt, since: s.since, enteredAt: s.enteredAt, doneAt: s.doneAt, by: s.by, waitingOn: s.waitingOn, evidence: s.evidence, links: s.control.links ?? [], pluginEvidence, gateReview: review ? { ...review, ask: reviewAskId ? gateAsks.get(reviewAskId) ?? null : null } : undefined, note: ROUTINE.has(s.note) || WAITING_NOTE.test(s.note) ? "" : s.note, result: stageResult(app, id, s), gate: d.gate, fixed: d.fixed,
-        round: s.round, ai: d.ai ?? null, execution: s.control.execution ?? null, actualAI: actualStageAI(app, s), waitUntil: s.control.waitUntil ?? null, at: d.at ?? null, window: d.window ?? null, budget: d.budget ?? null, usedMinutes: isFixes(d) ? fixMinutes(app, s, new Date()) : usedMinutes(app, s, new Date()), escalate: d.escalate ?? null, escalations: s.control.escalations ?? 0, descriptions: describeStage(d),
-        carrier: { kind, ...(typeof d.by === "object" && "runner" in d.by ? { runner: runnerIdentity(d.by.runner) } : {}), label: typeof d.by === "object" && "runner" in d.by ? describeStage(d).carrier : kind === "trials" ? "助手，一个一个去试" : kind === "fixes" ? "助手，一条一条去改" : objectKind(kind)?.label ?? (kind === "owner" ? "你" : kind === "wait" ? "只等进展" : typeof d.by === "object" && "run" in d.by && d.by.run.agent && d.by.run.agent !== "assistant" ? d.by.run.agent : "助手"), ...(object ? { link: object.link } : (s.by === s.control.runId && !!s.by) ? { link: `#/runs/${s.by}` } : {}) },
+      return { id: d.id, name: d.name, instruction: d.note ?? "", state: s.state, recorded: !!s.control.recorded, autoStarted: !!s.control.grantedGate, attempt: s.attempt, since: s.since, enteredAt: s.enteredAt, doneAt: s.doneAt, by: s.by, waitingOn: s.waitingOn, evidence: s.evidence, links: s.control.links ?? [], pluginEvidence, gateReview: review ? { ...review, ask: reviewAskId ? gateAsks.get(reviewAskId) ?? null : null } : undefined, note: ROUTINE.has(s.note) || WAITING_NOTE.test(s.note) ? "" : s.note, result: stageResult(app, id, s), gate: typeof d.gate === "object" ? "person" as const : d.gate, fixed: d.fixed,
+        ...people(app, d, s),
+        round: s.round, ai: d.ai ?? null, execution: s.control.execution ?? null, actualAI: actualStageAI(app, s), waitUntil: s.control.waitUntil ?? null, at: d.at ?? null, window: d.window ?? null, budget: d.budget ?? null, usedMinutes: isFixes(d) ? fixMinutes(app, s, new Date()) : usedMinutes(app, s, new Date()), escalate: d.escalate ?? null, escalations: s.control.escalations ?? 0, descriptions: describeStage(d, personLabel(app)),
+        carrier: { kind, ...(typeof d.by === "object" && "runner" in d.by ? { runner: runnerIdentity(d.by.runner) } : {}), label: typeof d.by === "object" && "runner" in d.by ? describeStage(d).carrier : kind === "trials" ? "助手，一个一个去试" : kind === "fixes" ? "助手，一条一条去改" : kind === "person" ? personLabel(app)(byPerson(d)!) : objectKind(kind)?.label ?? (kind === "owner" ? "你" : kind === "wait" ? "只等进展" : typeof d.by === "object" && "run" in d.by && d.by.run.agent && d.by.run.agent !== "assistant" ? d.by.run.agent : "助手"), ...(object ? { link: object.link } : (s.by === s.control.runId && !!s.by) ? { link: `#/runs/${s.by}` } : {}) },
         ...(object ? { object: { title: object.title, status: object.status, link: object.link, ...(object.statusLabel !== undefined ? { statusLabel: object.statusLabel, fields: object.fields ?? [], disabled: !!object.disabled } : {}) } } : {}), ...(s.askId ? { askId: s.askId } : {}), ...(s.askId && s.state === "doing" && d.tools?.includes("propose_directions") ? { asking: "direction" } : {}), ...(signal ? { waitingSignal: signal } : {}), upstream: s.control.upstream ? { askId: s.control.upstream.askId, stage: s.control.upstream.stage, name: stageName(f!, s.control.upstream.stage), reason: s.control.upstream.reason } : null, tests: stageTests(app, id, d.id, f!.startedAt, s.round, s.control.runId), shots: stageShots(app, id, d.id, f!.startedAt, s.round, s.control.runId) };
     }) ?? [], log: stageLog(app, id), suits: f ? [] : flowsFor(app, item), rounds: f ? roundHistory(app, f) : [],
     changes: shownChanges(app, id), follow: followView(app, id),
@@ -1572,10 +1739,19 @@ export function flowView(app: App, id: string) {
 export function flowStageCards(app: App, itemId: string, userId: string) {
   const item = getItem(app, itemId), f = itemFlow(app, itemId);
   const cards = new Map<string, Omit<StageCard, "textAction"> & ReturnType<typeof stageCardActions> & { askId: string | null }>();
-  if (item.userId !== userId || !f || f.endedAt) return cards;
+  if (!f || f.endedAt) return cards;
+  const owner = item.userId === userId;
   for (const s of itemStages(app, itemId)) {
+    // The person a stage is handed to sees only the card put to them.
+    if (!owner) {
+      const ask = s.assignee === userId && s.askId ? getAsk(app, s.askId) : undefined;
+      if (ask?.stageCard && ask.status === "pending" && ask.userId === userId) cards.set(s.id, { ...ask.stageCard, sections: distinctLabels(ask.stageCard.sections), ...stageCardActions(ask), askId: ask.id });
+      continue;
+    }
     const ask = pendingReconcileAsk(app, f, s) ?? (s.askId ? getAsk(app, s.askId) : undefined);
-    if (ask?.stageCard && ask.status === "pending") cards.set(s.id, { ...ask.stageCard, sections: distinctLabels(ask.stageCard.sections), ...stageCardActions(ask), askId: ask.id });
+    // A card put to someone else is theirs to answer: the owner sees it, and acts on the stage itself.
+    if (ask?.stageCard && ask.status === "pending" && ask.userId !== userId) cards.set(s.id, { ...ask.stageCard, sections: distinctLabels(ask.stageCard.sections), options: [], askId: null });
+    else if (ask?.stageCard && ask.status === "pending") cards.set(s.id, { ...ask.stageCard, sections: distinctLabels(ask.stageCard.sections), ...stageCardActions(ask), askId: ask.id });
     else if (observableOwnerTurn(definition(f, s.id), s)) {
       const d = definition(f, s.id);
       cards.set(s.id, { ...questionCard(app, f, d, s, "owner-turn", { ask: ownerTaskLine(d), before: true }), options: [], askId: null });
@@ -1597,16 +1773,18 @@ export async function flowReminders(app: App, at = new Date()) {
     const item = getItem(app, id);
     let activeToday: boolean | undefined;
     for (const s of itemStages(app, id)) {
-      if (!["gated", "blocked"].includes(s.state) && !(s.state === "doing" && (s.by === "owner" || s.control.question === "done"))) continue;
+      // A stage someone else holds reminds them, not the item's owner.
+      const holder = held(s) ? s.assignee : null;
+      if (!["gated", "blocked"].includes(s.state) && !(s.state === "doing" && (s.by === "owner" || s.control.question === "done" || !!holder))) continue;
       if (s.control.externalRetry && s.control.waitUntil) continue;
       if (s.state === "blocked" && !ownerWait(s.waitingOn) && !pendingReconcileAsk(app, itemFlow(app, id)!, s)) continue;
       const n = s.control.reminders ?? 0;
       if (at.getTime() - Date.parse(s.control.reminderAt ?? s.since) < app.config.flows.staleDays * 86400_000 * 2 ** n) continue;
-      if (["gated", "blocked"].includes(s.state) && (activeToday ??= ownerActiveToday(app, item, at))) continue;
+      if (!holder && ["gated", "blocked"].includes(s.state) && (activeToday ??= ownerActiveToday(app, item, at))) continue;
       const f = itemFlow(app, id)!, d = definition(f, s.id);
       if (observableOwnerTurn(d, s)) continue;
       const card = pendingReconcileAsk(app, f, s)?.stageCard ?? (s.askId ? getAsk(app, s.askId).stageCard : undefined) ?? (s.state === "blocked" ? blockerCard(app, item, d, s) : undefined);
-      notify(app, { userId: item.userId, title: card ? `${card.title} · ${item.title}` : `「${item.title}」还停在「${d.name}」`, body: [card ? stageCardText(card) : s.note, reconcileReminder(app, f, s)].filter(Boolean).join("\n\n"), urgency: "later", link: `#/items/${id}/flow?stage=${encodeURIComponent(s.id)}` });
+      notify(app, { userId: holder ?? item.userId, title: card ? `${card.title} · ${item.title}` : `「${item.title}」还停在「${d.name}」`, body: [card ? stageCardText(card) : s.note, reconcileReminder(app, f, s)].filter(Boolean).join("\n\n"), urgency: "later", link: `#/items/${id}/flow?stage=${encodeURIComponent(s.id)}` });
       changeStage(app, id, s.id, s.state, { control: { ...s.control, reminders: n + 1, reminderAt: at.toISOString() } }, host, s.note);
     }
     if (!queueTimedOwnerReconcile(app, id, at)) queueReconcile(app, id, at);
@@ -1774,7 +1952,7 @@ export function completeBySignal(app: App, itemId: string, stageId: string, note
     const d = definition(f, stageId), s = getStage(app, itemId, stageId);
     if (s.state !== "doing" || s.attempt !== expected.attempt || s.enteredAt !== expected.enteredAt ||
       !(typeof d.done === "object" && "signal" in d.done && d.done.signal === expected.type) ||
-      (d.by !== "owner" && d.by !== "wait") || expected.current?.() === false || expected.work !== undefined && findObject(app, getItem(app, itemId), "code-work")?.ref !== expected.work) return false;
+      (!humanStage(d) && d.by !== "wait") || expected.current?.() === false || expected.work !== undefined && findObject(app, getItem(app, itemId), "code-work")?.ref !== expected.work) return false;
     withdraw(app, s);
     await finishStage(app, itemId, stageId, "done", { askId: null, waitingOn: null, evidence: [...new Set([...s.evidence, ...evidence])], control: { ...s.control, pluginEvidence: expected.pluginEvidence, question: undefined, reported: true } }, host, note, evidence);
     await advanceNow(app, itemId, "完成信号");
