@@ -51,6 +51,19 @@ const cases: Case[] = [
  { file: "src/channels/lark-messages.ts", needle: "select m.*, coalesce(l.line", before: "select m.*,coalesce(l.line,case when m.source_id=? then m.line end) line from lark_messages m left join lark_message_lines l on l.message_id=m.message_id and l.source_id=? where (l.source_id is not null or m.source_id=?) and (coalesce(l.line,case when m.source_id=? then m.line end) is null or coalesce(l.line,case when m.source_id=? then m.line end) between ? and ?) order by m.create_ms,line", seed: "insert into lark_messages values('a','old',20,1),('b','s',2,1),('c','s',null,1); insert into lark_message_lines values('a','s',1)", params: ["s", "s", "s", "s", "s", 1, 30] },
 ];
 describe("源 SQL SQLite 回归", () => {
+ it('进度候选在分层投影筛选别名，输出和顺序与原 SQLite 相同', () => {
+   const source = readFileSync('src/agents/progress.ts','utf8');
+   const start = source.indexOf('`with candidates as (select r.id,r.created_at,');
+   const after = source.slice(start + 1, source.indexOf('`, ...work.params, ids)', start)).replace('${work.sql}', '1');
+   const before = after.replace('with candidates as (select r.id,r.created_at,', 'select r.id,')
+     .replace(')))\n    select id,board,code,review from candidates where board or code or review', ')) and (board or code or review)');
+   const db = openSqliteFile(':memory:');
+   try {
+     exec(db, "create table runs(id text,kind text,input text,output text,created_at text);create table agent_work_tasks(work_id text);create table code_tasks(work_id text);create table reviews(code_run_id text);insert into runs values('a','code','{}','{}','2026-02'),('b','agent','{}','{}','2026-01'),('c','ask','{}','{}','2026-03');insert into agent_work_tasks values('b')");
+     expect(all(db, after, '["a","b","c"]')).toEqual(all(db, before, '["a","b","c"]'));
+     expect(all(db, after, '["a","b","c"]')).toHaveLength(2);
+   } finally { db.close(); }
+ });
  for (const c of cases) it(c.file + " · " + c.needle, () => {
    const results = [c.before, sourceSql(c.file, c.needle)].map((sql, index) => {
      const db = openSqliteFile(":memory:");
