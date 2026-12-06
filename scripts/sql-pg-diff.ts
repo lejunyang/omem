@@ -249,13 +249,14 @@ type Outcome={rows?:ValueRow[];changes?:SqlValue;lastInsertRowid?:SqlValue;error
 const pgConstraint=(code:string,message:string)=>({23505:'unique',23503:'foreign-key',23514:'check',23502:'not-null',22000:'type'} as Record<string,string>)[code]??errorKind({code,message});
 const valueRows=(rows:Record<string,unknown>[]):ValueRow[]=>rows.map(r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[k,encodeValue(v)])) as ValueRow);
 const decodeParams=(params:SqlInvocation['params']):SqlParams=>params.map(p=>p!==null&&typeof p==='object'&&'named' in p?Object.fromEntries(Object.entries(p.named).map(([k,v])=>[k,decodeValue(v)])):decodeValue(p as SqlValue)) as SqlParams;
-function mainTable(sql:string,schema:CheckSchema):CheckTable|undefined {
+function mainTable(sql:string,schema:CheckSchema):{table:CheckTable|undefined;operation:'insert'|'update'|'delete'}|undefined {
   const ts=tokenize(sql).tokens.filter(isCode);let depth=0;
   for(let n=0;n<ts.length;n++) {
     if(ts[n].text==='(')depth++;else if(ts[n].text===')')depth--;
     else if(!depth&&['insert','update','delete'].includes(word(ts[n]))) {
+      const operation=word(ts[n]) as 'insert'|'update'|'delete';
       let at=n+1;if(word(ts[at])==='or')at+=2;if(['into','from'].includes(word(ts[at])))at++;
-      return schema.tables.find(t=>t.name===identifier(ts[at]));
+      return {table:schema.tables.find(t=>t.name===identifier(ts[at])),operation};
     }
   }
 }
@@ -321,7 +322,7 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
       if(manifest.transaction){exec(db,'begin');script+='begin;\n';}
       for(const call of manifest.calls) {
         const r:SegmentResult={...base(call.sql,'call'),entry:call.entry,method:call.method,location:call.frames[0]?`${call.frames[0].file}:${call.frames[0].line}`:undefined,shape:call.params.map(p=>p===null?'null':typeof p)};results.push(r);
-        const read=readQuery(call.sql),table=mainTable(call.sql,schema),transaction=/^\s*(?:begin(?:\s+(?:immediate|deferred|exclusive))?|commit|end|rollback(?:\s+to\s+\w+)?|savepoint\s+\w+|release\s+\w+)\s*;?\s*$/i.test(call.sql);
+        const read=readQuery(call.sql),write=mainTable(call.sql,schema),table=write?.table,transaction=/^\s*(?:begin(?:\s+(?:immediate|deferred|exclusive))?|commit|end|rollback(?:\s+to\s+\w+)?|savepoint\s+\w+|release\s+\w+)\s*;?\s*$/i.test(call.sql);
         const t=translate(call.sql.replace(/;\s*$/,''),'postgres',{tables:schema.tables});r.rules=t.rules;r.warnings=t.warnings.map(w=>w.rule);
         if (table) {
           touched.add(table.name); r.table=table.name;
@@ -354,7 +355,7 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
           const id=pending.length,row=fields.length?`json_build_array(row_to_json(t),json_build_object(${fields.flatMap(f=>[pgLiteral(f.postgres),`t.${quoteName(f.postgres)} is null`]).join(',')}))`:'row_to_json(t)';
           const query=read?`select coalesce(json_agg(${row}),'[]'::json) from (${sql}) t`:`with t as (${sql}) select coalesce(json_agg(${row}),'[]'::json) from t`;
           const body=`PREPARE write_${id} AS ${query};\nEXECUTE write_${id}${bindings.length?'('+bindings.map(pgLiteral).join(',')+')':''};\nDEALLOCATE write_${id};`;
-          enqueue(r,expected,body,fields,new Set(expected.rows?.flatMap(row=>Object.entries(row).filter(([,v])=>v!==null&&typeof v==='object'&&'blob' in v).map(([k])=>k))),!!table&&/^\s*insert\b/i.test(call.sql));
+          enqueue(r,expected,body,fields,new Set(expected.rows?.flatMap(row=>Object.entries(row).filter(([,v])=>v!==null&&typeof v==='object'&&'blob' in v).map(([k])=>k))),write?.operation==='insert');
         }catch{r.reason='写调用参数/脚本无法重放';invalid='前序写入无法重放，段状态已分叉';}
       }
       // Cascading foreign keys can affect ordinary child tables without an

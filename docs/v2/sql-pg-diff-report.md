@@ -241,6 +241,21 @@
 | 影响行相同，INSERT 返回 rowid 不同 | 175 | 18 |
 | 影响行数不同 | 2 | 2 |
 
+run INSERT 按深度 0 的写操作类型识别，WITH、递归 CTE 和前置注释都比较 lastInsertRowid。PG 在段前快照导入后先消耗一个序列值，影响行相同而 rowid 不同的调用归为 different。
+
+新增 7 个真实双库用例全部通过：3 个 WITH/注释前缀用例核对相同 rowid，4 个普通/WITH/注释前缀用例核对 rowid 差异。递归 CTE 一次插入两行，比较最后一行的 rowid。上方五批统计保留修复前的原实测口径，修复后的模块复验单独统计。
+
+凭据模块复验共 61 段，录制及回放 118.3 秒。`test/credentials.test.ts` 中插入 200 位成员的 WITH INSERT 在两边均为 changes=200、lastInsertRowid=206，调用仍归为 same。
+
+| 凭据模块复验 | 一致 | 类型差异 | 不同 | PG 错误 | 范围外 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 终态读查询 | 4058 | 81 | 0 | 0 | 127 |
+| 写调用（INSERT/UPDATE/DELETE） | 924 | 0 | 137 | 0 | 52 |
+| 段后普通表 | 729 | 0 | 12 | 0 | 28 |
+| 下一自增值 | 703 | 0 | 38 | 0 | 28 |
+
+137 次写差异均为影响行相同、INSERT 返回 rowid 不同。该表是单模块复验，不与上方五批数字相加。
+
 SQLite 主表保留触发器；PG 未安装这些触发器，派生表仍范围外。逐调用的触发器标记保存在统计里，下面按主表汇总。
 
 | 主表 | 原触发器 | 录制写调用 |
@@ -574,6 +589,20 @@ FTS、跨表触发器派生表待共用能力后纳入。主表保留 SQLite 原
 同步驱动仍只交调查，推荐 pg + synckit 与 pg-cursor；见 `sql-driver-comparison.md`。写序列/冲突/事务语义、FTS/80 个触发器、版本/种子/升级/旧 rowid 导入，以及两个 URL 应用函数完成后再接执行入口。日期 Julian 数字、宽松正规化和未覆盖修饰词另有边界；这轮没有 MySQL 实测或三平台驱动安装实测。
 
 ## 验收记录
+
+### T8：INSERT 前缀与返回 rowid（2026-12-06）
+
+以下输出参数使用系统临时文件，表中省略路径。
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm run typecheck` | 通过 |
+| `npx vitest run test/sql-*.test.ts test/db-entry*.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2` | 25 文件、304 通过、0 失败、0 跳过，125.9 秒；写差分文件 19 通过，含 7 个新增双库用例 |
+| `node scripts/sql-inventory.ts --check` | 通过；5,602 点，静态 4,970、动态 632；SQLite 写法基线不变 |
+| `node scripts/sql-pg-check.ts --json <系统临时结果>` | PostgreSQL 16.16，5,602 点、4,544 编译通过、1,036 语义提醒，拒绝 0、PG 错误 0；690 结构安装成功，14.3 秒 |
+| `node scripts/sql-pg-diff.ts test/credentials.test.ts --json <系统临时结果> --report <系统临时报告>` | 录制测试 36 通过、0 失败、1 个 Windows 专用用例在 Linux 跳过；61 段回放完成，118.3 秒。WITH INSERT 影响行 200/200、rowid 206/206；阶段统计见写操作节的复验表 |
+
+### 第四轮完整实测
 
 | 命令（系统临时输出路径省略） | 结果 |
 | --- | --- |

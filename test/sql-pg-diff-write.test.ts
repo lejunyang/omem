@@ -29,7 +29,7 @@ it('只排除同表触发维护的易变默认列，普通业务列仍比较',()
 });
 const tools=findPostgres();
 describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实际双库分段写差分',()=>{
-  async function replay(sqls:SqlInvocation[],ddl:string,seed='',mutatePg?:string,nextCalls?:SqlInvocation[]) {
+  async function replay(sqls:SqlInvocation[],ddl:string,seed='',mutatePg?:string,nextCalls?:SqlInvocation[],beforeReplayPg='') {
     const dir=mkdtempSync(join(tmpdir(),'omem-write-test-')),path=join(dir,'before.sqlite'),db=openSqliteFile(path);
     try {
       exec(db,ddl);if(seed)exec(db,seed);const schema=inspectSchema(db);db.close();
@@ -37,7 +37,8 @@ describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实
       return await withPostgres(tools!,async pg=>{
         await pg.psql(readFileSync(resolve('src/core/sql-dialect/compat.sql'),'utf8'),true);await installSchema(pg,schema.objects);
         if(mutatePg)await pg.psql(mutatePg,true);
-        return diffWriteSegments(pg,schema,nextCalls?[manifest,{...manifest,calls:nextCalls}]:[manifest],dir);
+        const replayPg={...pg,psql:(sql:string,strict?:boolean)=>pg.psql(sql.includes('OMEM_WRITE_BEGIN_')?beforeReplayPg+sql:sql,strict)};
+        return diffWriteSegments(replayPg,schema,nextCalls?[manifest,{...manifest,calls:nextCalls}]:[manifest],dir);
       });
     }finally{if(db.isOpen)db.close();rmSync(dir,{recursive:true,force:true});}
   }
@@ -50,6 +51,23 @@ describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实
     expect(results.filter(r=>r.phase==='call').map(r=>r.category)).toEqual(['same','same','same']);
     expect(results.find(r=>r.phase==='table')?.category).toBe('same');
     expect(results.find(r=>r.phase==='sequence')).toMatchObject({category:'different',sqlite:{preview:[{next:1}]},postgres:{preview:[{next:2}]}});
+  });
+  const insertForms=[
+    "insert into things(label) values('a')",
+    "with recursive n(i) as (select 1 union all select i+1 from n where i<2) insert into things(label) select 'a' from n",
+    "/* insert fixture */ insert into things(label) values('a')",
+    "-- insert fixture\ninsert into things(label) values('a')",
+  ];
+  it.each(insertForms.slice(1))('WITH 或注释开头的 run 插入比较返回 rowid：%s',async sql=>{
+    const results=await replay([call(sql)],'create table things(id integer primary key,label text)');
+    const changes=sql.startsWith('with')?2:1;
+    expect(results.find(r=>r.phase==='call')).toMatchObject({category:'same',sqlite:{preview:[{changes,lastInsertRowid:changes}]},postgres:{preview:[{changes,lastInsertRowid:changes}]}});
+  });
+  it.each(insertForms)('PG 先消耗序列值时，run 插入的 rowid 差异记为 different：%s',async sql=>{
+    const results=await replay([call(sql)],'create table things(id integer primary key,label text)','',undefined,undefined,
+      "select nextval(pg_get_serial_sequence('things','id'));\n");
+    const changes=sql.startsWith('with')?2:1;
+    expect(results.find(r=>r.phase==='call')).toMatchObject({category:'different',sqlite:{preview:[{changes,lastInsertRowid:changes}]},postgres:{preview:[{changes,lastInsertRowid:changes+1}]}});
   });
   it('唯一键、NOT NULL、CHECK、FK 约束类别相同，失败后继续下一写',async()=>{
     const results=await replay([
