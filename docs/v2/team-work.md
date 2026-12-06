@@ -88,7 +88,7 @@
 
 - **现状写一份，“和你有关的”按人写**：每天看线的运行照旧写一句现状。另外给每个跟进人写一句“和你有关的”，依据是他的角色和 `focus`。只在这一句和上次不同时才写。
 - **变化按人分发**：线上每条变化（`item_changes`）已经有种类和来源。分发通知时按跟进人的 `focus` 过滤，例如测试只收“提测、缺陷、发布”，产品只收“需求变更、验收、上线”。`focus` 默认由看线的运行根据角色提出，本人或跟进人自己可以改。
-- **流程阶段指定人**：实现 flows.md 里留待后续的 `by: person`、`gate: person`。阶段写明由谁做、由谁确认，“等我的”、阶段卡、每天的卡都发给那个人。`ask_member_progress` 的问进展也按阶段的承担人自动选人（仍要本人确认后才发）。
+- **流程阶段指定人**（已实现，第 4 期）：实现 flows.md 里留待后续的 `by: person`、`gate: person`。阶段写明由谁做、由谁确认，“等我的”、阶段卡、每天的卡都发给那个人。`ask_member_progress` 的问进展也按阶段的承担人自动选人（仍要本人确认后才发）。写法和规则见 flows.md 3.2“交给某个人”。和这里写的不同处：每天的卡还没接上，`src/flows/people.ts` 给了 `personStagesFor(app, userId)`，由第 1 期在 `today.ts` 里调用；事项主人收到的是一条不急的通知。
 - **观察只开一份**：共同的线只有一个关注（读它的群一遍），处理结果按上面的规则分给各跟进人。成员自己再建的关注如果和共同的线读同一个群，提示他改成“作为跟进人加进去”。
 - **谁的额度**：看共同的线、跟进它的群这些运行，按线的主人的账号来源跑（第 1 节）。只给某个跟进人写“和你有关的”那一句也在同一次运行里，不再单独起运行。
 
@@ -123,7 +123,7 @@
 | **2** | 第 3 节：成员的观察（能力、建关注、他的身份运行、通知、只经机器人回复），同一个群上几个人的关注只分诊一次 | `listen-http.ts`、`listen.ts`、`lark-watch.ts`、`capabilities`、关注页 |
 | **3a** | 第 6 节：`for_user` 放宽、文档只读一遍、按群合并的事项跟进 | `chat-copies.ts`、`jobs.ts`、`tools.ts`、`flows/follow.ts`、`roles/ingest.md`、`roles/item-follow.md` |
 | **3b** | 第 5 节：跟进人表、共同的线、自动并入、按人分发、按人写“和你有关的” | `items/`、`lines.ts`、`listen-assist.ts`、`notify.ts`、工作页 |
-| **4** | 流程的 `by: person`、`gate: person` | `flows/definitions.ts`、`engine.ts`、`stage-card.ts` |
+| **4**（已实现） | 流程的 `by: person`、`gate: person` | `flows/definitions.ts`、`engine.ts`、`stage-card.ts`、`flows/people.ts`（新）、`flows/http.ts`、`auth/routes.ts`、`items/pending.ts`、流程相关网页 |
 
 第 1 期和第 4 期同时做；第 1 期合并后，第 2 期和 3a 同时做；3b 在 3a 之后。
 
