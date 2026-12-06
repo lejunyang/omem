@@ -34,6 +34,7 @@ __pycache__/
 *.py[cod]
 .venv/
 package-lock.json
+!drivers/postgres/package-lock.json
 .scratch/
 .remote/
 CLAUDE.local.md

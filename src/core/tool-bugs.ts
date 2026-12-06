@@ -26,7 +26,7 @@ export function isHostBug(error: unknown): error is Error {
   if (!(error instanceof Error) || error instanceof HttpError) return false;
   const code = String((error as { code?: unknown }).code ?? "");
   return error instanceof TypeError || error instanceof ReferenceError || error instanceof RangeError || error instanceof SyntaxError
-    || code.startsWith("ERR_SQLITE") || /\bSQLITE_[A-Z]+\b|SQLite/.test(error.message);
+    || code.startsWith("ERR_SQLITE") || code === "ERR_SQL_DRIVER" || /\bSQLITE_[A-Z]+\b|SQLite/.test(error.message);
 }
 
 /** What a fault says with its ids and numbers taken out: the same fault on other data is one. */

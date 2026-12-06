@@ -7,6 +7,28 @@ updated: 2026-12-06
 
 ## 2026-12-06：豆包云端的确认不再因插件改字作废；L3 开关放进设置页
 
+## 2026-12-06：PostgreSQL 密码文件读取前校验类型和权限
+
+`src/core/sql-driver/config.ts` 的密码文件读取入口用 `lstatSync` 拒绝目录、符号链接（含悬空链接）等非普通文件。POSIX 下要求组和其他用户权限位全为 0，权限过宽时提示 `chmod 600 secrets/postgres.json`；错误不包含密码和连接串。Windows 跳过 mode 位判断，文件类型仍校验。密码环境变量优先，保存仍设置 `0600`。
+
+从 `src/core/sql-driver/config.ts` 和 `test/sql-driver-dependencies.test.ts` 读起。回归覆盖 `0644` 拒绝、`0600` 读取、目录和符号链接拒绝，以及环境变量优先；契约同步到 `docs/v2/postgres-driver.md`、`external-services.md`、状态表和验收。PostgreSQL 仍在开发，服务继续使用 SQLite。
+
+## 2026-12-06：PostgreSQL 驱动的可选依赖与配置
+
+`drivers/postgres/` 保存独立清单、公开源锁和正式基线的检测清单，不是 pnpm workspace。选择 PostgreSQL 后，依赖才安装到数据目录；缺包、版本漂移和清单/锁变化都可离线检测。安装走 osdk 的独立目录 exec，失败退回 npm，两条都不执行包脚本。读 `src/core/sql-driver/dependencies.ts` 和 `config.ts`。
+
+数据库选择在 `config.json` 的 `database`，默认 SQLite。密码走环境变量或私有密钥文件，配置里不保存带密码的 URL。PostgreSQL 还在开发，服务不会用它。细节见 `docs/v2/external-services.md` 的“同步驱动怎么选”。
+
+同步传输与门面从 `src/core/sql-driver/index.ts`、`postgres.ts` 和 `bridge.ts` 读起：常驻线程单连接，256 行游标、零行列描述、事务状态、SQLSTATE/值归一与超时退役。直接 JSON/json_each 输出通过已有类型元数据恢复。内部插入行号隐藏，写契约通过 `MetadataProvider` 对齐。新测试验证大结果、约束、保存点与断线，25 条代表语句做同数据差分。接口与剩余边界见 `docs/v2/postgres-driver.md`。
+
+网络 EPIPE/ETIMEDOUT 与 SQLSTATE 分开归类。服务端明确拒绝提交时保留错误类别与健康连接；提交期间断线或同步期限到达时记为结果未知。INSERT SELECT 输入的 JSON 元数据不改变 RETURNING 的目标列类型。
+
+`omem setup database` 新增数据库选择、依赖安装确认和连接/基线检查，支持 `--backend`、`--install-driver`、`--check`；`scripts/upgrade.ts` 只对 PostgreSQL 选择检测重装。启动只查本地依赖，缺失记录事故并在服务状态提醒，服务仍用 SQLite。读 `src/core/sql-driver/setup.ts`、`src/setup.ts` 和 `src/core/health.ts`。
+
+`scripts/bench-sql-driver.ts` 的小查询命中/未命中 p50 为 0.0678/0.2826 ms，10,000 行 all/iterate 为 11.77/16.39 ms；原型与门面对照见 `docs/v2/sql-driver-comparison.md`。测试使用新实例与临时驱动，原型安装版本未进入根应用依赖。
+
+## 2026-12-06：豆包云端的确认不再因插件改字作废
+
 - 探测确认绑的指纹原来包含所有启用插件的完整清单，任何插件改一句说明或升版本，已确认的 L1 就悄悄降回 L0，界面却仍把旧记录标成“生效中”、原因写“需要本人确认当前地址的成功探测”。`src/agents/cloud-probe.ts` 的 `fingerprint` 改成只看后端启动配置、豆包令牌来源、云端身份来源和启用插件的 id 与信任状态（`http-probe-v5`，升级后要重新探测并确认一次）。
 - 设置 → 云端后端调工具加了“允许云端编码和评审（L3）”开关（`agents.cloudTools.git`），原来只能改配置文件；这张卡保存别的项时也会把它和 `gitMaxInputMB` 一起带上（之前整块替换，会把 L3 开关冲回关）。
 - 云端沙箱里调轻量命令行（`whoami`、`tool`、`git-credential`）一律用 `cloudCliCommand()`（`src/core/version.ts`）：带 `--registry=https://registry.npmjs.org`，沙箱默认的 npm 源可能是没有 `@omem-ai/*` 的组织镜像；身份探测的一次性 ID 有效期从 90 秒放宽到整个探测会话（5 分钟）加 1 分钟。公开 npm 上的 `@omem-ai/cli` 0.0.2 还没有 `whoami` 和 `git-credential`，L2、L3 探测拿不到身份；应用和 CLI 一起升到 0.0.3 发布。
@@ -24,7 +46,7 @@ updated: 2026-12-06
 - **写契约**：`docs/v2/external-services.md` 写明连接历史行号、序列下界及真实COMMIT/ROLLBACK回答。`scripts/sql-write-contracts.ts` 审计13处读取、12处应用消费，均来自普通INSERT；不消费的差异按SQL证据单列。
 - **范围传播**：`scripts/sql-pg-diff.ts` 按主表、触发器目标、FK级联及依赖视图传播，未受影响调用继续比较；`sql-pg-diff-batches.ts` 增加引用合并、进度和监督模块，最多两个worker。
 - **迁移设计**：`docs/v2/sql-triggers-fts-plan.md` 列80触发器13组、写入点、三种做法及递归/RETURNING时机；四索引七查询点，TextIndex先SQLite再PG。统一4:1列权重的40文档12查询夹具，非空前十重合94/106（88.7%），两个跨主题查询6/10；融合用名次。
-- **接入前置**：生成id对应、JSON标量返回描述、触发器/检索、初始化/版本/升级与驱动仍需完成；驱动等选型决定。PG继续按一名工程师约6–9周估计，SQLite检索与触发器运行路径沿用现状。
+- **接入前置**：生成id对应、JSON标量返回描述、触发器/检索、初始化/版本/升级仍需完成；驱动第一期已在本分支实现，写契约还需对齐。PG继续按一名工程师约6–9周估计，SQLite检索与触发器运行路径沿用现状。
 
 ## 2026-12-06：跟进角色不再落到后端的计划模式
 
