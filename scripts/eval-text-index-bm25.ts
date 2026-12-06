@@ -2,7 +2,9 @@
  * Independent BM25 comparison on public data, never a service database.
  * node scripts/eval-text-index-bm25.ts corpus.jsonl queries.jsonl --home .scratch/bm25/eval
  * PG 16 tests ts_rank and SQL; --extension-runtime adds an isolated PG 17+ installation.
- * --vector uses the existing fusion; results are checkpointed after each measured variant.
+ * --vector uses the existing fusion; --sql-only repeats SQL measurements on the cached corpus.
+ * --extension-only repeats the winning title-one approximation in a fresh PG 17+ instance.
+ * Results are checkpointed after each measured variant.
  */
 const evaluationStarted = performance.now();
 
@@ -81,7 +83,7 @@ async function evaluate(mode: "raw" | "fusion", pool: number, vector = false) {
     const r50 = ranked.slice(0, 50).filter(id => relevantIds.has(id)).length / relevantIds.size;
     const first = ranked.slice(0, 10).findIndex(id => relevantIds.has(id)), reciprocal = first < 0 ? 0 : 1 / (first + 1);
     ndcg += n; recall10 += r10; recall50 += r50; mrr += reciprocal;
-    perQuery.push({ id: q.id, ndcg10: n, ranked, ...(mode === "raw" ? { candidateIds } : {}) });
+    perQuery.push({ id: q.id, ndcg10: n, elapsedMs: ms, ranked, ...(mode === "raw" ? { candidateIds } : {}) });
     if (perQuery.length % 100 === 0) await new Promise<void>(resolve => setImmediate(resolve));
   }
   return { mode, vector, budget: pool, ndcg10: 100 * ndcg / queries.length, recall10: 100 * recall10 / queries.length, recall50: 100 * recall50 / queries.length, mrr10: 100 * mrr / queries.length, avgMs: elapsed / queries.length, p95Ms: timings.sort((a,b)=>a-b)[Math.ceil(timings.length*0.95)-1], perQuery };
@@ -141,13 +143,15 @@ try {
     else { app.config.embeddings.provider="none"; console.error("向量构建未完成；保留全文测量"); }
   }
   save();
-  await withTextPostgres(async (rank, db, pg) => {
+  if (!argv.includes("--extension-only")) await withTextPostgres(async (rank, db, pg) => {
     result.pg16Version=(await pg.psql("show server_version",true)).stdout.trim();
     const copyStart=performance.now(); copyTextMainTables(app.db,db); result.pg16CopyMs=performance.now()-copyStart;
+    if (!argv.includes("--sql-only")) {
     result.rankBuildMs=await rebuild(rank); exec(db,"analyze chunks_text");
     selected=rank; result.rank=await evaluate("raw",240); save();
     if ((result.vectorBuild as {pending:number}|undefined)?.pending===0) result.rankVector=await evaluate("fusion",240,true);
     result.rankSize=size(db,["chunks_text"]); result.rankWrites=await writes(rank); save();
+    }
     const maintained=new PostgresBm25TextIndex(db);
     maintained.create("chunk"); result.sqlBuildMs=await rebuild(maintained);
     exec(db,"analyze chunks_bm25; analyze chunks_bm25_terms; analyze chunks_bm25_df;");
@@ -164,18 +168,19 @@ try {
     result.sqlPlan=all(db,"explain with q as (select id from chunks_bm25_terms where term in ('退款','订单')) select id from q group by id limit 240");
     save(); console.error("PG 16 ranking and SQL BM25 complete");
   });
-  if (argv.includes("--extension-runtime")) await withPgTextsearch(opt("--extension-runtime",""), async (db,pg) => {
+  if (!argv.includes("--sql-only") && argv.includes("--extension-runtime")) await withPgTextsearch(opt("--extension-runtime",""), async (db,pg) => {
     result.pg17Version=(await pg.psql("show server_version",true)).stdout.trim();
     result.extensionVersion=all(db,"select extversion from pg_extension where extname='pg_textsearch'")[0];
     copyTextMainTables(app.db,db);
     const measured: Array<{copies:number;ndcg10:number;loadMs:number;indexMs:number;size:unknown}>=[];
     result.extension=measured;
-    for(const copies of [4,1]) {
+    for(const copies of argv.includes("--extension-only") ? [1] : [4,1]) {
       const extension=new PgTextsearchIndex(db,copies); extension.create("chunk");
       const loadMs=await rebuild(extension),start=performance.now(); extension.build(); const indexMs=performance.now()-start;
       exec(db,"analyze pg_bm25"); selected=extension;
       measured.push({copies,loadMs,indexMs,...await evaluate("raw",240),size:size(db,["pg_bm25"])}); save();
-      if(copies===4) {
+      if(copies===4 || argv.includes("--extension-only")) {
+        result.extensionWritesCopies=copies;
         result.extensionPlan=all(db,"explain select id from pg_bm25 order by content <@> to_bm25query('退款 订单','pg_bm25_idx') limit 240");
         result.extensionFilteredPlan=all(db,"explain select f.id from pg_bm25 f join chunks c on c.id=f.id join sources s on s.id=c.source_id where f.content @@ to_tsquery('simple', '退款 | 订单') and c.space_id='personal' and s.deleted_at is null order by f.content <@> to_bm25query('退款 订单','pg_bm25_idx'),f.id limit 240");
         result.extensionWrites=await writes(extension);

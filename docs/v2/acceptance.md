@@ -113,6 +113,9 @@
 | 词位与区域设置核对 | `scripts/text-index-pg-token-audit.ts`：种子7抽200文档/100问，环境、C、C.UTF-8三库逐词及位置对照，记录丢词/拆词/改写/额外词和前20项；查询侧同样核对。`test/text-index-pg-token-audit.test.ts` 验同id的文档与问题分别对齐 |
 | 排序与向量测量 | `--rank-sweep` 默认关闭，测11个排序表达式、匹配全集/前240集合和必要的两个直接词位变体；`--vector` 使用BGE-small-zh-v1.5 q8，全文权重0.5。`test/text-index-eval.test.ts` 验真实钩子、直接词位及离线模型缺失后继续全文；数字和复现见 D 期报告文末。主脚本42.68分钟，PG进程/目录清理完成 |
 | 纯 SQL BM25 | `test/text-index-bm25.test.ts` 在 maintained/computed 两种统计下复用 D 期候选、过滤、生命周期和回滚夹具；词频、df、长度统计也回滚；原始分数按 id 与 SQLite 对照到 1e-9；独立长页面夹具写17,000词（原单次68,000参数），分批写入与删除后统计归还通过。`node scripts/sql-pg-bm25-schema.ts` 逐字节核对独立 DDL |
+| BM25完整测量 | `scripts/eval-text-index-bm25.ts` 同一17,086篇/400问、预算240；原始全文与BGE q8融合的nDCG/Recall/MRR及平均/P95，批量建库、容量和各1000次写入；`--sql-only`、`--extension-only` 复验。数字见报告文末；54.62分钟，36文件450通过 |
+| 扩展过滤与事务 | `test/text-index-pg-bm25.test.ts` 在隔离PG17.12复用片段夹具，完整候选、小LIMIT前缀与主表/索引回滚；pg_textsearch源码和安装仅在.scratch，设置shared_preload_libraries，结束后清理 |
+| SQLite分数差异 | `node scripts/text-index-bm25-sqlite-stats.ts .scratch/bm25/sqlite-stats.json`：五短文加/删17,000词长文；删除后可见5篇而FTS评分统计仍6篇/17,005词，分数保持-2.198250；与SQL即时维护口径区分 |
 | 环境与清理 | 无驱动目录或工具时跳过并打印原因；Windows/root 按临时实例约束跳过。使用 PG 16.16 真跑，finally 关闭驱动与临时实例，断言目录消失 |
 
 ## 数据库通用化第五轮：逐SQL写差异、契约和迁移设计（2026-12-06）
