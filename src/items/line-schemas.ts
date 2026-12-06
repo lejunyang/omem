@@ -1,7 +1,15 @@
 import { z } from "zod";
+import { CHANGE_TYPES } from "./change-step-store.ts";
 
 /** What the tools of work lines take (items/lines.ts); kept apart so agents/tools.ts reads them without loading the lines module. */
 export const NEXT_KINDS = ["read", "test", "code", "ask", "data"] as const;
+
+/** What a person on a shared line cares about (items/people.ts Focus): change types, words a change mentions, a sentence. */
+export const focusSchema = z.object({
+  types: z.array(z.enum(CHANGE_TYPES)).max(11).default([]).describe("变化的种类：scope 范围 / decision 决定 / deadline 时间 / blocker 阻塞 / info 其他 / stage 阶段 / result 结果 / owner 负责人 / resolved 风险解除 / todo 待办 / question 问题"),
+  words: z.array(z.string().trim().min(1).max(12)).max(8).default([]).describe("变化里提到就算的词，如 提测、缺陷、发布"),
+  note: z.string().trim().max(120).default("").describe("一句话说明他关心什么"),
+});
 
 /** `submit_line_state`: where a line stands as of today, and at most three next steps. */
 export const lineStateSchema = z.object({
@@ -30,7 +38,13 @@ export const lineStateSchema = z.object({
     days: z.number().int().min(1).max(365).optional().describe("watching 时建议观察几天（宿主最多按 60 天算）"),
   }).optional().describe("这条线到了哪一段（没把握就不填）：宿主按把握决定进入观察、结束，拿不准的问本人一次"),
   summary: z.string().trim().min(1).max(4000).optional().describe("只在给结束的线写收尾时填：做成了什么、关键决定、上线后数字怎么样、还剩什么"),
+  for_people: z.array(z.object({
+    user_id: z.string().trim().min(1).max(100).describe("任务“跟进人”里列出的 user_id"),
+    text: z.string().trim().min(1).max(120).describe("一句“和你有关的”：按他的角色和关注点，只用他能看到的事项和这条线的材料写"),
+    focus: focusSchema.optional().describe("只在他还没设关注点时填：按他的角色提议他关心哪些变化"),
+  })).max(12).default([]).describe("只有共同的线（任务里有“跟进人”）才交：每个跟进人一句；和上次写给他的一样就不交他那一项"),
 });
+
 
 /** `propose_lines`: the lines the nightly work-state sees the owner pushing on; a new one becomes a line the assistant keeps by itself. */
 export const proposeSchema = z.object({

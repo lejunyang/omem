@@ -2,12 +2,13 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { accessibleSpaces } from "../core/users.ts";
 import { HttpError, now } from "../core/util.ts";
+import { mayFollow, sharedLine } from "./people.ts";
 import { addItemEvent, getItem, isClosed } from "./store.ts";
 
 /**
  * Items hang under one another (docs/v2/status.md “工作线”): requirements, defects and reviews under a work line
  * (kind `line`), a defect under the requirement it belongs to. Three levels at most, one person's own
- * items, the parent in a space its person may read. What a line shows (its timeline, its 关注's groups,
+ * items (a shared line, items/people.ts, takes anyone's who may be on it), the parent in a space its person may read. What a line shows (its timeline, its 关注's groups,
  * its state) is the line together with everything under it.
  */
 export const MAX_DEPTH = 3;
@@ -86,7 +87,8 @@ export function checkParent(app: App, id: string, parent: string) {
   const item = getItem(app, id);
   if (parent === id) throw new HttpError(400, "事项不能挂在自己下面");
   const p = getItem(app, parent);
-  if (p.userId !== item.userId) throw new HttpError(403, "只能挂到同一个人的事项下面");
+  // A shared line (items/people.ts) takes the items of anyone who may be on it, right under it; they stay theirs.
+  if (p.userId !== item.userId && !(sharedLine(app, p.id) && mayFollow(app, item.userId, p))) throw new HttpError(403, "只能挂到同一个人的事项下面（共同的线除外）");
   const allowed = accessibleSpaces(app, item.userId);
   if (allowed && !allowed.includes(p.spaceId)) throw new HttpError(403, `不能访问空间 ${p.spaceId}`);
   const above = ancestorIds(app, parent);

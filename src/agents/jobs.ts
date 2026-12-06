@@ -1089,7 +1089,9 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   // A group several people here are in, or a document several can read, read once for all of them
   // (readOnce): who they are and their items tied to it, for what is theirs (items/read-for.ts).
   const groupNote = (await import("../items/read-for.ts")).readForTask(ctx.app, user, groupUsers ?? {});
-  const task = `新进入的材料：\n${lines.join("\n")}${noteText}${whoNote}${groupNote}${mentions}${outsideNote}${chatsBefore}${judging.section}${known}${lessons ? `\n\n${lessons}` : ""}`;
+  // Shared lines already on this material (items/shared-lines.ts): what is theirs goes on them, not into another line.
+  const sharedNote = (await import("../items/shared-lines.ts")).sharedLinesTask(ctx.app, user, sourceIds, groupUsers ?? {});
+  const task = `新进入的材料：\n${lines.join("\n")}${noteText}${whoNote}${groupNote}${sharedNote}${mentions}${outsideNote}${chatsBefore}${judging.section}${known}${lessons ? `\n\n${lessons}` : ""}`;
   // Comparison: the same material through other backends/models; their writes are only recorded.
   for (const c of ctx.app.config.memory.compare)
     createRun(ctx.app, {
@@ -1761,6 +1763,8 @@ registerHandler("heartbeat", async (ctx) => {
     await data.collectDue(app);
     // Where each line stands (channels/listen-assist.ts), and once a day one card with their next steps (items/lines.ts).
     await (await import("../channels/listen-assist.ts")).assistDue(app);
+    // Shared lines (items/shared-lines.ts): the same matter kept in someone's own space goes onto its line, and each line's new changes go to its people by what they care about.
+    try { await (await import("../items/shared-lines.ts")).sharedLinesDue(app); } catch (e) { console.warn(`[omem] 共同的线：${(e as Error).message}`); }
     // With 今天 on (items/today.ts) the next steps go on its morning card instead of a card of their own.
     await (await import("../items/today.ts")).morningDue(app);
     // Lines that look done go into 观察 without a question; watched ones past their window end by themselves (items/lifecycle.ts).
