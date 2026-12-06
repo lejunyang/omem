@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { get, post } from "../api";
+import { post } from "../api";
 import Skeleton from "../components/Skeleton.vue";
 import UiCheckbox from "../components/UiCheckbox.vue";
 import UiSegmented from "../components/UiSegmented.vue";
@@ -25,7 +25,7 @@ type ActionMessage = {
 type Sdk = { config: (o: Record<string, unknown>) => void; error?: (fn: (e: unknown) => void) => void };
 type Tt = { getBlockActionSourceDetail?: (o: { triggerCode: string; success: (r: { content?: { messages?: ActionMessage[] } }) => void; fail: (e: Record<string, unknown>) => void }) => void };
 type Done = { chatId: string; chatName: string | null; link: string; attachments: number; problems: string[] };
-type Source = { kind: "group" | "topic" | "p2p" | null; name: string | null; botIn: boolean; canHere: boolean; why: string | null; botOpenId: string | null };
+type Source = { kind: "group" | "topic" | "p2p" | null; name: string | null; botIn: boolean; canHere: boolean; why: string | null; botOpenId: string | null; authorize?: string | null };
 type Deliver = "dm" | "group" | "here";
 
 const loading = ref(true);
@@ -36,7 +36,6 @@ const deliver = ref<Deliver>("dm");
 const source = ref<Source | null>(null);
 const groupName = ref("");
 const inviteSenders = ref(false);
-const owner = ref(false);
 const sending = ref(false);
 const done = ref<Done | null>(null);
 /** Where the answer went, as the done note says it. */
@@ -59,6 +58,11 @@ const options = computed(() => [
   { value: "group" as Deliver, label: "新建跟踪群" },
 ]);
 /** Who the answer in the group quotes: the newest picked message that still exists. */
+// The main web app lives at the root; a link without a configured web address is only its hash route.
+const authorizeHref = computed(() => {
+  const a = source.value?.authorize;
+  return !a ? null : a.startsWith("#/") ? `/${a}` : a;
+});
 const quoted = computed(() => [...messages.value].filter((m) => m.openMessageId && m.status !== false).sort((a, b) => (a.createTime ?? 0) - (b.createTime ?? 0)).pop());
 
 function triggerCode(): string | null {
@@ -124,10 +128,9 @@ async function load() {
   loading.value = true;
   problem.value = "";
   try {
-    const [got, session] = await Promise.all([fetchMessages(), get<{ user: { id: string } | null }>("/api/auth/session")]);
+    const got = await fetchMessages();
     if (!got.length) throw new Error("飞书没给任何消息");
     messages.value = got;
-    owner.value = session.user?.id === "owner";
     void loadSource(got);
   } catch (e) {
     problem.value = (e as Error).message;
@@ -184,7 +187,7 @@ async function submit() {
       messages: messages.value,
       instruction: instruction.value.trim(),
       deliver: deliver.value,
-      ...(deliver.value === "group" ? { ...(groupName.value.trim() ? { groupName: groupName.value.trim() } : {}), inviteSenders: owner.value && inviteSenders.value } : {}),
+      ...(deliver.value === "group" ? { ...(groupName.value.trim() ? { groupName: groupName.value.trim() } : {}), inviteSenders: inviteSenders.value } : {}),
     });
   } catch (e) {
     problem.value = (e as Error).message;
@@ -244,13 +247,15 @@ onMounted(load);
         <p v-if="deliver === 'here'" class="muted small">
           {{ source?.botIn ? "" : "机器人还不在这个群：交出时用你的身份把它拉进来。" }}回答会引用最后那条消息{{ quoted?.sender?.name ? `（${quoted.sender.name}发的）` : "" }}回在群里，群里的人都看得到；你写的这句要求他们看不到。
         </p>
-        <p v-else-if="source && !source.canHere && source.why && source.kind !== 'p2p'" class="muted small">没有“当前群聊”：{{ source.why }}。</p>
+        <p v-else-if="source && !source.canHere && source.why && source.kind !== 'p2p'" class="muted small">
+          没有“当前群聊”：{{ source.why }}。<a v-if="authorizeHref" :href="authorizeHref" target="_blank" rel="noopener">去授权</a>
+        </p>
         <template v-if="deliver === 'group'">
           <label class="field">
             <span>群名</span>
             <input v-model="groupName" class="input" maxlength="60" :placeholder="`跟进：${instruction.trim().slice(0, 20) || '…'}`" />
           </label>
-          <UiCheckbox v-if="owner && senders.length" v-model="inviteSenders">把发送人也拉进群（{{ senders.join("、") }}）</UiCheckbox>
+          <UiCheckbox v-if="senders.length" v-model="inviteSenders">把发送人也拉进群（{{ senders.join("、") }}）</UiCheckbox>
           <p class="muted small">机器人建群，群主是你。之后这件事在群里接着说。</p>
         </template>
       </section>
