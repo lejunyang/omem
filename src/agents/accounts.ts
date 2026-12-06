@@ -387,8 +387,25 @@ export const memberAccountChoice = Symbol("memberAccountChoice");
 export class MemberOwnerQuotaChanged extends Error {}
 export type MemberAccountUse = "own" | "owner" | "shared";
 type MemberAccountChoice = { holder: string; reason: string; ownerPressure?: string; use?: MemberAccountUse };
-type AccountPlan<P> = { kind: "ready"; profile: P; reason?: string } | { kind: "blocked"; reason: string } |
+export type AccountPlan<P> = { kind: "ready"; profile: P; reason?: string } | { kind: "blocked"; reason: string } |
   { kind: "login"; entry: AccountEntry; reason: string };
+
+/**
+ * Whose AI a member's run uses, as the owner's “账号来源” name it (`members.assist`, items/member-routine.ts):
+ * `own` their own login (or their own Doubao authorization), `shared` a backend nobody logs in to per person,
+ * `owner` the owner's login on a backend people log in to. Null: someone else's lent login.
+ */
+export function memberAccountUseOf(app: App, userId: string, p: AgentProfile): MemberAccountUse | null {
+  const chosen = selectedMemberAccount(p)?.use;
+  if (chosen) return chosen;
+  if (p.transport === "doubao") return "own";
+  if (!accountEntryFor(app, p)) return "shared";
+  const lent = selectedCredential(p);
+  if (lent) return lent.holder === OWNER ? "owner" : lent.holder === userId ? "own" : null;
+  const account = accountOf(p);
+  if (account) return account.userId === userId && !account.borrowed ? "own" : null;
+  return "owner";
+}
 
 /** Resolve before checking capacity. The owner's spent marks must not hide a member's own account. */
 export function memberAccountPlan<P extends AgentProfile>(app: App, userId: string, p: P, ownOnly = false, waitForLogin = false, use: MemberAccountUse | undefined = selectedMemberAccount(p)?.use): AccountPlan<P> {

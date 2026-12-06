@@ -80,7 +80,7 @@ const ownLines = computed(() => (data.value?.lines ?? []).filter((l) => l.mine).
 const routineNote = computed(() => {
   const r = data.value?.routine;
   if (!shared.value || !r || r.ready || !ownLines.value) return "";
-  return r.on ? `你的线没有每天整理：${r.reason ?? "没有可用的 AI 账号"}` : "你的线不会每天自动整理现状和下一步，在账号页打开，用你自己的 AI 账号跑";
+  return r.on ? `你的线今天没有自动推进：${r.reason ?? "没有可用的 AI 账号"}` : "你的线不会每天自动整理现状和下一步；要开得由本人在 设置 → 成员 里打开";
 });
 /** 今天 split into its title line and the rest. */
 const todayText = computed(() => {
@@ -297,7 +297,7 @@ async function ask(text = question.value) {
         <template v-if="view === 'lines'">
           <Skeleton v-if="!data && !error" variant="cards" :rows="3" />
           <template v-else-if="data">
-            <p v-if="routineNote" class="small muted routine">{{ routineNote }} · <router-link to="/account">去设置</router-link></p>
+            <p v-if="routineNote" class="small muted routine">{{ routineNote }} · <router-link to="/account">在账号页看</router-link></p>
             <div v-if="!data.lines.length && shared" class="card pad empty-lines">
               <strong>还没有你能看的工作线</strong>
               <p class="muted small">{{ canMake ? "你能读的空间里有了工作线，或你把自己的事项建成线以后，会出现在这里。" : "你能读的空间里有了工作线以后，会出现在这里。" }}</p>

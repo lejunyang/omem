@@ -6,6 +6,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { HttpError, json, newId, now } from "../core/util.ts";
 import { captureSpace } from "../core/capture-space.ts";
+import { OWNER } from "../core/users.ts";
 import { addMessage, chatSettings, createThread, findThread, setChatSettings, updateThread, type WatchBrief, type WatchRule } from "../agents/threads.ts";
 import { findAgentSpec } from "../agents/specs.ts";
 
@@ -335,15 +336,18 @@ export function saveContext(app: App, input: ContextInput, chatName: (chatId: st
   const spaceId = input.spaceId === undefined ? (prev?.spaceId ?? null) : input.spaceId;
   const expiresAt = input.expiresAt === undefined ? (prev?.expiresAt ?? null) : input.expiresAt;
   const status = input.status ?? prev?.status ?? "active";
+  const itemId = input.itemId ?? prev?.itemId ?? null;
+  // A matter's 关注 is the person's whose matter it is (a member's line too); the others keep theirs.
+  const userId = kind === "item" && itemId ? one<{ u: string }>(app.db, "select coalesce(user_id, 'owner') u from items where id = ?", itemId)?.u ?? prev?.userId ?? OWNER : prev?.userId ?? OWNER;
   withinTx(app.db, () => {
     run(
       app.db,
-      `insert into listen_contexts(id,kind,name,chats,item_id,spec,space_id,conversation_id,settings,status,expires_at,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?)
+      `insert into listen_contexts(id,kind,name,chats,item_id,spec,space_id,conversation_id,settings,status,expires_at,created_at,updated_at,user_id) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        on conflict(id) do update set name = excluded.name, chats = excluded.chats, item_id = excluded.item_id, spec = excluded.spec, space_id = excluded.space_id,
          conversation_id = coalesce(excluded.conversation_id, listen_contexts.conversation_id), settings = excluded.settings, status = excluded.status,
-         expires_at = excluded.expires_at, updated_at = excluded.updated_at`,
-      id, kind, name, JSON.stringify(chats), input.itemId ?? prev?.itemId ?? null, spec, spaceId, input.conversationId ?? prev?.conversationId ?? null,
-      JSON.stringify(stored), status, expiresAt, prev?.createdAt ?? at, at,
+         expires_at = excluded.expires_at, updated_at = excluded.updated_at, user_id = excluded.user_id`,
+      id, kind, name, JSON.stringify(chats), itemId, spec, spaceId, input.conversationId ?? prev?.conversationId ?? null,
+      JSON.stringify(stored), status, expiresAt, prev?.createdAt ?? at, at, userId,
     );
   });
   const ctx = getContext(app, id)!;

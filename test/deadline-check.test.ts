@@ -159,7 +159,7 @@ describe("临期预查", () => {
     // Only she may continue from it.
     await expect(answerAsk(app, card.id, { by: "owner", choice: 0 })).rejects.toThrow();
     // The owner turns her on: the next card goes out as usual.
-    app.config.notify.itemPush.people.ann = true;
+    app.config.members.assist.people.ann = { push: true };
     const other = make({ userId: "ann", spaceId: personalSpaceId("ann"), title: "核对项目 B 的材料" });
     run(app.db, "update runs set status='done' where id=?", job.id);
     const second = queueDeadlineCheck(app, now)!;
