@@ -9,7 +9,7 @@ export const sectionNames = {
 export type Section = keyof typeof sectionNames;
 export const sections = Object.keys(sectionNames) as Section[];
 export const settingSections = {
-  host: "system", port: "system", token: "security", webUrl: "channels", https: "system",
+  host: "system", port: "system", database: "system", token: "security", webUrl: "channels", https: "system",
   browserBridge: "channels", plugins: "ai", remoteGrants: "channels", shares: "channels", auth: "members", timezone: "assistant",
   language: "system", concurrency: "ai", interactiveConcurrency: "ai", dream: "assistant", sessions: "ai",
   agents: "ai", review: "assistant", approvals: "security", asks: "assistant", archive: "knowledge",
@@ -33,6 +33,7 @@ export const sectionByPath: Record<string, Section> = {
 
 // Identity, credentials, command execution and network destinations stay under the owner's control.
 export const ownerControls: Record<string, string[]> = {
+  "database": [],
   "web": ["GET /api/web/settings", "PUT /api/web/settings", "PUT /api/web/providers/:id/key", "POST /api/web/providers/:id/test"],
   "plugins.telemetry": ["PUT /api/plugins/:id/telemetry"],
   "workHours": ["PUT /api/work-hours", "POST /api/work-hours/refresh"],

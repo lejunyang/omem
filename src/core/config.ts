@@ -1,5 +1,6 @@
 import { telemetryGrant } from "../plugins/telemetry-schema.ts";
 import { markSecretsChanged } from "./secret-revision.ts";
+import { databaseSchema, databaseSelection } from "./sql-driver/config.ts";
 import { jsonPathPattern } from "./json-path.ts";
 import { classSchema, emptyGroups, groupsSchema, policySchema } from "./ai-policy-schema.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -595,6 +596,7 @@ export const pairingSchema = z.object({
 });
 
 export const configSchema = z.object({
+  database: databaseSchema,
   web: z.object({ search: webSearchSchema.default(() => webSearchSchema.parse({})) }).default(() => ({ search: webSearchSchema.parse({}) })),
   browserBridge: z.object({ timeoutSeconds: z.number().int().min(1).max(600).default(120) }).default({ timeoutSeconds: 120 }),
   /**
@@ -1966,6 +1968,7 @@ export function loadConfig(home = omemHome()): Config {
   const config = configSchema.parse(raw);
   config.ai.decision.thresholds ??= decisionThresholdDefaults();
   if (process.env.OMEM_PORT) config.port = Number(process.env.OMEM_PORT);
+  config.database = databaseSelection(config.database);
   loadedAs.set(resolve(home), structuredClone(config));
   return config;
 }
