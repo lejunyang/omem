@@ -286,7 +286,7 @@ watch(() => props.designId, () => {
           <span class="badge" :class="STATUS_CLS[detail.status]">{{ statusText(detail) }}</span>
           <UiSelect v-if="detail.revisions.length > 1" v-model="shownRevision" size="sm" width="auto" aria-label="看哪一版" :options="revisionOptions" />
           <span v-else-if="detail.revision" class="muted">第 {{ detail.revision }} 版</span>
-          <CiteMark :counts="holder ? citeMarks[holder] : null" still />
+          <CiteMark :counts="holder ? citeMarks[holder] : null" :holder="holder" />
           <span class="muted">{{ spaceName(detail.spaceId) }} · {{ relTime(detail.updatedAt) }}更新</span>
           <button v-if="detail.origin === 'external' && detail.status === 'assessed' && current" class="lnk" :disabled="working" @click="reassess">重新评估</button>
         </div>
