@@ -8,12 +8,15 @@ import type { App } from "../core/app.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { launchedGuarded } from "./browser-guard.ts";
-import { attachAgentPage, closeSession } from "./sessions.ts";
+import { closeBrowserAt } from "./profiles.ts";
+import { attachAgentPage, closeSession, releaseAgentBrowser } from "./sessions.ts";
 
 /** Read Chrome's announcement from the profile chosen by the host for this run.
  * Verify the live target's own launch directory over CDP before attaching assist. */
 export async function registerAgentBrowser(app: App, opts: {
   viewer?: DesktopViewer; root: string; profile: string; pageId: string; userId: string; runId: string; spaceId: string;
+  /** Called back when the run (its tool token) ends. */
+  onRunEnd?: (release: () => void) => () => void;
 }) {
   const dir = join(opts.root, opts.profile);
   const file = join(dir, "DevToolsActivePort");
@@ -67,6 +70,12 @@ export async function registerAgentBrowser(app: App, opts: {
       if (socket.readyState !== WebSocket.OPEN) {
         await closeSession(app, session.id);
         throw new HttpError(409, "浏览器页面已经关闭");
+      }
+      // A browser on this machine stays after the run unless closed: close it when the run ends (a sandboxed
+      // run's executor closes its own, desktop-executor.ts).
+      if (!opts.viewer && opts.onRunEnd) {
+        const id = session.id;
+        opts.onRunEnd(() => releaseAgentBrowser(app, id, () => closeBrowserAt(port)));
       }
       addRunEvent(app, opts.runId, "status", { text: "已打开远程浏览器", sessionId, link: `#/remote/${sessionId}` });
     }
