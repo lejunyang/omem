@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { translate, tokenize, RULES } from "../src/core/sql-dialect/index.ts";
 const tables = [{ name: "things", columns: ["id", "label", "count"], primaryKey: ["id"], uniqueKeys: [], rowid: "rowid", columnTypes: { id: "bigint", count: "bigint", label: "text" } }];
 const examples: Record<string, string> = {
+  'cast-integer': 'select cast(label as integer) n from things',
+  'recursive-terms': 'with recursive t(id) as (select 1 union select 2 union select r.id from t cross join things r on r.id=t.id) select id from t',
+  'update-ignore': 'update or ignore things set label=? where label=?',
   "output-star": "select * from things", "output-expression": "select count(*) from things", "output-alias": "select id runId from things",
   "integer-predicate": "select 1 where 1", typeof: "select typeof(label) from things", miss_knowledge_query: "select miss_knowledge_query(label) from things",
   parameters: "select ?", "insert-ignore": "insert or ignore into things(id) values (?)",
@@ -34,6 +37,9 @@ const examples: Record<string, string> = {
   division: "select id / 2 from things", concat: "select id || label from things", "coalesce-types": "select coalesce(id,'') from things",
 };
 const expectedSql: Record<string, string> = {
+  'cast-integer': 'select cast(label as bigint) "n" from things',
+  'recursive-terms': 'with recursive t("id") as ((select 1 as "1"  union  select 2 as "2" ) union  select r.id from t  join things r on r.id=t.id) select id from t',
+  'update-ignore': 'update things set label=$1 where label=$2',
   "output-star": 'select "things"."id", "things"."label", "things"."count" from things',
   "output-expression": 'select count(*) as "count(*)" from things',
   "output-alias": 'select id "runId" from things',
@@ -66,7 +72,7 @@ const expectedSql: Record<string, string> = {
   "indexed-by": "select \"things\".\"id\", \"things\".\"label\", \"things\".\"count\" from things   ",
   "is-parameter": "select \"things\".\"id\", \"things\".\"label\", \"things\".\"count\" from things where label is distinct from  $1",
   "strftime": "select floor(extract(epoch from current_timestamp))::bigint::text as \"strftime('%s','now')\"",
-  "julianday": "select (extract(epoch from current_timestamp) / 86400.0 + 2440587.5) as \"julianday('now')\"",
+  "julianday": "select ((round(extract(epoch from current_timestamp) * 1000) + 210866760000000)::double precision / 86400000.0) as \"julianday('now')\"",
   "unixepoch": "select floor(extract(epoch from current_timestamp))::bigint as \"unixepoch('now')\"",
   "datetime": "select to_char((current_timestamp + interval '-1 day') at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS') as \"datetime('now','-1 day')\"",
   "date": "select to_char(current_timestamp at time zone 'UTC', 'YYYY-MM-DD') as \"date('now')\"",
