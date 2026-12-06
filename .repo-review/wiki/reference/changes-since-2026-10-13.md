@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：飞书网页应用不带路径打开时直接进首页
+
+`web/src/lark/LarkHome.vue` 不再显示“从卡片进来”的说明页：`/lark/` 登录完（`LarkApp` 的免登不变）就 `location.replace` 到主站同一路径，没有路径时是首页 `/#/`。同源的会话 cookie 直接可用，不再登录一次。消息快捷操作的调研和方案在 `docs/v2/lark-message-action.md`，还没实现。
+
 ## 2026-12-06：四类全文检索统一到 TextIndex，SQLite 行为保持不变
 
 - **索引入口**：从 `src/search/text-index.ts` 读起。14处写语句、七查询点和三张行号映射收在 `src/search/sqlite-text-index.ts`，保存、删除、重定向和pull仍沿原调用时机。
