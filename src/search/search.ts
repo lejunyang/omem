@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
-import { matchQuery, terms } from "./tokenize.ts";
+import { queryTerms, terms } from "./tokenize.ts";
 import { matchedAsk } from "./asks.ts";
 import { askVectorMatches } from "./ask-vectors.ts";
 import { embedQuery, embeddingSpaces, vectorSearch } from "./embeddings.ts";
@@ -9,6 +9,7 @@ import { rerankScores } from "./rerank.ts";
 import { countNoteHits, LEVEL_WEIGHT, levelSql, noteFactor, notesOf, notesOn, noteText, type Level, type SourceNote } from "../sources/attention.ts";
 import { citeBoost, citeCounts } from "../sources/cites.ts";
 import { catalog, sourcesUnder } from "../sources/catalog.ts";
+import { queryText } from "./text-index.ts";
 import { searchRows } from "./read-process.ts";
 import { traceSearch } from "./trace.ts";
 
@@ -296,7 +297,8 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const pool = Math.max(60, limit * 4);
   const types = new Set<HitType>(opts.types ?? ["chunk", "page", "memory", "symbol", "requirement"]);
   const lists: Ranked[][] = [];
-  const match = matchQuery(query);
+  const searchTerms = queryTerms(query);
+  const match = searchTerms.length > 0;
 
   const route = { fts: true, vector: true, symbol: true, ...opts.routes };
   // A folder of the catalog: its sources only.
@@ -304,23 +306,9 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   if (underIds) for (const t of ["page", "memory", "requirement"] as const) types.delete(t);
   const plugins = opts.routes?.plugins !== false && app.config.search.retrievers.length ? retrieve(app, query, opts, types, excluded) : null;
   const inUnder = underIds ? new Set(underIds) : null;
-  const underSql = underIds ? " and c.source_id in (select value from json_each(?))" : "";
   const underParams = underIds ? [JSON.stringify(underIds)] : [];
   if (match && types.has("chunk") && route.fts) {
-    const sf = spaceFilter("c.space_id", opts.spaces, ov.exclude);
-    const kinds = opts.sourceKinds?.length ? ` and s.kind in (${opts.sourceKinds.map(() => "?").join(",")})` : "";
-    const rows = await searchRows<ChunkRow>(
-      app, "fts",
-      `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, ${levelSql()} attention, s.hash
-       from chunks_fts f join chunks c on c.id = f.rowid join sources s on s.id = c.source_id
-       where chunks_fts match ? ${sf.sql} ${kinds}${underSql} and s.deleted_at is null ${opts.includeIgnored ? "" : `and coalesce(${levelSql()}, '') != 'ignore'`}
-       order by bm25(chunks_fts, 4.0, 1.0) limit ?`,
-      match,
-      ...sf.params,
-      ...(opts.sourceKinds ?? []),
-      ...underParams,
-      pool,
-    );
+    const rows = (await queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceKinds: opts.sourceKinds, sourceIds: underIds ?? undefined, includeIgnored: opts.includeIgnored } })).map(r => r.data);
     lists.push(
       rows.map((r, i) => ({
         key: `chunk:${r.id}`,
@@ -369,15 +357,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   }
 
   if (match && types.has("page")) {
-    const sf = spaceFilter("p.space_id", opts.spaces);
-    const rows = await searchRows<PageRow>(
-      app, "pages",
-      `select p.id, p.space_id, p.slug, p.title, p.summary, p.body, p.asks from pages_fts f join page_rowids r on r.rowid = f.rowid join pages p on p.id = r.page_id
-       where pages_fts match ? ${sf.sql} order by bm25(pages_fts, 4.0, 1.0) limit ?`,
-      match,
-      ...sf.params,
-      pool,
-    );
+    const rows = (await queryText(app, "pages", "page", { terms: searchTerms, spaces: opts.spaces, limit: pool })).map(r => r.data);
     lists.push(
       rows.map((r, i) => ({
         key: `page:${r.id}`,
@@ -390,15 +370,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
 
   // Requirement points (items/requirements.ts): the title is the path in the tree; test points are not indexed.
   if (match && types.has("requirement")) {
-    const sf = spaceFilter("q.space_id", opts.spaces);
-    const rows = await searchRows<{ id: string; space_id: string; kind: string; title: string; body: string; acceptance: string }>(
-      app, "requirements",
-      `select q.id, q.space_id, q.kind, q.title, q.body, q.acceptance from reqs_fts f join req_rowids r on r.rowid = f.rowid join req_nodes q on q.id = r.node_id
-       where reqs_fts match ? and q.status = 'active' ${sf.sql} order by bm25(reqs_fts, 3.0, 1.0) limit ?`,
-      match,
-      ...sf.params,
-      pool,
-    );
+    const rows = (await queryText(app, "requirements", "requirement", { terms: searchTerms, spaces: opts.spaces, limit: pool })).map(r => r.data);
     lists.push(
       rows.map((r, i) => ({
         key: `requirement:${r.id}`,
@@ -410,16 +382,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   }
 
   if (match && types.has("memory")) {
-    const sf = spaceFilter("m.space_id", opts.spaces);
-    const status = opts.includeHistory ? "" : " and m.status = 'active'";
-    const rows = await searchRows<MemoryRow>(
-      app, "memories",
-      `select m.id, m.space_id, m.kind, m.subject, m.content, m.status, m.asks from memories_fts f join memory_rowids r on r.rowid = f.rowid join memories m on m.id = r.memory_id
-       where memories_fts match ? ${sf.sql} ${status} order by bm25(memories_fts, 2.0, 1.0) limit ?`,
-      match,
-      ...sf.params,
-      pool,
-    );
+    const rows = (await queryText(app, "memories", "memory", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { includeHistory: opts.includeHistory } })).map(r => r.data);
     lists.push(
       rows.map((r, i) => ({
         key: `memory:${r.id}`,

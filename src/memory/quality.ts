@@ -1,7 +1,8 @@
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { json, newId, now } from "../core/util.ts";
-import { matchQuery } from "../search/tokenize.ts";
+import { queryTerms } from "../search/tokenize.ts";
+import { textIndex } from "../search/text-index.ts";
 import { getMemory, type Memory, type MemoryKind } from "./store.ts";
 
 /**
@@ -137,16 +138,10 @@ export function checkMemory(app: App, m: CheckInput): MemoryProblem[] {
 
 /** Active memories in these spaces at least `threshold` alike, most alike first. */
 function nearDuplicate(app: App, spaceIds: string[], content: string, subject: string | undefined, replacing: string | undefined, threshold: number, ignoreRunId: string | null) {
-  const match = matchQuery(`${subject ?? ""} ${content}`);
-  if (!match || !spaceIds.length) return [];
-  const rows = all<{ id: string; space_id: string; content: string }>(
-    app.db,
-    `select m.id, m.space_id, m.content from memories_fts f join memory_rowids r on r.rowid = f.rowid join memories m on m.id = r.memory_id
-     where memories_fts match ? and m.space_id in (${spaceIds.map(() => "?").join(",")}) and m.status = 'active' and coalesce(m.run_id, '') != ? order by bm25(memories_fts, 2.0, 1.0) limit ${8 * spaceIds.length}`,
-    match,
-    ...spaceIds,
-    ignoreRunId ?? "\u0000",
-  );
+  const terms = queryTerms(`${subject ?? ""} ${content}`);
+  if (!terms.length || !spaceIds.length) return [];
+  const rows = textIndex(app).query("memory", { terms, spaces: spaceIds, limit: 8 * spaceIds.length, visibility: { ignoreRunId: ignoreRunId ?? "\u0000" } })
+    .map(({ data: { id, space_id, content } }) => ({ id, space_id, content }));
   return rows
     .filter((r) => r.id !== replacing)
     .map((r) => ({ ...r, score: similarity(content, r.content) }))

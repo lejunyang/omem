@@ -4,9 +4,10 @@ import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { OWNER, scopeFor, userName } from "../core/users.ts";
 import { CONVERSATION_TITLE_MAX, HttpError, json, localStamp, truncate } from "../core/util.ts";
-import { matchQuery, terms } from "../search/tokenize.ts";
+import { queryTerms, terms } from "../search/tokenize.ts";
+import { textIndex } from "../search/text-index.ts";
 import { checkSlug } from "../wiki/store.ts";
-import { asOfContent, memoryWhere } from "./replay-view.ts";
+import { asOfContent } from "./replay-view.ts";
 import { callList, callPreview } from "./run-calls.ts";
 import { caseQuestions } from "../evals/turns.ts";
 import { loadSkillGroups, skillEnabled } from "./skill-groups.ts";
@@ -116,24 +117,15 @@ function turnEvidence(app: App, t: Turn) {
 
 /** Local search so the original conclusion is not sent to a retriever just to assemble the review. */
 function missedKnowledge(app: App, query: string, asOf: string, spaces: string[] | null, evidence: ReturnType<typeof turnEvidence>[]) {
-  const match = matchQuery(query);
-  if (!match || spaces?.length === 0) return [];
-  const scope = (alias: string) => spaces ? `and ${alias}.space_id in (select value from json_each(?))` : "";
-  const params = spaces ? [JSON.stringify(spaces)] : [];
-  const memory = memoryWhere({ asOf });
-  const ids = (field: "memories" | "pages") => JSON.stringify([...new Set(evidence.flatMap(e => [...e[field]]))]);
-  const memories = all<{ id: string; space_id: string; content: string }>(app.db,
-    `select m.id, m.space_id, m.content from memories_fts f join memory_rowids r on r.rowid = f.rowid join memories m on m.id = r.memory_id
-     where memories_fts match ? ${scope("m")} and ${memory.sql} and m.id not in (select value from json_each(?))
-     order by bm25(memories_fts, 2.0, 1.0) limit 4`, match, ...params, ...memory.params, ids("memories"));
-  const pages = all<{ id: string; title: string; summary: string }>(app.db,
-    `select p.id, p.title, p.summary from pages_fts f join page_rowids r on r.rowid = f.rowid join pages p on p.id = r.page_id
-     where pages_fts match ? ${scope("p")} and p.updated_at <= ? and p.id not in (select value from json_each(?))
-     order by bm25(pages_fts, 4.0, 1.0) limit 4`, match, ...params, asOf, ids("pages"));
+  const searchTerms = queryTerms(query);
+  if (!searchTerms.length || spaces?.length === 0) return [];
+  const ids = (field: "memories" | "pages") => [...new Set(evidence.flatMap(e => [...e[field]]))];
+  const memories = textIndex(app).query("memory", { terms: searchTerms, spaces: spaces ?? undefined, limit: 4, visibility: { asOf, excludeIds: ids("memories") } }).map(r => r.data);
+  const pages = textIndex(app).query("page", { terms: searchTerms, spaces: spaces ?? undefined, limit: 4, visibility: { asOf, excludeIds: ids("pages") } }).map(r => r.data);
   const seen = new Set(evidence.flatMap(e => [...e.skills, ...e.suggested]));
-  const queryTerms = new Set([...match.matchAll(/"([^"]+)"/g)].map(m => m[1]));
+  const matchingTerms = new Set(searchTerms);
   const groups = loadSkillGroups(app);
-  const overlap = (s: string) => [...new Set(terms(s))].filter(t => queryTerms.has(t)).length;
+  const overlap = (s: string) => [...new Set(terms(s))].filter(t => matchingTerms.has(t)).length;
   const skills = spaces && !spaces.includes("personal") ? [] : listSkills(app, { exclude: seen }).filter(s => {
     if (!skillEnabled(groups, s.name) || !skillUsable(app, s)) return false;
     // The editable library exposes only today's skill file. If it changed later, don't present it as evidence.
