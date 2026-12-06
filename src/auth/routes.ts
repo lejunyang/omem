@@ -244,6 +244,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/ask": cap("ask.send", "global"),
   "POST /api/lark/jsapi-sign": "self",
   "POST /api/lark/message-action": cap("ask.send", "global"),
+  "POST /api/lark/message-action/source": cap("ask.send", "global"),
   "POST /api/ask/attachments": cap("ask.send", "global"),
   // voice (core/voice.ts): one's own conversations; tools run in the spaces the user can read
   "GET /api/voice": "self",

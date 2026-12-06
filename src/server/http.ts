@@ -3521,6 +3521,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const b = q(z.object({ url: z.string().min(1).max(4000) }), req.body);
     return (await import("../channels/lark-message-action.ts")).jsapiSignature(app, b.url);
   });
+  // Whether the picked messages are in a group, and whether “当前群聊” can be offered there.
+  server.post("/api/lark/message-action/source", async (req) => {
+    const b = q(z.object({ chatId: z.string().min(1).max(200) }), req.body);
+    return (await import("../channels/lark-message-action.ts")).chatSource(app, who(req), b.chatId);
+  });
   server.post("/api/lark/message-action", async (req) => {
     const message = z.object({
       messageType: z.string().max(40),
@@ -3532,7 +3537,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
       openChatId: z.string().max(200).optional(),
       openMessageId: z.string().max(200).optional(),
     });
-    const b = q(z.object({ messages: z.array(message).min(1).max(20), instruction: z.string().trim().min(1).max(4000), deliver: z.enum(["dm", "group"]), groupName: z.string().max(60).optional(), inviteSenders: z.boolean().optional() }), req.body);
+    const b = q(z.object({ messages: z.array(message).min(1).max(20), instruction: z.string().trim().min(1).max(4000), deliver: z.enum(["dm", "group", "here"]), groupName: z.string().max(60).optional(), inviteSenders: z.boolean().optional() }), req.body);
     return (await import("../channels/lark-message-action.ts")).handleMessageAction(app, who(req), b);
   });
 
