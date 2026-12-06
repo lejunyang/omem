@@ -378,7 +378,14 @@ function rawAt(lines: Lines) {
 /** A cited document: the text before, the cited blocks (highlighted, scrolled to) and after. */
 const docParts = computed(() => (detail.value && hl.value ? citedDocumentParts(detail.value.text, detail.value.lineStart, hl.value.from, hl.value.to) : null));
 const citedEl = ref<HTMLElement>();
-watch(citedEl, (el) => el?.scrollIntoView({ block: "center" }));
+/** The lines an outline jump went to: a laid-out document scrolls to that section without marking it as cited. */
+const outlineJump = ref<string | null>(null);
+const jumpedByOutline = computed(() => !!hl.value && outlineJump.value === `${hl.value.from}-${hl.value.to}`);
+// The cited block stays the same element from one jump to the next: follow the range too.
+watch([citedEl, hl], async () => {
+  await nextTick();
+  citedEl.value?.scrollIntoView({ block: jumpedByOutline.value ? "start" : "center" });
+});
 const outline = computed(() => {
   if (!detail.value) return [];
   const o = detail.value.outline;
@@ -393,7 +400,9 @@ type Relations = {
 const symbol = ref<string | null>(null);
 const relations = ref<Relations | null>(null);
 async function goLine(line: number, end: number, qname?: string) {
-  raw.value = true;
+  // A laid-out document or a chat stays as it is read; code and plain text are already line views.
+  if (!isMarkdown.value && !isChat.value) raw.value = true;
+  outlineJump.value = `${line}-${end}`;
   router.replace({ query: { from: String(line), to: String(end) } });
   if (!qname || !detail.value || detail.value.source.kind !== "code") return;
   symbol.value = qname;
@@ -551,7 +560,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
             <CodeView v-else-if="raw || !isMarkdown" :text="detail.text" :start="detail.lineStart" :path="detail.source.uri" :from="hl?.from" :to="hl?.to" :wrap="isMarkdown || isChat" />
             <div v-else-if="docParts?.cited.trim()" class="card pad doc">
               <Markdown v-if="docParts.before.trim()" :source="docParts.before" :space="detail.source.spaceId" />
-              <div ref="citedEl" class="cited-lines"><Markdown :source="docParts.cited" :space="detail.source.spaceId" /></div>
+              <div ref="citedEl" :class="jumpedByOutline ? 'jumped' : 'cited-lines'"><Markdown :source="docParts.cited" :space="detail.source.spaceId" /></div>
               <Markdown v-if="docParts.after.trim()" :source="docParts.after" :space="detail.source.spaceId" />
             </div>
             <div v-else class="card pad doc"><Markdown :source="detail.text" :space="detail.source.spaceId" /></div>
@@ -778,6 +787,9 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
 }
 .doc {
   max-width: 820px;
+}
+.jumped {
+  scroll-margin-top: 12px;
 }
 .outline {
   width: 220px;
