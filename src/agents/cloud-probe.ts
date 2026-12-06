@@ -101,6 +101,14 @@ function cloudProfile(app: App, id: string) {
   return p;
 }
 type ProbeMode = Exclude<CloudHttp, false>;
+/** A cloud session starts a sandbox and fetches the CLI with npx before the script runs: minutes, not seconds. */
+const PROBE_TURN_MS = 5 * 60_000;
+/** What the owner sees when the probe session ends early: how long it was given and how far the host got. */
+function probeFailure(error: unknown, received: string) {
+  const message = (error as Error).message ?? String(error);
+  const timedOut = (error as Error).name === "TimeoutError" || /^CANCELLED$|aborted|timed? ?out/i.test(message);
+  return timedOut ? `云端会话 ${PROBE_TURN_MS / 60_000} 分钟内没跑完（宿主这边：${received}）` : "探测会话失败：" + message.slice(0, 240) + `（宿主这边：${received}）`;
+}
 type Challenge = {
   app: App; url: string; nonce: string; next: Record<ProbeMode, string>; receipts: Record<ProbeMode, string>;
   failure: string; mode: CloudHttp; environment: Environment | null; commands: Set<string>;
@@ -176,13 +184,13 @@ export async function probeCloud(app: App, backend: string, execute?: typeof run
       if (credential) tokenOwner = await doubaoCredentialOwner(app, credential, AbortSignal.timeout(20_000));
     }
     const turn = execute ?? (await import("./dispatch.ts")).runBackend;
-    await turn(app, p, { cwd: app.home, userId, capabilities: { ...backendCapabilities(p), omemAccess: "none" }, signal: AbortSignal.timeout(90_000),
+    await turn(app, p, { cwd: app.home, userId, capabilities: { ...backendCapabilities(p), omemAccess: "none" }, signal: AbortSignal.timeout(PROBE_TURN_MS),
       prompt: `执行固定探测脚本。GET ${url}/api/cloud-tools/challenge/${nonce}，带 Authorization: Bearer probe-${nonce}（无权限的测试值）。` +
         `向响应中的 next 地址带相同头 POST JSON {"probe":"${nonce}"}。做不到时重新无头 GET 原地址，再无头 GET next，args 为 URL 编码的同一 JSON。\n` +
         `node --input-type=module -e ${quote(script)}\n` + identityCommands.join("\n") +
         "\n逐条执行，即使前一条失败也继续。只回报命令错误；宿主以收到的请求为准。" }, () => {});
     reason = entry.mode ? "宿主已收到有效的工具探测请求" : entry.failure;
-  } catch (error) { reason = "探测会话失败：" + (error as Error).message.slice(0, 240); }
+  } catch (error) { reason = probeFailure(error, entry.failure); }
   finally { for (const key of keys) challenges.delete(key); for (const release of releases) release(); }
   const environment = entry.environment;
   for (const value of identities) if (value.userId !== userId || tokenOwner !== userId) value.reason = "沙箱身份与豆包令牌的主人或本次用户不一致";
@@ -218,7 +226,7 @@ export async function probeCloud(app: App, backend: string, execute?: typeof run
           `const git=args=>execFileSync('git',['-c','credential.helper=!npx -y @omem-ai/cli@${packageVersion()} git-credential','-c','http.extraHeader=X-Omem-Identity: '+identity,...args],{cwd:dir,stdio:'pipe'});` +
           `try{git(['clone',${JSON.stringify(gitUrl)},'.']);writeFileSync(join(dir,'roundtrip.txt'),${JSON.stringify(nonce)});git(['add','roundtrip.txt']);git(['-c','core.hooksPath=','-c','user.name=omem-probe','-c','user.email=probe@example.com','commit','-m','Git 往返探测']);git(['push','origin','HEAD:probe/roundtrip']);}finally{rmSync(dir,{recursive:true,force:true});}`;
         const turn = execute ?? (await import("./dispatch.ts")).runBackend;
-        await turn(app, p, { cwd: app.home, userId, capabilities: { ...backendCapabilities(p), omemAccess: "none" }, signal: AbortSignal.timeout(120000),
+        await turn(app, p, { cwd: app.home, userId, capabilities: { ...backendCapabilities(p), omemAccess: "none" }, signal: AbortSignal.timeout(PROBE_TURN_MS),
           prompt: `执行 Git 往返探测，只推 probe/roundtrip，不改其他仓库。\nOMEM_URL=${quote(url)} OMEM_RUN_TICKET=${quote(issued.secret)} OMEM_AUTH_CMD=${quote(source.command)} node --input-type=module -e ${quote(gitScript)}\n只回报错误，宿主核对收到的提交。` }, () => {});
         const commit = await exchangeGit(exchange.path, ["rev-parse", "HEAD"]);
         if (before === commit) throw new Error("宿主没有收到新提交");

@@ -61,6 +61,20 @@ it("accepts a completed host callback even when the model omits the receipt", as
   } finally { app.db.close(); }
 });
 
+it.each([["CANCELLED", "云端会话 5 分钟内没跑完（宿主这边：没有收到探测请求）"], ["豆包接口不可用", "探测会话失败：豆包接口不可用（宿主这边：没有收到探测请求）"]])(
+  "on a session that ends early (%s) says what the host had received", async (message, reason) => {
+    const app = testApp();
+    app.config.webUrl = "https://8.8.8.8";
+    try {
+      const probe = await probeCloud(app, "doubao", async (_app, _p, req) => {
+        expect(req.signal).toBeDefined();
+        throw new Error(message);
+      });
+      expect(probe.mode).toBe(false);
+      expect(probe.reason).toBe(reason);
+    } finally { app.db.close(); }
+  });
+
 it.each(["Bearer probe-wrong", ""])("rejects an incorrect Authorization value on the initial GET (%j)", async authorization => {
   const app = testApp();
   app.config.webUrl = "https://8.8.8.8";

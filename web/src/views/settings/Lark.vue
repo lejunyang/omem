@@ -36,6 +36,7 @@ type BotCheck = {
   scopes: { missing: string[]; unknown: boolean; link: string | null };
   members?: { missing: string[]; features: string[]; link: string | null };
   docs?: { missing: string[]; link: string | null };
+  doubao?: { missing: string[]; optional: string[]; link: string | null; authorized: boolean };
   events: { subscribed: string[] | null; missing: BotEvent[]; unpublished: string[]; mode: string | null; link: string };
   callbacks: { subscribed: string[] | null; missing: { name: string; label: string }[] };
   reactionsQuiet: { days: number; botMessages: number; reactions: number; everReceived: boolean; quiet: boolean };
@@ -123,6 +124,16 @@ const optional = (b: BotCheck) => b.events.missing.filter((e) => e.optional);
             <dd>
               <template v-if="b.members.missing.length">{{ b.members.features.join("、") }}还缺 {{ b.members.missing.length }} 项用户身份的权限<div class="muted mono break">{{ b.members.missing.join("、") }}</div><a v-if="b.members.link" class="small" :href="b.members.link" target="_blank" rel="noopener">在开发者后台申请这些权限</a></template>
               <span v-else class="badge accent">齐全</span>
+            </dd>
+          </template>
+          <template v-if="b.doubao">
+            <dt>豆包云端 AI</dt>
+            <dd>
+              <template v-if="b.doubao.missing.length">缺 {{ b.doubao.missing.length }} 项必需的用户权限，豆包 OpenAPI 跑不起来<div class="muted mono break">{{ b.doubao.missing.join("、") }}</div></template>
+              <template v-if="b.doubao.optional.length"><div :class="{ muted: !b.doubao.missing.length }">{{ b.doubao.missing.length ? "另有" : "必需的齐了，" }}{{ b.doubao.optional.length }} 项可选的没开通（选模型、项目、附件、会话列表要用）</div><div class="muted mono break">{{ b.doubao.optional.join("、") }}</div></template>
+              <span v-if="!b.doubao.missing.length && !b.doubao.optional.length" class="badge accent">齐全</span>
+              <a v-if="b.doubao.link" class="small" :href="b.doubao.link" target="_blank" rel="noopener">在开发者后台申请这些权限</a>
+              <div class="small" :class="b.doubao.authorized ? 'muted' : 'warn-text'">{{ b.doubao.authorized ? "你已经经这个应用授权过豆包" : "你还没经这个应用授权豆包：开通权限并发布新版本后，运行 omem doubao auth" + (b.ref === "main" ? "，或在账号页打开“豆包云端 AI”" : ` --app ${b.appId}`) }}</div>
             </dd>
           </template>
           <template v-if="b.docs">
