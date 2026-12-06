@@ -124,19 +124,35 @@ stages:
 | `runner: "<插件>:<id>", with: {…}` | 由本人确认的插件执行确定动作，不经模型 | 运行器交结果，经同一条验收路径 |
 | `run: { agent, skill, local }` | 到了就起一次运行，带上这件事的全部上下文。需要本机工作区或执行本机命令时设 `local: true` | 运行用工具交代“做完了”并附依据 |
 | `object: <类型>` | 背后是一个有自己生命周期的对象：方案、交办、评审，或插件提供的合并请求、流水线、部署单 | 对象到了终态 |
-| `owner`（`person: <人>` 留待后续） | 人自己做 | 本人说做完了；也可写 Git 信号 |
+| `owner` | 本人自己做 | 本人说做完了；也可写 Git 信号 |
+| `person: <人>` | 交给指定的一个人做（见下文“交给某个人”） | 那个人说做完了；也可写 Git 信号 |
 | `wait` | 什么都不做，只等 | 信号 |
 
 **怎样算完成（`done`）**，四种，优先用靠前的：
 
 1. 对象状态：`{ object: deployment, status: succeeded }`。确定的，宿主自己看。
-2. 信号：`{ signal: git.pushed }` 或 `{ signal: git.merged }`。只用于 `by: owner` / `by: wait`，宿主查关联交办的应用提交。
+2. 信号：`{ signal: git.pushed }` 或 `{ signal: git.merged }`。只用于 `by: owner` / `by: { person }` / `by: wait`，宿主查关联交办的应用提交。
 3. 本人确认：`confirm`。出一张卡片。
 4. 一句话：`done: 群里的相关方都回复了没问题`。由承担这一段的 Agent 判断，申请完成时必须附依据（引用材料、运行、对象）；宿主不判断这句话，只检查有依据、关卡过了。
 
 插件信号可写 `{ signal: "<插件>:<id>", with: {…} }`。宿主和 Git 共用巡检入口，失败退避并显示“问不到”；停用时可由本人手动完成。
 
-**进入前的关卡（`gate`）**：`auto`（默认，前提满足就开始）、`confirm`（本人点头）、`confirm: <人>`（发给那个人，等他点）。`fixed: true` 的关卡不参加下面说的升降。
+**进入前的关卡（`gate`）**：`auto`（默认，前提满足就开始）、`confirm`（本人点头）、`{ person: <人> }`（发给那个人，等 ta 点）。`fixed: true` 的关卡不参加下面说的升降；`{ person }` 的关卡也不参加，每次都问那个人。
+
+**交给某个人（`by: { person }`、`gate: { person }`，团队协作第 4 期）**：
+
+| 写法 | 取值 | 什么时候检查 |
+| --- | --- | --- |
+| omem 用户 id | 如 `xiaowang` | 保存时：要是启用、已批准、不是只读观察者的成员 |
+| 名字 | 只有一个人叫这个名字时才认；重名要改写 id | 同上 |
+| `owner` | 本人 | 同上 |
+| `item-owner` | 事项主人，同一份模板给谁的事项用都行 | 开始时才落到具体的人 |
+
+- **开始时**：每个点到的人都要读得到这件事项（`itemAccess` 的 read），否则整份流程开始不了，报出是哪一段、哪个人。
+- **轮到时**：阶段行记下 `item_stages.assignee`（有索引 `person_stages`），`waiting_on` 写 ta 的名字（落到事项主人自己时写 `owner`，和 `by: owner` 一样算本人的事）。卡片用 ta 的渠道发（绑了飞书就由机器人私聊），出现在 ta 的“等我的”；事项主人收到一条不急的通知。阶段一变状态，`assignee` 就清空，交出去总是明确写的。
+- **ta 能做的**：对自己这一段做完、确认开始、先别做、记一笔、补录（`/flow/stages/:stage/done|confirm|hold|record`，路由规则 `STAGE_HOLDER`），或在自己的运行里 `stage_report` 交这一段的 `done` / `blocked`（要依据，不能 `skip`）；完成规则和本人阶段相同，`done: confirm` 的 ta 说了再问本人。ta 不因此有事项别的编辑权：跳过、重开、停流程、改事项都还要事项的权限。ta 读不到事项了（比如移出了空间），这一段就不再算 ta 的。
+- **别人替 ta**：事项主人和本人可以替 ta 做完、确认或补录，阶段日志写“本人代小王做完了”“小林代小王：……”；助手或别的运行替 ta 报做完，先发卡片问 ta。ta 选“做不了”，这一段卡住、交回事项主人，处理后再交给 ta。
+- **到人**：`personStagesFor(app, userId)`（`src/flows/people.ts`）列出等某个人的阶段（做 / 开始 / 确认三类，一次带索引的查询，最多 50 条），给每日卡片和“等我的”用；`ask_member_progress` 不写人时问当前阶段的承担人。
 
 阶段完成前，本人还可以启用插件检查。检查只能收紧已有完成规则，拦下时给出原因与证据，本人可对这一次仍然通过。强制超时暂停，非强制错误记下后放行；进入前的签字和关卡升降保持原来的规则。
 
@@ -481,7 +497,7 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 | `web/src/components/ItemFlow.vue`、`web/src/lib/flow.ts` | 事项详情中材料上方的流程条、操作卡片、阶段详情与经过。 |
 | `web/src/views/Flows.vue` | `#/flows`，入口在“规则”顶部的“流程”标签；YAML 原文与服务器校验的文字预览，新增、保存、删除。 |
 
-定义最多 20 段，阶段 id 唯一；`needs` 只能指向列表中更早的阶段，不填等上一个，`[]` 无前提。`note` 最多 1000 字；`when` 和文字 `done` 最多 300 字。第一期拒绝 person、signal、插件对象；`done` 对象只可写已有的两种。代码里的事项还有 `reminder`，但流程定义的 `for.kinds` 按本期约定只接受 todo / waiting / watch / decision。
+定义最多 20 段，阶段 id 唯一；`needs` 只能指向列表中更早的阶段，不填等上一个，`[]` 无前提。`note` 最多 1000 字；`when` 和文字 `done` 最多 300 字。第一期拒绝 person、signal、插件对象（signal 和插件对象后来的几期已支持，person 在团队协作第 4 期支持，见 3.2）；`done` 对象只可写已有的两种。代码里的事项还有 `reminder`，但流程定义的 `for.kinds` 按本期约定只接受 todo / waiting / watch / decision。
 
 对象只查本事项：编码交办从 `item_materials(kind=run)` 找，复用 `codeWork.stage.key` 作状态；最近轮 `roundList.verdict=approved`、运行 done 且阶段为 done / review-ok / ended 时默认完成，应用前就能推进，已丢弃或被新交办接替的不选。方案先找该交办绑定的方案，再找事项的方案；必须是当前版本、状态 approved、确认记录的 `by` 等于事项本人，助手确认不算。
 

@@ -3249,6 +3249,19 @@ function flowItem(ctx: ToolContext, id: string, mode: "read" | "write" | "flow")
   return item;
 }
 function flowActor(ctx: ToolContext) { return { actor: ctx.actor === "user" ? "owner" : ctx.spec ?? ctx.role ?? "assistant", userId: ctx.userId ?? OWNER, runId: ctx.runId ?? undefined }; }
+/**
+ * A stage handed to the caller on someone else's item (flows/people.ts): they may report on that stage
+ * with only read access to the item, and what they say is their own word (`person`), never the owner's.
+ */
+async function heldStage(ctx: ToolContext, itemId: string, stageId: string) {
+  const userId = ctx.userId ?? OWNER;
+  if (!(await import("../flows/people.ts")).holdsStage(ctx.app, itemId, stageId, userId)) return null;
+  const item = requireItem(ctx.app, itemId, userId, "read");
+  if (item.userId === userId) return null;
+  const readable = scopeFor(ctx.app, userId, ctx.spaces);
+  if (readable && !readable.includes(item.spaceId)) throw new HttpError(403, "不能访问或修改该事项的流程");
+  return { item, by: { actor: "person", userId, runId: ctx.runId ?? undefined } };
+}
 def({
   name: "attach_object", description: "把平台对象的链接挂到事项上（如合并请求）；只读取当前状态，后续宿主自动跟进。需要已启用且认识此链接的插件。", write: true,
   schema: z.object({ item: z.string(), url: z.string().trim().min(1).max(4000) }),
@@ -3427,7 +3440,7 @@ def({
   },
 });
 def({
-  name: "save_flow", description: "起草整份 YAML 流程；给本人看每段由谁做、关卡和完成要求，只有本人选择启用才保存到 library/_flows。",
+  name: "save_flow", description: "起草整份 YAML 流程；给本人看每段由谁做、关卡和完成要求，只有本人选择启用才保存到 library/_flows。一段可以交给某个人做：by: { person: <omem 用户 id、名字、owner 或 item-owner> }；开始前要某个人点头：gate: { person: <人> }。写的人要是能用 omem 的成员，开始流程时还要读得到那件事项。",
   write: true, schema: z.object({ yaml: z.string().max(60000) }), handler: async (ctx, a) => {
     if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有主人能启用共享流程定义");
     const ask = (await import("../flows/engine.ts")).proposeFlow(ctx.app, a.yaml, flowActor(ctx));
@@ -3487,7 +3500,7 @@ def({
   },
 });
 def({
-  name: "flow_start", description: "传 flow：开始已有模板；或传 stages（可同时给 name）：只为该事项开始一次性流程，不存模板。两者均不传才是本人要求的下一轮。同一事项只能有一个进行中的流程。",
+  name: "flow_start", description: "传 flow：开始已有模板；或传 stages（可同时给 name）：只为该事项开始一次性流程，不存模板。两者均不传才是本人要求的下一轮。同一事项只能有一个进行中的流程。stages 里一段可以交给某个人：by: { person: <id、名字或 item-owner> }，到了就发卡片给他、等他说做完；gate: { person: <人> } 是开始前由他点头。点到的人读不到这件事项时整份流程开始不了。",
   write: true, schema: z.object({ item: z.string(), flow: z.string().trim().min(1).optional(), name: z.string().trim().min(1).max(200).optional(), stages: inlineStages.optional() }), handler: async (ctx, a) => {
     flowItem(ctx, a.item, "flow");
     const engine = await import("../flows/engine.ts");
@@ -3497,19 +3510,20 @@ def({
   },
 });
 def({
-  name: "stage_report", description: "交代流程里一个阶段的结果。note 和 waiting_on 是写给本人看的：直接写结论和等的人或事（waiting_on 不用以“等”开头），不写运行、提问之类的内部编号。done：做完了，至少附一项依据（材料引用、运行、交办、方案）；要直接附证据正文用 evidence_text。要本人确认或由本人承担的阶段通常要本人确认，只有对账核实普通本人阶段的结果后可直接完成。blocked：做不下去，waiting_on 写等谁或等什么；要本人在几个做法里选一个时用 choices，每个做法成为卡片上的一个按钮，note 只写现状和为什么要选，不再列做法；等本人看、改或确认某份东西（表格、文档、预览页）时，把它的地址放进 links，卡片上直接能点开；结果说不清、要不要继续定不下来时加 unsure: true，允许按这一轮的升档预算重做。skip：写原因；不能代本人跳过，只有定向对账核实本人明确说这一段这次不做，并能引用原话时，才可补记普通本人阶段的跳过，不能代过显式确认。",
+  name: "stage_report", description: "交代流程里一个阶段的结果。note 和 waiting_on 是写给本人看的：直接写结论和等的人或事（waiting_on 不用以“等”开头），不写运行、提问之类的内部编号。done：做完了，至少附一项依据（材料引用、运行、交办、方案）；要直接附证据正文用 evidence_text。要本人确认或由本人承担的阶段通常要本人确认，只有对账核实普通本人阶段的结果后可直接完成。blocked：做不下去，waiting_on 写等谁或等什么；要本人在几个做法里选一个时用 choices，每个做法成为卡片上的一个按钮，note 只写现状和为什么要选，不再列做法；等本人看、改或确认某份东西（表格、文档、预览页）时，把它的地址放进 links，卡片上直接能点开；结果说不清、要不要继续定不下来时加 unsure: true，允许按这一轮的升档预算重做。skip：写原因；不能代本人跳过，只有定向对账核实本人明确说这一段这次不做，并能引用原话时，才可补记普通本人阶段的跳过，不能代过显式确认。交给某个人（by: person）的阶段：他自己说做完了就算（要本人点头的阶段再问本人），别人替他说做完了会先发卡片问他；事项不是你的、只是这一段交给了你时，你只能交这一段的 done / blocked。",
   write: true, schema: z.object({ item: z.string(), stage: z.string(), state: z.enum(["done", "blocked", "skip"]), note: z.string().trim().min(1).max(4000), evidence: z.array(z.string()).max(50).optional(), evidence_text: evidenceTextSchema, links: z.array(z.object({ label: z.string().trim().min(1).max(80).describe("一句话说是什么，如“埋点核对表”"), url: z.string().trim().max(2000).describe("http(s) 地址") })).max(10).optional().describe("要本人打开的产物：表格、文档、预览页。传了就替换这一段之前交的链接，传空数组清掉"), waiting_on: z.string().max(300).optional(), unsure: z.boolean().optional(),
     choices: z.array(z.object({ label: z.string().trim().min(1).max(16).describe("按钮上的字，16 字以内，如“按推荐改并写表”"), detail: z.string().trim().max(200).optional().describe("一行说这个做法具体做什么"), recommended: z.boolean().optional().describe("推荐的那个标 true，最多一个") })).min(2).max(4).optional()
       .describe("仅 blocked：要本人选的 2 到 4 个做法。本人点哪个，这一段就带着他的选择重新开始"),
     retry_at: z.string().min(1).max(40).optional().describe("仅 blocked：暂时等外部恢复时填带时区的 ISO 8601 最早重试时间；note 写已做的步骤和最后的错误，宿主最多自动重试三次，到上限才问本人。"),
     already_resolved: z.boolean().optional().describe("只供流程对账：确有依据说明卡住或等开始的助手阶段已在别处完成或被现实越过时，随 done / skip 补记，不再问要不要开始。note 写谁做了什么，evidence 附依据。不能替本人拍板或绕过宿主检查。") }), handler: async (ctx, a) => {
     checkBrief(a.note, "note ");
-    flowItem(ctx, a.item, "flow");
+    const held = await heldStage(ctx, a.item, a.stage);
+    if (!held) flowItem(ctx, a.item, "flow");
     const flow = (await import("../flows/store.ts")).itemFlow(ctx.app, a.item);
     if (!flow || flow.endedAt) throw new HttpError(409, "事项没有进行中的流程。用 upsert_item 的 id 和 note 记进展；要改状态再传 status。");
     checkEvidencePaths(ctx, a.evidence ?? []);
     await flowRefs(ctx, a.evidence ?? [], a.item);
-    return JSON.stringify(await (await import("../flows/engine.ts")).reportStage(ctx.app, a.item, a.stage, { ...a, waitingOn: a.waiting_on }, flowActor(ctx)));
+    return JSON.stringify(await (await import("../flows/engine.ts")).reportStage(ctx.app, a.item, a.stage, { ...a, waitingOn: a.waiting_on }, held?.by ?? flowActor(ctx)));
   },
 });
 def({
@@ -5293,18 +5307,25 @@ def({
 def({
   name: "ask_member_progress",
   description:
-    "替本人向一位成员要本人一条工作线或一件事项的进展：item_id、问谁（member：omem 用户的 id 或名字）、问什么（一两句）。宿主先核对对方读得到这件事（观察者不能问），给对方建一条提问：出现在 ta 的“等我的”里，ta 绑定了飞书时由 omem 的机器人私聊发卡；同一件事对同一个人还有没答的就改那一条，不另建。" +
+    "替本人向一位成员要本人一条工作线或一件事项的进展：item_id、问谁（member：omem 用户的 id 或名字；不填时问这件事流程里现在交给别人的那一段的承担人，只有一个人时才行）、问什么（一两句）。宿主先核对对方读得到这件事（观察者不能问），给对方建一条提问：出现在 ta 的“等我的”里，ta 绑定了飞书时由 omem 的机器人私聊发卡；同一件事对同一个人还有没答的就改那一条，不另建。" +
     "ta 回答后，原话记成这件事的一条变化，并在不急的通知里告诉本人；ta 选“现在说不了”的，几天内不再问 ta 同一件事。默认先给本人一张确认（问谁、问什么），本人点了才发；本人这一轮亲口让你去问的直接发。只在本人要知道进展、而进展在别人手里时用，不要替本人催人。",
   write: true,
   schema: z.object({
     item_id: z.string().describe("本人的工作线或事项 id"),
-    member: z.string().trim().min(1).max(100).describe("问谁：omem 用户的 id 或名字"),
+    member: z.string().trim().min(1).max(100).optional().describe("问谁：omem 用户的 id 或名字。不填就问这件事流程里当前阶段的承担人"),
     question: z.string().trim().min(2).max(300).describe("问什么，一两句，直接对 ta 说（用“你”，不要写“替本人”“本人”），写清要知道的那一点，不要写成催促"),
   }),
   handler: async (ctx, a) => {
     if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人的运行能替本人向成员要进展");
     const m = await import("../items/member-progress.ts");
-    const { item, member } = m.checkProgressAsk(ctx.app, a.item_id, a.member);
+    let who = a.member;
+    if (!who) {
+      // Nobody named: whoever the item's flow waits on now, when that is one person.
+      const holders = (await import("../flows/people.ts")).stageHolders(ctx.app, a.item_id);
+      if (holders.length !== 1) throw new HttpError(400, holders.length ? `这件事的流程现在同时等 ${holders.map((h) => h.name).join("、")}：用 member 写问谁` : "这件事的流程里现在没有交给别人的阶段：用 member 写问谁");
+      who = holders[0].id;
+    }
+    const { item, member } = m.checkProgressAsk(ctx.app, a.item_id, who);
     const w = ctx.spaces;
     if (w && !w.includes(item.spaceId)) throw new HttpError(403, `本次任务不能读空间 ${item.spaceId}`);
     const since = m.unableSince(ctx.app, item.id, member.id);
