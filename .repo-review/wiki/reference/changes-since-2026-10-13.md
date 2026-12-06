@@ -32,6 +32,11 @@ updated: 2026-12-07
 - **页面样式**：输入框和文本框加上公共的 `input` / `textarea` 类，快捷词改成普通小按钮；“把发送人也拉进群”去掉了机器人自己（`source` 返回 `botOpenId`，服务端建群时同样跳过）。
 - **运行页**：“后端或模型”筛选的模型行用 `modelLabel`，方舟接入点 `ep-…` 显示背后的模型名，接入点 id 留在提示里（`web/src/views/Runs.vue`）。
 
+## 2026-12-07：Agent 跑命令时可以安静更久
+
+- 编码 Agent 前台跑完整构建、装工具链这类命令时常常十几分钟不输出，之前一到 `idleTimeoutMs`（默认 600 秒）就以“卡在工具调用…”停掉，osdk 的交办连着丢了几轮。
+- `src/agents/acp.ts`：正在进行的工具调用是 `execute` 时，超过 `idleTimeoutMs` 先发一条状态“还在等它”，再等到 `commandIdleTimeoutMs`（后端档案的新字段，默认 30 分钟，`COMMAND_IDLE_MS`）才停；中间有任何活动就回到普通的空闲预算。其他工具调用不变。测试 `test/stall.test.ts`（假 Agent 加了 `FAKE_STALL=slow-command`）。
+
 ## 2026-12-06：已开始的流程可以换某一段的 AI
 
 - 事项开始流程时存下一份流程定义，之后改流程文件不会改到它；某一段钉的模型用不了（如 ljy1 上 codex 的 `gpt-6.2-sol`）时没有办法换。`POST /api/items/:id/flow/stages/:stage/budget` 加了 `ai`（`src/flows/engine.ts` 的 `updateStageBudget`）：档位、AI 组或指名后端，指名的当场用 `validateExecution` 核对；`null` 回到默认。时间线记“本人把这一段的 AI 改成了…”。只有接口，网页没加入口。测试 `test/flow-rounds.test.ts`。
