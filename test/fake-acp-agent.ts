@@ -1290,6 +1290,16 @@ ${JSON.stringify({ check, tools })}`);
         await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call", toolCallId: "t-stuck", title: "npx vitest run", kind: "execute", status: "in_progress" } });
         await new Promise(() => {});
       }
+      // FAKE_STALL=slow-command: a command that prints nothing for FAKE_TOOL_MS, then finishes and the turn ends.
+      // FAKE_TOOL_KIND changes the tool call's kind (a silent read is not a command).
+      if (stall === "slow-command") {
+        await say("构建一下。");
+        await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call", toolCallId: "t-slow", title: "cargo build --release", kind: (process.env.FAKE_TOOL_KIND ?? "execute") as "execute", status: "in_progress" } });
+        await new Promise((r) => setTimeout(r, Number(process.env.FAKE_TOOL_MS ?? 0)));
+        await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "t-slow", status: "completed" } });
+        await say("构建完了");
+        return { stopReason: "end_turn" };
+      }
       // FAKE_STALL=cancelled: the agent ends the turn as cancelled by itself (as on a stop signal).
       if (stall === "cancelled") {
         await say("我先看一下材料。");
