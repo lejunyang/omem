@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：只读差分区分非基线夹具与执行错误
+
+测试自建表未导入 PostgreSQL 时，回放的 missing-table（42P01）改为范围外，保留具体表名；其他执行错误继续计为 PG 报错。快照缺基线表等导入失败保留完整原始错误。先读 `scripts/sql-pg-diff.ts` 的 `diffSnapshots` 和 `test/sql-pg-diff.test.ts` 的两条夹具回归；测试用 SQLite 临时库及 PostgreSQL 返回桩，覆盖自建表、同名 CTE、缺列错误和缺基线表的快照。
+
 ## 2026-12-06：第三轮实测对照与后续接入判断
 
 动态覆盖合并复验达到 466/577（80.8%），剩余点均有原因。当前 itemRuns 直接读测试替换合并前的旧 SQL 记录；扩大录制后新暴露 38 条编译缺口，静态错误为 0。只读差分回放 1,378 次，量出返回列形状 557 次和 JSON 实际值 3 次差异。先读 `docs/v2/sql-pg-report.md`、`sql-pg-diff-report.md`、`sql-pg-uncovered.md` 和 `external-services.md`；写差分按用例分段，同步驱动先量工作线程等待，MySQL 独立检查。验证命令及结果见差分报告的验收记录。
