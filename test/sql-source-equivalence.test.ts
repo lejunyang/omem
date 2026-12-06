@@ -51,6 +51,19 @@ const cases: Case[] = [
  { file: "src/channels/lark-messages.ts", needle: "select m.*, coalesce(l.line", before: "select m.*,coalesce(l.line,case when m.source_id=? then m.line end) line from lark_messages m left join lark_message_lines l on l.message_id=m.message_id and l.source_id=? where (l.source_id is not null or m.source_id=?) and (coalesce(l.line,case when m.source_id=? then m.line end) is null or coalesce(l.line,case when m.source_id=? then m.line end) between ? and ?) order by m.create_ms,line", seed: "insert into lark_messages values('a','old',20,1),('b','s',2,1),('c','s',null,1); insert into lark_message_lines values('a','s',1)", params: ["s", "s", "s", "s", "s", 1, 30] },
 ];
 describe("源 SQL SQLite 回归", () => {
+ it.each([0,1])('引用合并的 stale 数字参数显式非零，flag=%s 时改前改后同结果', flag => {
+   const after=sourceSql('src/sources/duplicates.ts','update source_notes set source_id = ?');
+   const before=after.replace('case when ? <> 0 then','case when ? then');
+   const rows=[before,after].map(sql=>{
+     const db=openSqliteFile(':memory:');
+     try {
+       exec(db,"create table source_notes(id integer primary key,source_id text,line_start integer,line_end integer,quote text,quote_hash text,stale_at text);insert into source_notes values(1,'old',1,2,'old','old','2026-01-01')");
+       run(db,sql,'kept',3,4,'new','new',flag,'2026-01-02',1);
+       return all(db,'select * from source_notes');
+     } finally { db.close(); }
+   });
+   expect(rows[1]).toEqual(rows[0]);
+ });
  it('进度候选在分层投影筛选别名，输出和顺序与原 SQLite 相同', () => {
    const source = readFileSync('src/agents/progress.ts','utf8');
    const start = source.indexOf('`with candidates as (select r.id,r.created_at,');
