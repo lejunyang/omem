@@ -59,6 +59,11 @@ export type Inbound = Partial<ThreadAddress> & {
   askerId?: string;
   /** Said for the owner by an ask (a clicked suggestion, a delivered answer): not itself an answer. */
   fromAsk?: boolean;
+  /**
+   * Nobody waits on this turn in its channel (a Feishu message action handed it over from a web page):
+   * the turn posts its own answer into the thread (deliverToThread), quoting `externalMessageId`.
+   */
+  postAnswer?: boolean;
   /** Channel adapter opens a topic and returns its actual external identifiers before the task starts. */
   openTopic?: () => Promise<{ topicId: string; messageId: string }>;
 };
@@ -246,6 +251,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
     ...opts, checkLimit: true, input: {
       ...(turnAi ? { turnAi } : {}), ...(commandNotes?.length ? { commandNotes } : {}),
       ...(inb.fromAsk ? { fromAsk: true } : {}),
+      ...(inb.postAnswer ? { postAnswer: true } : {}),
       ...((inb as Inbound & { continueCodeAskId?: string }).continueCodeAskId ? { continueCodeAskId: (inb as Inbound & { continueCodeAskId?: string }).continueCodeAskId } : {}),
     },
   });
@@ -296,7 +302,7 @@ export function queueTurn(app: App, thread: Thread, messages: Pick<ThreadMessage
     const advance = due ? due.not_before !== null && due.not_before > notBefore : mergeMs > 0;
     const previous = (waiting.input.messageIds as string[] | undefined) ?? (typeof waiting.input.messageId === "string" ? [waiting.input.messageId] : []);
     if (updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: [...new Set([...previous, ...ids])],
-      ...(input.fromAsk ? { fromAsk: true } : {}), ...(input.recoverReply ? { recoverReply: true } : {}) },
+      ...(input.fromAsk ? { fromAsk: true } : {}), ...(input.postAnswer ? { postAnswer: true } : {}), ...(input.recoverReply ? { recoverReply: true } : {}) },
       notBefore: advance ? notBefore : undefined, title: title(waiting.title + " / ") })) {
       bind(waiting.id);
       return { runId: waiting.id, merged: true };

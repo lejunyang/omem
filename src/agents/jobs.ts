@@ -214,7 +214,9 @@ async function answerTurn(ctx: RunContext) {
   const passedIds = passed && one<{ input: string }>(ctx.app.db, "select input from runs where id=? and kind='front'", passed.frontRunId);
   const originalIds = passedIds ? (JSON.parse(passedIds.input) as { messageIds: string[] }).messageIds : ids;
   const separated = ctx.run.input.separated === true;
-  const passedAddress = passed || separated ? { ...replyAddress(msgs.filter(m => originalIds.includes(m.id))), ...(ctx.run.input.recoverReply ? { recoverReply: true } : {}) } : {};
+  // Handed over from a page (a Feishu message action, inbox.ts postAnswer): nobody waits in the chat, the turn posts its answer.
+  const posting = ctx.run.input.postAnswer === true;
+  const passedAddress = passed || separated || posting ? { ...replyAddress(msgs.filter(m => originalIds.includes(m.id))), ...(ctx.run.input.recoverReply ? { recoverReply: true } : {}) } : {};
   const coordinate = (ctx.run.input as { coordinate?: { workId: string; sourceRunIds?: string[] } }).coordinate;
   // A coding round's result handed to the assistant, already told by a turn about the same work that
   // ended after it (a wake-up it set for the round): not a second report of the same result.
@@ -261,8 +263,8 @@ async function answerTurn(ctx: RunContext) {
     // Nobody waits on a coordination turn: say it stopped, where the owner follows the work.
     if (coordinate) await deliverCoordination(ctx, coordinate, `协调这一轮时出错，工作停在这里：${(e as Error).message}\n\n回复这条话题可以让我接着做。`, { failed: true }).catch(() => {});
     // A card answer, handed-back result or front transfer posts its own answer, including failure.
-    else if (handedOff || ctx.run.input.fromAsk || passed || separated) {
-      if (passed || separated) setRunOutput(ctx.app, ctx.run.id, { channelDelivered: true });
+    else if (handedOff || ctx.run.input.fromAsk || passed || separated || posting) {
+      if (passed || separated || posting) setRunOutput(ctx.app, ctx.run.id, { channelDelivered: true });
       await deliverToThread(ctx.app, input.conversationId, `这一轮没做完就停了：${truncate((e as Error).message.split("\n")[0], 300)}\n\n回复“重试”或接着说，我从这里继续。`, { runId: ctx.run.id, replyTo: ids, failed: true, ...passedAddress })
         .catch((err: Error) => console.warn(`[omem] 运行 ${ctx.run.id} 失败的消息没发出：${err.message}`));
     }
@@ -321,7 +323,7 @@ async function answerTurn(ctx: RunContext) {
   }
   // Woken by a result (a coding delegation ended) or by tasks waiting on it: nobody waits on this turn, so it is posted.
   const handoff = (ctx.run.input as { handoff?: { kind: string; workId?: string } }).handoff;
-  if (handoff || ctx.run.input.fromAsk || passed || separated) {
+  if (handoff || ctx.run.input.fromAsk || passed || separated || posting) {
     // What the turn left unsettled is said where the owner reads it, not left as a silent wait.
     const { listTasks, taskLabel } = await import("./code-tasks.ts");
     const left = handoff?.workId ? listTasks(ctx.app, handoff.workId).filter((t) => t.state === "assistant") : [];

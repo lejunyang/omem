@@ -88,7 +88,10 @@ onMounted(async () => {
         // light page (not the main site, which keeps a live connection open). A second refusal within a
         // few minutes shows why.
         if (!recentlyRedirected()) {
-          const back = `/lark/#${location.hash.replace(/^#/, "") || "/"}`.slice(0, 300);
+          // The message action's own parameters come back too (its trigger code is in them, LarkHome.vue).
+          const q = new URLSearchParams(location.search);
+          const keep = new URLSearchParams([...q].filter(([k]) => ["from", "required_launch_ability", "bdp_launch_query"].includes(k)));
+          const back = `/lark/${keep.size ? `?${keep}` : ""}#${location.hash.replace(/^#/, "") || "/"}`.slice(0, 300);
           location.replace(`/api/auth/lark/start?purpose=login&return=${encodeURIComponent(back)}`);
           return;
         }

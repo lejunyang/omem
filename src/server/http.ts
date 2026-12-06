@@ -3516,6 +3516,26 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   server.post("/api/schedules/:id/run", async (req) => ({ ok: triggerSchedule(app, (req.params as { id: string }).id) }));
 
+  // Feishu message action (docs/v2/lark-message-action.md): the /lark/ page signs its JSSDK calls here, then hands the picked messages over.
+  server.post("/api/lark/jsapi-sign", async (req) => {
+    const b = q(z.object({ url: z.string().min(1).max(4000) }), req.body);
+    return (await import("../channels/lark-message-action.ts")).jsapiSignature(app, b.url);
+  });
+  server.post("/api/lark/message-action", async (req) => {
+    const message = z.object({
+      messageType: z.string().max(40),
+      sender: z.object({ name: z.string().max(200).optional(), open_id: z.string().max(200).optional() }).optional(),
+      createTime: z.number().optional(),
+      support: z.boolean().optional(),
+      content: z.string().max(200_000).optional(),
+      status: z.boolean().optional(),
+      openChatId: z.string().max(200).optional(),
+      openMessageId: z.string().max(200).optional(),
+    });
+    const b = q(z.object({ messages: z.array(message).min(1).max(20), instruction: z.string().trim().min(1).max(4000), deliver: z.enum(["dm", "group"]), groupName: z.string().max(60).optional(), inviteSenders: z.boolean().optional() }), req.body);
+    return (await import("../channels/lark-message-action.ts")).handleMessageAction(app, who(req), b);
+  });
+
   // ------------------------------------------------------------ lark personal
   server.get("/api/lark/chats", async () => {
     const { listLarkChats, capturePolicyFor } = await import("../channels/lark-personal.ts");
