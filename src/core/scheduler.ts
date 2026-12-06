@@ -5,6 +5,7 @@ import { all, one, run } from "./db.ts";
 import { json, newId, now } from "./util.ts";
 import { mark } from "./loop-monitor.ts";
 import { withTrigger } from "./run-trigger.ts";
+import { scheduleHeld } from "./node-mode.ts";
 
 export type Schedule = { id: string; kind: string; cron: string; spaceId: string | null; config: Record<string, unknown>; enabled: boolean; lastRunAt: string | null };
 type Row = { id: string; kind: string; cron: string; space_id: string | null; config: string; enabled: number; last_run_at: string | null };
@@ -99,6 +100,8 @@ let watchdog: NodeJS.Timeout | null = null;
 
 /** One firing: marks the schedule as run, then hands it to its kind. Nothing here may throw into croner. */
 function fire(app: App, s: Schedule, runner: Runner) {
+  // A backup-only instance keeps only the backup (node-mode.ts); read at each firing, so switching needs no restart.
+  if (scheduleHeld(app, s.kind)) return;
   const failed = (e: unknown) => {
     recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e), spaceId: s.spaceId, detail: { schedule: s.id, kind: s.kind } });
     console.warn(`[omem] 定时任务 ${s.id} 失败`, e);
@@ -155,7 +158,7 @@ const CATCH_UP_SKIP_NEXT_MS = 3600_000;
 export function catchUpSchedules(app: App, at = new Date()): string[] {
   const fired: string[] = [];
   for (const s of listSchedules(app)) {
-    if (!s.enabled || !s.lastRunAt) continue;
+    if (!s.enabled || !s.lastRunAt || scheduleHeld(app, s.kind)) continue;
     const runner = runners.get(s.kind);
     if (!runner) continue;
     let due: Date | undefined, next: Date | null | undefined;
@@ -186,7 +189,7 @@ export function triggerSchedule(app: App, id: string) {
 }
 
 export function nextRuns(app: App) {
-  return Object.fromEntries(listSchedules(app).map((s) => [s.id, s.enabled ? (new Cron(s.cron, { paused: true, timezone: app.config.timezone }).nextRun()?.toISOString() ?? null) : null]));
+  return Object.fromEntries(listSchedules(app).map((s) => [s.id, s.enabled && !scheduleHeld(app, s.kind) ? (new Cron(s.cron, { paused: true, timezone: app.config.timezone }).nextRun()?.toISOString() ?? null) : null]));
 }
 
 export function deleteSchedule(app: App, id: string) {

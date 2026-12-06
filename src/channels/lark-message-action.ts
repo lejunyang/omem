@@ -74,7 +74,7 @@ export type MessageActionInput = {
   /** `here`: the group the messages are in, the answer quoting the last of them. */
   deliver: "dm" | "group" | "here";
   groupName?: string;
-  /** Owner only: also bring the senders into the new group. */
+  /** Also bring the senders into the new group (ticking it on the page is the person's OK; the bot adds them). */
   inviteSenders?: boolean;
 };
 
@@ -218,6 +218,8 @@ export type ChatSource = {
   why: string | null;
   /** The main bot's own open_id, so the page leaves it out of the senders to invite. */
   botOpenId: string | null;
+  /** A member who has not connected Feishu or not granted “拉人进群” yet: the page that asks for just that. */
+  authorize?: string | null;
 };
 
 async function botInChat(chatId: string): Promise<{ in: boolean; name: string | null; mode: string | null }> {
@@ -259,15 +261,35 @@ export async function chatSource(app: App, userId: string, chatId: string): Prom
   // only if they are in it, and they learn nothing about a chat they are not in.
   if (!owner) {
     const member = bot.in ? group && (await memberIn(chatId, openIdOf(app, userId))) : own?.in === true;
-    if (!member) return { kind: null, name: null, botIn: false, canHere: false, why: bot.in || own?.in === false ? "你不在这个群里" : (own?.problem ?? "用你的飞书连接查不到这个会话"), botOpenId };
+    if (!member) return {
+      kind: null, name: null, botIn: false, canHere: false, why: bot.in || own?.in === false ? "你不在这个群里" : (own?.problem ?? "用你的飞书连接查不到这个会话"), botOpenId,
+      ...(own?.problem && { authorize: await inviteLink(app) }),
+    };
   }
   const why =
     kind === "p2p" ? "这几条在单聊里"
     : !group ? "认不出这是不是群"
     : bot.in ? null
-    : owner ? (own?.in === false ? "你不在这个群里，没法把机器人拉进来" : null)
-    : "机器人不在这个群：omem 只能用本人的身份拉它，请在群设置的群机器人里把它加进来（或请群主加），再从消息上打开一次";
-  return { kind, name, botIn: bot.in, canHere: group && (bot.in || (owner && own?.in !== false)), why, botOpenId };
+    : own?.in === false ? "你不在这个群里，没法把机器人拉进来"
+    : !(await mayInvite(app, userId)) ? "要用你的飞书身份把机器人拉进这个群：先授权“拉人进群”，再从消息上打开一次"
+    : null;
+  const authorize = why?.includes("拉人进群") ? await inviteLink(app) : null;
+  // The bot not there yet: whoever submits brings it in with their own identity (owner or member alike).
+  return { kind, name, botIn: bot.in, canHere: group && (bot.in || (own?.in !== false && !why)), why, botOpenId, ...(authorize && { authorize }) };
+}
+
+/** The login page asking for “拉人进群” on omem's own app (it also connects someone not connected yet). */
+async function inviteLink(app: App) {
+  return (await import("../auth/connect-wait.ts")).connectLink(app, ["chat-invite"]);
+}
+
+/** Whether this person's own Feishu identity may add members (the owner's lark-cli login always may). */
+async function mayInvite(app: App, userId: string) {
+  if (userId === OWNER) return true;
+  const { findConnection } = await import("../auth/vault.ts");
+  const { usableFeatures } = await import("../auth/connections.ts");
+  const c = findConnection(app, userId, "lark");
+  return !!c && usableFeatures(app, c).includes("chat-invite");
 }
 
 /**
@@ -335,7 +357,6 @@ export async function handleMessageAction(app: App, userId: string, input: Messa
   const instruction = input.instruction.trim();
   if (!instruction) throw new HttpError(400, "写一句要做什么");
   if (!input.messages.length) throw new HttpError(400, "没有收到消息");
-  if (input.inviteSenders && userId !== OWNER) throw new HttpError(403, "把别人拉进群要本人批准：这里只能建只有你和机器人的群");
   const me = openIdOf(app, userId);
   const { sendLark, buildCard } = await import("./lark-send.ts");
   const { lines, attachments, problems } = await describeMessages(app, input.messages, userId);
@@ -363,7 +384,7 @@ export async function handleMessageAction(app: App, userId: string, input: Messa
       }
     }
     const uuid = createHash("sha256").update(`message-action:${userId}:${name}:${from.ids.join(",")}`).digest("hex").slice(0, 32);
-    const made = await inv.createChatAsBot(app, resolved, { bot: "main", uuid, requestedBy: userId, approved: userId === OWNER });
+    const made = await inv.createChatAsBot(app, resolved, { bot: "main", uuid, requestedBy: userId, approved: true });
     chatId = made.chatId;
     chatName = made.name;
     if (made.failed.length) problems.push(`没拉进群：${made.failed.join("、")}`);
@@ -385,8 +406,9 @@ export async function handleMessageAction(app: App, userId: string, input: Messa
 
 /**
  * “当前群聊”: the answer goes into the group the messages are in, as a reply to the last of them. The
- * bot not being there yet, the owner's submit brings it in (omem's own bot only, as the owner, audited);
- * a member cannot, so the page does not offer it to them. No opening card: the people there see only
+ * bot not being there yet, the submit brings it in with the submitter's own Feishu identity (the owner's
+ * login, or the member's own connection; omem's own bot only, audited): choosing “当前群聊” on the page
+ * is their OK. No opening card: the people there see only
  * the answer; the instruction itself stays between the person and omem.
  */
 async function answerInPlace(app: App, userId: string, h: { instruction: string; messages: ActionMessage[]; lines: string[]; attachments: Attachment[]; problems: string[]; from: ReturnType<typeof whereFrom> }): Promise<MessageActionResult> {
@@ -397,12 +419,13 @@ async function answerInPlace(app: App, userId: string, h: { instruction: string;
   if (!src.botIn) {
     const { inviteOwnBot } = await import("./lark-invite.ts");
     const { audit } = await import("../auth/permissions.ts");
+    const { asLarkUser } = await import("../auth/lark-user.ts");
     try {
-      await inviteOwnBot(app, chatId);
-      audit(app, OWNER, "lark.invite-own-bot", chatId, { via: "message-action", name: src.name });
+      await asLarkUser(app, userId, () => inviteOwnBot(app, chatId));
+      audit(app, userId, "lark.invite-own-bot", chatId, { via: "message-action", name: src.name });
     } catch (e) {
-      audit(app, OWNER, "lark.invite-own-bot", chatId, { via: "message-action", name: src.name, error: (e as Error).message });
-      throw new HttpError(502, `没能把机器人拉进「${src.name ?? chatId}」：${(e as Error).message}`);
+      audit(app, userId, "lark.invite-own-bot", chatId, { via: "message-action", name: src.name, error: (e as Error).message });
+      throw new HttpError(502, `没能用你的飞书身份把机器人拉进「${src.name ?? chatId}」：${(e as Error).message}`);
     }
   }
   // The newest of the picked messages that still exists is the one the answer quotes.

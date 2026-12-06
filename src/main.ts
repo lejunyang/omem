@@ -11,6 +11,7 @@ import { startSessionCleanup } from "./agents/session-cleanup.ts";
 import { sweepWorktreeSpaces } from "./agents/worktree-index.ts";
 import { App } from "./core/app.ts";
 import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "./core/scheduler.ts";
+import { backupOnly } from "./core/node-mode.ts";
 import { useProcessZone } from "./core/util.ts";
 import { runCoverage } from "./wiki/coverage.ts";
 import { ensurePersonalSpace, listSpaces } from "./core/spaces.ts";
@@ -244,12 +245,14 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     } catch (e) { console.warn(`[omem] 缩短关注案例的“查了什么”失败：${(e as Error).message}`); }
   }
   startWorker(app);
-  if (opts.background !== false) (await import("./web/research.ts")).startResearchPolling(app);
+  // A backup-only instance (core/node-mode.ts) keeps the API, its paired devices and the backup; the rest stays off.
+  const backup = backupOnly(app);
+  if (opts.background !== false && !backup) (await import("./web/research.ts")).startResearchPolling(app);
   startSessionCleanup(app, (runId, e) => {
     if (runId) addRunEvent(app, runId, e.type, e);
     else if (e.type === "status") console.log(`[omem] ${e.text}`);
   });
-  (await import("./plugins/event-delivery.ts")).startPluginDelivery(app, opts.background !== false);
+  (await import("./plugins/event-delivery.ts")).startPluginDelivery(app, opts.background !== false && !backup);
   if (opts.background !== false) {
     startMemoryWatch();
     startLoopMonitor();
@@ -257,9 +260,19 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     void import("./core/health.ts").then((m) => m.startHealth(app)).catch((e) => console.warn("[omem] 启动服务状态记录失败：", (e as Error).message));
     // Temporary directories a restart interrupted (a snapshot half built, an export): nobody else removes them.
     void import("./core/temp-sweep.ts").then((m) => m.sweepTemp()).then((n) => { if (n) console.log(`[omem] 清掉了 ${n} 个上次没来得及删的临时目录`); });
+    restartScheduler(app);
+    // Plan usage limits of the logged-in accounts (agents/quota.ts), for choosing backends here and on paired devices.
+    void import("./agents/quota.ts").then((m) => m.startQuotaWatch(app));
+    // The cards of paired nodes (core/mesh.ts): looked at every ten minutes.
+    (await import("./core/mesh.ts")).startMesh(app);
+    // Devices this one keeps a connection open to so they can call it back (core/peer-back.ts).
+    (await import("./core/peer-back.ts")).startPeerBack(app);
+    if (backup) {
+      console.log("[omem] 仅备份：只做备份、给配对的设备用这台的 Agent；其他定时任务、后台运行、渠道和后台循环都不开（设置 → 设备 → 这台的用途）");
+      return { app, server };
+    }
     // Plugins linked for development (omem plugin link): loaded again when their files or links change.
     void import("./plugins/links.ts").then((m) => m.watchLinkedPlugins(app));
-    restartScheduler(app);
     // Per-person cloud probes: check due records hourly, never start a second sweep alongside one.
     {
       let checking = false;
@@ -273,8 +286,6 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       void tick();
       setInterval(tick, 3600_000).unref();
     }
-    // Plan usage limits of the logged-in accounts (agents/quota.ts), for choosing backends.
-    void import("./agents/quota.ts").then((m) => m.startQuotaWatch(app));
     // Members' logins through a plugin's method (agents/accounts.ts): refreshed before they run out, from what kv keeps.
     {
       let checking = false;
@@ -437,10 +448,6 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       const { startOneBot } = await import("./channels/onebot.ts");
       startOneBot(app).catch((e) => console.warn("[omem] OneBot 启动失败：", e.message));
     }
-    // The cards of paired nodes (core/mesh.ts): looked at every ten minutes.
-    (await import("./core/mesh.ts")).startMesh(app);
-    // Devices this one keeps a connection open to so they can call it back (core/peer-back.ts).
-    (await import("./core/peer-back.ts")).startPeerBack(app);
     // The owner's lark-cli login gone (expired, dropped): a link to log in again, not only failures in the log.
     (await import("./channels/lark-auth.ts")).watchOwnerLogin(app);
     // Members read the owner by name (users.ts nameForOthers): the Feishu login's name when none was set in omem.

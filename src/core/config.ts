@@ -205,6 +205,8 @@ export const agentProfileSchema = z.object({
   env: z.record(z.string(), z.string()).default({}),
   /** Abort when the agent produces no event for this long. */
   idleTimeoutMs: z.number().int().positive().default(600_000),
+  /** While the agent runs a command (an `execute` tool call), silence is allowed up to this long; default 30 minutes. */
+  commandIdleTimeoutMs: z.number().int().positive().optional(),
   /** Cloud turn total limit, including reconnects and polling; default two hours. */
   runTimeoutMs: z.number().int().positive().optional(),
   /**
@@ -1103,6 +1105,11 @@ export const configSchema = z.object({
   /** This instance among its peers (`omem peer`): defaults to the host name. */
   node: z.object({
     id: z.string().optional(),
+    /**
+     * `backup`: this instance only keeps copies of other devices and lends its agents to them (core/node-mode.ts):
+     * no schedule but the backup, no background runs, no channels or background loops. Unset is `full`.
+     */
+    mode: z.enum(["full", "backup"]).optional(),
     acceptWork: z.enum(["off", "read", "write"]).optional(),
     acceptWorkFrom: z.record(z.string().regex(/^[0-9a-f]{16}$/), z.enum(["off", "read", "write"])).optional(),
   }).default({}),
