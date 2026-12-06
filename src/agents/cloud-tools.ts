@@ -1,3 +1,4 @@
+import { closeRunGit, openRunGit, runGitExchange, importRunGit } from "./run-git.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { audit } from "../auth/permissions.ts";
 import type { App } from "../core/app.ts";
@@ -5,9 +6,9 @@ import { all, one, run } from "../core/db.ts";
 import { activeUser, findUser, OWNER, scopeFor } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { searchRun } from "../search/trace.ts";
-import { addRunEvent, runUser } from "./runs.ts";
+import { addRunEvent, runUser, getRun, setRunOutput, isStopping } from "./runs.ts";
 import { callTool, toolList, toolSchemas, type ToolContext } from "./tools.ts";
-import { cloudToolNames, type AgentProfile } from "../core/config.ts";
+import { allProfiles, cloudToolNames, type AgentProfile } from "../core/config.ts";
 import { checkCloudAddress, cloudAccess, cloudFailure, cloudIdentityRenewed, cloudIdentitySources, cloudTurnSucceeded } from "./cloud-probe.ts";
 import type { BearerIdentity } from "../auth/authenticators.ts";
 import { packageVersion } from "../core/version.ts";
@@ -15,9 +16,9 @@ import type { AgentEvent, AgentRequest, AgentResult } from "./types.ts";
 
 type Access = { mode: "header" | "url"; url: string; level?: number; identity?: { authenticator: string } | null; probeId?: string };
 export type CloudGitAccess = "none" | "read" | "write";
-type Grant = { ctx: ToolContext; runId: string; profile: AgentProfile; access: Access; hash: string; expires: number; limit: number; session?: string; git: CloudGitAccess; failure?: string; stop?: () => void };
+type Grant = { ctx: ToolContext; runId: string; profile: AgentProfile; access: Access; hash: string; expires: number; limit: number; session?: string; git: CloudGitAccess; probe?: boolean; slot?: string; failure?: string; stop?: () => void };
 const grants = new Map<string, Grant>();
-const watched = new WeakSet<App>();
+const watched = new WeakMap<App, Set<string>>();
 const hash = (secret: string) => createHash("sha256").update(secret).digest("hex");
 const sanitized = (text: string) => text.replace(/oct_[\w-]+/g, "[云端凭据]");
 const purposes: Record<(typeof cloudToolNames)[number], string> = {
@@ -47,7 +48,9 @@ function rotate(g: Grant) {
 /** Credentials of runs that ended: a cloud sandbox keeps files between sessions, so a later run may find one in an old script. */
 const retired = new Map<string, number>();
 function revoke(g: Grant, reason: string) {
-  if (!grants.delete(g.hash)) return;
+  const live = grants.delete(g.hash);
+  const removed = run(g.ctx.app.db, "delete from kv where key=?", "cloud-tools:grant:" + g.hash).changes;
+  if (!live && !removed) return;
   retired.set(g.hash, Date.now());
   if (retired.size > 500) retired.delete(retired.keys().next().value!);
   audit(g.ctx.app, g.ctx.userId ?? OWNER, "cloud-tools.revoke", g.runId, { reason });
@@ -58,6 +61,18 @@ export function revokeCloud(app: App, session?: string) {
     revoke(g, session ? "清理会话" : "全部作废");
     count++;
   }
+  const saved = all<{ key: string; value: string }>(app.db,
+    "select key,value from kv where key>=? and key<? order by key limit 500", "cloud-tools:grant:", "cloud-tools:grant;");
+  for (const row of saved) {
+    const value: SavedGrant = JSON.parse(row.value);
+    if (session && value.session !== session) continue;
+    const key = row.key.slice("cloud-tools:grant:".length);
+    run(app.db, "delete from kv where key=?", row.key);
+    retired.set(key, Date.now());
+    audit(app, value.ctx.userId ?? OWNER, "cloud-tools.revoke", value.runId, { reason: session ? "清理会话" : "全部作废" });
+    count++;
+  }
+  while (retired.size > 500) retired.delete(retired.keys().next().value!);
   return count;
 }
 export function cloudUsage(app: App) {
@@ -82,26 +97,78 @@ export function issueCloudCredential(app: App, profile: AgentProfile, ctx: ToolC
   const access = cloudAccess(app, profile, undefined, ctx.userId ?? OWNER);
   if (!ctx.runId || !access.mode) throw new HttpError(403, access.reason ?? "缺少对应的云端运行");
   if (!one(app.db, "select 1 from runs where id=? and status='running'", ctx.runId)) throw new HttpError(403, "运行已结束");
+  return issue(app, profile, ctx, access, options);
+}
+
+export function registerCloudLifecycle(app: App) {
+  if (watched.has(app)) return;
+  const ids = new Set<string>();
+  // This indexed range contains only device-local cloud grants, never the runs table.
+  const saved = all<{ value: string }>(app.db, "select value from kv where key>=? and key<? order by key limit 500", "cloud-tools:grant:", "cloud-tools:grant;");
+  for (const row of saved) ids.add((JSON.parse(row.value) as SavedGrant).runId);
+  watched.set(app, ids);
+  app.events.on("event", event => {
+    if (event.type !== "run" || !["done", "failed", "cancelled"].includes(event.status) || !ids.delete(event.runId)) return;
+    for (const grant of grants.values()) if (grant.ctx.app === app && grant.runId === event.runId) revoke(grant, "运行结束");
+    const stored = getRun(app, event.runId).output.cloudGrants as Record<string, string> | undefined;
+    for (const key of Object.values(stored ?? {})) run(app.db, "delete from kv where key=?", "cloud-tools:grant:" + key);
+  });
+}
+
+/** A short-lived Git-only grant after the probe has verified the token owner and independent identity. */
+export function issueCloudProbeCredential(app: App, profile: AgentProfile, ctx: ToolContext, access: Access) {
+  return issue(app, profile, { ...ctx, tools: new Set() }, access, { git: "write" }, true);
+}
+
+function issue(app: App, profile: AgentProfile, ctx: ToolContext, access: Access, options: { git?: CloudGitAccess; session?: string }, probe = false) {
   const git = options.git ?? "none";
   const cfg = app.config.agents.cloudTools;
-  const g: Grant = { ctx: { ...ctx, itemDiscoverySpaces: undefined, tools: access.level === 2 ? new Set(ctx.tools) : new Set(cfg.tools.filter(t => ctx.tools?.has(t))) },
-    runId: ctx.runId, profile, access, hash: "", expires: Date.now() + cfg.ttlMinutes * 60000, limit: cfg.maxCalls,
-    session: options.session, git };
-  if (!watched.has(app)) {
-    watched.add(app);
-    app.events.on("event", event => {
-      if (event.type === "run" && ["done", "failed", "cancelled"].includes(event.status))
-        for (const grant of grants.values()) if (grant.ctx.app === app && grant.runId === event.runId) revoke(grant, "运行结束");
-    });
-  }
+  const g: Grant = { ctx: { ...ctx, itemDiscoverySpaces: undefined, tools: (access.level ?? 0) >= 2 ? new Set(ctx.tools) : new Set(cfg.tools.filter(t => ctx.tools?.has(t))) },
+    runId: ctx.runId!, profile, access, hash: "", expires: Date.now() + (probe ? 120000 : cfg.ttlMinutes * 60000), limit: cfg.maxCalls,
+    session: options.session, git, probe };
+  registerCloudLifecycle(app);
+  watched.get(app)!.add(g.runId);
   const secret = rotate(g);
   audit(app, ctx.userId ?? OWNER, "cloud-tools.issue", g.runId, { backend: profile.id, tools: [...g.ctx.tools!], spaces: ctx.spaces, expires: g.expires, git: g.git });
   return { secret, grant: g, release: () => revoke(g, "本轮结束") };
 }
 
+type SavedGrant = { runId: string; profileId: string; access: Access; expires: number; limit: number; session?: string;
+  git: CloudGitAccess; slot: string; ctx: Omit<ToolContext, "app" | "tools"> & { tools: string[] } };
+function saveGrant(g: Grant) {
+  if (!g.slot) return;
+  const { app, tools, commandSandbox, commandHomeUser, commandTurn, browserProfilesRoot, incomingWork, ...ctx } = g.ctx;
+  const value: SavedGrant = { runId: g.runId, profileId: g.profile.id, access: g.access, expires: g.expires, limit: g.limit,
+    session: g.session, git: g.git, slot: g.slot, ctx: { ...ctx, tools: [...tools!] } };
+  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", "cloud-tools:grant:" + g.hash, JSON.stringify(value));
+  const previous = getRun(app, g.runId).output.cloudGrants as Record<string, string> | undefined;
+  if (previous?.[g.slot] !== g.hash) setRunOutput(app, g.runId, { cloudGrants: { ...previous, [g.slot]: g.hash } });
+}
+function restoreGrant(app: App, key: string) {
+  const row = one<{ value: string }>(app.db, "select value from kv where key=?", "cloud-tools:grant:" + key);
+  if (!row) return undefined;
+  const saved: SavedGrant = JSON.parse(row.value);
+  const profile = allProfiles(app.config).find(p => p.id === saved.profileId);
+  if (!profile) { run(app.db, "delete from kv where key=?", "cloud-tools:grant:" + key); return undefined; }
+  const { profileId, ...value } = saved;
+  const g: Grant = { ...value, profile, hash: key, ctx: { ...saved.ctx, app, tools: new Set(saved.ctx.tools) } };
+  if (!one(app.db, "select 1 from runs where id=? and status in ('running','queued')", g.runId)) {
+    run(app.db, "delete from kv where key=?", "cloud-tools:grant:" + key);
+    return undefined;
+  }
+  grants.set(key, g);
+  registerCloudLifecycle(app);
+  watched.get(app)!.add(g.runId);
+  return g;
+}
+/** Drop process handles for shutdown while keeping hashes and scopes of unfinished L3 turns. */
+export function holdCloudGrants(app: App) {
+  for (const [key, g] of grants) if (g.ctx.app === app && g.slot) { saveGrant(g); grants.delete(key); }
+}
+
 function credential(app: App, secret: string) {
   const key = hash(secret);
-  const g = grants.get(key);
+  const g = grants.get(key) ?? restoreGrant(app, key);
   if (!g && retired.has(key)) throw new HttpError(401, "这是之前一次运行的凭据，已作废：只用本轮提供的连接信息重新请求");
   if (!g || g.ctx.app !== app) throw new HttpError(401, "凭据无效、已使用或已作废，请停止重试");
   return g;
@@ -109,7 +176,7 @@ function credential(app: App, secret: string) {
 
 /** L1 uses its run ticket; L2 adds independent identity to the shared live run binding. */
 export function validateCloudGitIdentity(app: App, g: Grant, space?: string, identity?: BearerIdentity) {
-  if (g.access.level === 2 && (!identity || identity.userId !== (g.ctx.userId ?? OWNER) ||
+  if ((g.access.level ?? 0) >= 2 && (!identity || identity.userId !== (g.ctx.userId ?? OWNER) ||
     identity.expiresAt !== null && identity.expiresAt <= Date.now() || identity.provider !== g.access.identity?.authenticator)) throw new HttpError(403, "运行票与独立身份不匹配：需要本轮用户的有效身份凭据");
   const userId = g.ctx.userId ?? OWNER;
   if (!activeUser(findUser(app, userId)) || runUser(app, g.runId) !== userId) throw new HttpError(403, "凭据与运行身份不匹配或成员已停用");
@@ -120,13 +187,24 @@ export function validateCloudGitIdentity(app: App, g: Grant, space?: string, ide
 export function authorizeCloudGit(app: App, secret: string, runId: string, write: boolean, space?: string, identity?: BearerIdentity) {
   const g = credential(app, secret);
   if (g.runId !== runId) throw new HttpError(403, "凭据与本次运行不匹配");
-  if (!one(app.db, "select 1 from runs where id=? and status='running'", runId)) {
+  const state = one<{ status: string }>(app.db, "select status from runs where id=?", runId);
+  if (state?.status === "queued") throw new HttpError(503, "运行正在接回，请稍后重试");
+  if (state?.status !== "running") {
     revoke(g, "运行结束");
     throw new HttpError(401, "这是之前一次运行的凭据，运行已结束");
   }
   try {
     current(g);
-    validateCloudGitIdentity(app, g, space, identity);
+    try { validateCloudGitIdentity(app, g, space, identity); }
+    catch (error) {
+      if (!g.probe && !g.failure) {
+        g.failure = (error as Error).message;
+        cloudFailure(app, g.profile, g.ctx.userId ?? OWNER, g.runId, g.failure);
+        g.stop?.();
+      }
+      throw error;
+    }
+    if (!g.probe && identity && (g.access.level ?? 0) >= 2) cloudIdentityRenewed(app, g.profile, identity);
     if (g.git === "none" || (write && g.git !== "write")) throw new HttpError(403, write ? "本轮凭据不允许 push" : "本轮凭据不允许 clone / fetch");
   } catch (error) {
     addRunEvent(app, runId, "tool", { id: randomUUID(), kind: "git", via: "git-http", title: write ? "云端 push" : "云端 clone / fetch",
@@ -143,6 +221,7 @@ export async function cloudTurn(app: App, profile: AgentProfile, ctx: ToolContex
   try { await checkCloudAddress(app, access.url); }
   catch {
     cloudFailure(app, profile, ctx.userId ?? OWNER, ctx.runId, "回调地址不可用");
+    if (req.cloudGit || req.codeReview || ctx.role === "coder") throw new HttpError(403, "云端编码或评审的回调地址不可用");
     emit({ type: "status", text: "回调地址不可用，本轮只使用已有材料" });
     return execute({ ...req, system: req.system?.replace(/\n\n## 云端工具[\s\S]*?(?=\n\n---|$)/, ""),
       capabilities: { ...req.capabilities!, cloudHttp: false, omemAccess: "none" }, mcp: undefined, extraMcp: undefined }, emit);
@@ -150,9 +229,29 @@ export async function cloudTurn(app: App, profile: AgentProfile, ctx: ToolContex
   req.signal?.throwIfAborted();
   if (cloudAccess(app, profile, undefined, ctx.userId ?? OWNER).mode !== access.mode) throw new HttpError(403, "云端权限已变化");
   const cfg = app.config.agents.cloudTools;
-  const { grant: g, secret } = issueCloudCredential(app, profile, ctx, { session: req.resumeSessionId });
+  const slot = req.hostSlot ?? "conversation";
+  const previous = getRun(app, ctx.runId).output;
+  const pending = (previous.doubaoTurns as Record<string, { done?: boolean }> | undefined)?.[slot];
+  const previousHash = pending && !pending.done ? (previous.cloudGrants as Record<string, string> | undefined)?.[slot] : undefined;
+  const restored = previousHash ? grants.get(previousHash) ?? restoreGrant(app, previousHash) : undefined;
+  if (previousHash && !restored) throw new HttpError(403, "重启前的运行票已撤销，云端轮次停止");
+  const git = restored?.git ?? req.cloudGit ?? "none";
+  if (git !== "none" && access.level !== 3) throw new HttpError(403, "云端编码和评审需要已确认的 L3");
+  const exchange = git !== "none" ? await openRunGit(app, ctx.runId, { deferred: git === "write", readOnly: git === "read" }) : undefined;
+  let issued;
+  try { issued = restored ? { grant: restored, secret: "" } : issueCloudCredential(app, profile, ctx, { session: req.resumeSessionId, git }); }
+  catch (error) { if (exchange) await closeRunGit(app, ctx.runId); throw error; }
+  const { grant: g, secret } = issued;
+  if (restored) {
+    if (g.profile.id !== profile.id || g.ctx.userId !== ctx.userId) throw new HttpError(403, "恢复的云端票与本轮身份不匹配");
+    g.ctx.tools = new Set([...g.ctx.tools!].filter(t => ctx.tools?.has(t)));
+    current(g);
+  }
+  if ((access.level ?? 0) >= 2 && req.hostSlot) { g.slot = slot; saveGrant(g); }
+  if (exchange) { exchange.users++; g.slot = slot; saveGrant(g); }
   const fallback = () => {
     revoke(g, "身份或运行绑定失败");
+    if (git !== "none") throw new HttpError(403, "云端编码或评审的身份绑定失败");
     emit({ type: "status", text: "身份或运行绑定失败，本轮只使用已有材料" });
     return execute({ ...req, system: req.system?.replace(/\n\n## 云端工具[\s\S]*?(?=\n\n---|$)/, ""),
       capabilities: { ...req.capabilities!, cloudHttp: false, omemAccess: "none" }, mcp: undefined, extraMcp: undefined }, emit);
@@ -166,20 +265,24 @@ export async function cloudTurn(app: App, profile: AgentProfile, ctx: ToolContex
       url: access.url + "/api/tools", headers: { Authorization: "Bearer " + secret },
     };
     const turn = { ...req, signal: req.signal ? AbortSignal.any([req.signal, controller.signal]) : controller.signal, mcp: undefined, extraMcp: undefined };
-    if (access.level === 2) {
+    if ((access.level ?? 0) >= 2 && !restored) {
       const source = cloudIdentitySources().find(s => s.authenticator === access.identity?.authenticator)!;
       const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
-      const connection = `\n\n## 本轮连接（仅用于请求，不要复述）\nOMEM_URL=${quote(access.url)} OMEM_RUN_TICKET=${quote(secret)} OMEM_AUTH_CMD=${quote(source.command)} npx -y @omem-ai/cli@${packageVersion()} tool <工具> '<参数>'`;
+      let connection = `\n\n## 本轮连接（仅用于请求，不要复述）\nOMEM_URL=${quote(access.url)} OMEM_RUN_TICKET=${quote(secret)} OMEM_AUTH_CMD=${quote(source.command)} npx -y @omem-ai/cli@${packageVersion()} tool <工具> '<参数>'`;
+      if (exchange) connection += `\n先设置环境：export OMEM_URL=${quote(access.url)} OMEM_RUN_TICKET=${quote(secret)} OMEM_AUTH_CMD=${quote(source.command)}\n` +
+        `独立身份：OMEM_IDENTITY=$(sh -c "$OMEM_AUTH_CMD")；Git 每次请求都带它：git -c http.extraHeader="X-Omem-Identity: $OMEM_IDENTITY" -c credential.helper='!npx -y @omem-ai/cli@${packageVersion()} git-credential' clone ${quote(access.url + `/api/runs/${ctx.runId}/git`)}\n` +
+        `提示中的宿主工作区路径用于宿主检查，请在 clone 的仓库目录完成本轮任务。本轮交办分支：${exchange.branch}。${git === "write" ? "只推交办分支；提交信息不要带 Co-authored-by，不要提交 .review-tmp/。调用 finish_task 或结束前先把提交推回本轮 Git 地址；宿主随后在工作区跑检查、交评审，沙箱自报测试仅作参考。" : "只读票允许 clone/fetch，禁止 push。用本轮角色的工具提交结果。"}\n` +
+        "云端沙箱里的 origin 是本轮交换仓库；项目原 origin 由宿主按本人确认推送，不给沙箱原 origin 凭据。后续 fetch/push 同样使用凭据助手和独立身份头；身份过期时重新执行身份命令。";
       turn.prompt += connection;
       if (turn.freshPrompt) turn.freshPrompt += connection;
-    } else if (cfg.credentialIn === "channel") turn.cloudChannel = channel;
-    else {
+    } else if (!restored && cfg.credentialIn === "channel") turn.cloudChannel = channel;
+    else if (!restored) {
       const connection = "\n\n本轮工具连接（仅用于请求，不要复述）\n" + JSON.stringify(channel);
       turn.prompt += connection;
       if (turn.freshPrompt) turn.freshPrompt += connection;
     }
     const result = await execute(turn, event => {
-      if (event.type === "session") g.session = event.sessionId;
+      if (event.type === "session") { g.session = event.sessionId; saveGrant(g); }
       // A streamed echo can split the token across frames. Emit the redacted, assembled reply once.
       if (event.type !== "text" && event.type !== "thought") emit(JSON.parse(sanitized(JSON.stringify(event))));
     });
@@ -199,19 +302,31 @@ export async function cloudTurn(app: App, profile: AgentProfile, ctx: ToolContex
     throw error;
   } finally {
     req.signal?.removeEventListener("abort", stop);
-    revoke(g, "本轮结束");
+    if (isStopping() && !req.signal?.aborted) saveGrant(g);
+    else {
+      revoke(g, "本轮结束");
+      if (exchange && --exchange.users === 0) {
+        await closeRunGit(app, ctx.runId);
+        const result = getRun(app, ctx.runId).output.gitExchange as { import?: { status: string; reason?: string; ref?: string } };
+        if (git === "write" && result.import?.status === "retained") throw new HttpError(409, `云端提交保留，工作区尚未导回：${result.import.reason}；${result.import.ref ?? "交换仓库"}`);
+      }
+    }
   }
 }
 
 function current(g: Grant) {
   const { app } = g.ctx;
-  const access = cloudAccess(app, g.profile, undefined, g.ctx.userId ?? OWNER);
+  if (one<{ status: string }>(app.db, "select status from runs where id=?", g.runId)?.status === "queued") throw new HttpError(503, "运行正在接回，请稍后重试");
+  const profile = allProfiles(app.config).find(p => p.id === g.profile.id);
+  if (!g.probe && !profile) throw new HttpError(403, "后端已移除，本轮授权结束");
+  const access = g.probe ? g.access : cloudAccess(app, profile!, undefined, g.ctx.userId ?? OWNER);
+  if (g.probe && Date.now() >= g.expires) throw new HttpError(403, "探测凭据已过期");
   if (g.failure || !grants.has(g.hash) || access.url !== g.access.url || access.mode !== g.access.mode || access.level !== g.access.level || access.probeId !== g.access.probeId ||
     !one(app.db, "select 1 from runs where id=? and status='running'", g.runId))
     throw new HttpError(403, "本轮授权已结束，请停止重试");
   // Renew on demand after checking the live turn. A quiet period in the sandbox does not end the run.
   const at = Date.now();
-  if (at >= g.expires) g.expires = at + app.config.agents.cloudTools.ttlMinutes * 60_000;
+  if (at >= g.expires) { g.expires = at + app.config.agents.cloudTools.ttlMinutes * 60_000; saveGrant(g); }
 }
 
 function logFailure(g: Grant, error: string) {
@@ -228,6 +343,7 @@ export async function cloudRequest(app: App, secret: string, mode: Access["mode"
     if (g.access.mode !== mode) throw new HttpError(403, "凭据与本轮请求不符，请停止重试");
     try { validateCloudGitIdentity(app, g, undefined, identity); current(g); }
     catch (error) {
+      if (error instanceof HttpError && error.status === 503) throw error;
       if (!g.failure) {
         g.failure = (error as Error).message;
         cloudFailure(app, g.profile, g.ctx.userId ?? OWNER, g.runId, g.failure);
@@ -235,7 +351,7 @@ export async function cloudRequest(app: App, secret: string, mode: Access["mode"
       g.stop?.();
       throw error;
     }
-    if (identity && g.access.level === 2) cloudIdentityRenewed(app, g.profile, identity);
+    if (identity && (g.access.level ?? 0) >= 2) cloudIdentityRenewed(app, g.profile, identity);
     if (!remaining(g)) throw new HttpError(429, "本次运行的调用次数已用完，请停止重试");
   } catch (e) {
     const reason = logFailure(g, (e as Error).message);
@@ -247,7 +363,7 @@ export async function cloudRequest(app: App, secret: string, mode: Access["mode"
   run(app.db, `insert into cloud_tool_usage(run_id,calls,at) values(?,1,?) on conflict(run_id)
     do update set calls=calls+1,at=excluded.at`, g.runId, new Date().toISOString());
   const user = g.ctx.userId ?? OWNER;
-  const tools = g.access.level === 2 ? new Set(g.ctx.tools) : new Set(app.config.agents.cloudTools.tools.filter(t => g.ctx.tools?.has(t)));
+  const tools = (g.access.level ?? 0) >= 2 ? new Set(g.ctx.tools) : new Set(app.config.agents.cloudTools.tools.filter(t => g.ctx.tools?.has(t)));
   const id = randomUUID();
   const input = JSON.stringify(args ?? {});
   const title = sanitized(name ?? "/api/tools").slice(0, 80);
@@ -262,6 +378,13 @@ export async function cloudRequest(app: App, secret: string, mode: Access["mode"
       return { text: reason, isError: true, next, remaining: remaining(g) };
     }
     const ctx: ToolContext = { ...g.ctx, via: "cloud-http", tools, spaces: scopeFor(app, user, g.ctx.spaces) };
+    const target = name === "omem_call" ? (args as { tool?: unknown } | null)?.tool : name;
+    if (g.git === "write" && target === "finish_task" && tools.has("finish_task")) {
+      const exchange = await runGitExchange(app, g.runId);
+      await importRunGit(app, exchange);
+      const state = getRun(app, g.runId).output.gitExchange as { import?: { status: string; reason?: string } };
+      if (state.import?.status === "retained") throw new HttpError(409, "云端提交尚未导回：" + state.import.reason);
+    }
     const result = name === undefined ? { tools: toolSchemas(tools) } : await searchRun.run(g.runId, () => callTool(ctx, name, args));
     current(g);
     if ("text" in result) result.text = sanitized(result.text);
