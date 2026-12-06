@@ -119,22 +119,8 @@ describe.skipIf(!!reason).each(["maintained", "computed"] as const)("PostgreSQL 
       { kinds: ["page"], args: {} }, { kinds: ["memory"], args: { visibility: { includeHistory: true } } },
       { kinds: ["requirement"], args: {} }, { kinds: ["chunk", "memory"], args: { spaces: ["project-b"] } },
     ];
-    const overlaps = [];
     for (const query of queries) {
-      const row: Record<string, unknown> = { query };
       for (const profile of profiles) for (const kind of profile.kinds) compare(kind, { terms: queryTerms(query), limit: 60, ...profile.args });
-      for (const kind of kinds) {
-        const { sq, pg } = compare(kind, { terms: queryTerms(query), limit: 60 });
-        row[`${kind}Scores`] = {
-          sqlite: sq.length ? [Math.min(...sq.map(r => r.score)), Math.max(...sq.map(r => r.score))] : [],
-          postgres: pg.length ? [Math.min(...pg.map(r => r.score)), Math.max(...pg.map(r => r.score))] : [],
-        };
-        row[kind] = [10, 60].map(n => {
-          const selected = sq.slice(0, n).map(r => r.id), other = new Set(pg.slice(0, n).map(r => r.id));
-          return `${selected.filter(id => other.has(id)).length}/${selected.length}`;
-        });
-      }
-      overlaps.push(row);
     }
     // Exact FTS5 formula on pre-tokenized fixture terms, including frequent-term IDF floors.
     for (const kind of kinds) for (const query of ["退款", "refundPayment", "订单 事务", "accessToken user_id"]) {
