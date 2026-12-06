@@ -53,3 +53,29 @@ export function citeMarkTitle(c: CiteCounts | null | undefined): string | null {
   const parts = [c.changed ? `${c.changed} 处材料已改` : "", c.gone ? `${c.gone} 处材料已删` : "", c.moved ? `${c.moved} 处只是挪了位置` : ""].filter(Boolean);
   return `引用的材料变了：${parts.join("，")}`;
 }
+
+/** One of a material's citations that is not where it was (`GET /api/cite-anchors?holder=`, src/sources/cite-anchors.ts `holderCiteList`). */
+export type CiteListed = {
+  sourceId: string;
+  /** Null when the source is gone. */
+  title: string | null;
+  uri: string | null;
+  lines: [number, number];
+  /** Where a moved passage is now. */
+  current: [number, number] | null;
+  state: Exclude<CiteState, "same">;
+  /** The passage as cited can be shown. */
+  kept: boolean;
+};
+
+/** A row of the mark's popover: the source's name and what became of the lines cited. */
+export function citeRow(c: CiteListed): { name: string; lines: string; tone: "info" | "warn" | "danger" } {
+  const name = c.title || c.uri?.split(/[\/]/).pop() || c.sourceId;
+  const cited = range(c.lines[0], c.lines[1]);
+  if (c.state === "moved" && c.current) return { name, lines: `${cited} → ${range(c.current[0], c.current[1])}`, tone: "info" };
+  if (c.state === "changed") return { name, lines: `${cited} · 材料已改`, tone: "warn" };
+  return { name, lines: `${cited} · 材料已删`, tone: "danger" };
+}
+
+/** The popover's order: what a reader should look at (changed, gone) before what only moved. */
+export const citeRowOrder = (list: CiteListed[]) => [...list].sort((a, b) => Number(a.state === "moved") - Number(b.state === "moved"));

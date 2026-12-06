@@ -79,6 +79,26 @@
 2. 临时 PG 中历史迁移单列，运行脚本在独立 schema 执行并清理；普通 DML 只 PREPARE。基线不删除失败的索引或补占位表/函数。
 3. JSON 参数编码、普通/JSON 复用槽位、NULL 传播、JSON 子类型、动态路径、目录查询和整数 JSON 标识的约定见 external-services.md。裸 SQL 检查留下的应用函数按原错误报告，去处写清。
 
+## 数据库通用化第四轮：列形状与 JSON 语义（2026-12-06）
+
+1. `npx vitest run test/sql-dialect.test.ts test/sql-shape.test.ts test/sql-pg-check.test.ts --maxWorkers=2`：每条输出规则断言完整 SQL。真实双库覆盖连接星号、USING/NATURAL/FULL JOIN、无别名子查询、重复列、递归 CTE、视图、显式 rowid、RETURNING 和驼峰字段引用；无法解析的星号返回 output-shape。
+2. 默认列名用当前 Node SQLite 的 `columns()` 核对原表达式、注释、括号和参数文本。INTEGER PRIMARY KEY 表的 rowid 输出使用主键名；视图和派生关系未显式输出 rowid 时返回版本边界原因。
+3. JSON 数字、数值文本、布尔及 NULL 比较与 SQLite 同结果；数组/对象空聚合、聚合标量类型、DISTINCT 首次出现顺序和聚合 ORDER BY 使用真实双库比较。
+4. `node scripts/sql-pg-schema.ts` 同时生成 columns.json 与 SQL 基线；基线黄金测试逐字节核对，列清单包含视图及冲突约束元数据。包内带构建后的静态元数据，`npm pack --dry-run` 核对 `dist/schema/postgres/columns.json`。
+5. `node scripts/sql-pg-check.ts` 完整静态检查：5,602 执行点、4,544 编译通过、1,036 语义提醒，翻译拒绝和 PG 错误均为 0。新增清单点是解析器文本，不新增业务调用。
+6. 原四文件差分的列形状与 JSON 值差异归零；JSON 回放包装保留驼峰字段。负数 JSON 比较、限定关键字列短名、无偏移日期按 UTC 和非法日期 NULL 有新增断言；PG 会话 +09:00 下仍与 SQLite 同结果。值类型的驱动返回约定见 external-services.md，当前仍单列类型差异。
+
+## 数据库通用化第四轮：扩大读写差分与驱动调查（2026-12-06）
+
+1. `node scripts/sql-pg-check.ts --json <系统临时结果>` 后运行 `node scripts/sql-pg-diff-batches.ts --check-json <系统临时结果> --json <系统临时统计>`。五批各最多两个 worker、间隔 3 秒、一小时截止；每批保留统计，终态读与按序写分开计数。录制阶段收到 SIGTERM 时转发给测试子进程并等待它结束，再清理目录；有定点中断回归。规则表列出 1,036 个静态语义执行点涉及的不同读/写 SQL、应用/夹具、一致/类型/不同/错误；第三轮零覆盖规则都有边界实回放。
+2. `npx vitest run test/sql-pg-diff-write.test.ts test/sql-pg-diff-capture.test.ts test/sql-pg-diff-batches.test.ts test/sql-pg-semantic-cases.test.ts --maxWorkers=2`：SQLite 在段前快照副本按参数顺序执行；同一 PG 会话保留事务、保存点、约束失败和回滚。比较 INSERT/UPDATE/DELETE、IGNORE/REPLACE/ON CONFLICT、RETURNING、影响行、主表内容和下一实际自增值。
+3. 唯一、非空、CHECK、FK 四类失败有真实双库回归。显式主键/应用时间/id 直接按参数回放；同表同步列的随机/当前时间默认值在段后比较中逐列注明范围外，按序返回仍保留真实差异。跨表派生/FTS 写使当前段后续比较范围外，下一段重置；主表触发器名逐调用标明。
+4. 段后只比较碰过的普通表和 FK CASCADE/SET NULL/SET DEFAULT 闭包；未触碰表不做终态扫描。新增级联删除回归锁定子表纳入、无关表排除。序列探针覆盖 AUTOINCREMENT 删除最高值后的水位、普通 rowid 重用与 PG 消耗值的差异。
+5. 录制仅留在主测试进程，假的 ACP/MCP 子进程清空录制开关；子进程环境回归核对这一点。导出统计中 SQL、原因、测试名、位置和键名统一路径脱敏；文本/JSON/BLOB 预览隐藏内容，保留错误类别和日志行号。
+6. 驱动调查见 `docs/v2/sql-driver-comparison.md`，推荐 pg + synckit，游标用 pg-cursor；查看带参数查询的中位数/p95、10,000 行复制开销、主线程计时器停顿、事务失败/TLS/代理/三平台和插件接口边界。只交调查，仓库依赖及服务执行路径保持现状。
+7. 全部 SQL/入口及共同回归、类型、清单、完整预编译和五批差分命令的实际结果见 `sql-pg-diff-report.md` 的验收记录。结束后核对临时 PostgreSQL、录制/快照/实验包目录全部清理。
+8. `test/sql-pg-diff-write.test.ts` 还覆盖 WITH/递归 CTE、块注释和行注释开头的 run INSERT：按外层操作类型比较 lastInsertRowid；PG 在快照导入后先消耗序列值时，影响行相同、仅 rowid 不同的调用必须归为 different。
+
 ## 数据库通用化第三轮：编译收尾（2026-12-06）
 
 1. `npx vitest run test/sql-dialect.test.ts test/sql-source-equivalence.test.ts test/sql-pg-check.test.ts --maxWorkers=2`：裸数值条件、typeof、应用查询形状函数有完整目标 SQL；两处源查询 SQLite 改前/改后结果相同。
@@ -90,7 +110,7 @@
 1. `npx vitest run test/db-entry.test.ts test/sql-pg-diff.test.ts test/sql-pg-diff-cases.test.ts --maxWorkers=2`：默认开关关闭，不编码参数/结果；新档包含每次读写摘要，迭代只记录实际消费；参数、CSV、比较逻辑不依赖 PostgreSQL。
 2. 参数覆盖文本引号、反斜杠、换行、数值、NULL、二进制、命名槽位和 JSON 独立编码。比较覆盖重复行、行顺序、NULL/空串、JSON 标量、时间文本、数值文本及超过安全整数范围的精度。JSON 数字精确保留，JSON null 与 SQL NULL 通过返回编码区分；结构差异保留为失败。
 3. 有 PostgreSQL 时实际 CSV 导入包含 NULL、空文本、换行、引号和 BLOB，序列从最大 id 后分配；批量执行坏语句后仍能读到下一条结果。没有工具、root 或 Windows 的 Unix socket 场景跳过真实实例测试。
-4. `node scripts/sql-pg-diff.ts`：默认三个模块及 JSON 读边界夹具，录制文件、快照、CSV 都在系统临时目录。两库在同一终态快照上执行，报告不同读 SQL、调用次数、五类结果和语义规则覆盖；写回放留后续。
+4. `node scripts/sql-pg-diff.ts`：默认三个模块及 JSON 读边界夹具，录制文件、快照、CSV 都在系统临时目录。两库在同一终态快照上执行，第三轮报告不同读 SQL、调用次数、五类结果和语义规则覆盖；第四轮已增加分段写回放。
 5. 检查报告的 rowid、输出列名、JSON 数值条件与聚合差异，按报告建议处理；范围外的表/能力另列。禁止在常驻服务开启 `OMEM_SQL_RECORD_RESULTS`。结束后本次 PostgreSQL 和临时目录全部消失。
 6. `test/sql-pg-diff.test.ts` 的两条夹具回归不依赖 PostgreSQL：自建表读收到 42P01 时列范围外并保留表名，同名 CTE 正常比较，缺列错误仍计 PG 报错；快照缺基线表时整份快照的读列范围外，保留 `no such table: fixture_required` 原始错误，且不回放读查询。
 7. `test/sql-pg-diff.test.ts` 的多行导入错误回归：用 PostgreSQL 返回桩触发导入失败，保留完整错误内容；报告原因表的 CRLF/LF/CR 转为 `<br>`、绝对临时路径脱敏、`|` 转义，整条原因留在同一表格行。例子区使用相同脱敏规则；此回归不依赖 PostgreSQL。
@@ -5118,6 +5138,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 不建锚的 | 聊天类材料、不带行号的整篇引用不建锚 | test/cite-anchors.test.ts |
 | 重复合并 | 重复文档合并后锚移到留下的那份并重新定位；材料里写的旧 id 仍能翻译到现在的行号 | test/cite-anchors.test.ts |
 | 列表标记的计数（第 3 期） | `GET /api/cite-anchors/summary?holders=` 按材料给出 moved / changed / gone 的处数，只数本人能读材料的空间里的引用，全都没变的材料不出现；一次请求一条查询 | test/cite-anchors.test.ts |
+| 检索结果和提示词里的记忆按锚翻译（第 14 节） | 记忆引用的代码前面插了行：`search` 结果、任务带上的经验、被动回忆的记忆块里都写现在的行号；被引段落改了时 `search` 里注明“材料已改”，没有留存内容时不加 `as_cited` 的说明；回放（不传 app）照旧写原来的行号 | test/cite-anchors-list.test.ts |
+| 列表标记点开看是哪几处（第 14 节） | `GET /api/cite-anchors?holder=` 返回挪了、改了、删了的引用和标题、原行号、现在的行号，材料没了时标题为空；成员只看到自己能读材料的空间里的引用，不属于任何空间的人看不到；网页浮层每行写“L50–104 → L62–116”或“· 材料已改 / 材料已删”，改了和删了的排在前面；点一行打开带 holder 的引用抽屉，Esc 关闭并把焦点还给标记，1440 和 390 宽度下不溢出 | test/cite-anchors-list.test.ts、test/web-cite-state.test.ts、截图检查 |
 | 抽屉的状态行（第 3 期） | 从材料里打开引用：挪了位置的显示“位置已更新：原 L…，现 L…”并高亮现在的行；记录类改了的显示“材料已改”，默认是引用时的内容，可切到“现在”；现状类改了的显示“材料已改，等复查”和引用时的段落开头；删了的显示“材料已删”和引用时的内容（代码注明提交，截断的注明）；材料已被清掉（`gone: true`）也能打开 | test/web-cite-state.test.ts；1440 / 390 宽截图检查 |
 | 列表上的标记（第 3 期） | 记忆列表、方案列表和方案详情、评审意见上，有引用改了或删了的条目带“引用已变”，悬停说明几处；只挪了位置的不标 | 截图检查 |
 | 设置（第 3 期） | 设置 → 检索与记忆 → 引用：代码引用“存原文 / 记 Git 引用”，保存时整块发 `citations` | 截图检查 |
@@ -5144,3 +5166,13 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 重启接着走 | 走完一条后进程重启：启动时接着走剩下的，不从头来；跑完后再启动不会再跑 | test/cite-backfill.test.ts |
 | 报告和入口 | `GET /api/cite-anchors/backfill` 返回状态、各类计数、补回方式、补不回的列表和表里补建锚按来源的计数；`POST` 重新开始；两个接口只有本人能用 | test/cite-backfill.test.ts；权限在 `src/auth/routes.ts` 登记为 owner |
 
+## 引用锚：回答和事项时间线（第 5 期，2026-12-06，docs/v2/cite-anchors.md）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 回答存原文 | 回答引用代码时建 `msg:<id>` 锚并存被引的几行；本人的消息不建；代码改了以后锚为 `changed`，`GET /api/sources/:id?holder=msg:…` 的 `cite` 是记录类、带引用时的原文 | test/cite-answers.test.ts |
+| 读回答 | `read_conversation` 和 `read_source msg:` 在改了的引用后标“材料已改”，末尾提示用 `as_cited="msg:…"` 读；`read_source as_cited` 给出引用时的原文 | test/cite-answers.test.ts |
+| 时间线 | 事项时间线一条引用代码时按 `item-event:<sync_key>` 建锚（正文和 `source_refs` 都算），没引用的不建；前面插行后 `read_item` 给现在的行号、库里的正文不变；段落改了后那一条标“材料已改”、带 `asCited`，返回里有 `citeNote`；事项接口的时间线带 `syncKey` | test/cite-answers.test.ts |
+| 补建新种类 | 第 4 期跑完的补建记录（没有 `covered`）在启动时只把回答和时间线走一遍：报告的 `covered` 列全八类、`extended` 记下这两类，之前几类的报告保留，没锚的记忆不会被补；再启动不再跑 | test/cite-answers.test.ts |
+| 回答里的失效引用 | 回答引用的分支索引副本早已过期：从写这条回答的运行打印的 `read_source` 标题行和分支提交读回原文，建 `gone` 锚（`git-repair`），`as_cited` 能读到 | test/cite-answers.test.ts |
+| 网页 | 对话页的回答、事项详情时间线的正文和每条的引用链接打开抽屉时显示状态行；改了的引用默认显示引用时的内容，可切到现在 | 截图检查 1440 和 390 |

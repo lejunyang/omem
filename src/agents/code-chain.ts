@@ -12,6 +12,7 @@ import { addCodeNote, markNotesDelivered, notesText, pendingNotes, roundStage, t
 import { cancelHostAsks, conversationOfRun, getAsk, ROUND_ASKS } from "./asks.ts";
 import { fieldsText } from "./ui-blocks.ts";
 import { goalText, isTaskWork, listTasks, POLISH_STAGES, workOwner, waitingText, workRootOf, workState } from "./code-tasks.ts";
+import { anchorAnswer } from "../sources/cite-anchors.ts";
 
 /**
  * A delegated coding run reports back to the conversation that requested it, and keeps going
@@ -246,6 +247,7 @@ export function settleCodeChain(app: App, runId: string) {
       const to = reportConversation(app, chain, r);
       run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
         messageId, to, "assistant", text, r.id, JSON.stringify({ codeResult: r.id, record: true }), now());
+      anchorAnswer(app, messageId);
       run(app.db, "update conversations set updated_at=? where id=?", now(), to);
       setRunOutput(app, r.id, { codeResultMessageId: messageId });
     }
@@ -385,6 +387,7 @@ export function wakeAssistantForCodeQuestions(app: App, rootId: string) {
     const messageId = newId("msg");
     run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
       messageId, conversationId, "assistant", `编码交办 ${rootId} 还在推进。\n\n${codeQuestionsText(app, ids)}`, r.id, JSON.stringify({ codeQuestionWake: rootId, record: true }), now());
+    anchorAnswer(app, messageId);
     run(app.db, "update conversations set updated_at=? where id=?", now(), conversationId);
     if (queued) {
       updateQueuedRun(app, queued.id, { input: { ...queued.input, messageIds: [...(queued.input.messageIds as string[]), messageId] } });
@@ -448,6 +451,7 @@ export function wakeAssistantForTasks(app: App, rootId: string): string | null {
     const messageId = newId("msg");
     run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
       messageId, conversationId, "assistant", `编码交办 ${rootId} 还在推进，有修改项等你处理。\n\n${waitingText(app, rootId)}`, r.id, JSON.stringify({ codeTasks: rootId, record: true }), now());
+    anchorAnswer(app, messageId);
     return createRun(app, {
       kind: "ask",
       spaceId: getThread(app, conversationId).spaceId,
@@ -496,6 +500,7 @@ function wakeAssistantForCodeResult(app: App, runId: string) {
       movedMessageId = newId();
       run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
         movedMessageId, conversationId, "assistant", handoffText, r.id, JSON.stringify({ codeResult: r.id, record: true, movedFrom: written.conversation_id }), now());
+      anchorAnswer(app, movedMessageId);
     }
   }
   const handoff = { kind: "code", runId, workId: rootId };

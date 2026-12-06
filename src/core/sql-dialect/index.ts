@@ -1,4 +1,6 @@
 import { tokenize, isCode, word, identifier, type Token } from "./lexer.ts";
+import baselineColumns from "../../../schema/postgres/columns.json" with { type: "json" };
+import { outputShape } from "./shape.ts";
 export { tokenize } from "./lexer.ts";
 export type Dialect = "postgres" | "mysql";
 export interface TableShape { name: string; columns: string[]; primaryKey: string[]; uniqueKeys: string[][]; rowid?: string; columnTypes?: Record<string, string>; indexes?: Array<{ unique: number; partial: number; columns: Array<{ name: string | null }> }> }
@@ -7,6 +9,9 @@ export interface Parameter { postgres: number; sqlite: number; name?: string; en
 export interface Rule { name: string; match: string; rewrite: string; semantic?: string }
 export interface Translation { sql: string; parameters: Parameter[]; rules: string[]; warnings: Array<{ rule: string; message: string }>; unsupported: Array<{ code: string; message: string; offset?: number }> }
 export const RULES: readonly Rule[] = [
+  { name: "output-star", match: "SELECT * / relation.* / RETURNING *", rewrite: "按 SQLite 基线列清单展开，不含补出的 rowid；未知来源拒绝" },
+  { name: "output-expression", match: "未命名输出表达式", rewrite: "用原表达式文本补带引号别名，普通列按默认短列名" },
+  { name: "output-alias", match: "输出别名及派生列引用", rewrite: "加双引号，按查询作用域保留大小写" },
   { name: "integer-predicate", match: "条件位置的裸数值常量", rewrite: "显式比较非零；保留 NULL", semantic: "仅处理确定的数值常量，不推断动态标量类型" },
   { name: "typeof", match: "typeof(x)", rewrite: "omem_compat.typeof(x)", semantic: "按 PostgreSQL 列类型返回 SQLite 类型名；JSON 标量已变 text 的边界须核对" },
   { name: "miss_knowledge_query", match: "miss_knowledge_query(x)", rewrite: "omem_compat.miss_knowledge_query(x)", semantic: "Unicode 查询形状规则与应用函数逐项比较" },
@@ -78,12 +83,15 @@ function atomStart(p: Part[], end: number): number {
     if (word(p[start - 1])) start--;
   }
   while (start >= 2 && p[start - 1].text === ".") start -= 2;
+  if (p[start]?.kind === "number" && ["-", "+"].includes(p[start - 1]?.text)
+    && (start < 2 || ["(", ",", "=", "!=", "<>", "<", ">", "<=", ">="].includes(p[start - 2].text) || ["select", "when", "then", "else", "where", "and", "or"].includes(word(p[start - 2])))) start--;
   return start;
 }
 function atomEnd(p: Part[], start: number): number {
   if (start >= p.length) return -1;
   let end = start;
-  if (p[start].text === "(") end = closing(p, start);
+  if (["-", "+"].includes(p[start].text) && p[start + 1]?.kind === "number") end++;
+  else if (p[start].text === "(") end = closing(p, start);
   else if (word(p[start]) && p[start + 1]?.text === "(") end = closing(p, start + 1);
   while (end >= 0 && p[end + 1]?.text === ".") end += 2;
   return end;
@@ -91,8 +99,12 @@ function atomEnd(p: Part[], start: number): number {
 
 /** Pure translation; unsupported syntax is data, never an exception. */
 export function translate(sql: string, dialect: Dialect, context: TranslationContext = {}): Translation {
-  const lex = tokenize(sql);
-  const result: Translation = { sql, parameters: [], rules: [], warnings: [], unsupported: [...lex.issues] };
+  const known = new Map((baselineColumns as unknown as TableShape[]).map(t => [t.name.toLowerCase(), t]));
+  for (const t of context.tables ?? []) known.set(t.name.toLowerCase(), t);
+  context = { tables: [...known.values()] };
+  const shaped = dialect === "postgres" ? outputShape(sql, context.tables!) : { sql, rules: [], unsupported: [] };
+  const lex = tokenize(shaped.sql);
+  const result: Translation = { sql, parameters: [], rules: [...shaped.rules], warnings: [], unsupported: [...lex.issues, ...shaped.unsupported] };
   const use = (name: string) => {
     if (!result.rules.includes(name)) result.rules.push(name);
     const rule = RULES.find(r => r.name === name);
@@ -101,6 +113,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
   const fail = (code: string, message: string, offset?: number) => { if (!result.unsupported.some(e => e.code === code)) result.unsupported.push({ code, message, offset }); };
   if (dialect !== "postgres") { fail("dialect-not-implemented", "MySQL 方言预留，尚未实现"); return result; }
   if (lex.issues.length) return result;
+  shaped.rules.forEach(use);
   const { parts, tail } = partsOf(lex.tokens);
   // Keep original bracket identifiers opaque while lexing generated PostgreSQL ARRAY expressions.
   let opaquePrefix = "__omem_sql_opaque_";
@@ -131,6 +144,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
   };
   function isNumeric(p: Part[]): boolean {
     if (p.length === 1 && p[0].kind === "number") return true;
+    if (p.length === 2 && ["-", "+"].includes(p[0].text) && p[1].kind === "number") return true;
     if (p.length === 1 && p[0].text.includes("omem_compat.json_numeric(")) return true;
     if (p.length === 1 && p[0].text.trim().startsWith("coalesce(")) {
       const code = partsOf(tokenize(p[0].text).tokens).parts;
@@ -163,17 +177,18 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
   const booleanAliases = new Set<string>();
   for (let i = 0; i < parts.length; i++) if (word(parts[i]) === "exists" && parts[i + 1]?.text === "(") {
     const end = closing(parts, i + 1), alias = word(parts[end + 1]) === "as" ? parts[end + 2] : parts[end + 1];
-    if (alias?.kind === "identifier" && [",", "from"].includes(word(parts[end + 2]) || parts[end + 2]?.text)) booleanAliases.add(word(alias));
+    if (alias && ["identifier", "quoted"].includes(alias.kind) && [",", "from"].includes(word(parts[word(parts[end + 1]) === "as" ? end + 3 : end + 2]) || parts[word(parts[end + 1]) === "as" ? end + 3 : end + 2]?.text)) booleanAliases.add(identifier(alias).toLowerCase());
   }
   const booleanExpression = (sql: string): boolean => {
     if (sql.trim().endsWith("::integer")) return false;
+    if (sql.trim().startsWith("omem_compat.json_compare(")) return true;
     const code = tokenize(sql).tokens.filter(isCode);
     while (code[0]?.text === "(" && code.at(-1)?.text === ")") {
       let d = 0, end = -1;
       for (let n = 0; n < code.length; n++) { if (code[n].text === "(") d++; else if (code[n].text === ")" && --d === 0) { end = n; break; } }
       if (end !== code.length - 1) break; code.shift(); code.pop();
     }
-    if (word(code[0]) === "exists" || code.length === 1 && booleanAliases.has(word(code[0]))) return true;
+    if (word(code[0]) === "exists" || code.length === 1 && booleanAliases.has(identifier(code[0]).toLowerCase())) return true;
     let depth = 0;
     return code.some(t => { if (t.text === "(") depth++; else if (t.text === ")") depth--; return !depth && (["in", "is", "like", "glob", "and", "or", "between"].includes(word(t)) || ["=", "!=", "<>", "<", ">", "<=", ">="].includes(t.text)); });
   };
@@ -211,7 +226,19 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
         const values = args.map((arg, n) => name === "json_object" && n % 2 === 0 ? (arg.length === 1 && arg[0].kind === "parameter" ? `(${a[n]})::text` : a[n]) : jsonValue(arg));
         out = `jsonb_build_${name === "json_object" ? "object" : "array"}(${values.join(",")})::text`;
       } else if (["json_group_array", "json_group_object"].includes(name)) {
-        use(name); if (arity(name === "json_group_array" ? 1 : 2)) out = `jsonb_${name === "json_group_array" ? "agg" : "object_agg"}(${a.join(",")})::text`;
+        use(name); if (arity(name === "json_group_array" ? 1 : 2)) {
+          const distinct = word(args[0][0]) === "distinct";
+          let order = "";
+          const last = args.at(-1)!; let depth = 0;
+          const orderAt = last.findIndex((t, n) => { if (t.text === "(") depth++; else if (t.text === ")") depth--; return !depth && word(t) === "order" && word(last[n + 1]) === "by"; });
+          if (orderAt >= 0) { order = render(last.slice(orderAt)); args[args.length - 1] = last.slice(0, orderAt); }
+          const values = args.map((arg, n) => {
+            const value = distinct && n === 0 ? arg.slice(1) : arg;
+            return name === "json_group_object" && n === 0 ? `(${render(value)})::text` : jsonValue(value);
+          });
+          const aggregate = `coalesce(jsonb_${name === "json_group_array" ? "agg" : "object_agg"}(${values.join(",")}${order}), '${name === "json_group_array" ? "[]" : "{}"}'::jsonb)`;
+          out = `${distinct ? `omem_compat.json_distinct_array(${aggregate})` : aggregate}::text`;
+        }
       } else if (name === "json") { use(name); if (arity(1)) out = `(${a[0]})::jsonb`; }
       else if (["json_set", "json_insert", "json_remove"].includes(name)) {
         use(name); let value = `(${a[0]})::jsonb`;
@@ -224,7 +251,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       else if (["strftime", "julianday", "unixepoch", "datetime", "date"].includes(name)) {
         use(name); const offset = name === "strftime" ? 1 : 0;
         const input = args[offset], dateValue = decode(input?.[0]);
-        let time = !input || dateValue === "now" ? "current_timestamp" : `(${a[offset]})::timestamptz`;
+        let time = !input || dateValue === "now" ? "current_timestamp" : `omem_compat.time_input((${a[offset]})::text)`;
         for (let n = offset + 1; n < args.length; n++) {
           const mod = args[n].length === 1 ? decode(args[n][0]) : undefined;
           if (mod === "unixepoch" && n === offset + 1) time = `to_timestamp((${a[offset]})::double precision)`;
@@ -268,6 +295,17 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
         const left = atomStart(p, i - 1), right = atomEnd(p, i + 1);
         if (left >= 0 && right >= 0) {
           const lhs = render(p.slice(left, i)), rhs = render(p.slice(i + 1, right + 1));
+          if (["=", "!=", "<>", "<", ">", "<=", ">="].includes(operator.text)) {
+            const jsonLeft = lhs.trim().startsWith("omem_compat.json_extract(") && isNumeric(p.slice(i + 1, right + 1));
+            const jsonRight = rhs.trim().startsWith("omem_compat.json_extract(") && isNumeric(p.slice(left, i));
+            if (jsonLeft || jsonRight) {
+              use("json-numeric");
+              const json = (jsonLeft ? lhs : rhs).trim(), value = jsonLeft ? rhs : lhs;
+              const inverse: Record<string, string> = { "<": ">", ">": "<", "<=": ">=", ">=": "<=" };
+              const op = jsonLeft ? operator.text : inverse[operator.text] ?? operator.text;
+              replace(p, left, right, `omem_compat.json_compare(${json.slice("omem_compat.json_extract(".length, -1)},${value},${lit(op)})`); i = left; continue;
+            }
+          }
           if (p[i + 1]?.kind === "number" || isNumeric(p.slice(i + 1, right + 1))) {
             const changed = numericJson(lhs); if (changed !== lhs) replace(p, left, i - 1, changed.slice(p[left].before.length));
           }
@@ -355,7 +393,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     if (table && ["from", "join", "into", "update"].includes(word(parts[i - 1]))) {
       references.set(table.name.toLowerCase(), table);
       const alias = word(parts[i + 1]) === "as" ? parts[i + 2] : parts[i + 1];
-      if (alias?.kind === "identifier") references.set(identifier(alias).toLowerCase(), table);
+      if (alias && ["identifier", "quoted"].includes(alias.kind)) references.set(identifier(alias).toLowerCase(), table);
     }
   }
   const refTables = [...new Set(references.values())];
@@ -386,7 +424,11 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     use("sqlite-catalogue"); result.sql = `select * from omem_compat.table_info(${lit(identifier(parts[3]))})`; return result;
   }
   for (let i = 0; i < parts.length; i++) {
-    if (["sqlite_master", "sqlite_schema"].includes(word(parts[i]))) { use("sqlite-catalogue"); parts[i].text = "omem_compat.catalogue()"; }
+    if (["sqlite_master", "sqlite_schema"].includes(word(parts[i])) && ["from", "join"].includes(word(parts[i - 1]))) {
+      use("sqlite-catalogue");
+      const alias = parts[i + 1], explicit = word(alias) === "as" || alias?.kind === "identifier" && !["where", "group", "order", "limit", "join", "left", "right", "full", "cross"].includes(word(alias));
+      parts[i].text = `omem_compat.catalogue()${explicit ? "" : ` as ${nameSql(parts[i].text)}`}`;
+    }
     if (word(parts[i]) === "pragma_table_info") { use("sqlite-catalogue"); parts[i].text = "omem_compat.table_info"; }
     if (word(parts[i]) === "begin" && word(parts[i + 1]) === "immediate") parts[i + 1].text = "";
   }

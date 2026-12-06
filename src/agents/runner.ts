@@ -62,6 +62,7 @@ import { watchCommandGate } from "./command-gate-watch.ts";
 import { askVectorMatches, memoryScore } from "../search/ask-vectors.ts";
 import { embeddingSpaces, embedQuery } from "../search/embeddings.ts";
 import { asOfContent, memoryWhere, type RunView } from "./replay-view.ts";
+import { citeText } from "../sources/cite-anchors.ts";
 import { categoryStatus, withKeyedUser } from "../core/ai-keys.ts";
 import { accountBlocked, accountPolicy, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, remindOwnAiLogin, runBrowserProfilesRoot, selectedMemberAccount, unisolatedReason, withAccount } from "./accounts.ts";
 import { memberAi } from "./member-ai.ts";
@@ -258,10 +259,12 @@ const TASK_LESSONS = 8;
 /** A task can be a whole diff; what it is about is at its start. */
 const ABOUT_CHARS = 2000;
 
-function lessonSet(app: App, rows: Lesson[], own: string, left: number, canRecall: boolean, userId: string): LessonSet {
+function lessonSet(app: App, rows: Lesson[], own: string, left: number, canRecall: boolean, userId: string, view?: RunView): LessonSet {
   const where = left > 0 && canRecall ? ownFolderNote(app, own, 12, spacesWithCapability(app, userId, "memories.view")) : "";
   const note = where ? `你自己的经验还有 ${left} 条没列在这里，按目录放着；做到相关的事时用 recall(folder="目录", query="关键词") 查：\n${where}` : "";
-  return { text: lessonLines(rows), recallNote: note, ids: rows.map((r) => r.id) };
+  // The citations of what is told read as they are now (sources/cite-anchors.ts); a replay arm's as they stood then.
+  const told = view ? rows : rows.map((r) => ({ ...r, content: citeText(app, `mem:${r.id}`, r.content, { footer: false }) }));
+  return { text: lessonLines(told), recallNote: note, ids: rows.map((r) => r.id) };
 }
 
 /**
@@ -312,7 +315,7 @@ async function taskLessons(app: App, spaceId: string, userId: string, own: strin
     return scored.filter((x) => x.s >= floor).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.r);
   };
   const told = closest(exp, OWN_WHOLE, OWN_WHOLE);
-  return lessonSet(app, [...mine.filter((r) => r.kind === "preference").slice(0, OWN_PREFS), ...told, ...closest(shared, TASK_LESSONS, 0)], own, exp.length - told.length, canRecall, userId);
+  return lessonSet(app, [...mine.filter((r) => r.kind === "preference").slice(0, OWN_PREFS), ...told, ...closest(shared, TASK_LESSONS, 0)], own, exp.length - told.length, canRecall, userId, view);
 }
 
 type LessonInput = { role: RoleName; spec?: AgentSpec; spaceId: string; userId?: string; task: string; replay?: ReplayArm };
@@ -1530,7 +1533,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
       try {
         recordIsolation(app, input.runId, input.userId!, prep.profile);
         if (prep.isolation.note) emit({ type: "status", text: prep.isolation.note });
-        const task = [input.task, passiveBlock(hits, "这次任务", prep.tools.has("recall")), prep.tools.has("read_skill") ? skillBlock(skillHits, "这次任务") : ""].filter(Boolean).join("\n\n");
+        const task = [input.task, passiveBlock(hits, "这次任务", prep.tools.has("recall"), app), prep.tools.has("read_skill") ? skillBlock(skillHits, "这次任务") : ""].filter(Boolean).join("\n\n");
         const workspace = prep.workspace;
         let resumeSessionId = retry ? retry.sessionId : primaryKept && i === 0 ? input.resumeSessionId ?? (!coding && restarted?.sessionId && restarted.profileId === prep.profile.id && restarted.cwd === prep.cwd ? restarted.sessionId : undefined) : undefined;
         if (member && resumeSessionId && prep.profile.transport === "acp") {

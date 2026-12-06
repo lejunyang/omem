@@ -4,7 +4,7 @@ import type { App } from "../core/app.ts";
 import { findingEvent } from "../plugins/event-store.ts";
 import { all, one, run, withinTx, tx } from "../core/db.ts";
 import { HttpError, now, truncate } from "../core/util.ts";
-import { anchorHolder, citeFinding, findingHolder } from "../sources/cite-anchors.ts";
+import { anchorHolder, anchorItemEvent, citeFinding, findingHolder } from "../sources/cite-anchors.ts";
 import { cancelHostAsks, ROUND_ASKS } from "./asks.ts";
 import { isBranchReview, othersReviewOf, worktreesOf } from "./code.ts";
 import { canReborrowWorkspace, isBranchWork } from "./code-branch.ts";
@@ -50,7 +50,7 @@ export function setFindingDecision(app: App, runId: string, findingId: number, d
     const ownerRun = getRun(app, f.code_run_id);
     const itemId = (ownerRun.input as { itemId?: string }).itemId;
     if (decision === "wontfix" && itemId && one(app.db, "select 1 from items where id = ?", itemId)) {
-      run(app.db, "insert into item_events(item_id, at, kind, text, source_refs, actor) values(?,?,?,?,?,?)", itemId, now(), "decision", `评审问题「${f.title}」不改：${note.trim()}`, "[]", "user");
+      anchorItemEvent(app, run(app.db, "insert into item_events(item_id, at, kind, text, source_refs, actor) values(?,?,?,?,?,?)", itemId, now(), "decision", `评审问题「${f.title}」不改：${note.trim()}`, "[]", "user").lastInsertRowid);
     }
     findingEvent(app, "finding.decision", { id: ownerRun.id, spaceId: ownerRun.spaceId, userId: runUser(app, ownerRun.id) }, f, decision, reason, actor);
   });
