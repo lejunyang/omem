@@ -37,6 +37,13 @@ updated: 2026-12-07
 - 编码 Agent 前台跑完整构建、装工具链这类命令时常常十几分钟不输出，之前一到 `idleTimeoutMs`（默认 600 秒）就以“卡在工具调用…”停掉，osdk 的交办连着丢了几轮。
 - `src/agents/acp.ts`：正在进行的工具调用是 `execute` 时，超过 `idleTimeoutMs` 后去看这条命令起的子进程（`src/agents/command-activity.ts`：从 Agent 进程 `child.pid` 往下找、只算工具调用开始之后起的进程，排除 Agent 自己、沙箱包装和更早起的 MCP 服务；看 `/proc` 的 CPU 时间和 `rchar` / `wchar`，出现新进程也算），每分钟一次：在干活就接着等，最多 `commandIdleTimeoutMs`（后端档案的新字段，默认 2 小时）；没有动静（命令卡住，或 Agent 在等自己的审批）就停，比原来只多等一分钟。读不到进程信息的平台（非 Linux）固定等到 30 分钟。中间有任何活动就回到普通的空闲预算。其他工具调用不变。测试 `test/stall.test.ts`（假 Agent 加了 `FAKE_STALL=slow-command`，探测可注入）、`test/command-activity.test.ts`（假的 `/proc`）。
 
+## 2026-12-07：PostgreSQL 全文三排序、自动选择和切换
+
+- **共用读路径**：三种后端共用 owners、可见性过滤和投影；pg_textsearch 从片段实验转为四类材料的独立实现，DDL 不并入基线。扩展默认用单字段 BM25，显式字段权重按字段分数加权。入口从 `src/search/postgres-pg-textsearch-index.ts`、`postgres-text-read.ts` 读起。
+- **慢题与并发**：原六个慢题是缺主表统计导致主键逐条取文打分；重建后刷新统计，恢复 Top-K。SQL BM25 的 N/长度和 df 一起分16片；四写者31.0→52.1篇/秒，锁等待采样下降约91%。完整结果见 `docs/v2/text-index-postgres-report.md` 末节。
+- **排序选择**：`database.postgres.textRanking` 默认auto：PG17+可用扩展优先，否则按实际向量提供者选择ts_rank或SQL BM25。强制失效回退并记事故；setup --check与服务状态只读显示选择。选择入口 `postgres-text-ranking.ts`，配置在 `src/core/sql-driver/config.ts`。
+- **重建恢复**：`text_index_state` 保存当前、目标和游标；后台批次同事务双写，旧索引继续查询，真实PG重启后恢复，完成后切换并删旧表。入口 `postgres-text.ts`、`postgres-text-switch.ts`。SQLite服务入口和PG基线保持现状。
+
 ## 2026-12-06：已开始的流程可以换某一段的 AI
 
 - 事项开始流程时存下一份流程定义，之后改流程文件不会改到它；某一段钉的模型用不了（如 ljy1 上 codex 的 `gpt-6.2-sol`）时没有办法换。`POST /api/items/:id/flow/stages/:stage/budget` 加了 `ai`（`src/flows/engine.ts` 的 `updateStageBudget`）：档位、AI 组或指名后端，指名的当场用 `validateExecution` 核对；`null` 回到默认。时间线记“本人把这一段的 AI 改成了…”。只有接口，网页没加入口。测试 `test/flow-rounds.test.ts`。

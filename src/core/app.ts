@@ -7,7 +7,7 @@ import { openDb, type Db } from "./db.ts";
 import { disableGitFsmonitor, ensureLibraryRepo } from "./git.ts";
 import { registerCommandHost } from "./protected-commands.ts";
 import { useKeyHome } from "./ai-keys.ts";
-import { driverStatus, POSTGRES_DEVELOPMENT } from "./sql-driver/setup.ts";
+import { driverStatus, POSTGRES_DEVELOPMENT, probePostgresTextRanking } from "./sql-driver/setup.ts";
 import { recordIncident } from "./incidents.ts";
 
 export type AppEvent =
@@ -74,6 +74,7 @@ export class App {
     const app = new App(home, config, db);
     if (driver) {
       console.warn(`[omem] ${POSTGRES_DEVELOPMENT}${driver.ready ? "" : "。" + driver.message}`);
+      if (driver.ready) void probePostgresTextRanking(app);
       if (!driver.ready) recordIncident(app, { area: "host", code: "setup-sql-driver", severity: "error", message: `${driver.message}。${POSTGRES_DEVELOPMENT}`, fingerprint: "postgres-driver" });
     }
     return app;
