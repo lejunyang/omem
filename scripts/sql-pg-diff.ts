@@ -397,9 +397,9 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
       script+=`\\echo OMEM_WRITE_BEGIN_${id}\n\\warn OMEM_WRITE_BEGIN_${id}\n${audit ? `select set_config('omem_compat.diff_call','${id}',false);\n` : ''}${body}\n${audit && result.phase==='call' ? `select 'OMEM_TRIGGER_TRACE:'||coalesce(json_agg(json_build_object('name',name,'target',target)),'[]'::json)::text from omem_compat.trigger_audit where call_id=${id};\n` : ''}\\echo OMEM_WRITE_END_${id}\n\\warn OMEM_WRITE_END_${id}\n`;
     };
     try {
-      try{await importSnapshot(pg,db,schema,dir,skipped);}catch{invalid='段前快照导入失败';}
+      try{await importSnapshot(pg,db,schema,dir,skipped);}catch(e){invalid='段前快照导入失败：'+String(e);}
       if(audit)script+='truncate omem_compat.trigger_audit;\n';
-      for(const table of schema.tables.filter(t=>t.columns.includes('sync_key')))for(const row of all<{sync_key:string}>(db,`select sync_key from ${quoteName(table.name)}`))keyPairs.set(row.sync_key,row.sync_key);
+      if(!invalid)for(const table of schema.tables.filter(t=>t.columns.includes('sync_key')))for(const row of all<{sync_key:string}>(db,`select sync_key from ${quoteName(table.name)}`))keyPairs.set(row.sync_key,row.sync_key);
       if(manifest.lastInsertRowid!==undefined) {
         exec(db,'create temp table diff_connection_state(id integer primary key)');
         run(db,'insert into diff_connection_state(id) values(?)',...[decodeValue(manifest.lastInsertRowid)] as SqlParams);
@@ -522,7 +522,8 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
           if(name==='change_log')volatile.add('at');
         }
         if(r.category==='different'&&volatile.size) {
-          const compared=triggerValueComparison(expected,rows,volatile,window,r.ordered??false,keyPairs);
+          const primaryKey=r.table?schema.tables.find(t=>t.name===r.table)!.primaryKey:[];
+          const compared=triggerValueComparison(expected,rows,volatile,window,r.ordered??false,keyPairs,primaryKey);
           if(compared.category!=='different'){r.category='known-unneeded';r.reason='生成列契约通过：格式、唯一性、对应关系和回放时间窗';}
           else if(compared.errors.length)r.warnings.push(...compared.errors);
         }
