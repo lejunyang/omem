@@ -311,7 +311,7 @@ export async function fullCheck(tools: PgTools, root: string, jsonbExperiment = 
     const baseErrors = schemaResults.filter(r => r.object.kind === "table" && (r.error || r.unsupported));
     if (baseErrors.length) throw new Error(`检查表安装失败：${JSON.stringify(baseErrors)}`);
     const results = await checkEntries(pg, inventory.statements, schema, inventory);
-    const version = (await pg.psql("select version();", true)).stdout.trim();
+    const version = (await pg.psql("select 'PostgreSQL ' || current_setting('server_version');", true)).stdout.trim();
     const report: FullReport = { version, date: new Date().toISOString().slice(0, 10), results, schema, schemaResults, durationMs: 0 };
     if (recordingFile) {
       const queries = readRecording(recordingFile), coverage = recordingCoverage(inventory, queries);
