@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { duration, nextWords, stageActions, stageColour, stageLine, evidenceLink, type FlowStage } from "../web/src/lib/flow.ts";
+import { boardLine, duration, heldBy, nextWords, ownerTurn, stageActions, stageColour, stageLine, stateWord, evidenceLink, type FlowStage } from "../web/src/lib/flow.ts";
 
 const at = "2026-11-15T00:00:00Z";
 const s = (patch: Partial<FlowStage> = {}): FlowStage => ({ id: "push", name: "推送", instruction: "核对评审后推送", state: "pending", attempt: 1, since: at, enteredAt: at, doneAt: null, by: null, waitingOn: null, evidence: [], note: "", gate: "auto", fixed: false, question: null, carrier: { kind: "owner", label: "本人" }, ...patch });
@@ -55,5 +55,34 @@ describe("流程呈现", () => {
       sections: [{ label: "这一段要做什么", text: words }], options: [], askId: null } });
     expect(nextWords(stage)).toBe(words);
     expect(stageActions(stage)).toEqual([{ action: "done", label: "我做完了" }, { action: "skip", label: "跳过这一段", reason: true }]);
+  });
+  it("交给某个人的阶段：别人读到“等 小王 / 小林确认”，他自己读到“等你”，只有他能点的按钮", () => {
+    const doing = s({ state: "doing", by: "person:xw", waitingOn: "小王", assignee: { id: "xw", name: "小王" }, carrier: { kind: "person", label: "小王" } });
+    const gated = s({ state: "gated", waitingOn: "小林", assignee: { id: "xl", name: "小林" }, gate: "person", personGate: { ref: "小林", name: "小林" } });
+    const later = Date.parse(at) + 7200000;
+    // Not the owner's turn: the owner's page and board do not say 等你.
+    expect([doing, gated].map((st) => [heldBy(st)?.name, ownerTurn(st)])).toEqual([["小王", false], ["小林", false]]);
+    expect(stageLine(doing, later)).toBe("等 小王 · 2 小时");
+    expect(stageLine(gated, later)).toBe("等 小林确认 · 2 小时");
+    expect(stageLine(doing, later, null, "xw")).toBe("等你 · 2 小时");
+    expect(stateWord(gated)).toBe("等 小林确认");
+    expect(stateWord(gated, "xl")).toBe("等你确认");
+    expect([stageColour(doing), stageColour(doing, "xw")]).toEqual(["accent", "warn"]);
+    expect(nextWords(doing)).toContain("等 小王 做");
+    expect(nextWords(gated, "小周")).toContain("等 小林 点头");
+    expect(nextWords(doing, "小周", "xw")).toContain("交给你了");
+    // The one it is handed to: only what a holder may do. The owner: the same on their behalf, plus skipping.
+    expect(stageActions(doing, "xw")).toEqual([{ action: "done", label: "做完了" }]);
+    expect(stageActions(gated, "xl").map((a) => a.action)).toEqual(["confirm", "hold"]);
+    expect(stageActions(doing, "owner").map((a) => a.label)).toEqual(["替小王点做完了", "跳过这一段"]);
+    expect(stageActions(gated).map((a) => a.label)).toEqual(["替小林点开始", "先别做", "跳过这一段"]);
+    expect(stageActions(s({ ...doing, question: "done" }), "xw")).toEqual([{ action: "confirm", label: "确认做完了" }]);
+    // Handed to the item's own owner: their own turn, as before.
+    const own = s({ state: "doing", by: "person:owner", waitingOn: "owner", assignee: { id: "owner", name: "主人" } });
+    expect([heldBy(own), ownerTurn(own)]).toEqual([null, true]);
+    // The board: someone else's start, a stage handed to you.
+    const row = { itemId: "i1", title: "退款改造", spaceId: "proj", flowId: "f", flowName: "需求", stage: { id: "go", name: "上线", state: "gated" as const }, since: at, stale: false, dueAt: null };
+    expect(boardLine({ ...row, waiting: "person", waitingOn: "小林" }, later)).toBe("等 小林确认 · 2 小时");
+    expect(boardLine({ ...row, stage: { ...row.stage, state: "doing" }, waiting: "you" }, later)).toBe("等你 · 2 小时");
   });
 });

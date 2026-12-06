@@ -11,7 +11,7 @@ import Skeleton from "../components/Skeleton.vue";
 import FlowWaiting from "../components/FlowWaiting.vue";
 import FlowStagePlugin from "../components/FlowStagePlugin.vue";
 import type { Material } from "../components/ItemMaterials.vue";
-import { evidenceLink, evidenceWord, ownerTurn, stageWords, testWords, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
+import { evidenceLink, evidenceWord, heldBy, ownerTurn, stageColour, stageWords, stateWord, testWords, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
 import { refAction } from "../lib/refs";
 import { landing } from "../lib/flow-hooks";
 import { landOn } from "../lib/landing";
@@ -68,7 +68,9 @@ const item = computed(() => detail.value?.item);
 const editable = computed(() => !!item.value && (!state.me || item.value.userId === state.me.id));
 const stages = computed(() => (flow.value?.stages ?? []) as Stage[]);
 const ended = computed(() => !!flow.value?.flow?.endedAt);
-const waiting = computed(() => ended.value ? [] : stages.value.filter((s) => ownerTurn(s) || s.state === "blocked"));
+const me = computed(() => state.me?.id ?? null);
+/** What waits on someone now: the owner, a stage that is stuck, or one handed to a person (shown above to them and to the owner). */
+const waiting = computed(() => ended.value ? [] : stages.value.filter((s) => ownerTurn(s) || s.state === "blocked" || !!heldBy(s)));
 const current = computed(() => waiting.value[0] ?? stages.value.find((s) => ["doing", "stale"].includes(s.state)) ?? stages.value.find((s) => ["pending", "gated"].includes(s.state)));
 /** Stages that have something to tell: done, being done, stuck, or skipped with a reason. */
 const told = computed(() => stages.value.filter((s) => s.state !== "pending" && (s.result || s.note || s.tests?.length || s.shots?.length || ["done", "doing", "blocked", "stale"].includes(s.state))));
@@ -79,7 +81,13 @@ const images = (list: Shot[] | undefined) => (list ?? []).filter((a) => a.kind =
 const earlier = (list: Shot[] | undefined) => (list ?? []).filter((a) => a.kind === "image" && (a as { earlier?: boolean }).earlier);
 const others = (list: Shot[] | undefined) => (list ?? []).filter((a) => a.kind !== "image");
 const when = (s: Stage) => s.doneAt ? `${fmtTime(s.doneAt)} 完成` : s.enteredAt ? `${relTime(s.enteredAt)}开始` : "";
-const dot = (s: Stage) => s.state === "done" ? "ok" : ownerTurn(s) || s.state === "blocked" ? "warn" : s.state === "doing" ? "accent" : "quiet";
+const dot = (s: Stage) => stageColour(s, me.value);
+/** Who is asked before a stage starts, in the "接下来" list. */
+const asks = (s: Stage) => {
+  const p = s.personGate;
+  if (p) return `，开始前问${p.ref === me.value || p.name === state.me?.name ? "你" : p.name}`;
+  return s.gate === "confirm" || s.state === "gated" ? "，开始前问你" : "";
+};
 const sources = computed(() => (detail.value?.materials ?? []).filter((m) => !m.missing));
 const refLabel = (r: string, i: number) => r.startsWith("src:") ? `材料 ${i + 1}` : r.startsWith("code-work:") ? "编码交办" : `${evidenceWord(r)} ${i + 1}`;
 /** A reference opens something only when it is a citation, a run, a plan or an item; the rest is text. */
@@ -120,7 +128,7 @@ function openRef(r: string) {
         <div class="meta small muted row wrap">
           <span v-if="flow?.flow">{{ flow.flow.name }}</span>
           <span v-if="flow?.flow?.id.startsWith('once-')" class="badge" title="助手为这件事临时排的阶段清单，不是保存过的流程模板">一次性清单</span>
-          <span v-if="current">· 现在在「{{ current.name }}」，{{ stageWords[current.state] }}</span>
+          <span v-if="current">· 现在在「{{ current.name }}」，{{ stateWord(current, me) }}</span>
           <span v-if="ended">· 流程已结束</span>
           <span v-if="item.spaceId !== 'personal'" class="badge">{{ spaceName(item.spaceId) }}</span>
           <span class="spacer" />
@@ -128,14 +136,15 @@ function openRef(r: string) {
           <router-link :to="`/items/${item.id}`" class="btn ghost sm">事项详情</router-link>
         </div>
         <ol v-if="stages.length" class="strip" aria-label="阶段">
-          <li v-for="s in stages" :key="s.id" :class="dot(s)"><a :href="`#stage-${s.id}`" @click.prevent="jump(s.id)">{{ s.name }}</a><span class="muted">{{ stageWords[s.state] }}</span></li>
+          <li v-for="s in stages" :key="s.id" :class="dot(s)"><a :href="`#stage-${s.id}`" @click.prevent="jump(s.id)">{{ s.name }}</a><span class="muted">{{ stateWord(s, me) }}</span></li>
         </ol>
       </header>
 
       <p v-if="!flow?.flow" class="muted">这件事没有在走流程。<router-link :to="`/items/${item.id}`">到事项里开始一个</router-link></p>
       <p v-if="error" class="error small" role="alert">{{ error }}</p>
 
-      <FlowWaiting v-if="!embedded" :item="{ id: item.id, title: item.title, spaceId: item.spaceId }" :flow="flow" :editable="editable" @changed="(v) => (v ? (flow = v) : load())" />
+      <!-- Embedded in someone else's work page, which shows nothing to answer: only the stages handed to the reader. -->
+      <FlowWaiting v-if="!embedded || who" :item="{ id: item.id, title: item.title, spaceId: item.spaceId }" :flow="flow" :editable="editable" :mine-only="!!embedded" @changed="(v) => (v ? (flow = v) : load())" />
 
       <!-- A study's directions, trials and findings: where its directions are chosen ("在下面的……里选一个"). -->
       <ItemStudy v-if="flow?.flow?.study" class="study" :item-id="item.id" :editable="editable" :focus="studyFocus" :choosing="!ended && stages.some((s) => s.asking === 'direction')" />
@@ -147,7 +156,7 @@ function openRef(r: string) {
         </section>
 
         <section v-for="s in told" :id="`stage-${s.id}`" :key="s.id" class="chapter">
-          <h2><span class="dot" :class="dot(s)" />{{ s.name }}<span class="when muted small">{{ stageWords[s.state] }}{{ when(s) ? ` · ${when(s)}` : "" }}{{ s.attempt > 1 ? ` · 第 ${s.attempt} 次` : "" }}</span></h2>
+          <h2><span class="dot" :class="dot(s)" />{{ s.name }}<span class="when muted small">{{ stateWord(s, me) }}{{ when(s) ? ` · ${when(s)}` : "" }}{{ s.attempt > 1 ? ` · 第 ${s.attempt} 次` : "" }}</span></h2>
           <Markdown v-if="text(s)" :source="text(s)" class="prose" />
           <p v-else class="muted">{{ s.state === "doing" ? "正在做，还没写结果。" : "没有写结果。" }}</p>
           <FlowStagePlugin :item-id="item.id" :stage="s" :editable="editable" :actions="false" :who="editable ? null : who || '负责人'" @changed="(v) => (v ? (flow = v) : load())" />
@@ -178,7 +187,7 @@ function openRef(r: string) {
         <section v-if="upcoming.length" class="chapter">
           <h2>接下来</h2>
           <ol class="next">
-            <li v-for="s in upcoming" :id="`stage-${s.id}`" :key="s.id"><strong>{{ s.name }}</strong><span class="muted">（{{ s.carrier.label }}{{ s.gate === "confirm" || s.state === "gated" ? "，开始前问你" : "" }}）</span><span v-if="s.instruction">：{{ s.instruction }}</span></li>
+            <li v-for="s in upcoming" :id="`stage-${s.id}`" :key="s.id"><strong>{{ s.name }}</strong><span class="muted">（{{ s.carrier.label }}{{ asks(s) }}）</span><span v-if="s.instruction">：{{ s.instruction }}</span></li>
           </ol>
         </section>
 
