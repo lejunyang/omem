@@ -9,7 +9,8 @@ import UiSegmented from "../components/UiSegmented.vue";
  * Feishu's message action (docs/v2/lark-message-action.md): opened from “更多 → omem” on picked
  * messages. Feishu puts a trigger code in the address (`bdp_launch_query`); with a signed
  * `h5sdk.config` the JSSDK turns it into the messages. The person adds a line of what to do and where
- * the result goes; the host hands it to the assistant in their private chat with the bot or a new group.
+ * the result goes; the host hands it to the assistant in their private chat with the bot, a new group,
+ * or (messages from a group) that group, the answer quoting the last of them.
  */
 type ActionMessage = {
   messageType: string;
@@ -24,27 +25,42 @@ type ActionMessage = {
 type Sdk = { config: (o: Record<string, unknown>) => void; error?: (fn: (e: unknown) => void) => void };
 type Tt = { getBlockActionSourceDetail?: (o: { triggerCode: string; success: (r: { content?: { messages?: ActionMessage[] } }) => void; fail: (e: Record<string, unknown>) => void }) => void };
 type Done = { chatId: string; chatName: string | null; link: string; attachments: number; problems: string[] };
+type Source = { kind: "group" | "topic" | "p2p" | null; name: string | null; botIn: boolean; canHere: boolean; why: string | null; botOpenId: string | null };
+type Deliver = "dm" | "group" | "here";
 
 const loading = ref(true);
 const problem = ref("");
 const messages = ref<ActionMessage[]>([]);
 const instruction = ref("");
-const deliver = ref<"dm" | "group">("dm");
+const deliver = ref<Deliver>("dm");
+const source = ref<Source | null>(null);
 const groupName = ref("");
 const inviteSenders = ref(false);
 const owner = ref(false);
 const sending = ref(false);
 const done = ref<Done | null>(null);
+/** Where the answer went, as the done note says it. */
+const sentTo = ref<Deliver>("dm");
 
 const PRESETS = [
   { label: "整理成事项", text: "整理成事项：谁要做什么、什么时候要，记进 omem" },
   { label: "查清原因", text: "查清楚这是怎么回事：看前后文和相关材料，给出原因和依据" },
-  { label: "起草回复", text: "起草一条回复给我看，先不要发" },
+  { label: "起草回复", text: "起草一条回复给我看，先不要发", here: "回复这条消息：先看前后文和相关材料，把对方要的说清楚" },
   { label: "记下来", text: "记下来，以后问到相关的事能找到" },
 ];
+/** In the group itself the answer is the reply, so “起草回复” there means replying, not a draft for the person. */
+const presetText = (p: (typeof PRESETS)[number]) => (deliver.value === "here" && p.here ? p.here : p.text);
 
-/** Who can be brought into the group: senders Feishu gave an open_id for (the host invites by it). */
-const senders = computed(() => [...new Set(messages.value.filter((m) => m.sender?.open_id).map((m) => m.sender?.name || "某人"))]);
+/** Who can be brought into the group: senders Feishu gave an open_id for (the host invites by it), not omem's own bot. */
+const senders = computed(() => [...new Set(messages.value.filter((m) => m.sender?.open_id && m.sender.open_id !== source.value?.botOpenId).map((m) => m.sender?.name || "某人"))]);
+const isGroupSource = computed(() => source.value?.kind === "group" || source.value?.kind === "topic");
+const options = computed(() => [
+  { value: "dm" as Deliver, label: "机器人私聊" },
+  ...(source.value?.canHere ? [{ value: "here" as Deliver, label: "当前群聊" }] : []),
+  { value: "group" as Deliver, label: "新建跟踪群" },
+]);
+/** Who the answer in the group quotes: the newest picked message that still exists. */
+const quoted = computed(() => [...messages.value].filter((m) => m.openMessageId && m.status !== false).sort((a, b) => (a.createTime ?? 0) - (b.createTime ?? 0)).pop());
 
 function triggerCode(): string | null {
   const q = new URLSearchParams(location.search).get("bdp_launch_query");
@@ -113,10 +129,22 @@ async function load() {
     if (!got.length) throw new Error("飞书没给任何消息");
     messages.value = got;
     owner.value = session.user?.id === "owner";
+    void loadSource(got);
   } catch (e) {
     problem.value = (e as Error).message;
   } finally {
     loading.value = false;
+  }
+}
+
+/** Whether the messages are in a group and the bot can answer there: only then is “当前群聊” offered. */
+async function loadSource(got: ActionMessage[]) {
+  const chats = [...new Set(got.map((m) => m.openChatId).filter(Boolean))];
+  if (chats.length !== 1) return;
+  try {
+    source.value = await post<Source>("/api/lark/message-action/source", { chatId: chats[0] });
+  } catch {
+    source.value = null;
   }
 }
 
@@ -152,6 +180,7 @@ async function submit() {
   sending.value = true;
   problem.value = "";
   try {
+    sentTo.value = deliver.value;
     done.value = await post<Done>("/api/lark/message-action", {
       messages: messages.value,
       instruction: instruction.value.trim(),
@@ -174,10 +203,11 @@ onMounted(load);
     <Skeleton v-if="loading" :rows="5" />
     <template v-else-if="done">
       <section class="card pad stack">
-        <p><strong>已交给助手。</strong>{{ done.chatName ? `新建了群「${done.chatName}」，` : "" }}结果会回在{{ done.chatName ? "那个群" : "你和机器人的私聊" }}里，这一页可以关掉了。</p>
+        <p v-if="sentTo === 'here'"><strong>已交给助手。</strong>回答会引用那条消息回在{{ done.chatName ? `「${done.chatName}」` : "这个群" }}里，这一页可以关掉了。</p>
+        <p v-else><strong>已交给助手。</strong>{{ done.chatName ? `新建了群「${done.chatName}」，` : "" }}结果会回在{{ done.chatName ? "那个群" : "你和机器人的私聊" }}里，这一页可以关掉了。</p>
         <p v-if="done.attachments" class="muted small">带上了 {{ done.attachments }} 个图片或文件。</p>
         <p v-for="p in done.problems" :key="p" class="small warn-text">{{ p }}</p>
-        <div class="row"><a class="btn primary" :href="done.link">打开{{ done.chatName ? "群" : "私聊" }}</a></div>
+        <div class="row"><a class="btn primary" :href="done.link">打开{{ sentTo === "dm" ? "私聊" : "群" }}</a></div>
       </section>
     </template>
     <template v-else-if="!messages.length">
@@ -200,22 +230,26 @@ onMounted(load);
       <section class="stack">
         <label class="field">
           <span>要做什么</span>
-          <textarea v-model="instruction" rows="3" placeholder="比如：查清楚超时的原因，给个结论" @keydown.ctrl.enter="submit" @keydown.meta.enter="submit" />
+          <textarea v-model="instruction" class="textarea" rows="3" placeholder="比如：查清楚超时的原因，给个结论" @keydown.ctrl.enter="submit" @keydown.meta.enter="submit" />
         </label>
         <div class="presets row wrap">
-          <button v-for="p in PRESETS" :key="p.label" class="btn sm ghost" type="button" @click="instruction = p.text">{{ p.label }}</button>
+          <button v-for="p in PRESETS" :key="p.label" class="btn sm" type="button" @click="instruction = presetText(p)">{{ p.label }}</button>
         </div>
       </section>
 
       <section class="stack">
         <div class="field">
           <span>结果发到</span>
-          <UiSegmented v-model="deliver" aria-label="结果发到" :options="[{ value: 'dm', label: '机器人私聊' }, { value: 'group', label: '新建跟踪群' }]" />
+          <UiSegmented v-model="deliver" aria-label="结果发到" :options="options" />
         </div>
+        <p v-if="deliver === 'here'" class="muted small">
+          {{ source?.botIn ? "" : "机器人还不在这个群：交出时用你的身份把它拉进来。" }}回答会引用最后那条消息{{ quoted?.sender?.name ? `（${quoted.sender.name}发的）` : "" }}回在群里，群里的人都看得到；你写的这句要求他们看不到。
+        </p>
+        <p v-else-if="isGroupSource && source && !source.canHere && source.why" class="muted small">没有“当前群聊”：{{ source.why }}。</p>
         <template v-if="deliver === 'group'">
           <label class="field">
             <span>群名</span>
-            <input v-model="groupName" maxlength="60" :placeholder="`跟进：${instruction.trim().slice(0, 20) || '…'}`" />
+            <input v-model="groupName" class="input" maxlength="60" :placeholder="`跟进：${instruction.trim().slice(0, 20) || '…'}`" />
           </label>
           <UiCheckbox v-if="owner && senders.length" v-model="inviteSenders">把发送人也拉进群（{{ senders.join("、") }}）</UiCheckbox>
           <p class="muted small">机器人建群，群主是你。之后这件事在群里接着说。</p>
@@ -290,9 +324,7 @@ h1 {
   gap: 8px;
   min-width: 0;
 }
-textarea,
-input {
-  width: 100%;
-  box-sizing: border-box;
+.presets {
+  gap: 6px;
 }
 </style>

@@ -27,6 +27,7 @@ import PairWatchSummary from "../components/PairWatchSummary.vue";
 import PairDoubleSummary from "../components/PairDoubleSummary.vue";
 import { isPairMeta, pairLineShown } from "../lib/pairing";
 import { msText } from "../lib/first-look";
+import { modelLabel } from "../lib/model-names";
 import { fmtTime, relTime, runKindLabel, runStatusText, state, statusLabel, toast } from "../store";
 import { promptDialog } from "../lib/dialog";
 
@@ -74,9 +75,13 @@ const aiOptions = computed(() => {
   for (const b of ais.value) {
     opts.push({ value: b.profile, label: b.profile, hint: `近 30 天 ${b.runs} 次` });
     // A backend that ran one model (and every run says so): its own row already covers it.
-    if (b.models.length > 1 || (b.models[0] && b.models[0].runs < b.runs)) for (const m of b.models) opts.push({ value: `${b.profile}${AI_SEP}${m.model}`, label: m.model, hint: `${b.profile} · ${m.runs} 次`, indent: true });
+    if (b.models.length > 1 || (b.models[0] && b.models[0].runs < b.runs)) for (const m of b.models) {
+        // An endpoint ID (Ark's `ep-…`) shows as the model behind it; the ID stays in the hint and in the filter.
+        const name = modelLabel(m.model);
+        opts.push({ value: `${b.profile}${AI_SEP}${m.model}`, label: name, hint: `${b.profile}${name !== m.model ? ` · ${m.model}` : ""} · ${m.runs} 次`, indent: true });
+      }
   }
-  if (aiFilter.value && !opts.some((o) => o.value === aiFilter.value)) opts.push({ value: aiFilter.value, label: aiFilter.value.split(AI_SEP).pop()! });
+  if (aiFilter.value && !opts.some((o) => o.value === aiFilter.value)) opts.push({ value: aiFilter.value, label: modelLabel(aiFilter.value.split(AI_SEP).pop()!) });
   return opts;
 });
 const loadAis = () => get<{ backends: typeof ais.value }>("/api/runs/ais").then((r) => (ais.value = r.backends)).catch(() => {});

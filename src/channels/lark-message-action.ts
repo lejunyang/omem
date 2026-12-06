@@ -9,8 +9,8 @@ import type { Attachment } from "../agents/attachments.ts";
  * Feishu's message action (消息快捷操作, docs/v2/lark-message-action.md): someone picks messages in a
  * chat, chooses omem, and the web app's page (`/lark/`) gets them from the JSSDK
  * (`getBlockActionSourceDetail`, which needs a signed `h5sdk.config`). The page hands them over here
- * with a line of what to do; the turn runs in their private chat with the bot, or in a new group the
- * bot makes, and posts its answer there. The messages are material, the line typed is the instruction.
+ * with a line of what to do; the turn runs in their private chat with the bot, in a new group the bot
+ * makes, or in the group the messages came from (replying to the last of them), and posts its answer there. The messages are material, the line typed is the instruction.
  */
 
 // ---- JSAPI signature -------------------------------------------------------------------------
@@ -71,7 +71,8 @@ export type ActionMessage = {
 export type MessageActionInput = {
   messages: ActionMessage[];
   instruction: string;
-  deliver: "dm" | "group";
+  /** `here`: the group the messages are in, the answer quoting the last of them. */
+  deliver: "dm" | "group" | "here";
   groupName?: string;
   /** Owner only: also bring the senders into the new group. */
   inviteSenders?: boolean;
@@ -206,6 +207,94 @@ function openIdOf(app: App, userId: string) {
 
 export type MessageActionResult = { conversationId: string; runId: string | null; chatId: string; chatName: string | null; link: string; attachments: number; problems: string[] };
 
+/** What the page needs to offer “当前群聊”: whether the messages are in a group, and whether the bot can answer there. */
+export type ChatSource = {
+  /** `group` / `topic`; `p2p` for a private chat; null when omem cannot tell (a member's chat the bot is not in). */
+  kind: "group" | "topic" | "p2p" | null;
+  name: string | null;
+  botIn: boolean;
+  /** Whether “当前群聊” can be chosen: a group the bot is in, or one the owner can bring it into. */
+  canHere: boolean;
+  why: string | null;
+  /** The main bot's own open_id, so the page leaves it out of the senders to invite. */
+  botOpenId: string | null;
+};
+
+async function botInChat(chatId: string): Promise<{ in: boolean; name: string | null; mode: string | null }> {
+  const { larkClientFor } = await import("./lark-send.ts");
+  const client = larkClientFor("main");
+  try {
+    const m = (await client.request({ method: "GET", url: `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members/is_in_chat` })) as { code?: number; data?: { is_in_chat?: boolean } };
+    if (m?.code || m?.data?.is_in_chat !== true) return { in: false, name: null, mode: null };
+  } catch {
+    return { in: false, name: null, mode: null };
+  }
+  try {
+    const r = (await client.im.chat.get({ path: { chat_id: chatId } })) as { code?: number; data?: { name?: string; chat_mode?: string } };
+    return { in: true, name: r?.data?.name || null, mode: r?.data?.chat_mode || null };
+  } catch {
+    return { in: true, name: null, mode: null };
+  }
+}
+
+const modeOf = (m: string | null | undefined): ChatSource["kind"] => (m === "group" || m === "topic" || m === "p2p" ? m : null);
+
+export async function chatSource(app: App, userId: string, chatId: string): Promise<ChatSource> {
+  if (!/^oc_[\w-]+$/.test(chatId)) throw new HttpError(400, "不是飞书会话的 id");
+  const { larkBotInfo } = await import("./lark-send.ts");
+  const botOpenId = larkBotInfo("main")?.openId ?? null;
+  const bot = await botInChat(chatId);
+  const known = one<{ name: string; chat_mode: string }>(app.db, "select name, chat_mode from lark_cursors where chat_id = ?", chatId);
+  let kind = modeOf(bot.mode) ?? modeOf(known?.chat_mode);
+  let name = bot.name ?? (known?.name || null);
+  // Not in the bot's view: the owner's own login says what the chat is (read only).
+  if ((!kind || !name) && userId === OWNER) {
+    try {
+      const { larkCli } = await import("./lark-cli.ts");
+      const v = await larkCli(["im", "chats", "get", "--chat-id", chatId, "--as", "user", "--format", "json"], 60_000);
+      const d = (v?.data ?? v) as { chat_mode?: string; name?: string };
+      kind ||= modeOf(d?.chat_mode);
+      name ||= d?.name || null;
+    } catch {}
+  }
+  const group = kind === "group" || kind === "topic";
+  // A member names the chat themself (the page passes on what Feishu gave it): the bot answers there
+  // only if they are in it, and they learn nothing about a chat they are not in.
+  const member = userId !== OWNER && bot.in && group ? await memberIn(chatId, openIdOf(app, userId)) : true;
+  if (!member) return { kind: null, name: null, botIn: false, canHere: false, why: "你不在这个群里", botOpenId };
+  const why = kind === "p2p" ? "这几条在单聊里" : !group ? "认不出这是不是群" : bot.in ? null : userId === OWNER ? null : "机器人不在这个群，只有本人能把它拉进来";
+  return { kind, name, botIn: bot.in, canHere: group && (bot.in || userId === OWNER), why, botOpenId };
+}
+
+/** Whether this open_id (the main app's) is a member of a chat the bot is in. */
+async function memberIn(chatId: string, openId: string | null | undefined): Promise<boolean> {
+  if (!openId) return false;
+  const { larkClientFor } = await import("./lark-send.ts");
+  const client = larkClientFor("main");
+  let page: string | undefined;
+  try {
+    for (let i = 0; i < 20; i++) {
+      const m = (await client.im.chatMembers.get({ path: { chat_id: chatId }, params: { member_id_type: "open_id", page_size: 100, ...(page && { page_token: page }) } } as never)) as { code?: number; data?: { items?: { member_id?: string }[]; has_more?: boolean; page_token?: string } };
+      if (m?.code) return false;
+      if ((m?.data?.items ?? []).some((x) => x.member_id === openId)) return true;
+      page = m?.data?.has_more ? m.data.page_token : undefined;
+      if (!page) return false;
+    }
+  } catch {}
+  return false;
+}
+
+/** The chat a message is in, as the bot reads it; null when it cannot read it. */
+async function chatOfMessage(messageId: string): Promise<string | null> {
+  try {
+    const { larkClientFor } = await import("./lark-send.ts");
+    const r = (await larkClientFor("main").im.message.get({ path: { message_id: messageId } })) as { code?: number; data?: { items?: { chat_id?: string }[] } };
+    return r?.code ? null : (r?.data?.items?.[0]?.chat_id ?? null);
+  } catch {
+    return null;
+  }
+}
+
 export async function handleMessageAction(app: App, userId: string, input: MessageActionInput): Promise<MessageActionResult> {
   const cfg = app.config.lark;
   if (!cfg.enabled || !cfg.appId) throw new HttpError(400, "没有配置 omem 的飞书机器人");
@@ -221,13 +310,16 @@ export async function handleMessageAction(app: App, userId: string, input: Messa
   // Where the work happens: the person's private chat with the bot, or a group the bot makes for it.
   let chatId: string;
   let chatName: string | null = null;
+  if (input.deliver === "here") return await answerInPlace(app, userId, { instruction, messages: input.messages, lines, attachments, problems, from });
   const isGroup = input.deliver === "group";
   if (isGroup) {
     const inv = await import("./lark-invite.ts");
     const name = truncate(input.groupName?.trim() || `跟进：${instruction.replace(/\s+/g, " ")}`, 60);
     const resolved = await inv.resolveNewChat(app, { name, description: "从飞书消息快捷操作建的群", people: [] }, userId, "main");
     if (input.inviteSenders) {
-      const seen = new Set<string>([me ?? ""]);
+      // The bot's own messages are among the picked ones often enough: it is already in the group.
+      const { larkBotInfo } = await import("./lark-send.ts");
+      const seen = new Set<string>([me ?? "", larkBotInfo("main")?.openId ?? ""]);
       for (const m of input.messages) {
         const id = m.sender?.open_id;
         if (!id || seen.has(id) || !id.startsWith("ou_")) continue;
@@ -257,6 +349,49 @@ export async function handleMessageAction(app: App, userId: string, input: Messa
   return await handOver(app, userId, { chatId, chatName, isGroup, opening: opening.messageId, instruction, lines, attachments, problems, from });
 }
 
+/**
+ * “当前群聊”: the answer goes into the group the messages are in, as a reply to the last of them. The
+ * bot not being there yet, the owner's submit brings it in (omem's own bot only, as the owner, audited);
+ * a member cannot, so the page does not offer it to them. No opening card: the people there see only
+ * the answer; the instruction itself stays between the person and omem.
+ */
+async function answerInPlace(app: App, userId: string, h: { instruction: string; messages: ActionMessage[]; lines: string[]; attachments: Attachment[]; problems: string[]; from: ReturnType<typeof whereFrom> }): Promise<MessageActionResult> {
+  if (h.from.chats.length !== 1) throw new HttpError(400, h.from.chats.length ? "这几条不在同一个会话里，选不了“当前群聊”" : "飞书没说这几条在哪个会话（客户端版本低于 3.40），选不了“当前群聊”");
+  const chatId = h.from.chats[0];
+  const src = await chatSource(app, userId, chatId);
+  if (!src.canHere) throw new HttpError(src.kind === "p2p" ? 400 : 403, `选不了“当前群聊”：${src.why ?? "认不出这个会话"}`);
+  if (!src.botIn) {
+    const { inviteOwnBot } = await import("./lark-invite.ts");
+    const { audit } = await import("../auth/permissions.ts");
+    try {
+      await inviteOwnBot(app, chatId);
+      audit(app, OWNER, "lark.invite-own-bot", chatId, { via: "message-action", name: src.name });
+    } catch (e) {
+      audit(app, OWNER, "lark.invite-own-bot", chatId, { via: "message-action", name: src.name, error: (e as Error).message });
+      throw new HttpError(502, `没能把机器人拉进「${src.name ?? chatId}」：${(e as Error).message}`);
+    }
+  }
+  // The newest of the picked messages that still exists is the one the answer quotes.
+  const target = [...h.messages].filter((m) => m.openMessageId && m.status !== false).sort((a, b) => (a.createTime ?? 0) - (b.createTime ?? 0)).pop();
+  if (!target?.openMessageId) throw new HttpError(400, "这几条都已撤回或没有消息 id，没有可以引用回复的");
+  // A reply lands in the chat of the message it quotes: it must be this group's.
+  const at = await chatOfMessage(target.openMessageId);
+  if (at && at !== chatId) throw new HttpError(400, "要引用的那条消息不在这个群里");
+  const who = target.sender?.name?.trim() || "那条消息的发送人";
+  return await handOver(app, userId, {
+    chatId,
+    chatName: src.name,
+    isGroup: true,
+    here: { who, joined: !src.botIn },
+    opening: target.openMessageId,
+    instruction: h.instruction,
+    lines: h.lines,
+    attachments: h.attachments,
+    problems: h.problems,
+    from: h.from,
+  });
+}
+
 function openingCard(instruction: string, count: number, from: ReturnType<typeof whereFrom>, buildCard: (typeof import("./lark-send.ts"))["buildCard"]) {
   return buildCard({
     title: "收到，正在处理",
@@ -264,7 +399,7 @@ function openingCard(instruction: string, count: number, from: ReturnType<typeof
   });
 }
 
-async function handOver(app: App, userId: string, h: { chatId: string; chatName: string | null; isGroup: boolean; opening: string; instruction: string; lines: string[]; attachments: Attachment[]; problems: string[]; from: ReturnType<typeof whereFrom> }): Promise<MessageActionResult> {
+async function handOver(app: App, userId: string, h: { chatId: string; chatName: string | null; isGroup: boolean; here?: { who: string; joined: boolean }; opening: string; instruction: string; lines: string[]; attachments: Attachment[]; problems: string[]; from: ReturnType<typeof whereFrom> }): Promise<MessageActionResult> {
   const { receive } = await import("../agents/inbox.ts");
   const { botChannel } = await import("./lark-bots.ts");
   const context = [
@@ -275,9 +410,14 @@ async function handOver(app: App, userId: string, h: { chatId: string; chatName:
       ? `它们在 ${h.from.named.join("、")}${h.from.span ? `，时间 ${h.from.span}` : ""}；消息 id：${h.from.ids.join("、")}。要看前后文，用 lark_read 按 chat_id 和时间读这个会话（以本人身份只读），不要只凭这几条下结论。`
       : "飞书没说它们在哪个会话（客户端版本低于 3.40），前后文读不到。",
     ...(h.problems.length ? [`没取到的：${h.problems.join("；")}。`] : []),
-    h.isGroup ? "这是为这件事新建的群，结果回在这里，之后的跟进也在这里。" : "",
+    h.here
+      ? `你的回答会作为对${h.here.who}最后那条消息的回复，发在这个群里（${h.chatName ? `「${h.chatName}」` : "消息所在的群"}${h.here.joined ? "，机器人刚被本人拉进来" : ""}），群里的人都看得到；本人这句要求群里的人看不到。按要求写给群里的人看的内容，不要写成给本人的汇报。`
+      : h.isGroup
+        ? "这是为这件事新建的群，结果回在这里，之后的跟进也在这里。"
+        : "",
   ].filter((x) => x !== "").join("\n");
-  const spaceId = userId === OWNER ? app.config.lark.defaultSpace || undefined : undefined;
+  // In place, the turn belongs to that group's space, as when it is captured; otherwise to the person's usual one.
+  const spaceId = h.here ? (await import("../core/capture-space.ts")).captureSpace(app, h.chatId, userId) : userId === OWNER ? app.config.lark.defaultSpace || undefined : undefined;
   const r = await receive(app, {
     channel: botChannel("main"),
     chatId: h.chatId,

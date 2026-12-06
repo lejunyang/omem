@@ -2,8 +2,14 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-06
+updated: 2026-12-07
 ---
+
+## 2026-12-07：消息快捷操作可以回在原来的群里；运行页筛选显示接入点的模型名
+
+- **当前群聊**：`MessageActionInput.deliver` 多了 `here`。页面拿到消息后调 `POST /api/lark/message-action/source`（`chatSource`：机器人 `is_in_chat` + `chat.get`，本人再用 lark-cli `im chats get` 只读兜底），是群、且机器人在或提交的是本人时给这一项。`answerInPlace`：机器人不在时 `inviteOwnBot`（审计 `lark.invite-own-bot`），以选中的最后一条消息为 `externalMessageId`，不发“收到”卡片，空间取 `captureSpace`。成员要已在群里（`memberIn` 用机器人读成员名单），引用的消息要在这个群里（`im.message.get`）。
+- **页面样式**：输入框和文本框加上公共的 `input` / `textarea` 类，快捷词改成普通小按钮；“把发送人也拉进群”去掉了机器人自己（`source` 返回 `botOpenId`，服务端建群时同样跳过）。
+- **运行页**：“后端或模型”筛选的模型行用 `modelLabel`，方舟接入点 `ep-…` 显示背后的模型名，接入点 id 留在提示里（`web/src/views/Runs.vue`）。
 
 ## 2026-12-06：已开始的流程可以换某一段的 AI
 
