@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：WITH INSERT 的返回 rowid 纳入写差分
+
+写差分从深度 0 的操作类型识别 INSERT，WITH/递归 CTE、块注释和行注释开头的 run 插入都比较 lastInsertRowid。PG 提前消耗序列后，影响行相同而返回 rowid 不同的调用归为 different。先读 `scripts/sql-pg-diff.ts` 的 `mainTable` 与 `diffWriteSegments`；真实双库回归在 `test/sql-pg-diff-write.test.ts`，实测口径见 `docs/v2/sql-pg-diff-report.md`。
+
 ## 2026-12-06：扩大 PostgreSQL 读写差分与同步驱动选型
 
 - **实测范围**：五批 17 文件、216 段，每批最多两个 worker，523.1 秒。读 19,519 次：18,895 一致、597 类型差异、3 次目录范围差异、24 次动态类型/递归错误；三类列形状与原 JSON 三处差异均为 0。先读 `docs/v2/sql-pg-diff-report.md` 的对照、规则覆盖与写操作节。

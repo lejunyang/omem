@@ -97,6 +97,7 @@
 5. 录制仅留在主测试进程，假的 ACP/MCP 子进程清空录制开关；子进程环境回归核对这一点。导出统计中 SQL、原因、测试名、位置和键名统一路径脱敏；文本/JSON/BLOB 预览隐藏内容，保留错误类别和日志行号。
 6. 驱动调查见 `docs/v2/sql-driver-comparison.md`，推荐 pg + synckit，游标用 pg-cursor；查看带参数查询的中位数/p95、10,000 行复制开销、主线程计时器停顿、事务失败/TLS/代理/三平台和插件接口边界。只交调查，仓库依赖及服务执行路径保持现状。
 7. 全部 SQL/入口及共同回归、类型、清单、完整预编译和五批差分命令的实际结果见 `sql-pg-diff-report.md` 的验收记录。结束后核对临时 PostgreSQL、录制/快照/实验包目录全部清理。
+8. `test/sql-pg-diff-write.test.ts` 还覆盖 WITH/递归 CTE、块注释和行注释开头的 run INSERT：按外层操作类型比较 lastInsertRowid；PG 在快照导入后先消耗序列值时，影响行相同、仅 rowid 不同的调用必须归为 different。
 
 ## 数据库通用化第三轮：编译收尾（2026-12-06）
 
