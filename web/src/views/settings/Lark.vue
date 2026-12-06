@@ -97,7 +97,7 @@ const optional = (b: BotCheck) => b.events.missing.filter((e) => e.optional);
       <SetRow label="飞书网页应用" :off="!config.webUrl || !config.lark.appId">
         <template #hint>
           <template v-if="!config.webUrl || !config.lark.appId">表单和交互页在飞书侧边栏里打开；先在设备页填网页地址{{ config.lark.appId ? "" : "并接入飞书机器人" }}</template>
-          <HelpText v-else>表单和交互页在飞书侧边栏里打开，不用再登录。打开前在飞书开发者后台给主机器人的应用：添加“网页应用”能力，桌面端和移动端主页都填 <span class="mono">{{ webBase }}/lark/</span>；安全设置的重定向 URL 加上 <span class="mono">{{ webBase }}/lark/</span>（免登接口要求调用它的页面地址在这个列表里，只加 H5 可信域名不够），H5 可信域名加上 <span class="mono">{{ webHost }}</span>；然后发布版本。手机和电脑都要能访问这个地址。</HelpText>
+          <HelpText v-else>表单和交互页在飞书侧边栏里打开，不用再登录。打开前在飞书开发者后台给主机器人的应用：添加“网页应用”能力，桌面端和移动端主页都填 <span class="mono">{{ webBase }}/lark/</span>；安全设置的重定向 URL 加上 <span class="mono">{{ webBase }}/lark/</span>（免登接口要求调用它的页面地址在这个列表里，只加 H5 可信域名不够），H5 可信域名加上 <span class="mono">{{ webHost }}</span>；然后发布版本。手机和电脑都要能访问这个地址。要在飞书消息上点“更多 → omem”把消息直接交给助手：同一个能力页添加场景“消息快捷操作”，链接填 <span class="mono">https://applink.feishu.cn/client/web_app/open?appId={{ config.lark.appId }}&amp;mode=sidebar</span>，再发布一次版本。</HelpText>
         </template>
         <UiCheckbox :model-value="!!config.lark.webApp" switch :disabled="!config.webUrl || !config.lark.appId" aria-label="飞书网页应用" @change="(v) => saveConfig({ lark: { ...config.lark, webApp: v } }, v ? '已打开飞书网页应用' : '已关闭飞书网页应用')" />
       </SetRow>

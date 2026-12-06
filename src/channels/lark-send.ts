@@ -489,7 +489,8 @@ async function cardWithMentions(card: unknown, where: { chatId?: string; replyTo
   return walk(card);
 }
 
-export async function sendLark(to: Target, content: Content): Promise<{ messageId: string; threadId?: string }> {
+/** `chatId`: where it went, when Feishu said (a message to a person by open_id lands in their private chat with the bot). */
+export async function sendLark(to: Target, content: Content): Promise<{ messageId: string; threadId?: string; chatId?: string }> {
   const c = larkClientFor(to.bot);
   const where = { chatId: to.chatId, replyTo: to.replyTo };
   if (mentionResolver && "markdown" in content && content.markdown.includes("@") && (to.chatId || to.replyTo)) {
@@ -511,7 +512,7 @@ export async function sendLark(to: Target, content: Content): Promise<{ messageI
   else throw new HttpError(400, "需要 chatId、userId 或 replyTo");
   remember(d?.message_id);
   reportSent(to, content, d);
-  return { messageId: d?.message_id, threadId: d?.thread_id };
+  return { messageId: d?.message_id, threadId: d?.thread_id, chatId: d?.chat_id };
 }
 
 // ---- the message replied to is gone ----------------------------------------------
