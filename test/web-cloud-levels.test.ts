@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { confirmCloudProbe, confirmable, pendingProbe, probeFacts, type CloudProbe } from "../web/src/lib/cloud-tools.ts";
+import { cloudConfig, confirmCloudProbe, confirmable, pendingProbe, probeFacts, type CloudProbe } from "../web/src/lib/cloud-tools.ts";
 import { freshLoads, loadFor, loadText, softSpent } from "../web/src/lib/quota-load.ts";
 import { artifactHref, importText } from "../web/src/lib/run-cloud.ts";
 
@@ -72,4 +72,11 @@ describe("run in the cloud", () => {
     expect(artifactHref({ url: "https://docs.example.com/d/1" })).toBe("https://docs.example.com/d/1");
     expect(artifactHref({ url: "javascript:alert(1)" })).toBeNull();
   });
+});
+
+it("saving one cloud setting keeps the L3 switch and its push limit", () => {
+  const base = { enabled: true, tools: ["search"], ttlMinutes: 15, maxCalls: 32, backends: ["doubao"], credentialIn: "channel" as const };
+  expect(cloudConfig({ ...base, git: true, gitMaxInputMB: 80, maxCalls: 10 })).toMatchObject({ git: true, gitMaxInputMB: 80, maxCalls: 10 });
+  expect(cloudConfig(base)).toMatchObject({ git: false });
+  expect(cloudConfig(base)).not.toHaveProperty("gitMaxInputMB");
 });
