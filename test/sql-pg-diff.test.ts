@@ -134,7 +134,7 @@ it("多行导入错误在报告中保持单行，路径脱敏且表格分隔符�
     expect(results[0].reason).toBe("快照导入失败：Error: "+error);
     const report=renderDiffReport(results,["test/sql-pg-diff.test.ts"],1,0);
     const reasonRow=report.split("\n").find(line=>line.startsWith("| 快照导入失败："));
-    expect(reasonRow).toBe("| 快照导入失败：Error: psql 退出 3：psql:<测试路径>:1: ERROR: invalid input syntax \\| integer<br>CONTEXT: COPY things, line 1<br>DETAIL: invalid value<br>HINT: check input | 1 | 按具体 SQLSTATE 与值边界补回归 |");
+    expect(reasonRow).toBe("| 快照导入失败：Error: psql 退出 3：psql:<测试路径>:1: ERROR: invalid input syntax \\| integer<br>CONTEXT: COPY things, line 1<br>DETAIL: invalid value<br>HINT: check input | 1 | 逐条 SQL 的根因与处理见下一张判定表 |");
     expect(report).not.toContain(batchPath);
     expect(report).not.toContain("\r");
     expect(pg.psql).not.toHaveBeenCalledWith(expect.stringContaining("PREPARE"));

@@ -1,0 +1,269 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "hash": "a0e03204e27cf8ab007c59eda1f8061c6352049ca0ef772b9936df1425341dfb",
+      "mode": "json-set",
+      "columns": [
+        "eligibleIds"
+      ],
+      "evidence": [
+        "src/wiki/miss-leads.ts:97",
+        "src/wiki/miss-leads.ts:105"
+      ],
+      "why": "eligibleIds 只用于 SQL IN 和 Set 成员判断，不读取聚合数组顺序",
+      "excludedTables": []
+    },
+    {
+      "hash": "1d68bf9d439a7c153c66c3eeda473d227641521f47972f72707443f9f4c3b6a6",
+      "mode": "unused-rowid",
+      "columns": [
+        "rowid"
+      ],
+      "evidence": [
+        "schema/postgres/deferred.json",
+        "src/core/pull-data.ts"
+      ],
+      "why": "隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较",
+      "excludedTables": []
+    },
+    {
+      "hash": "9f373904fd4c3f422c9e0b5c434364a0178435ac76362a24069d748fc4e1d0f2",
+      "mode": "unused-rowid",
+      "columns": [
+        "rowid"
+      ],
+      "evidence": [
+        "schema/postgres/deferred.json",
+        "src/core/pull-data.ts"
+      ],
+      "why": "隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较",
+      "excludedTables": []
+    },
+    {
+      "hash": "2a780b041bbbea7b1cf2787b8c2cbb01df819ca71bbdb6cdc42862608214ab4b",
+      "mode": "unused-rowid",
+      "columns": [
+        "rowid"
+      ],
+      "evidence": [
+        "schema/postgres/deferred.json",
+        "src/core/pull-data.ts"
+      ],
+      "why": "隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较",
+      "excludedTables": []
+    },
+    {
+      "hash": "9803d7da4bc35012795e59df5064664944d2fbd06e1a21586a5b2cf9d036c448",
+      "mode": "catalogue",
+      "columns": [],
+      "excludedTables": [
+        "sqlite_sequence",
+        "chunks_fts",
+        "chunks_fts_data",
+        "chunks_fts_idx",
+        "chunks_fts_docsize",
+        "chunks_fts_config",
+        "memories_fts",
+        "memories_fts_data",
+        "memories_fts_idx",
+        "memories_fts_docsize",
+        "memories_fts_config",
+        "pages_fts",
+        "pages_fts_data",
+        "pages_fts_idx",
+        "pages_fts_docsize",
+        "pages_fts_config",
+        "reqs_fts",
+        "reqs_fts_data",
+        "reqs_fts_idx",
+        "reqs_fts_docsize",
+        "reqs_fts_config"
+      ],
+      "evidence": [
+        "src/core/spaces.ts:278"
+      ],
+      "why": "spaceContent 逐表检查 space_id；这21张 FTS/影子/内部表没有该列，不进入内容统计"
+    },
+    {
+      "hash": "ae22c789988421547acebdbd773f789fad1e9dcc97687064ef9a0580db178331",
+      "mode": "unused-rowid",
+      "columns": [
+        "rowid"
+      ],
+      "excludedTables": [],
+      "evidence": [
+        "src/agents/proposals.ts:44",
+        "src/agents/proposals.ts:65"
+      ],
+      "why": "按提案id定位，状态列表按created_at排序，不消费自身rowid"
+    },
+    {
+      "hash": "8f36098c8ae1e3405f6f96090509d9978735fa41c82f4443938a4fa5a7a65e9f",
+      "mode": "unused-rowid",
+      "columns": [
+        "rowid"
+      ],
+      "excludedTables": [],
+      "evidence": [
+        "src/channels/lark-feedback.ts:58",
+        "src/channels/lark-feedback.ts:121"
+      ],
+      "why": "按message_id关联反馈，汇总按at过滤，不消费自身rowid"
+    },
+    {
+      "hash": "8ff4c2642998ab4a2e93d5db347782d1a8f80faefd2122a894d3f054abdd5caf",
+      "mode": "unused-rowid",
+      "columns": [
+        "rowid"
+      ],
+      "excludedTables": [],
+      "evidence": [
+        "src/sources/archive.ts:109",
+        "src/core/pull-data.ts:77"
+      ],
+      "why": "按origin_space/uri与source_id定位，同步用自然键，不消费自身rowid"
+    },
+    {
+      "hash": "84639dba97fc7a6a1edaa236309428ed6c1983b7e39d30015dbc6cae22a363ac",
+      "mode": "unused-rowid",
+      "columns": [
+        "rowid"
+      ],
+      "excludedTables": [],
+      "evidence": [
+        "src/sources/archive.ts:107",
+        "src/core/pull-data.ts:76"
+      ],
+      "why": "按source_id定位路由，同步用自然键，不消费自身rowid"
+    },
+    {
+      "hash": "aefda1ff1f91e55750cf7a50615edecb98123e3eda92a58a21fa3d1f93c10b6d",
+      "mode": "unused-rowid",
+      "columns": [
+        "rowid"
+      ],
+      "excludedTables": [],
+      "evidence": [
+        "src/channels/lark-messages.ts:403",
+        "src/channels/lark-messages.ts:604"
+      ],
+      "why": "按source_id/message_id关联，按line排序，不消费自身rowid"
+    },
+    {
+      "hash": "feb9d182259d9a4f059e1828fc7df32e39c2c284c11b124c45d3ad4abdde56b2",
+      "mode": "unused-rowid",
+      "columns": [
+        "lastInsertRowid"
+      ],
+      "excludedTables": [],
+      "evidence": [
+        "test/sql-pg-semantic-cases.test.ts:65",
+        "test/sql-pg-semantic-cases.test.ts:66",
+        "test/sql-pg-semantic-cases.test.ts:67",
+        "scripts/sql-write-contracts.ts"
+      ],
+      "why": "kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较"
+    },
+    {
+      "hash": "c39e3b86a3a3514a7dc956063b4a293e9a8d7c61e159b76568e9d2086398c43d",
+      "mode": "unused-rowid",
+      "columns": [
+        "lastInsertRowid"
+      ],
+      "excludedTables": [],
+      "evidence": [
+        "test/sql-pg-semantic-cases.test.ts:65",
+        "test/sql-pg-semantic-cases.test.ts:66",
+        "test/sql-pg-semantic-cases.test.ts:67",
+        "scripts/sql-write-contracts.ts"
+      ],
+      "why": "kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较"
+    },
+    {
+      "hash": "75d1fe9330bf7f2e6f38610f2bfd4f4a358b96571a3a06b441c5cbea0d9f74f2",
+      "mode": "unused-rowid",
+      "columns": [
+        "lastInsertRowid"
+      ],
+      "excludedTables": [],
+      "evidence": [
+        "test/sql-pg-semantic-cases.test.ts:65",
+        "test/sql-pg-semantic-cases.test.ts:66",
+        "test/sql-pg-semantic-cases.test.ts:67",
+        "scripts/sql-write-contracts.ts"
+      ],
+      "why": "kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较"
+    },
+    {
+      "hash": "8fafe8e3a470a552c325029d4d86e08d733425c81da6ba28652f01739ae42ec4",
+      "mode": "unused-rowid",
+      "columns": [
+        "lastInsertRowid"
+      ],
+      "excludedTables": [],
+      "evidence": [
+        "test/sql-pg-semantic-cases.test.ts:65",
+        "test/sql-pg-semantic-cases.test.ts:66",
+        "test/sql-pg-semantic-cases.test.ts:67",
+        "scripts/sql-write-contracts.ts"
+      ],
+      "why": "kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较"
+    },
+    {
+      "hash": "bcd1e90613a9722966c0e3f5e02d71c625eda87827768ffb746986a325113306",
+      "mode": "unused-rowid",
+      "columns": [
+        "lastInsertRowid"
+      ],
+      "excludedTables": [],
+      "evidence": [
+        "test/sql-pg-semantic-cases.test.ts:65",
+        "test/sql-pg-semantic-cases.test.ts:66",
+        "test/sql-pg-semantic-cases.test.ts:67",
+        "scripts/sql-write-contracts.ts"
+      ],
+      "why": "kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较"
+    },
+    {
+      "hash": "2810403fb2206268e6a9cd3afdbf6e820fa94ad6d91c7a1ee219d618433a0088",
+      "mode": "unused-rowid",
+      "columns": [
+        "lastInsertRowid"
+      ],
+      "excludedTables": [],
+      "evidence": [
+        "test/sql-pg-semantic-cases.test.ts:65",
+        "test/sql-pg-semantic-cases.test.ts:66",
+        "test/sql-pg-semantic-cases.test.ts:67",
+        "scripts/sql-write-contracts.ts"
+      ],
+      "why": "kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较"
+    },
+    {
+      "hash": "2b2700e1046d9576fc0a0eb2661b67b7d821033237ba459089a43841ee8105ec",
+      "mode": "unused-rowid",
+      "columns": [
+        "rowid"
+      ],
+      "excludedTables": [],
+      "evidence": [
+        "src/agents/credentials.ts:91",
+        "src/agents/credentials.ts:660"
+      ],
+      "why": "凭据按user_id/kind定位，检查队列按check_day排序；不消费自身rowid"
+    },
+    {
+      "hash": "02ae7c27b6f0f0551505131c3471c14eca914730a393dc6023153a0a9365151a",
+      "mode": "unused-rowid",
+      "columns": [
+        "rowid"
+      ],
+      "excludedTables": [],
+      "evidence": [
+        "src/agents/credentials.ts:688"
+      ],
+      "why": "开通提醒只消费插入changes，以user_id去重；不消费自身rowid"
+    }
+  ]
+}
