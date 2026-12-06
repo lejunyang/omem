@@ -40,6 +40,8 @@ describe.skipIf(!tools || process.platform === 'win32' || process.getuid?.() ===
       "select 1 as n where 1 and coalesce(json_extract('{\"wake\":true}','$.wake'),0)",
       "select 1 as n where json_valid('{}')",
       "select 'a' is not (select null) as n",
+      "select substr('conversation:abc',14) as n where substr('conversation:abc',14)='abc' and 1",
+      "select json_extract('{\"input\":2,\"output\":3}','$.input')+json_extract('{\"input\":2,\"output\":3}','$.output') as n",
     ];
     const db = openSqliteFile(':memory:');
     try {
