@@ -361,3 +361,19 @@ describe("the look at a shared line (listen-assist.ts, lines.ts)", () => {
     expect((await buildToday(app, new Date(), OWNER))?.question ?? "").not.toMatch(/共同的线里和你有关的/);
   });
 });
+
+describe("making a 关注 of a group a shared line already reads (sharedLinesForChats)", () => {
+  it("offers the shared line to those who may follow it, says who follows it already, leaves out those who may not", async () => {
+    const app = setup();
+    const l = line(app);
+    addPerson(app, l.id, "xw", { role: "产品" }, OWNER);
+    saveContext(app, { kind: "item", itemId: l.id, chats: ["oc_g"] });
+    const { sharedLinesForChats } = await import("../src/items/shared-lines.ts");
+    expect(sharedLinesForChats(app, "xl", ["oc_g", "oc_other"])).toEqual([{ lineId: l.id, title: "退款改造", following: false, chats: ["oc_g"] }]);
+    expect(sharedLinesForChats(app, "xw", ["oc_g"])[0]?.following).toBe(true);
+    expect(sharedLinesForChats(app, OWNER, ["oc_g"])[0]?.following).toBe(true);
+    // 小郑 only reads the space, without 看工作线: not offered.
+    expect(sharedLinesForChats(app, "out", ["oc_g"])).toEqual([]);
+    expect(sharedLinesForChats(app, "xl", ["oc_other"])).toEqual([]);
+  });
+});

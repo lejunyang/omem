@@ -399,6 +399,25 @@ export function sharedLinesReading(app: App, chatId: string): Item[] {
   return ids.flatMap((r) => { const l = r.item_id ? sharedLine(app, r.item_id) : null; return l && !isClosed(l.status) ? [l] : []; });
 }
 
+/**
+ * For someone about to make a 关注 of these groups (第 2 期's 关注 page): the shared lines already reading
+ * any of them that this person may follow, with the groups each reads and whether they follow it already.
+ * Joining one as a follower brings its changes to them by their focus, instead of a second 关注 reading the
+ * same group (docs/v2/team-work.md 5.2 “观察只开一份”).
+ */
+export function sharedLinesForChats(app: App, userId: string, chats: string[]) {
+  const byLine = new Map<string, { lineId: string; title: string; following: boolean; chats: string[] }>();
+  for (const chat of chats.slice(0, 50)) {
+    for (const l of sharedLinesReading(app, chat)) {
+      if (!mayFollow(app, userId, l)) continue;
+      const row = byLine.get(l.id) ?? { lineId: l.id, title: l.title, following: l.userId === userId || !!personOn(app, l.id, userId), chats: [] };
+      row.chats.push(chat);
+      byLine.set(l.id, row);
+    }
+  }
+  return [...byLine.values()];
+}
+
 const personLine = (p: LinePerson) => `${p.name}（${p.userId}${p.role ? `，${p.role}` : ""}）`;
 
 /**

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
-import { post } from "../api";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { get, post } from "../api";
 import { toast } from "../store";
 import { lines, MEMBER_REPLY_OPTIONS, REPLY_OPTIONS, type ListenKnobs, type ListenView } from "../lib/listen";
 import Icon from "./Icon.vue";
@@ -22,6 +22,39 @@ const tooMany = computed(() => lines(form.handle).length > 12 || lines(form.skip
 const ready = computed(() => form.chats.length > 0 && (!needsBrief.value || lines(form.handle).length > 0) && !tooMany.value);
 const missing = computed(() => (!form.chats.length ? "先选至少一个群" : needsBrief.value && !lines(form.handle).length ? "要在群里回复，先写要处理哪些消息（或选“只看不回”）" : tooMany.value ? "每栏最多 12 条" : ""));
 const busy = ref(false);
+
+/**
+ * Shared lines already reading the chosen groups (GET /api/listen/shared-lines): joining one as a follower
+ * brings its changes by your focus, so the group is not read a second time (docs/v2/team-work.md 5.2).
+ */
+type SharedLine = { lineId: string; title: string; following: boolean; chats: string[] };
+const shared = ref<SharedLine[]>([]);
+const joining = ref<string | null>(null);
+const groupName = (id: string) => props.groups.find((g) => g.value === id)?.label ?? id;
+let asked = 0;
+watch(() => form.chats.join(","), async (chats) => {
+  const n = ++asked;
+  if (!chats) return void (shared.value = []);
+  try {
+    const r = await get<{ lines: SharedLine[] }>(`/api/listen/shared-lines?chats=${encodeURIComponent(chats)}`);
+    if (n === asked) shared.value = r.lines;
+  } catch {
+    if (n === asked) shared.value = [];
+  }
+}, { immediate: true });
+async function join(l: SharedLine) {
+  if (joining.value) return;
+  joining.value = l.lineId;
+  try {
+    await post(`/api/work/${encodeURIComponent(l.lineId)}/people`, {});
+    l.following = true;
+    toast(`已作为跟进人加入「${l.title}」`, "ok");
+  } catch (e) {
+    toast((e as Error).message, "error");
+  } finally {
+    joining.value = null;
+  }
+}
 
 async function submit() {
   if (!ready.value || busy.value) return;
@@ -70,6 +103,13 @@ onBeforeUnmount(() => returnFocus?.focus?.());
           <span>哪些群</span>
           <UiSelect v-model="form.chats" multiple :options="groups" :placeholder="member ? '从你能关注的群里选' : '从已采集的群里选'" aria-label="关注哪些群" :search-at="6" />
           <span class="hint">{{ member ? "只列出你自己采集的群，以及机器人在、你也在的群；私聊不能关注。没看到的在 账号 → 飞书 → 采集到 omem 里打开群聊，或把机器人拉进群。" : "只列出已经采集到的群；没看到的先在 设置 → 采集 → 消息采集 的飞书会话里订阅。" }}</span>
+        </div>
+        <div v-for="l in shared" :key="l.lineId" class="shared-line">
+          <p class="small">
+            {{ l.chats.map((c) => `「${groupName(c)}」`).join("、") }}已经有共同的线《{{ l.title }}》在读。
+            {{ l.following ? "你已经在跟这条线，它的变化会按你的关注点告诉你，这些群不用再关注一遍。" : "作为跟进人加入，它的变化会按你的关注点告诉你，不用再为这些群建关注。" }}
+          </p>
+          <button v-if="!l.following" type="button" class="btn sm" :disabled="joining === l.lineId" @click="join(l)">加入这条线</button>
         </div>
         <label class="field"><span>名字（可选）</span><input v-model="form.name" class="input" maxlength="80" placeholder="不填就用群名" /></label>
         <label class="field"><span>你想让它做什么（可选）</span><textarea v-model="form.note" class="textarea" rows="2" maxlength="2000" placeholder="例如：值班群里问接口报错的先查日志再回，产品问排期的告诉我" /></label>
@@ -131,6 +171,25 @@ h3 {
 }
 .textarea {
   min-height: 0;
+}
+.shared-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  min-width: 0;
+}
+.shared-line p {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shared-line .btn {
+  flex: none;
 }
 .knob {
   justify-self: start;
