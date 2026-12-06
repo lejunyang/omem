@@ -3204,6 +3204,29 @@ export const migrations: readonly string[] = [
 ];
 
 export type Db = DatabaseSync;
+/** Execution-only adapter for independent SQL-driver experiments; never opens an App. */
+type DriverExecution = {
+  stmt(sql: string): SqlStatement; exec(sql: string): void;
+  readonly inTx: boolean;
+  begin(options?: { mode?: "deferred" | "immediate" }): void;
+  commit(): void; rollback(): void;
+  tx<T>(fn: () => T, options?: { mode?: "deferred" | "immediate" }): T;
+};
+const executionDrivers = new WeakMap<Db, DriverExecution>();
+export function sqlDriverDb(driver: DriverExecution): Db {
+  const db = {
+    prepare: (sql: string) => driver.stmt(sql),
+    get isTransaction() { return driver.inTx; },
+    exec(sql: string) {
+      if (/^begin(?: immediate)?$/i.test(sql)) driver.begin();
+      else if (/^commit$/i.test(sql)) driver.commit();
+      else if (/^rollback$/i.test(sql)) driver.rollback();
+      else driver.exec(sql);
+    },
+  } as unknown as Db;
+  executionDrivers.set(db, driver);
+  return db;
+}
 
 /** Open a SQLite file without application migrations or connection pragmas. */
 export function openSqliteFile(path: string, options: { readOnly?: boolean } = {}): Db {
@@ -3253,6 +3276,8 @@ export function withinTx<T>(db: Db, fn: () => T): T {
 }
 
 export function tx<T>(db: Db, fn: () => T, options: { mode?: "deferred" | "immediate" } = {}): T {
+  const driver = executionDrivers.get(db);
+  if (driver) return driver.tx(fn, options);
   // Both can hold the main thread: waiting for another process's write lock (busy_timeout, up to
   // 5 s), and the commit's sync to disk. Timed so a stall names them.
   let start = performance.now();
