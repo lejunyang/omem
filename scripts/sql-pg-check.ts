@@ -55,6 +55,7 @@ export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance)
       const file = join(dir, `batch-${batch++}.sql`); writeFileSync(file, sql);
       const child = spawn(tools.psql, ["-X", "--no-password", "-h", socket, "-U", "postgres", "-d", "postgres", "-q", "-A", "-t", "-v", `ON_ERROR_STOP=${strict ? 1 : 0}`, "-f", file], { env: { ...pgEnv, PGCLIENTENCODING: "UTF8", PSQL_PAGER: "", PGOPTIONS: `-c search_path=${namespace}` }, stdio: ["ignore", "pipe", "pipe"] });
       children.add(child); let stdout = "", stderr = "";
+      child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
       child.stdout.on("data", data => { stdout += data; }); child.stderr.on("data", data => { stderr += data; });
       child.on("error", reject);
       child.on("close", code => { children.delete(child); if (code) reject(new Error(`psql 退出 ${code}：${stderr}`)); else resolveResult({ stdout, stderr }); });
@@ -310,7 +311,7 @@ export async function fullCheck(tools: PgTools, root: string, jsonbExperiment = 
     const baseErrors = schemaResults.filter(r => r.object.kind === "table" && (r.error || r.unsupported));
     if (baseErrors.length) throw new Error(`检查表安装失败：${JSON.stringify(baseErrors)}`);
     const results = await checkEntries(pg, inventory.statements, schema, inventory);
-    const version = (await pg.psql("select version();", true)).stdout.trim();
+    const version = (await pg.psql("select 'PostgreSQL ' || current_setting('server_version');", true)).stdout.trim();
     const report: FullReport = { version, date: new Date().toISOString().slice(0, 10), results, schema, schemaResults, durationMs: 0 };
     if (recordingFile) {
       const queries = readRecording(recordingFile), coverage = recordingCoverage(inventory, queries);

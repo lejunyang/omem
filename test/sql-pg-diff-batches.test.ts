@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { ruleCoverage, renderBatches, writeQuery } from "../scripts/sql-pg-diff-batches.ts";
-import { jsonFields, redactReportPaths, type DiffResult, type SegmentResult } from "../scripts/sql-pg-diff.ts";
+import { jsonFields, redactReportPaths, knownDifference, type DiffResult, type SegmentResult } from "../scripts/sql-pg-diff.ts";
 const result=(sql:string,category:DiffResult['category'],warnings:string[],location?:string):DiffResult=>({sql,category,warnings,location,rules:warnings,entry:'all',method:'all',shape:[]});
 it("规则覆盖按原 SQL 去重，结果可重叠，应用与夹具分别列出",()=>{
   const reads=[result('select json_extract(x)', 'same',['json_extract'],'src/core/example.ts:1'),result('select json_extract(x)','different',['json_extract'],'src/core/example.ts:1'),result('select json_extract(y)','type-only',['json_extract'])];
@@ -21,4 +21,21 @@ it("驼峰 JSON 输出不折叠；路径脱敏保留日志行号、网址和普�
   expect(redactReportPaths('C:\\Users\\example\\fixture.json')).toBe('<测试路径>');
   expect(redactReportPaths('/tmp/fixture.json')).toBe('<测试路径>');
   expect(redactReportPaths('https://example.test/a/b/c')).toBe('https://example.test/a/b/c');
+});
+it('目录判定只接受已审计的内部表差异，普通表丢失继续失败',()=>{
+  const sql="select name from sqlite_master where type = 'table'";
+  expect(knownDifference(sql,[{name:'sources'},{name:'chunks_fts_data'}],[{name:'sources'}])).toContain('spaceContent');
+  expect(knownDifference(sql,[{name:'sources'},{name:'chunks_fts_data'}],[])).toBeUndefined();
+});
+it('按消息自然键关联的发送记录可不同rowid，普通值和消费游标的表仍严格比较',()=>{
+  const sql='select "rowid","message_id","chat_id","run_id","conversation_id","purpose","bot","at" from "lark_sent"';
+  const left=[{rowid:1,message_id:'m',at:'2026-12-06'}],right=[{rowid:3,message_id:'m',at:'2026-12-06'}];
+  expect(knownDifference(sql,left,right)).toContain('message_id');
+  expect(knownDifference(sql,left,[{...right[0],at:'2026-12-07'}])).toBeUndefined();
+  expect(knownDifference('select rowid,message_id from lark_messages',left,right)).toBeUndefined();
+});
+it('只消费changes的kv冲突夹具允许行号差异，影响行数变化仍失败',()=>{
+  const sql="insert or replace into kv(key,value) values(?,'replaced-0')";
+  expect(knownDifference(sql,[{changes:1,lastInsertRowid:5}],[{changes:1,lastInsertRowid:4}])).toContain('changes');
+  expect(knownDifference(sql,[{changes:1,lastInsertRowid:5}],[{changes:0,lastInsertRowid:4}])).toBeUndefined();
 });
