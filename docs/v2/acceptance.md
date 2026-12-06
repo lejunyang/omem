@@ -144,7 +144,7 @@
 ## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
 
 1. `node scripts/sql-pg-schema.ts` 生成 `schema/postgres/baseline.sql`、`compat.sql`、`deferred.json`；从完整迁移后的 SQLite 元数据读取，不重放 PostgreSQL 历史迁移。
-2. `npx vitest run test/sql-pg-check.test.ts --maxWorkers=2`：无 PostgreSQL 也逐字节核对基线，过期时提示重新生成命令；有 PostgreSQL 时从空库安装兼容函数和基线，零报错，rowid 唯一索引存在，FTS 占位表不存在。
+2. `npx vitest run test/sql-pg-check.test.ts --maxWorkers=2`：无 PostgreSQL 也逐字节核对基线，过期时提示重新生成命令；有 PostgreSQL 时从空库依次安装兼容函数、基线和 `triggers.sql`，零报错，非内部触发器恰为 80 个且全部为 AFTER，rowid 唯一索引存在，FTS 占位表不存在。
 3. 核对 `deferred.json` 的 80 个最终触发器和 4 张 FTS 表，每项都有定义、模块和职责；rowid 候选引用与无法展开的动态引用单列。JSON text、整数布尔、时间文本、随机默认值、主键 NULL 差异和游标迁入约定见 external-services.md。
 4. 启动只核对版本、独立升级脚本和语义差分回归目前是设计，尚未接入服务。
 

@@ -6,588 +6,752 @@
       "table": "chunks_fts",
       "sql": "CREATE VIRTUAL TABLE chunks_fts using fts5(title, body, content='', contentless_delete=1, tokenize=\"unicode61 remove_diacritics 2\")",
       "module": "search/search",
-      "purpose": "材料片段标题与正文全文检索；id 对应 chunks.id"
+      "purpose": "材料片段标题与正文全文检索；id 对应 chunks.id",
+      "status": "deferred"
     },
     {
       "name": "memories_fts",
       "table": "memories_fts",
       "sql": "CREATE VIRTUAL TABLE memories_fts using fts5(subject, content, content='', contentless_delete=1, tokenize=\"unicode61 remove_diacritics 2\")",
       "module": "memory/store",
-      "purpose": "记忆主题与内容全文检索；rowid 经 memory_rowids 映射"
+      "purpose": "记忆主题与内容全文检索；rowid 经 memory_rowids 映射",
+      "status": "deferred"
     },
     {
       "name": "pages_fts",
       "table": "pages_fts",
       "sql": "CREATE VIRTUAL TABLE pages_fts using fts5(title, body, content='', contentless_delete=1, tokenize=\"unicode61 remove_diacritics 2\")",
       "module": "wiki/store",
-      "purpose": "Wiki 标题与正文全文检索；rowid 经 page_rowids 映射"
+      "purpose": "Wiki 标题与正文全文检索；rowid 经 page_rowids 映射",
+      "status": "deferred"
     },
     {
       "name": "reqs_fts",
       "table": "reqs_fts",
       "sql": "CREATE VIRTUAL TABLE reqs_fts using fts5(title, body, content='', contentless_delete=1, tokenize=\"unicode61 remove_diacritics 2\")",
       "module": "items/requirements",
-      "purpose": "需求标题与正文全文检索；rowid 经 req_rowids 映射"
+      "purpose": "需求标题与正文全文检索；rowid 经 req_rowids 映射",
+      "status": "deferred"
     },
     {
       "name": "archive_rules_sync_insert",
       "table": "archive_rules",
       "sql": "CREATE TRIGGER archive_rules_sync_insert after insert on archive_rules when new.sync_key = '' begin\n      update archive_rules set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "archive_rules_sync_update",
       "table": "archive_rules",
       "sql": "CREATE TRIGGER archive_rules_sync_update after update on archive_rules\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update archive_rules set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "asks_memories_delete",
       "table": "memories",
       "sql": "CREATE TRIGGER asks_memories_delete after delete on memories begin\n     delete from ask_vectors where target_type='memory' and target_id=old.id;\n   end",
       "module": "search/ask-vectors（问题向量）",
-      "purpose": "删除目标的问题向量"
+      "purpose": "删除目标的问题向量",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "asks_memories_insert",
       "table": "memories",
       "sql": "CREATE TRIGGER asks_memories_insert after insert on memories begin\n        delete from ask_vectors where target_type='memory' and target_id=new.id and ask not in (select value from json_each(new.asks));\n        update ask_vectors set space_id=new.space_id where target_type='memory' and target_id=new.id;\n        insert into ask_vectors(target_type,target_id,space_id,ask)\n          select 'memory',new.id,new.space_id,value from json_each(new.asks) q\n          where not exists (select 1 from ask_vectors v where v.target_type='memory' and v.target_id=new.id and v.ask=q.value);\n      end",
       "module": "search/ask-vectors（问题向量）",
-      "purpose": "同步目标的问题列表与空间，保留仍有效的向量"
+      "purpose": "同步目标的问题列表与空间，保留仍有效的向量",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "asks_memories_update",
       "table": "memories",
       "sql": "CREATE TRIGGER asks_memories_update after update of asks,space_id on memories begin\n        delete from ask_vectors where target_type='memory' and target_id=new.id and ask not in (select value from json_each(new.asks));\n        update ask_vectors set space_id=new.space_id where target_type='memory' and target_id=new.id;\n        insert into ask_vectors(target_type,target_id,space_id,ask)\n          select 'memory',new.id,new.space_id,value from json_each(new.asks) q\n          where not exists (select 1 from ask_vectors v where v.target_type='memory' and v.target_id=new.id and v.ask=q.value);\n      end",
       "module": "search/ask-vectors（问题向量）",
-      "purpose": "同步目标的问题列表与空间，保留仍有效的向量"
+      "purpose": "同步目标的问题列表与空间，保留仍有效的向量",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "asks_pages_delete",
       "table": "pages",
       "sql": "CREATE TRIGGER asks_pages_delete after delete on pages begin\n     delete from ask_vectors where target_type='page' and target_id=old.id;\n   end",
       "module": "search/ask-vectors（问题向量）",
-      "purpose": "删除目标的问题向量"
+      "purpose": "删除目标的问题向量",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "asks_pages_insert",
       "table": "pages",
       "sql": "CREATE TRIGGER asks_pages_insert after insert on pages begin\n        delete from ask_vectors where target_type='page' and target_id=new.id and ask not in (select value from json_each(new.asks));\n        update ask_vectors set space_id=new.space_id where target_type='page' and target_id=new.id;\n        insert into ask_vectors(target_type,target_id,space_id,ask)\n          select 'page',new.id,new.space_id,value from json_each(new.asks) q\n          where not exists (select 1 from ask_vectors v where v.target_type='page' and v.target_id=new.id and v.ask=q.value);\n      end",
       "module": "search/ask-vectors（问题向量）",
-      "purpose": "同步目标的问题列表与空间，保留仍有效的向量"
+      "purpose": "同步目标的问题列表与空间，保留仍有效的向量",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "asks_pages_update",
       "table": "pages",
       "sql": "CREATE TRIGGER asks_pages_update after update of asks,space_id on pages begin\n        delete from ask_vectors where target_type='page' and target_id=new.id and ask not in (select value from json_each(new.asks));\n        update ask_vectors set space_id=new.space_id where target_type='page' and target_id=new.id;\n        insert into ask_vectors(target_type,target_id,space_id,ask)\n          select 'page',new.id,new.space_id,value from json_each(new.asks) q\n          where not exists (select 1 from ask_vectors v where v.target_type='page' and v.target_id=new.id and v.ask=q.value);\n      end",
       "module": "search/ask-vectors（问题向量）",
-      "purpose": "同步目标的问题列表与空间，保留仍有效的向量"
+      "purpose": "同步目标的问题列表与空间，保留仍有效的向量",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "asks_sync_insert",
       "table": "asks",
       "sql": "CREATE TRIGGER asks_sync_insert after insert on asks when new.sync_key = '' begin\n      update asks set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "asks_sync_update",
       "table": "asks",
       "sql": "CREATE TRIGGER asks_sync_update after update on asks\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update asks set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "attention_rules_sync_insert",
       "table": "attention_rules",
       "sql": "CREATE TRIGGER attention_rules_sync_insert after insert on attention_rules when new.sync_key = '' begin\n      update attention_rules set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "attention_rules_sync_update",
       "table": "attention_rules",
       "sql": "CREATE TRIGGER attention_rules_sync_update after update on attention_rules\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update attention_rules set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "change_memory_insert",
       "table": "memories",
       "sql": "CREATE TRIGGER change_memory_insert after insert on memories begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('memory', new.id, new.space_id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
       "module": "core/federation（跨服务同步）",
-      "purpose": "追加更新到 change_log"
+      "purpose": "追加更新到 change_log",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "change_memory_update",
       "table": "memories",
       "sql": "CREATE TRIGGER change_memory_update after update of content, status on memories begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('memory', new.id, new.space_id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
       "module": "core/federation（跨服务同步）",
-      "purpose": "追加更新到 change_log"
+      "purpose": "追加更新到 change_log",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "change_page_delete",
       "table": "pages",
       "sql": "CREATE TRIGGER change_page_delete after delete on pages begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('page', old.id, old.space_id, 'delete', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
       "module": "core/federation（跨服务同步）",
-      "purpose": "追加删除变更到 change_log"
+      "purpose": "追加删除变更到 change_log",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "change_page_insert",
       "table": "pages",
       "sql": "CREATE TRIGGER change_page_insert after insert on pages begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('page', new.id, new.space_id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
       "module": "core/federation（跨服务同步）",
-      "purpose": "追加更新到 change_log"
+      "purpose": "追加更新到 change_log",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "change_page_update",
       "table": "pages",
       "sql": "CREATE TRIGGER change_page_update after update of hash, title on pages begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('page', new.id, new.space_id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
       "module": "core/federation（跨服务同步）",
-      "purpose": "追加更新到 change_log"
+      "purpose": "追加更新到 change_log",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "change_source_insert",
       "table": "sources",
       "sql": "CREATE TRIGGER change_source_insert after insert on sources begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('source', new.id, new.space_id, case when new.deleted_at is null then 'upsert' else 'delete' end, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n   end",
       "module": "core/federation（跨服务同步）",
-      "purpose": "按墓碑状态追加更新/删除；跨空间更新时同时记旧空间删除"
+      "purpose": "按墓碑状态追加更新/删除；跨空间更新时同时记旧空间删除",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "change_source_update",
       "table": "sources",
       "sql": "CREATE TRIGGER change_source_update after update of hash, title, deleted_at, space_id on sources begin\n     insert into change_log(entity, entity_id, space_id, op, at) values ('source', new.id, new.space_id, case when new.deleted_at is null then 'upsert' else 'delete' end, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n     insert into change_log(entity, entity_id, space_id, op, at) select 'source', old.id, old.space_id, 'delete', strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where old.space_id != new.space_id;\n   end",
       "module": "core/federation（跨服务同步）",
-      "purpose": "按墓碑状态追加更新/删除；跨空间更新时同时记旧空间删除"
+      "purpose": "按墓碑状态追加更新/删除；跨空间更新时同时记旧空间删除",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "chat_settings_sync_insert",
       "table": "chat_settings",
       "sql": "CREATE TRIGGER chat_settings_sync_insert after insert on chat_settings when new.sync_key = '' begin\n      update chat_settings set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "chat_settings_sync_update",
       "table": "chat_settings",
       "sql": "CREATE TRIGGER chat_settings_sync_update after update on chat_settings\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update chat_settings set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "code_task_reassigned",
       "table": "code_tasks",
       "sql": "CREATE TRIGGER code_task_reassigned after update of coder_run on code_tasks\n   when old.coder_run is not null and old.coder_run is not new.coder_run begin\n     insert into code_task_run_history(work_id,seq,run_id) values(old.work_id,old.seq,old.coder_run)\n       on conflict(work_id,seq,run_id) do nothing;\n   end",
       "module": "agents/code-works",
-      "purpose": "编码任务换人时保存旧运行到 code_task_run_history"
+      "purpose": "编码任务换人时保存旧运行到 code_task_run_history",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "code_tasks_sync_insert",
       "table": "code_tasks",
       "sql": "CREATE TRIGGER code_tasks_sync_insert after insert on code_tasks when new.sync_key = '' begin\n     update code_tasks set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n   end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "code_tasks_sync_update",
       "table": "code_tasks",
       "sql": "CREATE TRIGGER code_tasks_sync_update after update on code_tasks\n     when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n     update code_tasks set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n   end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "credential_grant_end",
       "table": "runs",
       "sql": "CREATE TRIGGER credential_grant_end after update of status on runs\n     when new.status in ('done','failed','cancelled') and exists(select 1 from credential_run_grants) begin\n       delete from credential_run_grants where root=(select root from credential_task_runs where id=new.id)\n         and root not in (select root from credential_task_runs where status in ('queued','running'));\n     end",
       "module": "agents/credentials",
-      "purpose": "整棵运行树结束后删除 credential_run_grants"
+      "purpose": "整棵运行树结束后删除 credential_run_grants",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "digest_done_sync_insert",
       "table": "digest_done",
       "sql": "CREATE TRIGGER digest_done_sync_insert after insert on digest_done when new.sync_key = '' begin\n      update digest_done set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "digest_done_sync_update",
       "table": "digest_done",
       "sql": "CREATE TRIGGER digest_done_sync_update after update on digest_done\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update digest_done set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "file_refs_lark_messages_delete",
       "table": "lark_messages",
       "sql": "CREATE TRIGGER file_refs_lark_messages_delete after delete on lark_messages begin delete from stored_file_refs where origin='lark_messages' and ref=old.message_id; end",
       "module": "core/file-refs（附件引用）",
-      "purpose": "删除原记录时清除 stored_file_refs"
+      "purpose": "删除原记录时清除 stored_file_refs",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "file_refs_lark_messages_insert",
       "table": "lark_messages",
       "sql": "CREATE TRIGGER file_refs_lark_messages_insert after insert on lark_messages begin delete from stored_file_refs where origin='lark_messages' and ref=new.message_id; insert or ignore into stored_file_refs select distinct 'lark_messages',ref,name,target from file_refs_lark_messages\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
       "module": "core/file-refs（附件引用）",
-      "purpose": "按附件视图重建原记录的 stored_file_refs"
+      "purpose": "按附件视图重建原记录的 stored_file_refs",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "file_refs_lark_messages_update",
       "table": "lark_messages",
       "sql": "CREATE TRIGGER file_refs_lark_messages_update after update of message_id,resources,source_id on lark_messages begin delete from stored_file_refs where origin='lark_messages' and ref=old.message_id; insert or ignore into stored_file_refs select distinct 'lark_messages',ref,name,target from file_refs_lark_messages\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
       "module": "core/file-refs（附件引用）",
-      "purpose": "按附件视图重建原记录的 stored_file_refs"
+      "purpose": "按附件视图重建原记录的 stored_file_refs",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "file_refs_messages_delete",
       "table": "messages",
       "sql": "CREATE TRIGGER file_refs_messages_delete after delete on messages begin delete from stored_file_refs where origin='messages' and ref=old.id; end",
       "module": "core/file-refs（附件引用）",
-      "purpose": "删除原记录时清除 stored_file_refs"
+      "purpose": "删除原记录时清除 stored_file_refs",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "file_refs_messages_insert",
       "table": "messages",
       "sql": "CREATE TRIGGER file_refs_messages_insert after insert on messages begin delete from stored_file_refs where origin='messages' and ref=new.id; insert or ignore into stored_file_refs select distinct 'messages',ref,name,target from file_refs_messages\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
       "module": "core/file-refs（附件引用）",
-      "purpose": "按附件视图重建原记录的 stored_file_refs"
+      "purpose": "按附件视图重建原记录的 stored_file_refs",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "file_refs_messages_update",
       "table": "messages",
       "sql": "CREATE TRIGGER file_refs_messages_update after update of id,role,meta on messages begin delete from stored_file_refs where origin='messages' and ref=old.id; insert or ignore into stored_file_refs select distinct 'messages',ref,name,target from file_refs_messages\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
       "module": "core/file-refs（附件引用）",
-      "purpose": "按附件视图重建原记录的 stored_file_refs"
+      "purpose": "按附件视图重建原记录的 stored_file_refs",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "file_refs_run_events_delete",
       "table": "run_events",
       "sql": "CREATE TRIGGER file_refs_run_events_delete after delete on run_events begin delete from stored_file_refs where origin='run_events' and ref=old.run_id || ':' || old.seq; end",
       "module": "core/file-refs（附件引用）",
-      "purpose": "删除原记录时清除 stored_file_refs"
+      "purpose": "删除原记录时清除 stored_file_refs",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "file_refs_run_events_insert",
       "table": "run_events",
       "sql": "CREATE TRIGGER file_refs_run_events_insert after insert on run_events begin delete from stored_file_refs where origin='run_events' and ref=new.run_id || ':' || new.seq; insert or ignore into stored_file_refs select distinct 'run_events',ref,name,target from file_refs_run_events\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
       "module": "core/file-refs（附件引用）",
-      "purpose": "按附件视图重建原记录的 stored_file_refs"
+      "purpose": "按附件视图重建原记录的 stored_file_refs",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "file_refs_run_events_update",
       "table": "run_events",
       "sql": "CREATE TRIGGER file_refs_run_events_update after update of run_id,seq,type,data on run_events begin delete from stored_file_refs where origin='run_events' and ref=old.run_id || ':' || old.seq; insert or ignore into stored_file_refs select distinct 'run_events',ref,name,target from file_refs_run_events\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
       "module": "core/file-refs（附件引用）",
-      "purpose": "按附件视图重建原记录的 stored_file_refs"
+      "purpose": "按附件视图重建原记录的 stored_file_refs",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "file_refs_sources_delete",
       "table": "sources",
       "sql": "CREATE TRIGGER file_refs_sources_delete after delete on sources begin delete from stored_file_refs where origin='sources' and ref=old.id; end",
       "module": "core/file-refs（附件引用）",
-      "purpose": "删除原记录时清除 stored_file_refs"
+      "purpose": "删除原记录时清除 stored_file_refs",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "file_refs_sources_insert",
       "table": "sources",
       "sql": "CREATE TRIGGER file_refs_sources_insert after insert on sources begin delete from stored_file_refs where origin='sources' and ref=new.id; insert or ignore into stored_file_refs select distinct 'sources',ref,name,target from file_refs_sources\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
       "module": "core/file-refs（附件引用）",
-      "purpose": "按附件视图重建原记录的 stored_file_refs"
+      "purpose": "按附件视图重建原记录的 stored_file_refs",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "file_refs_sources_update",
       "table": "sources",
       "sql": "CREATE TRIGGER file_refs_sources_update after update of id,meta,deleted_at on sources begin delete from stored_file_refs where origin='sources' and ref=old.id; insert or ignore into stored_file_refs select distinct 'sources',ref,name,target from file_refs_sources\n    where pos=new.rowid and typeof(name)='text' and name!='' and target is not null; end",
       "module": "core/file-refs（附件引用）",
-      "purpose": "按附件视图重建原记录的 stored_file_refs"
+      "purpose": "按附件视图重建原记录的 stored_file_refs",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "item_checks_sync_insert",
       "table": "item_checks",
       "sql": "CREATE TRIGGER item_checks_sync_insert after insert on item_checks when new.sync_key = '' begin\n      update item_checks set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "item_checks_sync_update",
       "table": "item_checks",
       "sql": "CREATE TRIGGER item_checks_sync_update after update on item_checks\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update item_checks set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "item_events_sync_insert",
       "table": "item_events",
       "sql": "CREATE TRIGGER item_events_sync_insert after insert on item_events when new.sync_key = '' begin\n      update item_events set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "item_events_sync_update",
       "table": "item_events",
       "sql": "CREATE TRIGGER item_events_sync_update after update on item_events\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update item_events set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "item_materials_sync_insert",
       "table": "item_materials",
       "sql": "CREATE TRIGGER item_materials_sync_insert after insert on item_materials when new.sync_key = '' begin\n      update item_materials set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "item_materials_sync_update",
       "table": "item_materials",
       "sql": "CREATE TRIGGER item_materials_sync_update after update on item_materials\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update item_materials set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "item_update_proposals_sync_insert",
       "table": "item_update_proposals",
       "sql": "CREATE TRIGGER item_update_proposals_sync_insert after insert on item_update_proposals when new.sync_key = '' begin\n      update item_update_proposals set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "item_update_proposals_sync_update",
       "table": "item_update_proposals",
       "sql": "CREATE TRIGGER item_update_proposals_sync_update after update on item_update_proposals\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update item_update_proposals set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "lark_messages_sync_insert",
       "table": "lark_messages",
       "sql": "CREATE TRIGGER lark_messages_sync_insert after insert on lark_messages when new.sync_key = '' begin\n      update lark_messages set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "lark_messages_sync_update",
       "table": "lark_messages",
       "sql": "CREATE TRIGGER lark_messages_sync_update after update on lark_messages\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update lark_messages set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "memory_recalls_sync_insert",
       "table": "memory_recalls",
       "sql": "CREATE TRIGGER memory_recalls_sync_insert after insert on memory_recalls when new.sync_key = '' begin\n      update memory_recalls set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "memory_recalls_sync_update",
       "table": "memory_recalls",
       "sql": "CREATE TRIGGER memory_recalls_sync_update after update on memory_recalls\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update memory_recalls set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "mock_revisions_trim",
       "table": "mock_set_revisions",
       "sql": "CREATE TRIGGER mock_revisions_trim after insert on mock_set_revisions begin\n     delete from mock_set_revisions where set_id=new.set_id and revision <=\n       (select max(revision)-50 from mock_set_revisions where set_id=new.set_id);\n   end",
       "module": "mocks/store",
-      "purpose": "每套 Mock 只保留最近 50 版"
+      "purpose": "每套 Mock 只保留最近 50 版",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "mock_sites_insert",
       "table": "mock_sets",
       "sql": "CREATE TRIGGER mock_sites_insert after insert on mock_sets when new.status='active' begin\n     insert into mock_set_sites select new.id, value->>'host', coalesce(value->>'pathPrefix','/') from json_each(new.sites);\n   end",
       "module": "mocks/store",
-      "purpose": "激活的 Mock 集展开 sites 到 mock_set_sites"
+      "purpose": "激活的 Mock 集展开 sites 到 mock_set_sites",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "mock_sites_update",
       "table": "mock_sets",
       "sql": "CREATE TRIGGER mock_sites_update after update of sites,status on mock_sets begin\n     delete from mock_set_sites where set_id=new.id;\n     insert into mock_set_sites select new.id, value->>'host', coalesce(value->>'pathPrefix','/') from json_each(new.sites)\n       where new.status='active';\n   end",
       "module": "mocks/store",
-      "purpose": "sites 或状态变化时重建有效站点映射"
+      "purpose": "sites 或状态变化时重建有效站点映射",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "pages_created_at",
       "table": "pages",
       "sql": "CREATE TRIGGER pages_created_at after insert on pages when new.created_at is null begin\n     update pages set created_at = new.updated_at where id = new.id;\n   end",
       "module": "wiki/store",
-      "purpose": "未提供 created_at 时以 updated_at 补齐"
+      "purpose": "未提供 created_at 时以 updated_at 补齐",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "profile_proposals_sync_insert",
       "table": "profile_proposals",
       "sql": "CREATE TRIGGER profile_proposals_sync_insert after insert on profile_proposals when new.sync_key = '' begin\n      update profile_proposals set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "profile_proposals_sync_update",
       "table": "profile_proposals",
       "sql": "CREATE TRIGGER profile_proposals_sync_update after update on profile_proposals\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update profile_proposals set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "review_findings_sync_insert",
       "table": "review_findings",
       "sql": "CREATE TRIGGER review_findings_sync_insert after insert on review_findings when new.sync_key = '' begin\n      update review_findings set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "review_findings_sync_update",
       "table": "review_findings",
       "sql": "CREATE TRIGGER review_findings_sync_update after update on review_findings\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update review_findings set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "reviews_sync_insert",
       "table": "reviews",
       "sql": "CREATE TRIGGER reviews_sync_insert after insert on reviews when new.sync_key = '' begin\n      update reviews set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "reviews_sync_update",
       "table": "reviews",
       "sql": "CREATE TRIGGER reviews_sync_update after update on reviews\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update reviews set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "rule_firings_sync_insert",
       "table": "rule_firings",
       "sql": "CREATE TRIGGER rule_firings_sync_insert after insert on rule_firings when new.sync_key = '' begin\n      update rule_firings set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "rule_firings_sync_update",
       "table": "rule_firings",
       "sql": "CREATE TRIGGER rule_firings_sync_update after update on rule_firings\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update rule_firings set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "search_log_seen",
       "table": "search_log",
       "sql": "CREATE TRIGGER search_log_seen after insert on search_log begin\n     insert or ignore into search_seen(ref, space_id, first_at)\n       select distinct json_extract(value, '$.ref'), json_extract(value, '$.space'), new.at from json_each(new.results);\n   end",
       "module": "search/search-log",
-      "purpose": "检索结果首次出现时补 search_seen"
+      "purpose": "检索结果首次出现时补 search_seen",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "situation_human_insert",
       "table": "lark_messages",
       "sql": "CREATE TRIGGER situation_human_insert after insert on lark_messages when new.sender_kind in ('owner','user') begin\n     update situation_instances set quiet_until=strftime('%Y-%m-%dT%H:%M:%fZ',new.create_ms/1000.0,'unixepoch','+' ||\n       (select json_extract(settings,'$.knobs.quietDays') from listen_contexts where id=context_id) || ' days')\n       where chat_id=new.chat_id and status='active' and (quiet_until is null or quiet_until < strftime('%Y-%m-%dT%H:%M:%fZ',new.create_ms/1000.0,'unixepoch','+' ||\n       (select json_extract(settings,'$.knobs.quietDays') from listen_contexts where id=context_id) || ' days'));\n   end",
       "module": "situations/instances",
-      "purpose": "真人发言按 quietDays 延长活跃态势的 quiet_until"
+      "purpose": "真人发言按 quietDays 延长活跃态势的 quiet_until",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "situation_item_change",
       "table": "item_changes",
       "sql": "CREATE TRIGGER situation_item_change after insert on item_changes begin\n    insert into situation_feedback(instance_id,run_id,actor,text)\n      select id,new.run_id,new.origin,new.summary || coalesce('；'||new.detail,'') || coalesce('；'||new.risk,'') || coalesce('；'||new.next,'')\n      from situation_instances where item_id=new.item_id and status='active';\n  end",
       "module": "situations/schema",
-      "purpose": "事项新变化转成活跃态势反馈"
+      "purpose": "事项新变化转成活跃态势反馈",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "situation_item_change_added",
       "table": "item_changes",
       "sql": "CREATE TRIGGER situation_item_change_added after update of added on item_changes when new.added is not old.added begin\n    insert into situation_feedback(instance_id,run_id,actor,text)\n      select id,json_extract(new.added,'$[#-1].runId'),json_extract(new.added,'$[#-1].origin'),new.summary || coalesce('；'||new.detail,'') || coalesce('；'||new.risk,'') || coalesce('；'||new.next,'')\n      from situation_instances where item_id=new.item_id and status='active' and json_array_length(new.added)>0;\n  end",
       "module": "situations/schema",
-      "purpose": "变化追加来源时用最新来源生成反馈"
+      "purpose": "变化追加来源时用最新来源生成反馈",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "situation_item_event",
       "table": "item_events",
       "sql": "CREATE TRIGGER situation_item_event after insert on item_events begin\n    insert into situation_feedback(instance_id,run_id,actor,text)\n      select id,new.run_id,new.actor,new.text from situation_instances where item_id=new.item_id and status='active' and length(new.text)>0;\n  end",
       "module": "situations/schema",
-      "purpose": "非空事项事件转成活跃态势反馈"
+      "purpose": "非空事项事件转成活跃态势反馈",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "source_locations_sync_insert",
       "table": "source_locations",
       "sql": "CREATE TRIGGER source_locations_sync_insert after insert on source_locations when new.sync_key = '' begin\n      update source_locations set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "source_locations_sync_update",
       "table": "source_locations",
       "sql": "CREATE TRIGGER source_locations_sync_update after update on source_locations\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update source_locations set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "source_moves_sync_insert",
       "table": "source_moves",
       "sql": "CREATE TRIGGER source_moves_sync_insert after insert on source_moves when new.sync_key = '' begin\n      update source_moves set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "source_moves_sync_update",
       "table": "source_moves",
       "sql": "CREATE TRIGGER source_moves_sync_update after update on source_moves\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update source_moves set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "source_notes_sync_insert",
       "table": "source_notes",
       "sql": "CREATE TRIGGER source_notes_sync_insert after insert on source_notes when new.sync_key = '' begin\n      update source_notes set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "source_notes_sync_update",
       "table": "source_notes",
       "sql": "CREATE TRIGGER source_notes_sync_update after update on source_notes\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update source_notes set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "source_routes_sync_insert",
       "table": "source_routes",
       "sql": "CREATE TRIGGER source_routes_sync_insert after insert on source_routes when new.sync_key = '' begin\n      update source_routes set sync_key = lower(hex(randomblob(16))), sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "插入时补 sync_key 和 sync_updated_at"
+      "purpose": "插入时补 sync_key 和 sync_updated_at",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "source_routes_sync_update",
       "table": "source_routes",
       "sql": "CREATE TRIGGER source_routes_sync_update after update on source_routes\n      when new.sync_key = old.sync_key and new.sync_updated_at = old.sync_updated_at begin\n      update source_routes set sync_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where rowid = new.rowid;\n    end",
       "module": "core/pull-data（设备同步）",
-      "purpose": "内容变化且调用者未改同步时间时，递增 sync_updated_at"
+      "purpose": "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "sources_attention_timestamp",
       "table": "sources",
       "sql": "CREATE TRIGGER sources_attention_timestamp after update of attention, attention_by on sources\n     when (old.attention is not new.attention or old.attention_by is not new.attention_by) and old.attention_at is new.attention_at begin\n     update sources set attention_at = max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', coalesce(old.attention_at, '1970-01-01'), '+0.001 seconds')),\n       attention_reason = '', attention_run = null where id = new.id;\n   end",
       "module": "sources/attention",
-      "purpose": "关注度或操作者变化时递增时间，清除旧理由与运行"
+      "purpose": "关注度或操作者变化时递增时间，清除旧理由与运行",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "vector_log_delete",
       "table": "chunks",
       "sql": "CREATE TRIGGER vector_log_delete after delete on chunks when old.embedding is not null begin\n    insert into vector_log(space_id, chunk_id) values (old.space_id, old.id);\n  end",
       "module": "search/embedding-index（向量更新）",
-      "purpose": "插入/删除非空向量时追加 vector_log 增量"
+      "purpose": "插入/删除非空向量时追加 vector_log 增量",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "vector_log_insert",
       "table": "chunks",
       "sql": "CREATE TRIGGER vector_log_insert after insert on chunks when new.embedding is not null begin\n    insert into vector_log(space_id, chunk_id) values (new.space_id, new.id);\n  end",
       "module": "search/embedding-index（向量更新）",
-      "purpose": "插入/删除非空向量时追加 vector_log 增量"
+      "purpose": "插入/删除非空向量时追加 vector_log 增量",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     },
     {
       "name": "vector_log_update",
       "table": "chunks",
       "sql": "CREATE TRIGGER vector_log_update after update of embedding, space_id on chunks\n     when (old.embedding is not null or new.embedding is not null)\n      and not (old.embedding is not null and new.embedding is not null and old.space_id = new.space_id\n               and substr(old.embedding, 1, 4) != x'4F563801' and substr(new.embedding, 1, 4) = x'4F563801') begin\n     insert into vector_log(space_id, chunk_id) values (old.space_id, old.id);\n     insert into vector_log(space_id, chunk_id) select new.space_id, new.id where new.space_id != old.space_id;\n   end",
       "module": "search/embedding-index（向量更新）",
-      "purpose": "追加向量变化；跨空间通知两边，纯量化格式转换跳过"
+      "purpose": "追加向量变化；跨空间通知两边，纯量化格式转换跳过",
+      "status": "implemented",
+      "postgres": "triggers.sql"
     }
   ],
   "rowids": [

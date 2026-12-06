@@ -1,5 +1,13 @@
 -- 只供预编译与语义实验；应用运行时尚未安装或调用这些函数。
 create schema omem_compat;
+-- Statement clock, rounded to SQLite's millisecond precision. A transaction
+-- clock would keep the same time across separate writes in a long transaction.
+create function omem_compat.now_ms() returns text
+language sql stable as $$
+  select to_char(to_timestamp(round(extract(epoch from statement_timestamp())*1000)/1000) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+$$;
+create function omem_compat.sync_key() returns text
+language sql volatile as $$ select replace(gen_random_uuid()::text,'-','') $$;
 -- SQLite interprets offset-free ISO date/time text in UTC. A PostgreSQL cast
 -- otherwise uses the connection's TimeZone, including the initdb default.
 create function omem_compat.time_input(value_arg text) returns timestamptz
