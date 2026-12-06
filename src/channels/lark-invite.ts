@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError } from "../core/util.ts";
-import { OWNER } from "../core/users.ts";
+import { OWNER, userName } from "../core/users.ts";
 import { audit } from "../auth/permissions.ts";
 import { larkCli } from "./lark-cli.ts";
 import { rememberPerson } from "./lark-people.ts";
@@ -233,7 +233,7 @@ export async function addChatMembers(chatId: string, kind: "open_id" | "user_id"
   return { invalid: list(d.invalid_id_list), notExisted: list(d.not_existed_id_list), pending: list(d.pending_approval_id_list) };
 }
 
-export type InviteOutcome = { chatId: string; chatName: string; added: string[]; byBot: string[]; invalid: string[]; notExisted: string[]; pending: string[]; left: string[]; leftOpenIds: string[]; error?: string };
+export type InviteOutcome = { chatId: string; chatName: string; added: string[]; byBot: string[]; invalid: string[]; notExisted: string[]; pending: string[]; left: string[]; leftOpenIds: string[]; error?: string; /** Whose Feishu identity added the rest: absent for the owner. */ as?: string };
 
 /** A person's id for omem's bot: its own open_id for the main bot, else the tenant-wide user_id. */
 function botIdOf(app: App, bot: string, openId: string): { type: "open_id" | "user_id"; id: string } | null {
@@ -280,13 +280,15 @@ async function addPeopleAsBot(app: App, bot: string, chatId: string, people: Inv
  * Run resolved invites group by group; one group failing leaves the others alone. People go in through
  * omem's bot first (`bot`, when it is in the group); whoever it could not add goes in as the owner,
  * unless `ownerIdentity` is false (no approval to act as the owner): then they are reported as `left`.
+ * The person's identity is whoever the call runs as on Feishu (`asLarkUser`); `as` names a member
+ * when that is them, for the record and the report.
  */
-export async function runInvites(app: App, resolved: ResolvedInvite[], opts: { runId?: string | null; approved?: boolean; bot?: string | null; ownerIdentity?: boolean; requestedBy?: string } = {}): Promise<InviteOutcome[]> {
+export async function runInvites(app: App, resolved: ResolvedInvite[], opts: { runId?: string | null; approved?: boolean; bot?: string | null; ownerIdentity?: boolean; requestedBy?: string; as?: string } = {}): Promise<InviteOutcome[]> {
   const { asOwner } = await import("./lark-auth.ts");
   const outcomes: InviteOutcome[] = [];
   for (const r of resolved) {
     const label = new Map<string, string>([...r.people.map((p) => [p.openId, p.email ? `${p.name}（${p.email}）` : p.name] as const), ...r.bots.map((b) => [b.appId, `机器人 ${b.name}`] as const)]);
-    const o: InviteOutcome = { chatId: r.chatId, chatName: r.chatName, added: [], byBot: [], invalid: [], notExisted: [], pending: [], left: [], leftOpenIds: [] };
+    const o: InviteOutcome = { chatId: r.chatId, chatName: r.chatName, added: [], byBot: [], invalid: [], notExisted: [], pending: [], left: [], leftOpenIds: [], ...(opts.as && opts.as !== OWNER && { as: userName(app, opts.as) }) };
     let people = r.people;
     if (opts.bot !== null && people.length && app.config.lark.appId) {
       const viaBot = await addPeopleAsBot(app, opts.bot ?? "main", r.chatId, people);
@@ -303,7 +305,7 @@ export async function runInvites(app: App, resolved: ResolvedInvite[], opts: { r
     const errors: string[] = [];
     for (const [kind, ids] of batches) {
       try {
-        const res = await asOwner(app, "把人拉进群", () => addChatMembers(r.chatId, kind, ids));
+        const res = await asOwner(app, "把人拉进群", () => addChatMembers(r.chatId, kind, ids), { feature: "chat-invite" });
         const failed = new Set([...res.invalid, ...res.notExisted, ...res.pending]);
         o.added.push(...ids.filter((id) => !failed.has(id)));
         o.invalid.push(...res.invalid);
@@ -316,8 +318,9 @@ export async function runInvites(app: App, resolved: ResolvedInvite[], opts: { r
     if (errors.length) o.error = errors.join("；");
     if (r.bots.length) (await import("../rules/engine.ts")).forgetChatBots(r.chatId);
     const named = (ids: string[]) => ids.map((id) => label.get(id) ?? id);
-    audit(app, OWNER, "lark.invite", r.chatId, {
+    audit(app, opts.as ?? OWNER, "lark.invite", r.chatId, {
       runId: opts.runId ?? null,
+      ...(opts.as && opts.as !== OWNER && { as: opts.as }),
       approved: !!opts.approved,
       ...(opts.requestedBy && opts.requestedBy !== OWNER && { requestedBy: opts.requestedBy }),
       chat: r.chatName,
@@ -342,7 +345,7 @@ export function describeOutcomes(outcomes: InviteOutcome[]) {
     .map((o) => {
       const lines: string[] = [];
       if (o.byBot.length) lines.push(`已用机器人把 ${o.byBot.join("、")} 拉进「${o.chatName}」（${o.chatId}）`);
-      if (o.added.length) lines.push(`已用本人身份把 ${o.added.join("、")} 拉进「${o.chatName}」（${o.chatId}）`);
+      if (o.added.length) lines.push(`已用${o.as ? `${o.as}的` : "本人"}身份把 ${o.added.join("、")} 拉进「${o.chatName}」（${o.chatId}）`);
       if (!lines.length) lines.push(`「${o.chatName}」（${o.chatId}）：没有拉进任何人`);
       if (o.pending.length) lines.push(`  等群主或管理员审批：${o.pending.join("、")}`);
       if (o.invalid.length) lines.push(`  无效（离职、不可见或应用未启用）：${o.invalid.join("、")}`);
@@ -361,7 +364,7 @@ export function inviteQuestion(resolved: ResolvedInvite[], reason: string, reque
     return `**「${r.chatName}」**\n${who.join("\n")}`;
   });
   const n = resolved.reduce((s, r) => s + r.people.length + r.bots.length, 0);
-  const who = requester ? `${requester} 请助手把下面 ${n} 个成员拉进 ${resolved.length} 个群。机器人在群里时由机器人拉，拉不进的用你的身份拉，可以吗？` : `以你的身份把下面 ${n} 个成员拉进 ${resolved.length} 个群？机器人在群里时由机器人拉。`;
+  const who = requester === "" ? `以你的身份把下面 ${n} 个成员拉进你所在的 ${resolved.length} 个群？机器人在群里时由机器人拉，拉不进的用你的身份拉。` : requester ? `${requester} 请助手把下面 ${n} 个成员拉进 ${resolved.length} 个群。机器人在群里时由机器人拉，拉不进的用你的身份拉，可以吗？` : `以你的身份把下面 ${n} 个成员拉进 ${resolved.length} 个群？机器人在群里时由机器人拉。`;
   return `${who}\n\n原因：${reason}\n\n${groups.join("\n\n")}\n\n批准后一次全部执行；只想拉其中一部分就拒绝并说明。`;
 }
 
@@ -403,7 +406,6 @@ async function requesterIds(app: App, bot: string, userId: string): Promise<BotI
  */
 export async function resolveNewChat(app: App, spec: NewChatSpec, requester: string, bot = "main"): Promise<ResolvedNewChat> {
   const problems: string[] = [];
-  const { userName } = await import("../core/users.ts");
   const ownerName = requester === OWNER ? "本人" : userName(app, requester);
   const owner = await requesterIds(app, bot, requester).catch((): BotIds => ({}));
   if (!owner.userId && !owner.openId) problems.push(`${ownerName}在 omem 的机器人那边还没有飞书身份（没私聊过机器人，账号也没有查得到的邮箱），定不了群主：先私聊一次 omem 的机器人`);
