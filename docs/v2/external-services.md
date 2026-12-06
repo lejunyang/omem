@@ -338,6 +338,8 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 
 同步门面与工作线程传输在 `src/core/sql-driver/`。直接 JSON 标量投影使用现有 `json_value` 通道；`json_each` 的直接输出使用 type/fullkey/path 元数据，普通 text 不猜类型。INSERT 的内部 RETURNING 列隐藏，冲突更新/忽略沿用连接的插入历史。`MetadataProvider` 留出 SQL、rowid/插入标记和输出类型的接口，等待写契约分支统一 REPLACE、identity 与事务失败恢复。细节、类型未覆盖项和插件模块位置见 [PostgreSQL 驱动第一期](postgres-driver.md)。
 
+开发中的 `omem setup database` 提供交互配置，安装前显示版本、目录、源并确认；脚本用 `--backend postgres --install-driver --check`。`--check` 缺包时只报告；依赖齐全时读取版本并检查基线表/兼容函数。升级只对 PostgreSQL 选择检测重装；启动不安装，缺包记事故并进入服务状态提醒，SQLite 服务照常打开。
+
 | 候选 | 小查询 p50 / p95（ms） | 安装与维护 | 取舍 |
 | --- | ---: | --- | --- |
 | 直接异步 pg | 0.0328 / 0.0521 | pg，MIT，无原生编译，三平台 | 长期吞吐最好；现在开始须按模块改完整调用链和事务回调 |

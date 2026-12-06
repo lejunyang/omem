@@ -2067,12 +2067,23 @@ program
   .option("--off", "rerank：关闭重排")
   .option("--concurrency <n>", "ffmpeg：同时压缩几个文件")
   .option("--auto <mode>", "ffmpeg：新下载的附件自动压缩，lossy | lossless | off")
-  .option("--check", "shell-gate：只检查，不改启动文件")
+  .option("--check", "shell-gate：只检查启动文件；database：检查驱动、连接和基线（开发中，服务仍用 SQLite）")
+  .option("--install-driver", "database：安装/更新 PostgreSQL 可选驱动依赖，不提问")
+  .option("--backend <backend>", "database：sqlite | postgres（开发中，服务仍用 SQLite）")
   .option("--remove", "shell-gate：从启动文件里删掉 omem 写的那段")
   .action(async (component: string | undefined, o) => {
     const app = open();
     const { saveConfig } = await import("./core/config.ts");
     const setup = await import("./setup.ts");
+    if (component === "database") {
+      try {
+        const ready = await setup.setupDatabaseSection(app.config, app.home, o);
+        if (!o.check || o.installDriver || o.backend) saveConfig(app.config, app.home);
+        if (o.check && !ready) process.exitCode = 1;
+      }
+      finally { app.db.close(); }
+      return;
+    }
     if (!component) {
       try {
         await setup.setupInteractive(app);

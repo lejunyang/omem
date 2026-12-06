@@ -42,7 +42,7 @@ omem setup database --check                          # 只检测选定后端，�
 
 交互安装前显示三个包及版本、目标目录和 npm 源。有 osdk 时在独立安装目录执行 `osdk exec --no-deps -- npm ci --omit=dev --ignore-scripts --no-audit --no-fund`，使用该目录适用的源配置；无 osdk或失败则运行相同参数的 npm。Windows 的命令 shim 经 shell。两条都不执行包脚本，安装成功还检查原生编译产物。
 
-安装先用同一父目录的暂存目录，验证完整版本和摘要后替换。失败保留旧安装。`checkDriver()` 是纯比较，`inspectDriver()` 只读本地文件；检查直接和传递包，不联网。`setup --check` 连接一次，读取版本，按基线清单限定查询范围并检查表及兼容函数，不创建表。
+安装先用同一父目录的暂存目录，验证完整版本和摘要后替换。失败保留旧安装。`checkDriver()` 是纯比较，`inspectDriver()` 只读本地文件；检查直接和传递包，不联网。`setup --check` 连接一次，读取版本，按基线清单限定查询范围并检查表及兼容函数，不创建表；缺依赖或基线不完整时退出码为 1。
 
 升级完成后仅在选择 PostgreSQL 时检测并重装。启动只检测，不联网安装；缺包/版本不符写 `setup-sql-driver` 事故，服务状态生成提醒，SQLite 服务照常启动。所有命令明确显示开发状态。入口见 [依赖](../../src/core/sql-driver/dependencies.ts)、[配置](../../src/core/sql-driver/config.ts)、[检测](../../src/core/sql-driver/setup.ts)。
 

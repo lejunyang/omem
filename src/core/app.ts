@@ -7,6 +7,8 @@ import { openDb, type Db } from "./db.ts";
 import { disableGitFsmonitor, ensureLibraryRepo } from "./git.ts";
 import { registerCommandHost } from "./protected-commands.ts";
 import { useKeyHome } from "./ai-keys.ts";
+import { driverStatus, POSTGRES_DEVELOPMENT } from "./sql-driver/setup.ts";
+import { recordIncident } from "./incidents.ts";
 
 export type AppEvent =
   | { type: "remote-grant-ended"; userId: string; sessionId: string; grantId: string; ended: "expired" | "revoked" | "closed" }
@@ -67,7 +69,13 @@ export class App {
     disableGitFsmonitor();
     mkdirSync(home, { recursive: true });
     const config = loadConfig(home);
+    const driver = driverStatus(config, home);
     const db = openDb(join(home, "omem.db"));
-    return new App(home, config, db);
+    const app = new App(home, config, db);
+    if (driver) {
+      console.warn(`[omem] ${POSTGRES_DEVELOPMENT}${driver.ready ? "" : "。" + driver.message}`);
+      if (!driver.ready) recordIncident(app, { area: "host", code: "setup-sql-driver", severity: "error", message: `${driver.message}。${POSTGRES_DEVELOPMENT}`, fingerprint: "postgres-driver" });
+    }
+    return app;
   }
 }
