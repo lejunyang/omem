@@ -55,6 +55,36 @@ describe.skipIf(!tools || process.platform === 'win32' || process.getuid?.() ===
       });
     } finally { db.close(); }
   });
+  it('儒略日使用毫秒整数转双精度，耗时差严格相同', async () => {
+    const db = openSqliteFile(':memory:');
+    const sqls = [120, 240, 360].map(seconds => `select (julianday('2026-12-06T00:00:00Z','+${seconds} seconds')-julianday('2026-12-06T00:00:00Z'))*86400000 as ms`);
+    sqls.push("select julianday('2026-12-06T00:00:00.1236Z') as day");
+    try {
+      await withPostgres(tools!, async pg => {
+        await pg.psql(readFileSync('src/core/sql-dialect/compat.sql', 'utf8'), true);
+        const actual = await replayBatch(pg, sqls.map(sql => ({ sql: translate(sql, 'postgres').sql, params: [] })));
+        actual.forEach((r, i) => {
+          expect(r.error, sqls[i]).toBeUndefined();
+          expect(compareRows(all(db, sqls[i]) as ValueRow[], r.rows!, false)).toBe('same');
+        });
+      });
+    } finally { db.close(); }
+  });
+  it('递归 VALUES 批量插入保留中文标题和正文', async () => {
+    const db = openSqliteFile(':memory:');
+    const ddl = 'create table runs(id text primary key,title text,input text)';
+    const sql = "with recursive n(i) as (values(1) union all select i+1 from n where i<4) insert into runs select 'past-'||i,'旧运行','{}' from n returning id,title,input";
+    try {
+      exec(db, ddl);
+      await withPostgres(tools!, async pg => {
+        await pg.psql(ddl, true);
+        const out = await pg.psql(`with inserted as (${translate(sql, 'postgres').sql}) select json_agg(inserted) from inserted`, true);
+        const actual = [{ rows: JSON.parse(out.stdout.trim()), error: undefined }];
+        expect(actual[0].error).toBeUndefined();
+        expect(compareRows(all(db, sql) as ValueRow[], actual[0].rows!, false)).toBe('same');
+      });
+    } finally { db.close(); }
+  });
   it('单列 UPDATE OR IGNORE 保留冲突行，NULL/CHECK 忽略，外键仍报错', async () => {
     const db = openSqliteFile(':memory:');
     try {

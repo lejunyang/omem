@@ -72,7 +72,7 @@ const expectedSql: Record<string, string> = {
   "indexed-by": "select \"things\".\"id\", \"things\".\"label\", \"things\".\"count\" from things   ",
   "is-parameter": "select \"things\".\"id\", \"things\".\"label\", \"things\".\"count\" from things where label is distinct from  $1",
   "strftime": "select floor(extract(epoch from current_timestamp))::bigint::text as \"strftime('%s','now')\"",
-  "julianday": "select (extract(epoch from current_timestamp) / 86400.0 + 2440587.5) as \"julianday('now')\"",
+  "julianday": "select ((round(extract(epoch from current_timestamp) * 1000) + 210866760000000)::double precision / 86400000.0) as \"julianday('now')\"",
   "unixepoch": "select floor(extract(epoch from current_timestamp))::bigint as \"unixepoch('now')\"",
   "datetime": "select to_char((current_timestamp + interval '-1 day') at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS') as \"datetime('now','-1 day')\"",
   "date": "select to_char(current_timestamp at time zone 'UTC', 'YYYY-MM-DD') as \"date('now')\"",
