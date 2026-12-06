@@ -13,6 +13,19 @@ updated: 2026-12-07
 - **事项跟进按群合并**（`flows/follow.ts`）：`groupFollowers` 找跟着这个群的所有事项（`followingIds` 与 `itemsFollowing` 共用），`groupPlan` 按副本顺序挑带头的那件（本人或开了例行推进的成员，限 `knownGroup`）。其余事项在 `collect` 里不读带头者开始读（`leadFrom`）之后的行；带头那件的 `matesFor` 把它们放进 `input.mates`，整理已读过、只给它们看的行作为 `mates` 部分进批次，不在巡检时提前提交。`note_item_change` 对列出的同群事项放行（`mateOf`、`mateRefs`：只能引用这批里那个群的行、它的主人读得到），工具层对它们不再要求运行者能写。`finishFollow` 先收带头那件，再逐件 `finishMate`：按各自的锚点问卡片、`advanceMate` 按消息时间前移游标、`flow_signals` 记“和同群的事项一起看”；并进流程只对本人和开了例行推进的成员做。`tellHolders`：变化落在别人持有的阶段上时通知持有人。
 - **角色**：`roles/ingest.md` 加“这次整理也替下面这些人读”的做法，`roles/item-follow.md` 加同群事项一节；`skills/omem/references/items.md`、`flows.md` 同步。设计和与方案的出入在 `docs/v2/team-work.md` 第 3a 期实现记录。
 
+## 2026-12-07：只做备份的设备
+
+- **设置**：`node.mode`（`full` / `backup`，不设即完整），设置 → 设备 → 这台的用途（`web/src/components/NodeModeSettings.vue`）。判定在 `src/core/node-mode.ts`（`backupOnly`、`scheduleHeld`、`BACKUP_SCHEDULES` 只有 `peer-backup`）。
+- **马上生效的**：`scheduler.ts` 的 `fire` 和 `catchUpSchedules` 跳过被挡住的定时任务，`nextRuns` 给它们空；`runs.ts` 的 `nextRunnable` 在仅备份时只开 interactive 一类，后台和批量的留在队列。
+- **重启生效的**：`main.ts` 的 `boot` 开完调度器、额度检查、名片和反向连接后直接返回，渠道、插件事件投递、调研轮询和各种定时检查都不开；`PUT /api/settings` 的 `restart` 多一项。测试 `test/node-mode.test.ts`。
+
+## 2026-12-07：机器人代成员做和本人一样的拉人操作
+
+- **新功能项**：飞书连接多了“拉人进群”（`chat-invite`，`im:chat.members:write_only`），`larkCommandFeatures` 把 `im chat.members create` 归到它。
+- **`lark_invite`**：成员要拉进的群都是他自己在的（`memberInGroups`，用他的登录查 `is_in_chat`）时走 `memberInviteAsMember`：在 `asLarkUser(成员)` 里认人，卡片给他自己（`held` 默认审批人），批准后 `runInvites(..., { as })` 先机器人、再他的身份；审计 actor 是他，回执写“已用某某的身份”。有他不在的群照旧发本人的卡；混在一起时要求分两次。规则里以成员身份执行时 `lark_invite` 仍要先换回本人（`LARK_TOOL_IDENTITIES` 没改）。
+- **快捷操作**：成员也能勾“把发送人也拉进群”；“当前群聊”在机器人不在时用提交的人自己的身份拉机器人（`asLarkUser` + `inviteOwnBot`），成员要授权了“拉人进群”（`mayInvite`），没授权时 `chatSource` 带 `authorize` 链接；工具里成员的授权缺这一项时 `runInvites` 经 `asOwner(..., { feature: "chat-invite" })` 给他发补授权的卡。
+- `lark_send` 跳过不在群里的 @ 对象时，提示用 `lark_invite` 拉进来的那句也给成员的运行。测试 `test/lark-invite.test.ts`、`test/lark-message-action.test.ts`。
+
 ## 2026-12-07：消息快捷操作可以回在原来的群里；运行页筛选显示接入点的模型名
 
 - **当前群聊**：`MessageActionInput.deliver` 多了 `here`。页面拿到消息后调 `POST /api/lark/message-action/source`（`chatSource`：机器人 `is_in_chat` + `chat.get`，机器人不在时用发起人自己的飞书登录只读 `im chats get` 和 `is_in_chat`，成员用他自己的连接 `asLarkUser`；采集过的会话信息只给本人），是群、且机器人在或提交的是本人时给这一项。`answerInPlace`：机器人不在时 `inviteOwnBot`（审计 `lark.invite-own-bot`），以选中的最后一条消息为 `externalMessageId`，不发“收到”卡片，空间取 `captureSpace`。成员要已在群里（`memberIn` 用机器人读成员名单），引用的消息要在这个群里（`im.message.get`）。
