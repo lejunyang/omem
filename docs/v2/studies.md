@@ -278,7 +278,7 @@ budget: { trials: 8, minutes: 240 }   # 这一段这一轮最多做多少
 - `agents.tiers` 的 `strong / standard / cheap` 各对应 `{ profile, model?, effort? }`，默认都空。运行阶段可写档位或直接写这三个字段，变成 `execution`（`source: flow`，原因写明流程和阶段）。没配档位时沿用角色或档案自己的 AI，一阶段一轮只记一次；配置不可用时卡住。模型达到每日额度或账号额度用完时保留未开始，写清恢复时刻，由巡检重试，不换其他模型。worker 真正开始前再检查一次。
 - `at` 是本轮开始日期的当地时刻下限；跨过这一天后不会再等同一个时刻。`window` 是允许开始的时间段，含开始、不含结束，可跨午夜。时间计算在 `src/flows/timing.ts`，巡检传入的时间用于推进和预算判断，测试不用实际等待。
 - `budget.minutes` 计这一段本轮各次运行的累计时间（不算宿主队列等待和等本人确认），巡检发现用满时调用已有 `cancelRun`，卡住等本人。`budget.trials` 只校验、保存和返回。`escalate` 只用于写了 `ai` 的运行阶段：没交结果就结束，或 `stage_report(blocked, unsure: true)` 时，用目标档位重做，带上前一次的结论或错误；每轮最多 `max` 次，用完卡住。重开同一轮不会清空升档次数或已用时间。
-- 本人可用 `POST /api/items/:id/flow/stages/:stage/budget` 改副本，收 `{ budget?: { minutes?, trials? }, escalate?: { max } }`。`budget` 替换该段预算，`escalate.max` 只改现有升档上限；不改模板，后续轮沿用，仍可再次调整。提高预算后，已卡住的阶段由本人重开。
+- 本人可用 `POST /api/items/:id/flow/stages/:stage/budget` 改副本，收 `{ budget?: { minutes?, trials? }, escalate?: { max }, ai? }`。`budget` 替换该段预算，`escalate.max` 只改现有升档上限；`ai` 换这一段用的 AI（档位名、AI 组或 `{ profile, model?, effort? }`，指名的后端当场核对；`null` 回到角色默认，带升档的段不能去掉）。已开始的事项用的是开始时那份流程定义，改流程文件不会改到它，要换已开始事项的 AI 用这个接口；不改模板，后续轮沿用，仍可再次调整。提高预算后，已卡住的阶段由本人重开。
 - `describeStage` 增加 `ai / time / budget`，`describeFlow` 说明重复方式；定义校验与启用确认卡片共用这些文字。`flowView` 只加字段，返回轮次、是否可手动开始、等待时刻、指定和实际 AI、预算与已用分钟、升档次数、最近各轮快照。网页入口由独立任务负责，本期未改 `web/`。
 
 与设计稿的差异：第 5.2 节原写“时间段结束就停”，本期按任务约定只限制开始，运行由分钟预算限制；升档重做整个运行阶段，尚没有单个试验可供重看。日期循环在上一轮结束后安排下一次，不为错过的日期排队。时间预算由已有巡检检查，取消会有一个巡检间隔的延迟。没有记录前无法判断“连续没有新发现”，所以 `idleRounds` 不在本期实现；自动推进上限先承担无人看守时的停止边界。

@@ -1224,7 +1224,12 @@ export function ownerAction(app: App, itemId: string, stageId: string, action: O
     return flowView(app, itemId);
   });
 }
-export function updateStageBudget(app: App, itemId: string, stageId: string, patch: { budget?: FlowStage["budget"]; escalate?: { max: number } }, userId: string) {
+/**
+ * The owner changes one stage on this item's copy of the flow (a started flow keeps the definition it
+ * started with; editing the flow file does not reach it): its budget, the escalation cap, or the AI it
+ * runs on (`ai: null` drops the stage's choice, the role's default AI applies).
+ */
+export function updateStageBudget(app: App, itemId: string, stageId: string, patch: { budget?: FlowStage["budget"]; escalate?: { max: number }; ai?: FlowStage["ai"] | null }, userId: string) {
   return serial(app, itemId, async () => {
     if (getItem(app, itemId).userId !== userId) throw new HttpError(403, "只有事项本人能修改预算");
     const f = running(app, itemId), d = definition(f, stageId);
@@ -1232,6 +1237,12 @@ export function updateStageBudget(app: App, itemId: string, stageId: string, pat
     const copy = structuredClone(f.definition), target = copy.stages.find((s) => s.id === stageId)!;
     if (patch.budget) target.budget = budgetSchema.parse(patch.budget);
     if (patch.escalate) target.escalate!.max = patch.escalate.max;
+    if (patch.ai === null) delete target.ai;
+    else if (patch.ai !== undefined) {
+      // A named backend is checked now (typo, not available here) rather than when the stage next starts.
+      if (typeof patch.ai === "object") validateExecution(app, { ...patch.ai, source: "user", reason: "本人改了这一段的 AI" }, userId, false, policyScope(app, "flow-stage"));
+      target.ai = patch.ai;
+    }
     const validated = parseFlow(JSON.stringify(copy));
     atomic(app, () => {
       if (hasRunner(f.definition) && runnerApproved(app, f.definition, itemId)) retainItemRunnerGrant(app, itemId, validated);
@@ -1239,12 +1250,13 @@ export function updateStageBudget(app: App, itemId: string, stageId: string, pat
       const s = getStage(app, itemId, stageId);
       const control = { ...s.control };
       if (s.enteredAt && typeof d.by === "object" && "runner" in d.by) control.runnerDeadline = deadlineAt(s.enteredAt,target);
-      changeStage(app, itemId, stageId, s.state, {control}, { actor: "owner", userId }, "本人修改了这一段的预算和升档上限");
+      changeStage(app, itemId, stageId, s.state, {control}, { actor: "owner", userId }, patch.ai !== undefined && !patch.budget && !patch.escalate ? `本人把这一段的 AI 改成了${aiLabel(target.ai)}` : "本人修改了这一段的预算和升档上限");
     });
     await advanceNow(app, itemId, "本人修改预算");
     return flowView(app, itemId);
   });
 }
+const aiLabel = (ai: FlowStage["ai"]) => !ai ? "默认" : typeof ai === "string" ? ai : [ai.profile, ai.model, ai.effort].filter(Boolean).join(" · ");
 async function actionNow(app: App, itemId: string, stageId: string, action: OwnerAction, note: string, by: FlowActor) {
   const f = action === "reopen" ? itemFlow(app, itemId) : running(app, itemId);
   if (!f) throw new HttpError(409, "事项没有流程");
