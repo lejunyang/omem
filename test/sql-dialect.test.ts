@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { translate, tokenize, RULES } from "../src/core/sql-dialect/index.ts";
 const tables = [{ name: "things", columns: ["id", "label", "count"], primaryKey: ["id"], uniqueKeys: [], rowid: "rowid", columnTypes: { id: "bigint", count: "bigint", label: "text" } }];
 const examples: Record<string, string> = {
+  'cast-integer': 'select cast(label as integer) n from things',
+  'recursive-terms': 'with recursive t(id) as (select 1 union select 2 union select r.id from t cross join things r on r.id=t.id) select id from t',
+  'update-ignore': 'update or ignore things set label=? where label=?',
   "output-star": "select * from things", "output-expression": "select count(*) from things", "output-alias": "select id runId from things",
   "integer-predicate": "select 1 where 1", typeof: "select typeof(label) from things", miss_knowledge_query: "select miss_knowledge_query(label) from things",
   parameters: "select ?", "insert-ignore": "insert or ignore into things(id) values (?)",
@@ -34,6 +37,9 @@ const examples: Record<string, string> = {
   division: "select id / 2 from things", concat: "select id || label from things", "coalesce-types": "select coalesce(id,'') from things",
 };
 const expectedSql: Record<string, string> = {
+  'cast-integer': 'select cast(label as bigint) "n" from things',
+  'recursive-terms': 'with recursive t("id") as ((select 1 as "1"  union  select 2 as "2" ) union  select r.id from t  join things r on r.id=t.id) select id from t',
+  'update-ignore': 'update things set label=$1 where label=$2',
   "output-star": 'select "things"."id", "things"."label", "things"."count" from things',
   "output-expression": 'select count(*) as "count(*)" from things',
   "output-alias": 'select id "runId" from things',
