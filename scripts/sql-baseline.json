@@ -352,7 +352,7 @@
       }
     },
     "json_extract": {
-      "count": 701,
+      "count": 702,
       "files": {
         "src/agents/agent-work.ts": 6,
         "src/agents/ai-policy.ts": 1,
@@ -426,7 +426,7 @@
         "src/agents/review.ts": 1,
         "src/agents/run-scope.ts": 1,
         "src/agents/run-writes.ts": 1,
-        "src/agents/runner.ts": 3,
+        "src/agents/runner.ts": 2,
         "src/agents/runs.ts": 17,
         "src/agents/sandbox-data.ts": 1,
         "src/agents/say.ts": 1,
@@ -482,7 +482,7 @@
         "src/channels/notify-read.ts": 5,
         "src/channels/owner-notification-knowledge.ts": 1,
         "src/channels/watch-trial.ts": 3,
-        "src/core/db.ts": 40,
+        "src/core/db.ts": 41,
         "src/core/decision-log.ts": 2,
         "src/core/file-refs.ts": 1,
         "src/core/mesh.ts": 1,
@@ -535,6 +535,7 @@
         "src/items/lines.ts": 2,
         "src/items/materials.ts": 2,
         "src/items/member-progress.ts": 1,
+        "src/items/member-routine.ts": 1,
         "src/items/notice.ts": 1,
         "src/items/pending.ts": 5,
         "src/items/places.ts": 2,
@@ -1539,9 +1540,9 @@
       }
     },
     "partial-index": {
-      "count": 81,
+      "count": 82,
       "files": {
-        "src/core/db.ts": 78,
+        "src/core/db.ts": 79,
         "src/core/file-refs.ts": 1,
         "src/plugins/hook-schema.ts": 1,
         "src/situations/schema.ts": 1

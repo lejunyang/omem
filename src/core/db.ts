@@ -3201,6 +3201,9 @@ export const migrations: readonly string[] = [
   create index pair_doubles_merge on pair_doubles(merge_run_id);`,
   `alter table agent_hosts add column ai text;`,
   `alter table agent_hosts add column relay_hash text;`,
+  // A member's routine runs of the day, counted per person against the owner's cap (items/member-routine.ts):
+  // only those runs carry `routine` in their input.
+  `create index runs_routine on runs(user_id, created_at) where json_extract(input, '$.routine') is not null;`,
 ];
 
 export type Db = DatabaseSync;

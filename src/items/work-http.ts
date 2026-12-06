@@ -7,7 +7,8 @@ import { accessibleSpaces, findUser, OWNER } from "../core/users.ts";
 import { HttpError, json, newId, now, zonedParts, zoneMidnight } from "../core/util.ts";
 import { requireItem, writableParents } from "./access.ts";
 import { changeFilter, memberDetail, memberEnded, memberOverview, viewerOf } from "./member-work.ts";
-import { lineRoutine, ownAccountProblem, setLineRoutine } from "./member-routine.ts";
+import { accountProblem, assistView, lineRoutine, membersAssist, setLineRoutine } from "./member-routine.ts";
+import { setAssist, setSelfAssist, todayAtFor, type AssistPatch } from "../core/member-assist.ts";
 import { buildToday, todayText } from "./today.ts";
 // Its answer handler (member-progress) must be in place before any answer comes in.
 import "./member-progress.ts";
@@ -276,21 +277,45 @@ export function registerWorkRoutes(server: FastifyInstance, app: App, who: (req:
     const built = await buildToday(app, new Date(), who(req));
     return { text: built ? todayText(built) : null };
   });
-  // The routine work on one's own lines (items/member-routine.ts): theirs to turn on, or the owner's for them.
+  // The routine work on one's own lines (items/member-routine.ts): whether it runs and why not.
   server.get("/api/work/routine", async (req) => {
     const q = body(z.object({ user: z.string().max(100).optional() }), req.query);
     const target = q.user ?? who(req);
     if (target !== who(req) && who(req) !== OWNER && !can(app, who(req), "settings.members")) throw new HttpError(403, "只能看自己的");
     return lineRoutine(app, target);
   });
+  // Turning it on or off is the owner's alone (its override for the member in `members.assist`).
   server.put("/api/work/routine", async (req) => {
     const b = body(z.object({ on: z.boolean(), user: z.string().max(100).optional() }), req.body);
+    if (who(req) !== OWNER) throw new HttpError(403, "例行推进由本人在 设置 → 成员 里打开或关掉");
     const target = b.user ?? who(req);
-    if (target !== who(req) && who(req) !== OWNER && !can(app, who(req), "settings.members")) throw new HttpError(403, "只能改自己的");
     if (!findUser(app, target)) throw new HttpError(404, "没有这个人");
     const r = setLineRoutine(app, target, b.on);
     audit(app, who(req), b.on ? "line-routine.on" : "line-routine.off", target);
     return r;
+  });
+  // 成员的助手 (core/member-assist.ts): the owner's defaults and overrides; each member's view of them.
+  server.get("/api/members/assist", async () => membersAssist(app));
+  server.put("/api/members/assist", async (req) => {
+    const b = body(z.object({ defaults: z.record(z.string(), z.unknown()).optional(), people: z.record(z.string().max(100), z.record(z.string(), z.unknown()).nullable()).optional() }), req.body);
+    setAssist(app, b as AssistPatch);
+    audit(app, who(req), "settings.update", "settings", { changes: { members: ["members.assist"] }, people: Object.keys(b.people ?? {}) });
+    return membersAssist(app);
+  });
+  server.get("/api/members/:id/assist", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const u = findUser(app, id);
+    if (!u || u.role === "owner") throw new HttpError(404, "没有这个成员");
+    return { ...assistView(app, id), defaults: app.config.members.assist.defaults, ownerTodayAt: todayAtFor(app, OWNER) };
+  });
+  server.get("/api/me/assist", async (req) => (who(req) === OWNER ? { owner: true } : assistView(app, who(req))));
+  // What a member may switch for themselves: push to Feishu and the daily card, off (or back on unless the owner turned it off for them).
+  server.put("/api/me/assist", async (req) => {
+    if (who(req) === OWNER) throw new HttpError(400, "本人的推送和每天的卡在 设置 → 通知与打扰 里改");
+    const b = body(z.object({ push: z.boolean().nullable().optional(), today: z.boolean().nullable().optional() }).strict(), req.body);
+    setSelfAssist(app, who(req), b);
+    audit(app, who(req), "member-assist.self", who(req), b);
+    return assistView(app, who(req));
   });
   server.get("/api/work/:id", async (req) => {
     const id = (req.params as { id: string }).id;
@@ -347,9 +372,9 @@ export function registerWorkRoutes(server: FastifyInstance, app: App, who: (req:
     const n = one<{ item_id: string }>(app.db, "select item_id from item_next where id = ?", id);
     if (!n) throw new HttpError(404, `没有这条下一步：${id}`);
     const line = requireItem(app, n.item_id, who(req), "operate");
-    // A member's “就这么做” runs on their own AI account (items/member-routine.ts).
+    // A member's “就这么做” runs on the account sources the owner allows for them, in order (items/member-routine.ts).
     if (b.status === "doing" && line.userId !== OWNER) {
-      const problem = ownAccountProblem(app, line.userId);
+      const problem = accountProblem(app, line.userId);
       if (problem) throw new HttpError(409, problem);
     }
     return decideNext(app, id, b.status, who(req));
