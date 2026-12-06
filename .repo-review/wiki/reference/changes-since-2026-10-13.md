@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：PostgreSQL 全文排序的测量
+
+- **测量入口**：从 `scripts/text-index-pg-token-audit.ts` 与 `scripts/eval-text-index-postgres.ts` 读起。三库核对200文档/100问；`--rank-sweep` 测11个表达式，`--token-audit` 加两个直接词位变体，`--vector` 走原融合，开关默认关闭。
+- **排序结果**：T2同一17,086篇/400问，最佳仍ts_rank(0)55.16%，归一化与ts_rank_cd均未提高；所有PG变体的完整匹配集合逐问一致。C保留全部抽样词；C.UTF-8少量编号词丢失或改写，查询全保留；直接词位在C库指标相同。
+- **融合与建议**：BGE-small-zh-v1.5 q8向量从零建成，1,387.9秒；PG融合83.94%，SQLite86.48%，差2.54个百分点。按2–3个百分点标准，建议开启向量时保留ts_rank(0)。全部数字、前20种词变化与候选对照见 `docs/v2/text-index-postgres-report.md` 文末。服务继续使用SQLite，取舍由用户决定。
+
 ## 2026-12-06：PostgreSQL 的 80 个 AFTER 触发器
 
 从 `scripts/sql-pg-triggers.ts` 与 `scripts/sql-pg-triggers.sql` 读起：80 个 AFTER 行级触发器，同步列共用模板，其他函数集中维护 SQL 源。安装顺序为兼容函数、基线、触发器。`test/sql-pg-triggers.test.ts` 用 13 组 247 条夹具验主表/派生表、返回、回滚和递归。
