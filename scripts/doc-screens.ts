@@ -36,7 +36,7 @@ import { recordReview } from "../src/agents/review.ts";
 import { addRunEvent, createRun, setRunOutput } from "../src/agents/runs.ts";
 import { pairingLine } from "../src/agents/pair-labels.ts";
 import { App } from "../src/core/app.ts";
-import { networkPolicySchema } from "../src/core/config.ts";
+import { memberAssistValues, networkPolicySchema } from "../src/core/config.ts";
 import { registerCredential, setCredentialSharing, startCredentialLogin } from "../src/agents/credentials.ts";
 import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
 import { closeVault } from "../src/auth/vault.ts";
@@ -2192,6 +2192,13 @@ for (const [user, capability] of [[xiaolin.id, "settings.assistant.view"], [xiao
 // 小吴: a member with nothing set apart, to compare the nav against the preset.
 const xiaowu = createUser(app, { id: "xiaowu", name: "小吴", role: "member" });
 addMember(app, "shop", xiaowu.id, "reader");
+// 成员的助手 (src/core/member-assist.ts): the owner turned the routine look on for members and lets those runs
+// fall back to his own login; 小林 is set apart with the daily item card at a time of his own and his item
+// notices in Feishu, 小吴 keeps the defaults. The `members-assist` and `account-assist` shots show both sides.
+app.config.members.assist = {
+  defaults: memberAssistValues.parse({ routine: true, uses: ["own", "shared", "owner"], flowReview: true }),
+  people: { [xiaolin.id]: { today: true, todayAt: "09:00", push: true } },
+};
 const xiaozhouToken = createApiToken(app, xiaozhou.id, "演示");
 const xiaolinToken = createApiToken(app, xiaolin.id, "演示");
 const xiaowuToken = createApiToken(app, xiaowu.id, "演示");
@@ -2922,6 +2929,26 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByRole("button", { name: "小林能做什么" }).click();
     await p.locator(".mc-cap").first().waitFor();
     await p.locator(".mc-cap", { hasText: "看事项" }).getByRole("button", { name: /空间另设/ }).click();
+    await p.waitForTimeout(300);
+  } },
+  // 设置 → 成员 → 成员的助手: the defaults every member gets, the order the routine runs take an AI in, and
+  // below them who has something set apart (小林's daily card and his reminders in Feishu).
+  { name: "members-assist", path: "/settings?card=member-assist", before: async (p) => {
+    await p.route("**/api/settings", async (route) => {
+      const data = await (await route.fetch()).json();
+      data.home = "~/.omem";
+      await route.fulfill({ json: data });
+    });
+  }, prepare: async (p) => {
+    await p.locator("#set-member-assist .ma-person").first().waitFor();
+    await p.locator("#set-member-assist").scrollIntoViewIfNeeded();
+    await p.waitForTimeout(300);
+  } },
+  // 账号 → 助手替我做的事 as 小林 sees it: what the owner turned on for him, which account the routine work
+  // takes now, and the two items he may turn off himself.
+  { name: "account-assist", path: "/account", init: { "omem-token": xiaolinToken }, prepare: async (p) => {
+    await p.locator(".assist").waitFor();
+    await p.locator(".assist").scrollIntoViewIfNeeded();
     await p.waitForTimeout(300);
   } },
   // 设置 → 通知与打扰 → 通知出口: the demo plugin's two outlets under the built-in ones, the second opened.
