@@ -91,7 +91,8 @@ async function evaluate(mode: "raw" | "fusion", pool: number, vector = false) {
 const save = () => writeFileSync(opt("--output", join(home,"bm25-results.json")), JSON.stringify(result,null,2));
 const result: Record<string, unknown> = { documents: docs.length, queries: queries.length, corpusSha256: signature, querySha256: createHash("sha256").update(readFileSync(queriesPath)).digest("hex"), sqliteBuildMs };
 const { PostgresBm25TextIndex } = await import("../src/search/postgres-bm25-text-index.ts");
-const { PgTextsearchIndex, withPgTextsearch } = await import("./text-index-pg-bm25.ts");
+const { withPgTextsearch } = await import("./text-index-pg-bm25.ts");
+const { PostgresPgTextsearchIndex } = await import("../src/search/postgres-pg-textsearch-index.ts");
 const { terms } = await import("../src/search/tokenize.ts");
 const records: TextRecord[] = [];
 for (let after = 0;;) {
@@ -164,7 +165,7 @@ try {
     selected=maintained;
     if ((result.vectorBuild as {pending:number}|undefined)?.pending===0) result.sqlVector=await evaluate("fusion",240,true);
     result.sqlWrites=await writes(maintained);
-    result.sqlStatsCheck=all(db,"select s.documents,s.total_length,(select count(*) from chunks_bm25) actual_documents,(select sum(title_length+body_length) from chunks_bm25) actual_length from chunks_bm25_stats s");
+    result.sqlStatsCheck=all(db,"select cast(sum(s.documents) as bigint) documents,cast(sum(s.total_length) as bigint) total_length,(select count(*) from chunks_bm25) actual_documents,(select sum(title_length+body_length) from chunks_bm25) actual_length from chunks_bm25_stats s");
     result.sqlPlan=all(db,"explain with q as (select id from chunks_bm25_terms where term in ('退款','订单')) select id from q group by id limit 240");
     save(); console.error("PG 16 ranking and SQL BM25 complete");
   });
@@ -172,24 +173,15 @@ try {
     result.pg17Version=(await pg.psql("show server_version",true)).stdout.trim();
     result.extensionVersion=all(db,"select extversion from pg_extension where extname='pg_textsearch'")[0];
     copyTextMainTables(app.db,db);
-    const measured: Array<{copies:number;ndcg10:number;loadMs:number;indexMs:number;size:unknown}>=[];
-    result.extension=measured;
-    for(const copies of argv.includes("--extension-only") ? [1] : [4,1]) {
-      const extension=new PgTextsearchIndex(db,copies); extension.create("chunk");
-      const loadMs=await rebuild(extension),start=performance.now(); extension.build(); const indexMs=performance.now()-start;
-      exec(db,"analyze pg_bm25"); selected=extension;
-      measured.push({copies,loadMs,indexMs,...await evaluate("raw",240),size:size(db,["pg_bm25"])}); save();
-      if(copies===4 || argv.includes("--extension-only")) {
-        result.extensionWritesCopies=copies;
-        result.extensionPlan=all(db,"explain select id from pg_bm25 order by content <@> to_bm25query('退款 订单','pg_bm25_idx') limit 240");
-        result.extensionFilteredPlan=all(db,"explain select f.id from pg_bm25 f join chunks c on c.id=f.id join sources s on s.id=c.source_id where f.content @@ to_tsquery('simple', '退款 | 订单') and c.space_id='personal' and s.deleted_at is null order by f.content <@> to_bm25query('退款 订单','pg_bm25_idx'),f.id limit 240");
-        result.extensionWrites=await writes(extension);
-      }
-      exec(db,"drop table pg_bm25");
-    }
-    const best=[...measured].sort((a,b)=>b.ndcg10-a.ndcg10)[0];
-    const extension=new PgTextsearchIndex(db,best.copies); extension.create("chunk"); await rebuild(extension); extension.build(); selected=extension;
-    if ((result.vectorBuild as {pending:number}|undefined)?.pending===0) result.extensionVector={copies:best.copies,...await evaluate("fusion",240,true)};
+    const extension=new PostgresPgTextsearchIndex(db);
+    const createStart=performance.now(); extension.create("chunk"); const createMs=performance.now()-createStart;
+    const loadMs=await rebuild(extension);
+    exec(db,"analyze chunks_pg_textsearch; analyze chunks; analyze sources"); selected=extension;
+    result.extension=[{copies:1,loadMs,createMs,...await evaluate("raw",240),size:size(db,["chunks_pg_textsearch"])}]; save();
+    const plan=extension.queryPlan("chunk",{terms:["退款","订单"],limit:240});
+    result.extensionPlan=all(db,"explain (analyze,buffers) "+plan.sql,...plan.params);
+    result.extensionWrites=await writes(extension);
+    if ((result.vectorBuild as {pending:number}|undefined)?.pending===0) result.extensionVector={copies:1,...await evaluate("fusion",240,true)};
     save(); console.error("pg_textsearch complete");
   });
   result.totalMs=performance.now()-evaluationStarted; save();

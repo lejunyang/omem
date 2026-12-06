@@ -1,3 +1,4 @@
+import { choosePostgresTextRanking, resolvePostgresTextRanking } from "./search/postgres-text-ranking.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readlinkSync, symlinkSync, unlinkSync } from "node:fs";
 import { cpus } from "node:os";
@@ -837,7 +838,7 @@ async function setupFfmpegSection(config: Config) {
 
 // ---- entry ----------------------------------------------------------------
 
-export async function setupDatabaseSection(config: Config, home: string, options: { installDriver?: boolean; check?: boolean; backend?: string } = {}) {
+export async function setupDatabaseSection(config: Config, home: string, options: { installDriver?: boolean; check?: boolean; backend?: string; app?: App } = {}) {
   out(POSTGRES_DEVELOPMENT);
   const noninteractive = options.installDriver || options.check || options.backend;
   const backend = options.backend ?? (options.installDriver ? "postgres" : noninteractive ? config.database.backend : await select({ message: "数据库", default: config.database.backend, choices: [{ value: "sqlite", name: "SQLite（默认，服务正在使用）" }, { value: "postgres", name: "PostgreSQL（开发中，检测驱动与连接）" }] }));
@@ -866,7 +867,11 @@ export async function setupDatabaseSection(config: Config, home: string, options
     // Validate TLS/secret sources before starting a worker; never print the connection options.
     postgresOptions(config.database, home);
     const result = checkPostgres(config, home);
+    const ranking = options.app ? await resolvePostgresTextRanking(options.app, result.capabilities)
+      : choosePostgresTextRanking(result.capabilities, false, config.database.postgres?.textRanking);
     out(`连接成功：${result.version}\n基线：缺 ${result.missingTables.length} 张表，缺 ${result.missingFunctions.length} 个兼容函数。`);
+    out(`全文排序：${ranking.ranking}\n理由：${ranking.reason}`);
+    if (ranking.fallback) out(`指定排序已回退：${ranking.fallback.reason}`);
     if (result.missingTables.length) out(`缺表：${result.missingTables.join("、")}`);
     if (result.missingFunctions.length) out(`缺函数：${result.missingFunctions.join("、")}`);
     return !result.missingTables.length && !result.missingFunctions.length;
@@ -898,7 +903,7 @@ export async function setupInteractive(app: App) {
   const before = JSON.stringify(config.embeddings);
   for (const s of sections) {
     try {
-      if (s === "database") await setupDatabaseSection(config, app.home);
+      if (s === "database") await setupDatabaseSection(config, app.home, { app });
       if (s === "agents") await setupAgentsSection(config, app.home);
       if (s === "embeddings") {
         const draft = { ...config };
