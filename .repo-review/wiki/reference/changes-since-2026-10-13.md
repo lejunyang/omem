@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：差分报告的完整错误保持表格单行并脱敏
+
+差分报告的原因表和例子统一将错误中的换行转为 `<br>`，绝对路径替换为测试路径占位符，并转义表格分隔符。完整错误内容仍保留，导入失败的范围分类不变。先读 `scripts/sql-pg-diff.ts` 的报告渲染；`test/sql-pg-diff.test.ts` 用导入失败桩验证多行错误、临时批处理路径和分隔符，不依赖 PostgreSQL。
+
 ## 2026-12-06：只读差分区分非基线夹具与执行错误
 
 测试自建表未导入 PostgreSQL 时，回放的 missing-table（42P01）改为范围外，保留具体表名；其他执行错误继续计为 PG 报错。快照缺基线表等导入失败保留完整原始错误。先读 `scripts/sql-pg-diff.ts` 的 `diffSnapshots` 和 `test/sql-pg-diff.test.ts` 的两条夹具回归；测试用 SQLite 临时库及 PostgreSQL 返回桩，覆盖自建表、同名 CTE、缺列错误和缺基线表的快照。

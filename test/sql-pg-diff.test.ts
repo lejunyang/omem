@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { all, exec, openSqliteFile, run } from "../src/core/db.ts";
 import { encodeValue, summarizeRows } from "../src/core/sql-values.ts";
 import { translate } from "../src/core/sql-dialect/index.ts";
-import { pgLiteral, csvValue, bindParameters, compareRows, deterministicOrder, readQuery, jsonFields, derivedTables, parsePgRows, replayBatch, importSnapshot, diffSnapshots } from "../scripts/sql-pg-diff.ts";
+import { pgLiteral, csvValue, bindParameters, compareRows, deterministicOrder, readQuery, jsonFields, derivedTables, parsePgRows, replayBatch, importSnapshot, diffSnapshots, renderDiffReport } from "../scripts/sql-pg-diff.ts";
 import { inspectSchema } from "../scripts/sql-pg-schema.ts";
 import { findPostgres, withPostgres, installSchema, type PgInstance } from "../scripts/sql-pg-check.ts";
 import type { SqlInvocation } from "../src/core/sql-record.ts";
@@ -113,6 +113,34 @@ it("快照缺基线表时保留 SQLite 原始导入错误，整份快照的读�
     expect(results.map(r=>r.category)).toEqual(["out-of-scope","out-of-scope"]);
     for(const result of results)expect(result.reason).toBe("快照导入失败：Error: no such table: fixture_required");
     expect(pg.psql).not.toHaveBeenCalledWith(expect.stringContaining("PREPARE"));
+  }finally{if(db.isOpen)db.close();rmSync(dir,{recursive:true,force:true});}
+});
+it("多行导入错误在报告中保持单行，路径脱敏且表格分隔符转义",async()=>{
+  const dir=mkdtempSync(join(tmpdir(),"omem-diff-report-")),snapshot=join(dir,"snapshot.sqlite");
+  const db=openSqliteFile(snapshot);
+  try {
+    exec(db,"create table things(id integer primary key);insert into things values(1)");
+    const schema=inspectSchema(db);
+    db.close();
+    const batchPath=join(dir,"batch-0.sql").replaceAll("\\","/");
+    const error=`psql 退出 3：psql:${batchPath}:1: ERROR: invalid input syntax | integer\r\nCONTEXT: COPY things, line 1\nDETAIL: invalid value\rHINT: check input`;
+    const pg:PgInstance={dir,pid:0,useSchema:()=>"public",prepare:async()=>new Map(),psql:vi.fn(async sql=>{
+      if(sql.includes("\\copy"))throw new Error(error);
+      return {stdout:"",stderr:""};
+    })};
+    const calls:SqlInvocation[]=[{kind:"call",sql:"select id from things",entry:"all",method:"all",params:[],database:"fixture",frames:[],result:summarizeRows([{id:1}])}];
+    const results=await diffSnapshots(pg,schema,[{snapshot,calls}],dir);
+    expect(results[0].category).toBe("out-of-scope");
+    expect(results[0].reason).toBe("快照导入失败：Error: "+error);
+    const report=renderDiffReport(results,["test/sql-pg-diff.test.ts"],1,0);
+    const reasonRow=report.split("\n").find(line=>line.startsWith("| 快照导入失败："));
+    expect(reasonRow).toBe("| 快照导入失败：Error: psql 退出 3：psql:<测试路径>:1: ERROR: invalid input syntax \\| integer<br>CONTEXT: COPY things, line 1<br>DETAIL: invalid value<br>HINT: check input | 1 | 按具体 SQLSTATE 与值边界补回归 |");
+    expect(report).not.toContain(batchPath);
+    expect(report).not.toContain("\r");
+    expect(pg.psql).not.toHaveBeenCalledWith(expect.stringContaining("PREPARE"));
+    const examples=renderDiffReport([{...results[0],category:"pg-error"}],["test/sql-pg-diff.test.ts"],1,0);
+    expect(examples).not.toContain(batchPath);
+    expect(examples).toContain("原因：快照导入失败：Error: psql 退出 3：psql:<测试路径>");
   }finally{if(db.isOpen)db.close();rmSync(dir,{recursive:true,force:true});}
 });
 const tools=findPostgres();
