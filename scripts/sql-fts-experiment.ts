@@ -20,10 +20,10 @@ try{
    const sq=all<{rowid:number}>(db,'select rowid from docs where docs match ? order by bm25(docs,4,1),rowid limit 10',query).map(r=>r.rowid);
    // Production matchQuery uses exact OR terms; no prefix in this experiment.
    const tsq=chosen.map(t=>"'"+t.replaceAll("'","''")+"'").join(' | ');
-   const out=await pg.psql("select id from docs where (title || body) @@ to_tsquery('simple',"+pgLiteral(tsq)+") order by ts_rank(setweight(title,'A') || setweight(body,'D'),to_tsquery('simple',"+pgLiteral(tsq)+")) desc,id limit 10",true);
+   const out=await pg.psql("select id from docs where (title || body) @@ to_tsquery('simple',"+pgLiteral(tsq)+") order by ts_rank('{0.25,0.25,0.25,1}'::real[],setweight(title,'A') || setweight(body,'D'),to_tsquery('simple',"+pgLiteral(tsq)+")) desc,id limit 10",true);
    const ids=out.stdout.trim()?out.stdout.trim().split('\n').map(Number):[];
    results.push({query:q,sqlite:sq,postgres:ids,overlap:sq.filter(i=>ids.includes(i)).length,denominator:Math.max(sq.length,ids.length)});
   }
-  console.log(JSON.stringify({documents:docs.length,queries:queries.length,results},null,2));
+  console.log(JSON.stringify({documents:docs.length,queries:queries.length,titleBodyWeights:[4,1],results},null,2));
  });
 }finally{db.close();}
