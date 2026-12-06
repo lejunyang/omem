@@ -3224,6 +3224,45 @@ export const migrations: readonly string[] = [
      primary key (origin_key, version)
    );
    create index source_reads_run on source_reads(run_id);`,
+  // A line several people follow (items/people.ts, docs/v2/team-work.md 第 5 节): one row per person on a
+  // top-level item — their role in a sentence, the changes they care about, and the line's word on what is
+  // theirs (`part`, written by the look at the line only when it changed). `muted`: they get no notices.
+  `create table item_people (
+     item_id text not null,
+     user_id text not null,
+     role text not null default '',
+     focus text not null default '{}',          -- {"types":[…],"words":[…],"note":"…"}
+     added_by text not null,                    -- who added them: a person's id, 'agent', or 'join'
+     added_at text not null,
+     muted integer not null default 0,
+     part text,
+     part_at text,
+     part_run text,
+     updated_at text not null,
+     primary key (item_id, user_id)
+   );
+   create index item_people_user on item_people(user_id);
+   -- An item of someone's that the host or a 整理 put on a shared line (items/shared-lines.ts): hung where it
+   -- was, moved into the line's space and hung, or only noted on the line as theirs too (mode linked).
+   -- What it was before, so “不是同一件事” puts it back.
+   create table line_joins (
+     id text primary key,
+     line_id text not null,
+     item_id text not null,
+     user_id text not null,
+     mode text not null,                        -- hung / moved / linked
+     from_space text,
+     from_parent text,
+     basis text not null default '',
+     actor text not null,                       -- host / agent / user
+     auto integer not null default 0,
+     run_id text,
+     at text not null,
+     undone_at text,
+     updated_at text not null
+   );
+   create index line_joins_line on line_joins(line_id);
+   create index line_joins_item on line_joins(item_id);`,
 ];
 
 export type Db = DatabaseSync;
