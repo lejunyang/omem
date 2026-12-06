@@ -7,7 +7,7 @@ import { hasRoom } from "./capacity.ts";
 import { pickOf, policyReason, scopedProfiles, waitForPolicy } from "./ai-policy.ts";
 import { instanceOfThread } from "../situations/instances.ts";
 import { situationLookMaterial, situationPrompt } from "../situations/prompt.ts";
-import { getContext } from "../channels/listen.ts";
+import { contextOfConversation, getContext } from "../channels/listen.ts";
 import { credentialSucceeded, selectedCredential } from "./credentials.ts";
 import { recordWatchMaterial, summaryOrigins } from "../core/message-origins.ts";
 import { beginNetworkAttempt, networkEnvironment, networkProfile, refreshForRun } from "./network-policy.ts";
@@ -19,7 +19,7 @@ import { clearDown, downReason, excluded, holdForRun, ModelUnavailableError, pre
 import { aiLabel, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChooseResult, type OrderSource } from "./choose-ai.ts";
 import type { App } from "../core/app.ts";
 import { truncate, localStamp, now } from "../core/util.ts";
-import { turnSpaceFor, userName } from "../core/users.ts";
+import { OWNER, turnSpaceFor, userName } from "../core/users.ts";
 import { openAcp, runAcp, type AcpHandle } from "./acp.ts";
 import { retireSession, runBackend } from "./dispatch.ts";
 import { hasHostTools, prefersProtectedCommands, protectedCommandsMissing, protectedFirst, runsProtectedCommands } from "./capabilities.ts";
@@ -42,7 +42,7 @@ import { sessionCleanup } from "./session-cleanup.ts";
 import { personOfMessage, personSessions, savePersonSession, type PersonSession } from "./person-sessions.ts";
 import { accountBlocked, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, recordedAccount, selectedMemberAccount } from "./accounts.ts";
 import { memberThreadAi } from "./member-ai.ts";
-import { memberOrderCandidates, memberRunOrder, selectMemberRunAccount } from "./member-run-ai.ts";
+import { memberOrderCandidates, memberRunOrder, routineUses, selectMemberRunAccount } from "./member-run-ai.ts";
 import { aiLoginWait } from "./credential-wait.ts";
 import { SandboxStartError } from "./spawn.ts";
 import { accountTag, accountOf } from "./sandbox.ts";
@@ -385,7 +385,9 @@ async function watchedMaterial(app: App, messages: ThreadMessage[], { listening:
     : "问本人的、或要本人拍板的：本人允许你直接回答，但写清是你的看法和依据，不替本人做承诺";
   const othersAsks = k.othersAsks === "leave" ? "找别人或别的机器人做的事（标着“@了别人”，或叫某人的助理、某个机器人）不接手，也不抢着回答；除非关注说明里写了要处理" : "找别人或别的机器人的事，你能帮上的也可以处理";
   const depth = k.depth === "investigate" ? "值得查的主动查：用技能、日志、代码、材料去核实，查到符合“值得回复的结论”的再回；查不到就写清还差什么、该找谁" : "只回答能直接答的，不主动去排查";
-  const revise = k.reply !== "none" && c.brief && trial.correctionsSinceBrief(app, c) >= trial.REVISE_AFTER;
+  // set_chat_watch is the owner's: a member changes his own 关注 on its page.
+  const ownersOwn = c.userId === OWNER;
+  const revise = ownersOwn && k.reply !== "none" && c.brief && trial.correctionsSinceBrief(app, c) >= trial.REVISE_AFTER;
   // A matter's 关注: where the matter stands, so questions about it are answered from that.
   const { itemStateText, watchingNote } = await import("../channels/listen-items.ts");
   const matter = c.kind === "item" && focus ? itemStateText(app, focus) : "";
@@ -394,9 +396,12 @@ async function watchedMaterial(app: App, messages: ThreadMessage[], { listening:
   const batchChats = [...new Set(messages.map((m) => m.meta.chatId).filter((x): x is string => typeof x === "string"))];
   const problems = (await import("../channels/listen-problems.ts")).problemsText(app, c.id, batchChats.length ? batchChats : c.chats, messages[0]?.id);
   const recheck = messages.some((m) => typeof m.meta.recheck === "string");
+  // A member's own 关注 (channels/listen-member.ts): he stands where the owner stands in what follows.
+  const person = c.userId === OWNER ? null : userName(app, c.userId);
   const facts = [
     head,
     "",
+    ...(person ? [`这是${person}自己的关注：下面说的“本人”都指${person}。notify 只发给他，回复只经机器人、先作为草稿给他确认，不以他的身份发消息。`, ""] : []),
     `本人要你关注${c.chats.length > 1 ? `这 ${c.chats.length} 个群` : "这个群"}：${c.note ?? (c.kind === "item" ? `这件事（${c.name}）在群里的进展和问题` : "（没有写目的）")}${c.expiresAt ? `；到 ${localStamp(c.expiresAt, app.config.timezone)}` : ""}。${c.chats.length > 1 ? "每条消息末尾写着它在哪个群；同一件事在几个群里出现时可以连起来看。" : ""}`,
     ...(matter ? ["", matter] : []),
     ...(problems ? ["", `## 你在这些群里跟着的问题（上次记下的状态）\n\n${problems}`] : []),
@@ -422,7 +427,9 @@ async function watchedMaterial(app: App, messages: ThreadMessage[], { listening:
     `- 回复：${reply}。同一件事的后续回在它原来的话题里，不为它另开话题。不在群里 @ 本人。`,
     "- @ 机器人的消息由当场回答的那一轮处理，不会送到这里；要知道它答了什么，用 list_conversations / read_conversation 读这个群的会话。",
     "- 某个话题独立又要深入处理（一次排查、一个需求），可以 run_agent(own_topic=true) 交给合适的 Agent 在它的话题里做，你这里继续看全群。",
-    `- 节奏：现在每 ${k.batchMinutes} 分钟看一批（@本人或机器人的 30 秒内）。讨论正热、要及时跟进就用 set_chat_watch(context=${c.id}, batch_minutes) 调小，平静了再调大。`,
+    ownersOwn
+      ? `- 节奏：现在每 ${k.batchMinutes} 分钟看一批（@本人或机器人的 30 秒内）。讨论正热、要及时跟进就用 set_chat_watch(context=${c.id}, batch_minutes) 调小，平静了再调大。`
+      : `- 节奏：现在每 ${k.batchMinutes} 分钟看一批（@${person}或机器人的 30 秒内）；要改由${person}在关注页里改。`,
     ...(revise ? [`- 关注说明定下以后，本人已经有 ${trial.correctionsSinceBrief(app, c)} 次没照发你的回复（不发、改了、不满意、在网页上纠正）：这一轮先按这些决定修订说明，用 set_chat_watch(context=${c.id}, brief=完整的新版本) 交上去，宿主会发给本人确认。`] : []),
     "- 这一批没有要做的：调用 stay_quiet（写一句原因，会记成一个案例）结束这一轮。",
   ].join("\n");
@@ -478,7 +485,9 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const resolved = contextForTurn(ctx, t, messages, userId);
   const approvedStep = !!ctx.run.input.itemStepApproval;
   const { actor, label } = approvedStep ? { actor: { role: "assistant" } as const, label: "assistant" } : threadActor(app, t);
-  const lark = larkScope(t, userId);
+  // A member's turn in his own 关注 (channels/listen-member.ts): his replies go as drafts to him (LarkAccess.ownWatch).
+  const ownWatch = t.channel === "listen" && !situation && userId !== "owner" && contextOfConversation(app, t.id)?.userId === userId;
+  const lark = { ...larkScope(t, userId), ...(ownWatch ? { ownWatch: true, draft: true } : {}) };
   let prompted = false;
   const beginPrompt = () => {
     if (!approvedStep) return;
@@ -635,7 +644,10 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
       Object.assign(profileArgs, { profileId: raw.id, model: raw.model, effort: raw.effort });
     }
   }
-  const memberOptions = { userId, runId: ctx.run.id, threadId, messages, pinned: specified, signal: ctx.signal, revising: !!promptOverride, order: memberOrder };
+  // A member's own 关注 (channels/listen-member.ts): only the account sources the owner allows him, in order, no login wait.
+  const uses = member ? routineUses(ctx.run.input) : null;
+  const memberOptions = { userId, runId: ctx.run.id, threadId, messages, pinned: specified, signal: ctx.signal, revising: !!promptOverride, uses,
+    order: memberOrder ?? (uses && app.config.agents.members.order.length ? memberRunOrder(app, scope, accepts) : undefined) };
   const profile = member ? await selectMemberRunAccount(app, raw, { ...memberOptions, alternatives: failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(p => accepts(p) && (p.id !== raw.id || p.model !== raw.model)) }) : undefined;
   const prep = prepareRun(app, { ...profileArgs, profile, scene, browser, spaceId: space, runId: ctx.run.id, userId, lark, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
   if (!promptOverride) {

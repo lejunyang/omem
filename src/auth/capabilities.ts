@@ -39,6 +39,7 @@ const definitions = {
   "remote.operate": ["global", "操作远程会话", "操作授权给他的远程会话"],
   "remote.browser": ["global", "用自己的远程浏览器", "在远程页开自己的浏览器、保存自己的登录配置；不能连桌面，也访问不了运行 omem 的机器上的地址"],
   "settings.members": ["global", "管理成员权限", "修改成员的预设和能力覆盖"],
+  "listen.own": ["global", "观察自己的群", "建自己的关注：看自己采集的群和机器人也在的群，按他自己的身份和本人给的 AI 账号来源分诊和处理，回复只出草稿给他确认"],
 } as const;
 export type Capability = keyof typeof definitions;
 export const capabilityKeys = Object.keys(definitions) as Capability[];
@@ -60,6 +61,8 @@ export const legacyCapabilities: Record<string, Capability[]> = {
 const personal: Capability[] = ["ask.send", "conversations.view", "notifications.view", "runs.operate"];
 function presetGrants(role: string, permissions: string[], cap: Capability) {
   if (role === "owner") return true;
+  // 成员的观察: kept with the owner's other switches for members (`members.assist.listen`), not in roles.
+  if (cap === LISTEN_OWN) return false;
   // A role that lists the capability itself (a custom role, permissions.ts validPermissions).
   if (permissions.includes(cap)) return true;
   if (cap === "agents.view") return role !== "observer";
@@ -70,12 +73,27 @@ function presetGrants(role: string, permissions: string[], cap: Capability) {
   if (role === "observer") return cap.endsWith(".view") || cap === "ask.send" || cap === "search.use";
   return personal.includes(cap) || permissions.some(p => legacyCapabilities[p.replace(/@\*$/, "")]?.includes(cap));
 }
+/**
+ * 成员的观察 (docs/v2/team-work.md 第 3 节) is the switch the owner keeps in `members.assist` (`listen`: a
+ * default for every member, an override per member; core/member-assist.ts). The capability reads it and
+ * the capability table writes it (auth/http.ts): one setting, shown in both places. The default reaches
+ * ordinary people, not read-only observers; an override the owner set for someone holds whatever their preset.
+ */
+export const LISTEN_OWN = "listen.own" satisfies Capability;
+const listenDefaultFor = (role: string, kind: string | undefined) => kind === "person" && role !== "observer" && role !== "owner";
+function listenOverride(app: App, userId: string, role: string): Override[] {
+  const v = app.config.members.assist.people[userId]?.listen;
+  return typeof v === "boolean" && role !== "owner" ? [{ capability: LISTEN_OWN, scope_kind: "global", scope_id: "", effect: v ? "allow" : "deny" }] : [];
+}
+
 export function capabilityCatalog(app: App) {
   const presets = listRoles(app, "global");
+  const listenDefault = app.config.members.assist.defaults.listen;
   return capabilityKeys.map(key => {
     const [scope, name, description] = definitions[key];
     const split = key.lastIndexOf(".");
-    return { key, scope, name, description, area: key.slice(0, split), action: key === "settings.members" ? "manage" : key.slice(split + 1), presets: presets.filter(r => presetGrants(r.id, r.permissions, key)).map(r => r.id) };
+    const granted = key === LISTEN_OWN ? presets.filter(r => r.id === "owner" || (listenDefault && listenDefaultFor(r.id, "person"))) : presets.filter(r => presetGrants(r.id, r.permissions, key));
+    return { key, scope, name, description, area: key.slice(0, split), action: key === "settings.members" ? "manage" : key.slice(split + 1), presets: granted.map(r => r.id) };
   });
 }
 export type Override = { capability: Capability; scope_kind: "global" | "space"; scope_id: string; effect: "allow" | "deny" };
@@ -91,7 +109,10 @@ export function capabilityAccess(app: App, userId: string, targetSpace?: string 
   const roles = new Map(listRoles(app).map(r => [r.id, r.permissions]));
   const { preset, active } = profile;
   const grants = roles.get(preset) ?? [];
-  const overrides = all<Override>(app.db, "select capability,scope_kind,scope_id,effect from member_capability_overrides where user_id=? and revoked=0", userId);
+  const overrides = [
+    ...all<Override>(app.db, "select capability,scope_kind,scope_id,effect from member_capability_overrides where user_id=? and revoked=0", userId).filter(o => o.capability !== LISTEN_OWN),
+    ...listenOverride(app, userId, preset),
+  ];
   const spaces = targetSpace === null ? [] : all<{ id: string; kind: string; owner_id: string; mirror: number; parent_id: string }>(app.db,
     "select id,kind,owner_id,parent_id,json_extract(settings,'$.mirror') is not null mirror from spaces" + (targetSpace ? " where id=?" : ""), ...(targetSpace ? [targetSpace] : []));
   const memberships = new Map(targetSpace === null ? [] : all<{ space_id: string; role: string }>(app.db, "select space_id,role from space_members where user_id=?", userId).map(r => [r.space_id, roles.get(r.role === "owner" ? "manager" : r.role) ?? []]));
@@ -117,6 +138,7 @@ export function capabilityAccess(app: App, userId: string, targetSpace?: string 
       const manage = source("settings.members");
       if (manage) return manage;
     }
+    if (cap === LISTEN_OWN) return app.config.members.assist.defaults.listen && listenDefaultFor(preset, profile.kind) ? "preset" : null;
     if (presetCaps.has(cap) || (own && ["items.view", "runs.view"].includes(cap))) return "preset";
     // Personal spaces have an automatic manager membership, including for read-only observers.
     if (!(preset === "observer" && byId.get(space ?? "")?.kind === "personal") && local.some(p => p === cap || legacyCapabilities[p]?.includes(cap))) return "spaceRole";
