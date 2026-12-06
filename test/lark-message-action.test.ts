@@ -21,12 +21,14 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3
 
 type Call = { what: string; args: any };
 /** The main bot as Feishu answers it: tickets, downloads, messages and groups; anything else says ok. */
-function fakeBot(calls: Call[], opts: { ticket?: string; deny?: boolean } = {}) {
+function fakeBot(calls: Call[], opts: { ticket?: string; deny?: boolean; botIn?: string[]; members?: Record<string, string[]>; messageChat?: Record<string, string> } = {}) {
   let n = 0;
   const handlers: Record<string, (a: any) => unknown> = {
     request: (a) => {
       calls.push({ what: `request ${a.method} ${a.url}`, args: a });
       if (a.url === "/open-apis/jssdk/ticket/get") return { code: 0, data: { ticket: opts.ticket ?? "tk1", expire_in: 7200 } };
+      const inChat = /\/chats\/([^/]+)\/members\/is_in_chat$/.exec(a.url);
+      if (inChat) return { code: 0, data: { is_in_chat: (opts.botIn ?? []).includes(decodeURIComponent(inChat[1])) } };
       if (String(a.url).startsWith("/open-apis/im/v1/images/")) return opts.deny ? Buffer.from('{"code":234001,"msg":"no"}') : PNG;
       return { code: 0, data: {} };
     },
@@ -38,7 +40,12 @@ function fakeBot(calls: Call[], opts: { ticket?: string; deny?: boolean } = {}) 
       calls.push({ what: "chat.create", args: a });
       return { code: 0, data: { chat_id: "oc_track" } };
     },
-    "im.chatMembers.get": () => ({ code: 0, data: { items: [], has_more: false } }),
+    "im.chatMembers.get": (a) => ({ code: 0, data: { items: (opts.members?.[a.path.chat_id] ?? []).map((id) => ({ member_id: id })), has_more: false } }),
+    "im.chat.get": (a) => ((opts.botIn ?? []).includes(a.path.chat_id) ? { code: 0, data: { name: "项目 A 讨论群", chat_mode: "group" } } : { code: 232011, msg: "not in chat" }),
+    "im.message.get": (a) => {
+      const chat = opts.messageChat?.[a.path.message_id];
+      return chat ? { code: 0, data: { items: [{ chat_id: chat }] } } : { code: 230002, msg: "no" };
+    },
   };
   const proxy = (path: string[]): any =>
     new Proxy(async () => {}, {
@@ -143,6 +150,52 @@ describe("Feishu message action", () => {
     expect(findThread(app, r.conversationId)!.key).toBe("oc_track");
     expect(String(threadMessages(app, r.conversationId).find((x) => x.role === "user")!.meta.context)).toContain("新建的群");
     expect(all(app.db, "select action from audit_events where action = 'lark.chat-create'")).toHaveLength(1);
+  });
+
+  it("answers in the group the messages came from, quoting the last one; the owner brings the bot in", async () => {
+    fakeBot(calls, { messageChat: { om_2: "oc_src" } });
+    const cli: string[][] = [];
+    setLarkCliForTests(async (args) => {
+      cli.push(args);
+      if (args[1] === "chats" && args[2] === "get") return { data: { chat_mode: "group", name: "项目 A 讨论群" } };
+      if (args[1] === "chat.members") return { data: {} };
+      throw new Error("no lark-cli in tests");
+    });
+    const src = await (await import("../src/channels/lark-message-action.ts")).chatSource(app, "owner", "oc_src");
+    expect(src).toMatchObject({ kind: "group", botIn: false, canHere: true, botOpenId: "ou_bot" });
+    const r = await handleMessageAction(app, "owner", { messages: picked, instruction: "回复他：已经在查了", deliver: "here" });
+    // The owner's login added omem's own bot, and that is on record.
+    const add = cli.find((a) => a[1] === "chat.members")!;
+    expect(add).toEqual(expect.arrayContaining(["--chat-id", "oc_src", "--member-id-type", "app_id"]));
+    expect(all(app.db, "select target from audit_events where action = 'lark.invite-own-bot'")).toEqual([{ target: "oc_src" }]);
+    // No opening card in the group: the turn quotes the newest picked message (om_3, which Feishu gave no content for but is still there).
+    expect(calls.some((c) => c.what === "message.create")).toBe(false);
+    expect(r).toMatchObject({ chatId: "oc_src", chatName: "项目 A 讨论群" });
+    const m = threadMessages(app, r.conversationId).find((x) => x.role === "user")!;
+    expect(m.meta.externalId).toBe("om_3");
+    expect(String(m.meta.context)).toMatch(/小林最后那条消息的回复.*群里的人都看得到/s);
+    expect(findThread(app, r.conversationId)!.key).toBe("oc_src");
+  });
+
+  it("offers the group to a member only when the bot is there and they are in it", async () => {
+    const u = createUser(app, { name: "小王" });
+    linkIdentity(app, u.id, "lark", WANG);
+    fakeBot(calls, { botIn: ["oc_src"], members: { oc_src: [WANG] }, messageChat: { om_2: "oc_other" } });
+    const mod = await import("../src/channels/lark-message-action.ts");
+    expect(await mod.chatSource(app, u.id, "oc_src")).toMatchObject({ kind: "group", botIn: true, canHere: true });
+    expect(await mod.chatSource(app, u.id, "oc_elsewhere")).toMatchObject({ botIn: false, canHere: false });
+    fakeBot(calls, { botIn: ["oc_src"], members: { oc_src: [] } });
+    expect(await mod.chatSource(app, u.id, "oc_src")).toMatchObject({ kind: null, name: null, canHere: false, why: "你不在这个群里" });
+    // A message from another chat cannot be the one replied to.
+    fakeBot(calls, { botIn: ["oc_src"], members: { oc_src: [WANG] }, messageChat: { om_2: "oc_other" } });
+    await expect(handleMessageAction(app, u.id, { messages: picked.slice(0, 2), instruction: "回一下", deliver: "here" })).rejects.toThrow(/不在这个群里/);
+  });
+
+  it("leaves the bot itself out of the senders to invite", async () => {
+    fakeBot(calls);
+    const fromBot = { ...picked[0], sender: { name: "助理", open_id: "ou_bot" }, openMessageId: "om_9" };
+    await handleMessageAction(app, "owner", { messages: [picked[0], fromBot], instruction: "跟进", deliver: "group", inviteSenders: true });
+    expect(calls.find((c) => c.what === "chat.create")!.args.data.user_id_list).toEqual([WANG]);
   });
 });
 
