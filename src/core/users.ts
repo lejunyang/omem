@@ -31,8 +31,13 @@ export type UserSettings = {
   larkCapture?: { group?: boolean; p2p?: boolean; docs?: boolean };
   /** Which documents omem leaves out when it keeps them on its own (channels/lark-doc-filter.ts). */
   larkDocs?: import("../channels/lark-doc-filter.ts").DocCaptureSettings;
-  /** The routine work on the person's own lines (items/member-routine.ts): off unless they or the owner turn it on. */
+  /**
+   * The routine work on the person's own lines, as kept before the owner's `members.assist` (core/member-assist.ts):
+   * read until startup moves it there, then cleared.
+   */
   lineRoutine?: boolean;
+  /** What a member switched for themselves of what the owner gives them (core/member-assist.ts): push, daily card. */
+  assist?: { push?: boolean; today?: boolean };
   memberAi?: import("../agents/member-ai.ts").MemberAi;
 };
 export type User = {

@@ -1,8 +1,9 @@
 import type { App } from "../core/app.ts";
-import { allProfiles, type AgentProfile } from "../core/config.ts";
+import { MEMBER_ACCOUNT_USES, allProfiles, type AgentProfile } from "../core/config.ts";
+import { ACCOUNT_USE_LABEL } from "../core/member-assist.ts";
 import { findThread, type ThreadMessage } from "./threads.ts";
 import { backendAvailable } from "./availability.ts";
-import { MY_AI_ACCOUNTS, accountPolicy, claimAiLoginReminder, isAiMember, loggedIn, memberAccountPlan, selectedMemberAccount, startLogin, type AccountEntry, type MemberAccountUse } from "./accounts.ts";
+import { MY_AI_ACCOUNTS, accountEntryFor, accountPolicy, claimAiLoginReminder, isAiMember, loggedIn, memberAccountPlan, selectedMemberAccount, startLogin, type AccountEntry, type AccountPlan, type MemberAccountUse } from "./accounts.ts";
 import { aiLoginWait, backendLoginReady, waitForBackendLogin } from "./credential-wait.ts";
 import { ResumeAfterAiLogin, addRunEvent, setRunOutput } from "./runs.ts";
 import { canStartLogin, startCredentialLogin } from "./credentials.ts";
@@ -33,9 +34,66 @@ function available(app: App, p: AgentProfile, userId?: string) {
   return backendAvailable(p, app.home, app, userId) && !excluded(app, p) && hasRoom(app, p) && !downReason(app, p) && !quotaAvoid(app, p);
 }
 
-export function memberOrderCandidates(app: App, userId: string, order: MemberRunOrder, ownOnly = false) {
+/**
+ * Whose AI a member's routine run may use, in order (`accountUses` on the run, items/member-routine.ts).
+ * Runs queued before it carried `ownAccountOnly: true`, which is `["own"]`. Null: not such a run.
+ */
+export function routineUses(input: { accountUses?: unknown; ownAccountOnly?: unknown } | null | undefined): MemberAccountUse[] | null {
+  const raw = input?.accountUses;
+  if (Array.isArray(raw)) {
+    const uses = [...new Set(raw.filter((u): u is MemberAccountUse => (MEMBER_ACCOUNT_USES as readonly unknown[]).includes(u)))];
+    return uses.length ? uses : ["own"];
+  }
+  return input?.ownAccountOnly === true ? ["own"] : null;
+}
+
+/** Which backends can stand for this source at all: per-person login for own / owner, none for shared; Doubao is the member's own authorization. */
+function ofUse(app: App, p: AgentProfile, use: MemberAccountUse) {
+  if (p.transport === "doubao") return use === "own";
+  return !!accountEntryFor(app, p) === (use !== "shared");
+}
+
+/**
+ * The first of `list` the member's run can use through this source: ready, and (`busyOk` aside) with room
+ * now; or the first reason one could not.
+ */
+function firstOfUse(app: App, userId: string, use: MemberAccountUse, list: AgentProfile[], busyOk = false): { profile: AgentProfile; reason?: string } | { reason: string } {
+  let why = "";
+  for (const p of list) {
+    if (!ofUse(app, p, use) || !backendAvailable(p, app.home, app, userId)) continue;
+    const plan = memberAccountPlan(app, userId, p, false, false, use);
+    if (plan.kind !== "ready") { why ||= plan.reason; continue; }
+    if (busyOk ? excluded(app, plan.profile) : !available(app, plan.profile, userId)) { why ||= `${p.name ?? p.id} 现在没有可用的额度或空位`; continue; }
+    return { profile: plan.profile, reason: plan.reason };
+  }
+  return { reason: why || (use === "shared" ? "没有不按人登录的后端可用" : "没有能用的后端") };
+}
+
+/**
+ * Whether a source can take a member's routine run now, as the heartbeat checks before queuing one: the
+ * owner's member AI order for this source, then every configured backend. Busy backends count (the run waits for them).
+ */
+export function routineUseProblem(app: App, userId: string, use: MemberAccountUse): string | null {
+  const list = [...memberRunOrder(app).filter(i => i.use === use).map(i => i.profile), ...allProfiles(app.config)];
+  const r = firstOfUse(app, userId, use, list, true);
+  return "profile" in r ? null : r.reason;
+}
+
+/** A profile planned for a routine run: the first of its sources (in order) that can take it. */
+export function routinePlan<P extends AgentProfile>(app: App, userId: string, p: P, uses: MemberAccountUse[]): AccountPlan<P> {
+  const why: string[] = [];
+  for (const use of uses) {
+    if (!ofUse(app, p, use)) continue;
+    const plan = memberAccountPlan(app, userId, p, false, false, use);
+    if (plan.kind === "ready") return plan;
+    why.push(`${ACCOUNT_USE_LABEL[use]}：${plan.reason}`);
+  }
+  return { kind: "blocked", reason: why.join("；") || `例行推进不用这类后端（只用${uses.map(u => ACCOUNT_USE_LABEL[u]).join("、")}）` };
+}
+
+export function memberOrderCandidates(app: App, userId: string, order: MemberRunOrder) {
   return order.flatMap(item => {
-    const plan = memberAccountPlan(app, userId, item.profile, ownOnly, false, item.use);
+    const plan = memberAccountPlan(app, userId, item.profile, false, false, item.use);
     return plan.kind === "ready" && available(app, plan.profile, userId) ? [plan.profile] : [];
   });
 }
@@ -88,7 +146,11 @@ type Options = {
   threadId?: string;
   messages?: ThreadMessage[];
   pinned?: boolean;
-  ownOnly?: boolean;
+  /**
+   * A member's routine run (items/member-routine.ts): only these sources, in this order, never a login
+   * card or a wait (nobody is there to log in). `order` is then the owner's member AI order, read per source.
+   */
+  uses?: MemberAccountUse[] | null;
   waitForLogin?: boolean;
   signal?: AbortSignal;
   alternatives?: AgentProfile[];
@@ -101,6 +163,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   const { userId, runId } = o;
   if (!isAiMember(app, userId)) return raw;
   o.signal?.throwIfAborted();
+  if (o.uses?.length) return routineMemberAccount(app, raw, o, o.uses);
   if (o.quiet) return quietMemberAccount(app, raw, o);
   const waiting = aiLoginWait(app, runId);
   const home = !o.messages ? homeOf(app, runId) : null;
@@ -127,7 +190,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
     for (const item of o.order) {
       const p = item.profile;
       if (!backendAvailable(p, app.home, app, userId)) { skipped.push(p.id + " 后端不可用"); continue; }
-      const plan = memberAccountPlan(app, userId, p, o.ownOnly, false, item.use);
+      const plan = memberAccountPlan(app, userId, p, false, false, item.use);
       if (plan.kind === "login") {
         if (disabledReason(app, p) || limitOf(app, p) <= 0) { skipped.push(p.id + " 已停用"); continue; }
         if (app.config.agents.members.login === "wait")
@@ -147,7 +210,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
     for (const p of [raw, ...(o.alternatives ?? [])]) {
       if (tried.has(p.id + "|" + (p.model ?? "")) || !backendAvailable(p, app.home, app, userId)) continue;
       tried.add(p.id + "|" + (p.model ?? ""));
-      const plan = memberAccountPlan(app, userId, p, o.ownOnly, false);
+      const plan = memberAccountPlan(app, userId, p, false, false);
       if (plan.kind !== "ready" || !available(app, plan.profile, userId)) continue;
       event([...skipped, "成员 AI 顺序里的都用不了，改用 " + (p.name ?? p.id), plan.reason].filter(Boolean).join("；"),
         { account: { ...selectedMemberAccount(plan.profile), profile: p.id } });
@@ -158,7 +221,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
     throw new Error(reason);
   }
   // Once asked to authorize, the original turn resumes on this member's login even if quota reset meanwhile.
-  const plan = memberAccountPlan(app, userId, raw, o.ownOnly || !!waiting, true, o.accountUse);
+  const plan = memberAccountPlan(app, userId, raw, !!waiting, true, o.accountUse);
   if (plan.kind === "ready") {
     const choice = selectedMemberAccount(plan.profile);
     if (choice && o.pinned && choice.ownerPressure && !waiting && !o.revising) {
@@ -198,10 +261,10 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
       throw new ResumeAfterAiLogin(deadline);
     }
   }
-  if ((!o.pinned || meanwhile && plan.kind === "login") && (o.ownOnly || plan.kind === "login" || plan.reason.startsWith("本人额度紧张") || app.config.agents.accountIsolation === "require" || accountPolicy(app, sourceOf(raw)) === "own-or-other")) {
+  if ((!o.pinned || meanwhile && plan.kind === "login") && (plan.kind === "login" || plan.reason.startsWith("本人额度紧张") || app.config.agents.accountIsolation === "require" || accountPolicy(app, sourceOf(raw)) === "own-or-other")) {
     for (const fallback of o.alternatives ?? []) {
       if (!backendAvailable(fallback, app.home, app, userId)) continue;
-      const next = memberAccountPlan(app, userId, fallback, o.ownOnly);
+      const next = memberAccountPlan(app, userId, fallback);
       if (next.kind === "ready" && available(app, next.profile, userId)) {
         event(plan.reason + "，尝试 " + fallback.id, { account: { profile: raw.id, reason: plan.reason } });
         return next.profile;
@@ -224,12 +287,35 @@ function quietMemberAccount(app: App, raw: AgentProfile, o: Options): AgentProfi
     if (plan.kind === "ready" && available(app, plan.profile, userId)) { say(`后台运行先用成员自己的账号：${plan.reason}`, plan.profile); return plan.profile; }
   }
   const skipped: string[] = [];
-  if (!o.ownOnly) for (const { p, use } of list) {
+  for (const { p, use } of list) {
     const plan = memberAccountPlan(app, userId, p, false, false, use === "own" ? undefined : use);
     if (plan.kind === "ready" && available(app, plan.profile, userId)) { say(`成员没有能用的自己的登录，${plan.reason}`, plan.profile); return plan.profile; }
     skipped.push(`${p.id}：${plan.kind === "ready" ? "当前无可用额度或空位" : plan.reason}`);
   }
-  const reason = `成员自己的登录和${o.ownOnly ? "" : "借用的登录都"}用不了：${skipped.join("；") || "没有登录了的、能隔离的后端"}`;
+  const reason = `成员自己的登录和借用的登录都用不了：${skipped.join("；") || "没有登录了的、能隔离的后端"}`;
+  if (runId) addRunEvent(app, runId, "status", { text: reason });
+  throw new Error(reason);
+}
+
+/**
+ * A member's routine run: the sources the owner allows for them, in that order; within a source the
+ * owner's member AI order for it first, then this run's own AI and its failovers. Never a login card.
+ */
+function routineMemberAccount(app: App, raw: AgentProfile, o: Options, uses: MemberAccountUse[]): AgentProfile {
+  const { userId, runId } = o;
+  const why: string[] = [];
+  for (const use of uses) {
+    const seen = new Set<string>();
+    const list = [...(o.order ?? []).filter(i => i.use === use).map(i => i.profile), raw, ...(o.alternatives ?? [])]
+      .filter(p => { const k = p.id + "|" + (p.model ?? ""); if (seen.has(k)) return false; seen.add(k); return true; });
+    const r = firstOfUse(app, userId, use, list);
+    if ("profile" in r) {
+      if (runId) addRunEvent(app, runId, "status", { text: [...why, `例行推进用${ACCOUNT_USE_LABEL[use]}${r.reason ? `：${r.reason}` : ""}`].join("；"), account: { ...selectedMemberAccount(r.profile), profile: r.profile.id } });
+      return r.profile;
+    }
+    why.push(`${ACCOUNT_USE_LABEL[use]}用不了（${r.reason}）`);
+  }
+  const reason = `这是成员的例行推进，本人给的账号来源都用不了：${why.join("；")}`;
   if (runId) addRunEvent(app, runId, "status", { text: reason });
   throw new Error(reason);
 }

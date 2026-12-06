@@ -15,7 +15,7 @@ import { addItemEvent, findItem, isClosed, type Item } from "../items/store.ts";
 import { rootOf } from "../items/tree.ts";
 import { validateItemRefs } from "../items/evidence.ts";
 import { stepsOf, type stepReportSchema, type Step, type StepOperation, type StepOperationNote } from "../items/change-step-store.ts";
-import { mayRunRoutine } from "../items/member-routine.ts";
+import { mayRunRoutine, routineRunInput } from "../items/member-routine.ts";
 import { itemFlow } from "./store.ts";
 import { followAnchor } from "./follow.ts";
 
@@ -91,7 +91,7 @@ function queue(app: App, item: Item, parentId: string, phase: Takeover["phase"],
   return createRun(app, { kind: "item-takeover", userId: item.userId, spaceId: item.spaceId, lane: conversationId ?? lane(item.id), parentId,
     title: `${phase === "inspect" ? "接手" : "执行已确认的操作"}「${truncate(item.title, 45)}」`, input: {
       spec: "assistant", itemId: item.id, ...(conversationId && { threadId: conversationId }), turnContext: { ...focus.context, conversationId: conversationId ?? null },
-      itemTakeover: { phase, steps: steps.map(s => s.id) } satisfies Takeover, ...(item.userId !== OWNER && { ownAccountOnly: true }),
+      itemTakeover: { phase, steps: steps.map(s => s.id) } satisfies Takeover, ...routineRunInput(app, item.userId),
     } });
 }
 
