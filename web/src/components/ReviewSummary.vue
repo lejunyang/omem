@@ -404,7 +404,7 @@ async function answer(choice: number | null) {
           <span v-if="STATE[f.state]" class="badge" :class="{ warn: f.state === 'accepted' }">{{ STATE[f.state] }}</span>
           <span v-if="f.task_seq" class="badge mono" :title="`修改项 T${f.task_seq}，在“修改项”里处理`">T{{ f.task_seq }}</span>
           <span v-if="f.owner_suggestion" class="badge accent" title="建议按你改写的执行">建议已改</span>
-          <CiteMark :counts="findingHolder(f) ? citeMarks[findingHolder(f)!] : null" @open="open.has(f.id) || toggle(f.id)" />
+          <CiteMark :counts="findingHolder(f) ? citeMarks[findingHolder(f)!] : null" :holder="findingHolder(f)" :open-label="open.has(f.id) ? undefined : '展开这条意见'" @open="open.has(f.id) || toggle(f.id)" />
           <a v-if="fixOf(f)" href="#" class="badge ok" :title="`交给了「${fixOf(f)!.title}」`" @click.prevent="openWork(fixOf(f)!.rootId)">{{ fixLabel(fixOf(f)!) }}</a>
           <a v-if="f.resolution && f.checked_run" href="#" class="badge" :class="RESOLUTION[f.resolution].cls" :title="f.resolution_note ?? '打开那次复审'" @click.prevent="emit('open', f.checked_run!)">{{ RESOLUTION[f.resolution].text }}</a>
           <component :is="externalBadge(externalOf(f)!).href ? 'a' : 'span'" v-if="externalOf(f)" :href="externalBadge(externalOf(f)!).href ?? undefined" target="_blank" rel="noopener" class="badge" :class="externalBadge(externalOf(f)!).cls" :title="externalBadge(externalOf(f)!).title">{{ externalBadge(externalOf(f)!).text }}</component>

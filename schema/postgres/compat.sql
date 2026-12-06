@@ -1,6 +1,16 @@
 -- 由 node scripts/sql-pg-schema.ts 从翻译层兼容函数生成；不要手改。
 -- 只供预编译与语义实验；应用运行时尚未安装或调用这些函数。
 create schema omem_compat;
+-- SQLite interprets offset-free ISO date/time text in UTC. A PostgreSQL cast
+-- otherwise uses the connection's TimeZone, including the initdb default.
+create function omem_compat.time_input(value_arg text) returns timestamptz
+-- The timestamp parser also accepts relative input, so it is stable rather
+-- than immutable; fixing the offset does not freeze the transaction clock.
+language plpgsql stable strict set TimeZone=0 as $$
+begin
+  return value_arg::timestamptz;
+exception when invalid_datetime_format or datetime_field_overflow then return null;
+end $$;
 create function omem_compat.instr(haystack text, needle text) returns integer
 language sql immutable strict as $$ select strpos(haystack, needle) $$;
 
@@ -41,6 +51,13 @@ language sql immutable strict as $$
  select case jsonb_typeof(value) when 'boolean' then to_jsonb(case when value='true'::jsonb then 1 else 0 end) else value end
  from (select doc::jsonb #> omem_compat.json_path(path) value) v
 $$;
+-- DISTINCT aggregation in PostgreSQL sorts its input. SQLite retains the first
+-- occurrence; group after aggregation and restore that ordinal explicitly.
+create function omem_compat.json_distinct_array(values_arg jsonb) returns jsonb
+language sql immutable strict as $$
+ select coalesce(jsonb_agg(value order by first_at),'[]'::jsonb) from
+   (select value,min(ordinality) first_at from jsonb_array_elements(values_arg) with ordinality group by value) d
+$$;
 create function omem_compat.json_kind(value jsonb) returns text
 language sql immutable strict as $$
   select case jsonb_typeof(value) when 'string' then 'text' when 'boolean' then value::text
@@ -80,6 +97,23 @@ begin
     fullkey := path_arg || case when key is null then '' when jsonb_typeof(data)='array' then '['||key||']' else '.'||key end;
     return next;
   end loop;
+end $$;
+-- json_extract has no column affinity: SQLite compares storage classes, so
+-- JSON strings (including "0") and array/object text sort above every number.
+-- Arithmetic still uses json_numeric; IS uses numeric equality without coercion.
+create function omem_compat.json_compare(doc text, path_arg text, rhs numeric, op text) returns boolean
+language plpgsql immutable as $$
+declare value jsonb; comparison integer; n numeric;
+begin
+  value := doc::jsonb #> omem_compat.json_path(path_arg);
+  if value is null or value='null'::jsonb or rhs is null then return null; end if;
+  if jsonb_typeof(value) in ('string','array','object') then comparison := 1;
+  else
+    n := case value when 'true'::jsonb then 1 when 'false'::jsonb then 0 else (value #>> '{}')::numeric end;
+    comparison := case when n<rhs then -1 when n>rhs then 1 else 0 end;
+  end if;
+  return case op when '=' then comparison=0 when '!=' then comparison<>0 when '<>' then comparison<>0
+    when '<' then comparison<0 when '>' then comparison>0 when '<=' then comparison<=0 when '>=' then comparison>=0 end;
 end $$;
 create function omem_compat.json_patch(target jsonb, patch jsonb) returns jsonb
 language plpgsql immutable as $$

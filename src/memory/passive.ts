@@ -4,6 +4,7 @@ import type { MemoryVectorHit } from "../search/ask-vectors.ts";
 import { all, one } from "../core/db.ts";
 import { embedQuery, embeddingSpaces } from "../search/embeddings.ts";
 import { rerankScores } from "../search/rerank.ts";
+import { citeText } from "../sources/cite-anchors.ts";
 import { similarity } from "./quality.ts";
 import { getMemory, type Memory } from "./store.ts";
 
@@ -96,10 +97,13 @@ export async function passiveRecall(
   return nearMemories(app, { ...near, threshold, limit });
 }
 
-/** The block a chat turn (or a task) carries; empty when nothing passed the gate. */
-export function passiveBlock(hits: PassiveHit[], about: "这条消息" | "这次任务" = "这条消息", withTools = true): string {
+/**
+ * The block a chat turn (or a task) carries; empty when nothing passed the gate. With `app`, each memory's
+ * citations read as they are now (sources/cite-anchors.ts); a replay arm leaves it out and reads them as they stood.
+ */
+export function passiveBlock(hits: PassiveHit[], about: "这条消息" | "这次任务" = "这条消息", withTools = true, app?: App): string {
   if (!hits.length) return "";
-  const lines = hits.map(({ memory: m }) => `- mem:${m.id} [${m.kind}${m.agent ? "，本档案" : ""}] ${m.subject ? m.subject + "：" : ""}${m.content}（${m.validFrom?.slice(0, 10) ?? "?"} 起）`);
+  const lines = hits.map(({ memory: m }) => `- mem:${m.id} [${m.kind}${m.agent ? "，本档案" : ""}] ${m.subject ? m.subject + "：" : ""}${app ? citeText(app, `mem:${m.id}`, m.content, { footer: false }) : m.content}（${m.validFrom?.slice(0, 10) ?? "?"} 起）`);
   return `## 可能相关的记忆\n\n按${about}自动找到的，只供参考：不相关就忽略，不要为了用上而提起；用到时照常写 mem:<id>${withTools ? "，要核实或找更多用 recall" : ""}。\n\n${lines.join("\n")}`;
 }
 

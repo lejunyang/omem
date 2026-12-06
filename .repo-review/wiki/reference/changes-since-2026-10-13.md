@@ -11,11 +11,40 @@ updated: 2026-12-06
 - **插件页**：设置里“插件”从“AI”组挪到“系统”组；“怎么写插件”链到文档站的新页 `site/features/plugin-dev.md`（目录、清单、服务端代码、页面、开发与发布）。卡片：没有详情内容的插件不再显示“详情”开关（`hasDetail`）；卡片正文整体对齐到名字和说明那一列（手机宽度不缩进）；上报一行去掉重复的图标，“插件申请：…”单独一行、字号一致；上报设置框里第一项上面不再有横线，各项左右留白统一。
 - **内置插件**：去掉 Notion、Slack、Linear、Atlassian（Jira / Confluence）四个平台包，以后要用再加；这几个平台仍能经“连接平台”插件连接并用 `connect_request` 读。“运行数据导出”改名“运行数据上报”。
 
+## 2026-12-06：引用锚第 5 期，回答和事项时间线
+
+助手的回答和事项时间线的每一条也是记录类材料，现在同样建锚、存引用时的原文。holder 是 `msg:<消息 id>` 和 `item-event:<sync_key>`（时间线条目的整数 id 只在本机有效，所以用 `sync_key`），在 `src/sources/cite-anchors.ts` 的 `HOLDERS` 里，写入点用 `anchorAnswer`、`anchorItemEvent`。
+
+- **写入点**：`addMessage`（只给助手的回答）、`addItemEvent`，以及直接插消息或时间线的几处（编码交办的结果和问题、方案写好的通知、评审意见“不改”的决定、别的空间记下的进展、复核过的更新提案和关联修复）。没引用原件的不读不写。
+- **Agent 读回**：`read_conversation`、`read_source msg:`、`read_item` 输出前翻译行号、标“原件已改 / 原件已删”；时间线有标记的条目带 `asCited`，返回里多一句 `citeNote`。`read_source` 的 `as_cited` 接受这两种 holder。
+- **网页**：对话页和远程页的回答、事项详情时间线（正文和每条自己的引用链接）打开抽屉时带 holder，抽屉显示状态行和“引用时 / 现在”。事项接口的时间线多了 `syncKey`。
+- **补建**：`cite-backfill.ts` 的种类末尾加了 `msg`、`item-event`，状态多了 `covered` / `extended`；第 4 期已经跑完的服务器启动时只补走这两类，别的种类的报告留着。回答的失效引用按写它的运行的工具结果补，时间线按条目的 `run_id` 或事项最近的运行。
+- 设计见 `docs/v2/cite-anchors.md` 第 15 节，测试 `test/cite-answers.test.ts`。
+
+## 2026-12-06：检索结果和提示词里的记忆按锚翻译；“引用已变”点开看是哪几处
+
+- **记忆的引用**：`search` 结果里的记忆、任务和对话开头带上的偏好与经验（`runner.ts` 的 `lessonSet`）、被动回忆的记忆块（`memory/passive.ts` 的 `passiveBlock`，传 `app` 时）输出前过 `citeText`：挪了位置的引用换成现在的行号，改了或删了的注明“原件已改 / 原件已删”。`search` 在有标出的引用且留着引用时的内容时，末尾说一次怎么用 `as_cited` 读（`citedFooter`；按材料返回是否标出的是 `citeTranslate`）。回放照旧不翻译。
+- **哪几处变了**：`GET /api/cite-anchors?holder=`（`holderCiteList`，权限同 summary）列出一份材料里 moved / changed / gone 的引用和原件标题、原行号、现在的行号、是否留着内容。网页 `CiteMark` 带 `holder` 时点开是浮层（`lib/cite-state.ts` 的 `citeRow`、`citeRowOrder`），每行打开带 holder 的引用抽屉；`openLabel` 在浮层头部留原来的去处（记忆卡片“看这条记忆”、评审意见“展开这条意见”）；方案详情的标记改为可点。见 `docs/v2/cite-anchors.md` 第 14 节。
+
 ## 2026-12-06：机器人检查加“豆包云端 AI”，云端探测给 5 分钟并说清卡在哪，出网代理的运行列表不再溢出
 
 - **机器人检查**：设置 → 飞书 → 机器人权限与事件，每个机器人多一行“豆包云端 AI”：缺的必需和可选用户权限、一次申请的链接、本人是否经这个应用授权过（`omem doubao auth`，主机器人也认账号页的连接）。数据在 `src/channels/lark-bot-check.ts` 的 `doubaoScopes`，按已开通的权限算，不多调接口。
 - **云端探测**：探测会话原来只给 90 秒，豆包要先起沙箱、再 npx 拉命令行，常常没跑完就报“探测会话失败：CANCELLED”。现在给 5 分钟（`cloud-probe.ts` 的 `PROBE_TURN_MS`，Git 往返同样），没跑完时写“云端会话 5 分钟内没跑完（宿主这边：…）”，括号里是宿主当时收到了什么，比如“没有收到探测请求”就是云端连不上回调地址。
 - **出网代理**：设置 → 安全 → 出网代理的“最近的运行连了哪些主机”，运行标题是没有空格的长网址时撑破了卡片：列表项是 grid 的子项，缺 `min-width: 0`。
+
+## 2026-12-06：WITH INSERT 的返回 rowid 纳入写差分
+
+写差分从深度 0 的操作类型识别 INSERT，WITH/递归 CTE、块注释和行注释开头的 run 插入都比较 lastInsertRowid。PG 提前消耗序列后，影响行相同而返回 rowid 不同的调用归为 different。先读 `scripts/sql-pg-diff.ts` 的 `mainTable` 与 `diffWriteSegments`；真实双库回归在 `test/sql-pg-diff-write.test.ts`，实测口径见 `docs/v2/sql-pg-diff-report.md`。
+
+## 2026-12-06：扩大 PostgreSQL 读写差分与同步驱动选型
+
+- **实测范围**：五批 17 文件、216 段，每批最多两个 worker，523.1 秒。读 19,519 次：18,895 一致、597 类型差异、3 次目录范围差异、24 次动态类型/递归错误；三类列形状与原 JSON 三处差异均为 0。先读 `docs/v2/sql-pg-diff-report.md` 的对照、规则覆盖与写操作节。
+- **写回放**：SQLite 用段前快照副本，与 PG 按同一参数顺序执行，保留事务、失败调用、约束类别与 RETURNING。4,957 次写候选中 3,771 一致、177 不同、7 次 PG 错误、1,002 次范围外；碰过的主表与级联表单列，序列实际分配下一值。同步默认列和触发器/FTS 边界显式保留。代码从 `scripts/sql-pg-diff-batches.ts`、`sql-pg-diff.ts`、`sql-pg-diff-capture.ts` 读起。
+- **修复与选型**：JSON 负数比较、限定关键字列短名与 UTC 日期补了断言及双库用例，回放 JSON 包装保留驼峰，子进程不继承私有录制路径。推荐 pg + synckit，pg-cursor 分批读；本地带参查询 p50 0.0559 ms，驱动估 6–10 工程日，正式初始化另 4–7 日。详情、返回约定和剩余工作在 `docs/v2/external-services.md`、`sql-driver-comparison.md`。服务执行路径和仓库依赖保持现状。
+
+## 2026-12-06：PostgreSQL 输出列与 JSON 边界
+
+星号按最终 SQLite 表和视图的原列清单展开，避免补出的行号混入结果。表达式默认名称、CTE/子查询/RETURNING 别名和派生引用保留大小写；未知星号来源明确拒绝。JSON 数值文本比较、聚合空集和标量类型使用兼容规则，DISTINCT 保持首次出现顺序。先读 `src/core/sql-dialect/shape.ts`、`schema/postgres/columns.json` 和 `docs/v2/external-services.md` 的第四轮及返回约定；回归在 `test/sql-shape.test.ts`，全静态清单 PG 错误为 0。第四轮扩大读写差分和驱动调查已交付，结果与边界见上节。
 
 ## 2026-12-06：豆包云端级别、模型负载和云端运行的网页
 
