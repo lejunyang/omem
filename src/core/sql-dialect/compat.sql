@@ -45,6 +45,28 @@ language sql immutable strict as $$
   select case jsonb_typeof(value) when 'null' then null when 'boolean' then case when value='true'::jsonb then '1' else '0' end
     when 'string' then value #>> '{}' else value::text end
 $$;
+-- SQLite typeof(json_extract(...)) treats objects/arrays as text too. Preserve
+-- their member order and compact whitespace without changing quoted strings.
+create function omem_compat.json_text(doc text, path_arg text, entry_key text default null, field_arg text default null) returns text
+language plpgsql immutable as $$
+declare value json; raw text; result text := ''; quoted boolean := false; escaped boolean := false; c text; i integer;
+begin
+  value := doc::json #> omem_compat.json_path(path_arg);
+  if field_arg is not null then
+    value := (case json_typeof(value) when 'array' then value -> entry_key::integer else value -> entry_key end) -> field_arg;
+  end if;
+  if json_typeof(value) = 'string' then return value #>> '{}'; end if;
+  if json_typeof(value) not in ('object','array') or value is null then return null; end if;
+  raw := value::text;
+  for i in 1..length(raw) loop
+    c := substr(raw,i,1);
+    if quoted or c !~ '[[:space:]]' then result := result || c; end if;
+    if escaped then escaped := false;
+    elsif quoted and c = chr(92) then escaped := true;
+    elsif c = '"' then quoted := not quoted; end if;
+  end loop;
+  return result;
+end $$;
 create function omem_compat.json_extract(doc text, path text) returns text
 language sql immutable strict as $$ select omem_compat.json_scalar(doc::jsonb #> omem_compat.json_path(path)) $$;
 create function omem_compat.json_numeric(doc text, path text) returns numeric
