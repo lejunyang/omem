@@ -23,23 +23,8 @@ import { agentRunError, replyFromSegments, sessionPrompt, withInstructions, type
 export const DOUBAO_BASE = "https://open.doubao.com/open-apis/agent";
 const FEISHU = "https://open.feishu.cn/open-apis";
 const ACCOUNTS = "https://accounts.feishu.cn";
-/** What a chat turn needs. offline_access gives the refresh token. */
-export const DOUBAO_SCOPES = [
-  "doubao:session:write",
-  "doubao:session:read",
-  "doubao:session.event:write",
-  "doubao:session.event:read",
-  "doubao:session.message:read",
-  "doubao:session.message.stream:read",
-  "doubao:session.artifact:read",
-  "doubao:file:write",
-  "doubao:model:read",
-  "doubao:project:read",
-  "doubao:project:write",
-  "doubao:session:list",
-];
-/** What a turn cannot run without; the rest of DOUBAO_SCOPES only some features use. */
-export const DOUBAO_REQUIRED = ["doubao:session:write", "doubao:session.event:write", "doubao:session.message.stream:read"];
+import { DOUBAO_REQUIRED, DOUBAO_SCOPES } from "./doubao-scopes.ts";
+export { DOUBAO_REQUIRED, DOUBAO_SCOPES };
 const REQUIRED = DOUBAO_REQUIRED;
 
 type FetchLike = typeof fetch;
@@ -266,23 +251,61 @@ const projectPending = new Map<string, Promise<string | undefined>>();
 const credentialKey = (home: string, c: DoubaoCredential) => JSON.stringify([home, c.userId, c.appId]);
 const reauthorize = (emit: (e: AgentEvent) => void) => emit({ type: "status", text: "重新授权豆包可启用模型列表和项目：在账号页打开豆包云端 AI，或运行 omem doubao auth" });
 const hasScopes = (c: DoubaoCredential, scopes: string[]) => scopes.every(s => c.scope?.split(/\s+/).includes(s));
-const permissionError = (e: unknown) => (e as { status?: number }).status === 403 || [99991663, 99991668].includes((e as { code?: number }).code ?? 0);
+const permissionError = (e: unknown) => (e as { status?: number }).status === 403 || [99991663, 99991668, 99991679].includes((e as { code?: number }).code ?? 0);
 
-/** Model IDs and names belong to one token owner and application, including concurrent probes. */
-export async function doubaoModels(home: string, c: DoubaoCredential, emit: (e: AgentEvent) => void = () => {}, signal?: AbortSignal): Promise<DoubaoModel[]> {
-  if (!hasScopes(c, ["doubao:model:read"])) { reauthorize(emit); return []; }
+/** The models the Doubao CLI on this machine lists, with ids (doubao-cli.ts `doubaoCliModels`). */
+export type DoubaoCliModelSource = () => Promise<{ id?: string; name: string; efforts: string[]; defaultEffort?: string }[] | null>;
+
+/** The Doubao CLI of this omem's machine, as a model source for the OpenAPI backend. */
+export const doubaoCliModelSource = (app: Pick<App, "config">): DoubaoCliModelSource => async () => {
+  const [{ allProfiles }, { doubaoCliModels }] = await Promise.all([import("../core/config.ts"), import("./doubao-cli.ts")]);
+  return doubaoCliModels(allProfiles(app.config));
+};
+
+/**
+ * Model IDs and names belong to one token owner and application, including concurrent probes.
+ * Without `doubao:model:read` (the app cannot get it, or the person has not granted it) the list comes from
+ * the Doubao CLI on this machine: its model ids are what the OpenAPI takes as `model_config.model` and it
+ * checks each one's effort against the same lists. Not every CLI id is accepted (its "Auto" and some older
+ * short ids are not), so each is tried with an empty session (no message, no turn; deleted at once) and only
+ * the accepted ones are kept. That costs a create and a delete per model: kept for six hours.
+ */
+export async function doubaoModels(home: string, c: DoubaoCredential, emit: (e: AgentEvent) => void = () => {}, signal?: AbortSignal, cli?: DoubaoCliModelSource): Promise<DoubaoModel[]> {
   const key = credentialKey(home, c);
   const cached = modelCache.get(key);
   if (cached && cached.until > Date.now()) return cached.value;
-  const value = api<{ models: DoubaoModel[] }>(c.token, "GET", "/v1/models", undefined, signal).then(d => d.models).catch(e => {
-    modelCache.delete(key);
+  const fallback = async () => {
+    const none = () => { modelCache.delete(key); reauthorize(emit); return []; };
+    const listed = await cli?.().catch(() => null);
+    if (!listed?.length) return none();
+    const checked = await Promise.all(listed.filter(m => m.id).map(async (m): Promise<DoubaoModel | null> => {
+      try {
+        const d = await api<{ id: string }>(c.token, "POST", "/v1/sessions", { uuid: randomUUID(), name: "omem 检查模型", agent_config: { model_config: { model: m.id } } }, signal);
+        await api(c.token, "DELETE", `/v1/sessions/${d.id}`).catch(() => {});
+      } catch (e) {
+        if ((e as { code?: number }).code === INVALID_PARAM) return null;
+        throw e;
+      }
+      return { id: m.id!, name: m.name, reasoning_efforts: m.efforts, ...(m.defaultEffort ? { default_reasoning_effort: m.defaultEffort } : {}), description: "列表取自本机的豆包命令行" };
+    }));
+    const models = checked.filter((m): m is DoubaoModel => !!m);
+    if (!models.length) return none();
+    modelCache.set(key, { until: Date.now() + 6 * 3600_000, value: Promise.resolve(models) });
+    emit({ type: "status", text: `这个飞书应用读不了豆包的模型列表（doubao:model:read），用本机豆包命令行列出的 ${models.length} 个模型` });
+    return models;
+  };
+  const value = (hasScopes(c, ["doubao:model:read"]) ? api<{ models: DoubaoModel[] }>(c.token, "GET", "/v1/models", undefined, signal).then(d => d.models).catch(e => {
     if (!permissionError(e)) throw e;
-    reauthorize(emit);
-    return [];
+    return fallback();
+  }) : fallback()).catch(e => {
+    modelCache.delete(key);
+    throw e;
   });
   modelCache.set(key, { until: Date.now() + 10 * 60_000, value });
   return value;
 }
+/** `param is invalid`: what the OpenAPI says to a model id (or effort) it does not take. */
+const INVALID_PARAM = 3440001;
 
 /** Local account/app project IDs are configuration-independent and are never pulled to another device. */
 async function doubaoProject(home: string, c: DoubaoCredential, name: string, emit: (e: AgentEvent) => void, signal?: AbortSignal): Promise<string | undefined> {
@@ -418,7 +441,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
     if (!fresh) throw agentRunError("豆包授权已失效，请重新授权豆包云端 AI", "unavailable");
     token = fresh.token;
   };
-  const models = (profile.model && !req.doubaoTurn) || req.probe ? await doubaoModels(ctx.home, credential, emit, signal) : [];
+  const models = (profile.model && !req.doubaoTurn) || req.probe ? await doubaoModels(ctx.home, credential, emit, signal, req.app && doubaoCliModelSource(req.app)) : [];
   if (req.probe) return { text: "", stopReason: "probe", agent: "豆包", probe: {
     agent: "豆包 OpenAPI", modes: [], options: [{ id: "model", category: "model", current: profile.model ?? null, values: models.map(m => m.id) }],
     effortsByModel: Object.fromEntries(models.map(m => [m.id, m.reasoning_efforts])), modelNames: Object.fromEntries(models.map(m => [m.id, m.name])),

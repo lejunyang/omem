@@ -286,6 +286,34 @@ describe("doubao backend", () => {
     await runDoubao(profile, { cwd: app.home, prompt: text, system: "说明" }, () => {}, { home: app.home, app: botApp });
   });
 
+  it.each([true, false])("without doubao:model:read takes the CLI's models the OpenAPI accepts (scope granted=%s)", async granted => {
+    const app = testApp();
+    const calls: string[] = [];
+    setDoubaoFetchForTests(async (url, init) => {
+      const path = new URL(String(url)).pathname, method = init?.method ?? "GET";
+      calls.push(`${method} ${path}`);
+      if (path.endsWith("/v1/models")) return new Response(JSON.stringify({ code: 99991679, msg: "need doubao:model:read" }), { status: 400 });
+      if (method === "POST") {
+        const body = JSON.parse(String(init?.body));
+        expect(body.initial_events).toBeUndefined();
+        return body.agent_config.model_config.model === "9" ? new Response(JSON.stringify({ code: 3440001, msg: "param is invalid" }), { status: 400 }) : ok({ id: `S-${body.agent_config.model_config.model}` });
+      }
+      return ok({});
+    });
+    const scope = DOUBAO_SCOPES.filter(s => granted || s !== "doubao:model:read").join(" ");
+    const c = { token: "u", appId: "app-a", userId: "user-a", scope };
+    const cli = vi.fn(async () => [{ id: "9", name: "Auto", efforts: ["low"] }, { id: "5101", name: "模型 B", efforts: ["low", "max"], defaultEffort: "low" }, { name: "没有 id" }].map(m => ({ efforts: [], ...m })));
+    const events: AgentEvent[] = [];
+    const models = await doubaoModels(app.home, c, e => events.push(e), undefined, cli);
+    expect(models).toEqual([{ id: "5101", name: "模型 B", reasoning_efforts: ["low", "max"], default_reasoning_effort: "low", description: "列表取自本机的豆包命令行" }]);
+    expect(calls.filter(s => s.startsWith("GET"))).toHaveLength(granted ? 1 : 0);
+    expect(calls.filter(s => s.startsWith("POST"))).toHaveLength(2);
+    expect(calls).toContain("DELETE /open-apis/agent/v1/sessions/S-5101");
+    expect(events.some(e => e.type === "status" && e.text.includes("本机豆包命令行"))).toBe(true);
+    // Kept past the ten minutes of a listed result: checking costs a session per model.
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 601_000);
+    try { await doubaoModels(app.home, c, undefined, undefined, cli); expect(cli).toHaveBeenCalledTimes(1); } finally { now.mockRestore(); }
+  });
   it("degrades optional features for old tokens and permission refusals", async () => {
     const app = authorizedApp();
     const events: AgentEvent[] = [];
