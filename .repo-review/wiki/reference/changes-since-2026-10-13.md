@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：PostgreSQL 驱动的可选依赖与配置
+
+`drivers/postgres/` 保存独立清单、公开源锁和正式基线的检测清单，不是 pnpm workspace。选择 PostgreSQL 后，依赖才安装到数据目录；缺包、版本漂移和清单/锁变化都可离线检测。安装走 osdk 的独立目录 exec，失败退回 npm，两条都不执行包脚本。读 `src/core/sql-driver/dependencies.ts` 和 `config.ts`。
+
+数据库选择在 `config.json` 的 `database`，默认 SQLite。密码走环境变量或私有密钥文件，配置里不保存带密码的 URL。PostgreSQL 还在开发，服务不会用它。细节见 `docs/v2/external-services.md` 的“同步驱动怎么选”。
+
 ## 2026-12-06：“原件”改叫“材料”，插件页挪到“系统”下并整理卡片
 
 - **用词**：面向用户和模型的文字里“原件”一律改成“材料”，“读者”改成“用户”（网页、文档站、README、角色说明、技能、工具说明、宿主拼的提示词和测试；`docs/archive` 和本目录的历史变更记录不动）。代码标识符、表名、`src:` 引用格式不变。“没找到”的判定 `NOT_FOUND`（`src/memory/gaps.ts`）两种说法都认。原来同句里“原件”和事项“材料”并列的几处改写过。
