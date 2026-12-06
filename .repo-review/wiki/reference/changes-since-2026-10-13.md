@@ -5,11 +5,12 @@ kind: reference
 updated: 2026-12-06
 ---
 
-## 2026-12-06：独立纯 SQL BM25 原型
+## 2026-12-06：PostgreSQL BM25 两条路线的测量
 
-- **入口**：从 `src/search/postgres-bm25-text-index.ts` 与 `schema/postgres/text-index-bm25.sql` 读起；倒排表保存标题/正文词频，按 SQLite FTS5 公式打分，统计可查询现算或写入维护。
-- **一致性**：写入加入调用方事务，统计行锁保护词频、df 与文档长度；词频按500行分批，长页面支持17,000词；两种统计共 17 项夹具通过，包含完整过滤、回滚、批次重建与原始分数对照。
-- **范围**：仅供 BM25 测量，服务仍用 SQLite，原 PG 后端保持 ts_rank；公开数字与取舍见 `docs/v2/text-index-postgres-report.md` 文末。
+- **入口**：从 `scripts/eval-text-index-bm25.ts` 读起；扩展实例在 `scripts/text-index-pg-bm25.ts`，纯SQL后端在 `src/search/postgres-bm25-text-index.ts`，DDL独立于基线。500行词频分批和双精度打分支持长页面；统计可维护或现算。
+- **质量**：同一T2子集17,086篇/400问，SQL全文69.01%、融合86.48%，pg_textsearch69.02%/86.47%；原PG为55.16%/83.94%。扩展PG17.12独立复验6/400问4.81–6.31秒；结果保留长尾。
+- **成本与建议**：维护统计平均25.05ms、现算413.78ms；容量SQL731.23MiB、扩展204.49MiB、GIN181.86MiB。建议扩展可选并先查慢题；无扩展且开向量保留ts_rank，纯全文质量优先用SQL维护。全部数字、写入、复现和SQLite删除统计差异见 `docs/v2/text-index-postgres-report.md` 文末。
+- **验证**：36文件450通过，三批54.62分钟；源码、安装、模型与临时库仅用于实验并已清理，服务继续SQLite。
 
 ## 2026-12-06：PostgreSQL 全文排序的测量
 
