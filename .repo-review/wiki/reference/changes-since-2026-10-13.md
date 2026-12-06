@@ -8,6 +8,7 @@ updated: 2026-12-06
 ## 2026-12-06：跟进角色不再落到后端的计划模式
 
 - `roles/supervisor.md` 的 `modes` 原是 `[read-only, plan]`，后端（traex）没有只读模式时 `pickMode` 选了 `plan`：跟进在计划模式里先交 `supervise_report`，之后的 `continue_code_run`、`settle_code_task` 都被“已交本轮报告”拒掉，交办停着。改成和其他只读角色一样的 `[read-only, default]`。
+- 同一次排查：长任务的工作轮次或时长用完时，`continue_code_run` 回的是“现在没有待做的修改项”（预算在 `queueRound` 里被拒、原因被吞掉）。`workNote` 在还有待做项时先问 `workBudgetStop`，回“长任务已用完 N 个工作轮次，需要本人加预算”。
 
 ## 2026-12-06：浏览器资料能删、能改名、能设临时；残留锁自动清，运行结束关浏览器
 
