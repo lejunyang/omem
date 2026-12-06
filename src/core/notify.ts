@@ -266,7 +266,8 @@ export function notify(
     ...(replaced ? { replaces: replaced.id } : {}),
     // Updating a card that waited on the owner without saying how it reads now: it is settled (green).
     ...(input.tone ? { tone: input.tone } : replaced && one<{ t: string | null }>(app.db, "select json_extract(context, '$.tone') t from notifications where id = ?", replaced.id)?.t === "warning" ? { tone: "done" as const } : {}),
-    ...(input.entityId ? { entity: input.entity ?? "item", entityId: input.entityId } : {}),
+    // About items but no one item of theirs (a shared line's changes for its people, items/shared-lines.ts): the kind alone, which core/item-push.ts reads.
+    ...(input.entityId ? { entity: input.entity ?? "item", entityId: input.entityId } : input.entity ? { entity: input.entity } : {}),
     ...(input.replyDraft ? { replyDraft: input.replyDraft } : {}),
     ...(input.images?.length ? { images: input.images } : {}),
     ...(input.view ? { view: input.view } : {}),

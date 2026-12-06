@@ -20,6 +20,7 @@ export const CHOICE_KINDS = {
   profile: "复盘提的档案改动要不要（按档案和标题）",
   probe: "助手提议的预查要不要（按名字）",
   skill: "助手自己加或改的技能要不要（按技能名）",
+  "line-join": "自己的一件事项是不是共同的线上的那件事（按线和事项）",
 } as const;
 export type ChoiceKind = keyof typeof CHOICE_KINDS;
 export type Choice = "keep" | "drop" | "later" | "merged";
@@ -38,6 +39,7 @@ export const CHANGED: Record<ChoiceKind, { days: number | null; versioned: boole
   profile: { days: 30, versioned: true, why: "说过不要的档案改动一个月内不再提，内容改了才可以再提" },
   probe: { days: null, versioned: false, why: "说过不要的同名预查不再提" },
   skill: { days: 30, versioned: true, why: "撤回过的技能改动一个月内助手不再自己做，换了内容的改法才可以" },
+  "line-join": { days: null, versioned: false, why: "说过不是同一件事的，这件事项不再自动挂到这条共同的线上" },
 };
 /** “以后再说” waits this long by default. */
 export const LATER_DAYS = 7;

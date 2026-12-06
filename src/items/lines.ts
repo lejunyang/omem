@@ -13,6 +13,7 @@ import { addMaterials } from "./materials.ts";
 import { fingerprint, mayPropose, recordChoice } from "./choices.ts";
 import { byHandRunInput, mayRunRoutine, routineRunInput } from "./member-routine.ts";
 import { setParent } from "./parent.ts";
+import { isShared, personOn, proposeFocus, setPart } from "./people.ts";
 import { clearTentative, isTentative, markTentative, tentativeAmong } from "./tentative.ts";
 import { judgePhase, saveWrapUp } from "./lifecycle.ts";
 import { addItemEvent, getItem, isClosed, upsertItem, type LineNow } from "./store.ts";
@@ -115,6 +116,15 @@ export function submitLineState(app: App, runId: string, input: z.input<typeof l
   const item = lineOfRun(app, runId);
   const evidence = [...a.next.flatMap((n) => n.refs), ...(a.phase?.refs ?? [])].filter((r) => /^(src|mem|msg):/.test(r));
   validateItemRefs(app, evidence, item.userId);
+  // A shared line (items/people.ts): everyone on it reads what is handed in, so it cites only what is kept in its space.
+  const shared = isShared(app, item);
+  if (shared) for (const r of evidence) {
+    const m = /^(src|mem):([A-Za-z0-9_-]+)/.exec(r);
+    const at = !m ? null : (m[1] === "src" ? one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", m[2]) : one<{ space_id: string }>(app.db, "select space_id from memories where id = ?", m[2]))?.space_id;
+    if (m && at !== item.spaceId) throw new HttpError(400, `这是共同的线，线上的人都看得到：只能引用空间 ${item.spaceId} 里的材料和记忆，${r} 不在那里`);
+  }
+  if (a.for_people.length && !shared) throw new HttpError(400, "这条线没有跟进人：不用交 for_people");
+  for (const p of a.for_people) if (!personOn(app, item.id, p.user_id)) throw new HttpError(400, `${p.user_id} 不在这条线上：for_people 只写任务里列出的跟进人`);
   // The wrap-up after the line ended (items/lifecycle.ts): its closing summary, no next steps.
   if ((getRun(app, runId).input as { lineWrapUp?: boolean }).lineWrapUp) {
     if (!a.summary) throw new HttpError(400, "收尾要写 summary：做成了什么、关键决定、上线后数字怎么样、还剩什么");
@@ -150,11 +160,15 @@ export function submitLineState(app: App, runId: string, input: z.input<typeof l
   }
   // Where the look thinks the line is: the host acts only with enough confidence (items/lifecycle.ts).
   const phase = a.phase && !closed ? judgePhase(app, item.id, a.phase, runId) : "";
-  setRunOutput(app, runId, { lineState: { itemId: item.id, next: ids, ...(started.length ? { started } : {}), ...(a.phase ? { phase: { ...a.phase, applied: phase } } : {}) } });
+  // Each person's sentence, kept only when it says something new; a focus proposed only to someone who set none.
+  const parts = a.for_people.filter((p) => setPart(app, item.id, p.user_id, p.text, runId)).map((p) => p.user_id);
+  for (const p of a.for_people) if (p.focus) proposeFocus(app, item.id, p.user_id, p.focus);
+  setRunOutput(app, runId, { lineState: { itemId: item.id, next: ids, ...(started.length ? { started } : {}), ...(a.phase ? { phase: { ...a.phase, applied: phase } } : {}), ...(parts.length ? { parts } : {}) } });
   app.emit({ type: "changed", entity: "item", id: item.id, spaceId: item.spaceId });
   const waiting = ids.length - started.length;
   const said = !ids.length ? "（这次没有下一步）" : `和 ${ids.length} 条下一步（${[started.length ? `${started.length} 条不用本人拍板，已经开始做` : "", waiting ? `${waiting} 条等本人在早上的卡片上定` : ""].filter(Boolean).join("，")}）`;
-  return `已记下「${truncate(item.title, 40)}」的现状${said}。${phase}不用再通知本人，用一句话结束。`;
+  const forThem = a.for_people.length ? `给 ${parts.length} 个跟进人写了新的“和你有关的”${a.for_people.length > parts.length ? `（${a.for_people.length - parts.length} 个和上次一样，没变）` : ""}。` : "";
+  return `已记下「${truncate(item.title, 40)}」的现状${said}。${forThem}${phase}不用再通知本人，用一句话结束。`;
 }
 
 /** The owner's latest 不用 on this line's suggestions: the look reads them so it does not suggest them again. */

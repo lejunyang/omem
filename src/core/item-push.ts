@@ -12,7 +12,8 @@ import { assistOn } from "./member-assist.ts";
  * Which notices: the ones background work on items sends on its own — 整理新材料, the patrol, an item's
  * follow-up and wrap-up, the deadline check, flows (their runs, and the host's notices about an item
  * outside any run, such as a flow's stage card or an item that changed), a line's next step done (its runs
- * go on the lane `line-next:<line>`) and the daily item digest. Not: anything a conversation, a rule, a
+ * go on the lane `line-next:<line>`), the daily item digest, and what a shared line tells its people (its
+ * changes, an item of theirs put on it: items/shared-lines.ts). Not: anything a conversation, a rule, a
  * delegation or 有人找你 sends, questions and approval cards (`askId`), or a reminder at the time the person
  * set (`scheduled`).
  */
