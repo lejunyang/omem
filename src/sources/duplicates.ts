@@ -104,7 +104,7 @@ function mergePair(app: App, p: Pick<DuplicatePair, "docx" | "wiki">, reason = "
       continue;
     }
     const stale = n.line_start !== null && !lines;
-    run(app.db, "update source_notes set source_id = ?, line_start = ?, line_end = ?, quote = ?, quote_hash = ?, stale_at = case when ? then ? else stale_at end where id = ?",
+    run(app.db, "update source_notes set source_id = ?, line_start = ?, line_end = ?, quote = ?, quote_hash = ?, stale_at = case when ? <> 0 then ? else stale_at end where id = ?",
       p.wiki.id, lines?.lineStart ?? n.line_start, lines?.lineEnd ?? n.line_end, quote, hash, stale ? 1 : 0, now(), n.id);
     notes.push({ id: n.id, from: [n.line_start, n.line_end], to: lines ? [lines.lineStart, lines.lineEnd] : null, ...(stale ? { stale: true } : {}) });
   }
