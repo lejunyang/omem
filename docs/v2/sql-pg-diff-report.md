@@ -220,7 +220,9 @@ select id,kind,owner_id,parent_id,json_extract(settings,'$.mirror') is not null 
 
 ## 范围与后续
 
-普通表导入跳过 FTS 与触发器写入的表，关联查询也列范围外。URL 应用函数、当前时间/随机函数、SQLite 元数据和非基线夹具另列。写操作下一版按测试用例分段：段前双库同快照，按调用次序执行写，比较变化数和约束类别；段后核对所有受影响普通表及序列，再恢复下一段快照。FTS 和派生表待统一能力后纳入。
+普通表导入跳过 FTS 与触发器写入的表，关联查询也列范围外。URL 应用函数、当前时间/随机函数和 SQLite 元数据另列。快照中的非基线表不导入；回放返回 missing-table（42P01）时列范围外，原因保留 PostgreSQL 给出的表名和错误文本。快照缺基线表等导入失败使该快照的读调用列范围外，原因保留完整原始错误。
+
+写操作下一版按测试用例分段：段前双库同快照，按调用次序执行写，比较变化数和约束类别；段后核对所有受影响普通表及序列，再恢复下一段快照。FTS 和派生表待统一能力后纳入。
 
 ## 验收记录（2026-12-06，Asia/Shanghai）
 
@@ -243,4 +245,24 @@ npx vitest run test/sql-dialect.test.ts test/sql-pg-check.test.ts test/sql-recor
 npx vitest run test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2
 OMEM_SQL_RECORD=<系统临时文件> npx vitest run test/db-entry.test.ts test/miss-scout.test.ts test/pending.test.ts test/sql-source-equivalence.test.ts test/sql-record-check.test.ts test/sql-record-coverage.test.ts test/sql-dynamic-coverage.test.ts test/sql-dynamic-navigation.test.ts test/sql-dynamic-read-gaps.test.ts test/sql-dynamic-read-lists.test.ts --maxWorkers=2
 OMEM_SQL_RECORD=<系统临时文件> npx vitest run test/sql-dynamic-coverage.test.ts --maxWorkers=2
+```
+
+### 非基线夹具分类修正复验（T5）
+
+自建表读回放收到 missing-table（42P01）时归为范围外，原因保留表名；快照缺基线表保留原始导入错误。两条新增回归使用 SQLite 临时库与 PostgreSQL 返回桩，不依赖 PostgreSQL。同名 CTE 正常比较，缺列错误仍计 PG 报错。
+
+| 检查 | 结果 |
+| --- | --- |
+| `npm run typecheck`、`npm run build` | 均通过 |
+| 下列 SQL/入口九文件批次 | 146 通过、0 失败、0 跳过（含两条新增夹具回归） |
+| 下列共同回归六文件批次 | 79 通过、0 失败、0 跳过 |
+| `node scripts/sql-inventory.ts --check` | 通过，5,587 执行点：静态 4,955、动态 632、连接 4 |
+| `node scripts/sql-pg-check.ts --json <系统临时目录>/pg-check.json` | 13.7 秒；4,529 编译通过，语义提醒 1,036，PG 报错 0 |
+| `node scripts/sql-pg-diff.ts --json <系统临时目录>/diff.json` | 四文件 68 用例通过、0 失败、0 跳过；89.4 秒，58 快照、98 条不同读 SQL、1,378 次范围内回放；相同 790、类型表示 28、不同 560、PG 报错 0、另有范围外 58 |
+
+JSON 输出路径用系统临时目录占位。测试按以下原参数分批运行；没有重跑全量测试。
+
+```sh
+npx vitest run test/sql-dialect.test.ts test/sql-pg-check.test.ts test/sql-record-check.test.ts test/sql-source-equivalence.test.ts test/sql-inventory.test.ts test/db-entry.test.ts test/sql-pg-diff.test.ts test/sql-pg-diff-cases.test.ts test/db-entry-transactions.test.ts --maxWorkers=2
+npx vitest run test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2
 ```
