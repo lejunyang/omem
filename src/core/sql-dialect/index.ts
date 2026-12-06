@@ -379,6 +379,17 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     for (let i = 0; i < p.length; i++) {
       const numeric = p[i].kind === 'number' || p[i].kind === 'punctuation' && /^(?:omem_compat\.json_valid\(|coalesce\(.*(?:json_numeric\(|::integer))/s.test(p[i].text.trim());
       if (!numeric) continue;
+      let nested=0,inFunction=false;
+      for(let n=i-1;n>=0;n--) {
+        if(p[n].text===')')nested++;
+        else if(p[n].text==='(') {
+          if(nested){nested--;continue;}
+          const before=word(p[n-1]);
+          if(before&&!['select','where','having','on','when','and','or','not','exists','as','in'].includes(before)){inFunction=true;break;}
+          if(before)break;
+        }
+      }
+      if(inFunction)continue;
       let left = i - 1, right = i + 1;
       while (p[left]?.text === "(") left--;
       while (p[right]?.text === ")") right++;
