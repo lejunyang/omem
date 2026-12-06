@@ -32,10 +32,10 @@ updated: 2026-12-07
 - **页面样式**：输入框和文本框加上公共的 `input` / `textarea` 类，快捷词改成普通小按钮；“把发送人也拉进群”去掉了机器人自己（`source` 返回 `botOpenId`，服务端建群时同样跳过）。
 - **运行页**：“后端或模型”筛选的模型行用 `modelLabel`，方舟接入点 `ep-…` 显示背后的模型名，接入点 id 留在提示里（`web/src/views/Runs.vue`）。
 
-## 2026-12-07：Agent 跑命令时可以安静更久
+## 2026-12-07：Agent 跑命令没有输出时，看它的进程在不在干活
 
 - 编码 Agent 前台跑完整构建、装工具链这类命令时常常十几分钟不输出，之前一到 `idleTimeoutMs`（默认 600 秒）就以“卡在工具调用…”停掉，osdk 的交办连着丢了几轮。
-- `src/agents/acp.ts`：正在进行的工具调用是 `execute` 时，超过 `idleTimeoutMs` 先发一条状态“还在等它”，再等到 `commandIdleTimeoutMs`（后端档案的新字段，默认 30 分钟，`COMMAND_IDLE_MS`）才停；中间有任何活动就回到普通的空闲预算。其他工具调用不变。测试 `test/stall.test.ts`（假 Agent 加了 `FAKE_STALL=slow-command`）。
+- `src/agents/acp.ts`：正在进行的工具调用是 `execute` 时，超过 `idleTimeoutMs` 后去看这条命令起的子进程（`src/agents/command-activity.ts`：从 Agent 进程 `child.pid` 往下找、只算工具调用开始之后起的进程，排除 Agent 自己、沙箱包装和更早起的 MCP 服务；看 `/proc` 的 CPU 时间和 `rchar` / `wchar`，出现新进程也算），每分钟一次：在干活就接着等，最多 `commandIdleTimeoutMs`（后端档案的新字段，默认 2 小时）；没有动静（命令卡住，或 Agent 在等自己的审批）就停，比原来只多等一分钟。读不到进程信息的平台（非 Linux）固定等到 30 分钟。中间有任何活动就回到普通的空闲预算。其他工具调用不变。测试 `test/stall.test.ts`（假 Agent 加了 `FAKE_STALL=slow-command`，探测可注入）、`test/command-activity.test.ts`（假的 `/proc`）。
 
 ## 2026-12-06：已开始的流程可以换某一段的 AI
 
