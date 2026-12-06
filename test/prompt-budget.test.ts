@@ -26,7 +26,8 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
   // The item-follow role now classifies actual next steps and records their completion conditions.
   // 实测 2026-12-02：输入分整理结果和原始行两节、整理说错了先读材料再修订之后。
   // 实测 2026-12-03：item-keeper 并进来以后（共同的“怎么读材料”、对着本人和团队在做的事判断），item-follow 场景。
-"item-follow": ["item-follow", 4630, 6583, 2228, 4076],
+  // 实测 2026-12-07：同一个群的几件事项合在一轮跟进（“也跟着……的其他事项”一句）之后。
+"item-follow": ["item-follow", 4630, 6667, 2228, 4153],
   // 实测：加上三种下一步的分法，以及本人自己做的阶段由对账认结果之后。
 "flow-reconcile": ["flow-reconcile", 6349, 6296, 3669, 3616],
   // Mid-round branch sync: the assistant passes `sync` and waits on the round, the coder calls sync_branch.
@@ -56,7 +57,8 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
   // 这里按全部工具量；一批里没有待判断的材料时这两个工具不给，两节不出现（下面单独量）。
   // 同日：画像一节改成照抄任务里的 subject、works_on 带事项、同一方面修订不并排、记错过的别再犯之后再量。
   // 实测 2026-12-05：去掉 forget、加 nominate_distill 和“发现缺的或过时的就提名”之后。
-"ingest": ["ingest", 13776, 13632, 5849, 5796],
+  // 实测 2026-12-07：一份材料替几个人读（“这次整理也替下面这些人读”一句）之后。
+"ingest": ["ingest", 13866, 13722, 5984, 5931],
   // 实测 2026-11-29：加了成员个人空间里的文档怎么归（member / allowed / stay）之后。
   // 实测 2026-12-02：旁证多了群画像（chatProfile）之后。
   // 实测 2026-12-03：判断标准移进共同说明（和整理共用一段），角色只写交到这里的是哪几种之后。
@@ -190,7 +192,7 @@ it("bounds standing instructions for a fixed space, skill library and four lesso
       const prep = prepareRun(app, { actor: { role: "ingest" }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "ingest" }, denyTools: ["classify_source", "list_spaces"] });
       revokeToolToken(prep.token);
       expect(prep.system).not.toContain("判断材料归哪个空间");
-      checkBudget(prep, 12178 + (transport === "doubao-cli" ? 39 : 0), "ingest");
+      checkBudget(prep, 12332 + (transport === "doubao-cli" ? 39 : 0), "ingest");
       // With them, every tool of a 整理 run is still listed directly (tool-help.ts DIRECT_ALL), none behind omem_call.
       const judging = prepareRun(app, { actor: { role: "ingest" }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "ingest" } });
       revokeToolToken(judging.token);

@@ -33,8 +33,11 @@ describe("agent stalls and provider queue", () => {
   }, 20_000);
 
   it("names the tool call a turn went silent in, and does not set the backend aside for it", async () => {
-    const err = await runAcp(fake({ FAKE_STALL: "tool" }, 4000), { cwd: process.cwd(), prompt: "hi" }, () => {}).catch((e) => e);
-    expect(String(err.message)).toMatch(/卡在工具调用「npx vitest run」上/);
+    const events: AgentEvent[] = [];
+    const err = await runAcp({ ...fake({ FAKE_STALL: "tool" }, 3000), commandIdleTimeoutMs: 6000 }, { cwd: process.cwd(), prompt: "hi" }, (e) => events.push(e)).catch((e) => e);
+    // A command gets the longer budget, said once, before the turn is given up.
+    expect(String(err.message)).toMatch(/卡在工具调用「npx vitest run」上，超过 6 秒/);
+    expect(events.some((e) => e.type === "status" && /还在等它/.test(e.text))).toBe(true);
     expect(isRetryableAgentError(err)).toBe(false);
     // Another backend still takes the run over; the others keep this one.
     expect(isBackendDown(err)).toBe(true);
@@ -47,6 +50,14 @@ describe("agent stalls and provider queue", () => {
     expect(downReason(app, fake({}))).toMatch(/没有任何活动/);
     app.db.close();
   }, 20_000);
+
+  it("lets a command run silent past the idle budget, but not a silent read", async () => {
+    const slow = { ...fake({ FAKE_STALL: "slow-command", FAKE_TOOL_MS: "5000" }, 3000), commandIdleTimeoutMs: 15_000 };
+    const r = await runAcp(slow, { cwd: process.cwd(), prompt: "hi" }, () => {});
+    expect(r.text).toContain("构建完了");
+    const read = await runAcp({ ...slow, env: { ...slow.env, FAKE_TOOL_KIND: "read" } }, { cwd: process.cwd(), prompt: "hi" }, () => {}).catch((e) => e);
+    expect(String((read as Error).message)).toMatch(/卡在工具调用「cargo build --release」上，超过 3 秒/);
+  }, 40_000);
 
   it("gives the highest efforts more silence before a turn counts as stalled", async () => {
     expect([undefined, "high", "xhigh", "XHigh", "max"].map(effort => idleTimeoutFor({ idleTimeoutMs: 600_000, effort }))).toEqual([600_000, 600_000, 1_200_000, 1_200_000, 1_800_000]);

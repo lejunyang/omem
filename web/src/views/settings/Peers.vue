@@ -6,6 +6,7 @@ import { useSettings } from "./ctx";
 import AcceptWorkSettings from "../../components/AcceptWorkSettings.vue";
 import FederationSettings from "../../components/FederationSettings.vue";
 import MonoLine from "../../components/MonoLine.vue";
+import NodeModeSettings from "../../components/NodeModeSettings.vue";
 import PeerSettings from "../../components/PeerSettings.vue";
 import SetCard from "../../components/SetCard.vue";
 import SetRow from "../../components/SetRow.vue";
@@ -39,6 +40,7 @@ async function installDesktop() {
         <input class="input mono" aria-label="网页地址" :value="config.webUrl ?? ''" placeholder="如 http://192.0.2.10:4317，或反向代理的地址" @change="saveConfig({ webUrl: ($event.target as HTMLInputElement).value.trim() }, '已保存网页地址')" />
       </SetRow>
     </SetCard>
+    <NodeModeSettings />
     <PeerSettings />
     <AcceptWorkSettings />
     <FederationSettings />
