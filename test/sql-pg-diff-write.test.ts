@@ -111,9 +111,10 @@ describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实
     expect(results.find(r=>r.sql==='commit')).toMatchObject({category:'different',reason:'COMMIT 实际回滚',sqlite:{preview:[{command:'COMMIT'}]},postgres:{preview:[{command:'ROLLBACK'}]}});
   });
   it('冲突忽略和 UPSERT 更新保留连接历史，零行也比较行号',async()=>{
-    const results=await replay([call("insert into things values(9,'new')"),call("insert or ignore into things values(1,'ignored')"),call("insert into things values(1,'updated') on conflict(id) do update set label=excluded.label")],"create table things(id integer primary key,label text)","insert into things values(1,'old')");
-    expect(results.filter(r=>r.phase==='call').map(r=>r.category)).toEqual(['same','same','same']);
-    expect(results.filter(r=>r.phase==='call').at(-1)?.postgres?.preview).toEqual([{changes:1,lastInsertRowid:9}]);
+    const results=await replay([call("insert or ignore into things values(1,'first')"),call("insert into things values(9,'new')"),call("insert or ignore into things values(1,'ignored')"),call("insert into things values(1,'updated') on conflict(id) do update set label=excluded.label"),call('begin','exec'),call("insert into things values(10,'rolled back')"),call('rollback','exec'),call("insert or ignore into things values(1,'after rollback')")],"create table things(id integer primary key,label text)","insert into things values(1,'old')");
+    expect(results.filter(r=>r.phase==='call').every(r=>r.category==='same')).toBe(true);
+    expect(results.filter(r=>r.phase==='call')[0].postgres?.preview).toEqual([{changes:0,lastInsertRowid:0}]);
+    expect(results.filter(r=>r.phase==='call').at(-1)?.postgres?.preview).toEqual([{changes:0,lastInsertRowid:10}]);
   });
   it('段后比较包含外键级联影响的普通表，不扫描未碰过的表',async()=>{
     const results=await replay([call('delete from parents where id=1')],
