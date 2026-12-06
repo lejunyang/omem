@@ -7,7 +7,7 @@ import { sqliteErrorKind, type SqlInvocation } from '../src/core/sql-record.ts';
 import { summarizeRows } from '../src/core/sql-values.ts';
 import { findPostgres, withPostgres, installSchema } from '../scripts/sql-pg-check.ts';
 import { inspectSchema } from '../scripts/sql-pg-schema.ts';
-import { diffWriteSegments, nextSqliteRowid, syncDefaultColumns, redactDiffResults, derivedTables } from '../scripts/sql-pg-diff.ts';
+import { diffWriteSegments, nextSqliteRowid, syncDefaultColumns, redactDiffResults, derivedTables, affectedTables } from '../scripts/sql-pg-diff.ts';
 import type { SqlSegment } from '../scripts/sql-pg-diff-capture.ts';
 function call(sql:string,method:SqlInvocation['method']='run',params:SqlInvocation['params']=[],error?:string):SqlInvocation {
   return {kind:'call',database:'fixture',sql,method,entry:method==='get'?'one':method==='iterate'?'iterate':method,params,frames:[],result:method==='run'?{changes:0}:summarizeRows([]),...(error?{error}:{})};
@@ -94,10 +94,11 @@ describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实
     ],'create table things(id integer primary key,label text,data blob)');
     expect(results.every(r=>r.category==='same')).toBe(true);
   });
-  it('范围外写使当前段停止比较，下一段从快照恢复',async()=>{
+  it('范围外结构只影响对应表，其他写仍比较，下一段从快照恢复',async()=>{
     const results=await replay([call('create table extra(id integer)','exec'),call("insert into things values(1,'skipped')")],
       'create table things(id integer primary key,label text)','',undefined,[call("insert into things(label) values('next')")]);
-    expect(results.filter(r=>r.segment===0).every(r=>r.category==='out-of-scope')).toBe(true);
+    expect(results.find(r=>r.segment===0&&r.sql.startsWith('create'))?.category).toBe('out-of-scope');
+    expect(results.find(r=>r.segment===0&&r.sql.startsWith('insert'))?.category).toBe('same');
     expect(results.filter(r=>r.segment===1).every(r=>r.category==='same')).toBe(true);
   });
   it('事务中约束失败、回滚和下一段状态按各库真实语义比较',async()=>{
@@ -112,6 +113,14 @@ describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实
     expect(results.filter(r=>r.phase==='table').map(r=>r.table).sort()).toEqual(['children','parents']);
     expect(results.filter(r=>r.phase==='table').every(r=>r.category==='same')).toBe(true);
   });
+});
+it('范围传播覆盖触发器级联和依赖视图，保留不相关表',()=>{
+  const db=openSqliteFile(':memory:');
+  try {
+    exec(db,'create table root(id integer primary key);create table child(id integer primary key,parent integer references root(id) on delete cascade);create table derived(id integer);create table untouched(id integer);create trigger mirror after insert on child begin insert into derived values(new.id);end;create view visible as select * from derived');
+    const names=affectedTables(inspectSchema(db),['root']);
+    expect([...names].sort()).toEqual(['child','derived','root','visible']);
+  }finally{db.close();}
 });
 it('约束类别使用扩展错误码，错误正文不会进入录制结果',()=>{
   const db=openSqliteFile(':memory:');
