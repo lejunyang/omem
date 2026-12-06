@@ -1,373 +1,718 @@
-# PostgreSQL 第五轮读写差分判定
+# PostgreSQL 同数据读写差分回归
 
-2026-12-06，PostgreSQL 16.16。离线翻译与参考回放继续独立于服务执行路径。原报告保留的计数在下表对照；本轮按不同SQL复录、定位根因与复验。驱动和SQLite检索/触发器运行路径不在本轮接入。
+2026-12-06；20 个测试文件，258 个段，录制及双库回放合计 832.4 秒。每批两个 worker，批间停 3 秒；只使用隔离测试数据。
 
-## 第四轮与第五轮对照
+读查询在每段结束快照上重新执行，用于和第三轮的同数据只读结果对照。写差分从每段开始快照的副本执行全部录制调用，保留事务顺序、影响行、RETURNING 和约束类别；段后比较碰过的普通表、级联受影响表及实际下一自增值。
 
-| 口径 | 第四轮 | 第五轮 |
-| --- | ---: | ---: |
-| 测试文件/段 | 17/216 | 20/258 |
-| 终态读调用（范围内） | 19519 | 26703 |
-| 终态读：一样 | 18895 | 25535 |
-| 终态读：类型表示不同 | 597 | 1165 |
-| 终态读：已知且不影响 | 0 | 3 |
-| 终态读：不同 | 3 | 0 |
-| 终态读：PG错误 | 24 | 0 |
-| 终态读：范围外 | 314 | 424 |
-| 写DML：一样 | 3771 | 5747 |
-| 写DML：类型表示不同 | 0 | 0 |
-| 写DML：已知且不影响 | 0 | 132 |
-| 写DML：不同 | 177 | 83 |
-| 写DML：PG错误 | 7 | 0 |
-| 写DML：范围外 | 1002 | 455 |
+## 第三轮与第四轮的读查询对照
 
-初次修改前复录的前四批成功，末批因假ACP socket路径过长失败；已缩短临时目录嵌套。可直接对照的四批、按表传播同一录制的恢复量和全部六批分别列出，不把失败批合进统计。原四轮逐调用绑定记录按要求已删除，292/53/6等旧总量保留作历史口径；逐SQL根因通过本轮同模块重录核对。旧46次“约束类别不同”来自PG recursive-cte/type-mismatch及其25P02后继，SQLite并未触发约束；原分类把单边执行错误也放进这一栏，不能按46次真实约束冲突解读。
-
-## 按表传播的范围
-
-| 样本 | 调用总数 | 范围内 | 范围外 |
+| 类别 | 第三轮调用 | 第四轮调用 | 第四轮不同 SQL |
 | --- | ---: | ---: | ---: |
-| 修改前四批 | 25591 | 21383 | 4208 |
-| 修改后相同四批 | 25591 | 23129 | 2462 |
-| 全部六批 | 37368 | 33781 | 3587 |
+| 结果一样 | 790 | 25538 | 1040 |
+| 类型表示不同 | 28 | 1165 | 35 |
+| 已知且不影响 | 0 | 3 | 1 |
+| 结果不同 | 560 | 0 | 0 |
+| PG 错误 | 0 | 0 | 0 |
+| 范围外 | 58 | 424 | 148 |
 
-同一份最终录制中，旧整段规则会额外排除 6317 次当前范围内调用。传播含触发器目标、外键CASCADE/SET NULL/SET DEFAULT和依赖视图。SQLite侧仍执行范围外写，只有被污染的表继续列范围外。
+第三轮 98 条范围内不同读 SQL、1,378 次回放；第四轮 1066 条、26706 次。第三轮不同包含列形状 557 次和 JSON 值 3 次；第四轮的差异原因如下，类型表示继续单列。
 
-## 清理入口的目录等价
+## 分批实测
 
-`src/core/spaces.ts:278` 的spaceContent枚举表后筛选space_id，并跳过SPACE_BOOKKEEPING，只统计目标空间内容。deleteSpace在内容非空时拒绝删除，并不按清单逐表删数据。SQLite多的21张内部/FTS影子表没有space_id，过滤后结果相同。
+| 批 | 文件 | 段 | 秒 | 读回放 | 写调用 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | `test/miss-scout.test.ts`、`test/pending.test.ts`、`test/rules.test.ts`、`test/sql-pg-diff-cases.test.ts`、`test/sql-pg-semantic-cases.test.ts` | 64 | 161.4 | 1429 | 735 |
+| 2 | `test/sql-dynamic-read-gaps.test.ts`、`test/sql-dynamic-read-lists.test.ts`、`test/sql-dynamic-navigation.test.ts` | 17 | 57.6 | 365 | 112 |
+| 3 | `test/long-tasks.test.ts`、`test/reply-outcomes.test.ts`、`test/flow-signals.test.ts`、`test/learning-digest.test.ts` | 48 | 251.3 | 12033 | 2570 |
+| 4 | `test/mocks-store.test.ts`、`test/credentials.test.ts` | 64 | 150.3 | 4338 | 1249 |
+| 5 | `test/profiles.test.ts`、`test/spaces.test.ts`、`test/users.test.ts` | 23 | 82.5 | 1573 | 283 |
+| 6 | `test/source-duplicates.test.ts`、`test/progress.test.ts`、`test/supervisor.test.ts` | 42 | 129.3 | 6968 | 1460 |
 
-PostgreSQL等价目录查询只列当前schema的普通表与分区表，随后沿用space_id和账务表过滤：
+## 语义提醒规则覆盖
+
+完整静态检查有 1036 个语义复核执行点。按规则列出实际回放的不同原 SQL；执行点与 SQL 不是同一口径，规则可重叠，同一 SQL 在不同参数下也可分别落入一致、类型、不同或错误。应用 SQL 与边界夹具分别计数，不能把夹具数当作应用执行点覆盖率。
+
+| 规则 | 静态执行点 | 读 SQL | 写 SQL | 应用 SQL | 夹具 SQL | 一样 SQL | 不同 SQL | 类型 SQL | PG 错误 SQL |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| boolean-arithmetic | 0 | 12 | 0 | 9 | 3 | 12 | 0 | 0 | 0 |
+| char | 0 | 6 | 0 | 3 | 3 | 6 | 0 | 0 | 0 |
+| coalesce-types | 0 | 104 | 21 | 122 | 3 | 123 | 0 | 6 | 0 |
+| concat | 0 | 10 | 4 | 9 | 5 | 14 | 0 | 1 | 0 |
+| cross-join-on | 0 | 15 | 0 | 12 | 3 | 15 | 0 | 2 | 0 |
+| date | 0 | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 |
+| datetime | 0 | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 |
+| division | 0 | 4 | 0 | 1 | 3 | 4 | 0 | 0 | 0 |
+| glob | 0 | 9 | 0 | 6 | 3 | 9 | 0 | 0 | 0 |
+| group-concat | 0 | 6 | 0 | 3 | 3 | 6 | 0 | 0 | 0 |
+| ifnull | 0 | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 |
+| insert-ignore | 0 | 0 | 14 | 11 | 4 | 12 | 0 | 0 | 0 |
+| insert-replace | 0 | 0 | 7 | 4 | 3 | 4 | 0 | 0 | 0 |
+| instr | 0 | 10 | 1 | 8 | 3 | 11 | 0 | 0 | 0 |
+| integer-predicate | 0 | 38 | 0 | 35 | 3 | 37 | 0 | 5 | 0 |
+| is-value | 0 | 12 | 1 | 10 | 3 | 10 | 0 | 3 | 0 |
+| json | 0 | 4 | 4 | 5 | 3 | 8 | 0 | 0 | 0 |
+| json_array | 0 | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 |
+| json_array_length | 0 | 24 | 0 | 21 | 3 | 23 | 0 | 3 | 0 |
+| json_each | 0 | 90 | 2 | 85 | 7 | 87 | 0 | 11 | 0 |
+| json_extract | 0 | 182 | 8 | 173 | 17 | 177 | 0 | 21 | 0 |
+| json_group_array | 0 | 6 | 1 | 2 | 5 | 7 | 0 | 0 | 0 |
+| json_group_object | 0 | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 |
+| json_insert | 0 | 3 | 2 | 2 | 3 | 5 | 0 | 0 | 0 |
+| json_object | 0 | 7 | 2 | 2 | 7 | 9 | 0 | 0 | 0 |
+| json_patch | 0 | 3 | 2 | 2 | 3 | 5 | 0 | 0 | 0 |
+| json_remove | 0 | 3 | 4 | 4 | 3 | 7 | 0 | 0 | 0 |
+| json_set | 0 | 3 | 8 | 7 | 4 | 11 | 0 | 0 | 0 |
+| json_type | 0 | 9 | 0 | 6 | 3 | 9 | 0 | 1 | 0 |
+| json_valid | 0 | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 |
+| json-arrow | 0 | 3 | 0 | 0 | 3 | 0 | 0 | 3 | 0 |
+| json-each-number | 0 | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 |
+| json-numeric | 0 | 16 | 0 | 12 | 4 | 13 | 0 | 3 | 0 |
+| json-numeric-is | 0 | 9 | 0 | 6 | 3 | 6 | 0 | 3 | 0 |
+| json-parameter | 0 | 6 | 7 | 5 | 8 | 13 | 0 | 0 | 0 |
+| julianday | 0 | 5 | 0 | 2 | 3 | 5 | 0 | 0 | 0 |
+| miss_knowledge_query | 0 | 1 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
+| nocase | 0 | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 |
+| recursive-terms | 0 | 17 | 2 | 17 | 2 | 19 | 0 | 2 | 0 |
+| rowid | 0 | 129 | 1 | 128 | 2 | 130 | 0 | 0 | 0 |
+| scalar-minmax | 0 | 5 | 1 | 3 | 3 | 6 | 0 | 0 | 0 |
+| sqlite-catalogue | 0 | 7 | 0 | 4 | 3 | 6 | 0 | 0 | 0 |
+| strftime | 0 | 7 | 0 | 4 | 3 | 7 | 0 | 0 | 0 |
+| typeof | 0 | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 |
+| unary-plus | 0 | 11 | 0 | 11 | 0 | 11 | 0 | 2 | 0 |
+| unixepoch | 0 | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 |
+| update-ignore | 0 | 0 | 22 | 22 | 0 | 22 | 0 | 0 | 0 |
+
+## 读查询差异与范围
+
+| 原因 | 调用 | 不同 SQL |
+| --- | ---: | ---: |
+| SQLite 回读/参数编码失败：Error: no such table: r.archive_rules | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.asks | 2 | 2 |
+| SQLite 回读/参数编码失败：Error: no such table: r.attention_rules | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.card_interactions | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.card_reviews | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.cards | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.chat_settings | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.cite_anchors | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.code_checkpoints | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.code_tasks | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.conversations | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.data_queries | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.design_revisions | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.designs | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.digest_done | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.digest_jobs | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.distill_leads | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.distill_nominations | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.feedback | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.file_variants | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.flow_gate_grants | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.flow_objects | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.handled_messages | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.identities | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.item_changes | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.item_chat_follow | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.item_checks | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.item_events | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.item_flow_reviews | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.item_flow_rounds | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.item_flows | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.item_materials | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.item_next | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.item_repairs | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.item_stage_log | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.item_stages | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.item_update_proposals | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.items | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.lark_messages | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.lark_people | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.lark_sent | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.learn_goals | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.listen_contexts | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.listen_problems | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.long_tasks | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.member_capability_overrides | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.memories | 2 | 2 |
+| SQLite 回读/参数编码失败：Error: no such table: r.memory_folders | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.memory_recalls | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.memory_rejections | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.messages | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.metric_points | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.metrics | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.mock_set_revisions | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.mock_sets | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.notifications | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.owner_choices | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.page_corrections | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.plugin_blocks | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.plugin_records | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.profile_facts | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.profile_proposals | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.replay_effects | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.replays | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.reply_outcomes | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.reply_samples | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.reply_tasks | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.repo_lessons | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.req_links | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.req_nodes | 2 | 2 |
+| SQLite 回读/参数编码失败：Error: no such table: r.req_status | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.req_versions | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.review_findings | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.reviews | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.roles | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.rule_firings | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.rule_handled | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.rules | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.run_events | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.run_scope | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.runs | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.schedules | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.shadow_writes | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.source_aliases | 2 | 2 |
+| SQLite 回读/参数编码失败：Error: no such table: r.source_cites | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.source_findings | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.source_locations | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.source_moves | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.source_node_levels | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.source_notes | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.source_routes | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.space_members | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.space_relation_declines | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.space_relations | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.spaces | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.stored_file_uploads | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.study_directions | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.study_findings | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.study_pushes | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.study_scopes | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.study_trials | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.task_types | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.ui_pages | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.ui_views | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.users | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.voice_sessions | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.wiki_coverage_tries | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.wiki_node_homes | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.wiki_nodes | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.wiki_questions | 1 | 1 |
+| SQLite 回读/参数编码失败：Error: no such table: r.wiki_spaces | 1 | 1 |
+| SQLite 文件元数据 | 1 | 1 |
+| missing-table: relation "main.spaces" does not exist | 1 | 1 |
+| spaceContent 逐表检查 space_id；这21张 FTS/影子/内部表没有该列，不进入内容统计 | 3 | 1 |
+| type-only | 1165 | 35 |
+| 全文检索/触发器维护表 | 174 | 27 |
+| 快照导入失败：Error: no such table: agent_hosts | 132 | 3 |
+| 数据库当前时间/随机值 | 1 | 1 |
+
+## 写操作差分（第一版）
+
+以下只统计 INSERT/UPDATE/DELETE，包含冲突写和 RETURNING；事务命令、按序读调用、段后表和序列在后面的阶段表单列。
+
+| 写结果 | 调用 | 不同 SQL |
+| --- | ---: | ---: |
+| 结果一样 | 5739 | 374 |
+| 类型表示不同 | 0 | 0 |
+| 已知且不影响 | 132 | 22 |
+| 结果不同 | 83 | 1 |
+| PG 错误 | 0 | 0 |
+| 范围外 | 455 | 212 |
+
+| 写差异维度 | 调用 | 不同 SQL |
+| --- | ---: | ---: |
+| 影响行相同，INSERT 返回 rowid 不同 | 83 | 1 |
+
+SQLite 主表保留触发器；PG 未安装这些触发器，派生表仍范围外。逐调用的触发器标记保存在统计里，下面按主表汇总。
+
+| 主表 | 原触发器 | 录制写调用 |
+| --- | --- | ---: |
+| asks | asks_sync_insert、asks_sync_update | 65 |
+| chat_settings | chat_settings_sync_insert、chat_settings_sync_update | 2 |
+| chunks | vector_log_delete、vector_log_insert、vector_log_update | 190 |
+| code_tasks | code_task_reassigned、code_tasks_sync_insert、code_tasks_sync_update | 55 |
+| digest_done | digest_done_sync_insert、digest_done_sync_update | 2 |
+| item_changes | situation_item_change、situation_item_change_added | 44 |
+| item_events | item_events_sync_insert、item_events_sync_update、situation_item_event | 288 |
+| item_materials | item_materials_sync_insert、item_materials_sync_update | 31 |
+| item_update_proposals | item_update_proposals_sync_insert、item_update_proposals_sync_update | 2 |
+| lark_messages | file_refs_lark_messages_delete、file_refs_lark_messages_insert、file_refs_lark_messages_update、lark_messages_sync_insert、lark_messages_sync_update、situation_human_insert | 39 |
+| memories | asks_memories_delete、asks_memories_insert、asks_memories_update、change_memory_insert、change_memory_update | 7 |
+| memory_recalls | memory_recalls_sync_insert、memory_recalls_sync_update | 1 |
+| messages | file_refs_messages_delete、file_refs_messages_insert、file_refs_messages_update | 167 |
+| mock_set_revisions | mock_revisions_trim | 57 |
+| mock_sets | mock_sites_insert、mock_sites_update | 58 |
+| pages | asks_pages_delete、asks_pages_insert、asks_pages_update、change_page_delete、change_page_insert、change_page_update、pages_created_at | 4 |
+| profile_proposals | profile_proposals_sync_insert、profile_proposals_sync_update | 9 |
+| review_findings | review_findings_sync_insert、review_findings_sync_update | 6 |
+| reviews | reviews_sync_insert、reviews_sync_update | 23 |
+| rule_firings | rule_firings_sync_insert、rule_firings_sync_update | 26 |
+| run_events | file_refs_run_events_delete、file_refs_run_events_insert、file_refs_run_events_update | 63 |
+| runs | credential_grant_end | 758 |
+| search_log | search_log_seen | 139 |
+| source_locations | source_locations_sync_insert、source_locations_sync_update | 29 |
+| source_moves | source_moves_sync_insert、source_moves_sync_update | 2 |
+| source_notes | source_notes_sync_insert、source_notes_sync_update | 2 |
+| source_routes | source_routes_sync_insert、source_routes_sync_update | 48 |
+| sources | change_source_insert、change_source_update、file_refs_sources_delete、file_refs_sources_insert、file_refs_sources_update、sources_attention_timestamp | 127 |
+
+
+
+测试用例段前快照导入 PostgreSQL，SQLite 使用原快照副本。按调用顺序重放并比较影响行、RETURNING、INSERT 分配的 rowid 和约束类别；段后核对受影响普通表（含外键级联），再由两库实际分配下一自增值。UPDATE/DELETE 的 lastInsertRowid 是 SQLite 连接历史值，未纳入返回值比较。exec 脚本没有影响行数，比较约束与段后状态。
+
+| 类别 | 调用次数 | 不同 SQL |
+| --- | ---: | ---: |
+| 结果一样 | 41417 | 1479 |
+| 只有类型表示不同 | 1162 | 34 |
+| 已知且不影响 | 257 | 58 |
+| 不一样 | 820 | 29 |
+| PostgreSQL 执行报错 | 0 | 0 |
+| 范围外 | 3659 | 1123 |
+
+| 比较阶段 | 项数 | 一致 | 类型表示 | 已知且不影响 | 不同 | PG 错误 | 范围外 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 按序调用 | 37355 | 31666 | 1162 | 136 | 804 | 0 | 3587 |
+| 段后普通表 | 4980 | 4907 | 0 | 21 | 16 | 0 | 36 |
+| 下一自增值 | 4980 | 4844 | 0 | 100 | 0 | 0 | 36 |
+
+同步列比较边界：
+
+- code_tasks：同步列默认值范围外：sync_key,sync_updated_at
+- review_findings：同步列默认值范围外：sync_key,sync_updated_at
+- reviews：同步列默认值范围外：sync_key,sync_updated_at
+- rule_firings：同步列默认值范围外：sync_key,sync_updated_at
+- lark_messages：同步列默认值范围外：sync_key,sync_updated_at
+- asks：同步列默认值范围外：sync_key,sync_updated_at
+- item_checks：同步列默认值范围外：sync_key,sync_updated_at
+- item_events：同步列默认值范围外：sync_key,sync_updated_at
+- item_materials：同步列默认值范围外：sync_key,sync_updated_at
+- item_update_proposals：同步列默认值范围外：sync_key,sync_updated_at
+- profile_proposals：同步列默认值范围外：sync_key,sync_updated_at
+- source_locations：同步列默认值范围外：sync_key,sync_updated_at
+- source_notes：同步列默认值范围外：sync_key,sync_updated_at
+- source_routes：同步列默认值范围外：sync_key,sync_updated_at
+- sources：同步列默认值范围外：attention_at
+- item_stage_log：同步列默认值范围外：sync_key
+- chat_settings：同步列默认值范围外：sync_key,sync_updated_at
+- memory_recalls：同步列默认值范围外：sync_key,sync_updated_at
+- digest_done：同步列默认值范围外：sync_key,sync_updated_at
+- source_moves：同步列默认值范围外：sync_key,sync_updated_at
+
+同一条 SQL 在不同参数或快照下可落入不同类别，表中不同 SQL 列不能相加；调用次数互斥。
+
+### 比较规则
+
+行数、列名、NULL/空字符串严格比较。JSON 对象/数组文本解析后按值比较，时间文本逐字比较。数值 1/1.0 相同；整数文本与数字、布尔与 0/1 相同值归为类型表示差异，单列且不计通过。BLOB 按字节。无外层排序或排序键在结果中有并列时比较保留重复次数的多重集合；只有投影中可确认且唯一的外层排序键才逐行比较。未投影、复杂排序表达式保守按集合。
+
+### 差异与范围外的原因
+
+| 类别 / 原因 | 调用 | 处理建议 |
+| --- | ---: | --- |
+| JSON 标量动态类型/条件 | 9 | 逐条 SQL 的根因与处理见下一张判定表 |
+| SQLite 原副本重放约束与录制不同 | 115 | 逐条 SQL 的根因与处理见下一张判定表 |
+| SQLite 文件元数据 | 4 | 保持 SQLite 文件检查专用入口，外部数据库不重放。 |
+| eligibleIds 只用于 SQL IN 和 Set 成员判断，不读取聚合数组顺序 | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较 | 7 | 逐条 SQL 的根因与处理见下一张判定表 |
+| run 读取返回 SQLite 历史变化数 | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| spaceContent 逐表检查 space_id；这21张 FTS/影子/内部表没有该列，不进入内容统计 | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| sqlite-administration | 1569 | 逐条 SQL 的根因与处理见下一张判定表 |
+| type-only | 1162 | 在驱动值编码边界明确数字文本、布尔与 0/1 的返回契约，继续单列直到调用方核对。 |
+| 全文检索/触发器维护表 | 438 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 凭据按user_id/kind定位，检查队列按check_day排序；不消费自身rowid | 11 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：agent_work_tasks | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：archive_rules | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：asks | 2 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：attention_rules | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：browser_watches | 7 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：card_interactions | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：card_reviews | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：cards | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：chat_settings | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：chunks | 5 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：ci_watches | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：cite_anchors | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：code_checkpoints | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：code_refs | 5 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：code_tasks | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：conversations | 5 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：credential_holds | 9 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：data_queries | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：design_revisions | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：designs | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：digest_done | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：digest_jobs | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：distill_leads | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：distill_nominations | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：eval_cases | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：external_item_links | 2 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：feedback | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：feedback,designs | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：file_variants | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：flow_gate_grants | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：flow_objects | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：handled_messages | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：identities | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：improve_goals | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：incidents | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：item_changes | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：item_chat_follow | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：item_checks | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：item_events | 11 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：item_flow_reviews | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：item_flow_rounds | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：item_flows | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：item_materials | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：item_next | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：item_provider_targets | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：item_provider_writes | 2 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：item_repairs | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：item_stage_log | 2 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：item_stages | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：item_update_proposals | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：items | 8 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：lark_doc_subscriptions | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：lark_kb_failures | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：lark_kb_pending | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：lark_kb_reads | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：lark_meetings | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：lark_message_lines | 2 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：lark_messages | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：lark_sent | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：learn_goals | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：listen_contexts | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：listen_problems | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：long_tasks | 8 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：member_capability_overrides | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：memories | 10 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：memory_folders | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：memory_recalls | 2 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：memory_rejections | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：messages | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：metric_points | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：metrics | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：mock_proposals | 7 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：mock_set_revisions | 5 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：mock_sets | 8 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：notifications | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：notifications,long_tasks | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：owner_choices | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：page_aliases | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：page_corrections | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：page_writes | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：pages | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：peer_shares | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：platform_watches | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：plugin_blocks | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：plugin_records | 5 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：profile_facts | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：profile_proposals | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：pulled_repositories | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：quality_audits | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：replay_effects | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：replays | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：reply_outcomes | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：reply_samples | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：reply_tasks | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：repo_lessons | 9 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：req_links | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：req_nodes | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：req_status | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：req_tests | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：req_versions | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：review_findings | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：reviews | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：roles | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：roles,runs | 2 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：rule_firings | 2 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：rule_handled | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：rules | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：run_artifacts | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：run_events | 2 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：run_scope | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：runs | 6 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：schedules | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：shadow_writes | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：source_access | 2 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：source_aliases | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：source_cites | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：source_findings | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：source_locations | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：source_moves | 2 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：source_node_levels | 5 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：source_notes | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：source_routes | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：source_viewers | 2 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：sources | 5 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：space_members | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：space_relation_declines | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：space_relations | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：spaces | 13 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：stored_file_uploads | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：study_directions | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：study_findings | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：study_pushes | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：study_scopes | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：study_trials | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：symbols | 5 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：task_types | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：ui_pages | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：ui_views | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：users | 2 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：voice_sessions | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：web_research_tasks | 3 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：wiki_coverage_tries | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：wiki_node_homes | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：wiki_nodes | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：wiki_questions | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 前序范围外写入影响表：wiki_spaces | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 100 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 应用不读该次 run 的插入行号 | 125 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 开通提醒只消费插入changes，以user_id去重；不消费自身rowid | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 按message_id关联反馈，汇总按at过滤，不消费自身rowid | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 按origin_space/uri与source_id定位，同步用自然键，不消费自身rowid | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 按source_id/message_id关联，按line排序，不消费自身rowid | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 按source_id定位路由，同步用自然键，不消费自身rowid | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 按提案id定位，状态列表按created_at排序，不消费自身rowid | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 排序/截断选择 | 108 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 数据库当前时间/随机值 | 7 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 普通列值差异 | 686 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 段前快照导入失败 | 200 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 段后普通表不同 | 16 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 结构/文件管理脚本或非基线表写入 | 925 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 行数/筛选/分页差异 | 1 | 逐条 SQL 的根因与处理见下一张判定表 |
+| 隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较 | 4 | 逐条 SQL 的根因与处理见下一张判定表 |
+
+### 逐条 SQL 判定
+
+| 位置 / SQL | 现象 | 根因 | 归类 | 处理 |
+| --- | --- | --- | --- | --- |
+| src/rules/store.ts:388 · `select * from rule_firings where rule_id = ? order by id desc limit ?` | 13 次；排序/截断选择；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| 段后/夹具 · `下一自增值 rules.rowid` | 1 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `下一自增值 schedules.rowid` | 1 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `下一自增值 kv.rowid` | 7 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `insert or replace into kv(key,value) values(?,'replaced-0')` | 1 次；kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较；列 lastInsertRowid | kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `insert or ignore into kv(key,value) values(?,?)` | 2 次；kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较；列 lastInsertRowid | kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `insert or ignore into kv(key,value) values(?,'ignored-1')` | 1 次；kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较；列 lastInsertRowid | kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `insert or replace into kv(key,value) values(?,'replaced-1')` | 1 次；kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较；列 lastInsertRowid | kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `insert or ignore into kv(key,value) values(?,'ignored-2')` | 1 次；kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较；列 lastInsertRowid | kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `insert or replace into kv(key,value) values(?,'replaced-2')` | 1 次；kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较；列 lastInsertRowid | kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/items/pending.ts:47 · `with recursive scope as (select value from json_each(?)) select a.*, i.id itemId, coalesce(json_extract(a.context,'$.deadline'),json_extract(a.context,'$.expiresAt')) deadline from asks a left join ru` | 1 次；JSON 标量动态类型/条件；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/wiki/miss-leads.ts:86 · `with recent as materialized (select s.*, r.space_id from search_log s indexed by search_log_at join runs r on r.id=s.run_id join spaces p on p.id=r.space_id where s.at>=:recent and s.at<:at and s.purp` | 1 次；eligibleIds 只用于 SQL IN 和 Set 成员判断，不读取聚合数组顺序；列 eligibleIds | eligibleIds 只用于 SQL IN 和 Set 成员判断，不读取聚合数组顺序 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/sources/cite-anchors.ts:142 · `select sync_key, text, source_refs from item_events where id = ?` | 282 次；普通列值差异；列 sync_key | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/sources/store.ts:201 · `insert into chunks(source_id,space_id,ord,kind,title,path,line_start,line_end,text) values(?,?,?,?,?,?,?,?,?)` | 83 次；普通列值差异；列 lastInsertRowid | 实际插入的行号因冲突消耗序列或 REPLACE 保留旧行而不同 | 应用依赖或夹具语义 | 消费点保留失败；可选择保留 SQLite 分配或独立回放并映射生成 id，另核对 REPLACE 删除/级联 |
+| src/sources/store.ts:220 · `select id from chunks where source_id = ?` | 52 次；普通列值差异；列 id | 普通列值差异 | 应用依赖待定 | 保留失败及具体差异列，按调用方消费评估；不放宽数值、排序和普通列比较 |
+| 段后/夹具 · `select "id","source_id","space_id","ord","kind","title","path","line_start","line_end","text","embedding" from "chunks"` | 12 次；段后普通表不同；列 id | 段后普通表不同 | 应用依赖待定 | 保留失败及具体差异列，按调用方消费评估；不放宽数值、排序和普通列比较 |
+| 段后/夹具 · `下一自增值 chunks.id` | 12 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/items/materials.ts:141 · `select * from item_materials where item_id = ? and kind = ? and ref = ?` | 28 次；普通列值差异；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/flows/store.ts:76 · `select * from item_stage_log where item_id = ? order by id desc limit ?` | 37 次；排序/截断选择；列 sync_key | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/agents/asks.ts:142 · `select * from asks where id = ?` | 64 次；普通列值差异；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/agents/asks.ts:387 · `select * from asks where id = ? and status = 'pending'` | 7 次；普通列值差异；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| 段后/夹具 · `下一自增值 item_stages.rowid` | 25 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/agents/asks.ts:158 · `select * from asks where json_extract(context, '$.notificationOnly') is not 1 order by created_at desc limit 50` | 3 次；JSON 标量动态类型/条件；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/agents/reply-outcomes.ts:107 · `insert into reply_outcomes(run_id, at, channel, chat_id, conversation_id, message_id, due_at) values(?,?,?,?,?,?,?) on conflict(run_id) do update set at = max(at, excluded.at), due_at = max(due_at, ex` | 2 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `下一自增值 reply_outcomes.rowid` | 2 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/agents/asks.ts:158 · `select * from asks where json_extract(context, '$.notificationOnly') is not 1 and status = ? and conversation_id = ? order by created_at desc limit 50` | 5 次；JSON 标量动态类型/条件；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/items/store.ts:132 · `select * from item_events where item_id = ? order by id` | 2 次；排序/截断选择；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/core/pull-data.ts:232 · `select name from sqlite_master where type = 'trigger' and name glob '*_sync_*'` | 1 次；行数/筛选/分页差异；列 name | SQLite 目录包含 FTS、影子表和内部表；PG 目录只列普通表 | 已知且不影响 | 清理/统计入口先筛选所需列；PG 用 current_schema 的信息目录，迁移后索引单独管理 |
+| 段后/夹具 · `下一自增值 space_members.rowid` | 2 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `select "rowid","id","space_id","slug","title","summary","kind","body","hash","updated_at","created_at","asks" from "pages"` | 2 次；段后普通表不同；列 created_at | 段后普通表不同 | 应用依赖待定 | 保留失败及具体差异列，按调用方消费评估；不放宽数值、排序和普通列比较 |
+| src/items/materials.ts:131 · `insert into item_materials(item_id, kind, ref, label, meta, added_by, created_at) values(?,?,?,?,?,?,?) on conflict(item_id, kind, ref) do update set label = excluded.label, meta = excluded.meta, adde` | 1 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `select "id","item_id","kind","ref","label","meta","added_by","created_at" from "item_materials"` | 2 次；段后普通表不同；列 id | 段后普通表不同 | 应用依赖待定 | 保留失败及具体差异列，按调用方消费评估；不放宽数值、排序和普通列比较 |
+| 段后/夹具 · `下一自增值 item_materials.id` | 2 次；前序范围外写入影响表：item_materials；列  | 前序范围外写入影响表：item_materials | 范围外 | 只传播到该表、触发器派生表及外键级联闭包；其他表继续回放 |
+| src/items/materials.ts:44 · `select * from item_materials where item_id = ? order by kind, id` | 1 次；排序/截断选择；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/flows/signals.ts:129 · `insert or replace into kv(key,value) values(?,?)` | 2 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `select "rowid","key","value" from "kv"` | 2 次；隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较；列 rowid | 隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `下一自增值 item_follow_cursors.rowid` | 2 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `下一自增值 listen_contexts.rowid` | 2 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/flows/store.ts:101 · `insert into item_stages(item_id,stage_id,state,attempt,entered_at,done_at,"by",waiting_on,evidence,note,ask_id,since,control,updated_at,round) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict(item_id` | 2 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/flows/follow-findings.ts:47 · `insert into item_follow_cursors(item_id,source_id,started_at,line,source_updated_at,seen,updated_at) values(?,?,?,0,?,'',?) on conflict(item_id,source_id) do nothing` | 1 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `select "rowid","item_id","source_id","started_at","line","source_updated_at","seen","updated_at" from "item_follow_cursors"` | 1 次；隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较；列 rowid | 隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `select "rowid","item_id","stage_id","state","attempt","entered_at","done_at","by","waiting_on","evidence","note","ask_id","since","control","updated_at","round" from "item_stages"` | 1 次；隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较；列 rowid | 隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `下一自增值 item_flows.rowid` | 1 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `下一自增值 credential_holds.rowid` | 30 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `select "rowid","set_id","revision","snapshot","note","updated_by","updated_at" from "mock_set_revisions"` | 3 次；段后普通表不同；列 rowid,set_id,revision,snapshot,note,updated_by,updated_at | PG UPSERT 保留旧行，SQLite REPLACE 重插或普通序列分配不同 | 行号/REPLACE 语义 | 依赖表保持失败；无行号消费的 REPLACE 表单列，并继续比较普通列与级联 |
+| src/agents/credentials.ts:95 · `insert into credential_holds(user_id,kind,state,account_name,expires_at,refresh_at,check_day,checked_at,sharing,notified,last_used_at,error,provision,supplied_backends) values(?,?,?,?,?,?,?,?,?,?,?,?,` | 27 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `select "rowid","user_id","kind","state","account_name","expires_at","refresh_at","check_day","checked_at","sharing","notified","last_used_at","error","provision","supplied_backends" from "credential_h` | 12 次；凭据按user_id/kind定位，检查队列按check_day排序；不消费自身rowid；列 rowid | 凭据按user_id/kind定位，检查队列按check_day排序；不消费自身rowid | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/agents/credential-registry.ts:146 · `insert into credential_holds(user_id,kind,sharing) values(?,?,?) on conflict(user_id,kind) do update set check_day=''` | 1 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `下一自增值 credential_kinds.rowid` | 4 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `下一自增值 conversation_sessions.rowid` | 2 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/agents/credentials.ts:688 · `insert into credential_onboarding(user_id,notified_at) values(?,?) on conflict(user_id) do nothing` | 1 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `select "rowid","user_id","notified_at" from "credential_onboarding"` | 1 次；开通提醒只消费插入changes，以user_id去重；不消费自身rowid；列 rowid | 开通提醒只消费插入changes，以user_id去重；不消费自身rowid | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `下一自增值 credential_onboarding.rowid` | 1 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/agents/proposals.ts:46 · `insert into profile_proposals(id, target, kind, title, body, reason, status, run_id, created_at) values(?,?,?,?,?,?,'pending',?,?) on conflict(id) do update set body = excluded.body, reason = excluded` | 2 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `select "rowid","id","target","kind","title","body","reason","status","run_id","created_at","resolved_at","resolved_by","expiry_notice_at" from "profile_proposals"` | 1 次；按提案id定位，状态列表按created_at排序，不消费自身rowid；列 rowid | 按提案id定位，状态列表按created_at排序，不消费自身rowid | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `下一自增值 profile_proposals.rowid` | 1 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/core/spaces.ts:278 · `select name from sqlite_master where type = 'table'` | 3 次；spaceContent 逐表检查 space_id；这21张 FTS/影子/内部表没有该列，不进入内容统计；列 name | spaceContent 逐表检查 space_id；这21张 FTS/影子/内部表没有该列，不进入内容统计 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/agents/code-tasks.ts:241 · `select * from code_tasks where work_id = ? and seq = ?` | 113 次；普通列值差异；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/agents/code-tasks.ts:238 · `select * from code_tasks where work_id = ? order by seq` | 33 次；排序/截断选择；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/agents/review.ts:492 · `select * from reviews where code_run_id in (?) order by round, created_at` | 14 次；排序/截断选择；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/agents/review.ts:494 · `select f.*, t.seq as task_seq from review_findings f left join code_tasks t on t.id = f.task_id where f.review_id in (?) order by f.id` | 2 次；排序/截断选择；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/sources/cite-anchors.ts:132 · `select sync_key from review_findings where id = ?` | 2 次；普通列值差异；列 sync_key | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/agents/review.ts:492 · `select * from reviews where code_run_id in (?,?) order by round, created_at` | 3 次；排序/截断选择；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/agents/review.ts:494 · `select f.*, t.seq as task_seq from review_findings f left join code_tasks t on t.id = f.task_id where f.review_id in (?,?) order by f.id` | 1 次；排序/截断选择；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/channels/lark-feedback.ts:36 · `insert into lark_sent(message_id, chat_id, run_id, conversation_id, purpose, bot, at) values(?,?,?,?,?,?,?) on conflict(message_id) do update set chat_id = coalesce(excluded.chat_id, lark_sent.chat_id` | 13 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/sources/archive.ts:107 · `select * from source_routes where source_id=?` | 54 次；普通列值差异；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/sources/archive.ts:187 · `insert into source_routes(source_id,origin_space,mode,reason,rule_id,decision_hash,pending) values(?,?,?,?,?,?,?) on conflict(source_id) do update set mode=excluded.mode,reason=excluded.reason,rule_id` | 25 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/sources/archive.ts:189 · `insert or ignore into source_locations(origin_space,uri,source_id) values(?,?,?)` | 25 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/sources/store.ts:188 · `insert or ignore into source_routes(source_id,origin_space,mode,reason,decision_hash) values(?,?,'manual','导入时指定空间',?)` | 2 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/channels/lark-messages.ts:254 · `insert into lark_messages(message_id,chat_id,thread_id,parent_id,sender_id,sender_name,sender_kind,msg_type,content,create_ms,source_id,line,archive,resources,reactions,mentions,raw_content,position) ` | 9 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/channels/lark-messages.ts:292 · `insert into lark_message_lines(source_id,message_id,line) values(?,?,?) on conflict(source_id,message_id) do update set line = excluded.line` | 9 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/agents/home.ts:141 · `insert into kv(key, value) values(?, ?) on conflict(key) do nothing` | 3 次；应用不读该次 run 的插入行号；列 lastInsertRowid | 应用不读该次 run 的插入行号 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `select "rowid","source_id","message_id","line" from "lark_message_lines"` | 2 次；前序范围外写入影响表：lark_message_lines；列  | 前序范围外写入影响表：lark_message_lines | 范围外 | 只传播到该表、触发器派生表及外键级联闭包；其他表继续回放 |
+| 段后/夹具 · `select "rowid","message_id","chat_id","thread_id","parent_id","sender_id","sender_name","sender_kind","msg_type","content","create_ms","source_id","line","archive","resources","reactions","mentions","` | 1 次；段后普通表不同；列 rowid | PG UPSERT 保留旧行，SQLite REPLACE 重插或普通序列分配不同 | 行号/REPLACE 语义 | 依赖表保持失败；无行号消费的 REPLACE 表单列，并继续比较普通列与级联 |
+| 段后/夹具 · `select "rowid","message_id","chat_id","run_id","conversation_id","purpose","bot","at" from "lark_sent"` | 1 次；按message_id关联反馈，汇总按at过滤，不消费自身rowid；列 rowid | 按message_id关联反馈，汇总按at过滤，不消费自身rowid | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `select "rowid","origin_space","uri","source_id" from "source_locations"` | 2 次；前序范围外写入影响表：source_locations；列  | 前序范围外写入影响表：source_locations | 范围外 | 只传播到该表、触发器派生表及外键级联闭包；其他表继续回放 |
+| 段后/夹具 · `select "rowid","source_id","origin_space","mode","reason","rule_id","decision_hash","pending","ingest","verdict","suggested" from "source_routes"` | 2 次；前序范围外写入影响表：source_routes；列  | 前序范围外写入影响表：source_routes | 范围外 | 只传播到该表、触发器派生表及外键级联闭包；其他表继续回放 |
+| 段后/夹具 · `下一自增值 lark_message_lines.rowid` | 2 次；前序范围外写入影响表：lark_message_lines；列  | 前序范围外写入影响表：lark_message_lines | 范围外 | 只传播到该表、触发器派生表及外键级联闭包；其他表继续回放 |
+| 段后/夹具 · `下一自增值 lark_messages.rowid` | 1 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `下一自增值 lark_sent.rowid` | 1 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `下一自增值 source_locations.rowid` | 2 次；前序范围外写入影响表：source_locations；列  | 前序范围外写入影响表：source_locations | 范围外 | 只传播到该表、触发器派生表及外键级联闭包；其他表继续回放 |
+| 段后/夹具 · `下一自增值 source_routes.rowid` | 2 次；前序范围外写入影响表：source_routes；列  | 前序范围外写入影响表：source_routes | 范围外 | 只传播到该表、触发器派生表及外键级联闭包；其他表继续回放 |
+| 段后/夹具 · `下一自增值 member_capability_overrides.rowid` | 1 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| src/sources/attention.ts:455 · `select * from source_notes where source_id = ? order by coalesce(line_start, 0), id` | 2 次；排序/截断选择；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| src/sources/attention.ts:463 · `select * from source_notes n where n.source_id in (select value from json_each(?)) and n.status != 'rejected' and n.stale_at is null` | 1 次；普通列值差异；列 sync_key,sync_updated_at | 返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机 | 待迁移的一致性 | 按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列 |
+| 段后/夹具 · `下一自增值 wiki_nodes.rowid` | 1 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+| 段后/夹具 · `下一自增值 wiki_spaces.rowid` | 1 次；序列跳号在契约内：不低于两库下界，连续实际分配单调；列 next | 序列跳号在契约内：不低于两库下界，连续实际分配单调 | 已知且不影响 | 保留独立计数；实际消费的行号和序列下界仍严格验证 |
+
+### 不一样例子
+
+- **规则**：output-star, parameters；位置 omem · src/rules/store.ts:388；入口 all/all；参数形状 string, number。
 
 ```sql
-select c.relname as name from pg_class c
-join pg_namespace n on n.oid=c.relnamespace
-where n.nspname=current_schema() and c.relkind in ('r','p');
+select * from rule_firings where rule_id = ? order by id desc limit ?
 ```
 
-适配在catalogue/table_info边界提供此目录，全文索引由TextIndex管理。差分只允许这21张内部表的既定差异，缺普通表仍失败。
+原因：排序/截断选择。SQLite：{"rowCount":1,"rows":[{}],"missing":[]}；PostgreSQL：{"rowCount":1,"rows":[{}],"missing":[]}。
 
-## 各比较阶段
+- **规则**：output-star, parameters；位置 omem · src/flows/store.ts:76；入口 all/all；参数形状 string, number。
 
-| 阶段 | 一样 | 类型 | 已知不影响 | 不同 | PG错误 | 范围外 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| call | 31679 | 1162 | 136 | 804 | 0 | 3587 |
-| table | 4907 | 0 | 21 | 16 | 0 | 36 |
-| sequence | 4844 | 0 | 100 | 0 | 0 | 36 |
+```sql
+select * from item_stage_log where item_id = ? order by id desc limit ?
+```
 
-## 编译与根错误复验
+原因：排序/截断选择。SQLite：{"rowCount":5,"rows":[{},{},{}],"missing":[]}；PostgreSQL：{"rowCount":5,"rows":[{},{},{}],"missing":[]}。
 
-第四轮24次读错误对应5条SQL：src/agents/supervisor.ts:161、:170、:184（三条related递归，合计22次）；src/agents/profile-jobs.ts:76（布尔/整数COALESCE，1次）；src/core/run-trigger.ts:109（wake数值AND，1次）。五条各自在下面判定表列出当前复验。
+- **规则**：output-star, output-alias, parameters, json_each, json_extract, coalesce-types, integer-predicate；位置 omem · src/items/pending.ts:47；入口 all/all；参数形状 string, string, string。
 
-第三轮38条动态编译缺口均已收敛：UPDATE OR IGNORE 22表、类型5、递归LIMIT 4种、多递归3、整数条件2、别名1、IS NOT子查询1。逐表PREPARE与各类别原因在 sql-pg-report.md 第五轮节；新增模块首轮50条失败SQL复编译50/50通过。
+```sql
+with recursive scope as (select value from json_each(?)) select a.*, i.id itemId, coalesce(json_extract(a.context,'$.deadline'),json_extract(a.context,'$.expiresAt')) deadline
+     from asks a left join runs r on r.id=coalesce(a.run_id,json_extract(a.context,'$.runId')) left join conversations t on t.id=a.conversation_id
+     left join items i on i.id=coalesce(json_extract(a.context,'$.itemId'),json_extract(a.context,'$.lineId'),json_extract(r.input,'$.itemId'),json_extract(r.input,'$.lineState'))
+     where a.status='pending' and a.user_id=? and (i.id is null or coalesce(i.user_id,'owner') = ?)
+       and json_extract(a.context,'$.codeQuestionWorkId') is null
+       and coalesce(json_extract(a.context,'$.handler'),'')!='behavior-change'
+       and not (a.kind='suggestion' and json_extract(a.context,'$.handler') is null)
+       and (coalesce(json_extract(a.context,'$.handler'),'')!='item-step' or i.status not in ('done','cancelled','expired')) and 1
+       and 1 and 1 and 1
+       and 1
+       
+     order by a.created_at desc, a.id limit 100
+```
 
-## 逐条SQL判定表
+原因：JSON 标量动态类型/条件。SQLite：{"rowCount":1,"rows":[{}],"missing":[]}；PostgreSQL：{"rowCount":1,"rows":[{}],"missing":[]}。
 
-每行是一条不同SQL；动态条件不同的用SQL指纹区分。复验列计最终六批的全部阶段，同一SQL可在不同参数下有几类结果。触发器依赖归为源SQLite行为，方案见 sql-triggers-fts-plan.md。
+- **规则**：output-star, json_extract, json-numeric-is, is-value；位置 omem · src/agents/asks.ts:158；入口 all/all；参数形状 。
 
-| 指纹/位置与语句 | 现象/根因 | 处理类别 | 具体处理 | 复验 |
-| --- | --- | --- | --- | --- |
-| 7cc8b4bb src/agents/accounts.ts:230 · `insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value` | 旧通道把冲突目标行号当返回行号，SQLite返回此前实际插入的连接历史 | 驱动边界 | 按实际插入分支维护连接历史；忽略或更新分支保持历史，复验本句不再返回冲突目标 | 一样20 |
-| c1d72466 src/agents/asks.ts:142 · `select * from asks where id = ?` | asks返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁asks对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样64、不同64 |
-| c9a79c1c src/agents/asks.ts:158 · `select * from asks where json_extract(context, '$.notificationOnly') is not 1 and status = ? and conversation_id = ? order by created_at desc limit 50` | asks返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁asks对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样5、不同5 |
-| 99bb3c9c src/agents/asks.ts:158 · `select * from asks where json_extract(context, '$.notificationOnly') is not 1 order by created_at desc limit 50` | asks返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁asks对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样5、不同3 |
-| 9f895d63 src/agents/asks.ts:186 · `insert into asks(id,run_id,conversation_id,user_id,kind,question,options,allow_text,tool,args,context,ui,status,consumed,created_at) values(?,?,?,?,?,?,?,?,?,?,?,?,'pending',0,?)` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，asks保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样22 |
-| 0fe63f29 src/agents/asks.ts:258 · `update asks set shown_at = coalesce(shown_at, ?) where id = ?` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，asks保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样20 |
-| 52683744 src/agents/asks.ts:387 · `select * from asks where id = ? and status = 'pending'` | asks返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁asks对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样7、不同7 |
-| d272abf9 src/agents/asks.ts:282、src/agents/asks.ts:425 · `select channel from conversations where id = ?` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，conversations保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样22 |
-| b77cb133 src/agents/asks.ts:558 · `update asks set status = 'answered', answer = ?, value = ?, choice = ?, approved = ?, answered_at = ?, answered_by = ?, consumed = ?, result = coalesce(?, result) where id = ? and status = 'pending'` | 前序递归错误后COMMIT回滚了asks插入，之后UPDATE找不到行 | 翻译/兼容修复 | 递归修复和真实事务标签后相同影响行；未改这两条UPDATE | 一样5 |
-| 73b5d255 src/agents/asks.ts:588 · `update asks set consumed = 1 where id = ?` | 前序递归错误后COMMIT回滚了asks插入，之后UPDATE找不到行 | 翻译/兼容修复 | 递归修复和真实事务标签后相同影响行；未改这两条UPDATE | 一样3 |
-| ec0b3c4e src/agents/code-tasks.ts:238 · `select * from code_tasks where work_id = ? order by seq` | code_tasks返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁code_tasks对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样59、不同33 |
-| f75f084a src/agents/code-tasks.ts:241、src/agents/code-tasks.ts:472 · `select * from code_tasks where work_id = ? and seq = ?` | code_tasks返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁code_tasks对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样113、不同113 |
-| 6e50ec1f src/agents/credential-registry.ts:143 · `insert into credential_kinds(kind,plugin,declaration) values(?,?,?) on conflict(kind) do update set declaration=excluded.declaration` | 旧通道把冲突目标行号当返回行号，SQLite返回此前实际插入的连接历史 | 驱动边界 | 按实际插入分支维护连接历史；忽略或更新分支保持历史，复验本句不再返回冲突目标 | 一样46 |
-| 62ee1f96 src/agents/credential-registry.ts:146 · `insert into credential_holds(user_id,kind,sharing) values(?,?,?) on conflict(user_id,kind) do update set check_day=''` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样45、已知且不影响1 |
-| 3b192a04 src/agents/credentials.ts:688 · `insert into credential_onboarding(user_id,notified_at) values(?,?) on conflict(user_id) do nothing` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样3、已知且不影响1 |
-| f30a3f00 src/agents/credentials.ts:95 · `insert into credential_holds(user_id,kind,state,account_name,expires_at,refresh_at,check_day,checked_at,sharing,notified,last_used … .error,provision=excluded.provision,supplied_backends=excluded.supplied_backends` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样168、已知且不影响27 |
-| 10cb66df src/agents/drift.ts:12 · `select (julianday(json_extract(origin,'$.finishedAt'))-julianday(json_extract(origin,'$.startedAt')))*86400000 ms from code_tasks  … ishedAt'))-julianday(json_extract(origin,'$.startedAt')))*86400000>0 order by ms` | SQLite毫秒整数转double的儒略日与原PG numeric运算精度不同，误差约0.033ms | 翻译/兼容修复 | 按毫秒整数加儒略日偏移后转double再除；耗时120/240/360秒及毫秒边界严格回归 | 一样2 |
-| c33a94a4 src/agents/home.ts:141 · `insert into kv(key, value) values(?, ?) on conflict(key) do nothing` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样8、已知且不影响3 |
-| acc688ec src/agents/long-tasks.ts:283 · `select 1 from runs where id=? and json_type(output,'$.supervisorReport') is not null` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，runs保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样18 |
-| 291f5c44 src/agents/long-tasks.ts:288 · `update long_tasks set notes=json_insert(notes,'$[#]',json(?)), updated_at=?, status=case when ?='done' then 'done' else status end where id=?` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，long_tasks保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样9 |
-| a86f032b src/agents/long-tasks.ts:80 · `select source_kind sourceKind, source_id sourceId, source_generation sourceGeneration, id, space_id spaceId, user_id userId, threa … ns, notes, created_at createdAt, updated_at updatedAt from long_tasks where id=?` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，long_tasks保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样682 |
-| 8f371670 src/agents/person-sessions.ts:86 · `insert into conversation_sessions(conversation_id,person,session_key,agent_session,cwd,turns,state,last_used_at) values(?,?,?,?,?, … s = excluded.turns, state = excluded.state, last_used_at = excluded.last_used_at` | 旧通道把冲突目标行号当返回行号，SQLite返回此前实际插入的连接历史 | 驱动边界 | 按实际插入分支维护连接历史；忽略或更新分支保持历史，复验本句不再返回冲突目标 | 一样6 |
-| 5214d1e3 src/agents/profile-jobs.ts:76 · `select id, kind, status, title, error, created_at, finished_at, input, output, lane, quiet from runs where kind = 'ask' and create … ve' and f.removed_at is null and f.on_bot = 1) > 0 desc, created_at desc limit ?` | COALESCE的IN布尔分支与整数0类型不一致 | 翻译/兼容修复 | 布尔分支转integer，保留NULL；PG回归通过 | 一样2 |
-| e07d9698 src/agents/proposals.ts:46 · `insert into profile_proposals(id, target, kind, title, body, reason, status, run_id, created_at) values(?,?,?,?,?,?,'pending',?,?) … _id = excluded.run_id, created_at = excluded.created_at, expiry_notice_at = null` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样2、已知且不影响2 |
-| 752f2706 src/agents/reply-outcomes.ts:107 · `insert into reply_outcomes(run_id, at, channel, chat_id, conversation_id, message_id, due_at) values(?,?,?,?,?,?,?) on conflict(ru … ion_id, conversation_id), message_id = coalesce(excluded.message_id, message_id)` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样24、已知且不影响2 |
-| f10efe1b src/agents/review.ts:492 · `select * from reviews where code_run_id in (?) order by round, created_at` | reviews返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁reviews对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样42、不同14 |
-| a2296702 src/agents/review.ts:492 · `select * from reviews where code_run_id in (?,?) order by round, created_at` | reviews返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁reviews对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样3、不同3 |
-| 9df254ab src/agents/review.ts:494 · `select f.*, t.seq as task_seq from review_findings f left join code_tasks t on t.id = f.task_id where f.review_id in (?) order by f.id` | review_findings返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁review_findings对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样16、不同2 |
-| 10bc22df src/agents/review.ts:494 · `select f.*, t.seq as task_seq from review_findings f left join code_tasks t on t.id = f.task_id where f.review_id in (?,?) order by f.id` | review_findings返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁review_findings对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样15、不同1 |
-| 530cee62 src/agents/runs.ts:198 · `select * from runs where id = ?` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，runs保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样2132 |
-| d53ea4b6 src/agents/runs.ts:319 · `update runs set output = ? where id = ?` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，runs保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样116 |
-| 31cc14b1 src/agents/supervisor-report.ts:19 · `select d.id, d.title, json_extract(a.context,'$.rootId') root from asks a join designs d on d.id=json_extract(a.context,'$.designI … ? and json_extract(a.context,'$.handler')='design-confirm' order by a.created_at` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，asks保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样140 |
-| 92e32684 src/agents/supervisor-report.ts:30 · `select id, run_id, question from asks where status='pending' and user_id=? and json_extract(context,'$.handler')='review-done' order by created_at` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，asks保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样158 |
-| ab783476 src/agents/supervisor.ts:161 · `with recursive task as (select id,source_kind,source_id,status,created_at from long_tasks where id=?), related(id) as ( select id  … ere r.kind in ('agent','code','review','supervise') and r.started_at is not null` | related的多个种子与两个递归UNION项未分组，PG把递归引用放进了非递归项 | 翻译/兼容修复 | recursive.ts 分组种子并经单次递归引用查多边；分别复验本投影 | 一样110 |
-| 8422267e src/agents/supervisor.ts:170 · `with recursive task as (select id,source_kind,source_id,status,created_at from long_tasks where id=?), related(id) as ( select id  … e(data,'$.input')='integer' and json_type(data,'$.output')='integer') group by 1` | related的多个种子与两个递归UNION项未分组，PG把递归引用放进了非递归项 | 翻译/兼容修复 | recursive.ts 分组种子并经单次递归引用查多边；分别复验本投影 | 一样44 |
-| 98d87287 src/agents/supervisor.ts:184 · `with recursive task as (select id,source_kind,source_id,status,created_at from long_tasks where id=?), related(id) as ( select id  …  lastProgress, coalesce((select updated_at from study),'') flowChange from items` | 多种子、多递归边的结合方式不符合PG；JSON算术还需数值通道 | 翻译/兼容修复 | 分组种子、LATERAL边、json_numeric算术；完整复编译通过 | 一样118 |
-| ac8fee17 src/agents/supervisor.ts:47 · `select state from long_tasks where id=?` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，long_tasks保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样627、范围外1 |
-| a55ecd24 src/agents/supervisor.ts:52 · `update long_tasks set state=json_patch(state,?), updated_at=? where id=?` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，long_tasks保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样92 |
-| bafd0f42 src/auth/capabilities.ts:83 · `select role, kind, status='active' and disabled_at is null active from users where id=?` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，users保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样4、类型表示不同1094 |
-| 2a62faa0 src/auth/capabilities.ts:94 · `select capability,scope_kind,scope_id,effect from member_capability_overrides where user_id=? and revoked=0` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，member_capability_overrides保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1046 |
-| 94dc09f8 src/auth/capabilities.ts:95 · `select id,kind,owner_id,parent_id,json_extract(settings,'$.mirror') is not null mirror from spaces where id=?` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，spaces保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 类型表示不同488 |
-| fdf04ef5 src/auth/capabilities.ts:97 · `select space_id,role from space_members where user_id=?` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，space_members保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1002 |
-| b9efdd75 src/auth/permissions.ts:118 · `select id, role, status, disabled_at from users where id = ?` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，users保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样2992 |
-| 677dbb09 src/auth/permissions.ts:133 · `select json_extract(settings, '$.mirror') m from spaces where id = ?` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，spaces保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样332 |
-| 5abb8673 src/auth/permissions.ts:72 · `select * from roles order by created_at` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，roles保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1046 |
-| 795c9bb2 src/channels/lark-feedback.ts:36 · `insert into lark_sent(message_id, chat_id, run_id, conversation_id, purpose, bot, at) values(?,?,?,?,?,?,?) on conflict(message_id … excluded.conversation_id, lark_sent.conversation_id), purpose = excluded.purpose` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样10、已知且不影响13 |
-| 7c4912e9 src/channels/lark-messages.ts:254 · `insert into lark_messages(message_id,chat_id,thread_id,parent_id,sender_id,sender_name,sender_kind,msg_type,content,create_ms,sour … ges.raw_content), position = coalesce(excluded.position, lark_messages.position)` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样18、已知且不影响9 |
-| 62b0a879 src/channels/lark-messages.ts:292 · `insert into lark_message_lines(source_id,message_id,line) values(?,?,?) on conflict(source_id,message_id) do update set line = excluded.line` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样18、已知且不影响9 |
-| ed49df6f src/channels/listen.ts:339 · `insert into listen_contexts(id,kind,name,chats,item_id,spec,space_id,conversation_id,settings,status,expires_at,created_at,updated … luded.status, expires_at = excluded.expires_at, updated_at = excluded.updated_at` | 旧通道把冲突目标行号当返回行号，SQLite返回此前实际插入的连接历史 | 驱动边界 | 按实际插入分支维护连接历史；忽略或更新分支保持历史，复验本句不再返回冲突目标 | 一样28 |
-| e61a1f0f src/core/pull-data.ts:232 · `select name from sqlite_master where type = 'trigger' and name glob '*_sync_*'` | 该句删除临时同步副本里的同步触发器；PG基线当前没有触发器 | 源SQLite行为 | SQLite文件同步专用；PG初始化设计用禁用/恢复触发器，不按名字复放 | 一样1、不同1 |
-| 0bc79867 src/core/run-trigger.ts:109 · `select case when trigger_by = 'user:owner' then trigger_by else 'name:' \|\| coalesce(json_extract(trigger, '$.by.name'), trigger_by … tract(input, '$.wake'), 0)) and coalesce(user_id, 'owner') = ? group by key, via` | FIRST_HAND的AND右侧wake标志为numeric，PG只接受boolean | 翻译/兼容修复 | 整数条件边界转非零判断；保留NULL与布尔wake标记；真实回放复验 | 一样2 |
-| 9803d7da src/core/spaces.ts:278 · `select name from sqlite_master where type = 'table'` | spaceContent 逐表检查 space_id；这21张 FTS/影子/内部表没有该列，不进入内容统计 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 已知且不影响6 |
-| 4069618c src/core/users.ts:129 · `insert into space_members(space_id,user_id,role) values(?,?,?) on conflict(space_id,user_id) do update set role = excluded.role` | 旧通道把冲突目标行号当返回行号，SQLite返回此前实际插入的连接历史 | 驱动边界 | 按实际插入分支维护连接历史；忽略或更新分支保持历史，复验本句不再返回冲突目标 | 一样105 |
-| cee5e17a src/flows/follow-findings.ts:47 · `insert into item_follow_cursors(item_id,source_id,started_at,line,source_updated_at,seen,updated_at) values(?,?,?,0,?,'',?) on conflict(item_id,source_id) do nothing` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样26、已知且不影响1 |
-| b3f03691 src/flows/signals.ts:129、src/flows/signals.ts:135 · `insert or replace into kv(key,value) values(?,?)` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样49、已知且不影响2 |
-| 7b732ffe src/flows/store.ts:101 · `insert into item_stages(item_id,stage_id,state,attempt,entered_at,done_at,"by",waiting_on,evidence,note,ask_id,since,control,updat … nce,control=excluded.control,updated_at=excluded.updated_at,round=excluded.round` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样134、已知且不影响2 |
-| cdbb7e79 src/flows/store.ts:76 · `select * from item_stage_log where item_id = ? order by id desc limit ?` | 本表sync_key是随机默认值，两库分别生成；排序id一致 | 源SQLite行为 | 设计按32位格式、唯一性与引用关系验证；字面值仍different，单列易变 | 一样37、不同37 |
-| e1872418 src/items/materials.ts:131 · `insert into item_materials(item_id, kind, ref, label, meta, added_by, created_at) values(?,?,?,?,?,?,?) on conflict(item_id, kind, …  case when excluded.added_by='user' then 'user' else item_materials.added_by end` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样27、已知且不影响1 |
-| c470976d src/items/materials.ts:141 · `select * from item_materials where item_id = ? and kind = ? and ref = ?` | PG冲突消耗序列导致材料id不同，部分调用同时缺sync触发器字段 | 应用依赖待定 | src/items/materials.ts:141按自然键取回id，后续按id删除/更新；生成id用身份映射或独立业务夹具，sync字段另迁同步组 | 一样28、不同28 |
-| 0155cda9 src/items/materials.ts:44 · `select * from item_materials where item_id = ? order by kind, id` | item_materials返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁item_materials对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样1、不同1 |
-| 5b50cef0 src/items/pending.ts:47 · `with recursive scope as (select value from json_each(?)) select a.*, i.id itemId, coalesce(json_extract(a.context,'$.deadline'),js … ired')) and 1 and 1 and 1 and 1 and 1 order by a.created_at desc, a.id limit 100` | json_each返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁json_each对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样7、不同1 |
-| 9d3bb6d3 src/items/store.ts:132 · `select * from item_events where item_id = ? order by id` | item_events返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁item_events对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样2、不同2 |
-| fd33ec27 src/items/store.ts:140 · `insert into item_events(item_id,at,kind,text,source_refs,actor,run_id) values(?,?,?,?,?,?,?)` | 25P02：同事务首错在src/agents/supervisor.ts:184；本句没有执行，item_events保留段前状态 | 驱动边界 | 修复src/agents/supervisor.ts:184的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样282 |
-| 70661694 src/rules/store.ts:388 · `select * from rule_firings where rule_id = ? order by id desc limit ?` | rule_firings返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁rule_firings对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样15、不同13 |
-| 0ae578ae src/sources/archive.ts:107 · `select * from source_routes where source_id=?` | source_routes返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁source_routes对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样58、不同54 |
-| 45495c9a src/sources/archive.ts:187 · `insert into source_routes(source_id,origin_space,mode,reason,rule_id,decision_hash,pending) values(?,?,?,?,?,?,?) on conflict(sour … d=excluded.rule_id,decision_hash=excluded.decision_hash,pending=excluded.pending` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样2、已知且不影响25 |
-| c4d71117 src/sources/archive.ts:189 · `insert or ignore into source_locations(origin_space,uri,source_id) values(?,?,?)` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样2、已知且不影响25 |
-| f97edf83 src/sources/attention.ts:179 · `select space_id, deleted_at, id, kind, uri, title, updated_at, captured_at, attention, attention_by, node_level, node_level_by, ha … t(meta, '$.start'), json_extract(meta, '$.date')) date from sources where id = ?` | sources受src/sources/duplicates.ts:107的事务回滚影响；本句自身无需改写 | 驱动边界 | 修复src/sources/duplicates.ts:107后按本SQL复验；事务失败整体回滚，普通值/行数继续严格比较 | 一样270 |
-| b147e8c2 src/sources/attention.ts:455 · `select * from source_notes where source_id = ? order by coalesce(line_start, 0), id` | source_notes返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁source_notes对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样4、不同2 |
-| 92334441 src/sources/attention.ts:463 · `select * from source_notes n where n.source_id in (select value from json_each(?)) and n.status != 'rejected' and n.stale_at is null` | source_notes返回的sync_key,sync_updated_at由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁source_notes对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样7、不同1 |
-| a2e74ffc src/sources/cite-anchors.ts:132 · `select sync_key from review_findings where id = ?` | review_findings返回的sync_key由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁review_findings对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样2、不同2 |
-| b49b92ef src/sources/cite-anchors.ts:142 · `select sync_key, text, source_refs from item_events where id = ?` | item_events返回的sync_key由SQLite同表触发器维护，PG当前缺这些触发器 | 源SQLite行为 | 迁item_events对应同步/关注组，保留AFTER时机；返回列仍严格比较 | 一样282、不同282 |
-| 07ede656 src/sources/cite-anchors.ts:444 · `select holder, line_start, line_end, quote, quote_hash, cur_start, state from cite_anchors where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，cite_anchors保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样132 |
-| c903dc41 src/sources/cite-anchors.ts:447 · `select 1 from cite_anchors where holder = ? and source_id = ? and line_start = ? and line_end = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，cite_anchors保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样2 |
-| ef24a0bc src/sources/cite-anchors.ts:452 · `update cite_anchors set source_id = ?, state = ?, cur_start = ?, cur_end = ?, checked_at = ? where holder = ? and source_id = ? and line_start = ? and line_end = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，cite_anchors保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 6f2dc6dc src/sources/duplicates.ts:107 · `update source_notes set source_id = ?, line_start = ?, line_end = ?, quote = ?, quote_hash = ?, stale_at = case when ? <> 0 then ? else stale_at end where id = ?` | CASE WHEN 数字绑定在PG推成boolean，执行0/1时报类型错误 | 源SQLite行为 | duplicates.ts 显式 <>0；0/1 SQLite等价回归 | 一样1 |
-| 795450f9 src/sources/duplicates.ts:119 · `update sources set attention = ?, attention_by = ? where id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，sources保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| ac35fe68 src/sources/duplicates.ts:123 · `update or ignore archive_evidence set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，archive_evidence保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| b9787997 src/sources/duplicates.ts:123 · `update or ignore archive_recheck set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，archive_recheck保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| c79cffe0 src/sources/duplicates.ts:123 · `update or ignore chat_reads set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，chat_reads保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 917ce515 src/sources/duplicates.ts:123 · `update or ignore decision_sweeps set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，decision_sweeps保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| e33b33f4 src/sources/duplicates.ts:123 · `update or ignore digest_done set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，digest_done保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 0c084571 src/sources/duplicates.ts:123 · `update or ignore item_follow_cursors set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，item_follow_cursors保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 7b312448 src/sources/duplicates.ts:123 · `update or ignore lark_doc_subscriptions set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，lark_doc_subscriptions保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 2e11b88e src/sources/duplicates.ts:123 · `update or ignore lark_kb_pending set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，lark_kb_pending保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 98df405b src/sources/duplicates.ts:123 · `update or ignore lark_meetings set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，lark_meetings保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 66e13f21 src/sources/duplicates.ts:123 · `update or ignore lark_message_lines set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，lark_message_lines保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 4ed18780 src/sources/duplicates.ts:123 · `update or ignore lark_messages set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，lark_messages保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 257762f8 src/sources/duplicates.ts:123 · `update or ignore long_tasks set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，long_tasks保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 04ef94be src/sources/duplicates.ts:123 · `update or ignore page_cites set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，page_cites保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 8c43c3ce src/sources/duplicates.ts:123 · `update or ignore source_access set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，source_access保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 7aecc50e src/sources/duplicates.ts:123 · `update or ignore source_cites set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，source_cites保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 283bb104 src/sources/duplicates.ts:123 · `update or ignore source_findings set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，source_findings保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| d478a8f9 src/sources/duplicates.ts:123 · `update or ignore source_locations set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，source_locations保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 0ea63478 src/sources/duplicates.ts:123 · `update or ignore source_moves set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，source_moves保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 1e3a2247 src/sources/duplicates.ts:123 · `update or ignore source_viewers set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，source_viewers保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| e3362e98 src/sources/duplicates.ts:123 · `update or ignore wiki_coverage_tries set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，wiki_coverage_tries保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 2a5d104d src/sources/duplicates.ts:123 · `update or ignore wiki_nodes set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，wiki_nodes保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 2f12bb0b src/sources/duplicates.ts:123 · `update or ignore work_record_changes set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，work_record_changes保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 0a668ede src/sources/duplicates.ts:124 · `delete from archive_evidence where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，archive_evidence保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 6aefb11d src/sources/duplicates.ts:124 · `delete from archive_recheck where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，archive_recheck保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 9239406f src/sources/duplicates.ts:124 · `delete from chat_reads where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，chat_reads保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| efbcb475 src/sources/duplicates.ts:124 · `delete from decision_sweeps where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，decision_sweeps保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| dab7a519 src/sources/duplicates.ts:124 · `delete from digest_done where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，digest_done保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 5aba80c5 src/sources/duplicates.ts:124 · `delete from item_follow_cursors where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，item_follow_cursors保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 0ab6fa54 src/sources/duplicates.ts:124 · `delete from lark_doc_subscriptions where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，lark_doc_subscriptions保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 70bc7c1c src/sources/duplicates.ts:124 · `delete from lark_kb_pending where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，lark_kb_pending保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 6d8d441a src/sources/duplicates.ts:124 · `delete from lark_meetings where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，lark_meetings保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 1f0748bf src/sources/duplicates.ts:124 · `delete from lark_message_lines where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，lark_message_lines保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 14787025 src/sources/duplicates.ts:124 · `delete from lark_messages where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，lark_messages保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 5b58523b src/sources/duplicates.ts:124 · `delete from long_tasks where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，long_tasks保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 411662fd src/sources/duplicates.ts:124 · `delete from page_cites where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，page_cites保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 822d7082 src/sources/duplicates.ts:124 · `delete from source_access where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，source_access保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 6e26e2b4 src/sources/duplicates.ts:124 · `delete from source_cites where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，source_cites保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| c7147607 src/sources/duplicates.ts:124 · `delete from source_findings where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，source_findings保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 10440507 src/sources/duplicates.ts:124 · `delete from source_locations where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，source_locations保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| dec64ecc src/sources/duplicates.ts:124 · `delete from source_moves where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，source_moves保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| bf245cf0 src/sources/duplicates.ts:124 · `delete from source_viewers where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，source_viewers保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 3cdef049 src/sources/duplicates.ts:124 · `delete from wiki_coverage_tries where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，wiki_coverage_tries保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| d01b58a2 src/sources/duplicates.ts:124 · `delete from wiki_nodes where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，wiki_nodes保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 51481a9f src/sources/duplicates.ts:124 · `delete from work_record_changes where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，work_record_changes保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| f45fa0f9 src/sources/duplicates.ts:127 · `update item_materials set ref = ? where kind = 'source' and ref = ? and not exists (select 1 from item_materials kept where kept.i … pt.kind = item_materials.kind and kept.ref = ? and kept.id != item_materials.id)` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，item_materials保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 7e677754 src/sources/duplicates.ts:129 · `delete from source_routes where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，source_routes保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 860d9236 src/sources/duplicates.ts:136 · `delete from chunks where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，chunks保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样66 |
-| d6262294 src/sources/duplicates.ts:136 · `delete from code_refs where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，code_refs保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样66 |
-| 45144e66 src/sources/duplicates.ts:136 · `delete from symbols where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，symbols保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样66 |
-| a8244019 src/sources/duplicates.ts:137 · `update sources set deleted_at = ?, updated_at = ? where id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，sources保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 2dd462c3 src/sources/duplicates.ts:138 · `update source_aliases set source_id = ? where source_id = ?` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，source_aliases保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| b6709a78 src/sources/duplicates.ts:139 · `insert or replace into source_aliases(alias_id, source_id, reason, detail, created_at) values(?, ?, ?, ?, ?)` | 25P02：同事务首错在src/sources/duplicates.ts:107；本句没有执行，source_aliases保留段前状态 | 驱动边界 | 修复src/sources/duplicates.ts:107的递归/类型后复验本句；驱动抛出SQL失败，COMMIT返回ROLLBACK时报告失败 | 一样1 |
-| 9505cacb src/sources/duplicates.ts:169 · `commit` | PG首错后COMMIT实际ROLLBACK；原比较只识别命令请求，未检查回答 | 驱动边界 | 比较真实COMMIT/ROLLBACK标签；修复根错误后提交相同，故障注入仍识别回滚 | 一样710 |
-| 8fccf7f2 src/sources/duplicates.ts:31 · `with recursive chain(original,target,depth) as ( select alias_id,source_id,1 from source_aliases where alias_id in (select value f … s_id=c.target where c.depth<5 ) select original,target from chain order by depth` | source_aliases受src/sources/duplicates.ts:107的事务回滚影响；本句自身无需改写 | 驱动边界 | 修复src/sources/duplicates.ts:107后按本SQL复验；事务失败整体回滚，普通值/行数继续严格比较 | 一样136 |
-| 821c2969 src/sources/duplicates.ts:49 · `select id, space_id, uri, title, json_extract(meta, '$.documentId') document_id, json_extract(meta, '$.token') token, json_extract …  = 'doc' and deleted_at is null and (uri like '%/docx/%' or uri like '%/wiki/%')` | sources受src/sources/duplicates.ts:107的事务回滚影响；本句自身无需改写 | 驱动边界 | 修复src/sources/duplicates.ts:107后按本SQL复验；事务失败整体回滚，普通值/行数继续严格比较 | 一样8 |
-| e4cf2d24 src/sources/store.ts:188 · `insert or ignore into source_routes(source_id,origin_space,mode,reason,decision_hash) values(?,?,'manual','导入时指定空间',?)` | 应用不读该次 run 的插入行号 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样18、已知且不影响2 |
-| 7217dbdb src/sources/store.ts:201 · `insert into chunks(source_id,space_id,ord,kind,title,path,line_start,line_end,text) values(?,?,?,?,?,?,?,?,?)` | 删除最高片段后SQLite复用最大值+1，PG继续序列；后继FTS参数仍是SQLite分配id | 应用依赖待定 | src/sources/store.ts 将id传给FTS；选保留分配算法/身份映射/独立执行夹具 | 一样41、不同83 |
-| 7054f0ee src/sources/duplicates.ts:132、src/sources/store.ts:220 · `select id from chunks where source_id = ?` | 删除最高片段后SQLite复用id，PG序列继续单调分配 | 应用依赖待定 | src/sources/store.ts:201传FTS、:220删除旧片段；用生成id对应验证引用，或独立执行双库业务夹具 | 一样80、不同52 |
-| 73b15ec9 src/sources/store.ts:271 · `select id,space_id,kind,uri,title,mime,hash,meta,captured_at,updated_at,deleted_at,attention,attention_by,node_level,node_level_by,visibility from sources where id = ?` | sources受src/sources/duplicates.ts:107的事务回滚影响；本句自身无需改写 | 驱动边界 | 修复src/sources/duplicates.ts:107后按本SQL复验；事务失败整体回滚，普通值/行数继续严格比较 | 一样126 |
-| a0e03204 src/wiki/miss-leads.ts:86 · `with recent as materialized (select s.*, r.space_id from search_log s indexed by search_log_at join runs r on r.id=s.run_id join s … space_id, user_id order by bad desc, repeated desc, at desc, run_id limit :limit` | eligibleIds 只用于 SQL IN 和 Set 成员判断，不读取聚合数组顺序 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样107、已知且不影响1 |
-| 75d1fe93 test/sql-pg-semantic-cases.test.ts:66 · `insert or ignore into kv(key,value) values(?,'ignored-1')` | kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 已知且不影响1 |
-| bcd1e906 test/sql-pg-semantic-cases.test.ts:66 · `insert or ignore into kv(key,value) values(?,'ignored-2')` | kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 已知且不影响1 |
-| c39e3b86 test/sql-pg-semantic-cases.test.ts:65 · `insert or ignore into kv(key,value) values(?,?)` | kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样10、已知且不影响2 |
-| feb9d182 test/sql-pg-semantic-cases.test.ts:67 · `insert or replace into kv(key,value) values(?,'replaced-0')` | kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 已知且不影响1 |
-| 8fafe8e3 test/sql-pg-semantic-cases.test.ts:67 · `insert or replace into kv(key,value) values(?,'replaced-1')` | kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 已知且不影响1 |
-| 2810403f test/sql-pg-semantic-cases.test.ts:67 · `insert or replace into kv(key,value) values(?,'replaced-2')` | kv冲突夹具和应用只读取changes，不读取lastInsertRowid；影响行数与内容仍严格比较 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 已知且不影响1 |
-| 3f7d798a scripts/sql-pg-diff.ts:448（段后表） · `select "id","item_id","at","kind","text","source_refs","actor","run_id" from "item_events"` | item_events受src/agents/supervisor.ts:184的事务回滚影响；本句自身无需改写 | 驱动边界 | 修复src/agents/supervisor.ts:184后按本SQL复验；事务失败整体回滚，普通值/行数继续严格比较 | 一样72、范围外1 |
-| ce530e81 scripts/sql-pg-diff.ts:448（段后表） · `select "id","item_id","kind","ref","label","meta","added_by","created_at" from "item_materials"` | PG冲突消耗序列导致材料id不同，部分调用同时缺sync触发器字段 | 应用依赖待定 | src/items/materials.ts:141按自然键取回id，后续按id删除/更新；生成id用身份映射或独立业务夹具，sync字段另迁同步组 | 一样72、不同1、范围外1 |
-| b9d72df7 scripts/sql-pg-diff.ts:448（段后表） · `select "id","source_id","line_start","line_end","kind","note","ref","by","run_id","created_at","quote","quote_hash","status","stale_at","reviewed_at","reviewed_by","review_note" from "source_notes"` | source_notes受src/sources/duplicates.ts:107的事务回滚影响；本句自身无需改写 | 驱动边界 | 修复src/sources/duplicates.ts:107后按本SQL复验；事务失败整体回滚，普通值/行数继续严格比较 | 一样29、范围外1 |
-| 9d7dbac4 scripts/sql-pg-diff.ts:448（段后表） · `select "id","source_id","space_id","ord","kind","title","path","line_start","line_end","text","embedding" from "chunks"` | 删除最高片段后SQLite复用id，PG序列继续单调分配 | 应用依赖待定 | src/sources/store.ts:201传FTS、:220删除旧片段；用生成id对应验证引用，或独立执行双库业务夹具 | 一样18、不同11、范围外1 |
-| 1d4b7ee3 scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","alias_id","source_id","reason","detail","created_at" from "source_aliases"` | source_aliases受src/sources/duplicates.ts:107的事务回滚影响；本句自身无需改写 | 驱动边界 | 修复src/sources/duplicates.ts:107后按本SQL复验；事务失败整体回滚，普通值/行数继续严格比较 | 一样1 |
-| 18668a07 scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","holder","source_id","line_start","line_end","space_id","quote","quote_hash","version","snapshot","truncated","cur_start","cur_end","state","checked_at","created_at","origin" from "cite_anchors"` | cite_anchors受src/sources/duplicates.ts:107的事务回滚影响；本句自身无需改写 | 驱动边界 | 修复src/sources/duplicates.ts:107后按本SQL复验；事务失败整体回滚，普通值/行数继续严格比较 | 一样3 |
-| c9dbf75e scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","id","kind","space_id","status","title","input","output","profile_id","parent_id","error","created_at","started_at" … efore","user_id","quiet","ai","roles","scope","trigger","trigger_by" from "runs"` | psql stdout逐Buffer转文本可能切断UTF-8字符；4096条中文标题跨管道块时损坏 | 翻译/兼容修复 | 检查通道设置utf8流解码；30万字节多字节文本回归和递归批量插入复验 | 一样161 |
-| 529d85d3 scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","id","run_id","conversation_id","user_id","kind","question","options","allow_text","tool","args","context","status" … wn_at","created_at","answered_at","answered_by","ui","value","draft" from "asks"` | asks受src/agents/supervisor.ts:184的事务回滚影响；本句自身无需改写 | 驱动边界 | 修复src/agents/supervisor.ts:184后按本SQL复验；事务失败整体回滚，普通值/行数继续严格比较 | 一样19 |
-| 7171314e scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","id","space_id","kind","uri","title","mime","hash","text","meta","captured_at","updated_at","deleted_at","attention … _by","origin_key","visibility","attention_reason","attention_run" from "sources"` | sources受src/sources/duplicates.ts:107的事务回滚影响；本句自身无需改写 | 驱动边界 | 修复src/sources/duplicates.ts:107后按本SQL复验；事务失败整体回滚，普通值/行数继续严格比较 | 一样29、范围外1 |
-| 7d148f53 scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","id","space_id","slug","title","summary","kind","body","hash","updated_at","created_at","asks" from "pages"` | pages_created_at在SQLite插入后补updated_at，PG未装 | 源SQLite行为 | 迁页面时间默认逻辑；普通created_at继续严格比 | 一样1、不同2 |
-| 7cd985e6 scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","id","space_id","user_id","thread_id","item_id","goal","ai","status","brief","confirmed_at","supplements","budget", … at","updated_at","source_kind","source_id","source_generation" from "long_tasks"` | long_tasks受src/agents/supervisor.ts:184的事务回滚影响；本句自身无需改写 | 驱动边界 | 修复src/agents/supervisor.ts:184后按本SQL复验；事务失败整体回滚，普通值/行数继续严格比较 | 一样92、范围外1 |
-| ae22c789 scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","id","target","kind","title","body","reason","status","run_id","created_at","resolved_at","resolved_by","expiry_notice_at" from "profile_proposals"` | 按提案id定位，状态列表按created_at排序，不消费自身rowid | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样1、已知且不影响1 |
-| 9f373904 scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","item_id","source_id","started_at","line","source_updated_at","seen","updated_at" from "item_follow_cursors"` | 隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样25、已知且不影响1 |
-| 2a780b04 scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","item_id","stage_id","state","attempt","entered_at","done_at","by","waiting_on","evidence","note","ask_id","since","control","updated_at","round" from "item_stages"` | 隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样26、已知且不影响1 |
-| 1d68bf9d scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","key","value" from "kv"` | 隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较 | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样58、已知且不影响2 |
-| 8f36098c scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","message_id","chat_id","run_id","conversation_id","purpose","bot","at" from "lark_sent"` | 按message_id关联反馈，汇总按at过滤，不消费自身rowid | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样1、已知且不影响1 |
-| 02ed4524 scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","message_id","chat_id","thread_id","parent_id","sender_id","sender_name","sender_kind","msg_type","content","create … "resources","reactions","mentions","raw_content","position" from "lark_messages"` | UPSERT/IGNORE消耗PG序列后隐含rowid字面值不同 | 应用依赖待定 | src/sources/doc-links.ts:28、:34按rowid翻页；src/situations/watch.ts:107读水位；身份映射需同时验证顺序和游标，不能只删rowid | 一样5、不同1 |
-| 8ff4c264 scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","origin_space","uri","source_id" from "source_locations"` | 按origin_space/uri与source_id定位，同步用自然键，不消费自身rowid | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样28、已知且不影响1、范围外1 |
-| 8b4de764 scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","set_id","revision","snapshot","note","updated_by","updated_at" from "mock_set_revisions"` | mock_revisions_trim在SQLite删掉最旧4版，PG没有该触发器，50行与54行不同 | 源SQLite行为 | 迁Mock分组的保留50版不变量；普通行数继续失败，设计列出延迟清理备选 | 一样218、不同1、范围外2 |
-| aefda1ff scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","source_id","message_id","line" from "lark_message_lines"` | 按source_id/message_id关联，按line排序，不消费自身rowid | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样28、已知且不影响1、范围外1 |
-| 84639dba scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","source_id","origin_space","mode","reason","rule_id","decision_hash","pending","ingest","verdict","suggested" from "source_routes"` | 按source_id定位路由，同步用自然键，不消费自身rowid | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样28、已知且不影响1、范围外1 |
-| 2b2700e1 scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","user_id","kind","state","account_name","expires_at","refresh_at","check_day","checked_at","sharing","notified","last_used_at","error","provision","supplied_backends" from "credential_holds"` | 凭据按user_id/kind定位，检查队列按check_day排序；不消费自身rowid | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 一样24、已知且不影响11、范围外1 |
-| 02ae7c27 scripts/sql-pg-diff.ts:448（段后表） · `select "rowid","user_id","notified_at" from "credential_onboarding"` | 开通提醒只消费插入changes，以user_id去重；不消费自身rowid | 已知且不影响 | 原始摘要保留，按scripts/sql-pg-known.json的逐SQL消费证据或scripts/sql-write-contracts.ts的run消费审计单列 | 已知且不影响1 |
-| c1937a1e test/sql-pg-diff-cases.test.ts · `select deleted_at is not null gone, length(text) > 0 kept from sources where id = ?` | 布尔/数值的表示不同，列与值相同 | 驱动边界 | 按值返回表把布尔投影返回0/1，JSON标量保留原类型；普通TEXT保持字符串 | 类型表示不同2 |
-| 6b75f272 test/sql-pg-diff-cases.test.ts · `select detail from source_aliases where alias_id = ?` | source_aliases受src/sources/duplicates.ts:107的事务回滚影响；本句自身无需改写 | 驱动边界 | 修复src/sources/duplicates.ts:107后按本SQL复验；事务失败整体回滚，普通值/行数继续严格比较 | 一样2 |
+```sql
+select * from asks where json_extract(context, '$.notificationOnly') is not 1 order by created_at desc limit 50
+```
 
-| 判定类别 | 不同SQL |
-| --- | ---: |
-| 驱动边界 | 95 |
-| 源SQLite行为 | 24 |
-| 翻译/兼容修复 | 9 |
-| 已知且不影响 | 34 |
-| 应用依赖待定 | 6 |
+原因：JSON 标量动态类型/条件。SQLite：{"rowCount":1,"rows":[{}],"missing":[]}；PostgreSQL：{"rowCount":1,"rows":[{}],"missing":[]}。
 
-判定表含段后表投影、原错误链后继和新增模块SQL；序列探针在阶段表和写契约中另计，不混入不同SQL数量。类别按每条SQL的主要根因计，调用阶段统计仍保留原始类别。
+- **规则**：parameters；位置 omem · src/sources/cite-anchors.ts:142；入口 one/get；参数形状 number。
 
-## 易变列与真正语义差异
+```sql
+select sync_key, text, source_refs from item_events where id = ?
+```
 
-| 最终不同调用/表项 | 次数 | 不同SQL |
-| --- | ---: | ---: |
-| 仅同步/关注易变列 | 667 | 21 |
-| 普通列、行号、行数等 | 153 | 9 |
+原因：普通列值差异。SQLite：{"rowCount":1,"rows":[{}],"missing":[]}；PostgreSQL：{"rowCount":1,"rows":[{}],"missing":[]}。
 
-原“排序/截断选择”中的rule_firings、item_stage_log、item_materials和item_events排序列表，本轮差异来自同步键/时间。另有item_materials按自然键取单行的查询出现id差异，已在判定表单列，不能把所有材料查询都归为易变值。“JSON标量”里的 asks星号查询同样来自同步列。item_stage_log 的sync_key两边均随机默认生成；asks等表的空同步值来自PG缺维护。两者单列原因，原始返回摘要继续保留。
+- **规则**：parameters；位置 omem · src/sources/store.ts:201；入口 stmt/run；参数形状 string, string, number, string, string, string, number, number, string。
 
-## 值返回约定的逐SQL对应
+```sql
+insert into chunks(source_id,space_id,ord,kind,title,path,line_start,line_end,text) values(?,?,?,?,?,?,?,?,?)
+```
 
-先列原五批的类型SQL，再列扩大模块新增的。第四轮原数是26条读、24条按序写相关；本轮相同模块重录是26条读、25条按序。旧原始参数已清理，具体列表以当前代码复验为准。
+原因：普通列值差异。SQLite：{"rowCount":1,"rows":[{"lastInsertRowid":17}],"missing":[]}；PostgreSQL：{"rowCount":1,"rows":[{"lastInsertRowid":34}],"missing":[]}。
 
-| 录制范围/阶段/位置 | SQL指纹与语句 | 对应返回约定 | 差异列 |
-| --- | --- | --- | --- |
-| 原五批复录 终态读 夹具 | c0f7b712 `select 0 is not null n` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 终态读 夹具 | d0b608ae `select 1 is not null n` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 终态读 夹具 | 3a91782a `select 2 is not null n` | 布尔投影返回0/1；NULL保持null | n |
-| 扩大模块新增 终态读 夹具 | c1937a1e `select deleted_at is not null gone, length(text) > 0 kept from sources where id = ?` | 布尔投影返回0/1；NULL保持null | gone,kept |
-| 原五批复录 终态读 夹具 | 2f029bf8 `select json_extract('{"n":0,"a":[1,2],"b":true}','$.n') n` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | n |
-| 原五批复录 终态读 夹具 | 6a80163f `select json_extract('{"n":1,"a":[1,2],"b":true}','$.n') n` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | n |
-| 原五批复录 终态读 夹具 | 1a716714 `select json_extract('{"n":2,"a":[1,2],"b":true}','$.n') n` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | n |
-| 原五批复录 终态读 夹具 | 21cf4f2a `select json_extract(value,'$.n') is 0 n from kv where key='semantic0'` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 终态读 夹具 | 8aca0317 `select json_extract(value,'$.n') is 1 n from kv where key='semantic1'` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 终态读 夹具 | 7c258964 `select json_extract(value,'$.n') is 2 n from kv where key='semantic2'` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 终态读 夹具 | cf09b714 `select json_extract(value,'$.n')>-1 n from kv where key='semantic0'` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 终态读 夹具 | 0495f31f `select json_extract(value,'$.n')>0 n from kv where key='semantic1'` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 终态读 夹具 | bfc4c489 `select json_extract(value,'$.n')>1 n from kv where key='semantic2'` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 终态读 夹具 | 79fd6350 `select key,value,type,atom from json_each(?)` | JSON展开：数组key为整数、对象key/type为文本；value/atom按JSON标量类型，对象/数组为JSON文本 | atom,key,value |
-| 原五批复录 终态读 夹具 | ec05de13 `select value from json_each('[0]')` | JSON展开：数组key为整数、对象key/type为文本；value/atom按JSON标量类型，对象/数组为JSON文本 | value |
-| 原五批复录 终态读 夹具 | 34afcb3f `select value from json_each('[1]')` | JSON展开：数组key为整数、对象key/type为文本；value/atom按JSON标量类型，对象/数组为JSON文本 | value |
-| 原五批复录 终态读 夹具 | d2f3d6fd `select value from json_each('[2]')` | JSON展开：数组key为整数、对象key/type为文本；value/atom按JSON标量类型，对象/数组为JSON文本 | value |
-| 原五批复录 终态读 夹具 | 13be8f1a `select value->>'n' n from kv where key='semantic0'` | JSON箭头提取按标量类型返回；安全整数为number/超范围报错，布尔0/1，字符串原样 | n |
-| 原五批复录 终态读 夹具 | 71e3a030 `select value->>'n' n from kv where key='semantic1'` | JSON箭头提取按标量类型返回；安全整数为number/超范围报错，布尔0/1，字符串原样 | n |
-| 原五批复录 终态读 夹具 | f31792e7 `select value->>'n' n from kv where key='semantic2'` | JSON箭头提取按标量类型返回；安全整数为number/超范围报错，布尔0/1，字符串原样 | n |
-| 原五批复录 终态读 src/agents/code-works.ts:155 | 13ac87e3 `select id, space_id, user_id, status, title, created_at, substr(json_extract(input, '$.task'), 1, 4000) task, json_extract(input,  … thersWork'), json_extract(output, '$.othersWork')) others from runs where id = ?` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | until |
-| 扩大模块新增 终态读 src/agents/progress-runs.ts:53 | 79b66c83 `with recursive tree(id) as ( select r.id from runs r where r.id in (select value from json_each(?)) and ((coalesce(r.user_id,'owne … .round') round from tree cross join runs r on r.id=tree.id order by created,r.id` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | round |
-| 扩大模块新增 终态读 src/agents/progress-runs.ts:53 | c79a7876 `with recursive tree(id) as ( select r.id from runs r where r.id in (select value from json_each(?)) and 1 union select r.id from t … .round') round from tree cross join runs r on r.id=tree.id order by created,r.id` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | round |
-| 扩大模块新增 终态读 src/agents/progress-runs.ts:68 | 890b5322 `select e.run_id, json_extract(e.data,'$.input') input,json_extract(e.data,'$.output') output,json_extract(e.data,'$.cached') cache … nd json_type(data,'$.input')='integer' and json_type(data,'$.output')='integer')` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | cached,input,output |
-| 扩大模块新增 终态读 src/agents/progress.ts:360 | 25da945f `with candidates as (select r.id,r.created_at, exists(select 1 from agent_work_tasks where work_id=r.id) board, (((coalesce(r.user_ … de,review from candidates where board or code or review order by created_at desc` | 布尔投影返回0/1；NULL保持null | board,code,review |
-| 扩大模块新增 终态读 src/agents/progress.ts:360 | 852d2fae `with candidates as (select r.id,r.created_at, exists(select 1 from agent_work_tasks where work_id=r.id) board, (1 and (r.kind='cod … de,review from candidates where board or code or review order by created_at desc` | 布尔投影返回0/1；NULL保持null | board,code,review |
-| 原五批复录 终态读 src/agents/runs.ts:290 | 973c0a7d `select *, (kind in ('code','review') and not ((coalesce(runs.user_id,'owner')=? and ((runs.space_id is null or runs.space_id in (s … ue from json_each(?))))) and quiet = 0 order by created_at desc limit ? offset ?` | 布尔投影返回0/1；NULL保持null | hide_review |
-| 扩大模块新增 终态读 src/agents/supervisor-report.ts:191 | d2603b26 `select json_extract(context,'$.larkMessageId') card, json_extract(context,'$.held') held, coalesce(json_extract(context,'$.pushed.channel'),'')='bundle' listed from notifications where id=?` | 布尔投影返回0/1；NULL保持null | listed |
-| 扩大模块新增 终态读 src/agents/work-board.ts:68 | 0dd051e8 `select t.id task,a.value entry,r.ai,r.profile_id,json_extract(r.input,'$.spec') agent, (select json_extract(data,'$.used') from ru … r on r.id=json_extract(a.value,'$.runId') where t.work_id=? order by t.seq,a.key` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | used |
-| 原五批复录 终态读 src/auth/capabilities.ts:83 | bafd0f42 `select role, kind, status='active' and disabled_at is null active from users where id=?` | 布尔投影返回0/1；NULL保持null | active |
-| 原五批复录 终态读 src/auth/capabilities.ts:95 | 1cfb776a `select id,kind,owner_id,parent_id,json_extract(settings,'$.mirror') is not null mirror from spaces` | 布尔投影返回0/1；NULL保持null | mirror |
-| 原五批复录 终态读 src/auth/capabilities.ts:95 | 94dc09f8 `select id,kind,owner_id,parent_id,json_extract(settings,'$.mirror') is not null mirror from spaces where id=?` | 布尔投影返回0/1；NULL保持null | mirror |
-| 扩大模块新增 终态读 src/channels/long-task-card.ts:18 | 5a8092dc `select id, status, source_kind is not null auto, json_extract(state,'$.stalled') is not null stalled from long_tasks where item_id=?` | 布尔投影返回0/1；NULL保持null | auto,stalled |
-| 原五批复录 终态读 src/core/notify.ts:497 | 3b8e9f50 `select id, at, json_extract(context,'$.times') times, json_extract(context,'$.since') since, json_extract(context,'$.tone') tone f … ') = ? and json_extract(context,'$.replacedBy') is null order by at desc limit 1` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | times |
-| 原五批复录 终态读 src/insights/learning-digest.ts:109 | 027701b3 `select w.space_id, w.slug, not exists (select 1 from page_writes e where e.space_id = w.space_id and e.slug = w.slug and e.at < ?) … t >= ? and w.at < ? group by w.space_id, w.slug, p.title order by max(w.at) desc` | 布尔投影返回0/1；NULL保持null | first |
-| 原五批复录 按序写相关 夹具 | c0f7b712 `select 0 is not null n` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 按序写相关 夹具 | d0b608ae `select 1 is not null n` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 按序写相关 夹具 | 3a91782a `select 2 is not null n` | 布尔投影返回0/1；NULL保持null | n |
-| 扩大模块新增 按序写相关 夹具 | c1937a1e `select deleted_at is not null gone, length(text) > 0 kept from sources where id = ?` | 布尔投影返回0/1；NULL保持null | gone,kept |
-| 原五批复录 按序写相关 夹具 | 2f029bf8 `select json_extract('{"n":0,"a":[1,2],"b":true}','$.n') n` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | n |
-| 原五批复录 按序写相关 夹具 | 6a80163f `select json_extract('{"n":1,"a":[1,2],"b":true}','$.n') n` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | n |
-| 原五批复录 按序写相关 夹具 | 1a716714 `select json_extract('{"n":2,"a":[1,2],"b":true}','$.n') n` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | n |
-| 原五批复录 按序写相关 夹具 | 21cf4f2a `select json_extract(value,'$.n') is 0 n from kv where key='semantic0'` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 按序写相关 夹具 | 8aca0317 `select json_extract(value,'$.n') is 1 n from kv where key='semantic1'` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 按序写相关 夹具 | 7c258964 `select json_extract(value,'$.n') is 2 n from kv where key='semantic2'` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 按序写相关 夹具 | cf09b714 `select json_extract(value,'$.n')>-1 n from kv where key='semantic0'` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 按序写相关 夹具 | 0495f31f `select json_extract(value,'$.n')>0 n from kv where key='semantic1'` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 按序写相关 夹具 | bfc4c489 `select json_extract(value,'$.n')>1 n from kv where key='semantic2'` | 布尔投影返回0/1；NULL保持null | n |
-| 原五批复录 按序写相关 夹具 | 79fd6350 `select key,value,type,atom from json_each(?)` | JSON展开：数组key为整数、对象key/type为文本；value/atom按JSON标量类型，对象/数组为JSON文本 | atom,key,value |
-| 原五批复录 按序写相关 夹具 | ec05de13 `select value from json_each('[0]')` | JSON展开：数组key为整数、对象key/type为文本；value/atom按JSON标量类型，对象/数组为JSON文本 | value |
-| 原五批复录 按序写相关 夹具 | 34afcb3f `select value from json_each('[1]')` | JSON展开：数组key为整数、对象key/type为文本；value/atom按JSON标量类型，对象/数组为JSON文本 | value |
-| 原五批复录 按序写相关 夹具 | d2f3d6fd `select value from json_each('[2]')` | JSON展开：数组key为整数、对象key/type为文本；value/atom按JSON标量类型，对象/数组为JSON文本 | value |
-| 原五批复录 按序写相关 夹具 | 13be8f1a `select value->>'n' n from kv where key='semantic0'` | JSON箭头提取按标量类型返回；安全整数为number/超范围报错，布尔0/1，字符串原样 | n |
-| 原五批复录 按序写相关 夹具 | 71e3a030 `select value->>'n' n from kv where key='semantic1'` | JSON箭头提取按标量类型返回；安全整数为number/超范围报错，布尔0/1，字符串原样 | n |
-| 原五批复录 按序写相关 夹具 | f31792e7 `select value->>'n' n from kv where key='semantic2'` | JSON箭头提取按标量类型返回；安全整数为number/超范围报错，布尔0/1，字符串原样 | n |
-| 原五批复录 按序写相关 src/agents/code-works.ts:155 | 13ac87e3 `select id, space_id, user_id, status, title, created_at, substr(json_extract(input, '$.task'), 1, 4000) task, json_extract(input,  … thersWork'), json_extract(output, '$.othersWork')) others from runs where id = ?` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | until |
-| 扩大模块新增 按序写相关 src/agents/progress-runs.ts:53 | 79b66c83 `with recursive tree(id) as ( select r.id from runs r where r.id in (select value from json_each(?)) and ((coalesce(r.user_id,'owne … .round') round from tree cross join runs r on r.id=tree.id order by created,r.id` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | round |
-| 扩大模块新增 按序写相关 src/agents/progress-runs.ts:53 | c79a7876 `with recursive tree(id) as ( select r.id from runs r where r.id in (select value from json_each(?)) and 1 union select r.id from t … .round') round from tree cross join runs r on r.id=tree.id order by created,r.id` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | round |
-| 扩大模块新增 按序写相关 src/agents/progress-runs.ts:68 | 890b5322 `select e.run_id, json_extract(e.data,'$.input') input,json_extract(e.data,'$.output') output,json_extract(e.data,'$.cached') cache … nd json_type(data,'$.input')='integer' and json_type(data,'$.output')='integer')` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | cached,input,output |
-| 扩大模块新增 按序写相关 src/agents/progress.ts:360 | 25da945f `with candidates as (select r.id,r.created_at, exists(select 1 from agent_work_tasks where work_id=r.id) board, (((coalesce(r.user_ … de,review from candidates where board or code or review order by created_at desc` | 布尔投影返回0/1；NULL保持null | board,code,review |
-| 扩大模块新增 按序写相关 src/agents/progress.ts:360 | 852d2fae `with candidates as (select r.id,r.created_at, exists(select 1 from agent_work_tasks where work_id=r.id) board, (1 and (r.kind='cod … de,review from candidates where board or code or review order by created_at desc` | 布尔投影返回0/1；NULL保持null | board,code,review |
-| 原五批复录 按序写相关 src/agents/runs.ts:290 | 973c0a7d `select *, (kind in ('code','review') and not ((coalesce(runs.user_id,'owner')=? and ((runs.space_id is null or runs.space_id in (s … ue from json_each(?))))) and quiet = 0 order by created_at desc limit ? offset ?` | 布尔投影返回0/1；NULL保持null | hide_review |
-| 扩大模块新增 按序写相关 src/agents/supervisor-report.ts:191 | d2603b26 `select json_extract(context,'$.larkMessageId') card, json_extract(context,'$.held') held, coalesce(json_extract(context,'$.pushed.channel'),'')='bundle' listed from notifications where id=?` | 布尔投影返回0/1；NULL保持null | listed |
-| 扩大模块新增 按序写相关 src/agents/work-board.ts:68 | 0dd051e8 `select t.id task,a.value entry,r.ai,r.profile_id,json_extract(r.input,'$.spec') agent, (select json_extract(data,'$.used') from ru … r on r.id=json_extract(a.value,'$.runId') where t.work_id=? order by t.seq,a.key` | JSON标量提取按原类型：安全整数为number/超范围报错，布尔0/1；普通TEXT不猜类型 | used |
-| 原五批复录 按序写相关 src/auth/capabilities.ts:83 | bafd0f42 `select role, kind, status='active' and disabled_at is null active from users where id=?` | 布尔投影返回0/1；NULL保持null | active |
-| 原五批复录 按序写相关 src/auth/capabilities.ts:95 | 1cfb776a `select id,kind,owner_id,parent_id,json_extract(settings,'$.mirror') is not null mirror from spaces` | 布尔投影返回0/1；NULL保持null | mirror |
-| 原五批复录 按序写相关 src/auth/capabilities.ts:95 | 94dc09f8 `select id,kind,owner_id,parent_id,json_extract(settings,'$.mirror') is not null mirror from spaces where id=?` | 布尔投影返回0/1；NULL保持null | mirror |
-| 扩大模块新增 按序写相关 src/channels/long-task-card.ts:18 | 5a8092dc `select id, status, source_kind is not null auto, json_extract(state,'$.stalled') is not null stalled from long_tasks where item_id=?` | 布尔投影返回0/1；NULL保持null | auto,stalled |
-| 原五批复录 按序写相关 src/insights/learning-digest.ts:109 | 027701b3 `select w.space_id, w.slug, not exists (select 1 from page_writes e where e.space_id = w.space_id and e.slug = w.slug and e.at < ?) … t >= ? and w.at < ? group by w.space_id, w.slug, p.title order by max(w.at) desc` | 布尔投影返回0/1；NULL保持null | first |
+- **规则**：；位置 测试夹具；入口 segment/table；参数形状 。
 
-JSON对象key和type是文本，数组key是整数；id、parent为整数或NULL，atom/value按原JSON标量类型返回。对象/数组是JSON文本，JSON null为null。类型表示仍单列，不凭普通字符串内容转number。
+```sql
+select "id","source_id","space_id","ord","kind","title","path","line_start","line_end","text","embedding" from "chunks"
+```
 
-## 仍依赖应用行为的选择
+原因：段后普通表不同。SQLite：{"rowCount":5,"rows":[{"id":4},{"id":12},{"id":14}],"missing":[]}；PostgreSQL：{"rowCount":5,"rows":[{"id":8},{"id":20},{"id":24}],"missing":[]}。
 
-1. 自动id的跨库差分：src/sources/store.ts:201 把chunks新id传给FTS，item_materials的id用于删除等操作。推荐差分维护生成id的对应关系并比较引用一致性；备选独立执行同一业务夹具，成本是把模块入口接到两家驱动；保留SQLite最大值分配可让字面id相同，但多写者需要额外锁与成本。
-2. SQLite一致性：推荐按设计保留三方言触发器，派生表纳入差分后再接执行路径；应用写入函数方案要覆盖全部动态写点。
-3. 随机同步键：不能要求两家生成相同随机字面值，正式接入要验证格式、唯一性、跨设备自然键与RETURNING时机。当前没有按字面值相同来宣布通过。
+- **规则**：；位置 测试夹具；入口 segment/table；参数形状 。
 
-| 生成id方案 | 代价与适用范围 |
-| --- | --- |
-| 推荐：回放记录id对应 | 只改离线差分；主键/外键参数和JSON引用要标明身份，逐表验证引用与排序。未知整数不能自动映射 |
-| 独立执行业务夹具 | 模块入口分别接两家驱动，同一业务动作各自消费返回id；更接近真实应用，须先有驱动和初始化，改用例较多 |
-| 保留SQLite最大值分配 | 每次分配走索引取最大值并加锁，REPLACE另实现删除再插；字面id更容易相同，多写者并发与锁成本较高 |
+```sql
+select "rowid","id","space_id","slug","title","summary","kind","body","hash","updated_at","created_at","asks" from "pages"
+```
 
-## 比较规则变化
+原因：段后普通表不同。SQLite：{"rowCount":2,"rows":[{"created_at":"<文本>"},{"created_at":"<文本>"}],"missing":[]}；PostgreSQL：{"rowCount":2,"rows":[{"created_at":null},{"created_at":null}],"missing":[]}。
 
-- INSERT历史按真实插入分支更新，零行也比较；UPDATE/DELETE不额外把历史行号当本次目标。实际消费点仍严格检查，应用不读的不同独立列出。
-- 序列跳号仅在两库下界和连续两次分配均满足时列“已知且不影响”；探针未关闭。
-- 审计指纹只允许eligibleIds数组成员集合、十条无消费隐含rowid投影与六条仅消费changes的kv冲突夹具与21张内部目录表的既定差异；普通表缺失和普通列变化继续失败。
-- 同步/关注的随机/当前时间列仍在段后比较中按第四轮原边界注明省略；按序返回不删列。只因同步字段不同的项在诊断表中单列，没有放宽成一样。
-- 行数、NULL/空串、普通TEXT、输出列名和排序规则沿用第四轮。
+- **规则**：sqlite-catalogue, glob；位置 omem · src/core/pull-data.ts:232；入口 all/all；参数形状 。
 
-## 最终验证
+```sql
+select name from sqlite_master where type = 'trigger' and name glob '*_sync_*'
+```
 
-| 命令 | 结果 |
-| --- | --- |
-| npm run typecheck | 通过 |
-| npx vitest run test/sql-*.test.ts test/db-entry*.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 | 26文件：首次321通过、3失败、0跳过。三处逐文件复验后，最新用例结果324通过、0失败/跳过 |
-| npx vitest run test/sql-source-equivalence.test.ts test/source-duplicates.test.ts --maxWorkers=2 | 2文件23通过，包含新增0/1等价用例 |
-| npx vitest run test/sql-dialect.test.ts test/sql-pg-round5.test.ts test/sql-pg-check.test.ts test/sql-pg-diff-batches.test.ts test/sql-pg-diff-write.test.ts --maxWorkers=2 | 最终5文件123通过，0失败/跳过；精度、UTF-8、自然键与事务边界 |
-| node scripts/sql-inventory.ts --check | 通过；最终清单见sql-pg-report.md |
-| node scripts/sql-pg-schema.ts；sha256sum --check <系统临时摘要> | 四份产物逐字节相同 |
-| node scripts/sql-pg-check.ts --json <系统临时结果> | 完整PG预编译错误0、拒绝0；结构690安装成功 |
-| node scripts/sql-pg-diff-batches.ts --check-json <系统临时结果> --json <系统临时统计> | 六组258段；每次最多2 worker，批间暂停；821.2秒录制与回放。第五组拆成档案单文件与空间/用户两文件，合计22用例通过；Linux跳过1条Windows专用凭据用例 |
-| node scripts/sql-fts-experiment.ts | 40文档/12查询；非空前十重合94/106，两个跨主题6/10 |
-| npx vitest run test/sql-pg-diff-write.test.ts test/sql-pg-diff-batches.test.ts --maxWorkers=2 | 最终历史分支和消费审计：2文件28通过，0失败/跳过 |
+原因：行数/筛选/分页差异。SQLite：{"rowCount":40,"rows":[{"name":"<文本>"},{"name":"<文本>"},{"name":"<文本>"}],"missing":[]}；PostgreSQL：{"rowCount":0,"rows":[],"missing":["name"]}。
 
-中途并行诊断时一条真实PG测试超过20秒，诊断结束后按原超时重跑通过。最后全套相关检查的两个超时和一个旧报告文案断言逐文件复验通过，命令仍用maxWorkers=2。初次末批测试因Unix socket路径过长失败，修正临时目录嵌套后22用例通过。扩大模块首次回放的数字CASE参数错误及其58个后继已定位并补等价回归；最终统计不重复加总失败尝试。各次录制与回放总用时单独留在最终说明，低于一小时。
 
-本轮全部录制与回放尝试的执行时间累计约58.8分钟；含批间暂停与启动收尾的墙时约60.3分钟，比一小时多约20秒。最终六组不重复加总旧尝试，按最后通过的各组统计。
+### 只有类型表示不同例子
+
+- **规则**：output-alias, parameters；位置 omem · src/auth/capabilities.ts:83；入口 one/get；参数形状 string。
+
+```sql
+select role, kind, status='active' and disabled_at is null active from users where id=?
+```
+
+原因：type-only。SQLite：{"rowCount":1,"rows":[{"active":1}],"missing":[]}；PostgreSQL：{"rowCount":1,"rows":[{"active":true}],"missing":[]}。
+
+- **规则**：output-alias, json_extract；位置 omem · src/auth/capabilities.ts:95；入口 all/all；参数形状 。
+
+```sql
+select id,kind,owner_id,parent_id,json_extract(settings,'$.mirror') is not null mirror from spaces
+```
+
+原因：type-only。SQLite：{"rowCount":1,"rows":[{"mirror":0}],"missing":[]}；PostgreSQL：{"rowCount":1,"rows":[{"mirror":false}],"missing":[]}。
+
+### 覆盖范围
+
+| 来源模块 | 不同 SQL | 范围内调用 | 范围外调用 |
+| --- | ---: | ---: | ---: |
+| src/agents | 349 | 9772 | 45 |
+| src/auth | 35 | 5056 | 200 |
+| src/browser | 1 | 1 | 0 |
+| src/channels | 89 | 1095 | 0 |
+| src/core | 1106 | 5053 | 3000 |
+| src/data | 2 | 4 | 0 |
+| src/designs | 4 | 378 | 0 |
+| src/evals | 2 | 5 | 0 |
+| src/flows | 80 | 5732 | 0 |
+| src/insights | 36 | 93 | 15 |
+| src/items | 62 | 1945 | 4 |
+| src/learn | 8 | 11 | 0 |
+| src/memory | 21 | 47 | 8 |
+| src/mentions | 3 | 6 | 0 |
+| src/mocks | 15 | 299 | 5 |
+| src/plugins | 18 | 260 | 1 |
+| src/remote | 1 | 18 | 0 |
+| src/rules | 26 | 331 | 0 |
+| src/search | 19 | 32 | 5 |
+| src/server | 9 | 12 | 0 |
+| src/situations | 10 | 4 | 97 |
+| src/sources | 130 | 2316 | 193 |
+| src/studies | 12 | 36 | 0 |
+| src/web | 2 | 2 | 0 |
+| src/wiki | 36 | 346 | 4 |
+| 段后表与序列 | 258 | 9888 | 72 |
+| 测试夹具 | 299 | 914 | 10 |
+
+导入跳过的 FTS/派生表及相关视图：`ask_vectors`、`change_log`、`chunks_fts`、`code_task_run_history`、`credential_run_grants`、`memories_fts`、`mock_set_sites`、`pages_fts`、`reqs_fts`、`search_seen`、`situation_feedback`、`situation_instances`、`stored_file_refs`、`vector_log`。
+
+### 范围与后续
+
+普通表导入跳过 FTS 与跨表触发器派生表，关联查询列范围外。URL 应用函数、当前时间/随机函数和 SQLite 元数据另列。结构/文件管理写脚本和非基线表写入列范围外。导入失败按段单列；错误使用约束类别与 SQLSTATE，参数只展示类型，文本预览脱敏。
+
+FTS、跨表触发器派生表待共用能力后纳入。主表保留 SQLite 原触发器；段后仅剔除默认值或同表触发器赋值使用随机/当前时间的列，逐项列出列名。同步列的默认值、维护行为和显式返回仍是后续一致性边界。无法重放的写调用只把触及表、触发器目标和外键级联闭包标成范围外；其余调用继续比较，下一段重新恢复。事务失败后各库实际执行状态保留，回滚后继续比较。
