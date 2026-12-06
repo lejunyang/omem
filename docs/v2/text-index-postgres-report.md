@@ -329,3 +329,217 @@ npm run build
 四个问题均有实测结果。全量排序在与 D 期相同的 C 库进行；C.UTF-8 的核对为 200 篇文档和 100 问，没有测它的全量融合质量。数字对应本 T2 自然语言子集，精确代码标识符等其他语料尚需独立对照。
 
 历史 [evaluation.md](evaluation.md) 的 SQLite 融合为 86.61%，本轮为 86.48%。这 0.13 个百分点的历史变化还需逐项对照；本轮三个后端组合均使用相同代码、预算 240 和同一向量索引。
+
+
+## BM25 测量（2026-12-07）
+
+实际运行日期为 2026-12-06（Asia/Shanghai）。同一 T2 子集为 17,086 篇、400 问、种子 7；语料与问题的 SHA-256 和前一节相同。候选预算 240，关闭符号、插件和重排。服务继续使用 SQLite，原 PostgreSQL 后端的默认行为保持 ts_rank(0)。
+
+全文 nDCG@10：纯 SQL BM25 **69.01%**，pg_textsearch 最佳 **69.02%**，ts_rank(0) **55.16%**。向量融合后的相应结果为 **86.48%**、**86.47%**、**83.94%**。
+
+### pg_textsearch 的构建与查询
+
+版本为 `pg_textsearch@e3ca20b3d40ad0319f506c1998966b8dfcfcbf01`，扩展版本 `1.7.0-dev`，PostgreSQL 许可证。该版 README 只支持 PostgreSQL 17、18、19，因此没有在 16.16 上测扩展；通过 osdk 临时取得 conda PostgreSQL 17.12，没有修改全局选择。
+
+源码在 `.scratch/bm25/pg_textsearch`，复制的 PostgreSQL 运行时与扩展安装目录在 `.scratch/bm25/runtime`。编译使用 conda 17.12 的 pg_config；`CC=gcc` 避免依赖 conda 构建环境里的编译器名，`with_llvm=no` 关闭 LLVM 位码。安装时显式覆盖 pkglibdir 和 datadir，扩展不进入 conda 或系统目录。
+
+临时实例设置 `shared_preload_libraries='pg_textsearch'`，重启后 CREATE EXTENSION；查询连接使用 `default_text_search_config='simple'`。输入来自应用已切好的词并用空格连接，C 区域设置，不启用词干或停词表。`simple` 仍是 PG 解析器，保留前一节记录的 Unicode 解析边界。
+
+扩展只对一个 text 表达式建 BM25 索引。主测把标题词重复四次后接正文，近似片段的 4:1 词频权重；另测标题一份。重复也增加长度和平均长度，因此与 FTS5 的多列权重不等价。两组都用 k1=1.2、b=0.75，与 SQLite 固定参数相同，无需另列一组相同参数。
+
+扩展的 IDF 是 `ln(1 + (N-df+0.5)/(df+0.5))`，SQLite 则用不带 `1+` 的 Robertson IDF 并把负值压到 1e-6。扩展还使用 float4 分数与压缩长度；这些差异一起影响名次。
+
+查询形式为 `content @@ to_tsquery('simple', OR词)`，按 `content <@> to_bm25query(查询词, 索引名)` 升序，业务 id 稳定同分。空间、材料类型/id、删除和忽略状态都在同一 SELECT 的 WHERE，LIMIT 240 在它们之后。
+
+代表性过滤查询使用 BM25 索引扫描，其他条件在扫描取候选后、SQL LIMIT 之前过滤。扩展按过滤结果继续请求内部批次，填足 LIMIT 或耗尽匹配。内部批次不是先固定取240再过滤。
+
+扩展的裸 Top-K 和代表性过滤查询的 EXPLAIN 都保存在结果 JSON。过滤计划投影只取 id；实际查询还读取全文载荷，耗时以指标表为准。`test/text-index-pg-bm25.test.ts` 复用 D 期片段夹具，完整候选、每项过滤和小 LIMIT 前缀相同；删除、替换与主表变更共同回滚，2 项通过。
+
+### 纯 SQL 的表、统计和公式
+
+入口是 `src/search/postgres-bm25-text-index.ts`，实现独立的 TextIndexBackend；DDL 是 `schema/postgres/text-index-bm25.sql`，由 `scripts/sql-pg-bm25-schema.ts` 生成。四类索引各有以下表。
+
+| 表 | 行与索引 |
+| --- | --- |
+| 文档长度 | 每文档一行：业务 id、空间、标题长度和正文长度；业务 id 主键 |
+| 倒排词频 | 每词/文档一行，分别存标题与正文 tf；主键 `(term,id)` 取候选，`(id)` 索引限制更新和删除范围 |
+| 文档频率 | 每词一行 df，不分字段，同一文档出现于两个字段只记一次 |
+| 语料统计 | 每类一行 N 与总词数，avgdl=总词数/N；包含索引中的所有空间，与 FTS5 同口径 |
+
+`maintained` 查询读取 df 和语料统计；`computed` 在查询中聚合文档表算 N/avgdl，并只对查询词的倒排行计数算 df。两种模式共用同一份词频，实验写入都维护统计。现算方式省掉统计维护是后续可选优化，本轮写入代价按维护版测量。
+
+默认选 **maintained**。本子集查询均值 25.05 ms，现算为 413.78 ms；维护版把查询统计限制在一行语料和查询词的 df，避免每问聚合全库。两种模式的四项精度相同，选型主要看查询和写入成本。
+
+一条查询用倒排表取所有 OR 命中，经 CTE 汇总每词分数和每文档分数，再关联主表应用全部过滤，最后排序并 LIMIT。查询没有逐候选回库，现算平均长度的整表聚合在数据库内完成。SQL 不接服务；大语料上现算统计的成本需要重新测量。
+
+公式按 SQLite FTS5 写：
+
+```text
+tf = 标题权重 × 标题tf + 正文权重 × 正文tf
+dl = 标题长度 + 正文长度
+idf = ln((N-df+0.5)/(df+0.5)); 当 idf <= 0 时取 1e-6
+score = Σ idf × tf × 2.2 / (tf + 1.2 × (0.25 + 0.75 × dl/avgdl))
+```
+
+k1=1.2、b=0.75，标题/正文默认权重按片段/页面/记忆/需求为 4:1、4:1、2:1、3:1。SQL 输出正向 double precision 分数，SQLite bm25 为负向，比较时取相反数。
+
+词频每次最多写500行（2,000参数），整篇文档仍在同一个事务中；IDF和平均长度使用双精度。17,000词的独立长页面夹具同时核对原始分数、载荷、删除后统计归还。
+
+预切词原样保存并折叠大小写。D 期主夹具的四组问题按文档 id 与 SQLite 对照原始分数到 1e-9；两种统计共 17 项通过。四类完整候选、载荷、各项过滤、小 LIMIT、owners、生命周期与批次重建均对照；词频、df、语料计数和长度也在故障注入中回滚。变音符保留，`cafe` 不匹配 `café`，此项与 SQLite unicode61 的变音符折叠不同。
+
+| 操作 | 修改范围与事务 |
+| --- | --- |
+| 插入 | 一行文档、每个不同词的一行 tf；每个词的 df +1；N +1、总词数加文档长度 |
+| 更新 | 按 id 读取旧长度、按 id 索引定位旧词；减旧 df/计数/长度、删除旧 tf 和文档，再写新内容 |
+| 删除 | 按 id 减 df、删除归零 df，删除 tf 与文档，N -1、总词数减旧长度 |
+| 重建 | 预切词按 200 文档一批 put；空实验表包含从零填充倒排及统计；与主表复制分开计时 |
+
+写入经 db.ts 的 withinTx 加入调用方事务；独立调用时开启事务。每类的统计行锁保护跨文档计数与 df，使同类索引写入串行。并发写入吞吐及锁等待尚需生产配置下的规模实验。
+
+### SQLite 分数的删除差异
+
+`scripts/text-index-bm25-sqlite-stats.ts` 用五篇短文和一篇17,000词的长文核对SQLite3.53.1。删除长文后，映射表有五篇，FTS5的统计记录仍有六篇、17,005词；目标短文分数仍为-2.198250。纯SQL按当前文档即时增减N/df/长度；因此更新、删除之后的分数对照还受SQLite内容为空的删除表统计影响。
+
+| 状态 | 可见文档 | 评分统计文档 | 评分统计词数 | SQLite目标短文分数 |
+| --- | ---: | ---: | ---: | ---: |
+| 五篇短文 | 5 | 5 | 5 | -1.098612 |
+| 加入长文 | 6 | 6 | 17005 | -2.198250 |
+| 删除长文 | 5 | 6 | 17005 | -2.198250 |
+
+公开评测从新建索引开始；上述删除探针单独运行。原SQLite检索和测试保持原样。
+
+### PostgreSQL 写法与 MySQL 8.0 对应
+
+BM25 计算使用 CTE、JOIN、GROUP BY、SUM、AVG、CASE、LN、NULLIF、LIMIT，这些在 MySQL 8.0 也有。以下列出实际 PG 边界，不把 MySQL 对应写法算作实测。
+
+| PostgreSQL 写法 | MySQL 8.0 对应 |
+| --- | --- |
+| `term/id text collate "C"` | term/id 使用 utf8mb4 的二进制排序规则，如 utf8mb4_0900_bin；需选择有界 VARCHAR 长度以建立复合键 |
+| `cast(... as double precision)` | 使用 DOUBLE 表达式，如乘 `1e0` |
+| `ON CONFLICT(term) DO UPDATE` | `ON DUPLICATE KEY UPDATE documents=documents+1`；INSERT SELECT 的来源使用别名，避开歧义 |
+| `json_array_elements_text(cast(? as json))` | `JSON_TABLE(?, '$[*]' COLUMNS(value VARCHAR(...) PATH '$'))`；空数组仍为零行 |
+| `SELECT ... FOR UPDATE` | 同样使用 FOR UPDATE，InnoDB 事务内锁语料统计行 |
+| CREATE INDEX IF NOT EXISTS | 安装器先查 information_schema.statistics，确认索引不存在再 CREATE INDEX |
+| 实验计量的 `pg_*_size`、regclass、pg_indexes | information_schema.tables/statistics 的容量数据和索引目录；不属于 BM25 打分 SQL |
+
+### 只开全文
+
+| 方式 | nDCG@10 (%) | Recall@10 (%) | Recall@50 (%) | MRR@10 (%) | 平均 (ms) | P95 (ms) |
+| --- | --- | --- | --- | --- | --- | --- |
+| SQLite FTS5 BM25 | 69.01 | 67.47 | 78.17 | 79.78 | 14.73 | 31.60 |
+| PG 16 ts_rank(0) | 55.16 | 53.82 | 67.43 | 70.68 | 111.16 | 158.72 |
+| 纯 SQL BM25 maintained | 69.01 | 67.47 | 78.17 | 79.78 | 25.05 | 66.64 |
+| 纯 SQL BM25 computed | 69.01 | 67.47 | 78.17 | 79.78 | 413.78 | 525.26 |
+| pg_textsearch 标题 4 份 | 68.98 | 67.46 | 77.83 | 79.79 | 96.00 | 16.42 |
+| pg_textsearch 标题 1 份 | 69.02 | 67.36 | 78.08 | 80.09 | 11.40 | 14.59 |
+| pg_textsearch 标题 1 份（独立实例复验） | 69.02 | 67.36 | 78.08 | 80.09 | 95.19 | 17.13 |
+
+独立实例复验有6/400问超过一秒，耗时4.81–6.31秒；这组长尾把均值拉到95.19ms，P95为17.13ms。标题1份的前一组在标题4份之后运行，均值为11.40ms。慢题的缓存和执行计划成本尚需进一步拆解；两次计时均保留。
+
+查询耗时包括同步驱动、候选载荷和材料去重；每问计时一次，P95 为 400 次计时的第 380 个值。纯 SQL 的两种统计使用相同索引和参数。结果以材料计算，每篇只有一个片段。
+
+### 开向量融合
+
+沿用 search.ts 的 RRF、材料权重和去重，全文权重 0.5，全文及向量候选预算均为 240。模型为 `Xenova/bge-small-zh-v1.5@75c43b069aac4d136ba6bc1122f995fedcfd2781` 的 q8，bge-zh 问题前缀和 CLS 池化、int8 索引都沿用现有流程。
+
+| 方式 | nDCG@10 (%) | Recall@10 (%) | Recall@50 (%) | MRR@10 (%) | 平均 (ms) | P95 (ms) |
+| --- | --- | --- | --- | --- | --- | --- |
+| SQLite BM25 | 86.48 | 85.35 | 95.24 | 93.41 | 106.13 | 161.95 |
+| PG ts_rank(0) | 83.94 | 83.66 | 94.83 | 92.37 | 159.93 | 259.67 |
+| 纯 SQL BM25 maintained | 86.48 | 85.35 | 95.24 | 93.41 | 104.38 | 167.31 |
+| pg_textsearch 标题 1 份 | 86.47 | 85.68 | 95.22 | 93.34 | 81.13 | 123.33 |
+
+从零构建 17,086 个向量，耗时 **1269.4 秒**，剩余 0，错误为 0。模型 ONNX SHA-256 为 `15b717c382bcb518ba457b93ea6850ede7f4f1cd8937454aa06972366cd19bcc`。所有后端共用这份文档向量。
+
+### 建库、写入与容量
+
+全评测2568.56秒、最终SQL复验537.91秒、扩展独立复验170.55秒，合计54.62分钟。两次复验共用首次建成的向量。
+
+建索引表前主表已复制完成。切词只在共同准备阶段做一次；PG 的索引构建时间都从预切词起算。纯 SQL 和扩展按200篇事务写入；ts_rank 的单条 put 在本轮逐篇自动提交。SQLite 首次建库仍包含主表、切词和 FTS，因此只作流程耗时记录。
+
+| 阶段 | 耗时 (s) |
+| --- | --- |
+| SQLite 主表、切词与全文 | 55.07 |
+| PG 16 主表复制 | 18.20 |
+| tsvector + GIN 预切词写入 | 45.03 |
+| 纯 SQL 倒排、长度、df 和统计 | 204.57 |
+| pg_textsearch 标题4份：装入预切词文档 | 4.75 |
+| pg_textsearch 标题4份：CREATE INDEX | 10.34 |
+| pg_textsearch 标题1份：装入预切词文档 | 4.16 |
+| pg_textsearch 标题1份：CREATE INDEX | 9.20 |
+| pg_textsearch 标题1份（独立实例）：装入预切词文档 | 4.74 |
+| pg_textsearch 标题1份（独立实例）：CREATE INDEX | 9.19 |
+| 三批评测主脚本合计 | 3277.02 |
+
+| 纯SQL实现 | 建库(s) | 维护查询(ms) | 现算查询(ms) | 插入(ms) | 更新(ms) | 删除(ms) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 原型：整篇词频一次写入、numeric | 560.54 | 31.01 | 408.83 | 37.69 | 43.80 | 8.16 |
+| 最终：500行分批、double | 204.57 | 25.05 | 413.78 | 14.25 | 23.23 | 9.76 |
+
+| 方式 | 表 (MiB) | 索引 (MiB) | 合计 (MiB) |
+| --- | --- | --- | --- |
+| tsvector + GIN | 107.02 | 74.84 | 181.86 |
+| 纯 SQL 四表合计 | 380.97 | 350.26 | 731.23 |
+| pg_textsearch 标题4份 | 42.97 | 159.99 | 202.96 |
+| pg_textsearch 标题1份 | 45.37 | 159.11 | 204.48 |
+| pg_textsearch 标题1份（独立实例） | 45.38 | 159.11 | 204.49 |
+
+容量为建库完成、写入探针之前的 `pg_table_size` / `pg_indexes_size`，表容量包括 TOAST 与辅助页。纯 SQL 总量包括文档、tf、df 和统计四表；GIN 与扩展包含各自的文档表。只报其中的索引容量也不足以比较总存储成本。
+
+| 方式 | 次数/操作 | 插入均值 (ms) | 更新均值 (ms) | 删除均值 (ms) |
+| --- | --- | --- | --- | --- |
+| tsvector + GIN | 1000 | 2.50 | 2.57 | 0.13 |
+| 纯 SQL maintained | 1000 | 14.25 | 23.23 | 9.76 |
+| pg_textsearch 标题4份 | 1000 | 1.61 | 1.98 | 0.21 |
+| pg_textsearch 标题1份（独立实例） | 1000 | 1.55 | 1.90 | 0.21 |
+
+插入/更新/删除各 1,000 次，样本取语料前 1,000 篇，沿用相同预切词和独立索引业务 id。每次是单篇调用及事务提交，计入同步驱动往返和索引/统计维护，主表不计；更新在正文加一个词，删除清除这批样本。纯 SQL 探针后 N 与总长度再次对照实际文档表。
+
+临时 PG 沿用 8 MB shared_buffers、1 MB work_mem、关闭 fsync/synchronous_commit/full_page_writes 的配置；扩展禁止并行建索引。进程 nice=15；PG 查询阶段限制两个 CPU。向量构建使用默认 ONNX 线程数；过程中 CPU 上限从两个逐步调整至八个，以完成限时测量。所有进程保留 nice=15。容量和计时对应本轮公开小子集，不代表生产持久写盘或并发吞吐。
+
+### 复现与检查
+
+```bash
+node scripts/bench/fetch.ts t2retrieval
+node scripts/text-index-bm25-sqlite-stats.ts .scratch/bm25/sqlite-stats.json
+node --input-type=module -e 'import {installDriver} from "./src/core/sql-driver/dependencies.ts"; installDriver(".scratch/bm25/driver",{osdk:false});'
+osdk install conda:postgresql@17.12 -y
+PG17="$(osdk where conda:postgresql@17.12)"
+mkdir -p .scratch/bm25
+git clone https://github.com/timescale/pg_textsearch.git .scratch/bm25/pg_textsearch
+git -C .scratch/bm25/pg_textsearch checkout e3ca20b3d40ad0319f506c1998966b8dfcfcbf01
+PG_CONFIG="$PG17/bin/pg_config" nice -n 15 make -C .scratch/bm25/pg_textsearch -j2 CC=gcc with_llvm=no
+cp -a "$PG17" .scratch/bm25/runtime
+PG_CONFIG="$PG17/bin/pg_config" make -C .scratch/bm25/pg_textsearch install CC=gcc with_llvm=no pkglibdir="$PWD/.scratch/bm25/runtime/lib" datadir="$PWD/.scratch/bm25/runtime/share"
+export OMEM_PG_BIN="$(osdk where conda:postgresql@16.16)/bin"
+export OMEM_SQL_DRIVER_DIR="$PWD/.scratch/bm25/driver"
+export OMEM_PG_BM25_RUNTIME="$PWD/.scratch/bm25/runtime"
+# 模型下载步骤沿用上一节，将文件放到 .scratch/bm25/model。
+# Linux 上用 taskset -c <两个可用CPU> 限制下一条命令；子进程继承该限制。
+nice -n 15 node scripts/eval-text-index-bm25.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/bm25/eval --vector --model "$PWD/.scratch/bm25/model" --extension-runtime .scratch/bm25/runtime --output .scratch/bm25/results.json
+# 复验时复用同一语料库和向量，只重复指定路线。
+# node scripts/eval-text-index-bm25.ts <同一corpus> <同一queries> --home .scratch/bm25/eval --vector --model "$PWD/.scratch/bm25/model" --sql-only --output .scratch/bm25/results-sql-final.json
+# 扩展单独复验使用 --extension-only --extension-runtime .scratch/bm25/runtime。
+nice -n 15 npm run typecheck
+nice -n 15 npx vitest run test/text-index*.test.ts test/sql-*.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile=.scratch/bm25/tests.json
+node scripts/sql-inventory.ts --check
+nice -n 15 npm run build
+```
+
+`npm run typecheck`、上述 Vitest 命令、`node scripts/sql-inventory.ts --check`、`npm run build` 均通过。Vitest **36文件 / 450 通过 / 0 失败 / 0 跳过**；实际运行 PG16.16 与扩展 PG17.12。原 `test/text-index.test.ts` 和 `test/text-index-postgres.test.ts` 保持原样并通过。SQL 清单为 5,630 个执行点（静态4,966、动态664、连接4）。
+
+SQL 清单按要求重生成：动态执行点增加 16，ON CONFLICT 增加 1，JSON 展开被清单记作 other-sqlite 增加 2。所有新增 SQL 经 db.ts，连接数保持 4；没有修改 PostgreSQL 基线、deferred、驱动或方言层。
+
+临时 PG 由 withPostgres 的 finally 和信号处理停止并删除。评测与检查结束后核对 postgres 进程和本轮集群目录均为 0；源码、私有运行时、模型、实验驱动与语料/评测库副本已清理。结果 JSON 留在 `.scratch/bm25/`。
+
+### 建议与还需测量的点
+
+建议把 **pg_textsearch 作为可选 BM25 能力**：PG17+ 且部署允许扩展时，先解决独立实例复验的慢题，再采用它。全文69.02%、融合86.47%与SQLite接近；总容量204.49MiB，插入/更新/删除均值1.55/1.90/0.21ms。相对纯SQL，容量和写入成本更低。
+
+**扩展不可用时，向量开启的默认路线建议保留 ts_rank(0)**。融合83.94%，与SQLite差2.54个百分点；总容量181.86MiB，写入成本较低。**需要关闭向量并保持全文精度时，建议用纯SQL maintained**：全文69.01%，平均25.05ms；代价是731.23MiB和14.25/23.23/9.76ms的插入/更新/删除。现算统计平均413.78ms，精度相同，因此默认选维护统计。
+
+这些是选型建议，服务后端由用户决定。
+
+扩展测的是开发版与 PG 17.12，只在片段上测量；托管数据库是否上架、稳定版升级/备份恢复、RLS 与高选择性过滤的性能尚需逐环境验证。纯 SQL 的统计行锁可能限制并发写入，现算统计在大语料上的代价也需规模实验。MySQL 对应写法只列出，未运行。纯SQL容量和写入按维护统计版测量，现算模式只对照查询成本。
+
+本轮只量公开 T2 自然语言子集，精确代码标识符和其他语料需另做公开对照。服务接入与基线初始化仍待决定。
