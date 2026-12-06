@@ -2,7 +2,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { findSpace } from "../core/spaces.ts";
 import { activeUser, findUser, listUsers, OWNER } from "../core/users.ts";
-import { now } from "../core/util.ts";
+import { json, now } from "../core/util.ts";
 import { getSource, ingestedTo } from "./store.ts";
 
 /**
@@ -24,7 +24,7 @@ import { getSource, ingestedTo } from "./store.ts";
 
 const MESSAGE_ID = /\((om_[\w-]+)\)\s*$/;
 
-type Copy = { id: string; spaceId: string; rank: number; user: string | null };
+export type Copy = { id: string; spaceId: string; rank: number; user: string | null };
 
 /** The Feishu chat a chat source is a copy of, or null. */
 export function chatOfSource(app: App, sourceId: string): string | null {
@@ -43,16 +43,32 @@ export function knownGroup(app: App, chatId: string): boolean {
   return (one<{ n: number }>(app.db, "select count(distinct sender_id) n from (select sender_id from lark_messages where chat_id = ? limit 2000)", chatId)?.n ?? 0) >= 3;
 }
 
+/** The platform's revision a copy was captured at (`meta.revision`), if it says. */
+export function revisionOf(meta: string | null): string | null {
+  const r = json<{ revision?: unknown }>(meta ?? "{}", {}).revision;
+  return r === undefined || r === null || r === "" ? null : String(r);
+}
+
 /** The copies of a group, in the order that decides who reads (see above). Fewer than two: nothing to share. */
 export function chatCopies(app: App, chatId: string): Copy[] {
-  const rows = all<{ id: string; space_id: string; kind: string | null; owner_id: string | null }>(app.db,
-    `select s.id, s.space_id, sp.kind, sp.owner_id from sources s left join spaces sp on sp.id = s.space_id
-      where s.origin_key = ? and s.kind = 'chat' and s.deleted_at is null`, `lark:chat:${chatId}`);
+  return copiesOf(app, `lark:chat:${chatId}`, "chat");
+}
+
+/**
+ * The copies of one thing on a platform (a group, a document: its `origin_key`) in the order that
+ * decides which of them is read: a team space's, the owner's, then members' in the order their
+ * accounts were made. `user` is whose personal space a copy is in (null: a shared space); `version`
+ * is the platform's revision when the copy has one, else its text's hash.
+ */
+export function copiesOf(app: App, originKey: string, kind?: string): (Copy & { version: string })[] {
+  const rows = all<{ id: string; space_id: string; kind: string | null; owner_id: string | null; meta: string | null; hash: string }>(app.db,
+    `select s.id, s.space_id, sp.kind, sp.owner_id, s.meta, s.hash from sources s left join spaces sp on sp.id = s.space_id
+      where s.origin_key = ? and s.deleted_at is null and (? is null or s.kind = ?)`, originKey, kind ?? null, kind ?? null);
   const order = listUsers(app).map((u) => u.id);
-  const copies = rows.map((r): Copy => {
+  const copies = rows.map((r) => {
     const user = r.kind === "personal" ? (r.owner_id && r.owner_id !== OWNER ? r.owner_id : r.space_id === "personal" ? OWNER : r.owner_id ?? OWNER) : null;
     const rank = user === null ? 0 : user === OWNER ? 1 : 2 + Math.max(0, order.indexOf(user));
-    return { id: r.id, spaceId: r.space_id, rank, user };
+    return { id: r.id, spaceId: r.space_id, rank, user, version: revisionOf(r.meta) ?? r.hash };
   });
   return copies.sort((a, b) => a.rank - b.rank || a.spaceId.localeCompare(b.spaceId) || a.id.localeCompare(b.id));
 }
@@ -67,7 +83,7 @@ export function sharedCopies(app: App, sourceId: string): { chatId: string; copi
 }
 
 /** Whether 整理 reads this copy at all (as scheduleIngest decides): else it cannot read for the others. */
-function digested(app: App, sourceId: string) {
+export function digested(app: App, sourceId: string) {
   try {
     const s = getSource(app, sourceId);
     if (s.deletedAt || s.level?.level === "reference" || s.level?.level === "ignore") return false;
@@ -169,6 +185,23 @@ export function readerOf(app: App, chatId: string, messageId: string) {
 export function peopleInGroup(app: App, chatId: string): string[] {
   const ids = new Set(all<{ user_id: string }>(app.db, "select user_id from lark_chat_members where chat_id = ?", chatId).map((r) => r.user_id));
   for (const c of chatCopies(app, chatId)) if (c.user) ids.add(c.user);
-  return [...ids].filter((id) => id === OWNER || (activeUser(findUser(app, id)) && findUser(app, id)!.kind === "person"))
+  return activePeople(app, ids);
+}
+
+/** Of these ids, the people who use omem now (the owner always), the owner first. */
+export function activePeople(app: App, ids: Iterable<string>): string[] {
+  return [...new Set(ids)].filter((id) => id === OWNER || (activeUser(findUser(app, id)) && findUser(app, id)!.kind === "person"))
     .sort((a, b) => (a === OWNER ? -1 : b === OWNER ? 1 : a.localeCompare(b)));
+}
+
+/**
+ * Who a 整理 reading this copy of a group reads for, when it is a group (not a private or bot chat)
+ * with other omem users in it besides `reader`: everyone in it (peopleInGroup), whether they capture it
+ * or not, and whether or not another copy of it is shared. Null otherwise.
+ */
+export function groupReadFor(app: App, sourceId: string, reader: string): { chatId: string; people: string[] } | null {
+  const chatId = chatOfSource(app, sourceId);
+  if (!chatId || !knownGroup(app, chatId)) return null;
+  const people = peopleInGroup(app, chatId);
+  return people.some((p) => p !== reader) ? { chatId, people } : null;
 }
