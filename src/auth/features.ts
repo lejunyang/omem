@@ -43,6 +43,12 @@ export const FEATURES: Record<string, Feature[]> = {
       scopes: ["im:chat:read", "im:message:readonly", "im:message.p2p_msg:get_as_user", "im:resource", "contact:user.base:readonly"],
     },
     {
+      id: "chat-invite",
+      label: "拉人进群",
+      description: "你让助手把人或 omem 的机器人拉进你所在的群时，机器人拉不进的用你的身份拉；有人的每次先请你在卡片上批准",
+      scopes: ["im:chat:read", "im:chat.members:write_only", "contact:user.base:readonly"],
+    },
+    {
       id: "docs", label: "文档与知识库",
       description: "搜索、读取你能看到的文档、附件、评论和知识库。服务器开启最近文档采集时，最近打开的文档会收进你的个人空间",
       requiredScopes: DOCS_REQUIRED_SCOPES,
@@ -77,6 +83,7 @@ export function larkDomainFeature(args: string[]) {
 }
 /** What a lark-cli call needs, to ask for when someone has not connected yet: a document write needs writing too. */
 export function larkCommandFeatures(args: string[]): string[] {
+  if (args[0] === "im" && args[1] === "chat.members" && args[2] === "create") return ["chat-invite"];
   const f = larkDomainFeature(args);
   if (!f) return [];
   // Comments: adding, replying and resolving are writing; listing them is reading.
