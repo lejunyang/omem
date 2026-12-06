@@ -16,6 +16,8 @@ import MonoLine from "../components/MonoLine.vue";
 import { fmtTime, state, toast } from "../store";
 import { confirmDialog } from "../lib/dialog";
 import { capAnywhere } from "../lib/caps";
+import { ownerCalled } from "../lib/owner-name";
+import { selfHint, SWITCH_LABEL, usesText, type AssistView } from "../lib/member-assist";
 import Icon from "../components/Icon.vue";
 import { LEVEL_HINT, LEVEL_NAME, contents } from "../lib/telemetry";
 
@@ -244,12 +246,25 @@ async function signOut(s: Session) {
     toast((e as Error).message, "error");
   }
 }
-// The routine look at one's own lines (GET/PUT /api/work/routine): for someone other than the owner who may have lines.
-type Routine = { on: boolean; ready: boolean; reason: string | null };
-const routine = ref<Routine | null>(null);
-async function loadRoutine() {
+/**
+ * 助手替我做的事 (GET/PUT /api/me/assist, src/core/member-assist.ts): what the owner turned on for me — the
+ * routine work on my lines and whose AI it uses, the review when a flow of mine ends, my daily item
+ * card and whether item notices reach my Feishu. The last two are mine to turn off.
+ */
+const assist = ref<AssistView | null>(null);
+async function loadAssist() {
   if (!state.me || state.me.role === "owner" || state.me.role === "observer" || !capAnywhere("items.edit")) return;
-  routine.value = await get<Routine>("/api/work/routine").catch(() => null);
+  assist.value = await get<AssistView>("/api/me/assist").catch(() => null);
+}
+const routine = computed(() => assist.value?.routine ?? null);
+async function setSelf(key: "push" | "today", on: boolean) {
+  try {
+    assist.value = await put<AssistView>("/api/me/assist", { [key]: on });
+    toast(on ? "已打开" : "已关掉", "ok");
+  } catch (e) {
+    toast((e as Error).message, "error");
+    assist.value = await get<AssistView>("/api/me/assist").catch(() => assist.value);
+  }
 }
 // What someone else's message does to a turn I started (GET/PUT /api/me/sessions/settings); the owner sets the default in 设置 → 代你回复.
 type Others = "follow" | "material" | "separate";
@@ -277,20 +292,17 @@ async function setOthers(v: string) {
     toast((e as Error).message, "error");
   }
 }
+const ownerName = computed(() => ownerCalled(state.me));
 const routineHint = computed(() => {
   const r = routine.value;
   if (!r) return "";
-  if (!r.on) return "每天看一次你自己的线：写现状、提下一步、问要不要结束。用你自己的 AI 账号跑，默认不开。";
-  return r.ready ? "开着，用你自己的 AI 账号跑。" : `开着，但现在不会跑：${r.reason ?? "没有可用的 AI 账号"}。`;
+  const what = "每天看一次你自己的线：写现状、提下一步、跟进没动的事、问要不要结束。";
+  if (!r.on) return `${what}要花 AI 的钱，只有${ownerName.value}能打开。`;
+  const use = r.sources?.find((s) => s.ok);
+  const count = r.perDay !== undefined ? `今天 ${r.today ?? 0}/${r.perDay} 次。` : "";
+  return r.ready ? `${what}现在走${use?.label ?? "能用的账号"}。${count}` : `开着，但现在不会跑：${r.reason ?? "没有可用的 AI 账号"}。`;
 });
-async function setRoutine(on: boolean) {
-  try {
-    routine.value = await put<Routine>("/api/work/routine", { on });
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
-}
-onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadTokens(), loadRoutine(), loadOthers()]).catch((e) => toast((e as Error).message, "error")));
+onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadTokens(), loadAssist(), loadOthers()]).catch((e) => toast((e as Error).message, "error")));
 </script>
 
 <template>
@@ -430,16 +442,45 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
       <AgentAccounts />
       <MyCloudLevels />
 
-      <!-- The routine look at one's own lines (src/items/member-routine.ts): off unless turned on, on one's own AI account. -->
-      <template v-if="routine">
-        <h2 class="section-title">线的例行整理</h2>
-        <div class="card pad row wrap feature">
-          <div class="stack tight">
-            <span>每天整理我自己的线</span>
-            <span class="muted small">{{ routineHint }}</span>
+      <!-- 助手替我做的事 (src/core/member-assist.ts): what the owner turned on for me; the last two are mine to turn off. -->
+      <template v-if="assist && routine">
+        <h2 class="section-title">助手替我做的事</h2>
+        <p class="muted small sec-note">{{ ownerName }}给你开了哪些、现在能不能跑。推到飞书和每天的事项卡你可以自己关；例行推进和用谁的 AI 要花钱，只有{{ ownerName }}能开。</p>
+        <div class="card pad stack assist">
+          <div class="row wrap feature">
+            <div class="stack tight">
+              <span>{{ SWITCH_LABEL.routine }}<span class="badge" :class="routine.on ? (routine.ready ? 'accent' : 'warn') : ''">{{ routine.on ? (routine.ready ? "开着" : "开着，现在不跑") : "没开" }}</span></span>
+              <span class="muted small">{{ routineHint }}</span>
+            </div>
           </div>
-          <span class="spacer" />
-          <UiCheckbox :model-value="routine.on" switch size="sm" aria-label="每天整理我自己的线" @change="setRoutine" />
+          <div v-if="routine.on" class="stack tight small">
+            <span class="muted">用谁的 AI：{{ usesText(assist.effective.uses) }}</span>
+            <ul class="sources">
+              <li v-for="s in routine.sources ?? []" :key="s.use"><span :class="s.ok ? 'ok-text' : 'muted'">{{ s.ok ? "能用" : "用不了" }}</span> {{ s.label }}<template v-if="!s.ok && s.reason">：{{ s.reason }}</template></li>
+            </ul>
+          </div>
+          <div class="row wrap feature">
+            <div class="stack tight">
+              <span>{{ SWITCH_LABEL.flowReview }}<span class="badge" :class="assist.effective.flowReview ? 'accent' : ''">{{ assist.effective.flowReview ? "开着" : "没开" }}</span></span>
+              <span class="muted small">你事项上的流程走完或停下时，把写好的回顾发给你。{{ ownerName }}给你开的。</span>
+            </div>
+          </div>
+          <div class="row wrap feature">
+            <div class="stack tight">
+              <span>{{ SWITCH_LABEL.today }}</span>
+              <span class="muted small">{{ selfHint("today", assist, ownerName) }}</span>
+            </div>
+            <span class="spacer" />
+            <UiCheckbox :model-value="assist.today.on" switch size="sm" :disabled="assist.today.locked" aria-label="每天一张我的事项卡" @change="(v) => setSelf('today', v)" />
+          </div>
+          <div class="row wrap feature">
+            <div class="stack tight">
+              <span>{{ SWITCH_LABEL.push }}</span>
+              <span class="muted small">{{ selfHint("push", assist, ownerName) }}</span>
+            </div>
+            <span class="spacer" />
+            <UiCheckbox :model-value="assist.push.on" switch size="sm" :disabled="assist.push.locked" aria-label="助手自己发起的事项提醒推到我的飞书" @change="(v) => setSelf('push', v)" />
+          </div>
         </div>
       </template>
 
@@ -632,6 +673,30 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
   padding-top: 6px;
   gap: 8px;
   min-width: 0;
+}
+/* 助手替我做的事: the note under the heading, and each item as a row like a connection's features. */
+.sec-note {
+  margin: -4px 0 0;
+  max-width: 62ch;
+}
+.assist > .feature:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.assist .badge {
+  margin-left: 8px;
+}
+.sources {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ok-text {
+  color: var(--ok);
 }
 .input {
   flex: 1;
