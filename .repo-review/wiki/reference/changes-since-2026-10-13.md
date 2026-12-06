@@ -5,6 +5,11 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：Codex 说“这个账号不支持该模型”算这一轮失败
+
+- Codex 用 ChatGPT 账号登录时，不让用的模型（如 `gpt-6.2-sol`）不报错，而是把“The '…' model is not supported when using Codex with a ChatGPT account.”当成回答发回来。之前这一轮按正常结束，编码轮判“还有项没做”接着开下一轮，空转好几轮；流程的小结阶段把这句话当成小结。
+- `src/agents/acp.ts` 的 `codexErrorReply` 认出这句话，抛 `unavailable`（带模型名）：有备选的运行换后端或模型，钉死了 AI 的运行直接失败并显示原因。测试在 `test/ai-relay.test.ts`。
+
 ## 2026-12-06：飞书消息快捷操作，在消息上直接交给助手
 
 - **入口**：消息上“更多 → omem”打开 `/lark/`，`web/src/lark/LarkHome.vue` 看到 `bdp_launch_query` / `from=message_action` / `required_launch_ability=message_action` 就显示 `MessageAction.vue`，不跳首页。免登退到授权页时回跳地址保留这三个参数（`LarkApp.vue`，`src/auth/http.ts` 的 `back` 认 `/lark/?…`）。

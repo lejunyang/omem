@@ -79,6 +79,10 @@ describe("provider errors by kind", () => {
     expect(codexErrorReply("We’re currently experiencing high demand, which may cause temporary errors.")).toMatchObject({ kind: "rate-limit" });
     expect(codexErrorReply("unexpected status 403 Forbidden: The account is overdue.")).toMatchObject({ kind: "other" });
     expect(codexErrorReply("我查了一下，状态码 429 表示限流。")).toBeNull();
+    // The logged-in account cannot use the model: a failed turn that another model or backend can take.
+    const refused = codexErrorReply("The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account.\n\n");
+    expect(refused).toMatchObject({ kind: "unavailable", model: "gpt-6.2-sol" });
+    expect(refused && isRetryableAgentError(refused)).toBe(true);
   });
 });
 
