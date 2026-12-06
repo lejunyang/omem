@@ -34,3 +34,8 @@ it('按消息自然键关联的发送记录可不同rowid，普通值和消费�
   expect(knownDifference(sql,left,[{...right[0],at:'2026-12-07'}])).toBeUndefined();
   expect(knownDifference('select rowid,message_id from lark_messages',left,right)).toBeUndefined();
 });
+it('只消费changes的kv冲突夹具允许行号差异，影响行数变化仍失败',()=>{
+  const sql="insert or replace into kv(key,value) values(?,'replaced-0')";
+  expect(knownDifference(sql,[{changes:1,lastInsertRowid:5}],[{changes:1,lastInsertRowid:4}])).toContain('changes');
+  expect(knownDifference(sql,[{changes:1,lastInsertRowid:5}],[{changes:0,lastInsertRowid:4}])).toBeUndefined();
+});
