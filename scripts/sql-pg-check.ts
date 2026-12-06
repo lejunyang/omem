@@ -9,6 +9,7 @@ import { tokenize, isCode, word } from "../src/core/sql-dialect/lexer.ts";
 import { collectInventory, SQLITE_FILE_MODULES, type Inventory, type SqlEntry } from "./sql-inventory.ts";
 import { inspectSchema, schemaObjects, type CheckSchema, type SchemaObject } from "./sql-pg-schema.ts";
 import { readRecording, recordingCoverage, recordedEntry, type RecordingCoverage } from "./sql-record-check.ts";
+import { setTimeout } from 'node:timers/promises';
 export const PG_NOT_FOUND = 78;
 export interface PgTools { initdb: string; pg_ctl: string; psql: string }
 export function findPostgres(env: NodeJS.ProcessEnv = process.env): PgTools | undefined {
@@ -168,7 +169,12 @@ export async function checkEntries(pg: PgInstance, entries: SqlEntry[], schema: 
     } finally { pg.useSchema(previous); await pg.psql(`drop schema ${ns} cascade;`, true); }
   }
   const pending = results.filter(r => r.translation && !r.translation.unsupported.length && !scripts.includes(r));
-  const errors = await pg.prepare(pending.map(r => ({ id: r.id, sql: r.translation!.sql })));
+  const errors = new Map<number, PgError>();
+  for (let offset = 0; offset < pending.length; offset += 200) {
+    const batch = await pg.prepare(pending.slice(offset, offset + 200).map(r => ({ id: r.id, sql: r.translation!.sql })));
+    for (const [id, error] of batch) errors.set(id, error);
+    if (offset + 200 < pending.length) await setTimeout(250);
+  }
   for (const r of pending) {
     const error = errors.get(r.id);
     if (error) { r.category = "pg-error"; r.error = error; r.reason = errorKind(error);
@@ -273,7 +279,7 @@ export function renderReport(report: FullReport): string {
     if (category === "semantic" || category === "translated" || category === "unsupported") lines.push("", "同一句可含多个规则/原因，分列条数不相加。逐条结果用 --json 导出。");
   }
   lines.push("", "## 检查结构与第 3 步取舍", "", ...schema.notes.map(n => `- ${n}`), "",
-    `读取 ${schema.tables.length} 个表的元数据，其中 FTS ${schema.tables.filter(t => t.virtual).length} 个不建表，最终触发器 ${schema.triggers.length} 个不安装。正式基线结构对象 ${report.schemaResults.length} 个，安装成功 ${report.schemaResults.filter(r => !r.error && !r.unsupported).length} 个。`, "", "| 安装问题 | 对象 | 处理办法 |", "| --- | --- | --- |");
+    `读取 ${schema.tables.length} 个表的元数据，其中 FTS ${schema.tables.filter(t => t.virtual).length} 个不建表，最终触发器 ${schema.triggers.length} 个由 triggers.sql 另装。正式基线结构对象 ${report.schemaResults.length} 个，安装成功 ${report.schemaResults.filter(r => !r.error && !r.unsupported).length} 个。`, "", "| 安装问题 | 对象 | 处理办法 |", "| --- | --- | --- |");
   for (const r of report.schemaResults.filter(r => r.error || r.unsupported)) lines.push(`| ${escape(r.error?.message ?? r.unsupported!.join(","))} | ${r.object.kind}：${r.object.name} | ${r.error ? ACTIONS[errorKind(r.error)] ?? "正式结构需逐项决定" : "补翻译规则后重新导出"} |`);
   if (report.jsonb) lines.push("", `JSONB 对照实验：将有 '{}' / '[]' 默认值的 ${report.jsonb.columns} 个 text 列改为 jsonb（只覆盖这些明确 JSON 列）。原 text 结构通过 ${report.jsonb.before}，jsonb 通过 ${report.jsonb.after}；新增通过 ${report.jsonb.gained}，减少通过 ${report.jsonb.lost}，结构安装错误 ${report.jsonb.schemaErrors}。其他无默认值的 JSON 列仍需第 3 步清点。兼容读函数提供 text/jsonb 边界重载；这份对照保持翻译器不变，用于揭示类型边界，不能外推到完整 JSONB 适配后的收益。`);
   if (report.jsonb) {
@@ -310,6 +316,7 @@ export async function fullCheck(tools: PgTools, root: string, jsonbExperiment = 
     // Missing base tables would invalidate the type experiment; don't hide that failure.
     const baseErrors = schemaResults.filter(r => r.object.kind === "table" && (r.error || r.unsupported));
     if (baseErrors.length) throw new Error(`检查表安装失败：${JSON.stringify(baseErrors)}`);
+    await pg.psql(readFileSync(join(root, 'schema/postgres/triggers.sql'), 'utf8'), true);
     const results = await checkEntries(pg, inventory.statements, schema, inventory);
     const version = (await pg.psql("select 'PostgreSQL ' || current_setting('server_version');", true)).stdout.trim();
     const report: FullReport = { version, date: new Date().toISOString().slice(0, 10), results, schema, schemaResults, durationMs: 0 };
