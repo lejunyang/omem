@@ -310,7 +310,7 @@ export function renderDiffReport(results:DiffResult[], tests:string[], snapshots
     const g=results.filter(r=>moduleOf(r)===module);lines.push(`| ${module} | ${new Set(g.map(r=>r.sql)).size} | ${g.filter(r=>r.category!=="out-of-scope").length} | ${g.filter(r=>r.category==="out-of-scope").length} |`);
   }
   if(skipped.length)lines.push("", "导入跳过的 FTS/派生表及相关视图："+skipped.sort().map(n=>'`'+n+'`').join('、')+"。", "");
-  lines.push("## 范围与后续", "", "普通表导入跳过 FTS 与跨表触发器派生表，关联查询列范围外。URL 应用函数、当前时间/随机函数和 SQLite 元数据另列。结构/文件管理写脚本和非基线表写入列范围外。导入失败按段单列；错误使用约束类别与 SQLSTATE，参数只展示类型，文本预览脱敏。", "", "FTS、跨表触发器派生表待共用能力后纳入。主表保留 SQLite 原触发器；段后仅剔除默认值或同表触发器赋值使用随机/当前时间的列，逐项列出列名。同步列的默认值、维护行为和显式返回仍是后续一致性边界。无法重放的写调用使后续调用和段后状态列范围外，下一段重新恢复。事务失败后各库实际执行状态保留，回滚后继续比较。", "");return lines.join("\n");
+  lines.push("## 范围与后续", "", "普通表导入跳过 FTS 与跨表触发器派生表，关联查询列范围外。URL 应用函数、当前时间/随机函数和 SQLite 元数据另列。结构/文件管理写脚本和非基线表写入列范围外。导入失败按段单列；错误使用约束类别与 SQLSTATE，参数只展示类型，文本预览脱敏。", "", "FTS、跨表触发器派生表待共用能力后纳入。主表保留 SQLite 原触发器；段后仅剔除默认值或同表触发器赋值使用随机/当前时间的列，逐项列出列名。同步列的默认值、维护行为和显式返回仍是后续一致性边界。无法重放的写调用只把触及表、触发器目标和外键级联闭包标成范围外；其余调用继续比较，下一段重新恢复。事务失败后各库实际执行状态保留，回滚后继续比较。", "");return lines.join("\n");
 }
 export interface SegmentResult extends DiffResult { phase: 'call'|'table'|'sequence'; segment: number; test: string; table?: string; sqliteError?: string; postgresError?: string }
 type Outcome={rows?:ValueRow[];changes?:SqlValue;lastInsertRowid?:SqlValue;error?:string};
