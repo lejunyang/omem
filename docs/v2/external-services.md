@@ -328,7 +328,13 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 
 ### 同步驱动怎么选（2026-12-06 实测）
 
-推荐 `pg + synckit`：异步驱动在常驻工作线程里执行，主线程同步等待。`pg-cursor` 分批读，保留现有 `tx()` 回调和单连接串行关系。包均为 MIT、纯 JavaScript，无原生编译；这轮只调查和临时测量，仓库依赖没有增加。
+已选定 `pg + synckit`，分批读用 `pg-cursor`。三个包只在选择 PostgreSQL 后安装，根应用及 pnpm workspace 不依赖它们。服务仍只使用 SQLite，PostgreSQL 还在开发。
+
+驱动清单和公开源锁在 `drivers/postgres/`，固定 `pg@8.23.1`、`synckit@0.12.3`、`pg-cursor@2.22.1`。2026-12-06 核对 npm 元数据，这些仍为最新版；该锁的公开源 `npm audit` 返回 0 条公告。依赖安装到数据目录的 `drivers/postgres/`，应用包仅发布清单和锁。纯检查比较所有直接/传递包的版本及安装摘要，不联网。入口见 `src/core/sql-driver/dependencies.ts`。
+
+数据库选择是 `config.json` 的 `database.backend`，默认 `sqlite`；`OMEM_DATABASE_BACKEND` 可覆盖为 `postgres`。连接选项在 `database.postgres`，连接串不允许带密码。密码由 `database.postgres.passwordEnv`（默认 `OMEM_POSTGRES_PASSWORD`）或权限为 `0600` 的 `secrets/postgres.json` 提供；环境变量优先。`OMEM_POSTGRES_URL` 可提供整个保密连接串，不写回配置。TLS 与连接串 TLS 参数混用会报配置错误，避免 URL 覆盖证书校验。
+
+有 osdk 时，在独立安装目录运行 `osdk exec --no-deps -- npm ci --omit=dev --ignore-scripts --no-audit --no-fund`。它使用该目录适用的 osdk npm 源/镜像，不改应用的 `osdk.toml`。本轮实际运行成功；无 osdk 或这条命令失败时退回 `npm ci --omit=dev --ignore-scripts --no-audit --no-fund`。安装先写入暂存目录，核对版本和原生产物后替换旧目录；失败保留旧安装。摘要涵盖清单和锁，升级后可识别版本漂移。
 
 | 候选 | 小查询 p50 / p95（ms） | 安装与维护 | 取舍 |
 | --- | ---: | --- | --- |
