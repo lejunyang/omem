@@ -554,6 +554,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   // and let the owner read a member's (channels/listen-http.ts, docs/v2/team-work.md 第 3 节).
   "GET /api/listen": "self",
   "GET /api/listen/chats": "self",
+  "GET /api/listen/shared-lines": "self",
   "GET /api/listen/:id": "self",
   "POST /api/listen": "self",
   "PUT /api/listen/:id": "self",
