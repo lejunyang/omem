@@ -1,9 +1,11 @@
 import { tokenize, isCode, word, identifier, type Token } from "./lexer.ts";
 import baselineColumns from "../../../schema/postgres/columns.json" with { type: "json" };
 import { outputShape } from "./shape.ts";
+import { recursiveTerms } from './recursive.ts';
+import { updateIgnore } from './update-ignore.ts';
 export { tokenize } from "./lexer.ts";
 export type Dialect = "postgres" | "mysql";
-export interface TableShape { name: string; columns: string[]; primaryKey: string[]; uniqueKeys: string[][]; rowid?: string; columnTypes?: Record<string, string>; indexes?: Array<{ unique: number; partial: number; columns: Array<{ name: string | null }> }> }
+export interface TableShape { name: string; columns: string[]; primaryKey: string[]; uniqueKeys: string[][]; rowid?: string; columnTypes?: Record<string, string>; columnInfo?: Array<{name:string;notnull:number}>; checks?: string[]; indexes?: Array<{ unique: number; partial: number; sql?:string|null; columns: Array<{ name: string | null }> }> }
 export interface TranslationContext { tables?: TableShape[] }
 export interface Parameter { postgres: number; sqlite: number; name?: string; encoding?: "json" }
 export interface Rule { name: string; match: string; rewrite: string; semantic?: string }
@@ -13,6 +15,9 @@ export const RULES: readonly Rule[] = [
   { name: "output-expression", match: "未命名输出表达式", rewrite: "用原表达式文本补带引号别名，普通列按默认短列名" },
   { name: "output-alias", match: "输出别名及派生列引用", rewrite: "加双引号，按查询作用域保留大小写" },
   { name: "integer-predicate", match: "条件位置的裸数值常量", rewrite: "显式比较非零；保留 NULL", semantic: "仅处理确定的数值常量，不推断动态标量类型" },
+  { name: "recursive-terms", match: "多种子/多递归边及递归 LIMIT", rewrite: "种子分组、LATERAL 索引边与有预算的物化入口", semantic: "保留 UNION 去重和节点预算；无排序的预算边界需验证候选集合" },
+  { name: "update-ignore", match: "单列参数 UPDATE OR IGNORE", rewrite: "按唯一键、NOT NULL 和 CHECK 筛掉冲突行", semantic: "外键仍报错；条件/表达式唯一索引和多列更新需单独契约" },
+  { name: "cast-integer", match: "CAST AS INTEGER", rewrite: "使用 bigint 保留 SQLite 的 64 位整数范围" },
   { name: "typeof", match: "typeof(x)", rewrite: "omem_compat.typeof(x)", semantic: "按 PostgreSQL 列类型返回 SQLite 类型名；JSON 标量已变 text 的边界须核对" },
   { name: "miss_knowledge_query", match: "miss_knowledge_query(x)", rewrite: "omem_compat.miss_knowledge_query(x)", semantic: "Unicode 查询形状规则与应用函数逐项比较" },
   { name: "parameters", match: "? / ?N / :name / @name / $name", rewrite: "$N，按 SQLite 槽位映射为连续位置" },
@@ -189,6 +194,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       if (end !== code.length - 1) break; code.shift(); code.pop();
     }
     if (word(code[0]) === "exists" || code.length === 1 && booleanAliases.has(identifier(code[0]).toLowerCase())) return true;
+    if (['select','case'].includes(word(code[0]))) return false;
     let depth = 0;
     return code.some(t => { if (t.text === "(") depth++; else if (t.text === ")") depth--; return !depth && (["in", "is", "like", "glob", "and", "or", "between"].includes(word(t)) || ["=", "!=", "<>", "<", ">", "<=", ">="].includes(t.text)); });
   };
@@ -259,7 +265,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
           else if (!mod) time = `(${time} + (${a[n]})::interval)`;
           else fail("time-modifier", `${name} 的时间修饰符尚未覆盖：${mod}`);
         }
-        if (name === "julianday") out = `(extract(epoch from ${time}) / 86400.0 + 2440587.5)`;
+        if (name === "julianday") out = `((round(extract(epoch from ${time}) * 1000) + 210866760000000)::double precision / 86400000.0)`;
         else if (name === "unixepoch") out = `floor(extract(epoch from ${time}))::bigint`;
         else if (name === "datetime" || name === "date") out = `to_char(${time} at time zone 'UTC', '${name === "date" ? "YYYY-MM-DD" : "YYYY-MM-DD HH24:MI:SS"}')`;
         else {
@@ -276,7 +282,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
         if (name === "coalesce") {
           use("coalesce-types");
           if (args.some(arg => arg.length === 1 && arg[0].kind === "number")) {
-            out = `coalesce(${a.map(numericJson).join(",")})`;
+            out = `coalesce(${a.map(value => booleanExpression(value) ? `(${value})::integer` : numericJson(value)).join(",")})`;
           }
         }
         if (out !== undefined) { replace(p, i, end, out); continue; }
@@ -295,6 +301,9 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
         const left = atomStart(p, i - 1), right = atomEnd(p, i + 1);
         if (left >= 0 && right >= 0) {
           const lhs = render(p.slice(left, i)), rhs = render(p.slice(i + 1, right + 1));
+          if (['+','-','*','/'].includes(operator.text) && lhs.trim().startsWith('omem_compat.json_extract(') && rhs.trim().startsWith('omem_compat.json_extract(')) {
+            replace(p,left,right,`${numericJson(lhs)} ${operator.text} ${numericJson(rhs)}`); i=left; continue;
+          }
           if (["=", "!=", "<>", "<", ">", "<=", ">="].includes(operator.text)) {
             const jsonLeft = lhs.trim().startsWith("omem_compat.json_extract(") && isNumeric(p.slice(i + 1, right + 1));
             const jsonRight = rhs.trim().startsWith("omem_compat.json_extract(") && isNumeric(p.slice(left, i));
@@ -351,7 +360,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
         if (rhs?.kind === "number" && p[i - 1]?.text.startsWith("omem_compat.json_extract(")) {
           use("json-numeric-is"); p[i - 1].text = p[i - 1].text.replace("omem_compat.json_extract(", "omem_compat.json_numeric(");
         }
-        if (rhs && ["parameter", "string", "number"].includes(rhs.kind)) { use(rhs.kind === "parameter" ? "is-parameter" : "is-value"); p[i].text = neg ? "is distinct from" : "is not distinct from"; if (neg) p[i + 1].text = ""; }
+        if (rhs && (["parameter", "string", "number"].includes(rhs.kind) || rhs.text === '(' && word(p[i + (neg ? 3 : 2)]) === 'select')) { use(rhs.kind === "parameter" ? "is-parameter" : "is-value"); p[i].text = neg ? "is distinct from" : "is not distinct from"; if (neg) p[i + 1].text = ""; }
         if (word(rhs) === "null" && p[i - 1]?.kind === "parameter") { use("parameter-null"); replace(p, i - 1, i - 1, `(${p[i - 1].text})::text`); }
       } else if (word(p[i]) === "limit" && p[i + 1]?.text === "-" && p[i + 2]?.text === "1") {
         use("limit-negative"); replace(p, i + 1, i + 2, `all${p[i + 2].before}`);
@@ -368,11 +377,23 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     }
     // A literal is a predicate only between condition boundaries, never in SELECT or BETWEEN.
     for (let i = 0; i < p.length; i++) {
-      if (p[i].kind !== "number") continue;
+      const numeric = p[i].kind === 'number' || p[i].kind === 'punctuation' && /^(?:omem_compat\.json_valid\(|coalesce\(.*(?:json_numeric\(|::integer))/s.test(p[i].text.trim());
+      if (!numeric) continue;
+      let nested=0,inFunction=false;
+      for(let n=i-1;n>=0;n--) {
+        if(p[n].text===')')nested++;
+        else if(p[n].text==='(') {
+          if(nested){nested--;continue;}
+          const before=word(p[n-1]);
+          if(before&&!['select','where','having','on','when','and','or','not','exists','as','in'].includes(before)){inFunction=true;break;}
+          if(before)break;
+        }
+      }
+      if(inFunction)continue;
       let left = i - 1, right = i + 1;
       while (p[left]?.text === "(") left--;
       while (p[right]?.text === ")") right++;
-      if (["where", "having", "on", "when", "and", "or", "not"].includes(word(p[left]))
+      if ((["where", "having", "on", "when", "and", "or", "not"].includes(word(p[left])) || ['and','or'].includes(word(p[right])) && !betweenConjunctions.has(right) && (!p[left] || ['(', ','].includes(p[left].text) || word(p[left])==='select'))
         && (!p[right] || ["and", "or", "then", "group", "order", "limit", "union", "returning"].includes(word(p[right])) || p[right].text === ";")
         && !betweenConjunctions.has(left)) {
         use("integer-predicate"); replace(p, i, i, `(${p[i].text} <> 0)`);
@@ -388,6 +409,10 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     if (word(parts[i]) === "rowid" && word(parts[i - 1]) !== "without") use("rowid");
   }
   const references = new Map<string, TableShape>();
+  for (let i=0;i<parts.length;i++) if(word(parts[i])==='cast'&&parts[i+1]?.text==='(') {
+    const end=closing(parts,i+1);
+    if(word(parts[end-2])==='as'&&word(parts[end-1])==='integer'){parts[end-1].text='bigint';use('cast-integer');}
+  }
   for (let i = 0; i < parts.length; i++) {
     const table = context.tables?.find(t => t.name.toLowerCase() === identifier(parts[i]).toLowerCase());
     if (table && ["from", "join", "into", "update"].includes(word(parts[i - 1]))) {
@@ -527,5 +552,12 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
   }).join("");
   result.parameters = bindings;
   for (const [marker, original] of opaque) result.sql = result.sql.replaceAll(marker, original);
+  const ignored = updateIgnore(result.sql, context.tables!);
+  if (ignored.sql !== result.sql || ignored.error) use('update-ignore');
+  if (ignored.error) fail('update-conflict-mode', ignored.error);
+  result.sql = ignored.sql;
+  const recursive = recursiveTerms(result.sql);
+  if (recursive !== result.sql) use('recursive-terms');
+  result.sql = recursive;
   return result;
 }

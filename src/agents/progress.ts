@@ -357,11 +357,12 @@ function workViews(app: App, graph: Forest, reader: Reader, linkedItem?: string)
   const ids = JSON.stringify([...graph.nodes.keys()]);
   const audience = runAudience(app, reader.user, "code.work.view");
   const work = audience ? runPredicate(audience, "r") : { sql: "1", params: [] };
-  const candidates = all<{ id: string; board: number; code: number; review: number }>(app.db, `select r.id,
+  const candidates = all<{ id: string; board: number; code: number; review: number }>(app.db, `with candidates as (select r.id,r.created_at,
     exists(select 1 from agent_work_tasks where work_id=r.id) board,
     (${work.sql} and (r.kind='code' and json_extract(input,'$.continueFrom') is null and json_extract(input,'$.branches') is null or exists(select 1 from code_tasks where work_id=r.id))) code,
     (json_extract(output,'$.reviewPlan.checks') is not null or exists(select 1 from reviews where code_run_id=r.id)) review
-    from runs r where r.id in (select value from json_each(?)) and (board or code or review) order by created_at desc`, ...work.params, ids);
+    from runs r where r.id in (select value from json_each(?)))
+    select id,board,code,review from candidates where board or code or review order by created_at desc`, ...work.params, ids);
   const views: Block[] = [];
   const reviewed = new Set<string>();
   for (const c of candidates) {
