@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：数据库通用化第五轮，写差异判定、三条契约和迁移设计
+
+- **逐SQL判定**：第三轮38条动态编译缺口已收敛；第四轮递归、COALESCE与数值AND错误逐条复验。两条asks更新少行来自前序事务回滚，更新语句保留。精度计算和UTF-8管道解码另有实回归。先读 `docs/v2/sql-pg-diff-report.md`，编译状态见 `docs/v2/sql-pg-report.md`。
+- **源SQL小改**：`src/agents/progress.ts` 用CTE分层筛选候选别名；`src/sources/duplicates.ts` 的数字CASE标记显式非零。两条都有当前源码的SQLite改前/改后同数据对照。
+- **写契约**：`docs/v2/external-services.md` 写明连接历史行号、序列下界及真实COMMIT/ROLLBACK回答。`scripts/sql-write-contracts.ts` 审计13处读取、12处应用消费，均来自普通INSERT；不消费的差异按SQL证据单列。
+- **范围传播**：`scripts/sql-pg-diff.ts` 按主表、触发器目标、FK级联及依赖视图传播，未受影响调用继续比较；`sql-pg-diff-batches.ts` 增加引用合并、进度和监督模块，最多两个worker。
+- **迁移设计**：`docs/v2/sql-triggers-fts-plan.md` 列80触发器13组、写入点、三种做法及递归/RETURNING时机；四索引七查询点，TextIndex先SQLite再PG。统一4:1列权重的40文档12查询夹具，非空前十重合94/106（88.7%），两个跨主题查询6/10；融合用名次。
+- **接入前置**：生成id对应、JSON标量返回描述、触发器/检索、初始化/版本/升级与驱动仍需完成；驱动等选型决定。PG继续按一名工程师约6–9周估计，SQLite检索与触发器运行路径沿用现状。
+
 ## 2026-12-06：引用锚第 5 期，回答和事项时间线
 
 助手的回答和事项时间线的每一条也是记录类材料，现在同样建锚、存引用时的原文。holder 是 `msg:<消息 id>` 和 `item-event:<sync_key>`（时间线条目的整数 id 只在本机有效，所以用 `sync_key`），在 `src/sources/cite-anchors.ts` 的 `HOLDERS` 里，写入点用 `anchorAnswer`、`anchorItemEvent`。
