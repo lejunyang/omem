@@ -13,6 +13,7 @@ import { OWNER, activeUser, findUser } from "../core/users.ts";
 import { AadMcp, aadJson, finalJson, firstJsonLine, spawnAad } from "./aad.ts";
 import { checkGuardedUrl, guardedBrowserEnv } from "./browser-guard.ts";
 import { createRecording, recordingDir, recordingSummary, updateRecording, type Recording } from "./recordings.ts";
+import { alivePort, checkName, clearStaleLock, closeBrowserAt, markNew, profilesRoot, resolveName } from "./profiles.ts";
 
 /**
  * Remote sessions (docs/v2/remote.md): a browser page or the desktop of this machine, shown and driven
@@ -39,13 +40,18 @@ type Live = {
   guarded?: boolean;
   /** Desktop sessions: the one window shared, when not the whole screen; a recording watches it. */
   window?: string;
-  origin?: { runId: string; spaceId: string; detach: () => void };
+  /** An agent's page. `ended`: its run is over; the page stays only while someone watches it. */
+  origin?: { runId: string; spaceId: string; detach: () => void; ended?: boolean };
+  /** Closes the browser when the session ends: one taken over or left by a finished run (not opened by `mcp`). */
+  release?: () => Promise<void>;
   recording?: { id: string; done?: Promise<any>; proc?: ChildProcess };
   connections: Set<{ userId: string; mode: Mode }>;
   idleSince: number;
 };
 
 const IDLE_MS = 30 * 60_000;
+/** A finished run's page someone was watching: closed this long after the last viewer leaves. */
+const ENDED_IDLE_MS = 5 * 60_000;
 const live = new Map<string, Live>();
 let sweeper: NodeJS.Timeout | null = null;
 
@@ -161,7 +167,11 @@ function add(app: App, s: Omit<Live, "connections" | "idleSince" | "createdAt" |
   live.set(session.id, session);
   watchAssist(app, session);
   sweeper ??= setInterval(() => {
-    for (const x of live.values()) if (!x.origin && !x.connections.size && Date.now() - x.idleSince > IDLE_MS) void closeSession(app, x.id);
+    for (const x of live.values()) {
+      if (x.connections.size) continue;
+      const idle = Date.now() - x.idleSince;
+      if (x.origin?.ended ? idle > ENDED_IDLE_MS : !x.origin && idle > IDLE_MS) void closeSession(app, x.id);
+    }
   }, 60_000);
   sweeper.unref();
   return session;
@@ -172,8 +182,27 @@ function add(app: App, s: Omit<Live, "connections" | "idleSince" | "createdAt" |
  * own (the owner's at the top, as before; anyone else's under `@<user>`), so no one opens another's logins.
  */
 export function profileDir(app: App, name: string, userId: string = OWNER) {
-  if (!/^[\p{L}\p{N}_-]{1,40}$/u.test(name)) throw new HttpError(400, "资料名只能用文字、数字、下划线和连字符（不超过 40 个字）");
-  return userId === OWNER ? join(app.home, "remote", "profiles", name) : join(app.home, "remote", "profiles", `@${userId}`, name);
+  checkName(name);
+  return join(profilesRoot(app, userId), name);
+}
+
+/** The profile names this person has open on the 远程 page (an agent's page included, until its run ends). */
+export function openProfiles(userId: string) {
+  return new Set([...live.values()].filter(s => s.userId === userId && s.browser?.profile && !s.origin?.ended).map(s => s.browser!.profile!));
+}
+
+/**
+ * The run that opened an agent's page is over: close its browser, unless someone is watching the page;
+ * then the page stays until they leave (the sweeper). `close` closes that browser.
+ */
+export function releaseAgentBrowser(app: App, id: string, close: () => Promise<void>) {
+  const s = live.get(id);
+  // Gone already (the browser closed, or someone closed the page): its port may be another browser now.
+  if (!s) return;
+  s.release = close;
+  if (s.origin) s.origin.ended = true;
+  s.idleSince = Date.now();
+  if (!s.connections.size) void closeSession(app, id);
 }
 
 export const browserWindowAvailable = () => process.platform !== "linux" || !!process.env.DISPLAY;
@@ -201,7 +230,7 @@ export async function browserProfiles() {
  * `copyFrom` starts it from a copy of one of this machine's own browser profiles, so its logins come along;
  * the browser using that profile must be closed first (`closeRunning` closes it).
  */
-export async function openBrowser(app: App, opts: { url?: string; browser?: string; profile?: string; copyFrom?: { browser: string; id: string }; closeRunning?: boolean; visible?: boolean; viewer?: string[]; userId: string; forMembers?: boolean }) {
+export async function openBrowser(app: App, opts: { url?: string; browser?: string; profile?: string; temporaryDays?: number; copyFrom?: { browser: string; id: string }; closeRunning?: boolean; visible?: boolean; viewer?: string[]; userId: string; forMembers?: boolean }) {
   // Someone else's browser, or one the owner opens to hand over: kept off this machine's addresses,
   // without a window on its screen and without a copy of the owner's own browser logins.
   const guarded = opts.userId !== OWNER || !!opts.forMembers;
@@ -209,6 +238,22 @@ export async function openBrowser(app: App, opts: { url?: string; browser?: stri
   if (opts.visible && !browserWindowAvailable()) throw new HttpError(409, "后台服务没有连接到 X11 桌面。请取消显示电脑窗口，或从桌面终端重启 omem 服务。");
   if (opts.url && !/^https?:\/\//.test(opts.url)) throw new HttpError(400, "网址要以 http:// 或 https:// 开头");
   if (guarded && opts.url) await checkGuardedUrl(opts.url);
+  if (opts.profile) {
+    checkName(opts.profile);
+    opts = { ...opts, profile: resolveName(profilesRoot(app, opts.userId), opts.profile) };
+  }
+  if (opts.profile && !opts.closeRunning) {
+    // Already open here (an agent's page too): join it rather than start a second browser on it.
+    const same = [...live.values()].find(s => s.userId === opts.userId && s.kind === "browser" && s.browser?.profile === opts.profile && !s.origin?.ended);
+    if (same) return same;
+    const dir = profileDir(app, opts.profile, opts.userId);
+    if (existsSync(dir)) {
+      await clearStaleLock(dir);
+      // A browser left running on it (by an earlier run, or before omem restarted): take it over.
+      const port = !guarded && !opts.visible ? await alivePort(dir) : null;
+      if (port) return adoptBrowser(app, { port, profile: opts.profile, url: opts.url, userId: opts.userId, viewer: opts.viewer });
+    }
+  }
   if (opts.profile && opts.closeRunning) {
     for (const session of [...live.values()]) {
       if (session.userId === opts.userId && session.browser?.profile === opts.profile) await closeSession(app, session.id);
@@ -219,7 +264,10 @@ export async function openBrowser(app: App, opts: { url?: string; browser?: stri
     const args: Record<string, unknown> = { headless: !opts.visible, ...(opts.url ? { url: opts.url } : {}) };
     if (opts.profile) {
       const dir = profileDir(app, opts.profile, opts.userId);
-      mkdirSync(dir, { recursive: true });
+      if (!existsSync(dir)) {
+        mkdirSync(dir, { recursive: true });
+        markNew(dir, opts.temporaryDays);
+      }
       args.profile_dir = dir;
     }
     if (opts.copyFrom) {
@@ -327,6 +375,20 @@ export async function closeSession(app: App, id: string) {
   s.assist.proc.kill();
   // Wait for browser_close: only then is its persistent profile available to the next session.
   await s.mcp?.close();
+  const port = s.browser?.port;
+  if (s.release && !(port && [...live.values()].some(x => x.browser?.port === port && !x.origin?.ended))) await s.release();
+}
+
+/** A session on a browser already running on one of this person's profiles: a new tab, closed with the session. */
+async function adoptBrowser(app: App, opts: { port: number; profile: string; url?: string; userId: string; viewer?: string[] }) {
+  const page = await (await fetch(`http://127.0.0.1:${opts.port}/json/new?${encodeURIComponent(opts.url ?? "about:blank")}`, { method: "PUT", signal: AbortSignal.timeout(5000) })).json() as { id: string };
+  const source = ["--browser-port", String(opts.port), "--page", page.id];
+  const assist = await startAssist([...source, ...(opts.viewer ?? [])]);
+  return add(app, {
+    kind: "browser", title: opts.url ? new URL(opts.url).host : opts.profile, userId: opts.userId, assist, source,
+    browser: { name: "chrome", port: opts.port, pageId: page.id, url: opts.url ?? null, profile: opts.profile },
+    release: () => closeBrowserAt(opts.port),
+  });
 }
 
 export async function closeAll(app: App) {

@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：浏览器资料能删、能改名、能设临时；残留锁自动清，运行结束关浏览器
+
+- **为什么**：常驻服务器上助手开的资料越来越多、很多是一次性的；远程页打开资料几乎总报 aad 的“owner cannot be verified”。实测两种来源：被直接杀掉的 Chromium 留下 `SingletonLock` 和 `/tmp` 里没人听的套接字文件（aad 见套接字文件在就不敢清），沙箱运行随沙箱被杀，锁里是沙箱自己的 PID，在宿主上正好是内核线程。另外不在沙箱的运行用 `browser.mjs` 起的 Chromium 运行结束后一直开着。
+- **资料管理**（`src/remote/profiles.ts`，网页 `web/src/components/RemoteProfiles.vue`，远程页“管理资料”）：`GET /api/remote/profiles`、`DELETE …/:name`、`PATCH …/:name {name?, keepDays?}`。改名留别名（根目录 `.omem-aliases.json`，`profileDir` 和 `browser.mjs` 都按它找），返回还写着旧名的技能、档案和记忆；临时资料记在 `<资料>/.omem-profile.json` 的 `expiresAt`，每小时 `sweepExpired` 删过期又没人用的。新建时 `keepDays`（网页“保留多久”）或 `browser.mjs open <名> --temp <天>`。
+- **残留锁**：`clearStaleLock` 按 Chromium 自己的规则判断（本机、没有进程用这个目录、锁里 PID 现在不是浏览器、套接字连不上），打开、删除、改名前先清。aad 的同样修改在 aad 仓库另开 PR，发版后 `--kill-browser` 也能处理这两种锁。
+- **释放和接管**：登记过的助手浏览器在运行令牌撤销时 `Browser.close`（有人在看就等最后一个查看连接断开 5 分钟后）；沙箱执行器结束前经 worker 的 `/close-browsers` 正常关浏览器，之后再清一遍锁。远程页打开一份资料时，已开着的会话直接返回，有浏览器在跑的接过来开新标签页（`adoptBrowser`），不再报占用。
+- 技能 `desktop-control` 写了临时资料、改名和运行结束会关浏览器。测试 `test/remote-profiles.test.ts`（残留锁三条只在 Linux 跑）。
+
 ## 2026-12-06：“原件”改叫“材料”，插件页挪到“系统”下并整理卡片
 
 - **用词**：面向用户和模型的文字里“原件”一律改成“材料”，“读者”改成“用户”（网页、文档站、README、角色说明、技能、工具说明、宿主拼的提示词和测试；`docs/archive` 和本目录的历史变更记录不动）。代码标识符、表名、`src:` 引用格式不变。“没找到”的判定 `NOT_FOUND`（`src/memory/gaps.ts`）两种说法都认。原来同句里“原件”和事项“材料”并列的几处改写过。

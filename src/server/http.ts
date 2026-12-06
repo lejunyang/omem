@@ -598,7 +598,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const { registerAgentBrowser } = await import("../remote/agent-browser.ts");
     const viewer = ctx.commandSandbox && (await import("../agents/desktop-executor.ts")).desktopViewer(bearer(req));
     if (ctx.commandSandbox && !viewer) throw new HttpError(409, "请先在本轮桌面执行器打开浏览器");
-    return registerAgentBrowser(app, { ...b, viewer, root: ctx.browserProfilesRoot, userId: ctx.userId ?? "owner", runId: ctx.runId, spaceId: ctx.spaceId });
+    const token = bearer(req);
+    return registerAgentBrowser(app, { ...b, viewer, root: ctx.browserProfilesRoot, userId: ctx.userId ?? "owner", runId: ctx.runId, spaceId: ctx.spaceId,
+      onRunEnd: release => onToolTokenRevoked(token, release) });
   });
   server.get("/api/operation-gate/http", async (req) => (await import("../agents/http-gate.ts")).httpWatch(app, gateCaller(req)));
   server.post("/api/operation-gate/http", async (req) => {

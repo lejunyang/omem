@@ -36,7 +36,17 @@
 
 只看连接可协商自己的画面编码（`hello`）和请求关键帧（`keyframe`）。代理丢弃其它客户端消息，包括接管、改变视口、键鼠、粘贴、文件块和未知消息。主人和获得操作授权的成员可以同时打开同一页并交替输入。每份操作授权使用独立的 aad 画面进程连接同一标签页，沿用会话的画面设置，最后一条操作连接断开时释放进程。每次转发都重查授权，空闲连接也会在到期、撤销、成员停用或页面结束时断开。
 
-本机运行用 `desktop-control/scripts/browser.mjs open` 打开的页面自动登记。宿主依据运行令牌取成员、空间和资料目录，从 Chrome 的 `DevToolsActivePort` 读取端口，并核对目标页面所在浏览器的启动参数。运行事件带 `sessionId` 和 `link`（`#/remote/<会话>`）。页面关闭即结束授权。运行结束、停止查看或 omem 退出时，浏览器仍按原启动方式管理。使用独立 aad MCP 的流程按技能中的 `register` 步骤登记；录制仍由启动浏览器的一方管理。
+本机运行用 `desktop-control/scripts/browser.mjs open` 打开的页面自动登记。宿主依据运行令牌取成员、空间和资料目录，从 Chrome 的 `DevToolsActivePort` 读取端口，并核对目标页面所在浏览器的启动参数。运行事件带 `sessionId` 和 `link`（`#/remote/<会话>`）。页面关闭即结束授权。运行结束（运行令牌撤销，`onToolTokenRevoked`）时，宿主经调试端口 `Browser.close` 关掉这一轮登记的浏览器，Chromium 自己删锁、写完 cookie（`releaseAgentBrowser`）；那时有人正在看这个页面就先留着，标 `origin.ended`，最后一个查看连接断开 5 分钟后关；同一个浏览器还有别的没结束的会话（另一轮复用了它）时不关。沙箱里的运行由桌面执行器在结束沙箱前让执行器里的 worker 逐个 `Browser.close`（`/close-browsers`，最多 8 秒），沙箱结束后再清一遍残留锁。使用独立 aad MCP 的流程按技能中的 `register` 步骤登记；录制仍由启动浏览器的一方管理。
+
+## 浏览器资料的管理（2026-12-06）
+
+`src/remote/profiles.ts`。每人的资料目录（本人 `remote/profiles`，别人 `remote/profiles/@<用户>`）下一份资料一个目录：
+
+- `<资料>/.omem-profile.json`：`{ createdAt, expiresAt? }`。有 `expiresAt` 的是临时资料；每小时（启动一分钟后先跑一次）`sweepExpired` 删掉过期、远程页没开着、没有浏览器在用（调试端口有回应，或 `/proc` 里有进程的 `--user-data-dir` 指向它，或锁还认不出是残留）的。新建时 `POST /api/remote/sessions` 带 `keepDays`，`browser.mjs open <名> --temp <天>` 同样写这个文件。
+- `<根>/.omem-aliases.json`：改名留下的 `{ 旧名: 新名 }`。`profileDir` 之前先 `resolveName`，`browser.mjs` 的 `dirOf` 也读它，输出带 `renamedFrom`。再改名时指向旧名的别名一起改到新名；删除时去掉指向它的别名。
+- 接口（都只管自己的资料，要能开远程浏览器）：`GET /api/remote/profiles`（大小、最后使用时间取 `Local State` 等文件的修改时间、`open`、`expiresAt`、`aliases`）；`DELETE /api/remote/profiles/:name`；`PATCH /api/remote/profiles/:name` `{ name?, keepDays?: number | null }`，改名返回 `mentions`：数据目录 `library/_skills`、`library/_agents` 里还写着旧名的文件和有效记忆。开着的资料删除和改名返回 409。
+- 残留锁（`clearStaleLock`，只在 Linux、omem 在本机初始 PID 命名空间时）：`SingletonLock` 的主机名是本机，`/proc` 里没有进程用这个目录，锁里的 PID 现在不是浏览器（已退出，或者是沙箱 PID 在宿主上碰到的别的进程），`SingletonSocket` 不存在或连不上，才删掉 `SingletonLock`、`SingletonSocket`、`SingletonCookie`。打开资料、删除、改名之前都先做一次。aad 自己的占用检查（`occupancy.rs`）在新版里按同样的规则放宽。
+- 打开一份资料时：同一人的远程会话已经开着它（助手的页面也算，运行没结束）就直接返回那个会话；不勾“关掉重开”、不显示窗口、不是给成员用的浏览器，而资料上有浏览器在跑（调试端口有回应）时接过它：`/json/new` 开一个标签页，`aad assist` 接上，会话关闭时 `Browser.close`（`adoptBrowser`）。
 
 ## 成员自己的浏览器（2026-11-25）
 
