@@ -223,7 +223,9 @@ export async function escalate(app: App, r: Run, input: FirstLookInput, messages
   if (requested) {
     const { watchBatchLimit } = await import("./lark-watch.ts");
     const context = getContext(app, l.contextId);
-    if (!context || context.status !== "active" || (context.expiresAt && context.expiresAt <= now()) || context.userId !== input.userId || context.conversationId !== l.conversationId || !input.chat || !context.chats.includes(input.chat.id)) return { runId: null, detail: "这个关注已停用或不再处理这个群" };
+    // The 关注 is still the one this look was started for: its state, its conversation and its groups. Not
+    // whose it is — a line's belongs to the item's person (channels/listen.ts) while 帮你回复 runs as the owner.
+    if (!context || context.status !== "active" || (context.expiresAt && context.expiresAt <= now()) || context.conversationId !== l.conversationId || !input.chat || !context.chats.includes(input.chat.id)) return { runId: null, detail: "这个关注已停用或不再处理这个群" };
     const limit = watchBatchLimit(app, context, l.conversationId);
     if (limit) return { runId: null, detail: limit };
   }
