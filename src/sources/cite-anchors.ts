@@ -5,7 +5,19 @@ import { all, one, run } from "../core/db.ts";
 import { git } from "../core/git.ts";
 import { json, now } from "../core/util.ts";
 import { APPEND_ONLY, hashOf, locate, passageOf, quoteOf } from "./anchor.ts";
-import { canonicalSourceId } from "./duplicates.ts";
+
+/**
+ * Where a merged copy's id now lives (sources/duplicates.ts keeps the aliases), else the id itself.
+ * Read here with the same SQL as `aliasTargets` there: importing duplicates.ts would pull search into
+ * every module that anchors (items, threads), closing an import cycle.
+ */
+function canonicalSourceId(app: App, id: string): string {
+  const r = one<{ target: string }>(app.db, `with recursive chain(target, depth) as (
+    select source_id, 1 from source_aliases where alias_id = ?
+    union all select a.source_id, c.depth + 1 from chain c join source_aliases a on a.alias_id = c.target where c.depth < 5
+  ) select target from chain order by depth desc limit 1`, id);
+  return r?.target ?? id;
+}
 
 /**
  * Citation anchors (docs/v2/cite-anchors.md): every `src:<id>#La-Lb` a material cites is recorded with
@@ -89,6 +101,22 @@ export const HOLDERS: Record<string, HolderKind> = {
       return r ? { text: lines(r.summary, ...json<string[]>(r.refs, [])) } : null;
     },
   },
+  /** `msg:<id>`: an answer (an assistant message), as it was delivered. */
+  msg: {
+    class: "record",
+    read: (app, id) => {
+      const r = one<{ text: string }>(app.db, "select text from messages where id = ? and role = 'assistant'", id);
+      return r ? { text: r.text } : null;
+    },
+  },
+  /** `item-event:<sync_key>`: an entry of an item's timeline (its integer id is local to a device). */
+  "item-event": {
+    class: "record",
+    read: (app, key) => {
+      const r = one<{ text: string; source_refs: string }>(app.db, "select text, source_refs from item_events where sync_key = ?", key);
+      return r ? { text: lines(r.text, ...json<string[]>(r.source_refs, [])) } : null;
+    },
+  },
 };
 
 function holderOf(holder: string) {
@@ -104,6 +132,23 @@ export function findingHolder(app: App, id: number): string | null {
   const r = one<{ sync_key: string }>(app.db, "select sync_key from review_findings where id = ?", id);
   return r?.sync_key ? `finding:${r.sync_key}` : null;
 }
+
+/**
+ * Anchor an item timeline entry just written (or whose text or refs changed), by its (local) id;
+ * nothing to do when it cites nothing. Like anchorHolder it never throws.
+ */
+export function anchorItemEvent(app: App, id: number | bigint): number {
+  try {
+    const r = one<{ sync_key: string; text: string; source_refs: string }>(app.db, "select sync_key, text, source_refs from item_events where id = ?", Number(id));
+    return r?.sync_key && (r.text.includes("src:") || r.source_refs.includes("src:")) ? anchorHolder(app, `item-event:${r.sync_key}`) : 0;
+  } catch (e) {
+    console.warn(`[omem] 没记下事项时间线 ${id} 的引用锚：${(e as Error).message}`);
+    return 0;
+  }
+}
+
+/** Anchor an answer just stored (an assistant message); with its `text` at hand, nothing is read when it cites nothing. */
+export const anchorAnswer = (app: App, id: string, text?: string) => (text === undefined || text.includes("src:") ? anchorHolder(app, `msg:${id}`) : 0);
 
 // ------------------------------------------------------------------ citations in a text
 

@@ -442,13 +442,13 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
             </div>
             <div v-else-if="m.meta?.interim" class="msg bot interim">
               <span class="msg-tag muted small"><Icon name="clock" :size="13" />中途说的 · {{ relTime(m.createdAt) }}</span>
-              <Markdown :source="m.text" />
+              <Markdown :source="m.text" :holder="`msg:${m.id}`" />
             </div>
             <div v-else class="msg bot">
               <span v-if="m.meta?.front" class="msg-tag muted small" title="上一件事还在处理，这条由前台先回"><Icon name="chat" :size="13" />前台回应</span>
               <span v-else-if="m.meta?.pairFollowup" class="msg-tag muted small" title="上一条回答发出后，Pair 又查到了材料或复核出缺口，助手看过后补的一句"><Icon name="plus" :size="13" />{{ m.text.trimStart().startsWith("更正：") ? "Pair 复核后的更正" : "Pair 之后补的" }}</span>
               <RunActivity v-if="m.runId && !m.meta?.front && !m.meta?.pairFollowup" :run-id="m.runId" :show-text="false" />
-              <Markdown :source="m.text" />
+              <Markdown :source="m.text" :holder="`msg:${m.id}`" />
               <PairNoteLine v-if="!m.meta?.pairFollowup && isPairMeta(m.meta?.pairing)" :pairing="m.meta.pairing" :turn-run-id="m.runId" />
               <button v-if="conversationOwner === state.me?.id && m.meta?.autoFollowId" class="btn ghost sm" :disabled="!!stoppingFollow" @click="detachFollow(m.meta.autoFollowId)">不用跟进</button>
               <UiView v-for="v in viewsFor(m.runId)" :key="v.id" :components="v.components" :title="v.title" :space="conversationSpace ?? undefined" />

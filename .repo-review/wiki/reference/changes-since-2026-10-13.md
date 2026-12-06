@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：引用锚第 5 期，回答和事项时间线
+
+助手的回答和事项时间线的每一条也是记录类材料，现在同样建锚、存引用时的原文。holder 是 `msg:<消息 id>` 和 `item-event:<sync_key>`（时间线条目的整数 id 只在本机有效，所以用 `sync_key`），在 `src/sources/cite-anchors.ts` 的 `HOLDERS` 里，写入点用 `anchorAnswer`、`anchorItemEvent`。
+
+- **写入点**：`addMessage`（只给助手的回答）、`addItemEvent`，以及直接插消息或时间线的几处（编码交办的结果和问题、方案写好的通知、评审意见“不改”的决定、别的空间记下的进展、复核过的更新提案和关联修复）。没引用原件的不读不写。
+- **Agent 读回**：`read_conversation`、`read_source msg:`、`read_item` 输出前翻译行号、标“原件已改 / 原件已删”；时间线有标记的条目带 `asCited`，返回里多一句 `citeNote`。`read_source` 的 `as_cited` 接受这两种 holder。
+- **网页**：对话页和远程页的回答、事项详情时间线（正文和每条自己的引用链接）打开抽屉时带 holder，抽屉显示状态行和“引用时 / 现在”。事项接口的时间线多了 `syncKey`。
+- **补建**：`cite-backfill.ts` 的种类末尾加了 `msg`、`item-event`，状态多了 `covered` / `extended`；第 4 期已经跑完的服务器启动时只补走这两类，别的种类的报告留着。回答的失效引用按写它的运行的工具结果补，时间线按条目的 `run_id` 或事项最近的运行。
+- 设计见 `docs/v2/cite-anchors.md` 第 15 节，测试 `test/cite-answers.test.ts`。
+
 ## 2026-12-06：检索结果和提示词里的记忆按锚翻译；“引用已变”点开看是哪几处
 
 - **记忆的引用**：`search` 结果里的记忆、任务和对话开头带上的偏好与经验（`runner.ts` 的 `lessonSet`）、被动回忆的记忆块（`memory/passive.ts` 的 `passiveBlock`，传 `app` 时）输出前过 `citeText`：挪了位置的引用换成现在的行号，改了或删了的注明“原件已改 / 原件已删”。`search` 在有标出的引用且留着引用时的内容时，末尾说一次怎么用 `as_cited` 读（`citedFooter`；按材料返回是否标出的是 `citeTranslate`）。回放照旧不翻译。

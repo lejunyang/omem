@@ -15,7 +15,7 @@ import { addRepairedAnchor, backfillHolder, holderClass, type AsOf, type Backfil
  * now: moved and changed passages show up for the first time. Everything else is anchored as it is now.
  *
  * Citations of sources that are no longer here (a delegation's worktree index dropped, a branch index
- * expired) are repaired for records (review findings, designs) when the file and the commit can be
+ * expired) are repaired for records (review findings, designs, answers, item timeline entries) when the file and the commit can be
  * found: where the copy was comes from the source's tombstone, or from what the runs around the material
  * printed when they read or found it (`原件 <id> · <space>:<path>`), else the finding's own file; the commit
  * from the branch index's commit those runs printed, the finding's `reviewed_head`, the delegation's
@@ -26,8 +26,11 @@ import { addRepairedAnchor, backfillHolder, holderClass, type AsOf, type Backfil
  */
 
 const KEY = "cite_anchors_backfill";
-const KINDS = ["finding", "design", "mem", "pf", "sf", "page"] as const;
+/** New kinds go at the end: a server whose run finished before they existed goes through just those (resumeCiteBackfill). */
+const KINDS = ["finding", "design", "mem", "pf", "sf", "page", "msg", "item-event"] as const;
 type Kind = (typeof KINDS)[number];
+/** The kinds of the first version: a run finished then went through these (its state has no `covered`). */
+const FIRST_KINDS: readonly Kind[] = ["finding", "design", "mem", "pf", "sf", "page"];
 /** At most this many unrecoverable citations are listed (all are counted). */
 const LOST_MAX = 200;
 const BATCH = 20;
@@ -51,6 +54,10 @@ export type BackfillState = {
   startedAt: string; updatedAt: string; finishedAt: string | null; error: string | null;
   /** Where it is: the kind (index in KINDS) and the last material's key gone through. */
   kind: number; after: string | null;
+  /** The kinds gone through to the end (missing in a state written before there were more kinds: see FIRST_KINDS). */
+  covered?: Kind[];
+  /** Kinds added after a run had finished, gone through on their own (when, and which). */
+  extended?: { at: string; kinds: Kind[] }[];
   kinds: Partial<Record<Kind, KindReport>>;
   /** How repaired citations were found: `<where the file came from>+<where the commit came from>`. */
   repairedVia: Record<string, number>;
@@ -58,7 +65,13 @@ export type BackfillState = {
 };
 
 const blank = (): KindReport => ({ holders: 0, anchored: 0, anchors: 0, oldCommit: 0, fellBack: 0, states: { same: 0, moved: 0, changed: 0, gone: 0 }, drift: {}, skipped: 0, dead: 0, repaired: 0, unrecoverable: 0, errors: 0 });
-const fresh = (): BackfillState => ({ status: "running", startedAt: now(), updatedAt: now(), finishedAt: null, error: null, kind: 0, after: null, kinds: {}, repairedVia: {}, lost: [], lostTotal: 0 });
+const fresh = (): BackfillState => ({ status: "running", startedAt: now(), updatedAt: now(), finishedAt: null, error: null, kind: 0, after: null, covered: [], kinds: {}, repairedVia: {}, lost: [], lostTotal: 0 });
+
+/** The kinds a state has gone through to the end. */
+function coveredOf(st: BackfillState): Kind[] {
+  if (st.covered) return st.covered;
+  return st.status === "done" ? [...FIRST_KINDS] : KINDS.slice(0, Math.min(st.kind, FIRST_KINDS.length));
+}
 
 export function citeBackfillState(app: App): BackfillState | null {
   return json<BackfillState | null>(one<{ value: string }>(app.db, "select value from kv where key = ?", KEY)?.value, null);
@@ -118,6 +131,19 @@ function nextRows(app: App, kind: Kind, after: string | null): Row[] {
     case "page":
       return all<{ id: string; updated_at: string }>(app.db, `select id, updated_at from pages where id > ? and body like '%src:%' order by id limit ?`, after ?? "", BATCH)
         .map((r) => ({ key: r.id, holder: `page:${r.id}`, at: r.updated_at }));
+    case "msg":
+      // Answers: the run that wrote one (and its children, as with a delegation's reviewers) read what it cited.
+      return all<{ id: string; created_at: string; run_id: string | null }>(app.db, `select id, created_at, run_id from messages where id > ? and role = 'assistant' and text like '%src:%' order by id limit ?`, after ?? "", BATCH)
+        .map((r) => ({ key: r.id, holder: `msg:${r.id}`, at: r.created_at, runs: r.run_id ? [r.run_id] : [] }));
+    case "item-event":
+      // Timeline entries: the run that wrote one when it was recorded, else the item's runs up to then (the latest few).
+      return all<{ id: number; sync_key: string; at: string; run_id: string | null; item_id: string }>(app.db,
+        `select id, sync_key, at, run_id, item_id from item_events where id > ? and sync_key <> '' and (text like '%src:%' or source_refs like '%src:%') order by id limit ?`, Number(after ?? 0), BATCH)
+        .map((r) => ({
+          key: String(r.id), holder: `item-event:${r.sync_key}`, at: r.at,
+          runs: r.run_id ? [r.run_id] : all<{ run_id: string }>(app.db,
+            "select s.run_id from run_scope s join runs r on r.id = s.run_id where s.kind = 'item' and s.key = ? and r.created_at <= ? order by r.created_at desc limit 5", r.item_id, r.at).map((x) => x.run_id),
+        }));
   }
 }
 
@@ -345,7 +371,7 @@ function doHolder(app: App, st: BackfillState, ctx: { repos: Repo[] }, kind: Kin
         continue;
       }
       if (kind === "sf") {
-        lost(c, `原件${c.skip === "deleted" ? "已删除" : "已不在"}；只给评审意见和方案从 Git 补`);
+        lost(c, `原件${c.skip === "deleted" ? "已删除" : "已不在"}；只给评审意见、方案、回答和事项时间线从 Git 补`);
         continue;
       }
       const r = repair(app, ctx, kind, row, c, deadIds);
@@ -367,7 +393,10 @@ function doHolder(app: App, st: BackfillState, ctx: { repos: Repo[] }, kind: Kin
  */
 export function backfillSlice(app: App, st: BackfillState, budgetMs: number, ctx = { repos: repos(app) }): boolean {
   const start = performance.now();
+  st.covered = coveredOf(st);
   for (;;) {
+    // Kinds gone through already (a run extended to new kinds) are passed over.
+    while (st.kind < KINDS.length && st.covered.includes(KINDS[st.kind]) && st.after === null) st.kind++;
     if (st.kind >= KINDS.length) {
       st.status = "done";
       st.finishedAt = now();
@@ -377,6 +406,7 @@ export function backfillSlice(app: App, st: BackfillState, budgetMs: number, ctx
     const kind = KINDS[st.kind];
     const rows = nextRows(app, kind, st.after);
     if (!rows.length) {
+      if (!st.covered.includes(kind)) st.covered.push(kind);
       st.kind++;
       st.after = null;
       save(app, st);
@@ -449,11 +479,26 @@ export function startCiteBackfill(app: App, opts: { fresh?: boolean } = {}): { s
   return { started: true, state: st };
 }
 
-/** At startup: started once if it never finished, and continued if a restart cut it short. A failed or stopped one waits for the owner. */
+/**
+ * At startup: started once if it never finished, and continued if a restart cut it short. A finished one
+ * whose run did not have every kind there is now (kinds added since, docs/v2/cite-anchors.md §15) goes
+ * through just those, keeping the report of the others. A failed or stopped one waits for the owner.
+ */
 export function resumeCiteBackfill(app: App) {
   const st = citeBackfillState(app);
   if (!st || st.status === "running") return startCiteBackfill(app).started;
-  return false;
+  if (st.status !== "done" || (active && active.app === app)) return false;
+  const covered = coveredOf(st);
+  const missing = KINDS.filter((k) => !covered.includes(k));
+  if (!missing.length) return false;
+  st.covered = covered;
+  (st.extended ??= []).push({ at: now(), kinds: missing });
+  st.status = "running";
+  st.finishedAt = null;
+  st.kind = KINDS.indexOf(missing[0]);
+  st.after = null;
+  save(app, st);
+  return startCiteBackfill(app).started;
 }
 
 /** Stop after the slice in progress (`status: stopped`, or left `running` to continue at the next start when `keep`). */
@@ -505,6 +550,7 @@ function report(st: BackfillState) {
   return {
     status: st.status, startedAt: st.startedAt, updatedAt: st.updatedAt, finishedAt: st.finishedAt, error: st.error,
     at: st.status === "running" ? { kind: KINDS[st.kind] ?? null, after: st.after } : null,
+    covered: coveredOf(st), extended: st.extended ?? [],
     kinds,
     totals: { holders: sum((r) => r.holders), anchors: sum((r) => r.anchors), oldCommit: sum((r) => r.oldCommit), moved: sum((r) => r.states.moved), changed: sum((r) => r.states.changed), dead: sum((r) => r.dead), repaired: sum((r) => r.repaired), unrecoverable: sum((r) => r.unrecoverable) },
     repairedVia: st.repairedVia,

@@ -3,6 +3,7 @@ import { all, one, run, tx } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { newId, now } from "../core/util.ts";
 import { isClosed } from "./store.ts";
+import { anchorItemEvent } from "../sources/cite-anchors.ts";
 
 /**
  * Progress on an item found by a run that may read the item but not write it (`propose_item_update`,
@@ -33,7 +34,7 @@ export function settleItemUpdate(app: App, id: string): "apply" | "reject" | nul
       const merged = [...new Set([...(JSON.parse(item!.source_refs || "[]") as string[]), ...refs])];
       run(app.db, "update items set source_refs = ?, updated_at = ? where id = ?", JSON.stringify(merged), at, item!.id);
       // Dated when the progress was found, so an old one does not count as fresh activity.
-      run(app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor) values(?,?,?,?,?,'agent')", item!.id, p.created_at, "note", `${p.note}\n（「${spaceName(app, p.from_space)}」空间的整理记下的进展）`, JSON.stringify(refs));
+      anchorItemEvent(app, run(app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor) values(?,?,?,?,?,'agent')", item!.id, p.created_at, "note", `${p.note}\n（「${spaceName(app, p.from_space)}」空间的整理记下的进展）`, JSON.stringify(refs)).lastInsertRowid);
     }
     run(app.db, "update item_update_proposals set status = ?, applied_at = ?, resolution = ?, resolved_by = 'host' where id = ?",
       alive ? "apply" : "reject", at, alive ? "默认并入：记在事项时间线上" : "事项已经结束或不在了，没有并入", p.id);

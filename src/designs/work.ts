@@ -12,6 +12,7 @@ import { addRunEvent, createRun, getRun, requeueRun, runUser, setRunOutput, type
 import { getThread } from "../agents/threads.ts";
 import type { AskUi, UiField } from "../agents/ui-blocks.ts";
 import { designLine, designMarkdown } from "./render.ts";
+import { anchorAnswer } from "../sources/cite-anchors.ts";
 import {
   createDesign, decideDesign, designCounts, designFeedback, designForWork, designSettings, findDesign, getDesign, onDesignDecided, setDesignStatus, setDesignWork,
   type Design, type DesignAction,
@@ -277,6 +278,7 @@ function wakeAssistant(app: App, root: Run, d: Design, chain: CodeChain) {
   const messageId = newId("msg");
   run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
     messageId, conversationId, "assistant", `编码交办 ${root.id} 的方案写好了（方案 ${d.id}，第 ${d.revision} 版），设置为由你确认，没有要本人定的问题。\n\n${designMarkdown(app, d, { mode: "brief" })}`, root.id, JSON.stringify({ design: d.id, record: true }), now());
+  anchorAnswer(app, messageId);
   createRun(app, {
     kind: "ask",
     spaceId: getThread(app, conversationId).spaceId,
