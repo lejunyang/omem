@@ -141,7 +141,7 @@ import { closeReadProcess } from "../search/read-process.ts";
 import { importFile, importText, importUrl } from "../sources/import.ts";
 import { readRunFile, type RunFile } from "../agents/run-file.ts";
 import { deleteSource, getSource, listSourcePaths, listSources, readSource, resolveSourceUris, sourceOutline } from "../sources/store.ts";
-import { anchorsOf, anchorSummary, citeView } from "../sources/cite-anchors.ts";
+import { anchorsOf, anchorSummary, citeView, holderCiteList } from "../sources/cite-anchors.ts";
 import { MAX_INPUT, parserList, kindList, checkKind } from "../plugins/formats.ts";
 import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, readPage, replacePageAsks, spaceGuide, staleDetail, syncWiki, wikiNav, writePage, writeSpaceGuide } from "../wiki/store.ts";
 import { upkeepStatus } from "../wiki/upkeep.ts";
@@ -1117,6 +1117,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const o = q(z.object({ holders: z.string().max(20000) }), req.query);
     const holders = o.holders.split(",").map((h) => h.trim()).filter(Boolean).slice(0, 300);
     return { holders: anchorSummary(app, holders, spacesWithCapability(app, who(req), "sources.view")) };
+  });
+  // Behind a list mark: which of one material's citations moved, changed or are gone, within the same spaces as the summary.
+  server.get("/api/cite-anchors", async (req) => {
+    const o = q(z.object({ holder: z.string().min(1).max(500) }), req.query);
+    return { holder: o.holder, cites: holderCiteList(app, o.holder, spacesWithCapability(app, who(req), "sources.view")) };
   });
   // Anchors for materials written before anchors existed (docs/v2/cite-anchors.md §13): what the last run did; run it (again).
   server.get("/api/cite-anchors/backfill", async () => (await import("../sources/cite-backfill.ts")).citeBackfillReport(app));

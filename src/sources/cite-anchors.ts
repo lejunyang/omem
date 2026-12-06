@@ -461,6 +461,37 @@ export function anchorSummary(app: App, holders: string[], spaces: string[] | nu
   return out;
 }
 
+/** One citation of a material that is not `same` any more, as the list mark's popover shows it. */
+export type CiteListed = {
+  sourceId: string; title: string | null; uri: string | null; lines: [number, number]; current: [number, number] | null;
+  state: Exclude<CiteState, "same">; /** The passage as cited can be read (text kept, or a commit to read it from). */ kept: boolean;
+};
+
+/**
+ * Which of a material's citations moved, changed or are gone (what the list mark stands for), counting only
+ * citations of spaces in `spaces` (null: every space), as anchorSummary does. Title and path are null when the
+ * source is gone. One static query.
+ */
+export function holderCiteList(app: App, holder: string, spaces: string[] | null): CiteListed[] {
+  if (!holder || spaces?.length === 0) return [];
+  const rows = all<{ source_id: string; line_start: number; line_end: number; cur_start: number | null; cur_end: number | null; state: CiteState; kept: number; space_id: string | null; sid: string | null; title: string | null; uri: string | null; deleted_at: string | null }>(app.db,
+    `select a.source_id, a.line_start, a.line_end, a.cur_start, a.cur_end, a.state, case when a.snapshot is not null or a.version is not null then 1 else 0 end as kept, a.space_id, s.id as sid, s.title, s.uri, s.deleted_at
+       from cite_anchors a left join sources s on s.id = a.source_id
+     where a.holder = ? and a.state in ('moved', 'changed', 'gone')
+     order by a.source_id, a.line_start, a.line_end`,
+    holder);
+  // A material has a handful of citations: the spaces are checked here, keeping the query static.
+  const allowed = spaces ? new Set(spaces) : null;
+  return rows.filter((r) => !allowed || (r.space_id !== null && allowed.has(r.space_id))).map((r) => {
+    const gone = r.sid === null || !!r.deleted_at;
+    return {
+      sourceId: r.source_id, title: gone ? null : r.title, uri: gone ? null : r.uri, lines: [r.line_start, r.line_end],
+      current: r.state === "moved" && r.cur_start !== null && r.cur_end !== null ? [r.cur_start, r.cur_end] : null,
+      state: r.state as CiteListed["state"], kept: !!r.kept,
+    };
+  });
+}
+
 const lineSpec = (a: number, b: number) => (a === b ? `#L${a}` : `#L${a}-L${b}`);
 
 /**
@@ -469,10 +500,22 @@ const lineSpec = (a: number, b: number) => (a === b ? `#L${a}` : `#L${a}-L${b}`)
  * `footer`: say once how to read what was cited (when there is something kept to read).
  */
 export function citeText(app: App, holder: string | null | undefined, text: string, opts: { footer?: boolean } = {}): string {
+  const t = citeTranslate(app, holder, text);
+  return t.flagged && t.kept && opts.footer !== false ? t.text + citedFooter(holder!) : t.text;
+}
+
+/** How an agent reads what a citation marked 原件已改 / 原件已删 pointed at (`holder`: the material, or a pattern such as `mem:<记忆 id>`). */
+export const citedFooter = (holder: string) => `\n（标“原件已改 / 原件已删”的引用，引用时的内容用 read_source 读：source 填那个原件 id，as_cited="${holder}"）`;
+
+/**
+ * citeText without the footer, saying whether a citation was marked (`flagged`) and has its passage as cited
+ * to read (`kept`): a tool listing several materials (search results) says once at its end how to read them.
+ */
+export function citeTranslate(app: App, holder: string | null | undefined, text: string): { text: string; flagged: boolean; kept: boolean } {
   const h = holder ? holderOf(holder) : null;
-  if (!holder || !h || !text.includes("src:")) return text;
+  if (!holder || !h || !text.includes("src:")) return { text, flagged: false, kept: false };
   const rows = all<Anchor>(app.db, "select * from cite_anchors where holder = ? and state <> 'same'", holder);
-  if (!rows.length) return text;
+  if (!rows.length) return { text, flagged: false, kept: false };
   const by = new Map(rows.map((r) => [keyOf(r.source_id, r.line_start, r.line_end), r]));
   const resolve = resolver(app, !!h.kind.pageRefs, h.kind.pageRefs ? h.id.slice(0, h.id.indexOf("/")) : null);
   let out = "", last = 0, flagged = false, kept = false;
@@ -491,8 +534,7 @@ export function citeText(app: App, holder: string | null | undefined, text: stri
     }
   }
   out += text.slice(last);
-  if (flagged && kept && opts.footer !== false) out += `\n（标“原件已改 / 原件已删”的引用，引用时的内容用 read_source 读：source 填那个原件 id，as_cited="${holder}"）`;
-  return out;
+  return { text: out, flagged, kept };
 }
 
 /** citeText for a review finding's text, by the finding's local id (a lookup only when it cites something). */
