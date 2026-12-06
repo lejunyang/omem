@@ -138,7 +138,11 @@ describe("Feishu message action", () => {
     expect(r.problems[0]).toMatch(/图片1/);
     // Feishu refused the address: the message's own resource was tried next.
     expect(calls.some((c) => c.what === "cli im +messages-mget")).toBe(true);
-    await expect(handleMessageAction(app, u.id, { messages: picked, instruction: "拉群", deliver: "group", inviteSenders: true })).rejects.toThrow(/本人批准/);
+    // A member may bring the senders into their own new group too (ticking it is their OK; the bot adds them).
+    const lin = `ou_${"l".repeat(32)}`;
+    const g = await handleMessageAction(app, u.id, { messages: [...picked, { ...picked[0], sender: { name: "小林", open_id: lin }, openMessageId: "om_4" }], instruction: "拉群", deliver: "group", inviteSenders: true });
+    expect(g.chatId).toBe("oc_track");
+    expect(calls.find((c) => c.what === "chat.create")!.args.data.user_id_list).toEqual([lin]);
   });
 
   it("makes a tracking group, with the senders when the owner asks", async () => {
@@ -189,7 +193,7 @@ describe("Feishu message action", () => {
     const mod = await import("../src/channels/lark-message-action.ts");
     expect(await mod.chatSource(app, u.id, "oc_src")).toMatchObject({ kind: "group", botIn: true, canHere: true });
     // The bot is not in oc_elsewhere and the owner need not be: the member's own connection says what it is.
-    expect(await mod.chatSource(app, u.id, "oc_elsewhere")).toMatchObject({ kind: null, canHere: false, why: expect.stringContaining("连上自己的飞书") });
+    expect(await mod.chatSource(app, u.id, "oc_elsewhere")).toMatchObject({ kind: null, canHere: false, why: expect.stringContaining("连上自己的飞书"), authorize: expect.stringContaining("features=chat-invite") });
     storeConnection(app, { userId: u.id, provider: "lark", accountId: "member_lark", accountName: "小王", scopes: scopesFor("lark", ["messages"]), accessToken: "test-token" });
     const asWho: (string | undefined)[] = [];
     let memberIsIn = true;
@@ -199,9 +203,30 @@ describe("Feishu message action", () => {
       if (args[0] === "api") return { data: { is_in_chat: memberIsIn } };
       throw new Error("no lark-cli in tests");
     });
-    expect(await mod.chatSource(app, u.id, "oc_elsewhere")).toMatchObject({ kind: "group", name: "小王的项目群", botIn: false, canHere: false, why: expect.stringContaining("群设置") });
+    // In the group, the bot not: they bring it in with their own identity, once they allowed that.
+    expect(await mod.chatSource(app, u.id, "oc_elsewhere")).toMatchObject({ kind: "group", name: "小王的项目群", botIn: false, canHere: false, why: expect.stringContaining("拉人进群"), authorize: expect.stringContaining("#/login?provider=lark&features=chat-invite") });
     expect(asWho).toEqual([u.id, u.id]);
+    storeConnection(app, { userId: u.id, provider: "lark", accountId: "member_lark", accountName: "小王", scopes: scopesFor("lark", ["messages", "chat-invite"]), accessToken: "test-token" });
+    expect(await mod.chatSource(app, u.id, "oc_elsewhere")).toMatchObject({ kind: "group", botIn: false, canHere: true, why: null });
+    const adds: { args: string[]; actor?: string }[] = [];
+    setLarkCliForTests(async (args, _cwd, actor) => {
+      if (args[1] === "chats") return { data: { chat_mode: "group", name: "小王的项目群" } };
+      if (args[0] === "api") return { data: { is_in_chat: true } };
+      if (args[1] === "chat.members") return adds.push({ args, actor }), { data: {} };
+      throw new Error("no lark-cli in tests");
+    });
+    const r = await handleMessageAction(app, u.id, { messages: [{ ...picked[0], openChatId: "oc_elsewhere", openMessageId: "om_x" }], instruction: "回一下", deliver: "here" });
+    expect(r.chatId).toBe("oc_elsewhere");
+    expect(adds).toHaveLength(1);
+    expect(adds[0]).toMatchObject({ actor: u.id, args: expect.arrayContaining(["--member-id-type", "app_id"]) });
+    expect(all(app.db, "select actor from audit_events where action = 'lark.invite-own-bot'")).toEqual([{ actor: u.id }]);
     memberIsIn = false;
+    setLarkCliForTests(async (args, _cwd, actor) => {
+      asWho.push(actor);
+      if (args[1] === "chats") return { data: { chat_mode: "group", name: "小王的项目群" } };
+      if (args[0] === "api") return { data: { is_in_chat: memberIsIn } };
+      throw new Error("no lark-cli in tests");
+    });
     expect(await mod.chatSource(app, u.id, "oc_elsewhere")).toMatchObject({ kind: null, name: null, canHere: false, why: "你不在这个群里" });
     await expect(handleMessageAction(app, u.id, { messages: [{ ...picked[0], openChatId: "oc_elsewhere" }], instruction: "回一下", deliver: "here" })).rejects.toThrow(/不在这个群里/);
     setLarkCliForTests(async () => { throw new Error("no lark-cli in tests"); });

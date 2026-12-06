@@ -4457,6 +4457,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
       ["飞书机器人的开关和应用", (c) => [c.lark.enabled, c.lark.appId, c.lark.appSecretEnv, c.lark.bots.map((b) => [b.id, b.appId, b.enabled])]],
       ["Telegram", (c) => c.telegram],
       ["QQ / 微信（OneBot）", (c) => c.onebot],
+      // Schedules and the run queue follow it at once (core/node-mode.ts); channels and background loops only from a start.
+      ["这台的用途（渠道和后台循环）", (c) => c.node.mode ?? "full"],
     ];
     const restart = atStartup.filter(([, pick]) => JSON.stringify(pick(app.config)) !== JSON.stringify(pick(candidate))).map(([label]) => label);
     const changes = changedSettings(app.config, candidate, access.edit, access.owner);
