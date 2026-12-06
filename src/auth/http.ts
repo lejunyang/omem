@@ -158,7 +158,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
   };
   const secure = (base: string) => base.startsWith("https:");
   // A path into the Feishu web app (`/lark/#/ui/…`) goes back there, not into the main site's routes.
-  const back = (reply: FastifyReply, base: string, path: string) => reply.header("cache-control", "no-store").redirect(path.startsWith("/lark/#/") ? `${base}${path}` : `${base}/#${path}`);
+  const back = (reply: FastifyReply, base: string, path: string) => reply.header("cache-control", "no-store").redirect(path.startsWith("/lark/#/") || path.startsWith("/lark/?") ? `${base}${path}` : `${base}/#${path}`);
   const startSession = (req: FastifyRequest, reply: FastifyReply, base: string, userId: string, via: string, restricted: boolean) => {
     const s = createSession(app, userId, { via, restricted, ip: req.ip ?? "", userAgent: String(req.headers["user-agent"] ?? "") });
     if (!restricted) maybeSendCredentialOnboarding(app, userId);
