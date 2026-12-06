@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 632,
+      "count": 636,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -206,6 +206,7 @@
         "src/core/shares.ts": 1,
         "src/core/space-candidates.ts": 1,
         "src/core/spaces.ts": 4,
+        "src/core/sql-driver/index.ts": 4,
         "src/core/sqlite-file.ts": 1,
         "src/core/storage-scan.ts": 3,
         "src/core/users.ts": 1,
