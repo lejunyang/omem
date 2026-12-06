@@ -50,7 +50,7 @@ updated: 2026-12-07
 
 ## 2026-12-06：已开始的流程可以换某一段的 AI
 
-- 事项开始流程时存下一份流程定义，之后改流程文件不会改到它；某一段钉的模型用不了（如 ljy1 上 codex 的 `gpt-6.2-sol`）时没有办法换。`POST /api/items/:id/flow/stages/:stage/budget` 加了 `ai`（`src/flows/engine.ts` 的 `updateStageBudget`）：档位、AI 组或指名后端，指名的当场用 `validateExecution` 核对；`null` 回到默认。时间线记“本人把这一段的 AI 改成了…”。只有接口，网页没加入口。测试 `test/flow-rounds.test.ts`。
+- 事项开始流程时存下一份流程定义，之后改流程文件不会改到它；某一段钉的模型用不了（如常驻服务器上 codex 的 `gpt-6.2-sol`）时没有办法换。`POST /api/items/:id/flow/stages/:stage/budget` 加了 `ai`（`src/flows/engine.ts` 的 `updateStageBudget`）：档位、AI 组或指名后端，指名的当场用 `validateExecution` 核对；`null` 回到默认。时间线记“本人把这一段的 AI 改成了…”。只有接口，网页没加入口。测试 `test/flow-rounds.test.ts`。
 
 ## 2026-12-06：Codex 说“这个账号不支持该模型”算这一轮失败
 
