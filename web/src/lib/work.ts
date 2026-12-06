@@ -22,7 +22,10 @@ export type NextLite = {
   id: string; itemId: string; text: string; why: string; refs: string[]; kind: NextKind; status: "open" | "doing" | "done" | "declined" | "expired"; runId: string | null; createdAt: string; updatedAt: string; decidedAt: string | null;
   refTargets?: Record<string, RefTarget>;
 };
-export type StageLite = { id: string; name: string; state: string; enteredAt: string | null; doneAt: string | null; waitingOn: string | null };
+/** `assignee`: who holds the stage now; someone other than the owner when `waitingOn` is their name (a stage handed to a person). */
+export type StageLite = { id: string; name: string; state: string; enteredAt: string | null; doneAt: string | null; waitingOn: string | null; assignee?: string | null };
+/** The person other than the item's owner a stage waits on now, if any (not while it is stuck). */
+export const stageHolder = (s: StageLite) => s.assignee && s.waitingOn && s.waitingOn !== "owner" && s.state !== "blocked" ? { id: s.assignee, name: s.waitingOn } : null;
 export type FlowLite = { name: string; stages: StageLite[]; current: { id: string; name: string; state: string } | null };
 export type Child = { id: string; title: string; kind: string; status: string; dueAt: string | null; parentId: string | null; waitingOn: string | null; flow: FlowLite | null; children?: Child[] };
 export type LineNow = { text: string; people: { name: string; openId?: string; role: string }[]; weeks: { label: string; text: string }[]; at: string; runId: string | null; summary?: string; summaryAt?: string };
@@ -212,12 +215,14 @@ export function waitsForOwner(c: Pick<Child, "flow">) {
   const cur = c.flow?.current;
   if (!cur) return false;
   const s = c.flow!.stages.find((x) => x.id === cur.id);
+  if (s && stageHolder(s)) return false;
   return cur.state === "gated" || cur.state === "blocked" || s?.waitingOn === "owner";
 }
 /** The colour of one stage in a stage track (omem-design: done ok, under way accent, the owner's turn or stuck warn, not yet line). */
 export function stageTone(s: StageLite, current?: string | null): "ok" | "accent" | "warn" | "quiet" | "skip" {
   if (s.state === "done") return "ok";
   if (s.state === "skipped") return "skip";
+  if (stageHolder(s)) return "accent";
   if (s.state === "gated" || s.state === "blocked" || s.waitingOn === "owner") return "warn";
   if (s.state === "doing" || s.state === "stale" || s.id === current && s.state !== "pending") return "accent";
   return "quiet";

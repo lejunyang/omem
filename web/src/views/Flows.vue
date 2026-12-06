@@ -166,7 +166,9 @@ async function askAgain(stage: Step) {
 function summary(f: FlowFile) {
   const stages = f.definition?.stages ?? [];
   const yours = stages.filter((s) => s.by === "owner").length, asked = stages.filter((s) => s.gate === "confirm" && s.by !== "owner").length;
-  return [`${stages.length} 段`, yours ? `${yours} 段你来做` : "", asked ? `${asked} 段开始前先问你` : ""].filter(Boolean).join(" · ");
+  // Stages handed to a named person, and starts someone named lets through.
+  const handed = stages.filter((s) => typeof s.by === "object" && !!s.by.person).length, gatedBy = stages.filter((s) => typeof s.gate === "object").length;
+  return [`${stages.length} 段`, yours ? `${yours} 段你来做` : "", handed ? `${handed} 段交给指定的人` : "", asked ? `${asked} 段开始前先问你` : "", gatedBy ? `${gatedBy} 段开始前问指定的人` : ""].filter(Boolean).join(" · ");
 }
 /** The stages a step waits for, said only when it is not simply "the one before". */
 function waits(s: Step, i: number) {
@@ -348,11 +350,11 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
               <summary>每一段可以写什么</summary>
               <dl>
                 <dt><code>by</code></dt>
-                <dd>谁来做：<code>owner</code> 你来做；<code>wait</code> 只等进展；<code>{ run: {} }</code> 交给助手的一次运行（可写 <code>agent</code>、<code>skill</code>）；<code>{ object: code-work }</code> 或 <code>design</code> 跟着编码交办或方案走；装了插件以后还能跟着它的对象走，写 <code>{ object: "插件:类型" }</code>（比如 <code>"github:pull-request"</code>），在事项页的“外部状态”里挂上链接；插件能执行的阶段写 <code>{ runner: "插件:id", with: {…} }</code>，配 <code>budget: { minutes }</code> 作时限，要你点“启用”才生效。</dd>
+                <dd>谁来做：<code>owner</code> 你来做；<code>{ person: 小王 }</code> 交给某个人做（写 omem 成员的名字或 id，<code>item-owner</code> 是事项主人；轮到时卡片发给 ta，ta 说做完了才往下走，你也可以替 ta 点）；<code>wait</code> 只等进展；<code>{ run: {} }</code> 交给助手的一次运行（可写 <code>agent</code>、<code>skill</code>）；<code>{ object: code-work }</code> 或 <code>design</code> 跟着编码交办或方案走；装了插件以后还能跟着它的对象走，写 <code>{ object: "插件:类型" }</code>（比如 <code>"github:pull-request"</code>），在事项页的“外部状态”里挂上链接；插件能执行的阶段写 <code>{ runner: "插件:id", with: {…} }</code>，配 <code>budget: { minutes }</code> 作时限，要你点“启用”才生效。</dd>
                 <dt><code>gate</code></dt>
-                <dd><code>confirm</code> 开始前先问你；不写就轮到自己开始。</dd>
+                <dd><code>confirm</code> 开始前先问你；<code>{ person: 小林 }</code> 开始前问小林，ta 点了才开始；不写就轮到自己开始。点到的人要能读到那件事项，读不到的流程开始不了。</dd>
                 <dt><code>done</code></dt>
-                <dd>做到什么算完：<code>confirm</code> 要你点头；<code>{ signal: git.pushed }</code> 改动推到远端就算（<code>git.merged</code> 是合进目标分支，只用在你来做或只等的阶段）；插件的信号写 <code>{ signal: "插件:id", with: {…} }</code>，同样只用在这两种阶段；<code>{ object: "插件:类型", status: merged }</code> 是这件事挂着的那个外部对象到了这个状态就算；也可以写一句话；不写就按“谁来做”默认。</dd>
+                <dd>做到什么算完：<code>confirm</code> 要你点头；<code>{ signal: git.pushed }</code> 改动推到远端就算（<code>git.merged</code> 是合进目标分支，只用在你来做、交给某个人或只等的阶段）；插件的信号写 <code>{ signal: "插件:id", with: {…} }</code>，同样只用在这几种阶段；<code>{ object: "插件:类型", status: merged }</code> 是这件事挂着的那个外部对象到了这个状态就算；也可以写一句话；不写就按“谁来做”默认。</dd>
                 <dt><code>needs</code></dt>
                 <dd>要等哪些阶段做完，写它们的 id；不写就等上一段，<code>[]</code> 是不用等。</dd>
                 <dt><code>when</code></dt>

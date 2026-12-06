@@ -43,6 +43,13 @@ export type FlowStage = {
   card?: { title: string; itemTitle: string; flowUrl: string; discussUrl: string; sections: { label: string; text: string }[]; options: { choice: number; label: string }[]; textAction?: string; askId: string | null };
   /** What the stage's carrier last wrote in full, when its line is now something else ("本人确认"). */
   result?: string;
+  /**
+   * The people the definition names (`by: { person }`, `gate: { person }`; `gate` reads "person" then), and who
+   * holds the stage now: the one it waits on, who may click 做完了 / 开始 on it. Absent from an older server.
+   */
+  personBy?: { ref: string; name: string } | null;
+  personGate?: { ref: string; name: string } | null;
+  assignee?: { id: string; name: string } | null;
 };
 /** One stage in a flow's review: figures the host worked out from the records when the flow ended (src/flows/review.ts). */
 export type StageReview = {
@@ -89,7 +96,9 @@ export function testSummary(tests: StageTest[]) {
   const n = (s: StageTest["status"]) => tests.filter((t) => t.status === s).length;
   return `${tests.length} 条：${(["passed", "failed", "skipped"] as const).filter((s) => n(s)).map((s) => `${testWords[s]} ${n(s)}`).join("，")}`;
 }
-export type FlowDefinition = { id: string; name: string; description?: string; stages: { id: string; name: string; note?: string; gate: string; by: string | { run?: { agent?: string }; object?: string } }[] };
+export type FlowDefinition = { id: string; name: string; description?: string; stages: { id: string; name: string; note?: string; gate: string | { person: string }; by: string | { run?: { agent?: string }; object?: string; person?: string } }[] };
+/** A person a definition names, as the owner reads it before starting: `item-owner` is whoever the item belongs to. */
+export const personRef = (ref: string) => ref === "item-owner" ? "事项主人" : ref === "owner" ? "你" : ref;
 export type FlowFile = { id: string; raw: string; definition: FlowDefinition | null; problem: string | null; /** Gates of this flow the owner agreed to stop being asked at. */ grants?: { stage: string; grantedAt: string }[] };
 /** Something this item's chats and documents said after the flow began, as the follow-up run put it (docs/v2/flows.md). */
 export type FlowChange = {
@@ -129,22 +138,45 @@ export type FlowView = {
   /** How it went, once the flow ended. */
   review?: FlowReview | null;
 };
-/** One item on the flow board: the stage to look at now and whether it waits for the owner. */
+/**
+ * One item on the flow board: the stage to look at now and whether it waits for the owner. `you`: a stage
+ * handed to whoever is looking; `person`: handed to someone else, named by `waitingOn`.
+ */
 export type BoardRow = {
   itemId: string; title: string; spaceId: string; flowId: string; flowName: string; round?: number | null;
-  stage: { id: string; name: string; state: StageState }; waiting: "owner" | "blocked" | null; since: string | null; stale: boolean; dueAt: string | null;
+  stage: { id: string; name: string; state: StageState }; waiting: "owner" | "you" | "person" | "blocked" | null; waitingOn?: string; since: string | null; stale: boolean; dueAt: string | null;
 };
-/** "等你 · 3 天" / "卡住 · 2 天" / "进行中 · 5 小时" / "还没开始". */
+/** The row waits on whoever is looking (their own turn, or a stage handed to them). */
+export const boardYours = (r: BoardRow) => r.waiting === "owner" || r.waiting === "you";
+/** "等你 · 3 天" / "等 小王 · 2 天" / "卡住 · 2 天" / "进行中 · 5 小时" / "还没开始". */
 export function boardLine(r: BoardRow, now = Date.now()) {
   const how = duration(r.since, now);
   if (r.stage.state === "blocked") return how ? `卡住 · ${how}` : "卡住";
-  if (r.waiting === "owner") return how ? `等你 · ${how}` : "等你";
+  if (r.waiting === "person") {
+    const who = `等 ${r.waitingOn || "别人"}${r.stage.state === "gated" ? "确认" : ""}`;
+    return how ? `${who} · ${how}` : who;
+  }
+  if (r.waiting === "you" && r.stage.state === "gated") return how ? `等你确认 · ${how}` : "等你确认";
+  if (boardYours(r)) return how ? `等你 · ${how}` : "等你";
   if (r.stage.state === "doing") return how ? `进行中 · ${how}` : "进行中";
   return r.stage.state === "pending" ? "还没开始" : stageWords[r.stage.state];
 }
 export const stageWords: Record<StageState, string> = { pending: "未到", gated: "等你确认", doing: "进行中", blocked: "卡住", done: "完成", skipped: "跳过", stale: "待复核" };
-export const ownerTurn = (s: FlowStage) => s.state === "gated" || s.state === "doing" && (s.by === "owner" || s.waitingOn === "owner" || s.question === "done");
-export function stageColour(s: FlowStage) {
+/**
+ * Someone other than the item's owner holds this stage now (`by: { person }` or `gate: { person }`): it waits
+ * on them, not on the owner. A stage handed to the item's own owner waits on `owner` and reads as their turn.
+ */
+export const heldBy = (s: FlowStage) => s.assignee && s.waitingOn && s.waitingOn !== "owner" ? s.assignee : null;
+/** The reader (`me`, their omem user id) holds this stage: theirs to finish, let start or confirm. */
+export const heldByMe = (s: FlowStage, me?: string | null) => !!me && heldBy(s)?.id === me;
+/** A stage's state in a word; a start someone else is to let through names them (“等 小林确认”). */
+export function stateWord(s: FlowStage, me?: string | null) {
+  const holder = s.state === "gated" ? heldBy(s) : null;
+  return holder && !heldByMe(s, me) ? `等 ${holder.name}确认` : stageWords[s.state];
+}
+export const ownerTurn = (s: FlowStage) => !heldBy(s) && (s.state === "gated" || s.state === "doing" && (s.by === "owner" || s.waitingOn === "owner" || s.question === "done"));
+export function stageColour(s: FlowStage, me?: string | null) {
+  if (s.state !== "done" && s.state !== "blocked" && heldBy(s)) return heldByMe(s, me) ? "warn" : "accent";
   return s.state === "done" ? "ok" : ownerTurn(s) || s.state === "blocked" ? "warn" : s.state === "doing" ? "accent" : "quiet";
 }
 export function duration(from: string | null, to = Date.now()): string {
@@ -154,10 +186,12 @@ export function duration(from: string | null, to = Date.now()): string {
 }
 /**
  * `who`: the name of the person whose item it is, when that is not whoever reads the page (an observer,
- * another member): their turn reads “等 小王”, not “等你”.
+ * another member): their turn reads “等 小王”, not “等你”. `me`: the reader's id, for a stage handed to them.
  */
-export function stageLine(s: FlowStage, now = Date.now(), who?: string | null) {
+export function stageLine(s: FlowStage, now = Date.now(), who?: string | null, me?: string | null) {
   if (s.state === "done") return s.recorded ? "补录" : duration(s.enteredAt, s.doneAt ? Date.parse(s.doneAt) : now);
+  const holder = s.state === "blocked" ? null : heldBy(s);
+  if (holder) return `${heldByMe(s, me) ? "等你" : `等 ${holder.name}`}${s.state === "gated" || s.question === "done" ? "确认" : ""} · ${duration(s.since, now)}`;
   if (ownerTurn(s)) return `${who ? `等 ${who}` : "等你"} · ${duration(s.since, now)}`;
   if (s.state === "doing") return `${duration(s.since, now)}前开始${s.attempt > 1 ? ` · 第 ${s.attempt} 次` : ""}`;
   if (s.state === "pending") return s.waitUntil ? `等到 ${clockTime(s.waitUntil)}` : "";
@@ -173,7 +207,24 @@ export function clockTime(at: string) {
 /** The model a stage ran on, as short as it can be said. */
 export const aiName = (ai: { profile: string; model?: string; effort?: string }) => [ai.profile, ai.model, ai.effort].filter(Boolean).join(" · ");
 export type FlowAction = { action: "confirm" | "hold" | "skip" | "done" | "reopen"; label: string; reason?: boolean };
-export function stageActions(s: FlowStage): FlowAction[] {
+/**
+ * The buttons for a stage. `me`: the reader's id. A stage handed to them gets only what its holder may do
+ * (做完了, 开始 / 先别做, 确认); one handed to someone else gets the owner's “替 小王 …”, recorded as done for him.
+ */
+export function stageActions(s: FlowStage, me?: string | null): FlowAction[] {
+  const holder = heldBy(s);
+  if (holder && heldByMe(s, me)) {
+    if (s.state === "gated") return [{ action: "confirm", label: "开始" }, { action: "hold", label: "先别做" }];
+    if (s.state === "blocked") return [{ action: "done", label: "做完了", reason: true }];
+    if (s.question === "done") return [{ action: "confirm", label: "确认做完了" }];
+    return s.state === "doing" ? [{ action: "done", label: "做完了" }] : [];
+  }
+  if (holder && s.state !== "blocked") {
+    const proxy = `替${holder.name}`;
+    if (s.state === "gated") return [{ action: "confirm", label: `${proxy}点开始` }, { action: "hold", label: "先别做" }, { action: "skip", label: "跳过这一段", reason: true }];
+    if (s.question === "done") return [{ action: "confirm", label: `${proxy}确认` }, { action: "reopen", label: "还不行", reason: true }];
+    return s.state === "doing" ? [{ action: "done", label: `${proxy}点做完了` }, { action: "skip", label: "跳过这一段", reason: true }] : [];
+  }
   // Stopped by a plugin's check: 仍然通过 / 等处理 are the card's (FlowStagePlugin) while it waits for an answer;
   // after 等处理, finishing again checks again.
   if (s.state === "blocked" && s.gateReview) return [...(s.gateReview.ask?.status === "pending" ? [] : [{ action: "done" as const, label: "处理好了，重新检查", reason: true }]), { action: "reopen", label: "重开", reason: true }];
@@ -185,8 +236,20 @@ export function stageActions(s: FlowStage): FlowAction[] {
   if (s.state === "doing" && s.by === "owner") return [{ action: "done", label: s.card?.askId === null ? "我做完了" : "做完了" }, { action: "skip", label: "跳过这一段", reason: true }];
   return [];
 }
-export function nextWords(s: FlowStage, who?: string | null) {
+export function nextWords(s: FlowStage, who?: string | null, me?: string | null) {
   const task = (s.instruction || s.name).replace(/[。！？\s]+$/, "");
+  // A stage handed to a person: theirs to do, let start or confirm; the item's owner may still click for them.
+  const holder = s.state === "blocked" ? null : heldBy(s);
+  if (holder && heldByMe(s, me)) {
+    if (s.state === "gated") return `要开始这一段了，等你点头：${task}。`;
+    if (s.question === "done") return `有人说这一段做完了，等你确认：${task}。`;
+    return `交给你了：${task}。做完点“做完了”，后面的阶段接着走。`;
+  }
+  if (holder) {
+    if (s.state === "gated") return `要开始这一段了，等 ${holder.name} 点头：${task}。`;
+    if (s.question === "done") return `有人说这一段做完了，等 ${holder.name} 确认：${task}。`;
+    return `等 ${holder.name} 做：${task}。${holder.name}说做完了，后面的阶段接着走。`;
+  }
   // Someone else's turn (see stageLine): what it waits for, without telling the reader to do it.
   if (who) {
     if (s.state === "blocked" && s.gateReview) return `被检查拦下，等 ${who} 处理：${task}。`;
