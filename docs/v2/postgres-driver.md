@@ -58,6 +58,8 @@ omem setup database --check                          # 只检测选定后端，�
 
 同一 SQL 的翻译计划缓存在门面内，最多 1,024 条；句柄可复用自己的计划和列信息。参数按 SQLite 的槽位、命名与匿名位置重排一次。迭代器按 256 行缓冲，提前结束关闭 portal；打开游标时拒绝同一连接上的其他查询。大结果没有固定大小缓冲。
 
+输出元数据按外层操作定位 SELECT 或 RETURNING。INSERT SELECT 的输入表达式不参与输出类型转换；直接 JSON RETURNING 与 SELECT 用相同的标量通道。
+
 同步期限到达后通过独立共享状态退役线程，工作线程在约 10 ms 的检查周期退出并关闭连接；迟到结果不再复用。synckit 自身的失败通知和有限等待覆盖线程异常退出。服务端可能在当前查询下一次 I/O 才发现断线，退役不会重放写入。`cancel()` 的传输实现临时开第二条连接；同步等待期间主线程不能处理取消按钮。
 
 ### 值与错误
@@ -75,6 +77,8 @@ omem setup database --check                          # 只检测选定后端，�
 | get 零行 | undefined，与一行 NULL 区分 |
 
 `SqlDriverError` 保留 category、sqlState、constraint、table、column。错误正文仅显示类别/SQLSTATE，不带服务端 detail 或绑定值。唯一/非空/检查/外键对应 `23505/23502/23514/23503`，提供 SQLite 的 `errcode` 特征；失败事务是 `25P02`，语句/锁超时是 `57014/55P03`，会话终止及连接类别统一为断线。提交中断线或期限到达为 `unknown-result`，不自动重放。
+
+错误后等待协议回到 ReadyForQuery；等待期间再断线也保留原异常的 SQLSTATE。真实测试在延迟提交时由另一连接终止会话，得到 `unknown-result` / `57P01`，重新查询确认没有重放写入。
 
 当前应用的约束分类在 `src/core/sql-record.ts`，按 SQLite 数字 errcode 判定；没有按约束报错文字恢复业务的调用。`src/core/tool-bugs.ts` 的数据库异常识别已纳入 `ERR_SQL_DRIVER`，新错误仍能进服务状态。驱动不把数据库错误的 detail 和绑定值带进日志或报告。
 
@@ -98,3 +102,28 @@ BEGIN、查询、COMMIT、ROLLBACK 使用同一连接。COMMIT 如果回答 ROLL
 - **复杂值形状**：派生/复合 JSON 投影需要翻译层的结果类型描述；普通 text 不猜类型。PG 数组当前报 type，域、自定义 OID、精确 numeric 字段和 `run` 非 DML 的 SQLite 历史 changes 另立契约。
 - **部署验证**：macOS/Windows 真机、TLS/连接代理、远端 RTT、断线写的幂等核对；本期只做选项透传与本地故障验证。
 - **正式启用**：入口接门面、版本/初始化/升级、FTS/触发器与全部现有测试在 PG 运行；完成前服务继续 SQLite。
+
+下一期建议先隔离 SQLite 文件专用 API 与主连接类型，接入入口的驱动选择，约 2–3 个工程日；再将现有测试夹具按后端运行并收敛差异，约 2–4 日。这个 4–7 日估计要求写契约、正式初始化与 FTS/触发器前置就绪，它们的迁移时间另计。
+
+## 验证记录（2026-12-06）
+
+在临时驱动目录设置 `OMEM_SQL_DRIVER_DIR` 后执行以下指定回归：
+
+```bash
+npx vitest run test/sql-*.test.ts test/db-entry*.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/threads.test.ts test/setup.test.ts test/health.test.ts test/settings-sections.test.ts test/run-setup.test.ts --maxWorkers=2
+```
+
+34 文件、434 用例，初跑 432 通过、2 失败、0 跳过。两个失败来自安装检测夹具继承实验驱动目录；夹具现已独立设置缺包目录，针对性重跑 4 用例全通过。新增的提交断线与 JSON 输出边界也已跑过；当前新驱动测试为 64 个纯用例和 23 个真实 PG 用例。
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm run typecheck` | 通过 |
+| `npx vitest run test/sql-driver-dependencies.test.ts --maxWorkers=2` | 20 通过 |
+| `npx vitest run test/sql-driver.test.ts --maxWorkers=2` | 40 通过 |
+| `npx vitest run test/sql-driver-setup.test.ts --maxWorkers=2` | 4 通过；含真实 CLI 缺包检查，无网络安装 |
+| `npx vitest run test/sql-driver-postgres.test.ts --maxWorkers=2` | 驱动已安装时 23 通过；未给临时驱动目录时 23 跳过，打印原因 |
+| `node scripts/sql-inventory.ts --check` | 通过；SQL 5,617、静态 4,981、动态 636；连接 4。基线仅增加门面内 4 个动态转发点，事务控制字面量属于标准 PG SQL |
+| `npm run build` | 通过；构建后缺包加载及实际 PG 小查询、迭代、错误/零行列描述通过 |
+| `npm pack --dry-run --json` | 含清单、公开源锁、构建后的检测清单及驱动代码；无依赖安装目录或实验文件 |
+
+完整测试只跑上面列出的文件，没有启动真实 Agent 或浏览器。三平台实际安装、TLS/代理和全套现有测试在 PG 运行仍属后续验收。

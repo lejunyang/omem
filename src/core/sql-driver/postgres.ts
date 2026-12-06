@@ -15,7 +15,7 @@ type PgClient = {
   once(event: string, listener: (error: unknown) => void): void;
   removeListener(event: string, listener: (error: unknown) => void): void;
 };
-type PgCursor = { read(count: number): Promise<WireValue[][]>; close(): Promise<void>; _result: PgResult; handleRowDescription(message: { fields: Field[] }): void; on(event: string, listener: (error: unknown) => void): void };
+type PgCursor = { read(count: number): Promise<WireValue[][]>; close(): Promise<void>; handleRowDescription(message: { fields: Field[] }): void; on(event: string, listener: (error: unknown) => void): void };
 const columns = (fields: Field[]): Column[] => fields.map(f => ({ name: f.name, type: String(f.dataTypeID), oid: f.dataTypeID, ...(f.tableID ? { table: String(f.tableID) } : {}), ...(f.columnID ? { column: String(f.columnID) } : {}) }));
 
 /** One asynchronous client per transport. Dynamic loading is confined to this boundary. */
@@ -39,6 +39,10 @@ export async function openPostgres(dir: string, options: PostgresOptions): Promi
     const fail = (error: unknown) => { client.connection.removeListener("readyForQuery", done); reject(driverError(error)); };
     client.connection.once("readyForQuery", done); client.once("error", fail);
   });
+  const failed = async (error: unknown, committing = false): Promise<never> => {
+    try { await ready(); }
+    finally { throw driverError(error, committing); }
+  };
   const encode = (values: WireValue[]) => values.map(v => v instanceof Uint8Array ? Buffer.from(v.buffer, v.byteOffset, v.byteLength) : v);
   const execute = async (sql: string, values: WireValue[]): Promise<Result> => {
     check();
@@ -46,7 +50,7 @@ export async function openPostgres(dir: string, options: PostgresOptions): Promi
       const result = await client.query({ text: sql, values: encode(values), rowMode: "array" });
       if (Array.isArray(result)) throw new SqlDriverError("sql");
       return { columns: columns(result.fields), rows: result.rows, affected: result.rowCount ?? 0, command: result.command, transaction };
-    } catch (error) { await ready(); throw driverError(error, /^\s*commit\b/i.test(sql)); }
+    } catch (error) { return failed(error, /^\s*commit\b/i.test(sql)); }
   };
   return {
     get transaction() { return transaction; }, execute,
@@ -56,12 +60,12 @@ export async function openPostgres(dir: string, options: PostgresOptions): Promi
       // Parse + Describe + Sync only: never execute, including INSERT ... RETURNING.
       query.submit = connection => { connection.parse({ text: sql }); connection.describe({ type: "S", name: "" }); connection.sync(); };
       try { return await new Promise<Column[]>((resolve, reject) => { client.query(query, (error, result) => error ? reject(driverError(error)) : resolve(columns(result.fields))); }); }
-      catch (error) { await ready(); throw driverError(error); }
+      catch (error) { return failed(error); }
     },
     async script(sql) {
       check();
       try { await client.query({ text: sql, rowMode: "array" }); }
-      catch (error) { await ready(); throw driverError(error); }
+      catch (error) { return failed(error); }
     },
     async cursor(sql, values) {
       check();
@@ -80,10 +84,10 @@ export async function openPostgres(dir: string, options: PostgresOptions): Promi
       try {
         const metadata = await described;
         return { columns: metadata,
-          async read(count) { check(); try { return await cursor.read(count); } catch (error) { await ready(); throw driverError(error); } },
+          async read(count) { check(); try { return await cursor.read(count); } catch (error) { return failed(error); } },
           async close() { if (!liveCursors.delete(cursor)) return; check(); try { await cursor.close(); } catch (error) { throw driverError(error); } },
         };
-      } catch (error) { liveCursors.delete(cursor); await ready(); throw driverError(error); }
+      } catch (error) { liveCursors.delete(cursor); return failed(error); }
     },
     async cancel() {
       check();

@@ -55,6 +55,8 @@ describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
     driver.run("insert into driver_values(text_value,integer_value) values(?,?)", "", null);
     expect(driver.get("select text_value,integer_value from driver_values where id=?", 2)).toEqual({ text_value: "", integer_value: null });
     expect(driver.get("select text_value from driver_values where id=?", 99)).toBeUndefined();
+    expect(driver.get("update driver_values set text_value=text_value where id=1 returning json_extract(json_text,'$.number') as n")).toEqual({ n: 42 });
+    expect(driver.all("insert into driver_values(id,text_value) select 99,json_extract('{\"n\":\"plain\"}','$.n') returning text_value")).toEqual([{ text_value: "plain" }]);
     expect(driver.get("select id from driver_values where id=:id and text_value=?", { id: 1 }, text)).toEqual({ id: 1 });
     expect(driver.get("select true as yes,false as no")).toEqual({ yes: 1, no: 0 });
     expect(driver.get("select cast('2026-01-01 12:00:00.123456' as timestamp) as time")).toEqual({ time: "2026-01-01 12:00:00.123456" });
@@ -146,6 +148,19 @@ describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
     const pid = driver.get("select pg_backend_pid() as pid")!.pid;
     await pg.psql(`select pg_terminate_backend(${Number(pid)})`, true);
     expect(() => driver.get("select 1 as n")).toThrow("disconnected"); expect(driver.get("select 2 as n")).toEqual({ n: 2 });
+  });
+  it("marks connection loss during COMMIT as unknown and retains its original SQLSTATE", async () => {
+    await pg.psql(`create table driver_commit_guard(id bigint primary key);
+      create function driver_commit_wait() returns trigger language plpgsql as $$ begin perform pg_sleep(0.3); return new; end $$;
+      create constraint trigger driver_commit_delay after insert on driver_commit_guard deferrable initially deferred for each row execute function driver_commit_wait();`, true);
+    const pid = driver.get("select pg_backend_pid() as pid")!.pid;
+    driver.begin(); driver.run("insert into driver_commit_guard values(1)");
+    const killing = pg.psql(`select pg_sleep(0.05); select pg_terminate_backend(${Number(pid)})`, true);
+    let failure: SqlDriverError | undefined;
+    try { driver.commit(); } catch (error) { failure = error as SqlDriverError; }
+    await killing;
+    expect(failure).toMatchObject({ category: "unknown-result", sqlState: "57P01" });
+    expect(driver.inTx).toBe(false); expect(driver.get("select count(*) as n from driver_commit_guard")).toEqual({ n: 0 });
   });
   it("supports cancellation from the asynchronous transport on a second short-lived connection", async () => {
     const transport = await openPostgres(dir, driverOptions().connection);

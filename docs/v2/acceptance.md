@@ -128,7 +128,7 @@
 2. 根 `package.json` 三类依赖和 `pnpm-lock.yaml` 不含 pg、synckit、pg-cursor；`npm pack --dry-run` 包含独立清单和锁。没有可选依赖时，源代码及构建产物仍能加载。
 3. 安装只在数据目录运行，包脚本不执行；osdk 使用独立目录的源配置，失败退回 npm。`installed.json` 记录清单/锁摘要，应用升级后发现变化。
 4. `npx vitest run test/sql-driver.test.ts --maxWorkers=2`：值转换、错误分类、参数槽（含命名/匿名混用）、插入历史、隐藏列、游标批次、COMMIT 回滚响应、失败回滚保留原异常通过。
-5. 设置 `OMEM_SQL_DRIVER_DIR` 为已安装的临时目录，再跑 `npx vitest run test/sql-driver-postgres.test.ts --maxWorkers=2`。起新实例并安装基线，覆盖各类参数、10,000 行 all/iterate、提前结束、9 MiB 单行二进制、四类约束、提交/回滚/失败事务/明确保存点、服务端与主线程期限、杀会话/线程异常退出/重连、零行描述与取消；25 条应用代表语句在同数据 SQLite/PG 严格比较。
+5. 设置 `OMEM_SQL_DRIVER_DIR` 为已安装的临时目录，再跑 `npx vitest run test/sql-driver-postgres.test.ts --maxWorkers=2`。起新实例并安装基线，覆盖各类参数、10,000 行 all/iterate、提前结束、9 MiB 单行二进制、四类约束、提交/回滚/失败事务/明确保存点、服务端与主线程期限、杀会话/线程异常退出/重连、零行描述与取消；提交中断线为 unknown-result，保留原 SQLSTATE。25 条应用代表语句在同数据 SQLite/PG 严格比较。
 6. 找不到 PostgreSQL 工具或临时驱动时，真实库测试跳过并打印原因。Windows 的 Unix socket 夹具与 root 下 initdb 跳过；纯测试照常跑。
 7. `npx vitest run test/sql-driver-setup.test.ts --maxWorkers=2`：SQLite 选择不检查/安装驱动；PostgreSQL 缺包照常打开 SQLite、记事故并进入服务状态；非交互 `--check` 不安装、不保存配置。`omem setup database --backend postgres --install-driver --check` 明确提示开发状态，检查版本、正式基线表和兼容函数。
 8. `node scripts/bench-sql-driver.ts` 在临时实例量缓存命中/未命中的小查询及 10,000 行 all/iterate，报告实际分位数。结束后测试/实验实例和安装目录消失；`npm pack --dry-run` 有清单、锁及构建后的检测清单，无 node_modules/实验文件。

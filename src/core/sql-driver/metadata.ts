@@ -1,6 +1,6 @@
 import baseline from "../../../schema/postgres/columns.json" with { type: "json" };
 import type { TableShape, Translation } from "../sql-dialect/index.ts";
-import { tokenize, isCode, word, identifier } from "../sql-dialect/lexer.ts";
+import { tokenize, isCode, word, identifier, type Token } from "../sql-dialect/lexer.ts";
 import type { OutputContract } from "./values.ts";
 
 const quote = (s: string) => `"${s.replaceAll('"', '""')}"`;
@@ -40,11 +40,20 @@ export function appendRowid(sql: string, metadata: WriteMetadata): string {
   }
   return sql.slice(0, end) + (returning ? ", " : " returning ") + `${metadata.rowidExpression} as "__omem_rowid", ${metadata.insertedExpression} as "__omem_inserted"` + sql.slice(end);
 }
+function outputVerb(tokens: Token[]): string {
+  let depth = 0;
+  for (const token of tokens) {
+    if (token.text === "(") depth++; else if (token.text === ")") depth--;
+    else if (!depth && ["select", "insert", "update", "delete"].includes(word(token))) return word(token);
+  }
+  return "";
+}
 /** Direct outer JSON scalar projections use the baseline's typed json_value channel.
  * More complex/derived expressions require explicit output metadata; never guess from text values.
  */
 export function scalarProjections(sql: string): { sql: string; outputs: Record<number, OutputContract> } {
   const tokens = tokenize(sql, "postgres").tokens.filter(isCode);
+  const verb = outputVerb(tokens);
   let depth = 0, start = -1, column = 0;
   const edits: Array<{ start: number; end: number }> = [], outputs: Record<number, OutputContract> = {};
   const project = (end: number) => {
@@ -59,8 +68,8 @@ export function scalarProjections(sql: string): { sql: string; outputs: Record<n
   };
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
-    if (!depth && word(token) === "union") return { sql, outputs: {} };
-    if (!depth && word(token) === "select") { start = i + 1; column = 0; }
+    if (!depth && verb === "select" && word(token) === "union") return { sql, outputs: {} };
+    if (!depth && word(token) === (verb === "select" ? "select" : "returning")) { start = i + 1; column = 0; }
     if (token.text === "(") depth++;
     else if (token.text === ")") depth--;
     else if (!depth && start >= 0 && ["from", "where", "order", "limit", ";"].includes(word(token) || token.text)) { project(i); start = -1; }
@@ -74,6 +83,7 @@ export function scalarProjections(sql: string): { sql: string; outputs: Record<n
 /** json_each's type/fullkey/path describe the value independently of its text representation. */
 export function eachProjections(sql: string): { sql: string; outputs: Record<number, OutputContract> } {
   const tokens = tokenize(sql, "postgres").tokens.filter(isCode);
+  const verb = outputVerb(tokens);
   const aliases = new Set<string>(); let depth = 0, relations = 0;
   for (let i = 0; i < tokens.length; i++) {
     if (tokens[i].text === "(") depth++;
@@ -107,8 +117,8 @@ export function eachProjections(sql: string): { sql: string; outputs: Record<num
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     if (token.text === "(") depth++; else if (token.text === ")") depth--;
-    else if (!depth && word(token) === "union") return { sql, outputs: {} };
-    else if (!depth && word(token) === "select") { start = i + 1; columnIndex = 0; }
+    else if (!depth && verb === "select" && word(token) === "union") return { sql, outputs: {} };
+    else if (!depth && word(token) === (verb === "select" ? "select" : "returning")) { start = i + 1; columnIndex = 0; }
     else if (!depth && start >= 0 && word(token) === "from") { project(i); start = -1; }
     else if (!depth && start >= 0 && token.text === ",") { project(i); start = i + 1; }
   }

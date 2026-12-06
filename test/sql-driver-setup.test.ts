@@ -10,8 +10,11 @@ import { judgeSqlDriver } from "../src/core/health.ts";
 import { driverStatus, upgradeDriver } from "../src/core/sql-driver/setup.ts";
 
 const dirs: string[] = [];
-const home = () => { const dir = mkdtempSync(join(tmpdir(), "omem-driver-setup-")); dirs.push(dir); return dir; };
-afterEach(() => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+const home = () => {
+  const dir = mkdtempSync(join(tmpdir(), "omem-driver-setup-")); dirs.push(dir);
+  vi.stubEnv("OMEM_SQL_DRIVER_DIR", join(dir, "missing-driver")); return dir;
+};
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 it("SQLite selection has no driver status or upgrade work", () => {
   const dir = home(), config = configSchema.parse({});
   expect(driverStatus(config, dir)).toBeUndefined(); expect(upgradeDriver(config, dir)).toBe(false); expect(readdirSync(dir)).toEqual([]);
