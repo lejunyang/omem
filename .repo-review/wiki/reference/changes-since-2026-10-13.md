@@ -9,6 +9,7 @@ updated: 2026-12-06
 
 - 探测确认绑的指纹原来包含所有启用插件的完整清单，任何插件改一句说明或升版本，已确认的 L1 就悄悄降回 L0，界面却仍把旧记录标成“生效中”、原因写“需要本人确认当前地址的成功探测”。`src/agents/cloud-probe.ts` 的 `fingerprint` 改成只看后端启动配置、豆包令牌来源、云端身份来源和启用插件的 id 与信任状态（`http-probe-v5`，升级后要重新探测并确认一次）。
 - 设置 → 云端后端调工具加了“允许云端编码和评审（L3）”开关（`agents.cloudTools.git`），原来只能改配置文件；这张卡保存别的项时也会把它和 `gitMaxInputMB` 一起带上（之前整块替换，会把 L3 开关冲回关）。
+- 云端沙箱里调轻量命令行（`whoami`、`tool`、`git-credential`）一律用 `cloudCliCommand()`（`src/core/version.ts`）：带 `--registry=https://registry.npmjs.org`，沙箱默认的 npm 源可能是没有 `@omem-ai/*` 的组织镜像；身份探测的一次性 ID 有效期从 90 秒放宽到整个探测会话（5 分钟）加 1 分钟。公开 npm 上的 `@omem-ai/cli` 0.0.2 还没有 `whoami` 和 `git-credential`，L2、L3 探测拿不到身份；应用和 CLI 一起升到 0.0.3 发布。
 - `cloudAccess` 分开说原因：还没确认过、确认的探测没通过、回调地址换过、启动配置 / 豆包授权 / 启用的插件变了。`CloudLevelPanel` 在确认过的记录已不生效时把标题改成“确认过 · 现在不生效”。测试 `test/cloud-probe.test.ts`。
 ## 2026-12-06：全文索引迁移补齐写入入口、映射和游标批次
 

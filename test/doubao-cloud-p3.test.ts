@@ -146,7 +146,7 @@ it.skipIf(!hasGit)("runs the coder through role selection and fake OpenAPI, then
   let sent: Awaited<ReturnType<typeof cloudClone>> | undefined;
   fakeApi(async prompt => {
     expect(prompt).toContain("只推交办分支");
-    expect(prompt).toContain("credential.helper='!npx -y @omem-ai/cli@");
+    expect(prompt).toContain("credential.helper='!npx -y --registry=https://registry.npmjs.org @omem-ai/cli@");
     sent = await cloudClone(f, prompt);
     accepted = commit(sent.clone, "云端实现");
     await sent.command(["push", "origin", "HEAD:feat/task"]);

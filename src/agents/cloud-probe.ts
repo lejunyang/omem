@@ -8,7 +8,7 @@ import { HttpError } from "../core/util.ts";
 import { backendCapabilities, registerCloudCapability } from "./capabilities.ts";
 import { publicName } from "./network-diagnostics.ts";
 import { OWNER, activeUser, findUser } from "../core/users.ts";
-import { packageVersion } from "../core/version.ts";
+import { cloudCliCommand, packageVersion } from "../core/version.ts";
 import { notify } from "../core/notify.ts";
 import { listPlugins } from "../plugins/registry.ts";
 import { authenticators, type BearerIdentity } from "../auth/authenticators.ts";
@@ -171,10 +171,10 @@ export async function probeCloud(app: App, backend: string, execute?: typeof run
   const releases: (() => void)[] = [];
   const identityCommands = sources.map(source => {
     const id = randomUUID();
-    releases.push(cloudIdentityChallenge(id, { app, authenticator: source.authenticator, expires: Date.now() + 90_000,
+    releases.push(cloudIdentityChallenge(id, { app, authenticator: source.authenticator, expires: Date.now() + PROBE_TURN_MS + 60_000,
       receive: who => identities.push({ source: source.plugin, authenticator: who.provider, userId: who.userId,
         expiresAt: who.expiresAt === null ? null : new Date(who.expiresAt).toISOString(), reason: null }) }));
-    return `OMEM_AUTH_CMD=${quote(source.command)} npx -y @omem-ai/cli@${packageVersion()} whoami --url ${quote(url)} --probe ${id}`;
+    return `OMEM_AUTH_CMD=${quote(source.command)} ${cloudCliCommand()} whoami --url ${quote(url)} --probe ${id}`;
   });
   const script = `import {execFileSync} from 'node:child_process'; const output=(cmd,args=[])=>{try{return execFileSync(cmd,args,{encoding:'utf8',timeout:60000}).trim().slice(0,2000)}catch{return ''}};` +
     `const commands=Object.fromEntries(${JSON.stringify(commands)}.map(c=>[c,output('sh',['-c','command -v '+c])||null]));` +
@@ -228,7 +228,7 @@ export async function probeCloud(app: App, backend: string, execute?: typeof run
         const gitScript = `import {execFileSync} from 'node:child_process';import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';` +
           `const dir=mkdtempSync(join(tmpdir(),'omem-probe-'));` +
           `const identity=execFileSync('sh',['-c',process.env.OMEM_AUTH_CMD],{encoding:'utf8'}).trim();` +
-          `const git=args=>execFileSync('git',['-c','credential.helper=!npx -y @omem-ai/cli@${packageVersion()} git-credential','-c','http.extraHeader=X-Omem-Identity: '+identity,...args],{cwd:dir,stdio:'pipe'});` +
+          `const git=args=>execFileSync('git',['-c','credential.helper=!${cloudCliCommand()} git-credential','-c','http.extraHeader=X-Omem-Identity: '+identity,...args],{cwd:dir,stdio:'pipe'});` +
           `try{git(['clone',${JSON.stringify(gitUrl)},'.']);writeFileSync(join(dir,'roundtrip.txt'),${JSON.stringify(nonce)});git(['add','roundtrip.txt']);git(['-c','core.hooksPath=','-c','user.name=omem-probe','-c','user.email=probe@example.com','commit','-m','Git 往返探测']);git(['push','origin','HEAD:probe/roundtrip']);}finally{rmSync(dir,{recursive:true,force:true});}`;
         const turn = execute ?? (await import("./dispatch.ts")).runBackend;
         await turn(app, p, { cwd: app.home, userId, capabilities: { ...backendCapabilities(p), omemAccess: "none" }, signal: AbortSignal.timeout(PROBE_TURN_MS),

@@ -16,3 +16,9 @@ export function packageVersion(): string {
   }
   return (cached = "dev");
 }
+
+/**
+ * How a cloud sandbox runs the light CLI of this version. The public registry is named: a sandbox's
+ * default npm registry may be an organization mirror without the @omem-ai packages.
+ */
+export const cloudCliCommand = () => `npx -y --registry=https://registry.npmjs.org @omem-ai/cli@${packageVersion()}`;
