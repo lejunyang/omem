@@ -231,10 +231,13 @@
     "work_record_changes"
   ],
   "functions": [
+    "now_ms",
+    "sync_key",
     "time_input",
     "instr",
     "json_path",
     "json_scalar",
+    "json_text",
     "json_extract",
     "json_numeric",
     "json_value",

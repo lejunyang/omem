@@ -9,6 +9,7 @@ import { tokenize, isCode, word } from "../src/core/sql-dialect/lexer.ts";
 import { collectInventory, SQLITE_FILE_MODULES, type Inventory, type SqlEntry } from "./sql-inventory.ts";
 import { inspectSchema, schemaObjects, type CheckSchema, type SchemaObject } from "./sql-pg-schema.ts";
 import { readRecording, recordingCoverage, recordedEntry, type RecordingCoverage } from "./sql-record-check.ts";
+import { setTimeout } from 'node:timers/promises';
 export const PG_NOT_FOUND = 78;
 export interface PgTools { initdb: string; pg_ctl: string; psql: string }
 export function findPostgres(env: NodeJS.ProcessEnv = process.env): PgTools | undefined {
@@ -168,7 +169,12 @@ export async function checkEntries(pg: PgInstance, entries: SqlEntry[], schema: 
     } finally { pg.useSchema(previous); await pg.psql(`drop schema ${ns} cascade;`, true); }
   }
   const pending = results.filter(r => r.translation && !r.translation.unsupported.length && !scripts.includes(r));
-  const errors = await pg.prepare(pending.map(r => ({ id: r.id, sql: r.translation!.sql })));
+  const errors = new Map<number, PgError>();
+  for (let offset = 0; offset < pending.length; offset += 200) {
+    const batch = await pg.prepare(pending.slice(offset, offset + 200).map(r => ({ id: r.id, sql: r.translation!.sql })));
+    for (const [id, error] of batch) errors.set(id, error);
+    if (offset + 200 < pending.length) await setTimeout(250);
+  }
   for (const r of pending) {
     const error = errors.get(r.id);
     if (error) { r.category = "pg-error"; r.error = error; r.reason = errorKind(error);
@@ -273,7 +279,7 @@ export function renderReport(report: FullReport): string {
     if (category === "semantic" || category === "translated" || category === "unsupported") lines.push("", "同一句可含多个规则/原因，分列条数不相加。逐条结果用 --json 导出。");
   }
   lines.push("", "## 检查结构与第 3 步取舍", "", ...schema.notes.map(n => `- ${n}`), "",
-    `读取 ${schema.tables.length} 个表的元数据，其中 FTS ${schema.tables.filter(t => t.virtual).length} 个不建表，最终触发器 ${schema.triggers.length} 个不安装。正式基线结构对象 ${report.schemaResults.length} 个，安装成功 ${report.schemaResults.filter(r => !r.error && !r.unsupported).length} 个。`, "", "| 安装问题 | 对象 | 处理办法 |", "| --- | --- | --- |");
+    `读取 ${schema.tables.length} 个表的元数据，其中 FTS ${schema.tables.filter(t => t.virtual).length} 个不建表，最终触发器 ${schema.triggers.length} 个由 triggers.sql 另装。正式基线结构对象 ${report.schemaResults.length} 个，安装成功 ${report.schemaResults.filter(r => !r.error && !r.unsupported).length} 个。`, "", "| 安装问题 | 对象 | 处理办法 |", "| --- | --- | --- |");
   for (const r of report.schemaResults.filter(r => r.error || r.unsupported)) lines.push(`| ${escape(r.error?.message ?? r.unsupported!.join(","))} | ${r.object.kind}：${r.object.name} | ${r.error ? ACTIONS[errorKind(r.error)] ?? "正式结构需逐项决定" : "补翻译规则后重新导出"} |`);
   if (report.jsonb) lines.push("", `JSONB 对照实验：将有 '{}' / '[]' 默认值的 ${report.jsonb.columns} 个 text 列改为 jsonb（只覆盖这些明确 JSON 列）。原 text 结构通过 ${report.jsonb.before}，jsonb 通过 ${report.jsonb.after}；新增通过 ${report.jsonb.gained}，减少通过 ${report.jsonb.lost}，结构安装错误 ${report.jsonb.schemaErrors}。其他无默认值的 JSON 列仍需第 3 步清点。兼容读函数提供 text/jsonb 边界重载；这份对照保持翻译器不变，用于揭示类型边界，不能外推到完整 JSONB 适配后的收益。`);
   if (report.jsonb) {
@@ -287,7 +293,7 @@ export function renderReport(report: FullReport): string {
   lines.push("", "## 规则与兼容函数的选择", "", "| 规则 | 匹配 | 做法 | 语义注意 |", "| --- | --- | --- | --- |");
   for (const r of RULES) lines.push(`| ${r.name} | ${escape(r.match)} | ${escape(r.rewrite)} | ${escape(r.semantic ?? "固定语法映射")} |`);
   lines.push("", "兼容函数见 src/core/sql-dialect/compat.sql。instr 和 glob 用函数统一匹配算法；json_path/json_scalar/json_kind 支撑 JSON 读边界，json_extract/json_each/json_type/json_valid/json_array_length 用函数处理运行时 JSON 类型和对象/数组形状。json_patch 递归实现 RFC 7396；json_mutate/json_write 处理写路径、中间对象和数组尾部。JSON 写入参数有单独编码槽位，构造/聚合和时间仍用原生表达式。函数没有试图向 PostgreSQL 引入全局动态类型。", "",
-    "## 下一轮", "", "PostgreSQL 普通表基线已经交付。接下来补未覆盖动态点、整数谓词、附件类型和动态分组，适配 JavaScript SQL 函数；再按同种子数据执行 SQLite/PostgreSQL 差分回归。参数通道、种子与比较约定见 external-services.md。检索、触发器、启动版本校验和升级脚本完成后，才接 stmt/exec 和驱动。", "",
+    "## 后续接入", "", "PostgreSQL 普通表基线和 80 个 AFTER 触发器已交付。触发器时间、随机键及附件文本提取使用 omem_compat.now_ms、sync_key、json_text。13 组双库契约及扩大后的派生表差分见 sql-triggers-fts-plan.md、sql-pg-diff-report.md。生成 id 对应、JSON 输出类型、TextIndex、正式初始化、启动版本校验和升级脚本继续作为接入前置项；完成后再接 stmt/exec 和驱动。", "",
     "MySQL 方言工作仍预计一到两周；本次 PostgreSQL 编译率不能套用到 MySQL。时间预算先覆盖表结构决定和差分回归，再估接驱动的时间。", "",
     "MySQL 另需占位符、NULL 安全比较、JSON_TABLE、写入冲突和 RETURNING 适配；条件/表达式索引先定生成列方案。同步驱动并不会解决本次暴露的类型与语义差异。动态语句应记录真实生成骨架及参数类型，按输入组合跑，而非把插值当作固定 SQL。", "");
   return lines.join("\n");
@@ -310,6 +316,7 @@ export async function fullCheck(tools: PgTools, root: string, jsonbExperiment = 
     // Missing base tables would invalidate the type experiment; don't hide that failure.
     const baseErrors = schemaResults.filter(r => r.object.kind === "table" && (r.error || r.unsupported));
     if (baseErrors.length) throw new Error(`检查表安装失败：${JSON.stringify(baseErrors)}`);
+    await pg.psql(readFileSync(join(root, 'schema/postgres/triggers.sql'), 'utf8'), true);
     const results = await checkEntries(pg, inventory.statements, schema, inventory);
     const version = (await pg.psql("select 'PostgreSQL ' || current_setting('server_version');", true)).stdout.trim();
     const report: FullReport = { version, date: new Date().toISOString().slice(0, 10), results, schema, schemaResults, durationMs: 0 };
