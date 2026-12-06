@@ -5,6 +5,11 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：豆包云端的确认不再因插件改字作废
+
+- 探测确认绑的指纹原来包含所有启用插件的完整清单，任何插件改一句说明或升版本，已确认的 L1 就悄悄降回 L0，界面却仍把旧记录标成“生效中”、原因写“需要本人确认当前地址的成功探测”。`src/agents/cloud-probe.ts` 的 `fingerprint` 改成只看后端启动配置、豆包令牌来源、云端身份来源和启用插件的 id 与信任状态（`http-probe-v5`，升级后要重新探测并确认一次）。
+- `cloudAccess` 分开说原因：还没确认过、确认的探测没通过、回调地址换过、启动配置 / 豆包授权 / 启用的插件变了。`CloudLevelPanel` 在确认过的记录已不生效时把标题改成“确认过 · 现在不生效”。测试 `test/cloud-probe.test.ts`。
+
 ## 2026-12-06：跟进角色不再落到后端的计划模式
 
 - `roles/supervisor.md` 的 `modes` 原是 `[read-only, plan]`，后端（traex）没有只读模式时 `pickMode` 选了 `plan`：跟进在计划模式里先交 `supervise_report`，之后的 `continue_code_run`、`settle_code_task` 都被“已交本轮报告”拒掉，交办停着。改成和其他只读角色一样的 `[read-only, default]`。
