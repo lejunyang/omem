@@ -38,18 +38,22 @@ function skeleton(sql: string, partial = false): RegExp | undefined {
 }
 export interface CoveragePoint { entry: SqlEntry; ids: string[]; method?: "location" | "skeleton" | "entry" }
 export interface RecordingCoverage { points: CoveragePoint[]; fragments: CoveragePoint[]; additional: RecordedSql[]; fixtures: number; sqliteOnly: number; historical: number }
-/** Exact call positions first; skeleton estimates require at least one frame from the same file. */
+/** Exact entry positions first; whole-query skeletons need the same file.
+ * Wrapped forwarded skeletons additionally need the builder's call position. */
 export function recordingCoverage(inventory: Inventory, queries: RecordedSql[]): RecordingCoverage {
   const sqlite = (entry: SqlEntry) => SQLITE_FILE_MODULES.some(m => m.file === entry.file) || inventory.entryCalls.some(c => c.file === entry.file && c.line === entry.line && c.name.startsWith("sqlite"));
   const dynamics = inventory.statements.filter(e => !e.static && !sqlite(e));
   const fragments = inventory.statements.filter(e => e.static && !sqlite(e) && e.origin !== "migration" && !complete(e.sql));
+  const recorded = queries.filter(q => complete(q.sql)).map(query => ({ query, canonical: canonicalSql(query.sql) }));
   const match = (entry: SqlEntry): CoveragePoint => {
     const point: CoveragePoint = { entry, ids: [] }, shape = skeleton(entry.sql, entry.static && !complete(entry.sql));
-    for (const query of queries.filter(q => complete(q.sql))) {
+    const forwardedShape = entry.origin === "forwarded" ? skeleton(entry.sql, true) : undefined;
+    for (const { query, canonical } of recorded) {
       let method: CoveragePoint["method"];
       if (query.sites.some(s => s.frames[0]?.file === entry.file && s.frames[0].line === entry.line)) method = "location";
       else if (entry.file === "src/core/db.ts" && query.sites.some(s => s.entry === entry.function)) method = "entry";
-      else if (shape?.test(canonicalSql(query.sql)) && query.sites.some(s => s.frames.some(f => f.file === entry.file))) method = "skeleton";
+      else if (query.sites.some(s => s.frames.some(f => f.file === entry.file)) && shape?.test(canonical)) method = "skeleton";
+      else if (query.sites.some(s => s.frames.some(f => f.file === entry.file && f.line === entry.line)) && forwardedShape?.test(canonical)) method = "skeleton";
       if (method) { point.ids.push(query.id); if (!point.method || point.method === "skeleton") point.method = method; }
     }
     return point;

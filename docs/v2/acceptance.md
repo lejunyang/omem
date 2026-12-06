@@ -79,6 +79,29 @@
 2. 临时 PG 中历史迁移单列，运行脚本在独立 schema 执行并清理；普通 DML 只 PREPARE。基线不删除失败的索引或补占位表/函数。
 3. JSON 参数编码、普通/JSON 复用槽位、NULL 传播、JSON 子类型、动态路径、目录查询和整数 JSON 标识的约定见 external-services.md。裸 SQL 检查留下的应用函数按原错误报告，去处写清。
 
+## 数据库通用化第三轮：编译收尾（2026-12-06）
+
+1. `npx vitest run test/sql-dialect.test.ts test/sql-source-equivalence.test.ts test/sql-pg-check.test.ts --maxWorkers=2`：裸数值条件、typeof、应用查询形状函数有完整目标 SQL；两处源查询 SQLite 改前/改后结果相同。
+2. `miss_knowledge_query` 在 PostgreSQL 实执行并与 JavaScript 比较，覆盖标点、数字、术语、汉字、消息/文件定位与空白；`typeof` 覆盖 NULL、整数、实数、text 和二进制。URL 两个应用函数按 external-services.md 的能力边界继续处理。
+3. `node scripts/sql-pg-check.ts`：静态应用函数失败及其遮住的布尔聚合、分组一并检查；不装编译占位函数。
+
+## 数据库通用化第三轮：同数据只读差分（2026-12-06）
+
+1. `npx vitest run test/db-entry.test.ts test/sql-pg-diff.test.ts test/sql-pg-diff-cases.test.ts --maxWorkers=2`：默认开关关闭，不编码参数/结果；新档包含每次读写摘要，迭代只记录实际消费；参数、CSV、比较逻辑不依赖 PostgreSQL。
+2. 参数覆盖文本引号、反斜杠、换行、数值、NULL、二进制、命名槽位和 JSON 独立编码。比较覆盖重复行、行顺序、NULL/空串、JSON 标量、时间文本、数值文本及超过安全整数范围的精度。JSON 数字精确保留，JSON null 与 SQL NULL 通过返回编码区分；结构差异保留为失败。
+3. 有 PostgreSQL 时实际 CSV 导入包含 NULL、空文本、换行、引号和 BLOB，序列从最大 id 后分配；批量执行坏语句后仍能读到下一条结果。没有工具、root 或 Windows 的 Unix socket 场景跳过真实实例测试。
+4. `node scripts/sql-pg-diff.ts`：默认三个模块及 JSON 读边界夹具，录制文件、快照、CSV 都在系统临时目录。两库在同一终态快照上执行，报告不同读 SQL、调用次数、五类结果和语义规则覆盖；写回放留后续。
+5. 检查报告的 rowid、输出列名、JSON 数值条件与聚合差异，按报告建议处理；范围外的表/能力另列。禁止在常驻服务开启 `OMEM_SQL_RECORD_RESULTS`。结束后本次 PostgreSQL 和临时目录全部消失。
+6. `test/sql-pg-diff.test.ts` 的两条夹具回归不依赖 PostgreSQL：自建表读收到 42P01 时列范围外并保留表名，同名 CTE 正常比较，缺列错误仍计 PG 报错；快照缺基线表时整份快照的读列范围外，保留 `no such table: fixture_required` 原始错误，且不回放读查询。
+7. `test/sql-pg-diff.test.ts` 的多行导入错误回归：用 PostgreSQL 返回桩触发导入失败，保留完整错误内容；报告原因表的 CRLF/LF/CR 转为 `<br>`、绝对临时路径脱敏、`|` 转义，整条原因留在同一表格行。例子区使用相同脱敏规则；此回归不依赖 PostgreSQL。
+
+## 数据库通用化第三轮：总报告复验（2026-12-06）
+
+1. `node scripts/sql-pg-check.ts --record <系统临时录制文件> --json <系统临时结果>`：690 个结构对象安装成功；5,587 执行点中 4,529 编译通过，语义提醒 1,036，静态 PG 错误 0。动态覆盖 466/577（80.8%），位置/入口 448、骨架估计 18；新增范围内 SQL 1,067/1,105 通过，38 条失败按原因列在报告。
+2. `node scripts/sql-pg-diff.ts`：58 快照、98 条不同读 SQL、1,378 次回放，一致 790、类型表示 28、不同 560、PG 错误 0，另有范围外 58。返回列形状 557 次、JSON 值 3 次差异保留失败；规则计数可重叠，调用分类互斥。
+3. `test/sql-dynamic-coverage.test.ts` 直接调用当前 itemRuns，覆盖无关联材料、共享、会话和群聊材料，重复范围只返回一行且 item 优先。合并前的 3 个旧完整 SQL 退出当前录制检查；源 SQL 改前改后等价测试继续通过。
+4. 类型检查、指定 SQL/入口测试及共同回归通过；完整命令和批次结果见 sql-pg-diff-report.md“验收记录”。初始三类测试缺口精确数未重建，当前所有未覆盖点的原因保留在 sql-pg-uncovered.md。写差分、同步驱动代价与 MySQL 独立检查见 external-services.md。
+
 ## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
 
 1. `node scripts/sql-pg-schema.ts` 生成 `schema/postgres/baseline.sql`、`compat.sql`、`deferred.json`；从完整迁移后的 SQLite 元数据读取，不重放 PostgreSQL 历史迁移。
