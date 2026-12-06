@@ -5,6 +5,8 @@ import { addMessage, createThread } from "../src/agents/threads.ts";
 import { callTool, issueToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
 import { resetLarkAuthForTests } from "../src/channels/lark-auth.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
+import { scopesFor } from "../src/auth/features.ts";
+import { storeConnection } from "../src/auth/vault.ts";
 import { inviteOwnBot, knownBots, resolveInvites } from "../src/channels/lark-invite.ts";
 import { rememberPerson } from "../src/channels/lark-people.ts";
 import { all, run } from "../src/core/db.ts";
@@ -36,11 +38,16 @@ const CHATS: Record<string, { name: string; chat_mode: string }> = {
   oc_p2p: { name: "", chat_mode: "p2p" },
 };
 
+/** Chats a member is in, by their own login (`is_in_chat` as them). */
+let memberChats: string[] = [];
 function fakeCli() {
   const calls: string[][] = [];
-  setLarkCliForTests(async (args) => {
+  const actors: (string | undefined)[] = [];
+  setLarkCliForTests(async (args, _cwd, actor) => {
     calls.push(args);
+    actors.push(actor);
     const flag = (f: string) => args[args.indexOf(f) + 1];
+    if (args[0] === "api" && (args[2] ?? "").endsWith("/is_in_chat")) return { data: { is_in_chat: !!actor && memberChats.includes(args[2].split("/")[5]) } };
     if (args[0] === "im" && args[1] === "chats" && args[2] === "get") {
       const c = CHATS[flag("--chat-id")];
       if (!c) throw new Error("232011 operator not in chat");
@@ -58,7 +65,7 @@ function fakeCli() {
     }
     throw new Error(`unexpected ${args.join(" ")}`);
   });
-  return { calls, creates: () => calls.filter((c) => c[1] === "chat.members" && c[2] === "create") };
+  return { calls, actors, creates: () => calls.filter((c) => c[1] === "chat.members" && c[2] === "create"), createdAs: () => calls.flatMap((c, i) => (c[1] === "chat.members" && c[2] === "create" ? [actors[i]] : [])) };
 }
 
 function setup() {
@@ -314,6 +321,34 @@ describe("lark_invite: people and bots into the owner's groups, as the owner", (
     const [ask] = listAsks(app, { status: "pending" });
     expect(ask.args).toEqual({ invites: [{ chat_id: "oc_a", people: [ZHAO] }], reason: "一起排查" });
     expect(cli.creates()).toHaveLength(0);
+  });
+
+  it("a member's request for groups they are in: their own card, their own identity for who the bot cannot add", async () => {
+    const app = setup();
+    const cli = fakeCli();
+    const adds = fakeBot();
+    createUser(app, { id: "zhou", name: "小周" });
+    storeConnection(app, { userId: "zhou", provider: "lark", accountId: "zhou_lark", accountName: "小周", scopes: scopesFor("lark", ["messages", "chat-invite", "docs"]), accessToken: "test-token" });
+    memberChats = ["oc_a", "oc_b"];
+    try {
+      rememberPerson(app, { cliOpenId: WANG, botOpenId: "ou_bot_wang", name: "小王", email: "wang@example.com" });
+      const out = await callTool(groupTurn(app, "zhou"), "lark_invite", { invites: [{ chat_id: "oc_b", people: ["小王"] }], reason: "一起值班" });
+      expect(out.text).toContain("卡片发给了提出的人自己");
+      const [ask] = listAsks(app, { status: "pending" });
+      expect(ask.userId).toBe("zhou");
+      expect(ask.question).toContain("以你的身份");
+      const answered = await answerAsk(app, ask.id, { approved: true, by: "zhou" });
+      expect(answered.result).toContain("已用小周的身份把 小王（wang@example.com） 拉进「项目 B 值班群」");
+      expect(adds).toHaveLength(0);
+      expect(cli.createdAs()).toEqual(["zhou"]);
+      expect(all(app.db, "select actor from audit_events where action = 'lark.invite'")).toEqual([{ actor: "zhou" }]);
+      // A group they are not in still goes to the owner; mixed lists are split.
+      memberChats = ["oc_a"];
+      const mixed = await callTool(groupTurn(app, "zhou"), "lark_invite", { invites: [{ chat_id: "oc_a", people: ["小王"] }, { chat_id: "oc_b", people: ["小王"] }], reason: "x" });
+      expect(mixed.text).toContain("分两次调用");
+    } finally {
+      memberChats = [];
+    }
   });
 
   it("is not for outside agents, nor for a member outside omem's own runs", async () => {

@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-07
 ---
 
+## 2026-12-07：机器人代成员做和本人一样的拉人操作
+
+- **新功能项**：飞书连接多了“拉人进群”（`chat-invite`，`im:chat.members:write_only`），`larkCommandFeatures` 把 `im chat.members create` 归到它。
+- **`lark_invite`**：成员要拉进的群都是他自己在的（`memberInGroups`，用他的登录查 `is_in_chat`）时走 `memberInviteAsMember`：在 `asLarkUser(成员)` 里认人，卡片给他自己（`held` 默认审批人），批准后 `runInvites(..., { as })` 先机器人、再他的身份；审计 actor 是他，回执写“已用某某的身份”。有他不在的群照旧发本人的卡；混在一起时要求分两次。规则里以成员身份执行时 `lark_invite` 仍要先换回本人（`LARK_TOOL_IDENTITIES` 没改）。
+- **快捷操作**：成员也能勾“把发送人也拉进群”；“当前群聊”在机器人不在时用提交的人自己的身份拉机器人（`asLarkUser` + `inviteOwnBot`），成员要授权了“拉人进群”（`mayInvite`），没授权时 `chatSource` 带 `authorize` 链接；工具里成员的授权缺这一项时 `runInvites` 经 `asOwner(..., { feature: "chat-invite" })` 给他发补授权的卡。
+- `lark_send` 跳过不在群里的 @ 对象时，提示用 `lark_invite` 拉进来的那句也给成员的运行。测试 `test/lark-invite.test.ts`、`test/lark-message-action.test.ts`。
+
 ## 2026-12-07：消息快捷操作可以回在原来的群里；运行页筛选显示接入点的模型名
 
 - **当前群聊**：`MessageActionInput.deliver` 多了 `here`。页面拿到消息后调 `POST /api/lark/message-action/source`（`chatSource`：机器人 `is_in_chat` + `chat.get`，机器人不在时用发起人自己的飞书登录只读 `im chats get` 和 `is_in_chat`，成员用他自己的连接 `asLarkUser`；采集过的会话信息只给本人），是群、且机器人在或提交的是本人时给这一项。`answerInPlace`：机器人不在时 `inviteOwnBot`（审计 `lark.invite-own-bot`），以选中的最后一条消息为 `externalMessageId`，不发“收到”卡片，空间取 `captureSpace`。成员要已在群里（`memberIn` 用机器人读成员名单），引用的消息要在这个群里（`im.message.get`）。
