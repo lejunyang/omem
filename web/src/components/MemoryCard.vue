@@ -47,7 +47,7 @@ function verdictClass(v?: string | null) {
       <span v-else-if="m.reviewVerdict && m.createdBy === 'agent'" class="badge" :class="verdictClass(m.reviewVerdict)" :title="m.reviewNote ?? ''">{{ reviewLabel[m.reviewVerdict] ?? m.reviewVerdict }}</span>
       <span v-if="m.agent" class="badge accent" title="只给这个 Agent 档案使用的做法或偏好">{{ m.agent }} 专用</span>
       <span v-if="m.supersedes" class="badge">有更早版本</span>
-      <CiteMark :counts="cites" @open="emit('sources', m)" />
+      <CiteMark :counts="cites" :holder="`mem:${m.id}`" open-label="看这条记忆" @open="emit('sources', m)" />
       <span v-for="t in m.tags ?? []" :key="t" class="tag" role="button" tabindex="0" @click="emit('tag', t)" @keydown.enter="emit('tag', t)">#{{ t }}</span>
       <span class="muted">{{ fmtTime(m.validFrom, false) }}{{ m.validTo ? ` → ${fmtTime(m.validTo, false)}` : " 起" }}</span>
       <span v-if="!compact && m.spaceId !== 'personal'" class="muted">· {{ m.spaceId }}</span>

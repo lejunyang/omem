@@ -5,6 +5,11 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：检索结果和提示词里的记忆按锚翻译；“引用已变”点开看是哪几处
+
+- **记忆的引用**：`search` 结果里的记忆、任务和对话开头带上的偏好与经验（`runner.ts` 的 `lessonSet`）、被动回忆的记忆块（`memory/passive.ts` 的 `passiveBlock`，传 `app` 时）输出前过 `citeText`：挪了位置的引用换成现在的行号，改了或删了的注明“原件已改 / 原件已删”。`search` 在有标出的引用且留着引用时的内容时，末尾说一次怎么用 `as_cited` 读（`citedFooter`；按材料返回是否标出的是 `citeTranslate`）。回放照旧不翻译。
+- **哪几处变了**：`GET /api/cite-anchors?holder=`（`holderCiteList`，权限同 summary）列出一份材料里 moved / changed / gone 的引用和原件标题、原行号、现在的行号、是否留着内容。网页 `CiteMark` 带 `holder` 时点开是浮层（`lib/cite-state.ts` 的 `citeRow`、`citeRowOrder`），每行打开带 holder 的引用抽屉；`openLabel` 在浮层头部留原来的去处（记忆卡片“看这条记忆”、评审意见“展开这条意见”）；方案详情的标记改为可点。见 `docs/v2/cite-anchors.md` 第 14 节。
+
 ## 2026-12-06：机器人检查加“豆包云端 AI”，云端探测给 5 分钟并说清卡在哪，出网代理的运行列表不再溢出
 
 - **机器人检查**：设置 → 飞书 → 机器人权限与事件，每个机器人多一行“豆包云端 AI”：缺的必需和可选用户权限、一次申请的链接、本人是否经这个应用授权过（`omem doubao auth`，主机器人也认账号页的连接）。数据在 `src/channels/lark-bot-check.ts` 的 `doubaoScopes`，按已开通的权限算，不多调接口。

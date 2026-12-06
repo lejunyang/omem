@@ -83,7 +83,7 @@ import { commandPath } from "../channels/lark-cli-tools.ts";
 import { actingFor, actingMember } from "../rules/acting.ts";
 import { needConnection } from "../auth/connect-wait.ts";
 import { hiddenSourceIds, readableSourceIds, hitFilter, isRestricted, requireReadable, sourceReadable, visibleHits } from "../auth/visibility.ts";
-import { anchorsOf, citedPassage, citeText, refreshAnchors } from "../sources/cite-anchors.ts";
+import { anchorsOf, citedFooter, citedPassage, citeText, citeTranslate, refreshAnchors } from "../sources/cite-anchors.ts";
 import { HttpError, newId, now, sameSecret, slugify, truncate, localStamp } from "../core/util.ts";
 import { checkBrief } from "./brief.ts";
 import { createCard } from "../learn/cards.ts";
@@ -734,6 +734,14 @@ def({
         const { recordRecalls } = await import("../memory/recall-stats.ts");
         recordRecalls(ctx.app, found, { runId: ctx.runId, profile: ctx.agentProfile, spec: ownProfile(ctx) ?? undefined });
       } catch { /* accounting only */ }
+    // A memory's citations as they read now (sources/cite-anchors.ts), as recall gives them; a replay arm reads them as they stood.
+    let marked = false;
+    const snippetOf = (h: (typeof hits)[number]) => {
+      if (h.type !== "memory" || ctx.view) return h.snippet;
+      const t = citeTranslate(ctx.app, `mem:${h.id}`, h.snippet);
+      marked ||= t.flagged && t.kept;
+      return t.text;
+    };
     return head + codeVersionHead(ctx, hits) + hits
       .map((h, i) => {
         const where =
@@ -750,9 +758,9 @@ def({
         const twins = h.sameAs?.length ? `\n   （另有 ${h.sameAs.length} 份相同内容：${h.sameAs.slice(0, 5).map((s) => s.sourceId).join("、")}${h.sameAs.length > 5 ? "…" : ""}）` : "";
         const copies = h.elsewhere?.length ? `\n   （同一个聊天或文档另有 ${h.elsewhere.length} 处：${h.elsewhere.slice(0, 5).map((s) => `${s.sourceId}〔${s.spaceId}〕`).join("、")}）` : "";
         const later = h.later ? "（提问之后改过，只有最新版，可能泄题）" : "";
-        return `${i + 1}. ${elsewhere}${level}${where}${later}  [${h.via.join("+")}]${notes}${twins}${copies}\n${truncate(h.snippet, 500).replace(/^/gm, "   ")}`;
+        return `${i + 1}. ${elsewhere}${level}${where}${later}  [${h.via.join("+")}]${notes}${twins}${copies}\n${truncate(snippetOf(h), 500).replace(/^/gm, "   ")}`;
       })
-      .join("\n\n");
+      .join("\n\n") + (marked ? citedFooter("mem:<记忆 id>") : "");
   },
 });
 
