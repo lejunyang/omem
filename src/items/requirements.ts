@@ -3,7 +3,8 @@ import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { getSpace } from "../core/spaces.ts";
 import { HttpError, json, newId, now, truncate } from "../core/util.ts";
-import { indexText } from "../search/tokenize.ts";
+import { terms } from "../search/tokenize.ts";
+import { textIndex } from "../search/text-index.ts";
 
 /**
  * Requirement trees (docs/v2/requirements.md): what a business space is supposed to do, kept for good
@@ -145,14 +146,8 @@ export function reqDetail(app: App, id: string) {
 // ---- search -------------------------------------------------------------------------------------
 
 function indexReq(app: App, node: ReqNode) {
-  const existing = one<{ rowid: number }>(app.db, "select rowid from req_rowids where node_id = ?", node.id);
-  if (existing) run(app.db, "delete from reqs_fts where rowid = ?", existing.rowid);
-  if (node.status !== "active" || node.kind === "test") {
-    if (existing) run(app.db, "delete from req_rowids where rowid = ?", existing.rowid);
-    return;
-  }
-  const rowid = existing?.rowid ?? Number(run(app.db, "insert into req_rowids(node_id) values(?)", node.id).lastInsertRowid);
-  run(app.db, "insert into reqs_fts(rowid, title, body) values(?,?,?)", rowid, indexText(pathText(reqPath(app, node))), indexText(`${node.body}\n${node.acceptance}`));
+  if (node.status !== "active" || node.kind === "test") textIndex(app).remove("requirement", [node.id]);
+  else textIndex(app).put("requirement", [{ id: node.id, spaceId: node.spaceId, titleTerms: terms(pathText(reqPath(app, node))), bodyTerms: terms(`${node.body}\n${node.acceptance}`) }]);
 }
 /** Rebuild one node's search row (after a pull, or when an ancestor was renamed). */
 export function reindexReq(app: App, id: string) {

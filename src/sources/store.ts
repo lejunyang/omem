@@ -7,7 +7,8 @@ import { aliasTarget } from "./duplicates.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run, tx, stmt } from "../core/db.ts";
 import { HttpError, json, newId, now, sha256, sliceLines } from "../core/util.ts";
-import { indexText } from "../search/tokenize.ts";
+import { terms } from "../search/tokenize.ts";
+import { textIndex, type TextRecord } from "../search/text-index.ts";
 import { readProcess } from "../search/read-process.ts";
 import { vectorIndex } from "../search/vectors.ts";
 import { sourceDisplaySchema } from "../plugins/formats.ts";
@@ -196,11 +197,12 @@ function writeIndex(app: App, id: string, spaceId: string, kind: SourceKind, uri
   const display = meta?.parser && meta.display ? sourceDisplaySchema.safeParse(meta.display).data : undefined;
   const { chunks, outline } = chunkSource(kind, uri, title, text, display);
   const insChunk = stmt(app.db, "insert into chunks(source_id,space_id,ord,kind,title,path,line_start,line_end,text) values(?,?,?,?,?,?,?,?,?)");
-  const insFts = stmt(app.db, "insert into chunks_fts(rowid,title,body) values(?,?,?)");
+  const records: TextRecord[] = [];
   chunks.forEach((c, i) => {
     const r = insChunk.run(id, spaceId, i, c.kind, c.title, c.path, c.lineStart, c.lineEnd, c.text);
-    insFts.run(r.lastInsertRowid, indexText(`${title} ${c.title} ${c.path} ${uri}`), indexText(c.text));
+    records.push({ id: String(r.lastInsertRowid), spaceId, titleTerms: terms(`${title} ${c.title} ${c.path} ${uri}`), bodyTerms: terms(c.text) });
   });
+  textIndex(app).put("chunk", records);
   if (outline) {
     const insSym = stmt(app.db, "insert into symbols(source_id,space_id,name,qname,kind,line_start,line_end,signature,exported) values(?,?,?,?,?,?,?,?,?)");
     for (const s of outline.symbols) insSym.run(id, spaceId, s.name, s.qname, s.kind, s.lineStart, s.lineEnd, s.signature, s.exported ? 1 : 0);
@@ -219,8 +221,7 @@ export function reindexSource(app: App, id: string) {
 function clearIndex(app: App, id: string) {
   const rows = all<{ id: number }>(app.db, "select id from chunks where source_id = ?", id);
   vectorIndex().forget(rows.map((r) => r.id));
-  const del = stmt(app.db, "delete from chunks_fts where rowid = ?");
-  for (const r of rows) del.run(r.id);
+  textIndex(app).remove("chunk", rows.map(r => String(r.id)));
   run(app.db, "delete from chunks where source_id = ?", id);
   run(app.db, "delete from symbols where source_id = ?", id);
   run(app.db, "delete from code_refs where source_id = ?", id);

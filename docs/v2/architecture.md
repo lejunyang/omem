@@ -79,7 +79,7 @@ Channel（渠道）        Web、CLI、MCP、飞书机器人、飞书个人消�
 
 一条路线，三个召回源，RRF 融合：
 
-1. SQLite FTS5 全文（unicode61；入库和查询时由 `src/search/tokenize.ts` 生成中文双字词和拆开的标识符，如 `upsertSource` → `upsert source`）。
+1. 全文通过 `TextIndex`（`src/search/text-index.ts`）：SQLite FTS5 的写入、查询和三张行号映射由 `src/search/sqlite-text-index.ts` 维护；`src/search/tokenize.ts` 生成中文双字和拆开的标识符。候选查询继续走只读检索进程，游标批次由 `src/search/text-reindex.ts` 协调；保留现有事务、排序和后置权限过滤。接口与对照见 [C 期报告](text-index-sqlite-report.md)。
 2. 向量（可选）：本地 bge 中文模型（bge-small-zh / bge-base-zh / bge-m3，transformers.js，经 osdk 下载）或内置云端接口、插件向量提供者；SQLite 存原始向量，内存里按空间存 int8 量化矩阵做暴力余弦（17 万片段常驻约 0.4GB，见 evaluation.md）。
 3. 符号名精确匹配（代码）。
 
