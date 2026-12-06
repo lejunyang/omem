@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 261,
+  "sqliteVersion": 262,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1981,7 +1981,7 @@
         },
         {
           "file": "src/agents/jobs.ts",
-          "line": 779,
+          "line": 787,
           "static": true
         },
         {
@@ -1991,7 +1991,7 @@
         },
         {
           "file": "src/agents/runs.ts",
-          "line": 637,
+          "line": 639,
           "static": false
         },
         {
@@ -2027,7 +2027,7 @@
       "references": [
         {
           "file": "src/agents/runs.ts",
-          "line": 533,
+          "line": 534,
           "static": true
         }
       ]
@@ -2121,6 +2121,11 @@
     {
       "table": "source_notes",
       "column": "id",
+      "references": []
+    },
+    {
+      "table": "source_reads",
+      "column": "rowid",
       "references": []
     },
     {
@@ -2306,7 +2311,7 @@
     },
     {
       "file": "src/agents/runs.ts",
-      "line": 637,
+      "line": 639,
       "sql": "select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)\n       and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null\n         or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?\n         or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))\n       and ${…}\n       and (${…})\n       and (q.kind not in (${…}) or coalesce(q.user_id, 'owner') not in (select value from json_each(?)))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'\n         and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))\n     order by q.created_at limit 100"
     },
     {

@@ -3458,12 +3458,16 @@ def({
 });
 
 def({
-  name: "note_item_change", description: "交代这批新内容让本次跟进的事项变了什么；一条只说一个变化，每条带材料的行引用：批次里给出的材料行，或这批整理结果引用的行（读过前后几行的也可以引用那几行），不引用整理结果的 id。范围内的反馈可用 fold: in-scope 并进流程；deadline 填 due，直接更新。只给 item-follow 角色交结果。",
+  name: "note_item_change", description: "交代这批新内容让本次跟进的事项（或任务里列出的同群其他事项，只能引用这批里那个群的行）变了什么；一条只说一个变化，每条带材料的行引用：批次里给出的材料行，或这批整理结果引用的行（读过前后几行的也可以引用那几行），不引用整理结果的 id。范围内的反馈可用 fold: in-scope 并进流程；deadline 填 due，直接更新。只给 item-follow 角色交结果。",
   write: true, schema: changeSchema,
   handler: async (ctx, a) => {
     if (ctx.role !== "item-follow" || !ctx.runId) throw new HttpError(403, "只有 item-follow 能交事项变化");
-    flowItem(ctx, a.item, "write"); await flowRefs(ctx, a.refs);
-    return JSON.stringify((await import("../flows/follow.ts")).noteItemChange(ctx.app, ctx.runId, a));
+    const follow = await import("../flows/follow.ts");
+    // Another item following the group this run read (someone else's too): the host checks it is listed
+    // and cites only that group's lines of the batch, which its person may read (flows/follow.ts).
+    if (!follow.mateOf(getRun(ctx.app, ctx.runId), a.item)) flowItem(ctx, a.item, "write");
+    await flowRefs(ctx, a.refs);
+    return JSON.stringify(follow.noteItemChange(ctx.app, ctx.runId, a));
   },
 });
 def({
@@ -3605,22 +3609,24 @@ async function notOwnersBusiness(ctx: ToolContext, refs: string[]) {
 }
 
 /**
- * upsert_item for_user: a group several people here are in is read once for all of them (agents/jobs.ts
- * readOnce); what is theirs in it is made in their name, in their personal space. Only by that 整理, only
- * for someone in that group, citing only that group's lines, which they must be able to read themselves.
+ * upsert_item for_user: a group several people here are in, or a document several of them can read, is
+ * read once for all of them (agents/jobs.ts readOnce); what is theirs in it is written in their name:
+ * made, or their item of it brought up to date (items/read-for.ts). Only by that 整理, only for someone
+ * listed for that material, citing only that material's lines, which they must be able to read themselves
+ * (the refs are checked as them).
  */
 function forGroupMember(ctx: ToolContext, target: string, refs: string[]) {
   const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
   const groups = (r?.kind === "ingest" ? r.input.groupUsers : undefined) as Record<string, string[]> | undefined;
-  if (!groups) throw new HttpError(403, "for_user 只在整理一个有多位 omem 用户的群时可用");
+  if (!groups) throw new HttpError(403, "for_user 只在整理一个有多位 omem 用户的群或文档时可用");
   const people = new Set(Object.values(groups).flat());
   const user = people.has(target) ? target : [...people].find((p) => userName(ctx.app, p) === target || nameForOthers(ctx.app, p) === target);
-  if (!user) throw new HttpError(400, `${target} 不在这次整理的群里：for_user 只能填任务里列出的人`);
+  if (!user) throw new HttpError(400, `${target} 不在这次整理的群或文档里：for_user 只能填任务里列出的人`);
   if (user === (ctx.userId ?? OWNER)) return null;
   const cited = refs.filter((x) => x.startsWith("src:")).map((x) => /^src:([A-Za-z0-9_-]+)/.exec(x)?.[1]);
   if (!cited.length || cited.some((id) => !id || !groups[id]?.includes(user)))
-    throw new HttpError(400, `给${nameForOthers(ctx.app, user)}建的事项，source_refs 只能引用他所在的那个群（任务里列出的材料）的消息`);
-  return user;
+    throw new HttpError(400, `写给${nameForOthers(ctx.app, user)}的事项，source_refs 只能引用他所在的那个群或他能读的那篇文档（任务里列出的材料）的行`);
+  return { user, cited: [...new Set(cited as string[])] };
 }
 
 /** A candidate, a background job, or a line outside this tool token's write scope has no implicit target. */
@@ -3680,18 +3686,31 @@ def({
       note: z.string().max(300).optional().describe("这份材料是什么、怎么用（如“只作参考，实际接口在前端 BFF”）"),
     })).optional(),
     materials_remove: z.array(z.string()).optional().describe("要移除的材料：材料编号，或 kind:ref"),
-    for_user: z.string().optional().describe("只在整理有多位 omem 用户的群时：建在这位用户名下（任务里列出的 id），事项进他的个人空间。来源只能引用那个群的消息"),
+    for_user: z.string().optional().describe("只在整理有多位 omem 用户的群或文档时：写在这位用户名下（任务里列出的 id）。不带 id 是新建，进他的个人空间（材料在他也能记事项的共享空间里时进那个空间）；带 id 是更新他已有的那件（记进展、改状态）。parent 只能填他自己的线。来源只能引用那个群或文档的行"),
   }),
   handler: async (ctx, a) => {
+    // Written for someone else in a group or document read once for everyone (items/read-for.ts).
+    let readFor: { user: string; via: string; said?: string } | null = null;
     if (a.for_user !== undefined) {
-      if (a.id) throw new HttpError(400, "for_user 只用于新建；改别人的事项不行");
-      const target = forGroupMember(ctx, a.for_user, a.source_refs ?? []);
-      if (target) {
-        // In their name and space, with what they may read: the refs, the gate and the checks below are theirs.
-        ctx = { ...ctx, userId: target, spaces: scopeFor(ctx.app, target, null), writable: [personalSpaceId(target)] };
-        a = { ...a, space: personalSpaceId(target), parent: a.parent ?? null };
+      const { for_user: target, ...rest } = a;
+      const r = forGroupMember(ctx, target, rest.source_refs ?? []);
+      a = rest;
+      if (r) {
+        const rf = await import("../items/read-for.ts");
+        // A document read through someone else's copy is cited on their item by their own copy of it.
+        const own = (refs?: string[]) => refs && rf.refsFor(ctx.app, r.user, refs);
+        a = { ...a, ...(a.source_refs ? { source_refs: own(a.source_refs) } : {}), ...(a.why ? { why: a.why.replace(/src:[A-Za-z0-9_-]+(?:#L\d+(?:-L\d+)?)?/g, (x) => own([x])![0]) } : {}) };
+        const cited = [...new Set((a.source_refs ?? []).flatMap((x) => /^src:([A-Za-z0-9_-]+)/.exec(x)?.[1] ?? []))];
+        const place = rf.forUserPlace(ctx.app, r.user, cited, { itemId: a.id, parent: a.parent });
+        const via = rf.readForVia(ctx.app, cited);
+        // On their timeline it says whose reading it came from; only linking materials or a parent writes no note.
+        const linksOnly = !!a.id && Object.entries(a).every(([k, v]) => v === undefined || ["id", "space", "materials_add", "materials_remove", "parent"].includes(k));
+        const note = linksOnly ? a.note : [a.note?.trim() || (a.id ? "" : `创建：${a.title ?? ""}`), via.note].filter(Boolean).join("\n");
+        readFor = { user: r.user, via: via.title, ...(a.note?.trim() ? { said: a.note.trim() } : {}) };
+        // In their name, with what they may read and write: the refs, the gate and the checks below are theirs.
+        ctx = { ...ctx, userId: r.user, spaces: scopeFor(ctx.app, r.user, null), writable: place.writable };
+        a = { ...a, ...(a.id ? {} : { space: place.space, parent: a.parent ?? null }), ...(note === undefined ? {} : { note }) };
       }
-      a = { ...a, for_user: undefined };
     }
     const onItsOwn = !ownTurn(ctx);
     const noteOnly = a.note?.trim() && Object.keys(a).every(k => ["note", "change_type", "source_refs", "space"].includes(k));
@@ -3791,7 +3810,10 @@ def({
     const { itemExpiry } = await import("../items/expiry.ts");
     const expiry = existing ? null : itemExpiry(ctx.app, item);
     const candidate = !existing && item.status === "candidate" ? `\n这件事先由助手自己跟着（${gate?.how ?? ""}）：不提醒、不进事项列表，也不问本人要不要；${(await import("../items/auto.ts")).QUIET_DAYS} 天没有新动静就放下。有新进展用 upsert_item(id) 记上。给本人的话里不要说“已建事项、到时提醒”。${gate && myStep ? "你写的那一步会在明早的卡片上问本人一次。" : ""}` : gate && myStep ? "\n你写的那一步会在明早的卡片上问本人一次。" : "";
-    return `${existing ? "已更新" : "已创建"}事项 ${item.id}：[${item.kind}/${item.status}] ${item.title}${expiry ? `（期限：${expiry.text}，之后自动过期）` : ""}${candidate}${parentLine}${materialsLine}${closedWithHistory ? "\n这件事经过了几轮进展才结束。如果是排查或解决了一个问题，并且以后可能再遇到，写成案例：write_page（kind=case，page=cases/<主题>，写现象、怎么判断的、原因、解法、适用条件，引用材料），再 remember 一条 experience 记忆指向这页；只是普通待办就不用。" : ""}`;
+    // For someone else: on the run's record, and in the one notice they get when the 整理 is done.
+    if (readFor && ctx.runId) (await import("../items/read-for.ts")).recordReadFor(ctx.app, ctx.runId, { userId: readFor.user, itemId: item.id, title: item.title, created: !existing, status: item.status, refs: a.source_refs ?? [], via: readFor.via, ...(readFor.said ? { note: readFor.said } : {}) });
+    const forWhom = readFor ? `（${nameForOthers(ctx.app, readFor.user)}的${item.status === "candidate" ? "" : "，宿主会在这次整理结束时告诉他"}）` : "";
+    return `${existing ? "已更新" : "已创建"}${forWhom}事项 ${item.id}：[${item.kind}/${item.status}] ${item.title}${expiry ? `（期限：${expiry.text}，之后自动过期）` : ""}${candidate}${parentLine}${materialsLine}${closedWithHistory ? "\n这件事经过了几轮进展才结束。如果是排查或解决了一个问题，并且以后可能再遇到，写成案例：write_page（kind=case，page=cases/<主题>，写现象、怎么判断的、原因、解法、适用条件，引用材料），再 remember 一条 experience 记忆指向这页；只是普通待办就不用。" : ""}`;
   },
 });
 

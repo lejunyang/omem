@@ -3213,6 +3213,17 @@ export const migrations: readonly string[] = [
   // or to let start (`gate: person`). Their 等我的 and daily card read it by this index.
   `alter table item_stages add column assignee text;
   create index person_stages on item_stages(assignee);`,
+  // A document several people keep a copy of is read once per version, as a group's messages are
+  // (sources/doc-copies.ts): which copy reads each version, and the run that read it.
+  `create table source_reads (
+     origin_key text not null,
+     version text not null,                     -- the platform's revision, else the text's hash
+     source_id text not null,                   -- the copy that reads it
+     run_id text,                               -- the run that read it; null: that copy's 整理 has not yet
+     at text not null,
+     primary key (origin_key, version)
+   );
+   create index source_reads_run on source_reads(run_id);`,
 ];
 
 export type Db = DatabaseSync;
