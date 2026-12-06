@@ -115,6 +115,16 @@ describe("by: person", () => {
     expect(s("b").state).toBe("doing");
     expect(personStagesFor(app, "xw")).toEqual([]);
   });
+  it("他每天的事项卡里列出流程里交给他的那一段", async () => {
+    const { app, item } = await started([{ id: "a", name: "联调", by: { person: "小王" } }, { id: "b", name: "上线", by: "wait" }]);
+    const { buildToday } = await import("../src/items/today.ts");
+    const card = await buildToday(app, new Date(), "xw");
+    expect(card?.question).toContain("流程里交给你的");
+    expect(card?.question).toContain("交给你做");
+    expect(card?.question).toContain(`#/items/${item.id}/flow?stage=a`);
+    // The owner's card does not list a stage that is 小王's.
+    expect((await buildToday(app, new Date(), "owner"))?.question ?? "").not.toContain("流程里交给你的");
+  });
   it("事项主人和本人可以代他做完，记下是谁代的", async () => {
     const { app, item, s } = await started([{ id: "a", name: "联调", by: { person: "小王" } }]);
     await ownerAction(app, item.id, "a", "done");

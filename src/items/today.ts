@@ -18,6 +18,7 @@ import { tentativeAmong } from "./tentative.ts";
 import { todayMinute, todayOn } from "./today-time.ts";
 import { assignedForToday } from "./assigned-sweep.ts";
 import { descendantIds, rootOf } from "./tree.ts";
+import { personStagesFor } from "../flows/people.ts";
 
 /**
  * 今天 (docs/v2/next.md “节奏”): one card in the morning, and only what the owner has to know or decide
@@ -53,7 +54,7 @@ import { descendantIds, rootOf } from "./tree.ts";
 const DAY = 86_400_000;
 const WEEKDAYS = "日一二三四五六";
 /** At most this many of each on the card; the rest are on the work page. */
-export const TODAY_MAX = { decide: 6, ends: 2, teach: 2, due: 4, lines: 5 } as const;
+export const TODAY_MAX = { decide: 6, ends: 2, teach: 2, due: 4, lines: 5, handed: 4 } as const;
 /** The brief's paragraph on the card, at most (the role writes two or three sentences). */
 const BRIEF_MAX = 500;
 
@@ -127,6 +128,21 @@ function ownStepsPart(app: App, userId: string, since: string) {
     order by a.created_at limit 4`, userId, since);
   if (!rows.length) return "";
   return [`**等你做的**`, ...rows.slice(0, 3).map((r) => `- ${link(app, cardLine(r.question.split("\n")[0], 60), `#/ui/${r.id}`)}${r.title ? `（${cardLine(r.title, 20)}）` : ""}`), rows.length > 3 ? "还有几步在工作页。" : ""].filter(Boolean).join("\n");
+}
+
+/**
+ * Flow stages handed to this person by name (flows/people.ts, `by: { person }` / `gate: { person }`) that wait
+ * on them now. The owner's stages on his own items keep their own cards as before; only those on someone
+ * else's item are listed for him.
+ */
+const HANDED_KIND = { do: "交给你做", start: "等你确认开始", check: "等你确认做完了" } as const;
+function handedPart(app: App, userId: string) {
+  const rows = personStagesFor(app, userId, 12).filter((s) => userId !== OWNER || s.itemOwner !== OWNER);
+  if (!rows.length) return "";
+  const shown = rows.slice(0, TODAY_MAX.handed);
+  return [`**流程里交给你的**`,
+    ...shown.map((s) => `- ${HANDED_KIND[s.kind]}：${link(app, cardLine(`${s.stageName}`, 24), `#/items/${encodeURIComponent(s.itemId)}/flow?stage=${encodeURIComponent(s.stageId)}`)}（${cardLine(s.itemTitle, 24)}）`),
+    rows.length > shown.length ? `还有 ${rows.length - shown.length} 段在工作页。` : ""].filter(Boolean).join("\n");
 }
 
 /** The owner's own items due within three days (assigned from outside first), a line. */
@@ -224,13 +240,14 @@ export async function buildToday(app: App, at = new Date(), userId = OWNER): Pro
   const since = kv(app, `today_card_at:${userId}`) ?? new Date(at.getTime() - DAY).toISOString();
   const decide = decidePart(app, userId, fields);
   const own = ownStepsPart(app, userId, since);
+  const handed = handedPart(app, userId);
   const due = duePart(app, at, userId);
   const lines = linesPart(app, userId, since);
   const brief = userId === OWNER ? briefPart(app, at) : "";
-  if (!brief && !decide.text && !own && !due && !lines) return null;
+  if (!brief && !decide.text && !own && !handed && !due && !lines) return null;
   const tail = await tailPart(app, at, userId, decide.more, since);
   return {
-    question: [`**${todayTitle(app, at)}**`, brief, decide.text, own, due, lines, tail.text].filter(Boolean).join("\n\n"),
+    question: [`**${todayTitle(app, at)}**`, brief, decide.text, own, handed, due, lines, tail.text].filter(Boolean).join("\n\n"),
     fields,
     context: { handler: "today", day: zonedParts(at, app.config.timezone).date, ...decide.ctx, ...(tail.digest ? { digest: true } : {}), replayRan: tail.replayRan, ...(brief ? { brief: true } : {}) },
   };
