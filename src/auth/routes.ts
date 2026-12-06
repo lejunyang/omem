@@ -9,6 +9,7 @@ import { aliasTarget } from "../sources/duplicates.ts";
 import { can, canAccessRun, runAudience, canReadRun, isOwner, requirePerm, type GlobalPerm, type SpacePerm } from "./permissions.ts";
 import { requireReadable, sourceReadable } from "./visibility.ts";
 import { readerAccessNow } from "./chat-readers.ts";
+import { holdsStage } from "../flows/people.ts";
 
 /**
  * What each API route needs (docs/v2/multi-user.md, “在哪里检查”), checked in one place after the
@@ -25,11 +26,13 @@ import { readerAccessNow } from "./chat-readers.ts";
  *   `note:p.id` (a note on a source).
  * - `{ run }`: the run in `:id` must be one the user may read (permissions.ts canReadRun).
  */
-export type RouteRule = "handler" | "public" | "self" | "owner" | { cap: Capability; at: string } | { member: MemberAction; target?: boolean } | { g: GlobalPerm } | { s: SpacePerm; at: string; visible?: Capability } | { run: "read" };
+export type RouteRule = "handler" | "public" | "self" | "owner" | { cap: Capability; at: string; assignee?: true } | { member: MemberAction; target?: boolean } | { g: GlobalPerm } | { s: SpacePerm; at: string; visible?: Capability } | { run: "read" };
 
 const g = (perm: GlobalPerm): RouteRule => ({ g: perm });
 const s = (perm: SpacePerm, at: string): RouteRule => ({ s: perm, at });
 const cap = (cap: Capability, at = "global"): RouteRule => ({ cap, at });
+/** A flow stage route the person the stage is handed to may also call (flows/people.ts holdsStage). */
+const STAGE_HOLDER: RouteRule = { cap: "flows.operate", at: "item:p.id", assignee: true };
 const RUN: RouteRule = { run: "read" };
 const AGENTS = g("agents.manage");
 const SETTINGS = g("settings.manage");
@@ -360,12 +363,12 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/items/:id/study/directions/:direction/close": "self",
   "POST /api/items/:id/flow": cap("flows.operate", "item:p.id"),
   "DELETE /api/items/:id/flow": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/stages/:stage/confirm": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/stages/:stage/hold": cap("flows.operate", "item:p.id"),
+  "POST /api/items/:id/flow/stages/:stage/confirm": STAGE_HOLDER,
+  "POST /api/items/:id/flow/stages/:stage/hold": STAGE_HOLDER,
   "POST /api/items/:id/flow/stages/:stage/skip": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/stages/:stage/done": cap("flows.operate", "item:p.id"),
+  "POST /api/items/:id/flow/stages/:stage/done": STAGE_HOLDER,
   "POST /api/items/:id/flow/stages/:stage/reopen": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/stages/:stage/record": cap("flows.operate", "item:p.id"),
+  "POST /api/items/:id/flow/stages/:stage/record": STAGE_HOLDER,
   "POST /api/items/:id/flow/stages/:stage/tests/:test": cap("flows.operate", "item:p.id"),
   "POST /api/items/:id/flow/round": cap("flows.operate", "item:p.id"),
   "POST /api/items/:id/flow/follow": cap("flows.operate", "item:p.id"),
@@ -803,6 +806,12 @@ export async function checkRoute(app: App, req: FastifyRequest, userId: string) 
   if ("cap" in rule && rule.at === "item:p.id" && rule.cap.startsWith("items.")) {
     if (!can(app, userId, rule.cap, { kind: "item", id: String((req.params as { id: string }).id) })) throw new HttpError(req.method === "GET" ? 404 : 403, "事项不可访问");
     return;
+  }
+  // The person a flow stage is handed to: theirs to answer without operating the item's flow; the engine
+  // decides which of done / confirm / hold / 补录 is theirs (flows/engine.ts stageCaller).
+  if ("cap" in rule && rule.assignee) {
+    const { id, stage } = req.params as { id?: string; stage?: string };
+    if (id && stage && holdsStage(app, id, stage, userId, routeKey(req).endsWith("/record"))) return;
   }
   const space = locate(app, req, rule.at);
   // Metadata writes hide inaccessible targets just like their detail reads.

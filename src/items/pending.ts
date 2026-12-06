@@ -7,6 +7,7 @@ import { plainText } from "../search/present.ts";
 import { CHANGE_COLS, type changeLite } from "./changes.ts";
 import type { Item } from "./store.ts";
 import { contentVersion, fingerprint, mayPropose } from "./choices.ts";
+import { personStagesFor } from "../flows/people.ts";
 
 export type PendingAction = {
   id: string;
@@ -95,7 +96,7 @@ export async function pendingView(app: App, userId: string) {
     `select a.*, i.id itemId, coalesce(json_extract(a.context,'$.deadline'),json_extract(a.context,'$.expiresAt')) deadline
      from asks a left join runs r on r.id=coalesce(a.run_id,json_extract(a.context,'$.runId')) left join conversations t on t.id=a.conversation_id
      left join items i on i.id=coalesce(json_extract(a.context,'$.itemId'),json_extract(a.context,'$.lineId'),json_extract(r.input,'$.itemId'),json_extract(r.input,'$.lineState'))
-     where a.status='pending' and a.user_id=? and (i.id is null or ${itemOwner})
+     where a.status='pending' and a.user_id=? and (i.id is null or ${itemOwner} or json_extract(a.context,'$.person')=a.user_id)
        and json_extract(a.context,'$.codeQuestionWorkId') is null
        and coalesce(json_extract(a.context,'$.handler'),'')!='behavior-change'
        and not (a.kind='suggestion' and json_extract(a.context,'$.handler') is null)
@@ -127,17 +128,21 @@ export async function pendingView(app: App, userId: string) {
     add("ask", ask.id, group, label, ask.stageCard ? `${ask.stageCard.title} · ${ask.stageCard.itemTitle}` : ask.question, ask.createdAt, { askId: ask.id, href: ask.stageCard ? `#${ask.stageCard.flowUrl.split("#").at(-1)}` : `#/ui/${ask.id}`, ...(itemId && { itemId }), ...(deadline && { deadline }) });
   }
 
+  // A stage a named person holds waits on them, not on the item's owner (flows/people.ts).
   const gates = rows<{ itemId: string; title: string; flowName: string; stageId: string; name: string; state: string; since: string; askId: string | null }>(
     `select i.id itemId, i.title, json_extract(f.definition,'$.name') flowName, s.stage_id stageId,
        json_extract(d.value,'$.name') name, s.state, s.since, s.ask_id askId
      from item_stages s join items i on i.id=s.item_id join item_flows f on f.item_id=s.item_id
      join json_each(f.definition,'$.stages') d on json_extract(d.value,'$.id')=s.stage_id
      where f.ended_at is null and ${itemOwner} and ${visible("i.space_id")}
-       and (s.state='gated' or s.waiting_on='owner' or (s.state='doing' and s."by"='owner'))
+       and (s.state='gated' or s.waiting_on='owner' or (s.state='doing' and s."by"='owner')) and (s.assignee is null or s.waiting_on='owner')
      order by s.since limit 100`, userId)
-    .map(r => ({ itemId: r.itemId, title: r.title, flowName: r.flowName ?? "", stage: { id: r.stageId, name: r.name ?? r.stageId, state: r.state }, since: r.since, askId: r.askId }));
+    .map(r => ({ itemId: r.itemId, title: r.title, flowName: r.flowName ?? "", stage: { id: r.stageId, name: r.name ?? r.stageId, state: r.state }, since: r.since, askId: r.askId, assigned: false }));
+  // Stages handed to them on someone else's item: theirs to do, to let start or to check.
+  for (const p of personStagesFor(app, userId)) if (p.itemOwner !== userId)
+    gates.push({ itemId: p.itemId, title: p.itemTitle, flowName: p.flowName, stage: { id: p.stageId, name: p.stageName, state: p.state }, since: p.since, askId: p.askId, assigned: true });
   for (const g of gates) if ((!g.askId || !askIds.has(g.askId)) && !actions.some(a => a.via === "ask" && a.href === `#/items/${g.itemId}/flow?stage=${encodeURIComponent(g.stage.id)}`))
-    add("stage", `${g.itemId}:${g.stage.id}`, "work", "流程", `${g.title} · ${g.stage.name}`, g.since, { itemId: g.itemId });
+    add("stage", `${g.itemId}:${g.stage.id}`, "work", "流程", `${g.title} · ${g.stage.name}`, g.since, { itemId: g.itemId, ...(g.assigned ? { href: `#/items/${encodeURIComponent(g.itemId)}/flow?stage=${encodeURIComponent(g.stage.id)}` } : {}) });
 
   const changes = rows<Parameters<typeof changeLite>[1]>(`select ${CHANGE_COLS} from item_changes c join items i on i.id=c.item_id
     where c.status='asked' and ${itemOwner} and ${visible("i.space_id")}
