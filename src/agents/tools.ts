@@ -3458,12 +3458,16 @@ def({
 });
 
 def({
-  name: "note_item_change", description: "交代这批新内容让本次跟进的事项变了什么；一条只说一个变化，每条带材料的行引用：批次里给出的材料行，或这批整理结果引用的行（读过前后几行的也可以引用那几行），不引用整理结果的 id。范围内的反馈可用 fold: in-scope 并进流程；deadline 填 due，直接更新。只给 item-follow 角色交结果。",
+  name: "note_item_change", description: "交代这批新内容让本次跟进的事项（或任务里列出的同群其他事项，只能引用这批里那个群的行）变了什么；一条只说一个变化，每条带材料的行引用：批次里给出的材料行，或这批整理结果引用的行（读过前后几行的也可以引用那几行），不引用整理结果的 id。范围内的反馈可用 fold: in-scope 并进流程；deadline 填 due，直接更新。只给 item-follow 角色交结果。",
   write: true, schema: changeSchema,
   handler: async (ctx, a) => {
     if (ctx.role !== "item-follow" || !ctx.runId) throw new HttpError(403, "只有 item-follow 能交事项变化");
-    flowItem(ctx, a.item, "write"); await flowRefs(ctx, a.refs);
-    return JSON.stringify((await import("../flows/follow.ts")).noteItemChange(ctx.app, ctx.runId, a));
+    const follow = await import("../flows/follow.ts");
+    // Another item following the group this run read (someone else's too): the host checks it is listed
+    // and cites only that group's lines of the batch, which its person may read (flows/follow.ts).
+    if (!follow.mateOf(getRun(ctx.app, ctx.runId), a.item)) flowItem(ctx, a.item, "write");
+    await flowRefs(ctx, a.refs);
+    return JSON.stringify(follow.noteItemChange(ctx.app, ctx.runId, a));
   },
 });
 def({
@@ -3605,22 +3609,24 @@ async function notOwnersBusiness(ctx: ToolContext, refs: string[]) {
 }
 
 /**
- * upsert_item for_user: a group several people here are in is read once for all of them (agents/jobs.ts
- * readOnce); what is theirs in it is made in their name, in their personal space. Only by that 整理, only
- * for someone in that group, citing only that group's lines, which they must be able to read themselves.
+ * upsert_item for_user: a group several people here are in, or a document several of them can read, is
+ * read once for all of them (agents/jobs.ts readOnce); what is theirs in it is written in their name:
+ * made, or their item of it brought up to date (items/read-for.ts). Only by that 整理, only for someone
+ * listed for that material, citing only that material's lines, which they must be able to read themselves
+ * (the refs are checked as them).
  */
 function forGroupMember(ctx: ToolContext, target: string, refs: string[]) {
   const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
   const groups = (r?.kind === "ingest" ? r.input.groupUsers : undefined) as Record<string, string[]> | undefined;
-  if (!groups) throw new HttpError(403, "for_user 只在整理一个有多位 omem 用户的群时可用");
+  if (!groups) throw new HttpError(403, "for_user 只在整理一个有多位 omem 用户的群或文档时可用");
   const people = new Set(Object.values(groups).flat());
   const user = people.has(target) ? target : [...people].find((p) => userName(ctx.app, p) === target || nameForOthers(ctx.app, p) === target);
-  if (!user) throw new HttpError(400, `${target} 不在这次整理的群里：for_user 只能填任务里列出的人`);
+  if (!user) throw new HttpError(400, `${target} 不在这次整理的群或文档里：for_user 只能填任务里列出的人`);
   if (user === (ctx.userId ?? OWNER)) return null;
   const cited = refs.filter((x) => x.startsWith("src:")).map((x) => /^src:([A-Za-z0-9_-]+)/.exec(x)?.[1]);
   if (!cited.length || cited.some((id) => !id || !groups[id]?.includes(user)))
-    throw new HttpError(400, `给${nameForOthers(ctx.app, user)}建的事项，source_refs 只能引用他所在的那个群（任务里列出的材料）的消息`);
-  return user;
+    throw new HttpError(400, `写给${nameForOthers(ctx.app, user)}的事项，source_refs 只能引用他所在的那个群或他能读的那篇文档（任务里列出的材料）的行`);
+  return { user, cited: [...new Set(cited as string[])] };
 }
 
 /** A candidate, a background job, or a line outside this tool token's write scope has no implicit target. */
@@ -3680,18 +3686,31 @@ def({
       note: z.string().max(300).optional().describe("这份材料是什么、怎么用（如“只作参考，实际接口在前端 BFF”）"),
     })).optional(),
     materials_remove: z.array(z.string()).optional().describe("要移除的材料：材料编号，或 kind:ref"),
-    for_user: z.string().optional().describe("只在整理有多位 omem 用户的群时：建在这位用户名下（任务里列出的 id），事项进他的个人空间。来源只能引用那个群的消息"),
+    for_user: z.string().optional().describe("只在整理有多位 omem 用户的群或文档时：写在这位用户名下（任务里列出的 id）。不带 id 是新建，进他的个人空间（材料在他也能记事项的共享空间里时进那个空间）；带 id 是更新他已有的那件（记进展、改状态）。parent 只能填他自己的线。来源只能引用那个群或文档的行"),
   }),
   handler: async (ctx, a) => {
+    // Written for someone else in a group or document read once for everyone (items/read-for.ts).
+    let readFor: { user: string; via: string; said?: string } | null = null;
     if (a.for_user !== undefined) {
-      if (a.id) throw new HttpError(400, "for_user 只用于新建；改别人的事项不行");
-      const target = forGroupMember(ctx, a.for_user, a.source_refs ?? []);
-      if (target) {
-        // In their name and space, with what they may read: the refs, the gate and the checks below are theirs.
-        ctx = { ...ctx, userId: target, spaces: scopeFor(ctx.app, target, null), writable: [personalSpaceId(target)] };
-        a = { ...a, space: personalSpaceId(target), parent: a.parent ?? null };
+      const { for_user: target, ...rest } = a;
+      const r = forGroupMember(ctx, target, rest.source_refs ?? []);
+      a = rest;
+      if (r) {
+        const rf = await import("../items/read-for.ts");
+        // A document read through someone else's copy is cited on their item by their own copy of it.
+        const own = (refs?: string[]) => refs && rf.refsFor(ctx.app, r.user, refs);
+        a = { ...a, ...(a.source_refs ? { source_refs: own(a.source_refs) } : {}), ...(a.why ? { why: a.why.replace(/src:[A-Za-z0-9_-]+(?:#L\d+(?:-L\d+)?)?/g, (x) => own([x])![0]) } : {}) };
+        const cited = [...new Set((a.source_refs ?? []).flatMap((x) => /^src:([A-Za-z0-9_-]+)/.exec(x)?.[1] ?? []))];
+        const place = rf.forUserPlace(ctx.app, r.user, cited, { itemId: a.id, parent: a.parent });
+        const via = rf.readForVia(ctx.app, cited);
+        // On their timeline it says whose reading it came from; only linking materials or a parent writes no note.
+        const linksOnly = !!a.id && Object.entries(a).every(([k, v]) => v === undefined || ["id", "space", "materials_add", "materials_remove", "parent"].includes(k));
+        const note = linksOnly ? a.note : [a.note?.trim() || (a.id ? "" : `创建：${a.title ?? ""}`), via.note].filter(Boolean).join("\n");
+        readFor = { user: r.user, via: via.title, ...(a.note?.trim() ? { said: a.note.trim() } : {}) };
+        // In their name, with what they may read and write: the refs, the gate and the checks below are theirs.
+        ctx = { ...ctx, userId: r.user, spaces: scopeFor(ctx.app, r.user, null), writable: place.writable };
+        a = { ...a, ...(a.id ? {} : { space: place.space, parent: a.parent ?? null }), ...(note === undefined ? {} : { note }) };
       }
-      a = { ...a, for_user: undefined };
     }
     const onItsOwn = !ownTurn(ctx);
     const noteOnly = a.note?.trim() && Object.keys(a).every(k => ["note", "change_type", "source_refs", "space"].includes(k));
@@ -3791,7 +3810,10 @@ def({
     const { itemExpiry } = await import("../items/expiry.ts");
     const expiry = existing ? null : itemExpiry(ctx.app, item);
     const candidate = !existing && item.status === "candidate" ? `\n这件事先由助手自己跟着（${gate?.how ?? ""}）：不提醒、不进事项列表，也不问本人要不要；${(await import("../items/auto.ts")).QUIET_DAYS} 天没有新动静就放下。有新进展用 upsert_item(id) 记上。给本人的话里不要说“已建事项、到时提醒”。${gate && myStep ? "你写的那一步会在明早的卡片上问本人一次。" : ""}` : gate && myStep ? "\n你写的那一步会在明早的卡片上问本人一次。" : "";
-    return `${existing ? "已更新" : "已创建"}事项 ${item.id}：[${item.kind}/${item.status}] ${item.title}${expiry ? `（期限：${expiry.text}，之后自动过期）` : ""}${candidate}${parentLine}${materialsLine}${closedWithHistory ? "\n这件事经过了几轮进展才结束。如果是排查或解决了一个问题，并且以后可能再遇到，写成案例：write_page（kind=case，page=cases/<主题>，写现象、怎么判断的、原因、解法、适用条件，引用材料），再 remember 一条 experience 记忆指向这页；只是普通待办就不用。" : ""}`;
+    // For someone else: on the run's record, and in the one notice they get when the 整理 is done.
+    if (readFor && ctx.runId) (await import("../items/read-for.ts")).recordReadFor(ctx.app, ctx.runId, { userId: readFor.user, itemId: item.id, title: item.title, created: !existing, status: item.status, refs: a.source_refs ?? [], via: readFor.via, ...(readFor.said ? { note: readFor.said } : {}) });
+    const forWhom = readFor ? `（${nameForOthers(ctx.app, readFor.user)}的${item.status === "candidate" ? "" : "，宿主会在这次整理结束时告诉他"}）` : "";
+    return `${existing ? "已更新" : "已创建"}${forWhom}事项 ${item.id}：[${item.kind}/${item.status}] ${item.title}${expiry ? `（期限：${expiry.text}，之后自动过期）` : ""}${candidate}${parentLine}${materialsLine}${closedWithHistory ? "\n这件事经过了几轮进展才结束。如果是排查或解决了一个问题，并且以后可能再遇到，写成案例：write_page（kind=case，page=cases/<主题>，写现象、怎么判断的、原因、解法、适用条件，引用材料），再 remember 一条 experience 记忆指向这页；只是普通待办就不用。" : ""}`;
   },
 });
 
@@ -4510,9 +4532,9 @@ async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("..
     content = { card: applyCardMentions(content.card, known.filter((id) => !json.includes(`<at id=${id}>`)).map((id) => ({ userId: id, name: nameOf(id), email: null }))) };
   }
   // Someone the task needs in the chat (an approver, the person to confirm) can be brought in: say how.
-  const invitable = skipped.length && (!ctx.tools || ctx.tools.has("lark_invite")) && (ctx.userId ?? OWNER) === OWNER;
+  const invitable = skipped.length && (!ctx.tools || ctx.tools.has("lark_invite"));
   const skippedNote = skipped.length
-    ? `；已跳过不在目标群的 @ 对象：${[...new Set(skipped)].join("、")}。${invitable ? "只是知会的不用重试；要他们在群里参与（审批卡片、确认、回复）就用 lark_invite 把他们拉进这个群（本人在卡片上批准后执行），拉进来后再发。" : "无需重试或在群内说明。"}`
+    ? `；已跳过不在目标群的 @ 对象：${[...new Set(skipped)].join("、")}。${invitable ? "只是知会的不用重试；要他们在群里参与（审批卡片、确认、回复）就用 lark_invite 把他们拉进这个群（在卡片上批准后执行），拉进来后再发。" : "无需重试或在群内说明。"}`
     : "";
   // Posting into the chat this run is answering in a topic: stay inside that topic (files,
   // follow-ups) instead of landing at the top of the chat.
@@ -5105,7 +5127,7 @@ def({
     "以本人身份把人或机器人拉进本人所在的飞书群，一批群一次调用。people 每项是本人身份（lark-cli）下的 open_id（ou_…）、邮箱或姓名：重名时会列出候选，用 open_id 或邮箱指明，不要猜。" +
     "bots 每项是 self（omem 自己的机器人）、lark.bots 里的机器人 id、app_id（cli_…）或机器人名字；别的机器人要先在本人的某个群里见过才认得，不认识就传 bots_seen_in（它已经在的群）。" +
     "拉人时机器人在目标群里就由机器人拉，不在或拉不进的用本人身份拉。有人的调用都要本人批准（卡片发给本人，列出每个群和每个人，批准后一次全部执行），只有一处例外：和你说话的人这一轮亲口要你把人拉进你们正在说话的这个群，机器人直接拉，拉不进的再等本人批准。" +
-    "成员（不是本人）在对话里要你拉人（包括拉他自己进某个群）时也用它，同样等本人批准，不要让成员去找本人。只拉认得出的机器人默认直接执行（仅本人的运行），执行后在回复里告诉本人拉了谁进哪个群。" +
+    "成员（不是本人）在对话里要你拉人时也用它：要拉进的群都是 ta 自己在的群时，按 ta 的通讯录认人、卡片发给 ta 自己批准，机器人拉不进的用 ta 的身份拉；只拉认得出的机器人、ta 这一轮亲口要的直接执行。群里有 ta 不在的（比如要拉 ta 自己进本人的群）就等本人批准，不要让成员去找本人；两种群混在一起时分两次调用。只拉认得出的机器人默认直接执行，执行后在回复里告诉对方拉了谁进哪个群。" +
     `一次最多 ${INVITE_MAX_CHATS} 个群、合计 ${INVITE_MAX_MEMBERS} 个成员。`,
   write: true,
   schema: z.object({
@@ -5218,9 +5240,61 @@ async function memberInvite(ctx: ToolContext, a: InviteArgs) {
   if (empty.length) throw new HttpError(400, `这些群没有要拉的人或机器人：${empty.join("、")}`);
   const total = a.invites.reduce((n, i) => n + (i.people?.length ?? 0) + (i.bots?.length ?? 0), 0);
   if (total > INVITE_MAX_MEMBERS) throw new HttpError(400, `一次最多拉 ${INVITE_MAX_MEMBERS} 个成员（这次 ${total} 个）：分几次调用`);
-  // Groups and people are looked up, and added after the OK, as the owner: the card is the owner's
-  // and so are the groups (a member's own Feishu login, if any, is not what is being asked for).
+  // Groups the member is in themself: the bot acts for them as it does for the owner, with their own
+  // Feishu identity and their own OK (docs/v2/multi-user.md). Groups only the owner is in (“拉我进项目群”)
+  // stay the owner's: looked up, approved and added as the owner.
+  const inGroups = await memberInGroups(ctx, a.invites.map((i) => i.chat_id));
+  const mine = a.invites.filter((_, i) => inGroups[i]);
+  if (mine.length === a.invites.length) return asLarkUser(ctx.app, ctx.userId!, () => memberInviteAsMember(ctx, a), ctx.runId);
+  if (mine.length) throw new HttpError(400, `分两次调用：你在的群（${mine.map((i) => i.chat_id).join("、")}）由你自己批准，其余的群要等本人批准`);
   return asLarkUser(ctx.app, OWNER, () => memberInviteAsOwner(ctx, a), ctx.runId);
+}
+
+/** Whether the member is in each chat, by their own Feishu login; false when they have none or it cannot tell. */
+async function memberInGroups(ctx: ToolContext, chats: string[]): Promise<boolean[]> {
+  if (!canActOnLark(ctx.app, ctx.userId!)) return chats.map(() => false);
+  return asLarkUser(ctx.app, ctx.userId!, () =>
+    Promise.all(chats.map(async (id) => {
+      if (!/^oc_[\w-]+$/.test(id)) return false;
+      try {
+        const m = await (await import("../channels/lark-cli.ts")).larkCli(["api", "GET", `/open-apis/im/v1/chats/${id}/members/is_in_chat`, "--as", "user"], 60_000);
+        return (m?.data ?? m)?.is_in_chat === true;
+      } catch {
+        return false;
+      }
+    })), ctx.runId);
+}
+
+/**
+ * A member's invite into groups they are in, run as them: people looked up in their own directory, the
+ * card to them, the bot first and their own identity for the rest. Bots alone, asked for this turn, go
+ * straight in as for the owner.
+ */
+async function memberInviteAsMember(ctx: ToolContext, a: InviteArgs) {
+  const inv = await import("../channels/lark-invite.ts");
+  const requester = ctx.userId!;
+  let resolved = await inv.resolveInvites(ctx.app, a.invites, a.bots_seen_in ?? []);
+  const hasPeople = resolved.some((r) => r.people.length > 0);
+  const direct = (ctx.approved && ctx.approvedBy === requester) || (!hasPeople && !ctx.app.config.lark.invite.botApproval && ownTurn(ctx));
+  if (direct) {
+    const outcomes = await inv.runInvites(ctx.app, resolved, { runId: ctx.runId, approved: !!ctx.approved, bot: ctx.larkBot, requestedBy: requester, as: requester });
+    return inv.describeOutcomes(outcomes);
+  }
+  let prefix = "";
+  const here = await inviteHere(ctx, resolved);
+  if (typeof here === "string") return here;
+  if (here) {
+    prefix = `${here.text}\n`;
+    resolved = here.rest;
+  }
+  const normalized = normalizedInvites(resolved, a.reason);
+  const pending = one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'lark_invite' and status = 'pending' and args = ? order by created_at desc limit 1", requester, JSON.stringify(normalized));
+  if (pending) return `${prefix}同样的拉人请求正在等对方批准（${pending.id}），用 wait_answer 等结果，不要重复申请。`;
+  const question = inv.inviteQuestion(resolved, a.reason, "");
+  if (Buffer.byteLength(question) > 20_000) throw new HttpError(400, "这次的名单太长，审批卡片放不下：分几次调用");
+  const r = await held(ctx, "lark_invite", normalized, question);
+  if (r.isError) throw new HttpError(403, `${prefix}${r.text}`);
+  return `${prefix}${r.text}\n（卡片发给了提出的人自己：这些群 ta 都在，批准后用 ta 的身份拉。）`;
 }
 
 async function memberInviteAsOwner(ctx: ToolContext, a: InviteArgs) {
