@@ -2,8 +2,15 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-06
+updated: 2026-12-07
 ---
+
+## 2026-12-07：流程阶段交给指定的人（by: person、gate: person）
+
+- **定义和开始**：从 `src/flows/people.ts` 读起。`by: { person }` / `gate: { person }` 的值是用户 id、唯一的名字、`owner` 或 `item-owner`；`parseFlowForSave` 保存时认人（不存在、停用、观察者拒绝），`startFlow`（一次性清单也走它）开始时再查这人读不读得到事项（`checkPeopleForItem`）。阶段的 `by` 存成 `person:<id>`。
+- **谁在等**：`item_stages` 新列 `assignee`（索引 `person_stages`，迁移追加在 `db.ts` 末尾），`changeStage` 换状态时清掉，`held()` 判断“交给某人且不是等本人”。卡片发给他（`question(..., to)`，`personAnswer` 处理做完了 / 做不了 / 开始 / 先别做），事项主人收不急的通知；`pendingView` 给他“等我的”；`personStagesFor(app, userId)` 给每日卡片用，还没接进 `today.ts`。
+- **权限**：`src/auth/routes.ts` 的 `STAGE_HOLDER` 让承担人只能对自己那一段 confirm / hold / done / record（`holdsStage`），跳过、重开、停流程仍要 `flows.operate`；事项主人和本人代点时记录写“本人代小林同意开始”这类。
+- **助手和网页**：`stage_report`、`flow_start`、`save_flow` 认人，`ask_member_progress` 不写 `member` 时问当前承担人。网页看 `heldBy` / `heldByMe`（`web/src/lib/flow.ts`）：别人读到“等 小王 / 小林确认”和“替小王点…”，他自己读到“等你”和只属于他的按钮；看板行的 `waiting` 多了 `you` / `person` 和 `waitingOn`。测试 `test/flow-person.test.ts`、`test/flow-web.test.ts`。
 
 ## 2026-12-06：PostgreSQL 全文排序的测量
 
