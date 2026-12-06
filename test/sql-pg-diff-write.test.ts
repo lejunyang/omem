@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { all, exec, run, one, openSqliteFile } from '../src/core/db.ts';
+import { sqliteErrorKind, type SqlInvocation } from '../src/core/sql-record.ts';
+import { summarizeRows } from '../src/core/sql-values.ts';
+import { findPostgres, withPostgres, installSchema } from '../scripts/sql-pg-check.ts';
+import { inspectSchema } from '../scripts/sql-pg-schema.ts';
+import { diffWriteSegments, nextSqliteRowid, syncDefaultColumns, redactDiffResults, derivedTables } from '../scripts/sql-pg-diff.ts';
+import type { SqlSegment } from '../scripts/sql-pg-diff-capture.ts';
+function call(sql:string,method:SqlInvocation['method']='run',params:SqlInvocation['params']=[],error?:string):SqlInvocation {
+  return {kind:'call',database:'fixture',sql,method,entry:method==='get'?'one':method==='iterate'?'iterate':method,params,frames:[],result:method==='run'?{changes:0}:summarizeRows([]),...(error?{error}:{})};
+}
+it('SQLite 实际自增探针保留删除后的 AUTOINCREMENT 水位且不修改原表',()=>{
+  const db=openSqliteFile(':memory:');
+  try {
+    exec(db,'create table things(id integer primary key autoincrement);insert into things values(9);delete from things');
+    const table=inspectSchema(db).tables[0];expect(nextSqliteRowid(db,table)).toBe(10);
+    expect(all(db,'select * from things')).toEqual([]);expect(one(db,"select seq from sqlite_sequence where name='things'")).toEqual({seq:9});
+  }finally{db.close();}
+});
+it('只排除同表触发维护的易变默认列，普通业务列仍比较',()=>{
+  const db=openSqliteFile(':memory:');
+  try {
+    exec(db,"create table things(id integer primary key,sync_key text default(lower(hex(randomblob(16)))),label text default '');create trigger sync after update on things begin update things set sync_key=lower(hex(randomblob(16))) where id=new.id;end");
+    expect([...syncDefaultColumns(inspectSchema(db),'things')]).toEqual(['sync_key']);
+  }finally{db.close();}
+});
+const tools=findPostgres();
+describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实际双库分段写差分',()=>{
+  async function replay(sqls:SqlInvocation[],ddl:string,seed='',mutatePg?:string,nextCalls?:SqlInvocation[]) {
+    const dir=mkdtempSync(join(tmpdir(),'omem-write-test-')),path=join(dir,'before.sqlite'),db=openSqliteFile(path);
+    try {
+      exec(db,ddl);if(seed)exec(db,seed);const schema=inspectSchema(db);db.close();
+      const manifest:SqlSegment={snapshot:path,phase:'before',calls:sqls,transaction:false,foreignKeys:true,test:'冲突写入'};
+      return await withPostgres(tools!,async pg=>{
+        await pg.psql(readFileSync(resolve('src/core/sql-dialect/compat.sql'),'utf8'),true);await installSchema(pg,schema.objects);
+        if(mutatePg)await pg.psql(mutatePg,true);
+        return diffWriteSegments(pg,schema,nextCalls?[manifest,{...manifest,calls:nextCalls}]:[manifest],dir);
+      });
+    }finally{if(db.isOpen)db.close();rmSync(dir,{recursive:true,force:true});}
+  }
+  it('原副本按序写、RETURNING、影响行与段后普通表相同，序列差异单列',async()=>{
+    const results=await replay([
+      call("insert into things(label) values(?)",'run',['a']),
+      call("update things set label=? where id=? returning id,label",'all',['b',1]),
+      call("delete from things where id=?",'run',[1]),
+    ],'create table things(id integer primary key,label text not null)');
+    expect(results.filter(r=>r.phase==='call').map(r=>r.category)).toEqual(['same','same','same']);
+    expect(results.find(r=>r.phase==='table')?.category).toBe('same');
+    expect(results.find(r=>r.phase==='sequence')).toMatchObject({category:'different',sqlite:{preview:[{next:1}]},postgres:{preview:[{next:2}]}});
+  });
+  it('唯一键、NOT NULL、CHECK、FK 约束类别相同，失败后继续下一写',async()=>{
+    const results=await replay([
+      call("insert into things values(2,'a',1,1)",'run',[],'unique'),
+      call("insert into things values(3,null,1,1)",'run',[],'not-null'),
+      call("insert into things values(4,'b',-1,1)",'run',[],'check'),
+      call("insert into things values(5,'c',1,9)",'run',[],'foreign-key'),
+      call("insert into things values(6,'d',1,1)"),
+    ],'create table parents(id integer primary key);create table things(id integer primary key,label text not null unique,n integer check(n>0),parent_id integer references parents(id))',"insert into parents values(1);insert into things values(1,'a',1,1)");
+    expect(results.filter(r=>r.phase==='call').map(r=>[r.category,r.sqliteError])).toEqual([['same','unique'],['same','not-null'],['same','check'],['same','foreign-key'],['same',undefined]]);
+    expect(results.filter(r=>r.phase==='table').every(r=>r.category==='same')).toBe(true);
+  });
+  it('AUTOINCREMENT 空表水位导入，普通表错值和返回值可被真实比较捕获',async()=>{
+    const results=await replay([call("insert into things(label) values('a') returning id,label",'all')],
+      "create table things(id integer primary key autoincrement,label text not null)","insert into things values(9,'old');delete from things",
+      "create function change_label() returns trigger language plpgsql as $$begin NEW.label='changed';return NEW;end$$;create trigger change_label before insert on things for each row execute function change_label();");
+    expect(results.find(r=>r.phase==='call')?.category).toBe('different');expect(results.find(r=>r.phase==='table')?.category).toBe('different');
+    expect(results.find(r=>r.phase==='sequence')?.category).toBe('same');
+  });
+  it('命名参数和二进制 RETURNING、run RETURNING 都使用真实返回结果',async()=>{
+    const results=await replay([
+      call('insert into things(label,data) values(:label,:data) returning id,label,data','all',[{named:{label:'bytes',data:{blob:'00ff'}}}]),
+      call('insert into things(label,data) values(?,?) returning id','run',['run',{blob:'abcd'}]),
+    ],'create table things(id integer primary key,label text,data blob)');
+    expect(results.every(r=>r.category==='same')).toBe(true);
+  });
+  it('范围外写使当前段停止比较，下一段从快照恢复',async()=>{
+    const results=await replay([call('create table extra(id integer)','exec'),call("insert into things values(1,'skipped')")],
+      'create table things(id integer primary key,label text)','',undefined,[call("insert into things(label) values('next')")]);
+    expect(results.filter(r=>r.segment===0).every(r=>r.category==='out-of-scope')).toBe(true);
+    expect(results.filter(r=>r.segment===1).every(r=>r.category==='same')).toBe(true);
+  });
+  it('事务中约束失败、回滚和下一段状态按各库真实语义比较',async()=>{
+    const results=await replay([call('begin immediate','exec'),call("insert into things values(1,'a')"),call("insert into things values(1,'b')",'run',[],'unique'),call("update things set label='c' where id=1"),call('rollback','exec'),call("insert into things values(2,'d')")],"create table things(id integer primary key,label text)");
+    expect(results.filter(r=>r.phase==='call')[3]).toMatchObject({category:'pg-error',postgresError:'sqlstate-25P02'});
+    expect(results.find(r=>r.phase==='table')?.category).toBe('same');
+  });
+});
+it('约束类别使用扩展错误码，错误正文不会进入录制结果',()=>{
+  const db=openSqliteFile(':memory:');
+  try {
+    exec(db,"create table things(key text primary key);insert into things(rowid,key) values(1,'a')");
+    try{run(db,"insert into things(rowid,key) values(1,'b')");}catch(e){expect(sqliteErrorKind(e)).toBe('unique');}
+  }finally{db.close();}
+});
+
+it('跨表 UPDATE/DELETE 维护表跳过，默认空值的同表同步列标明边界',()=>{
+  const db=openSqliteFile(':memory:');
+  try {
+    exec(db,"create table things(id integer primary key,sync_key text default '',sync_updated_at text default '');create table derived(id integer);create table removed(id integer);create trigger maintain after insert on things begin update things set sync_key=lower(hex(randomblob(16))),sync_updated_at=strftime('%Y-%m-%d','now') where id=new.id;update derived set id=new.id;delete from removed where id=new.id;end");
+    const schema=inspectSchema(db);
+    expect([...derivedTables(schema)].sort()).toEqual(['derived','removed']);
+    expect([...syncDefaultColumns(schema,'things')].sort()).toEqual(['sync_key','sync_updated_at']);
+  }finally{db.close();}
+});
+it('导出结果隐藏文本、JSON、二进制内容和测试绝对路径',()=>{
+  const fixture=join(tmpdir(),'private','fixture');
+  const rows=[{text:'private fixture',blob:{blob:'00ff'},json:{json:{text:'private fixture'}}}];
+  const results=redactDiffResults([{sql:`select '${fixture}'`,phase:'table',segment:0,test:fixture,entry:'all',method:'all',shape:[],rules:[],warnings:[],category:'same',sqlite:summarizeRows(rows)}]);
+  const output=JSON.stringify(results);expect(output).not.toContain('private');expect(output).not.toContain('00ff');expect(output).toContain('<文本>');
+});
