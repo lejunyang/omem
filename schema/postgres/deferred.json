@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 262,
+  "sqliteVersion": 263,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1254,6 +1254,11 @@
       "references": []
     },
     {
+      "table": "item_people",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "item_provider_targets",
       "column": "rowid",
       "references": [
@@ -1430,6 +1435,11 @@
     },
     {
       "table": "learned_command_troubles",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "line_joins",
       "column": "rowid",
       "references": []
     },
@@ -2316,32 +2326,32 @@
     },
     {
       "file": "src/core/pull-data.ts",
-      "line": 216,
+      "line": 219,
       "sql": "select rowid as _rowid, ${…} from ${…} where rowid > ? order by rowid limit ${…}"
     },
     {
       "file": "src/core/pull-data.ts",
-      "line": 300,
+      "line": 303,
       "sql": "select rowid as _rowid, * from ${…} where source_id is not null"
     },
     {
       "file": "src/core/pull-data.ts",
-      "line": 304,
+      "line": 307,
       "sql": "update ${…} set line = ?, sync_updated_at = sync_updated_at where rowid = ?"
     },
     {
       "file": "src/core/pull-data.ts",
-      "line": 307,
+      "line": 310,
       "sql": "update ${…} set line_start = ?, line_end = ? where rowid = ?"
     },
     {
       "file": "src/core/pull-data.ts",
-      "line": 332,
+      "line": 335,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
       "file": "src/core/pull-data.ts",
-      "line": 402,
+      "line": 405,
       "sql": "update ${…} set ${…} = ? where rowid = ?"
     },
     {

@@ -6,7 +6,9 @@ import { all, one, run } from "../core/db.ts";
 import { accessibleSpaces, findUser, OWNER } from "../core/users.ts";
 import { HttpError, json, newId, now, zonedParts, zoneMidnight } from "../core/util.ts";
 import { requireItem, writableParents } from "./access.ts";
-import { changeFilter, memberDetail, memberEnded, memberOverview, viewerOf } from "./member-work.ts";
+import { changeFilter, displayName, linePeopleView, memberDetail, memberEnded, memberOverview, seesLine, sharedView, viewerOf } from "./member-work.ts";
+import { addPerson, followedLines, isShared, managesLine, personOn, removePerson, setLineOwner, sharedRootOf, updatePerson } from "./people.ts";
+import { undoJoin } from "./shared-lines.ts";
 import { accountProblem, assistView, lineRoutine, membersAssist, setLineRoutine } from "./member-routine.ts";
 import { setAssist, setSelfAssist, todayAtFor, type AssistPatch } from "../core/member-assist.ts";
 import { buildToday, todayText } from "./today.ts";
@@ -36,7 +38,8 @@ export type ItemLite = { id: string; title: string; kind: string; status: string
 /** `assignee`: who holds the stage now (flows/people.ts); a person other than the owner when `waitingOn` is their name. */
 export type StageLite = { id: string; name: string; state: string; enteredAt: string | null; doneAt: string | null; waitingOn: string | null; assignee?: string | null };
 export type FlowLite = { name: string; stages: StageLite[]; current: { id: string; name: string; state: string } | null };
-export type Child = { id: string; title: string; kind: string; status: string; dueAt: string | null; parentId: string | null; waitingOn: string | null; flow: FlowLite | null; children?: Child[] };
+/** `userId`: whose it is (on a shared line, items/people.ts, the items under it are several people's). */
+export type Child = { id: string; title: string; kind: string; status: string; dueAt: string | null; parentId: string | null; waitingOn: string | null; flow: FlowLite | null; userId?: string; children?: Child[] };
 export type Line = {
   id: string; title: string; kind: string; status: string; dueAt: string | null; spaceId: string; now: LineNow | null;
   counts: { changes: number; today: number; lastAt: string | null }; timeline: ChangeLite[]; next: NextLite[]; children: Child[];
@@ -73,12 +76,12 @@ export function flowLite(app: App, itemId: string): FlowLite | null {
 /** The items under one, level by level (candidates left out), open ones first. */
 export function childrenOf(app: App, id: string, depth = 0): Child[] {
   if (depth > 3) return [];
-  const rows = all<{ id: string; title: string; kind: string; status: string; due_at: string | null; parent_id: string | null; waiting_on: string | null }>(app.db,
-    `select id, title, kind, status, due_at, parent_id, waiting_on from items where parent_id = ? and status != 'candidate'
+  const rows = all<{ id: string; title: string; kind: string; status: string; due_at: string | null; parent_id: string | null; waiting_on: string | null; u: string }>(app.db,
+    `select id, title, kind, status, due_at, parent_id, waiting_on, coalesce(user_id,'owner') u from items where parent_id = ? and status != 'candidate'
       order by case when status in ('done','cancelled','expired') then 1 else 0 end, created_at, id`, id);
   return rows.map((r) => {
     const kids = childrenOf(app, r.id, depth + 1);
-    return { id: r.id, title: r.title, kind: r.kind, status: r.status, dueAt: r.due_at, parentId: r.parent_id, waitingOn: r.waiting_on, flow: flowLite(app, r.id), ...(kids.length ? { children: kids } : {}) };
+    return { id: r.id, title: r.title, kind: r.kind, status: r.status, dueAt: r.due_at, parentId: r.parent_id, waitingOn: r.waiting_on, flow: flowLite(app, r.id), userId: r.u, ...(kids.length ? { children: kids } : {}) };
   });
 }
 
@@ -109,6 +112,7 @@ function lineView(app: App, item: Item): Line {
     phase: item.phase, phaseSince: item.phaseSince, watchUntil: item.watchUntil,
     ...(g ? { watch: { flaggedMetrics: g.flaggedMetrics, openProblems: g.openProblems, openItems: g.openItems } } : {}),
     ...(item.kind === "line" && isTentative(app, item.id) ? { tentative: true } : {}),
+    ...sharedView(app, item, OWNER),
   };
 }
 
@@ -125,7 +129,13 @@ export async function workOverview(app: App, userId: string) {
   const flowing = new Set(all<{ item_id: string }>(app.db, "select item_id from item_flows where ended_at is null").map((r) => r.item_id));
   const listened = new Set(listContexts(app, { kind: "item", activeOnly: true }).map((c) => c.itemId).filter((x): x is string => !!x));
   const isLine = (i: Item) => i.kind === "line" || i.phase === "watching" || withChildren.has(i.id) || flowing.has(i.id) || listened.has(i.id);
-  const lines = top.filter(isLine).sort((a, b) => Number(b.kind === "line") - Number(a.kind === "line") || b.updatedAt.localeCompare(a.updatedAt)).map((i) => lineView(app, i));
+  const lines: (Line & { mine?: boolean; person?: { id: string; name: string }; can?: { edit: boolean; operate: boolean } })[] =
+    top.filter(isLine).sort((a, b) => Number(b.kind === "line") - Number(a.kind === "line") || b.updatedAt.localeCompare(a.updatedAt)).map((i) => lineView(app, i));
+  // Shared lines a member keeps that the owner is on (items/people.ts): read whole, theirs to push.
+  if (userId === OWNER) for (const id of followedLines(app, OWNER)) {
+    const l = getItem(app, id);
+    if (l.userId !== OWNER) lines.push({ ...lineView(app, l), mine: false, person: { id: l.userId, name: displayName(app, l.userId) }, can: { edit: true, operate: true } });
+  }
   const loose = top.filter((i) => !isLine(i)).map(lite);
 
   const allowed = accessibleSpaces(app, userId);
@@ -194,9 +204,11 @@ export function chatActivity(app: App, chats: string[]): ChatActivity[] {
   }).sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? ""));
 }
 
-export async function workDetail(app: App, id: string, userId: string) {
+/** `checked`: the caller made sure this person may read it whole (items/member-work.ts memberDetail: their own shared line with nothing hidden). */
+export async function workDetail(app: App, id: string, userId: string, checked = false) {
   const item = getItem(app, id);
-  if (item.userId !== userId) throw new HttpError(403, "不能查看他人的事项");
+  // The owner reads a shared line someone else keeps, and the items on it (items/people.ts).
+  if (item.userId !== userId && !checked && !(userId === OWNER && sharedRootOf(app, id))) throw new HttpError(403, "不能查看他人的事项");
   const allowed = accessibleSpaces(app, userId);
   if (allowed && !allowed.includes(item.spaceId)) throw new HttpError(403, `不能访问空间 ${item.spaceId}`);
   const ancestors = ancestorIds(app, id).reverse().map((a) => ({ id: a, title: one<{ title: string }>(app.db, "select title from items where id = ?", a)?.title ?? a }));
@@ -239,6 +251,8 @@ export async function workDetail(app: App, id: string, userId: string) {
     materials: await materialViews(app, id, userId),
     listen: c ? { id: c.id, status: c.status } : null,
     flow: f ? { ...f, waitingOn: f.stages.find((s) => s.id === f.current?.id)?.waitingOn ?? null } : null,
+    // A line in a shared space: who is on it and the items put on it (items/people.ts, items/shared-lines.ts).
+    ...(id === root ? linePeopleView(app, item, userId, null) : {}),
   };
 }
 
@@ -321,7 +335,10 @@ export function registerWorkRoutes(server: FastifyInstance, app: App, who: (req:
   server.get("/api/work/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     if (who(req) !== OWNER) return memberDetail(app, id, who(req));
-    return { ...(await workDetail(app, id, OWNER)), can: { edit: true, operate: true } };
+    const d = await workDetail(app, id, OWNER);
+    // On a shared line someone else keeps (items/people.ts): theirs to push; the owner reads it whole.
+    const whose = d.item.userId !== OWNER ? { mine: false, person: { id: d.item.userId, name: displayName(app, d.item.userId) } } : {};
+    return { ...d, ...whose, can: { edit: true, operate: true } };
   });
   // 进行中 / 观察中 / 结束 / 放弃 from the line's page (items/lifecycle.ts); ending with items open under it needs closeChildren.
   server.put("/api/work/:id/phase", async (req) => {
@@ -354,6 +371,51 @@ export function registerWorkRoutes(server: FastifyInstance, app: App, who: (req:
     const { refreshLine } = await import("../channels/listen-assist.ts");
     const r = await refreshLine(app, id, who(req));
     return { runId: r.id, status: r.status };
+  });
+  // A line's people (items/people.ts): its 主人 and the owner add and change them; each person changes their own and leaves.
+  const peopleLine = (req: FastifyRequest) => {
+    const line = getItem(app, (req.params as { id: string }).id);
+    const caller = who(req);
+    if (caller !== OWNER && line.userId !== caller && !seesLine(viewerOf(app, caller), line, isShared(app, line))) throw new HttpError(404, "工作线不存在");
+    return line;
+  };
+  const focusBody = z.object({ types: z.array(z.string().max(20)).max(12).optional(), words: z.array(z.string().max(20)).max(12).optional(), note: z.string().max(200).optional() });
+  server.post("/api/work/:id/people", async (req) => {
+    const line = peopleLine(req);
+    const b = body(z.object({ user: z.string().max(100).optional(), role: z.string().max(60).optional(), focus: focusBody.optional() }).strict(), req.body);
+    const target = b.user ?? who(req);
+    if (target !== who(req) && !managesLine(line, who(req))) throw new HttpError(403, "只有这条线的主人和本人能加别人");
+    return addPerson(app, line.id, target, { role: b.role, focus: b.focus }, who(req));
+  });
+  server.patch("/api/work/:id/people/:user", async (req) => {
+    const line = peopleLine(req);
+    const target = (req.params as { user: string }).user;
+    const b = body(z.object({ role: z.string().max(60).optional(), focus: focusBody.optional(), muted: z.boolean().optional() }).strict(), req.body);
+    if (target !== who(req) && !managesLine(line, who(req))) throw new HttpError(403, "只能改自己的角色和关注点");
+    if (b.muted !== undefined && target !== who(req)) throw new HttpError(403, "收不收这条线的变化由本人自己定");
+    return updatePerson(app, line.id, target, b);
+  });
+  server.delete("/api/work/:id/people/:user", async (req) => {
+    const line = peopleLine(req);
+    const target = (req.params as { user: string }).user;
+    if (target !== who(req) && !managesLine(line, who(req))) throw new HttpError(403, "只能自己退出");
+    if (!personOn(app, line.id, target)) throw new HttpError(404, "不在这条线上");
+    return { removed: removePerson(app, line.id, target, who(req)) };
+  });
+  // The owner hands a shared line to someone else on it (主人: who made it, until the owner says otherwise).
+  server.put("/api/work/:id/owner", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const b = body(z.object({ user: z.string().min(1).max(100) }).strict(), req.body);
+    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能换线的主人");
+    const before = getItem(app, id).userId;
+    const it = setLineOwner(app, id, b.user);
+    audit(app, who(req), "line.owner", id, { from: before, to: b.user });
+    return { id: it.id, userId: it.userId };
+  });
+  // 不是同一件事 (items/shared-lines.ts): an item put on a shared line goes back where it was, not put there again.
+  server.post("/api/line-joins/:id/undo", async (req) => {
+    const it = undoJoin(app, (req.params as { id: string }).id, who(req));
+    return { id: it.id, parentId: it.parentId, spaceId: it.spaceId };
   });
   server.post("/api/work/:id/next", async (req) => {
     const b = body(z.object({ text: z.string().trim().min(1).max(300), why: z.string().max(500).optional(), kind: z.enum(NEXT_KINDS).optional() }), req.body);

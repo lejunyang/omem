@@ -12,6 +12,8 @@ import { lineRoutine } from "./member-routine.ts";
 import { materialViews } from "./materials.ts";
 import { nextOf, type NextLite } from "./lines.ts";
 import { pendingView } from "./pending.ts";
+import { eligiblePeople, followedLines, isShared, joinableLine, linePeople, managesLine, mayFollow, sharedLine, sharedRootOf } from "./people.ts";
+import { joinsOf } from "./shared-lines.ts";
 import { getItem, isClosed, listItems, type Item } from "./store.ts";
 import { ancestorIds, descendantIds, lineLike, MAX_DEPTH, rootOf } from "./tree.ts";
 import { childrenOf, flowLite, type Child, type ItemLite, type Line } from "./work-http.ts";
@@ -42,22 +44,28 @@ export function viewerOf(app: App, userId: string): Viewer {
   return { userId, shared: new Set(access.range("items.view") ?? []), work: new Set(access.range("work.view") ?? []), own: new Set(access.range("items.view", true) ?? []) };
 }
 
-/** Whether this person sees this item under a line they see. */
-export function seesItem(v: Viewer, r: Pick<Row, "userId" | "spaceId" | "status">) {
+/**
+ * Whether this person sees this item under a line they see. Under a shared line (items/people.ts, `shared`)
+ * the items of everyone on it go by the same rule as the owner's.
+ */
+export function seesItem(v: Viewer, r: Pick<Row, "userId" | "spaceId" | "status">, shared = false) {
   if (r.userId === v.userId) return v.own.has(r.spaceId);
-  if (r.userId !== OWNER || !v.work.has(r.spaceId) || PRIVATE_STATUSES.includes(r.status)) return false;
+  if ((r.userId !== OWNER && !shared) || !v.work.has(r.spaceId) || PRIVATE_STATUSES.includes(r.status)) return false;
   return v.shared.has(r.spaceId);
 }
 
-/** Whether this person sees this top-level item as a line at all (its items are checked one by one). */
-export function seesLine(v: Viewer, item: Pick<Item, "userId" | "spaceId" | "status" | "parentId">) {
+/** Whether this person sees this top-level item as a line at all (its items are checked one by one); a shared line by whoever's it is. */
+export function seesLine(v: Viewer, item: Pick<Item, "userId" | "spaceId" | "status" | "parentId">, shared = false) {
   if (item.parentId) return false;
   if (item.userId === v.userId) return v.own.has(item.spaceId);
-  return item.userId === OWNER && v.work.has(item.spaceId) && !PRIVATE_STATUSES.includes(item.status);
+  return (item.userId === OWNER || shared) && v.work.has(item.spaceId) && !PRIVATE_STATUSES.includes(item.status);
 }
+/** Whether the top-level item with this id is a shared line. */
+const sharedId = (app: App, id: string) => !!sharedLine(app, id);
 
 /** Everything under a line, level by level, and which of it this person sees (an item under a hidden one is hidden). */
 export function visibleTree(app: App, v: Viewer, rootId: string) {
+  const shared = sharedId(app, rootId);
   const rows: Row[] = [];
   const visible = new Set<string>([rootId]);
   let level = [rootId];
@@ -68,7 +76,7 @@ export function visibleTree(app: App, v: Viewer, rootId: string) {
     for (const r of next) {
       seen.add(r.id);
       rows.push(r);
-      if (visible.has(r.parentId ?? "") && seesItem(v, r)) visible.add(r.id);
+      if (visible.has(r.parentId ?? "") && seesItem(v, r, shared)) visible.add(r.id);
     }
     level = next.map((r) => r.id);
   }
@@ -81,7 +89,7 @@ export function visibleBranchIds(app: App, item: Item, userId: string) {
   const root = item.parentId ? getItem(app, rootOf(app, item.id)) : item;
   if (!item.parentId && !lineLike(app, root)) return [item.id];
   const viewer = viewerOf(app, userId);
-  if (!seesLine(viewer, root)) throw new HttpError(404, "事项不存在");
+  if (!seesLine(viewer, root, sharedId(app, root.id))) throw new HttpError(404, "事项不存在");
   const tree = visibleTree(app, viewer, root.id);
   if (!tree.visible.has(item.id)) throw new HttpError(404, "事项不存在");
   const branch = new Set([item.id]);
@@ -98,7 +106,7 @@ export function scrubTargets(app: App, v: Viewer, targets: Record<string, RefTar
   for (const [ref, t] of Object.entries(targets)) {
     if (t.kind === "item") {
       const r = one<Row>(app.db, "select id, parent_id parentId, coalesce(user_id,'owner') userId, space_id spaceId, status from items where id = ?", t.id);
-      if (r && seesItem(v, r)) out[ref] = t;
+      if (r && seesItem(v, r, !!sharedRootOf(app, r.id))) out[ref] = t;
     } else if (canReadRun(app, v.userId, t.id)) out[ref] = t;
   }
   return Object.keys(out).length ? out : undefined;
@@ -138,6 +146,17 @@ const person = (app: App, id: string) => ({ id, name: displayName(app, id) });
 
 export type MemberLine = Line & { partial: boolean; mine: boolean; person: { id: string; name: string }; can: { edit: boolean; operate: boolean } };
 
+/**
+ * A shared line's word for the person reading it (items/people.ts): that it is shared and how many are on
+ * it, and, when they are on it, their role and the line's sentence on what is theirs (“你的部分”).
+ */
+export function sharedView(app: App, line: Pick<Item, "id" | "parentId" | "kind" | "spaceId">, userId: string) {
+  if (!isShared(app, line)) return {};
+  const people = linePeople(app, line.id);
+  const me = people.find((p) => p.userId === userId);
+  return { shared: true, people: people.length, ...(me ? { you: { role: me.role, part: me.part, partAt: me.partAt, focus: me.focus, owner: me.owner, muted: me.muted } } : {}) };
+}
+
 export function memberLineView(app: App, v: Viewer, item: Item): MemberLine {
   const tree = visibleTree(app, v, item.id);
   const ids = [...tree.visible];
@@ -159,6 +178,7 @@ export function memberLineView(app: App, v: Viewer, item: Item): MemberLine {
     ...(g ? { watch: { flaggedMetrics: g.flaggedMetrics, openProblems: g.openProblems, openItems: g.openItems } } : {}),
     partial: tree.partial, mine, person: person(app, item.userId),
     can: { edit: itemAccess(app, v.userId, item, "write"), operate: itemAccess(app, v.userId, item, "operate") },
+    ...sharedView(app, item, v.userId),
   };
 }
 
@@ -174,7 +194,7 @@ export function memberEnded(app: App, v: Viewer, opts: { before?: string; q?: st
   const q = opts.q?.trim().toLowerCase();
   const rows = [...own.items, ...owner.items.flatMap((e) => {
     const item = getItem(app, e.id);
-    if (!seesLine(v, item)) return [];
+    if (!seesLine(v, item, sharedId(app, item.id))) return [];
     if (!visibleTree(app, v, e.id).partial) return [e];
     // What the summary or the reason says is not theirs to read, nor to find by.
     if (q && !`${item.title}\n${item.detail}`.toLowerCase().includes(q)) return [];
@@ -191,7 +211,10 @@ export async function memberOverview(app: App, userId: string) {
       and i.space_id in (select value from json_each(?)) and ${IS_LINE} order by i.updated_at desc limit 200`, JSON.stringify([...v.work])).map((r) => getItem(app, r.id)) : [];
   const ownLineIds = new Set(all<{ id: string }>(app.db, `select i.id from items i where i.id in (select value from json_each(?)) and ${IS_LINE}`, JSON.stringify(ownTop.map((i) => i.id))).map((r) => r.id));
   const lite = (i: Item): ItemLite => ({ id: i.id, title: i.title, kind: i.kind, status: i.status, dueAt: i.dueAt, remindAt: i.remindAt, waitingOn: i.waitingOn, spaceId: i.spaceId, updatedAt: i.updatedAt });
-  const lines = [...ownTop.filter((i) => ownLineIds.has(i.id)), ...ownerTop.filter((i) => seesLine(v, i))]
+  // Shared lines they are on that someone else (not the owner, listed above) keeps (items/people.ts).
+  const listed = new Set([...ownTop.map((i) => i.id), ...ownerTop.map((i) => i.id)]);
+  const followed = followedLines(app, userId).filter((id) => !listed.has(id)).map((id) => getItem(app, id)).filter((i) => seesLine(v, i, true));
+  const lines = [...ownTop.filter((i) => ownLineIds.has(i.id)), ...ownerTop.filter((i) => seesLine(v, i, sharedId(app, i.id))), ...followed]
     .sort((a, b) => Number(b.kind === "line") - Number(a.kind === "line") || b.updatedAt.localeCompare(a.updatedAt))
     .map((i) => memberLineView(app, v, i));
   const loose = ownTop.filter((i) => !ownLineIds.has(i.id)).map(lite);
@@ -212,7 +235,7 @@ export async function memberDetail(app: App, id: string, userId: string) {
   const item = one(app.db, "select 1 from items where id = ?", id) ? getItem(app, id) : null;
   if (!item) throw new HttpError(404, "工作线不存在");
   const root = getItem(app, rootOf(app, id));
-  if (!seesLine(v, root)) throw new HttpError(404, "工作线不存在");
+  if (!seesLine(v, root, sharedId(app, root.id))) throw new HttpError(404, "工作线不存在");
   const tree = visibleTree(app, v, root.id);
   if (!tree.visible.has(id)) throw new HttpError(404, "工作线不存在");
   const can = { edit: itemAccess(app, userId, item, "write"), operate: itemAccess(app, userId, item, "operate") };
@@ -220,7 +243,7 @@ export async function memberDetail(app: App, id: string, userId: string) {
   // Their own line with nothing of anyone else under it: the owner's page as it is, for them.
   if (root.userId === userId && !tree.partial) {
     const { workDetail } = await import("./work-http.ts");
-    return { ...(await workDetail(app, id, userId)), partial: false, mine: true, person: who, can };
+    return { ...(await workDetail(app, id, userId, true)), partial: false, mine: item.userId === userId, person: who, can };
   }
   // The part of the tree under this item, and whether any of it is hidden.
   const under = new Set<string>();
@@ -253,6 +276,34 @@ export async function memberDetail(app: App, id: string, userId: string) {
     listen: null,
     flow: f ? { ...f, waitingOn: f.stages.find((s) => s.id === f.current?.id)?.waitingOn ?? null } : null,
     partial, mine: item.userId === userId, person: who, can,
+    ...(id === root.id ? linePeopleView(app, root, userId, tree.visible) : {}),
+  };
+}
+
+/**
+ * A line's people on its page (items/people.ts), for whoever reads it: who is on it with their role and
+ * focus, what the reader may do about them, and the items put on it (items/shared-lines.ts) — one only noted
+ * as someone's too (not under the line) shows its title only to its person; the others read that they follow it.
+ * `visible`: the items under the line the reader sees (null: all of them).
+ */
+export function linePeopleView(app: App, line: Item, userId: string, visible: Set<string> | null) {
+  if (!joinableLine(app, line)) return {};
+  const manage = managesLine(line, userId);
+  const people = linePeople(app, line.id);
+  const on = people.some((p) => p.userId === userId);
+  const joins = joinsOf(app, { lineId: line.id }).flatMap((j) => {
+    const own = j.userId === userId || userId === OWNER;
+    if (j.mode !== "linked" && visible && !visible.has(j.itemId)) return [];
+    const title = own || j.mode !== "linked" ? one<{ title: string }>(app.db, "select title from items where id = ?", j.itemId)?.title ?? null : null;
+    return [{ id: j.id, itemId: own || j.mode !== "linked" ? j.itemId : null, userId: j.userId, name: displayName(app, j.userId), mode: j.mode, basis: j.basis, auto: j.auto, at: j.at, title, mine: own }];
+  });
+  return {
+    people: {
+      list: people.map((p) => ({ ...p, ...(p.userId === userId || userId === OWNER ? {} : { part: null, partAt: null }) })),
+      can: { manage, join: !on && userId !== line.userId && mayFollow(app, userId, line), owner: userId === OWNER },
+      eligible: manage ? eligiblePeople(app, line) : [],
+      joins,
+    },
   };
 }
 
@@ -267,7 +318,7 @@ export function changeFilter(app: App, v: Viewer) {
     if (!root) { root = rootOf(app, itemId); roots.set(itemId, root); }
     if (!trees.has(root)) {
       const r = one(app.db, "select 1 from items where id = ?", root) ? getItem(app, root) : null;
-      trees.set(root, r && seesLine(v, r) ? visibleTree(app, v, root).visible : null);
+      trees.set(root, r && seesLine(v, r, sharedId(app, root)) ? visibleTree(app, v, root).visible : null);
     }
     return !!trees.get(root)?.has(itemId);
   };

@@ -396,6 +396,13 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "PUT /api/item-next/:id": "self",
   "PUT /api/item-changes/:id/noise": "self",
   "POST /api/work/:id/next": cap("items.edit", "item:p.id"),
+  // A shared line's people (items/people.ts): whoever reads the line; the handlers check who may do what.
+  "POST /api/work/:id/people": cap("work.view", "list"),
+  "PATCH /api/work/:id/people/:user": cap("work.view", "list"),
+  "DELETE /api/work/:id/people/:user": cap("work.view", "list"),
+  "PUT /api/work/:id/owner": "owner",
+  // 不是同一件事 on an item put on a shared line (items/shared-lines.ts): its person; the handler checks.
+  "POST /api/line-joins/:id/undo": "self",
   // “今天” as it reads for the person, and the routine work on their own lines (items/member-routine.ts).
   "GET /api/work/today": "self",
   "GET /api/work/routine": "self",

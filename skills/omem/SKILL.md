@@ -78,6 +78,7 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `curate` | 空间与材料治理：建空间、接仓库、空间关联、关注程度与标注、材料归档 | 同上 |
 | `memory` | 查、写、更正、撤回记忆，记忆目录 | [references/memory.md](references/memory.md) |
 | `track` | 事项与需求：待办、提醒、等待回复，需求树，跨空间进展提案 | [references/items.md](references/items.md) |
+| `lines` | 共同的线的跟进人：谁在跟、各自的角色和关注点 | 同上 |
 | `flow` | 流程：一件事的阶段和关卡 | [references/flows.md](references/flows.md) |
 | `study` | 研究：提方向、逐个试验、读记录、归并发现、在对话里改写发现或标已改好、把发现交给改、结束方向、登记范围内推送；study_push 仅宿主按授权临时授予 | [references/flows.md](references/flows.md) |
 | `notifications` | 事项通知排查：关联修复、通知检查与重发、忽略规则 | 同上 |
