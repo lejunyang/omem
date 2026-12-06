@@ -391,14 +391,14 @@ const toNote = (r: NoteRow): SourceNote => ({
  */
 export function addSourceNote(app: App, n: { sourceId: string; lineStart?: number | null; lineEnd?: number | null; quote?: string | null; kind: NoteKind; note: string; ref?: string | null; by: "owner" | "member" | "agent"; runId?: string | null }) {
   const src = one<{ text: string }>(app.db, "select text from sources where id = ?", n.sourceId);
-  if (!src) throw new HttpError(404, `原件不存在：${n.sourceId}`);
+  if (!src) throw new HttpError(404, `材料不存在：${n.sourceId}`);
   let start = n.lineStart ?? null;
   let end = n.lineEnd ?? start;
   if (n.quote?.trim()) {
     const q = n.quote.replace(/\s+/g, " ").trim();
     const lines = src.text.split("\n");
     const at = lineOfQuote(lines, q, start ?? 1);
-    if (!at) throw new HttpError(400, `quote 在原件里找不到：“${truncate(q, 40)}”。照原文抄一段（可以只抄开头）或改用 from/to 行号`);
+    if (!at) throw new HttpError(400, `quote 在材料里找不到：“${truncate(q, 40)}”。照原文抄一段（可以只抄开头）或改用 from/to 行号`);
     start = at;
     end = Math.max(at + lineSpan(lines, at, q) - 1, n.lineEnd && n.lineStart === at ? n.lineEnd : at);
   }

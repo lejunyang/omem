@@ -50,7 +50,7 @@ describe("the same document captured by its docx link and as a knowledge-base pa
     expect(getSource(app, docx).id).toBe(wiki);
     expect(readSource(app, docx, 2, 2).text).toBe("退款按已发货行计算。");
     const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" };
-    expect((await callTool(ctx, "read_source", { source: `src:${docx}#L2` })).text).toContain(`原件 ${wiki}`);
+    expect((await callTool(ctx, "read_source", { source: `src:${docx}#L2` })).text).toContain(`材料 ${wiki}`);
     expect(one<{ source_refs: string }>(app.db, "select source_refs from memories where id = ?", mem.id)!.source_refs).toContain(docx);
     app.config.webUrl = "https://omem.example.com";
     const share = prepareShare(app, { refs: [{ ref: `src:${docx}#L2-L3`, label: "退款方案" }] });

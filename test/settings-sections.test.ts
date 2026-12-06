@@ -29,7 +29,7 @@ it("projects sections, rejects mixed writes atomically and audits changed keys w
   app.config.notify.outlets.other = [];
   const server = await startServer(app, { port: 0, quiet: true });
   try {
-    createUser(app, { id: "reader", name: "读者", role: "observer" });
+    createUser(app, { id: "reader", name: "用户", role: "observer" });
     const headers = { authorization: "Bearer " + createApiToken(app, "reader") };
     const get = (url: string) => server.inject({ url, headers });
     const put = (payload: object) => server.inject({ method: "PUT", url: "/api/settings", headers, payload });
@@ -123,7 +123,7 @@ it("成员读插件列表、详情和改图标都能渲染权限，服务命令�
   await loadPlugins(app, [{ dir: root, source: "data" }]);
   const server = await startServer(app, { port: 0, quiet: true });
   try {
-    createUser(app, { id: "reader", name: "读者", role: "observer" });
+    createUser(app, { id: "reader", name: "用户", role: "observer" });
     const headers = { authorization: "Bearer " + createApiToken(app, "reader") };
     const grant = app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('reader',?,'global','','allow','0','owner')");
     grant.run("settings.ai.view");

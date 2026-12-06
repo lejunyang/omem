@@ -27,8 +27,8 @@ export const GLOBAL_PERMS = {
   "tools.external": "在自己的电脑上用 omem 工具（omem tool、omem mcp 连远程地址）",
 } as const;
 export const SPACE_PERMS = {
-  "space.read": "检索，读原件、Wiki、记忆、事项",
-  "source.write": "导入、移动、定级、标注原件",
+  "space.read": "检索，读材料、Wiki、记忆、事项",
+  "source.write": "导入、移动、定级、标注材料",
   "memory.write": "写记忆和事项",
   "wiki.write": "写页面、整理 Wiki",
   "capture.route": "把聊天和文档的采集指到这个空间",
@@ -59,7 +59,7 @@ export const BUILTIN_ROLES: Role[] = [
   { id: "viewer", name: "访客", scope: "global", builtin: true, description: "只读被加入的空间，可以提问", permissions: ["tools.external"] },
   { id: "observer", name: "网页只读观察者", scope: "global", builtin: true, description: "阅读获准空间的工作并提问", permissions: ["tools.external"] },
   { id: "reader", name: "只读", scope: "space", builtin: true, description: "检索和阅读", permissions: ["space.read"] },
-  { id: "contributor", name: "贡献者", scope: "space", builtin: true, description: "只读 + 导入原件、写记忆和事项", permissions: ["space.read", "source.write", "memory.write"] },
+  { id: "contributor", name: "贡献者", scope: "space", builtin: true, description: "只读 + 导入材料、写记忆和事项", permissions: ["space.read", "source.write", "memory.write"] },
   { id: "editor", name: "编辑", scope: "space", builtin: true, description: "贡献者 + 写 Wiki、采集进来、看别人的运行", permissions: ["space.read", "source.write", "memory.write", "wiki.write", "capture.route", "runs.read"] },
   { id: "manager", name: "管理", scope: "space", builtin: true, description: "编辑 + 成员和空间设置", permissions: [...SPACE_LIST] },
 ];

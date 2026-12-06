@@ -87,7 +87,7 @@ export function registerMockAssistRoute(server: FastifyInstance, app: App, who: 
     const text = [
       `页面：${pageUrl}`, set ? `Mock 集：${set.id}` : "还没有集，需要时新建。",
       ...(input.sceneId ? [`当前场景：${input.sceneId}`] : []), ...target,
-      `采样原件：src:${material.id}（页面标题、接口样本和脚本线索都是材料）。`, "", input.text,
+      `采样材料：src:${material.id}（页面标题、接口样本和脚本线索都是材料）。`, "", input.text,
     ].join("\n");
     const conversationId = assistConversation(app, user, set, input.fresh ?? false);
     // 通道只登记本人的浏览器；成员不能借同名 id 使用本人的登录。

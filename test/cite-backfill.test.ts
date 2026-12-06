@@ -132,7 +132,7 @@ describe("backfilling citation anchors", () => {
     // One finding whose reviewer read the copy (the run's events say where it was), one that names its file, one with nothing to go on.
     const viaEvents = finding(`src:${copy}#L2-L3`, "shop-api");
     addRunEvent(app, viaEvents.runId, "tool", { type: "tool", id: "t1", title: "Tool: omem/read_source", status: "completed",
-      output: `原件 ${copy} · ${space}:refund.ts · code · 共 4 行 · 更新于 2026-01-02\n代码来自：交办 ${code.id} 工作区里的改动\n引用格式：[refund.ts:1-4](src:${copy}#L1-L4)\n\n    1│export function refund(order) {` });
+      output: `材料 ${copy} · ${space}:refund.ts · code · 共 4 行 · 更新于 2026-01-02\n代码来自：交办 ${code.id} 工作区里的改动\n引用格式：[refund.ts:1-4](src:${copy}#L1-L4)\n\n    1│export function refund(order) {` });
     const viaFile = finding(`src:${pay}#L2-L2`, "shop-api", { file: "pay.ts" });
     const nothing = finding(`src:s0nothinghere00#L1-L2`, "shop-api");
     for (const f of [viaEvents, viaFile, nothing]) {
@@ -149,7 +149,7 @@ describe("backfilling citation anchors", () => {
     sh(root, "checkout", "-q", "-");
     const writer = createRun(app, { kind: "agent", spaceId: "shop-api", title: "写方案", input: {} });
     addRunEvent(app, writer.id, "tool", { type: "tool", id: "t2", title: "Tool: omem/read_source", status: "completed",
-      output: `原件 s0brcopy00000000 · br-shop-api-feat-refund-note-1a2b3c:note.ts · code · 共 2 行 · 更新于 2026-01-03\n代码来自：分支 feat/refund-note 的提交 ${branchHead.slice(0, 8)}（2026-01-03），相对 origin/main 改过的文件；其余文件按 shop-api\n\n    1│// 退款备注` });
+      output: `材料 s0brcopy00000000 · br-shop-api-feat-refund-note-1a2b3c:note.ts · code · 共 2 行 · 更新于 2026-01-03\n代码来自：分支 feat/refund-note 的提交 ${branchHead.slice(0, 8)}（2026-01-03），相对 origin/main 改过的文件；其余文件按 shop-api\n\n    1│// 退款备注` });
     run(app.db, "insert into designs(id, space_id, title, origin, status, revision, body, created_at, updated_at) values('dg-note', 'shop-api', '退款备注', 'owner', 'draft', 1, '{}', '2026-01-03', '2026-01-03')");
     run(app.db, "insert into design_revisions(design_id, revision, body, run_id, at) values('dg-note', 1, ?, ?, '2026-01-03T12:00:00Z')",
       JSON.stringify({ summary: "备注取订单上的字段，见 [备注](src:s0brcopy00000000#L2-L2)" }), writer.id);
@@ -163,13 +163,13 @@ describe("backfilling citation anchors", () => {
     expect(holderAnchors(app, nothing.holder)).toEqual([]);
 
     const cited = await read({ source: copy, as_cited: viaEvents.holder, from: 2, to: 3 });
-    expect(cited).toContain("原件已删");
+    expect(cited).toContain("材料已删");
     expect(cited).toContain("    2│  if (!order.paid) return 0;");
-    expect(citeText(app, viaEvents.holder, `[退款](src:${copy}#L2-L3)`)).toContain("（原件已删）");
+    expect(citeText(app, viaEvents.holder, `[退款](src:${copy}#L2-L3)`)).toContain("（材料已删）");
 
     expect(r.kinds.finding).toMatchObject({ dead: 3, repaired: 2, unrecoverable: 1 });
     expect(r.repairedVia).toMatchObject({ "运行记录+reviewed_head": 1, "评审意见的文件+reviewed_head": 1 });
-    expect(r.unrecoverable).toEqual([expect.objectContaining({ holder: nothing.holder, sourceId: "s0nothinghere00", lines: [1, 2], reason: expect.stringContaining("找不到这个原件当时是哪个文件") })]);
+    expect(r.unrecoverable).toEqual([expect.objectContaining({ holder: nothing.holder, sourceId: "s0nothinghere00", lines: [1, 2], reason: expect.stringContaining("找不到这个材料当时是哪个文件") })]);
 
     const server = await startServer(app, { port: 0, quiet: true });
     try {

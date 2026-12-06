@@ -81,7 +81,7 @@ const others = (list: Shot[] | undefined) => (list ?? []).filter((a) => a.kind !
 const when = (s: Stage) => s.doneAt ? `${fmtTime(s.doneAt)} 完成` : s.enteredAt ? `${relTime(s.enteredAt)}开始` : "";
 const dot = (s: Stage) => s.state === "done" ? "ok" : ownerTurn(s) || s.state === "blocked" ? "warn" : s.state === "doing" ? "accent" : "quiet";
 const sources = computed(() => (detail.value?.materials ?? []).filter((m) => !m.missing));
-const refLabel = (r: string, i: number) => r.startsWith("src:") ? `原件 ${i + 1}` : r.startsWith("code-work:") ? "编码交办" : `${evidenceWord(r)} ${i + 1}`;
+const refLabel = (r: string, i: number) => r.startsWith("src:") ? `材料 ${i + 1}` : r.startsWith("code-work:") ? "编码交办" : `${evidenceWord(r)} ${i + 1}`;
 /** A reference opens something only when it is a citation, a run, a plan or an item; the rest is text. */
 const opens = (r: string) => !!refAction(r) || !!evidenceLink(r);
 

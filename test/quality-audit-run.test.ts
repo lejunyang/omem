@@ -59,12 +59,12 @@ async function audit(mode: string, fix: "wrong" | "off" = "wrong") {
 
 it("audits an ingest page through ACP and hands a cite finding back to a checked writer", async () => {
   const { done, row, writer } = await audit("cite");
-  expect(row).toMatchObject({ verdict: "wrong", pipeline: "ingest", writerRun: writer.id, findings: [expect.objectContaining({ kind: "cite", problem: "说没有转写，原件里有转写" })] });
+  expect(row).toMatchObject({ verdict: "wrong", pipeline: "ingest", writerRun: writer.id, findings: [expect.objectContaining({ kind: "cite", problem: "说没有转写，材料里有转写" })] });
   expect(row.fixRun).toBeTruthy();
   const fix = getRun(app, row.fixRun!);
   expect(fix).toMatchObject({ kind: "wiki-write", status: "queued" });
-  expect(JSON.stringify(fix.input)).toContain("说没有转写，原件里有转写");
-  expect(String(fix.input.instructions).split("说没有转写，原件里有转写")).toHaveLength(2);
+  expect(JSON.stringify(fix.input)).toContain("说没有转写，材料里有转写");
+  expect(String(fix.input.instructions).split("说没有转写，材料里有转写")).toHaveLength(2);
   expect(done.output).toMatchObject({ audited: 1, wrong: 1, fixing: 1 });
   expect(one<{ link: string }>(app.db, "select link from notifications where json_extract(context, '$.runId') = ?", done.id)?.link).toBe("#/quality");
 }, 120000);
@@ -137,7 +137,7 @@ it("exposes owner routes, settings round trips, page titles and a validated read
   expect(ROUTE_RULES["POST /api/quality/audit"]).toBe("owner");
   expect(registeredRoutes.has("GET /api/quality")).toBe(true);
   expect(registeredRoutes.has("POST /api/quality/audit")).toBe(true);
-  const member = createUser(app, { id: "audit-reader", name: "示例读者" });
+  const member = createUser(app, { id: "audit-reader", name: "示例用户" });
   addMember(app, "project", member.id, "reader");
   const headers = { authorization: `Bearer ${createApiToken(app, member.id, "抽检权限测试")}` };
   expect((await server.inject({ method: "GET", url: "/api/quality", headers })).statusCode).toBe(403);
@@ -176,7 +176,7 @@ it("audits levels in the page audit's run via ACP, offers owner suggestions, and
   const done = await waitForRun(app, task.id);
   expect(done.status, done.error ?? "").toBe("done");
   expect(done.output).toMatchObject({ audited: 1, levels: { audited: 2, wrong: 2, unchecked: 0 } });
-  expect(done.output.summary).toContain("定级：抽了 2 个，2 个不对（见原件 → 待复核）");
+  expect(done.output.summary).toContain("定级：抽了 2 个，2 个不对（见材料 → 待复核）");
   expect(one<{ body: string }>(app.db, "select body from notifications where json_extract(context, '$.runId') = ?", task.id)?.body).toContain("定级：抽了 2 个，2 个不对");
   const rows = qualityOverview(app).recent.filter((r) => r.category === "level");
   expect(rows).toHaveLength(2);

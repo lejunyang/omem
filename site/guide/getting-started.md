@@ -100,7 +100,7 @@ omem service enable       # 设置开机自启（macOS LaunchAgent / Linux syste
 
 | 路径 | 存放内容 |
 | --- | --- |
-| `config.json` / `omem.db` | 配置文件 / SQLite 数据库（原件切块、FTS 索引、向量、记忆、事项、运行记录） |
+| `config.json` / `omem.db` | 配置文件 / SQLite 数据库（材料切块、FTS 索引、向量、记忆、事项、运行记录） |
 | `library/` | 知识库 Git 仓库（各空间的 Wiki Markdown 页面、自定义 Agent 档案 `_agents/`、技能 `_skills/`） |
 | `files/` / `repos/` | 导入与采集的原始附件 / 克隆的 Git 仓库 |
 | `runs/` / `workspaces/` | 交办编码的补丁记录 / 复用的 Git worktree 工作区（保留 `node_modules` 免重复装依赖） |

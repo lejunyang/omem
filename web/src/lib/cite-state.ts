@@ -33,8 +33,8 @@ export function citeCommit(version: string | null | undefined): string | null {
 /** The status line at the top of the drawer, or null when the passage is where it was. */
 export function citeNotice(c: CiteView): { tone: "info" | "warn" | "danger"; text: string } | null {
   if (c.state === "moved" && c.current?.[0] && c.current[1]) return { tone: "info", text: `位置已更新：原 ${range(c.lines[0], c.lines[1])}，现 ${range(c.current[0], c.current[1])}` };
-  if (c.state === "changed") return c.class === "record" ? { tone: "warn", text: "原件已改" } : { tone: "warn", text: "原件已改，等复查" };
-  if (c.state === "gone") return { tone: "danger", text: "原件已删" };
+  if (c.state === "changed") return c.class === "record" ? { tone: "warn", text: "材料已改" } : { tone: "warn", text: "材料已改，等复查" };
+  if (c.state === "gone") return { tone: "danger", text: "材料已删" };
   return null;
 }
 
@@ -50,8 +50,8 @@ export type CiteCounts = { moved: number; changed: number; gone: number };
 /** The mark's tooltip, or null when nothing a reader should look at (only moved citations are followed silently). */
 export function citeMarkTitle(c: CiteCounts | null | undefined): string | null {
   if (!c || c.changed + c.gone === 0) return null;
-  const parts = [c.changed ? `${c.changed} 处原件已改` : "", c.gone ? `${c.gone} 处原件已删` : "", c.moved ? `${c.moved} 处只是挪了位置` : ""].filter(Boolean);
-  return `引用的原件变了：${parts.join("，")}`;
+  const parts = [c.changed ? `${c.changed} 处材料已改` : "", c.gone ? `${c.gone} 处材料已删` : "", c.moved ? `${c.moved} 处只是挪了位置` : ""].filter(Boolean);
+  return `引用的材料变了：${parts.join("，")}`;
 }
 
 /** One of a material's citations that is not where it was (`GET /api/cite-anchors?holder=`, src/sources/cite-anchors.ts `holderCiteList`). */
@@ -73,8 +73,8 @@ export function citeRow(c: CiteListed): { name: string; lines: string; tone: "in
   const name = c.title || c.uri?.split(/[\/]/).pop() || c.sourceId;
   const cited = range(c.lines[0], c.lines[1]);
   if (c.state === "moved" && c.current) return { name, lines: `${cited} → ${range(c.current[0], c.current[1])}`, tone: "info" };
-  if (c.state === "changed") return { name, lines: `${cited} · 原件已改`, tone: "warn" };
-  return { name, lines: `${cited} · 原件已删`, tone: "danger" };
+  if (c.state === "changed") return { name, lines: `${cited} · 材料已改`, tone: "warn" };
+  return { name, lines: `${cited} · 材料已删`, tone: "danger" };
 }
 
 /** The popover's order: what a reader should look at (changed, gone) before what only moved. */

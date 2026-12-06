@@ -512,7 +512,7 @@ export const peerCommands: Record<string, Command> = {
     },
   },
   "lark-docs-refresh": {
-    description: "重新读取已保存的飞书文档（下载图片、画板等素材，导入链接的文档），在后台运行，完成后发通知；metadataOnly 只更新中文知识库和目录（同时写进知识库目录树），unchecked 只挑从没读过目录位置的文档，ids 可限于指定原件；stop: true 在当前这篇读完后停下",
+    description: "重新读取已保存的飞书文档（下载图片、画板等素材，导入链接的文档），在后台运行，完成后发通知；metadataOnly 只更新中文知识库和目录（同时写进知识库目录树），unchecked 只挑从没读过目录位置的文档，ids 可限于指定材料；stop: true 在当前这篇读完后停下",
     schema: z.object({ space: z.string().max(64).optional(), limit: z.number().int().min(1).max(10_000).optional(), metadataOnly: z.boolean().default(false), unchecked: z.boolean().optional(), ids: z.array(id).min(1).max(100).optional(), stop: z.boolean().optional() }),
     run: async (app, a) => {
       const { refreshInBackground } = await import("../channels/lark-docs.ts");
@@ -525,7 +525,7 @@ export const peerCommands: Record<string, Command> = {
     run: async (app, a) => (await import("../wiki/store.ts")).restoreAliases(app, a.space, { dryRun: a.dryRun }),
   },
   "sources-merge-duplicates": {
-    description: "合并同一篇飞书文档的 /docx/ 与 /wiki/ 两份原件（同一空间）：默认只列出（dryRun），dryRun: false 才合并；docx 那份变成别名，标注、关注程度和引用移到知识库那份，旧 id 的引用照常可读",
+    description: "合并同一篇飞书文档的 /docx/ 与 /wiki/ 两份材料（同一空间）：默认只列出（dryRun），dryRun: false 才合并；docx 那份变成别名，标注、关注程度和引用移到知识库那份，旧 id 的引用照常可读",
     schema: z.object({ space: z.string().max(64).optional(), dryRun: z.boolean().default(true), limit: z.number().int().min(1).max(10_000).optional() }),
     run: async (app, a) => (await import("../sources/duplicates.ts")).mergeDuplicateDocs(app, a),
   },
@@ -603,7 +603,7 @@ export const peerCommands: Record<string, Command> = {
     },
   },
   "lark-doc-import": {
-    description: "立即读取一篇飞书文档成原件（含素材和链接的文档），返回结果；不交给整理，除非 ingest",
+    description: "立即读取一篇飞书文档成材料（含素材和链接的文档），返回结果；不交给整理，除非 ingest",
     schema: z.object({ url: z.string().url(), space: z.string().max(64).default("personal"), depth: z.number().int().min(0).max(5).optional(), force: z.boolean().default(true), ingest: z.boolean().default(false) }),
     run: async (app, a) => {
       if (!/feishu\.cn|larksuite\.com|larkoffice\.com/.test(a.url)) throw new Error("需要飞书文档链接");
@@ -669,7 +669,7 @@ export const peerCommands: Record<string, Command> = {
     },
   },
   "source-levels": {
-    description: "原件按关注程度（重点 / 一般 / 仅检索 / 忽略）的数量，space 可限定空间",
+    description: "材料按关注程度（重点 / 一般 / 仅检索 / 忽略）的数量，space 可限定空间",
     schema: z.object({ space: z.string().max(200).optional() }),
     run: async (app, a) => (await import("../sources/attention.ts")).levelCounts(app, null, a.space),
   },
@@ -745,7 +745,7 @@ export const peerCommands: Record<string, Command> = {
     },
   },
   search: {
-    description: "只读：用 Agent 的 search 工具同一套检索（本人身份）查一个问题，返回命中的原件 id、标题、uri、类型、空间、分数和工具会给出的片段；space 缺省为所有空间",
+    description: "只读：用 Agent 的 search 工具同一套检索（本人身份）查一个问题，返回命中的材料 id、标题、uri、类型、空间、分数和工具会给出的片段；space 缺省为所有空间",
     schema: z.object({ query: z.string().min(1).max(500), space: z.string().max(200).optional(), limit: z.number().int().min(1).max(30).default(12) }),
     run: async (app, a) => (await import("./peer-inspect.ts")).searchPreview(app, a),
   },

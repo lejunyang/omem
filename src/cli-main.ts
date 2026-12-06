@@ -284,7 +284,7 @@ peer
   .option("-y, --yes", "不询问：没给 --only 时拉全部")
   .option("--overwrite", "替换本地业务数据、文件与托管仓库并备份（总是完整拉取）；本机配置、密钥、令牌和采集游标保留")
   .option("--dry-run", "只统计合并结果，不写入（附件只数缺多少）")
-  .option("--full", "拉完整的数据库；默认从同一台机器再次拉取时，原件和运行事件只取上次成功之后变过的")
+  .option("--full", "拉完整的数据库；默认从同一台机器再次拉取时，材料和运行事件只取上次成功之后变过的")
   .option("--prefer-remote", "知识库的页面两边都改过时用对方的版本，本机的另存为同名 .local.md（给别的设备做备份的目录用；默认保留本机的）")
   .action(async (host: string, o) => {
     if (o.overwrite && o.dryRun) throw new Error("--overwrite 不能与 --dry-run 同时使用；预览合并时只加 --dry-run。");
@@ -308,7 +308,7 @@ peer
         } catch { /* an older device, or no scan yet */ }
       }
       const size = (n?: number) => (n ? `，对方约 ${n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`}` : "");
-      console.error(`数据库（原件、记忆、事项、会话、运行记录…）总会拉取并合并${size(sizes["omem.db"])}；其中的搜索索引和代码大纲不传，在本机重建。`);
+      console.error(`数据库（材料、记忆、事项、会话、运行记录…）总会拉取并合并${size(sizes["omem.db"])}；其中的搜索索引和代码大纲不传，在本机重建。`);
       parts = await checkbox({
         message: "另外拉哪些？",
         choices: PULL_PARTS.map((p) => ({ value: p, name: PULL_PART_LABELS[p] + size(sizes[p]), checked: p !== "runs" })),
@@ -329,7 +329,7 @@ peer
     const sinceKey = `pull_since:${host}`;
     const last = !o.overwrite && !o.full ? (one(target.db, "select value from kv where key = ?", sinceKey) as { value: string } | undefined)?.value : undefined;
     const since = last && !Number.isNaN(Date.parse(last)) ? new Date(Date.parse(last) - 3600_000).toISOString() : undefined;
-    if (since) log(`上次从 ${host} 拉取成功是 ${new Date(last!).toLocaleString("zh-CN", { hour12: false })}：原件和运行事件只取那之后变过的（--full 拉完整的）。`);
+    if (since) log(`上次从 ${host} 拉取成功是 ${new Date(last!).toLocaleString("zh-CN", { hour12: false })}：材料和运行事件只取那之后变过的（--full 拉完整的）。`);
     const fetchOpts = {
       selection: { parts: o.overwrite ? [...PULL_PARTS] : parts, strip: !o.overwrite, ...(since ? { since } : {}) },
       log,
@@ -353,14 +353,14 @@ peer
         });
         if (!response.ok) throw new Error(`数据已合并，但服务未同步上报授权（HTTP ${response.status}）：重启服务后再继续使用内容上报。`);
       }
-      const names: Record<string, string> = { spaces: "空间", sources: "原件", memories: "记忆", memory_folders: "记忆目录", items: "事项", item_events: "事项时间线", conversations: "会话", messages: "消息", runs: "运行", run_events: "运行事件", cards: "卡片", card_reviews: "复习记录", notifications: "通知", files: "原件文件" };
+      const names: Record<string, string> = { spaces: "空间", sources: "材料", memories: "记忆", memory_folders: "记忆目录", items: "事项", item_events: "事项时间线", conversations: "会话", messages: "消息", runs: "运行", run_events: "运行事件", cards: "卡片", card_reviews: "复习记录", notifications: "通知", files: "材料文件" };
       for (const [k, v] of Object.entries(r))
         if (k !== "wiki" && "added" in v && (v.added || v.updated)) console.log(`${(names[k] ?? k).padEnd(8)} 新增 ${v.added}${v.updated ? `，更新 ${v.updated}` : ""}${v.kept ? `，保留本地 ${v.kept}` : ""}`);
       if (r.wiki?.conflicts.length) console.log(`知识库冲突 ${r.wiki.conflicts.length} 处：${o.preferRemote ? "用了对方的版本，本机的存为同名 .local.md" : "保留本地版本，远端版本存为同名 .remote.md"}：\n  ${r.wiki.conflicts.join("\n  ")}`);
       // What the next pull from here starts from: when this snapshot was taken, by the other side's clock.
       const taken = readPullManifest(fetched.dbDir)?.takenAt;
       if (!o.dryRun && taken) run(target.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", sinceKey, taken);
-      console.log(o.dryRun ? "（预览，未写入）" : `合并完成（${target.home}）。新原件的向量会由服务在后台补齐。`);
+      console.log(o.dryRun ? "（预览，未写入）" : `合并完成（${target.home}）。新材料的向量会由服务在后台补齐。`);
     } finally {
       cleanupFetched(fetched);
     }
@@ -719,7 +719,7 @@ lark
   });
 lark
   .command("docs-dedupe")
-  .description("合并同一篇飞书文档的 /docx/ 与 /wiki/ 两份原件：默认只列出，--apply 才合并（旧 id 保留为别名，引用照常可读）")
+  .description("合并同一篇飞书文档的 /docx/ 与 /wiki/ 两份材料：默认只列出，--apply 才合并（旧 id 保留为别名，引用照常可读）")
   .option("--space <id>", "只处理这个空间")
   .option("--apply", "真的合并")
   .action(async (o) => {
@@ -773,7 +773,7 @@ async function pickChats(app: App, ids: string[], o: { all?: boolean; name?: str
 }
 lark
   .command("backfill [chatIds...]")
-  .description("回溯飞书会话的历史消息：服务每次采集推进几页，按月存成历史原件（图片和附件随消息下载）")
+  .description("回溯飞书会话的历史消息：服务每次采集推进几页，按月存成历史材料（图片和附件随消息下载）")
   .option("--name <text>", "名字包含这段文字的会话")
   .option("--kind <kind>", "这类会话：group / p2p / topic / bot")
   .option("--all", "所有采集中的会话")
@@ -784,7 +784,7 @@ lark
     const { requestBackfill } = await import("./channels/lark-personal.ts");
     const chats = await pickChats(app, ids, o);
     for (const id of chats) requestBackfill(app, id, Number(o.days), !!o.ingest);
-    console.log(`已安排 ${chats.length} 个会话回溯${Number(o.days) ? `往前 ${o.days} 天` : "全部历史"}；服务在每次飞书采集时推进，进度看 omem peer call <机器> lark-captured 或网页原件页`);
+    console.log(`已安排 ${chats.length} 个会话回溯${Number(o.days) ? `往前 ${o.days} 天` : "全部历史"}；服务在每次飞书采集时推进，进度看 omem peer call <机器> lark-captured 或网页材料页`);
   });
 lark
   .command("fill-files [chatIds...]")
@@ -1083,7 +1083,7 @@ program
 
 program
   .command("search <query...>")
-  .description("检索原件、页面与记忆")
+  .description("检索材料、页面与记忆")
   .option("-s, --space <id>", "空间（默认全部）")
   .option("-n, --limit <n>", "数量", (v) => Number(v), 10)
   .option("-b, --branch <name>", "查代码仓库空间（--space）某个分支上的代码")
@@ -1360,7 +1360,7 @@ wiki
   });
 wiki
   .command("lint <space>")
-  .description("检查并修正引用原件已变化的页面")
+  .description("检查并修正引用材料已变化的页面")
   .action(async (sp) => {
     const r = await runJob((app) => createRun(app, { kind: "wiki-lint", spaceId: sp, title: "检查受影响页面" }), { stream: false });
     console.log((r.output as { summary?: string }).summary ?? "");
@@ -1382,12 +1382,12 @@ wiki
   });
 wiki
   .command("export <space> <dir>")
-  .description("把 Wiki 导出成普通 Markdown 目录（页面互链、原件引用改成仓库内相对链接，适合提交到仓库或在 GitHub 上看）")
-  .option("--repo-root <dir>", "引用原件所在的仓库根目录（默认是空间关联的目录）")
+  .description("把 Wiki 导出成普通 Markdown 目录（页面互链、材料引用改成仓库内相对链接，适合提交到仓库或在 GitHub 上看）")
+  .option("--repo-root <dir>", "引用材料所在的仓库根目录（默认是空间关联的目录）")
   .action(async (sp, dir, o) => {
     const { exportWiki } = await import("./wiki/store.ts");
     const r = exportWiki(open(), sp, dir, { repoRoot: o.repoRoot });
-    console.log(`已导出 ${r.pages} 页到 ${r.outDir}，${r.links} 处原件引用改成了相对链接。`);
+    console.log(`已导出 ${r.pages} 页到 ${r.outDir}，${r.links} 处材料引用改成了相对链接。`);
   });
 wiki
   .command("show <space> [slug]")
@@ -1395,7 +1395,7 @@ wiki
   .action((sp, slug) => {
     const app = open();
     syncWiki(app, sp);
-    if (!slug) for (const p of listPages(app, sp)) console.log(`${p.slug.padEnd(32)} ${p.title}${p.staleSources ? `  (${p.staleSources} 个引用原件已变化)` : ""}`);
+    if (!slug) for (const p of listPages(app, sp)) console.log(`${p.slug.padEnd(32)} ${p.title}${p.staleSources ? `  (${p.staleSources} 个引用材料已变化)` : ""}`);
     else {
       const p = readPage(app, sp, slug);
       console.log(`# ${p.meta.title}\n\n${p.body}`);
@@ -1579,7 +1579,7 @@ skillsCmd
   });
 skillsCmd
   .command("take-over")
-  .description("收一次：把 Agent 目录里的技能移进 omem 的库（原件备份），目录里只留 omem 说明和每个分组的总入口")
+  .description("收一次：把 Agent 目录里的技能移进 omem 的库（材料备份），目录里只留 omem 说明和每个分组的总入口")
   .option("--dry-run", "只列出会收哪些，不动文件")
   .option("--on", "同时打开定时接管（之后新装进来的也会收走）")
   .action(async (o: { dryRun?: boolean; on?: boolean }) => {
@@ -1587,7 +1587,7 @@ skillsCmd
     const app = open();
     const r = m.sweepNow(app, { dryRun: o.dryRun });
     const verb = o.dryRun ? "会" : "已";
-    console.log(`${verb}新收 ${r.adopted.length} 个，更新 ${r.updated.length} 个，没变 ${r.unchanged.length} 个；${verb}从 Agent 目录移走 ${r.removed} 项${r.backup ? `（原件在 ${r.backup}）` : ""}`);
+    console.log(`${verb}新收 ${r.adopted.length} 个，更新 ${r.updated.length} 个，没变 ${r.unchanged.length} 个；${verb}从 Agent 目录移走 ${r.removed} 项${r.backup ? `（材料在 ${r.backup}）` : ""}`);
     if (r.conflicts.length) console.log(`库里已有同名的技能，保留库里的：${r.conflicts.join("、")}`);
     for (const s of r.skipped) console.log(`跳过 ${s.path}：${s.reason}`);
     for (const e of r.entries ?? []) console.log(`${e.dir}：${o.dryRun ? "会留下" : "写入"} ${e.written.join("、") || "（没有变化）"}${e.removed.length ? `，去掉 ${e.removed.join("、")}` : ""}`);
@@ -1600,7 +1600,7 @@ skillsCmd
   });
 skillsCmd
   .command("restore [backup]")
-  .description("撤销一次收取：原件放回 Agent 目录、去掉 omem 写的入口，并关掉接管（技能仍留在库里）")
+  .description("撤销一次收取：材料放回 Agent 目录、去掉 omem 写的入口，并关掉接管（技能仍留在库里）")
   .action(async (backup?: string) => {
     const m = await import("./agents/agent-skills.ts");
     const app = open();
@@ -1710,7 +1710,7 @@ evals
     const input = { scope: o.scope, from: o.from, to: o.to, reference: o.reference, rubric: o.point, tags: o.tag };
     const { collectCase } = await import("./evals/cases.ts");
     const c = (await evalApi<Awaited<ReturnType<typeof collectCase>>>(local, "POST", "/api/evals/cases", { runId: o.run, ...input })) ?? await collectCase(local, o.run, { ...input, by: "owner" });
-    console.log(`已收进评测集：${c.id} ${c.title}${c.kind === "session" ? `（${c.turns.length} 轮）` : ""}\n  冻结了 ${c.materials.sources} 份原件、${c.materials.memories} 条记忆、${c.materials.pages} 个页面；外部查询 ${c.materials.calls.outside + c.materials.calls.commands} 次${c.materials.calls.lost ? `（${c.materials.calls.lost} 次没录全）` : ""}`);
+    console.log(`已收进评测集：${c.id} ${c.title}${c.kind === "session" ? `（${c.turns.length} 轮）` : ""}\n  冻结了 ${c.materials.sources} 份材料、${c.materials.memories} 条记忆、${c.materials.pages} 个页面；外部查询 ${c.materials.calls.outside + c.materials.calls.commands} 次${c.materials.calls.lost ? `（${c.materials.calls.lost} 次没录全）` : ""}`);
     for (const m of c.missing) console.log(`  · 材料不全：${m}`);
   });
 evals
@@ -1724,7 +1724,7 @@ evals
     console.log(`${c.id} ${c.title}\n提问时间：${c.asOf} · 空间 ${c.spaceId} · ${c.addedBy === "assistant" ? "助手挑的" : "本人收的"}${c.baseRunId ? ` · 来自运行 ${c.baseRunId}` : ""}`);
     console.log(`现在：${{ stable: "材料稳定", frozen: "要用冻结副本", drifted: "已经漂了" }[m.health.health]}${m.health.notes.map((n) => `\n  · ${n}`).join("")}`);
     console.log(`\n问题：${c.question}\n\n参考答案：${c.reference || "（没有）"}${c.rubric.length ? `\n评分要点：${c.rubric.map((p) => `\n  ${p.id}. ${p.text}`).join("")}` : ""}`);
-    if (m.sources.length) console.log(`\n原件：${m.sources.map((s) => `\n  ${s.role === "cited" ? "引用" : "读过"} ${s.id} ${s.title}（${s.whole ? "全文" : "片段"}，${standing[s.standing]}）`).join("")}`);
+    if (m.sources.length) console.log(`\n材料：${m.sources.map((s) => `\n  ${s.role === "cited" ? "引用" : "读过"} ${s.id} ${s.title}（${s.whole ? "全文" : "片段"}，${standing[s.standing]}）`).join("")}`);
     if (m.pages.length) console.log(`\n页面：${m.pages.map((p) => `\n  ${p.role === "cited" ? "引用" : "读过"} ${p.id}（${standing[p.standing]}）`).join("")}`);
     if (m.memories.length) console.log(`\n记忆：${m.memories.map((x) => `\n  ${x.role === "cited" ? "引用" : "用到"} ${x.id} ${x.content.replace(/\s+/g, " ").slice(0, 60)}`).join("")}`);
     const how = { live: "重跑时现查", replay: "按录像回答", lost: "没录全", write: "写入，不重放" } as const;
@@ -2184,7 +2184,7 @@ program.addCommand(memoriesCommand);
 
 program
   .command("import-v1 <db>")
-  .description("从 v1 的 omem.db 导入原件、有效记忆和未完成事项（只读旧库）")
+  .description("从 v1 的 omem.db 导入材料、有效记忆和未完成事项（只读旧库）")
   .option("-s, --space <id>", "导入到哪个空间", "personal")
   .option("--dry-run", "只统计不写入")
   .action(async (db, o) => {

@@ -7,7 +7,7 @@ defineProps<{ item: Exclude<ShareItem, { kind: "review" }> }>();
 
 <template>
   <template v-if="item.kind === 'source'">
-    <div v-if="!item.lines.length" class="muted small">这个原件没有可分享的文字。</div>
+    <div v-if="!item.lines.length" class="muted small">这个材料没有可分享的文字。</div>
     <div v-else-if="item.format === 'markdown'" class="prose" v-html="safe(item.lines.join('\n'))" />
     <div v-else class="lines" :class="item.format" role="table">
       <div v-for="l in item.format === 'code' ? codeLines(item) : textLines(item)" :key="l.n" class="line" :class="{ hit: l.hit }" role="row">

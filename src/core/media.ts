@@ -318,7 +318,7 @@ async function compressOne(app: App, c: Candidate, o: CompressOptions, enc: stri
       renameSync(tmp, target);
     }
     const result = record({ status: "done", file, to: size }, plan.codec);
-    // A file that cannot be removed right now (open elsewhere) stays; "删除这些原件" gets it later.
+    // A file that cannot be removed right now (open elsewhere) stays; "删除这些材料" gets it later.
     if (o.deleteOriginals) try { unlinkSync(input); } catch { /* kept */ }
     return result;
   } finally {

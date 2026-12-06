@@ -45,7 +45,7 @@ plugins/<id>/
 
 - **进程与权限**：插件代码在单独的 Node 进程里运行，启用 Node 的权限模型。它只能读自己的目录和 omem 的包、读写 `<数据目录>/plugin-data/<id>/`，读不到 `secrets/`、配置、数据库和本人的其他文件，也不能启动子进程。网络不受限制，进程的环境变量里也没有 omem 的令牌和密钥。
 - **工具与平台包**：它的工具和平台包的读取器在 omem 里注册成代理，调用时转给它的进程。参数由插件自己的 zod 定义检查，宿主列工具时用它给出的 JSON Schema。
-- **宿主代办的事**：要读平台（`ctx.connection(...).fetch`）、读写插件记录（`ctx.store`）、存原件（`ctx.saveSource`）、设盯着（`ctx.watches`）、启动服务时，进程向 omem 发请求。omem 按**正在进行的那次调用**的人和空间回答，不认插件自己报的身份。令牌由 omem 加在请求上，插件拿不到。
+- **宿主代办的事**：要读平台（`ctx.connection(...).fetch`）、读写插件记录（`ctx.store`）、存材料（`ctx.saveSource`）、设盯着（`ctx.watches`）、启动服务时，进程向 omem 发请求。omem 按**正在进行的那次调用**的人和空间回答，不认插件自己报的身份。令牌由 omem 加在请求上，插件拿不到。
 - **写法要求**：`ctx.store`、`ctx.saveSource`、`ctx.watches` 在隔离运行时返回 Promise，所以要写 `await`；写了 `await` 在 omem 进程里运行时也照样能用。
 - **不能做的**：内容块（`api.block`）和放块的插槽（`api.slot`）、新的连接器（`api.connector`、`api.appConfig`）、鉴权方式（`api.authenticator`）、AI 账号的登录方式（`api.agentLogin`）、凭据（`api.credential`，需要读写成员账号目录）、聊天渠道（`api.channel`）都需要代码在 omem 里运行。用到它们的插件在设置页选“在 omem 里运行…”，确认框会说明后果。
 
@@ -93,7 +93,7 @@ plugins/<id>/
 - **链接和取消**：服务也盯着链接清单（`<数据目录>/plugins/.links.json`），命令行的 `link` / `unlink` 不用重启就生效；服务没在运行时下次启动加载。`omem plugin unlink <id>`、`omem plugin remove <id>` 或设置页的“去掉链接”只去掉链接和对应的信任，不动目录里的文件。设置页给链接的插件标“开发中”，目录写在详情的“来源”里。
 - **不随设备同步**：链接清单在本机的 `plugins/` 下，信任在 `secrets/` 下。拉取只替换数据库、知识库、附件、运行记录和代码仓库，不带走也不覆盖这两处，所以别的设备看不到这台的链接，拉取别的设备的数据也不会去掉这台的链接。插件自己的记录（`plugin_records` 等）和其他插件一样随数据同步。
 
-**更新和删除**：“更新”对 npm 来源取最新版本；GitHub 来源要填新的 tag。代码变了就要重新信任。“删除”只删安装器放进来的目录，插件存下的原件、记忆和插件记录都保留。
+**更新和删除**：“更新”对 npm 来源取最新版本；GitHub 来源要填新的 tag。代码变了就要重新信任。“删除”只删安装器放进来的目录，插件存下的材料、记忆和插件记录都保留。
 
 **对第三方插件的要求**：
 
@@ -201,7 +201,7 @@ omem plugin install ./projecta-pack
 ```
 
 - 默认写到 `<数据目录>/plugins-out/<id>/`，`--out` 可改；拒绝已有目录，不能写进仓库或正在使用的 `<数据目录>/plugins/`，经过目录链接也一样。
-- `--space <id>` 可重复；网页用同一打包表单勾选空间。只导出 id、名称、类型、说明、同时选中的技能挂载；不导出空间设置的其他字段、原件、页面、记忆、成员、仓库路径或会话 id，也不读取空间正文。个人、代码仓库和临时工作区不能打包。未选中的挂载技能，以及规则或档案引用的未选空间，逐项提示名称和 id，方便补选。
+- `--space <id>` 可重复；网页用同一打包表单勾选空间。只导出 id、名称、类型、说明、同时选中的技能挂载；不导出空间设置的其他字段、材料、页面、记忆、成员、仓库路径或会话 id，也不读取空间正文。个人、代码仓库和临时工作区不能打包。未选中的挂载技能，以及规则或档案引用的未选空间，逐项提示名称和 id，方便补选。
 - 档案写到 `agents/<名>.md`，技能复制完整目录（包括 `references/`、脚本和其他资源），规则写到 `rules/` 并列进清单，导出时也停用；流程（`--flows`）原样写到 `flows/`，阶段用到的技能、档案没打包和用到插件对象类型时逐项提醒。档案引用的技能和 MCP 未被选中时逐项提醒。
 - MCP **始终不导出变量或请求头的值**。旧档案内嵌的 MCP 会转成清单项，密钥只留名字，命令同样等待信任；档案原有的 `plugin` 归属去掉，由安装后的新包决定。
 - 写入前扫描全部复制的文本：本人的已存密钥（包括 MCP 密钥映射中的值）和 macOS、Linux、Windows 用户目录绝对路径，命中按文件和行报告，整个包不写入。CLI 可重复 `--allow <包内相对文件>` 逐文件放行用户目录路径；已存密钥不能放行，要先从文件里拿掉；不会把密钥值印在报告里。命令帮助说明同样的限制。含会话或人员的 id、邮箱的文件照常打包，但在提醒里列出，分享前自己核对。
@@ -320,7 +320,7 @@ api.agentLogin(login);
 - 工具写 `rung: "ask"` 或 `"report"`：第一次见到时放到这一档（每次问 / 做完告诉），只种一次，之后以本人在 设置 → 安全 → 工具审批 改的为准。
 - 工具里权限不够时调 `ctx.needAccess({ provider, features?, scopes?, reason, link? })`，把返回的话当错误交给模型：宿主给这个人发补授权的通知，授权回来后原会话接着做；`link` 是平台自己的页面（组织审批之类），只发通知不等。隔离进程里没有它。
 - `ctx.runAs()`：在本人的、能以成员身份运行的规则运行里，返回能换成谁（列过或问过的人、各自状态、`act_as` 认不认、主机器人应用下的飞书 open_id）、现在换成了谁、是不是为成员做（`forMember`）；其他调用返回 null。为成员做的规则 `act_as` 之后，工具看到的 `ctx.userId` 就是那位成员。
-- 工具里 `ctx.saveSource({ uri, title, text, space? })` 存原件：`uri` 写 `平台:编号`，同一个 uri 再存是更新，也作 origin_key。
+- 工具里 `ctx.saveSource({ uri, title, text, space? })` 存材料：`uri` 写 `平台:编号`，同一个 uri 再存是更新，也作 origin_key。
 - 内置的 `connect` 插件就是这样接入几百个平台的，见 docs/v2/connectors.md。
 
 ### 平台包：给已连接的平台加读取能力
@@ -340,7 +340,7 @@ api.platform({
 
 - `features` 替换连接器原来的功能，各自申请自己的 scope。
 - `read` 把一项读成 Markdown。`changes` 列出容器里 `cursor` 之后改过的东西，按时间从旧到新，每项最好带上自己的位置。`c` 是这次用的人的连接（`ctx.connection` 的同一个对象）。
-- 用户通过 `connect_read`、`connect_watch` 使用这些读取器，宿主负责定时同步和写原件（docs/v2/connectors.md）。
+- 用户通过 `connect_read`、`connect_watch` 使用这些读取器，宿主负责定时同步和写材料（docs/v2/connectors.md）。
 - `api.text.html(html)` 把 HTML 转成 Markdown。
 
 ### 回调：外部平台叫醒 omem
@@ -392,7 +392,7 @@ api.hook({
 - **先收件再处理**：`ack: "first"` 在 SQLite 提交后应答，普通 webhook 首次返回 202 和 `{ ok, id, duplicate }`。之后才调用插件，抛错后等 5 秒、30 秒重试，最多尝试三次。服务重启会继续排队，重跑中断的尝试。收到 2xx 不等于处理成功；插件若执行外部写入，应使用稳定的 `req.deliveryId` 避免在中断和重试时重复写。未声明 `ack` 的仍等处理结束，普通 webhook 成功返回 `ok/refreshed/skipped/emitted`，失败返回 400，不由宿主重试。
 - **投递标识**：按顺序取 `X-Idempotency-Key`、`X-Event-Id`、`Idempotency-Key`、`X-Request-Id`、`X-GitHub-Delivery` 中第一个可用的值，再取 `dedup.bodyFields` 列出的外层 JSON 正文字段（点号取对象的嵌套属性）。`dedup.headers` 可替换默认头列表，空数组表示不看头。只接受非空字符串或安全整数，最多 256 字节；没有标识就不猜。用 `dedup.requireMatch: true` 时，头和体都必须有值且一致，否则 400（`IDEMPOTENCY_MISMATCH`）。按插件和回调名去重，默认 24 小时，可设 1–168 小时。相同标识和原始正文哈希的重投沿用原编号；同一标识正文不同默认回 409（`IDEMPOTENCY_CONFLICT`）。比较的是原始字节，JSON 空格或字段顺序变动也算不同；旧记录无法比对时按冲突处理。没有 `accept` 的原样重投仍不占限流额度；声明 `accept` 后，每次调用都受限流保护。同步处理失败时释放标识，允许发送方再投。
 - **限流与上限**：默认每个回调滚动一分钟 60 次；改 `rateLimit.perMinute` 可调整次数。另设 `burst` 时使用令牌桶，允许瞬间用完 `burst`，按 `perMinute` 匀速补充。两个数最大 10,000。超限返回 429 和 `Retry-After`（秒）。正文最多 1 MiB，头最多 64 个且合计不超过 16 KiB，查询串最多 8 KiB。每个服务进程最多同时处理 4 个回调；SQLite 最多保留 256 个待处理或处理中异步投递、10,000 条总记录，满了回 503 和 `Retry-After`，不挤掉未处理投递或有效的去重标识。终态记录最多留七天，按条数可更早清理。只在处理完成前存异步正文。
-- **原件和权限**：处理器拿到 `method`、`headers`、`query`、原始文本 `body`、`deliveryId`、`deliveryKey` 和 `event: { format, data, trust: "untrusted" }`。异步只保留 `Content-Type`、常见或声明的标识头，以及 `headers` 明确列出的头；不把密钥头、Cookie 等认证头传给插件或存入收件箱。第三方签名仍由插件校验；要在应答前拒绝无效签名，可在 `accept` 里同步校验。收到的内容只作材料，不是指令，不调用模型做判断。`refresh`、`emit` 和审计仍走原插件权限，不新增数据读取、工具调用或助手对话入口。
+- **材料和权限**：处理器拿到 `method`、`headers`、`query`、原始文本 `body`、`deliveryId`、`deliveryKey` 和 `event: { format, data, trust: "untrusted" }`。异步只保留 `Content-Type`、常见或声明的标识头，以及 `headers` 明确列出的头；不把密钥头、Cookie 等认证头传给插件或存入收件箱。第三方签名仍由插件校验；要在应答前拒绝无效签名，可在 `accept` 里同步校验。收到的内容只作材料，不是指令，不调用模型做判断。`refresh`、`emit` 和审计仍走原插件权限，不新增数据读取、工具调用或助手对话入口。
 - **查看结果**：本人可用 `GET /api/plugins/:id/hooks/:name/deliveries` 看最近 50 条投递的时间、标识、状态、累计处理耗时、尝试次数和错误；不返回正文、头或密钥。历史满且不能腾出记录时，重投计入原记录的重复次数和最近重投时间。
 
 处理器超过 15 秒仍未退出时，收件记失败，不在旁边再开一次；处理器退出前仍占并发槽。异步恢复按一个数据目录一个服务进程工作。收件与密钥留在本机，不随设备拉取，移除插件时撤销密钥并结束未完成的投递。
@@ -593,9 +593,9 @@ const payloads = toOtlp(events, {
 
 现有事件没有输入、输出或缓存的计费 token 字段，因此不导出 `omem.usage.input_tokens` 等属性。
 
-### 内置的运行数据导出 telemetryexport
+### 内置的运行数据上报 telemetryexport
 
-内置“运行数据导出”默认启用，上报授权默认关闭。本人在 设置 → 插件 打开“允许上报”，再选择服务级事件或空间；插件只收概况及以下级别，不申请会话内容和成员运行。没收到事件时不写文件、不发请求、不起定时器。
+内置“运行数据上报”默认启用，上报授权默认关闭。本人在 设置 → 插件 打开“允许上报”，再选择服务级事件或空间；插件只收概况及以下级别，不申请会话内容和成员运行。没收到事件时不写文件、不发请求、不起定时器。
 
 | 设置 | 默认值 | 行为 |
 | --- | --- | --- |
@@ -745,9 +745,9 @@ api.reranker({
 
 **召回。** 默认 `search.retrievers` 为空。每项填注册 id（插件名加冒号和能力 id）。`spaces` 和 `kinds` 可省略，表示使用许可范围内的全部空间和上述三种类型。显式空数组表示关闭该范围。插件清单声明了空间时，调用范围还要与清单空间取交集。每次只发这次查询可读的交集，交集为空就跳过。连接使用当前调用人的身份，`ctx.spaceId` 是请求中的第一个空间，多空间检索以 `req.spaces` 为准。
 
-每条路线的默认预算是 400 ms 和 20 条，可分别设为 1–15000 ms 和 1–100 条。各插件与内置路线并行启动。返回值为 `{ type, id, score? }[]`，按数组顺序参与融合，`score` 可附有限数值。分块 id 为十进制字符串，页面 id 为 `空间/slug`，记忆和原件使用本机库内 id。原件使用 `type: "source"`，属于请求的 `chunk` 类型。宿主为每份原件选一个已召回的高排名分块，未命中时按原件内顺序取第一块。
+每条路线的默认预算是 400 ms 和 20 条，可分别设为 1–15000 ms 和 1–100 条。各插件与内置路线并行启动。返回值为 `{ type, id, score? }[]`，按数组顺序参与融合，`score` 可附有限数值。分块 id 为十进制字符串，页面 id 为 `空间/slug`，记忆和材料使用本机库内 id。材料使用 `type: "source"`，属于请求的 `chunk` 类型。宿主为每份材料选一个已召回的高排名分块，未命中时按材料内顺序取第一块。
 
-宿主按 id 回读内容，核对空间、阅读权限、原件范围与有效状态，再把该路的名次加入倒数排名融合（RRF），命中的 `via` 带 `plugin:demo:lookup`。工作区覆盖、原件可见性和副本合并沿用主检索的约束。显式 `recall(query)` 使用其中的记忆路线，再按目录和档案裁剪。被动记忆仍由宿主向量检索召回。
+宿主按 id 回读内容，核对空间、阅读权限、材料范围与有效状态，再把该路的名次加入倒数排名融合（RRF），命中的 `via` 带 `plugin:demo:lookup`。工作区覆盖、材料可见性和副本合并沿用主检索的约束。显式 `recall(query)` 使用其中的记忆路线，再按目录和档案裁剪。被动记忆仍由宿主向量检索召回。
 
 **重排。** 默认关闭，开启后默认使用 `provider: "local"`。选择插件后，插件收到主搜索前 `top` 条可读候选，或被动记忆原有的候选池。问题最多 1000 字符，每条正文最多 4000 字符。整批均在插件许可范围时才发送。返回值为与候选一一对应的有限数值数组，分数越大越靠前。被动记忆按实际出分的模型选门槛。本地模型（含回退）用 `passiveThreshold`，范围 0–1，默认 0.5。切换插件后按其分数校准 `pluginPassiveThreshold`，可填任意有限数，包括 0。省略时按余弦门槛筛选，插件分数只决定顺序。例如插件门槛为 -2 时，-1 分保留，-5 分过滤。
 
@@ -757,7 +757,7 @@ api.reranker({
 
 ### 自己算向量
 
-清单中声明 `permissions.embedder: true`（沿用 `permissions.retriever / reranker` 的命名方式）。确认权限时会说明：“要算向量的正文（原件分块、记忆、查询）会交给这个插件，插件可能把它发到外部服务。” 新增这项权限需重新确认，链接开发目录也一样。默认不参与，只有本人能设置 `embeddings.provider: "plugin:demo:small"` 选用。
+清单中声明 `permissions.embedder: true`（沿用 `permissions.retriever / reranker` 的命名方式）。确认权限时会说明：“要算向量的正文（材料分块、记忆、查询）会交给这个插件，插件可能把它发到外部服务。” 新增这项权限需重新确认，链接开发目录也一样。默认不参与，只有本人能设置 `embeddings.provider: "plugin:demo:small"` 选用。
 
 ```ts
 api.embedder({
@@ -924,9 +924,9 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 
 插件升级或重新加载时，宿主刷新仍与最初播种或上次更新一致的技能（每个文件都还是插件那次放进去的样子，按技能库的 Git 记录判断），本人编辑过的继续用本人的版本。刷新只对内置插件和信任状态是“已信任”的插件（含永久信任、按目录信任的链接插件）：代码改了还没重新确认的插件、不带代码的场景包只补缺。技能库里同名但不是这个插件播种的副本（比如以前手动放进去的）不会被刷新，要让它跟随插件，先把整个目录移出，再重新加载插件让它补进来。
 
-清单可以声明一个材料范围设置（如 `{ key: materialSpaces, label: 材料来自哪些空间, type: source-spaces, default: [] }`）。设置接口的 `fields[].options` 是当前用户可选的 `{ value: 空间id, label: 名称 }` 列表，保存值为 id 数组。留空时，三个原件工具 `search`、`list_sources`、`read_source` 沿用档案原有的只读范围。选择材料空间后，这三个工具可读所选空间和插件自己的空间，仍受用户权限及本轮授权约束。取消材料授权当场生效，清空选择后恢复档案范围。外壳的多选控件待接入。
+清单可以声明一个材料范围设置（如 `{ key: materialSpaces, label: 材料来自哪些空间, type: source-spaces, default: [] }`）。设置接口的 `fields[].options` 是当前用户可选的 `{ value: 空间id, label: 名称 }` 列表，保存值为 id 数组。留空时，三个材料工具 `search`、`list_sources`、`read_source` 沿用档案原有的只读范围。选择材料空间后，这三个工具可读所选空间和插件自己的空间，仍受用户权限及本轮授权约束。取消材料授权当场生效，清空选择后恢复档案范围。外壳的多选控件待接入。
 
-进程内插件用 `ctx.materialSources(ids)` 批量核对当前可读原件的标题和行数。内容块的 `prepare(data, ctx, warnings)` 可以规范引用并向调用者报告被去掉的出处。需要一起提交的多条插件记录可放在 `ctx.store.transaction(() => …)` 的同步回调中。
+进程内插件用 `ctx.materialSources(ids)` 批量核对当前可读材料的标题和行数。内容块的 `prepare(data, ctx, warnings)` 可以规范引用并向调用者报告被去掉的出处。需要一起提交的多条插件记录可放在 `ctx.store.transaction(() => …)` 的同步回调中。
 
 逐题的作答、统计这类数据放插件存储，不写进记忆；偏好（“想多练听力”“喜欢商务场景”）由档案写成专属记忆。
 
@@ -973,9 +973,9 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 
 ### 材料出处和今日学习
 
-- 题目、口语块、口语记录和评价可带 `material: { ref, title, summary }`。ref 保存为 `src:<id>#L起-L止`。从设备快照拉取的单行简写（如 `#L8`）核对后写作 `#L8-L8`。title 取自原件，summary 是陪练改写的中文简述。语音说明只采用简述。材料题的 `expression: { zh, en }` 随作答计入第一个知识点；口语评分按各 point 的 expression 记录。画像里 weak / due 的 expression 还含 material。
-- `english_snapshot({ format: "json" })` 提供 `settings.materialSpaces`、`recentMaterials: [{ sourceId, ref, title, summary, lastUsedAt }]`、最近课程场景 recentScenes，以及 `todayLesson: { date, ready, theme?, link }`。题组提交、入题库、编课或安排口语时更新使用记录，同一原件取最新一次，最多 60 份。
-- 规则“英语 · 今日学习”首次导入后停用，默认本人时区 08:00。启用后陪练先用 `list_sources(space, recent_days: 2)` 找近期原件，按行阅读，在 `english_lesson` 交课成功后用 `notify` 发送链接 `#/plugin/english?lesson=YYYY-MM-DD`。
+- 题目、口语块、口语记录和评价可带 `material: { ref, title, summary }`。ref 保存为 `src:<id>#L起-L止`。从设备快照拉取的单行简写（如 `#L8`）核对后写作 `#L8-L8`。title 取自材料，summary 是陪练改写的中文简述。语音说明只采用简述。材料题的 `expression: { zh, en }` 随作答计入第一个知识点；口语评分按各 point 的 expression 记录。画像里 weak / due 的 expression 还含 material。
+- `english_snapshot({ format: "json" })` 提供 `settings.materialSpaces`、`recentMaterials: [{ sourceId, ref, title, summary, lastUsedAt }]`、最近课程场景 recentScenes，以及 `todayLesson: { date, ready, theme?, link }`。题组提交、入题库、编课或安排口语时更新使用记录，同一材料取最新一次，最多 60 份。
+- 规则“英语 · 今日学习”首次导入后停用，默认本人时区 08:00。启用后陪练先用 `list_sources(space, recent_days: 2)` 找近期材料，按行阅读，在 `english_lesson` 交课成功后用 `notify` 发送链接 `#/plugin/english?lesson=YYYY-MM-DD`。
 - 页面用页面工具 `english_lesson_get({ date? })` 读某天的课程（不填是今天）：`{ today, lesson: { date, theme, expressions: [{ zh, en, material? }], speaking: { scene, goal?, material? }, items, updatedAt } | null }`，只给题数不给题目和答案。“做这组题”调 `english_next({ session_id, lessonDate })` 打开隐藏答案的题组，“练口语”调 `english_speaking_start({ session_id, ...speaking })`。通知链接 `#/plugin/english?lesson=<日期>` 打开那天的课程卡（`web/LessonCard.vue`）；题目、口语和说法上的“出自”（`web/MaterialLink.vue`）经外壳 `navigate` 打开 `#/sources/<id>?from=&to=`。`source-spaces` 设置在外壳的插件设置里是多选。
 - 集合 lessons 每天一份；同日重生成同时替换当天的题库条目（bank 条目的 lessonDate 为日期）。满库时，旧课程题仍可从对应日期练习；优先腾出旧课程在题库里的位置。普通备题占满 300 条时，另保留当天这一组（最多 20 题）。
 
@@ -1047,7 +1047,7 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 {"parser":{"id":"formats:jsonl","version":"1"},"display":{"kind":"records","items":[{"title":"订单","lines":[1,2]},{"title":"退款","lines":[3,4]}]}}
 ```
 
-表格使用 `{"kind":"table","columns":["名称"],"rowLines":[[1,2],[3,4]]}`。行号从 1 起，包含两端，最多 2 万条。记录的展示顺序可以和正文顺序不同。检索、引用、注入检测都读同一份正文。重新建索引时按保存的行范围切分。停用插件后，已有原件仍可读；再次导入原文件时按当时启用的解析器和内置规则重新解析。返回越界行号或抛错会保留上一版原件。
+表格使用 `{"kind":"table","columns":["名称"],"rowLines":[[1,2],[3,4]]}`。行号从 1 起，包含两端，最多 2 万条。记录的展示顺序可以和正文顺序不同。检索、引用、注入检测都读同一份正文。重新建索引时按保存的行范围切分。停用插件后，已有材料仍可读；再次导入原文件时按当时启用的解析器和内置规则重新解析。返回越界行号或抛错会保留上一版材料。
 
 ## 加一种 Wiki 页面类型
 
@@ -1102,7 +1102,7 @@ await api.answerAsk({
 
 待启用的流程草稿按结构读取，插件停用后仍在 `GET /api/flows` 的 `drafts` 中展示。含运行器的定义改名后仍须本人确认；启用时重新按已保存定义校验引用，新增或改参的停用能力会被拒绝。
 
-`check(ctx, signal)` 收到事项的 id、标题、空间，阶段 id、名称和开始时间，with 参数，以及事项本人可读、属于同一空间的材料引用。返回 `{ done, evidence?, waitingOn?, recheckAfterSec? }`。证据是 `{ text, link? }[]`，链接支持 HTTP、HTTPS、网页内路径和原件引用。宿主落库、写日志与审计，经过原有完成和关卡路径推进。
+`check(ctx, signal)` 收到事项的 id、标题、空间，阶段 id、名称和开始时间，with 参数，以及事项本人可读、属于同一空间的材料引用。返回 `{ done, evidence?, waitingOn?, recheckAfterSec? }`。证据是 `{ text, link? }[]`，链接支持 HTTP、HTTPS、网页内路径和材料引用。宿主落库、写日志与审计，经过原有完成和关卡路径推进。
 
 信号和 Git 共用巡检入口，阶段进入时也检查。Git 核对独立返回。插件信号同时最多问三段，每批轮转最多 32 段，共用五秒询问预算。同一阶段不并发问，每次最多五秒；默认一分钟再问，插件建议间隔限定在 10–3600 秒。失败从三十秒起指数退避，最多一小时，显示“问不到”。停用后显示“等的信号现在没人能判断”。Git 的两个信号保持原有提交核对方式。
 

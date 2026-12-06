@@ -125,7 +125,7 @@ async function syncWatch(w: Watch) {
   }
 }
 async function dropWatch(w: Watch) {
-  if (!(await confirmDialog(`不再同步“${w.title || w.target}”？`, { message: "已经存下的原件保留。", okText: "不再同步" }))) return;
+  if (!(await confirmDialog(`不再同步“${w.title || w.target}”？`, { message: "已经存下的材料保留。", okText: "不再同步" }))) return;
   watches.value = (await del<{ watches: Watch[] }>(`/api/auth/watches/${w.id}`)).watches;
 }
 async function loadConnections() {

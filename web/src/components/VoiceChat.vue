@@ -21,7 +21,7 @@ const box = ref<HTMLElement>();
 let handle: VoiceHandle | null = null;
 let finished = false;
 
-const TOOL_LABEL: Record<string, string> = { search: "检索原件", read_source: "读原件", recall: "查记忆", list_items: "查事项", read_page: "读 Wiki", list_spaces: "看空间" };
+const TOOL_LABEL: Record<string, string> = { search: "检索材料", read_source: "读材料", recall: "查记忆", list_items: "查事项", read_page: "读 Wiki", list_spaces: "看空间" };
 
 onMounted(async () => {
   try {

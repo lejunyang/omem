@@ -125,7 +125,7 @@ export function itemsAt(app: App, places: Place[], userId: string, limit = 3, in
 }
 
 const placeLine = (v: PlaceView, tz: string) =>
-  `  - ${v.kind === "conversation" ? "会话" : "群聊原件"}「${truncate(v.title, 40)}」（${v.kind === "conversation" ? v.ref : `src:${v.ref}`}${v.lastAt ? `，最近 ${new Date(v.lastAt).toLocaleString("zh-CN", { hour12: false, timeZone: tz, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}` : ""}）${v.summary ? `：${v.summary}` : ""}`;
+  `  - ${v.kind === "conversation" ? "会话" : "群聊材料"}「${truncate(v.title, 40)}」（${v.kind === "conversation" ? v.ref : `src:${v.ref}`}${v.lastAt ? `，最近 ${new Date(v.lastAt).toLocaleString("zh-CN", { hour12: false, timeZone: tz, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}` : ""}）${v.summary ? `：${v.summary}` : ""}`;
 
 /** “这件事还在这些会话里进行”: for the items linked to this run's places, the other places they go on in; "" when none. */
 export function itemPlacesNote(app: App, runId: string, userId: string, withTools = true, here = placesOfRun(app, runId), items = itemsAt(app, here, userId)): string {

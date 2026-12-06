@@ -169,7 +169,7 @@ describe("feishu knowledge bases: proposals and decisions", () => {
     fakeLark({ kbs: ids.map((id) => ({ id, name: id })), nodes: Object.assign({}, ...ids.map((id) => docs(id, id, 1))) });
     await discoverKnowledgeBases(app);
     const meta = { by: "kb-scout", runId: null };
-    const base = { priority: "normal" as const, level: "normal" as const, reason: "按原件内容判断" };
+    const base = { priority: "normal" as const, level: "normal" as const, reason: "按材料内容判断" };
     expect((await proposeMapping(app, ids[0], { ...base, action: "map", space: "personal" }, meta)).applied).toBe(true);
     expect((await proposeMapping(app, ids[1], { ...base, action: "ignore" }, meta)).applied).toBe(true);
     expect((await proposeMapping(app, ids[2], { ...base, action: "create", newSpace: { id: "new-topic", name: "新领域", kind: "topic", description: "单独整理" } }, meta)).applied).toBe(false);

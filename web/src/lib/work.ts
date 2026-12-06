@@ -73,7 +73,7 @@ export function sourceLabel(key: string | undefined) {
   if (k.startsWith("stage:")) return "流程的一段";
   if (k.startsWith("review:")) return "一次评审";
   if (k.startsWith("commits:")) return "一批提交";
-  if (k.startsWith("src:")) return "原件里的几行";
+  if (k.startsWith("src:")) return "材料里的几行";
   if (k.startsWith("ask:")) return "替你问的一个问题";
   return "";
 }
@@ -229,9 +229,9 @@ export function flatChildren(children: Child[], all = false, depth = 0): { child
   return children.flatMap((c) => (all || !closed.includes(c.status) ? [{ child: c, depth }, ...flatChildren(c.children ?? [], all, depth + 1)] : []));
 }
 
-/** A reference as a short label for a chip: 原件 / 记忆 / 消息 / 运行. */
+/** A reference as a short label for a chip: 材料 / 记忆 / 消息 / 运行. */
 export function refLabel(r: string, i: number) {
-  if (r.startsWith("src:")) return `原件 ${i + 1}`;
+  if (r.startsWith("src:")) return `材料 ${i + 1}`;
   if (r.startsWith("mem:")) return `记忆 ${i + 1}`;
   if (r.startsWith("msg:")) return `消息 ${i + 1}`;
   if (r.startsWith("design:")) return "方案";
@@ -281,7 +281,7 @@ export function readableIds(text: string, targets: Record<string, RefTarget> = {
         if (re === HASH && !(/\d/.test(s) && /[a-f]/.test(s))) continue;
         const t = targets[s];
         if (re === ID && t) out += `[${t.kind === "run" ? "运行" : "事项"}：${clip(t.title, 30)}](#/${t.kind === "run" ? "runs" : "work"}/${encodeURIComponent(t.id)})`;
-        else if (re === ID && s.startsWith("s0m")) out += `[原件](src:${s})`;
+        else if (re === ID && s.startsWith("s0m")) out += `[材料](src:${s})`;
         else out += `\`${s}\``;
         m = hit;
         break;

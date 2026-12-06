@@ -107,7 +107,7 @@ describe("feishu bot messaging", () => {
     const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri, title: "操作说明", text: "申请后需确认\n完成后可删除" });
     const answer = `先确认，见[流程说明](src:${doc.id}#L1-L1)。完成后可删除。[删除规则](src:${doc.id}#L1-L2)`;
     app.config.agents.profiles.push({ id: "citation-test", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_SAY: answer }, idleTimeoutMs: 30000 });
-    saveAgentSpec(app, { name: "topic-helper", description: "话题回复", agent: "citation-test", prompt: "按原件回答" }, "user");
+    saveAgentSpec(app, { name: "topic-helper", description: "话题回复", agent: "citation-test", prompt: "按材料回答" }, "user");
     const run = createRun(app, { kind: "agent", spaceId: "personal", title: "话题回复", input: { spec: "topic-helper", task: "回复流程", rule: { id: "rule_fixture", name: "回复" }, replyAt: { chatId: "oc_g", messageId: "om_g1" }, lark: { chats: ["oc_g"] } } });
     const result = await handlers.get("agent")!({ app, run, signal: AbortSignal.timeout(30000), event: () => {}, output: () => {} }) as { answer: string };
     expect(result.answer).toBe(answer);

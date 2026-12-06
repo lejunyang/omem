@@ -72,7 +72,7 @@ async function decide(i: Item, decision: "confirm" | "reject") {
     <template #default="{ item: i }">
       <div class="rv">
         <template v-if="i.type === 'level'">
-          <div class="head"><span class="badge accent">{{ i.level.type === 'source' ? '原件定级' : '目录定级' }}</span><span class="lv">{{ LEVEL_LABEL[i.level.level] }}</span><span class="muted small">{{ i.level.sources }} 份</span></div>
+          <div class="head"><span class="badge accent">{{ i.level.type === 'source' ? '材料定级' : '目录定级' }}</span><span class="lv">{{ LEVEL_LABEL[i.level.level] }}</span><span class="muted small">{{ i.level.sources }} 份</span></div>
           <router-link v-if="i.level.type === 'source'" :to="`/sources/${i.level.key}`" class="ttl ellipsis" :title="i.level.path">{{ i.level.title }}</router-link>
           <div v-else class="ttl ellipsis" :title="i.level.path">{{ i.level.path }}</div>
           <div v-if="i.level.reason" class="muted small why">{{ i.level.reason }}</div>

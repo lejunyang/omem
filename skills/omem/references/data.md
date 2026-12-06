@@ -3,7 +3,7 @@
 本人工作上的数据由 omem 记下来、按时取、看变化：需求的埋点事件量、上线后的报错和使用量、迁移时旧平台和新平台的对比、本人关心的业务指标。后台可以调用插件数据源取数，也可以让 Agent 按技能读取。
 
 - `metric_define(name, why, query?, providerId?, providerQuery?, plan_ref?, source?, description?, unit?, item?, context?, schedule?, baseline?, threshold?, direction?, view?, status?)`：定义或修改一个指标（同名即更新）。
-  - `why` 一句话写这个数回答本人的什么问题，新建必填；从观测计划来的写 `plan_ref`（`src:<计划的原件 id>#L起-L止`）。本人在数据页凭这两样决定留不留。
+  - `why` 一句话写这个数回答本人的什么问题，新建必填；从观测计划来的写 `plan_ref`（`src:<计划的材料 id>#L起-L止`）。本人在数据页凭这两样决定留不留。
   - 配置插件采集时，`providerId` 填数据源全名（如 `example:requests`），`providerQuery` 按该数据源的查询结构填写。可用数据源和查询结构见 `GET /api/metrics/providers`。到期时相同空间、用户和数据源的查询会合批执行。
   - 使用 Agent 采集时，`query` 要写到另一个 Agent 照着能取到同样的数：技能名、命令或查询语句、参数、时间范围、取哪一列；只写只读的查法。已有指标传 `providerId: null` 和文字查法可切回 Agent。
   - `source` 用数据源目录里的叫法；挂到事项（`item`）或关注（`context`）上，事项页和关注会话会看到它的变化。

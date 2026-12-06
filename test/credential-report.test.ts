@@ -37,7 +37,7 @@ beforeEach(async () => {
   vi.stubEnv("HOME", ownerHome);
   vi.stubEnv("USERPROFILE", ownerHome);
   app = testApp();
-  createUser(app, { id: "reader", name: "读者" });
+  createUser(app, { id: "reader", name: "用户" });
   mkdirSync(accountHome(app, "reader"), { recursive: true });
   run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values('reader',?,'logged-in',?)", kind, JSON.stringify({ scope: "self" }));
   runId = createRun(app, { kind: "ask", spaceId: "personal-reader", title: "示例", input: {} }).id;

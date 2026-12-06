@@ -24,7 +24,7 @@ flowchart LR
 
 - 宿主只做数据、索引、调度和权限，理解和写作交给 Agent。不要在宿主里拼长 prompt、强制 JSON 输出，缺什么能力就加工具，缺什么说明就改 `roles/*.md`。
 - 模型没有直接写库权限，所有写入走工具。工具层校验空间范围和角色的工具清单，并记录在 Run 里。
-- 记忆更正用 `supersede` 保留版本链，不覆盖；事项变化写时间线；原件只保留最新版，删除留墓碑。
+- 记忆更正用 `supersede` 保留版本链，不覆盖；事项变化写时间线；材料只保留最新版，删除留墓碑。
 - 通用代码不得按项目名、目录名或题集问法特判。要区分领域，用空间和持久设置（`spaces.settings`）。
 
 验收见 [AGENTS.md:验证与交付](../../../AGENTS.md#L31-L37)：`pnpm run check` 必须通过，每个完整功能切片通过后提交，不 push。有一处文档和脚本对不上：AGENTS.md 说 check 含“类型、测试、构建”，但 [package.json:23](../../../package.json#L20-L23) 里的 `check` 只跑 `typecheck` 和 `test`；带构建的是 [osdk.toml](../../../osdk.toml#L13-L15) 的 `osdk run check`（typecheck、test、build）。改了 tsconfig.build.json、import 后缀或 web/ 之后，用 osdk 那条，或者另外跑 `pnpm run build`。
@@ -34,7 +34,7 @@ flowchart LR
 在 [tools.ts](../../../src/agents/tools.ts#L41-L43) 里调用 `def({ name, description, schema, write, handler })`。工具靠注册顺序存进模块级数组，没有别的注册表。
 
 1. `schema` 是 zod 对象，`description` 就是模型看到的说明，写清什么时候用、什么时候不该用（参考 `delegate_code`、`apply_code_run` 的写法）。
-2. 带 `space` 参数的工具用 `space(ctx, a.space)` 取空间 id，它会同时检查空间存在和调用者的 `ctx.spaces` 范围（[tools.ts:45-50](../../../src/agents/tools.ts#L45-L50)）。按 id 改一个已有对象（记忆、事项、Run、原件）时，先查出对象所在空间再调 `inScope(ctx, spaceId, "记忆")`，如 [supersede](../../../src/agents/tools.ts#L568-L578)。漏掉这一步，一个只能碰 A 空间的 Agent 就能改 B 空间的数据。
+2. 带 `space` 参数的工具用 `space(ctx, a.space)` 取空间 id，它会同时检查空间存在和调用者的 `ctx.spaces` 范围（[tools.ts:45-50](../../../src/agents/tools.ts#L45-L50)）。按 id 改一个已有对象（记忆、事项、Run、材料）时，先查出对象所在空间再调 `inScope(ctx, spaceId, "记忆")`，如 [supersede](../../../src/agents/tools.ts#L568-L578)。漏掉这一步，一个只能碰 A 空间的 Agent 就能改 B 空间的数据。
 3. 会改库的工具标 `write: true`。但要知道它的作用有限：`callTool` 只在写工具成功后向 Run 发一条 `tool-write` 事件（[tools.ts:792-804](../../../src/agents/tools.ts#L792-L804)），并不据此拒绝调用。真正的权限闸门是 `ctx.tools` 白名单：不在白名单的工具直接返回“不可用”。
 4. 把工具名加进需要它的角色 frontmatter 的 `tools:`（如 [roles/assistant.md](../../../roles/assistant.md#L1-L8)）。`prepareRun` 用这个列表构造白名单，再自动补上 `list_skills` 和 `read_skill`（[runner.ts:150-153](../../../src/agents/runner.ts#L150-L153)）。工具名拼错不会报错，`toolList` 只是过滤，Agent 那边就是看不到这个工具。Agent 档案（`save_agent`）不写 tools 时用 [DEFAULT_SPEC_TOOLS](../../../src/agents/specs.ts#L55)，这是只读集合，新工具默认不在里面。
 5. 空间范围的默认值也在 `prepareRun`：助理是 `null`（全部空间），其余角色只有当前空间（[runner.ts:154-155](../../../src/agents/runner.ts#L154-L155)）。如果新工具要给整理类角色跨空间读，要从调用处传 `spaces`，不要在工具里放宽。
@@ -127,7 +127,7 @@ node scripts/eval-retrieval.ts … --vector-only | --fts-weight 0.3
 先改 [roles/wiki-writer.md](../../../roles/wiki-writer.md#L1-L31)（和规划用的 `wiki-planner.md`），其次才改代码。原因是写作要求本来就写在角色说明里，[wiki-write 处理器](../../../src/agents/jobs.ts#L182-L200)只是把页面计划（用户问题、讲解路线、调查入口）整理成任务，没有再塞规则。具体到症状：
 
 - 讲得空泛、没有例子：改角色说明里“先调查、再写作”的要求。
-- 引用格式错：核对说明里的 `[文字](src:<原件id>#L起-L止)`，同时看 `write_page` 工具返回的“链接目标不存在”提示（[tools.ts:545](../../../src/agents/tools.ts#L523-L547)）。
+- 引用格式错：核对说明里的 `[文字](src:<材料id>#L起-L止)`，同时看 `write_page` 工具返回的“链接目标不存在”提示（[tools.ts:545](../../../src/agents/tools.ts#L523-L547)）。
 - 想让已有页面保留好内容：`wiki-write` 已对存在的页面加一句“先 read_page 再改进”，不用再在代码里加。
 - 成稿的语气，可以对照 `.agents/skills/lieflat-less-ai-tone/SKILL.md` 检查，不改事实和结构。
 

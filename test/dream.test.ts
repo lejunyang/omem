@@ -141,7 +141,7 @@ describe("nightly dream", () => {
     expect(digestMergeGroups(app, { groups: 1 })).toHaveLength(1);
     const text = digestMergeText(app);
     expect(text).toMatch(/还有 7 条有效/);
-    expect(text).toMatch(/第 1 组（原件：src:.*「退款流程」、src:.*「退款 FAQ」）/);
+    expect(text).toMatch(/第 1 组（材料：src:.*「退款流程」、src:.*「退款 FAQ」）/);
     // Merged ones drop out; without vectors the same original is enough.
     run(app.db, "update memories set status = 'superseded' where id in ('m_2','m_3','m_6','m_9')");
     run(app.db, "update memories set embedding = null");

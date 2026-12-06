@@ -191,8 +191,8 @@ watch(() => props.id, () => (openAnswers.value = new Set()));
       </section>
 
       <section>
-        <h3>冻结的证据 <span class="muted small">原件被删或改过时，重跑读到的是这里的副本</span></h3>
-        <p v-if="!detail.sources.length && !detail.pages.length && !detail.memories.length" class="muted small">原来的回答没有引用，也没有读过原件。</p>
+        <h3>冻结的证据 <span class="muted small">材料被删或改过时，重跑读到的是这里的副本</span></h3>
+        <p v-if="!detail.sources.length && !detail.pages.length && !detail.memories.length" class="muted small">原来的回答没有引用，也没有读过材料。</p>
         <div v-for="s in detail.sources" :key="s.id" class="piece">
           <button type="button" class="linkish name" :aria-expanded="piece?.key === `source:${s.id}`" @click="show('source', s.id)">{{ s.title }}</button>
           <span class="muted small">{{ s.role === "cited" ? "回答引用了" : "回答时读过" }} · {{ s.whole ? `全文 ${s.lines} 行` : "只留了相关段落" }} · <span :class="{ warn: s.standing !== 'live' }">{{ STANDING[s.standing] }}</span><template v-if="s.changedBeforeFreeze"> · 收题前就改过</template></span>

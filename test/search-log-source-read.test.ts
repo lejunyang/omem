@@ -22,7 +22,7 @@ describe("source opens through a member's reader access", () => {
     { scene: "document read through reader access", range: "doc", opened: true },
   ])("preserves open accounting for $scene", async ({ range, opened }) => {
     const app = testApp(); apps.push(app);
-    createUser(app, { id: "reader", name: "材料读者" });
+    createUser(app, { id: "reader", name: "材料用户" });
     linkIdentity(app, "reader", "lark", "ou_reader");
     const mine = personalSpaceId("reader");
     const turn = createRun(app, { kind: "ask", title: "读材料", spaceId: mine, userId: "reader" });
@@ -37,7 +37,7 @@ describe("source opens through a member's reader access", () => {
     } else {
       const start = Date.now() - 3600_000;
       persistChatMessages(app, { chatId: "oc_policy", spaceId: "personal", name: "项目 A 讨论", messages: [
-        { message_id: "om_old", create_time: String(start), msg_type: "text", content: JSON.stringify({ text: "早先的预算方案。" }), sender: { id: "ou_reader", name: "材料读者" } },
+        { message_id: "om_old", create_time: String(start), msg_type: "text", content: JSON.stringify({ text: "早先的预算方案。" }), sender: { id: "ou_reader", name: "材料用户" } },
         { message_id: "om_new", create_time: String(start + 1000), msg_type: "text", content: JSON.stringify({ text: "新的报销流程：提交凭据。" }), sender: { id: "ou_other", name: "项目成员" } },
       ] });
       sourceId = one<{ id: string }>(app.db, "select id from sources where uri='lark:oc_policy'")!.id;

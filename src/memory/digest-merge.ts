@@ -74,8 +74,8 @@ export function digestMergeText(app: App) {
   if (!groups.length) return "";
   const total = digestExperienceCount(app);
   return [
-    `存量整理（digest）写的经验记忆还有 ${total} 条有效，多数只是复述一个原件，应该进它的知识页。本轮先处理下面 ${groups.length} 组（意思相近，可能来自不同原件；宿主只负责找），排在第 1 步“重复记忆”之前：`,
-    ...groups.map((g, i) => `- 第 ${i + 1} 组（原件：${g.sources.map((s) => `src:${s.id}「${s.title}」`).join("、") || "未注明"}）：\n${g.memories.map((m) => `  - ${m.id}「${m.content}」${m.sourceId ? `（src:${m.sourceId}）` : ""}`).join("\n")}`),
-    "每组的做法：有跨原件、以后能复用的结论 → 用 remember 写一条更概括的（来源保留这些原件），再 supersede 或 forget 其余（原因写“合并进 m_xxx”）；说的其实是不同的事就不动；只是复述原件、原件已有知识页的 → forget（原因写“已在知识页”）；原件还没有知识页又确实重要 → 先补进页面再撤回。不确定就不动。剩下的留给以后几晚，不要一次清完。",
+    `存量整理（digest）写的经验记忆还有 ${total} 条有效，多数只是复述一个材料，应该进它的知识页。本轮先处理下面 ${groups.length} 组（意思相近，可能来自不同材料；宿主只负责找），排在第 1 步“重复记忆”之前：`,
+    ...groups.map((g, i) => `- 第 ${i + 1} 组（材料：${g.sources.map((s) => `src:${s.id}「${s.title}」`).join("、") || "未注明"}）：\n${g.memories.map((m) => `  - ${m.id}「${m.content}」${m.sourceId ? `（src:${m.sourceId}）` : ""}`).join("\n")}`),
+    "每组的做法：有跨材料、以后能复用的结论 → 用 remember 写一条更概括的（来源保留这些材料），再 supersede 或 forget 其余（原因写“合并进 m_xxx”）；说的其实是不同的事就不动；只是复述材料、材料已有知识页的 → forget（原因写“已在知识页”）；材料还没有知识页又确实重要 → 先补进页面再撤回。不确定就不动。剩下的留给以后几晚，不要一次清完。",
   ].join("\n");
 }

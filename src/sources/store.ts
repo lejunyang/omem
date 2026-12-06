@@ -269,7 +269,7 @@ export function purgeSources(app: App, ids: string[], budgetMs = Infinity) {
 /** A source by id; an id merged into another source (sources/duplicates.ts) gives that source. */
 export function getSource(app: App, id: string): Source {
   const r = one<Row>(app.db, `select ${COLS} from sources where id = ?`, aliasTarget(app, id) ?? id);
-  if (!r) throw new HttpError(404, `原件不存在：${id}`);
+  if (!r) throw new HttpError(404, `材料不存在：${id}`);
   return toSource(r);
 }
 

@@ -390,7 +390,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
           </template>
         </div>
         <input v-model="filter" class="input filter" placeholder="筛选页面" aria-label="筛选页面" />
-        <button v-if="stalePageList.length" class="nav-warn" type="button" @click="toNotice"><Icon name="alert" :size="13" />{{ stalePageList.length }} 页的原件已变化</button>
+        <button v-if="stalePageList.length" class="nav-warn" type="button" @click="toNotice"><Icon name="alert" :size="13" />{{ stalePageList.length }} 页的材料已变化</button>
         <button v-if="state.me?.wiki === null || state.me?.wiki?.includes(space)" class="nav-warn" type="button" title="未决问题和本人指正" @click="questionsOpen = true"><Icon name="chat" :size="13" />未决问题 {{ questionCount }} · 本人指正<span v-if="lapsedCount"> · {{ lapsedCount }} 个已过期</span></button>
       </div>
       <div class="tree">
@@ -408,7 +408,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
     <main class="content">
       <div class="mobile-bar row">
         <button class="btn sm" @click="navOpen = !navOpen"><Icon name="menu" :size="15" />目录</button>
-        <button v-if="stalePageList.length" class="btn sm warn-btn" @click="toNotice"><Icon name="alert" :size="14" />{{ stalePageList.length }} 页原件已变化</button>
+        <button v-if="stalePageList.length" class="btn sm warn-btn" @click="toNotice"><Icon name="alert" :size="14" />{{ stalePageList.length }} 页材料已变化</button>
       </div>
 
       <WikiCoverage :key="space" :space="space" />
@@ -434,7 +434,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
           <div v-for="f in topFolders" :key="f.folder" class="card pad pcard folder-card">
             <router-link v-if="f.slug" :to="`/wiki/${space}/${f.slug}`" class="fname"><Icon name="folder" :size="15" />{{ f.title }}</router-link>
             <span v-else class="fname"><Icon name="folder" :size="15" />{{ f.title }}</span>
-            <span class="muted small">{{ f.count }} 页<template v-if="f.stale"> · {{ f.stale }} 页原件已变化</template></span>
+            <span class="muted small">{{ f.count }} 页<template v-if="f.stale"> · {{ f.stale }} 页材料已变化</template></span>
             <router-link v-for="c in f.children.filter((x) => x.folder === undefined && x.slug).slice(0, 4)" :key="c.slug" :to="`/wiki/${space}/${c.slug}`" class="small sub">{{ c.title }}</router-link>
             <button class="btn ghost sm more" type="button" @click="showFolder(f.folder!)">在目录里展开</button>
           </div>
@@ -459,7 +459,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
         </div>
         <textarea v-model="draft.body" class="textarea body-input" spellcheck="false" />
         <div class="row">
-          <span class="muted small">支持 Markdown、[[页面链接]]、[说明](src:原件id#L1-L5) 引用、mermaid 图。</span>
+          <span class="muted small">支持 Markdown、[[页面链接]]、[说明](src:材料id#L1-L5) 引用、mermaid 图。</span>
           <span class="spacer" />
           <button class="btn" @click="editing = false">取消</button>
           <button class="btn primary" @click="saveEdit">保存</button>
@@ -480,7 +480,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
         <div class="meta row wrap">
           <span v-if="page.meta.kind" class="badge kind-badge" :title="kindOf(page.meta.kind)?.describe ?? `类型 ${page.meta.kind}（提供它的插件停用了）`">{{ kindLabel(page.meta.kind) }}</span>
           <span class="muted small">更新于 {{ page.meta.updated ?? fmtTime(page.updatedAt, false) }}</span>
-          <span v-if="page.context.sources.length" class="muted small">· 引用 {{ page.context.sources.length }} 份原件</span>
+          <span v-if="page.context.sources.length" class="muted small">· 引用 {{ page.context.sources.length }} 份材料</span>
           <button
             v-if="staleSources.length"
             class="badge warn stale-badge"
@@ -489,7 +489,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
             :title="staleSources.map((s) => s.uri).join('\n') + (pageStale ? '\n点击让助理检查这页' : '')"
             @click="lint([page.slug])"
           >
-            <Icon name="alert" :size="12" />{{ staleSources.length }} 份原件已变化<template v-if="pageStale && canWrite"> · 检查这页</template>
+            <Icon name="alert" :size="12" />{{ staleSources.length }} 份材料已变化<template v-if="pageStale && canWrite"> · 检查这页</template>
           </button>
           <span class="spacer" />
           <div v-if="canWrite" class="page-actions row">
@@ -522,8 +522,8 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
         <a v-for="t in toc" :key="t.id" href="#" class="toc" :class="`l${t.level}`" @click.prevent="jump(t.id)">{{ t.text }}</a>
       </div>
       <div v-if="page.context.sources.length" class="block">
-        <div class="section-title">引用的原件</div>
-        <a v-for="s in page.context.sources" :key="s.sourceId" href="#" class="src" :class="{ stale: s.stale, deleted: s.deleted }" :title="s.stale ? '写作后这份原件已变化' : s.grew ? '写作后又有了新消息（引用的那几行没变）' : s.uri" @click.prevent="openCitation({ kind: 'source', id: s.sourceId }, true)">
+        <div class="section-title">引用的材料</div>
+        <a v-for="s in page.context.sources" :key="s.sourceId" href="#" class="src" :class="{ stale: s.stale, deleted: s.deleted }" :title="s.stale ? '写作后这份材料已变化' : s.grew ? '写作后又有了新消息（引用的那几行没变）' : s.uri" @click.prevent="openCitation({ kind: 'source', id: s.sourceId }, true)">
           <Icon :name="s.stale || s.deleted ? 'alert' : 'file'" :size="13" />
           <span class="ellipsis">{{ s.uri }}</span>
         </a>

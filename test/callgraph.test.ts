@@ -354,8 +354,8 @@ describe("scan", () => {
     importText(app, "personal", { title: "x", text: "Yoga class on Monday" });
     const ctx = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
     const all30 = (await callTool(ctx, "scan", { terms: ["GYM", "yoga"] })).text;
-    expect(all30).toMatch(/31 个原件共 31 行命中/);
+    expect(all30).toMatch(/31 个材料共 31 行命中/);
     const ranged = (await callTool(ctx, "scan", { terms: ["gym"], since: "2026-01-10", until: "2026-01-19" })).text;
-    expect(ranged).toMatch(/10 个原件共 10 行命中/);
+    expect(ranged).toMatch(/10 个材料共 10 行命中/);
   });
 });

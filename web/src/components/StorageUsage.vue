@@ -33,10 +33,10 @@ const DIRS: Record<string, string> = {
   "omem.db": "数据库", "omem.db-wal": "数据库预写日志", "omem.db-shm": "数据库共享内存", files: "附件与图片（files）", library: "知识库（Wiki、技能、档案）",
   runs: "运行目录", workspaces: "编码工作区", repos: "仓库", ide: "网页版 VS Code", plugins: "插件", "plugin-data": "插件数据", service: "服务日志", secrets: "凭据", bin: "命令行垫片", "config.json": "配置",
 };
-const ORIGINS: Record<string, string> = { chat: "群聊和私聊附件", "doc-media": "在线文档里的图片和附件", import: "导入或上传的原件", unreferenced: "没有引用的文件" };
+const ORIGINS: Record<string, string> = { chat: "群聊和私聊附件", "doc-media": "在线文档里的图片和附件", import: "导入或上传的材料", unreferenced: "没有引用的文件" };
 const TYPES: Record<string, string> = { image: "图片", video: "视频", audio: "音频", document: "文档", archive: "压缩包", other: "其他" };
 const MODULES: Record<string, string> = {
-  sources: "原件正文", chunks: "切块与向量", fts: "全文索引", code: "代码符号与调用", lark: "飞书（消息、会议、卡片）", runs: "运行与评审记录",
+  sources: "材料正文", chunks: "切块与向量", fts: "全文索引", code: "代码符号与调用", lark: "飞书（消息、会议、卡片）", runs: "运行与评审记录",
   chat: "会话与通知", memory: "记忆", wiki: "Wiki", items: "事项", other: "其他",
 };
 const KINDS: Record<string, string> = { doc: "文档", code: "代码", chat: "聊天", note: "笔记", web: "网页", image: "图片", conversation: "对话", meeting: "会议", activity: "动态" };
@@ -199,8 +199,8 @@ const sourceMax = computed(() => Math.max(1, ...(report.value?.db.sources ?? [])
       </section>
 
       <section class="card pad stack">
-        <div class="section-title">原件按类别</div>
-        <p class="muted small">正文是原件全文，切块是检索用的分段（和正文大致等量），向量只在开了向量模型时有。全文索引另算在上面的“全文索引”里。</p>
+        <div class="section-title">材料按类别</div>
+        <p class="muted small">正文是材料全文，切块是检索用的分段（和正文大致等量），向量只在开了向量模型时有。全文索引另算在上面的“全文索引”里。</p>
         <div v-for="s in report.db.sources" :key="s.category" class="bar-row">
           <span class="name">{{ categoryLabel(s.category) }}<span class="muted small"> {{ s.count.toLocaleString() }} 个</span></span>
           <span class="bar stacked" :title="`正文 ${fmt(s.textBytes)} · 切块 ${fmt(s.chunkBytes)} · 向量 ${fmt(s.vectorBytes)}`">

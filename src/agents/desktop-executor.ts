@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { OWNER } from "../core/users.ts";
 import { runBrowserProfilesRoot } from "./accounts.ts";
+import { clearStaleLocks } from "../remote/profiles.ts";
 import { canonical, under } from "./own-sandbox.ts";
 import { launchRun } from "./egress-run.ts";
 import { stop } from "./spawn.ts";
@@ -84,14 +85,34 @@ function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Sta
   }
   const controller = new AbortController();
   let child: ChildProcessWithoutNullStreams | undefined;
+  let control: string | undefined;
+  let closing = false;
   const unsubscribe = onToolTokenRevoked(token, close);
-  function close() {
-    if (controller.signal.aborted) return;
-    controller.abort(); unsubscribe();
-    if (child) stop(child);
+  function finish() {
+    controller.abort();
+    const sandbox = child;
+    if (sandbox) stop(sandbox);
     for (const fd of descriptors) closeSync(fd);
     sessions.delete(token);
     rmSync(dir, { recursive: true, force: true });
+    // A browser that did not close in time died with the sandbox and left a lock naming one of its PIDs.
+    const sweep = () => setTimeout(() => void clearStaleLocks(profiles), 1000).unref();
+    if (!sandbox || sandbox.exitCode !== null || sandbox.signalCode !== null) sweep();
+    else sandbox.once("close", sweep);
+  }
+  function close() {
+    if (closing) return;
+    closing = true;
+    unsubscribe();
+    if (!control || !child || child.exitCode !== null || child.signalCode !== null) return finish();
+    // Close the run's browsers as their windows would before the sandbox goes: Chromium then removes its
+    // lock and writes its cookies. Killed with the sandbox, it would leave a lock naming a sandbox PID.
+    let done = false;
+    const end = () => { if (!done) { done = true; finish(); } };
+    const req = request({ socketPath: control, method: "POST", path: "/close-browsers" });
+    req.on("response", res => res.resume().on("end", end).on("error", end)).on("error", end);
+    setTimeout(() => { req.destroy(); end(); }, 8000).unref();
+    req.end();
   }
   const ready = (async () => {
     controller.signal.throwIfAborted();
@@ -111,7 +132,8 @@ function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Sta
     child.stderr.on("data", part => diagnostics = (diagnostics + part).slice(-1000));
     const closed = once(child, "close").then(() => { close(); throw new Error("桌面执行器已结束 " + diagnostics); });
     await Promise.race([once(child.stdout, "data"), closed]);
-    return pinSocket(socket);
+    control = pinSocket(socket);
+    return control;
   })().catch(e => { close(); throw e; });
   const endpoints = new Map<number, Promise<string>>();
   const viewer: DesktopViewer = {

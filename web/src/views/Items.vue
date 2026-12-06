@@ -102,7 +102,7 @@ const openRefs = ref(new Set<number>());
 function refLabel(r: string) {
   const lines = /#L(\d+)(?:-L?(\d+))?/.exec(r);
   const at = lines ? ` · 第 ${lines[1]}${lines[2] && lines[2] !== lines[1] ? `–${lines[2]}` : ""} 行` : "";
-  const title = detail.value?.excerpts?.[r]?.title ?? detail.value?.excerpts?.[r.replace(/#.*$/, "")]?.title ?? "原件";
+  const title = detail.value?.excerpts?.[r]?.title ?? detail.value?.excerpts?.[r.replace(/#.*$/, "")]?.title ?? "材料";
   return title + at;
 }
 /** In the list: ticking an item done is moving one's own item along in a space that allows it. */

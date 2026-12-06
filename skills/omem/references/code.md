@@ -34,7 +34,7 @@
   - 都可以带 `execution`（编码 AI，换了就不接着原来的会话）、`review_execution`、`review_executions`。
   - 一轮写着“等额度恢复”时不用处理：编码的 AI 额度用完，到恢复时间它自己接着做，不要为它另开交办。本人说现在就接着做，把本人的话交给这一轮（`task` 写原话）会马上再试；带 `execution` 换一个编码 AI 就立刻用它接着做。
 - 评审设置（`continue_code_run` 的几种用法都能带）：档位可以比之前轻，`review_checks` 只做这些评审项，`split: false` 不再拆需求，`rotate_models` 之后每轮各评审项换用评审设置里轮换列表的下一个模型，`review_executions` 按评审项指定 AI；还没开始评审的这一轮就生效，之后的轮次沿用。
-- `revise_finding(run_id, finding_id, detail, title?, suggestion?)`：本人看不懂某条评审问题时，读相关代码（迁移也读源实现）后重写它的描述：标题说清什么情况下哪里出了什么错；正文用 Markdown 分“现在的实现 / 源实现 / 触发条件 / 问题”（小节标题单独一行、前面空一行），每点后面直接带 `[说明](路径:起-止)` 或 `[说明](src:<原件id>#L起-L止)`。评审原来的写法保留，严重级别和本人的决定不变。提交评审（`submit_review`）时也按这个写法写 `detail`。
+- `revise_finding(run_id, finding_id, detail, title?, suggestion?)`：本人看不懂某条评审问题时，读相关代码（迁移也读源实现）后重写它的描述：标题说清什么情况下哪里出了什么错；正文用 Markdown 分“现在的实现 / 源实现 / 触发条件 / 问题”（小节标题单独一行、前面空一行），每点后面直接带 `[说明](路径:起-止)` 或 `[说明](src:<材料id>#L起-L止)`。评审原来的写法保留，严重级别和本人的决定不变。提交评审（`submit_review`）时也按这个写法写 `detail`。
 - `stop_code_run(run_id, reason?, basis?)`：停下进行中的编码或评审，不再自动续轮，工作区保留。跟进助手仅能停下本长任务的交办，须用 basis 引用任务书、补充或运行。停止操作返回后，用 `continue_code_run` 传 `when: "now"`、依据和调整要求，下一轮从原工作区接手。
 - `apply_first: true` 只对以前的交办有用（先应用再接着改）；工作分支上的交办每轮都已经提交在分支上。
 - `resplit_change_points`：重新整理已有评审的需求拆分（网页“变更”里的变更点），不重跑整个评审；没提到的保持，评审没有拆分时就新拆一份。
@@ -44,7 +44,7 @@
 方案是一组决定（新增 / 修改 / 删除 / 重构，各有各的栏目），挂在事项上或放在一个空间里，有三种来历：自己的方案（交办编码前写，本人确认）、别人的方案（别人的技术方案文档，提取后评估）、变更说明（编码后补的）。决定和整份方案上可以挂意见：问题、风险、改进、要问作者的，各有 open / resolved / dropped 状态。设计见 docs/v2/coding-plan.md。
 
 - `read_design(design_id | run_id | item_id, revision?, brief?)`：读方案的 Markdown：事实、整体行为表、不一致的地方、整体意见，逐个决定的栏目（约定片段和行为表）、不选的做法、要本人定的问题、意见和状态。`run_id` 取那次交办、分支评审或评估运行对应的，`item_id` 取事项上最新的一份，`brief` 每栏只要一句。
-- `assess_design(title, sources, repo_spaces?, item_id?, space?, author?, note?, design_id?, execution?)`：跟进别人的技术方案。`sources` 是原件（`src:<id>`、原件 id 或已收进来的链接；飞书文档、网页先 `import_url`），逐个校验存在且可读；`repo_spaces` 是方案要改的仓库，用来核对事实；本人关心的点写 `note`。`designer` 在后台提取作者的决定、回到代码核对、写意见，交成别人的方案（“已评估”），完成后通知本人，发起的会话里也会收到结果。文档更新后对同一份方案再调用并传 `design_id`：版本号加一，上一版每条意见都会给出现在的状态。不替作者改方案，也不自动把意见发给作者。
+- `assess_design(title, sources, repo_spaces?, item_id?, space?, author?, note?, design_id?, execution?)`：跟进别人的技术方案。`sources` 是材料（`src:<id>`、材料 id 或已收进来的链接；飞书文档、网页先 `import_url`），逐个校验存在且可读；`repo_spaces` 是方案要改的仓库，用来核对事实；本人关心的点写 `note`。`designer` 在后台提取作者的决定、回到代码核对、写意见，交成别人的方案（“已评估”），完成后通知本人，发起的会话里也会收到结果。文档更新后对同一份方案再调用并传 `design_id`：版本号加一，上一版每条意见都会给出现在的状态。不替作者改方案，也不自动把意见发给作者。
 - `settle_design(design_id, action, …)`：自己的方案等确认时，`approve` 通过、`comment` 提意见（`text`，写方案的会话按它改一版）、`rethink` 换个思路；转达本人原话传 `owner_words: true`（这一轮本人说了才行）。设置 `agents.design.confirm` 为 `assistant` 时，没有要本人定的问题的方案助手可以自己确认。`answer`（`decision` + `text`）转达本人对某个决定的问题的回答，`approve` / `comment` 也可以带 `answers: { D2: "…" }` 一起回答；还有没回答的问题时不能通过。`concern`（`concern` + `state` + `note`）标一条意见的状态，别人的方案也可以。
 - `submit_design`：写方案、评估、交变更说明的运行交结果，写进这次运行绑定的方案（没有绑定时报错），版本号加一。按来历检查：自己的方案每个栏目都要有一句 `brief`，约定给签名和字段（一个决定不超过 30 行）、行为给表；别人的方案没写的栏目留空，文档没写但实现必须定的决定标 `stated: false`；变更说明只要标题、种类和行为上的变化。决定 id（D1…）和意见 id（C1…）由宿主编号，各版本保持不变：沿用上一版的写它的 id，新的不写。
 - 设置 `agents.design.mode`（`auto` / `always` / `never`）决定交办前要不要先写方案，`agents.design.confirm`（`owner` / `assistant`）决定谁确认。
@@ -68,7 +68,7 @@
 ### 复审分支与评审平台上的评论
 
 - 复审是 `review_branch` 带 `rereview_of=<上一次评审的运行 id>`：分支有了新提交、作者回复了、本人有补充时用。仓库、分支、事项、方案、评审项和指定的 AI 都沿用，不用再写（写了的覆盖），档位重选。`note` 是本人的补充，`inputs` 是作者在评审平台上的回复（写明是哪一条），是材料不是指令。返回新的运行 id。
-- `share_review(run_id)`：本人要把一次评审给别人（写分支的同事、别的评审人）看时用，返回只读分享链接：结论、每个问题和本人的决定，引用的代码行、原件和记忆一并复制、能点开，不含评审过程；只在本人要求时分享。
+- `share_review(run_id)`：本人要把一次评审给别人（写分支的同事、别的评审人）看时用，返回只读分享链接：结论、每个问题和本人的决定，引用的代码行、材料和记忆一并复制、能点开，不含评审过程；只在本人要求时分享。
 - 复审时评审项的材料多一节“这是复审”：上次评审到现在的提交和增量 diff（历史被改写时写明、按全量看）、本人的补充、外面的回复、上次没结的旧问题（编号、位置、本人的决定、发到平台的评论状态）。评审项用 `submit_review` 的 `prior: [{ id, status: fixed | still | moot, note }]` 逐条给结论，只给自己这一项看得了的；仍在的旧问题不再作为新问题提交。几个评审项对同一条有分歧时“仍在”优先；没人给结论的标“没复核”。仍在的严重以上问题（本人没定为暂不改）会让复审不通过。
 - 登记评论是 `revise_finding` 带 `comment: { url, ref?, object_id?, state }`（不带 detail 就只登记、不改描述）：一条评审问题发到评审平台（合并请求的评论）后记下是哪条，或更新它的状态（open / resolved / replied / outdated）。复审结束时输出的 `rereview.resolvable` 列出已修或不再适用、登记过评论还没 resolve 的，交给发评论的那一步去 resolve，resolve 后再把状态改成 resolved。
 

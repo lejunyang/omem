@@ -90,7 +90,7 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 - **打开**：popup 顶部的「打开侧边栏」、`Alt+Shift+S`，或页面里「选择」工具条上的「侧边栏」（落在「选择」页）。快捷键可在 `chrome://extensions/shortcuts` 改。
 - **连接行**：点连接名弹出快速切换（几条连接和「管理连接」）；连接的添加、登录、改名、删除在管理页。还没有连接时点它直接打开管理页。
 - **停在哪一页**：记住上次停的那一页（`chrome.storage.local` 的 `omem.sidepanel.view`）；正在录制时打开先显示「录制」；从页面工具条打开时显示「选择」。
-- **这一页**：当前网页停留 3 秒后查 omem 里和它有关的原件、Wiki、技能、相近的页面和记忆（`POST /api/browser/context`，不调模型），顶部一条写“4 原件 1 Wiki 2 技能”，点开是一张单子，每项链到 omem 网页。只在侧边栏开着、连上了 omem 时查（管理页可以改成“侧边栏关着也查”，有内容时在工具栏图标上按标签页标个数；录制中不标，REC 优先）；非 http(s) 页面、无痕窗口、搜索结果页（可关）和管理页里排除的站点不查（`chrome.storage.local` 的 `omem.here.settings`，`src/shared/here-settings.ts`）；没同意过的站点也不查，「这一页」那一条换成询问（「这个站点可以」「所有网站都可以」「这个站点不查」，`src/sidepanel/HereConsent.vue`），排除赢过同意；同一个规范化地址 15 分钟内只查一次（`chrome.storage.session` 的 `omem.here.cache`，最多 200 个）。有这个站点的权限时顺带页面的第一个 `h1`，没有就只带地址和标题，不为它弹授权。代码：`src/background/context-service.ts`、`src/shared/page-context.ts`（规范化、该不该查、缓存、计数，单元测试 `page-context.test.ts`）、`src/sidepanel/HereRow.vue`、`HereSheet.vue`；e2e `e2e/here.e2e.test.ts`。
+- **这一页**：当前网页停留 3 秒后查 omem 里和它有关的材料、Wiki、技能、相近的页面和记忆（`POST /api/browser/context`，不调模型），顶部一条写“4 材料 1 Wiki 2 技能”，点开是一张单子，每项链到 omem 网页。只在侧边栏开着、连上了 omem 时查（管理页可以改成“侧边栏关着也查”，有内容时在工具栏图标上按标签页标个数；录制中不标，REC 优先）；非 http(s) 页面、无痕窗口、搜索结果页（可关）和管理页里排除的站点不查（`chrome.storage.local` 的 `omem.here.settings`，`src/shared/here-settings.ts`）；没同意过的站点也不查，「这一页」那一条换成询问（「这个站点可以」「所有网站都可以」「这个站点不查」，`src/sidepanel/HereConsent.vue`），排除赢过同意；同一个规范化地址 15 分钟内只查一次（`chrome.storage.session` 的 `omem.here.cache`，最多 200 个）。有这个站点的权限时顺带页面的第一个 `h1`，没有就只带地址和标题，不为它弹授权。代码：`src/background/context-service.ts`、`src/shared/page-context.ts`（规范化、该不该查、缓存、计数，单元测试 `page-context.test.ts`）、`src/sidepanel/HereRow.vue`、`HereSheet.vue`；e2e `e2e/here.e2e.test.ts`。
 - **加一页**：`src/sidepanel/pages.ts` 加一个条目（id、标题、图标、组件、要不要常驻），写一个页面组件；需要导航上的数量或状态点就 `emit("status", …)`。导航是六格等分（图标在上、字在下），不到六页时按六格的宽度靠左排；不要放点不开的占位页。打开侧边栏的消息是 `omem-side:open`（可带 `view`），代码在 `src/shared/sidepanel.ts`、`src/background/sidepanel-service.ts`。
 
 ## 界面组件和截图检查
@@ -109,7 +109,7 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 - 元素：悬停看盒模型，单击选中主元素，右侧显示文本、盒子、背景与效果的样式；`Shift` + 单击加次元素，显示和主元素的距离；按住 `Alt` 可以操作页面本身（比如先展开菜单）。
 - `Enter` 记下（截图默认带高亮和距离线，工具条上的「标注」关掉就不带），`Esc` 先清选中、再退出。快捷键：`E` 元素、`R` 区域、`V` 可视区、`P` 整页，页面底部的提示条随时写着现在能按什么。
 - 侧边栏「选择」页里删除一条、清空，都先弹扩展自己的确认框。
-- 侧边栏「选择」页：点卡片看大图、样式、间距、写说明；「引用」或在输入框里输入 `#` 把记下的内容插进去，前后写描述；「复制为 Markdown」，或「问 omem」「存为原件」（见下）。
+- 侧边栏「选择」页：点卡片看大图、样式、间距、写说明；「引用」或在输入框里输入 `#` 把记下的内容插进去，前后写描述；「复制为 Markdown」，或「问 omem」「存为材料」（见下）。
 
 截图和记录存在扩展自己的 IndexedDB，发给 omem 之前不出浏览器。
 
@@ -117,7 +117,7 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 
 已授权的网页会保留最近 20 条异常、Promise 拒绝或资源失败，以及标签页最近 30 条失败请求。console 采集默认关闭，打开后另留 50 条警告和错误。取快照时可带上报错位置的同源代码、可视区截图和存储键名。
 
-侧边栏的「诊断」页跟着当前标签页：导航上的红色数字是这一页攒了几条（切标签页、出新的错时更新），列表按时间倒序，同一处异常合成一条带 ×N，点开看调用栈（自己的代码在前，依赖库折成一行）和出错处前后几行；不想带上的点 × 去掉，可以撤销；超过 20 条的更早的折起来；同一个标签页里同源换页后，上一页的失败请求折到“上一页的”一组（默认收起）；浏览器自己拿 `/favicon.ico` 失败不算。底部写一句话（可以不写）、「带上截图」，「问 omem」「存为原件」，演示中是「记进演示」；发送时重新取一次快照（含截图），剔掉去掉的条目。站点没授权时顶上一条说明和「授权这个站点」，console 没开时列表下面有开关。popup 的报错胶囊用 `omem-side:open` 带 `view: "diagnostic"` 落到这一页。
+侧边栏的「诊断」页跟着当前标签页：导航上的红色数字是这一页攒了几条（切标签页、出新的错时更新），列表按时间倒序，同一处异常合成一条带 ×N，点开看调用栈（自己的代码在前，依赖库折成一行）和出错处前后几行；不想带上的点 × 去掉，可以撤销；超过 20 条的更早的折起来；同一个标签页里同源换页后，上一页的失败请求折到“上一页的”一组（默认收起）；浏览器自己拿 `/favicon.ico` 失败不算。底部写一句话（可以不写）、「带上截图」，「问 omem」「存为材料」，演示中是「记进演示」；发送时重新取一次快照（含截图），剔掉去掉的条目。站点没授权时顶上一条说明和「授权这个站点」，console 没开时列表下面有开关。popup 的报错胶囊用 `omem-side:open` 带 `view: "diagnostic"` 落到这一页。
 
 代码：`src/sidepanel/DiagnosticPanel.vue`、`use-diagnostic.ts`（跟着标签页、合并刷新、去掉和撤销）、`src/shared/diagnostic-view.ts`（列表、合并、剔除、栈和片段，单元测试 `diagnostic-view.test.ts`）；发送和「选择」页共用 `src/sidepanel/use-clip-send.ts`、`SendResult.vue`。e2e `e2e/diagnostic-panel.e2e.test.ts`（真实 omem）。消息、返回类型和权限提示见[诊断接入说明](docs/changes/diagnostics/design.md)。
 
@@ -174,9 +174,9 @@ omem 的侧边栏是一个壳：从上到下是连接行（连哪个 omem、发�
 连上以后选一个空间，写好描述、引用记录，点：
 
 - **问 omem**：作为一条问题发到问答（新对话），侧边栏里显示助手的回答，也可以去 omem 里接着聊。
-- **存为原件**：存成一篇笔记，omem 接着整理。
+- **存为材料**：存成一篇笔记，omem 接着整理。
 
-两种都会带上页面信息（地址、标题、描述、视口、选中的文字）和元素信息（CSS 路径、id / class / `data-*` / `aria-*` 等属性、文字、精简的 HTML、子元素概况、所在的标题），大元素只取头尾和前几层；截图存成图片原件，助手能直接看。细节见 [docs/changes/omem-connect/design.md](docs/changes/omem-connect/design.md)。
+两种都会带上页面信息（地址、标题、描述、视口、选中的文字）和元素信息（CSS 路径、id / class / `data-*` / `aria-*` 等属性、文字、精简的 HTML、子元素概况、所在的标题），大元素只取头尾和前几层；截图存成图片材料，助手能直接看。细节见 [docs/changes/omem-connect/design.md](docs/changes/omem-connect/design.md)。
 
 ## 开发
 

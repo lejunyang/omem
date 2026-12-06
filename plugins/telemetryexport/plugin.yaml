@@ -1,5 +1,5 @@
 id: telemetryexport
-name: 运行数据导出
+name: 运行数据上报
 description: 把获准的运行数据和错误写到本地文件，也可发送到自己的监控；上报授权默认关闭
 icon: activity
 permissions:

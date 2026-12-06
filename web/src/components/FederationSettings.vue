@@ -185,7 +185,7 @@ async function copy(text: string) {
   }
 }
 const chosen = computed(() => offers.value?.find((o) => o.space === subForm.value.space) ?? null);
-const kindLabel = (k: string) => KINDS.find((x) => x.value === k)?.label ?? (k === "source" ? "全部原件" : k);
+const kindLabel = (k: string) => KINDS.find((x) => x.value === k)?.label ?? (k === "source" ? "全部材料" : k);
 onMounted(() => load().catch(fail));
 </script>
 
@@ -278,7 +278,7 @@ onMounted(() => load().catch(fail));
     </template>
 
     <h2 class="section-title">关注别人共享的空间</h2>
-    <HelpText>先把对方给的配对码加到上面的设备里。关注后，检索和助手能查到这些空间（助手引用时先把原件取到本机）；“同步”的空间每半小时同步到本机一个只读空间。</HelpText>
+    <HelpText>先把对方给的配对码加到上面的设备里。关注后，检索和助手能查到这些空间（助手引用时先把材料取到本机）；“同步”的空间每半小时同步到本机一个只读空间。</HelpText>
     <div class="card pad stack">
       <div class="row wrap">
         <UiSelect :model-value="subForm.peer" size="sm" width="180px" placeholder="选设备…" aria-label="设备" :options="peers.map((p) => ({ value: p.id, label: p.id }))" @change="pickPeer" />

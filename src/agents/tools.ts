@@ -371,20 +371,20 @@ function renderMemorySource(ctx: ToolContext, id: string): string {
 /** read_source `as_cited`: the passage a material cited, as it was then (sources/cite-anchors.ts), even when the source is gone. */
 async function asCitedText(ctx: ToolContext, holder: string, source: string, from?: number, to?: number) {
   const rows = anchorsOf(ctx.app, holder.trim(), source, from, to);
-  if (!rows.length) throw new HttpError(404, `${holder} 引用 ${source}${from ? ` 第 ${from}${to && to !== from ? `-${to}` : ""} 行` : ""} 的地方没有记录（聊天类原件和不带行号的引用不记；早于引用锚的材料也没有）`);
+  if (!rows.length) throw new HttpError(404, `${holder} 引用 ${source}${from ? ` 第 ${from}${to && to !== from ? `-${to}` : ""} 行` : ""} 的地方没有记录（聊天类材料和不带行号的引用不记；早于引用锚的材料也没有）`);
   const readable = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
   const out: string[] = [];
   for (const r of rows) {
     const live = one<{ space_id: string }>(ctx.app.db, "select space_id from sources where id = ?", r.source_id);
     const sp = live?.space_id ?? r.space_id;
-    if (!sp || !canRead(ctx, sp) || (readable && !readable.includes(sp))) throw new HttpError(404, `原件不存在：${source}`);
+    if (!sp || !canRead(ctx, sp) || (readable && !readable.includes(sp))) throw new HttpError(404, `材料不存在：${source}`);
     if (live) await requireReadable(ctx.app, ctx.userId ?? OWNER, r.source_id);
     const passage = citedPassage(ctx.app, r);
-    const state = r.state === "same" ? "没变" : r.state === "moved" ? `这一段挪到了第 ${r.cur_start}-${r.cur_end} 行` : r.state === "changed" ? "原件已改，现在找不到这一段" : "原件已删";
+    const state = r.state === "same" ? "没变" : r.state === "moved" ? `这一段挪到了第 ${r.cur_start}-${r.cur_end} 行` : r.state === "changed" ? "材料已改，现在找不到这一段" : "材料已删";
     const from_ = r.version ? `来自 ${r.version}` : passage !== null ? "存下的原文" : "";
     const body = passage === null ? "（没有存下引用时的内容：这类材料只记了段落的哈希。看现在的内容用 read_source，不带 as_cited）"
       : passage.split("\n").map((l, i) => `${String(r.line_start + i).padStart(5)}│${l}`).join("\n");
-    out.push(`原件 ${r.source_id} 第 ${r.line_start}-${r.line_end} 行，${holder} 引用时的内容${from_ ? `（${from_}${r.truncated ? "，只存了开头 8 KB" : ""}）` : ""}\n现在：${state}\n\n${body}`);
+    out.push(`材料 ${r.source_id} 第 ${r.line_start}-${r.line_end} 行，${holder} 引用时的内容${from_ ? `（${from_}${r.truncated ? "，只存了开头 8 KB" : ""}）` : ""}\n现在：${state}\n\n${body}`);
   }
   return out.join("\n\n---\n\n");
 }
@@ -414,7 +414,7 @@ async function larkMessageSource(ctx: ToolContext, messageId: string, requested?
       if (access && readerSeesLines(access, row.line)) return row;
     }
   }
-  throw new HttpError(404, "没找到这条飞书消息的可读聊天原件。确认消息已采集，或用 search 搜已采集的聊天正文。");
+  throw new HttpError(404, "没找到这条飞书消息的可读聊天材料。确认消息已采集，或用 search 搜已采集的聊天正文。");
 }
 
 const studyIds: Record<string, string> = { t: "试验", d: "方向", f: "发现" };
@@ -463,8 +463,8 @@ function resolveSource(ctx: ToolContext, ref: string, spaceId?: string | null) {
     ...(sid ? [sid] : []),
   ).filter((r) => !scope || scope.includes(r.space_id));
   if (rows.length === 1 || (rows.length && rows[0].uri === clean)) return rows[0].id;
-  if (rows.length > 1) throw new HttpError(400, `“${ref}”对应多个原件：${rows.map((r) => `${r.id} (${r.space_id}:${r.uri})`).join("; ")}`);
-  throw new HttpError(404, `找不到原件 ${ref}`);
+  if (rows.length > 1) throw new HttpError(400, `“${ref}”对应多个材料：${rows.map((r) => `${r.id} (${r.space_id}:${r.uri})`).join("; ")}`);
+  throw new HttpError(404, `找不到材料 ${ref}`);
 }
 
 const fmtLines = (text: string, start: number) =>
@@ -585,7 +585,7 @@ def({
     } else if (!s.rootPath) {
       const files = new Set(repoFiles(root));
       const collision = all<{ uri: string }>(ctx.app.db, "select uri from sources where space_id=? and deleted_at is null", s.id).find((source) => files.has(source.uri));
-      if (collision) throw new HttpError(409, `空间 ${s.id} 已有原件 ${collision.uri} 与仓库文件同名；请使用独立仓库空间，未更改原关联`);
+      if (collision) throw new HttpError(409, `空间 ${s.id} 已有材料 ${collision.uri} 与仓库文件同名；请使用独立仓库空间，未更改原关联`);
       s = updateSpace(ctx.app, s.id, { rootPath: root });
     }
     try {
@@ -643,13 +643,13 @@ def({
 def({
   name: "relate_spaces",
   description:
-    "记下两个空间之间的关联（仓库调用另一个仓库的接口、共用 SDK 或约定、项目和它的代码仓库）。关联后，限定在其中一个空间的运行也能读另一个，默认检索会带上它。要有实际依据：代码里的依赖或调用、两边原件说的是同一件事、本人说过。remove=true 取消（只能取消 Agent 加的；本人移除过的不会再加回）。读过依据后判断两者无关的（如做梦里的关联候选），decline=true 并在 note 写原因：之后只有出现新的一类依据才会再列为候选。",
+    "记下两个空间之间的关联（仓库调用另一个仓库的接口、共用 SDK 或约定、项目和它的代码仓库）。关联后，限定在其中一个空间的运行也能读另一个，默认检索会带上它。要有实际依据：代码里的依赖或调用、两边材料说的是同一件事、本人说过。remove=true 取消（只能取消 Agent 加的；本人移除过的不会再加回）。读过依据后判断两者无关的（如做梦里的关联候选），decline=true 并在 note 写原因：之后只有出现新的一类依据才会再列为候选。",
   write: true,
   schema: z.object({
     a: z.string(),
     b: z.string(),
     note: z.string().optional().describe("一句话写清是什么关系，如“调用 b 的订单接口”“a 是 b 的前端”"),
-    evidence: z.string().optional().describe("依据：原件引用 src:<id>#L起-L止、依赖声明等"),
+    evidence: z.string().optional().describe("依据：材料引用 src:<id>#L起-L止、依赖声明等"),
     remove: z.boolean().optional(),
     decline: z.boolean().optional().describe("判断两者无关：不关联，记下这次看到的依据，同样的依据不再列为候选"),
   }),
@@ -675,7 +675,7 @@ def({
 def({
   name: "search",
   description:
-    "在知识库中检索：原件片段（文档/代码/聊天）、Wiki 页面、记忆、需求点。返回线索而非结论；需要细节时用 read_source / read_page / req_read 补读。查代码名称时直接用标识符。",
+    "在知识库中检索：材料片段（文档/代码/聊天）、Wiki 页面、记忆、需求点。返回线索而非结论；需要细节时用 read_source / read_page / req_read 补读。查代码名称时直接用标识符。",
   schema: z.object({
     query: z.string().describe("自然语言问题或关键词，中英文均可"),
     space: z.string().optional().describe("空间 id；'*' 表示所有可访问空间；默认当前空间加上它的相关空间"),
@@ -683,7 +683,7 @@ def({
     source_kind: z.enum(["doc", "code", "chat", "note", "web"]).optional(),
     limit: z.number().int().min(1).max(40).optional(),
     branch: z.string().optional().describe("查代码仓库某个分支上的代码（space 填仓库空间）：分支改过的文件按分支上的版本，其余按仓库；第一次查时建索引"),
-    under: z.string().optional().describe("只查某个目录节点下面的原件（list_sources 看节点 key，如 wiki:<知识库>、chat:<会话id>）；节点属于 space（默认当前空间）"),
+    under: z.string().optional().describe("只查某个目录节点下面的材料（list_sources 看节点 key，如 wiki:<知识库>、chat:<会话id>）；节点属于 space（默认当前空间）"),
   }),
   handler: async (ctx, a) => {
     const onBranch = a.branch ? await branchSpaces(ctx, a.space, a.branch) : null;
@@ -751,7 +751,7 @@ def({
               ? `记忆 ${h.id}（${h.path}${h.status && h.status !== "active" ? "，" + h.status : ""}）${h.title ? "主题：" + h.title : ""}`
               : h.type === "requirement"
                 ? `需求点 ${h.id}「${h.title}」`
-                : `原件 ${h.sourceId} ${h.uri} L${h.lineStart}-${h.lineEnd}${h.path && h.path !== h.uri ? " · " + h.path : ""}`;
+                : `材料 ${h.sourceId} ${h.uri} L${h.lineStart}-${h.lineEnd}${h.path && h.path !== h.uri ? " · " + h.path : ""}`;
         const elsewhere = h.spaceId !== ctx.spaceId && h.type !== "page" ? `〔空间 ${h.spaceId}〕` : "";
         const level = h.attention ? `〔${LEVEL_LABELS[h.attention as Level] ?? h.attention}〕` : "";
         const notes = h.notes?.length ? `\n   ${h.notes.join(" ")}` : "";
@@ -770,18 +770,18 @@ function noteRead(ctx: ToolContext, r: ReadRange) {
   try {
     if (!ctx.runId) noteLocalRead(ctx.userId ?? OWNER, r);
     else if (one(ctx.app.db, "select 1 from runs where id = ?", ctx.runId)) addRunEvent(ctx.app, ctx.runId, "source-read", { source: r.sourceId, from: r.from, to: r.to });
-  } catch (e) { console.warn(`[omem] 没记下读过的原件：${(e as Error).message}`); }
+  } catch (e) { console.warn(`[omem] 没记下读过的材料：${(e as Error).message}`); }
 }
 
 def({
   name: "read_source",
-  description: "读取一个来源的内容：原件 id/路径（可按 from/to 读指定行），也可用 msg:<消息id> 读取会话原话或已采集的飞书消息，或用 mem:<记忆id> 读记忆。材料里标着“原件已改 / 原件已删”的引用，带 as_cited 读引用时的内容。",
+  description: "读取一个来源的内容：材料 id/路径（可按 from/to 读指定行），也可用 msg:<消息id> 读取会话原话或已采集的飞书消息，或用 mem:<记忆id> 读记忆。材料里标着“材料已改 / 材料已删”的引用，带 as_cited 读引用时的内容。",
   schema: z.object({
-    source: z.string({ error: "source 必填，填 search 返回的原件 id 或 msg:<消息 id>" }),
+    source: z.string({ error: "source 必填，填 search 返回的材料 id 或 msg:<消息 id>" }),
     from: z.number().int().min(1).optional(),
     to: z.number().int().min(1).optional(),
     space: z.string().optional(),
-    as_cited: z.string().max(300).optional().describe("读某份材料引用这个原件时的内容（原件后来改了或删了也能读）：填材料，如 finding:<…>、design:<方案id>@<版本>、sf:<id>、page:<空间>/<路径>、mem:<id>、msg:<回答id>、item-event:<…>；from/to 填引用写的行"),
+    as_cited: z.string().max(300).optional().describe("读某份材料引用这个材料时的内容（材料后来改了或删了也能读）：填材料，如 finding:<…>、design:<方案id>@<版本>、sf:<id>、page:<空间>/<路径>、mem:<id>、msg:<回答id>、item-event:<…>；from/to 填引用写的行"),
   }),
   handler: async (ctx, a) => {
     if (a.as_cited) return asCitedText(ctx, a.as_cited, a.source, a.from, a.to);
@@ -798,7 +798,7 @@ def({
     try { id = location?.id ?? resolveSource(ctx, a.source, a.space); }
     catch (e) {
       if (e instanceof HttpError && e.status === 404 && ctx.via === "cloud-http" && evidencePath(a.source))
-        throw new HttpError(404, `宿主找不到这条原件路径。如果它是你那边沙箱里的文件，宿主读不到。${["trial_report", "stage_report", "record_finding"].some(name => ctx.tools?.has(name)) ? "把要交的正文放进交结果工具的 evidence_text 参数。" : "用 search 找已收录的材料，再把原件 id 填入 source。"}`);
+        throw new HttpError(404, `宿主找不到这条材料路径。如果它是你那边沙箱里的文件，宿主读不到。${["trial_report", "stage_report", "record_finding"].some(name => ctx.tools?.has(name)) ? "把要交的正文放进交结果工具的 evidence_text 参数。" : "用 search 找已收录的材料，再把材料 id 填入 source。"}`);
       throw e;
     }
     // Read as one of their groups (auth/chat-readers.ts) when their spaces do not reach it: a chat from their first message on.
@@ -828,16 +828,16 @@ def({
     }
     const r = readSource(ctx.app, id, from, to);
     const s = r.source;
-    if (s.deletedAt) return `原件 ${s.id}（${s.uri}）已在 ${s.deletedAt} 移除，内容不可用。`;
+    if (s.deletedAt) return `材料 ${s.id}（${s.uri}）已在 ${s.deletedAt} 移除，内容不可用。`;
     noteRead(ctx, { sourceId: s.id, from: r.lineStart, to: r.lineEnd });
     let chatText: string | undefined;
     if (asReader?.kind === "chat" && asReader.lines) {
       const visible = asReader.lines;
       const lines = r.text.split("\n").map((l, i) => ({ l, n: r.lineStart + i })).filter((x) => visible.has(x.n));
       const hidden = r.lineEnd - r.lineStart + 1 - lines.length;
-      if (!lines.length) return `原件 ${s.id} 第 ${r.lineStart}-${r.lineEnd} 行在你飞书里能看到的历史之前，不提供；能看的从第 ${Math.min(...visible)} 行起。`;
+      if (!lines.length) return `材料 ${s.id} 第 ${r.lineStart}-${r.lineEnd} 行在你飞书里能看到的历史之前，不提供；能看的从第 ${Math.min(...visible)} 行起。`;
       const body = lines.map((x) => `${String(x.n).padStart(5)}│${x.l}`).join("\n");
-      chatText = `原件 ${s.id} · ${s.uri} · chat（你所在的会话，记在别处的空间）\n${hidden ? `这一段有 ${hidden} 行在你飞书里能看到的历史之前，没有显示。\n` : ""}引用格式：[文字](src:${s.id}#L${lines[0].n}-L${lines[lines.length - 1].n})\n\n${body}`;
+      chatText = `材料 ${s.id} · ${s.uri} · chat（你所在的会话，记在别处的空间）\n${hidden ? `这一段有 ${hidden} 行在你飞书里能看到的历史之前，没有显示。\n` : ""}引用格式：[文字](src:${s.id}#L${lines[0].n}-L${lines[lines.length - 1].n})\n\n${body}`;
     }
     if (!view && !ctx.shadow) recordSearchOpen(ctx.app, ctx.runId, `src:${s.id}`);
     if (chatText) return chatText;
@@ -848,12 +848,12 @@ def({
       const lines = r.text.split("\n");
       const kept = lines.map((l, i) => ({ l, n: r.lineStart + i })).filter((x) => vis[x.n - 1]);
       const hidden = lines.length - kept.length;
-      if (!kept.length) return `原件 ${s.id} 第 ${r.lineStart}-${r.lineEnd} 行都晚于提问时间，这次不提供；更早的内容在前面的行。`;
+      if (!kept.length) return `材料 ${s.id} 第 ${r.lineStart}-${r.lineEnd} 行都晚于提问时间，这次不提供；更早的内容在前面的行。`;
       if (hidden) {
         const body = kept.map((x) => `${String(x.n).padStart(5)}│${x.l}`).join("\n");
-        return `原件 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind}\n这一段有 ${hidden} 行晚于提问时间，没有显示。\n引用格式：[${s.uri}:${kept[0].n}-${kept[kept.length - 1].n}](src:${s.id}#L${kept[0].n}-L${kept[kept.length - 1].n})\n\n${body}`;
+        return `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind}\n这一段有 ${hidden} 行晚于提问时间，没有显示。\n引用格式：[${s.uri}:${kept[0].n}-${kept[kept.length - 1].n}](src:${s.id}#L${kept[0].n}-L${kept[kept.length - 1].n})\n\n${body}`;
       }
-    } else if (view?.asOf && s.updatedAt > view.asOf) replayNote = `\n注意：这份原件在提问之后更新过（${localStamp(s.updatedAt, ctx.app.config.timezone)}），这里只有最新版，内容可能包含提问之后的信息。`;
+    } else if (view?.asOf && s.updatedAt > view.asOf) replayNote = `\n注意：这份材料在提问之后更新过（${localStamp(s.updatedAt, ctx.app.config.timezone)}），这里只有最新版，内容可能包含提问之后的信息。`;
     const more = r.lineEnd < (s.lines ?? 0) ? `\n……还有 ${(s.lines ?? 0) - r.lineEnd} 行，继续用 from=${r.lineEnd + 1}` : "";
     const original = (s.meta as { original?: string }).original;
     const stored = original ? storedPath(ctx.app, original) ?? join(ctx.app.filesDir, original) : "";
@@ -868,46 +868,46 @@ def({
     // A chat: which of these messages some path already handled, and what each became (core/handling.ts). Not for a guest.
     const handled = s.kind === "chat" && ctx.role !== "guest" && !view ? (await import("../core/handling.ts")).handlingOfLines(ctx.app, s.id, r.lineStart, r.lineEnd) : "";
     const handledText = handled ? `\n已经有人处理过的消息（谁接手了、记成了什么、谁让开了；回复的只有一个）：\n${handled}` : "";
-    return `原件 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind} · 共 ${s.lines} 行 · 更新于 ${s.updatedAt.slice(0, 10)}${level}${version ? `\n代码来自：${version}` : ""}${file}${warn}${replayNote}${noteText_}${handledText}\n引用格式：[${s.uri}:${r.lineStart}-${r.lineEnd}](src:${s.id}#L${r.lineStart}-L${r.lineEnd})\n\n${fmtLines(r.text, r.lineStart)}${more}`;
+    return `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind} · 共 ${s.lines} 行 · 更新于 ${s.updatedAt.slice(0, 10)}${level}${version ? `\n代码来自：${version}` : ""}${file}${warn}${replayNote}${noteText_}${handledText}\n引用格式：[${s.uri}:${r.lineStart}-${r.lineEnd}](src:${s.id}#L${r.lineStart}-L${r.lineEnd})\n\n${fmtLines(r.text, r.lineStart)}${more}`;
   },
 });
 
 // Other omem servers this one follows (core/federation.ts): searched live; a result to cite is brought here first.
 def({
   name: "peer_search",
-  description: "检索其他 omem 服务向这台共享的空间（设置 → 设备里订阅的）。返回对方的原件、页面、记忆片段；要引用某个原件，先用 peer_read 把它取到本机，再引用本机的 src:<id>。对方不在线时会说明。",
+  description: "检索其他 omem 服务向这台共享的空间（设置 → 设备里订阅的）。返回对方的材料、页面、记忆片段；要引用某个材料，先用 peer_read 把它取到本机，再引用本机的 src:<id>。对方不在线时会说明。",
   schema: z.object({ query: z.string().min(1), peer: z.string().optional().describe("只查这一台"), limit: z.number().int().min(1).max(20).optional() }),
   handler: async (ctx, a) => {
     const { peerSearch } = await import("../core/federation.ts");
     const r = await peerSearch(ctx.app, a.query, { peer: a.peer, limit: a.limit });
-    const lines = r.hits.map((h) => `- [${h.peer}] ${h.type === "source" ? `原件 ${h.id}（${h.kind}）${h.lineStart ? ` 第 ${h.lineStart}-${h.lineEnd} 行` : ""}` : h.type === "page" ? `页面 ${h.id}` : `记忆 ${h.id}`} · ${h.title}\n  ${h.snippet.replace(/\s+/g, " ").slice(0, 200)}`);
+    const lines = r.hits.map((h) => `- [${h.peer}] ${h.type === "source" ? `材料 ${h.id}（${h.kind}）${h.lineStart ? ` 第 ${h.lineStart}-${h.lineEnd} 行` : ""}` : h.type === "page" ? `页面 ${h.id}` : `记忆 ${h.id}`} · ${h.title}\n  ${h.snippet.replace(/\s+/g, " ").slice(0, 200)}`);
     const missed = r.missed.length ? `\n没有回应：${r.missed.join("、")}` : "";
-    return (lines.length ? `${lines.join("\n")}\n要引用原件：peer_read(peer, source)` : "其他服务里没有命中。") + missed;
+    return (lines.length ? `${lines.join("\n")}\n要引用材料：peer_read(peer, source)` : "其他服务里没有命中。") + missed;
   },
 });
 def({
   name: "peer_read",
-  description: "把另一台 omem 服务共享的一个原件取到本机（放进它订阅对应的只读镜像空间），返回本机的原件 id，之后用 read_source 读、按本机 id 引用。",
-  schema: z.object({ peer: z.string(), source: z.string().describe("对方的原件 id（peer_search 结果里的）") }),
+  description: "把另一台 omem 服务共享的一个材料取到本机（放进它订阅对应的只读镜像空间），返回本机的材料 id，之后用 read_source 读、按本机 id 引用。",
+  schema: z.object({ peer: z.string(), source: z.string().describe("对方的材料 id（peer_search 结果里的）") }),
   write: true,
   handler: async (ctx, a) => {
     const { peerRead } = await import("../core/federation.ts");
     const r = await peerRead(ctx.app, a.peer, a.source);
-    if (ctx.spaces && !ctx.spaces.includes(r.space)) return `已取到本机原件 ${r.id}（空间 ${r.space}），但这次任务不能读那个空间。`;
-    return `${r.existed ? "已更新" : "已取到"}本机原件 ${r.id}（${r.title}，${r.lines} 行，空间 ${r.space}）${r.truncated ? "，原件太长只取了前一部分" : ""}。用 read_source("${r.id}") 读，引用写 src:${r.id}。`;
+    if (ctx.spaces && !ctx.spaces.includes(r.space)) return `已取到本机材料 ${r.id}（空间 ${r.space}），但这次任务不能读那个空间。`;
+    return `${r.existed ? "已更新" : "已取到"}本机材料 ${r.id}（${r.title}，${r.lines} 行，空间 ${r.space}）${r.truncated ? "，材料太长只取了前一部分" : ""}。用 read_source("${r.id}") 读，引用写 src:${r.id}。`;
   },
 });
 
 def({
   name: "source_outline",
-  description: "查看原件结构：Markdown 章节或代码符号（函数/类/类型）及其行号，用来决定读哪一段。",
+  description: "查看材料结构：Markdown 章节或代码符号（函数/类/类型）及其行号，用来决定读哪一段。",
   schema: z.object({ source: z.string(), space: z.string().optional() }),
   handler: async (ctx, a) => {
     const id = resolveSource(ctx, a.source, a.space);
     const s = getSource(ctx.app, id);
     await requireReadable(ctx.app, ctx.userId ?? OWNER, id);
     const o = sourceOutline(ctx.app, id);
-    const lines = [`原件 ${s.id} · ${s.uri}`];
+    const lines = [`材料 ${s.id} · ${s.uri}`];
     if (o.symbols.length) lines.push(...o.symbols.map((y) => `- ${y.kind} ${y.qname}  L${y.line_start}-${y.line_end}${y.exported ? " (export)" : ""}  ${truncate(y.signature, 120)}`));
     else lines.push(...[...new Map(o.sections.map((c) => [c.path || c.title, c])).values()].map((c) => `- ${c.path || c.title}  L${c.line_start}-${c.line_end}`));
     return lines.join("\n");
@@ -917,7 +917,7 @@ def({
 def({
   name: "scan",
   description:
-    "穷举扫描：在空间内所有原件全文与有效记忆里找出包含任一关键词的每一行（不是排序后的前几条）。用于“一共几次 / 列出所有 / 总共花了多少”这类需要汇总多处材料的问题：给多个同义词、单复数、中英文写法。",
+    "穷举扫描：在空间内所有材料全文与有效记忆里找出包含任一关键词的每一行（不是排序后的前几条）。用于“一共几次 / 列出所有 / 总共花了多少”这类需要汇总多处材料的问题：给多个同义词、单复数、中英文写法。",
   schema: z.object({
     terms: z.array(z.string().min(1)).min(1).max(12).describe("关键词，命中任一即可（不区分大小写）"),
     space: z.string().optional().describe("空间 id；'*' 表示所有可访问空间"),
@@ -986,7 +986,7 @@ def({
       ...(memorySpaces ?? []),
       ...terms,
     ).map((m) => ({ ...m, content: asOfContent(view, m.content) }));
-    const head = `${matches.length} 个原件共 ${hits} 行命中${shown < hits ? `，显示前 ${shown} 行（可缩小时间范围或关键词后再扫）` : ""}；有效记忆 ${mems.length} 条。`;
+    const head = `${matches.length} 个材料共 ${hits} 行命中${shown < hits ? `，显示前 ${shown} 行（可缩小时间范围或关键词后再扫）` : ""}；有效记忆 ${mems.length} 条。`;
     const memText = mems.length ? `\n\n## 记忆\n${mems.map((m) => `- ${m.id} [${m.kind}] ${m.subject ? m.subject + "：" : ""}${truncate(m.content, 200)}`).join("\n")}` : "";
     return head + out.join("\n") + memText;
   },
@@ -995,10 +995,10 @@ def({
 def({
   name: "list_sources",
   description:
-    "按目录浏览某空间的原件（不是全文检索）。不给 under 时列出顶层目录（知识库、飞书云文档、各类会话、网站、会议……）；under 给节点 key 列它下面 depth 层（默认 1），每行带节点 key、数量和关注程度。query/kind/level 筛选（level：focus 重点关注 / normal 一般 / reference 仅检索 / ignore 忽略）；给了 query 但没给 under 时按标题/路径平铺列出原件。",
+    "按目录浏览某空间的材料（不是全文检索）。不给 under 时列出顶层目录（知识库、飞书云文档、各类会话、网站、会议……）；under 给节点 key 列它下面 depth 层（默认 1），每行带节点 key、数量和关注程度。query/kind/level 筛选（level：focus 重点关注 / normal 一般 / reference 仅检索 / ignore 忽略）；给了 query 但没给 under 时按标题/路径平铺列出材料。",
   schema: z.object({
     space: z.string().optional(),
-    recent_days: z.number().int().min(1).max(30).optional().describe("列出最近几天新增或更新的原件，最新在前，可配 kind 或 query"),
+    recent_days: z.number().int().min(1).max(30).optional().describe("列出最近几天新增或更新的材料，最新在前，可配 kind 或 query"),
     under: z.string().optional().describe("目录节点 key，如 wiki:<知识库id>、wn:<节点>、chat:group、chat:<会话id>、lark-drive、site:<域名>、dir:<路径>"),
     depth: z.number().int().min(1).max(4).optional(),
     query: z.string().optional(),
@@ -1013,7 +1013,7 @@ def({
     const r = listSources(ctx.app, { userId: ctx.userId, spaceId: sp, q: a.query, kind: a.kind, level: a.level, updatedSince: a.recent_days ? new Date(Date.now() - a.recent_days * 86400000).toISOString() : undefined, limit: Math.max(1, a.limit ?? 200) });
     // A replay arm does not see what was captured after the question or levels it was told to leave out.
     if (ctx.view) r.sources = r.sources.filter((s) => !sourceHidden(ctx.view, { captured_at: s.capturedAt, level: s.level?.level ?? null }));
-    return `共 ${r.total} 个原件${r.total > r.sources.length ? `，显示前 ${r.sources.length} 个` : ""}\n` + r.sources.map((s) => `- ${s.id} ${s.uri}${a.recent_days ? `「${s.title}」 ${s.updatedAt.slice(0, 10)}` : ""} (${s.kind}, ${s.lines} 行${s.attention ? `，${LEVEL_LABELS[s.attention as Level]}` : ""})`).join("\n");
+    return `共 ${r.total} 个材料${r.total > r.sources.length ? `，显示前 ${r.sources.length} 个` : ""}\n` + r.sources.map((s) => `- ${s.id} ${s.uri}${a.recent_days ? `「${s.title}」 ${s.updatedAt.slice(0, 10)}` : ""} (${s.kind}, ${s.lines} 行${s.attention ? `，${LEVEL_LABELS[s.attention as Level]}` : ""})`).join("\n");
   },
 });
 
@@ -1031,7 +1031,7 @@ function catalogListing(ctx: ToolContext, spaceId: string, under: string, depth:
       total++;
       const lv = Object.entries(n.levels).filter(([k, v]) => v && k !== "normal").map(([k, v]) => `${LEVEL_LABELS[k as Level]} ${v}`).join("，");
       const set = n.level ? `〔${LEVEL_LABELS[n.level.level]}${n.level.by === "owner" ? "，本人定" : n.level.inherited ? "，随上级" : ""}${n.level.status === "rejected" ? "，本人否定过" : ""}〕` : "";
-      const what = n.sourceId ? `原件 ${n.sourceId}${n.sourceKind ? ` ${n.sourceKind}` : ""}` : `${n.count} 份${lv ? `（${lv}）` : ""}`;
+      const what = n.sourceId ? `材料 ${n.sourceId}${n.sourceKind ? ` ${n.sourceKind}` : ""}` : `${n.count} 份${lv ? `（${lv}）` : ""}`;
       out.push(`${"  ".repeat(level)}- ${n.key}「${n.title}」${what}${n.sourceId && n.hasChildren ? `，下面 ${n.count - 1} 份` : ""}${n.notes ? `，标注 ${n.notes}` : ""}${n.uncaptured ? "（未采集）" : ""}${set}`);
       if (n.hasChildren && level + 1 < depth) walk(n.key, level + 1);
     }
@@ -1045,7 +1045,7 @@ ${out.join("\n") || "（没有）"}`;
 def({
   name: "set_source_attention",
   description:
-    `给原件定关注程度：${levelText}。focus：本人工作依据、要重点看的材料，检索排在前面，整理时先读；normal：一般；reference：历史资料、背景，只要能检索到，排序靠后，不整理；ignore：没有信息量的（闲聊、通知刷屏、空模板）或这个空间不收的（和空间的范围、本人关心的事都对不上，如别人的转让帖、接龙、个人记录），不进检索、不整理。先按目录定：under 给目录节点 key（list_sources 看），整个子树连同以后进来的都按这一档，单份原件自己定过的档不变；再对例外的单份用 ids、会话（chat_id，含它所有月份的归档）或条件设。本人定过的、本人否定过的不会被你改。reason 写一句依据。`,
+    `给材料定关注程度：${levelText}。focus：本人工作依据、要重点看的材料，检索排在前面，整理时先读；normal：一般；reference：历史资料、背景，只要能检索到，排序靠后，不整理；ignore：没有信息量的（闲聊、通知刷屏、空模板）或这个空间不收的（和空间的范围、本人关心的事都对不上，如别人的转让帖、接龙、个人记录），不进检索、不整理。先按目录定：under 给目录节点 key（list_sources 看），整个子树连同以后进来的都按这一档，单份材料自己定过的档不变；再对例外的单份用 ids、会话（chat_id，含它所有月份的归档）或条件设。本人定过的、本人否定过的不会被你改。reason 写一句依据。`,
   write: true,
   schema: z.object({
     level: z.enum(LEVELS),
@@ -1060,9 +1060,9 @@ def({
   handler: async (ctx, a) => {
     const by = ctx.actor === "user" ? "owner" : "agent";
     if ((ctx.userId ?? OWNER) !== OWNER) {
-      if (a.ids?.length !== 1 || a.under || a.chat_id || a.title_contains || a.wiki_path_contains) throw new HttpError(403, "成员只能按原件 ID 调整一份原件的关注程度");
+      if (a.ids?.length !== 1 || a.under || a.chat_id || a.title_contains || a.wiki_path_contains) throw new HttpError(403, "成员只能按材料 ID 调整一份材料的关注程度");
       await requireReadable(ctx.app, ctx.userId!, a.ids[0]);
-      inScope(ctx, getSource(ctx.app, a.ids[0]).spaceId, "原件", "sources.edit");
+      inScope(ctx, getSource(ctx.app, a.ids[0]).spaceId, "材料", "sources.edit");
     }
     if (a.under) {
       const sp = space(ctx, a.space);
@@ -1071,22 +1071,22 @@ def({
       const path = nodePath(catalog(ctx.app, sp), a.under);
       if (ctx.runId && r.changed) addRunEvent(ctx.app, ctx.runId, "status", { text: `目录「${path}」→ ${LEVEL_LABELS[a.level]}（${a.reason}）` });
       if (r.kept) return `目录「${path}」${"rejected" in r && r.rejected ? "的这一档本人否定过" : "是本人定的档"}，没改。`;
-      return `目录「${path}」→ ${LEVEL_LABELS[a.level]}，下面 ${r.sources} 份原件的档随之更新（自己定过档的单份不变）。`;
+      return `目录「${path}」→ ${LEVEL_LABELS[a.level]}，下面 ${r.sources} 份材料的档随之更新（自己定过档的单份不变）。`;
     }
     const filter = { ids: a.ids, chat_id: a.chat_id, title_contains: a.title_contains, wiki_path_contains: a.wiki_path_contains, space: a.space ? space(ctx, a.space) : undefined };
     if (!a.ids?.length && !a.chat_id && !a.title_contains && !a.wiki_path_contains) throw new HttpError(400, "给出 under、ids、chat_id、title_contains 或 wiki_path_contains 之一");
     const rows = selectSources(ctx.app, filter, ctx.writable ?? ctx.spaces ?? null);
-    if (!rows.length) return "没有符合条件的原件（或不在本次能改的空间里）。";
+    if (!rows.length) return "没有符合条件的材料（或不在本次能改的空间里）。";
     const r = setAttention(ctx.app, rows.map((x) => x.id), a.level, by, { reason: a.reason, runId: ctx.runId });
     if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "status", { text: `${LEVEL_LABELS[a.level]}：${rows.length} 份（${a.reason}）` });
-    return `${rows.length} 份原件 → ${LEVEL_LABELS[a.level]}：改了 ${r.changed} 份${r.kept ? `，${r.kept} 份是本人定的，没动` : ""}。`;
+    return `${rows.length} 份材料 → ${LEVEL_LABELS[a.level]}：改了 ${r.changed} 份${r.kept ? `，${r.kept} 份是本人定的，没动` : ""}。`;
   },
 });
 
 def({
   name: "annotate_source",
   description:
-    "在原件上做标注，让以后读到、检索到它的人知道哪部分还能用：outdated（已过时：方案、数字、流程后来变了）、wrong（有误）、key（关键结论）、note（备注）、exclude（不检索：测试数据、粘贴的日志、与本空间无关的段落）。位置用 quote（照抄被标段落的开头，最稳，文档改版后也能找回）或 from/to 行号，都不填表示整份。过时和有误的写清以什么为准（ref：src:<原件id>#L起-L止、mem:<id> 或 [[页面]]），检索命中时会附上那几行。你的标注先按一半强度影响排序，本人确认后才完全生效；本人否定过的同一条不能再加。同一范围同一类重复标注会替换旧的。",
+    "在材料上做标注，让以后读到、检索到它的人知道哪部分还能用：outdated（已过时：方案、数字、流程后来变了）、wrong（有误）、key（关键结论）、note（备注）、exclude（不检索：测试数据、粘贴的日志、与本空间无关的段落）。位置用 quote（照抄被标段落的开头，最稳，文档改版后也能找回）或 from/to 行号，都不填表示整份。过时和有误的写清以什么为准（ref：src:<材料id>#L起-L止、mem:<id> 或 [[页面]]），检索命中时会附上那几行。你的标注先按一半强度影响排序，本人确认后才完全生效；本人否定过的同一条不能再加。同一范围同一类重复标注会替换旧的。",
   write: true,
   schema: z.object({
     source: z.string(),
@@ -1102,10 +1102,10 @@ def({
     const id = resolveSource(ctx, a.source);
     await requireReadable(ctx.app, ctx.userId ?? OWNER, id);
     const s = getSource(ctx.app, id);
-    inScope(ctx, s.spaceId, "原件标注", "sources.edit");
+    inScope(ctx, s.spaceId, "材料标注", "sources.edit");
     const by = ctx.actor === "user" ? "owner" : "agent";
     if (a.remove) {
-      if (!sourceNotes(ctx.app, id).some(note => note.id === a.remove)) throw new HttpError(404, "原件上没有这条标注");
+      if (!sourceNotes(ctx.app, id).some(note => note.id === a.remove)) throw new HttpError(404, "材料上没有这条标注");
       removeSourceNote(ctx.app, a.remove, by);
       return `已删除标注 #${a.remove}`;
     }
@@ -1150,7 +1150,7 @@ def({
 def({
   name: "digest_sources",
   description:
-    "整理已经入库的存量材料（回溯的群、整批导入的知识库）：开一个后台整理任务，一批一批地做，不占这一轮。mode=triage：按标题和开头给原件分级（快，适合先过一遍几百上千份）；mode=digest：精读重点和一般材料，提炼成知识页、案例页，标出过时和关键段落，写必要的记忆（agent 填档案名时经验写成该档案的专属记忆，如值班排查的经验写给值班 Agent）。goal 写本人想得到什么。action=status 看进度，pause / resume / stop 控制，pace 改速度（parallel 同时几批、batch 每批几份、chars 每批附多少字正文）。材料多、本人嫌慢时调大 parallel：各批会分到这个角色配置过的不同模型上，满了的模型自动排队。只在本人要求整理一批材料时开。",
+    "整理已经入库的存量材料（回溯的群、整批导入的知识库）：开一个后台整理任务，一批一批地做，不占这一轮。mode=triage：按标题和开头给材料分级（快，适合先过一遍几百上千份）；mode=digest：精读重点和一般材料，提炼成知识页、案例页，标出过时和关键段落，写必要的记忆（agent 填档案名时经验写成该档案的专属记忆，如值班排查的经验写给值班 Agent）。goal 写本人想得到什么。action=status 看进度，pause / resume / stop 控制，pace 改速度（parallel 同时几批、batch 每批几份、chars 每批附多少字正文）。材料多、本人嫌慢时调大 parallel：各批会分到这个角色配置过的不同模型上，满了的模型自动排队。只在本人要求整理一批材料时开。",
   write: true,
   schema: z.object({
     action: z.enum(["start", "status", "pause", "resume", "stop", "pace"]).default("start"),
@@ -1254,7 +1254,7 @@ def({
   schema: z.object({ query: z.string().optional().describe("按标题或摘要筛选"), channel: z.string().optional(), include_archived: z.boolean().optional(), limit: z.number().int().min(1).max(50).optional() }),
   handler: (ctx, a) => {
     const list = listThreads(ctx.app, { query: a.query, channel: a.channel, includeArchived: a.include_archived ?? !!a.query, limit: a.limit ?? 20, userId: ctx.userId ?? "owner" }).filter((t) => !ctx.spaces || ctx.spaces.includes(t.spaceId));
-    return list.length ? list.map((t) => describeThread(t, ctx.app.config.timezone)).join("\n") : "没有找到会话。也可以用 search 搜对话内容（原件类型 conversation）。";
+    return list.length ? list.map((t) => describeThread(t, ctx.app.config.timezone)).join("\n") : "没有找到会话。也可以用 search 搜对话内容（材料类型 conversation）。";
   },
 });
 
@@ -1282,11 +1282,11 @@ def({
     const said = (m: (typeof msgs)[number]) => {
       if (m.role !== "assistant") return m.text;
       const t = citeText(ctx.app, `msg:${m.id}`, m.text, { footer: false });
-      flagged ||= t !== m.text && /（原件已[改删]）/.test(t);
+      flagged ||= t !== m.text && /（材料已[改删]）/.test(t);
       return t;
     };
     const body = msgs.map((m) => `[${localStamp(m.createdAt, ctx.app.config.timezone)}] ${who(m)}（msg:${m.id}）：${truncate(said(m), 2000)}`).join("\n\n");
-    return `${head}\n\n${body}${flagged ? "\n\n（回答里标“原件已改 / 原件已删”的引用，引用时的内容用 read_source 读：source 填那个原件 id，as_cited=\"msg:<那条回答的 id>\"）" : ""}`;
+    return `${head}\n\n${body}${flagged ? "\n\n（回答里标“材料已改 / 材料已删”的引用，引用时的内容用 read_source 读：source 填那个材料 id，as_cited=\"msg:<那条回答的 id>\"）" : ""}`;
   },
 });
 
@@ -1677,7 +1677,7 @@ def({
     execution: executionSchema.optional(),
     basis: z.string().trim().min(1).max(3000).optional().describe("助手派活的依据：任务书条目、本人补充或运行 ID"),
     name: z.string().optional().describe("Agent 档案名，或可交办的内置角色（assistant、researcher）；继续已有工作时不传就沿用上一轮的 Agent"),
-    task: z.string().describe("完整的任务说明：背景、目标、交付物、相关会话或原件 id；复杂任务写清怎样算完成、什么情况要请本人介入。继续已有工作时写这一轮要做什么：本人的新要求或你判断还需要推进的事"),
+    task: z.string().describe("完整的任务说明：背景、目标、交付物、相关会话或材料 id；复杂任务写清怎样算完成、什么情况要请本人介入。继续已有工作时写这一轮要做什么：本人的新要求或你判断还需要推进的事"),
     space: z.string().optional(),
     own_topic: z.boolean().optional().describe("长任务/多 Agent 协同：单独工作会话（飞书新话题），每轮报告交回给你继续推进"),
     work_id: z.string().optional().describe("继续这项工作（发起它的那次运行 id，r…）"),
@@ -1808,7 +1808,7 @@ def({
 
 ${r.answer}${r.missed.length ? `
 
-（回答里有 ${r.missed.length} 处引用的原件在对方那边，这里没有订阅它所在的空间，引用打不开；要用就转述并说明出处在 ${peer}。）` : ""}`;
+（回答里有 ${r.missed.length} 处引用的材料在对方那边，这里没有订阅它所在的空间，引用打不开；要用就转述并说明出处在 ${peer}。）` : ""}`;
     }
     const spec = readAgentSpec(ctx.app, a.name);
     const execution = validateExecution(ctx.app, a.execution, ctx.userId, false, policyScope(ctx.app, "agent", undefined, spec));
@@ -2124,7 +2124,7 @@ def({
 def({
   name: "list_pages",
   description:
-    "列出某空间已有的 Wiki 页面（路径、标题、摘要、引用的原件是否已变化）。页面按目录组织（路径 a/b/c 是目录 a/b 里的页面 c）：写新页面前先看有没有可更新的页面、有没有合适的目录。页面很多时先给目录概况，再用 folder 看某个目录。",
+    "列出某空间已有的 Wiki 页面（路径、标题、摘要、引用的材料是否已变化）。页面按目录组织（路径 a/b/c 是目录 a/b 里的页面 c）：写新页面前先看有没有可更新的页面、有没有合适的目录。页面很多时先给目录概况，再用 folder 看某个目录。",
   schema: z.object({
     space: z.string().optional(),
     folder: z.string().optional().describe("只列这个目录（含子目录）的页面，如 flows；不填且页面很多时先给目录概况"),
@@ -2137,7 +2137,7 @@ def({
     const pages = listPages(ctx.app, space(ctx, a.space));
     if (!pages.length) return "（这个空间还没有页面）";
     const asOf = ctx.view?.asOf;
-    const line = (p: (typeof pages)[number]) => `- ${p.slug}「${p.title}」${p.summary ? "：" + truncate(p.summary, 100) : ""}${p.staleSources ? `（${p.staleSources} 个引用原件已变化）` : ""}${asOf && p.updatedAt > asOf ? "（提问之后改过，可能泄题）" : ""}`;
+    const line = (p: (typeof pages)[number]) => `- ${p.slug}「${p.title}」${p.summary ? "：" + truncate(p.summary, 100) : ""}${p.staleSources ? `（${p.staleSources} 个引用材料已变化）` : ""}${asOf && p.updatedAt > asOf ? "（提问之后改过，可能泄题）" : ""}`;
     const folder = a.folder?.replace(/^\/+|\/+$/g, "");
     const scoped = a.folder !== undefined || a.direct;
     if (!scoped && pages.length > 80) {
@@ -2156,10 +2156,10 @@ def({
 
 def({
   name: "read_page",
-  description: "读取 Wiki 页面全文，以及反向链接、引用原件和是否过期；页面还有没查清的点（未决问题，不在正文里）时列在最后。",
+  description: "读取 Wiki 页面全文，以及反向链接、引用材料和是否过期；页面还有没查清的点（未决问题，不在正文里）时列在最后。",
   schema: z.object({ page: z.string().describe("页面路径（slug），可写成 space/slug"), space: z.string().optional() }),
   handler: async (ctx, a) => {
-    const larkHint = "page 填 omem Wiki 的路径（slug）。手里是飞书知识库节点 token 时，用 lark_doc_fetch 的 doc 参数传完整飞书链接；已收录的文档可用 search 找到原件 id，再用 read_source。";
+    const larkHint = "page 填 omem Wiki 的路径（slug）。手里是飞书知识库节点 token 时，用 lark_doc_fetch 的 doc 参数传完整飞书链接；已收录的文档可用 search 找到材料 id，再用 read_source。";
     if (/^https?:\/\/[^/]+\/(?:wiki|docx)\//i.test(a.page)) throw new HttpError(400, larkHint);
     let sp = a.space;
     let slug = a.page.replace(/^wiki:/, "");
@@ -2199,7 +2199,7 @@ def({
     return [
       `页面 ${id}/${p.slug}${p.slug !== slug ? `（原路径 ${slug} 已移到这里）` : ""} ·${p.meta.kind ?? "page"} · 更新于 ${p.meta.updated ?? p.updatedAt.slice(0, 10)}`,
       asOf && p.updatedAt > asOf ? "注意：这页在提问之后改过，这里只有最新版，内容可能包含提问之后的信息。" : "",
-      stale.length ? `注意：${stale.length} 个引用原件在写作后已变化：${stale.map((s) => s.uri).join(", ")}` : "",
+      stale.length ? `注意：${stale.length} 个引用材料在写作后已变化：${stale.map((s) => s.uri).join(", ")}` : "",
       `---\n# ${p.meta.title}\n${p.meta.summary ? "> " + p.meta.summary + "\n" : ""}\n${citeText(ctx.app, `page:${id}/${p.slug}`, p.body)}`,
       c.backlinks.length ? `---\n被这些页面链接：${c.backlinks.map((b) => b.slug).join(", ")}` : "",
       unsettled,
@@ -2634,7 +2634,7 @@ def({
 def({
   name: "nominate_distill",
   description:
-    "提名一处该补或该改的知识，由更强的写作模型复核后写入；自己不改。用到的页面、口径条目、工作文件、记忆或技能缺了东西或过时了，或这次查清了以后还会用到的，就提名。kind：case 排查案例 / knowledge 知识点 / experience 经验 / data 数据口径 / method 查法 / file 工作文件（目录、计划、说明）。target 写要改的那一份（data、file 写 src:<工作文件id>，case、knowledge 写 page:<路径>，experience 写 mem:<id> 或 page:，method 写 skill:<名>），先 search 找有没有，确实没有才不填；已有口径条目的对象不填 target 会被拒。detail 写草稿：要改哪里、改成什么（口径写系统、种类、别名、字段含义、筛选、去重、示例查询和适用的问题；案例写现象、原因、检查步骤；经验写“遇到 X 先看 Y”），让复核的一方只需核对和润色。refs 写依据（原件行引用、run:<id>）；查法的 refs 必须带实际执行查询的 run:<id>。回扫填 task，事项收尾填 item，别的运行都不填；wrong 写当时错在哪；object 写数据对象名。同一份东西已有待写的提名时，这条的草稿和依据会并进去。",
+    "提名一处该补或该改的知识，由更强的写作模型复核后写入；自己不改。用到的页面、口径条目、工作文件、记忆或技能缺了东西或过时了，或这次查清了以后还会用到的，就提名。kind：case 排查案例 / knowledge 知识点 / experience 经验 / data 数据口径 / method 查法 / file 工作文件（目录、计划、说明）。target 写要改的那一份（data、file 写 src:<工作文件id>，case、knowledge 写 page:<路径>，experience 写 mem:<id> 或 page:，method 写 skill:<名>），先 search 找有没有，确实没有才不填；已有口径条目的对象不填 target 会被拒。detail 写草稿：要改哪里、改成什么（口径写系统、种类、别名、字段含义、筛选、去重、示例查询和适用的问题；案例写现象、原因、检查步骤；经验写“遇到 X 先看 Y”），让复核的一方只需核对和润色。refs 写依据（材料行引用、run:<id>）；查法的 refs 必须带实际执行查询的 run:<id>。回扫填 task，事项收尾填 item，别的运行都不填；wrong 写当时错在哪；object 写数据对象名。同一份东西已有待写的提名时，这条的草稿和依据会并进去。",
   write: true,
   schema: z.object({
     task: z.string().max(40).optional(),
@@ -2730,7 +2730,7 @@ def({
 
 // --------------------------------------------------------------- write tools
 
-const refs = z.array(z.string()).optional().describe("来源引用，如 src:<原件id>#L10-L20、mem:<记忆id>、msg:<消息id>");
+const refs = z.array(z.string()).optional().describe("来源引用，如 src:<材料id>#L10-L20、mem:<记忆id>、msg:<消息id>");
 
 def({
   name: "correct_page",
@@ -2747,12 +2747,12 @@ def({
 def({
   name: "write_page",
   description:
-    "创建或整体替换一篇 Wiki 页面（Markdown，会进入 Git 历史）。正文中用 [[slug]] 链接其他页面，用 [文字](src:<原件id>#L起-L止) 引用原件。修改已有页面前先 read_page。",
+    "创建或整体替换一篇 Wiki 页面（Markdown，会进入 Git 历史）。正文中用 [[slug]] 链接其他页面，用 [文字](src:<材料id>#L起-L止) 引用材料。修改已有页面前先 read_page。",
   write: true,
   schema: z.object({
     page: z.string().describe("页面路径，如 overview、retrieval/how-search-works；index 是空间目录页"),
     title: z.string(),
-    asks: z.array(z.string()).optional().describe("读者会怎样问这页；每条 4–80 字，最多 8 条，自动去重修剪"),
+    asks: z.array(z.string()).optional().describe("用户会怎样问这页；每条 4–80 字，最多 8 条，自动去重修剪"),
     replace_asks: z.boolean().optional().describe("true 替换已有问法（asks=[] 清空）；默认合并保留"),
     summary: z.string().describe("一两句话：用户读完能得到什么"),
     kind: z.string().min(1).optional().describe("可用 index、guide、concept、howto、reference、topic、person、project、log、case 或本空间已注册的插件类型。case：一个解决过的问题（现象、判断、原因、解法、适用条件），放在 cases/ 下"),
@@ -2766,7 +2766,7 @@ def({
           z.object({
             question: z.string().max(500).describe("问题，一句话，答了就能写进页面"),
             why: z.string().max(500).optional().describe("为什么拿不准：查过哪里、哪两份材料说法不同"),
-            refs: z.array(z.string()).max(10).optional().describe("相关引用，如 src:<原件id>#L起-L止"),
+            refs: z.array(z.string()).max(10).optional().describe("相关引用，如 src:<材料id>#L起-L止"),
           }),
         ]),
       )
@@ -2780,7 +2780,7 @@ def({
     if (findSpace(ctx.app, id)?.kind !== "personal") {
       const cited = [...new Set([...a.body.matchAll(/src:([A-Za-z0-9_-]{6,})/g)].map((m) => canonicalSourceId(ctx.app, m[1])))];
       const kept = cited.filter((c) => isRestricted(ctx.app, c));
-      if (kept.length) throw new HttpError(400, `共享空间的页面不能引用只对部分人开放的原件：${kept.join("、")}。换成可以公开给空间成员的依据，或写进个人空间。`);
+      if (kept.length) throw new HttpError(400, `共享空间的页面不能引用只对部分人开放的材料：${kept.join("、")}。换成可以公开给空间成员的依据，或写进个人空间。`);
     }
     const existed = pageExists(ctx.app, id, a.page);
     // The host's checks (wiki/checks.ts): lost entries, citations that do not hold or others cannot open,
@@ -2810,7 +2810,7 @@ def({
     if (draft) {
       wv.saveDraft(ctx.app, ctx.runId!, { slug, title: a.title, summary: a.summary, kind, body, reason: a.reason, questions, asks: a.asks, replaceAsks: a.replace_asks });
       setRunOutput(ctx.app, ctx.runId!, { writeNotes: checked.notes });
-      return `已保存页面 ${id}/${slug} 的草稿（${wc.textLength(body)} 字）：写作结束后由核对角色对照原件和代码核对，有问题会交回给你改，通过后发布。${notes}`;
+      return `已保存页面 ${id}/${slug} 的草稿（${wc.textLength(body)} 字）：写作结束后由核对角色对照材料和代码核对，有问题会交回给你改，通过后发布。${notes}`;
     }
     const p = writePage(ctx.app, id, a.page, { meta: { title: a.title, summary: a.summary, kind, asks: a.asks }, body }, { replaceAsks: a.replace_asks, actor: ctx.actor, runId: ctx.runId, message: `${ctx.actor}: ${existed ? "update" : "create"} ${id}/${a.page}${a.reason ? " — " + a.reason : ""}${ctx.runId ? ` (run ${ctx.runId})` : ""}` });
     appendLog(ctx.app, id, `${existed ? "更新" : "新建"} [[${p.slug}]]${a.reason ? "：" + a.reason : ""}`);
@@ -2819,7 +2819,7 @@ def({
     const asked = questions.length ? (await import("../wiki/questions.ts")).addQuestions(ctx.app, id, p.slug, questions, { source: "writer", runId: ctx.runId }) : [];
     const c = pageContext(ctx.app, id, p.slug);
     const folders = !existed && !p.slug.includes("/") && p.slug !== "index" ? [...new Set(listPages(ctx.app, id).filter((x) => x.slug.includes("/")).map((x) => x.slug.split("/")[0]))] : [];
-    return `已${existed ? "更新" : "创建"}页面 ${p.id}。${ownerKept ? "“本人补充”一节是本人写的，按本人的原文保留（不要改它）。" : ""}引用原件 ${c.sources.length} 个${c.missingLinks.length ? `；这些链接目标还不存在：${c.missingLinks.join(", ")}` : ""}${
+    return `已${existed ? "更新" : "创建"}页面 ${p.id}。${ownerKept ? "“本人补充”一节是本人写的，按本人的原文保留（不要改它）。" : ""}引用材料 ${c.sources.length} 个${c.missingLinks.length ? `；这些链接目标还不存在：${c.missingLinks.join(", ")}` : ""}${
       folders.length ? `\n这页放在了顶层；空间里已有目录：${folders.slice(0, 20).join("、")}。有合适的就用 move_page 移进去（旧路径的链接会自动跟过去）。` : ""
     }${asked.length ? `\n记下了这页的 ${asked.length} 个未决问题（不在页面里）。` : ""}${notes}`;
   },
@@ -2828,7 +2828,7 @@ def({
 def({
   name: "settle_wiki_question",
   description:
-    "处理 Wiki 页面的一个未决问题（写作时拿不准、没写进页面的点）：查清了并已把结论写进页面就标 resolved；材料里查不到、要有人来确认的标 needs-owner，给出 importance（3 = 不定就会误导读者）。note 写查过哪里、写进了哪一段，或缺什么、该问谁。标成 needs-owner 的留在这页上，以后有人用到这页时再确认，不会为它去问本人。",
+    "处理 Wiki 页面的一个未决问题（写作时拿不准、没写进页面的点）：查清了并已把结论写进页面就标 resolved；材料里查不到、要有人来确认的标 needs-owner，给出 importance（3 = 不定就会误导用户）。note 写查过哪里、写进了哪一段，或缺什么、该问谁。标成 needs-owner 的留在这页上，以后有人用到这页时再确认，不会为它去问本人。",
   write: true,
   schema: z.object({
     id: z.string().describe("未决问题 id（wq 开头）"),
@@ -2850,12 +2850,12 @@ def({
 def({
   name: "answer_wiki_question",
   description:
-    "Wiki 页面的一个未决问题有了答案时用（read_page 在页面最后列出这页没查清的点和它们的 id）：正在和你说话的人给了答案，或你自己在原件、代码里查到了。记下答案，安排写作把它补进页面并核对，发布后这条问题关掉。只交有依据的答案：猜的、对方自己也不确定的不交。",
+    "Wiki 页面的一个未决问题有了答案时用（read_page 在页面最后列出这页没查清的点和它们的 id）：正在和你说话的人给了答案，或你自己在材料、代码里查到了。记下答案，安排写作把它补进页面并核对，发布后这条问题关掉。只交有依据的答案：猜的、对方自己也不确定的不交。",
   write: true,
   schema: z.object({
     id: z.string().describe("未决问题 id（wq 开头）"),
-    answer: z.string().trim().min(1).max(4000).describe("答案，写成能直接放进页面的结论；自己查到的带上引用 src:<原件id>#L起-L止"),
-    from: z.string().trim().min(1).max(200).describe("答案从哪来：谁、在哪说的（“本人在对话里说”“小王在项目 A 群里回复”），或“查原件得到”"),
+    answer: z.string().trim().min(1).max(4000).describe("答案，写成能直接放进页面的结论；自己查到的带上引用 src:<材料id>#L起-L止"),
+    from: z.string().trim().min(1).max(200).describe("答案从哪来：谁、在哪说的（“本人在对话里说”“小王在项目 A 群里回复”），或“查材料得到”"),
   }),
   handler: async (ctx, a) => {
     const qs = await import("../wiki/questions.ts");
@@ -2872,7 +2872,7 @@ def({
 def({
   name: "move_page",
   description:
-    "移动或改名 Wiki 页面，或整个目录（from 和 to 都以 / 结尾，如 cases/ → cases/账号/）。页面内容和它引用原件的状态不变；旧路径留作别名（带旧路径的链接、记忆、书签仍能打开），其他页面里的 [[链接]] 会改成新路径。用来把页面放进合适的目录、拆分太挤的目录、给目录改名。一次最多 300 页，index 是空间首页不能移动。",
+    "移动或改名 Wiki 页面，或整个目录（from 和 to 都以 / 结尾，如 cases/ → cases/账号/）。页面内容和它引用材料的状态不变；旧路径留作别名（带旧路径的链接、记忆、书签仍能打开），其他页面里的 [[链接]] 会改成新路径。用来把页面放进合适的目录、拆分太挤的目录、给目录改名。一次最多 300 页，index 是空间首页不能移动。",
   write: true,
   schema: z.object({
     moves: z
@@ -2893,20 +2893,20 @@ def({
 def({
   name: "confirm_page",
   description:
-    "核对过一篇 Wiki 页面，它引用的原件虽然变了，但页面的说法仍然成立（没有需要改的）：把页面“引用的原件已变化”的提示清掉，页面内容不变。改了页面用 write_page 即可，不需要再调它。引用的原件已被删除的，提示清不掉，要改写引用。",
+    "核对过一篇 Wiki 页面，它引用的材料虽然变了，但页面的说法仍然成立（没有需要改的）：把页面“引用的材料已变化”的提示清掉，页面内容不变。改了页面用 write_page 即可，不需要再调它。引用的材料已被删除的，提示清不掉，要改写引用。",
   write: true,
   schema: z.object({ page: z.string().describe("页面路径"), space: z.string().optional(), note: z.string().optional().describe("核对了什么，为什么仍然成立") }),
   handler: (ctx, a) => {
     const id = wikiSpace(ctx, a.space);
     const r = confirmPage(ctx.app, id, a.page);
     appendLog(ctx.app, id, `核对 [[${r.id.slice(id.length + 1)}]] 仍然成立${a.note ? "：" + a.note : ""}`);
-    return `已记录：页面 ${r.id} 核对过，引用的原件按现在的版本算。${r.deleted.length ? `\n这些引用的原件已被删除，提示还在，需要改写引用：${r.deleted.join("、")}` : ""}`;
+    return `已记录：页面 ${r.id} 核对过，引用的材料按现在的版本算。${r.deleted.length ? `\n这些引用的材料已被删除，提示还在，需要改写引用：${r.deleted.join("、")}` : ""}`;
   },
 });
 
 def({
   name: "add_asks",
-  description: "给已有页面或记忆追加读者会问的话，只改问法，不改正文。每条 4–80 字，页面最多 8 条、记忆最多 5 条，自动去重修剪。记忆不生成新版本、不重新复核。",
+  description: "给已有页面或记忆追加用户会问的话，只改问法，不改正文。每条 4–80 字，页面最多 8 条、记忆最多 5 条，自动去重修剪。记忆不生成新版本、不重新复核。",
   write: true,
   schema: z.object({ target: z.string().describe("page:<space>/<slug> 或 mem:<id>"), asks: z.array(z.string()), reason: z.string().optional(), lead: z.string().optional().describe("miss-scout 必填：本批这条线索 id") }),
   handler: async (ctx, a) => {
@@ -2943,7 +2943,7 @@ def({
   write: true,
   schema: z.object({
     content: z.string(),
-    asks: z.array(z.string()).optional().describe("读者会怎样问这条记忆；每条 4–80 字，最多 5 条，自动修剪；经验和知识建议 0–3 条"),
+    asks: z.array(z.string()).optional().describe("用户会怎样问这条记忆；每条 4–80 字，最多 5 条，自动修剪；经验和知识建议 0–3 条"),
     kind: z.enum(["fact", "agreement", "preference", "experience", "person", "decision"]),
     subject: z.string().optional().describe("主题/对象，如“项目A 预算”“张三”"),
     source_refs: refs,
@@ -3015,7 +3015,7 @@ def({
     const others = relatedIds(ctx.app, spaceId).filter(id => canRead(ctx, id) && can(ctx.app, ctx.userId ?? OWNER, "memories.view", id));
     const alike = similarMemories(ctx.app, others, a.content, a.subject);
     const hint = alike.length
-      ? `\n相关空间里有相近的记忆：${alike.map((x) => `${x.id}（${x.space_id}）「${truncate(x.content, 60)}」`).join("；")}。如果说的是同一件事且两边结论不同，以有原件依据的为准，在当前空间更正；两边都需要的约定，可以只留一处并在页面里链接。`
+      ? `\n相关空间里有相近的记忆：${alike.map((x) => `${x.id}（${x.space_id}）「${truncate(x.content, 60)}」`).join("；")}。如果说的是同一件事且两边结论不同，以有材料依据的为准，在当前空间更正；两边都需要的约定，可以只留一处并在页面里链接。`
       : "";
     return `已记住 ${m.id}${m.agent ? `（仅 ${m.agent} 使用）` : ""}${folder ? `，放在「${folder}」` : "（未放目录，整理时归档）"}${hint}`;
   },
@@ -3053,7 +3053,7 @@ def({
 
 def({
   name: "review_notes",
-  description: "复核 Agent 的原件标注：keep 保留（可在 note 改好标注），reject 撤回，unsure 留给本人；每条给出依据和理由。",
+  description: "复核 Agent 的材料标注：keep 保留（可在 note 改好标注），reject 撤回，unsure 留给本人；每条给出依据和理由。",
   write: true,
   schema: z.object({ verdicts: z.array(z.object({ note_id: z.number().int(), verdict: z.enum(["keep", "reject", "unsure"]), reason: z.string(), note: z.string().optional() })) }),
   handler: (ctx, a) => {
@@ -3065,7 +3065,7 @@ def({
         const n = one<{ by: string; status: string; space_id: string; source_id: string }>(ctx.app.db,
           "select n.by, n.status, s.space_id, n.source_id from source_notes n join sources s on s.id = n.source_id where n.id = ?", v.note_id);
         if (!n) return `${v.note_id} 不存在，跳过`;
-        inScope(ctx, n.space_id, "原件标注", "sources.edit");
+        inScope(ctx, n.space_id, "材料标注", "sources.edit");
         if (n.by === "owner" || n.status !== "pending") return `${v.note_id} 本人标的或已不是待复核状态，跳过`;
         run(ctx.app.db, `update source_notes set status = ?, reviewed_at = ?, reviewed_by = ?, review_note = ?,
           note = case when ? then ? else note end where id = ?`,
@@ -3409,8 +3409,8 @@ async function flowRefs(ctx: ToolContext, list: string[], itemId?: string) {
     } else {
       const id = ref.replace(/^(?:run:|code-work:)/, "");
       const study = studyIdLabel(id);
-      if (study) throw new HttpError(400, `evidence 里填的是研究的${study} id。用 read_ledger 找对应证据，再在 evidence 填原件引用或运行 id，正文走 evidence_text。`);
-      if (/^https?:\/\//i.test(id)) throw new HttpError(400, "evidence 请填原件引用或运行 id。要让本人打开网页、文档或表格，把 http(s) 链接放在 links。");
+      if (study) throw new HttpError(400, `evidence 里填的是研究的${study} id。用 read_ledger 找对应证据，再在 evidence 填材料引用或运行 id，正文走 evidence_text。`);
+      if (/^https?:\/\//i.test(id)) throw new HttpError(400, "evidence 请填材料引用或运行 id。要让本人打开网页、文档或表格，把 http(s) 链接放在 links。");
       const r = getRun(ctx.app, id);
       if (runUser(ctx.app, r.id) !== (ctx.userId ?? OWNER) || allowed && (!r.spaceId || !allowed.includes(r.spaceId))) throw new HttpError(403, "不能引用该运行");
     }
@@ -3445,7 +3445,7 @@ def({
 });
 
 def({
-  name: "note_item_change", description: "交代这批新内容让本次跟进的事项变了什么；一条只说一个变化，每条带原件的行引用：批次里给出的原件行，或这批整理结果引用的行（读过前后几行的也可以引用那几行），不引用整理结果的 id。范围内的反馈可用 fold: in-scope 并进流程；deadline 填 due，直接更新。只给 item-follow 角色交结果。",
+  name: "note_item_change", description: "交代这批新内容让本次跟进的事项变了什么；一条只说一个变化，每条带材料的行引用：批次里给出的材料行，或这批整理结果引用的行（读过前后几行的也可以引用那几行），不引用整理结果的 id。范围内的反馈可用 fold: in-scope 并进流程；deadline 填 due，直接更新。只给 item-follow 角色交结果。",
   write: true, schema: changeSchema,
   handler: async (ctx, a) => {
     if (ctx.role !== "item-follow" || !ctx.runId) throw new HttpError(403, "只有 item-follow 能交事项变化");
@@ -3463,7 +3463,7 @@ def({
 });
 def({
   name: "meeting_outcomes",
-  description: "会议结束后的整理交这场会对一件事项的结果：决定（谁定的、定了什么）、待办（谁、做什么、什么时候之前）、没定下来的问题，每条引用会议记录原件的行；事项本身的截止时间变了才填 deadline。宿主记成这件事项的变化（同一场会再交不重复记）；事项和这场会的关联还没确认时先问本人。只给会后整理的运行。",
+  description: "会议结束后的整理交这场会对一件事项的结果：决定（谁定的、定了什么）、待办（谁、做什么、什么时候之前）、没定下来的问题，每条引用会议记录材料的行；事项本身的截止时间变了才填 deadline。宿主记成这件事项的变化（同一场会再交不重复记）；事项和这场会的关联还没确认时先问本人。只给会后整理的运行。",
   write: true, schema: outcomesSchema,
   handler: (ctx, a) => {
     validateItemRefs(ctx.app, [...(a.decisions ?? []), ...(a.todos ?? []), ...(a.open_questions ?? []), ...(a.deadline ? [a.deadline] : [])].flatMap((e) => e.refs), ctx.userId ?? OWNER, ctx.spaces, runThread(ctx));
@@ -3497,7 +3497,7 @@ def({
   },
 });
 def({
-  name: "stage_report", description: "交代流程里一个阶段的结果。note 和 waiting_on 是写给本人看的：直接写结论和等的人或事（waiting_on 不用以“等”开头），不写运行、提问之类的内部编号。done：做完了，至少附一项依据（原件引用、运行、交办、方案）；要直接附证据正文用 evidence_text。要本人确认或由本人承担的阶段通常要本人确认，只有对账核实普通本人阶段的结果后可直接完成。blocked：做不下去，waiting_on 写等谁或等什么；要本人在几个做法里选一个时用 choices，每个做法成为卡片上的一个按钮，note 只写现状和为什么要选，不再列做法；等本人看、改或确认某份东西（表格、文档、预览页）时，把它的地址放进 links，卡片上直接能点开；结果说不清、要不要继续定不下来时加 unsure: true，允许按这一轮的升档预算重做。skip：写原因；不能代本人跳过，只有定向对账核实本人明确说这一段这次不做，并能引用原话时，才可补记普通本人阶段的跳过，不能代过显式确认。",
+  name: "stage_report", description: "交代流程里一个阶段的结果。note 和 waiting_on 是写给本人看的：直接写结论和等的人或事（waiting_on 不用以“等”开头），不写运行、提问之类的内部编号。done：做完了，至少附一项依据（材料引用、运行、交办、方案）；要直接附证据正文用 evidence_text。要本人确认或由本人承担的阶段通常要本人确认，只有对账核实普通本人阶段的结果后可直接完成。blocked：做不下去，waiting_on 写等谁或等什么；要本人在几个做法里选一个时用 choices，每个做法成为卡片上的一个按钮，note 只写现状和为什么要选，不再列做法；等本人看、改或确认某份东西（表格、文档、预览页）时，把它的地址放进 links，卡片上直接能点开；结果说不清、要不要继续定不下来时加 unsure: true，允许按这一轮的升档预算重做。skip：写原因；不能代本人跳过，只有定向对账核实本人明确说这一段这次不做，并能引用原话时，才可补记普通本人阶段的跳过，不能代过显式确认。",
   write: true, schema: z.object({ item: z.string(), stage: z.string(), state: z.enum(["done", "blocked", "skip"]), note: z.string().trim().min(1).max(4000), evidence: z.array(z.string()).max(50).optional(), evidence_text: evidenceTextSchema, links: z.array(z.object({ label: z.string().trim().min(1).max(80).describe("一句话说是什么，如“埋点核对表”"), url: z.string().trim().max(2000).describe("http(s) 地址") })).max(10).optional().describe("要本人打开的产物：表格、文档、预览页。传了就替换这一段之前交的链接，传空数组清掉"), waiting_on: z.string().max(300).optional(), unsure: z.boolean().optional(),
     choices: z.array(z.object({ label: z.string().trim().min(1).max(16).describe("按钮上的字，16 字以内，如“按推荐改并写表”"), detail: z.string().trim().max(200).optional().describe("一行说这个做法具体做什么"), recommended: z.boolean().optional().describe("推荐的那个标 true，最多一个") })).min(2).max(4).optional()
       .describe("仅 blocked：要本人选的 2 到 4 个做法。本人点哪个，这一段就带着他的选择重新开始"),
@@ -3605,7 +3605,7 @@ function forGroupMember(ctx: ToolContext, target: string, refs: string[]) {
   if (user === (ctx.userId ?? OWNER)) return null;
   const cited = refs.filter((x) => x.startsWith("src:")).map((x) => /^src:([A-Za-z0-9_-]+)/.exec(x)?.[1]);
   if (!cited.length || cited.some((id) => !id || !groups[id]?.includes(user)))
-    throw new HttpError(400, `给${nameForOthers(ctx.app, user)}建的事项，source_refs 只能引用他所在的那个群（任务里列出的原件）的消息`);
+    throw new HttpError(400, `给${nameForOthers(ctx.app, user)}建的事项，source_refs 只能引用他所在的那个群（任务里列出的材料）的消息`);
   return user;
 }
 
@@ -3631,7 +3631,7 @@ def({
 def({
   name: "upsert_item",
   description:
-    "创建或更新事项。带标题且无 id 为新建；本人正在讨论工作线时，省略 parent 默认归线，单独传 note 给该线记进展。kind：todo 待办 / waiting 等待某人回复 / reminder 定时提醒 / watch 持续关注某项目或讨论 / decision 需要本人决定 / line 工作线（本人这几周在推进的一条线，只有本人这一轮亲口要时才建）。parent 把事项挂到上层：需求、缺陷、评审挂到它所属的工作线下，缺陷也可以挂在它的需求下，最多三层；null 移出。时间用带时区的 ISO 格式。note 写这次变化的原因，会进入事项时间线。一个需求、一次评审这类要反复回来看的事，用 materials_add 把相关材料挂上：需求和技术文档、群聊（原件）、会话、仓库和分支、要对照的空间；之后 review_branch / delegate_code 传 item_id，评审者和编码 Agent 会读到这些材料。会话和群聊也是这件事“在哪里进行”：你写了事项，宿主会把它关联到你这次所在的会话或群；同一件事在别的会话里也在谈，用 materials_add（kind=conversation，或群聊原件 kind=source）关联过去，不是同一件事用 materials_remove 取消。不是本人这一轮亲口要你建的（整理、巡检、简报、有人找你、规则、唤醒后的轮次）新建时必须写清两件事：why（为什么这是本人的事、而且还没结束）和 follow（要跟的到底是什么：盯什么结果、什么信号算完）；你自己能动手推进的，再用 my_step 写一步。说不清的不要建。宿主再判断一次：站得住的直接建；把握不够的由助手先自己跟着（不提醒、不进列表，也不问本人要不要，有了结果或需要本人时再说）；不是本人的事、已经结束或说不清要跟什么的不建。",
+    "创建或更新事项。带标题且无 id 为新建；本人正在讨论工作线时，省略 parent 默认归线，单独传 note 给该线记进展。kind：todo 待办 / waiting 等待某人回复 / reminder 定时提醒 / watch 持续关注某项目或讨论 / decision 需要本人决定 / line 工作线（本人这几周在推进的一条线，只有本人这一轮亲口要时才建）。parent 把事项挂到上层：需求、缺陷、评审挂到它所属的工作线下，缺陷也可以挂在它的需求下，最多三层；null 移出。时间用带时区的 ISO 格式。note 写这次变化的原因，会进入事项时间线。一个需求、一次评审这类要反复回来看的事，用 materials_add 把相关材料挂上：需求和技术文档、群聊（材料）、会话、仓库和分支、要对照的空间；之后 review_branch / delegate_code 传 item_id，评审者和编码 Agent 会读到这些材料。会话和群聊也是这件事“在哪里进行”：你写了事项，宿主会把它关联到你这次所在的会话或群；同一件事在别的会话里也在谈，用 materials_add（kind=conversation，或群聊材料 kind=source）关联过去，不是同一件事用 materials_remove 取消。不是本人这一轮亲口要你建的（整理、巡检、简报、有人找你、规则、唤醒后的轮次）新建时必须写清两件事：why（为什么这是本人的事、而且还没结束）和 follow（要跟的到底是什么：盯什么结果、什么信号算完）；你自己能动手推进的，再用 my_step 写一步。说不清的不要建。宿主再判断一次：站得住的直接建；把握不够的由助手先自己跟着（不提醒、不进列表，也不问本人要不要，有了结果或需要本人时再说）；不是本人的事、已经结束或说不清要跟什么的不建。",
   write: true,
   schema: z.object({
     id: z.string().optional(),
@@ -3659,8 +3659,8 @@ def({
     expected_source_refs: refs,
     space: z.string().optional(),
     materials_add: z.array(z.object({
-      kind: z.enum(["source", "conversation", "repo", "space", "run", "req", "object"]).describe("source 原件（文档、群聊、网页…）/ conversation 和 omem 的会话 / repo 代码仓库空间加分支 / space 整个空间（如迁移要对照的源仓库）/ run 为它做过的交办或评审 / req 需求树里这次要做的节点（连同它下面的全部）"),
-      ref: z.string().describe("source：原件 id（src:… 也可以）；repo / space：空间 id；conversation：会话 id；run：运行 id；req：需求点 id"),
+      kind: z.enum(["source", "conversation", "repo", "space", "run", "req", "object"]).describe("source 材料（文档、群聊、网页…）/ conversation 和 omem 的会话 / repo 代码仓库空间加分支 / space 整个空间（如迁移要对照的源仓库）/ run 为它做过的交办或评审 / req 需求树里这次要做的节点（连同它下面的全部）"),
+      ref: z.string().describe("source：材料 id（src:… 也可以）；repo / space：空间 id；conversation：会话 id；run：运行 id；req：需求点 id"),
       branch: z.string().optional().describe("repo：分支名"),
       base: z.string().optional().describe("repo：对照的基线分支"),
       note: z.string().max(300).optional().describe("这份材料是什么、怎么用（如“只作参考，实际接口在前端 BFF”）"),
@@ -3777,7 +3777,7 @@ def({
     const { itemExpiry } = await import("../items/expiry.ts");
     const expiry = existing ? null : itemExpiry(ctx.app, item);
     const candidate = !existing && item.status === "candidate" ? `\n这件事先由助手自己跟着（${gate?.how ?? ""}）：不提醒、不进事项列表，也不问本人要不要；${(await import("../items/auto.ts")).QUIET_DAYS} 天没有新动静就放下。有新进展用 upsert_item(id) 记上。给本人的话里不要说“已建事项、到时提醒”。${gate && myStep ? "你写的那一步会在明早的卡片上问本人一次。" : ""}` : gate && myStep ? "\n你写的那一步会在明早的卡片上问本人一次。" : "";
-    return `${existing ? "已更新" : "已创建"}事项 ${item.id}：[${item.kind}/${item.status}] ${item.title}${expiry ? `（期限：${expiry.text}，之后自动过期）` : ""}${candidate}${parentLine}${materialsLine}${closedWithHistory ? "\n这件事经过了几轮进展才结束。如果是排查或解决了一个问题，并且以后可能再遇到，写成案例：write_page（kind=case，page=cases/<主题>，写现象、怎么判断的、原因、解法、适用条件，引用原件），再 remember 一条 experience 记忆指向这页；只是普通待办就不用。" : ""}`;
+    return `${existing ? "已更新" : "已创建"}事项 ${item.id}：[${item.kind}/${item.status}] ${item.title}${expiry ? `（期限：${expiry.text}，之后自动过期）` : ""}${candidate}${parentLine}${materialsLine}${closedWithHistory ? "\n这件事经过了几轮进展才结束。如果是排查或解决了一个问题，并且以后可能再遇到，写成案例：write_page（kind=case，page=cases/<主题>，写现象、怎么判断的、原因、解法、适用条件，引用材料），再 remember 一条 experience 记忆指向这页；只是普通待办就不用。" : ""}`;
   },
 });
 
@@ -3853,10 +3853,10 @@ function itemTimeline(app: App, id: string, before?: number) {
     if (!syncKey || !(e.text.includes("src:") || e.sourceRefs.some((r) => r.includes("src:")))) return e;
     const holder = `item-event:${syncKey}`;
     const text = citeText(app, holder, e.text, { footer: false }), sourceRefs = e.sourceRefs.map((r) => citeText(app, holder, r, { footer: false }));
-    const flagged = [text, ...sourceRefs].some((t) => /（原件已[改删]）/.test(t)) && !/（原件已[改删]）/.test([e.text, ...e.sourceRefs].join("\n"));
+    const flagged = [text, ...sourceRefs].some((t) => /（材料已[改删]）/.test(t)) && !/（材料已[改删]）/.test([e.text, ...e.sourceRefs].join("\n"));
     return { ...e, text, sourceRefs, ...(flagged ? { asCited: holder } : {}) };
   });
-  return { events: shown, ...(shown.some((e) => "asCited" in e) ? { citeNote: "时间线里标“原件已改 / 原件已删”的引用，引用时的内容用 read_source 读：source 填那个原件 id，as_cited 填那条的 asCited" } : {}),...(events.length > shown.length ? { earlierEvents: { count: events.length - shown.length, before: shown[0].id } } : {}) };
+  return { events: shown, ...(shown.some((e) => "asCited" in e) ? { citeNote: "时间线里标“材料已改 / 材料已删”的引用，引用时的内容用 read_source 读：source 填那个材料 id，as_cited 填那条的 asCited" } : {}),...(events.length > shown.length ? { earlierEvents: { count: events.length - shown.length, before: shown[0].id } } : {}) };
 }
 
 def({
@@ -3978,7 +3978,7 @@ def({
 // ------------------------------------------------------------------ 整理结果与画像 (docs/v2/source-findings.md)
 
 const findingPerson = z.object({ id: z.string().trim().min(1).describe("飞书 open_id"), name: z.string().optional().describe("名字；宿主按 open_id 查得到就用查到的"), role: z.enum(PERSON_ROLES).describe("driver 推进的 / asker 提出的 / decider 拍板的 / helper 处理的") });
-const lineRefs = z.array(z.string()).min(1).max(20).describe("引用，src:<原件id>#L起-L止，至少一条");
+const lineRefs = z.array(z.string()).min(1).max(20).describe("引用，src:<材料id>#L起-L止，至少一条");
 /** Who writes, as sources/findings.ts records it: the run's profile or role, or the person. */
 function findingWriter(ctx: ToolContext): FindingWriter {
   const userId = ctx.userId ?? OWNER;
@@ -4018,7 +4018,7 @@ async function wholeChatToItem(ctx: ToolContext, findingId: string, itemId: stri
 }
 def({
   name: "record_findings",
-  description: "交这批材料的整理结果，一次可交多条。一条 = 一份原件的几行说明了一件事：kind（progress 进展、decision 决定、deadline 改期、blocker 阻塞、result 结果、ask 有人要本人做或答、owner_reply 本人回复或办了、info 背景、definition 数据口径：讲清了某个事件、表、数据集、指标是什么或怎么算，topic 写对象的叫法）、一句话 summary（像事项时间线上的一个节点）、refs 引用、可选 item_id（对上已有事项时；对不上也照样记）、topic（在谈的话题短语，和群画像的话题对得上）、people（相关的人和他在这件事里的角色）。群和话题由宿主从引用的行推出来。带 item_id 且是本人的开着的事项时，宿主把 summary 记到事项时间线（同 propose_item_update，相同的不重复记）。整个群都在谈这件事（为它建的临时群、它的项目群）时再带 whole_chat，宿主把这个群挂进事项材料并开始跟进；公开讨论群、值班群不带，只记这几行。返回每条的 id 和处理结果。",
+  description: "交这批材料的整理结果，一次可交多条。一条 = 一份材料的几行说明了一件事：kind（progress 进展、decision 决定、deadline 改期、blocker 阻塞、result 结果、ask 有人要本人做或答、owner_reply 本人回复或办了、info 背景、definition 数据口径：讲清了某个事件、表、数据集、指标是什么或怎么算，topic 写对象的叫法）、一句话 summary（像事项时间线上的一个节点）、refs 引用、可选 item_id（对上已有事项时；对不上也照样记）、topic（在谈的话题短语，和群画像的话题对得上）、people（相关的人和他在这件事里的角色）。群和话题由宿主从引用的行推出来。带 item_id 且是本人的开着的事项时，宿主把 summary 记到事项时间线（同 propose_item_update，相同的不重复记）。整个群都在谈这件事（为它建的临时群、它的项目群）时再带 whole_chat，宿主把这个群挂进事项材料并开始跟进；公开讨论群、值班群不带，只记这几行。返回每条的 id 和处理结果。",
   write: true,
   schema: z.object({
     findings: z.array(z.object({
@@ -4050,7 +4050,7 @@ def({
 });
 def({
   name: "read_findings",
-  description: "读整理结果：按事项（item_id）、原件（source）或群（chat_id）读，可按时间（since / before）截取，新的在前。每条带引用；对结论有疑问时用 read_source 回到原件，确认有误用 revise_source_finding 修订。只返回你能看到全部引用原件的、没有作废的；include_revised 时附上每条之前的版本。",
+  description: "读整理结果：按事项（item_id）、材料（source）或群（chat_id）读，可按时间（since / before）截取，新的在前。每条带引用；对结论有疑问时用 read_source 回到材料，确认有误用 revise_source_finding 修订。只返回你能看到全部引用材料的、没有作废的；include_revised 时附上每条之前的版本。",
   schema: z.object({
     item_id: z.string().optional(), source: z.string().optional(), chat_id: z.string().optional(),
     since: z.string().optional().describe("ISO 时间，只要这之后记的"), before: z.string().optional().describe("ISO 时间，只要这之前记的（翻页）"),
@@ -4060,7 +4060,7 @@ def({
     if (!a.item_id && !a.source && !a.chat_id) throw new HttpError(400, "给 item_id、source 或 chat_id 之一");
     const userId = ctx.userId ?? OWNER;
     const list = listFindings(ctx.app, userId, { item: a.item_id, source: a.source?.replace(/^src:/, "").replace(/#.*$/, ""), chat: a.chat_id, since: a.since, before: a.before, limit: a.limit ?? 50, scope: ctx.spaces });
-    if (!list.length) return "没有整理结果（或你看不到它们引用的原件）。";
+    if (!list.length) return "没有整理结果（或你看不到它们引用的材料）。";
     return list.map((f) => {
       const line = citeText(ctx.app, `sf:${f.id}`, findingLine(f, ctx.app.config.timezone));
       if (!a.include_revised || !f.revises) return line;
@@ -4073,7 +4073,7 @@ def({
 });
 def({
   name: "revise_source_finding",
-  description: "读过原件后修订一条整理结果：改 kind / item_id（传 null 去掉关联）/ summary / refs / topic，或用 wrong 标为误判。必须写 reason（依据）；本次运行要先用 read_source 读过这条引用的行（新给的引用也要读过），不能凭整理结果改整理结果。旧的保留在修订链里。改了事项关联时，宿主照 record_findings 的做法把它记到新事项的时间线。",
+  description: "读过材料后修订一条整理结果：改 kind / item_id（传 null 去掉关联）/ summary / refs / topic，或用 wrong 标为误判。必须写 reason（依据）；本次运行要先用 read_source 读过这条引用的行（新给的引用也要读过），不能凭整理结果改整理结果。旧的保留在修订链里。改了事项关联时，宿主照 record_findings 的做法把它记到新事项的时间线。",
   write: true,
   schema: z.object({
     finding_id: z.string(),
@@ -4083,7 +4083,7 @@ def({
     refs: lineRefs.optional(),
     topic: z.string().trim().max(60).nullable().optional(),
     wrong: z.boolean().optional().describe("这条整理整个是误判"),
-    reason: z.string().trim().min(1).max(500).describe("依据：读原件看到了什么"),
+    reason: z.string().trim().min(1).max(500).describe("依据：读材料看到了什么"),
   }),
   handler: async (ctx, a) => {
     writeSpace(ctx);
@@ -4129,7 +4129,7 @@ def({
 });
 def({
   name: "read_profile",
-  description: "读群或人的画像：subject 写 chat:<群 id> 或 person:<open_id / 邮箱 / 人物卡页面 people/…>。只给你能看到全部引用原件的事实。过期的默认不给（include_stale 时带上并标出）：最近在谈的事两周、人在做的事三周、谁在推和关键人物一个月没有新引用，或在做的事指向的事项已经结束。",
+  description: "读群或人的画像：subject 写 chat:<群 id> 或 person:<open_id / 邮箱 / 人物卡页面 people/…>。只给你能看到全部引用材料的事实。过期的默认不给（include_stale 时带上并标出）：最近在谈的事两周、人在做的事三周、谁在推和关键人物一个月没有新引用，或在做的事指向的事项已经结束。",
   schema: z.object({ subject: z.string().trim().min(1), include_stale: z.boolean().optional() }),
   handler: (ctx, a) => {
     const p = readProfile(ctx.app, ctx.userId ?? OWNER, a.subject, { includeStale: a.include_stale, scope: ctx.spaces });
@@ -4631,7 +4631,7 @@ def({
   write: true,
   schema: z.object({
     point: z.string().min(2).max(300).describe("会上提到的问题或疑点，一句话"),
-    basis: z.string().min(2).max(1500).describe("查到的内容和依据（代码位置、文档、数据口径和时间、原件引用），给本人看"),
+    basis: z.string().min(2).max(1500).describe("查到的内容和依据（代码位置、文档、数据口径和时间、材料引用），给本人看"),
     answer: z.string().min(2).max(400).describe("可以发到会里的两三句（200 字以内，所有参会人都看得到：不写本人的私事和个人记忆）"),
   }),
   handler: async (ctx, a) => {
@@ -4949,7 +4949,7 @@ def({
     id: z.string().optional().describe("要改的指标 id（m…）；新建不传"),
     name: z.string().trim().min(2).max(120),
     why: z.string().trim().max(300).optional().describe("一句话：这个数回答本人的什么问题（“部分发货改造上线后退款接口有没有变得更容易出错”）。新建必填，本人凭它决定要不要"),
-    plan_ref: z.string().max(200).optional().describe("来自观测计划的哪一节：src:<原件id>#L起-L止"),
+    plan_ref: z.string().max(200).optional().describe("来自观测计划的哪一节：src:<材料id>#L起-L止"),
     description: z.string().max(2000).optional().describe("口径和注意的地方"),
     unit: z.string().max(20).optional(),
     source: z.string().max(200).optional().describe("哪个系统（按数据源目录的叫法）"),
@@ -5364,7 +5364,7 @@ function ownTurn(ctx: ToolContext) {
 def({
   name: "classify_source",
   description:
-    "给待判断归属的原件确定空间，保留 ID、引用和迁移记录。只处理本次任务列出的原件：归档任务的原件，或整理任务里“归属待判断”的。留在个人空间时 space 填 personal，verdict 说明是确实个人的（personal）还是判断不了（unsure，candidates 写可能的空间，交给本人定）。整理时判到别的空间的，这次不再为它写，宿主交给那个空间的整理并带上 reason。",
+    "给待判断归属的材料确定空间，保留 ID、引用和迁移记录。只处理本次任务列出的材料：归档任务的材料，或整理任务里“归属待判断”的。留在个人空间时 space 填 personal，verdict 说明是确实个人的（personal）还是判断不了（unsure，candidates 写可能的空间，交给本人定）。整理时判到别的空间的，这次不再为它写，宿主交给那个空间的整理并带上 reason。",
   write: true,
   schema: z.object({
     source_id: z.string(),
@@ -5380,7 +5380,7 @@ def({
     if ((ctx.role !== "archivist" && !reading) || !ctx.runId) throw new HttpError(403, "仅归档角色和整理可使用");
     const input = getRun(ctx.app, ctx.runId).input;
     const ids = (reading ? input.judge : input.sourceIds) as string[] | undefined;
-    if (!ids?.includes(a.source_id)) throw new HttpError(403, reading ? "原件不在这次“归属待判断”的清单里：它的归属已经定了，照常整理" : "原件不在本次归档任务中");
+    if (!ids?.includes(a.source_id)) throw new HttpError(403, reading ? "材料不在这次“归属待判断”的清单里：它的归属已经定了，照常整理" : "材料不在本次归档任务中");
     const s = getSource(ctx.app, a.source_id);
     writeSpace(ctx, s.spaceId, "sources.edit");
     // A member's document (sources/member-homing.ts): “personal” means where it is, and it only goes where that member may capture into.
@@ -5395,7 +5395,7 @@ def({
         if (!can(ctx.app, member, "capture.route", target)) throw new HttpError(403, `${userName(ctx.app, member)}不能往空间 ${target} 采集，这篇文档不能归过去：space 填任务里 allowed 列出的空间，或它现在的空间 ${s.spaceId}`);
       }
     }
-    if (s.hash !== a.hash) throw new HttpError(409, `原件已更新（现在的 hash 是 ${s.hash}），读新增的部分后用新的 hash 再判断`);
+    if (s.hash !== a.hash) throw new HttpError(409, `材料已更新（现在的 hash 是 ${s.hash}），读新增的部分后用新的 hash 再判断`);
     if (isPrivateChat(s) && target !== s.spaceId) throw new HttpError(400, "这是一对一私聊：不自动归到别的空间，只由本人手动移动。space 填它现在的空间，verdict 填 personal");
     if (!sourceRoute(ctx.app, s.id)?.pending) throw new HttpError(409, "归属已由设置或其他任务确定");
     const p = prepareArchive(ctx.app, { ...s, text: sourceText(ctx.app, s.id), archive: true });
@@ -5423,7 +5423,7 @@ def({
       return verdict === "unsure" ? `留在 ${s.spaceId}，记为“判断不了”，本人会在归档规则页看到${candidates.length ? `（可能的空间：${candidates.join("、")}）` : ""}。${then}` : `留在 ${s.spaceId}；有新旁证时会再判断。${then}`;
     }
     if (reading) await (await import("../sources/ingest-homing.ts")).judgedAway(ctx.app, ctx.runId, s.id, s.spaceId, a.reason);
-    return `已归档到 ${target}；原件 ID ${s.id} 保持不变。${byAccess ? "按这位成员的设置，只有在飞书里能看这篇的人读得到全文。" : ""}${reading ? `这次不再为它写记忆、事项、整理结果、画像或页面：${target} 的整理会读它，你写的依据会带过去。` : ""}`;
+    return `已归档到 ${target}；材料 ID ${s.id} 保持不变。${byAccess ? "按这位成员的设置，只有在飞书里能看这篇的人读得到全文。" : ""}${reading ? `这次不再为它写记忆、事项、整理结果、画像或页面：${target} 的整理会读它，你写的依据会带过去。` : ""}`;
   },
 });
 
@@ -6120,7 +6120,7 @@ def({
       notice.checkItemNotice({ title: a.title, body: a.body, need, ask: a.ask, did: a.did, options: a.options }, { background, structured: background && notice.STRUCTURED_KINDS.has(from!.kind) });
       // Another path already on this matter (a 有人找你 handling, a 持续跟进 round) tells the owner: this one writes it down.
       const busy = background && need !== "fyi" ? notice.busyElsewhere(ctx.app, ctx.runId, a.entity_id, a.source_refs ?? []) : null;
-      if (busy) throw new HttpError(409, `${busy}，由它告诉本人，这里不再提醒。你读到的新情况用 upsert_item 记到这件事项上（note，source_refs 带原件），在处理的那一路会看到；没有新情况就不用记。`);
+      if (busy) throw new HttpError(409, `${busy}，由它告诉本人，这里不再提醒。你读到的新情况用 upsert_item 记到这件事项上（note，source_refs 带材料），在处理的那一路会看到；没有新情况就不用记。`);
       // 整理 cannot look into anything: what wants the owner goes to the 有人找你 handling first, which looks
       // into it, settles what it can and puts to the owner only what is theirs (mentions.ts handFound).
       // Only the owner's: 有人找你 is the owner's flow; what 整理 reads for a member is told to that member.
@@ -6185,15 +6185,15 @@ def({
 
 def({
   name: "describe_source",
-  description: "为图片（或扫描件）原件补充文字：画面内容、图中文字（OCR）、要点。补充后可以被检索和引用。先用 read_source 拿到原始文件路径并用你的图片工具查看。",
+  description: "为图片（或扫描件）材料补充文字：画面内容、图中文字（OCR）、要点。补充后可以被检索和引用。先用 read_source 拿到原始文件路径并用你的图片工具查看。",
   write: true,
   schema: z.object({ source: z.string(), description: z.string().describe("Markdown：先一句话概括，再写图中文字和细节") }),
   handler: async (ctx, a) => {
     const id = resolveSource(ctx, a.source);
     await requireReadable(ctx.app, ctx.userId ?? OWNER, id);
     const s = getSource(ctx.app, id);
-    inScope(ctx, s.spaceId, "原件", "sources.edit");
-    if (s.kind !== "image") throw new HttpError(400, "只能为图片原件补充描述");
+    inScope(ctx, s.spaceId, "材料", "sources.edit");
+    if (s.kind !== "image") throw new HttpError(400, "只能为图片材料补充描述");
     const head = sourceText(ctx.app, id).split("\n")[0];
     upsertSource(ctx.app, { spaceId: s.spaceId, kind: s.kind, uri: s.uri, title: s.title, mime: s.mime, meta: { ...s.meta, describedAt: new Date().toISOString() }, text: `${head}\n\n${a.description.trim()}` });
     return `已为 ${s.uri} 补充描述`;
@@ -6202,19 +6202,19 @@ def({
 
 def({
   name: "save_note",
-  description: "把用户明确要求保存的内容存为原件（笔记），之后可检索和引用。",
+  description: "把用户明确要求保存的内容存为材料（笔记），之后可检索和引用。",
   write: true,
   schema: z.object({ title: z.string().optional(), text: z.string(), space: z.string().optional() }),
   handler: (ctx, a) => {
     const r = importText(ctx.app, writeSpace(ctx, a.space, "sources.edit"), { title: a.title, text: a.text });
-    return `已保存为原件 ${r.id}`;
+    return `已保存为材料 ${r.id}`;
   },
 });
 
 def({
   name: "write_file",
   description:
-    "写工作文件（原件，可用 src:<id> 引用）：长任务的当前成果（扫过哪些、找到什么、下一步从哪接着做），或定时任务逐天累积的周报/季报素材。process 说它是哪一种：false 成果（报告、计划、目录、口径条目这类别人会来查的结论），照常进检索；true 过程记录（一次查数的明细、扫过的清单、导出、逐日采集、排查中间稿），只留存、能按 id 和路径打开、能被引用，不进普通检索，默认最后一次写入 30 天后过期（被页面、记忆、口径条目或开着的事项引用的不过期）。不传时按路径判断：数据/查数/、数据/采集/ 和按日期命名的大文件算过程记录，其余算成果。mode=append 在末尾追加，replace 整体替换（口径条目和数据源目录只能整份替换）。expires 设过期（30d、12h、2w、日期，never=永久；不传时成果永久、旧文件不变），过期后删除只留墓碑。item / rule 把文件挂到事项或规则上：事项详情里能看到，规则下次触发时会把它列给处理的 Agent（规则触发的运行里默认挂到那条规则）。文件放在哪个空间：给了 space 就放那里；挂到事项时放在事项所在的空间；在个人空间里为某个业务空间的事项、会话、绑定的群或规则工作时，放在那个业务空间（结果里会说明）；要放个人空间就明确写 space。",
+    "写工作文件（材料，可用 src:<id> 引用）：长任务的当前成果（扫过哪些、找到什么、下一步从哪接着做），或定时任务逐天累积的周报/季报素材。process 说它是哪一种：false 成果（报告、计划、目录、口径条目这类别人会来查的结论），照常进检索；true 过程记录（一次查数的明细、扫过的清单、导出、逐日采集、排查中间稿），只留存、能按 id 和路径打开、能被引用，不进普通检索，默认最后一次写入 30 天后过期（被页面、记忆、口径条目或开着的事项引用的不过期）。不传时按路径判断：数据/查数/、数据/采集/ 和按日期命名的大文件算过程记录，其余算成果。mode=append 在末尾追加，replace 整体替换（口径条目和数据源目录只能整份替换）。expires 设过期（30d、12h、2w、日期，never=永久；不传时成果永久、旧文件不变），过期后删除只留墓碑。item / rule 把文件挂到事项或规则上：事项详情里能看到，规则下次触发时会把它列给处理的 Agent（规则触发的运行里默认挂到那条规则）。文件放在哪个空间：给了 space 就放那里；挂到事项时放在事项所在的空间；在个人空间里为某个业务空间的事项、会话、绑定的群或规则工作时，放在那个业务空间（结果里会说明）；要放个人空间就明确写 space。",
   write: true,
   schema: z.object({
     path: z.string().describe("文件路径，如 oncall/一年内的群、weekly/2026-W43、reports/2026-Q4"),
@@ -6292,21 +6292,21 @@ def({
 def({
   name: "import_url",
   description:
-    "抓取网页或飞书文档并保存为原件。飞书文档会跟着导入它链接的文档和知识库子页面：depth 是从这篇算起的层数（默认按设置，通常 2；0 = 只要这篇），一次最多导入的篇数由设置限定。要整个知识库或很大的目录用 lark_wiki_crawl。",
+    "抓取网页或飞书文档并保存为材料。飞书文档会跟着导入它链接的文档和知识库子页面：depth 是从这篇算起的层数（默认按设置，通常 2；0 = 只要这篇），一次最多导入的篇数由设置限定。要整个知识库或很大的目录用 lark_wiki_crawl。",
   write: true,
   schema: z.object({ url: z.string().url(), space: z.string().optional(), depth: z.number().int().min(0).max(5).optional() }),
   handler: async (ctx, a) => {
     const r = await importUrl(ctx.app, writeSpace(ctx, a.space, "sources.edit"), a.url, { depth: a.depth, user: ctx.userId ?? OWNER });
     const linked = r.related?.length ? `；链接的文档新增或更新 ${r.related.length} 篇：${r.related.join("、")}` : "";
     const missing = r.missing?.length ? `；读不到 ${r.missing.length} 篇：${r.missing.map((m) => m.title || m.url).join("、")}` : "";
-    return `已保存原件 ${r.id}（${r.status}）${linked}${missing}`;
+    return `已保存材料 ${r.id}（${r.status}）${linked}${missing}`;
   },
 });
 
 def({
   name: "lark_wiki_crawl",
   description:
-    "按目录树读取飞书知识库：从一个知识库页面开始，读它和往下 depth 层的子页面（只读文档，表格等留链接），存为原件并交给整理。读的进度存在库里，重启后继续。action=start 开始（max_docs 总量上限，batch 每批篇数：给了 batch 就每读完一批暂停，等下次 continue，适合定时规则或 wake 一点点读完庞大的知识库；不给就在后台一直读完）；continue 继续暂停的爬取；stop 停止；status 列出全部爬取和进度。只在本人要读整个知识库或大目录时用；单篇文档和少量链接用 import_url。",
+    "按目录树读取飞书知识库：从一个知识库页面开始，读它和往下 depth 层的子页面（只读文档，表格等留链接），存为材料并交给整理。读的进度存在库里，重启后继续。action=start 开始（max_docs 总量上限，batch 每批篇数：给了 batch 就每读完一批暂停，等下次 continue，适合定时规则或 wake 一点点读完庞大的知识库；不给就在后台一直读完）；continue 继续暂停的爬取；stop 停止；status 列出全部爬取和进度。只在本人要读整个知识库或大目录时用；单篇文档和少量链接用 import_url。",
   write: true,
   schema: z.object({
     action: z.enum(["start", "continue", "stop", "status"]),
@@ -6510,7 +6510,7 @@ def({
 def({
   name: "lark_doc_fetch",
   description:
-    "以本人身份读飞书文档的当前内容，带 block id，供 lark_doc_update 的 block_* 局部编辑定位用（只读，不存为原件；要收进知识库用 import_url）。大文档先 scope=outline 看目录，再 scope=section + 标题的 start_block_id 读那一节；只有关键词时 scope=keyword；整张表格用 scope=range，start_block_id 和 end_block_id 都给表格的 id（默认只返回表头和命中的行）。看到 <excerpt> 表示只拿到容器或表格的一部分。默认 DocxXML。",
+    "以本人身份读飞书文档的当前内容，带 block id，供 lark_doc_update 的 block_* 局部编辑定位用（只读，不存为材料；要收进知识库用 import_url）。大文档先 scope=outline 看目录，再 scope=section + 标题的 start_block_id 读那一节；只有关键词时 scope=keyword；整张表格用 scope=range，start_block_id 和 end_block_id 都给表格的 id（默认只返回表头和命中的行）。看到 <excerpt> 表示只拿到容器或表格的一部分。默认 DocxXML。",
   schema: z.object({
     doc: z.string().describe("文档链接（/docx/… 或 /wiki/…，可带 #share 选区）"),
     identity: z.enum(["owner", "bot"]).optional().describe("默认 owner（当前飞书个人身份，规则里跟随 act_as）。bot：用 omem 自己的机器人读写，群里同事请你改他的文档时用（不用本人批准）：机器人还没有这篇的权限时，工具会给一个授权链接让你发给他，他同意后 omem 用它把机器人加为这篇的可编辑协作者，再试就行"),
@@ -6785,13 +6785,13 @@ async function messageFileText(ctx: ToolContext, messageId: string, key?: string
     const ofChat = !canRead(ctx, s.spaceId) && (ctx.larkChats?.includes(f.chatId) || (reader && readerAccess(ctx.app, reader, f.sourceId)));
     if (!ofChat) {
       await requireReadable(ctx.app, ctx.userId ?? OWNER, f.sourceId);
-      if (!canRead(ctx, s.spaceId)) throw new HttpError(403, "附件原件不在本次任务能读的空间内");
-    } else if (s.visibility === "restricted") throw new HttpError(403, "附件原件被设为受限，不能读");
+      if (!canRead(ctx, s.spaceId)) throw new HttpError(403, "附件材料不在本次任务能读的空间内");
+    } else if (s.visibility === "restricted") throw new HttpError(403, "附件材料被设为受限，不能读");
     const original = (s.meta as { original?: string }).original;
     const path = s.kind === "image" && original ? storedPath(ctx.app, original) : null;
     return s.kind === "image"
-      ? `「${f.name}」是图片，已保存为原件 src:${f.sourceId}。${path ? `用你的图片工具打开 ${runVisibleFile(ctx, path, basename(path))} 看。` : "read_source 给出原始文件的路径，用你的图片工具看。"}`
-      : `「${f.name}」已保存为原件 src:${f.sourceId}，用 read_source(source="${f.sourceId}") 读正文；引用时写 src:${f.sourceId}。`;
+      ? `「${f.name}」是图片，已保存为材料 src:${f.sourceId}。${path ? `用你的图片工具打开 ${runVisibleFile(ctx, path, basename(path))} 看。` : "read_source 给出原始文件的路径，用你的图片工具看。"}`
+      : `「${f.name}」已保存为材料 src:${f.sourceId}，用 read_source(source="${f.sourceId}") 读正文；引用时写 src:${f.sourceId}。`;
   }
   if (f.media) return `「${f.name}」是视频或音频：omem 只保存了文件（${f.path && runVisibleFile(ctx, f.path)}），不转写、不抽帧，读不到里面说了什么或画面内容；需要的话请发的人给文字说明。`;
   return `「${f.name}」已下载到 ${f.path && runVisibleFile(ctx, f.path)}，omem 读不了它的正文${f.unreadable ? `（${f.unreadable}）` : ""}；可以用你自己的工具打开这个文件。`;
@@ -6800,7 +6800,7 @@ async function messageFileText(ctx: ToolContext, messageId: string, key?: string
 def({
   name: "lark_chat_history",
   description:
-    "以机器人身份读这个会话里更早的飞书消息（群或其中一个话题），补上机器人进群前、或采集没看到的上下文；读到的消息记进这个群的原件，返回可引用的行号。有人只说“看下群里的问题”“看下这个”时，先用它读话题或群里前面的消息再回答。默认读本次会话所在的群；本人的运行可以指定别的群（机器人要在群里）。群记录在本次运行读不到的空间时也能读这一轮所在的群，只是不带行号，引用时写谁在什么时候说的。",
+    "以机器人身份读这个会话里更早的飞书消息（群或其中一个话题），补上机器人进群前、或采集没看到的上下文；读到的消息记进这个群的材料，返回可引用的行号。有人只说“看下群里的问题”“看下这个”时，先用它读话题或群里前面的消息再回答。默认读本次会话所在的群；本人的运行可以指定别的群（机器人要在群里）。群记录在本次运行读不到的空间时也能读这一轮所在的群，只是不带行号，引用时写谁在什么时候说的。",
   schema: z.object({
     topic_id: z.string().regex(/^omt_[0-9a-z]+$/).optional().describe("只读这个话题（上下文里 `话题 omt_…` 的 id）；不填读整个群"),
     cursor: z.string().max(500).optional().describe("上一次返回的 cursor：接着往前读"),
@@ -6832,7 +6832,7 @@ def({
     const page = await readChatHistory(ctx.app, larkClientFor(bot), { chatId: chat, topicId: a.topic_id, cursor: a.cursor, limit: a.limit });
     if (!page.lines.length) return page.note ?? "没有更早的消息";
     return [
-      citable ? `读到 ${page.lines.length} 条${a.topic_id ? `（话题 ${a.topic_id}）` : ""}，已记进原件 ${page.sourceId}；引用：[文字](src:${page.sourceId}#L行-L行)`
+      citable ? `读到 ${page.lines.length} 条${a.topic_id ? `（话题 ${a.topic_id}）` : ""}，已记进材料 ${page.sourceId}；引用：[文字](src:${page.sourceId}#L行-L行)`
         : `读到 ${page.lines.length} 条${a.topic_id ? `（话题 ${a.topic_id}）` : ""}。这个群的记录在本次运行读不到的空间里，不能写 src 引用：引用时写谁在什么时候说的`,
       ...page.lines.map((l) => citable ? `L${l.line} ${l.text}` : l.text),
       page.cursor ? `更早的还有：cursor=${page.cursor}` : "没有更早的了",
@@ -6843,7 +6843,7 @@ def({
 def({
   name: "lark_message_file",
   description:
-    "读飞书消息里的附件（文件、图片、视频、音频）：给出 omem 保存的那一份。采集时已经存成原件的直接给原件 id；还没下载过的先下载，存进这个群所在的空间再给（群里的人按飞书的成员名单都能读到）。message_id 填 om_ 开头的消息 id；一条消息有几个附件时用 file_key（file_ 或 img_ 开头）指定。拿到原件 id 后用 read_source 读正文；视频和音频只保存文件，读不到内容。lark-cli 的 im +messages-resources-download 会写本地文件，lark_read 里也会改走这里。",
+    "读飞书消息里的附件（文件、图片、视频、音频）：给出 omem 保存的那一份。采集时已经存成材料的直接给材料 id；还没下载过的先下载，存进这个群所在的空间再给（群里的人按飞书的成员名单都能读到）。message_id 填 om_ 开头的消息 id；一条消息有几个附件时用 file_key（file_ 或 img_ 开头）指定。拿到材料 id 后用 read_source 读正文；视频和音频只保存文件，读不到内容。lark-cli 的 im +messages-resources-download 会写本地文件，lark_read 里也会改走这里。",
   schema: z.object({ message_id: z.string().regex(/^om_[\w-]+$/, "message_id 是 om_ 开头的飞书消息 id"), file_key: z.string().regex(/^(file|img)_[\w-]+$/).optional() }),
   handler: (ctx, a) => messageFileText(ctx, a.message_id, a.file_key),
 });
@@ -7085,7 +7085,7 @@ async function validateReviewChoice(ctx: ToolContext, tier?: string, checks?: st
 
 def({
   name: "share_review",
-  description: "把一次评审（分支评审或交办的评审）的结论做成只读分享链接，发给 omem 之外的人看（写分支的同事、别的评审人）：链接里是分享那一刻的结论、评审负责人的总结和每个问题（级别、文件和行、说明、建议、本人定的改 / 暂不改 / 不改），没有评审过程和别的原件；不用登录就能打开，本人可以在 设置 → 分享 里撤销。本人要你把评审发给某人看时用；只在本人要求时分享。",
+  description: "把一次评审（分支评审或交办的评审）的结论做成只读分享链接，发给 omem 之外的人看（写分支的同事、别的评审人）：链接里是分享那一刻的结论、评审负责人的总结和每个问题（级别、文件和行、说明、建议、本人定的改 / 暂不改 / 不改），没有评审过程和别的材料；不用登录就能打开，本人可以在 设置 → 分享 里撤销。本人要你把评审发给某人看时用；只在本人要求时分享。",
   write: true,
   schema: z.object({ run_id: z.string().describe("评审所在的编码交办或分支评审的运行 id") }),
   handler: async (ctx, a) => {
@@ -7098,7 +7098,7 @@ def({
     }
     const { shareReview } = await import("../core/shares.ts");
     const sh = await shareReview(ctx.app, r.id, user);
-    return `分享链接：${sh.url}\n里面有 ${sh.findings} 个问题和本人的决定，引用的 ${sh.evidence} 处代码和原件能点开，不含评审过程。${sh.expiresAt ? `${sh.expiresAt.slice(0, 10)} 失效。` : ""}本人可以在 设置 → 分享 里撤销。`;
+    return `分享链接：${sh.url}\n里面有 ${sh.findings} 个问题和本人的决定，引用的 ${sh.evidence} 处代码和材料能点开，不含评审过程。${sh.expiresAt ? `${sh.expiresAt.slice(0, 10)} 失效。` : ""}本人可以在 设置 → 分享 里撤销。`;
   },
 });
 
@@ -7573,7 +7573,7 @@ def({
     }
     const { deadRefs, inlineRefs } = await import("./review.ts");
     const dead = deadRefs(ctx.app, inlineRefs(a.title, a.detail, a.suggestion));
-    if (dead.length) throw new HttpError(400, `这些引用找不到对应的原件或记忆：${dead.join("、")}。id 多半抄错了，用 search / read_source 核对后改正再提交。`);
+    if (dead.length) throw new HttpError(400, `这些引用找不到对应的材料或记忆：${dead.join("、")}。id 多半抄错了，用 search / read_source 核对后改正再提交。`);
     const { reviseFinding } = await import("./review-fix.ts");
     const r = reviseFinding(ctx.app, a.run_id, a.finding_id, { ...a, detail: a.detail! });
     return `${said}已重新描述 #${r.id}「${r.title}」；原来的写法保留在网页上。`;
@@ -7669,7 +7669,7 @@ def({
 def({
   name: "set_lark_backfill",
   description:
-    "回溯飞书会话的历史消息（本人要求查看/整理某些群或私聊更早的记录时用）。chat_ids 是要回溯的会话（先用 list_lark_chats 按本人说的范围挑）；days 往前多少天，0 表示全部，不给就不回溯；后台按远端页令牌推进，按月存成历史原件，图片和附件随消息下载。ingest=true 时消息回溯完成后整理；文档附件先保存，再以 lark-resource-parse 运行独立解析、整理，解析失败不阻塞翻页。files=true 补拉这些会话缺少的原图和原附件；视频封面可选，正文里的外链副本不作为原附件缺失。已提交的批次由后台继续，不必反复交办或重置游标。回溯在独立的后台循环里按 pages_per_minute（所有会话合计每分钟几页，每页 50 条）和 concurrency（同时读几个会话）推进，被限流时自动退避；会话多、本人嫌慢时调大这两个值（设置会保存，对之后的回溯都生效），只调速度时可以不给 chat_ids。返回总体进度。不要自己写脚本用 lark-cli 抓历史：那样绕开去重、游标和空间归属。",
+    "回溯飞书会话的历史消息（本人要求查看/整理某些群或私聊更早的记录时用）。chat_ids 是要回溯的会话（先用 list_lark_chats 按本人说的范围挑）；days 往前多少天，0 表示全部，不给就不回溯；后台按远端页令牌推进，按月存成历史材料，图片和附件随消息下载。ingest=true 时消息回溯完成后整理；文档附件先保存，再以 lark-resource-parse 运行独立解析、整理，解析失败不阻塞翻页。files=true 补拉这些会话缺少的原图和原附件；视频封面可选，正文里的外链副本不作为原附件缺失。已提交的批次由后台继续，不必反复交办或重置游标。回溯在独立的后台循环里按 pages_per_minute（所有会话合计每分钟几页，每页 50 条）和 concurrency（同时读几个会话）推进，被限流时自动退避；会话多、本人嫌慢时调大这两个值（设置会保存，对之后的回溯都生效），只调速度时可以不给 chat_ids。返回总体进度。不要自己写脚本用 lark-cli 抓历史：那样绕开去重、游标和空间归属。",
   write: true,
   schema: z.object({
     chat_ids: z.array(z.string()).min(1).max(500).optional(),
@@ -7732,7 +7732,7 @@ def({
 
 def({
   name: "set_lark_subscription",
-  description: "订阅或取消订阅一个飞书会话的只读采集（新消息会保存为聊天原件并整理）。只在本人要求关注/取消关注某个群时使用。",
+  description: "订阅或取消订阅一个飞书会话的只读采集（新消息会保存为聊天材料并整理）。只在本人要求关注/取消关注某个群时使用。",
   write: true,
   schema: z.object({ chat_id: z.string(), name: z.string(), subscribe: z.boolean(), space: z.string().optional() }),
   handler: async (ctx, a) => {
@@ -7809,7 +7809,7 @@ def({
   write: true,
   schema: z.object({
     space: z.string().optional().describe("Wiki 写入空间；不填为当前空间"),
-    focus: z.string().optional().describe("完整要求：用户、范围、资料优先级、图文要求、已有草稿和原件线索；会传给规划和每页写作"),
+    focus: z.string().optional().describe("完整要求：用户、范围、资料优先级、图文要求、已有草稿和材料线索；会传给规划和每页写作"),
     source_spaces: z.array(z.string()).optional().describe("额外只读材料空间，如前端、后端和文档空间；不填使用目标的相关空间"),
     auto_write: z.boolean().optional().describe("默认 true；本人只要目录规划时设 false"),
     pages: z.array(z.string()).max(30).optional().describe("只修改这些已有页面（slug）：不规划，每页直接交给写作，focus 写清改什么。要改一两页已有内容时用它，不要为此重新规划整个空间"),
@@ -7922,7 +7922,7 @@ def({
           slug: z.string(),
           title: z.string(),
           kind: z.string().min(1).describe("和 write_page 的 kind 相同；目录说明页用 index，解决过的问题用 case"),
-          asks: z.array(z.string()).optional().describe("这页的 3–6 条读者问法，交给写作者核对后写入"),
+          asks: z.array(z.string()).optional().describe("这页的 3–6 条用户问法，交给写作者核对后写入"),
           question: z.string().describe("这页要回答的用户问题"),
           outline: z.string().describe("计划的讲解路线：用哪个真实例子、按什么顺序讲"),
           entry_points: z.array(z.string()).describe("调查入口：文件路径、符号或文档"),
@@ -7998,7 +7998,7 @@ def({
             .enum(["cite", "code", "negative", "duplicate", "conflict", "wording", "hedge", "unsure", "log", "length", "other"])
             .describe("cite 论断和它贴的引用对不上；code 流程、步骤、字段和代码不符；negative “没有/未取得/找不到”这类说法不属实；duplicate 相关空间已有同主题页面，应链接过去；conflict 和本空间或相关空间已有页面说法冲突；wording 写了整理过程或写给审稿人的话；hedge 结论上堆“可能”“以实际为准”“建议进一步确认”这类退路；unsure 没查清、拿不准的内容写进了页面（含“待确认”小节），应从页面拿掉、变成问本人的问题；log 某天谁说了什么、沟通流水、临时安排、个人待办这类记录，应提炼成结论或移出 Wiki；length 太长或一页不止回答一个问题，要拆；other"),
           problem: z.string().describe("一句话：哪里不对"),
-          basis: z.string().describe("依据：原件行（src:<id>#L起-L止）、代码位置、页面路径（空间:路径），或你查过的地方"),
+          basis: z.string().describe("依据：材料行（src:<id>#L起-L止）、代码位置、页面路径（空间:路径），或你查过的地方"),
           fix: z.string().optional().describe("怎么改（wording / hedge 给出改后的句子）"),
           question: z.string().max(500).optional().describe("kind=unsure 时：要问本人的那个问题，一句话，本人答了就能补进页面"),
         }),
@@ -8197,9 +8197,9 @@ def({
 
 const reqFields = {
   title: z.string().max(200).optional(),
-  body: z.string().max(8000).optional().describe("需求怎么说：规则、口径、边界，带 [文字](src:<原件id>#L起-L止) 引用"),
+  body: z.string().max(8000).optional().describe("需求怎么说：规则、口径、边界，带 [文字](src:<材料id>#L起-L止) 引用"),
   acceptance: z.string().max(4000).optional().describe("怎样算做到了（验收说明）"),
-  refs: z.array(z.string().max(300)).max(30).optional().describe("依据：src:<原件id>#L起-L止、mem:<id>"),
+  refs: z.array(z.string().max(300)).max(30).optional().describe("依据：src:<材料id>#L起-L止、mem:<id>"),
   tests: z.array(z.object({ file: z.string().max(300).optional(), name: z.string().max(300).optional() })).max(20).optional().describe("测试点对应的测试（文件、用例名）；只对测试点有效"),
   kind: z.enum(["system", "module", "page", "feature", "test"]).optional().describe("system 系统 / module 模块 / page 页面 / feature 功能（需求点）/ test 测试点（只能在功能或测试点下）"),
 };
@@ -8390,9 +8390,9 @@ def({
       startLine: z.number().int().min(1).optional().describe("多行问题的起始行，line 填结束行"),
       side: z.enum(["LEFT", "RIGHT"]).optional().describe("删除侧填 LEFT，默认用改动后的 RIGHT"),
       title: z.string().min(1).max(200),
-      detail: z.string().max(4000).optional().describe("Markdown：现在的实现、源实现（迁移时）、触发条件、问题，各点后面直接带引用 [说明](路径:起-止)、[说明](src:<原件id>#L起-L止)（任务里的“每条问题怎么写”）"),
+      detail: z.string().max(4000).optional().describe("Markdown：现在的实现、源实现（迁移时）、触发条件、问题，各点后面直接带引用 [说明](路径:起-止)、[说明](src:<材料id>#L起-L止)（任务里的“每条问题怎么写”）"),
       suggestion: z.string().max(4000).optional(),
-      evidence: z.array(z.string().max(300)).max(20).optional().describe("正文里没引用到的补充依据：src:<原件id>#L起-L止、mem:<id>，或 文件:行"),
+      evidence: z.array(z.string().max(300)).max(20).optional().describe("正文里没引用到的补充依据：src:<材料id>#L起-L止、mem:<id>，或 文件:行"),
       confidence: z.enum(["high", "medium", "low"]).optional(),
       decision: z.string().max(12).optional().describe("任务里有“方案”一节时：这条问题属于哪个决定（D1…）；对不上任何决定和需求点的（方案之外的改动）不填"),
     })).max(100),
@@ -8403,7 +8403,7 @@ def({
       status: z.enum(["done", "partial", "missing", "extra"]).describe("done 已实现 / partial 部分实现 / missing 没实现 / extra 需求外的改动"),
       requirement: z.string().max(2000).optional().describe("需求怎么说（带 src: 引用）"),
       implementation: z.string().max(2000).optional().describe("代码怎么做、为什么这么写"),
-      refs: z.array(z.string().max(300)).max(20).optional().describe("依据：src:<原件id>#L起-L止、mem:<id>"),
+      refs: z.array(z.string().max(300)).max(20).optional().describe("依据：src:<材料id>#L起-L止、mem:<id>"),
       locations: z.array(z.object({ file: z.string().max(500).describe("仓库内路径；几个仓库时写成 仓库空间id/路径"), start: z.number().int().min(1).optional(), end: z.number().int().min(1).optional() })).max(30).optional().describe("实现它的代码位置（改动后的行号）；找不到精确行就只写文件"),
     })).max(100).optional().describe("不用填：变更点由和评审同时进行的需求拆分提交（submit_change_points）。只为兼容旧的自定义评审说明保留"),
     prior: z.array(z.object({
@@ -8439,7 +8439,7 @@ def({
       ...findings.flatMap((f) => [...f.evidence, ...inlineRefs(f.title, f.detail, f.suggestion)]),
       ...changePoints.flatMap((c) => [...c.refs, ...inlineRefs(c.requirement, c.implementation)]),
     ]);
-    if (dead.length) throw new HttpError(400, `这些引用找不到对应的原件或记忆：${dead.join("、")}。id 多半抄错了，用 search / read_source 核对后改正再提交（找不到就去掉这条依据）。`);
+    if (dead.length) throw new HttpError(400, `这些引用找不到对应的材料或记忆：${dead.join("、")}。id 多半抄错了，用 search / read_source 核对后改正再提交（找不到就去掉这条依据）。`);
     // A re-review's verdicts on the earlier findings first: a wrong number refuses the whole submission.
     const priorN = a.prior?.length ? (await import("./rereview.ts")).recordPrior(ctx.app, r.id, a.prior) : 0;
     recordReview(ctx.app, { codeRunId: r.id, round: (r.input as { round?: number }).round ?? 1, check, tier: plan.tier, verdict: a.verdict, summary: a.summary, findings, changePoints, ai: { profile: ctx.agentProfile, model: ctx.model ?? undefined, effort: ctx.effort ?? undefined } });
@@ -8485,7 +8485,7 @@ def({
     if (bad) throw new HttpError(400, `变更点的层级不对：${bad}。改正后再提交。`);
     const { inlineRefs } = await import("./review.ts");
     const dead = deadRefs(ctx.app, points.flatMap((c) => [...c.refs, ...inlineRefs(c.requirement, c.implementation)]));
-    if (dead.length) throw new HttpError(400, `这些引用找不到对应的原件或记忆：${dead.join("、")}。id 多半抄错了，用 search / read_source 核对后改正再提交（找不到就去掉）。`);
+    if (dead.length) throw new HttpError(400, `这些引用找不到对应的材料或记忆：${dead.join("、")}。id 多半抄错了，用 search / read_source 核对后改正再提交（找不到就去掉）。`);
     const unknown = points.filter((p) => p.req && !findReq(ctx.app, p.req)).map((p) => p.req);
     if (unknown.length) throw new HttpError(400, `这些需求点 id 不存在：${unknown.join("、")}；照任务里“需求点”一节的 id 抄`);
     const round = (r.input as { round?: number }).round ?? 1;
@@ -8928,11 +8928,11 @@ def({
 
 def({
   name: "assess_design",
-  description: "跟进别人写的技术方案：让写方案的角色（designer）读文档和要改的仓库，如实提取作者决定了什么、回到代码核对事实，再逐个写意见（问题、风险、改进、要问作者的），交成一份“别人的方案”。后台运行，完成后通知本人，结果也回到这个会话。文档要先是原件（飞书文档或网页先 import_url）；有事项就挂上。文档更新后对同一份方案再调用（传 design_id），上一版的意见会逐条给出现在的状态。返回运行 id 和方案 id。",
+  description: "跟进别人写的技术方案：让写方案的角色（designer）读文档和要改的仓库，如实提取作者决定了什么、回到代码核对事实，再逐个写意见（问题、风险、改进、要问作者的），交成一份“别人的方案”。后台运行，完成后通知本人，结果也回到这个会话。文档要先是材料（飞书文档或网页先 import_url）；有事项就挂上。文档更新后对同一份方案再调用（传 design_id），上一版的意见会逐条给出现在的状态。返回运行 id 和方案 id。",
   write: true,
   schema: z.object({
     title: z.string().min(1).max(200).describe("方案的名字，一般是文档标题"),
-    sources: z.array(z.string().min(1)).min(1).max(10).describe("方案文档：src:<原件 id>、原件 id，或已收进来的文档链接"),
+    sources: z.array(z.string().min(1)).min(1).max(10).describe("方案文档：src:<材料 id>、材料 id，或已收进来的文档链接"),
     repo_spaces: z.array(z.string()).max(10).optional().describe("方案要改的代码仓库空间 id，用来核对事实"),
     item_id: z.string().optional().describe("这份方案所属的事项"),
     space: z.string().optional().describe("方案放在哪个空间，默认事项的空间，否则当前空间"),

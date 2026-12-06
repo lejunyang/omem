@@ -67,7 +67,7 @@ export default function register(api: PluginApi) {
         if (authValue) headers.set(String(authHeader), String(authValue));
         const response = await api.fetch(address, { method: "POST", headers, body, signal });
         await response.body?.cancel();
-        if (!response.ok) throw new Error(`运行数据导出请求失败：HTTP ${response.status}`);
+        if (!response.ok) throw new Error(`运行数据上报请求失败：HTTP ${response.status}`);
       };
       if (format === "jsonl") {
         await post(destination.href, events.map(e => JSON.stringify(e) + "\n").join(""), "application/x-ndjson");

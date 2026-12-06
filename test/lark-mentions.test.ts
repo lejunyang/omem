@@ -381,7 +381,7 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     // The title is the host's: who and where, then the point the handler handed in; the text is what it handed in.
     const n = notifiedBy(h.id)!;
     expect(n.title).toBe("小王 在「项目 A 讨论群」找你：退款按未发货行算，可以直接回");
-    expect(n.body).toContain("（读了原件）");
+    expect(n.body).toContain("（读了材料）");
     expect(n.body).not.toContain("原消息");
     expect(done.output.mentionResult).toMatchObject({ point: "退款按未发货行算，可以直接回" });
   }, 90000);

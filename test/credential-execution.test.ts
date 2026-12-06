@@ -48,7 +48,7 @@ beforeEach(async () => {
   vi.stubEnv("HOME", ownerHome);
   vi.stubEnv("USERPROFILE", ownerHome);
   app = testApp();
-  createUser(app, { id: "reader", name: "读者" });
+  createUser(app, { id: "reader", name: "用户" });
   runId = createRun(app, { kind: "ask", spaceId: "personal-reader", title: "示例", input: {} }).id;
   token = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "reader", runId, spaceId: "personal-reader", spaces: [], tools: new Set() });
   check.mockReset().mockResolvedValue({ state: "ok" });
@@ -587,7 +587,7 @@ it("成员借用本人 HOME 的运行：只读命令照旧按出借和兜底处�
     // A write never runs in the owner's environment the run has: refused, and he is asked to log in.
     const write = await gate(["edit", "--project", "sample"], {}, borrowed);
     expect(write).toMatchObject({ decision: "deny" });
-    expect(write.message).toContain("读者没有可用的示例账号登录，这条命令没有执行");
+    expect(write.message).toContain("用户没有可用的示例账号登录，这条命令没有执行");
     expect(write.permit).toBeUndefined();
   } finally { revokeToolToken(borrowed); }
 });
@@ -605,7 +605,7 @@ it("成员借用本人 AI 登录、自己没登录时：写命令不执行、不
         expect(result, JSON.stringify(result)).toMatchObject({ decision: "deny" });
         expect(result.execution).toBeUndefined();
         expect(result.permit).toBeUndefined();
-        expect(result.message).toContain("已提醒读者授权");
+        expect(result.message).toContain("已提醒用户授权");
       }
     }
     expect(credentialHold(app, "reader", kind).notified.invite).toBeTruthy();
@@ -847,7 +847,7 @@ it("成员的写操作自己没权限（退出码 0 但输出是拒绝也算）�
   expect(refused.notice).not.toContain("本人");
   const pending = gate(write);
   const card = await ownerCard();
-  expect(card.question).toContain("读者要执行一条写操作");
+  expect(card.question).toContain("用户要执行一条写操作");
   expect(card.question).toContain("edit --project sample");
   // Only the owner decides on his own login.
   await expect(answerAsk(app, card.id, { by: "reader", choice: 0 })).rejects.toThrow("只有本人");

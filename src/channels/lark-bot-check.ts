@@ -3,7 +3,7 @@ import { larkProvider } from "../auth/lark.ts";
 import type { App } from "../core/app.ts";
 import { reactionEventsQuiet } from "./lark-feedback.ts";
 import { DOC_SCOPES } from "./lark-doc-events.ts";
-import { DOUBAO_REQUIRED, DOUBAO_SCOPES } from "../agents/doubao.ts";
+import { DOUBAO_REQUIRED, DOUBAO_SCOPES } from "../agents/doubao-scopes.ts";
 import { doubaoTokenSource } from "../agents/doubao-auth.ts";
 import { OWNER } from "../core/users.ts";
 import { checkLarkApp, larkAppSecret, larkEventLink, larkScopeLink, LARK_BOT_ADDONS, LARK_BOT_CALLBACKS, LARK_BOT_EVENTS, registerLarkBot, saveLarkSecret, type LarkCheck } from "./lark-setup.ts";
