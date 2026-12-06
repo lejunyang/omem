@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { post } from "../api";
 import { toast } from "../store";
-import { lines, REPLY_OPTIONS, type ListenKnobs, type ListenView } from "../lib/listen";
+import { lines, MEMBER_REPLY_OPTIONS, REPLY_OPTIONS, type ListenKnobs, type ListenView } from "../lib/listen";
 import Icon from "./Icon.vue";
 import UiSegmented from "./UiSegmented.vue";
 import UiSelect from "./UiSelect.vue";
@@ -10,8 +10,10 @@ import UiSelect from "./UiSelect.vue";
 /**
  * A new 关注 (POST /api/listen): which groups, its name, what the owner wants from it, whether it
  * replies, and — when it does — the brief (what to handle, what to leave, what a reply must have).
+ * `member`: a member's own (观察自己的群): the groups he may watch, replies only as drafts to him.
  */
-const props = defineProps<{ groups: { value: string; label: string; hint?: string }[]; preset?: string[] }>();
+const props = defineProps<{ groups: { value: string; label: string; hint?: string }[]; preset?: string[]; member?: boolean }>();
+const replyOptions = computed(() => (props.member ? MEMBER_REPLY_OPTIONS : REPLY_OPTIONS));
 const emit = defineEmits<{ close: []; created: [view: ListenView] }>();
 
 const form = reactive({ chats: [...(props.preset ?? [])] as string[], name: "", note: "", reply: "draft" as ListenKnobs["reply"], handle: "", skip: "", valid: "" });
@@ -63,17 +65,17 @@ onBeforeUnmount(() => returnFocus?.focus?.());
           <h3 id="ln-title" class="spacer">新建关注</h3>
           <button type="button" class="btn ghost sm icon" aria-label="关闭" @click="emit('close')"><Icon name="x" :size="15" /></button>
         </div>
-        <p class="muted small lead">选几个群让助手替你看着：它把这些群放在同一个上下文里读，按你写的说明处理，在群里拟草稿或直接回。</p>
+        <p class="muted small lead">{{ member ? "选几个群让助手替你看着：它按你写的说明处理，用你的身份和本人给你的 AI 账号运行。要回群里的先拟成草稿私聊发给你，你点发送后由机器人发。" : "选几个群让助手替你看着：它把这些群放在同一个上下文里读，按你写的说明处理，在群里拟草稿或直接回。" }}</p>
         <div class="field">
           <span>哪些群</span>
-          <UiSelect v-model="form.chats" multiple :options="groups" placeholder="从已采集的群里选" aria-label="关注哪些群" :search-at="6" />
-          <span class="hint">只列出已经采集到的群；没看到的先在 设置 → 采集 → 消息采集 的飞书会话里订阅。</span>
+          <UiSelect v-model="form.chats" multiple :options="groups" :placeholder="member ? '从你能关注的群里选' : '从已采集的群里选'" aria-label="关注哪些群" :search-at="6" />
+          <span class="hint">{{ member ? "只列出你自己采集的群，以及机器人在、你也在的群；私聊不能关注。没看到的在 账号 → 飞书 → 采集到 omem 里打开群聊，或把机器人拉进群。" : "只列出已经采集到的群；没看到的先在 设置 → 采集 → 消息采集 的飞书会话里订阅。" }}</span>
         </div>
         <label class="field"><span>名字（可选）</span><input v-model="form.name" class="input" maxlength="80" placeholder="不填就用群名" /></label>
         <label class="field"><span>你想让它做什么（可选）</span><textarea v-model="form.note" class="textarea" rows="2" maxlength="2000" placeholder="例如：值班群里问接口报错的先查日志再回，产品问排期的告诉我" /></label>
         <div class="field">
           <span>在群里回复</span>
-          <UiSegmented v-model="form.reply" class="knob" size="sm" aria-label="在群里回复" :options="REPLY_OPTIONS" />
+          <UiSegmented v-model="form.reply" class="knob" size="sm" aria-label="在群里回复" :options="replyOptions" />
           <span class="hint">{{ form.reply === "none" ? "只读群里的消息、记下结论，不在群里发言。" : form.reply === "draft" ? "每条回复先变成只有你看得到的草稿卡片，你照发、改了再发或不发。" : "达到下面“值得发的结论”的回复直接发到群里。" }}</span>
         </div>
         <div class="brief">

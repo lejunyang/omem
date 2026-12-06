@@ -66,7 +66,7 @@ export function citesOwner(app: App, why: string, userId = "owner"): boolean {
 /** The active 「关注」 (not the default one) the owner asked the assistant to keep an eye on. */
 async function activeListens(app: App) {
   const { listContexts } = await import("../channels/listen.ts");
-  return listContexts(app, { activeOnly: true }).filter((c) => c.kind !== "default");
+  return listContexts(app, { activeOnly: true, userId: "owner" }).filter((c) => c.kind !== "default");
 }
 
 /** The owner's own enabled rule the reason names, if any: what a rule of theirs asks for is theirs. */

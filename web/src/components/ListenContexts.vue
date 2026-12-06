@@ -9,10 +9,11 @@ import ListenNewDialog from "./ListenNewDialog.vue";
 import Skeleton from "./Skeleton.vue";
 
 /**
- * Every 关注 (once listed under 设置 → 连接; unused since the settings regrouping), the built-in 有人找你 first, each opening its page; and a new one.
+ * Every 关注 of the viewer (the 关注 page, views/Listens.vue), the built-in 有人找你 first, each opening its page; and a new one.
  * `defaultReply`: how 有人找你 replies, which lives in 渠道 → 有人找你 rather than on the 关注.
+ * `member`: a member's own (观察自己的群): no 有人找你, the groups he may watch, replies only as drafts to him.
  */
-const props = defineProps<{ items: ListenView[] | null; groups: { value: string; label: string; hint?: string }[]; defaultReply: string }>();
+const props = defineProps<{ items: ListenView[] | null; groups: { value: string; label: string; hint?: string }[]; defaultReply: string; member?: boolean }>();
 const emit = defineEmits<{ created: [view: ListenView] }>();
 const router = useRouter();
 
@@ -34,7 +35,8 @@ function created(v: ListenView) {
       <span class="spacer" />
       <button class="btn sm" type="button" @click="creating = true"><Icon name="plus" :size="14" />新建关注</button>
     </div>
-    <HelpText>关注是助手替你看着的一件事，带着自己的上下文：一个或几个群、一件事情，或默认的“有人找你”。每个关注有自己的说明、回复方式、案例和经验，点开看它在聊什么、做得怎么样，并纠正它。</HelpText>
+    <HelpText v-if="member">关注是助手替你看着的几个群：按你写的说明处理，用你的身份和本人给你的 AI 账号运行，算进你每天的次数。要回群里的先拟成草稿私聊发给你，你点发送后由机器人发，不会以你的名义发消息。</HelpText>
+    <HelpText v-else>关注是助手替你看着的一件事，带着自己的上下文：一个或几个群、一件事情，或默认的“有人找你”。每个关注有自己的说明、回复方式、案例和经验，点开看它在聊什么、做得怎么样，并纠正它。</HelpText>
     <Skeleton v-if="!items" variant="list" :rows="3" />
     <ul v-else class="ctx-list">
       <li v-for="v in sorted" :key="v.id">
@@ -55,8 +57,9 @@ function created(v: ListenView) {
         </router-link>
       </li>
     </ul>
-    <p v-if="items && items.length <= 1" class="muted small">还没有自己建的关注。点“新建关注”选几个群，或在对话里对助手说“帮我盯着值班群，问报错的先查再回”。</p>
-    <ListenNewDialog v-if="creating" :groups="groups" @close="creating = false" @created="created" />
+    <p v-if="items && member && !items.length" class="muted small">还没有关注。点“新建关注”选几个群，写清楚要处理哪些消息。</p>
+    <p v-else-if="items && !member && items.length <= 1" class="muted small">还没有自己建的关注。点“新建关注”选几个群，或在对话里对助手说“帮我盯着值班群，问报错的先查再回”。</p>
+    <ListenNewDialog v-if="creating" :groups="groups" :member="member" @close="creating = false" @created="created" />
   </div>
 </template>
 
