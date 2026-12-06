@@ -5,13 +5,43 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { createServer as listener, connect } from "node:net";
-import { mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 
 const [, , socket, program] = process.argv;
 const UNGATED = "[omem] 这个浏览器不是经 omem 打开的，没有请求守卫，aad 不操作它。用 `aad omem-browser open <资料名> [--url 网址]` 重新打开（还有 close、list），把返回的 port 设成 AAD_CDP_PORT；不要自己起 Chrome，也不要运行技能目录里的旧脚本。\n";
 mkdirSync("/tmp/.omem-executor-tmp", { recursive: true });
+
+/** The run is ending: close every browser open on a managed profile, and wait (a little) for each to let go. */
+async function closeBrowsers() {
+  const root = process.env.OMEM_BROWSER_PROFILES;
+  if (!root) return;
+  let names: string[] = [];
+  try { names = readdirSync(root).filter(n => !n.startsWith("@")); } catch { return; }
+  await Promise.all(names.map(async name => {
+    const dir = join(root, name);
+    let port: number;
+    try { port = Number(readFileSync(join(dir, "DevToolsActivePort"), "utf8").split("\n")[0]); } catch { return; }
+    try {
+      const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1500) })).json() as { webSocketDebuggerUrl: string };
+      await new Promise<void>(done => {
+        const ws = new WebSocket(webSocketDebuggerUrl);
+        const timer = setTimeout(() => { ws.close(); done(); }, 3000);
+        ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Browser.close" }));
+        ws.onclose = ws.onerror = () => { clearTimeout(timer); done(); };
+      });
+    } catch { return; }
+    // The lock is a symbolic link to nothing: look at the link itself.
+    const locked = () => { try { return !!lstatSync(join(dir, "SingletonLock")); } catch { return false; } };
+    for (let i = 0; i < 30 && locked(); i++) await new Promise(r => setTimeout(r, 100));
+  }));
+}
 const server = createServer({ maxHeaderSize: 4 << 20 }, (req, res) => {
   void (async () => {
+    if (req.url === "/close-browsers") {
+      await closeBrowsers();
+      res.writeHead(200).end();
+      return;
+    }
     const endpoint = /^\/endpoint\/(\d{1,5})$/.exec(req.url ?? "");
     if (endpoint) {
       const port = Number(endpoint[1]);

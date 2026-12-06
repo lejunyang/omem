@@ -1,5 +1,3 @@
-import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { can } from "../auth/permissions.ts";
@@ -12,7 +10,9 @@ import { HttpError } from "../core/util.ts";
 import { attachRecording, getDemo, listDemos, requireDemo, startDemo, stopDemo } from "./demos.ts";
 import { importRecording, importSchema } from "./import.ts";
 import { fromExtension, getRecording, listRecordings, markInterrupted, readRecording, updateRecording, type Recording } from "./recordings.ts";
-import { browserProfiles, browserWindowAvailable, closeAll, closeSession, getSession, listSessions, mayBrowse, navigate, openBrowser, openDesktop, ownsAgentBrowser, restartViewer, screens, sessionView, startRecording, stopRecording, viewerAccess, viewerPath } from "./sessions.ts";
+import { browserProfiles, browserWindowAvailable, closeAll, closeSession, getSession, listSessions, mayBrowse, navigate, openBrowser, openDesktop, openProfiles, ownsAgentBrowser, restartViewer, screens, sessionView, startRecording, stopRecording, viewerAccess, viewerPath } from "./sessions.ts";
+import { deleteProfile, listProfiles, profilesRoot, renameProfile, setExpiry, sweepExpired } from "./profiles.ts";
+import { existsSync, readdirSync } from "node:fs";
 import { cachedProbe, probeRunning, probeVideo, readSettings, remoteSettingsSchema, saveSettings, viewerArgs } from "./settings.ts";
 
 import { REMOTE_BASE, proxyHttp, viewerCookie } from "./proxy.ts";
@@ -20,7 +20,7 @@ export { REMOTE_BASE, attachRemoteUpgrade } from "./proxy.ts";
 
 /** One person's long-lived profiles (sessions.ts profileDir): the owner's, or those under `@<user>`. */
 const profiles = (app: App, userId: string) => {
-  const dir = userId === OWNER ? join(app.home, "remote", "profiles") : join(app.home, "remote", "profiles", `@${userId}`);
+  const dir = profilesRoot(app, userId);
   return existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith("@")).map((d) => d.name) : [];
 };
 /** This machine's own browsers carry the owner's logins: only the owner starts from a copy of them. */
@@ -55,6 +55,14 @@ async function organize(app: App, r: Recording, userId: string, conversationId?:
 export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   const browses = browsesFor(app);
   markInterrupted(app);
+  // Temporary profiles past their date go once nothing uses them (profiles.ts).
+  const sweep = () => void sweepExpired(app, openProfiles).then(gone => {
+    if (gone.length) console.log(`[omem] 删除了到期的临时浏览器资料：${gone.join("、")}`);
+  }).catch(() => {});
+  const sweeping = setInterval(sweep, 60 * 60_000);
+  sweeping.unref();
+  setTimeout(sweep, 60_000).unref();
+  server.addHook("onClose", async () => clearInterval(sweeping));
   const q = <T>(schema: z.ZodType<T>, v: unknown): T => {
     const r = schema.safeParse(v ?? {});
     if (!r.success) throw new HttpError(400, r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
@@ -90,6 +98,27 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
     return changeGrant(app, getSession(id), who(req), null, grantId);
   });
   server.get("/api/remote/screens", async (req) => (ownerOnly(who(req)), screens()));
+  // One's own long-lived profiles with what they take and whether something has them open; delete,
+  // rename (the old name stays an alias), keep for a while (temporary) or for good.
+  const profileName = z.string().min(1).max(40);
+  server.get("/api/remote/profiles", async (req) => (browses(who(req)), listProfiles(app, who(req), openProfiles(who(req)))));
+  server.delete("/api/remote/profiles/:name", async (req) => {
+    browses(who(req));
+    return deleteProfile(app, who(req), q(profileName, (req.params as { name: string }).name), openProfiles(who(req)));
+  });
+  server.patch("/api/remote/profiles/:name", async (req) => {
+    const userId = who(req);
+    browses(userId);
+    const name = q(profileName, (req.params as { name: string }).name);
+    const b = q(z.object({ name: profileName.optional(), keepDays: z.number().int().min(1).max(365).nullable().optional() }).strict().refine(b => b.name !== undefined || b.keepDays !== undefined), req.body);
+    let current = name, renamed: Awaited<ReturnType<typeof renameProfile>> | null = null;
+    if (b.name && b.name !== name) {
+      renamed = await renameProfile(app, userId, name, b.name, openProfiles(userId));
+      current = renamed.name;
+    }
+    const kept = b.keepDays !== undefined ? setExpiry(app, userId, current, b.keepDays) : null;
+    return { ok: true, name: current, ...(renamed ? { mentions: renamed.mentions } : {}), ...(kept ? { expiresAt: kept.expiresAt } : {}) };
+  });
   // This machine's own browser profiles, whose logins a session can start from a copy of.
   server.get("/api/remote/browser-profiles", async (req) => (ownerOnly(who(req)), browserProfiles()));
   // How sessions are shown: each user's picture settings, and which video codecs work here.
@@ -102,6 +131,7 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
       url: z.string().max(2048).optional(),
       browser: z.enum(["chrome", "edge", "brave"]).optional(),
       profile: z.string().max(40).optional(),
+      keepDays: z.number().int().min(1).max(365).optional(),
       copyFrom: z.object({ browser: z.enum(["chrome", "edge", "brave"]), id: z.string().min(1).max(100) }).optional(),
       closeRunning: z.boolean().optional(),
       visible: z.boolean().optional(),
@@ -117,7 +147,7 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
     const settings = readSettings(app, userId);
     const viewer = viewerArgs(settings, b.kind, cachedProbe(app));
     const s = b.kind === "browser"
-      ? await openBrowser(app, { url: b.url || undefined, browser: b.browser ?? (settings.browser || undefined), profile: b.profile || undefined, copyFrom: b.copyFrom, closeRunning: b.closeRunning, visible: b.visible, viewer, userId, forMembers: b.forMembers })
+      ? await openBrowser(app, { url: b.url || undefined, browser: b.browser ?? (settings.browser || undefined), profile: b.profile || undefined, temporaryDays: b.keepDays, copyFrom: b.copyFrom, closeRunning: b.closeRunning, visible: b.visible, viewer, userId, forMembers: b.forMembers })
       : await openDesktop(app, { monitor: b.monitor, window: b.window, title: b.title?.slice(0, 60), viewer, userId });
     return view(s, reply, userId);
   });

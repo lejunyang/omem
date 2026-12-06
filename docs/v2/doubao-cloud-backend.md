@@ -88,6 +88,7 @@
 ### 4.1 模型和会话
 
 - **模型**：Agent 页的模型列表从 `GET /models` 取，存端点 `id`；运行时把档案的模型和强度写进 `agent_config.model_config`。档案指定模型时，创建与续接均传；强度只传该模型支持的值。未指定模型时沿用会话默认。
+- **没有 `doubao:model:read` 时**（应用申请不到，或令牌没授这一项）：列表改取本机豆包命令行的 `doubao model list --json`（`doubao-cli.ts` 的 `doubaoCliModels`，只用本机自己登录的 `doubao-cli` 档案）。2026-12-06 实测：命令行的长数字 ID（GPT 6.1 Sol / 6.2 Sol / 6.2 Astra）、`5101`（DeepSeek V4.1 Flash）、`seed-lite-7b`（2.1 Lite）都被 OpenAPI 接受，会话里记下的默认强度和命令行的 `default_effort` 一致，给 `5101` 传它不支持的 `medium` 被拒，说明两边是同一份模型表和强度表；命令行的 `9`（Auto）、`5`（2.1 Pro）、`4`（2.1 Turbo）、展示名和别的写法都回 `3440001 param is invalid`。所以每个 ID 先建一个不带 `initial_events` 的空会话试（不起回合，状态 idle），接受的留下并立即删会话，回 `3440001` 的去掉；结果按令牌主人和应用缓存 6 小时（`doubaoModels` 的 `cli` 参数，网页显示的说明是“列表取自本机的豆包命令行”）。
 - **项目**：omem 在本人豆包里建一个项目（名字可设，默认“omem”），会话都放进去，`name` 用运行标题。跑完按现有规则删会话。
 - **长提示**：超过约 60,000 字时，正文上传成 `.md` 文件，用 `file` 内容项引用，text 里只留一句说明。图片同样先上传再引用；第 1 期的 `AgentRequest` 只有文本入口，图片上传留到图片请求入口接入时实现。
 

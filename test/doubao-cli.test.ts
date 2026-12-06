@@ -135,8 +135,9 @@ describe("doubao cli", () => {
     app.db.close();
   });
   it("model list --json 给出模型名和各自的思考强度", () => {
-    const out = '[cli-chat] {"level":"info"}\n{"type":"result","result":{"type":"model_list","models":[{"id":"9","name":"Auto","efforts":["low","high"]},{"id":"5","name":"Doubao 2.1 Pro","efforts":[]}]}}';
-    expect(modelList(out)).toEqual({ models: ["Auto", "Doubao 2.1 Pro"], effortsByModel: { Auto: ["low", "high"], "Doubao 2.1 Pro": [] } });
+    const out = '[cli-chat] {"level":"info"}\n{"type":"result","result":{"type":"model_list","models":[{"id":"9","name":"Auto","efforts":["low","high"]},{"id":"5","name":"Doubao 2.1 Pro","efforts":[],"default_effort":"high"}]}}';
+    expect(modelList(out)).toEqual({ models: ["Auto", "Doubao 2.1 Pro"], effortsByModel: { Auto: ["low", "high"], "Doubao 2.1 Pro": [] },
+      entries: [{ id: "9", name: "Auto", efforts: ["low", "high"] }, { id: "5", name: "Doubao 2.1 Pro", efforts: [], defaultEffort: "high" }] });
     expect(modelList("Error: unknown command")).toBeNull();
   });
   it("用 doubao delete 删除会话编号，已经不存在的算删掉了", async () => {

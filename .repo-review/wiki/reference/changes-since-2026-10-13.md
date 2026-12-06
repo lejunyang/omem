@@ -19,6 +19,18 @@ updated: 2026-12-06
 
 `scripts/bench-sql-driver.ts` 的小查询命中/未命中 p50 为 0.0678/0.2826 ms，10,000 行 all/iterate 为 11.77/16.39 ms；原型与门面对照见 `docs/v2/sql-driver-comparison.md`。测试使用新实例与临时驱动，原型安装版本未进入根应用依赖。
 
+## 2026-12-06：跟进角色不再落到后端的计划模式
+
+- `roles/supervisor.md` 的 `modes` 原是 `[read-only, plan]`，后端（traex）没有只读模式时 `pickMode` 选了 `plan`：跟进在计划模式里先交 `supervise_report`，之后的 `continue_code_run`、`settle_code_task` 都被“已交本轮报告”拒掉，交办停着。改成和其他只读角色一样的 `[read-only, default]`。
+
+## 2026-12-06：浏览器资料能删、能改名、能设临时；残留锁自动清，运行结束关浏览器
+
+- **为什么**：常驻服务器上助手开的资料越来越多、很多是一次性的；远程页打开资料几乎总报 aad 的“owner cannot be verified”。实测两种来源：被直接杀掉的 Chromium 留下 `SingletonLock` 和 `/tmp` 里没人听的套接字文件（aad 见套接字文件在就不敢清），沙箱运行随沙箱被杀，锁里是沙箱自己的 PID，在宿主上正好是内核线程。另外不在沙箱的运行用 `browser.mjs` 起的 Chromium 运行结束后一直开着。
+- **资料管理**（`src/remote/profiles.ts`，网页 `web/src/components/RemoteProfiles.vue`，远程页“管理资料”）：`GET /api/remote/profiles`、`DELETE …/:name`、`PATCH …/:name {name?, keepDays?}`。改名留别名（根目录 `.omem-aliases.json`，`profileDir` 和 `browser.mjs` 都按它找），返回还写着旧名的技能、档案和记忆；临时资料记在 `<资料>/.omem-profile.json` 的 `expiresAt`，每小时 `sweepExpired` 删过期又没人用的。新建时 `keepDays`（网页“保留多久”）或 `browser.mjs open <名> --temp <天>`。
+- **残留锁**：`clearStaleLock` 按 Chromium 自己的规则判断（本机、没有进程用这个目录、锁里 PID 现在不是浏览器、套接字连不上），打开、删除、改名前先清。aad 的同样修改在 aad 仓库另开 PR，发版后 `--kill-browser` 也能处理这两种锁。
+- **释放和接管**：登记过的助手浏览器在运行令牌撤销时 `Browser.close`（对话里令牌跟着 Agent 会话走，最后一次回复后 `sessions.liveMinutes` 才撤销；有人在看就等最后一个查看连接断开 5 分钟后）；沙箱执行器结束前经 worker 的 `/close-browsers` 正常关浏览器，之后再清一遍锁。远程页打开一份资料时，已开着的会话直接返回，有浏览器在跑的接过来开新标签页（`adoptBrowser`），不再报占用。
+- 技能 `desktop-control` 写了临时资料、改名和运行结束会关浏览器。测试 `test/remote-profiles.test.ts`（残留锁三条只在 Linux 跑）。
+
 ## 2026-12-06：“原件”改叫“材料”，插件页挪到“系统”下并整理卡片
 
 - **用词**：面向用户和模型的文字里“原件”一律改成“材料”，“读者”改成“用户”（网页、文档站、README、角色说明、技能、工具说明、宿主拼的提示词和测试；`docs/archive` 和本目录的历史变更记录不动）。代码标识符、表名、`src:` 引用格式不变。“没找到”的判定 `NOT_FOUND`（`src/memory/gaps.ts`）两种说法都认。原来同句里“原件”和事项“材料”并列的几处改写过。
@@ -39,6 +51,15 @@ updated: 2026-12-06
 
 - **记忆的引用**：`search` 结果里的记忆、任务和对话开头带上的偏好与经验（`runner.ts` 的 `lessonSet`）、被动回忆的记忆块（`memory/passive.ts` 的 `passiveBlock`，传 `app` 时）输出前过 `citeText`：挪了位置的引用换成现在的行号，改了或删了的注明“原件已改 / 原件已删”。`search` 在有标出的引用且留着引用时的内容时，末尾说一次怎么用 `as_cited` 读（`citedFooter`；按材料返回是否标出的是 `citeTranslate`）。回放照旧不翻译。
 - **哪几处变了**：`GET /api/cite-anchors?holder=`（`holderCiteList`，权限同 summary）列出一份材料里 moved / changed / gone 的引用和原件标题、原行号、现在的行号、是否留着内容。网页 `CiteMark` 带 `holder` 时点开是浮层（`lib/cite-state.ts` 的 `citeRow`、`citeRowOrder`），每行打开带 holder 的引用抽屉；`openLabel` 在浮层头部留原来的去处（记忆卡片“看这条记忆”、评审意见“展开这条意见”）；方案详情的标记改为可点。见 `docs/v2/cite-anchors.md` 第 14 节。
+
+## 2026-12-06：豆包 OpenAPI 读不了模型列表时用本机豆包命令行的
+
+飞书应用申请不到 `doubao:model:read` 时，`GET /v1/models` 回 99991679，Agent 页的豆包 OpenAPI 没有模型可选。实测命令行 `doubao model list --json` 的长数字 ID 和 `5101`、`seed-lite-7b` 能直接当 `model_config.model` 用，强度表也一致；`9`（Auto）、`5`、`4` 和展示名不行（`3440001`）。
+
+- **做法**：`doubaoModels` 多一个 `cli` 参数（`doubaoCliModelSource(app)`，找本机自己登录、有 `model list` 的 `doubao-cli` 档案）。缺权限或接口拒绝时取命令行的列表，每个 ID 建一个不带 `initial_events` 的空会话试，接受的留下、马上删会话，结果缓存 6 小时；说明写“列表取自本机的豆包命令行”。运行和探测（`probe.ts`）都走这里。
+- `modelList` 现在也返回带 `id` 和 `defaultEffort` 的 `entries`。
+- **import 环**：`DOUBAO_SCOPES` / `DOUBAO_REQUIRED` 挪到 `src/agents/doubao-scopes.ts`。原来 `doubao.ts` → … → `lark-setup` → `features` → `doubao.ts` 成环，先加载 `doubao.ts` 的入口会崩。`permissionError` 认 99991679。
+- 实测记录和被拒的 ID 见 `docs/v2/doubao-cloud-backend.md` 4.1，测试在 `test/doubao.test.ts`。
 
 ## 2026-12-06：机器人检查加“豆包云端 AI”，云端探测给 5 分钟并说清卡在哪，出网代理的运行列表不再溢出
 
