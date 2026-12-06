@@ -1,6 +1,6 @@
 # 飞书消息快捷操作：在消息上直接交给助手
 
-状态：调研和方案（2026-12-06），还没实现。
+状态：2026-12-06 已实现（`src/channels/lark-message-action.ts`、`web/src/lark/MessageAction.vue`），测试用假的飞书客户端，没在飞书真机上试过。
 
 本人在飞书里看到一条或几条消息要处理时，现在的做法是合并转发给机器人，再补一句要做什么。消息快捷操作让这一步变成：在消息上点“更多 → omem”，右侧边栏打开 omem 的一页，里面已经带着选中的消息，写一句要做什么就交出去。转发丢掉的东西（消息在哪个群、原消息 id、前后文）这条路都拿得到。
 
@@ -27,7 +27,7 @@
 
 ### 2.1 页面
 
-`/lark/` 已经是网页应用主页（本次改动后，不带路径打开时登录完直接去主站首页）。快捷操作打开的也是这个地址，`LarkHome` 在跳首页之前先看 URL：带 `bdp_launch_query`（或 `from` / `required_launch_ability` 为 `message_action`）就改为显示“处理这几条消息”页，不跳。
+`/lark/` 是网页应用主页，不带路径打开时登录完直接去主站首页。快捷操作打开的也是这个地址，`LarkHome` 在跳首页之前先看 URL：带 `bdp_launch_query`（或 `from` / `required_launch_ability` 为 `message_action`）就显示“交给 omem”页（`MessageAction.vue`），不跳。免登失败退到普通授权页时，回跳地址带回这三个参数（`LarkApp.vue`，`/api/auth/lark/callback` 认 `/lark/?…`），触发码不丢。
 
 这一页从上到下：
 
@@ -35,19 +35,21 @@
 2. **要做什么**：一个输入框，下面几个常用做法当快捷词（整理成事项、查清楚原因、起草回复、记下来），点了填进输入框，不直接提交。
 3. **结果发到哪**（分段控件）：
    - **机器人私聊**（默认）：交给本人和机器人的私聊会话，和在私聊里发消息一样排队、回复。
-   - **新建跟踪群**：机器人建一个群（`createChatAsBot`，群名“跟进：<要做什么的前十几个字>”），成员默认只有本人，可勾选把消息的发送人一起拉进来；这件事在这个群里处理和回复，之后在群里接着说。
+   - **新建跟踪群**：机器人建一个群（`createChatAsBot`，群名默认“跟进：<要做什么>”，可改），群主是提交的人；本人可勾选把消息的发送人一起拉进来（按飞书给的 open_id，就是主应用的），成员不能勾（拉别人要本人批准）。这件事在这个群里处理和回复，之后在群里接着说。
 4. **交出去**：提交后页面显示“已交给助手”，带一个按钮打开对应的私聊或群（`https://applink.feishu.cn/client/chat/open?openChatId=…`），侧边栏可以直接关。
 
 ### 2.2 服务端
 
-- **签名接口** `POST /api/lark/jsapi-sign { url }` → `{ appId, timestamp, nonceStr, signature }`。只给已登录的会话；`url` 的来源必须是本机的网页地址（`webUrl`），防止拿去给别的页面签名。jsapi_ticket 按到期时间缓存在内存，提前五分钟换。权限在 `src/auth/routes.ts` 登记。
-- **提交接口** `POST /api/lark/message-action { messages, instruction, deliver: "dm" | "group", invite?: string[] }`：
+- **签名接口** `POST /api/lark/jsapi-sign { url }` → `{ appId, timestamp, nonceStr, signature }`。只给已登录的会话（`self`），要求 `lark.webApp` 打开；`url` 的来源必须是设置里的网页地址（`webUrl`），防止拿去给别的页面签名。jsapi_ticket 用主机器人的应用身份取（`/open-apis/jssdk/ticket/get`），按到期时间缓存在内存，提前五分钟换。
+- **提交接口** `POST /api/lark/message-action { messages, instruction, deliver: "dm" | "group", groupName?, inviteSenders? }`（权限同 `POST /api/ask`）：
   - 消息内容来自前端（飞书只把它交给页面），宿主只当材料：正文按注入标记（`guard.ts`）提示，指令只认本人在输入框里写的那句。
   - 拼成一轮交给 `receive()`：`text` 是本人写的指令；`context` 是选中的消息（同合并转发的写法：`- 发送人 时间: 正文`），加上“来自 chat_id=…，消息 id …；要看前后文用 lark_read 按时间读这个会话”。`contextLabel` 写“快捷操作选中的消息”。
-  - `deliver: dm` 时地址是本人和机器人的私聊会话（和私聊发消息同一个线程）；`group` 时先建群，再以该群为地址 `receive()`，并在群里先发一张卡片，列出选中的消息和要做什么，作为这件事的开头。
-  - 每次提交写运行事件；建群走 `createChatAsBot` 原有的审计。
+  - 先由机器人在目标会话发一张“收到，正在处理”卡片（要做什么、几条、来自哪个群），这一轮以它为 `externalMessageId`，回答引用它，卡片下面有思考气泡。私聊的会话 id：本人用记下的 `lark_owner_chat`；没有记下的（成员、本人从没私聊过）按 open_id 发卡片，飞书回的 `chat_id` 就是私聊（`sendLark` 现在带回 `chatId`）。
+  - `deliver: dm` 时地址是和机器人的私聊会话（和私聊发消息同一个线程）；`group` 时先建群，再以该群为地址 `receive()`。
+  - 没人在渠道里等这一轮的回答，所以这一轮带 `postAnswer`（`inbox.ts`）：回答由宿主用 `deliverToThread` 发进会话（`jobs.ts`，和卡片操作、交办结果同一条路），失败时也发一句。
+  - 建群走 `createChatAsBot` 原有的审计（`lark.chat-create`）。
 - **看前后文**：机器人多半不在原来的群里，读前后文靠本人身份的 `lark_read`（lark-cli，只读）。成员用这个功能时按他自己的飞书连接读，没有连接就只有选中的这几条，回复里说明。不新增任何以本人身份写飞书的路径。
-- **图片和文件**：服务端用主应用的 tenant_access_token 按 `content` 里的地址下载，作为这一轮的附件（复用 `lark-message-files.ts` 的存放方式）；超过大小上限的只留文件名。第一期可以先只给文字，附件写明“有 N 张图片未读取”。
+- **图片、文件、视频**：提交时服务端用主应用的身份按 `content` 里的地址下载（只认 `open.feishu.cn` 等飞书域名下 `/open-apis/im/v1/` 的地址），存成这一轮的附件（`agents/attachments.ts`，和网页对话里贴的文件一样，正文里写 `[图片N]` / `[文件N]`）；地址下载不了时按消息 id 和资源 key 再用本人身份或机器人读一次（`messageResourceFile`）；都不行或超过 50 MB 的写明没取到。富文本里的图片同样处理。
 
 ### 2.3 设置
 
@@ -71,12 +73,12 @@ https://applink.feishu.cn/client/web_app/open?appId=<主机器人 appId>&mode=si
 
 转发照常能用，两者进同一个 `receive()`。
 
-## 4. 要定的
+## 4. 定下来的（本人 2026-12-06）
 
-1. 结果默认发到私聊，还是默认新建跟踪群？（方案按私聊，建群是选项。）
-2. 新建跟踪群时要不要默认把消息的发送人也拉进来？（方案默认不拉，可勾选；拉人按现有 `lark_invite` 的规则，有人时由本人在卡片上批准。）
-3. 跟踪群要不要绑成“持续跟进”（`claimChat`，群里真人 @ 机器人都归这件事）？（方案第一期不绑，只是普通群会话。）
-4. 第一期带不带图片和文件。
+1. 结果默认发到机器人私聊，建跟踪群是选项。
+2. 建群时默认不拉发送人，本人可以勾选；成员不能勾。
+3. 跟踪群第一期是普通群会话，不绑“持续跟进”。
+4. 图片、文件、视频第一期就带上（本人：“将消息原样给 AI 处理”）。
 
 ## 5. 验收（实现后）
 

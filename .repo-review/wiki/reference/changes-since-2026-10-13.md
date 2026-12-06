@@ -5,9 +5,17 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：飞书消息快捷操作，在消息上直接交给助手
+
+- **入口**：消息上“更多 → omem”打开 `/lark/`，`web/src/lark/LarkHome.vue` 看到 `bdp_launch_query` / `from=message_action` / `required_launch_ability=message_action` 就显示 `MessageAction.vue`，不跳首页。免登退到授权页时回跳地址保留这三个参数（`LarkApp.vue`，`src/auth/http.ts` 的 `back` 认 `/lark/?…`）。
+- **取消息**：页面先 `POST /api/lark/jsapi-sign`（`src/channels/lark-message-action.ts` 的 `jsapiSignature`，主应用取 jsapi_ticket 并缓存，只签 `webUrl` 同源的地址），再 `h5sdk.config` + `tt.getBlockActionSourceDetail`。
+- **交出去**：`POST /api/lark/message-action` → `handleMessageAction`：图片、文件、视频按地址下载成附件（只认飞书域名的 `/open-apis/im/v1/`，失败再用 `messageResourceFile`）；机器人先在私聊或新建的跟踪群发“收到”卡片，再 `receive()`，消息原文和来源会话进 `context`，指令只认输入框那句。
+- **回答怎么回去**：`Inbound.postAnswer` → 运行输入 `postAnswer`，`jobs.ts` 的 `answerTurn` 像卡片操作那样用 `deliverToThread` 发回并标 `channelDelivered`；排队合并时带上。`sendLark` 返回值多了 `chatId`。
+- 设置 → 渠道 → 飞书机器人的网页应用说明里给出要填的 AppLink。测试 `test/lark-message-action.test.ts`；没在飞书真机上试。
+
 ## 2026-12-06：飞书网页应用不带路径打开时直接进首页
 
-`web/src/lark/LarkHome.vue` 不再显示“从卡片进来”的说明页：`/lark/` 登录完（`LarkApp` 的免登不变）就 `location.replace` 到主站同一路径，没有路径时是首页 `/#/`。同源的会话 cookie 直接可用，不再登录一次。消息快捷操作的调研和方案在 `docs/v2/lark-message-action.md`，还没实现。
+`web/src/lark/LarkHome.vue` 不再显示“从卡片进来”的说明页：`/lark/` 登录完（`LarkApp` 的免登不变）就 `location.replace` 到主站同一路径，没有路径时是首页 `/#/`。同源的会话 cookie 直接可用，不再登录一次。消息快捷操作的设计在 `docs/v2/lark-message-action.md`，同一天实现（见上一条）。
 
 ## 2026-12-06：四类全文检索统一到 TextIndex，SQLite 行为保持不变
 
