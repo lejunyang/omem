@@ -32,9 +32,14 @@ const AGENT_NOTICE = /^\s*(?:Skill descriptions were shortened|Disable unused sk
  * Codex hands a provider's error back as the turn's last message instead of failing it: "exceeded
  * retry limit, last status: 429 Too Many Requests", "unexpected status 403 Forbidden: …", "We're
  * currently experiencing high demand…". Such a turn is a failure (`codexErrorReply`).
+ * So is "The 'gpt-x' model is not supported when using Codex with a ChatGPT account": the
+ * logged-in account cannot use that model; another model or backend can.
  */
 const CODEX_ERROR_REPLY = /^(?:exceeded retry limit, last status: (\d{3})\b|unexpected status (\d{3})\b|We[’']re currently experiencing high demand\b)/i;
+const CODEX_MODEL_REFUSED = /^The '([^']+)' model is not supported when using Codex with\b/i;
 export function codexErrorReply(last: string): Error | null {
+  const refused = CODEX_MODEL_REFUSED.exec(last.trim());
+  if (refused) return agentRunError(`后端不让这个账号用模型 ${refused[1]}：${last.trim().slice(0, 300)}`, "unavailable", false, refused[1]);
   const m = CODEX_ERROR_REPLY.exec(last.trim());
   if (!m) return null;
   const status = Number(m[1] ?? m[2] ?? 503);
