@@ -205,7 +205,7 @@ export const agentProfileSchema = z.object({
   env: z.record(z.string(), z.string()).default({}),
   /** Abort when the agent produces no event for this long. */
   idleTimeoutMs: z.number().int().positive().default(600_000),
-  /** While the agent runs a command (an `execute` tool call), silence is allowed up to this long; default 30 minutes. */
+  /** While the agent runs a command (an `execute` tool call) whose processes keep working, silence is allowed up to this long; default 2 hours. */
   commandIdleTimeoutMs: z.number().int().positive().optional(),
   /** Cloud turn total limit, including reconnects and polling; default two hours. */
   runTimeoutMs: z.number().int().positive().optional(),
