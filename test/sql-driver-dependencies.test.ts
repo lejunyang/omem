@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -86,8 +86,33 @@ describe("pre-database configuration", () => {
   it("reads passwords from environment before a private secret file", () => {
     const dir = temp(), config = databaseSchema.parse({ backend: "postgres", postgres: { host: "localhost", passwordEnv: "DB_SECRET" } });
     savePostgresPassword(dir, "file-secret"); expect(postgresOptions(config, dir, {}).connection.password).toBe("file-secret");
+    if (process.platform !== "win32") chmodSync(join(dir, "secrets", "postgres.json"), 0o644);
     expect(postgresOptions(config, dir, { DB_SECRET: "env-secret" }).connection.password).toBe("env-secret");
     expect(JSON.stringify(config)).not.toContain("secret");
+  });
+  it.skipIf(process.platform === "win32")("rejects a 0644 password file until its permissions are 0600", () => {
+    const dir = temp(), config = databaseSchema.parse({ backend: "postgres", postgres: { connectionString: "postgresql://localhost/db" } });
+    const file = join(dir, "secrets", "postgres.json");
+    mkdirSync(join(dir, "secrets")); writeFileSync(file, JSON.stringify({ password: "file-secret" })); chmodSync(file, 0o644);
+    expect(() => postgresOptions(config, dir, { OMEM_POSTGRES_URL: "postgresql://user:url-secret@localhost/db" }))
+      .toThrow(new Error("PostgreSQL 密钥文件权限过宽；请执行 chmod 600 secrets/postgres.json"));
+    chmodSync(file, 0o600);
+    expect(postgresOptions(config, dir, {}).connection.password).toBe("file-secret");
+  });
+  it("rejects a directory as the password file", () => {
+    const dir = temp(), config = databaseSchema.parse({ backend: "postgres" });
+    mkdirSync(join(dir, "secrets", "postgres.json"), { recursive: true });
+    expect(() => postgresOptions(config, dir, {})).toThrow("必须是普通文件");
+    expect(postgresOptions(config, dir, { OMEM_POSTGRES_PASSWORD: "env-secret" }).connection.password).toBe("env-secret");
+  });
+  it.skipIf(process.platform === "win32")("rejects password file symlinks including dangling links", () => {
+    const dir = temp(), config = databaseSchema.parse({ backend: "postgres" });
+    const target = join(dir, "password.json");
+    mkdirSync(join(dir, "secrets")); writeFileSync(target, JSON.stringify({ password: "file-secret" }), { mode: 0o600 });
+    symlinkSync(target, join(dir, "secrets", "postgres.json"));
+    expect(() => postgresOptions(config, dir, {})).toThrow("必须是普通文件");
+    rmSync(target);
+    expect(() => postgresOptions(config, dir, {})).toThrow("必须是普通文件");
   });
   it("passes TLS and timeout options but rejects URL TLS overriding explicit TLS", () => {
     const config = databaseSchema.parse({ backend: "postgres", postgres: { ssl: { ca: "certificate" }, statement_timeout: 20, connectionTimeoutMillis: 50 } });
