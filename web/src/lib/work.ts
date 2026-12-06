@@ -27,7 +27,7 @@ export type StageLite = { id: string; name: string; state: string; enteredAt: st
 /** The person other than the item's owner a stage waits on now, if any (not while it is stuck). */
 export const stageHolder = (s: StageLite) => s.assignee && s.waitingOn && s.waitingOn !== "owner" && s.state !== "blocked" ? { id: s.assignee, name: s.waitingOn } : null;
 export type FlowLite = { name: string; stages: StageLite[]; current: { id: string; name: string; state: string } | null };
-export type Child = { id: string; title: string; kind: string; status: string; dueAt: string | null; parentId: string | null; waitingOn: string | null; flow: FlowLite | null; children?: Child[] };
+export type Child = { id: string; title: string; kind: string; status: string; dueAt: string | null; parentId: string | null; waitingOn: string | null; flow: FlowLite | null; /** Whose it is (several people's on a shared line). */ userId?: string; children?: Child[] };
 export type LineNow = { text: string; people: { name: string; openId?: string; role: string }[]; weeks: { label: string; text: string }[]; at: string; runId: string | null; summary?: string; summaryAt?: string };
 export type Line = {
   id: string; title: string; kind: string; status: string; dueAt: string | null; spaceId: string; now: LineNow | null;
@@ -43,7 +43,33 @@ export type Line = {
   /** 助手自己归的、本人还没留下的线（src/items/tentative.ts）。 */
   tentative?: boolean;
   partial?: boolean; mine?: boolean; person?: { id: string; name: string }; can?: { edit: boolean; operate: boolean };
+  /** A shared line (src/items/people.ts): several people follow it; `people` how many, `you` the reader's place on it. */
+  shared?: boolean; people?: number; you?: LineYou;
 };
+/** What a change on a shared line must be to reach someone: its types or a word in it; nothing set, every change. */
+export type Focus = { types: string[]; words: string[]; note: string };
+/** The reader's place on a shared line: their role, what they care about, and the line's word on what is theirs. */
+export type LineYou = { role: string; part: string | null; partAt: string | null; focus: Focus; owner: boolean; muted: boolean };
+export type LinePerson = { userId: string; name: string; role: string; focus: Focus; addedBy: string; addedAt: string; muted: boolean; part: string | null; partAt: string | null; owner: boolean };
+/** An item put on a shared line (src/items/shared-lines.ts): hung under it, moved into its space, or only noted (linked) as theirs too. */
+export type LineJoin = { id: string; itemId: string | null; userId: string; name: string; mode: "hung" | "moved" | "linked"; basis: string; auto: boolean; at: string; title: string | null; mine: boolean };
+/** A line's people on its page (GET /api/work/:id `people`). */
+export type LinePeople = {
+  list: LinePerson[];
+  can: { manage: boolean; join: boolean; owner: boolean };
+  eligible: { id: string; name: string }[];
+  joins: LineJoin[];
+};
+/** The change types a person may pick to follow, in the words the page uses. */
+export const focusTypeLabel: Record<string, string> = {
+  scope: "范围", decision: "决定", deadline: "时间", blocker: "阻塞", stage: "阶段", result: "结果", owner: "负责人", resolved: "风险解除", todo: "待办", question: "问题", info: "其他信息",
+};
+/** “提测、缺陷；阶段、结果（只管测试的进度）”, or “全部变化”. */
+export function focusText(f: Focus | null | undefined) {
+  if (!f) return "全部变化";
+  const parts = [f.words.join("、"), f.types.map((t) => focusTypeLabel[t] ?? t).join("、")].filter(Boolean);
+  return `${parts.length ? parts.join("；") : "全部变化"}${f.note ? `（${f.note}）` : ""}`;
+}
 /** A line that ended (GET /api/work `ended`, /api/work/ended). */
 export type EndedLine = { id: string; title: string; status: string; closedAt: string | null; summary: string | null; reason: string | null; spaceId: string };
 export type ItemLite = { id: string; title: string; kind: string; status: string; dueAt: string | null; remindAt: string | null; waitingOn: string | null; spaceId: string; updatedAt: string };

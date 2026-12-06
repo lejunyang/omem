@@ -15,6 +15,7 @@ import LineAsk from "../components/LineAsk.vue";
 import Markdown from "../components/Markdown.vue";
 import RichText from "../components/RichText.vue";
 import ItemExternal from "../components/ItemExternal.vue";
+import LinePeople from "../components/LinePeople.vue";
 import type { ItemExternal as External } from "../lib/item-sync";
 import Skeleton from "../components/Skeleton.vue";
 import Sparkline from "../components/charts/Sparkline.vue";
@@ -31,7 +32,7 @@ import { groupOptions, oneLine } from "../lib/listen";
 import { pageParam } from "../lib/route";
 import {
   byWeek, dayLabel, daysAgo, flatChildren, itemStatusLabel, nextKindLabel, readableIds, waitsForOwner, weekColumns,
-  type ChangeLite, type RefTarget, type ChatActivity, type Child, type FlowLite, type LineNow, type NextLite,
+  type ChangeLite, type RefTarget, type ChatActivity, type Child, type FlowLite, type LineJoin, type LineNow, type LinePeople as People, type NextLite,
 } from "../lib/work";
 import { capIn } from "../lib/caps";
 import { itemKindLabel, relTime, state, toast } from "../store";
@@ -56,6 +57,8 @@ type Detail = {
    * only what they may read, and no state of a line with some of it hidden (`partial`).
    */
   can?: { edit: boolean; operate: boolean }; mine?: boolean; partial?: boolean; person?: { id: string; name: string };
+  /** A top-level line in a shared space: who follows it and the items put on it (src/items/people.ts, shared-lines.ts). */
+  people?: People;
 };
 type Tab = "timeline" | "findings" | "items" | "flow" | "people" | "listen" | "data";
 
@@ -111,7 +114,7 @@ const isLine = computed(() => item.value?.kind === "line" || (top.value && !!d.v
 const editable = computed(() => !!item.value && (d.value?.can ? d.value.can.edit : !shared.value));
 const operable = computed(() => !!item.value && (d.value?.can ? d.value.can.operate : !shared.value));
 const spaceName = (sid: string) => state.spaces.find((s) => s.id === sid)?.name ?? sid;
-const kindWord = computed(() => (!item.value ? "" : isLine.value ? "工作线" : item.value.parentId ? `工作项 · ${itemKindLabel[item.value.kind] ?? item.value.kind}` : itemKindLabel[item.value.kind] ?? item.value.kind));
+const kindWord = computed(() => (!item.value ? "" : isLine.value ? (d.value?.people?.list.length ? "共同的线" : "工作线") : item.value.parentId ? `工作项 · ${itemKindLabel[item.value.kind] ?? item.value.kind}` : itemKindLabel[item.value.kind] ?? item.value.kind));
 const tone = computed(() => (d.value?.phase === "watching" ? "watch" : item.value?.status === "waiting" ? "warn" : ["done", "cancelled", "expired"].includes(item.value?.status ?? "") ? "quiet" : "ok"));
 const stateWord = computed(() => {
   if (!item.value) return "";
@@ -165,8 +168,8 @@ const tabs = computed(() => {
     { key: "items" as Tab, label: `工作项${kids ? ` ${kids}` : ""}` },
     // Someone else's flow page reads the item and its flow: only with 看事项 and 看流程 there.
     ...((x.flow && (!shared.value || (capIn("items.view", x.item.spaceId) && capIn("flows.view", x.item.spaceId)))) || (!isLine.value && !shared.value) ? [{ key: "flow" as Tab, label: "流程" }] : []),
-    // The people and groups are the owner's notes: not shared.
-    ...(shared.value ? [] : [{ key: "people" as Tab, label: "人和群" }]),
+    // The people and groups are the owner's notes: not shared. A shared line's followers are for all on it to see.
+    ...(shared.value && !x.people ? [] : [{ key: "people" as Tab, label: x.people?.list.length ? `人和群 ${x.people.list.length}` : "人和群" }]),
     ...(x.listen ? [{ key: "listen" as Tab, label: "关注设置" }] : []),
     ...(!shared.value || (!x.partial && capIn("metrics.view", x.item.spaceId)) ? [{ key: "data" as Tab, label: `数据${metricCount.value ? ` ${metricCount.value}` : ""}` }] : []),
   ];
@@ -272,7 +275,26 @@ async function newChild() {
     toast((e as Error).message, "error");
   }
 }
+// On a shared line (src/items/people.ts) the items under it are several people's: whose each is, and
+// 不是同一件事 on the ones the host or a 整理 put there, for their person (src/items/shared-lines.ts).
+const names = computed(() => new Map((d.value?.people?.list ?? []).map((p) => [p.userId, p.name])));
+const joinOf = computed(() => new Map((d.value?.people?.joins ?? []).filter((j) => j.itemId && j.mode !== "linked").map((j) => [j.itemId!, j])));
+const whoseKid = (c: Child) => (d.value?.people && c.userId && c.userId !== item.value?.userId ? names.value.get(c.userId) ?? "别人" : "");
+async function undoJoin(j: LineJoin, title: string) {
+  const ok = await confirmDialog("不是同一件事？", { message: `「${title}」回到原来的地方，以后不再自动挂到这条线上。`, okText: "不是同一件事" });
+  if (!ok) return;
+  try {
+    await post(`/api/line-joins/${encodeURIComponent(j.id)}/undo`);
+    toast("放回去了，以后不再自动挂到这条线上", "ok");
+    void load();
+  } catch (e) {
+    toast((e as Error).message, "error");
+  }
+}
+/** The reader's own place on a shared line: the line's word on what is theirs. */
+const mePart = computed(() => d.value?.people?.list.find((p) => p.userId === (state.me?.id ?? "owner")) ?? null);
 const kidLine = (c: Child) => [
+  whoseKid(c) ? `${whoseKid(c)}的` : "",
   itemKindLabel[c.kind] ?? c.kind,
   c.flow?.current ? `在「${c.flow.current.name}」` : itemStatusLabel[c.status] ?? c.status,
   c.waitingOn ? `等 ${c.waitingOn}` : "",
@@ -424,6 +446,8 @@ const editing = ref(false);
               <p v-if="d.partial" class="part">这条线有一部分你看不到，这里只列你能看的事项和变化。</p>
               <RichText v-else-if="headline" tag="p" class="headline" :text="readableIds(headline, targets)" :space="item.spaceId" />
               <p v-else class="headline muted">{{ top && !shared ? "还没整理过现状。" : "还没有记下的变化。" }}<button v-if="top && operable" type="button" class="lnk" @click="refresh">现在整理</button></p>
+              <!-- A shared line's word on what is the reader's (src/items/people.ts part): their role and focus, from what they may see. -->
+              <p v-if="mePart?.part && !mePart.owner" class="yours"><span class="yl">和你有关的</span>{{ mePart.part }}</p>
               <ol class="weeks">
                 <li v-for="w in columns" :key="w.label" :class="{ quiet: !w.text }">
                   <span class="wl"><Icon name="calendar" :size="13" />{{ w.label }}</span>
@@ -487,7 +511,8 @@ const editing = ref(false);
                   <WorkStageTrack v-if="k.child.flow" :flow="k.child.flow" mini />
                 </div>
                 <span v-if="!shared && waitsForOwner(k.child)" class="badge warn">等你</span>
-                <button v-if="editable && k.depth === 0" type="button" class="btn ghost sm" :title="`把「${k.child.title}」移出这条线`" @click="hang(k.child.id, null)">移出</button>
+                <button v-if="k.depth === 0 && joinOf.get(k.child.id)?.mine" type="button" class="btn ghost sm" :title="joinOf.get(k.child.id)!.basis ? `挂上来的依据：${joinOf.get(k.child.id)!.basis}` : undefined" @click="undoJoin(joinOf.get(k.child.id)!, k.child.title)">不是同一件事</button>
+                <button v-else-if="editable && k.depth === 0 && (!whoseKid(k.child) || !d.people)" type="button" class="btn ghost sm" :title="`把「${k.child.title}」移出这条线`" @click="hang(k.child.id, null)">移出</button>
               </div>
             </div>
           </template>
@@ -500,8 +525,9 @@ const editing = ref(false);
 
           <!-- 人和群 -->
           <template v-else-if="tab === 'people'">
-            <section class="sub">
-              <h3 class="sh">工作伙伴</h3>
+            <LinePeople v-if="d.people" :line-id="item.id" :people="d.people" @changed="load" />
+            <section v-if="!shared" class="sub">
+              <h3 class="sh">{{ d.people?.list.length ? "现状里写到的人" : "工作伙伴" }}</h3>
               <p v-if="!people.length" class="muted small">{{ top ? "每天整理现状时会写下这条线上有谁、各做什么。" : "人写在上层工作线的现状里。" }}</p>
               <div v-for="p in people" :key="p.name" class="person">
                 <span class="avatar" :style="{ background: hue(p.name) }" aria-hidden="true">{{ p.name.trim().slice(0, 1) }}</span>
@@ -509,7 +535,7 @@ const editing = ref(false);
                 <span class="role">{{ p.role }}</span>
               </div>
             </section>
-            <section class="sub">
+            <section v-if="!shared" class="sub">
               <h3 class="sh">相关群聊</h3>
               <p v-if="!d.chats.length" class="muted small">{{ d.listen ? "这条线的关注还没有群：在下面加一个，或把群聊挂成资料。" : "这条线还没有群。把群聊挂成资料；点上面的“更新”会建好它的关注，之后可以在这里加群。" }}</p>
               <div v-for="c in d.chats" :key="c.chatId" class="chat">
@@ -523,7 +549,7 @@ const editing = ref(false);
                 <UiSelect v-model="addChat" :options="addable" :search-at="0" placeholder="再关注一个群…" aria-label="再关注一个群" width="min(320px, 100%)" :disabled="groupBusy" @change="addGroup" />
               </div>
             </section>
-            <section class="sub">
+            <section v-if="!shared" class="sub">
               <h3 class="sh">相关资料</h3>
               <ItemMaterials :item-id="item.id" :materials="d.materials" @changed="load" />
             </section>
@@ -609,6 +635,8 @@ const editing = ref(false);
 .headline { margin: 0; font-family: var(--serif); font-size: 17px; font-weight: 650; line-height: 1.6; overflow-wrap: anywhere; }
 .headline .lnk { font-family: var(--sans); font-size: 14px; font-weight: 400; margin-left: 6px; }
 .part { margin: 0; font-size: 13px; color: var(--muted); }
+.yours { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--accent-soft); font-size: 14px; line-height: 1.6; color: var(--ink); overflow-wrap: anywhere; }
+.yl { font-size: 12px; font-weight: 600; color: var(--accent); margin-right: 8px; }
 .weeks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .weeks li { display: grid; gap: 6px; align-content: start; padding-left: 12px; border-left: 1.5px dashed var(--line-strong); min-width: 0; }
 .wl { display: flex; gap: 5px; align-items: center; font-size: 12.5px; font-weight: 600; color: var(--ink); }
