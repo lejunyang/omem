@@ -54,7 +54,15 @@ export type ListenView = {
   expiresAt: string | null;
   summaryAt?: string | null;
   stats: { cases: number; corrections: number; ownReplies: number; lastCase: string | null };
+  /** Whose it is (a member's own 关注, docs/v2/team-work.md 第 3 节), and whether the viewer only reads it (the owner a member's). */
+  userId?: string;
+  person?: string;
+  readonly?: boolean;
 };
+/** A group a member may keep a 关注 on (GET /api/listen/chats): one he captures himself, or one the bot is in with him. */
+export type ObservableChat = { id: string; name: string; via: "capture" | "bot" };
+/** The caller's groups for a 关注, and why his 关注 last did not run (members only). */
+export type ListenChats = { chats: ObservableChat[]; skipped: { at: string; reason: string } | null };
 export type Verdict = "should-reply" | "should-not" | "wrong";
 export type ListenCase = {
   id: string;
@@ -120,6 +128,8 @@ export const REPLY_OPTIONS: Opt<ListenKnobs["reply"]>[] = [
   { value: "draft", label: "先给我看" },
   { value: "auto", label: "直接回" },
 ];
+/** A member's 关注 only drafts: what he sends, the bot posts (no direct replies). */
+export const MEMBER_REPLY_OPTIONS = REPLY_OPTIONS.filter((o) => o.value !== "auto");
 export const LISTEN_OPTIONS: Opt<ListenKnobs["listen"]>[] = [
   { value: "addressed", label: "只看 @ 我或机器人的" },
   { value: "relevant", label: "挑和说明有关的" },
@@ -229,6 +239,13 @@ export function groupOptions(chats: { chatId: string; name: string; kind: string
     .filter((c) => c.kind === "group" || c.kind === "topic")
     .map((c) => ({ value: c.chatId, label: oneLine(c.name) || c.chatId, hint: c.kind === "topic" ? "话题群" : undefined }));
   for (const k of keep) if (!out.some((o) => o.value === k.id)) out.unshift({ value: k.id, label: oneLine(k.name) || k.id });
+  return out;
+}
+
+/** The groups a member may pick, the ones already in his 关注 kept (he may have left a group since). */
+export function observableOptions(chats: ObservableChat[], keep: { id: string; name: string }[] = []) {
+  const out: { value: string; label: string; hint?: string }[] = chats.map((c) => ({ value: c.id, label: oneLine(c.name) || c.id, hint: c.via === "capture" ? "你采集的" : "机器人在" }));
+  for (const k of keep) if (!out.some((o) => o.value === k.id)) out.unshift({ value: k.id, label: oneLine(k.name) || k.id, hint: "现在不能再选" });
   return out;
 }
 

@@ -15,6 +15,8 @@ const props = defineProps<{
   contexts?: Record<string, string>;
   /** The group whose page this is: its name is not a link to itself. */
   here?: string;
+  /** Someone else's 关注 (the owner reading a member's): the corrections are shown, not made. */
+  readonly?: boolean;
 }>();
 
 type Filter = "all" | "corrected" | "unanswered" | "own";
@@ -89,7 +91,10 @@ const where = (c: ListenCase) => (c.chat_kind === "p2p" ? "私聊" : c.chat_name
         <p class="draft">{{ c.owner_reply }}</p>
       </div>
 
-      <div class="verdict">
+      <p v-if="readonly" class="small muted verdict-ro">
+        {{ c.verdict ? `他的看法：${VERDICT_LABEL[c.verdict]}${c.note ? `，${c.note}` : ""}` : "他还没有标这一条" }}
+      </p>
+      <div v-else class="verdict">
         <span class="small muted">你看：</span>
         <div class="row wrap vbtns">
           <button
@@ -222,6 +227,10 @@ const where = (c: ListenCase) => (c.chat_kind === "p2p" ? "私聊" : c.chat_name
   display: grid;
   gap: 6px;
   margin-top: 2px;
+}
+.verdict-ro {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
 }
 .vbtns {
   gap: 6px;
