@@ -30,6 +30,10 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
       await pg.psql(readFileSync(resolve("schema/postgres/compat.sql"), "utf8"), true);
       const result = await pg.psql(readFileSync(resolve("schema/postgres/baseline.sql"), "utf8"), true);
       expect(result.stderr).toBe("");
+      const triggers = await pg.psql(readFileSync(resolve('schema/postgres/triggers.sql'), 'utf8'), true);
+      expect(triggers.stderr).toBe('');
+      expect((await pg.psql('select count(*) from pg_trigger where not tgisinternal', true)).stdout.trim()).toBe('80');
+      expect((await pg.psql('select count(*) from pg_trigger where not tgisinternal and (tgtype & 2) != 0', true)).stdout.trim()).toBe('0');
       expect((await pg.psql("select to_regclass('chunks_fts') is null;", true)).stdout.trim()).toBe("t");
       expect((await pg.psql("select count(*)>0 from pg_indexes where tablename='runs' and indexdef like '%UNIQUE%rowid%';", true)).stdout.trim()).toBe("t");
       expect((await pg.psql("select omem_compat.json_numeric('{\"a\":true}','$.a') is not distinct from 1, omem_compat.json_numeric('{\"a\":\"1\"}','$.a') is distinct from 1;", true)).stdout.trim()).toBe("t|t");

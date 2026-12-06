@@ -4,6 +4,12 @@
 
 推荐先保留数据库触发器维护即时一致性。全文检索另收成 `TextIndex`，先接 SQLite，再接 PostgreSQL。同步列、附件引用、增量日志涉及许多写入口，全部挪到应用层会扩大改动和漏写风险。可从主表重建的映射保留定期对账能力；日志类不能靠对账补回事件。
 
+## A、B 期实现（2026-12-06）
+
+本人选择即时一致性保留各数据库触发器；页面创建时间暂留。PostgreSQL 的 80 个 AFTER 行级触发器由 `scripts/sql-pg-schema.ts` 生成到 `schema/postgres/triggers.sql`。同步列 40 个共用 `scripts/sql-pg-triggers.ts` 模板，其余 40 个函数维护在 `scripts/sql-pg-triggers.sql`，不直接修改产物。安装顺序为 `compat.sql`、`baseline.sql`、`triggers.sql`，每份脚本可从空库连续安装。
+
+B 期定义与基线安装已完成；A 期逐组契约、再入和扩大差分正在验证。附件触发器在 JSON 展开时检查原始类型，避免现有 PostgreSQL 视图的 text 输出把数字文件名放入引用表。递归只屏蔽同一触发器对同一行的内部再入，事务内恢复栈；其他行与其他触发器仍能级联。
+
 ## 触发器的共同选择
 
 | 做法 | 成本 | 适用边界 |
