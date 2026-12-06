@@ -1,6 +1,6 @@
 # PostgreSQL SQL 预编译实测
 
-检查日期：2026-12-06（UTC）；PostgreSQL 16.16。用时 21.1 秒。普通 DML 在新建临时实例中 PREPARE；运行脚本在隔离 schema 真正执行并清理。服务仍只跑 SQLite。
+检查日期：2026-12-06（UTC）；PostgreSQL 16.16。用时 21.5 秒。普通 DML 在新建临时实例中 PREPARE；运行脚本在隔离 schema 真正执行并清理。服务仍只跑 SQLite。
 
 本轮共 5611 个清单执行点。通过 4553 个，其中 1040 个需要语义复核。“通过”只表示 PostgreSQL 能分析类型和名字。
 
@@ -461,9 +461,9 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 
 兼容函数见 src/core/sql-dialect/compat.sql。instr 和 glob 用函数统一匹配算法；json_path/json_scalar/json_kind 支撑 JSON 读边界，json_extract/json_each/json_type/json_valid/json_array_length 用函数处理运行时 JSON 类型和对象/数组形状。json_patch 递归实现 RFC 7396；json_mutate/json_write 处理写路径、中间对象和数组尾部。JSON 写入参数有单独编码槽位，构造/聚合和时间仍用原生表达式。函数没有试图向 PostgreSQL 引入全局动态类型。
 
-## 下一轮
+## 后续接入
 
-PostgreSQL 普通表基线已经交付。接下来补未覆盖动态点、整数谓词、附件类型和动态分组，适配 JavaScript SQL 函数；再按同种子数据执行 SQLite/PostgreSQL 差分回归。参数通道、种子与比较约定见 external-services.md。检索、触发器、启动版本校验和升级脚本完成后，才接 stmt/exec 和驱动。
+PostgreSQL 普通表基线和 80 个 AFTER 触发器已交付。触发器时间、随机键及附件文本提取使用 omem_compat.now_ms、sync_key、json_text。13 组双库契约及扩大后的派生表差分见 sql-triggers-fts-plan.md、sql-pg-diff-report.md。生成 id 对应、JSON 输出类型、TextIndex、正式初始化、启动版本校验和升级脚本继续作为接入前置项；完成后再接 stmt/exec 和驱动。
 
 MySQL 方言工作仍预计一到两周；本次 PostgreSQL 编译率不能套用到 MySQL。时间预算先覆盖表结构决定和差分回归，再估接驱动的时间。
 

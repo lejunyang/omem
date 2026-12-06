@@ -62,6 +62,13 @@ it('易变列只接受格式、唯一性和时间范围正确的值，显式值�
   const large = [{id:{bigint:'9007199254740993'},sync_key:'a'.repeat(32)},{id:{bigint:'9007199254740994'},sync_key:'b'.repeat(32)}];
   expect(triggerValueComparison(large, [{id:{bigint:'9007199254740994'},sync_key:'d'.repeat(32)},{id:{bigint:'9007199254740993'},sync_key:'c'.repeat(32)}], columns, window, false, new Map([['a'.repeat(32),'c'.repeat(32)],['b'.repeat(32),'d'.repeat(32)]])).category).toBe('same');
   expect(triggerValueComparison([{question:'A',sync_key:'a'.repeat(32)},{question:'B',sync_key:'b'.repeat(32)}], [{question:'A',sync_key:'d'.repeat(32)},{question:'B',sync_key:'c'.repeat(32)}], columns, window, false, new Map([['a'.repeat(32),'c'.repeat(32)],['b'.repeat(32),'d'.repeat(32)]])).category).toBe('different');
+  const natural = [{message_id:'A',rowid:1,sync_key:'a'.repeat(32)},{message_id:'B',rowid:2,sync_key:'b'.repeat(32)}];
+  const moved = [{message_id:'B',rowid:4,sync_key:'d'.repeat(32)},{message_id:'A',rowid:3,sync_key:'c'.repeat(32)}];
+  const mapping = new Map([['a'.repeat(32),'c'.repeat(32)],['b'.repeat(32),'d'.repeat(32)]]);
+  const compared = triggerValueComparison(natural,moved,columns,window,false,mapping,['message_id']);
+  expect(compared.category).toBe('different'); // Actual rowid differences remain visible.
+  expect(compared.errors).toEqual([]);
+  expect(triggerValueComparison(natural,[{...moved[0],sync_key:'c'.repeat(32)},{...moved[1],sync_key:'d'.repeat(32)}],columns,window,false,mapping,['message_id']).errors).toContain('sync_key 对应关系变化或重复');
 });
 
 it.skipIf(skip)('再入仅跳过当前触发器当前行；其他触发器、其他行和回滚后的写仍执行', async () => {
