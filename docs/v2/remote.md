@@ -36,7 +36,7 @@
 
 只看连接可协商自己的画面编码（`hello`）和请求关键帧（`keyframe`）。代理丢弃其它客户端消息，包括接管、改变视口、键鼠、粘贴、文件块和未知消息。主人和获得操作授权的成员可以同时打开同一页并交替输入。每份操作授权使用独立的 aad 画面进程连接同一标签页，沿用会话的画面设置，最后一条操作连接断开时释放进程。每次转发都重查授权，空闲连接也会在到期、撤销、成员停用或页面结束时断开。
 
-本机运行用 `desktop-control/scripts/browser.mjs open` 打开的页面自动登记。宿主依据运行令牌取成员、空间和资料目录，从 Chrome 的 `DevToolsActivePort` 读取端口，并核对目标页面所在浏览器的启动参数。运行事件带 `sessionId` 和 `link`（`#/remote/<会话>`）。页面关闭即结束授权。运行结束（运行令牌撤销，`onToolTokenRevoked`）时，宿主经调试端口 `Browser.close` 关掉这一轮登记的浏览器，Chromium 自己删锁、写完 cookie（`releaseAgentBrowser`）；那时有人正在看这个页面就先留着，标 `origin.ended`，最后一个查看连接断开 5 分钟后关；同一个浏览器还有别的没结束的会话（另一轮复用了它）时不关。沙箱里的运行由桌面执行器在结束沙箱前让执行器里的 worker 逐个 `Browser.close`（`/close-browsers`，最多 8 秒），沙箱结束后再清一遍残留锁。使用独立 aad MCP 的流程按技能中的 `register` 步骤登记；录制仍由启动浏览器的一方管理。
+本机运行用 `desktop-control/scripts/browser.mjs open` 打开的页面自动登记。宿主依据运行令牌取成员、空间和资料目录，从 Chrome 的 `DevToolsActivePort` 读取端口，并核对目标页面所在浏览器的启动参数。运行事件带 `sessionId` 和 `link`（`#/remote/<会话>`）。页面关闭即结束授权。运行令牌撤销（`onToolTokenRevoked`）时——单次运行是运行结束，对话是它的 Agent 会话收起（`sessions.liveMinutes`，默认最后一次回复后 20 分钟，之前接着问还用同一个浏览器），后台角色是会话池里那个会话收起（`sessions.background.liveMinutes`）——宿主经调试端口 `Browser.close` 关掉这一轮登记的浏览器，Chromium 自己删锁、写完 cookie（`releaseAgentBrowser`）；那时有人正在看这个页面就先留着，标 `origin.ended`，最后一个查看连接断开 5 分钟后关；同一个浏览器还有别的没结束的会话（另一轮复用了它）时不关。沙箱里的运行由桌面执行器在结束沙箱前让执行器里的 worker 逐个 `Browser.close`（`/close-browsers`，最多 8 秒），沙箱结束后再清一遍残留锁。使用独立 aad MCP 的流程按技能中的 `register` 步骤登记；录制仍由启动浏览器的一方管理。
 
 ## 浏览器资料的管理（2026-12-06）
 

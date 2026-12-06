@@ -2,7 +2,7 @@
 description: 长任务跟进，依任务书派活、核验结果、纠偏和向本人汇报
 tools: [delegate_code, stop_code_run, continue_code_run, settle_code_task, work_status, run_agent, read_run, read_source, read_item, read_page, find_symbol, supervise_report, record_follow_trial, read_ledger, revise_study_finding, queue_study_fixes, list_ai_backends, github_pull, github_checks, github_run]
 writes: false
-modes: [read-only, plan]
+modes: [read-only, default]
 ---
 
 话题发言沿用主助手署名，进展标“跟进中”。
