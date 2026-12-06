@@ -12,7 +12,14 @@ import Markdown from "./Markdown.vue";
  * them filed again, then the cases they come from. On a 关注's page and on a 持续跟进 rule's 经验和案例
  * tab (the rules page). `changed`: a coaching run finished, the caller reloads.
  */
-const props = defineProps<{ contextId: string; detail: Pick<ListenDetail, "playbook" | "cases" | "coaching"> }>();
+const props = defineProps<{
+  contextId: string;
+  detail: Pick<ListenDetail, "playbook" | "cases" | "coaching">;
+  /** Someone else's 关注 (the owner reading a member's): read only. */
+  readonly?: boolean;
+  /** Whether 重新整理 is offered: the coach files the owner's own 关注 only (not a member's yet, docs/v2/team-work.md 第 3 节). */
+  canCoach?: boolean;
+}>();
 const emit = defineEmits<{ changed: [] }>();
 const coaching = ref(props.detail.coaching);
 watch(() => props.detail.coaching, (v) => (coaching.value = v));
@@ -44,15 +51,15 @@ onBeforeUnmount(off);
       <span class="spacer" />
       <span v-if="busy" class="badge accent">{{ coaching?.status === "running" ? "正在整理" : "排队整理" }}</span>
       <router-link v-if="coaching && busy" :to="`/runs/${coaching.id}`" class="muted">看运行</router-link>
-      <button type="button" class="btn sm" :disabled="busy" @click="coach"><Icon name="refresh" :size="14" />重新整理</button>
+      <button v-if="canCoach !== false && !readonly" type="button" class="btn sm" :disabled="busy" @click="coach"><Icon name="refresh" :size="14" />重新整理</button>
     </div>
     <Markdown v-if="detail.playbook.text" :source="detail.playbook.text" class="prose lessons" />
-    <p v-else class="muted">还没有经验。案例攒到一些后它会按场景整理一次；也可以现在点“重新整理”。</p>
+    <p v-else class="muted">{{ canCoach !== false && !readonly ? "还没有经验。案例攒到一些后它会按场景整理一次；也可以现在点“重新整理”。" : "还没有经验。" }}</p>
   </section>
   <section class="chapter">
     <h2>案例</h2>
-    <p class="muted small lead">每一次：谁在哪问了什么、助手做了什么、你自己回了什么。你的纠正进下一次整理经验。</p>
-    <ListenCases :cases="detail.cases" />
+    <p class="muted small lead">{{ readonly ? "每一次：谁在哪问了什么、助手做了什么、他自己回了什么。" : "每一次：谁在哪问了什么、助手做了什么、你自己回了什么。你的纠正进下一次整理经验。" }}</p>
+    <ListenCases :cases="detail.cases" :readonly="readonly" />
   </section>
 </template>
 
