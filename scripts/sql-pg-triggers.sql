@@ -139,7 +139,7 @@ end $$;
 create function omem_compat.file_refs_lark_messages_insert() returns trigger language plpgsql as $$
 begin
   delete from stored_file_refs where origin='lark_messages' and ref=new.message_id;
-  insert into stored_file_refs(origin,ref,name,target) select distinct 'lark_messages',new.message_id,omem_compat.json_extract(r.value,'$.file'),coalesce(omem_compat.json_extract(r.value,'$.sourceId'),new.source_id,'') from omem_compat.json_each(new.resources) r where r.type='object' and omem_compat.json_type(r.value,'$.file')='text' and omem_compat.json_extract(r.value,'$.file')!='' on conflict do nothing;
+  insert into stored_file_refs(origin,ref,name,target) select distinct 'lark_messages',new.message_id,omem_compat.json_text(new.resources,'$',r.key,'file'),coalesce(omem_compat.json_extract(r.value,'$.sourceId'),new.source_id,'') from omem_compat.json_each(new.resources) r where r.type='object' and omem_compat.json_text(new.resources,'$',r.key,'file') is not null and omem_compat.json_text(new.resources,'$',r.key,'file')!='' on conflict do nothing;
   return null;
 end $$;
 
@@ -147,7 +147,7 @@ end $$;
 create function omem_compat.file_refs_lark_messages_update() returns trigger language plpgsql as $$
 begin
   delete from stored_file_refs where origin='lark_messages' and ref=old.message_id;
-  insert into stored_file_refs(origin,ref,name,target) select distinct 'lark_messages',new.message_id,omem_compat.json_extract(r.value,'$.file'),coalesce(omem_compat.json_extract(r.value,'$.sourceId'),new.source_id,'') from omem_compat.json_each(new.resources) r where r.type='object' and omem_compat.json_type(r.value,'$.file')='text' and omem_compat.json_extract(r.value,'$.file')!='' on conflict do nothing;
+  insert into stored_file_refs(origin,ref,name,target) select distinct 'lark_messages',new.message_id,omem_compat.json_text(new.resources,'$',r.key,'file'),coalesce(omem_compat.json_extract(r.value,'$.sourceId'),new.source_id,'') from omem_compat.json_each(new.resources) r where r.type='object' and omem_compat.json_text(new.resources,'$',r.key,'file') is not null and omem_compat.json_text(new.resources,'$',r.key,'file')!='' on conflict do nothing;
   return null;
 end $$;
 
@@ -162,7 +162,7 @@ end $$;
 create function omem_compat.file_refs_messages_insert() returns trigger language plpgsql as $$
 begin
   delete from stored_file_refs where origin='messages' and ref=new.id;
-  insert into stored_file_refs(origin,ref,name,target) select distinct 'messages',new.id,omem_compat.json_extract(a.value,'$.name'),new.id from omem_compat.json_each(new.meta,'$.attachments') a where new.role='user' and a.type='object' and omem_compat.json_type(a.value,'$.name')='text' and omem_compat.json_extract(a.value,'$.name')!='' on conflict do nothing;
+  insert into stored_file_refs(origin,ref,name,target) select distinct 'messages',new.id,omem_compat.json_text(new.meta,'$.attachments',a.key,'name'),new.id from omem_compat.json_each(new.meta,'$.attachments') a where new.role='user' and a.type='object' and omem_compat.json_text(new.meta,'$.attachments',a.key,'name') is not null and omem_compat.json_text(new.meta,'$.attachments',a.key,'name')!='' on conflict do nothing;
   return null;
 end $$;
 
@@ -170,7 +170,7 @@ end $$;
 create function omem_compat.file_refs_messages_update() returns trigger language plpgsql as $$
 begin
   delete from stored_file_refs where origin='messages' and ref=old.id;
-  insert into stored_file_refs(origin,ref,name,target) select distinct 'messages',new.id,omem_compat.json_extract(a.value,'$.name'),new.id from omem_compat.json_each(new.meta,'$.attachments') a where new.role='user' and a.type='object' and omem_compat.json_type(a.value,'$.name')='text' and omem_compat.json_extract(a.value,'$.name')!='' on conflict do nothing;
+  insert into stored_file_refs(origin,ref,name,target) select distinct 'messages',new.id,omem_compat.json_text(new.meta,'$.attachments',a.key,'name'),new.id from omem_compat.json_each(new.meta,'$.attachments') a where new.role='user' and a.type='object' and omem_compat.json_text(new.meta,'$.attachments',a.key,'name') is not null and omem_compat.json_text(new.meta,'$.attachments',a.key,'name')!='' on conflict do nothing;
   return null;
 end $$;
 
@@ -185,7 +185,7 @@ end $$;
 create function omem_compat.file_refs_run_events_insert() returns trigger language plpgsql as $$
 begin
   delete from stored_file_refs where origin='run_events' and ref=new.run_id || ':' || new.seq;
-  insert into stored_file_refs(origin,ref,name,target) select 'run_events',new.run_id||':'||new.seq,omem_compat.json_extract(new.data,'$.name'),new.run_id where new.type='image' and omem_compat.json_type(new.data,'$.name')='text' and omem_compat.json_extract(new.data,'$.name')!='' on conflict do nothing;
+  insert into stored_file_refs(origin,ref,name,target) select 'run_events',new.run_id||':'||new.seq,omem_compat.json_text(new.data,'$.name'),new.run_id where new.type='image' and omem_compat.json_text(new.data,'$.name') is not null and omem_compat.json_text(new.data,'$.name')!='' on conflict do nothing;
   return null;
 end $$;
 
@@ -193,7 +193,7 @@ end $$;
 create function omem_compat.file_refs_run_events_update() returns trigger language plpgsql as $$
 begin
   delete from stored_file_refs where origin='run_events' and ref=old.run_id || ':' || old.seq;
-  insert into stored_file_refs(origin,ref,name,target) select 'run_events',new.run_id||':'||new.seq,omem_compat.json_extract(new.data,'$.name'),new.run_id where new.type='image' and omem_compat.json_type(new.data,'$.name')='text' and omem_compat.json_extract(new.data,'$.name')!='' on conflict do nothing;
+  insert into stored_file_refs(origin,ref,name,target) select 'run_events',new.run_id||':'||new.seq,omem_compat.json_text(new.data,'$.name'),new.run_id where new.type='image' and omem_compat.json_text(new.data,'$.name') is not null and omem_compat.json_text(new.data,'$.name')!='' on conflict do nothing;
   return null;
 end $$;
 
@@ -208,7 +208,7 @@ end $$;
 create function omem_compat.file_refs_sources_insert() returns trigger language plpgsql as $$
 begin
   delete from stored_file_refs where origin='sources' and ref=new.id;
-  insert into stored_file_refs(origin,ref,name,target) select 'sources',new.id,omem_compat.json_extract(new.meta,'$.original'),new.id where (omem_compat.json_extract(new.meta,'$.originKey') is null or omem_compat.json_extract(new.meta,'$.capturedBy') is null) and omem_compat.json_type(new.meta,'$.original')='text' and omem_compat.json_extract(new.meta,'$.original')!='' union select 'sources',new.id,m.value,new.id from omem_compat.json_each(new.meta,'$.media') m where (omem_compat.json_extract(new.meta,'$.originKey') is null or omem_compat.json_extract(new.meta,'$.capturedBy') is null) and m.type='text' and m.value!='' on conflict do nothing;
+  insert into stored_file_refs(origin,ref,name,target) select 'sources',new.id,omem_compat.json_text(new.meta,'$.original'),new.id where (omem_compat.json_extract(new.meta,'$.originKey') is null or omem_compat.json_extract(new.meta,'$.capturedBy') is null) and omem_compat.json_text(new.meta,'$.original') is not null and omem_compat.json_text(new.meta,'$.original')!='' union select 'sources',new.id,m.value,new.id from omem_compat.json_each(new.meta,'$.media') m where (omem_compat.json_extract(new.meta,'$.originKey') is null or omem_compat.json_extract(new.meta,'$.capturedBy') is null) and m.type='text' and m.value!='' on conflict do nothing;
   return null;
 end $$;
 
@@ -216,7 +216,7 @@ end $$;
 create function omem_compat.file_refs_sources_update() returns trigger language plpgsql as $$
 begin
   delete from stored_file_refs where origin='sources' and ref=old.id;
-  insert into stored_file_refs(origin,ref,name,target) select 'sources',new.id,omem_compat.json_extract(new.meta,'$.original'),new.id where (omem_compat.json_extract(new.meta,'$.originKey') is null or omem_compat.json_extract(new.meta,'$.capturedBy') is null) and omem_compat.json_type(new.meta,'$.original')='text' and omem_compat.json_extract(new.meta,'$.original')!='' union select 'sources',new.id,m.value,new.id from omem_compat.json_each(new.meta,'$.media') m where (omem_compat.json_extract(new.meta,'$.originKey') is null or omem_compat.json_extract(new.meta,'$.capturedBy') is null) and m.type='text' and m.value!='' on conflict do nothing;
+  insert into stored_file_refs(origin,ref,name,target) select 'sources',new.id,omem_compat.json_text(new.meta,'$.original'),new.id where (omem_compat.json_extract(new.meta,'$.originKey') is null or omem_compat.json_extract(new.meta,'$.capturedBy') is null) and omem_compat.json_text(new.meta,'$.original') is not null and omem_compat.json_text(new.meta,'$.original')!='' union select 'sources',new.id,m.value,new.id from omem_compat.json_each(new.meta,'$.media') m where (omem_compat.json_extract(new.meta,'$.originKey') is null or omem_compat.json_extract(new.meta,'$.capturedBy') is null) and m.type='text' and m.value!='' on conflict do nothing;
   return null;
 end $$;
 
@@ -259,18 +259,19 @@ end $$;
 create function omem_compat.search_log_seen() returns trigger language plpgsql as $$
 begin
   insert   into search_seen(ref, space_id, first_at)
-       select distinct omem_compat.json_extract(value, '$.ref'), omem_compat.json_extract(value, '$.space'), new.at from omem_compat.json_each(new.results) on conflict do nothing;
+       select distinct omem_compat.json_extract(value, '$.ref'), omem_compat.json_extract(value, '$.space'), new.at from omem_compat.json_each(new.results)
+       where omem_compat.json_extract(value, '$.space') is not null on conflict do nothing;
   return null;
 end $$;
 
 -- situation_human_insert
-create function omem_compat.situation_human_insert() returns trigger language plpgsql as $$
+create function omem_compat.situation_human_insert() returns trigger language plpgsql set TimeZone=0 as $$
 begin
   if new.sender_kind in ('owner','user') then
   update situation_instances set quiet_until=to_char((to_timestamp((new.create_ms/1000.0)::double precision) + ('+' ||
-       (select omem_compat.json_extract(settings,'$.knobs.quietDays') from listen_contexts where id=context_id) || ' days')::interval) at time zone 'UTC','YYYY-MM-DDTHH24:MI:SS.MSZ')
+       (select omem_compat.json_extract(settings,'$.knobs.quietDays') from listen_contexts where id=context_id) || ' days')::interval) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
        where chat_id=new.chat_id and status='active' and (quiet_until is null or quiet_until < to_char((to_timestamp((new.create_ms/1000.0)::double precision) + ('+' ||
-       (select omem_compat.json_extract(settings,'$.knobs.quietDays') from listen_contexts where id=context_id) || ' days')::interval) at time zone 'UTC','YYYY-MM-DDTHH24:MI:SS.MSZ'));
+       (select omem_compat.json_extract(settings,'$.knobs.quietDays') from listen_contexts where id=context_id) || ' days')::interval) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
   end if;
   return null;
 end $$;
@@ -307,7 +308,7 @@ end $$;
 create function omem_compat.sources_attention_timestamp() returns trigger language plpgsql as $$
 begin
   if (old.attention is distinct from new.attention or old.attention_by is distinct from new.attention_by) and old.attention_at is not distinct from new.attention_at then
-  update sources set attention_at = (case when array_position(array[omem_compat.now_ms(), to_char((omem_compat.time_input(( coalesce(old.attention_at, '1970-01-01'))::text) + interval '+0.001 seconds') at time zone 'UTC','YYYY-MM-DDTHH24:MI:SS.MSZ')],null) is not null then null else greatest(omem_compat.now_ms(), to_char((omem_compat.time_input(( coalesce(old.attention_at, '1970-01-01'))::text) + interval '+0.001 seconds') at time zone 'UTC','YYYY-MM-DDTHH24:MI:SS.MSZ')) end),
+  update sources set attention_at = (case when array_position(array[omem_compat.now_ms(), to_char((omem_compat.time_input(( coalesce(old.attention_at, '1970-01-01'))::text) + interval '+0.001 seconds') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')],null) is not null then null else greatest(omem_compat.now_ms(), to_char((omem_compat.time_input(( coalesce(old.attention_at, '1970-01-01'))::text) + interval '+0.001 seconds') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) end),
        attention_reason = '', attention_run = null where id = new.id;
   end if;
   return null;
