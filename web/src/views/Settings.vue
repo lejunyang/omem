@@ -100,7 +100,7 @@ const CARDS: Record<string, Tab> = {
   audit: "review", replay: "review", pairing: "review",
   backends: "agents", "default-ai": "agents", fallback: "agents", "ai-say": "agents", "ai-rules": "agents", "ai-groups": "agents",
   "memory-quality": "search", rerank: "search", embeddings: "search", "passive-memory": "search", "run-context": "search", "search-providers": "search", "asks-backfill": "search", "distill-limits": "search", citations: "search",
-  "agent-accounts": "members", "credential-holds": "members", desktop: "peers", "web-url": "peers", "accept-work": "peers",
+  "agent-accounts": "members", "credential-holds": "members", "member-assist": "members", desktop: "peers", "web-url": "peers", "accept-work": "peers",
   "lark-docs": "connect", "lark-recent-docs": "connect", "lark-kb": "connect", "lark-capture": "connect", platforms: "connect", "source-parsers": "connect",
   timezone: "schedules",
   shortcuts: "commands", "ai-commands": "commands", "builtin-commands": "commands", "command-match": "commands", "command-conflicts": "commands",
