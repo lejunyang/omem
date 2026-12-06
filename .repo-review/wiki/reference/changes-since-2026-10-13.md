@@ -20,6 +20,13 @@ updated: 2026-12-07
 - Codex 用 ChatGPT 账号登录时，不让用的模型（如 `gpt-6.2-sol`）不报错，而是把“The '…' model is not supported when using Codex with a ChatGPT account.”当成回答发回来。之前这一轮按正常结束，编码轮判“还有项没做”接着开下一轮，空转好几轮；流程的小结阶段把这句话当成小结。
 - `src/agents/acp.ts` 的 `codexErrorReply` 认出这句话，抛 `unavailable`（带模型名）：有备选的运行换后端或模型，钉死了 AI 的运行直接失败并显示原因。测试在 `test/ai-relay.test.ts`。
 
+## 2026-12-06：PostgreSQL BM25 两条路线的测量
+
+- **入口**：从 `scripts/eval-text-index-bm25.ts` 读起；扩展实例在 `scripts/text-index-pg-bm25.ts`，纯SQL后端在 `src/search/postgres-bm25-text-index.ts`，DDL独立于基线。500行词频分批和双精度打分支持长页面；统计可维护或现算。
+- **质量**：同一T2子集17,086篇/400问，SQL全文69.01%、融合86.48%，pg_textsearch69.02%/86.47%；原PG为55.16%/83.94%。扩展PG17.12独立复验6/400问4.81–6.31秒；结果保留长尾。
+- **成本与建议**：维护统计平均25.05ms、现算413.78ms；容量SQL731.23MiB、扩展204.49MiB、GIN181.86MiB。建议扩展可选并先查慢题；无扩展且开向量保留ts_rank，纯全文质量优先用SQL维护。全部数字、写入、复现和SQLite删除统计差异见 `docs/v2/text-index-postgres-report.md` 文末。
+- **验证**：36文件450通过，三批54.62分钟；源码、安装、模型与临时库仅用于实验并已清理，服务继续SQLite。
+
 ## 2026-12-06：PostgreSQL 全文排序的测量
 
 - **测量入口**：从 `scripts/text-index-pg-token-audit.ts` 与 `scripts/eval-text-index-postgres.ts` 读起。三库核对200文档/100问；`--rank-sweep` 测11个表达式，`--token-audit` 加两个直接词位变体，`--vector` 走原融合，开关默认关闭。
