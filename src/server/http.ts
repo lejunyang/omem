@@ -105,7 +105,7 @@ import { COMMAND_OUTPUT_LIMIT, HttpError, slugify, useProcessZone, validZone } f
 import { loopbackIp, trustedLocal, viaProxy } from "./origin.ts";
 import { listenSecure, type SecureListener } from "./secure.ts";
 import { AUTH_LIMITED, AUTH_PUBLIC, bearerToken, registerAuthRoutes, resolveAuth, type RequestAuth } from "../auth/http.ts";
-import { cloudRequest, cloudUsage, revokeCloud } from "../agents/cloud-tools.ts";
+import { cloudRequest, cloudUsage, revokeCloud, holdCloudGrants, registerCloudLifecycle } from "../agents/cloud-tools.ts";
 import { registerRunGitRoutes, RUN_GIT_ROUTE } from "../agents/run-git-http.ts";
 import { cleanStaleRunGit, closeAllRunGit } from "../agents/run-git.ts";
 import { cloudBackendStatus, cloudAddress, cloudAddressHint, checkCloudAddress, confirmProbe, probeCloud, probeReceipt } from "../agents/cloud-probe.ts";
@@ -181,6 +181,7 @@ export async function drainToolCalls(ms: number) {
 }
 
 export async function startServer(app: App, opts: { port?: number; host?: string; quiet?: boolean; secure?: boolean } = {}) {
+  registerCloudLifecycle(app);
   await cleanStaleRunGit(app);
   const server = Fastify({ logger: false, bodyLimit: 50 * 1024 * 1024 });
   server.addHook("onRequest", async (req, reply) => {
@@ -191,7 +192,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   });
   let secure: SecureListener | null = null;
   server.addHook("onClose", async () => {
-    await closeAllRunGit(app);
+    holdCloudGrants(app);
+    await closeAllRunGit(app, true);
     const s = secure;
     secure = null;
     await s?.close();

@@ -3,7 +3,9 @@ import { mkdir, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { cleanStaleRunGit, closeRunGit, importRunGit, openRunGit } from "../src/agents/run-git.ts";
-import { runEvents } from "../src/agents/runs.ts";
+import { App } from "../src/core/app.ts";
+import { run } from "../src/core/db.ts";
+import { runEvents, createRun, getRun } from "../src/agents/runs.ts";
 import { commit, git, gitFixture, hasGit } from "./run-git-helpers.ts";
 
 it.skipIf(!hasGit)("isolates refs, enforces the hook and imports only clean fast-forwards", async () => {
@@ -73,3 +75,18 @@ it.skipIf(!hasGit)("applies the configured limit and cleans only exchanges older
     expect(existsSync(exchange.path)).toBe(true);
   } finally { await closeRunGit(app, id); app.db.close(); }
 }, 60_000);
+
+it.skipIf(!hasGit)("removes an interrupted probe exchange on startup without resuming it", async () => {
+  const { app } = gitFixture();
+  const probe = createRun(app, { kind: "probe", title: "Git 往返探测" });
+  run(app.db, "update runs set status='running' where id=?", probe.id);
+  const exchange = await openRunGit(app, probe.id, { probe: true });
+  const restarted = App.open(app.home);
+  Object.assign(restarted.config, app.config);
+  try {
+    await cleanStaleRunGit(restarted);
+    expect(existsSync(exchange.path)).toBe(false);
+    expect(existsSync(exchange.workspace)).toBe(false);
+    expect(getRun(restarted, probe.id)).toMatchObject({ status: "failed", error: "重启中断 Git 探测，请重新探测" });
+  } finally { await closeRunGit(app, probe.id); restarted.db.close(); app.db.close(); }
+}, 60000);
