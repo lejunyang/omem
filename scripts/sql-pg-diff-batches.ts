@@ -14,6 +14,7 @@ export const DIFF_BATCHES = [
   ["test/long-tasks.test.ts","test/reply-outcomes.test.ts","test/flow-signals.test.ts","test/learning-digest.test.ts"],
   ["test/mocks-store.test.ts","test/credentials.test.ts"],
   ["test/profiles.test.ts","test/spaces.test.ts","test/users.test.ts"],
+  ["test/source-duplicates.test.ts","test/progress.test.ts","test/supervisor.test.ts"],
 ];
 interface StaticResult { category: string; translation?: { warnings: Array<{rule:string}> } }
 export interface BatchResult { results: SegmentResult[]; reads: DiffResult[]; tests: string[]; snapshots: number; durationMs: number; skipped: string[] }
@@ -40,11 +41,11 @@ export function renderBatches(batches:BatchResult[],staticResults:StaticResult[]
   const reads=batches.flatMap(b=>b.reads),writes=batches.flatMap(b=>b.results),tests=batches.flatMap(b=>b.tests);
   const duration=batches.reduce((n,b)=>n+b.durationMs,0),snapshots=batches.reduce((n,b)=>n+b.snapshots,0);
   const cats=["same","type-only","different","pg-error","out-of-scope"] as const;
-  const labels={same:"结果一样","type-only":"类型表示不同",different:"结果不同","pg-error":"PG 错误","out-of-scope":"范围外"};
+  const labels={same:"结果一样","type-only":"类型表示不同":"已知且不影响",different:"结果不同","pg-error":"PG 错误","out-of-scope":"范围外"};
   const lines=["# PostgreSQL 同数据读写差分回归","",`${new Date().toISOString().slice(0,10)}；${tests.length} 个测试文件，${snapshots} 个段，录制及双库回放合计 ${(duration/1000).toFixed(1)} 秒。每批两个 worker，批间停 3 秒；只使用隔离测试数据。`,"",
     "读查询在每段结束快照上重新执行，用于和第三轮的同数据只读结果对照。写差分从每段开始快照的副本执行全部录制调用，保留事务顺序、影响行、RETURNING 和约束类别；段后比较碰过的普通表、级联受影响表及实际下一自增值。", "",
     "## 第三轮与第四轮的读查询对照","","| 类别 | 第三轮调用 | 第四轮调用 | 第四轮不同 SQL |","| --- | ---: | ---: | ---: |"];
-  const third={same:790,"type-only":28,different:560,"pg-error":0,"out-of-scope":58};
+  const third={same:790,"type-only":28:0,different:560,"pg-error":0,"out-of-scope":58};
   for(const c of cats){const g=reads.filter(r=>r.category===c);lines.push(`| ${labels[c]} | ${third[c]} | ${g.length} | ${distinct(g)} |`);}
   lines.push("",`第三轮 98 条范围内不同读 SQL、1,378 次回放；第四轮 ${distinct(inside(reads))} 条、${inside(reads).length} 次。第三轮不同包含列形状 557 次和 JSON 值 3 次；第四轮的差异原因如下，类型表示继续单列。`,"",
     "## 分批实测","","| 批 | 文件 | 段 | 秒 | 读回放 | 写调用 |","| --- | --- | ---: | ---: | ---: | ---: |");
@@ -91,7 +92,7 @@ async function main(args:string[]) {
       const tmp=join(directory,`batch-${n}`);mkdirSync(tmp,{mode:0o700});
       const json=join(tmp,'result.json'),report=join(tmp,'report.md');
       console.log(`开始第 ${n+1} 批：${tests.join('、')}`);
-      const child=spawn(process.execPath,[join(root,'scripts/sql-pg-diff.ts'),...tests,'--json',json,'--report',report],{cwd:root,env:{...process.env,TMPDIR:tmp,TMP:tmp,TEMP:tmp},stdio:'inherit'});
+      const child=spawn(process.execPath,[join(root,'scripts/sql-pg-diff.ts'),...tests,'--json',json,'--report',report],{cwd:root,env:process.env,stdio:'inherit'});
       await new Promise<void>((done,reject)=>{
         const timeout=globalThis.setTimeout(()=>child.kill('SIGTERM'),remaining);
         child.on('error',e=>{clearTimeout(timeout);reject(e);});
