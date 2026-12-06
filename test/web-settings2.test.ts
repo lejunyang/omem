@@ -5,6 +5,7 @@ import { kindAllowed, outletMeta, outletSettings, withOutlet, type Outlet } from
 import { egressSettings, inspectDomain, runSummary } from "../web/src/lib/egress.ts";
 import { probeState } from "../web/src/lib/cloud-tools.ts";
 import { routineText } from "../web/src/lib/routine.ts";
+import { choiceOf, choiceOptions, choicePatch, earlier, overrideSummary, selfHint, usesText, type AccountUse } from "../web/src/lib/member-assist.ts";
 
 const sections: SettingsSections = {
   keys: { notify: "assistant", mentions: "assistant", agents: "ai", "agents.progress": "assistant", "agents.accounts": "members", auth: "members", lark: "channels", "lark.guests": "assistant" },
@@ -104,8 +105,31 @@ describe("egress, cloud tools and the routine", () => {
     expect(probeState(p, "https://other.example.com").confirm).toBe(false);
     expect(probeState({ ...p, mode: false }, p.url).text).toBe("探测没通过");
   });
-  it("says whose account the routine runs on", () => {
-    expect(routineText({ on: false, ready: false, reason: null }, "小林")).toBe("打开后每晚的整理用小林自己的 AI 账号跑");
+  it("says whose account the routine runs on, and how much of the day's cap is left", () => {
+    expect(routineText({ on: false, ready: false, reason: null }, "小林")).toBe("没打开：小林的线不会每天自动推进");
     expect(routineText({ on: true, ready: false, reason: "还没有登录自己的 AI 账号" })).toBe("开着，但现在不会跑：还没有登录自己的 AI 账号");
+    const sources = [{ use: "own" as const, label: "成员自己的账号", ok: false, reason: "还没登录" }, { use: "shared" as const, label: "共享的 AI", ok: true, reason: null }];
+    expect(routineText({ on: true, ready: true, reason: null, sources, perDay: 12, today: 3 })).toBe("开着，现在走共享的 AI；今天 3/12 次");
+  });
+
+  it("成员的助手：每项跟默认还是单独设，账号来源的顺序和成员自己能关的两项", () => {
+    const defaults = { routine: false, uses: ["own", "shared"] as AccountUse[], perDay: 12, listen: false, today: true, todayAt: null, flowReview: false, push: false };
+    expect(choiceOf({}, "routine")).toBe("default");
+    expect(choiceOf({ routine: false }, "routine")).toBe("off");
+    expect(choiceOptions(defaults, "today").map((o) => o.label)).toEqual(["跟默认（开）", "开", "关"]);
+    expect(choicePatch("push", "default")).toEqual({ push: null });
+    expect(choicePatch("push", "on")).toEqual({ push: true });
+    expect(earlier(["own", "shared", "owner"], "owner")).toEqual(["own", "owner", "shared"]);
+    expect(earlier(["own", "shared"], "own")).toEqual(["own", "shared"]);
+    expect(usesText(["shared", "owner"])).toBe("共享的 AI → 本人的账号");
+    expect(overrideSummary({ routine: true, uses: ["owner"], perDay: 4, todayAt: "08:00" })).toBe("例行推进开，用本人的账号，每天最多 4 次，事项卡 08:00 发");
+    expect(overrideSummary({})).toBe("");
+    // The account page: who set each of the two the member may switch, and what it does now.
+    const view = { override: {}, effective: defaults, self: {}, push: { on: false, locked: false, lark: true }, today: { on: true, locked: false, lark: false, at: "09:30" }, routine: { on: false, ready: false, reason: null } };
+    expect(selfHint("push", view, "本人")).toBe("本人没给你开：助手自己发起的事项提醒只记在网页的通知里");
+    expect(selfHint("today", view, "本人")).toBe("本人给你开的，但你还没绑定飞书：每天的卡只在工作页看");
+    expect(selfHint("today", { ...view, today: { ...view.today, lark: true } }, "本人")).toBe("本人给你开的：每天 09:30 机器人私聊你一张卡");
+    expect(selfHint("today", { ...view, self: { today: false }, today: { ...view.today, on: false } }, "本人")).toBe("你自己设的：要定的下一步和快到期的事只在工作页看");
+    expect(selfHint("push", { ...view, push: { ...view.push, locked: true } }, "本人")).toBe("本人给你关了，这里打不开");
   });
 });
