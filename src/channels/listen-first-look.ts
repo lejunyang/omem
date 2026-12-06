@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all, one, run as sql } from "../core/db.ts";
 import { noteHandling, noteYield } from "../core/handling.ts";
-import { OWNER } from "../core/users.ts";
+import { personalSpaceId } from "../core/users.ts";
 import { now, truncate } from "../core/util.ts";
 import { addRunEvent, cancelRun, createRun, queuedInLane, updateQueuedRun, type Run, type RunContext } from "../agents/runs.ts";
 import { addMessage } from "../agents/threads.ts";
@@ -9,6 +9,8 @@ import { probesText, type ProbeResult } from "../rules/probes.ts";
 import { DEST_TEXT, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../rules/first-look.ts";
 import { getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
+import { listenRunInput } from "./listen-member.ts";
+import { pullFromTriage } from "./listen-triage.ts";
 
 /**
  * A 「关注」 with the fast path on (knob `firstLook`, docs/v2/first-look.md). Its messages still join the
@@ -30,6 +32,11 @@ import { briefText } from "./watch-trial.ts";
  * when the chat was answered since these messages came in (a reply of omem's went out there, say a draft
  * the owner just sent, or the owner wrote there themselves), or while a draft of this 关注's for the chat
  * still waits for the owner: the batch knows what was said or drafted, a second answer would not.
+ *
+ * It runs as the person whose 关注 it is (a member's: his spaces and account sources, listen-member.ts). A
+ * group in several people's 关注 has its messages in the group's triage (listen-triage.ts): the look holds
+ * that like a batch, takes its 关注's messages out of it when it answers them, and moves them into its batch
+ * when it escalates.
  */
 export const LISTEN_MERGE_MS = 20_000;
 const HOLD_MS = 5 * 60_000;
@@ -60,9 +67,10 @@ export function queueListenLook(app: App, c: ListenContext, chat: { id: string; 
     if (updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messages } })) return waiting.id;
   }
   if (!opts.addressed && looksToday(app, c.id) >= c.knobs.perDay) return null;
-  const input: FirstLookInput = {
+  const input: FirstLookInput & ReturnType<typeof listenRunInput> = {
     source: "listen",
-    userId: OWNER,
+    userId: c.userId,
+    ...listenRunInput(app, c.userId),
     chat: { id: chat.id, name: chat.name, kind: "group" },
     messages: [m],
     brief: [c.note ? `关注的目的：${c.note}` : "", briefText(c)].filter(Boolean).join("\n"),
@@ -73,12 +81,12 @@ export function queueListenLook(app: App, c: ListenContext, chat: { id: string; 
   };
   return createRun(app, {
     kind: "first-look",
-    spaceId: c.spaceId ?? "personal",
+    spaceId: c.spaceId ?? personalSpaceId(c.userId),
     title: truncate(`帮你回复（关注「${c.name}」）：${m.text.replace(/\s+/g, " ")}`, 80),
     input,
     lane,
     notBefore: new Date(Date.now() + LISTEN_MERGE_MS).toISOString(),
-    userId: OWNER,
+    userId: c.userId,
   }).id;
 }
 
@@ -223,9 +231,9 @@ export async function escalate(app: App, r: Run, input: FirstLookInput, messages
   if (requested) {
     const { watchBatchLimit } = await import("./lark-watch.ts");
     const context = getContext(app, l.contextId);
-    // The 关注 is still the one this look was started for: its state, its conversation and its groups. Not
-    // whose it is — a line's belongs to the item's person (channels/listen.ts) while 帮你回复 runs as the owner.
-    if (!context || context.status !== "active" || (context.expiresAt && context.expiresAt <= now()) || context.conversationId !== l.conversationId || !input.chat || !context.chats.includes(input.chat.id)) return { runId: null, detail: "这个关注已停用或不再处理这个群" };
+    // The 关注 is still the one this look was started for: its person, its state, its conversation and its
+    // groups (帮你回复 runs as the person whose 关注 it is).
+    if (!context || context.userId !== input.userId || context.status !== "active" || (context.expiresAt && context.expiresAt <= now()) || context.conversationId !== l.conversationId || !input.chat || !context.chats.includes(input.chat.id)) return { runId: null, detail: "这个关注已停用或不再处理这个群" };
     const limit = watchBatchLimit(app, context, l.conversationId);
     if (limit) return { runId: null, detail: limit };
   }
@@ -237,8 +245,12 @@ export async function escalate(app: App, r: Run, input: FirstLookInput, messages
     !o ? "" : o.by === "model" ? `已经知道的：${o.text || "（没写）"}${o.evidence ? `\n依据：${o.evidence}` : ""}\n还要查：${o.next || "（没写）"}${o.reason ? `\n为什么还要查：${o.reason}` : ""}` : `帮你回复没有结论：${o.reason ?? ""}`,
     d.to === "none" ? "第一条消息没有发出去。" : `第一条消息已经发到${DEST_TEXT[d.to]}${requested ? "；群里仍照这个关注的回复方式处理" : "，告诉了还在查什么；你的结论照这个关注的回复方式发"}。`,
   ].filter(Boolean).join("\n\n");
-  const res = await receive(app, { conversationId: l.conversationId, channel: LISTEN_CHANNEL, speaker: "帮你回复", text, meta: { firstLook: r.id, ...(requested ? { firstLookRequested: r.id } : {}), addressed: true, chatId: input.chat!.id }, mergeMs: 0, fixedWindow: true });
-  if (res.runId) updateQueuedRun(app, res.runId, { notBefore: now() });
+  const res = await receive(app, { conversationId: l.conversationId, channel: LISTEN_CHANNEL, userId: input.userId, speaker: "帮你回复", text, meta: { firstLook: r.id, ...(requested ? { firstLookRequested: r.id } : {}), addressed: true, chatId: input.chat!.id }, mergeMs: 0, fixedWindow: true, runInput: listenRunInput(app, input.userId) });
+  if (res.runId) {
+    // Messages still waiting in the group's triage go with it: this 关注 handles them now.
+    pullFromTriage(app, l.conversationId, messages.map((m) => m.id), res.runId);
+    updateQueuedRun(app, res.runId, { notBefore: now() });
+  }
   release(app, held.filter((h) => h.id !== res.runId), input);
   return { runId: res.runId, detail: res.runId ? `交给关注的这一批，马上处理（${res.runId}）` : res.reply || "没有交出去" };
 }

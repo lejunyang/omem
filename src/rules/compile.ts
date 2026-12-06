@@ -36,7 +36,7 @@ const ACTIONS = `动作（按顺序执行，至少一个）：
 
 export async function draftRule(app: App, description: string, current?: Partial<RuleInput>, situationId?: string): Promise<{ rule?: RuleInput; error?: string; summary?: string }> {
   const specs = listAgentSpecs(app).map((s) => `- ${s.name}：${s.description}`).join("\n") || "（还没有 Agent 档案）";
-  const contexts = listContexts(app, { activeOnly: true }).filter((c) => c.kind === "place" || c.kind === "item").slice(0, 60)
+  const contexts = listContexts(app, { activeOnly: true, userId: "owner" }).filter((c) => c.kind === "place" || c.kind === "item").slice(0, 60)
     .map((c) => `- ${c.id}：「${truncate(c.name, 40)}」（${c.kind === "item" ? "一件事" : `${c.chats.length} 个群`}）${c.note ? `：${truncate(c.note, 80)}` : ""}`).join("\n") || "（还没有关注）";
   const botName = one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value;
   const backends = listAgentProfiles(app).filter((p) => p.installed).map((p) => {
