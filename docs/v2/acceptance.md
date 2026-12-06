@@ -141,6 +141,15 @@
 3. `test/sql-dynamic-coverage.test.ts` 直接调用当前 itemRuns，覆盖无关联材料、共享、会话和群聊材料，重复范围只返回一行且 item 优先。合并前的 3 个旧完整 SQL 退出当前录制检查；源 SQL 改前改后等价测试继续通过。
 4. 类型检查、指定 SQL/入口测试及共同回归通过；完整命令和批次结果见 sql-pg-diff-report.md“验收记录”。初始三类测试缺口精确数未重建，当前所有未覆盖点的原因保留在 sql-pg-uncovered.md。写差分、同步驱动代价与 MySQL 独立检查见 external-services.md。
 
+## 数据库通用化触发器 A、B 期（2026-12-06）
+
+1. `npx vitest run test/sql-pg-triggers.test.ts test/sql-pg-trigger-audit.test.ts --maxWorkers=2`：13 组 247 条组内夹具用同一份输入在现有 SQLite 和新 PostgreSQL 触发器上执行，比较主表、派生表、AFTER 返回行、错误及回滚。重复问法/站点沿用唯一约束错误；NULL 检索引用的主键差异单列。
+2. 凭据按根/子/孙节点、排队、失败/取消、继续链及独立树验保留与撤销。附件按四类来源验正文/字段更新、改名、空值、重复值、JSON 类型、级联删除；两组各验事务回滚后派生表恢复。
+3. 独立固定同毫秒时钟，PG 当前行内部再入结束、其他触发器和其他行仍级联；SQLite 默认递归关闭和打开后的行为单独记录。未来关注时间连续三写严格各增 1 ms，理由与运行清空。
+4. `test/sql-pg-check.test.ts` 从空库依次安装 `compat.sql`、`baseline.sql`、`triggers.sql`，80 个触发器全部为 AFTER 行级；生成后逐字节一致。临时 pid、目录在正常结束、异常和 SIGTERM 后消失。
+5. `node scripts/sql-pg-check.ts` 每批至多 200 个 PREPARE，批间停 250 ms；`node scripts/sql-pg-diff-batches.ts` 六批各两个 worker、批间停 3 秒。派生表导入时关闭触发器，回放恢复；记录每条写实际执行的触发器与目标表。前后范围、每条不同 SQL 的判定及实际数字见 `sql-pg-diff-report.md`。
+6. 生成列不再排除：键查格式、唯一性和跨调用对应，时间查时窗与维护关系。派生 identity 按自然键或事件次序对应，下一值仍验下界/单调；调用返回 id、普通 text、NULL/空串与 BLOB 继续严格比较。规则表见 `sql-triggers-fts-plan.md`。
+
 ## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
 
 1. `node scripts/sql-pg-schema.ts` 生成 `schema/postgres/baseline.sql`、`compat.sql`、`deferred.json`；从完整迁移后的 SQLite 元数据读取，不重放 PostgreSQL 历史迁移。
