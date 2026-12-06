@@ -188,3 +188,12 @@ it("数值常量只在条件边界比较非零，不改变 SELECT/BETWEEN/参数
 it("嵌套条件的数值谓词只改一次", () => {
   expect(sqlTokens(translate("select * from (select 1 as n where 1 and 1 order by n) q", "postgres").sql)).toEqual(sqlTokens('select "q"."n" from (select 1 as "n" where (1 <> 0) and (1 <> 0) order by n) q'));
 });
+
+it("JSON 与负数条件在左右两边保持存储类比较",()=>{
+  expect(translate("select json_extract(x,'$.n')>-1 n","postgres").sql).toBe("select omem_compat.json_compare(x,'$.n',-1,'>') \"n\"");
+  expect(translate("select -1<json_extract(x,'$.n') n","postgres").sql).toBe("select omem_compat.json_compare(x,'$.n', -1,'>') \"n\"");
+});
+
+it("无偏移日期在兼容边界按 UTC 解释",()=>{
+  expect(translate("select date('1970-01-01') n","postgres").sql).toBe("select to_char(omem_compat.time_input(('1970-01-01')::text) at time zone 'UTC', 'YYYY-MM-DD') \"n\"");
+});

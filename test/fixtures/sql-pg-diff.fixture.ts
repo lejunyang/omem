@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { join } from 'node:path';
 import { openDb, one, run, tx, iterate, type Db } from '../../src/core/db.ts';
+import { launch } from '../../src/agents/spawn.ts';
+import { once } from 'node:events';
 let db:Db;
 beforeAll(()=>{
   db=openDb(join(process.env.TMPDIR!,'fixture.sqlite'));
@@ -25,4 +27,9 @@ it('新句柄首次调用已在事务里时保留快照和提交状态',()=>{
   const other=openDb(join(process.env.TMPDIR!,'transaction.sqlite'));
   try {tx(other,()=>{run(other,"insert into kv(key,value) values('tx','visible')");});}
   finally{other.close();}
+});
+it('子进程不继承测试录制文件',async()=>{
+  const child=launch(process.execPath,['-e',"process.stdout.write(JSON.stringify({sql:process.env.OMEM_SQL_RECORD,results:process.env.OMEM_SQL_RECORD_RESULTS}))"],{cwd:process.cwd(),env:{}});
+  let out='';child.stdout.on('data',data=>{out+=data;});
+  const [code]=await once(child,'close');expect(code).toBe(0);expect(JSON.parse(out)).toEqual({sql:'',results:''});
 });

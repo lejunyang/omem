@@ -87,6 +87,13 @@ describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实
     expect(results.filter(r=>r.phase==='call')[3]).toMatchObject({category:'pg-error',postgresError:'sqlstate-25P02'});
     expect(results.find(r=>r.phase==='table')?.category).toBe('same');
   });
+  it('段后比较包含外键级联影响的普通表，不扫描未碰过的表',async()=>{
+    const results=await replay([call('delete from parents where id=1')],
+      'create table parents(id integer primary key);create table children(id integer primary key,parent_id integer references parents(id) on delete cascade);create table untouched(id integer primary key)',
+      'insert into parents values(1);insert into children values(1,1);insert into untouched values(1)');
+    expect(results.filter(r=>r.phase==='table').map(r=>r.table).sort()).toEqual(['children','parents']);
+    expect(results.filter(r=>r.phase==='table').every(r=>r.category==='same')).toBe(true);
+  });
 });
 it('约束类别使用扩展错误码，错误正文不会进入录制结果',()=>{
   const db=openSqliteFile(':memory:');

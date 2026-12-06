@@ -83,12 +83,15 @@ function atomStart(p: Part[], end: number): number {
     if (word(p[start - 1])) start--;
   }
   while (start >= 2 && p[start - 1].text === ".") start -= 2;
+  if (p[start]?.kind === "number" && ["-", "+"].includes(p[start - 1]?.text)
+    && (start < 2 || ["(", ",", "=", "!=", "<>", "<", ">", "<=", ">="].includes(p[start - 2].text) || ["select", "when", "then", "else", "where", "and", "or"].includes(word(p[start - 2])))) start--;
   return start;
 }
 function atomEnd(p: Part[], start: number): number {
   if (start >= p.length) return -1;
   let end = start;
-  if (p[start].text === "(") end = closing(p, start);
+  if (["-", "+"].includes(p[start].text) && p[start + 1]?.kind === "number") end++;
+  else if (p[start].text === "(") end = closing(p, start);
   else if (word(p[start]) && p[start + 1]?.text === "(") end = closing(p, start + 1);
   while (end >= 0 && p[end + 1]?.text === ".") end += 2;
   return end;
@@ -141,6 +144,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
   };
   function isNumeric(p: Part[]): boolean {
     if (p.length === 1 && p[0].kind === "number") return true;
+    if (p.length === 2 && ["-", "+"].includes(p[0].text) && p[1].kind === "number") return true;
     if (p.length === 1 && p[0].text.includes("omem_compat.json_numeric(")) return true;
     if (p.length === 1 && p[0].text.trim().startsWith("coalesce(")) {
       const code = partsOf(tokenize(p[0].text).tokens).parts;
@@ -247,7 +251,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       else if (["strftime", "julianday", "unixepoch", "datetime", "date"].includes(name)) {
         use(name); const offset = name === "strftime" ? 1 : 0;
         const input = args[offset], dateValue = decode(input?.[0]);
-        let time = !input || dateValue === "now" ? "current_timestamp" : `(${a[offset]})::timestamptz`;
+        let time = !input || dateValue === "now" ? "current_timestamp" : `omem_compat.time_input((${a[offset]})::text)`;
         for (let n = offset + 1; n < args.length; n++) {
           const mod = args[n].length === 1 ? decode(args[n][0]) : undefined;
           if (mod === "unixepoch" && n === offset + 1) time = `to_timestamp((${a[offset]})::double precision)`;
