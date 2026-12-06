@@ -132,7 +132,8 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
   });
   server.post("/api/items/:id/flow/stages/:stage/budget", async (req) => {
     const id = itemId(req, true), { stage } = req.params as { stage: string };
-    const patch = body(z.object({ budget: budgetSchema.optional(), escalate: z.object({ max: z.number().int().min(0).max(100) }).strict().optional() }).strict(), req.body);
+    const ai = z.union([z.string().trim().min(1).max(200), z.object({ profile: z.string().trim().min(1).max(200), model: z.string().trim().min(1).max(200).optional(), effort: z.string().trim().min(1).max(100).optional() }).strict()]);
+    const patch = body(z.object({ budget: budgetSchema.optional(), escalate: z.object({ max: z.number().int().min(0).max(100) }).strict().optional(), ai: ai.nullable().optional() }).strict(), req.body);
     return view(app, id, who(req), await updateStageBudget(app, id, stage, patch, who(req)));
   });
   server.post("/api/items/:id/flow/stages/:stage/record", async (req) => {
