@@ -1,6 +1,6 @@
 # PostgreSQL 同步驱动选型与实测
 
-2026-12-06。建议第 6 步采用 **`pg` + `synckit` 的工作线程桥接**，用 `pg-cursor` 保留分批迭代。先保持现有同步调用和单连接事务，再按实测热点改异步。小查询的线程桥接成本约 0.02 ms；远端往返和大结果复制才是主要限制。驱动接入预计 **6–10 个工程日**，正式初始化另留 **4–7 日**。
+2026-12-06 已选定 **pg + synckit** 的工作线程桥接，迭代用 **pg-cursor**。三个包只在选择 PostgreSQL 后安装。第一期独立传输与同步门面已实现，服务仍只使用 SQLite；使用与未覆盖边界见 [PostgreSQL 驱动第一期](postgres-driver.md)。下面保留原型对照，正式初始化预算另留 4–7 日。
 
 本文是选型材料，接续 [外部服务方案](external-services.md) 第 6、7 步。测量使用独立临时 PostgreSQL，没有接入应用执行路径。代码契约按 `2b278c80c` 的 `src/core/db.ts` 核对。
 
@@ -25,7 +25,7 @@
 
 ## 2. 测量方法与数字
 
-环境为 Linux x64、Node 24.18.1、PostgreSQL 16.16、Intel Xeon Platinum 8457C。共享机器可见 64 个逻辑 CPU；没有固定 CPU 或停止其他工作，尾部延迟会受调度影响。只用虚构数据，测试脚本、包、缓存、数据库和日志均在同一个系统临时目录，用后删除。
+环境为 Linux x64、Node 24.18.1、PostgreSQL 16.16。没有固定 CPU 或停止其他工作，尾部延迟会受调度影响。只用虚构数据，测试脚本、包、缓存、数据库和日志均在同一个系统临时目录，用后删除。
 
 临时库仅监听回环地址及权限 `0700` 的私有 Unix socket。`shared_buffers=8MB`、`max_connections=8`、`work_mem=1MB`、`max_wal_size=64MB`、`min_wal_size=32MB`；`fsync`、`synchronous_commit`、`full_page_writes` 保持开启。下面是 Unix socket 数据，不含 TCP、TLS、连接代理或跨区网络成本。
 
