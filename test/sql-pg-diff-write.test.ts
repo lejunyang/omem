@@ -80,6 +80,14 @@ describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实
     expect(results.filter(r=>r.phase==='call').map(r=>[r.category,r.sqliteError])).toEqual([['same','unique'],['same','not-null'],['same','check'],['same','foreign-key'],['same',undefined]]);
     expect(results.filter(r=>r.phase==='table').every(r=>r.category==='same')).toBe(true);
   });
+  it('REPLACE暂译更新时也只保留实际插入历史，不拿冲突目标行号覆盖',async()=>{
+    const results=await replay([
+      call("insert into kv(key,value) values('target','a')"),
+      call("insert into other(id) values(10)"),
+      call("insert or replace into kv(key,value) values('target','b')"),
+    ],'create table kv(key text primary key,value text);create table other(id integer primary key)');
+    expect(results.filter(r=>r.phase==='call')[2]).toMatchObject({category:'different',sqlite:{preview:[{changes:1,lastInsertRowid:2}]},postgres:{preview:[{changes:1,lastInsertRowid:10}]}});
+  });
   it('AUTOINCREMENT 空表水位导入，普通表错值和返回值可被真实比较捕获',async()=>{
     const results=await replay([call("insert into things(label) values('a') returning id,label",'all')],
       "create table things(id integer primary key autoincrement,label text not null)","insert into things values(9,'old');delete from things",
