@@ -7,7 +7,11 @@ updated: 2026-12-06
 
 ## 2026-12-06：PostgreSQL 的 80 个 AFTER 触发器
 
-从 `scripts/sql-pg-triggers.ts` 与 `scripts/sql-pg-triggers.sql` 读起：80 个 AFTER 行级触发器，同步列共用模板，其他函数集中维护 SQL 源。安装顺序为兼容函数、基线、触发器。`test/sql-pg-triggers.test.ts` 用 13 组 247 条夹具验主表/派生表、返回、回滚和递归；`scripts/sql-pg-trigger-audit.ts` 只在临时差分库记录实际执行及目标表。易变列改为契约比较，派生 identity 按自然键或事件次序对应；NULL 检索引用的主键差异单列。设计与逐列规则见 `docs/v2/sql-triggers-fts-plan.md`，前后范围与 SQL 判定见 `docs/v2/sql-pg-diff-report.md`。
+从 `scripts/sql-pg-triggers.ts` 与 `scripts/sql-pg-triggers.sql` 读起：80 个 AFTER 行级触发器，同步列共用模板，其他函数集中维护 SQL 源。安装顺序为兼容函数、基线、触发器。`test/sql-pg-triggers.test.ts` 用 13 组 247 条夹具验主表/派生表、返回、回滚和递归。
+
+易变列按契约比较，主表按结构主键配对，派生 identity 按自然键或事件次序对应；NULL 检索引用的主键差异单列。`scripts/sql-pg-trigger-audit.ts` 只在临时差分库记录实际执行及目标表。规则见 `docs/v2/sql-triggers-fts-plan.md`。
+
+28 文件 330 项通过；六批 258 段的范围内按序调用 33,768 → 33,919，不同 804 → 137，PG 错误 0。十张维护表 908 次进入段后比较。前后范围与逐 SQL 判定见 `docs/v2/sql-pg-diff-report.md`。
 
 
 ## 2026-12-06：豆包云端的确认不再因插件改字作废；L3 开关放进设置页

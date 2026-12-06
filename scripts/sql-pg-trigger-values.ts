@@ -10,15 +10,16 @@ export const TRIGGER_VALUE_RULES = [
 const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 export interface TriggerValueWindow { start: number; end: number }
 /** Canonicalize only verified nondeterminism; never omit columns. Raw reports retain values. */
-export function triggerValueComparison(expected: ValueRow[], actual: ValueRow[], columns: Set<string>, window: TriggerValueWindow, ordered: boolean, keys = new Map<string, string>()) {
+export function triggerValueComparison(expected: ValueRow[], actual: ValueRow[], columns: Set<string>, window: TriggerValueWindow, ordered: boolean, keys = new Map<string, string>(), primaryKey: string[] = []) {
   const errors: string[] = [];
   if (columns.has('sync_key') && expected.length === actual.length) {
-    for (const [n, row] of expected.entries()) {
-      const identity = row.id !== undefined && row.id !== null ? ['id'] : row.rowid !== undefined && row.rowid !== null ? ['rowid']
+    for (const row of expected) {
+      const identity = primaryKey.length && primaryKey.every(k => Object.hasOwn(row, k)) ? primaryKey
         : Object.keys(row).filter(k => !columns.has(k));
       const sameRecord = (r: ValueRow) => identity.every(k => compareRows([{v:row[k]}],[{v:r[k]}],true)!=='different');
       const peer = actual.find(r => sameRecord(r) && typeof row.sync_key === 'string' && keys.get(row.sync_key) === r.sync_key)
-        ?? actual.find(sameRecord) ?? actual[n];
+        ?? actual.find(sameRecord);
+      if (!peer) continue;
       const left = row.sync_key, right = peer.sync_key;
       if (typeof left === 'string' && typeof right === 'string' && /^[0-9a-f]{32}$/.test(left) && /^[0-9a-f]{32}$/.test(right)) {
         if (keys.has(left) && keys.get(left) !== right || [...keys].some(([k, v]) => k !== left && v === right)) errors.push('sync_key 对应关系变化或重复');

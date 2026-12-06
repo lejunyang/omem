@@ -3,6 +3,7 @@ import { tokenize, isCode, word, identifier } from '../src/core/sql-dialect/lexe
 /** Test-only instrumentation. Shipped SQL has no audit writes or settings. */
 export function instrumentTriggerSql(sql: string): string {
   const helper = `create table omem_compat.trigger_audit(call_id integer, name text, target text);
+create index trigger_audit_call on omem_compat.trigger_audit(call_id);
 create function omem_compat.record_trigger(name_arg text, target_arg text) returns void language sql as $$
   insert into omem_compat.trigger_audit values(nullif(current_setting('omem_compat.diff_call',true),'')::integer,name_arg,target_arg)
 $$;\n`;
