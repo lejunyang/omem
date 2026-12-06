@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：独立纯 SQL BM25 原型
+
+- **入口**：从 `src/search/postgres-bm25-text-index.ts` 与 `schema/postgres/text-index-bm25.sql` 读起；倒排表保存标题/正文词频，按 SQLite FTS5 公式打分，统计可查询现算或写入维护。
+- **一致性**：写入加入调用方事务，统计行锁保护词频、df 与文档长度；两种统计共 15 项夹具通过，包含完整过滤、回滚、批次重建与原始分数对照。
+- **范围**：仅供 BM25 测量，服务仍用 SQLite，原 PG 后端保持 ts_rank；公开数字与取舍见 `docs/v2/text-index-postgres-report.md` 文末。
+
 ## 2026-12-06：PostgreSQL 全文排序的测量
 
 - **测量入口**：从 `scripts/text-index-pg-token-audit.ts` 与 `scripts/eval-text-index-postgres.ts` 读起。三库核对200文档/100问；`--rank-sweep` 测11个表达式，`--token-audit` 加两个直接词位变体，`--vector` 走原融合，开关默认关闭。
