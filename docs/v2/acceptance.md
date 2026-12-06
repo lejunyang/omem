@@ -5145,3 +5145,13 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 重启接着走 | 走完一条后进程重启：启动时接着走剩下的，不从头来；跑完后再启动不会再跑 | test/cite-backfill.test.ts |
 | 报告和入口 | `GET /api/cite-anchors/backfill` 返回状态、各类计数、补回方式、补不回的列表和表里补建锚按来源的计数；`POST` 重新开始；两个接口只有本人能用 | test/cite-backfill.test.ts；权限在 `src/auth/routes.ts` 登记为 owner |
 
+## 引用锚：回答和事项时间线（第 5 期，2026-12-06，docs/v2/cite-anchors.md）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 回答存原文 | 回答引用代码时建 `msg:<id>` 锚并存被引的几行；本人的消息不建；代码改了以后锚为 `changed`，`GET /api/sources/:id?holder=msg:…` 的 `cite` 是记录类、带引用时的原文 | test/cite-answers.test.ts |
+| 读回答 | `read_conversation` 和 `read_source msg:` 在改了的引用后标“原件已改”，末尾提示用 `as_cited="msg:…"` 读；`read_source as_cited` 给出引用时的原文 | test/cite-answers.test.ts |
+| 时间线 | 事项时间线一条引用代码时按 `item-event:<sync_key>` 建锚（正文和 `source_refs` 都算），没引用的不建；前面插行后 `read_item` 给现在的行号、库里的正文不变；段落改了后那一条标“原件已改”、带 `asCited`，返回里有 `citeNote`；事项接口的时间线带 `syncKey` | test/cite-answers.test.ts |
+| 补建新种类 | 第 4 期跑完的补建记录（没有 `covered`）在启动时只把回答和时间线走一遍：报告的 `covered` 列全八类、`extended` 记下这两类，之前几类的报告保留，没锚的记忆不会被补；再启动不再跑 | test/cite-answers.test.ts |
+| 回答里的失效引用 | 回答引用的分支索引副本早已过期：从写这条回答的运行打印的 `read_source` 标题行和分支提交读回原文，建 `gone` 锚（`git-repair`），`as_cited` 能读到 | test/cite-answers.test.ts |
+| 网页 | 对话页的回答、事项详情时间线的正文和每条的引用链接打开抽屉时显示状态行；改了的引用默认显示引用时的内容，可切到现在 | 截图检查 1440 和 390 |

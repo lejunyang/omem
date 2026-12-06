@@ -90,7 +90,7 @@ defineExpose({ load });
         <div v-if="m.role === 'user'" class="msg user"><div class="bubble">{{ m.text }}</div></div>
         <div v-else class="msg bot">
           <RunActivity v-if="m.runId" :run-id="m.runId" :show-text="false" />
-          <Markdown :source="m.text" />
+          <Markdown :source="m.text" :holder="`msg:${m.id}`" />
           <AskCard v-for="a in suggestionsFor(m.runId)" :key="a.id" :ask="a" compact @answered="load" />
         </div>
       </template>

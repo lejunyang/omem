@@ -7,6 +7,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { CONVERSATION_TITLE_MAX, HttpError, json, newId, now, truncate, localStamp } from "../core/util.ts";
 import { recordCites } from "../sources/cites.ts";
+import { anchorAnswer } from "../sources/cite-anchors.ts";
 import { appendToSource } from "../sources/store.ts";
 import { clearPersonSessions } from "./person-sessions.ts";
 
@@ -409,6 +410,8 @@ export function addMessage(app: App, conversationId: string, role: "user" | "ass
     entity: { kind: "message", id }, fields: { metrics: { role }, content: { text } } }));
   // Which sources answers cite (a light ranking boost, sources/cites.ts).
   if (role === "assistant") recordCites(app, text, `msg:${id}`, "answer", runId);
+  // An answer is a record: its citations keep the passage as cited (sources/cite-anchors.ts).
+  if (role === "assistant") anchorAnswer(app, id, text);
   if (role === "assistant" && runId && !meta.command) noteReply(app, { runId, channel: "conversation", conversationId });
   run(
     app.db,
