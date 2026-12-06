@@ -171,3 +171,161 @@ env -u OMEM_SQL_DRIVER_DIR npx vitest run test/text-index-postgres.test.ts --max
 所有会话、运行和检索相关测试沿用假的 ACP、假客户端或测试桩，没有启动真实 Agent 或浏览器。按任务范围跑相关测试，没有跑全量测试。
 
 评测和建库按 200 行批次进行，总时长少于一小时。每个临时 PG 实例由 withPostgres 管理，finally 关闭驱动、停止集群并删除目录；测试断言目录消失。评测库、临时驱动和语料副本在附件交付后清理，保留逐问结果、夹具对照和验证报告作为交付产物。
+
+## 排序测量（2026-12-06）
+
+向量融合后的 nDCG@10 为 PG 83.94%、SQLite 86.48%，差 2.54 个百分点。单独全文的最佳 PG 排序仍是 `ts_rank(0)`，为 55.16%；归一化、覆盖密度和 C 库直接词位变体均未提高。
+
+本节使用 D 期同一份 T2Retrieval dev 公开子集：17,086 篇、400 问，数据抽样种子 7，候选预算 240。语料和问题 SHA-256 与上文一致。排序、分词和融合变体只通过评测脚本与加载钩子选择，服务仍由 `textIndex(app)` 使用 SQLite。
+
+### 词与词位
+
+`scripts/text-index-pg-token-audit.ts` 用种子 7 的 LCG/Fisher–Yates 从这份子集抽 200 篇文档、100 个问题。文档经 `terms`，问题经 `queryTerms`；比较预切词与 `to_tsvector('simple', 预切词.join(' '))`，逐词核对频次、位置和查询侧 `to_tsquery`。三库使用 PostgreSQL 16.16、UTF8 编码。继承环境的库实际是 `C.UTF-8`，另建 `C` 与 `C.UTF-8` 库对照。
+
+| 库 | lc_ctype / lc_collate | 文档词次数 | 丢掉 | 拆成多词 | 改写成另一词 | 多出词次数 | 词位不同的词条 | 查询词次数 | 查询丢掉 / 拆开或改写 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 继承环境 | C.UTF-8 / C.UTF-8 | 104,535 | 6 | 0 | 28 | 23 | 1,982 | 755 | 0 / 0 |
+| C | C / C | 104,535 | 0 | 0 | 0 | 0 | 0 | 755 | 0 / 0 |
+| C.UTF-8 | C.UTF-8 / C.UTF-8 | 104,535 | 6 | 0 | 28 | 23 | 1,982 | 755 | 0 / 0 |
+
+“词位不同的词条”按每篇文档内的不同词计数，比较完整位置数组；丢词会使后续词的位置一起前移。C.UTF-8 下的变化集中在 5 篇文档，34 次丢失或改写占文档词次数 0.033%。100 个问题的词、向量位置及查询词全部一致。这里的“多出词”是实际词向量中预切词集合没有的词，改写后的词若原文中已存在就不计为多出。
+
+中文双字在抽样中完整保留。变化主要来自应用 tokenizer 收进词里的带圈数字等编号符号。D 期使用 C 库，该样本在 C 下完全一致，因此这类解析差异多半解释不了 D 期全文精度差距。
+
+以下为 C.UTF-8 最常见的 20 个具体变化，计数都为 1；同频按词排序。完整逐篇结果含词、位置、查询表达式，保存在 `.scratch/pg-rank/tokens.json`。
+
+| 预切词 → PG 词 | 次数 |
+| --- | ---: |
+| ⑵蕲水 → 蕲水 | 1 |
+| ⑶短浸溪 → 短浸溪 | 1 |
+| ⑷潇潇 → 潇潇 | 1 |
+| ⑸无再少 → 无再少 | 1 |
+| ⑹白发 → 白发 | 1 |
+| ⑺唱黄鸡 → 唱黄鸡 | 1 |
+| ① → ∅ | 1 |
+| ①弹力的相互作用 → 弹力的相互作用 | 1 |
+| ①感染 → 感染 | 1 |
+| ①有一套明确的理论作指导 → 有一套明确的理论作指导 | 1 |
+| ①有一套系统的理论体系 → 有一套系统的理论体系 | 1 |
+| ①社会工作知识的客观性 → 社会工作知识的客观性 | 1 |
+| ①社会工作过程是对社会工作方法和技术的灵活运用 → 社会工作过程是对社会工作方法和技术的灵活运用 | 1 |
+| ② → ∅ | 1 |
+| ②势能 → 势能 | 1 |
+| ②有严密而科学的行为规则 → 有严密而科学的行为规则 | 1 |
+| ②社会工作方法的科学性 → 社会工作方法的科学性 | 1 |
+| ②社会工作需要细致地分析 → 社会工作需要细致地分析 | 1 |
+| ②被社会所认可 → 被社会所认可 | 1 |
+| ②非感染 → 非感染 | 1 |
+
+### 长度归一化与覆盖密度排序
+
+`ts_rank` / `ts_rank_cd` 使用相同权重、查询表达式、GIN 条件和业务主键同分排序。归一化 1 按 `1 + log(文档长度)` 除，2 按文档长度除，8 按不同词数除，32 为 `rank / (rank + 1)`。33、34 分别表示 1|32、2|32。
+
+| 方式 | nDCG@10 (%) | Recall@10 (%) | Recall@50 (%) | MRR@10 (%) | 平均查询 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SQLite BM25 原始全文 | 69.01 | 67.47 | 78.17 | 79.78 | 16.1 |
+| SQLite BM25 单路现有融合 | 69.01 | 67.47 | 78.17 | 79.78 | 37.4 |
+| ts_rank(0) | 55.16 | 53.82 | 67.43 | 70.68 | 65.2 |
+| ts_rank(1) | 53.20 | 51.83 | 67.23 | 69.03 | 60.0 |
+| ts_rank(2) | 29.21 | 31.80 | 56.15 | 42.36 | 59.6 |
+| ts_rank(8) | 23.15 | 27.51 | 53.70 | 32.45 | 58.8 |
+| ts_rank(32) | 55.16 | 53.82 | 67.43 | 70.68 | 60.3 |
+| ts_rank(33) | 53.20 | 51.83 | 67.23 | 69.03 | 60.5 |
+| ts_rank(34) | 29.21 | 31.80 | 56.15 | 42.36 | 61.4 |
+| ts_rank_cd(0) | 42.42 | 45.87 | 68.25 | 52.91 | 84.2 |
+| ts_rank_cd(1) | 46.90 | 49.43 | 69.63 | 59.07 | 83.3 |
+| ts_rank_cd(2) | 36.39 | 39.85 | 64.02 | 48.97 | 80.8 |
+| ts_rank_cd(34) | 36.39 | 39.85 | 64.02 | 48.97 | 81.0 |
+| ts_rank(0) 直接词位 | 55.16 | 53.82 | 67.43 | 70.68 | 93.9 |
+| ts_rank(32) 直接词位 | 55.16 | 53.82 | 67.43 | 70.68 | 65.6 |
+
+| PG 变体 | 完整匹配集合相同的问数 | 前 240 条成员相同的问数 |
+| --- | ---: | ---: |
+| ts_rank(0) | 400/400 | 400/400 |
+| ts_rank(1) | 400/400 | 71/400 |
+| ts_rank(2) | 400/400 | 70/400 |
+| ts_rank(8) | 400/400 | 70/400 |
+| ts_rank(32) | 400/400 | 400/400 |
+| ts_rank(33) | 400/400 | 71/400 |
+| ts_rank(34) | 400/400 | 70/400 |
+| ts_rank_cd(0) | 400/400 | 130/400 |
+| ts_rank_cd(1) | 400/400 | 70/400 |
+| ts_rank_cd(2) | 400/400 | 70/400 |
+| ts_rank_cd(34) | 400/400 | 70/400 |
+| ts_rank(0) 直接词位 | 400/400 | 400/400 |
+| ts_rank(32) 直接词位 | 400/400 | 400/400 |
+
+单独全文的最佳结果仍是 `ts_rank(0)`，归一化 32 与它同序、四项精度相同。归一化 1、2、8 的 nDCG@10 分别下降 1.96、25.96、32.01 个百分点；叠加 32 没有改变这个结论。`ts_rank_cd` 最好的归一化 1 为 46.90%，仍低 8.27 个百分点。这些变体都没有补回 SQLite 的 13.85 个百分点优势。
+
+候选集合分两个口径：GIN 的完整匹配集合，以及按各自分数截断的前 240 条。完整匹配集合按 id 排序后计算 SHA-256，逐问与归一化 0 对照；前 240 条仅比较成员，不比较顺序。归一化改变排序时，前 240 条的成员也会改变。这部分差异随实际排序一起计入指标。
+
+直接词位变体把预切词构造成带 A/D 权重、频次和位置的 tsvector 字面量，再 `cast(... as tsvector)`；查询沿用原来的 `to_tsquery`。没有采用 `array_to_tsvector`，因为它省去位置，无法同口径测 `ts_rank_cd`。两个变体均在与 D 期相同的 C 库跑，具体差异见表。
+
+### 全文与向量融合
+
+沿用 `search.ts` 的 RRF、材料权重与去重；全文权重显式设为 0.5，向量候选预算也为 240。关闭符号、插件和重排，每份材料只取一个片段。向量使用 BGE-small-zh-v1.5 的同版本 q8 ONNX，`bge-zh` 家族（问题前缀 + CLS 池化），写入与查询都走现有向量提供者和 int8 索引。
+
+| 全文 + 向量（全文权重 0.5） | nDCG@10 (%) | Recall@10 (%) | Recall@50 (%) | MRR@10 (%) | 平均查询 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SQLite BM25 | 86.48 | 85.35 | 95.24 | 93.41 | 94.3 |
+| PG ts_rank(0) 对照 | 83.94 | 83.66 | 94.83 | 92.37 | 183.2 |
+| PG 最佳 ts_rank(0) 复验 | 83.94 | 83.66 | 94.83 | 92.37 | 148.8 |
+
+最佳排序就是现状归一化 0，因此后两行是同一变体的两遍查询测量。与本轮 SQLite 的 nDCG@10 相差 **2.54 个百分点**。
+
+本轮从零构建 **17,086** 个文档向量，耗时 **1387.9 秒**（23.13 分钟），剩余未嵌入数为 0，构建错误为 0。模型 ONNX SHA-256 为 `15b717c382bcb518ba457b93ea6850ede7f4f1cd8937454aa06972366cd19bcc`。后端比较全部使用本轮相同向量与查询流程。
+
+### 建库、耗时和复现
+
+| 阶段 | 耗时 (s) |
+| --- | ---: |
+| SQLite 初次主表和全文写入 | 239.8 |
+| PG 主表复制 | 18.1 |
+| PG simple 词索引 | 37.5 |
+| PG 直接词位索引 | 56.4 |
+| 评测主脚本合计（含向量构建与全部查询） | 2560.7 |
+
+查询时间为同一环境的单次测量。评测进程限制两个 CPU 核心、降低调度优先级；PG 沿用 D 期 8 MB shared_buffers、1 MB work_mem 和关闭持久写盘的临时配置。耗时用于比较本轮变体，不作为生产吞吐结论。
+
+```bash
+node scripts/bench/fetch.ts t2retrieval
+node --input-type=module -e 'import { installDriver } from "./src/core/sql-driver/dependencies.ts"; installDriver(".scratch/pg-rank/driver", {osdk:false});'
+export OMEM_SQL_DRIVER_DIR="$PWD/.scratch/pg-rank/driver"
+mkdir -p .scratch/pg-rank/model/onnx
+python3 - <<'MODEL'
+import urllib.request, pathlib
+base = "https://huggingface.co/Xenova/bge-small-zh-v1.5/resolve/75c43b069aac4d136ba6bc1122f995fedcfd2781/"
+for f in ["config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "vocab.txt", "onnx/model_quantized.onnx"]:
+    urllib.request.urlretrieve(base + f, pathlib.Path(".scratch/pg-rank/model") / f)
+MODEL
+# 把 OMEM_PG_BIN 设为 PostgreSQL 16.16 工具目录，OMEM_SQL_DRIVER_DIR 设为按仓库锁安装的独立驱动目录。
+node scripts/text-index-pg-token-audit.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl .scratch/pg-rank/tokens.json
+node scripts/eval-text-index-postgres.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/pg-rank/eval --postgres --rank-sweep --token-audit .scratch/pg-rank/tokens.json --vector --model .scratch/pg-rank/model --output .scratch/pg-rank/results.json
+```
+
+`--rank-sweep` 默认关闭，关闭时仍执行 D 期原有预算测量。`--token-audit` 仅在核对结果有解析差异时加跑两个直接词位变体。`--vector` 在排序测量中按 16 篇一批补向量；模型不完整或构建失败时记录原因与剩余数量，继续交全文数字。离线模型目录包含配置、tokenizer 和 `onnx/model_quantized.onnx`，版本为 `Xenova/bge-small-zh-v1.5@75c43b069aac4d136ba6bc1122f995fedcfd2781`。
+
+排序测量有 50 分钟上限；向量阶段在主评测开始 30 分钟时截止，以留出排序测量时间。每个变体和建库批次都让出事件循环。临时 PG 由 `withPostgres` 的 finally 和信号处理停止并删除；结果 JSON 留在 `.scratch/`，语料评测库、模型副本和实验驱动在测量及检查结束后清理。主脚本用时 42.68 分钟，结束后 PostgreSQL 进程数和临时集群目录数均为 0。
+
+### 检查
+
+检查时设置 `OMEM_PG_BIN` 指向 PostgreSQL 16.16 工具目录，`OMEM_SQL_DRIVER_DIR` 指向 `.scratch/pg-rank/driver`。以下命令均通过：
+
+```bash
+npm run typecheck
+npx vitest run test/text-index*.test.ts test/sql-*.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2 --reporter=default --reporter=json --outputFile=.scratch/pg-rank/tests.json
+node scripts/sql-inventory.ts --check
+npm run build
+```
+
+相关回归 **34 文件 / 431 通过 / 0 失败 / 0 跳过**，418.64 秒；PG 后端原有 9 项与 SQLite 原有 4 项全部通过。最终词位核对单文件为 **3 通过 / 0 失败 / 0 跳过**；最终排序钩子与模型缺失回归为 **2 通过 / 0 失败 / 0 跳过**。SQL 清单为 5,612 个执行点（静态 4,964、动态 648、连接 4），未更新基线。类型检查与构建均通过。
+
+### 建议与待核对
+
+建议保留 **`ts_rank` 归一化 0**，向量开启时优先采用现有内置排序。开向量后与 SQLite 的 nDCG@10 差距为 2.54 个百分点，落在预先约定的 2–3 个百分点保留范围；32 没有精度收益，其他归一化和 `ts_rank_cd` 都更低。C 库的直接词位变体也没有收益，因此建议保留当前入库方式。
+
+判断标准是：融合后的 nDCG@10 差距在 2–3 个百分点以内，倾向保留内置排序；超过 3 个百分点，倾向应用层 BM25：托管库多半无法安装扩展，应用层方案更易部署。全文单路仍有 13.85 个百分点差距，关闭向量或对全文质量要求更高的场景仍值得评估 BM25。取舍由用户决定。
+
+四个问题均有实测结果。全量排序在与 D 期相同的 C 库进行；C.UTF-8 的核对为 200 篇文档和 100 问，没有测它的全量融合质量。数字对应本 T2 自然语言子集，精确代码标识符等其他语料尚需独立对照。
+
+历史 [evaluation.md](evaluation.md) 的 SQLite 融合为 86.61%，本轮为 86.48%。这 0.13 个百分点的历史变化还需逐项对照；本轮三个后端组合均使用相同代码、预算 240 和同一向量索引。
