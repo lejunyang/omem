@@ -27,7 +27,7 @@ export type StageControl = {
   gateLimit?: boolean; grantedGate?: boolean;
   runId?: string;
   whenYes?: boolean; whenAttempt?: number; whenNo?: boolean;
-  question?: "when" | "gate" | "owner" | "done" | "skip" | "refuse";
+  question?: "when" | "gate" | "owner" | "person" | "done" | "skip" | "refuse";
   confirmed?: boolean; reported?: boolean; feedback?: string;
   reminderAt?: string; reminders?: number;
   waitUntil?: string; tierFallback?: string[]; execution?: Execution; escalations?: number; escalated?: boolean;
@@ -48,10 +48,12 @@ export type StageRow = {
   itemId: string; id: string; state: StageState; attempt: number; enteredAt: string | null; doneAt: string | null;
   by: string | null; waitingOn: string | null; evidence: string[]; note: string; askId: string | null;
   since: string; control: StageControl; round: number;
+  /** The person the stage waits on now when it is a named person's to do or to let start (flows/people.ts). */
+  assignee: string | null;
 };
 export type ItemFlow = { itemId: string; id: string; definition: FlowDefinition; startedAt: string; endedAt: string | null; autoStreak: number; card: string | null; startedBy: string; round: number; roundStartedAt: string; roundClosedAt: string | null; nextRoundAt: string | null };
 type FlowDb = { item_id: string; flow_id: string; definition: string; started_at: string; ended_at: string | null; auto_streak: number; card: string | null; started_by: string; round: number; round_started_at: string; round_closed_at: string | null; next_round_at: string | null };
-type StageDb = { item_id: string; stage_id: string; state: StageState; attempt: number; entered_at: string | null; done_at: string | null; by: string | null; waiting_on: string | null; evidence: string; note: string; ask_id: string | null; since: string; control: string; round: number };
+type StageDb = { item_id: string; stage_id: string; state: StageState; attempt: number; entered_at: string | null; done_at: string | null; by: string | null; waiting_on: string | null; evidence: string; note: string; ask_id: string | null; since: string; control: string; round: number; assignee: string | null };
 export function itemFlow(app: App, itemId: string): ItemFlow | null {
   const f = one<FlowDb>(app.db, "select * from item_flows where item_id = ?", itemId);
   return f ? { itemId, id: f.flow_id, definition: json(f.definition, {} as FlowDefinition), startedAt: f.started_at, endedAt: f.ended_at, autoStreak: f.auto_streak, card: f.card, startedBy: f.started_by, round: f.round, roundStartedAt: f.round_started_at ?? f.started_at, roundClosedAt: f.round_closed_at, nextRoundAt: f.next_round_at } : null;
@@ -65,7 +67,7 @@ function readControl(raw: string): StageControl {
   }
   return control;
 }
-const stage = (s: StageDb): StageRow => ({ itemId: s.item_id, id: s.stage_id, state: s.state, attempt: s.attempt, enteredAt: s.entered_at, doneAt: s.done_at, by: s.by, waitingOn: s.waiting_on, evidence: json(s.evidence, []), note: s.note, askId: s.ask_id, since: s.since, control: readControl(s.control), round: s.round });
+const stage = (s: StageDb): StageRow => ({ itemId: s.item_id, id: s.stage_id, state: s.state, attempt: s.attempt, enteredAt: s.entered_at, doneAt: s.done_at, by: s.by, waitingOn: s.waiting_on, evidence: json(s.evidence, []), note: s.note, askId: s.ask_id, since: s.since, control: readControl(s.control), round: s.round, assignee: s.assignee ?? null });
 export const itemStages = (app: App, id: string) => all<StageDb>(app.db, "select * from item_stages where item_id = ?", id).map(stage);
 export function getStage(app: App, itemId: string, id: string) {
   const s = one<StageDb>(app.db, "select * from item_stages where item_id = ? and stage_id = ?", itemId, id);
@@ -86,9 +88,11 @@ export function changeStage(app: App, itemId: string, id: string, state: StageSt
   if (!f) throw new HttpError(404, "事项没有流程");
   const at = now();
   const changed = !prev || prev.state !== state;
-  const next: StageRow = { itemId, id, state, round: f.round, attempt: 0, enteredAt: null, doneAt: null, by: null, waitingOn: null, evidence: [], note: "", askId: null, since: at, control: {}, ...prev, ...patch };
+  const next: StageRow = { itemId, id, state, round: f.round, attempt: 0, enteredAt: null, doneAt: null, by: null, waitingOn: null, evidence: [], note: "", askId: null, since: at, control: {}, assignee: null, ...prev, ...patch };
   next.state = state;
   next.note = note;
+  // A person holds a stage only in the state it was handed to them in: any move takes it back unless it hands it on.
+  if (patch.assignee === undefined && changed) next.assignee = null;
   if (changed) {
     next.since = at;
     // The options of a block are answered by leaving it: a later block brings its own.
@@ -98,11 +102,11 @@ export function changeStage(app: App, itemId: string, id: string, state: StageSt
   const definition = f.definition.stages.find((s) => s.id === id);
   const name = definition?.name ?? id;
   atomic(app, () => {
-    run(app.db, `insert into item_stages(item_id,stage_id,state,attempt,entered_at,done_at,"by",waiting_on,evidence,note,ask_id,since,control,updated_at,round) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-      on conflict(item_id,stage_id) do update set state=excluded.state,attempt=excluded.attempt,entered_at=excluded.entered_at,done_at=excluded.done_at,"by"=excluded."by",waiting_on=excluded.waiting_on,evidence=excluded.evidence,note=excluded.note,ask_id=excluded.ask_id,since=excluded.since,control=excluded.control,updated_at=excluded.updated_at,round=excluded.round`,
-      itemId, id, state, next.attempt, next.enteredAt, next.doneAt, next.by, next.waitingOn, JSON.stringify(next.evidence), note, next.askId, next.since, JSON.stringify(next.control), at, next.round);
+    run(app.db, `insert into item_stages(item_id,stage_id,state,attempt,entered_at,done_at,"by",waiting_on,evidence,note,ask_id,since,control,updated_at,round,assignee) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      on conflict(item_id,stage_id) do update set state=excluded.state,attempt=excluded.attempt,entered_at=excluded.entered_at,done_at=excluded.done_at,"by"=excluded."by",waiting_on=excluded.waiting_on,evidence=excluded.evidence,note=excluded.note,ask_id=excluded.ask_id,since=excluded.since,control=excluded.control,updated_at=excluded.updated_at,round=excluded.round,assignee=excluded.assignee`,
+      itemId, id, state, next.attempt, next.enteredAt, next.doneAt, next.by, next.waitingOn, JSON.stringify(next.evidence), note, next.askId, next.since, JSON.stringify(next.control), at, next.round, next.assignee);
     run(app.db, "insert into item_stage_log(item_id,stage_id,at,from_state,to_state,actor,run_id,refs,note,round,waiting_on,event) values(?,?,?,?,?,?,?,?,?,?,?,?)", itemId, id, at, prev?.state ?? null, state, by.actor, by.runId ?? null, JSON.stringify(refs), note, f.round, next.waitingOn, event ?? null);
-    addItemEvent(app, itemId, "stage", truncate(`「${name}」${LABEL[state]}${note ? `：${note}` : ""}`.replace(/\s+/g, " "), 180), by.actor, refs, by.runId);
+    addItemEvent(app, itemId, "stage", truncate(`「${name}」${held(next) ? `等${next.waitingOn}${state === "gated" ? "确认" : "做"}` : LABEL[state]}${note ? `：${note}` : ""}`.replace(/\s+/g, " "), 180), by.actor, refs, by.runId);
     run(app.db, "update item_flows set updated_at=? where item_id=?", at, itemId);
     run(app.db, "update items set updated_at=? where id=?", at, itemId);
   });
@@ -122,9 +126,9 @@ export function changeStage(app: App, itemId: string, id: string, state: StageSt
     const wait = next.waitingOn ? waitText(next.waitingOn) : "";
     addChange(app, {
       itemId, type: "stage", origin: "flow", runId: by.runId ?? null, refs, source: `stage:${id}:${status}@${at}`,
-      summary: `「${name}」${turned}${status === "blocked" && wait ? `，${wait}` : ""}${by.actor === "owner" && status === "done" ? "（本人标的）" : ""}`,
+      summary: `「${name}」${status === "gated" && held(next) ? `等${next.waitingOn}确认开始` : turned}${status === "blocked" && wait ? `，${wait}` : ""}${by.actor === "owner" && status === "done" ? "（本人标的）" : ""}`,
       detail: note ? cardText(note, 2000) : null,
-      next: status === "waiting-owner" || status === "gated" || (status === "blocked" && ownerWait(next.waitingOn)) ? "在工作页上处理这一段" : null,
+      next: status === "waiting-owner" || status === "gated" && !held(next) || (status === "blocked" && ownerWait(next.waitingOn)) ? "在工作页上处理这一段" : null,
     });
   }
   // Starts, gates (they have their own question card) and the owner's own clicks say nothing new to the
@@ -144,6 +148,8 @@ export function changeStage(app: App, itemId: string, id: string, state: StageSt
   return next;
 }
 
+/** A stage a named person other than the item's owner holds now: it waits on them, not on the owner. */
+export const held = (s: Pick<StageRow, "assignee" | "waitingOn">) => !!s.assignee && !!s.waitingOn && !ownerWait(s.waitingOn);
 /** "等本人确认" and "本人确认" both read as one 等. */
 export const waitText = (w: string) => `等${w === "owner" ? "你" : w.replace(/^等+/, "")}`;
 /** A stage stuck on the owner: `owner`, or what an Agent wrote as “本人…” / “你…”. */
@@ -200,17 +206,21 @@ export function progress(app: App, id: string, lines: ProgressLine[], ownerWaiti
   // One stage: its note sits right under the bold line. Several: each under its own heading.
   const said = lines.length === 1 ? [lines[0].note ?? ""] : lines.filter((l) => l.note).map((l) => `**${l.head}**\n${l.note}`);
   // Every stage on its own numbered line with its state in words; the ones in motion are bold.
+  const rowOf = (stageId: string) => rows.find((r) => r.id === stageId);
+  const heldBy = (stageId: string) => { const r = rowOf(stageId); return r && held(r) ? r.waitingOn! : null; };
   const chain = f.definition.stages.map((d, i) => {
-    const st = stateOf(d.id), text = `${d.name}：${STATE_WORDS[st]}`;
+    const st = stateOf(d.id), who = heldBy(d.id);
+    const text = `${d.name}：${who ? `等${who}${st === "gated" ? "确认开始" : "做完"}` : STATE_WORDS[st]}`;
     return `${i + 1}. ${["blocked", "gated", "doing", "stale"].includes(st) ? `**${text}**` : text}`;
   }).join("\n");
   const waitingOwner = blocked.filter((d) => rows.find((r) => r.id === d.id)?.waitingOn === "owner");
   const next = f.endedAt ? [rows.every((s) => ["done", "skipped"].includes(s.state)) ? "流程走完了；事项要不要关由你定。" : "流程已停止。"] : [
     ...waitingOwner.map((d) => `「${d.name}」等你：在流程页写一句话让它重做，或直接标做完、跳过。`),
     ...blocked.filter((d) => !waitingOwner.includes(d)).map((d) => `「${d.name}」${waitText(rows.find((r) => r.id === d.id)?.waitingOn ?? "")}；有了以后流程接着走。`),
-    ...gated.map((d) => `「${d.name}」等你开始：在流程页点开始，或先别做。`),
+    ...gated.map((d) => heldBy(d.id) ? `「${d.name}」等${heldBy(d.id)}确认开始；你也可以在流程页替${heldBy(d.id)}点。` : `「${d.name}」等你开始：在流程页点开始，或先别做。`),
     ...doing.map((d) => {
       const s = rows.find((r) => r.id === d.id)!;
+      if (heldBy(d.id)) return `「${d.name}」等${heldBy(d.id)}做完，${heldBy(d.id)}说做完了流程接着走。`;
       if (s.waitingOn !== "owner") return `「${d.name}」在做，有结果再告诉你。`;
       return d.by === "owner" && !s.askId ? s.note : `「${d.name}」等你在流程页处理。`;
     }),

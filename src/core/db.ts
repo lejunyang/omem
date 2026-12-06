@@ -3201,6 +3201,10 @@ export const migrations: readonly string[] = [
   create index pair_doubles_merge on pair_doubles(merge_run_id);`,
   `alter table agent_hosts add column ai text;`,
   `alter table agent_hosts add column relay_hash text;`,
+  // Who a flow stage waits on now when it is a named person's (flows/people.ts): theirs to do (`by: person`)
+  // or to let start (`gate: person`). Their 等我的 and daily card read it by this index.
+  `alter table item_stages add column assignee text;
+  create index person_stages on item_stages(assignee);`,
 ];
 
 export type Db = DatabaseSync;

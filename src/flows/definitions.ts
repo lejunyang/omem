@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { one, run } from "../core/db.ts";
 import { flowSignals, stageRunners } from "../plugins/process-hooks.ts";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
+import { byPerson, checkFlowPeople, gatePerson, ITEM_OWNER } from "./people.ts";
 
 const providerId = z.string().regex(/^[a-z][a-z0-9-]*:[a-z][a-z0-9-]{0,47}$/);
 const providerParams = z.record(z.string(), z.unknown()).optional();
@@ -29,25 +30,29 @@ export const budgetSchema = z.object({ minutes: z.number().positive("分钟预�
 const clock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "时刻必须写成 HH:mm（00:00–23:59）");
 const weekdays = z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
 const objectName = z.union([z.enum(["code-work", "design"]), z.templateLiteral([z.string(), ":", z.string()], { error: "这种内置对象在后续阶段实现" })]);
+/** A person a stage names (flows/people.ts): omem user id, name, `owner`, or `item-owner`. */
+const personRef = z.object({ person: z.string({ error: "person 写 omem 用户的 id、名字、owner 或 item-owner" }).trim().min(1, "person 不能为空").max(100, "person 最长 100 字符") }).strict();
 const carrier = z.union([
   z.object({ runner: providerId, with: providerParams }).strict(),
   z.object({ run: z.object({ agent: slug.optional(), skill: slug.optional(), local: z.boolean().optional().describe("这一段需要本机工作区或本机命令") }).strict() }).strict(),
   z.object({ object: z.enum(["trials", "fixes"]), agent: slug.optional(), skill: slug.optional() }).strict(),
   z.object({ object: objectName }).strict(),
+  personRef,
   z.enum(["owner", "wait"]),
-], { error: "承担者只能是 run、object、owner 或 wait；person 和插件对象在后续阶段实现" });
+], { error: "承担者只能是 run、object、person、owner 或 wait；插件对象在后续阶段实现" });
+export const gateSchema = z.union([z.enum(["auto", "confirm"]), personRef], { error: "关卡只能是 auto、confirm 或 { person: <人> }" });
 export const stageFields = z.object({
   id: slug, name: text(200), note: text(1000).optional(), needs: z.array(slug).optional(), when: text(300).optional(), by: carrier,
   tools: z.array(z.string().refine((n) => TOOL_GROUPS.find((g) => g.id === "study")!.tools.includes(n), "阶段 tools 只允许 study 分组里的工具")).max(6).optional(),
   done: z.union([text(300), z.object({ signal: z.union([z.enum(["git.pushed", "git.merged"]), providerId]), with: providerParams }).strict(), z.object({ object: objectName, status: z.union([text(100), z.array(text(100)).min(1, "至少写一个状态")]) }).strict()], { error: "完成规则只能是 confirm、Git 信号、对象状态或一句话；其他规则在后续阶段实现" }).optional(),
-  gate: z.enum(["auto", "confirm"], { error: "关卡只能是 auto 或 confirm；指定 person 在后续阶段实现" }).default("auto"), fixed: z.boolean().default(false),
+  gate: gateSchema.default("auto"), fixed: z.boolean().default(false),
   confirm: z.literal("supervisor").optional(),
   ai: z.union([tierSchema, aiChoice]).optional(), at: clock.optional(),
   window: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/, "时间段必须写成 HH:mm-HH:mm").refine((s) => s.slice(0, 5) !== s.slice(6), "时间段的开始和结束不能相同").optional(),
   budget: budgetSchema.optional(), escalate: z.object({ to: tierSchema, max: z.number().int().min(0).max(100) }).strict().optional(),
   together: z.literal("push", { error: "together 只能写 push：同一次推送的几件事项一起做这一段" }).optional(),
 }).strict();
-const stageSchema = stageFields.refine((s) => !s.together || typeof s.by === "object" && "run" in s.by, { path: ["together"], message: "together 只用于由运行承担（by: { run: … }）的阶段" }).refine((s) => !(typeof s.done === "object" && "signal" in s.done) || s.by === "owner" || s.by === "wait", { path: ["done"], message: "Git 信号只允许用于 owner 或 wait 承担的阶段" });
+const stageSchema = stageFields.refine((s) => !s.together || typeof s.by === "object" && "run" in s.by, { path: ["together"], message: "together 只用于由运行承担（by: { run: … }）的阶段" }).refine((s) => !(typeof s.done === "object" && "signal" in s.done) || s.by === "owner" || s.by === "wait" || !!byPerson(s), { path: ["done"], message: "Git 信号只允许用于 person、owner 或 wait 承担的阶段" });
 export const flowSchema = z.object({
   id: slug, name: text(200), description: text(2000).optional(),
   for: z.object({ kinds: z.array(z.enum(["todo", "waiting", "watch", "decision"], { error: "事项类型只能是 todo / waiting / watch / decision" })).optional(), spaces: z.array(text(100)).optional() }).strict().optional(),
@@ -94,16 +99,23 @@ export function describeFlow(f: FlowDefinition) {
   const names = { mon: "一", tue: "二", wed: "三", thu: "四", fri: "五", sat: "六", sun: "日" };
   return `${r.every === "manual" ? "做完以后停着，你点了才开始下一轮" : r.every === "done" ? "做完以后开始下一轮，连续自动开始到上限先问你" : r.every === "day" ? "每天开始新的一轮，上一轮没做完就不开新的" : `每周${r.every.map((d) => names[d]).join("、周")}开始新的一轮，上一轮没做完就不开新的`}，从「${start}」起`;
 }
-/** A stage in the owner's words: who does it, how it starts, what ends it and when it is needed. The definitions page and the confirm card say the same thing. */
-export function describeStage(s: FlowStage) {
+/** A person ref as the definitions read it with no app at hand: the owner is “你”, the item's owner “事项主人”. */
+const plainPerson = (ref: string) => ref === ITEM_OWNER ? "事项主人" : ref === "owner" ? "你" : ref;
+/**
+ * A stage in the owner's words: who does it, how it starts, what ends it and when it is needed. The definitions page and the confirm card say the same thing.
+ * `person`: how a named person reads (flows/people.ts personLabel turns ids into names).
+ */
+export function describeStage(s: FlowStage, person: (ref: string) => string = plainPerson) {
   const fixes = typeof s.by === "object" && "object" in s.by && s.by.object === "fixes";
   const trials = typeof s.by === "object" && "object" in s.by && s.by.object === "trials";
   const object = typeof s.by === "object" && "object" in s.by ? objectWords(s.by.object) : null;
   const run = typeof s.by === "object" && "run" in s.by ? s.by.run : null;
+  const doer = byPerson(s), starter = gatePerson(s);
+  const who = doer ? person(doer) : "";
   return {
-    carrier: typeof s.by === "object" && "runner" in s.by ? `这个阶段会由插件 ${s.by.runner} 执行：${stageRunners.get(s.by.runner)?.def.describe ?? "运行器已停用"}` : fixes ? "逐条改缺陷，评审通过后重跑" : typeof s.by === "object" && "object" in s.by && s.by.object === "trials" ? "按确认的方向逐个去试" : s.by === "owner" ? "你来做" : s.by === "wait" ? "只等进展" : object ? `跟着${object}走` : `${!run?.agent || run.agent === "assistant" ? "助手来做" : `交给 ${run.agent}`}${run?.skill ? `，用技能 ${run.skill}` : ""}`,
-    gate: s.gate === "confirm" ? "开始前先问你" : ordinaryOwnerTurn(s) ? "轮到时记入事项进展" : s.by === "owner" ? "轮到就来找你" : s.by === "wait" ? "轮到就开始等" : "轮到就自己开始",
-    done: typeof s.done === "object" ? "signal" in s.done ? s.done.signal === "git.pushed" ? "改动推到远端就算做完（你也可以自己点做完）" : s.done.signal === "git.merged" ? "改动合进目标分支就算做完" : (flowSignals.get(s.done.signal)?.def.describe ?? "等的信号现在没人能判断") + "（你也可以自己点做完）" : `${objectWords(s.done.object)}到了 ${[s.done.status].flat().map((status) => statusWords(typeof s.done === "object" && "object" in s.done ? s.done.object : "", status)).join(" / ")} 算做完` : s.done === "confirm" ? "做完要你点头" : s.done ? bare(s.done) : fixes ? "改完并重跑或预算用满就算做完" : trials ? "队列做完或本轮预算用满就算做完" : object ? `${object}完成就算做完` : s.by === "owner" ? "助手核实完成后记下，不用回来点" : "交了结果就算做完",
+    carrier: typeof s.by === "object" && "runner" in s.by ? `这个阶段会由插件 ${s.by.runner} 执行：${stageRunners.get(s.by.runner)?.def.describe ?? "运行器已停用"}` : fixes ? "逐条改缺陷，评审通过后重跑" : typeof s.by === "object" && "object" in s.by && s.by.object === "trials" ? "按确认的方向逐个去试" : s.by === "owner" ? "你来做" : doer ? `${who}来做` : s.by === "wait" ? "只等进展" : object ? `跟着${object}走` : `${!run?.agent || run.agent === "assistant" ? "助手来做" : `交给 ${run.agent}`}${run?.skill ? `，用技能 ${run.skill}` : ""}`,
+    gate: starter ? `开始前先问${person(starter)}，${person(starter)}点了才开始` : s.gate === "confirm" ? "开始前先问你" : ordinaryOwnerTurn(s) ? "轮到时记入事项进展" : s.by === "owner" ? "轮到就来找你" : doer ? `轮到就发卡片给${who}` : s.by === "wait" ? "轮到就开始等" : "轮到就自己开始",
+    done: typeof s.done === "object" ? "signal" in s.done ? s.done.signal === "git.pushed" ? `改动推到远端就算做完（${doer ? `${who}或你` : "你"}也可以自己点做完）` : s.done.signal === "git.merged" ? "改动合进目标分支就算做完" : (flowSignals.get(s.done.signal)?.def.describe ?? "等的信号现在没人能判断") + `（${doer ? `${who}或你` : "你"}也可以自己点做完）` : `${objectWords(s.done.object)}到了 ${[s.done.status].flat().map((status) => statusWords(typeof s.done === "object" && "object" in s.done ? s.done.object : "", status)).join(" / ")} 算做完` : s.done === "confirm" ? doer ? `${who}说做完了还要你点头` : "做完要你点头" : s.done ? bare(s.done) : fixes ? "改完并重跑或预算用满就算做完" : trials ? "队列做完或本轮预算用满就算做完" : object ? `${object}完成就算做完` : s.by === "owner" ? "助手核实完成后记下，不用回来点" : doer ? `${who}说做完了就算做完` : "交了结果就算做完",
     when: s.when ? `只在需要时做：${bare(s.when)}` : "",
     ai: s.ai || s.escalate ? `${aiWords(s.ai)}${s.escalate ? `；拿不准时最多请${aiWords(s.escalate.to).replace(/^用/, "")}看 ${s.escalate.max} 次` : ""}` : "",
     time: [s.at ? `这一轮 ${s.at} 以后开始` : "", s.window ? `只在 ${s.window.replace("-", "–")} 之间开始` : ""].filter(Boolean).join("；"),
@@ -128,17 +140,20 @@ const summarizeAgent = (by: { agent?: string; skill?: string }) => ({
 });
 
 /** Typed summary for clients that do not interpret YAML or localized descriptions. */
-export function summarizeStage(s: FlowStage, stages: readonly FlowStage[] = []) {
+export function summarizeStage(s: FlowStage, stages: readonly FlowStage[] = [], person: (ref: string) => string = plainPerson) {
   const by = s.by;
   const carrier = by === "owner" ? { kind: "owner", name: "本人" } : by === "wait" ? { kind: "wait", name: "等待" }
     : "runner" in by ? { kind: "runner", ...runnerIdentity(by.runner), params: by.with ?? {} }
     : "run" in by ? summarizeAgent(by.run)
+    : "person" in by ? { kind: "person", id: by.person, name: person(by.person) }
     : { kind: "object", id: by.object, name: objectWords(by.object), ...(by.object === "trials" || by.object === "fixes" ? { run: summarizeAgent(studyStageCarrier(by, stages)) } : {}) };
   const done = typeof s.done === "object" ? "signal" in s.done
     ? { kind: "signal", ...signalIdentity(s.done.signal), params: s.done.with ?? {} }
     : { kind: "object", id: s.done.object, name: objectWords(s.done.object), statuses: [s.done.status].flat() }
-    : { kind: s.done === "confirm" ? "confirm" : s.done ? "instruction" : "default", name: describeStage(s).done, instruction: s.done ?? null };
-  return { id: s.id, name: s.name, carrier, done, time: { at: s.at ?? null, window: s.window ?? null, minutes: s.budget?.minutes ?? null } };
+    : { kind: s.done === "confirm" ? "confirm" : s.done ? "instruction" : "default", name: describeStage(s, person).done, instruction: s.done ?? null };
+  const starter = gatePerson(s);
+  const gate = starter ? { kind: "person", id: starter, name: person(starter) } : { kind: s.gate as "auto" | "confirm" };
+  return { id: s.id, name: s.name, carrier, gate, done, time: { at: s.at ?? null, window: s.window ?? null, minutes: s.budget?.minutes ?? null } };
 }
 
 export function parseFlow(raw: string, installed = true, previous?: FlowDefinition): FlowDefinition {
@@ -168,6 +183,8 @@ export function parseFlowForSave(app: App, raw: string) {
   const path = file(app, next.id);
   const previous = existsSync(path) ? parseFlow(readFileSync(path, "utf8"), false) : undefined;
   const parsed = parseFlow(raw, true, previous);
+  // The people it names exist and can use omem now; whether each reads an item is checked when it starts there.
+  checkFlowPeople(app, parsed.stages);
   for (const stage of parsed.stages) {
     const name = typeof stage.by === "object" && "run" in stage.by ? stage.by.run.agent : typeof stage.by === "object" && "agent" in stage.by ? stage.by.agent : undefined;
     const scope = policyScope(app, "flow-stage", name, name ? findAgentSpec(app, name) ?? undefined : undefined);
