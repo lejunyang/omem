@@ -9,6 +9,7 @@ import { releaseRun } from "./capacity.ts";
 import { withBot } from "../core/bot-context.ts";
 import { finishCodeAssistantTurn, trySettleCodeChain } from "./code-chain.ts";
 import { timed } from "../core/loop-monitor.ts";
+import { backupOnly } from "../core/node-mode.ts";
 import { recordRunStart } from "./run-scope.ts";
 import type { App } from "../core/app.ts";
 import { RETIRED_ROLES } from "../core/config.ts";
@@ -632,7 +633,8 @@ function claimRun(app: App, row: Row) {
 }
 
 function nextRunnable(app: App): Row | undefined {
-  const open = (["interactive", "background", "bulk"] as Cls[]).filter((c) => active[c] < limitOf(app, c));
+  // A backup-only instance (core/node-mode.ts) runs only what someone starts; background and bulk runs wait in the queue.
+  const open = ((backupOnly(app) ? ["interactive"] : ["interactive", "background", "bulk"]) as Cls[]).filter((c) => active[c] < limitOf(app, c));
   if (!open.length) return;
   const candidates = all<Row>(
     app.db,
