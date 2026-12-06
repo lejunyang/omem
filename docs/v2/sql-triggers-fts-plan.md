@@ -274,6 +274,8 @@ interface TextIndex {
 
 PostgreSQL 初版用 `to_tsvector('simple', terms.join(' '))`，不使用英语词干和停词表。标题/正文分别 setweight 后合并，用 GIN 筛选和 `ts_rank` 排序。ts_rank权重数组按接口的标题/正文比例归一化，4:1时A=1、D=0.25，不直接使用默认10:1。simple 仍会重新分词和折叠，Unicode 变音符与 unicode61 的行为需要专项夹具；要求完全保留词时应由词位清单构造 tsvector，转义单引号、反斜线和位置，不能直接拼不可信文本。
 
+纯 SQL BM25 独立原型使用倒排词频和总文档长度，按 SQLite FTS5 公式打分；统计支持查询现算和写入维护两种口径。实验 DDL 不并入基线，四类过滤和回滚复用 D 期夹具；选型以 [BM25 测量](text-index-postgres-report.md#bm25-测量2026-12-07) 的公开指标和写入成本为准。
+
 融合使用 `src/search/search.ts:486` 的 RRF：每个候选贡献 `weight / (K + rank + 1)`，不使用 BM25 原分数。因此不要求两家分数同尺度，但名次变化仍会影响 topN 候选与融合结果。MySQL FULLTEXT 的最短词长、停词和中文双字须先验证部署参数；不满足时允许外部索引插件，不在调用点加特判。
 
 ## 夹具实测
