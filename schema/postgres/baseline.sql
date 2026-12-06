@@ -1,5 +1,5 @@
 -- 由 node scripts/sql-pg-schema.ts 生成；不要手改。
--- SQLite 最终结构版本 259；PostgreSQL 16+。先安装 compat.sql。
+-- SQLite 最终结构版本 261；PostgreSQL 16+。先安装 compat.sql。
 begin;
 
 -- table: agent_hosts
@@ -1568,6 +1568,9 @@ CREATE INDEX progress_tokens on run_events(run_id,seq desc) where type='usage' a
 
 -- index: run_scope_key
 CREATE INDEX run_scope_key on run_scope(kind, key);
+
+-- index: runs_routine
+CREATE INDEX runs_routine on runs(user_id, created_at) where omem_compat.json_extract(input, '$.routine') is not null;
 
 -- index: runs_eval_conversation
 CREATE INDEX runs_eval_conversation on runs(omem_compat.json_extract(input, '$.conversationId'), created_at);
