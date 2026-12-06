@@ -5,6 +5,17 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：团队协作第 1 期，成员的助手由本人统一开启
+
+- **一处设置**：`members.assist`（`src/core/member-assist.ts`，设置 → 成员 最上面的“成员的助手”卡）是成员默认值加按人覆盖：例行推进、账号来源、每天最多几次、观察（只存着，第 2 期才用）、每天的事项卡和时间、流程回顾、推到飞书。旧的 `users.settings.lineRoutine` 和 `notify.itemPush.members` / `people` 迁进来，值保留；`notify.itemPush` 只剩本人自己那一个开关。接口 `GET` / `PUT /api/members/assist`、`GET /api/members/:id/assist`，都是本人的。
+- **成员自己只能关两项**：`users.settings.assist` 的 `push` / `today`（`GET` / `PUT /api/me/assist`，账号页“助手替我做的事”）。本人单独给他关掉的，他再打开返回 409。
+- **例行推进的账号来源**：`uses` 按顺序取第一个能用的——`own`（他自己的登录，或他自己授权过的豆包；只有这一种要沙箱）、`shared`（不按人登录的后端）、`owner`（借本人的，和成员对话借用的规则相同），默认 `own → shared`。运行输入的 `ownAccountOnly` 换成 `accountUses`，旧运行的 `true` 当作 `["own"]`；运行器只在这几种来源里选（`src/agents/member-run-ai.ts` 的 `routinePlan` / `routineMemberAccount`、`src/agents/accounts.ts` 的 `memberAccountUseOf`），一种都用不了就带着每种的原因失败。
+- **每人每天的上限**：`perDay`（默认 12）只数心跳自己排的那些（运行输入里带 `routine`，部分索引 `runs_routine`）：看线、下一步自动做、事项跟进、流程接手和核对、收尾。成员点“更新”“就这么做”用同样的顺序，不占上限。看线的每天上限（`listen-assist.ts` 的 `PER_DAY = 8`）从全员共用改成按人算。
+- **成员每天的事项卡**：`memberTodayDue`（`src/items/today.ts`）按各人的 `todayAt`（留空跟本人的 `notify.today.at`）发，绑了飞书由机器人私聊，没绑只留在工作页；各人的发送日记在 `today_card_day:<id>`、下一步卡记在 `line_next_card_at:<id>`。
+- **成员事项上的流程回顾**：`saveReview` 之后按 `flowReview` 给他一条通知（受他的推送开关管）。
+- **顺带修的三处**：线的关注记在事项主人名下（`listen.ts` 写 `user_id`，迁移把存量的成员线关注改过来；本人的关注页照样列出事情型关注）；看线上限按人；`lines.ts` 里两条“下一步做完了”的通知都受推送开关管。
+- 测试 `test/member-assist.test.ts`、`test/member-lines.test.ts`、`test/item-push.test.ts`、`test/web-settings2.test.ts`；方案和与方案的出入见 `docs/v2/team-work.md` 文末。
+
 ## 2026-12-06：PostgreSQL 全文排序的测量
 
 - **测量入口**：从 `scripts/text-index-pg-token-audit.ts` 与 `scripts/eval-text-index-postgres.ts` 读起。三库核对200文档/100问；`--rank-sweep` 测11个表达式，`--token-audit` 加两个直接词位变体，`--vector` 走原融合，开关默认关闭。
