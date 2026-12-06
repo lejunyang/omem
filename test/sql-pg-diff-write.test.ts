@@ -7,7 +7,7 @@ import { sqliteErrorKind, type SqlInvocation } from '../src/core/sql-record.ts';
 import { summarizeRows } from '../src/core/sql-values.ts';
 import { findPostgres, withPostgres, installSchema } from '../scripts/sql-pg-check.ts';
 import { inspectSchema } from '../scripts/sql-pg-schema.ts';
-import { diffWriteSegments, nextSqliteRowid, syncDefaultColumns, redactDiffResults, derivedTables } from '../scripts/sql-pg-diff.ts';
+import { diffWriteSegments, nextSqliteRowid, syncDefaultColumns, redactDiffResults, derivedTables, affectedTables } from '../scripts/sql-pg-diff.ts';
 import type { SqlSegment } from '../scripts/sql-pg-diff-capture.ts';
 function call(sql:string,method:SqlInvocation['method']='run',params:SqlInvocation['params']=[],error?:string):SqlInvocation {
   return {kind:'call',database:'fixture',sql,method,entry:method==='get'?'one':method==='iterate'?'iterate':method,params,frames:[],result:method==='run'?{changes:0}:summarizeRows([]),...(error?{error}:{})};
@@ -50,7 +50,7 @@ describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实
     ],'create table things(id integer primary key,label text not null)');
     expect(results.filter(r=>r.phase==='call').map(r=>r.category)).toEqual(['same','same','same']);
     expect(results.find(r=>r.phase==='table')?.category).toBe('same');
-    expect(results.find(r=>r.phase==='sequence')).toMatchObject({category:'different',sqlite:{preview:[{next:1}]},postgres:{preview:[{next:2}]}});
+    expect(results.find(r=>r.phase==='sequence')).toMatchObject({category:'known-unneeded',sqlite:{preview:[{next:1}]},postgres:{preview:[{next:2}]}});
   });
   const insertForms=[
     "insert into things(label) values('a')",
@@ -80,6 +80,14 @@ describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实
     expect(results.filter(r=>r.phase==='call').map(r=>[r.category,r.sqliteError])).toEqual([['same','unique'],['same','not-null'],['same','check'],['same','foreign-key'],['same',undefined]]);
     expect(results.filter(r=>r.phase==='table').every(r=>r.category==='same')).toBe(true);
   });
+  it('REPLACE暂译更新时也只保留实际插入历史，不拿冲突目标行号覆盖',async()=>{
+    const results=await replay([
+      call("insert into kv(key,value) values('target','a')"),
+      call("insert into other(id) values(10)"),
+      call("insert or replace into kv(key,value) values('target','b')"),
+    ],'create table kv(key text primary key,value text);create table other(id integer primary key)');
+    expect(results.filter(r=>r.phase==='call')[2]).toMatchObject({category:'different',sqlite:{preview:[{changes:1,lastInsertRowid:2}]},postgres:{preview:[{changes:1,lastInsertRowid:10}]}});
+  });
   it('AUTOINCREMENT 空表水位导入，普通表错值和返回值可被真实比较捕获',async()=>{
     const results=await replay([call("insert into things(label) values('a') returning id,label",'all')],
       "create table things(id integer primary key autoincrement,label text not null)","insert into things values(9,'old');delete from things",
@@ -94,16 +102,27 @@ describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实
     ],'create table things(id integer primary key,label text,data blob)');
     expect(results.every(r=>r.category==='same')).toBe(true);
   });
-  it('范围外写使当前段停止比较，下一段从快照恢复',async()=>{
+  it('范围外结构只影响对应表，其他写仍比较，下一段从快照恢复',async()=>{
     const results=await replay([call('create table extra(id integer)','exec'),call("insert into things values(1,'skipped')")],
       'create table things(id integer primary key,label text)','',undefined,[call("insert into things(label) values('next')")]);
-    expect(results.filter(r=>r.segment===0).every(r=>r.category==='out-of-scope')).toBe(true);
+    expect(results.find(r=>r.segment===0&&r.sql.startsWith('create'))?.category).toBe('out-of-scope');
+    expect(results.find(r=>r.segment===0&&r.sql.startsWith('insert'))?.category).toBe('same');
     expect(results.filter(r=>r.segment===1).every(r=>r.category==='same')).toBe(true);
   });
   it('事务中约束失败、回滚和下一段状态按各库真实语义比较',async()=>{
     const results=await replay([call('begin immediate','exec'),call("insert into things values(1,'a')"),call("insert into things values(1,'b')",'run',[],'unique'),call("update things set label='c' where id=1"),call('rollback','exec'),call("insert into things values(2,'d')")],"create table things(id integer primary key,label text)");
     expect(results.filter(r=>r.phase==='call')[3]).toMatchObject({category:'pg-error',postgresError:'sqlstate-25P02'});
     expect(results.find(r=>r.phase==='table')?.category).toBe('same');
+  });
+  it('COMMIT 在 PG 失败事务里实际回滚，命令标签单列 different',async()=>{
+    const results=await replay([call('begin','exec'),call("insert into things values(1,'a')"),call("insert into things values(1,'b')",'run',[],'unique'),call('commit','exec')],"create table things(id integer primary key,label text)");
+    expect(results.find(r=>r.sql==='commit')).toMatchObject({category:'different',reason:'COMMIT 实际回滚',sqlite:{preview:[{command:'COMMIT'}]},postgres:{preview:[{command:'ROLLBACK'}]}});
+  });
+  it('冲突忽略和 UPSERT 更新保留连接历史，零行也比较行号',async()=>{
+    const results=await replay([call("insert or ignore into things values(1,'first')"),call("insert into things values(9,'new')"),call("insert or ignore into things values(1,'ignored')"),call("insert into things values(1,'updated') on conflict(id) do update set label=excluded.label"),call('begin','exec'),call("insert into things values(10,'rolled back')"),call('rollback','exec'),call("insert or ignore into things values(1,'after rollback')")],"create table things(id integer primary key,label text)","insert into things values(1,'old')");
+    expect(results.filter(r=>r.phase==='call').every(r=>r.category==='same')).toBe(true);
+    expect(results.filter(r=>r.phase==='call')[0].postgres?.preview).toEqual([{changes:0,lastInsertRowid:0}]);
+    expect(results.filter(r=>r.phase==='call').at(-1)?.postgres?.preview).toEqual([{changes:0,lastInsertRowid:10}]);
   });
   it('段后比较包含外键级联影响的普通表，不扫描未碰过的表',async()=>{
     const results=await replay([call('delete from parents where id=1')],
@@ -112,6 +131,14 @@ describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实
     expect(results.filter(r=>r.phase==='table').map(r=>r.table).sort()).toEqual(['children','parents']);
     expect(results.filter(r=>r.phase==='table').every(r=>r.category==='same')).toBe(true);
   });
+});
+it('范围传播覆盖触发器级联和依赖视图，保留不相关表',()=>{
+  const db=openSqliteFile(':memory:');
+  try {
+    exec(db,'create table root(id integer primary key);create table child(id integer primary key,parent integer references root(id) on delete cascade);create table derived(id integer);create table untouched(id integer);create trigger mirror after insert on child begin insert into derived values(new.id);end;create view visible as select * from derived');
+    const names=affectedTables(inspectSchema(db),['root']);
+    expect([...names].sort()).toEqual(['child','derived','root','visible']);
+  }finally{db.close();}
 });
 it('约束类别使用扩展错误码，错误正文不会进入录制结果',()=>{
   const db=openSqliteFile(':memory:');

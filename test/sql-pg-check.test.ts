@@ -19,6 +19,12 @@ it("正式基线与完整迁移后的元数据逐字节一致（无需 PostgreSQ
   }
 }, 30000);
 describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` : ""}`, () => {
+  it("大文本管道跨块保留 UTF-8 多字节字符", async () => {
+    await withPostgres(tools!, async pg => {
+      const text = "中文𠀀".repeat(30000);
+      expect((await pg.psql("select repeat('中文𠀀',30000)", true)).stdout.trim()).toBe(text);
+    });
+  }, 30000);
   it("仓库基线从空库安装零报错，保留约束和 rowid 游标索引", async () => {
     await withPostgres(tools!, async pg => {
       await pg.psql(readFileSync(resolve("schema/postgres/compat.sql"), "utf8"), true);
