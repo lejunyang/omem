@@ -23,7 +23,7 @@ import { relayFailure } from "../core/ai-relay.ts";
 import { contextToolNames, mcpTools, toolContextForToken, revokeToolToken } from "./tools.ts";
 import { getRun, setRunOutput } from "./runs.ts";
 
-export type CloudTurn = { profileId: string; model?: string; effort?: string; sessionId: string; queryId: string; replyId?: string; done?: boolean };
+export type CloudTurn = { profileId: string; model?: string; effort?: string; sessionId: string; queryId: string; replyId?: string; deadline?: number; done?: boolean };
 export function pendingCloudTurn(app: App, runId: string, slot: string): CloudTurn | undefined {
   const saved = (getRun(app, runId).output.doubaoTurns as Record<string, CloudTurn> | undefined)?.[slot];
   return saved && !saved.done ? saved : undefined;
@@ -39,8 +39,8 @@ export async function runBackend(app: App, profile: AgentProfile, req: AgentRequ
         if (!["http", "cloud-cli"].includes(turn.capabilities.omemAccess)) return runOn(app, p, turn, events);
         const ctx = req.mcp && toolContextForToken(app, req.mcp.token);
         if (!ctx) throw new Error("缺少本轮的工具权限");
-        // Its tool access lives in this process (cloud-tools.ts): such a turn does not outlive a restart.
-        return cloudTurn(app, profile, ctx, { ...turn, hostSlot: undefined }, events, (request, watch) => runOn(app, p, request, watch));
+        // Cloud Git turns retain their grant hash and scope for this slot across a restart.
+        return cloudTurn(app, profile, ctx, turn, events, (request, watch) => runOn(app, p, request, watch));
       };
       if (!p.keyRelay) return run();
       // On an API key through omem's relay: the provider's own error, as the relay read it, says why the
