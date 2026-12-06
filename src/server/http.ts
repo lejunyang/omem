@@ -2101,7 +2101,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     // A readable excerpt per reference, only from spaces this reader may see.
     const allowed = spacesWithCapability(app, who(req), "sources.view");
     const excerpts: Record<string, { title: string; text: string }> = {};
-    for (const ref of item.sourceRefs) {
+    // The timeline entries' own references get one too: the page names their originals under each entry.
+    const events = itemEvents(app, id);
+    for (const ref of new Set([...item.sourceRefs, ...events.flatMap((e) => e.sourceRefs.filter((r) => r.startsWith("src:")))])) {
       const sourceId = /^src:([\w-]+)/.exec(ref)?.[1];
       if (sourceId && !(await sourceReadable(app, who(req), sourceId))) continue;
       const ex = refExcerpt(app, ref, 120, who(req));
@@ -2116,7 +2118,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const a = autoInfo(app, id);
     // One round of a 情境 (situations/instances.ts): the page says which and links to it.
     const situation = mine ? (await import("../situations/instances.ts")).instanceOfItem(app, who(req), id) : null;
-    return { can: { edit: itemAccess(app, who(req), item, "write"), operate: itemAccess(app, who(req), item, "operate") }, item, external, ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator), ...(a.follow ? { follow: a.follow } : {}) } } : {}), ...(situation ? { situation } : {}), events: itemEvents(app, id), excerpts, files, expiry: itemExpiry(app, item), materials: (await materialViews(app, id, who(req))).map(materialForPage(app, who(req))), places: mine ? itemPlaces(app, id, who(req)) : [], runs: itemRuns(app, id, who(req), !mine) };
+    return { can: { edit: itemAccess(app, who(req), item, "write"), operate: itemAccess(app, who(req), item, "operate") }, item, external, ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator), ...(a.follow ? { follow: a.follow } : {}) } } : {}), ...(situation ? { situation } : {}), events, excerpts, files, expiry: itemExpiry(app, item), materials: (await materialViews(app, id, who(req))).map(materialForPage(app, who(req))), places: mine ? itemPlaces(app, id, who(req)) : [], runs: itemRuns(app, id, who(req), !mine) };
   });
   // Requirement trees (items/requirements.ts, docs/v2/requirements.md): read by space, written as a
   // batch of operations by the owner (confirmed at once), split from an item by the req-splitter role.

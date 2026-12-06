@@ -5,6 +5,7 @@ import { all, one, run, withinTx } from "../core/db.ts";
 import { scopeFor } from "../core/users.ts";
 import { HttpError, json, newId, now } from "../core/util.ts";
 import { emitOmem } from "../rules/omem-events.ts";
+import { anchorItemEvent } from "../sources/cite-anchors.ts";
 import { noteAutoOutcome } from "./auto-cases.ts";
 
 /** `line`: a work line (items/lines.ts): what the owner is pushing on these weeks, with its work items hung under it. */
@@ -53,7 +54,9 @@ export type Item = {
   phaseSince: string | null;
   watchUntil: string | null;
 };
-export type ItemEvent = { id: number; itemId: string; at: string; kind: string; text: string; sourceRefs: string[]; actor: string };
+export type ItemEvent = { id: number; itemId: string; at: string; kind: string; text: string; sourceRefs: string[]; actor: string;
+  /** Its portable identity: the holder of its citations is `item-event:<syncKey>` (sources/cite-anchors.ts). */
+  syncKey: string };
 
 type Row = {
   id: string;
@@ -126,15 +129,15 @@ export function requireReadableItem(app: App, id: string, userId: string, spaces
 }
 
 export function itemEvents(app: App, id: string): ItemEvent[] {
-  return all<{ id: number; item_id: string; at: string; kind: string; text: string; source_refs: string; actor: string }>(
+  return all<{ id: number; item_id: string; at: string; kind: string; text: string; source_refs: string; actor: string; sync_key: string }>(
     app.db,
     "select * from item_events where item_id = ? order by id",
     id,
-  ).map((e) => ({ id: e.id, itemId: e.item_id, at: e.at, kind: e.kind, text: e.text, sourceRefs: json(e.source_refs, []), actor: e.actor }));
+  ).map((e) => ({ id: e.id, itemId: e.item_id, at: e.at, kind: e.kind, text: e.text, sourceRefs: json(e.source_refs, []), actor: e.actor, syncKey: e.sync_key }));
 }
 
 export function addItemEvent(app: App, itemId: string, kind: string, text: string, actor = "agent", sourceRefs: string[] = [], runId?: string) {
-  run(app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor,run_id) values(?,?,?,?,?,?,?)", itemId, now(), kind, text, JSON.stringify(sourceRefs), actor, runId ?? null);
+  anchorItemEvent(app, run(app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor,run_id) values(?,?,?,?,?,?,?)", itemId, now(), kind, text, JSON.stringify(sourceRefs), actor, runId ?? null).lastInsertRowid);
 }
 
 export type ItemInput = Partial<Omit<Item, "id" | "createdAt" | "updatedAt" | "closedAt" | "parentId" | "now" | "phase" | "phaseSince" | "watchUntil">> & { providerUrl?: string; note?: string; sourceRefsMode?: "merge" | "replace" | "remove"; expectedSourceRefs?: string[] };
