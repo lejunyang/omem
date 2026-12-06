@@ -17,7 +17,7 @@ updated: 2026-12-07
 - **每天的卡**（`today.ts` 的 `sharedPart`）：他跟进、别人是主人的线，`part_at` 晚于上张卡时列“共同的线里和你有关的”。
 - **工具与接口**：`line_people`（新分组 `lines`，主助手 `group:lines`，`skills/omem/references/items.md` 加“共同的线”一段）；`POST/PATCH/DELETE /api/work/:id/people`、`PUT /api/work/:id/owner`（本人）、`POST /api/line-joins/:id/undo`（`routes.ts` 已登记）。`roles/ingest.md` 加一条。
 - **网页**：`web/src/components/LinePeople.vue`（跟进的人、改角色和关注点、关通知、退出、设为主人、挂上来的事项和“不是同一件事”），`WorkDetail.vue` 的“人和群”和工作项，`WorkLine.vue` 的“共同的线 · N 人”和“你的部分”。
-- **没做**：成员新建关注时，群已有共同的线在读就提示改成跟进人（第 2 期的关注文件），接入点是 `sharedLinesReading(app, chatId)`。设计和差异在 `docs/v2/team-work.md` 文末“第 3b 期实现记录”。测试 `test/shared-lines.test.ts`。
+- **成员新建关注时的提示**（合并后补上）：`GET /api/listen/shared-lines?chats=…`（`items/shared-lines.ts` 的 `sharedLinesForChats`：读着这些群、他能跟进的共同的线，以及是否已在跟）；`ListenNewDialog.vue` 选好群后提示“加入这条线”（`POST /api/work/:id/people`），只提示不拦。设计和差异在 `docs/v2/team-work.md` 文末“第 3b 期实现记录”。
 
 ## 2026-12-07：团队协作第 2 期，成员能盯自己的群；同一个群只分诊一次
 

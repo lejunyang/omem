@@ -217,6 +217,15 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     return { chats: chats.map((c) => ({ id: c.id, name: c.name || c.id, via: "capture" as const })), skipped: null };
   });
 
+  // Before making a 关注 of these groups: the shared lines already reading them that the caller may follow
+  // instead (items/shared-lines.ts sharedLinesForChats; docs/v2/team-work.md 5.2).
+  server.get("/api/listen/shared-lines", async (req) => {
+    const userId = caller(req);
+    const { chats } = parse(z.object({ chats: z.string().max(8000).optional() }), req.query);
+    const { sharedLinesForChats } = await import("../items/shared-lines.ts");
+    return { lines: sharedLinesForChats(app, userId, (chats ?? "").split(",").map((c) => c.trim()).filter(Boolean)) };
+  });
+
   // A member's 关注, for the owner to read in 设置 → 成员 (never to change).
   server.get("/api/members/:id/listen", async (req) => {
     owner(req);
