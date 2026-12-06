@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-07
 ---
 
+## 2026-12-07：只做备份的设备
+
+- **设置**：`node.mode`（`full` / `backup`，不设即完整），设置 → 设备 → 这台的用途（`web/src/components/NodeModeSettings.vue`）。判定在 `src/core/node-mode.ts`（`backupOnly`、`scheduleHeld`、`BACKUP_SCHEDULES` 只有 `peer-backup`）。
+- **马上生效的**：`scheduler.ts` 的 `fire` 和 `catchUpSchedules` 跳过被挡住的定时任务，`nextRuns` 给它们空；`runs.ts` 的 `nextRunnable` 在仅备份时只开 interactive 一类，后台和批量的留在队列。
+- **重启生效的**：`main.ts` 的 `boot` 开完调度器、额度检查、名片和反向连接后直接返回，渠道、插件事件投递、调研轮询和各种定时检查都不开；`PUT /api/settings` 的 `restart` 多一项。测试 `test/node-mode.test.ts`。
+
 ## 2026-12-07：机器人代成员做和本人一样的拉人操作
 
 - **新功能项**：飞书连接多了“拉人进群”（`chat-invite`，`im:chat.members:write_only`），`larkCommandFeatures` 把 `im chat.members create` 归到它。
