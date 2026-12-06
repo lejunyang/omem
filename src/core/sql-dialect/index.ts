@@ -265,7 +265,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
           else if (!mod) time = `(${time} + (${a[n]})::interval)`;
           else fail("time-modifier", `${name} 的时间修饰符尚未覆盖：${mod}`);
         }
-        if (name === "julianday") out = `(extract(epoch from ${time}) / 86400.0 + 2440587.5)`;
+        if (name === "julianday") out = `((round(extract(epoch from ${time}) * 1000) + 210866760000000)::double precision / 86400000.0)`;
         else if (name === "unixepoch") out = `floor(extract(epoch from ${time}))::bigint`;
         else if (name === "datetime" || name === "date") out = `to_char(${time} at time zone 'UTC', '${name === "date" ? "YYYY-MM-DD" : "YYYY-MM-DD HH24:MI:SS"}')`;
         else {

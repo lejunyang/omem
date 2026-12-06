@@ -55,6 +55,7 @@ export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance)
       const file = join(dir, `batch-${batch++}.sql`); writeFileSync(file, sql);
       const child = spawn(tools.psql, ["-X", "--no-password", "-h", socket, "-U", "postgres", "-d", "postgres", "-q", "-A", "-t", "-v", `ON_ERROR_STOP=${strict ? 1 : 0}`, "-f", file], { env: { ...pgEnv, PGCLIENTENCODING: "UTF8", PSQL_PAGER: "", PGOPTIONS: `-c search_path=${namespace}` }, stdio: ["ignore", "pipe", "pipe"] });
       children.add(child); let stdout = "", stderr = "";
+      child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
       child.stdout.on("data", data => { stdout += data; }); child.stderr.on("data", data => { stderr += data; });
       child.on("error", reject);
       child.on("close", code => { children.delete(child); if (code) reject(new Error(`psql 退出 ${code}：${stderr}`)); else resolveResult({ stdout, stderr }); });
