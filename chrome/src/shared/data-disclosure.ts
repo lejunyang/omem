@@ -56,7 +56,7 @@ export const DISCLOSURE_GROUPS: DisclosureGroup[] = [
       // sidepanel/use-recording.ts → use-omem.ts importRecording() POST /api/remote/recordings/import
       { title: "录制", text: "录完交给 omem 时，操作步骤、请求和响应（遮住密钥）、每一步的截图。" },
       // sidepanel/DiagnosticPanel.vue → POST /api/clips
-      { title: "诊断", text: "点「存为原件」或「问 omem」时，这一页的报错、失败的请求，和你选了带上的截图。" },
+      { title: "诊断", text: "点「存为材料」或「问 omem」时，这一页的报错、失败的请求，和你选了带上的截图。" },
       // sidepanel/use-omem.ts startDemo / stopDemo：POST /api/demos、/api/demos/<id>/stop
       { title: "演示", text: "开始和结束演示；演示进行中你选的内容和录制。" },
       // background/mock-sync-service.ts create / update / remove / revert / decide / assist

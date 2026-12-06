@@ -839,7 +839,7 @@ describe("没有新发现的轮次", () => {
 });
 
 describe("研究记录随事项拉取", () => {
-  it("三表合并并更新，check 与 JSON 里的原件引用映射到本机", async () => {
+  it("三表合并并更新，check 与 JSON 里的材料引用映射到本机", async () => {
     const local = fixture(), remote = fixture();
     const a = appendToSource(local, { spaceId: "personal", kind: "chat", uri: "chat:study", title: "示例讨论", lines: ["共同消息", "本机消息"] });
     const b = appendToSource(remote, { spaceId: "personal", kind: "chat", uri: "chat:study", title: "示例讨论", lines: ["共同消息", "远端消息"] });

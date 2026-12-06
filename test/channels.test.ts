@@ -45,7 +45,7 @@ describe("OneBot channel", async () => {
     while (Date.now() < deadline && !sent.some((s) => s.params.user_id === 42)) await new Promise((r) => setTimeout(r, 200));
     const reply = sent.find((s) => s.params.user_id === 42)!;
     expect(reply.action).toBe("send_private_msg");
-    expect(reply.params.message).toMatch(/^tools=\d+; search=1\. 原件/);
+    expect(reply.params.message).toMatch(/^tools=\d+; search=1\. 材料/);
     expect(sent.some((s) => s.params.user_id === 13)).toBe(false);
     const chats = listSources(app, { spaceId: "personal", kind: "chat" }).sources;
     expect(chats.map((s) => s.uri)).toContain("onebot:group:7");

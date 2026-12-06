@@ -82,7 +82,7 @@ export async function updateFromTurn(ctx: ToolContext, a: z.infer<typeof updateS
       const fresh = requireInstance(ctx.app, i.userId, i.id);
       return update ? updateSituation(ctx.app, fresh, patch, runId) : fresh;
     });
-    await attachSituationChat(ctx.app, i, chat, runId).catch((error: Error) => { warning = `；群原件未挂到事项：${error.message}`; });
+    await attachSituationChat(ctx.app, i, chat, runId).catch((error: Error) => { warning = `；群材料未挂到事项：${error.message}`; });
   } else next = updateSituation(ctx.app, i, patch, runId);
   const bound = a.chat ? `已绑定这一次的群 ${a.chat}（未发消息）${warning}。` : "";
   const ids = watchOf(next.watch);

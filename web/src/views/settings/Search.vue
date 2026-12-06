@@ -146,7 +146,7 @@ function removeCompare(i: number) {
     <DistillLimitsSettings />
 
     <SetCard v-if="config.memory" id="set-memory-quality" title="记忆质量" :keys="['memory', 'notes']">
-      <template #help>新记忆写入前会先过一遍规则检查（免责式、超长（400 字以上）、转述原件、事件复述、无来源、重复），不合格的退回给模型并说明原因。之后由复核模型逐条保留、改写或撤回（每小时看一次，一个空间攒够一批或等满一段时间才复核，在“定时任务 → 复核新记忆”里改）；复核模型最好和写入的不是同一个，避免一个模型的习惯由它自己评判。结果在“记忆 → 质量”里按模型统计。</template>
+      <template #help>新记忆写入前会先过一遍规则检查（免责式、超长（400 字以上）、转述材料、事件复述、无来源、重复），不合格的退回给模型并说明原因。之后由复核模型逐条保留、改写或撤回（每小时看一次，一个空间攒够一批或等满一段时间才复核，在“定时任务 → 复核新记忆”里改）；复核模型最好和写入的不是同一个，避免一个模型的习惯由它自己评判。结果在“记忆 → 质量”里按模型统计。</template>
       <SetRow label="复核新记忆" hint="只有复核保留或本人写的经验、偏好才会放进每次运行的提示里">
         <UiCheckbox :model-value="config.memory.review.enabled" switch aria-label="复核新记忆" @change="(v) => saveReview({ enabled: v })" />
       </SetRow>
@@ -161,9 +161,9 @@ function removeCompare(i: number) {
         <template #hint><HelpText>复核过的记忆引用的代码或文档，被引的那段后来改了或删了，就再交给复核模型看一次：对照引用时的内容和现在的内容，保留、改写或撤回。最近 24 小时最多复核这么多条（0 是不复核），跟新记忆一起排。</HelpText></template>
         <input class="input set-num" type="number" min="0" max="200" aria-label="引用变了的记忆每天复核" :value="config.memory.review.citedPerDay ?? 20" @change="(e) => saveReview({ citedPerDay: intIn(e, 0, 200, 20) })" />
       </SetRow>
-      <SetRow label="复核原件标注">
-        <template #hint><HelpText>Agent 给原件加的标注先按一半的分量起作用；攒够一批（或等满一段时间，在“定时任务 → 复核原件标注”里改）由另一个模型对照原文和依据复核，保留的按八成分量起作用，撤回的不再起作用，拿不准的留给你；只有你自己确认的“有误”“不检索”才会把段落从检索结果里拿掉。复核用的模型在 Agent 页给 note-reviewer 选，最好和写标注的不是同一个。</HelpText></template>
-        <UiCheckbox :model-value="config.notes.review.enabled" switch aria-label="复核原件标注" @change="(v) => saveNoteReview({ enabled: v })" />
+      <SetRow label="复核材料标注">
+        <template #hint><HelpText>Agent 给材料加的标注先按一半的分量起作用；攒够一批（或等满一段时间，在“定时任务 → 复核材料标注”里改）由另一个模型对照原文和依据复核，保留的按八成分量起作用，撤回的不再起作用，拿不准的留给你；只有你自己确认的“有误”“不检索”才会把段落从检索结果里拿掉。复核用的模型在 Agent 页给 note-reviewer 选，最好和写标注的不是同一个。</HelpText></template>
+        <UiCheckbox :model-value="config.notes.review.enabled" switch aria-label="复核材料标注" @change="(v) => saveNoteReview({ enabled: v })" />
       </SetRow>
       <SetRow label="每批标注数" hint="1–100" :off="!config.notes.review.enabled">
         <input class="input set-num" type="number" min="1" max="100" aria-label="每批标注数" :value="config.notes.review.batch" @change="(e) => saveNoteReview({ batch: intIn(e, 1, 100, 20) })" />
@@ -186,9 +186,9 @@ function removeCompare(i: number) {
     </SetCard>
 
     <SetCard v-if="config.citations" id="set-citations" title="引用" :keys="['citations']">
-      <template #help>方案、评审意见和聊天整理结果里的引用，会记下被引的那一段；原件后来改了或删了，打开引用时仍能看到当时写的是什么。Wiki 页面和记忆只记段落的指纹，原件改了就排进复查。</template>
+      <template #help>方案、评审意见和聊天整理结果里的引用，会记下被引的那一段；材料后来改了或删了，打开引用时仍能看到当时写的是什么。Wiki 页面和记忆只记段落的指纹，材料改了就排进复查。</template>
       <SetRow label="代码引用怎么留" block>
-        <template #hint><HelpText>存原文：每处引用存下被引的那段代码（最多 8 KB），交办丢弃或工作分支压成一个提交后也能看到当时的代码。记 Git 引用：只记提交和路径，并在仓库里留一个引用防止那次提交被回收；对不上提交的（交办工作区里没提交的改动、换行不同）仍存原文。文档、网页等其他原件总是存原文。</HelpText></template>
+        <template #hint><HelpText>存原文：每处引用存下被引的那段代码（最多 8 KB），交办丢弃或工作分支压成一个提交后也能看到当时的代码。记 Git 引用：只记提交和路径，并在仓库里留一个引用防止那次提交被回收；对不上提交的（交办工作区里没提交的改动、换行不同）仍存原文。文档、网页等其他材料总是存原文。</HelpText></template>
         <UiSegmented :model-value="config.citations.codeSnapshot ?? 'text'" size="sm" aria-label="代码引用怎么留" :options="CODE_SNAPSHOT_OPTIONS" @change="saveCodeSnapshot" />
       </SetRow>
     </SetCard>

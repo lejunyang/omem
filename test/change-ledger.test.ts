@@ -59,7 +59,7 @@ describe("变化台账：一件事只记一次", () => {
     expect(rows(t.app, other.id)).toHaveLength(1);
   });
 
-  it("同一条消息在两份原件里是同一个键；文档的行挪了位置也认得出", () => {
+  it("同一条消息在两份材料里是同一个键；文档的行挪了位置也认得出", () => {
     const t = setup();
     const ref = t.say("小王：退款走原路", "om_same");
     const copy = appendToSource(t.app, { spaceId: "personal", kind: "chat", uri: "lark:oc_demo#copy", title: "退款群（另一份）", lines: ["别的", "小王：退款走原路"] });

@@ -157,7 +157,7 @@ const withHolder = (t: CitationTarget, holder: string): CitationTarget => (t.kin
 const title = computed(() => {
   const t = top.value;
   if (!t) return "";
-  if (t.kind === "source") return source.value?.source?.uri ?? t.uri ?? t.label ?? "原件";
+  if (t.kind === "source") return source.value?.source?.uri ?? t.uri ?? t.label ?? "材料";
   if (t.kind === "memory") return "记忆";
   if (t.kind === "message") return "对话消息";
   if (t.kind === "file") return t.path;
@@ -206,7 +206,7 @@ const title = computed(() => {
             <span class="spacer" />
             <button v-if="readsAsDocument(source.source) || source.source.kind === 'chat'" class="btn ghost sm" @click="raw = !raw">{{ raw ? (source.source.kind === "chat" ? "聊天视图" : "排版视图") : "原文行号" }}</button>
           </div>
-          <div v-if="source.source.deletedAt && !cite" class="err">这份原件已在 {{ fmtTime(source.source.deletedAt) }} 移除，引用的内容不再可用。</div>
+          <div v-if="source.source.deletedAt && !cite" class="err">这份材料已在 {{ fmtTime(source.source.deletedAt) }} 移除，引用的内容不再可用。</div>
           <template v-else>
             <button v-if="source.lineStart > 1" class="btn ghost sm more" @click="more('up')">向上展开</button>
             <ChatView v-if="asChat" :source-id="source.id" :text="source.text" :start="source.lineStart" :space="source.source.spaceId" :from="hl.from" :to="hl.to" />
@@ -218,23 +218,23 @@ const title = computed(() => {
             <CodeView v-else :text="source.text" :start="source.lineStart" :path="source.source.uri" :from="hl.from" :to="hl.to" wrap />
             <button v-if="source.lineEnd < source.source.lines" class="btn ghost sm more" @click="more('down')">向下展开</button>
             <div class="row actions">
-              <button class="btn sm" @click="openFull"><Icon name="external" :size="15" />打开完整原件</button>
+              <button class="btn sm" @click="openFull"><Icon name="external" :size="15" />打开完整材料</button>
             </div>
             <div v-if="source.citedBy?.length" class="cited">
-              <div class="section-title">引用这份原件的页面</div>
+              <div class="section-title">引用这份材料的页面</div>
               <a v-for="p in source.citedBy" :key="p.page_id" href="#" class="li" @click.prevent="openCitation({ kind: 'page', space: p.page_id.split('/')[0], slug: p.page_id.split('/').slice(1).join('/') })">{{ p.title }}</a>
             </div>
           </template>
         </template>
 
         <template v-else-if="source && showCited">
-          <div class="row actions"><button class="btn sm" @click="openFull"><Icon name="external" :size="15" />打开完整原件</button></div>
+          <div class="row actions"><button class="btn sm" @click="openFull"><Icon name="external" :size="15" />打开完整材料</button></div>
         </template>
 
         <template v-else-if="file">
           <div class="meta row wrap">
             <span class="badge">{{ file.space }}</span>
-            <span class="muted small">{{ { worktree: "评审 / 交办的工作区", branch: "分支上的版本", repo: "仓库当前检出", source: "已索引的原件" }[file.from] ?? file.from }} · {{ file.lines ? `共 ${file.lines.length} 行` : fileSize(file.size) }}</span>
+            <span class="muted small">{{ { worktree: "评审 / 交办的工作区", branch: "分支上的版本", repo: "仓库当前检出", source: "已索引的材料" }[file.from] ?? file.from }} · {{ file.lines ? `共 ${file.lines.length} 行` : fileSize(file.size) }}</span>
             <a v-if="file.binary" class="btn ghost sm" :href="fileRaw" :download="file.path.split('/').pop()"><Icon name="download" :size="13" />下载</a>
           </div>
           <img v-if="file.binary === 'image'" class="file-image" :src="fileRaw" :alt="file.path" />

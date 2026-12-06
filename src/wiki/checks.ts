@@ -109,22 +109,22 @@ export function citeIssues(app: App, spaceId: string, body: string): Issue[] {
     const ref = resolveSourceRef(app, spaceId, c.ref);
     const s = ref ? one<{ id: string; space_id: string; uri: string; title: string; hash: string; text: string; deleted_at: string | null }>(app.db, "select id, space_id, uri, title, hash, text, deleted_at from sources where id = ?", ref.id) : null;
     if (!s) {
-      out.push({ kind: "cite-missing", text: `找不到原件 src:${c.ref}：用 search / read_source 拿到原件 id 再引用` });
+      out.push({ kind: "cite-missing", text: `找不到材料 src:${c.ref}：用 search / read_source 拿到材料 id 再引用` });
       continue;
     }
     if (s.deleted_at) {
-      out.push({ kind: "cite-deleted", text: `原件 ${s.title}（src:${s.id}）已被删除：换成现有的依据或去掉这条引用` });
+      out.push({ kind: "cite-deleted", text: `材料 ${s.title}（src:${s.id}）已被删除：换成现有的依据或去掉这条引用` });
       continue;
     }
     const lines = s.text ? s.text.split("\n").length : 0;
     if (c.lineStart !== null && (c.lineStart < 1 || (c.lineEnd ?? c.lineStart) > lines || (c.lineEnd ?? c.lineStart) < c.lineStart))
-      out.push({ kind: "cite-range", text: `src:${s.id}#L${c.lineStart}-L${c.lineEnd} 超出原件范围：${s.title} 只有 ${lines} 行，用 read_source 重新确认行号` });
+      out.push({ kind: "cite-range", text: `src:${s.id}#L${c.lineStart}-L${c.lineEnd} 超出材料范围：${s.title} 只有 ${lines} 行，用 read_source 重新确认行号` });
     if (!shared || s.space_id === spaceId) continue;
     const from = findSpace(app, s.space_id);
     const why =
-      from?.kind === "personal" ? `在个人空间 ${s.space_id}，空间的其他读者打不开`
+      from?.kind === "personal" ? `在个人空间 ${s.space_id}，空间的其他用户打不开`
       : from?.kind === "worktree" ? `在交办的临时分支索引 ${s.space_id} 里，交办结束后会被清掉`
-      : pageReaders.some((u) => !can(app, u, "space.read", s.space_id)) ? `在空间 ${s.space_id}，这个空间有读者没有它的权限`
+      : pageReaders.some((u) => !can(app, u, "space.read", s.space_id)) ? `在空间 ${s.space_id}，这个空间有用户没有它的权限`
       : "";
     if (!why) continue;
     const alt = sameElsewhere(app, spaceId, s);
@@ -214,7 +214,7 @@ export function checkPageWrite(app: App, input: { spaceId: string; slug: string;
   if (code.unresolved.length) notes.push(`这些代码位置在索引里找不到对应的文件，核对时会再看：${code.unresolved.slice(0, 8).join("、")}`);
   const len = textLength(body);
   if (!isIndex(input.slug, input.kind) && len > HARD_LENGTH)
-    errors.push({ kind: "too-long", text: `正文约 ${len} 字，超过 ${HARD_LENGTH}：按读者的问题拆成几页（同目录下的新页面），这一页留开头的结论和到各页的链接` });
+    errors.push({ kind: "too-long", text: `正文约 ${len} 字，超过 ${HARD_LENGTH}：按用户的问题拆成几页（同目录下的新页面），这一页留开头的结论和到各页的链接` });
   else if (!isIndex(input.slug, input.kind) && len > SOFT_LENGTH) notes.push(`正文约 ${len} 字，偏长：核对时会看能不能拆`);
   const same = input.before === null ? sameTopicElsewhere(app, input.spaceId, input.title, input.readable) : [];
   if (same.length) notes.push(`相关空间已有同主题的页面：${same.map((p) => `[[${p.space}:${p.slug}|${p.title}]]`).join("、")}。两边讲的是同一件事就链接过去、只写本空间特有的部分；说法不一致的在页面里写清以哪边为准`);

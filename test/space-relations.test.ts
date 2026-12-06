@@ -91,7 +91,7 @@ describe("space relations", () => {
     const found = relationCandidates(app);
     const pay = found.find((c) => c.a === "checkout" && c.b === "pay-sdk");
     expect(pay?.signals.join()).toMatch(/依赖 pay-sdk 发布的 @acme\/pay-sdk/);
-    expect(found.find((c) => c.a === "personal" && c.b === "travel")?.signals.join()).toMatch(/引用 travel 的原件/);
+    expect(found.find((c) => c.a === "personal" && c.b === "travel")?.signals.join()).toMatch(/引用 travel 的材料/);
     expect(found.some((c) => c.a === "shop-api" && c.b === "shop-web")).toBe(false);
     unrelateSpaces(app, "checkout", "pay-sdk", "owner");
     expect(relationCandidates(app).some((c) => c.a === "checkout" && c.b === "pay-sdk")).toBe(false);

@@ -465,7 +465,7 @@ const lineSpec = (a: number, b: number) => (a === b ? `#L${a}` : `#L${a}-L${b}`)
 
 /**
  * A material's text as an agent reads it: citations of passages that moved point at their lines now;
- * those changed or gone are marked (原件已改 / 原件已删). The stored text is not changed.
+ * those changed or gone are marked (材料已改 / 材料已删). The stored text is not changed.
  * `footer`: say once how to read what was cited (when there is something kept to read).
  */
 export function citeText(app: App, holder: string | null | undefined, text: string, opts: { footer?: boolean } = {}): string {
@@ -484,14 +484,14 @@ export function citeText(app: App, holder: string | null | undefined, text: stri
       out += text.slice(last, c.at) + lineSpec(r.cur_start, r.cur_end);
       last = c.end;
     } else if (r.state === "changed" || r.state === "gone") {
-      out += text.slice(last, c.noteAt) + (r.state === "changed" ? "（原件已改）" : "（原件已删）");
+      out += text.slice(last, c.noteAt) + (r.state === "changed" ? "（材料已改）" : "（材料已删）");
       last = c.noteAt;
       flagged = true;
       kept ||= r.snapshot !== null || r.version !== null;
     }
   }
   out += text.slice(last);
-  if (flagged && kept && opts.footer !== false) out += `\n（标“原件已改 / 原件已删”的引用，引用时的内容用 read_source 读：source 填那个原件 id，as_cited="${holder}"）`;
+  if (flagged && kept && opts.footer !== false) out += `\n（标“材料已改 / 材料已删”的引用，引用时的内容用 read_source 读：source 填那个材料 id，as_cited="${holder}"）`;
   return out;
 }
 
@@ -537,9 +537,9 @@ export function citeChanges(app: App, holder: string): CiteChange[] {
 export function citeChangesText(changes: CiteChange[], indent = ""): string {
   return changes.map((c) => {
     const at = `src:${c.sourceId}${lineSpec(c.lines[0], c.lines[1])}`;
-    const head = `${indent}- ${at}${c.uri ? `（${c.uri}）` : ""}：${c.state === "gone" ? "原件已删" : "被引的段落改了"}`;
+    const head = `${indent}- ${at}${c.uri ? `（${c.uri}）` : ""}：${c.state === "gone" ? "材料已删" : "被引的段落改了"}`;
     const cited = `${indent}  引用时${c.partial ? "（开头一段）" : ""}：${clip(c.cited).replace(/\n/g, `\n${indent}    `)}`;
-    const cur = c.state === "gone" ? "" : c.now === null ? `${indent}  现在：原件已不到这几行` : `${indent}  现在这几行：${clip(c.now).replace(/\n/g, `\n${indent}    `)}`;
+    const cur = c.state === "gone" ? "" : c.now === null ? `${indent}  现在：材料已不到这几行` : `${indent}  现在这几行：${clip(c.now).replace(/\n/g, `\n${indent}    `)}`;
     return [head, cited, cur].filter(Boolean).join("\n");
   }).join("\n");
 }

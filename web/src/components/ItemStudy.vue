@@ -349,7 +349,7 @@ const trialMeta = (t: StudyTrial) => [trialWord(t), t.peer ? `在 ${t.peer} 上`
             <div v-if="t.findings.length" class="muted">它觉得可能是问题的：{{ t.findings.map((x) => `${kindWords[x.kind] ?? x.kind}「${x.title}」`).join("、") }}</div>
             <div v-if="t.env || shas(t)" class="muted">{{ [t.env ? `在哪跑：${t.env}` : "", t.peer ? `派给了设备 ${t.peer}${t.peerRunId ? `（那边的运行 ${t.peerRunId}）` : ""}` : "", shas(t) ? `提交 ${shas(t)}` : ""].filter(Boolean).join(" · ") }}</div>
             <div class="links">
-              <template v-for="(r, i) in t.evidence.filter((x) => x.startsWith('src:'))" :key="r"><a href="#" :title="r" @click.prevent="refAction(r)?.()">原件 {{ i + 1 }}</a></template>
+              <template v-for="(r, i) in t.evidence.filter((x) => x.startsWith('src:'))" :key="r"><a href="#" :title="r" @click.prevent="refAction(r)?.()">材料 {{ i + 1 }}</a></template>
               <a v-if="t.runId" :href="`#/runs/${t.runId}`">看这次运行</a>
               <span class="muted">{{ fmtTime(t.updatedAt) }}</span>
             </div>

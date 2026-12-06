@@ -39,7 +39,7 @@ async function collector(status = 200) {
   return { requests, url: `http://127.0.0.1:${address.port}`, close: () => new Promise<void>((resolve, reject) => server.close(e => e ? reject(e) : resolve())) };
 }
 it("loads enabled by default with meta-only declarations but does nothing while its grant is closed", async () => {
-  expect(getPlugin(id)).toMatchObject({ enabled: true, source: "builtin", manifest: { name: "运行数据导出", permissions: { telemetry: { level: "meta", members: false, content: [], sendsTo: ["setting:url"] } } } });
+  expect(getPlugin(id)).toMatchObject({ enabled: true, source: "builtin", manifest: { name: "运行数据上报", permissions: { telemetry: { level: "meta", members: false, content: [], sendsTo: ["setting:url"] } } } });
   const fetchSpy = vi.spyOn(globalThis, "fetch"), timer = vi.spyOn(globalThis, "setTimeout");
   emitTelemetry(app, "error.host", { fields: { metrics: { code: "fixture" } } });
   emitTelemetry(app, "tool.called", { fields: { metrics: { ms: 1 } } });

@@ -85,7 +85,7 @@ async function assign(space: string) {
   const ids = [...picked.value];
   if (!ids.length || !space) return;
   const keep = data.value?.undecided.every((u) => !ids.includes(u.id) || u.space === space);
-  if (!(await confirmDialog(keep ? `把选中的 ${ids.length} 份留在个人空间？` : `把选中的 ${ids.length} 份放到「${name(space)}」？`, { message: "原件 ID 和已有引用不变；之后不再自动移动这些材料。", okText: keep ? "留下" : "移过去" }))) return;
+  if (!(await confirmDialog(keep ? `把选中的 ${ids.length} 份留在个人空间？` : `把选中的 ${ids.length} 份放到「${name(space)}」？`, { message: "材料 ID 和已有引用不变；之后不再自动移动这些材料。", okText: keep ? "留下" : "移过去" }))) return;
   busy.value = true;
   try {
     const r = await post<{ ok: boolean; error?: string }[]>("/api/archive/homing/assign", { ids, space });
@@ -112,7 +112,7 @@ async function rejudge() {
   busy.value = true;
   try {
     const r = await post<{ queued: number; found: number }>(`/api/spaces/${encodeURIComponent(reachSpace.value)}/citation-reach/recheck`, {});
-    toast(r.queued ? `${r.queued} 份排进了重新判断，最先处理（今晚或点“现在检查”）` : "没有可以重新判断的个人空间原件", "ok");
+    toast(r.queued ? `${r.queued} 份排进了重新判断，最先处理（今晚或点“现在检查”）` : "没有可以重新判断的个人空间材料", "ok");
     await load();
   } catch (e) { toast((e as Error).message, "error"); }
   finally { busy.value = false; }
@@ -168,19 +168,19 @@ async function rejudge() {
         </div>
       </template>
 
-      <h3>页面引用的原件，读者打不开</h3>
+      <h3>页面引用的材料，用户打不开</h3>
       <div class="row wrap">
         <UiSelect v-model="reachSpace" :options="spaceOptions" width="min(100%, 320px)" aria-label="检查哪个空间" @update:model-value="checkReach" />
         <button class="btn sm" :disabled="busy || !reach?.entries.some(e => e.rejudgeable)" title="在个人空间的那些排到最前，交给 AI 重新判断" @click="rejudge">送去重新判断</button>
       </div>
       <Skeleton v-if="reachSpace && !reach" :rows="3" />
       <template v-else-if="reach">
-        <p class="muted small">这个空间有 {{ reach.readers.length }} 位读者，页面引用了 {{ reach.citedSources }} 份原件<template v-if="reach.readers.length <= 1">；只有本人能读时不会报读不到</template>。</p>
-        <p v-if="!reach.entries.length" class="muted small">读者都能打开。</p>
+        <p class="muted small">这个空间有 {{ reach.readers.length }} 位用户，页面引用了 {{ reach.citedSources }} 份材料<template v-if="reach.readers.length <= 1">；只有本人能读时不会报读不到</template>。</p>
+        <p v-if="!reach.entries.length" class="muted small">用户都能打开。</p>
         <div v-for="e in reach.entries" :key="e.sourceId" class="line">
           <div class="grow">
-            <router-link :to="`/sources/${e.sourceId}`">{{ e.title || '（你无权查看的原件）' }}</router-link>
-            <p class="small muted">在 {{ name(e.space) }} · {{ e.blocked.length }} 位读者打不开<template v-if="e.unknown.length">，{{ e.unknown.length }} 位要按飞书权限确认</template></p>
+            <router-link :to="`/sources/${e.sourceId}`">{{ e.title || '（你无权查看的材料）' }}</router-link>
+            <p class="small muted">在 {{ name(e.space) }} · {{ e.blocked.length }} 位用户打不开<template v-if="e.unknown.length">，{{ e.unknown.length }} 位要按飞书权限确认</template></p>
             <p class="small">引用它的页面：{{ e.pages.map(p => p.title).join('、') }}</p>
           </div>
         </div>

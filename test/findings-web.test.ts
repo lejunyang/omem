@@ -10,7 +10,7 @@ describe("web/src/lib/findings", () => {
   });
 
   it("puts the cited lines right after the sentence, as citations", () => {
-    expect(withRefs("阿青定下了口径", ["src:s1#L3-L3", "src:s1#L5-L6"])).toBe("阿青定下了口径 [原件 1](src:s1#L3-L3) [原件 2](src:s1#L5-L6)");
+    expect(withRefs("阿青定下了口径", ["src:s1#L3-L3", "src:s1#L5-L6"])).toBe("阿青定下了口径 [材料 1](src:s1#L3-L3) [材料 2](src:s1#L5-L6)");
     expect(withRefs("没有引用", [])).toBe("没有引用");
   });
 

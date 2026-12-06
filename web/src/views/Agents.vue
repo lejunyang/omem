@@ -731,7 +731,7 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
             <div class="field">
               <span>omem 工具</span>
               <ToolPicker v-model="formTools" :tools="options.tools" :groups="options.toolGroups" />
-              <small class="muted">不选时用默认的只读工具（{{ options.defaultTools.length }} 个：检索、读原件、读记忆和会话等）</small>
+              <small class="muted">不选时用默认的只读工具（{{ options.defaultTools.length }} 个：检索、读材料、读记忆和会话等）</small>
             </div>
             <div class="field">
               <span>还能读的空间</span>

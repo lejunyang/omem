@@ -386,7 +386,7 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
       saveGateChecks(app,"inspect",[]);
     }
   });
-  it("补录的跨空间引用只留在事项上，检查只收到同空间原件", async () => {
+  it("补录的跨空间引用只留在事项上，检查只收到同空间材料", async () => {
     createSpace(app,{id:"other",name:"项目 B"});
     const refs = ["personal","other"].map(spaceId => {
       const source = upsertSource(app,{spaceId,kind:"note",title:"检查材料",uri:"note:proof",text:"原始依据"});
@@ -400,7 +400,7 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
     expect(JSON.parse(stage.gateReview!.failed[0].reason)).toEqual([{text:refs[0]}]);
     saveGateChecks(app,"inspect",[]);
   });
-  it("结构化站内链接解码后只向检查交付同空间且可读的原件", async () => {
+  it("结构化站内链接解码后只向检查交付同空间且可读的材料", async () => {
     createSpace(app,{id:"proofs",name:"其他材料"});
     const [local,other] = ["personal","proofs"].map(spaceId =>
       upsertSource(app,{spaceId,kind:"note",title:"核对材料",uri:"note:link",text:"依据"}).id);
@@ -416,17 +416,17 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
       }
     } finally { await server.close(); }
     const evidence = [
-      {text:"可见原件",link:"#/%73ources/" + encoded(local) + "?from=2&to=3"},
-      {text:"其他原件",link:"#/sources/" + encoded(other) + "#L2"},
+      {text:"可见材料",link:"#/%73ources/" + encoded(local) + "?from=2&to=3"},
+      {text:"其他材料",link:"#/sources/" + encoded(other) + "#L2"},
       {text:"其他空间",link:"https://example.org/#/Sources/" + encoded(other)},
       {text:"公开说明",link:"https://example.org/check"},
       {text:"本空间原文行",link:sourceUrl(local)},
       {text:"其他空间原文行",link:sourceUrl(other)},
-      {text:"其他空间原件注释",link:"https://reader.example.org/app/api/sources/" + encoded(other) + "/notes"},
+      {text:"其他空间材料注释",link:"https://reader.example.org/app/api/sources/" + encoded(other) + "/notes"},
       {text:"其他空间原文附本空间锚点",link:"https://reader.example.org/api/sources/" + other + "#/sources/" + local},
       {text:"第三方资料",link:"https://example.org/api/sources/sample"},
       {text:"文字里的原文链接 https://reader.example.org/api/sources/" + encoded(other) + "?from=4"},
-      {text:"按原件 ID 定位",link:app.baseUrl + "/api/lookup?id=" + encodeURIComponent("src:" + other + "#L1")},
+      {text:"按材料 ID 定位",link:app.baseUrl + "/api/lookup?id=" + encodeURIComponent("src:" + other + "#L1")},
     ];
     const item = await begin([job()]);
     saveGateChecks(app,"inspect",[{id:"stagekit:refs",mandatory:true}]);
@@ -458,7 +458,7 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
         expect(response.statusCode).toBe(200);
         expect(response.json().source?.id ?? response.json().id).toBe(target);
       }
-      const evidence = refs.map(({ path }) => ({ text: "原件", link: app.baseUrl + path }));
+      const evidence = refs.map(({ path }) => ({ text: "材料", link: app.baseUrl + path }));
       evidence.push({ text: "合并前的引用", link: "src:" + localAlias + "#L1" },
         { text: "归档前的引用", link: "#/sources/" + otherAlias });
       const item = await begin([job()]);

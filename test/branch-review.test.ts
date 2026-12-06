@@ -109,7 +109,7 @@ describe("branches of a repository space", () => {
     sweepWorktreeSpaces(app);
     expect(branchIndexes(app, "shop-api").map((s) => s.settings.branch)).toEqual(["feature/refund"]);
     // Never merged: its copies are gone, ids and all.
-    expect(() => getSource(app, oldId)).toThrow(/原件不存在/);
+    expect(() => getSource(app, oldId)).toThrow(/材料不存在/);
   });
 
   it("once a branch is merged into its base, citations of its copies resolve to the repository's files", async () => {

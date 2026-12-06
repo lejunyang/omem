@@ -854,12 +854,12 @@ function readOnce(ctx: RunContext, input: IngestInput): IngestInput {
   const said: string[] = [];
   for (const id of input.sourceIds ?? []) {
     let plan: CopyPlan | null = null;
-    try { plan = planCopyRead(app, id, starts[id] ?? 1, ctx.run.id); } catch (e) { ctx.event("status", { text: `原件 ${id} 没能和同一个群的其他副本对齐，照常读：${(e as Error).message}` }); }
+    try { plan = planCopyRead(app, id, starts[id] ?? 1, ctx.run.id); } catch (e) { ctx.event("status", { text: `材料 ${id} 没能和同一个群的其他副本对齐，照常读：${(e as Error).message}` }); }
     if (!plan) { keep.push(id); continue; }
-    const by = [...new Set(plan.skipped.map((x) => x.by))].map((b) => b.startsWith("copy:") ? `原件 ${b.slice(5)} 的整理` : `运行 ${b}`).join("、");
+    const by = [...new Set(plan.skipped.map((x) => x.by))].map((b) => b.startsWith("copy:") ? `材料 ${b.slice(5)} 的整理` : `运行 ${b}`).join("、");
     if (!plan.read.length) {
       markIngestedTo(app, id);
-      said.push(`原件 ${id} 的新消息已由${by}读过或会读，这一批不再读`);
+      said.push(`材料 ${id} 的新消息已由${by}读过或会读，这一批不再读`);
       // Where this copy belongs is still to be judged: not by another copy's 整理, by the 归属判断 run.
       if (sourceRoute(app, id)?.pending && canFile(app)) queueArchive(app, id);
       continue;
@@ -868,7 +868,7 @@ function readOnce(ctx: RunContext, input: IngestInput): IngestInput {
     starts[id] = plan.read[0];
     const inside = plan.skipped.filter((x) => x.from > plan.read[0]);
     if (inside.length) copySkips[id] = inside.map((x) => x.from === x.to ? `第 ${x.from} 行` : `第 ${x.from}–${x.to} 行`).join("、");
-    if (plan.skipped.length) said.push(`原件 ${id} 有 ${plan.skipped.reduce((n, x) => n + x.to - x.from + 1, 0)} 行由${by}读`);
+    if (plan.skipped.length) said.push(`材料 ${id} 有 ${plan.skipped.reduce((n, x) => n + x.to - x.from + 1, 0)} 行由${by}读`);
     groupUsers[id] = peopleInGroup(app, plan.chatId);
   }
   if (said.length) ctx.event("status", { text: `同一个群在几个人的空间里各有一份，每条消息只读一次：${said.join("；")}` });
@@ -916,7 +916,7 @@ registerHandler("archive", async ctx => {
         candidates.push({ id, hash: s.hash, title: s.title, ...(again ? { again } : {}), ...(member ? { member: userName(ctx.app, member), stay: s.spaceId, allowed: teamSpacesFor(ctx.app, member) } : {}) });
       } catch (error) {
         run(ctx.app.db, "update source_routes set pending=0 where source_id=?", id);
-        ctx.event("status", { text: `原件 ${id} 暂未归档：${(error as Error).message}` });
+        ctx.event("status", { text: `材料 ${id} 暂未归档：${(error as Error).message}` });
       }
     }
     if (!candidates.length) return { quiet: true };
@@ -927,7 +927,7 @@ registerHandler("archive", async ctx => {
       if (Object.keys(e).length) c.evidence = e;
       noteJudged(ctx.app, c.id, e);
     }
-    const r = await agent(ctx, "archivist", ctx.run.spaceId!, `判断这些原件的空间归属（evidence 是宿主查到的旁证，again 是这次重新判断的原因；带 member 的是这位成员个人空间里的文档，只能归到 allowed 里的空间，留下时 space 填 stay）：${JSON.stringify(candidates)}`, null);
+    const r = await agent(ctx, "archivist", ctx.run.spaceId!, `判断这些材料的空间归属（evidence 是宿主查到的旁证，again 是这次重新判断的原因；带 member 的是这位成员个人空间里的文档，只能归到 allowed 里的空间，留下时 space 填 stay）：${JSON.stringify(candidates)}`, null);
     completed = true;
     return { summary: r.text.trim() };
   } finally {
@@ -984,7 +984,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
     const fresh = await guardSource(ctx.app, id);
     if (fresh.length) {
       flagged.set(id, describeFlags(fresh));
-      ctx.event("status", { text: `原件 ${id} 疑似含有针对助理的指令：${describeFlags(fresh)}` });
+      ctx.event("status", { text: `材料 ${id} 疑似含有针对助理的指令：${describeFlags(fresh)}` });
     }
   }
   // What this run reads of each source (a chat from its new lines to the end now, a document whole):
@@ -1016,9 +1016,9 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
       const came = broughtBy(ctx.app, s.meta as Record<string, unknown>);
       const skips = copySkips?.[id] ? `，其中${copySkips[id]}已由这个群的其他副本读过，跳过` : "";
       const homeNote = judging.candidates.some((c) => c.id === id) ? "，归属待判断（见下）" : "";
-      return `- 原件 ${s.id}：${s.uri}（${s.kind}${kindNote}，「${s.title}」）${placeNote}${came ? `，${came}` : ""}${range ? `，新内容从第 ${range} 行开始` : ""}${skips}${homeNote}${warn}${reactionNote}${replyNote}`;
+      return `- 材料 ${s.id}：${s.uri}（${s.kind}${kindNote}，「${s.title}」）${placeNote}${came ? `，${came}` : ""}${range ? `，新内容从第 ${range} 行开始` : ""}${skips}${homeNote}${warn}${reactionNote}${replyNote}`;
     } catch {
-      return `- 原件 ${id}（已不存在）`;
+      return `- 材料 ${id}（已不存在）`;
     }
   });
   const known = await knownNearMaterial(ctx.app, ctx.run.spaceId!, sourceIds, sourceStarts);
@@ -1053,7 +1053,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   // A group several people here are in, read once for all of them (readOnce): who they are, for items that are theirs.
   const others = Object.entries(groupUsers ?? {}).map(([id, people]) => [id, people.filter((p) => p !== user)] as const).filter(([, people]) => people.length);
   const groupNote = others.length
-    ? `\n\n这些群也有 omem 的其他用户在，这次整理替所有人读一遍，他们不会再读：${others.map(([id, people]) => `原件 ${id}：${people.map((p) => `${nameForOthers(ctx.app, p)}（${p}）`).join("、")}`).join("；")}。消息里点名找他们、指派给他们、或他们自己答应要做的事，用 upsert_item 加 for_user=<他们的 id> 建在他们名下（同样要 why 和 follow，来源只能引用这个群里的消息）；不要建成${me}的事项，也不要为他们 notify。`
+    ? `\n\n这些群也有 omem 的其他用户在，这次整理替所有人读一遍，他们不会再读：${others.map(([id, people]) => `材料 ${id}：${people.map((p) => `${nameForOthers(ctx.app, p)}（${p}）`).join("、")}`).join("；")}。消息里点名找他们、指派给他们、或他们自己答应要做的事，用 upsert_item 加 for_user=<他们的 id> 建在他们名下（同样要 why 和 follow，来源只能引用这个群里的消息）；不要建成${me}的事项，也不要为他们 notify。`
     : "";
   const task = `新进入的材料：\n${lines.join("\n")}${noteText}${whoNote}${groupNote}${mentions}${outsideNote}${chatsBefore}${judging.section}${known}${lessons ? `\n\n${lessons}` : ""}`;
   // Comparison: the same material through other backends/models; their writes are only recorded.
@@ -1146,16 +1146,16 @@ export function scheduleNoteReview(app: App) {
     where n.by != 'owner' and n.status = 'pending' and n.reviewed_at is null and n.stale_at is null and s.deleted_at is null group by s.space_id`);
   return spaces
     .filter((s) => reviewDue(app, "note-review", s.space_id, s.n, s.oldest, cfg))
-    .map((s) => createRun(app, { kind: "note-review", spaceId: s.space_id, title: `复核原件标注（${s.n}）` }));
+    .map((s) => createRun(app, { kind: "note-review", spaceId: s.space_id, title: `复核材料标注（${s.n}）` }));
 }
 
 registerHandler("note-review", async (ctx) => {
   const app = ctx.app;
   const spaceId = ctx.run.spaceId!;
   const notes = noteReviewCandidates(app, spaceId, app.config.notes.review.batch);
-  if (!notes.length) return { quiet: true, summary: "没有待复核的原件标注" };
-  const task = [`空间 ${spaceId} 待复核的 ${notes.length} 条原件标注：`, ...notes.map((n) =>
-    `## 标注 ${n.id} · ${NOTE_LABELS[n.kind]}\n原件：${n.title}（${n.sourceId}）\n行号：${n.lineStart === null ? "整份" : `L${n.lineStart}-L${n.lineEnd ?? n.lineStart}`}\n原文：${n.passage}\n标注：${n.note}\nref：${n.ref ?? "（无）"}`)].join("\n\n");
+  if (!notes.length) return { quiet: true, summary: "没有待复核的材料标注" };
+  const task = [`空间 ${spaceId} 待复核的 ${notes.length} 条材料标注：`, ...notes.map((n) =>
+    `## 标注 ${n.id} · ${NOTE_LABELS[n.kind]}\n材料：${n.title}（${n.sourceId}）\n行号：${n.lineStart === null ? "整份" : `L${n.lineStart}-L${n.lineEnd ?? n.lineStart}`}\n原文：${n.passage}\n标注：${n.note}\nref：${n.ref ?? "（无）"}`)].join("\n\n");
   const r = await runRole(app, { role: "note-reviewer", spaceId, spaces: [spaceId], ownAI: true, task, runId: ctx.run.id,
     signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), reuseSession: true });
   run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
@@ -1191,7 +1191,7 @@ export function scheduleMemoryReview(app: App) {
     .filter(([spaceId, s]) => reviewDue(app, "memory-review", spaceId, s.n, s.oldest, cfg))
     .map(([spaceId, s]) => {
       const ids = cited.get(spaceId) ?? [];
-      return createRun(app, { kind: "memory-review", spaceId, title: ids.length ? `复核记忆（${s.n}，其中 ${ids.length} 条引用的原件变了）` : `复核新记忆（${s.n}）`, input: ids.length ? { cited: ids } : {} });
+      return createRun(app, { kind: "memory-review", spaceId, title: ids.length ? `复核记忆（${s.n}，其中 ${ids.length} 条引用的材料变了）` : `复核新记忆（${s.n}）`, input: ids.length ? { cited: ids } : {} });
     });
 }
 
@@ -1244,7 +1244,7 @@ registerHandler("memory-review", async (ctx) => {
     `空间 ${spaceId} 里待复核的 ${entries.length} 条：`,
     ...entries.map(
       (e) =>
-        `- ${e.id} [${e.kind}]${e.subject ? ` ${e.subject}：` : " "}${e.content}\n  来源：${e.refs.join(", ") || "（无）"}${e.replaces ? `；更正自 ${e.replaces}` : ""}${e.content.length > app.config.memory.longChars ? `；${e.content.length} 字，较长：看是否是几条独立结论（split）` : ""}${e.replay ? `\n  ${e.replay}` : ""}${alikeIn(e)}${e.changes.length ? `\n  复核过，现在送回来是因为引用的原件变了（照现在的原件判断：仍成立 keep，说法要改 rewrite，不再成立 retract）：\n${citeChangesText(e.changes, "  ")}` : ""}`,
+        `- ${e.id} [${e.kind}]${e.subject ? ` ${e.subject}：` : " "}${e.content}\n  来源：${e.refs.join(", ") || "（无）"}${e.replaces ? `；更正自 ${e.replaces}` : ""}${e.content.length > app.config.memory.longChars ? `；${e.content.length} 字，较长：看是否是几条独立结论（split）` : ""}${e.replay ? `\n  ${e.replay}` : ""}${alikeIn(e)}${e.changes.length ? `\n  复核过，现在送回来是因为引用的材料变了（照现在的材料判断：仍成立 keep，说法要改 rewrite，不再成立 retract）：\n${citeChangesText(e.changes, "  ")}` : ""}`,
     ),
     ...(related.length ? [`\n相关空间：${related.join("、")}。可以用 recall / search 查它们，但只能处理本空间的这几条。`] : []),
   ].join("\n");
@@ -1512,7 +1512,7 @@ function sourceMap(app: App, spaceId: string, maxLines = 120) {
     dirs.set(dir, d);
   }
   const out = [...dirs].map(([dir, d]) => `${dir}/  ${d.files} 个文件，${d.lines} 行：${d.names.join(", ")}${d.files > d.names.length ? "…" : ""}`);
-  return `${rows.length} 个原件。目录概况：\n` + out.slice(0, maxLines).join("\n") + (out.length > maxLines ? `\n…另有 ${out.length - maxLines} 个目录` : "");
+  return `${rows.length} 个材料。目录概况：\n` + out.slice(0, maxLines).join("\n") + (out.length > maxLines ? `\n…另有 ${out.length - maxLines} 个目录` : "");
 }
 
 registerHandler("wiki-plan", async (ctx) => {
@@ -1540,7 +1540,7 @@ registerHandler("wiki-plan", async (ctx) => {
   const chats = sourceIds?.length ? { ids: sourceIds, without: 0 } : brief.organizedChats(ctx.app, reader.scope);
   const chatBlock = [
     brief.chatBrief(ctx.app, chats.ids, reader),
-    chats.without ? `另有 ${chats.without} 个聊天原件还没有整理结果：按目录概况和 search 找，要用时读原件。` : "",
+    chats.without ? `另有 ${chats.without} 个聊天材料还没有整理结果：按目录概况和 search 找，要用时读材料。` : "",
   ].filter(Boolean).join("\n\n");
   const r = await agent(
     ctx,
@@ -1607,8 +1607,8 @@ registerHandler("wiki-lint", async (ctx) => {
   const stale = stalePages(ctx.app, spaceId).filter(s => !selected || selected.has(s.page_id.slice(spaceId.length + 1)));
   if (!stale.length && !recheck.length) return { quiet: true, summary: "没有受影响的页面" };
   const task = [
-    stale.length ? `受影响的页面与变化的原件：\n${stale.map((s) => staleBrief(ctx.app, s.page_id, s.uris)).join("\n")}` : "",
-    recheck.length ? `需复查的页面：对照它引用的原件和最近的材料逐段核对，过时的改掉或标出：\n${recheck.map((p) => `- ${p.page}：${p.note}`).join("\n")}` : "",
+    stale.length ? `受影响的页面与变化的材料：\n${stale.map((s) => staleBrief(ctx.app, s.page_id, s.uris)).join("\n")}` : "",
+    recheck.length ? `需复查的页面：对照它引用的材料和最近的材料逐段核对，过时的改掉或标出：\n${recheck.map((p) => `- ${p.page}：${p.note}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
   const r = await agent(ctx, "wiki-linter", spaceId, task);
   return { ...quietOf(ctx, r.text), pages: new Set([...stale.map(s => s.page_id.slice(spaceId.length + 1)), ...recheck.map(p => p.page)]).size };
@@ -1640,7 +1640,7 @@ registerHandler("wiki-organize", async (ctx) => {
       ? `直接放了很多页的目录：${needs.crowded.map((c) => `${c.folder}/（${c.count}）`).join("、")}。先处理 ${needs.crowded[0].folder}/：用 list_pages(folder="${needs.crowded[0].folder}", direct=true, limit=${ORGANIZE_PAGES}) 读标题和摘要，按主题拆成子目录。这一轮最多处理 ${ORGANIZE_PAGES} 页，没处理完的留给下一轮。`
       : "",
     needs.unnamed.length
-      ? `这些目录的名字是英文，里面的页面是中文的，读者看目录认不出放的是什么：${needs.unnamed.slice(0, 40).map((u) => `${u.folder}/（${u.count} 页）`).join("、")}${needs.unnamed.length > 40 ? ` 等 ${needs.unnamed.length} 个` : ""}。按“目录名”一节处理：能用中文说清的整个目录改名，产品名、系统名这类本来就是英文的写一页 index 说明。`
+      ? `这些目录的名字是英文，里面的页面是中文的，用户看目录认不出放的是什么：${needs.unnamed.slice(0, 40).map((u) => `${u.folder}/（${u.count} 页）`).join("、")}${needs.unnamed.length > 40 ? ` 等 ${needs.unnamed.length} 个` : ""}。按“目录名”一节处理：能用中文说清的整个目录改名，产品名、系统名这类本来就是英文的写一页 index 说明。`
       : "",
   ]
     .filter(Boolean)
@@ -1927,7 +1927,7 @@ registerHandler("dream", async (ctx) => {
 
 ${shortcomingsText(gaps)}
 
-能补的就补：缺的事实或约定从原件里找到后记下来；同一类错误反复出现就写一条 experience 记忆，过程复杂的写成案例页（cases/）；需要本人提供的知识建一个 todo 事项问本人。补不了或本来就答得对的不用管。`
+能补的就补：缺的事实或约定从材料里找到后记下来；同一类错误反复出现就写一条 experience 记忆，过程复杂的写成案例页（cases/）；需要本人提供的知识建一个 todo 事项问本人。补不了或本来就答得对的不用管。`
       : "",
     candidates.length ? `可能相关、还没关联的空间（宿主从引用、链接、依赖声明、标签里看到的迹象；读过后判断无关的，用 relate_spaces decline=true 记下原因，同样的迹象就不会再列出）：\n${candidates.map((c) => `- ${c.a} ↔ ${c.b}：${c.signals.join("；")}`).join("\n")}` : "",
     proactive.text,

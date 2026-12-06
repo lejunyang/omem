@@ -65,7 +65,7 @@ function storeImage(app: App, buf: Buffer, name: string) {
 type ImageLink = { key: string; title: string; name: string; sourceId: string };
 
 function imageText(body: string, images: ImageLink[]) {
-  const link = (img: ImageLink) => `![${img.title}](omem-file:${img.name})\n（截图原件 src:${img.sourceId}）`;
+  const link = (img: ImageLink) => `![${img.title}](omem-file:${img.name})\n（截图材料 src:${img.sourceId}）`;
   const byKey = new Map(images.map((i) => [i.key, i]));
   // A key the text names without an image is dropped; an image the text never names goes at the end.
   const used = new Set<string>();

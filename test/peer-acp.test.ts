@@ -51,7 +51,7 @@ describe("an ACP agent of another device", () => {
     const run = await waitForRun(laptop.app, runId!);
     expect(run.error).toBeNull();
     // The search and the memory happened here, on the laptop's library.
-    expect((run.output as { answer: string }).answer).toMatch(/search=1\. 原件/);
+    expect((run.output as { answer: string }).answer).toMatch(/search=1\. 材料/);
     expect(listMemories(laptop.app, {}).map((m) => m.content)).toContain("FAKE: 和小王什么时候同步");
     expect(listMemories(device.app, {}).map((m) => m.content)).not.toContain("FAKE: 和小王什么时候同步");
   }, 90_000);

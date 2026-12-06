@@ -379,7 +379,7 @@ export function retractProfileFact(app: App, id: string, reason: string, w: Writ
 export function retractProfileFactAs(app: App, id: string, userId: string, reason: string) {
   const r = currentFact(app, id, userId);
   const spaces = all<{ space_id: string }>(app.db, "select distinct space_id from sources where id in (select substr(value, 5, instr(value || '#', '#') - 5) from json_each(?))", r.refs);
-  if (!spaces.length || spaces.some((s) => !canWrite(app, userId, s.space_id))) throw new HttpError(403, "没有这条事实所引原件的写权限");
+  if (!spaces.length || spaces.some((s) => !canWrite(app, userId, s.space_id))) throw new HttpError(403, "没有这条事实所引材料的写权限");
   return retractProfileFact(app, id, reason, { userId, runId: null, by: `user:${userId}` });
 }
 

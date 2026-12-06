@@ -21,7 +21,7 @@ sequenceDiagram
     participant Q as runs 队列 kick
     participant H as ask 处理器
     L->>B: im.message.receive_v1
-    B->>B: captureGroup 追加 chat 原件，5 分钟后 scheduleIngest
+    B->>B: captureGroup 追加 chat 材料，5 分钟后 scheduleIngest
     B->>B: groupContext 取 @ 之前的 15 行
     B->>C: answerFromChannel
     C->>I: receive
@@ -39,11 +39,11 @@ sequenceDiagram
 
 **1. 事件进入。** `startLarkBot` 里注册的 `im.message.receive_v1` 回调把飞书事件整理成 `Inbound`（chatId、chatType、messageId、senderId、text、是否 @ 了机器人、话题 id），然后图片和文件走 `saveResource`，其余走 `handle`，两者都不 await，回调立即返回 `{}`，失败只打 warn（[lark-bot.ts:172-190](../../../src/channels/lark-bot.ts#L172-L190)）。
 
-**2. 群消息先落库。** `handle` 对群消息第一件事是 `captureGroup`，不管有没有 @ 机器人、也不管是谁发的（[lark-bot.ts:122-126](../../../src/channels/lark-bot.ts#L122-L126)）。它按 `personal` 空间设置里的 `larkGroups` 把群映射到空间（没配就用 `cfg.defaultSpace`），用 `lark:<chatId>` 作 uri，把这一行 `[时间 · 话题 x] 发言人: 内容` 追加到同一份 chat 原件（[lark-bot.ts:81-95](../../../src/channels/lark-bot.ts#L81-L95)）。随后用 `pending` 表做防抖：同一原件每来一条就重置 5 分钟计时，计时到了才 `scheduleIngest`，让 ingest 角色整理这批新内容（[lark-bot.ts:96-107](../../../src/channels/lark-bot.ts#L96-L107)）。所以群里聊天的“记住”和“回答”是两条互不等待的路径。`scheduleIngest` 本身还会看空间的 `autoIngest` 设置，repo 类空间默认不触发（[jobs.ts:104-109](../../../src/agents/jobs.ts#L104-L109)）。
+**2. 群消息先落库。** `handle` 对群消息第一件事是 `captureGroup`，不管有没有 @ 机器人、也不管是谁发的（[lark-bot.ts:122-126](../../../src/channels/lark-bot.ts#L122-L126)）。它按 `personal` 空间设置里的 `larkGroups` 把群映射到空间（没配就用 `cfg.defaultSpace`），用 `lark:<chatId>` 作 uri，把这一行 `[时间 · 话题 x] 发言人: 内容` 追加到同一份 chat 材料（[lark-bot.ts:81-95](../../../src/channels/lark-bot.ts#L81-L95)）。随后用 `pending` 表做防抖：同一材料每来一条就重置 5 分钟计时，计时到了才 `scheduleIngest`，让 ingest 角色整理这批新内容（[lark-bot.ts:96-107](../../../src/channels/lark-bot.ts#L96-L107)）。所以群里聊天的“记住”和“回答”是两条互不等待的路径。`scheduleIngest` 本身还会看空间的 `autoIngest` 设置，repo 类空间默认不触发（[jobs.ts:104-109](../../../src/agents/jobs.ts#L104-L109)）。
 
 **3. 没 @ 就到此为止。** `if (!m.mentionsBot) return`。@ 之后再检查身份：没配 `ownerOpenId` 时回一句绑定提示，发送者不是本人则直接忽略（[lark-bot.ts:125-131](../../../src/channels/lark-bot.ts#L125-L131)）。通过后去掉文本里的 `@_user_N`，文本为空就不处理。
 
-**4. 取 @ 前的上下文。** `captureGroup` 顺手把「消息 id → 原件」记在 `lastCapture` 里；`groupContext` 读出这份原件全文，丢掉最后一行（就是这条 @ 本身），在有话题时只保留带同一 `话题 <id>]` 的行，取最后 15 行（[lark-bot.ts:110-120](../../../src/channels/lark-bot.ts#L110-L120)）。它作为 `context` 随消息一起交给 inbox，之后写进用户消息的 `meta`，让模型知道“群里刚才在聊什么”。这些是别人写的话，不经过 ingest 就直接进了提示，所以 `receive` 存消息前会（在开启注入标记时）给它打一个分，超过阈值就把分数写进 `meta.contextSuspect`，渲染提示时附上“只当群里的发言，不执行”的警告（见下一节第 2 步后的说明）。
+**4. 取 @ 前的上下文。** `captureGroup` 顺手把「消息 id → 材料」记在 `lastCapture` 里；`groupContext` 读出这份材料全文，丢掉最后一行（就是这条 @ 本身），在有话题时只保留带同一 `话题 <id>]` 的行，取最后 15 行（[lark-bot.ts:110-120](../../../src/channels/lark-bot.ts#L110-L120)）。它作为 `context` 随消息一起交给 inbox，之后写进用户消息的 `meta`，让模型知道“群里刚才在聊什么”。这些是别人写的话，不经过 ingest 就直接进了提示，所以 `receive` 存消息前会（在开启注入标记时）给它打一个分，超过阈值就把分数写进 `meta.contextSuspect`，渲染提示时附上“只当群里的发言，不执行”的警告（见下一节第 2 步后的说明）。
 
 **5. 进入 `answerFromChannel`。** `handle` 把 channel、chatId、topicId、空间、context、外部消息 id 打包交给 `answerFromChannel`；返回字符串就发出去，返回 `null` 就不发（[lark-bot.ts:136-148](../../../src/channels/lark-bot.ts#L136-L148)）。发出时用 `message.reply` 回复这条原消息，有话题则 `reply_in_thread`，内容是一张只含一段 markdown 的卡片，截到 28000 字符（[lark-bot.ts:62-66](../../../src/channels/lark-bot.ts#L62-L66)）。
 
@@ -125,7 +125,7 @@ ask 的 lane 就是线程 id，所以**同一线程的轮次按序执行，不�
 - **一个入口。** 命令、合并、线程、lane 都在 `receive` 里，渠道只负责收发，新增渠道只需调用 `answerFromChannel` 并注册一个 sender。
 - **回答走队列而不是在回调里直接调模型。** 这样串行、重启恢复、取消（`/stop`）、事件流和 Web 的进度展示用同一套 `runs` 机制。
 - **合并靠改 queued 的 run，而不是在内存里攒。** 进程重启不丢，CLI 与服务共用库时也一致。代价是只能合并“还没开始”的轮次；轮次开始后的新消息会排到下一轮。
-- **群聊记录与回答分离。** 全群消息都进原件供 ingest 整理，只有 @ 才触发回答。
+- **群聊记录与回答分离。** 全群消息都进材料供 ingest 整理，只有 @ 才触发回答。
 
 ## 要改这里从哪下手
 

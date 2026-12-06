@@ -236,7 +236,7 @@ async function apply(ops: Record<string, unknown>[], done = "已保存") {
 
 // ---- edit / add ---------------------------------------------------------------------------------
 
-/** A version's grounds as reference chips (原件 1, 消息 2…), never the raw ids. */
+/** A version's grounds as reference chips (材料 1, 消息 2…), never the raw ids. */
 const groundsOf = (refs: string[]) => refs.map((r, i) => (/^(src|mem|msg):/.test(r) ? `[${refLabel(r, i)}](${r})` : readableIds(r))).join("　");
 type Form = { mode: "edit" | "add"; parent: string | null; kind: Kind; title: string; body: string; acceptance: string; refs: string; tests: string; change: "correct" | "change"; reason: string; sourceRefs: string };
 /** Changing the tree needs 写记忆 in this space (`state.me.writes`, null = every space), as the server checks. */
@@ -367,10 +367,10 @@ const unlink = (to: string) => apply([{ op: "unlink", id: selectedId.value, to }
         <div class="card pad form">
           <label class="field"><span>类型</span><UiSegmented v-model="editing.kind" size="sm" :options="kindOptions" aria-label="类型" /></label>
           <label class="field"><span>标题</span><input v-model="editing.title" class="input" maxlength="200" placeholder="一句话说清做成什么，如：退款金额只算未发货的行" /></label>
-          <label v-if="editing.kind !== 'system'" class="field"><span>{{ editing.kind === "test" ? "场景" : "需求" }}</span><textarea v-model="editing.body" class="textarea" rows="6" :placeholder="editing.kind === 'test' ? '前提、操作、预期' : '规则、口径、边界、例外；用 [文字](src:原件id#L起-L止) 引用原文'" /></label>
+          <label v-if="editing.kind !== 'system'" class="field"><span>{{ editing.kind === "test" ? "场景" : "需求" }}</span><textarea v-model="editing.body" class="textarea" rows="6" :placeholder="editing.kind === 'test' ? '前提、操作、预期' : '规则、口径、边界、例外；用 [文字](src:材料id#L起-L止) 引用原文'" /></label>
           <label v-if="editing.kind === 'feature'" class="field"><span>验收</span><textarea v-model="editing.acceptance" class="textarea" rows="3" placeholder="怎样算做到了" /></label>
           <label v-if="editing.kind === 'test'" class="field"><span>对应测试</span><textarea v-model="editing.tests" class="textarea mono" rows="2" placeholder="一行一个：文件 › 用例名" /></label>
-          <label class="field"><span>依据</span><textarea v-model="editing.refs" class="textarea mono" rows="2" placeholder="一行一个：src:原件id#L3-L9 或 mem:记忆id" /></label>
+          <label class="field"><span>依据</span><textarea v-model="editing.refs" class="textarea mono" rows="2" placeholder="一行一个：src:材料id#L3-L9 或 mem:记忆id" /></label>
           <template v-if="editing.mode === 'edit'">
             <div class="field">
               <span>这次修改是</span>

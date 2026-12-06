@@ -140,9 +140,9 @@ export async function fedSearch(app: App, userId: string, input: { query: string
 /** One shared source, whole (up to a size). */
 export function fedSource(app: App, userId: string, id: string) {
   const s = one<{ id: string; space_id: string; kind: string; uri: string; title: string; origin_key: string | null; updated_at: string; deleted_at: string | null }>(app.db, "select id, space_id, kind, uri, title, origin_key, updated_at, deleted_at from sources where id = ?", id);
-  if (!s || s.deleted_at) throw new HttpError(404, "原件不存在");
+  if (!s || s.deleted_at) throw new HttpError(404, "材料不存在");
   const g = grant(app, userId, s.space_id);
-  if (!allowsSource(g.kinds, s.kind) || keptHere(app, s.id)) throw new HttpError(403, "这类原件没有共享");
+  if (!allowsSource(g.kinds, s.kind) || keptHere(app, s.id)) throw new HttpError(403, "这类材料没有共享");
   const text = sourceText(app, s.id);
   return { id: s.id, space: s.space_id, kind: s.kind, uri: s.uri, title: s.title, originKey: s.origin_key, updatedAt: s.updated_at, text: text.slice(0, MAX_TEXT), truncated: text.length > MAX_TEXT };
 }

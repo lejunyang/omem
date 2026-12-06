@@ -31,13 +31,13 @@ flowchart LR
 | 工具 | 做什么 |
 |---|---|
 | `list_spaces` | 列出可见空间（按 `ctx.spaces` 过滤）[tools.ts:94-102](../../../src/agents/tools.ts#L94-L102) |
-| `search` | 混合检索原件片段、页面、记忆；`scope` 选范围，`space:"*"` 表示所有可访问空间 [tools.ts:104-135](../../../src/agents/tools.ts#L104-L135)。检索实现见 [concepts/retrieval](../concepts/retrieval.md) |
-| `scan` | 穷举：在空间所有原件全文和有效记忆里找出含任一关键词的每一行，用于“一共几次”类汇总问题 [tools.ts:177-236](../../../src/agents/tools.ts#L177-L236) |
-| `read_source` | 按行读原件，每次最多 400 行；输出顶部给出现成的引用格式。开启注入标记后，读到被标记的行范围时在顶部多一行“⚠ 注入检测”，提醒只当材料看 [tools.ts:137-160](../../../src/agents/tools.ts#L137-L160) |
-| `source_outline` | 原件的章节或代码符号及行号 [tools.ts:162-175](../../../src/agents/tools.ts#L162-L175) |
-| `list_sources` | 按标题/路径浏览原件列表，不是全文检索 [tools.ts:238-246](../../../src/agents/tools.ts#L238-L246) |
+| `search` | 混合检索材料片段、页面、记忆；`scope` 选范围，`space:"*"` 表示所有可访问空间 [tools.ts:104-135](../../../src/agents/tools.ts#L104-L135)。检索实现见 [concepts/retrieval](../concepts/retrieval.md) |
+| `scan` | 穷举：在空间所有材料全文和有效记忆里找出含任一关键词的每一行，用于“一共几次”类汇总问题 [tools.ts:177-236](../../../src/agents/tools.ts#L177-L236) |
+| `read_source` | 按行读材料，每次最多 400 行；输出顶部给出现成的引用格式。开启注入标记后，读到被标记的行范围时在顶部多一行“⚠ 注入检测”，提醒只当材料看 [tools.ts:137-160](../../../src/agents/tools.ts#L137-L160) |
+| `source_outline` | 材料的章节或代码符号及行号 [tools.ts:162-175](../../../src/agents/tools.ts#L162-L175) |
+| `list_sources` | 按标题/路径浏览材料列表，不是全文检索 [tools.ts:238-246](../../../src/agents/tools.ts#L238-L246) |
 | `find_symbol` | 按名称找定义、调用方、被调用方和导入者；已解析与仅按名称匹配的分开列 [tools.ts:248-289](../../../src/agents/tools.ts#L248-L289) |
-| `list_pages` / `read_page` | Wiki 页面列表（含“引用原件已变化”）和全文（含反向链接、引用原件）[tools.ts:411-442](../../../src/agents/tools.ts#L411-L442) |
+| `list_pages` / `read_page` | Wiki 页面列表（含“引用材料已变化”）和全文（含反向链接、引用材料）[tools.ts:411-442](../../../src/agents/tools.ts#L411-L442) |
 | `recall` | 查记忆；默认只返回有效的，`include_history=true` 带回被替代/撤回的旧版本 [tools.ts:444-470](../../../src/agents/tools.ts#L444-L470) |
 | `list_items` | 事项及最近进展 [tools.ts:472-493](../../../src/agents/tools.ts#L472-L493) |
 | `list_conversations` / `read_conversation` | 找并读会话原话；按 `ctx.spaces` 过滤，读越界会话返回 403 [tools.ts:291-313](../../../src/agents/tools.ts#L291-L313) |
@@ -56,8 +56,8 @@ flowchart LR
 | `upsert_item` | 新建或更新事项（含时间线事件） | [tools.ts:593](../../../src/agents/tools.ts#L593) |
 | `create_card` | 一张复习卡片 | [tools.ts:639](../../../src/agents/tools.ts#L639) |
 | `notify` | 站内通知，并发给已绑定的机器人 | 描述要求只在需要本人知道或决定时用 [tools.ts:650](../../../src/agents/tools.ts#L650) |
-| `describe_source` | 给图片/扫描件原件补充文字，使其可检索 | [tools.ts:661](../../../src/agents/tools.ts#L661) |
-| `save_note` / `import_url` | 把用户明确要保存的内容存成笔记原件；抓取网页或飞书文档存成原件 | [tools.ts:677-697](../../../src/agents/tools.ts#L677-L697)。导入后的流程见 [flows/import-to-searchable](../flows/import-to-searchable.md) |
+| `describe_source` | 给图片/扫描件材料补充文字，使其可检索 | [tools.ts:661](../../../src/agents/tools.ts#L661) |
+| `save_note` / `import_url` | 把用户明确要保存的内容存成笔记材料；抓取网页或飞书文档存成材料 | [tools.ts:677-697](../../../src/agents/tools.ts#L677-L697)。导入后的流程见 [flows/import-to-searchable](../flows/import-to-searchable.md) |
 
 ### 写：配置、调度与交办
 
@@ -141,13 +141,13 @@ flowchart LR
 |---|---|---|---|
 | `serve [-p] [--host]` | 启动网页、API 和后台任务 [cli-main.ts:121-128](../../../src/cli-main.ts#L121-L128) | — | — |
 | `space list` / `add <name>` / `sync <id>` | 列空间；建空间（`--path` 关联目录并立即导入，`--exclude <路径或 glob…>` 把不导入的路径写进空间设置）；同步关联目录（`--exclude` 会替换原有设置，已导入的匹配文件变墓碑）[cli-main.ts:130-165](../../../src/cli-main.ts#L130-L165) | 否 | `spaces`、`sources` |
-| `add <input>` | 文件、目录、网址或 `-`（标准输入）存为原件；默认再排一次 `ingest`，`--no-ingest` 跳过 [cli-main.ts:166-203](../../../src/cli-main.ts#L166-L203) | 默认是 | `sources`，及整理产生的记忆等 |
+| `add <input>` | 文件、目录、网址或 `-`（标准输入）存为材料；默认再排一次 `ingest`，`--no-ingest` 跳过 [cli-main.ts:166-203](../../../src/cli-main.ts#L166-L203) | 默认是 | `sources`，及整理产生的记忆等 |
 | `search <query...>` | 检索，`-s` 限空间 [cli-main.ts:204-216](../../../src/cli-main.ts#L204-L216) | 否 | 无 |
 | `ask <question...>` | 向助理提问，`-c` 延续会话；渠道记为 `cli` [cli-main.ts:217-225](../../../src/cli-main.ts#L217-L225) | 是（`ask` Run） | `conversations`、`messages` |
 | `wiki plan <space>` | 建 `wiki-plan` Run，`--no-write` 只规划；等待子 Run 完成 [cli-main.ts:227-235](../../../src/cli-main.ts#L227-L235) | 是 | `pages` |
 | `wiki write <space> <slug>` | 写一页，必须给 `--title` 和 `-q`；`kind` 固定为 `guide` [cli-main.ts:236-247](../../../src/cli-main.ts#L236-L247) | 是 | `pages` |
-| `wiki lint <space>` | 检查并修正引用原件已变化的页面 [cli-main.ts:248-254](../../../src/cli-main.ts#L248-L254) | 是 | `pages` |
-| `wiki export <space> <dir>` | 把 Wiki 导出成普通 Markdown 目录：页面互链和指向仓库文件的原件引用改成相对链接，`--repo-root` 指定引用原件所在目录，默认是空间关联目录 [cli-main.ts:255-263](../../../src/cli-main.ts#L255-L263) | 否 | 只写目标目录，不改库 |
+| `wiki lint <space>` | 检查并修正引用材料已变化的页面 [cli-main.ts:248-254](../../../src/cli-main.ts#L248-L254) | 是 | `pages` |
+| `wiki export <space> <dir>` | 把 Wiki 导出成普通 Markdown 目录：页面互链和指向仓库文件的材料引用改成相对链接，`--repo-root` 指定引用材料所在目录，默认是空间关联目录 [cli-main.ts:255-263](../../../src/cli-main.ts#L255-L263) | 否 | 只写目标目录，不改库 |
 | `wiki show <space> [slug]` | 同步页面文件后列出或打印 [cli-main.ts:264-276](../../../src/cli-main.ts#L264-L276) | 否 | 同步磁盘页面到库 |
 | `items [-a]` | 查看事项，`-a` 含已完成 [cli-main.ts:277-284](../../../src/cli-main.ts#L277-L284) | 否 | 无 |
 | `todo <title...>` | 新建事项，`--kind`、`--remind`、`--due` [cli-main.ts:285-295](../../../src/cli-main.ts#L285-L295) | 否 | `items` |
@@ -156,9 +156,9 @@ flowchart LR
 | `agents` | 列出可用后端配置及是否已安装 [cli-main.ts:314-322](../../../src/cli-main.ts#L314-L322) | 否 | 无 |
 | `mcp [--read-only]` | 以 stdio 暴露 omem 工具，见上文 [cli-main.ts:323-336](../../../src/cli-main.ts#L323-L336) | — | 取决于调用的工具 |
 | `sync` | 同步所有关联了目录的空间（直接调用，不建 Run）[cli-main.ts:337-348](../../../src/cli-main.ts#L337-L348) | 否 | `sources` |
-| `hook <claude\|codex> [payload]` | 把编码 Agent 的会话记成聊天原件；出错只打印，不让调用它的 Agent 失败 [cli-main.ts:349-364](../../../src/cli-main.ts#L349-L364)、[hooks.ts:57-90](../../../src/hooks.ts#L57-L90) | 否 | `sources`（`kind: "chat"`）|
+| `hook <claude\|codex> [payload]` | 把编码 Agent 的会话记成聊天材料；出错只打印，不让调用它的 Agent 失败 [cli-main.ts:349-364](../../../src/cli-main.ts#L349-L364)、[hooks.ts:57-90](../../../src/hooks.ts#L57-L90) | 否 | `sources`（`kind: "chat"`）|
 | `setup [component]` | 交互向导（Agent、向量、文档解析、渠道、注入标记、会话、定时任务七个分区）；`embeddings`、`documents` 可直接指定，`embeddings` 带 `--model`、`--no-osdk` [cli-main.ts:365-408](../../../src/cli-main.ts#L365-L408) | 否 | 配置文件、`schedules` 开关、向量 |
-| `import-v1 <db>` | 从 v1 库导入原件、有效记忆和未完成事项，`--dry-run` 只统计 [cli-main.ts:409-418](../../../src/cli-main.ts#L409-L418) | 否 | `sources`、`memories`、`items` |
+| `import-v1 <db>` | 从 v1 库导入材料、有效记忆和未完成事项，`--dry-run` 只统计 [cli-main.ts:409-418](../../../src/cli-main.ts#L409-L418) | 否 | `sources`、`memories`、`items` |
 | `run <runId>` | 把一次运行的完整记录打印成 JSON [cli-main.ts:419-426](../../../src/cli-main.ts#L419-L426) | 否 | 无 |
 
 注意 `wiki plan` 的输出只是规划摘要；逐页写作是它建出来的子 Run，所以 CLI 里用 `children: true` 逐个等待并打印 ✓/✗ [cli-main.ts:106-113](../../../src/cli-main.ts#L106-L113)。流程见 [flows/wiki-generation](../flows/wiki-generation.md)。
@@ -172,7 +172,7 @@ flowchart LR
 | `ask` | [jobs.ts:56](../../../src/agents/jobs.ts#L56)，经 `threadTurn` | 助理（或会话指定的档案，见 `actorFor`）[sessions.ts:85-91](../../../src/agents/sessions.ts#L85-L91) | 交互 | `inbox.ts` 每条（合并后的）消息；`lane` 为会话 id，可带 `notBefore` 合并连发消息 [inbox.ts:78-87](../../../src/agents/inbox.ts#L78-L87) |
 | `agent` | [jobs.ts:71](../../../src/agents/jobs.ts#L71) | 档案（`runRole` 传 `role: "assistant"` 加 `spec`；工具以档案为准）| 交互 | `/as 档案 任务`、`run_agent` |
 | `thread-summary` | [jobs.ts:89](../../../src/agents/jobs.ts#L89) | `summarizer` | 后台 | `maybeSummarize`，`lane` 为 `summary:<会话id>` [sessions.ts:74-83](../../../src/agents/sessions.ts#L74-L83) |
-| `ingest` | [jobs.ts:111](../../../src/agents/jobs.ts#L111)（开启注入标记时先对原件打分并在任务里附警告）| `ingest` | 后台 | `scheduleIngest`：`omem add`、网页导入、飞书/OneBot 采集 |
+| `ingest` | [jobs.ts:111](../../../src/agents/jobs.ts#L111)（开启注入标记时先对材料打分并在任务里附警告）| `ingest` | 后台 | `scheduleIngest`：`omem add`、网页导入、飞书/OneBot 采集 |
 | `wiki-plan` | [jobs.ts:158](../../../src/agents/jobs.ts#L158) | `wiki-planner` | 后台 | `omem wiki plan`、网页接口 |
 | `wiki-write` | [jobs.ts:182](../../../src/agents/jobs.ts#L182) | `wiki-writer` | 后台 | `wiki-plan` 对计划中每页各建一个（`parentId` 指向它）；`omem wiki write` |
 | `wiki-lint` | [jobs.ts:212](../../../src/agents/jobs.ts#L212) | `wiki-linter` | 后台 | `omem wiki lint`；`sync` 发现页面过期时 |
@@ -203,11 +203,11 @@ Run 的状态是 `queued → running → done | failed | cancelled`。服务启�
 | 表 | 存什么 |
 |---|---|
 | `spaces` | 空间；`root_path` 非空即关联了目录；`settings` 里有 `exclude` 排除规则、`autoIngest`、`autoLint`、`checkCommand` 等 |
-| `sources` | 原件，`unique(space_id, uri)`；`kind` 为 doc/code/chat/note/web/image/conversation；`hash` 用于判断变化；`deleted_at` 是墓碑；`meta.guard` 记注入标记的检查进度和被标记的行范围 |
+| `sources` | 材料，`unique(space_id, uri)`；`kind` 为 doc/code/chat/note/web/image/conversation；`hash` 用于判断变化；`deleted_at` 是墓碑；`meta.guard` 记注入标记的检查进度和被标记的行范围 |
 | `chunks`（+ `chunks_fts`）| 检索用的切片，带行号和可选向量 |
 | `symbols`、`code_refs` | 代码符号和引用关系，`find_symbol` 的数据来源 |
 | `pages`（+ `pages_fts`、`page_rowids`）| Wiki 页面 |
-| `page_links`、`page_cites` | 页面间的链接；页面对原件的引用及写作时的 `hash`（过期检查靠它和 `sources.hash` 比较）|
+| `page_links`、`page_cites` | 页面间的链接；页面对材料的引用及写作时的 `hash`（过期检查靠它和 `sources.hash` 比较）|
 | `memories`（+ `memories_fts`）| 记忆；`status` 为 active/superseded/retracted，`supersedes`/`superseded_by` 构成版本链；`agent_profile`/`model`/`effort`/`run_id` 记写入来源，`reviewed_at`/`review_verdict`/`review_note`/`reviewed_by` 记复核，`agent` 是档案专属，`tags` 标签 |
 | `memory_rejections` | 被写入检查拒绝的记忆（内容、原因 code、后端/模型、是否对比运行）|
 | `shadow_writes` | 对比运行提出但没执行的写入（工具名、参数、复核结论）|

@@ -60,7 +60,7 @@ describe("source findings and profiles", async () => {
     ] });
     expect(r.isError, r.text).toBe(false);
     expect(r.text).toMatch(/2\. 没有记：.*越界/);
-    expect(r.text).toMatch(/3\. 没有记：.*src:<原件id>#L起-L止/);
+    expect(r.text).toMatch(/3\. 没有记：.*src:<材料id>#L起-L止/);
     const [first, mixed] = ids(r.text);
     expect(one(app.db, "select chat_id, thread_id, source_id, people from source_findings where id = ?", first)).toEqual({
       chat_id: "oc_refund", thread_id: "omt_a", source_id: chat.id,

@@ -157,7 +157,7 @@ const json = '{\n  "list": [{ "id": "r-88131", "amount": 128.5, "urgent": true, 
     <div class="gallery-grid">
       <section class="gallery-box">
         <h2>按钮 <small>UiButton · UiButtonGroup</small></h2>
-        <div class="gallery-row"><UiButton variant="primary">问 omem</UiButton><UiButton variant="accent">在这个标签页试试</UiButton><UiButton>存为原件</UiButton><UiButton variant="ghost">取消</UiButton></div>
+        <div class="gallery-row"><UiButton variant="primary">问 omem</UiButton><UiButton variant="accent">在这个标签页试试</UiButton><UiButton>存为材料</UiButton><UiButton variant="ghost">取消</UiButton></div>
         <div class="gallery-row"><UiButton variant="danger">停下</UiButton><UiButton variant="danger-fill">删除</UiButton><UiButton disabled>没连上</UiButton><UiButton busy>发送中</UiButton><UiButton variant="ok" icon="check">已放行</UiButton></div>
         <div class="gallery-row">
           <UiButton size="sm">sm 26</UiButton><UiButton size="xs">xs 22</UiButton><UiButton icon="gear" label="设置" /><UiButton size="sm" icon="copy" label="复制" /><UiButton size="xs" variant="ghost" icon="x" label="关闭" /><button class="ui-link" type="button">文字链接</button>
@@ -277,7 +277,7 @@ const json = '{\n  "list": [{ "id": "r-88131", "amount": 128.5, "urgent": true, 
           <template #actions><UiButton size="xs">授权这个站点</UiButton></template>
         </UiNotice>
         <UiNotice tone="danger" :live="false">发送失败：omem 拒绝了令牌，重新登录一次。</UiNotice>
-        <UiNotice tone="ok" :live="false">已保存为原件。</UiNotice>
+        <UiNotice tone="ok" :live="false">已保存为材料。</UiNotice>
         <div><span class="ui-toast">已复制链接 <button class="ui-link" type="button">撤销</button></span></div>
       </section>
 

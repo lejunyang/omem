@@ -19,6 +19,8 @@ import UiSelect from "./UiSelect.vue";
 const props = defineProps<{ plugin: { id: string; name: string }; telemetry: PluginTelemetry; readonly?: boolean }>();
 const emit = defineEmits<{ changed: [telemetry: PluginTelemetry] }>();
 
+/** src/plugins/telemetry-destinations.ts UNSET_DESTINATION. */
+const UNSET_DESTINATION = "还没填地址";
 const open = ref(false);
 const busy = ref(false);
 const error = ref("");
@@ -90,13 +92,11 @@ function toggleContent(c: TelemetryContent, v: boolean) {
 <template>
   <div class="tele" :class="{ on }">
     <div class="tele-line">
-      <Icon name="activity" :size="14" class="tele-icon" />
       <span class="tele-k">上报</span>
       <span class="tele-face" :class="{ muted: !on }">{{ face }}</span>
       <span v-if="content" class="badge warn" :title="`会收到会话内容：${contents(t.effective.content)}`">
         <Icon name="alert" :size="12" />含会话内容
       </span>
-      <span v-if="!on" class="muted small tele-asks">{{ asks }}</span>
       <span v-if="counted" class="tele-stats small" :title="'最近 24 小时交给插件的、处理失败的、因来不及处理丢掉的条数；重启后从零算'">
         24 小时 交出 {{ s.delivered }}<template v-if="s.failed"> · <span class="danger-text">失败 {{ s.failed }}</span></template><template v-if="s.dropped"> · <span class="warn-text">丢弃 {{ s.dropped }}</span></template>
       </span>
@@ -104,6 +104,7 @@ function toggleContent(c: TelemetryContent, v: boolean) {
         {{ open ? "收起" : readonly ? "上报范围" : "上报设置" }}<Icon name="down" :size="13" :class="{ up: open }" />
       </button>
     </div>
+    <p v-if="!on" class="tele-asks">{{ asks }}</p>
     <p v-if="s.failed || s.dropped" class="hint tele-why">
       失败的持久事件（运行、错误）可以用 <code>omem plugin failed-events {{ telemetry.subscriptions?.[0] ?? `${plugin.id}:telemetry:<订阅>` }}</code> 查看后重放；丢弃的工具调用、采样这类事件不会补发。
     </p>
@@ -133,7 +134,11 @@ function toggleContent(c: TelemetryContent, v: boolean) {
       </SetRow>
       <SetRow label="发到哪里" hint="插件自己写的；隔离运行的插件网络不受限，omem 核对不了它实际发去哪" block>
         <div v-if="t.declared.sendsTo.length" class="tele-dest">
-          <MonoLine v-for="u in t.declared.sendsTo" :key="u" :text="u" copy />
+          <template v-for="u in t.declared.sendsTo" :key="u">
+            <!-- The server puts this placeholder where a setting-held address is still empty. -->
+            <span v-if="u === UNSET_DESTINATION" class="muted small">还没填地址，在插件的“设置”里填</span>
+            <MonoLine v-else :text="u" copy />
+          </template>
         </div>
         <span v-else class="muted small">插件没有写</span>
       </SetRow>
@@ -158,22 +163,18 @@ function toggleContent(c: TelemetryContent, v: boolean) {
   min-width: 0;
   color: var(--ink-2);
 }
-.tele-icon {
-  flex: none;
-  color: var(--muted);
-}
-.tele.on .tele-icon {
-  color: var(--accent);
-}
 .tele-k {
-  color: var(--muted);
+  color: var(--ink);
+  font-weight: 500;
 }
 .tele-face {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .tele-asks {
+  margin: 0;
   min-width: 0;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 .tele-stats {
@@ -202,12 +203,20 @@ function toggleContent(c: TelemetryContent, v: boolean) {
 .tele-body {
   display: grid;
   min-width: 0;
-  padding: 2px 12px 8px;
+  padding: 0 0 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
 }
 .tele-body > p {
-  margin: 8px 0 0;
+  margin: 8px 14px 0;
+}
+.tele-body > .set-row {
+  padding-left: 14px;
+  padding-right: 14px;
+}
+/* The box's own border is the line above the first row. */
+.tele-body > .set-row:first-of-type {
+  border-top: 0;
 }
 .tele-checks {
   display: flex;

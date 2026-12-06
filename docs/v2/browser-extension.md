@@ -13,7 +13,7 @@
 | 三 | 助手在本人的浏览器里操作，侧边栏里看得见、停得下 | `background/bridge-service.ts`、`background/actuator-service.ts`、`inject/dom-actuator.ts`、侧边栏「操作」页 | `src/remote/browser-bridge.ts`、工具分组 `browser` |
 | 四 | 本人不在电脑前，助手借这台浏览器的登录查东西，不打断正在看的页面 | `bridge-service.ts` 的同源请求和后台标签页、借用设置 | 操作规则的 `source: browser`，审批卡片 |
 | 五 | 选一块内容，写一句“变成什么样叫我” | `background/watch-service.ts`、`shared/watch-task.ts`、侧边栏「盯住」页 | 表 `browser_watches`，omem 事件 `browser.watch.changed` 触发规则 |
-| 六 | 浏览时看到 omem 里和这一页有关的原件、Wiki、技能 | `background/context-service.ts`、侧边栏顶部的「这一页」 | `POST /api/browser/context`（只检索，不调模型） |
+| 六 | 浏览时看到 omem 里和这一页有关的材料、Wiki、技能 | `background/context-service.ts`、侧边栏顶部的「这一页」 | `POST /api/browser/context`（只检索，不调模型） |
 
 后面还有四节：第七节重排各处界面，第八节重做 Mock，第九节让助手帮着管登录态，第十节整理标签页。
 
@@ -34,7 +34,7 @@ omem 这边能直接用的：
 
 - **操作规则和审批**：`src/agents/operation-policy.ts`、`http-gate.ts`、`command-gate.ts` 的 `gateOperation`。HTTP 规则已有 `source: agent | executor | browser`，要批准的发审批卡片（[command-gate.md](command-gate.md)）。现在的判定接口只认本机回环上带运行令牌的调用方，扩展的 `om_` 令牌调不了。
 - **规则**：触发类型 `omem`（`src/rules/omem-events.ts`），进程里发一个 omem 事件就能触发规则（[rules.md](rules.md)「omem 里发生的事」）。
-- **不调模型的检索**：`search()`（`src/search/search.ts`，全文、向量、符号融合后可选重排），`sources.uri` 有索引，`resolveSourceUris` 按地址找原件，`page_cites` 记着 Wiki 页引用了哪些原件。
+- **不调模型的检索**：`search()`（`src/search/search.ts`，全文、向量、符号融合后可选重排），`sources.uri` 有索引，`resolveSourceUris` 按地址找材料，`page_cites` 记着 Wiki 页引用了哪些材料。
 - **技能**：只有 Markdown 正文和文件，没有结构化的步骤，也没有站点字段。录出来的技能在 `remote_recordings.skill` 和 `target`（起始地址）上能对回站点。
 
 ## 一、报错诊断
@@ -81,12 +81,12 @@ interface ClipDiagnostic {
 
 - **截图**：当前可视区一张，放进现有的 `images`。
 - **遮盖两次**：扩展用 `shared/recording.ts` 的规则遮地址和消息里的密钥，omem 收到后用 `src/remote/redact.ts` 再遮一次。存储只带键名，不带值。
-- **变成什么**：`src/sources/clip-diagnostic.ts` 把它写成一段 Markdown 接在本人的话后面（报错按时间排，失败请求一张表，代码片段用围栏），之后和别的 clip 一样：`ask` 起一轮，`source` 存成笔记，演示中 `turn: false` 记进演示。原件的 `meta.clip.kind` 记 `diagnostic`。
+- **变成什么**：`src/sources/clip-diagnostic.ts` 把它写成一段 Markdown 接在本人的话后面（报错按时间排，失败请求一张表，代码片段用围栏），之后和别的 clip 一样：`ask` 起一轮，`source` 存成笔记，演示中 `turn: false` 记进演示。材料的 `meta.clip.kind` 记 `diagnostic`。
 - **要不要改代码由助手定**：没有“诊断直接变交办”的路径。本人写“帮我修”，助手照常用它的工具判断是哪个仓库、要不要交办。
 
 ### 侧边栏
 
-已做（2026-11-29，`chrome/src/sidepanel/DiagnosticPanel.vue`）。跟着侧边栏所在窗口的当前标签页，导航角标是这一页攒的条数；列表按时间倒序，同一处报错合成一条带 ×N，点开看调用栈（同源的地址去掉、依赖库折成一行）和出错处前后几行，超过 20 条的折起来；条目可以去掉、撤销最后一次。底部输入框（可以不写）、「带上截图」、「问 omem」「存为原件」，演示中「记进演示」；发送时重取一次快照再剔掉去掉的条目。没授权的站点顶上写清缺什么并给「授权这个站点」，console 没开时列表下面给开关。条目列表用不截图的快照（`omem-diag:snapshot` 带 `screenshot: false`），摘要多了 `siteGranted`。协议见[扩展诊断接入说明](../../chrome/docs/changes/diagnostics/design.md)。
+已做（2026-11-29，`chrome/src/sidepanel/DiagnosticPanel.vue`）。跟着侧边栏所在窗口的当前标签页，导航角标是这一页攒的条数；列表按时间倒序，同一处报错合成一条带 ×N，点开看调用栈（同源的地址去掉、依赖库折成一行）和出错处前后几行，超过 20 条的折起来；条目可以去掉、撤销最后一次。底部输入框（可以不写）、「带上截图」、「问 omem」「存为材料」，演示中「记进演示」；发送时重取一次快照再剔掉去掉的条目。没授权的站点顶上写清缺什么并给「授权这个站点」，console 没开时列表下面给开关。条目列表用不截图的快照（`omem-diag:snapshot` 带 `screenshot: false`），摘要多了 `siteGranted`。协议见[扩展诊断接入说明](../../chrome/docs/changes/diagnostics/design.md)。
 
 ## 二、录制：不开 DevTools 也有响应体，接口和操作对得上
 
@@ -494,28 +494,28 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 
 ### 接口
 
-`GET /api/browser/context?url=…` 或 `POST /api/browser/context`，POST 正文 `{ url, title?, heading? }`。`url` 必填，只收 http(s)，最多 2000 字符；`title`、`heading` 各最多 300 字符。权限同搜索（`search.use`），按调用者的空间和各类内容的查看权限过滤后再计数。这次查询不写原件、运行或查询诊断，日志不记正文。
+`GET /api/browser/context?url=…` 或 `POST /api/browser/context`，POST 正文 `{ url, title?, heading? }`。`url` 必填，只收 http(s)，最多 2000 字符；`title`、`heading` 各最多 300 字符。权限同搜索（`search.use`），按调用者的空间和各类内容的查看权限过滤后再计数。这次查询不写材料、运行或查询诊断，日志不记正文。
 
-原件的飞书可见性沿用 `sourceVisible`：空间开启 `larkAccess` 或文档设为 `lark-access` 时，成员一天内的明确拒绝缓存会在计数和 Wiki 关联前排除该文档。本人豁免；允许缓存、过期缓存和权限未知的文档仍可显示标题。只关联本地权限缓存，不向飞书发请求。
+材料的飞书可见性沿用 `sourceVisible`：空间开启 `larkAccess` 或文档设为 `lark-access` 时，成员一天内的明确拒绝缓存会在计数和 Wiki 关联前排除该文档。本人豁免；允许缓存、过期缓存和权限未知的文档仍可显示标题。只关联本地权限缓存，不向飞书发请求。
 
 | 返回的一组 | 怎么找 | 最多 |
 | --- | --- | --- |
-| 这个地址的原件（`url-sources`） | `sources.uri` 原样或规范化后相等；剪藏图片、笔记的 `meta.pageUrl` 规范化后相等 | 5 |
-| 同站点的原件（`site-sources`） | 同一 hostname，http/https 和不同端口都算，排除上一组，按最近 | 5 |
-| 引用了它们的 Wiki 页（`wiki`） | 两组全部可见原件经 `page_cites` 找页面，不只看展示的十条；页面去重 | 5 |
+| 这个地址的材料（`url-sources`） | `sources.uri` 原样或规范化后相等；剪藏图片、笔记的 `meta.pageUrl` 规范化后相等 | 5 |
+| 同站点的材料（`site-sources`） | 同一 hostname，http/https 和不同端口都算，排除上一组，按最近 | 5 |
+| 引用了它们的 Wiki 页（`wiki`） | 两组全部可见材料经 `page_cites` 找页面，不只看展示的十条；页面去重 | 5 |
 | 内容相近的页面和记忆（`related`） | 标题加一级标题调 `search()`，仅全文、仅 `page`/`memory`，排除已展示的引用页 | 5 |
 | 这个站点上的技能（`skills`） | `remote_recordings.target` 的 hostname 相等；技能还存在、非草稿且启用。成员只查自己的录制，其他空间独占的技能不显示 | 5 |
 | 这个地址上的盯住任务（`watches`） | `browser_watches.url_key` 精确匹配规范化地址；仅本人自己的可访问空间，状态关联规则启停 | 5 |
 
 地址比较去掉普通片段，保留 `#/…` 和 `#!/…` 路由（路由的查询部分按 `redactUrl` 去掉）；去掉追踪参数、尾部多余斜杠，主机小写，查询参数排序。密钥参数按 `src/remote/redact.ts` 遮盖后比较，用户名和密码也去掉。追踪清单见 `BROWSER_TRACKING_PARAMS`，普通业务参数保留。
 
-原件查询在读进程中执行，URI 和 `meta.pageUrl` 都用索引范围缩小到站点候选，再做规范化比较。索引带上结果所需的元数据；成员的有效拒绝缓存命中后，才按主键关联原件元数据和空间设置。只有同路径候选才做完整规范化。只读任务不加载向量索引依赖，向量任务开始时才初始化。
+材料查询在读进程中执行，URI 和 `meta.pageUrl` 都用索引范围缩小到站点候选，再做规范化比较。索引带上结果所需的元数据；成员的有效拒绝缓存命中后，才按主键关联材料元数据和空间设置。只有同路径候选才做完整规范化。只读任务不加载向量索引依赖，向量任务开始时才初始化。
 
 `pageUrl` 用表达式索引，已有剪藏无需回填；剪藏笔记从这一版开始也保存 `pageUrl`。历史笔记没有这个字段时，仍可通过同次剪藏的图片找到来源。
 
 标题为空、少于四个非空白字符或为“首页”“登录”“Welcome”等通用标题时跳过相关组。相关组最多等待 800 ms，超时或检索失败就省略；关闭向量、重排和插件检索，全程不调模型。
 
-返回形状如下，`groups` 按表中的顺序排列，只包含非空组。每组 `items` 最多五条；原件、Wiki、技能、盯住任务的 `total` 是权限过滤后的全部匹配数，相关组的 `total` 是最多 30 个检索结果中排除已展示引用页后的条数。
+返回形状如下，`groups` 按表中的顺序排列，只包含非空组。每组 `items` 最多五条；材料、Wiki、技能、盯住任务的 `total` 是权限过滤后的全部匹配数，相关组的 `total` 是最多 30 个检索结果中排除已展示引用页后的条数。
 
 ```json
 {
@@ -547,7 +547,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 
 | 条目 | 网页地址 |
 | --- | --- |
-| 原件 | `#/sources/<id>` |
+| 材料 | `#/sources/<id>` |
 | Wiki（含相关组里的 page） | `#/wiki/<spaceId>/<slug>`，slug 的每一段分别编码，保留分隔 `/` |
 | 技能 | `#/agents?tab=skills&name=<name>` |
 | 盯住任务 | `#/rules?id=<ruleId>`；扩展按任务 id 调第五节接口暂停或删除 |
@@ -569,7 +569,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 
 ### 侧边栏
 
-顶部一条「这一页」（在导航上面，不进导航）：没同意过的站点在这个位置问一句（见上面「什么时候查」）；同意过的写站点图标、地址（长了省略）、“4 原件 1 Wiki 2 技能”（原件是这个地址和同站点两组的合计，0 的不写；只有相近内容时写“N 相近”）。停留的 3 秒和查询中计数位置是骨架；查询失败、没有内容时只显示地址。点开是从上方落下的一张单子，按组列出，每项链到 omem 网页（经配对设备转的连接没有网页地址，只列不链），Esc 收起、焦点回到那一条。已做（`chrome/src/sidepanel/HereRow.vue`、`HereSheet.vue`，e2e `chrome/e2e/here.e2e.test.ts`）。技能后面的「在这一页上用」（第三期可用后）这一版不放按钮；盯住任务在单子最后一组，本地的可以暂停 / 继续、跳到「盯住」页，计数里写“N 盯住”（以本地为准）。每条后面一个「在页面上看」：本地的用自己的定位，别的浏览器建的用上下文接口返回的 `locator` 和 `url`，点了在这一页上滚到并闪一下那一块（同第五节的 `omem-watch:locate`，后台再校验一遍）；接口没给定位的条目不放这个按钮。
+顶部一条「这一页」（在导航上面，不进导航）：没同意过的站点在这个位置问一句（见上面「什么时候查」）；同意过的写站点图标、地址（长了省略）、“4 材料 1 Wiki 2 技能”（材料是这个地址和同站点两组的合计，0 的不写；只有相近内容时写“N 相近”）。停留的 3 秒和查询中计数位置是骨架；查询失败、没有内容时只显示地址。点开是从上方落下的一张单子，按组列出，每项链到 omem 网页（经配对设备转的连接没有网页地址，只列不链），Esc 收起、焦点回到那一条。已做（`chrome/src/sidepanel/HereRow.vue`、`HereSheet.vue`，e2e `chrome/e2e/here.e2e.test.ts`）。技能后面的「在这一页上用」（第三期可用后）这一版不放按钮；盯住任务在单子最后一组，本地的可以暂停 / 继续、跳到「盯住」页，计数里写“N 盯住”（以本地为准）。每条后面一个「在页面上看」：本地的用自己的定位，别的浏览器建的用上下文接口返回的 `locator` 和 `url`，点了在这一页上滚到并闪一下那一块（同第五节的 `omem-watch:locate`，后台再校验一遍）；接口没给定位的条目不放这个按钮。
 
 ## 七、界面：四个地方各管一类事
 
@@ -700,7 +700,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 - **带上这台浏览器**：发起对话时扩展带上它在助手通道里登记的浏览器 id（`assist.browser`，取法和「选择」发提问相同：问后台 `omem-bridge:context`；没登记过、站点名单为空、当前页不在名单里时不带），助手这一轮默认就用这台浏览器。omem 不认这个 id 时照常发问，返回的 `browserIgnored` 在对话里写成一行不显眼的说明“助手这次用不了这台浏览器：……”，不当错误弹。
 - **对话记录以 omem 为准**：对话区打开、换集、重新连上 omem、一轮跑完、收到这段对话的 `conversation` 事件时，扩展读 `GET /api/mocks/:id/conversation`（还没有集时按记下的几段对话 id 读 `GET /api/mocks/conversation?conversationId=`），本人说的和助手答的都显示（助手的长回答先收起 8 行）。等着的提议从这份返回里取，和事件走同一个读详情的入口，同一个提议只显示一张卡。本地的 `omem.mock.conversations` 只是缓存：取到之前先显示它，取到后整份换成接口的并写回；离线或接口报错时继续显示缓存，顶上标一句“离线，显示的是上次的记录”。换了浏览器、清了扩展数据，打开同一个集照样看得到以前的对话。「新对话」之后下一句带 `fresh`，接口返回新的那一段，界面跟着只剩新的；有集时发现 omem 上的当前对话已经换了一段（别处点了新对话），这里的记录和卡片也一起换掉。
 
-样本每条包含 `method,url,status,contentType`，可带 `requestBody,responseBody,truncated`。一次最多 60 条，每个体最多 32K 字符；`clues.scripts` 和 `clues.apiPaths` 各最多 60 条，每条最多 2048 字符。宿主再次遮盖后存为发起人的采样原件，把引用交给助手。同一人在同一集里继续当前会话，其他成员有各自的对话；传 `fresh:true` 切到新会话，之后默认续接新的。集上首次绑定的 `conversationId` 保留作来源，每个人当前的对话由会话键选择，旧对话不删除。
+样本每条包含 `method,url,status,contentType`，可带 `requestBody,responseBody,truncated`。一次最多 60 条，每个体最多 32K 字符；`clues.scripts` 和 `clues.apiPaths` 各最多 60 条，每条最多 2048 字符。宿主再次遮盖后存为发起人的采样材料，把引用交给助手。同一人在同一集里继续当前会话，其他成员有各自的对话；传 `fresh:true` 切到新会话，之后默认续接新的。集上首次绑定的 `conversationId` 保留作来源，每个人当前的对话由会话键选择，旧对话不删除。
 
 `mock_proposals` 保存在本机，记录预留或已有的集 id、空间、基础版本、改动、目标变更前的摘要、试套结果、运行、会话和处理状态。接受前可用 result 在本标签页试用。若集的 revision 已变化，宿主核对每项改动的目标并在新版重新试套。集、版本和提议的接受在一个事务中保存。
 
@@ -786,7 +786,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 
 ### 接口和工具
 
-- `POST /api/browser/tabs/plan`：`{ snapshot, instruction?, browser? }` → `{ runId }`；`GET /api/browser/tabs/plan/:runId` → `{ status: "running" | "done" | "failed", plan?, problems?, error? }`。只有本人（扩展用的是本人的令牌），请求体上限 4 MB。清单和附话存成这次运行（`runs.kind = tab-plan`）的材料，不另存原件；每次请求写审计 `browser.tabs.plan`，只记数量和有没有附话。
+- `POST /api/browser/tabs/plan`：`{ snapshot, instruction?, browser? }` → `{ runId }`；`GET /api/browser/tabs/plan/:runId` → `{ status: "running" | "done" | "failed", plan?, problems?, error? }`。只有本人（扩展用的是本人的令牌），请求体上限 4 MB。清单和附话存成这次运行（`runs.kind = tab-plan`）的材料，不另存材料；每次请求写审计 `browser.tabs.plan`，只记数量和有没有附话。
 - 同一时间只出一份方案：运行都排在本人的 `tab-plan:<本人>` 这条队列里，新请求先取消还没完的旧运行，旧 `runId` 读到的是 `failed`。
 - 角色 `tab-organizer`：运行入口用 `investigationTools: ["submit_tab_plan"]` 限定为只读，只给交结果工具（放 `ROLE_TOOLS`），禁用浏览器资料目录和桌面工具。额外 MCP 始终不挂载，包括本人给角色配置的只读 MCP；用前台那一组便宜的 AI（`quickRoleAI`）。工作项标题由宿主放进任务：本人进行中（open / waiting / snoozed，不含观察中）的事项按最近活动取 20 条，只给 id 和标题。
 - 交方案：`submit_tab_plan` 按本次清单用 `tabPlanProblems` 核对，不通过就把问题交回给角色改；第二次还不通过，运行以失败结束，接口返回 `problems`。

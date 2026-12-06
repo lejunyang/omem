@@ -151,7 +151,7 @@ describe("重点文档覆盖", () => {
 
   it("validates source ids in the generation entry and exposes read-only peer totals", async () => {
     doc('a');
-    expect(() => generation.generateWiki(app, { spaceId: 'personal', sourceIds: ['missing'] })).toThrow('所选原件');
+    expect(() => generation.generateWiki(app, { spaceId: 'personal', sourceIds: ['missing'] })).toThrow('所选材料');
     expect(await runPeerCommand(app, 'wiki-coverage', {})).toEqual([expect.objectContaining({ spaceId: 'personal', covered: 0, total: 1 })]);
   });
 });

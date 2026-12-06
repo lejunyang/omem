@@ -132,7 +132,7 @@
   .page-r { max-width: 880px; padding: 16px 24px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .page-r h2 { margin: 0; font-size: 18px; }
 
-  /* ---- 原件树（Sources.vue / SourceTree.vue） ---- */
+  /* ---- 材料树（Sources.vue / SourceTree.vue） ---- */
   .tree { padding: 6px; display: grid; gap: 1px; }
   .tn { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; font-size: 13.5px; min-width: 0; }
   .tn:hover { background: var(--hover); }
@@ -217,7 +217,7 @@
       <a class="nav" href="#reqs" data-nav="reqs"><i data-i="target"></i>需求</a>
       <a class="nav" href="#page" data-nav="page" id="nav-code"><i data-i="code"></i>编码<span class="new">新</span></a>
       <a class="nav" href="#"><i data-i="brain"></i>记忆</a>
-      <a class="nav" href="#sources" data-nav="sources"><i data-i="file"></i>原件</a>
+      <a class="nav" href="#sources" data-nav="sources"><i data-i="file"></i>材料</a>
       <a class="nav" href="#"><i data-i="cap"></i>学习</a>
       <a class="nav" href="#"><i data-i="layers"></i>Agent</a>
       <a class="nav" href="#"><i data-i="zap"></i>规则</a>
@@ -234,7 +234,7 @@
     <div class="proto-bar">
       <span class="lbl">原型</span>
       <span class="row wrap" style="gap:6px"><span class="muted">编码记录放哪：</span><span class="ui-seg sm" role="group" aria-label="编码放哪"><button data-go="runs">运行页里</button><button data-go="page">单独的编码页</button><button data-go="reqs">需求页里</button></span></span>
-      <span class="row wrap" style="gap:6px"><span class="muted">仓库挂在业务空间下：</span><span class="ui-seg sm" role="group" aria-label="空间"><button data-go="pick">空间选择</button><button data-go="settings">空间设置</button><button data-go="sources">原件</button></span></span>
+      <span class="row wrap" style="gap:6px"><span class="muted">仓库挂在业务空间下：</span><span class="ui-seg sm" role="group" aria-label="空间"><button data-go="pick">空间选择</button><button data-go="settings">空间设置</button><button data-go="sources">材料</button></span></span>
       <p class="proto-why" id="why"></p>
     </div>
 
@@ -314,11 +314,11 @@
             <div class="menu-sep">独立仓库</div>
             <div class="opt"><i data-i="code" data-s="15"></i><span class="grow">omem</span></div>
           </div>
-          <p class="small" style="margin:0">业务空间下面缩进列出它的仓库。选“示例商城”就是整个业务，问答、检索、原件、需求、编码都包括两个仓库；选“商城前端”只看这一个仓库（交办、检索都限在它）。不属于任何业务的仓库放在最后的“独立仓库”。选中业务空间时，按钮上写“示例商城 · 含 2 个仓库”。</p>
+          <p class="small" style="margin:0">业务空间下面缩进列出它的仓库。选“示例商城”就是整个业务，问答、检索、材料、需求、编码都包括两个仓库；选“商城前端”只看这一个仓库（交办、检索都限在它）。不属于任何业务的仓库放在最后的“独立仓库”。选中业务空间时，按钮上写“示例商城 · 含 2 个仓库”。</p>
         </div>
         <div class="block">
           <div class="block-head"><strong>另一种：选择器只列业务空间</strong><span class="badge">没采用</span></div>
-          <p class="small" style="margin:0">仓库完全不进选择器，只在各页里当筛选（编码列表的“全部仓库”、原件树里的仓库文件夹）。更干净，但想“只在前端仓库里问问题”时要每页单独选。</p>
+          <p class="small" style="margin:0">仓库完全不进选择器，只在各页里当筛选（编码列表的“全部仓库”、材料树里的仓库文件夹）。更干净，但想“只在前端仓库里问问题”时要每页单独选。</p>
         </div>
       </div>
     </section>
@@ -330,10 +330,10 @@
         <nav class="tabs" style="margin-bottom:0"><button>Agent</button><button class="on">空间</button><button>渠道</button><button>检索</button><button>关于</button></nav>
         <div class="row"><span class="section-title" style="margin:0">空间</span><span class="spacer"></span><button class="btn sm"><i data-i="plus" data-s="14"></i>新建空间</button></div>
         <div class="sp-card"><i data-i="home"></i><div class="grow"><strong>个人</strong><div class="sub">个人笔记、约定、聊天与日常事项</div></div><button class="btn sm ghost">设置</button></div>
-        <div class="sp-card"><i data-i="layers"></i><div class="grow"><strong>示例商城</strong><div class="sub">项目 · 3,571 个原件 · 2 个仓库</div></div><button class="btn sm" data-open-modal>设置</button></div>
+        <div class="sp-card"><i data-i="layers"></i><div class="grow"><strong>示例商城</strong><div class="sub">项目 · 3,571 个材料 · 2 个仓库</div></div><button class="btn sm" data-open-modal>设置</button></div>
         <div class="sp-card child"><i data-i="code" data-s="15"></i><div class="grow"><strong>商城前端</strong><div class="sub">示例商城的仓库 · ~/code/mall-web · main</div></div></div>
         <div class="sp-card child"><i data-i="code" data-s="15"></i><div class="grow"><strong>商城后端</strong><div class="sub">示例商城的仓库 · ~/code/mall-server · main</div></div></div>
-        <div class="sp-card"><i data-i="layers"></i><div class="grow"><strong>售后知识库</strong><div class="sub">通用 · 1,204 个原件</div></div><button class="btn sm ghost">设置</button></div>
+        <div class="sp-card"><i data-i="layers"></i><div class="grow"><strong>售后知识库</strong><div class="sub">通用 · 1,204 个材料</div></div><button class="btn sm ghost">设置</button></div>
         <div class="sp-card"><i data-i="code"></i><div class="grow"><strong>omem</strong><div class="sub">独立仓库 · ~/code/omem · main</div></div><button class="btn sm ghost">设置</button></div>
         <p class="small muted" style="margin:0">仓库的行没有自己的“设置”按钮：在所属业务空间的设置里管理。独立仓库照旧有。</p>
       </div>
@@ -379,11 +379,11 @@
       </div>
     </section>
 
-    <!-- 空间：原件树 -->
+    <!-- 空间：材料树 -->
     <section class="screen" data-screen="sources">
       <div class="split">
         <aside class="list-col">
-          <div class="head"><div class="row"><strong>示例商城 · 原件</strong></div><input class="input" style="height:30px;font-size:13px" placeholder="筛选" aria-label="筛选原件" /></div>
+          <div class="head"><div class="row"><strong>示例商城 · 材料</strong></div><input class="input" style="height:30px;font-size:13px" placeholder="筛选" aria-label="筛选材料" /></div>
           <div class="tree">
             <div class="tn"><i data-i="right" data-s="13"></i><i data-i="folder" data-s="15"></i><span class="grow">群聊</span><span class="m">38</span></div>
             <div class="tn"><i data-i="right" data-s="13"></i><i data-i="folder" data-s="15"></i><span class="grow">飞书文档</span><span class="m">412</span></div>
@@ -402,7 +402,7 @@
             <h2>package.json</h2>
             <div class="block">
               <p class="small" style="margin:0">两个仓库都有 <code>package.json</code>：在树上是两个文件夹下的两个文件，路径分别是 <code>商城前端/package.json</code> 和 <code>商城后端/package.json</code>，不会混。</p>
-              <p class="small muted" style="margin:0">内部每个仓库仍是一个下级空间，文件路径相对各自的仓库根目录记录；业务空间的原件树把它的仓库放在“仓库”文件夹下一起显示。</p>
+              <p class="small muted" style="margin:0">内部每个仓库仍是一个下级空间，文件路径相对各自的仓库根目录记录；业务空间的材料树把它的仓库放在“仓库”文件夹下一起显示。</p>
             </div>
           </div>
         </div>
@@ -586,7 +586,7 @@
     reqs: "放进需求页：左边切到“编码”看全部交办，或在需求树上点需求点看它的编码（右边是需求点页面，里面的“编码”一块）。按需求找编码最方便；修 bug、没挂需求的交办在这里找不太自然。",
     pick: "左上角选“示例商城”就包括它的两个仓库；也能只选其中一个仓库。设置里的空间列表把仓库缩进列在业务空间下面。",
     settings: "仓库在业务空间的设置里管：一个“仓库”列表加一个“添加仓库”输入框。仓库自己的检查命令、准备命令等挪到每个仓库的“设置”抽屉里，业务空间的设置页反而少了这几项。点“示例商城”的“设置”，再点仓库的“设置”。",
-    sources: "原件树：业务空间下多一个“仓库”文件夹，每个仓库是一个子文件夹。两个仓库都有 package.json，在树上是两条不同的路径。",
+    sources: "材料树：业务空间下多一个“仓库”文件夹，每个仓库是一个子文件夹。两个仓库都有 package.json，在树上是两条不同的路径。",
   };
   const state = { runs: "w1", page: "w1", reqs: null, tab: "overview" };
   function render(screen, a) {

@@ -41,7 +41,7 @@ async function decide(e: Effect, action: "adopt" | "ignore") {
 /** What an effect is about, as a reference the citation drawer opens (no bare ids), then its note. */
 function effectText(e: Effect) {
   if (!e.targetId) return e.note;
-  const what = e.targetKind === "source" ? `[原件](src:${e.targetId})` : e.targetKind === "memory" ? `[记忆](mem:${e.targetId})` : e.targetKind === "skill" ? `技能 \`${e.targetId}\`` : "";
+  const what = e.targetKind === "source" ? `[材料](src:${e.targetId})` : e.targetKind === "memory" ? `[记忆](mem:${e.targetId})` : e.targetKind === "skill" ? `技能 \`${e.targetId}\`` : "";
   return what ? `${what} ${e.note}` : e.note;
 }
 /** The latest few; the rest behind 再看. */

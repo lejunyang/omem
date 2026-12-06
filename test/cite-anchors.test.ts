@@ -79,10 +79,10 @@ describe("citation anchors", () => {
     code("src/refund-check.ts", refund.replace("issueRefund(order.id)", "issueRefund(order.id, { reason: order.reason })"));
     expect(anchor(holder)).toMatchObject({ state: "changed", cur_start: null });
     const shown = citeText(app, holder, `见 [退款](src:${id}#L2-L4) 和 src:${id}#L2-L4`);
-    expect(shown).toContain(`[退款](src:${id}#L2-L4)（原件已改）`);
+    expect(shown).toContain(`[退款](src:${id}#L2-L4)（材料已改）`);
     expect(shown).toContain(`as_cited="${holder}"`);
     const cited = await read({ source: id, as_cited: holder, from: 2, to: 4 });
-    expect(cited).toContain("原件已改");
+    expect(cited).toContain("材料已改");
     expect(cited).toContain("return issueRefund(order.id);");
 
     // The passage restored: found again.
@@ -134,9 +134,9 @@ describe("citation anchors", () => {
     expect(one(app.db, "select 1 from sources where id = ?", copy)).toBeUndefined();
     expect(anchor(holder)).toMatchObject({ state: "gone" });
     const cited = await read({ source: copy, as_cited: holder, from: 2, to: 3 });
-    expect(cited).toContain("原件已删");
+    expect(cited).toContain("材料已删");
     expect(cited).toContain("    2│  if (!order.paid) return 0;");
-    expect(citeText(app, holder, `[退款](src:${copy}#L2-L3)`)).toContain("（原件已删）");
+    expect(citeText(app, holder, `[退款](src:${copy}#L2-L3)`)).toContain("（材料已删）");
 
     const server = await startServer(app, { port: 0, quiet: true });
     try {

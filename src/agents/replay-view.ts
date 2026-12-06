@@ -98,9 +98,9 @@ type SourceRow = { id: string; kind: string; captured_at: string; updated_at: st
 /** Why the view hides a source, or null. `level` is its effective level. */
 export function sourceHidden(view: RunView | undefined, s: { captured_at: string; level: string | null }): string | null {
   if (!view) return null;
-  if (view.asOf && s.captured_at > view.asOf) return "这份原件在提问之后才收进来";
+  if (view.asOf && s.captured_at > view.asOf) return "这份材料在提问之后才收进来";
   const level = (s.level ?? "normal") as Level;
-  if (!levelsOf(view).includes(level)) return `这次复盘不看“${level}”级别的原件`;
+  if (!levelsOf(view).includes(level)) return `这次复盘不看“${level}”级别的材料`;
   return null;
 }
 

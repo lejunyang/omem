@@ -95,7 +95,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
           <button v-if="report && !(open === 'report' && of('report').length === 1)" type="button" class="btn ghost sm" @click="back"><Icon name="left" :size="14" />{{ KIND[open] }}</button>
           <strong v-else>{{ report ? report.title : KIND[open] }}</strong>
           <span class="grow" />
-          <a v-if="report" class="btn ghost sm" :href="`#/sources/${report.id}`" @click="close">打开原件</a>
+          <a v-if="report" class="btn ghost sm" :href="`#/sources/${report.id}`" @click="close">打开材料</a>
           <button type="button" class="btn ghost sm icon" aria-label="关闭" @click="close"><Icon name="x" :size="16" /></button>
         </header>
         <div class="body">

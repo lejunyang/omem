@@ -356,7 +356,7 @@ describe("进度投影", () => {
   it("事项只挂可读第二轮时，不会带出其他空间的首轮和修改项", async () => {
     const { app, add } = fixture();
     createSpace(app, { id: "shared", name: "共享项目" });
-    createUser(app, { id: "reader", name: "读者", role: "observer" });
+    createUser(app, { id: "reader", name: "用户", role: "observer" });
     addMember(app, "shared", "reader", "reader");
     const item = upsertItem(app, undefined, { title: "关联交办", spaceId: "shared" });
     add("private-root", "code", null);
@@ -391,7 +391,7 @@ describe("进度投影", () => {
     const { app, item, add } = fixture();
     add("code", "code", null, { itemId: item.id });
     addTask(app, "code", { title: "核对说明", kind: "build" }, "coder");
-    createUser(app, { id: "reader", name: "读者" });
+    createUser(app, { id: "reader", name: "用户" });
     const headers = { authorization: "Bearer " + createApiToken(app, "reader", "test") };
     const server = await startServer(app, { port: 0, quiet: true });
     try {
@@ -434,7 +434,7 @@ describe("进度投影", () => {
   it("共享事项按流程和编码的分区权限裁剪进度", async () => {
     const { app, add } = fixture();
     createSpace(app, { id: "shared", name: "项目 A" });
-    createUser(app, { id: "reader", name: "读者", role: "observer" });
+    createUser(app, { id: "reader", name: "用户", role: "observer" });
     addMember(app, "shared", "reader", "editor");
     const item = upsertItem(app, undefined, { title: "共享事项", spaceId: "shared" });
     const definition = { id: "study", name: "研究", stages: [{ id: "plan", name: "方向", by: "owner", tools: ["propose_directions"] }] };
@@ -474,7 +474,7 @@ describe("进度投影", () => {
   it("普通事项的流程不可见时，大量历史运行不影响当前可读交办", () => {
     const { app, add } = fixture();
     createSpace(app, { id: "shared", name: "共享项目" });
-    createUser(app, { id: "reader", name: "读者", role: "observer" });
+    createUser(app, { id: "reader", name: "用户", role: "observer" });
     addMember(app, "shared", "reader", "reader");
     const item = upsertItem(app, undefined, { title: "项目进度", spaceId: "shared" });
     const definition = { id: "plain", name: "核对", stages: [{ id: "confirm", name: "确认", by: "owner" }] };

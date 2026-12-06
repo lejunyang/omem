@@ -63,7 +63,7 @@ const isRepo = (s: Space) => s.kind === "repo" && !!s.rootPath;
 /** Last folder of a repo path, without the hash suffix added to cloned repos. */
 const dirName = (p: string) => (p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? p).replace(/-[0-9a-f]{12}$/, "");
 function summary(s: Space) {
-  const parts = [`${s.sources ?? 0} 份原件`];
+  const parts = [`${s.sources ?? 0} 份材料`];
   if (s.pages) parts.push(`${s.pages} 页`);
   const repos = reposOf(s.id).length;
   if (repos) parts.push(`${repos} 个仓库`);
@@ -313,7 +313,7 @@ onMounted(() => {
 
 <template>
   <div class="spaces-page" data-no-toc>
-    <HelpText lead>空间把不同领域的知识分开：每个空间有自己的原件、Wiki、记忆和事项。助理默认在当前空间和它的相关空间里调查，需要时才查所有空间；整理、复核这类只管一个空间的任务也能读相关空间，但只写自己的。代码仓库挂在它所属的业务空间下，检索、交办、评审和编码记录都算在业务空间里；不属于任何业务的仓库单独列出。</HelpText>
+    <HelpText lead>空间把不同领域的知识分开：每个空间有自己的材料、Wiki、记忆和事项。助理默认在当前空间和它的相关空间里调查，需要时才查所有空间；整理、复核这类只管一个空间的任务也能读相关空间，但只写自己的。代码仓库挂在它所属的业务空间下，检索、交办、评审和编码记录都算在业务空间里；不属于任何业务的仓库单独列出。</HelpText>
     <div class="sp-layout">
       <aside class="sp-list card" aria-label="空间">
         <div class="sp-list-head">
@@ -510,7 +510,7 @@ onMounted(() => {
           <div class="sp-sec">
             <h4>自动整理</h4>
             <UiCheckbox :model-value="editing.settings.autoIngest !== false && (editing.kind !== 'repo' || editing.settings.autoIngest === true)" @change="(v) => (editing!.settings.autoIngest = v)">新材料保存后让助理整理（更新记忆、事项、相关页面）</UiCheckbox>
-            <UiCheckbox :model-value="editing.settings.autoLint !== false" @change="(v) => (editing!.settings.autoLint = v)">原件变化后自动检查受影响的 Wiki 页面（稳定半小时后，一次最多 10 页）</UiCheckbox>
+            <UiCheckbox :model-value="editing.settings.autoLint !== false" @change="(v) => (editing!.settings.autoLint = v)">材料变化后自动检查受影响的 Wiki 页面（稳定半小时后，一次最多 10 页）</UiCheckbox>
             <UiCheckbox :model-value="editing.settings.autoOrganize !== false" @change="(v) => (editing!.settings.autoOrganize = v)">自动把顶层散落、挤在一起的 Wiki 页面整理进目录</UiCheckbox>
             <UiCheckbox v-if="editing.rootPath" :model-value="editing.settings.design === 'always'" @change="(v) => (editing!.settings.design = v ? 'always' : null)">这个仓库的交办总是先写方案（不管推进工作里的“方案先行”怎么设）</UiCheckbox>
             <UiCheckbox v-if="editing.kind === 'repo'" :model-value="editing.settings.commitClaim !== false" @change="(v) => (editing!.settings.commitClaim = v)">本人直接在这个仓库提交后，把提交挂到对得上的在办事项</UiCheckbox>

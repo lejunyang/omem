@@ -3,7 +3,7 @@ import { redactUrl } from "./recording";
 import { normalizeWatchLocator, type WatchLocator } from "./watch-task.ts";
 import { matchesAnyHost } from "./host-patterns";
 
-// 侧边栏顶部的「这一页」：当前标签页的地址在 omem 里有什么（原件、Wiki、技能、相近的页面和记忆）。
+// 侧边栏顶部的「这一页」：当前标签页的地址在 omem 里有什么（材料、Wiki、技能、相近的页面和记忆）。
 // 接口是 omem 的 POST /api/browser/context（仓库 src/search/browser-context.ts，返回形状见
 // docs/v2/browser-extension.md 第六节）。查询由后台的 background/context-service.ts 做；
 // 这里只放消息、storage 键和纯函数（地址规范化、该不该查、缓存、计数、链到 omem 网页的地址），单元测试在 page-context.test.ts。
@@ -163,8 +163,8 @@ export interface PageContextResult {
 
 /** 侧边栏上每组的名字，顺序同 omem 返回的顺序。 */
 export const CONTEXT_GROUP_TITLES: Record<ContextGroupId, string> = {
-  "url-sources": "这个地址的原件",
-  "site-sources": "同站点的原件",
+  "url-sources": "这个地址的材料",
+  "site-sources": "同站点的材料",
   wiki: "引用了它们的 Wiki",
   related: "内容相近的页面和记忆",
   skills: "这个站点上的技能",
@@ -221,14 +221,14 @@ export function hasPageContext(result: PageContextResult | null | undefined): bo
 }
 
 /**
- * 「这一页」那一行的计数：“4 原件 1 Wiki 2 技能”。原件是这个地址和同站点两组的合计；
+ * 「这一页」那一行的计数：“4 材料 1 Wiki 2 技能”。材料是这个地址和同站点两组的合计；
  * 是 0 的不写。只有相近的页面和记忆时写“N 相近”，免得一行全是 0。
  */
 export function pageContextCounts(result: PageContextResult | null | undefined): Array<{ n: number; label: string }> {
   if (!result) return [];
   const total = (...ids: ContextGroupId[]) => result.groups.filter((group) => ids.includes(group.id)).reduce((sum, group) => sum + group.total, 0);
   const parts = [
-    { n: total("url-sources", "site-sources"), label: "原件" },
+    { n: total("url-sources", "site-sources"), label: "材料" },
     { n: total("wiki"), label: "Wiki" },
     { n: total("skills"), label: "技能" }
   ].filter((part) => part.n > 0);
@@ -237,7 +237,7 @@ export function pageContextCounts(result: PageContextResult | null | undefined):
 }
 
 /**
- * 条目在 omem 网页上的位置（hash 路由，web/src/main.ts）：原件 /sources/<id>；Wiki /wiki/<空间>/<slug>
+ * 条目在 omem 网页上的位置（hash 路由，web/src/main.ts）：材料 /sources/<id>；Wiki /wiki/<空间>/<slug>
  * （slug 每段分别编码、保留 /）；技能 /agents?tab=skills&name=<名字>；记忆没有单条的页面，到 /memory。
  */
 export function pageContextHash(item: ContextItem): string {
@@ -250,7 +250,7 @@ export function pageContextHash(item: ContextItem): string {
 }
 
 /**
- * 工具栏图标上的数（“侧边栏关着也查”开着时）：和「这一页」那一行同一个算法，原件、Wiki、技能的合计；
+ * 工具栏图标上的数（“侧边栏关着也查”开着时）：和「这一页」那一行同一个算法，材料、Wiki、技能的合计；
  * 只有相近内容时用相近的数。没有内容返回空字符串（清掉角标）；上千写 999+，图标上放不下更长的。
  */
 export function pageContextBadgeText(result: PageContextResult | null | undefined): string {

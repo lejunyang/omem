@@ -140,9 +140,9 @@ SDK 已提供 `toOtlp(events, { serviceName?, resource? })`，从主入口与 `/
 
 ## 七、内置的例子
 
-内置“运行数据导出” `telemetryexport` 把获准事件写到 `<数据目录>/plugin-data/telemetryexport/` 的 JSON Lines 文件。文件按 UTC 日期分组、按大小续序号，默认单文件 50 MB，保留 7 天。设置里填了 http / https 地址就同时 POST；远端格式可选 JSONL 或 SDK 转换的 OTLP。请求超时 10 秒，失败交宿主重试，同批重试不重复写本地。
+内置“运行数据上报” `telemetryexport` 把获准事件写到 `<数据目录>/plugin-data/telemetryexport/` 的 JSON Lines 文件。文件按 UTC 日期分组、按大小续序号，默认单文件 50 MB，保留 7 天。设置里填了 http / https 地址就同时 POST；远端格式可选 JSONL 或 SDK 转换的 OTLP。请求超时 10 秒，失败交宿主重试，同批重试不重复写本地。
 
-插件默认启用，独立上报授权默认关闭；没有收到事件时不写文件、不发请求、不起定时器。它声明 `level: meta`，只申请 run / tool / usage / error / health / audit / notify，不申请 content 和成员运行。鉴权值用 `secret: true` 保存，地址声明为 `setting:url`。完整设置表和文件命名见 [运行数据导出](plugins.md#内置的运行数据导出-telemetryexport)。
+插件默认启用，独立上报授权默认关闭；没有收到事件时不写文件、不发请求、不起定时器。它声明 `level: meta`，只申请 run / tool / usage / error / health / audit / notify，不申请 content 和成员运行。鉴权值用 `secret: true` 保存，地址声明为 `setting:url`。完整设置表和文件命名见 [运行数据上报](plugins.md#内置的运行数据上报-telemetryexport)。
 
 ## 分期
 

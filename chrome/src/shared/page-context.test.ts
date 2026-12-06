@@ -123,9 +123,9 @@ describe("接口返回", () => {
     expect(normalizePageContext(null).groups).toEqual([]);
   });
 
-  it("计数：原件是两组合计，0 的不写；只有相近的时写相近", () => {
+  it("计数：材料是两组合计，0 的不写；只有相近的时写相近", () => {
     expect(pageContextCounts(normalizePageContext(sample))).toEqual([
-      { n: 4, label: "原件" },
+      { n: 4, label: "材料" },
       { n: 1, label: "Wiki" },
       { n: 2, label: "技能" }
     ]);
@@ -156,7 +156,7 @@ describe("接口返回", () => {
     ]);
     expect(pageContextHash(watches.items[0])).toBe("/rules?id=rule%201");
     expect(pageContextCounts(result)).toEqual([
-      { n: 4, label: "原件" },
+      { n: 4, label: "材料" },
       { n: 1, label: "Wiki" },
       { n: 2, label: "技能" }
     ]);
@@ -190,7 +190,7 @@ describe("缓存", () => {
 });
 
 describe("工具栏图标上的数", () => {
-  it("原件、Wiki、技能合计；没有内容是空字符串", () => {
+  it("材料、Wiki、技能合计；没有内容是空字符串", () => {
     const result = normalizePageContext({ groups: [
       { id: "url-sources", total: 2, items: [{ type: "source", id: "a", title: "a" }] },
       { id: "skills", total: 1, items: [{ type: "skill", name: "s", description: "" }] }

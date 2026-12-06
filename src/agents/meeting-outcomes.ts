@@ -26,7 +26,7 @@ import { mayPropose } from "../items/choices.ts";
  * say so. A to-do's date is its own; a new deadline for the item moves it and notifies the owner.
  */
 
-const ref = z.string().regex(/^src:[\w-]+#L\d+(?:-L?\d+)?$/, "引用写成 src:<会议记录的原件id>#L起-L止");
+const ref = z.string().regex(/^src:[\w-]+#L\d+(?:-L?\d+)?$/, "引用写成 src:<会议记录的材料id>#L起-L止");
 const entry = z.object({ what: z.string().trim().min(1).max(300), who: z.string().trim().max(60).optional(), refs: z.array(ref).min(1).max(6) });
 export const outcomesSchema = z.object({
   item_id: z.string().describe("这场会关于的事项：任务里列的已确认关联的事项；只是像的也可以填，会先问本人"),
@@ -84,7 +84,7 @@ export function outcomesTask(app: App, meetingId: string, userId: string): strin
     confirmed.length ? `这场会已确认关联的事项：\n${confirmed.map((c) => line(c.item, c.why)).join("\n")}` : "这场会还没有确认关联的事项。",
     candidates.length ? `只是看起来相关（还没确认，交上去会先问本人）：\n${candidates.map((c) => line(c.item, c.reasons.join("，"))).join("\n")}` : "",
     "",
-    `会上对某件事项有决定、待办或没定下来的问题时，用 meeting_outcomes 交给宿主，一件事项调一次：decisions（谁定的、定了什么）、todos（谁、做什么、有日期就写 due）、open_questions（提了没定的）；每条都引用会议记录原件 src:${m.source_id} 的行。事项本身的截止时间明确变了才填 deadline，summary 写谁说明改期，仍在问是否延期的写 open_questions。和这些事项都无关的不用交；交过的同一场会再交不会重复记。`,
+    `会上对某件事项有决定、待办或没定下来的问题时，用 meeting_outcomes 交给宿主，一件事项调一次：decisions（谁定的、定了什么）、todos（谁、做什么、有日期就写 due）、open_questions（提了没定的）；每条都引用会议记录材料 src:${m.source_id} 的行。事项本身的截止时间明确变了才填 deadline，summary 写谁说明改期，仍在问是否延期的写 open_questions。和这些事项都无关的不用交；交过的同一场会再交不会重复记。`,
   ].filter((x) => x !== "").join("\n");
 }
 
@@ -140,7 +140,7 @@ export function submitOutcomes(app: App, runId: string | null | undefined, space
   if (!meetingId || r.input.meetingWindow) throw new HttpError(403, "只有会议结束后的整理能交会议结果（会中旁听不交）");
   const m = meetingOf(app, meetingId);
   if (!m) throw new HttpError(404, "没有这场会议");
-  if (!m.source_id) throw new HttpError(409, "这场会议的记录还没存成原件，没有可以引用的行");
+  if (!m.source_id) throw new HttpError(409, "这场会议的记录还没存成材料，没有可以引用的行");
   const userId = runUser(app, runId);
   const item = getItemOrNull(app, o.item_id);
   if (!item || item.userId !== userId) throw new HttpError(404, `没有这件事项：${o.item_id}`);

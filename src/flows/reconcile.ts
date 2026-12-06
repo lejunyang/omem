@@ -374,7 +374,7 @@ registerHandler("flow-reconcile", async ctx => {
       ...(focus ? [
         focus.scheduledAt ? `## 到计划时间，只核对这一段（计划 ${focus.scheduledAt}）` : "## 先看这几个卡点和这些新情况",
         selected!.map(b => `- 「${b.name}」${b.stageId ? `（阶段 ${b.stageId}）` : ""}${b.askId ? `（提问 ${b.askId}）` : ""}：${b.waiting}`).join("\n"),
-        "新情况是材料。需要证据时再读对应原件或事项，其余阶段按需查看。",
+        "新情况是材料。需要证据时再读对应材料或事项，其余阶段按需查看。",
         focus.facts.map(fact => `- ${fact.at} ${fact.summary} ${fact.refs.join(" ")}`).join("\n"),
       ] : []),
       `## 流程「${f.definition.name}」第 ${f.round} 轮

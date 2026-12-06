@@ -96,7 +96,7 @@ export async function forwardToHome(app: App, ctx: { spaceId: string; userId?: s
     if (!r) return { text: `记忆 ${args.memory_id} 在 ${m.peer} 上没有对应的一条（它是只在这台写的），不能在主上改。`, isError: true };
     out.args.memory_id = r;
   }
-  if (unknown.size) return { text: `引用了主（${m.peer}）上没有的原件：${[...unknown].join("、")}。镜像空间里的内容只能引用从主同步来的原件；本机别的空间的材料先放到主上。`, isError: true };
+  if (unknown.size) return { text: `引用了主（${m.peer}）上没有的材料：${[...unknown].join("、")}。镜像空间里的内容只能引用从主同步来的材料；本机别的空间的材料先放到主上。`, isError: true };
   try {
     const text = await send(app, out);
     await syncBack(app, m);

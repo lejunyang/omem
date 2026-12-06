@@ -66,7 +66,7 @@ Agent 现在只能用文字和人沟通。少数地方有按钮（`ask_owner` �
 | `date` / `datetime` | 日期、日期时间 |
 | `toggle` | 开关 |
 | `person` | 选人：omem 的用户；在飞书里也可以是联系人 |
-| `space` / `source` | 选空间、选原件（只列出提问对象能访问的） |
+| `space` / `source` | 选空间、选材料（只列出提问对象能访问的） |
 | `pick` | 从同一组里的 `compare` 卡片或几个交互页里选一个 |
 | `rank` | 给几项排序 |
 | `checklist` | 逐条处理：每条选“通过 / 不通过 / 改成…”，可以写备注。用于批量审批，比如一批记忆、kb-scout 的归属建议、评审问题 |
@@ -116,7 +116,7 @@ Agent 现在只能用文字和人沟通。少数地方有按钮（`ask_owner` �
 
 - **怎么交**：用 `ui_page` 工具，参数是 `title`，再加 `html`（单文件，不超过 300 KB）或 `path`。`path` 指编码 Agent 工作区或收件目录里的文件或目录，限制和 `attach_artifact` 一样。给出 `page_id` 时，这次交的是那个页面的新版本。
 - **存在哪**：复用运行产物的存储（`<数据目录>/artifacts/<id>/`，路径里带随机密钥）。新加一张表 `ui_pages` 记录版本：页面 id、运行、会话、空间、用户、标题，以及每个版本对应的产物 id。会话里显示最新版，可以切到旧版。提问引用的是某一个具体版本。
-- **沙箱**：继承产物的做法。响应头带 `Content-Security-Policy: sandbox allow-scripts allow-forms`，不含 `allow-same-origin`，所以页面跑在不透明源里，读不到 omem 的 cookie，也调不了 `/api`。在此基础上再收紧：除了它自己的路径和宿主的 UI 套件，**不能连外网**（`default-src`、`connect-src`、`img-src` 只放行 `'self' data: blob:`）。页面里可能有 Agent 从空间里查到的材料，这样页面不会把内容带出去，原件里的注入文字也没有地方可发。
+- **沙箱**：继承产物的做法。响应头带 `Content-Security-Policy: sandbox allow-scripts allow-forms`，不含 `allow-same-origin`，所以页面跑在不透明源里，读不到 omem 的 cookie，也调不了 `/api`。在此基础上再收紧：除了它自己的路径和宿主的 UI 套件，**不能连外网**（`default-src`、`connect-src`、`img-src` 只放行 `'self' data: blob:`）。页面里可能有 Agent 从空间里查到的材料，这样页面不会把内容带出去，材料里的注入文字也没有地方可发。
 - **UI 套件**：`/ui-kit/<版本>/`，随 omem 一起发布。里面有：
   - `omem-ui.js`：桥。
   - `tokens.css`：浅色和深色 token、基础控件样式，取自 `web/src/styles.css`，页面不用自己配色。
@@ -254,7 +254,7 @@ Agent 现在只能用文字和人沟通。少数地方有按钮（`ask_owner` �
   - 桥只接受来自自己那个 iframe 的消息。
   - `submit` 只对页面所属的那个提问有效。
   - `open` 只放行 omem 内部的路由。
-- 页面里的文字可能来自原件，也可能带注入。但页面本身没有任何能力（不能调工具，不能发消息），最坏的情况是误导人，和 Markdown 回答的风险相同。
+- 页面里的文字可能来自材料，也可能带注入。但页面本身没有任何能力（不能调工具，不能发消息），最坏的情况是误导人，和 Markdown 回答的风险相同。
 - 产物文件的密钥链接只用在 iframe 里，不出现在聊天、飞书卡片和通知里。对外给的都是 omem 路由的链接，打开时要登录或免登。
 - 读权限：交互页和组件块跟着它所在的运行和会话的读权限走。
 

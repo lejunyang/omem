@@ -55,7 +55,7 @@ it("档案复核素材在无历史运行时列出零条，主助手和编码角�
 
 it("会话和图谱读接口应用空间筛选，成员采集列表使用自己的范围", async () => {
   const app = fixture(); createSpace(app, { id: "shared", name: "示例共享空间" });
-  createUser(app, { id: "reader", name: "示例读者" }); addMember(app, "shared", "reader", "reader");
+  createUser(app, { id: "reader", name: "示例用户" }); addMember(app, "shared", "reader", "reader");
   run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('reader','settings.knowledge.view','global','','allow',?,'owner')", at);
   const personal = createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
   const shared = createThread(app, { channel: "web", spaceId: "shared", userId: "owner" });
@@ -78,7 +78,7 @@ it("会话和图谱读接口应用空间筛选，成员采集列表使用自己�
   } finally { await server.close(); }
 });
 
-it("原件列表的组合筛选和更新时间排序返回对应原件", async () => {
+it("材料列表的组合筛选和更新时间排序返回对应材料", async () => {
   const app = fixture();
   const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "example:doc", title: "示例文档", text: "一行\n两行" });
   upsertSource(app, { spaceId: "personal", kind: "note", uri: "example:note", title: "另一份笔记", text: "笔记" });

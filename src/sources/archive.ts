@@ -18,8 +18,8 @@ import { memberHomingOn, memberOfSpace, promotable } from "./member-homing.ts";
 export const ARCHIVE_FIELDS = { kind: "材料类型", title: "标题 / 群名", uri: "网址 / 路径", text: "正文", channel: "采集渠道", "meta.wikiSpaceName": "知识库名称", "meta.wikiParentTitle": "所在目录", "meta.wikiPath": "上级目录路径" } as const;
 export const ARCHIVE_FIELD_HELP: Record<keyof typeof ARCHIVE_FIELDS, string> = {
   kind: "材料本身的类型，例如文档、聊天、网页；从中文选项中选择。",
-  title: "原件标题；聊天材料使用会话名，历史聊天可能带月份。不会读取正文。",
-  uri: "原件的网址或文件路径，可按网站域名、目录名、文件名匹配。",
+  title: "材料标题；聊天材料使用会话名，历史聊天可能带月份。不会读取正文。",
+  uri: "材料的网址或文件路径，可按网站域名、目录名、文件名匹配。",
   text: "已经采集并转成可读文本的完整正文；聊天材料是已保存的聊天记录，不包含尚未采集的内容。",
   channel: "材料来自哪里，例如飞书、网页或本地文件；不需要填写程序名。",
   "meta.wikiSpaceName": "飞书知识库的名称，不是 omem 的目标空间名。",
@@ -323,13 +323,13 @@ export function compactArchiveQueue(app: App) {
 /** Keep IDs, chunk IDs, embeddings, message positions and citations stable. */
 export function moveSource(app: App, id: string, target: string, reason: string, mode: Route["mode"] = "manual", ruleId?: string, expectedHash?: string, detail?: Record<string, unknown>) {
   const s = getSource(app, id);
-  if (s.deletedAt) throw new HttpError(409, "原件已删除");
-  if (expectedHash && s.hash !== expectedHash) throw new HttpError(409, "原件已更新，请重新预览");
+  if (s.deletedAt) throw new HttpError(409, "材料已删除");
+  if (expectedHash && s.hash !== expectedHash) throw new HttpError(409, "材料已更新，请重新预览");
   if (["code", "conversation", "activity", "work"].includes(s.kind)) throw new HttpError(400, "代码、对话、活动和工作文件由所属工作区管理");
   if (getSpace(app, target).kind === "worktree") throw new HttpError(400, "不能归档到临时工作区");
   // A deleted original still holds its address (the tombstone): it makes way for the one moving in.
   const there = one<{ id: string; deleted_at: string | null }>(app.db, "select id, deleted_at from sources where space_id=? and uri=? and id!=?", target, s.uri, id);
-  if (there && !there.deleted_at) throw new HttpError(409, "目标空间已有同地址原件，请先处理重复材料");
+  if (there && !there.deleted_at) throw new HttpError(409, "目标空间已有同地址材料，请先处理重复材料");
   if (there) purgeSource(app, there.id);
   tx(app.db, () => {
     run(app.db, "insert or ignore into source_locations(origin_space,uri,source_id) values(?,?,?)", s.spaceId, s.uri, id);
@@ -360,8 +360,8 @@ export function applyArchivePreview(app: App, spaceId: string, entries: { id: st
   return entries.map(e => {
     try {
       const s = getSource(app, e.id);
-      if (s.spaceId !== spaceId) throw new HttpError(409, "原件空间已变化");
-      if (["manual", "binding"].includes(sourceRoute(app, e.id)?.mode ?? "") || (typeof s.meta.chatId === "string" && !!chatBinding(app, s.meta.chatId))) throw new HttpError(409, "原件已指定归属");
+      if (s.spaceId !== spaceId) throw new HttpError(409, "材料空间已变化");
+      if (["manual", "binding"].includes(sourceRoute(app, e.id)?.mode ?? "") || (typeof s.meta.chatId === "string" && !!chatBinding(app, s.meta.chatId))) throw new HttpError(409, "材料已指定归属");
       const r = matchedRule(app, { ...s, text: sourceText(app, e.id) });
       if (!r || r.id !== e.ruleId || r.target !== e.target || sha256(JSON.stringify(r)) !== e.ruleVersion) throw new HttpError(409, "规则已变化，请重新预览");
       moveSource(app, e.id, r.target, `归档规则：${r.name}`, "rule", r.id, e.hash);

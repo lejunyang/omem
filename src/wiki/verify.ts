@@ -230,11 +230,11 @@ function checkerTask(app: App, spaceId: string, brief: PageBrief, draft: Draft, 
     `这页要回答：${brief.question}`,
     correctionLessons(app, spaceId),
     `## 草稿全文\n\n${draft.body}`,
-    `## 草稿引用的原件行（宿主按引用摘出）\n\n${citedExcerpts(app, draft.body) || "（草稿没有引用原件）"}`,
+    `## 草稿引用的材料行（宿主按引用摘出）\n\n${citedExcerpts(app, draft.body) || "（草稿没有引用材料）"}`,
     `## 可以查的代码空间\n\n${codeSpaces(app, spaceId, readSpaces).join("、")}`,
     relatedPages.length ? `## 相关空间已有的页面\n\n${relatedPages.join("\n\n")}` : "相关空间还没有页面。",
     same.length ? `标题相近的页面（先读它们，看是不是同一主题）：${same.map((p) => `${p.space}:${p.slug}「${p.title}」`).join("、")}` : "",
-    len > SOFT_LENGTH ? `正文约 ${len} 字，超过 ${SOFT_LENGTH}：宿主已经记了一条 length，你看清它该怎么拆（按读者的哪几个问题、哪些段落是流水记录该移出），写进你那一条 length 的建议里。` : "",
+    len > SOFT_LENGTH ? `正文约 ${len} 字，超过 ${SOFT_LENGTH}：宿主已经记了一条 length，你看清它该怎么拆（按用户的哪几个问题、哪些段落是流水记录该移出），写进你那一条 length 的建议里。` : "",
     notes.length ? `宿主写入时的提示：\n${notes.map((n) => `- ${n}`).join("\n")}` : "",
     history.length
       ? `## 之前几轮提的问题\n\n${history.map((h) => `第 ${h.round} 轮：\n${h.findings.map((f, i) => `${i + 1}. [${f.kind}] “${f.quote}” —— ${f.problem}`).join("\n") || "（无）"}`).join("\n\n")}\n\n写作者的回复：\n${writerReply || "（没有说明）"}\n\n只提这一版里仍然存在的问题；写作者给了依据反驳的，看依据成不成立。`
@@ -248,11 +248,11 @@ function reviseTask(draft: Draft, findings: Finding[], round: number) {
   return [
     `核对角色看了你提交的页面 ${draft.slug}「${draft.title}」（第 ${round} 轮），提出下面这些问题。逐条处理：`,
     findings.map((f, i) => `${i + 1}. [${f.kind}] “${f.quote}”\n   问题：${f.problem}\n   依据：${f.basis}${f.fix ? `\n   建议：${f.fix}` : ""}`).join("\n"),
-    "- 问题成立：改正文，事实以原件和代码为准；相关空间已有同主题页面的，链接过去，只留本空间特有的内容。",
-    "- unsure（拿不准的内容）：先自己再查一遍（代码、原件），查清了就照实写；查不清的从页面里拿掉，不留“待确认”之类的小节。核对提的这条已经记成这页的未决问题，不用重复交；你自己另外拿不准的写进 write_page 的 questions（问题、为什么拿不准、相关引用）。",
+    "- 问题成立：改正文，事实以材料和代码为准；相关空间已有同主题页面的，链接过去，只留本空间特有的内容。",
+    "- unsure（拿不准的内容）：先自己再查一遍（代码、材料），查清了就照实写；查不清的从页面里拿掉，不留“待确认”之类的小节。核对提的这条已经记成这页的未决问题，不用重复交；你自己另外拿不准的写进 write_page 的 questions（问题、为什么拿不准、相关引用）。",
     "- log（流水记录）：提炼成一句站得住的结论（流程、口径、做法），提炼不出的删掉；那是事项、案例页或工作文件的内容。",
-    "- length：按读者的问题拆成几页（同目录下的新页面，用 write_page 直接写），这页留开头的结论和到各页的链接。",
-    "- 认为核对错了：不改，在回复里逐条写明你的依据（原件行或代码位置）。",
+    "- length：按用户的问题拆成几页（同目录下的新页面，用 write_page 直接写），这页留开头的结论和到各页的链接。",
+    "- 认为核对错了：不改，在回复里逐条写明你的依据（材料行或代码位置）。",
     "改完用 write_page 重新提交整页（路径不变）；回复里按编号说明每条怎么处理的。",
     `你上次提交的全文：\n\n${draft.body}`,
   ].join("\n\n");
@@ -286,7 +286,7 @@ export async function writeAndVerify(ctx: RunContext) {
     `页面：${brief.slug}「${brief.title}」（类型：${brief.kind}）`,
     kindBrief(spaceId, brief.kind),
     `用户问题：${brief.question}`,
-    ...(brief.asks?.length ? [`供核对的读者问法：${brief.asks.join("；")}`] : []),
+    ...(brief.asks?.length ? [`供核对的用户问法：${brief.asks.join("；")}`] : []),
     `讲解路线：${brief.outline}`,
     `调查入口：${(brief.entry_points ?? []).join("、") || "自行调查"}`,
     exists ? "这个页面已经存在：先 read_page，保留仍然正确且有用的内容，在此基础上改进。" : "",
@@ -294,8 +294,8 @@ export async function writeAndVerify(ctx: RunContext) {
     same.length && !brief.overlap ? `相关空间已有标题相近的页面：${same.map((p) => `[[${p.space}:${p.slug}|${p.title}]]`).join("、")}：先读，同一件事就链接过去，只写本空间特有的。` : "",
     instructions ? `本人的补充要求：${instructions}` : "",
     chats,
-    pageQuestions.length ? `这页挂着的未决问题（不在页面里）：先自己查（代码、原件；标着“上次查过”的重点看那之后新进来或改过的材料），查清了就写进页面并用 settle_wiki_question 标成 resolved；材料里查不到的标成 needs-owner，给出 importance，note 写查过哪里、该问谁（它留在这页上，以后有人用到时再确认，不会为它去问本人）；已有回答的照回答写：\n${questionsText(pageQuestions)}` : "",
-    verify ? "提交后页面先作为草稿，由核对角色逐条对照原件和代码核对；核对提出的问题会交回给你改，改完才发布。" : "",
+    pageQuestions.length ? `这页挂着的未决问题（不在页面里）：先自己查（代码、材料；标着“上次查过”的重点看那之后新进来或改过的材料），查清了就写进页面并用 settle_wiki_question 标成 resolved；材料里查不到的标成 needs-owner，给出 importance，note 写查过哪里、该问谁（它留在这页上，以后有人用到时再确认，不会为它去问本人）；已有回答的照回答写：\n${questionsText(pageQuestions)}` : "",
+    verify ? "提交后页面先作为草稿，由核对角色逐条对照材料和代码核对；核对提出的问题会交回给你改，改完才发布。" : "",
     "其他已有/计划中的页面（需要时链接它们，不要重复讲）：\n" +
       (pagesNow.length > 80 ? `${folderOverview(pagesNow)}\n页面太多没有逐个列出：用 list_pages(folder=…) 看相关目录。` : pagesNow.map((p) => `- [[${p.slug}]] ${p.title}`).join("\n")),
   ]
@@ -341,7 +341,7 @@ export async function writeAndVerify(ctx: RunContext) {
     // Length is not the checker's call: over the limit, the host says so itself every round.
     const len = textLength(draft.body);
     const longPage = !/(^|\/)index$/.test(draft.slug) && draft.kind !== "index" && len > SOFT_LENGTH;
-    if (longPage && !got.findings.some((f) => f.kind === "length")) got.findings.push({ quote: "（整页）", kind: "length", problem: `正文约 ${len} 字，超过 ${SOFT_LENGTH}，一页只回答一个问题`, basis: "宿主按正文字数统计（不计链接地址）", fix: "按读者的问题拆成几页，流水记录提炼成结论或移出，这页留结论和链接" });
+    if (longPage && !got.findings.some((f) => f.kind === "length")) got.findings.push({ quote: "（整页）", kind: "length", problem: `正文约 ${len} 字，超过 ${SOFT_LENGTH}，一页只回答一个问题`, basis: "宿主按正文字数统计（不计链接地址）", fix: "按用户的问题拆成几页，流水记录提炼成结论或移出，这页留结论和链接" });
     for (const f of got.findings) if (f.kind === "unsure") fromChecker.set((f.question ?? f.problem).trim(), { question: (f.question ?? f.problem).trim(), why: f.problem, refs: refsIn(`${f.basis} ${f.quote}`) });
     history.push({ round, findings: got.findings, summary: got.summary });
     ctx.event("status", { text: got.findings.length ? `核对第 ${round} 轮：${got.findings.length} 个问题` : `核对第 ${round} 轮：没有问题` });
@@ -546,7 +546,7 @@ export function reportText(g: Generation, r: GenerationReport) {
   if (r.conflicts.length) {
     const shown = r.conflicts.slice(0, 8);
     lines.push(
-      `这几处核对连着两轮都认为和原件或代码对不上，写作没有改掉，页面已经照常发布：\n${shown.map((c) => `- ${ref(c)}：${c.text}`).join("\n")}${r.conflicts.length > shown.length ? `\n- 另有 ${r.conflicts.length - shown.length} 处，在各页右栏的“核对”里` : ""}`,
+      `这几处核对连着两轮都认为和材料或代码对不上，写作没有改掉，页面已经照常发布：\n${shown.map((c) => `- ${ref(c)}：${c.text}`).join("\n")}${r.conflicts.length > shown.length ? `\n- 另有 ${r.conflicts.length - shown.length} 处，在各页右栏的“核对”里` : ""}`,
       "你知道哪边对的话，在那一页点“这页有错”或直接告诉我；不处理也可以，下次重写这页时会再核。",
     );
   }
@@ -573,7 +573,7 @@ function deliverReport(app: App, g: Generation, r: GenerationReport) {
   const pages = new Set(r.conflicts.map((c) => c.slug)).size;
   try {
     notify(app, {
-      title: pages ? `Wiki「${name}」有 ${pages} 页的说法和原件对不上，写作没改掉` : r.written.length ? `Wiki「${name}」写完了 ${r.written.length} 页` : `Wiki「${name}」这次没有写成页面`,
+      title: pages ? `Wiki「${name}」有 ${pages} 页的说法和材料对不上，写作没改掉` : r.written.length ? `Wiki「${name}」写完了 ${r.written.length} 页` : `Wiki「${name}」这次没有写成页面`,
       body: reportText(g, r),
       link: r.conflicts[0] ? pageLink(g.spaceId, r.conflicts[0].slug) : `#/wiki/${encodeURIComponent(g.spaceId)}`,
       userId: g.userId,
@@ -605,7 +605,7 @@ export async function writeAnswers(app: App, spaceId: string, answered: { id: st
   const pages = [...new Set(qs.map((q) => q.page))].filter((slug) => pageExists(app, spaceId, slug));
   if (!pages.length) return [];
   const focus = [
-    `这页挂着的未决问题有了答案（${from}）。把答案确认了的内容写进页面，写成肯定的结论，别的内容保留；答案里没说清的仍然不写。答案里带了原件引用的，读过那几行再引用。`,
+    `这页挂着的未决问题有了答案（${from}）。把答案确认了的内容写进页面，写成肯定的结论，别的内容保留；答案里没说清的仍然不写。答案里带了材料引用的，读过那几行再引用。`,
     ...qs.filter((q) => pages.includes(q.page)).map((q) => `- [[${q.page}]] 问：${q.question}\n  答：${q.answer}`),
   ].join("\n");
   const { generateWiki } = await import("./generate.ts");
@@ -675,9 +675,9 @@ registerHandler("wiki-resolve", async (ctx) => {
   for (const q of qs) byPage.set(q.page, [...(byPage.get(q.page) ?? []), q]);
   const task = [
     `空间 ${spaceId} 的 Wiki 页面挂着 ${qs.length} 个未决问题（写作时拿不准、没有写进页面的）。逐条查一遍：`,
-    "- 每条去读代码（find_symbol、read_source）和原件（search、读引用的原件全文），很多看了就能定。标着“上次查过”的以前没查到：重点看那之后新进来或改过的材料。",
+    "- 每条去读代码（find_symbol、read_source）和材料（search、读引用的材料全文），很多看了就能定。标着“上次查过”的以前没查到：重点看那之后新进来或改过的材料。",
     "- 查清了：read_page 读那一页，把结论写进合适的段落（带引用，其余内容不动），write_page 整页提交；然后 settle_wiki_question(id, outcome=resolved, note=写进了哪一段、依据)。",
-    "- 材料里查不到的（口径、取舍、没有记录的约定）：settle_wiki_question(id, outcome=needs-owner, importance=1~3, note=查过哪里、缺什么；页面或原件里看得出谁负责这块就写上该问谁)。importance 3 是不定就会误导读者的。不会有人为它去问本人：它留在这一页上，以后有人用到这页时再确认。",
+    "- 材料里查不到的（口径、取舍、没有记录的约定）：settle_wiki_question(id, outcome=needs-owner, importance=1~3, note=查过哪里、缺什么；页面或材料里看得出谁负责这块就写上该问谁)。importance 3 是不定就会误导用户的。不会有人为它去问本人：它留在这一页上，以后有人用到这页时再确认。",
     "- 每一条都要 settle。页面里不写“待确认”。",
     ...[...byPage].map(([page, list]) => `## [[${page}]]\n${questionsText(list)}`),
   ].join("\n");

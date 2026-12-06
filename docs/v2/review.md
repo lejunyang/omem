@@ -269,12 +269,12 @@ create table item_materials (
   id integer primary key autoincrement,
   item_id text not null references items(id) on delete cascade,
   kind text not null,      -- source | message | conversation | repo | page
-  ref text not null,       -- 原件 id / msg:<id> / 会话 id / 仓库空间 id / space:slug
+  ref text not null,       -- 材料 id / msg:<id> / 会话 id / 仓库空间 id / space:slug
   title text not null default '',
   note text not null default '',
   spec text,               -- kind=repo：{"branch":"feature/x","base":"main"}
   line_start integer, line_end integer,
-  version text,            -- 简报时的快照：原件 hash、会话最新消息时间、commit
+  version text,            -- 简报时的快照：材料 hash、会话最新消息时间、commit
   added_by text not null default 'agent',
   created_at text not null,
   unique(item_id, kind, ref)
@@ -282,8 +282,8 @@ create table item_materials (
 ```
 
 - 只存引用不复制正文；权限按成员所在空间解析，读不到的标“不可用”，不因为加进事项就获得权限。
-- 工具：`update_item` 增加 `materials_add / materials_remove`，`read_item` 返回材料（带当前是否可读、简报后是否变化）；新增 `search_item(item_id, query)`，在材料原件和材料仓库空间内检索、材料优先排序。
-- 建立途径：助理按本人消息建事项并加材料；事项详情“材料”区手动加（原件、会话、仓库 + 分支选择器）；原件和会话详情“加到事项”。
+- 工具：`update_item` 增加 `materials_add / materials_remove`，`read_item` 返回材料（带当前是否可读、简报后是否变化）；新增 `search_item(item_id, query)`，在挂上的材料和材料仓库空间内检索、材料优先排序。
+- 建立途径：助理按本人消息建事项并加材料；事项详情“材料”区手动加（材料、会话、仓库 + 分支选择器）；材料和会话详情“加到事项”。
 - 仓库分支本期只作评审上下文；编码仍从仓库当前 HEAD 建 worktree。
 
 ### 5.2 业务简报
@@ -313,7 +313,7 @@ create table item_materials (
 
 **手机（≤760px）**：标签保留；“变更”标签里用分段控件在“变更点 / 代码”间切换；抽屉全屏。只有代码块内部允许横向滚动。
 
-**应用之后**：worktree 删除后视图仍可打开，代码从仓库原件读，映射允许行号漂移（退到文件级）。
+**应用之后**：worktree 删除后视图仍可打开，代码从仓库材料读，映射允许行号漂移（退到文件级）。
 
 ## 7. 配置、角色与工具清单
 

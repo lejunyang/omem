@@ -20,7 +20,7 @@ const fixture = () => { const app = testApp(); app.config.timezone = "Asia/Shang
 const hour = 3600_000;
 describe("工作时间接口", () => {
   async function api(app: App) {
-    createUser(app, { id: "reader", name: "只读者" }); createUser(app, { id: "ordinary", name: "成员" });
+    createUser(app, { id: "reader", name: "只用户" }); createUser(app, { id: "ordinary", name: "成员" });
     run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values('reader','settings.assistant.view','global','','allow','2026-11-29','owner','2026-11-29')");
     const server = Fastify();
     server.addHook("preHandler", req => checkRoute(app, req, String(req.headers["x-test-user"] ?? "owner")));

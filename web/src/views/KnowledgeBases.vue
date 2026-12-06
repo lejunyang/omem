@@ -201,7 +201,7 @@ async function rehome(k?: Kb) {
     if (!plan.moved && !plan.merged) return toast("没有要收回的文档", "ok");
     const what = k ? `《${k.name}》` : "已归入空间的知识库";
     const ok = await confirmDialog(`把 ${plan.moved + plan.merged} 篇文档收回到知识库所在的空间？`, {
-      message: `${what}有 ${plan.moved} 篇在别的空间，会移过去${plan.merged ? `；另有 ${plan.merged} 篇在目标空间已有同一篇，会并成一份` : ""}。原件的 id、标注和引用都不变，别的空间的页面照常能引用它们。${plan.kept ? `你手动放在别处的 ${plan.kept} 篇不动。` : ""}`,
+      message: `${what}有 ${plan.moved} 篇在别的空间，会移过去${plan.merged ? `；另有 ${plan.merged} 篇在目标空间已有同一篇，会并成一份` : ""}。材料的 id、标注和引用都不变，别的空间的页面照常能引用它们。${plan.kept ? `你手动放在别处的 ${plan.kept} 篇不动。` : ""}`,
       okText: "收回",
     });
     if (!ok) return;
@@ -347,7 +347,7 @@ const digestText = computed(() => {
   <div class="page kb-page">
     <div class="page-head">
       <div class="grow">
-        <router-link to="/sources" class="back small"><Icon name="left" :size="14" />原件</router-link>
+        <router-link to="/sources" class="back small"><Icon name="left" :size="14" />材料</router-link>
         <h1>飞书知识库</h1>
         <p>你在飞书里能看到的知识库：助理提议放进哪个空间，按设置的节奏读进来，再交给整理；只读，不改动知识库。</p>
       </div>

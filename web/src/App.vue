@@ -52,7 +52,7 @@ const nav = ref<NavEntry[]>([
   // 交办, 方案 and 需求 (components/CodeTabs.vue): for whoever may read any of them.
   { to: "/code", label: "编码", icon: "code", spaces: ["code.work.view", "designs.view", "requirements.view"], own: true },
   { to: "/memory", label: "记忆", icon: "brain", space: "memories.view" },
-  { to: "/sources", label: "原件", icon: "file", space: "sources.view" },
+  { to: "/sources", label: "材料", icon: "file", space: "sources.view" },
   { to: "/learn", label: "学习", icon: "cap" },
   { to: "/agents", label: "Agent", icon: "layers", perm: "agents.manage" },
   { to: "/rules", label: "规则", icon: "zap", cap: "rules.view" },
