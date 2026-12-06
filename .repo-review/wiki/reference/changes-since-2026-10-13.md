@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：PostgreSQL 密码文件读取前校验类型和权限
+
+`src/core/sql-driver/config.ts` 的密码文件读取入口用 `lstatSync` 拒绝目录、符号链接（含悬空链接）等非普通文件。POSIX 下要求组和其他用户权限位全为 0，权限过宽时提示 `chmod 600 secrets/postgres.json`；错误不包含密码和连接串。Windows 跳过 mode 位判断，文件类型仍校验。密码环境变量优先，保存仍设置 `0600`。
+
+从 `src/core/sql-driver/config.ts` 和 `test/sql-driver-dependencies.test.ts` 读起。回归覆盖 `0644` 拒绝、`0600` 读取、目录和符号链接拒绝，以及环境变量优先；契约同步到 `docs/v2/postgres-driver.md`、`external-services.md`、状态表和验收。PostgreSQL 仍在开发，服务继续使用 SQLite。
+
 ## 2026-12-06：PostgreSQL 驱动的可选依赖与配置
 
 `drivers/postgres/` 保存独立清单、公开源锁和正式基线的检测清单，不是 pnpm workspace。选择 PostgreSQL 后，依赖才安装到数据目录；缺包、版本漂移和清单/锁变化都可离线检测。安装走 osdk 的独立目录 exec，失败退回 npm，两条都不执行包脚本。读 `src/core/sql-driver/dependencies.ts` 和 `config.ts`。

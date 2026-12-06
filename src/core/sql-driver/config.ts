@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 
 /** Read before opening any database; PostgreSQL is an experimental selection only. */
@@ -33,9 +33,15 @@ export function postgresOptions(config: DatabaseConfig, home: string, env: NodeJ
   const { deadlineMillis, passwordEnv, ...connection } = databaseSchema.parse({ backend: "postgres", postgres: config.postgres ?? {} }).postgres!;
   const file = join(home, "secrets", "postgres.json");
   let password = env[passwordEnv];
-  if (password === undefined && existsSync(file)) {
-    try { password = z.object({ password: z.string() }).parse(JSON.parse(readFileSync(file, "utf8"))).password; }
-    catch { throw new Error("PostgreSQL 密钥文件格式不正确（secrets/postgres.json）"); }
+  if (password === undefined) {
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (stat) {
+      if (!stat.isFile()) throw new Error("PostgreSQL 密钥文件必须是普通文件，不能是目录或符号链接（secrets/postgres.json）");
+      if (process.platform !== "win32" && (stat.mode & 0o077) !== 0)
+        throw new Error("PostgreSQL 密钥文件权限过宽；请执行 chmod 600 secrets/postgres.json");
+      try { password = z.object({ password: z.string() }).parse(JSON.parse(readFileSync(file, "utf8"))).password; }
+      catch { throw new Error("PostgreSQL 密钥文件格式不正确（secrets/postgres.json）"); }
+    }
   }
   // A URL supplied through the environment is itself a secret and is never persisted or displayed.
   if (env.OMEM_POSTGRES_URL) connection.connectionString = env.OMEM_POSTGRES_URL;
