@@ -1,0 +1,118 @@
+import baseline from "../../../schema/postgres/columns.json" with { type: "json" };
+import type { TableShape, Translation } from "../sql-dialect/index.ts";
+import { tokenize, isCode, word, identifier } from "../sql-dialect/lexer.ts";
+import type { OutputContract } from "./values.ts";
+
+const quote = (s: string) => `"${s.replaceAll('"', '""')}"`;
+export type WriteMetadata = { rowidExpression: string; insertedExpression: string };
+export interface StatementMetadata {
+  /** A write contract may supply atomic allocation SQL while preserving the translated parameter slots. */
+  sql?: string;
+  write?: WriteMetadata;
+  outputs?: Record<number, OutputContract>;
+}
+/** Replaceable contract for the write-semantics branch and future translation metadata. */
+export type MetadataProvider = (original: string, translation: Translation, tables: TableShape[]) => StatementMetadata;
+export const baselineTables = baseline as unknown as TableShape[];
+export const defaultMetadata: MetadataProvider = (_original, translation, tables) => {
+  const tokens = tokenize(translation.sql, "postgres").tokens.filter(isCode);
+  let depth = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i].text === "(") depth++;
+    else if (tokens[i].text === ")") depth--;
+    else if (depth === 0 && word(tokens[i]) === "insert" && word(tokens[i + 1]) === "into") {
+      const target = tokens[i + 2];
+      const table = tables.find(t => t.name.toLowerCase() === identifier(target).toLowerCase());
+      if (table?.rowid) return { write: { rowidExpression: quote(table.rowid), insertedExpression: tokens.some(t => word(t) === "conflict") ? "(xmax = 0)" : "true" } };
+    }
+  }
+  return {};
+};
+export function appendRowid(sql: string, metadata: WriteMetadata): string {
+  const tokens = tokenize(sql, "postgres").tokens.filter(isCode);
+  const last = tokens.at(-1)!;
+  const end = last.text === ";" ? last.start : last.end;
+  let depth = 0, returning = false;
+  for (const token of tokens) {
+    if (token.text === "(") depth++;
+    else if (token.text === ")") depth--;
+    else if (!depth && word(token) === "returning") returning = true;
+  }
+  return sql.slice(0, end) + (returning ? ", " : " returning ") + `${metadata.rowidExpression} as "__omem_rowid", ${metadata.insertedExpression} as "__omem_inserted"` + sql.slice(end);
+}
+/** Direct outer JSON scalar projections use the baseline's typed json_value channel.
+ * More complex/derived expressions require explicit output metadata; never guess from text values.
+ */
+export function scalarProjections(sql: string): { sql: string; outputs: Record<number, OutputContract> } {
+  const tokens = tokenize(sql, "postgres").tokens.filter(isCode);
+  let depth = 0, start = -1, column = 0;
+  const edits: Array<{ start: number; end: number }> = [], outputs: Record<number, OutputContract> = {};
+  const project = (end: number) => {
+    const t = tokens.slice(start, end);
+    if (word(t[0]) === "distinct") t.shift();
+    if (word(t[0]) === "omem_compat" && t[1]?.text === "." && word(t[2]) === "json_extract" && t[3]?.text === "(") {
+      let d = 0, close = -1;
+      for (let n = 3; n < t.length; n++) { if (t[n].text === "(") d++; else if (t[n].text === ")" && --d === 0) { close = n; break; } }
+      if (close >= 0 && (close === t.length - 1 || word(t[close + 1]) === "as")) { edits.push({ start: t[2].start, end: t[2].end }); outputs[column] = "json-scalar"; }
+    }
+    column++;
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (!depth && word(token) === "union") return { sql, outputs: {} };
+    if (!depth && word(token) === "select") { start = i + 1; column = 0; }
+    if (token.text === "(") depth++;
+    else if (token.text === ")") depth--;
+    else if (!depth && start >= 0 && ["from", "where", "order", "limit", ";"].includes(word(token) || token.text)) { project(i); start = -1; }
+    else if (!depth && start >= 0 && token.text === ",") { project(i); start = i + 1; }
+  }
+  if (start >= 0) project(tokens.length);
+  for (const edit of edits.reverse()) sql = sql.slice(0, edit.start) + "json_value" + sql.slice(edit.end);
+  return { sql, outputs };
+}
+
+/** json_each's type/fullkey/path describe the value independently of its text representation. */
+export function eachProjections(sql: string): { sql: string; outputs: Record<number, OutputContract> } {
+  const tokens = tokenize(sql, "postgres").tokens.filter(isCode);
+  const aliases = new Set<string>(); let depth = 0, relations = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i].text === "(") depth++;
+    else if (tokens[i].text === ")") depth--;
+    else if (!depth && ["from", "join"].includes(word(tokens[i]))) {
+      relations++;
+      if (word(tokens[i + 1]) !== "omem_compat" || tokens[i + 2]?.text !== "." || word(tokens[i + 3]) !== "json_each") continue;
+      let end = i + 4, d = 0;
+      do { if (tokens[end].text === "(") d++; else if (tokens[end].text === ")") d--; end++; } while (d && end < tokens.length);
+      const alias = word(tokens[end]) === "as" ? tokens[end + 1] : tokens[end];
+      aliases.add(alias && ["identifier", "quoted"].includes(alias.kind) && !["where", "order", "group", "limit", "join"].includes(word(alias)) ? identifier(alias) : "json_each");
+    }
+  }
+  if (!aliases.size) return { sql, outputs: {} };
+  const outputs: Record<number, OutputContract> = {}, edits: Array<{ start: number; end: number; text: string }> = [];
+  let start = -1, columnIndex = 0; depth = 0;
+  const project = (end: number) => {
+    const part = tokens.slice(start, end); if (word(part[0]) === "distinct") part.shift();
+    const qualified = part[1]?.text === ".";
+    const alias = qualified ? identifier(part[0]) : relations === 1 && aliases.size === 1 ? [...aliases][0] : "";
+    const col = identifier(part[qualified ? 2 : 0]), expressionEnd = qualified ? 3 : 1;
+    if (aliases.has(alias) && ["key", "value", "atom"].includes(col) && (part.length === expressionEnd || word(part[expressionEnd]) === "as")) {
+      const q = quote(alias), value = `${q}.${quote(col)}`;
+      const expression = col === "key" ? `case when ${q}.fullkey = ${q}.path || '[' || ${q}.key || ']' then to_jsonb(${value}::bigint) else to_jsonb(${value}) end`
+        : `case when ${q}.type in ('integer','real','true','false','array','object') then ${value}::jsonb when ${q}.type='null' then null::jsonb else to_jsonb(${value}) end`;
+      edits.push({ start: part[0].start, end: part[expressionEnd - 1].end, text: expression + (part.length === expressionEnd ? ` as ${quote(col)}` : "") });
+      outputs[columnIndex] = "json-scalar";
+    }
+    columnIndex++;
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.text === "(") depth++; else if (token.text === ")") depth--;
+    else if (!depth && word(token) === "union") return { sql, outputs: {} };
+    else if (!depth && word(token) === "select") { start = i + 1; columnIndex = 0; }
+    else if (!depth && start >= 0 && word(token) === "from") { project(i); start = -1; }
+    else if (!depth && start >= 0 && token.text === ",") { project(i); start = i + 1; }
+  }
+  if (start >= 0) project(tokens.length);
+  for (const edit of edits.reverse()) sql = sql.slice(0, edit.start) + edit.text + sql.slice(edit.end);
+  return { sql, outputs };
+}

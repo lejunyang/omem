@@ -127,6 +127,9 @@
 1. `npx vitest run test/sql-driver-dependencies.test.ts --maxWorkers=2`：缺包、直接/传递版本不符、清单/锁摘要变化、osdk/npm 两条命令、失败保留旧安装、原生产物拒绝、配置/密钥解析通过。检测不联网。
 2. 根 `package.json` 三类依赖和 `pnpm-lock.yaml` 不含 pg、synckit、pg-cursor；`npm pack --dry-run` 包含独立清单和锁。没有可选依赖时，源代码及构建产物仍能加载。
 3. 安装只在数据目录运行，包脚本不执行；osdk 使用独立目录的源配置，失败退回 npm。`installed.json` 记录清单/锁摘要，应用升级后发现变化。
+4. `npx vitest run test/sql-driver.test.ts --maxWorkers=2`：值转换、错误分类、参数槽（含命名/匿名混用）、插入历史、隐藏列、游标批次、COMMIT 回滚响应、失败回滚保留原异常通过。
+5. 设置 `OMEM_SQL_DRIVER_DIR` 为已安装的临时目录，再跑 `npx vitest run test/sql-driver-postgres.test.ts --maxWorkers=2`。起新实例并安装基线，覆盖各类参数、10,000 行 all/iterate、提前结束、9 MiB 单行二进制、四类约束、提交/回滚/失败事务/明确保存点、服务端与主线程期限、杀会话/线程异常退出/重连、零行描述与取消；25 条应用代表语句在同数据 SQLite/PG 严格比较。
+6. 找不到 PostgreSQL 工具或临时驱动时，真实库测试跳过并打印原因。Windows 的 Unix socket 夹具与 root 下 initdb 跳过；纯测试照常跑。
 
 ## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
 

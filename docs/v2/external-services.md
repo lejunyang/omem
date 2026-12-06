@@ -45,7 +45,7 @@ omem 现在几乎所有东西都在本机的数据目录里：一个 SQLite 文�
 | 3 表结构（PostgreSQL 基线已交付） | 从现有库生成 PostgreSQL 和 MySQL 的基线建表脚本；以后的迁移各家各出一份脚本。服务启动时只核对版本，不自己改表；变更用单独的命令导出脚本或执行，方便走评审 | SQLite 版照旧启动时自己迁移 |
 | 4 检索 | 全文检索收成一个 `TextIndex` 接口：SQLite 用 FTS5，PostgreSQL 用 `tsvector`（吃切好的词），MySQL 用 `FULLTEXT`，也可以接外部的搜索服务。向量走已有的 `VectorIndex`：pgvector、外部向量库或插件 | 排序分数各家算法不同，融合用的是名次不是分数，影响小；要在评测题上核对 |
 | 5 触发器 | 梳理 15 项含触发器的迁移，还原生成模板和重建后的最终定义；把一致性逻辑挪到写入函数里，三种数据库走同一份 | |
-| 6 驱动 | PostgreSQL、MySQL 各一个驱动。**先做成同步的**：查询在一个工作线程里发，主线程等结果。每次查询多等一次网络往返（同机房通常不到一毫秒），所有请求仍像现在一样排着队执行 | 这一步做完就能在托管库上跑通全部测试。上限和现在一样：一个连接、一条线程，够一个团队用 |
+| 6 驱动（PostgreSQL 第一期已实现） | pg + synckit 常驻线程/单连接传输与同步门面，pg-cursor 每批 256 行；依赖只在选择 PostgreSQL 后安装。值/参数/错误、列描述、事务状态及期限/断线已验证。服务入口仍使用 SQLite | 还差写契约、初始化/版本/升级与入口接入；再用现有测试在 PG 跑。同步网络等待占住主线程，容量按真实查询数与 RTT 评估 |
 | 7 异步化 | 按热点把模块改成真正的异步加连接池：先是检索和运行事件这类读多写多的，再是其余。每改一个模块，同时把它依赖“不会被插队”的地方换成显式的事务或锁 | 不急，量出瓶颈再做；这一步才是“以月计”的那部分，但可以无限期地一块一块来 |
 
 **由插件提供驱动**：驱动是一个很小的接口（方言名、执行一条语句、开事务、关连接）。内置 SQLite、PostgreSQL、MySQL 三个；另留一个插件位，企业内部要走自己的鉴权、代理或密钥服务取连接的，写在私有插件里，不进这个仓库。因为它拿到的是全部数据，只允许本人信任过、在宿主进程里运行的插件提供。
@@ -335,6 +335,8 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 数据库选择是 `config.json` 的 `database.backend`，默认 `sqlite`；`OMEM_DATABASE_BACKEND` 可覆盖为 `postgres`。连接选项在 `database.postgres`，连接串不允许带密码。密码由 `database.postgres.passwordEnv`（默认 `OMEM_POSTGRES_PASSWORD`）或权限为 `0600` 的 `secrets/postgres.json` 提供；环境变量优先。`OMEM_POSTGRES_URL` 可提供整个保密连接串，不写回配置。TLS 与连接串 TLS 参数混用会报配置错误，避免 URL 覆盖证书校验。
 
 有 osdk 时，在独立安装目录运行 `osdk exec --no-deps -- npm ci --omit=dev --ignore-scripts --no-audit --no-fund`。它使用该目录适用的 osdk npm 源/镜像，不改应用的 `osdk.toml`。本轮实际运行成功；无 osdk 或这条命令失败时退回 `npm ci --omit=dev --ignore-scripts --no-audit --no-fund`。安装先写入暂存目录，核对版本和原生产物后替换旧目录；失败保留旧安装。摘要涵盖清单和锁，升级后可识别版本漂移。
+
+同步门面与工作线程传输在 `src/core/sql-driver/`。直接 JSON 标量投影使用现有 `json_value` 通道；`json_each` 的直接输出使用 type/fullkey/path 元数据，普通 text 不猜类型。INSERT 的内部 RETURNING 列隐藏，冲突更新/忽略沿用连接的插入历史。`MetadataProvider` 留出 SQL、rowid/插入标记和输出类型的接口，等待写契约分支统一 REPLACE、identity 与事务失败恢复。细节、类型未覆盖项和插件模块位置见 [PostgreSQL 驱动第一期](postgres-driver.md)。
 
 | 候选 | 小查询 p50 / p95（ms） | 安装与维护 | 取舍 |
 | --- | ---: | --- | --- |

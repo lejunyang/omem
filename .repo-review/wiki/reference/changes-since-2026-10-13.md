@@ -11,6 +11,8 @@ updated: 2026-12-06
 
 数据库选择在 `config.json` 的 `database`，默认 SQLite。密码走环境变量或私有密钥文件，配置里不保存带密码的 URL。PostgreSQL 还在开发，服务不会用它。细节见 `docs/v2/external-services.md` 的“同步驱动怎么选”。
 
+同步传输与门面从 `src/core/sql-driver/index.ts`、`postgres.ts` 和 `bridge.ts` 读起：常驻线程单连接，256 行游标、零行列描述、事务状态、SQLSTATE/值归一与超时退役。直接 JSON/JSON_each 输出通过已有类型元数据恢复。内部插入行号隐藏，写契约通过 `MetadataProvider` 对齐。新测试验证大结果、约束、保存点与断线，25 条代表语句做同数据差分。接口与剩余边界见 `docs/v2/postgres-driver.md`。
+
 ## 2026-12-06：“原件”改叫“材料”，插件页挪到“系统”下并整理卡片
 
 - **用词**：面向用户和模型的文字里“原件”一律改成“材料”，“读者”改成“用户”（网页、文档站、README、角色说明、技能、工具说明、宿主拼的提示词和测试；`docs/archive` 和本目录的历史变更记录不动）。代码标识符、表名、`src:` 引用格式不变。“没找到”的判定 `NOT_FOUND`（`src/memory/gaps.ts`）两种说法都认。原来同句里“原件”和事项“材料”并列的几处改写过。
