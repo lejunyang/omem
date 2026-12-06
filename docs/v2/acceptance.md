@@ -93,6 +93,7 @@
 4. `node scripts/sql-pg-diff.ts`：默认三个模块及 JSON 读边界夹具，录制文件、快照、CSV 都在系统临时目录。两库在同一终态快照上执行，报告不同读 SQL、调用次数、五类结果和语义规则覆盖；写回放留后续。
 5. 检查报告的 rowid、输出列名、JSON 数值条件与聚合差异，按报告建议处理；范围外的表/能力另列。禁止在常驻服务开启 `OMEM_SQL_RECORD_RESULTS`。结束后本次 PostgreSQL 和临时目录全部消失。
 6. `test/sql-pg-diff.test.ts` 的两条夹具回归不依赖 PostgreSQL：自建表读收到 42P01 时列范围外并保留表名，同名 CTE 正常比较，缺列错误仍计 PG 报错；快照缺基线表时整份快照的读列范围外，保留 `no such table: fixture_required` 原始错误，且不回放读查询。
+7. `test/sql-pg-diff.test.ts` 的多行导入错误回归：用 PostgreSQL 返回桩触发导入失败，保留完整错误内容；报告原因表的 CRLF/LF/CR 转为 `<br>`、绝对临时路径脱敏、`|` 转义，整条原因留在同一表格行。例子区使用相同脱敏规则；此回归不依赖 PostgreSQL。
 
 ## 数据库通用化第三轮：总报告复验（2026-12-06）
 

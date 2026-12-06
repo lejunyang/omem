@@ -194,8 +194,14 @@ function exampleRows(left: ReturnType<typeof summarizeRows>|undefined, right: Re
   const compact=(rows:ValueRow[],count:number)=>({rowCount:count,rows:rows.map(row=>Object.fromEntries(changed.filter(k=>Object.hasOwn(row,k)).map(k=>[k,row[k]]))),missing:changed.filter(k=>!rows.some(r=>Object.hasOwn(r,k)))});
   return {sqlite:compact(a,left?.rows??0),postgres:compact(b,right?.rows??0)};
 }
+function redactReportPaths(value: string): string {
+  return value.replace(/(?<![A-Za-z0-9])(?:[A-Za-z]:)?(?:\/[A-Za-z0-9_.-]+){3,}/g,"<测试路径>");
+}
+function reportReason(value: string): string {
+  return redactReportPaths(value).replace(/\r\n|\r|\n/g,"<br>").replaceAll("|","\\|");
+}
 function reportPreview(value: unknown): string {
-  return JSON.stringify(value,(_,v)=>typeof v==='string'?v.replace(/(?:[A-Za-z]:)?(?:\/[A-Za-z0-9_.-]+){3,}/g,"<测试路径>").slice(0,250):v);
+  return JSON.stringify(value,(_,v)=>typeof v==='string'?redactReportPaths(v).slice(0,250):v);
 }
 const DIFFERENCE_ACTIONS: Record<string,string> = {
   "隐含 rowid 混进 SELECT *": "按原 SQLite 列清单展开 * 与表别名.*，保留显式 rowid 投影；不能在结果里一律删 rowid。",
@@ -216,15 +222,15 @@ export function renderDiffReport(results:DiffResult[], tests:string[], snapshots
   lines.push("", "同一条 SQL 在不同参数或快照下可落入不同类别，表中不同 SQL 列不能相加；调用次数互斥。", "", "## 比较规则", "", "行数、列名、NULL/空字符串严格比较。JSON 对象/数组文本解析后按值比较，时间文本逐字比较。数值 1/1.0 相同；整数文本与数字、布尔与 0/1 相同值归为类型表示差异，单列且不计通过。BLOB 按字节。无外层排序或排序键在结果中有并列时比较保留重复次数的多重集合；只有投影中可确认且唯一的外层排序键才逐行比较。未投影、复杂排序表达式保守按集合。", "", "## 语义提醒规则覆盖", "", "第二轮有 1,035 个语义待复核执行点；下面统计实际回放 SQL 和调用，不能与执行点直接相减。所有语义提醒规则都列出，0 表示未回放。规则可重叠，行数不相加。诊断列只校正新增 rowid 与别名大小写，主分类仍计失败；用于识别被列形状差异遮住的值差异。", "", "| 规则 | 不同 SQL | 调用 | 不一样 | 列形状校正后仍不同（诊断） | 类型表示 | PG 报错 |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
   for(const rule of RULES.filter(r=>r.semantic).map(r=>r.name).sort()){const g=results.filter(r=>r.warnings.includes(rule)&&r.category!=="out-of-scope");lines.push(`| ${rule} | ${new Set(g.map(r=>r.sql)).size} | ${g.length} | ${g.filter(r=>r.category==='different').length} | ${g.filter(r=>r.valueDiagnostic==='different').length} | ${g.filter(r=>r.category==='type-only').length} | ${g.filter(r=>r.category==='pg-error').length} |`);}
   lines.push("", "## 差异与范围外的原因", "", "| 类别 / 原因 | 调用 | 处理建议 |", "| --- | ---: | --- |");
-  for(const reason of [...new Set(results.filter(r=>r.category!=="same").map(r=>r.reason??r.category))].sort()){const g=results.filter(r=>(r.reason??r.category)===reason);lines.push(`| ${reason} | ${g.length} | ${DIFFERENCE_ACTIONS[reason]??"按具体 SQLSTATE 与值边界补回归"} |`);}
-  for(const category of ["different","type-only","pg-error"]){if(!results.some(r=>r.category===category))continue;lines.push("",`## ${label[category as DiffCategory]}例子`,"");for(const r of [...new Set(results.filter(r=>r.category===category).map(r=>r.reason??r.category))].flatMap(reason=>[...new Map(results.filter(r=>r.category===category&&(r.reason??r.category)===reason).map(r=>[r.sql,r])).values()].slice(0,2))){lines.push(`- **规则**：${r.rules.join(', ')}；位置 ${r.location?"omem · "+r.location:"测试夹具"}；入口 ${r.entry}/${r.method}；参数形状 ${r.shape.join(', ')}。`,"", "```sql",r.sql,"```", "", `原因：${r.reason??r.category}。SQLite：${reportPreview(r.sqlite?exampleRows(r.sqlite,r.postgres).sqlite:r.reason)}；PostgreSQL：${reportPreview(r.postgres?exampleRows(r.sqlite,r.postgres).postgres:r.reason)}。`,"");}}
+  for(const reason of [...new Set(results.filter(r=>r.category!=="same").map(r=>r.reason??r.category))].sort()){const g=results.filter(r=>(r.reason??r.category)===reason);lines.push(`| ${reportReason(reason)} | ${g.length} | ${DIFFERENCE_ACTIONS[reason]??"按具体 SQLSTATE 与值边界补回归"} |`);}
+  for(const category of ["different","type-only","pg-error"]){if(!results.some(r=>r.category===category))continue;lines.push("",`## ${label[category as DiffCategory]}例子`,"");for(const r of [...new Set(results.filter(r=>r.category===category).map(r=>r.reason??r.category))].flatMap(reason=>[...new Map(results.filter(r=>r.category===category&&(r.reason??r.category)===reason).map(r=>[r.sql,r])).values()].slice(0,2))){lines.push(`- **规则**：${r.rules.join(', ')}；位置 ${r.location?"omem · "+r.location:"测试夹具"}；入口 ${r.entry}/${r.method}；参数形状 ${r.shape.join(', ')}。`,"", "```sql",r.sql,"```", "", `原因：${reportReason(r.reason??r.category)}。SQLite：${reportPreview(r.sqlite?exampleRows(r.sqlite,r.postgres).sqlite:r.reason)}；PostgreSQL：${reportPreview(r.postgres?exampleRows(r.sqlite,r.postgres).postgres:r.reason)}。`,"");}}
   lines.push("## 覆盖范围", "", "| 来源模块 | 不同 SQL | 范围内调用 | 范围外调用 |", "| --- | ---: | ---: | ---: |");
   const moduleOf=(r:DiffResult)=>r.location?.split('/').slice(0,2).join('/')??"测试夹具";
   for(const module of [...new Set(results.map(moduleOf))].sort()){
     const g=results.filter(r=>moduleOf(r)===module);lines.push(`| ${module} | ${new Set(g.map(r=>r.sql)).size} | ${g.filter(r=>r.category!=="out-of-scope").length} | ${g.filter(r=>r.category==="out-of-scope").length} |`);
   }
   if(skipped.length)lines.push("", "导入跳过的 FTS/派生表及相关视图："+skipped.sort().map(n=>'`'+n+'`').join('、')+"。", "");
-  lines.push("## 范围与后续", "", "普通表导入跳过 FTS 与触发器写入的表，关联查询也列范围外。URL 应用函数、当前时间/随机函数和 SQLite 元数据另列。快照中的非基线表不导入；回放返回 missing-table（42P01）时列范围外，原因保留 PostgreSQL 给出的表名和错误文本。快照缺基线表等导入失败使该快照的读调用列范围外，原因保留完整原始错误。", "", "写操作下一版按测试用例分段：段前双库同快照，按调用次序执行写，比较变化数和约束类别；段后核对所有受影响普通表及序列，再恢复下一段快照。FTS 和派生表待统一能力后纳入。", "");return lines.join("\n");
+  lines.push("## 范围与后续", "", "普通表导入跳过 FTS 与触发器写入的表，关联查询也列范围外。URL 应用函数、当前时间/随机函数和 SQLite 元数据另列。快照中的非基线表不导入；回放返回 missing-table（42P01）时列范围外，原因保留 PostgreSQL 给出的表名和错误文本。快照缺基线表等导入失败使该快照的读调用列范围外，原因保留完整错误内容；报告中的换行转为 `<br>`，绝对路径替换为测试路径占位符，表格分隔符转义。", "", "写操作下一版按测试用例分段：段前双库同快照，按调用次序执行写，比较变化数和约束类别；段后核对所有受影响普通表及序列，再恢复下一段快照。FTS 和派生表待统一能力后纳入。", "");return lines.join("\n");
 }
 const DEFAULT_TESTS=["test/miss-scout.test.ts","test/pending.test.ts","test/rules.test.ts","test/sql-pg-diff-cases.test.ts"];
 async function runTests(root:string, directory:string, tests:string[]) {
