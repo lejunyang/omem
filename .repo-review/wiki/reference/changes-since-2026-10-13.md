@@ -11,11 +11,11 @@ updated: 2026-12-06
 
 数据库选择在 `config.json` 的 `database`，默认 SQLite。密码走环境变量或私有密钥文件，配置里不保存带密码的 URL。PostgreSQL 还在开发，服务不会用它。细节见 `docs/v2/external-services.md` 的“同步驱动怎么选”。
 
-同步传输与门面从 `src/core/sql-driver/index.ts`、`postgres.ts` 和 `bridge.ts` 读起：常驻线程单连接，256 行游标、零行列描述、事务状态、SQLSTATE/值归一与超时退役。直接 JSON/JSON_each 输出通过已有类型元数据恢复。内部插入行号隐藏，写契约通过 `MetadataProvider` 对齐。新测试验证大结果、约束、保存点与断线，25 条代表语句做同数据差分。接口与剩余边界见 `docs/v2/postgres-driver.md`。
+同步传输与门面从 `src/core/sql-driver/index.ts`、`postgres.ts` 和 `bridge.ts` 读起：常驻线程单连接，256 行游标、零行列描述、事务状态、SQLSTATE/值归一与超时退役。直接 JSON/json_each 输出通过已有类型元数据恢复。内部插入行号隐藏，写契约通过 `MetadataProvider` 对齐。新测试验证大结果、约束、保存点与断线，25 条代表语句做同数据差分。接口与剩余边界见 `docs/v2/postgres-driver.md`。
 
 `omem setup database` 新增数据库选择、依赖安装确认和连接/基线检查，支持 `--backend`、`--install-driver`、`--check`；`scripts/upgrade.ts` 只对 PostgreSQL 选择检测重装。启动只查本地依赖，缺失记录事故并在服务状态提醒，服务仍用 SQLite。读 `src/core/sql-driver/setup.ts`、`src/setup.ts` 和 `src/core/health.ts`。
 
-`scripts/bench-sql-driver.ts` 的小查询命中/未命中 p50 为 0.0652/0.2623 ms，10,000 行 all/iterate 为 11.89/15.71 ms；原型与门面对照见 `docs/v2/sql-driver-comparison.md`。测试使用新实例与临时驱动，原型安装版本未进入根应用依赖。
+`scripts/bench-sql-driver.ts` 的小查询命中/未命中 p50 为 0.0678/0.2826 ms，10,000 行 all/iterate 为 11.77/16.39 ms；原型与门面对照见 `docs/v2/sql-driver-comparison.md`。测试使用新实例与临时驱动，原型安装版本未进入根应用依赖。
 
 ## 2026-12-06：“原件”改叫“材料”，插件页挪到“系统”下并整理卡片
 

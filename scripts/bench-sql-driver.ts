@@ -25,7 +25,11 @@ export async function benchmarkDriver(installation: string) {
       for (let i = 0; i < 3000; i++) {
         let start = performance.now(); const row = driver.get(sql, i); hit.push(performance.now() - start);
         if (row?.n !== i) throw new Error("小查询结果不一致");
-        start = performance.now(); driver.get(`${sql} /* cache miss ${i} */`, i); miss.push(performance.now() - start);
+      }
+      // Separate batches keep the hot plan from being evicted by the 3,000 distinct cold plans.
+      for (let i = 0; i < 3000; i++) {
+        const start = performance.now(); const row = driver.get(`${sql} /* cache miss ${i} */`, i); miss.push(performance.now() - start);
+        if (row?.n !== i) throw new Error("未命中缓存的小查询结果不一致");
       }
       const large = "select i as id,repeat('x',120) as body from generate_series(1,10000) i";
       driver.all(large);
