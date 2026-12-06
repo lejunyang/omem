@@ -87,7 +87,8 @@ export function cloudBackendStatus(app: App, userId = OWNER) {
     const probe = records.get(key(p.id, userId)) ?? null;
     const active = records.get(key(p.id, userId, true)) ?? null;
     const access = cloudAccess(app, p, active, userId);
-    return { backend: p.id, userId, probe, active, level: access.level ?? 0, reason: access.reason };
+    // `name` lets a member's account page say which backend it is (they cannot read the settings).
+    return { backend: p.id, name: p.name ?? p.id, userId, probe, active, level: access.level ?? 0, reason: access.reason };
   });
 }
 function save(app: App, backend: string, result: Probe, active = false) {
