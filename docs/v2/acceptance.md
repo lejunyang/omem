@@ -114,6 +114,12 @@
 | 排序与向量测量 | `--rank-sweep` 默认关闭，测11个排序表达式、匹配全集/前240集合和必要的两个直接词位变体；`--vector` 使用BGE-small-zh-v1.5 q8，全文权重0.5。`test/text-index-eval.test.ts` 验真实钩子、直接词位及离线模型缺失后继续全文；数字和复现见 D 期报告文末。主脚本42.68分钟，PG进程/目录清理完成 |
 | 纯 SQL BM25 | `test/text-index-bm25.test.ts` 在 maintained/computed 两种统计下复用 D 期候选、过滤、生命周期和回滚夹具；词频、df、长度统计也回滚；原始分数按 id 与 SQLite 对照到 1e-9；独立长页面夹具写17,000词（原单次68,000参数），分批写入与删除后统计归还通过。`node scripts/sql-pg-bm25-schema.ts` 逐字节核对独立 DDL |
 | BM25完整测量 | `scripts/eval-text-index-bm25.ts` 同一17,086篇/400问、预算240；原始全文与BGE q8融合的nDCG/Recall/MRR及平均/P95，批量建库、容量和各1000次写入；`--sql-only`、`--extension-only` 复验。数字见报告文末；54.62分钟，36文件450通过 |
+| 三后端共用读路径 | D期、纯SQL BM25及扩展夹具的候选集合、全部过滤、完整载荷、生命周期和回滚原断言通过；扩展覆盖四类材料，显式字段权重按比例归一化。`test/text-index-pg-textsearch.test.ts` 与原扩展片段夹具共同验证 |
+| 排序选择与权限 | `test/text-index-ranking.test.ts`：PG16/17/18、扩展、慢题开关、向量及四种配置的96种组合；配置默认auto且不传入连接参数。真实PG验证已安装/可安装、普通读者USAGE和缺CREATE EXTENSION权限 |
+| 旧索引与重启 | `test/text-index-switch.test.ts`：后台每批100（限500），查询持续走旧索引；同事务双写、批次失败后游标与索引回滚，真实重启PG后从游标继续，四类完成后切换并删旧表。中途改目标、改回旧排序取消及三排序切换均通过；四张表已存在但没有完成记录时也必须全量建立。真实并发写者先锁页面主表行，重建沿用相同锁顺序，验证完成时无死锁 |
+| 检查与服务状态 | `setup database --check` 打印排序/理由/强制回退，不安装扩展或建索引，不保存配置；只读启动检测也不建元数据表。实际getEmbedder返回不可用时走SQL BM25；强制失效只记一条回退事故，服务状态可读 |
+| 扩展慢题 | `scripts/eval-text-index-pg-plans.ts` 对原六题取EXPLAIN ANALYZE/BUFFERS，固定缺统计的复现；刷新统计后完整400问复验平均/P95/nDCG与最慢10问，采用正式后端query方法。数字见报告末节 |
+| BM25并发写 | `scripts/bench-text-index-writes.ts`：一个和四个写者各1000篇，比较吞吐、单篇平均/P95和10ms锁采样；N/总长度对实际表。分片前后数据见报告，16片df/语料与词频一起回滚 |
 | 扩展过滤与事务 | `test/text-index-pg-bm25.test.ts` 在隔离PG17.12复用片段夹具，完整候选、小LIMIT前缀与主表/索引回滚；pg_textsearch源码和安装仅在.scratch，设置shared_preload_libraries，结束后清理 |
 | SQLite分数差异 | `node scripts/text-index-bm25-sqlite-stats.ts .scratch/bm25/sqlite-stats.json`：五短文加/删17,000词长文；删除后可见5篇而FTS评分统计仍6篇/17,005词，分数保持-2.198250；与SQL即时维护口径区分 |
 | 环境与清理 | 无驱动目录或工具时跳过并打印原因；Windows/root 按临时实例约束跳过。使用 PG 16.16 真跑，finally 关闭驱动与临时实例，断言目录消失 |
