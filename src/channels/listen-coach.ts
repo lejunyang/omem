@@ -8,6 +8,8 @@ import { writeWorkFile } from "../sources/work.ts";
 import { casesText, demoLessonsDir, demoLessonsOf, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
 import { defaultContext, getContext, listContexts, requireContext, saveContext, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
+// The group triage of 关注 kept by several people registers its run kind with the other 关注 jobs (agents/jobs.ts loads this module).
+import "./listen-triage.ts";
 
 /**
  * listen-coach: once a 「关注」 has gathered enough cases the owner had a say in (a decision, their own
@@ -54,7 +56,8 @@ export function queueCoach(app: App, contextId: string) {
 export function coachDue(app: App) {
   defaultContext(app);
   let n = 0;
-  for (const c of listContexts(app)) {
+  // The owner's 关注 (and 有人找你): a member's own are not coached yet (listen-member.ts).
+  for (const c of listContexts(app, { userId: "owner" })) {
     if (c.status !== "active") continue;
     if (c.playbookAt && Date.now() - Date.parse(c.playbookAt) < COACH_GAP_MS) continue;
     if (freshCases(app, c) < COACH_AFTER) continue;
@@ -234,7 +237,8 @@ export function collectOwnerReplies(app: App) {
   const from = Number(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? Date.now() - 3600_000);
   let latest = from;
   let n = 0;
-  for (const c of listContexts(app, { activeOnly: true })) {
+  // The owner's replies teach the owner's 关注 only.
+  for (const c of listContexts(app, { activeOnly: true, userId: "owner" })) {
     if (!c.chats.length) continue;
     const mine = all<{ message_id: string; chat_id: string; parent_id: string | null; content: string; create_ms: number }>(
       app.db,

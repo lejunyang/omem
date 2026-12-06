@@ -4550,11 +4550,15 @@ async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("..
   // what it posts is a case.
   const listening = chat && !t.user_id ? trial.contextOfRun(ctx.app, ctx.runId) : null;
   const watched = listening && listening.chats.includes(chat!) ? listening : null;
+  const textual = !("card" in content) && !("image" in content) && !("file" in content);
+  // A member's run in a 关注 (his own, channels/listen-member.ts): only a text reply in its groups, as a draft card to him.
+  const memberWatch = (ctx.userId ?? OWNER) !== OWNER ? trial.contextOfRun(ctx.app, ctx.runId) : null;
+  if (memberWatch && (!watched || !textual || memberWatch.userId !== ctx.userId))
+    throw new HttpError(403, "成员的关注只能在它的群里回复文字，先作为草稿给他确认");
   if (watched) {
     const why = trial.claimReply(ctx.app, watched, target.replyTo);
     if (why) throw new HttpError(409, why);
   }
-  const textual = !("card" in content) && !("image" in content) && !("file" in content);
   const situation = situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
   if (situation) {
     const { chats, draft } = situationChatScope(ctx.app, situation);
@@ -4568,7 +4572,8 @@ async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("..
   if (watched && textual && (ctx.larkDraft || trial.mustDraft(ctx.app, watched, target.replyTo))) {
     // A card only the owner sees, editable, and what they decide is learned from.
     await trial.draftWatchReply(ctx.app, { contextId: watched.id, chatId: chat!, runId: ctx.runId ?? null, target, content, delivery });
-    return `已作为草稿发给本人确认（只有本人看得到，还没有发出）。${skippedNote}`;
+    const to = watched.userId === OWNER ? "本人" : userName(ctx.app, watched.userId);
+    return `已作为草稿发给${to}确认（只有${to}看得到，还没有发出）。${skippedNote}`;
   }
   if (ctx.larkDraft) {
     // Draft: the owner sees exactly what would be sent and decides.
@@ -4880,6 +4885,8 @@ def({
     // The owner names a 关注 the way they call it (“退款值班的关注”): its id or its name.
     let prev = a.context ? L.contextByIdOrName(ctx.app, a.context) : a.item ? L.itemContext(ctx.app, a.item) : null;
     if (a.item && prev && prev.itemId !== a.item) throw new HttpError(400, `关注 ${prev.id} 不是事项 ${a.item} 的`);
+    // A member's own 关注 (channels/listen-member.ts) is his to change: the owner reads it, nothing more.
+    if (prev && prev.kind !== "item" && prev.userId !== "owner") throw new HttpError(403, `「${prev.name}」是成员自己的关注，本人只能看，不能改`);
     // A matter's 关注: its groups are the item's linked chats.
     const item = a.item ? getItem(ctx.app, a.item) : prev?.kind === "item" && prev.itemId ? getItem(ctx.app, prev.itemId) : null;
     if (item && item.userId !== "owner") throw new HttpError(403, "只能关注本人自己的事项");
@@ -4888,7 +4895,7 @@ def({
       ? I.itemChatsPatch(ctx.app, item.id, [...(a.chats ?? I.contextChats(ctx.app, item.id, prev)), ...(a.chat_id ? [a.chat_id] : [])])
       : null;
     if (!prev && !item && a.chat_id) {
-      const mine = L.contextsOfChat(ctx.app, a.chat_id).filter((c) => c.kind === "place");
+      const mine = L.contextsOfChat(ctx.app, a.chat_id, "owner").filter((c) => c.kind === "place");
       if (mine.length > 1 && (a.remove || !a.chats)) throw new HttpError(400, `这个群在几个关注里，传 context 指明改哪个：${mine.map((c) => `${c.id}「${c.name}」`).join("、")}`);
       prev = mine.length === 1 ? mine[0] : null;
       // A different set of groups is a new 关注 of its own, unless it extends the one this group is in.
@@ -6026,6 +6033,29 @@ def({
     const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
     if (!r || r.kind !== "first-look") throw new HttpError(409, "只有“帮你回复”的运行用这个工具交结果");
     setRunOutput(ctx.app, r.id, { firstLook: { outcome: a.outcome, text: a.text, ...(a.evidence ? { evidence: a.evidence } : {}), ...(a.next ? { next: a.next } : {}), ...(a.point ? { point: a.point } : {}), ...(a.outcome === "owner" && a.options?.length ? { options: a.options } : {}) } });
+    return "已交。用一句很短的话结束这一轮。";
+  },
+});
+
+def({
+  name: "listen_triage",
+  description:
+    "交关注分诊的结果（只给 listen-triage 用）：一个群在几个人的关注里时，这一批消息每个关注要不要处理、哪几条是它的。每个关注一条；宿主只在 handle 为 true 的关注里开一轮处理，其余的记下跳过的原因。",
+  schema: z.object({
+    results: z.array(z.object({
+      context: z.string().trim().min(1).max(80).describe("关注的 id（任务里 ### 后面那个）"),
+      handle: z.boolean().describe("这一批里有没有它该接的"),
+      messages: z.array(z.string().trim().min(1).max(120)).max(100).optional().describe("handle 为 true 时：是它的那几条消息的 id（方括号里的）；全是它的可以不写"),
+      reason: z.string().trim().min(1).max(300).describe("一句话：为什么接，或为什么不用接"),
+    })).min(1).max(30),
+  }),
+  handler: async (ctx, a) => {
+    const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+    if (!r || r.kind !== "listen-triage") throw new HttpError(409, "只有关注分诊的运行用这个工具交结果");
+    const known = new Set((r.input.contexts as string[] | undefined) ?? []);
+    const unknown = a.results.filter((x) => !known.has(x.context)).map((x) => x.context);
+    if (unknown.length) throw new HttpError(400, `这些不是这一批的关注：${unknown.join("、")}；用任务里列出的关注 id`);
+    setRunOutput(ctx.app, r.id, { triage: a.results });
     return "已交。用一句很短的话结束这一轮。";
   },
 });
@@ -9636,7 +9666,12 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   }
   if ((ctx.role === "guest" || ctx.role === "gatekeeper") && WEB_TOOL_NAMES.some(tool => tool === name))
     return { text: "访客运行没有外部搜索工具。", isError: true };
-  const scope = memberToolAccess(ctx.app, ctx.userId ?? OWNER, ctx)(name);
+  // A member's own 关注 at work keeps two of the owner's tools, each held to that 关注 by its handler
+  // (channels/listen-member.ts OWN_WATCH_TOOLS); its reads stay within his spaces.
+  const caller = ctx.userId ?? OWNER;
+  const listen = caller !== OWNER ? await import("../channels/listen-member.ts") : null;
+  const ownWatch = !!listen && listen.OWN_WATCH_TOOLS.includes(name) && listen.ownWatchRun(ctx.app, caller, ctx.runId);
+  const scope = ownWatch ? { spaces: scopeFor(ctx.app, caller, ctx.spaces) } : memberToolAccess(ctx.app, caller, ctx)(name);
   if ("deniedCapability" in scope) return {
     text: `工具 ${name} 不可用：${scope.reason}（${scope.deniedCapability}）。请勿重试。`,
     deniedCapability: scope.deniedCapability, isError: true,

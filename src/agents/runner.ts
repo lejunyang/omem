@@ -449,8 +449,12 @@ function larkPowers(lark: LarkAccess, userId: string) {
   return lark.urgent || lark.private ? { urgent: !!lark.urgent, private: !!lark.private } : undefined;
 }
 
-/** `bot`: posts go out as that one of lark.bots (a conversation with it), not the main bot. */
-export type LarkAccess = { chats: string[] | null; draft?: boolean; urgent?: boolean; private?: boolean; bot?: string };
+/**
+ * `bot`: posts go out as that one of lark.bots (a conversation with it), not the main bot. `ownWatch`: a
+ * member's turn in his own 关注 (channels/listen-member.ts), set by the host: it gets lark_send into the
+ * 关注's groups (always a draft card to him, agents/tools.ts) and track_problem, which members otherwise lack.
+ */
+export type LarkAccess = { chats: string[] | null; draft?: boolean; urgent?: boolean; private?: boolean; bot?: string; ownWatch?: boolean };
 
 /** Who is acting: a built-in role, or an agent spec the assistant (or the owner) created. */
 export type Actor = { role: RoleName } | { spec: AgentSpec };
@@ -708,6 +712,10 @@ export function prepareRun(
   const sourceSpaces = spec?.plugin ? pluginSourceSpaces(app, spec.plugin, userId)?.filter(id => (!allowed || allowed.includes(id)) && (!input.spaces || input.spaces.includes(id))) : undefined;
   const writable = input.boardAccess === "read" ? [] : scoped ?? undefined;
   trimTools(app, userId, tools, { spaces: readable, writable });
+  // A member's own 关注 drafts its replies to him through the bot, only into its groups (LarkAccess.ownWatch;
+  // the same two tools callTool lets through for it, channels/listen-member.ts OWN_WATCH_TOOLS).
+  if (input.lark?.ownWatch && userId !== OWNER && input.lark.draft && input.lark.chats?.length && !guest && !input.guestTurn)
+    for (const t of ["lark_send", "track_problem"]) if (!input.denyTools?.includes(t) && registered.has(t)) tools.add(t);
   // Feishu posting: the owner's own runs may post anywhere they are asked to; others only where their thread lives.
   const lark = input.lark ?? { chats: userId === OWNER ? null : [] };
   const account = accountOf(profile);
