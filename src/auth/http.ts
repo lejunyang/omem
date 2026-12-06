@@ -1,6 +1,7 @@
 import { maybeSendCredentialOnboarding } from "../agents/credentials.ts";
 import { ownerOnlyMemberGrants, requireDelegableChanges, requireMemberSpaceGrant } from "./member-management.ts";
-import { capabilityAccess, capabilityCatalog, globalCapability, isCapability, memberCapabilities, type Override } from "./capabilities.ts";
+import { capabilityAccess, capabilityCatalog, globalCapability, isCapability, LISTEN_OWN, memberCapabilities, type Override } from "./capabilities.ts";
+import { setAssist } from "../core/member-assist.ts";
 import { consumeProbeTicket } from "./cloud-probe-ticket.ts";
 import { grantScopes, guestUserId, readGrant } from "./grants.ts";
 import type { TLSSocket } from "node:tls";
@@ -126,7 +127,16 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
       }))
     }).safeParse(req.body);
     if (!body.success) throw new HttpError(400, "成员能力格式有误");
-    const { preset, overrides } = body.data;
+    const { preset } = body.data;
+    // 观察自己的群 is the owner's `members.assist.listen` for this person (auth/capabilities.ts LISTEN_OWN):
+    // allow / deny / following the default here set it there, and only the owner changes it.
+    const listen = body.data.overrides.filter(o => o.capability === LISTEN_OWN);
+    if (listen.length > 1 || listen.some(o => o.scope_kind !== "global" || o.scope_id)) throw new HttpError(400, "能力或作用域有误");
+    const listenWanted = listen[0] ? listen[0].effect === "allow" : undefined;
+    const listenNow = app.config.members.assist.people[id]?.listen;
+    const listenChanged = listenWanted !== listenNow && id !== OWNER;
+    if (listenChanged && actor !== OWNER) throw new HttpError(403, "只有本人能给成员“观察自己的群”");
+    const overrides = body.data.overrides.filter(o => o.capability !== LISTEN_OWN);
     const keyOf = (o: { capability: string; scope_kind: string; scope_id: string }) => JSON.stringify([o.capability, o.scope_kind, o.scope_id]);
     const next = new Map<string, Override>();
     for (const o of overrides) {
@@ -138,16 +148,18 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     }
     tx(app.db, () => {
       const current = capabilityAccess(app, id, null);
-      const before = new Map(current.overrides.map(o => [keyOf(o), o.effect]));
+      const stored = current.overrides.filter(o => o.capability !== LISTEN_OWN);
+      const before = new Map(stored.map(o => [keyOf(o), o.effect]));
       const added = [...next.values()].filter(o => before.get(keyOf(o)) !== o.effect);
-      const removed = current.overrides.filter(o => !next.has(keyOf(o)));
+      const removed = stored.filter(o => !next.has(keyOf(o)));
       requireDelegableChanges(app, actor, current.preset, preset, added, removed);
       setUserRole(app, id, preset);
       const at = now();
       for (const o of removed) run(app.db, "update member_capability_overrides set revoked=1,updated_at=? where user_id=? and capability=? and scope_kind=? and scope_id=?", at, id, o.capability, o.scope_kind, o.scope_id);
       for (const o of added) run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,?,?,?,?) on conflict(user_id,capability,scope_kind,scope_id) do update set effect=excluded.effect,created_at=excluded.created_at,created_by=excluded.created_by,updated_at=excluded.updated_at,revoked=0", id, o.capability, o.scope_kind, o.scope_id, o.effect, at, actor, at);
-      audit(app, actor, "member.capabilities", id, { preset, overrides });
+      audit(app, actor, "member.capabilities", id, { preset, overrides: body.data.overrides });
     });
+    if (listenChanged) setAssist(app, { people: { [id]: { listen: listenWanted ?? null } } });
     app.events.emit("member-access", id);
     return memberCapabilities(app, id);
   });

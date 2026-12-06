@@ -15,7 +15,8 @@ import { assistOn } from "./member-assist.ts";
  * go on the lane `line-next:<line>`), the daily item digest, and what a shared line tells its people (its
  * changes, an item of theirs put on it: items/shared-lines.ts). Not: anything a conversation, a rule, a
  * delegation or 有人找你 sends, questions and approval cards (`askId`), or a reminder at the time the person
- * set (`scheduled`).
+ * set (`scheduled`). A member's routine runs count too (`input.routine`, items/member-routine.ts): his own
+ * 关注 (channels/listen-member.ts) is work the assistant does for him unasked, like his line's next step.
  */
 const ITEM_KINDS = new Set(["ingest", "heartbeat", "item-follow", "item-settle", "item-deadline-check", "flow-reconcile", "flow-blocker-check", "flow-review", "flow-stage", "flow-runner", "work-state"]);
 
@@ -26,11 +27,20 @@ export function assistantItemNotice(app: App, n: Omit<ItemPushInput, "userId">):
   if (n.askId || n.scheduled) return false;
   if (n.digest) return true;
   if (n.runId) {
-    const r = one<{ kind: string; lane: string | null }>(app.db, "select kind, lane from runs where id = ?", n.runId);
+    const r = one<{ kind: string; lane: string | null; input: string | null }>(app.db, "select kind, lane, input from runs where id = ?", n.runId);
     if (r?.lane?.startsWith("line-next:")) return true;
+    if (r?.input && routineInput(r.input)) return true;
     if (r?.kind) return ITEM_KINDS.has(r.kind);
   }
   return n.entity === "item";
+}
+
+function routineInput(input: string) {
+  try {
+    return (JSON.parse(input) as { routine?: unknown }).routine === true;
+  } catch {
+    return false;
+  }
 }
 
 /** The person gets these pushed (the owner unless turned off; a member only when the owner gives it and they keep it). */

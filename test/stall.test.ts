@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runAcp } from "../src/agents/acp.ts";
+import { runAcp, setCommandLookForTests } from "../src/agents/acp.ts";
+import { setCommandProbeForTests } from "../src/agents/command-activity.ts";
 import { isBackendDown, isRetryableAgentError, noteBreakdown } from "../src/agents/runner.ts";
 import { downReason } from "../src/agents/capacity.ts";
 import { testApp } from "./helpers.ts";
@@ -33,8 +34,13 @@ describe("agent stalls and provider queue", () => {
   }, 20_000);
 
   it("names the tool call a turn went silent in, and does not set the backend aside for it", async () => {
-    const err = await runAcp(fake({ FAKE_STALL: "tool" }, 4000), { cwd: process.cwd(), prompt: "hi" }, () => {}).catch((e) => e);
-    expect(String(err.message)).toMatch(/卡在工具调用「npx vitest run」上/);
+    const events: AgentEvent[] = [];
+    // Where its processes cannot be looked at, a command gets a fixed longer wait, said once.
+    setCommandProbeForTests(() => null);
+    const err = await runAcp({ ...fake({ FAKE_STALL: "tool" }, 3000), commandIdleTimeoutMs: 6000 }, { cwd: process.cwd(), prompt: "hi" }, (e) => events.push(e)).catch((e) => e);
+    setCommandProbeForTests(null);
+    expect(String(err.message)).toMatch(/卡在工具调用「npx vitest run」上，超过 6 秒/);
+    expect(events.some((e) => e.type === "status" && /还在等它/.test(e.text))).toBe(true);
     expect(isRetryableAgentError(err)).toBe(false);
     // Another backend still takes the run over; the others keep this one.
     expect(isBackendDown(err)).toBe(true);
@@ -47,6 +53,37 @@ describe("agent stalls and provider queue", () => {
     expect(downReason(app, fake({}))).toMatch(/没有任何活动/);
     app.db.close();
   }, 20_000);
+
+  it("waits on a silent command while its processes work, stops it when they do nothing or past the cap, and never waits on a silent read", async () => {
+    let work = 0;
+    const working = () => new Map([[4242, ++work]]);
+    const look = setCommandLookForTests(500);
+    try {
+      // Working: the turn goes on past the idle budget and ends normally.
+      setCommandProbeForTests(working);
+      const slow = { ...fake({ FAKE_STALL: "slow-command", FAKE_TOOL_MS: "6000" }, 3000), commandIdleTimeoutMs: 30_000 };
+      const events: AgentEvent[] = [];
+      const r = await runAcp(slow, { cwd: process.cwd(), prompt: "hi" }, (e) => events.push(e));
+      expect(r.text).toContain("构建完了");
+      expect(events.some((e) => e.type === "status" && /看它起的进程还在不在干活/.test(e.text))).toBe(true);
+      // A silent read is not a command: the ordinary budget.
+      const read = await runAcp({ ...slow, env: { ...slow.env, FAKE_TOOL_KIND: "read" } }, { cwd: process.cwd(), prompt: "hi" }, () => {}).catch((e) => e);
+      expect(String((read as Error).message)).toMatch(/卡在工具调用「cargo build --release」上，超过 3 秒/);
+      // Nothing started or nothing moving (the agent waits on its own approval): stopped at the next look.
+      setCommandProbeForTests(() => new Map());
+      const started = Date.now();
+      const idle = await runAcp(fake({ FAKE_STALL: "tool" }, 3000), { cwd: process.cwd(), prompt: "hi" }, () => {}).catch((e) => e);
+      expect(String((idle as Error).message)).toMatch(/卡在工具调用「npx vitest run」上，\d+ 秒没有输出，它起的进程也没有在干活/);
+      expect(Date.now() - started).toBeLessThan(12_000);
+      // Working for ever: stopped at the cap.
+      setCommandProbeForTests(working);
+      const capped = await runAcp({ ...fake({ FAKE_STALL: "tool" }, 3000), commandIdleTimeoutMs: 6000 }, { cwd: process.cwd(), prompt: "hi" }, () => {}).catch((e) => e);
+      expect(String((capped as Error).message)).toMatch(/命令一直在跑但超过 6 秒没有输出/);
+    } finally {
+      setCommandProbeForTests(null);
+      setCommandLookForTests(look);
+    }
+  }, 90_000);
 
   it("gives the highest efforts more silence before a turn counts as stalled", async () => {
     expect([undefined, "high", "xhigh", "XHigh", "max"].map(effort => idleTimeoutFor({ idleTimeoutMs: 600_000, effort }))).toEqual([600_000, 600_000, 1_200_000, 1_200_000, 1_800_000]);
