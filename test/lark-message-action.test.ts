@@ -1,0 +1,170 @@
+import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { receive, registerThreadSender } from "../src/agents/inbox.ts";
+import { getRun, waitForRun } from "../src/agents/runs.ts";
+import { releaseAll } from "../src/agents/sessions.ts";
+import { findThread, threadMessages } from "../src/agents/threads.ts";
+import { forgetJsapiTicketForTests, handleMessageAction, jsapiSignature } from "../src/channels/lark-message-action.ts";
+import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
+import { setLarkClient } from "../src/channels/lark-send.ts";
+import type { App } from "../src/core/app.ts";
+import { all, run } from "../src/core/db.ts";
+import { createUser, linkIdentity } from "../src/core/users.ts";
+import { boot } from "../src/main.ts";
+import { testApp } from "./helpers.ts";
+
+const OWNER_OPEN = `ou_${"o".repeat(32)}`;
+const WANG = `ou_${"a".repeat(32)}`;
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+
+type Call = { what: string; args: any };
+/** The main bot as Feishu answers it: tickets, downloads, messages and groups; anything else says ok. */
+function fakeBot(calls: Call[], opts: { ticket?: string; deny?: boolean } = {}) {
+  let n = 0;
+  const handlers: Record<string, (a: any) => unknown> = {
+    request: (a) => {
+      calls.push({ what: `request ${a.method} ${a.url}`, args: a });
+      if (a.url === "/open-apis/jssdk/ticket/get") return { code: 0, data: { ticket: opts.ticket ?? "tk1", expire_in: 7200 } };
+      if (String(a.url).startsWith("/open-apis/im/v1/images/")) return opts.deny ? Buffer.from('{"code":234001,"msg":"no"}') : PNG;
+      return { code: 0, data: {} };
+    },
+    "im.message.create": (a) => {
+      calls.push({ what: "message.create", args: a });
+      return { code: 0, data: { message_id: `om_sent${++n}`, chat_id: a.params.receive_id_type === "chat_id" ? a.data.receive_id : "oc_dm_new" } };
+    },
+    "im.chat.create": (a) => {
+      calls.push({ what: "chat.create", args: a });
+      return { code: 0, data: { chat_id: "oc_track" } };
+    },
+    "im.chatMembers.get": () => ({ code: 0, data: { items: [], has_more: false } }),
+  };
+  const proxy = (path: string[]): any =>
+    new Proxy(async () => {}, {
+      get: (_t, k) => (typeof k === "string" ? proxy([...path, k]) : undefined),
+      apply: async (_t, _this, [a]) => (handlers[path.join(".")] ?? (() => ({ code: 0, data: {} })))(a),
+    });
+  setLarkClient(proxy([]), "ou_bot");
+}
+
+function configure(app: App) {
+  app.config.webUrl = "https://omem.example.test/";
+  app.config.lark.enabled = true;
+  app.config.lark.appId = "cli_test";
+  app.config.lark.webApp = true;
+  app.config.lark.ownerOpenId = OWNER_OPEN;
+}
+
+const picked = [
+  { messageType: "text", sender: { name: "小王", open_id: WANG }, createTime: 1764990000, support: true, status: true, content: JSON.stringify({ text: "退款接口今天又超时了" }), openChatId: "oc_src", openMessageId: "om_1" },
+  { messageType: "image", sender: { name: "小王", open_id: WANG }, createTime: 1764990060, support: true, status: true, content: JSON.stringify({ url: "https://open.feishu.cn/open-apis/im/v1/images/img_v3_abc" }), openChatId: "oc_src", openMessageId: "om_2" },
+  { messageType: "unsupport", sender: { name: "小林" }, createTime: 1764990120, support: false, status: true, content: "[该消息类型暂不支持快捷操作]", openChatId: "oc_src", openMessageId: "om_3" },
+];
+
+describe("Feishu message action", () => {
+  let app: App;
+  let calls: Call[];
+  beforeEach(() => {
+    app = testApp();
+    configure(app);
+    calls = [];
+    forgetJsapiTicketForTests();
+    // The fallback reads the message's resource as the person (lark-cli): never a real account here.
+    setLarkCliForTests(async (args) => {
+      calls.push({ what: `cli ${args.slice(0, 2).join(" ")}`, args });
+      throw new Error("no lark-cli in tests");
+    });
+  });
+  afterEach(() => {
+    setLarkClient(null);
+    setLarkCliForTests(null);
+  });
+
+  it("signs JSSDK calls for omem's own pages only, fetching the ticket once", async () => {
+    fakeBot(calls);
+    const url = "https://omem.example.test/lark/?from=message_action&bdp_launch_query=%7B%7D#/";
+    const s = await jsapiSignature(app, url);
+    const plain = `jsapi_ticket=tk1&noncestr=${s.nonceStr}&timestamp=${s.timestamp}&url=https://omem.example.test/lark/?from=message_action&bdp_launch_query=%7B%7D`;
+    expect(s).toMatchObject({ appId: "cli_test", signature: createHash("sha1").update(plain).digest("hex") });
+    await jsapiSignature(app, url);
+    expect(calls.filter((c) => c.what.includes("ticket"))).toHaveLength(1);
+    await expect(jsapiSignature(app, "https://evil.example.test/lark/")).rejects.toThrow(/只给 omem 自己的页面签名/);
+    app.config.lark.webApp = false;
+    await expect(jsapiSignature(app, url)).rejects.toThrow(/没有打开飞书网页应用/);
+  });
+
+  it("hands the messages to the owner's private chat as material, images kept as attachments", async () => {
+    fakeBot(calls);
+    run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_dm')");
+    run(app.db, "insert into lark_cursors(chat_id,name) values('oc_src','项目 A 讨论群')");
+    const r = await handleMessageAction(app, "owner", { messages: picked, instruction: "查一下超时原因", deliver: "dm" });
+    expect(r).toMatchObject({ chatId: "oc_dm", attachments: 1, link: "https://applink.feishu.cn/client/chat/open?openChatId=oc_dm" });
+    // The opening card went into that chat; the turn quotes it.
+    const opening = calls.find((c) => c.what === "message.create")!;
+    expect(opening.args.data.receive_id).toBe("oc_dm");
+    expect(opening.args.data.content).toContain("查一下超时原因");
+    const t = findThread(app, r.conversationId)!;
+    expect(t.key).toBe("oc_dm");
+    const m = threadMessages(app, t.id).find((x) => x.role === "user")!;
+    expect(m.text).toBe("查一下超时原因");
+    expect(m.meta.externalId).toBe("om_sent1");
+    expect(m.meta.contextLabel).toBe("快捷操作选中的消息");
+    expect(String(m.meta.context)).toContain("退款接口今天又超时了");
+    expect(String(m.meta.context)).toContain("[图片1]");
+    expect(String(m.meta.context)).toContain("飞书没给这条的内容");
+    expect(String(m.meta.context)).toMatch(/「项目 A 讨论群」（chat_id=oc_src）.*om_1、om_2、om_3.*lark_read/s);
+    expect((m.meta.attachments as { kind: string; label: string }[])[0]).toMatchObject({ kind: "image", label: "图片1" });
+    expect(getRun(app, r.runId!).input.postAnswer).toBe(true);
+  });
+
+  it("finds a member's private chat by sending to their open_id; says what could not be fetched", async () => {
+    fakeBot(calls, { deny: true });
+    const u = createUser(app, { name: "小王" });
+    linkIdentity(app, u.id, "lark", WANG);
+    const r = await handleMessageAction(app, u.id, { messages: picked.slice(0, 2), instruction: "整理成事项", deliver: "dm" });
+    expect(calls.find((c) => c.what === "message.create")!.args).toMatchObject({ params: { receive_id_type: "open_id" }, data: { receive_id: WANG } });
+    expect(r.chatId).toBe("oc_dm_new");
+    expect(r.attachments).toBe(0);
+    expect(r.problems[0]).toMatch(/图片1/);
+    // Feishu refused the address: the message's own resource was tried next.
+    expect(calls.some((c) => c.what === "cli im +messages-mget")).toBe(true);
+    await expect(handleMessageAction(app, u.id, { messages: picked, instruction: "拉群", deliver: "group", inviteSenders: true })).rejects.toThrow(/本人批准/);
+  });
+
+  it("makes a tracking group, with the senders when the owner asks", async () => {
+    fakeBot(calls);
+    const r = await handleMessageAction(app, "owner", { messages: picked, instruction: "跟进退款超时", deliver: "group", inviteSenders: true });
+    const made = calls.find((c) => c.what === "chat.create")!.args;
+    expect(made.data.name).toBe("跟进：跟进退款超时");
+    expect(made.data.owner_id).toBe(OWNER_OPEN);
+    expect(made.data.user_id_list).toEqual([WANG]);
+    expect(r).toMatchObject({ chatId: "oc_track", chatName: "跟进：跟进退款超时" });
+    expect(findThread(app, r.conversationId)!.key).toBe("oc_track");
+    expect(String(threadMessages(app, r.conversationId).find((x) => x.role === "user")!.meta.context)).toContain("新建的群");
+    expect(all(app.db, "select action from audit_events where action = 'lark.chat-create'")).toHaveLength(1);
+  });
+});
+
+it("a turn handed over with postAnswer posts its own answer into the thread", async () => {
+  const seed = testApp();
+  writeFileSync(resolve(seed.home, "config.json"), JSON.stringify({
+    agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } }] },
+  }));
+  const home = seed.home;
+  seed.db.close();
+  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  afterAll(async () => { releaseAll(); await server.close(); });
+  const posted: { text: string; meta: Record<string, unknown> }[] = [];
+  const off = registerThreadSender("action-test", async (_t, text, meta) => { posted.push({ text, meta }); });
+  try {
+    const r = await receive(app, { channel: "action-test", chatId: "room", text: "整理一下", externalMessageId: "om_open", postAnswer: true, mergeMs: 0, meta: { messageAction: { count: 1 } } });
+    expect((await waitForRun(app, r.runId!)).status).toBe("done");
+    expect(posted).toHaveLength(1);
+    expect(JSON.parse(posted[0].text).msgs).toEqual(["整理一下"]);
+    expect(posted[0].meta.larkReplyTo).toBe("om_open");
+    expect(getRun(app, r.runId!).output.channelDelivered).toBe(true);
+  } finally {
+    off();
+  }
+});
