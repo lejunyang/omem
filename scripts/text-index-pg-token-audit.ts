@@ -37,9 +37,11 @@ export async function audit(corpus: Row[], queries: Row[]) {
       const tokens = await run(`select json_build_object('term',t,'vector',coalesce((select json_agg(u.lexeme) from unnest(to_tsvector('simple',t)) u),'[]'::json),'query',to_tsquery('simple',q)::text) from json_to_recordset(${literal(JSON.stringify(unique.map(t => ({ t, q: postgresOrQuery([t]) }))))}) as x(t text,q text);`);
       const byTerm = new Map<string, { vector: string[]; query: string[] }>(tokens.map(r => [r.term, { vector: r.vector, query: queryLexemes(r.query) }]));
       const vectors = await run(`select json_build_object('id',id,'kind',kind,'vector',coalesce((select json_agg(json_build_object('lexeme',u.lexeme,'positions',u.positions)) from unnest(to_tsvector('simple',text)) u),'[]'::json),'query',case when kind='query' then to_tsquery('simple',q)::text else null end) from json_to_recordset(${literal(JSON.stringify(input.map(r => ({ id:r.id,kind:r.kind,text:r.terms.join(" "),q:postgresOrQuery(r.terms) }))))}) as x(id text,kind text,text text,q text);`);
+      const vectorById = new Map(vectors.map(r=>[`${r.kind}:${r.id}`,r]));
       const cases = new Map<string, number>();
-      const perRecord = input.map((r, n) => {
-        const actual = vectors[n].vector as Lexeme[], actualMap = new Map(actual.map(v => [v.lexeme,v.positions]));
+      const perRecord = input.map(r => {
+        const vector = vectorById.get(`${r.kind}:${r.id}`)!;
+        const actual = vector.vector as Lexeme[], actualMap = new Map(actual.map(v => [v.lexeme,v.positions]));
         const expected = new Map<string, number[]>();
         r.terms.forEach((t,p) => expected.set(t,[...(expected.get(t) ?? []),p+1]));
         let lost = 0, split = 0, rewritten = 0, extra = 0, positionDifferences = 0, queryLost = 0, querySplit = 0;
@@ -58,7 +60,7 @@ export async function audit(corpus: Row[], queries: Row[]) {
           }
         }
         for (const v of actual) if (!expected.has(v.lexeme)) extra += v.positions.length;
-        return { id:r.id,kind:r.kind,tokens:r.terms.length,lost,split,rewritten,extra,positionDifferences,queryLost,querySplit,differences,vector:actual,query:vectors[n].query };
+        return { id:r.id,kind:r.kind,tokens:r.terms.length,lost,split,rewritten,extra,positionDifferences,queryLost,querySplit,differences,vector:actual,query:vector.query };
       });
       const totals = (kind: string) => perRecord.filter(r => r.kind===kind).reduce((sum,r) => ({ records:sum.records+1,tokens:sum.tokens+r.tokens,lost:sum.lost+r.lost,split:sum.split+r.split,rewritten:sum.rewritten+r.rewritten,extra:sum.extra+r.extra,positionDifferences:sum.positionDifferences+r.positionDifferences,queryLost:sum.queryLost+r.queryLost,querySplit:sum.querySplit+r.querySplit }),{records:0,tokens:0,lost:0,split:0,rewritten:0,extra:0,positionDifferences:0,queryLost:0,querySplit:0});
       results.push({locale,settings,documents:totals("document"),queries:totals("query"),top20:[...cases].sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0])).slice(0,20),perRecord});
