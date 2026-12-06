@@ -243,27 +243,61 @@ export async function chatSource(app: App, userId: string, chatId: string): Prom
   if (!/^oc_[\w-]+$/.test(chatId)) throw new HttpError(400, "不是飞书会话的 id");
   const { larkBotInfo } = await import("./lark-send.ts");
   const botOpenId = larkBotInfo("main")?.openId ?? null;
+  const owner = userId === OWNER;
   const bot = await botInChat(chatId);
-  const known = one<{ name: string; chat_mode: string }>(app.db, "select name, chat_mode from lark_cursors where chat_id = ?", chatId);
+  // What omem captured is the owner's view: a member is told only what their own access shows.
+  const known = owner ? one<{ name: string; chat_mode: string }>(app.db, "select name, chat_mode from lark_cursors where chat_id = ?", chatId) : undefined;
   let kind = modeOf(bot.mode) ?? modeOf(known?.chat_mode);
   let name = bot.name ?? (known?.name || null);
-  // Not in the bot's view: the owner's own login says what the chat is (read only).
-  if ((!kind || !name) && userId === OWNER) {
-    try {
-      const { larkCli } = await import("./lark-cli.ts");
-      const v = await larkCli(["im", "chats", "get", "--chat-id", chatId, "--as", "user", "--format", "json"], 60_000);
-      const d = (v?.data ?? v) as { chat_mode?: string; name?: string };
-      kind ||= modeOf(d?.chat_mode);
-      name ||= d?.name || null;
-    } catch {}
-  }
+  // Not in the bot's view: the person who opened the action is in that chat (the owner may not be),
+  // so their own Feishu login says what it is and that they are in it (read only).
+  const own = bot.in ? null : await personView(app, userId, chatId);
+  kind ||= own?.kind ?? null;
+  name ||= own?.name ?? null;
   const group = kind === "group" || kind === "topic";
   // A member names the chat themself (the page passes on what Feishu gave it): the bot answers there
   // only if they are in it, and they learn nothing about a chat they are not in.
-  const member = userId !== OWNER && bot.in && group ? await memberIn(chatId, openIdOf(app, userId)) : true;
-  if (!member) return { kind: null, name: null, botIn: false, canHere: false, why: "你不在这个群里", botOpenId };
-  const why = kind === "p2p" ? "这几条在单聊里" : !group ? "认不出这是不是群" : bot.in ? null : userId === OWNER ? null : "机器人不在这个群，只有本人能把它拉进来";
-  return { kind, name, botIn: bot.in, canHere: group && (bot.in || userId === OWNER), why, botOpenId };
+  if (!owner) {
+    const member = bot.in ? group && (await memberIn(chatId, openIdOf(app, userId))) : own?.in === true;
+    if (!member) return { kind: null, name: null, botIn: false, canHere: false, why: bot.in || own?.in === false ? "你不在这个群里" : (own?.problem ?? "用你的飞书连接查不到这个会话"), botOpenId };
+  }
+  const why =
+    kind === "p2p" ? "这几条在单聊里"
+    : !group ? "认不出这是不是群"
+    : bot.in ? null
+    : owner ? (own?.in === false ? "你不在这个群里，没法把机器人拉进来" : null)
+    : "机器人不在这个群：omem 只能用本人的身份拉它，请在群设置的群机器人里把它加进来（或请群主加），再从消息上打开一次";
+  return { kind, name, botIn: bot.in, canHere: group && (bot.in || (owner && own?.in !== false)), why, botOpenId };
+}
+
+/**
+ * The chat as the person sees it with their own Feishu login: the owner's lark-cli login, a member's
+ * own connection (asLarkUser), never the owner's for a member. `in` is null when the check failed.
+ */
+async function personView(app: App, userId: string, chatId: string): Promise<{ kind: ChatSource["kind"]; name: string | null; in: boolean | null; problem?: string }> {
+  const { larkCli } = await import("./lark-cli.ts");
+  const { asLarkUser } = await import("../auth/lark-user.ts");
+  return asLarkUser(app, userId, async () => {
+    let kind: ChatSource["kind"] = null;
+    let name: string | null = null;
+    try {
+      const v = await larkCli(["im", "chats", "get", "--chat-id", chatId, "--as", "user", "--format", "json"], 60_000);
+      const d = (v?.data ?? v) as { chat_mode?: string; name?: string };
+      kind = modeOf(d?.chat_mode);
+      name = d?.name || null;
+    } catch (e) {
+      const msg = (e as Error).message;
+      // No connection of their own: say so, instead of “not in the group”.
+      if (userId !== OWNER && /授权|连接|authoriz|token/i.test(msg)) return { kind: null, name: null, in: null, problem: "你还没在 omem 里连上自己的飞书，查不到这个群：在账号页授权飞书后再试" };
+    }
+    let isIn: boolean | null = null;
+    try {
+      const m = await larkCli(["api", "GET", `/open-apis/im/v1/chats/${chatId}/members/is_in_chat`, "--as", "user"], 60_000);
+      const v = (m?.data ?? m)?.is_in_chat;
+      isIn = typeof v === "boolean" ? v : null;
+    } catch {}
+    return { kind, name, in: isIn };
+  });
 }
 
 /** Whether this open_id (the main app's) is a member of a chat the bot is in. */

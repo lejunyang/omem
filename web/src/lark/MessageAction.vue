@@ -53,7 +53,6 @@ const presetText = (p: (typeof PRESETS)[number]) => (deliver.value === "here" &&
 
 /** Who can be brought into the group: senders Feishu gave an open_id for (the host invites by it), not omem's own bot. */
 const senders = computed(() => [...new Set(messages.value.filter((m) => m.sender?.open_id && m.sender.open_id !== source.value?.botOpenId).map((m) => m.sender?.name || "某人"))]);
-const isGroupSource = computed(() => source.value?.kind === "group" || source.value?.kind === "topic");
 const options = computed(() => [
   { value: "dm" as Deliver, label: "机器人私聊" },
   ...(source.value?.canHere ? [{ value: "here" as Deliver, label: "当前群聊" }] : []),
@@ -245,7 +244,7 @@ onMounted(load);
         <p v-if="deliver === 'here'" class="muted small">
           {{ source?.botIn ? "" : "机器人还不在这个群：交出时用你的身份把它拉进来。" }}回答会引用最后那条消息{{ quoted?.sender?.name ? `（${quoted.sender.name}发的）` : "" }}回在群里，群里的人都看得到；你写的这句要求他们看不到。
         </p>
-        <p v-else-if="isGroupSource && source && !source.canHere && source.why" class="muted small">没有“当前群聊”：{{ source.why }}。</p>
+        <p v-else-if="source && !source.canHere && source.why && source.kind !== 'p2p'" class="muted small">没有“当前群聊”：{{ source.why }}。</p>
         <template v-if="deliver === 'group'">
           <label class="field">
             <span>群名</span>
