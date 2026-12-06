@@ -17,6 +17,19 @@ import { inspectSchema, quoteName, type CheckSchema, type CheckTable } from "./s
 import { knowledgeQuery } from "../src/wiki/miss-leads.ts";
 import { registerBrowserUrlFunctions } from "../src/search/browser-context-query.ts";
 import { insertConsumers } from './sql-write-contracts.ts';
+import deferredMetadata from '../schema/postgres/deferred.json' with { type: 'json' };
+import { instrumentTriggerSql } from './sql-pg-trigger-audit.ts';
+import { triggerValueComparison, derivedIdentityRows } from './sql-pg-trigger-values.ts';
+const implementedTriggers = new Set(deferredMetadata.objects.filter(o => o.status === 'implemented').map(o => o.name));
+export function excludedTables(schema: CheckSchema): Set<string> {
+  return derivedTables({ ...schema, deferred: schema.deferred.filter(t => !implementedTriggers.has(t.name)) });
+}
+const installedTriggers = (schema: CheckSchema) => schema.triggers.length > 0 && schema.triggers.every(n => implementedTriggers.has(n));
+const triggerIdentityKeys:Record<string,string[]>={
+  ask_vectors:['target_type','target_id','ask'], code_task_run_history:['work_id','seq','run_id'],
+  mock_set_sites:['set_id','host_pattern','path_prefix'], search_seen:['ref'],
+  change_log:[], situation_feedback:[], vector_log:[],
+};
 let consumerCache:ReturnType<typeof insertConsumers>|undefined;
 export { compareRows } from "../src/core/sql-values.ts";
 
@@ -127,7 +140,7 @@ export function queryScope(sql: string, schema: CheckSchema, skipped: Set<string
   if(names.some(n=>n.startsWith("sqlite_")&&!['sqlite_master','sqlite_schema'].includes(n) || n.startsWith("pragma_")))return "SQLite 文件元数据";
   return undefined;
 }
-export async function importSnapshot(pg: PgInstance, db: ReturnType<typeof openSqliteFile>, schema: CheckSchema, directory: string, skipped = derivedTables(schema)) {
+export async function importSnapshot(pg: PgInstance, db: ReturnType<typeof openSqliteFile>, schema: CheckSchema, directory: string, skipped = excludedTables(schema)) {
   const ordinary=schema.tables.filter(t=>!t.virtual&&!skipped.has(t.name));
   let script="set session_replication_role=replica;\n";
   if(schema.tables.some(t=>!t.virtual))script+=`truncate ${schema.tables.filter(t=>!t.virtual).map(t=>quoteName(t.name)).join(",")} restart identity cascade;\n`;
@@ -366,10 +379,11 @@ export function nextSqliteRowid(db:Db,table:CheckTable):SqlValue {
 }
 /** A single psql session preserves transactions, savepoints and failed-transaction state. */
 export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifests:SqlSegment[],directory:string):Promise<SegmentResult[]> {
-  const results:SegmentResult[]=[],skipped=derivedTables(schema);
+  const results:SegmentResult[]=[],skipped=excludedTables(schema), audit=installedTriggers(schema);
   const consumers=consumerCache??=insertConsumers();
   const usedRowid=new Set(consumers.filter(c=>c.used).flatMap(c=>[`${c.file}:${c.line}`,...(c.statementLine?[`${c.file}:${c.statementLine}`]:[])]));
   for(const [segment,manifest] of manifests.entries()) {
+    const window={start:Date.now()-5,end:0}, keyPairs=new Map<string,string>();
     const dir=join(directory,`write-${segment}`);mkdirSync(dir,{mode:0o700});
     const path=join(dir,'replay.sqlite');copyFileSync(manifest.snapshot,path);const db=openSqliteFile(path);
     registerBrowserUrlFunctions(db);sqliteFunction(db,'miss_knowledge_query',{deterministic:true},v=>knowledgeQuery(String(v))?1:0);
@@ -380,10 +394,12 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
     const base=(sql:string,phase:SegmentResult['phase']):SegmentResult=>({sql,phase,segment,test:manifest.test,entry:'segment',method:phase,shape:[],rules:[],warnings:[],category:'out-of-scope'});
     const enqueue=(result:SegmentResult,expected:Outcome,body:string,fields:JsonField[]=[],blobs=new Set<string>(),insert=false)=>{
       const id=pending.length;pending.push({result,expected,fields,blobs,insert});
-      script+=`\\echo OMEM_WRITE_BEGIN_${id}\n\\warn OMEM_WRITE_BEGIN_${id}\n${body}\n\\echo OMEM_WRITE_END_${id}\n\\warn OMEM_WRITE_END_${id}\n`;
+      script+=`\\echo OMEM_WRITE_BEGIN_${id}\n\\warn OMEM_WRITE_BEGIN_${id}\n${audit ? `select set_config('omem_compat.diff_call','${id}',false);\n` : ''}${body}\n${audit && result.phase==='call' ? `select 'OMEM_TRIGGER_TRACE:'||coalesce(json_agg(json_build_object('name',name,'target',target)),'[]'::json)::text from omem_compat.trigger_audit where call_id=${id};\n` : ''}\\echo OMEM_WRITE_END_${id}\n\\warn OMEM_WRITE_END_${id}\n`;
     };
     try {
-      try{await importSnapshot(pg,db,schema,dir,skipped);}catch{invalid='段前快照导入失败';}
+      try{await importSnapshot(pg,db,schema,dir,skipped);}catch(e){invalid='段前快照导入失败：'+String(e);}
+      if(audit)script+='truncate omem_compat.trigger_audit;\n';
+      if(!invalid)for(const table of schema.tables.filter(t=>t.columns.includes('sync_key')))for(const row of all<{sync_key:string}>(db,`select sync_key from ${quoteName(table.name)}`))keyPairs.set(row.sync_key,row.sync_key);
       if(manifest.lastInsertRowid!==undefined) {
         exec(db,'create temp table diff_connection_state(id integer primary key)');
         run(db,'insert into diff_connection_state(id) values(?)',...[decodeValue(manifest.lastInsertRowid)] as SqlParams);
@@ -439,16 +455,17 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
       }
       // Cascading foreign keys can affect ordinary child tables without an
       // explicit recorded write; include their closure in the state comparison.
-      let expanded=true;
-      while(expanded){expanded=false;for(const t of schema.tables)if(!touched.has(t.name)&&t.foreignKeys.some(f=>touched.has(f.table)&&[f.on_delete,f.on_update].some(a=>['CASCADE','SET NULL','SET DEFAULT'].includes(a)))){touched.add(t.name);expanded=true;}}
+      affectedTables(schema,touched).forEach(name=>touched.add(name));
       const ordinary=schema.tables.filter(t=>touched.has(t.name)&&!t.virtual&&!skipped.has(t.name));
       for(const table of ordinary) {
         const columns=table.rowid==='rowid'&&!table.columns.includes('rowid')?['rowid',...table.columns]:table.columns;
-        const omitted=syncDefaultColumns(schema,table.name),cols=columns.filter(c=>!omitted.has(c));
+        const cols=columns;
         const sql=`select ${cols.map(quoteName).join(',')} from ${quoteName(table.name)}`,r={...base(sql,'table'),table:table.name};results.push(r);
         if(invalid||dirty.has(table.name)){r.reason=invalid??'前序范围外写入影响表：'+table.name;continue;}
         enqueue(r,{rows:valueRows(all(db,sql))},`select coalesce(json_agg(row_to_json(t.*)),'[]'::json) from (${sql}) t;`,[],new Set(table.columnInfo.filter(c=>/blob/i.test(c.type)).map(c=>c.name)));
-        if(omitted.size)r.warnings.push('同步列默认值范围外：'+[...omitted].join(','));
+        const volatile=syncDefaultColumns(schema,table.name);
+        if(table.name==='change_log')volatile.add('at');
+        if(volatile.size)r.warnings.push('生成列契约：'+[...volatile].join(','));
       }
       for(const table of ordinary.filter(t=>t.rowid)) {
         const r={...base(`下一自增值 ${table.name}.${table.rowid}`,'sequence'),table:table.name};results.push(r);
@@ -456,11 +473,13 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
         const sequence=`pg_get_serial_sequence(${pgLiteral(quoteName(table.name))},${pgLiteral(table.rowid!)})`;
         enqueue(r,{rows:[{next:nextSqliteRowid(db,table)}]},`with first as materialized (select nextval(${sequence}) n) select json_build_array(json_build_object('next',n,'diff_lower',coalesce((select max(${quoteName(table.rowid!)}) from ${quoteName(table.name)}),0)+1,'diff_second',nextval(${sequence}))) from first;`);
       }
-      script+='rollback;\n';const output=await pg.psql(script);
+      script+='rollback;\n';const output=await pg.psql(script);window.end=Date.now()+5;
       let history:SqlValue=manifest.lastInsertRowid??0;
       for(const [id,p] of pending.entries()) {
         const r=p.result,stdout=output.stdout.split(`OMEM_WRITE_BEGIN_${id}\n`)[1]?.split(`OMEM_WRITE_END_${id}`)[0]?.trim();
         const stderr=output.stderr.split(`OMEM_WRITE_BEGIN_${id}\n`)[1]?.split(`OMEM_WRITE_END_${id}`)[0]??'';
+        const trace=stdout?.split('\n').find(line=>line.startsWith('OMEM_TRIGGER_TRACE:'));
+        if(trace)for(const entry of JSON.parse(trace.slice('OMEM_TRIGGER_TRACE:'.length)))r.warnings.push(`触发器执行：${entry.name} → ${entry.target}`);
         const error=/ERROR:\s+([0-9A-Z]{5}): ([^\n]*)/.exec(stderr),pgError=error?pgConstraint(error[1],error[2]):undefined;
         r.sqliteError=p.expected.error;r.postgresError=pgError;
         if(p.expected.error||pgError){r.category=p.expected.error===pgError?'same':pgError?'pg-error':'different';r.reason=r.category==='same'?undefined:'约束类别不同';continue;}
@@ -496,6 +515,24 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
         r.category=compareRows(expected,rows,r.ordered,p.fields.map(f=>f.sqlite));
         r.changedColumns=[...new Set([...expected.flatMap(Object.keys),...rows.flatMap(Object.keys)])].filter(k=>compareRows(expected.map(v=>({[k]:v[k]??null})),rows.map(v=>({[k]:v[k]??null})),r.ordered??false,p.fields.map(f=>f.sqlite))!=='same');
         r.sqlite=summarizeRows(expected,p.fields.map(f=>f.sqlite));r.postgres=summarizeRows(rows,p.fields.map(f=>f.postgres));
+        const volatile=new Set(r.table?syncDefaultColumns(schema,r.table):[]);
+        if(r.table==='change_log')volatile.add('at');
+        if(r.phase==='call')for(const name of referencedTables(r.sql,schema)) {
+          syncDefaultColumns(schema,name).forEach(c=>volatile.add(c));
+          if(name==='change_log')volatile.add('at');
+        }
+        if(r.category==='different'&&volatile.size) {
+          const primaryKey=r.table?schema.tables.find(t=>t.name===r.table)!.primaryKey:[];
+          const compared=triggerValueComparison(expected,rows,volatile,window,r.ordered??false,keyPairs,primaryKey);
+          if(compared.category!=='different'){r.category='known-unneeded';r.reason='生成列契约通过：格式、唯一性、对应关系和回放时间窗';}
+          else if(compared.errors.length)r.warnings.push(...compared.errors);
+        }
+        if(r.phase==='table'&&r.category==='different'&&r.table&&triggerIdentityKeys[r.table]) {
+          const table=schema.tables.find(t=>t.name===r.table)!;
+          const a=derivedIdentityRows(expected,table.rowid!,triggerIdentityKeys[r.table]),b=derivedIdentityRows(rows,table.rowid!,triggerIdentityKeys[r.table]);
+          const compared=triggerValueComparison(a.rows,b.rows,volatile,window,r.ordered??false,keyPairs);
+          if(a.valid&&b.valid&&compared.category!=='different'){r.category='known-unneeded';r.reason='派生行 identity 对应通过；主表关系、事件次序与普通列相同';}
+        }
         const known=r.category==='different'?knownDifference(r.sql,expected,rows):undefined;
         if(known){r.category='known-unneeded';r.reason=known;}
         if(r.category==='different')r.reason=r.phase==='sequence'?'下一自增值不同':r.phase==='table'?'段后普通表不同':differenceReason(expected,rows,r.sql,r.warnings);
@@ -535,9 +572,10 @@ async function runTests(root:string, directory:string, tests:string[]) {
   }finally{signals.forEach(signal=>process.off(signal,stop));}
 }
 export async function diffSnapshots(pg:PgInstance, schema:CheckSchema, manifests:Array<{snapshot:string;calls:SqlInvocation[]}>, directory:string):Promise<DiffResult[]> {
-  const results:DiffResult[]=[];const skipped=derivedTables(schema);
+  const results:DiffResult[]=[];const skipped=excludedTables(schema);
   await pg.psql(readFileSync(resolve("schema/postgres/compat.sql"),"utf8"),true);
   await pg.psql(readFileSync(resolve("schema/postgres/baseline.sql"),"utf8"),true);
+  if(installedTriggers(schema))await pg.psql(instrumentTriggerSql(readFileSync(resolve('schema/postgres/triggers.sql'),'utf8')),true);
   for(const [index,manifest] of manifests.entries()) {
     const calls=manifest.calls.filter(c=>["all","get","iterate"].includes(c.method)&&readQuery(c.sql));if(!calls.length)continue;
     const db=openSqliteFile(manifest.snapshot,{readOnly:true});registerBrowserUrlFunctions(db);sqliteFunction(db,"miss_knowledge_query",{deterministic:true},v=>knowledgeQuery(String(v))?1:0);
@@ -592,10 +630,10 @@ async function main(args:string[]) {
     });
     const results=redactDiffResults(replayed.writes),reads=redactDiffResults(replayed.reads);
     const jsonAt=args.indexOf("--json");
-    if(jsonAt>=0){if(!args[jsonAt+1])throw new Error("--json 需要临时输出路径");writeFileSync(args[jsonAt+1],JSON.stringify({results,reads,tests,snapshots:manifests.length,durationMs:performance.now()-start,skipped:[...derivedTables(schema)]}),{mode:0o600});}
+    if(jsonAt>=0){if(!args[jsonAt+1])throw new Error("--json 需要临时输出路径");writeFileSync(args[jsonAt+1],JSON.stringify({results,reads,tests,snapshots:manifests.length,durationMs:performance.now()-start,skipped:[...excludedTables(schema)]}),{mode:0o600});}
     const reportAt=args.indexOf("--report");
     if(reportAt>=0&&!args[reportAt+1])throw new Error("--report 需要输出路径");
-    writeFileSync(reportAt>=0?args[reportAt+1]:join(root,"docs/v2/sql-pg-diff-report.md"),renderDiffReport(results,tests,manifests.length,performance.now()-start,[...derivedTables(schema)]));
+    writeFileSync(reportAt>=0?args[reportAt+1]:join(root,"docs/v2/sql-pg-diff-report.md"),renderDiffReport(results,tests,manifests.length,performance.now()-start,[...excludedTables(schema)]));
     console.log(JSON.stringify({snapshots:manifests.length,reads:Object.fromEntries(["same","type-only","known-unneeded","different","pg-error","out-of-scope"].map(c=>[c,reads.filter(r=>r.category===c).length])),distinct:new Set(results.filter(r=>r.phase==='call'&&r.category!=='out-of-scope').map(r=>r.sql)).size,calls:results.filter(r=>r.phase==='call').length,tables:results.filter(r=>r.phase==='table').length,sequences:results.filter(r=>r.phase==='sequence').length,categories:Object.fromEntries(["same","type-only","known-unneeded","different","pg-error","out-of-scope"].map(c=>[c,results.filter(r=>r.category===c).length])),durationMs:performance.now()-start},null,2));
   }finally{rmSync(dir,{recursive:true,force:true});}
 }

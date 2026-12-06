@@ -177,10 +177,19 @@
 7. `npx vitest run test/sql-driver-setup.test.ts --maxWorkers=2`：SQLite 选择不检查/安装驱动；PostgreSQL 缺包照常打开 SQLite、记事故并进入服务状态；非交互 `--check` 不安装、不保存配置。`omem setup database --backend postgres --install-driver --check` 明确提示开发状态，检查版本、正式基线表和兼容函数。
 8. `node scripts/bench-sql-driver.ts` 在临时实例量缓存命中/未命中的小查询及 10,000 行 all/iterate，报告实际分位数。结束后测试/实验实例和安装目录消失；`npm pack --dry-run` 有清单、锁及构建后的检测清单，无 node_modules/实验文件。
 
+## 数据库通用化触发器 A、B 期（2026-12-06）
+
+1. `npx vitest run test/sql-pg-triggers.test.ts test/sql-pg-trigger-audit.test.ts --maxWorkers=2`：13 组 247 条组内夹具用同一份输入在现有 SQLite 和新 PostgreSQL 触发器上执行，比较主表、派生表、AFTER 返回行、错误及回滚。重复问法/站点沿用唯一约束错误；NULL 检索引用的主键差异单列。
+2. 凭据按根/子/孙节点、排队、失败/取消、继续链及独立树验保留与撤销。附件按四类来源验正文/字段更新、改名、空值、重复值、JSON 类型、级联删除；两组各验事务回滚后派生表恢复。
+3. 独立固定同毫秒时钟，PG 当前行内部再入结束、其他触发器和其他行仍级联；SQLite 默认递归关闭和打开后的行为单独记录。未来关注时间连续三写严格各增 1 ms，理由与运行清空。
+4. `test/sql-pg-check.test.ts` 从空库依次安装 `compat.sql`、`baseline.sql`、`triggers.sql`，80 个触发器全部为 AFTER 行级；生成后逐字节一致。临时 pid、目录在正常结束、异常和 SIGTERM 后消失。
+5. `node scripts/sql-pg-check.ts` 每批至多 200 个 PREPARE，批间停 250 ms；`node scripts/sql-pg-diff-batches.ts` 六批各两个 worker、批间停 3 秒。派生表导入时关闭触发器，回放恢复；记录每条写实际执行的触发器与目标表。前后范围、每条不同 SQL 的判定及实际数字见 `sql-pg-diff-report.md`。
+6. 生成列不再排除：键查格式、唯一性和跨调用对应，时间查时窗与维护关系。主表按结构主键配对；隐藏 rowid 不同、结果换序时，正确键无误报，交换键仍报错。派生 identity 按自然键或事件次序对应，下一值仍验下界/单调；调用返回 id、普通 text、NULL/空串与 BLOB 继续严格比较。规则表见 `sql-triggers-fts-plan.md`。
+
 ## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
 
 1. `node scripts/sql-pg-schema.ts` 生成 `schema/postgres/baseline.sql`、`compat.sql`、`deferred.json`；从完整迁移后的 SQLite 元数据读取，不重放 PostgreSQL 历史迁移。
-2. `npx vitest run test/sql-pg-check.test.ts --maxWorkers=2`：无 PostgreSQL 也逐字节核对基线，过期时提示重新生成命令；有 PostgreSQL 时从空库安装兼容函数和基线，零报错，rowid 唯一索引存在，FTS 占位表不存在。
+2. `npx vitest run test/sql-pg-check.test.ts --maxWorkers=2`：无 PostgreSQL 也逐字节核对基线，过期时提示重新生成命令；有 PostgreSQL 时从空库依次安装兼容函数、基线和 `triggers.sql`，零报错，非内部触发器恰为 80 个且全部为 AFTER，rowid 唯一索引存在，FTS 占位表不存在。
 3. 核对 `deferred.json` 的 80 个最终触发器和 4 张 FTS 表，每项都有定义、模块和职责；rowid 候选引用与无法展开的动态引用单列。JSON text、整数布尔、时间文本、随机默认值、主键 NULL 差异和游标迁入约定见 external-services.md。
 4. 启动只核对版本、独立升级脚本和语义差分回归目前是设计，尚未接入服务。
 

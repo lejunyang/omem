@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { collectInventory } from "./sql-inventory.ts";
 import { translate, type TableShape } from "../src/core/sql-dialect/index.ts";
 import { tokenize, isCode, word, identifier } from "../src/core/sql-dialect/lexer.ts";
+import { generateTriggers } from './sql-pg-triggers.ts';
 export const quoteName = (name: string) => `"${name.replaceAll('"', '""')}"`;
 interface Column { name: string; type: string; notnull: number; dflt_value: string | null; pk: number }
 interface Index { name: string; unique: number; origin: string; partial: number; columns: Array<{ seqno: number; cid: number; name: string | null }>; sql: string | null }
@@ -56,7 +57,7 @@ export function inspectSchema(db: Db): CheckSchema {
   notes.push("主键、NOT NULL、默认值、CHECK 和外键来自最终结构；SQLite 文本主键允许 NULL 与 PostgreSQL 的差别需迁移前审计。");
   notes.push("普通表隐含 rowid→同名 bigint identity 加唯一索引；INTEGER PRIMARY KEY 的 rowid 读别名由翻译层改写，WITHOUT ROWID 不补列。导入保留原 rowid 并校准 identity 序列。");
   notes.push("索引使用最终 sqlite_schema 定义，表达式/条件索引和视图走翻译；安装失败逐项保留，绝不补占位视图掩盖缺失。");
-  notes.push("FTS5 虚拟表和影子表不建，触发器不装；完整定义列入 deferred.json，交给第 4、5 步。检查也不创建占位表。");
+  notes.push("FTS5 虚拟表和影子表不建；80 个 AFTER 行级触发器由 triggers.sql 安装，完整来源与状态列入 deferred.json。检查不创建占位 FTS 表。");
   return schema;
 }
 export function pgType(type: string): string {
@@ -149,16 +150,16 @@ export function generateBaseline(root: string): Record<string, string> {
   const mapped = uses.map(entry => ({ entry, ...rowidReferences(entry.sql, schema.tables) }));
   const rowids = schema.tables.filter(t => !t.virtual && t.rowid).map(t => ({ table: t.name, column: t.rowid,
     references: mapped.filter(e => e.names.has(t.name)).map(({ entry: e }) => ({ file: e.file, line: e.line, static: e.static })) }));
-  const deferred = JSON.stringify({ sqliteVersion: schema.version, objects: schema.deferred.map(o => ({ ...o, ...deferredPurpose(o.name, o.table) })), rowids,
+  const deferred = JSON.stringify({ sqliteVersion: schema.version, objects: schema.deferred.map(o => ({ ...o, ...deferredPurpose(o.name, o.table), status: schema.triggers.includes(o.name) ? 'implemented' : 'deferred', ...(schema.triggers.includes(o.name) ? { postgres: 'triggers.sql' } : {}) })), rowids,
     unresolvedRowidReferences: mapped.filter(e => e.unresolved).map(({ entry: e }) => ({ file: e.file, line: e.line, sql: e.sql })) }, null, 2) + "\n";
   // One relation per line: adding a column changes one line, and the file stays a third of the indented size.
   const columns = "[\n" + [...schema.tables, ...(schema.views ?? [])].map(({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes, columnInfo, checks, indexes }) => JSON.stringify({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes,
     ...(columnInfo ? { columnInfo: columnInfo.map(({name,notnull}) => ({name,notnull})), checks } : {}),
     ...(indexes ? { indexes: indexes.map(({ unique, partial, columns, sql }) => ({ unique, partial, columns, ...(unique ? {sql} : {}) })) } : {}) })).join(",\n") + "\n]\n";
-  return { "baseline.sql": baseline, "compat.sql": "-- 由 node scripts/sql-pg-schema.ts 从翻译层兼容函数生成；不要手改。\n" + readFileSync(join(root, "src/core/sql-dialect/compat.sql"), "utf8"), "deferred.json": deferred, "columns.json": columns };
+  return { "baseline.sql": baseline, "triggers.sql": generateTriggers(root, schema), "compat.sql": "-- 由 node scripts/sql-pg-schema.ts 从翻译层兼容函数生成；不要手改。\n" + readFileSync(join(root, "src/core/sql-dialect/compat.sql"), "utf8"), "deferred.json": deferred, "columns.json": columns };
 }
 function deferredPurpose(name: string, table: string): { module: string; purpose: string } {
-  if (name.includes("_sync_")) return { module: "core/pull-data（设备同步）", purpose: name.endsWith("_insert") ? "插入时补 sync_key 和 sync_updated_at" : "内容变化且调用者未改同步时间时，递增 sync_updated_at" };
+  if (name.includes("_sync_")) return { module: "core/pull-data（设备同步）", purpose: name.endsWith("_insert") ? "插入时补 sync_key 和 sync_updated_at" : "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）" };
   if (name.startsWith("file_refs_")) return { module: "core/file-refs（附件引用）", purpose: name.endsWith("_delete") ? "删除原记录时清除 stored_file_refs" : "按附件视图重建原记录的 stored_file_refs" };
   if (name.startsWith("asks_")) return { module: "search/ask-vectors（问题向量）", purpose: name.endsWith("_delete") ? "删除目标的问题向量" : "同步目标的问题列表与空间，保留仍有效的向量" };
   if (name.startsWith("change_")) return { module: "core/federation（跨服务同步）", purpose: name.endsWith("_delete") ? "追加删除变更到 change_log" : table === "sources" ? "按墓碑状态追加更新/删除；跨空间更新时同时记旧空间删除" : "追加更新到 change_log" };
