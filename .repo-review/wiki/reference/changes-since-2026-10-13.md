@@ -21,6 +21,25 @@ updated: 2026-12-06
 
 裸数值条件在翻译层比较非零，typeof 按 PG 列类型返回 SQLite 类型名。查询形状函数提供真实 SQL 实现，Unicode 类展开保留应用契约；URL 两个函数依赖 WHATWG URL，列为应用/驱动能力。miss 分组补空间与用户，itemRuns 聚合 via 明确 item 优先。先读 `src/core/sql-dialect/index.ts`、`compat.sql` 和 `docs/v2/external-services.md` 第三轮编译收尾；SQLite 等价与真实 PG 函数测试在 `test/sql-source-equivalence.test.ts`、`test/sql-pg-check.test.ts`。
 
+## 2026-12-06：豆包 L3 按角色和工作区授予 Git 权限
+
+- **只读阶段**：设计、编码前检查和评审只拿 clone/fetch 票，推送被拒绝。coder 或允许写入的编码角色才拿写票，连接提示按本轮角色的工具交结果。
+- **工作区条件**：本轮恰好绑定一个仓库工作区才开交换仓库。无工作区的拆需求、方案评估只用云端工具；需要本机目录却未绑定工作区时留在本机。派活、开仓库和重启清理共用工作区解析。
+- **读代码**：从 `src/agents/runner.ts` 的 `cloudWorkspace` 和 `cloudGit` 读起，再看 `run-git.ts` 的 `runGitWorktrees`、`cloud-tools.ts` 的连接提示；回归在 `test/doubao-cloud-p3.test.ts`。
+
+## 2026-12-06：豆包 L3 接编码和评审，导回与重启接续
+
+- **运行**：单仓库编码用写票，评审用只读票。连接提示提供版本固定的凭据助手与独立身份头。L3 默认类别增加编码和评审，显式类别优先；Git 关闭和多仓库交办留在本机。
+- **交付**：调用 `finish_task` 前先 push，工具桥导回后再归属提交和验证。轮次结束也导回；工作区脏、分叉或切分支时将提交保存在 `omem-cloud/<运行>`，报告原因。沙箱测试标为参考，宿主继续跑检查、交评审，origin 推送仍由本人确认。
+- **接续**：保存原票哈希与作用域，重启时保留交换仓库。按原会话与回复 ID 接续，总时限不重置；并行评审共用仓库直到各轮都结束。未保存工具票的旧轮次直接续读，之后开启云端工具也不为旧回复补发票。
+- **读代码**：从 `src/agents/runner.ts` 的资格过滤和 `cloudGit` 读起，再看 `cloud-tools.ts` 的 `cloudTurn`、`run-git.ts` 的导回和关闭、`dispatch.ts` 的原回复接续。`test/doubao-cloud-p3.test.ts` 覆盖角色选型、假 OpenAPI、Git 和工具交结果。
+
+## 2026-12-06：豆包 OpenAPI L3 环境与 Git 往返探测
+
+- **升级判定**：L2 后核对 npx、公开 npm CLI 的输出，再用短时写票和插件身份访问独立临时交换仓库。宿主核对新增提交、一次性文件内容和作者，成功记 L3，确认后生效。
+- **清理与边界**：探测不使用真实仓库，成功和失败都撤票、删除临时仓库。L3 沿用 L2 的角色工具和独立身份校验，确认说明写明代码进入云端、推回后宿主检查评审、origin 仍由本人确认。
+- **读代码**：从 `src/agents/cloud-probe.ts` 的 `probeCloud` 开始，再看 `cloud-tools.ts` 的探测票与 `run-git.ts` 的临时仓库；用例在 `test/doubao-cloud-p3.test.ts`。
+
 ## 2026-12-06：评审换“不同家”模型时不带它不支持的思考强度
 
 评审为了和编码错开模型族，会从轮换或候选里挑另一个模型（`review-chain.ts` 的 `crossFamilyExecution`）。原来照搬那一项写的思考强度，换到的模型检测结果里没有这一档时，运行在开始前就被拒（“思考强度 high 不适用于该模型”），评审项自动重试一次仍失败。现在按这个模型检测到的档位核对：没有这一档、或检测到它一档都没有时用模型默认。没检测过的照旧。回归在 `test/review-cross-family.test.ts`。

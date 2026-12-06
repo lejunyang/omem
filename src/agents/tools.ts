@@ -8762,7 +8762,7 @@ def({
       runId = ctx.runId;
       roots = await artifactRoots(ctx);
       dirs = roots.slice(1);
-      by = ctx.role ?? ctx.spec ?? "agent";
+      by = (ctx.via === "cloud-http" ? "cloud:" : "") + (ctx.role ?? ctx.spec ?? "agent");
     }
     const me = getRun(ctx.app, runId);
     const { stageItemsOf } = await import("../flows/engine.ts");
@@ -8791,7 +8791,7 @@ def({
           skipped.push(`${path}：${(e as Error).message}`);
         }
       }
-      tests.push({ ...t, artifacts: made });
+      tests.push({ ...t, note: ctx.via === "cloud-http" ? `云端自报，仅供参考；以宿主工作区检查为准。${t.note ?? ""}` : t.note, artifacts: made });
     }
     const workId = await art.workOf(ctx.app, runId);
     let commit = a.commit;

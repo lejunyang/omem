@@ -50,6 +50,7 @@ export type SessionCleanup = {
 
 export type AgentRequest = {
   ownSandbox?: import("./own-sandbox.ts").OwnSandbox;
+  cloudGit?: "read" | "write";
   cloudChannel?: { url: string; headers?: Record<string, string> };
   app?: import("../core/app.ts").App;
   workspace?: import("./sandbox.ts").WorkspaceMounts;
@@ -112,7 +113,7 @@ export type AgentRequest = {
    * omem under an agent host and be taken back by the re-run (agents/hosted.ts). Set by the runner.
    */
   hostSlot?: string;
-  doubaoTurn?: { sessionId: string; queryId: string; replyId?: string };
+  doubaoTurn?: { sessionId: string; queryId: string; replyId?: string; deadline?: number };
   onDoubaoTurn?: (turn: NonNullable<AgentRequest["doubaoTurn"]>) => void;
 };
 
