@@ -12,6 +12,12 @@ vi.mock('../src/core/db.ts',async importOriginal=>{
   const original=await importOriginal<typeof import('../src/core/db.ts')>();
   return {...original,openDb:(path:string)=>{opening.depth++;try{return original.openDb(path);}finally{opening.depth--;}}};
 });
+// Recording belongs to the test process. Sandboxed fake ACP/MCP children cannot
+// write its private files and must not inherit the recording switches.
+vi.mock('../src/agents/spawn.ts',async importOriginal=>{
+  const original=await importOriginal<typeof import('../src/agents/spawn.ts')>();
+  return {...original,launch:(command:string,args:string[],opts:Parameters<typeof original.launch>[2])=>original.launch(command,args,{...opts,env:{...opts.env,OMEM_SQL_RECORD:'',OMEM_SQL_RECORD_RESULTS:''}})};
+});
 const directory = process.env.OMEM_SQL_DIFF_SNAPSHOTS!;
 export interface SqlSegment { snapshot: string; phase: "before"; calls: SqlInvocation[]; transaction: boolean; foreignKeys: boolean; test: string; endSnapshot?: string; lastInsertRowid?: SqlValue }
 const handles = new Map<Db, SqlSegment | undefined>();

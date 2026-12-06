@@ -35,6 +35,9 @@ describe("SQLite 输出列形状", () => {
   it("显式 rowid 在整数主键表保持原输出名", () => {
     expect(translate("select t.rowid from things t", "postgres", { tables }).sql).toBe('select t."id" as "id" from things t');
   });
+  it("关键字列的限定投影仍使用 SQLite 短列名",()=>{
+    expect(translate("select k.key from kv k","postgres").sql).toBe('select k.key from kv k');
+  });
   it("作用域不借用邻近查询的列清单；未知星号返回原因", () => {
     for (const sql of ["select * from unknown", "select q.* from (values(1)) q", "with recursive c as (select c.* from c) select * from c"]) {
       expect(translate(sql, "postgres", { tables }).unsupported.some(u => u.code === "output-shape")).toBe(true);
@@ -85,6 +88,11 @@ describe.skipIf(!tools || process.platform === "win32" || process.getuid?.() ===
           const left = all(db, sql).map(row => Object.fromEntries(Object.entries(row).map(([k,v]) => [k,encodeValue(v)]))), right = parsePgRows(actual.stdout.trim());
           expect(Object.keys(right[0] ?? {}), sql).toEqual(Object.keys(left[0] ?? {}));
           expect(compareRows(left, right, false), sql).not.toBe("different");
+        }
+        for(const sql of ["select date('1970-01-01') n","select datetime('1970-01-01T08:00:00+08:00') n","select unixepoch('1970-01-01') n","select date('invalid') n"]){
+          const result=translate(sql,'postgres');
+          const actual=await pg.psql(`set timezone=9;select json_agg(row_to_json(t)) from (${result.sql}) t;`,true);
+          expect(compareRows(all(db,sql),parsePgRows(actual.stdout.trim()),false),sql).toBe('same');
         }
       });
     } finally { db.close(); }

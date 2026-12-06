@@ -1,6 +1,16 @@
 -- 由 node scripts/sql-pg-schema.ts 从翻译层兼容函数生成；不要手改。
 -- 只供预编译与语义实验；应用运行时尚未安装或调用这些函数。
 create schema omem_compat;
+-- SQLite interprets offset-free ISO date/time text in UTC. A PostgreSQL cast
+-- otherwise uses the connection's TimeZone, including the initdb default.
+create function omem_compat.time_input(value_arg text) returns timestamptz
+-- The timestamp parser also accepts relative input, so it is stable rather
+-- than immutable; fixing the offset does not freeze the transaction clock.
+language plpgsql stable strict set TimeZone=0 as $$
+begin
+  return value_arg::timestamptz;
+exception when invalid_datetime_format or datetime_field_overflow then return null;
+end $$;
 create function omem_compat.instr(haystack text, needle text) returns integer
 language sql immutable strict as $$ select strpos(haystack, needle) $$;
 
