@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：四类全文检索统一到 TextIndex，SQLite 行为保持不变
+
+- **索引入口**：从 `src/search/text-index.ts` 读起。14处写语句、七查询点和三张行号映射收在 `src/search/sqlite-text-index.ts`，保存、删除、重定向和pull仍沿原调用时机。
+- **游标批次**：`src/search/text-reindex.ts` 统一准备和提交；启动升级保留已有映射范围、缺文件推进、阶段切换和持久恢复。显式全重建分批让出执行时间。
+- **对照结果**：`test/text-index.test.ts` 的308组候选/顺序/分数和索引词位/映射逐行相同；T2子集17,086篇、400问 nDCG@10 69.01 → 69.01。逐项迁移、命令和耗时见 `docs/v2/text-index-sqlite-report.md`。原事务缺口与后置权限过滤另做。
+
 ## 2026-12-06：豆包云端的确认不再因插件改字作废；L3 开关放进设置页
 
 ## 2026-12-06：PostgreSQL 密码文件读取前校验类型和权限

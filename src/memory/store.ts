@@ -2,7 +2,8 @@ import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { HttpError, json, newId, now } from "../core/util.ts";
 import { cleanAsks } from "../search/asks.ts";
-import { indexText } from "../search/tokenize.ts";
+import { terms } from "../search/tokenize.ts";
+import { textIndex } from "../search/text-index.ts";
 import { anchorHolder } from "../sources/cite-anchors.ts";
 
 export type MemoryKind = "fact" | "agreement" | "preference" | "experience" | "person" | "decision";
@@ -91,17 +92,14 @@ const toMemory = (r: Row): Memory => ({
   reviewNote: r.review_note,
 });
 
-function index(app: App, id: string, subject: string, content: string, asks: string[] = [], tags: string[] = []) {
-  const existing = one<{ rowid: number }>(app.db, "select rowid from memory_rowids where memory_id = ?", id);
-  if (existing) run(app.db, "delete from memories_fts where rowid = ?", existing.rowid);
-  const rowid = existing?.rowid ?? Number(run(app.db, "insert into memory_rowids(memory_id) values(?)", id).lastInsertRowid);
-  run(app.db, "insert into memories_fts(rowid, subject, content) values(?,?,?)", rowid, indexText([subject, ...asks, ...tags].join(" ")), indexText(content));
+function index(app: App, id: string, spaceId: string, subject: string, content: string, asks: string[] = [], tags: string[] = []) {
+  textIndex(app).put("memory", [{ id, spaceId, titleTerms: terms([subject, ...asks, ...tags].join(" ")), bodyTerms: terms(content) }]);
 }
 
 /** Rebuild one stored memory's full-text row (merging libraries). */
 export function reindexMemory(app: App, id: string) {
-  const m = one<{ subject: string; content: string; asks: string; tags: string }>(app.db, "select subject, content, asks, tags from memories where id = ?", id);
-  if (m) index(app, id, m.subject, m.content, json(m.asks, []), json(m.tags, []));
+  const m = one<{ space_id: string; subject: string; content: string; asks: string; tags: string }>(app.db, "select space_id, subject, content, asks, tags from memories where id = ?", id);
+  if (m) index(app, id, m.space_id, m.subject, m.content, json(m.asks, []), json(m.tags, []));
 }
 
 export function getMemory(app: App, id: string): Memory {

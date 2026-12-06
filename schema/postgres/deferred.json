@@ -1323,33 +1323,7 @@
     {
       "table": "memory_rowids",
       "column": "rowid",
-      "references": [
-        {
-          "file": "src/agents/conversation-review.ts",
-          "line": 125,
-          "static": false
-        },
-        {
-          "file": "src/memory/quality.ts",
-          "line": 142,
-          "static": false
-        },
-        {
-          "file": "src/memory/store.ts",
-          "line": 95,
-          "static": true
-        },
-        {
-          "file": "src/search/asks-index.ts",
-          "line": 30,
-          "static": true
-        },
-        {
-          "file": "src/search/search.ts",
-          "line": 415,
-          "static": false
-        }
-      ]
+      "references": []
     },
     {
       "table": "messages",
@@ -1362,12 +1336,12 @@
         },
         {
           "file": "src/agents/conversation-review.ts",
-          "line": 35,
+          "line": 36,
           "static": true
         },
         {
           "file": "src/agents/conversation-review.ts",
-          "line": 40,
+          "line": 41,
           "static": true
         },
         {
@@ -1543,38 +1517,7 @@
     {
       "table": "page_rowids",
       "column": "rowid",
-      "references": [
-        {
-          "file": "src/agents/conversation-review.ts",
-          "line": 129,
-          "static": false
-        },
-        {
-          "file": "src/search/asks-index.ts",
-          "line": 14,
-          "static": true
-        },
-        {
-          "file": "src/search/search.ts",
-          "line": 373,
-          "static": false
-        },
-        {
-          "file": "src/wiki/store.ts",
-          "line": 122,
-          "static": true
-        },
-        {
-          "file": "src/wiki/store.ts",
-          "line": 171,
-          "static": true
-        },
-        {
-          "file": "src/wiki/store.ts",
-          "line": 174,
-          "static": true
-        }
-      ]
+      "references": []
     },
     {
       "table": "page_writes",
@@ -1760,23 +1703,7 @@
     {
       "table": "req_rowids",
       "column": "rowid",
-      "references": [
-        {
-          "file": "src/items/requirements.ts",
-          "line": 148,
-          "static": true
-        },
-        {
-          "file": "src/items/requirements.ts",
-          "line": 151,
-          "static": true
-        },
-        {
-          "file": "src/search/search.ts",
-          "line": 394,
-          "static": false
-        }
-      ]
+      "references": []
     },
     {
       "table": "req_status",
@@ -1875,7 +1802,7 @@
         },
         {
           "file": "src/agents/conversation-review.ts",
-          "line": 25,
+          "line": 26,
           "static": false
         },
         {
@@ -2267,6 +2194,36 @@
       "file": "src/items/provider-schema.ts",
       "line": 32,
       "sql": "\n      insert into external_item_links(item_id,target_id,provider,user_id,subjects,external_key,synced_at,snapshot,dismissed,revision,error)\n        select l.item_id,t.id,t.provider,t.user_id,t.subjects,l.external_key,l.synced_at,l.snapshot,l.dismissed,json_extract(l.snapshot,'$.revision'),w.error\n        from item_provider_links l join item_provider_targets t on t.id=l.target_id\n        left join legacy_provider_writes w on w.item_id=l.item_id order by l.rowid\n        on conflict(provider,user_id,subjects,external_key) do nothing;\n      insert into item_provider_writes select w.* from legacy_provider_writes w join external_item_links l on l.item_id=w.item_id;\n      drop table legacy_provider_writes;\n      drop table item_provider_links;\n    "
+    },
+    {
+      "file": "src/search/sqlite-text-index.ts",
+      "line": 26,
+      "sql": "insert into ${…}(rowid,${…}) values(?,?,?)"
+    },
+    {
+      "file": "src/search/sqlite-text-index.ts",
+      "line": 27,
+      "sql": "delete from ${…} where rowid = ?"
+    },
+    {
+      "file": "src/search/sqlite-text-index.ts",
+      "line": 37,
+      "sql": "select rowid from ${…} where ${…} = ?"
+    },
+    {
+      "file": "src/search/sqlite-text-index.ts",
+      "line": 46,
+      "sql": "delete from ${…} where rowid = ?"
+    },
+    {
+      "file": "src/search/sqlite-text-index.ts",
+      "line": 48,
+      "sql": "select rowid from ${…} where ${…} = ?"
+    },
+    {
+      "file": "src/search/sqlite-text-index.ts",
+      "line": 51,
+      "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/situations/teaching.ts",

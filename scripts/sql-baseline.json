@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 636,
+      "count": 641,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -122,7 +122,7 @@
         "src/agents/code-works.ts": 9,
         "src/agents/command-gate.ts": 3,
         "src/agents/command-learning.ts": 1,
-        "src/agents/conversation-review.ts": 3,
+        "src/agents/conversation-review.ts": 1,
         "src/agents/credential-access.ts": 2,
         "src/agents/credentials.ts": 2,
         "src/agents/digest.ts": 4,
@@ -254,7 +254,7 @@
         "src/learn/goals.ts": 1,
         "src/memory/folders.ts": 5,
         "src/memory/passive.ts": 1,
-        "src/memory/quality.ts": 2,
+        "src/memory/quality.ts": 1,
         "src/memory/recall-stats.ts": 6,
         "src/memory/store.ts": 3,
         "src/mentions/mentions.ts": 2,
@@ -281,7 +281,8 @@
         "src/search/present.ts": 4,
         "src/search/read-process.ts": 1,
         "src/search/read-worker.ts": 2,
-        "src/search/search.ts": 11,
+        "src/search/search.ts": 7,
+        "src/search/sqlite-text-index.ts": 12,
         "src/search/vectors.ts": 1,
         "src/server/http.ts": 6,
         "src/server/long-tasks-http.ts": 1,
@@ -603,7 +604,7 @@
       }
     },
     "json_each": {
-      "count": 296,
+      "count": 294,
       "files": {
         "src/agents/agent-work.ts": 1,
         "src/agents/artifacts.ts": 1,
@@ -615,7 +616,7 @@
         "src/agents/code-branch.ts": 2,
         "src/agents/code-chain.ts": 1,
         "src/agents/code-works.ts": 1,
-        "src/agents/conversation-review.ts": 6,
+        "src/agents/conversation-review.ts": 3,
         "src/agents/credential-access.ts": 1,
         "src/agents/egress-run.ts": 1,
         "src/agents/inbox.ts": 1,
@@ -713,7 +714,8 @@
         "src/search/asks-backfill.ts": 3,
         "src/search/browser-context-query.ts": 1,
         "src/search/search-log.ts": 1,
-        "src/search/search.ts": 8,
+        "src/search/search.ts": 7,
+        "src/search/sqlite-text-index.ts": 2,
         "src/server/design-http.ts": 1,
         "src/server/http.ts": 2,
         "src/server/long-tasks-http.ts": 2,
@@ -1025,11 +1027,9 @@
       }
     },
     "bm25": {
-      "count": 7,
+      "count": 1,
       "files": {
-        "src/agents/conversation-review.ts": 2,
-        "src/memory/quality.ts": 1,
-        "src/search/search.ts": 4
+        "src/search/sqlite-text-index.ts": 1
       }
     },
     "snippet": {
@@ -1346,7 +1346,7 @@
       }
     },
     "rowid": {
-      "count": 128,
+      "count": 108,
       "files": {
         "src/agents/code-auto-follow.ts": 2,
         "src/agents/code-chain.ts": 1,
@@ -1355,7 +1355,7 @@
         "src/agents/code-questions.ts": 1,
         "src/agents/code-recovery.ts": 1,
         "src/agents/code-steer.ts": 1,
-        "src/agents/conversation-review.ts": 5,
+        "src/agents/conversation-review.ts": 3,
         "src/agents/front-desk.ts": 1,
         "src/agents/improve.ts": 2,
         "src/agents/inbox.ts": 1,
@@ -1383,15 +1383,11 @@
         "src/items/provider-schema.ts": 1,
         "src/items/providers.ts": 1,
         "src/items/req-tests.ts": 1,
-        "src/items/requirements.ts": 4,
-        "src/memory/quality.ts": 1,
-        "src/memory/store.ts": 3,
         "src/mocks/conversation.ts": 1,
         "src/plugins/hook-inbox.ts": 3,
         "src/plugins/hooks.ts": 1,
         "src/remote/demos.ts": 1,
-        "src/search/asks-index.ts": 6,
-        "src/search/search.ts": 4,
+        "src/search/sqlite-text-index.ts": 9,
         "src/situations/chat.ts": 1,
         "src/situations/instances.ts": 1,
         "src/situations/teaching.ts": 1,
@@ -1400,14 +1396,11 @@
         "src/sources/attention.ts": 1,
         "src/sources/callgraph.ts": 2,
         "src/sources/doc-links.ts": 2,
-        "src/sources/duplicates.ts": 1,
         "src/sources/homing.ts": 3,
-        "src/sources/store.ts": 2,
         "src/studies/push.ts": 2,
         "src/studies/scope.ts": 1,
         "src/studies/store.ts": 2,
-        "src/wiki/corrections.ts": 2,
-        "src/wiki/store.ts": 6
+        "src/wiki/corrections.ts": 2
       }
     },
     "glob": {
@@ -1453,17 +1446,16 @@
       }
     },
     "match": {
-      "count": 7,
+      "count": 1,
       "files": {
-        "src/agents/conversation-review.ts": 2,
-        "src/memory/quality.ts": 1,
-        "src/search/search.ts": 4
+        "src/search/sqlite-text-index.ts": 1
       }
     },
     "fts5": {
-      "count": 2,
+      "count": 3,
       "files": {
-        "src/core/db.ts": 2
+        "src/core/db.ts": 2,
+        "src/search/sqlite-text-index.ts": 1
       }
     },
     "without rowid": {

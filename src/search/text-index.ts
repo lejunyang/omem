@@ -1,0 +1,78 @@
+import type { App } from "../core/app.ts";
+import { SQLiteTextIndex } from "./sqlite-text-index.ts";
+import { reindexTextBatch } from "./text-reindex.ts";
+import { readProcess, SearchTimeout } from "./read-process.ts";
+import { searchStage } from "./trace.ts";
+
+export type TextKind = "chunk" | "page" | "memory" | "requirement";
+export type TextRecord = { id: string; spaceId: string; titleTerms: string[]; bodyTerms: string[] };
+/** Structured filters only; callers keep their existing post-candidate permission checks. */
+export type TextVisibility = {
+  excludeSpaces?: string[];
+  sourceKinds?: string[];
+  sourceIds?: string[];
+  includeIgnored?: boolean;
+  includeHistory?: boolean;
+  excludeIds?: string[];
+  ignoreRunId?: string;
+  asOf?: string;
+};
+export type TextQuery = { terms: string[]; spaces?: string[]; limit: number; visibility?: TextVisibility; weights?: [number, number] };
+export type TextData = {
+  chunk: { id: number; space_id: string; title: string; path: string; source_id: string; uri: string; kind: string; stitle: string; line_start: number; line_end: number; text: string; attention: string | null; hash: string };
+  page: { id: string; space_id: string; slug: string; title: string; summary: string; body: string; asks: string };
+  memory: { id: string; space_id: string; kind: string; subject: string; content: string; status: string; asks: string };
+  requirement: { id: string; space_id: string; kind: string; title: string; body: string; acceptance: string };
+};
+export type TextMatch<K extends TextKind> = { id: string; rank: number; score: number; data: TextData[K] };
+export type TextBatch = { job: "asks-upgrade" | "full"; after: string; limit: number };
+export type TextBatchResult = { scanned: number; indexed: number; nextCursor: string; done: boolean };
+/** Backend preparation data; neither the coordinator nor callers see storage row numbers. */
+export type TextOwner = { id: string; spaceId: string; title: string; body: string; indexable: boolean; slug?: string; asks?: string; tags?: string };
+export interface TextIndexBackend {
+  create(kind: TextKind): void;
+  put(kind: TextKind, records: TextRecord[]): void;
+  remove(kind: TextKind, ids: string[]): void;
+  query<K extends TextKind>(kind: K, args: TextQuery): TextMatch<K>[];
+  owners(kind: TextKind, after: string, limit: number, mapped: boolean): TextOwner[];
+}
+export interface TextIndex {
+  create(kind: TextKind): void;
+  put(kind: TextKind, records: TextRecord[]): void;
+  remove(kind: TextKind, ids: string[]): void;
+  query<K extends TextKind>(kind: K, args: TextQuery): TextMatch<K>[];
+  rebuild(kind: TextKind): Promise<void>;
+  reindex(kind: TextKind, args: TextBatch): TextBatchResult;
+}
+
+const indexes = new WeakMap<App, TextIndex>();
+export function textIndex(app: App): TextIndex {
+  let index = indexes.get(app);
+  if (!index) {
+    const storage = new SQLiteTextIndex(app.db);
+    index = {
+      create: kind => storage.create(kind),
+      put: (kind, records) => storage.put(kind, records),
+      remove: (kind, ids) => storage.remove(kind, ids),
+      query: (kind, args) => storage.query(kind, args),
+      reindex: (kind, args) => reindexTextBatch(app, storage, kind, args),
+      async rebuild(kind) {
+        let after = "";
+        for (;;) {
+          const batch = reindexTextBatch(app, storage, kind, { job: "full", after, limit: 100 });
+          if (batch.done) return;
+          after = batch.nextCursor;
+          await new Promise<void>(resolve => setImmediate(resolve));
+        }
+      },
+    };
+    indexes.set(app, index);
+  }
+  return index;
+}
+
+/** Preserve the search lane, deadline and diagnostics without exposing SQL to callers. */
+export async function queryText<K extends TextKind>(app: App, stage: string, kind: K, args: TextQuery): Promise<TextMatch<K>[]> {
+  try { return await searchStage(stage, () => readProcess(app).request<TextMatch<K>[]>({ op: "text-query", kind, args, stage })); }
+  catch (e) { if (e instanceof SearchTimeout) return []; throw e; }
+}
