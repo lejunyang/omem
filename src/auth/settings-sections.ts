@@ -21,7 +21,7 @@ export const settingSections = {
   replay: "assistant", items: "assistant", studies: "assistant", flows: "assistant", workLines: "assistant",
   workState: "assistant", media: "knowledge", onebot: "channels", ingest: "knowledge",
   firstLook: "assistant", longTasks: "assistant", workHours: "assistant", commands: "ai",
-  pairing: "assistant",
+  pairing: "assistant", members: "members",
 } satisfies Record<keyof Config, Section>;
 export const sectionByPath: Record<string, Section> = {
   ...settingSections, "longTasks.auto": "assistant", "agents.accounts": "members", "agents.members": "members", "agents.accountsDefault": "security", "agents.accountIsolation": "members",
@@ -175,6 +175,12 @@ export const ownerControls: Record<string, string[]> = {
   "notify.outlets": [],
   "notify.outletAskGrants": [],
   "notify.itemPush": [],
+  // What the owner turns on for the members' assistants (core/member-assist.ts); a member's own switches are /api/me/assist.
+  "members.assist": [
+    "GET /api/members/assist",
+    "PUT /api/members/assist",
+    "GET /api/members/:id/assist",
+  ],
   "documents.converter": [],
   "embeddings": ["POST /api/search/embeddings/test"],
   "rerank": ["POST /api/search/rerank/test"],

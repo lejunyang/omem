@@ -11,7 +11,7 @@ import type { RefTarget } from "./changes.ts";
 import { validateItemRefs } from "./evidence.ts";
 import { addMaterials } from "./materials.ts";
 import { fingerprint, mayPropose, recordChoice } from "./choices.ts";
-import { mayRunRoutine } from "./member-routine.ts";
+import { byHandRunInput, mayRunRoutine, routineRunInput } from "./member-routine.ts";
 import { setParent } from "./parent.ts";
 import { clearTentative, isTentative, markTentative, tentativeAmong } from "./tentative.ts";
 import { judgePhase, saveWrapUp } from "./lifecycle.ts";
@@ -143,6 +143,8 @@ export function submitLineState(app: App, runId: string, input: z.input<typeof l
     for (const id of ids) {
       if (room <= 0) break;
       if (needsOwner(getNext(app, id))) continue;
+      // A member's steps count against their daily cap of routine runs too (items/member-routine.ts).
+      if (item.userId !== OWNER && !mayRunRoutine(app, item.userId)) break;
       try { decideNext(app, id, "doing", item.userId, "agent"); started.push(id); room--; } catch (e) { console.warn(`[omem] 下一步没能自己开始：${(e as Error).message}`); }
     }
   }
@@ -163,6 +165,8 @@ export function declinedNext(app: App, itemId: string, limit = 8) {
 // ------------------------------------------------------------------ the daily card
 
 const CARD_DAY = "line_next_card_day", CARD_AT = "line_next_card_at";
+/** Where the last card that offered a person's steps is kept: the owner's as before, each member's apart. */
+const cardAt = (userId: string) => userId === OWNER ? CARD_AT : `${CARD_AT}:${userId}`;
 const kv = (app: App, key: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? null;
 const setKv = (app: App, key: string, value: string) => run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, value);
 const CHOICES = ["就这么做", "不用"];
@@ -181,10 +185,10 @@ export function newNextSteps(app: App, userId = OWNER) {
   return all<NextRow & { title: string }>(app.db,
     `select n.*, i.title from item_next n join items i on i.id = n.item_id
       where n.status = 'open' and n.created_at > ? and coalesce(i.user_id,'owner') = ? and i.status not in ('done','cancelled','expired')
-      order by i.title, n.created_at limit 30`, kv(app, CARD_AT) ?? "", userId).map((r) => ({ ...r, ...toNext(r), title: r.title }));
+      order by i.title, n.created_at limit 30`, kv(app, cardAt(userId)) ?? "", userId).map((r) => ({ ...r, ...toNext(r), title: r.title }));
 }
-/** The next steps made until now were offered: the next card starts after them. */
-export const markNextShown = (app: App, at = new Date()) => setKv(app, CARD_AT, at.toISOString());
+/** The person's next steps made until now were offered: their next card starts after them. */
+export const markNextShown = (app: App, at = new Date(), userId = OWNER) => setKv(app, cardAt(userId), at.toISOString());
 export const NEXT_CHOICES = CHOICES;
 
 /**
@@ -198,7 +202,7 @@ export function lineNextDue(app: App, at = new Date(), userId = OWNER) {
   setKv(app, CARD_DAY, local.date);
   const rows = newNextSteps(app, userId);
   if (!rows.length) return null;
-  markNextShown(app, at);
+  markNextShown(app, at, userId);
   const byLine = new Map<string, typeof rows>();
   for (const r of rows) byLine.set(r.item_id, [...byLine.get(r.item_id) ?? [], r]);
   const body = [...byLine.values()].map((list) => [`**${list[0].title}**`, ...list.map((n) => `- ${nextAsk(n)}`)].join("\n")).join("\n\n");
@@ -271,8 +275,9 @@ export function decideNext(app: App, id: string, status: "doing" | "declined" | 
       title: `下一步「${truncate(n.text, 40)}」`,
       input: {
         spec: "assistant", task: nextTask(app, n, line, actor, notice), lineNext: n.id, ...(actor === "agent" ? { lineNextAuto: true } : {}), ...(notice ? { fromNotice: notice } : {}),
-        // What a member's assistant starts by itself runs on their own AI account (items/member-routine.ts).
-        ...(actor === "agent" && line.userId !== OWNER ? { ownAccountOnly: true } : {}),
+        // A member's line runs on the account sources the owner allows for them, in order; what the assistant
+        // starts by itself is a routine run, counted against their daily cap (items/member-routine.ts).
+        ...(actor === "agent" ? routineRunInput(app, line.userId) : byHandRunInput(app, line.userId)),
         // Set going from a notice card: it may answer in the chats the notice is about, as drafts the owner confirms first.
         assistantScope: { spaces: [...new Set([line.spaceId, "personal"])], userId: line.userId, denyTools: notice?.chats?.length ? nextDenied(n.kind).filter((t) => t !== "lark_send" && t !== "lark_card") : nextDenied(n.kind), lark: { chats: notice?.chats ?? [], draft: true } },
       },

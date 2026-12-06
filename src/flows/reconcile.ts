@@ -12,7 +12,7 @@ import { cancelAsk, createAsk, getAsk, registerAskHandler, reviseAsk } from "../
 import { itemAccess } from "../items/access.ts";
 import { addChange } from "../items/changes.ts";
 import { materialSpaces, materialsBrief } from "../items/materials.ts";
-import { mayRunRoutine } from "../items/member-routine.ts";
+import { mayRunRoutine, routineRunInput } from "../items/member-routine.ts";
 import { getItem, isClosed, upsertItem, type Item } from "../items/store.ts";
 import { rootOf } from "../items/tree.ts";
 import { itemContext } from "../channels/listen.ts";
@@ -65,7 +65,7 @@ function enqueueReconcile(app: App, { f, item }: Target, since: string, through:
     const r = createRun(app, { kind: "flow-reconcile", spaceId: item.spaceId, lane: itemFollowLane(item.id), userId: item.userId,
       title: `对账：${truncate(item.title, 60)}`, trigger: { via: "flow", source: { kind: "flow", id: f.id, name: f.definition.name } },
       input: { itemId: item.id, startedAt: f.startedAt, round: f.round, since, through, spaces: [...new Set(spaces)],
-        ...(item.userId !== OWNER ? { ownAccountOnly: true } : {}), ...(focus ? { focus } : {}) } });
+        ...routineRunInput(app, item.userId), ...(focus ? { focus } : {}) } });
     const keys = { startedAt: f.startedAt, runId: r.id, ...(extra ? { extra: true } : {}), ...(focus ? { focused: true, reviewId: focus.reviewId,
       decisions: focus.decisions, interval: focus.interval, ownerAction: focus.ownerAction } : {}) };
     run(app.db, "insert into flow_signals(at,type,keys,item_id,stage_id,outcome) values(?,'reconcile',?,?,'',?)", through, JSON.stringify(keys), item.id,

@@ -3,6 +3,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { json, localStamp, now, truncate } from "../core/util.ts";
 import { OWNER, scopeFor } from "../core/users.ts";
+import { flowReviewOn } from "../core/member-assist.ts";
 import { createRun, registerHandler, runsInLane, runUser } from "../agents/runs.ts";
 import { quietReason } from "../agents/quiet.ts";
 import { getItem } from "../items/store.ts";
@@ -226,7 +227,23 @@ export function saveReview(app: App, itemId: string, how: FlowEnd) {
     on conflict(item_id,started_at) do update set flow_id=excluded.flow_id,user_id=excluded.user_id,ended_at=excluded.ended_at,how=excluded.how,review=excluded.review,updated_at=excluded.updated_at`,
     itemId, r.startedAt, r.flowId, item.userId, r.endedAt, how, JSON.stringify(r), now());
   try { if (!inlineId(r.flowId)) coachIfDue(app, r.flowId, item.userId); } catch (e) { console.warn(`[omem] 流程复盘没有排上：${(e as Error).message}`); }
+  if (flowReviewOn(app, item.userId)) tellMember(app, item.userId, r).catch((e) => console.warn(`[omem] 流程回顾没有告诉成员：${(e as Error).message}`));
   return r;
+}
+
+/**
+ * A member's flow ended and the owner gives them 流程回顾 (core/member-assist.ts): the review, a few lines,
+ * reaches them as an item notice, pushed to their Feishu only when push is on for them (core/item-push.ts).
+ * Only the owner's items get a coach run on the definition (coachIfDue): a member cannot change a shared one.
+ */
+async function tellMember(app: App, userId: string, r: FlowReview) {
+  const { notify } = await import("../core/notify.ts");
+  const lines = reviewText(r, app.config.timezone).split("\n");
+  notify(app, {
+    userId, title: `「${truncate(r.title, 30)}」的流程「${truncate(r.flowName, 20)}」${HOW[r.how]}`,
+    body: truncate([lines[0], ...lines.slice(1, 9)].join("\n"), 1500), urgency: "later",
+    entity: "item", entityId: r.itemId, sourceRefs: [], link: `#/work/${r.itemId}`,
+  });
 }
 
 type ReviewDb = { item_id: string; started_at: string; flow_id: string; user_id: string; ended_at: string; how: FlowEnd; review: string; coach_run: string | null };

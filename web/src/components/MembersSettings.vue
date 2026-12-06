@@ -19,6 +19,7 @@ import { hasCap, settingsKey } from "../lib/caps";
 import MemberCaps, { type Capability, type MemberCapsData } from "./MemberCaps.vue";
 import NotifyOutlets from "./NotifyOutlets.vue";
 import CredentialHolds from "./CredentialHolds.vue";
+import MemberAssistSettings from "./MemberAssistSettings.vue";
 
 /**
  * Settings → 成员 (src/auth, docs/v2/multi-user.md): whether other people can log in and with what,
@@ -275,9 +276,17 @@ const outletsFor = ref<string | null>(null);
 const showInvite = ref(false);
 const showAhead = ref(false);
 const showRoles = ref(false);
-// The routine look at a member's own lines (src/items/member-routine.ts), read when their row opens.
+// The routine work on a member's own lines (src/items/member-routine.ts), read when their row opens.
 // null: the server could not say (an older one has no such interface: then the line does not show).
 const routines = ref<Record<string, Routine | null>>({});
+/** The member whose 成员的助手 items are open under their row (components/MemberAssistSettings with `user`; the owner's alone). */
+const assistFor = ref<string | null>(null);
+/** The card on top asks for a member: open their row with those items, and bring it into view. */
+function openAssist(id: string) {
+  openUser.value = id;
+  assistFor.value = id;
+  void nextTick(() => document.getElementById(`member-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+}
 watch(openUser, async (id) => {
   const u = id ? users.value?.find((x) => x.id === id) : null;
   if (!u || u.role === "owner" || !mayManage.value || id! in routines.value) return;
@@ -287,14 +296,6 @@ watch(openUser, async (id) => {
     if ((e as { status?: number }).status !== 404) routines.value = { ...routines.value, [u.id]: null };
   }
 });
-async function setRoutine(u: User, on: boolean) {
-  try {
-    routines.value = { ...routines.value, [u.id]: await put<Routine>("/api/work/routine", { on, user: u.id }) };
-    toast(on ? `已替${u.name}打开线的例行整理` : `已关掉${u.name}的线的例行整理`, "ok");
-  } catch (e) {
-    fail(e);
-  }
-}
 const liveInvites = computed(() => invites.value.filter((i) => !i.revokedAt && !i.usedAt && Date.parse(i.expiresAt) > Date.now()).length);
 /** Names by id, for who a credential is lent to (components/CredentialHolds). */
 const names = computed(() => Object.fromEntries((users.value ?? []).map((u) => [u.id, u.name])));
@@ -307,6 +308,8 @@ onMounted(() => load().catch(fail));
     <HelpText lead>让别人用自己的账号登录 omem。运行 omem 的这台机器和你配对过的设备一直算作你本人，不用登录。每个人有一个全局角色，在加入的每个空间里有一个空间角色。</HelpText>
     <Skeleton v-if="!loaded" variant="text" :rows="6" />
     <template v-else>
+      <MemberAssistSettings v-if="isOwner" @open="openAssist" />
+
       <SetCard :title="auth ? '登录与邀请' : '邀请'">
         <template v-if="!auth" #help>用邀请链接或按邮箱把人加进来。能用哪些方式登录由主人在这里设置。</template>
         <template v-else #help>打开后，从别的机器打开网页会看到登录页；经同一台机器上的反向代理（带 X-Forwarded-For）进来的请求也要登录。GitHub、Google、钉钉、微信等能确认身份的平台，在采集 → 其他平台里填好应用信息后出现在这里。</template>
@@ -405,7 +408,7 @@ onMounted(() => load().catch(fail));
       <SetCard title="成员">
         <template #aside><span class="muted small">{{ others.length }} 人</span></template>
         <Skeleton v-if="!users" variant="list" :rows="4" />
-        <div v-for="u in others" v-else :key="u.id" class="person" :class="{ dead: u.disabledAt, open: openUser === u.id }">
+        <div v-for="u in others" v-else :id="`member-${u.id}`" :key="u.id" class="person" :class="{ dead: u.disabledAt, open: openUser === u.id }">
           <div class="person-head">
             <button type="button" class="person-row as-btn" :aria-expanded="openUser === u.id" @click="openUser = openUser === u.id ? null : u.id">
               <span class="avatar" aria-hidden="true"><img v-if="u.avatar" :src="u.avatar" alt="" referrerpolicy="no-referrer" /><template v-else>{{ initial(u.name) }}</template></span>
@@ -460,14 +463,15 @@ onMounted(() => load().catch(fail));
                 </span>
               </span>
             </div>
-            <div v-if="u.role !== 'owner' && mayManage && routines[u.id] !== undefined" class="p-line small">
-              <span class="p-k">例行整理</span>
-              <span v-if="routines[u.id] === null" class="muted">读不到</span>
-              <span v-else class="p-routine">
-                <UiCheckbox :model-value="routines[u.id]!.on" switch size="sm" :aria-label="`替${u.name}打开线的例行整理`" @change="(v) => setRoutine(u, v)" />
-                <span :class="routines[u.id]!.on && !routines[u.id]!.ready ? 'warn-text' : 'muted'">{{ routineText(routines[u.id]!, u.name) }}</span>
+            <div v-if="u.role !== 'owner' && mayManage && !u.disabledAt && (isOwner || routines[u.id] !== undefined)" class="p-line small">
+              <span class="p-k">助手</span>
+              <span class="p-routine">
+                <span v-if="routines[u.id] === null" class="muted">例行推进读不到</span>
+                <span v-else-if="routines[u.id]" :class="routines[u.id]!.on && !routines[u.id]!.ready ? 'warn-text' : 'muted'">例行推进{{ routineText(routines[u.id]!, u.name) }}</span>
+                <button v-if="isOwner" type="button" class="link-btn" :aria-expanded="assistFor === u.id" @click="assistFor = assistFor === u.id ? null : u.id">{{ assistFor === u.id ? "收起" : "单独设" }}</button>
               </span>
             </div>
+            <MemberAssistSettings v-if="isOwner && assistFor === u.id && !u.disabledAt" :user="u.id" :user-name="u.name" class="p-assist" @changed="(r) => (routines = { ...routines, [u.id]: r })" />
             <div v-if="u.role !== 'owner' && mayManage && !u.disabledAt" class="p-line small">
               <span class="p-k">通知出口</span>
               <span><button type="button" class="link-btn" :aria-expanded="outletsFor === u.id" @click="outletsFor = outletsFor === u.id ? null : u.id">{{ outletsFor === u.id ? "收起" : "查看和设置" }}</button></span>
@@ -742,6 +746,14 @@ onMounted(() => load().catch(fail));
   min-width: 0;
 }
 /* A member's notification outlets, opened under their 通知出口 line. */
+.p-routine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .p-outlets {
   border: 1px solid var(--line);
   border-radius: 8px;
