@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：独立 PostgreSQL 全文后端与 D 期公开集对照
+
+- **索引与过滤**：从 `src/search/postgres-text-index.ts` 读起。四张业务主键表用 simple tsvector、GIN 和 ts_rank，全部结构化过滤在 LIMIT 前完成；独立 DDL 是 `schema/postgres/text-index.sql`，暂不并入基线。
+- **事务和重建**：`src/core/db.ts` 的执行适配入口接同步门面；`src/search/text-reindex.ts` 可显式在 PG 连接提交 full 批次，页面 asks 和索引一起回滚。服务和只读检索进程仍用 SQLite，C 期 gzip 基准保持原样。
+- **对照与建议**：77 组夹具的过滤集合一致，另验每项过滤、增删改、owners 与回滚。T2 子集 nDCG@10：SQLite 69.01、PG 55.16；预算 60/120/240 补回 0 个百分点。全部指标、逐问重合和 BM25/MySQL 建议见 `docs/v2/text-index-postgres-report.md`。
+
 ## 2026-12-06：四类全文检索统一到 TextIndex，SQLite 行为保持不变
 
 - **索引入口**：从 `src/search/text-index.ts` 读起。14处写语句、七查询点和三张行号映射收在 `src/search/sqlite-text-index.ts`，保存、删除、重定向和pull仍沿原调用时机。

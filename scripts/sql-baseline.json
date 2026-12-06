@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 641,
+      "count": 648,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -190,7 +190,7 @@
         "src/channels/listen.ts": 1,
         "src/channels/owner-notification-knowledge.ts": 1,
         "src/channels/watch-trial.ts": 1,
-        "src/core/db.ts": 38,
+        "src/core/db.ts": 39,
         "src/core/file-refs.ts": 1,
         "src/core/handling.ts": 3,
         "src/core/health.ts": 2,
@@ -278,6 +278,7 @@
         "src/search/browser-context-worker.ts": 1,
         "src/search/embedding-index.ts": 7,
         "src/search/embeddings.ts": 4,
+        "src/search/postgres-text-index.ts": 6,
         "src/search/present.ts": 4,
         "src/search/read-process.ts": 1,
         "src/search/read-worker.ts": 2,
@@ -1180,7 +1181,7 @@
       }
     },
     "on conflict": {
-      "count": 237,
+      "count": 238,
       "files": {
         "src/agents/accounts.ts": 2,
         "src/agents/approval-ladder.ts": 2,
@@ -1307,6 +1308,7 @@
         "src/rules/run-as.ts": 1,
         "src/rules/store.ts": 1,
         "src/search/asks-backfill.ts": 1,
+        "src/search/postgres-text-index.ts": 1,
         "src/search/vectors.ts": 2,
         "src/server/http.ts": 1,
         "src/situations/chat.ts": 1,
@@ -1546,7 +1548,7 @@
       }
     },
     "other-sqlite": {
-      "count": 101,
+      "count": 103,
       "files": {
         "src/agents/agent-skills.ts": 1,
         "src/agents/cloud-probe.ts": 1,
@@ -1587,6 +1589,7 @@
         "src/plugins/process-hooks.ts": 1,
         "src/search/embedding-index.ts": 3,
         "src/search/embeddings.ts": 1,
+        "src/search/postgres-text-index.ts": 2,
         "src/sources/cites.ts": 1,
         "src/sources/duplicates.ts": 2,
         "src/sources/store.ts": 2,
