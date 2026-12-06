@@ -32,7 +32,7 @@ export class PostgresBridge {
     this.transaction = response.transaction;
     if (response.error) {
       const error = driverError(response.error, committing);
-      if (["disconnected", "unknown-result"].includes(error.category)) this.retire();
+      if (["disconnected", "unknown-result"].includes(error.category) || error.category === "timeout" && !error.sqlState) this.retire();
       throw error;
     }
     return response;

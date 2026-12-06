@@ -57,6 +57,8 @@ describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
     expect(driver.get("select text_value from driver_values where id=?", 99)).toBeUndefined();
     expect(driver.get("update driver_values set text_value=text_value where id=1 returning json_extract(json_text,'$.number') as n")).toEqual({ n: 42 });
     expect(driver.all("insert into driver_values(id,text_value) select 99,json_extract('{\"n\":\"plain\"}','$.n') returning text_value")).toEqual([{ text_value: "plain" }]);
+    driver.exec("create table driver_each_returning(value text)");
+    expect(driver.all("insert into driver_each_returning(value) select value from json_each('[\"plain\"]') returning value")).toEqual([{ value: "plain" }]);
     expect(driver.get("select id from driver_values where id=:id and text_value=?", { id: 1 }, text)).toEqual({ id: 1 });
     expect(driver.get("select true as yes,false as no")).toEqual({ yes: 1, no: 0 });
     expect(driver.get("select cast('2026-01-01 12:00:00.123456' as timestamp) as time")).toEqual({ time: "2026-01-01 12:00:00.123456" });
@@ -121,17 +123,21 @@ describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
   });
   it("keeps server statement timeouts distinct from the bridge deadline", () => {
     const short = new PostgresDriver({ ...driverOptions(), connection: { ...driverOptions().connection, statement_timeout: 20 } });
-    try { expect(() => short.get("select pg_sleep(0.1) as n")).toThrow("SQLSTATE 57014"); expect(short.get("select 1 as n")).toEqual({ n: 1 }); } finally { short.close(); }
+    try {
+      const pid = short.get("select pg_backend_pid() as pid")!.pid;
+      expect(() => short.get("select pg_sleep(0.1) as n")).toThrow("SQLSTATE 57014");
+      expect(short.get("select 1 as n")).toEqual({ n: 1 }); expect(short.get("select pg_backend_pid() as pid")!.pid).toBe(pid);
+    } finally { short.close(); }
   });
   it("retires a deadline connection, ignores late results and creates a fresh connection", async () => {
-    const short = new PostgresDriver({ ...driverOptions(), deadlineMillis: 100 });
+    const short = new PostgresDriver({ ...driverOptions(), deadlineMillis: 500 });
     try {
       const previous = short.get("select pg_backend_pid() as pid")!.pid;
-      expect(() => short.get("select pg_sleep(0.3) as n")).toThrow("timeout");
+      expect(() => short.get("select pg_sleep(1.2) as n")).toThrow("timeout");
       expect(short.get("select 42 as n")).toEqual({ n: 42 });
       expect(short.get("select pg_backend_pid() as pid")!.pid).not.toBe(previous);
       // PostgreSQL notices a closed socket when the running query next reaches I/O.
-      await new Promise(resolve => setTimeout(resolve, 350));
+      await new Promise(resolve => setTimeout(resolve, 1300));
       expect((await pg.psql(`select count(*) from pg_stat_activity where pid=${Number(previous)}`)).stdout.trim()).toBe("0");
     } finally { short.close(); }
   });
@@ -161,6 +167,19 @@ describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
     await killing;
     expect(failure).toMatchObject({ category: "unknown-result", sqlState: "57P01" });
     expect(driver.inTx).toBe(false); expect(driver.get("select count(*) as n from driver_commit_guard")).toEqual({ n: 0 });
+  });
+  it("keeps a known server COMMIT rejection distinct from an unknown result", async () => {
+    await pg.psql(`create table driver_commit_rejected(id bigint primary key);
+      create function driver_commit_reject() returns trigger language plpgsql as $$ begin raise exception 'fixture cancellation' using errcode='57014'; end $$;
+      create constraint trigger driver_commit_rejection after insert on driver_commit_rejected deferrable initially deferred for each row execute function driver_commit_reject();`, true);
+    const short = new PostgresDriver(driverOptions());
+    try {
+      const pid = short.get("select pg_backend_pid() as pid")!.pid;
+      short.begin(); short.run("insert into driver_commit_rejected values(2)");
+      let failure: SqlDriverError | undefined; try { short.commit(); } catch (error) { failure = error as SqlDriverError; }
+      expect(failure).toMatchObject({ category: "timeout", sqlState: "57014" }); expect(short.inTx).toBe(false);
+      expect(short.get("select count(*) as n from driver_commit_rejected")).toEqual({ n: 0 }); expect(short.get("select pg_backend_pid() as pid")!.pid).toBe(pid);
+    } finally { short.close(); }
   });
   it("supports cancellation from the asynchronous transport on a second short-lived connection", async () => {
     const transport = await openPostgres(dir, driverOptions().connection);

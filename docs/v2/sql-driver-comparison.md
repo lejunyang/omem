@@ -1,6 +1,6 @@
 # PostgreSQL 同步驱动选型与实测
 
-2026-12-06 已选定 **pg + synckit** 的工作线程桥接，迭代用 **pg-cursor**。三个包只在选择 PostgreSQL 后安装。第一期独立传输与同步门面已实现，服务仍只使用 SQLite；使用与未覆盖边界见 [PostgreSQL 驱动第一期](postgres-driver.md)。下面保留原型对照，正式初始化预算另留 4–7 日。
+2026-12-06 已选定 **pg + synckit** 的工作线程桥接，迭代用 **pg-cursor**。三个包只在选择 PostgreSQL 后安装。第一期独立传输与同步门面已实现，服务仍只使用 SQLite；使用与未覆盖边界见 [PostgreSQL 驱动第一期](postgres-driver.md)。下面保留原型对照，入口接入与双后端测试预计另需 4–7 个工程日，初始化和 FTS/触发器迁移另计。
 
 本文是选型材料，接续 [外部服务方案](external-services.md) 第 6、7 步。测量使用独立临时 PostgreSQL，没有接入应用执行路径。代码契约按 `2b278c80c` 的 `src/core/db.ts` 核对。
 

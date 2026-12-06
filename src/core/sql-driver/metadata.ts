@@ -84,6 +84,8 @@ export function scalarProjections(sql: string): { sql: string; outputs: Record<n
 export function eachProjections(sql: string): { sql: string; outputs: Record<number, OutputContract> } {
   const tokens = tokenize(sql, "postgres").tokens.filter(isCode);
   const verb = outputVerb(tokens);
+  // DML RETURNING reads target columns; INSERT SELECT's input relations are not its output scope.
+  if (verb !== "select") return { sql, outputs: {} };
   const aliases = new Set<string>(); let depth = 0, relations = 0;
   for (let i = 0; i < tokens.length; i++) {
     if (tokens[i].text === "(") depth++;

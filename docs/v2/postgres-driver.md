@@ -80,6 +80,8 @@ omem setup database --check                          # 只检测选定后端，�
 
 错误后等待协议回到 ReadyForQuery；等待期间再断线也保留原异常的 SQLSTATE。真实测试在延迟提交时由另一连接终止会话，得到 `unknown-result` / `57P01`，重新查询确认没有重放写入。
 
+Node 的 EPIPE/ETIMEDOUT 按断线/网络超时处理，不冒充 SQLSTATE。只有断线或没有服务器确认的期限错误把提交标为未知；服务器明确返回 57014 时仍是已知拒绝，保留健康连接。PG 16.16 的延迟提交触发器实验没有触发 statement_timeout，提交等待由独立同步期限限制。
+
 当前应用的约束分类在 `src/core/sql-record.ts`，按 SQLite 数字 errcode 判定；没有按约束报错文字恢复业务的调用。`src/core/tool-bugs.ts` 的数据库异常识别已纳入 `ERR_SQL_DRIVER`，新错误仍能进服务状态。驱动不把数据库错误的 detail 和绑定值带进日志或报告。
 
 ### 事务与写入契约
@@ -99,7 +101,7 @@ BEGIN、查询、COMMIT、ROLLBACK 使用同一连接。COMMIT 如果回答 ROLL
 接入前集中处理以下边界：
 
 - **写语义**：UPSERT/REPLACE 的行号历史、identity 与 SQLite 显式 id/回滚后的分配差异、业务捕获事务错误的恢复策略；与 `feat/sql-pg-writes` 合并对齐。
-- **复杂值形状**：派生/复合 JSON 投影需要翻译层的结果类型描述；普通 text 不猜类型。PG 数组当前报 type，域、自定义 OID、精确 numeric 字段和 `run` 非 DML 的 SQLite 历史 changes 另立契约。
+- **复杂值形状**：派生/复合 JSON 投影需要翻译层的结果类型描述；普通 text 不猜类型。无列/CAST 上下文的裸参数会被 PG 推断为 text，动态参数输出需扩展元数据。PG 数组当前报 type，域、自定义 OID、精确 numeric 字段和 `run` 非 DML 的 SQLite 历史 changes 另立契约。
 - **部署验证**：macOS/Windows 真机、TLS/连接代理、远端 RTT、断线写的幂等核对；本期只做选项透传与本地故障验证。
 - **正式启用**：入口接门面、版本/初始化/升级、FTS/触发器与全部现有测试在 PG 运行；完成前服务继续 SQLite。
 
@@ -113,15 +115,17 @@ BEGIN、查询、COMMIT、ROLLBACK 使用同一连接。COMMIT 如果回答 ROLL
 npx vitest run test/sql-*.test.ts test/db-entry*.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts test/threads.test.ts test/setup.test.ts test/health.test.ts test/settings-sections.test.ts test/run-setup.test.ts --maxWorkers=2
 ```
 
-34 文件、434 用例，初跑 432 通过、2 失败、0 跳过。两个失败来自安装检测夹具继承实验驱动目录；夹具现已独立设置缺包目录，针对性重跑 4 用例全通过。新增的提交断线与 JSON 输出边界也已跑过；当前新驱动测试为 64 个纯用例和 23 个真实 PG 用例。
+指定回归共 34 文件、441 用例，441 通过、0 失败、0 跳过。新驱动测试为 68 个纯用例和 24 个真实 PG 用例。
+
+另将 `OMEM_SQL_DRIVER_DIR` 指向不存在的临时目录，运行四个 `test/sql-driver*.test.ts` 文件及 `test/esm.test.ts`：74 通过、0 失败、24 跳过。跳过原因是临时驱动未安装；纯逻辑、SQLite 服务启动和原生 ESM 加载照常通过。
 
 | 命令 | 结果 |
 | --- | --- |
 | `npm run typecheck` | 通过 |
 | `npx vitest run test/sql-driver-dependencies.test.ts --maxWorkers=2` | 20 通过 |
-| `npx vitest run test/sql-driver.test.ts --maxWorkers=2` | 40 通过 |
+| `npx vitest run test/sql-driver.test.ts --maxWorkers=2` | 44 通过 |
 | `npx vitest run test/sql-driver-setup.test.ts --maxWorkers=2` | 4 通过；含真实 CLI 缺包检查，无网络安装 |
-| `npx vitest run test/sql-driver-postgres.test.ts --maxWorkers=2` | 驱动已安装时 23 通过；未给临时驱动目录时 23 跳过，打印原因 |
+| `npx vitest run test/sql-driver-postgres.test.ts --maxWorkers=2` | 驱动已安装时 24 通过；未给临时驱动目录时按条件跳过，打印原因 |
 | `node scripts/sql-inventory.ts --check` | 通过；SQL 5,617、静态 4,981、动态 636；连接 4。基线仅增加门面内 4 个动态转发点，事务控制字面量属于标准 PG SQL |
 | `npm run build` | 通过；构建后缺包加载及实际 PG 小查询、迭代、错误/零行列描述通过 |
 | `npm pack --dry-run --json` | 含清单、公开源锁、构建后的检测清单及驱动代码；无依赖安装目录或实验文件 |

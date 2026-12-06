@@ -6,7 +6,7 @@ import { sqliteErrorKind } from "../src/core/sql-record.ts";
 import { isHostBug } from "../src/core/tool-bugs.ts";
 import { translate } from "../src/core/sql-dialect/index.ts";
 import { PostgresDriver, type SyncBridge } from "../src/core/sql-driver/index.ts";
-import { appendRowid, defaultMetadata, scalarProjections } from "../src/core/sql-driver/metadata.ts";
+import { appendRowid, defaultMetadata, scalarProjections, eachProjections } from "../src/core/sql-driver/metadata.ts";
 import type { Request, Response } from "../src/core/sql-driver/types.ts";
 
 const column = (oid: number) => ({ oid, type: String(oid), name: "value" });
@@ -51,6 +51,15 @@ describe("driver errors", () => {
   it("marks commit disconnect or bridge deadline as unknown result", () => {
     expect(driverError({ code: "ECONNRESET" }, true).category).toBe("unknown-result");
     expect(driverError({ message: "Internal error: Atomics.wait() failed: timed-out" }, true).category).toBe("unknown-result");
+  });
+  it.each([["EPIPE", "disconnected"], ["ETIMEDOUT", "timeout"], ["ECONNRESET", "disconnected"]])("classifies transport errno %s without inventing SQLSTATE", (code, category) => {
+    expect(driverError({ code })).toMatchObject({ category, sqlState: undefined });
+    expect(driverError({ code }, true).category).toBe("unknown-result");
+  });
+  it("distinguishes a known server commit rejection from a transport deadline", () => {
+    expect(driverError({ code: "57014" }, true)).toMatchObject({ category: "timeout", sqlState: "57014" });
+    expect(driverError(new SqlDriverError("timeout"), true).category).toBe("unknown-result");
+    expect(driverError(new SqlDriverError("disconnected", { sqlState: "57P01" }), true)).toMatchObject({ category: "unknown-result", sqlState: "57P01" });
   });
   it("keeps SQL driver failures visible to the existing host-fault classifier", () => { expect(isHostBug(new SqlDriverError("unique", { sqlState: "23505" }))).toBe(true); });
 });
@@ -109,6 +118,7 @@ describe("synchronous facade", () => {
   it("describes RETURNING outputs without treating INSERT SELECT inputs as output columns", () => {
     const inserted = translate("insert into spaces(name) select json_extract('{}','$.n') returning name", "postgres");
     expect(scalarProjections(inserted.sql).outputs).toEqual({});
+    expect(eachProjections("insert into target(value) select value from omem_compat.json_each($1) returning value").outputs).toEqual({});
     const updated = translate("update spaces set name='A' returning json_extract('{}','$.n') as n", "postgres");
     expect(scalarProjections(updated.sql).outputs).toEqual({ 0: "json-scalar" });
   });
