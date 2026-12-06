@@ -2995,7 +2995,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
             confirmation: "豆包在云端以你的身份运行，能以你的身份操作飞书（建文档、发消息），这一点 omem 拦不住；派什么活由允许的任务类别控制；编码时代码会进入豆包云端沙箱，推回 omem 后照常检查和评审，推到 origin 仍由本人确认" };
           return { backend: "doubao-cloud", userId: "owner", level: 2, probe, active };
         })(),
-        { backend: "web-agent", userId: "owner", level: 0, active: null, probe: { id: "p2", url: "https://omem.example.com", at: new Date(Date.now() - 3600_000).toISOString(), mode: "url", level: 1, reason: "宿主已收到有效的工具探测请求", confirmed: false, confirmation: "确认后允许该后端调用配置内的云端工具" }, reason: "需要本人确认当前地址的成功探测" },
+        { backend: "web-agent", userId: "owner", level: 0, active: null, probe: { id: "p2", url: "https://omem.example.com", at: new Date(Date.now() - 3600_000).toISOString(), mode: "url", level: 1, reason: "宿主已收到有效的工具探测请求", confirmed: false, confirmation: "确认后允许该后端调用配置内的云端工具" }, reason: "还没确认过探测" },
       ],
     } }));
   }, prepare: async (p) => {

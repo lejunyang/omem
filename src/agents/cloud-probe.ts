@@ -69,9 +69,14 @@ export async function checkCloudAddress(app: App, url: string) {
   if (!app.config.agents.cloudTools.privateAddress && !ips.every(publicIp)) throw new HttpError(400, "webUrl 没有解析到可用的公网地址");
 }
 
+/**
+ * What a confirmation is bound to: the backend's launch, whose Doubao token it uses, the identity sources and
+ * which plugins (with their trust) are on, since those decide the tools a cloud run can reach. A plugin's
+ * wording, version or settings changing does not void it (the full manifest once did, on every update).
+ */
 function fingerprint(app: App, p: AgentProfile, userId: string) {
-  return createHash("sha256").update(JSON.stringify(["http-probe-v4", p.transport, p.command, p.args, p.env,
-    doubaoTokenSource(app, userId, p), cloudIdentitySources(), listPlugins().filter(p => p.enabled).map(p => [p.manifest, p.trust])])).digest("hex");
+  return createHash("sha256").update(JSON.stringify(["http-probe-v5", p.transport, p.command, p.args, p.env,
+    doubaoTokenSource(app, userId, p), cloudIdentitySources(), listPlugins().filter(p => p.enabled).map(p => [p.manifest.id, p.trust]).sort()])).digest("hex");
 }
 const key = (id: string, userId: string, active = false) => "cloud-tools:" + (active ? "active:" : "probe:") + JSON.stringify([id, userId]);
 export function lastProbe(app: App, id: string, userId = OWNER, active = false): Probe | null {
@@ -270,7 +275,10 @@ export function cloudAccess(app: App, p: AgentProfile, probe?: Probe | null, use
   if (!cfg.backends.includes(p.id)) return { reason: "未选中这个后端" };
   if (!url) return { reason: cloudAddressHint(app) };
   const r = probe === undefined ? lastProbe(app, p.id, userId, true) : probe;
-  if (!r?.mode || !r.confirmed || r.level === 0 || r.url !== url || r.fingerprint !== fingerprint(app, p, userId)) return { reason: "需要本人确认当前地址的成功探测" };
+  if (!r) return { reason: "还没确认过探测" };
+  if (!r.mode || !r.confirmed || r.level === 0) return { reason: "需要本人确认一次成功的探测" };
+  if (r.url !== url) return { reason: "确认之后回调地址换过，要重新探测并确认" };
+  if (r.fingerprint !== fingerprint(app, p, userId)) return { reason: "确认之后后端的启动配置、豆包授权或启用的插件变了，要重新探测并确认" };
   if (r.level < 2 && cfg.credentialIn === "channel" && !caps.credentialChannel) return { level: r.level, reason: "后端没有安全凭据通道" };
   return { mode: r.level >= 2 ? "header" as const : r.mode, url, level: r.level, identity: r.identity, probeId: r.id };
 }
