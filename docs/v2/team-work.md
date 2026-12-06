@@ -75,7 +75,7 @@
 - **流程回顾**：他事项上的流程结束后，同样写回顾、通知他（打开了 `flowReview` 才通知，通知本身受他的推送开关管），读回顾的工具按他能读的事项过滤（`read_flow_reviews` 原来就只给运行可读空间里他自己的事项，没有改）。coach 的建议仍只看本人的事项。
 - **下一步的卡**：成员的线要他点头的下一步，并进他每天的卡，不再只留在网页的“等我的”里。
 
-## 5. 几个人跟进同一件事
+## 5. 几个人跟进同一件事（已实现 2026-12-07，成员新建关注时的提示除外，见文末“第 3b 期实现记录”）
 
 这是这次最要紧的一块。例子：一个需求，产品小王管需求和验收，研发小林管开发和联调，测试小周管提测和缺陷。三个人在同一个群里说话，各自的整理可能各建一件事项，各写一份现状，各收一套提醒。
 
@@ -103,7 +103,7 @@
 - 子项各归各人，看不到的照旧不出现，线有一部分看不到时整条线的文字照旧不给（`partial`）。按人写的“和你有关的”只用他能看到的子项和材料来写，写之前按他的可读范围过滤上下文。
 - 整条线的现状只用线所在空间里的事项和材料来写。本人能读所有人的个人空间，但看共同的线时不把成员个人空间里的内容写进大家都看得到的文字。
 
-## 6. 整理不重复，一份材料为几个人整理（关注部分在第 2 期，共同的线在 3b；其余已实现 2026-12-07）
+## 6. 整理不重复，一份材料为几个人整理（关注部分在第 2 期；其余已实现 2026-12-07，共同的线见 3b）
 
 很多群里同时有好几个团队成员。同一份材料，每类整理只做一次，做出来的结果分到相关的每个人名下。被整理的人不需要开任何设置（采集、例行推进都不用开），他的事项照样建出来、挂到他的工作上。
 
@@ -127,7 +127,7 @@
 | **1**（已实现 2026-12-06） | 第 1、2、4 节；修成员线关注的 `user_id`、看线上限改成按人、下一步通知统一受推送开关管 | `member-assist.ts`、`member-routine.ts`、`member-run-ai.ts`、`runner.ts`、`accounts.ts`、`listen.ts`、`listen-assist.ts`、`lines.ts`、`today.ts`、`flows/review.ts`、`config.ts`、`MemberAssistSettings.vue`、账号页 |
 | **2** | 第 3 节：成员的观察（能力、建关注、他的身份运行、通知、只经机器人回复），同一个群上几个人的关注只分诊一次 | `listen-http.ts`、`listen.ts`、`lark-watch.ts`、`capabilities`、关注页 |
 | **3a**（已实现 2026-12-07） | 第 6 节：`for_user` 放宽、文档只读一遍、按群合并的事项跟进 | `chat-copies.ts`、`doc-copies.ts`（新）、`items/read-for.ts`（新）、`jobs.ts`、`tools.ts`、`flows/follow.ts`、`roles/ingest.md`、`roles/item-follow.md` |
-| **3b** | 第 5 节：跟进人表、共同的线、自动并入、按人分发、按人写“和你有关的” | `items/`、`lines.ts`、`listen-assist.ts`、`notify.ts`、工作页 |
+| **3b**（已实现 2026-12-07） | 第 5 节：跟进人表、共同的线、自动并入、按人分发、按人写“和你有关的” | `items/people.ts`（新）、`items/shared-lines.ts`（新）、`parent.ts`、`tree.ts`、`read-for.ts`、`member-work.ts`、`work-http.ts`、`lines.ts`、`today.ts`、`listen-assist.ts`、`notify.ts`、`tools.ts`、`jobs.ts`、`roles/ingest.md`、工作页 |
 | **4**（已实现） | 流程的 `by: person`、`gate: person` | `flows/definitions.ts`、`engine.ts`、`stage-card.ts`、`flows/people.ts`（新）、`flows/http.ts`、`auth/routes.ts`、`items/pending.ts`、流程相关网页 |
 
 第 1 期和第 4 期同时做；第 1 期合并后，第 2 期和 3a 同时做；3b 在 3a 之后。
