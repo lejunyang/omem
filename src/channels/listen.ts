@@ -6,7 +6,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { HttpError, json, newId, now } from "../core/util.ts";
 import { captureSpace } from "../core/capture-space.ts";
-import { OWNER } from "../core/users.ts";
+import { OWNER, personalSpaceId } from "../core/users.ts";
 import { addMessage, chatSettings, createThread, findThread, setChatSettings, updateThread, type WatchBrief, type WatchRule } from "../agents/threads.ts";
 import { findAgentSpec } from "../agents/specs.ts";
 
@@ -199,7 +199,8 @@ export function contextByIdOrName(app: App, key: string): ListenContext {
   if (byId) return byId;
   // “「退款值班」的关注”, “退款值班关注”, “退款值班”: the name itself.
   const k = key.trim().replace(/(?<=.)的?关注$/, "").trim().replace(/^「(.*)」$/, "$1").trim();
-  const every = listContexts(app);
+  // By name only the owner's own: members' 关注 are theirs (listen-member.ts).
+  const every = listContexts(app, { userId: OWNER });
   const exact = every.filter((c) => c.name === k);
   if (exact.length === 1) return exact[0];
   const near = every.filter((c) => c.name.toLowerCase().includes(k.toLowerCase()));
@@ -211,16 +212,21 @@ export function contextByIdOrName(app: App, key: string): ListenContext {
 
 const live = (c: ListenContext, at = now()) => c.status === "active" && (!c.expiresAt || c.expiresAt > at);
 
-export function listContexts(app: App, opts: { kind?: ListenKind; activeOnly?: boolean } = {}): ListenContext[] {
-  const rows = all<Row>(app.db, `select * from listen_contexts ${opts.kind ? "where kind = ?" : ""} order by kind, created_at`, ...(opts.kind ? [opts.kind] : []));
+/**
+ * `userId`: only that person's (a member's 关注 page, the owner's own list). Pages and tools that speak
+ * for the owner pass OWNER: a member's place 关注 is his, not something the owner's assistant manages.
+ */
+export function listContexts(app: App, opts: { kind?: ListenKind; activeOnly?: boolean; userId?: string } = {}): ListenContext[] {
+  const where = [...(opts.kind ? ["kind = ?"] : []), ...(opts.userId ? ["user_id = ?"] : [])];
+  const rows = all<Row>(app.db, `select * from listen_contexts ${where.length ? `where ${where.join(" and ")}` : ""} order by kind, created_at`, ...(opts.kind ? [opts.kind] : []), ...(opts.userId ? [opts.userId] : []));
   return rows.map(toContext).filter((c) => !opts.activeOnly || live(c));
 }
 
-/** The active 关注 a group is in (places and matters), the one that replies first. */
-export function contextsOfChat(app: App, chatId: string): ListenContext[] {
+/** The active 关注 a group is in (places and matters), the one that replies first; `userId`: only that person's. */
+export function contextsOfChat(app: App, chatId: string, userId?: string): ListenContext[] {
   return all<Row>(app.db, "select * from listen_contexts where kind != 'default' and exists (select 1 from json_each(listen_contexts.chats) where value = ?)", chatId)
     .map(toContext)
-    .filter((c) => live(c))
+    .filter((c) => live(c) && (!userId || c.userId === userId))
     .sort((a, b) => PRIORITY[a.kind] - PRIORITY[b.kind] || a.createdAt.localeCompare(b.createdAt));
 }
 
@@ -238,11 +244,17 @@ export function contextOfConversation(app: App, conversationId: string | null | 
   return c && c.userId === i.userId ? { ...c, conversationId, itemId: i.itemId, spaceId: i.spaceId } : null;
 }
 
-/** Where the handler may post: its groups (none when it only reads), as drafts unless replies are direct. */
+/**
+ * Where the handler may post: its groups (none when it only reads), as drafts unless replies are direct.
+ * A member's 关注 only ever drafts (docs/v2/team-work.md 第 3 节): the draft goes to him, the bot posts it.
+ */
 export function larkScopeOf(c: ListenContext, situationChat?: string | null) {
   const chats = c.kind === "situation" ? (situationChat ? [situationChat] : []) : c.chats;
-  return { chats: c.knobs.reply === "none" ? [] : chats, draft: c.knobs.reply !== "auto" };
+  return { chats: c.knobs.reply === "none" ? [] : chats, draft: c.knobs.reply !== "auto" || c.userId !== OWNER };
 }
+
+/** Whose 关注 it is, as a page or a run says it: “本人” or the member's name. */
+export const isMemberContext = (c: Pick<ListenContext, "userId">) => c.userId !== OWNER;
 
 export type ContextInput = {
   id?: string;
@@ -269,6 +281,8 @@ export type ContextInput = {
   expiresAt?: string | null;
   /** An existing conversation to keep (a watch moved here). */
   conversationId?: string;
+  /** Whose a new place 关注 is (a member's own, listen-member.ts); fixed once made. A matter's is the item's person's. */
+  userId?: string;
 };
 
 /** Create or update a 关注; its conversation, posting scope and the chat index follow. */
@@ -338,7 +352,7 @@ export function saveContext(app: App, input: ContextInput, chatName: (chatId: st
   const status = input.status ?? prev?.status ?? "active";
   const itemId = input.itemId ?? prev?.itemId ?? null;
   // A matter's 关注 is the person's whose matter it is (a member's line too); the others keep theirs.
-  const userId = kind === "item" && itemId ? one<{ u: string }>(app.db, "select coalesce(user_id, 'owner') u from items where id = ?", itemId)?.u ?? prev?.userId ?? OWNER : prev?.userId ?? OWNER;
+  const userId = kind === "item" && itemId ? one<{ u: string }>(app.db, "select coalesce(user_id, 'owner') u from items where id = ?", itemId)?.u ?? prev?.userId ?? OWNER : prev?.userId ?? input.userId ?? OWNER;
   withinTx(app.db, () => {
     run(
       app.db,
@@ -369,7 +383,8 @@ function diffKnobs(k: ListenKnobs, kind: ListenKind): Partial<ListenKnobs> {
 
 /** The handling conversation of a 关注: made on first need, its posting scope and title kept in step. */
 function ensureConversation(app: App, ctx: ListenContext) {
-  const spaceId = ctx.spaceId ?? (ctx.chats[0] ? captureSpace(app, ctx.chats[0]) : "personal");
+  // A member's 关注 works where he may: a space its group is bound to that he captures into, else his own.
+  const spaceId = ctx.spaceId ?? (ctx.chats[0] ? captureSpace(app, ctx.chats[0], ctx.userId) : personalSpaceId(ctx.userId));
   const settings = { lark: larkScopeOf(ctx), spec: ctx.spec !== "assistant" ? ctx.spec : undefined, listen: ctx.id };
   const t = ctx.conversationId ? findThread(app, ctx.conversationId) : null;
   if (t) {
@@ -378,7 +393,7 @@ function ensureConversation(app: App, ctx: ListenContext) {
     updateThread(app, t.id, { title: ctx.name, settings: { ...rest, ...settings } as never });
     return t.id;
   }
-  const userId = ctx.itemId ? one<{ user_id: string }>(app.db, "select user_id from items where id=?", ctx.itemId)?.user_id : undefined;
+  const userId = ctx.itemId ? one<{ user_id: string }>(app.db, "select user_id from items where id=?", ctx.itemId)?.user_id : ctx.userId !== OWNER ? ctx.userId : undefined;
   const created = createThread(app, { spaceId, userId, channel: LISTEN_CHANNEL, key: ctx.id, title: ctx.name, settings: settings as never });
   run(app.db, "update listen_contexts set conversation_id = ? where id = ?", created.id, ctx.id);
   return created.id;
@@ -391,7 +406,8 @@ function ensureConversation(app: App, ctx: ListenContext) {
 function indexChats(app: App, chats: string[]) {
   for (const chatId of chats) {
     const mine = contextsOfChat(app, chatId);
-    const place = mine.find((c) => c.kind === "place" && c.spaceId);
+    // Where the group's material goes: the owner's place says so, never a member's own 关注.
+    const place = mine.find((c) => c.kind === "place" && c.spaceId && c.userId === OWNER);
     setChatSettings(app, "lark-watch", chatId, { contexts: mine.length ? mine.map((c) => c.id) : undefined, spaceId: place?.spaceId ?? undefined, watch: undefined, lark: undefined, spec: undefined, mode: undefined, idleHours: undefined });
   }
 }
@@ -455,7 +471,7 @@ export function releaseAdopted(app: App, at = Date.now()) {
   return out;
 }
 
-/** 关注 past their time stop (heartbeat); the owner is told. */
+/** 关注 past their time stop (heartbeat); the person whose 关注 it is is told. */
 export async function expireContexts(app: App, at = now()) {
   const due = listContexts(app).filter((c) => c.status === "active" && c.expiresAt && c.expiresAt <= at);
   if (!due.length) return 0;
@@ -464,7 +480,7 @@ export async function expireContexts(app: App, at = now()) {
   for (const c of due) {
     if (c.kind === "situation") await (await import("../situations/settings.ts")).saveSituation(app, c.userId, { id: c.id, status: "paused" });
     else saveContext(app, { id: c.id, kind: c.kind, status: "paused" });
-    notify(app, { title: `不再关注「${c.name}」了`, body: `到了设定的时间（${localStamp(c.expiresAt!, app.config.timezone)}）。还要继续就再说一声，或在 连接 → 飞书会话 里打开。`, urgency: "later" });
+    notify(app, { userId: c.userId, title: `不再关注「${c.name}」了`, body: `到了设定的时间（${localStamp(c.expiresAt!, app.config.timezone)}）。还要继续就再说一声，或在 连接 → 飞书会话 里打开。`, urgency: "later" });
   }
   return due.length;
 }
