@@ -1,13 +1,13 @@
 ---
-
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
 updated: 2026-12-06
 ---
+
 ## 2026-12-06：PostgreSQL 的 80 个 AFTER 触发器
 
-从 `scripts/sql-pg-triggers.ts` 与 `scripts/sql-pg-triggers.sql` 读起。同步列使用共用模板，其余函数集中在 SQL 源；`sql-pg-schema.ts` 输出单独的 `triggers.sql`，完整来源清单标明已实现或待做。安装顺序为兼容函数、基线、触发器；现有 SQLite 写入与迁移沿用原实现。逐组契约与派生表差分见 `docs/v2/sql-triggers-fts-plan.md`。
+从 `scripts/sql-pg-triggers.ts` 与 `scripts/sql-pg-triggers.sql` 读起：80 个 AFTER 行级触发器，同步列共用模板，其他函数集中维护 SQL 源。安装顺序为兼容函数、基线、触发器。`test/sql-pg-triggers.test.ts` 用 13 组 247 条夹具验主表/派生表、返回、回滚和递归；`scripts/sql-pg-trigger-audit.ts` 只在临时差分库记录实际执行及目标表。易变列改为契约比较，派生 identity 按自然键或事件次序对应；NULL 检索引用的主键差异单列。设计与逐列规则见 `docs/v2/sql-triggers-fts-plan.md`，前后范围与 SQL 判定见 `docs/v2/sql-pg-diff-report.md`。
 
 
 ## 2026-12-06：豆包云端的确认不再因插件改字作废；L3 开关放进设置页
