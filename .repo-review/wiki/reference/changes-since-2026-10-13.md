@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：豆包云端级别、模型负载和云端运行的网页
+
+- **云端级别**：`components/CloudLevelPanel.vue` 显示一个后端对一个人的生效级别（L0–L3）和最近一次探测（时间、身份来源、有效期、环境、Git 往返、原因），带“探测”“确认”；L2 及以上确认前用 `confirmDialog` 显示服务端 `confirmation` 原文（`lib/cloud-tools.ts` 的 `confirmCloudProbe`）。用在 设置 → 安全 → 云端后端调工具（`CloudToolsSettings`）、后端与模型的豆包一块（`DoubaoCloudPart`）和成员账号页（`MyCloudLevels`，走 `/api/me/cloud-tools`）。`cloudBackendStatus` 多返回一个 `name`，给看不了设置的成员显示后端名。
+- **任务类别与命令行**：豆包一块编辑档案的 `allowClasses`（“按级别默认”或自己选，默认时显示 `/api/ai/policy` 算好的类别）和 `cloudCommands` 开关，和这一块别的改动一样整份保存 `agents.profiles`；保存档案后重读 AI 规则。
+- **负载与软额度**：`components/QuotaLoad.vue`（`lib/quota-load.ts`）在后端额度下和成员自己的账号额度下显示“额度用完·仍可用”、各模型负载与读取时间，过期读数不显示数值；后端标题行加默认模型的负载徽标。
+- **云端运行**：`components/RunCloudInfo.vue`（`lib/run-cloud.ts`）在运行页和编码交办页显示 `output.cloudExecution` 的提示、`output.gitExchange` 的交换仓库状态和导回结果（保留时写原因和 `omem-cloud/<运行>`），以及 `cloudArtifacts` 的链接（只链 http/https）。
+- **演示数据**：`scripts/doc-screens.ts` 加了一轮在云端跑的运行和内置豆包档案的探测记录（本人 L2 生效、L3 等确认，小林 L2 等确认），`settings-cloud-tools` 的模拟数据换成带级别的新形状。回归在 `test/web-cloud-levels.test.ts`。
+
 ## 2026-12-06：豆包 L3 按角色和工作区授予 Git 权限
 
 - **只读阶段**：设计、编码前检查和评审只拿 clone/fetch 票，推送被拒绝。coder 或允许写入的编码角色才拿写票，连接提示按本轮角色的工具交结果。
