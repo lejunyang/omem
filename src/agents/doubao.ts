@@ -38,7 +38,9 @@ export const DOUBAO_SCOPES = [
   "doubao:project:write",
   "doubao:session:list",
 ];
-const REQUIRED = ["doubao:session:write", "doubao:session.event:write", "doubao:session.message.stream:read"];
+/** What a turn cannot run without; the rest of DOUBAO_SCOPES only some features use. */
+export const DOUBAO_REQUIRED = ["doubao:session:write", "doubao:session.event:write", "doubao:session.message.stream:read"];
+const REQUIRED = DOUBAO_REQUIRED;
 
 type FetchLike = typeof fetch;
 let fetchImpl: FetchLike = (...a) => fetch(...a);

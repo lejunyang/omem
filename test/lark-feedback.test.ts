@@ -4,6 +4,7 @@ import { reviewTask } from "../src/agents/profile-jobs.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { setupLarkBot } from "../src/channels/lark-bot.ts";
 import { summarizeCheck } from "../src/channels/lark-bot-check.ts";
+import { saveDoubaoToken } from "../src/agents/doubao.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { feedbackStats, markLarkSent, onLarkReaction, polarityOf, reactionEventsQuiet, recordLarkSent } from "../src/channels/lark-feedback.ts";
 import { checkLarkApp, eventKeys, LARK_BOT_ADDONS } from "../src/channels/lark-setup.ts";
@@ -178,6 +179,14 @@ describe("reaction feedback", () => {
     expect(s.members!.link).toMatch(/\/app\/cli_main\/auth\?q=.*calendar:calendar:read.*token_type=user/);
     // Another bot is not what people connect through.
     expect(summarizeCheck(app, "helper", "cli_helper", check).members).toBeUndefined();
+    // Doubao OpenAPI through any app: required and optional user scopes, one link for all, not authorized yet.
+    const doubao = summarizeCheck(app, "helper", "cli_helper", check).doubao!;
+    expect(doubao.missing).toContain("doubao:session:write");
+    expect(doubao.optional).toContain("doubao:model:read");
+    expect(doubao.link).toMatch(/\/app\/cli_helper\/auth\?q=.*doubao:session:write.*doubao:model:read.*token_type=user/);
+    expect(doubao.authorized).toBe(false);
+    saveDoubaoToken(app.home, { appId: "cli_helper", accessToken: "u", expiresAt: new Date(Date.now() + 3600_000).toISOString(), savedAt: "" });
+    expect(summarizeCheck(app, "helper", "cli_helper", check).doubao!.authorized).toBe(true);
 
     // Feishu does not list subscriptions: unknown, and the heuristic says whether events ever came.
     const unknown = summarizeCheck(app, "main", "cli_main", { missingScopes: [], events: null });
