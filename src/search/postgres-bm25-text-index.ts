@@ -1,10 +1,10 @@
 import type { Db } from "../core/db.ts";
-import { bm25Ddl, bm25Tables } from "./postgres-bm25-schema.ts";
+import { bm25Ddl, bm25Tables, bm25Shard } from "./postgres-bm25-schema.ts";
 import { all, one, run, exec, withinTx } from "../core/db.ts";
 import { postgresTextOwners, postgresTextRead, postgresTextMatches } from "./postgres-text-read.ts";
 import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextOwner, TextIndexBackend } from "./text-index.ts";
 
-/** Isolated BM25 experiment. No application/configuration path selects this backend. */
+/** Pure SQL BM25; each shard commits postings and statistics in the same transaction. */
 export class PostgresBm25TextIndex implements TextIndexBackend {
   readonly db: Db;
   readonly statistics: "maintained" | "computed";
@@ -14,11 +14,10 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
     if (!records.length) return;
     const t = bm25Tables[kind];
     withinTx(this.db, () => {
-      // Serialize the corpus counters with the postings, including standalone put/remove.
-      all(this.db, `select singleton from ${t}_stats where singleton=1 for update`);
+      this.lock(kind, records.map(record => record.id));
       for (const record of records) {
         this.erase(kind, record.id);
-        const id = kind === "chunk" ? Number(record.id) : record.id;
+        const id = kind === "chunk" ? Number(record.id) : record.id, shard = bm25Shard(String(id));
         const frequencies = new Map<string, [number, number]>();
         [record.titleTerms, record.bodyTerms].forEach((field, column) => {
           for (const word of field) {
@@ -34,27 +33,32 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
             const batch = rows.slice(offset, offset + 500);
             run(this.db, `insert into ${t}_terms(term,id,title_tf,body_tf) values ${batch.map(() => "(?,?,?,?)").join(",")}`, ...batch.flat());
           }
-          run(this.db, `insert into ${t}_df(term,documents) select term,1 from ${t}_terms where id=?
-            on conflict(term) do update set documents=${t}_df.documents+1`, id);
+          run(this.db, `insert into ${t}_df(term,shard,documents) select term,?,1 from ${t}_terms where id=?
+            on conflict(term,shard) do update set documents=${t}_df.documents+1`, shard, id);
         }
-        run(this.db, `update ${t}_stats set documents=documents+1,total_length=total_length+? where singleton=1`, record.titleTerms.length + record.bodyTerms.length);
+        run(this.db, `update ${t}_stats set documents=documents+1,total_length=total_length+? where shard=?`, record.titleTerms.length + record.bodyTerms.length, shard);
       }
     });
   }
+  private lock(kind: TextKind, ids: string[]) {
+    const shards = [...new Set(ids.map(id => bm25Shard(kind === "chunk" ? String(Number(id)) : id)))].sort((a,b)=>a-b);
+    // A stable lock order also handles batches spanning several shards without deadlocks.
+    all(this.db, `select shard from ${bm25Tables[kind]}_stats where shard in (${shards.map(() => "?").join(",")}) order by shard for update`, ...shards);
+  }
   private erase(kind: TextKind, key: string) {
-    const t = bm25Tables[kind], id = kind === "chunk" ? Number(key) : key;
+    const t = bm25Tables[kind], id = kind === "chunk" ? Number(key) : key, shard = bm25Shard(String(id));
     const old = one<{ title_length: number; body_length: number }>(this.db, `select title_length,body_length from ${t} where id=?`, id);
     if (!old) return;
-    run(this.db, `update ${t}_df set documents=documents-1 where term in (select term from ${t}_terms where id=?)`, id);
-    run(this.db, `delete from ${t}_df where documents=0 and term in (select term from ${t}_terms where id=?)`, id);
+    run(this.db, `update ${t}_df set documents=documents-1 where shard=? and term in (select term from ${t}_terms where id=?)`, shard, id);
+    run(this.db, `delete from ${t}_df where shard=? and documents=0 and term in (select term from ${t}_terms where id=?)`, shard, id);
     run(this.db, `delete from ${t}_terms where id=?`, id);
     run(this.db, `delete from ${t} where id=?`, id);
-    run(this.db, `update ${t}_stats set documents=documents-1,total_length=total_length-? where singleton=1`, old.title_length + old.body_length);
+    run(this.db, `update ${t}_stats set documents=documents-1,total_length=total_length-? where shard=?`, old.title_length + old.body_length, shard);
   }
   remove(kind: TextKind, ids: string[]) {
     if (!ids.length) return;
     withinTx(this.db, () => {
-      all(this.db, `select singleton from ${bm25Tables[kind]}_stats where singleton=1 for update`);
+      this.lock(kind, ids);
       for (const id of ids) this.erase(kind, id);
     });
   }
@@ -70,10 +74,10 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
     // FTS5 combines weighted field frequencies, but normalizes by the unweighted total length.
     // Its Robertson IDF floors ubiquitous terms at 1e-6; k1=1.2 and b=0.75 are fixed.
     const corpus = this.statistics === "maintained"
-      ? `select documents n,cast(total_length as double precision)/nullif(documents,0) avgdl from ${t}_stats where singleton=1`
+      ? `select cast(sum(documents) as bigint) n,cast(sum(total_length) as double precision)/nullif(sum(documents),0) avgdl from ${t}_stats`
       : `select count(*) n,cast(avg(title_length+body_length) as double precision) avgdl from ${t}`;
     const df = this.statistics === "maintained"
-      ? `select term,documents df from ${t}_df where term in (${placeholders})`
+      ? `select term,cast(sum(documents) as bigint) df from ${t}_df where term in (${placeholders}) group by term`
       : `select term,count(*) df from ${t}_terms where term in (${placeholders}) group by term`;
     const rows = all<TextData[K] & { text_score: number }>(this.db,
       `with corpus as (${corpus}), frequencies as (${df}),

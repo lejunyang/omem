@@ -164,7 +164,7 @@ try {
     selected=maintained;
     if ((result.vectorBuild as {pending:number}|undefined)?.pending===0) result.sqlVector=await evaluate("fusion",240,true);
     result.sqlWrites=await writes(maintained);
-    result.sqlStatsCheck=all(db,"select s.documents,s.total_length,(select count(*) from chunks_bm25) actual_documents,(select sum(title_length+body_length) from chunks_bm25) actual_length from chunks_bm25_stats s");
+    result.sqlStatsCheck=all(db,"select cast(sum(s.documents) as bigint) documents,cast(sum(s.total_length) as bigint) total_length,(select count(*) from chunks_bm25) actual_documents,(select sum(title_length+body_length) from chunks_bm25) actual_length from chunks_bm25_stats s");
     result.sqlPlan=all(db,"explain with q as (select id from chunks_bm25_terms where term in ('退款','订单')) select id from q group by id limit 240");
     save(); console.error("PG 16 ranking and SQL BM25 complete");
   });
