@@ -36,7 +36,11 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
         run(this.db, `insert into ${t}(id,space_id,title_length,body_length) values(?,?,?,?)`, id, record.spaceId, record.titleTerms.length, record.bodyTerms.length);
         if (frequencies.size) {
           const rows = [...frequencies].map(([term, tf]) => [term, id, ...tf]);
-          run(this.db, `insert into ${t}_terms(term,id,title_tf,body_tf) values ${rows.map(() => "(?,?,?,?)").join(",")}`, ...rows.flat());
+          // Bound protocol parameters and the number of cached INSERT shapes for long pages.
+          for (let offset = 0; offset < rows.length; offset += 500) {
+            const batch = rows.slice(offset, offset + 500);
+            run(this.db, `insert into ${t}_terms(term,id,title_tf,body_tf) values ${batch.map(() => "(?,?,?,?)").join(",")}`, ...batch.flat());
+          }
           run(this.db, `insert into ${t}_df(term,documents) select term,1 from ${t}_terms where id=?
             on conflict(term) do update set documents=${t}_df.documents+1`, id);
         }
@@ -130,14 +134,14 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
     // Its Robertson IDF floors ubiquitous terms at 1e-6; k1=1.2 and b=0.75 are fixed.
     const corpus = this.statistics === "maintained"
       ? `select documents n,cast(total_length as double precision)/nullif(documents,0) avgdl from ${t}_stats where singleton=1`
-      : `select count(*) n,avg(title_length+body_length) avgdl from ${t}`;
+      : `select count(*) n,cast(avg(title_length+body_length) as double precision) avgdl from ${t}`;
     const df = this.statistics === "maintained"
       ? `select term,documents df from ${t}_df where term in (${placeholders})`
       : `select term,count(*) df from ${t}_terms where term in (${placeholders}) group by term`;
     const rows = all<TextData[K] & { text_score: number }>(this.db,
       `with corpus as (${corpus}), frequencies as (${df}),
        matched as (select p.id, p.title_tf * cast(? as double precision) + p.body_tf * cast(? as double precision) tf,
-         case when c.n > 2*d.df then ln((c.n-d.df+0.5)/(d.df+0.5)) else 0.000001 end idf,
+         case when c.n > 2*d.df then ln((cast(c.n as double precision)-d.df+0.5)/(d.df+0.5)) else 0.000001 end idf,
          1.2*(0.25+0.75*(f.title_length+f.body_length)/nullif(c.avgdl,0)) norm
          from ${t}_terms p join frequencies d on d.term=p.term join ${t} f on f.id=p.id cross join corpus c),
        scores as (select id,cast(sum(idf*tf*2.2/(tf+norm)) as double precision) text_score from matched group by id)
