@@ -33,6 +33,8 @@ import { CHECK_STATE, checkRows, findingWhere, parsePatches, pointCount, pointQu
 import { progressText, stripAnsi, type CodeWorkDetail, type WorkAction } from "../lib/works";
 import { countLine } from "../lib/designs";
 import { plainLine } from "../lib/plain";
+import type { CloudArtifact } from "../lib/run-cloud";
+import RunCloudInfo from "./RunCloudInfo.vue";
 import { fmtTime, openCitation, relTime, state, statusLabel, toast } from "../store";
 import { useRoute, useRouter } from "vue-router";
 
@@ -56,7 +58,7 @@ type RunContextInfo = {
   conversation: { id: string; title: string; channel: string; topic: boolean; work: boolean; parentId: string | null; parentTitle: string | null; turns: { id: string; title: string; status: string; createdAt: string }[] } | null;
   parent: { id: string; kind: string; title: string; status: string } | null;
 };
-type Detail = { can?: { operate: boolean; edit: boolean; prompts?: boolean }; run: Run; events: RunEvent[]; children: Run[]; patches?: { space: string; patch: string }[]; context?: RunContextInfo };
+type Detail = { can?: { operate: boolean; edit: boolean; prompts?: boolean }; run: Run; events: RunEvent[]; children: Run[]; patches?: { space: string; patch: string }[]; context?: RunContextInfo; cloudArtifacts?: CloudArtifact[] };
 const work = ref<CodeWorkDetail | null>(null);
 const detail = ref<Detail | null>(null);
 const improvement = ref<Improvement | null>(null);
@@ -444,6 +446,9 @@ const ctx = computed(() => detail.value?.context ?? null);
       <!-- A round coding now: the owner's words for the coding Agent, and the review from now on. -->
       <CodeSteer v-if="canEdit && !branchReview && latest && busy" :run-id="run.id" :coding="typeof out.coderSummary !== 'string'" :notes="out.notes ?? []" :space="run.spaceId ?? undefined" :review="(run.input as { roundReview?: { tier?: string; split?: boolean } }).roundReview" :tasks="work.taskMode" @changed="load" />
 
+      <!-- This round ran in the cloud (Doubao L3): commands not approved here, the Git exchange and its import, what it made. -->
+      <RunCloudInfo class="cloud-here" :output="out as Record<string, unknown>" :artifacts="detail?.cloudArtifacts" />
+
       <nav class="tabs" role="tablist" aria-label="交办详情">
         <button v-for="t in tabs" :key="t.id" role="tab" :class="{ on: tab === t.id }" :aria-selected="tab === t.id" @click="tab = t.id">{{ t.label }}</button>
       </nav>
@@ -617,6 +622,7 @@ const ctx = computed(() => detail.value?.context ?? null);
 .design-wait { gap: 8px 10px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--accent-soft); }
 .design-wait .grow { flex: 1 1 14em; min-width: 0; }
 .flow-waiting-here { margin: 0 0 14px; }
+.cloud-here { margin: 0 0 12px; }
 .live-note { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
 .empty-tab .btn { margin-left: 8px; }
 .empty-tab { color: var(--muted); font-size: 13px; padding: 14px; border: 1px dashed var(--line-strong); border-radius: var(--radius); margin: 0; }
