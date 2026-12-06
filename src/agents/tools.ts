@@ -4510,9 +4510,9 @@ async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("..
     content = { card: applyCardMentions(content.card, known.filter((id) => !json.includes(`<at id=${id}>`)).map((id) => ({ userId: id, name: nameOf(id), email: null }))) };
   }
   // Someone the task needs in the chat (an approver, the person to confirm) can be brought in: say how.
-  const invitable = skipped.length && (!ctx.tools || ctx.tools.has("lark_invite")) && (ctx.userId ?? OWNER) === OWNER;
+  const invitable = skipped.length && (!ctx.tools || ctx.tools.has("lark_invite"));
   const skippedNote = skipped.length
-    ? `；已跳过不在目标群的 @ 对象：${[...new Set(skipped)].join("、")}。${invitable ? "只是知会的不用重试；要他们在群里参与（审批卡片、确认、回复）就用 lark_invite 把他们拉进这个群（本人在卡片上批准后执行），拉进来后再发。" : "无需重试或在群内说明。"}`
+    ? `；已跳过不在目标群的 @ 对象：${[...new Set(skipped)].join("、")}。${invitable ? "只是知会的不用重试；要他们在群里参与（审批卡片、确认、回复）就用 lark_invite 把他们拉进这个群（在卡片上批准后执行），拉进来后再发。" : "无需重试或在群内说明。"}`
     : "";
   // Posting into the chat this run is answering in a topic: stay inside that topic (files,
   // follow-ups) instead of landing at the top of the chat.
@@ -5098,7 +5098,7 @@ def({
     "以本人身份把人或机器人拉进本人所在的飞书群，一批群一次调用。people 每项是本人身份（lark-cli）下的 open_id（ou_…）、邮箱或姓名：重名时会列出候选，用 open_id 或邮箱指明，不要猜。" +
     "bots 每项是 self（omem 自己的机器人）、lark.bots 里的机器人 id、app_id（cli_…）或机器人名字；别的机器人要先在本人的某个群里见过才认得，不认识就传 bots_seen_in（它已经在的群）。" +
     "拉人时机器人在目标群里就由机器人拉，不在或拉不进的用本人身份拉。有人的调用都要本人批准（卡片发给本人，列出每个群和每个人，批准后一次全部执行），只有一处例外：和你说话的人这一轮亲口要你把人拉进你们正在说话的这个群，机器人直接拉，拉不进的再等本人批准。" +
-    "成员（不是本人）在对话里要你拉人（包括拉他自己进某个群）时也用它，同样等本人批准，不要让成员去找本人。只拉认得出的机器人默认直接执行（仅本人的运行），执行后在回复里告诉本人拉了谁进哪个群。" +
+    "成员（不是本人）在对话里要你拉人时也用它：要拉进的群都是 ta 自己在的群时，按 ta 的通讯录认人、卡片发给 ta 自己批准，机器人拉不进的用 ta 的身份拉；只拉认得出的机器人、ta 这一轮亲口要的直接执行。群里有 ta 不在的（比如要拉 ta 自己进本人的群）就等本人批准，不要让成员去找本人；两种群混在一起时分两次调用。只拉认得出的机器人默认直接执行，执行后在回复里告诉对方拉了谁进哪个群。" +
     `一次最多 ${INVITE_MAX_CHATS} 个群、合计 ${INVITE_MAX_MEMBERS} 个成员。`,
   write: true,
   schema: z.object({
@@ -5211,9 +5211,61 @@ async function memberInvite(ctx: ToolContext, a: InviteArgs) {
   if (empty.length) throw new HttpError(400, `这些群没有要拉的人或机器人：${empty.join("、")}`);
   const total = a.invites.reduce((n, i) => n + (i.people?.length ?? 0) + (i.bots?.length ?? 0), 0);
   if (total > INVITE_MAX_MEMBERS) throw new HttpError(400, `一次最多拉 ${INVITE_MAX_MEMBERS} 个成员（这次 ${total} 个）：分几次调用`);
-  // Groups and people are looked up, and added after the OK, as the owner: the card is the owner's
-  // and so are the groups (a member's own Feishu login, if any, is not what is being asked for).
+  // Groups the member is in themself: the bot acts for them as it does for the owner, with their own
+  // Feishu identity and their own OK (docs/v2/multi-user.md). Groups only the owner is in (“拉我进项目群”)
+  // stay the owner's: looked up, approved and added as the owner.
+  const inGroups = await memberInGroups(ctx, a.invites.map((i) => i.chat_id));
+  const mine = a.invites.filter((_, i) => inGroups[i]);
+  if (mine.length === a.invites.length) return asLarkUser(ctx.app, ctx.userId!, () => memberInviteAsMember(ctx, a), ctx.runId);
+  if (mine.length) throw new HttpError(400, `分两次调用：你在的群（${mine.map((i) => i.chat_id).join("、")}）由你自己批准，其余的群要等本人批准`);
   return asLarkUser(ctx.app, OWNER, () => memberInviteAsOwner(ctx, a), ctx.runId);
+}
+
+/** Whether the member is in each chat, by their own Feishu login; false when they have none or it cannot tell. */
+async function memberInGroups(ctx: ToolContext, chats: string[]): Promise<boolean[]> {
+  if (!canActOnLark(ctx.app, ctx.userId!)) return chats.map(() => false);
+  return asLarkUser(ctx.app, ctx.userId!, () =>
+    Promise.all(chats.map(async (id) => {
+      if (!/^oc_[\w-]+$/.test(id)) return false;
+      try {
+        const m = await (await import("../channels/lark-cli.ts")).larkCli(["api", "GET", `/open-apis/im/v1/chats/${id}/members/is_in_chat`, "--as", "user"], 60_000);
+        return (m?.data ?? m)?.is_in_chat === true;
+      } catch {
+        return false;
+      }
+    })), ctx.runId);
+}
+
+/**
+ * A member's invite into groups they are in, run as them: people looked up in their own directory, the
+ * card to them, the bot first and their own identity for the rest. Bots alone, asked for this turn, go
+ * straight in as for the owner.
+ */
+async function memberInviteAsMember(ctx: ToolContext, a: InviteArgs) {
+  const inv = await import("../channels/lark-invite.ts");
+  const requester = ctx.userId!;
+  let resolved = await inv.resolveInvites(ctx.app, a.invites, a.bots_seen_in ?? []);
+  const hasPeople = resolved.some((r) => r.people.length > 0);
+  const direct = (ctx.approved && ctx.approvedBy === requester) || (!hasPeople && !ctx.app.config.lark.invite.botApproval && ownTurn(ctx));
+  if (direct) {
+    const outcomes = await inv.runInvites(ctx.app, resolved, { runId: ctx.runId, approved: !!ctx.approved, bot: ctx.larkBot, requestedBy: requester, as: requester });
+    return inv.describeOutcomes(outcomes);
+  }
+  let prefix = "";
+  const here = await inviteHere(ctx, resolved);
+  if (typeof here === "string") return here;
+  if (here) {
+    prefix = `${here.text}\n`;
+    resolved = here.rest;
+  }
+  const normalized = normalizedInvites(resolved, a.reason);
+  const pending = one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'lark_invite' and status = 'pending' and args = ? order by created_at desc limit 1", requester, JSON.stringify(normalized));
+  if (pending) return `${prefix}同样的拉人请求正在等对方批准（${pending.id}），用 wait_answer 等结果，不要重复申请。`;
+  const question = inv.inviteQuestion(resolved, a.reason, "");
+  if (Buffer.byteLength(question) > 20_000) throw new HttpError(400, "这次的名单太长，审批卡片放不下：分几次调用");
+  const r = await held(ctx, "lark_invite", normalized, question);
+  if (r.isError) throw new HttpError(403, `${prefix}${r.text}`);
+  return `${prefix}${r.text}\n（卡片发给了提出的人自己：这些群 ta 都在，批准后用 ta 的身份拉。）`;
 }
 
 async function memberInviteAsOwner(ctx: ToolContext, a: InviteArgs) {
