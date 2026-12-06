@@ -165,7 +165,10 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     owner(req);
     defaultContext(app);
     const { kind } = parse(z.object({ kind: z.enum(["default", "place", "item", "situation"]).optional() }), req.query);
-    return listContexts(app, { kind }).filter(c => c.userId === OWNER).map((c) => view(app, c));
+    // A line's 关注 belongs to the item's person (channels/listen.ts): the owner's page lists those too, as
+    // it did before they were recorded that way — he reads the members' lines. Members get their own page
+    // with 成员的观察 (docs/v2/team-work.md 第 3 节).
+    return listContexts(app, { kind }).filter(c => c.userId === OWNER || c.kind === "item").map((c) => view(app, c));
   });
 
   server.get("/api/listen/:id", async (req) => {
