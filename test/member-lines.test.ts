@@ -247,7 +247,7 @@ describe("members' work lines", async () => {
     expect(today).not.toContain("下面能选的选了再提交");
   });
 
-  it("does not run the routine work on a member's line unless they turned it on and have their own AI account", async () => {
+  it("does not run the routine work on a member's line unless the owner turned it on and an allowed account source can take it", async () => {
     const line = item({ spaceId: "proj", kind: "line", title: "小王要每天看的线", userId: "xw" });
     saveContext(app, { kind: "item", itemId: line.id, name: line.title });
     const ownerLine = item({ spaceId: "proj", kind: "line", title: "本人要每天看的线" });
@@ -257,8 +257,11 @@ describe("members' work lines", async () => {
     expect(ran).toContain(ownerLine.id);
     expect(ran).not.toContain(line.id);
     expect(lineRoutine(app, "xw")).toMatchObject({ on: false, ready: false });
-    // Turned on, but no account of their own: still nothing, and the page says why.
-    expect((await call("xw", "/api/work/routine", { method: "PUT", json: { on: true } })).status).toBe(200);
+    // Only the owner turns it on (members.assist); a member may not, through either route.
+    expect((await call("xw", "/api/work/routine", { method: "PUT", json: { on: true } })).status).toBe(403);
+    expect((await call("xw", "/api/members/assist", { method: "PUT", json: { people: { xw: { routine: true } } } })).status).toBe(403);
+    // Turned on with only their own account allowed, but none logged in: still nothing, and the page says why.
+    expect((await call(null, "/api/members/assist", { method: "PUT", json: { people: { xw: { routine: true, uses: ["own"] } } } })).status).toBe(200);
     setSandboxSupportForTests({ ok: true } as never);
     ran = looks(await assistDue(app));
     expect(ran).not.toContain(line.id);
@@ -276,7 +279,7 @@ describe("members' work lines", async () => {
     const look = ids.map((id) => getRun(app, id)).find((r) => r.input.lineState === line.id)!;
     expect(look).toBeTruthy();
     expect((app.db.prepare("select user_id u from runs where id = ?").get(look.id) as { u: string }).u).toBe("xw");
-    expect(look.input.ownAccountOnly).toBe(true);
+    expect(look.input).toMatchObject({ routine: true, accountUses: ["own"] });
     // Someone else may not switch it for them; the owner may.
     expect((await call("yl", "/api/work/routine", { method: "PUT", json: { on: false, user: "xw" } })).status).toBe(403);
     expect((await call(null, "/api/work/routine", { method: "PUT", json: { on: false, user: "xw" } })).status).toBe(200);
@@ -284,5 +287,30 @@ describe("members' work lines", async () => {
     // Nor the wrap-up after it ends.
     expect(queueWrapUp(app, getItem(app, line.id))).toBeNull();
     expect(listRuns(app, { kind: "agent" }).filter((r) => r.input.lineState === line.id)).toHaveLength(1);
+  });
+
+  it("a member reads what the owner turned on for them and turns push or the daily card off; the owner's settings stay his", async () => {
+    // The owner's view: defaults, overrides, and each member's effective values.
+    expect((await call("xw", "/api/members/assist")).status).toBe(403);
+    expect((await call("xw", "/api/members/yl/assist")).status).toBe(403);
+    expect((await call(null, "/api/members/assist", { method: "PUT", json: { defaults: { push: true, today: true, todayAt: "08:30" }, people: { yl: { push: false } } } })).status).toBe(200);
+    const all = await get(null, "/api/members/assist");
+    expect(all.defaults).toMatchObject({ push: true, today: true, todayAt: "08:30", perDay: 12, uses: ["own", "shared"] });
+    expect(all.members.find((m: { id: string }) => m.id === "yl")).toMatchObject({ override: { push: false }, push: { on: false, locked: true } });
+    expect((await get(null, "/api/members/xw/assist")).effective).toMatchObject({ push: true, today: true });
+    expect((await call(null, "/api/members/assist", { method: "PUT", json: { defaults: { uses: ["own", "own"] } } })).status).toBe(400);
+    // The member's own page.
+    const mine = await get("xw", "/api/me/assist");
+    expect(mine).toMatchObject({ push: { on: true, locked: false }, today: { on: true, at: "08:30", lark: false } });
+    expect(mine.routine).toBeTruthy();
+    expect((await call("xw", "/api/me/assist", { method: "PUT", json: { push: false } })).status).toBe(200);
+    expect((await get("xw", "/api/me/assist")).push.on).toBe(false);
+    // Not the routine, the sources or the cap; and what the owner turned off for him stays off.
+    expect((await call("xw", "/api/me/assist", { method: "PUT", json: { routine: true } })).status).toBe(400);
+    expect((await call("yl", "/api/me/assist", { method: "PUT", json: { push: true } })).status).toBe(409);
+    expect((await call("yl", "/api/me/assist", { method: "PUT", json: { today: false } })).status).toBe(200);
+    expect((await get(null, "/api/members/yl/assist")).self).toEqual({ today: false });
+    // The owner has no such page of his own: his switches are in 设置 → 通知.
+    expect(await get(null, "/api/me/assist")).toEqual({ owner: true });
   });
 });

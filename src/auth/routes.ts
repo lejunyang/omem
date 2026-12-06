@@ -396,7 +396,9 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   // “今天” as it reads for the person, and the routine work on their own lines (items/member-routine.ts).
   "GET /api/work/today": "self",
   "GET /api/work/routine": "self",
-  "PUT /api/work/routine": "self",
+  "PUT /api/work/routine": "owner",
+  "GET /api/me/assist": "self",
+  "PUT /api/me/assist": "self",
   "GET /api/item-sync": g("connector.use"),
   "PUT /api/item-sync": g("connector.use"),
   "POST /api/item-sync/:id/pull": g("connector.use"),

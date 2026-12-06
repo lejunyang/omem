@@ -3,7 +3,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { HttpError, json, now } from "../core/util.ts";
 import { accessibleSpaces, canWrite, OWNER } from "../core/users.ts";
-import { mayRunRoutine } from "../items/member-routine.ts";
+import { mayRunRoutine, routineRunInput } from "../items/member-routine.ts";
 import { decideScene } from "../core/decision-log.ts";
 import { createRun, getRun, registerHandler, setRunOutput, type Run } from "../agents/runs.ts";
 import { answerAsk, cancelAsk, createAsk, registerAskHandler } from "../agents/asks.ts";
@@ -410,7 +410,7 @@ async function patrol(app: App, at: Date) {
     const remaining = followLimit(app, id, at);
     if (remaining.capped) continue;
     tx(app.db, () => {
-      const r = createRun(app, { kind: "item-follow", spaceId: item.spaceId, lane: itemFollowLane(id), userId: item.userId, title: `跟进「${item.title}」的新内容`, input: { itemId: id, turnContext: focus.context, batch, task, spaces, ...(item.userId !== OWNER ? { ownAccountOnly: true } : {}) } });
+      const r = createRun(app, { kind: "item-follow", spaceId: item.spaceId, lane: itemFollowLane(id), userId: item.userId, title: `跟进「${item.title}」的新内容`, input: { itemId: id, turnContext: focus.context, batch, task, spaces, ...routineRunInput(app, item.userId) } });
       signal(app, id, batch, "已排队，等提炼", r.id, at, remaining.extra ? { extra: true } : {});
     });
   }

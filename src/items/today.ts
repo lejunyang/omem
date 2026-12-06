@@ -2,7 +2,8 @@ import { situationToday, answerSituationToday, markSituationToday } from "../sit
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError, truncate, webLink, zonedParts } from "../core/util.ts";
-import { OWNER } from "../core/users.ts";
+import { larkOpenIdOf, listUsers, OWNER } from "../core/users.ts";
+import { assistOn, todayAtFor } from "../core/member-assist.ts";
 import { answerAsk, cancelAsk, createAsk, getAsk, registerAskHandler, reviseAsk, type Ask } from "../agents/asks.ts";
 import { applyProposal, rejectProposal } from "../agents/proposals.ts";
 import { defineMetric, getMetric } from "../data/metrics.ts";
@@ -276,7 +277,7 @@ export async function attachBrief(app: App, text: string, at = new Date()): Prom
 
 /** What a sent card offered counts as offered: the next card starts after it. */
 function markToday(app: App, built: Built, askId: string, at: Date, userId: string) {
-  markNextShown(app, at);
+  markNextShown(app, at, userId);
   setKv(app, `today_card_at:${userId}`, at.toISOString());
   if (built.context.digest) markDigestSent(app, userId, at);
   if (built.context.replayRan) setKv(app, "replay_digest_at", at.toISOString());
@@ -299,9 +300,37 @@ export async function todayDue(app: App, at = new Date()): Promise<Ask | null> {
   return sendToday(app, at, OWNER);
 }
 
-/** Heartbeat: 今天 at its time when on, else the next-step card of its own (lines.ts lineNextDue), as before. */
+/** Heartbeat: 今天 at its time when on, else the next-step card of its own (lines.ts lineNextDue), as before; then the members' own cards. */
 export async function morningDue(app: App, at = new Date()) {
-  return todayOn(app) ? todayDue(app, at) : lineNextDue(app, at);
+  const own = todayOn(app) ? await todayDue(app, at) : lineNextDue(app, at);
+  await memberTodayDue(app, at);
+  return own;
+}
+
+const minuteOf = (hhmm: string) => { const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm); return m ? Number(m[1]) * 60 + Number(m[2]) : 9 * 60 + 30; };
+
+/**
+ * Heartbeat: each member's own card (docs/v2/team-work.md 第 1 节) when the owner gives it to them and they
+ * keep it (`today` in core/member-assist.ts), at their time, once a day, to their private chat with the bot.
+ * Their steps that wait for their word, their own steps to do, what is due, their lines that moved; no brief,
+ * no reviews. Not bound to Feishu: nothing is sent, the work page reads it (GET /api/work/today).
+ */
+export async function memberTodayDue(app: App, at = new Date()): Promise<Ask[]> {
+  const local = zonedParts(at, app.config.timezone);
+  const minute = local.hour * 60 + local.minute;
+  const sent: Ask[] = [];
+  for (const u of listUsers(app)) {
+    if (u.id === OWNER || u.role === "owner" || u.kind !== "person" || u.disabledAt || u.status !== "active") continue;
+    if (!assistOn(app, u.id, "today") || !larkOpenIdOf(app, u.id)) continue;
+    const dayKey = `today_card_day:${u.id}`;
+    if (minute < minuteOf(todayAtFor(app, u.id)) || kv(app, dayKey) === local.date) continue;
+    setKv(app, dayKey, local.date);
+    try {
+      const ask = await sendToday(app, at, u.id);
+      if (ask) sent.push(ask);
+    } catch (e) { console.warn(`[omem] 成员 ${u.id} 的“今天”没发出去：${(e as Error).message}`); }
+  }
+  return sent;
 }
 
 /** Put the card together and send it now (todayDue at its time; the demo data). */

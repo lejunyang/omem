@@ -177,6 +177,11 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   // A work item's own 关注 from before it hung under a line goes into the line's (idempotent).
   const folded = listenItems.foldChildContexts(app);
   if (folded) console.log(`[omem] 把 ${folded} 个工作项的关注并进了上层`);
+  // The routine switch a member kept on their account page goes into the owner's 成员的助手 for them (core/member-assist.ts).
+  try {
+    const routine = (await import("./core/member-assist.ts")).moveLegacyRoutine(app);
+    if (routine) console.log(`[omem] 把 ${routine} 个成员的例行整理开关并进了 设置 → 成员 → 成员的助手`);
+  } catch (e) { console.warn(`[omem] 迁移成员的例行整理开关失败：${(e as Error).message}`); }
   // omem's own events (runs, reviews, questions, items, flow stages, plugin signals) as rule triggers.
   (await import("./rules/omem-events.ts")).attachOmemEvents(app);
   // A rule's run that failed or was cancelled gives the messages 有人找你 left to it back (mentions/rule-return.ts).
