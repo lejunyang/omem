@@ -595,6 +595,40 @@ export const pairingSchema = z.object({
     double: { ...s.double, enabled: preset === "custom" && s.double.enabled } };
 });
 
+/** Where a member's routine runs may take their AI from (items/member-routine.ts), tried in this order. */
+export const MEMBER_ACCOUNT_USES = ["own", "shared", "owner"] as const;
+const hhmm = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/);
+const memberAssistShape = {
+  /** The routine work on their own lines: the daily look, steps started by themselves, follow-ups, flow take-overs and checks, the wrap-up. */
+  routine: z.boolean(),
+  /** Whose AI those runs may use, in order: their own login, a shared backend (`agents.members.order` items with `use: shared`), the owner's login. */
+  uses: z.array(z.enum(MEMBER_ACCOUNT_USES)).min(1).max(3).refine((u) => new Set(u).size === u.length, "账号来源不能重复"),
+  /** At most this many such runs a day for the person. */
+  perDay: z.number().int().min(0).max(200),
+  /** Their own 关注 (stored now; phase 2 of docs/v2/team-work.md uses it). */
+  listen: z.boolean(),
+  /** Their own morning card (items/today.ts), at `todayAt` (null: the owner's `notify.today.at`). */
+  today: z.boolean(),
+  todayAt: hhmm.nullable(),
+  /** A notice with the review when a flow on one of their items ends (flows/review.ts). */
+  flowReview: z.boolean(),
+  /** Item notices the assistant starts by itself go to their Feishu (core/item-push.ts). */
+  push: z.boolean(),
+};
+export const memberAssistValues = z.object({
+  routine: memberAssistShape.routine.default(false),
+  uses: memberAssistShape.uses.default(["own", "shared"]),
+  perDay: memberAssistShape.perDay.default(12),
+  listen: memberAssistShape.listen.default(false),
+  today: memberAssistShape.today.default(false),
+  todayAt: memberAssistShape.todayAt.default(null),
+  flowReview: memberAssistShape.flowReview.default(false),
+  push: memberAssistShape.push.default(false),
+});
+export const memberAssistOverride = z.object(memberAssistShape).partial();
+export type MemberAssist = z.infer<typeof memberAssistValues>;
+export type MemberAssistOverride = z.infer<typeof memberAssistOverride>;
+
 export const configSchema = z.object({
   database: databaseSchema,
   web: z.object({ search: webSearchSchema.default(() => webSearchSchema.parse({})) }).default(() => ({ search: webSearchSchema.parse({}) })),
@@ -1692,12 +1726,25 @@ export const configSchema = z.object({
       today: z.object({ enabled: z.boolean().default(true), at: z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/).default("09:30") }).default({ enabled: true, at: "09:30" }),
       /**
        * Item notices the assistant starts by itself (整理, the patrol, an item's follow-up and wrap-up,
-       * flows, the item digest; core/item-push.ts): pushed to whose Feishu. The owner's own switch, the
-       * members' default and one per member (`people`, by user id). Off: kept on the web list only. Owner only.
+       * flows, the item digest; core/item-push.ts): whether they reach the owner's own Feishu. Off: kept on
+       * the web list only. The members' switch is `members.assist` (`push`); a file from before keeps its
+       * `members` / `people` there (moveOldSettings). Owner only.
        */
-      itemPush: z.object({ owner: z.boolean().default(true), members: z.boolean().default(false), people: z.record(z.string(), z.boolean()).default(() => ({})) }).default(() => ({ owner: true, members: false, people: {} })),
+      itemPush: z.object({ owner: z.boolean().default(true) }).default(() => ({ owner: true })),
     })
-    .default(() => ({ outlets: {}, outletAskGrants: {}, onlyUnread: true, learnFromReactions: true, firstNudgeDelayMinutes: 30, quietStart: 22, quietEnd: 9, laterTimes: ["09:30", "13:30", "18:30"], today: { enabled: true, at: "09:30" }, itemPush: { owner: true, members: false, people: {} } })),
+    .default(() => ({ outlets: {}, outletAskGrants: {}, onlyUnread: true, learnFromReactions: true, firstNudgeDelayMinutes: 30, quietStart: 22, quietEnd: 9, laterTimes: ["09:30", "13:30", "18:30"], today: { enabled: true, at: "09:30" }, itemPush: { owner: true } })),
+  /**
+   * What the owner turns on for the members' assistants (docs/v2/team-work.md 第 1、2 节, core/member-assist.ts):
+   * a default for every member and an override per member (`people`, by user id; a key left out follows the
+   * default). Owner only. A member may turn `push` and `today` off (or back on) for themselves in their own
+   * settings, except where the owner's override for them says off.
+   */
+  members: z.object({
+    assist: z.object({
+      defaults: memberAssistValues.default(() => memberAssistValues.parse({})),
+      people: z.record(z.string().min(1).max(100), memberAssistOverride).default(() => ({})),
+    }).default(() => ({ defaults: memberAssistValues.parse({}), people: {} })),
+  }).default(() => ({ assist: { defaults: memberAssistValues.parse({}), people: {} } })),
   /**
    * MCP servers the owner set up for agents (Agent 页 → MCP, agents/mcp-servers.ts): a command to
    * start (stdio) or a URL (HTTP). An Agent 档案 names the ones it uses (`mcpServers`), a built-in
@@ -1983,6 +2030,7 @@ export function moveOldSettings(raw: Record<string, any>) {
   // (and a missing `candidates` group) reads them where they are (agents/ai-policy.ts groupItems), so
   // the settings page that still edits them keeps working. Saving groups (PUT /api/ai/groups) moves them.
   moveRetiredRoles(raw);
+  moveItemPush(raw);
   const old = raw?.lark?.mentions;
   if (!old || typeof old !== "object") return raw;
   delete raw.lark.mentions;
@@ -1990,6 +2038,30 @@ export function moveOldSettings(raw: Record<string, any>) {
     const { reply, ...rest } = old;
     raw.mentions = { ...rest, ...(reply ? { reply: { lark: reply } } : {}) };
   }
+  return raw;
+}
+
+/**
+ * The members' push switch was `notify.itemPush.members` (their default) and `.people` (one per member)
+ * until 2026-12-06; it is `push` in `members.assist` now (docs/v2/team-work.md 第 2 节). Carried over as it
+ * was: what is already set there wins; the old keys go either way. In place.
+ */
+export function moveItemPush(raw: Record<string, any>) {
+  const old = raw?.notify?.itemPush;
+  if (!old || typeof old !== "object" || (!("members" in old) && !("people" in old))) return raw;
+  const assist = ((raw.members ??= {}).assist ??= {});
+  const defaults = (assist.defaults ??= {});
+  if (typeof old.members === "boolean" && defaults.push === undefined) defaults.push = old.members;
+  if (old.people && typeof old.people === "object") {
+    const people = (assist.people ??= {});
+    for (const [id, on] of Object.entries(old.people)) {
+      if (typeof on !== "boolean") continue;
+      const p = (people[id] ??= {});
+      if (p.push === undefined) p.push = on;
+    }
+  }
+  delete old.members;
+  delete old.people;
   return raw;
 }
 

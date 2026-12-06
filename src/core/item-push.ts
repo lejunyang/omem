@@ -1,18 +1,20 @@
 import type { App } from "./app.ts";
 import { one } from "./db.ts";
-import { OWNER } from "./users.ts";
+import { assistOn } from "./member-assist.ts";
 
 /**
- * Whether the item notices the assistant starts by itself reach a person's Feishu (`notify.itemPush`,
- * the owner's setting: one switch for the owner, a default for members and a switch per member).
- * Off, they stay on the web list and the item's timeline without a push and without counting as
- * unread (like `silent`); the items, findings and memories are made as before.
+ * Whether the item notices the assistant starts by itself reach a person's Feishu. The owner's own switch
+ * is `notify.itemPush.owner`; a member's is “推到飞书” of what the owner gives them (`members.assist`,
+ * core/member-assist.ts), which the member may turn off for themselves. Off, they stay on the web list and
+ * the item's timeline without a push and without counting as unread (like `silent`); the items, findings
+ * and memories are made as before.
  *
  * Which notices: the ones background work on items sends on its own — 整理新材料, the patrol, an item's
  * follow-up and wrap-up, the deadline check, flows (their runs, and the host's notices about an item
- * outside any run, such as a flow's stage card or an item that changed) and the daily item digest. Not:
- * anything a conversation, a rule, a delegation or 有人找你 sends, questions and approval cards (`askId`),
- * or a reminder at the time the person set (`scheduled`).
+ * outside any run, such as a flow's stage card or an item that changed), a line's next step done (its runs
+ * go on the lane `line-next:<line>`) and the daily item digest. Not: anything a conversation, a rule, a
+ * delegation or 有人找你 sends, questions and approval cards (`askId`), or a reminder at the time the person
+ * set (`scheduled`).
  */
 const ITEM_KINDS = new Set(["ingest", "heartbeat", "item-follow", "item-settle", "item-deadline-check", "flow-reconcile", "flow-blocker-check", "flow-review", "flow-stage", "flow-runner", "work-state"]);
 
@@ -23,18 +25,15 @@ export function assistantItemNotice(app: App, n: Omit<ItemPushInput, "userId">):
   if (n.askId || n.scheduled) return false;
   if (n.digest) return true;
   if (n.runId) {
-    const kind = one<{ kind: string }>(app.db, "select kind from runs where id = ?", n.runId)?.kind;
-    if (kind) return ITEM_KINDS.has(kind);
+    const r = one<{ kind: string; lane: string | null }>(app.db, "select kind, lane from runs where id = ?", n.runId);
+    if (r?.lane?.startsWith("line-next:")) return true;
+    if (r?.kind) return ITEM_KINDS.has(r.kind);
   }
   return n.entity === "item";
 }
 
-/** The person gets these pushed (the owner unless turned off; a member only when the owner turned it on). */
-export function itemPushOn(app: App, userId: string): boolean {
-  const s = app.config.notify.itemPush;
-  if (userId === OWNER) return s.owner;
-  return s.people[userId] ?? s.members;
-}
+/** The person gets these pushed (the owner unless turned off; a member only when the owner gives it and they keep it). */
+export const itemPushOn = (app: App, userId: string): boolean => assistOn(app, userId, "push");
 
 /** Why this notification is kept off the person's Feishu, or null when it goes out as usual. */
 export function itemPushMuted(app: App, n: ItemPushInput): string | null {
