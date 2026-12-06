@@ -104,6 +104,8 @@
 
 采用触发器的各组均需三方言契约夹具。PostgreSQL 使用行级 PL/pgSQL，MySQL 使用对应 OLD/NEW 与 JSON 展开。`BEFORE` 改写 NEW 能减少同表二次 UPDATE，但会改变 `RETURNING` 可见值：SQLite 的 AFTER 触发器效果不在当前 RETURNING 行里。第一期保持 AFTER 时机，避免改变返回约定；后续另行比较后再简化。
 
+触发器递归要独立验收：SQLite当前的recursive_triggers开关决定同一触发器能否再次进入，PG/MySQL不能默认按同一种方式执行。同毫秒的同步时间更新必须终止；只跳过当前触发器对当前行的内部再入，保留其他触发器和其他行的正常级联。不能单凭触发深度屏蔽所有嵌套写。
+
 ## 全文检索的四个索引
 
 | 表 | 索引内容与写入点 | 查询点 | FTS5 用法 |
