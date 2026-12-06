@@ -2480,6 +2480,13 @@ if (serveOnly) {
   const fl = await fastLane();
   await seedFindings();
   const citeThread = seedCiteAnswers();
+  // A stage handed to 小林 on the owner's item (src/flows/people.ts): 等 小林 for the owner, 交给你 for him.
+  const handed = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title: "订单导出上线", detail: "导出金额口径和财务对齐后上线。" }, "user");
+  await startFlow(app, handed.id, { name: "导出上线", stages: [
+    { id: "check", name: "对账口径", note: "和财务对一遍导出金额的口径，结论记在事项里。", by: { person: xiaolin.id }, fixed: false },
+    { id: "ship", name: "上线", note: "发布导出功能。", by: "owner", gate: { person: xiaolin.id }, fixed: false },
+  ] }, { actor: "owner", userId: "owner" });
+  console.log(`交给小林的阶段：本人看 ${url}/#/items/${handed.id}/flow，小林看 ${url}/?token=${xiaolinToken}#/items/${handed.id}/flow`);
   console.log(`引用锚（回答和事项时间线引用的段落后来变了）：回答 ${url}/#/ask/${citeThread}、事项 ${url}/#/items/${item.id}`);
   console.log(`整理结果与画像：群 ${url}/#/sources/${chat}、测试群 ${url}/#/sources/${qaChat}、工作线 ${url}/#/work/${refundLine.id}?tab=findings、事项 ${url}/#/items/${negDefect.id}、人物卡 ${url}/#/wiki/personal/people/${encodeURIComponent("小王-xiaowang")}`);
   console.log(`快速通道：${url}/#/rules/probes；${url}/#/rules?id=${FAST_RULE}；帮你回复 ${url}/#/runs/${fl?.lookRun}；持续跟进 ${url}/#/rules?id=situation:${DRILL}&tab=rounds、事项 ${url}/#/items/${fl?.drillItem}`);

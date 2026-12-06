@@ -11,7 +11,7 @@ import { addItemEvent, getItem, isClosed, upsertItem, type Item } from "../items
 import { prepareMaterials, materialsBrief } from "../items/materials.ts";
 import { findReq } from "../items/requirements.ts";
 import { itemContext } from "../channels/listen.ts";
-import { itemFlow, itemStages, type ItemFlow } from "./store.ts";
+import { held, itemFlow, itemStages, type ItemFlow } from "./store.ts";
 import { sourceReadable, sourceVisible } from "../auth/visibility.ts";
 import { itemFollowLane } from "./reconcile.ts";
 import { recordChange } from "../items/changes.ts";
@@ -518,7 +518,9 @@ function askGroup(app: App, r: Run, rows: ChangeRow[]) {
   const id = String(r.input.itemId), item = getItem(app, id), flow = followAnchor(app, id)?.flow;
   const stages = flow ? itemStages(app, id) : [], definitions = flow?.definition.stages ?? [];
   const states: Record<string, string> = { doing: "进行中", done: "已完成", pending: "未开始", blocked: "卡住", gated: "等本人确认", stale: "待复核", skipped: "已跳过" };
-  const impact = (ids: string[]) => ids.map((id) => `${definitions.find((s) => s.id === id)?.name ?? id}（${states[stages.find((s) => s.id === id)?.state ?? "pending"]}）`).join("、");
+  // A start handed to a person waits on them (flows/people.ts), not on the owner.
+  const word = (s?: (typeof stages)[number]) => s?.state === "gated" && held(s) ? `等${s.waitingOn}确认` : states[s?.state ?? "pending"];
+  const impact = (ids: string[]) => ids.map((id) => `${definitions.find((s) => s.id === id)?.name ?? id}（${word(stages.find((s) => s.id === id))}）`).join("、");
   const group = rows.map(r => viewChange(app, r));
   const ask = createAsk(app, { runId: r.id, userId: item.userId, allowText: false,
     question: `「${item.title}」有新变化：\n\n${group.map((c) => [`**${HEADS[c.type] ?? "有变化"}：${c.summary}**`, c.detail ?? "", `- 影响：${impact(c.stages)}`, `- 原话：${c.refs.map((r, i) => `[${i + 1}](${r})`).join(" ")}`].filter(Boolean).join("\n")).join("\n\n")}`,
