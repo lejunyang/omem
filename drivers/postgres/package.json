@@ -1,0 +1,11 @@
+{
+  "name": "omem-postgres-driver",
+  "version": "1.0.0",
+  "private": true,
+  "description": "On-demand PostgreSQL transport dependencies",
+  "dependencies": {
+    "pg": "8.23.1",
+    "synckit": "0.12.3",
+    "pg-cursor": "2.22.1"
+  }
+}

@@ -141,6 +141,18 @@
 3. `test/sql-dynamic-coverage.test.ts` 直接调用当前 itemRuns，覆盖无关联材料、共享、会话和群聊材料，重复范围只返回一行且 item 优先。合并前的 3 个旧完整 SQL 退出当前录制检查；源 SQL 改前改后等价测试继续通过。
 4. 类型检查、指定 SQL/入口测试及共同回归通过；完整命令和批次结果见 sql-pg-diff-report.md“验收记录”。初始三类测试缺口精确数未重建，当前所有未覆盖点的原因保留在 sql-pg-uncovered.md。写差分、同步驱动代价与 MySQL 独立检查见 external-services.md。
 
+## PostgreSQL 驱动第一期：可选依赖（2026-12-06）
+
+1. `npx vitest run test/sql-driver-dependencies.test.ts --maxWorkers=2`：缺包、直接/传递版本不符、清单/锁摘要变化、osdk/npm 两条命令、失败保留旧安装、原生产物拒绝、配置/密钥解析通过。检测不联网。
+   密钥读取回归：POSIX 下创建 `0644` 文件应报错并提示 `chmod 600 secrets/postgres.json`，改为 `0600` 后返回密码。目录、符号链接（含悬空链接）应拒绝，错误不含密码或连接串；环境变量优先，文件权限过宽或路径是目录时仍使用环境变量。Windows 不检查 POSIX mode；目录用例照常运行，mode 和需要创建符号链接的用例按平台跳过。
+2. 根 `package.json` 三类依赖和 `pnpm-lock.yaml` 不含 pg、synckit、pg-cursor；`npm pack --dry-run` 包含独立清单和锁。没有可选依赖时，源代码及构建产物仍能加载。
+3. 安装只在数据目录运行，包脚本不执行；osdk 使用独立目录的源配置，失败退回 npm。`installed.json` 记录清单/锁摘要，应用升级后发现变化。
+4. `npx vitest run test/sql-driver.test.ts --maxWorkers=2`：值转换、错误分类（EPIPE/ETIMEDOUT 不冒充 SQLSTATE）、参数槽（含命名/匿名混用）、插入历史、隐藏列、游标批次、COMMIT 回滚响应、失败回滚保留原异常通过。
+5. 设置 `OMEM_SQL_DRIVER_DIR` 为已安装的临时目录，再跑 `npx vitest run test/sql-driver-postgres.test.ts --maxWorkers=2`。起新实例并安装基线，覆盖各类参数、10,000 行 all/iterate、提前结束、9 MiB 单行二进制、四类约束、提交/回滚/失败事务/明确保存点、服务端与主线程期限、杀会话/线程异常退出/重连、零行描述与取消；提交中断线为 unknown-result，保留原 SQLSTATE。服务器明确拒绝提交时保留已知错误，连接可继续查询。25 条应用代表语句在同数据 SQLite/PG 严格比较。
+6. 找不到 PostgreSQL 工具或临时驱动时，真实库测试跳过并打印原因。Windows 的 Unix socket 夹具与 root 下 initdb 跳过；纯测试照常跑。
+7. `npx vitest run test/sql-driver-setup.test.ts --maxWorkers=2`：SQLite 选择不检查/安装驱动；PostgreSQL 缺包照常打开 SQLite、记事故并进入服务状态；非交互 `--check` 不安装、不保存配置。`omem setup database --backend postgres --install-driver --check` 明确提示开发状态，检查版本、正式基线表和兼容函数。
+8. `node scripts/bench-sql-driver.ts` 在临时实例量缓存命中/未命中的小查询及 10,000 行 all/iterate，报告实际分位数。结束后测试/实验实例和安装目录消失；`npm pack --dry-run` 有清单、锁及构建后的检测清单，无 node_modules/实验文件。
+
 ## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
 
 1. `node scripts/sql-pg-schema.ts` 生成 `schema/postgres/baseline.sql`、`compat.sql`、`deferred.json`；从完整迁移后的 SQLite 元数据读取，不重放 PostgreSQL 历史迁移。

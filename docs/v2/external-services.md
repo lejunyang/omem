@@ -45,7 +45,7 @@ omem 现在几乎所有东西都在本机的数据目录里：一个 SQLite 文�
 | 3 表结构（PostgreSQL 基线已交付） | 从现有库生成 PostgreSQL 和 MySQL 的基线建表脚本；以后的迁移各家各出一份脚本。服务启动时只核对版本，不自己改表；变更用单独的命令导出脚本或执行，方便走评审 | SQLite 版照旧启动时自己迁移 |
 | 4 检索 | 全文检索收成一个 `TextIndex` 接口：SQLite 用 FTS5，PostgreSQL 用 `tsvector`（吃切好的词），MySQL 用 `FULLTEXT`，也可以接外部的搜索服务。向量走已有的 `VectorIndex`：pgvector、外部向量库或插件 | 排序分数各家算法不同，融合用的是名次不是分数，影响小；要在评测题上核对 |
 | 5 触发器 | 80 个最终触发器按不变量分组。第五轮列出应用写点和三种迁法，推荐多数分组保留各方言触发器；页面时间可在写入口收拢后移到应用 | 待定方案见 `sql-triggers-fts-plan.md`，现有 SQLite 触发器继续使用 |
-| 6 驱动 | PostgreSQL、MySQL 各一个驱动。**先做成同步的**：查询在一个工作线程里发，主线程等结果。每次查询多等一次网络往返（同机房通常不到一毫秒），所有请求仍像现在一样排着队执行 | 这一步做完就能在托管库上跑通全部测试。上限和现在一样：一个连接、一条线程，够一个团队用 |
+| 6 驱动（PostgreSQL 第一期已实现） | pg + synckit 常驻线程/单连接传输与同步门面，pg-cursor 每批 256 行；依赖只在选择 PostgreSQL 后安装。值/参数/错误、列描述、事务状态及期限/断线已验证。服务入口仍使用 SQLite | 还差写契约对齐、初始化/版本/升级与入口接入；再用现有测试在 PG 跑。同步网络等待占住主线程，容量按真实查询数与 RTT 评估 |
 | 7 异步化 | 按热点把模块改成真正的异步加连接池：先是检索和运行事件这类读多写多的，再是其余。每改一个模块，同时把它依赖“不会被插队”的地方换成显式的事务或锁 | 不急，量出瓶颈再做；这一步才是“以月计”的那部分，但可以无限期地一块一块来 |
 
 **由插件提供驱动**：驱动是一个很小的接口（方言名、执行一条语句、开事务、关连接）。内置 SQLite、PostgreSQL、MySQL 三个；另留一个插件位，企业内部要走自己的鉴权、代理或密钥服务取连接的，写在私有插件里，不进这个仓库。因为它拿到的是全部数据，只允许本人信任过、在宿主进程里运行的插件提供。
@@ -399,7 +399,19 @@ PG 16.16 的参考通道在 `scripts/sql-pg-diff.ts` 用内部 RETURNING 与 `xm
 
 ### 同步驱动怎么选（2026-12-06 实测）
 
-推荐 `pg + synckit`：异步驱动在常驻工作线程里执行，主线程同步等待。`pg-cursor` 分批读，保留现有 `tx()` 回调和单连接串行关系。包均为 MIT、纯 JavaScript，无原生编译；这轮只调查和临时测量，仓库依赖没有增加。
+已选定 `pg + synckit`，分批读用 `pg-cursor`。三个包只在选择 PostgreSQL 后安装，根应用及 pnpm workspace 不依赖它们。服务仍只使用 SQLite，PostgreSQL 还在开发。
+
+驱动清单和公开源锁在 `drivers/postgres/`，固定 `pg@8.23.1`、`synckit@0.12.3`、`pg-cursor@2.22.1`。2026-12-06 核对 npm 元数据，这些仍为最新版；该锁的公开源 `npm audit` 返回 0 条公告。依赖安装到数据目录的 `drivers/postgres/`，应用包仅发布清单和锁。纯检查比较所有直接/传递包的版本及安装摘要，不联网。入口见 `src/core/sql-driver/dependencies.ts`。
+
+数据库选择是 `config.json` 的 `database.backend`，默认 `sqlite`；`OMEM_DATABASE_BACKEND` 可覆盖为 `postgres`。连接选项在 `database.postgres`，连接串不允许带密码。密码由 `database.postgres.passwordEnv`（默认 `OMEM_POSTGRES_PASSWORD`）或权限为 `0600` 的 `secrets/postgres.json` 提供；环境变量优先。`OMEM_POSTGRES_URL` 可提供整个保密连接串，不写回配置。TLS 与连接串 TLS 参数混用会报配置错误，避免 URL 覆盖证书校验。
+
+密钥文件读取前校验普通文件，拒绝目录和符号链接。POSIX 下若 `(mode & 0o077) !== 0`，报错并提示 `chmod 600 secrets/postgres.json`；错误不包含密码和连接串。Windows 仅跳过 mode 位判断。密码环境变量已提供时不读取文件，保存权限仍为 `0600`。
+
+有 osdk 时，在独立安装目录运行 `osdk exec --no-deps -- npm ci --omit=dev --ignore-scripts --no-audit --no-fund`。它使用该目录适用的 osdk npm 源/镜像，不改应用的 `osdk.toml`。本轮实际运行成功；无 osdk 或这条命令失败时退回 `npm ci --omit=dev --ignore-scripts --no-audit --no-fund`。安装先写入暂存目录，核对版本和原生产物后替换旧目录；失败保留旧安装。摘要涵盖清单和锁，升级后可识别版本漂移。
+
+同步门面与工作线程传输在 `src/core/sql-driver/`。直接 JSON 标量投影使用现有 `json_value` 通道；`json_each` 的直接输出使用 type/fullkey/path 元数据，普通 text 不猜类型。INSERT 的内部 RETURNING 列隐藏，冲突更新/忽略沿用连接的插入历史。`MetadataProvider` 留出 SQL、rowid/插入标记和输出类型的接口，等待写契约分支统一 REPLACE、identity 与事务失败恢复。细节、类型未覆盖项和插件模块位置见 [PostgreSQL 驱动第一期](postgres-driver.md)。
+
+开发中的 `omem setup database` 提供交互配置，安装前显示版本、目录、源并确认；脚本用 `--backend postgres --install-driver --check`。`--check` 缺包时只报告；依赖齐全时读取版本并检查基线表/兼容函数。升级只对 PostgreSQL 选择检测重装；启动不安装，缺包记事故并进入服务状态提醒，SQLite 服务照常打开。
 
 | 候选 | 小查询 p50 / p95（ms） | 安装与维护 | 取舍 |
 | --- | ---: | --- | --- |
@@ -413,7 +425,7 @@ PG 16.16 的参考通道在 `scripts/sql-pg-diff.ts` 用内部 RETURNING 与 `xm
 
 前三条 pg 路线和原生路线各预热 100 次，再交错跑三批、共 3,000 次带变化参数的小查询。psql、Postgres.js 独立补测，sync-rpc 为 100 次。Unix socket 数据不含 TLS、连接代理和远端 RTT；方法、包版本、原始资料及结果边界见 [驱动选型与实测](sql-driver-comparison.md)。
 
-10,000 行、约 1.33 MiB 的结果，直接 pg 的 p50 为 6.29 ms，synckit 为 11.04 ms。`iterate()` 每批缓冲 256 行，提前结束关闭 portal；`all()` 保留完整结果。大结果复制和远端往返比小查询的线程通知更影响延迟。
+10,000 行、约 1.33 MiB 的结果，原型直接 pg 的 p50 为 6.29 ms，synckit 为 11.04 ms。第一期门面的 all 为 11.77 ms，完整 iterate 为 16.39 ms；小查询缓存命中/未命中为 0.0678/0.2826 ms，各 3,000 次。对照方法和 p95 见 [驱动实测](sql-driver-comparison.md)。`iterate()` 每批缓冲 256 行，提前结束关闭 portal；`all()` 保留完整结果。
 
 | 接入边界 | 推荐方案的做法 |
 | --- | --- |
