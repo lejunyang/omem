@@ -5,6 +5,17 @@ kind: reference
 updated: 2026-12-07
 ---
 
+## 2026-12-07：团队协作第 2 期，成员能盯自己的群；同一个群只分诊一次
+
+- **一项能力，一处设置**：能力目录加了 `listen.own`（“观察自己的群”），它不进任何预设，读写的就是 `members.assist` 的 `listen`（第 1 期那张“成员的助手”卡）：能力表上改它等于改那张卡，两处永远一致，`member_capability_overrides` 里的同名覆盖忽略；和 `settings.members.edit` 一样只有本人能给（`src/auth/capabilities.ts` 的 `LISTEN_OWN`、`src/auth/member-management.ts`）。
+- **成员自己的关注页**：侧边栏多出“关注”（`web/src/views/Listens.vue`，按能力显示），他能建、改、停、删自己的“地方”关注。能选的群是他自己采集到 omem 的群，加机器人也在、他也在的群（`GET /api/listen/chats`，按飞书最近一次列出的群成员；私聊不行）。不开持续跟进、Agent 档案、直接回群、进会，空间只能选他读得到的（`src/channels/listen-member.ts`、`listen-http.ts` 的 `memberInput`）。
+- **关注接口改成按人**：`GET /api/listen`、`GET|POST|PUT|DELETE /api/listen/:id`、`PUT /api/cases/:id` 的路由权限从 `owner` 换成 `self`，处理函数判断谁的：本人看自己的（事情型仍含成员线的），成员只看得到自己的（别人的 404）。本人另有只读的 `GET /api/members/:id/listen`（设置 → 成员 的详情里列出他的关注、状态、群和最近一次没跑的原因，`web/src/components/MembersSettings.vue`）；`POST /api/listen/:id/start`、`/coach`、`/learn` 仍只给本人，且拒绝成员的关注。
+- **以他的身份跑**：消息按 `receive(userId)` 进他的会话，运行带第 1 期的 `routine` 和 `accountUses`，用他能读的空间和本人给他的账号来源顺序，算进他每天的上限；不能跑的原因（没有能用的账号、到上限、已经不在那个群里）记在 kv 的 `listen_skip:<userId>`，他的关注页和 设置 → 成员 都显示。提醒只给他、受他的推送开关管（`assistantItemNotice` 把带 `routine` 的运行也算成助手自己发起的）。
+- **回群里只出草稿**：`larkScopeOf` 对成员的关注一律 `draft`，宿主只给这一轮放 `lark_send` 和 `track_problem`（`LarkAccess.ownWatch` + `callTool` 的 `OWN_WATCH_TOOLS` 例外），`lark_send` 变成私聊给他的草稿卡，他点发送后由机器人发出；不新增以成员身份发消息的路径。提示词里“本人”换成他的名字，节奏那一条改成由他在页面上调（`set_chat_watch` 仍是本人的工具）。
+- **同一个群只分诊一次**：一个群上的关注属于几个人时，这批消息仍存进每个人的会话，但只排一轮联合分诊（运行类型 `listen-triage`、角色 `roles/listen-triage.md`、交结果的工具 `listen_triage`、通道 `listen-triage:<群>`，`src/channels/listen-triage.ts`）：只给它每个关注的目的、说明和这批消息，判断哪几个关注接、各接哪几条，然后只在该接的会话里开一轮。没选上的留一条“分诊跳过”，选上的打 `triaged`、处理那一轮不再预筛。谁来跑：团队空间的关注优先，其次本人，再按成员顺序。@ 了某个关注的人、“每批都看”、分诊失败或没交结果都由宿主兜底照常处理；一个人的关注独占这个群时不走分诊。
+- **成员采集进来的消息也进关注**：`lark-member-capture.ts` 读到群里的新消息时按本人采集的做法交给读这个群的关注，`handled_messages` 仍是一条消息只处理一次。
+- 测试 `test/listen-member.test.ts`；界面和文档：`web/src/views/Listens.vue`（新）、`ListenDetail.vue` 的只读视图、`site/features/lark-groups.md` 第 2 节末尾两小节。方案和与方案的出入见 `docs/v2/team-work.md` 的“第 2 期实现记录”。
+
 ## 2026-12-07：消息快捷操作可以回在原来的群里；运行页筛选显示接入点的模型名
 
 - **当前群聊**：`MessageActionInput.deliver` 多了 `here`。页面拿到消息后调 `POST /api/lark/message-action/source`（`chatSource`：机器人 `is_in_chat` + `chat.get`，机器人不在时用发起人自己的飞书登录只读 `im chats get` 和 `is_in_chat`，成员用他自己的连接 `asLarkUser`；采集过的会话信息只给本人），是群、且机器人在或提交的是本人时给这一项。`answerInPlace`：机器人不在时 `inviteOwnBot`（审计 `lark.invite-own-bot`），以选中的最后一条消息为 `externalMessageId`，不发“收到”卡片，空间取 `captureSpace`。成员要已在群里（`memberIn` 用机器人读成员名单），引用的消息要在这个群里（`im.message.get`）。
