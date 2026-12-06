@@ -402,7 +402,7 @@ export function doubaoArtifacts(app: App, runId: string) {
  * reasoning becomes thoughts, artifacts are appended as links.
  */
 export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => void, ctx: { home: string; app: DoubaoApp; credential?: DoubaoCredential; project?: string; title?: string }): Promise<AgentResult> {
-  const until = Date.now() + (profile.runTimeoutMs ?? 2 * 3600_000);
+  const until = req.doubaoTurn?.deadline ?? Date.now() + (profile.runTimeoutMs ?? 2 * 3600_000);
   const signal = req.signal;
   if (signal?.aborted) throw new Error("CANCELLED");
   const accessToken = ctx.credential?.token ?? await doubaoAccessToken(ctx.home, ctx.app, signal);
@@ -423,9 +423,9 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
     modelNotes: Object.fromEntries(models.filter(m => m.description).map(m => [m.id, m.description!])),
   } };
   const model = models.find(m => m.id === profile.model);
-  if (req.strictSelection?.model && profile.model && !model)
+  if (!req.doubaoTurn && req.strictSelection?.model && profile.model && !model)
     throw new Error(`指定模型 ${profile.model} 不可用，可选：${models.map(m => m.id).join(", ") || "无"}`);
-  if (req.strictSelection?.effort && profile.effort && !model?.reasoning_efforts.includes(profile.effort))
+  if (!req.doubaoTurn && req.strictSelection?.effort && profile.effort && !model?.reasoning_efforts.includes(profile.effort))
     throw new Error(`模型 ${profile.model ?? "默认模型"} 不支持指定思考强度 ${profile.effort}，可选：${model?.reasoning_efforts.join(", ") || "无"}`);
   const agent_config = profile.model ? { model_config: { model: profile.model, ...(profile.effort && model?.reasoning_efforts.includes(profile.effort) ? { reasoning_effort: profile.effort } : {}) } } : undefined;
   // The standing instructions open a new session; a resumed one already has them. What went is
@@ -493,7 +493,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
     queryId = d.messages[0].id;
     sessionPrompt({ resumed: false }, req, req.freshPrompt ?? req.prompt, emit);
   }
-  req.onDoubaoTurn?.({ sessionId: sessionId!, queryId: queryId!, replyId: req.doubaoTurn?.replyId });
+  req.onDoubaoTurn?.({ sessionId: sessionId!, queryId: queryId!, replyId: req.doubaoTurn?.replyId, deadline: until });
   emit({ type: "status", text: "已连接 豆包" });
 
   const runSignal = totalSignal();
@@ -506,7 +506,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
   const rememberReply = (id: string | undefined) => {
     if (!id) return;
     replyId = id;
-    req.onDoubaoTurn?.({ sessionId: sessionId!, queryId: queryId!, replyId });
+    req.onDoubaoTurn?.({ sessionId: sessionId!, queryId: queryId!, replyId, deadline: until });
     if (req.app && req.runId) run(req.app.db, "update session_cleanup set reply_id=?,reply_run_id=? where session_id=? and app_id=? and user_id=?", id, req.runId, sessionId!, credential.appId, credential.userId);
   };
   const addItem = (it: Item) => {
