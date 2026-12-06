@@ -329,3 +329,21 @@ npm run build
 四个问题均有实测结果。全量排序在与 D 期相同的 C 库进行；C.UTF-8 的核对为 200 篇文档和 100 问，没有测它的全量融合质量。数字对应本 T2 自然语言子集，精确代码标识符等其他语料尚需独立对照。
 
 历史 [evaluation.md](evaluation.md) 的 SQLite 融合为 86.61%，本轮为 86.48%。这 0.13 个百分点的历史变化还需逐项对照；本轮三个后端组合均使用相同代码、预算 240 和同一向量索引。
+
+## BM25 测量（2026-12-07）
+
+实际测量日期为 2026-12-06（Asia/Shanghai）。BM25 只在独立实验中使用，服务仍选 SQLite，原 PostgreSQL 后端继续使用 ts_rank(0)。
+
+### 纯 SQL 实现
+
+`src/search/postgres-bm25-text-index.ts` 实现独立的 TextIndexBackend，DDL 在 `schema/postgres/text-index-bm25.sql`，由 `scripts/sql-pg-bm25-schema.ts` 生成。四类文档分别保存长度表、倒排词频表、df 表和一行语料统计；不安装到应用基线，也不参与同步。
+
+查询先经词索引取匹配行，按词汇总分数，再关联主表应用全部过滤，最后 LIMIT。统计可选 `maintained`（默认）或 `computed`。两种查询共用同一份词频；写入都维护统计，现算模式用于对照查询成本。
+
+公式与 SQLite FTS5 对齐：`tf = 标题权重 × 标题词频 + 正文权重 × 正文词频`；`dl = 标题长度 + 正文长度`；`idf = max(ln((N-df+0.5)/(df+0.5)), 1e-6)`；每词贡献 `idf × tf × 2.2 / (tf + 1.2 × (0.25 + 0.75 × dl/avgdl))`。默认权重按片段/页面/记忆/需求为 4:1、4:1、2:1、3:1。
+
+put/remove 经 db.ts 的 withinTx 加入调用方事务；独立调用时自行开启事务。语料统计行锁串行化同类索引写入，词频、df、长度与计数一同提交或回滚。更新先减去旧文档，再写新文档；按文档 id 的词频索引限制删除范围。
+
+`test/text-index-bm25.test.ts` 复用 D 期原夹具，两种统计模式共 15 项通过：完整候选、每项过滤、四类生命周期、批次重建与回滚均对照 SQLite；四组问题的原始分数按 id 对照到 1e-9。保留预切词并折叠大小写；变音符保留，因此 cafe/café 与 SQLite unicode61 的折叠行为不同。
+
+SQL 清单按要求重生成：动态语句增加 16，ON CONFLICT 增加 1，JSON 数组展开被清单记作 other-sqlite 增加 2。新增执行全部经 db.ts，连接数量保持 4；基线登记的是实验后端实际使用的 PG 写法。

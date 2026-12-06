@@ -112,6 +112,7 @@
 | 公开评测 | `scripts/eval-text-index-postgres.ts` 默认不开 PG，`--postgres` 用临时实例取全文候选；固定 T2 子集报告原始排序和现有融合、预算 60/120/240、建索引/查询耗时，详见 [D 期报告](text-index-postgres-report.md) |
 | 词位与区域设置核对 | `scripts/text-index-pg-token-audit.ts`：种子7抽200文档/100问，环境、C、C.UTF-8三库逐词及位置对照，记录丢词/拆词/改写/额外词和前20项；查询侧同样核对。`test/text-index-pg-token-audit.test.ts` 验同id的文档与问题分别对齐 |
 | 排序与向量测量 | `--rank-sweep` 默认关闭，测11个排序表达式、匹配全集/前240集合和必要的两个直接词位变体；`--vector` 使用BGE-small-zh-v1.5 q8，全文权重0.5。`test/text-index-eval.test.ts` 验真实钩子、直接词位及离线模型缺失后继续全文；数字和复现见 D 期报告文末。主脚本42.68分钟，PG进程/目录清理完成 |
+| 纯 SQL BM25 | `test/text-index-bm25.test.ts` 在 maintained/computed 两种统计下复用 D 期候选、过滤、生命周期和回滚夹具；词频、df、长度统计也回滚；原始分数按 id 与 SQLite 对照到 1e-9。`node scripts/sql-pg-bm25-schema.ts` 逐字节核对独立 DDL |
 | 环境与清理 | 无驱动目录或工具时跳过并打印原因；Windows/root 按临时实例约束跳过。使用 PG 16.16 真跑，finally 关闭驱动与临时实例，断言目录消失 |
 
 ## 数据库通用化第五轮：逐SQL写差异、契约和迁移设计（2026-12-06）
