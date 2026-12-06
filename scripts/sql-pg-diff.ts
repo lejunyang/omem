@@ -3,6 +3,9 @@ import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
+import { createHash } from 'node:crypto';
+import knownDifferences from './sql-pg-known.json' with {type:'json'};
+const knownCases:Array<{hash:string;mode:string;columns:string[];excludedTables:string[];evidence:string[];why:string}>=knownDifferences.cases;
 import { all, one, run, exec, iterate, openDb, openSqliteFile, sqliteFunction, type SqlParams, type Db } from "../src/core/db.ts";
 import { decodeValue, encodeValue, compareRows, summarizeRows, jsonProjections, parseJsonExact, type SqlValue, type ValueRow } from "../src/core/sql-values.ts";
 import { sqliteErrorKind, type SqlInvocation } from "../src/core/sql-record.ts";
@@ -13,6 +16,8 @@ import { findPostgres, withPostgres, PG_NOT_FOUND, errorKind, splitStatements, t
 import { inspectSchema, quoteName, type CheckSchema, type CheckTable } from "./sql-pg-schema.ts";
 import { knowledgeQuery } from "../src/wiki/miss-leads.ts";
 import { registerBrowserUrlFunctions } from "../src/search/browser-context-query.ts";
+import { insertConsumers } from './sql-write-contracts.ts';
+let consumerCache:ReturnType<typeof insertConsumers>|undefined;
 export { compareRows } from "../src/core/sql-values.ts";
 
 export function pgLiteral(value: SqlValue): string {
@@ -89,6 +94,31 @@ export function derivedTables(schema: CheckSchema): Set<string> {
   }
   return names;
 }
+/** Table dependencies include trigger writes, cascades and views. A dirty
+ * source taints only its reachable tables, not unrelated calls in the segment. */
+export function affectedTables(schema:CheckSchema, initial:Iterable<string>):Set<string> {
+  const names = new Set(initial);
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    const add = (name:string) => { if (!names.has(name)) { names.add(name); expanded = true; } };
+    for (const trigger of schema.deferred.filter(t=>names.has(t.table))) {
+      const body = trigger.sql.slice(trigger.sql.toLowerCase().indexOf('begin'));
+      const ts = tokenize(body).tokens.filter(isCode);
+      ts.forEach((t,n)=>{
+        if (word(t)==='into' || word(t)==='update') add(identifier(ts[n+1]));
+        if (word(t)==='delete' && word(ts[n+1])==='from') add(identifier(ts[n+2]));
+      });
+    }
+    for (const table of schema.tables) if (table.foreignKeys.some(f=>names.has(f.table)&&[f.on_delete,f.on_update].some(a=>['CASCADE','SET NULL','SET DEFAULT'].includes(a)))) add(table.name);
+    for (const view of schema.objects.filter(o=>o.kind==='view')) if (referencedTables(view.sql,schema).some(t=>names.has(t))) add(view.name);
+  }
+  return names;
+}
+export function referencedTables(sql:string,schema:CheckSchema):string[] {
+  const known = new Set([...schema.tables.map(t=>t.name),...schema.objects.filter(o=>o.kind==='view').map(o=>o.name)]);
+  return [...new Set(tokenize(sql).tokens.filter(isCode).filter(t=>t.kind!=='string').map(identifier).filter(n=>known.has(n)))];
+}
 export function queryScope(sql: string, schema: CheckSchema, skipped: Set<string>): string | undefined {
   const names=tokenize(sql).tokens.filter(isCode).map(t=>identifier(t));
   if(names.some(n=>skipped.has(n)))return "全文检索/触发器维护表";
@@ -148,7 +178,7 @@ export function parsePgRows(json: string, fields: JsonField[] = []): ValueRow[] 
 export async function replayBatch(pg: PgInstance, queries: Array<{ sql: string; params: SqlValue[]; jsonFields?: JsonField[] }>) {
   let script="\\set VERBOSITY verbose\nset statement_timeout='10s';\n";
   for(const [id,q] of queries.entries()) {
-    const jsonRow=q.jsonFields?.length?`json_build_array(row_to_json(t),json_build_object(${q.jsonFields.flatMap(f=>[pgLiteral(f.postgres),`t.${quoteName(f.postgres)} is null`]).join(',')}))`:'row_to_json(t)';
+    const jsonRow=q.jsonFields?.length?`json_build_array(row_to_json(t.*),json_build_object(${q.jsonFields.flatMap(f=>[pgLiteral(f.postgres),`t.${quoteName(f.postgres)} is null`]).join(',')}))`:'row_to_json(t.*)';
     script+=`\\echo OMEM_DIFF_BEGIN_${id}\n\\warn OMEM_DIFF_BEGIN_${id}\nPREPARE diff_${id} AS select coalesce(json_agg(${jsonRow}),'[]'::json) from (${q.sql}) t;\nEXECUTE diff_${id}${q.params.length ? '('+q.params.map(pgLiteral).join(',')+')' : ''};\nDEALLOCATE diff_${id};\n\\echo OMEM_DIFF_END_${id}\n\\warn OMEM_DIFF_END_${id}\n`;
   }
   const output=await pg.psql(script);
@@ -169,8 +199,8 @@ function parameterShape(value: SqlInvocation["params"][number]): string {
   if('bigint' in value)return "bigint";
   return "JSON/实数";
 }
-export type DiffCategory="same"|"type-only"|"different"|"pg-error"|"out-of-scope";
-export interface DiffResult { sql: string; entry:string; method:string; location?:string; shape:string[]; category:DiffCategory; reason?:string; rules:string[]; warnings:string[]; sqlite?:ReturnType<typeof summarizeRows>; postgres?:ReturnType<typeof summarizeRows>; ordered?:boolean; valueDiagnostic?: "same"|"type-only"|"different"; }
+export type DiffCategory="same"|"type-only"|"known-unneeded"|"different"|"pg-error"|"out-of-scope";
+export interface DiffResult { sql: string; entry:string; method:string; location?:string; shape:string[]; category:DiffCategory; reason?:string; rules:string[]; warnings:string[]; sqlite?:ReturnType<typeof summarizeRows>; postgres?:ReturnType<typeof summarizeRows>; ordered?:boolean; valueDiagnostic?: "same"|"type-only"|"different"; changedColumns?:string[]; legacyOutOfScope?:boolean; }
 export function differenceReason(sqlite: ValueRow[], pg: ValueRow[], sql: string, warnings: string[]): string {
   const left=Object.keys(sqlite[0]??{}),right=Object.keys(pg[0]??{});
   if(right.includes("rowid")&&!left.includes("rowid"))return "隐含 rowid 混进 SELECT *";
@@ -185,6 +215,39 @@ export function differenceReason(sqlite: ValueRow[], pg: ValueRow[], sql: string
   if(warnings.includes("json_extract")||warnings.includes("json-arrow"))return "JSON 标量动态类型/条件";
   if(/order\s+by|limit/i.test(sql))return "排序/截断选择";
   return "普通列值差异";
+}
+export function diffDecision(result:DiffResult):{kind:string;cause:string;action:string} {
+  if(result.category==='known-unneeded')return {kind:'已知且不影响',cause:result.reason??'契约允许的分配差异',action:'保留独立计数；实际消费的行号和序列下界仍严格验证'};
+  if(result.category==='type-only')return {kind:'驱动边界',cause:'列形状相同，数值/布尔/JSON 标量的表示不同',action:'按 external-services.md 的返回值表及输出类型描述编码；普通 TEXT 不猜类型'};
+  if(/sqlite_(?:master|schema)/i.test(result.sql))return {kind:'已知且不影响',cause:'SQLite 目录包含 FTS、影子表和内部表；PG 目录只列普通表',action:'清理/统计入口先筛选所需列；PG 用 current_schema 的信息目录，迁移后索引单独管理'};
+  if(result.category==='pg-error')return {kind:'翻译或兼容缺陷',cause:result.reason==='约束类别不同'?(('postgresError' in result?String(result.postgresError):result.reason)??'PG 执行错误'):result.reason??'PG 执行错误',action:/25P02/.test(JSON.stringify(result))?'原失败语句抛错，tx 整体回滚；需要继续的路径显式保存点':'按该 SQL 的编译状态修复并复验，错误不计通过'};
+  if(result.changedColumns?.length&&result.changedColumns.every(c=>['sync_key','sync_updated_at','attention_at'].includes(c)))return {kind:'待迁移的一致性',cause:'返回行的同步/关注列由 SQLite 触发器或默认值生成；PG 缺相同维护时机',action:'按 sql-triggers-fts-plan.md 对应组安装等价触发器；分别验证唯一键格式和时间，不删返回列'};
+  if(result.changedColumns?.includes('lastInsertRowid'))return {kind:'应用依赖或夹具语义',cause:'实际插入的行号因冲突消耗序列或 REPLACE 保留旧行而不同',action:'消费点保留失败；可选择保留 SQLite 分配或独立回放并映射生成 id，另核对 REPLACE 删除/级联'};
+  if(result.changedColumns?.includes('rowid'))return {kind:'行号/REPLACE 语义',cause:'PG UPSERT 保留旧行，SQLite REPLACE 重插或普通序列分配不同',action:'依赖表保持失败；无行号消费的 REPLACE 表单列，并继续比较普通列与级联'};
+  if(result.reason==='COMMIT 实际回滚')return {kind:'驱动边界',cause:'PG 前序错误使 COMMIT 返回 ROLLBACK',action:'正式驱动上报失败并回滚；不向调用方报告提交成功'};
+  if(result.reason?.startsWith('前序范围外'))return {kind:'范围外',cause:result.reason,action:'只传播到该表、触发器派生表及外键级联闭包；其他表继续回放'};
+  return {kind:'应用依赖待定',cause:result.reason??'返回内容不同',action:'保留失败及具体差异列，按调用方消费评估；不放宽数值、排序和普通列比较'};
+}
+/** Only audited SQL fingerprints get a relaxed semantic comparison. Raw result
+ * digests/previews remain unchanged and the outcome has its own category. */
+export function knownDifference(sql:string,expected:ValueRow[],actual:ValueRow[]):string|undefined {
+  const hash=createHash('sha256').update(tokenize(sql).tokens.map(t=>t.kind==='space'?' ':t.text).join('').trim()).digest('hex');
+  const known=knownCases.find(c=>c.hash===hash);
+  if(!known)return;
+  if(known.mode==='catalogue')return compareRows(expected.filter(r=>!known.excludedTables.includes(String(r.name))),actual,false)==='same'?known.why:undefined;
+  const strip=(rows:ValueRow[])=>rows.map(row=>Object.fromEntries(Object.entries(row).filter(([k])=>!known.columns.includes(k))) as ValueRow);
+  if(compareRows(strip(expected),strip(actual),false)==='different')return;
+  if(known.mode==='unused-rowid')return known.why;
+  const array=(v:SqlValue)=>{const value=typeof v==='string'?parseJsonExact(v):decodeValue(v);return value as unknown[];};
+  for(const row of expected) {
+    const match=actual.find(other=>compareRows(strip([row]),strip([other]),false)!=='different')!;
+    for(const column of known.columns) {
+      const left=array(row[column]).map(v=>JSON.stringify(v)).sort();
+      const right=array(match[column]).map(v=>JSON.stringify(v)).sort();
+      if(JSON.stringify(left)!==JSON.stringify(right))return;
+    }
+  }
+  return known.why;
 }
 function valuesAfterShape(sqlite: ValueRow[], pg: ValueRow[], ordered: boolean, jsonColumns: string[]) {
   const keys=Object.keys(sqlite[0]??{});
@@ -223,18 +286,23 @@ const DIFFERENCE_ACTIONS: Record<string,string> = {
   "SQLite 文件元数据": "保持 SQLite 文件检查专用入口，外部数据库不重放。",
 };
 export function renderDiffReport(results:DiffResult[], tests:string[], snapshots:number, duration:number, skipped: string[] = []) {
-  const categories:DiffCategory[]=["same","type-only","different","pg-error","out-of-scope"];
-  const label={same:"结果一样","type-only":"只有类型表示不同",different:"不一样","pg-error":"PostgreSQL 执行报错","out-of-scope":"范围外"};
+  const categories:DiffCategory[]=["same","type-only","known-unneeded","different","pg-error","out-of-scope"];
+  const label={same:"结果一样","type-only":"只有类型表示不同","known-unneeded":"已知且不影响",different:"不一样","pg-error":"PostgreSQL 执行报错","out-of-scope":"范围外"};
   const applicationCalls=results.filter(r=>!("phase" in r)||r.phase==='call');
   const distinct=new Set(applicationCalls.filter(r=>r.category!=="out-of-scope").map(r=>r.sql)).size;
   const lines=["# PostgreSQL 分段写操作差分回归", "", `日期：${new Date().toISOString().slice(0,10)}（UTC）。测试：${tests.map(t=>'`'+t+'`').join('、')}。快照 ${snapshots} 份，用时 ${(duration/1000).toFixed(1)} 秒。范围内应用 SQL ${distinct} 条，应用调用 ${applicationCalls.length} 次，比较项（含表和序列）${results.length} 次，实际回放 ${results.filter(r=>r.category!=="out-of-scope").length} 次。`,"", "测试用例段前快照导入 PostgreSQL，SQLite 使用原快照副本。按调用顺序重放并比较影响行、RETURNING、INSERT 分配的 rowid 和约束类别；段后核对受影响普通表（含外键级联），再由两库实际分配下一自增值。UPDATE/DELETE 的 lastInsertRowid 是 SQLite 连接历史值，未纳入返回值比较。exec 脚本没有影响行数，比较约束与段后状态。", "", "| 类别 | 调用次数 | 不同 SQL |","| --- | ---: | ---: |"];
   for(const c of categories){const group=results.filter(r=>r.category===c);lines.push(`| ${label[c]} | ${group.length} | ${new Set(group.map(r=>r.sql)).size} |`);}
   const segmented=results.filter((r):r is SegmentResult=>"phase" in r);
-  if(segmented.length){lines.push("", "| 比较阶段 | 项数 | 一致 | 类型表示 | 不同 | PG 错误 | 范围外 |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: |");for(const phase of ["call","table","sequence"]){const g=segmented.filter(r=>r.phase===phase);lines.push(`| ${phase==='call'?'按序调用':phase==='table'?'段后普通表':'下一自增值'} | ${g.length} | ${g.filter(r=>r.category==='same').length} | ${g.filter(r=>r.category==='type-only').length} | ${g.filter(r=>r.category==='different').length} | ${g.filter(r=>r.category==='pg-error').length} | ${g.filter(r=>r.category==='out-of-scope').length} |`);}const sync=[...new Set(segmented.flatMap(r=>r.warnings.filter(w=>w.startsWith('同步列默认值范围外')).map(w=>r.table+'：'+w)))];if(sync.length)lines.push("", "同步列比较边界：", "", ...sync.map(s=>'- '+s));}
+  if(segmented.length){lines.push("", "| 比较阶段 | 项数 | 一致 | 类型表示 | 已知且不影响 | 不同 | PG 错误 | 范围外 |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");for(const phase of ["call","table","sequence"]){const g=segmented.filter(r=>r.phase===phase);lines.push(`| ${phase==='call'?'按序调用':phase==='table'?'段后普通表':'下一自增值'} | ${g.length} | ${g.filter(r=>r.category==='same').length} | ${g.filter(r=>r.category==='type-only').length} | ${g.filter(r=>r.category==='known-unneeded').length} | ${g.filter(r=>r.category==='different').length} | ${g.filter(r=>r.category==='pg-error').length} | ${g.filter(r=>r.category==='out-of-scope').length} |`);}const sync=[...new Set(segmented.flatMap(r=>r.warnings.filter(w=>w.startsWith('同步列默认值范围外')).map(w=>r.table+'：'+w)))];if(sync.length)lines.push("", "同步列比较边界：", "", ...sync.map(s=>'- '+s));}
   lines.push("", "同一条 SQL 在不同参数或快照下可落入不同类别，表中不同 SQL 列不能相加；调用次数互斥。", "", "## 比较规则", "", "行数、列名、NULL/空字符串严格比较。JSON 对象/数组文本解析后按值比较，时间文本逐字比较。数值 1/1.0 相同；整数文本与数字、布尔与 0/1 相同值归为类型表示差异，单列且不计通过。BLOB 按字节。无外层排序或排序键在结果中有并列时比较保留重复次数的多重集合；只有投影中可确认且唯一的外层排序键才逐行比较。未投影、复杂排序表达式保守按集合。", "", "## 语义提醒规则覆盖", "", "当前静态检查有 1,036 个语义待复核执行点；下面统计实际回放 SQL 和调用，不能与执行点直接相减。所有语义提醒规则都列出，0 表示未回放。规则可重叠，行数不相加。诊断列只校正新增 rowid 与别名大小写，主分类仍计失败；用于识别被列形状差异遮住的值差异。", "", "| 规则 | 不同 SQL | 调用 | 不一样 | 列形状校正后仍不同（诊断） | 类型表示 | PG 报错 |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
   for(const rule of RULES.filter(r=>r.semantic).map(r=>r.name).sort()){const g=results.filter(r=>r.warnings.includes(rule)&&r.category!=="out-of-scope");lines.push(`| ${rule} | ${new Set(g.map(r=>r.sql)).size} | ${g.length} | ${g.filter(r=>r.category==='different').length} | ${g.filter(r=>r.valueDiagnostic==='different').length} | ${g.filter(r=>r.category==='type-only').length} | ${g.filter(r=>r.category==='pg-error').length} |`);}
   lines.push("", "## 差异与范围外的原因", "", "| 类别 / 原因 | 调用 | 处理建议 |", "| --- | ---: | --- |");
-  for(const reason of [...new Set(results.filter(r=>r.category!=="same").map(r=>r.reason??r.category))].sort()){const g=results.filter(r=>(r.reason??r.category)===reason);lines.push(`| ${reportReason(reason)} | ${g.length} | ${DIFFERENCE_ACTIONS[reason]??"按具体 SQLSTATE 与值边界补回归"} |`);}
+  for(const reason of [...new Set(results.filter(r=>r.category!=="same").map(r=>r.reason??r.category))].sort()){const g=results.filter(r=>(r.reason??r.category)===reason);lines.push(`| ${reportReason(reason)} | ${g.length} | ${DIFFERENCE_ACTIONS[reason]??'逐条 SQL 的根因与处理见下一张判定表'} |`);}
+  lines.push('','## 逐条 SQL 判定','', '| 位置 / SQL | 现象 | 根因 | 归类 | 处理 |','| --- | --- | --- | --- | --- |');
+  for(const sql of [...new Set(results.filter(r=>['different','pg-error','known-unneeded'].includes(r.category)).map(r=>r.sql))]) {
+    const g=results.filter(r=>r.sql===sql&&r.category!=='same'),r=g.find(r=>r.category==='different'||r.category==='pg-error')??g[0],d=diffDecision(r);
+    lines.push(`| ${reportReason(r.location??'段后/夹具')} · \`${reportReason(sql.replace(/\s+/g,' ').slice(0,200))}\` | ${g.length} 次；${reportReason(r.reason??r.category)}；列 ${r.changedColumns?.join(',')??''} | ${reportReason(d.cause)} | ${d.kind} | ${reportReason(d.action)} |`);
+  }
   for(const category of ["different","type-only","pg-error"]){if(!results.some(r=>r.category===category))continue;lines.push("",`## ${label[category as DiffCategory]}例子`,"");for(const r of [...new Set(results.filter(r=>r.category===category).map(r=>r.reason??r.category))].flatMap(reason=>[...new Map(results.filter(r=>r.category===category&&(r.reason??r.category)===reason).map(r=>[r.sql,r])).values()].slice(0,2))){lines.push(`- **规则**：${r.rules.join(', ')}；位置 ${r.location?"omem · "+r.location:"测试夹具"}；入口 ${r.entry}/${r.method}；参数形状 ${r.shape.join(', ')}。`,"", "```sql",r.sql,"```", "", `原因：${reportReason(r.reason??r.category)}。SQLite：${reportPreview(r.sqlite?exampleRows(r.sqlite,r.postgres).sqlite:"sqliteError" in r?r.sqliteError??"成功":r.reason)}；PostgreSQL：${reportPreview(r.postgres?exampleRows(r.sqlite,r.postgres).postgres:"postgresError" in r?r.postgresError??"成功":r.reason)}。`,"");}}
   lines.push("## 覆盖范围", "", "| 来源模块 | 不同 SQL | 范围内调用 | 范围外调用 |", "| --- | ---: | ---: | ---: |");
   const moduleOf=(r:DiffResult)=>("phase" in r&&r.phase!=='call')?'段后表与序列':r.location?.split('/').slice(0,2).join('/')??"测试夹具";
@@ -242,7 +310,7 @@ export function renderDiffReport(results:DiffResult[], tests:string[], snapshots
     const g=results.filter(r=>moduleOf(r)===module);lines.push(`| ${module} | ${new Set(g.map(r=>r.sql)).size} | ${g.filter(r=>r.category!=="out-of-scope").length} | ${g.filter(r=>r.category==="out-of-scope").length} |`);
   }
   if(skipped.length)lines.push("", "导入跳过的 FTS/派生表及相关视图："+skipped.sort().map(n=>'`'+n+'`').join('、')+"。", "");
-  lines.push("## 范围与后续", "", "普通表导入跳过 FTS 与跨表触发器派生表，关联查询列范围外。URL 应用函数、当前时间/随机函数和 SQLite 元数据另列。结构/文件管理写脚本和非基线表写入列范围外。导入失败按段单列；错误使用约束类别与 SQLSTATE，参数只展示类型，文本预览脱敏。", "", "FTS、跨表触发器派生表待共用能力后纳入。主表保留 SQLite 原触发器；段后仅剔除默认值或同表触发器赋值使用随机/当前时间的列，逐项列出列名。同步列的默认值、维护行为和显式返回仍是后续一致性边界。无法重放的写调用使后续调用和段后状态列范围外，下一段重新恢复。事务失败后各库实际执行状态保留，回滚后继续比较。", "");return lines.join("\n");
+  lines.push("## 范围与后续", "", "普通表导入跳过 FTS 与跨表触发器派生表，关联查询列范围外。URL 应用函数、当前时间/随机函数和 SQLite 元数据另列。结构/文件管理写脚本和非基线表写入列范围外。导入失败按段单列；错误使用约束类别与 SQLSTATE，参数只展示类型，文本预览脱敏。", "", "FTS、跨表触发器派生表待共用能力后纳入。主表保留 SQLite 原触发器；段后仅剔除默认值或同表触发器赋值使用随机/当前时间的列，逐项列出列名。同步列的默认值、维护行为和显式返回仍是后续一致性边界。无法重放的写调用只把触及表、触发器目标和外键级联闭包标成范围外；其余调用继续比较，下一段重新恢复。事务失败后各库实际执行状态保留，回滚后继续比较。", "");return lines.join("\n");
 }
 export interface SegmentResult extends DiffResult { phase: 'call'|'table'|'sequence'; segment: number; test: string; table?: string; sqliteError?: string; postgresError?: string }
 type Outcome={rows?:ValueRow[];changes?:SqlValue;lastInsertRowid?:SqlValue;error?:string};
@@ -299,12 +367,15 @@ export function nextSqliteRowid(db:Db,table:CheckTable):SqlValue {
 /** A single psql session preserves transactions, savepoints and failed-transaction state. */
 export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifests:SqlSegment[],directory:string):Promise<SegmentResult[]> {
   const results:SegmentResult[]=[],skipped=derivedTables(schema);
+  const consumers=consumerCache??=insertConsumers();
+  const usedRowid=new Set(consumers.filter(c=>c.used).flatMap(c=>[`${c.file}:${c.line}`,...(c.statementLine?[`${c.file}:${c.statementLine}`]:[])]));
   for(const [segment,manifest] of manifests.entries()) {
     const dir=join(directory,`write-${segment}`);mkdirSync(dir,{mode:0o700});
     const path=join(dir,'replay.sqlite');copyFileSync(manifest.snapshot,path);const db=openSqliteFile(path);
     registerBrowserUrlFunctions(db);sqliteFunction(db,'miss_knowledge_query',{deterministic:true},v=>knowledgeQuery(String(v))?1:0);
     const pending:Array<{result:SegmentResult;expected:Outcome;fields:JsonField[];blobs:Set<string>;insert:boolean}>=[];
-    let script="\\set VERBOSITY verbose\nset statement_timeout='10s';\n",invalid:string|undefined;
+    let script="\\set VERBOSITY verbose\nset statement_timeout='10s';\n",invalid:string|undefined,legacyInvalid=false;
+    const dirty = new Set<string>();
     const touched = new Set<string>();
     const base=(sql:string,phase:SegmentResult['phase']):SegmentResult=>({sql,phase,segment,test:manifest.test,entry:'segment',method:phase,shape:[],rules:[],warnings:[],category:'out-of-scope'});
     const enqueue=(result:SegmentResult,expected:Outcome,body:string,fields:JsonField[]=[],blobs=new Set<string>(),insert=false)=>{
@@ -330,8 +401,9 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
           if(triggers.length)r.warnings.push('触发器主表：'+triggers.map(o=>o.name).join(','));
         }
         const scope=(read&&call.method==='run'?'run 读取返回 SQLite 历史变化数':undefined)??queryScope(call.sql,schema,skipped)??(t.unsupported.length?t.unsupported.map(u=>u.code).join(','):undefined)??(!read&&!table&&!transaction?'结构/文件管理脚本或非基线表写入':undefined);
-        r.reason=invalid??scope;
-        if(r.reason){if(!read)invalid='前序写入范围外，段状态已分叉';continue;}
+        const dependencies=referencedTables(call.sql,schema);
+        r.legacyOutOfScope=legacyInvalid;
+        r.reason=invalid??scope??(dependencies.some(t=>dirty.has(t))?'前序范围外写入影响表：'+dependencies.filter(t=>dirty.has(t)).join(','):undefined);
         const expected:Outcome={};
         try {
           const params=decodeParams(call.params);
@@ -343,20 +415,27 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
             if(call.method==='iterate'&&'rows' in call.result)expected.rows=expected.rows.slice(0,call.result.rows);
           }
         }catch(e){expected.error=sqliteErrorKind(e);}
-        if(call.error!==expected.error){r.reason='SQLite 原副本重放约束与录制不同';invalid=r.reason;continue;}
+        if(call.error!==expected.error && !scope){r.reason='SQLite 原副本重放约束与录制不同';if(!read)affectedTables(schema,dependencies).forEach(t=>dirty.add(t));continue;}
+        if(r.reason){
+          if(!read&&!transaction) { legacyInvalid=true;affectedTables(schema,table?[table.name]:dependencies).forEach(t=>dirty.add(t)); }
+          continue;
+        }
         try {
-          if(transaction){enqueue(r,expected,t.sql+";\nselect '[]'::json;");continue;}
+          if(transaction){enqueue(r,expected,`\\set QUIET off\n${t.sql};\n\\set QUIET on\nselect '[]'::json;`);continue;}
           const bindings=bindParameters(t,call.params);bindings.forEach(pgLiteral);
           if(splitStatements(t.sql).length!==1)throw new Error('多语句写脚本');
           const fields=jsonFields(call.sql),returning=tokenize(call.sql).tokens.filter(isCode).some(v=>word(v)==='returning');
           let sql=t.sql;
-          if(!read&&!returning)sql+=call.method==='run'&&table?.rowid?` returning ${quoteName(table.rowid)} as "diff_rowid"`:' returning 1 as "diff_changed"';
-          else if(returning&&call.method==='run'&&table?.rowid)sql+=`, ${quoteName(table.rowid)} as "diff_rowid"`;
-          const id=pending.length,row=fields.length?`json_build_array(row_to_json(t),json_build_object(${fields.flatMap(f=>[pgLiteral(f.postgres),`t.${quoteName(f.postgres)} is null`]).join(',')}))`:'row_to_json(t)';
+          const insert=write?.operation==='insert';
+          if(!read&&!returning)sql+=insert&&table?.rowid?` returning ${quoteName(table.rowid)} as "diff_rowid"`:' returning 1 as "diff_changed"';
+          else if(returning&&insert&&table?.rowid)sql+=`, ${quoteName(table.rowid)} as "diff_rowid"`;
+          if(insert&&table?.rowid)sql+=`, (xmax=0) as "diff_inserted"`;
+          const id=pending.length,row=fields.length?`json_build_array(row_to_json(t.*),json_build_object(${fields.flatMap(f=>[pgLiteral(f.postgres),`t.${quoteName(f.postgres)} is null`]).join(',')}))`:'row_to_json(t.*)';
           const query=read?`select coalesce(json_agg(${row}),'[]'::json) from (${sql}) t`:`with t as (${sql}) select coalesce(json_agg(${row}),'[]'::json) from t`;
-          const body=`PREPARE write_${id} AS ${query};\nEXECUTE write_${id}${bindings.length?'('+bindings.map(pgLiteral).join(',')+')':''};\nDEALLOCATE write_${id};`;
+          const advance=insert&&table?.rowid?`\nselect setval(pg_get_serial_sequence(${pgLiteral(quoteName(table.name))},${pgLiteral(table.rowid)}),greatest(coalesce(max(${quoteName(table.rowid)}),0),coalesce((select last_value from pg_sequences where schemaname=current_schema() and quote_ident(schemaname)||'.'||quote_ident(sequencename)=pg_get_serial_sequence(${pgLiteral(quoteName(table.name))},${pgLiteral(table.rowid)})),0),1),true) from ${quoteName(table.name)};`:'';
+          const body=`PREPARE write_${id} AS ${query};\nEXECUTE write_${id}${bindings.length?'('+bindings.map(pgLiteral).join(',')+')':''};\nDEALLOCATE write_${id};${advance}`;
           enqueue(r,expected,body,fields,new Set(expected.rows?.flatMap(row=>Object.entries(row).filter(([,v])=>v!==null&&typeof v==='object'&&'blob' in v).map(([k])=>k))),write?.operation==='insert');
-        }catch{r.reason='写调用参数/脚本无法重放';invalid='前序写入无法重放，段状态已分叉';}
+        }catch(e){r.reason='写调用参数/脚本无法重放：'+String(e);if(!read){legacyInvalid=true;affectedTables(schema,dependencies).forEach(t=>dirty.add(t));}}
       }
       // Cascading foreign keys can affect ordinary child tables without an
       // explicit recorded write; include their closure in the state comparison.
@@ -367,37 +446,65 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
         const columns=table.rowid==='rowid'&&!table.columns.includes('rowid')?['rowid',...table.columns]:table.columns;
         const omitted=syncDefaultColumns(schema,table.name),cols=columns.filter(c=>!omitted.has(c));
         const sql=`select ${cols.map(quoteName).join(',')} from ${quoteName(table.name)}`,r={...base(sql,'table'),table:table.name};results.push(r);
-        if(invalid){r.reason=invalid;continue;}
-        enqueue(r,{rows:valueRows(all(db,sql))},`select coalesce(json_agg(row_to_json(t)),'[]'::json) from (${sql}) t;`,[],new Set(table.columnInfo.filter(c=>/blob/i.test(c.type)).map(c=>c.name)));
+        if(invalid||dirty.has(table.name)){r.reason=invalid??'前序范围外写入影响表：'+table.name;continue;}
+        enqueue(r,{rows:valueRows(all(db,sql))},`select coalesce(json_agg(row_to_json(t.*)),'[]'::json) from (${sql}) t;`,[],new Set(table.columnInfo.filter(c=>/blob/i.test(c.type)).map(c=>c.name)));
         if(omitted.size)r.warnings.push('同步列默认值范围外：'+[...omitted].join(','));
       }
       for(const table of ordinary.filter(t=>t.rowid)) {
         const r={...base(`下一自增值 ${table.name}.${table.rowid}`,'sequence'),table:table.name};results.push(r);
-        if(invalid){r.reason=invalid;continue;}
-        enqueue(r,{rows:[{next:nextSqliteRowid(db,table)}]},`select json_build_array(json_build_object('next',nextval(pg_get_serial_sequence(${pgLiteral(quoteName(table.name))},${pgLiteral(table.rowid!)}))));`);
+        if(invalid||dirty.has(table.name)){r.reason=invalid??'前序范围外写入影响表：'+table.name;continue;}
+        const sequence=`pg_get_serial_sequence(${pgLiteral(quoteName(table.name))},${pgLiteral(table.rowid!)})`;
+        enqueue(r,{rows:[{next:nextSqliteRowid(db,table)}]},`with first as materialized (select nextval(${sequence}) n) select json_build_array(json_build_object('next',n,'diff_lower',coalesce((select max(${quoteName(table.rowid!)}) from ${quoteName(table.name)}),0)+1,'diff_second',nextval(${sequence}))) from first;`);
       }
       script+='rollback;\n';const output=await pg.psql(script);
+      let history:SqlValue=manifest.lastInsertRowid??0;
       for(const [id,p] of pending.entries()) {
         const r=p.result,stdout=output.stdout.split(`OMEM_WRITE_BEGIN_${id}\n`)[1]?.split(`OMEM_WRITE_END_${id}`)[0]?.trim();
         const stderr=output.stderr.split(`OMEM_WRITE_BEGIN_${id}\n`)[1]?.split(`OMEM_WRITE_END_${id}`)[0]??'';
         const error=/ERROR:\s+([0-9A-Z]{5}): ([^\n]*)/.exec(stderr),pgError=error?pgConstraint(error[1],error[2]):undefined;
         r.sqliteError=p.expected.error;r.postgresError=pgError;
         if(p.expected.error||pgError){r.category=p.expected.error===pgError?'same':pgError?'pg-error':'different';r.reason=r.category==='same'?undefined:'约束类别不同';continue;}
-        if(!stdout?.startsWith('[')){r.category='pg-error';r.reason='PostgreSQL 输出缺失';continue;}
-        let rows=parsePgRows(stdout,p.fields).map(row=>Object.fromEntries(Object.entries(row).map(([key,v])=>[key,p.blobs.has(key)&&typeof v==='string'&&v.startsWith('\\x')?{blob:v.slice(2)}:v])) as ValueRow);
+        const command=/^(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)$/m.exec(stdout??'')?.[1];
+        if(command) {
+          const expected=/^\s*(commit|end)\b/i.test(r.sql)?'COMMIT':/^\s*begin/i.test(r.sql)?'BEGIN':/^\s*rollback/i.test(r.sql)?'ROLLBACK':/^\s*savepoint/i.test(r.sql)?'SAVEPOINT':'RELEASE';
+          r.sqlite=summarizeRows([{command:expected}]);r.postgres=summarizeRows([{command}]);
+          r.category=command===expected?'same':'different';r.reason=r.category==='different'?'COMMIT 实际回滚':undefined;continue;
+        }
+        const json=stdout?.split('\n').find(line=>line.startsWith('['));
+        if(!json){r.category='pg-error';r.reason='PostgreSQL 输出缺失';continue;}
+        let rows=parsePgRows(json,p.fields).map(row=>Object.fromEntries(Object.entries(row).map(([key,v])=>[key,p.blobs.has(key)&&typeof v==='string'&&v.startsWith('\\x')?{blob:v.slice(2)}:v])) as ValueRow);
+        let validSequence=true;
+        if(r.phase==='sequence') {
+          const next=BigInt(String(decodeValue(rows[0].next))),lower=BigInt(String(decodeValue(rows[0].diff_lower))),second=BigInt(String(decodeValue(rows[0].diff_second)));
+          validSequence=next>=lower&&second>next;
+          r.warnings.push(`自增验证：下界 ${lower}，连续分配 ${next},${second}`);
+          rows=rows.map(({next})=>({next}));
+        }
+        const records=rows;
+        for(const row of records) if(row.diff_rowid!==undefined&&row.diff_inserted===true)history=row.diff_rowid;
         if('changes' in p.expected) {
           const actual:ValueRow={changes:rows.length},expected:ValueRow={changes:p.expected.changes!};
-          if(p.insert&&rows.length&&rows[0].diff_rowid!==undefined){actual.lastInsertRowid=rows.at(-1)!.diff_rowid;expected.lastInsertRowid=p.expected.lastInsertRowid!;}
+          if(p.insert){actual.lastInsertRowid=history;expected.lastInsertRowid=p.expected.lastInsertRowid!;}
           rows=[actual];p.expected.rows=[expected];
         }else if(r.phase==='call') {
+          rows=rows.map(row=>Object.fromEntries(Object.entries(row).filter(([k])=>!['diff_rowid','diff_inserted'].includes(k))) as ValueRow);
           if(r.method==='exec'||!readQuery(r.sql)&&!tokenize(r.sql).tokens.filter(isCode).some(v=>word(v)==='returning'))rows=[];
           if(r.method==='get')rows=rows.slice(0,1);
           if(r.method==='iterate'&&p.expected.rows)rows=rows.slice(0,p.expected.rows.length);
         }
         const expected=p.expected.rows??[];r.ordered=r.phase==='sequence'||deterministicOrder(r.sql,expected);
         r.category=compareRows(expected,rows,r.ordered,p.fields.map(f=>f.sqlite));
+        r.changedColumns=[...new Set([...expected.flatMap(Object.keys),...rows.flatMap(Object.keys)])].filter(k=>compareRows(expected.map(v=>({[k]:v[k]??null})),rows.map(v=>({[k]:v[k]??null})),r.ordered??false,p.fields.map(f=>f.sqlite))!=='same');
         r.sqlite=summarizeRows(expected,p.fields.map(f=>f.sqlite));r.postgres=summarizeRows(rows,p.fields.map(f=>f.postgres));
+        const known=r.category==='different'?knownDifference(r.sql,expected,rows):undefined;
+        if(known){r.category='known-unneeded';r.reason=known;}
         if(r.category==='different')r.reason=r.phase==='sequence'?'下一自增值不同':r.phase==='table'?'段后普通表不同':differenceReason(expected,rows,r.sql,r.warnings);
+        if(r.category==='different'&&r.phase==='call'&&r.changedColumns?.length===1&&r.changedColumns[0]==='lastInsertRowid'&&r.location&&!usedRowid.has(r.location)) {r.category='known-unneeded';r.reason='应用不读该次 run 的插入行号';}
+        if(r.phase==='sequence'&&r.category==='different') {
+          const left=BigInt(String(decodeValue(expected[0].next))),right=BigInt(String(decodeValue(rows[0].next)));
+          if(right>=left&&validSequence){r.category='known-unneeded';r.reason='序列跳号在契约内：不低于两库下界，连续实际分配单调';}
+        }
+        if(r.phase==='sequence'&&!validSequence){r.category='different';r.reason='序列低于已有行号或连续分配不单调';}
       }
     }finally{db.close();rmSync(dir,{recursive:true,force:true});}
   }
@@ -463,6 +570,9 @@ export async function diffSnapshots(pg:PgInstance, schema:CheckSchema, manifests
         rows=rows.map(row=>Object.fromEntries(Object.entries(row).map(([key,value])=>[key,binaryColumns.has(key)&&typeof value==='string'&&value.startsWith('\\x')?{blob:value.slice(2)}:value])) as ValueRow);
         const ordered=deterministicOrder(result.sql,expected[n]);
         result.valueDiagnostic=valuesAfterShape(expected[n],rows,ordered,jsonFields(result.sql).map(f=>f.sqlite));result.ordered=ordered;result.sqlite=summarizeRows(expected[n],jsonFields(result.sql).map(f=>f.sqlite));result.postgres=summarizeRows(rows,jsonFields(result.sql).map(f=>f.postgres));result.category=compareRows(expected[n],rows,ordered,jsonFields(result.sql).map(f=>f.sqlite));
+        result.changedColumns=[...new Set([...expected[n].flatMap(Object.keys),...rows.flatMap(Object.keys)])].filter(k=>compareRows(expected[n].map(v=>({[k]:v[k]??null})),rows.map(v=>({[k]:v[k]??null})),ordered,jsonFields(result.sql).map(f=>f.sqlite))!=='same');
+        const known=result.category==='different'?knownDifference(result.sql,expected[n],rows):undefined;
+        if(known){result.category='known-unneeded';result.reason=known;}
         if(result.category==='different')result.reason=differenceReason(expected[n],rows,result.sql,result.warnings);
       }
     }finally{db.close();}
@@ -486,7 +596,7 @@ async function main(args:string[]) {
     const reportAt=args.indexOf("--report");
     if(reportAt>=0&&!args[reportAt+1])throw new Error("--report 需要输出路径");
     writeFileSync(reportAt>=0?args[reportAt+1]:join(root,"docs/v2/sql-pg-diff-report.md"),renderDiffReport(results,tests,manifests.length,performance.now()-start,[...derivedTables(schema)]));
-    console.log(JSON.stringify({snapshots:manifests.length,reads:Object.fromEntries(["same","type-only","different","pg-error","out-of-scope"].map(c=>[c,reads.filter(r=>r.category===c).length])),distinct:new Set(results.filter(r=>r.phase==='call'&&r.category!=='out-of-scope').map(r=>r.sql)).size,calls:results.filter(r=>r.phase==='call').length,tables:results.filter(r=>r.phase==='table').length,sequences:results.filter(r=>r.phase==='sequence').length,categories:Object.fromEntries(["same","type-only","different","pg-error","out-of-scope"].map(c=>[c,results.filter(r=>r.category===c).length])),durationMs:performance.now()-start},null,2));
+    console.log(JSON.stringify({snapshots:manifests.length,reads:Object.fromEntries(["same","type-only","known-unneeded","different","pg-error","out-of-scope"].map(c=>[c,reads.filter(r=>r.category===c).length])),distinct:new Set(results.filter(r=>r.phase==='call'&&r.category!=='out-of-scope').map(r=>r.sql)).size,calls:results.filter(r=>r.phase==='call').length,tables:results.filter(r=>r.phase==='table').length,sequences:results.filter(r=>r.phase==='sequence').length,categories:Object.fromEntries(["same","type-only","known-unneeded","different","pg-error","out-of-scope"].map(c=>[c,results.filter(r=>r.category===c).length])),durationMs:performance.now()-start},null,2));
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main(process.argv.slice(2)).catch(e=>{console.error(redactReportPaths(String(e)));process.exitCode=1;});

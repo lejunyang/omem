@@ -1,5 +1,55 @@
 # PostgreSQL SQL 预编译实测
 
+## 第五轮：动态编译和写契约收敛（2026-12-06）
+
+离线翻译补多种子/多边递归、递归节点预算、布尔 COALESCE、整数真值、JSON 数值算术和 IS NOT 标量子查询。CAST AS INTEGER 按 SQLite 64 位范围使用 bigint。`src/agents/progress.ts` 的候选查询改为分层投影，原参数次序、输出字段与 SQLite 结果相同。引用合并的 source_notes 更新另将 CASE WHEN 数字参数改为显式 <> 0，0/1 SQLite等价测试通过。
+
+儒略日翻译已按SQLite的毫秒整数→double计算顺序修正，耗时120/240/360秒和小数毫秒严格比值相同。检查器的psql管道改用UTF-8流解码，避免中文标题跨Buffer边界损坏；30万字节多字节文本和递归批量插入有真实回归。
+
+第三轮 38 条动态缺口按原分类复验。递归 3 条与 LIMIT 4 种展开来自监督/进度树；新增模块的 50 条失败 SQL 全部重新 PREPARE 通过。UPDATE OR IGNORE 的 22 表逐表读取最终唯一键、NOT NULL、CHECK 和条件唯一索引，22/22 通过；外键错误继续失败。
+
+| 原缺口 | 条数 | 当前处理与证据 |
+| --- | ---: | --- |
+| UPDATE OR IGNORE | 22 | `src/core/sql-dialect/update-ignore.ts` 单列参数重定向；条件索引按谓词判定，保留冲突行。22 表逐条 PREPARE 通过，唯一/条件唯一/NULL/CHECK/外键双库夹具通过 |
+| 类型不匹配 | 5 | 数值 COALESCE 对布尔转整数；JSON 两个数值相加改走 json_numeric；标量子查询和 CASE 不按布尔处理。新增模块原失败 SQL 全部复编译通过 |
+| 递归项 LIMIT | 4 | `recursive.ts` 把预算放进物化 CTE 入口，递归保留索引查边；环、重复边、预算 3/9 双库回归通过 |
+| 多个递归项 | 3 | 种子分组，递归引用一次，经 LATERAL 查询各边，UNION 去重；三种监督投影复编译通过 |
+| 整数条件 | 2 | 常量逻辑组合和 json_valid 明确非零比较，保护 BETWEEN 和比较 RHS；真实 PG 夹具通过 |
+| 别名引用 | 1 | `src/agents/progress.ts:360` 分层投影。`test/sql-source-equivalence.test.ts` 改前/改后同数据、顺序与字段相同 |
+| IS NOT 子查询 | 1 | IS DISTINCT FROM，NULL 与无前行边界由 `test/sql-pg-round5.test.ts` 复验 |
+
+| 引用重定向表 | 编译状态 |
+| --- | --- |
+| page_cites | 通过 |
+| lark_messages | 通过 |
+| source_locations | 通过 |
+| source_moves | 通过 |
+| digest_done | 通过 |
+| lark_meetings | 通过 |
+| wiki_nodes | 通过 |
+| source_cites | 通过 |
+| source_viewers | 通过 |
+| lark_message_lines | 通过 |
+| source_access | 通过 |
+| lark_doc_subscriptions | 通过 |
+| archive_recheck | 通过 |
+| archive_evidence | 通过 |
+| wiki_coverage_tries | 通过 |
+| decision_sweeps | 通过 |
+| item_follow_cursors | 通过 |
+| long_tasks | 通过 |
+| lark_kb_pending | 通过 |
+| source_findings | 通过 |
+| chat_reads | 通过 |
+| work_record_changes | 通过 |
+
+最终全量预编译：5,610 点，4,552 通过（占位符 2,485、翻译 1,027、语义提醒 1,040），PG 错误 0、翻译拒绝 0；690 个结构对象安装成功。历史迁移 271、脚本 2、范围外 594、SQLite 专用 191 单列。
+
+最终六组258段，写DML一致5,747、已知不影响132、不同83、PG错误0；83次均为片段生成id差异。终态读不同与PG错误均0，类型表示仍单列。按表传播范围内33,781调用，相对旧整段规则恢复6,317次。
+
+完整写差异的逐条判定和新旧计数见 `sql-pg-diff-report.md`。写契约见 `external-services.md`；触发器和检索方案见 `sql-triggers-fts-plan.md`。
+
+
 ## 第四轮：输出列与扩大读写差分（2026-12-06）
 
 `node scripts/sql-pg-check.ts --json <系统临时结果>` 对完整静态清单实测 PostgreSQL 16.16。5,602 个执行点中编译通过 4,544：只换占位符 2,482、翻译规则 1,026、语义复核 1,036；翻译拒绝 0，PG 错误 0。运行脚本 2、历史迁移 271、范围外 594、SQLite 专用 191，结构对象仍为 690 个。
@@ -12,9 +62,11 @@
 
 写差分的 INSERT 标记已统一使用外层操作类型，WITH/递归 CTE 和注释开头的 run INSERT 都比较返回 rowid。新增双库回归覆盖仅 rowid 不同的调用归为 different；定点复验结果见差分报告，五批历史数字保持原实测口径。2026-12-06 完整预编译复验仍为 5,602 点、4,544 通过、1,036 语义提醒，拒绝和 PG 错误均为 0，用时 14.3 秒。
 
-检查日期：2026-12-05（UTC）；PostgreSQL 16.16 on x86_64-conda-linux-gnu, compiled by x86_64-conda-linux-gnu-cc (conda-forge gcc 15.3.0-7) 15.3.0, 64-bit。用时 27.1 秒。普通 DML 在新建临时实例中 PREPARE；运行脚本在隔离 schema 真正执行并清理。服务仍只跑 SQLite。
+## 第三轮历史实测（2026-12-06）
 
-本轮共 5587 个清单执行点。通过 4529 个，其中 1036 个需要语义复核。“通过”只表示 PostgreSQL 能分析类型和名字。
+检查日期：2026-12-05（UTC）；PostgreSQL 16.16。用时 27.1 秒。普通 DML 在新建临时实例中 PREPARE；运行脚本在隔离 schema 真正执行并清理。服务仍只跑 SQLite。
+
+第三轮共 5587 个清单执行点。通过 4529 个，其中 1036 个需要语义复核。“通过”只表示 PostgreSQL 能分析类型和名字。
 
 ## 第二轮与第三轮对照
 
@@ -37,7 +89,7 @@
 
 同数据回放：相同 790、类型表示不同 28、不同 560、PG 错误 0；另有范围外 58。不同中返回列形状 557 次、JSON 实际值 3 次；规则覆盖与例子见 [差分报告](sql-pg-diff-report.md)。
 
-## 总表
+## 第三轮总表
 
 | 类别 | 执行点 | 文件数 |
 | --- | ---: | ---: |
@@ -542,4 +594,4 @@ SQL 片段例子：src/agents/session-cleanup.ts 的 update 把传入的 SET 片
 
 ## 后续
 
-返回列形状与第三轮 JSON 值差异已处理，读写分段差分已扩大。先收敛当前动态递归/类型失败、序列/冲突和事务语义；检索、触发器、启动版本校验和升级脚本完成后再接 stmt/exec 与同步驱动。MySQL 的类型、排序与冲突规则独立检查，取舍及预算见 external-services.md。
+返回列形状与第三轮 JSON 值差异已处理，读写分段差分已扩大。第五轮已收敛动态递归/类型编译失败并提供序列、连接历史和事务契约；生成id对照、检索、触发器、启动版本校验和升级脚本完成后再接 stmt/exec 与同步驱动。MySQL 的类型、排序与冲突规则独立检查，取舍及预算见 external-services.md。
