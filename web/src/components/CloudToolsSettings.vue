@@ -6,6 +6,7 @@ import { confirmDialog } from "../lib/dialog";
 import { cloudConfig, probeState, toolOptions, type CloudProbe, type CloudStatus, type CloudToolsConfig } from "../lib/cloud-tools";
 import { runName } from "../lib/run-titles";
 import { useSettings } from "../views/settings/ctx";
+import CloudLevelPanel from "./CloudLevelPanel.vue";
 import MonoLine from "./MonoLine.vue";
 import SetCard from "./SetCard.vue";
 import SetRow from "./SetRow.vue";
@@ -123,21 +124,27 @@ const off = computed(() => !status.value?.enabled);
         <span class="ct-k">云端后端</span>
         <p v-if="!status.profiles.length" class="small muted">没有云端后端：在 后端与模型 里加一个之后再来。</p>
         <div v-for="p in status.profiles" :key="p.backend" class="ct-backend">
-          <div class="ct-name">
-            <span class="ct-title">{{ name(p.backend) }}</span>
-            <span class="ct-meta">
-              <span :class="probeState(p.probe, status.url).tone === 'ok' ? 'ok-text' : probeState(p.probe, status.url).tone === 'warn' ? 'warn-text' : ''">{{ probeState(p.probe, status.url).text }}</span>
-              <template v-if="p.probe"> · {{ relTime(p.probe.at) }}</template>
-            </span>
-            <span v-if="p.probe && !p.probe.mode" class="ct-reason" :title="p.probe.reason">{{ p.probe.reason }}</span>
-            <span v-else-if="p.reason && status.backends.includes(p.backend) && status.enabled" class="ct-reason" :title="p.reason">现在用不了：{{ p.reason }}</span>
+          <div class="ct-row">
+            <div class="ct-name">
+              <span class="ct-title">{{ name(p.backend) }}</span>
+              <span class="ct-meta">
+                <span :class="probeState(p.probe, status.url).tone === 'ok' ? 'ok-text' : probeState(p.probe, status.url).tone === 'warn' ? 'warn-text' : ''">{{ probeState(p.probe, status.url).text }}</span>
+                <template v-if="p.probe"> · {{ relTime(p.probe.at) }}</template>
+              </span>
+            </div>
+            <!-- An older server has no levels: probe and confirm stay on this row. -->
+            <template v-if="p.level === undefined">
+              <button v-if="probeState(p.probe, status.url).confirm" class="btn sm primary" @click="confirmProbe(p.backend, p.probe!)">确认</button>
+              <button class="btn ghost sm" :disabled="probing === p.backend || !status.url" :title="status.url ? '让这个后端读一次回执，约一分钟' : '先配好 webUrl'" @click="probe(p.backend)">{{ probing === p.backend ? "探测中…" : "探测" }}</button>
+            </template>
+            <UiCheckbox :model-value="status.backends.includes(p.backend)" switch :aria-label="`对${name(p.backend)}启用`" @change="(v) => save({ backends: v ? [...status!.backends, p.backend] : status!.backends.filter((b) => b !== p.backend) }, v ? `已对${name(p.backend)}启用` : `不再对${name(p.backend)}启用`)" />
           </div>
-          <button v-if="probeState(p.probe, status.url).confirm" class="btn sm primary" @click="confirmProbe(p.backend, p.probe!)">确认</button>
-          <button class="btn ghost sm" :disabled="probing === p.backend || !status.url" :title="status.url ? '让这个后端读一次回执，约一分钟' : '先配好 webUrl'" @click="probe(p.backend)">{{ probing === p.backend ? "探测中…" : "探测" }}</button>
-          <UiCheckbox :model-value="status.backends.includes(p.backend)" switch :aria-label="`对${name(p.backend)}启用`" @change="(v) => save({ backends: v ? [...status!.backends, p.backend] : status!.backends.filter((b) => b !== p.backend) }, v ? `已对${name(p.backend)}启用` : `不再对${name(p.backend)}启用`)" />
+          <CloudLevelPanel v-if="p.level !== undefined" :status="p" :name="name(p.backend)" :url="status.url" :probe-blocked="status.url ? null : '先配好 webUrl'" @changed="load" />
+          <span v-else-if="p.probe && !p.probe.mode" class="ct-reason" :title="p.probe.reason">{{ p.probe.reason }}</span>
+          <span v-else-if="p.reason && status.backends.includes(p.backend) && status.enabled" class="ct-reason" :title="p.reason">现在用不了：{{ p.reason }}</span>
         </div>
       </div>
-      <SetRow label="允许的工具" hint="读材料的工具，和研究交结果的工具（后者只在研究的阶段里可用）" block :off="off">
+      <SetRow label="允许的工具" hint="L1 只能调这几个（研究交结果的工具只在研究的阶段里可用）；L2 起调本轮角色的全部工具" block :off="off">
         <UiSelect :model-value="status.tools" multiple size="sm" width="100%" aria-label="允许云端后端调的工具" :options="toolOptions(status)" @change="(v) => (v as string[]).length ? save({ tools: v as string[] }, '已保存允许的工具') : toast('至少留一个工具；不想给就关掉总开关', 'error')" />
       </SetRow>
       <SetRow label="凭据多久有效" hint="分钟，1–30" :off="off">
@@ -179,11 +186,19 @@ const off = computed(() => !status.value?.enabled);
   color: var(--ink-2);
 }
 .ct-backend {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 0;
+}
+.ct-backend + .ct-backend {
+  border-top: 1px solid var(--line);
+}
+.ct-row {
   display: flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
-  padding: 4px 0;
 }
 .ct-name {
   flex: 1;
@@ -225,7 +240,7 @@ const off = computed(() => !status.value?.enabled);
   grid-column: 1 / -1;
 }
 @media (max-width: 760px) {
-  .ct-backend {
+  .ct-row {
     flex-wrap: wrap;
   }
   .ct-name {

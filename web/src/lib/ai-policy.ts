@@ -1,6 +1,7 @@
 import { reactive, ref } from "vue";
 import { ApiError, get } from "../api";
 import { modelFamily } from "../../../src/agents/families";
+import type { QuotaView } from "./quota-load";
 
 /**
  * AI rules and groups (docs/v2/ai-policy.md, `GET /api/ai/policy`): what the settings page, the
@@ -15,8 +16,15 @@ export type ClassOrder = "choose" | "fixed";
 export type ClassRule = { use: string[]; deny: string[]; order: ClassOrder; strict: boolean; said: { text: string; at: string }[] };
 export type Policy = { deny: string[]; classes: Partial<Record<string, ClassRule>> };
 export type RunClassInfo = { name: string; description: string; kinds: string[]; roles: string[]; order: ClassOrder };
-/** `program`: what a `backend:` rule matches; `names`: the command words it answers to by itself. */
-export type PolicyBackend = { id: string; name: string; program: string; installed: boolean; key?: { id: string; name: string }; models: string[]; modelNames?: Record<string, string>; names: string[] };
+/**
+ * `program`: what a `backend:` rule matches; `names`: the command words it answers to by itself.
+ * `allowClasses`: the run classes it may take (a Doubao profile without its own list: the defaults of
+ * its level, `allowClassesDefault`); `quota`: its account's quota and models' load (lib/quota-load.ts).
+ */
+export type PolicyBackend = {
+  id: string; name: string; program: string; installed: boolean; key?: { id: string; name: string }; models: string[]; modelNames?: Record<string, string>; names: string[];
+  allowClasses?: string[]; allowClassesDefault?: boolean; quota?: QuotaView | null;
+};
 export type PolicyUsage = { class: string; profile: string; model?: string; effort?: string; count: number };
 export type PolicyView = { classes: Record<string, RunClassInfo>; groups: AiGroup[]; policy: Policy; usage: PolicyUsage[]; backends: PolicyBackend[] };
 
