@@ -539,7 +539,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
       "GET /api/skills", "GET /api/skill-groups", "GET /api/skill-groups/:id", "GET /api/skills/:name", "PUT /api/skills/:name", "PUT /api/skills/:name/status", "DELETE /api/skills/:name", "GET /api/skills/:name/files", "GET /api/skills/:name/file", "PUT /api/skills/:name/file", "DELETE /api/skills/:name/file", "POST /api/skills/:name/builtin-reset",
       "GET /api/rules/:id/permissions", "GET /api/rules/:id/run-as", "POST /api/rules/:id/run-as/:userId/ask", "GET /api/rule-run-as-candidates",
       "GET /api/rule-options", "POST /api/rule-conversations", "GET /api/wakes", "DELETE /api/wakes/:id", "GET /api/watches", "DELETE /api/watches/:chatId",
-      "GET /api/listen", "GET /api/listen/:id", "POST /api/listen", "PUT /api/listen/:id", "DELETE /api/listen/:id", "POST /api/listen/:id/coach", "POST /api/listen/:id/learn", "GET /api/lark/chats/:id/detail", "PUT /api/cases/:id", "POST /api/items/:id/listen", "POST /api/rules/:id/to-listen",
+      "POST /api/listen/:id/coach", "POST /api/listen/:id/learn", "GET /api/lark/chats/:id/detail", "POST /api/items/:id/listen", "POST /api/rules/:id/to-listen",
       "GET /api/notify-ignore-rules", "POST /api/notify-ignore-rules/delete", "POST /api/schedules/:id/run",
       "GET /api/archive-rules", "GET /api/archive-options", "POST /api/archive-rules", "PUT /api/archive-rules/order", "PUT /api/archive-rules/:id", "DELETE /api/archive-rules/:id", "POST /api/archive-rules/draft",
       "GET /api/archive/folders", "POST /api/archive/folders", "POST /api/archive/preview", "POST /api/archive/apply", "POST /api/archive/classify",
@@ -550,6 +550,16 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
     ].map((r) => [r, AGENTS]),
   ),
 
+  // 关注: the owner's own, and a member's own with 观察自己的群 (listen.own); the handlers keep each to theirs
+  // and let the owner read a member's (channels/listen-http.ts, docs/v2/team-work.md 第 3 节).
+  "GET /api/listen": "self",
+  "GET /api/listen/chats": "self",
+  "GET /api/listen/:id": "self",
+  "POST /api/listen": "self",
+  "PUT /api/listen/:id": "self",
+  "DELETE /api/listen/:id": "self",
+  "PUT /api/cases/:id": "self",
+  "GET /api/members/:id/listen": "owner",
   "POST /api/listen/:id/start": "owner",
   "GET /api/situation-instances": "owner",
   "GET /api/situation-instances/:id": "owner",

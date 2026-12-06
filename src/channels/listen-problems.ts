@@ -266,9 +266,18 @@ export async function problemsDue(app: App, at = now()) {
     }
     if (!c.conversationId) continue;
     const { receive } = await import("../agents/inbox.ts");
+    // The 关注's person looks again: a member's own 关注 runs as him, within what he may run now (listen-member.ts).
+    const { listenRunInput, memberRunBlock, noteSkip } = await import("./listen-member.ts");
+    const block = memberRunBlock(app, c, { joining: false });
+    if (block) {
+      noteSkip(app, c.userId, `关注「${c.name}」的回查：${block}`);
+      continue;
+    }
     await receive(app, {
       conversationId: c.conversationId,
       channel: LISTEN_CHANNEL,
+      userId: c.userId,
+      runInput: listenRunInput(app, c.userId),
       speaker: "回查",
       text: `到了定的回查时间，这个问题这段时间没有新进展：\n${problemLine(app, p, true)}\n看看现在怎样了（能只读核对的去核对），按结果用 track_problem 更新；还是没动静、也不用做什么就 stay_quiet。`,
       meta: { addressed: true, chatId: p.chatId, recheck: p.id, sourceSpaces: p.sourceSpaces },

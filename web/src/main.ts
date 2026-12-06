@@ -62,7 +62,8 @@ const routes: RouteRecordRaw[] = [
   view("/board", () => import("./views/Board.vue")),
   view("/notifications", () => import("./views/Notifications.vue")),
   view("/settings", () => import("./views/Settings.vue")),
-  // 「关注」and a Feishu group's own page (连接 → 飞书会话): one view.
+  // 「关注」: the viewer's own (a member's with 观察自己的群), one 关注, and a Feishu group's own page (连接 → 飞书会话).
+  view("/listen", () => import("./views/Listens.vue"), "/listens"),
   view("/listen/:id", () => import("./views/ListenDetail.vue"), "/listen"),
   view("/lark/chats/:chatId", () => import("./views/ListenDetail.vue"), "/lark"),
   view("/account", () => import("./views/Account.vue")),
