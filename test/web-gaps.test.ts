@@ -22,7 +22,7 @@ describe("the fields the server now sends", () => {
     expect(kindAllowed({ ...o, grantedAskKinds: [], setting: { ...o.setting!, askKinds: ["approval"] } }, "approval", false)).toBe(false);
   });
   it("offers the cloud tools the server lists, by what they do", () => {
-    expect(toolOptions({ tools: ["search"], availableTools: [{ name: "search", description: "在知识库中检索：原件片段、Wiki 页面。" }, { name: "read_page", description: "读取 Wiki 页面全文，以及反向链接。" }] }))
+    expect(toolOptions({ tools: ["search"], availableTools: [{ name: "search", description: "在知识库中检索：材料片段、Wiki 页面。" }, { name: "read_page", description: "读取 Wiki 页面全文，以及反向链接。" }] }))
       .toEqual([{ value: "search", label: "在知识库中检索", hint: "search" }, { value: "read_page", label: "读取 Wiki 页面全文", hint: "read_page" }]);
     expect(toolOptions({ tools: ["search"] })).toEqual([{ value: "search", label: "search" }]);
     expect(runName({ runId: "r1", title: "整理退款口径" })).toBe("整理退款口径");

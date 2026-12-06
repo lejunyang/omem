@@ -384,7 +384,7 @@ async function watchedMaterial(app: App, messages: ThreadMessage[], { listening:
     : k.ownerAsks === "draft" ? "问本人的、或要本人拍板的：可以拟一条回复，它一定会先作为草稿给本人看；写清这是建议，不替本人做承诺"
     : "问本人的、或要本人拍板的：本人允许你直接回答，但写清是你的看法和依据，不替本人做承诺";
   const othersAsks = k.othersAsks === "leave" ? "找别人或别的机器人做的事（标着“@了别人”，或叫某人的助理、某个机器人）不接手，也不抢着回答；除非关注说明里写了要处理" : "找别人或别的机器人的事，你能帮上的也可以处理";
-  const depth = k.depth === "investigate" ? "值得查的主动查：用技能、日志、代码、原件去核实，查到符合“值得回复的结论”的再回；查不到就写清还差什么、该找谁" : "只回答能直接答的，不主动去排查";
+  const depth = k.depth === "investigate" ? "值得查的主动查：用技能、日志、代码、材料去核实，查到符合“值得回复的结论”的再回；查不到就写清还差什么、该找谁" : "只回答能直接答的，不主动去排查";
   const revise = k.reply !== "none" && c.brief && trial.correctionsSinceBrief(app, c) >= trial.REVISE_AFTER;
   // A matter's 关注: where the matter stands, so questions about it are answered from that.
   const { itemStateText, watchingNote } = await import("../channels/listen-items.ts");

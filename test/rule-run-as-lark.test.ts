@@ -138,7 +138,7 @@ it("换身份后读文档、查会话、下载附件和写自己的文件都用�
   connect();
   await actAs(member);
   expect((await callTool(ctx, "lark_doc_fetch", { doc })).text).toContain("示例正文");
-  expect((await callTool(ctx, "import_url", { url: doc, depth: 0 })).text).toContain("已保存原件");
+  expect((await callTool(ctx, "import_url", { url: doc, depth: 0 })).text).toContain("已保存材料");
   const imported = one<{ meta: string }>(app.db, "select meta from sources where uri = ?", doc)!;
   const meta = JSON.parse(imported.meta);
   expect(meta).toMatchObject({ capturedBy: member, ruleCapture: true });

@@ -74,7 +74,7 @@
 - 定时任务 `reply=auto` 发回结果会话，`none` 通知本人，`draft` 的群消息先给本人确认。文档变化规则同样：`reply` 为 auto / draft 时发到规则的结果会话（“发到”），不开话题、不静默排查。
 - 本人在飞书群里说“这个群 / 这里 / 当前会话”：条件写 `{"field":"chat.id","op":"equals","value":"current"}`，保存时换成本会话的群，不要按群名去查；主人会话中，结果会话（“发到”）默认就是本会话，`rule.conversationId` 写 `current` 也一样。不在飞书会话里用 `current` 会被拒绝。成员获授改规则权限后可以在自己的会话保存普通通知规则，投递目标默认留空。
 - 文档变化的字段：电子表格每个新增或改动的行单独触发（`change.sheet`、`change.row`、`change.action` added / edited，`change.text` / `change.added` 是这一行的“列名：值”）；多维表格每条记录单独触发（`change.recordId`、`change.tableId`、`change.action` added / edited / deleted）。“不是我改的”写 `change.byOwner is false`。`change.editorId` 是修改人在机器人这边的 id。
-- 文档变化规则的 Agent 要回到群里对应的消息下 @ 修改人：用 `read_source` / `search` 读那个群的聊天原件（或 `lark_read` 的 `im +chat-messages-list`）找到消息 id，`lark_send` 写 `reply_to`（`in_thread: true` 发在话题里），`mentions` 填事件里的修改人 id。只能发到规则的“发到”那个群。规则运行里用 `lark_write` 回写被盯的表格，引起的改动不会再触发这条规则（几分钟内、只有本人改动的那些）。
+- 文档变化规则的 Agent 要回到群里对应的消息下 @ 修改人：用 `read_source` / `search` 读那个群的聊天材料（或 `lark_read` 的 `im +chat-messages-list`）找到消息 id，`lark_send` 写 `reply_to`（`in_thread: true` 发在话题里），`mentions` 填事件里的修改人 id。只能发到规则的“发到”那个群。规则运行里用 `lark_write` 回写被盯的表格，引起的改动不会再触发这条规则（几分钟内、只有本人改动的那些）。
 
 - 要几分钟内响应的（验证码之类，看的是群里 @ 本人或私聊）：`trigger.fast: true`，条件里写 `message.text contains` 的词（它就是每分钟搜的词）。要等另一个会话（验证码机器人的私聊）的新消息再转回给提问的人：`{"type":"wait-message","chatId":…,"minutes":5,"contains":"验证码"}` 后接 `{"type":"forward","to":{"kind":"origin"}}`；建议条件里限定发送人或群。
 - `forward`（转发到）的目标只能在本人亲自要求的那一轮新加或改（“转到这个群”写 `to: {"chatId": "current"}`，别的会话先 `list_lark_chats` 查 chat_id）；其他时候改规则把目标原样带上。

@@ -36,7 +36,7 @@ const codeLabel: Record<string, string> = {
   hedge: "免责式",
   "too-long": "太长",
   "process-log": "运行流水",
-  "restates-source": "转述原件",
+  "restates-source": "转述材料",
   "self-report": "助理汇报",
   "event-log": "事件复述",
   "no-source": "无来源",

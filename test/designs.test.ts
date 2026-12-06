@@ -188,7 +188,7 @@ describe("design tools", () => {
   it("assess_design checks the documents and queues an assessment on a new or the same design", async () => {
     const asker = createRun(app, { kind: "ask", spaceId: "shop", title: "问答" });
     const ctx = base({ runId: asker.id });
-    expect((await callTool(ctx, "assess_design", { title: "退款", sources: ["src:s_missing"] })).text).toContain("找不到原件");
+    expect((await callTool(ctx, "assess_design", { title: "退款", sources: ["src:s_missing"] })).text).toContain("找不到材料");
     expect((await callTool(ctx, "assess_design", { title: "退款", sources: [`src:${hidden.id}`] })).isError).toBe(true);
     expect((await callTool(ctx, "assess_design", { title: "退款", sources: [`src:${doc.id}`], repo_spaces: ["secret"] })).isError).toBe(true);
     const r = await callTool(ctx, "assess_design", { title: "退款改造技术方案", sources: ["docs/refund-design.md"], repo_spaces: ["shop-api"], author: "小王", note: "重点看对账" });
@@ -248,7 +248,7 @@ describe("design tools", () => {
 });
 
 describe("design HTTP", async () => {
-  createUser(app, { id: "reader", name: "读者" });
+  createUser(app, { id: "reader", name: "用户" });
   addMember(app, "shop", "reader", "reader");
   const token = createApiToken(app, "reader", "test");
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });

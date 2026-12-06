@@ -112,7 +112,7 @@ export class FrozenPack {
         last = n;
       }
     }
-    const head = `原件 ${f.id} · ${f.spaceId}:${f.uri} · ${f.kind} · 共 ${f.lines} 行\n注意：这份原件在提问之后改过或已经移除，这里是收进评测集时冻结的那一份${f.changedBeforeFreeze ? "（冻结时它已经在提问之后改过一次）" : ""}。`;
+    const head = `材料 ${f.id} · ${f.spaceId}:${f.uri} · ${f.kind} · 共 ${f.lines} 行\n注意：这份材料在提问之后改过或已经移除，这里是收进评测集时冻结的那一份${f.changedBeforeFreeze ? "（冻结时它已经在提问之后改过一次）" : ""}。`;
     if (!lines.length) return `${head}\n冻结的副本里没有第 ${start}-${end} 行${f.whole ? "" : `（只留了当时读过和引用过的段落：${f.segments.map((s) => `L${s.from}-L${s.from + s.text.split("\n").length - 1}`).join("、")}）`}。`;
     const more = f.whole && last < f.lines ? `\n……还有 ${f.lines - last} 行，继续用 from=${last + 1}` : "";
     return `${head}\n引用格式：[${f.uri}:${first}-${last}](src:${f.id}#L${first}-L${last})\n\n${lines.join("\n")}${more}`;

@@ -46,7 +46,7 @@ describe("会议结束后，把决定结构化地写到关联的事项", () => {
     { extra: "短补充", archived: false, count: 0 },
     { extra: "新增的验收决定".repeat(36), archived: false, count: 1 },
     { extra: "新增的验收决定".repeat(36), archived: true, count: 1 },
-  ])("妙记补入同一原件，只在新增正文够长时排一次结果整理 ($archived, $count)", async ({ extra, archived, count }) => {
+  ])("妙记补入同一材料，只在新增正文够长时排一次结果整理 ($archived, $count)", async ({ extra, archived, count }) => {
     const { app } = await setup();
     const heard = "会中已经听到的讨论".repeat(35);
     const at = new Date().toISOString();
@@ -76,7 +76,7 @@ describe("会议结束后，把决定结构化地写到关联的事项", () => {
     }
   });
 
-  it("有确认关联的会议写出决定、待办、待定问题，能回到原件；同一场会再交不重复", async () => {
+  it("有确认关联的会议写出决定、待办、待定问题，能回到材料；同一场会再交不重复", async () => {
     const t = await setup();
     expect(meetingLinks(t.app, "m_demo", "owner").confirmed.map((c) => [c.item.id, c.why])).toEqual([[t.line.id, "会议所在的群挂在这件事上"]]);
     expect(outcomesTask(t.app, "m_demo", "owner")).toContain(`${t.line.id}「示例商城退款改造」`);

@@ -40,15 +40,15 @@
 - **发送边界**：`watch-omem.ts` 的登记和变化上报直接复用 `shared/page-redaction.ts`。页面 URL、Bearer、敏感键值和完整 JSON 的敏感值只在发送副本中遮盖。本地归一化原文、全文指纹、待发变化保持不变。
 - **相关单测**：`pnpm --filter omem-chrome exec vitest run background/watch-omem.test.ts background/watch-service.test.ts shared/watch-text.test.ts`，3 文件、40 项通过，0 失败、0 跳过。覆盖安全文字、JSON 格式保留、旧任务补登记、密钥值变化、离线序列化恢复和安全补发。
 - **扩展检查**：`pnpm --filter omem-chrome run check`，类型检查、89 文件 653 项单测和构建通过，0 失败、0 跳过。
-- **整套浏览器回归**：`node chrome/scripts/run-e2e.mjs`，35 文件、105 项通过，0 失败、0 跳过。无头 Chromium 加载真实扩展，使用本地假服务和假 ACP；核对登记基线、新旧文字均已遮盖，密钥值单独变化仍会上报，worker 恢复后原文基线保留。「选择」的来源地址、发送内容及原件元数据链接也通过完整回归。
+- **整套浏览器回归**：`node chrome/scripts/run-e2e.mjs`，35 文件、105 项通过，0 失败、0 跳过。无头 Chromium 加载真实扩展，使用本地假服务和假 ACP；核对登记基线、新旧文字均已遮盖，密钥值单独变化仍会上报，worker 恢复后原文基线保留。「选择」的来源地址、发送内容及材料元数据链接也通过完整回归。
 - **未验范围**：真实账号、真实站点，以及真实 omem 规则执行后的通知。遮盖按现有模式识别，不能识别所有密钥；本地存储仍保留原文。
 
 ## 选择发送的页面地址（2026-12-01）
 
 - **发送边界**：来源地址、引用记录正文里的页面地址及问答附带的当前标签页地址复用录制的 URL 遮盖规则。保留路径、普通查询参数及前端路由，去掉认证信息和密钥值。用户选择的正文、元素属性、HTML 和截图保持原内容。
-- **相关单测**：`pnpm --filter omem-chrome exec vitest run sidepanel/use-clip-send.test.ts shared/omem-send.test.ts`，2 文件、17 项通过，0 失败、0 跳过。覆盖问答、存原件、演示、多条引用记录、安全地址和空来源。
+- **相关单测**：`pnpm --filter omem-chrome exec vitest run sidepanel/use-clip-send.test.ts shared/omem-send.test.ts`，2 文件、17 项通过，0 失败、0 跳过。覆盖问答、存材料、演示、多条引用记录、安全地址和空来源。
 - **扩展检查**：`pnpm --filter omem-chrome run check`，类型检查、88 文件 648 项单测和构建通过，0 失败、0 跳过。
-- **浏览器验证**：`pnpm exec vite build --config web/vite.config.ts` 构建测试网页后，`node chrome/scripts/run-e2e.mjs e2e/omem-send.e2e.test.ts` 通过 1 文件、1 项，0 失败、0 跳过。无头 Chromium 加载真实扩展，临时 omem 使用假 ACP；核对发出请求中的安全地址、选择内容和截图，并从原件元数据读回来源地址、实际打开成功。
+- **浏览器验证**：`pnpm exec vite build --config web/vite.config.ts` 构建测试网页后，`node chrome/scripts/run-e2e.mjs e2e/omem-send.e2e.test.ts` 通过 1 文件、1 项，0 失败、0 跳过。无头 Chromium 加载真实扩展，临时 omem 使用假 ACP；核对发出请求中的安全地址、选择内容和截图，并从材料元数据读回来源地址、实际打开成功。
 - **未验范围**：真实账号、真实站点及 Chrome 原生侧边栏容器内的人工复验；浏览器上下文地址的凭据遮盖由发送入口单测覆盖。
 
 ## 回放通道（2026-11-30）

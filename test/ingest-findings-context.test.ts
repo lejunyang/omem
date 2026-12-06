@@ -60,7 +60,7 @@ describe("ingest task: the chat's profile, people, items and last findings", asy
       expect(r.isError, r.text).toBe(false);
     }
     const text = ingestChatContext(app, [team.id, quiet.id], { [team.id]: 1 }, { scope: ["personal"] });
-    expect(text).toContain(`### 原件 ${team.id}「退款改造群」`);
+    expect(text).toContain(`### 材料 ${team.id}「退款改造群」`);
     expect(text).toMatch(/群画像：\n- pf\w+ \[kind\] 退款改造的项目群/);
     expect(text).toContain("这个群还没有用途（purpose）：");
     expect(text).toMatch(/- 小王 person:wang@example.com（open_id ou_wang，发言 2 条）\n {2}- pf\w+ \[role\] 退款接口的后端/);
@@ -68,7 +68,7 @@ describe("ingest task: the chat's profile, people, items and last findings", asy
     expect(text).not.toContain(closed.id + "「");
     expect(text).toMatch(/这个群最近的整理结果（新的在前）：\n(- sf.*\n)?- sf\w+ \[deadline\] 退款接口定在周五联调（事项 /);
     // The quiet chat has nothing on record but its one speaker. Another space's run is not given this space's profile.
-    expect(text).toContain(`### 原件 ${quiet.id}「茶水间」\n这个群还没有用途（purpose）和类型（kind）`);
+    expect(text).toContain(`### 材料 ${quiet.id}「茶水间」\n这个群还没有用途（purpose）和类型（kind）`);
     expect(ingestChatContext(app, [team.id], {}, { scope: ["elsewhere"] })).not.toContain("群画像");
   });
 

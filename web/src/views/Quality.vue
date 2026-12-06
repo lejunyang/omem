@@ -51,7 +51,7 @@ onBeforeUnmount(() => { request++; off(); });
     <div class="page-head">
       <div>
         <h1>每晚抽检</h1>
-        <p>助手写的页面和给原件定的级，每晚抽几条让另一个模型核对。</p>
+        <p>助手写的页面和给材料定的级，每晚抽几条让另一个模型核对。</p>
       </div>
       <span class="spacer" />
       <a class="btn ghost sm" href="#/settings?card=audit">抽检设置</a>

@@ -22,7 +22,7 @@ elif source.suffix.lower() == ".pdf":
 converter = DocumentConverter(allowed_formats=[InputFormat.PDF, InputFormat.DOCX, InputFormat.DOC, InputFormat.XLSX, InputFormat.XLS, InputFormat.PPTX, InputFormat.PPT, InputFormat.CSV, InputFormat.HTML], format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
 result = converter.convert(source, max_file_size=20_000_000, max_num_pages=200)
 if result.status != ConversionStatus.SUCCESS:
-    raise ValueError("文档解析不完整，请检查原件后重试：" + str(result.status))
+    raise ValueError("文档解析不完整，请检查材料后重试：" + str(result.status))
 doc = result.document
 markdown = doc.export_to_markdown(image_mode=ImageRefMode.PLACEHOLDER)
 if not markdown.strip():
@@ -46,4 +46,4 @@ for item, level in doc.iterate_items():
                        "text": text, "provenance": [p.model_dump(mode="json") for p in item.prov], "image": image})
 print(json.dumps({"parserVersion": importlib.metadata.version("docling"), "markdown": markdown,
                   "document": doc.export_to_dict(), "blocks": blocks, "pageCount": len(doc.pages),
-                  "warnings": ["扫描件 OCR 尚未启用，请对照原件检查图中未提取的文字。"] if source.suffix.lower() == ".pdf" else []}, ensure_ascii=False))
+                  "warnings": ["扫描件 OCR 尚未启用，请对照材料检查图中未提取的文字。"] if source.suffix.lower() == ".pdf" else []}, ensure_ascii=False))

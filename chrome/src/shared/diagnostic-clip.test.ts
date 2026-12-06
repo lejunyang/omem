@@ -28,7 +28,7 @@ describe("组装诊断 clip", () => {
     });
   });
 
-  it("没有截图、删光条目也能存为原件，空白说明使用默认问题", () => {
+  it("没有截图、删光条目也能存为材料，空白说明使用默认问题", () => {
     const selected = { ...diagnostic, errors: [], failedRequests: [] };
     const clip = buildDiagnosticClip({ diagnostic: selected }, { mode: "source", space: "archive", text: "  " });
     expect(clip).toEqual({

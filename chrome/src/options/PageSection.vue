@@ -15,7 +15,7 @@ defineProps<{ settings: AdminSettings }>();
 <template>
   <section class="adm-card" aria-labelledby="adm-here-title" data-testid="admin-here">
     <h2 id="adm-here-title">这一页</h2>
-    <p class="adm-lead">侧边栏顶部那一行：当前网页在 omem 里有哪些原件、Wiki 和技能。停留 3 秒后查，同一个地址 15 分钟内只查一次，不调模型。查的时候会把页面地址发给 omem，所以每个站点第一次查之前先问你。</p>
+    <p class="adm-lead">侧边栏顶部那一行：当前网页在 omem 里有哪些材料、Wiki 和技能。停留 3 秒后查，同一个地址 15 分钟内只查一次，不调模型。查的时候会把页面地址发给 omem，所以每个站点第一次查之前先问你。</p>
     <div>
       <UiSetRow bare wrap title="侧边栏关着也查" sub="有内容时在工具栏图标上标个数。开了以后，你看过的页面地址会发给 omem。">
         <UiCheckbox :model-value="settings.here.value.background" switch aria-label="侧边栏关着也查" data-testid="admin-here-background" @change="(on) => settings.setHere({ background: on })" />

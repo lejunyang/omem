@@ -156,7 +156,7 @@ it("takes the apply link from the first of several declared places that holds on
 
 it("没权限的申请提醒：本人的登录已经查到时同一种凭据一天只发一条，没查到的仍按资源各发一条", () => {
   const app = testApp();
-  createUser(app, { id: "reader", name: "读者" });
+  createUser(app, { id: "reader", name: "用户" });
   const drop = registerCredential("fixture", { id: "login", name: "示例", login: async () => ({ user: "sample" }), provides: { commands: [{ name }] } });
   const sent = () => all<{ body: string }>(app.db, "select body from notifications where user_id='reader' order by at");
   try {

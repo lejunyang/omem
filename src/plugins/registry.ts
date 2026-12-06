@@ -969,7 +969,7 @@ export function describePlugin(p: LoadedPlugin) {
       flow: p.manifest.permissions.flow,
       notify: p.manifest.permissions.notify,
       embedder: p.manifest.permissions.embedder,
-      embeddingNotice: p.manifest.permissions.embedder ? "要算向量的正文（原件分块、记忆、查询）会交给这个插件，插件可能把它发到外部服务。" : null,
+      embeddingNotice: p.manifest.permissions.embedder ? "要算向量的正文（材料分块、记忆、查询）会交给这个插件，插件可能把它发到外部服务。" : null,
       hostTools: p.manifest.tools,
       providers: codeRuns(p) ? p.providers : p.manifest.permissions.connectors,
       platforms: codeRuns(p) ? p.platforms : p.manifest.permissions.platforms,

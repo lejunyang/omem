@@ -2,8 +2,8 @@ import { z } from "zod";
 import type { PluginContext, PluginStore } from "../../src/plugins/types.ts";
 
 export const material = z.object({
-  ref: z.string().max(200).describe("read_source 给出的 src:<原件id>#L起-L止"),
-  title: z.string().max(300).describe("原件标题，宿主按原件校正"),
+  ref: z.string().max(200).describe("read_source 给出的 src:<材料id>#L起-L止"),
+  title: z.string().max(300).describe("材料标题，宿主按材料校正"),
   summary: z.string().trim().min(1).max(180).describe("用一句中文概括这几行，省略人名、数字和私密细节"),
 }).catch({ ref: "", title: "", summary: "" }).optional();
 export type Material = NonNullable<z.infer<typeof material>>;

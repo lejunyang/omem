@@ -471,7 +471,7 @@ async function runSweep(app: App, opts: { budget?: number; maxMs?: number }): Pr
         moveSource(app, s.id, p.input.spaceId, p.reason, p.mode, p.ruleId);
         byRule++;
       } catch (e) {
-        console.warn(`[omem] 原件 ${s.id} 按规则归档失败：${(e as Error).message}`);
+        console.warn(`[omem] 材料 ${s.id} 按规则归档失败：${(e as Error).message}`);
         run(app.db, "delete from archive_recheck where source_id = ?", q.source_id);
       }
       continue;
@@ -603,7 +603,7 @@ export async function assignSources(app: App, ids: string[], target: string) {
   for (const id of ids) {
     try {
       const s = getSource(app, id);
-      if (s.deletedAt) throw new HttpError(409, "原件已删除");
+      if (s.deletedAt) throw new HttpError(409, "材料已删除");
       if (NOT_ARCHIVED.includes(s.kind) && s.kind !== "work") throw new HttpError(400, "代码、对话和活动由所属工作区管理");
       moveTo(app, id, target, s.spaceId === target ? "本人确认放在这里" : "本人指定空间");
       out.push({ id, ok: true });

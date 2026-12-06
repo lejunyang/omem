@@ -113,14 +113,14 @@ export function relationCandidates(app: App, limit = 12, opts: { includeDeclined
        join sources s on s.id = substr(j.value, 5, instr(j.value || '#', '#') - 5)
      where m.status = 'active' and j.value like 'src:%' and s.space_id != m.space_id group by a, b`,
   ))
-    add(r.a, r.b, `${r.a} 有 ${r.n} 条记忆引用 ${r.b} 的原件`);
+    add(r.a, r.b, `${r.a} 有 ${r.n} 条记忆引用 ${r.b} 的材料`);
 
   // Pages citing another space's originals.
   for (const r of all<{ a: string; b: string; n: number }>(
     app.db,
     "select p.space_id a, s.space_id b, count(distinct p.id) n from page_cites c join pages p on p.id = c.page_id join sources s on s.id = c.source_id where s.space_id != p.space_id group by a, b",
   ))
-    add(r.a, r.b, `${r.a} 有 ${r.n} 个页面引用 ${r.b} 的原件`);
+    add(r.a, r.b, `${r.a} 有 ${r.n} 个页面引用 ${r.b} 的材料`);
 
   // Wiki links across spaces (to_id is space/slug).
   for (const r of all<{ a: string; b: string; n: number }>(

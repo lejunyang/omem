@@ -47,12 +47,12 @@ flowchart TD
 | 路径 | 内容 |
 | --- | --- |
 | `config.json` | 端口、Agent 配置、渠道、向量模型。`OMEM_PORT` 环境变量覆盖端口 |
-| `omem.db` | SQLite：原件、记忆、事项、`runs`、`run_events`、`schedules` 等 |
+| `omem.db` | SQLite：材料、记忆、事项、`runs`、`run_events`、`schedules` 等 |
 | `library/` | 独立 Git 仓库。Wiki 页面、`_agents/`、`_skills/` 的文件，每次写入由 `commitLibrary` 提交 |
 | `files/` | 网页上传的文件（[http.ts:206](../../../src/server/http.ts#L206)） |
 | `runs/` | 按运行 id 分目录。从 `code.ts` 看，目前用于委托编码的工作区和 `changes.patch` |
 
-原件正文在 `omem.db` 里，不在 `library/`。个人配置、数据库、密钥不进仓库（[AGENTS.md](../../../AGENTS.md)）。想隔离实验，换一个 `OMEM_HOME` 或给 CLI 传 `--home <dir>`。
+材料正文在 `omem.db` 里，不在 `library/`。个人配置、数据库、密钥不进仓库（[AGENTS.md](../../../AGENTS.md)）。想隔离实验，换一个 `OMEM_HOME` 或给 CLI 传 `--home <dir>`。
 
 ## 接上一个 Agent
 
@@ -98,7 +98,7 @@ Agent 调的每个 omem 工具也能在这里看到，因为工具调用本身�
 1. 建临时 home，写 `config.json`，把 `agents.default` 指向一个 `acp` profile，命令是 `process.execPath`，参数是 fake agent 的路径（[agent.test.ts:13-16](../../../test/agent.test.ts#L13-L16)）。
 2. `boot(home, { port: 0, quiet: true, background: false })`，端口 0 让系统分配，避免冲突。
 3. `importText` 导入一条“每周四下午三点和小王同步项目A进度”，然后 `ask` 并 `waitForRun`。
-4. 断言：运行 `done` 且无错误；答案匹配 `/^tools=\d+; search=1\. 原件/`；记忆里出现 `FAKE: 和小王什么时候同步`；事件类型包含 `tool` 和 `text`（[agent.test.ts:20-39](../../../test/agent.test.ts#L20-L39)）。
+4. 断言：运行 `done` 且无错误；答案匹配 `/^tools=\d+; search=1\. 材料/`；记忆里出现 `FAKE: 和小王什么时候同步`；事件类型包含 `tool` 和 `text`（[agent.test.ts:20-39](../../../test/agent.test.ts#L20-L39)）。
 
 fake agent 内部的路径：
 
@@ -136,7 +136,7 @@ node scripts/eval-retrieval.ts <corpus.jsonl> <queries.jsonl> [--vector | --vect
 
 - `--home` 默认 `.scratch/eval-home`。库已存在（有 `omem.db`）就复用，不重新导入，所以换了切分或分词逻辑后要换目录或删库重建（[eval-retrieval.ts:23-24, 29-34](../../../scripts/eval-retrieval.ts)）。
 - 不加 `--vector` 时强制 `embeddings.provider = "none"`，只测全文；`--vector` 在导入后循环 `embedPending` 补齐向量，测全文加向量融合；`--vector-only` 关掉全文和符号路线。`--fts-weight` 调融合里全文的权重。
-- 评测的是文档级：`search` 以 `types:["chunk"]`、`perSource:1` 取前 50，片段合并回原件，再算 nDCG@10、Recall@10/@50、MRR@10 和平均耗时，输出一行 JSON。
+- 评测的是文档级：`search` 以 `types:["chunk"]`、`perSource:1` 取前 50，片段合并回材料，再算 nDCG@10、Recall@10/@50、MRR@10 和平均耗时，输出一行 JSON。
 
 已有的对照数据在 `docs/v2/evaluation.md`：T2Retrieval 400 问加 15,000 篇干扰文档，全文 nDCG@10 为 69.01，纯向量 87.25，默认融合（全文权重 0.5）86.76（[evaluation.md](../../../docs/v2/evaluation.md#L5-L25)）。改检索后重跑同一份数据，同时跑 `--vector-only` 和默认融合作对照。数据用 `node scripts/bench/fetch.ts t2retrieval` 生成（原来的 `scripts/prep-t2.py` 已并入 `scripts/bench/cmteb_to_jsonl.py`）（固定 `random.seed(7)`）。这些数字只对应当时的数据和模型，换模型要重跑；换向量模型本身会清空旧向量。
 

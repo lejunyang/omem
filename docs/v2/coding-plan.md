@@ -121,9 +121,9 @@
 
 ### 4.1 跟进别人的技术方案
 
-本人把技术方案文档（飞书文档链接、已有的原件）交给助手，说“跟进一下这个方案”：
+本人把技术方案文档（飞书文档链接、已有的材料）交给助手，说“跟进一下这个方案”：
 
-1. 助手确保文档已是原件（没有就 `import_url`），有事项就挂到事项上，然后 `assess_design`：`sources`（文档）、`repo_spaces`（方案要改的仓库，用来核对事实）、`author`、`note`（本人关心的点）、`item_id`。
+1. 助手确保文档已是材料（没有就 `import_url`），有事项就挂到事项上，然后 `assess_design`：`sources`（文档）、`repo_spaces`（方案要改的仓库，用来核对事实）、`author`、`note`（本人关心的点）、`item_id`。
 2. `designer` 读文档和代码，交 `external` 的方案：提取的决定、每个决定的意见、整体意见（状态 `assessed`，不需要本人“通过”——那是别人的方案）。
 3. 本人收到一条通知（几个决定、几条问题 / 风险 / 改进 / 要问作者的，链接到方案页）。助手可以把“要问作者的”和问题整理成一段话给本人；发给作者由本人决定（发消息、写文档评论仍走现有的草稿和批准，不新增以本人身份写的路径）。
 4. 文档更新后：对同一份方案再 `assess_design`（传 `design_id`），版本号加一，上一版每条意见给出现在的状态。要自动的话用现有的文档变更规则触发助手，不另做一条流程。
@@ -188,7 +188,7 @@ create table designs (
   title text not null,
   origin text not null,                -- own | external | derived
   author text,                         -- external：方案作者（显示名）
-  sources text not null default '[]',  -- 方案或需求文档：src:<原件 id> 或链接
+  sources text not null default '[]',  -- 方案或需求文档：src:<材料 id> 或链接
   repos text not null default '[]',    -- 仓库空间 id
   status text not null,                -- drafting | review | approved | assessed | recorded
   revision integer not null default 0, -- 0：还没交过

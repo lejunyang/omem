@@ -78,7 +78,7 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
 async function moveOriginal() {
   const s = detail.value?.source;
   if (!s || !moveTarget.value || !moveReason.value.trim()) return toast("选择目标空间并写明依据", "error");
-  if (!(await confirmDialog("把这份材料移到其他空间？", { message: "原件 ID 和已有引用不变；之后自动归档不会再改动它。", okText: "移过去" }))) return;
+  if (!(await confirmDialog("把这份材料移到其他空间？", { message: "材料 ID 和已有引用不变；之后自动归档不会再改动它。", okText: "移过去" }))) return;
   moving.value = true;
   try {
     await post(`/api/sources/${s.id}/move`, { space: moveTarget.value, hash: s.hash, reason: moveReason.value });
@@ -327,7 +327,7 @@ const digestGroup = computed(() => (detail.value?.source.meta?.chatMode ?? detai
 const larkChatId = computed(() => (detail.value && /^lark:oc_[\w-]+$/.test(detail.value.source.uri) ? detail.value.source.uri.slice(5) : null));
 async function backfill() {
   if (!larkChatId.value) return;
-  const days = await promptDialog("回溯这个会话更早的消息", { message: "往前多少天？0 表示全部历史。后台每次采集读几页，按月存成“历史”原件，只保存可检索，不交给整理。", value: "90", okText: "开始回溯" });
+  const days = await promptDialog("回溯这个会话更早的消息", { message: "往前多少天？0 表示全部历史。后台每次采集读几页，按月存成“历史”材料，只保存可检索，不交给整理。", value: "90", okText: "开始回溯" });
   if (days === null) return;
   const n = Math.max(0, Math.floor(Number(days) || 0));
   try {
@@ -413,7 +413,7 @@ async function openSymbol(sourceId: string, qname: string) {
   relations.value = await get<Relations>(`/api/sources/${sourceId}/relations?qname=${encodeURIComponent(qname)}`);
 }
 async function remove() {
-  if (!detail.value || !(await confirmDialog(`移除原件「${detail.value.source.title}」？`, { message: "引用它的页面会提示原件已移除。", okText: "移除", danger: true }))) return;
+  if (!detail.value || !(await confirmDialog(`移除材料「${detail.value.source.title}」？`, { message: "引用它的页面会提示材料已移除。", okText: "移除", danger: true }))) return;
   await del(`/api/sources/${detail.value.source.id}`);
   router.push("/sources");
   void load();
@@ -435,8 +435,8 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
     <aside class="list-col">
       <div class="head">
         <div class="title-row">
-          <strong class="title">原件</strong>
-          <span class="muted small count" :title="catalogView && repos.length ? '含下面各仓库的原件' : undefined">{{ listLoading && !list.length ? "" : total }}</span>
+          <strong class="title">材料</strong>
+          <span class="muted small count" :title="catalogView && repos.length ? '含下面各仓库的材料' : undefined">{{ listLoading && !list.length ? "" : total }}</span>
           <span class="spacer" />
           <!-- Secondary actions are icons in the narrow column; their words come back when the column is the whole width (≤760px). -->
           <button v-if="space?.kind !== 'repo'" class="btn ghost sm tool" title="分级、整理已入库的材料" aria-label="整理" @click="digestOpen = true"><Icon name="layers" :size="15" /><span class="lbl">整理</span></button>
@@ -445,13 +445,13 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
           <button class="btn ghost sm icon" title="保存材料" aria-label="保存材料" @click="state.capture = true"><Icon name="plus" :size="15" /></button>
         </div>
         <!-- The way back from a repository to its business space (docs/v2/coding-work.md 第 4 节); a business space lists its repositories in the tree. -->
-        <button v-if="space?.kind === 'repo' && parentSpace" type="button" class="back small" :title="`回到${parentSpace.name}的原件目录`" @click="state.space = parentSpace.id">
+        <button v-if="space?.kind === 'repo' && parentSpace" type="button" class="back small" :title="`回到${parentSpace.name}的材料目录`" @click="state.space = parentSpace.id">
           <Icon name="left" :size="13" /><span class="muted">属于</span><span class="ellipsis">{{ parentSpace.name }}</span>
         </button>
         <!-- What the sources are: the words and the type. -->
         <div class="filter-row">
           <input v-model="q" class="input sm grow" placeholder="按标题或路径筛选" aria-label="按标题或路径筛选" />
-          <UiSelect v-model="kind" size="sm" width="96px" aria-label="原件类型" :options="kindOptions" />
+          <UiSelect v-model="kind" size="sm" width="96px" aria-label="材料类型" :options="kindOptions" />
         </div>
         <!-- How much the owner cares, and the review queue: one is a filter, the other a list of work. -->
         <div v-if="space?.kind !== 'repo'" class="filter-row">
@@ -485,7 +485,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
           </template>
         </VirtualList>
         <div v-if="!catalogView && !list.length && !listLoading" class="empty small">
-          <p>这个空间还没有原件。</p>
+          <p>这个空间还没有材料。</p>
           <button class="btn sm" @click="state.capture = true"><Icon name="plus" :size="14" />保存材料</button>
         </div>
         <!-- Same height whether it is loading or waiting: a row that comes and goes moves the scroll position. -->
@@ -497,8 +497,8 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
       <div v-if="detailLoading && (!detail || detail.source.id !== id)" class="loading-detail"><Skeleton variant="text" :rows="10" /></div>
       <div v-else-if="!detail" class="empty">
         <Icon name="file" :size="34" />
-        <h3>选择一份原件</h3>
-        <p>原件是知识库的依据：文档、代码、聊天记录、笔记和网页。Wiki、记忆和回答都引用它们。</p>
+        <h3>选择一份材料</h3>
+        <p>材料是知识库的依据：文档、代码、聊天记录、笔记和网页。Wiki、记忆和回答都引用它们。</p>
       </div>
       <template v-else>
         <header class="dh">
@@ -510,7 +510,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
             <span v-if="detail.source.kind === 'work'" class="muted small">{{ detail.source.meta?.expiresAt ? `${fmtTime(String(detail.source.meta.expiresAt))} 过期` : "永久保留" }}</span>
             <span v-if="parserLine" class="muted small" :title="parserId ?? undefined">{{ parserLine }}</span>
             <span class="spacer" />
-            <UiSegmented v-if="display" v-model="structured" size="sm" aria-label="怎么看这份原件" :options="viewOptions" />
+            <UiSegmented v-if="display" v-model="structured" size="sm" aria-label="怎么看这份材料" :options="viewOptions" />
             <button v-if="(isMarkdown || isChat) && !showStructured" class="btn ghost sm" @click="raw = !raw">{{ raw ? (isChat ? "聊天视图" : "排版视图") : "原文行号" }}</button>
             <button v-if="larkChatId" class="btn ghost sm" title="把更早的消息也读进来" @click="backfill"><Icon name="history" :size="14" />回溯历史</button>
             <button class="btn ghost sm" @click="makeCards"><Icon name="cap" :size="14" />生成卡片</button>
@@ -520,7 +520,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
           <div v-if="!detail.source.deletedAt && managesSpace(detail.source.spaceId) && detail.source.spaceId.split('-')[0] !== 'personal'" class="row wrap small visibility">
             <span class="muted">谁能看</span>
             <UiSegmented :model-value="(detail.source as Source & { visibility?: string }).visibility ?? 'space'" size="sm" aria-label="谁能看" :options="visibilityOptions(detail.source)" @change="setVisibility" />
-            <span class="muted">{{ (detail.source as Source & { visibility?: string }).visibility === 'lark-access' ? "按飞书权限：飞书里能看这篇的人才读得到全文，其他人只看到标题；不会分享出去。" : "受限的原件只有记下的人和空间管理者能看，不会分享出去，共享空间的页面也不能引用它。" }}</span>
+            <span class="muted">{{ (detail.source as Source & { visibility?: string }).visibility === 'lark-access' ? "按飞书权限：飞书里能看这篇的人才读得到全文，其他人只看到标题；不会分享出去。" : "受限的材料只有记下的人和空间管理者能看，不会分享出去，共享空间的页面也不能引用它。" }}</span>
           </div>
           <div v-if="detail.citedBy.length" class="cited small">
             被引用：<router-link v-for="p in detail.citedBy" :key="p.page_id" :to="`/wiki/${p.page_id.split('/')[0]}/${p.page_id.split('/').slice(1).join('/')}`" class="badge accent">{{ p.title }}</router-link>
@@ -539,7 +539,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
           </div>
         </header>
         <ChatDigest v-if="digestChat" :key="digestChat" :chat-id="digestChat" :group="digestGroup" />
-        <div v-if="detail.source.deletedAt" class="card pad muted">这份原件已于 {{ fmtTime(detail.source.deletedAt) }} 移除，只保留了身份记录。</div>
+        <div v-if="detail.source.deletedAt" class="card pad muted">这份材料已于 {{ fmtTime(detail.source.deletedAt) }} 移除，只保留了身份记录。</div>
         <div v-else class="body">
           <div class="text">
             <div v-if="detail.lineStart > 1 || detail.lineEnd < (detail.source.lines ?? 0)" class="partial muted small">
@@ -822,7 +822,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
-  /* Nothing chosen yet: the list is the page (the empty detail only says “选择一份原件”). */
+  /* Nothing chosen yet: the list is the page (the empty detail only says “选择一份材料”). */
   .sources:not(.picked) .list-col {
     max-height: none;
     flex: 1;

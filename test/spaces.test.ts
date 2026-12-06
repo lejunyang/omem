@@ -235,7 +235,7 @@ it("deletes an empty space only, and says what is in the way otherwise", async (
   expect(spaceContent(app, "to-delete")).toEqual([]);
   expect(deleteSpace(app, "to-delete")).toEqual({ deleted: "to-delete" });
   expect(listSpaces(app).some((s) => s.id === "to-delete")).toBe(false);
-  expect(() => deleteSpace(app, "has-stuff")).toThrow(/原件/);
+  expect(() => deleteSpace(app, "has-stuff")).toThrow(/材料/);
   expect(() => deleteSpace(app, "personal")).toThrow(/个人空间/);
 });
 

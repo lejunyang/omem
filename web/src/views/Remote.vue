@@ -5,6 +5,7 @@ import { del, get, onServerEvent, post, put } from "../api";
 import Icon from "../components/Icon.vue";
 import RemoteChat from "../components/RemoteChat.vue";
 import RemoteGrants from "../components/RemoteGrants.vue";
+import RemoteProfiles from "../components/RemoteProfiles.vue";
 import Skeleton from "../components/Skeleton.vue";
 import UiCheckbox from "../components/UiCheckbox.vue";
 import UiSegmented from "../components/UiSegmented.vue";
@@ -47,6 +48,9 @@ const url = ref("");
 const profile = ref("");
 const browserProfiles = ref<BrowserProfile[] | null>(null);
 const closeRunning = ref(false);
+/** A new profile: kept for good ("") or this many days. */
+const keepDays = ref("");
+const managing = ref(false);
 const visible = ref(false);
 const windowAvailable = ref(true);
 const area = ref("all");
@@ -398,7 +402,7 @@ const BROWSER_NAMES: Record<string, string> = { chrome: "Chrome", edge: "Edge", 
 const profileOptions = computed<SelectOption<string>[]>(() => [
   { value: "", label: "临时资料", hint: "关掉就清空" },
   ...profiles.value.map((p) => ({ value: p, label: p, hint: "保留登录", group: "omem 的长期资料" })),
-  { value: "__new", label: "新建长期资料…", group: "omem 的长期资料" },
+  { value: "__new", label: "新建资料…", group: "omem 的长期资料" },
   ...(machine.value && !forMembers.value ? browserProfiles.value ?? [] : []).map((p) => ({ value: `copy:${p.browser}:${p.id}`, label: p.name, hint: `${BROWSER_NAMES[p.browser]} · ${p.id}`, group: "复制这台机器上浏览器的登录" })),
 ]);
 // A profile of this machine's own browser, copied: its logins come along.
@@ -411,8 +415,25 @@ async function pickProfile(v: string) {
   if (v !== "__new") return void (profile.value = v);
   const name = await promptDialog("新建浏览器资料", { message: "登录过的网站会留在这份资料里，下次选它不用再登录。", placeholder: "例如 后台" });
   profile.value = name?.trim() ?? "";
-  if (profile.value && !profiles.value.includes(profile.value)) profiles.value.push(profile.value);
+  if (profile.value && !profiles.value.includes(profile.value)) {
+    profiles.value.push(profile.value);
+    created.value = [...created.value, profile.value];
+  }
 }
+/** Profiles named here and not made yet: they get the “保留多久” choice. */
+const created = ref<string[]>([]);
+/** After the profiles sheet: what is on disk, plus names picked here and not made yet. */
+function profilesChanged(names: string[]) {
+  profiles.value = [...new Set([...names, ...created.value])];
+  if (profile.value && !profile.value.startsWith("copy:") && !profiles.value.includes(profile.value)) profile.value = "";
+}
+const isNew = computed(() => !!profile.value && created.value.includes(profile.value));
+const KEEP_OPTIONS: SelectOption<string>[] = [
+  { value: "", label: "长期保留" },
+  { value: "1", label: "临时，留 1 天" },
+  { value: "7", label: "临时，留 7 天" },
+  { value: "30", label: "临时，留 30 天" },
+];
 const areaOptions = computed<SelectOption<string>[]>(() => [
   { value: "all", label: "整个桌面" },
   ...(screens.value?.monitors ?? []).map((m) => ({ value: `m:${m.monitor}`, label: `显示器 ${m.monitor + 1}${m.primary ? "（主）" : ""}`, hint: `${m.width}×${m.height}`, group: "显示器" })),
@@ -508,10 +529,12 @@ async function open() {
   try {
     const shared = area.value.startsWith("w:") ? screens.value?.windows.find((w) => w.window === area.value.slice(2)) : undefined;
     const body = kind.value === "browser"
-      ? { kind: "browser", url: url.value.trim() || undefined, ...(copying.value && machine.value && !forMembers.value ? { copyFrom: copying.value } : { profile: profile.value.startsWith("copy:") ? undefined : profile.value || undefined }), closeRunning: closeRunning.value, ...(machine.value && !forMembers.value ? { visible: visible.value } : {}), ...(machine.value && forMembers.value ? { forMembers: true } : {}) }
+      ? { kind: "browser", url: url.value.trim() || undefined, ...(copying.value && machine.value && !forMembers.value ? { copyFrom: copying.value } : { profile: profile.value.startsWith("copy:") ? undefined : profile.value || undefined, ...(isNew.value && keepDays.value ? { keepDays: Number(keepDays.value) } : {}) }), closeRunning: closeRunning.value, ...(machine.value && !forMembers.value ? { visible: visible.value } : {}), ...(machine.value && forMembers.value ? { forMembers: true } : {}) }
       : { kind: "desktop", ...(area.value.startsWith("m:") ? { monitor: Number(area.value.slice(2)) } : shared ? { window: shared.window, title: shared.title } : {}) };
     const s = await post<Session>("/api/remote/sessions", body);
-    sessions.value = [...sessions.value, s];
+    created.value = created.value.filter((p) => p !== profile.value);
+    // Joined a session already open on this profile: show that one.
+    sessions.value = sessions.value.some((x) => x.id === s.id) ? sessions.value.map((x) => (x.id === s.id ? { ...x, ...s } : x)) : [...sessions.value, s];
     active.value = s;
     address.value = s.browser?.url ?? "";
     if (s.kind === "desktop") void loadScreens(true);
@@ -704,9 +727,16 @@ const counts = (r: Recording) => {
               <span>浏览器资料</span>
               <UiSelect :model-value="profile" :options="profileOptions" aria-label="浏览器资料" :search-at="10" @update:model-value="pickProfile" />
               <span v-if="copying" class="hint">把这份资料的登录复制到一份临时资料里打开，你平时用的资料不会被改动，关掉会话就删掉。个别网站的登录可能带不过来。</span>
-              <span v-else-if="!profile" class="hint">什么都没登录，关掉就清空。要保留登录，新建一份长期资料，或复制这台机器上浏览器的登录。</span>
+              <span v-else-if="!profile" class="hint">什么都没登录，关掉就清空。要保留登录，新建一份资料，或复制这台机器上浏览器的登录。</span>
+              <span v-else class="hint">已经有浏览器开着这份资料时（比如助手刚用过），直接接过来，在它里面开一个新标签页。</span>
+              <button v-if="profiles.length" type="button" class="btn ghost sm manage" @click="managing = true"><Icon name="settings" :size="13" />管理资料（{{ profiles.length }} 份）</button>
             </div>
-            <UiCheckbox v-if="profile" v-model="closeRunning" aria-label="先关闭占用这份资料的浏览器">先关闭占用这份资料的浏览器（会关闭它的所有窗口，并清理已退出进程留下的锁）</UiCheckbox>
+            <div v-if="isNew" class="field">
+              <span>保留多久</span>
+              <UiSelect v-model="keepDays" :options="KEEP_OPTIONS" aria-label="新资料保留多久" />
+              <span class="hint">只为这一次验证用的选临时：到期、又没有浏览器开着它时自动删除。要长期留着登录的选长期保留。</span>
+            </div>
+            <UiCheckbox v-if="profile && !isNew" v-model="closeRunning" aria-label="关掉开着这份资料的浏览器，重新打开">关掉开着这份资料的浏览器，重新打开（会关闭它的所有窗口）</UiCheckbox>
             <div v-if="machine" class="field">
               <UiCheckbox v-model="forMembers" aria-label="给成员用">给成员用</UiCheckbox>
               <span class="hint">交给成员操作的浏览器要这样开：它访问不了这台机器上的地址（包括 omem 自己），不在电脑桌面上显示，也不复制本机浏览器的登录。普通的浏览器只能交给成员看。</span>
@@ -803,6 +833,7 @@ const counts = (r: Recording) => {
         </div>
       </aside>
     </template>
+    <RemoteProfiles v-if="managing" @close="managing = false" @changed="profilesChanged" />
     <RemoteGrants v-if="grantsSession" :session="{ id: grantsSession.id, title: grantsSession.title, ownerId: grantsSession.ownerId ?? '', grants: grantsSession.grants }" @close="grantsFor = null" @changed="refresh" />
   </div>
 </template>
@@ -921,6 +952,7 @@ const counts = (r: Recording) => {
   margin: auto;
   box-sizing: border-box;
 }
+.opener .manage { align-self: flex-start; }
 .opener h2 {
   font-family: var(--serif);
   font-size: 22px;

@@ -39,7 +39,7 @@ export const proposeSchema = z.object({
     goal: z.string().trim().max(400).default("").describe("目标：做成什么样算完，带截止时间（有就写）"),
     why: z.string().trim().min(4).max(300).describe("为什么这是本人在推动、还没结束的事：本人最近在这件事上做了什么、还剩什么没做（一句话，带依据）。已经结束的、别人负责而本人只是旁观的，不交"),
     items: z.array(z.string().trim()).max(30).default([]).describe("属于这条线的事项 id：只列本人自己的、还开着的"),
-    chats: z.array(z.string().trim()).max(20).default([]).describe("在聊这件事的群：chat_id（oc_…）或群聊原件 src:…"),
-    sources: z.array(z.string().trim()).max(30).default([]).describe("相关的文档、会话原件：src:…"),
+    chats: z.array(z.string().trim()).max(20).default([]).describe("在聊这件事的群：chat_id（oc_…）或群聊材料 src:…"),
+    sources: z.array(z.string().trim()).max(30).default([]).describe("相关的文档、会话材料：src:…"),
   })).min(1).max(8),
 });

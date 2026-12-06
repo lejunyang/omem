@@ -140,7 +140,7 @@ async function start() {
 }
 async function deleteOriginalsNow() {
   const o = state.value?.compressed.originalsOnDisk;
-  if (!o?.files || !(await confirmDialog(`删除 ${o.files} 个已压缩文件的原件？`, { message: `能腾出 ${fmt(o.bytes)}。删除后打开这些附件看到的是压缩后的版本，原件不能恢复。`, okText: "删除原件", danger: true }))) return;
+  if (!o?.files || !(await confirmDialog(`删除 ${o.files} 个已压缩文件的材料？`, { message: `能腾出 ${fmt(o.bytes)}。删除后打开这些附件看到的是压缩后的版本，材料不能恢复。`, okText: "删除材料", danger: true }))) return;
   await call("/api/media/delete-originals");
 }
 
@@ -184,8 +184,8 @@ const resultText = (r: Result) =>
         已压缩 {{ state.compressed.files.toLocaleString() }} 个文件：{{ fmt(state.compressed.originalBytes) }} → {{ fmt(state.compressed.bytes) }}，省下 {{ fmt(state.compressed.originalBytes - state.compressed.bytes) }}<template v-if="state.compressed.skipped">；另有 {{ state.compressed.skipped.toLocaleString() }} 个没压小或失败，保留原样</template>。
       </p>
       <div v-if="state.compressed.originalsOnDisk.files" class="row wrap small">
-        <span class="grow">其中 {{ state.compressed.originalsOnDisk.files.toLocaleString() }} 个的原件还在（{{ fmt(state.compressed.originalsOnDisk.bytes) }}），打开时仍用原件。</span>
-        <button class="btn sm danger" :disabled="running" @click="deleteOriginalsNow"><Icon name="trash" :size="14" />删除这些原件</button>
+        <span class="grow">其中 {{ state.compressed.originalsOnDisk.files.toLocaleString() }} 个的材料还在（{{ fmt(state.compressed.originalsOnDisk.bytes) }}），打开时仍用材料。</span>
+        <button class="btn sm danger" :disabled="running" @click="deleteOriginalsNow"><Icon name="trash" :size="14" />删除这些材料</button>
       </div>
 
       <template v-if="state.ffmpeg.ffmpeg.installed">

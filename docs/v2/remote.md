@@ -36,7 +36,17 @@
 
 只看连接可协商自己的画面编码（`hello`）和请求关键帧（`keyframe`）。代理丢弃其它客户端消息，包括接管、改变视口、键鼠、粘贴、文件块和未知消息。主人和获得操作授权的成员可以同时打开同一页并交替输入。每份操作授权使用独立的 aad 画面进程连接同一标签页，沿用会话的画面设置，最后一条操作连接断开时释放进程。每次转发都重查授权，空闲连接也会在到期、撤销、成员停用或页面结束时断开。
 
-本机运行用 `desktop-control/scripts/browser.mjs open` 打开的页面自动登记。宿主依据运行令牌取成员、空间和资料目录，从 Chrome 的 `DevToolsActivePort` 读取端口，并核对目标页面所在浏览器的启动参数。运行事件带 `sessionId` 和 `link`（`#/remote/<会话>`）。页面关闭即结束授权。运行结束、停止查看或 omem 退出时，浏览器仍按原启动方式管理。使用独立 aad MCP 的流程按技能中的 `register` 步骤登记；录制仍由启动浏览器的一方管理。
+本机运行用 `desktop-control/scripts/browser.mjs open` 打开的页面自动登记。宿主依据运行令牌取成员、空间和资料目录，从 Chrome 的 `DevToolsActivePort` 读取端口，并核对目标页面所在浏览器的启动参数。运行事件带 `sessionId` 和 `link`（`#/remote/<会话>`）。页面关闭即结束授权。运行令牌撤销（`onToolTokenRevoked`）时——单次运行是运行结束，对话是它的 Agent 会话收起（`sessions.liveMinutes`，默认最后一次回复后 20 分钟，之前接着问还用同一个浏览器），后台角色是会话池里那个会话收起（`sessions.background.liveMinutes`）——宿主经调试端口 `Browser.close` 关掉这一轮登记的浏览器，Chromium 自己删锁、写完 cookie（`releaseAgentBrowser`）；那时有人正在看这个页面就先留着，标 `origin.ended`，最后一个查看连接断开 5 分钟后关；同一个浏览器还有别的没结束的会话（另一轮复用了它）时不关。沙箱里的运行由桌面执行器在结束沙箱前让执行器里的 worker 逐个 `Browser.close`（`/close-browsers`，最多 8 秒），沙箱结束后再清一遍残留锁。使用独立 aad MCP 的流程按技能中的 `register` 步骤登记；录制仍由启动浏览器的一方管理。
+
+## 浏览器资料的管理（2026-12-06）
+
+`src/remote/profiles.ts`。每人的资料目录（本人 `remote/profiles`，别人 `remote/profiles/@<用户>`）下一份资料一个目录：
+
+- `<资料>/.omem-profile.json`：`{ createdAt, expiresAt? }`。有 `expiresAt` 的是临时资料；每小时（启动一分钟后先跑一次）`sweepExpired` 删掉过期、远程页没开着、没有浏览器在用（调试端口有回应，或 `/proc` 里有进程的 `--user-data-dir` 指向它，或锁还认不出是残留）的。新建时 `POST /api/remote/sessions` 带 `keepDays`，`browser.mjs open <名> --temp <天>` 同样写这个文件。
+- `<根>/.omem-aliases.json`：改名留下的 `{ 旧名: 新名 }`。`profileDir` 之前先 `resolveName`，`browser.mjs` 的 `dirOf` 也读它，输出带 `renamedFrom`。再改名时指向旧名的别名一起改到新名；删除时去掉指向它的别名。
+- 接口（都只管自己的资料，要能开远程浏览器）：`GET /api/remote/profiles`（大小、最后使用时间取 `Local State` 等文件的修改时间、`open`、`expiresAt`、`aliases`）；`DELETE /api/remote/profiles/:name`；`PATCH /api/remote/profiles/:name` `{ name?, keepDays?: number | null }`，改名返回 `mentions`：数据目录 `library/_skills`、`library/_agents` 里还写着旧名的文件和有效记忆。开着的资料删除和改名返回 409。
+- 残留锁（`clearStaleLock`，只在 Linux、omem 在本机初始 PID 命名空间时）：`SingletonLock` 的主机名是本机，`/proc` 里没有进程用这个目录，锁里的 PID 现在不是浏览器（已退出，或者是沙箱 PID 在宿主上碰到的别的进程），`SingletonSocket` 不存在或连不上，才删掉 `SingletonLock`、`SingletonSocket`、`SingletonCookie`。打开资料、删除、改名之前都先做一次。aad 自己的占用检查（`occupancy.rs`）在新版里按同样的规则放宽。
+- 打开一份资料时：同一人的远程会话已经开着它（助手的页面也算，运行没结束）就直接返回那个会话；不勾“关掉重开”、不显示窗口、不是给成员用的浏览器，而资料上有浏览器在跑（调试端口有回应）时接过它：`/json/new` 开一个标签页，`aad assist` 接上，会话关闭时 `Browser.close`（`adoptBrowser`）。
 
 ## 成员自己的浏览器（2026-11-25）
 
@@ -124,7 +134,7 @@ Chrome 扩展和 aad 共用同一套计算。后台 Worker 在首次读取录制
 
 - **一个演示是一个对话**：渠道 `demo`，会话的 `settings.demo` 记着目标（要教什么）、连着的关注或事项、开始和结束时间、结束时选的整理方式；演示的 id 就是对话的 id，对话在问答页能打开。同一时间只有一个进行中的演示，只有本人能演示。空间跟着关注或事项，都没有时是个人空间。
 - **开始和结束**：Chrome 扩展侧栏顶部的「演示」（写要教什么，可选一个关注或事项；演示中显示一条横幅：计时、记下了什么、结束）；网页上关注页和事项页的「开始演示」（连着这一页的关注或事项）；聊天命令 `/演示 <要教什么>`（在关注的群里或关注的处理对话里发会连上那个关注；不带内容看现在的演示）和 `/演示结束 [技能|经验|不整理]`（不写时连着关注或事项的整理成经验，否则整理成技能）。接口 `POST /api/demos`（`goal`、可选 `contextId` / `itemId`）、`POST /api/demos/:id/stop`（`organize`：`skill` / `lessons` / `none`）、`GET /api/demos`（`current` 和最近十个）、`GET /api/demos/:id`，都只有本人。
-- **演示期间记进来的**（对话里一条一条本人的消息，`meta.demo.kind` 标明是什么，不起一轮）：扩展的录制上传时带 `demoId`（`POST /api/remote/recordings/import`），录制的 `conversation_id` 是演示的对话，不再单独发整理的消息；扩展侧边栏「选择」页的内容发 `POST /api/clips` 时带演示的对话和 `turn: false`（只记进对话、不起一轮，截图照常变成图片原件，回答 `mode: "note"`），扩展演示中只有「记进演示」一个发送按钮。每条按发生的时间排（录制按开始的时间，早于演示开始的算在开始那一刻）。
+- **演示期间记进来的**（对话里一条一条本人的消息，`meta.demo.kind` 标明是什么，不起一轮）：扩展的录制上传时带 `demoId`（`POST /api/remote/recordings/import`），录制的 `conversation_id` 是演示的对话，不再单独发整理的消息；扩展侧边栏「选择」页的内容发 `POST /api/clips` 时带演示的对话和 `turn: false`（只记进对话、不起一轮，截图照常变成图片材料，回答 `mode: "note"`），扩展演示中只有「记进演示」一个发送按钮。每条按发生的时间排（录制按开始的时间，早于演示开始的算在开始那一刻）。
 - **结束时才收的**：本人在这段时间里自己发的飞书消息（`lark_messages` 里 `sender_kind = 'owner'`，连着关注时只看它的群，连着事项时看事项的关注的群，都没有时看所有采集到的会话；同一个群里间隔不到十分钟的连成一条；`/演示` 命令本身不算）和这段时间里结束的远程页录制（还没记进来的）。
 - **整理**：选了技能或经验时，omem 以本人名义在演示的对话里发一条消息（`meta.demo.kind = organize`），开始助手的一轮：目标、连着的关注或事项、时间线一行一条（全文用 `read_conversation` 读这个对话），按内置技能 `skill-from-demo` 整理。技能用 `save_skill`（有录制时带 `from_recording`）；关注的经验写到工作文件 `关注/<名>/演示/<目标>.md`（和 listen-coach 的 `经验.md` 同一个目录），宿主读关注的经验时（`playbookOf`）把这个目录下的文件接在后面，处理群消息、分诊和会议的助手都看得到；listen-coach 整理经验时单独看到它们，不改写也不删（`roles/listen-coach.md`）；事项的做法写成挂在事项上的工作文件 `演示/<目标>`。「只结束」时对话里留一条“演示结束，先不整理”，之后可以在对话里让助手整理。
 

@@ -68,7 +68,7 @@ describe("backing up another device by itself", async () => {
     setBackup(B, { peer: "server", to: dir, everyHours: 1 });
     B.db.prepare("delete from kv where key = 'peer_backup:server'").run();
     let pulls = 0;
-    setBackupPullerForTests(async () => (pulls++, { ok: true, output: "原件 新增 1\n合并完成（…）" }));
+    setBackupPullerForTests(async () => (pulls++, { ok: true, output: "材料 新增 1\n合并完成（…）" }));
     // The server's address stops answering.
     const { readFileSync } = await import("node:fs");
     const file = join(B.home, "secrets", "peers.json");
@@ -82,7 +82,7 @@ describe("backing up another device by itself", async () => {
     writeFileSync(file, saved);
     await backupTick(B);
     expect(pulls).toBe(1);
-    expect(listBackups(B)[0]).toMatchObject({ summary: expect.stringContaining("原件 新增 1") });
+    expect(listBackups(B)[0]).toMatchObject({ summary: expect.stringContaining("材料 新增 1") });
     expect(listBackups(B)[0].problem).toBeUndefined();
     removeBackup(B, "server");
     expect(listBackups(B)).toEqual([]);

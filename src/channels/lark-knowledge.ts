@@ -399,7 +399,7 @@ export function notifyProposals(app: App, made: KnowledgeBase[], runId: string |
   const applied = waiting === 0;
   notify(app, {
     title: applied ? `飞书知识库：按建议处理了 ${shown.length} 个` : appliedCount ? `飞书知识库：已处理 ${appliedCount} 个，${waiting} 个等你确认` : `飞书知识库：${waiting} 个有归属建议等你确认`,
-    body: `${lines.join("\n")}\n\n${applied ? "已归入的每天夜里读一些；要改在原件 → 知识库。" : appliedCount ? "已归入的每天夜里读一些；待确认的在原件 → 知识库确认、改目标或忽略，已应用的也能改回。" : "在原件 → 知识库确认、改目标或忽略；确认后每天夜里读一些。"}`,
+    body: `${lines.join("\n")}\n\n${applied ? "已归入的每天夜里读一些；要改在材料 → 知识库。" : appliedCount ? "已归入的每天夜里读一些；待确认的在材料 → 知识库确认、改目标或忽略，已应用的也能改回。" : "在材料 → 知识库确认、改目标或忽略；确认后每天夜里读一些。"}`,
     link: "#/sources/kb",
     runId,
     // Waiting for a word on where a knowledge base belongs is never pressing: it goes with the day's other progress.

@@ -9,7 +9,7 @@ omem 自己内置飞书。其他平台（Notion、GitHub、Google、Slack、Jira
 
 ## 平台从哪里来
 
-- **Nango 的目录**：运行时读 npm 包 `@nangohq/providers`（Elastic License 2.0，作为可选依赖安装，没有复制进仓库；npm 源里没有这个包时安装照常完成，只是没有 Nango 目录里的平台），由 `plugins/connect/nango.ts` 转换。收录全部 OAuth 2 平台，以及用 API Key 或账号密码连接、内容能变成原件的平台（文档与知识库、聊天、邮件与日程、会议与转写、代码、项目与工单）。
+- **Nango 的目录**：运行时读 npm 包 `@nangohq/providers`（Elastic License 2.0，作为可选依赖安装，没有复制进仓库；npm 源里没有这个包时安装照常完成，只是没有 Nango 目录里的平台），由 `plugins/connect/nango.ts` 转换。收录全部 OAuth 2 平台，以及用 API Key 或账号密码连接、内容能变成材料的平台（文档与知识库、聊天、邮件与日程、会议与转写、代码、项目与工单）。
 - **国内平台**：Nango 没有，写在 `plugins/connect/china.ts`，有微信扫码登录、QQ 互联、微博、钉钉、抖音、Gitee、百度网盘、阿里云盘、语雀。这些是按各平台公开文档写的，没有用真实应用验证过。
 - **不收的**：OAuth 1、客户端凭据（应用身份）、两步换令牌、签名请求（支付宝、腾讯会议、AWS）、Nango 的 MCP 服务器，以及模板里用到占位符以外写法的平台。启动日志会打出能连接的数量，和因写法不支持而跳过的数量。
 
@@ -29,7 +29,7 @@ omem 自己内置飞书。其他平台（Notion、GitHub、Google、Slack、Jira
 3. 把 Client ID、Secret 和平台要求的站点、租户填在这里。这些值存在 `secrets/connector-apps.json`，不进 `config.json`、快照和拉取，网页上只显示 secret 的后四位（`src/auth/apps.ts`）。
 4. “开放”给成员（`auth.connectors`）。第一次填好时会自动开放。能当身份的平台填好后会出现在 设置 → 成员 的登录方式里，可以勾选用来登录，也可以设成主要登录方。
 
-用 key 连接的平台（标“填 key 连接”，约 160 个，都是内容能变成原件的平台）不用建应用，所以大多没有要填的设置，行上只有“说明”。开放之后，每个成员在自己的账号页填自己在那个平台生成的 API Key（或账号密码），保存前 omem 用平台的检查接口试一次；之后助手以他的身份读那个平台。不开放就不出现在账号页，也没有人能连。少数要填站点（如 Confluence 的子域名）的，由主人在“设置”里填。
+用 key 连接的平台（标“填 key 连接”，约 160 个，都是内容能变成材料的平台）不用建应用，所以大多没有要填的设置，行上只有“说明”。开放之后，每个成员在自己的账号页填自己在那个平台生成的 API Key（或账号密码），保存前 omem 用平台的检查接口试一次；之后助手以他的身份读那个平台。不开放就不出现在账号页，也没有人能连。少数要填站点（如 Confluence 的子域名）的，由主人在“设置”里填。
 
 默认只申请只读权限。Google 各产品、Jira、Confluence、Slack、Dropbox、GitLab、Linear 在 `plugins/connect/server.ts` 的 `READ_SCOPES` 里预置了读取用的 scope；其他平台由主人在“额外的权限”里按平台文档填写。Slack 用 `user_scope` 申请，拿到的是成员本人的令牌，不是机器人令牌。
 
@@ -39,7 +39,7 @@ omem 自己内置飞书。其他平台（Notion、GitHub、Google、Slack、Jira
 
 - `connect_list`：本人连了哪些平台，各自的账号、接口地址和文档链接。
 - `connect_request`：以本人的身份读接口。宿主带上令牌，只能发往这个平台的接口地址。GET 随便用；POST 只放行搜索、查询（最后一段路径含 search、query）、GraphQL query（不能是 mutation），以及少数已知只读的接口（Notion 的 search 和数据库查询，Dropbox 的列目录）。二进制内容不读，返回大小和类型。
-- `connect_save`：存成原件，`uri` 是 `<平台>:<平台上的编号>`，同一个编号再存就是更新。原件的 `origin_key` 也取这个值，不同成员采到同一个平台对象时能认出来。空间按调用者能写的范围检查（`saveSourceFor`）。
+- `connect_save`：存成材料，`uri` 是 `<平台>:<平台上的编号>`，同一个编号再存就是更新。材料的 `origin_key` 也取这个值，不同成员采到同一个平台对象时能认出来。空间按调用者能写的范围检查（`saveSourceFor`）。
 
 没有平台包的平台，由 Agent 决定读哪些、怎么翻页、怎么拼正文。
 
@@ -48,27 +48,23 @@ omem 自己内置飞书。其他平台（Notion、GitHub、Google、Slack、Jira
 结构复杂、又值得采集的平台，各有一个平台包（内置插件 `plugins/<平台>`）。平台包不管授权，授权仍用目录里的定义；它补三样东西：
 
 - **功能**：每项对应要申请的 scope，替换目录里那一项笼统的“读取”。成员在账号页可以逐项打开。例如 Figma 拆成读设计稿、读评论、读项目和团队的文件列表。
-- **读取器**：把平台上的一种东西读成 Markdown 原件。例如 Figma 文件读成“页面 → 画框”的大纲，带上画框里的文字和组件，评论挂在对应画框下。
+- **读取器**：把平台上的一种东西读成 Markdown 材料。例如 Figma 文件读成“页面 → 画框”的大纲，带上画框里的文字和组件，评论挂在对应画框下。
 - **增量**：容器类读取器（项目、仓库、频道、数据库）有 `changes`，列出某个位置之后改过的东西，并给出下一次的位置。
 
 | 平台包 | 能读 | 能盯着（定时同步） |
 |---|---|---|
 | figma | 设计文件（页面、画框文字、组件、评论） | 项目、团队里改过的文件 |
-| notion | 页面（块转 Markdown，含嵌套列表、表格、子页面链接） | 数据库、授权的全部页面 |
 | github | issue 或 PR 和讨论、仓库里的文件 | 仓库里更新过的 issue 和 PR |
 | google | 云盘文档（文档转 Markdown、表格转 CSV、幻灯片转文本）、Gmail 会话、日历日程 | 文件夹（三层以内）、Gmail 搜索条件、日历 |
-| slack | 频道一天的消息（线程挂在原消息下，人名替换好） | 频道里有新消息的日子 |
-| atlassian | Jira issue 和评论（ADF 转 Markdown）、Confluence 页面和评论 | JQL 搜索、Confluence 空间 |
-| linear | issue 和评论 | 团队里更新过的 issue |
 
 工具：
 
-- `connect_read`：用读取器读一项，可以同时存成原件。
+- `connect_read`：用读取器读一项，可以同时存成材料。
 - `connect_watch`：盯着一项或一个范围。
 
-盯着的记录在 `platform_watches` 表里：谁、哪个读取器、哪个对象、存进哪个空间、读到哪里。定时任务 `platform-sync`（每 20 分钟）按各平台包的间隔，用盯的人自己的连接把改过的读成原件，只写他能写的空间。一轮最多读 50 项，剩下的从最后一项的位置接着读；读失败时位置不前进，下次重试。成员在账号页看到自己盯着的内容，可以“立即同步”或“不再同步”。
+盯着的记录在 `platform_watches` 表里：谁、哪个读取器、哪个对象、存进哪个空间、读到哪里。定时任务 `platform-sync`（每 20 分钟）按各平台包的间隔，用盯的人自己的连接把改过的读成材料，只写他能写的空间。一轮最多读 50 项，剩下的从最后一项的位置接着读；读失败时位置不前进，下次重试。成员在账号页看到自己盯着的内容，可以“立即同步”或“不再同步”。
 
-原件的 uri 是 `<平台>:<类型>/<id>`，例如 `figma:file/K1`、`github:issue/acme/app#7`。它同时作为 origin_key，所以同一项不论被谁、用哪种方式采到，都认得出是同一个东西。
+材料的 uri 是 `<平台>:<类型>/<id>`，例如 `figma:file/K1`、`github:issue/acme/app#7`。它同时作为 origin_key，所以同一项不论被谁、用哪种方式采到，都认得出是同一个东西。
 
 插件写平台包用 `api.platform({ provider, features, readers, syncMinutes, guide })`，见 docs/v2/plugins.md。
 
@@ -107,7 +103,7 @@ GitHub 平台包除了读取器，还以连接的这个人的身份给助手一�
   - `api.appConfig(provider)`：读本插件连接器的配置。
   - `api.fetch`：宿主的 fetch，测试时可以替换。
   - 功能可以是函数：随主人的设置变化。
-  - `ctx.saveSource`：插件工具存原件。
+  - `ctx.saveSource`：插件工具存材料。
   - `ctx.needAccess({ provider, features?, scopes?, reason, link? })`：调用时权限不够。没有 `link` 时走 `src/auth/connect-wait.ts` 的 `needConnection`（任意 provider，飞书照旧）：发带链接的通知，记下会话，授权回来 scopes 够了由 `connectionGranted` 接着做（非飞书的 provider 本人也接着做）；有 `link` 时只发那个平台页面（`needOutsideAccess`），不登记。登录页认得只能连接、不能登录的平台（`#/login?provider=connect-github&features=…`）。
 - 插件工具：
   - `group`：分进 `<插件 id>` 或 `<插件 id>-<用途>` 组，不能占别人已经有工具的组；`TOOL_GROUPS` 可以先留空的静态条目（带 `doc`），插件加载时填、卸载时清空。

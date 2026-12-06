@@ -14,7 +14,7 @@ describe("Mock 集存取", () => {
   let token: string;
   beforeAll(async () => {
     createSpace(app, { id: "demo", name: "示例" });
-    createUser(app, { id: "reader", name: "读者" });
+    createUser(app, { id: "reader", name: "用户" });
     addMember(app, "demo", "reader", "reader");
     token = createApiToken(app, "reader", "test");
     server = await startServer(app, { port: 0, quiet: true });

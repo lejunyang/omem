@@ -30,7 +30,7 @@ async function choose(choice: HereConsentChoice): Promise<void> {
 <template>
   <div class="here-ask" role="group" :aria-label="`在 ${props.site} 上查 omem 吗`" data-testid="here-consent">
     <p class="here-ask-q">在 <b>{{ props.site }}</b> 上查 omem？</p>
-    <p class="here-ask-sub">看看 omem 里有没有和这一页相关的原件、Wiki 和技能。会把你在这个站点上打开的页面地址发给你连接的 omem。</p>
+    <p class="here-ask-sub">看看 omem 里有没有和这一页相关的材料、Wiki 和技能。会把你在这个站点上打开的页面地址发给你连接的 omem。</p>
     <div class="here-ask-acts">
       <UiButton size="xs" variant="primary" :busy="busy === 'site'" :disabled="!!busy" data-testid="here-consent-site" @click="choose('site')">这个站点可以</UiButton>
       <UiButton size="xs" :busy="busy === 'all'" :disabled="!!busy" data-testid="here-consent-all" @click="choose('all')">所有网站都可以</UiButton>

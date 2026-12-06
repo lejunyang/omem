@@ -40,7 +40,7 @@ updated: 2026-10-13
 - `agents`：`default`、`roles`（角色名 → 档案 id）、`profiles`（自定义档案）。
 - `embeddings`：`provider`（none / local / openai）、`model`、`family`、`url`、`apiKeyEnv`。检索侧怎么用见 [检索](./retrieval.md)。
 - `documents`：自定义 `converter`、`engines` 尝试顺序、`doclingArtifacts` 模型目录。
-- `guard`：可选的注入标记。`provider`（`none` 或 `startlux`，默认 `none`）、判官服务的 `url`、`threshold`（默认 0.6）、要检查的原件类型 `kinds`（默认 chat、web、doc）、单段上限 `maxChars` 和 `timeoutMs`。只做标记，不拦截（[config.ts:91-103](../../../src/core/config.ts#L91-L103)）。
+- `guard`：可选的注入标记。`provider`（`none` 或 `startlux`，默认 `none`）、判官服务的 `url`、`threshold`（默认 0.6）、要检查的材料类型 `kinds`（默认 chat、web、doc）、单段上限 `maxChars` 和 `timeoutMs`。只做标记，不拦截（[config.ts:91-103](../../../src/core/config.ts#L91-L103)）。
 - `lark`、`telegram`、`onebot`：各自的 `enabled`、所有者 id、`defaultSpace`，以及密钥所在的环境变量名。
 
 **密钥不进 config.json，只写环境变量名。** `lark.appSecretEnv`（默认 `OMEM_LARK_APP_SECRET`）、`telegram.tokenEnv`、`onebot.tokenEnv`、`embeddings.apiKeyEnv` 都是“变量名”，渠道启动时才用 `process.env[名字]` 取值，取不到就报错（[lark-bot.ts:58-59](../../../src/channels/lark-bot.ts#L58-L59)、[telegram.ts:12-13](../../../src/channels/telegram.ts#L12-L13)）。[.env.example](../../../src/core/config.ts#L1) 里列的就是这些变量加 `OMEM_HOME`。

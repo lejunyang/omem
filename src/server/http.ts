@@ -598,7 +598,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const { registerAgentBrowser } = await import("../remote/agent-browser.ts");
     const viewer = ctx.commandSandbox && (await import("../agents/desktop-executor.ts")).desktopViewer(bearer(req));
     if (ctx.commandSandbox && !viewer) throw new HttpError(409, "请先在本轮桌面执行器打开浏览器");
-    return registerAgentBrowser(app, { ...b, viewer, root: ctx.browserProfilesRoot, userId: ctx.userId ?? "owner", runId: ctx.runId, spaceId: ctx.spaceId });
+    const token = bearer(req);
+    return registerAgentBrowser(app, { ...b, viewer, root: ctx.browserProfilesRoot, userId: ctx.userId ?? "owner", runId: ctx.runId, spaceId: ctx.spaceId,
+      onRunEnd: release => onToolTokenRevoked(token, release) });
   });
   server.get("/api/operation-gate/http", async (req) => (await import("../agents/http-gate.ts")).httpWatch(app, gateCaller(req)));
   server.post("/api/operation-gate/http", async (req) => {
@@ -1076,7 +1078,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.put("/api/sources/node-level", async (req) => {
     ownerOnly(req);
     const b = q(z.object({ space: z.string(), node: z.string().min(1), level: z.enum(LEVELS).nullable() }), req.body);
-    return setNodeLevel(app, b.space, b.node, b.level, "owner", { reason: "本人在原件目录里设置" });
+    return setNodeLevel(app, b.space, b.node, b.level, "owner", { reason: "本人在材料目录里设置" });
   });
   // A name for a knowledge base Feishu will not name (the owner is not a member). A name Feishu gives
   // later (after joining) replaces it.
@@ -1095,7 +1097,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/sources/resolve", async (req) => {
     const o = q(z.object({ uri: z.string().min(1), space: z.string().optional() }), req.query);
     const [id] = await resolveSourceUris(app, [o]);
-    if (!id || !await sourceReadable(app, who(req), id)) throw new HttpError(404, `找不到原件 ${o.uri}`);
+    if (!id || !await sourceReadable(app, who(req), id)) throw new HttpError(404, `找不到材料 ${o.uri}`);
     return { id };
   });
   server.get("/api/messages/:id", async (req) => {
@@ -3194,7 +3196,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.post("/api/notifications/outcomes/ignore", async (req) => {
     const { sourceId } = q(z.object({ sourceId: z.string().min(1) }), req.body);
     const s = one<{ title: string }>(app.db, "select title from sources where id = ? and kind = 'chat' and deleted_at is null", sourceId);
-    if (!s) throw new HttpError(404, "没有这个会话原件");
+    if (!s) throw new HttpError(404, "没有这个会话材料");
     const rule = addIgnoreRule(app, `${s.title} 里的消息不用提醒我，点名我或限时的事除外`, s.title);
     return { rule };
   });
@@ -3257,7 +3259,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     // Explicit historical review: scope and validate the whole batch before queueing it.
     for (const id of b.ids) {
       const s = getSource(app, id);
-      if (s.spaceId !== b.space || s.deletedAt || ["code", "conversation", "activity", "work"].includes(s.kind)) throw new HttpError(400, "请选择当前空间的可归档原件");
+      if (s.spaceId !== b.space || s.deletedAt || ["code", "conversation", "activity", "work"].includes(s.kind)) throw new HttpError(400, "请选择当前空间的可归档材料");
       if (["manual", "binding"].includes(sourceRoute(app, id)?.mode ?? "")) throw new HttpError(409, "已指定归属的材料不能由 AI 改动");
     }
     for (const id of b.ids) {
@@ -3296,7 +3298,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const id = (req.params as { id: string }).id;
     // A working file is not archived by rules; the owner may still file it under another space or path.
     if (getSource(app, id).kind === "work") {
-      if (getSource(app, id).hash !== b.hash) throw new HttpError(409, "原件已更新，请重新预览");
+      if (getSource(app, id).hash !== b.hash) throw new HttpError(409, "材料已更新，请重新预览");
       return (await import("../sources/work.ts")).moveWorkFile(app, id, b.space, b.reason, "manual", b.path);
     }
     return (await import("../sources/archive.ts")).moveSource(app, id, b.space, b.reason, "manual", undefined, b.hash);

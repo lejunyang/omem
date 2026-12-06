@@ -104,7 +104,7 @@ export function embeddingStatusLine(s: EmbeddingStatus | null | undefined): { te
   const n = (v: number) => v.toLocaleString("zh-CN");
   const pending = s.pending ? `，还有 ${n(s.pending)} 条没算向量，后台在补` : "";
   const have = s.embedded ? `，已有 ${n(s.embedded.total)} 个向量` : "";
-  const title = s.embedded ? `原件分块 ${n(s.embedded.chunks)} 个，记忆 ${n(s.embedded.memories)} 个` : undefined;
+  const title = s.embedded ? `材料分块 ${n(s.embedded.chunks)} 个，记忆 ${n(s.embedded.memories)} 个` : undefined;
   switch (s.state) {
     case "unavailable": return { text: "插件的向量提供者现在不可用（插件停了或没注册），这期间只用全文检索", bad: true };
     case "model-changed": return { text: "插件换了模型或维度：保存一次并确认重建，之前向量检索不用它", bad: true };

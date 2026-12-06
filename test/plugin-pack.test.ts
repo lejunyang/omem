@@ -43,7 +43,7 @@ describe("场景包与插件带来的配置", () => {
     createSpace(app, { id: "project-notes", name: "项目 A 笔记", kind: "topic" });
     updateSpace(app, "project-notes", { settings: { skills: ["guide"], chatIds: ["private-chat-marker"], custom: "private-settings-marker" } });
     writeFileSync(join(app.libraryDir, "project-notes/wiki/private.md"), "private-page-marker");
-    saveSkill(app, { name: "guide", description: "项目 A 做法", body: "先查原件。" });
+    saveSkill(app, { name: "guide", description: "项目 A 做法", body: "先查材料。" });
     saveAgentSpec(app, { name: "helper", description: "项目 A", space: "project-notes", skills: ["guide"], prompt: "查资料。" }, "user");
     const r = saveRule(app, { ...rule, spaceId: "project-notes", actions: [{ type: "agent", spec: "helper", space: "project-notes", task: "查项目 A" }] }, "user", "owner");
     const packed = packPlugin(app, { id: "spacepack", name: "示例商城", spaces: ["project-notes", "project-a"], skills: ["guide"], agents: ["helper"], rules: [r.id] });
@@ -92,7 +92,7 @@ describe("场景包与插件带来的配置", () => {
     updateSpace(app, "project-a", { settings: { skills: ["owner-guide"], custom: true } });
     const before = getSpace(app, "project-a");
     app.config.plugins.disabled.push("existingpack");
-    fixture(app, "existingpack", YAML.stringify({ space: { id: "legacy", name: "旧空间" }, spaces: [{ id: "project-a", name: "包里项目", kind: "project", skills: ["guide"] }], skills: ["guide"] }), { "skills/guide/SKILL.md": "---\ndescription: 示例\n---\n查原件。" });
+    fixture(app, "existingpack", YAML.stringify({ space: { id: "legacy", name: "旧空间" }, spaces: [{ id: "project-a", name: "包里项目", kind: "project", skills: ["guide"] }], skills: ["guide"] }), { "skills/guide/SKILL.md": "---\ndescription: 示例\n---\n查材料。" });
     await reloadPlugin(app, "existingpack");
     expect(findSpace(app, "legacy")).toBeNull();
     expect(describePlugin(getPlugin("existingpack")).spaces[0].status).toBe("等待启用");
@@ -199,7 +199,7 @@ describe("场景包与插件带来的配置", () => {
 
   it("导出完整技能、档案和停用规则；MCP 只有名字，遗漏依赖给提醒；本地安装是副本", async () => {
     const app = testApp();
-    saveSkill(app, { name: "guide", description: "项目 A 做法", body: "先查原件。", files: { "references/steps.md": "逐项核对。" } });
+    saveSkill(app, { name: "guide", description: "项目 A 做法", body: "先查材料。", files: { "references/steps.md": "逐项核对。" } });
     saveAgentSpec(app, { name: "helper", description: "项目 A", skills: ["guide", "other"], mcpServers: ["search", "unpacked"], prompt: "查资料。" }, "user");
     saveMcpServer(app, "search", { url: "https://search.example/mcp", secrets: { Authorization: "sample-secret-value" }, readOnly: true });
     const r = saveRule(app, rule, "user", "owner");

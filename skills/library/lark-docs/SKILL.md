@@ -21,7 +21,7 @@ description: 以本人身份读、改、新建飞书云文档（docx / wiki）�
    - 不知道结构：`scope=outline`（`max_depth=2` 或 3）看目录，拿到标题的 block id 后 `scope=section`、`start_block_id=<标题id>` 读那一节。
    - 只知道关键词：`scope=keyword`，`keyword="退款|售后"`，需要上下文加 `context_before` / `context_after`。
    - 整张表格：`scope=range`，`start_block_id` 和 `end_block_id` 都填表格的 id。默认只返回表头和命中的行；结果里有 `<excerpt>` 说明只拿到一部分。
-   - `import_url` 读到的是存为原件的 Markdown，没有 block id，不能拿来定位编辑。
+   - `import_url` 读到的是存为材料的 Markdown，没有 block id，不能拿来定位编辑。
 2. **定方案。** 想清楚要改哪几块、哪些必须原样保留（图片、附件、画板、嵌入的表格和多维表格、@人、引用）。
 3. **按块改。** 对照下表选最小的操作：
 
@@ -52,7 +52,7 @@ description: 以本人身份读、改、新建飞书云文档（docx / wiki）�
 
 ## 新建文档
 
-- 先按 `wiki-writing` 技能定内容：读者是谁、开头给结论、样本进表格。
+- 先按 `wiki-writing` 技能定内容：用户是谁、开头给结论、样本进表格。
 - `lark_doc_create` 的 `content` 默认是 Markdown；要用高亮块、分栏、彩色单元格、@人等，`format=xml` 写 DocxXML。完整文档以 `<title>` 开头，标题层级连续，不跳级。
 - 内容很长时先建出骨架和前几节，再用 `block_insert_after` 或 `append` 逐节补，每节写完核对一次。
 - 图片：公开 https 图片用 `<img href="URL"/>`；本机文件写绝对路径 `<img path="@/绝对路径/图.png"/>`（相对路径找不到）。

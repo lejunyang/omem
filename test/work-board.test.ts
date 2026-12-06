@@ -31,7 +31,7 @@ describe("协同任务板", async () => {
   }
   async function dispatch(names: string[], options: { agent?: string; required?: boolean }[] = []) {
     const ctx = origin();
-    const tasks = names.map((name,i) => ({ title: name, goal: "材料编号 " + name, accept: "给出原件 " + name, ...options[i] }));
+    const tasks = names.map((name,i) => ({ title: name, goal: "材料编号 " + name, accept: "给出材料 " + name, ...options[i] }));
     const result = await callTool(ctx, "dispatch_work", { title: "分别核对材料", tasks });
     expect(result.isError, result.text).toBe(false);
     return { ctx, id: ctx.runId, tasks: readBoard(app, ctx.runId).tasks };
@@ -62,7 +62,7 @@ describe("协同任务板", async () => {
     expect(await get("/api/agent-work/" + id + "/board")).toMatchObject({ status: "review", askRunId: id });
     expect(await get("/api/runs/" + id)).toMatchObject({ board: { workId: id } });
     expect(await get("/api/runs/" + a.runId)).toMatchObject({ board: { workId: id, taskId: tasks[0].id } });
-    createUser(app, { id: "reader", name: "读者" });
+    createUser(app, { id: "reader", name: "用户" });
     const token = createApiToken(app, "reader", "test");
     expect((await fetch(app.baseUrl + "/api/agent-work/" + id + "/board",{ headers: { authorization: "Bearer " + token } })).status).toBe(404);
   }, 60000);
@@ -72,7 +72,7 @@ describe("协同任务板", async () => {
     createSpace(app, { id: space, name: "核对材料" });
     createUser(app, { id: "editor", name: "编辑" });
     addMember(app, space, "editor", "editor");
-    saveAgentSpec(app, { name: "narrow", space, description: "核对一份材料", prompt: "核对原件" }, "user");
+    saveAgentSpec(app, { name: "narrow", space, description: "核对一份材料", prompt: "核对材料" }, "user");
     const { id, tasks } = await dispatch(["first", "second"], [{ agent: "narrow" }]);
     await wave(id, 1);
     const childId = tasks[0].attempts[0].runId;
@@ -116,7 +116,7 @@ describe("协同任务板", async () => {
     };
     const middle = await readNext(message);
     expect(middle.startsWith("📄")).toBe(true);
-    expect(middle).toContain("核验依据：原件第九行");
+    expect(middle).toContain("核验依据：材料第九行");
     expect(await readNext(middle)).toMatch(/^文+$/);
   }, 60000);
 
@@ -127,7 +127,7 @@ describe("协同任务板", async () => {
     const thread = createThread(app, { spaceId, channel: "web", userId: "owner" });
     const origin = createRun(app, { kind: "ask", title: "成员发起", spaceId, userId, input: { conversationId: thread.id, userId } });
     const ctx: ToolContext = { app, runId: origin.id, spaceId, spaces: [spaceId], tools: null, actor: "agent", userId };
-    const tasks = ["autoaccept", "ok"].map(title => ({ title, goal: "材料编号 " + title, accept: "给出原件" }));
+    const tasks = ["autoaccept", "ok"].map(title => ({ title, goal: "材料编号 " + title, accept: "给出材料" }));
     const result = await callTool(ctx, "dispatch_work", { title: "成员核对", tasks });
     expect(result.isError, result.text).toBe(false);
     const { workConversationId } = readBoard(app, origin.id);
@@ -152,11 +152,11 @@ describe("协同任务板", async () => {
     const retry = await fetch(app.baseUrl + "/api/runs/" + failed + "/retry", { method: "POST" });
     expect(retry.status).toBe(409);
     for (const target of [failed, id]) {
-      const swap = await callTool(ctx, "switch_run_ai", { run_id: target, execution: { profile: "fake", model: "m2", reason: "核对原件" } });
+      const swap = await callTool(ctx, "switch_run_ai", { run_id: target, execution: { profile: "fake", model: "m2", reason: "核对材料" } });
       expect(swap.text).toContain("work_review");
     }
     const review = (decisions: unknown[]) => callTool(ctx,"work_review",{ work_id: id, decisions });
-    const redo = { task: tasks[1].id, decision: "redo", note: "补齐原件", execution: "strong" };
+    const redo = { task: tasks[1].id, decision: "redo", note: "补齐材料", execution: "strong" };
     expect((await review([{ task: tasks[0].id, decision: "accept" },redo])).isError).toBe(false);
     await wave(id,2);
     const after = readBoard(app,id);

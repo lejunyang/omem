@@ -48,7 +48,7 @@ Linux 沙箱中的 `aad` 与下面的浏览器脚本共用本轮执行器。照�
 
 浏览器页面通过调试端口接入，命令和桌面窗口相同（`apps` 里 `kind` 是 `browser`，`provider` 是 `browser.cdp`）：
 
-本机受管运行使用宿主给出的资料目录 `OMEM_BROWSER_PROFILES`。下面的 `open` 成功后返回 `sessionId`，本人可以在远程页找到这个标签页。若使用独立的 `aad mcp`，用 `browser_open` 按无窗口方式打开 `profile_dir=$OMEM_BROWSER_PROFILES/<资料名>`，随即执行 `node browser.mjs register <资料名> --page-id <browser_open 返回的 page_id>`。运行结束沿用浏览器原有的保留或关闭方式。环境里有 `OMEM_BROWSER_PROXY` 时（替本人以外的人跑的运行），只用 `browser.mjs open` 开浏览器：它带着 omem 的本机地址守卫启动，页面访问不了运行 omem 的这台机器上的地址；用独立的 `aad mcp` 开的不会登记到远程页。
+本机受管运行使用宿主给出的资料目录 `OMEM_BROWSER_PROFILES`。下面的 `open` 成功后返回 `sessionId`，本人可以在远程页找到这个标签页。若使用独立的 `aad mcp`，用 `browser_open` 按无窗口方式打开 `profile_dir=$OMEM_BROWSER_PROFILES/<资料名>`，随即执行 `node browser.mjs register <资料名> --page-id <browser_open 返回的 page_id>`。登记过的浏览器在你的会话收起时由 omem 关掉（本人正在远程页看着的，等本人离开后再关）；对话里接着问时它还开着，可以接着用。环境里有 `OMEM_BROWSER_PROXY` 时（替本人以外的人跑的运行），只用 `browser.mjs open` 开浏览器：它带着 omem 的本机地址守卫启动，页面访问不了运行 omem 的这台机器上的地址；用独立的 `aad mcp` 开的不会登记到远程页。
 
 用本技能的 `scripts/browser.mjs`（在数据目录 `library/_skills/desktop-control/` 下，数据目录默认 `~/.omem`）开浏览器，不要自己拼 Chrome 命令、也不要每次建临时目录：
 
@@ -62,7 +62,10 @@ aad capture <页面id> --role img --name "登录二维码" --out qr.png   # 元�
 node ~/.omem/library/_skills/desktop-control/scripts/browser.mjs close <资料名>   # 用完关掉；list 看哪些开着
 ```
 
-- **资料（profile）长期保留**，放在数据目录 `remote/profiles/<资料名>`（和“远程”页的资料是同一处）：登录状态、缓存都留着，下次直接用。一个账号一份资料，名字写清是哪个站、哪个环境、哪个账号（如 `shop-test-buyer01`），别把不同账号塞进同一份。先 `open`，看页面是不是已经登录了，没登录才登录。
+- **资料（profile）长期保留**，放在数据目录 `remote/profiles/<资料名>`（和“远程”页的资料是同一处）：登录状态、缓存都留着，下次直接用。一个账号一份资料，名字写清是哪个站、哪个环境、哪个账号（如 `shop-test-buyer01`），别把不同账号塞进同一份。先 `open`，看页面是不是已经登录了，没登录才登录。开之前用 `list` 看有没有现成的能用，别为同一个账号再建一份。
+- **一次性的活用临时资料**：只为这一件事验证一下、以后不会再用这个登录的（某个测试单号、某次扫码验证），新建时加 `--temp 天数`（如 `open shop-order-check --temp 3`），到期又没人在用时 omem 自动删掉。要长期留登录的账号不要加。
+- 本人可以在远程页给资料改名。改名后旧名字照样能打开，输出里会带 `renamedFrom`：之后的记录和技能里改用新名字（`profile` 字段）。
+- 用完 `close`。没关的，omem 在你的会话收起时关掉（本人正在远程页看着的除外），登录照样保留在资料里。
 - 同一份资料已经开着时 `open` 直接复用（`reused: true`，带 `--url` 会开新标签页）；两个任务要同时用同一个账号就共用这个浏览器，各开各的标签页，不要再起一个。
 - 默认无界面；要本人看着或接手（验证码、滑块）才加 `--visible`，或者用下面的 `aad assist` 把页面交给本人。
 - `--header` 给某个域名的请求统一加请求头（比如测试环境的泳道头），不用另写转发脚本；只写真正需要的域名，全域加头会让别的站报跨域。

@@ -1,4 +1,4 @@
-import { DOUBAO_SCOPES } from "../agents/doubao.ts";
+import { DOUBAO_SCOPES } from "../agents/doubao-scopes.ts";
 
 /**
  * What a person can turn on for a connected platform, and the scopes each asks for (docs/v2/multi-user.md,

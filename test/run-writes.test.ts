@@ -39,7 +39,7 @@ it("reads ids and new-or-updated from the tool's answer", async () => {
   const item = upsertItem(app, undefined, { title: "退款接口文档" });
   const r = createRun(app, { kind: "ask", spaceId: "personal", title: "更新事项" });
   addRunEvent(app, r.id, "tool-write", { name: "upsert_item", args: { id: item.id, status: "done" }, result: `已更新事项 ${item.id}：[todo/done] 退款接口文档` });
-  addRunEvent(app, r.id, "tool-write", { name: "write_page", args: { page: "cases/refund", title: "退款超时" }, result: "已创建页面 personal/cases/refund。引用原件 0 个" });
+  addRunEvent(app, r.id, "tool-write", { name: "write_page", args: { page: "cases/refund", title: "退款超时" }, result: "已创建页面 personal/cases/refund。引用材料 0 个" });
   const w = runWrites(app, getRun(app, r.id));
   expect(w[0]).toMatchObject({ action: "更新", label: "退款接口文档", target: { kind: "item", id: item.id } });
   expect(w[1]).toMatchObject({ action: "新建", target: { kind: "page", space: "personal", slug: "cases/refund" } });

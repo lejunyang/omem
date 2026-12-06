@@ -640,7 +640,7 @@ describe.skipIf(win)("end to end: collect a question, re-run it under several co
     for (const k of ["A", "B", "C"]) expect(row.results[k], k).toMatchObject({ status: "done", health: "stable", frozenUsed: [] });
     // The recorded command and tool were given back; the real program did not run again.
     expect(row.results.A.answer).toContain("acmectl oncall --team a=0:值班：小王");
-    expect(row.results.A.answer).toContain("read=原件");
+    expect(row.results.A.answer).toContain("read=材料");
     expect(row.results.A.misses).toEqual([]);
     expect(row.results.B.misses).toEqual([]);
     expect(row.results.C.answer).toMatch(/acmectl oncall --team b=1:.*当时没有这份数据/);

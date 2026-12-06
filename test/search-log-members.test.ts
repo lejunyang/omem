@@ -17,7 +17,7 @@ const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
 function setup() {
   const app = testApp(); apps.push(app);
-  createUser(app, { id: "reader", name: "材料读者" });
+  createUser(app, { id: "reader", name: "材料用户" });
   createSpace(app, { id: "team", name: "项目 A" });
   addMember(app, "team", "reader", "reader");
   for (const cap of ["wiki.view", "memories.view"])
@@ -35,7 +35,7 @@ function rows(app: ReturnType<typeof testApp>) {
 describe("search logs the member's final tool results", () => {
   it("leaves capability-hidden pages and memories out of the log and first-seen table", async () => {
     const { app, ctx } = setup();
-    const source = upsertSource(app, { spaceId: "team", kind: "doc", uri: "policy", title: "报销制度原件", text: "报销制度：提交凭据。" });
+    const source = upsertSource(app, { spaceId: "team", kind: "doc", uri: "policy", title: "报销制度材料", text: "报销制度：提交凭据。" });
     const memory = remember(app, { spaceId: "team", kind: "fact", content: "报销制度要留凭据", createdBy: "user" });
     await writePage(app, "team", "policy", { meta: { title: "报销制度页面", kind: "page" }, body: "报销制度：提交凭据。" });
     const raw = await search(app, "报销制度", { spaces: ["team"] });
@@ -56,7 +56,7 @@ describe("search logs the member's final tool results", () => {
     const local = upsertSource(app, { spaceId: ctx.spaceId!, kind: "doc", uri: "policy", title: "本地报销制度", text: "报销制度：提交凭据。" });
     persistChatMessages(app, { chatId: "oc_policy", spaceId: "personal", name: "项目 A 讨论", messages: [{
       message_id: "om_policy", create_time: String(Date.now()), msg_type: "text",
-      content: JSON.stringify({ text: "报销制度：提交凭据。" }), sender: { id: "ou_reader", name: "材料读者" },
+      content: JSON.stringify({ text: "报销制度：提交凭据。" }), sender: { id: "ou_reader", name: "材料用户" },
     }] });
     const chat = one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_policy'")!.id;
     const returned = await searchRun.run(ctx.runId!, () => callTool(ctx, "search", { query: "报销制度" }));

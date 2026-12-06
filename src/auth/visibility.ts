@@ -9,7 +9,7 @@ import { can, isOwner, spacesWith } from "./permissions.ts";
 import { authFetch } from "./providers.ts";
 
 /**
- * Who may see a source beyond its space (docs/v2/multi-user.md, “原件级可见性”):
+ * Who may see a source beyond its space (docs/v2/multi-user.md, “材料级可见性”):
  *
  * - `restricted`: only the people recorded in source_viewers, the space's managers and the owner — a
  *   private chat put into a project space, say.
@@ -52,7 +52,7 @@ export type Visibility = "space" | "restricted" | "lark-access";
 
 export function setVisibility(app: App, sourceId: string, visibility: Visibility, viewers: string[] = []) {
   const r = rowOf(app, sourceId);
-  if (!r) throw new HttpError(404, "原件不存在");
+  if (!r) throw new HttpError(404, "材料不存在");
   if (visibility === "lark-access" && !docToken(r)) throw new HttpError(400, "只有飞书文档能按飞书权限显示");
   run(app.db, "update sources set visibility = ? where id = ?", visibility, sourceId);
   for (const v of viewers) run(app.db, "insert into source_viewers(source_id,user_id,evidence,at) values(?,?,'granted',?) on conflict(source_id,user_id) do nothing", sourceId, v, now());
@@ -162,7 +162,7 @@ export async function sourceReadable(app: App, userId: string, sourceId: string)
 }
 
 export async function requireReadable(app: App, userId: string, sourceId: string) {
-  if (!(await sourceReadable(app, userId, sourceId))) throw new HttpError(403, "这份原件只对部分人开放（受限，或要你在飞书里有阅读权限）");
+  if (!(await sourceReadable(app, userId, sourceId))) throw new HttpError(403, "这份材料只对部分人开放（受限，或要你在飞书里有阅读权限）");
 }
 
 /**

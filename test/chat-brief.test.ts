@@ -64,7 +64,7 @@ describe("downstream runs read the chat's findings and profile", async () => {
 
   it("gives the profile and the findings that make a page, with the lines they cite, and says which lines are left to the original", () => {
     const brief = chatBrief(app, [team.id, quiet.id, fresh.id, doc.id], { userId: "owner", scope: ["proj"] });
-    expect(brief).toContain(`### 原件 ${team.id}「退款改造群」（群 oc_refund）`);
+    expect(brief).toContain(`### 材料 ${team.id}「退款改造群」（群 oc_refund）`);
     expect(brief).toMatch(/群画像：\n- 用途：.*\n- 类型：退款改造的项目群 src:\w+#L31-L33/);
     expect(brief).toMatch(new RegExp(`- sf\\w+ \\[decision\\] 退款超过 30 天走人工审核（话题「退款审核」） src:${team.id}#L31-L32`));
     expect(brief).toContain("[info] 人工审核由客服组处理");
@@ -77,8 +77,8 @@ describe("downstream runs read the chat's findings and profile", async () => {
     markIngestRead(app, team.id, 30, 35);
     expect(chatBrief(app, [team.id], { userId: "owner", scope: ["proj"] })).toContain("整理读过第 30–35 行（共 36 行）；第 1–29、36 行整理没读过");
     // What 整理 does not cover says so: a chat it skips by its level, a chat it has not organized.
-    expect(brief).toContain(`### 原件 ${quiet.id}「茶水间」（群 oc_quiet）\n关注程度是“忽略”，整理不读它`);
-    expect(brief).toMatch(new RegExp(`### 原件 ${fresh.id}「新拉的群」（群 oc_new）\\n还没有整理结果（共 1 行`));
+    expect(brief).toContain(`### 材料 ${quiet.id}「茶水间」（群 oc_quiet）\n关注程度是“忽略”，整理不读它`);
+    expect(brief).toMatch(new RegExp(`### 材料 ${fresh.id}「新拉的群」（群 oc_new）\\n还没有整理结果（共 1 行`));
     expect(brief).not.toContain(doc.id);
     expect(brief.length).toBeLessThan(text.length + 1200);
     // Another space's run, or a person who may not read the project, gets nothing of it.
@@ -93,15 +93,15 @@ describe("downstream runs read the chat's findings and profile", async () => {
     await waitForRun(app, chosen.id);
     const whole = generateWiki(app, { spaceId: "proj" });
     await waitForRun(app, whole.id);
-    for (const mark of ["只围绕以下原件规划", "为这个空间规划完整的 Wiki"]) {
+    for (const mark of ["只围绕以下材料规划", "为这个空间规划完整的 Wiki"]) {
       const prompt = promptLog().find((p) => p.includes(mark))!;
       expect(prompt).toContain("## 涉及的聊天：群画像和整理结果");
       expect(prompt).toContain(`退款超过 30 天走人工审核（话题「退款审核」） src:${team.id}#L31-L32`);
       expect(prompt).toContain("不整段读群");
       expect(prompt).not.toContain("闲聊第");
     }
-    expect(promptLog().find((p) => p.includes("为这个空间规划完整的 Wiki"))).toContain("另有 2 个聊天原件还没有整理结果");
-    expect(promptLog().find((p) => p.includes("只围绕以下原件规划"))).not.toContain("还没有整理结果：按目录概况");
+    expect(promptLog().find((p) => p.includes("为这个空间规划完整的 Wiki"))).toContain("另有 2 个聊天材料还没有整理结果");
+    expect(promptLog().find((p) => p.includes("只围绕以下材料规划"))).not.toContain("还没有整理结果：按目录概况");
   }, 60_000);
 
   it("puts it in a page's writing task for the chats the plan points at", async () => {
@@ -110,9 +110,9 @@ describe("downstream runs read the chat's findings and profile", async () => {
     } });
     await waitForRun(app, write.id);
     const prompt = promptLog().find((p) => p.includes("页面：流程/refund-review"))!;
-    expect(prompt).toContain(`### 原件 ${team.id}「退款改造群」`);
+    expect(prompt).toContain(`### 材料 ${team.id}「退款改造群」`);
     expect(prompt).toContain("[decision] 退款超过 30 天走人工审核");
-    expect(prompt).toContain("页面引用原件的行，不引用整理结果");
+    expect(prompt).toContain("页面引用材料的行，不引用整理结果");
     expect(prompt).not.toContain("闲聊第");
   }, 60_000);
 

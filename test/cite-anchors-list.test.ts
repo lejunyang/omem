@@ -44,7 +44,7 @@ describe("memories reach agents with their citations as they read now", () => {
     // The passage itself changed: marked, with no footer (a current memory keeps no passage).
     code("src/refund-search.ts", refund.replace("issueRefund(order.id)", "issueRefund(order.id, true)"));
     const again = (await callTool(ctx, "search", { query: "退款 订单 已支付", scope: "memories" })).text;
-    expect(again).toContain(`src:${id}#L2-L4（原件已改）`);
+    expect(again).toContain(`src:${id}#L2-L4（材料已改）`);
     expect(again).not.toContain("as_cited");
   });
 });

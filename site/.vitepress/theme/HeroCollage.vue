@@ -8,7 +8,7 @@ import { withBase } from "vitepress";
 const cards = [
   { src: "memory", alt: "记忆：按目录分层，带来源和版本", cls: "at-back" },
   { src: "ask-citations", alt: "问答：引用贴在论断旁边", cls: "at-main" },
-  { src: "sources", alt: "原件：按空间列出的文档、聊天和代码", cls: "at-front" },
+  { src: "sources", alt: "材料：按空间列出的文档、聊天和代码", cls: "at-front" },
 ];
 const url = (name: string) => withBase(`/screens/${name}.png`);
 </script>

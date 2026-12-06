@@ -46,7 +46,7 @@ flowchart LR
 
 设计动机在文件头注释里写明：FTS5 的 unicode61 分词会把一整串 CJK 当成一个词，也不拆驼峰，所以先预处理成显式词项；双字不需要词典，也不会像三字索引那样漏掉两字词 ([tokenize.ts:1-10](../../../src/search/tokenize.ts#L1-L10))。
 
-**写入端必须用同一套切法。** 原件入库时，每个 chunk 的正文经 `indexText`（`terms().join(" ")`）写进 `chunks_fts`；标题列则是“原件标题 + 章节标题 + 路径 + uri”的词项 ([store.ts:114-118](../../../src/sources/store.ts#L114-L118))。页面和记忆同理：`pages_fts` 写标题（含摘要、slug）与正文，`memories_fts` 写 subject 与 content ([wiki/store.ts:105](../../../src/wiki/store.ts#L105)，[memory/store.ts:60](../../../src/memory/store.ts#L60))。`chunks_fts` 是 `content=''` 的无内容表，原文只存在 `chunks.text` 里 ([db.ts:53](../../../src/core/db.ts#L53))。从实现看，改了 `terms()` 的规则后旧索引不会自动变，需要重建索引才能让新旧一致。
+**写入端必须用同一套切法。** 材料入库时，每个 chunk 的正文经 `indexText`（`terms().join(" ")`）写进 `chunks_fts`；标题列则是“材料标题 + 章节标题 + 路径 + uri”的词项 ([store.ts:114-118](../../../src/sources/store.ts#L114-L118))。页面和记忆同理：`pages_fts` 写标题（含摘要、slug）与正文，`memories_fts` 写 subject 与 content ([wiki/store.ts:105](../../../src/wiki/store.ts#L105)，[memory/store.ts:60](../../../src/memory/store.ts#L60))。`chunks_fts` 是 `content=''` 的无内容表，原文只存在 `chunks.text` 里 ([db.ts:53](../../../src/core/db.ts#L53))。从实现看，改了 `terms()` 的规则后旧索引不会自动变，需要重建索引才能让新旧一致。
 
 停用词表很短：英文功能词，加上一批中文疑问词的双字切片，如 `什么`、`怎么`、`是什`、`么时`。作用是让“预算是什么时候改的”的表达式里不出现 `什么`，测试里有断言 ([tokenize.test.ts:20-25](../../../test/tokenize.test.ts#L20-L25))。若过滤后一个词也不剩，则退回不过滤的词项；标点之类切不出词项时返回 `null`，全文三路直接跳过 ([tokenize.ts:56-59](../../../src/search/tokenize.ts#L56-L59))。
 
@@ -54,11 +54,11 @@ flowchart LR
 
 每一路各自取前 `pool = max(60, limit×4)` 条，按名次编号 ([search.ts:68-71](../../../src/search/search.ts#L68-L71))。
 
-1. **原件片段**：`chunks_fts` 配 `bm25(chunks_fts, 4.0, 1.0)` 排序，标题列权重 4，正文 1。排除已删除（墓碑）的原件，并按空间和 `source_kind` 过滤 ([search.ts:76-89](../../../src/search/search.ts#L76-L89))。标题列包含路径和 uri，因此查询里的文件名、章节名能拿到权重 4。
+1. **材料片段**：`chunks_fts` 配 `bm25(chunks_fts, 4.0, 1.0)` 排序，标题列权重 4，正文 1。排除已删除（墓碑）的材料，并按空间和 `source_kind` 过滤 ([search.ts:76-89](../../../src/search/search.ts#L76-L89))。标题列包含路径和 uri，因此查询里的文件名、章节名能拿到权重 4。
 2. **符号**：用 `/[A-Za-z_$][\w$]{2,}/g` 从**原始查询**里抠标识符（至少 3 个字符），转小写后与 `symbols.name` 精确比对，按“已导出优先、跨度越长越前”取前 30 ([search.ts:112-124](../../../src/search/search.ts#L112-L124))。例子里的 `supersede` 若恰好是某个函数名，它的定义会作为一条 `symbol` 命中出现；中文部分不参与这一路。
 3. **Wiki 页面**：`pages_fts`，同样标题权重 4 ([search.ts:148-157](../../../src/search/search.ts#L148-L157))。
 4. **记忆**：`memories_fts`，subject 权重 2；默认只看 `status = 'active'`，传 `includeHistory` 才含已被取代或撤回的版本 ([search.ts:168-178](../../../src/search/search.ts#L168-L178))。
-5. **向量（可选）**：下文展开。取回 chunk id 后回表，丢掉已删除原件和不符合 `sourceKinds` 的行 ([search.ts:189-225](../../../src/search/search.ts#L189-L225))。向量调用被 `.catch(() => [])` 包住，失败等于没有这一路。
+5. **向量（可选）**：下文展开。取回 chunk id 后回表，丢掉已删除材料和不符合 `sourceKinds` 的行 ([search.ts:189-225](../../../src/search/search.ts#L189-L225))。向量调用被 `.catch(() => [])` 包住，失败等于没有这一路。
 
 ### 3. RRF 融合
 
@@ -70,8 +70,8 @@ flowchart LR
 
 按分数降序走一遍，对 chunk 和 symbol 做两件事 ([search.ts:243-265](../../../src/search/search.ts#L243-L265))：
 
-- **行范围重叠合并**：若已选结果里有同一原件且行范围相交的条目，不再新增，而是把这条分数的一半加给已有条目，并合并 `via`；若被合并的是符号、已有的是 chunk，则把 chunk 的 `path` 换成符号名。这样一个函数定义和覆盖它的代码块算同一份证据。
-- **每个原件最多 `perSource` 条**，默认 3（HTTP 接口用 2，评测用 1），防止一个大文件占满列表。页面和记忆不受此限。
+- **行范围重叠合并**：若已选结果里有同一材料且行范围相交的条目，不再新增，而是把这条分数的一半加给已有条目，并合并 `via`；若被合并的是符号、已有的是 chunk，则把 chunk 的 `path` 换成符号名。这样一个函数定义和覆盖它的代码块算同一份证据。
+- **每个材料最多 `perSource` 条**，默认 3（HTTP 接口用 2，评测用 1），防止一个大文件占满列表。页面和记忆不受此限。
 
 凑够 `limit` 条就停。
 
@@ -92,7 +92,7 @@ flowchart LR
 
 ### 补向量
 
-新原件入库时 chunk 的 `embedding` 为空。`embedPending(app, batch)` 每次取 `embedding is null` 的一批 chunk，把 `路径或标题 + "\n" + 正文`（截到 2000 字）作为 passage 嵌入后写回，返回处理条数 ([embeddings.ts:82-105](../../../src/search/embeddings.ts#L82-L105))。服务启动 3 秒后开始循环：一批接一批补到没有为止，之后每 30 秒再查一次 ([main.ts:38-48](../../../src/main.ts#L38-L48))。补完之前，新内容只能靠全文检索找到——向量路对它们是沉默的，而不是报错。
+新材料入库时 chunk 的 `embedding` 为空。`embedPending(app, batch)` 每次取 `embedding is null` 的一批 chunk，把 `路径或标题 + "\n" + 正文`（截到 2000 字）作为 passage 嵌入后写回，返回处理条数 ([embeddings.ts:82-105](../../../src/search/embeddings.ts#L82-L105))。服务启动 3 秒后开始循环：一批接一批补到没有为止，之后每 30 秒再查一次 ([main.ts:38-48](../../../src/main.ts#L38-L48))。补完之前，新内容只能靠全文检索找到——向量路对它们是沉默的，而不是报错。
 
 ### 换模型会怎样
 
@@ -100,11 +100,11 @@ flowchart LR
 
 - 清空发生在**下一次 `embedPending` 运行时**，不是改配置的瞬间。走 `omem setup embeddings` 时它紧接着就跑，窗口很短；若是手动改配置文件，则要等服务的后台循环。从实现看，这段时间库里仍是旧模型的向量而查询已用新模型编码，向量路结果不可信；我没有找到代码在此窗口内屏蔽向量路。
 - 从实现看，embedder 结果缓存在进程内模块变量 `embedder` 里，改配置后大概率需要重启服务才会换（我没有实际验证）。
-- 导出的 `invalidateVectors()` 只清缓存，当前仓库没有调用方；缓存实际靠 `embedPending` 的两处 `cache.clear()` 失效。原件被更新后旧 chunk 被删、新 chunk 向量为空，缓存里残留的旧 chunk id 回表时查不到，被 `byId` 过滤掉，所以不会返回过期内容 ([search.ts:199-204](../../../src/search/search.ts#L199-L204))。
+- 导出的 `invalidateVectors()` 只清缓存，当前仓库没有调用方；缓存实际靠 `embedPending` 的两处 `cache.clear()` 失效。材料被更新后旧 chunk 被删、新 chunk 向量为空，缓存里残留的旧 chunk id 回表时查不到，被 `byId` 过滤掉，所以不会返回过期内容 ([search.ts:199-204](../../../src/search/search.ts#L199-L204))。
 
 ## scan：另一种问题用的另一个工具
 
-`search` 返回的是“最像的前几条”，适合找线索；“一共去过几次”“列出所有……”需要的是**不漏**。`scan` 为此存在：不排序，对空间内所有未删除原件的全文做不区分大小写的子串匹配（`instr(lower(text), ?)`，任一关键词命中即可），逐行列出命中，并附上有效记忆里的命中；可按 `since`/`until` 限定时间，默认最多显示 150 行 ([tools.ts:177-235](../../../src/agents/tools.ts#L177-L235))。开头一行会写“N 个原件共 M 行命中，显示前 K 行”，让 Agent 知道有没有被截断。
+`search` 返回的是“最像的前几条”，适合找线索；“一共去过几次”“列出所有……”需要的是**不漏**。`scan` 为此存在：不排序，对空间内所有未删除材料的全文做不区分大小写的子串匹配（`instr(lower(text), ?)`，任一关键词命中即可），逐行列出命中，并附上有效记忆里的命中；可按 `since`/`until` 限定时间，默认最多显示 150 行 ([tools.ts:177-235](../../../src/agents/tools.ts#L177-L235))。开头一行会写“N 个材料共 M 行命中，显示前 K 行”，让 Agent 知道有没有被截断。
 
 | | `search` | `scan` |
 | --- | --- | --- |
@@ -116,7 +116,7 @@ flowchart LR
 
 ## 怎么评测
 
-`scripts/eval-retrieval.ts` 是 BEIR 风格的评测：输入 `corpus.jsonl`（`{id,text}`）和 `queries.jsonl`（`{id,text,rels:{docId:grade}}`），把语料写入独立的库（`--home`，已有就复用），用 `search()` 的 chunk 路线跑每个问题，按原件折叠成文档级排名，报告 nDCG@10、Recall@10/@50、MRR@10 和平均耗时 ([eval-retrieval.ts:1-10](../../../scripts/eval-retrieval.ts#L1-L10)，[eval-retrieval.ts:59-77](../../../scripts/eval-retrieval.ts#L59-L77))。评测里 `perSource: 1`，每个文档只占一个名次。
+`scripts/eval-retrieval.ts` 是 BEIR 风格的评测：输入 `corpus.jsonl`（`{id,text}`）和 `queries.jsonl`（`{id,text,rels:{docId:grade}}`），把语料写入独立的库（`--home`，已有就复用），用 `search()` 的 chunk 路线跑每个问题，按材料折叠成文档级排名，报告 nDCG@10、Recall@10/@50、MRR@10 和平均耗时 ([eval-retrieval.ts:1-10](../../../scripts/eval-retrieval.ts#L1-L10)，[eval-retrieval.ts:59-77](../../../scripts/eval-retrieval.ts#L59-L77))。评测里 `perSource: 1`，每个文档只占一个名次。
 
 对照组靠参数切换：不加参数是纯全文；`--vector` 是全文 + 向量 RRF；`--vector-only` 关掉全文与符号两路；`--fts-weight N` 改融合权重 ([eval-retrieval.ts:28-37](../../../scripts/eval-retrieval.ts#L28-L37)，[eval-retrieval.ts:63](../../../scripts/eval-retrieval.ts#L63))。
 

@@ -447,7 +447,7 @@ describe("流程上下文跟进", () => {
     await startFlow(t.app, t.item.id, "demo", owner); await followContexts(t.app);
     expect(t.queued()).toHaveLength(1); expect(flowView(t.app, t.item.id).follow[0].pending).toBe(0);
   });
-  it("文档与会议仅跟关联后的更新；飞书会话通过 external_id 落到聊天原件", async () => {
+  it("文档与会议仅跟关联后的更新；飞书会话通过 external_id 落到聊天材料", async () => {
     const t = await setup();
     const doc = upsertSource(t.app, { spaceId: "personal", kind: "meeting", uri: "meeting:demo", title: "示例讨论", text: "原会议内容" });
     const thread = createThread(t.app, { spaceId: "personal", channel: "lark", key: "oc_example#omt_demo" });
@@ -489,9 +489,9 @@ describe("流程上下文跟进", () => {
   });
 });
 
-describe("原件查找、文档的新行和在事项页逐条处理", () => {
+describe("材料查找、文档的新行和在事项页逐条处理", () => {
   const later = (ms: number) => new Date(Date.now() + ms).toISOString();
-  it("只关联了飞书会话时，跟的是那个群的聊天原件", async () => {
+  it("只关联了飞书会话时，跟的是那个群的聊天材料", async () => {
     const t = await setup();
     run(t.app.db, "delete from item_materials where item_id=? and kind='source'", t.item.id);
     const thread = createThread(t.app, { spaceId: "personal", channel: "lark", key: "oc_example#omt_demo" });

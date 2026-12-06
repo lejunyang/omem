@@ -512,7 +512,7 @@ it.each([
   expect(embed).not.toHaveBeenCalled();
 });
 
-it("同一群的归档消息按原件授权，实时消息按入队时的空间授权", async () => {
+it("同一群的归档消息按材料授权，实时消息按入队时的空间授权", async () => {
   const app = fixture();
   const embed = personalEmbedder();
   const chatId = "project-group";

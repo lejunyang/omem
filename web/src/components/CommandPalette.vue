@@ -69,7 +69,7 @@ const navs = [
   { label: "Wiki", to: "/wiki", icon: "book" },
   { label: "事项", to: "/items", icon: "checkbox" },
   { label: "记忆", to: "/memory", icon: "brain" },
-  { label: "原件", to: "/sources", icon: "file" },
+  { label: "材料", to: "/sources", icon: "file" },
   { label: "编码", to: "/code", icon: "code" },
   { label: "方案", to: "/code/designs", icon: "layers" },
   { label: "需求", to: "/code/reqs", icon: "target" },
@@ -97,7 +97,7 @@ const hitRows = computed(() =>
   }),
 );
 const rows = computed(() => [...idHits.value.map((h) => ({ idHit: h })), ...actions.value.slice(0, 1), ...hitRows.value, ...actions.value.slice(1)] as ({ idHit: IdHit } | { hit: Hit; twin?: boolean } | { twins: Hit } | (typeof actions.value)[number])[]);
-const idLabel: Record<IdHit["type"], string> = { run: "运行", memory: "记忆", source: "原件", item: "事项", message: "消息", conversation: "对话", rule: "规则", page: "页面", notification: "通知" };
+const idLabel: Record<IdHit["type"], string> = { run: "运行", memory: "记忆", source: "材料", item: "事项", message: "消息", conversation: "对话", rule: "规则", page: "页面", notification: "通知" };
 function openId(h: IdHit) {
   if (h.type === "run") router.push(`/runs/${h.id}`);
   else if (h.type === "item") router.push(`/items/${h.id}`);
@@ -138,7 +138,7 @@ function onKey(e: KeyboardEvent) {
   else if (e.key === "Enter") choose(active.value), e.preventDefault();
   else if (e.key === "Escape") state.palette = false;
 }
-const typeLabel: Record<string, string> = { page: "页面", memory: "记忆", chunk: "原件", symbol: "代码" };
+const typeLabel: Record<string, string> = { page: "页面", memory: "记忆", chunk: "材料", symbol: "代码" };
 const hitLabel = (h: Hit) => (h.type === "chunk" ? (h.sourceKind && sourceKindLabel[h.sourceKind]) || typeLabel.chunk : typeLabel[h.type]);
 const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ?? id;
 </script>
@@ -148,7 +148,7 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
     <div class="palette" role="dialog" aria-label="搜索与命令">
       <div class="bar">
         <Icon name="search" />
-        <input ref="input" v-model="q" placeholder="搜索原件、页面、记忆，或直接提问…" @keydown="onKey" />
+        <input ref="input" v-model="q" placeholder="搜索材料、页面、记忆，或直接提问…" @keydown="onKey" />
         <span v-if="searching" class="spinner" aria-label="搜索中" />
         <UiCheckbox v-model="scopeAll" size="sm" class="scope small">全部空间</UiCheckbox>
       </div>

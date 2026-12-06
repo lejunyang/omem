@@ -92,7 +92,7 @@ export async function queueUnreachable(app: App, spaceId: string) {
   const tick = yielder();
   let queued = 0;
   for (let i = 0; i < ids.length; i += 200) {
-    queued += queueRecheck(app, ids.slice(i, i + 200), `被空间 ${spaceId} 的页面引用，读者打不开`, PRIORITY.unreachable);
+    queued += queueRecheck(app, ids.slice(i, i + 200), `被空间 ${spaceId} 的页面引用，用户打不开`, PRIORITY.unreachable);
     await tick();
   }
   return { queued, found: ids.length };

@@ -28,7 +28,7 @@ describe("影子回复和按单记录", () => {
     const { app, c, i, r, ctx } = await setup();
     const send = vi.fn();
     setLarkClient({ im: { message: { create: send, reply: send } } } as never);
-    expect(await callTool(ctx, "lark_send", { chat_id: "oc_demo", text: "已核对 [原件](src:demo#L1)" })).toMatchObject({ isError: false, text: expect.stringContaining("影子") });
+    expect(await callTool(ctx, "lark_send", { chat_id: "oc_demo", text: "已核对 [材料](src:demo#L1)" })).toMatchObject({ isError: false, text: expect.stringContaining("影子") });
     expect(send).not.toHaveBeenCalled();
     const shadow = one<{ seq: number; run_id: string }>(app.db, "select seq,run_id from situation_marks where kind='shadow'")!;
     expect(shadow.run_id).toBe(r.id);

@@ -464,7 +464,7 @@ new AgentSideConnection(
           } finally { await client.close(); }
         }
         await new Promise(resolve => setTimeout(resolve, label === "slow" ? 30000 : 400));
-        await say(label === "longreport" ? "材".repeat(7999) + "📄" + "料".repeat(1000) + "核验依据：原件第九行" + "文".repeat(9000) : "材料报告 " + label);
+        await say(label === "longreport" ? "材".repeat(7999) + "📄" + "料".repeat(1000) + "核验依据：材料第九行" + "文".repeat(9000) : "材料报告 " + label);
         return { stopReason: "end_turn" };
       }
       if (process.env.FAKE_MODE === "wiki") {
@@ -492,8 +492,8 @@ new AgentSideConnection(
             const mode = control("FAKE_WIKI_CHECK_FILE", "pass");
             if (mode === "nothing" || (mode === "nothing-once" && !prompt.includes("上一次核对结束时没有交结论"))) { await say("没有提交核对结论"); return { stopReason: "end_turn" as const }; }
             const round = Number(/第 (\d+) 轮核对/.exec(prompt)?.[1] ?? 1);
-            const finding = { quote: "示例正文", kind: "negative", problem: "说没有转写，原件里有转写", basis: "materials:README.md 第 1 行", fix: "删掉这句" };
-            const unsure = { quote: "上限待确认", kind: "unsure", problem: "退款上限没查清，写成了待确认", basis: "原件里没有上限", fix: "从页面拿掉", question: "A 业务的退款上限是多少？" };
+            const finding = { quote: "示例正文", kind: "negative", problem: "说没有转写，材料里有转写", basis: "materials:README.md 第 1 行", fix: "删掉这句" };
+            const unsure = { quote: "上限待确认", kind: "unsure", problem: "退款上限没查清，写成了待确认", basis: "材料里没有上限", fix: "从页面拿掉", question: "A 业务的退款上限是多少？" };
             const sameMistake = mode === "corrections" && /## 草稿全文\s+[^#]*错误样本/.test(prompt);
             const findings = sameMistake ? [finding] : mode === "cite" ? [{ ...finding, kind: "cite" }] : mode === "fresh" ? [{ ...finding, quote: `第 ${round} 轮新看到的一句` }] : mode === "always" || (mode === "once" && round === 1) ? [finding] : mode === "unsure" && round === 1 ? [unsure] : [];
             const checked = await call("submit_page_check", { findings, summary: findings.length ? "有一处不属实" : "可以发布" });
@@ -510,7 +510,7 @@ new AgentSideConnection(
             const ids = [...prompt.matchAll(/^- (wq[\w-]+)：/gm)].map((m) => m[1]);
             const settled = [];
             for (const [i, id] of ids.entries())
-              settled.push(await call("settle_wiki_question", i === 0 ? { id, outcome: "resolved", note: "代码里查到了，写进了页面" } : { id, outcome: "needs-owner", importance: 3, note: "原件和代码里都没有" }));
+              settled.push(await call("settle_wiki_question", i === 0 ? { id, outcome: "resolved", note: "代码里查到了，写进了页面" } : { id, outcome: "needs-owner", importance: 3, note: "材料和代码里都没有" }));
             await say(JSON.stringify({ prompt, settled }));
             return { stopReason: "end_turn" as const };
           }
@@ -574,7 +574,7 @@ new AgentSideConnection(
             await say(JSON.stringify({ early: early ? (early.isError ? text(early) : "ok") : null, results }));
             return { stopReason: "end_turn" as const };
           }
-          const at = prompt.indexOf("判断这些原件的空间归属");
+          const at = prompt.indexOf("判断这些材料的空间归属");
           const start = prompt.indexOf("[", at);
           const end = prompt.indexOf("\n", start);
           const cands = JSON.parse(prompt.slice(start, end < 0 ? undefined : end)) as Cand[];
@@ -1103,7 +1103,7 @@ ${JSON.stringify({ check, tools })}`);
             const tracked = await call("track_problem", JSON.parse(process.env.FAKE_TRACK));
             if (tracked.isError) throw new Error(JSON.stringify(tracked.content));
           }
-          const found = `小王要退款金额的算法，案例页写明只退未发货的行。${read && !read.isError ? "（读了原件）" : ""}${said ? `\n\n回复：${said}` : ""}`;
+          const found = `小王要退款金额的算法，案例页写明只退未发货的行。${read && !read.isError ? "（读了材料）" : ""}${said ? `\n\n回复：${said}` : ""}`;
           // An Agent 档案 written before the hand-in existed: it tells the owner with notify, as it used to.
           if (process.env.FAKE_MENTION === "notify") {
             const told = await call("notify", { title: "小王问退款口径：按未发货行算，可以直接回", body: `${found}\n\n[原消息](${ref})`, source_refs: [ref] });

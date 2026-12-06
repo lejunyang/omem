@@ -356,7 +356,7 @@ async function runBatch(ctx: Parameters<Parameters<typeof registerHandler>[1]>[0
     const failures = ok ? 0 : (latest.body.failures ?? 0) + 1;
     const paused = failures >= MAX_FAILURES && latest.status === "active";
     run(ctx.app.db, "update digest_jobs set body = ?, status = ?, run_id = case when run_id = ? then null else run_id end, updated_at = ? where id = ?", JSON.stringify({ ...latest.body, failures }), paused ? "paused" : latest.status, ctx.run.id, at, jobId);
-    if (paused) notify(ctx.app, { title: `整理任务暂停：连续 ${failures} 批失败`, body: `${latest.body.title ?? describeJob(latest)}。看运行记录里的错误，处理后在原件页继续。`, link: `#/runs/${ctx.run.id}` });
+    if (paused) notify(ctx.app, { title: `整理任务暂停：连续 ${failures} 批失败`, body: `${latest.body.title ?? describeJob(latest)}。看运行记录里的错误，处理后在材料页继续。`, link: `#/runs/${ctx.run.id}` });
     if (!ctx.signal.aborted) queueNextBatch(ctx.app, jobId, ctx.run.id);
   }
 }

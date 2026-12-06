@@ -6,7 +6,7 @@
       "table": "chunks_fts",
       "sql": "CREATE VIRTUAL TABLE chunks_fts using fts5(title, body, content='', contentless_delete=1, tokenize=\"unicode61 remove_diacritics 2\")",
       "module": "search/search",
-      "purpose": "原件片段标题与正文全文检索；id 对应 chunks.id"
+      "purpose": "材料片段标题与正文全文检索；id 对应 chunks.id"
     },
     {
       "name": "memories_fts",
