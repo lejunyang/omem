@@ -83,6 +83,35 @@ describe.skipIf(!!reason).each(["maintained", "computed"] as const)("PostgreSQL 
       expect(index.owners(kind, after, 17, mapped)).toEqual(sqlite.owners(kind, after, 17, mapped));
     }
   });
+  it("indexes a large page across the PostgreSQL parameter limit and restores its statistics", () => {
+    // Keep the contentless-delete oracle's tombstone statistics out of the main fixture.
+    const oracleApp = testApp(), oracle = new SQLiteTextIndex(oracleApp.db);
+    exec(db, "create schema large_page; create table large_page.pages (like public.pages including all); set search_path=large_page,public;");
+    const large = new PostgresBm25TextIndex(db, statistics); large.create("page");
+    const put = (id: string, bodyTerms: string[]) => {
+      for (const [database, backend] of [[oracleApp.db, oracle], [db, large]] as const) {
+        run(database, "insert into pages(id,space_id,slug,title,summary,body,asks,hash,updated_at) values(?,'personal',?,'','',?,'[]','','2026-01-01')", id, id, bodyTerms.join(" "));
+        backend.put("page", [{ id, spaceId: "personal", titleTerms: [], bodyTerms }]);
+      }
+    };
+    try {
+      for (let i = 0; i < 5; i++) put("small-" + i, ["other" + String.fromCharCode(97 + i)]);
+      const before = all(db, "select singleton,documents,total_length from pages_bm25_stats");
+      const words = Array.from({ length: 17000 }, (_, i) => "word" + [Math.floor(i / 676), Math.floor(i / 26) % 26, i % 26].map(n => String.fromCharCode(97 + n)).join(""));
+      put("large-page", words);
+      const args = { terms: [words.at(-1)!], limit: 1 };
+      const pg = large.query("page", args), sq = oracle.query("page", args);
+      expect(pg.map(r => r.id)).toEqual(["large-page"]);
+      expect(pg[0].data).toEqual(sq[0].data);
+      expect(pg[0].score).toBeCloseTo(-sq[0].score, 9);
+      expect(all(db, "select count(*) n from pages_bm25_terms where id='large-page'")).toEqual([{ n: 17000 }]);
+      large.remove("page", ["large-page"]);
+      expect(all(db, "select singleton,documents,total_length from pages_bm25_stats")).toEqual(before);
+    } finally {
+      exec(db, "set search_path=public; drop schema large_page cascade;");
+      oracleApp.db.close(); rmSync(oracleApp.home, { recursive: true, force: true });
+    }
+  }, 30000);
   it("compares 11 queries × seven profiles before truncation and reports top10/top60 overlap", () => {
     const profiles: { kinds: readonly TextKind[]; args: Partial<TextQuery> }[] = [
       { kinds, args: {} }, { kinds, args: { spaces: ["project-a"] } },
