@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { translate, tokenize, RULES } from "../src/core/sql-dialect/index.ts";
 const tables = [{ name: "things", columns: ["id", "label", "count"], primaryKey: ["id"], uniqueKeys: [], rowid: "rowid", columnTypes: { id: "bigint", count: "bigint", label: "text" } }];
 const examples: Record<string, string> = {
+  "output-star": "select * from things", "output-expression": "select count(*) from things", "output-alias": "select id runId from things",
   "integer-predicate": "select 1 where 1", typeof: "select typeof(label) from things", miss_knowledge_query: "select miss_knowledge_query(label) from things",
   parameters: "select ?", "insert-ignore": "insert or ignore into things(id) values (?)",
   "insert-replace": "insert or replace into things(id,label) values (?,?)", "on-conflict": "insert into things(id) values (?) on conflict(id) do nothing",
@@ -33,59 +34,63 @@ const examples: Record<string, string> = {
   division: "select id / 2 from things", concat: "select id || label from things", "coalesce-types": "select coalesce(id,'') from things",
 };
 const expectedSql: Record<string, string> = {
-  "integer-predicate": "select 1 where (1 <> 0)", typeof: "select omem_compat.typeof(label) from things", miss_knowledge_query: "select omem_compat.miss_knowledge_query(label) from things",
-  parameters: "select $1",
-  "insert-ignore": "insert into things(id) values ($1) on conflict do nothing",
-  "insert-replace": 'insert into things(id,label) values ($1,$2) on conflict ("id") do update set "label"=excluded."label","count"=default',
+  "output-star": 'select "things"."id", "things"."label", "things"."count" from things',
+  "output-expression": 'select count(*) as "count(*)" from things',
+  "output-alias": 'select id "runId" from things',
+  "integer-predicate": "select 1 as \"1\" where (1 <> 0)",
+  "typeof": "select omem_compat.typeof(label) as \"typeof(label)\" from things",
+  "miss_knowledge_query": "select omem_compat.miss_knowledge_query(label) as \"miss_knowledge_query(label)\" from things",
+  "parameters": "select $1 as \"?\"",
+  "insert-ignore": "insert   into things(id) values ($1) on conflict do nothing",
+  "insert-replace": "insert   into things(id,label) values ($1,$2) on conflict (\"id\") do update set \"label\"=excluded.\"label\",\"count\"=default",
   "on-conflict": "insert into things(id) values ($1) on conflict(id) do nothing",
-  "conflict-qualify": 'insert into things(id,count) values ($1,1) on conflict(id) do update set count=things."count"+1',
-  "is-value": "select label is distinct from 'a' from things",
-  "json-numeric-is": "select omem_compat.json_numeric(label,'$.a') is distinct from 1 from things",
-  "json-numeric": "select omem_compat.json_numeric(label,'$.a')=1 from things",
-  "json-parameter": "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,($1)::jsonb,'set'))::text from things",
-  "parameter-null": "select ($1)::text is null",
-  "unary-plus": "select label=id from things",
+  "conflict-qualify": "insert into things(id,count) values ($1,1) on conflict(id) do update set count=things.\"count\"+1",
+  "is-value": "select label is distinct from  'a' as \"label is not 'a'\" from things",
+  "scalar-minmax": "select (case when array_position(array[count,1],null) is not null then null else greatest(count,1) end) as \"max(count,1)\" from things",
+  "char": "select chr(10) as \"char(10)\"",
+  "json-numeric-is": "select omem_compat.json_numeric(label,'$.a') is distinct from  1 as \"json_extract(label,'$.a') is not 1\" from things",
+  "json-numeric": "select omem_compat.json_compare(label,'$.a',1,'=') as \"json_extract(label,'$.a')=1\" from things",
+  "json-parameter": "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,($1)::jsonb,'set'))::text as \"json_set(label,'$.a',?)\" from things",
+  "parameter-null": "select ($1)::text is null as \"? is null\"",
+  "unary-plus": "select label=id as \"label=+id\" from things",
   "json-each-number": "select id from things where id in (select (value)::bigint from omem_compat.json_each($1))",
-  "sqlite-catalogue": "select name from omem_compat.catalogue()",
-  "join-without-on": "select * from things cross join omem_compat.json_each(label) j where j.value='a'",
-  "keyword-alias": "select omem_compat.json_extract(label,'$.month') as month from things",
-
-  "scalar-minmax": "select (case when array_position(array[count,1],null) is not null then null else greatest(count,1) end) from things",
-  char: "select chr(10)",
-  "cross-join-on": "select * from things t join things b on t.id=b.id",
-  ifnull: "select coalesce(x,0) from things",
-  instr: "select omem_compat.instr(label,'a') from things",
-  "group-concat": "select string_agg((id)::text,',') from things",
-  glob: "select * from things where not omem_compat.glob('a*',label)",
-  nocase: 'select label from things order by lower(label collate "C")',
-  "indexed-by": "select * from things",
-  "is-parameter": "select * from things where label is distinct from $1",
-  strftime: "select floor(extract(epoch from current_timestamp))::bigint::text",
-  julianday: "select (extract(epoch from current_timestamp) / 86400.0 + 2440587.5)",
-  unixepoch: "select floor(extract(epoch from current_timestamp))::bigint",
-  datetime: "select to_char((current_timestamp + interval '-1 day') at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS')",
-  date: "select to_char(current_timestamp at time zone 'UTC', 'YYYY-MM-DD')",
-  json_extract: "select omem_compat.json_extract(label,'$.a') from things",
-  json_each: "select value from omem_compat.json_each('[1,2]')",
-  json_type: "select omem_compat.json_type(label,'$.a') from things",
-  json_valid: "select omem_compat.json_valid(label) from things",
-  json_array_length: "select omem_compat.json_array_length(label) from things",
-  json_set: "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,coalesce(to_jsonb(1),'null'::jsonb),'set'))::text from things",
-  json_remove: "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,'null'::jsonb,'remove'))::text from things",
-  json_patch: "select omem_compat.json_patch((label)::jsonb,('{}')::jsonb)::text from things",
-  json_insert: "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,coalesce(to_jsonb(1),'null'::jsonb),'insert'))::text from things",
-  json_object: "select jsonb_build_object('a',coalesce(to_jsonb(1),'null'::jsonb))::text",
-  json_array: "select jsonb_build_array(coalesce(to_jsonb(1),'null'::jsonb),coalesce(to_jsonb(2),'null'::jsonb))::text",
-  json_group_array: "select jsonb_agg(id)::text from things",
-  json_group_object: "select jsonb_object_agg(id,label)::text from things",
-  json: "select (label)::jsonb from things",
-  "json-arrow": "select omem_compat.json_extract((label)::text,'$.a') from things",
-  rowid: "select rowid from things",
-  "limit-negative": "select * from things limit all",
-  "boolean-arithmetic": "select 1 + ((id in (1,2)))::integer from things",
-  division: "select id / 2 from things",
-  concat: "select id || label from things",
-  "coalesce-types": "select coalesce(id,'') from things",
+  "sqlite-catalogue": "select name from omem_compat.catalogue() as \"sqlite_master\"",
+  "join-without-on": "select \"things\".\"id\", \"things\".\"label\", \"things\".\"count\", \"j\".\"key\", \"j\".\"value\", \"j\".\"type\", \"j\".\"atom\", \"j\".\"id\", \"j\".\"parent\", \"j\".\"fullkey\", \"j\".\"path\" from things cross join omem_compat.json_each(label) j where j.value='a'",
+  "keyword-alias": "select omem_compat.json_extract(label,'$.month') \"month\" from things",
+  "cross-join-on": "select \"t\".\"id\", \"t\".\"label\", \"t\".\"count\", \"b\".\"id\", \"b\".\"label\", \"b\".\"count\" from things t  join things b on t.id=b.id",
+  "ifnull": "select coalesce(x,0) as \"ifnull(x,0)\" from things",
+  "instr": "select omem_compat.instr(label,'a') as \"instr(label,'a')\" from things",
+  "group-concat": "select string_agg((id)::text,',') as \"group_concat(id)\" from things",
+  "glob": "select \"things\".\"id\", \"things\".\"label\", \"things\".\"count\" from things where not omem_compat.glob( 'a*',label)  ",
+  "nocase": "select label from things order by lower(label collate \"C\")  ",
+  "indexed-by": "select \"things\".\"id\", \"things\".\"label\", \"things\".\"count\" from things   ",
+  "is-parameter": "select \"things\".\"id\", \"things\".\"label\", \"things\".\"count\" from things where label is distinct from  $1",
+  "strftime": "select floor(extract(epoch from current_timestamp))::bigint::text as \"strftime('%s','now')\"",
+  "julianday": "select (extract(epoch from current_timestamp) / 86400.0 + 2440587.5) as \"julianday('now')\"",
+  "unixepoch": "select floor(extract(epoch from current_timestamp))::bigint as \"unixepoch('now')\"",
+  "datetime": "select to_char((current_timestamp + interval '-1 day') at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS') as \"datetime('now','-1 day')\"",
+  "date": "select to_char(current_timestamp at time zone 'UTC', 'YYYY-MM-DD') as \"date('now')\"",
+  "json_extract": "select omem_compat.json_extract(label,'$.a') as \"json_extract(label,'$.a')\" from things",
+  "json_each": "select value from omem_compat.json_each('[1,2]')",
+  "json_type": "select omem_compat.json_type(label,'$.a') as \"json_type(label,'$.a')\" from things",
+  "json_valid": "select omem_compat.json_valid(label) as \"json_valid(label)\" from things",
+  "json_array_length": "select omem_compat.json_array_length(label) as \"json_array_length(label)\" from things",
+  "json_set": "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,coalesce(to_jsonb(1),'null'::jsonb),'set'))::text as \"json_set(label,'$.a',1)\" from things",
+  "json_remove": "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,'null'::jsonb,'remove'))::text as \"json_remove(label,'$.a')\" from things",
+  "json_patch": "select omem_compat.json_patch((label)::jsonb,('{}')::jsonb)::text as \"json_patch(label,'{}')\" from things",
+  "json_insert": "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,coalesce(to_jsonb(1),'null'::jsonb),'insert'))::text as \"json_insert(label,'$.a',1)\" from things",
+  "json_object": "select jsonb_build_object('a',coalesce(to_jsonb(1),'null'::jsonb))::text as \"json_object('a',1)\"",
+  "json_array": "select jsonb_build_array(coalesce(to_jsonb(1),'null'::jsonb),coalesce(to_jsonb(2),'null'::jsonb))::text as \"json_array(1,2)\"",
+  "json_group_array": "select coalesce(jsonb_agg(coalesce(to_jsonb(id),'null'::jsonb)), '[]'::jsonb)::text as \"json_group_array(id)\" from things",
+  "json_group_object": "select coalesce(jsonb_object_agg((id)::text,coalesce(to_jsonb(label),'null'::jsonb)), '{}'::jsonb)::text as \"json_group_object(id,label)\" from things",
+  "json": "select (label)::jsonb as \"json(label)\" from things",
+  "json-arrow": "select omem_compat.json_extract((label)::text,'$.a') as \"label->>'a'\" from things",
+  "rowid": "select rowid as \"rowid\" from things",
+  "limit-negative": "select \"things\".\"id\", \"things\".\"label\", \"things\".\"count\" from things limit all",
+  "boolean-arithmetic": "select 1 + ((id in (1,2)))::integer as \"1 + (id in (1,2))\" from things",
+  "division": "select id / 2 as \"id / 2\" from things",
+  "concat": "select id || label as \"id || label\" from things",
+  "coalesce-types": "select coalesce(id,'') as \"coalesce(id,'')\" from things",
 };
 // Ignore formatting whitespace while keeping literal contents and every SQL token.
 const sqlTokens = (sql: string) => tokenize(sql).tokens.filter(t => t.kind !== "space").map(t => t.text);
@@ -102,7 +107,7 @@ describe("词法 SQL 方言", () => {
         expect(result.sql).not.toContain("things_id");
       }
       const literal = `'${sql.replaceAll("'", "''")}'`;
-      const opaque = `select ${literal} as label -- ${sql}\n/* ${sql} */`;
+      const opaque = `select ${literal} as "label" -- ${sql}\n/* ${sql} */`;
       const untouched = translate(opaque, "postgres", { tables });
       expect(untouched.sql).toBe(opaque); expect(untouched.rules).toEqual([]);
       if (rule.semantic) expect(result.warnings.some(w => w.rule === rule.name)).toBe(true);
@@ -110,7 +115,7 @@ describe("词法 SQL 方言", () => {
   }
   it("连续位置、编号位置与三种命名参数沿 SQLite 槽位重排", () => {
     const result = translate("select ?2, ?1, ?, :name, @name, $name, :name, ?2, ?", "postgres");
-    expect(result.sql).toBe("select $1, $2, $3, $4, $5, $6, $4, $1, $7");
+    expect(result.sql).toBe('select $1 as "?2", $2 as "?1", $3 as "?", $4 as ":name", $5 as "@name", $6 as "$name", $4 as ":name", $1 as "?2", $7 as "?"');
     expect(result.parameters).toEqual([
       { postgres: 1, sqlite: 2 }, { postgres: 2, sqlite: 1 }, { postgres: 3, sqlite: 3 },
       { postgres: 4, sqlite: 4, name: ":name" }, { postgres: 5, sqlite: 5, name: "@name" },
@@ -119,14 +124,14 @@ describe("词法 SQL 方言", () => {
   });
   it("字面量、引号标识符和注释均不作参数或规则匹配", () => {
     const sql = `select '? -- $.a.b', "json_extract", \`rowid\`, [glob], ? /* ?1 */ -- :name\n`;
-    expect(translate(sql, "postgres").sql).toBe(sql.replace(", ? /*", ", $1 /*"));
+    expect(translate(sql, "postgres").sql).toBe(sql.replace("'? -- $.a.b'", "'? -- $.a.b' as \"'? -- $.a.b'\"").replace(", ? /*", ', $1 as "?" /*'));
     expect(tokenize("select 1.2e-3, 'it''s', ?1").tokens.map(t => t.text).join("")).toBe("select 1.2e-3, 'it''s', ?1");
   });
   it("输出参数重排也保护 SQLite 方括号标识符，原生 ARRAY 内的槽位仍重排", () => {
     const result = translate("select [$9], ?2, ?1, min(?1,?2)", "postgres");
-    expect(result.sql).toBe("select [$9], $1, $2, (case when array_position(array[$2,$1],null) is not null then null else least($2,$1) end)");
+    expect(result.sql).toBe('select [$9], $1 as "?2", $2 as "?1", (case when array_position(array[$2,$1],null) is not null then null else least($2,$1) end) as "min(?1,?2)"');
     expect(result.parameters).toEqual([{ postgres: 1, sqlite: 2 }, { postgres: 2, sqlite: 1 }]);
-    expect(translate("select array[$9], ?", "postgres").sql).toBe("select array[$9], $1");
+    expect(translate("select array[$9], ?", "postgres").sql).toBe('select array[$9] as "array[$9]", $1 as "?"');
   });
   it("嵌套表达式和规则之间的注释保留", () => {
     const result = translate("select ifnull /* name */ (json_extract(x, /* path */ '$.a'), 'json_set?') from things indexed /* hint */ by idx", "postgres");
@@ -137,7 +142,7 @@ describe("词法 SQL 方言", () => {
     expect(result.sql).not.toMatch(/\bidx\b/);
   });
   it("IS 参数比较使用 NULL 安全等价操作", () => {
-    expect(translate("select a is ?, b is not :v, c is null", "postgres").sql).toBe("select a is not distinct from $1, b is distinct from  $2, c is null");
+    expect(translate("select a is ?, b is not :v, c is null", "postgres").sql).toBe('select a is not distinct from $1 as "a is ?", b is distinct from  $2 as "b is not :v", c is null as "c is null"');
   });
   it("REPLACE 的省略列重置默认值；键不确定时返回原因", () => {
     expect(translate(examples["insert-replace"], "postgres", { tables }).sql).toContain('"count"=default');
@@ -156,13 +161,13 @@ describe("词法 SQL 方言", () => {
     ["select 'unfinished", "unterminated-quote"], ["select 1 /* unfinished", "unterminated-comment"],
   ])("无法翻译时保留结构化原因：%s", (sql, code) => expect(translate(sql, "postgres").unsupported.some(e => e.code === code)).toBe(true));
   it("整数主键的 rowid 读别名按表元数据改写", () => {
-    expect(translate("select t.rowid from things t", "postgres", { tables: [{ ...tables[0], rowid: "id" }] }).sql).toBe('select t."id" from things t');
+    expect(translate("select t.rowid from things t", "postgres", { tables: [{ ...tables[0], rowid: "id" }] }).sql).toBe('select t."id" as "id" from things t');
   });
   it("JSON 参数标记编码，路径参数保持 text；尾部追加和倒数路径都保留", () => {
     const result = translate("select json_set(label, ?, ?, '$[#-1].at', ?) from things", "postgres", { tables });
-    expect(result.sql).toBe("select (omem_compat.json_mutate(omem_compat.json_mutate((label)::jsonb,( $1)::text,( $2)::jsonb,'set'),( '$[#-1].at')::text,( $3)::jsonb,'set'))::text from things");
+    expect(result.sql).toBe("select (omem_compat.json_mutate(omem_compat.json_mutate((label)::jsonb,( $1)::text,( $2)::jsonb,'set'),( '$[#-1].at')::text,( $3)::jsonb,'set'))::text as \"json_set(label, ?, ?, '$[#-1].at', ?)\" from things");
     expect(result.parameters).toEqual([{ postgres: 1, sqlite: 1 }, { postgres: 2, sqlite: 2, encoding: "json" }, { postgres: 3, sqlite: 3, encoding: "json" }]);
-    expect(translate("select json_insert(label,'$[#]',json(?))", "postgres").sql).toBe("select (omem_compat.json_mutate((label)::jsonb,('$[#]')::text,coalesce(to_jsonb(($1)::jsonb),'null'::jsonb),'insert'))::text");
+    expect(translate("select json_insert(label,'$[#]',json(?))", "postgres").sql).toBe("select (omem_compat.json_mutate((label)::jsonb,('$[#]')::text,coalesce(to_jsonb(($1)::jsonb),'null'::jsonb),'insert'))::text as \"json_insert(label,'$[#]',json(?))\"");
     const repeated = translate("update things set label=json_set(label,'$.a',:v) where label=:v", "postgres");
     expect(repeated.sql).toBe("update things set label=(omem_compat.json_mutate((label)::jsonb,('$.a')::text,($1)::jsonb,'set'))::text where label=$2");
     expect(repeated.parameters).toEqual([{ postgres: 1, sqlite: 1, name: ":v", encoding: "json" }, { postgres: 2, sqlite: 1, name: ":v" }]);
@@ -176,10 +181,10 @@ it("数值常量只在条件边界比较非零，不改变 SELECT/BETWEEN/参数
   }
   expect(translate("select n from t where n between coalesce(x,y,z) and 1", "postgres").sql).not.toContain("<> 0");
   expect(translate("select 1, n from t where n between 0 and 1", "postgres").sql).not.toContain("<> 0");
-  expect(translate("select 1 where ?", "postgres").sql).toBe("select 1 where $1");
+  expect(translate("select 1 where ?", "postgres").sql).toBe('select 1 as "1" where $1');
   expect(translate("select typeof(name) from t", "postgres").sql).toContain("omem_compat.typeof(name)");
 });
 
 it("嵌套条件的数值谓词只改一次", () => {
-  expect(sqlTokens(translate("select * from (select 1 as n where 1 and 1 order by n) q", "postgres").sql)).toEqual(sqlTokens("select * from (select 1 as n where (1 <> 0) and (1 <> 0) order by n) q"));
+  expect(sqlTokens(translate("select * from (select 1 as n where 1 and 1 order by n) q", "postgres").sql)).toEqual(sqlTokens('select "q"."n" from (select 1 as "n" where (1 <> 0) and (1 <> 0) order by n) q'));
 });

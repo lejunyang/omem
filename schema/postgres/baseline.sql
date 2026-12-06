@@ -2078,42 +2078,42 @@ alter table "symbols" add foreign key ("source_id") references "sources" ("id") 
 
 -- view: credential_task_runs
 CREATE VIEW credential_task_runs as
-     select r.id, r.status, r.title, (with recursive lineage(id,kind,parent,continued,depth) as (
-       select r.id,r.kind,r.parent_id,omem_compat.json_extract(r.input,'$.continueFrom'),0
+     select r.id, r.status, r.title, (with recursive lineage("id","kind","parent","continued","depth") as (
+       select r.id,r.kind,r.parent_id,omem_compat.json_extract(r.input,'$.continueFrom') as "json_extract(r.input,'$.continueFrom')",0 as "0"
        union all
-       select p.id,p.kind,p.parent_id,omem_compat.json_extract(p.input,'$.continueFrom'),l.depth+1
+       select p.id,p.kind,p.parent_id,omem_compat.json_extract(p.input,'$.continueFrom') as "json_extract(p.input,'$.continueFrom')",l.depth+1 as "l.depth+1"
        from lineage l join runs p on p.id=coalesce(l.continued,l.parent)
        where l.depth<100 and (l.continued is not null or p.kind!='ask' or l.kind='ask')
-     ) select id from lineage order by depth desc limit 1) root from runs r;
+     ) select id from lineage order by depth desc limit 1) "root" from runs r;
 
 -- view: file_refs_lark_messages
-CREATE VIEW file_refs_lark_messages as select m.rowid pos, m.message_id ref, omem_compat.json_extract((r.value)::text,'$.file') name, coalesce(omem_compat.json_extract((r.value)::text,'$.sourceId'),m.source_id,'') target
+CREATE VIEW file_refs_lark_messages as select m.rowid "pos", m.message_id "ref", omem_compat.json_extract((r.value)::text,'$.file') "name", coalesce(omem_compat.json_extract((r.value)::text,'$.sourceId'),m.source_id,'') "target"
            from lark_messages m, omem_compat.json_each(m.resources) r where r.type='object';
 
 -- view: file_refs_messages
-CREATE VIEW file_refs_messages as select m.rowid pos, m.id ref, omem_compat.json_extract((a.value)::text,'$.name') name, m.id target
+CREATE VIEW file_refs_messages as select m.rowid "pos", m.id "ref", omem_compat.json_extract((a.value)::text,'$.name') "name", m.id "target"
            from messages m, omem_compat.json_each(m.meta,'$.attachments') a where m.role='user' and a.type='object';
 
 -- view: file_refs_run_events
-CREATE VIEW file_refs_run_events as select rowid pos, run_id || ':' || seq ref, omem_compat.json_extract((data)::text,'$.name') name, run_id target from run_events where type='image';
+CREATE VIEW file_refs_run_events as select rowid "pos", run_id || ':' || seq "ref", omem_compat.json_extract((data)::text,'$.name') "name", run_id "target" from run_events where type='image';
 
 -- view: file_refs_sources
-CREATE VIEW file_refs_sources as select s.rowid pos, s.id ref, omem_compat.json_extract(s.meta,'$.original') name, s.id target from sources s where (omem_compat.json_extract((s.meta)::text,'$.originKey') is null or omem_compat.json_extract((s.meta)::text,'$.capturedBy') is null)
-           union all select s.rowid, s.id, m.value, s.id from sources s, omem_compat.json_each(s.meta,'$.media') m
+CREATE VIEW file_refs_sources as select s.rowid "pos", s.id "ref", omem_compat.json_extract(s.meta,'$.original') "name", s.id "target" from sources s where (omem_compat.json_extract((s.meta)::text,'$.originKey') is null or omem_compat.json_extract((s.meta)::text,'$.capturedBy') is null)
+           union all select s.rowid as "rowid", s.id, m.value, s.id from sources s, omem_compat.json_each(s.meta,'$.media') m
            where (omem_compat.json_extract((s.meta)::text,'$.originKey') is null or omem_compat.json_extract((s.meta)::text,'$.capturedBy') is null) and m.type='text';
 
 -- view: route_decision_outcomes
 CREATE VIEW route_decision_outcomes as
-     select d.id, d.at, d.ref, omem_compat.json_extract(d.route,'$.classId') class_id, omem_compat.json_extract(d.route,'$.by') ordering,
+     select d.id, d.at, d.ref, omem_compat.json_extract(d.route,'$.classId') "class_id", omem_compat.json_extract(d.route,'$.by') "ordering",
        case
          when omem_compat.json_extract(r.output,'$.replacedBy') is not null then 'rerun'
-         when exists (select 1 from feedback f where f.run_id=d.ref and f.actor_kind='owner'
+         when exists (select 1 as "1" from feedback f where f.run_id=d.ref and f.actor_kind='owner'
            and f.on_bot=1 and f.polarity='negative' and f.removed_at is null) then 'negative'
-         when exists (select 1 from run_events e where e.run_id=d.ref and e.at>=d.at and e.type='status'
+         when exists (select 1 as "1" from run_events e where e.run_id=d.ref and e.at>=d.at and e.type='status'
            and omem_compat.json_type(e.data,'$.failover')='object') then 'replaced'
          when r.status='done' then 'completed'
          when r.status='failed' then 'failed'
-       end outcome
+       end "outcome"
      from decisions d left join runs r on r.id=d.ref where d.scene='route';
 
 commit;
