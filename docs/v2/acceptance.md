@@ -79,6 +79,15 @@
 2. 临时 PG 中历史迁移单列，运行脚本在独立 schema 执行并清理；普通 DML 只 PREPARE。基线不删除失败的索引或补占位表/函数。
 3. JSON 参数编码、普通/JSON 复用槽位、NULL 传播、JSON 子类型、动态路径、目录查询和整数 JSON 标识的约定见 external-services.md。裸 SQL 检查留下的应用函数按原错误报告，去处写清。
 
+## 数据库通用化第四轮：列形状与 JSON 语义（2026-12-06）
+
+1. `npx vitest run test/sql-dialect.test.ts test/sql-shape.test.ts test/sql-pg-check.test.ts --maxWorkers=2`：每条输出规则断言完整 SQL。真实双库覆盖连接星号、USING/NATURAL/FULL JOIN、无别名子查询、重复列、递归 CTE、视图、显式 rowid、RETURNING 和驼峰字段引用；无法解析的星号返回 output-shape。
+2. 默认列名用当前 Node SQLite 的 `columns()` 核对原表达式、注释、括号和参数文本。INTEGER PRIMARY KEY 表的 rowid 输出使用主键名；视图和派生关系未显式输出 rowid 时返回版本边界原因。
+3. JSON 数字、数值文本、布尔及 NULL 比较与 SQLite 同结果；数组/对象空聚合、聚合标量类型、DISTINCT 首次出现顺序和聚合 ORDER BY 使用真实双库比较。
+4. `node scripts/sql-pg-schema.ts` 同时生成 columns.json 与 SQL 基线；基线黄金测试逐字节核对，列清单包含视图及冲突约束元数据。包内带构建后的静态元数据，`npm pack --dry-run` 核对 `dist/schema/postgres/columns.json`。
+5. `node scripts/sql-pg-check.ts` 完整静态检查：5,602 执行点、4,544 编译通过、1,036 语义提醒，翻译拒绝和 PG 错误均为 0。新增清单点是解析器文本，不新增业务调用。
+6. 原四文件差分的列形状与 JSON 值差异归零；回放脚本的驼峰 JSON 包装字段须同步更新，再核对扩大覆盖和写操作结果。值类型的驱动返回约定见 external-services.md，当前仍单列类型差异。
+
 ## 数据库通用化第三轮：编译收尾（2026-12-06）
 
 1. `npx vitest run test/sql-dialect.test.ts test/sql-source-equivalence.test.ts test/sql-pg-check.test.ts --maxWorkers=2`：裸数值条件、typeof、应用查询形状函数有完整目标 SQL；两处源查询 SQLite 改前/改后结果相同。

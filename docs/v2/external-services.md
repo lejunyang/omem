@@ -248,6 +248,37 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 
 源 SQL 两处小改：`wiki/miss-leads.ts` 在 run 分组加空间与用户列（每个 run 唯一决定）；`items/places.ts` 用 min 聚合 scope 的 via，每运行仍一行、item 优先。后者原先重复 scope 时取任意代表，现明确优先级。`test/sql-source-equivalence.test.ts` 比较 SQLite 改前/改后；多个 scope 的旧任意选择单列为行为收敛。清单 typeof 增加 1 个来自翻译规则的说明字面量，更新基线不增加业务 SQLite 特有写法。
 
+### 第四轮：列形状与 JSON 边界（2026-12-06）
+
+翻译层在改写函数和参数之前解析输出列。`schema/postgres/columns.json` 从最终 SQLite 元数据生成，和 SQL 基线一起核对；包含普通表和视图的原列清单。翻译时读取这份静态清单，测试结构可以覆盖同名关系。
+
+| 原写法 | PostgreSQL 输出 | 边界 |
+| --- | --- | --- |
+| `*`、`t.*` | 按原列顺序展开；排除为 PG 补的隐含行号 | 连接、USING/NATURAL 的合并列、子查询、CTE、视图和 RETURNING 使用各自作用域。未知列清单返回 output-shape |
+| 无别名表达式 | 用原表达式文本补带双引号的别名 | 普通列沿用元数据短列名；INTEGER PRIMARY KEY 的 rowid 默认名称是主键名。子查询重复列按 SQLite 的 `:1` 后缀重命名 |
+| `runId` 等输出别名 | 双引号保留大小写，派生列及排序引用同步改写 | CTE 的显式列清单、子查询和 RETURNING 都覆盖；表别名仍按原语法处理 |
+| JSON 标量与数字比较 | 兼容函数比较值与存储类型 | 数字/布尔按数值；字符串、数组及对象文本排在数字之后，NULL 保留。算术和 IS 继续使用各自原规则 |
+| JSON 聚合 | 标量保留类型；空数组/对象补 `[]`/`{}` | DISTINCT 按首次出现顺序去重；有聚合 ORDER BY 时保留它，无排序仍由输入顺序决定 |
+
+默认列名规则依据 [SQLite PRAGMA 文档](https://sqlite.org/pragma.html#pragma_full_column_names)，按默认 short_column_names=ON、full_column_names=OFF。SQLite 的 [column_name 接口文档](https://sqlite.org/c3ref/column_name.html) 明确说无 AS 的名称可随版本改变。测试用当前 Node SQLite 的真实列元数据核对表达式、括号、注释和参数拼写；修改这两个已弃用的 PRAGMA 不在该规则范围。
+
+应用的 COUNT 取值使用显式 `n`/`count` 别名；`select 1` 主要判断是否有行。权限读取的 `active` 和 `mirror` 声明为 number，在业务边界转成真值。翻译规则仍统一保留 SQLite 默认名称，不按这些调用者特判。
+
+### 值的返回约定（驱动实现的边界）
+
+第三轮的 28 次类型表示差异来自 5 条 SQL：JSON 数字/布尔提取与布尔投影。下面规定的是应用入口最终拿到的值；当前 psql 差分继续保留 PG 原始表示，类型差异单列。
+
+| SQL 值 | 驱动返回 | 处理约定 |
+| --- | --- | --- |
+| INTEGER、COUNT、整数序列及影响行数 | 安全整数范围内的 number | PG int8 的数字文本先检查精度。超出安全范围按当前 SQLite 默认读取行为报范围错误；将来显式 bigint 模式另立接口，不静默舍入 |
+| REAL / double precision | number | 保留浮点与 NULL；NaN、正负无穷另行约定存储边界，不能编码成 JSON null 后当作一致 |
+| 布尔表达式 | number：0/1，NULL 仍为 null | `active`/`mirror` 与现有 numeric 字段契约一致，避免驱动有时返回 boolean |
+| NUMERIC | 契约明确为数值且可无损表示时为 number | 超精度不得自动截断或逐列猜测；需要精确十进制的字段使用显式文本契约 |
+| TEXT、时间文本、数据库中存的 JSON 文本 | string | 不凭字符串看起来像数字就转型；时间不转 Date、不改时区或精度，JSON 不自动变对象 |
+| JSON 提取的数字/布尔 | number；JSON 字符串为 string，数组/对象为 JSON 文本，JSON null 为 null | 当前 json_extract 的 PG text 返回会丢失数字/字符串区别。驱动实现前需提供保留标量类型的结果通道或表达式类型描述，仅凭 text OID 无法恢复 |
+| BLOB / bytea | Uint8Array，按字节等价 | Buffer 可作为 Uint8Array 的实现；参数不能先转字符串 |
+| SQL NULL | null | 与空字符串、JSON 文本 `null` 区分 |
+
 ### 差分回归：接入执行路径之前（只读首版，2026-12-06）
 
 `node scripts/sql-pg-diff.ts` 已跑通录制、快照、CSV 导入、批量 PREPARE/EXECUTE 和比较。默认选查询补漏、待处理事项、规则三个模块，另有 JSON 数字/数字文本/布尔/NULL 和空聚合边界。实测数字和逐类例子见 [差分报告](sql-pg-diff-report.md)。服务执行入口继续使用 SQLite。

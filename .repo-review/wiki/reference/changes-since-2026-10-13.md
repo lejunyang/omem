@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-06
 ---
 
+## 2026-12-06：PostgreSQL 输出列与 JSON 边界
+
+星号按最终 SQLite 表和视图的原列清单展开，避免补出的行号混入结果。表达式默认名称、CTE/子查询/RETURNING 别名和派生引用保留大小写；未知星号来源明确拒绝。JSON 数值文本比较、聚合空集和标量类型使用兼容规则，DISTINCT 保持首次出现顺序。先读 `src/core/sql-dialect/shape.ts`、`schema/postgres/columns.json` 和 `docs/v2/external-services.md` 的第四轮及返回约定；回归在 `test/sql-shape.test.ts`，全静态清单 PG 错误为 0。扩大读写差分及驱动调查继续推进。
+
 ## 2026-12-06：豆包云端级别、模型负载和云端运行的网页
 
 - **云端级别**：`components/CloudLevelPanel.vue` 显示一个后端对一个人的生效级别（L0–L3）和最近一次探测（时间、身份来源、有效期、环境、Git 往返、原因），带“探测”“确认”；L2 及以上确认前用 `confirmDialog` 显示服务端 `confirmation` 原文（`lib/cloud-tools.ts` 的 `confirmCloudProbe`）。用在 设置 → 安全 → 云端后端调工具（`CloudToolsSettings`）、后端与模型的豆包一块（`DoubaoCloudPart`）和成员账号页（`MyCloudLevels`，走 `/api/me/cloud-tools`）。`cloudBackendStatus` 多返回一个 `name`，给看不了设置的成员显示后端名。
