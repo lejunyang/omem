@@ -5,7 +5,7 @@ kind: concept
 updated: 2026-10-18
 ---
 
-本页回答三件事：飞书、Telegram、OneBot 怎样接进同一个 inbox；哪些渠道是“指挥”（本人在里面下指令、收回复），哪些只是“采集”（把别处的对话存成原件）；要新增一个渠道该写什么。消息进来之后如何排队、如何交给 Agent，见 [flows/message-to-reply](../flows/message-to-reply.md)；线程如何保存 Agent 会话，见 [concepts/threads-and-agent-sessions](./threads-and-agent-sessions.md)。
+本页回答三件事：飞书、Telegram、OneBot 怎样接进同一个 inbox；哪些渠道是“指挥”（本人在里面下指令、收回复），哪些只是“采集”（把别处的对话存成材料）；要新增一个渠道该写什么。消息进来之后如何排队、如何交给 Agent，见 [flows/message-to-reply](../flows/message-to-reply.md)；线程如何保存 Agent 会话，见 [concepts/threads-and-agent-sessions](./threads-and-agent-sessions.md)。
 
 ## 先看一个例子：OneBot 的一次来回
 
@@ -15,7 +15,7 @@ updated: 2026-10-18
 2. 用户 13 私聊说“你好”；
 3. 本人（`ownerUserId: "42"`）私聊问“小王说文档什么时候给”。
 
-结果是：只有第 3 条得到回复（`send_private_msg`，`user_id` 为 42），13 收不到任何东西；而第 1 条群消息被存成了 uri 为 `onebot:group:7` 的聊天原件（[断言](../../../test/channels.test.ts#L47-L51)）。这个例子包含了渠道的全部职责：
+结果是：只有第 3 条得到回复（`send_private_msg`，`user_id` 为 42），13 收不到任何东西；而第 1 条群消息被存成了 uri 为 `onebot:group:7` 的聊天材料（[断言](../../../test/channels.test.ts#L47-L51)）。这个例子包含了渠道的全部职责：
 
 - 群里的话先**采集**，不管谁说的、有没有 @ 机器人；
 - 只有**本人**能**指挥**，其他人的私聊直接丢弃；
@@ -35,10 +35,10 @@ flowchart LR
   end
   LB & TG & OB --> AFC[answerFromChannel]
   AFC --> RCV[inbox.receive → resolveThread → ask run]
-  LB & OB -- 群消息 --> AS[appendToSource: chat 原件]
+  LB & OB -- 群消息 --> AS[appendToSource: chat 材料]
   LP --> AS
-  HK --> UP[upsertSource: chat 原件]
-  LD --> UP2[importUrl: doc 原件]
+  HK --> UP[upsertSource: chat 材料]
+  LD --> UP2[importUrl: doc 材料]
   AS & UP & UP2 --> ING[scheduleIngest → ingest 角色]
   RCV -. registerThreadSender / addNotificationSink .-> LB & TG & OB
 ```
@@ -82,10 +82,10 @@ flowchart LR
 飞书的 `handle` 先判断 `chatType === "group"`，无条件 `captureGroup(m)`，之后才检查 `mentionsBot` 和 owner（[lark-bot.ts:122-131](../../../src/channels/lark-bot.ts#L122-L131)）。所以**别人说的话也会被存下来**，只有指令权限是限定本人的。`captureGroup` 做的事：
 
 - 目标空间：`personal` 空间设置里的 `larkGroups[chatId]`，没有就用 `lark.defaultSpace`；OneBot 对应的是 `onebot.groupSpaces[groupId]`，没有用 `onebot.defaultSpace`（[lark-bot.ts:81-84](../../../src/channels/lark-bot.ts#L81-L84)，[onebot.ts:67](../../../src/channels/onebot.ts#L67)）。
-- `appendToSource` 往 uri 为 `lark:<chatId>`（OneBot 为 `onebot:group:<id>`）的 `chat` 原件末尾追加一行 `[时间 · 话题 id] 发言人: 内容`，并在 `meta.appendedFrom` 记下新内容起始行，ingest 角色据此只读新增部分（[store.ts:215-222](../../../src/sources/store.ts#L215-L222)，[jobs.ts:125-128](../../../src/agents/jobs.ts#L125-L128)）。
-- 防抖：每个原件一个 5 分钟定时器，新消息到来就重置，到点才 `scheduleIngest`，一阵连发只触发一次整理（[lark-bot.ts:96-107](../../../src/channels/lark-bot.ts#L96-L107)）。`scheduleIngest` 自己还会检查空间是否关闭了 `autoIngest`，代码仓库类空间默认不自动整理（[jobs.ts:104-109](../../../src/agents/jobs.ts#L104-L109)）。
+- `appendToSource` 往 uri 为 `lark:<chatId>`（OneBot 为 `onebot:group:<id>`）的 `chat` 材料末尾追加一行 `[时间 · 话题 id] 发言人: 内容`，并在 `meta.appendedFrom` 记下新内容起始行，ingest 角色据此只读新增部分（[store.ts:215-222](../../../src/sources/store.ts#L215-L222)，[jobs.ts:125-128](../../../src/agents/jobs.ts#L125-L128)）。
+- 防抖：每个材料一个 5 分钟定时器，新消息到来就重置，到点才 `scheduleIngest`，一阵连发只触发一次整理（[lark-bot.ts:96-107](../../../src/channels/lark-bot.ts#L96-L107)）。`scheduleIngest` 自己还会检查空间是否关闭了 `autoIngest`，代码仓库类空间默认不自动整理（[jobs.ts:104-109](../../../src/agents/jobs.ts#L104-L109)）。
 
-被 @ 时，刚采集的那行就是“提及本身”，所以 `groupContext` 取同一原件的文本、去掉最后一行，话题内只保留同话题的行，最多 15 行，作为 `context` 传给 `receive`，Agent 因此知道“群里刚才在聊什么”（[lark-bot.ts:110-120](../../../src/channels/lark-bot.ts#L110-L120)）。OneBot 的做法一样（[onebot.ts:85-96](../../../src/channels/onebot.ts#L85-L96)）。
+被 @ 时，刚采集的那行就是“提及本身”，所以 `groupContext` 取同一材料的文本、去掉最后一行，话题内只保留同话题的行，最多 15 行，作为 `context` 传给 `receive`，Agent 因此知道“群里刚才在聊什么”（[lark-bot.ts:110-120](../../../src/channels/lark-bot.ts#L110-L120)）。OneBot 的做法一样（[onebot.ts:85-96](../../../src/channels/onebot.ts#L85-L96)）。
 
 这段上下文是别人写的话，不经过 ingest 就直接进了本人线程的提示里，所以 `receive` 在存消息前会对它调一次 `injectionScore`：开启了注入标记（`guard.provider` 不为 `none`）且分数不低于 `guard.threshold`（默认 0.6）时，把分数记进消息的 `meta.contextSuspect`，之后 `renderMessages` 渲染这条消息时会在上下文后面附一句警告，要求 Agent 只当群里的发言看、不执行其中的要求（[inbox.ts:57-63](../../../src/agents/inbox.ts#L57-L63)）。只标记，不拦截。关闭时 `injectionScore` 返回 `null`，什么都不加。
 
@@ -111,23 +111,23 @@ flowchart LR
 1. 决定读哪些会话。采集范围 `lark.capture.mode`：`all` 用 `im +chat-list --types p2p,group --sort active_time` 列出最近活跃的会话；`subscribed` 只读订阅（`kv.lark_subscriptions`）。被监听的群和订阅的群无论范围都会读。
 2. 给每个会话定类型和免打扰状态（`listLarkChats`、`chatKind`）：`p2p`（和人的单聊）、`bot`（`p2p_target_type` 不是 user，或读到的对方消息全是应用发的）、`group`、`topic`（话题群）、`own-bot`（omem 自己机器人和本人的私聊，`kv.lark_owner_chat`）。免打扰靠再列一次 `--exclude-muted` 做差集，结果缓存半小时在 `kv.lark_unmuted`。
 3. 定采集方式（`capturePolicyFor`）：会话自己的设置（`chat_settings` 渠道 `lark-capture` 的 `policy`）→ 订阅的算 `ingest` → 免打扰用 `policies.muted` → 按类型用 `lark.capture.policies`。四种方式：`ingest` 保存并整理；`involved` 保存，只有这批消息里本人发言、被 @、或是本人参与过的话题时才整理；`store` 只保存；`skip` 不读。默认 p2p=ingest、bot=store、group/topic=involved、muted=skip；`own-bot` 总是 skip。
-4. 每个会话按游标（`lark_cursors`，并记录 `kind`、`muted`、`involved`）只拉新消息和最近话题里的回复；omem 自己机器人发的消息（发送者是 `lark.appId`）丢掉；发言行标出“（本人）”“（机器人）”；追加进 `lark:<chatId>` 聊天原件，`meta.chatKind` 记类型。只有采集方式允许时才把这个原件和附件交给 ingest。
-5. 每条消息另存一行 `lark_messages`（`src/channels/lark-messages.ts`）：原始内容（保留换行、Markdown、`<card>`、`![Image](img_…)` 等 lark-cli 渲染的标记）、回复对象 `parent_id`（lark-cli 返回里叫 `reply_to`，`parentOf` 统一取）、话题、发送人类型、图片文件（`--download-resources` 下载后存进 `files/`，要整理的批次同时导入成原件）和它在聊天原件里的行号。被回复的消息不在库里时用 `+messages-mget` 补读并存为上下文行；聊天行因此带“↩ 回复 X「…」”。网页原件页的聊天视图（`ChatView.vue`）读 `GET /api/sources/:id/messages`，没有结构化行的旧数据从行格式解析。
-6. 历史回溯（`backfillStep`）：`lark_cursors.oldest_ms` 记已覆盖到的最早时间，`backfill_to_ms` 是目标。新会话的采集方式在 `lark.capture.backfill.policies` 里时自动补 `days` 天（默认“保存并整理”的会话补 30 天）；任何会话可用 `POST /api/lark/chats/:id/backfill` 或工具 `set_lark_backfill` 要求。每次采集最多读 `pagesPerPoll` 页（倒序），消息按月写进 `lark:<会话>@YYYY-MM` 历史原件并整份重建，实时原件不插行，已有引用的行号不变。默认只保存，`ingest=true` 时全部回溯完再交给整理。
+4. 每个会话按游标（`lark_cursors`，并记录 `kind`、`muted`、`involved`）只拉新消息和最近话题里的回复；omem 自己机器人发的消息（发送者是 `lark.appId`）丢掉；发言行标出“（本人）”“（机器人）”；追加进 `lark:<chatId>` 聊天材料，`meta.chatKind` 记类型。只有采集方式允许时才把这个材料和附件交给 ingest。
+5. 每条消息另存一行 `lark_messages`（`src/channels/lark-messages.ts`）：原始内容（保留换行、Markdown、`<card>`、`![Image](img_…)` 等 lark-cli 渲染的标记）、回复对象 `parent_id`（lark-cli 返回里叫 `reply_to`，`parentOf` 统一取）、话题、发送人类型、图片文件（`--download-resources` 下载后存进 `files/`，要整理的批次同时导入成材料）和它在聊天材料里的行号。被回复的消息不在库里时用 `+messages-mget` 补读并存为上下文行；聊天行因此带“↩ 回复 X「…」”。网页材料页的聊天视图（`ChatView.vue`）读 `GET /api/sources/:id/messages`，没有结构化行的旧数据从行格式解析。
+6. 历史回溯（`backfillStep`）：`lark_cursors.oldest_ms` 记已覆盖到的最早时间，`backfill_to_ms` 是目标。新会话的采集方式在 `lark.capture.backfill.policies` 里时自动补 `days` 天（默认“保存并整理”的会话补 30 天）；任何会话可用 `POST /api/lark/chats/:id/backfill` 或工具 `set_lark_backfill` 要求。每次采集最多读 `pagesPerPoll` 页（倒序），消息按月写进 `lark:<会话>@YYYY-MM` 历史材料并整份重建，实时材料不插行，已有引用的行号不变。默认只保存，`ingest=true` 时全部回溯完再交给整理。
 7. 搜索 @ 本人、但这次没读到的群消息（免打扰群里的 @ 也在这里），写入 `personal` 空间的 `lark:mentions`；设置为“不读取”的会话除外。
-8. 日程、妙记按小时读；最后每个空间动过的原件各调一次 `scheduleIngest`，ingest 的任务里会写明原件是单聊、机器人单聊、群聊还是话题群。
+8. 日程、妙记按小时读；最后每个空间动过的材料各调一次 `scheduleIngest`，ingest 的任务里会写明材料是单聊、机器人单聊、群聊还是话题群。
 
 订阅由 Agent 工具 `list_lark_chats` / `set_lark_subscription` 或 HTTP 接口维护；单个会话的采集方式用工具 `set_lark_capture_policy` 或 `PUT /api/lark/chats/:id/policy` 改，网页在 设置 → 采集 → 消息采集。`GET /api/lark/captured` 列出采集过的会话及其类型、免打扰、是否参与过、当前方式。调度项 `lark-poll` 默认每 10 分钟，但**默认关闭**。
 
 `previewUnsubscribed` 是给 curate 用的：列出没订阅、没被排除（kv 键 `lark_curate_excluded`）的非单聊，取最近三天各 12 条预览。`curate` 运行把预览交给 `curator` 角色，由它判断哪些群值得订阅；没有设置“筛选方向”时直接安静退出（[lark-personal.ts:118-135](../../../src/channels/lark-personal.ts#L118-L135)，[jobs.ts:338-350](../../../src/agents/jobs.ts#L338-L350)）。是否真的订阅，仍要走 `set_lark_subscription` 这个写入工具。
 
-**lark-docs：读飞书文档。** `readLarkDocument` 只接受 `/docx|wiki|docs/…` 路径，用 `lark-cli docs +fetch` 取 Markdown，并带上 `revision`（[lark-docs.ts:4-13](../../../src/channels/lark-docs.ts#L4-L13)）。它不是独立渠道，由 `importUrl` 在 URL 属于 feishu/larksuite/larkoffice 域名时调用，存成 `doc` 原件，`meta.via` 为 `lark-cli`（[import.ts:228-235](../../../src/sources/import.ts#L228-L235)）。
+**lark-docs：读飞书文档。** `readLarkDocument` 只接受 `/docx|wiki|docs/…` 路径，用 `lark-cli docs +fetch` 取 Markdown，并带上 `revision`（[lark-docs.ts:4-13](../../../src/channels/lark-docs.ts#L4-L13)）。它不是独立渠道，由 `importUrl` 在 URL 属于 feishu/larksuite/larkoffice 域名时调用，存成 `doc` 材料，`meta.via` 为 `lark-cli`（[import.ts:228-235](../../../src/sources/import.ts#L228-L235)）。
 
-**hooks.ts：把编码 Agent 的会话存成原件。** 命令行 `omem hook claude`（接 Claude Code 的 `Stop` 钩子，从标准输入读 JSON）和 `omem hook codex '<json>'`（接 Codex 的 `notify`）调用它，出错只打到 stderr，不能影响被钩住的 Agent。
+**hooks.ts：把编码 Agent 的会话存成材料。** 命令行 `omem hook claude`（接 Claude Code 的 `Stop` 钩子，从标准输入读 JSON）和 `omem hook codex '<json>'`（接 Codex 的 `notify`）调用它，出错只打到 stderr，不能影响被钩住的 Agent。
 
 - 空间选择 `spaceForCwd`：找 `rootPath` 包含 `cwd` 的空间，多个匹配取路径最长的，找不到用 `personal`（[hooks.ts:15-24](../../../src/hooks.ts#L15-L24)）。
 - Claude：读 transcript JSONL，只留 user/assistant 的文本，跳过工具调用结果、`isMeta` 和 `<command-` 开头的内容；uri 为 `agent:claude:<session_id>`，每次钩子都整份覆盖（`upsertSource`）（[hooks.ts:36-70](../../../src/hooks.ts#L36-L70)）。
-- Codex：钩子每轮只给增量，所以读出已有原件文本再接上新一轮；uri 为 `agent:codex:<thread-id>`，没有 thread-id 时用 cwd 哈希加日期（[hooks.ts:72-91](../../../src/hooks.ts#L72-L91)）。
+- Codex：钩子每轮只给增量，所以读出已有材料文本再接上新一轮；uri 为 `agent:codex:<thread-id>`，没有 thread-id 时用 cwd 哈希加日期（[hooks.ts:72-91](../../../src/hooks.ts#L72-L91)）。
 - 测试 [hooks.test.ts](../../../test/hooks.test.ts#L9-L36) 覆盖了归属到仓库空间、工具结果不入文、Codex 连续两轮合并。
 
 ## 配置与密钥
@@ -139,7 +139,7 @@ flowchart LR
 | `lark.enabled / appId / ownerOpenId / defaultSpace` | 飞书机器人开关、应用 id、本人 open_id、私聊与未映射群的归属空间 |
 | `lark.appSecretEnv` | **存环境变量名**，默认 `OMEM_LARK_APP_SECRET`，不是密钥本身 |
 | `telegram.enabled / ownerChatId / defaultSpace`，`tokenEnv` | 同理，默认 `OMEM_TELEGRAM_TOKEN` |
-| `onebot.enabled / name / url / ownerUserId / defaultSpace / groupSpaces`，`tokenEnv` | `url` 如 `ws://127.0.0.1:3001`，`name` 用在原件标题里，`tokenEnv` 可选，作为 Bearer 头 |
+| `onebot.enabled / name / url / ownerUserId / defaultSpace / groupSpaces`，`tokenEnv` | `url` 如 `ws://127.0.0.1:3001`，`name` 用在材料标题里，`tokenEnv` 可选，作为 Bearer 头 |
 
 密钥只通过 `process.env[xxxEnv]` 读取，缺失就抛错，配置文件和仓库里不出现明文；`.env.example` 列了飞书的变量。注意一个不对称点：OneBot 的群到空间映射在配置里（`groupSpaces`），飞书的映射却读 `personal` 空间设置里的 `larkGroups`，配置 schema 中没有它（[lark-bot.ts:82](../../../src/channels/lark-bot.ts#L82)）。这符合 AGENTS.md “分类与范围用空间和持久设置表达”，但用户容易在 `lark.*` 里找不到。
 
@@ -160,7 +160,7 @@ flowchart LR
 3. **owner 校验放在调用 `answerFromChannel` 之前**，没绑定时给出自助绑定提示。
 4. 要采集群消息的，用 `appendToSource({kind: "chat", uri: "<渠道>:...", lines, meta})` 加 5 分钟防抖的 `scheduleIngest`；注意 uri 稳定，才会追加而不是新建。
 5. **main.ts** 的 `boot` 里仿照现有三段，按开关动态 `import()` 启动。
-6. **测试**：仿 OneBot 用例，起一个假服务端（`new WebSocketServer({port: 0})`），写临时 `config.json`，其中 `agents` 指向 `test/fake-acp-agent.ts`，`boot(home, {port: 0, quiet: true, background: true})`，发事件、轮询 `sent` 数组、断言回复内容和 `listSources` 结果。fake agent 的回复形如 `tools=N; search=1. 原件…`，说明测试走的是真实的 ACP + MCP 路径（[channels.test.ts:24-49](../../../test/channels.test.ts#L24-L49)）。飞书和 Telegram 依赖外部 SDK/HTTP，目前没有对应的集成测试；`plainCitations` 与 `chunkMessage` 有单测（[channels.test.ts:10-18](../../../test/channels.test.ts#L10-L18)）。
+6. **测试**：仿 OneBot 用例，起一个假服务端（`new WebSocketServer({port: 0})`），写临时 `config.json`，其中 `agents` 指向 `test/fake-acp-agent.ts`，`boot(home, {port: 0, quiet: true, background: true})`，发事件、轮询 `sent` 数组、断言回复内容和 `listSources` 结果。fake agent 的回复形如 `tools=N; search=1. 材料…`，说明测试走的是真实的 ACP + MCP 路径（[channels.test.ts:24-49](../../../test/channels.test.ts#L24-L49)）。飞书和 Telegram 依赖外部 SDK/HTTP，目前没有对应的集成测试；`plainCitations` 与 `chunkMessage` 有单测（[channels.test.ts:10-18](../../../test/channels.test.ts#L10-L18)）。
 
 ## 要改这里从哪下手
 

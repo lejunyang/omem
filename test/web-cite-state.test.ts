@@ -11,9 +11,9 @@ describe("the citation drawer's status line (web/src/lib/cite-state.ts)", () => 
   });
 
   it("tells a record's changed passage from a current material's, and a gone one", () => {
-    expect(citeNotice(view({ state: "changed", class: "record", current: null }))?.text).toBe("原件已改");
-    expect(citeNotice(view({ state: "changed", current: null }))?.text).toBe("原件已改，等复查");
-    expect(citeNotice(view({ state: "gone", current: null }))).toEqual({ tone: "danger", text: "原件已删" });
+    expect(citeNotice(view({ state: "changed", class: "record", current: null }))?.text).toBe("材料已改");
+    expect(citeNotice(view({ state: "changed", current: null }))?.text).toBe("材料已改，等复查");
+    expect(citeNotice(view({ state: "gone", current: null }))).toEqual({ tone: "danger", text: "材料已删" });
     expect(citeNotice(view({}))).toBeNull();
     expect(citeSpan(view({ state: "changed", current: null }), 50, 104)).toEqual({ from: 50, to: 104 });
     expect(citeSpan(null, 7)).toEqual({ from: 7, to: 7 });
@@ -26,7 +26,7 @@ describe("the citation drawer's status line (web/src/lib/cite-state.ts)", () => 
 
   it("marks a list's material only when an original changed or is gone", () => {
     expect(citeMarkTitle({ moved: 3, changed: 0, gone: 0 })).toBeNull();
-    expect(citeMarkTitle({ moved: 1, changed: 2, gone: 1 })).toBe("引用的原件变了：2 处原件已改，1 处原件已删，1 处只是挪了位置");
+    expect(citeMarkTitle({ moved: 1, changed: 2, gone: 1 })).toBe("引用的材料变了：2 处材料已改，1 处材料已删，1 处只是挪了位置");
     expect(citeMarkTitle(undefined)).toBeNull();
   });
 });

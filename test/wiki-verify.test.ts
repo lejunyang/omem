@@ -70,13 +70,13 @@ it("tells the owner only of a sentence the writer did not fix over two rounds, i
   const rec = pageChecks(app, "project", "overview")[0];
   expect(rec).toMatchObject({ status: "open", rounds: 3 });
   expect(rec.open).toHaveLength(1);
-  expect(g.report!.conflicts).toEqual([{ slug: "overview", title: "概览", text: expect.stringContaining("说没有转写，原件里有转写") }]);
+  expect(g.report!.conflicts).toEqual([{ slug: "overview", title: "概览", text: expect.stringContaining("说没有转写，材料里有转写") }]);
   expect(g.report!.otherOpen).toBe(0);
   const n = lastNotice();
-  expect(n.title).toBe("Wiki「项目 A」有 1 页的说法和原件对不上，写作没改掉");
+  expect(n.title).toBe("Wiki「项目 A」有 1 页的说法和材料对不上，写作没改掉");
   // Not pushed at once: it goes with the day's other non-urgent things.
   expect(JSON.parse(n.context).urgency).toBe("later");
-  expect(n.body).toContain("- [[project:overview|概览]]：说没有转写，原件里有转写");
+  expect(n.body).toContain("- [[project:overview|概览]]：说没有转写，材料里有转写");
   expect(n.body).not.toMatch(/submit_page_check|(^|\s)#\/wiki\//);
   expect(`${n.title}${n.body}`).not.toMatch(/要你看|要你定/);
 }, 120000);

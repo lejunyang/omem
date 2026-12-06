@@ -98,11 +98,11 @@
 | 类别 | 运行类型 | 重启后的恢复位置、处理器 |
 | --- | --- | --- |
 | 日常整理 | `ingest`、`archive`、`archive-rule-draft`、`thread-summary` | 原轮次；通用 `agent` 调用保存完成结果，继续归属、游标及摘要收尾。`agents/jobs.ts` |
-| 日常整理 | `ingest-shadow`、`memory-review`、`note-review` | 原轮次；已写的判定按原件、记忆及复核状态保留。`agents/jobs.ts` |
+| 日常整理 | `ingest-shadow`、`memory-review`、`note-review` | 原轮次；已写的判定按材料、记忆及复核状态保留。`agents/jobs.ts` |
 | 日常整理 | `memory-organize`、`skill-organize`、`curate`、`learn-feed` | 原轮次；通用阶段结果保留，接着工具写入后的收尾。`agents/jobs.ts` |
 | 日常整理 | `item-settle` | 原轮次；事项状态和时间线保留，通用阶段结果保留。`agents/jobs.ts` |
 | 日常整理 | `item-follow`、`item-takeover`、`commit-claim` | 接当前批次；跟进轮结果保留，接管与提交认领按各自已登记的步骤及证据接着做。`flows/follow.ts`、`takeover.ts`、`commits.ts` |
-| 日常整理 | `sync`、`lark-resource-parse` | 重新核对本批目录或附件；同步按已有原件更新，附件已解析时跳过。`agents/jobs.ts`、`channels/lark-resource-parse.ts` |
+| 日常整理 | `sync`、`lark-resource-parse` | 重新核对本批目录或附件；同步按已有材料更新，附件已解析时跳过。`agents/jobs.ts`、`channels/lark-resource-parse.ts` |
 | 日常整理 | `role-merge` | 重新比较当前角色版本，确定性合并；需要模型的冲突处理重新调用。`agents/profile-jobs.ts` |
 | 日常整理 | `distill-scout`、`file-scout`、`asks-backfill` | 原轮次；已结线索和已有问法保留，只处理尚待补齐的对象。`wiki/distill.ts`、`search/asks-backfill.ts` |
 | 巡检分诊 | `heartbeat`、`triage`、`digest` | 原轮次；完成的阅读批次保留，接游标及下一批。`agents/jobs.ts`、`digest.ts` |

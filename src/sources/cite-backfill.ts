@@ -17,7 +17,7 @@ import { addRepairedAnchor, backfillHolder, holderClass, type AsOf, type Backfil
  * Citations of sources that are no longer here (a delegation's worktree index dropped, a branch index
  * expired) are repaired for records (review findings, designs) when the file and the commit can be
  * found: where the copy was comes from the source's tombstone, or from what the runs around the material
- * printed when they read or found it (`原件 <id> · <space>:<path>`), else the finding's own file; the commit
+ * printed when they read or found it (`材料 <id> · <space>:<path>`), else the finding's own file; the commit
  * from the branch index's commit those runs printed, the finding's `reviewed_head`, the delegation's
  * reviewed heads, or the repository at the material's time. What cannot be found is listed with the reason.
  *
@@ -227,9 +227,9 @@ function repoOf(app: App, all_: Repo[], space: string): { repo: Repo; run: strin
 }
 
 // What read_source prints first (agents/tools.ts), the code's origin on its next line, and a search hit.
-const READ_HEAD = /原件 ([A-Za-z0-9_-]+) · ([^\s:·]+):(.+?) · [\w-]+ · 共 \d+ 行/;
+const READ_HEAD = /材料 ([A-Za-z0-9_-]+) · ([^\s:·]+):(.+?) · [\w-]+ · 共 \d+ 行/;
 const READ_FROM = /代码来自：分支 .+? 的提交 ([0-9a-f]{7,40})/;
-const HIT = /〔空间 ([^〕\s]+)〕原件 ([A-Za-z0-9_-]+) (\S+) L\d+/g;
+const HIT = /〔空间 ([^〕\s]+)〕材料 ([A-Za-z0-9_-]+) (\S+) L\d+/g;
 
 function strings(v: unknown, out: string[] = [], depth = 0): string[] {
   if (typeof v === "string") out.push(v);
@@ -242,11 +242,11 @@ function locatedByRun(app: App, runId: string): Map<string, Located> {
   const hit = cache.runs.get(runId);
   if (hit) return hit;
   const m = new Map<string, Located>();
-  for (const e of iterate<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'tool' and data like '%原件 %'", runId)) {
+  for (const e of iterate<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'tool' and data like '%材料 %'", runId)) {
     let d: unknown;
     try { d = JSON.parse(e.data); } catch { continue; }
     for (const s of strings(d)) {
-      if (!s.includes("原件 ")) continue;
+      if (!s.includes("材料 ")) continue;
       const head = READ_HEAD.exec(s);
       // A read names the branch index's commit it was at: the best there is; a later read of the same copy may name a newer one, the first is kept.
       if (head && !m.get(head[1])?.commit) m.set(head[1], { space: head[2], uri: head[3], commit: READ_FROM.exec(s)?.[1] ?? null });
@@ -273,7 +273,7 @@ function repair(app: App, ctx: { repos: Repo[] }, kind: Kind, row: Row, c: Backf
     if (l) { where = "运行记录", loc = l; break; }
   }
   let repo: { repo: Repo; run: string | null } | null = loc ? repoOf(app, ctx.repos, loc.space) : null;
-  if (loc && !repo) return { ok: false, reason: where === "墓碑" ? `原件已删除，它所在的空间 ${loc.space} 不是仓库，内容取不回` : `认不出空间 ${loc.space} 是哪个仓库的` };
+  if (loc && !repo) return { ok: false, reason: where === "墓碑" ? `材料已删除，它所在的空间 ${loc.space} 不是仓库，内容取不回` : `认不出空间 ${loc.space} 是哪个仓库的` };
   const findingRepo = kind === "finding" ? (row.repos!.length === 1 ? row.repos![0] : row.repos!.find((r) => row.file?.startsWith(`${r}/`))) : undefined;
   if (!loc && kind === "finding" && row.file && deadIds === 1 && findingRepo) {
     const r = ctx.repos.find((x) => x.id === findingRepo);
@@ -283,7 +283,7 @@ function repair(app: App, ctx: { repos: Repo[] }, kind: Kind, row: Row, c: Backf
       repo = { repo: r, run: null };
     }
   }
-  if (!loc || !repo) return { ok: false, reason: kind === "finding" ? "找不到这个原件当时是哪个文件（运行记录里没有它，评审意见没写文件或引用了不止一个已删的原件）" : "找不到这个原件当时是哪个文件（运行记录里没有它）" };
+  if (!loc || !repo) return { ok: false, reason: kind === "finding" ? "找不到这个材料当时是哪个文件（运行记录里没有它，评审意见没写文件或引用了不止一个已删的材料）" : "找不到这个材料当时是哪个文件（运行记录里没有它）" };
   const root = repo.repo.root;
   if (!root || !existsSync(root)) return { ok: false, reason: `仓库 ${repo.repo.id} 的目录不在这台设备上` };
 
@@ -341,11 +341,11 @@ function doHolder(app: App, st: BackfillState, ctx: { repos: Repo[] }, kind: Kin
     } else if (c.skip === "missing" || c.skip === "deleted") {
       rep.dead++;
       if (holderClass(row.holder) !== "record") {
-        lost(c, `原件${c.skip === "deleted" ? "已删除" : "已不在"}；现状类材料不补引用时的内容，复查时按现在的原件处理`);
+        lost(c, `材料${c.skip === "deleted" ? "已删除" : "已不在"}；现状类材料不补引用时的内容，复查时按现在的材料处理`);
         continue;
       }
       if (kind === "sf") {
-        lost(c, `原件${c.skip === "deleted" ? "已删除" : "已不在"}；只给评审意见和方案从 Git 补`);
+        lost(c, `材料${c.skip === "deleted" ? "已删除" : "已不在"}；只给评审意见和方案从 Git 补`);
         continue;
       }
       const r = repair(app, ctx, kind, row, c, deadIds);

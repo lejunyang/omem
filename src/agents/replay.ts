@@ -64,8 +64,8 @@ export const AXIS_LABEL: Record<ReplayAxis, string> = {
   R1: "深检索（先列说法、scan 穷举）",
   R2: "加上相关和可访问的空间",
   R3: "交给研究档案",
-  S1: "只看重点和仅检索的原件",
-  S2: "连忽略的原件一起看",
+  S1: "只看重点和仅检索的材料",
+  S2: "连忽略的材料一起看",
   M1: "去掉原运行碰过的记忆",
   M2: "不带任何记忆",
   M3: "去掉存量整理写的经验",
@@ -461,7 +461,7 @@ export function checkArm(app: App, asOf: string, answer: string, failed: string 
     const s = one<{ id: string; kind: string; text: string; captured_at: string; deleted_at: string | null }>(app.db, "select id, kind, text, captured_at, deleted_at from sources where id = ?", id);
     if (!s || s.deleted_at) {
       cites.push({ ref, ok: false, problem: "找不到" });
-      problems.push(`引用的原件不存在：${ref}`);
+      problems.push(`引用的材料不存在：${ref}`);
       continue;
     }
     const lines = s.text.split("\n");
@@ -555,8 +555,8 @@ const localTime = (app: App, at: string) => new Intl.DateTimeFormat("zh-CN", { t
 
 const VARIANT_NOTE: Partial<Record<ReplayAxis, string>> = {
   R1: "这次回答前先把问题换成至少三种说法（同义词、简称、英文或代码里的名字），用 scan 穷举这些说法，再用 search 补充，读到原文后再作答。",
-  R2: "这次不要只查当前空间：search、scan 用 space='*' 查所有可访问的空间，相关的原件在哪个空间就引用哪个。",
-  W2: "这次先找相关的 Wiki 页面（search 的 scope=pages 或 list_pages）读一遍，再回原件核对后作答。",
+  R2: "这次不要只查当前空间：search、scan 用 space='*' 查所有可访问的空间，相关的材料在哪个空间就引用哪个。",
+  W2: "这次先找相关的 Wiki 页面（search 的 scope=pages 或 list_pages）读一遍，再回材料核对后作答。",
   R3: "这次可以查本库之外的材料（你能用的外部工具），查到的写明出处。",
 };
 
@@ -746,11 +746,11 @@ export function applyEffects(app: App, replayId: string) {
   } else if (r.axis === "M3" && win) out.push(addEffect(app, r.id, { targetKind: "dream", targetId: null, effect: "digest-noise", note: "去掉存量整理写的经验后答得更好", status: "info" }));
   else if (r.axis === "S1" && win) {
     for (const id of cited(checks.baseline).filter((s) => ["normal", "ignore"].includes(levelOf(app, s)) && !cited(checks.variant).includes(s)))
-      out.push(addEffect(app, r.id, { targetKind: "source", targetId: id, effect: "level", note: "只看重点和仅检索的原件时答得更好：建议把它降为“仅检索”", status: "pending" }));
+      out.push(addEffect(app, r.id, { targetKind: "source", targetId: id, effect: "level", note: "只看重点和仅检索的材料时答得更好：建议把它降为“仅检索”", status: "pending" }));
   } else if (r.axis === "S2" && win) {
     for (const id of cited(checks.variant).filter((s) => levelOf(app, s) === "ignore")) {
       const by = one<{ attention_by: string | null }>(app.db, "select attention_by from sources where id = ?", id)?.attention_by;
-      out.push(addEffect(app, r.id, { targetKind: "source", targetId: id, effect: "rule", note: `答案在被忽略的原件里${by === "rule" ? "（是整理规则定的级，建议同时改那条规则）" : ""}：建议改回“一般关注”`, status: "pending" }));
+      out.push(addEffect(app, r.id, { targetKind: "source", targetId: id, effect: "rule", note: `答案在被忽略的材料里${by === "rule" ? "（是整理规则定的级，建议同时改那条规则）" : ""}：建议改回“一般关注”`, status: "pending" }));
     }
   } else if (r.axis === "R2" && win) {
     const base = one<{ space_id: string | null }>(app.db, "select space_id from runs where id = ?", r.base_run_id)?.space_id ?? "personal";

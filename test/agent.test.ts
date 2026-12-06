@@ -24,7 +24,7 @@ describe("agent loop over ACP + MCP bridge", async () => {
     expect(run.error).toBeNull();
     expect(run.status).toBe("done");
     const answer = (run.output as { answer: string }).answer;
-    expect(answer).toMatch(/^tools=\d+; search=1\. 原件/);
+    expect(answer).toMatch(/^tools=\d+; search=1\. 材料/);
     expect(listMemories(app, {}).map((m) => m.content)).toContain("FAKE: 和小王什么时候同步");
     const types = runEvents(app, runId!).map((e) => e.type);
     expect(types).toContain("tool");

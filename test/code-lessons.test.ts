@@ -34,9 +34,9 @@ afterEach(async () => {
     rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
-const convention = "查询原件时必须同时限定仓库空间";
+const convention = "查询材料时必须同时限定仓库空间";
 const code = (app: ReturnType<typeof testApp>, space = "demo", extra = {}) => createRun(app, { kind: "code", spaceId: space, title: "示例退款改造", input: { task: "修复退款", repos: [space], ...extra } });
-function finding(app: ReturnType<typeof testApp>, id: string, title = "查询原件时没有限定空间", state = "accepted", file = "src/store.ts") {
+function finding(app: ReturnType<typeof testApp>, id: string, title = "查询材料时没有限定空间", state = "accepted", file = "src/store.ts") {
   recordReview(app, { codeRunId: id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "发现问题", findings: [{ severity: "major", title, file, detail: "需要限定空间", suggestion: "加空间条件", evidence: [], confidence: "high" }] });
   const f = roundFindings(app, id, 1)[0];
   run(app.db, "update review_findings set state=? where id=?", state, f.id);
@@ -69,7 +69,7 @@ describe("repository lessons", () => {
     expect(a).toMatchObject({ state: "proposed", reason: expect.stringContaining("只有一次交办") });
     const round2 = code(app, "demo", { continueFrom: first.id });
     expect(proposeLesson(app, "review-lead", { space: "demo", text: convention + "。", runId: round2.id }).evidence).toHaveLength(1);
-    const b = proposeLesson(app, "coach", { space: "demo", text: "所有查询都需要在原件上限定空间", pattern: "unsafe", runId: second.id });
+    const b = proposeLesson(app, "coach", { space: "demo", text: "所有查询都需要在材料上限定空间", pattern: "unsafe", runId: second.id });
     expect(b).toMatchObject({ id: a.id, state: "on", announced: 1 });
     expect(b.evidence).toHaveLength(2);
     proposeLesson(app, "coach", { space: "demo", text: convention, runId: second.id });
@@ -107,11 +107,11 @@ describe("repository lessons", () => {
     const app = appFor(), old = code(app), current = code(app), other = code(app, "other");
     const accepted = finding(app, old.id), nowId = finding(app, current.id);
     const foreign = finding(app, other.id);
-    const rejectedRun = code(app), rejected = finding(app, rejectedRun.id, "查询原件时没有限定空间", "rejected");
+    const rejectedRun = code(app), rejected = finding(app, rejectedRun.id, "查询材料时没有限定空间", "rejected");
     const currentFinding = roundFindings(app, current.id, 1);
     const material = previousLessonMaterial(app, "demo", current.id, currentFinding);
     expect(material).toContain(`#${accepted}：`); expect(material).not.toContain(`#${nowId}：`); expect(material).not.toContain(`#${foreign}：`); expect(material).not.toContain(`#${rejected}：`);
-    expect(titleCloseness("查询原件时没有限定空间", "查询原件时没有限定空间")).toBe(1);
+    expect(titleCloseness("查询材料时没有限定空间", "查询材料时没有限定空间")).toBe(1);
     expect(titleCloseness("查询缺少空间范围", "查询缺少空间条件", "src/a.ts", "src/b.ts")).toBeGreaterThan(titleCloseness("查询缺少空间范围", "查询缺少空间条件"));
     expect(titleCloseness("输入校验", "消息路由", "src/a.ts", "src/b.ts")).toBeLessThan(.45);
     expect(previousLessonMaterial(app, "other", other.id, currentFinding)).toBe("");
@@ -182,7 +182,7 @@ describe("repository lessons", () => {
   });
   it("hands on conventions to reviewers, orders by hits, respects max, and counts only own lesson refs", async () => {
     const app = appFor(), r = repo(app), root = code(app);
-    const a = saveLesson(app, "demo", { text: convention }), b = saveLesson(app, "demo", { text: "写入原件后必须更新对应的搜索索引" }), foreign = saveLesson(app, "other", { text: convention });
+    const a = saveLesson(app, "demo", { text: convention }), b = saveLesson(app, "demo", { text: "写入材料后必须更新对应的搜索索引" }), foreign = saveLesson(app, "other", { text: convention });
     recordReview(app, { codeRunId: root.id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "缺少约定", findings: [{ severity: "major", title: "没有限定空间", detail: `违反 lesson:${a.id} 和 lesson:${foreign.id}`, evidence: [`lesson:${a.id}`], suggestion: "修复", confidence: "high" }] });
     expect(listLessons(app, "demo").find(l => l.id === a.id)?.hits).toBe(1); expect(listLessons(app, "other")[0].hits).toBe(0);
     app.config.review.lessons = { auto: true, max: 1 };

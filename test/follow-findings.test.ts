@@ -149,7 +149,7 @@ describe("事项跟进读整理结果", () => {
     await t.patrol();
     const task = String(t.batches()[0].input.task);
     expect(task.indexOf("## 整理结果")).toBeGreaterThan(0);
-    expect(task.indexOf("## 新内容（整理没有读的原件行")).toBeGreaterThan(task.indexOf("## 整理结果"));
+    expect(task.indexOf("## 新内容（整理没有读的材料行")).toBeGreaterThan(task.indexOf("## 整理结果"));
     expect(task).toContain("本人决定退款单也显示运费");
     expect(task).toContain("小王确认运费也退");
     expect(task).not.toContain("（user）：部分发货的运费也退");
@@ -241,7 +241,7 @@ describe("事项跟进读整理结果", () => {
     // The follow-up reads the line and corrects the finding: its own correction does not come back to it.
     run(t.app.db, "update runs set status='running' where id=?", r.id);
     const ctx: ToolContext = { app: t.app, runId: r.id, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent", userId: "owner", role: "item-follow" };
-    expect((await callTool(ctx, "revise_source_finding", { finding_id: fa.id, kind: "ask", reason: "没读原件" })).text).toContain("read_source");
+    expect((await callTool(ctx, "revise_source_finding", { finding_id: fa.id, kind: "ask", reason: "没读材料" })).text).toContain("read_source");
     addRunEvent(t.app, r.id, "source-read", { source: t.src.id, from: a, to: a });
     const revised = await callTool(ctx, "revise_source_finding", { finding_id: fa.id, kind: "ask", summary: "小王问运费要不要也退", reason: "原话是问句，还没定" });
     expect(revised.isError, revised.text).toBe(false);

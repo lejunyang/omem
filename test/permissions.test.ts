@@ -131,7 +131,7 @@ describe("roles and permissions", async () => {
   it("withholds design changes and patches when a later contributing round is hidden", async () => {
     const {createDesign} = await import("../src/designs/store.ts");
     const user="design-observer";
-    createUser(app,{id:user,name:"方案读者",role:"observer"});
+    createUser(app,{id:user,name:"方案用户",role:"observer"});
     addMember(app,"team",user,"reader");
     tokens[user]=createApiToken(app,user,"test");
     const root=createRun(app,{kind:"code",spaceId:"team",title:"分支评审",input:{branches:["main"],spaces:["team"]}});
@@ -146,7 +146,7 @@ describe("roles and permissions", async () => {
 
   it("hides review summaries in item materials and linked runs", async () => {
     const user = "material-observer";
-    createUser(app,{id:user,name:"材料读者",role:"observer"});
+    createUser(app,{id:user,name:"材料用户",role:"observer"});
     addMember(app,"team",user,"reader");
     tokens[user]=createApiToken(app,user,"test");
     const {upsertItem} = await import("../src/items/store.ts");
@@ -166,7 +166,7 @@ describe("roles and permissions", async () => {
   it("projects write events in history and the live stream", async () => {
     const {addRunEvent} = await import("../src/agents/runs.ts");
     const user = "event-observer";
-    createUser(app,{id:user,name:"读者",role:"observer"});
+    createUser(app,{id:user,name:"用户",role:"observer"});
     addMember(app,"team",user,"reader");
     tokens[user]=createApiToken(app,user,"test");
     await fetch(base+"/api/members/"+user+"/capabilities",{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({preset:"observer",overrides:[{capability:"memories.view",scope_kind:"space",scope_id:"team",effect:"deny"}]})});
@@ -222,7 +222,7 @@ describe("roles and permissions", async () => {
     expect((await list("ann", ["other"])).isError).toBe(true);
 
     const limited = "limited-flow-reader";
-    createUser(app, { id: limited, name: "流程读者" });
+    createUser(app, { id: limited, name: "流程用户" });
     for (const project of ["team", "other"]) addMember(app, project, limited, "reader");
     tokens[limited] = createApiToken(app, limited, "test");
     const flowLists = async () => {

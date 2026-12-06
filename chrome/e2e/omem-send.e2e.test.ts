@@ -8,11 +8,11 @@ declare module "vitest/browser" {
   }
 }
 
-test("连接真实的 omem，把选中的元素存为原件、再问 omem", { timeout: 120_000 }, async () => {
+test("连接真实的 omem，把选中的元素存为材料、再问 omem", { timeout: 120_000 }, async () => {
   const result = await commands.runOmemSendScenario(window.location.origin);
   expect(result.connected).toBe(true);
   expect(result.userName).not.toBe("");
-  // 存为原件：正文、元素位置和属性、截图换成图片原件
+  // 存为材料：正文、元素位置和属性、截图换成图片材料
   expect(result.sourceTitle).toBe("退款按钮的埋点要核对");
   // 编号取决于之前的用例记过几条，只核对格式
   expect(result.sourceText).toMatch(/^退款按钮的埋点要核对 \[#\d+ 按钮 button#submit\]/);

@@ -112,7 +112,7 @@ async function hitLines(app: App, text: string, spaces: string[] | null) {
 
 /** Who can take it: the main assistant and the active Agent 档案, each with what it is for. */
 export function handlerOptions(app: App): Record<string, string> {
-  const out: Record<string, string> = { assistant: "主助手：能读本人可访问的所有空间，查原件、事项、记忆和 Wiki，适合一般的问题和不确定归谁的事" };
+  const out: Record<string, string> = { assistant: "主助手：能读本人可访问的所有空间，查材料、事项、记忆和 Wiki，适合一般的问题和不确定归谁的事" };
   for (const s of listAgentSpecs(app).slice(0, LIMITS.handlers)) out[s.name] = `${s.name}：${truncate(s.description, 120)}`;
   return out;
 }

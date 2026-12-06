@@ -33,9 +33,9 @@ export async function resolveDesignSources(app: App, refs: string[], who: { user
     const byId = one<{ id: string; space_id: string }>(app.db, "select id, space_id from sources where id = ? and deleted_at is null", canonicalSourceId(app, bare));
     const rows = byId ? [byId] : all<{ id: string; space_id: string }>(app.db, "select id, space_id from sources where (uri = ? or json_extract(meta, '$.url') = ?) and deleted_at is null order by length(uri) limit 5", ref, ref);
     const readable = rows.filter((r) => !who.spaces || who.spaces.includes(r.space_id));
-    if (!rows.length) throw new HttpError(404, `找不到原件 ${ref}：先用 import_url 把文档收进来（飞书文档也一样），再传它的 src:<原件id>`);
-    if (!readable.length) throw new HttpError(403, `原件 ${ref} 所在的空间这次不能读`);
-    if (readable.length > 1) throw new HttpError(400, `“${ref}”对应多个原件：${readable.map((r) => `src:${r.id}（${r.space_id}）`).join("、")}；传其中一个的 src:<id>`);
+    if (!rows.length) throw new HttpError(404, `找不到材料 ${ref}：先用 import_url 把文档收进来（飞书文档也一样），再传它的 src:<材料id>`);
+    if (!readable.length) throw new HttpError(403, `材料 ${ref} 所在的空间这次不能读`);
+    if (readable.length > 1) throw new HttpError(400, `“${ref}”对应多个材料：${readable.map((r) => `src:${r.id}（${r.space_id}）`).join("、")}；传其中一个的 src:<id>`);
     await requireReadable(app, who.userId, readable[0].id);
     if (!out.includes(`src:${readable[0].id}`)) out.push(`src:${readable[0].id}`);
   }

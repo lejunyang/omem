@@ -62,7 +62,7 @@ function resolve(app: App, kind: MaterialKind, ref: string): { spaceId: string |
   }
   if (kind === "source") {
     const s = one<{ space_id: string; title: string; hash: string; deleted_at: string | null }>(app.db, "select space_id, title, hash, deleted_at from sources where id = ?", ref);
-    if (!s) throw new HttpError(404, `原件不存在：${ref}`);
+    if (!s) throw new HttpError(404, `材料不存在：${ref}`);
     return { spaceId: s.space_id, title: s.title, hash: s.hash, status: s.deleted_at ? "deleted" : undefined };
   }
   if (kind === "conversation") {
@@ -100,7 +100,7 @@ export async function addMaterials(app: App, itemId: string, list: MaterialInput
 /** Resolve remote permissions before entering the transaction that may create the item. */
 export async function prepareMaterials(app: App, list: MaterialInput[], userId: string, by: "user" | "agent", runId?: string) {
   for (const m of list) {
-    if (m.kind === "source" && !(await sourceReadable(app, userId, normalize(m)))) throw new HttpError(403, "不能访问这份原件");
+    if (m.kind === "source" && !(await sourceReadable(app, userId, normalize(m)))) throw new HttpError(403, "不能访问这份材料");
   }
   return (itemId: string) => withinTx(app.db, () => persistMaterials(app, itemId, list, userId, by, runId));
 }
@@ -120,7 +120,7 @@ function persistMaterials(app: App, itemId: string, list: MaterialInput[], userI
     // The group chat a run is answering (items/evidence.ts inAnsweredChat): its asker is in it, though it is filed elsewhere.
     const answered = m.kind === "conversation" && (inAnsweredChat(app, runConversation(app, runId), ref) || readerConversation(app, userId, ref));
     if (!answered && allowed && r.spaceId && !allowed.includes(r.spaceId)) throw new HttpError(403, `不能访问空间 ${r.spaceId}`);
-    if (m.kind === "source" && sourceVisible(app, userId, ref) !== true) throw new HttpError(403, "不能访问这份原件");
+    if (m.kind === "source" && sourceVisible(app, userId, ref) !== true) throw new HttpError(403, "不能访问这份材料");
     if (!answered && r.userId && r.userId !== userId) throw new HttpError(403, "只能加自己的会话和运行");
     const meta: Material["meta"] = {
       ...(m.kind === "repo" ? { space: ref.split("#")[0], branch: ref.split("#")[1] || undefined, base: m.base?.trim() || undefined } : {}),
@@ -217,7 +217,7 @@ export function workItem(app: App, itemId: string | undefined, repos: string[]):
 }
 
 const COMPACT_MATERIALS = 12, COMPACT_DETAIL = 1500;
-const KIND_LABEL: Record<MaterialKind, string> = { source: "原件", conversation: "会话", repo: "仓库分支", space: "空间", run: "运行", req: "需求点", object: "对象" };
+const KIND_LABEL: Record<MaterialKind, string> = { source: "材料", conversation: "会话", repo: "仓库分支", space: "空间", run: "运行", req: "需求点", object: "对象" };
 
 /**
  * The item and its materials, as a section of a review's or delegation's task. With requirement nodes
@@ -246,7 +246,7 @@ export async function materialsBrief(app: App, itemId: string, userId: string, o
       : `## 所属事项：${item.title}（${item.id}）`,
     item.detail ? opts.compact && item.detail.length > COMPACT_DETAIL ? `${item.detail.slice(0, COMPACT_DETAIL)}…（说明较长，完整的用 read_item 看）` : item.detail : "",
     decisions.length ? `本人的业务决定（以这些为准）：\n${decisions.map((d) => `- ${d.at.slice(0, 10)} ${d.text}`).join("\n")}` : "",
-    list.length ? `材料（用 read_source 读原件，search 限定到这些空间检索；“运行”是之前为这个事项做过的交办或评审，可用 read_run 看结论）：\n${list.map(line).join("\n")}${every.length > list.length ? `\n- ……另有 ${every.length - list.length} 份较早的材料，用 read_item 看全部` : ""}` : reqs.length ? "" : "这个事项还没有材料。",
+    list.length ? `材料（用 read_source 读材料，search 限定到这些空间检索；“运行”是之前为这个事项做过的交办或评审，可用 read_run 看结论）：\n${list.map(line).join("\n")}${every.length > list.length ? `\n- ……另有 ${every.length - list.length} 份较早的材料，用 read_item 看全部` : ""}` : reqs.length ? "" : "这个事项还没有材料。",
     reqs.length ? reqBrief(app, reqs, opts) : "",
   ].filter(Boolean).join("\n\n");
 }

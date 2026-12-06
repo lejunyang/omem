@@ -54,7 +54,7 @@ it("记忆目录元数据和待复核清单只读取相应空间，待补问法�
 });
 
 it("学习卡片列表和统计按使用者筛选，另一使用者的卡片留在自己的范围", () => {
-  const app = fixture(); createUser(app, { id: "reader", name: "示例读者" });
+  const app = fixture(); createUser(app, { id: "reader", name: "示例用户" });
   const card = createCard(app, { spaceId: "personal", userId: "owner", front: "示例问题", back: "示例答案" }).card;
   createCard(app, { spaceId: "personal-reader", userId: "reader", front: "另一问题", back: "另一答案" });
   expect(listCards(app, { userId: "owner" }).map(c => c.id)).toEqual([card.id]);
@@ -75,7 +75,7 @@ it("日历只读缓存区分已有日期和未抓取来源，异常列表支持�
 });
 
 it("运行模型、会话搜索和令牌列表只统计筛选范围内的数据", () => {
-  const app = fixture(); createUser(app, { id: "reader", name: "示例读者" });
+  const app = fixture(); createUser(app, { id: "reader", name: "示例用户" });
   const r = createRun(app, { kind: "ask", title: "示例运行", spaceId: "personal" });
   run(app.db, "update runs set ai=? where id=?", '{"profile":"example-ai","model":"example-model"}', r.id);
   expect(runAis(app, { visibleTo: { userId: "owner", spaces: ["personal"] } })).toEqual([{ profile: "example-ai", runs: 1, models: [{ model: "example-model", runs: 1 }] }]);
@@ -113,7 +113,7 @@ it("各类只读清单保持会话和空间边界，工作记录只返回关联�
   expect(listConversationProposals(app, "example-thread", ["personal"], "example-set")).toEqual([]);
   expect(listReviews(app, { userId: "owner", spaces: ["personal"], flowId: "example-flow" })).toEqual([]);
   expect(listBrowserWatches(app, "owner", "https://example.test/")).toEqual([]);
-  const source = upsertSource(app, { spaceId: "personal", kind: "note", uri: "example:visible", title: "示例原件", text: "示例正文" });
+  const source = upsertSource(app, { spaceId: "personal", kind: "note", uri: "example:visible", title: "示例材料", text: "示例正文" });
   expect([...readableSourceIds(app, "owner", [source.id], "personal")]).toEqual([source.id]);
   expect([...readableSourceIds(app, "owner", [source.id], "missing")]).toEqual([]);
   expect(triggerers(app, { visibleTo: "owner" })).toEqual([]);
@@ -140,11 +140,11 @@ it("通知中的对象名称和评审轮次只读查询保留名称与可见范�
   expect(queueReason(app, root)).toContain("空位");
 });
 
-it("缺失资源读查询合并消息行和旧原件，按群筛选且不下载资源", () => {
+it("缺失资源读查询合并消息行和旧材料，按群筛选且不下载资源", () => {
   const app = fixture();
   run(app.db, `insert into lark_messages(message_id,chat_id,sender_id,sender_name,sender_kind,msg_type,content,create_ms)
     values('om_example','oc_example','example','示例','owner','text','[Image: img_example]',?)`, Date.parse(at));
-  upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_other", title: "示例旧原件", text: "[2026-01-01 00:00] 示例: [Image: img_orphan] (om_orphan)" });
+  upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_other", title: "示例旧材料", text: "[2026-01-01 00:00] 示例: [Image: img_orphan] (om_orphan)" });
   expect(missingResources(app)).toEqual([{ messageId: "om_example", key: "img_example" }, { messageId: "om_orphan", key: "img_orphan" }]);
   expect(missingResources(app, ["oc_example"])).toEqual([{ messageId: "om_example", key: "img_example" }]);
 });

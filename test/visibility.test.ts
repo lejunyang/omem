@@ -16,7 +16,7 @@ import { boot } from "../src/main.ts";
 import { importText } from "../src/sources/import.ts";
 import { getSource, upsertSource } from "../src/sources/store.ts";
 
-/** Sources seen by fewer people than their space (docs/v2/multi-user.md “原件级可见性”). */
+/** Sources seen by fewer people than their space (docs/v2/multi-user.md “材料级可见性”). */
 describe("who may see a source", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-vis-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ lark: { appId: "cli_test" } }));
@@ -75,10 +75,10 @@ describe("who may see a source", async () => {
     expect(ids).toContain(open.id);
     expect(ids).not.toContain(secret.id);
     const r = await callTool(ctx("ann"), "write_page", { page: "notes", title: "笔记", summary: "x", body: `见 [单聊](src:${secret.id}#L1-L1)`, space: "proj" });
-    expect(r.text).toMatch(/不能引用只对部分人开放的原件/);
+    expect(r.text).toMatch(/不能引用只对部分人开放的材料/);
   });
 
-  it.each([true, false])("首次添加飞书原件按来源答复决定是否写入材料（%s）", async (allowed) => {
+  it.each([true, false])("首次添加飞书材料按来源答复决定是否写入材料（%s）", async (allowed) => {
     updateSpace(app, "proj", { settings: { larkAccess: true } });
     storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "ann", scopes: [], accessToken: "at_ann", expiresIn: 7200 });
     const documentId = allowed ? "doc_ok" : "doc_no";

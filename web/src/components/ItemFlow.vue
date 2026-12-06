@@ -268,7 +268,7 @@ async function stop() {
           </template>
           <template v-if="stage.evidence.length">
             <dt>依据</dt>
-            <dd class="evidence"><template v-for="(r, i) in stage.evidence" :key="r"><a v-if="refAction(r)" href="#" :title="r" @click.prevent="refAction(r)!()">原件 {{ i + 1 }}</a><a v-else-if="evidenceLink(r)" :href="evidenceLink(r)!" :title="r">{{ evidenceWord(r) }} {{ i + 1 }}</a><span v-else class="muted" :title="r">{{ r.length > 24 ? `${r.slice(0, 22)}…` : r }}</span></template></dd>
+            <dd class="evidence"><template v-for="(r, i) in stage.evidence" :key="r"><a v-if="refAction(r)" href="#" :title="r" @click.prevent="refAction(r)!()">材料 {{ i + 1 }}</a><a v-else-if="evidenceLink(r)" :href="evidenceLink(r)!" :title="r">{{ evidenceWord(r) }} {{ i + 1 }}</a><span v-else class="muted" :title="r">{{ r.length > 24 ? `${r.slice(0, 22)}…` : r }}</span></template></dd>
           </template>
           <template v-if="stage.descriptions?.ai">
             <dt>模型</dt>

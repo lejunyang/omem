@@ -137,7 +137,7 @@ const lastText = computed(() => {
       <UiCheckbox v-if="status" :model-value="status.enabled" switch @change="toggle">每天 4:30 运行</UiCheckbox>
       <button class="btn sm" :disabled="running" @click="runNow"><Icon name="play" :size="13" />{{ running ? "排队中…" : "立即运行" }}</button>
     </div>
-    <HelpText>挑最近的问题，回到提问时（那时的记忆、聊天和原件）重答两次：一次设置不变，一次只改一处（检索方式、原件级别、记忆、页面、模型或候选技能）。两份回答先过引用检查，再由 replay-judge 两种顺序各评一次，一致才算胜负。结论用来把误导的记忆送回复核、给页面排检查、提原件级别的建议，并作为任务选型的参考；模型不会被自动换掉。</HelpText>
+    <HelpText>挑最近的问题，回到提问时（那时的记忆、聊天和材料）重答两次：一次设置不变，一次只改一处（检索方式、材料级别、记忆、页面、模型或候选技能）。两份回答先过引用检查，再由 replay-judge 两种顺序各评一次，一致才算胜负。结论用来把误导的记忆送回复核、给页面排检查、提材料级别的建议，并作为任务选型的参考；模型不会被自动换掉。</HelpText>
     <p v-if="failed" class="muted small">{{ failed }}</p>
     <template v-else-if="status">
       <p v-if="status.notice" class="warn small">

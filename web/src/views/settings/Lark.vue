@@ -77,7 +77,7 @@ const optional = (b: BotCheck) => b.events.missing.filter((e) => e.optional);
   <Skeleton v-if="!config" :rows="6" />
   <div v-else class="stack">
     <SetCard id="set-lark-bot" title="飞书机器人">
-      <template #help>飞书机器人是日常指挥入口：私聊可以提问、交代事项、交办任务；机器人所在的群聊会被保存为聊天原件并交给助理整理。通知也会发到私聊。在终端运行 <span class="mono">omem setup</span> → 渠道 → 飞书机器人：扫码创建新机器人，或绑定 lark-cli 里已有的应用；权限、长连接事件和卡片回调一并申请，不用复制 App Secret。密钥只存在本机 <span class="mono">secrets/lark.json</span>（环境变量 {{ config.lark.appSecretEnv }} 可覆盖）。</template>
+      <template #help>飞书机器人是日常指挥入口：私聊可以提问、交代事项、交办任务；机器人所在的群聊会被保存为聊天材料并交给助理整理。通知也会发到私聊。在终端运行 <span class="mono">omem setup</span> → 渠道 → 飞书机器人：扫码创建新机器人，或绑定 lark-cli 里已有的应用；权限、长连接事件和卡片回调一并申请，不用复制 App Secret。密钥只存在本机 <span class="mono">secrets/lark.json</span>（环境变量 {{ config.lark.appSecretEnv }} 可覆盖）。</template>
       <template #aside>
         <span v-if="config.lark.appId" class="badge" :class="{ ok: config.lark.ownerOpenId }" :title="config.lark.appId">{{ config.lark.ownerOpenId ? "已绑定 · 本人已确认" : "已绑定 · 待确认本人" }}</span>
         <span v-else class="badge">未绑定</span>
@@ -187,7 +187,7 @@ const optional = (b: BotCheck) => b.events.missing.filter((e) => e.optional);
     </SetCard>
 
     <SetCard id="set-onebot" title="QQ / 微信机器人">
-      <template #help>连接 NapCat、LLOneBot、Lagrange 等 OneBot v11 实现（正向 WebSocket）。私聊里只有本人能指挥助理；群消息保存为聊天原件并交给助理整理。</template>
+      <template #help>连接 NapCat、LLOneBot、Lagrange 等 OneBot v11 实现（正向 WebSocket）。私聊里只有本人能指挥助理；群消息保存为聊天材料并交给助理整理。</template>
       <SetRow label="启用">
         <UiCheckbox :model-value="config.onebot.enabled" switch aria-label="启用 QQ / 微信机器人" @change="(v) => saveConfig({ onebot: { ...config.onebot, enabled: v } })" />
       </SetRow>

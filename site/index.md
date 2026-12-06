@@ -22,9 +22,9 @@ features:
     link: /features/ask
     linkText: 问答与溯源
   - title: 文档、聊天、代码同一上下文
-    details: 飞书聊天、云文档、会议妙记与 Git 代码仓库存在同一套原件体系里，按空间隔离领域。代码按 AST 符号切分并建调用图，跨材料一次查清。
+    details: 飞书聊天、云文档、会议妙记与 Git 代码仓库存在同一套材料体系里，按空间隔离领域。代码按 AST 符号切分并建调用图，跨材料一次查清。
     link: /features/sources
-    linkText: 原件与空间
+    linkText: 材料与空间
   - title: 飞书双身份原生协同
     details: 用你的个人身份只读采集消息、文档和知识库，用机器人身份发进度卡、提问卡、草稿确认和入会旁听。不用搬运材料，也不用离开工作群。
     link: /features/lark
@@ -63,7 +63,7 @@ features:
       <li><strong>每句论断贴着原文行</strong>：点击引用在右侧抽屉直接高亮原话或代码行；Wiki 页面与记忆里的引用还能逐层点开</li>
       <li><strong>只读分享给同事</strong>：飞书回答里的内部引用自动生成免登录只读快照，只暴露被引用的那几行，安全可撤销</li>
     </ul>
-    <p><a href="./features/ask">问答与溯源 →</a> · <a href="./features/sources">原件与空间 →</a></p>
+    <p><a href="./features/ask">问答与溯源 →</a> · <a href="./features/sources">材料与空间 →</a></p>
   </div>
   <Shot src="ask-citations" />
 </div>
@@ -120,7 +120,7 @@ features:
     <h2>知识自己生长、自己纠错，记得住来龙去脉</h2>
     <p>传统笔记和 RAG 最怕资料过期、记忆混乱。omem 把整个知识库放在 Git 里维护，并为记忆和 Wiki 配备了完整的自动化质检闭环。</p>
     <ul>
-      <li><strong>按读者问题组织 Wiki</strong>：先规划目录再逐页对照需求、讨论与代码写作；写完必须过 <code>wiki-checker</code> 核对才发布，原件变了自动巡检更新</li>
+      <li><strong>按用户问题组织 Wiki</strong>：先规划目录再逐页对照需求、讨论与代码写作；写完必须过 <code>wiki-checker</code> 核对才发布，材料变了自动巡检更新</li>
       <li><strong>记忆更正保留版本链</strong>：预算、排期改了，旧记忆标记为“已被更正”并指向新记忆，“之前怎么定的”和“现在是什么”都能准确回答</li>
       <li><strong>夜间抽检与回放复盘</strong>：每晚自动抽检 AI 写的页面和定级，把旧问题放回提问时刻做 A/B 回放盲评，用真实胜负检验记忆与技能有没有帮上忙</li>
     </ul>

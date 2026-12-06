@@ -53,7 +53,7 @@ describe("independent source note review", () => {
     const r = await callTool(ctx(app), "review_notes", { verdicts: [
       { note_id: keep, verdict: "keep", reason: "新约定第二行支持", note: "现行按第二行执行" },
       { note_id: reject, verdict: "reject", reason: "比较的是不同版本", note: "不该替换" },
-      { note_id: unsure, verdict: "unsure", reason: "两个原件口径冲突" },
+      { note_id: unsure, verdict: "unsure", reason: "两个材料口径冲突" },
       ...[owner, confirmed, outside].map((note_id) => ({ note_id, verdict: "reject", reason: "不能修改" })),
     ] });
     expect(r.isError).toBe(false);

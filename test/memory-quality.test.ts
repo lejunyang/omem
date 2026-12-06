@@ -36,7 +36,7 @@ describe("memory write-time checks", () => {
     const r = await callTool(ctxFor(app), "remember", { kind: "fact", content: "截至2026-10-16收录的《差旅报销制度》说明，住宿标准为每晚 500 元。", source_refs: [] });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/没有保存/);
-    expect(r.text).toMatch(/原件本身可检索/);
+    expect(r.text).toMatch(/材料本身可检索/);
     expect(listMemories(app, { status: "all" })).toHaveLength(0);
     const rej = all<{ model: string; codes: string }>(app.db, "select model, codes from memory_rejections");
     expect(rej[0].model).toBe("gpt-x");

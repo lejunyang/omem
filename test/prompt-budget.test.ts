@@ -24,7 +24,7 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
   // 实测 2026-12-01：只挂确定属于在办事项的提交、不问本人之后。
 "commit-claim": ["commit-claim", 4527, 4579, 2125, 2072],
   // The item-follow role now classifies actual next steps and records their completion conditions.
-  // 实测 2026-12-02：输入分整理结果和原始行两节、整理说错了先读原件再修订之后。
+  // 实测 2026-12-02：输入分整理结果和原始行两节、整理说错了先读材料再修订之后。
   // 实测 2026-12-03：item-keeper 并进来以后（共同的“怎么读材料”、对着本人和团队在做的事判断），item-follow 场景。
 "item-follow": ["item-follow", 4630, 6583, 2228, 4076],
   // 实测：加上三种下一步的分法，以及本人自己做的阶段由对账认结果之后。
@@ -51,8 +51,8 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
   // 实测 2026-11-29：新页面放进目录、参照知识库层级的一条之后。
   // 实测 2026-11-30：四档改成对着“这个空间收什么”来定之后（ingest、triager）。
   // 实测 2026-12-02：整理改交整理结果（record_findings，带 whole_chat）、加“群和人的画像”一节之后。
-  // 实测 2026-12-03：整理时一起判断归属（classify_source、list_spaces，共同说明“判断材料归哪个空间”和角色的“归属待判断的原件”）之后，
-  // 这里按全部工具量；一批里没有待判断的原件时这两个工具不给，两节不出现（下面单独量）。
+  // 实测 2026-12-03：整理时一起判断归属（classify_source、list_spaces，共同说明“判断材料归哪个空间”和角色的“归属待判断的材料”）之后，
+  // 这里按全部工具量；一批里没有待判断的材料时这两个工具不给，两节不出现（下面单独量）。
   // 同日：画像一节改成照抄任务里的 subject、works_on 带事项、同一方面修订不并排、记错过的别再犯之后再量。
   // 实测 2026-12-05：去掉 forget、加 nominate_distill 和“发现缺的或过时的就提名”之后。
 "ingest": ["ingest", 13776, 13632, 5849, 5796],
@@ -64,7 +64,7 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
 "ai-policy-writer": ["ai-policy-draft", 3026, 2973, 2011, 1958],
 "archive-rule-writer": ["archive-rule-draft", 3159, 3106, 2144, 2091],
   // 实测 2026-11-29：目录名用页面标题的语言、参照知识库层级之后（wiki-organizer 同）。
-  // 实测 2026-12-02：聊天原件先看群画像和整理结果、按引用读那几行之后（wiki-planner、wiki-writer）。
+  // 实测 2026-12-02：聊天材料先看群画像和整理结果、按引用读那几行之后（wiki-planner、wiki-writer）。
 // 实测 2026-12-05：问法、适用范围与写作角色的 add_asks；只更新受影响角色。
 "wiki-planner": ["wiki-plan", 6292, 6239, 4097, 4044],
 "wiki-writer": ["wiki-write", 6444, 6391, 4133, 4080],
@@ -127,7 +127,7 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
 "distill-scout": ["distill-scout", 5328, 4938, 2796, 2743],
   // 实测 2026-12-05：新角色，核查以前写的工作文件。
 "file-scout": ["file-scout", 5775, 5385, 2840, 2787],
-  // 实测：补问法仅授予读取页面、原件和 add_asks。
+  // 实测：补问法仅授予读取页面、材料和 add_asks。
   // 实测 2026-12-05：判库里缺之前要求搜索全部可读空间。
 "miss-scout": ["miss-scout", 5333, 5280, 2398, 2345],
 "asks-writer": ["asks-backfill", 3957, 3904, 1762, 1709],

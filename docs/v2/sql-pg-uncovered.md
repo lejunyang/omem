@@ -2,7 +2,7 @@
 
 动态执行点已录到完整 SQL 的 466/577，覆盖率 80.8%。其中 448 个由调用位置或入口确认，18 个为骨架估计。剩余 111 个动态点和 3 个静态片段逐点列出初始分类与原因。
 
-检查日期：2026-12-06（Asia/Shanghai）。SQL 原件基于 `feat/sql-pg-diff` 合并后的代码；受影响模块已重新录制。三个旧 itemRuns SQL 被当前函数读测试的记录替换。
+检查日期：2026-12-06（Asia/Shanghai）。SQL 材料基于 `feat/sql-pg-diff` 合并后的代码；受影响模块已重新录制。三个旧 itemRuns SQL 被当前函数读测试的记录替换。
 
 | 口径 | 数量 |
 | --- | ---: |
@@ -32,7 +32,7 @@
 | batch5 | 9 | 100 | 0 | 0 | 143.061 |
 | batch6 | 6 | 35 | 0 | 0 | 40.534 |
 
-第三批的成员采集读请求少了 `settings.knowledge.view` 夹具权限，第四批复验通过。第四批的导航夹具重复插入了原件自动索引的符号，改为使用已有索引后，第五、六批复验通过。原始失败报告一并保留。
+第三批的成员采集读请求少了 `settings.knowledge.view` 夹具权限，第四批复验通过。第四批的导航夹具重复插入了材料自动索引的符号，改为使用已有索引后，第五、六批复验通过。原始失败报告一并保留。
 
 分批候选由 `scripts/sql-record-coverage.ts --plan` 沿静态导入和 re-export 排序，再核对运行边界。外部能力使用既有假 ACP、假飞书客户端、假 CLI／桌面程序或插件桩。检索小测试将只读 SQL 在临时 SQLite 执行，保存生成端位置；检索进程行为由既有测试负责。
 
@@ -104,19 +104,19 @@ OMEM_SQL_RECORD="<系统临时目录>/recording.jsonl" pnpm exec vitest run test
 | omem · `src/agents/command-gate.ts:979` | usePreCommand | 写入分支 | 预审批命令尚未使用时，为下一轮预留 wrapperTurn 的 UPDATE；既有预审批用例覆盖立即使用，缺少 reserveForTurn 的单独状态。 | `update asks set context=json_set(context,'${…}.wrapperTurn',?) where id=? and json_extract(context,'${…}.wrapperTurn') is null and coalesce(` |
 | omem · `src/agents/credentials.ts:136` | selectCredential | 读查询 | 凭据自动借用与定时刷新查询；缺少同时注册凭据方法、允许自动出借或到期刷新、有效持有者状态的桩。 | `select * from credential_holds where kind in (${…}) and (state='logged-in' or user_id=?) order by (user_id=?) desc,last_used_at desc,user_id` |
 | omem · `src/agents/credentials.ts:652` | tickCredentialRefreshes | 读查询 | 凭据自动借用与定时刷新查询；缺少同时注册凭据方法、允许自动出借或到期刷新、有效持有者状态的桩。 | `select h.* from credential_holds h indexed by credential_refresh_due join users u on u.id=h.user_id where h.state='logged-in' and h.refresh_` |
-| omem · `src/agents/pair-notes.ts:89` | checkedRef | 读查询 | 帮查提交 src 引用时的空间查找；缺少引用已归档原件的 PairRecord 提交用例。 | `select space_id from sources where id=? and deleted_at is null` |
+| omem · `src/agents/pair-notes.ts:89` | checkedRef | 读查询 | 帮查提交 src 引用时的空间查找；缺少引用已归档材料的 PairRecord 提交用例。 | `select space_id from sources where id=? and deleted_at is null` |
 | omem · `src/agents/peer-agent.ts:148` | sessionRun | 读查询 | 远端工具会话复用；缺少同一 caller/session 的 peer-agent 会话，以及 omem_help 复用该会话的调用。 | `select id, status from runs where kind = 'peer-agent' and coalesce(user_id, 'owner') = ? and json_extract(input, '$.caller') = ? and json_ex` |
 | omem · `src/agents/peer-agent.ts:202` | peerToolCall | 读查询 | 远端工具会话复用；缺少同一 caller/session 的 peer-agent 会话，以及 omem_help 复用该会话的调用。 | `select id, status from runs where kind = 'peer-agent' and coalesce(user_id, 'owner') = ? and json_extract(input, '$.caller') = ? and json_ex` |
-| omem · `src/agents/replay.ts:289` | levelOf | 读查询 | 重放读取原件有效等级；现有素材读取小测试没有走重放运行的 levelOf 筛选。 | `select ${…} level from sources s where s.id = ?` |
+| omem · `src/agents/replay.ts:289` | levelOf | 读查询 | 重放读取材料有效等级；现有素材读取小测试没有走重放运行的 levelOf 筛选。 | `select ${…} level from sources s where s.id = ?` |
 | omem · `src/agents/rereview.ts:145` | settleRereview | 读查询 | 结束复审时查询未触及问题并汇总当前裁决；小测试验证 openPrior/judgedIn，只读范围未进入会更新问题状态的 settleRereview。 | `select f.id,f.file_path,f.line from review_findings f join reviews r on r.id = f.review_id where r.code_run_id in (${…}) and f.state not in ` |
 | omem · `src/agents/rereview.ts:154` | settleRereview | 读查询 | 结束复审时查询未触及问题并汇总当前裁决；小测试验证 openPrior/judgedIn，只读范围未进入会更新问题状态的 settleRereview。 | `select f.id, f.title, f.resolution, f.external, f.severity, f.decision from review_findings f join reviews r on r.id = f.review_id where r.c` |
 | omem · `src/agents/review-fix.ts:38` | findingOf | 读查询 | 修复处理时按 finding id 和交办轮次查问题；现有 review-fix 用例缺少进入该处理入口的有效问题链。 | `select f.*, r.check_name, r.round, r.code_run_id from review_findings f join reviews r on r.id = f.review_id where f.id = ? and r.code_run_i` |
 | omem · `src/agents/review-sync.ts:229` | reviewResolutionChanged | 读查询 | 复审裁决变化后按 checked_run 查平台评论并撤销旧确认；现有同步桩没有该裁决触发状态。 | `select f.*,r.code_run_id origin,coalesce(u.user_id,'owner') runUser,u.space_id space,o.kind,i.space_id itemSpace,i.user_id itemUser from rev` |
-| omem · `src/agents/sandbox-data.ts:35` | sandboxData | 读查询 | 成员沙箱的产物和原件文件授权查询；缺少成员可读空间、stored_file_refs 和文件变体一起存在的沙箱数据夹具。 | `select id, space_id, run_id from run_artifacts${…}` |
-| omem · `src/agents/sandbox-data.ts:50` | sandboxData | 读查询 | 成员沙箱的产物和原件文件授权查询；缺少成员可读空间、stored_file_refs 和文件变体一起存在的沙箱数据夹具。 | `select distinct f.name, v.file variant from stored_file_refs f join sources on sources.id=f.target join spaces s on s.id=sources.space_id le` |
+| omem · `src/agents/sandbox-data.ts:35` | sandboxData | 读查询 | 成员沙箱的产物和材料文件授权查询；缺少成员可读空间、stored_file_refs 和文件变体一起存在的沙箱数据夹具。 | `select id, space_id, run_id from run_artifacts${…}` |
+| omem · `src/agents/sandbox-data.ts:50` | sandboxData | 读查询 | 成员沙箱的产物和材料文件授权查询；缺少成员可读空间、stored_file_refs 和文件变体一起存在的沙箱数据夹具。 | `select distinct f.name, v.file variant from stored_file_refs f join sources on sources.id=f.target join spaces s on s.id=sources.space_id le` |
 | omem · `src/agents/supervisor.ts:140` | waitingTaskQuestions | 读查询 | 递归 workers 视图下的任务问题和轮数入口；已跑 supervisor 用例录到 facts/usage 等查询，未调用这两个递归读入口。 | `with recursive task as (select id,source_kind,source_id,status,created_at from long_tasks where id=?), related(id) as ( select id from runs ` |
 | omem · `src/agents/supervisor.ts:150` | supervisorRounds | 读查询 | 递归 workers 视图下的任务问题和轮数入口；已跑 supervisor 用例录到 facts/usage 等查询，未调用这两个递归读入口。 | `with recursive task as (select id,source_kind,source_id,status,created_at from long_tasks where id=?), related(id) as ( select id from runs ` |
-| omem · `src/agents/tools.ts:943` | handler | 读查询 | scan 原件内容扫描；现有检索用例走 search/read_source，没有用 scan 的关键词和日期范围读取原件。 | `select id, uri, title, text, kind, captured_at, updated_at, ${…} level, coalesce(json_extract(meta,'$.date'), captured_at) as date from sour` |
+| omem · `src/agents/tools.ts:943` | handler | 读查询 | scan 材料内容扫描；现有检索用例走 search/read_source，没有用 scan 的关键词和日期范围读取材料。 | `select id, uri, title, text, kind, captured_at, updated_at, ${…} level, coalesce(json_extract(meta,'$.date'), captured_at) as date from sour` |
 | omem · `src/agents/tools.ts:974` | handler | 读查询 | scan 的记忆扫描分支；缺少 scan 关键词与回放 memoryWhere/空间裁剪的组合。 | `select m.id, m.kind, m.subject, m.content, m.valid_from from memories m where ${…} ${…} and (${…}) limit 60` |
 | omem · `src/agents/tools.ts:4467` | larkPost | 读查询 | 群中动作卡的批准人身份校验；缺少 allowed 名单、群卡且不显式 mentions/user_id 的发送桩。 | `select 1 from lark_people where ${…}user_id = ?` |
 | omem · `src/agents/tools.ts:4469` | nameOf | 读查询 | 群中动作卡按批准人 id 补姓名；与批准人身份校验一样，缺少自动生成 mentions 的群卡状态。 | `select name from lark_people where ${…}user_id = ? limit 1` |
@@ -178,7 +178,7 @@ OMEM_SQL_RECORD="<系统临时目录>/recording.jsonl" pnpm exec vitest run test
 | omem · `src/memory/passive.ts:49` | nearMemories | 读查询 | 本地记忆向量候选读取；现有被动召回用例主要走插件评分，缺少带本地 embedding 的筛选分支。 | `select id, embedding from memories where ${…}` |
 | omem · `src/mentions/mentions.ts:216` | ingestPending | 读查询 | 深处理等待采集及同发送者历史运行去重；初筛用例缺少 sourceIds/by 采集运行或同群同话题历史处理链。 | `select 1 from runs where kind = 'ingest' and status in ('queued','running') and created_at <= ? and exists (select 1 from json_each(runs.inp` |
 | omem · `src/mentions/mentions.ts:346` | recentOfSender | 读查询 | 深处理等待采集及同发送者历史运行去重；初筛用例缺少 sourceIds/by 采集运行或同群同话题历史处理链。 | `select id, status from runs where kind = 'agent' and json_extract(input, '$.mention.chatId') = ? and coalesce(json_extract(input, '$.mention` |
-| omem · `src/mentions/triage.ts:88` | itemLines | 读查询 | 正式分诊关联事项列表；缺少进入该入口的本人事项、消息原件和词匹配组合。 | `select id, title, kind, status, detail, source_refs, space_id, updated_at from items where user_id = ? and status in ('open','waiting','snoo` |
+| omem · `src/mentions/triage.ts:88` | itemLines | 读查询 | 正式分诊关联事项列表；缺少进入该入口的本人事项、消息材料和词匹配组合。 | `select id, title, kind, status, detail, source_refs, space_id, updated_at from items where user_id = ? and status in ('open','waiting','snoo` |
 | omem · `src/mocks/sites.ts:43` | lookup | 读查询 | 站点归属候选 CTE；缺少空间 sites 配置、Mock host/path 与仓库映射同时存在的查询夹具。 | `with candidates as (${…}), ranked as ( select c.space,r.id repo,c.host,c.pathPrefix,c.environment, dense_rank() over (order by h.key,length(` |
 | omem · `src/plugins/hook-inbox.ts:36` | makeRoom | 写入分支 | 历史容量超限后的终态清理 DELETE；缺少超过 HOOK_HISTORY_MAX 且 key_until 已过期的队列。 | `delete from plugin_hook_deliveries where rowid in ( select rowid from plugin_hook_deliveries where status in ${…} and coalesce(key_until,0)<` |
 | omem · `src/plugins/settings.ts:53` | spaceOptions | 读查询 | 插件设置中的空间选项按 ids/成员范围查询；缺少注册这类设置组件的插件桩。 | `select id as value, name as label from spaces where kind != 'worktree' ${…} ${…} order by name, id` |

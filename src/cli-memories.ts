@@ -55,7 +55,7 @@ memoriesCommand
   .command("prune")
   .description("撤回不符合写入检查的 Agent 记忆（保留撤回记录）；默认只撤回免责式，--all 撤回全部不合格的")
   .option("--dry-run", "只列出将撤回的记忆，不撤回")
-  .option("--all", "所有检查项（太长、转述原件、事件复述、助理汇报…），不只是免责式")
+  .option("--all", "所有检查项（太长、转述材料、事件复述、助理汇报…），不只是免责式")
   .action((o) => {
     const app = openApp();
     const rows = checkStored(app).filter((x) => x.problems.some((p) => o.all || p.code === "hedge"));

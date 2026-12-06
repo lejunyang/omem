@@ -54,14 +54,14 @@ export function ingestChatContext(app: App, sourceIds: string[], starts: Record<
     const chat = s.kind === "chat" ? /^lark:(oc_[\w-]+)/.exec(s.uri)?.[1] : undefined;
     const followed = chat || s.kind === "chat" ? [] : itemsFollowing(app, id, userId).slice(0, LIMITS.items);
     const text = chat ? chatContext(app, id, chat, starts[id] ?? 1, userId, opts.scope)
-      : followed.length ? `正在跟进这份原件的事项（新内容对上其中一件就带它的 item_id）：\n${followed.map((i) => `- ${i.id}「${truncate(i.title, 60)}」`).join("\n")}` : "";
+      : followed.length ? `正在跟进这份材料的事项（新内容对上其中一件就带它的 item_id）：\n${followed.map((i) => `- ${i.id}「${truncate(i.title, 60)}」`).join("\n")}` : "";
     if (!text) continue;
     if (used + text.length > LIMITS.total) {
       blocks.push(`（还有群的背景没有列出，需要时用 read_profile / read_findings 读）`);
       break;
     }
     used += text.length;
-    blocks.push(`### 原件 ${id}「${truncate(s.title, 40)}」\n${text}`);
+    blocks.push(`### 材料 ${id}「${truncate(s.title, 40)}」\n${text}`);
   }
-  return blocks.length ? `\n\n## 群的背景与在跟的事项（宿主按已有的整理结果、画像和事项列出，供判断这批材料；有疑问用 read_source 回原件）\n${blocks.join("\n\n")}` : "";
+  return blocks.length ? `\n\n## 群的背景与在跟的事项（宿主按已有的整理结果、画像和事项列出，供判断这批材料；有疑问用 read_source 回材料）\n${blocks.join("\n\n")}` : "";
 }

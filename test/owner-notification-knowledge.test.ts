@@ -139,7 +139,7 @@ describe("background Feishu notifications about what the owner already knows", (
     const inputs = [
       createRun(app, { kind: "heartbeat", title: "巡检" }),
       createRun(app, { kind: "dream", title: "整理记忆" }),
-      createRun(app, { kind: "curate", title: "整理原件" }),
+      createRun(app, { kind: "curate", title: "整理材料" }),
       createRun(app, { kind: "ask", title: "本人要求的结果", input: { conversationId: t.id, messageIds: [m] } }),
     ];
     for (const r of inputs) {
@@ -148,7 +148,7 @@ describe("background Feishu notifications about what the owner already knows", (
       expect(res.isError, res.text).toBe(false);
     }
     const notifications = listNotifications(app);
-    for (const title of ["巡检", "整理记忆", "整理原件"]) {
+    for (const title of ["巡检", "整理记忆", "整理材料"]) {
       expect(notifications.find(n => n.title === title)).toMatchObject({ agentInitiated: true });
     }
     const direct = notifications.find(n => n.title === "本人要求的结果")!;

@@ -15,9 +15,9 @@ const fixture = () => { const app = testApp(); apps.push(app); return app; };
 afterEach(() => { for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); } });
 const at = "2026-01-01T00:00:00.000Z";
 
-it("命中展示从各自原件批量读取正文，保留来源目录和关键词", () => {
+it("命中展示从各自材料批量读取正文，保留来源目录和关键词", () => {
   const app = fixture();
-  const source = upsertSource(app, { spaceId: "personal", kind: "note", uri: "example:display", title: "示例原件", text: "退款原件正文", meta: { wikiSpaceName: "示例目录" } });
+  const source = upsertSource(app, { spaceId: "personal", kind: "note", uri: "example:display", title: "示例材料", text: "退款材料正文", meta: { wikiSpaceName: "示例目录" } });
   const chunk = all<{ id: number }>(app.db, "select id from chunks where source_id=?", source.id)[0];
   run(app.db, "insert into pages(id,space_id,slug,title,summary,body,hash,created_at,updated_at) values('personal/example','personal','example','示例页面','','退款页面正文','example',?,?)", at, at);
   run(app.db, "insert into memories(id,space_id,kind,subject,content,status,created_at,updated_at) values('example-memory','personal','fact','示例','退款记忆正文','active',?,?)", at, at);
@@ -28,7 +28,7 @@ it("命中展示从各自原件批量读取正文，保留来源目录和关键�
     { ...base, type: "memory", id: "example-memory" },
   ];
   const result = presentHits(app, hits, "退款");
-  expect(result.map(h => h.display.text)).toEqual(["退款原件正文", "退款页面正文", "退款记忆正文"]);
+  expect(result.map(h => h.display.text)).toEqual(["退款材料正文", "退款页面正文", "退款记忆正文"]);
   expect(result[0].display.place).toBe("示例目录");
   expect(result.every(h => h.display.marks.length > 0)).toBe(true);
 });
@@ -51,7 +51,7 @@ it("待确认指标的范围 CTE 返回本人指标；自定义档案的无历�
   const app = fixture();
   run(app.db, "insert into metrics(id,name,space_id,status,created_at,updated_at) values('example-metric','示例指标','personal','proposed',?,?)", at, at);
   expect(pendingMetrics(app, "owner").map(m => m.id)).toEqual(["example-metric"]);
-  saveAgentSpec(app, { name: "example-profile", description: "示例档案", prompt: "读取原件后回答。" }, "user");
+  saveAgentSpec(app, { name: "example-profile", description: "示例档案", prompt: "读取材料后回答。" }, "user");
   const review = reviewTask(app, "example-profile", at);
   expect(review.runs).toBe(0); expect(review.task).toContain("Agent 档案 example-profile");
 });

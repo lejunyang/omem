@@ -146,6 +146,18 @@ function summary(p: Plugin) {
   ].filter(Boolean).join(" · ");
 }
 
+/** Whether 详情 would show anything: without it the card has no 详情 toggle. Mirrors the sections below. */
+function hasDetail(p: Plugin) {
+  const m = p.permissions;
+  return !!(
+    m.tools.length || m.writes || m.hostTools.length || permissionNotes(p, true).length ||
+    p.page || p.slots?.length || p.agents.length || p.skills.length || p.backends?.length || p.spaces.length ||
+    p.flows?.length || p.rules.length || p.mcp.length || p.dir || p.installed || p.linked ||
+    (p.trust === "trusted" && p.runMode) || (m.credential && p.source === "data") ||
+    p.services.length || p.hooks?.length
+  );
+}
+
 /** Short, where it came from: 内置 / 开发中 / npm · 1.2.0. The full source is in 详情. */
 function sourceTag(p: Plugin) {
   if (p.source === "builtin") return { text: "内置", tone: "", title: "随 omem 更新" };
@@ -239,7 +251,7 @@ async function unlink(p: Plugin) {
   }
 }
 async function remove(p: Plugin) {
-  if (!(await confirmDialog(`删除插件“${p.name}”？`, { message: "它的目录会删掉，工具、档案和页面马上消失；它存下的原件、记忆和插件记录保留。", okText: "删除", danger: true }))) return;
+  if (!(await confirmDialog(`删除插件“${p.name}”？`, { message: "它的目录会删掉，工具、档案和页面马上消失；它存下的材料、记忆和插件记录保留。", okText: "删除", danger: true }))) return;
   try {
     await del(`/api/plugins/${p.id}`);
     await load();
@@ -273,7 +285,7 @@ async function trust(p: Plugin, mode: "isolated" | "inprocess" = "isolated") {
   const what = [...permissionLines(p), backends, p.installed ? `来源：${p.installed.source}` : "", `目录：${p.dir}`].filter(Boolean).join("\n");
   const how =
     mode === "isolated"
-      ? "它的代码在单独的进程里运行：只能读它自己的目录、写它自己的数据目录，读不到 omem 的密钥和你的其他文件，也不能启动别的程序（信任后单独加入的命令 MCP 除外）；读平台、存原件都经过 omem，按调用它的人的权限。"
+      ? "它的代码在单独的进程里运行：只能读它自己的目录、写它自己的数据目录，读不到 omem 的密钥和你的其他文件，也不能启动别的程序（信任后单独加入的命令 MCP 除外）；读平台、存材料都经过 omem，按调用它的人的权限。"
       : "它的代码在 omem 的进程里运行，能读写你能读写的所有文件、用 omem 的全部权限。只对你自己写的或逐行看过的插件这样做；内容块、新的连接器、鉴权方式和聊天渠道只能这样运行。";
   const ok = await confirmDialog(`信任插件“${p.name}”？`, {
     message: `${how}${p.linked && !p.permissions.credential ? "它是链接的开发目录，信任按这个目录记：之后改代码不用再确认，改了会自动重新加载。" : p.linked ? "它是链接的开发目录，又给成员登记凭据：代码每改一次都要在这里重新确认。" : "代码以后有改动，要在这里重新确认。"}\n\n${what}`,
@@ -446,7 +458,7 @@ onMounted(() => void load().then(locate).catch((e) => toast((e as Error).message
   <div class="stack">
     <HelpText lead>
       插件给 omem 加上页面、档案、技能、工具和外部平台的连接；带代码的要你看过它能做什么、确认后才运行。
-      <a class="lnk" href="https://github.com/lejunyang/omem/blob/main/docs/v2/plugins.md" target="_blank" rel="noopener">怎么写插件</a>
+      <a class="lnk" href="https://lejunyang.github.io/omem/features/plugin-dev" target="_blank" rel="noopener">怎么写插件</a>
     </HelpText>
     <div class="card pad stack">
       <strong>安装插件</strong>
@@ -504,6 +516,7 @@ onMounted(() => void load().then(locate).catch((e) => toast((e as Error).message
         </div>
         <button v-if="p.iconChosen" class="lnk small" @click="setIcon(p, '')">用插件自己的图标</button>
       </div>
+      <div class="p-body">
       <ul v-if="needs(p).length" class="p-needs" :aria-label="`${p.name} 需要你处理`">
         <li v-for="n in needs(p)" :key="n.key" :class="n.tone">
           <span class="dot" aria-hidden="true" />
@@ -519,14 +532,14 @@ onMounted(() => void load().then(locate).catch((e) => toast((e as Error).message
         </li>
       </ul>
       <PluginTelemetry v-if="p.telemetry" :plugin="p" :telemetry="p.telemetry" :readonly="telemetryReadonly()" @changed="(t) => setTelemetry(p, t)" />
-      <div class="p-sum">
+      <div v-if="summary(p) || hasDetail(p)" class="p-sum">
         <span class="p-brings">{{ summary(p) }}</span>
-        <button class="lnk small p-more" :aria-expanded="!!open[p.id]" :aria-controls="`plugin-detail-${p.id}`" @click="setOpen(p, !open[p.id])">
+        <button v-if="hasDetail(p)" class="lnk small p-more" :aria-expanded="!!open[p.id]" :aria-controls="`plugin-detail-${p.id}`" @click="setOpen(p, !open[p.id])">
           {{ open[p.id] ? "收起详情" : "详情" }}<Icon name="down" :size="13" :class="{ up: open[p.id] }" />
         </button>
       </div>
 
-      <div v-if="open[p.id]" :id="`plugin-detail-${p.id}`" class="p-detail">
+      <div v-if="open[p.id] && hasDetail(p)" :id="`plugin-detail-${p.id}`" class="p-detail">
         <dl class="facts">
           <template v-if="p.permissions.tools.length || p.permissions.writes">
             <dt>工具</dt>
@@ -716,6 +729,7 @@ onMounted(() => void load().then(locate).catch((e) => toast((e as Error).message
           <button v-if="p.linked" class="btn ghost sm" @click="unlink(p)">去掉链接</button>
         </div>
       </div>
+      </div>
     </article>
   </div>
 </template>
@@ -817,6 +831,21 @@ onMounted(() => void load().then(locate).catch((e) => toast((e as Error).message
 }
 .need-detail {
   color: var(--ink-2);
+}
+/* Everything under the head lines up with the name and description, past the icon (30px + 12px gap). */
+.p-body {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding-left: 42px;
+}
+.p-body:empty {
+  display: none;
+}
+@media (max-width: 640px) {
+  .p-body {
+    padding-left: 0;
+  }
 }
 .p-sum {
   display: flex;
