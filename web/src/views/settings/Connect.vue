@@ -122,7 +122,7 @@ function saveCapture(patch: Record<string, unknown>, note = "已保存") {
   void saveConfig({ lark: { ...config.value.lark, capture: { ...config.value.lark.capture, ...patch } } }, note);
 }
 
-// Feishu knowledge bases: how they are read and digested (the list itself is on 原件 → 知识库).
+// Feishu knowledge bases: how they are read and digested (the list itself is on 材料 → 知识库).
 type KbSettings = { direction: string; autoApply: "off" | "safe" | "all"; dailyDocs: number; readMode: "nightly" | "steady"; steady: { minutes: number; docs: number }; digestDocs?: number };
 const kb = computed<KbSettings>(() => ({ readMode: "nightly", steady: { minutes: 5, docs: 1 }, ...config.value.lark.knowledge }));
 const kbDirection = ref("");

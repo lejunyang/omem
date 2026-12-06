@@ -142,12 +142,12 @@ export default function register(api: PluginApi) {
     name: "connect_read",
     whenConnected: true,
     description:
-      "用平台包读一项内容（Figma 文件、Notion 页面、GitHub issue、Slack 一天的频道消息……），平台包已经把它整理成 Markdown；save 为 true 时同时存成原件。哪些平台、哪些类型能读看 connect_list。没有平台包的平台用 connect_request。",
+      "用平台包读一项内容（Figma 文件、GitHub issue、Google 云盘文档……），平台包已经把它整理成 Markdown；save 为 true 时同时存成材料。哪些平台、哪些类型能读看 connect_list。没有平台包的平台用 connect_request。",
     schema: z.object({
-      provider: z.string().describe("平台 id，如 figma、notion"),
+      provider: z.string().describe("平台 id，如 figma、github"),
       kind: z.string().describe("内容类型，如 file、page、issue（connect_list 里列出）"),
       id: z.string().min(1).max(500).describe("这项内容的 id，写法见 connect_list"),
-      save: z.boolean().default(false).describe("同时存成原件（同一项再存是更新）"),
+      save: z.boolean().default(false).describe("同时存成材料（同一项再存是更新）"),
       space: z.string().optional().describe("存进哪个空间，默认当前空间"),
       max_chars: z.number().int().min(500).max(60000).default(20000),
     }),
@@ -162,9 +162,9 @@ export default function register(api: PluginApi) {
       if (!doc) return `没有读到 ${a.kind} ${a.id}`;
       let saved = "";
       if (a.save) {
-        if (!ctx.saveSource) throw new Error("这里不能保存原件");
+        if (!ctx.saveSource) throw new Error("这里不能保存材料");
         const r = ctx.saveSource({ space: a.space, kind: doc.kind ?? "doc", uri: `${d.id}:${a.kind}/${doc.id ?? a.id.trim()}`, title: doc.title, text: doc.text, meta: { provider: d.id, url: doc.url, platformUpdatedAt: doc.updatedAt } });
-        saved = `（${r.created ? "已新建" : r.changed ? "已更新" : "没有变化"}原件 ${r.id}，空间 ${r.space}）`;
+        saved = `（${r.created ? "已新建" : r.changed ? "已更新" : "没有变化"}材料 ${r.id}，空间 ${r.space}）`;
       }
       const cut = doc.text.length > a.max_chars;
       const head = [`# ${doc.title}`, doc.url, doc.updatedAt && `最后修改 ${doc.updatedAt}`, saved].filter(Boolean).join("\n");
@@ -176,7 +176,7 @@ export default function register(api: PluginApi) {
     name: "connect_watch",
     whenConnected: true,
     description:
-      "盯着平台上的一项内容或一个范围（Figma 项目、Notion 数据库、GitHub 仓库的 issue、Slack 频道……）：之后定时把改过的读成原件，存进指定空间，以本人的连接读。马上会先同步一次。能盯的类型看 connect_list 里标“可盯着同步”的，单项内容也能盯（改了就重读）。remove 给盯着的 id 时取消。",
+      "盯着平台上的一项内容或一个范围（Figma 项目、GitHub 仓库的 issue、Google 云盘文件夹……）：之后定时把改过的读成材料，存进指定空间，以本人的连接读。马上会先同步一次。能盯的类型看 connect_list 里标“可盯着同步”的，单项内容也能盯（改了就重读）。remove 给盯着的 id 时取消。",
     schema: z.object({
       provider: z.string().optional(),
       kind: z.string().optional(),
@@ -201,7 +201,7 @@ export default function register(api: PluginApi) {
     name: "connect_save",
     whenConnected: true,
     description:
-      "把从已连接平台读到的一项内容（一篇文档、一个 issue、一段对话、一封邮件）存成原件。id 写平台上不会变的编号（如 Notion 页面 id、issue 的 owner/repo#12），同一个 id 再存是更新同一份原件。正文写整理好的纯文本或 Markdown，保留原文，不要改写成摘要。",
+      "把从已连接平台读到的一项内容（一篇文档、一个 issue、一段对话、一封邮件）存成材料。id 写平台上不会变的编号（如 Notion 页面 id、issue 的 owner/repo#12），同一个 id 再存是更新同一份材料。正文写整理好的纯文本或 Markdown，保留原文，不要改写成摘要。",
     schema: z.object({
       provider: z.string().describe("平台 id"),
       id: z.string().min(1).max(400).describe("这项内容在平台上的编号"),
@@ -215,9 +215,9 @@ export default function register(api: PluginApi) {
     write: true,
     handler: async (ctx, a) => {
       const d = platform(a.provider);
-      if (!ctx.saveSource) throw new Error("这里不能保存原件");
+      if (!ctx.saveSource) throw new Error("这里不能保存材料");
       const r = ctx.saveSource({ space: a.space, kind: a.kind, uri: `${d.id}:${a.id}`, title: a.title, text: a.text, meta: { provider: d.id, url: a.url, platformUpdatedAt: a.updated_at } });
-      return `${r.created ? "已新建" : r.changed ? "已更新" : "没有变化"}：${a.title}（原件 ${r.id}，空间 ${r.space}）`;
+      return `${r.created ? "已新建" : r.changed ? "已更新" : "没有变化"}：${a.title}（材料 ${r.id}，空间 ${r.space}）`;
     },
   });
 }

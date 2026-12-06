@@ -24,7 +24,7 @@ export type Shortcomings = {
 };
 
 /** An answer saying it could not find what was asked. */
-export const NOT_FOUND = /没(有)?(找到|查到|搜到)|找不到|查不到|没有(相关|这方面)的?(记录|资料|信息|内容|原件)|知识库里没有|记忆里没有/;
+export const NOT_FOUND = /没(有)?(找到|查到|搜到)|找不到|查不到|没有(相关|这方面)的?(记录|资料|信息|内容|材料|原件)|知识库里没有|记忆里没有/;
 /** The owner pushing back on the previous answer (opening words only). */
 export const CORRECTION = /^\s*(不对|错了|不是这样|不是的|你(搞|弄|记|说)错|搞错了|记错了|说错了|不准确|不是这个)/;
 

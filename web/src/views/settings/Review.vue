@@ -44,7 +44,7 @@ function auditNumber(event: Event, key: string, max: number, percentage = false)
   <Skeleton v-if="!config" :rows="5" />
   <div v-else class="stack">
     <SetCard v-if="config.quality?.audit" id="set-audit" title="每晚抽检" :keys="['quality']">
-      <template #help>助手在整理材料、修正页面时自己写的页面没有人逐页看；每晚抽几页由核对角色对照原件和代码看一遍，有事实问题的交回修改。某一类运行写的页面准确率掉到门槛以下，就改成它写的每一页都看，直到恢复。核对角色用的模型在 Agent 页给 wiki-checker 选，最好和写作的不是同一个。</template>
+      <template #help>助手在整理材料、修正页面时自己写的页面没有人逐页看；每晚抽几页由核对角色对照材料和代码看一遍，有事实问题的交回修改。某一类运行写的页面准确率掉到门槛以下，就改成它写的每一页都看，直到恢复。核对角色用的模型在 Agent 页给 wiki-checker 选，最好和写作的不是同一个。</template>
       <template v-if="owner" #aside><RouterLink class="small" to="/quality">查看抽检结果</RouterLink></template>
       <SetRow label="启用每晚抽检">
         <UiCheckbox :model-value="config.quality.audit.enabled" switch aria-label="启用每晚抽检" @change="(v) => saveAudit({ enabled: v })" />

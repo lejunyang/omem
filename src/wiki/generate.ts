@@ -46,8 +46,8 @@ export function generateWiki(app: App, input: {
     const ids = [...new Set(input.sourceIds)];
     const selected = all<{ id: string; title: string }>(app.db,
       "select id, title from sources where space_id = ? and deleted_at is null and id in (select value from json_each(?))", spaceId, JSON.stringify(ids));
-    if (selected.length !== ids.length) throw new HttpError(404, "所选原件不在目标空间或已删除");
-    focus = [focus, "只围绕以下原件规划要补写或新建的页面，先阅读原件；已有同题页面就补进去并引用，不要另起整套目录。", ...selected.map((s) => `- src:${s.id}「${s.title}」`)].filter(Boolean).join("\n");
+    if (selected.length !== ids.length) throw new HttpError(404, "所选材料不在目标空间或已删除");
+    focus = [focus, "只围绕以下材料规划要补写或新建的页面，先阅读材料；已有同题页面就补进去并引用，不要另起整套目录。", ...selected.map((s) => `- src:${s.id}「${s.title}」`)].filter(Boolean).join("\n");
   }
   if (input.pages?.length) {
     if (!input.focus?.trim()) throw new HttpError(400, "更新指定页面要在 focus 里写清改什么");

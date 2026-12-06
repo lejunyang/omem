@@ -18,7 +18,7 @@
 | **插件提供方** | 插件可以登记自己的搜索和读取（内网文章、内部检索），标成内部来源 |
 | **调研角色** | `researcher`：按 `research` 技能做调研，主助手可交给它，也可 `/调研 <问题>` 直接发起 |
 | **用量和预算** | 按提供方记每天、每月的次数和估算花费，对照免费额度；深度调研有每次和每月上限 |
-| **前沿跟踪**（后期） | 固定来源（模型库、代码托管热榜、论文）定时采集成原件，按类别出日报 |
+| **前沿跟踪**（后期） | 固定来源（模型库、代码托管热榜、论文）定时采集成材料，按类别出日报 |
 
 ## 三、搜索提供方
 
@@ -101,7 +101,7 @@ Gemini 复用 AI 提供方中 Google 官方地址的密钥。现有配置没有 
 - **交回生命周期**：只有交回目标带 spec、发起运行带 longTaskId 时，才检查该接收长任务。已结束或完成时登记 delivery_cancelled_at 和 delivery_error，保留报告并退出待交回队列。普通问答与未带 longTaskId 的新交办沿各自目标交回，不通过会话或父运行查找旧长任务。
 - **续轮失败**：预算耗尽、工作满 30 轮或其他续轮错误，先回滚本次续轮，再将报告链接与停止原因持久交给跟进助手。没有跟进长任务时交给工作发起会话。交付成功登记 delivered_at，不再空重试；跟进交付等其他异常逐条回滚，持久记录错误和 60 秒后的 next_delivery_at，到期才重试。每批最多 4 条，按下次交回时间与完成时间排序。
 - **中断**：拿到外部编号的继续轮询。发起时中断、尚无外部编号的标失败，先核对控制台再重试，避免重复付费。网络和 429 错误继续轮询已有任务；超时停止本机轮询，外部任务可能仍在提供方运行。
-- **查询接口**：`GET /api/web/research?before=<ISO>&limit=50` 和 `GET /api/web/research/:id`，返回状态、空间、时间、估算、报告原件 id/链接、错误、发起运行/会话、交回时间。成员只读自己的任务与当前可访问空间。
+- **查询接口**：`GET /api/web/research?before=<ISO>&limit=50` 和 `GET /api/web/research/:id`，返回状态、空间、时间、估算、报告材料 id/链接、错误、发起运行/会话、交回时间。成员只读自己的任务与当前可访问空间。
 
 ## 五、往外发什么
 
@@ -172,7 +172,7 @@ Gemini 复用 AI 提供方中 Google 官方地址的密钥。现有配置没有 
 | `GET /api/web/research/:id` | 本机调研编号 | 单个 task；失去权限时 404 |
 | `GET /api/runs/:id` | 可选 `after` 事件序号 | 现有运行详情和 events；选择 `type: web` 展示外部调用 |
 
-每个 task 含 `id/provider/question/depth/domains/space/status`、`estimatedUsd`、`createdAt/updatedAt/expiresAt/nextPollAt`、`reportId/reportUrl`、`error`、`runId/threadId/deliveredAt`、`deliveryCancelledAt/deliveryError/nextDeliveryAt`。状态是 `starting/pending/completed/failed/timeout`；报告未生成时两个报告字段为 null，生成后 reportUrl 是 `#/sources/<原件id>`。不暴露提供方远端任务编号和密钥。
+每个 task 含 `id/provider/question/depth/domains/space/status`、`estimatedUsd`、`createdAt/updatedAt/expiresAt/nextPollAt`、`reportId/reportUrl`、`error`、`runId/threadId/deliveredAt`、`deliveryCancelledAt/deliveryError/nextDeliveryAt`。状态是 `starting/pending/completed/failed/timeout`；报告未生成时两个报告字段为 null，生成后 reportUrl 是 `#/sources/<材料id>`。不暴露提供方远端任务编号和密钥。
 
 `deliveredAt` 在结果持久交给接收者后登记。正常创建 researcher 续轮才增加工作轮数；预算耗尽、工作满 30 轮或其他续轮失败时，通过现有跟进事件交付报告链接与停止原因，跟进助手可汇总结果或提出下一步。没有跟进长任务时交回工作发起会话。暂停时事件保留在任务状态里。
 
@@ -193,7 +193,7 @@ Gemini 复用 AI 提供方中 Google 官方地址的密钥。现有配置没有 
 
 ## 八、前沿跟踪（第 4 期，先不做）
 
-- 内置插件 `frontier`：定时读公开接口（模型库按任务类型的新模型和趋势、代码托管热榜、论文列表），按模型家族去重，存成原件。
+- 内置插件 `frontier`：定时读公开接口（模型库按任务类型的新模型和趋势、代码托管热榜、论文列表），按模型家族去重，存成材料。
 - 技能 `frontier-watch`：模型档案的写法（是什么、新在哪里、开放程度、效果证据、能否用起来、原始来源），按类别（语言、多模态、生图、视频、语音、全双工、OCR 等）各列一栏。
 - 日报只讲新增；对重要的候选再用 `web_research` 做专题。
 

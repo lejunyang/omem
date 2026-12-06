@@ -64,7 +64,7 @@ function sourceBlock(app: App, id: string, reader: { userId: string; scope: stri
     // Worded as every run is told about a chat (sources/run-context.ts).
     const facts = chatFactLines(app, chat, reader, LIMITS.facts);
     if (facts.length) parts.push(`群画像：\n${facts.join("\n")}`);
-  } else if (chat) parts.push("群画像见上面同一个群的原件");
+  } else if (chat) parts.push("群画像见上面同一个群的材料");
   const all_ = listFindings(app, reader.userId, { source: s.id, limit: 200, scope: reader.scope });
   const shown = (kinds ? all_.filter((f) => kinds.includes(f.kind)) : all_).slice(0, LIMITS.findings);
   if (shown.length) parts.push(`整理结果（新的在前）：\n${shown.map((f) => `- ${findingLine(f)}`).join("\n")}`);
@@ -79,16 +79,16 @@ function sourceBlock(app: App, id: string, reader: { userId: string; scope: stri
     let next = 1;
     for (const [a, b] of read) { if (a > next) unread.push([next, a - 1]); next = Math.max(next, b + 1); }
     if (next <= lines) unread.push([next, lines]);
-    parts.push(`整理读过第 ${span(read)} 行（共 ${lines} 行）${unread.length ? `；第 ${span(unread)} 行整理没读过（还没整理到、整理失败，或这项记录开始之前就有的），要用时 read_source / search 读原件` : "，读过的行里没写成整理结果的，整理认为没有要记的"}`);
+    parts.push(`整理读过第 ${span(read)} 行（共 ${lines} 行）${unread.length ? `；第 ${span(unread)} 行整理没读过（还没整理到、整理失败，或这项记录开始之前就有的），要用时 read_source / search 读材料` : "，读过的行里没写成整理结果的，整理认为没有要记的"}`);
   } else if (citedRange(all_, s.id)) {
     const range = citedRange(all_, s.id)!;
-    parts.push(`整理结果引用了第 ${range.from}–${range.to} 行（共 ${lines} 行），但没有整理读过哪些行的记录：整理结果之外的内容要用时 read_source / search 读原件`);
+    parts.push(`整理结果引用了第 ${range.from}–${range.to} 行（共 ${lines} 行），但没有整理读过哪些行的记录：整理结果之外的内容要用时 read_source / search 读材料`);
   } else if (level === "ignore" || level === "reference") {
-    parts.push(`关注程度是“${LEVEL_LABELS[level]}”，整理不读它，没有整理结果；要用时直接读原件`);
+    parts.push(`关注程度是“${LEVEL_LABELS[level]}”，整理不读它，没有整理结果；要用时直接读材料`);
   } else {
-    parts.push(`还没有整理结果（共 ${lines} 行；还没整理到、整理失败，或整理结果出现之前就有的）：要用时按原来的做法 search / read_source 读原件`);
+    parts.push(`还没有整理结果（共 ${lines} 行；还没整理到、整理失败，或整理结果出现之前就有的）：要用时按原来的做法 search / read_source 读材料`);
   }
-  return truncate(`### 原件 ${s.id}「${truncate(s.title, 40)}」${chat ? `（群 ${chat}）` : ""}\n${parts.join("\n")}`, LIMITS.perChat);
+  return truncate(`### 材料 ${s.id}「${truncate(s.title, 40)}」${chat ? `（群 ${chat}）` : ""}\n${parts.join("\n")}`, LIMITS.perChat);
 }
 
 /**
@@ -111,11 +111,11 @@ export function chatBrief(app: App, sourceIds: string[], reader: Reader, opts: {
     blocks.push(text);
   }
   if (!blocks.length) return "";
-  const more = left ? `\n\n（还有 ${left} 个聊天原件没有列出，需要时用 read_profile / read_findings 读）` : "";
+  const more = left ? `\n\n（还有 ${left} 个聊天材料没有列出，需要时用 read_profile / read_findings 读）` : "";
   return `${opts.heading ?? CHAT_HEADING}\n\n${blocks.join("\n\n")}${more}`;
 }
 
-export const CHAT_HEADING = "## 涉及的聊天：群画像和整理结果\n\n宿主按整理记下的列出，每条带引用。先据此定写什么，要原话时按引用 read_source 那几行，不整段读群；页面引用原件的行，不引用整理结果。整理结果和原件对不上时以原件为准，用 revise_source_finding 修订那一条。";
+export const CHAT_HEADING = "## 涉及的聊天：群画像和整理结果\n\n宿主按整理记下的列出，每条带引用。先据此定写什么，要原话时按引用 read_source 那几行，不整段读群；页面引用材料的行，不引用整理结果。整理结果和材料对不上时以材料为准，用 revise_source_finding 修订那一条。";
 
 /**
  * Chat sources of these spaces that have findings, the most recently organized first (for a plan of a

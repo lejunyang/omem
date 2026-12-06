@@ -52,7 +52,7 @@ export default defineConfig({
         text: "知识与记忆",
         collapsed: false,
         items: [
-          { text: "原件与空间", link: "/features/sources" },
+          { text: "材料与空间", link: "/features/sources" },
           { text: "问答：带依据的回答", link: "/features/ask" },
           { text: "Wiki：多份材料写成一页", link: "/features/wiki" },
           { text: "记忆", link: "/features/memory" },
@@ -90,6 +90,7 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: "插件", link: "/features/plugins" },
+          { text: "怎么写插件", link: "/features/plugin-dev" },
           { text: "英语练习", link: "/features/english" },
         ],
       },

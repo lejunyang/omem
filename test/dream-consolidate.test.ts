@@ -29,7 +29,7 @@ const servers: { close(): Promise<unknown> }[] = [];
 function setup() {
   const app = testApp();
   apps.push(app); homes.push(app.home);
-  saveAgentSpec(app, { name: "investigator", description: "调查项目 A", prompt: "按原件调查" }, "user");
+  saveAgentSpec(app, { name: "investigator", description: "调查项目 A", prompt: "按材料调查" }, "user");
   return app;
 }
 function seed(app: App, n: number, profile: string | null = "investigator", folder = "工作/排查", options: { kind?: string; status?: string; space?: string; prefix?: string } = {}) {
@@ -221,7 +221,7 @@ describe("做梦把过大的专属经验目录交给 Agent", () => {
     }));
     const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
     apps.push(app); servers.push(server);
-    saveAgentSpec(app, { name: "investigator", description: "调查项目 A", prompt: "按原件调查" }, "user");
+    saveAgentSpec(app, { name: "investigator", description: "调查项目 A", prompt: "按材料调查" }, "user");
     seed(app, 30);
     const queued = createRun(app, { kind: "dream", spaceId: "personal", title: "做梦" });
     const done = await waitForRun(app, queued.id);

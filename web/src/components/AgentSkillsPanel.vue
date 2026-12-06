@@ -28,7 +28,7 @@ const waiting = computed(() => status.value?.dirs.reduce((n, d) => n + d.skills,
 const stamp = (s: string) => new Date(s).toLocaleString();
 
 async function setOn(on: boolean) {
-  if (on && !(await confirmDialog("接管 Agent 自带的技能？", { message: `这些目录里的 ${waiting.value} 个技能会移进 omem 的库（原件备份，可还原），目录里只留 omem 说明和每个分组的总入口；之后新装进来的每 ${status.value?.everyMinutes ?? 10} 分钟收一次。不经 omem 直接用 Claude Code、Codex 时也只看到这些。`, okText: "接管" }))) return;
+  if (on && !(await confirmDialog("接管 Agent 自带的技能？", { message: `这些目录里的 ${waiting.value} 个技能会移进 omem 的库（材料备份，可还原），目录里只留 omem 说明和每个分组的总入口；之后新装进来的每 ${status.value?.everyMinutes ?? 10} 分钟收一次。不经 omem 直接用 Claude Code、Codex 时也只看到这些。`, okText: "接管" }))) return;
   busy.value = true;
   try {
     status.value = await put<Status>("/api/agent-skills/settings", { takeOver: on });
@@ -92,7 +92,7 @@ async function sweep() {
 
 async function restore() {
   const latest = status.value?.backups[0];
-  if (!latest || !(await confirmDialog("撤销最近一次收取？", { message: `把 ${stamp(latest.replace(/T(\d\d)-(\d\d)-(\d\d)-(\d+)Z$/, "T$1:$2:$3.$4Z"))} 移走的原件放回各 Agent 目录，去掉 omem 写的入口，并关闭接管。技能仍留在 omem 的库里。`, okText: "还原", danger: true }))) return;
+  if (!latest || !(await confirmDialog("撤销最近一次收取？", { message: `把 ${stamp(latest.replace(/T(\d\d)-(\d\d)-(\d\d)-(\d+)Z$/, "T$1:$2:$3.$4Z"))} 移走的材料放回各 Agent 目录，去掉 omem 写的入口，并关闭接管。技能仍留在 omem 的库里。`, okText: "还原", danger: true }))) return;
   busy.value = true;
   try {
     const r = await post<{ restored: string[]; kept: string[] }>("/api/agent-skills/restore", {});

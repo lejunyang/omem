@@ -96,7 +96,7 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
     try {
       if (inArchiveRun(app, id)) {
         deferToArchive(app, id, start);
-        said.push(`原件 ${id} 已在“判断材料归属”里，判断完再整理`);
+        said.push(`材料 ${id} 已在“判断材料归属”里，判断完再整理`);
         continue;
       }
       // Settings may have changed since collection. Deterministic rules still win.
@@ -106,7 +106,7 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
         if (p.input.spaceId === spaceId) keep.push(id);
         else {
           await handOver(app, runId, id, start, p.reason);
-          said.push(`原件 ${id} 按${p.reason}放到 ${p.input.spaceId}，由那边整理`);
+          said.push(`材料 ${id} 按${p.reason}放到 ${p.input.spaceId}，由那边整理`);
         }
         continue;
       }
@@ -118,11 +118,11 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
       }
       if (!ingestJudges(app, spaceId)) {
         deferToArchive(app, id, start);
-        said.push(`原件 ${id} 交给“判断材料归属”（这次的整理角色判断不了归属）`);
+        said.push(`材料 ${id} 交给“判断材料归属”（这次的整理角色判断不了归属）`);
         continue;
       }
     } catch (e) {
-      said.push(`原件 ${id} 暂未判断归属：${(e as Error).message}`);
+      said.push(`材料 ${id} 暂未判断归属：${(e as Error).message}`);
       keep.push(id);
       continue;
     }
@@ -145,7 +145,7 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
   const judge = [...candidates.map((c) => c.id), ...filedHere];
   run(app.db, "update runs set input = json_set(input, '$.judge', json(?)) where id = ?", JSON.stringify(judge), runId);
   if (said.length) addRunEvent(app, runId, "status", { text: said.join("；") });
-  if (candidates.length) addRunEvent(app, runId, "status", { text: `${candidates.length} 份原件还没定放在哪个空间，这次整理先判断归属再写` });
+  if (candidates.length) addRunEvent(app, runId, "status", { text: `${candidates.length} 份材料还没定放在哪个空间，这次整理先判断归属再写` });
   return { keep, candidates, section: judgeSection(candidates) };
 }
 
@@ -153,7 +153,7 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
 export async function judgedAway(app: App, runId: string, id: string, from: string, reason: string) {
   const starts = getRun(app, runId).input.sourceStarts as Record<string, number> | undefined;
   await handOver(app, runId, id, starts?.[id] ?? 1, `从 ${from} 归到这里（整理读它时的判断）：${reason}`);
-  addRunEvent(app, runId, "status", { text: `原件 ${id} 归到 ${getSource(app, id).spaceId}，交给那个空间的整理` });
+  addRunEvent(app, runId, "status", { text: `材料 ${id} 归到 ${getSource(app, id).spaceId}，交给那个空间的整理` });
 }
 
 /**
@@ -177,7 +177,7 @@ export function finishJudging(app: App, runId: string, spaceId: string, starts: 
       deferToArchive(app, id, starts[id] ?? 1);
       left.push(id);
     } catch (e) {
-      console.warn(`[omem] 原件 ${id} 没能交给归属判断：${(e as Error).message}`);
+      console.warn(`[omem] 材料 ${id} 没能交给归属判断：${(e as Error).message}`);
     }
   }
   if (left.length) addRunEvent(app, runId, "status", { text: `没判断归属的 ${left.join("、")} 交给“判断材料归属”，判断完再整理` });
@@ -214,9 +214,9 @@ export function judgingGate(app: App, runId: string, spaceId: string, tool: stri
     const s = one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", id);
     if (!s) continue;
     if (s.space_id !== spaceId)
-      return `原件 ${id} 已归到空间 ${s.space_id}，由那个空间的整理读它；这次不为它写记忆、事项、整理结果、画像、页面或标注。去掉对它的引用再写其他原件的。`;
+      return `材料 ${id} 已归到空间 ${s.space_id}，由那个空间的整理读它；这次不为它写记忆、事项、整理结果、画像、页面或标注。去掉对它的引用再写其他材料的。`;
     if (sourceRoute(app, id)?.pending)
-      return `原件 ${id} 还没判断归属：先用 classify_source 判断它放在哪个空间（留下也要调用），再为它调用 ${tool}。`;
+      return `材料 ${id} 还没判断归属：先用 classify_source 判断它放在哪个空间（留下也要调用），再为它调用 ${tool}。`;
   }
   return null;
 }

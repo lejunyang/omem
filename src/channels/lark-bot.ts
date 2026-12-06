@@ -210,7 +210,7 @@ export async function describeLarkContent(app: App, msg: { messageId: string; ty
     const chatId = c.chat_id;
     const name = await look.chatName(chatId).catch(() => null);
     const src = one<{ id: string }>(app.db, "select id from sources where uri = ? and deleted_at is null order by updated_at desc limit 1", `lark:${chatId}`);
-    const where = src ? `已采集为原件 [${name ?? chatId}](src:${src.id})` : "还没有采集：要读它的消息，用 set_lark_subscription 订阅、set_lark_backfill 回溯";
+    const where = src ? `已采集为材料 [${name ?? chatId}](src:${src.id})` : "还没有采集：要读它的消息，用 set_lark_subscription 订阅、set_lark_backfill 回溯";
     return `[分享群聊]「${name ?? "读不到群名"}」chat_id=${chatId}，${where}`;
   }
   if (msg.type === "share_user" && typeof c.user_id === "string") return `[分享名片] ${await look.userName(c.user_id)}`;

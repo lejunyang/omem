@@ -17,7 +17,7 @@ describe("Mock 提议", () => {
   let headers: { authorization: string };
   beforeAll(async () => {
     createSpace(app, { id: "demo", name: "项目" });
-    createUser(app, { id: "reader", name: "读者" });
+    createUser(app, { id: "reader", name: "用户" });
     addMember(app, "demo", "reader", "reader");
     headers = { authorization: "Bearer " + createApiToken(app, "reader", "test") };
     app.events.on("event", event => events.push(event));
@@ -36,7 +36,7 @@ describe("Mock 提议", () => {
   const url = (p: { id: string; setId: string }) => `/api/mocks/${p.setId}/proposals/${p.id}`;
   const accept = (p: { id: string; setId: string }) => server.inject({ method: "POST", url: url(p) + "/accept" });
 
-  it("新建只出提议，读者可预览，只有可编辑者能接受", async () => {
+  it("新建只出提议，用户可预览，只有可编辑者能接受", async () => {
     const p = await make();
     expect(listMockSets(app, {}).find(s => s.id === p.setId)).toBeUndefined();
     expect(events).toContainEqual(expect.objectContaining({ entity: "mock-proposal", id: p.setId, proposalId: p.id, spaceId: "demo" }));

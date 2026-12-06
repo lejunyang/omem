@@ -157,8 +157,8 @@ function readIn(app: App, tape: TapeEntry[], spaceId: string) {
 function freezeSource(app: App, id: string, ranges: [number, number][], role: "cited" | "read", asOf: string, citedAt: string, cuts: string[], hideMessages?: ReadonlySet<string>): FrozenSource | string {
   const row = one<{ id: string; space_id: string; kind: string; uri: string; title: string; hash: string; captured_at: string; updated_at: string; deleted_at: string | null }>(
     app.db, "select id, space_id, kind, uri, title, hash, captured_at, updated_at, deleted_at from sources where id = ?", id);
-  if (!row) return `引用的原件 ${id} 已经找不到了，没有冻结到`;
-  if (row.deleted_at) return `原件《${row.title || row.uri}》已经移除，没有冻结到`;
+  if (!row) return `引用的材料 ${id} 已经找不到了，没有冻结到`;
+  if (row.deleted_at) return `材料《${row.title || row.uri}》已经移除，没有冻结到`;
   const body = sourceText(app, id);
   let lines = body.split("\n");
   let hiddenLines: FrozenSource["hiddenLines"];
@@ -303,7 +303,7 @@ function saveCase(app: App, runId: string, input: CollectInput): EvalCase {
   const take = (id: string, ranges: [number, number][], role: "cited" | "read") => {
     if (sources.some((s) => s.id === id)) return;
     if (sources.length >= MAX_SOURCES || chars > MAX_CHARS) {
-      if (role === "cited") missing.push(`引用的原件太多，${id} 没有冻结`);
+      if (role === "cited") missing.push(`引用的材料太多，${id} 没有冻结`);
       return;
     }
     const f = freezeSource(app, id, ranges, role, lastAsOf, firstCited.get(id) ?? lastAsOf, cuts, hideMessages);
@@ -313,7 +313,7 @@ function saveCase(app: App, runId: string, input: CollectInput): EvalCase {
       return;
     }
     if (f.capturedAt > lastAsOf) return;
-    if (f.changedBeforeFreeze && role === "cited") missing.push(`原件《${f.title || f.uri}》在提问之后改过，冻结的是现在的版本，不一定是当时看到的`);
+    if (f.changedBeforeFreeze && role === "cited") missing.push(`材料《${f.title || f.uri}》在提问之后改过，冻结的是现在的版本，不一定是当时看到的`);
     chars += f.segments.reduce((n, s) => n + s.text.length, 0);
     sources.push(f);
   };
@@ -538,9 +538,9 @@ export function frozenPiece(app: App, id: string, kind: "source" | "page" | "cal
   const { pack, tape } = loadFrozen(app, id);
   if (kind === "source") {
     const s = pack.sources.get(ref);
-    if (!s) throw new HttpError(404, "这道题没有冻结这份原件");
+    if (!s) throw new HttpError(404, "这道题没有冻结这份材料");
     const text = s.segments.map((seg) => (s.whole ? seg.text : `（第 ${seg.from} 行起）\n${seg.text}`)).join("\n\n……\n\n");
-    return { title: s.title || s.uri, text, note: s.whole ? `全文 ${s.lines} 行` : `只留了引用和读过的段落（原件共 ${s.lines} 行）` };
+    return { title: s.title || s.uri, text, note: s.whole ? `全文 ${s.lines} 行` : `只留了引用和读过的段落（材料共 ${s.lines} 行）` };
   }
   if (kind === "page") {
     const p = pack.pages.get(ref);
@@ -573,10 +573,10 @@ export function caseHealth(app: App, c: EvalCase, pack: FrozenPack, tape: TapeEn
     const st = pack.sourceStanding(app, g.id);
     if (st === "frozen") {
       frozen = true;
-      notes.push(`原件《${name(g.id)}》在收题后改过或已移除，用冻结的副本`);
+      notes.push(`材料《${name(g.id)}》在收题后改过或已移除，用冻结的副本`);
     } else if (st === "gone") {
       drifted = true;
-      notes.push(`原件《${name(g.id)}》已经不在了，也没有冻结到`);
+      notes.push(`材料《${name(g.id)}》已经不在了，也没有冻结到`);
     }
   }
   for (const id of c.materials.gold.pages) {

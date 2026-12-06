@@ -330,7 +330,7 @@ it("derives role tools, default classes and read-only command candidates from th
   const { app, id } = await confirmedP2();
   app.baseUrl = "http://127.0.0.1:4317";
   expect(backendCapabilities(profile, app)).toMatchObject({ omemAccess: "cloud-cli", localTools: false });
-  const spec = { ...agentSpecSchema.parse({ name: "sample-cloud", description: "示例云端档案", space: "personal", tools: ["list_spaces", "write_page"] }), prompt: "按原件写说明" };
+  const spec = { ...agentSpecSchema.parse({ name: "sample-cloud", description: "示例云端档案", space: "personal", tools: ["list_spaces", "write_page"] }), prompt: "按材料写说明" };
   const prep = prepareRun(app, { actor: { spec }, profileId: profile.id, runId: id, spaceId: "personal" });
   expect(prep.tools.has("write_page")).toBe(true);
   expect(prep.capabilities.omemAccess).toBe("cloud-cli");

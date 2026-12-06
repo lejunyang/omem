@@ -92,7 +92,7 @@ describe("item evidence and notification scope", () => {
 
   it("delivers stale-source reminders without leaking links or blocking later items", () => {
     const { app, refs, fresh } = fixture();
-    const bad = upsertItem(app, undefined, { title: "原件已删除的提醒", remindAt: "2000-01-01T00:00:00Z", sourceRefs: refs, detail: `[原文](${refs[0]})` });
+    const bad = upsertItem(app, undefined, { title: "材料已删除的提醒", remindAt: "2000-01-01T00:00:00Z", sourceRefs: refs, detail: `[原文](${refs[0]})` });
     const good = upsertItem(app, undefined, { title: "正常提醒", remindAt: "2000-01-01T00:00:00Z", sourceRefs: [fresh] });
     deleteSource(app, refs[0].replace(/^src:/, "").split("#")[0]);
     deliverDueReminders(app);

@@ -157,7 +157,7 @@ function checkTarget(app: App, kind: NominationKind, raw: string, space: string,
   if (scheme === "src") {
     const s = one<{ id: string; space_id: string; kind: string; uri: string }>(app.db, "select id, space_id, kind, uri from sources where id = ? and deleted_at is null", id);
     if (!s || !readable(s.space_id)) throw new HttpError(404, `没有工作文件 ${ref}，或这次运行读不到它`);
-    if (s.kind !== "work") throw new HttpError(400, `${ref} 是采集来的原件，不能改；要改的是工作文件、页面、记忆或技能`);
+    if (s.kind !== "work") throw new HttpError(400, `${ref} 是采集来的材料，不能改；要改的是工作文件、页面、记忆或技能`);
     return { ref: `src:${s.id}`, space: s.space_id };
   }
   if (scheme === "mem") {
@@ -335,7 +335,7 @@ export async function reviewCorrected(app: App, taskId: string) {
       const live = slugs.filter((s) => pageExists(app, space, s) && !one(app.db, "select 1 from distill_rechecks where target = ?", `page:${space}/${s}`));
       if (!live.length) continue;
       try {
-        const r = generateWiki(app, { spaceId: space, pages: live, focus: `这页有内容来自一次后来被纠正的回答（${truncate(t.title, 60)}${missing ? `：${truncate(missing, 120)}` : ""}）。对照那次对话最后的结论和原件核对相关段落，错的改掉，其余不动。` }) as { writeRuns?: string[] };
+        const r = generateWiki(app, { spaceId: space, pages: live, focus: `这页有内容来自一次后来被纠正的回答（${truncate(t.title, 60)}${missing ? `：${truncate(missing, 120)}` : ""}）。对照那次对话最后的结论和材料核对相关段落，错的改掉，其余不动。` }) as { writeRuns?: string[] };
         for (const [i, id] of (r.writeRuns ?? []).entries()) once(`page:${space}/${live[i]}`, id);
         pages += live.length;
       } catch (e) {
@@ -701,7 +701,7 @@ function pageTask(app: App, space: string, list: NominationRow[]) {
   const cases = pages.filter((p) => p.kind === "case" || p.slug.startsWith("cases/"));
   return [
     `有 ${list.length} 件值得留下的事（排查案例或知识点）被提名，都在空间 ${space}。${DRAFT}`,
-    "按角色说明的“沉淀提名”一节：先读每件的依据（read_run 看那次回答做了什么、引用了什么；read_source 读原件），决定并进哪一页、新开哪一页，或不写；用 settle_nominations 给每一件一个结论，要写的页面用 submit_plan 交计划（最多 4 页，同主题的并进一页）。正文由写作角色按计划写，你不写正文。",
+    "按角色说明的“沉淀提名”一节：先读每件的依据（read_run 看那次回答做了什么、引用了什么；read_source 读材料），决定并进哪一页、新开哪一页，或不写；用 settle_nominations 给每一件一个结论，要写的页面用 submit_plan 交计划（最多 4 页，同主题的并进一页）。正文由写作角色按计划写，你不写正文。",
     "",
     "## 提名",
     ...list.map((n) => nominationText(app, n)),
@@ -799,7 +799,7 @@ registerHandler("distill", async (ctx: RunContext) => {
       const ns = into.get(b.slug) ?? [];
       const material = ns.length ? ns : list;
       const w = createRun(app, { kind: "wiki-write", spaceId: space, title: `沉淀：${b.title}`, parentId: ctx.run.id, userId: OWNER,
-        input: { brief: b, readSpaces: readSpacesFor(app, space, material), distillEvidence: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自回扫和事项收尾的提名。用 read_run 核对排查时实际执行的查询和结果，再回到原件核实、引用。\n${material.map((n) => nominationText(app, n)).join("\n")}` } });
+        input: { brief: b, readSpaces: readSpacesFor(app, space, material), distillEvidence: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自回扫和事项收尾的提名。用 read_run 核对排查时实际执行的查询和结果，再回到材料核实、引用。\n${material.map((n) => nominationText(app, n)).join("\n")}` } });
       run(app.db, "update distill_nominations set write_run = ?, updated_at = ? where id in (select value from json_each(?))", w.id, now(), JSON.stringify(ns.map((n) => n.id)));
     }
   } else {

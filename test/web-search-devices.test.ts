@@ -52,7 +52,7 @@ describe("the vector and rerank cards (web/src/lib/search-settings.ts)", () => {
     expect(embeddingStatusLine({ ...base, state: "failed", lastError: "HTTP 401", pending: 20 }).text).toBe("最近一次调用出错：HTTP 401，还有 20 条没算向量，后台在补");
     expect(embeddingStatusLine({ ...base, state: "off" }).text).toBe("");
     const stored = embeddingStatusLine({ ...base, embedded: { chunks: 1200, memories: 34, total: 1234 } });
-    expect(stored).toEqual({ text: "在用 embed-small · 512 维，上一次 120 ms，已有 1,234 个向量", bad: false, title: "原件分块 1,200 个，记忆 34 个" });
+    expect(stored).toEqual({ text: "在用 embed-small · 512 维，上一次 120 ms，已有 1,234 个向量", bad: false, title: "材料分块 1,200 个，记忆 34 个" });
     expect(spacesLine(["shop", "x"], new Map([["shop", "示例商城"]]))).toBe("只用于这些空间：示例商城、x");
     expect(spacesLine([], new Map())).toBe("");
   });

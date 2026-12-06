@@ -190,7 +190,7 @@ onBeforeUnmount(() => {
           <p v-if="f.note" class="small muted">{{ DECISION[f.decision] }}的理由：{{ f.note }}</p>
         </section>
         <p v-if="!shown.length" class="muted">没有这一类的问题。</p>
-        <p class="muted small foot">这是分享时评审结论的副本，不含评审过程。带下划线的引用能打开：代码是评审时分支上的那几行，其他是当时的原件或记忆。</p>
+        <p class="muted small foot">这是分享时评审结论的副本，不含评审过程。带下划线的引用能打开：代码是评审时分支上的那几行，其他是当时的材料或记忆。</p>
       </div>
 
       <aside v-if="opened" class="evidence" :aria-label="`引用：${opened.label || opened.title}`">

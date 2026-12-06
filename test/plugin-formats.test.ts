@@ -83,7 +83,7 @@ it("limits hooks to declared permissions and spaces, and honors parser order", a
   register({ sourceParser: true }).sourceParser(def);
   register({ wikiPageKind: true }).wikiPageKind({ kind: "demo-kind", label: "示例", describe: "示例说明", template: "## 专用段落" });
   expect(parserList("personal").map(p => p.id)).not.toContain("scoped:lines");
-  createUser(app, { id: "reader", name: "读者" });
+  createUser(app, { id: "reader", name: "用户" });
   const headers = { authorization: "Bearer " + createApiToken(app, "reader") };
   const response = await server.inject({ url: "/api/sources/parsers", headers });
   expect(response.statusCode).toBe(200);
@@ -147,7 +147,7 @@ it("uses the registered template, returns check findings to the writer, and sche
 it("can turn off source-change upkeep for one kind", async () => {
   api.wikiPageKind({ kind: "manual", label: "手册", describe: "人工维护", template: "## 操作", upkeep: { onSourcesChanged: false } });
   const source = importText(app, "personal", { uri: "doc", kind: "doc", text: "旧版" });
-  const body = `[原件](src:${source.id}#L1-L1)`;
+  const body = `[材料](src:${source.id}#L1-L1)`;
   for (const kind of ["manual", "guide"]) {
     expect((await callTool(ctx, "write_page", { page: kind, title: kind, kind, summary: "示例", body })).isError).toBe(false);
   }

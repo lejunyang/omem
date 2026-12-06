@@ -58,7 +58,7 @@ export const textLines = (it: SourceItem) =>
 export function where(it: ShareItem) {
   if (it.kind === "source") {
     const range = it.from ? `第 ${it.from}${it.to && it.to !== it.from ? `–${it.to}` : ""} 行` : "全文";
-    return [KIND[it.sourceKind] ?? "原件", it.path && it.path !== it.title ? it.path : "", range].filter(Boolean).join(" · ");
+    return [KIND[it.sourceKind] ?? "材料", it.path && it.path !== it.title ? it.path : "", range].filter(Boolean).join(" · ");
   }
   if (it.kind === "memory") return `记忆 · ${when(it.createdAt)}${it.status !== "active" ? ` · ${it.status === "superseded" ? "已被更正" : "已撤回"}` : ""}`;
   if (it.kind === "message") return `对话 · ${when(it.at)}`;

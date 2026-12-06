@@ -23,7 +23,7 @@ const status = computed(() => {
   if (!u.auto) return "自动检查已关闭（在设置 → 空间里打开）";
   const parts = ["自动检查已开"];
   if (u.lastCheck) parts.push(`上次 ${relTime(u.lastCheck.at)}${u.lastCheck.auto ? "" : "（手动）"}`);
-  if (u.waiting) parts.push(`${u.waiting} 页等待检查（原件稳定半小时后，同一页一天最多一次）`);
+  if (u.waiting) parts.push(`${u.waiting} 页等待检查（材料稳定半小时后，同一页一天最多一次）`);
   if (u.appendOnly) parts.push(`${u.appendOnly} 页只是聊天又有了新消息，不自动检查`);
   if (!u.waiting && !u.appendOnly) parts.push("没有页面在等待");
   return parts.join(" · ");
@@ -33,10 +33,10 @@ const failed = computed(() => props.upkeep?.lastCheck?.status === "failed");
 
 <template>
   <div class="modal-overlay" @mousedown.self="emit('close')" @keydown.esc="emit('close')">
-    <div class="modal wide" role="dialog" aria-modal="true" aria-label="引用的原件已变化">
+    <div class="modal wide" role="dialog" aria-modal="true" aria-label="引用的材料已变化">
       <header class="row">
-        <strong class="nowrap">原件已变化</strong>
-        <span class="muted small">{{ pages.length }} 页引用的原件在写作后变了</span>
+        <strong class="nowrap">材料已变化</strong>
+        <span class="muted small">{{ pages.length }} 页引用的材料在写作后变了</span>
         <span class="spacer" />
         <button class="btn ghost sm icon" aria-label="关闭" @click="emit('close')"><Icon name="x" /></button>
       </header>
@@ -46,13 +46,13 @@ const failed = computed(() => props.upkeep?.lastCheck?.status === "failed");
         <router-link v-if="upkeep?.lastCheck" :to="`/runs/${upkeep.lastCheck.id}`" class="btn ghost sm" @click="emit('close')">上次检查</router-link>
         <button class="btn sm" :disabled="upkeep?.running || !pages.length" @click="emit('check', [])"><Icon name="refresh" :size="14" />现在检查全部</button>
       </div>
-      <p v-if="!pages.length" class="muted">没有页面的原件变化。</p>
+      <p v-if="!pages.length" class="muted">没有页面的材料变化。</p>
       <ul v-else class="list">
         <li v-for="p in shown" :key="p.slug" class="item">
           <div class="main">
             <router-link :to="`/wiki/${space}/${p.slug}`" class="ttl" @click="emit('close')">{{ titles[p.slug] || p.slug }}</router-link>
             <span class="muted small clip"
-              >{{ p.sources.some((s) => s.deleted) ? "原件已删除或有变化：" : "变化的原件：" }}{{ p.sources.slice(0, 2).map(name).join("、") }}<template v-if="p.sources.length > 2"> 等 {{ p.sources.length }} 份</template></span
+              >{{ p.sources.some((s) => s.deleted) ? "材料已删除或有变化：" : "变化的材料：" }}{{ p.sources.slice(0, 2).map(name).join("、") }}<template v-if="p.sources.length > 2"> 等 {{ p.sources.length }} 份</template></span
             >
           </div>
           <button class="btn ghost sm" :disabled="upkeep?.running" @click="emit('check', [p.slug])">检查</button>

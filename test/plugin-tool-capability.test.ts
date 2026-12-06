@@ -20,7 +20,7 @@ afterEach(() => {
 
 const denied = (r: object) => "deniedCapability" in r;
 
-it("插件的只读工具给能用助手的人；会写入的只在他能改原件的空间里；卸载后回到仅限本人", () => {
+it("插件的只读工具给能用助手的人；会写入的只在他能改材料的空间里；卸载后回到仅限本人", () => {
   expect(toolCapability("demo_read")).toBe("ask.send");
   expect(toolCapability("demo_save")).toBe("sources.edit");
 

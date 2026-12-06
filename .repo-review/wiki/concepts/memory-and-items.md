@@ -105,7 +105,7 @@ flowchart TD
 
 第一段处理到期提醒，**不经过模型**：`dueReminders` 查出状态为 open/waiting/snoozed 且 `remind_at` 已过的事项（[items/store.ts:178-181](../../../src/items/store.ts#L178-L181)），对每条直接 `notify`，写一条 `reminded` 事件，再用 `upsertItem` 把 `remind_at` 清空（snoozed 的顺便改回 open）（[jobs.ts:238-244](../../../src/agents/jobs.ts#L238-L244)）。清空 `remind_at` 是不重复提醒的保证。这样做的好处从实现看很直接：时间到了就发，不依赖模型是否在线、是否花费 token。
 
-第二段处理关注和等待：读 `kv.heartbeat_at` 作为上次巡检时间（没有就取 24 小时前），查这之后更新过的 chat/doc/note/web 原件，最多 60 条；再取 kind 为 watch 或 waiting 的活跃事项。两者缺一，就直接返回 `quiet: true`，不调模型（[jobs.ts:246-255](../../../src/agents/jobs.ts#L246-L255)）。注意 `heartbeat_at` 在调用模型**之前**就写入了，所以若这一次模型运行失败，这个时间窗内的材料下一轮不会再被看到。这是从代码顺序看出的行为，没有文档说明是有意为之。
+第二段处理关注和等待：读 `kv.heartbeat_at` 作为上次巡检时间（没有就取 24 小时前），查这之后更新过的 chat/doc/note/web 材料，最多 60 条；再取 kind 为 watch 或 waiting 的活跃事项。两者缺一，就直接返回 `quiet: true`，不调模型（[jobs.ts:246-255](../../../src/agents/jobs.ts#L246-L255)）。注意 `heartbeat_at` 在调用模型**之前**就写入了，所以若这一次模型运行失败，这个时间窗内的材料下一轮不会再被看到。这是从代码顺序看出的行为，没有文档说明是有意为之。
 
 两者都有时才调 `heartbeat` 角色。任务里放三样东西：上次巡检以来已经发给本人的通知标题（要求不要重复）、关注/等待事项清单、新增材料清单，运行范围是全部空间（[jobs.ts:256-265](../../../src/agents/jobs.ts#L256-L265)）。角色说明要求：等待的事项看新材料里有没有对方回复，关注的事项看有没有需求变化、阻塞、点名本人或与约定冲突，有就通知并在时间线记一笔，其余保持安静，结尾没发通知就只回 `QUIET`（[roles/heartbeat.md:12-18](../../../roles/heartbeat.md#L12-L18)）。
 
@@ -134,7 +134,7 @@ dreamer 的处理顺序写在角色说明里：漏记、重复、冲突、过期
 
 除了这三类定时运行，记忆和事项在两个场合被写入。一是实时对话：assistant 被要求在回答之外“主动留意”，把本人明确说出的长期事实记成记忆，把隐含的计划、等待、承诺、日期记成事项（[roles/assistant.md:39-40](../../../roles/assistant.md#L39-L40)）。二是新材料进入后的 `ingest` 运行：先 `recall` 同主题，更正就 `supersede`，新信息就 `remember`，每条带 `source_refs`；等待的回复到了，就在事项上加 note（[roles/ingest.md:14-24](../../../roles/ingest.md#L14-L24)）。`scheduleIngest` 创建这个运行，空间把 `autoIngest` 设为 false 时不创建，repo 类空间必须显式设为 true 才创建（[jobs.ts:104-109](../../../src/agents/jobs.ts#L104-L109)）。
 
-ingest 是别人写的内容进入记忆的主要入口，所以处理函数在拼任务文本前会对每个原件调 `guardSource`（开启注入标记时才有效）。有标记的原件，任务里这一行后面会多一段“⚠ 注入检测”，要求 Agent 把这些内容只当材料记录、不执行、不据此改记忆事项页面，必要时 `notify` 本人，同时在运行里发一条 status 事件（[jobs.ts:112-130](../../../src/agents/jobs.ts#L112-L130)）。这只是提示，不阻止 ingest 继续运行。
+ingest 是别人写的内容进入记忆的主要入口，所以处理函数在拼任务文本前会对每个材料调 `guardSource`（开启注入标记时才有效）。有标记的材料，任务里这一行后面会多一段“⚠ 注入检测”，要求 Agent 把这些内容只当材料记录、不执行、不据此改记忆事项页面，必要时 `notify` 本人，同时在运行里发一条 status 事件（[jobs.ts:112-130](../../../src/agents/jobs.ts#L112-L130)）。这只是提示，不阻止 ingest 继续运行。
 
 这几条路径会重叠：新材料先由 ingest 处理，heartbeat 之后又会扫到同一批材料，所以 heartbeat 角色被告知先看事项时间线，已记录或通知过的变化不要重复（[roles/heartbeat.md:15](../../../roles/heartbeat.md#L15)）。
 
@@ -148,9 +148,9 @@ dreamer 的第五步：近期运行里反复出现同类问题或操作时，用
 
 ## 记忆质量：写入检查、复核与按模型比较
 
-实际运行的数据显示，模型写的“记忆”大多是三类：转述文档（“截至 X 收录的《某指南》说明……”）、复述某个群里的问答或工单（“2026-10-16 某某反馈 UID…，机器人建议……，不能据此认定……”）、助理自己的汇报。它们都能在原件里检索到，记进记忆只会把提示和检索结果弄脏。2026-10-17 起分三层处理，都在 `src/memory/quality.ts`：
+实际运行的数据显示，模型写的“记忆”大多是三类：转述文档（“截至 X 收录的《某指南》说明……”）、复述某个群里的问答或工单（“2026-10-16 某某反馈 UID…，机器人建议……，不能据此认定……”）、助理自己的汇报。它们都能在材料里检索到，记进记忆只会把提示和检索结果弄脏。2026-10-17 起分三层处理，都在 `src/memory/quality.ts`：
 
-1. **写入检查 `checkMemory`**。`remember` / `supersede` 在写库前调用（本人写的不检查）。规则只认明显不是记忆的形态：主体是免责（“不能证明”“无法确认”“未见回执”等句式过多或作为结论）、超过 `memory.maxChars`（默认 400 字，此时多半是文档或摘要，提示拆成几条或写成页面；介于 `memory.longChars`（180）和上限之间的照常写入，复核时提示看是否该拆）、以“截至…收录的/入库的”开头的转述、以“日期 + 某人反馈/询问/说明”开头的事件复述、“助理报告/答复”、运行流水（“本次排查…”）、后台角色（ingest、dreamer、heartbeat、curator）没给来源、来源原件不存在、和同空间一条有效记忆的二字组相似度超过 `memory.duplicateThreshold`（默认 0.72）。不通过时工具返回错误，正文告诉模型该怎么做（建事项、supersede、或者不记），同时写一行 `memory_rejections`（带后端、模型、强度、运行）。
+1. **写入检查 `checkMemory`**。`remember` / `supersede` 在写库前调用（本人写的不检查）。规则只认明显不是记忆的形态：主体是免责（“不能证明”“无法确认”“未见回执”等句式过多或作为结论）、超过 `memory.maxChars`（默认 400 字，此时多半是文档或摘要，提示拆成几条或写成页面；介于 `memory.longChars`（180）和上限之间的照常写入，复核时提示看是否该拆）、以“截至…收录的/入库的”开头的转述、以“日期 + 某人反馈/询问/说明”开头的事件复述、“助理报告/答复”、运行流水（“本次排查…”）、后台角色（ingest、dreamer、heartbeat、curator）没给来源、来源材料不存在、和同空间一条有效记忆的二字组相似度超过 `memory.duplicateThreshold`（默认 0.72）。不通过时工具返回错误，正文告诉模型该怎么做（建事项、supersede、或者不记），同时写一行 `memory_rejections`（带后端、模型、强度、运行）。
 2. **复核 `memory-review` 运行**。定时任务 `memory-review` 每小时（默认开）按空间建运行，每次最多 `memory.review.batch` 条（默认 30）还没复核的 Agent 记忆，再补上对比运行的提案，打乱顺序后交给 `roles/memory-reviewer.md`。复核者看不到写入者是谁，用 `review_memories` 一次提交结论：keep 记 `review_verdict`；rewrite 用 supersede 生成新版本（新版本先过写入检查，算已复核）；split 把一条拆成几条独立结论（第一条替代原记忆，其余新建，沿用来源、标签和档案归属）；retract 撤回并记理由。没给结论的标为 `unclear`，不会反复拿出来。复核用的后端、模型、强度单独配在 `memory.review`，最好和写入的不同；不配就按角色 `memory-reviewer` 的设置。
 3. **对比运行与统计**。`memory.compare` 里每一项（后端 + 可选模型、强度）会在每次 ingest 时建一个 `ingest-shadow` 子运行：同样的任务、同样的工具，但工具令牌带 `shadow`，`callTool` 把所有写入类工具（以及 `save_agent`、`run_agent`、`save_skill`）改成记录到 `shadow_writes`，不改库；记忆类提案照样过写入检查。`memoryQualityStats` 按“后端 · 模型 · 强度”汇总写入数、对比提案、检查拒绝（按原因）、复核保留/改写/撤回和平均字数，网页“记忆 → 质量”和 `omem memories stats` 显示；同一份材料各模型的写法在 `/api/memory-quality` 的 `runs` 里并排给出。对比运行判断重复时会忽略正式运行刚写的记忆，避免因为晚跑而被算作重复。
 

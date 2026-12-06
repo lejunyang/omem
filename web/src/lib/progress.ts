@@ -173,7 +173,7 @@ export function remoteHref(a: Pick<AttemptPlace, "remoteUrl">): string | null {
 }
 
 const VERDICT: Record<string, string> = { approved: "通过", changes_requested: "要修改", failed: "没做成", passed: "通过", inconclusive: "说不清" };
-export const EVIDENCE_KIND: Record<EvidenceTarget["kind"], string> = { source: "原件", design: "方案", run: "运行", object: "外部对象" };
+export const EVIDENCE_KIND: Record<EvidenceTarget["kind"], string> = { source: "材料", design: "方案", run: "运行", object: "外部对象" };
 /** An output's words: evidence by its title, review and trial verdict codes in front as words; no Markdown marks. */
 export function outputLabel(o: ProgressOutput): string {
   if (o.kind === "evidence" && o.target) return plainLine(o.target.title || EVIDENCE_KIND[o.target.kind], 80);

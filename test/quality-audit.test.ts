@@ -309,7 +309,7 @@ it("bounds a nightly pass over 100k sources, sharing one catalog across four fol
   expect(queries.mock.calls.filter(([sql]) => sql.startsWith(ROW_SQL))).toHaveLength(1);
   expect(evidence.split("\n").filter((s) => s.startsWith("- "))).toHaveLength(15);
   expect(finished - start).toBeLessThan(10000);
-  console.info(`定级审计规模：100000 原件、4 个目录、7142 个单篇定级；冷目录构建 ${(built - start).toFixed(1)} ms；选样 ${(chosen - built).toFixed(1)} ms；15 个标题 ${(finished - chosen).toFixed(1)} ms；主线程合计 ${(finished - start).toFixed(1)} ms`);
+  console.info(`定级审计规模：100000 材料、4 个目录、7142 个单篇定级；冷目录构建 ${(built - start).toFixed(1)} ms；选样 ${(chosen - built).toFixed(1)} ms；15 个标题 ${(finished - chosen).toFixed(1)} ms；主线程合计 ${(finished - start).toFixed(1)} ms`);
   // A folder-only budget never queries single-document candidates.
   queries.mockClear();
   expect(levelCandidates(app, 2).map((c) => c.type)).toEqual(['node', 'node']);

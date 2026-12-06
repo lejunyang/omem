@@ -72,10 +72,10 @@ export async function checkLineRefs(app: App, refs: string[], w: Pick<Writer, "u
   const parsed: LineRef[] = [];
   for (const r of refs) {
     const p = parseLineRef(r);
-    if (!p) throw new HttpError(400, `引用要写成 src:<原件id>#L起-L止：${r}`);
+    if (!p) throw new HttpError(400, `引用要写成 src:<材料id>#L起-L止：${r}`);
     parsed.push(p);
   }
-  if (!parsed.length) throw new HttpError(400, "至少要一条引用（src:<原件id>#L起-L止）");
+  if (!parsed.length) throw new HttpError(400, "至少要一条引用（src:<材料id>#L起-L止）");
   const unique = [...new Map(parsed.map((p) => [p.ref, p])).values()];
   validateItemRefs(app, unique.map((p) => p.ref), w.userId, w.scope ?? null);
   for (const id of new Set(unique.map((p) => p.sourceId))) await requireReadable(app, w.userId, id);
@@ -314,7 +314,7 @@ export function findingChain(app: App, id: string, userId: string, scope: string
 export async function retractFindingAs(app: App, id: string, userId: string, reason: string) {
   const r = currentFinding(app, id, userId);
   const s = one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", r.source_id);
-  if (!s || !canWrite(app, userId, s.space_id)) throw new HttpError(403, "没有这份原件所在空间的写权限");
+  if (!s || !canWrite(app, userId, s.space_id)) throw new HttpError(403, "没有这份材料所在空间的写权限");
   return reviseFinding(app, id, { retract: true, reason }, { userId, runId: null, by: `user:${userId}` });
 }
 
@@ -382,7 +382,7 @@ export function requireReadBefore(app: App, runId: string | null, userId: string
   const reads = readsOf(app, runId, userId);
   const old = cited.map(parseLineRef).filter((r): r is LineRef => !!r);
   const how = runId ? "这次运行里" : "这个会话里（没有运行的一次性 omem tool 调用改不了，在网页上标有误）";
-  if (old.length && !old.some((r) => wasRead(reads, r))) throw new HttpError(409, `先用 read_source 读原件再改：${how}还没读过 ${old.map((r) => r.ref).join("、")} 的任何一处`);
+  if (old.length && !old.some((r) => wasRead(reads, r))) throw new HttpError(409, `先用 read_source 读材料再改：${how}还没读过 ${old.map((r) => r.ref).join("、")} 的任何一处`);
   const unread = added.map(parseLineRef).filter((r): r is LineRef => !!r && !wasRead(reads, r));
   if (unread.length) throw new HttpError(409, `新的引用要先用 read_source 读过：${unread.map((r) => r.ref).join("、")}`);
 }

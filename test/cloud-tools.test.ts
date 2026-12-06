@@ -24,7 +24,7 @@ it.each(["header", "url"] as const)("binds %s grants to one member, scope and tu
   });
   confirmProbe(app, profile.id, probe.id);
   createSpace(app, { id: "team", name: "项目 A" });
-  createUser(app, { id: "reader", name: "读者" });
+  createUser(app, { id: "reader", name: "用户" });
   addMember(app, "team", "reader", "reader");
   const memberProbe = await probeCloud(app, profile.id, async (_app, _p, req) => ({ text: fakeCloudReceipt(app, req.prompt.match(/challenge\/([\w-]+)/)![1], mode), agent: "test", stopReason: "end_turn" }), "reader");
   confirmProbe(app, profile.id, memberProbe.id, "reader");
@@ -33,7 +33,7 @@ it.each(["header", "url"] as const)("binds %s grants to one member, scope and tu
   const data = (spaceId: string) => upsertSource(app, { spaceId, kind: "doc", title: "材料", uri: "doc", text: "项目说明" }).id;
   const inside = data("team"), outside = data("personal");
   const ctx: ToolContext = { app, actor: "agent", userId: "reader", runId: id, spaceId: "team", spaces: ["team"], tools: new Set(["read_source"]) };
-  const large = upsertSource(app, { spaceId: "team", kind: "doc", uri: "large", title: "大原件", text: "资料".repeat(10000) });
+  const large = upsertSource(app, { spaceId: "team", kind: "doc", uri: "large", title: "大材料", text: "资料".repeat(10000) });
   const args = { source: inside };
   const expected = await callTool(ctx, "read_source", args);
   expect(expected.isError).toBe(false);
@@ -95,7 +95,7 @@ it.each(["header", "url"] as const)("binds %s grants to one member, scope and tu
       expect(denied).toMatchObject({ isError: true });
       secret = denied.next?.split("/").pop() ?? first;
       const unavailable = await cloudRequest(app, secret, mode, "remember", {});
-      expect(unavailable).toMatchObject({ isError: true, text: expect.stringContaining("本轮可用：read_source（读原件）") });
+      expect(unavailable).toMatchObject({ isError: true, text: expect.stringContaining("本轮可用：read_source（读材料）") });
       await expect(cloudRequest(app, unavailable.next?.split("/").pop() ?? first, mode)).rejects.toThrow("用完");
     }
     emit({ type: "thought", text: first });
@@ -116,8 +116,8 @@ it.each(["header", "url"] as const)("binds %s grants to one member, scope and tu
     expect(recorded).toContain(inside);
     const reasons = runEvents(app, id).filter(e => e.type === "tool" && (e.data as { status?: string }).status === "failed");
     expect(reasons).toEqual(expect.arrayContaining([
-      expect.objectContaining({ data: expect.objectContaining({ title: "remember", output: expect.stringContaining("read_source（读原件）") }) }),
-      expect.objectContaining({ data: expect.objectContaining({ title: "read_source", output: expect.stringContaining("原件") }) }),
+      expect.objectContaining({ data: expect.objectContaining({ title: "remember", output: expect.stringContaining("read_source（读材料）") }) }),
+      expect.objectContaining({ data: expect.objectContaining({ title: "read_source", output: expect.stringContaining("材料") }) }),
       expect.objectContaining({ data: expect.objectContaining({ title: "云端工具请求", output: expect.stringContaining("调用次数") }) }),
     ]));
     expect(JSON.stringify([events, recorded, all(app.db, "select * from audit_events")])).not.toContain("oct_");

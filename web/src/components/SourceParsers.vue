@@ -26,7 +26,7 @@ const shown = computed(() => list.value ?? []);
 
 <template>
   <SetCard v-if="shown.length" id="set-source-parsers" title="能读的格式（插件）">
-    <template #help>保存或导入这些格式的文件和地址时，由插件读成正文；插件停用后已有的原件照常能读。</template>
+    <template #help>保存或导入这些格式的文件和地址时，由插件读成正文；插件停用后已有的材料照常能读。</template>
     <div v-for="p in shown" :key="p.id" class="sp-row">
       <div class="sp-main">
         <div class="sp-name"><span>{{ p.label }}</span><span class="sp-from">来自 {{ p.plugin }}<template v-if="p.version"> · {{ p.version }}</template></span></div>

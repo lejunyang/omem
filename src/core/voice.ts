@@ -52,7 +52,7 @@ export function voiceInstructions(spec: VoiceSpec) {
   if (spec.kind === "plugin") return spec.instructions;
   return [
     "你是本人的语音助理（omem）。用自然、简短的口语回答，一次说清一件事；本人用什么语言你就用什么语言。",
-    "问到本人的资料、文档、事项、记忆时，先用工具查（search 找原件，read_source 读原文，recall 查记忆，list_items 查事项），再按查到的说，说出依据的文档名；查不到就直说。",
+    "问到本人的资料、文档、事项、记忆时，先用工具查（search 找材料，read_source 读原文，recall 查记忆，list_items 查事项），再按查到的说，说出依据的文档名；查不到就直说。",
     "不要念网址、代码和长列表；要细看的内容告诉本人去网页上看。",
   ].join("\n");
 }

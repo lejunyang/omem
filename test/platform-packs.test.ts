@@ -10,7 +10,6 @@ import { createUser } from "../src/core/users.ts";
 import { listWatches, syncWatches } from "../src/plugins/platforms.ts";
 import { configureTarget, providerState, syncTarget } from "../src/items/providers.ts";
 import { loadPlugins } from "../src/plugins/registry.ts";
-import { adf } from "../plugins/atlassian/server.ts";
 import { mailBody } from "../plugins/google/server.ts";
 import { htmlToMarkdown } from "../src/sources/html.ts";
 import { testApp } from "./helpers.ts";
@@ -77,33 +76,6 @@ describe("platform packs", async () => {
     expect(one<{ uri: string }>(app.db, "select uri from sources where uri = ?", "figma:file/K1")).toBeTruthy();
   });
 
-  it("reads a Notion page as Markdown, nested lists, tables and child pages included", async () => {
-    connect("connect-notion");
-    const pid = "a".repeat(32);
-    routes = [
-      [new RegExp(`/v1/pages/${pid}$`), () => ({ id: pid, url: "https://notion.so/p", last_edited_time: "2026-11-03T00:00:00.000Z", properties: { 名称: { type: "title", title: [{ plain_text: "差旅报销制度" }] } } })],
-      [
-        new RegExp(`/v1/blocks/${pid}/children`),
-        () => ({
-          has_more: false,
-          results: [
-            { id: "b1", type: "heading_2", has_children: false, heading_2: { rich_text: [{ plain_text: "标准" }] } },
-            { id: "b2", type: "bulleted_list_item", has_children: true, bulleted_list_item: { rich_text: [{ plain_text: "住宿" }] } },
-            { id: "b3", type: "table", has_children: true, table: {} },
-            { id: "b4", type: "child_page", has_children: true, child_page: { title: "附件说明" } },
-          ],
-        }),
-      ],
-      [/\/v1\/blocks\/b2\/children/, () => ({ has_more: false, results: [{ id: "b21", type: "bulleted_list_item", has_children: false, bulleted_list_item: { rich_text: [{ plain_text: "一线城市 600 元" }] } }] })],
-      [/\/v1\/blocks\/b3\/children/, () => ({ results: [{ table_row: { cells: [[{ plain_text: "城市" }], [{ plain_text: "上限" }]] } }, { table_row: { cells: [[{ plain_text: "北京" }], [{ plain_text: "600" }]] } }] })],
-    ];
-    const text = await tool("connect_read", { provider: "notion", kind: "page", id: `https://www.notion.so/xx-${pid}` });
-    expect(text).toContain("## 标准");
-    expect(text).toContain("- 住宿\n  - 一线城市 600 元");
-    expect(text).toContain("| 城市 | 上限 |\n| --- | --- |\n| 北京 | 600 |");
-    expect(text).toContain("子页面：附件说明");
-  });
-
   it("imports GitHub issues in pages under one connected account, skips PRs, and resumes incrementally", async () => {
     connect("connect-github");
     const issue = { number: 1, title: "修订文案", state: "open", html_url: "https://github.com/acme/docs/issues/1", updated_at: "2026-11-01T01:00:00Z" };
@@ -156,43 +128,7 @@ describe("platform packs", async () => {
     expect(all(app.db, "select * from platform_watches where space_id = 'personal'")).toHaveLength(0);
   });
 
-  it("reads a Slack day with threads and people by name", async () => {
-    connect("connect-slack");
-    const ts = String(new Date("2026-11-07T10:30:00").getTime() / 1000);
-    routes = [
-      [/\/conversations\.info/, () => ({ ok: true, channel: { name: "refund" } })],
-      [/\/users\.info/, (c) => ({ ok: true, user: { name: new URL(c.url).searchParams.get("user") === "U1" ? "wang" : "ann", profile: { display_name: new URL(c.url).searchParams.get("user") === "U1" ? "小王" : "小安" } } })],
-      [/\/conversations\.history/, () => ({ ok: true, has_more: false, messages: [{ ts, user: "U1", text: "<@U2> 看下这个 <https://example.com|单子>", reply_count: 1 }] })],
-      [/\/conversations\.replies/, () => ({ ok: true, messages: [{ ts, user: "U1", text: "x" }, { ts: String(Number(ts) + 60), user: "U2", text: "收到" }] })],
-    ];
-    const text = await tool("connect_read", { provider: "slack", kind: "day", id: "C1/2026-11-07" });
-    expect(text).toContain("# #refund · 2026-11-07");
-    expect(text).toContain("10:30 小王：@小安 看下这个 单子（https://example.com）");
-    expect(text).toContain("  ↳ 10:31 小安：收到");
-    // Slack's errors come with HTTP 200.
-    routes = [[/\/conversations\./, () => ({ ok: false, error: "not_in_channel" })]];
-    await expect(tool("connect_read", { provider: "slack", kind: "day", id: "C2/2026-11-07" })).rejects.toThrow(/not_in_channel/);
-  });
-
-  it("reads a Linear issue through GraphQL", async () => {
-    connect("connect-linear");
-    routes = [[/api\.linear\.app\/graphql/, () => ({ data: { issue: { identifier: "ENG-1", title: "退款", description: "说明", url: "https://linear.app/x/issue/ENG-1", createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-02T00:00:00Z", state: { name: "Todo" }, team: { key: "ENG", name: "工程" }, comments: { nodes: [{ body: "好", createdAt: "2026-11-01T02:00:00Z", user: { name: "小王" } }] } } } })]];
-    const text = await tool("connect_read", { provider: "linear", kind: "issue", id: "ENG-1" });
-    expect(text).toContain("# ENG-1 退款");
-    expect(text).toContain("### 小王");
-    expect(JSON.parse(calls.at(-1)!.body).variables).toEqual({ id: "ENG-1" });
-  });
-
-  it("turns Jira's document format, mail bodies and HTML into Markdown", () => {
-    const doc = {
-      type: "doc",
-      content: [
-        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "步骤" }] },
-        { type: "orderedList", content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "打开" }, { type: "text", text: "页面", marks: [{ type: "link", attrs: { href: "https://x.test" } }] }] }] }] },
-        { type: "codeBlock", attrs: { language: "sh" }, content: [{ type: "text", text: "curl x" }] },
-      ],
-    };
-    expect(adf(doc)).toBe("## 步骤\n\n1. 打开[页面](https://x.test)\n\n```sh\ncurl x\n```");
+  it("turns mail bodies and HTML into Markdown", () => {
     const b64 = (s: string) => Buffer.from(s).toString("base64url");
     expect(mailBody({ mimeType: "multipart/alternative", parts: [{ mimeType: "text/html", body: { data: b64("<p>你好</p>") } }, { mimeType: "text/plain", body: { data: b64("你好\n") } }] }, htmlToMarkdown)).toBe("你好");
     expect(htmlToMarkdown('<h2>标题</h2><p>见 <a href="https://x.test">文档</a></p><ul><li>一</li><li>二</li></ul><table><tr><th>a</th><th>b</th></tr><tr><td>1</td><td>2</td></tr></table>')).toBe("## 标题\n\n见 [文档](https://x.test)\n\n- 一\n- 二\n\n| a | b |\n| --- | --- |\n| 1 | 2 |");

@@ -45,7 +45,7 @@ function seed(space: string, slug: string, body = "正确的示例正文", kind:
 function correction(space = "choice", slug = "guides/original"): Correction {
   return { id: "selection", space_id: space, slug, wrong: "needlecorrection", right: "正确说法", by: "owner", at: new Date().toISOString(), pipeline: "ingest", status: "open", sweep_run_id: null, checked: 0, fixed: 0 };
 }
-const payload = { slug: "overview", wrong: "转写未取得", right: "原件里有转写" };
+const payload = { slug: "overview", wrong: "转写未取得", right: "材料里有转写" };
 const ctx: ToolContext = { app, runId: null, spaceId: "route", spaces: ["route"], writable: ["route"], tools: null, actor: "agent", userId: "owner" };
 function cancelQueued() { run(app.db, "update runs set status = 'cancelled' where status = 'queued'"); }
 
@@ -55,7 +55,7 @@ it("records a web correction with latest pipeline, validates input and lists it"
   expect(response.statusCode, response.body).toBe(200);
   const saved = listCorrections(app, "route")[0];
   expect(saved).toMatchObject({ ...payload, space_id: "route", by: "owner", pipeline: "ingest", status: "open", checked: 0, fixed: 0, sweep_run_id: response.json().sweepRunId });
-  expect(getRun(app, response.json().writeRuns[0]).input.instructions).toContain("转写未取得 → 应该是 原件里有转写");
+  expect(getRun(app, response.json().writeRuns[0]).input.instructions).toContain("转写未取得 → 应该是 材料里有转写");
   expect((await server.inject({ method: "GET", url: "/api/wiki/route/corrections" })).json()[0].id).toBe(saved.id);
   for (const data of [{ ...payload, wrong: " " }, { ...payload, right: "" }, { ...payload, slug: "missing" }]) {
     expect((await server.inject({ method: "POST", url: "/api/wiki/route/corrections", payload: data })).statusCode).toBe(data.slug === "missing" ? 404 : 400);
@@ -74,7 +74,7 @@ it("offers correct_page as a scoped write, refuses read-only and outside spaces"
     [ctx, { space: "foreign", page: "overview", wrong: "错", right: "对" }],
     [{ ...ctx, writable: [] }, { page: "overview", wrong: "错", right: "对" }],
   ] as [ToolContext, Record<string, string>][]) expect((await callTool(context, "correct_page", args)).isError).toBe(true);
-  const user = createUser(app, { id: "correction-reader", name: "示例读者" });
+  const user = createUser(app, { id: "correction-reader", name: "示例用户" });
   addMember(app, "route", user.id, "reader");
   const headers = { authorization: `Bearer ${createApiToken(app, user.id, "权限测试")}` };
   for (const space of ["route", "foreign"]) {
@@ -135,7 +135,7 @@ it("rewrites now, checks candidates over ACP, fixes only a matching page and not
   seed("flow", "guides/original", "错误样本");
   seed("flow", "guides/wrong", "错误样本");
   seed("flow", "guides/ok", "正确的示例正文");
-  const created = createCorrection(app, "flow", { slug: "guides/original", wrong: "转写未取得", right: "原件里有转写" });
+  const created = createCorrection(app, "flow", { slug: "guides/original", wrong: "转写未取得", right: "材料里有转写" });
   startWorker(app);
   const done = await waitForRun(app, created.sweepRunId!);
   expect(done.status, done.error ?? "").toBe("done");
@@ -146,10 +146,10 @@ it("rewrites now, checks candidates over ACP, fixes only a matching page and not
   expect(readPage(app, "flow", "guides/ok").body).toBe("正确的示例正文\n");
   const fixes = done.output.writeRuns as string[];
   expect(fixes).toHaveLength(1);
-  expect(getRun(app, fixes[0]).input.instructions).toContain("说没有转写，原件里有转写");
+  expect(getRun(app, fixes[0]).input.instructions).toContain("说没有转写，材料里有转写");
   const events = JSON.stringify(all(app.db, "select data from run_events where run_id in (?,?,?)", done.id, created.writeRuns[0], fixes[0]));
   expect(events).toContain("本人指正过的错误");
-  expect(events).toContain("转写未取得 → 原件里有转写");
+  expect(events).toContain("转写未取得 → 材料里有转写");
   expect(events).toContain("本人指出过这类错误");
   expect(events).not.toContain("独立口径");
   const notices = all<{ title: string; body: string; context: string }>(app.db, "select title,body,context from notifications");
@@ -178,7 +178,7 @@ it("counts no failed repair as fixed, and reports the failure without claiming i
   seed("failed", "sibling", "错误样本");
   app.config.wiki.corrections.sweep = 15;
   writeFileSync(writeFile, "skip");
-  const created = createCorrection(app, "failed", { slug: "original", wrong: "转写未取得", right: "原件里有转写" });
+  const created = createCorrection(app, "failed", { slug: "original", wrong: "转写未取得", right: "材料里有转写" });
   const done = await waitForRun(app, created.sweepRunId!);
   writeFileSync(writeFile, "corrections");
   expect(done.status, done.error ?? "").toBe("done");

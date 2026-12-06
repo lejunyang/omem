@@ -13,7 +13,7 @@ export type ToolBackend = {
 export function createMcpServer(backend: ToolBackend) {
   const server = new Server(
     { name: "omem", version: packageVersion() },
-    { capabilities: { tools: {} }, instructions: "omem 知识库工具：检索与阅读原件/Wiki/记忆/事项，并在任务允许时写入。" },
+    { capabilities: { tools: {} }, instructions: "omem 知识库工具：检索与阅读材料/Wiki/记忆/事项，并在任务允许时写入。" },
   );
   // omem checks every call itself (the run's tools, spaces, chats; approvals.tools for the owner's OK)
   // and an agent's own approval prompt would only be answered "allow" by acp.ts. Without hints Codex

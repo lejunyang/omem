@@ -22,7 +22,7 @@ const watched = new WeakMap<App, Set<string>>();
 const hash = (secret: string) => createHash("sha256").update(secret).digest("hex");
 const sanitized = (text: string) => text.replace(/oct_[\w-]+/g, "[云端凭据]");
 const purposes: Record<(typeof cloudToolNames)[number], string> = {
-  search: "检索材料", read_source: "读原件", read_page: "读 Wiki 页", read_item: "读事项",
+  search: "检索材料", read_source: "读材料", read_page: "读 Wiki 页", read_item: "读事项",
   read_ledger: "读研究记录", propose_directions: "交研究方向", trial_report: "交试验证据和结果",
   record_finding: "交研究发现", close_direction: "结束方向", stage_report: "交流程阶段证据和结果",
 };

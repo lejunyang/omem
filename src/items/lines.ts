@@ -218,7 +218,7 @@ export const nextDenied = (kind: NextKind) => ["lark_send", "lark_card", "reques
 function nextTask(app: App, n: NextLite, line: ReturnType<typeof getItem>, actor: "user" | "agent" = "user", notice?: NoticeStep) {
   const others = nextOf(app, line.id).filter((x) => x.id !== n.id);
   const how: Record<NextKind, string> = {
-    read: "读相关的原件和会话，把要弄清的弄清，结论写清楚，带引用。",
+    read: "读相关的材料和会话，把要弄清的弄清，结论写清楚，带引用。",
     test: "按事项和需求点写出要测的、能跑的就跑（只读环境、测试账号），结果逐条写清。",
     code: "需要改代码的，用 delegate_code 交办（item_id 填对应的工作项），交办之前先读材料把要改的写清。",
     ask: "不要直接发消息：写清要问谁、问什么、为什么，起草好问题给本人看。",

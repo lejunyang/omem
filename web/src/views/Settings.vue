@@ -24,9 +24,9 @@ type Tab = "spaces" | "connect" | "search" | "storage" | "notify" | "reply" | "a
 const NAV: { label: string; tabs: [Tab, string][] }[] = [
   { label: "知识", tabs: [["spaces", "空间"], ["connect", "采集"], ["search", "检索与记忆"], ["storage", "占用"]] },
   { label: "助手", tabs: [["notify", "通知与打扰"], ["reply", "代你回复"], ["advance", "推进工作"], ["review", "自检与复盘"], ["schedules", "定时任务"]] },
-  { label: "AI", tabs: [["agents", "后端与模型"], ["plugins", "插件"]] },
+  { label: "AI", tabs: [["agents", "后端与模型"]] },
   { label: "渠道与协作", tabs: [["lark", "渠道"], ["members", "成员"], ["peers", "设备"], ["shares", "分享"]] },
-  { label: "系统", tabs: [["security", "安全"], ["commands", "命令"], ["about", "外观与说明"]] },
+  { label: "系统", tabs: [["security", "安全"], ["plugins", "插件"], ["commands", "命令"], ["about", "外观与说明"]] },
 ];
 /**
  * The configuration keys each tab's cards read and write (src/auth/settings-sections.ts says which area

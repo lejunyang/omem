@@ -323,7 +323,7 @@ async function sendBack(ctx: RunContext, rows: AuditRow[]): Promise<AuditRow[]> 
   const sent: AuditRow[] = [];
   for (const spaceId of new Set(rows.map((r) => r.spaceId))) {
     const here = rows.filter((r) => r.spaceId === spaceId);
-    const focus = "夜间抽检在下面几页里发现了问题。你负责的是任务开头写的那一页：只改它名下列出的这些，事实以原件和代码为准，其余内容原样保留；别的页不用管。";
+    const focus = "夜间抽检在下面几页里发现了问题。你负责的是任务开头写的那一页：只改它名下列出的这些，事实以材料和代码为准，其余内容原样保留；别的页不用管。";
     try {
       const g = sendPagesBack(app, { spaceId, pages: here.map((r) => ({ slug: r.target, findings: r.findings })), focus, parentId: ctx.run.id });
       here.forEach((r, i) => {
@@ -344,7 +344,7 @@ export function reportText(app: App, done: AuditRow[], fixing: number, flags: { 
   const cfg = app.config.quality.audit;
   const n = (v: Verdict) => done.filter((r) => r.verdict === v).length;
   const lines = [
-    `定级：抽了 ${levels.audited} 个，${levels.wrong} 个不对（见原件 → 待复核）`,
+    `定级：抽了 ${levels.audited} 个，${levels.wrong} 个不对（见材料 → 待复核）`,
     `抽检了 ${done.length} 页：${n("wrong")} 页有事实问题${fixing ? `（${fixing} 页已交回修改）` : ""}，${n("style")} 页只有写法问题，${n("ok")} 页没有问题${n("unchecked") ? `，${n("unchecked")} 页没核完` : ""}。`,
     ...done.filter((r) => r.verdict === "wrong").map((r) => `- [[${r.spaceId}:${r.target}]]（${r.pipeline} 写的）：${truncate(r.findings.find((f) => FACT_KINDS.has(f.kind))?.problem ?? "", 120)}`),
   ];

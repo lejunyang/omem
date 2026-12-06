@@ -20,7 +20,7 @@ const queued = (app: ReturnType<typeof testApp>, space = "personal") => listRuns
 async function start(app: ReturnType<typeof testApp>, id: string) {
   const read: string[] = [];
   vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
-    read.push(...[...input.task.matchAll(/原件 (s\w+)：/g)].map(m => m[1]));
+    read.push(...[...input.task.matchAll(/材料 (s\w+)：/g)].map(m => m[1]));
     return { text: "没有要改的", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;
   });
   run(app.db, "update runs set status = 'running' where id = ?", id);

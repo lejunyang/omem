@@ -174,7 +174,7 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
   // Without a schedule it is a figure taken once, unless an observation plan says where it will come from after launch.
   if (!prev && agent && (input.schedule ?? "none") === "none" && !input.planRef?.trim()) throw new HttpError(400, `${METRIC_BAR}这个没有写多久取一次（schedule），也不是观测计划里等上线后再取的（plan_ref）：只量一次的数、一件事做到第几步的计数，记到事项的进展或工作文件里，不要建成指标。`);
   if (input.threshold !== undefined && !(input.threshold > 0 && input.threshold <= 10)) throw new HttpError(400, "threshold 是相对变化，例如 0.3 表示 30%");
-  if (input.planRef && !/^src:[\w-]+(#L\d+(-L?\d+)?)?$/.test(input.planRef.trim())) throw new HttpError(400, "planRef 写观测计划那一节的引用：src:<原件id>#L起-L止");
+  if (input.planRef && !/^src:[\w-]+(#L\d+(-L?\d+)?)?$/.test(input.planRef.trim())) throw new HttpError(400, "planRef 写观测计划那一节的引用：src:<材料id>#L起-L止");
   const view = input.view === undefined ? prev?.view ?? null : input.view ? metricViewSchema.parse(input.view) : null;
   const at = now();
   let status: MetricStatus;

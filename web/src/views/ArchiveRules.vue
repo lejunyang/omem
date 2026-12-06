@@ -139,7 +139,7 @@ async function previewBatch(next = 0) {
 }
 async function apply() {
   const entries = (preview.value ?? []).filter(x => selected.value.includes(x.id) && x.ruleId && x.target !== x.from && !x.conflict);
-  if (!entries.length || !(await confirmDialog(`归档选中的 ${entries.length} 份材料？`, { message: "保留原件 ID、正文和已有引用，并记录每次迁移依据。", okText: "应用归档" }))) return;
+  if (!entries.length || !(await confirmDialog(`归档选中的 ${entries.length} 份材料？`, { message: "保留材料 ID、正文和已有引用，并记录每次迁移依据。", okText: "应用归档" }))) return;
   busy.value = true;
   try {
     const results = await post<{ ok: boolean; error?: string }[]>("/api/archive/apply", { space: state.space, entries: entries.map(x => ({ id: x.id, hash: x.hash, ruleId: x.ruleId, ruleVersion: x.ruleVersion, target: x.target })) });
@@ -180,7 +180,7 @@ async function classify() {
           <Icon name="folder" :size="15" /><span class="grow"><strong>整理已有材料</strong><span class="muted small sub">预览当前空间里的材料该归到哪</span></span>
         </button>
         <button v-if="!loading" class="li organize next" :class="{ on: homing }" type="button" :disabled="drafting" @click="openHoming">
-          <Icon name="folder" :size="15" /><span class="grow"><strong>从个人空间归位</strong><span class="muted small sub">自动移走了哪些、等你定的、读者打不开的引用</span></span>
+          <Icon name="folder" :size="15" /><span class="grow"><strong>从个人空间归位</strong><span class="muted small sub">自动移走了哪些、等你定的、用户打不开的引用</span></span>
         </button>
       </div>
     </aside>
@@ -192,7 +192,7 @@ async function classify() {
         <button class="btn sm" :disabled="busy || folderProgress?.running" title="较早采集的飞书文档可能没有记下所在目录；只读目录名，不重新下载正文" @click="refreshFolders">更新飞书目录</button>
         <button class="btn sm" :disabled="busy" @click="previewBatch(0)">重新预览</button>
       </header>
-      <p class="muted small">按已启用的归档规则，看「{{ name(state.space) }}」里的材料该归到哪。勾选后应用，原件 ID 和引用不变；每批 100 份。</p>
+      <p class="muted small">按已启用的归档规则，看「{{ name(state.space) }}」里的材料该归到哪。勾选后应用，材料 ID 和引用不变；每批 100 份。</p>
       <p v-if="folderProgress?.metadataOnly && folderProgress.space === state.space" class="small" role="status">{{ folderProgress.running ? '正在更新飞书目录' : '飞书目录已更新' }}：成功 {{ folderProgress.done }}，失败 {{ folderProgress.failed }}。</p>
       <Skeleton v-if="busy && !preview" :rows="6" />
       <template v-else-if="preview">

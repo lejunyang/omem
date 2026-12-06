@@ -95,7 +95,7 @@ describe("memories citing a changed passage go back to review", () => {
 
     // Kept on review: anchored again at its lines, not queued again until the passage changes again.
     const kept = first[0].cited![0];
-    await callTool({ ...ctx, spaceId: "ops" }, "review_memories", { verdicts: [{ memory_id: kept, verdict: "keep", reason: "照新原件仍成立" }] });
+    await callTool({ ...ctx, spaceId: "ops" }, "review_memories", { verdicts: [{ memory_id: kept, verdict: "keep", reason: "照新材料仍成立" }] });
     expect(holderAnchors(app, `mem:${kept}`)[0]).toMatchObject({ state: "same" });
     expect(citedForReview(app, 100, "ops").map((c) => c.id)).not.toContain(kept);
     // Reviewed without changing anything (left without a verdict and marked unclear): not queued again either.

@@ -102,7 +102,7 @@ export function parseDemoTarget(value: string): { contextId?: string; itemId?: s
 
 /**
  * 演示中侧边栏「选择」页的发送：发到演示的对话里，只记下、不起一轮（turn: false）；截图存进演示所在的空间。
- * 不在演示中时原样返回（问 omem / 存为原件照旧）。
+ * 不在演示中时原样返回（问 omem / 存为材料照旧）。
  */
 export function clipForDemo<T extends { mode: "ask" | "source"; space: string }>(clip: T, demo: Pick<DemoInfo, "conversationId" | "spaceId"> | null): T & { conversationId?: string; turn?: boolean } {
   if (!demo) return clip;

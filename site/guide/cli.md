@@ -31,7 +31,7 @@ omem space sync shop --exclude docs/archive             # 同步仓库文件并�
 
 # 保存材料、检索与提问
 omem add notes.md -s personal                           # 保存文件、目录、网址或飞书文档（- 读标准输入）
-omem search "预算 约定"                                  # 检索原件、Wiki 页面与记忆
+omem search "预算 约定"                                  # 检索材料、Wiki 页面与记忆
 omem search --space shop-api --branch feature/refund "退款金额"  # 按指定分支检索代码
 omem ask "项目 A 的预算之前是多少，现在是多少？"            # 让主助手调查并带依据回答
 ```
@@ -40,8 +40,8 @@ omem ask "项目 A 的预算之前是多少，现在是多少？"            # �
 
 ```bash
 # Wiki 生成与维护
-omem wiki plan shop -f "读者是新加入的后端开发"            # 先规划目录、再逐页生成 Wiki
-omem wiki lint shop                                     # 原件变化后检查并修正受影响的页面
+omem wiki plan shop -f "用户是新加入的后端开发"            # 先规划目录、再逐页生成 Wiki
+omem wiki lint shop                                     # 材料变化后检查并修正受影响的页面
 omem wiki organize shop                                 # 把顶层散落或过满目录里的页面整理进子目录
 omem wiki move shop cases/ kb/cases/                    # 移动页面或目录（旧路径自动保留为别名）
 omem wiki export shop .repo-review/wiki                 # 导出为仓库内可直接阅读的 Markdown
@@ -93,7 +93,7 @@ omem lark fill-files [--name … | --all]                 # 补拉已保存消�
 omem lark wiki-crawl <知识库页面链接> --depth 3 --max 500 --batch 100 # 按目录树分批爬取飞书知识库
 omem lark kb list | discover | read [--limit 30]        # 查看飞书知识库列表、触发 kb-scout 发现建议、立即读一批
 omem lark kb map <id> accept|map|create|ignore|pause …  # 处理某个飞书知识库的空间归属建议
-omem lark docs-refresh | docs-dedupe [--apply] | docs-missing | docs-check # 刷新文档素材、合并重复原件、重试缺失、检查更新
+omem lark docs-refresh | docs-dedupe [--apply] | docs-missing | docs-check # 刷新文档素材、合并重复材料、重试缺失、检查更新
 omem lark user-permissions [--grant] | bot-permissions [--scan] # 检查并补齐个人 lark-cli 或机器人的飞书权限
 omem doubao status | auth [--app <appId>] | send-test  # 查看豆包权限、设备码授权、给自己试发一条私聊并核对
 ```
@@ -174,6 +174,6 @@ git -c credential.helper='!omem git-credential' clone <本轮Git地址>
 ### 补充：`omem peer pull` 的合并规则
 
 `omem peer pull` 用于把常驻设备（或 SSH 主机）上的数据单向拉取合并到本机：
-- **合并范围**：数据库（原件、记忆、事项、会话、运行、评审、规则等）必拉；知识库（`library/`）、原始附件（`files/`）、Git 代码仓库与交办工作区可按需勾选。
-- **增量与冲突处理**：双方各自新增的记录都会保留，同一记录按更新时间取较新版；聊天原件追加缺失行并自动换算引用行号；Wiki 与技能走 Git 合并，冲突时保留本机版本并将远端另存为 `.remote.md`；物理删除不跨机传播。
-- **安全隔离**：本机配置、密钥、API 令牌、采集游标和本地模型不会被打乱；检索索引与向量在本机按原件重新构建。新拉过来的定时任务和任务规则默认停用，避免两台机器重复执行或重复发消息。
+- **合并范围**：数据库（材料、记忆、事项、会话、运行、评审、规则等）必拉；知识库（`library/`）、原始附件（`files/`）、Git 代码仓库与交办工作区可按需勾选。
+- **增量与冲突处理**：双方各自新增的记录都会保留，同一记录按更新时间取较新版；聊天材料追加缺失行并自动换算引用行号；Wiki 与技能走 Git 合并，冲突时保留本机版本并将远端另存为 `.remote.md`；物理删除不跨机传播。
+- **安全隔离**：本机配置、密钥、API 令牌、采集游标和本地模型不会被打乱；检索索引与向量在本机按材料重新构建。新拉过来的定时任务和任务规则默认停用，避免两台机器重复执行或重复发消息。

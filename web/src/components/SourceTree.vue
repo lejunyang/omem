@@ -214,7 +214,7 @@ async function setLevel(e: TreeEntry, level: Level | null) {
     if (e.kind === "source" && e.sourceId) await put(`/api/sources/${e.sourceId}/attention`, { level: level === "normal" ? null : level });
     else await put("/api/sources/node-level", { space: at.space, node: at.node, level });
     menuFor.value = null;
-    toast(e.kind === "source" ? "已设置" : `已设置「${e.title}」及其下面的原件`, "ok");
+    toast(e.kind === "source" ? "已设置" : `已设置「${e.title}」及其下面的材料`, "ok");
     await reload();
   } catch (err) {
     toast((err as Error).message, "error");
@@ -269,7 +269,7 @@ const rowTitle = (e: TreeEntry) =>
   e.repo ? `${e.title}${e.repo.rootPath ? ` · ${e.repo.rootPath}` : ""}`
   : e.kind === "repos" ? `这个空间的 ${e.repoCount} 个仓库`
   : e.kind === "loose" ? "各自的知识库里只采集了这一篇的文档，放在一起"
-  : e.kind === "ignored" ? "定为“忽略”的原件：不进检索、不整理。在这里改回别的关注程度就回到原来的位置"
+  : e.kind === "ignored" ? "定为“忽略”的材料：不进检索、不整理。在这里改回别的关注程度就回到原来的位置"
   : e.from ? `${e.title} · ${e.from}` : e.title;
 /** Rows with a menu: levels for folders and sources; a repository's own (open it alone). The gathering folders (仓库、零散的知识库文档、已忽略) have none. */
 const hasMenu = (e: TreeEntry) => !e.uncaptured && !["repos", "loose", "ignored"].includes(e.kind);
@@ -279,18 +279,18 @@ defineExpose({ reload });
 <template>
   <Skeleton v-if="rootLoading && !children.size" :rows="8" />
   <div v-else-if="!childrenOf('').length" class="empty small">
-    <p>{{ q || kind || level ? "没有符合筛选的原件。" : "这个空间还没有原件。" }}</p>
+    <p>{{ q || kind || level ? "没有符合筛选的材料。" : "这个空间还没有材料。" }}</p>
   </div>
   <VirtualList v-else :items="rows" :item-key="rowKey" :estimate="30">
     <template #default="{ item: r }">
       <div v-if="r.type === 'loading'" class="tree-row muted small" :style="{ paddingLeft: 28 + r.depth * 14 + 'px' }">加载中…</div>
       <div v-else-if="r.type === 'menu' && r.entry.repo" class="tree-menu small" :style="{ paddingLeft: 28 + r.depth * 14 + 'px' }">
         <span class="muted path" :title="r.entry.repo.rootPath ?? ''">{{ r.entry.repo.rootPath || "仓库空间" }}</span>
-        <button class="btn ghost sm" type="button" title="切到这个仓库空间：同步目录、看它自己的原件" @click="menuFor = null; emit('open-space', r.entry.repo.id)"><Icon name="right" :size="13" />单独打开</button>
+        <button class="btn ghost sm" type="button" title="切到这个仓库空间：同步目录、看它自己的材料" @click="menuFor = null; emit('open-space', r.entry.repo.id)"><Icon name="right" :size="13" />单独打开</button>
         <button class="btn ghost sm icon" type="button" title="收起" aria-label="收起" @click="menuFor = null"><Icon name="x" :size="13" /></button>
       </div>
       <div v-else-if="r.type === 'menu'" class="tree-menu small" :style="{ paddingLeft: 28 + r.depth * 14 + 'px' }">
-        <span class="muted">{{ r.entry.kind === "source" ? "这份原件" : "这个目录和以后进来的" }}</span>
+        <span class="muted">{{ r.entry.kind === "source" ? "这份材料" : "这个目录和以后进来的" }}</span>
         <UiSegmented :model-value="ownLevel(r.entry)" size="sm" aria-label="关注程度" :options="levelOptions" @change="(v) => setLevel(r.entry, v)" />
         <button v-if="r.entry.level && !r.entry.level.inherited" class="btn ghost sm" type="button" @click="setLevel(r.entry, null)">清除</button>
         <button v-if="r.entry.kind === 'wiki-space' && r.entry.unnamed" class="btn ghost sm" type="button" @click="nameSpace(r.entry)">命名</button>

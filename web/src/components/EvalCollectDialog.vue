@@ -80,7 +80,7 @@ async function submit() {
   try {
     const c = await post<Collected>("/api/evals/cases", body());
     const m = c.materials;
-    const kept = [m.sources ? `${m.sources} 份原件` : "", m.memories ? `${m.memories} 条记忆` : "", m.pages ? `${m.pages} 个页面` : "", m.calls.outside + m.calls.commands ? `${m.calls.outside + m.calls.commands} 次外部查询的返回` : ""].filter(Boolean).join("、");
+    const kept = [m.sources ? `${m.sources} 份材料` : "", m.memories ? `${m.memories} 条记忆` : "", m.pages ? `${m.pages} 个页面` : "", m.calls.outside + m.calls.commands ? `${m.calls.outside + m.calls.commands} 次外部查询的返回` : ""].filter(Boolean).join("、");
     toast(`已收进评测集${count.value > 1 ? `（${count.value} 轮）` : ""}${kept ? `，冻结了${kept}` : ""}${c.missing.length ? `。材料不全：${c.missing[0]}` : "。参考答案可以在评测集里补"}`, c.missing.length ? "info" : "ok");
     emit("collected", c.id);
   } catch (e) {

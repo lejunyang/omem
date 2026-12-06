@@ -162,7 +162,7 @@ describe("the catalog of a space", () => {
     expect(top.text).toContain("chat:group「群聊」2 份");
     const deep = await callTool(ctx, "list_sources", { under: "chat:group", depth: 2 });
     expect(deep.text).toContain("chat:oc_x「值班群」");
-    expect(deep.text).toMatch(/src:\S+「2026-02」原件/);
+    expect(deep.text).toMatch(/src:\S+「2026-02」材料/);
     const set = await callTool(ctx, "set_source_attention", { level: "reference", reason: "历史值班记录", under: "chat:oc_x", space: "proj" });
     expect(set.text).toContain("下面 2 份");
     expect((await callTool(ctx, "list_sources", { under: "chat:group" })).text).toContain("〔仅检索〕");

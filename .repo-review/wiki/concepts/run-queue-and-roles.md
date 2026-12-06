@@ -12,7 +12,7 @@ updated: 2026-10-13
 
 ## 一个例子：新材料进来，创建一个 ingest run
 
-飞书群来了新消息，`lark-bot` 把它存成原件后调用 `scheduleIngest(app, spaceId, [r.id], "飞书群新消息")`。HTTP 导入文本、CLI、OneBot、个人飞书采集也走同一个函数。
+飞书群来了新消息，`lark-bot` 把它存成材料后调用 `scheduleIngest(app, spaceId, [r.id], "飞书群新消息")`。HTTP 导入文本、CLI、OneBot、个人飞书采集也走同一个函数。
 
 `scheduleIngest` 先判断这个空间要不要自动整理：空间不存在、`autoIngest === false`，或者是 `repo` 类空间且没有显式设 `autoIngest: true`，都直接返回 null（代码仓库空间默认不自动整理）。通过后只做一件事：[createRun](../../../src/agents/jobs.ts#L104-L109) 插入一行 `kind: "ingest"`，`input` 里放 `sourceIds` 和 `note`。
 
@@ -77,7 +77,7 @@ claim 成功后，建 `AbortController`（存在内存 `controllers`），构造
 
 `startWorker` 启动时做三件事（[runs.ts:215-222](../../../src/agents/runs.ts#L215-L222)）：把所有 `running` 改回 `queued` 并清 `started_at`；开一个每 2 秒的 `setInterval(kick)`；先 `kick` 一次。定时 kick 兜住了 `not_before` 的 setTimeout 在重启后丢失，以及另一个进程新写入的 run。
 
-代码注释直接说了前提：被打断的 run 会重新跑，所以 handler 必须可重入。看现有 handler，ingest 的 task 里只给原件 id，角色先 `recall` 再决定 `supersede` 还是 `remember`，重跑不会简单地重复记；heartbeat 和 dream 的游标（`kv` 表的 `heartbeat_at`、`dream_at`）在拼材料时就先更新，崩溃重跑只会少看材料，不会重复处理。这些是从实现推断的，代码里没有注释说明这是有意的取舍。
+代码注释直接说了前提：被打断的 run 会重新跑，所以 handler 必须可重入。看现有 handler，ingest 的 task 里只给材料 id，角色先 `recall` 再决定 `supersede` 还是 `remember`，重跑不会简单地重复记；heartbeat 和 dream 的游标（`kv` 表的 `heartbeat_at`、`dream_at`）在拼材料时就先更新，崩溃重跑只会少看材料，不会重复处理。这些是从实现推断的，代码里没有注释说明这是有意的取舍。
 
 有一个要留意的地方，也是推断：`boot` 里无条件调用 `startWorker`（[main.ts:29-35](../../../src/main.ts#L29-L35)），CLI 在没有连远程服务时同样 `boot`（`cli-main.ts:62`）。如果服务正在跑，再起一个本地 CLI 进程，它会把服务那边正在 running 的行也重置成 queued，随后可能被领走重跑。排查"同一个任务跑了两次"时先看有没有这种并行进程。
 
@@ -97,13 +97,13 @@ claim 成功后，建 `AbortController`（存在内存 `controllers`），构造
 
 | kind | 角色 | task 里放什么 |
 |---|---|---|
-| ingest | ingest | 新原件的 id、uri、种类、追加起始行 |
+| ingest | ingest | 新材料的 id、uri、种类、追加起始行 |
 | wiki-plan / wiki-write | wiki-planner / wiki-writer | 已有页面清单与目录概况；页面计划 |
-| wiki-lint | wiki-linter | 引用原件已变化的页面 |
+| wiki-lint | wiki-linter | 引用材料已变化的页面 |
 | heartbeat / dream / brief | 同名 | 见下文 |
 | thread-summary | summarizer | 旧摘要加新对话 |
 
-`ingest` 的 handler 是最短的例子（[jobs.ts:111-134](../../../src/agents/jobs.ts#L111-L134)）：把每个 sourceId 查成一行"原件 id：uri（种类，「标题」）"，加上 `note`，调 `agent(ctx, "ingest", spaceId, task)`，最后用 `QUIET` 正则判断模型是否回复了"无事发生"，写进 `output.quiet`。读原文、判断要不要记忆或事项、写什么，全部由角色自己决定。唯一的例外是开启注入标记（`guard.provider`）时：handler 先对每个原件调 `guardSource`，有标记的原件在对应那一行后面多一段"⚠ 注入检测"提示，要求角色只当材料、不执行、不据此改记忆事项页面，并发一条 status 事件。这仍然是给模型的一句话，宿主不拦截 ingest。
+`ingest` 的 handler 是最短的例子（[jobs.ts:111-134](../../../src/agents/jobs.ts#L111-L134)）：把每个 sourceId 查成一行"材料 id：uri（种类，「标题」）"，加上 `note`，调 `agent(ctx, "ingest", spaceId, task)`，最后用 `QUIET` 正则判断模型是否回复了"无事发生"，写进 `output.quiet`。读原文、判断要不要记忆或事项、写什么，全部由角色自己决定。唯一的例外是开启注入标记（`guard.provider`）时：handler 先对每个材料调 `guardSource`，有标记的材料在对应那一行后面多一段"⚠ 注入检测"提示，要求角色只当材料、不执行、不据此改记忆事项页面，并发一条 status 事件。这仍然是给模型的一句话，宿主不拦截 ingest。
 
 `wiki-plan` 的产出不是回复文本，而是模型通过工具 `submit_plan` 写进该 run 的 `output`（从 handler 读 `runs.output` 的做法推断）；handler 再读出来，逐页创建 `wiki-write` run，`parentId` 指向规划 run（[jobs.ts:158-178](../../../src/agents/jobs.ts#L158-L178)）。后台任务就是这样串起来的：一个 run 的 handler 调 `createRun` 生成下一批。
 
