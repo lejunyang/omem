@@ -27,6 +27,27 @@ describe("agent stalls and provider queue", () => {
     expect(events.some((e) => e.type === "status" && /Model metadata for/.test(e.text))).toBe(true);
   }, 20_000);
 
+  it("turns the CLI's startup warnings into status lines, keeping the real text sent in the same chunk", async () => {
+    const events: AgentEvent[] = [];
+    const r = await runAcp(fake({ FAKE_STALL: "notices" }, 4000), { cwd: process.cwd(), prompt: "hi" }, (e) => events.push(e));
+    expect(r.text).toBe("我先看一下材料。\n\nWarning: 这个改动会影响线上配置。");
+    const texts = events.filter((e) => e.type === "text").map((e) => (e as { text: string }).text);
+    expect(texts.some((t) => /Config warning|Failed to update|无法访问 Git/.test(t))).toBe(false);
+    const status = events.filter((e) => e.type === "status").map((e) => (e as { text: string }).text);
+    // While the session starts: the heading with the lines under it, as one status.
+    expect(status).toContain("Config warning: Demo CLI is ignoring 2 unrecognized configuration settings. Check for typos or deprecated settings.\nuser: `PostToolUse` is ignored.\nuser: `SessionStart` is ignored.");
+    expect(status.some((t) => t.startsWith("Warning: Failed to update built-in plugin marketplace `demo-plugins`"))).toBe(true);
+    expect(status.some((t) => t.startsWith("Warning: 无法访问 Git 仓库"))).toBe(true);
+  }, 20_000);
+
+  it("splits notices off the start of a chunk only", async () => {
+    const { splitNotices } = await import("../src/agents/acp.ts");
+    expect(splitNotices("Warning: x\n  detail\n好的", true)).toEqual({ notices: ["Warning: x\ndetail"], rest: "好的" });
+    expect(splitNotices("Warning: 模型自己说的", false)).toEqual({ notices: [], rest: "Warning: 模型自己说的" });
+    expect(splitNotices("Warning: Model metadata for `m9` not found.", false).notices).toHaveLength(1);
+    expect(splitNotices("好的\nWarning: x", true)).toEqual({ notices: [], rest: "好的\nWarning: x" });
+  });
+
   it("does not retry a turn that stalled after real output", async () => {
     const err = await runAcp(fake({ FAKE_STALL: "after" }, 4000), { cwd: process.cwd(), prompt: "hi" }, () => {}).catch((e) => e);
     expect(String(err.message)).toMatch(/没有任何活动/);

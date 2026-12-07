@@ -266,3 +266,32 @@ printf 'REAL %s\\n' "$*"
     expect(calls() - before).toBe(1);
   }, 60_000);
 });
+
+describe("command gate bypass watch", () => {
+  it("does not count local git, which the wrapper runs without asking omem; a push it does count", () => {
+    const app = testApp();
+    try {
+      const dir = join(app.home, "guarded");
+      mkdirSync(dir);
+      writeFileSync(join(dir, "git"), "");
+      const r = createRun(app, { kind: "ask", spaceId: "personal", title: "示例查询", input: {} });
+      run(app.db, "update runs set status='done' where id=?", r.id);
+      const stop = watchCommandGate(app, r.id, dir);
+      const execute = (command: unknown, callId: string) => {
+        addRunEvent(app, r.id, "tool", { id: callId, kind: "execute", status: "in_progress", input: { command } });
+        addRunEvent(app, r.id, "tool", { id: callId, status: "completed" });
+      };
+      const warnings = () => runEvents(app, r.id).filter(e => e.type === "status" && (e.data as { kind?: string }).kind === "command-gate-bypass");
+      execute("git worktree list && git -C repo status --short", "local");
+      execute(["git", "log", "-1"], "argv");
+      execute(["bash", "-lc", "git diff HEAD"], "login");
+      expect(warnings()).toHaveLength(0);
+      execute("git -C repo push origin main", "remote");
+      expect(warnings()).toEqual([expect.objectContaining({ data: expect.objectContaining({ commands: ["git"] }) })]);
+      stop();
+    } finally {
+      app.db.close();
+      rmSync(app.home, { recursive: true, force: true });
+    }
+  });
+});

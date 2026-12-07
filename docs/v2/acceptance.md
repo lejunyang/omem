@@ -5332,3 +5332,13 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 补建新种类 | 第 4 期跑完的补建记录（没有 `covered`）在启动时只把回答和时间线走一遍：报告的 `covered` 列全八类、`extended` 记下这两类，之前几类的报告保留，没锚的记忆不会被补；再启动不再跑 | test/cite-answers.test.ts |
 | 回答里的失效引用 | 回答引用的分支索引副本早已过期：从写这条回答的运行打印的 `read_source` 标题行和分支提交读回原文，建 `gone` 锚（`git-repair`），`as_cited` 能读到 | test/cite-answers.test.ts |
 | 网页 | 对话页的回答、事项详情时间线的正文和每条的引用链接打开抽屉时显示状态行；改了的引用默认显示引用时的内容，可切到现在 | 截图检查 1440 和 390 |
+
+## 命令垫片等待、本地 git 误报、后端开场提示、子会话清理记录（2026-12-08）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 宿主先回 102 | `/api/command-gate` 认过令牌就回 102，之后才判规则、插件和审批；一条等审批的命令在卡片出来前垫片已收到 102，审批结束拿到最终答复 | test/command-gate.test.ts |
+| 沙箱里不 5 秒放弃 | 沙箱里的垫片问 `git push` 时宿主 5.5 秒才答（没有 102）：垫片照样等到并执行宿主的答复，不报“连不上 omem：omem 请求超时”；非沙箱、没有规则的登记命令仍 5 秒后离线放行 | test/command-gate.test.ts |
+| 本地 git 不算绕过 | 运行里的 `git worktree list`、`git -C 仓库 status`、`bash -lc "git diff"` 不记“受管命令没有经过 omem 的拦截”；`git -C 仓库 push` 没经过垫片时照常记 | test/command-replay.test.ts |
+| 后端开场提示 | 会话开始时 `Config warning: … is ignored.`（连同缩进的下几行）、一轮开头和第一句正文同块发来的 `Warning: …` 段落都记成状态，回答里只有正文；模型说过话以后的 `Warning:` 仍是正文 | test/stall.test.ts |
+| 子会话清理不刷屏 | 保留会话的子会话每分钟清理都同样失败：运行里只记一条失败，过一小时再记一条，恢复正常时记一条“恢复正常” | test/session-children.test.ts |
