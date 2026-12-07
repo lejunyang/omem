@@ -108,6 +108,8 @@ export type AgentRequest = {
   callerRebuildsOnResumeFailure?: boolean;
   /** Provider queue budget (ms); 0/undefined = unlimited while queued. */
   queueTimeoutMs?: number;
+  /** Max time one request may wait in an API key's minute queue in omem's relay (a conversation); unset = no limit. */
+  relayWaitMs?: number;
   /**
    * Which of the run's roles or checks this turn is, so an ACP turn may live on through a restart of
    * omem under an agent host and be taken back by the re-run (agents/hosted.ts). Set by the runner.

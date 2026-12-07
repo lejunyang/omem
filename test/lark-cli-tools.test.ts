@@ -23,6 +23,7 @@ const RISK: Record<string, string> = {
   "drive +upload": "write",
   "skills read": "read",
   "base +record-upsert": "write",
+  "whiteboard +update": "write",
 };
 
 /** A fake lark-cli: --help gives each command's risk label, sheets are the owner's (MINE) or someone else's. */
@@ -40,8 +41,9 @@ function fakeCli() {
       const token = JSON.parse(args[args.indexOf("--data") + 1]).request_docs[0].doc_token;
       return { ok: true, data: { metas: [{ owner_id: token === "MINE" ? "ou_me" : "ou_other", title: token === "MINE" ? "我的预算" : "团队排期" }] } };
     }
+    if (args[0] === "docs" && args[1] === "+fetch") return { ok: true, data: { document: { content: '<title id="t">流程</title><whiteboard id="doxcn1" token="BOARD1"></whiteboard>', revision_id: "6" } } };
     if (args[0] === "sheets" && args[1] === "+cells-get") return { ok: true, data: { values: [["A", 1]] } };
-    if (args[0] === "sheets" || args[0] === "task" || args[0] === "drive") return { ok: true, data: { updated: true } };
+    if (args[0] === "sheets" || args[0] === "task" || args[0] === "drive" || args[0] === "whiteboard") return { ok: true, data: { updated: true } };
     if (args[0] === "base") return { ok: true, data: { record: { record_id: "recMadeNew1" } } };
     throw new Error(`unexpected ${args.join(" ")}`);
   });
@@ -102,6 +104,20 @@ describe("lark-cli commands run as the owner", () => {
     expect(listAsks(app)).toHaveLength(2);
   });
 
+  it("writes a board inside a document: the document decides ownership, the command must name one of its boards", async () => {
+    const { ctx } = task();
+    const calls = fakeCli();
+    const doc = `${ORIGIN}/docx/MINE`;
+    const ok = await callTool(ctx, "lark_write", { command: ["whiteboard", "+update", "--whiteboard-token", "BOARD1", "--input_format", "mermaid", "--source", "graph TD; A-->B"], target: doc, summary: "把流程图画进文档的画板。" });
+    expect(ok.text).toContain("已执行");
+    expect(ok.text).toContain("画板");
+    expect(calls.find((c) => c[0] === "whiteboard" && c.at(-1) !== "--help")).toEqual(expect.arrayContaining(["--as", "user"]));
+    expect((await callTool(ctx, "lark_write", { command: ["whiteboard", "+update", "--whiteboard-token", "ELSEWHERE"], target: doc, summary: "改画板" })).text).toContain("没有 target");
+    expect((await callTool(ctx, "lark_write", { command: ["whiteboard", "+update", "--whiteboard-token", "BOARD1"], summary: "改画板" })).text).toContain("画板所在文档");
+    const theirs = await callTool(ctx, "lark_write", { command: ["whiteboard", "+update", "--whiteboard-token", "BOARD1"], target: `${ORIGIN}/docx/OTHER`, summary: "改画板" });
+    expect(theirs.text).toContain("需要本人批准");
+  });
+
   it("refuses high-risk writes, docs, messages and Drive beyond comments", async () => {
     const { ctx } = task();
     fakeCli();
@@ -110,6 +126,9 @@ describe("lark-cli commands run as the owner", () => {
     expect((await callTool(ctx, "lark_write", { command: ["docs", "+update", "--doc", `${ORIGIN}/docx/D`], target: `${ORIGIN}/docx/D`, summary: "改文档" })).text).toContain("lark_doc_update");
     expect((await callTool(ctx, "lark_write", { command: ["im", "+messages-send", "--chat-id", "oc_1"], summary: "发消息" })).text).toContain("不能以本人身份发");
     expect((await callTool(ctx, "lark_write", { command: ["drive", "+upload", "--file", "a.txt"], summary: "上传" })).text).toContain("只能写评论");
+    const calendar = (await callTool(ctx, "lark_write", { command: ["calendar", "+create"], summary: "建日程" })).text;
+    expect(calendar).toContain("能写的是");
+    expect(calendar).not.toContain("本人身份");
     expect((await callTool(ctx, "lark_write", { command: ["sheets", "+cells-set", "--url", sheet, "--yes"], target: sheet, summary: "改" })).text).toContain("不要传 --yes");
   });
 

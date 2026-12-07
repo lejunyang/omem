@@ -70,7 +70,7 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
   const relay = profile.keyRelay ? registerRelayClient(profile.id, (text) => {
     touch();
     emit({ type: "status", text });
-  }) : undefined;
+  }, req.relayWaitMs) : undefined;
   const child = await (await import("./egress-run.ts")).launchRun(profile, req, (sandbox, ownSandbox) => launch(profile.command, args, { cwd: req.cwd, workspace: req.workspace, ownSandbox, env: { ...ownMemoryOff(profile).env, ...profile.env, ...keyEnv(profile, relay?.token), ...req.mcp?.env, ...req.env }, sandbox })).catch((error) => {
     relay?.close();
     throw error;
