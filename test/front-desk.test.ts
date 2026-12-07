@@ -254,6 +254,36 @@ describe("front desk during a live ask", async () => {
     }
   });
 
+  it("takes a message at once while a turn nobody waits on works, and keeps an AI the message names", async () => {
+    const markRunning = (conversationId: string, input: Record<string, unknown>) => {
+      const r = createRun(app, { kind: "ask", title: "进行中的一轮", lane: conversationId, input: { conversationId, messageIds: [], ...input }, notBefore: future });
+      // Just started: an answer turn would still take steering for a while.
+      run(app.db, "update runs set status='running', started_at=? where id=?", new Date().toISOString(), r.id);
+      return r.id;
+    };
+    const quiet = createThread(app, { channel: "web", spaceId: "personal" });
+    const busy = createThread(app, { channel: "web", spaceId: "personal" });
+    const wake = markRunning(quiet.id, { wake: true });
+    const answer = markRunning(busy.id, { answer: true });
+    const runs: string[] = [];
+    try {
+      const plain = await receive(app, { conversationId: quiet.id, text: "进展怎样？", mergeMs: 60_000 });
+      runs.push(plain.runId!);
+      expect(getRun(app, plain.runId!)).toMatchObject({ kind: "front", input: { workingRunIds: [wake] } });
+      const named = await receive(app, { conversationId: quiet.id, text: "/fake 换它查一下退款", mergeMs: 60_000 });
+      runs.push(named.runId!);
+      expect(named.runId).not.toBe(plain.runId);
+      expect(getRun(app, named.runId!)).toMatchObject({ kind: "front", input: { workingRunIds: [wake], turnAi: { profile: "fake" } } });
+      // Someone waits on the turn under way: a message naming an AI queues its own turn as before.
+      const own = await receive(app, { conversationId: busy.id, text: "/fake 换它查一下退款", mergeMs: 60_000 });
+      runs.push(own.runId!);
+      expect(getRun(app, own.runId!)).toMatchObject({ kind: "ask", lane: busy.id, input: { answer: true, turnAi: { profile: "fake" } } });
+    } finally {
+      for (const id of runs) cancelRun(app, id);
+      for (const id of [wake, answer]) run(app.db, "update runs set status='done' where id=?", id);
+    }
+  });
+
   const frontReplies = (thread: string) => conversationMessages(app, thread).map(m => ({ text: m.text, ...(m.meta as { front?: boolean; replyTo?: string[] }) }))
     .filter(m => m.front).map(m => ({ text: m.text, replyTo: m.replyTo ?? [] }));
   // The turn under way was started by someone else: only then can a new message be split off as another matter.

@@ -13,7 +13,7 @@ import { localStamp } from "./util.ts";
 import { defineMetric, getMetric } from "../data/metrics.ts";
 import { readCrashes, readProcessPids } from "../search/read-process.ts";
 import { SLOW_SEARCH_MS, takeSearchWindow } from "../search/trace.ts";
-import { isInteractiveKind } from "../agents/runs.ts";
+import { rowAnswer } from "../agents/runs.ts";
 import { recentToolBugs, takeToolBugWindow, TOOL_BUGS_BAD } from "./tool-bugs.ts";
 import { recentSetupFaults, setupFaultIsBad, setupFaultLines } from "./run-setup.ts";
 import { driverStatus, POSTGRES_DEVELOPMENT } from "./sql-driver/setup.ts";
@@ -167,11 +167,12 @@ function collect(app: App, from: number, to: number, mem: { mainRss: number; hea
   if (mem.searchRss) add("omem.health.memory", { process: "search", m: "rss_mb" }, mem.searchRss);
   // Runs that started in the window: how long each waited since it could start (created, or its not-before).
   const fromIso = new Date(from).toISOString(), toIso = new Date(to).toISOString();
-  const started = all<{ kind: string; wait: number | null }>(app.db,
-    `select kind, (julianday(started_at) - julianday(max(created_at, coalesce(not_before, created_at)))) * 86400 wait from runs
-      where started_at >= ? and started_at < ?`, fromIso, toIso);
+  // "chat": the answers someone waited on (agents/runs.ts rowAnswer), as the queue classes them.
+  const started = all<{ kind: string; input: string; wait: number | null }>(app.db,
+    `select kind, input, (julianday(started_at) - julianday(max(created_at, coalesce(not_before, created_at)))) * 86400 wait from runs
+      where started_at >= ? and started_at < ?`, fromIso, toIso).map((r) => ({ chat: rowAnswer(r), wait: r.wait }));
   for (const cls of ["chat", "background"] as const) {
-    const waits = started.filter((r) => isInteractiveKind(r.kind) === (cls === "chat")).map((r) => Math.max(0, r.wait ?? 0));
+    const waits = started.filter((r) => r.chat === (cls === "chat")).map((r) => Math.max(0, r.wait ?? 0));
     if (!waits.length) continue;
     add("omem.health.runs", { class: cls, m: "started" }, waits.length);
     add("omem.health.runs", { class: cls, m: "wait_s" }, Math.round(waits.reduce((a, b) => a + b, 0)));

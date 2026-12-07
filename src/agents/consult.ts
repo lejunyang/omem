@@ -4,7 +4,7 @@ import type { RoleName } from "../core/config.ts";
 import { run } from "../core/db.ts";
 import { now, truncate } from "../core/util.ts";
 import { runRole, type RoleRunInput } from "./runner.ts";
-import { addRunEvent, createRun, flushRunText, setRunOutput } from "./runs.ts";
+import { addRunEvent, answeringNow, createRun, flushRunText, holdAnswering, setRunOutput } from "./runs.ts";
 import type { AgentSpec } from "./specs.ts";
 import type { RunTrigger } from "../core/run-trigger.ts";
 import type { AgentResult } from "./types.ts";
@@ -29,11 +29,13 @@ export async function consultAgent(app: App, i: {
   input?: Record<string, unknown>; trigger?: RunTrigger; onStart?: (runId: string) => void;
 }): Promise<string> {
   const name = i.label ?? i.spec?.name ?? i.role ?? "Agent";
+  // Asked while working on someone's answer: that person waits on this one too (runs.ts answering).
+  const forAnswer = answeringNow(i.parentRunId);
   const r = createRun(app, {
     kind: "agent",
     spaceId: i.spaceId,
     title: truncate(`${name}（被 ${i.askedBy} 请教）：${i.question.split("\n")[0]}`, 80),
-    input: { spec: i.spec?.name, role: i.spec ? undefined : i.role, task: i.question, execution: i.execution, consultOf: i.parentRunId, askedBy: i.askedBy, ...(i.input ?? {}) },
+    input: { spec: i.spec?.name, role: i.spec ? undefined : i.role, task: i.question, execution: i.execution, consultOf: i.parentRunId, askedBy: i.askedBy, ...(forAnswer ? { answer: true } : {}), ...(i.input ?? {}) },
     parentId: i.parentRunId,
     userId: i.userId ?? null,
     ...(i.trigger ? { trigger: i.trigger } : {}),
@@ -42,6 +44,7 @@ export async function consultAgent(app: App, i: {
   // Claimed before the worker's next look (it runs on a microtask after this synchronous step).
   run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
   app.emit({ type: "run", runId: r.id, status: "running" });
+  const released = forAnswer ? holdAnswering(r.id) : undefined;
   try {
     const res = await runRole(app, {
       role: i.spec ? "assistant" : i.role ?? "assistant",
@@ -69,5 +72,5 @@ export async function consultAgent(app: App, i: {
     addRunEvent(app, r.id, "error", { message: (e as Error).message });
     app.emit({ type: "run", runId: r.id, status: "failed" });
     return `请教 ${name} 失败：${(e as Error).message}`;
-  }
+  } finally { released?.(); }
 }

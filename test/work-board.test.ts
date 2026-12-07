@@ -240,8 +240,9 @@ describe("协同任务板", async () => {
   },60000);
 
   it("重启收回失去运行的块，保留排队的块，收齐只协调一次", async () => {
-    const limit = app.config.interactiveConcurrency;
-    app.config.interactiveConcurrency = 0;
+    // A board's blocks are background work (nobody waits on them as on an answer, runs.ts).
+    const limit = app.config.concurrency;
+    app.config.concurrency = 0;
     let id: string;
     try {
       const board = await dispatch(["lost","ok"]);
@@ -252,7 +253,7 @@ describe("协同任务板", async () => {
       maintainBoards(app,true);
       expect(readBoard(app,id).tasks[0]).toMatchObject({ status:"failed", report:"服务重启" });
       expect(coordinates(id)).toHaveLength(0);
-    } finally { app.config.interactiveConcurrency = limit; }
+    } finally { app.config.concurrency = limit; }
     await wave(id,1);
     maintainBoards(app,true);
     expect(coordinates(id)).toHaveLength(1);
