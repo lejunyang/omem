@@ -10,6 +10,7 @@ import { allProfiles } from "../core/config.ts";
 import { addRunEvent } from "./runs.ts";
 import { executableName } from "./operation-policy.ts";
 import { gatePaths } from "./command-gate.ts";
+import { remoteGit } from "./git-command.ts";
 import { agentToolEnv } from "./tool-cli.ts";
 
 export const GATE_PROFILE_FIX = "运行 omem setup shell-gate：它在 bash、zsh 的启动文件末尾写一段只在 omem 的 Agent 里生效的 PATH 设置，写完逐个检查。然后重新开始 Agent 会话。";
@@ -109,7 +110,8 @@ function namesIn(words: string[], managed: ReadonlySet<string>, depth: number): 
       }
       continue;
     }
-    if (managed.has(name)) return [name];
+    // Local git (status, worktree list…) is run by the wrapper itself without asking omem: only calls to a remote are seen there.
+    if (managed.has(name)) return name === "git" && !remoteGit(words.slice(i)) ? [] : [name];
     if (depth > 0 && ["bash", "sh", "zsh", "dash", "ksh"].includes(name)) {
       while (words[i]?.startsWith("-")) {
         if (/^-[^-]*c/.test(words[i++])) return shellCommands(words[i] ?? "").flatMap(cmd => namesIn(cmd, managed, depth - 1));
