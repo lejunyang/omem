@@ -333,7 +333,8 @@ export function pluginPageFile(url: string) {
  * A local web server that shows a peer's web UI: every request goes to the peer
  * (through its `via` chain if any) with the paired token, so the browser needs no
  * token and the peer need not be reachable from here. Listens on 127.0.0.1 only.
- * Uploads (multipart) work for direct peers; through a middle node only JSON bodies do.
+ * Uploads (multipart) are passed on as they come, direct or through a middle node (one that
+ * runs a version from 2026-12-08 on; an older middle node sends on JSON bodies only).
  * Web VS Code (/ide, with its WebSocket) goes through the raw tunnel instead (peer-tunnel.ts).
  */
 export async function openPeerUi(app: App, id: string, port = 0) {

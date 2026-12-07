@@ -1021,6 +1021,7 @@ npm run build
 | peer-back-04 | C 把 A 的 ACP Agent 设成默认后端提问 | ACP 桥（子进程）经 C 的服务要到连接，Agent 在 A 上跑，工具在 C 上执行 | 同上 |
 | peer-back-05 | 关掉对 C 的反向连接 | A 上的令牌被撤销；C 忘掉 A；B 那条不受影响 | 同上 |
 | peer-back-06 | 真机：笔记本对常驻机和中间机打开，常驻机上 `peer call <本机> diag`、借本机的 Claude 跑一次请教 | 能调用；本机断网后那边换下一个后端 | 待验 |
+| peer-relay-upload-01 | 经中间设备（`via`）用 `omem peer open` 打开远端设备的网页，在对话框里贴一个文件、到材料页上传一个文件 | 都上传成功，远端存下的文件和原文件逐字节一样；不再报 “the request is not multipart”；JSON 请求照旧；中间设备是旧版时仍会报错，更新中间设备后好 | `test/peers.test.ts` 的 “uploads through a middle node”；真机待验 |
 
 ## 研究第四期：把试验派给另一台设备（2026-11-16）
 

@@ -2,6 +2,7 @@ import { noteLiveToolInput } from "../agents/live-progress.ts";
 import { groupsSchema, policySchema } from "../core/ai-policy-schema.ts";
 import { policyBackends, policyUsage, validatePolicy } from "../agents/ai-policy.ts";
 import { classIds, runClasses } from "../agents/run-classes.ts";
+import { MAX_ATTACHMENT_BYTES } from "../agents/attachments.ts";
 import { embeddingId, modelChange, replaceIndex, retainedIndexPreview } from "../search/embedding-index.ts";
 import { testEmbedding, resumeEmbedding } from "../search/embeddings.ts";
 import { itemRunSummary } from "../items/places.ts";
@@ -4265,7 +4266,20 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (!revokePairedToken(app, (req.params as { id: string }).id)) throw new HttpError(404, "没有这个配对令牌");
     return peerView();
   });
-  server.all("/api/peers/:id/*", async (req, reply) => {
+  // Forwarding to a device reached through this one. JSON bodies are parsed and sent on as JSON, as
+  // they always were; anything else (an upload's multipart form, raw bytes) is read whole here and
+  // passed on as it came, under its own content type (the multipart boundary is in it). The default
+  // multipart parser leaves the stream for the route to read, so it is replaced in this scope only.
+  const relayBodyLimit = MAX_ATTACHMENT_BYTES + 1024 * 1024; // one attachment at the limit, plus the form around it
+  await server.register(async (peers) => {
+    for (const type of ["multipart/form-data", "application/x-omem-stdin"]) if (peers.hasContentTypeParser(type)) peers.removeContentTypeParser(type);
+    peers.addContentTypeParser("*", { parseAs: "buffer", bodyLimit: relayBodyLimit }, (_req, body, done) => done(null, body));
+    peers.addHook("onRequest", async (req) => {
+      if (Number(req.headers["content-length"] ?? 0) > relayBodyLimit) throw new HttpError(413, `经另一台设备转发的请求不能超过 ${MAX_ATTACHMENT_BYTES / 1024 / 1024}MB`);
+    });
+    peers.all("/api/peers/:id/*", relayToPeer);
+  });
+  async function relayToPeer(req: FastifyRequest, reply: FastifyReply) {
     const { peerFetch } = await import("../core/peers.ts");
     const hops = Number(req.headers["x-omem-hops"] ?? 0);
     if (hops > 3) throw new HttpError(508, "设备转发层数过多");
@@ -4274,8 +4288,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     // The web UI's own files (GET) are forwarded too, so `omem peer open` can show a peer's
     // UI through a middle node; anything that changes state must be an API call.
     if (!rest.startsWith("/api/") && req.method !== "GET" && req.method !== "HEAD") throw new HttpError(400, "只能转发 /api/ 下的请求和网页文件");
-    const body = req.method === "GET" || req.method === "HEAD" ? undefined : typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {});
-    const headers: Record<string, string> = body ? { "content-type": "application/json" } : {};
+    const read = req.method === "GET" || req.method === "HEAD";
+    const raw = !read && Buffer.isBuffer(req.body) ? (req.body as Buffer<ArrayBuffer>) : undefined;
+    const body = read ? undefined : raw ?? (typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {}));
+    const sent = req.headers["content-type"];
+    const headers: Record<string, string> = raw ? (sent ? { "content-type": sent } : {}) : body ? { "content-type": "application/json" } : {};
     for (const h of ["accept", "if-none-match", "if-modified-since", "range"]) {
       const v = req.headers[h];
       if (typeof v === "string") headers[h] = v;
@@ -4295,7 +4312,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     // take one whose first bytes read as a zlib header for compressed already (see /api/peer/snapshot).
     if (type && !/^text\/|json|javascript|xml/.test(type)) req.headers["x-no-compression"] = "1";
     return reply.send(res.body ? (await import("node:stream")).Readable.fromWeb(res.body as never) : "");
-  });
+  }
 
   server.get("/api/insights", async (req) => {
     const { insights, insightFilters } = await import("../insights/insights.ts");

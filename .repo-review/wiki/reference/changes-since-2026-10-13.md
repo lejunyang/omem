@@ -11,6 +11,12 @@ updated: 2026-12-08
 - **做法**：`runner.ts` 在算出沙箱之后才给资料目录，`unisolatedMember`（不是本人、没有本人沙箱也没有成员账号）不设 `OMEM_BROWSER_PROFILES`、设 `OMEM_DESKTOP_TOOLS=off`，提示词写明请本人来做；运行不再带 `OMEM_BROWSER_PROXY`（`browser-guard.ts` 的 `guardUrlNow` 删了，守卫只给远程页的浏览器用）。`browser.mjs` 遇到 `OMEM_DESKTOP_TOOLS=off` 直接拒绝。`agent-browser.ts` 登记成员的浏览器时必须来自执行器（有 viewer）。
 - **没挡住的**：没进沙箱的 Agent 自己读文件仍不受限；要彻底挡住得让成员的运行都进沙箱（`agents.accountIsolation: require` 或打开本人沙箱）。
 
+## 2026-12-08：经中间设备转发的上传不再报“不是 multipart”
+
+- **起因**：本机连不到的设备经另一台设备转发（`via`）时，中间设备的 `/api/peers/:id/*` 把所有请求体按 JSON 重编码、固定成 `application/json`，所以 `omem peer open` 打开这类设备的网页后，上传附件、上传材料都报 “the request is not multipart”。
+- **现在**：这条路由放进单独的作用域，去掉 multipart 的默认解析，其余类型按原始字节读完（上限是附件的 50MB 加 1MB 表单余量，超了 413），连同原来的 `content-type`（含 boundary）交给 `peerFetch`。JSON 和 `text/plain` 仍解析后按 JSON 发、没有请求体的 POST 仍发 `{}`，和原来一样。中间设备要更新到这一版才生效。
+- **测试**：`test/peers.test.ts` 的 “uploads through a middle node”：两跳和经 `omem peer open` 三跳上传附件，文件逐字节不变；JSON 请求照旧。
+
 ## 2026-12-08：成员运行里的浏览器照常打开公司内网站点
 
 - **策略**：`egress-policy.ts` 的 `judge` 原来只给本人的执行器开远端内网的默认出网策略，成员的执行器一律按“内网地址需要显式放行”拒绝，成员用自己的浏览器资料打开公司站点也被拦（浏览器只显示 `ERR_TUNNEL_CONNECTION_FAILED`）。桌面执行器只挂这一轮那个人自己的资料目录（`runBrowserProfilesRoot`），成员本来就碰不到别人的资料和登录，所以现在执行器来源的远端内网对本人和成员一样按默认策略。运行 omem 的这台机器上的地址、链路本地地址和 Agent 直连的内网仍要显式放行。
