@@ -182,14 +182,14 @@ const fs = require("node:fs"), path = require("node:path");
     expect(JSON.parse(out)).toEqual({ before: borrower, seesLender: false, watch: [{ host: "borrower.test", methods: null }] });
     expect(readFileSync(join(profileDir(borrower), "marker"), "utf8")).toBe("updated");
     expect(readFileSync(lenderMarker, "utf8")).toBe(lender);
-    // A page on a private address: refused before a browser starts, saying for whom, which rule and who can lift it.
+    // A page on this machine: refused before a browser starts, saying for whom and that no setting lifts it.
     const opening = await launchRun(profile, { app, mcp: prep.mcp }, account =>
-      launch("/bin/sh", ["-ec", "exec aad omem-browser open demo --url http://10.0.0.9/"], { cwd, sandbox: account, workspace: prep.workspace, env: prep.mcp.env }));
+      launch("/bin/sh", ["-ec", "exec aad omem-browser open demo --url http://127.0.0.1:9/"], { cwd, sandbox: account, workspace: prep.workspace, env: prep.mcp.env }));
     let refusal = "";
     opening.stderr.on("data", b => refusal += b);
     opening.stdin.end();
     expect((await once(opening, "close"))[0], refusal).toBe(126);
-    expect(refusal).toContain("[omem] 这一轮是替member-a运行的：omem 不让成员运行里的浏览器访问内网站点 10.0.0.9（规则「内网地址需要显式放行」）");
+    expect(refusal).toContain("[omem] 这一轮是替member-a运行的：浏览器不能访问运行 omem 的这台机器上的地址（127.0.0.1）");
   } finally {
     if (token) revokeToolToken(token);
     await server.close(); unregister(); vi.unstubAllEnvs(); app.db.close();
