@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-08
 ---
 
+## 2026-12-08：网页版 VS Code 的 serve-web 活过 omem 的重启
+
+- **起因**：每次部署（`peer call <设备> update`）omem 退出时一起结束 serve-web（退出钩子、fastify `onClose`，PM2 重启时也会结束整棵进程树），下次用到 `/ide` 时起一个新的，connection token 重新随机。开着的窗口重连时服务端回 `Unauthorized client refused: auth mismatch`（token 一样也会回 `Unknown reconnection token`），VS Code 当成永久失败，弹“无法重新连接。请重新加载窗口。”。经中间设备实测两次部署都是这样；没有部署时同一条连接撑了 33 分钟。
+- **现在**：`src/server/ide-process.ts` 经启动器 `ide-launch.ts`（马上退出，和 Agent 宿主同一个做法）启动 serve-web，它不在 omem 的进程树里；进程号、端口、token、提交、CLI 和环境摘要记在 `ide/serve-web.json`（0600）。omem 启动后第一次用到 `/ide` 时，进程还在、命令行是那个端口上的 serve-web、端口能连上、提交 / CLI / 环境都没变就接着用，否则结束它再起新的。omem 关闭只放手（`detachIdeWeb`），`omem service stop` 才结束它（`stopIdeProcess`）。`ide` 远程命令的报告里 `running.pidFile` 换成 `running.recorded`（不含 token）。
+- **没改的**：部署时 `update` 仍在主线程里同步构建，这一分钟里 omem 什么都不转发，窗口会先显示“正在尝试重新连接”，omem 回来后接上。
+- **测试**：`test/ide-web.test.ts` 的 “serve-web across omem restarts”：重启后同一进程、端口和 token，不是 omem 的子进程，记录文件 0600；进程没了重起；换 CLI、换服务端版本重起并结束旧的；service stop 结束它；记录的进程号被别的程序占用时不动它。
+
 ## 2026-12-08：没进沙箱的成员运行不给浏览器和桌面
 
 - **起因**：成员运行没进沙箱时，Agent 以 omem 服务的系统身份运行，`browser.mjs` 或 `aad mcp` 可以指向任何人的资料目录；`browser.mjs` 在没有 `OMEM_BROWSER_PROFILES` 时还会退回本人的资料目录。原来这类运行带 `OMEM_BROWSER_PROXY` 经本机地址守卫开浏览器，守卫只管网络。
