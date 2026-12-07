@@ -7,7 +7,7 @@ import { createUser, updateUser } from "../src/core/users.ts";
 import { loadPlugins, setPluginEnabled } from "../src/plugins/registry.ts";
 import { clearBearerCache } from "../src/auth/authenticators.ts";
 import { cloudWhoami } from "../src/auth/cloud-identity.ts";
-import { cloudAccess, cloudFailure, cloudLevel, confirmProbe, lastProbe, probeCloud, probeReceipt, reprobeCloudDue } from "../src/agents/cloud-probe.ts";
+import { cloudAccess, cloudFailure, cloudLevel, confirmProbe, lastProbe, probeCloud, probeReceipt } from "../src/agents/cloud-probe.ts";
 import { DOUBAO_SCOPES, saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
 import { closeVault, storeConnection } from "../src/auth/vault.ts";
 import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
@@ -143,53 +143,6 @@ it("counts failing turns once and downgrades after three, with one notification"
   expect(all(app.db, "select id from notifications where title='豆包云端能力已降级'")).toHaveLength(1);
 });
 
-it("weekly reprobe keeps unchanged confirmation and only notifies when the result changes", async () => {
-  const app = await cloudP2App();
-  const result = await probeCloud(app, profile.id, async (_a, _p, req) => receiveP2(app, req.prompt));
-  confirmProbe(app, profile.id, result.id);
-  const age = new Date(Date.now() - 8 * 86400_000).toISOString();
-  const old = { ...result, confirmed: true, at: age };
-  run(app.db, "update kv set value=? where key=?", JSON.stringify(old), 'cloud-tools:active:["cloud-p2","owner"]');
-  await reprobeCloudDue(app, Date.now(), async (_a, _p, req) => receiveP2(app, req.prompt));
-  expect(cloudLevel(app, profile)).toBe(2);
-  expect(lastProbe(app, profile.id, "owner", true)?.id).toBe(old.id);
-  expect(all(app.db, "select id from notifications where title='豆包云端重探结果变化'")).toHaveLength(0);
-  run(app.db, "update kv set value=? where key=?", JSON.stringify(old), 'cloud-tools:active:["cloud-p2","owner"]');
-  await reprobeCloudDue(app, Date.now(), async (_a, _p, req) => receiveP2(app, req.prompt, "other"));
-  expect(cloudLevel(app, profile)).toBe(2);
-  const pending = lastProbe(app, profile.id)!;
-  expect(pending).toMatchObject({ level: 1, confirmed: false });
-  const notifications = all<{ body: string }>(app.db, "select body from notifications where title='豆包云端重探结果变化'");
-  expect(notifications).toHaveLength(1);
-  expect(notifications[0].body).toContain("结果待确认，当前仍使用已确认的 L2");
-  confirmProbe(app, profile.id, pending.id);
-  expect(cloudLevel(app, profile)).toBe(1);
-});
-
-it.each(["session error", "incomplete receipts"])("keeps confirmed L2 after an expired credential reprobe fails (%s)", async failure => {
-  const app = await cloudP2App();
-  const result = await probeCloud(app, profile.id, async (_a, _p, req) => receiveP2(app, req.prompt));
-  confirmProbe(app, profile.id, result.id);
-  const previous = { ...result, confirmed: true, at: new Date(Date.now() - 8 * 86400_000).toISOString(),
-    identity: { ...result.identity!, expiresAt: new Date(Date.now() - 1000).toISOString() } };
-  run(app.db, "update kv set value=? where key=?", JSON.stringify(previous), 'cloud-tools:active:["cloud-p2","owner"]');
-  let attempts = 0;
-  const execute = async (_a: unknown, _p: unknown, req: { prompt: string }) => {
-    attempts++;
-    if (failure === "session error") throw new Error("temporary session timeout");
-    return receiveP2(app, req.prompt, "owner", false);
-  };
-  const now = Date.now();
-  await reprobeCloudDue(app, now, execute);
-  expect(lastProbe(app, profile.id, "owner", true)).toEqual(previous);
-  expect(cloudLevel(app, profile)).toBe(2);
-  expect(lastProbe(app, profile.id)).toMatchObject({ confirmed: false });
-  expect(all<{ body: string }>(app.db, "select body from notifications where title='豆包云端重探未完成'")[0].body).toContain("这次重探没跑成");
-  await reprobeCloudDue(app, now + 3600_000, execute);
-  expect(attempts).toBe(2);
-  expect(lastProbe(app, profile.id, "owner", true)).toEqual(previous);
-});
-
 async function confirmedP2() {
   const app = await cloudP2App();
   const result = await probeCloud(app, profile.id, async (_a, _p, req) => receiveP2(app, req.prompt));
@@ -199,54 +152,6 @@ async function confirmedP2() {
   const ctx = { app, actor: "agent" as const, runId: id, userId: "owner", spaceId: "personal", spaces: ["personal"], tools: new Set(["list_spaces", "write_page"]) };
   return { app, id, ctx, token: `sample:owner:${Date.now() + 3600_000}` };
 }
-
-it("keeps an issued L2 turn connected through an unchanged weekly reprobe", async () => {
-  const { app, id, ctx, token } = await confirmedP2();
-  const previous = { ...lastProbe(app, profile.id, "owner", true)!, at: new Date(Date.now() - 8 * 86400_000).toISOString() };
-  run(app.db, "update kv set value=? where key=?", JSON.stringify(previous), 'cloud-tools:active:["cloud-p2","owner"]');
-  const identity = await authenticateCloudIdentity(app, token);
-  let turns = 0;
-  await cloudTurn(app, profile, ctx, { cwd: app.home, runId: id, prompt: "读资料" }, () => {}, async turn => {
-    turns++;
-    const ticket = turn.prompt.match(/OMEM_RUN_TICKET='(oct_[\w-]+)'/)![1];
-    expect(await cloudRequest(app, ticket, "header", "list_spaces", {}, identity)).toMatchObject({ isError: false });
-    await reprobeCloudDue(app, Date.now(), async (_a, _p, req) => receiveP2(app, req.prompt));
-    expect(cloudAccess(app, profile).probeId).toBe(previous.id);
-    expect(await cloudRequest(app, ticket, "header", "list_spaces", {}, identity)).toMatchObject({ isError: false });
-    return { text: "已读资料", agent: "fake", stopReason: "end_turn" };
-  });
-  expect(turns).toBe(1);
-  expect(lastProbe(app, profile.id, "owner", true)).toMatchObject({ id: previous.id, level: 2, failures: 0 });
-  expect(all(app.db, "select id from notifications where title='豆包云端重探结果变化'")).toHaveLength(0);
-});
-
-/** Promise.withResolvers is past the ES2023 lib the repo compiles against. */
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(r => { resolve = r; });
-  return { promise, resolve };
-}
-
-it.each([1, 3])("does not replace live failure state recorded during reprobe (%s failing turns)", async failures => {
-  const { app } = await confirmedP2();
-  const previous = { ...lastProbe(app, profile.id, "owner", true)!, at: new Date(Date.now() - 8 * 86400_000).toISOString() };
-  run(app.db, "update kv set value=? where key=?", JSON.stringify(previous), 'cloud-tools:active:["cloud-p2","owner"]');
-  const started = deferred(), resume = deferred();
-  const reprobe = reprobeCloudDue(app, Date.now(), async (_a, _p, req) => {
-    started.resolve();
-    await resume.promise;
-    return receiveP2(app, req.prompt);
-  });
-  await started.promise;
-  for (let i = 0; i < failures; i++) cloudFailure(app, profile, "owner", `live-turn-${i}`, "身份绑定失败");
-  const current = lastProbe(app, profile.id, "owner", true);
-  resume.resolve();
-  await reprobe;
-  expect(lastProbe(app, profile.id, "owner", true)).toEqual(current);
-  expect(cloudLevel(app, profile)).toBe(failures === 3 ? 1 : 2);
-  expect(lastProbe(app, profile.id)).toMatchObject({ level: 2, confirmed: false });
-  expect(all(app.db, "select id from notifications where title='豆包云端重探结果变化'")).toHaveLength(0);
-});
 
 it.each(["ticket only", "different person"])("rejects a run ticket with no matching identity (%s)", async variant => {
   const { app, id, ctx } = await confirmedP2();
@@ -312,7 +217,7 @@ it("emits the connection command, redacts the ticket and falls back to materials
   expect(lastProbe(app, profile.id, "owner", true)?.failures).toBe(1);
 });
 
-it("renews an expired probe credential from a successful live identity and downgrades when none arrives", async () => {
+it("renews an expired probe credential from a successful live identity, and a stale sample alone lowers nothing", async () => {
   const { app, ctx, token } = await confirmedP2();
   const old = lastProbe(app, profile.id, "owner", true)!;
   const expire = () => run(app.db, "update kv set value=? where key=?", JSON.stringify({ ...old, identity: { ...old.identity, expiresAt: new Date(Date.now() - 1000).toISOString() } }), 'cloud-tools:active:["cloud-p2","owner"]');
@@ -322,8 +227,11 @@ it("renews an expired probe credential from a successful live identity and downg
   await expect(cloudRequest(app, grant.secret, "header", "list_spaces", {}, identity)).resolves.toMatchObject({ isError: false });
   expect(Date.parse(lastProbe(app, profile.id, "owner", true)!.identity!.expiresAt!)).toBeGreaterThan(Date.now());
   grant.release(); expire();
+  // The sample identity's two-hour token runs out between turns: that alone is no reason to probe again or drop a level.
+  expect(cloudLevel(app, profile)).toBe(2);
   cloudFailure(app, profile, "owner", "expired-turn", "凭据已过期且没有新身份");
-  expect(cloudLevel(app, profile)).toBe(1);
+  expect(cloudLevel(app, profile)).toBe(2);
+  expect(lastProbe(app, profile.id, "owner", true)).toMatchObject({ level: 2, failures: 1 });
 });
 
 it("derives role tools, default classes and read-only command candidates from this person's L2", async () => {

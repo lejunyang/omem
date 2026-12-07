@@ -644,7 +644,9 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       const card = sayCard([...lines, { at: said.find((m) => m.id === omemId)?.created_at ?? new Date().toISOString(), markdown }], app.config.timezone);
       const open = runId ? turnCard(app, runId) : null;
       if (open && await updateLarkCard(open, card).then(() => true, () => false)) return sent(open);
-      const to = typeof meta.larkReplyTo === "string" ? { replyTo: meta.larkReplyTo, inThread: meta.larkInThread === true, chatId } : { chatId };
+      // A turn no Feishu message started (an option picked on a card) still speaks inside its topic, like its answer does.
+      const to = typeof meta.larkReplyTo === "string" ? { replyTo: meta.larkReplyTo, inThread: meta.larkInThread === true, chatId }
+        : topic && thread.settings.lastMessageId ? { replyTo: thread.settings.lastMessageId, inThread: true, chatId } : { chatId };
       const posted = await sendLark({ ...to, purpose: "progress", conversationId: thread.id }, { card });
       if (runId) setTurnCard(app, runId, posted.messageId);
       return sent(posted.messageId);

@@ -319,6 +319,12 @@ export async function startServer(app: App, opts: { port?: number; host?: string
       profiles: cloudBackendStatus(app, (req.query as { userId?: string }).userId ?? who(req)) };
   });
   server.post("/api/cloud-tools/revoke", async () => ({ revoked: revokeCloud(app) }));
+  // Who has authorized 豆包云端 AI, and asking those who have not (agents/doubao-members.ts).
+  server.get("/api/cloud-tools/members", async () => ({ members: (await import("../agents/doubao-members.ts")).doubaoMembers(app) }));
+  server.post("/api/cloud-tools/members/ask", async req => {
+    const { userIds } = z.object({ userIds: z.array(z.string()).max(500).optional() }).strict().parse(req.body ?? {});
+    return (await import("../agents/doubao-members.ts")).askDoubaoMembers(app, who(req), userIds);
+  });
   server.post("/api/cloud-tools/probe", async req => {
     const body = z.object({ backend: z.string(), userId: z.string().optional() }).parse(req.body);
     return probeCloud(app, body.backend, undefined, body.userId ?? who(req));
