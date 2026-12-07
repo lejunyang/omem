@@ -3,7 +3,6 @@ import { runGitWorktrees } from "./run-git.ts";
 
 import { waitForPolicy, groupPick, groupProfiles, policyScope, policyReason, roleGroupProfiles, scopedProfiles, pickOf, type PolicyScope } from "./ai-policy.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
-import { guardUrlNow } from "../remote/browser-guard.ts";
 import { audit } from "../auth/permissions.ts";
 import { credentialSucceeded, mayUseCredential, selectedCredential } from "./credentials.ts";
 import { commandLoginNote } from "./credential-execution.ts";
@@ -724,10 +723,7 @@ export function prepareRun(
   if (egressRequested(app.config,profile) && egressSupport().ok) base.hostname = "127.0.0.1";
   let toolBase = base.origin;
   const reconciling = roleName === "flow-reconcile";
-  const browserProfilesRoot = !reconciling && (spec || !GUEST_ROLES.includes(roleName)) && !input.boardAccess && !input.investigationTools && !input.itemTakeoverRead && !input.replay && !input.shadow && !input.reviewCheck && !input.reviewLead && !profile.peer && capabilities.localTools
-    ? runBrowserProfilesRoot(app, userId, !!account)
-    : undefined;
-  const browserGuard = browserProfilesRoot && userId !== OWNER ? guardUrlNow() : null;
+  const browserRun = !reconciling && (spec || !GUEST_ROLES.includes(roleName)) && !input.boardAccess && !input.investigationTools && !input.itemTakeoverRead && !input.replay && !input.shadow && !input.reviewCheck && !input.reviewLead && !profile.peer && capabilities.localTools;
   const readOnly = reconciling || !!(input.boardAccess || input.investigationTools || input.itemTakeoverRead || input.reviewCheck || input.reviewLead || input.replay);
   // 完全访问: a run's own setting (a rule's switch, or the guest setting for a turn answering a guest) wins;
   // otherwise the profile's or the built-in role's, for the owner's own runs only. Checks, replays and comparisons never.
@@ -747,6 +743,11 @@ export function prepareRun(
   const isolation = ownRun(app, profile, cwd, guestTurn || !allowWrites || !!input.shadow, input.runId,
     { workspace: mounts, userId, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? sandboxKind(input) : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app)) });
   if (isolation.box?.isolatedNetwork) { base.hostname = "127.0.0.1"; toolBase = base.origin; }
+  // Someone else's browser opens only in a desktop executor, which mounts that person's own profiles and nothing
+  // else (desktop-executor.ts). A member's run outside any sandbox runs here as omem's own system user, where a
+  // browser could be pointed at anyone's profile: omem gives it no browser and no desktop.
+  const unisolatedMember = userId !== OWNER && !isolation.box && !account;
+  const browserProfilesRoot = browserRun && !unisolatedMember ? runBrowserProfilesRoot(app, userId, !!account) : undefined;
   let workspace: WorkspaceMounts | undefined = isolation.box?.plan ?? (account ? mounts(false) : undefined);
   // An overlapping check can write its host-created detached snapshot, alongside the read-only originals.
   if (account && workspace && input.worktreeAccess === "read" && input.runId) {
@@ -813,7 +814,8 @@ export function prepareRun(
   // runs the packaged script and puts the request gate in front of the page; the library copy of
   // the script may be an older one, and is not even visible inside the sandbox.
   const browserNote = capabilities.localTools && browserProfilesRoot && (isolation.box || account)
-    ? "- 开浏览器用 `aad omem-browser open <资料名> [--url 网址]`（还有 close、list，参数同 desktop-control 的 browser.mjs），不要自己起 Chrome\n" : "";
+    ? "- 开浏览器用 `aad omem-browser open <资料名> [--url 网址]`（还有 close、list，参数同 desktop-control 的 browser.mjs），不要自己起 Chrome\n"
+    : browserRun && unisolatedMember ? `- 这一轮没进沙箱，omem 不给浏览器和桌面：不要自己起 Chrome 或用别的资料目录。要开网页或操作桌面时，告诉对方这一步请${nameForOthers(app, OWNER)}来做\n` : "";
   const commandNote = (!capabilities.localTools ? "" : unrunnable.length ? protectedCommandsNote(unrunnable, tools) : commandLoginNote(app, userId)) + browserNote;
   // Role texts call the owner "本人"; other people reading an answer do not know who that is.
   const outward = userId === OWNER && (scene.includes("chat") || scene.includes("front") || ["lark_send", "reply_to_asker"].some(t => tools.has(t))) ? nameForOthers(app, OWNER) : "";
@@ -878,12 +880,8 @@ export function prepareRun(
       // A run in someone's own account sandbox sees omem's files only through this folder (sandbox.ts sandboxCommand).
       ...(account && input.runId ? { OMEM_RUN_DIR: join(canonical(app.runsDir), input.runId, "scratch") } : {}),
       ...(browserProfilesRoot ? { OMEM_BROWSER_PROFILES: browserProfilesRoot } : {}),
-      // Someone else's run whose browsers open on this host: they go through the guard that keeps them off this
-      // machine (remote/browser-guard.ts). A sandboxed run's browsers open in its desktop executor, behind the
-      // run's own proxy (desktop-worker.ts sets this there); the guard's address would only mislead a check.
-      ...(browserProfilesRoot && browserGuard && !commandSandbox ? { OMEM_BROWSER_PROXY: browserGuard } : {}),
       ...(profile.peer ? { OMEM_PEER_MEMBER: userId } : {}),
-      ...(guest || input.boardAccess || input.investigationTools || input.itemTakeoverRead || input.replay ? { OMEM_DESKTOP_TOOLS: "off" } : {}),
+      ...(guest || unisolatedMember || input.boardAccess || input.investigationTools || input.itemTakeoverRead || input.replay ? { OMEM_DESKTOP_TOOLS: "off" } : {}),
     } },
     // Its own MCP servers: the ones written into the profile, and the ones it names from the owner's list
     // (mcp-servers.ts) — those only on the owner's own runs, since they carry the owner's keys.

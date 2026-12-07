@@ -14,8 +14,9 @@ import { HttpError } from "../core/util.ts";
  * connects to exactly the address it checked (agents/egress-proxy.ts) and refuses this machine's own
  * addresses and link-local ones (cloud metadata services live at 169.254.169.254). Other private
  * networks stay reachable through this guard: a company's own sites and its single sign-on usually
- * resolve to them. That holds for the browsers it fronts (remote sessions, `aad mcp`, browser.mjs in an
- * unsandboxed run). A sandboxed run's browsers open in its desktop executor and go through that run's
+ * resolve to them. That holds for the browsers it fronts (remote sessions, `aad mcp`). A run's browsers for
+ * someone other than the owner open only in its sandbox's desktop executor (agents/runner.ts gives a member's
+ * run outside any sandbox no browser), and go through that run's
  * egress proxy instead (agents/egress-run.ts): an executor mounts only that person's own browser
  * profiles, so remote private addresses follow the default policy there for owner and member alike, while
  * this machine's own and link-local addresses need an operation rule (agents/egress-policy.ts).
@@ -32,23 +33,16 @@ export function refusedAddress(d: Pick<Destination, "local" | "ip">) {
 }
 
 let proxy: Promise<{ port: number; close(): void }> | null = null;
-/** Its port once it listens: a run being prepared (synchronously) reads it, see guardUrlNow. */
-let listening: number | null = null;
-/** Started with omem (main.ts) so a run can be given the address at once; a browser session starts it too. */
+/** Started with omem (main.ts) so the first browser session does not wait for it; a session starts it too. */
 export function startBrowserGuard() {
   if (process.platform === "linux") void guardProxy().catch((e) => console.warn(`[omem] 浏览器的本机地址守卫没能启动：${(e as Error).message}`));
 }
-/** The guard's address if it is running (null before it listens, or off Linux). */
-export const guardUrlNow = () => (listening ? `http://127.0.0.1:${listening}` : null);
 function guardProxy() {
   proxy ??= startProxy({ host: "127.0.0.1", port: 0 }, {
     check: async (d) => (refusedAddress(d) ? { allowed: false, reason: GUARD_REFUSAL } : { allowed: true }),
     needsBody: () => false,
     limits: { connections: 512, hosts: 100_000 },
     unref: true,
-  }).then((p) => {
-    listening = p.port;
-    return p;
   }).catch((e) => {
     proxy = null;
     throw e;
@@ -58,11 +52,10 @@ function guardProxy() {
 export async function stopBrowserGuard() {
   const p = proxy;
   proxy = null;
-  listening = null;
   (await p?.catch(() => null))?.close();
 }
 
-/** The guard proxy's address, for a browser launched with flags (the desktop-control skill's browser.mjs in someone else's run). */
+/** The guard proxy's address, for a browser launched with flags rather than the environment. */
 export async function guardProxyUrl() {
   if (process.platform !== "linux") return null;
   return `http://127.0.0.1:${(await guardProxy()).port}`;

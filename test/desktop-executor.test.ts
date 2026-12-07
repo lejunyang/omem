@@ -20,27 +20,33 @@ import { startServer } from "../src/server/http.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 
-// The host's browser guard listens only on Linux; its address is all a run being prepared reads from it.
-const GUARD = "http://127.0.0.1:9";
-vi.mock("../src/remote/browser-guard.ts", async (original) => ({ ...await original<typeof import("../src/remote/browser-guard.ts")>(), guardUrlNow: () => GUARD }));
-
-it("成员的运行只在宿主上开浏览器时拿到守卫地址；进了沙箱的浏览器开在执行器里，不给这个会误导的地址", () => {
+it("成员的运行只在沙箱里拿到浏览器：没进沙箱的不给浏览器和桌面，也不给守卫地址", () => {
   const app = testApp();
   app.baseUrl = "http://127.0.0.1:1";
   const member = createUser(app, { id: "member-c", name: "小林" }).id;
   ensureAccountHome(app, member);
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
-  const prepare = (p: typeof profile) => prepareRun(app, { actor: { role: "assistant" }, spaceId: personalSpaceId(member), runId: null, userId: member, profile: p });
+  const prepare = (p: typeof profile, userId = member) => prepareRun(app, { actor: { role: "assistant" }, spaceId: personalSpaceId(userId), runId: null, userId, profile: p });
   const plain = prepare(profile);
   const withAccount = { ...profile, ownAccount: localAccount(app, member, profile.id) };
   const boxed = prepare(withAccount);
+  const own = prepare(profile, "owner");
   try {
-    expect(plain.mcp.env?.OMEM_BROWSER_PROFILES).toBeTruthy();
-    expect(plain.mcp.env?.OMEM_BROWSER_PROXY).toBe(GUARD);
-    expect(boxed.mcp.env?.OMEM_BROWSER_PROFILES).toBeTruthy();
+    // Outside a sandbox a member's run is omem's own system user here: Chrome could open anyone's profile.
+    expect(plain.mcp.env).not.toHaveProperty("OMEM_BROWSER_PROFILES");
+    expect(plain.mcp.env).not.toHaveProperty("OMEM_BROWSER_PROXY");
+    expect(plain.mcp.env?.OMEM_DESKTOP_TOOLS).toBe("off");
+    expect(plain.system).toContain("这一轮没进沙箱，omem 不给浏览器和桌面");
+    // In his own sandbox the browser opens in the executor, which mounts his profiles alone.
+    expect(boxed.mcp.env?.OMEM_BROWSER_PROFILES).toBe(join(accountHome(app, member), ".omem", "remote", "profiles"));
     expect(boxed.mcp.env).not.toHaveProperty("OMEM_BROWSER_PROXY");
+    expect(boxed.mcp.env).not.toHaveProperty("OMEM_DESKTOP_TOOLS");
+    expect(boxed.system).not.toContain("omem 不给浏览器和桌面");
+    // The owner's own run on this host keeps his browser.
+    expect(own.mcp.env?.OMEM_BROWSER_PROFILES).toBeTruthy();
+    expect(own.mcp.env).not.toHaveProperty("OMEM_DESKTOP_TOOLS");
   } finally {
-    revokeToolToken(plain.token); revokeToolToken(boxed.token);
+    revokeToolToken(plain.token); revokeToolToken(boxed.token); revokeToolToken(own.token);
     app.db.close(); rmSync(app.home, { recursive: true, force: true });
   }
 });

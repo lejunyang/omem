@@ -5018,7 +5018,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 打开后页面跳到内网的单点登录被代理拒绝 | 运行事件里多一条“出网代理拒绝了 <主机>（规则「…」）”，那次 `aad` 调用的输出在退出码之前多一行 `[omem] 这次调用里浏览器有请求被拒绝：……`；同一主机五分钟内不再重复 | 真实 Linux 上手动走一遍；原因记录和事件读回见 `test/egress-proxy.test.ts` |
 | Agent 对打不开的页面调 `report_command_trouble`（`command: aad`，`kind: sandbox`，`target` 是 `chrome-error://chromewebdata/` 或那个主机） | 回答代理这一轮实际拒绝的主机、规则和该找谁放行，不再说“omem 的沙箱不挡任何地址”；没被拒绝过的公网和远端内网主机答“这一轮的代理没有拒绝过”，运行 omem 的这台机器上的地址答“按现在的规则会拒绝” | `test/command-trouble.test.ts` |
 | 垫片报 `[omem] 连不上 omem：connect EPERM 127.0.0.1:<端口>` 后 Agent 调 `report_command_trouble`（`kind: sandbox`，`target` 是这个地址或命令名） | 回答是 Agent 后端自己的命令沙箱不给联网，为这条命令申请提权后原样重试；成员账号沙箱、不在 omem 沙箱里的运行都一样 | `test/command-trouble.test.ts` |
-| 成员的运行准备环境 | 没进沙箱（浏览器开在宿主上）带 `OMEM_BROWSER_PROXY`；进了沙箱（浏览器开在执行器里）不带 | `test/desktop-executor.test.ts` 守卫地址那一例（各平台） |
+| 成员的运行准备环境 | 没进沙箱：不带 `OMEM_BROWSER_PROFILES` 和 `OMEM_BROWSER_PROXY`，`OMEM_DESKTOP_TOOLS=off`，提示词写“这一轮没进沙箱，omem 不给浏览器和桌面”；在这个环境里跑 `browser.mjs open` 报“这一轮没有浏览器”，用它的令牌登记浏览器返回 403。进了自己的沙箱：资料目录是他账号 HOME 下的 `.omem/remote/profiles`，不带守卫地址。本人的运行照常有浏览器 | `test/desktop-executor.test.ts` 第一例（各平台）、`test/remote-grants.test.ts` 登记那一例 |
 
 ## 整理结果与画像（2026-12-02）
 

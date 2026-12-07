@@ -60,10 +60,11 @@ export async function registerAgentBrowser(app: App, opts: {
       socket.on("message", message).once("close", closed).once("open", () =>
         socket.send(JSON.stringify({ id: 1, method: "Browser.getBrowserCommandLine" })));
     });
-    // Someone else's run: its browser must go through the guard (browser-guard.ts), or it is not shown to them.
+    // Someone else's run opens browsers only in its sandbox's desktop executor (runner.ts), behind the run's own
+    // proxy; one launched any other way is not shown to anyone.
     const guarded = opts.viewer ? opts.userId !== OWNER && launchArgs.includes("--proxy-bypass-list=<-loopback>")
       && launchArgs.some(arg => /^--proxy-server=http:\/\/127\.0\.0\.1:\d+$/.test(arg)) : await launchedGuarded(launchArgs);
-    if (opts.userId !== OWNER && !guarded) throw new HttpError(403, "这个浏览器没有经过 omem 的本机地址守卫启动：用 desktop-control 的 browser.mjs 重新打开（先关掉它）");
+    if (opts.userId !== OWNER && (!opts.viewer || !guarded)) throw new HttpError(403, "替别人跑的运行只能用沙箱执行器里开的浏览器：用 `aad omem-browser open` 重新打开（先关掉它）");
     const { session, added } = await attachAgentPage(app, { ...opts, port, guarded, detach: () => socket.terminate() });
     if (added) {
       sessionId = session.id;
