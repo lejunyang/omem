@@ -48,7 +48,7 @@ Linux 沙箱中的 `aad` 与下面的浏览器脚本共用本轮执行器。照�
 
 浏览器页面通过调试端口接入，命令和桌面窗口相同（`apps` 里 `kind` 是 `browser`，`provider` 是 `browser.cdp`）：
 
-本机受管运行使用宿主给出的资料目录 `OMEM_BROWSER_PROFILES`。下面的 `open` 成功后返回 `sessionId`，本人可以在远程页找到这个标签页。若使用独立的 `aad mcp`，用 `browser_open` 按无窗口方式打开 `profile_dir=$OMEM_BROWSER_PROFILES/<资料名>`，随即执行 `node browser.mjs register <资料名> --page-id <browser_open 返回的 page_id>`。登记过的浏览器在你的会话收起时由 omem 关掉（本人正在远程页看着的，等本人离开后再关）；对话里接着问时它还开着，可以接着用。环境里有 `OMEM_BROWSER_PROXY` 时（替本人以外的人跑的运行），只用 `browser.mjs open` 开浏览器：它带着 omem 的本机地址守卫启动，页面访问不了运行 omem 的这台机器上的地址；用独立的 `aad mcp` 开的不会登记到远程页。
+本机受管运行使用宿主给出的资料目录 `OMEM_BROWSER_PROFILES`。下面的 `open` 成功后返回 `sessionId`，本人可以在远程页找到这个标签页。若使用独立的 `aad mcp`，用 `browser_open` 按无窗口方式打开 `profile_dir=$OMEM_BROWSER_PROFILES/<资料名>`，随即执行 `node browser.mjs register <资料名> --page-id <browser_open 返回的 page_id>`。登记过的浏览器在你的会话收起时由 omem 关掉（本人正在远程页看着的，等本人离开后再关）；对话里接着问时它还开着，可以接着用。环境里有 `OMEM_BROWSER_PROXY` 时（替本人以外的人跑、又没进沙箱的运行），只用 `browser.mjs open` 开浏览器：它带着 omem 的本机地址守卫启动，页面访问不了运行 omem 的这台机器上的地址；用独立的 `aad mcp` 开的不会登记到远程页。沙箱里的运行没有这个变量：浏览器开在执行器里，每个请求都经过这一轮的出网代理；替本人以外的人跑时，内网地址（公司站点和单点登录多半在内网）只有本人在操作规则里放行了才打得开。
 
 用本技能的 `scripts/browser.mjs`（在数据目录 `library/_skills/desktop-control/` 下，数据目录默认 `~/.omem`）开浏览器，不要自己拼 Chrome 命令、也不要每次建临时目录：
 
@@ -70,6 +70,7 @@ node ~/.omem/library/_skills/desktop-control/scripts/browser.mjs close <资料�
 - 默认无界面；要本人看着或接手（验证码、滑块）才加 `--visible`，或者用下面的 `aad assist` 把页面交给本人。
 - `--header` 给某个域名的请求统一加请求头（比如测试环境的泳道头），不用另写转发脚本；只写真正需要的域名，全域加头会让别的站报跨域。
 - 页面想打开本机别的程序（`xxx://` 这类链接，Chrome 会弹“要打开 xdg-open 吗”，弹窗还会挡住页面输入）一律被拦下，在控制台留一行 `[omem] blocked opening another program`。
+- `aad` 返回 `[omem]` 开头、说某个地址不让访问的拒绝（打开时退出码 126，或输出末尾的“这次调用里浏览器有请求被拒绝”）：不要重试，也不要换资料、换浏览器或换路径绕开；把它说的原因和该找谁办原样告诉对方。
 - 本人日常的浏览器资料不要拿来用。
 
 - `AAD_CDP_PORT` 只接受本机回环地址；调试端口有很高权限，专用 profile、不要开给局域网。

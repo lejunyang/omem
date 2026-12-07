@@ -6,7 +6,8 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { catalogProfile } from "../src/agents/catalog.ts";
-import { accountFor, accountHome } from "../src/agents/accounts.ts";
+import { accountFor, accountHome, ensureAccountHome, localAccount } from "../src/agents/accounts.ts";
+import { agentProfileSchema } from "../src/core/config.ts";
 import { credentialHold, registerCredential, setCredentialSharing, startCredentialLogin } from "../src/agents/credentials.ts";
 import { launchRun } from "../src/agents/egress-run.ts";
 import { createRun } from "../src/agents/runs.ts";
@@ -18,6 +19,31 @@ import { revokeToolToken } from "../src/agents/tools.ts";
 import { startServer } from "../src/server/http.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
+
+// The host's browser guard listens only on Linux; its address is all a run being prepared reads from it.
+const GUARD = "http://127.0.0.1:9";
+vi.mock("../src/remote/browser-guard.ts", async (original) => ({ ...await original<typeof import("../src/remote/browser-guard.ts")>(), guardUrlNow: () => GUARD }));
+
+it("成员的运行只在宿主上开浏览器时拿到守卫地址；进了沙箱的浏览器开在执行器里，不给这个会误导的地址", () => {
+  const app = testApp();
+  app.baseUrl = "http://127.0.0.1:1";
+  const member = createUser(app, { id: "member-c", name: "小林" }).id;
+  ensureAccountHome(app, member);
+  const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
+  const prepare = (p: typeof profile) => prepareRun(app, { actor: { role: "assistant" }, spaceId: personalSpaceId(member), runId: null, userId: member, profile: p });
+  const plain = prepare(profile);
+  const withAccount = { ...profile, ownAccount: localAccount(app, member, profile.id) };
+  const boxed = prepare(withAccount);
+  try {
+    expect(plain.mcp.env?.OMEM_BROWSER_PROFILES).toBeTruthy();
+    expect(plain.mcp.env?.OMEM_BROWSER_PROXY).toBe(GUARD);
+    expect(boxed.mcp.env?.OMEM_BROWSER_PROFILES).toBeTruthy();
+    expect(boxed.mcp.env).not.toHaveProperty("OMEM_BROWSER_PROXY");
+  } finally {
+    revokeToolToken(plain.token); revokeToolToken(boxed.token);
+    app.db.close(); rmSync(app.home, { recursive: true, force: true });
+  }
+});
 
 const support = egressSupport();
 it.skipIf(!support.ok)("沙箱经执行器运行 aad，共享本轮辅助进程，Agent 无法连接其监听端口 " + (support.reason ?? ""), async () => {
@@ -156,6 +182,14 @@ const fs = require("node:fs"), path = require("node:path");
     expect(JSON.parse(out)).toEqual({ before: borrower, seesLender: false, watch: [{ host: "borrower.test", methods: null }] });
     expect(readFileSync(join(profileDir(borrower), "marker"), "utf8")).toBe("updated");
     expect(readFileSync(lenderMarker, "utf8")).toBe(lender);
+    // A page on a private address: refused before a browser starts, saying for whom, which rule and who can lift it.
+    const opening = await launchRun(profile, { app, mcp: prep.mcp }, account =>
+      launch("/bin/sh", ["-ec", "exec aad omem-browser open demo --url http://10.0.0.9/"], { cwd, sandbox: account, workspace: prep.workspace, env: prep.mcp.env }));
+    let refusal = "";
+    opening.stderr.on("data", b => refusal += b);
+    opening.stdin.end();
+    expect((await once(opening, "close"))[0], refusal).toBe(126);
+    expect(refusal).toContain("[omem] 这一轮是替member-a运行的：omem 不让成员运行里的浏览器访问内网站点 10.0.0.9（规则「内网地址需要显式放行」）");
   } finally {
     if (token) revokeToolToken(token);
     await server.close(); unregister(); vi.unstubAllEnvs(); app.db.close();

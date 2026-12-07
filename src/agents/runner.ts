@@ -877,8 +877,10 @@ export function prepareRun(
       // A run in someone's own account sandbox sees omem's files only through this folder (sandbox.ts sandboxCommand).
       ...(account && input.runId ? { OMEM_RUN_DIR: join(canonical(app.runsDir), input.runId, "scratch") } : {}),
       ...(browserProfilesRoot ? { OMEM_BROWSER_PROFILES: browserProfilesRoot } : {}),
-      // Someone else's run: the browsers it opens go through the guard that keeps them off this machine (remote/browser-guard.ts).
-      ...(browserProfilesRoot && browserGuard ? { OMEM_BROWSER_PROXY: browserGuard } : {}),
+      // Someone else's run whose browsers open on this host: they go through the guard that keeps them off this
+      // machine (remote/browser-guard.ts). A sandboxed run's browsers open in its desktop executor, behind the
+      // run's own proxy (desktop-worker.ts sets this there); the guard's address would only mislead a check.
+      ...(browserProfilesRoot && browserGuard && !commandSandbox ? { OMEM_BROWSER_PROXY: browserGuard } : {}),
       ...(profile.peer ? { OMEM_PEER_MEMBER: userId } : {}),
       ...(guest || input.boardAccess || input.investigationTools || input.itemTakeoverRead || input.replay ? { OMEM_DESKTOP_TOOLS: "off" } : {}),
     } },

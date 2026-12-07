@@ -10,7 +10,9 @@ import { OWNER } from "../core/users.ts";
 import { runBrowserProfilesRoot } from "./accounts.ts";
 import { clearStaleLocks } from "../remote/profiles.ts";
 import { canonical, under } from "./own-sandbox.ts";
-import { launchRun } from "./egress-run.ts";
+import { launchRun, runDenials } from "./egress-run.ts";
+import { browserRefusalText, refusedBrowserUrl } from "./egress-policy.ts";
+import { addRunEvent } from "./runs.ts";
 import { stop } from "./spawn.ts";
 import { onToolTokenRevoked, type ToolContext } from "./tools.ts";
 import { accountOf, egressRelayPath, type SandboxNetwork } from "./sandbox.ts";
@@ -19,7 +21,8 @@ type Mounts = { home: string; ro: string[]; rw: string[]; file: string; env: Nod
 type Start = (mounts: Mounts, network: SandboxNetwork, args: string[], pointers: { source: string; path: string }[]) => ChildProcessWithoutNullStreams;
 type Call = { cwd: string; args: string[]; desktopPort?: number };
 export type DesktopViewer = { signal: AbortSignal; endpoint(port: number): Promise<string>; assist(args: string[]): ReturnType<typeof spawn> };
-type Session = { ready: Promise<string>; viewer: DesktopViewer; close(): void };
+/** `told`: when each host a call's `[omem]` line named was named, so a page that keeps asking is not named on every call. */
+type Session = { ready: Promise<string>; viewer: DesktopViewer; close(): void; told: Map<string, number> };
 export function desktopViewer(token: string) { return sessions.get(token)?.viewer; }
 const sessions = new Map<string, Session>();
 export function closeDesktopExecutor(token: string) { sessions.get(token)?.close(); }
@@ -159,16 +162,46 @@ function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Sta
         env: { OMEM_TOKEN: token, OMEM_URL: app.baseUrl, PATH: process.env.PATH } });
     }
   };
-  return { ready, viewer, close };
+  return { ready, viewer, close, told: new Map() };
 }
+
+/** The page an aad call opens: `omem-browser open <资料> --url U` (browser.mjs) or `browser-record start --url U`. */
+export function navigationUrl(args: string[]) {
+  if (!(args[0] === "omem-browser" && args[1] === "open") && !(args[0] === "browser-record" && args[1] === "start")) return null;
+  for (let i = 2; i < args.length; i++) {
+    if (args[i] === "--url") return args[i + 1] ?? null;
+    if (args[i]!.startsWith("--url=")) return args[i]!.slice("--url=".length);
+  }
+  return null;
+}
+
+/**
+ * A member's run asks to open a page its executor's proxy is going to refuse: the reason and who can change
+ * it, before Chrome starts, instead of a browser that only shows ERR_TUNNEL_CONNECTION_FAILED.
+ */
+export async function refusedNavigation(ctx: ToolContext, args: string[], resolve?: (host: string) => Promise<string>) {
+  const raw = navigationUrl(args);
+  return raw ? refusedBrowserUrl(ctx, raw, resolve) : null;
+}
+
+const line = (fd: number, text: string) => JSON.stringify([fd, Buffer.from(text).toString("base64")]) + "\n";
 
 export async function runDesktop(ctx: ToolContext, token: string, mounts: Mounts, call: Call, start: Start,
   input: IncomingMessage, output: ServerResponse, signal: AbortSignal) {
+  const refused = await refusedNavigation(ctx, call.args);
+  signal.throwIfAborted();
+  if (refused) {
+    if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "status", { text: "没有打开浏览器：" + refused, desktopRefused: navigationUrl(call.args) });
+    output.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
+    output.end(line(2, "[omem] " + refused + "\n") + JSON.stringify([0, 126]) + "\n");
+    return;
+  }
   let session = sessions.get(token);
   if (!session) { session = openDesktop(ctx, token, mounts, start); sessions.set(token, session); }
   const socketPath = await session.ready;
   signal.throwIfAborted();
   const header = Buffer.from(JSON.stringify({ args: call.args, cwd: call.cwd, port: call.desktopPort })).toString("base64");
+  const started = Date.now();
   const req = request({ socketPath, method: "POST", path: "/", signal, headers: { "x-omem-call": header } });
   const response = once(req, "response");
   req.flushHeaders(); input.pipe(req);
@@ -177,9 +210,26 @@ export async function runDesktop(ctx: ToolContext, token: string, mounts: Mounts
     if (res.statusCode !== 200) throw new Error("桌面执行器拒绝调用");
     output.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
     output.flushHeaders();
+    // Hold the last line back: the exit code comes last, and what the proxy refused meanwhile goes before it.
+    let tail = "";
     for await (const chunk of res) {
-      if (!output.write(chunk)) await once(output, "drain", { signal });
+      tail += chunk;
+      const cut = tail.lastIndexOf("\n", tail.length - 2) + 1;
+      if (!cut) continue;
+      const ready = tail.slice(0, cut);
+      tail = tail.slice(cut);
+      if (!output.write(ready)) await once(output, "drain", { signal });
     }
-    output.end();
+    output.end((tail.startsWith("[0,") ? refusedMeanwhile(ctx, session, started) : "") + tail);
   } finally { input.unpipe(req); req.destroy(); }
+}
+
+/** `[omem]` lines for the hosts the executor's proxy refused during one call (a redirect, a sign-in page, a later navigation). */
+function refusedMeanwhile(ctx: ToolContext, session: Session, since: number) {
+  if (!ctx.runId) return "";
+  const now = Date.now();
+  const fresh = runDenials(ctx.app, ctx.runId, { source: "executor", since })
+    .filter(d => now - (session.told.get(d.host) ?? 0) > 5 * 60_000).slice(0, 3);
+  for (const d of fresh) session.told.set(d.host, now);
+  return fresh.map(d => line(2, "[omem] 这次调用里浏览器有请求被拒绝：" + browserRefusalText(ctx.app, d.member, d.name, d) + "\n")).join("");
 }

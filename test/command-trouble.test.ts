@@ -8,12 +8,12 @@ import { answerAsk, listAsks } from "../src/agents/asks.ts";
 import { commandGateDir, gatePaths } from "../src/agents/command-gate.ts";
 import { flushTroubles } from "../src/agents/run-trouble.ts";
 import { pathAccess, sandboxView } from "../src/agents/sandbox-access.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { addRunEvent, createRun } from "../src/agents/runs.ts";
 import { callTool, issueToolToken, revokeToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
 import { loadPlugins, trustPlugin } from "../src/plugins/registry.ts";
 import { toolCapability } from "../src/auth/tools.ts";
 import { all, run } from "../src/core/db.ts";
-import { createUser } from "../src/core/users.ts";
+import { createUser, updateUser } from "../src/core/users.ts";
 import { startServer } from "../src/server/http.ts";
 import { testApp } from "./helpers.ts";
 
@@ -183,6 +183,43 @@ posixIt("沙箱：没开出网隔离时网络不归 omem 管；开了时按出�
   await answerAsk(app, ask.id, { by: "owner", choice: 0 });
   expect(app.config.security.operationRules.find((r) => r.id === "egress-allow/api.example.test")).toMatchObject({ action: "allow", match: { kind: "http", host: "api.example.test" } });
   expect((await report({ kind: "sandbox", target: "api.example.test", why: "被拒绝" }, isolated)).text).toContain("允许访问 api.example.test");
+});
+
+it("连不上本机的 omem 且报 EPERM：答成后端自己的命令沙箱，申请提权后原样重试", async () => {
+  createUser(app, { id: "ann", name: "成员 A" });
+  const why = "[omem] 连不上 omem：connect EPERM 127.0.0.1:4317";
+  // A member's account sandbox without omem's egress control used to be told "omem 的沙箱不挡任何地址".
+  const profile = { env: {}, ownAccount: { userId: "ann", backend: "codex", home: join(home, "accounts", "ann"), env: {}, hide: [], ro: [] } };
+  const member = { ...toolContextForToken(app, token)!, userId: "ann", commandHomeUser: "ann", commandSandbox: { profile, workspace: { ro: [], rw: [] } } as never };
+  for (const [target, ctx] of [["127.0.0.1:4317", member], ["http://localhost:4317/mcp", undefined], ["lark-cli", member]] as const) {
+    const out = await report({ command: "lark-cli", args: ["im", "+chat-messages-list"], kind: "sandbox", target, why }, ctx);
+    expect(out.isError, out.text).toBe(false);
+    expect(out.text).toContain("Agent 后端自己的命令沙箱");
+    expect(out.text).toContain("申请提权");
+    expect(out.text).toContain("原样重试同一条命令");
+    expect(out.text).not.toMatch(/不挡任何地址|不在 omem 的沙箱里/);
+  }
+  // Refused some other way: not this answer.
+  expect((await report({ command: "lark-cli", kind: "sandbox", target: "127.0.0.1:4317", why: "connect ECONNREFUSED 127.0.0.1:4317" }, member)).text).not.toContain("申请提权");
+});
+
+it("浏览器打不开：按执行器的出网代理这一轮实际拒绝的主机回答，chrome-error:// 对到最近被拒绝的那个", async () => {
+  createUser(app, { id: "ann", name: "小林" });
+  updateUser(app, "owner", { name: "小王" });
+  const ctx = { ...toolContextForToken(app, token)!, userId: "ann", commandHomeUser: "ann", commandSandbox: { profile: { env: {} }, workspace: { ro: [], rw: [] } } as never };
+  addRunEvent(app, runId, "status", { text: "出网代理拒绝了 admin.example.test:443", egressDenied: { reason: "omem 的操作规则「内网地址需要显式放行」不允许 Agent 执行这项操作。",
+    rule: "内网地址需要显式放行", private: true, local: false, host: "admin.example.test:443", name: "admin.example.test", at: Date.now(), member: "ann", source: "executor" } });
+  const aad = (target: string) => report({ command: "aad", args: ["omem-browser", "open", "admin", "--url", "https://admin.example.test/"], kind: "sandbox", target, why: "页面是 ERR_TUNNEL_CONNECTION_FAILED" }, ctx);
+  const page = await aad("chrome-error://chromewebdata/");
+  expect(page.isError, page.text).toBe(false);
+  expect(page.text).toContain("代理最近拒绝的是 admin.example.test");
+  expect(page.text).toContain("这一轮是替小林运行的：omem 不让成员运行里的浏览器访问内网站点 admin.example.test（规则「内网地址需要显式放行」）");
+  expect(page.text).toContain("请小王在 设置 → 安全 → 操作规则 放行 admin.example.test");
+  expect(page.text).not.toContain("不挡任何地址");
+  expect((await aad("https://admin.example.test/console")).text).toContain("代理确实拒绝了 admin.example.test");
+  // Never refused in this run: a public address is not omem's doing; a private one would be refused as it stands.
+  expect((await aad("93.184.215.14")).text).toContain("这一轮的代理没有拒绝过 93.184.215.14");
+  expect((await aad("10.1.2.3")).text).toContain("按现在的规则会拒绝");
 });
 
 it("不在 omem 沙箱里的运行：沙箱报告记成后端自己的沙箱", async () => {
