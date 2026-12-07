@@ -20,8 +20,9 @@ import { personalLibrary, wikiNode } from "./lark-wiki.ts";
 
 /** Data the owner can read through lark-cli. Not: api (raw), auth, config, profile, update, event, apps, doctor. */
 const READ_DOMAINS = new Set(["docs", "drive", "markdown", "sheets", "slides", "base", "task", "mail", "wiki", "im", "minutes", "note", "vc", "calendar", "contact", "mindnotes", "whiteboard", "okr", "approval", "attendance"]);
-/** Where writes may run (lark_write). drive: comments only. */
-const WRITE_DOMAINS = new Set(["sheets", "base", "slides", "markdown", "task", "drive"]);
+/** Where writes may run (lark_write). drive: comments only; whiteboard: boards inside a document named as target. */
+const WRITE_DOMAINS = new Set(["sheets", "base", "slides", "markdown", "task", "drive", "whiteboard"]);
+const WRITABLE = "表格、多维表格、幻灯片、云空间 Markdown 文件、任务、文档里的画板和文档评论";
 /** Flags the tools set themselves or that lark-cli uses to skip a confirmation or switch accounts. */
 const BANNED_FLAGS = ["--as", "--yes", "--profile", "--config"];
 
@@ -93,7 +94,7 @@ export async function larkRead(app: App, args: string[], onNextPage?: (token: st
   const path = commandPath(args);
   const risk = await riskOf(path);
   if (risk === null) throw new HttpError(400, `lark-cli 没有命令 ${path.join(" ")}（或它没有标风险）；用 ["${args[0]}", "--help"] 看可用命令`);
-  if (risk !== "read") throw new HttpError(400, `${path.join(" ")} 是${risk === "write" ? "写操作" : "高风险写操作"}，lark_read 只做读；${path.join(" ") === "wiki +node-copy" ? "完整复制用 lark_doc_copy，可请本人批准" : args[0] === "docs" ? "改文档用 lark_doc_update" : WRITE_DOMAINS.has(args[0]) ? "写入用 lark_write" : "这一类不能以本人身份写"}`);
+  if (risk !== "read") throw new HttpError(400, `${path.join(" ")} 是${risk === "write" ? "写操作" : "高风险写操作"}，lark_read 只做读；${path.join(" ") === "wiki +node-copy" ? "完整复制用 lark_doc_copy，可请本人批准" : args[0] === "docs" ? "改文档用 lark_doc_update" : WRITE_DOMAINS.has(args[0]) ? "写入用 lark_write" : `这一类没有写入工具（lark_write 能写的是${WRITABLE}）`}`);
   const r = await run(app, args, `读取飞书（${path.join(" ")}）`);
   let nextPage: string | undefined;
   const token = r.value?.page_token;
@@ -115,6 +116,7 @@ const PLACE_FLAG = /^--(folder|parent|wiki|space|url|[a-z-]*token)/;
 /** What a lark_write changes, from its link: the file (the owner's own or not), or the owner's tasks. */
 export async function writeTarget(app: App, args: string[], target: string | undefined): Promise<WriteTarget> {
   if (args[0] === "task") return { key: "task", label: "你的飞书任务（创建、修改、指派会通知到相关的人）", personal: false, tokens: [] };
+  if (args[0] === "whiteboard") return boardTarget(app, target);
   if (!target) {
     // A new file in the owner's own Drive root is the owner's, like lark_doc_create without a parent.
     const creates = /create/.test(commandPath(args).at(-1) ?? "");
@@ -142,12 +144,26 @@ export async function writeTarget(app: App, args: string[], target: string | und
   return { key: `${type}:${m[2]}`, label: `${personal ? "你的" : "别人的"}${TYPE_LABELS[type]}${title ? `《${title}》` : ` ${m[2]}`}`, personal, tokens: [m[2]] };
 }
 
+/**
+ * A board (画板) lives inside a document: the document says whose it is and what an approval covers,
+ * and the command must name one of the boards that document holds.
+ */
+async function boardTarget(app: App, target: string | undefined): Promise<WriteTarget> {
+  if (!target || !/\/(docx|wiki)\//.test(target)) throw new HttpError(400, "写画板时 target 填画板所在文档的链接（/docx/ 或 /wiki/）；文档里还没有画板时先用 lark_doc_update 插入画板块");
+  const doc = await writeTarget(app, ["docs"], target);
+  const { fetchForEdit } = await import("./lark-doc-write.ts");
+  const { content } = await fetchForEdit(app, { doc: target });
+  const boards = [...new Set([...content.matchAll(/<whiteboard\b[^>]*?\btoken="([\w-]+)"/g)].map((m) => m[1]))];
+  if (!boards.length) throw new HttpError(400, "这篇文档里没有画板：先用 lark_doc_update 在文档里插入画板块，再用 lark_write 写画板");
+  return { ...doc, label: `${doc.label}里的画板`, tokens: boards };
+}
+
 /** Checks for lark_write before anything else: the domain and lark-cli's label for the command. */
 export async function checkWrite(args: string[]) {
   checkArgs(args);
   const path = commandPath(args);
   if (!WRITE_DOMAINS.has(args[0])) {
-    const where = args[0] === "docs" || args[0] === "wiki" ? "改文档用 lark_doc_update，移动用 lark_doc_move，完整复制用 lark_doc_copy" : args[0] === "im" || args[0] === "mail" ? "消息和邮件不能以本人身份发；机器人发消息用 lark_send" : "这一类不能以本人身份写";
+    const where = args[0] === "docs" || args[0] === "wiki" ? "改文档用 lark_doc_update，移动用 lark_doc_move，完整复制用 lark_doc_copy" : args[0] === "im" || args[0] === "mail" ? "消息和邮件不能以本人身份发；机器人发消息用 lark_send" : `能写的是${WRITABLE}`;
     throw new HttpError(400, `lark_write 不能用 ${args[0]}：${where}`);
   }
   if (args[0] === "drive" && !path.some((p) => /comment/.test(p))) throw new HttpError(400, "云空间只能写评论（drive +add-comment、+resolve-comment 等）；上传、移动、权限不在这里做");

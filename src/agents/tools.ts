@@ -7061,11 +7061,11 @@ def({
 def({
   name: "lark_write",
   description:
-    "以当前飞书个人身份运行一条写入的 lark-cli 命令：表格（sheets）、多维表格（base）、幻灯片（slides）、云空间 Markdown 文件（markdown）、任务（task），以及给文档、表格等加评论或标记解决（drive 的评论命令）。只在本人要求时用。target 填要改的那个文件的链接（命令里必须改的就是它）；新建到本人云空间根目录时可不填。本人自己的文件直接写；别人的文件和任务（会通知到负责人和关注人）先请本人批准，批准按文件复用（换轮、换会话和失败重试不再问），首次可用 approval_targets 一次列出本次要改的全部文件。高风险操作（删除、清空等）、文档正文（用 lark_doc_update）、消息、邮件和日程不能用。写前先用 lark_read 读官方说明和当前内容；写后再读一次核对。",
+    "以当前飞书个人身份运行一条写入的 lark-cli 命令：表格（sheets）、多维表格（base）、幻灯片（slides）、云空间 Markdown 文件（markdown）、任务（task）、文档里的画板（whiteboard），以及给文档、表格等加评论或标记解决（drive 的评论命令）。只在本人要求时用。target 填要改的那个文件的链接（命令里必须改的就是它；写画板时填画板所在文档的链接，命令里的 --whiteboard-token 要是这篇文档里的画板）；新建到本人云空间根目录时可不填。本人自己的文件直接写；别人的文件和任务（会通知到负责人和关注人）先请本人批准，批准按文件复用（换轮、换会话和失败重试不再问），首次可用 approval_targets 一次列出本次要改的全部文件。高风险操作（删除、清空等）、文档正文（用 lark_doc_update）、消息、邮件和日程不能用。写前先用 lark_read 读官方说明和当前内容；写后再读一次核对。",
   write: true,
   schema: z.object({
     command: larkCommand,
-    target: z.string().optional().describe("要改的文件链接（/sheets/、/base/、/slides/、/file/、/wiki/，评论时是那篇文档）；新建到某个文件夹时填文件夹链接"),
+    target: z.string().optional().describe("要改的文件链接（/sheets/、/base/、/slides/、/file/、/wiki/，评论和写画板时是那篇文档）；新建到某个文件夹时填文件夹链接"),
     summary: z.string().min(1).max(500).describe("给本人看的一两句：改什么、为什么，不贴原始参数"),
     approval_targets: z.array(z.string().min(1)).min(1).max(20).optional().describe("首次审批时列出本次要改的全部文件链接，一次批准"),
   }),

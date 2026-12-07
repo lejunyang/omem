@@ -76,7 +76,7 @@ export const FEATURES: Record<string, Feature[]> = {
 };
 
 /** Which Feishu feature a lark-cli command family uses (one the account page can turn off). */
-const LARK_DOMAIN_FEATURES: Record<string, string> = { im: "messages", contact: "messages", docs: "docs", docx: "docs", wiki: "docs", drive: "docs", markdown: "docs", sheets: "sheets", base: "sheets", calendar: "calendar", minutes: "minutes", vc: "minutes" };
+const LARK_DOMAIN_FEATURES: Record<string, string> = { im: "messages", contact: "messages", docs: "docs", docx: "docs", wiki: "docs", drive: "docs", markdown: "docs", whiteboard: "docs", sheets: "sheets", base: "sheets", calendar: "calendar", minutes: "minutes", vc: "minutes" };
 export function larkDomainFeature(args: string[]) {
   if (args[0] === "im" && args.some((arg, i) => arg === "--chat-type=p2p" || (arg === "--chat-type" && args[i + 1] === "p2p"))) return "messages-p2p";
   return LARK_DOMAIN_FEATURES[args[0] ?? ""] ?? null;

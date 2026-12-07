@@ -29,14 +29,22 @@ export function relayTokenOk(backend: string, given: string | undefined) {
   return got.length === want.length && timingSafeEqual(got, want);
 }
 
+/** How long a conversation's request may wait in an API key's minute queue before the turn moves to another AI. */
+export const CONVERSATION_RELAY_WAIT_MS = 90_000;
+
 type RelayActivity = (text: string) => void;
-const clients = new Map<string, { backend: string; activity: RelayActivity }>();
+type RelayClient = { backend: string; activity: RelayActivity; maxWaitMs?: number };
+const clients = new Map<string, RelayClient>();
 export function forgetRelayClientsForTests() { clients.clear(); }
 
-/** Tie relay events to the Agent process, so concurrent runs on one backend do not see each other's waits. */
-export function registerRelayClient(backend: string, activity: RelayActivity) {
+/**
+ * Tie relay events to the Agent process, so concurrent runs on one backend do not see each other's waits.
+ * `maxWaitMs`: the longest one request of this process may wait in the key's minute queue (a conversation
+ * someone is waiting on); a longer wait is refused at once as a rate limit, so the turn moves to another AI.
+ */
+export function registerRelayClient(backend: string, activity: RelayActivity, maxWaitMs?: number) {
   const token = "omem-relay-client-" + randomBytes(32).toString("base64url");
-  clients.set(token, { backend, activity });
+  clients.set(token, { backend, activity, ...(maxWaitMs ? { maxWaitMs } : {}) });
   return { token, close: () => { clients.delete(token); } };
 }
 
@@ -46,7 +54,10 @@ export function restoreRelayClient(backend: string, token: string, activity: Rel
   return () => clients.delete(token);
 }
 
-export function relayActivity(backend: string, token: string | undefined) {
+export function relayClient(backend: string, token: string | undefined) {
   const client = token && clients.get(token);
-  return client && client.backend === backend ? client.activity : undefined;
+  return client && client.backend === backend ? client : undefined;
+}
+export function relayActivity(backend: string, token: string | undefined) {
+  return relayClient(backend, token)?.activity;
 }

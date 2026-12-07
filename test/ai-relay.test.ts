@@ -223,6 +223,35 @@ describe("the API-key relay", () => {
     }
   });
 
+  it("a conversation's request does not wait minutes in the key's queue: it is refused at once as a rate limit", async () => {
+    const { app, call, stats } = await setupLimited({ rpm: 1 });
+    const profile = keyedProfiles(app.config).find((p) => p.id === "codex@ark")!;
+    const chat = vi.fn(), background = vi.fn();
+    const talking = registerRelayClient(profile.id, chat, 30_000);
+    const working = registerRelayClient(profile.id, background);
+    try {
+      setRelayFetchForTests(async () => Response.json({ usage: { input_tokens: 3, output_tokens: 1 } }));
+      const start = Date.now();
+      expect((await call("responses", {}, "codex", working.token)).statusCode).toBe(200);
+      // The minute's one request is spent: the next one would wait about a minute.
+      const refused = await call("responses", {}, "codex", talking.token);
+      expect(refused.statusCode).toBe(429);
+      expect(refused.json().error).toMatchObject({ code: "omem_relay_wait" });
+      expect(chat).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("对话不等"));
+      expect(stats().windows[0]).toMatchObject({ queued: 0 });
+      expect(relayFailure(app, profile, start)).toMatchObject({ kind: "rate-limit" });
+      // A background run on the same key still waits its turn.
+      const queued = call("responses", {}, "codex", working.token);
+      await vi.waitFor(() => expect(stats().windows[0]).toMatchObject({ queued: 1 }));
+      await vi.advanceTimersByTimeAsync(AI_MINUTE);
+      expect((await queued).statusCode).toBe(200);
+      expect(background).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("按 API key 的限额等了"));
+    } finally {
+      talking.close();
+      working.close();
+    }
+  });
+
   it("shares TPM across relay formats and reconciles Chat and Anthropic streaming usage", async () => {
     const { call, stats } = await setupLimited({ tpm: 150 });
     const frames = [

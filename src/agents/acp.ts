@@ -127,6 +127,8 @@ export type AcpOpenOptions = {
   strictSelection?: AgentRequest["strictSelection"];
   /** Max time to wait in the provider queue before failing with kind="queue". 0 = unlimited. */
   queueTimeoutMs?: number;
+  /** Max time one request may wait in an API key's minute queue in omem's relay (a conversation); unset = no limit. */
+  relayWaitMs?: number;
   /**
    * A run's turn that may live on through a restart of omem (agents/hosted.ts): which run and which of
    * its roles or checks. One a host already holds for it is taken back instead of starting a new one.
@@ -231,7 +233,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   const relay = !taken && profile.keyRelay && !opts.probe ? registerRelayClient(profile.id, (text) => {
     touch();
     emit({ type: "status", text });
-  }) : undefined;
+  }, opts.relayWaitMs) : undefined;
   if (hostLaunch && relay) hostLaunch.relayToken = relay.token;
   const overrides = { ...atLaunch, ...opts.mcp?.env, ...opts.env };
   const env = { ...profile.env, ...overrides };
@@ -1107,7 +1109,7 @@ export async function cleanupAcpSession(profile: AgentProfile, sessionId: string
 /** One prompt turn against an ACP agent (Codex/TraeX/Claude Code adapters…). */
 export async function runAcp(profile: AgentProfile, req: AgentRequest & { app?: App }, emit: (e: AgentEvent) => void): Promise<AgentResult> {
   const host = req.hostSlot && req.runId && !req.probe ? { runId: req.runId, slot: req.hostSlot } : undefined;
-  const handle = await openAcp(profile, { app: req.app, runId: req.runId, signal: req.signal, cwd: req.cwd, workspace: req.workspace, ownSandbox: req.ownSandbox, cleanup: req.cleanup, mcp: req.mcp, extraMcp: req.extraMcp, allowWrites: req.allowWrites, modes: req.modes, fullAccess: req.fullAccess, backendFull: req.backendFull, acpWritable: req.acpWritable, env: req.env, resumeSessionId: req.resumeSessionId, system: req.system, probe: req.probe, strictSelection: req.strictSelection, queueTimeoutMs: req.queueTimeoutMs, host }, emit);
+  const handle = await openAcp(profile, { app: req.app, runId: req.runId, signal: req.signal, cwd: req.cwd, workspace: req.workspace, ownSandbox: req.ownSandbox, cleanup: req.cleanup, mcp: req.mcp, extraMcp: req.extraMcp, allowWrites: req.allowWrites, modes: req.modes, fullAccess: req.fullAccess, backendFull: req.backendFull, acpWritable: req.acpWritable, env: req.env, resumeSessionId: req.resumeSessionId, system: req.system, probe: req.probe, strictSelection: req.strictSelection, queueTimeoutMs: req.queueTimeoutMs, relayWaitMs: req.relayWaitMs, host }, emit);
   try {
     if (req.probe) return { text: "", stopReason: "probe", agent: handle.agent, probe: handle.probe };
     if (req.signal?.aborted) throw new Error("CANCELLED");
