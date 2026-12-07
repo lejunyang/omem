@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { boot } from "../src/main.ts";
 import { classifyError } from "../src/core/ai-errors.ts";
 import { keyEnv, setKey, setModelListFetchForTests, useKeyHome } from "../src/core/ai-keys.ts";
-import { registerRelayClient, relayToken, useRelayBase } from "../src/core/ai-relay-addr.ts";
+import { answerRelay, registerRelayClient, relayToken, useRelayBase } from "../src/core/ai-relay-addr.ts";
 import { aiRateLimitStats, AI_MINUTE } from "../src/core/ai-rate-limit.ts";
 import { onKeyModels, relayFailure, relayStats, setRelayFetchForTests, setRelayWaitForTests } from "../src/core/ai-relay.ts";
 import { configSchema, keyedProfiles } from "../src/core/config.ts";
@@ -227,7 +227,7 @@ describe("the API-key relay", () => {
     const { app, call, stats } = await setupLimited({ rpm: 1 });
     const profile = keyedProfiles(app.config).find((p) => p.id === "codex@ark")!;
     const chat = vi.fn(), background = vi.fn();
-    const talking = registerRelayClient(profile.id, chat, 30_000);
+    const talking = registerRelayClient(profile.id, chat, { maxWaitMs: () => 30_000 });
     const working = registerRelayClient(profile.id, background);
     try {
       setRelayFetchForTests(async () => Response.json({ usage: { input_tokens: 3, output_tokens: 1 } }));
@@ -248,6 +248,36 @@ describe("the API-key relay", () => {
       expect(background).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("按 API key 的限额等了"));
     } finally {
       talking.close();
+      working.close();
+    }
+  });
+
+  it("puts an answer ahead of background work in the key's queue; the same process's background turn neither goes ahead nor is refused", async () => {
+    const { app, call, stats } = await setupLimited({ rpm: 1 });
+    const profile = keyedProfiles(app.config).find((p) => p.id === "codex@ark")!;
+    // One conversation process: a wake-up turn first, then the owner's answer.
+    let answering = false;
+    const conversation = registerRelayClient(profile.id, vi.fn(), answerRelay(() => answering));
+    const working = registerRelayClient(profile.id, vi.fn());
+    const sent: string[] = [];
+    try {
+      setRelayFetchForTests(async (_url, init) => {
+        sent.push(JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)).input);
+        return Response.json({ usage: { input_tokens: 3, output_tokens: 1 } });
+      });
+      expect((await call("responses", { input: "first" }, "codex", working.token)).statusCode).toBe(200);
+      const background = call("responses", { input: "background" }, "codex", working.token);
+      await vi.waitFor(() => expect(stats().windows[0]).toMatchObject({ queued: 1 }));
+      const wake = call("responses", { input: "wake" }, "codex", conversation.token);
+      await vi.waitFor(() => expect(stats().windows[0]).toMatchObject({ queued: 2 }));
+      answering = true;
+      const answer = call("responses", { input: "answer" }, "codex", conversation.token);
+      await vi.waitFor(() => expect(stats().windows[0]).toMatchObject({ queued: 3 }));
+      for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(AI_MINUTE);
+      expect((await Promise.all([answer, background, wake])).map((r) => r.statusCode)).toEqual([200, 200, 200]);
+      expect(sent).toEqual(["first", "answer", "background", "wake"]);
+    } finally {
+      conversation.close();
       working.close();
     }
   });

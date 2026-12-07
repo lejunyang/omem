@@ -67,6 +67,13 @@ export type Inbound = Partial<ThreadAddress> & {
   /** Said for the owner by an ask (a clicked suggestion, a delivered answer): not itself an answer. */
   fromAsk?: boolean;
   /**
+   * Someone waits on the turn this message starts (runs.ts: it takes its person's conversation slot, and
+   * its model calls go first). Left out: yes for what a person said or did (the owner, a member, a colleague
+   * asking the bot, a clicked suggestion), no for a line someone else wrote (`speaker`: a watched group,
+   * a rule, a 持续跟进 signal).
+   */
+  answer?: boolean;
+  /**
    * Nobody waits on this turn in its channel (a Feishu message action handed it over from a web page):
    * the turn posts its own answer into the thread (deliverToThread), quoting `externalMessageId`.
    */
@@ -244,14 +251,17 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
   const mergeMs = inb.mergeMs ?? (inb.conversationId || !inb.channel || inb.channel === "web" || inb.channel === "cli" ? 0 : app.config.sessions.mergeMs);
   const trigger = { via: "chat" as const, by: inb.asker ? larkBy(inb.askerId ?? null, inb.asker) : inb.speaker ? larkBy(null, inb.speaker) : userBy(app, userId), where: thread.channel === "web" ? "网页" : thread.title || thread.channel };
   const messages = [{ id: messageId, text, meta }];
-  const opts = { userId, trigger, mergeMs, fixedWindow: inb.fixedWindow };
-  if (!inb.speaker && !inb.fromAsk && !inb.meta && !freshTask && !turnAi && !pairDouble && thread.channel !== "listen" && (!inb.asker || inb.larkSenderId || inb.askerId)) {
+  const opts = { userId, trigger, mergeMs, fixedWindow: inb.fixedWindow, answer: inb.answer ?? !inb.speaker };
+  // A message that names an AI is a turn of its own on that AI: the front desk takes it only while the
+  // turn under way is one nobody waits on, and it carries the AI to the turn it queues.
+  if (!inb.speaker && !inb.fromAsk && !inb.meta && (!freshTask || turnAi) && !pairDouble && thread.channel !== "listen" && (!inb.asker || inb.larkSenderId || inb.askerId)) {
     const { frontWork } = await import("./front-desk.ts");
-    const work = frontWork(app, thread, inb, messagePerson(messages));
+    const work = frontWork(app, thread, inb, messagePerson(messages), !!turnAi);
     if (work.length) {
       const over = overDailyLimit(app, thread.channel);
       if (over) return { thread, messageId, runId: null, merged: false, reply: over, started };
-      const front = queueTurn(app, thread, messages, { ...opts, workingRunIds: work.map(r => r.id) });
+      const front = queueTurn(app, thread, messages, { ...opts, workingRunIds: work.map(r => r.id),
+        ...(turnAi ? { input: { turnAi, ...(commandNotes?.length ? { commandNotes } : {}) } } : {}) });
       return { thread, messageId, runId: front!.runId, merged: false, reply: null, started };
     }
   }
@@ -280,14 +290,19 @@ export function workingTurn(app: App, conversationId: string) {
   return work && !stopRequested(work.id) && !work.output.replacedBy ? work : undefined;
 }
 
-/** Queue already saved messages. Front handoffs reuse this without going through commands or intake again. */
+/**
+ * Queue already saved messages. Front handoffs reuse this without going through commands or intake again.
+ * `answer`: someone waits on these messages (runs.ts isAnswer); a waiting turn they join becomes an answer too.
+ */
 export function queueTurn(app: App, thread: Thread, messages: Pick<ThreadMessage, "id" | "text" | "meta">[], opts: {
   userId: string; trigger: Run["trigger"]; mergeMs?: number; fixedWindow?: boolean; input?: Record<string, unknown>;
-  workingRunIds?: string[]; checkLimit?: boolean; handedFromFront?: boolean;
+  workingRunIds?: string[]; checkLimit?: boolean; handedFromFront?: boolean; answer?: boolean;
 }) {
   const { userId, trigger, mergeMs = 0, input = {}, workingRunIds } = opts;
   const workingRunId = workingRunIds?.[0];
   const kind = workingRunId ? "front" : "ask";
+  // A front run is always an answer (runs.ts); an ask says so in its input.
+  const answer = opts.answer && kind === "ask" ? { answer: true } : {};
   const lane = workingRunId ? frontLane(thread.id) : thread.id;
   const notBefore = new Date(Date.now() + mergeMs).toISOString();
   const title = (prefix: string) => truncate(prefix + messages.map(m => m.text.replace(/\s+/g, " ")).join(" / "), RUN_TITLE_MAX);
@@ -304,13 +319,15 @@ export function queueTurn(app: App, thread: Thread, messages: Pick<ThreadMessage
   const compatibleTransfer = !input.passedOn && !waiting?.input.passedOn;
   if (waiting && (workingRunId ? waitingUser === userId && waiting.input.frontPerson === messagePerson(messages)
     && JSON.stringify(waiting.input.workingRunIds ?? [waiting.input.workingRunId]) === JSON.stringify(workingRunIds)
+    && JSON.stringify(waiting.input.turnAi ?? null) === JSON.stringify(input.turnAi ?? null)
     : !input.turnAi && !waiting.input.turnAi && !waiting.input.itemStepApproval && !waiting.input.aiLoginWait
       && !(fromFront && (waiting.input.handoff || waiting.input.coordinate || waiting.input.wake)) && compatibleTransfer
       && mayJoinTurn(app, waitingUser, userId, messages, waiting.input.messageIds ?? [waiting.input.messageId]))) {
     const due = opts.fixedWindow && one<{ not_before: string | null }>(app.db, "select not_before from runs where id = ?", waiting.id);
     const advance = due ? due.not_before !== null && due.not_before > notBefore : mergeMs > 0;
     const previous = (waiting.input.messageIds as string[] | undefined) ?? (typeof waiting.input.messageId === "string" ? [waiting.input.messageId] : []);
-    if (updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: [...new Set([...previous, ...ids])],
+    // A person's words joining a waiting wake-up or signal turn: someone waits on that turn now (runs.ts).
+    if (updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: [...new Set([...previous, ...ids])], ...answer,
       ...(input.fromAsk ? { fromAsk: true } : {}), ...(input.postAnswer ? { postAnswer: true } : {}), ...(input.recoverReply ? { recoverReply: true } : {}) },
       notBefore: advance ? notBefore : undefined, title: title(waiting.title + " / ") })) {
       bind(waiting.id);
@@ -321,7 +338,7 @@ export function queueTurn(app: App, thread: Thread, messages: Pick<ThreadMessage
   if (opts.checkLimit && overDailyLimit(app, thread.channel)) return null;
   const queued = createRun(app, {
     kind, lane, userId, trigger, spaceId: turnSpaceFor(app, userId, thread.spaceId), title: title(""),
-    input: { conversationId: thread.id, messageIds: ids, ...(userId === OWNER ? {} : { userId }),
+    input: { conversationId: thread.id, messageIds: ids, ...(userId === OWNER ? {} : { userId }), ...answer,
       ...(workingRunId ? { workingRunId, workingRunIds, frontPerson: messagePerson(messages) } : thread.settings.situation && thread.settings.itemId ? { itemId: thread.settings.itemId } : {}), ...input },
     notBefore: mergeMs ? notBefore : null,
   });

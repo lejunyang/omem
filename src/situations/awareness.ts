@@ -86,7 +86,7 @@ export async function relayOwnerMoves(app: App, i: SituationInstance) {
     }));
     relevant.push(...results.filter((x): x is Move => x !== null));
   }
-  if (relevant.length && await deliverSituation(app, i, c, `本人在别处说（按现状判断是否需要行动）：\n${relevant.map(m => `- ${m.at} ${m.where}（${m.key}）：${m.text}`).join("\n")}`)) touchSituation(app, i);
+  if (relevant.length && await deliverSituation(app, i, c, `本人在别处说（按现状判断是否需要行动）：\n${relevant.map(m => `- ${m.at} ${m.where}（${m.key}）：${m.text}`).join("\n")}`, { situationOwnerMoves: true })) touchSituation(app, i);
   for (const m of moves) run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", i.id, m.key, i.id, now());
   return relevant.length;
 }
