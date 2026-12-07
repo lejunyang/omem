@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-07
 ---
 
+## 2026-12-07：成员的短期命令凭据仅在执行时供给
+
+受信任的凭据插件可用 `memberCommandEnv` 给已登记的命令供给持有人当前的登录变量。宿主仅在放行后调用，值只交给命令子进程；回调失败就不执行。
+
+## 2026-12-07：登录续跑后原命令仍报未认证时停止
+
+凭据就绪只给同一请求一次自动续跑。回执并进原回合也算一次，取消的运行不再唤醒。已结束的历史运行可用 `omem run <id> --cancel-login-wait` 单独撤销等待。
+
 ## 2026-12-07：团队协作第 3b 期，共同的线、跟进人、按人分发
 
 - **表**：`item_people(item_id, user_id, role, focus, added_by, added_at, muted, part, part_at, part_run, updated_at)`，一人一行；`line_joins`（谁的哪件、`hung` / `moved` / `linked`、原来的空间和上层、依据、`undone_at`）。两张都随 `pull` 同步（`pull-data.ts`）。取舍新增一种 `line-join`（目标“线:事项”）。

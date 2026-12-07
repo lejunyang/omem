@@ -386,6 +386,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       p.connectors.push(registerAgentLogin(manifest.id, def, () => pluginSettings(app, manifest.id, manifest.settings, OWNER)));
       p.logins.push(`${def.backend}:${def.id}`);
     },
+    supportsMemberCommandEnv: true,
     credential(def) {
       if (!manifest.permissions.credential) throw new Error(`插件 ${manifest.id} 没有声明 permissions.credential`);
       credentials.push(def);
