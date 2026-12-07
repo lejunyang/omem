@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-08
 ---
 
+## 2026-12-08：经中间设备转发的上传不再报“不是 multipart”
+
+- **起因**：本机连不到的设备经另一台设备转发（`via`）时，中间设备的 `/api/peers/:id/*` 把所有请求体按 JSON 重编码、固定成 `application/json`，所以 `omem peer open` 打开这类设备的网页后，上传附件、上传材料都报 “the request is not multipart”。
+- **现在**：这条路由放进单独的作用域，去掉 multipart 的默认解析，其余类型按原始字节读完（上限是附件的 50MB 加 1MB 表单余量，超了 413），连同原来的 `content-type`（含 boundary）交给 `peerFetch`。JSON 和 `text/plain` 仍解析后按 JSON 发、没有请求体的 POST 仍发 `{}`，和原来一样。中间设备要更新到这一版才生效。
+- **测试**：`test/peers.test.ts` 的 “uploads through a middle node”：两跳和经 `omem peer open` 三跳上传附件，文件逐字节不变；JSON 请求照旧。
+
 ## 2026-12-08：Agent 说登录过期时先让插件查一次；后端在两轮之间自己跑的命令不叫人登录
 
 - **先查再标过期**：`credential-report.ts` 在插件的 `outcome` 没意见、Agent 报告没登录或登录过期时，先跑插件的 `check`。起因：一个工具自己缓存的令牌失效，Agent 报成账号登录过期，omem 把本人有效的登录标成过期、发了“登录过期了”的卡片。检查说有效时不标、不发、不记进学到的失败。
