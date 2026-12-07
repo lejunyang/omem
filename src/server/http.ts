@@ -48,7 +48,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import { applyCodeRun, codeApplyTargets, codeDiffView, codeFolders, codeRunsAt, codeRepos, createBranchReview, discardCodeRun } from "../agents/code.ts";
 import { attachPluginStreams, registerHookRoutes, registerPluginRoutes } from "../plugins/http.ts";
-import { IDE_BASE, IdeNotReady, attachIdeUpgrade, ensureIdeWeb, ideCli, ideFolder, newIdeSession, proxyIde, stopIdeWeb } from "./ide-web.ts";
+import { IDE_BASE, IdeNotReady, attachIdeUpgrade, ensureIdeWeb, ideCli, ideFolder, newIdeSession, proxyIde, detachIdeWeb } from "./ide-web.ts";
 import { attachRemoteUpgrade, closeRemote, registerRemoteRoutes } from "../remote/http.ts";
 import { attachPreviewUpgrade, registerPreviewRoutes } from "./preview-http.ts";
 import { checkProviderEdit, configureTarget, decideProviderWrite, externalView, providerState, syncTarget, targetInput, targetsOf } from "../items/providers.ts";
@@ -2505,7 +2505,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (hops > 3) return void socket.end("HTTP/1.1 508 Loop Detected\r\n\r\n");
     tunnelUpgrade(app, decodeURIComponent(m[1]), m[2], req, socket, head, hops + 1);
   });
-  server.addHook("onClose", async () => stopIdeWeb());
+  // serve-web outlives omem (ide-process.ts): windows open on it reconnect after a restart. `omem service stop` stops it.
+  server.addHook("onClose", async () => detachIdeWeb());
   server.addHook("onClose", async () => closeAcpServing());
   // The delegations an editor opened on `folder` belongs to (the VS Code extension, docs/v2/ide.md).
   server.get("/api/code-runs/at", async (req) => {
