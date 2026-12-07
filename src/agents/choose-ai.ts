@@ -10,7 +10,7 @@ import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { decide, decisionReady, describeDecision } from "../core/decision.ts";
 import { truncate } from "../core/util.ts";
 import { choosableProfiles, downReason, excluded, excludedReason, limitOf, perDayOf, usedOf, usedToday } from "./capacity.ts";
-import { probeFor } from "./probe.ts";
+import { effortsFor, fitEffort, probeFor } from "./probe.ts";
 import { isAiMember, memberAccountPlan, selectedMemberAccount } from "./accounts.ts";
 import { memberAi } from "./member-ai.ts";
 import { jsonIn } from "./oneshot.ts";
@@ -126,7 +126,11 @@ export function candidateProfiles(app: App, left?: string[], userId?: string): (
     }
     // An empty model or effort in the settings means the backend's own (not a model named "").
     const model = c.model || undefined;
-    const out = { ...p, model: model ?? p.model, effort: c.effort || (model && model !== p.model ? undefined : p.effort), when: candidateWhen(candidates, c) };
+    const wanted = c.effort || (model && model !== p.model ? undefined : p.effort);
+    // Shown and recorded as it will run: a level the model lacks becomes the nearest it has (acp.ts does the same at launch).
+    const probe = wanted ? probeFor(app, p) : null;
+    const effort = probe && !probe.error ? fitEffort(wanted, effortsFor(probe, model ?? p.model)) : wanted;
+    const out = { ...p, model: model ?? p.model, effort, when: candidateWhen(candidates, c) };
     const plan = userId ? memberAccountPlan(app, userId, out) : null;
     const reason = plan && plan.kind !== "ready" ? plan.reason : excludedReason(app, plan?.profile ?? out);
     if (!reason) return [out];

@@ -220,6 +220,13 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   // runs on them even while its catalog lists neither. A level the backend is known not to have for the model is left out.
   // An empty list for the model, from a catalog that predates it, is no answer: the level goes in at launch.
   const listed = probes && known && !known.error ? probes.effortsFor(known, profile.model) : null;
+  // A level the model does not have (a group set to medium, a model with none / low / high / max) would leave
+  // the backend on its own default: the nearest level it has instead, stronger first. Not when it was named.
+  const fitted = listed && !opts.strictSelection?.effort ? probes!.fitEffort(profile.effort, listed) : profile.effort;
+  if (fitted !== profile.effort) {
+    emitSetup({ type: "status", text: `${modelDisplayName(profile.model) || "这个模型"} 没有思考强度 ${profile.effort}，改用 ${fitted}` });
+    profile = { ...profile, effort: fitted };
+  }
   const levelKnown = !profile.effort || !listed || listed.includes(profile.effort) || (!listed.length && !!entryForProfile(profile)?.launchConfig?.effort);
   // A key's model settings (Codex's context window in its CODEX_CONFIG) are the base the launch config adds to.
   const atLaunch = opts.probe ? {} : launchConfigEnv({ ...profile, env: { ...profile.env, ...keyedModelEnv(profile) } }, { model: profile.model, effort: levelKnown ? profile.effort : null });

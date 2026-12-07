@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createThread, findThread } from "../src/agents/threads.ts";
 import { normalizeModel, resolveModelOption, resolveRoleProfile } from "../src/agents/models.ts";
-import { saveProbe } from "../src/agents/probe.ts";
+import { fitEffort, saveProbe } from "../src/agents/probe.ts";
 import { run } from "../src/core/db.ts";
 import { linkIdentity } from "../src/core/users.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
@@ -29,6 +29,18 @@ describe("model name normalization", () => {
     expect(resolveRoleProfile(app, base, "wiki")).toMatchObject({ model: "gpt-6.1-sol", effort: "low" });
     expect(resolveRoleProfile(app, base, "assistant")).toBe(base);
     expect(resolveRoleProfile(app, { ...base, id: "other" }, "wiki")).toMatchObject({ model: "gpt-fast" });
+  });
+});
+
+describe("thinking level a model lacks", () => {
+  it("takes the next stronger level the model has, else the strongest below; leaves unknown names and empty lists alone", () => {
+    expect(fitEffort("medium", ["none", "low", "high", "max"])).toBe("high");
+    expect(fitEffort("high", ["none", "low", "high", "max"])).toBe("high");
+    expect(fitEffort("xhigh", ["minimal", "low", "medium", "high"])).toBe("high");
+    expect(fitEffort("minimal", ["none", "low", "high"])).toBe("low");
+    expect(fitEffort("medium", [])).toBe("medium");
+    expect(fitEffort("turbo", ["low", "high"])).toBe("turbo");
+    expect(fitEffort(undefined, ["low", "high"])).toBeUndefined();
   });
 });
 

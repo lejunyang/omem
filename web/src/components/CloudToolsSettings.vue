@@ -111,6 +111,46 @@ async function revoke() {
   await load();
 }
 const off = computed(() => !status.value?.enabled);
+
+// Members' 豆包云端 AI authorization (agents/doubao-members.ts): who can run on Doubao, and a one-time ask.
+type DoubaoMember = { userId: string; name: string; connected: boolean; authorized: boolean; askedAt: string | null };
+const members = ref<DoubaoMember[] | null>(null);
+const hasDoubao = computed(() => profiles.value.some((p) => p.transport === "doubao"));
+async function loadMembers() {
+  try {
+    members.value = (await get<{ members: DoubaoMember[] }>("/api/cloud-tools/members")).members;
+  } catch { members.value = null; }
+}
+onMounted(() => {
+  if (!local.value && hasDoubao.value) void loadMembers();
+});
+const WEEK = 7 * 86400_000;
+const askable = computed(() => (members.value ?? []).filter((m) => !m.authorized && m.connected && !(m.askedAt && Date.now() - Date.parse(m.askedAt) < WEEK)));
+const memberHint = computed(() => {
+  const list = members.value ?? [];
+  const yes = list.filter((m) => m.authorized).length;
+  const noLogin = list.filter((m) => !m.authorized && !m.connected).length;
+  const recent = list.filter((m) => !m.authorized && m.connected).length - askable.value.length;
+  return [`${yes}/${list.length} 人授权了豆包云端 AI`, noLogin && `${noLogin} 人还没用飞书登录`, recent > 0 && `${recent} 人一周内问过`].filter(Boolean).join(" · ");
+});
+const asking = ref(false);
+async function askMembers() {
+  const names = askable.value.map((m) => m.name);
+  if (!(await confirmDialog(`请 ${names.length} 位成员授权豆包云端 AI？`, {
+    message: `机器人会私聊他们一张通知：授权链接，以及授权后在账号页点一次探测并确认。一周内不会再问同一个人。\n\n${names.slice(0, 30).join("、")}${names.length > 30 ? ` 等 ${names.length} 人` : ""}`,
+    okText: "发给他们",
+  }))) return;
+  asking.value = true;
+  try {
+    const r = await post<{ asked: string[]; skipped: { name: string; reason: string }[] }>("/api/cloud-tools/members/ask", { userIds: askable.value.map((m) => m.userId) });
+    toast(r.asked.length ? `已发给 ${r.asked.length} 人` : "没有发出去：" + (r.skipped[0]?.reason ?? "都不用问"), r.asked.length ? "ok" : "error");
+  } catch (e) {
+    toast((e as Error).message, "error");
+  } finally {
+    asking.value = false;
+    await loadMembers();
+  }
+}
 </script>
 
 <template>
@@ -154,6 +194,9 @@ const off = computed(() => !status.value?.enabled);
           <span v-else-if="p.reason && status.backends.includes(p.backend) && status.enabled" class="ct-reason" :title="p.reason">现在用不了：{{ p.reason }}</span>
         </div>
       </div>
+      <SetRow v-if="hasDoubao && members" label="成员的豆包授权" :hint="memberHint">
+        <button class="btn ghost sm" :disabled="!askable.length || asking" :title="askable.length ? '机器人私聊他们一张授权通知' : '没有要问的人'" @click="askMembers">{{ asking ? "发送中…" : askable.length ? `请 ${askable.length} 人授权` : "不用问" }}</button>
+      </SetRow>
       <SetRow label="允许的工具" hint="L1 只能调这几个（研究交结果的工具只在研究的阶段里可用）；L2 起调本轮角色的全部工具" block :off="off">
         <UiSelect :model-value="status.tools" multiple size="sm" width="100%" aria-label="允许云端后端调的工具" :options="toolOptions(status)" @change="(v) => (v as string[]).length ? save({ tools: v as string[] }, '已保存允许的工具') : toast('至少留一个工具；不想给就关掉总开关', 'error')" />
       </SetRow>

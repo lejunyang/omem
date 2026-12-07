@@ -296,14 +296,15 @@ registerCloudCapability((app, profile, userId) => {
 export function cloudFailure(app: App, p: AgentProfile, userId: string, runId: string, reason: string) {
   const r = lastProbe(app, p.id, userId, true);
   if (!r || r.lastFailureRun === runId || r.level === 0) return;
+  // The identity the probe saw is a short-lived sample (a two-hour token): each turn brings its own, so
+  // only failing turns lower the level, never the sample's age.
   const failures = r.failures + 1;
-  const expired = r.level >= 2 && r.identity?.expiresAt && Date.parse(r.identity.expiresAt) <= Date.now();
-  const down = failures >= 3 || expired;
+  const down = failures >= 3;
   const result: Probe = { ...r, failures: down ? 0 : failures, lastFailureRun: runId, failureReason: reason,
-    level: down ? (expired ? 1 : r.level - 1) as Probe["level"] : r.level };
+    level: down ? r.level - 1 as Probe["level"] : r.level };
   save(app, p.id, result, true);
   if (lastProbe(app, p.id, userId)?.id === r.id) save(app, p.id, result);
-  if (down) notify(app, { userId, title: "豆包云端能力已降级", body: `${p.name ?? p.id} 已降到 L${result.level}：${reason}`, urgency: "normal" });
+  if (down) notify(app, { userId, title: "豆包云端能力已降级", body: `${p.name ?? p.id} 连续三轮失败，已降到 L${result.level}：${reason}。查清原因后在 设置 → 安全 → 云端后端调工具 重新探测并确认`, urgency: "normal" });
 }
 export function cloudIdentityRenewed(app: App, p: AgentProfile, who: BearerIdentity) {
   const r = lastProbe(app, p.id, who.userId, true);
@@ -319,40 +320,4 @@ export function cloudTurnSucceeded(app: App, p: AgentProfile, userId: string) {
   const result = { ...r, failures: 0, failureReason: null };
   save(app, p.id, result, true);
   if (lastProbe(app, p.id, userId)?.id === r.id) save(app, p.id, result);
-}
-
-/** Bounded indexed prefix query; cloud probes are small device-local configuration records. */
-export async function reprobeCloudDue(app: App, at = Date.now(), execute?: typeof runBackend) {
-  if (!app.config.agents.cloudTools.enabled) return;
-  const cursor = one<{ value: string }>(app.db, "select value from kv where key='cloud-tools:reprobe-cursor'")?.value ?? "cloud-tools:active:";
-  const rows = all<{ key: string; value: string }>(app.db, "select key,value from kv where key>? and key<? order by key limit 200", cursor, "cloud-tools:active;");
-  run(app.db, "insert into kv(key,value) values('cloud-tools:reprobe-cursor',?) on conflict(key) do update set value=excluded.value",
-    rows.length === 200 ? rows.at(-1)!.key : "cloud-tools:active:");
-  for (const row of rows) {
-    const previous: Probe = JSON.parse(row.value);
-    const expired = previous.level >= 2 && previous.identity?.expiresAt && Date.parse(previous.identity.expiresAt) <= at;
-    if (!expired && at - Date.parse(previous.at) < 7 * 86400_000) continue;
-    const backendId = JSON.parse(row.key.slice("cloud-tools:active:".length))[0] as string;
-    const backend = allProfiles(app.config).find(p => p.id === backendId);
-    if (!backend || !app.config.agents.cloudTools.backends.includes(backend.id) || !activeUser(findUser(app, previous.userId)) || !doubaoTokenSource(app, previous.userId, backend)) continue;
-    const result = await probeCloud(app, backend.id, execute, previous.userId);
-    // Live turns may renew identity, count failures or downgrade while the probe awaits callbacks.
-    const current = lastProbe(app, backend.id, previous.userId, true);
-    if (JSON.stringify(current) !== JSON.stringify(previous)) continue;
-    if (!result.mode || result.identitySources.length && (!result.environment || !result.identity) ||
-      previous.level === 3 && result.level >= 2 && app.config.agents.cloudTools.git && !result.git?.ok) {
-      notify(app, { userId: previous.userId, title: "豆包云端重探未完成",
-        body: `${backend.name ?? backend.id} 这次重探没跑成，保留已确认的 L${previous.level}，下一小时重试。${result.reason}`, urgency: "normal" });
-      continue;
-    }
-    const changed = result.level !== previous.level || result.identity?.authenticator !== previous.identity?.authenticator || result.identity?.userId !== previous.identity?.userId ||
-      result.fingerprint !== previous.fingerprint || result.url !== previous.url || JSON.stringify(result.environment) !== JSON.stringify(previous.environment);
-    if (!changed) {
-      const active = { ...result, id: previous.id, confirmed: true, failures: previous.failures,
-        failureReason: previous.failureReason, lastFailureRun: previous.lastFailureRun };
-      save(app, backend.id, active, true); save(app, backend.id, active);
-    } else save(app, backend.id, { ...previous, at: result.at }, true);
-    if (changed) notify(app, { userId: previous.userId, title: "豆包云端重探结果变化",
-      body: `${backend.name ?? backend.id} 本次探测为 L${result.level}，结果待确认，当前仍使用已确认的 L${previous.level}。请确认这次探测后切换。${result.reason}`, urgency: "normal" });
-  }
 }
