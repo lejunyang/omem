@@ -35,7 +35,34 @@ export const COMMAND_IDLE_UNMEASURED_MS = 30 * 60_000;
 /** How often the processes of a silent command are looked at. */
 let commandLookMs = 60_000;
 export function setCommandLookForTests(ms: number) { const before = commandLookMs; commandLookMs = ms; return before; }
-const AGENT_NOTICE = /^\s*(?:Skill descriptions were shortened|Disable unused skills or plugins|Warning: (?:Model metadata for\b|Under-development features enabled))/i;
+const AGENT_NOTICE = /^(?:Skill descriptions were shortened|Disable unused skills or plugins|Warning: (?:Model metadata for\b|Under-development features enabled))/i;
+/**
+ * Before the model's first output in a turn (or while the session starts), any "Warning:" / "Config warning:"
+ * line is the CLI starting up: settings it ignores, a plugin source it could not update, a repository it cannot reach.
+ */
+const STARTUP_NOTICE = /^(?:Config warning|Warning):/i;
+/**
+ * The notice paragraphs a message chunk starts with (a notice line, the indented lines under it, the blank lines
+ * after), and the text after them: an agent may send its first real sentence in the same chunk.
+ */
+export function splitNotices(chunk: string, starting: boolean): { notices: string[]; rest: string } {
+  const lines = chunk.split("\n");
+  const notices: string[] = [];
+  let i = 0;
+  for (;;) {
+    let j = i;
+    while (j < lines.length && !lines[j]!.trim()) j++;
+    const head = lines[j]?.trim();
+    if (!head || !(AGENT_NOTICE.test(head) || (starting && STARTUP_NOTICE.test(head)))) break;
+    const notice = [head];
+    for (j++; j < lines.length && /^\s+\S/.test(lines[j]!); j++) notice.push(lines[j]!.trim());
+    notices.push(notice.join("\n"));
+    i = j;
+  }
+  if (!notices.length) return { notices, rest: chunk };
+  while (i < lines.length && !lines[i]!.trim()) i++;
+  return { notices, rest: lines.slice(i).join("\n") };
+}
 /**
  * Codex hands a provider's error back as the turn's last message instead of failing it: "exceeded
  * retry limit, last status: 429 Too Many Requests", "unexpected status 403 Forbidden: …", "We're
@@ -404,21 +431,20 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           case "agent_message_chunk":
             inTool = null;
             if (update.content.type === "text") {
-              // CLI housekeeping notices (traex: "Skill descriptions were shortened…") are not the answer.
-              if (AGENT_NOTICE.test(update.content.text)) {
-                emit({ type: "status", text: update.content.text.trim().slice(0, 200) });
-                break;
-              }
+              // CLI notices (traex: "Skill descriptions were shortened…", "Config warning: … is ignored") are not the answer.
+              const { notices, rest: chunk } = splitNotices(update.content.text, !gotOutput);
+              for (const notice of notices) emit({ type: "status", text: notice.slice(0, 500) });
+              if (notices.length && !chunk.trim()) break;
               gotOutput = true;
-              text += update.content.text;
-              segments[segments.length - 1] += update.content.text;
-              if (!STREAM_QUOTA_NOTICE.test(update.content.text.trim())) emit({ type: "text", text: update.content.text });
+              text += chunk;
+              segments[segments.length - 1] += chunk;
+              if (!STREAM_QUOTA_NOTICE.test(chunk.trim())) emit({ type: "text", text: chunk });
               // Some agents show provider queue state as ordinary message text.
-              const q = QUEUE_TEXT.exec(update.content.text);
+              const q = QUEUE_TEXT.exec(chunk);
               if (q) {
                 const position = q[1] ? Number(q[1]) : undefined;
                 promptQueue?.enter(Number.isFinite(position) ? position : undefined);
-              } else if (QUEUE_END_TEXT.test(update.content.text)) promptQueue?.exit();
+              } else if (QUEUE_END_TEXT.test(chunk)) promptQueue?.exit();
             }
             break;
           case "agent_thought_chunk":

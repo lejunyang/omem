@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../src/core/app.ts";
 import { agentProfileSchema, saveConfig } from "../src/core/config.ts";
 import { all, run } from "../src/core/db.ts";
@@ -86,6 +86,28 @@ it("persists a helper's failed archive and retries after reopening without delet
   await recoverSessionCleanup(reopened, () => {});
   expect(deleted()).toEqual(["guardian"]);
   expect(all(reopened.db, "select session_id from session_cleanup")).toEqual([{ session_id: "parent" }]);
+});
+
+it("tells the run about a kept session's helpers failing to clean up once, again when an hour passed, and when it clears", async () => {
+  const { app, profile } = setup();
+  const r = createRun(app, { kind: "code", title: "保留上下文" });
+  const cleanup = await sessionCleanup(app, profile, { cwd: app.home, runId: r.id, persistSession: true }, () => {});
+  cleanup.created("kept");
+  run(app.db, "update runs set status='done' where id=?", r.id);
+  const said: string[] = [];
+  const sweep = () => recoverSessionCleanup(app, (runId, e) => { if (runId === r.id && e.type === "status") said.push(e.text); });
+  const failures = () => said.filter(t => t.startsWith("后端子会话清理失败")).length;
+  // The backend's settings changed since the session was made: every sweep (a minute apart) fails the same way.
+  app.config.agents.profiles = [{ ...profile, env: { ...profile.env, FAKE_EXTRA: "1" } }];
+  for (let i = 0; i < 3; i++) await sweep();
+  expect(failures()).toBe(1);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3600_000);
+  try { await sweep(); } finally { clock.mockRestore(); }
+  expect(failures()).toBe(2);
+  app.config.agents.profiles = [profile];
+  await sweep(); await sweep();
+  expect(said.filter(t => t.startsWith("后端子会话清理恢复正常"))).toHaveLength(1);
+  expect(failures()).toBe(2);
 });
 
 it("recovers a disposable parent and its unreported helper after the actual owner process exits", async () => {

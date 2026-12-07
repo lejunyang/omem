@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { FastifyInstance } from "fastify";
@@ -202,6 +204,47 @@ describe("command rules", () => {
     expect(actions).toEqual(expect.arrayContaining(["command.ask", "command.approve", "command.allow", "command.reject"]));
     expect(all(app.db, "select 1 from run_events where run_id = ? and type = 'status' and json_extract(data, '$.commandGate.command') = 'acmectl'", runId).length).toBeGreaterThan(0);
   }, 60_000);
+
+  it("tells the wrapper it is working on a call before the approval it waits for", async () => {
+    app.config.security.commandRules = [rule({ command: "acmectl", args: "^deploy", waitSeconds: 30 })];
+    const notices: number[] = [];
+    const reply = new Promise<{ status?: number; body: string }>((resolve, reject) => {
+      const req = http.request(new URL("/api/command-gate", app.baseUrl), { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` } }, (res) => {
+        let body = "";
+        res.setEncoding("utf8").on("data", (d: string) => (body += d)).on("end", () => resolve({ status: res.statusCode, body }));
+      });
+      req.on("information", (info) => notices.push(info.statusCode));
+      req.on("error", reject);
+      req.end(JSON.stringify({ command: "acmectl", args: ["deploy", "canary"], cwd: app.home, credentialExecution: true }));
+    });
+    const a = await pendingAsk("acmectl deploy canary");
+    for (let i = 0; i < 100 && !notices.length; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(notices).toEqual([102]);
+    await answerAsk(app, a.id, { approved: false, text: "先不发", by: "owner" });
+    const r = await reply;
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.body)).toMatchObject({ decision: "deny" });
+  }, 30_000);
+
+  it("in a sandbox the wrapper waits past a few seconds of silence, since it cannot fall back to running offline", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omem-gate-sandbox-"));
+    syncCommandGate(home, [], true);
+    // A host busy for a while before it answers, without a 102.
+    const slow = http.createServer((req, res) => {
+      req.resume();
+      setTimeout(() => res.setHeader("content-type", "application/json").end(JSON.stringify({ decision: "deny", message: "迟到的答复" })), 5_500);
+    });
+    await new Promise<void>((r) => slow.listen(0, "127.0.0.1", r));
+    try {
+      const url = `http://127.0.0.1:${(slow.address() as AddressInfo).port}`;
+      const r = await exec(process.execPath, [join(home, "bin", "command-gate.mjs"), "git", "push", "origin"], { ...process.env, OMEM_URL: url, OMEM_TOKEN: "ot_test" });
+      expect(r.code).toBe(GATE_EXIT);
+      expect(r.err).toContain("迟到的答复");
+      expect(r.err).not.toContain("请求超时");
+    } finally {
+      slow.close();
+    }
+  }, 30_000);
 
   it("not approved in time: held with the message; a later approval wakes the run; once means once", async () => {
     app.config.security.commandRules = [rule({ command: "acmectl", args: "^migrate", waitSeconds: 5, reuse: "once" })];

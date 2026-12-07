@@ -327,10 +327,13 @@ function taper() {
 async function ask(retryDenied = false) {
   if (!process.env.OMEM_URL || !process.env.OMEM_TOKEN) return offline("命令 " + name + " 受命令规则保护，这个环境里没有 omem 运行的令牌（OMEM_URL / OMEM_TOKEN），不执行。");
   let res;
+  // A command no rule covers may run offline when omem says nothing within seconds; where offline() always refuses
+  // (a sandbox, a replay) there is nothing to fall back to, so it waits as long as for a rule. omem's 102 extends either wait.
+  const quick = !isolated && !process.env.OMEM_EVAL_REPLAY && credentialRules.get(win ? name.toLowerCase() : name)?.length === 0;
   try {
     res = await request("/api/command-gate", { command: name, args, cwd: process.cwd(), credentialExecution: true, stream: isolated, ...(retryDenied && { retryDenied }),
       ...(name === "aad" && process.env.AAD_CDP_PORT && { desktopPort: Number(process.env.AAD_CDP_PORT) }),
-      approver: process.env.OMEM_APPROVER, reason: process.env.OMEM_REASON }, credentialRules.get(win ? name.toLowerCase() : name)?.length === 0 ? 5000 : 310_000);
+      approver: process.env.OMEM_APPROVER, reason: process.env.OMEM_REASON }, quick ? 5000 : 310_000);
   } catch (e) {
     // EPERM / EACCES on connecting: the place the command runs in may not open connections (a backend's own
     // command sandbox without network), which is not a refusal; the same command with network goes through.
