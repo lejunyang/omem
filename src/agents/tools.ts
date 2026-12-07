@@ -150,6 +150,11 @@ export type ToolContext = {
   via?: "cloud-http";
   /** Host-only identity of the ACP prompt currently using this token and the command wrappers. */
   commandTurn?: string;
+  /**
+   * The token's commands run in prompts (an ACP session with the command gate): a declared command with no
+   * `commandTurn` then comes from the backend itself between turns (a CLI checking its plugin sources at start).
+   */
+  commandTurns?: boolean;
   /** Account whose HOME the local process sees. Defaults to the machine login. */
   commandHomeUser?: string | null;
   commandSandbox?: import("./command-executor.ts").CommandSandbox;
@@ -10060,6 +10065,12 @@ export function retargetToolToken(token: string, runId: string | null, turn?: st
     ctx.sourceSpaces = next.sourceSpaces;
   }
 }
+export function trackCommandTurns(token: string) {
+  const ctx = tokens.get(token);
+  if (ctx) ctx.commandTurns = true;
+}
+/** A declared command the backend ran itself, outside any of the agent's turns (see `commandTurns`). */
+export const outsideCommandTurn = (ctx: ToolContext) => !!ctx.commandTurns && !ctx.commandTurn;
 export function beginCommandTurn(token: string) {
   const ctx = tokens.get(token);
   if (!ctx) return;

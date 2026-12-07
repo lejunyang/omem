@@ -14,6 +14,8 @@ import { reportedFailure } from "./credential-execution.ts";
 import { baseName, type ExecutedCommand } from "./command-record.ts";
 import { rememberReport } from "./command-learning.ts";
 import { addRunEvent, getRun } from "./runs.ts";
+import { credentialMethod } from "./credential-registry.ts";
+import type { App } from "../core/app.ts";
 import type { ToolContext } from "./tools.ts";
 
 export const LOGIN_KINDS = { no_login: "unauthenticated", expired: "expired", denied: "denied" } as const;
@@ -25,6 +27,19 @@ export type LoginReport = { command: string; args: string[]; kind: keyof typeof 
 
 const decode = (b64: string) => Buffer.from(b64, "base64").toString("utf8");
 const tail = (text: string, limit: number) => text.length <= limit ? text : `（前面省略 ${text.length - limit} 个字符）\n` + text.slice(-limit);
+
+/**
+ * The plugin's login check run now for `holder`: who it says is signed in when the login is valid, else null
+ * (no check declared, the check failed, or it was not run just now).
+ */
+async function loginStillValid(app: App, holder: string, kind: string) {
+  const { checkCredential, credentialHold } = await import("./credentials.ts");
+  if (!credentialMethod(kind)?.check) return null;
+  const before = credentialHold(app, holder, kind).checkedAt;
+  const after = await checkCredential(app, holder, kind).catch(() => null);
+  if (!after || after.state !== "logged-in" || !after.checkedAt || after.checkedAt === before) return null;
+  return after.user ? `登录的是 ${after.user}` : "插件认为登录有效";
+}
 
 /** The apply link the agent gave, only when it is an http(s) link the command printed. */
 export function checkedApplyUrl(a: { apply_url?: string }, output: string, reason: string) {
@@ -61,6 +76,17 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
   const reason: CommandTrouble["reason"] = judged ?? said;
   if (othersLogin && reason !== "denied")
     return `${entry.method.name}的插件判断是${KIND_TEXT[reason]}，但这次的输出来自${nameForOthers(app, last.holder)}的登录，他的登录由 omem 自己检查；omem 没有处理。把没查到的告诉对方。`;
+  // Only the agent says the login is gone: the plugin's own login check settles it before omem expires a login
+  // and asks someone to sign in again. A tool may keep a token of its own that lapsed while the login is fine.
+  if (!plugin && reason !== "denied") {
+    const loginFine = await loginStillValid(app, last.holder, entry.method.kind);
+    if (loginFine) {
+      addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}，${entry.method.name}的登录检查通过（${loginFine}），没有按${KIND_TEXT[said]}处理：${a.why}`.slice(0, 600),
+        commandTrouble: { kind: entry.method.kind, holder: last.holder, reason, check: "logged-in" } });
+      return `${entry.method.name}的插件刚检查过${last.holder === requester ? "" : nameForOthers(app, last.holder) + "的"}登录，是有效的（${loginFine}）：这次失败不是${KIND_TEXT[said]}，omem 没有让对方重新登录。` +
+        "看输出里具体报的是什么：这个命令自己缓存的令牌、要单独开通的资源权限、参数或服务端错误。不要让对方重新登录，也不要再按登录问题报告这次失败；查不下去就把输出原话和缺什么告诉对方。";
+    }
+  }
   const trouble: CommandTrouble = { reason, applyUrl: reason === "denied" ? plugin?.applyUrl ?? applyUrl : null, ...(plugin?.resource ? { resource: plugin.resource } : {}) };
   addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}${judged && reason !== said ? `，插件判断是${KIND_TEXT[reason]}` : plugin ? "，插件确认" : ""}：${a.why}`.slice(0, 600),
     commandTrouble: { kind: entry.method.kind, holder: last.holder, reason, applyUrl: trouble.applyUrl, resource: plugin?.resource ?? a.resource ?? null, ...(plugin ? { plugin: plugin.reason } : {}) } });

@@ -12,7 +12,7 @@ import { credentialHold, registerCredential, stopCredentialLogins } from "../src
 import { credentialWaits } from "../src/agents/credential-wait.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { createRun } from "../src/agents/runs.ts";
-import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
+import { beginCommandTurn, callTool, issueToolToken, revokeToolToken, toolContextForToken, trackCommandTurns } from "../src/agents/tools.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
 import { startServer } from "../src/server/http.ts";
@@ -178,6 +178,29 @@ it("报告登录过期：没有对话的运行只提醒，不替他发起登录"
   expect(notes().map((n) => n.title)).toEqual(["示例账号 登录过期了"]);
 });
 
+it("只有 Agent 说登录过期、插件的登录检查说有效：不标过期、不发登录通知，告诉 Agent 失败另有原因", async () => {
+  const check = vi.fn(async () => ({ state: "ok" as const, user: "reader@example.test" }));
+  drop();
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: waitingLogin, precheck: verify, check,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], state: [".sample"],
+      resource: [{ key: "project:{option.project}", match: {} }], outcomes: { denied: [{ json: "$.code", equals: "DENIED" }], applyUrl: "$.url" } }] },
+  }, () => ({}), app);
+  // A tool's own cached token lapsed; the account's login is fine.
+  await outcome(read, 1, "✗ token invalid for codebase, please re-run auth\n");
+  const out = await report(read, { kind: "expired", why: "输出写着 token invalid" });
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(out.text).toContain("刚检查过登录，是有效的");
+  expect(out.text).toContain("不是登录过期");
+  expect(out.text).not.toContain("已按登录过期处理");
+  expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
+  expect(notes()).toEqual([]);
+  // The check saying it is gone: handled as reported.
+  check.mockResolvedValueOnce({ state: "expired" } as never);
+  await outcome(read, 1, "✗ session expired, run: sample-cli auth login\n");
+  expect((await report(read, { kind: "expired", why: "输出写着 session expired" })).text).toContain("已按登录过期处理");
+  expect(credentialHold(app, "reader", kind).state).toBe("expired");
+});
+
 it("写命令报告没权限：不自动重跑；原样再跑同一条命令时请本人在卡片上批准", async () => {
   app.config.credentials.ownerFallback = true;
   await outcome(write, 1, deniedText);
@@ -192,6 +215,23 @@ it("写命令报告没权限：不自动重跑；原样再跑同一条命令时�
   await vi.waitFor(() => { card = listAsks(app, { userId: "owner", status: "pending" })[0]; expect(card?.handler).toBe("credential-owner-write"); });
   await answerAsk(app, card!.id, { by: "owner", choice: 1 });
   expect((await pending).json()).toMatchObject({ decision: "deny" });
+});
+
+it("Agent 后端在两轮之间自己跑的登记命令：不提供登录、不判结果，也不叫人登录", async () => {
+  trackCommandTurns(token);
+  const gate = await server.inject({ method: "POST", url: "/api/command-gate", headers: { authorization: "Bearer " + token },
+    payload: { command: name, args: read, cwd: app.home, credentialExecution: true } });
+  expect(gate.json()).toMatchObject({ decision: "deny" });
+  expect(gate.json().message).toContain("两轮之间");
+  expect(await outcome(read, 1, "✗ session expired, run: sample-cli auth login\n")).toEqual({});
+  expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
+  expect(notes()).toEqual([]);
+  // Inside a turn the same command is the agent's work again.
+  const end = beginCommandTurn(token)!;
+  try {
+    await outcome(read, 1, "✗ session expired, run: sample-cli auth login\n");
+    expect((await report(read, { kind: "expired", why: "输出写着 session expired" })).text).toContain("已按登录过期处理");
+  } finally { end(); }
 });
 
 /** The fixture again, its command also judged by the plugin's own code (`outcome`). */
