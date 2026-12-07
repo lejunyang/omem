@@ -38,6 +38,10 @@ const fail = (msg) => {
   console.error(msg);
   process.exit(1);
 };
+// A run omem gave no browser (answering a guest, a read-only check, or someone else's run outside any sandbox,
+// which runs as omem's own system user): never fall back to the profiles folder above, which is the owner's.
+if (process.env.OMEM_DESKTOP_TOOLS === "off")
+  fail("[omem] 这一轮没有浏览器：omem 没给这次运行浏览器和桌面（回答访客、只读核查，或替别人跑又没进沙箱）。不要自己起 Chrome 或换资料目录；告诉对方这一步要请谁来做。");
 const opt = (flag) => {
   const out = [];
   for (let i = 0; i < rest.length; i++) if (rest[i] === flag && rest[i + 1] !== undefined) out.push(rest[++i]);
