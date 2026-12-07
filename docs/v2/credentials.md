@@ -97,6 +97,7 @@ api.credential({
   - `allCredentials`（本人看大家的登录）不带 `text`、`input`。
 - `ctx` 同插件登录方式的上下文：`userId`、`home`、展开后的 `env`、按人保存的 `secret`、`signal`。回调在 omem 进程里执行，只读写这个人的账号目录和 `secret`。
 - 清单声明 `permissions.credential: true`，本人信任插件并选“在 omem 里运行”才生效。声明里的 `install`、`state`、`loginEnv`、匹配规则都进信任指纹。
+- 命令也可用 `memberCommandEnv(ctx, argv)` 在启动前从当前持有人的密钥库读取短期访问令牌。只接收 `loginEnv` 已声明的键；回调只在成员持有仍有效时调用，超过 3 秒或返回无效就不启动。命令在执行器私有目录运行，值只传子进程，不传模型，不写审计；机器本人的登录不走回调。插件应只给核对过的命令参数供给凭据。
 - 已有的 `api.agentLogin` 继续可用；新的插件用 `api.credential`，一种凭据供给多个对象。
 - 宿主按 `expiresAt` 在到期前续签（沿用现有的十分钟提前量），续签后调 `provide`；每天对每份持有调一次 `check`。
 

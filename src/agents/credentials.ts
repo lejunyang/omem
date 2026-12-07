@@ -231,6 +231,26 @@ export async function judgeCredential(app: App, method: CredentialMethod, judge:
   }
 }
 
+/** Resolve a trusted command's login only for its selected holder, immediately before spawn. */
+export async function memberCommandLogin(app: App, holder: string, method: CredentialMethod | undefined, command: CredentialCommand | undefined, argv: readonly string[], signal: AbortSignal) {
+  const supply = command?.memberCommandEnv;
+  if (!supply || holder === OWNER) return {};
+  const live = () => method && !signal.aborted && !method.signal.aborted && activeUser(findUser(app, holder)) && usableCredential(app, holder, method.kind);
+  try {
+    if (!method || !live()) throw new Error();
+    const values = await timed(method, 3000, timeout => {
+      const both = AbortSignal.any([timeout, signal]);
+      return untilAbort(both, () => supply(context(app, holder, method, both, "check"), argv));
+    });
+    const keys = Object.keys(values);
+    if (!live() || !keys.length || keys.some(k => !command.loginEnv?.includes(k) || typeof values[k] !== "string" || !values[k] || values[k].length > 32768 || values[k].includes("\0"))) throw new Error();
+    return Object.fromEntries(keys.map(k => [k, values[k]]));
+  } catch {
+    // Neither plugin exceptions nor rejected values belong in an audit, HTTP reply or run event.
+    throw new Error("无法为这条命令提供持有人的登录凭据，未执行命令");
+  }
+}
+
 /** A plugin's call-time read-only decision (`readOnlyCall`), in the owner's context; anything but true is no. */
 export async function readOnlyCredentialCall(app: App, method: CredentialMethod, decide: NonNullable<CredentialCommand["readOnlyCall"]>, call: CommandJudgeCall) {
   try {

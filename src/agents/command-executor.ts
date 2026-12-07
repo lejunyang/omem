@@ -17,7 +17,7 @@ import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
 import { accountEntries, accountHome, accountStatePaths } from "./accounts.ts";
 import { borrowedAiLogin, credentialCommand, guestCredential } from "./credential-outcome.ts";
-import { credentialMemberEnv, usableCredential } from "./credentials.ts";
+import { credentialMemberEnv, memberCommandLogin, usableCredential } from "./credentials.ts";
 import { credentialMethods, declaredPaths, type CredentialCommand, type CredentialMethod } from "./credential-registry.ts";
 import { launchRun } from "./egress-run.ts";
 import { canonical, gitLoginPaths, standardCommandLogins, under, type OwnSandbox } from "./own-sandbox.ts";
@@ -231,11 +231,14 @@ export async function collectedExecution(ctx: ToolContext, call: Call, command: 
   const scope = ctx.commandSandbox;
   if (!scope) throw new Error("本轮没有命令执行器");
   const user = ctx.userId ?? OWNER;
-  const place = executorCwd(scope, call.cwd);
+  const isolatedLogin = user !== OWNER && !!command.memberCommandEnv;
+  const executionScope = isolatedLogin ? { ...scope, workspace: { ro: [], rw: [] } } : scope;
+  const place = executorCwd(executionScope, call.cwd);
   const run = { ...call, cwd: place.cwd };
   const git = call.command === "git" && remoteGit(call.args), npm = call.command === "npm" || call.command === "pnpm";
-  const mounts = executorMounts(ctx.app, user, scope, run, command, git, npm, user === OWNER ? undefined : method);
-  const child = await launchExecutor(ctx, scope, mounts, run, user, git, signal, () => check(place.cwd));
+  const mounts = executorMounts(ctx.app, user, executionScope, run, command, git, npm, user === OWNER ? undefined : method);
+  if (isolatedLogin) Object.assign(mounts.env, await memberCommandLogin(ctx.app, user, method, command, call.args, signal));
+  const child = await launchExecutor(ctx, executionScope, mounts, run, user, git, signal, () => check(place.cwd));
   return { child, shared: place.shared };
 }
 
@@ -296,9 +299,10 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
         app.config.security.operationRules !== rules || app.config.security.commandRules !== legacy ||
         registered !== app.config.security.protectedCommands || entry?.method.signal.aborted || (runId && actingAs(runId)) ||
         (asRequester && !(borrowedAiLogin(live) && usableCredential(app, user, entry!.method.kind)))) throw new Error("运行、身份或规则已变化，请重新执行");
-    const place = desktop ? { cwd: call.cwd, shared: true } : executorCwd(scope, call.cwd);
+    const executionScope = entry?.command.memberCommandEnv && user !== OWNER ? { ...scope, workspace: { ro: [], rw: [] } } : scope;
+    const place = desktop ? { cwd: call.cwd, shared: true } : executorCwd(executionScope, call.cwd);
     const run = { ...call, cwd: place.cwd };
-    const mounts = executorMounts(app, user, scope, run, command, git, npm, asRequester ? entry!.method : undefined);
+    const mounts = executorMounts(app, user, executionScope, run, command, git, npm, asRequester ? entry!.method : undefined);
     const { home, ro, rw, file, env, masked, links } = mounts;
     // The relay and its runtime are read-only. Do not mount the service checkout in the executor.
     const controller = new AbortController();
@@ -307,6 +311,14 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
     const revoke = onToolTokenRevoked(token, cancel);
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000), ...(entry ? [entry.method.signal] : [])]);
     try {
+      if (entry?.command.memberCommandEnv && user !== OWNER) {
+        Object.assign(env, await memberCommandLogin(app, user, entry.method, entry.command, call.args, signal));
+        signal.throwIfAborted();
+        const current = toolContextForToken(app, token);
+        if (!current || current.runId !== runId || current.commandTurn !== turn || current.commandSandbox !== scope || (runId && actingAs(runId)) ||
+            app.config.security.operationRules !== rules || app.config.security.commandRules !== legacy || app.config.security.protectedCommands !== registered)
+          throw new Error("运行、身份或规则已变化，请重新执行");
+      }
       const support = sandboxSupport();
       if (!support.ok || !support.bwrap) throw new Error("命令执行器需要 Linux 沙箱");
       audit(app, user, "command.execute", call.command, { runId, argv: call.args, cwd: call.cwd, ...(asRequester && { holder: user }) });
@@ -322,7 +334,7 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
         }, input, output, signal);
         return;
       }
-      const child = await launchExecutor(ctx, scope, mounts, run, user, git, signal);
+      const child = await launchExecutor(ctx, executionScope, mounts, run, user, git, signal);
       const abort = () => stop(child);
       signal.addEventListener("abort", abort, { once: true });
       try {

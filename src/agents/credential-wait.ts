@@ -1,5 +1,6 @@
 import type { App } from "../core/app.ts";
-import { one, run } from "../core/db.ts";
+import { all, iterate, one, run, tx } from "../core/db.ts";
+import { audit } from "../auth/permissions.ts";
 import { activeUser, findUser, userName } from "../core/users.ts";
 import { json, now } from "../core/util.ts";
 import type { AiPick } from "./choose-ai.ts";
@@ -24,10 +25,27 @@ function save(app: App, holder: string, kind: string, list: Waiting[]) {
   else run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key(holder, kind), JSON.stringify(list.slice(-10)));
 }
 
-/** Remember the run's conversation; false when the run has none (a rule or a schedule: nothing to go on with). */
+/** Only an actual new request resets this login's automatic continuation. The marker lives on the
+ * message, so merging it into a running turn or restarting the service does not reset the limit. */
+export function alreadyResumed(app: App, holder: string, kind: string, runId: string, requester: string) {
+  const row = one<{ input: string }>(app.db, "select input from runs where id=?", runId);
+  const thread = row && json<{ conversationId?: string }>(row.input, {}).conversationId;
+  if (!thread) return false;
+  const marker = key(holder, kind);
+  for (const m of iterate<{ meta: string }>(app.db, "select meta from messages where conversation_id=? and role='user' order by created_at desc, id desc", thread)) {
+    const meta = json<Record<string, unknown>>(m.meta, {});
+    if ((meta.userId ?? "owner") !== requester || meta.asker || meta.speaker) continue;
+    if (meta.credentialResume === marker) return true;
+    if (!meta.fromAsk && !meta.situationRoutine && !meta.wake) break;
+  }
+  return false;
+}
+
+/** Remember the run's conversation; false when there is no eligible continuation. */
 export function waitForCredential(app: App, holder: string, kind: string, runId: string, requester: string) {
-  const conversationId = one<{ c: string | null }>(app.db, "select json_extract(input, '$.conversationId') c from runs where id = ?", runId)?.c;
-  if (!conversationId) return false;
+  const row = one<{ input: string; status: string }>(app.db, "select input,status from runs where id=?", runId);
+  const conversationId = row && json<{ conversationId?: string }>(row.input, {}).conversationId;
+  if (!conversationId || row.status === "cancelled" || alreadyResumed(app, holder, kind, runId, requester)) return false;
   const list = waiting(app, holder, kind).filter((w) => w.conversationId !== conversationId);
   save(app, holder, kind, [...list, { conversationId, runId, requester, at: now() }]);
   return true;
@@ -35,6 +53,23 @@ export function waitForCredential(app: App, holder: string, kind: string, runId:
 
 export function credentialWaits(app: App, holder: string, kind: string) {
   return waiting(app, holder, kind);
+}
+
+/** Operator stop: a cancelled turn must not wake up when a shared login next becomes ready. */
+export function cancelCredentialWaits(app: App, runId: string) {
+  return tx(app.db, () => {
+    let removed = 0;
+    for (const { key, value } of all<{ key: string; value: string }>(app.db, "select key,value from kv where key >= 'credential_wait:' and key < 'credential_wait;' and value like ?", `%${runId}%`)) {
+      const list = JSON.parse(value) as Waiting[];
+      const keep = list.filter(w => w.runId !== runId);
+      if (keep.length === list.length) continue;
+      if (keep.length) run(app.db, "update kv set value=? where key=?", JSON.stringify(keep), key);
+      else run(app.db, "delete from kv where key=?", key);
+      removed += list.length - keep.length;
+    }
+    if (removed) audit(app, "owner", "credentials.cancel-wait", runId, { removed });
+    return removed;
+  });
 }
 
 // A command still waiting on its lender should finish in place, not enqueue a new conversation turn.
@@ -65,13 +100,16 @@ export function credentialReady(app: App, holder: string, kind: string, name: st
   const list = waiting(app, holder, kind);
   if (!list.length) return 0;
   save(app, holder, kind, []);
-  for (const w of list) {
-    if (!activeUser(findUser(app, w.requester))) continue;
+  const eligible = list.filter(w => activeUser(findUser(app, w.requester)) && one<{ status: string }>(app.db, "select status from runs where id=?", w.runId)?.status !== "cancelled");
+  for (const w of eligible) {
     void import("./inbox.ts")
-      .then(({ receive }) => receive(app, { conversationId: w.conversationId, text: `[授权] ${userName(app, holder)}已完成${name}登录。接着做刚才因为没登录没做成的事，做完照常回复。`, userId: w.requester, fromAsk: true }))
+      .then(({ receive }) => {
+        if (one<{ status: string }>(app.db, "select status from runs where id=?", w.runId)?.status === "cancelled" || alreadyResumed(app, holder, kind, w.runId, w.requester)) return;
+        return receive(app, { conversationId: w.conversationId, text: `[授权] ${userName(app, holder)}已完成${name}登录。接着做刚才因为没登录没做成的事，做完照常回复。`, userId: w.requester, fromAsk: true, meta: { credentialResume: key(holder, kind) } });
+      })
       .catch((e) => console.warn(`[omem] ${name}登录后接着做没有开始：${(e as Error).message}`));
   }
-  return list.length;
+  return eligible.length;
 }
 
 /** An AI login is needed before any model work. The original run, with all of its inputs, can resume. */
