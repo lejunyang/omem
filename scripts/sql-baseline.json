@@ -1189,7 +1189,7 @@
       }
     },
     "on conflict": {
-      "count": 242,
+      "count": 245,
       "files": {
         "src/agents/accounts.ts": 2,
         "src/agents/approval-ladder.ts": 2,
