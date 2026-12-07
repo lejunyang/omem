@@ -31,6 +31,8 @@ import { baseName, executedCommands, failureHint, rememberExecuted, type Execute
 import { borrowedAiLogin, commandWords, credentialCommand, reportable } from "./credential-outcome.ts";
 import { commandSucceeded, learnedTrouble, rememberReport } from "./command-learning.ts";
 import { checkedApplyUrl, KIND_TEXT, LOGIN_KINDS, reportCredentialTrouble } from "./credential-report.ts";
+import { browserRefusalText, refusedBrowserUrl } from "./egress-policy.ts";
+import { runDenials } from "./egress-run.ts";
 import { currentRules, decide, digest, operationWho, saveOperationRules } from "./operation-policy.ts";
 import { canonical, normalizeSandbox, shortPath, under } from "./own-sandbox.ts";
 import { reportTrouble, type TroubleArea } from "./run-trouble.ts";
@@ -205,7 +207,40 @@ function hostOf(target: string) {
   return m && (m[1]!.includes(".") || m[1]!.includes(":") || m[1] === "localhost") ? m[1]!.toLowerCase() : null;
 }
 
-function sandboxReport(ctx: ToolContext, runId: string, a: TroubleReport, last?: ExecutedCommand) {
+const LOOPBACK = /^(?:127(?:\.\d{1,3}){3}|::1|localhost)$/i;
+/**
+ * A loopback address refused with EPERM / EACCES (the command gate's wrapper reaching omem: "连不上 omem：connect
+ * EPERM 127.0.0.1:<port>"): the backend's own command sandbox, which keeps its mode inside omem's for member and
+ * borrowed-login runs (own-sandbox.ts runAccess), allows no network at all. Neither omem's sandbox nor its proxy
+ * refuses a connection that way. The address, or null.
+ */
+function loopbackRefused(a: TroubleReport, last: ExecutedCommand | undefined, host: string | null) {
+  const text = `${a.why}\n${a.target ?? ""}\n${last?.output ?? ""}`;
+  if (!/\b(?:EPERM|EACCES)\b/.test(text)) return null;
+  if (host && LOOPBACK.test(host)) return host;
+  return /\bconnect (?:EPERM|EACCES) (127(?:\.\d{1,3}){3}|::1)\b/.exec(text)?.[1] ?? null;
+}
+
+/**
+ * A browser of this run (aad, its browser.mjs): it runs in the desktop executor, every request through the
+ * executor's proxy whatever the agent's own network is. Answered from what that proxy refused in this run;
+ * Chrome's own error page (chrome-error://) stands for the host it refused last.
+ */
+async function browserHost(ctx: ToolContext, runId: string, target: string, host: string | null) {
+  const errorPage = /^chrome-error:/i.test(target);
+  const name = errorPage ? null : host;
+  const denials = runDenials(ctx.app, runId, { source: "executor" });
+  const denial = name ? denials.find(d => d.name === name) : denials[0];
+  const head = "这一轮的浏览器开在桌面执行器里，它的每个请求都经过这一轮的出网代理，和 Agent 自己的网络设置无关。";
+  if (denial) return head + (errorPage ? `chrome-error:// 是 Chrome 自己的错误页；代理最近拒绝的是 ${denial.name}。` : "") +
+    `代理确实拒绝了 ${denial.name}（${denial.reason}）。\n${browserRefusalText(ctx.app, denial.member, denial.name, denial)}把这件事和该找谁告诉对方。`;
+  if (!name) return head + "这一轮的代理没有拒绝过浏览器的请求；chrome-error:// 只是 Chrome 的错误页，报告里写原来要打开的网址或主机。omem 没有按沙箱问题处理。";
+  const would = await refusedBrowserUrl(ctx, `https://${name.includes(":") ? `[${name}]` : name}/`);
+  if (would) return head + "这一轮的代理还没拒绝过它，但按现在的规则会拒绝。\n" + would;
+  return head + `这一轮的代理没有拒绝过 ${name}。挡住它的不是 omem：看看网址、证书、站点本身或网络；omem 没有按沙箱问题处理。`;
+}
+
+async function sandboxReport(ctx: ToolContext, runId: string, a: TroubleReport, last?: ExecutedCommand) {
   const { app } = ctx;
   const target = (a.target ?? "").trim();
   if (!target) throw new HttpError(400, "kind 为 sandbox 时 target 写被挡住的路径、网络地址或程序");
@@ -214,18 +249,24 @@ function sandboxReport(ctx: ToolContext, runId: string, a: TroubleReport, last?:
   const program = baseName(a.command);
   const view = sandboxView(ctx.commandSandbox);
   addRunEvent(app, runId, "status", { text: `Agent 报告 ${program} 被沙箱挡住：${target}；${a.why}`.slice(0, 600), commandTrouble: { program, reason: "sandbox", target } });
+  const isPath = target.startsWith("/") || target.startsWith("~");
+  const host = isPath ? null : hostOf(target);
+  const loopback = loopbackRefused(a, last, host);
+  if (loopback) return seen + `连不上的是这台机器上的 omem（${loopback}），报的是 EPERM / EACCES：挡住它的是 Agent 后端自己的命令沙箱（它的工作区写入模式不让命令联网，连本机也不行），不是 omem 的沙箱或出网规则。` +
+    "按后端的办法为这条命令申请提权（在后端沙箱外运行），批准后原样重试同一条命令；不要改命令、换地址，也不要绕开 omem 的命令入口。";
+  const browser = program === "aad" || /^chrome-error:/i.test(target) || a.args.some(arg => /(?:^|[\\/])browser\.mjs$/.test(arg));
+  if (!isPath && browser && ctx.commandSandbox) return seen + await browserHost(ctx, runId, target, host);
   if (!view) {
     troubleFor(app, runId, "backend-sandbox", program, `${target}：${a.why}`, last ? shown(last.command, last.args) : program);
     return seen + "这一轮的命令不在 omem 的沙箱里，omem 没有挡它。挡住的多半是 Agent 后端自己的沙箱（通常只让写工作目录）：把要写的文件放进工作目录或 /tmp，或者先做别的；已记给本人。";
   }
-  if (target.startsWith("/") || target.startsWith("~")) {
+  if (isPath) {
     const got = pathAccess(view, target);
     const need = a.access ?? "read";
     const allowed = need === "write" ? ["rw", "tmp", "layer"].includes(got.access) : !["hidden", "absent"].includes(got.access);
     if (allowed) return seen + `omem 的沙箱允许${need === "write" ? "写" : "读"} ${target}（${describe(got)}）。挡住它的不是 omem 的沙箱：看看路径存不存在、文件本身的权限，或者 Agent 后端自己的沙箱。omem 没有按沙箱问题处理。`;
     return seen + blockedPath(ctx, runId, view, a, got, program);
   }
-  const host = hostOf(target);
   if (host) return seen + blockedHost(ctx, runId, view, host, program);
   // A program name: whether the run's PATH has it and the sandbox shows it.
   return missingTool(ctx, runId, { ...a, kind: "missing_tool", target }, undefined).replace(/^omem 没看到这条命令的执行[^\n]*\n/, seen);

@@ -30,6 +30,13 @@ updated: 2026-12-08
 - **后端开场提示不当回答**：`acp.ts` 的 `splitNotices` 把一块消息开头的提示段落（提示行、下面缩进的几行、后面的空行）拆成状态事件，正文留下。原来固定几句的 `AGENT_NOTICE` 在任何块开头都认；`Config warning:` / `Warning:` 开头的只在会话开始时或一轮里模型说话前认。之前 TraeX 的“忽略了几项配置”“插件市场更新失败”“无法访问 Git 仓库”都进了回答正文，别的 Agent 用 `read_run` 读到后以为 git 坏了。
 - **子会话清理不刷屏**：`session-cleanup.ts` 恢复清理里保留会话的子会话仍每分钟试一次，失败只在第一次、原因变了或过了一小时才往运行里记一条（`childFailures`，按会话），恢复正常时记一条；会话不再保留时丢掉记录。之前一个会话一分钟一条，一天写了几万条状态。
 
+## 2026-12-08：成员运行里浏览器打不开内网站点时先说清原因
+
+- **打开前判定**：桌面执行器总在本轮出网代理后面（来源 `executor`），成员运行的浏览器访问没有规则放行的内网地址会被内置规则“内网地址需要显式放行”拒绝，浏览器只显示 `ERR_TUNNEL_CONNECTION_FAILED`。现在成员运行带 `--url` 调 `aad omem-browser open` / `browser-record start` 时，`desktop-executor.ts` 的 `runDesktop` 先解析主机，用 `egress-policy.ts` 的 `egressVerdict`（从 `check` 抽出的同一套判定，不发审批、不记审计）和 `refusedBrowserUrl` 判定；确定拒绝的不启动浏览器，退出码 126，stderr 一行 `[omem]`（`browserRefusalText`：替谁运行、规则名、请本人自己发起或在操作规则里放行这个主机）。策略没变。
+- **后来的拒绝**：`egress-proxy.ts` 的 `refuse()` 把原因和规则名记进 `HostUsage.error` / `rule`，经新的 `onRefused` 交给 `egress-run.ts`；每个主机第一次被拒绝时写运行事件 `egressDenied`，`runDenials` 从开着的代理和这些事件读回。`runDesktop` 在调用期间有主机被拒绝时，在退出码那行之前补一行 `[omem]`（同一主机五分钟一次）。
+- **诊断**：`command-trouble.ts` 对 `aad` 的 `sandbox` 报告按执行器代理实际拒绝的主机回答，`chrome-error://` 对到最近被拒绝的主机；回环地址报 EPERM / EACCES（垫片“连不上 omem”，后端自己的命令沙箱在 omem 沙箱里照旧生效）答成后端沙箱，让 Agent 为这条命令申请提权后原样重试。两种都不再答“omem 的沙箱不挡任何地址”。
+- **环境变量**：`runner.ts` 只在浏览器开在宿主上（没有 `commandSandbox`）时给成员运行设 `OMEM_BROWSER_PROXY`；执行器里的浏览器用 `desktop-worker.ts` 设的本轮代理。`browser-guard.ts` 注释、`docs/v2/remote.md`、`docs/v2/command-gate.md`、`desktop-control` 技能、`skills/omem/references/commands.md` 同步改了说法；技能加了一条：遇到这种 `[omem]` 拒绝不重试、不绕开，告诉对方该找谁。
+
 ## 2026-12-07：成员的短期命令凭据仅在执行时供给
 
 受信任的凭据插件可用 `memberCommandEnv` 给已登记的命令供给持有人当前的登录变量。宿主仅在放行后调用，值只交给命令子进程；回调失败就不执行。

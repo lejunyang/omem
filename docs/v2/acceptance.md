@@ -5006,6 +5006,16 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 成员 A 借用成员 B 的 AI 账号时，假 aad 能读写 A 的资料标记，只收到 A 的浏览器请求规则。执行器看不到 B 的标记，运行结束后 B 的资料保持原样。
 
+成员运行里打开内网站点（2026-12-08）：
+
+| 操作 | 预期 | 自动化 |
+|---|---|---|
+| 成员的沙箱运行执行 `aad omem-browser open demo --url http://10.0.0.9/`（没有放行这个主机的规则） | 不启动浏览器，退出码 126，stderr 一行 `[omem] 这一轮是替<成员>运行的：omem 不让成员运行里的浏览器访问内网站点 10.0.0.9（规则「内网地址需要显式放行」）……请<本人>自己发起，或请<本人>在 设置 → 安全 → 操作规则 放行……`；本人的运行、公网地址、解析不了的主机照常交给代理；本人加了放行这个主机（来源执行器）的规则后照常打开 | `test/egress-proxy.test.ts`（判定和文字，各平台）；`test/desktop-executor.test.ts` 借用 AI 账号那一例（Linux） |
+| 打开后页面跳到内网的单点登录被代理拒绝 | 运行事件里多一条“出网代理拒绝了 <主机>（规则「…」）”，那次 `aad` 调用的输出在退出码之前多一行 `[omem] 这次调用里浏览器有请求被拒绝：……`；同一主机五分钟内不再重复 | 真实 Linux 上手动走一遍；原因记录和事件读回见 `test/egress-proxy.test.ts` |
+| Agent 对打不开的页面调 `report_command_trouble`（`command: aad`，`kind: sandbox`，`target` 是 `chrome-error://chromewebdata/` 或那个主机） | 回答代理这一轮实际拒绝的主机、规则和该找谁放行，不再说“omem 的沙箱不挡任何地址”；没被拒绝过的公网主机答“不是 omem 挡的”，没试过的内网主机答“按现在的规则会拒绝” | `test/command-trouble.test.ts` |
+| 垫片报 `[omem] 连不上 omem：connect EPERM 127.0.0.1:<端口>` 后 Agent 调 `report_command_trouble`（`kind: sandbox`，`target` 是这个地址或命令名） | 回答是 Agent 后端自己的命令沙箱不给联网，为这条命令申请提权后原样重试；成员账号沙箱、不在 omem 沙箱里的运行都一样 | `test/command-trouble.test.ts` |
+| 成员的运行准备环境 | 没进沙箱（浏览器开在宿主上）带 `OMEM_BROWSER_PROXY`；进了沙箱（浏览器开在执行器里）不带 | `test/desktop-executor.test.ts` 守卫地址那一例（各平台） |
+
 ## 整理结果与画像（2026-12-02）
 
 设计见 `docs/v2/source-findings.md`。
