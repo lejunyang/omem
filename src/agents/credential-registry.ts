@@ -36,6 +36,7 @@ const providesSchema = z.object({
     install: z.array(z.string().min(1).max(1024)).max(32).default([]),
     state: z.array(z.string().min(1).max(1024)).max(32).default([]),
     loginEnv: loginEnvSchema.optional(),
+    memberCommandEnv: z.custom<NonNullable<CredentialCommand["memberCommandEnv"]>>(v => typeof v === "function").optional(),
     judge: z.custom<NonNullable<CredentialCommand["judge"]>>(v => typeof v === "function").optional(),
     readOnly: z.array(match).max(256).optional(),
     replay: z.object({

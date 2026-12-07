@@ -8,7 +8,7 @@ import { canStartLogin, credentialHold, credentialOutcomeCall, expireCommandCred
 import { baseName, failureHint, rememberExecuted, type OutcomeReason } from "./command-record.ts";
 import { commandFailedElsewhere, commandSucceeded, learnedTrouble, pluginRecognized } from "./command-learning.ts";
 import type { CommandOutcomeCall } from "../../packages/plugin-sdk/credential.ts";
-import { waitForCredential } from "./credential-wait.ts";
+import { alreadyResumed, waitForCredential } from "./credential-wait.ts";
 import { reportTrouble, undeclaredDenial } from "./run-trouble.ts";
 import { digest, executableName, field } from "./operation-policy.ts";
 
@@ -265,6 +265,8 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     // A conversation is stuck on it: omem starts the login now (the card carries the official link)
     // and the conversation goes on once it works (credential-wait.ts). Otherwise only a reminder.
     const requester = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", runId)?.user_id ?? user;
+    if (alreadyResumed(app, user, method.kind, runId, requester)) return { ...result,
+      notice: `${method.name}恢复后，命令仍报未认证。这项请求已停止自动续跑；请核对命令实际使用的登录环境。` };
     const renews = renewableLogin(user, method, credentialHold(app, user, method.kind));
     // Only one's own login (or the owner's): a lender is not asked to log in because a borrower's command failed.
     const waits = remind && (user === requester || user === OWNER || onBehalf) && canStartLogin(app, user, method) && waitForCredential(app, user, method.kind, runId, requester);

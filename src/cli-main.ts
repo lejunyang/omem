@@ -2206,9 +2206,16 @@ program
 program
   .command("run <runId>")
   .description("查看一次运行")
-  .action((id) => {
-    const r = getRun(open(), id);
-    console.log(JSON.stringify(r, null, 2));
+  .option("--cancel-login-wait", "撤销这次已停止运行的凭据续跑，不影响同账号的其他会话")
+  .action(async (id, o) => {
+    const app = open();
+    try {
+      const r = getRun(app, id);
+      if (!o.cancelLoginWait) return console.log(JSON.stringify(r, null, 2));
+      if (r.status === "running" || r.status === "queued") throw new Error("先停止运行，再撤销登录等待。");
+      const { cancelCredentialWaits } = await import("./agents/credential-wait.ts");
+      console.log(JSON.stringify({ run: id, status: r.status, removed: cancelCredentialWaits(app, id) }));
+    } finally { app.db.close(); }
   });
 
 void scheduleSpaceSync;

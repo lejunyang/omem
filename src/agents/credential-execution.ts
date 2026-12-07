@@ -17,7 +17,7 @@ import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
 import { recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders } from "./credential-access.ts";
 import { borrowedAiLogin, clearDeniedWrite, commandResource, commandWords, credentialArgs, credentialCommand, credentialOutcome, deniedWrite, reportable, type CommandTrouble } from "./credential-outcome.ts";
 import { credentialMethods } from "./credential-registry.ts";
-import { availableLogin, readOnlyCredentialCall, canStartLogin, credentialHold, credentialMemberEnv, credentialRefreshPending, inviteCredential, startCredentialLogin, usableCredential } from "./credentials.ts";
+import { availableLogin, readOnlyCredentialCall, canStartLogin, credentialHold, credentialMemberEnv, memberCommandLogin, credentialRefreshPending, inviteCredential, startCredentialLogin, usableCredential } from "./credentials.ts";
 import { waitForCredential } from "./credential-wait.ts";
 import { launchRun } from "./egress-run.ts";
 import { decide, digest, operationWho } from "./operation-policy.ts";
@@ -144,7 +144,8 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
   }
   const cwd = mkdtempSync(join(tmpdir(), "omem-credential-"));
   try {
-    const account = owner ? undefined : { ...localAccount(app, holder, method.kind), masked: [], env: credentialMemberEnv(app, holder, method),
+    const login = command.memberCommandEnv ? await memberCommandLogin(app, holder, method, command, args, signal) : {};
+    const account = owner ? undefined : { ...localAccount(app, holder, method.kind), masked: [], env: { ...credentialMemberEnv(app, holder, method), ...login },
       borrowed: { state: command.state ?? [], dirs: [] } };
     const profile = { ...catalogProfile({ id: method.kind, name: method.name, command: command.name }), ownAccount: account };
     const ownBox = owner && app.config.agents.ownSandbox.mode !== "off" ? ownRun(app, profile, cwd, false, undefined, { kind: null, credentialState: command.state }).box : undefined;

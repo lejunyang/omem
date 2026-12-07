@@ -94,6 +94,7 @@ if (process.env.REQUESTER_ONLY) {
   if (argv.includes("--big")) { process.stdout.write("a".repeat(Number(argv[argv.indexOf("--big") + 1])) + "end"); return; }
   if (argv.includes("--write")) fs.writeFileSync(argv[argv.indexOf("--write") + 1], "written");
   console.log(JSON.stringify({ args:process.argv.slice(2), cwd:process.cwd(), files:fs.readdirSync("."), token:!!process.env.OMEM_TOKEN,
+    ownCommandLogin:process.env.FIXTURE_TOKEN === "fixture-reader-access", otherEnv:!!process.env.FIXTURE_OTHER_TOKEN,
     login:fs.existsSync(login) ? fs.readFileSync(login,"utf8") : null, privateVisible:fs.existsSync(path.join(process.env.HOME, "unshared-fixture", "private")) }));
   process.stderr.write(Buffer.from([0xff,0x0a]));
 }
@@ -642,6 +643,41 @@ it.skipIf(!linuxSandbox)("成员借用本人 AI 登录、自己登录了：读�
     expect(denied.notice).toContain("没有这个资源的权限，可前往 " + url);
     expect(knownAccess(app, kind, resource, "reader")?.allowed).toBe(0);
     expect(knownAccess(app, kind, resource, "owner")).toBeUndefined();
+  } finally { revokeToolToken(borrowed); }
+});
+
+it.skipIf(!linuxSandbox)("短期命令凭据只交给持有人的执行进程，未声明的变量会拒绝执行", async () => {
+  drop();
+  const supply = vi.fn<NonNullable<import("../packages/plugin-sdk/credential.ts").CredentialCommand["memberCommandEnv"]>>()
+    .mockResolvedValue({ FIXTURE_TOKEN: "fixture-reader-access" });
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login,
+    provides: { commands: [{ name, loginEnv: ["FIXTURE_TOKEN"], memberCommandEnv: supply }] },
+  }, () => ({}), app);
+  hold("reader", "self");
+  const borrowed = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "owner", runId, spaceId: "personal-reader", spaces: [], tools: new Set() });
+  try {
+    const result = await gate(["inspect"], {}, borrowed);
+    expect(result.execution?.code, JSON.stringify(result)).toBe(0);
+    expect(JSON.parse(Buffer.from(result.execution.stdout, "base64").toString())).toMatchObject({ ownCommandLogin: true, otherEnv: false, token: false });
+    expect(supply).toHaveBeenCalledWith(expect.objectContaining({ userId: "reader" }), ["inspect"]);
+    expect(JSON.stringify(all(app.db, "select detail from audit_events"))).not.toContain("fixture-reader-access");
+    const { agentProfileSchema } = await import("../src/core/config.ts");
+    const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
+    const scoped = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "reader", runId,
+      spaceId: "personal-reader", spaces: [], tools: new Set(), commandSandbox: { profile, workspace: { ro: [], rw: [] } } });
+    try {
+      const grant = await gate(["inspect"], { stream: true }, scoped);
+      expect(grant.permit).toEqual(expect.any(String));
+      expect(JSON.stringify(grant)).not.toContain("fixture-reader-access");
+      const response = await fetch(`${app.baseUrl}/api/command-gate/stream/${grant.permit}`, { method: "POST",
+        headers: { authorization: "Bearer " + scoped, "content-type": "application/x-omem-stdin" }, body: "" });
+      expect(response.status).toBe(200);
+      const frames = (await response.text()).trim().split("\n").map(line => JSON.parse(line) as [number, string]);
+      const json = frames.filter(([fd]) => fd === 1).map(([, data]) => Buffer.from(data, "base64").toString()).join("");
+      expect(JSON.parse(json)).toMatchObject({ ownCommandLogin: true, otherEnv: false, cwd: "/tmp/.omem-executor-tmp" });
+    } finally { revokeToolToken(scoped); }
+    supply.mockResolvedValueOnce({ FIXTURE_TOKEN: "fixture-reader-access", FIXTURE_OTHER_TOKEN: "private" });
+    expect(await gate(["inspect"], {}, borrowed)).toMatchObject({ decision: "deny" });
   } finally { revokeToolToken(borrowed); }
 });
 

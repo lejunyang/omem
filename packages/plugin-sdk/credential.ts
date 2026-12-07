@@ -83,6 +83,8 @@ export type CredentialCommand = {
   state?: string[];
   /** Command login variable names (e.g. ACME_TOKEN) to restore for this invocation in the executor. */
   loginEnv?: string[];
+  /** At execution only: supply this command's declared loginEnv keys for the selected member. Never called for the machine login or passed to the Agent. */
+  memberCommandEnv?(ctx: CredentialContext, argv: readonly string[]): Promise<Record<string, string>>;
   /** Called after enabled operation rules, with the caller's read-only credential context. */
   judge?(call: CommandJudgeCall, ctx: CredentialContext): Promise<CommandVerdict | null> | CommandVerdict | null;
   readOnly?: CommandMatch[];
@@ -214,6 +216,8 @@ export type CredentialDef = {
   precheck?(ctx: CredentialContext, req: { resource: string; user: string; account?: string; email?: string; command?: { name: string; args: readonly string[] } }): Promise<{ allowed: boolean | null; verifiedRead?: true; missing?: string; applyUrl?: string }>;
 };
 export type CredentialApi = {
+  /** Older hosts omit this flag and cannot register memberCommandEnv. */
+  supportsMemberCommandEnv?: true;
   credential(def: CredentialDef): void;
   /** The owner's values of this plugin's settings; read when needed so a change takes effect without reloading. In-process plugins only. */
   settings(): Record<string, string | number | boolean | string[]>;

@@ -2,10 +2,10 @@ import { rmSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CredentialDef } from "../packages/plugin-sdk/credential.ts";
 import { credentialOutcome } from "../src/agents/credential-outcome.ts";
-import { credentialWaits } from "../src/agents/credential-wait.ts";
+import { alreadyResumed, cancelCredentialWaits, credentialReady, credentialWaits, waitForCredential } from "../src/agents/credential-wait.ts";
 import { checkCredential, credentialHold, myCredentials, registerCredential, startCredentialLogin, stopCredentialLogins } from "../src/agents/credentials.ts";
 import { createRun } from "../src/agents/runs.ts";
-import { createThread } from "../src/agents/threads.ts";
+import { addMessage, createThread } from "../src/agents/threads.ts";
 import { closeVault } from "../src/auth/vault.ts";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
@@ -99,6 +99,31 @@ it("对话里的命令报没登录：宿主发起登录、告诉助手别自己�
   // The first turn loads the inbox and the runner: allow for it.
   await expect.poll(said, { timeout: 15_000 }).toMatch(/^\[授权\] .*已完成示例授权登录/);
   expect(credentialWaits(app, "owner", kind)).toHaveLength(0);
+  // The same recovery may have been steered into the original run instead of starting a new one.
+  expect(alreadyResumed(app, "owner", kind, r.id, "owner")).toBe(true);
+  const again = await credentialOutcome(app, "owner", r.id, { command: "acme", args: ["query"], code: 1, output: JSON.stringify({ error: { code: "AUTH_REQUIRED" } }) });
+  expect(again.notice).toContain("已停止自动续跑");
+  expect(credentialHold(app, "owner", kind).state).toBe("logged-in");
+  expect(credentialWaits(app, "owner", kind)).toHaveLength(0);
+  expect(credentialReady(app, "owner", kind, "示例授权")).toBe(0);
+  addMessage(app, thread.id, "user", "凭据已修好，再查一次");
+  expect(waitForCredential(app, "owner", kind, r.id, "owner")).toBe(true);
+});
+
+it("撤销一项等待不影响同凭据的其他会话，已取消运行遇到授权回调也不续跑", async () => {
+  const runs = [1, 2].map(n => {
+    const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
+    const r = createRun(app, { kind: "ask", spaceId: "personal", title: `查记录${n}`, input: { conversationId: thread.id } });
+    expect(waitForCredential(app, "owner", kind, r.id, "owner")).toBe(true);
+    run(app.db, "update runs set status='cancelled' where id=?", r.id);
+    return r;
+  });
+  expect(cancelCredentialWaits(app, runs[0]!.id)).toBe(1);
+  expect(cancelCredentialWaits(app, runs[0]!.id)).toBe(0);
+  expect(credentialWaits(app, "owner", kind).map(w => w.runId)).toEqual([runs[1]!.id]);
+  expect(credentialReady(app, "owner", kind, "示例授权")).toBe(0);
+  expect(waitForCredential(app, "owner", kind, runs[1]!.id, "owner")).toBe(false);
+  expect(all(app.db, "select id from messages where role='user'")).toEqual([]);
 });
 
 it("命令报过期后，只读本机文件的检查看到的还是同一份登录就不改回有效；换了新登录才接着做", async () => {
