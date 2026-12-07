@@ -1,12 +1,18 @@
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
+import type { App } from "../core/app.ts";
 import type { AgentProfile, OperationRule } from "../core/config.ts";
-import { OWNER } from "../core/users.ts";
-import { refusedAddress } from "../remote/browser-guard.ts";
+import { nameForOthers, OWNER, userName } from "../core/users.ts";
+import { GUARD_REFUSAL, refusedAddress } from "../remote/browser-guard.ts";
 import { entryForProfile } from "./catalog.ts";
 import { gateOperation, type Decision } from "./command-gate.ts";
 import { parsedBody } from "./http-gate.ts";
-import { currentRules, decide, digest, field, fingerprint, hostMatches, operationWho, ruleApplies, type Operation } from "./operation-policy.ts";
-import type { Destination } from "./egress-proxy.ts";
+import { currentRules, decide, digest, field, fingerprint, hostMatches, operationWho, ruleApplies, type Operation, type OperationWho } from "./operation-policy.ts";
+import { ownAddresses, privateAddress, type Destination, type Refusal } from "./egress-proxy.ts";
 import type { ToolContext } from "./tools.ts";
+
+/** The built-in rule for private addresses no rule speaks for (docs/v2/command-gate.md). */
+export const PRIVATE_RULE = "内网地址需要显式放行";
 
 export function backendHosts(profile: AgentProfile) {
   const entry = entryForProfile(profile);
@@ -19,6 +25,85 @@ export function backendHosts(profile: AgentProfile) {
   return hosts;
 }
 
+/** How a destination is judged, shared by the proxy's check and the side-effect-free verdict. */
+function judge(app: App, who: OperationWho, d: Destination, own: Set<string>, source: "agent" | "executor") {
+  const op: Operation = { kind: "http", source, method: d.method, url: d.url.href, tunnel: d.tunnel, body: parsedBody({ body: d.body?.toString(), contentType: d.contentType }) };
+  const owner = who.member === OWNER;
+  const remote = !!d.ip && !refusedAddress(d);
+  const backend = source === "agent" && (!d.private || (owner && remote)) && own.has(d.url.host);
+  const explicit = d.private && !(owner && remote && source === "executor");
+  function resolution() {
+    const result = decide(app, op, who);
+    if (result.rule && result.action !== "unavailable" && (!explicit || result.action !== "log")) return { decision: result, fallback: false, summaryOnly: false, unsure: false };
+    const unsure = result.action === "unavailable";
+    const config = app.config.security.egress;
+    const action = explicit ? "deny" : unsure ? config.tunnelWhenUnsure : config.default;
+    const title = explicit ? PRIVATE_RULE : unsure ? "隧道内的请求条件不可见" : "默认出网策略";
+    const rule: OperationRule = { id: "egress/" + digest([d.url.host, title, result.rule?.id, result.rule?.revision, action]), enabled: true, revision: 1, title, action, match: { kind: "http", host: d.url.hostname } };
+    return { decision: { rule, action }, fallback: true, summaryOnly: !explicit && !unsure && action === "allow", unsure: unsure && !explicit };
+  }
+  return { op, backend, resolution };
+}
+
+/**
+ * What the run's proxy would do with this destination now, without asking anyone or writing an audit row
+ * (desktop-executor.ts looks at a page's address before opening it). `unsure`: a fallback for conditions a
+ * tunnel hides decided it, so the proxy may decide otherwise on what it sees.
+ */
+export function egressVerdict(ctx: ToolContext, d: Destination, source: "agent" | "executor" = "agent", own = new Set<string>()) {
+  const { backend, resolution } = judge(ctx.app, operationWho(ctx), d, own, source);
+  if (backend) return { action: "allow" as const, unsure: false };
+  const { decision, unsure } = resolution();
+  const action = decision.action === "log" ? "allow" as const : decision.action as "allow" | "deny" | "approve";
+  return { action, rule: decision.rule?.title || decision.rule?.id, unsure };
+}
+
+/**
+ * A member's run is about to open `raw` in a browser in its desktop executor, whose proxy is going to refuse
+ * it (a company site on a private address, docs/v2/command-gate.md): why, and who can change it. Asks no one
+ * and writes nothing; a host that does not resolve, or a verdict the proxy may change on what it sees, is
+ * left to the proxy. The owner's runs are left to the proxy too.
+ */
+export async function refusedBrowserUrl(ctx: ToolContext, raw: string, resolve = async (host: string) => (await lookup(host)).address) {
+  const member = operationWho(ctx).member;
+  if (member === OWNER) return null;
+  let url: URL;
+  try { url = new URL(raw); } catch { return null; }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  url.hostname = url.hostname.replace(/\.$/, "");
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  let ip: string;
+  let timer: NodeJS.Timeout | undefined;
+  const slow = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("解析超时")), 5000); });
+  try { ip = isIP(host) ? host : await Promise.race([resolve(host), slow]); } catch { return null; } finally { clearTimeout(timer); }
+  const local = ownAddresses()(ip);
+  const tunnel = url.protocol === "https:";
+  const d: Destination = { url, method: tunnel ? "CONNECT" : "GET", tunnel, private: local || privateAddress(ip), local, ip };
+  if (refusedAddress(d)) return browserRefusalText(ctx.app, member, host, { reason: GUARD_REFUSAL });
+  const verdict = egressVerdict(ctx, d, "executor");
+  if (verdict.action !== "deny" || verdict.unsure) return null;
+  return browserRefusalText(ctx.app, member, host, { rule: verdict.rule, private: d.private });
+}
+
+/**
+ * Why a browser of this run could not reach `host`, and who can change that. The agent tells the person
+ * instead of retrying or working around it (desktop-executor.ts, command-trouble.ts).
+ */
+export function browserRefusalText(app: App, member: string, host: string, r: Partial<Refusal>) {
+  const owner = member === OWNER ? "本人" : nameForOthers(app, OWNER);
+  const forWhom = member === OWNER ? "" : `这一轮是替${userName(app, member)}运行的：`;
+  const tail = "不要换浏览器资料或换路径绕开。";
+  if (r.reason === GUARD_REFUSAL)
+    return `${forWhom}成员运行里的浏览器不能访问运行 omem 的这台机器上的地址（${host}），没有设置能放开。这一步请${owner}自己发起；${tail}`;
+  if (member !== OWNER && r.private && r.rule === PRIVATE_RULE)
+    return `${forWhom}omem 不让成员运行里的浏览器访问内网站点 ${host}（规则「${r.rule}」）。这一步请${owner}自己发起，或请${owner}在 设置 → 安全 → 操作规则 放行 ${host}（来源：执行器里的命令）后再试；${tail}`;
+  if (r.approval)
+    return `${forWhom}访问 ${host} 要${owner}批准（规则「${r.rule}」），这次没有批准${r.reason ? `：${r.reason}` : ""}。需要的话请${owner}批准后再试；${tail}`;
+  if (r.rule)
+    return `${forWhom}omem 的出网规则「${r.rule}」不允许这一轮的浏览器访问 ${host}。要访问请${owner}在 设置 → 安全 → 操作规则 放行 ${host} 或改这条规则后再试；${tail}`;
+  return `${forWhom}omem 的出网代理拒绝了这一轮的浏览器访问 ${host}${r.reason ? `：${r.reason}` : ""}。${tail}`;
+}
+
 export function egressPolicy(ctx: ToolContext, own: Set<string>, signal?: AbortSignal, source: "agent" | "executor" = "agent") {
   const { app } = ctx;
   const who = operationWho(ctx);
@@ -29,27 +114,14 @@ export function egressPolicy(ctx: ToolContext, own: Set<string>, signal?: AbortS
     },
     async check(d: Destination) {
       const settings = app.config.security.egress;
-      const op: Operation = { kind: "http", source, method: d.method, url: d.url.href, tunnel: d.tunnel, body: parsedBody({ body: d.body?.toString(), contentType: d.contentType }) };
-      const owner = who.member === OWNER;
-      const remote = !!d.ip && !refusedAddress(d);
-      const backend = source === "agent" && (!d.private || (owner && remote)) && own.has(d.url.host);
-      const explicit = d.private && !(owner && remote && source === "executor");
+      const { op, backend, resolution } = judge(app, who, d, own, source);
       if (backend) return { allowed: true, backend };
-      function resolution() {
-        const result = decide(app, op, who);
-        if (result.rule && result.action !== "unavailable" && (!explicit || result.action !== "log")) return { decision: result, fallback: false, summaryOnly: false };
-        const unsure = result.action === "unavailable";
-        const config = app.config.security.egress;
-        const action = explicit ? "deny" : unsure ? config.tunnelWhenUnsure : config.default;
-        const title = explicit ? "内网地址需要显式放行" : unsure ? "隧道内的请求条件不可见" : "默认出网策略";
-        const rule: OperationRule = { id: "egress/" + digest([d.url.host, title, result.rule?.id, result.rule?.revision, action]), enabled: true, revision: 1, title, action, match: { kind: "http", host: d.url.hostname } };
-        return { decision: { rule, action }, fallback: true, summaryOnly: !explicit && !unsure && action === "allow" };
-      }
       const { decision: initial, fallback, summaryOnly } = resolution();
       const evaluate = () => resolution().decision;
       const bodyRule = initial.rule?.match.kind === "http" && initial.rule.match.body;
       const value = bodyRule && field(op.body, bodyRule.jsonPath);
       const fieldSummary = bodyRule ? bodyRule.jsonPath + " = " + (value !== null && typeof value === "object" ? "（结构化值）" : String(value).slice(0, 100)) : undefined;
+      const rule = initial.rule?.title || initial.rule?.id;
       const ask = () => {
         const timeout = AbortSignal.timeout(settings.waitSeconds * 1000);
         const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -65,17 +137,17 @@ export function egressPolicy(ctx: ToolContext, own: Set<string>, signal?: AbortS
         // Default-allow traffic is recorded once per host in the run summary.
         if (summaryOnly) return { allowed: true };
         const answer = await ask();
-        return { allowed: answer.decision === "allow", reason: answer.message };
+        return { allowed: answer.decision === "allow", reason: answer.message, rule };
       }
       const key = digest([initial.rule!.id, initial.rule!.revision, fingerprint(op, initial.rule!)]);
       let group = pending.get(key);
       if (!group) {
-        if (pending.size >= 16) return { allowed: false, reason: "出网审批等待数已达上限" };
+        if (pending.size >= 16) return { allowed: false, reason: "出网审批等待数已达上限", rule, approval: true };
         group = ask().finally(() => pending.delete(key));
         pending.set(key, group);
       }
       const answer = await group;
-      return { allowed: answer.decision === "allow", reason: answer.message };
+      return { allowed: answer.decision === "allow", reason: answer.message, rule, approval: true };
     }
   };
 }

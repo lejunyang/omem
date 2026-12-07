@@ -10,9 +10,14 @@ import type { Duplex } from "node:stream";
 
 /** `local`: the address is this machine's own (loopback, unspecified or one of its interfaces); `ip`: the address the proxy will connect to. */
 export type Destination = { url: URL; method: string; tunnel: boolean; private: boolean; local?: boolean; ip?: string; body?: Buffer; contentType?: string };
-export type HostUsage = { host: string; count: number; bytes: number; denied: number; backend: boolean; lastDeniedAt?: number; error?: string };
+/** `error`: why its latest request was refused (or its TLS handshake failed); `rule`: the title of the rule that refused it. */
+export type HostUsage = { host: string; count: number; bytes: number; denied: number; backend: boolean; lastDeniedAt?: number; error?: string; rule?: string };
+/** What the check said about a refused request: `approval`, the rule asked someone, who did not allow it. */
+export type Refusal = { reason: string; rule?: string; approval?: boolean; private?: boolean; local?: boolean };
 export type ProxyOptions = {
-  check: (d: Destination) => Promise<{ allowed: boolean; reason?: string; backend?: boolean }>;
+  check: (d: Destination) => Promise<{ allowed: boolean; reason?: string; backend?: boolean; rule?: string; approval?: boolean }>;
+  /** Every refused request, after its host's row is updated (egress-run.ts tells the run the first time a host is refused). */
+  onRefused?: (r: HostUsage, refusal: Refusal) => void;
   needsBody: (url: URL) => boolean | Promise<boolean>;
   callback?: { origin: string; token: string; target?: string };
   inspect?: (host: string) => Promise<https.ServerOptions | undefined>;
@@ -33,6 +38,17 @@ for (const [ip, prefix] of [["2001::", 23], ["2001:db8::", 32], ["2002::", 16]] 
 export function privateAddress(ip: string) {
   return isIP(ip) === 6 ? !global6.check(ip, "ipv6") || reserved.check(ip, "ipv6") : isIP(ip) !== 4 || reserved.check(ip);
 }
+/** This machine's own addresses as of now: loopback, the unspecified ones and every interface's. */
+export function ownAddresses() {
+  const list = new BlockList();
+  list.addSubnet("127.0.0.0", 8);
+  list.addAddress("0.0.0.0");
+  list.addAddress("::", "ipv6");
+  for (const nic of Object.values(networkInterfaces()).flat()) {
+    if (nic) list.addAddress(nic.address, isIP(nic.address) === 6 ? "ipv6" : "ipv4");
+  }
+  return (ip: string) => list.check(ip, isIP(ip) === 6 ? "ipv6" : "ipv4");
+}
 
 function headers(input: http.IncomingHttpHeaders) {
   const copy = { ...input };
@@ -51,14 +67,7 @@ export async function startProxy(listen: string | { host: string; port: number }
   const usage = new Map<string, HostUsage>();
   const sockets = new Set<Duplex>();
   const lifetime = new AbortController();
-  const hostAddresses = new BlockList();
-  hostAddresses.addSubnet("127.0.0.0", 8);
-  hostAddresses.addAddress("0.0.0.0");
-  hostAddresses.addAddress("::", "ipv6");
-  for (const nic of Object.values(networkInterfaces()).flat()) {
-    if (nic) hostAddresses.addAddress(nic.address, isIP(nic.address) === 6 ? "ipv6" : "ipv4");
-  }
-  const local = (ip: string) => hostAddresses.check(ip, isIP(ip) === 6 ? "ipv6" : "ipv4");
+  const local = ownAddresses();
   let closed = false;
   let connecting = 0;
   async function dial(url: URL, ip: string, port: number) {
@@ -103,14 +112,19 @@ export async function startProxy(listen: string | { host: string; port: number }
     return Number(url.port || (url.protocol === "https:" ? 443 : 80)) === Number(entry.port || 80)
       && local(ip);
   }
-  function refuse(r: HostUsage, message: string): never {
+  // The client only sees a failed connection (a browser shows ERR_TUNNEL_CONNECTION_FAILED, not the 403's
+  // text): the reason stays with the host's row and goes to `onRefused`.
+  function refuse(r: HostUsage, message: string, detail: Omit<Refusal, "reason"> = {}): never {
     r.denied++;
     r.lastDeniedAt = Date.now();
+    r.error = message;
+    if (detail.rule) r.rule = detail.rule;
+    try { opts.onRefused?.(r, { reason: message, ...detail }); } catch (e) { console.warn("出网拒绝记录失败", e); }
     throw new Refused(message);
   }
   async function gate(d: Destination, r: HostUsage) {
     const result = await opts.check(d);
-    if (!result.allowed) refuse(r, result.reason ?? "出网规则拒绝请求");
+    if (!result.allowed) refuse(r, result.reason ?? "出网规则拒绝请求", { rule: result.rule, approval: result.approval, private: d.private, local: d.local });
     if (result.backend) r.backend = true;
   }
   async function send(req: http.IncomingMessage, res: http.ServerResponse, inside?: URL) {
