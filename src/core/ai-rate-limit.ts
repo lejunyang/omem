@@ -7,15 +7,25 @@ type Provider = Config["ai"]["providers"][number];
 type Limits = { rpm?: number; tpm?: number };
 type Usage = { at: number; tokens: number };
 type Settle = (actualTokens: number) => void;
-type WaitOptions = { signal: AbortSignal; deadline?: number; onWait?: (ms: number) => void };
+/** `priority`: a request goes ahead of every waiting one of a lower priority (0 when left out, see `setDefaultAiPriority`). */
+type WaitOptions = { signal: AbortSignal; deadline?: number; onWait?: (ms: number) => void; priority?: number };
 type Request = WaitOptions & {
   started: number;
   tokens: number;
+  priority: number;
   queued: boolean;
   resolve: (settle: Settle) => void;
   reject: (error: unknown) => void;
   abort: () => void;
 };
+
+/** A request someone is waiting on (a conversation's answer): ahead of background work on the same key and model. */
+export const ANSWER_PRIORITY = 1;
+/** The priority of a request whose caller gave none: the run queue (agents/runs.ts) says whether the run it is made for is an answer. */
+let defaultPriority: () => number = () => 0;
+export function setDefaultAiPriority(fn: () => number) {
+  defaultPriority = fn;
+}
 
 export class AiRateLimitWaitExpired extends Error {
   constructor() {
@@ -121,8 +131,14 @@ class MinuteQueue {
     req.onWait?.(ms);
   }
 
+  /**
+   * Wait for room in the minute. A request goes ahead of the waiting ones of a lower priority (an answer
+   * before background work) and behind those of its own or a higher one: first come, first served within
+   * a priority.
+   */
   acquire(tokens: number, options: WaitOptions): Promise<Settle> {
     const { signal, deadline } = options;
+    const priority = options.priority ?? defaultPriority();
     const started = Date.now();
     return new Promise((resolve, reject) => {
       if (signal.aborted) return reject(signal.reason);
@@ -132,8 +148,10 @@ class MinuteQueue {
           ? new AiRateLimitWaitExpired() : signal.reason);
         this.pump();
       };
-      const req = { ...options, tokens, started, resolve, reject, abort, queued: this.pending.length > 0 };
-      this.pending.push(req);
+      const lower = this.pending.findIndex((r) => r.priority < priority);
+      const at = lower < 0 ? this.pending.length : lower;
+      const req = { ...options, priority, tokens, started, resolve, reject, abort, queued: at > 0 };
+      this.pending.splice(at, 0, req);
       signal.addEventListener("abort", abort, { once: true });
       this.pump();
     });

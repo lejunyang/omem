@@ -5,6 +5,17 @@ kind: reference
 updated: 2026-12-08
 ---
 
+## 2026-12-08：按有没有人在等分对话槽和后台槽
+
+起因：常驻服务器上本人发的消息常排在唤醒、持续跟进这些后台轮次后面，它们都是 `ask`，原来按类型全算对话槽。
+
+- **怎么算有人在等**：`runs.ts` 的 `isAnswer` / `answerSql`：`front`、`tab-plan` 总算；`ask`、`agent`、`first-look` 看 `input.answer`。`inbox.ts` 的 `queueTurn` 在人发的消息起一轮或并进排着的一轮时写上（`Inbound.answer`，不填时没有 `speaker` 就算）；前台交给下一轮、另起话题时也写；`ask_agent` 的子运行随父运行。唤醒、持续跟进的例行信号、有人找你、规则与会议、任务板分块都不算。
+- **排队**：`classOf` 按行判断；只有在等的回答占对话槽和每人的名额（`runningFor`、`nextRunnable`、`queueReason`）；其余 ask / agent / first-look 进后台槽，在后台里排在整理这类之前（`rankSql`）。卡住看门狗、中断补发、安静判断仍按类型。`health.ts` 的排队等待按同一规则分对话和后台。默认 `concurrency: 2` 没改，新装的实例上这些轮次和整理共用两个位置。
+- **API key 队列**：`MinuteQueue.acquire` 带 `priority`，插到第一个低优先级等待者前面，同级先来先到。中转客户端登记时带 `RelayOptions`（`maxWaitMs`、`priority` 都是取值函数，`answerRelay`），按当前用那个进程的运行算，所以同一个 ACP 进程里后台的一轮不插队、也不受 90 秒上限；`sessions.ts` 的 `Live.turn` 记当前运行。决策、检索调用经 `setDefaultAiPriority` 按 `searchRun` 里的当前运行取优先级。原来按场景含 chat 带 90 秒上限，改成按是否在等；`guest`、`lark-command` 仍在后台槽，但照旧带上限和优先级。
+- **前台**：`frontWork` 把没人在等的进行中一轮当成已经够久，新消息马上交给前台；点名 AI 的消息（`turnAi`）在这种时候也走前台，前台交出去的那一轮带着 `turnAi` 和 `commandNotes`（`carried`）；正在跑的是在等的回答时照旧另排一轮。
+- **持续跟进**：`deliverSituation` 只给开始、本人发言、提问、本人在别处的动作、收尾和 `attended` 的消息标 `addressed`，例行信号照关注的每天上限和预筛走；提问那一轮 `answer: true`。
+- **网页与设置**：两项改叫“每人的对话（有人在等的回答）同时最多”“后台任务（含唤醒、持续跟进、有人找你、规则与会议）同时最多”。测试 `test/run-queue-answers.test.ts`，另扩了 `ai-rate-limit`、`ai-relay`、`front-desk`、`situation-signals`。
+
 ## 2026-12-08：对话的请求在 API key 的分钟队列里最多等 90 秒
 
 转发客户端登记时可带 `maxWaitMs`（`ai-relay-addr.ts` 的 `CONVERSATION_RELAY_WAIT_MS`），会话里的回合和场景含 chat 的运行都带上。请求在 key 的分钟队列里预计要等更久时，`ai-relay.ts` 立即返回 429（`omem_relay_wait`）并按限流记一次，这一轮换下一个 AI；后台运行照旧排队。起因：一次对话换到每分钟 100K tokens 的接入点后，每步排队 4–9 分钟，空等了两个半小时。

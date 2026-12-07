@@ -775,8 +775,8 @@ async function setupSessionsSection(config: Config) {
   s.maxLive = (await number({ message: "最多同时保持几个 Agent 进程", default: s.maxLive, min: 0 })) ?? s.maxLive;
   s.idleHours = (await number({ message: "聊天空闲多少小时后开始新会话（带上一段摘要；0 = 不自动）", default: s.idleHours, min: 0 })) ?? s.idleHours;
   s.mergeMs = (await number({ message: "连发消息合并等待（毫秒）", default: s.mergeMs, min: 0 })) ?? s.mergeMs;
-  config.interactiveConcurrency = (await number({ message: "每人同时处理几个会话", default: config.interactiveConcurrency, min: 1, max: 16 })) ?? config.interactiveConcurrency;
-  config.concurrency = (await number({ message: "同时运行几个后台任务（整理、Wiki、做梦…）", default: config.concurrency, min: 1, max: 32 })) ?? config.concurrency;
+  config.interactiveConcurrency = (await number({ message: "每人的对话（有人在等的回答）同时最多", default: config.interactiveConcurrency, min: 1, max: 16 })) ?? config.interactiveConcurrency;
+  config.concurrency = (await number({ message: "后台任务（含唤醒、持续跟进、有人找你、规则与会议）同时最多", default: config.concurrency, min: 1, max: 32 })) ?? config.concurrency;
   return true;
 }
 
