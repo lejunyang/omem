@@ -3,7 +3,8 @@ import { existsSync, rmSync } from "node:fs";
 import { testApp } from "./helpers.ts";
 import { seedTextFixture, queries } from "./text-index-fixture.ts";
 import { SQLiteTextIndex } from "../src/search/sqlite-text-index.ts";
-import { PgTextsearchIndex, withPgTextsearch } from "../scripts/text-index-pg-bm25.ts";
+import { withPgTextsearch } from "../scripts/text-index-pg-bm25.ts";
+import { PostgresPgTextsearchIndex } from "../src/search/postgres-pg-textsearch-index.ts";
 import { copyTextMainTables, textPostgresSkipReason } from "../scripts/text-index-pg-experiment.ts";
 import { all, run, tx, type Db } from "../src/core/db.ts";
 import { terms, queryTerms } from "../src/search/tokenize.ts";
@@ -12,8 +13,8 @@ import type { TextQuery } from "../src/search/text-index.ts";
 const runtime = process.env.OMEM_PG_BM25_RUNTIME;
 const reason = textPostgresSkipReason() ?? (!runtime ? "设置 OMEM_PG_BM25_RUNTIME 指向隔离的扩展运行时" : undefined);
 if (reason) console.log(`跳过 pg_textsearch 实验夹具：${reason}`);
-describe.skipIf(!!reason)("pg_textsearch experiment", () => {
-  let app: ReturnType<typeof testApp>, db: Db, index: PgTextsearchIndex, sqlite: SQLiteTextIndex;
+describe.skipIf(!!reason)("pg_textsearch backend", () => {
+  let app: ReturnType<typeof testApp>, db: Db, index: PostgresPgTextsearchIndex, sqlite: SQLiteTextIndex;
   let ids: ReturnType<typeof seedTextFixture>, release: () => void, fixture: Promise<void>, dir: string;
   beforeAll(async () => {
     app = testApp(); app.config.embeddings.provider = "none";
@@ -23,10 +24,10 @@ describe.skipIf(!!reason)("pg_textsearch experiment", () => {
     const gate = new Promise<void>(resolve => { release = resolve; });
     fixture = withPgTextsearch(runtime!, async (database, pg) => {
       db = database; dir = pg.dir; copyTextMainTables(app.db, db);
-      index = new PgTextsearchIndex(db); index.create("chunk");
+      index = new PostgresPgTextsearchIndex(db); index.create("chunk");
       const owners = index.owners("chunk", "", 500, false);
       index.put("chunk", owners.map(r => ({ id: r.id, spaceId: r.spaceId, titleTerms: terms(r.title), bodyTerms: terms(r.body) })));
-      index.build(); ready(); await gate;
+      ready(); await gate;
     }).catch(fail);
     await started;
   }, 60000);
@@ -55,14 +56,14 @@ describe.skipIf(!!reason)("pg_textsearch experiment", () => {
     for (const includeIgnored of [false, true]) compare({ terms: queryTerms("退款 refundPayment 事务"), limit: 2, visibility: { includeIgnored } });
   });
   it("updates and deletes index entries in the caller's rollback", () => {
-    const original = all(db, "select id,space_id,content from pg_bm25 order by id"), id = String(original[0].id);
+    const original = all(db, "select id,space_id,content from chunks_pg_textsearch order by id"), id = String(original[0].id);
     expect(() => tx(db, () => {
       index.remove("chunk", [id]);
       index.put("chunk", [{ id, spaceId: "project-a", titleTerms: ["rollback"], bodyTerms: [] }]);
       run(db, "delete from chunks where id=?", Number(id));
       throw new Error("rollback");
     })).toThrow("rollback");
-    expect(all(db, "select id,space_id,content from pg_bm25 order by id")).toEqual(original);
+    expect(all(db, "select id,space_id,content from chunks_pg_textsearch order by id")).toEqual(original);
     compare({ terms: ["退款"], limit: 240 });
   });
 });
