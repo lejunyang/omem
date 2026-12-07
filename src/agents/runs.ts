@@ -23,6 +23,7 @@ import { emitOmem, runOutputFacts } from "../rules/omem-events.ts";
 import { keepPromptTexts } from "./prompt-log.ts";
 import { beginSearchLog, finishSearchLog } from "../search/search-log.ts";
 import { searchRun } from "../search/trace.ts";
+import { ANSWER_PRIORITY, setDefaultAiPriority } from "../core/ai-rate-limit.ts";
 
 import type { RunKind } from "./run-kinds.ts";
 export type { RunKind } from "./run-kinds.ts";
@@ -436,10 +437,47 @@ export class ResumeAfterAiLogin extends ResumeRunAt {}
 type Handler = (ctx: RunContext) => Promise<Record<string, unknown> | void>;
 const handlers = new Map<string, Handler>();
 const controllers = new Map<string, AbortController>();
-/** Conversations get their own slots so a long background job never delays a reply. */
-const INTERACTIVE = new Set<string>(["ask", "front", "agent", "first-look", "tab-plan"]);
-/** Kinds that run in the conversation slots (a person waits on them); the rest is background work. */
+/**
+ * Kinds that may be someone's answer: a conversation turn that a person's own message started (an
+ * owner's, a member's, a colleague's asking the bot) says so in its input (`answer`, inbox.ts queueTurn).
+ * Those nobody waits on — a wake-up, a 持续跟进 signal, 有人找你, a rule's or a meeting's run — are
+ * background work, started before the rest of it.
+ */
+const PERSONAL = new Set<string>(["ask", "agent", "first-look"]);
+/** Someone always waits on these: a front reply to a person's new message, the tab plan the owner asked for. */
+const ALWAYS_ANSWER = new Set<string>(["front", "tab-plan"]);
+/** Kinds a person may wait on: the stall watchdog and quiet endings go by the kind, whoever started the run. */
+const INTERACTIVE = new Set<string>([...PERSONAL, ...ALWAYS_ANSWER]);
 export const isInteractiveKind = (kind: string) => INTERACTIVE.has(kind);
+/** Someone is waiting on this run: it takes a conversation slot of its person, the rest is background work. */
+export const isAnswer = (r: { kind: string; input: Record<string, unknown> }) =>
+  ALWAYS_ANSWER.has(r.kind) || (PERSONAL.has(r.kind) && r.input.answer === true);
+/** `isAnswer` for a row of the runs table (input still JSON text). */
+export const rowAnswer = (r: { kind: string; input: string }) =>
+  ALWAYS_ANSWER.has(r.kind) || (PERSONAL.has(r.kind) && json<Record<string, unknown>>(r.input, {}).answer === true);
+/** `isAnswer` in SQL, for the runs table (`t`: its alias with the dot). JSON true reads as 1, a string never equals it. */
+const answerSql = (t = "") =>
+  `(${t}kind in (${inList(ALWAYS_ANSWER)}) or (${t}kind in (${inList(PERSONAL)}) and coalesce(json_extract(${t}input, '$.answer'), 0) = 1))`;
+/**
+ * Runs of this process someone is waiting on now: the answers, a colleague's question to the bot (guest)
+ * and the owner's command in a private chat (lark-command), which keep their background slots; a turn
+ * that took in a person's words mid-turn (steer.ts noteAnswering); one consulted for an answer (consult.ts).
+ * Their requests go first in an API key's minute queue (ai-rate-limit.ts, ai-relay.ts).
+ */
+const answering = new Set<string>();
+const WAITED_KINDS = new Set<string>(["guest", "lark-command"]);
+export const answeringNow = (runId: string | null | undefined) => !!runId && answering.has(runId);
+/** A running run of this process now answers someone (a person's words were handed to it mid-turn). */
+export function noteAnswering(runId: string) {
+  if (controllers.has(runId)) answering.add(runId);
+}
+/** A run outside the queue (consult.ts) answers someone while it works; returns the undo. */
+export function holdAnswering(runId: string) {
+  answering.add(runId);
+  return () => { answering.delete(runId); };
+}
+// Model calls made while a run someone waits on works (its tool calls, choosers, recall) go first too.
+setDefaultAiPriority(() => answering.has(searchRun.getStore() ?? "") ? ANSWER_PRIORITY : 0);
 /**
  * The bulk digest of stored material (digest.ts: grading and distilling batch after batch) gets
  * slots of its own: new material (ingest), the heartbeat and other background work keep theirs and
@@ -453,7 +491,8 @@ export const isInteractiveKind = (kind: string) => INTERACTIVE.has(kind);
 const BULK = new Set<string>(["digest", "triage", "wiki-sweep"]);
 export const bulkSlots = (app: App) => Math.max(1, Math.floor(app.config.concurrency / 3));
 type Cls = "interactive" | "background" | "bulk";
-const classOf = (kind: string): Cls => (INTERACTIVE.has(kind) ? "interactive" : BULK.has(kind) ? "bulk" : "background");
+/** Answers take the conversation slots; everything else the background (or bulk) ones, whatever its kind. */
+const classOf = (r: { kind: string; input: string }): Cls => (rowAnswer(r) ? "interactive" : BULK.has(r.kind) ? "bulk" : "background");
 /**
  * `interactiveConcurrency` is each person's: one person's long conversations never hold up another's.
  * All of them together stop at a few people's worth, which only protects the machine (each backend
@@ -461,14 +500,16 @@ const classOf = (kind: string): Cls => (INTERACTIVE.has(kind) ? "interactive" : 
  */
 const INTERACTIVE_TOTAL_PEOPLE = 3;
 const limitOf = (app: App, cls: Cls) => (cls === "interactive" ? app.config.interactiveConcurrency * INTERACTIVE_TOTAL_PEOPLE : cls === "bulk" ? bulkSlots(app) : app.config.concurrency);
-const inList = (s: Set<string>) => [...s].map((k) => `'${k}'`).join(",");
-/** Conversations of this person running now (a run without a user is the owner's), for showing why one waits. */
+function inList(s: Set<string>) { return [...s].map((k) => `'${k}'`).join(","); }
+/** Answers of this person running now (a run without a user is the owner's), for showing why one waits. */
 const runningFor = (app: App, userId: string) => one<{ n: number }>(app.db,
-  `select count(*) n from runs where status = 'running' and kind in (${inList(INTERACTIVE)}) and coalesce(user_id, 'owner') = ?`, userId)!.n;
-/** Conversations this worker runs, by person: like `active`, what decides whether one more may start. */
+  `select count(*) n from runs where status = 'running' and ${answerSql()} and coalesce(user_id, 'owner') = ?`, userId)!.n;
+/** Answers this worker runs, by person: like `active`, what decides whether one more may start. */
 const activeBy = new Map<string, number>();
 const personOf = (row: { user_id?: string | null }) => row.user_id ?? "owner";
-const classSql = (cls: Cls, col = "kind") => (cls === "interactive" ? `${col} in (${inList(INTERACTIVE)})` : cls === "bulk" ? `${col} in (${inList(BULK)})` : `${col} not in (${inList(INTERACTIVE)},${inList(BULK)})`);
+const classSql = (cls: Cls, t = "") => (cls === "interactive" ? answerSql(t) : cls === "bulk" ? `${t}kind in (${inList(BULK)})` : `not ${answerSql(t)} and ${t}kind not in (${inList(BULK)})`);
+/** Where a queued run stands in its class: answers, then the runs a person may have been waiting on (a wake-up, a 持续跟进 turn), then the rest. */
+const rankSql = (t = "") => `case when ${answerSql(t)} then 0 when ${t}kind in (${inList(PERSONAL)}) then 1 else 2 end`;
 const active: Record<Cls, number> = { interactive: 0, background: 0, bulk: 0 };
 let started = false;
 /** Last activity (run event / output) per live run; watchdog fails interactive
@@ -596,7 +637,7 @@ export function queueReason(app: App, r: Run): string | null {
     const older = one<{ n: number }>(app.db, "select count(*) n from runs where lane = ? and status = 'queued' and created_at < ?", row.lane, row.created_at)!.n;
     if (busy || older) return `等同一会话里前面的运行${busy ? `（${busy.id} 进行中）` : ""}${older ? `，前面还有 ${older} 个` : ""}`;
   }
-  const cls = classOf(row.kind);
+  const cls = classOf(row);
   if (cls === "interactive") {
     const user = row.user_id ?? "owner", mine = runningFor(app, user), each = app.config.interactiveConcurrency;
     if (mine >= each) return `等${userName(app, user)}自己的对话空位：每人同时最多 ${each} 个，正在运行 ${mine} 个`;
@@ -604,7 +645,10 @@ export function queueReason(app: App, r: Run): string | null {
   const limit = limitOf(app, cls);
   const same = classSql(cls);
   const running = one<{ n: number }>(app.db, `select count(*) n from runs where status = 'running' and ${same}`)!.n;
-  const ahead = one<{ n: number }>(app.db, `select count(*) n from runs where status = 'queued' and ${same} and created_at < ? and (not_before is null or not_before <= ?)`, row.created_at, now())!.n;
+  // In the background, the runs a person may have been waiting on go before the rest (nextRunnable).
+  const personal = cls === "background" && PERSONAL.has(row.kind);
+  const before = cls !== "background" ? "created_at < ?" : personal ? `kind in (${inList(PERSONAL)}) and created_at < ?` : `(kind in (${inList(PERSONAL)}) or created_at < ?)`;
+  const ahead = one<{ n: number }>(app.db, `select count(*) n from runs where status = 'queued' and ${same} and ${before} and (not_before is null or not_before <= ?)`, row.created_at, now())!.n;
   return `等${cls === "interactive" ? "对话总" : cls === "bulk" ? "存量整理" : "后台任务"}空位：同时最多 ${limit} 个${cls === "interactive" ? `（每人 ${app.config.interactiveConcurrency} 个）` : ""}，正在运行 ${running} 个${ahead ? `，前面还排着 ${ahead} 个` : ""}`;
 }
 
@@ -643,12 +687,12 @@ function nextRunnable(app: App): Row | undefined {
          or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?
          or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))
        and ${boardSlot}
-       and (${open.map((c) => classSql(c, "q.kind")).join(" or ")})
-       and (q.kind not in (${inList(INTERACTIVE)}) or coalesce(q.user_id, 'owner') not in (select value from json_each(?)))
+       and (${open.map((c) => `(${classSql(c, "q.")})`).join(" or ")})
+       and (not ${answerSql("q.")} or coalesce(q.user_id, 'owner') not in (select value from json_each(?)))
        and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))
        and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'
          and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))
-     order by q.created_at limit 100`,
+     order by ${rankSql("q.")}, q.created_at limit 100`,
     now(), now(), app.config.agents.workBoard.concurrency, now(),
     JSON.stringify([...activeBy].filter(([, n]) => n >= app.config.interactiveConcurrency).map(([user]) => user)),
   );
@@ -661,7 +705,7 @@ function nextRunnable(app: App): Row | undefined {
       const older = one<{ n: number }>(app.db, "select count(*) n from runs where lane = ? and status = 'queued' and created_at < ?", c.lane, c.created_at);
       if (older?.n) continue;
     }
-    const cls = classOf(c.kind);
+    const cls = classOf(c);
     if (active[cls] >= limitOf(app, cls)) continue;
     if (cls === "interactive" && (activeBy.get(personOf(c)) ?? 0) >= app.config.interactiveConcurrency) continue;
     return c;
@@ -697,7 +741,7 @@ function kick(app: App) {
   for (;;) {
     const next = nextRunnable(app);
     if (!next) return;
-    const cls = classOf(next.kind);
+    const cls = classOf(next);
     const handler = handlers.get(next.kind);
     if (!handler) {
       run(app.db, "update runs set status='failed', error=?, finished_at=? where id=?", `没有处理器：${next.kind}`, now(), next.id);
@@ -712,6 +756,7 @@ function kick(app: App) {
     active[cls]++;
     const person = personOf(next);
     if (cls === "interactive") activeBy.set(person, (activeBy.get(person) ?? 0) + 1);
+    if (cls === "interactive" || WAITED_KINDS.has(next.kind)) answering.add(next.id);
     heartbeats.set(next.id, Date.now());
     const controller = new AbortController();
     controllers.set(next.id, controller);
@@ -789,6 +834,7 @@ function kick(app: App) {
         }
         releaseRun(r.id);
         controllers.delete(r.id);
+        answering.delete(r.id);
         heartbeats.delete(r.id);
         seqs.delete(r.id);
         try { finishCodeAssistantTurn(app, r); }

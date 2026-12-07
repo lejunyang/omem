@@ -96,8 +96,14 @@ export async function deliverSituation(app: App, i: SituationInstance, c: Listen
   if (!t || !findItem(app, i.itemId)) return null;
   if ((t.settings.spec ?? "assistant") !== c.spec) updateThread(app, t.id, { settings: { ...t.settings, spec: c.spec === "assistant" ? undefined : c.spec } });
   const routine = !closing && !meta.situationOwner && !meta.situationQuestion && !meta.attended && !!(meta.situationEvent || meta.situationWatch);
+  // Never screened out, past the day's limit too (lark-watch.ts prefilterBatch): the start, the owner's own
+  // words (in its group, or elsewhere about it), someone's question to it, and the closing summary. Any other
+  // signal is a batch of the 关注 like a watched group's, its day's limit and screening included.
+  const addressed = closing || !!(meta.situationStart || meta.situationOwner || meta.situationQuestion || meta.attended || meta.situationOwnerMoves);
   const r = await receive(app, { userId: i.userId, conversationId: t.id, channel: LISTEN_CHANNEL, itemId: i.itemId,
-    speaker: meta.situationOwner ? undefined : "持续跟进", text, meta: { addressed: true, sourceSpaces: [i.spaceId], ...meta, situation: i.id, ...(routine ? { situationRoutine: true } : {}), ...(closing ? { situationClose: true } : {}) },
+    speaker: meta.situationOwner ? undefined : "持续跟进", text, meta: { ...(addressed ? { addressed: true } : {}), sourceSpaces: [i.spaceId], ...meta, situation: i.id, ...(routine ? { situationRoutine: true } : {}), ...(closing ? { situationClose: true } : {}) },
+    // Someone waits on the reply to a question put to it (runs.ts answer); the rest is background work.
+    answer: !!meta.situationQuestion,
     mergeMs: routine ? Math.min(c.knobs.batchMinutes * 60_000, 120_000) : 0, fixedWindow: true });
   return r.runId;
 }

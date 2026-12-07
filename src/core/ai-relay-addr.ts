@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { ANSWER_PRIORITY } from "./ai-rate-limit.ts";
 
 /**
  * Where backends run on an API key reach their provider through omem (core/ai-relay.ts): this
@@ -29,28 +30,36 @@ export function relayTokenOk(backend: string, given: string | undefined) {
   return got.length === want.length && timingSafeEqual(got, want);
 }
 
-/** How long a conversation's request may wait in an API key's minute queue before the turn moves to another AI. */
+/** How long an answer's request may wait in an API key's minute queue before the turn moves to another AI. */
 export const CONVERSATION_RELAY_WAIT_MS = 90_000;
 
+/**
+ * How one Agent process's requests wait in an API key's minute queue, asked again for each request: one
+ * process serves several turns (a conversation's answers, its wake-ups and 持续跟进 signals alike).
+ * `maxWaitMs`: the longest one request may wait there; a longer wait is refused at once as a rate limit, so
+ * the turn moves to another AI. `priority`: its place in that queue (ai-rate-limit.ts).
+ */
+export type RelayOptions = { maxWaitMs?: () => number | undefined; priority?: () => number };
+/** While `answering()` says the process's current turn is someone's answer: the front of the queue and at most `CONVERSATION_RELAY_WAIT_MS` in it. */
+export function answerRelay(answering: () => boolean): RelayOptions {
+  return { maxWaitMs: () => answering() ? CONVERSATION_RELAY_WAIT_MS : undefined, priority: () => answering() ? ANSWER_PRIORITY : 0 };
+}
+
 type RelayActivity = (text: string) => void;
-type RelayClient = { backend: string; activity: RelayActivity; maxWaitMs?: number };
+type RelayClient = RelayOptions & { backend: string; activity: RelayActivity };
 const clients = new Map<string, RelayClient>();
 export function forgetRelayClientsForTests() { clients.clear(); }
 
-/**
- * Tie relay events to the Agent process, so concurrent runs on one backend do not see each other's waits.
- * `maxWaitMs`: the longest one request of this process may wait in the key's minute queue (a conversation
- * someone is waiting on); a longer wait is refused at once as a rate limit, so the turn moves to another AI.
- */
-export function registerRelayClient(backend: string, activity: RelayActivity, maxWaitMs?: number) {
+/** Tie relay events and the wait in the key's queue (`options`) to the Agent process, so concurrent runs on one backend do not see each other's waits. */
+export function registerRelayClient(backend: string, activity: RelayActivity, options: RelayOptions = {}) {
   const token = "omem-relay-client-" + randomBytes(32).toString("base64url");
-  clients.set(token, { backend, activity, ...(maxWaitMs ? { maxWaitMs } : {}) });
+  clients.set(token, { ...options, backend, activity });
   return { token, close: () => { clients.delete(token); } };
 }
 
 /** Only called after the host's secret and persisted token hash were verified. */
-export function restoreRelayClient(backend: string, token: string, activity: RelayActivity) {
-  clients.set(token, { backend, activity });
+export function restoreRelayClient(backend: string, token: string, activity: RelayActivity, options: RelayOptions = {}) {
+  clients.set(token, { ...options, backend, activity });
   return () => clients.delete(token);
 }
 

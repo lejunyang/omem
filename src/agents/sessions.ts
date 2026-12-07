@@ -27,7 +27,7 @@ import { actorScope, distinctProfiles, failoverProfiles, isBackendDown, isRetrya
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { focusBlock } from "./turn-focus.ts";
 import { contextForTurn, explicitItemFocus, type ResolvedTurn } from "./turn-context.ts";
-import { addRunEvent, createRun, getRun, setRunOutput, runsInLane, stoppedMeanwhile, type RunContext } from "./runs.ts";
+import { addRunEvent, answeringNow, createRun, getRun, setRunOutput, runsInLane, stoppedMeanwhile, type RunContext } from "./runs.ts";
 import { findAgentSpec } from "./specs.ts";
 import { chatSettings, describeThread, findThread, getThread, guestSender, handedReportAgent, threadMessages, updateThread, type Thread, type ThreadMessage } from "./threads.ts";
 import { retargetToolToken, revokeToolToken, toolContextForToken } from "./tools.ts";
@@ -38,7 +38,7 @@ import { passiveBlock, passiveRecall } from "../memory/passive.ts";
 import { skillBlock, suggestSkills } from "./skill-suggest.ts";
 import { recordRecalls } from "../memory/recall-stats.ts";
 import { WAKE_NOTE } from "./wakes.ts";
-import { CONVERSATION_RELAY_WAIT_MS } from "../core/ai-relay-addr.ts";
+import { answerRelay } from "../core/ai-relay-addr.ts";
 import { sessionCleanup } from "./session-cleanup.ts";
 import { personOfMessage, personSessions, savePersonSession, type PersonSession } from "./person-sessions.ts";
 import { accountBlocked, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, recordedAccount, selectedMemberAccount } from "./accounts.ts";
@@ -75,7 +75,8 @@ import type { Execution } from "./execution.ts";
  * A take turns resumes A's own session on A's second turn, with what was said in between.
  */
 /** `person`: whose agent session the process holds (person-sessions.ts); null for a turn no one person owns. */
-type Live = { threadId: string; person: string | null; key: string; handle: AcpHandle; token: string; timer?: NodeJS.Timeout; lastUsed: number; busy: boolean };
+/** `turn`: the run whose turn the process is on now, which says how its requests wait in an API key's queue (ai-relay-addr.ts answerRelay). */
+type Live = { threadId: string; person: string | null; key: string; handle: AcpHandle; token: string; timer?: NodeJS.Timeout; lastUsed: number; busy: boolean; turn: { runId: string } };
 /** One live process per thread: another person's turn releases it and resumes or starts their own session. */
 const live = new Map<string, Live>();
 const liveFor = (threadId: string, person: string | null) => {
@@ -1024,7 +1025,7 @@ ${WAKE_NOTE}`
             persistSession: member,
             extraMcp: curPrep.extraMcp,
             queueTimeoutMs: app.config.agents.queueTimeoutMinutes * 60_000,
-            relayWaitMs: CONVERSATION_RELAY_WAIT_MS,
+            relay: answerRelay(() => answeringNow(ctx.run.id)),
           },
           emit,
         );
@@ -1041,6 +1042,8 @@ ${WAKE_NOTE}`
       curPrep.profile = networkAttempt.profile;
       const openSession = async (selected: typeof prep, signal: AbortSignal, resumeSessionId?: string): Promise<Live> => {
         const { profile, cwd } = selected;
+        // The process outlives this turn: each request asks which turn it is on (a wake-up later is no answer).
+        const turn = { runId: ctx.run.id };
         try {
           const handle = await openAcp(profile, {
             app, cwd, signal, resumeSessionId, env: networkEnvironment(app, profile), strictSelection,
@@ -1049,9 +1052,9 @@ ${WAKE_NOTE}`
             mcp: selected.mcp, extraMcp: selected.extraMcp, workspace: selected.workspace, ownSandbox: selected.isolation.box,
             allowWrites: selected.allowWrites, modes: selected.modes, fullAccess: selected.fullAccess, backendFull: selected.backendFull,
             acpWritable: selected.acpWritable, system: selected.system, queueTimeoutMs: app.config.agents.queueTimeoutMinutes * 60_000,
-            relayWaitMs: CONVERSATION_RELAY_WAIT_MS,
+            relay: answerRelay(() => answeringNow(turn.runId)),
           }, emit);
-          const session = { threadId, person, key: liveKey(selected), handle, token: selected.token, lastUsed: Date.now(), busy: true };
+          const session = { threadId, person, key: liveKey(selected), handle, token: selected.token, lastUsed: Date.now(), busy: true, turn };
           live.set(threadId, session);
           return session;
         } catch (e) {
@@ -1074,6 +1077,7 @@ ${WAKE_NOTE}`
         mode = l.handle.resumed ? "resumed" : "fresh";
       }
       l.busy = true;
+      l.turn.runId = ctx.run.id;
       l.handle.retargetHost?.(ctx.run.id, hostSlot);
       let done = false;
       try {

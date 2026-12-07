@@ -19,7 +19,7 @@ export async function requestWithAiLimit(
   provider: Provider,
   model: string,
   estimate: () => number,
-  options: { signal?: AbortSignal; deadline?: number; onWait?: (ms: number) => void },
+  options: { signal?: AbortSignal; deadline?: number; onWait?: (ms: number) => void; priority?: number },
   send: () => Promise<Response>,
 ): Promise<Result> {
   const queue = aiRateLimit(app, provider, model);
