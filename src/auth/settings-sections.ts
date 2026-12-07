@@ -95,6 +95,8 @@ export const ownerControls: Record<string, string[]> = {
     "GET /api/cloud-tools",
     "POST /api/cloud-tools/probe",
     "POST /api/cloud-tools/probe/confirm",
+    "GET /api/cloud-tools/members",
+    "POST /api/cloud-tools/members/ask",
   ],
   "agents.ownSandbox": [
     "GET /api/security/sandbox",

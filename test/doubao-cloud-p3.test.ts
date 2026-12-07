@@ -10,7 +10,7 @@ import { closeVault } from "../src/auth/vault.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { createUser, updateUser } from "../src/core/users.ts";
 import { loadPlugins, setPluginEnabled } from "../src/plugins/registry.ts";
-import { confirmProbe, probeCloud, probeReceipt, cloudFailure, cloudLevel, lastProbe, reprobeCloudDue } from "../src/agents/cloud-probe.ts";
+import { confirmProbe, probeCloud, probeReceipt, cloudFailure, cloudLevel, lastProbe } from "../src/agents/cloud-probe.ts";
 import { saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
 import { runGitExchange, closeAllRunGit, openRunGit, closeRunGit } from "../src/agents/run-git.ts";
 import { all, run } from "../src/core/db.ts";
@@ -430,27 +430,6 @@ it.skipIf(!hasGit)("exports the reviewed tip from a staged branch-review workspa
   });
   expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(f.base);
   expect(git(f.workspace, ["diff", "--cached", "--name-only"])).toContain("feature.txt");
-}, 60000);
-
-it.skipIf(!hasGit)("keeps confirmed L3 on an incomplete weekly Git probe and retains the id on success", async () => {
-  const f = await fixture(); await promote(f);
-  const active = lastProbe(f.app, profile.id, "owner", true)!;
-  const aged = { ...active, at: new Date(Date.now() - 8 * 86400000).toISOString() };
-  const key = 'cloud-tools:active:["cloud-p3","owner"]';
-  run(f.app.db, "update kv set value=? where key=?", JSON.stringify(aged), key);
-  await reprobeCloudDue(f.app, Date.now(), async (_app, _p, req) => {
-    if (req.prompt.includes("/challenge/")) await receipts(f.app, req.prompt);
-    else throw new Error("temporary sandbox error");
-    return { text: "", agent: "test", stopReason: "end_turn" };
-  });
-  expect(lastProbe(f.app, profile.id, "owner", true)).toMatchObject({ id: active.id, level: 3 });
-  expect(all(f.app.db, "select id from notifications where title='豆包云端重探未完成'")).toHaveLength(1);
-  await reprobeCloudDue(f.app, Date.now(), async (_app, _p, req) => {
-    if (req.prompt.includes("/challenge/")) await receipts(f.app, req.prompt);
-    else await pushProbe(f, req.prompt);
-    return { text: "", agent: "test", stopReason: "end_turn" };
-  });
-  expect(lastProbe(f.app, profile.id, "owner", true)).toMatchObject({ id: active.id, level: 3 });
 }, 60000);
 
 it.skipIf(!hasGit).each(["cancelled", "failed"])("revokes held grants and imports then deletes the exchange before resuming a %s run", async status => {

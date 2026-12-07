@@ -38,6 +38,21 @@ export type ProbeInfo = {
   error?: string;
 };
 
+/** Thinking levels from weakest to strongest, as backends name them. */
+const LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+/**
+ * A level a model lacks, mapped onto the ones it has: the next stronger one (medium on a model with
+ * none / low / high / max thinks at high, not at whatever the backend defaults to), else the strongest
+ * below. A name outside the known scale, or no list: unchanged.
+ */
+export function fitEffort(wanted: string | undefined, levels: readonly string[]): string | undefined {
+  if (!wanted || !levels.length || levels.includes(wanted)) return wanted;
+  const rank = LEVELS.indexOf(wanted);
+  if (rank < 0) return wanted;
+  const known = levels.filter((l) => LEVELS.includes(l)).sort((a, b) => LEVELS.indexOf(a) - LEVELS.indexOf(b));
+  return known.find((l) => LEVELS.indexOf(l) > rank) ?? known.at(-1) ?? wanted;
+}
+
 /** Effort levels for one model: its own when the probe knows them, else every known level. */
 export function effortsFor(probe: ProbeInfo | null | undefined, model?: string | null): string[] {
   if (!probe) return [];

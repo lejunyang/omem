@@ -219,6 +219,44 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
   }
 }, 25_000);
 
+it("a turn started from a card option speaks inside the conversation's topic, not at the top of the group", async () => {
+  const home = mkdtempSync(join(tmpdir(), "omem-say-topic-"));
+  writeFileSync(join(home, "config.json"), JSON.stringify({
+    agents: { default: "fake", restartHold: { enabled: false }, profiles: [{ id: "fake", transport: "acp", command: process.execPath,
+      args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } }] },
+    sessions: { mergeMs: 0 },
+  }));
+  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  try {
+    const replies: { path: { message_id: string }; data: { content: string; reply_in_thread: boolean } }[] = [];
+    const patches: { path: { message_id: string }; data: { content: string } }[] = [];
+    // Only replies and patches: a top-level message (im.message.create) would fail the turn's post.
+    await setupLarkBot(app, "main", {
+      request: async () => ({ bot: { open_id: "ou_bot", app_name: "小助手" } }),
+      im: { message: {
+        reply: async (payload: typeof replies[number]) => { replies.push(payload); return { code: 0, data: { message_id: `om_sent_${replies.length}` } }; },
+        patch: async (payload: typeof patches[number]) => { patches.push(payload); return { code: 0 }; },
+      } },
+    });
+    const first = await receive(app, { channel: "lark", chatId: "oc_refund", topicId: "omt_refund", isGroup: true, externalMessageId: "om_question", text: "核对退款规则" });
+    expect((await waitForRun(app, first.runId!)).status).toBe("done");
+    const before = replies.length;
+    app.config.agents.profiles[0].env.FAKE_THREAD_SAY = "正在核对记录。";
+    const picked = await receive(app, { conversationId: first.thread.id, text: "按第一个建议做", fromAsk: true });
+    await expect.poll(() => replies.length, { timeout: 12_000 }).toBe(before + 1);
+    const card = replies[before];
+    expect(card.data.reply_in_thread).toBe(true);
+    expect(card.data.content).toContain("正在核对记录");
+    expect((await waitForRun(app, picked.runId!)).status).toBe("done");
+    // The answer takes the card's place, inside the topic.
+    await expect.poll(() => patches.some((p) => p.path.message_id === `om_sent_${before + 1}`)).toBe(true);
+  } finally {
+    releaseAll();
+    setLarkBotClient("main", null);
+    await server.close();
+  }
+}, 30_000);
+
 it.each([["answers a Feishu message on the card the turn spoke on: one message for the whole turn", false],
   ["posts a failure as a reply of its own and closes the card the turn spoke on", true]] as const)("%s", async (_name, fails) => {
   const home = mkdtempSync(join(tmpdir(), "omem-say-card-"));
