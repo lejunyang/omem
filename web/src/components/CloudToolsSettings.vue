@@ -125,19 +125,18 @@ onMounted(() => {
   if (!local.value && hasDoubao.value) void loadMembers();
 });
 const WEEK = 7 * 86400_000;
-const askable = computed(() => (members.value ?? []).filter((m) => !m.authorized && m.connected && !(m.askedAt && Date.now() - Date.parse(m.askedAt) < WEEK)));
+const askable = computed(() => (members.value ?? []).filter((m) => !m.authorized && !(m.askedAt && Date.now() - Date.parse(m.askedAt) < WEEK)));
 const memberHint = computed(() => {
   const list = members.value ?? [];
   const yes = list.filter((m) => m.authorized).length;
-  const noLogin = list.filter((m) => !m.authorized && !m.connected).length;
-  const recent = list.filter((m) => !m.authorized && m.connected).length - askable.value.length;
-  return [`${yes}/${list.length} 人授权了豆包云端 AI`, noLogin && `${noLogin} 人还没用飞书登录`, recent > 0 && `${recent} 人一周内问过`].filter(Boolean).join(" · ");
+  const recent = list.filter((m) => !m.authorized).length - askable.value.length;
+  return [`${yes}/${list.length} 人授权了豆包云端 AI`, recent > 0 && `${recent} 人一周内问过`].filter(Boolean).join(" · ");
 });
 const asking = ref(false);
 async function askMembers() {
   const names = askable.value.map((m) => m.name);
   if (!(await confirmDialog(`请 ${names.length} 位成员授权豆包云端 AI？`, {
-    message: `机器人会私聊他们一张通知：授权链接，以及授权后在账号页点一次探测并确认。一周内不会再问同一个人。\n\n${names.slice(0, 30).join("、")}${names.length > 30 ? ` 等 ${names.length} 人` : ""}`,
+    message: `机器人会私聊他们一张通知：授权链接（没在网页上登录过的人点开先用飞书登录），以及授权后在账号页点一次探测并确认。一周内不会再问同一个人。\n\n${names.slice(0, 30).join("、")}${names.length > 30 ? ` 等 ${names.length} 人` : ""}`,
     okText: "发给他们",
   }))) return;
   asking.value = true;
