@@ -1,14 +1,15 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { createServer, type Server as HttpServer } from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { runInNewContext } from "node:vm";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { startServer } from "../src/server/http.ts";
-import { decryptVsda, ideFolder, stopIdeWeb, updateIdeServer, withPlainContext } from "../src/server/ide-web.ts";
+import { decryptVsda, detachIdeWeb, ideFolder, stopIdeWeb, updateIdeServer, withPlainContext } from "../src/server/ide-web.ts";
+import { ideProcessFile, readIdeProcess, stopIdeProcess, writeIdeProcess } from "../src/server/ide-process.ts";
 import { serverFiles, serverPlatform } from "../src/server/ide-download.ts";
 import { addPeer, openPeerUi } from "../src/core/peers.ts";
 import { createUser, OWNER } from "../src/core/users.ts";
@@ -70,6 +71,8 @@ app.config.token = "owner-secret";
 const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
 const base = `http://127.0.0.1:${(server.server.address() as { port: number }).port}`;
 afterAll(async () => {
+  // serve-web outlives omem's close on purpose; a test stops it itself.
+  stopIdeWeb();
   await server.close();
   app.db.close();
 });
@@ -521,4 +524,118 @@ describe("web VS Code under /ide", () => {
     await gone;
     expect(orphan.exitCode !== null || orphan.signalCode !== null).toBe(true);
   }, 30000);
+});
+
+describe("serve-web across omem restarts", () => {
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const parentOf = (pid: number) => Number(
+    (process.platform === "win32"
+      ? spawnSync("powershell", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").ParentProcessId`], { encoding: "utf8", windowsHide: true })
+      : spawnSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" })
+    ).stdout.trim(),
+  );
+  /** Open /ide as the page does; what serve-web saw (its token in the cookie) and what omem recorded. */
+  const open = async () => {
+    const s = await fetch(`${base}/api/ide/open?token=owner-secret`, { redirect: "manual" });
+    expect(s.status).toBe(302);
+    const cookie = s.headers.get("set-cookie")!.split(";")[0];
+    const seen = await (await fetch(`${base}/ide/x`, { headers: { cookie } })).json();
+    return { token: /vscode-tkn=([0-9a-f]{48})/.exec(seen.cookie)![1], commit: seen.commit as string | null, recorded: readIdeProcess(app.home)! };
+  };
+
+  it("uses the serve-web an earlier omem started again, with its port and token, and starts another once it is gone", async () => {
+    stopIdeWeb();
+    const first = await open();
+    expect(first.recorded).toMatchObject({ token: first.token, cli: fake });
+    expect(alive(first.recorded.pid)).toBe(true);
+    // Started through the launcher: not a child of omem, so a supervisor stopping omem's tree leaves it.
+    expect(parentOf(first.recorded.pid)).not.toBe(process.pid);
+    // The token is only in this file, readable by the owner alone.
+    if (process.platform !== "win32") expect(statSync(ideProcessFile(app.home)).mode & 0o777).toBe(0o600);
+
+    // omem goes away (its close only lets go) and the next one takes the same serve-web.
+    detachIdeWeb();
+    expect(alive(first.recorded.pid)).toBe(true);
+    const again = await open();
+    expect(again.token).toBe(first.token);
+    expect(again.recorded).toEqual(first.recorded);
+
+    // Gone (killed, the machine restarted): a new one, new port and token.
+    if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(first.recorded.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+    else process.kill(-first.recorded.pid, "SIGKILL");
+    await expect.poll(() => alive(first.recorded.pid)).toBe(false);
+    detachIdeWeb();
+    const fresh = await open();
+    expect(fresh.recorded.pid).not.toBe(first.recorded.pid);
+    expect(fresh.token).not.toBe(first.token);
+    stopIdeWeb();
+    expect(alive(fresh.recorded.pid)).toBe(false);
+    expect(existsSync(ideProcessFile(app.home))).toBe(false);
+  }, 60000);
+
+  it("starts another when the CLI or the server build changed, stopping the old one", async () => {
+    stopIdeWeb();
+    const first = await open();
+    // Another CLI configured.
+    const other = join(dir, process.platform === "win32" ? "fake2.cmd" : "fake2.sh");
+    writeFileSync(other, readFileSync(fake));
+    if (process.platform !== "win32") chmodSync(other, 0o755);
+    app.config.ide.web.command = other;
+    try {
+      detachIdeWeb();
+      const second = await open();
+      expect(second.recorded).toMatchObject({ cli: other });
+      expect(second.token).not.toBe(first.token);
+      await expect.poll(() => alive(first.recorded.pid)).toBe(false);
+    } finally {
+      app.config.ide.web.command = fake;
+    }
+    // A newer server build downloaded meanwhile: the next omem runs it.
+    const before = await (async () => (detachIdeWeb(), open()))();
+    const commit = createHash("sha1").update("1.160.0").digest("hex");
+    const build = join(app.home, "ide", "cli", "serve-web", commit);
+    for (const file of [process.platform === "win32" ? "node.exe" : "node", "out/server-main.js", process.platform === "win32" ? "bin/code-server.cmd" : "bin/code-server", "product.json"]) {
+      mkdirSync(join(build, file, ".."), { recursive: true });
+      writeFileSync(join(build, file), file === "product.json" ? JSON.stringify({ version: "1.160.0" }) : "fake");
+    }
+    utimesSync(build, new Date(), new Date(Date.now() + 120000));
+    try {
+      detachIdeWeb();
+      const after = await open();
+      expect(after.commit).toBe(commit);
+      expect(after.recorded.commit).toBe(commit);
+      await expect.poll(() => alive(before.recorded.pid)).toBe(false);
+    } finally {
+      stopIdeWeb();
+      rmSync(build, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  it("is stopped by `omem service stop`, and a recorded pid that is no longer serve-web is left alone", async () => {
+    stopIdeWeb();
+    const { recorded } = await open();
+    detachIdeWeb();
+    // What `omem service stop` runs after PM2 has stopped omem.
+    expect(stopIdeProcess(app.home)).toBe(true);
+    await expect.poll(() => alive(recorded.pid)).toBe(false);
+    expect(existsSync(ideProcessFile(app.home))).toBe(false);
+
+    // The recorded pid now belongs to something else: not stopped, the record dropped.
+    const stranger = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    try {
+      writeIdeProcess(app.home, { ...recorded, pid: stranger.pid! });
+      expect(stopIdeProcess(app.home)).toBe(false);
+      expect(alive(stranger.pid!)).toBe(true);
+      expect(existsSync(ideProcessFile(app.home))).toBe(false);
+    } finally {
+      stranger.kill();
+    }
+  }, 60000);
 });

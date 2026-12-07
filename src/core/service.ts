@@ -131,6 +131,8 @@ export async function manageService(home: string, action: ServiceAction) {
     if (app) await command(["stop", NAME]);
     if (await find("pm2-logrotate")) await command(["stop", "pm2-logrotate"]);
     await command(["kill"]).catch(() => {});
+    // The web VS Code server outlives restarts (src/server/ide-process.ts); stopping the service stops it too.
+    (await import("../server/ide-process.ts")).stopIdeProcess(home);
   }
   let h = await health();
   if (action === "start" || action === "restart") for (let i = 0; !h.healthy && i < 40; i++) await new Promise((r) => setTimeout(r, 500)), (h = await health());

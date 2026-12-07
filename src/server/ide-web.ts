@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request, type IncomingMessage, type Server } from "node:http";
@@ -9,6 +9,7 @@ import { gzip } from "node:zlib";
 import type { App } from "../core/app.ts";
 import { resolveCommand } from "../agents/spawn.ts";
 import { findProcesses, freePort, killPid, reachable } from "../core/procs.ts";
+import { alive, clearIdeProcess, isRecordedServeWeb, launchDetached, readIdeProcess, writeIdeProcess, type IdeProcess } from "./ide-process.ts";
 import { nameForOthers, OWNER, userForToken } from "../core/users.ts";
 import { cookies, SESSION_COOKIE, sessionFor } from "../auth/sessions.ts";
 import { truncate } from "../core/util.ts";
@@ -23,17 +24,18 @@ import { extensionDigest, findExtensionSource, installOmemExtension, listedExten
  * lets through only the owner (this machine without a configured token, or a session cookie the
  * owner got from `GET /api/ide/open`, the owner's login, or the owner's token from a forwarding
  * omem), and adds the token on the way in. It is a shell on this
- * machine, so never for members or guests.
+ * machine, so never for members or guests. serve-web runs outside omem's process tree and outlives
+ * omem's restarts (ide-process.ts); `omem service stop` stops it.
  */
 export const IDE_BASE = "/ide";
 const COOKIE = "omem_ide";
 
-let proc: ChildProcess | null = null;
+/** The serve-web this omem uses (started by it or by an earlier omem, ide-process.ts), and its data directory. */
+let current: IdeProcess | null = null;
+let currentHome = "";
 let port = 0;
 let token = "";
 let starting: Promise<number> | null = null;
-let pidFile = "";
-let exitHooked = false;
 const sessions = new Set<string>();
 /** omem's own HTTP server, for the address the omem extension in the web IDE connects to. */
 let ownServer: Server | null = null;
@@ -82,12 +84,15 @@ export function ideCli(app: App) {
   return null;
 }
 
-/** Start serve-web unless it runs; resolves to its port. */
+/**
+ * Start serve-web unless it runs; resolves to its port. One an earlier omem started (this omem was
+ * restarted) is used again as it is, same port and token, so the windows open on it reconnect by
+ * themselves; it is replaced when it is gone, does not answer, or runs another build or CLI.
+ */
 export function ensureIdeWeb(app: App): Promise<number> {
-  if (proc && proc.exitCode === null && port) return Promise.resolve(port);
+  if (current && currentHome === app.home && port && alive(current.pid)) return Promise.resolve(port);
   starting ??= (async () => {
-    port = await freePort();
-    token = randomBytes(24).toString("hex");
+    current = null;
     const dir = join(app.home, "ide");
     mkdirSync(dir, { recursive: true });
     const command = ideCli(app);
@@ -102,47 +107,65 @@ export function ensureIdeWeb(app: App): Promise<number> {
       void fetchServer(app, "first");
       throw new IdeNotReady(download?.state === "error" ? `下载 VS Code 服务端失败：${download.error}` : "正在下载 VS Code 服务端，好了再打开");
     }
-    const args = ["serve-web", "--host", "127.0.0.1", "--port", String(port), "--connection-token", token, "--accept-server-license-terms", "--server-base-path", IDE_BASE, "--server-data-dir", join(dir, "server"), "--cli-data-dir", join(dir, "cli"), "--disable-telemetry"];
-    // Without a commit serve-web tracks the latest release, even with a working server cached.
-    if (cached) args.push("--commit-id", cached.commit);
-    running = cached?.commit ?? null;
+    const env = ideEnv(app);
+    const envDigest = createHash("sha256").update(JSON.stringify([env.OMEM_URL ?? null, env.OMEM_TOKEN ?? null, env.OMEM_HOME ?? null])).digest("hex").slice(0, 16);
+    const commit = cached?.commit ?? null;
+    const kept = readIdeProcess(app.home);
+    if (kept) {
+      const ours = isRecordedServeWeb(kept);
+      if (ours && kept.commit === commit && kept.cli === command.path && kept.env === envDigest && (await reachable(kept.port))) {
+        use(app, kept);
+        prepared = { at: new Date().toISOString(), kept: { pid: kept.pid, startedAt: kept.startedAt } };
+        scheduleUpdate(app);
+        return kept.port;
+      }
+      if (ours) killPid(kept.pid);
+      clearIdeProcess(app.home);
+    }
     reapOrphan(join(dir, "serve-web.pid"));
     reapServers(join(dir, "server"));
+    const p = await freePort();
+    const t = randomBytes(24).toString("hex");
+    const args = ["serve-web", "--host", "127.0.0.1", "--port", String(p), "--connection-token", t, "--accept-server-license-terms", "--server-base-path", IDE_BASE, "--server-data-dir", join(dir, "server"), "--cli-data-dir", join(dir, "cli"), "--disable-telemetry"];
+    // Without a commit serve-web tracks the latest release, even with a working server cached.
+    if (commit) args.push("--commit-id", commit);
     prepared = await prepareIde(app).catch((e: Error) => ({ error: e.message }));
-    // resolveCommand runs a .cmd through cmd.exe itself; the arguments are ours (paths, a hex token).
-    const child = spawn(command.file, [...command.prefix, ...args], { windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"], env: ideEnv(app) });
-    let log = "";
-    let failed = false;
-    const keep = (d: Buffer) => (log = (log + d.toString()).slice(-4000));
-    child.stdout?.on("data", keep);
-    child.stderr?.on("data", keep);
-    // A missing command is an error event, not an exit: unhandled, it would take the server down.
-    child.on("error", (e) => {
-      failed = true;
-      keep(Buffer.from(e.message));
-    });
-    proc = child;
-    pidFile = join(dir, "serve-web.pid");
-    if (child.pid) writeFileSync(pidFile, String(child.pid));
-    child.on("exit", () => {
-      if (proc === child) proc = null;
-    });
-    if (!exitHooked) {
-      exitHooked = true;
-      process.on("exit", stopIdeWeb);
+    const log = join(dir, "serve-web.log");
+    let pid: number;
+    try {
+      pid = await launchDetached({ file: command.file, args: [...command.prefix, ...args], cwd: dir, env, log });
+    } catch (e) {
+      throw new Error(`没能启动网页版 VS Code（${command.name} serve-web）：${(e as Error).message}`);
     }
+    // Recorded at once: a start that fails or an omem killed meanwhile leaves something the next start can stop.
+    const started: IdeProcess = { pid, port: p, token: t, commit, cli: command.path, env: envDigest, startedAt: new Date().toISOString() };
+    writeIdeProcess(app.home, started);
     for (let i = 0; i < 150; i++) {
-      if (failed || child.exitCode !== null || child.signalCode) break;
-      if (await reachable(port)) {
+      if (!alive(pid)) break;
+      if (await reachable(p)) {
+        use(app, started);
         scheduleUpdate(app);
-        return port;
+        return p;
       }
       await new Promise((r) => setTimeout(r, 200));
     }
-    killTree(child);
-    throw new Error(`没能启动网页版 VS Code（${command.name} serve-web）：${log.trim().slice(-800) || "命令不存在或没有输出"}`);
+    killPid(pid);
+    clearIdeProcess(app.home);
+    let out = "";
+    try {
+      out = readFileSync(log, "utf8");
+    } catch {}
+    throw new Error(`没能启动网页版 VS Code（${command.name} serve-web）：${out.trim().slice(-800) || "命令不存在或没有输出"}`);
   })().finally(() => (starting = null));
   return starting;
+}
+
+function use(app: App, s: IdeProcess) {
+  current = s;
+  currentHome = app.home;
+  port = s.port;
+  token = s.token;
+  running = s.commit;
 }
 
 /**
@@ -218,7 +241,7 @@ function scheduleUpdate(app: App) {
   updateTimer = setTimeout(() => {
     updateTimer = null;
     void fetchServer(app, "update").then(() => {
-      if (proc) scheduleUpdate(app);
+      if (current) scheduleUpdate(app);
     });
   }, wait);
   updateTimer.unref?.();
@@ -251,14 +274,10 @@ function reapServers(serverData: string) {
   for (const p of findProcesses(/server-main\.js/)) if (p.cmd.includes(`--server-data-dir ${serverData}`) && p.cmd.includes(`--server-base-path ${IDE_BASE}`)) killPid(p.pid);
 }
 
-/** serve-web runs the server as its own child: stop the whole tree. */
-function killTree(child: ChildProcess) {
-  if (child.exitCode === null && child.pid) killPid(child.pid);
-}
-
 /**
- * A serve-web left running by an omem that did not get to stop it (killed, restarted by a watcher):
- * stopped before starting another, if the recorded process still is one.
+ * A serve-web recorded by an omem from before 2026-12-08 (`serve-web.pid`; it stopped serve-web with
+ * itself, so one left over means it was killed): stopped before starting another, if the recorded
+ * process still is one.
  */
 function reapOrphan(file: string) {
   if (!existsSync(file)) return;
@@ -271,14 +290,27 @@ function reapOrphan(file: string) {
   if (cmd?.includes("serve-web") && cmd.includes("--connection-token")) killPid(pid);
 }
 
+/** Stop the serve-web this omem uses and forget it (tests; `omem service stop` uses stopIdeProcess). */
 export function stopIdeWeb() {
-  if (proc) killTree(proc);
+  // This omem started or checked it: no need to look at its command line again.
+  if (current && alive(current.pid)) killPid(current.pid);
+  if (currentHome) clearIdeProcess(currentHome);
+  detachIdeWeb();
+}
+
+/**
+ * omem is going away (a restart, a stop): serve-web keeps running for the next omem to use again;
+ * only this omem's hold on it ends.
+ */
+export function detachIdeWeb() {
   if (updateTimer) clearTimeout(updateTimer);
   updateTimer = null;
   running = null;
   prepared = null;
-  if (pidFile) rmSync(pidFile, { force: true });
-  proc = null;
+  current = null;
+  currentHome = "";
+  port = 0;
+  token = "";
   sessions.clear();
 }
 
@@ -762,19 +794,9 @@ export function ideWebReport(app: App) {
   const latest = sessions[0]?.name;
   const logs = latest ? Object.fromEntries(["ptyhost.log", "remoteagent.log"].filter((f) => existsSync(join(dataDir, "logs", latest, f))).map((f) => [f, tailLines(join(dataDir, "logs", latest, f), 15)])) : {};
 
-  let pidFile: { pid: number; alive: boolean } | null = null;
-  try {
-    const pid = Number(readFileSync(join(root, "serve-web.pid"), "utf8").trim());
-    if (pid) {
-      let alive = true;
-      try {
-        process.kill(pid, 0);
-      } catch {
-        alive = false;
-      }
-      pidFile = { pid, alive };
-    }
-  } catch {}
+  // The recorded serve-web (it outlives omem's restarts), without its token.
+  const kept = readIdeProcess(app.home);
+  const recorded = kept ? { pid: kept.pid, port: kept.port, commit: kept.commit, cli: kept.cli, startedAt: kept.startedAt, alive: alive(kept.pid) } : null;
 
   // The interface strings omem gives the page (ide-locale.ts) for the newest server, per installed language.
   const newest = servers[0];
@@ -827,8 +849,8 @@ export function ideWebReport(app: App) {
     terminal: { shell: process.env.SHELL ?? process.env.ComSpec ?? null, nodePty: servers[0]?.nodePty ?? null },
     logs: { sessions, ...logs },
     running: {
-      own: proc && proc.exitCode === null ? { pid: proc.pid ?? null, port } : null,
-      pidFile,
+      own: current && currentHome === app.home && alive(current.pid) ? { pid: current.pid, port } : null,
+      recorded,
       processes: findProcesses(/serve-web|server-main\.js|bin[\\/]code-server|ptyHost/i).slice(0, 20).map((p) => ({ pid: p.pid, cmd: redactIde(truncate(p.cmd, 500)) })),
     },
   };
