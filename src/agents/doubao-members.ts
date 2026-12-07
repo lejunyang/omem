@@ -26,8 +26,9 @@ export function doubaoMembers(app: App): DoubaoMember[] {
 
 /**
  * The owner asks members who have not authorized yet (all of them, or the ones named) to do it: each
- * gets the bot's notice with the authorization link and how to turn on their cloud level. Members
- * asked in the last week, or with no Feishu login to authorize through, are left out.
+ * gets the bot's notice with the authorization link and how to turn on their cloud level. The link is
+ * omem's Feishu sign-in, so someone who only ever talked to the bot signs in by it too. Members asked in
+ * the last week are left out.
  */
 export function askDoubaoMembers(app: App, actor: string, userIds?: string[], at = Date.now()) {
   const wanted = userIds && new Set(userIds);
@@ -35,11 +36,11 @@ export function askDoubaoMembers(app: App, actor: string, userIds?: string[], at
   const link = connectLink(app, ["doubao"]);
   for (const m of doubaoMembers(app)) {
     if (wanted && !wanted.has(m.userId)) continue;
-    const reason = m.authorized ? "已经授权" : !m.connected ? "还没用飞书登录 omem" : m.askedAt && at - Date.parse(m.askedAt) < ASK_AGAIN_MS ? "一周内问过" : null;
+    const reason = m.authorized ? "已经授权" : m.askedAt && at - Date.parse(m.askedAt) < ASK_AGAIN_MS ? "一周内问过" : null;
     if (reason) { skipped.push({ userId: m.userId, name: m.name, reason }); continue; }
     try {
       notify(app, { userId: m.userId, urgency: "normal", link, title: "豆包云端 AI：请授权一次",
-        body: "授权后，你交给助手的任务可以在豆包的云端会话里跑，不用在本机排队。打开链接，用飞书确认「豆包云端 AI」就行，豆包以你的身份运行，随时可以在账号页关掉。" +
+        body: "授权后，你交给助手的任务可以在豆包的云端会话里跑，不用在本机排队。打开链接，用飞书登录并确认「豆包云端 AI」就行，豆包以你的身份运行，随时可以在账号页关掉。" +
           "要让云端也能用 omem 的工具，授权后在账号页的“云端 AI 的级别”点一次探测并确认。" });
     } catch (e) { skipped.push({ userId: m.userId, name: m.name, reason: (e as Error).message }); continue; }
     run(app.db, "delete from kv where key = ?", askedKey(m.userId));
