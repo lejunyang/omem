@@ -1,6 +1,6 @@
 ---
 name: lark-suite
-description: 以本人身份读写飞书的表格、多维表格、幻灯片、云空间文件和评论、任务，读日历、邮件、聊天记录、会议与妙记、知识库、通讯录：用 lark_read / lark_write 跑 lark-cli 命令，做法看 lark-cli 自带的官方说明。本人让你查或改这些飞书内容时先读。
+description: 以本人身份读写飞书的表格、多维表格、幻灯片、云空间文件和评论、任务、文档里的画板，读日历、邮件、聊天记录、会议与妙记、知识库、通讯录：用 lark_read / lark_write 跑 lark-cli 命令，做法看 lark-cli 自带的官方说明。本人让你查或改这些飞书内容时先读。
 ---
 
 # 飞书的其他数据
@@ -40,6 +40,7 @@ lark-cli 自带各业务的说明，和本机装的版本一致。动手前读�
 | 云空间：搜索文件、看评论、下载 | `lark-drive` | 可以 | 只能写评论（加评论、标记解决、重新打开） |
 | 知识库：空间、节点 | `lark-wiki` | 可以 | 移动文档用 `lark_doc_move` |
 | 文档正文 | `lark-doc` | 用 `lark_doc_fetch` | 用 `lark_doc_update` |
+| 文档里的画板 | `lark-whiteboard` | 可以（`+export`） | 可以（`+update`）：`target` 填画板所在文档的链接，`--whiteboard-token` 用 `lark_doc_fetch` 读出的那个画板；还没有画板时先用 `lark_doc_update` 插入画板块；`--overwrite` 会清空整块画板，先问本人 |
 | 聊天记录：搜消息、看群和会话 | `lark-im` | 可以 | 不能以本人身份发；机器人发用 `lark_send` |
 | 邮件：收件箱、搜索、读信 | `lark-mail` | 可以 | 不能（不发、不建草稿） |
 | 日历：日程、忙闲、会议室 | `lark-calendar` | 可以 | 不能（会给别人发邀请） |

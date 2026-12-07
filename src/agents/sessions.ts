@@ -38,6 +38,7 @@ import { passiveBlock, passiveRecall } from "../memory/passive.ts";
 import { skillBlock, suggestSkills } from "./skill-suggest.ts";
 import { recordRecalls } from "../memory/recall-stats.ts";
 import { WAKE_NOTE } from "./wakes.ts";
+import { CONVERSATION_RELAY_WAIT_MS } from "../core/ai-relay-addr.ts";
 import { sessionCleanup } from "./session-cleanup.ts";
 import { personOfMessage, personSessions, savePersonSession, type PersonSession } from "./person-sessions.ts";
 import { accountBlocked, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, recordedAccount, selectedMemberAccount } from "./accounts.ts";
@@ -1023,6 +1024,7 @@ ${WAKE_NOTE}`
             persistSession: member,
             extraMcp: curPrep.extraMcp,
             queueTimeoutMs: app.config.agents.queueTimeoutMinutes * 60_000,
+            relayWaitMs: CONVERSATION_RELAY_WAIT_MS,
           },
           emit,
         );
@@ -1047,6 +1049,7 @@ ${WAKE_NOTE}`
             mcp: selected.mcp, extraMcp: selected.extraMcp, workspace: selected.workspace, ownSandbox: selected.isolation.box,
             allowWrites: selected.allowWrites, modes: selected.modes, fullAccess: selected.fullAccess, backendFull: selected.backendFull,
             acpWritable: selected.acpWritable, system: selected.system, queueTimeoutMs: app.config.agents.queueTimeoutMinutes * 60_000,
+            relayWaitMs: CONVERSATION_RELAY_WAIT_MS,
           }, emit);
           const session = { threadId, person, key: liveKey(selected), handle, token: selected.token, lastUsed: Date.now(), busy: true };
           live.set(threadId, session);

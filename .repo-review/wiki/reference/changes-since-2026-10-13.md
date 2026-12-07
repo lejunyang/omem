@@ -2,8 +2,16 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-07
+updated: 2026-12-08
 ---
+
+## 2026-12-08：对话的请求在 API key 的分钟队列里最多等 90 秒
+
+转发客户端登记时可带 `maxWaitMs`（`ai-relay-addr.ts` 的 `CONVERSATION_RELAY_WAIT_MS`），会话里的回合和场景含 chat 的运行都带上。请求在 key 的分钟队列里预计要等更久时，`ai-relay.ts` 立即返回 429（`omem_relay_wait`）并按限流记一次，这一轮换下一个 AI；后台运行照旧排队。起因：一次对话换到每分钟 100K tokens 的接入点后，每步排队 4–9 分钟，空等了两个半小时。
+
+## 2026-12-08：`lark_write` 能写文档里的画板
+
+`whiteboard` 加进可写的域。`target` 填画板所在文档的链接，按文档判断归属和批准；`boardTarget` 用 `docs +fetch` 读出这篇文档里的画板 token，命令里的 `--whiteboard-token` 必须是其中之一。`whiteboard` 命令归「文档与知识库」/「让助手写文档」功能。不能写的域的报错不再说“不能以本人身份写”（成员用的是他自己的身份），改为列出能写的种类。
 
 ## 2026-12-07：成员的短期命令凭据仅在执行时供给
 

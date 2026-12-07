@@ -58,6 +58,7 @@ import { expandTools, ROLE_TOOLS, WEB_TOOL_NAMES } from "./tool-help.ts";
 import { applyOverlay, GUEST_ROLES, isBuiltinRole, overlayEmpty, roleOverlay, roleOverrideText, rolesDir, type RoleOverlay } from "./builtin-roles.ts";
 import { agentToolEnv } from "./tool-cli.ts";
 import { mcpServersFor } from "./mcp-servers.ts";
+import { CONVERSATION_RELAY_WAIT_MS } from "../core/ai-relay-addr.ts";
 import { commandGateDir } from "./command-gate.ts";
 import { watchCommandGate } from "./command-gate-watch.ts";
 import { askVectorMatches, memoryScore } from "../search/ask-vectors.ts";
@@ -1594,6 +1595,8 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
           hostSlot: hostSlot?.slot,
           cloudGit: cloudWorkspace(profile) ? scope?.classId === "coding" && !codeReview && (input.role === "coder" || prep.allowWrites) ? "write" as const : "read" as const : undefined,
           queueTimeoutMs: input.queueUntil === undefined ? app.config.agents.queueTimeoutMinutes * 60_000 : Math.max(1, input.queueUntil - Date.now()),
+          // Someone is waiting on a chat turn: no minutes in an API key's queue (ai-relay.ts).
+          relayWaitMs: prep.scene?.includes("chat") ? CONVERSATION_RELAY_WAIT_MS : undefined,
         };
         if (i > 0 && !retry) {
           const network = networkReason(app, chain[0]);
