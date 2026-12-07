@@ -14,10 +14,33 @@ import { onToolTokenRevoked, toolContextForToken, type ToolContext } from "./too
 import type { McpAccess } from "./types.ts";
 import { networkEnvironment } from "./network-policy.ts";
 import { backendHosts, egressPolicy } from "./egress-policy.ts";
-import { startProxy, type HostUsage } from "./egress-proxy.ts";
+import { operationWho } from "./operation-policy.ts";
+import { startProxy, type HostUsage, type Refusal } from "./egress-proxy.ts";
 
-type Live = { runId: string | null; hosts: () => HostUsage[] };
+/** A host a run's proxy refused (`host` with its port, `name` without): the latest refusal (`at`), whose run it was (`member`) and which proxy. */
+export type Denial = Refusal & { host: string; name: string; at: number; member: string; source: "agent" | "executor" };
+const nameOf = (host: string) => { try { return new URL("http://" + host).hostname.replace(/^\[|\]$/g, ""); } catch { return host; } };
+type Live = { runId: string | null; source: "agent" | "executor"; hosts: () => HostUsage[]; denials: Map<string, Denial> };
 const active = new Map<App, Set<Live>>();
+/** Marks the status event a run gets the first time its proxy refuses a host (`runDenials` reads them back). */
+const DENIED = "egressDenied";
+
+/**
+ * Hosts this run's proxies refused, latest first: from the proxies still open and from the run's status
+ * events. `since`: only refusals at or after this time by a proxy still open (an `aad` call's own).
+ */
+export function runDenials(app: App, runId: string, opts: { source?: "agent" | "executor"; since?: number } = {}) {
+  const live = [...(active.get(app) ?? [])].filter(l => l.runId === runId && (!opts.source || l.source === opts.source));
+  const rows = live.flatMap(l => [...l.denials.values()]);
+  if (opts.since === undefined)
+    for (const r of all<{ data: string }>(app.db, "select data from run_events where run_id=? and type='status' and data like ? order by seq desc limit 32", runId, `%"${DENIED}":%`)) {
+      const d = (JSON.parse(r.data) as { [DENIED]?: Denial })[DENIED];
+      if (d && (!opts.source || d.source === opts.source)) rows.push(d);
+    }
+  const latest = new Map<string, Denial>();
+  for (const d of rows) if (!latest.has(d.host) || latest.get(d.host)!.at < d.at) latest.set(d.host, d);
+  return [...latest.values()].filter(d => opts.since === undefined || d.at >= opts.since).sort((a, b) => b.at - a.at);
+}
 
 function mergedHosts(groups: HostUsage[][]) {
   const rows = new Map<string, HostUsage>();
@@ -33,6 +56,7 @@ function mergedHosts(groups: HostUsage[][]) {
     current.backend ||= host.backend;
     if (host.lastDeniedAt) current.lastDeniedAt = Math.max(current.lastDeniedAt ?? 0, host.lastDeniedAt);
     if (host.error) current.error = host.error;
+    if (host.rule) current.rule = host.rule;
   }
   return [...rows.values()];
 }
@@ -101,9 +125,18 @@ export async function launchRun<T extends Pick<ChildProcess, "once">>(profile: A
     }
     // A member's desktop browser must retain its local-address guard even if an HTTP rule allows it.
     const guard = req.desktop && ctx.userId !== OWNER ? await import("../remote/browser-guard.ts") : undefined;
-    const proxy = await startProxy(socket, { ...policy, callback, upstreamProxy, inspect: tls?.inspect,
+    const source = req.source ?? "agent", member = operationWho(ctx).member;
+    const denials = new Map<string, Denial>();
+    // The run hears of a refused host at once, not only in the summary written when the proxy closes.
+    const onRefused = (r: HostUsage, refusal: Refusal) => {
+      const first = !denials.has(r.host);
+      const denial: Denial = { ...refusal, host: r.host, name: nameOf(r.host), at: r.lastDeniedAt ?? Date.now(), member, source };
+      denials.set(r.host, denial);
+      if (first && ctx.runId) addRunEvent(app, ctx.runId, "status", { text: `出网代理拒绝了 ${r.host}${refusal.rule ? `（规则「${refusal.rule}」）` : ""}：${refusal.reason}`.slice(0, 600), [DENIED]: denial });
+    };
+    const proxy = await startProxy(socket, { ...policy, callback, upstreamProxy, inspect: tls?.inspect, onRefused,
       check: dest => guard?.refusedAddress(dest) ? Promise.resolve({ allowed: false, reason: guard.GUARD_REFUSAL }) : policy.check(dest) });
-    const item: Live = { runId: ctx.runId, hosts: () => [...proxy.usage.values()] };
+    const item: Live = { runId: ctx.runId, source, hosts: () => [...proxy.usage.values()], denials };
     const live = active.get(app) ?? new Set<Live>();
     active.set(app, live); live.add(item);
     let unsubscribe: (() => void) | undefined;
