@@ -117,6 +117,51 @@ describe("peers", () => {
   }, 60000);
 });
 
+describe("uploads through a middle node", () => {
+  it("passes a multipart form on byte for byte, and JSON as before", async () => {
+    const server = await node("upserver");
+    const relay = await node("uprelay");
+    const laptop = await node("uplaptop");
+    await addPeer(relay, invite(server, { url: server.baseUrl! }).code);
+    await addPeer(laptop, invite(relay, { url: relay.baseUrl! }).code);
+    await addPeer(laptop, invite(server, { url: "http://unreachable.invalid" }).code, { via: "uprelay" });
+    const { peerFetch } = await import("../src/core/peers.ts");
+
+    // Every byte value, and a file name that is not ASCII: the middle node sent "{}" as JSON instead
+    // ("the request is not multipart").
+    const bytes = Buffer.from(Array.from({ length: 3000 }, (_, i) => (i * 7) % 256));
+    const form = () => {
+      const f = new FormData();
+      f.append("file", new Blob([bytes], { type: "application/pdf" }), "差旅单.pdf");
+      return f;
+    };
+    type Saved = { files: { name: string; filename: string; size: number }[] };
+    const direct = await peerFetch(laptop, "upserver", "/api/ask/attachments", { method: "POST", body: form() });
+    expect(direct.status).toBe(200);
+    const saved = ((await direct.json()) as Saved).files;
+    expect(saved).toMatchObject([{ filename: "差旅单.pdf", size: bytes.length }]);
+    expect(readFileSync(join(server.filesDir, saved[0].name)).equals(bytes)).toBe(true);
+
+    // The same through `omem peer open` (one more hop: the local page server in front).
+    const ui = await openPeerUi(laptop, "upserver");
+    try {
+      const up = await fetch(`${ui.url}/api/ask/attachments`, { method: "POST", body: form() });
+      expect(up.status).toBe(200);
+      expect(((await up.json()) as Saved).files).toEqual(saved);
+
+      // JSON is still parsed and sent on as JSON, and a body-less POST still arrives as "{}".
+      const q = await fetch(`${ui.url}/api/peer/exec`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ command: "sql", args: { query: "select 41 + 1 n" } }) });
+      expect(q.status).toBe(200);
+      expect(((await q.json()) as { result: { n: number }[] }).result).toEqual([{ n: 42 }]);
+      const empty = await peerFetch(laptop, "upserver", "/api/peer/exec", { method: "POST" });
+      expect(empty.status).toBe(400);
+      expect(((await empty.json()) as { error: string }).error).not.toMatch(/JSON|content-type/i);
+    } finally {
+      await ui.close();
+    }
+  }, 60000);
+});
+
 describe("api auth without a configured token", () => {
   it("trusts only this machine", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-auth-"));
