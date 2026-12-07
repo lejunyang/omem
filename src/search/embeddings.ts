@@ -35,7 +35,7 @@ export function resetEmbedder() {
   vectorIndex().clear();
 }
 
-async function getEmbedder(app: App, inProcess = false, checkModel = true, config = app.config): Promise<EmbeddingProvider | null> {
+export async function getEmbedder(app: App, inProcess = false, checkModel = true, config = app.config): Promise<EmbeddingProvider | null> {
   const cfg = config.embeddings;
   if (testEmbedder) return embedder ?? null;
   if (cfg.provider === "none") return null;

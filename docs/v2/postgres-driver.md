@@ -26,7 +26,8 @@ PostgreSQL 还在开发，服务不会用它。新驱动提供独立同步门面
     "postgres": {
       "connectionString": "postgresql://omem@localhost/omem",
       "connectionTimeoutMillis": 5000,
-      "deadlineMillis": 30000
+      "deadlineMillis": 30000,
+      "textRanking": "auto"
     }
   }
 }
@@ -47,6 +48,60 @@ omem setup database --check                          # 只检测选定后端，�
 安装先用同一父目录的暂存目录，验证完整版本和摘要后替换。失败保留旧安装。`checkDriver()` 是纯比较，`inspectDriver()` 只读本地文件；检查直接和传递包，不联网。`setup --check` 连接一次，读取版本，按基线清单限定查询范围并检查表及兼容函数，不创建表；缺依赖或基线不完整时退出码为 1。
 
 升级完成后仅在选择 PostgreSQL 时检测并重装（用刚构建好的代码检测；装不上只提示，不中断更新，之后由服务状态提醒）。启动只检测，不联网安装；缺包/版本不符写 `setup-sql-driver` 事故，服务状态生成提醒，SQLite 服务照常启动。所有命令明确显示开发状态。入口见 [依赖](../../src/core/sql-driver/dependencies.ts)、[配置](../../src/core/sql-driver/config.ts)、[检测](../../src/core/sql-driver/setup.ts)。
+
+## 全文排序与切换（2026-12-07）
+
+PostgreSQL 一侧已提供三种全文排序和独立的启动工厂 `preparePostgresTextIndex(app, db)`。服务的数据库执行入口和 `textIndex(app)` 继续使用 SQLite；当前只有数据库检查和服务状态会只读检测 PostgreSQL 的排序条件。
+
+`config.json` 的 `database.postgres.textRanking` 可选 `auto`（默认）、`ts_rank`、`bm25`、`pg_textsearch`。它不作为连接参数传给 PostgreSQL。
+
+| 配置与条件 | 选中的排序 | 理由 |
+| --- | --- | --- |
+| `auto`，PG 17+、扩展可用、慢问题已处理 | `pg_textsearch` | 全文质量接近 SQLite，容量与写入成本低于纯 SQL BM25 |
+| `auto`，扩展条件不满足，向量可用 | `ts_rank` | 沿用 `ts_rank(0)`，融合后的质量差距较小 |
+| `auto`，扩展条件不满足，向量不可用 | `bm25` | 采用维护统计的纯 SQL BM25，保留全文质量 |
+| 强制指定且条件满足 | 指定的排序 | 尊重配置；扩展的慢问题开关只限制 `auto` |
+| 强制扩展但版本、预加载或权限不满足 | 回到 `auto` 的结果 | 记录 `postgres-text-ranking-fallback` 事故，服务继续启动 |
+
+选择函数是 `src/search/postgres-text-ranking.ts` 的 `selectTextRanking`。应用层通过检索已有的 `getEmbedder` 探测向量提供者，不再另写一套提供者判断。当向量能力会改变选择时才调用 getEmbedder；扩展已经胜出或手动指定其他排序时不会额外加载模型。纯函数接收探测的结果、服务器版本、扩展能力、慢问题开关和配置，返回排序与理由。
+
+### 扩展启用条件
+
+| 条件 | 要求与实测版本 |
+| --- | --- |
+| PostgreSQL | 最低 17；本轮实测 17.12，纯 SQL 路线实测 16.16 |
+| pg_textsearch | 本轮验证 `1.7.0-dev`，源码提交 `e3ca20b3d40ad0319f506c1998966b8dfcfcbf01`；使用 `bm25` 索引方法、`<@>` 和 `to_bm25query(text,text)` |
+| 预加载 | 加入 `shared_preload_libraries`，保留已有库名，再重启 PostgreSQL；omem 不改服务器设置 |
+| 安装权限 | 该版本 control 未设置 trusted/superuser 例外，`CREATE EXTENSION` 需要超级用户；扩展已安装时，应用账号只需可使用其命名空间 |
+| 未安装时的自动候选 | `pg_available_extension_versions` 中有默认版本，调用者确实能安装；同时满足预加载条件 |
+| 索引与重建权限 | 应用账号需能创建、写入、ANALYZE 和删除自己的全文索引表；业务表需 SELECT 与 owner/MAINTAIN（ANALYZE）权限，页面问法同步需要既有 UPDATE 权限 |
+| 文本配置 | 索引使用 `simple`；后端在查询事务中 `SET LOCAL default_text_search_config='simple'`，不改服务器配置 |
+
+只读检测从可见的扩展 GUC 判断是否预加载，避免普通读者读取受限服务器设置。安装能力同时核对扩展的 superuser/trusted 属性、数据库 CREATE 和命名空间 CREATE 权限。已安装的扩展按命名空间 USAGE 与当前 search_path 判断。
+
+DDL 分别在 `schema/postgres/text-index.sql`、`text-index-bm25.sql`、`text-index-pg-textsearch.sql`；排序元数据单独在 `text-index-state.sql`，均不并入基线。扩展源码、运行时和安装目录只用于临时实验。
+
+扩展采用一份标题词与一份正文词组成的单字段 BM25。显式传字段权重时，对同一语料统计下的标题分数与正文分数按归一化比例加权；它与纯 SQL BM25 的加权词频公式不同。三个后端共用候选过滤、主表投影和 owners 读路径，评分各自独立。
+
+### 重建与恢复
+
+库内 `text_index_state` 只保存一行：当前排序、正在构建的排序、材料类型和最后提交的业务 id 游标。这是本机派生状态，不随 pull 合并。
+
+- **重建旁路**：选出的排序与当前记录不同时，独立工厂在后台按 `text-reindex.ts` 的准备/写入机制重建，每批默认 100、上限 500。已有的完整索引继续查询。
+- **写入一致**：协调器对当前和在建索引同事务写入或删除。页面批次先锁定主表行，再锁元数据，与主表写入的锁顺序一致；其他类型在元数据锁内准备。索引写入和游标同事务提交，失败后重试同一批。
+- **完成切换**：四类材料都完成后，在同一事务更新当前排序并删除旧索引表。查询和写入持有元数据共享锁，切换等它们结束，避免跨进程查询遇到已删的表。
+- **统计刷新**：扩展重建完成每类索引时，刷新索引表及对应主表的统计；片段还刷新材料表统计。这解决初次装入后计划误选主键逐条打分的问题。
+- **中途重启**：保留当前索引、目标表和已提交游标，下一次从游标继续。配置再次变化时，删除未完成的目标表，按新目标重新开始；改回当前排序则取消在建任务。
+
+缺少排序记录时按首次初始化重建，四张索引表存在也不作为完成凭据。首次建立索引时，查询在四类完成前返回空集；完成状态只由协调器的最后一个批次提交。
+
+`omem setup database --check` 打印选中的排序和理由，只读元数据，不安装扩展、不建表、不保存配置。服务状态的只读结果包含排序、理由和已有重建状态；强制回退沿用 `judgeSqlDriver` 的提醒路径。实际重建工厂仍等待下一期接入数据库门面。
+
+评测脚本直接使用正式后端；`createMs` 记录空表和空索引的DDL，`loadMs` 包含增量索引维护，不与上一轮的独立CREATE INDEX耗时混用。
+
+纯 SQL BM25 的 N、总长度和每个词的文档频次按业务 id 分 16 片。每次写入只锁相关片；批量写入按片编号加锁，查询汇总 16 片。分片后的公式和完整分数对照不变。实测吞吐、锁等待及慢题计划见 [全文报告](text-index-postgres-report.md#慢问题和排序选择2026-12-07)。
+
+MySQL 以后可用相同的排序配置和状态记录思路；分片统计以固定计数行和复合主键实现。本轮没有 MySQL 后端或实测。
 
 ## 传输与同步门面
 
