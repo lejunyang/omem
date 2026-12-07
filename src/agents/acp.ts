@@ -281,6 +281,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     throw error;
   });
   const guardedToken = env.OMEM_COMMAND_GATE && env.OMEM_TOKEN === opts.mcp?.token ? opts.mcp?.token : undefined;
+  if (guardedToken) (await import("./tools.ts")).trackCommandTurns(guardedToken);
   const stopped = new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.once("error", () => resolve()); });
   void stopped.then(() => relay?.close());
   if (hosted && child instanceof hosted.HostedChild) await hosted.configureHost(opts.app!, child, profile, opts.mcp?.token, text => { touch(); emit({ type: "status", text }); }, opts.signal, taken ?? undefined);
