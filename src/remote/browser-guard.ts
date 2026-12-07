@@ -13,7 +13,11 @@ import { HttpError } from "../core/util.ts";
  * names that resolve to 127.0.0.1 — goes through one proxy here, which resolves the name itself,
  * connects to exactly the address it checked (agents/egress-proxy.ts) and refuses this machine's own
  * addresses and link-local ones (cloud metadata services live at 169.254.169.254). Other private
- * networks stay reachable: a company's own sites and its single sign-on usually resolve to them.
+ * networks stay reachable through this guard: a company's own sites and its single sign-on usually
+ * resolve to them. That holds for the browsers it fronts (remote sessions, `aad mcp`, browser.mjs in an
+ * unsandboxed run). A sandboxed run's browsers open in its desktop executor and go through that run's
+ * egress proxy instead (agents/egress-run.ts), which refuses a member's run any private address no
+ * operation rule allows (agents/egress-policy.ts).
  */
 const linkLocal = new BlockList();
 linkLocal.addSubnet("169.254.0.0", 16);

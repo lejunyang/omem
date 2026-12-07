@@ -69,7 +69,7 @@ const DEFAULTS: Record<Kind, () => Match> = {
 const SOURCES = [
   { value: "any", label: "任何来源" },
   { value: "agent", label: "Agent 直接发的", hint: "沙箱里的 Agent 进程经出网代理发出的请求" },
-  { value: "executor", label: "执行器里的命令", hint: "受保护的命令（已过命令规则）在执行器里发的请求" },
+  { value: "executor", label: "执行器里的命令", hint: "受保护的命令（已过命令规则）和沙箱运行里 aad 开的浏览器，在执行器里发的请求" },
   { value: "browser", label: "浏览器里的", hint: "aad 驱动的浏览器在请求发出前来问" },
 ];
 const WAITS = [30, 60, 90, 120, 180, 300].map((n) => ({ value: n, label: n < 60 ? `${n} 秒` : `${n / 60} 分钟`.replace(".5 分钟", " 分半") }));
