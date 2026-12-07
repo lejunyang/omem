@@ -201,7 +201,7 @@ it("凭据命令的宿主回调经过出网代理仍能收到预检开始的通�
   expect(notices).toEqual([102]);
 });
 
-it("内网命令只对本人执行器采用默认出网策略，旧规则和本机地址仍受限", async () => {
+it("执行器里的远端内网按默认出网策略（成员的执行器只有他自己的浏览器资料）；Agent 直连、本机地址和规则仍受限", async () => {
   const { app } = fixture();
   const ctx = { app, runId: null, userId: "owner", spaceId: "personal", spaces: [], actor: "agent" as const, tools: null };
   const d = { url: new URL("https://internal.example/"), method: "CONNECT", private: true, tunnel: true, ip: "10.0.0.2", local: false };
@@ -209,7 +209,9 @@ it("内网命令只对本人执行器采用默认出网策略，旧规则和本�
   expect((await exec.check(d)).allowed).toBe(true);
   expect((await exec.check({ ...d, local: true })).allowed).toBe(false);
   expect((await egressPolicy(ctx, new Set()).check(d)).allowed).toBe(false);
-  expect((await egressPolicy({ ...ctx, userId: "member" }, new Set(), undefined, "executor").check(d)).allowed).toBe(false);
+  expect((await egressPolicy({ ...ctx, userId: "member" }, new Set(), undefined, "executor").check(d)).allowed).toBe(true);
+  expect((await egressPolicy({ ...ctx, userId: "member" }, new Set(), undefined, "executor").check({ ...d, local: true })).allowed).toBe(false);
+  expect((await egressPolicy({ ...ctx, userId: "member" }, new Set()).check(d)).allowed).toBe(false);
   app.config.security.operationRules = [{ id: "all", enabled: true, revision: 1, action: "deny", match: { kind: "http", host: d.url.hostname } }];
   expect((await exec.check(d)).allowed).toBe(false);
 });
@@ -226,25 +228,27 @@ it("拒绝的原因和规则留在主机那一行，并交给 onRefused", async 
   expect(refused.map(([r, why]) => [r.host, why])).toEqual([["admin.example.test:" + port, { reason: "内网不行", rule: PRIVATE_RULE, private: true, local: false }]]);
 });
 
-it("不审批、不记审计的判定：成员经执行器访问内网拒绝，本人放行；有放行规则时成员也放行", async () => {
+it("不审批、不记审计的判定：成员和本人经执行器访问远端内网都放行，本机地址拒绝，规则照样生效", async () => {
   const { app } = fixture();
   createUser(app, { id: "member", name: "小林" });
   const member = { app, runId: null, userId: "member", spaceId: "personal", spaces: [], actor: "agent" as const, tools: null };
   const owner = { ...member, userId: "owner" };
   const d = { url: new URL("https://admin.example.test/"), method: "CONNECT", private: true, tunnel: true, ip: "10.0.0.7", local: false };
   const audited = auditLog(app).length;
-  expect(egressVerdict(member, d, "executor")).toEqual({ action: "deny", rule: PRIVATE_RULE, unsure: false });
+  expect(egressVerdict(member, d, "executor")).toMatchObject({ action: "allow" });
   expect(egressVerdict(owner, d, "executor")).toMatchObject({ action: "allow" });
+  expect(egressVerdict(member, { ...d, ip: "127.0.0.1", local: true }, "executor")).toEqual({ action: "deny", rule: PRIVATE_RULE, unsure: false });
+  expect(auditLog(app).length).toBe(audited);
+  app.config.security.operationRules = [{ id: "shut", enabled: true, revision: 1, title: "不访问后台", action: "deny", match: { kind: "http", source: "executor", host: "admin.example.test" } }];
+  expect(egressVerdict(member, d, "executor")).toEqual({ action: "deny", rule: "不访问后台", unsure: false });
   expect(auditLog(app).length).toBe(audited);
   // The proxy itself agrees, and does write its audit row.
-  expect(await egressPolicy(member, new Set(), undefined, "executor").check(d)).toMatchObject({ allowed: false, rule: PRIVATE_RULE });
+  expect(await egressPolicy(member, new Set(), undefined, "executor").check(d)).toMatchObject({ allowed: false, rule: "不访问后台" });
   expect(auditLog(app).length).toBeGreaterThan(audited);
   expect(listAsks(app, { status: "pending" })).toHaveLength(0);
-  app.config.security.operationRules = [{ id: "open", enabled: true, revision: 1, action: "allow", match: { kind: "http", source: "executor", host: "admin.example.test" } }];
-  expect(egressVerdict(member, d, "executor")).toMatchObject({ action: "allow" });
 });
 
-it("成员运行打开内网网址前就拒绝，写明替谁运行、哪条规则、找谁放行；本人、公网和解析不了的交给代理", async () => {
+it("成员运行打开会被拒绝的网址前就拒绝，写明替谁运行、哪条规则、找谁放行；内网、公网和解析不了的交给代理", async () => {
   const { app } = fixture();
   createUser(app, { id: "member", name: "小林" });
   updateUser(app, "owner", { name: "小王" });
@@ -253,13 +257,12 @@ it("成员运行打开内网网址前就拒绝，写明替谁运行、哪条规�
   expect(navigationUrl(["omem-browser", "open", "admin"])).toBeNull();
   expect(navigationUrl(["browser-record", "start", "--url=https://a.example/"])).toBe("https://a.example/");
   expect(navigationUrl(["do", "click", "--url", "x"])).toBeNull();
-  const text = await refusedBrowserUrl(member, "https://admin.example.test/console", async () => "10.0.0.7");
-  expect(text).toBe("这一轮是替小林运行的：omem 不让成员运行里的浏览器访问内网站点 admin.example.test（规则「内网地址需要显式放行」）。" +
-    "这一步请小王自己发起，或请小王在 设置 → 安全 → 操作规则 放行 admin.example.test（来源：执行器里的命令）后再试；不要换浏览器资料或换路径绕开。");
+  // A company's site on a private address opens in the member's own profile.
+  expect(await refusedBrowserUrl(member, "https://admin.example.test/console", async () => "10.0.0.7")).toBeNull();
   expect(await refusedBrowserUrl({ ...member, userId: "owner" }, "https://admin.example.test/", async () => "10.0.0.7")).toBeNull();
   expect(await refusedBrowserUrl(member, "https://www.example.com/", async () => "93.184.215.14")).toBeNull();
   expect(await refusedBrowserUrl(member, "https://nowhere.example.test/", async () => { throw new Error("ENOTFOUND"); })).toBeNull();
-  expect(await refusedBrowserUrl(member, "http://127.0.0.1:4317/")).toContain("运行 omem 的这台机器上的地址");
+  expect(await refusedBrowserUrl(member, "http://127.0.0.1:4317/")).toBe("这一轮是替小林运行的：浏览器不能访问运行 omem 的这台机器上的地址（127.0.0.1），没有设置能放开。这一步请小王自己发起；不要换浏览器资料或换路径绕开。");
   expect(await refusedBrowserUrl(member, "about:blank")).toBeNull();
   // A rule the owner wrote for the host is named as it is.
   app.config.security.operationRules = [{ id: "shop", enabled: true, revision: 1, title: "不访问商城后台", action: "deny", match: { kind: "http", host: "shop.example.com" } }];

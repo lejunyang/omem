@@ -207,19 +207,21 @@ it("浏览器打不开：按执行器的出网代理这一轮实际拒绝的主�
   createUser(app, { id: "ann", name: "小林" });
   updateUser(app, "owner", { name: "小王" });
   const ctx = { ...toolContextForToken(app, token)!, userId: "ann", commandHomeUser: "ann", commandSandbox: { profile: { env: {} }, workspace: { ro: [], rw: [] } } as never };
-  addRunEvent(app, runId, "status", { text: "出网代理拒绝了 admin.example.test:443", egressDenied: { reason: "omem 的操作规则「内网地址需要显式放行」不允许 Agent 执行这项操作。",
-    rule: "内网地址需要显式放行", private: true, local: false, host: "admin.example.test:443", name: "admin.example.test", at: Date.now(), member: "ann", source: "executor" } });
+  addRunEvent(app, runId, "status", { text: "出网代理拒绝了 admin.example.test:443", egressDenied: { reason: "omem 的操作规则「不访问后台」不允许 Agent 执行这项操作。",
+    rule: "不访问后台", private: true, local: false, host: "admin.example.test:443", name: "admin.example.test", at: Date.now(), member: "ann", source: "executor" } });
   const aad = (target: string) => report({ command: "aad", args: ["omem-browser", "open", "admin", "--url", "https://admin.example.test/"], kind: "sandbox", target, why: "页面是 ERR_TUNNEL_CONNECTION_FAILED" }, ctx);
   const page = await aad("chrome-error://chromewebdata/");
   expect(page.isError, page.text).toBe(false);
   expect(page.text).toContain("代理最近拒绝的是 admin.example.test");
-  expect(page.text).toContain("这一轮是替小林运行的：omem 不让成员运行里的浏览器访问内网站点 admin.example.test（规则「内网地址需要显式放行」）");
+  expect(page.text).toContain("这一轮是替小林运行的：omem 的出网规则「不访问后台」不允许这一轮的浏览器访问 admin.example.test");
   expect(page.text).toContain("请小王在 设置 → 安全 → 操作规则 放行 admin.example.test");
   expect(page.text).not.toContain("不挡任何地址");
   expect((await aad("https://admin.example.test/console")).text).toContain("代理确实拒绝了 admin.example.test");
-  // Never refused in this run: a public address is not omem's doing; a private one would be refused as it stands.
+  // Never refused in this run: a public or a company's private address is not omem's doing (the member's own
+  // profile may reach both); this machine's own address would be refused as it stands.
   expect((await aad("93.184.215.14")).text).toContain("这一轮的代理没有拒绝过 93.184.215.14");
-  expect((await aad("10.1.2.3")).text).toContain("按现在的规则会拒绝");
+  expect((await aad("10.1.2.3")).text).toContain("这一轮的代理没有拒绝过 10.1.2.3");
+  expect((await aad("127.0.0.1")).text).toContain("按现在的规则会拒绝");
 });
 
 it("不在 omem 沙箱里的运行：沙箱报告记成后端自己的沙箱", async () => {

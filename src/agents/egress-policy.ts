@@ -31,7 +31,10 @@ function judge(app: App, who: OperationWho, d: Destination, own: Set<string>, so
   const owner = who.member === OWNER;
   const remote = !!d.ip && !refusedAddress(d);
   const backend = source === "agent" && (!d.private || (owner && remote)) && own.has(d.url.host);
-  const explicit = d.private && !(owner && remote && source === "executor");
+  // A desktop executor mounts only the run's own person's browser profiles (desktop-executor.ts), so a member's
+  // browser there carries only their own logins: a company's sites on remote private addresses follow the
+  // default policy for them as for the owner. This machine's own and link-local addresses still need a rule.
+  const explicit = d.private && !(remote && source === "executor");
   function resolution() {
     const result = decide(app, op, who);
     if (result.rule && result.action !== "unavailable" && (!explicit || result.action !== "log")) return { decision: result, fallback: false, summaryOnly: false, unsure: false };
@@ -94,9 +97,7 @@ export function browserRefusalText(app: App, member: string, host: string, r: Pa
   const forWhom = member === OWNER ? "" : `这一轮是替${userName(app, member)}运行的：`;
   const tail = "不要换浏览器资料或换路径绕开。";
   if (r.reason === GUARD_REFUSAL)
-    return `${forWhom}成员运行里的浏览器不能访问运行 omem 的这台机器上的地址（${host}），没有设置能放开。这一步请${owner}自己发起；${tail}`;
-  if (member !== OWNER && r.private && r.rule === PRIVATE_RULE)
-    return `${forWhom}omem 不让成员运行里的浏览器访问内网站点 ${host}（规则「${r.rule}」）。这一步请${owner}自己发起，或请${owner}在 设置 → 安全 → 操作规则 放行 ${host}（来源：执行器里的命令）后再试；${tail}`;
+    return `${forWhom}浏览器不能访问运行 omem 的这台机器上的地址（${host}），没有设置能放开。这一步请${owner}自己发起；${tail}`;
   if (r.approval)
     return `${forWhom}访问 ${host} 要${owner}批准（规则「${r.rule}」），这次没有批准${r.reason ? `：${r.reason}` : ""}。需要的话请${owner}批准后再试；${tail}`;
   if (r.rule)
