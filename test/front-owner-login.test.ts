@@ -69,7 +69,8 @@ it("成员的一轮进行中本人插话：先到前台（不干等那一轮结�
     createUser(app, { id: "member", name: "小林" });
     const thread = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_group2" });
     const asked = addMessage(app, thread.id, "user", "查一下这几个号", null, { userId: "member" });
-    const working = createRun(app, { kind: "ask", title: "成员提问", userId: "member", lane: thread.id, input: { conversationId: thread.id, messageIds: [asked], userId: "member" } });
+    // The member waits on this turn (inbox.ts marks such a turn `answer`).
+    const working = createRun(app, { kind: "ask", title: "成员提问", userId: "member", lane: thread.id, input: { conversationId: thread.id, messageIds: [asked], userId: "member", answer: true } });
     app.db.prepare("update runs set status='running', started_at=? where id=?").run(new Date().toISOString(), working.id);
     // Just started, and the owner speaks: the front desk takes it. The member's own follow-up still steers in.
     expect(frontWork(app, thread, { text: "用我的权限吧", channel: "lark" }, "owner").map(r => r.id)).toEqual([working.id]);

@@ -20,9 +20,10 @@ import { notify } from "./notify.ts";
  * their kind (core/ai-errors.ts, by the provider's own codes):
  *
  * - `rate`: configured minute limits wait in the key/model queue. Other rate errors use short
- *   retries. If still refused, pass on the 429 and set the key aside for new runs. A conversation's
- *   agent does not wait longer than its client's `maxWaitMs` in that queue (ai-relay-addr.ts): the
- *   request is refused as a 429 at once, and the turn moves on to another AI.
+ *   retries. If still refused, pass on the 429 and set the key aside for new runs. While the agent
+ *   process works on someone's answer, its requests go ahead of background work in that queue and wait
+ *   no longer than its client's `maxWaitMs` (ai-relay-addr.ts): past that the request is refused as a
+ *   429 at once, and the turn moves on to another AI.
  * - `daily`: the key's backends left out until the owner's midnight.
  * - `quota` / `auth`: left out until a check on the API key page passes (a day at most), the owner
  *   told once. `daily` and `quota` are passed on as 400, which no agent retries, so the run ends in
@@ -190,8 +191,11 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
   const fields = p.limits ? inferenceBody(rest, body) : undefined;
   const gone = new AbortController();
   reply.raw.on("close", () => { if (!reply.raw.writableFinished) gone.abort(); });
-  // A conversation's request waits in the key's minute queue at most this long, retries included.
-  const deadline = client?.maxWaitMs ? Date.now() + client.maxWaitMs : undefined;
+  // An answer's request goes ahead of background work in the key's minute queue, and waits there at
+  // most this long, retries included; the process's other turns (a wake-up, a 持续跟进 signal) do neither.
+  const maxWaitMs = client?.maxWaitMs?.();
+  const deadline = maxWaitMs ? Date.now() + maxWaitMs : undefined;
+  const priority = client?.priority?.() ?? 0;
 
   for (let attempt = 0; ; attempt++) {
     const send = () => relayFetch(url, { method: req.method, headers, body: body ? new Uint8Array(body) : undefined, signal: gone.signal });
@@ -206,6 +210,7 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
         }, {
           signal: gone.signal,
           deadline,
+          priority,
           onWait: (ms) => activity?.(`按 API key 的限额等了 ${Math.max(1, Math.round(ms / 1000))} 秒`),
         }, send)
         : { response: await send() };
@@ -214,7 +219,7 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
       if (e instanceof AiRateLimitWaitExpired) {
         // Someone is waiting on this turn: minutes in the key's queue (other runs on the same key, a
         // context near the minute's token allowance) are better spent on another AI.
-        const message = `按 API key 的每分钟限额要排队超过 ${Math.round(client!.maxWaitMs! / 1000)} 秒，对话不等，换别的 AI`;
+        const message = `按 API key 的每分钟限额要排队超过 ${Math.round(maxWaitMs! / 1000)} 秒，对话不等，换别的 AI`;
         activity?.(message);
         noteProviderError(app, provider, 429, { kind: "rate", code: "omem_relay_wait", message }, profile);
         return reply.code(429).header("retry-after", "1").send({ error: { code: "omem_relay_wait", type: "rate_limit_error", message } });

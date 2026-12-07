@@ -43,7 +43,7 @@ const signal = (id: string, text = "项目 A 的进展", kind: "owner" | "user" 
   message: { id, text, type: "text", mentionsBot: false, mentionsOwner: false },
 });
 
-async function setup(knobs: { batchMinutes?: number; claimChat?: boolean; probes?: string[] } = {}) {
+async function setup(knobs: { batchMinutes?: number; claimChat?: boolean; probes?: string[]; perDay?: number } = {}) {
   const app = testApp();
   apps.push(app);
   app.config.lark.appId = "cli_bot";
@@ -189,6 +189,33 @@ describe("持续跟进的下一轮", () => {
     expect(turns().map(r => r.status)).toEqual(["running", "queued"]);
     expect(getRun(app, waiting.id).input.messageIds).toEqual(ids);
     expect(getRun(app, waiting.id).output.steeredInto).toBeUndefined();
+  });
+
+  it("例行信号照关注的批次算每天上限和预筛；开始、本人和提问不受限，提问那一轮有人在等", async () => {
+    const { app, i, turns } = await setup({ claimChat: true, perDay: 1 });
+    const waiting = () => turns().filter(r => r.status === "queued").map(r => getRun(app, r.id));
+    await dispatchRuleEvent(app, signal("om_routine", "项目 A 例行消息"));
+    await dispatchRuleEvent(app, signal("om_owner", "项目 A 本人补充", "owner"));
+    // Nobody waits on these turns (runs.ts: background work).
+    expect(waiting().length).toBeGreaterThan(0);
+    expect(waiting().every(r => r.input.answer === undefined)).toBe(true);
+    expect(await claimSituationQuestion(app, { chatId: chat.id, messageId: "om_ask", senderId: "ou_member", senderName: "小王", userId: null, text: "进展如何？", bot: "main" })).toBe(true);
+    const messages = threadMessages(app, i.conversationId);
+    const meta = (event: string) => messages.find(m => m.meta.situationEvent === event)!.meta;
+    expect(meta("lark:om_start")).toMatchObject({ situationStart: true, addressed: true });
+    expect(meta("lark:om_routine")).toMatchObject({ situationRoutine: true });
+    expect(meta("lark:om_routine").addressed).toBeUndefined();
+    expect(meta("lark:om_owner")).toMatchObject({ attended: true, addressed: true });
+    const question = messages.find(m => m.meta.situationQuestion)!;
+    expect(question.meta.addressed).toBe(true);
+    // The start's turn is done: one batch today, the 关注's limit. A routine signal alone waits for tomorrow;
+    // a batch with the owner's words or a question goes on.
+    const { prefilterBatch } = await import("../src/channels/lark-watch.ts");
+    const routine = messages.filter(m => m.meta.situationEvent === "lark:om_routine");
+    expect(await prefilterBatch(app, i.conversationId, routine)).toMatch(/到了这个关注每天的上限（1）/);
+    expect(await prefilterBatch(app, i.conversationId, [...routine, question])).toBeNull();
+    // Someone asked: the turn that has the question (the waiting one it joined, or its own) is an answer now.
+    expect(waiting().find(r => (r.input.messageIds as string[]).includes(question.id))?.input.answer).toBe(true);
   });
 
   it("信号不带未命中的预查，保留成功、失败和超时的预查", async () => {

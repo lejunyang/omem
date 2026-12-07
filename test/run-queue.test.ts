@@ -14,12 +14,13 @@ it("starts conversations beyond 100 waiting background jobs and background jobs 
   registerHandler("ask", async ctx => { if (ctx.run.input.block) await interactiveGate; });
   const first = createRun(app, { kind: "ingest", title: "后台占位", input: { block: true } });
   const backlog = Array.from({ length: 150 }, () => createRun(app, { kind: "ingest", title: "等待整理" }));
-  const ask = createRun(app, { kind: "ask", title: "用户提问", input: { block: true } });
+  // A conversation turn a person waits on (inbox.ts marks it `answer`).
+  const ask = createRun(app, { kind: "ask", title: "用户提问", input: { block: true, answer: true } });
   startWorker(app);
   try {
     expect(getRun(app, first.id).status).toBe("running");
     expect(getRun(app, ask.id).status).toBe("running");
-    const waiting = Array.from({ length: 150 }, () => createRun(app, { kind: "ask", title: "其他对话" }));
+    const waiting = Array.from({ length: 150 }, () => createRun(app, { kind: "ask", title: "其他对话", input: { answer: true } }));
     const last = createRun(app, { kind: "ingest", title: "后来的后台任务" });
     releaseBackground();
     expect((await waitForRun(app, last.id)).status).toBe("done");

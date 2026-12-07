@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AI_MINUTE, aiRateLimit, aiRateLimitStats, AiRateLimitWaitExpired } from "../src/core/ai-rate-limit.ts";
+import { AI_MINUTE, aiRateLimit, aiRateLimitStats, AiRateLimitWaitExpired, ANSWER_PRIORITY, setDefaultAiPriority } from "../src/core/ai-rate-limit.ts";
 import type { App } from "../src/core/app.ts";
 import { configSchema, type Config } from "../src/core/config.ts";
 
@@ -69,6 +69,37 @@ describe("API key minute limits", () => {
     await vi.advanceTimersByTimeAsync(AI_MINUTE);
     first(6);
     expect(queue.snapshot(Date.now())).toMatchObject({ requests: 0, tokens: 0 });
+  });
+
+  it("puts a request ahead of the waiting ones of a lower priority, first come first served within a priority", async () => {
+    const queue = aiRateLimit(app, makeProvider({ rpm: 1 }), ID)!;
+    await queue.acquire(1, live());
+    const sent: string[] = [];
+    const wait = (name: string, priority?: number) => queue.acquire(1, { ...live(), ...(priority === undefined ? {} : { priority }) }).then(() => sent.push(name));
+    const waiting = [wait("background 1"), wait("background 2"), wait("answer 1", ANSWER_PRIORITY)];
+    // Someone's answer whose caller gave no priority: the run it is made for says (agents/runs.ts).
+    setDefaultAiPriority(() => ANSWER_PRIORITY);
+    try { waiting.push(wait("answer 2")); } finally { setDefaultAiPriority(() => 0); }
+    waiting.push(wait("background 3", 0));
+    expect(queue.snapshot(Date.now())).toMatchObject({ queued: 5 });
+    for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(AI_MINUTE);
+    await Promise.all(waiting);
+    expect(sent).toEqual(["answer 1", "answer 2", "background 1", "background 2", "background 3"]);
+  });
+
+  it("lets an answer with a short deadline through ahead of background work it could not wait behind", async () => {
+    const queue = aiRateLimit(app, makeProvider({ rpm: 1 }), ID)!;
+    await queue.acquire(1, live());
+    const background = Array.from({ length: 3 }, () => queue.acquire(1, live()));
+    // Behind three background requests it would wait four minutes; ahead of them, one.
+    const answer = queue.acquire(1, { ...live(), priority: ANSWER_PRIORITY, deadline: Date.now() + 90_000 });
+    // One that cannot make its deadline even at the front is refused at once, whatever its priority.
+    await expect(queue.acquire(1, { ...live(), priority: ANSWER_PRIORITY, deadline: Date.now() + 30_000 })).rejects.toBeInstanceOf(AiRateLimitWaitExpired);
+    await vi.advanceTimersByTimeAsync(AI_MINUTE);
+    await expect(answer).resolves.toBeTypeOf("function");
+    expect(queue.snapshot(Date.now())).toMatchObject({ queued: 3 });
+    for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(AI_MINUTE);
+    await Promise.all(background);
   });
 
   it("removes canceled waiters and skips a reserve that cannot make its deadline", async () => {

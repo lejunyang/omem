@@ -5,7 +5,7 @@ import { turnSpaceFor } from "../core/users.ts";
 import { truncate, webLink } from "../core/util.ts";
 import { chatContext } from "../channels/lark-bots.ts";
 import { openLarkTopic, sendLark } from "../channels/lark-send.ts";
-import { frontInput, openingSeparate } from "./front-desk.ts";
+import { carried, frontInput, openingSeparate } from "./front-desk.ts";
 import { deliverToThread, queueTurn, replyAddress } from "./inbox.ts";
 import { getRun, setRunOutput, stopRequested, type Run } from "./runs.ts";
 import { addMessage, createThread } from "./threads.ts";
@@ -46,8 +46,8 @@ export async function startSeparate(app: App, front: Run, rawTitle: string) {
       if (opened) Object.assign(meta, { externalId: opened.messageId, larkInThread: true, topicId: opened.topicId, topicRootId: opened.anchor });
       return { text: m.text, meta, id: addMessage(app, next.id, "user", m.text, null, meta) };
     });
-    const queued = queueTurn(app, next, copied, { userId, trigger: front.trigger, input: {
-      separated: true, ...(opened ? { recoverReply: true } : {}),
+    const queued = queueTurn(app, next, copied, { userId, trigger: front.trigger, answer: true, input: {
+      separated: true, ...(opened ? { recoverReply: true } : {}), ...carried(front),
     } })!;
     const movedTo = { conversationId: next.id, runId: queued.runId };
     for (const m of messages) run(app.db, "update messages set meta=json_set(meta,'$.movedTo',json(?)) where id=?", JSON.stringify(movedTo), m.id);
