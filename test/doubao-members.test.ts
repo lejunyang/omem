@@ -28,11 +28,11 @@ it("lists who has authorized Doubao and asks the rest once a week, through the b
   expect(doubaoMembers(app).map(m => [m.userId, m.connected, m.authorized])).toEqual([["user-a", true, true], ["user-b", true, false], ["user-c", false, false]]);
   const at = Date.now();
   const first = askDoubaoMembers(app, "owner", undefined, at);
-  expect(first.asked).toEqual(["user-b"]);
-  expect(first.skipped.map(s => [s.userId, s.reason])).toEqual([["user-a", "已经授权"], ["user-c", "还没用飞书登录 omem"]]);
-  const sent = all<{ user_id: string; link: string; body: string }>(app.db, "select user_id, link, body from notifications where title = '豆包云端 AI：请授权一次'");
-  expect(sent).toHaveLength(1);
-  expect(sent[0]).toMatchObject({ user_id: "user-b" });
+  // user-c only ever talked to the bot: the link is omem's Feishu sign-in, so they are asked too.
+  expect(first.asked).toEqual(["user-b", "user-c"]);
+  expect(first.skipped.map(s => [s.userId, s.reason])).toEqual([["user-a", "已经授权"]]);
+  const sent = all<{ user_id: string; link: string; body: string }>(app.db, "select user_id, link, body from notifications where title = '豆包云端 AI：请授权一次' order by user_id");
+  expect(sent.map(s => s.user_id)).toEqual(["user-b", "user-c"]);
   expect(sent[0].link).toContain("features=doubao");
   expect(sent[0].body).toContain("云端 AI 的级别");
   expect(all(app.db, "select actor from audit_events where action = 'doubao.ask-members'")).toEqual([{ actor: "owner" }]);

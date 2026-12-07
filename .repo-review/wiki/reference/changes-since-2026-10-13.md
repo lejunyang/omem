@@ -18,7 +18,7 @@ updated: 2026-12-08
 ## 2026-12-08：豆包云端只探测一次；本人可以请成员授权豆包
 
 - **不再定时重探**：去掉了 `main.ts` 每小时的 `reprobeCloudDue`。探测时存下的身份是两小时的样本，原来按它的到期时间重探，等于每一两个小时开一次豆包云端会话，没跑成还“下一小时再试”。现在探测只在本人或成员点“探测”时跑；`cloudFailure` 也不再因为样本过期就把 L2 直接降到 L1，只按连续三轮失败降一级，通知里写明去哪里重新探测。
-- **请成员授权**：`src/agents/doubao-members.ts` 列出成员的豆包授权情况，`askDoubaoMembers` 给没授权、用飞书登录过、一周内没问过的成员发一条机器人通知（授权链接和账号页探测的说明），写审计。接口 `GET /api/cloud-tools/members`、`POST /api/cloud-tools/members/ask`，网页在 设置 → 安全 → 云端后端调工具。
+- **请成员授权**：`src/agents/doubao-members.ts` 列出成员的豆包授权情况，`askDoubaoMembers` 给没授权、一周内没问过的成员发一条机器人通知（链接是 omem 的飞书登录，没在网页上登录过的人也能用）（授权链接和账号页探测的说明），写审计。接口 `GET /api/cloud-tools/members`、`POST /api/cloud-tools/members/ask`，网页在 设置 → 安全 → 云端后端调工具。
 
 ## 2026-12-08：按有没有人在等分对话槽和后台槽
 
