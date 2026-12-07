@@ -79,7 +79,7 @@ import { listAgentProfiles, loadRole, profileFor, resolveRunProfile } from "../a
 import type { RoleName } from "../core/config.ts";
 import { frontLane, workingTurn } from "../agents/inbox.ts";
 import { addRunEvent, cancelRun, countRuns, runsInLane, createRun, getRun, listRuns, reviewRounds, runAis, queueReason, runEvents, runUser } from "../agents/runs.ts";
-import { callTool, contextToolNames, mcpTools, onToolTokenRevoked, toolContextForToken, toolList } from "../agents/tools.ts";
+import { callTool, contextToolNames, mcpTools, onToolTokenRevoked, outsideCommandTurn, toolContextForToken, toolList } from "../agents/tools.ts";
 import type { App, AppEvent } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { forgetRelayErrors, keyPaused, relayRequest, relayStats } from "../core/ai-relay.ts";
@@ -493,6 +493,12 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     }
     const { holder, ...decision } = await commandGate(app, ctx, b, ctx.runId ? undefined : digest(bearer(req)));
     if (decision.decision !== "allow") return decision;
+    // The backend's own check between turns (a CLI looking at its plugin sources when it starts): no login is
+    // supplied for it and no one is asked to sign in because it failed.
+    if (b.credentialExecution && outsideCommandTurn(ctx) && credentialCommand(b.command, b.args)) {
+      if (ctx.runId) addRunEvent(app, ctx.runId, "status", { text: `Agent 后端在两轮之间自己运行了 ${[b.command, ...b.args.slice(0, 2)].join(" ")}，不是这一轮的工作，omem 没有为它提供登录` });
+      return { decision: "deny", message: "这是 Agent 后端自己在两轮之间运行的命令，不是这一轮的工作，omem 不为它提供登录" };
+    }
     // Approved on a card in the business chat by someone else who holds a login for it: it runs on his login here.
     if (holder) {
       const held = credentialCommand(b.command, b.args);
@@ -591,6 +597,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     // A borrowed-AI run's sandbox ran the declared command on the requester's login (credential execution).
     if (!ctx.runId || !(reportable(ctx) || borrowedAiLogin(ctx) && ctx.commandSandbox)) throw new HttpError(403, "需要发起人自己账号的本机运行");
     const call = q(outcomeSchema, req.body), requester = ctx.userId ?? OWNER;
+    // Run by the backend itself between turns: its failure says nothing about anyone's login.
+    if (outsideCommandTurn(ctx)) return {};
     const result = await credentialOutcome(app, requester, ctx.runId, call);
     if (result.reason !== "denied" || app.config.credentials.lending === "off" || (await import("../rules/run-as.ts")).actingAs(ctx.runId)) return result;
     const entry = credentialCommand(call.command, call.args);
