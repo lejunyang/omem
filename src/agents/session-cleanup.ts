@@ -36,6 +36,9 @@ const GIVE_UP_AFTER = 12;
 const retryDelay = (attempts: number) => Math.min(60_000 * 2 ** attempts, 6 * 3600_000);
 const busy = new Set<string>();
 const activeTurns = new Set<string>();
+/** The failure last told about a kept session's helpers, by session (sessionKey): told again when it changes or after an hour. */
+const childFailures = new Map<string, { why: string; at: number }>();
+const CHILD_FAILURE_REPEAT_MS = 3600_000;
 const sessionKey = (app: App, p: Key) => `${app.home}:${p.backend_key}:${p.session_id}`;
 
 // Resolve credentials from current configuration; never copy environment values into the ledger.
@@ -400,11 +403,23 @@ export async function recoverSessionCleanup(app: App, emit: (runId: string | nul
   // Retained coding/chat sessions can also have disposable helpers after an interrupted turn.
   const retained = all<Pending>(app.db, `select s.* from session_cleanup s join runs r on r.id=s.run_id
     where s.ready=-1 and s.transport='acp' and r.status not in ('queued','running')`);
+  const keys = new Set(retained.map(p => sessionKey(app, p)));
   for (const p of retained) {
     if (activeElsewhere(app, p)) continue;
-    try { await cleanChildren(app, p, recordedProfile(app, p), e => emit(p.run_id, e)); }
-    catch (e) { emit(p.run_id, { type: "status", text: `后端子会话清理失败，稍后重试：${(e as Error).message.slice(0, 160)}` }); }
+    // Tried again every sweep (a minute); the run hears of a failure when it starts, changes, or once an hour, and when it clears.
+    const key = sessionKey(app, p);
+    try {
+      await cleanChildren(app, p, recordedProfile(app, p), e => emit(p.run_id, e));
+      if (childFailures.delete(key)) emit(p.run_id, { type: "status", text: `后端子会话清理恢复正常（会话 ${p.session_id}）` });
+    } catch (e) {
+      const why = (e as Error).message.slice(0, 160), last = childFailures.get(key);
+      if (last && last.why === why && Date.now() - last.at < CHILD_FAILURE_REPEAT_MS) continue;
+      childFailures.set(key, { why, at: Date.now() });
+      emit(p.run_id, { type: "status", text: `后端子会话清理失败，稍后重试：${why}` });
+    }
   }
+  // A session no longer kept is cleaned up as a whole (clean() says how that went).
+  for (const key of childFailures.keys()) if (key.startsWith(`${app.home}:`) && !keys.has(key)) childFailures.delete(key);
 }
 
 const workers = new WeakMap<App, { timer: NodeJS.Timeout; pending?: Promise<void> }>();

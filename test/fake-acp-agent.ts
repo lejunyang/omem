@@ -108,6 +108,9 @@ new AgentSideConnection(
       cwds.set(id, p.cwd);
       const system = newSystems.shift();
       if (system !== undefined) systems.set(id, system);
+      // FAKE_STALL=notices: the CLI warns about its own settings while the session starts (traex prints this as message text).
+      if (stall === "notices") await conn.sessionUpdate({ sessionId: id, update: { sessionUpdate: "agent_message_chunk", content: { type: "text",
+        text: "Config warning: Demo CLI is ignoring 2 unrecognized configuration settings. Check for typos or deprecated settings.\n  user: `PostToolUse` is ignored.\n  user: `SessionStart` is ignored.\n\n" } } });
       if (configMode) return { sessionId: id, configOptions: permissionOptions(), ...(process.env.FAKE_CONFIG_WITH_MODES ? {
         modes: { currentModeId: state.mode, availableModes: ["default", "read-only", "yolo"].map(value => ({ id: value, name: value })) }
       } : {}) } as never;
@@ -1284,6 +1287,12 @@ ${JSON.stringify({ check, tools })}`);
       if (stall === "after") {
         await say("我先看一下材料。");
         await new Promise(() => {});
+      }
+      // FAKE_STALL=notices: startup warnings in the same chunk as the first real sentence; a later "Warning:" is the model's.
+      if (stall === "notices") {
+        await say("Warning: Failed to update built-in plugin marketplace `demo-plugins`: git ls-remote failed with exit status 126\n\nWarning: 无法访问 Git 仓库 `git@git.example.com:demo/plugins.git`，请确认该仓库权限或地址。\n\n我先看一下材料。");
+        await say("\n\nWarning: 这个改动会影响线上配置。");
+        return { stopReason: "end_turn" };
       }
       if (stall === "tool") {
         await say("跑一下测试。");
