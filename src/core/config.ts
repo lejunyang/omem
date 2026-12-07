@@ -725,9 +725,12 @@ export const configSchema = z.object({
     prefer: z.record(z.string(), z.string()).default({}),
   }).default({ shortcuts: [], match: { bareModel: "prefix", typo: true }, prefer: {} }),
   language: z.string().default("zh-CN"),
-  /** Background runs (ingest, wiki, dream…) at the same time; each model's own limit is agents.capacity. */
+  /**
+   * 后台任务（含唤醒、持续跟进、有人找你、规则与会议）同时最多: runs nobody waits on (ingest, wiki, dream…,
+   * and conversation turns no person started). Each model's own limit is agents.capacity.
+   */
   concurrency: z.number().int().min(1).max(32).default(2),
-  /** Conversation turns at the same time (one per thread; threads run in parallel). */
+  /** 每人的对话（有人在等的回答）同时最多: turns a person waits on, per person (runs.ts isAnswer). */
   interactiveConcurrency: z.number().int().min(1).max(16).default(4),
   dream: z.object({
     consolidate: z.object({

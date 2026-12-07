@@ -3,7 +3,7 @@ import type { App } from "../core/app.ts";
 import type { RuleTrigger } from "../rules/actions.ts";
 import { all, one, run } from "../core/db.ts";
 import { accessibleSpaces, OWNER, userName } from "../core/users.ts";
-import { addRunEvent, cancelRun, getRun, passedWorkingRun, queuedInLane, runsInLane, setRunOutput, stopRequested, updateQueuedRun } from "./runs.ts";
+import { addRunEvent, cancelRun, getRun, isAnswer, noteAnswering, passedWorkingRun, queuedInLane, runsInLane, setRunOutput, stopRequested, updateQueuedRun } from "./runs.ts";
 import { renderMessages } from "./sessions.ts";
 import { runningSayTurn } from "./say.ts";
 import { recordWatchMaterial, watchSourceSpaces } from "../core/message-origins.ts";
@@ -138,6 +138,8 @@ export function claimSteering(app: App, runId: string, hasSay = true) {
       if (transfer) run(app.db, "update messages set run_id=?, meta=json_set(meta,'$.frontHandled',?) where id=?", runId, runId, id);
       else run(app.db, "update messages set run_id = ? where id = ?", runId, id);
     }
+    // A person's words now wait on this turn (a wake-up the owner wrote into): its model calls go first from here on.
+    if (isAnswer(next)) noteAnswering(runId);
     const before = (one<{ s: string | null }>(app.db, "select json_extract(output, '$.steered') s from runs where id = ?", runId)?.s);
     setRunOutput(app, runId, { steered: [...(before ? (JSON.parse(before) as string[]) : []), ...taken] });
     addRunEvent(app, runId, "status", { text: `收到 ${taken.size} 条补充消息，交给正在进行的这一轮` });

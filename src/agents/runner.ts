@@ -58,7 +58,7 @@ import { expandTools, ROLE_TOOLS, WEB_TOOL_NAMES } from "./tool-help.ts";
 import { applyOverlay, GUEST_ROLES, isBuiltinRole, overlayEmpty, roleOverlay, roleOverrideText, rolesDir, type RoleOverlay } from "./builtin-roles.ts";
 import { agentToolEnv } from "./tool-cli.ts";
 import { mcpServersFor } from "./mcp-servers.ts";
-import { CONVERSATION_RELAY_WAIT_MS } from "../core/ai-relay-addr.ts";
+import { answerRelay } from "../core/ai-relay-addr.ts";
 import { commandGateDir } from "./command-gate.ts";
 import { watchCommandGate } from "./command-gate-watch.ts";
 import { askVectorMatches, memoryScore } from "../search/ask-vectors.ts";
@@ -70,7 +70,7 @@ import { accountBlocked, accountPolicy, accountFor, isAiMember, memberAccountPla
 import { memberAi } from "./member-ai.ts";
 import { memberOrderCandidates, memberRunOrder, QUIET_MEMBER_KINDS, routinePlan, routineUses, selectMemberRunAccount } from "./member-run-ai.ts";
 import { aiLoginWait } from "./credential-wait.ts";
-import { addRunEvent, getRun, ResumeRunAt, runUser, stoppedMeanwhile } from "./runs.ts";
+import { addRunEvent, answeringNow, getRun, ResumeRunAt, runUser, stoppedMeanwhile } from "./runs.ts";
 import type { CodingRecovery } from "./code-recovery.ts";
 import { SandboxStartError } from "./spawn.ts";
 import { canonical, runAccess, under } from "./own-sandbox.ts";
@@ -1597,8 +1597,9 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
           hostSlot: hostSlot?.slot,
           cloudGit: cloudWorkspace(profile) ? scope?.classId === "coding" && !codeReview && (input.role === "coder" || prep.allowWrites) ? "write" as const : "read" as const : undefined,
           queueTimeoutMs: input.queueUntil === undefined ? app.config.agents.queueTimeoutMinutes * 60_000 : Math.max(1, input.queueUntil - Date.now()),
-          // Someone is waiting on a chat turn: no minutes in an API key's queue (ai-relay.ts).
-          relayWaitMs: prep.scene?.includes("chat") ? CONVERSATION_RELAY_WAIT_MS : undefined,
+          // Someone is waiting on this run (an answer, a colleague's question): ahead of background work in an
+          // API key's queue, and no minutes there (ai-relay.ts).
+          relay: answerRelay(() => answeringNow(input.runId)),
         };
         if (i > 0 && !retry) {
           const network = networkReason(app, chain[0]);

@@ -15,7 +15,7 @@ import { interimProgress, liveProgress, messagesById, seesProgress, workTreeText
 import { longTaskInThread } from "./long-tasks.ts";
 import { runForest, type Reader } from "./progress-runs.ts";
 import { quickRoleAI } from "./quick-role-ai.ts";
-import { addRunEvent, cancelRun, getRun, isStopping, runUser, setRunOutput, stopRequested, type Run, type RunContext } from "./runs.ts";
+import { addRunEvent, cancelRun, getRun, isAnswer, isStopping, runUser, setRunOutput, stopRequested, type Run, type RunContext } from "./runs.ts";
 import { releaseGuestCards } from "./command-gate.ts";
 import { runRole } from "./runner.ts";
 import { renderMessages, steerLiveTurn, threadActor } from "./sessions.ts";
@@ -34,14 +34,21 @@ const triggersOf = (r: Run) => (r.input.triggers as RuleTrigger[] | undefined) ?
 const sameTopic = (a?: string | null, b?: string | null) => !a || !b || a === b;
 const active = (r: Run) => r.status === "running" && !stopRequested(r.id) && !r.output.replacedBy;
 
-export function frontWork(app: App, thread: Thread, inb: Inbound, person: string) {
+/**
+ * The work under way that a new message from `person` goes to the front desk for. `named`: the message names
+ * an AI for its own turn (`/claude …`), which only a turn nobody waits on makes it wait behind.
+ */
+export function frontWork(app: App, thread: Thread, inb: Inbound, person: string, named = false) {
   const ask = workingTurn(app, thread.id);
+  if (named) return ask && !isAnswer(ask) ? [ask] : [];
   const ruleRuns = inb.addressedToBot && inb.isGroup && inb.chatId && (inb.channel === "lark" || inb.channel?.startsWith("lark:"))
     ? all<{ id: string }>(app.db, `select id from runs where kind='agent' and status='running' and lane like 'rule:%'
         and substr(lane,-length(?))=? and json_type(input,'$.rule')='object' order by rowid`, `:${inb.chatId}`, `:${inb.chatId}`)
       .map(r => getRun(app, r.id)).filter(r => active(r) && (!triggersOf(r).length || triggersOf(r).some(t => sameTopic(t.topicId, inb.topicId))))
     : [];
-  const old = ask?.startedAt && Date.now() - Date.parse(ask.startedAt) >= FRONT_AFTER_MS;
+  // A turn nobody waits on (a wake-up, a coordination turn) counts as old at once: a person's new message
+  // does not wait minutes behind it for a word.
+  const old = ask && (!isAnswer(ask) || ask.startedAt && Date.now() - Date.parse(ask.startedAt) >= FRONT_AFTER_MS);
   // The owner may stop anyone's turn, but their words never join a member's or a colleague's turn
   // (steer.ts mayJoinTurn): without the front desk they would only wait behind it.
   const author = ask && turnPerson(app, ask);
@@ -161,6 +168,12 @@ export function frontInput(app: App, front: Run) {
   return { thread, userId, person, messages, work: ids.map(id => getRun(app, id)) };
 }
 
+/** What the turn a front run queues keeps from the message: the AI it named, and what that command noted (inbox.ts). */
+export const carried = (front: Run) => ({
+  ...(front.input.turnAi ? { turnAi: front.input.turnAi } : {}),
+  ...(Array.isArray(front.input.commandNotes) ? { commandNotes: front.input.commandNotes } : {}),
+});
+
 function selectedWork(work: Run[], id?: string) {
   return id ? work.find(r => r.id === id) : work.length === 1 ? work[0] : undefined;
 }
@@ -191,13 +204,15 @@ export async function passToTurn(app: App, front: Run, id?: string): Promise<str
       if (!queued) return "这条规则不接收追加事件；请当场答，或把另一件事交给主助手。";
       next = queued;
     } else {
-      next = queueTurn(app, thread, messages, { userId, trigger: front.trigger, input: { passedOn: { frontRunId: front.id, targetRunId: working.id } } })!.runId;
+      next = queueTurn(app, thread, messages, { userId, trigger: front.trigger, answer: true, input: { passedOn: { frontRunId: front.id, targetRunId: working.id }, ...carried(front) } })!.runId;
     }
     setRunOutput(app, front.id, { passedTo: next, passedTarget: working.id });
     if (!isRule && active(working)) await steerLiveTurn(app, thread.id).catch(e => console.warn(`[omem] 前台转交 ${front.id}：${(e as Error).message}`));
   } else if (out.passedTarget && out.passedTarget !== working.id) return "这几条消息已经转交给另一个工作轮。";
   const taken = one(app.db, "select 1 from messages where id=? and json_extract(meta,'$.frontHandled')=?", messages[0].id, working.id);
   if (taken) return "正在处理的那一轮已接到这几条消息。";
+  // A message that named an AI is not mixed into a turn on another one (steer.ts): it gets a turn of its own.
+  if (front.input.turnAi && active(getRun(app, working.id))) return "这条消息指定了 AI：等正在处理的那一轮结束，用指定的 AI 另起一轮处理。";
   if (active(getRun(app, working.id))) return "已转给正在处理的那一轮，等它接走；没接到的话会另起一轮处理。";
   return "刚才那一轮已经结束，这条消息接着处理。";
 }
@@ -253,7 +268,7 @@ export function handToAssistant(app: App, front: Run, ended = false) {
   const out = getRun(app, front.id).output;
   if (out.handedTo || openingSeparate.has(front.id) || out.passedTo) return "这几条消息已经交出去了。";
   if (!ended && workingTurn(app, thread.id)) return "本会话还有工作轮在运行；另一件事请用 start_separate 另开会话。";
-  const next = queueTurn(app, thread, messages, { userId, trigger: front.trigger, handedFromFront: true, input: { ...(front.input.recoverReply ? { recoverReply: true } : {}) } })!;
+  const next = queueTurn(app, thread, messages, { userId, trigger: front.trigger, handedFromFront: true, answer: true, input: { ...(front.input.recoverReply ? { recoverReply: true } : {}), ...carried(front) } })!;
   setRunOutput(app, front.id, { handedTo: next.runId });
   return "已交给本会话的主助手，渠道会直接等它的回答。";
 }
