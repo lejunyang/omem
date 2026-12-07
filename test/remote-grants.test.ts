@@ -14,7 +14,6 @@ import { all, run } from "../src/core/db.ts";
 import { createApiToken, createUser, personalSpaceId, updateUser } from "../src/core/users.ts";
 import { setToolResolverForTests } from "../src/core/tools.ts";
 import { startServer } from "../src/server/http.ts";
-import { guardUrlNow, startBrowserGuard } from "../src/remote/browser-guard.ts";
 import { testApp } from "./helpers.ts";
 
 describe("browser session grants", () => {
@@ -177,19 +176,24 @@ describe("browser session grants", () => {
     expect((await api("/sessions/" + desk.id + "/grants/" + grant.id, "PATCH", { hours: 1 })).ok).toBe(false);
   });
 
-  it("registers the skill's opened tab with the run identity and detaches when the page closes", async () => {
-    const actor = "agent-user";
-    createUser(app, { id: actor, name: "运行主人" });
-    const actorToken = createApiToken(app, actor);
-    const spaceId = personalSpaceId(actor);
-    const job = createRun(app, { kind: "agent", title: "浏览器", spaceId, userId: actor });
-    startBrowserGuard();
-    await expect.poll(guardUrlNow).toBeTruthy();
-    const prep = prepareRun(app, { actor: { role: "assistant" }, runId: job.id, spaceId, userId: actor, profileId: "codex" });
-    // Someone else's run: its browsers are launched through the guard (remote/browser-guard.ts).
-    expect(prep.mcp.env?.OMEM_BROWSER_PROXY).toBe(guardUrlNow());
-    let launched = ["--user-data-dir=" + join(app.home, "remote", "profiles", "@" + actor, "demo")];
-    const root = join(app.home, "remote", "profiles", "@" + actor), dir = join(root, "demo");
+  it("registers the skill's opened tab with the run identity and detaches when the page closes; a member's run outside a sandbox has no browser", async () => {
+    // A member's run outside any sandbox runs as omem's own system user: no browser, nothing to register.
+    const memberJob = createRun(app, { kind: "agent", title: "浏览器", spaceId: personalSpaceId(member), userId: member });
+    const memberPrep = prepareRun(app, { actor: { role: "assistant" }, runId: memberJob.id, spaceId: personalSpaceId(member), userId: member, profileId: "codex" });
+    const script = join(import.meta.dirname, "../skills/library/desktop-control/scripts/browser.mjs");
+    try {
+      expect(memberPrep.mcp.env).not.toHaveProperty("OMEM_BROWSER_PROFILES");
+      expect(memberPrep.mcp.env?.OMEM_DESKTOP_TOOLS).toBe("off");
+      expect((await api("/agent-browser", "POST", { profile: "demo", pageId: "PAGE1" }, memberPrep.token)).status).toBe(403);
+      await expect(promisify(execFile)(process.execPath, [script, "open", "demo"], { env: { ...process.env, ...memberPrep.mcp.env } }))
+        .rejects.toThrow(/这一轮没有浏览器/);
+    } finally { revokeToolToken(memberPrep.token); }
+
+    const spaceId = personalSpaceId("owner");
+    const job = createRun(app, { kind: "agent", title: "浏览器", spaceId, userId: "owner" });
+    const prep = prepareRun(app, { actor: { role: "assistant" }, runId: job.id, spaceId, userId: "owner", profileId: "codex" });
+    const root = join(app.home, "remote", "profiles"), dir = join(root, "demo");
+    const launched = ["--user-data-dir=" + dir];
     mkdirSync(dir, { recursive: true });
     expect(prep.mcp.env?.OMEM_BROWSER_PROFILES).toBe(root);
     const pageId = "PAGE1";
@@ -204,26 +208,24 @@ describe("browser session grants", () => {
     const port = (cdp.address() as { port: number }).port;
     writeFileSync(join(dir, "DevToolsActivePort"), port + "\n/devtools/browser/demo");
     const env = { ...process.env, ...prep.mcp.env, OMEM_CHROME: join(app.home, "unused-chrome") };
-    const launch = () => promisify(execFile)(process.execPath, [join(import.meta.dirname, "../skills/library/desktop-control/scripts/browser.mjs"),
-      "open", "demo", "--url", "https://example.test/"], { env });
+    const launch = () => promisify(execFile)(process.execPath, [script, "open", "demo", "--url", "https://example.test/"], { env });
     try {
-      expect((await api("/agent-browser", "POST", { profile: "demo", pageId }, actorToken)).ok).toBe(false);
-      // Not launched through the guard: not shown to them.
-      await expect(launch()).rejects.toThrow(/403/);
-      launched = [...launched, `--proxy-server=${guardUrlNow()}`, "--proxy-bypass-list=<-loopback>"];
+      // Only a run's own token registers a tab.
+      expect((await api("/agent-browser", "POST", { profile: "demo", pageId })).ok).toBe(false);
       const log = join(app.home, "registration.jsonl");
       process.env.FAKE_AAD_LOG = log;
       const { sessionId } = JSON.parse((await launch()).stdout);
       expect(JSON.parse((await launch()).stdout).sessionId).toBe(sessionId);
       const calls = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line));
       expect(calls.filter(args => args[0] === "assist")).toHaveLength(1);
-      const list = await (await api("", "GET", undefined, actorToken)).json();
-      expect(await (await api("/grant-candidates", "GET", undefined, actorToken)).json()).toContainEqual(expect.objectContaining({ id: member }));
-      expect(list.sessions).toContainEqual(expect.objectContaining({ id: sessionId, ownerId: actor, runId: job.id, mine: true }));
+      const list = await (await api("")).json();
+      expect(list.sessions).toContainEqual(expect.objectContaining({ id: sessionId, runId: job.id, mine: true }));
       expect(runEvents(app, job.id).filter(e => "link" in e.data && e.data.link === "#/remote/" + sessionId)).toHaveLength(1);
       cap("view");
       expect((await (await api("", "GET", undefined, token)).json()).sessions.map((s: {id:string}) => s.id)).not.toContain(sessionId);
-      expect((await api("/sessions/" + sessionId + "/grants", "POST", { userId: member, mode: "view" }, actorToken)).ok).toBe(true);
+      // The owner's own browser reaches this machine: a member may watch it, never operate it.
+      expect((await api("/sessions/" + sessionId + "/grants", "POST", { userId: member, mode: "operate" })).status).toBe(400);
+      expect((await api("/sessions/" + sessionId + "/grants", "POST", { userId: member, mode: "view" })).ok).toBe(true);
       const viewer = await connect(sessionId);
       const ended = once(viewer.ws, "close");
       for (const client of ws.clients) client.terminate();
