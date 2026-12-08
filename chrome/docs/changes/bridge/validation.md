@@ -1,5 +1,18 @@
 # 验证记录
 
+## 2026-12-09 跨标签页任务的文件选择框清理（T17）
+
+任务在实际页面步骤调用前登记监视过的标签页，finally 逐个清理。切页、开新页、失败或取消后，原页面立即恢复 click / showPicker；重复进入同页只登记一次。已关闭或离开名单的页按原注入边界跳过，一页清理失败仍继续处理其余页。
+
+| 检查 | 命令与结果 |
+| --- | --- |
+| 扩展包检查 | `pnpm --filter omem-chrome run check`：类型、113 文件 / 882 项单元测试、Vite 与注入脚本构建通过，0 失败、0 跳过，退出码 0。 |
+| service / replay 定向回归 | `pnpm --filter omem-chrome exec vitest run src/background/actuator-replay.test.ts src/background/actuator-page.test.ts src/background/actuator-scene.test.ts --maxWorkers=2`：3 文件、36 项通过，0 失败、0 跳过，退出码 0。新增用例覆盖切页去重、注入失败、取消、单页清理失败、关闭与名单边界及未监视的只读任务。 |
+| 真实 Chromium 页面回归 | `pnpm --filter omem-chrome run test:e2e -- actuator-upload.e2e.test.ts`：1 文件、9 项通过，0 失败、0 跳过，退出码 0。act / replay 各覆盖 step.tab 切页、open_tab、失败、停下；逐页核对原型恢复，再以可信点击打开原生选择框。原有上传接收用例也通过。 |
+| 修复前复现 | `pnpm --filter omem-chrome exec vitest run src/background/actuator-replay.test.ts --maxWorkers=2`：25 通过、6 失败，退出码 1；多页任务只收到最后一页的 clear。`pnpm --filter omem-chrome run test:e2e -- actuator-upload.e2e.test.ts -t '多标签页任务收尾'`：act / replay 均失败，1 项因名称过滤跳过，退出码 1；原页 click / showPicker 仍是包装函数。 |
+
+浏览器用例使用隔离 profile 和假 HTTP 派单服务，运行真实扩展的领取、执行与收尾链路，文件选择框由实际 Chromium 打开。原有文件接收用例使用假 UploadFileSource。真实 omem 工具入口、真实网站与日常浏览器未覆盖；根全量检查按本项分工未跑。日志按 T17 归档。
+
 ## 2026-12-09 沙箱框架选择框与上传（T16）
 
 `pnpm --config.verify-deps-before-run=false --filter omem-chrome run test src/background/actuator-chooser.test.ts src/background/actuator-page.test.ts src/background/actuator-inherited-frame.test.ts src/inject/file-chooser.test.ts`：4 文件、26 项通过，0 失败、0 跳过。chooser 新增用例覆盖 MAIN null、畸形回包、适配器缺失和单帧扫描拒绝；修改前七项中六项失败。
