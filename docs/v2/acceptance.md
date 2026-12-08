@@ -3615,6 +3615,7 @@ TraeX 与其他 ACP 的清理补验：
 | hover 出菜单后点菜单项；另执行 double_click 和 right_click | 悬停保持到下一个动作；双击经历 detail=1、2 和 dblclick；右键为 button=2 的按下、释放与 contextmenu。 |
 | 对页面、可滚动容器及不可滚动元素执行 scroll | up / down 移动约一屏的 80%，top / bottom 到边界，`x,y` 为增量；不可滚动目标进入视野，结果含实际滚动位置。 |
 | browser_read 截图后按 CSS 像素点普通元素、shadow 内元素和名单内 iframe 元素；另用视口外点 | 截图附 width、height、devicePixelRatio；坐标进入 shadow 或换算到 iframe 内，结果含命中候选。视口外点报错，名单外 iframe 不执行动作。 |
+| 同源 iframe 的 src 经 302 或内部导航改变地址，再按坐标点击；分别模拟零匹配和多个同址子框架 | 同源读取实际地址并进入当前文档；跨域读取被拒时回退 src。零匹配报告文档变化，多个匹配报告歧义。 |
 | 同框架 pointer 与 html5 拖拽各一例，再测 auto 与跨框架终点 | pointer 沿直线分段移动到终点；html5 的同一 DataTransfer 贯穿全部拖放事件，页面实际收到 drop。auto 按起点或祖先 draggable 选模式；跨框架终点明确拒绝。 |
 | upload 分别定位 input[type=file] 和拖放区，来源返回虚构文件的 name、type、ArrayBuffer | 页面收到 input / change 或 dragenter / dragover / drop；FileReader 读到文件名、大小和前几个字节，内容与来源一致。未提供 UploadFileSource 时报告“上传还没接通”。 |
 | 按钮触发 file input 的 click / showPicker，包含未挂进 DOM 的 input；接着不带 locator 执行 upload | 触发步骤动作成功并返回 fileChooser 的 id、multiple、accept，说明要用 upload 交文件；后续使用当前任务最近的选择框，页面实际读到文件。选择框提示不记为文件交付或网络上传成功。 |

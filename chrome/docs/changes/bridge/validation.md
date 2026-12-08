@@ -1,5 +1,11 @@
 # 验证记录
 
+## 2026-12-09 重定向框架坐标路由（T14）
+
+命令：`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test src/inject/actuator-actions.test.ts src/background/actuator-page.test.ts`。2 文件、11 项通过，0 失败、0 跳过。新增单测覆盖同源实际地址、跨域 SecurityError 回退 src，以及零匹配、唯一匹配、多匹配；修改前同源实际地址断言失败。
+
+真实扩展 `actuator-reach.e2e.test.ts` 将同源 iframe 的 src 保留初始地址，内部 history 路由变化后按主视口坐标点击按钮；结果见本轮回执。
+
 ## 2026-12-09 子框架注入失败隔离（T13）
 
 `actuator-page.test.ts` 对子框架 executeScript 拒绝、errorOccurred 和主框架失败覆盖：6 项通过，0 失败、0 跳过。临时恢复待修基线时，新增的 3 项均失败；恢复修复后通过。扩展类型检查通过。

@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：iframe 重定向后仍能按坐标操作
+
+坐标命中同源 iframe 时，页面侧读取实际文档地址；跨域读取被拒时回退 src。后台按父框架和地址核对文档，零匹配说明文档已变化，多个匹配说明歧义。
+
+从 `chrome/src/inject/actuator-actions.ts` 的 pointTarget 和 `chrome/src/background/actuator-page.ts` 的 resolvePoint 读起。验收包含同源内部路由变化后点击框架按钮。
+
 ## 2026-12-09：坏 iframe 不再阻止整页浏览器操作
 
 框架加载失败、被拒绝嵌入或注入前被移除时，执行器跳过该子框架，其他框架继续定位、读取和截图。回包 message 保留遮盖后的框架地址与失败原因；主框架注入失败仍中止整页。

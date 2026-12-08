@@ -83,7 +83,8 @@ async function runInFrames(tab: PageTab, command: DomCommand, sites: string[], e
         const target = reply.frameTarget;
         if (!matchesAnyHost(sites, target.url)) return { reply: { ok: false, reason: "site", error: `元素在名单外的框架里：${new URL(target.url).hostname}` } as DomReply };
         const children = frames.filter(f => f.parentFrameId === frame.frameId && f.url === target.url);
-        if (children.length !== 1) return { reply: { ok: false, reason: "ambiguous", error: "坐标命中的框架地址对应多个或已变化的文档，请改用元素定位" } as DomReply };
+        if (!children.length) return { reply: { ok: false, reason: "navigation", error: "坐标命中的框架地址已变化或文档不可用，请重新读取或改用元素定位" } as DomReply };
+        if (children.length > 1) return { reply: { ok: false, reason: "ambiguous", error: "坐标命中的框架地址对应多个文档，请改用元素定位" } as DomReply };
         frame = children[0]!; step.point = target.point;
       }
       return { reply: { ok: false, reason: "unsupported", error: "框架嵌套超过20层" } as DomReply };
