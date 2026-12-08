@@ -1,5 +1,71 @@
 # 验证记录
 
+## 2026-12-09 新执行器验收（待合并验证）
+
+新执行器覆盖等待定位、Shadow DOM、名单内 iframe、完整指针事件、坐标、拖拽和页面接收文件。以下用例为验收清单，尚无合并后运行回执。历史章节的通过数字对应各自版本；最终检查与新增 e2e 的命令、提交和结果由编码负责人合并后登记。
+
+### 新增验收用例
+
+| 用例 | 操作与预期 |
+| --- | --- |
+| 等待出现 | 按钮 1 秒后出现，click 在单步时限内等到并只点击一次；fill、select_option、press_key 和新增定位动作复用等待入口。 |
+| 等待可用 | 按钮先 disabled，0.5 秒后可用；可用后执行一次。持续缺失与持续 disabled 分别报告等待秒数和不可操作原因。 |
+| 等待中控制 | 重找期间暂停、继续、停下、取消或改变有效站点范围；每次经 invoke 重新检查，停止后零后续动作。 |
+| 即时歧义 | 同 root 或不同框架有两个匹配元素，立即交回 ambiguous 和有界候选，不等定位超时。 |
+| Shadow 定位 | open、closed 及嵌套 shadow root 的按钮都能点击；候选 `>>>` 路径可再次定位。Chrome 访问 closed root 的能力不可用时按 open-only 边界处理。 |
+| Shadow 读取与遮盖 | root 内正文和 extract 可读，登录框能检测；凭据对象、数组和敏感文本在读取及实际截图中遮盖，普通字段保留，截完恢复节点。 |
+| 遍历预算 | 多个 shadow root 共用 10,000 元素上限，候选仍最多 20 项。 |
+| iframe 输入 | 名单内同源、跨域 iframe 的输入框均填入指定值；动作回复核对目标 documentId，旧文档回包不执行后续步骤。 |
+| iframe 读取 | 子框架正文按 `[iframe 〈origin〉]` 标记接在主正文后，遮盖后按整体分页，连续读取得到完整结果。 |
+| iframe 名单 | 名单外框架不注入；定位受阻报告“元素在名单外的框架里”和主机。子框架候选 frame 地址遮盖，主框架省略 frame。 |
+| 点击事件与默认行为 | 只听 mousedown / pointerdown 的下拉框能打开；链接导航、勾选框切换和表单提交各执行一次，事件坐标和按钮字段正确。 |
+| 悬停菜单 | hover 后菜单出现且不立即离开，再点击菜单项。 |
+| 双击与右键 | 两次完整点击的 detail 为 1、2，随后 dblclick；右键 button=2 并派 contextmenu。 |
+| 滚动 | 页面、主滚动容器及 locator 目标分别测试 up / down、top / bottom、`x,y`；不可滚动目标滚进视野，结果包含实际位置。 |
+| 坐标命中 | 截图结果有 viewport 尺寸和 devicePixelRatio；按视口 CSS 坐标命中普通元素和 shadow 内元素，返回命中候选，视口外坐标报错。 |
+| iframe 坐标 | 主视口点落在名单内 iframe，换算后命中框架内元素；名单外 iframe 不执行动作，结果说明主机。 |
+| pointer 拖拽 | 同框架起终点间分 10–20 段移动，页面收到 down / move / up，终点结果符合页面逻辑。 |
+| html5 拖拽 | 同一 DataTransfer 贯穿 dragstart、沿途事件、drop、dragend；页面实际收到 drop 数据。 |
+| 拖拽模式与边界 | auto 对 draggable 自身和祖先选 html5，其余选 pointer；终点 locator / point / offset 按协议校验，跨框架终点明确拒绝。 |
+| 文件输入框 | 假 UploadFileSource 提供虚构文件，upload 赋给 input.files 并派 input / change；页面用 FileReader 显示文件名、大小和前几个字节，读取结果与源字节一致。 |
+| 文件拖放区 | upload 派 dragenter / dragover / drop；页面从 dataTransfer.files 实际读出文件名、大小和字节。 |
+| 文件选择框续传 | 按钮调用 file input 的 click / showPicker，触发步骤返回 fileChooser 和后续 upload 提示；不带 locator 的 upload 使用当前任务最近的选择框。另验未挂进 DOM 的 input 经 MAIN world 接到文件。 |
+| 文件来源缺失 | 不提供 UploadFileSource，upload 返回“上传还没接通”，文件不交给页面。 |
+| 步骤协议 | 校验所有新动作的必填字段、locator / point 二选一、drag 的 to / mode，以及 1–10 项 files、1–500 字 ref 和可选 name；旧技能步骤继续有效。 |
+| 既有保护 | act 与 replay 都走同一执行器；写请求先判定再 Mock / 发送，登录接管、取消和 worker 中断保持既有规则。CDP 开启继续拒绝任务。 |
+
+纯函数单测需覆盖 root 遍历、`>>>` 解析、坐标换算、拖拽路径与 mode 判断。浏览器用例加载真实扩展构建，沿用虚构站点的 route 和隔离 Chromium profile。文件来源使用替身，文件在页面中的接收与 FileReader 读取使用真实浏览器行为。
+
+### 合并后的检查与回执
+
+| 检查 | 命令与结果登记 |
+| --- | --- |
+| 扩展类型、单元测试、构建 | `pnpm --filter omem-chrome run check`；待负责人合并后运行。 |
+| 根类型检查 | `npm run typecheck`；待负责人合并后运行。 |
+| 宿主相关 Vitest | 下列定向命令，加上合并后新增的步骤校验文件；待运行。 |
+| 新增执行器 e2e 与既有通道回归 | 用下列命令加入合并后的新增用例文件；待运行，最终回执写实际文件清单。 |
+
+```bash
+npx vitest run test/browser-replay-steps.test.ts test/browser-bridge-gate.test.ts \
+  test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts \
+  test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts \
+  --maxWorkers=2
+
+pnpm --filter omem-chrome run test:e2e -- \
+  e2e/bridge.e2e.test.ts e2e/bridge-replay.e2e.test.ts \
+  e2e/bridge-http.e2e.test.ts --reporter=default --reporter=json \
+  --outputFile="$OMEM_ARTIFACTS/T5/执行器相关浏览器验收.json"
+```
+
+构建与 e2e 串行运行。回执记录实际提交、原样命令、通过 / 失败 / 跳过数量和报告位置；未运行的用例写明原因。预计超过几分钟的检查在后台运行并保留日志，不运行根目录全量测试。
+
+### 接入边界
+
+- **文件来源**：`UploadFileSource=(task: BrowserTask, step: ActuatorStep)=>Promise<{name:string;type:string;bytes:ArrayBuffer}[]>`。替身只验证页面接收，真实 ref 解析与获取文件待文件来源实现接通。
+- **上传发送**：FormData 和 XHR upload 的写请求判定由请求层接入，文件到达页面不作为服务器收件回执。
+- **框架与事件**：跨框架 drag 明确拒绝；closed root 依赖 Chrome 提供的访问能力；合成事件的 isTrusted 为 false。CDP 开启继续拒绝助手任务。
+- **界面与权限**：fileChooser 的任务卡呈现待界面接线。新增权限按合并后的 manifest 实际变更登记；真实账号、日常 Chrome、Windows 真机与真实文件来源尚未验收。
+
 ## 2026-12-02 通道测试的领取和等待
 
 - **假服务**：任务在 poll 中保留到 ack 或 result；在场变化取消回包时仍能重发。取消包只交一次，结果等待按原 taskId 的事件完成。
