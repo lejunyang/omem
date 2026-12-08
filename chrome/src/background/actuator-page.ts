@@ -3,6 +3,7 @@ import type { PageFetchInput, PageFetchResult } from "../inject/browser-fetch.ts
 import { captureVisible } from "./capture-visible.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { paginateBrowserText, redactPageText } from "../shared/bridge-results.ts";
+import { chooserCommand, startChooser } from "./actuator-chooser.ts";
 
 type PageTab = chrome.tabs.Tab & { id: number; url: string };
 interface FrameDocument { parentFrameId?: number; frameId: number; documentId: string; url: string }
@@ -21,10 +22,19 @@ async function frameDocuments(tab: PageTab, sites: string[]): Promise<{ frames: 
   return { frames: frames.sort((a, b) => a.frameId - b.frameId), outside: [...outside] };
 }
 async function callFrame(tab: PageTab, frame: FrameDocument, command: DomCommand, sites: string[], expiresAt: number): Promise<DomReply> {
+  const before = command.kind === "step" && command.taskId ? await startChooser(tab.id, frame.documentId, command.taskId, expiresAt) : undefined;
+  if (command.kind === "clear") await chooserCommand(tab.id, frame.documentId, { kind: "clear" });
   const [reply] = await chrome.scripting.executeScript({ target: { tabId: tab.id, documentIds: [frame.documentId] }, injectImmediately: true,
     func: (c: DomCommand, allowed: string[], url: string, deadline: number) => (globalThis as typeof globalThis & { __omemActuator: (c: DomCommand, sites: string[], url: string, expiresAt: number) => Promise<DomReply> }).__omemActuator(c, allowed, url, deadline),
     args: [command, sites, frame.url, expiresAt] });
-  return parseDomReply(reply?.result);
+  const result = parseDomReply(reply?.result);
+  if (before && command.kind === "step" && command.step.action !== "upload") {
+    const after = await chooserCommand(tab.id, frame.documentId, { kind: "current" });
+    if (after.chooser && (after.chooser.id !== before.chooser?.id || after.at !== before.at)) return {
+      ...result, fileChooser: { ...after.chooser, id: `${frame.frameId}:${after.chooser.id}` }, message: "页面想打开文件选择框，用 upload 步骤交文件"
+    };
+  }
+  return result;
 }
 /** 各框架只交最佳定位层级；全局先比较层级，再判断是否唯一。 */
 export function chooseFrame(replies: { frame: FrameDocument; reply: DomReply }[]) {
@@ -41,7 +51,14 @@ export async function invokeActuator(tab: PageTab, command: DomCommand, sites: s
   const { frames, outside } = await frameDocuments(tab, sites);
   if (!frames.some(f => f.frameId === 0 && f.url === tab.url)) return { ok: false, reason: "navigation", error: "主页面已跳转，请重新读取" };
   if (command.kind === "step" && command.step.action !== "extract") {
-    if ((command.step.action === "scroll" || command.step.action === "upload") && !command.step.locator && !command.step.point)
+    if (command.step.action === "upload" && !command.step.locator) {
+      const current = await Promise.all(frames.map(async frame => ({ frame, reply: command.taskId ? await startChooser(tab.id, frame.documentId, command.taskId, expiresAt) : await chooserCommand(tab.id, frame.documentId, { kind: "current" }) })));
+      const latest = current.filter(r => r.reply.chooser).sort((a, b) => b.reply.at! - a.reply.at!)[0];
+      if (!latest) return { ok: false, reason: "unsupported", error: "这个任务还没有文件选择框，请先点击页面上的上传按钮" };
+      const reply = await chooserCommand(tab.id, latest.frame.documentId, { kind: "upload", id: latest.reply.chooser!.id, files: command.uploadFiles ?? [] });
+      return { ok: reply.ok, ...(reply.error && { error: reply.error, reason: "unsupported" }), ...(reply.ok && { data: { files: command.uploadFiles!.map(f => ({ name: f.name, type: f.type })) } }) };
+    }
+    if (command.step.action === "scroll" && !command.step.locator && !command.step.point)
       return callFrame(tab, frames[0]!, command, sites, expiresAt);
     const actionCommand = command;
     async function resolvePoint(point: NonNullable<typeof actionCommand.step.point>) {

@@ -1,4 +1,6 @@
 import { pointerAction, pointTarget, scrollAction } from "./actuator-actions.ts";
+import { decodeUploadFiles, fileTransfer, inputFiles, type UploadFileData } from "../shared/upload-files.ts";
+import { dropFiles } from "./actuator-events.ts";
 import type { ActuatorStep } from "../shared/bridge-protocol.ts";
 import { LOGIN_RULES, loginReason } from "../shared/actuator.ts";
 import type { DomCommand, DomReply } from "../shared/actuator-messages.ts";
@@ -57,7 +59,7 @@ if (!target.__omemActuator) {
     }
     element.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, ...modifiers }));
   }
-  async function step(input: ActuatorStep, expiresAt: number): Promise<DomReply> {
+  async function step(input: ActuatorStep, expiresAt: number, uploadFiles?: UploadFileData[]): Promise<DomReply> {
     if (input.action === "extract") return { ok: true, data: extract(input.extract ?? {}) };
     if (input.action === "scroll" && !input.locator) return scrollAction(input);
     const hit = input.point ? pointTarget(input) : undefined;
@@ -72,6 +74,12 @@ if (!target.__omemActuator) {
     highlight(el, input.description ?? input.action);
     if (input.action === "scroll") return scrollAction(input, el);
     if (!input.point) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (input.action === "upload") {
+      const files = decodeUploadFiles(uploadFiles);
+      if (el instanceof HTMLInputElement && el.type === "file") inputFiles(el, files);
+      else dropFiles(el, fileTransfer(files));
+      return { ok: true, data: { files: files.map(f => ({ name: f.name, type: f.type, size: f.size })) } };
+    }
     const pointer = await pointerAction(input, el, expiresAt);
     if (pointer) return pointer;
     if (input.action === "fill") {
@@ -126,7 +134,7 @@ if (!target.__omemActuator) {
         return found.reason ? { ok: false, reason: found.reason, candidates: found.candidates, rank: found.rank }
           : { ok: true, candidates: [candidate(found.element)], rank: found.rank };
       }
-      return step(command.step, expiresAt);
+      return step(command.step, expiresAt, command.uploadFiles);
     } catch (error) { return { ok: false, error: (error as Error).message, reason: "page" }; }
   };
 }
