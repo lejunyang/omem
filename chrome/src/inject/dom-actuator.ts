@@ -1,4 +1,5 @@
-import { pointerAction, pointTarget, scrollAction } from "./actuator-actions.ts";
+import { dragEnds, pointerAction, pointTarget, scrollAction } from "./actuator-actions.ts";
+import { center } from "./actuator-events.ts";
 import { decodeUploadFiles, fileTransfer, inputFiles, type UploadFileData } from "../shared/upload-files.ts";
 import { dropFiles } from "./actuator-events.ts";
 import type { ActuatorStep } from "../shared/bridge-protocol.ts";
@@ -59,7 +60,27 @@ if (!target.__omemActuator) {
     }
     element.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, ...modifiers }));
   }
-  async function step(input: ActuatorStep, expiresAt: number, uploadFiles?: UploadFileData[]): Promise<DomReply> {
+  /**
+   * CDP 可信输入：元素已滚进视野、高亮过，这里只给坐标或把焦点放好，事件由后台用 Input.* 发（isTrusted 为真）。
+   * 填写先选中旧内容，后台用 insertText 覆盖；按键只聚焦。不在这几种动作里的返回 undefined，照旧派合成事件。
+   */
+  function aimAt(input: ActuatorStep, el: HTMLElement): DomReply | undefined {
+    const from = input.point ?? center(el);
+    if (["click", "hover", "double_click", "right_click"].includes(input.action)) return { ok: true, aim: { from }, ...(input.point && { data: { hit: candidate(el) } }) };
+    if (input.action === "drag") {
+      const ends = dragEnds(input, el);
+      return "reply" in ends ? ends.reply : { ok: true, aim: { from, to: ends.to }, data: { from, to: ends.to, target: candidate(ends.end) } };
+    }
+    if (input.action === "press_key") { el.focus(); return { ok: true, aim: { focus: true } }; }
+    if (input.action === "fill") {
+      el.focus();
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.select();
+      else if (el.isContentEditable) { const range = document.createRange(); range.selectNodeContents(el); const sel = getSelection(); sel?.removeAllRanges(); sel?.addRange(range); }
+      else return { ok: false, reason: "unsupported", error: "元素不是可填写的输入框" };
+      return { ok: true, aim: { focus: true } };
+    }
+  }
+  async function step(input: ActuatorStep, expiresAt: number, uploadFiles?: UploadFileData[], aim = false): Promise<DomReply> {
     if (input.action === "extract") return { ok: true, data: extract(input.extract ?? {}) };
     if (input.action === "scroll" && !input.locator) return scrollAction(input);
     const hit = input.point ? pointTarget(input) : undefined;
@@ -68,7 +89,7 @@ if (!target.__omemActuator) {
     if (found.reason) return { ok: false, reason: found.reason, candidates: found.candidates, error: found.reason === "ambiguous" ? "对上多个元素，请收窄定位" : "找不到要操作的元素" };
     const el = found.element;
     if (el instanceof HTMLIFrameElement)
-      return { ok: false, reason: "cdp", error: "此操作需要开启 CDP 增强；当前助手的 CDP 写请求判定尚未实现" };
+      return { ok: false, reason: "unsupported", error: "定位到的是一个 iframe，请定位框架里面的元素" };
     if (!(el instanceof HTMLElement)) return { ok: false, reason: "unsupported", error: "这个元素不支持内容脚本操作" };
     if (el.matches(":disabled,[aria-disabled=true]")) return { ok: false, reason: "disabled", error: "元素当前不可操作" };
     highlight(el, input.description ?? input.action);
@@ -80,6 +101,7 @@ if (!target.__omemActuator) {
       else dropFiles(el, fileTransfer(files));
       return { ok: true, data: { files: files.map(f => ({ name: f.name, type: f.type, size: f.size })) } };
     }
+    if (aim) { const aimed = aimAt(input, el); if (aimed) return aimed; }
     const pointer = await pointerAction(input, el, expiresAt);
     if (pointer) return pointer;
     if (input.action === "fill") {
@@ -136,7 +158,7 @@ if (!target.__omemActuator) {
         return found.reason ? { ok: false, reason: found.reason, candidates: found.candidates, rank: found.rank }
           : { ok: true, candidates: [candidate(found.element)], rank: found.rank };
       }
-      return step(command.step, expiresAt, command.uploadFiles);
+      return step(command.step, expiresAt, command.uploadFiles, command.aim === true);
     } catch (error) { return { ok: false, error: (error as Error).message, reason: "page" }; }
   };
 }

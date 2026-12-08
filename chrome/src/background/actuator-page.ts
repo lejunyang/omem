@@ -1,4 +1,5 @@
-import { parseDomReply, type DomCommand, type DomReply } from "../shared/actuator-messages.ts";
+import { parseDomReply, type AimPoint, type DomCommand, type DomReply } from "../shared/actuator-messages.ts";
+import type { ActuatorStep } from "../shared/bridge-protocol.ts";
 import type { PageFetchInput, PageFetchResult } from "../inject/browser-fetch.ts";
 import { captureVisible } from "./capture-visible.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
@@ -43,13 +44,23 @@ async function frameDocuments(tab: PageTab, sites: string[]): Promise<{ frames: 
   }
   return { frames: frames.sort((a, b) => a.frameId - b.frameId), outside: [...outside], skipped };
 }
-async function callFrame(tab: PageTab, frame: FrameDocument, command: DomCommand, sites: string[], expiresAt: number): Promise<DomReply> {
+/** CDP 可信输入：收到页面给的坐标后发事件（只用于顶层框架，坐标就是标签页视口的 CSS 像素）。 */
+export type TrustedDispatch = (aim: AimPoint, step: ActuatorStep) => Promise<{ nativeChooser?: boolean } | void>;
+async function callFrame(tab: PageTab, frame: FrameDocument, command: DomCommand, sites: string[], expiresAt: number, trusted?: TrustedDispatch): Promise<DomReply> {
+  if (trusted && frame.frameId === 0 && command.kind === "step") command = { ...command, aim: true };
   const before = command.kind === "step" && command.taskId ? await startChooser(tab.id, frame.documentId, command.taskId, expiresAt) : undefined;
   if (command.kind === "clear") await chooserCommand(tab.id, frame.documentId, { kind: "clear" });
   const [reply] = await chrome.scripting.executeScript({ target: { tabId: tab.id, documentIds: [frame.documentId] }, injectImmediately: true,
     func: (c: DomCommand, allowed: string[], url: string, deadline: number, scopeUrl: string) => (globalThis as typeof globalThis & { __omemActuator: (c: DomCommand, sites: string[], url: string, expiresAt: number, scopeUrl: string) => Promise<DomReply> }).__omemActuator(c, allowed, url, deadline, scopeUrl),
     args: [command, sites, frame.url, expiresAt, frame.scopeUrl] });
-  const result = parseDomReply(reply?.result);
+  let result = parseDomReply(reply?.result);
+  if (trusted && result.ok && result.aim && command.kind === "step") {
+    // 先发可信事件，再照常核对文件选择框：点击上传按钮触发的选择框照样能认出来。
+    const sent = await trusted(result.aim, command.step);
+    const { aim: _aim, ...rest } = result; result = rest;
+    // 可信点击直接点在文件输入框上时页面脚本看不到“打开选择框”，由 CDP 的 Page.fileChooserOpened 报出来（原生对话框已被拦下）。
+    if (sent?.nativeChooser) result = { ...result, message: "页面打开了文件选择框（原生对话框已拦下），用带 locator 的 upload 步骤把文件交给那个文件输入框" };
+  }
   if (before && command.kind === "step" && command.step.action !== "upload") {
     const after = await chooserCommand(tab.id, frame.documentId, { kind: "current" });
     if (after.chooser && (after.chooser.id !== before.chooser?.id || after.at !== before.at)) return {
@@ -69,12 +80,12 @@ export function chooseFrame(replies: { frame: FrameDocument; reply: DomReply }[]
     ambiguous: best.length > 1 || best.some(r => r.reply.reason === "ambiguous"), candidates };
 }
 /** 文档 id 把定位和执行锁在同一文档；每次调用重新枚举名单内的框架。 */
-export async function invokeActuator(tab: PageTab, command: DomCommand, sites: string[], expiresAt = Date.now() + 15_000): Promise<DomReply> {
+export async function invokeActuator(tab: PageTab, command: DomCommand, sites: string[], expiresAt = Date.now() + 15_000, trusted?: TrustedDispatch): Promise<DomReply> {
   const { frames, outside, skipped } = await frameDocuments(tab, sites);
-  const reply = await runInFrames(tab, command, sites, expiresAt, frames, outside);
+  const reply = await runInFrames(tab, command, sites, expiresAt, frames, outside, trusted);
   return skipped.length ? { ...reply, message: [reply.message, `已跳过无法注入的子框架：${skipped.join("；")}`].filter(Boolean).join("\n") } : reply;
 }
-async function runInFrames(tab: PageTab, command: DomCommand, sites: string[], expiresAt: number, frames: FrameDocument[], outside: string[]): Promise<DomReply> {
+async function runInFrames(tab: PageTab, command: DomCommand, sites: string[], expiresAt: number, frames: FrameDocument[], outside: string[], trusted?: TrustedDispatch): Promise<DomReply> {
   if (!frames.some(f => f.frameId === 0 && f.url === tab.url)) return { ok: false, reason: "navigation", error: "主页面已跳转，请重新读取" };
   if (command.kind === "step" && command.step.action !== "extract") {
     if (command.step.action === "upload" && !command.step.locator) {
@@ -123,7 +134,7 @@ async function runInFrames(tab: PageTab, command: DomCommand, sites: string[], e
         if (!end.frame) return { ok: false, reason: "missing", error: "找不到拖拽终点" };
         if (end.frame.frameId !== frame.frameId) return { ok: false, reason: "unsupported", error: "拖拽终点在别的框架里，当前不支持跨框架拖拽" };
       }
-      return callFrame(tab, frame, { ...actionCommand, step }, sites, expiresAt);
+      return callFrame(tab, frame, { ...actionCommand, step }, sites, expiresAt, trusted);
     }
     if (command.step.point) {
       const found = await resolvePoint(command.step.point);

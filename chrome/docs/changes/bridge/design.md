@@ -201,7 +201,9 @@ type UploadFileSource = (
 
 名单内跨域 iframe、同框架拖拽和文件选择框续传按上面的执行器约定处理。要求可信键盘或指针事件的网站仍需用户接手。
 
-CDP 开着时任务照常执行，写请求多一道网络层的闸（见下面「CDP」）；用 CDP 发可信输入还没做。
+CDP 开着时任务照常执行，写请求多一道网络层的闸（见下面「CDP」）。
+
+**可信输入**（`background/cdp-input.ts`）：CDP 开着、任务标签页连着调试器时，顶层框架里的 click、double_click、right_click、hover、drag、fill 和认得出键名的 press_key 走 `Input.*`，页面收到 isTrusted 为真的事件。做法是 step 命令带 `aim`：页面照常定位、滚进视野、高亮，指针类只回坐标，填写先聚焦并选中旧内容、按键只聚焦（`dom-actuator.ts` 的 `aimAt`）；`actuator-page.ts` 的 `callFrame` 收到坐标后调 `TrustedDispatch`（`performAim`）发事件，再照常核对文件选择框。子框架、滚动、上传、下拉框仍派合成事件（子框架的坐标要叠加各层父框架的偏移，这一版没做）。任务期间 `Page.setInterceptFileChooserDialog` 拦下系统的文件对话框；可信点击直接点中文件输入框时由 `Page.fileChooserOpened` 认出，结果写“用带 locator 的 upload 步骤”。
 
 ## 写请求的执行顺序
 
@@ -215,7 +217,7 @@ CDP 开着时任务照常执行，写请求多一道网络层的闸（见下面�
 
 任务 XHR 用 fetch 发送后仍提供文本、JSON、ArrayBuffer、Blob、响应头和地址、2 → 3 → 4 状态与下载事件，保留 timeout、abort、withCredentials 和请求头。`open` 的显式用户名 / 密码、overrideMimeType、文档响应或 XML 文档正文无法可靠复现，批准后在进入 Mock 或网络前拒绝；本人手动请求不受该限制。用过 upload API 的实例照常代发，按顺序补发 upload 的 loadstart、progress、load、loadend（拿到响应头时算发完，总量按正文估算）。
 
-**上传**（`shared/upload-summary.ts`）：正文是带文件的 FormData、Blob、二进制时，交给判定的只有摘要：字段照写，文件写成“[文件 名字 · 字节 · 类型]”，一律标 `bodyTruncated`（字段规则读不到文件内容，只给单次批准）。带文件的原生表单同样等审批，批准后原样原生提交；提交到别的窗口的表单仍停下。文件本身由执行器的上传步骤放进页面：omem 派任务时把 `files[].ref`（本轮运行看得到的文件，口径同 `lark_send_file`）换成一次性地址 `/api/browser/bridge/files/<token>`（绑定浏览器、10 分钟、取一次作废，单个 20 MB、一次 50 MB），扩展 `background/upload-source.ts` 带通道令牌去取。
+**上传**（`shared/upload-summary.ts`）：正文是带文件的 FormData、Blob、二进制时，交给判定的只有摘要：字段照写，文件写成“[文件 名字 · 字节 · 类型]”，一律标 `bodyTruncated`（字段规则读不到文件内容，只给单次批准）。带文件的原生表单同样等审批，批准后原样原生提交；提交到别的窗口的表单仍停下。文件本身由执行器的上传步骤放进页面：omem 派任务时把 `files[].ref`（本轮运行看得到的文件，口径同 `lark_send_file`）换成一次性地址 `/api/browser/bridge/files/<token>`（绑定浏览器、10 分钟、取一次作废，单个和一次合计都最多 20 MB），扩展 `background/upload-source.ts` 带通道令牌去取。
 
 MAIN 经 `omem:gate-complete` 报告原请求的完成结果，隔离桥转为 `omem-bridge:request-complete`。后台核对请求 id、epoch、sender.documentId 和 frameId 后结束等待；判定回复不清除这份请求记录。
 
