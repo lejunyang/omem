@@ -115,7 +115,7 @@ MySQL 以后可用相同的排序配置和状态记录思路；分片统计以�
 | `index.ts` | `stmt` 的 all/get/run/iterate/columns；all/get/run/iterate 快捷入口；exec、begin/commit/rollback、tx/withinTx、inTx |
 | `metadata.ts` | 翻译后的参数槽保持不变；写入元数据和输出契约可以由下一期替换；直接 JSON 投影保留标量类型 |
 
-同一 SQL 的翻译计划缓存在门面内，最多 1,024 条；句柄可复用自己的计划和列信息。参数按 SQLite 的槽位、命名与匿名位置重排一次。迭代器按 256 行缓冲，提前结束关闭 portal；打开游标时拒绝同一连接上的其他查询。大结果没有固定大小缓冲。
+同一 SQL 的翻译计划缓存在门面内，最多 1,024 条；句柄可复用自己的计划和列信息。参数按 SQLite 的槽位、命名与匿名位置重排一次。迭代器按 256 行缓冲，提前结束关闭 portal；迭代中同一连接上要跑别的语句时，先把这个游标剩下的行读进内存再执行，见下面“值与错误”里的迭代一条。大结果没有固定大小缓冲。
 
 输出元数据按外层操作定位 SELECT 或 RETURNING。INSERT SELECT 的输入表达式不参与输出类型转换；直接 JSON RETURNING 与 SELECT 用相同的标量通道。
 
@@ -129,11 +129,25 @@ MySQL 以后可用相同的排序配置和状态记录思路；分片统计以�
 | boolean | 0/1，NULL 为 null |
 | bytea | Uint8Array，保留视图中的字节；输入转 Buffer 时保留偏移和长度 |
 | JSON、时间 OID | 原始文本解析器，不转对象或 Date，不改变文本中的时区/精度 |
-| 直接 json_extract | 走已有 `json_value`，数字/布尔为 number，字符串为 string，JSON null 为 null，数组/对象为无损 JSON 文本 |
-| 直接 json_each.key/value/atom | 使用函数给出的 type/fullkey/path 转换，区分数组下标与对象键、数字与数字文本 |
-| numeric | 默认精确文本；显式 `decimal-number` 输出契约仅接受十进制往返一致的值 |
+| 直接 json_extract | 走已有 `json_value`，数字/布尔为 number，字符串为 string，JSON null 为 null，数组/对象为无损 JSON 文本；`json_extract(…) n` 这种不写 AS 的别名同样走这条 |
+| 直接 json_each.key/value/atom | 使用函数给出的 type/fullkey/path 转换，区分数组下标与对象键、数字与数字文本；`from t, json_each(…) w` 逗号连接的 `w.value` 同样走这条 |
+| numeric | 按 SQLite 的 INTEGER / REAL 读成 number：整数值在安全范围内为整数，超出报 `range`（同 int8）；带小数的取最近的 double；NaN/Infinity 保留。显式 `exact-numeric` 输出契约保留精确文本，`decimal-number` 只接受十进制往返一致的值 |
+| `json_set` / `json_insert` / `json_remove` / `json_patch` / `json_object` / `json_array` / `json_group_array` / `json_group_object` | 翻译层用 `omem_compat.json_minify` 输出和 SQLite 一样的紧凑文本（jsonb 的文本形式在 `,` `:` 后带空格），写进库里的也是紧凑文本；嵌套时直接传 jsonb，不来回转文本。对象成员的顺序是 jsonb 的（按键长再按字节），SQLite 保留写入顺序；单独投影的 `json(…)` 是 jsonb，顺序同样不同。`json_minify` 是新加的兼容函数，已有的库要重装兼容函数（`setup database --check` 会列为缺的函数） |
 | float8 非有限值 | 保持 NaN/Infinity，不变成 JSON null |
 | get 零行 | undefined，与一行 NULL 区分 |
+
+**数字怎么回到 number**。SQLite 的值只有整数、浮点、文本、BLOB，应用里拿到的计数、求和、JSON 里的数字都是 number，接着会 `+ 1`、比大小、`toBe(6)`。PostgreSQL 一侧按来源分几条通道，都在驱动或翻译层里定，不看文本长得像不像数字：
+
+| 来源 | PostgreSQL 的类型 | 读回来 |
+| --- | --- | --- |
+| `count(*)`、整数列、`length` 等 | bigint / integer | number（bigint 超出安全范围报 `range`） |
+| `sum`、`avg` 对整数列，numeric 字面量（`1.5`）、`round(…, n)` | numeric | number（上表 numeric 一行） |
+| `sum` / `avg` 对浮点列，`julianday` | double precision | number |
+| 投影里直接的 `json_extract`（带不带 AS），以及只投影一个直接 `json_extract` 的标量子查询 `(select json_extract(…) from … limit 1) n` | 改写成 `json_value`（jsonb） | JSON 数字为 number，字符串为 string |
+| 数值上下文里的 `json_extract`：和数字比较、算术、`coalesce(json_extract(…), 0)` | 翻译层改写成 `json_numeric`（numeric） | number |
+| 其他含 `json_extract` 的派生表达式：`coalesce` 两边都是 JSON、`case` 分支、`max`、带别的运算的标量子查询 | text | 文本。驱动不猜；应用要数字时自己 `Number()`，或者让表达式落进上面某条通道 |
+
+**迭代中再查询**。SQLite 允许边 `iterate` 边在同一连接上跑别的语句（应用里常见“逐行读、每行再查一次或写一次”），PostgreSQL 一条连接上 portal 没读完时不能插进别的查询。门面在别的语句（查询、写入、`exec`、BEGIN / COMMIT、另一个迭代器）用到连接前，把打开的游标剩下的行按每次 1,024 行读完、关掉 portal，迭代器接着从内存里吐这些行；嵌套迭代时外层先读完。代价：只有被打断的迭代多占内存，占的是它还没读到的那部分行（已转成线路值，按 256 行一批转成对象）；从头到尾不被打断的迭代仍按 256 行流式读。在一个超大结果的迭代里每行都查库，等于整个结果进内存，这种写法在 SQLite 上没有这份内存开销，要避免时改成分页查询。读完是在 portal 的快照上读的，迭代中自己写入的行不会出现在剩下的结果里，和 PostgreSQL 的游标语义一致；SQLite 在这一点上没有保证。
 
 `SqlDriverError` 保留 category、sqlState、constraint、table、column。错误正文仅显示类别/SQLSTATE，不带服务端 detail 或绑定值。唯一/非空/检查/外键对应 `23505/23502/23514/23503`，提供 SQLite 的 `errcode` 特征；失败事务是 `25P02`，语句/锁超时是 `57014/55P03`，会话终止及连接类别统一为断线。提交中断线或期限到达为 `unknown-result`，不自动重放。
 

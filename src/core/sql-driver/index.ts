@@ -9,6 +9,10 @@ import { appendRowid, baselineTables, defaultMetadata, scalarProjections, eachPr
 
 export interface SyncBridge { transaction: TxState; call(request: Request): Response; retire(): void; close(): void }
 type Plan = { translation: Translation; sql: string; hidden: number; outputs: Record<number, OutputContract> };
+/** An open portal; `rest` holds its remaining wire rows once another statement needed the connection. */
+type OpenCursor = { id: number; rest?: WireValue[][] };
+/** Rows fetched per round trip when a portal is read to its end so the connection can run something else. */
+const DRAIN_BATCH = 1024;
 /**
  * Transaction-level advisory lock that stands in for SQLite's `begin immediate` (one writer for the whole
  * database): every immediate transaction of every omem process takes it, deferred ones do not.
@@ -24,7 +28,7 @@ export class PostgresDriver {
   private readonly scripts = new Map<string, string>();
   private lastInsertRowid = 0;
   private closed = false;
-  private activeCursor?: number;
+  private activeCursor?: OpenCursor;
   private generation = 0;
   private transactionGeneration?: number;
   private readonly timing?: (name: string, start: number) => void;
@@ -60,7 +64,24 @@ export class PostgresDriver {
     if (this.cache.size >= 1024) this.cache.delete(this.cache.keys().next().value!);
     this.cache.set(sql, plan); return plan;
   }
-  private available() { if (this.activeCursor !== undefined) throw new SqlDriverError("sql"); }
+  /**
+   * SQLite lets a connection run other statements while an iterator is still open; a PostgreSQL connection
+   * cannot interleave a portal with another query. Before anything else uses the connection, the open
+   * portal is read to its end into memory and closed; the iterator then yields those rows. Only iterations
+   * that are interrupted pay for this, and only with the rows they had not read yet.
+   */
+  private available() {
+    const cursor = this.activeCursor;
+    if (!cursor || cursor.rest) return;
+    const rest: WireValue[][] = [];
+    for (;;) {
+      const rows = this.call({ method: "cursor-read", id: cursor.id, count: DRAIN_BATCH }).rows!;
+      if (!rows.length) break;
+      for (const row of rows) rest.push(row);
+    }
+    this.call({ method: "cursor-close", id: cursor.id });
+    cursor.rest = rest; this.activeCursor = undefined;
+  }
   private rememberInsert(result: Result, plan: Plan) {
     if (plan.hidden) {
       for (const row of result.rows) if (row.at(-1)) this.lastInsertRowid = safeInteger(row.at(-2) as number | bigint | string);
@@ -93,23 +114,26 @@ export class PostgresDriver {
   private *iteratePlan(plan: Plan, params: SqlParams): IterableIterator<SqlRow> {
     this.available();
     const response = this.call({ method: "cursor-open", sql: plan.sql, values: reorderParameters(plan.translation.parameters, params) });
-    const id = response.cursor!, generation = this.generation;
-    this.activeCursor = id;
+    const cursor: OpenCursor = { id: response.cursor! }, generation = this.generation;
+    this.activeCursor = cursor;
+    const page = (rows: WireValue[][]) => this.rows({ columns: response.columns!, rows, affected: 0, command: "SELECT", transaction: this.transaction }, plan);
     let failure = false;
     try {
       for (;;) {
+        // Another statement drained and closed the portal: the remaining rows are already here.
+        if (cursor.rest) { for (let n = 0; n < cursor.rest.length; n += 256) yield* page(cursor.rest.slice(n, n + 256)); cursor.rest = []; break; }
         if (generation !== this.generation) throw new SqlDriverError("disconnected");
-        const rows = this.call({ method: "cursor-read", id, count: 256 }).rows!;
+        const rows = this.call({ method: "cursor-read", id: cursor.id, count: 256 }).rows!;
         if (!rows.length) break;
-        yield* this.rows({ columns: response.columns!, rows, affected: 0, command: "SELECT", transaction: this.transaction }, plan);
+        yield* page(rows);
       }
     } catch (error) { failure = true; throw error; }
     finally {
-      if (generation === this.generation) {
-        try { this.call({ method: "cursor-close", id }); }
+      if (!cursor.rest && generation === this.generation) {
+        try { this.call({ method: "cursor-close", id: cursor.id }); }
         catch (error) { this.bridge?.retire(); this.bridge = undefined; this.generation++; if (!failure) throw error; }
       }
-      this.activeCursor = undefined;
+      if (this.activeCursor === cursor) this.activeCursor = undefined;
     }
   }
   all(sql: string, ...params: SqlParams) { return this.stmt(sql).all(...params); }

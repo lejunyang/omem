@@ -23,8 +23,12 @@ describe("driver values and parameters", () => {
     const bytes = new Uint8Array([5, 0, 255, 39, 10, 6]); const result = outputValue(bytes.subarray(1, 5), column(17));
     expect(result).toEqual(new Uint8Array([0, 255, 39, 10]));
   });
-  it("keeps numeric text unless an exact decimal contract is supplied", () => {
-    expect(outputValue("1.2500", column(1700))).toBe("1.2500"); expect(outputValue("1.2500", column(1700), "decimal-number")).toBe(1.25);
+  it("reads numeric as SQLite's INTEGER or REAL unless exact text is asked for", () => {
+    expect(outputValue("6", column(1700))).toBe(6); expect(outputValue("-3", column(1700))).toBe(-3);
+    expect(outputValue("2.5000000000000000", column(1700))).toBe(2.5); expect(outputValue("2.0000000000000000", column(1700))).toBe(2);
+    expect(outputValue("0.30000000000000000000", column(1700))).toBe(0.3); expect(outputValue("NaN", column(1700))).toBeNaN();
+    expect(() => outputValue("9007199254740993", column(1700))).toThrow("range");
+    expect(outputValue("1.2500", column(1700), "exact-numeric")).toBe("1.2500"); expect(outputValue("1.2500", column(1700), "decimal-number")).toBe(1.25);
     expect(() => outputValue("1.00000000000000001", column(1700), "decimal-number")).toThrow(SqlDriverError);
   });
   it.each([NaN, Infinity, -Infinity])("preserves nonfinite float %s", n => { expect(outputValue(n, column(701))).toBe(n); });
@@ -90,6 +94,36 @@ describe("synchronous facade", () => {
     for (const row of driver.iterate("select 1 as value")) { expect(row).toEqual({ value: 1 }); break; }
     expect(calls.map(c => c.method)).toEqual(["cursor-open", "cursor-read", "cursor-close"]); expect(calls[1]).toMatchObject({ count: 256 });
   });
+  it("reads an open iterator to its end before another statement uses the connection, then yields the rest", () => {
+    const calls: string[] = []; let reads = 0;
+    const { driver } = fakeDriver(request => {
+      calls.push(request.method);
+      if (request.method === "cursor-open") return { cursor: 1, columns: [column(23)], transaction: "idle" };
+      if (request.method === "cursor-read") { reads++; return { rows: reads === 1 ? [[1], [2]] : reads === 2 ? [[3], [4]] : [], transaction: "idle" }; }
+      if (request.method === "cursor-close") return { transaction: "idle" };
+      return result([[9]]);
+    });
+    const seen: unknown[] = [];
+    for (const row of driver.iterate("select 1 as value")) { seen.push(row.value); if (row.value === 1) expect(driver.get("select 9 as value")).toEqual({ value: 9 }); }
+    expect(seen).toEqual([1, 2, 3, 4]);
+    expect(calls).toEqual(["cursor-open", "cursor-read", "cursor-read", "cursor-read", "cursor-close", "execute"]);
+  });
+  it("nests iterators: the outer one is drained when the inner one opens", () => {
+    let opened = 0; const read = new Set<number>(), closed: number[] = [];
+    const { driver } = fakeDriver(request => {
+      if (request.method === "cursor-open") return { cursor: ++opened, columns: [column(23)], transaction: "idle" };
+      if (request.method === "cursor-read") {
+        if (read.has(request.id)) return { rows: [], transaction: "idle" };
+        read.add(request.id); return { rows: request.id === 1 ? [[1], [2], [3]] : [[10], [20]], transaction: "idle" };
+      }
+      if (request.method === "cursor-close") closed.push(request.id);
+      return { transaction: "idle" };
+    });
+    const pairs: string[] = [];
+    for (const outer of driver.iterate("select 1 as value")) for (const inner of driver.iterate("select 2 as value")) pairs.push(`${outer.value}:${inner.value}`);
+    expect(pairs).toEqual(["1:10", "1:20", "2:10", "2:20", "3:10", "3:20"]);
+    expect(closed).toEqual([1, 2, 3, 4]);
+  });
   it("rejects COMMIT answered as ROLLBACK and preserves original error on rollback failure", () => {
     const original = new Error("callback"); const { driver, retired } = fakeDriver((request, bridge) => {
       if (request.method !== "execute") return result();
@@ -141,6 +175,20 @@ describe("synchronous facade", () => {
     const translated = translate("select json_extract('{}','$.n') as n, '42' as text", "postgres"); const output = scalarProjections(translated.sql);
     expect(output.sql).toContain("omem_compat.json_value"); expect(output.outputs).toEqual({ 0: "json-scalar" });
     expect(scalarProjections("select name from spaces where omem_compat.json_extract('{}','$.n') = '1'").outputs).toEqual({});
+  });
+  it("treats a projection aliased without AS like one aliased with AS", () => {
+    const translated = translate("select id, json_extract(context,'$.times') times, json_extract(context,'$.since') since from notifications", "postgres");
+    const output = scalarProjections(translated.sql);
+    expect(output.outputs).toEqual({ 1: "json-scalar", 2: "json-scalar" }); expect(output.sql.match(/omem_compat\.json_value\(/g)).toHaveLength(2);
+    expect(scalarProjections("select omem_compat.json_extract(a,'$.n') || 'x' \"n\" from t").outputs).toEqual({});
+    const sub = scalarProjections(translate("select r.id, (select json_extract(data,'$.used') from run_events where run_id=r.id order by seq desc limit 1) used from runs r", "postgres").sql);
+    expect(sub.outputs).toEqual({ 1: "json-scalar" }); expect(sub.sql).toContain("(select omem_compat.json_value(data,'$.used')");
+    expect(scalarProjections("select (select omem_compat.json_extract(data,'$.a') || 'x' from t) v").outputs).toEqual({});
+    const each = translate("select w.value v from runs r, json_each(r.output,'$.worktrees') w", "postgres");
+    expect(eachProjections(each.sql).outputs).toEqual({ 0: "json-scalar" });
+    // Unquoted mixed-case aliases fold to lower case in PostgreSQL; the rewrite must name the same relation.
+    const mixed = eachProjections(translate("select checkName.value name from json_each(?) rounds cross join json_each(rounds.value,'$.checks') checkName", "postgres").sql);
+    expect(mixed.outputs).toEqual({ 0: "json-scalar" }); expect(mixed.sql).toContain('"checkname".type'); expect(mixed.sql).not.toContain('"checkName"');
   });
   it("describes RETURNING outputs without treating INSERT SELECT inputs as output columns", () => {
     const inserted = translate("insert into spaces(name) select json_extract('{}','$.n') returning name", "postgres");
