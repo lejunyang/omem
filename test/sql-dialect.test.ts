@@ -56,7 +56,7 @@ const expectedSql: Record<string, string> = {
   "char": "select chr(10) as \"char(10)\"",
   "json-numeric-is": "select omem_compat.json_numeric(label,'$.a') is distinct from  1 as \"json_extract(label,'$.a') is not 1\" from things",
   "json-numeric": "select omem_compat.json_compare(label,'$.a',1,'=') as \"json_extract(label,'$.a')=1\" from things",
-  "json-parameter": "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,($1)::jsonb,'set'))::text as \"json_set(label,'$.a',?)\" from things",
+  "json-parameter": "select omem_compat.json_minify(omem_compat.json_mutate((label)::jsonb,('$.a')::text,($1)::jsonb,'set')) as \"json_set(label,'$.a',?)\" from things",
   "parameter-null": "select ($1)::text is null as \"? is null\"",
   "unary-plus": "select label=id as \"label=+id\" from things",
   "json-each-number": "select id from things where id in (select (value)::bigint from omem_compat.json_each($1))",
@@ -81,14 +81,14 @@ const expectedSql: Record<string, string> = {
   "json_type": "select omem_compat.json_type(label,'$.a') as \"json_type(label,'$.a')\" from things",
   "json_valid": "select omem_compat.json_valid(label) as \"json_valid(label)\" from things",
   "json_array_length": "select omem_compat.json_array_length(label) as \"json_array_length(label)\" from things",
-  "json_set": "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,coalesce(to_jsonb(1),'null'::jsonb),'set'))::text as \"json_set(label,'$.a',1)\" from things",
-  "json_remove": "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,'null'::jsonb,'remove'))::text as \"json_remove(label,'$.a')\" from things",
-  "json_patch": "select omem_compat.json_patch((label)::jsonb,('{}')::jsonb)::text as \"json_patch(label,'{}')\" from things",
-  "json_insert": "select (omem_compat.json_mutate((label)::jsonb,('$.a')::text,coalesce(to_jsonb(1),'null'::jsonb),'insert'))::text as \"json_insert(label,'$.a',1)\" from things",
-  "json_object": "select jsonb_build_object('a',coalesce(to_jsonb(1),'null'::jsonb))::text as \"json_object('a',1)\"",
-  "json_array": "select jsonb_build_array(coalesce(to_jsonb(1),'null'::jsonb),coalesce(to_jsonb(2),'null'::jsonb))::text as \"json_array(1,2)\"",
-  "json_group_array": "select coalesce(jsonb_agg(coalesce(to_jsonb(id),'null'::jsonb)), '[]'::jsonb)::text as \"json_group_array(id)\" from things",
-  "json_group_object": "select coalesce(jsonb_object_agg((id)::text,coalesce(to_jsonb(label),'null'::jsonb)), '{}'::jsonb)::text as \"json_group_object(id,label)\" from things",
+  "json_set": "select omem_compat.json_minify(omem_compat.json_mutate((label)::jsonb,('$.a')::text,coalesce(to_jsonb(1),'null'::jsonb),'set')) as \"json_set(label,'$.a',1)\" from things",
+  "json_remove": "select omem_compat.json_minify(omem_compat.json_mutate((label)::jsonb,('$.a')::text,'null'::jsonb,'remove')) as \"json_remove(label,'$.a')\" from things",
+  "json_patch": "select omem_compat.json_minify(omem_compat.json_patch((label)::jsonb,('{}')::jsonb)) as \"json_patch(label,'{}')\" from things",
+  "json_insert": "select omem_compat.json_minify(omem_compat.json_mutate((label)::jsonb,('$.a')::text,coalesce(to_jsonb(1),'null'::jsonb),'insert')) as \"json_insert(label,'$.a',1)\" from things",
+  "json_object": "select omem_compat.json_minify(jsonb_build_object('a',coalesce(to_jsonb(1),'null'::jsonb))) as \"json_object('a',1)\"",
+  "json_array": "select omem_compat.json_minify(jsonb_build_array(coalesce(to_jsonb(1),'null'::jsonb),coalesce(to_jsonb(2),'null'::jsonb))) as \"json_array(1,2)\"",
+  "json_group_array": "select omem_compat.json_minify(coalesce(jsonb_agg(coalesce(to_jsonb(id),'null'::jsonb)), '[]'::jsonb)) as \"json_group_array(id)\" from things",
+  "json_group_object": "select omem_compat.json_minify(coalesce(jsonb_object_agg((id)::text,coalesce(to_jsonb(label),'null'::jsonb)), '{}'::jsonb)) as \"json_group_object(id,label)\" from things",
   "json": "select (label)::jsonb as \"json(label)\" from things",
   "json-arrow": "select omem_compat.json_extract((label)::text,'$.a') as \"label->>'a'\" from things",
   "rowid": "select rowid as \"rowid\" from things",
@@ -173,11 +173,11 @@ describe("词法 SQL 方言", () => {
   });
   it("JSON 参数标记编码，路径参数保持 text；尾部追加和倒数路径都保留", () => {
     const result = translate("select json_set(label, ?, ?, '$[#-1].at', ?) from things", "postgres", { tables });
-    expect(result.sql).toBe("select (omem_compat.json_mutate(omem_compat.json_mutate((label)::jsonb,( $1)::text,( $2)::jsonb,'set'),( '$[#-1].at')::text,( $3)::jsonb,'set'))::text as \"json_set(label, ?, ?, '$[#-1].at', ?)\" from things");
+    expect(result.sql).toBe("select omem_compat.json_minify(omem_compat.json_mutate(omem_compat.json_mutate((label)::jsonb,( $1)::text,( $2)::jsonb,'set'),( '$[#-1].at')::text,( $3)::jsonb,'set')) as \"json_set(label, ?, ?, '$[#-1].at', ?)\" from things");
     expect(result.parameters).toEqual([{ postgres: 1, sqlite: 1 }, { postgres: 2, sqlite: 2, encoding: "json" }, { postgres: 3, sqlite: 3, encoding: "json" }]);
-    expect(translate("select json_insert(label,'$[#]',json(?))", "postgres").sql).toBe("select (omem_compat.json_mutate((label)::jsonb,('$[#]')::text,coalesce(to_jsonb(($1)::jsonb),'null'::jsonb),'insert'))::text as \"json_insert(label,'$[#]',json(?))\"");
+    expect(translate("select json_insert(label,'$[#]',json(?))", "postgres").sql).toBe("select omem_compat.json_minify(omem_compat.json_mutate((label)::jsonb,('$[#]')::text,coalesce(to_jsonb(($1)::jsonb),'null'::jsonb),'insert')) as \"json_insert(label,'$[#]',json(?))\"");
     const repeated = translate("update things set label=json_set(label,'$.a',:v) where label=:v", "postgres");
-    expect(repeated.sql).toBe("update things set label=(omem_compat.json_mutate((label)::jsonb,('$.a')::text,($1)::jsonb,'set'))::text where label=$2");
+    expect(repeated.sql).toBe("update things set label=omem_compat.json_minify(omem_compat.json_mutate((label)::jsonb,('$.a')::text,($1)::jsonb,'set')) where label=$2");
     expect(repeated.parameters).toEqual([{ postgres: 1, sqlite: 1, name: ":v", encoding: "json" }, { postgres: 2, sqlite: 1, name: ":v" }]);
   });
   it("MySQL 预留接口明确返回未实现", () => expect(translate("select ?", "mysql").unsupported[0].code).toBe("dialect-not-implemented"));
