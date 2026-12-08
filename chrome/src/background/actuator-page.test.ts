@@ -30,3 +30,26 @@ test("存在名单外框架仍允许延迟元素重找，回包保留主机线�
     .toMatchObject({ ok: false, reason: "missing", outsideFrames: ["outside.example.test"] });
   expect(executeScript.mock.calls.filter(([input]) => input.files)).toHaveLength(1);
 });
+
+const tab = { id: 1, url: main.url } as chrome.tabs.Tab & { id: number; url: string };
+const clickStep = { kind: "step", step: { id: "main-click", action: "click", locator: { css: "#save" } } } as const;
+test.each(["rejected", "error-page"])("子框架 %s 时主页面继续执行，回包记下原因", async mode => {
+  const executeScript = vi.fn(async (input: { files?: string[]; target: { frameIds?: number[]; documentIds?: string[] } }) => {
+    if (input.files) {
+      if (input.target.frameIds?.[0] === 2) throw new Error("Frame with ID 2 is showing error page");
+      return [{ documentId: "main" }];
+    }
+    return [{ result: { ok: true, rank: 3, candidates: [candidate] } }];
+  });
+  vi.stubGlobal("chrome", { webNavigation: { getAllFrames: async () => [main, { ...child, errorOccurred: mode === "error-page" }] }, scripting: { executeScript } });
+  const result = await invokeActuator(tab, clickStep, ["shop.example.test", "frame.example.test"]);
+  expect(result.ok).toBe(true);
+  expect(result.message).toContain("frame.example.test");
+  expect(result.message).toContain(mode === "error-page" ? "框架加载失败" : "showing error page");
+  expect(result.message).not.toContain("hidden");
+  expect(executeScript.mock.calls.at(-1)![0].target.documentIds).toEqual(["main"]);
+});
+test("主框架注入失败仍停止，并说明框架地址", async () => {
+  vi.stubGlobal("chrome", { webNavigation: { getAllFrames: async () => [main] }, scripting: { executeScript: async () => { throw new Error("showing error page"); } } });
+  await expect(invokeActuator(tab, clickStep, ["shop.example.test"])).rejects.toThrow("主框架注入失败：https://shop.example.test/");
+});

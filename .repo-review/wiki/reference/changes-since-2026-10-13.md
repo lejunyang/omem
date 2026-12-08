@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：坏 iframe 不再阻止整页浏览器操作
+
+框架加载失败、被拒绝嵌入或注入前被移除时，执行器跳过该子框架，其他框架继续定位、读取和截图。回包 message 保留遮盖后的框架地址与失败原因；主框架注入失败仍中止整页。
+
+从 `chrome/src/background/actuator-page.ts` 的 frameDocuments 读起；单测在 actuator-page.test.ts，真实扩展回归在 `chrome/e2e/actuator-reach-command.ts` 的拒绝嵌入页面。
+
 ## 2026-12-09：CDP 开着时助手也能操作浏览器，写请求多一道网络层的闸
 
 - **起因**：本人问“为什么 CDP 开启时不允许操作”。原来是保守做法：写请求判定只在页面钩子上验过，CDP 开着就整个拒绝任务。
