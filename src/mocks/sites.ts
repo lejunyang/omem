@@ -32,25 +32,32 @@ export function resolveBrowserSite(app: App, userId: string, url: string): Brows
   function lookup(source: "settings" | "mock") {
     // Only configured spaces are in the partial index. Set lookups start at the host index
     // and use only metadata, even when many sets share a domain.
+    // "pathPrefix" keeps its case: an unquoted alias folds to lowercase in PostgreSQL and the caller reads pathPrefix.
     const candidates = source === "settings"
       ? `select s.id space, rule.value->>'repo' repo, rule.value->>'host' host,
-           rule.value->>'pathPrefix' pathPrefix, rule.value->>'environment' environment
+           rule.value->>'pathPrefix' "pathPrefix", rule.value->>'environment' environment
          from spaces s indexed by spaces_with_mock_sites, json_each(s.settings,'$.sites') rule
          where json_type(s.settings,'$.sites')='array' and s.kind!='worktree'`
-      : `select m.space_id space,m.repo,ms.host_pattern host,nullif(ms.path_prefix,'/') pathPrefix,null environment
+      : `select m.space_id space,m.repo,ms.host_pattern host,nullif(ms.path_prefix,'/') "pathPrefix",null environment
          from mock_set_sites ms join mock_sets m on m.id=ms.set_id
          join spaces s on s.id=m.space_id where m.status='active' and s.kind!='worktree'`;
     const rows = all<{space: string; repo: string | null; host: string; pathPrefix: string | null; environment: BrowserSite["environment"] | null}>(app.db,
       `with candidates as (${candidates}), ranked as (
-         select c.space,r.id repo,c.host,c.pathPrefix,c.environment,
-           dense_rank() over (order by h.key,length(rtrim(coalesce(c.pathPrefix,'/'),'/')) desc) rank
+         select c.space,r.id repo,c.host,c."pathPrefix",c.environment,
+           dense_rank() over (order by h.key,length(rtrim(coalesce(c."pathPrefix",'/'),'/')) desc) rank
          from json_each(?) h join candidates c on c.host=h.value
          left join spaces r on r.id=coalesce(c.repo,c.space) and r.kind='repo' and (r.id=c.space or r.parent_id=c.space)
            and (? or r.id in (select value from json_each(?)))
          where (? or c.space in (select value from json_each(?))) and
-           (c.pathPrefix is null or c.pathPrefix='/' or ?=c.pathPrefix or instr(?,rtrim(c.pathPrefix,'/')||'/')=1)
-       ) select space,repo,host,pathPrefix,environment from ranked where rank=1
-         group by space,repo order by space,repo`, hosts, Number(allowed === null), spaces, Number(allowed === null), spaces, path, path);
+           (c."pathPrefix" is null or c."pathPrefix"='/' or ?=c."pathPrefix" or instr(?,rtrim(c."pathPrefix",'/')||'/')=1)
+       ), best as (
+         -- One row per space and repository: the equal-ranked rules are the same host with equally
+         -- long prefixes, so the prefix text only makes the pick repeatable (SQLite used to let
+         -- GROUP BY choose any of them).
+         select space,repo,host,"pathPrefix",environment,
+           row_number() over (partition by space,repo order by coalesce("pathPrefix",'')) n
+         from ranked where rank=1
+       ) select space,repo,host,"pathPrefix",environment from best where n=1 order by space,repo`, hosts, Number(allowed === null), spaces, Number(allowed === null), spaces, path, path);
     return rows.map(({ pathPrefix, environment, ...row }) => ({ ...row, source,
       ...(pathPrefix ? { pathPrefix } : {}), ...(environment ? { environment } : {}) }));
   }
