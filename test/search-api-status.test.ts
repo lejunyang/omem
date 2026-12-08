@@ -105,9 +105,11 @@ it("向量状态统计已有分块和有效记忆，停用仍显示，计数走�
   expect(state).toMatchObject({state:"off",embedded:{chunks:1,memories:1,total:2},pending:0});
   if (pgMode) {
     vi.mocked(app.db.prepare).mockRestore();
-    const pg = plans.map(sql => postgresPlan(app.db, sql)!).join("\n");
+    const indexes = ["chunks_vector_space", "memories_embedded"];
+    // No count reads a table whole; each of these partial indexes serves one of the counts.
+    const pg = plans.map(sql => postgresPlan(app.db, sql, [], indexes, { dropOthers: false })!).join("\n");
     expect(pg, pg).not.toMatch(/Seq Scan on (chunks|memories)\b/);
-    for(const index of ["chunks_vector_space","memories_embedded"]) expect(pg).toContain(index);
+    for (const index of indexes) expect(plans.some(sql => postgresPlan(app.db, sql, [], [index])!.includes(index)), index).toBe(true);
     return;
   }
   expect(plans.filter(p=>/^SCAN (chunks|memories)\b/.test(p) && !p.includes("INDEX"))).toEqual([]);
