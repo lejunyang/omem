@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：登记浏览器 iframe 权限与执行器验证结果
+
+扩展新增的 webNavigation 权限只用于 getAllFrames 枚举框架，再按站点名单过滤，不监听导航事件。用途已写进设计文档的 iframe 段，验证文档以实际登记替换权限待办。
+
+扩展类型、109 文件 859 项单测及构建通过，根类型与 9 文件 204 项定向回归通过。浏览器首轮五文件 20 项通过、1 项失败：HTTP 用例的主、子文档共用 #allow 导致歧义。主触发按钮改用独立 id 后，该文件 4 项复验通过；其余四文件的 17 项通过回执沿用首轮。
+
+从 `chrome/docs/changes/bridge/design.md` 的「步骤执行与读取」和 `validation.md` 的新执行器回执读起。上传用例使用假 UploadFileSource 与真实页面 FileReader，覆盖文件到达页面；真实文件来源、上传发送与 fileChooser 任务卡呈现仍需各自接入。HTTP 夹具从 `chrome/e2e/bridge-http-command.ts` 读起。
+
 ## 2026-12-09：浏览器工具说明补齐等待、文件选择框续传与框架候选
 
 `skills/omem/references/browser.md` 的动作表后补齐三条使用约定：
@@ -23,7 +31,7 @@ updated: 2026-12-09
 
 ## 2026-12-09：浏览器执行器等待元素、进入 Shadow DOM 与 iframe，增加指针动作和页面收文件
 
-新执行器让晚渲染或暂时 disabled 的控件在单步时限内等待，支持名单内的 Shadow DOM 与同源、跨域 iframe，并增加悬停、滚动、双击、右键、坐标、同框架拖拽和页面接收文件。行为约定和新增验收清单已同步；代码合并后的检查与真实 e2e 回执待编码负责人登记。
+新执行器让晚渲染或暂时 disabled 的控件在单步时限内等待，支持名单内的 Shadow DOM 与同源、跨域 iframe，并增加悬停、滚动、双击、右键、坐标、同框架拖拽和页面接收文件。行为约定、验收清单与定向检查回执已同步，实测文件和接入边界见扩展 `validation.md`。
 
 - **定位与读取**：missing / disabled 每 150–250 毫秒经原 invoke 入口重找，歧义立即交候选。Shadow CSS 路径用 `>>>`，closed root 依赖 Chrome 的访问能力；定位、登录检测、extract、正文和截图遮盖一起遍历。名单内子框架汇总候选并核对目标 documentId，候选带遮盖后的 frame；子正文加 `[iframe 〈origin〉]`，按整体分页。
 - **指针与坐标**：click 派完整指针、鼠标与点击事件并保留默认行为；hover、double_click、right_click、scroll 使用同一执行入口。point 与 locator 二选一，按视口 CSS 像素命中，进入 iframe 时换算坐标；截图附 viewport。drag 支持 auto / pointer / html5 和 to，跨框架终点明确拒绝，事件仍为合成事件。
