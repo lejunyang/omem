@@ -74,6 +74,19 @@ export async function extraBridgeScenarios(context: BrowserContext, ext: Page, p
   await until(() => fixture.writes.includes("/write/beacon-cdp"));
   assert.ok(fixture.judges.some(j => new URL(j.url).pathname === "/write/beacon-cdp"), "beacon 要在网络层判定");
   assert.equal(beacon.result?.blocked, undefined);
+  // CDP 开着时点击和填写用 Input.* 发：页面收到的事件 isTrusted 为真
+  await page.evaluate(() => {
+    const w = window as any; w.trusted = [];
+    document.querySelector("#show")!.setAttribute("onclick", "");
+    document.querySelector("#show")!.addEventListener("click", e => w.trusted.push("click:" + e.isTrusted));
+    document.querySelector("#controlled")!.addEventListener("input", e => w.trusted.push("input:" + e.isTrusted));
+  });
+  const trusted = await result(fixture.task("act", tabId, { steps: [step("trusted-click", "click", { locator: { css: "#show" } }),
+    step("trusted-fill", "fill", { locator: { css: "#controlled" }, value: "可信输入" })] }));
+  assert.equal(trusted.ok, true, JSON.stringify(trusted));
+  assert.equal(await page.locator("#controlled").inputValue(), "可信输入");
+  const seen = await page.evaluate(() => (window as any).trusted as string[]);
+  assert.ok(seen.includes("click:true") && seen.includes("input:true") && !seen.some(v => v.endsWith(":false")), JSON.stringify(seen));
   await ext.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "off" }));
   await page.reload();
   const writesBeforeRestart = fixture.writes.length;
@@ -94,6 +107,26 @@ export async function extraBridgeScenarios(context: BrowserContext, ext: Page, p
   assert.equal(await page.locator("#controlled").inputValue(), "");
   assert.equal((await ext.evaluate(() => chrome.alarms.get("omem.bridge.poll")))?.periodInMinutes, 0.5);
   await offListScenarios(ext, page, fixture, tabId, result, step, phase);
+  await uploadThroughOmem(ext, page, fixture, tabId, result, step);
+}
+
+/** 上传全链路：任务里的票据 → 扩展带通道令牌取文件 → 执行器放进页面的文件输入框；地址取一次就作废。 */
+async function uploadThroughOmem(ext: Page, page: Page, fixture: Fixture, tabId: number, result: (task: { taskId: string }) => Promise<BrowserResult>,
+  step: (id: string, action: ActuatorStep["action"], extra?: Partial<ActuatorStep>) => ActuatorStep) {
+  const browser = await ext.evaluate(async () => (await chrome.storage.local.get("omem.bridge.identity"))["omem.bridge.identity"].id as string);
+  const token = "t".repeat(32); const body = "报销单内容";
+  fixture.files.set(token, { body, type: "text/plain", browser });
+  await page.goto(fixture.origin);
+  await page.evaluate(() => { const input = document.createElement("input"); input.type = "file"; input.id = "upload-target"; document.body.append(input); });
+  const ticket = { ref: "/tmp/报销单.txt", name: "报销单.txt", type: "text/plain", size: Buffer.byteLength(body), url: `/api/browser/bridge/files/${token}` };
+  const upload = await result(fixture.task("act", tabId, { steps: [step("upload", "upload", { locator: { css: "#upload-target" }, files: [ticket] as never })] }));
+  assert.equal(upload.ok, true, JSON.stringify(upload));
+  assert.equal(await page.evaluate(async () => { const f = (document.querySelector("#upload-target") as HTMLInputElement).files![0]!; return `${f.name}|${await f.text()}`; }), `报销单.txt|${body}`);
+  assert.equal(fixture.fileFetches.at(-1)?.token, token); assert.equal(fixture.fileFetches.at(-1)?.browser, browser);
+  assert.match(fixture.fileFetches.at(-1)?.authorization ?? "", /^Bearer om_/);
+  // 同一个地址再用一次：已经取过，任务失败并说清楚
+  const again = await result(fixture.task("act", tabId, { steps: [step("upload-again", "upload", { locator: { css: "#upload-target" }, files: [ticket] as never })] }));
+  assert.equal(again.ok, false); assert.match(again.error!, /已经取过或过期/);
 }
 
 /**

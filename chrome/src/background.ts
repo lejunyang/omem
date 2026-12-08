@@ -1,5 +1,7 @@
 import { createBridgeService } from "./background/bridge-service.ts";
 import { createBridgeGate } from "./background/bridge-gate.ts";
+import { createUploadSource } from "./background/upload-source.ts";
+import { createCdpInput, performAim } from "./background/cdp-input.ts";
 import { createActuatorService } from "./background/actuator-service.ts";
 import { createAgentCapsuleService } from "./background/agent-capsule-service.ts";
 import { matchMockInterface } from "./shared/mock-compile.ts";
@@ -181,10 +183,33 @@ const browserBridge = createBridgeService((task, control) =>
   task.kind === "tabs-overview" || task.kind === "tabs-propose" ? tabTidyService.execute(task, control)
     : task.kind === "login-state" ? executeLoginStateTask(task, control, browserBridge) : browserActuator.execute(task, control));
 const browserGate = createBridgeGate(browserBridge, {
-  async watch(tab) { taskTabs.add(tab); await configureMockDebugger(tab); },
-  async unwatch(tab) { if (taskTabs.delete(tab)) await configureMockDebugger(tab); }
+  async watch(tab) {
+    taskTabs.add(tab); await configureMockDebugger(tab);
+    // 可信点击会真的打开系统的文件选择对话框；任务期间拦下（Page.fileChooserOpened 照样会来），文件走 upload 步骤交给页面。
+    await sendDebuggerCommand(tab, "Page.enable").catch(() => undefined);
+    await sendDebuggerCommand(tab, "Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined);
+  },
+  async unwatch(tab) {
+    if (!taskTabs.delete(tab)) return;
+    nativeChoosers.delete(tab);
+    if (attachedTabs.has(tab)) await sendDebuggerCommand(tab, "Page.setInterceptFileChooserDialog", { enabled: false }).catch(() => undefined);
+    await configureMockDebugger(tab);
+  }
 });
-const browserActuator = createActuatorService(browserGate);
+// 上传步骤的文件：omem 派任务时换成的一次性地址，带通道令牌去取（upload-source.ts）。
+// CDP 开着、任务标签页连着调试器时，点击、悬停、拖拽、按键、填写用 Input.* 发可信事件（cdp-input.ts）；其余照旧在页面里派合成事件。
+const nativeChoosers = new Map<number, number>();
+const browserActuator = createActuatorService(browserGate, createUploadSource(() => browserBridge.client.config()), tab => {
+  if (!taskTabs.has(tab) || !attachedTabs.has(tab)) return undefined;
+  const input = createCdpInput(<T = unknown>(method: string, params?: Record<string, unknown>) => sendDebuggerCommand<T>(tab, method, params));
+  return async (aim, step) => {
+    const started = Date.now();
+    await performAim(input, aim, step, ms => new Promise(resolve => setTimeout(resolve, ms)));
+    // 选择框事件在点击后很快到；稍等一下再看，晚到的就算了（页面钩子那条路还会再认一次）。
+    await new Promise(resolve => setTimeout(resolve, 50));
+    return { nativeChooser: (nativeChoosers.get(tab) ?? 0) >= started };
+  };
+});
 browserGate.install();
 browserBridge.onSitesChanged(taskId => browserGate.sitesChanged(taskId));
 browserBridge.install();
@@ -401,6 +426,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   if (method === "Fetch.requestPaused") {
     void handleFetchPaused(source.tabId, params as FetchPausedEvent, sessionId).catch(() => undefined);
   }
+  if (method === "Page.fileChooserOpened" && taskTabs.has(source.tabId)) nativeChoosers.set(source.tabId, Date.now());
   if (sessionId) return;
   if (method === "Network.requestWillBeSent") {
     rememberInitiator(source.tabId, params as NetworkRequestWillBeSentEvent);

@@ -12,7 +12,8 @@ import { HttpError } from "../core/util.ts";
 // - 下载走浏览器通道同一套鉴权（只认本人的扩展令牌），再核对浏览器 id。
 
 export const MAX_UPLOAD_FILE = 20 * 1024 * 1024;
-export const MAX_UPLOAD_TASK = 50 * 1024 * 1024;
+/** 一次合计：和扩展执行器把文件交进页面的上限一致（upload-files.ts 的 MAX_UPLOAD_BYTES）。 */
+export const MAX_UPLOAD_TASK = 20 * 1024 * 1024;
 const TTL_MS = 10 * 60_000;
 const MAX_FILES = 10;
 
@@ -33,7 +34,7 @@ export interface UploadFileTicket { ref: string; name: string; type: string; siz
 function sweep(now: number) { for (const [token, ticket] of tickets) if (ticket.expiresAt <= now) tickets.delete(token); }
 
 /**
- * 把 act 步骤里 upload 的 files 换成一次性下载地址。超过单个 20 MB、合计 50 MB、每步 10 个时在这里就拒绝，
+ * 把 act 步骤里 upload 的 files 换成一次性下载地址。超过单个或合计 20 MB、每步 10 个时在这里就拒绝，
  * 不派任务。resolve 默认是 runSendFile（测试里换成桩）。
  */
 export async function issueUploadFiles<S extends { action: string; files?: UploadFileRef[] }>(ctx: ToolContext, browserId: string, steps: S[],
@@ -53,7 +54,7 @@ export async function issueUploadFiles<S extends { action: string; files?: Uploa
       if (!info?.isFile()) throw new HttpError(404, `找不到文件 ${file.ref}`);
       if (info.size > MAX_UPLOAD_FILE) throw new HttpError(400, `${file.ref} 超过 20 MB，不能经浏览器上传`);
       total += info.size;
-      if (total > MAX_UPLOAD_TASK) throw new HttpError(400, "这次要上传的文件合计超过 50 MB，请分几次");
+      if (total > MAX_UPLOAD_TASK) throw new HttpError(400, "这次要上传的文件合计超过 20 MB，请分几次");
       const name = (file.name?.trim() || basename(path)).slice(0, 200);
       const token = randomBytes(24).toString("base64url");
       tickets.set(token, { path, name, type: uploadType(name), size: info.size, browserId, expiresAt: now + TTL_MS });

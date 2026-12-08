@@ -501,3 +501,9 @@ pnpm 11 要求任务状态的父目录为真实目录，因此工作区根 `node
 - **e2e**：`e2e/bridge.e2e.test.ts`：CDP 开着点 `#allow`，判定记录里 `/write/allow` 只有一条、站点只收到一次；点了发 beacon 的按钮，判定记录里有 `/write/beacon-cdp`、站点收到、`blocked` 为空；同时换令牌和开 CDP 后 read 任务成功。`bridge-delayed-write` 的 cdp 场景（审批后、透传前开 CDP）照旧停下且没有写入。Mock（`mock-*`、`panel-mock`）和模拟器 e2e 在改了 Fetch 拦截的恢复逻辑后照过。
 - **单元**：`bridge-gate.test.ts` 的网络层（无任务放行、钩子批准过的放一次、beacon 判定、名单外拦下记 blocked、被拒让任务停、`networkLost`、结束时 unwatch）。
 - **没验的**：真机上在调试提示条点“取消”；DevTools 开着时和扩展同时连同一个标签页；跨进程 iframe（OOPIF）里的写只在模拟器开着时有子 session，平时不经网络层（仍有页面钩子）。
+
+## 合并执行器后：上传全链路和 CDP 可信输入（2026-12-09）
+
+- **e2e**：`e2e/bridge.e2e.test.ts`：假 omem 按 `browser-files.ts` 的样子发一次性地址，上传步骤带通道令牌和浏览器 id 取到文件、放进 `input[type=file]`，页面读到文件名和内容；同一地址再用报“已经取过或过期”。CDP 开着时点击和填写在页面上的事件 isTrusted 为真，填写的值正确。点了去名单外站点的链接仍转成站点提问（新的框架枚举报“主框架注入失败（框架加载失败）”时同样重试）。
+- **单元**：`cdp-input.test.ts`（事件顺序、路径、按键解析）；扩展全量单元 907 条通过。
+- **没验的**：可信拖拽在真实拖放组件上的效果；可信点击直接点中文件输入框时 `Page.fileChooserOpened` 的提示；子框架里仍是合成事件。

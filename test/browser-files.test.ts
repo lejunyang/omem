@@ -40,7 +40,7 @@ it("过期、超大、合计超限、解析不到的文件都在派任务前拒�
   expect(ticket.name).toBe("改名.txt");
   expect(() => takeUploadFile(ticket.url.split("/").at(-1)!, "home", now + 11 * 60_000)).toThrow();
   await expect(issueUploadFiles(ctx, "home", [{ id: "u", action: "upload", files: [{ ref: "big.bin" }] }], resolve)).rejects.toThrow("20 MB");
-  await expect(issueUploadFiles(ctx, "home", [{ id: "u", action: "upload", files: [{ ref: "c.bin" }, { ref: "d.bin" }, { ref: "e.bin" }] }], resolve)).rejects.toThrow("50 MB");
+  await expect(issueUploadFiles(ctx, "home", [{ id: "u", action: "upload", files: [{ ref: "c.bin" }, { ref: "d.bin" }, { ref: "e.bin" }] }], resolve)).rejects.toThrow("合计超过 20 MB");
   await expect(issueUploadFiles(ctx, "home", [{ id: "u", action: "upload", files: [{ ref: "missing" }] }], resolve)).rejects.toThrow("找不到文件");
   await expect(issueUploadFiles(ctx, "home", [{ id: "u", action: "upload", files: [{ ref: "/etc/passwd" }] }],
     async () => { throw Object.assign(new Error("不在这次运行能发的位置"), { status: 403 }); })).rejects.toThrow("不在这次运行能发的位置");

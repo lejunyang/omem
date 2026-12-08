@@ -35,6 +35,12 @@ sandbox 禁用页面脚本时，MAIN world 的 null 回包视为没有选择框�
 
 从 `chrome/src/background/actuator-page.ts` 的 frameDocuments 读起；单测在 actuator-page.test.ts，真实扩展回归在 `chrome/e2e/actuator-reach-command.ts` 的拒绝嵌入页面。
 
+## 2026-12-09：合并执行器那一批（找元素会等、Shadow DOM 和 iframe、新动作、上传的页面一侧），接上文件来源和 CDP 可信输入
+
+- **执行器**（ljy1 交办 `feat/bridge-act-reach`，合并提交在 main）：定位缺失或禁用时在单步时限内重找；定位、读取、登录检测进 open / closed shadow root，`>>>` 写法；名单内框架都注入（`webNavigation.getAllFrames`，新权限 `webNavigation`），候选带 `frame`；新动作 hover、double_click、right_click、scroll、`point` 坐标、drag（pointer / html5）、upload（输入框、拖放区、任务内文件选择框 `inject/file-chooser.ts`）；截图带 `viewport`。从 `chrome/src/background/actuator-page.ts`、`inject/dom-actuator.ts`、`inject/actuator-actions.ts` 读起，验收在 `chrome/docs/changes/bridge/validation.md`。
+- **合并时我做的**：`background.ts` 把 `upload-source.ts` 作为 `UploadFileSource` 传入；上传合计上限统一为 20 MB（`src/remote/browser-files.ts`，和执行器交进页面的上限一致）；`browser_replay` 的上传步骤同样换成一次性地址；可信输入接线（step 命令带 `aim`、`TrustedDispatch`、`performAim`、`Page.setInterceptFileChooserDialog` 和 `Page.fileChooserOpened`）；被挡的跳转在新的框架枚举下报“主框架注入失败（框架加载失败）”时同样重试转成站点提问。
+- **测试**：e2e `bridge.e2e.test.ts` 加了上传全链路（票据 → 带令牌取 → 放进文件输入框，第二次取失败）和 CDP 下点击、填写 isTrusted 为真；执行器那一批自己的 `actuator-reach`、`actuator-upload` e2e 照过。
+
 ## 2026-12-09：CDP 开着时助手也能操作浏览器，写请求多一道网络层的闸
 
 - **起因**：本人问“为什么 CDP 开启时不允许操作”。原来是保守做法：写请求判定只在页面钩子上验过，CDP 开着就整个拒绝任务。
@@ -47,7 +53,7 @@ sandbox 禁用页面脚本时，MAIN world 的 null 回包视为没有选择框�
 
 - **起因**：本人问“触发了上传文件会怎样”。原来任务里带文件的表单、用过 XHR upload 的请求在发送前就被拒（“需要 CDP 增强”），fetch 的 FormData 虽然能发但判定看不到传了什么。
 - **页面钩子**（`chrome/src/shared/upload-summary.ts`、`inject/hook-gate.ts` 的 `gateBody`、`inject/gate-form.ts`、`inject/gate-bridge.ts`、`inject/hook-xhr.ts`）：带文件的 FormData、Blob、二进制交给判定时只给摘要（字段照写，文件写名字、字节、类型），标 `bodyTruncated`；带文件的原生表单等审批后原生提交；XHR upload 照常代发并补发 upload 进度事件。
-- **文件通道**（`src/remote/browser-files.ts`、`browser-bridge-http.ts` 的 `GET /api/browser/bridge/files/:token`、`browser-tools.ts`、扩展 `background/upload-source.ts`）：`browser_act` 里上传步骤的 `files[].ref` 按 `runSendFile` 解析（本轮运行看得到的文件），换成绑定浏览器、10 分钟、取一次作废的地址；单个 20 MB、一次 50 MB。执行器已实现把文件放进输入框或拖放区；启动处仍需把文件来源传给执行器。
+- **文件通道**（`src/remote/browser-files.ts`、`browser-bridge-http.ts` 的 `GET /api/browser/bridge/files/:token`、`browser-tools.ts`、扩展 `background/upload-source.ts`）：`browser_act` 里上传步骤的 `files[].ref` 按 `runSendFile` 解析（本轮运行看得到的文件），换成绑定浏览器、10 分钟、取一次作废的地址；单个和一次合计都最多 20 MB。扩展启动处把 `upload-source.ts` 作为执行器的 `UploadFileSource` 传入（合并执行器那一批时接上）。
 - **测试**：`test/browser-files.test.ts`、扩展 `upload-summary.test.ts`、`upload-source.test.ts`、e2e `bridge-xhr.e2e.test.ts` 的 upload（三种发法都到服务端、判定只见摘要）。
 
 ## 2026-12-09：助手操作浏览器时，名单外的站点先问本人，第三方请求不再停任务
