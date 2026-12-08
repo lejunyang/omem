@@ -6,7 +6,7 @@ import { sqliteErrorKind } from "../src/core/sql-record.ts";
 import { isHostBug } from "../src/core/tool-bugs.ts";
 import { translate } from "../src/core/sql-dialect/index.ts";
 import { PostgresDriver, type SyncBridge } from "../src/core/sql-driver/index.ts";
-import { appendRowid, defaultMetadata, scalarProjections, eachProjections } from "../src/core/sql-driver/metadata.ts";
+import { appendRowid, defaultMetadata, scalarProjections, eachProjections, scriptWithHistory } from "../src/core/sql-driver/metadata.ts";
 import type { Request, Response } from "../src/core/sql-driver/types.ts";
 
 const column = (oid: number) => ({ oid, type: String(oid), name: "value" });
@@ -109,6 +109,33 @@ describe("synchronous facade", () => {
     const translation = translate("insert into spaces(id,name,created_at) values('a','A','2026') returning id", "postgres");
     const metadata = defaultMetadata("", translation, [{ name: "spaces", columns: ["id"], primaryKey: ["id"], uniqueKeys: [], rowid: "rowid" }]);
     expect(metadata.write?.rowidExpression).toBe('"rowid"'); expect(appendRowid(translation.sql, metadata.write!)).toContain('"__omem_rowid"');
+  });
+  it("routes an explicitly written rowid through advance_identity and counts both REPLACE branches as inserts", () => {
+    const items = { name: "items", columns: ["id", "label"], primaryKey: ["id"], uniqueKeys: [], rowid: "id" }, notes = { name: "notes", columns: ["k", "v"], primaryKey: ["k"], uniqueKeys: [["k"]], rowid: "rowid" };
+    const meta = (sql: string) => defaultMetadata(sql, translate(sql, "postgres", { tables: [items, notes] }), [items, notes]).write!;
+    expect(meta("insert into items(label) values(?)")).toEqual({ rowidExpression: '"id"', insertedExpression: "true" });
+    expect(meta("insert into items(id,label) values(?,?)").rowidExpression).toBe(`omem_compat.advance_identity('"items"','id',"id")`);
+    expect(meta("insert into items values(?,?)").rowidExpression).toContain("advance_identity");
+    expect(meta("insert into notes(rowid,k,v) values(?,?,?)").rowidExpression).toContain("advance_identity");
+    expect(meta("insert into notes(k,v) values(?,?)").rowidExpression).toBe('"rowid"');
+    expect(meta("insert into notes(k,v) values(?,?) on conflict(k) do update set v=excluded.v").insertedExpression).toBe("(xmax = 0)");
+    expect(meta("insert or replace into notes(k,v) values(?,?)").insertedExpression).toBe("true");
+  });
+  it("rewrites each script INSERT into a one-row history query and keeps the rest of the script", () => {
+    const tables = [{ name: "items", columns: ["id", "label"], primaryKey: ["id"], uniqueKeys: [["label"]], rowid: "id", triggers: ["insert"] }];
+    const translation = translate("create table x(a); insert into items(label) values('a'),('b'); insert or replace into items(id,label) values(1,'c'); update items set label=label", "postgres", { tables });
+    const script = scriptWithHistory(translation.sql, translation, tables);
+    expect(script.startsWith("create table x(a); with \"__omem_script_insert\" as (insert into items(label) values('a'),('b') returning \"id\" as \"__omem_rowid\", true as \"__omem_inserted\")")).toBe(true);
+    expect(script).toContain(`as (delete from items as "__omem_replace_old" where exists(`);
+    expect(script).toContain(`, "__omem_script_insert" as (insert /* omem:replace */ into items("id","label")`);
+    expect(script.match(/order by "__omem_n" desc limit 1/g)).toHaveLength(2);
+    expect(script.endsWith("; update items set label=label")).toBe(true);
+    expect(scriptWithHistory("create trigger t after insert on items begin insert into items(label) values('x'); end", translation, tables)).toBe("create trigger t after insert on items begin insert into items(label) values('x'); end");
+  });
+  it("exec takes the connection's insert history from the script's history rows, in order", () => {
+    const { driver } = fakeDriver(request => request.method === "script" ? { rows: [[5, true], [7, true]], transaction: "idle" } : { result: { columns: [], rows: [], affected: 0, command: "UPDATE", transaction: "idle" }, transaction: "idle" });
+    driver.exec("insert into spaces(id,name,created_at,updated_at) values('a','A','1','1')");
+    expect(driver.run("update spaces set name=name").lastInsertRowid).toBe(7);
   });
   it("rewrites only direct JSON scalar projections, never ordinary text or predicates", () => {
     const translated = translate("select json_extract('{}','$.n') as n, '42' as text", "postgres"); const output = scalarProjections(translated.sql);

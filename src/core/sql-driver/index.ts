@@ -5,7 +5,7 @@ import { driverError, SqlDriverError } from "./errors.ts";
 import type { PostgresOptions } from "./config.ts";
 import type { Column, Request, Response, Result, TxState } from "./types.ts";
 import { outputValue, reorderParameters, safeInteger, type OutputContract } from "./values.ts";
-import { appendRowid, baselineTables, defaultMetadata, scalarProjections, eachProjections, type MetadataProvider } from "./metadata.ts";
+import { appendRowid, baselineTables, defaultMetadata, scalarProjections, eachProjections, scriptWithHistory, type MetadataProvider } from "./metadata.ts";
 
 export interface SyncBridge { transaction: TxState; call(request: Request): Response; retire(): void; close(): void }
 type Plan = { translation: Translation; sql: string; hidden: number; outputs: Record<number, OutputContract> };
@@ -15,6 +15,7 @@ export class PostgresDriver {
   private readonly tables: TableShape[];
   private readonly metadata: MetadataProvider;
   private readonly cache = new Map<string, Plan>();
+  private readonly scripts = new Map<string, string>();
   private lastInsertRowid = 0;
   private closed = false;
   private activeCursor?: number;
@@ -107,7 +108,18 @@ export class PostgresDriver {
   get(sql: string, ...params: SqlParams) { return this.stmt(sql).get(...params); }
   run(sql: string, ...params: SqlParams): SqlChanges { return this.stmt(sql).run(...params); }
   iterate(sql: string, ...params: SqlParams) { return this.stmt(sql).iterate(...params); }
-  exec(sql: string) { this.available(); this.call({ method: "script", sql: this.plan(sql).translation.sql }); }
+  exec(sql: string) {
+    this.available();
+    let script = this.scripts.get(sql);
+    if (script === undefined) {
+      const translation = this.plan(sql).translation;
+      script = scriptWithHistory(translation.sql, translation, this.tables, this.metadata);
+      if (this.scripts.size >= 256) this.scripts.delete(this.scripts.keys().next().value!);
+      this.scripts.set(sql, script);
+    }
+    // One row per INSERT that inserted something, in script order; a failed script leaves the history alone.
+    for (const row of this.call({ method: "script", sql: script }).rows ?? []) if (row[1]) this.lastInsertRowid = safeInteger(row[0] as number | bigint | string);
+  }
   begin(_options: { mode?: "deferred" | "immediate" } = {}) {
     this.available(); if (this.inTx) throw new SqlDriverError("sql");
     this.call({ method: "execute", sql: "BEGIN", values: [] }); this.transactionGeneration = this.generation;

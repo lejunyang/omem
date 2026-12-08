@@ -236,6 +236,7 @@
   "functions": [
     "now_ms",
     "sync_key",
+    "advance_identity",
     "time_input",
     "instr",
     "json_path",
