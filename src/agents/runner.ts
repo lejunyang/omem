@@ -68,6 +68,7 @@ import { categoryStatus, withKeyedUser } from "../core/ai-keys.ts";
 import { accountBlocked, accountPolicy, accountFor, isAiMember, memberAccountPlan, memberAccountUseOf, MemberOwnerQuotaChanged, remindOwnAiLogin, runBrowserProfilesRoot, selectedMemberAccount, unisolatedReason, withAccount } from "./accounts.ts";
 import { memberAi } from "./member-ai.ts";
 import { memberOrderCandidates, memberRunOrder, QUIET_MEMBER_KINDS, routinePlan, routineUses, selectMemberRunAccount } from "./member-run-ai.ts";
+import { payerCandidates, spaceWorkPayer } from "./space-payer.ts";
 import { aiLoginWait } from "./credential-wait.ts";
 import { addRunEvent, answeringNow, getRun, ResumeRunAt, runUser, stoppedMeanwhile } from "./runs.ts";
 import type { CodingRecovery } from "./code-recovery.ts";
@@ -540,10 +541,24 @@ export function resolveRunProfile(app: App, input: { actor: Actor; profileId?: s
  * What a run runs on (backend, model, effort, whose account: run-account.ts), shown with the run. The first preparation is its
  * main actor (a coder before its reviewers); falling back to another backend replaces it.
  */
+/**
+ * The spaces an owner's run may read, as prepareRun works them out (its space or the spec's, narrowed by
+ * `readScope`, with related spaces and `alsoRead`); null: every space.
+ */
+export function readableSpaces(app: App, input: Pick<RoleRunInput, "spaceId" | "spaces" | "role" | "readScope" | "alsoRead"> & { spec?: AgentSpec }): string[] | null {
+  const spaces = input.spaces !== undefined ? input.spaces : input.spec ? (input.spec.spaces.includes("*") ? null : [...new Set([input.spaceId, ...input.spec.spaces])]) : input.role === "assistant" ? null : [input.spaceId];
+  const scoped = scopeFor(app, OWNER, spaces)?.filter(id => !input.readScope || input.readScope.includes(id)) ?? (input.readScope ?? null);
+  if (!scoped) return null;
+  const allowed = scopeFor(app, OWNER, input.readScope ?? null);
+  const open = (id: string) => !allowed || allowed.includes(id);
+  return [...new Set([...scoped, ...relatedSpaces(app, input.spaceId).map(r => r.space).filter(open), ...(input.alsoRead ?? []).filter(open)])];
+}
+
 export function recordRunAI(app: App, runId: string | null, profile: AgentProfile, replace: boolean) {
   if (!runId) return;
   const account = runAccount(app, profile, runUser(app, runId));
-  const ai = JSON.stringify({ profile: profile.id, model: profile.model ?? undefined, effort: profile.effort ?? undefined, ...(account ? { account } : {}) });
+  const modelName = profile.model ? modelDisplayName(profile.model) : undefined;
+  const ai = JSON.stringify({ profile: profile.id, model: profile.model ?? undefined, ...(modelName && modelName !== profile.model ? { modelName } : {}), effort: profile.effort ?? undefined, ...(account ? { account } : {}) });
   run(app.db, replace ? "update runs set ai = ?, profile_id = ? where id = ?" : "update runs set ai = coalesce(ai, ?), profile_id = coalesce(profile_id, ?) where id = ?", ai, profile.id, runId);
 }
 
@@ -1245,6 +1260,8 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
   const codeReview = !!(input.reviewCheck || input.reviewLead || input.preCheck);
   const internal = !scope || !!(input.borrow || input.shadow || input.replay || input.reviewCheck || input.reviewLead || input.checkName || input.ownAI);
   const scene = input.choose ?? "tasks";
+  // Whether the AI was named before choosing (chooseAI writes its pick into input): space-payer.ts lets the owner's account take such work.
+  const namedBeforeChoice = !!execution || !!input.profileId || !!input.model || !!input.spec?.agent || !!input.spec?.model;
   const useMemberOrder = !!member && app.config.agents.members.order.length > 0 && !ownAI && !internal &&
     !login && !execution && !specified && scope?.classId !== "coding" && scope?.classId !== "review" && !input.profileId && !input.model && !input.effort && !input.resumeSessionId &&
     !input.spec?.agent && !input.spec?.model && !input.spec?.effort && !uses;
@@ -1371,6 +1388,19 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
     candidates.unshift(...first);
     spare = spare.filter(p => rank(p) >= 0);
     if (!candidates.length) throw new Error(`这是成员的例行推进，只用本人给的账号来源（${uses.map(u => ACCOUNT_USE_LABEL[u]).join(" → ")}）：都用不了`);
+  }
+  // Background work in a member's personal space runs on their own AI account first; the owner's only when
+  // this run's AI was named or the owner's quota is plentiful (space-payer.ts). Reads beyond their spaces: never.
+  const payer = !member && runKind && !borrowed && !input.shadow && !input.replay && !input.selectedProfile
+    ? spaceWorkPayer(app, { kind: runKind, userId: input.userId, spaceId: input.spaceId }, readableSpaces(app, input)) : null;
+  if (payer) {
+    const role = input.spec ? undefined : input.role;
+    const named = namedBeforeChoice ||
+      (!!role && (!!app.config.agents.roleGroups[role] || !!app.config.agents.roles[role] || !!app.config.agents.roleModels[role]));
+    const { list, note, skipped } = payerCandidates(app, payer, candidates, named);
+    if (!list.length) throw new Error(`这是 ${payer.name} 空间里的后台任务，先用他自己的 AI 账号：他没有能用的，本人的也不在可用条件里（${skipped.join("；") || "没有候选"}）`);
+    candidates.splice(0, candidates.length, ...list);
+    say([note, skipped.length ? `不用本人的：${skipped.join("、")}` : ""].filter(Boolean).join("；"));
   }
   if (candidates.length && localOnly(app, input.spaceId)) {
     if (lentByOthers(app, candidates[0])) throw new HttpError(400, `这个空间设了“仅本机”，不能用别人的 omem 借出的 AI（${candidates[0].id}）：给这次运行或这个角色换一个本机的后端`);

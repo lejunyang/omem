@@ -1,4 +1,5 @@
 import { doubaoAuthorizationReason, doubaoRunCredential } from "./doubao-auth.ts";
+import { selectedMemberAccount } from "./accounts.ts";
 import { runUser } from "./runs.ts";
 import { agentRunError } from "./types.ts";
 import type { DoubaoCredential } from "./doubao.ts";
@@ -100,7 +101,8 @@ async function runOn(app: App, profile: AgentProfile, req: AgentRequest, emit: (
   if (profile.transport === "doubao" || profile.transport === "doubao-cli") {
     // Doubao keeps every conversation in the owner's account: a one-off turn's session is deleted
     // once the turn is over, failed or not (ACP agents do the same with session/delete).
-    const userId = req.runId ? runUser(app, req.runId) : req.userId ?? "owner";
+    // Background work in a member's space may run on their own Doubao authorization (space-payer.ts).
+    const userId = (profile.transport === "doubao" ? selectedMemberAccount(profile)?.holder : undefined) ?? (req.runId ? runUser(app, req.runId) : req.userId ?? "owner");
     const credential = profile.transport === "doubao" && !req.guest ? await doubaoRunCredential(app, userId, profile, req.signal) : null;
     if (profile.transport === "doubao" && !credential) throw agentRunError(doubaoAuthorizationReason(app, userId), "unavailable");
     const cleanup = await sessionCleanup(app, profile, { ...req, userId, doubaoAppId: credential?.appId }, emit);

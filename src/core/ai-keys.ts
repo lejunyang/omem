@@ -372,12 +372,20 @@ type ModelCache = Record<string, { at: number; models: string[]; info?: Record<s
 const cacheFile = (home: string) => join(home, "cache", "ai-models.json");
 /** The listing kept for each key, for config.ts to pick a key's backend models from; read again when the file changes. */
 let listedMemo: { file: string; stamp: string; cache: ModelCache } | null = null;
-/** The name to show for a model: an endpoint ID (`ep-…`) means nothing, the listed model it answered as does. */
+/** Names backends' probes gave their model IDs (Doubao's `9249040386` is "GPT 6.2 Sol"): agents/probe.ts feeds it. */
+const probedNames = new Map<string, string>();
+export function rememberModelNames(names: Record<string, string> | undefined) {
+  for (const [id, name] of Object.entries(names ?? {})) if (name && name !== id) probedNames.set(id, name);
+}
+/**
+ * The name to show for a model: an endpoint ID (`ep-…`) means nothing, the listed model it answered as
+ * does; an ID a backend's probe named shows that name.
+ */
 export function modelDisplayName(model: string | undefined | null): string {
   if (!model) return model ?? "";
   const cache = listedCache();
   for (const e of Object.values(cache ?? {})) if (e.endpoints?.[model]) return e.endpoints[model];
-  return model;
+  return probedNames.get(model) ?? model;
 }
 function listedCache(): ModelCache | null {
   const file = cacheFile(keyHome ?? omemHome());

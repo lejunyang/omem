@@ -253,6 +253,11 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     else if (e.type === "status") console.log(`[omem] ${e.text}`);
   });
   (await import("./plugins/event-delivery.ts")).startPluginDelivery(app, opts.background !== false && !backup);
+  // Model IDs the backends' probes named (Doubao's numbers) show as names; old runs get the name written in a minute.
+  void import("./agents/probe.ts").then((m) => {
+    m.loadProbedModelNames(app, false);
+    if (opts.background !== false) setTimeout(() => { try { m.loadProbedModelNames(app); } catch (e) { console.warn("[omem] 补写运行的模型名失败：", (e as Error).message); } }, 60_000).unref();
+  });
   if (opts.background !== false) {
     startMemoryWatch();
     startLoopMonitor();
