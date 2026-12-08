@@ -34,14 +34,14 @@ it('段前快照缺少应用同步表时保留导入错误并列范围外，不�
     exec(db,"create table fixture_local(key text);insert into fixture_local values('example')");
     exec(baseline,'create table fixture_required(sync_key text)');
     const schema=inspectSchema(baseline);db.close();
-    const pg={dir,pid:0,useSchema:()=> 'public',prepare:async()=>new Map(),psql:async()=>({stdout:'',stderr:''})};
+    const pg={dir,pid:0,connection:{host:dir,user:'postgres',database:'postgres'},useSchema:()=> 'public',prepare:async()=>new Map(),psql:async()=>({stdout:'',stderr:''})};
     const result=await diffWriteSegments(pg,schema,[{snapshot:path,phase:'before',calls:[call('select key from fixture_local','all')],transaction:false,foreignKeys:false,test:'本机表快照'}],dir);
     expect(result).toHaveLength(1);
     expect(result[0]).toMatchObject({category:'out-of-scope',reason:'段前快照导入失败：Error: no such table: fixture_required'});
   }finally{if(db.isOpen)db.close();baseline.close();rmSync(dir,{recursive:true,force:true});}
 });
 const tools=findPostgres();
-describe.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('实际双库分段写差分',()=>{
+describe.skipIf(!tools||process.getuid?.()===0)('实际双库分段写差分',()=>{
   async function replay(sqls:SqlInvocation[],ddl:string,seed='',mutatePg?:string,nextCalls?:SqlInvocation[],beforeReplayPg='') {
     const dir=mkdtempSync(join(tmpdir(),'omem-write-test-')),path=join(dir,'before.sqlite'),db=openSqliteFile(path);
     try {

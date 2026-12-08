@@ -21,12 +21,14 @@ export function queryLexemes(query: string): string[] {
 type Row = { id: string; text: string };
 type Lexeme = { lexeme: string; positions: number[] };
 const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'";
+/** The libc UTF-8 locale to compare against C: glibc/musl call it C.UTF-8; Windows has no such name, en-US classifies characters the same way. */
+export const UTF8_LOCALE = process.platform === "win32" ? "en-US" : "C.UTF-8";
 export async function audit(corpus: Row[], queries: Row[]) {
   const documents = sample(corpus, 200), questions = sample(queries, 100);
   const input = [...documents.map(d => ({ id: d.id, kind: "document", terms: terms(d.text) })), ...questions.map(q => ({ id: q.id, kind: "query", terms: queryTerms(q.text) }))];
   const unique = [...new Set(input.flatMap(r => r.terms))];
   return withPostgres(findPostgres()!, async pg => {
-    const locales = ["environment", "C", "C.UTF-8"];
+    const locales = ["environment", "C", UTF8_LOCALE];
     const results = [];
     for (const [i, locale] of locales.entries()) {
       const lc = locale === "environment" ? process.env.LC_ALL || process.env.LC_CTYPE || process.env.LANG || "C" : locale;

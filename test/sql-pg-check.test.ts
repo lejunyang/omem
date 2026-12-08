@@ -8,7 +8,7 @@ import { findPostgres, withPostgres, installSchema, checkEntries, splitStatement
 import { generateBaseline, inspectSchema, pgType } from "../scripts/sql-pg-schema.ts";
 import { sqliteFeatures, type SqlEntry } from "../scripts/sql-inventory.ts";
 const tools = findPostgres();
-const skip = !tools ? "没找到 PostgreSQL（PATH / OMEM_PG_BIN）" : process.platform === "win32" ? "Windows 不提供此实验所需 Unix socket" : process.getuid?.() === 0 ? "initdb 拒绝 root；测试不使用 sudo" : "";
+const skip = !tools ? "没找到 PostgreSQL（PATH / OMEM_PG_BIN）" : process.getuid?.() === 0 ? "initdb 拒绝 root；测试不使用 sudo" : "";
 function entry(sql: string, staticSql = true): SqlEntry {
   return { file: "src/example.ts", line: 1, origin: "helper", sql, static: staticSql, kind: /^insert/.test(sql) ? "insert" : /^select/.test(sql) ? "select" : "other", sqlite: sqliteFeatures(sql), fragments: [], unresolved: !staticSql };
 }
@@ -162,10 +162,14 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
         child.on("error", reject); child.on("exit", () => reject(new Error(err || "子进程提前退出")));
       });
       dir = started.dir; pid = started.pid; child.kill("SIGTERM");
-      expect((await closed)[0]).toBe(143);
+      if (process.platform === "win32") {
+        // Windows cannot deliver SIGTERM: the process is terminated outright and the detached watchdog stops the cluster.
+        await closed;
+        for (const deadline = Date.now() + 25000; (existsSync(dir) || alive(pid)) && Date.now() < deadline;) await new Promise(r => setTimeout(r, 200));
+      } else expect((await closed)[0]).toBe(143);
       expect(existsSync(dir)).toBe(false); expect(alive(pid)).toBe(false);
     } finally { if (child.exitCode === null) { child.kill("SIGTERM"); await closed; } }
-  }, 30000);
+  }, 60000);
   it("发现工具、分句与类型分类不依赖全量扫描", () => {
     expect(findPostgres({ PATH: "", OMEM_PG_BIN: join(resolve("."), "not-installed") })).toBeUndefined();
     expect(splitStatements("select ';'; -- ;\nselect 2 /* ; */; ")).toHaveLength(2);
