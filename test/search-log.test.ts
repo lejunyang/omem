@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
+import { dropFailure, failWrites } from "./db-backends.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { remember } from "../src/memory/store.ts";
@@ -108,12 +109,12 @@ describe("search log", () => {
   it("isolates recording failures from retrieval and deletes one retention batch while preserving first hits", async () => {
     const app = setup(); begin(app);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    app.db.exec("create trigger fail_log before insert on search_log begin select raise(fail, 'fixture failure'); end");
+    const failure = failWrites(app.db, "search_log", "insert", "fixture failure");
     const result = await searchRun.run("turn", () => callTool({ app, runId: "turn", spaceId: "personal", userId: "owner", actor: "agent", spaces: null, tools: null }, "search", { query: "空查询" }));
     expect(result.isError).toBe(false);
     expect(result.text).toContain("没有命中");
     expect(warn).toHaveBeenCalled();
-    app.db.exec("drop trigger fail_log");
+    dropFailure(app.db, "search_log", failure);
     searchRun.run("turn", () => recordSearch(app, "旧", [], [hit("memory", "m")]));
     run(app.db, "update search_log set at = '2026-10-01T00:00:00.000Z'");
     expect(pruneSearchLog(app, Date.parse("2026-12-05T00:00:00Z"))).toBe(1);

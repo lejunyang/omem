@@ -7,6 +7,7 @@ import { git } from "../src/core/git.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { getMemory, memoryHistory, remember, supersede } from "../src/memory/store.ts";
+import { textIndex } from "../src/search/text-index.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { pageContext, readPage, writePage } from "../src/wiki/store.ts";
 
@@ -72,11 +73,11 @@ describe("dedicated question replacement APIs", async () => {
     expect(Number(git(app.libraryDir, ["rev-list", "--count", "HEAD"]).stdout)).toBe(commits + 1);
     expect(git(app.libraryDir, ["log", "-1", "--format=%s"]).stdout).toContain("改问法");
     expect(all(app.db, "select ask from ask_vectors where target_id=?", p.id)).toEqual([{ ask: nextAsk }]);
-    expect(all(app.db, "select rowid from pages_fts where pages_fts match '空白'")).toHaveLength(1);
+    expect(textIndex(app).query("page", { terms: ["空白"], limit: 10 })).toHaveLength(1);
     expect((await server.inject({ method: "PUT", url, payload: { asks: [] } })).json()).toEqual({ asks: [] });
     expect(readPage(app, "personal", p.slug).meta.asks).toEqual([]);
     expect(all(app.db, "select ask from ask_vectors where target_id=?", p.id)).toHaveLength(0);
-    expect(all(app.db, "select rowid from pages_fts where pages_fts match '空白'")).toHaveLength(0);
+    expect(textIndex(app).query("page", { terms: ["空白"], limit: 10 })).toHaveLength(0);
     const audit = all<{ actor: string; detail: string }>(app.db, "select actor,detail from audit_events where action='wiki.asks' and target=? order by id", p.id);
     expect(audit.map(a => [a.actor, JSON.parse(a.detail)])).toEqual([["owner", { before: 1, after: 1 }], ["owner", { before: 1, after: 0 }]]);
   });
@@ -95,10 +96,10 @@ describe("dedicated question replacement APIs", async () => {
     expect({ ...after, asks: before.asks, updated_at: before.updated_at }).toEqual(before);
     expect(memoryHistory(app, m.id).map(x => x.id)).toEqual(history.map(x => x.id));
     expect(one(app.db, "select count(*) n from memories")).toEqual(count);
-    expect(all(app.db, "select rowid from memories_fts where memories_fts match '空白'")).toHaveLength(1);
+    expect(textIndex(app).query("memory", { terms: ["空白"], limit: 10 })).toHaveLength(1);
     expect((await server.inject({ method: "PUT", url, payload: { asks: [] } })).json()).toEqual({ asks: [] });
     expect(all(app.db, "select ask from ask_vectors where target_id=?", m.id)).toHaveLength(0);
-    expect(all(app.db, "select rowid from memories_fts where memories_fts match '空白'")).toHaveLength(0);
+    expect(textIndex(app).query("memory", { terms: ["空白"], limit: 10 })).toHaveLength(0);
     const audit = all<{ actor: string; detail: string }>(app.db, "select actor,detail from audit_events where action='memory.asks' and target=? order by id", m.id);
     expect(audit.map(a => [a.actor, JSON.parse(a.detail)])).toEqual([["owner", { before: 1, after: 1 }], ["owner", { before: 1, after: 0 }]]);
   });

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
+import { queryPlan } from "./db-backends.ts";
 import { all, run } from "../src/core/db.ts";
 import { getContext, saveContext } from "../src/channels/listen.ts";
 import { createRun } from "../src/agents/runs.ts";
@@ -58,8 +59,8 @@ describe("持续跟进每条规则的窗口和按群分次", () => {
     expect(listSituations(app, "owner", { contextId: c.id })).toHaveLength(2);
     expect(all(app.db, "select instance_id from situation_seen where context_id=? and key in ('lark:first','lark:next')", c.id)).toEqual([{ instance_id: first.id }, { instance_id: first.id }]);
     expect(decide).not.toHaveBeenCalled();
-    const plan = all<{ detail: string }>(app.db, "explain query plan select id from situation_instances where chat_id=? and context_id=? and status='active' and chat_id is not null order by started_at desc limit 1", "oc_demo", c.id);
-    expect(plan.map(p => p.detail).join(" ")).toContain("situation_active_chat");
+    const plan = queryPlan(app.db, "select id from situation_instances where chat_id=? and context_id=? and status='active' and chat_id is not null order by started_at desc limit 1", ["oc_demo", c.id], ["situation_active_chat"]);
+    if (plan.sqlite !== null) expect(plan.sqlite).toContain("situation_active_chat");
     app.db.close();
   });
 
@@ -99,8 +100,8 @@ describe("持续跟进每条规则的窗口和按群分次", () => {
     expect(requireInstance(app, "owner", i.id).closingRun).toBeNull();
     await closeDueSituations(app, at + 3.1 * 86400_000);
     expect(requireInstance(app, "owner", i.id).closingRun).toBeTruthy();
-    const plan = all<{ detail: string }>(app.db, "explain query plan select id from situation_instances where status='active' and user_id=? and quiet_until is not null and quiet_until<=? order by quiet_until limit 30", "owner", new Date(at).toISOString());
-    expect(plan.map(p => p.detail).join(" ")).toContain("situation_quiet_due");
+    const plan = queryPlan(app.db, "select id from situation_instances where status='active' and user_id=? and quiet_until is not null and quiet_until<=? order by quiet_until limit 30", ["owner", new Date(at).toISOString()], ["situation_quiet_due"]);
+    if (plan.sqlite !== null) expect(plan.sqlite).toContain("situation_quiet_due");
     app.db.close();
   });
 

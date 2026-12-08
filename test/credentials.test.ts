@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/core/app.ts";
 import { testApp } from "./helpers.ts";
+import { queryPlan } from "./db-backends.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { closeVault, connectionSecrets, listConnections } from "../src/auth/vault.ts";
@@ -678,8 +679,8 @@ it("凭据声明拒绝错误 readOnly/resource/outcomes，保存声明且查询�
   const def = add();
   expect(one<{declaration:string}>(app.db, "select declaration from credential_kinds")?.declaration).toContain("db:{option.instance}");
   expect(() => registerCredential("invalid", { ...def, provides: { commands: [{ name: "x", readOnly: [{ subcommand: 1 } as never] }] } })).toThrow();
-  const plan = app.db.prepare("explain query plan select * from credential_holds where kind=? and state='logged-in' order by last_used_at desc limit 32").all("sample:sso");
-  expect(JSON.stringify(plan)).toContain("credential_lenders");
+  const plan = queryPlan(app.db, "select * from credential_holds where kind=? and state='logged-in' order by last_used_at desc limit 32", ["sample:sso"], ["credential_lenders"]);
+  if (plan.sqlite !== null) expect(plan.sqlite).toContain("credential_lenders");
 });
 it("插件必须声明权限并信任进程内运行；隔离方式解释原因", async () => {
   const make = (id: string, permission: boolean) => {

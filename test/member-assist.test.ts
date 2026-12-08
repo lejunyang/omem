@@ -22,6 +22,7 @@ import { lineRoutine, mayRunRoutine, routineRunInput, routineToday } from "../sr
 import { upsertItem } from "../src/items/store.ts";
 import { memberTodayDue } from "../src/items/today.ts";
 import { testApp } from "./helpers.ts";
+import { queryPlan } from "./db-backends.ts";
 
 vi.mock("../src/agents/quota.ts", async (load) => ({
   ...await load<typeof import("../src/agents/quota.ts")>(),
@@ -142,8 +143,8 @@ describe("成员的助手：例行推进的账号来源、每天上限、事项�
     // The owner's lines are not capped here.
     expect(mayRunRoutine(app, "owner")).toBe(true);
     // The query uses the partial index.
-    const plan = JSON.stringify(app.db.prepare("explain query plan select count(*) n from runs where user_id = ? and created_at >= ? and json_extract(input, '$.routine') is not null").all("ann", ""));
-    expect(plan).toContain("runs_routine");
+    const plan = queryPlan(app.db, "select count(*) n from runs where user_id = ? and created_at >= ? and json_extract(input, '$.routine') is not null", ["ann", ""], ["runs_routine"]);
+    if (plan.sqlite !== null) expect(plan.sqlite).toContain("runs_routine");
   });
 
   it("成员能关掉推送和事项卡，本人给他关了的打不开；例行推进只有本人能开；旧的例行整理开关迁过来", () => {

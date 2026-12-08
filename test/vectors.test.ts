@@ -6,6 +6,7 @@ import { run } from "../src/core/db.ts";
 import { MemoryIndex, pruneVectorLog, vectorIndex } from "../src/search/vectors.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { testApp } from "./helpers.ts";
+import { postgresPlan, queryPlan, sqlitePlan } from "./db-backends.ts";
 import { createSpace } from "../src/core/spaces.ts";
 
 const vec = (i: number) => {
@@ -54,8 +55,8 @@ describe("vector index loading", () => {
         "select count(*) from chunks where space_id = ? and embedding is not null",
         "select id, embedding from chunks where space_id = ? and embedding is not null and id > 0 order by id limit 4000",
       ]) {
-        const plan = app.db.prepare(`explain query plan ${sql}`).all(empty[0]) as { detail: string }[];
-        expect(plan.some((r) => /SEARCH chunks USING (COVERING )?INDEX chunks_vector_space/.test(r.detail))).toBe(true);
+        const plan = queryPlan(app.db, sql, [empty[0]], ["chunks_vector_space"]);
+        if (plan.sqlite !== null) expect(plan.sqlite).toMatch(/SEARCH chunks USING (COVERING )?INDEX chunks_vector_space/);
       }
       let ticks = 0;
       const pulse = () => { ticks++; if (ticks < empty.length) setImmediate(pulse); };
@@ -322,8 +323,13 @@ describe("vectors stored packed", () => {
     createSpace(app, { id: "wt-review", name: "评审用的工作区" });
     fill(app, "wt-review", 5, spread);
     run(app.db, "update chunks set embedding = null where space_id = 'wt-review' or id in (select id from chunks where space_id = 'personal' order by id limit 3)");
-    const plan = app.db.prepare("explain query plan select id, space_id, title, path, text from chunks indexed by chunks_unembedded where embedding is null and space_id not like 'wt-%' limit ?").all(32) as { detail: string }[];
-    expect(plan.map((p) => p.detail).join(" ")).toMatch(/USING INDEX chunks_unembedded/);
+    const plan = sqlitePlan(app.db, "select id, space_id, title, path, text from chunks indexed by chunks_unembedded where embedding is null and space_id not like 'wt-%' limit ?", 32);
+    if (plan) expect(plan.join(" ")).toMatch(/USING INDEX chunks_unembedded/);
+    else {
+      // `not like` cannot be an index condition: the partial index (embedding is null) is walked, the table is not.
+      const pg = postgresPlan(app.db, "select id, space_id, title, path, text from chunks where embedding is null and space_id not like 'wt-%' limit ?", [32], ["chunks_unembedded"])!;
+      expect(pg).toContain("chunks_unembedded"); expect(pg).not.toMatch(/Seq Scan on chunks\b/);
+    }
     setEmbedderForTests({ id: "t", embed: async (texts) => texts.map((_, i) => spread(i)) });
     try {
       run(app.db, "insert into kv(key, value) values('embedding_model', 't') on conflict(key) do update set value = excluded.value");

@@ -21,6 +21,7 @@ import type { PluginHook as SdkHook } from "../packages/plugin-sdk/objects.ts";
 import { listFirings, saveRule } from "../src/rules/store.ts";
 import { startServer } from "../src/server/http.ts";
 import { testApp } from "./helpers.ts";
+import { dropFailure, failWrites } from "./db-backends.ts";
 
 vi.mock("fastify", async (original) => {
   const actual = await original<typeof import("fastify")>();
@@ -284,13 +285,13 @@ describe("插件回调收件箱", () => {
     probe({ ack: "first", accept, handle, unavailableBody });
     const instance = await server();
     const auth = await secret(instance, "inbox");
-    app.db.exec("create trigger fail_insert before insert on plugin_hook_deliveries begin select raise(abort, '示例写入失败'); end");
+    const insert = failWrites(app.db, "plugin_hook_deliveries", "insert", "示例写入失败");
     const failed = await send(instance, auth.path);
     expect(failed.statusCode).toBe(503);
     expect(failed.json()).toEqual(unavailableBody);
     expect(accept).not.toHaveBeenCalled();
-    app.db.exec(`drop trigger fail_insert;
-      create trigger fail_admit before update on plugin_hook_deliveries when new.status='pending' begin select raise(abort, '示例提交失败'); end`);
+    dropFailure(app.db, "plugin_hook_deliveries", insert);
+    failWrites(app.db, "plugin_hook_deliveries", "update", "示例提交失败", "new.status='pending'");
     const notQueued = await send(instance, auth.path);
     expect(notQueued.statusCode).toBe(503);
     expect(notQueued.json()).toEqual(unavailableBody);
@@ -339,7 +340,7 @@ describe("插件回调收件箱", () => {
     run(app.db, "delete from plugin_hook_deliveries where status='pending'");
     run(app.db, `with recursive numbers(num) as (select 1 union all select num+1 from numbers where num<?)
       insert into plugin_hook_deliveries(id,plugin,name,received_at,status,format)
-      select 'recent-'||num,'hookprobe','inbox',?+num,'done','webhook' from numbers`, HOOK_HISTORY_MAX, at - HOOK_HISTORY_MAX - 1000);
+      select 'recent-'||num,'hookprobe','inbox',cast(? as bigint)+num,'done','webhook' from numbers`, HOOK_HISTORY_MAX, at - HOOK_HISTORY_MAX - 1000);
     expect((await send(instance, auth.path)).statusCode).toBe(202);
     expect(delivery("recent-1")).toBeUndefined();
     expect(one<{ count: number }>(app.db, "select count(*) as count from plugin_hook_deliveries")?.count).toBe(HOOK_HISTORY_MAX);

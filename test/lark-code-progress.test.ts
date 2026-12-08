@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/core/app.ts";
 import { testApp } from "./helpers.ts";
+import { dropFailure, failWrites } from "./db-backends.ts";
 import { run } from "../src/core/db.ts";
 import { createThread, getThread, updateThread } from "../src/agents/threads.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
@@ -240,9 +241,7 @@ it("does not interrupt later event listeners and retries failed handoff after th
   setRunOutput(app, code.id, { verdict: "approved", review: "结论：通过" });
   run(app.db, "update runs set status='done' where id=?", code.id);
   setRunOutput(app, ask.id, { codeProgress: { status: "pending", attempts: 0 } });
-  app.db.exec(`create trigger reject_handoff before insert on messages
-    when json_extract(new.meta,'$.codeResult') is not null
-    begin select raise(abort,'private failure'); end`);
+  const handoff = failWrites(app.db, "messages", "insert", "private failure", "json_extract(new.meta,'$.codeResult') is not null");
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const later = vi.fn();
   try {
@@ -253,7 +252,7 @@ it("does not interrupt later event listeners and retries failed handoff after th
     await flushCodeProgress(app, ask.id);
     expect(getRun(app, ask.id).output.codeProgress).toMatchObject({ status: "sent" });
     expect(getRun(app, code.id).output.codeResultMessageId).toBeUndefined();
-    app.db.exec("drop trigger reject_handoff");
+    dropFailure(app.db, "messages", handoff);
     await vi.advanceTimersByTimeAsync(3000);
     expect(getRun(app, code.id).output.codeResultMessageId).toBeTruthy();
     expect(getRun(app, code.id)).toMatchObject({ status: "done", error: null });

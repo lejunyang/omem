@@ -7,6 +7,7 @@ import { addMember, createUser, removeMember } from "../src/core/users.ts";
 import { sceneOf, scenes, sceneTable } from "../src/insights/scenes.ts";
 import { clearInsightsCache, DAILY_SQL, exportInsights, insightRecords, insights, normalizeFilters, type Filters } from "../src/insights/insights.ts";
 import { testApp } from "./helpers.ts";
+import { queryPlan } from "./db-backends.ts";
 import { upsertItem } from "../src/items/store.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
@@ -279,8 +280,10 @@ it("Markdown逐板块成表、CSV转义公式，导出图表数据和空态", ()
 });
 it("日聚合查询使用唯一的新覆盖索引，SQLite字节码不读runs表或解析JSON", () => {
   const a = setup(); seed(a);
-  const plan = all<{ detail: string }>(a.db, `explain query plan ${DAILY_SQL}`, "2026-11-01", "2026-11-16");
-  expect(plan.map(p => p.detail).join(" ")).toMatch(/USING (COVERING )?INDEX runs_insights/);
+  const plan = queryPlan(a.db, DAILY_SQL, ["2026-11-01", "2026-11-16"], ["runs_insights"]);
+  // PostgreSQL: the index serves the window (checked by queryPlan); what follows is SQLite's bytecode.
+  if (plan.sqlite === null) return;
+  expect(plan.sqlite).toMatch(/USING (COVERING )?INDEX runs_insights/);
   const ops = all<{ opcode: string; p1: number; p2: number; p4: string | null }>(a.db, `explain ${DAILY_SQL}`, "2026-11-01", "2026-11-16");
   const tableCursor = ops.find(o => o.opcode === "OpenRead" && o.p4?.match(/^\d+$/))?.p1;
   expect(ops.filter(o => o.opcode === "Function")).toEqual([]);

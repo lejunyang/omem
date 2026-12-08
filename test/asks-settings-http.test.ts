@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
+import { postgresPlan, sqlitePlan } from "./db-backends.ts";
 import { boot } from "../src/main.ts";
 import { stopWorker } from "../src/agents/runs.ts";
-import { all, one, run } from "../src/core/db.ts";
+import { one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { remember } from "../src/memory/store.ts";
@@ -62,10 +63,20 @@ describe("question backfill settings status", async () => {
     expect(reader.json().pending).toEqual({ pages: 1, memories: 2 });
     expect(pendingAsks(app, [])).toEqual({ pages: 0, memories: 0 });
     for (const [table, suffix, index] of [["pages", "", "pages_without_asks"], ["memories", " and status='active'", "memories_without_asks"]]) {
-      const plan = all<{ detail: string }>(app.db, `explain query plan select count(*) from ${table} where asks='[]'${suffix} and space_id in (select value from json_each(?))`, '["team"]');
-      expect(plan.some(p => p.detail.includes(index))).toBe(true);
-      const unscoped = all<{ detail: string }>(app.db, `explain query plan select count(*) from ${table} where asks='[]'${suffix}`);
-      expect(unscoped.some(p => p.detail.includes(index))).toBe(true);
+      const scopedSql = `select count(*) from ${table} where asks='[]'${suffix} and space_id in (select value from json_each(?))`, unscopedSql = `select count(*) from ${table} where asks='[]'${suffix}`;
+      const plan = sqlitePlan(app.db, scopedSql, '["team"]');
+      if (plan) {
+        expect(plan.some(p => p.includes(index))).toBe(true);
+        expect(sqlitePlan(app.db, unscopedSql)!.some(p => p.includes(index))).toBe(true);
+      } else {
+        // PostgreSQL: the partial index (its predicate is the filter) serves both counts; the table is not read.
+        const scoped = postgresPlan(app.db, scopedSql, ['["team"]'], [index])!;
+        expect(scoped).toContain(index);
+        expect(scoped).not.toMatch(new RegExp(`Seq Scan on ${table}\\b`));
+        const unscoped = postgresPlan(app.db, unscopedSql, [], [index])!;
+        expect(unscoped).toContain(index);
+        expect(unscoped).not.toMatch(new RegExp(`Seq Scan on ${table}\\b`));
+      }
     }
   });
 });
