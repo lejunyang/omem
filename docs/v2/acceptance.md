@@ -3600,6 +3600,30 @@ TraeX 与其他 ACP 的清理补验：
 
 在临时数据目录运行测试服务，使用无头测试 Chromium。真实 omem 用例固定假 ACP；不操作日常浏览器和账号。命令与实测结果见 `chrome/docs/changes/bridge/validation.md`。
 
+#### 新执行器的定位、事件与页面文件验收（2026-12-09，待验）
+
+以下为新增验收项，最终执行器合并后运行并登记结果。入口使用 browser_act / browser_replay / browser_read，经通道和执行器执行；文件来源使用假的 UploadFileSource，文件接收由页面真实 FileReader 核对。详细用例及检查命令见 `chrome/docs/changes/bridge/validation.md` 的新执行器章节。
+
+| 操作 | 预期 |
+| --- | --- |
+| 按钮 1 秒后才出现，另一按钮先 disabled、0.5 秒后可用；再测持续缺失与持续 disabled | 定位动作每 150–250 毫秒重找，可用后只执行一次；超过单步时限分别说明“等了 N 秒还没出现”和“一直不可操作”。等待期间暂停、继续、停下及名单检查仍生效。 |
+| 同 root 及不同框架各放两个同名元素 | 立即返回 ambiguous 和最多 20 个候选，后续动作不执行；子框架候选带遮盖后的 frame 地址，主框架省略。 |
+| 点击 open、closed 和嵌套 shadow root 的按钮，用 `>>>` 候选路径再次定位；读取正文、extract、登录框和截图 | 支持的 root 内均可定位及读取，敏感字段在读取和实际截图中遮盖，普通字段保留，截图后恢复节点；root 共用 10,000 元素上限。closed 访问能力不可用时按只支持 open 的边界处理。 |
+| 在名单内同源和跨域 iframe 填输入框、读正文；另放名单外 iframe | 动作在目标框架执行并核对 documentId，旧文档回包不继续动作；子正文以 `[iframe 〈origin〉]` 接在主正文后，遮盖及分页按整体处理。名单外不注入，受阻定位说明主机。 |
+| 点击只听 mousedown / pointerdown 的下拉框，再点击链接、勾选框和提交按钮 | 完整事件序列打开组件，链接、切换和提交各发生一次；clientX/Y、button、buttons、pointerId、isPrimary 符合动作。 |
+| hover 出菜单后点菜单项；另执行 double_click 和 right_click | 悬停保持到下一个动作；双击经历 detail=1、2 和 dblclick；右键为 button=2 的按下、释放与 contextmenu。 |
+| 对页面、可滚动容器及不可滚动元素执行 scroll | up / down 移动约一屏的 80%，top / bottom 到边界，`x,y` 为增量；不可滚动目标进入视野，结果含实际滚动位置。 |
+| browser_read 截图后按 CSS 像素点普通元素、shadow 内元素和名单内 iframe 元素；另用视口外点 | 截图附 width、height、devicePixelRatio；坐标进入 shadow 或换算到 iframe 内，结果含命中候选。视口外点报错，名单外 iframe 不执行动作。 |
+| 同框架 pointer 与 html5 拖拽各一例，再测 auto 与跨框架终点 | pointer 沿直线分段移动到终点；html5 的同一 DataTransfer 贯穿全部拖放事件，页面实际收到 drop。auto 按起点或祖先 draggable 选模式；跨框架终点明确拒绝。 |
+| upload 分别定位 input[type=file] 和拖放区，来源返回虚构文件的 name、type、ArrayBuffer | 页面收到 input / change 或 dragenter / dragover / drop；FileReader 读到文件名、大小和前几个字节，内容与来源一致。未提供 UploadFileSource 时报告“上传还没接通”。 |
+| 按钮触发 file input 的 click / showPicker，包含未挂进 DOM 的 input；接着不带 locator 执行 upload | 触发步骤动作成功并返回 fileChooser 的 id、multiple、accept，说明要用 upload 交文件；后续使用当前任务最近的选择框，页面实际读到文件。选择框提示不记为文件交付或网络上传成功。 |
+| 校验新动作、point / locator、drag 的 to / mode 及 files 的数量、ref 长度和 name | 必填字段与互斥定位方式按协议校验，非法形状拒绝；旧步骤和回放继续有效。 |
+| 新动作触发写请求，另测试登录、取消、worker 重启和 CDP 开启 | 写请求继续先判定再 Mock / 发送；登录交用户接手，取消不执行后续动作，worker 重启不重放。CDP 开启仍拒绝任务。 |
+
+文件来源与真实上传发送分别验收：这里的浏览器用例只验证文件到达页面，真实 ref 获取及 FormData / XHR upload 的服务器收件要等对应实现接通。合成事件 isTrusted 为 false，跨框架 drag 和 Chrome 不提供能力时的 closed root 是明确边界；新增权限按最终 manifest 登记。
+
+#### 既有通道与请求保护回归
+
 | 操作 | 预期 |
 | --- | --- |
 | 连接 omem，先留空名单，再加入测试主机 | 空名单没有 hello / poll；加入后登记、领取任务。名单外目标拒绝；名字和 id 在状态消息中可读。 |

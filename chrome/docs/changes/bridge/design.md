@@ -116,15 +116,66 @@ HTTP 请求体和工具参数规则共用的保存校验接受点号字段、数
 
 ## 步骤执行与读取
 
-`background/actuator-service.ts` 的 `runSteps` 执行一组步骤，通道的 act 与 replay 都调它。每一步先检查名单和暂停状态，再核对元素与预期。默认每步 15 秒，同时受宿主任务的 expiresAt 约束。
+`background/actuator-service.ts` 的 `runSteps` 执行一组步骤，通道的 act 与 replay 都调它。每一步先检查名单和暂停状态，再核对元素与预期。默认每步 15 秒，同时受宿主任务的 expiresAt 约束。以下为新执行器的行为约定，合并后的实测结果见 `validation.md`。
 
-- **定位**：角色与名字、文字、CSS 依次尝试。某一级匹配多个就停，最多返回 20 个候选；不降级到下一种定位来掩盖歧义。
+- **等待定位**：角色与名字、文字、CSS 依次尝试。click、fill、select_option、press_key 及新增的定位动作遇到 missing 或 disabled，在单步时限内每 150–250 毫秒重找一次。每次重找仍经 `invoke` 检查名单和暂停状态；超时分别说明“等了 N 秒还没出现”或“一直不可操作”。某一级匹配多个立即停，最多返回 20 个候选；不降级到下一种定位来掩盖歧义。
+- **Shadow DOM**：定位、可见性、登录检测、extract、正文读取和截图遮盖都遍历 shadow root。open root 直接读取，closed root 由内容脚本的 `chrome.dom.openOrClosedShadowRoot` 读取；该能力不可用时只支持 open root。CSS 在各 root 内匹配，候选路径用 `宿主路径 >>> 内部路径`，支持多层并可用于再次定位。全部 root 共用 10,000 个元素上限。
+- **iframe**：只向名单内的框架注入，汇总其候选并在目标元素所在框架执行动作。同源与跨域框架使用同一规则，跨框架对上多个仍立即返回 ambiguous。子框架候选增加遮盖后的 `frame` 地址，主框架省略；执行回复按目标框架的 documentId 核对。名单外框架不注入，受阻定位说明“元素在名单外的框架里”并给出主机。
 - **输入**：原生 setter 后发送 input、change；支持原生输入、文本域和 contenteditable。press_key 发送键盘事件，并实现 Enter 提交、Tab 焦点切换、选中和删除的常用默认行为。
 - **页面**：打开页面前登记任务范围；只关闭 `omem.bridge.ownedTabs`（session）中助手创建的标签页。未给 tabId 时优先借同源已开页面，没有才在后台临时开页，用完关闭。
 - **预期**：地址用 `*` 通配、元素出现、请求方法 / 地址 / 状态全部满足才继续。预期失败交回已做步骤、停止位置和页面正文片段。
 - **读取**：页面正文、提取值和错误文字复用录制的 sensitiveKey 判定，包括 pwd、ticket、credential 和回跳字段。完整 JSON 正文及可见的独立 JSON 配置块先按结构遮盖，凭据对象或数组整体隐藏；配置与标题并列或带语法高亮子节点时仍按完整块处理。普通文本继续遮盖敏感键、Bearer 和 URL；全部在分页及选择器截断前完成，fetch 响应按 redactBody 遮盖。遮盖后的正文每页最多 `limit` 个 UTF-16 单位和 200,000 个 UTF-8 字节。`nextStart` 指向实际返回正文的末尾，续读时照传。分页保留完整代理对；页首字符占两个单位且 `limit` 为 1 时，提示用同一 `start` 和更大的 `limit` 重读。通用结果限长仍作为最后一道保护。
 - **选择器和截图**：正文和选择器共用保留节点对应关系的遮盖视图。选择器返回文本数组；命中配置块内子节点时继承敏感父值的遮盖，普通子字段仍可读。JSON 只替换敏感值范围，保留缩进。没有布局盒的 display: contents 容器保留可见后代及节点映射。正文过滤 hidden、aria-hidden 属性下的内容；截图按实际渲染建立视图，包含 CSS 覆盖 hidden 或 aria-hidden 仍显示的配置。正文与截图两路识别出的遮盖范围按原 DOM 节点取并集：可见行号混入截图文本时，正文视图识别出的跨行凭据对象和数组仍被遮盖。截图按实际遮盖范围隐藏有敏感文字的原节点，纯空白范围不隐藏父容器，普通配置保持可见；受保护字段、iframe 和操作浮层同样隐藏，截完恢复。截图沿用扩展统一节流。
 - **同源请求**：MAIN world fetch 使用页面登录，只接受四种允许的请求头。禁止自动跟随请求重定向，避免在其他站点发送原请求。
+
+名单内子框架的遮盖后正文接在主框架之后，每段前标 `[iframe 〈origin〉]`。分页和字节预算按拼接后的整体计算。Shadow DOM 内的敏感字段同样先遮盖再分页；截图遮盖遍历 shadow root，保留截图后恢复节点的行为。截图结果带 `viewport: { width, height, devicePixelRatio }`，用于把图片位置换算为视口 CSS 像素。
+
+### 点击、悬停和滚动
+
+这些动作经同一个定位、名单和暂停检查入口执行。页面收到的是合成事件，要求 `isTrusted` 的组件仍需用户处理。
+
+| 动作 | 页面行为 |
+| --- | --- |
+| click | 在元素中心依次派发 pointerover、pointerenter、mouseover、pointerdown、mousedown、focus、pointerup、mouseup、click。事件带 clientX/Y、button、buttons、pointerId、isPrimary；链接、勾选框和表单保留点击默认行为。只监听 mousedown / pointerdown 的组件也能收到事件。 |
+| hover | 派发 pointerover、pointerenter、pointermove、mouseover、mouseenter、mousemove；保持悬停，不立即派 leave，直到下一个动作。 |
+| double_click | 两次完整点击，再派 dblclick；两次点击的 detail 分别为 1、2。 |
+| right_click | 派发 button=2 的 pointerdown、mousedown、pointerup、mouseup，再派 contextmenu。 |
+| scroll | 有 locator 时滚动可滚动元素，否则把元素滚进视野；没有 locator 时滚动页面或最近的主滚动容器。value 为 up / down（一屏的 80%）、top / bottom 或 `x,y` 像素增量；返回滚动后的位置。 |
+
+### 坐标与拖拽
+
+click、double_click、right_click、hover、drag 可用 `point: { x, y }` 代替 locator，两者二选一。坐标以主页面视口左上角为原点，单位为 CSS 像素；视口外坐标直接报错。先用 elementFromPoint 命中元素，遇到 shadow 宿主继续向 root 内查找；遇到名单内 iframe 换算为框架内部坐标后交给该框架。坐标结果带命中元素的 role、name、text、css 候选，子框架还带 frame。
+
+drag 的起点为 locator 或 point，终点为 `to: { locator?, point?, offset?: { x, y } }`。起终点必须在同一框架，终点在别的框架时明确报告不支持跨框架拖拽。
+
+| mode | 拖拽方式 |
+| --- | --- |
+| auto（默认） | 起点自身 draggable 或位于 draggable 祖先内时选 html5，其余选 pointer。 |
+| pointer | 起点 pointerdown / mousedown，沿直线分 10–20 段派 pointermove / mousemove，每段约 16 毫秒，到终点 pointerup / mouseup。 |
+| html5 | 起点 dragstart，同一个 DataTransfer 贯穿沿途 drag / dragenter / dragover、终点 drop 和起点 dragend。 |
+
+### 上传文件到页面
+
+upload 步骤为 `{ action: "upload", locator?, files: [{ ref: string, name?: string }] }`。files 为 1–10 项，ref 为 1–500 字的字符串；ref 的解析与文件获取由文件来源实现负责。扩展的 `shared/upload-files.ts` 定义以下接口，`createActuatorService` 接受可选依赖；未接入时 upload 报“上传还没接通”。
+
+```ts
+type UploadFileSource = (
+  task: BrowserTask,
+  step: ActuatorStep,
+) => Promise<{ name: string; type: string; bytes: ArrayBuffer }[]>;
+```
+
+| 上传目标 | 页面行为 |
+| --- | --- |
+| input[type=file] | 用 DataTransfer 组装文件，赋给 files，再派 input、change。 |
+| 其他定位元素 | 当成拖放区，派 dragenter、dragover、drop；dataTransfer.files 携带文件。 |
+| 没有 locator | 使用这个任务最近一次捕获的文件选择框，支持尚未挂进 DOM 的 input。 |
+
+任务期间，独立的 MAIN world 文件选择框模块包装 `HTMLInputElement.prototype.click` 和 `showPicker`，记录 type=file 的输入框并保留引用。触发步骤仍算动作成功，结果带 `fileChooser: { id, multiple, accept }`，同时说明“页面想打开文件选择框，用 upload 步骤交文件”。这个结果表示需要后续 upload，不表示文件已交给页面。
+
+未挂进 DOM 的 input 在 MAIN world 组装文件，文件内容经扩展既有页面通道传入。网页可见这条通道，传入的文件就是用户指定交给该页面的内容。文件选择框记录只供当前任务续用；任务卡如何展示 fileChooser 由界面接线处理。
+
+上传验收用假的 UploadFileSource，核对页面通过 FileReader 读到文件名、大小和前几个字节。真实文件来源，以及页面收到文件后通过 FormData / XHR upload 发送请求，分别需要文件来源和请求判定层接通。文件到达页面与服务器收到上传是两个验收点。
 
 ### 等本人处理
 
@@ -137,7 +188,7 @@ HTTP 请求体和工具参数规则共用的保存校验接受点号字段、数
 
 普通 act 接管期间暂停任务的请求拦截，让本人正常登录。名单外登录导航已被阻止，本人可手动刷新登录页；回到名单内页面后点继续。继续时重新检查页面与名单，仍有登录框就再次等待。回放交回 login 结果，由新任务的 from 续放。任务总时限不会延长。
 
-内容脚本无法可靠处理跨域 iframe、文件选择器、拖拽和要求可信键盘事件的网站。它会说明需要 CDP 增强；这一版 CDP 打开时明确拒绝助手任务。
+名单内跨域 iframe、同框架拖拽和文件选择框续传按上面的执行器约定处理。要求可信键盘或指针事件的网站仍需用户接手；CDP 打开时继续明确拒绝助手任务，不自动切换执行方式。
 
 ## 写请求的执行顺序
 
@@ -191,7 +242,9 @@ pending 挂到宿主任务 expiresAt（默认 120 秒，宿主可设至 600 秒�
 
 ### 已知边界
 
-- **内容脚本能力**：同步 XHR、beacon、含文件的表单和跨标签页表单无法可靠挂起，本版停止并报告；不悄悄发送。原生点击、输入和键盘事件均不是真实用户事件，要求 isTrusted 的站点可能需要本人处理。
+- **内容脚本能力**：同步 XHR、beacon、含文件的表单和跨标签页表单仍停止并报告；页面 upload 交文件不解除这些网络限制。合成点击、输入、键盘及拖拽事件的 isTrusted 为 false，要求可信事件的站点需要用户处理。
+- **框架与 Shadow DOM**：名单外 iframe 不注入，定位受阻时报告主机；拖拽起终点跨框架时明确拒绝。Chrome 无法提供 closed shadow root 访问能力时，只支持 open root。
+- **上传接入**：UploadFileSource 未提供时报告“上传还没接通”。文件选择框结果提示后续 upload；真实 ref 解析、文件获取、FormData / XHR upload 的网络发送及任务卡呈现由对应模块接入，页面文件验收只核对实际交付到 DOM 的内容。
 - **页面可信度**：页面可见的钩子不是隔离恶意页面的安全沙箱。网页可自带 Worker、保存原生请求入口或伪造 MAIN 事件。扩展只把这些事件当有界材料；名单外网络由独立 DNR 闸住。本版针对正常页面的 fetch / XHR / 表单路径，不承诺拦截页面内任意脚本的所有网络通道。
 - **界面接线**：见上面「界面接线」。「操作」页和回放均已接入；回放的技能名与完整步号读 kind、skill、startStep、totalSteps。
 - **http 站点（待修）**：`inject/hook-gate.ts` 和 `gate-bridge.ts` 给写请求编号用 `crypto.randomUUID()`，它只在安全上下文里有。名单里的站点是 http 而且不是本机（例如内网的 `http://admin.example.test`）时，任务里的写请求在判定前就报 “crypto.randomUUID is not a function”、不发出，页面自己的 fetch 收到这个错误；点击那一步照样算成功，任务交回成功，助手不知道请求没发。界面那一批截图时发现，截图改用 https 的假站点；`hook-mock-engine.ts` 已有退路写法可照抄。
