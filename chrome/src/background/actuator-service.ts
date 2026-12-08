@@ -4,10 +4,11 @@ import { ActuatorError, actuatorPattern, loginReason } from "../shared/actuator.
 import { limitBrowserResult } from "../shared/bridge-results.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { loadTaskSites, sitePatternFor, dropTaskSites } from "./task-sites.ts";
+import { canTrust } from "./cdp-input.ts";
 import { redactUrl } from "../shared/recording.ts";
 import { getStorageItems, setStorageItems } from "../shared/extension-storage.ts";
 import { normalizeStoredList } from "../shared/stored-list.ts";
-import { actuatorFetch, actuatorScene, actuatorScreenshot, invokeActuator } from "./actuator-page.ts";
+import { actuatorFetch, actuatorScene, actuatorScreenshot, invokeActuator, type TrustedDispatch } from "./actuator-page.ts";
 import { limitReplayResult, replayFailure } from "../shared/bridge-replay.ts";
 import { createTabOperationQueue } from "./tab-operation-queue.ts";
 import type { TaskControl } from "./bridge-client.ts";
@@ -49,7 +50,9 @@ async function bounded<T>(work: Promise<T>, deadline: number, signal: AbortSigna
 type PageTab = chrome.tabs.Tab & { id: number; url: string };
 
 /** 步骤循环独立于任务 kind；回放接入时复用 runSteps，不再复制定位与审批。 */
-export function createActuatorService(gate: ActuatorGate, uploadFileSource?: UploadFileSource) {
+/** CDP 开着、任务标签页连着调试器时给出这个标签页的可信输入（background.ts）；否则 undefined，执行器派合成事件。 */
+export type TrustedInputFor = (tabId: number) => TrustedDispatch | undefined;
+export function createActuatorService(gate: ActuatorGate, uploadFileSource?: UploadFileSource, trustedFor?: TrustedInputFor) {
   const queue = createTabOperationQueue();
   const background = createTabOperationQueue();
   const owned = new Set<number>();
@@ -138,12 +141,13 @@ export function createActuatorService(gate: ActuatorGate, uploadFileSource?: Upl
       const allowed = await sites(task.taskId);
       // 页面步骤可能先装上选择框包装再注入失败；进入调用前就登记，切页和重试也只清理一次。
       if (command.kind === "step" && command.taskId) taskStates.get(task.taskId)!.watchedTabs.add(id);
-      reply = await bounded(invokeActuator(page, command, allowed, deadline), deadline, control.signal);
+      reply = await bounded(invokeActuator(page, command, allowed, deadline, command.kind === "step" && canTrust(command.step) ? trustedFor?.(id) : undefined), deadline, control.signal);
     }
     catch (error) {
       // 点击引起的跳转被网络闸挡下时，标签页先显示错误页、onErrorOccurred 稍后才到；这时脚本注入会报“showing error page”。
       // 稍等再从 tab() 走一遍：地址已是名单外的就转成站点提问，名单内的错误页（断网等）等到单步时限后照常报错。
-      if (/showing error page/i.test((error as Error).message ?? "") && Date.now() < deadline) {
+      // 枚举框架时主框架带 errorOccurred 报“主框架注入失败（框架加载失败）”，同一种情况。
+      if (/showing error page|主框架注入失败.*框架加载失败/i.test((error as Error).message ?? "") && Date.now() < deadline) {
         await actuatorDelay(150, control.signal);
         return invoke(id, command, task, control, deadline);
       }

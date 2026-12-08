@@ -34,6 +34,9 @@ export async function startBridgeFixture(options: { mockUnavailable?: boolean; d
   const hellos: unknown[] = [];
   const writes: string[] = [];
   const writeBodies: unknown[] = [];
+  /** 上传步骤的一次性地址（照 omem 的 browser-files.ts）：令牌 → 内容；取一次就删，记下来的请求头给测试核对令牌。 */
+  const files = new Map<string, { body: string; type: string; browser: string }>();
+  const fileFetches: { token: string; authorization?: string; browser?: string | null }[] = [];
   const writeHeaders: IncomingMessage["headers"][] = [];
   const events: string[] = [];
   const writeResults: { path: string; taskIds: string[] }[] = [];
@@ -131,6 +134,14 @@ export async function startBridgeFixture(options: { mockUnavailable?: boolean; d
         if (index >= 0) queue.splice(index, 1);
         approvals.emit("result", taskId);
         return json({ ok: true }); }
+      if (url.pathname.startsWith("/api/browser/bridge/files/")) {
+        const token = url.pathname.split("/").at(-1)!;
+        fileFetches.push({ token, authorization: req.headers.authorization, browser: url.searchParams.get("browser") });
+        const file = files.get(token);
+        if (!file || file.browser !== url.searchParams.get("browser") || !req.headers.authorization?.startsWith("Bearer om_")) { res.writeHead(404); return res.end(); }
+        files.delete(token);
+        res.writeHead(200, { "content-type": file.type, "content-length": String(Buffer.byteLength(file.body)) }); return res.end(file.body);
+      }
       if (url.pathname === "/api/browser/bridge/watch") return json({ revision: "1", watch: [], siteWriteMethods: ["POST", "PUT", "PATCH", "DELETE"] });
       if (url.pathname === "/api/browser/bridge/judge") {
         const input = await jsonBody(req) as JudgeInput; judges.push(input); events.push("judge:" + new URL(input.url).pathname);
@@ -158,7 +169,7 @@ export async function startBridgeFixture(options: { mockUnavailable?: boolean; d
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  return { origin, results, tabPlans, judges, hellos, writes, writeBodies, writeHeaders, writeResults, redirectResults, events, loginVisits, asks, queue, disconnect: () => { disconnected = true; },
+  return { origin, files, fileFetches, results, tabPlans, judges, hellos, writes, writeBodies, writeHeaders, writeResults, redirectResults, events, loginVisits, asks, queue, disconnect: () => { disconnected = true; },
     waitResult(task: { taskId: string; expiresAt?: number }) {
       if (results.has(task.taskId)) return Promise.resolve(results.get(task.taskId)!);
       return new Promise<BrowserResult>((resolve, reject) => {
