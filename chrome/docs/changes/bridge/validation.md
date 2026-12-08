@@ -1,5 +1,11 @@
 # 验证记录
 
+## 2026-12-09 子框架注入失败隔离（T13）
+
+`actuator-page.test.ts` 对子框架 executeScript 拒绝、errorOccurred 和主框架失败覆盖：6 项通过，0 失败、0 跳过。临时恢复待修基线时，新增的 3 项均失败；恢复修复后通过。扩展类型检查通过。
+
+命令：`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test src/background/actuator-page.test.ts`；`pnpm --config.verify-deps-before-run=false --filter omem-chrome run typecheck`。单测使用 Chrome API 替身；`actuator-reach.e2e.test.ts` 增加被 X-Frame-Options: DENY 拒绝的名单内子框架，从任务入口验证主页面步骤、读取和截图：`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test:e2e actuator-reach.e2e.test.ts`，1 项通过，0 失败、0 跳过，退出码 0。首个后台 attempt 随启动 shell 结束，未返回退出码，不计结果；复验取得完整退出回执。
+
 ## 2026-12-09 omem 步骤 Schema 同步（T6）
 
 `skills/omem/references/browser-steps.schema.json` 由 `z.toJSONSchema(browserStepsSchema, { reused: "ref" })` 生成，补齐六种新动作和 point、to、mode、files。保留现有一致性检查，动作与字段规则继续使用 `src/remote/browser-steps.ts`。

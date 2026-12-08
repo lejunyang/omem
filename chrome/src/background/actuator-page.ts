@@ -8,18 +8,27 @@ import { chooserCommand, startChooser } from "./actuator-chooser.ts";
 type PageTab = chrome.tabs.Tab & { id: number; url: string };
 interface FrameDocument { parentFrameId?: number; frameId: number; documentId: string; url: string }
 /** 先按浏览器给的地址过滤，再注入。名单外框架不执行任何脚本。 */
-async function frameDocuments(tab: PageTab, sites: string[]): Promise<{ frames: FrameDocument[]; outside: string[] }> {
+async function frameDocuments(tab: PageTab, sites: string[]): Promise<{ frames: FrameDocument[]; outside: string[]; skipped: string[] }> {
   const listed = await chrome.webNavigation.getAllFrames({ tabId: tab.id });
-  const frames: FrameDocument[] = []; const outside = new Set<string>();
+  const frames: FrameDocument[] = []; const outside = new Set<string>(); const skipped: string[] = [];
   for (const frame of listed ?? []) {
     if (!matchesAnyHost(sites, frame.url)) {
       try { if (/^https?:/.test(frame.url)) outside.add(new URL(frame.url).hostname); } catch { /* 特殊文档无主机。 */ }
       continue;
     }
-    const [injected] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [frame.frameId] }, files: ["inject/dom-actuator.js"], injectImmediately: true });
-    if (injected?.documentId) frames.push({ parentFrameId: frame.parentFrameId, frameId: frame.frameId, documentId: injected.documentId, url: frame.url });
+    try {
+      if (frame.errorOccurred) throw new Error("框架加载失败");
+      const [injected] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [frame.frameId] }, files: ["inject/dom-actuator.js"], injectImmediately: true });
+      if (!injected?.documentId) throw new Error("注入没有返回文档编号");
+      frames.push({ parentFrameId: frame.parentFrameId, frameId: frame.frameId, documentId: injected.documentId, url: frame.url });
+    } catch (error) {
+      const detail = `${redactPageText(frame.url)}（${redactPageText((error as Error).message).slice(0, 500)}）`;
+      // 被站点拒绝嵌入或刚移除的子框架，不应连带阻止主页面的操作与读取。
+      if (frame.frameId === 0) throw new Error(`主框架注入失败：${detail}`);
+      skipped.push(detail);
+    }
   }
-  return { frames: frames.sort((a, b) => a.frameId - b.frameId), outside: [...outside] };
+  return { frames: frames.sort((a, b) => a.frameId - b.frameId), outside: [...outside], skipped };
 }
 async function callFrame(tab: PageTab, frame: FrameDocument, command: DomCommand, sites: string[], expiresAt: number): Promise<DomReply> {
   const before = command.kind === "step" && command.taskId ? await startChooser(tab.id, frame.documentId, command.taskId, expiresAt) : undefined;
@@ -48,7 +57,11 @@ export function chooseFrame(replies: { frame: FrameDocument; reply: DomReply }[]
 }
 /** 文档 id 把定位和执行锁在同一文档；每次调用重新枚举名单内的框架。 */
 export async function invokeActuator(tab: PageTab, command: DomCommand, sites: string[], expiresAt = Date.now() + 15_000): Promise<DomReply> {
-  const { frames, outside } = await frameDocuments(tab, sites);
+  const { frames, outside, skipped } = await frameDocuments(tab, sites);
+  const reply = await runInFrames(tab, command, sites, expiresAt, frames, outside);
+  return skipped.length ? { ...reply, message: [reply.message, `已跳过无法注入的子框架：${skipped.join("；")}`].filter(Boolean).join("\n") } : reply;
+}
+async function runInFrames(tab: PageTab, command: DomCommand, sites: string[], expiresAt: number, frames: FrameDocument[], outside: string[]): Promise<DomReply> {
   if (!frames.some(f => f.frameId === 0 && f.url === tab.url)) return { ok: false, reason: "navigation", error: "主页面已跳转，请重新读取" };
   if (command.kind === "step" && command.step.action !== "extract") {
     if (command.step.action === "upload" && !command.step.locator) {

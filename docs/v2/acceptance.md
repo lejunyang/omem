@@ -3610,6 +3610,7 @@ TraeX 与其他 ACP 的清理补验：
 | 同 root 及不同框架各放两个同名元素 | 立即返回 ambiguous 和最多 20 个候选，后续动作不执行；子框架候选带遮盖后的 frame 地址，主框架省略。 |
 | 点击 open、closed 和嵌套 shadow root 的按钮，用 `>>>` 候选路径再次定位；读取正文、extract、登录框和截图 | 支持的 root 内均可定位及读取，敏感字段在读取和实际截图中遮盖，普通字段保留，截图后恢复节点；root 共用 10,000 元素上限。closed 访问能力不可用时按只支持 open 的边界处理。 |
 | 在名单内同源和跨域 iframe 填输入框、读正文；另放名单外 iframe | 动作在目标框架执行并核对 documentId，旧文档回包不继续动作；子正文以 `[iframe 〈origin〉]` 接在主正文后，遮盖及分页按整体处理。名单外不注入，受阻定位说明主机。 |
+| 名单内页面嵌入被 X-Frame-Options 拒绝或注入前被移除的子框架；另令主框架注入失败 | 子框架失败不妨碍主页面步骤、读取与截图，message 记录遮盖后的地址及原因；主框架失败中止，说明主框架地址。 |
 | 点击只听 mousedown / pointerdown 的下拉框，再点击链接、勾选框和提交按钮 | 完整事件序列打开组件，链接、切换和提交各发生一次；clientX/Y、button、buttons、pointerId、isPrimary 符合动作。 |
 | hover 出菜单后点菜单项；另执行 double_click 和 right_click | 悬停保持到下一个动作；双击经历 detail=1、2 和 dblclick；右键为 button=2 的按下、释放与 contextmenu。 |
 | 对页面、可滚动容器及不可滚动元素执行 scroll | up / down 移动约一屏的 80%，top / bottom 到边界，`x,y` 为增量；不可滚动目标进入视野，结果含实际滚动位置。 |

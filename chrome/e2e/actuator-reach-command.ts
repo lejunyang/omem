@@ -12,6 +12,7 @@ const html = `<!doctype html><meta charset="utf-8"><h1>执行器示例</h1>
 <button id="double">双击</button><button id="right">右键</button><input id="check" type="checkbox">
 <div id="pointer-source" style="display:inline-block;width:60px;height:60px;background:gray">指针起点</div><div id="pointer-end" style="display:inline-block;width:60px;height:60px;background:gray">指针终点</div><output id="pointer-result"></output>
 <div id="html-source" draggable="true" style="display:inline-block;width:60px;height:60px;background:gray">拖放起点</div><div id="html-end" style="display:inline-block;width:60px;height:60px;background:gray">拖放终点</div><output id="html-result"></output>
+<iframe src="https://shop.example.test/denied"></iframe>
 <div id="scroll" style="height:50px;overflow:auto"><div style="height:300px">滚动内容</div></div>
 <script>
 document.querySelector('#hover').onpointerover=()=>document.querySelector('#menu').hidden=false;
@@ -34,7 +35,9 @@ const runActuatorReach: BrowserCommand<[], void> = async ctx => {
   const fixture = await startBridgeFixture();
   const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
   const ext = await context.newPage(); const page = await context.newPage();
-  await context.route("https://shop.example.test/**", route => route.fulfill({ contentType: "text/html", body: route.request().url().endsWith("/frame") ? frameHtml : html }));
+  await context.route("https://shop.example.test/**", route => route.fulfill({ contentType: "text/html",
+    ...(route.request().url().endsWith("/denied") && { headers: { "X-Frame-Options": "DENY" } }),
+    body: route.request().url().endsWith("/frame") ? frameHtml : html }));
   await context.route("https://frame.example.test/**", route => route.fulfill({ contentType: "text/html", body: frameHtml }));
   try {
     await ext.goto(`chrome-extension://${new URL(worker.url()).host}/test-page.html`);
