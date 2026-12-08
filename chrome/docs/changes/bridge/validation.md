@@ -4,7 +4,7 @@
 
 命令：`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test src/inject/actuator-actions.test.ts src/background/actuator-page.test.ts`。2 文件、11 项通过，0 失败、0 跳过。新增单测覆盖同源实际地址、跨域 SecurityError 回退 src，以及零匹配、唯一匹配、多匹配；修改前同源实际地址断言失败。
 
-真实扩展 `actuator-reach.e2e.test.ts` 将同源 iframe 的 src 保留初始地址，内部 history 路由变化后按主视口坐标点击按钮；结果见本轮回执。
+真实扩展 `actuator-reach.e2e.test.ts` 将同源 iframe 的 src 保留初始地址，内部 history 路由变化后按主视口坐标点击按钮；`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test:e2e actuator-reach.e2e.test.ts`：1 项通过，0 失败、0 跳过，退出码 0。恢复旧 pointTarget 时，真实任务停在 frame-point，恢复修复后通过。两次 302 route 夹具尝试因后续请求落到真实域名而失败，改用内部 history 导航复现相同地址差异。
 
 ## 2026-12-09 子框架注入失败隔离（T13）
 
