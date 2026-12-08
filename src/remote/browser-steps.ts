@@ -11,16 +11,42 @@ const id = z.string().min(1).max(128);
 export const browserLocator = z.object({ role: z.string().min(1).max(1000).optional(), name: z.string().min(1).max(2000).optional(),
   text: z.string().min(1).max(4000).optional(), css: z.string().min(1).max(2000).optional() }).strict().refine(l => Object.keys(l).length > 0, "定位至少需要角色、名字、文字或 CSS");
 const pattern = z.string().min(1).max(2000).refine(s => { try { new RegExp(s); return true; } catch { return false; } }, "无效的正则表达式");
+const point = z.object({ x: z.number().nonnegative(), y: z.number().nonnegative() }).strict();
+const dragTarget = z.object({ locator: browserLocator.optional(), point: point.optional(),
+  offset: z.object({ x: z.number(), y: z.number() }).strict().optional() }).strict()
+  .refine(t => [t.locator, t.point, t.offset].filter(v => v !== undefined).length === 1, "拖拽终点需要且只能选择 locator、point 或 offset");
+const pointActions = ["click", "hover", "double_click", "right_click", "scroll", "drag", "upload"];
+const scrollValue = (value: string) => /^(up|down|top|bottom)$/.test(value) ||
+  /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)\s*,\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value) && value.split(",").every(v => Number.isFinite(Number(v)));
 export const actuatorStep = z.object({
   id, description: z.string().max(500).optional(),
-  action: z.enum(["navigate", "open_tab", "close_tab", "click", "fill", "press_key", "select_option", "wait_for", "extract"]),
+  action: z.enum(["navigate", "open_tab", "close_tab", "click", "fill", "press_key", "select_option", "wait_for", "extract", "hover", "double_click", "right_click", "scroll", "drag", "upload"]),
   tab: z.union([z.enum(["current", "new_active", "new_background"]), z.object({ tabId: z.number().int().nonnegative() }).strict()]).optional(),
   locator: browserLocator.optional(), value: z.string().max(60_000).optional(),
+  point: point.optional(), to: dragTarget.optional(), mode: z.enum(["auto", "pointer", "html5"]).optional(),
+  files: z.array(z.object({ ref: z.string().min(1).max(500), name: z.string().min(1).max(500).optional() }).strict()).min(1).max(10).optional(),
   extract: z.record(z.string().min(1).max(128), z.string().min(1).max(2048)).optional(),
   expect: z.object({ urlPattern: pattern.optional(), appears: browserLocator.optional(),
     request: z.object({ method: z.enum(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]), urlPattern: pattern, status: z.number().int().min(100).max(599).optional() }).strict().optional() }).strict().optional(),
   timeoutMs: z.number().int().positive().max(600_000).optional(),
-}).strict();
+}).strict().superRefine((s, ctx) => {
+  const issue = (field: string, message: string) => ctx.addIssue({ code: "custom", path: [field], message });
+  if (s.point && s.locator) issue("point", "point 与 locator 只能选择一个");
+  if (s.point && !pointActions.includes(s.action)) issue("point", `${s.action} 不支持坐标定位`);
+  if (["click", "hover", "double_click", "right_click", "drag"].includes(s.action) && !s.locator && !s.point)
+    issue("locator", `${s.action} 需要 locator 或 point`);
+  if (s.action === "drag") {
+    if (!s.to) issue("to", "drag 需要 to 终点");
+  } else {
+    if (s.to) issue("to", "to 只用于 drag");
+    if (s.mode) issue("mode", "mode 只用于 drag");
+  }
+  if (s.action === "upload") {
+    if (!s.files) issue("files", "upload 需要 files");
+  } else if (s.files) issue("files", "files 只用于 upload");
+  if (s.action === "scroll" && (s.value === undefined || !scrollValue(s.value)))
+    issue("value", "scroll 的 value 应为 up、down、top、bottom 或 x,y 位移");
+});
 export type ActuatorStep = z.infer<typeof actuatorStep>;
 const inputName = z.string().min(1).max(80).regex(/^[\p{L}\p{N}_-]+$/u);
 const host = z.string().min(1).max(253).regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/);
@@ -29,7 +55,7 @@ export type BrowserWrite = z.infer<typeof browserWrite>;
 export const browserStepsSchema = z.object({
   site: host, recording: id,
   inputs: z.array(z.object({ name: inputName, label: z.string().min(1).max(200), example: z.string().max(2000).optional(), required: z.boolean().optional() }).strict()).max(100),
-  steps: z.array(actuatorStep.extend({ sourceStep: z.number().int().nonnegative().optional() }).strict()).min(1).max(200),
+  steps: z.array(actuatorStep.safeExtend({ sourceStep: z.number().int().nonnegative().optional() })).min(1).max(200),
   writes: z.array(browserWrite).max(200),
 }).strict().describe("固定浏览器步骤，JSON 文件最多 256K 字符；步骤和输入名唯一，模板只引用声明的输入；密钥不保存，受保护填写只能引用一个输入。");
 export type BrowserSteps = z.infer<typeof browserStepsSchema>;
@@ -70,7 +96,7 @@ export function validateBrowserSteps(value: unknown): BrowserSteps {
   });
   for (const i of data.inputs) if (i.example !== undefined && secretLabel(i.name + " " + i.label)) throw new HttpError(400, `输入 ${i.name} 是敏感输入，请删除 example`);
   for (const s of data.steps) {
-    if (["click", "fill", "select_option", "wait_for"].includes(s.action) && !s.locator) throw new HttpError(400, `步骤 ${s.id} 的 ${s.action} 需要 locator`);
+    if (["fill", "select_option", "wait_for"].includes(s.action) && !s.locator) throw new HttpError(400, `步骤 ${s.id} 的 ${s.action} 需要 locator`);
     if (["navigate", "fill", "press_key", "select_option"].includes(s.action) && s.value === undefined) throw new HttpError(400, `步骤 ${s.id} 的 ${s.action} 需要 value`);
     if (s.action === "extract" && (!s.extract || !Object.keys(s.extract).length)) throw new HttpError(400, `步骤 ${s.id} 的 extract 需要字段和选择器`);
     if (s.action === "fill" && secretLabel(JSON.stringify(s.locator)) && !reference.test(s.value ?? "")) throw new HttpError(400, `步骤 ${s.id} 是受保护输入，请将 value 改为一个 {{输入名}}`);
