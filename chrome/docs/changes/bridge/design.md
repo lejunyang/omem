@@ -159,7 +159,9 @@ HTTP 请求体和工具参数规则共用的保存校验接受点号字段、数
 
 任务内获准的 fetch 与异步 XHR 写请求都经 `hook-send.ts` 发送，Mock 透传也复用该入口。发送前登记并核对许可，网络使用 manual；收到重定向以原请求 id 和 epoch 报告完成错误，后台核对原文档后交任务结果。无任务保留页面原来的跳转行为。
 
-任务 XHR 用 fetch 发送后仍提供文本、JSON、ArrayBuffer、Blob、响应头和地址、2 → 3 → 4 状态与下载事件，保留 timeout、abort、withCredentials 和请求头。`open` 的显式用户名 / 密码、使用过 upload API 的实例、overrideMimeType、文档响应或 XML 文档正文无法可靠复现，批准后在进入 Mock 或网络前拒绝；本人手动请求不受该限制。
+任务 XHR 用 fetch 发送后仍提供文本、JSON、ArrayBuffer、Blob、响应头和地址、2 → 3 → 4 状态与下载事件，保留 timeout、abort、withCredentials 和请求头。`open` 的显式用户名 / 密码、overrideMimeType、文档响应或 XML 文档正文无法可靠复现，批准后在进入 Mock 或网络前拒绝；本人手动请求不受该限制。用过 upload API 的实例照常代发，按顺序补发 upload 的 loadstart、progress、load、loadend（拿到响应头时算发完，总量按正文估算）。
+
+**上传**（`shared/upload-summary.ts`）：正文是带文件的 FormData、Blob、二进制时，交给判定的只有摘要：字段照写，文件写成“[文件 名字 · 字节 · 类型]”，一律标 `bodyTruncated`（字段规则读不到文件内容，只给单次批准）。带文件的原生表单同样等审批，批准后原样原生提交；提交到别的窗口的表单仍停下。文件本身由执行器的上传步骤放进页面：omem 派任务时把 `files[].ref`（本轮运行看得到的文件，口径同 `lark_send_file`）换成一次性地址 `/api/browser/bridge/files/<token>`（绑定浏览器、10 分钟、取一次作废，单个 20 MB、一次 50 MB），扩展 `background/upload-source.ts` 带通道令牌去取。
 
 MAIN 经 `omem:gate-complete` 报告原请求的完成结果，隔离桥转为 `omem-bridge:request-complete`。后台核对请求 id、epoch、sender.documentId 和 frameId 后结束等待；判定回复不清除这份请求记录。
 
@@ -201,7 +203,7 @@ pending 挂到宿主任务 expiresAt（默认 120 秒，宿主可设至 600 秒�
 
 ### 已知边界
 
-- **内容脚本能力**：同步 XHR、含文件的表单和跨标签页表单无法可靠挂起，本版停止并报告；不悄悄发送。beacon 也挂不住，但它多是统计上报：不发出、记进 `blocked`、任务继续。原生点击、输入和键盘事件均不是真实用户事件，要求 isTrusted 的站点可能需要本人处理。
+- **内容脚本能力**：同步 XHR 和提交到别的窗口的表单无法可靠挂起，本版停止并报告；不悄悄发送。beacon 也挂不住，但它多是统计上报：不发出、记进 `blocked`、任务继续。原生点击、输入和键盘事件均不是真实用户事件，要求 isTrusted 的站点可能需要本人处理。
 - **页面可信度**：页面可见的钩子不是隔离恶意页面的安全沙箱。网页可自带 Worker、保存原生请求入口或伪造 MAIN 事件。扩展只把这些事件当有界材料；名单外网络由独立 DNR 闸住。本版针对正常页面的 fetch / XHR / 表单路径，不承诺拦截页面内任意脚本的所有网络通道。
 - **界面接线**：见上面「界面接线」。「操作」页和回放均已接入；回放的技能名与完整步号读 kind、skill、startStep、totalSteps。
 - **http 站点（待修）**：`inject/hook-gate.ts` 和 `gate-bridge.ts` 给写请求编号用 `crypto.randomUUID()`，它只在安全上下文里有。名单里的站点是 http 而且不是本机（例如内网的 `http://admin.example.test`）时，任务里的写请求在判定前就报 “crypto.randomUUID is not a function”、不发出，页面自己的 fetch 收到这个错误；点击那一步照样算成功，任务交回成功，助手不知道请求没发。界面那一批截图时发现，截图改用 https 的假站点；`hook-mock-engine.ts` 已有退路写法可照抄。

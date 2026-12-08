@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：助手操作浏览器时页面发起的上传不再被拒；上传文件从 omem 到扩展的通道
+
+- **起因**：本人问“触发了上传文件会怎样”。原来任务里带文件的表单、用过 XHR upload 的请求在发送前就被拒（“需要 CDP 增强”），fetch 的 FormData 虽然能发但判定看不到传了什么。
+- **页面钩子**（`chrome/src/shared/upload-summary.ts`、`inject/hook-gate.ts` 的 `gateBody`、`inject/gate-form.ts`、`inject/gate-bridge.ts`、`inject/hook-xhr.ts`）：带文件的 FormData、Blob、二进制交给判定时只给摘要（字段照写，文件写名字、字节、类型），标 `bodyTruncated`；带文件的原生表单等审批后原生提交；XHR upload 照常代发并补发 upload 进度事件。
+- **文件通道**（`src/remote/browser-files.ts`、`browser-bridge-http.ts` 的 `GET /api/browser/bridge/files/:token`、`browser-tools.ts`、扩展 `background/upload-source.ts`）：`browser_act` 里上传步骤的 `files[].ref` 按 `runSendFile` 解析（本轮运行看得到的文件），换成绑定浏览器、10 分钟、取一次作废的地址；单个 20 MB、一次 50 MB。上传步骤本身（把文件放进输入框或拖放区）在执行器那一批里接上。
+- **测试**：`test/browser-files.test.ts`、扩展 `upload-summary.test.ts`、`upload-source.test.ts`、e2e `bridge-xhr.e2e.test.ts` 的 upload（三种发法都到服务端、判定只见摘要）。
+
 ## 2026-12-09：助手操作浏览器时，名单外的站点先问本人，第三方请求不再停任务
 
 - **起因**：本人反馈点一下按钮、页面去别的域名加载个脚本，任务就停了；名单外的站点直接失败，不给加名单的机会。查下来是三处：DNR 对名单外主机的所有资源类型都 BLOCK，`onErrorOccurred` 见到被挡就设 `lease.error`；页面钩子把名单外的读请求也送去判定，判定一拒就停；beacon 被当成“需要 CDP”停任务。
