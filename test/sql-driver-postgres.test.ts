@@ -13,11 +13,11 @@ import { SqlDriverError } from "../src/core/sql-driver/errors.ts";
 import { PostgresBridge } from "../src/core/sql-driver/bridge.ts";
 
 const tools = findPostgres(), installation = process.env.OMEM_SQL_DRIVER_DIR;
-const reason = !tools ? "PATH 没找到 initdb/pg_ctl/psql" : process.platform === "win32" ? "临时实例使用 Unix socket，Windows 跳过" : process.getuid?.() === 0 ? "initdb 不能以 root 运行" : !installation || !inspectDriver(installation).ready ? "临时驱动未安装；先在临时目录安装并设置 OMEM_SQL_DRIVER_DIR" : undefined;
+const reason = !tools ? "PATH 没找到 initdb/pg_ctl/psql" : process.getuid?.() === 0 ? "initdb 不能以 root 运行" : !installation || !inspectDriver(installation).ready ? "临时驱动未安装；先在临时目录安装并设置 OMEM_SQL_DRIVER_DIR" : undefined;
 if (reason) console.log(`跳过 PostgreSQL 驱动集成测试：${reason}`);
 let pg: PgInstance, driver: PostgresDriver, fixture: Promise<void>, release: () => void;
 let dir: string, originalDirectory: string | undefined;
-const driverOptions = () => ({ dir, connection: { host: pg.dir, database: "postgres", user: "postgres", connectionTimeoutMillis: 3000 }, deadlineMillis: 3000, tables: [{ name: "driver_values", columns: ["id", "text_value", "integer_value", "real_value", "bytes", "json_text", "time_text"], primaryKey: ["id"], uniqueKeys: [], rowid: "id" }] });
+const driverOptions = () => ({ dir, connection: { ...pg.connection, connectionTimeoutMillis: 3000 }, deadlineMillis: 3000, tables: [{ name: "driver_values", columns: ["id", "text_value", "integer_value", "real_value", "bytes", "json_text", "time_text"], primaryKey: ["id"], uniqueKeys: [], rowid: "id" }] });
 describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
   beforeAll(async () => {
     let prepared!: () => void, failed!: (e: unknown) => void;
@@ -43,7 +43,13 @@ describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
   }, 30000);
   it("connects, checks the complete baseline, and reads a small query", () => {
     expect(driver.get("select 1 as n")).toEqual({ n: 1 });
-    const check = checkPostgres({ database: databaseSchema.parse({ backend: "postgres", postgres: driverOptions().connection }) }, pg.dir);
+    // Configuration never stores a password; the Windows cluster's random one arrives through the configured environment variable.
+    const { password, ...connection } = driverOptions().connection;
+    if (password) process.env.OMEM_TEST_PG_PASSWORD = password;
+    const check = (() => {
+      try { return checkPostgres({ database: databaseSchema.parse({ backend: "postgres", postgres: { ...connection, passwordEnv: "OMEM_TEST_PG_PASSWORD" } }) }, pg.dir); }
+      finally { delete process.env.OMEM_TEST_PG_PASSWORD; }
+    })();
     expect(check.version).toMatch(/^PostgreSQL 16/); expect(check.missingTables).toEqual([]); expect(check.missingFunctions).toEqual([]);
   });
   it("reads and writes all bound value types, NULL, empty text and byte views", () => {
@@ -235,7 +241,7 @@ describe.skipIf(!!reason)("SQLite/PostgreSQL facade parity", () => {
       // Seed PostgreSQL with all SQLite defaults too, including locally generated sync values.
       const metadata = JSON.parse(readFileSync("schema/postgres/columns.json", "utf8")) as { name: string; columns: string[] }[];
       const expectedColumns = metadata.find(t => t.name === "spaces")!.columns;
-      const driver = new PostgresDriver({ dir, connection: { host: pg.dir, user: "postgres", database: "postgres" } });
+      const driver = new PostgresDriver({ dir, connection: pg.connection });
       try {
         for (const [id, name] of [["fixture-a", "A"], ["fixture-b", "B"]]) {
           run(sqlite, "insert into spaces(id,name,kind,created_at,updated_at) values(?,?,?,?,?)", id, name, "project", "2026", "2026");

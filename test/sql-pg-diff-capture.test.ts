@@ -29,6 +29,7 @@ it('真实测试生命周期捕获段前、失败调用、原生事务与复用�
   }finally{rmSync(dir,{recursive:true,force:true});}
 },35000);
 
+// Windows has no catchable SIGTERM (child.kill always terminates the process outright), so the interrupt path is POSIX-only.
 it.skipIf(!findPostgres()||process.platform==='win32'||process.getuid?.()===0)('录制阶段收到 SIGTERM 时终止测试子进程并清理目录',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'omem-capture-stop-'));
   const child=spawn(process.execPath,['scripts/sql-pg-diff.ts','test/sql-pg-semantic-cases.test.ts'],{env:{...process.env,TMPDIR:dir,TMP:dir,TEMP:dir},stdio:['ignore','pipe','pipe']});

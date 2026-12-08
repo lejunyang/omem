@@ -6,8 +6,9 @@ import { sqlDriverDb, all, one, exec } from "../src/core/db.ts";
 import { PostgresBm25TextIndex } from "../src/search/postgres-bm25-text-index.ts";
 import { withTextPostgres } from "./text-index-pg-experiment.ts";
 import type { TextRecord } from "../src/search/text-index.ts";
+import type { PgConnection } from "./sql-pg-check.ts";
 if (!isMainThread) {
-  const { connection,records,offset,driverDir } = workerData as { connection: {host:string;user:string;database:string}; records:TextRecord[];offset:number;driverDir:string };
+  const { connection,records,offset,driverDir } = workerData as { connection: PgConnection; records:TextRecord[];offset:number;driverDir:string };
   const driver=new PostgresDriver({dir:driverDir,connection,deadlineMillis:60000}),db=sqlDriverDb(driver),index=new PostgresBm25TextIndex(db);
   exec(db,"set application_name='omem-write-bench'");one(db,"select 1 n");parentPort!.postMessage("ready");
   parentPort!.once("message",()=>{
@@ -27,7 +28,7 @@ if (!isMainThread) {
       new PostgresBm25TextIndex(db).create("chunk");
       const ready:Promise<void>[]=[],done:Promise<number[]>[]=[],workers:Worker[]=[];
       for(let n=0;n<writers;n++) {
-        const worker=new Worker(new URL(import.meta.url),{workerData:{connection:{host:pg.dir,user:"postgres",database:"postgres"},records,offset:1000000+n*1000,driverDir:process.env.OMEM_SQL_DRIVER_DIR!}});
+        const worker=new Worker(new URL(import.meta.url),{workerData:{connection:pg.connection,records,offset:1000000+n*1000,driverDir:process.env.OMEM_SQL_DRIVER_DIR!}});
         workers.push(worker);
         ready.push(new Promise((resolve,reject)=>{worker.on("message",m=>{if(m==="ready")resolve();});worker.on("error",reject);}));
         done.push(new Promise((resolve,reject)=>{worker.on("message",m=>{if(m?.error)reject(new Error(m.error));if(m?.timings)resolve(m.timings);});worker.on("error",reject);worker.on("exit",code=>{if(code)reject(new Error(`writer exit ${code}`));});}));
