@@ -149,3 +149,38 @@ test("领取落盘期间开启 CDP，代次变化仍优先返回 CDP 拒绝", as
   await vi.waitFor(() => expect(f.journal.entries()[0]?.result?.error).toMatch(/CDP/));
   expect(f.execute).not.toHaveBeenCalled();
 });
+test("名单外站点：等本人回答；名单只增不减时重新登记但不停任务；拒绝时任务以 site 失败", async () => {
+  const f = fixture(); let reached!: () => void;
+  const waiting = new Promise<void>(r => { reached = r; });
+  f.execute.mockImplementation(async (_task, control) => {
+    await control.update({ phase: "site", site: { host: "partner.example.test", url: "https://partner.example.test/a" } });
+    reached(); await control.checkpoint();
+    return { ok: true, result: { phase: control.state.phase } };
+  });
+  f.client.configure(f.config); f.packets.push(f.task("allow")); await f.client.tick(); await waiting;
+  expect(() => f.client.answerSite("allow", "other.example.test", "once")).toThrow("没有在等");
+  // 本人点了“加进名单”：名单变多，通道重新登记，在跑的任务不被停掉
+  expect(f.client.configure({ ...f.config, sites: ["example.test", "partner.example.test"] })).toBe(true);
+  expect(f.client.config()?.sites).toEqual(["example.test", "partner.example.test"]);
+  f.client.answerSite("allow", "partner.example.test", "always");
+  await vi.waitFor(() => expect(f.journal.entries()[0]?.delivery).toBe("sent"));
+  expect(f.journal.entries()[0]?.result).toMatchObject({ ok: true, result: { phase: "running" } });
+
+  let again!: () => void;
+  const second = new Promise<void>(r => { again = r; });
+  f.execute.mockImplementation(async (_task, control) => {
+    await control.update({ phase: "site", site: { host: "partner2.example.test", url: "https://partner2.example.test/" } });
+    again(); await control.checkpoint(); return { ok: true, result: {} };
+  });
+  f.packets.push(f.task("deny")); await f.client.tick(); await second;
+  f.client.answerSite("deny", "partner2.example.test", "deny");
+  await vi.waitFor(() => expect(f.journal.entries()[1]?.result?.error).toContain("本人没有允许 partner2.example.test"));
+});
+test("名单变少仍按换连接处理：停掉在跑的任务", async () => {
+  const f = fixture(); let reached!: () => void;
+  const waiting = new Promise<void>(r => { reached = r; });
+  f.execute.mockImplementation(async (_task, control) => { await control.update({ phase: "paused" }); reached(); await control.checkpoint(); return { ok: true, result: {} }; });
+  f.client.configure({ ...f.config, sites: ["example.test", "b.example.test"] }); f.packets.push(f.task("t")); await f.client.tick(); await waiting;
+  f.client.configure(f.config);
+  await vi.waitFor(() => expect(f.journal.entries()[0]?.result?.error).toContain("站点名单已改变"));
+});
