@@ -24,7 +24,6 @@ document.addEventListener('pointermove',e=>{if(dragging)document.querySelector('
 document.addEventListener('pointerup',()=>dragging=false);
 document.querySelector('#html-source').ondragstart=e=>e.dataTransfer.setData('text/plain','drag-data');
 document.querySelector('#html-end').ondragover=e=>e.preventDefault();document.querySelector('#html-end').ondrop=e=>document.querySelector('#html-result').textContent=e.dataTransfer.getData('text/plain');
-setTimeout(()=>{const b=document.createElement('button');b.id='late';b.textContent='稍后出现';b.onclick=()=>document.querySelector('#clicked').textContent='late';document.body.append(b)},1000);
 setTimeout(()=>document.querySelector('#disabled').disabled=false,500);
 window.roots={};for(const mode of ['open','closed']){const r=document.querySelector('#'+mode).attachShadow({mode});window.roots[mode]=r;r.innerHTML='<button id="inside">'+mode+'按钮</button><p>'+mode+'正文</p><p>token=shadow-secret</p>';r.querySelector('button').onclick=()=>document.querySelector('#clicked').textContent=mode;}
 </script>`;
