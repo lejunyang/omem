@@ -108,6 +108,10 @@ function outputVerb(tokens: Token[]): string {
   }
   return "";
 }
+/** `expr alias` without AS: exactly one name token after the expression ends the projection. */
+const bareAlias = (part: Token[], at: number) => at === part.length - 1 && ["identifier", "quoted"].includes(part[at].kind);
+/** The name PostgreSQL resolves: unquoted identifiers fold to lower case, quoted ones are exact. */
+const pgName = (t: Token) => t.kind === "quoted" ? identifier(t) : identifier(t).toLowerCase();
 /** Direct outer JSON scalar projections use the baseline's typed json_value channel.
  * More complex/derived expressions require explicit output metadata; never guess from text values.
  */
@@ -115,14 +119,24 @@ export function scalarProjections(sql: string): { sql: string; outputs: Record<n
   const tokens = tokenize(sql, "postgres").tokens.filter(isCode);
   const verb = outputVerb(tokens);
   let depth = 0, start = -1, column = 0;
-  const edits: Array<{ start: number; end: number }> = [], outputs: Record<number, OutputContract> = {};
+  const edits: Array<{ start: number; end: number; text: string }> = [], outputs: Record<number, OutputContract> = {};
+  const closeOf = (t: Token[], open: number) => {
+    for (let n = open, d = 0; n < t.length; n++) { if (t[n].text === "(") d++; else if (t[n].text === ")" && --d === 0) return n; }
+    return -1;
+  };
+  const ends = (t: Token[], close: number) => close >= 0 && (close === t.length - 1 || word(t[close + 1]) === "as" || bareAlias(t, close + 1));
   const project = (end: number) => {
     const t = tokens.slice(start, end);
     if (word(t[0]) === "distinct") t.shift();
     if (word(t[0]) === "omem_compat" && t[1]?.text === "." && word(t[2]) === "json_extract" && t[3]?.text === "(") {
-      let d = 0, close = -1;
-      for (let n = 3; n < t.length; n++) { if (t[n].text === "(") d++; else if (t[n].text === ")" && --d === 0) { close = n; break; } }
-      if (close >= 0 && (close === t.length - 1 || word(t[close + 1]) === "as")) { edits.push({ start: t[2].start, end: t[2].end }); outputs[column] = "json-scalar"; }
+      if (ends(t, closeOf(t, 3))) { edits.push({ start: t[2].start, end: t[2].end, text: "json_value" }); outputs[column] = "json-scalar"; }
+    } else if (t[0]?.text === "(" && word(t[1]) === "select") {
+      // A scalar subquery whose only output is a direct json_extract carries the same typed value out.
+      const close = closeOf(t, 0);
+      if (ends(t, close)) {
+        const inner = scalarProjections(sql.slice(t[1].start, t[close].start));
+        if (inner.outputs[0] === "json-scalar") { edits.push({ start: t[1].start, end: t[close].start, text: inner.sql }); outputs[column] = "json-scalar"; }
+      }
     }
     column++;
   };
@@ -136,7 +150,7 @@ export function scalarProjections(sql: string): { sql: string; outputs: Record<n
     else if (!depth && start >= 0 && token.text === ",") { project(i); start = i + 1; }
   }
   if (start >= 0) project(tokens.length);
-  for (const edit of edits.reverse()) sql = sql.slice(0, edit.start) + "json_value" + sql.slice(edit.end);
+  for (const edit of edits.reverse()) sql = sql.slice(0, edit.start) + edit.text + sql.slice(edit.end);
   return { sql, outputs };
 }
 
@@ -150,13 +164,14 @@ export function eachProjections(sql: string): { sql: string; outputs: Record<num
   for (let i = 0; i < tokens.length; i++) {
     if (tokens[i].text === "(") depth++;
     else if (tokens[i].text === ")") depth--;
-    else if (!depth && ["from", "join"].includes(word(tokens[i]))) {
+    // A comma introduces a relation only before json_each here; select-list commas never precede a table function.
+    else if (!depth && (["from", "join"].includes(word(tokens[i])) || tokens[i].text === "," && word(tokens[i + 1]) === "omem_compat" && word(tokens[i + 3]) === "json_each")) {
       relations++;
       if (word(tokens[i + 1]) !== "omem_compat" || tokens[i + 2]?.text !== "." || word(tokens[i + 3]) !== "json_each") continue;
       let end = i + 4, d = 0;
       do { if (tokens[end].text === "(") d++; else if (tokens[end].text === ")") d--; end++; } while (d && end < tokens.length);
       const alias = word(tokens[end]) === "as" ? tokens[end + 1] : tokens[end];
-      aliases.add(alias && ["identifier", "quoted"].includes(alias.kind) && !["where", "order", "group", "limit", "join"].includes(word(alias)) ? identifier(alias) : "json_each");
+      aliases.add(alias && ["identifier", "quoted"].includes(alias.kind) && !["where", "order", "group", "limit", "join"].includes(word(alias)) ? pgName(alias) : "json_each");
     }
   }
   if (!aliases.size) return { sql, outputs: {} };
@@ -165,9 +180,9 @@ export function eachProjections(sql: string): { sql: string; outputs: Record<num
   const project = (end: number) => {
     const part = tokens.slice(start, end); if (word(part[0]) === "distinct") part.shift();
     const qualified = part[1]?.text === ".";
-    const alias = qualified ? identifier(part[0]) : relations === 1 && aliases.size === 1 ? [...aliases][0] : "";
+    const alias = qualified ? pgName(part[0]) : relations === 1 && aliases.size === 1 ? [...aliases][0] : "";
     const col = identifier(part[qualified ? 2 : 0]), expressionEnd = qualified ? 3 : 1;
-    if (aliases.has(alias) && ["key", "value", "atom"].includes(col) && (part.length === expressionEnd || word(part[expressionEnd]) === "as")) {
+    if (aliases.has(alias) && ["key", "value", "atom"].includes(col) && (part.length === expressionEnd || word(part[expressionEnd]) === "as" || bareAlias(part, expressionEnd))) {
       const q = quote(alias), value = `${q}.${quote(col)}`;
       const expression = col === "key" ? `case when ${q}.fullkey = ${q}.path || '[' || ${q}.key || ']' then to_jsonb(${value}::bigint) else to_jsonb(${value}) end`
         : `case when ${q}.type in ('integer','real','true','false','array','object') then ${value}::jsonb when ${q}.type='null' then null::jsonb else to_jsonb(${value}) end`;
