@@ -1,26 +1,35 @@
 import { openSqliteFile, sqliteExec, all } from "../core/db.ts";
+import { openPostgresDb } from "../core/sql-driver/open.ts";
+import type { DatabaseTarget } from "../core/database.ts";
 import { dirname, join } from "node:path";
 import type { App } from "../core/app.ts";
 import type { ReadJob } from "./read-process.ts";
 import type { VectorChange } from "./vectors.ts";
-import { registerBrowserUrlFunctions } from "./browser-context-query.ts";
 import { SQLiteTextIndex } from "./sqlite-text-index.ts";
+import { PostgresTextSwitch } from "./postgres-text-switch.ts";
+import type { TextIndexBackend } from "./text-index.ts";
 
-const db = openSqliteFile(process.argv[2], { readOnly: true });
-registerBrowserUrlFunctions(db);
+// The service's database: the SQLite file read-only, or its own PostgreSQL connection (DatabaseTarget JSON).
+const postgres = process.argv[2].startsWith("{") ? JSON.parse(process.argv[2]) as DatabaseTarget : undefined;
+const home = postgres ? postgres.home : dirname(process.argv[2]);
+const db = postgres ? openPostgresDb(postgres.home, postgres) : openSqliteFile(process.argv[2], { readOnly: true });
+// Not a read-only PostgreSQL session: the text query takes the index coordinator's share lock (FOR SHARE).
+// Jobs come only from the service process; none writes.
+let text: TextIndexBackend | undefined;
+const textIndex = () => text ??= postgres ? new PostgresTextSwitch({ home } as App, db) : new SQLiteTextIndex(db);
 // SQL reads do not load the vector engine. Its matrices are initialized only for vector jobs.
 let vectors: typeof import("./vectors.ts") | undefined;
 async function vectorEngine() {
   if (!vectors) {
     vectors = await import("./vectors.ts");
-    vectors.setVectorIndex(new vectors.MemoryIndex({ snapshotDir: join(dirname(process.argv[2]), "cache", "vectors") }));
+    vectors.setVectorIndex(new vectors.MemoryIndex({ snapshotDir: join(home, "cache", "vectors") }));
   }
   return vectors;
 }
 // The vector lane holds the loaded matrices: it waits longer before giving their memory back.
 const idleMs = Number(process.argv[3]) || 300_000;
 process.removeAllListeners("warning");
-sqliteExec(db, "pragma query_only = on; pragma busy_timeout = 1000;");
+if (!postgres) sqliteExec(db, "pragma query_only = on; pragma busy_timeout = 1000;");
 let modelKey = "";
 let idle: ReturnType<typeof setTimeout>;
 let queue = Promise.resolve();
@@ -44,7 +53,7 @@ process.on("message", (message: { id: number; job: ReadJob; op?: string; change?
     try {
       let result: unknown;
       if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => all(db, job.sql, ...job.params));
-      else if (job.op === "text-query") result = await measure(`${job.stage}.sql`, async () => new SQLiteTextIndex(db).query(job.kind, job.args));
+      else if (job.op === "text-query") result = await measure(`${job.stage}.sql`, async () => textIndex().query(job.kind, job.args));
       else if (job.op === "ask-vectors" || job.op === "memory-vectors") {
         const { scanAskVectors, scanMemoryVectors } = await import("./ask-vectors.ts");
         result = job.op === "ask-vectors" ? scanAskVectors(db, job.vector, job.options) : scanMemoryVectors(db, job.vector, job.sql, job.params, job.threshold, job.limit);

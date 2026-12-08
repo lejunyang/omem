@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { App } from "../core/app.ts";
-import { all, one } from "../core/db.ts";
+import { all, dbBackend, one } from "../core/db.ts";
+import { databaseTarget } from "../core/database.ts";
 import { OWNER } from "../core/users.ts";
 import { canReadRun } from "./permissions.ts";
 import { sourceReadable } from "./visibility.ts";
@@ -13,7 +14,7 @@ function ensureFileRefs(app: App) {
   if (!one(app.db, "select 1 from stored_file_backfill limit 1")) return;
   const ext = import.meta.url.endsWith(".ts") ? "ts" : "js";
   const job = new Promise<void>((resolve, reject) => {
-    const worker = new Worker(new URL(`../core/file-refs-worker.${ext}`, import.meta.url), { workerData: join(app.home, "omem.db") });
+    const worker = new Worker(new URL(`../core/file-refs-worker.${ext}`, import.meta.url), { workerData: dbBackend(app.db) === "postgres" ? databaseTarget(app) : join(app.home, "omem.db") });
     worker.once("error", reject);
     worker.once("exit", code => code ? reject(new Error("存储文件归属索引未完成")) : resolve());
   }).finally(() => backfills.delete(app));

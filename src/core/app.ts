@@ -3,11 +3,11 @@ import { EventEmitter } from "node:events";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadConfig, omemHome, type Config } from "./config.ts";
-import { openDb, type Db } from "./db.ts";
+import { dbBackend, type Db } from "./db.ts";
+import { openDatabase } from "./database.ts";
 import { disableGitFsmonitor, ensureLibraryRepo } from "./git.ts";
 import { registerCommandHost } from "./protected-commands.ts";
 import { useKeyHome } from "./ai-keys.ts";
-import { driverStatus, POSTGRES_DEVELOPMENT, probePostgresTextRanking } from "./sql-driver/setup.ts";
 import { recordIncident } from "./incidents.ts";
 
 export type AppEvent =
@@ -65,17 +65,22 @@ export class App {
     this.events.emit("event", event);
   }
 
+  /**
+   * The SQLite file, or the PostgreSQL database `database.backend` selects. An unusable PostgreSQL
+   * database (driver missing, unreachable, empty, other structure version) throws: the service does not start.
+   */
   static open(home = omemHome()) {
     disableGitFsmonitor();
     mkdirSync(home, { recursive: true });
     const config = loadConfig(home);
-    const driver = driverStatus(config, home);
-    const db = openDb(join(home, "omem.db"));
-    const app = new App(home, config, db);
-    if (driver) {
-      console.warn(`[omem] ${POSTGRES_DEVELOPMENT}${driver.ready ? "" : "。" + driver.message}`);
-      if (driver.ready) void probePostgresTextRanking(app);
-      if (!driver.ready) recordIncident(app, { area: "host", code: "setup-sql-driver", severity: "error", message: `${driver.message}。${POSTGRES_DEVELOPMENT}`, fingerprint: "postgres-driver" });
+    const app = new App(home, config, openDatabase(home, config));
+    if (dbBackend(app.db) === "postgres") {
+      // Selects the full-text ranking (rebuilding beside the active index when it changed); queries go on meanwhile.
+      void import("../search/postgres-text.ts").then(({ preparePostgresTextIndex }) => preparePostgresTextIndex(app)).then(({ ready }) => ready)
+        .catch((error: unknown) => {
+          if (!app.db.isOpen) return;
+          recordIncident(app, { area: "search", code: "postgres-text-start", severity: "error", message: `PostgreSQL 全文检索启动失败：${String(error)}`, fingerprint: "postgres-text-start" });
+        });
     }
     return app;
   }

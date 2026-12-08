@@ -1,4 +1,4 @@
-import { one, run } from "./core/db.ts";
+import { dbBackend, one, requireSqlite, run } from "./core/db.ts";
 import { sqliteFreeBytes, sqliteCompact } from "./core/sqlite-file.ts";
 import { missScoutCommand } from "./cli-miss-scout.ts";
 import { localStamp, slugify, useProcessZone } from "./core/util.ts";
@@ -212,6 +212,10 @@ program
   .description("数据库：不带参数看大小和向量改存紧凑格式的进度；vacuum 回收空闲页让文件变小（要先停服务；库多大就要多少空闲磁盘，十几 GB 的库要几分钟）")
   .action(async (action: string | undefined) => {
     const app = open();
+    if (dbBackend(app.db) === "postgres") {
+      app.db.close();
+      throw new Error("omem db 看的是 SQLite 文件的大小和空闲页；当前数据库是 PostgreSQL，用数据库自己的工具（VACUUM、pg_total_relation_size）。向量紧凑格式的进度在 设置 → 占用");
+    }
     const file = join(app.home, "omem.db");
     const gb = () => `${(statSync(file).size / 1e9).toFixed(2)} GB`;
     const kv = (k: string) => (one(app.db, "select value from kv where key = ?", k) as { value: string } | undefined)?.value;
@@ -289,7 +293,7 @@ peer
   .action(async (host: string, o) => {
     if (o.overwrite && o.dryRun) throw new Error("--overwrite 不能与 --dry-run 同时使用；预览合并时只加 --dry-run。");
     if (o.overwrite && o.only !== undefined) throw new Error("--overwrite 总是完整拉取，不能和 --only 一起用。");
-    const { fetchPeer, fetchRemote, mergeLibrary, overwriteLocal, cleanupFetched, parseParts, PULL_PARTS, PULL_PART_LABELS } = await import("./core/pull.ts");
+    const { fetchPeer, fetchRemote, mergeLibrary, overwriteLocal, cleanupFetched, parseParts, PULL_PARTS, PULL_PART_LABELS, PULL_SQLITE_ONLY } = await import("./core/pull.ts");
     const { readManifest: readPullManifest } = await import("./core/pull-repos.ts");
     const log = (s: string) => console.error(s);
     const local = open();
@@ -318,6 +322,8 @@ peer
       if (!(await confirm({ message: `从 ${host} 拉取 ${what} 到 ${to}${o.dryRun ? "（预览）" : ""}？`, default: true }))) return;
     }
     const target = resolve(to) === resolve(local.home) ? local : App.open(to);
+    // Before fetching anything: only SQLite data directories can take a pull.
+    requireSqlite(target.db, PULL_SQLITE_ONLY);
     if (target !== local) ensurePersonalSpace(target);
     const targetService = await runningServer(target);
     if (targetService) {
@@ -2067,23 +2073,24 @@ program
   .option("--off", "rerank：关闭重排")
   .option("--concurrency <n>", "ffmpeg：同时压缩几个文件")
   .option("--auto <mode>", "ffmpeg：新下载的附件自动压缩，lossy | lossless | off")
-  .option("--check", "shell-gate：只检查启动文件；database：检查驱动、连接和基线（开发中，服务仍用 SQLite）")
+  .option("--check", "shell-gate：只检查启动文件；database：检查驱动、连接和表结构版本")
   .option("--install-driver", "database：安装/更新 PostgreSQL 可选驱动依赖，不提问")
-  .option("--backend <backend>", "database：sqlite | postgres（开发中，服务仍用 SQLite）")
+  .option("--backend <backend>", "database：sqlite | postgres")
+  .option("--init", "database：在空的 PostgreSQL 库里装 omem 的表（基线），记下结构版本")
+  .option("--migrate", "database：把 PostgreSQL 库的表结构升级到这一版 omem 需要的版本")
   .option("--remove", "shell-gate：从启动文件里删掉 omem 写的那段")
   .action(async (component: string | undefined, o) => {
-    const app = open();
-    const { saveConfig } = await import("./core/config.ts");
+    const { saveConfig, loadConfig } = await import("./core/config.ts");
     const setup = await import("./setup.ts");
     if (component === "database") {
-      try {
-        const ready = await setup.setupDatabaseSection(app.config, app.home, { ...o, app });
-        if (!o.check || o.installDriver || o.backend) saveConfig(app.config, app.home);
-        if (o.check && !ready) process.exitCode = 1;
-      }
-      finally { app.db.close(); }
+      // Without opening the service's database: it may be the PostgreSQL database this sets up.
+      const dir = home(), config = loadConfig(dir);
+      const ready = await setup.setupDatabaseSection(config, dir, o);
+      if (!o.check || o.installDriver || o.backend) saveConfig(config, dir);
+      if (o.check && !ready) process.exitCode = 1;
       return;
     }
+    const app = open();
     if (!component) {
       try {
         await setup.setupInteractive(app);

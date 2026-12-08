@@ -1,5 +1,5 @@
 import type { App } from "../core/app.ts";
-import { all, one, run, sqliteFunction, stmt, withinTx } from "../core/db.ts";
+import { all, dbBackend, one, run, sqliteFunction, stmt, withinTx } from "../core/db.ts";
 import { json, newId, now, truncate, zonedParts, zoneMidnight } from "../core/util.ts";
 import { relatedIds } from "../core/spaces.ts";
 import { scopeFor } from "../core/users.ts";
@@ -60,7 +60,9 @@ export function missCandidates(app: App, opts: { at?: string; limit?: number; sp
   const used = one<{ n: number }>(app.db, "select count(*) n from distill_leads where kind='miss' and created_at>=?", missDayStart(app, at))!.n;
   const limit = Math.max(0, Math.min(opts.limit ?? 60, 60 - used));
   if (!limit) return [];
-  sqliteFunction(app.db, "miss_knowledge_query", { deterministic: true }, value => knowledgeQuery(String(value)) ? 1 : 0);
+  // PostgreSQL has the same test as omem_compat.miss_knowledge_query (compat.sql; test/sql-pg-check.test.ts
+  // compares the two), which the translation layer calls instead.
+  if (dbBackend(app.db) === "sqlite") sqliteFunction(app.db, "miss_knowledge_query", { deterministic: true }, value => knowledgeQuery(String(value)) ? 1 : 0);
   const rows = stmt(app.db, `with
     recent as materialized (select s.*, r.space_id from search_log s indexed by search_log_at join runs r on r.id=s.run_id
       join spaces p on p.id=r.space_id where s.at>=:recent and s.at<:at and s.purpose='answer'

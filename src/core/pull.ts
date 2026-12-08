@@ -16,7 +16,7 @@ import { reindexSource } from "../sources/store.ts";
 import { refTables } from "../sources/duplicates.ts";
 import { syncWiki } from "../wiki/store.ts";
 import { App } from "./app.ts";
-import { all, one, openDb, run, tx, sqliteRun, sqliteExec } from "./db.ts";
+import { all, one, openDb, run, tx, sqliteRun, sqliteExec, requireSqlite } from "./db.ts";
 import { commitLibrary, git } from "./git.ts";
 import { listSpaces } from "./spaces.ts";
 import { columns, pauseImportedLongTasks, prepareData, pullTables, rewriteLibrary, type Row } from "./pull-data.ts";
@@ -244,7 +244,10 @@ function narrow(fetched: Fetched) {
  */
 export const knownBySyncKey = (table: string) => ` and (x.sync_key = '' or not exists(select 1 from main.${table} k where k.sync_key = x.sync_key and k.sync_key != ''))`;
 
+/** Pulling packs and merges SQLite files; a PostgreSQL deployment uses the database's own backups and replicas. */
+export const PULL_SQLITE_ONLY = "设备间拉取（按 SQLite 文件打包、合并）";
 export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun?: boolean; log?: (s: string) => void; preferRemote?: boolean } = {}): MergeReport {
+  requireSqlite(app.db, PULL_SQLITE_ONLY);
   const log = opts.log ?? (() => {});
   if (typeof fetched !== "string") narrow(fetched);
   const dir = typeof fetched === "string" ? fetched : fetched.dbDir;
