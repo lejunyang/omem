@@ -117,12 +117,13 @@ export function installGateBridge() {
     if (!state.active || (matchesAnyHost(state.sites, value.url) && !needsBridgeJudge(value.method, value.url, state.watch))) {
       submitGateForm(form, value, submitter, HTMLFormElement.prototype.submit); return;
     }
-    if (value.file || (value.target && value.target !== "_self")) {
+    // 带文件的表单照样等审批：文件留在输入框里，批准后原生提交；判定看到的是字段加文件摘要（名字、大小、类型）。
+    if (value.target && value.target !== "_self") {
       void chrome.runtime.sendMessage({ type: "omem-bridge:unsupported", reason: "form" });
-      throw new Error("需要开启 CDP 增强：文件或跨标签页表单无法安全等待审批");
+      throw new Error("需要开启 CDP 增强：提交到别的窗口的表单无法安全等待审批");
     }
     const { epoch, documentId, expiresAt } = state;
-    const raw = JSON.stringify({ id: requestId(), epoch, method: value.method, url: value.url, body: redactBody(value.fields.slice(0, 65536)), bodyTruncated: value.fields.length > 65536, contentType: value.contentType });
+    const raw = JSON.stringify({ id: requestId(), epoch, method: value.method, url: value.url, body: redactBody(value.fields.slice(0, 65536)), bodyTruncated: value.file || value.fields.length > 65536, contentType: value.contentType });
     const response = await chrome.runtime.sendMessage({ type: "omem-bridge:judge", raw });
     if (!response?.ok) throw new Error(response?.error ?? "请求未获批准");
     if (!state.active || state.epoch !== epoch || state.documentId !== documentId || Date.now() >= expiresAt || JSON.stringify(gateForm(form, submitter)) !== JSON.stringify(value)) throw new Error("审批期间表单或任务已变化，请重新提交");

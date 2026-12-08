@@ -334,3 +334,9 @@ pnpm 11 要求任务状态的父目录为真实目录，因此工作区根 `node
 - **单元**：`bridge-network-guard.test.ts`（规则形状）、`task-sites.test.ts`、`bridge-gate.test.ts`（off-list 写 / beacon / ping 只记录，main_frame 转提问，`sitesChanged` 重装和重开，名单内被挡仍停）、`bridge-client.test.ts`（名单只增不停任务、缩小仍停、answerSite）、`bridge-view.test.ts`、`actuator-replay.test.ts`。
 - **截图**：`scripts/shots-act.mjs` 加 `side-act-{320,400}-site`，浅色深色溢出检查通过。
 - **没验的**：真实站点上第三方脚本很多的页面；跨域 iframe 里的名单外写（DNR 兜底挡住，记录类型为 sub_frame 内的请求类型）。
+
+## 页面发起的上传（2026-12-09）
+
+- **e2e**：`e2e/bridge-xhr.e2e.test.ts` 的 upload：XHR 用 FormData 带一个文件（补发的 upload 事件依次是 loadstart、progress、load、loadend，progress 的 loaded 等于 total）、fetch FormData、带文件的原生表单 `requestSubmit`，三种都经判定后发出，服务端收到文件内容，判定拿到的正文只有“[文件 a.txt · 5 字节 · text/plain]”且 `bodyTruncated`。“XHR 无法保留的语义”用例去掉了 upload。
+- **单元**：`upload-summary.test.ts`（摘要、`gateBody`、总量估算）、`upload-source.test.ts`（地址只认 `/api/browser/bridge/files/`、令牌、大小核对、取过 / 过期）；omem `test/browser-files.test.ts`（一次性、绑定浏览器、过期、上限、路由鉴权）。
+- **没验的**：执行器的上传步骤（另一批）接上之后的整条链路；大文件（接近 20 MB）经 poll 外的下载在真实网络上的耗时。
