@@ -1,4 +1,5 @@
 import { telemetryRunEvent } from "../plugins/telemetry-runs.ts";
+import { redactRecordedJwts } from "../remote/redact.ts";
 import { cancelBrowserRun } from "../remote/browser-bridge.ts";
 import { noteRunEvent } from "./run-trouble.ts";
 import { noteCommandGateEvent } from "./command-gate-watch.ts";
@@ -375,6 +376,13 @@ function flushText(app: App, runId: string, stream?: string) {
 
 /** Streaming text is coalesced so a long answer is a handful of rows, not thousands. */
 export function addRunEvent(app: App, runId: string, type: string, data: unknown) {
+  if (type === "status" || type.startsWith("tool")) {
+    const raw = JSON.stringify(data);
+    if (raw?.includes("eyJ")) {
+      const safe = redactRecordedJwts(raw);
+      if (safe !== raw) data = JSON.parse(safe);
+    }
+  }
   telemetryRunEvent(app, runId, type, data);
   if (type === "text" || type === "thought") {
     const { text, ...tags } = data as { text: string } & Record<string, unknown>;

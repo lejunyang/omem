@@ -86,7 +86,9 @@ describe("the sandbox environment", () => {
   );
   it("keeps command login variables out of a member Agent even when set by its profile", () => {
     const run = { OMEM_COMMAND_GATE: "/data/bin/sandbox/bin/guarded", OMEM_TOKEN: "turn", NPM_TOKEN: "fixture" };
-    const env = sandboxEnv({}, run, { home: "/account", env: { GH_TOKEN: "fixture", OPENAI_API_KEY: "model" } }, [], "/usr/bin");
+    const env = sandboxEnv({ SAMPLE_SERVICE_JWT: "host" }, run, { home: "/account", env: { GH_TOKEN: "fixture", SAMPLE_USER_JWT: "member", OPENAI_API_KEY: "model" } }, [], "/usr/bin");
+    expect(env).not.toHaveProperty("SAMPLE_SERVICE_JWT");
+    expect(env).not.toHaveProperty("SAMPLE_USER_JWT");
     expect(env).not.toHaveProperty("NPM_TOKEN");
     expect(env).not.toHaveProperty("GH_TOKEN");
     expect(env).toMatchObject({ OMEM_TOKEN: "turn", OPENAI_API_KEY: "model" });
