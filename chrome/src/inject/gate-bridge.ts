@@ -68,17 +68,22 @@ export function installGateBridge() {
   });
   document.addEventListener("omem:hook-ready", () => { push(); });
   document.addEventListener("omem:gate-unsupported", event => {
-    const reason = (event as CustomEvent).detail;
-    if (state.active && ["form", "beacon", "sync-xhr"].includes(reason)) void chrome.runtime.sendMessage({ type: "omem-bridge:unsupported", reason });
+    const detail = (event as CustomEvent).detail;
+    // 旧形状是原因字符串；beacon 带上目标地址时是 {reason,url} 的 JSON。都是页面可见的材料，只拣这两个字段。
+    let reason: unknown = detail; let url: string | undefined;
+    if (typeof detail === "string" && detail.startsWith("{") && detail.length < 4096) {
+      try { const v = JSON.parse(detail); reason = v.reason; if (typeof v.url === "string") url = v.url.slice(0, 2048); } catch { return; }
+    }
+    if (state.active && typeof reason === "string" && ["form", "beacon", "sync-xhr"].includes(reason)) void chrome.runtime.sendMessage({ type: "omem-bridge:unsupported", reason, ...(url && { url }) });
   });
   document.addEventListener(GATE_REQUEST, event => {
     const raw = (event as CustomEvent).detail;
     const request = parseGateRequest(raw);
     if (!request) return;
-    const respond = (ok: boolean, error?: string) => document.dispatchEvent(new CustomEvent(GATE_REPLY, { detail: JSON.stringify({ id: request.id, ok, error }) }));
+    const respond = (ok: boolean, error?: string, quiet = false) => document.dispatchEvent(new CustomEvent(GATE_REPLY, { detail: JSON.stringify({ id: request.id, ok, error, ...(quiet && { quiet }) }) }));
     if (!state.active || request.epoch !== state.epoch) { respond(false, "任务已结束，请求未发送"); return; }
     // URL 在扩展内保留用于关联原生网络，离开扩展前由后台遮盖；正文在隔离桥就移除密钥。
-    void chrome.runtime.sendMessage({ type: "omem-bridge:judge", raw: JSON.stringify({ ...request, body: redactBody(request.body), redactedBodyPaths: redactedBodyPaths(redactBody(request.body), request.body) }), completion: true }).then(response => respond(response?.ok === true, response?.error), error => respond(false, String(error)));
+    void chrome.runtime.sendMessage({ type: "omem-bridge:judge", raw: JSON.stringify({ ...request, body: redactBody(request.body), redactedBodyPaths: redactedBodyPaths(redactBody(request.body), request.body) }), completion: true }).then(response => respond(response?.ok === true, response?.error, response?.quiet === true), error => respond(false, String(error)));
   });
   function failure(error: unknown) {
     if (state.active) void chrome.runtime.sendMessage({ type: "omem-bridge:request-failed",

@@ -15,7 +15,7 @@ export function createHookGate(mode: "bridge" | "observer" = "bridge") {
   const diagnostic = createHandshakeDiagnostic();
   const permits = new Set<{ epoch: string; revoke(): void }>();
   const readyWaiters = new Set<(error?: unknown) => void>();
-  const pending = new Map<string, { epoch: string; done(ok: boolean, error?: string): void }>();
+  const pending = new Map<string, { epoch: string; done(ok: boolean, error?: string, quiet?: boolean): void }>();
   // 离开的文档可能进 BFCache；恢复旧页面也不能继续使用离开前尚未发送的许可。
   window.addEventListener("pagehide", () => {
     state = { ...state, active: false, documentId: undefined };
@@ -43,7 +43,7 @@ export function createHookGate(mode: "bridge" | "observer" = "bridge") {
     if (typeof raw !== "string" || raw.length > 4000) return;
     try {
       const v = JSON.parse(raw);
-      if (typeof v.id === "string" && typeof v.ok === "boolean") pending.get(v.id)?.done(v.ok, typeof v.error === "string" ? v.error : undefined);
+      if (typeof v.id === "string" && typeof v.ok === "boolean") pending.get(v.id)?.done(v.ok, typeof v.error === "string" ? v.error : undefined, v.quiet === true);
     } catch { /* 回复也是页面可见的 JSON，不执行其中的内容。 */ }
   };
   document.addEventListener(GATE_REPLY, reply);
@@ -79,7 +79,9 @@ export function createHookGate(mode: "bridge" | "observer" = "bridge") {
     } };
   }
   function needed(method: string, url: string) {
-    return active() && (!matchesAnyHost(state.sites, url) || needsBridgeJudge(method, url, state.watch));
+    // 名单外的 GET / HEAD（第三方接口、CDN 上的数据）照常发：页面本来就会去取，助手只会点和填、不能让页面发任意请求；
+    // 以前这里把名单外的读也送去判定，判定一拒绝就把整个任务停了。名单外的写仍送去判定，由后台拒掉、记一笔、不停任务。
+    return active() && needsBridgeJudge(method, url, state.watch);
   }
   function before(request: BridgeRequest, signal?: AbortSignal | null): Promise<GatePermit> | undefined {
     if (!needed(request.method, request.url)) return;
@@ -121,10 +123,11 @@ export function createHookGate(mode: "bridge" | "observer" = "bridge") {
       },
     };
     return new Promise((resolve, reject) => {
-      const done = (ok: boolean, error?: string) => {
+      const done = (ok: boolean, error?: string, quiet = false) => {
         clearTimeout(timer); pending.delete(id); signal?.removeEventListener("abort", stop);
         try {
-          if (!ok) throw new Error(error ?? "写请求已停止，未发送");
+          // quiet：后台拒掉了这一笔但不算任务失败（名单外的写），页面照常收到失败，只是不再报回去把任务停掉。
+          if (!ok) throw Object.assign(new Error(error ?? "写请求已停止，未发送"), quiet ? { omemQuiet: true } : {});
           permit.assert(); resolve(permit);
         } catch (error) { permit.release(error); reject(error); }
       };
@@ -141,11 +144,13 @@ export function createHookGate(mode: "bridge" | "observer" = "bridge") {
     document.dispatchEvent(new CustomEvent(GATE_OBSERVED, { detail: JSON.stringify({ method, url, status, at }) }));
   }
   function failure(error: unknown) {
-    if (!state.active) return;
+    if (!state.active || (error as { omemQuiet?: boolean } | null)?.omemQuiet) return;
     document.dispatchEvent(new CustomEvent(GATE_FAILURE, { detail: JSON.stringify({ epoch: state.epoch,
       error: `写请求失败，请求未完成：${error instanceof Error ? error.message : String(error)}`.slice(0, 2000) }) }));
   }
-  const unsupported = (reason: "form" | "beacon" | "sync-xhr") => document.dispatchEvent(new CustomEvent("omem:gate-unsupported", { detail: reason }));
+  /** url 只给 beacon：后台记进结果的 blocked，说清被挡的是发往哪里的上报。 */
+  const unsupported = (reason: "form" | "beacon" | "sync-xhr", url?: string) =>
+    document.dispatchEvent(new CustomEvent("omem:gate-unsupported", { detail: url === undefined ? reason : JSON.stringify({ reason, url: url.slice(0, 2048) }) }));
   return { active, initialized, requireBridge, ready, scope, needed, before, observed, unsupported, failure };
 }
 
@@ -188,7 +193,7 @@ export function patchDirectSubmit(gate: HookGate) {
   // beacon 无法挂起等待，任务内明确失败；本人手动使用时完全走原生。
   const beacon = navigator.sendBeacon.bind(navigator);
   navigator.sendBeacon = (url, data) => {
-    if (gate.active()) { gate.unsupported("beacon"); return false; }
+    if (gate.active()) { gate.unsupported("beacon", String(url)); return false; }
     return beacon(url, data);
   };
 }

@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：助手操作浏览器时，名单外的站点先问本人，第三方请求不再停任务
+
+- **起因**：本人反馈点一下按钮、页面去别的域名加载个脚本，任务就停了；名单外的站点直接失败，不给加名单的机会。查下来是三处：DNR 对名单外主机的所有资源类型都 BLOCK，`onErrorOccurred` 见到被挡就设 `lease.error`；页面钩子把名单外的读请求也送去判定，判定一拒就停；beacon 被当成“需要 CDP”停任务。
+- **网络闸**（`chrome/src/background/bridge-network-guard.ts`）：只挡名单外的 `main_frame` 和写方法；名单外的 GET / HEAD 子资源放行。启动保护不变。
+- **请求闸**（`bridge-gate.ts`、`inject/hook-gate.ts`、`inject/gate-bridge.ts`）：钩子只把写方法送判定；名单外的写由判定拒掉（`OffListWrite`，回复带 `quiet`，钩子不报回失败），和 beacon、被 DNR 挡下的名单外写一起记进结果的 `blocked`（`gate.blocked(taskId)`，最多 50 条，地址遮盖），不停任务；名单内被挡（启动保护）照旧停。
+- **名单外站点**（`actuator-service.ts` 的 `allow` / `waitSite`、`task-sites.ts`、`bridge-client.ts` 的 `answerSite` 和 `grewOnly`、`bridge-service.ts` 的 `omem-bridge:site`）：任务进 `phase: "site"` 等本人回答；once 记任务级临时名单，always 写进 `omem.assistant.sites`，deny 以 `reason: "site"` 失败；名单只增不减时重新登记但不停任务；放行后 `sitesChanged` 重装 DNR、重开被挡的跳转；等待时间加回单步时限。
+- **界面**：侧边栏「操作」页的暖色卡（`ActPanel.vue` 的 `act-site`）、横幅和导航计数（`shared/bridge-view.ts`）、页面顶部胶囊的 site 状态和「去侧边栏」（`inject/agent-capsule-view.ts`）。
+- **说明**：`skills/omem/references/browser.md` 写了 `site` 和 `blocked`；文档站 `site/features/chrome.md` 第 7 节补充说明。
+
 ## 2026-12-09：扩展的「盯住」改叫「观察」
 
 - **起因**：本人觉得“盯住”这个说法别扭。
