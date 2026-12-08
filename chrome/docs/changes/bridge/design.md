@@ -175,7 +175,7 @@ type UploadFileSource = (
 
 任务期间，独立的 MAIN world 文件选择框模块包装 `HTMLInputElement.prototype.click` 和 `showPicker`，记录 type=file 的输入框并保留引用。触发步骤仍算动作成功，结果带 `fileChooser: { id, multiple, accept }`，同时说明“页面想打开文件选择框，用 upload 步骤交文件”。这个结果表示需要后续 upload，不表示文件已交给页面。
 
-未挂进 DOM 的 input 在 MAIN world 组装文件，文件内容经扩展既有页面通道传入。网页可见这条通道，传入的文件就是用户指定交给该页面的内容。文件选择框记录只供当前任务续用；任务卡如何展示 fileChooser 由界面接线处理。
+未挂进 DOM 的 input 在 MAIN world 组装文件，文件内容经扩展既有页面通道传入。网页可见这条通道，传入的文件就是用户指定交给该页面的内容。sandbox 未开 allow-scripts 时，MAIN world 的 null 回包表示没有选择框，隔离世界里的点击、填写与定位 upload 照常执行。无定位 upload 扫描容忍单帧注入失败，继续用其他文档已捕获的选择框；目标确需 MAIN world 交文件而脚本被禁用时说明原因。文件选择框记录只供当前任务续用；任务卡如何展示 fileChooser 由界面接线处理。
 
 上传验收用假的 UploadFileSource，核对页面通过 FileReader 读到文件名、大小和前几个字节。主干已提供 `background/upload-source.ts` 和 FormData / XHR upload 的请求发送；`background.ts` 的执行器创建处仍需传入文件来源。文件到达页面与服务器收到上传是两个验收点，完整文件来源链路仍需联验。
 
