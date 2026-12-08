@@ -28,6 +28,7 @@ const list = vi.fn();
 beforeEach(() => {
   vi.useFakeTimers();
   app = testApp();
+  countWrites(app.db);
   counts.git = 0;
   counts.cards = 0;
   reply.mockReset().mockResolvedValue({ code: 0, data: { message_id: "om_card" } });
@@ -37,7 +38,26 @@ beforeEach(() => {
 });
 afterEach(() => { dispose?.(); dispose = undefined; vi.clearAllTimers(); vi.useRealTimers(); setLarkClient(null); app.db.close(); });
 
-const changes = () => (app.db.prepare("select total_changes() n").get() as { n: number }).n;
+/**
+ * Rows written since the app opened, on either backend: every statement the app runs is prepared on
+ * app.db, so its writes are counted there (SQLite's total_changes() has no PostgreSQL counterpart).
+ * exec counts each call that is not transaction control.
+ */
+let written = 0;
+function countWrites(db: typeof app.db) {
+  written = 0;
+  const prepare = db.prepare.bind(db), exec = db.exec.bind(db);
+  db.prepare = ((sql: string) => {
+    const statement = prepare(sql);
+    return new Proxy(statement, { get(target, key) {
+      const value = Reflect.get(target, key);
+      if (key === "run") return (...params: unknown[]) => { const result = (value as (...p: unknown[]) => { changes: number | bigint }).apply(target, params); written += Number(result.changes); return result; };
+      return typeof value === "function" ? value.bind(target) : value;
+    } });
+  }) as typeof db.prepare;
+  db.exec = ((sql: string) => { if (!/^\s*(begin|commit|rollback|savepoint|release|end)\b/i.test(sql)) written++; return exec(sql); }) as typeof db.exec;
+}
+const changes = () => written;
 
 /** One delegation; `lark` gives it a progress card in a Feishu topic, else it was asked on the web page. */
 function chain(i: number, opts: { lark: boolean; taskWork?: boolean }) {
