@@ -48,7 +48,7 @@ const expectedSql: Record<string, string> = {
   "miss_knowledge_query": "select omem_compat.miss_knowledge_query(label) as \"miss_knowledge_query(label)\" from things",
   "parameters": "select $1 as \"?\"",
   "insert-ignore": "insert   into things(id) values ($1) on conflict do nothing",
-  "insert-replace": "insert   into things(id,label) values ($1,$2) on conflict (\"id\") do update set \"label\"=excluded.\"label\",\"count\"=default",
+  "insert-replace": "insert /* omem:replace */   into things(id,label) values ($1,$2) on conflict (\"id\") do update set \"label\"=excluded.\"label\",\"count\"=excluded.\"count\",\"rowid\"=excluded.\"rowid\"",
   "on-conflict": "insert into things(id) values ($1) on conflict(id) do nothing",
   "conflict-qualify": "insert into things(id,count) values ($1,1) on conflict(id) do update set count=things.\"count\"+1",
   "is-value": "select label is distinct from  'a' as \"label is not 'a'\" from things",
@@ -150,10 +150,12 @@ describe("词法 SQL 方言", () => {
   it("IS 参数比较使用 NULL 安全等价操作", () => {
     expect(translate("select a is ?, b is not :v, c is null", "postgres").sql).toBe('select a is not distinct from $1 as "a is ?", b is distinct from  $2 as "b is not :v", c is null as "c is null"');
   });
-  it("REPLACE 的省略列重置默认值；键不确定时返回原因", () => {
-    expect(translate(examples["insert-replace"], "postgres", { tables }).sql).toContain('"count"=default');
+  it("REPLACE 的省略列取默认值（EXCLUDED 带着默认值和新抽的 rowid）；目标表未知时返回原因；两个冲突键时自己删冲突行", () => {
+    expect(translate(examples["insert-replace"], "postgres", { tables }).sql).toContain('"count"=excluded."count","rowid"=excluded."rowid"');
     expect(translate(examples["insert-replace"], "postgres").unsupported[0].code).toBe("replace-key");
-    expect(translate(examples["insert-replace"], "postgres", { tables: [{ ...tables[0], uniqueKeys: [["label"]] }] }).unsupported[0].code).toBe("replace-key");
+    const twoKeys = translate(examples["insert-replace"], "postgres", { tables: [{ ...tables[0], uniqueKeys: [["label"]] }] });
+    expect(twoKeys.unsupported).toEqual([]); expect(twoKeys.sql).toMatch(/^with "__omem_replace_rows"\("id","label"\) as \(values \(cast\(\$1 as bigint\),cast\(\$2 as text\)\)\)/);
+    expect(translate("insert or replace into things(label) values (?)", "postgres", { tables: [{ ...tables[0], uniqueKeys: [["label"]] }] }).unsupported[0].code).toBe("replace-key");
   });
   it("REPLACE 拒绝条件与表达式唯一键，避免只处理主键冲突", () => {
     for (const index of [{ unique: 1, partial: 1, columns: [{ name: "label" }] }, { unique: 1, partial: 0, columns: [{ name: null }] }]) {
