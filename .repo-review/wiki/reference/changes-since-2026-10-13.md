@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：选了 PostgreSQL 时服务真正用它；写契约收尾；真实 PG 测试能在 Windows 上跑
+
+- **服务入口**（`src/core/database.ts`、`app.ts`）：`config.json` 的 `database.backend = "postgres"`（或 `OMEM_DATABASE_BACKEND`）时 `App.open` 打开 PostgreSQL 门面，检索读进程、导入进程、附件引用线程各开自己的连接。驱动没装、连不上、空库、没有版本记录或版本不符时服务不启动、也不退回 SQLite，错误里写原因和要跑的命令。去掉了“PostgreSQL 还在开发，服务不会用它”和启动时的 `setup-sql-driver` 事故。
+- **初始化与升级**：`omem setup database --init` 只在空库上装 compat、基线、触发器和全文 DDL，写版本表 `omem_schema_version`；`--migrate` 按 `schema/postgres/migrations/<版本>.sql` 逐版执行，`scripts/upgrade.ts` 选了 PG 时自动跑；脚本由 `node scripts/sql-pg-migration.ts <版本>` 生成。守卫测试：`migrations` 超过 PG 基线版本而缺脚本时失败。现在基线等于 264，不需要脚本。
+- **单写者**：`tx` 的 immediate 在 PG 上 BEGIN 后取事务级 advisory 锁，deferred 不取；`lock_timeout` 不配时默认 5 秒，同 SQLite 的 busy_timeout。
+- **SQLite 专用的地方**：浏览器站点匹配两种后端都在应用层做；`miss_knowledge_query` 在 PG 上用 compat 里的同名函数；设备间拉取、`omem db`、占用扫描在 PG 上明确拒绝（`SqliteOnlyError`，HTTP 409）。去向表在 `docs/v2/postgres-driver.md`“服务入口”。
+- **写契约**（`src/core/sql-driver/metadata.ts`、`sql-dialect`）：显式写了行号后经 `omem_compat.advance_identity` 推进序列；REPLACE 按 SQLite 语义（只有一个冲突键、没有触发器和指向它的外键时保留 DO UPDATE，否则删冲突行再插入），`columns.json` 加 `triggers` 和 `referencedBy`；REPLACE 两个分支都记插入历史；`exec` 脚本里的 INSERT 也更新 `lastInsertRowid`。修了 `credential_run_grants` 的 REPLACE 在行已存在时 changes 为 0（`credential-confirm.ts` 会误判授权没写进去）。
+- **Windows 上的临时 PostgreSQL**（`scripts/sql-pg-check.ts` 的 `withPostgres`）：只听 127.0.0.1、随机端口和密码，复制一份模板集群加快启动，脱离进程树的看守进程在测试进程消失后停库删目录。`OMEM_PG_BIN` 要指向 PostgreSQL 真正的 bin 目录（osdk 的垫片 Node 起不了）。`installDriver` 不再对盘符根目录 mkdir。
+- **测试**：`db-entry-postgres`、`sql-pg-write-contracts`（新）；本机 Windows 上 61 个相关文件 775 过、30 跳过；`sql-pg-diff-write` 的“段前快照缺少应用同步表”在 Windows 上超时，改动前同样超时。
+
 ## 2026-12-09：长任务跟进不再被后端会话清理叫醒空转
 
 - **现象**：研究的编码早已停下（一个等本人发版，一个用完预算），跟进仍每 40–80 分钟醒一轮，每轮两三分钟、什么也不做，两天里两个跟进共醒了一百多轮。

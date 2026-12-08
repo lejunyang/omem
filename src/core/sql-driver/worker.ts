@@ -27,7 +27,7 @@ runAsWorker(async (...args) => {
     switch (request.method) {
       case "execute": response.result = await transport.execute(request.sql, request.values); break;
       case "describe": response.columns = await transport.describe(request.sql); break;
-      case "script": await transport.script(request.sql); break;
+      case "script": response.rows = await transport.script(request.sql); break;
       case "cursor-open": {
         const cursor = await transport.cursor(request.sql, request.values);
         response.cursor = ++nextCursor; cursors.set(nextCursor, cursor); response.columns = cursor.columns; break;

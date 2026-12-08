@@ -1,5 +1,5 @@
 import baseline from "../../../schema/postgres/columns.json" with { type: "json" };
-import type { TableShape, Translation } from "../sql-dialect/index.ts";
+import { REPLACE_MARKER, type TableShape, type Translation } from "../sql-dialect/index.ts";
 import { tokenize, isCode, word, identifier, type Token } from "../sql-dialect/lexer.ts";
 import type { OutputContract } from "./values.ts";
 
@@ -14,8 +14,15 @@ export interface StatementMetadata {
 /** Replaceable contract for the write-semantics branch and future translation metadata. */
 export type MetadataProvider = (original: string, translation: Translation, tables: TableShape[]) => StatementMetadata;
 export const baselineTables = baseline as unknown as TableShape[];
+const literal = (s: string) => `'${s.replaceAll("'", "''")}'`;
+/**
+ * Write contract one: the hidden RETURNING reports each row's rowid and whether this statement inserted it
+ * (xmax = 0 tells an upsert's insert from its update; both branches of a REPLACE are inserts in SQLite).
+ * Write contract two: when the statement writes the rowid column itself, the rowid passes through
+ * omem_compat.advance_identity, which moves the identity sequence past it before the next default is drawn.
+ */
 export const defaultMetadata: MetadataProvider = (_original, translation, tables) => {
-  const tokens = tokenize(translation.sql, "postgres").tokens.filter(isCode);
+  const all = tokenize(translation.sql, "postgres").tokens, tokens = all.filter(isCode);
   let depth = 0;
   for (let i = 0; i < tokens.length; i++) {
     if (tokens[i].text === "(") depth++;
@@ -23,11 +30,64 @@ export const defaultMetadata: MetadataProvider = (_original, translation, tables
     else if (depth === 0 && word(tokens[i]) === "insert" && word(tokens[i + 1]) === "into") {
       const target = tokens[i + 2];
       const table = tables.find(t => t.name.toLowerCase() === identifier(target).toLowerCase());
-      if (table?.rowid) return { write: { rowidExpression: quote(table.rowid), insertedExpression: tokens.some(t => word(t) === "conflict") ? "(xmax = 0)" : "true" } };
+      if (!table?.rowid) return {};
+      const replace = all.some(t => t.kind === "comment" && t.text === REPLACE_MARKER);
+      let explicit = table.columns.includes(table.rowid);
+      if (tokens[i + 3]?.text === "(") {
+        explicit = false;
+        for (let n = i + 4, d = 0; n < tokens.length; n++) {
+          if (tokens[n].text === "(") d++;
+          else if (tokens[n].text === ")") { if (!d--) break; }
+          else if (!d && ["identifier", "keyword", "quoted"].includes(tokens[n].kind) && identifier(tokens[n]) === table.rowid && [",", ")"].includes(tokens[n + 1]?.text) && ["(", ","].includes(tokens[n - 1]?.text)) explicit = true;
+        }
+      }
+      const rowid = quote(table.rowid);
+      return { write: {
+        rowidExpression: explicit ? `omem_compat.advance_identity(${literal(quote(table.name))},${literal(table.rowid)},${rowid})` : rowid,
+        insertedExpression: !replace && tokens.some(t => word(t) === "conflict") ? "(xmax = 0)" : "true",
+      } };
     }
   }
   return {};
 };
+/**
+ * exec() runs a whole script in one round trip. Each top-level INSERT into a table with a rowid becomes a CTE whose
+ * outer SELECT returns only the last rowid that statement inserted, so the connection's insert history follows the
+ * script in order, as sqlite3_last_insert_rowid does. Scripts with trigger bodies or dollar quoting are left as they are.
+ */
+export function scriptWithHistory(sql: string, translation: Translation, tables: TableShape[], metadata: MetadataProvider = defaultMetadata): string {
+  const tokens = tokenize(sql, "postgres").tokens, code = tokens.filter(isCode);
+  if (code.some((t, i) => t.text === "$" || word(t) === "create" && code.slice(i + 1, i + 4).some(n => word(n) === "trigger"))) return sql;
+  const statements: Array<[number, number]> = [];
+  let depth = 0, start = 0;
+  for (const t of code) {
+    if (t.text === "(") depth++; else if (t.text === ")") depth--;
+    else if (!depth && t.text === ";") { statements.push([start, t.start]); start = t.end; }
+  }
+  statements.push([start, sql.length]);
+  let out = "", cursor = 0;
+  for (const [from, to] of statements) {
+    const first = tokenize(sql.slice(from, to), "postgres").tokens.find(isCode);
+    if (!first) continue;
+    const text = sql.slice(from + first.start, to), statement: Translation = { ...translation, sql: text };
+    const found = metadata(text, statement, tables);
+    if (!found.write) continue;
+    out += sql.slice(cursor, from + first.start) + historyStatement(found.sql ?? text, found.write); cursor = to;
+  }
+  return out + sql.slice(cursor);
+}
+function historyStatement(sql: string, metadata: WriteMetadata): string {
+  const body = appendRowid(sql, metadata), tokens = tokenize(body, "postgres").tokens.filter(isCode);
+  const last = `select "__omem_rowid", true as "__omem_inserted" from (select "__omem_rowid", row_number() over () as "__omem_n" from "__omem_script_insert" where "__omem_inserted") as "__omem_script_last" order by "__omem_n" desc limit 1`;
+  if (word(tokens[0]) !== "with") return `with "__omem_script_insert" as (${body}) ${last}`;
+  // A data-modifying CTE must stay at the top level: append the INSERT to the statement's own WITH list.
+  let depth = 0;
+  for (const t of tokens) {
+    if (t.text === "(") depth++; else if (t.text === ")") depth--;
+    else if (!depth && word(t) === "insert") return `${body.slice(0, t.start).trimEnd()}, "__omem_script_insert" as (${body.slice(t.start)}) ${last}`;
+  }
+  return sql;
+}
 export function appendRowid(sql: string, metadata: WriteMetadata): string {
   const tokens = tokenize(sql, "postgres").tokens.filter(isCode);
   const last = tokens.at(-1)!;

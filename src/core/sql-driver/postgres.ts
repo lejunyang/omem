@@ -1,7 +1,7 @@
 import { driverRequire } from "./dependencies.ts";
 import { driverError, SqlDriverError } from "./errors.ts";
 import type { PostgresOptions } from "./config.ts";
-import type { Column, Cursor, Result, Transport, TxState, WireValue } from "./types.ts";
+import { HISTORY_COLUMNS, type Column, type Cursor, type Result, type Transport, type TxState, type WireValue } from "./types.ts";
 
 type Field = { name: string; dataTypeID: number; tableID: number; columnID: number };
 type PgResult = { fields: Field[]; rows: WireValue[][]; rowCount: number | null; command: string };
@@ -64,7 +64,11 @@ export async function openPostgres(dir: string, options: PostgresOptions): Promi
     },
     async script(sql) {
       check();
-      try { await client.query({ text: sql, rowMode: "array" }); }
+      try {
+        const output = await client.query({ text: sql, rowMode: "array" });
+        // Only the insert-history rows travel back; other script results are discarded as before.
+        return (Array.isArray(output) ? output : [output]).filter(r => r.fields?.length >= 2 && r.fields.at(-2)!.name === HISTORY_COLUMNS[0] && r.fields.at(-1)!.name === HISTORY_COLUMNS[1]).flatMap(r => r.rows);
+      }
       catch (error) { return failed(error); }
     },
     async cursor(sql, values) {

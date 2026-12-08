@@ -2,7 +2,7 @@ import { z } from "zod";
 import { lstatSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 
-/** Read before opening any database; PostgreSQL is an experimental selection only. */
+/** Read before opening any database: which backend the service uses and how to reach PostgreSQL. */
 export const databaseSchema = z.object({
   backend: z.enum(["sqlite", "postgres"]).default("sqlite"),
   postgres: z.object({
@@ -48,6 +48,8 @@ export function postgresOptions(config: DatabaseConfig, home: string, env: NodeJ
   if (env.OMEM_POSTGRES_URL) connection.connectionString = env.OMEM_POSTGRES_URL;
   if (connection.ssl && connection.connectionString && /[?&]ssl(?:mode|cert|key|rootcert)=/i.test(connection.connectionString))
     throw new Error("显式 TLS 配置不能与连接串的 TLS 参数混用");
+  // Like SQLite's busy_timeout (5 s): unless configured, a writer waits this long for row locks and the single-writer lock.
+  connection.lock_timeout ??= 5000;
   return { connection: { ...connection, ...(password !== undefined ? { password } : {}) }, deadlineMillis };
 }
 export function savePostgresPassword(home: string, password: string) {

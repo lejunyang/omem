@@ -43,6 +43,16 @@ export function inspectSchema(db: Db): CheckSchema {
       sqliteSql: row.sql ?? "", columnInfo, indexes, foreignKeys: sqliteAll<ForeignKey>(db, `pragma foreign_key_list(${quoteName(row.name)})`), checks: checks(row.sql ?? ""), virtual });
     for (const c of columnInfo) if (c.type.toLowerCase().includes("text") && ["'{}'", "'[]'"].includes(c.dflt_value ?? "")) jsonColumns.push({ table: row.name, column: c.name });
   }
+  // REPLACE's translation depends on the table's triggers and on foreign keys pointing at it.
+  for (const row of catalogue.filter(r => r.type === "trigger")) {
+    const table = tables.find(t => t.name === row.tbl_name), event = tokenize(row.sql ?? "").tokens.filter(isCode).map(t => word(t)).find(w => ["insert", "update", "delete"].includes(w));
+    if (table && event && !table.triggers?.includes(event)) (table.triggers ??= []).push(event);
+  }
+  for (const child of tables) for (const fk of child.foreignKeys) {
+    const parent = tables.find(t => t.name === fk.table);
+    if (parent && !parent.referencedBy?.some(r => r.table === child.name && r.onDelete === fk.on_delete.toLowerCase())) (parent.referencedBy ??= []).push({ table: child.name, onDelete: fk.on_delete.toLowerCase() });
+  }
+  for (const table of tables) table.triggers?.sort();
   const schema: CheckSchema = { tables, objects: [], jsonColumns, notes, triggers: catalogue.filter(r => r.type === "trigger").map(r => r.name),
     deferred: catalogue.filter(r => r.type === "trigger" || tables.some(t => t.virtual && t.name === r.name)).map(r => ({ name: r.name, table: r.tbl_name, sql: r.sql! })),
     version: sqliteOne<{ user_version: number }>(db, "pragma user_version")!.user_version };
@@ -153,9 +163,10 @@ export function generateBaseline(root: string): Record<string, string> {
   const deferred = JSON.stringify({ sqliteVersion: schema.version, objects: schema.deferred.map(o => ({ ...o, ...deferredPurpose(o.name, o.table), status: schema.triggers.includes(o.name) ? 'implemented' : 'deferred', ...(schema.triggers.includes(o.name) ? { postgres: 'triggers.sql' } : {}) })), rowids,
     unresolvedRowidReferences: mapped.filter(e => e.unresolved).map(({ entry: e }) => ({ file: e.file, line: e.line, sql: e.sql })) }, null, 2) + "\n";
   // One relation per line: adding a column changes one line, and the file stays a third of the indented size.
-  const columns = "[\n" + [...schema.tables, ...(schema.views ?? [])].map(({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes, columnInfo, checks, indexes }) => JSON.stringify({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes,
+  const columns = "[\n" + [...schema.tables, ...(schema.views ?? [])].map(({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes, columnInfo, checks, indexes, triggers, referencedBy }) => JSON.stringify({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes,
     ...(columnInfo ? { columnInfo: columnInfo.map(({name,notnull}) => ({name,notnull})), checks } : {}),
-    ...(indexes ? { indexes: indexes.map(({ unique, partial, columns, sql }) => ({ unique, partial, columns, ...(unique ? {sql} : {}) })) } : {}) })).join(",\n") + "\n]\n";
+    ...(indexes ? { indexes: indexes.map(({ unique, partial, columns, sql }) => ({ unique, partial, columns, ...(unique ? {sql} : {}) })) } : {}),
+    ...(triggers?.length ? { triggers } : {}), ...(referencedBy?.length ? { referencedBy } : {}) })).join(",\n") + "\n]\n";
   return { "baseline.sql": baseline, "triggers.sql": generateTriggers(root, schema), "compat.sql": "-- 由 node scripts/sql-pg-schema.ts 从翻译层兼容函数生成；不要手改。\n" + readFileSync(join(root, "src/core/sql-dialect/compat.sql"), "utf8"), "deferred.json": deferred, "columns.json": columns };
 }
 function deferredPurpose(name: string, table: string): { module: string; purpose: string } {

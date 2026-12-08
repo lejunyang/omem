@@ -8,6 +8,29 @@ language sql stable as $$
 $$;
 create function omem_compat.sync_key() returns text
 language sql volatile as $$ select replace(gen_random_uuid()::text,'-','') $$;
+-- Write contract two: SQLite's next rowid is above every stored one, but an
+-- explicit value does not move a PostgreSQL identity sequence. The driver
+-- passes explicitly written rowids through here (in RETURNING, per row). A
+-- small gap is closed with nextval, which only ever moves forward, so a
+-- concurrent allocation can never be handed out twice. A large jump uses
+-- setval under a lock shared by all jumps on that sequence; it could only move
+-- the sequence back if more values than the gap were drawn between the read
+-- and the setval, and the column's unique index would still refuse a repeat.
+create function omem_compat.advance_identity(table_arg text, column_arg text, value_arg bigint) returns bigint
+language plpgsql volatile as $$
+declare seq regclass := pg_get_serial_sequence(table_arg, column_arg)::regclass; last bigint;
+begin
+  if value_arg is null or seq is null then return value_arg; end if;
+  last := coalesce(pg_sequence_last_value(seq), 0);
+  if value_arg <= last then return value_arg; end if;
+  if value_arg - last <= 1024 then
+    while nextval(seq) < value_arg loop null; end loop;
+  else
+    perform pg_advisory_xact_lock(1869440365, hashtext(seq::text));
+    if value_arg > coalesce(pg_sequence_last_value(seq), 0) then perform setval(seq, value_arg, true); end if;
+  end if;
+  return value_arg;
+end $$;
 -- SQLite interprets offset-free ISO date/time text in UTC. A PostgreSQL cast
 -- otherwise uses the connection's TimeZone, including the initdb default.
 create function omem_compat.time_input(value_arg text) returns timestamptz

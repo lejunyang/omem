@@ -1187,7 +1187,7 @@
       }
     },
     "on conflict": {
-      "count": 244,
+      "count": 245,
       "files": {
         "src/agents/accounts.ts": 2,
         "src/agents/approval-ladder.ts": 2,
@@ -1206,7 +1206,7 @@
         "src/agents/machine-login.ts": 1,
         "src/agents/person-sessions.ts": 1,
         "src/agents/previews.ts": 1,
-        "src/agents/probe.ts": 1,
+        "src/agents/probe.ts": 2,
         "src/agents/profile-jobs.ts": 1,
         "src/agents/proposals.ts": 3,
         "src/agents/quota.ts": 2,
