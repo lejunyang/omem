@@ -25,11 +25,14 @@ const CODES: Record<SetupFault, string> = { "missing-tools": "setup-missing-tool
 export const NO_BACKEND_BAD = 3;
 const DAY = 86400_000;
 
+/** The separator of the fingerprint's parts: unit separator, which role and kind names never contain (a NUL cannot be stored in PostgreSQL text). */
+const FAULT_PART = "\u001f";
+
 /** Keep the fault and hand the error back, to throw. The same role, kind of run and reason are one fault. */
 export function runSetupFault(app: App, fault: SetupFault, message: string, at: { runId?: string | null; role: string; kind: string }): RunSetupError {
   const signature = message.replace(/\b[a-z]{1,4}0[0-9a-z]{12,}\b/g, "<id>").replace(/\d+/g, "#").slice(0, 200);
   recordIncident(app, { area: "run", code: CODES[fault], severity: "error", message, runId: at.runId ?? null,
-    fingerprint: `${at.role}\u0000${at.kind}\u0000${signature}`, detail: { role: at.role, kind: at.kind } });
+    fingerprint: `${at.role}${FAULT_PART}${at.kind}${FAULT_PART}${signature}`, detail: { role: at.role, kind: at.kind } });
   return new RunSetupError(fault, message);
 }
 
