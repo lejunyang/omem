@@ -28,7 +28,11 @@
 | `press_key`、`extract` | 按键用 `value`，可带 `locator`；提取用 `extract:{字段名:CSS选择器}`。 |
 | `scroll` | `value` 为 `up`、`down`、`top`、`bottom`，或 `"x,y"` 像素位移（可为负数，如 `"0,480"`）。可给 `locator` 或 `point` 指定滚动位置，均省略时滚动页面。 |
 | `drag` | 起点用 `locator` 或 `point`；`to` 必填，只选 `{locator}`、`{point:{x,y}}`、`{offset:{x,y}}` 中一种。offset 是相对起点的像素位移，可为负数。`mode` 可选 `auto`、`pointer`、`html5`。 |
-| `upload` | `files` 必填，1–10 项，每项 `{ref,name?}`；ref 是文件引用，长度 1–500 字符，name 可指定上传文件名。可给 `locator` 或 `point` 定位文件输入框，均省略时由扩展寻找。 |
+| `upload` | `files` 必填，1–10 项，每项 `{ref,name?}`；ref 是文件引用，长度 1–500 字符，name 可指定上传文件名。可给 `locator` 或 `point` 定位文件输入框，均省略时使用本任务最近一次的文件选择框。 |
+
+- **等待定位**：定位类步骤遇到 missing（尚未出现）或 disabled（不可操作），会在 `timeoutMs`（默认 15 秒）内每约 200 毫秒重新定位；ambiguous（多个匹配）立即停止并交回候选。
+- **文件选择框**：click 等步骤返回 `fileChooser: {id,multiple,accept}` 时，页面想打开文件选择框。下一步用不带 `locator` / `point` 的 `upload`，通过 `files` 把文件交给本任务最近一次的选择框。
+- **框架候选**：来自子框架的候选带 `frame`，值为遮盖后的框架地址；主框架候选省略此字段。
 
 `point` 只用于点击、悬停、双击、右键、滚动、拖拽和上传。`to`、`mode` 只用于拖拽，`files` 只用于上传。上传引用沿用本轮已有文件引用；不要把文件正文放入步骤。
 
