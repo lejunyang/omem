@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
+import { failWrites } from "./db-backends.ts";
 import { all, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId } from "../src/core/users.ts";
@@ -113,7 +114,7 @@ describe("recall search accounting", () => {
     const { app, ctx } = setup();
     const m = memory(app, "报销制度要留凭据");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    app.db.exec("create trigger fail_log before insert on search_log begin select raise(fail, 'fixture failure'); end");
+    failWrites(app.db, "search_log", "insert", "fixture failure");
     expect(await recall(ctx, { query: "报销制度" })).toContain(m.id);
     expect(warn).toHaveBeenCalled();
     expect(rows(app)).toEqual([]);

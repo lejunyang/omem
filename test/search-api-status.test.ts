@@ -1,7 +1,8 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, expect, it, vi } from "vitest";
-import { testApp } from "./helpers.ts";
+import { pgMode, testApp } from "./helpers.ts";
+import { postgresPlan } from "./db-backends.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { startServer } from "../src/server/http.ts";
@@ -96,11 +97,21 @@ it("向量状态统计已有分块和有效记忆，停用仍显示，计数走�
   const plans: string[]=[];
   const prepare=app.db.prepare.bind(app.db);
   vi.spyOn(app.db,"prepare").mockImplementation(sql => {
-    if(/count\(\*\).*from (chunks|memories)/i.test(sql)) plans.push(...prepare("explain query plan " + sql).all().map(r=>String(r.detail)));
+    // PostgreSQL: the statements themselves; they are planned below, outside this spy.
+    if(/count\(\*\).*from (chunks|memories)/i.test(sql) && !/^explain /.test(sql)) plans.push(...(pgMode ? [sql] : prepare("explain query plan " + sql).all().map(r=>String(r.detail))));
     return prepare(sql);
   });
   const state=(await server.inject("/api/search/providers")).json().embeddings;
   expect(state).toMatchObject({state:"off",embedded:{chunks:1,memories:1,total:2},pending:0});
+  if (pgMode) {
+    vi.mocked(app.db.prepare).mockRestore();
+    const indexes = ["chunks_vector_space", "memories_embedded"];
+    // No count reads a table whole; each of these partial indexes serves one of the counts.
+    const pg = plans.map(sql => postgresPlan(app.db, sql, [], indexes, { dropOthers: false })!).join("\n");
+    expect(pg, pg).not.toMatch(/Seq Scan on (chunks|memories)\b/);
+    for (const index of indexes) expect(plans.some(sql => postgresPlan(app.db, sql, [], [index])!.includes(index)), index).toBe(true);
+    return;
+  }
   expect(plans.filter(p=>/^SCAN (chunks|memories)\b/.test(p) && !p.includes("INDEX"))).toEqual([]);
   for(const index of ["chunks_vector_space","memories_embedded"]) expect(plans.some(p=>p.includes(index))).toBe(true);
 });

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createRun } from "../src/agents/runs.ts";
-import { all, one, run } from "../src/core/db.ts";
+import { all, one, run, type SqlParams } from "../src/core/db.ts";
 import { levelCandidates, levelEvidence, type LevelCandidate } from "../src/quality/levels.ts";
 import { levelOf, levelSql, reviewLevelAudit, reviewQueue, setAttention, setNodeLevel } from "../src/sources/attention.ts";
 import { upsertSource } from "../src/sources/store.ts";
@@ -8,7 +8,8 @@ import { catalog, ROW_SQL } from "../src/sources/catalog.ts";
 import { rmSync } from "node:fs";
 import { auditCandidates, flaggedPipelines, pickSamples, pipelineStats, updateFlags, verdictOf, type Candidate } from "../src/quality/audit.ts";
 import { writePage } from "../src/wiki/store.ts";
-import { testApp } from "./helpers.ts";
+import { pgMode, testApp } from "./helpers.ts";
+import { postgresPlan, usesIndex } from "./db-backends.ts";
 
 type TestApp = ReturnType<typeof testApp>;
 const apps: TestApp[] = [];
@@ -271,6 +272,7 @@ it("bounds a nightly pass over 100k sources, sharing one catalog across four fol
   let documentRows = 0;
   let titleRows = 0;
   let titleIds = 0;
+  let titleQuery: [string, SqlParams] | undefined;
   const queries = vi.spyOn(app.db, 'prepare').mockImplementation((sql) => {
     const stmt = prepare(sql);
     const documents = sql.includes('from sources s left join runs');
@@ -283,9 +285,13 @@ it("bounds a nightly pass over 100k sources, sharing one catalog across four fol
         else {
           titleRows += rows.length;
           titleIds += JSON.parse(String(params[0])).length;
-          const plan = prepare('explain query plan ' + sql).all(...params).map((r) => String(r.detail));
-          expect(plan.some((detail) => detail.includes('sqlite_autoindex_sources_1 (id=?)'))).toBe(true);
-          expect(plan.some((detail) => detail.includes('sources_space'))).toBe(false);
+          // PostgreSQL: the statement is planned after the pass, outside this spy.
+          if (pgMode) titleQuery = [sql, params];
+          else {
+            const plan = prepare('explain query plan ' + sql).all(...params).map((r) => String(r.detail));
+            expect(plan.some((detail) => detail.includes('sqlite_autoindex_sources_1 (id=?)'))).toBe(true);
+            expect(plan.some((detail) => detail.includes('sources_space'))).toBe(false);
+          }
         }
         return rows;
       });
@@ -306,6 +312,11 @@ it("bounds a nightly pass over 100k sources, sharing one catalog across four fol
   expect(documentRows).toBe(2);
   expect(titleRows).toBe(15);
   expect(titleIds).toBe(15);
+  if (titleQuery) {
+    const pg = postgresPlan(app.db, titleQuery[0], titleQuery[1], ['sources_pkey'])!;
+    expect(usesIndex(pg, 'sources_pkey'), pg).toBe(true);
+    expect(pg).not.toContain('sources_space');
+  }
   expect(queries.mock.calls.filter(([sql]) => sql.startsWith(ROW_SQL))).toHaveLength(1);
   expect(evidence.split("\n").filter((s) => s.startsWith("- "))).toHaveLength(15);
   expect(finished - start).toBeLessThan(10000);

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import { testApp } from "./helpers.ts";
+import { queryPlan } from "./db-backends.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { routeSituation, listSituations } from "../src/situations/instances.ts";
@@ -94,8 +95,8 @@ describe("影子回复和按单记录", () => {
     registerSituationRoutes(server, app, () => user);
     expect((await server.inject({ url: `/api/situations/${c.id}/marks` })).json()).toHaveLength(4);
     expect((await server.inject({ url: `/api/situations/${c.id}/marks?from=2999-01-01T00:00:00.000Z` })).json()).toHaveLength(0);
-    const plan = all<{ detail: string }>(app.db, "explain query plan select seq from situation_marks where context_id=? and at>=? order by at desc,seq desc limit 1000", c.id, "2000-01-01");
-    expect(plan.map(p => p.detail).join(" ")).toContain("situation_marks_context_at");
+    const plan = queryPlan(app.db, "select seq from situation_marks where context_id=? and at>=? order by at desc,seq desc limit 1000", [c.id, "2000-01-01"], ["situation_marks_context_at"]);
+    if (plan.sqlite !== null) expect(plan.sqlite).toContain("situation_marks_context_at");
     user = "member";
     expect((await server.inject({ url: `/api/situations/${c.id}/marks` })).statusCode).toBe(403);
     for (let n = 0; n < 1005; n++) recordSituationMark(app, i, "business", { belongs: true }, ctx.runId);

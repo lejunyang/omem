@@ -2,13 +2,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { rmSync } from "node:fs";
 import { askModel } from "../src/agents/oneshot.ts";
 import { reportDone, rungOf, setRung } from "../src/agents/approval-ladder.ts";
-import { all, one, run } from "../src/core/db.ts";
+import { one, run } from "../src/core/db.ts";
 import { labelOutcomes, outcomeBreakdown, outcomeLine, outcomeStats } from "../src/core/notify-outcome.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { triageMaterial } from "../src/mentions/triage.ts";
 import type { MentionChannel } from "../src/mentions/channel.ts";
 import { testApp } from "./helpers.ts";
+import { queryPlan } from "./db-backends.ts";
 import { listNotifications, setNotificationCard } from "../src/core/notify.ts";
 import { handleNegativeNotification } from "../src/core/notify-reactions.ts";
 import { listIgnoreRules } from "../src/core/notify-lessons.ts";
@@ -160,8 +161,9 @@ it("large-table evidence lookups use indexes", () => {
     ["select 1 from item_events where item_id = ? and actor = 'user' and at >= ? and at <= ? limit 1", ["i", "", "z"]],
     ["select id, at, read_at, context from notifications indexed by notifications_outcome_pending where outcome is null and at < ? and user_id = 'owner' and coalesce(json_extract(context, '$.urgency'), '') != 'silent' and json_extract(context, '$.replacedBy') is null and json_extract(context, '$.bundle') is null order by at limit ?", [old(), 300]],
   ] as const) {
-    const plan = all<{ detail: string }>(app.db, `explain query plan ${sql}`, ...params).map((r) => r.detail).join("\n");
-    expect(plan).toMatch(/SEARCH .*USING .*INDEX/); expect(plan).not.toMatch(/SCAN (sources|lark_messages|item_events|notifications)\b/);
+    const plan = queryPlan(app.db, sql, [...params]);
+    if (plan.sqlite !== null) { expect(plan.sqlite).toMatch(/SEARCH .*USING .*INDEX/); expect(plan.sqlite).not.toMatch(/SCAN (sources|lark_messages|item_events|notifications)\b/); }
+    else { expect(plan.postgres, sql).toMatch(/Index Cond: /); expect(plan.postgres, sql).not.toMatch(/Seq Scan on (sources|lark_messages|item_events|notifications)\b/); }
   }
 });
 

@@ -6,7 +6,8 @@ import { expect, it, vi } from "vitest";
 import { migrations, openDb } from "../src/core/db.ts";
 import { askCandidates } from "../src/search/asks-backfill.ts";
 import { writePage } from "../src/wiki/store.ts";
-import { testApp } from "./helpers.ts";
+import { pgMode, testApp } from "./helpers.ts";
+import { postgresPlan, sqlitePlan, usesIndex } from "./db-backends.ts";
 
 it("preserves the backlinks index without reading links in scoped or unscoped backfill queries", () => {
   const home = mkdtempSync(join(tmpdir(), "omem-backlinks-index-"));
@@ -14,15 +15,19 @@ it("preserves the backlinks index without reading links in scoped or unscoped ba
   // Stop at this migration's predecessor even after later migrations are appended.
   const version = migrations.findIndex(sql => sql.includes("create index page_links_to "));
   expect(version).toBeGreaterThan(0);
-  const old = new DatabaseSync(path);
-  try {
-    for (const migration of migrations.slice(0, version)) old.exec(migration);
-    old.exec(`pragma user_version=${version}`);
-    old.exec(`insert into page_links(from_id,to_id) values
-      ('personal/a','personal/target'), ('personal/b','personal/target'), ('personal/a','personal/other')`);
-    const plan = old.prepare("explain query plan select count(*) from page_links where to_id=?").all("personal/target");
-    expect(plan.some(row => String(row.detail).includes("SCAN page_links"))).toBe(true);
-  } finally { old.close(); }
+  // SQLite: a library from before the index. PostgreSQL installs the baseline whole; there the same
+  // checks run against it.
+  if (!pgMode) {
+    const old = new DatabaseSync(path);
+    try {
+      for (const migration of migrations.slice(0, version)) old.exec(migration);
+      old.exec(`pragma user_version=${version}`);
+      old.exec(`insert into page_links(from_id,to_id) values
+        ('personal/a','personal/target'), ('personal/b','personal/target'), ('personal/a','personal/other')`);
+      const plan = old.prepare("explain query plan select count(*) from page_links where to_id=?").all("personal/target");
+      expect(plan.some(row => String(row.detail).includes("SCAN page_links"))).toBe(true);
+    } finally { old.close(); }
+  }
 
   const app = testApp(home);
   const prepare = app.db.prepare.bind(app.db);
@@ -32,7 +37,7 @@ it("preserves the backlinks index without reading links in scoped or unscoped ba
     if (sql.includes("from page_links")) {
       const execute = statement.all.bind(statement);
       vi.spyOn(statement, "all").mockImplementation((...params) => {
-        plans.push(prepare(`explain query plan ${sql}`).all(...params).map(row => String(row.detail)));
+        plans.push(pgMode ? [sql] : prepare(`explain query plan ${sql}`).all(...params).map(row => String(row.detail)));
         return execute(...params);
       });
     }
@@ -49,13 +54,20 @@ it("preserves the backlinks index without reading links in scoped or unscoped ba
     ]);
     expect(askCandidates(app)).toEqual(scoped);
     expect(plans).toEqual([]);
-    const plan = prepare("explain query plan select count(*) from page_links where to_id=?").all("personal/target");
-    expect(plan.some(row => String(row.detail).includes("SEARCH page_links USING COVERING INDEX page_links_to (to_id=?)"))).toBe(true);
-    expect(plan.some(row => String(row.detail).includes("SCAN page_links"))).toBe(false);
+    spy.mockRestore();
+    const plan = sqlitePlan(app.db, "select count(*) from page_links where to_id=?", "personal/target");
+    if (plan) {
+      expect(plan.some(detail => detail.includes("SEARCH page_links USING COVERING INDEX page_links_to (to_id=?)"))).toBe(true);
+      expect(plan.some(detail => detail.includes("SCAN page_links"))).toBe(false);
+    } else {
+      const pg = postgresPlan(app.db, "select count(*) from page_links where to_id=?", ["personal/target"], ["page_links_to"])!;
+      expect(usesIndex(pg, "page_links_to"), pg).toBe(true);
+    }
   } finally {
     spy.mockRestore();
     app.db.close();
   }
+  if (pgMode) { rmSync(home, { recursive: true, force: true }); return; }
   const reopened = openDb(path);
   try {
     expect(reopened.prepare("select count(*) n from page_links").get()?.n).toBe(3);

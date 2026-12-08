@@ -19,7 +19,7 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { chatOpenItems } from "../src/sources/profiles.ts";
 import { saveFlow } from "../src/flows/definitions.ts";
 import { startFlow } from "../src/flows/engine.ts";
-import { testApp } from "./helpers.ts";
+import { sqliteOnly, testApp } from "./helpers.ts";
 
 const DAY = 86400_000;
 const apps: App[] = [];
@@ -269,7 +269,7 @@ it.each(["due", "stage"] as const)("临近 %s 只加一批额度，预筛无关�
   ]);
 });
 
-it("升级时清掉旧的找群留下的行：只是看过的群不再算在跟，已经不在事项上的群的“开始跟进会话”从时间线拿掉", async () => {
+it.skipIf(sqliteOnly("从旧版 SQLite 文件迁移"))("升级时清掉旧的找群留下的行：只是看过的群不再算在跟，已经不在事项上的群的“开始跟进会话”从时间线拿掉", async () => {
   const t = setup();
   const kept = chat(t.app, "oc_kept", "月牙桥退款小组"), out = chat(t.app, "oc_out", "值班工单一"), looked = chat(t.app, "oc_looked", "值班工单二");
   const k1 = kept.say("月牙桥退款周五联调", t.base - 3000), o1 = out.say("工单：页面打不开", t.base - 2000);
@@ -281,7 +281,7 @@ it("升级时清掉旧的找群留下的行：只是看过的群不再算在跟�
   // As the old code left things: the owner took one chat out and its line stayed; a chat it only looked at has an active row.
   run(t.app.db, "delete from item_materials where item_id = ? and ref = ?", t.item.id, o1.source);
   run(t.app.db, "update item_chat_follow set state = 'removed' where item_id = ? and chat_id = ?", t.item.id, out.chatId);
-  run(t.app.db, "insert into item_chat_follow(item_id,chat_id,checked_at,clues,updated_at) values(?,?,?,?,?)", t.item.id, looked.chatId, "2026-11-30T00:00:00.000Z", "[]", "2026-11-30T00:00:00.000Z");
+  run(t.app.db, "insert into item_chat_follow(item_id,chat_id,checked_at,clues,updated_at) values(?,?,?,?,?)", t.item.id, looked.chatId, Date.parse("2026-11-30T00:00:00.000Z"), "[]", "2026-11-30T00:00:00.000Z");
   const lines = () => lineTimeline(t.app, t.item.id).filter(c => c.origin === "context").map(c => c.summary);
   expect(lines()).toHaveLength(2);
   expect(state(t.app, t.item.id, looked.chatId)?.state).toBe("active");
