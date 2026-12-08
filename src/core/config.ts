@@ -981,7 +981,14 @@ export const configSchema = z.object({
           note: z.string().max(2000).optional(),
         }).strict()).max(100).default([]),
         login: z.enum(["meanwhile", "wait"]).default("meanwhile"),
-      }).strict().default(() => ({ order: [], login: "meanwhile" as const })),
+        /**
+         * Background work in a member's personal space (agents/space-payer.ts): `own` runs it on that member's
+         * own AI account first; the owner's account then only when the run's AI was named or the owner's
+         * quota on that backend is used below `ownerBelow` percent.
+         */
+        spaceWork: z.object({ own: z.boolean().default(true), ownerBelow: z.number().int().min(0).max(100).default(70) }).strict()
+          .default(() => ({ own: true, ownerBelow: 70 })),
+      }).strict().default(() => ({ order: [], login: "meanwhile" as const, spaceWork: { own: true, ownerBelow: 70 } })),
       /**
        * Backends the owner turned off (agents/capacity.ts `disabledReason`), keyed by the account behind
        * them (`source`: codex covers its ACP agent and CLI fallback; `key:<id>` an API key's backends;
@@ -1000,7 +1007,7 @@ export const configSchema = z.object({
         at: z.string().optional(),
       })).default({}),
     })
-    .default(() => ({ roleGroups: {}, disabled: {}, doubao: { project: "omem" }, cloudTools: cloudToolsSchema.parse({}), ownSandbox: { mode: "off" as const, writable: [], hidden: [] }, fullAccess: "per-role" as const, backendFullAccess: [], accountIsolation: "prefer" as const, restartHold: { enabled: true, minutes: 5 }, promptLog: { enabled: true, days: 14 }, skillSuggest: { enabled: true, limit: 4, threshold: 0.55, standout: 3.5 }, accountsDefault: "owner" as const, accounts: {}, members: { order: [], login: "meanwhile" as const }, groups: emptyGroups(), policy: policySchema.parse({}), tiers: {}, roles: {}, roleModels: {}, fallback: [], networkPolicies: [], queueTimeoutMinutes: 30, queueMaxPosition: 800, queue: [], workBoard: { concurrency: 3, deadlineMinutes: 30 }, autoAdvance: { turns: 6, codeRounds: 3, codeRoundsMax: 12, taskLoop: true, parallelCoders: 3, preCheck: true, codeOnQuota: "switch" as const }, codeCi: { enabled: true, maxFixRounds: 3, redeliver: "ask" as const, timeoutMinutes: 180, noneAfterMinutes: 10 }, design: { mode: "auto" as const, confirm: "owner" as const }, progress: { messages: "milestones" as const, thinking: "own" as const }, capacity: { perModel: 3, limits: [], quotaAvoidAbove: 90, quotaPerDayBelow: 0, quotaBySource: {} }, routing: { automatic: true, guidance: "", candidates: [], choose: { conversation: "decision" as const, rules: "decision" as const, tasks: "off" as const }, pinnedFallback: "unavailable" as const }, profiles: [] })),
+    .default(() => ({ roleGroups: {}, disabled: {}, doubao: { project: "omem" }, cloudTools: cloudToolsSchema.parse({}), ownSandbox: { mode: "off" as const, writable: [], hidden: [] }, fullAccess: "per-role" as const, backendFullAccess: [], accountIsolation: "prefer" as const, restartHold: { enabled: true, minutes: 5 }, promptLog: { enabled: true, days: 14 }, skillSuggest: { enabled: true, limit: 4, threshold: 0.55, standout: 3.5 }, accountsDefault: "owner" as const, accounts: {}, members: { order: [], login: "meanwhile" as const, spaceWork: { own: true, ownerBelow: 70 } }, groups: emptyGroups(), policy: policySchema.parse({}), tiers: {}, roles: {}, roleModels: {}, fallback: [], networkPolicies: [], queueTimeoutMinutes: 30, queueMaxPosition: 800, queue: [], workBoard: { concurrency: 3, deadlineMinutes: 30 }, autoAdvance: { turns: 6, codeRounds: 3, codeRoundsMax: 12, taskLoop: true, parallelCoders: 3, preCheck: true, codeOnQuota: "switch" as const }, codeCi: { enabled: true, maxFixRounds: 3, redeliver: "ask" as const, timeoutMinutes: 180, noneAfterMinutes: 10 }, design: { mode: "auto" as const, confirm: "owner" as const }, progress: { messages: "milestones" as const, thinking: "own" as const }, capacity: { perModel: 3, limits: [], quotaAvoidAbove: 90, quotaPerDayBelow: 0, quotaBySource: {} }, routing: { automatic: true, guidance: "", candidates: [], choose: { conversation: "decision" as const, rules: "decision" as const, tasks: "off" as const }, pinnedFallback: "unavailable" as const }, profiles: [] })),
   /**
    * omem tools an agent may only use with the owner's OK (e.g. lark_send, apply_code_run, forget):
    * the call waits for approval on a card or in the web, a refusal's reason goes back to the agent.
@@ -1697,6 +1704,8 @@ export const configSchema = z.object({
       noDecision: z.enum(["general", "notify", "handle"]).default("general"),
       perDay: z.object({ triage: z.number().int().min(0).max(1000).default(80), handle: z.number().int().min(0).max(10000).default(1000) }).default({ triage: 80, handle: 1000 }),
       firstLook: z.boolean().default(false),
+      /** Where the reminder of a group mention goes: that group, as a card only the owner sees (falls back to the private chat when it cannot be sent there), or the private chat with the bot. */
+      to: z.enum(["ephemeral", "dm"]).default("ephemeral"),
       reply: z
         .object({
           lark: z
@@ -1717,7 +1726,7 @@ export const configSchema = z.object({
         })
         .default({ lark: { group: "off", p2p: "off", p2pVia: "group", signedVia: "lark-cli" } }),
     })
-    .default({ enabled: true, p2p: true, delayMinutes: 3, skipWhen: { read: true, reacted: true, replied: true }, timeoutMinutes: 10, guidance: "", noDecision: "general", perDay: { triage: 80, handle: 1000 }, firstLook: false, reply: { lark: { group: "off", p2p: "off", p2pVia: "group", signedVia: "lark-cli" } } }),
+    .default({ enabled: true, p2p: true, delayMinutes: 3, skipWhen: { read: true, reacted: true, replied: true }, timeoutMinutes: 10, guidance: "", noDecision: "general", perDay: { triage: 80, handle: 1000 }, firstLook: false, to: "ephemeral", reply: { lark: { group: "off", p2p: "off", p2pVia: "group", signedVia: "lark-cli" } } }),
   /**
    * When omem may push to chat channels. Defaults:
    * - quiet hours: nothing outside urgent/overdue 22:00–09:00 local;

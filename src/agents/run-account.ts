@@ -19,7 +19,13 @@ import { accountOf } from "./sandbox.ts";
 export type RunAccount = { holder: string; name?: string; login?: string; borrowed?: boolean; reason?: string; key?: true };
 
 export function runAccount(app: App, profile: AgentProfile, userId: string = OWNER): RunAccount | undefined {
-  if (profile.peer || profile.transport === "doubao") return undefined;
+  if (profile.peer) return undefined;
+  if (profile.transport === "doubao") {
+    // The Doubao authorization is the run's person's, unless work in a member's space chose theirs (space-payer.ts).
+    const chosen = selectedMemberAccount(profile);
+    if (!chosen || chosen.holder === userId) return undefined;
+    return { holder: chosen.holder, ...(chosen.holder !== OWNER ? { name: userName(app, chosen.holder) } : {}), borrowed: true, reason: chosen.reason };
+  }
   if (profile.keyRef) return { holder: OWNER, key: true };
   const choice = selectedMemberAccount(profile);
   const use = selectedCredential(profile);

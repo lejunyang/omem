@@ -85,7 +85,7 @@ describe("成员 AI 顺序设置与工具提示", () => {
   });
 
   it("list_ai_backends 仅向成员展示自己的登录状态和配置的借用方式", async () => {
-    app.config.agents.members = { login: "meanwhile", order: [
+    app.config.agents.members = { spaceWork: { own: true, ownerBelow: 70 }, login: "meanwhile", order: [
       { profile: "demo", use: "own" }, { profile: "demo", use: "owner", model: "economy" },
     ] };
     const list = async (userId: string) => {

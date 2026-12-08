@@ -5,6 +5,7 @@ import type { AgentProfile } from "../core/config.ts";
 import { all, one, run } from "../core/db.ts";
 import type { App } from "../core/app.ts";
 import { audit } from "../auth/permissions.ts";
+import { modelDisplayName } from "../core/ai-keys.ts";
 import { isAgentRunError } from "./types.ts";
 import { agentRunError, replyFromSegments, sessionPrompt, withInstructions, type AgentEvent, type AgentRequest, type AgentResult } from "./types.ts";
 
@@ -519,7 +520,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
     sessionPrompt({ resumed: false }, req, req.freshPrompt ?? req.prompt, emit);
   }
   req.onDoubaoTurn?.({ sessionId: sessionId!, queryId: queryId!, replyId: req.doubaoTurn?.replyId, deadline: until });
-  emit({ type: "status", text: "已连接 豆包" });
+  emit({ type: "status", text: `已连接 豆包 · ${profile.model ? modelDisplayName(profile.model) : "默认模型"}` });
 
   const runSignal = totalSignal();
   const texts = new Map<string, string>();
@@ -559,7 +560,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
   };
   const sessionStatus = async () => (await api<{ session: { status: string } }>(token, "GET", `/v1/sessions/${sessionId}`, undefined, runSignal)).session.status;
   const interrupt = () => api(token, "POST", `/v1/sessions/${sessionId}/events`, { uuid: randomUUID(), events: [{ type: "user.interrupt", ...(replyId ? { message_id: replyId } : {}) }] }).catch(() => {});
-  let reconnects = 0;
+  let reconnects = 0, stalled = false;
   try {
     while (!terminal(status) && !req.doubaoTurn?.replyId) {
       await refreshToken();
@@ -636,6 +637,14 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
       await waitDoubao(reconnects * 1000, runSignal);
     }
     if (!terminal(status)) emit({ type: "status", text: req.doubaoTurn?.replyId ? "按已保存的回复 ID 接着读取豆包结果" : "豆包回复流重连失败，改为每 15 秒读取回复" });
+    // Polling has no stream to go idle: progress is the reply changing or the run logging something
+    // (its omem tool calls arrive over HTTP). A reply that stops changing is checked against the
+    // session; one that never ends after the model's work is done (seen after a hand-in tool call)
+    // is interrupted, and the turn ends with what it has instead of waiting for the run's time limit.
+    const stallMs = Math.max(profile.idleTimeoutMs ?? 600_000, 120_000);
+    const lastEvent = () => req.app && req.runId ? one<{ n: number | null }>(req.app.db, "select max(seq) n from run_events where run_id=?", req.runId)?.n ?? 0 : 0;
+    const snapshot = () => `${status}|${[...order.values()].map(o => `${o.id}:${o.value.length}`).join(",")}|${lastEvent()}`;
+    let seen = snapshot(), progressAt = Date.now(), checkedAt = 0;
     while (!terminal(status)) {
       runSignal.throwIfAborted();
       await refreshToken();
@@ -649,9 +658,31 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
       } catch (e) {
         runSignal.throwIfAborted();
         if (isAgentRunError(e) && e.kind === "idle" || [401, 403].includes((e as { status?: number }).status ?? 0)) throw e;
-        emit({ type: "status", text: "豆包回复暂时读取失败，稍后继续" });
+        emit({ type: "status", text: `豆包回复暂时读取失败，稍后继续：${String((e as Error)?.message ?? e).slice(0, 160)}` });
       }
-      if (!terminal(status)) await waitDoubao(15_000, runSignal);
+      if (terminal(status)) break;
+      const now = snapshot();
+      if (now !== seen) { seen = now; progressAt = Date.now(); }
+      const quiet = Date.now() - progressAt;
+      if (quiet >= stallMs && Date.now() - checkedAt >= stallMs) {
+        checkedAt = Date.now();
+        let state: string | undefined;
+        try { state = await sessionStatus(); } catch (e) { runSignal.throwIfAborted(); }
+        const minutes = Math.round(quiet / 60_000);
+        if (state && state !== "in_progress") {
+          emit({ type: "status", text: `豆包会话已是 ${state}，这条回复 ${minutes} 分钟没有变化，按已有内容结束` });
+          stalled = true;
+          break;
+        }
+        if (quiet >= 2 * stallMs) {
+          emit({ type: "status", text: `豆包这条回复 ${minutes} 分钟没有任何进展，已打断，按已有内容结束` });
+          await interrupt();
+          stalled = true;
+          break;
+        }
+        emit({ type: "status", text: `豆包回复 ${minutes} 分钟没有变化，会话仍在运行，继续等待` });
+      }
+      await waitDoubao(15_000, runSignal);
     }
   } catch (e) {
     if (signal?.aborted) { void interrupt(); throw new Error("CANCELLED"); }
@@ -663,6 +694,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
   const segments = sorted.filter(o => o.kind === "text").map(o => o.value);
   const links = sorted.filter(o => o.kind === "artifact").map(o => o.value).join("");
   const text = segments.join("\n\n") + links;
+  if (stalled && !text.trim()) throw agentRunError("豆包回复一直没有完成，也没有写出内容，已停止等待", "idle");
   const reply = replyFromSegments(segments);
   return { text, reply: reply ? reply + links : undefined, model: profile.model, stopReason: status === "cancelled" ? "cancelled" : "end_turn", sessionId, agent: "豆包" };
 }

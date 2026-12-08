@@ -55,7 +55,7 @@ describe("成员的助手：例行推进的账号来源、每天上限、事项�
   const choose = (uses: ("own" | "shared" | "owner")[]) => selectMemberRunAccount(app, codex(), { userId: "ann", runId: null, uses, alternatives: [alternate()] });
 
   beforeEach(() => {
-    app.config.agents.members = { order: [], login: "meanwhile" };
+    app.config.agents.members = { spaceWork: { own: true, ownerBelow: 70 }, order: [], login: "meanwhile" };
     app.config.agents.accountIsolation = "prefer";
     app.config.credentials.lending = "auto";
     app.config.members.assist = { defaults: memberAssistValues.parse({}), people: {} };

@@ -5,9 +5,10 @@ import type { AgentProfile } from "../core/config.ts";
 import { commandExists } from "./spawn.ts";
 import { runAcp } from "./acp.ts";
 import { probeDoubaoCli } from "./doubao-cli.ts";
-import { all, one, run } from "../core/db.ts";
+import { all, one, run, tx, type Db } from "../core/db.ts";
 import type { App } from "../core/app.ts";
 import { allProfiles, listedModelsOf } from "../core/config.ts";
+import { rememberModelNames } from "../core/ai-keys.ts";
 import { OWNER } from "../core/users.ts";
 import { sessionCleanup } from "./session-cleanup.ts";
 import { accountFor } from "./accounts.ts";
@@ -71,7 +72,9 @@ export function cachedProbe(app: Pick<App, "db">, profileId: string, userId?: st
   const row = one(app.db, "select value from kv where key = ?", probeKey(profileId, userId)) as { value: string } | undefined;
   if (!row) return null;
   try {
-    return withKeyListing(profileId, JSON.parse(row.value) as ProbeInfo);
+    const probe = withKeyListing(profileId, JSON.parse(row.value) as ProbeInfo);
+    rememberModelNames(probe.modelNames);
+    return probe;
   } catch {
     return null;
   }
@@ -118,6 +121,45 @@ export function cachedProbeViews(app: App, ids: string[], userId: string) {
 
 export function saveProbe(app: Pick<App, "db">, profileId: string, probe: ProbeInfo, userId?: string) {
   run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", probeKey(profileId, userId), JSON.stringify(probe));
+  rememberModelNames(probe.modelNames);
+  if (probe.modelNames && Object.keys(probe.modelNames).length) nameRunModels(app, probe.modelNames);
+}
+
+/** Every probe's model names, for showing IDs as names from the start (main.ts, once at startup); `backfill` also names old runs. */
+export function loadProbedModelNames(app: Pick<App, "db">, backfill = true) {
+  for (const r of all<{ key: string; value: string }>(app.db, "select key,value from kv where key >= 'probe:' and key < 'probe;'")) {
+    let p: ProbeInfo | null = null;
+    try { p = JSON.parse(r.value) as ProbeInfo; } catch { continue; }
+    if (!p?.modelNames || !Object.keys(p.modelNames).length) continue;
+    rememberModelNames(p.modelNames);
+    if (backfill) nameRunModels(app, p.modelNames);
+  }
+}
+
+/**
+ * Write the model's name next to its ID in runs recorded before the name was known (`ai.modelName`),
+ * once per ID and name, whichever backend recorded it (Doubao's CLI and OpenAPI share IDs). Only `ai`
+ * changes: a run's times stay, so syncing (pull-data.ts, by those times) does not take the rows again.
+ */
+export function nameRunModels(app: Pick<App, "db">, names: Record<string, string>) {
+  const doneKey = "run-model-names";
+  const done = (() => { try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key=?", doneKey)?.value ?? "{}") as Record<string, string>; } catch { return {}; } })();
+  const fresh = Object.entries(names).filter(([id, name]) => name && name !== id && done[id] !== name);
+  if (!fresh.length) return 0;
+  let changed = 0;
+  tx(app.db as Db, () => {
+    for (const [id, name] of fresh) {
+      for (const r of all<{ id: string; ai: string }>(app.db, "select id, ai from runs where ai like ?", `%"model":${JSON.stringify(id)}%`)) {
+        let ai: { model?: string; modelName?: string } | null = null;
+        try { ai = JSON.parse(r.ai); } catch { continue; }
+        if (ai?.model !== id || ai.modelName === name) continue;
+        run(app.db, "update runs set ai = ? where id = ?", JSON.stringify({ ...ai, modelName: name }), r.id);
+        changed++;
+      }
+    }
+    run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", doneKey, JSON.stringify({ ...done, ...Object.fromEntries(fresh) }));
+  });
+  return changed;
 }
 
 /** What a run on this profile can choose from: its user's own account's probe when it runs with one (falling back to the machine's). */

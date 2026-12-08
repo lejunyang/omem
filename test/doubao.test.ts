@@ -128,6 +128,40 @@ describe("doubao backend", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("ends a resumed reply that stops changing: waits while the session runs, then interrupts and keeps what it has", async () => {
+    const app = authorizedApp();
+    let interrupted = false, statuses = 0;
+    setDoubaoFetchForTests(async (url, init) => {
+      if (String(url).endsWith("/events") && init?.method === "POST") { interrupted = true; return ok({}); }
+      if (String(url).endsWith("/S1")) { statuses++; return ok({ session: { status: "in_progress" } }); }
+      return ok({ id: "A1", status: "in_progress", items: [{ id: "t1", type: "text", text: "结论已交" }] });
+    });
+    const events: AgentEvent[] = [];
+    vi.useFakeTimers();
+    try {
+      const task = runDoubao({ ...profile, idleTimeoutMs: 50 }, { cwd: app.home, prompt: "任务", doubaoTurn: { sessionId: "S1", queryId: "Q1", replyId: "A1" } }, e => events.push(e), { home: app.home, app: botApp });
+      await vi.advanceTimersByTimeAsync(130_000);
+      expect(statuses).toBe(1); expect(interrupted).toBe(false);
+      await vi.advanceTimersByTimeAsync(130_000);
+      const r = await task;
+      expect(r.text).toBe("结论已交"); expect(r.stopReason).toBe("end_turn"); expect(interrupted).toBe(true);
+      expect(events.some(e => e.type === "status" && e.text.includes("已打断"))).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("fails a resumed reply with no content once its session has stopped", async () => {
+    const app = authorizedApp();
+    setDoubaoFetchForTests(async (url) => {
+      if (String(url).endsWith("/S1")) return ok({ session: { status: "idle" } });
+      return ok({ id: "A1", status: "in_progress" });
+    });
+    vi.useFakeTimers();
+    try {
+      const task = expect(runDoubao({ ...profile, idleTimeoutMs: 50 }, { cwd: app.home, prompt: "任务", doubaoTurn: { sessionId: "S1", queryId: "Q1", replyId: "A1" } }, () => {}, { home: app.home, app: botApp })).rejects.toThrow("没有写出内容");
+      await vi.advanceTimersByTimeAsync(130_000); await task;
+    } finally { vi.useRealTimers(); }
+  });
+
   it("enforces the total limit even while the session keeps running, then interrupts it", async () => {
     const app = authorizedApp();
     let interrupted = false;
