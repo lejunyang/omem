@@ -1,5 +1,11 @@
 # 验证记录
 
+## 2026-12-09 工具入口适配上传票据（T18）
+
+`browser-bridge-tools.test.ts` 使用临时 sample.csv 文件，经真实 browser_act 工具入口生成绑定浏览器的一次性票据。断言保留 ref 和指定名字，新增 type / size / 下载地址，同时核对其余动作原样到达假扩展。
+
+`npx vitest run test/browser-bridge-tools.test.ts --maxWorkers=2`：9 项通过，0 失败、0 跳过，退出码 0。修改前该文件单独复验为 8 项通过、1 项 20 秒超时：不存在的旧 ref 在文件解析阶段返回，测试继续等未派发的任务。本项只修夹具与断言。
+
 ## 2026-12-09 重定向框架坐标路由（T14）
 
 命令：`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test src/inject/actuator-actions.test.ts src/background/actuator-page.test.ts`。2 文件、11 项通过，0 失败、0 跳过。新增单测覆盖同源实际地址、跨域 SecurityError 回退 src，以及零匹配、唯一匹配、多匹配；修改前同源实际地址断言失败。

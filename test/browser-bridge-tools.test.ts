@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import { callTool, contextToolNames, type ToolContext } from "../src/agents/tools.ts";
 import { loadRole } from "../src/agents/runner.ts";
@@ -24,21 +26,27 @@ async function reportCurrentTab(bridge: ReturnType<typeof browserBridge>, url = 
   bridge.result(discovery.taskId, { ok: true, result: { tabs: [{ tabId: 42, title: "当前页", url, active: true }] } });
 }
 it("新动作通过 browser_act 工具入口完整送到扩展任务", async () => {
-  const { invoke, bridge } = fixture();
+  const { app, invoke, bridge } = fixture();
   bridge.hello(info);
+  mkdirSync(app.filesDir, { recursive: true });
+  const sampleFile = join(app.filesDir, "sample.csv");
+  writeFileSync(sampleFile, "sample-file-content");
   const steps = [
     { id: "hover", action: "hover", locator: { text: "菜单" } },
     { id: "double", action: "double_click", point: { x: 20.5, y: 40 } },
     { id: "right", action: "right_click", locator: { css: "#row" } },
     { id: "scroll", action: "scroll", value: "0,480" },
     { id: "drag", action: "drag", point: { x: 20, y: 40 }, to: { offset: { x: -10, y: 30 } }, mode: "pointer" },
-    { id: "upload", action: "upload", files: [{ ref: "attachment-ref", name: "示例.csv" }] },
+    { id: "upload", action: "upload", files: [{ ref: sampleFile, name: "示例.csv" }] },
   ];
   const result = invoke("browser_act", { steps });
   await reportCurrentTab(bridge);
   const task = (await bridge.poll("desk", true)).tasks[0]! as BrowserTask;
   expect(task).toMatchObject({ kind: "act", tabId: 42, args: { steps } });
-  expect(task.args.steps).toEqual(steps);
+  expect(task.args.steps).toEqual([...steps.slice(0, -1), {
+    ...steps.at(-1), files: [{ ref: sampleFile, name: "示例.csv", type: "text/csv", size: 19,
+      url: expect.stringMatching(/^\/api\/browser\/bridge\/files\/[a-zA-Z0-9_-]+$/) }],
+  }]);
   bridge.result(task.taskId, { ok: true, result: { steps: steps.map(s => ({ id: s.id, ok: true })) } });
   expect((await result).isError).not.toBe(true);
 });
