@@ -26,7 +26,6 @@ import { MemoryIndex } from "../src/search/vectors.ts";
 import { pack } from "../src/search/vector-codec.ts";
 import { generateMigration } from "../scripts/sql-pg-migration.ts";
 import { postgresSkipReason, startPostgres, type TestPostgres } from "./postgres-instance.ts";
-import { testApp } from "./helpers.ts";
 
 // No PostgreSQL needed: what keeps the PostgreSQL structure in step with the SQLite migrations.
 describe("PostgreSQL structure versions", () => {
@@ -61,8 +60,9 @@ const reason = postgresSkipReason(), driverDir = process.env.OMEM_SQL_DRIVER_DIR
 if (reason) console.log(`跳过 PostgreSQL 服务入口测试：${reason}`);
 describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
   let pg: TestPostgres;
+  const db = { entry: "", spare: "", browser: "" };
   const homes: string[] = [], apps: App[] = [];
-  const config = (database: string, extra: Record<string, unknown> = {}) => ({ backend: "postgres", postgres: { host: "127.0.0.1", port: pg.port, user: "postgres", database, connectionTimeoutMillis: 3000, ...extra } });
+  const config = (database: string, extra: Record<string, unknown> = {}) => ({ backend: "postgres", postgres: { ...pg.connection, database, connectionTimeoutMillis: 3000, ...extra } });
   const home = (database: string, extra: Record<string, unknown> = {}) => {
     const dir = mkdtempSync(join(tmpdir(), "omem-pg-home-")); homes.push(dir);
     writeFileSync(join(dir, "config.json"), JSON.stringify({ database: config(database, extra), embeddings: { provider: "none" } }));
@@ -72,8 +72,8 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
   let main: App, mainHome: string;
   beforeAll(async () => {
     pg = await startPostgres();
-    vi.stubEnv("OMEM_POSTGRES_PASSWORD", pg.password);
-    for (const name of ["entry", "spare", "browser"]) pg.createDatabase(name);
+    if (pg.password) vi.stubEnv("OMEM_POSTGRES_PASSWORD", pg.password);
+    for (const name of ["entry", "spare", "browser"] as const) db[name] = pg.createDatabase(name);
   }, 120000);
   afterAll(() => {
     for (const app of apps) if (app.db.isOpen) app.db.close();
@@ -83,9 +83,9 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
   }, 60000);
 
   it("refuses to start without the driver, the server or the tables, and never falls back to SQLite", () => {
-    const empty = home("entry");
+    const empty = home(db.entry);
     expect(() => App.open(empty)).toThrow(/PostgreSQL 库是空的.*omem setup database --init.*不会改用 SQLite/);
-    const closed = home("entry", { port: pg.port === 65535 ? 1 : pg.port + 1 });
+    const port = pg.connection.port ?? 5432, closed = home(db.entry, { port: port === 65535 ? 1 : port + 1 });
     expect(() => App.open(closed)).toThrow(/连不上 PostgreSQL.*omem setup database --check/);
     vi.stubEnv("OMEM_SQL_DRIVER_DIR", join(empty, "missing-driver"));
     try { expect(() => App.open(empty)).toThrow(/驱动依赖没有装好.*omem setup database --install-driver/); }
@@ -94,7 +94,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
   }, 60000);
 
   it("initializes an empty database once, then the service opens it", () => {
-    mainHome = home("entry");
+    mainHome = home(db.entry);
     const result = initPostgres(loadConfig(mainHome), mainHome);
     expect(result).toMatchObject({ version: migrations.length, ranking: { ranking: "bm25" } });
     expect(() => initPostgres(loadConfig(mainHome), mainHome)).toThrow(/已经初始化过/);
@@ -106,8 +106,8 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     expect(one(main.db, "select id from spaces where id='personal'")).toEqual({ id: "personal" });
     expect(one(main.db, "select active, building from text_index_state")).toEqual({ active: "bm25", building: null });
     // A database with tables but no version record is not taken over.
-    pg.psql("create table stray(id integer)", "spare");
-    const spare = home("spare");
+    pg.psql("create table stray(id integer)", db.spare);
+    const spare = home(db.spare);
     expect(() => App.open(spare)).toThrow(/已有 1 张表，但没有 omem 的结构版本记录/);
     expect(() => initPostgres(loadConfig(spare), spare)).toThrow(/不是空的/);
   }, 120000);
@@ -167,7 +167,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
 
   it("checks the structure version at start and upgrades with the scripts", () => {
     main.db.close();
-    pg.psql(`update omem_schema_version set version = ${migrations.length - 1}`, "entry");
+    pg.psql(`update omem_schema_version set version = ${migrations.length - 1}`, db.entry);
     expect(() => App.open(mainHome)).toThrow(new RegExp(`结构版本是 ${migrations.length - 1}，这一版 omem 需要 ${migrations.length}.*omem setup database --migrate`));
     expect(() => migratePostgres(loadConfig(mainHome), mainHome)).toThrow(/缺少 PostgreSQL 升级脚本/);
     const dir = mkdtempSync(join(tmpdir(), "omem-pg-scripts-")); homes.push(dir);
@@ -181,9 +181,9 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
       expect(driver.native("select version from omem_schema_migrations").map(r => r.version)).toEqual([migrations.length]);
       expect(driver.native("select to_regclass('pg_entry_probe') is not null as present")[0].present).toBe(1);
     } finally { driver.close(); }
-    pg.psql(`update omem_schema_version set version = ${migrations.length + 1}`, "entry");
+    pg.psql(`update omem_schema_version set version = ${migrations.length + 1}`, db.entry);
     expect(() => App.open(mainHome)).toThrow(/比这一版 omem（\d+）新；先升级 omem/);
-    pg.psql(`update omem_schema_version set version = ${migrations.length}`, "entry");
+    pg.psql(`update omem_schema_version set version = ${migrations.length}`, db.entry);
     main = open(mainHome);
     expect(one(main.db, "select id from spaces where id='personal'")).toEqual({ id: "personal" });
   }, 120000);
@@ -191,7 +191,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
   it("immediate transactions exclude each other across connections; deferred ones do not wait", () => {
     const settings = loadConfig(mainHome);
     const first = postgresDriver(mainHome, settings);
-    const second = postgresDriver(mainHome, { database: config("entry", { lock_timeout: 300 }) as typeof settings.database });
+    const second = postgresDriver(mainHome, { database: config(db.entry, { lock_timeout: 300 }) as typeof settings.database });
     try {
       first.begin();
       const blocked = (() => { try { second.begin(); return undefined; } catch (error) { return error as { sqlState?: string }; } })();
@@ -205,7 +205,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
       // The same through the SQL entry: tx() defaults to immediate.
       expect(dbBackend(main.db)).toBe("postgres");
       tx(main.db, () => {
-        const other = postgresDriver(mainHome, { database: config("entry", { lock_timeout: 300 }) as typeof settings.database });
+        const other = postgresDriver(mainHome, { database: config(db.entry, { lock_timeout: 300 }) as typeof settings.database });
         try { expect(() => other.tx(() => 1)).toThrow(); expect(other.tx(() => 2, { mode: "deferred" })).toBe(2); }
         finally { other.close(); }
       });
@@ -213,9 +213,10 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
   }, 60000);
 
   it("matches browser addresses the same way as SQLite", async () => {
-    const dir = home("browser");
+    const dir = home(db.browser);
     initPostgres(loadConfig(dir), dir);
-    const pgApp = open(dir), sqlite = testApp();
+    // The SQLite side on purpose, also when the whole run is on PostgreSQL.
+    const pgApp = open(dir), sqlite = App.open(mkdtempSync(join(tmpdir(), "omem-sqlite-home-")));
     try {
       for (const app of [pgApp, sqlite]) {
         ensurePersonalSpace(app); createSpace(app, { id: "project-a", name: "项目 A" });

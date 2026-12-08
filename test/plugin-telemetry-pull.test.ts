@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { testApp } from "./helpers.ts";
+import { sqliteOnly, testApp } from "./helpers.ts";
 import { all, run } from "../src/core/db.ts";
 import { loadConfig, saveConfig } from "../src/core/config.ts";
 import { mergeLibrary, overwriteLocal } from "../src/core/pull.ts";
@@ -18,6 +18,8 @@ import type { TelemetryEventV1 } from "../packages/plugin-sdk/server.ts";
 import { readSettingsRecord, writeSettingsRecord } from "../src/plugins/store.ts";
 import { telemetryGrant } from "../src/plugins/telemetry-schema.ts";
 
+// Merges and overwrites between two data directories: only the SQLite file is pulled.
+const pullIt = it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"));
 let local: ReturnType<typeof testApp>, remote: ReturnType<typeof testApp>;
 const oldUrl = "https://old.example.org", newUrl = "https://new.example.org";
 
@@ -63,7 +65,7 @@ afterEach(() => {
   for (const backup of backups.splice(0)) rmSync(backup, { recursive: true, force: true });
 });
 
-it.each(["metrics", "meta", "content"] as const)("audits a pulled address at %s and persists content revocation only", level => {
+pullIt.each(["metrics", "meta", "content"] as const)("audits a pulled address at %s and persists content revocation only", level => {
   local.config.plugins.telemetry.pullsample = telemetryGrant.parse({ enabled: true, level, content: level === "content" ? ["session"] : [] });
   saveConfig(local.config, local.home);
   settings(remote, { url: newUrl }, "owner", "2026-12-02");
@@ -81,7 +83,7 @@ it.each(["metrics", "meta", "content"] as const)("audits a pulled address at %s 
   expect(notices()).toHaveLength(level === "content" ? 1 : 0);
 });
 
-it("revokes content when a pulled setting clears the address", () => {
+pullIt("revokes content when a pulled setting clears the address", () => {
   settings(remote, { url: "" }, "owner", "2026-12-02");
   mergeLibrary(local, remote.home);
   expect(local.config.plugins.telemetry.pullsample.enabled).toBe(false);
@@ -89,7 +91,7 @@ it("revokes content when a pulled setting clears the address", () => {
   expect(notices()).toHaveLength(1);
 });
 
-it("keeps authorization when only another setting changes or the remote setting is older", () => {
+pullIt("keeps authorization when only another setting changes or the remote setting is older", () => {
   settings(remote, { url: oldUrl, other: "changed" }, "owner", "2026-12-02");
   mergeLibrary(local, remote.home);
   expect(readSettingsRecord(local, "pullsample", "owner").other).toBe("changed");
@@ -101,7 +103,7 @@ it("keeps authorization when only another setting changes or the remote setting 
   expect(notices()).toHaveLength(0);
 });
 
-it("does not treat pulled member settings as the owner's destination", () => {
+pullIt("does not treat pulled member settings as the owner's destination", () => {
   settings(remote, { url: newUrl }, "member", "2026-12-02");
   mergeLibrary(local, remote.home);
   expect(readSettingsRecord(local, "pullsample", "member").url).toBe(newUrl);
@@ -111,7 +113,7 @@ it("does not treat pulled member settings as the owner's destination", () => {
   expect(notices()).toHaveLength(0);
 });
 
-it("does not audit, notify or revoke content for a dry run", () => {
+pullIt("does not audit, notify or revoke content for a dry run", () => {
   settings(remote, { url: newUrl }, "owner", "2026-12-02");
   mergeLibrary(local, remote.home, { dryRun: true });
   expect(readSettingsRecord(local, "pullsample", "owner").url).toBe(oldUrl);
@@ -120,7 +122,7 @@ it("does not audit, notify or revoke content for a dry run", () => {
   expect(notices()).toHaveLength(0);
 });
 
-it("does not audit, notify or revoke content when the merge transaction rolls back", () => {
+pullIt("does not audit, notify or revoke content when the merge transaction rolls back", () => {
   settings(remote, { url: newUrl }, "owner", "2026-12-02");
   local.db.exec("create trigger refuse_plugin_setting before update on plugin_records begin select raise(abort, 'fixture merge failure'); end");
   expect(() => mergeLibrary(local, remote.home)).toThrow("fixture merge failure");
@@ -130,7 +132,7 @@ it("does not audit, notify or revoke content when the merge transaction rolls ba
   expect(notices()).toHaveLength(0);
 });
 
-it("discovers builtin and linked manifests without loading plugins", () => {
+pullIt("discovers builtin and linked manifests without loading plugins", () => {
   const linked = join(local.home, "linked-plugin");
   renameSync(join(local.home, "plugins", "pullsample"), linked);
   writeFileSync(join(local.home, "plugins", ".links.json"), JSON.stringify({ pullsample: { dir: linked, linkedAt: "2026-12-01" } }));
@@ -145,7 +147,7 @@ it("discovers builtin and linked manifests without loading plugins", () => {
   expect(all(local.db, "select id from spaces where id = 'seeded'")).toHaveLength(0);
 });
 
-it.each([false, true])("the real peer pull CLI revokes grants without loading plugins (service=%s)", async running => {
+pullIt.each([false, true])("the real peer pull CLI revokes grants without loading plugins (service=%s)", async running => {
   settings(remote, { url: newUrl }, "owner", "2026-12-02");
   const source = await startServer(remote, { port: 0 });
   const serviceApp = App.open(local.home);
@@ -186,7 +188,7 @@ it.each([false, true])("the real peer pull CLI revokes grants without loading pl
   }
 }, 40_000);
 
-it.each(["metrics", "meta", "content"] as const)("audits overwritten addresses at %s and revokes content only without loading plugins", level => {
+pullIt.each(["metrics", "meta", "content"] as const)("audits overwritten addresses at %s and revokes content only without loading plugins", level => {
   local.config.plugins.telemetry.pullsample = telemetryGrant.parse({ enabled: true, level, content: level === "content" ? ["session"] : [] });
   saveConfig(local.config, local.home);
   settings(remote, { url: newUrl }, "owner", "2026-11-01"); // Overwrite replaces even an older setting.
@@ -204,7 +206,7 @@ it.each(["metrics", "meta", "content"] as const)("audits overwritten addresses a
   expect(all(local.db, "select id from spaces where id = 'seeded'")).toHaveLength(0);
 });
 
-it("keeps authorization on overwrite when only unrelated or member settings change", () => {
+pullIt("keeps authorization on overwrite when only unrelated or member settings change", () => {
   settings(remote, { url: oldUrl, other: "changed" });
   settings(remote, { url: newUrl }, "member");
   overwrite();
@@ -215,7 +217,7 @@ it("keeps authorization on overwrite when only unrelated or member settings chan
   expect(notices()).toHaveLength(0);
 });
 
-it.each(["empty", "missing", "default"])("checks overwritten %s settings using the manifest defaults", mode => {
+pullIt.each(["empty", "missing", "default"])("checks overwritten %s settings using the manifest defaults", mode => {
   const path = join(local.home, "plugins", "pullsample", "plugin.yaml");
   writeFileSync(path, `id: pullsample
 name: 示例上报
@@ -237,7 +239,7 @@ permissions:
   expect(notices()).toHaveLength(1);
 });
 
-it("uses linked manifests and local settings only when overwriting", () => {
+pullIt("uses linked manifests and local settings only when overwriting", () => {
   const linked = join(local.home, "linked-plugin");
   renameSync(join(local.home, "plugins", "pullsample"), linked);
   writeFileSync(join(local.home, "plugins", ".links.json"), JSON.stringify({ pullsample: { dir: linked, linkedAt: "2026-12-01" } }));
@@ -257,7 +259,7 @@ it("uses linked manifests and local settings only when overwriting", () => {
   expect(existsSync(linked)).toBe(true);
 });
 
-it("leaves settings, authorization, audits and notices unchanged after overwrite rollback", () => {
+pullIt("leaves settings, authorization, audits and notices unchanged after overwrite rollback", () => {
   settings(remote, { url: newUrl });
   run(remote.db, "insert into rules(id,name,description,trigger,actions,enabled,created_at,updated_at) values('rule_demo','示例规则','检查新材料','{}','[]',1,'2026-01-01','2026-01-01')");
   remote.db.exec("create trigger refuse_overwrite before update on rules begin select raise(abort, 'fixture overwrite failure'); end");
@@ -271,7 +273,7 @@ it("leaves settings, authorization, audits and notices unchanged after overwrite
   expect(notices()).toHaveLength(0);
 });
 
-it("the real peer pull --overwrite CLI persists revocation before service restart", async () => {
+pullIt("the real peer pull --overwrite CLI persists revocation before service restart", async () => {
   settings(remote, { url: newUrl });
   const source = await startServer(remote, { port: 0 });
   const closedHome = local.home;

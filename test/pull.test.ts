@@ -13,7 +13,7 @@ import { remember, supersede } from "../src/memory/store.ts";
 import { search } from "../src/search/search.ts";
 import { appendToSource, upsertSource } from "../src/sources/store.ts";
 import { writePage } from "../src/wiki/store.ts";
-import { testApp } from "./helpers.ts";
+import { sqliteOnly, testApp } from "./helpers.ts";
 
 /** A "fetched" copy of a library, the way fetchRemote leaves it: omem.db + library/ + files/. */
 function snapshot(app: App) {
@@ -24,7 +24,7 @@ function snapshot(app: App) {
   return dir;
 }
 
-describe("pulling a library from another machine", () => {
+describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("pulling a library from another machine", () => {
   // Merging reindexes sources and memories; allow more than the 20s default under load.
   vi.setConfig({ testTimeout: 60_000 });
   it("merges both sides: newer wins, chats grow, history is unioned, nothing runs twice", async () => {

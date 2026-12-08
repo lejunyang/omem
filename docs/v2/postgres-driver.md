@@ -2,7 +2,7 @@
 
 `config.json` 的 `database.backend` 选 `postgres`（或环境变量 `OMEM_DATABASE_BACKEND=postgres`）时，服务和它的工作进程都用 PostgreSQL：`App.open` 打开同步门面，`src/core/db.ts` 的执行入口照常使用。默认仍是 SQLite，SQLite 路径不变。
 
-PostgreSQL 起不来时服务不启动，也不退回 SQLite，免得数据分成两份。初始化、升级和 SQLite 专用功能的去向见下面的[服务入口](#服务入口2026-12-09)。现有测试整套在 PostgreSQL 上跑、写契约的序列水位和 REPLACE 还没做，见[已知缺口](#已知缺口)。
+PostgreSQL 起不来时服务不启动，也不退回 SQLite，免得数据分成两份。初始化、升级和 SQLite 专用功能的去向见下面的[服务入口](#服务入口2026-12-09)。现有测试整套在 PostgreSQL 上还没全过，见[已知缺口](#已知缺口)和 [PostgreSQL 全量测试报告](pg-suite-report.md)。
 
 ## 安装与配置
 
@@ -247,7 +247,7 @@ omem setup database --check      # 打印连接、表结构版本、全文排序
 
 ### 已知缺口
 
-- **现有测试整套在 PostgreSQL 上跑**：没做（下一条）。这一条只跑了新增的入口测试，没有启动完整的 HTTP 服务、调度和 Agent。
+- **现有测试整套在 PostgreSQL 上跑**：夹具已有（`OMEM_TEST_DATABASE=postgres`，共享临时集群、模板库和库池），第一次全量有 315 条只在 PostgreSQL 上失败，已按原因归类，见 [PostgreSQL 全量测试报告](pg-suite-report.md)。翻译层、驱动值形状、compat 函数和少数产品 SQL 还要按类修。
 - **写契约**：显式主键后的序列水位、REPLACE 的删除再插入已对齐，见“事务与写入契约”；剩下的少数差别列在写契约一节的缺口里。
 - **目录枚举会看到派生表**：`omem_compat.catalogue()` 列出当前 schema 的全部表，包括全文索引表（`chunks_text`、`*_bm25*` 等，带 `space_id`）和版本表。空间内容统计（`spaceContent`）可能把索引表算进去、按表名显示；有材料片段时它们才有行，所以“空间是否为空”的判断不受影响。
 - **设备间拉取、占用扫描**：PostgreSQL 上只拒绝，没有对应的实现。
@@ -265,7 +265,7 @@ omem setup database --check      # 打印连接、表结构版本、全文排序
 | `npm run typecheck`、`npm run build` | 通过；构建产物能找到 `schema/postgres`，`node dist/src/cli.js setup database --init / --migrate / --check` 在临时库上实测 |
 | `omem serve` 接 PostgreSQL 跑 90 秒 | 后台任务照常启动，`/api/health`、`/api/spaces`、`/api/search` 正常，事故表为空 |
 
-PostgreSQL 的现有测试（`sql-driver-postgres`、`text-index-postgres` 等）仍用 Unix socket 夹具，这台 Windows 上跳过。
+PostgreSQL 的现有测试（`sql-driver-postgres`、`text-index-postgres` 等）仍用 Unix socket 夹具，这台 Windows 上跳过。整套测试在 PostgreSQL 上的结果另见 [PostgreSQL 全量测试报告](pg-suite-report.md)。
 
 ## 验证记录（2026-12-06）
 

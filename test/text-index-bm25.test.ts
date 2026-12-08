@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { testApp } from "./helpers.ts";
+import { sqliteTestApp } from "./helpers.ts";
 import { all, exec, run, tx, type Db } from "../src/core/db.ts";
 import { SQLiteTextIndex } from "../src/search/sqlite-text-index.ts";
 import { PostgresBm25TextIndex } from "../src/search/postgres-bm25-text-index.ts";
@@ -24,7 +24,7 @@ it("regenerates the independent PostgreSQL DDL byte for byte", () => {
 });
 const reason = textPostgresSkipReason();
 if (reason) console.log(`跳过 PostgreSQL 全文集成测试：${reason}`);
-let app: ReturnType<typeof testApp>, sqlite: SQLiteTextIndex, index: PostgresBm25TextIndex, db: Db;
+let app: ReturnType<typeof sqliteTestApp>, sqlite: SQLiteTextIndex, index: PostgresBm25TextIndex, db: Db;
 let release: () => void, fixture: Promise<void>, pgDir: string;
 let ids: ReturnType<typeof seedTextFixture>;
 function rebuild(kind: TextKind, batch = 17) {
@@ -54,7 +54,7 @@ function compare(kind: TextKind, args: TextQuery) {
 }
 describe.skipIf(!!reason).each(["maintained", "computed"] as const)("PostgreSQL BM25 %s", statistics => {
   beforeAll(async () => {
-    sequence.value = 0; app = testApp(); app.config.embeddings.provider = "none";
+    sequence.value = 0; app = sqliteTestApp(); app.config.embeddings.provider = "none";
     ids = seedTextFixture(app); sqlite = new SQLiteTextIndex(app.db);
     let ready!: () => void, fail!: (error: unknown) => void;
     const started = new Promise<void>((resolve, reject) => { ready = resolve; fail = reject; });
@@ -85,7 +85,7 @@ describe.skipIf(!!reason).each(["maintained", "computed"] as const)("PostgreSQL 
   });
   it("indexes a large page across the PostgreSQL parameter limit and restores its statistics", () => {
     // Keep the contentless-delete oracle's tombstone statistics out of the main fixture.
-    const oracleApp = testApp(), oracle = new SQLiteTextIndex(oracleApp.db);
+    const oracleApp = sqliteTestApp(), oracle = new SQLiteTextIndex(oracleApp.db);
     exec(db, "create schema large_page; create table large_page.pages (like public.pages including all); set search_path=large_page,public;");
     const large = new PostgresBm25TextIndex(db, statistics); large.create("page");
     const put = (id: string, bodyTerms: string[]) => {

@@ -6,7 +6,7 @@ import { sqliteFreeBytes } from "../src/core/sqlite-file.ts";
 import { dbModule, mediaType, scanStorage } from "../src/core/storage-scan.ts";
 import { startStorageScan, storageStatus } from "../src/core/storage.ts";
 import { upsertSource } from "../src/sources/store.ts";
-import { testApp } from "./helpers.ts";
+import { sqliteOnly, testApp } from "./helpers.ts";
 
 const app = testApp();
 afterAll(() => app.db.close());
@@ -22,7 +22,7 @@ upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://tenant.larko
 upsertSource(app, { spaceId: "personal", kind: "doc", uri: "报销.pdf", title: "报销", text: "pdf 正文", meta: { original: "aaaaaaaaaaaaaaa4.pdf" } });
 upsertSource(app, { spaceId: "personal", kind: "image", uri: "lark:oc_1/截图.png", title: "截图.png", text: "图", meta: { original: "aaaaaaaaaaaaaaa3.png" } });
 
-describe("storage", () => {
+describe.skipIf(sqliteOnly("占用扫描按 SQLite 文件统计（dbstat、空闲页）"))("storage", () => {
   it("groups files by origin and media type", () => {
     const r = scanStorage(app.home);
     const group = (origin: string, type: string) => r.files.groups.find((g) => g.origin === origin && g.type === type);

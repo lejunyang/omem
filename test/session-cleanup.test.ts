@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { sessionCleanup, recoverSessionCleanup } from "../src/agents/session-cleanup.ts";
 import { saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
 import { saveLarkSecret } from "../src/channels/lark-setup.ts";
-import { testApp } from "./helpers.ts";
+import { sqliteOnly, testApp } from "./helpers.ts";
 import { agentProfileSchema, saveConfig } from "../src/core/config.ts";
 import { keepSession } from "../src/agents/code-overlap.ts";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
@@ -30,7 +30,7 @@ function authorized() {
 afterEach(() => { setDoubaoFetchForTests(null); for (const app of opened.splice(0)) app.db.close(); });
 
 describe("durable Doubao cleanup", () => {
-  it("migrates an existing Doubao cleanup record into the shared ledger without losing ownership", async () => {
+  it.skipIf(sqliteOnly("从旧版 SQLite 文件迁移"))("migrates an existing Doubao cleanup record into the shared ledger without losing ownership", async () => {
     const old = authorized();
     old.db.close(); opened.splice(opened.indexOf(old), 1);
     rmSync(join(old.home, "omem.db"));

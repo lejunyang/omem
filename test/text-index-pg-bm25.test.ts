@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync, rmSync } from "node:fs";
-import { testApp } from "./helpers.ts";
+import { sqliteTestApp } from "./helpers.ts";
 import { seedTextFixture, queries } from "./text-index-fixture.ts";
 import { SQLiteTextIndex } from "../src/search/sqlite-text-index.ts";
 import { withPgTextsearch } from "../scripts/text-index-pg-bm25.ts";
@@ -14,10 +14,10 @@ const runtime = process.env.OMEM_PG_BM25_RUNTIME;
 const reason = textPostgresSkipReason() ?? (!runtime ? "设置 OMEM_PG_BM25_RUNTIME 指向隔离的扩展运行时" : undefined);
 if (reason) console.log(`跳过 pg_textsearch 实验夹具：${reason}`);
 describe.skipIf(!!reason)("pg_textsearch backend", () => {
-  let app: ReturnType<typeof testApp>, db: Db, index: PostgresPgTextsearchIndex, sqlite: SQLiteTextIndex;
+  let app: ReturnType<typeof sqliteTestApp>, db: Db, index: PostgresPgTextsearchIndex, sqlite: SQLiteTextIndex;
   let ids: ReturnType<typeof seedTextFixture>, release: () => void, fixture: Promise<void>, dir: string;
   beforeAll(async () => {
-    app = testApp(); app.config.embeddings.provider = "none";
+    app = sqliteTestApp(); app.config.embeddings.provider = "none";
     ids = seedTextFixture(app); sqlite = new SQLiteTextIndex(app.db);
     let ready!: () => void, fail!: (error: unknown) => void;
     const started = new Promise<void>((resolve, reject) => { ready = resolve; fail = reject; });
