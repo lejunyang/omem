@@ -150,7 +150,7 @@ const checks: PluginSlotBlock<Checks> = {
 
 - `judge(call, ctx)`：调用前判定放行、审批或拒绝；`readOnly` / `readOnlyCall`：哪些调用只读（借用和兜底只用于只读）；`resource`：调用碰的是哪个资源。
 - `outcome(call, ctx)`：每次执行结束后判断它为什么失败，返回 `{ reason: "denied" | "expired" | "unauthenticated" | "failed" | "ok", applyUrl?, resource?, why? }`，或 `null` 表示没意见。输出是纯文字、跨行 JSON 还是链接放在自定义字段里，都由你的代码读。助手报告这条命令为什么失败时会再调一次，`call.reported` 里是助手的说法：可以确认、改判、换链接，或返回 `failed` 说不是登录问题，omem 按你的答复办。
-- `memberCommandEnv(ctx, argv)`：命令获准后按本次持有人提供登录变量。只返回 `loginEnv` 声明的键；值只给执行进程。先检查 `api.supportsMemberCommandEnv`，旧宿主没有此能力。给短期令牌时按完整参数限制用途，避免工具读取任意配置或把令牌发往别的地址。
+- `memberCommandEnv(ctx, argv)`：命令获准后按本次持有人提供登录变量。只返回 `loginEnv` 声明的键；值只给执行进程。先检查 `api.supportsMemberCommandEnv`；如果变量名是新版才支持的，用 `api.acceptsCommandLoginEnv?.(key)` 确认宿主能登记它（如 `ACME_USER_JWT`）。给短期令牌时按完整参数限制用途，避免工具读取任意配置或把令牌发往别的地址。
 - `outcomes`：旧的快捷写法，几条 JSON 字段匹配；没有 `outcome` 或它返回 `null` 时才看。
 - `replay`：可选，告诉评测怎么比对命令录像、什么时候可以重查。
 

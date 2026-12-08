@@ -5193,6 +5193,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | se-02 | 上一轮答完后刚好 6 小时再问、和超过 6 小时再问 | 前者同段，后者另起一段 | `test/evals.test.ts` |
 | se-03 | 先只收中间一轮，再收整段；再从同段其他轮次收一次 | 前两题都保留；第三次得到 409 和已有题 id | `test/evals.test.ts` |
 | se-04 | 同一道整段题跑三套配置，分别在第 1 轮、第 2 轮答出参考结论和都没答出 | `resolvedAt` 为 1 / 2 / null，`turns` 为 1 / 2 / 3；第 2 轮看到的是该配置自己第 1 轮的回答；汇总有查到率和平均第几轮 | `test/evals.test.ts` |
+| cr-jwt | 假命令在参数、输出或生成文件中带 JWT，状态预览只截到令牌前半段 | 录像不含令牌、不可重放；工具和状态事件不出现明文 | `test/evals.test.ts` |
 | cr-01 | 假受管命令经 `bash -lc` 执行、没有经过拦截 | 运行状态指出哪条命令没被拦截，修法是运行 `omem setup shell-gate`；同一天服务提醒只发一次 | `test/command-replay.test.ts` |
 | cr-02 | `omem setup shell-gate`，再运行一次，再 `--remove` | 第一次在 bash 的登录文件、`.bashrc`、`.zlogin`、`.zshrc` 末尾各写一段，四种 shell 的 PATH 第一项是命令垫片；第二次“已经有了”；删除后文件回到原样 | `test/shell-gate.test.ts`；本机实测 |
 | cr-03 | 假 CLI 改写一个相对路径的文本文件、新建一个二进制文件，然后重答 | 重答不执行命令，两个文件在本配置的临时目录里复原；超过 2 MB 的、没改过的不录 | `test/command-replay.test.ts` |

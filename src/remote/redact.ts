@@ -10,6 +10,11 @@
 export const REDACTED = "[REDACTED]";
 export const OPAQUE = "[REDACTED OPAQUE BODY]";
 
+/** Recordings can already be cut mid-token, in particular the executor's 200-byte stdout preview. */
+export function redactRecordedJwts(text: string) {
+  return text.includes("eyJ") ? text.replace(/eyJ[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]*){0,2}/g, REDACTED) : text;
+}
+
 // Values that carry a login challenge or where to go after one: dropped whatever their content.
 const WHOLE = new Set(["code", "returnto", "returnurl", "redirecturi", "redirecturl", "callback"]);
 // Names that hold a secret anywhere in them. "pwd" is one more than aad has: login forms name the password that way.

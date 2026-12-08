@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-08
 ---
 
+## 2026-12-08：受管命令的登录令牌不进录像
+
+命令插件可用 `acceptsCommandLoginEnv` 检查宿主是否支持某个登录变量名。带独立 `JWT` 字段的变量可登记为命令凭据，不从宿主继承到成员沙箱，也不进入受管 Agent 的环境。
+
+命令参数、输出或输出文件含 JWT 时，录像只留调用记录，不参与重放；运行里的工具和状态事件也遮住 JWT 和截短的预览。命令本身收到的原始输出不变。
+
 ## 2026-12-08：网页版 VS Code 的 serve-web 活过 omem 的重启
 
 - **起因**：每次部署（`peer call <设备> update`）omem 退出时一起结束 serve-web（退出钩子、fastify `onClose`，PM2 重启时也会结束整棵进程树），下次用到 `/ide` 时起一个新的，connection token 重新随机。开着的窗口重连时服务端回 `Unauthorized client refused: auth mismatch`（token 一样也会回 `Unknown reconnection token`），VS Code 当成永久失败，弹“无法重新连接。请重新加载窗口。”。经中间设备实测两次部署都是这样；没有部署时同一条连接撑了 33 分钟。

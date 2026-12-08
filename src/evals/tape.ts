@@ -4,6 +4,7 @@ import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { json, now } from "../core/util.ts";
 import type { TapeFile } from "./tape-files.ts";
+import { redactRecordedJwts } from "../remote/redact.ts";
 
 /**
  * The recording of what a question-answering run called (docs/v2/evals.md “工具录像”): every omem
@@ -116,6 +117,13 @@ export function recordTool(app: App, runId: string, name: string, args: unknown,
 
 /** A command that went through the command gate, as its wrapper reports it when it ends. */
 export function recordCommand(app: App, runId: string, c: { command: string; args: string[]; code: number; stdout: string; stderr: string; files?: TapeFile[]; cut?: boolean; ms?: number }) {
+  // Inspect before truncating. A secret-bearing call has no usable recording, including its files.
+  const containsJwt = (s: string) => s !== redactRecordedJwts(s);
+  if ([...c.args, c.stdout, c.stderr].some(containsJwt) || c.files?.some(f => containsJwt(f.path) || containsJwt(f.encoding === "utf8" ? f.data : Buffer.from(f.data, "base64").toString("latin1")))) {
+    append(app, runId, { at: now(), t: "command", name: basename(c.command), args: c.args.map(redactRecordedJwts),
+      text: "", code: c.code, partial: true, cut: 1 });
+    return;
+  }
   const out = head(c.stdout, ENTRY_MAX);
   append(app, runId, {
     at: now(), t: "command", name: basename(c.command), args: c.args, text: out.text, code: c.code,
