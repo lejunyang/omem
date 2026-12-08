@@ -66,7 +66,13 @@
               "press_key",
               "select_option",
               "wait_for",
-              "extract"
+              "extract",
+              "hover",
+              "double_click",
+              "right_click",
+              "scroll",
+              "drag",
+              "upload"
             ]
           },
           "tab": {
@@ -102,6 +108,69 @@
             "type": "string",
             "maxLength": 60000
           },
+          "point": {
+            "$ref": "#/$defs/__schema3"
+          },
+          "to": {
+            "type": "object",
+            "properties": {
+              "locator": {
+                "$ref": "#/$defs/__schema2"
+              },
+              "point": {
+                "$ref": "#/$defs/__schema3"
+              },
+              "offset": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "pointer",
+              "html5"
+            ]
+          },
+          "files": {
+            "minItems": 1,
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              },
+              "required": [
+                "ref"
+              ],
+              "additionalProperties": false
+            }
+          },
           "extract": {
             "type": "object",
             "propertyNames": {
@@ -119,7 +188,7 @@
             "type": "object",
             "properties": {
               "urlPattern": {
-                "$ref": "#/$defs/__schema3"
+                "$ref": "#/$defs/__schema4"
               },
               "appears": {
                 "$ref": "#/$defs/__schema2"
@@ -139,7 +208,7 @@
                     ]
                   },
                   "urlPattern": {
-                    "$ref": "#/$defs/__schema3"
+                    "$ref": "#/$defs/__schema4"
                   },
                   "status": {
                     "type": "integer",
@@ -193,7 +262,7 @@
             "$ref": "#/$defs/__schema0"
           },
           "pathRegex": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema4"
           },
           "note": {
             "type": "string",
@@ -256,6 +325,24 @@
       "additionalProperties": false
     },
     "__schema3": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "minimum": 0
+        },
+        "y": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "additionalProperties": false
+    },
+    "__schema4": {
       "type": "string",
       "minLength": 1,
       "maxLength": 2000
