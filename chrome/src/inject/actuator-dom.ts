@@ -21,8 +21,15 @@ export function visible(element: Element): boolean {
 }
 /** 执行器路径保留完整宿主链，不改变「选择」既有的短路径输出。 */
 export function actuatorCssPath(element: Element): string {
-  const local = cssPath(element, 100).replace(/^…\s*>\s*/, "");
+  let local = cssPath(element, 100).replace(/^…\s*>\s*/, "");
   const root = element.getRootNode();
+  if (root instanceof ShadowRoot) {
+    let top = element; while (top.parentElement) top = top.parentElement;
+    const peers = [...root.children].filter(el => el.tagName === top.tagName);
+    const parts = local.split(" > ");
+    if (peers.length > 1 && !/#|data-testid=|:nth-of-type/.test(parts[0]!)) parts[0] += `:nth-of-type(${peers.indexOf(top) + 1})`;
+    local = parts.join(" > ");
+  }
   return root instanceof ShadowRoot ? `${actuatorCssPath(root.host)} >>> ${local}` : local;
 }
 export function protectedElement(element: Element): boolean {

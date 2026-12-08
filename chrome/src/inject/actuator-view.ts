@@ -1,10 +1,11 @@
 import { applyTextRedactions, jsonTextRedactions, plainTextRedactions, type TextRedaction } from "../shared/page-redaction.ts";
 import { REDACTED } from "../shared/recording.ts";
 import { composedParent, shadowOf } from "./actuator-tree.ts";
+import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { protectedElement } from "./actuator-dom.ts";
 
 /** 共用结构化遮盖和节点映射；正文按可访问内容过滤，截图按实际渲染过滤，原页面不改。 */
-export function pageView(root: HTMLElement, purpose: "read" | "capture" = "read"): { text: (el?: Element) => string; hidden: Set<HTMLElement> } {
+export function pageView(root: HTMLElement, purpose: "read" | "capture" = "read", sites: string[] = []): { text: (el?: Element) => string; hidden: Set<HTMLElement> } {
   const originals: Element[] = []; const clones: Element[] = [];
   const copies = new Map<Element, Element>(); const sources = new Map<Element, Element>();
   // cloneNode 不复制 shadow tree。展开各 root 并保留双向映射，遮盖仍落到原节点。
@@ -33,7 +34,11 @@ export function pageView(root: HTMLElement, purpose: "read" | "capture" = "read"
     }
     if (!rendered || style.visibility === "hidden" || excluded || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName) || el.tagName.toLowerCase().startsWith("omem-")) clone.remove();
     else if (protectedElement(el)) { clone.textContent = REDACTED; hidden.add(el as HTMLElement); }
-    else if (el.tagName === "IFRAME") { clone.textContent = ""; hidden.add(el as HTMLElement); }
+    else if (el instanceof HTMLIFrameElement) {
+      clone.textContent = "";
+      // 名单内框架由自己的执行器遮盖；名单外框架整块隐藏，避免截图泄漏不可读取的内容。
+      if (purpose === "capture" && !matchesAnyHost(sites, el.src)) hidden.add(el);
+    }
     else if (["INPUT", "TEXTAREA"].includes(el.tagName)) clone.textContent = "";
     else if (/^(DIV|P|SECTION|ARTICLE|LI|TR|H[1-6])$/.test(el.tagName)) clone.prepend("\n");
   }
