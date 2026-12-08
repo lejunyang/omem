@@ -50,6 +50,8 @@ export async function confirmOwnerWrite(app: App, runId: string, requester: stri
   const expiresAt = new Date(Date.now() + timeout).toISOString();
   const ask = createAsk(app, { runId: null, userId: OWNER, allowText: false, options: ownerWriteOptions,
     question: `${userName(app, requester)}要执行一条写操作，他自己的${methodName}没有权限。批准后用你的${methodName}执行这一次（记进审计），下次再要还会问你。\n任务：${title}${thread ? "\n来源会话：" + (thread.title || thread.key || "网页会话") : ""}\n命令：\n${line}`,
+    // Its own head: the generic "X 的助手请你回答" said neither what nor whose account.
+    ui: { head: { title: `用你的${methodName}替${userName(app, requester)}执行一条写操作？`, tag: { text: "10 分钟内有效", tone: "warning" } } },
     context: { handler: ownerWrite, askedBy: requester, fromRun: runId, expiresAt } });
   const pending = waitDecision(ask.id, timeout, signal);
   if (thread) void import("./inbox.ts").then(({ deliverToThread }) =>

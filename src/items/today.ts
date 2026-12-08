@@ -125,7 +125,7 @@ function decidePart(app: App, userId: string, fields: UiField[]) {
  */
 function ownStepsPart(app: App, userId: string, since: string) {
   const rows = all<{ id: string; question: string; title: string | null }>(app.db, `select a.id, a.question, i.title from asks a left join items i on i.id = json_extract(a.context, '$.itemId')
-    where a.status = 'pending' and a.user_id = ? and json_extract(a.context, '$.handler') = 'item-step' and json_extract(a.context, '$.afterReply') = 1 and a.created_at > ?
+    where a.status = 'pending' and a.user_id = ? and json_extract(a.context, '$.handler') = 'item-step' and (json_extract(a.context, '$.noCard') = 1 or json_extract(a.context, '$.afterReply') = 1) and a.created_at > ?
     order by a.created_at limit 4`, userId, since);
   if (!rows.length) return "";
   return [`**等你做的**`, ...rows.slice(0, 3).map((r) => `- ${link(app, cardLine(r.question.split("\n")[0], 60), `#/ui/${r.id}`)}${r.title ? `（${cardLine(r.title, 20)}）` : ""}`), rows.length > 3 ? "还有几步在工作页。" : ""].filter(Boolean).join("\n");

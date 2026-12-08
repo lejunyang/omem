@@ -37,7 +37,7 @@ type Action =
   | { type: "wait-message"; chatId: string; name: string; minutes: number; contains: string; matches: string; onTimeout: "notify" | "none" }
   | { type: "capture" }
   | { type: "notify"; urgent: boolean }
-  | { type: "meeting-bot"; bots: string[]; confirm: boolean | Condition; record: boolean; spec: string; space?: string; task: string; answer: boolean; answerFrom?: "all" | "owner"; answerMode?: "draft" | "auto"; answerMax?: number; answerSpoken?: boolean; answerBy?: "assistant" | "guest"; answerNames?: string[]; proactive?: boolean; proactiveMax?: number; meetingKind?: "auto" | "problem" | "review" | "other"; importShared: boolean; leaveWithOwner: boolean; listen?: "window" | "after"; listenEvery?: number; listenLines?: number; listenPrefilter?: boolean; listenRollover?: number }
+  | { type: "meeting-bot"; bots: string[]; confirm: boolean | Condition; record: boolean; spec: string; space?: string; task: string; answer: boolean; answerFrom?: "all" | "owner"; answerMode?: "draft" | "auto"; answerMax?: number; answerSpoken?: boolean; answerBy?: "assistant" | "guest"; answerNames?: string[]; proactive?: boolean; proactiveMax?: number; meetingKind?: "auto" | "problem" | "review" | "other"; importShared: boolean; leaveWithOwner: boolean; notifyJoinFail?: boolean; listen?: "window" | "after"; listenEvery?: number; listenLines?: number; listenPrefilter?: boolean; listenRollover?: number }
   | { type: "delay"; minutes: number }
   | { type: "check"; question: string }
   | { type: "probe"; name: string }
@@ -574,7 +574,7 @@ function clampInt(e: Event, min: number, max: number) {
   input.value = String(n);
   return n;
 }
-const meetingAction = (): Action => ({ type: "meeting-bot", bots: options.value.bots?.length ? [options.value.bots[0].id] : [], confirm: true, record: true, spec: "", task: "", answer: false, answerFrom: "all", answerMode: "draft", answerMax: 5, answerSpoken: false, answerBy: "assistant", answerNames: [], proactive: false, proactiveMax: 5, meetingKind: "auto", importShared: true, leaveWithOwner: true, listen: "window", listenEvery: 5, listenLines: 60, listenPrefilter: true, listenRollover: 8 });
+const meetingAction = (): Action => ({ type: "meeting-bot", bots: options.value.bots?.length ? [options.value.bots[0].id] : [], confirm: true, record: true, spec: "", task: "", answer: false, answerFrom: "all", answerMode: "draft", answerMax: 5, answerSpoken: false, answerBy: "assistant", answerNames: [], proactive: false, proactiveMax: 5, meetingKind: "auto", importShared: true, leaveWithOwner: true, notifyJoinFail: true, listen: "window", listenEvery: 5, listenLines: 60, listenPrefilter: true, listenRollover: 8 });
 const meetingKindOptions = [{ value: "auto", label: "自己判断会议性质" }, { value: "problem", label: "解决问题（查逻辑、代码、数据）" }, { value: "review", label: "需求评审（查现状、提设计问题）" }, { value: "other", label: "同步、周会（一般不主动查）" }];
 /** “助理, omem” → the rule's other names for the bot (two characters at least, five at most). */
 const setCallNames = (a: Extract<Action, { type: "meeting-bot" }>, text: string) => {
@@ -1178,6 +1178,7 @@ function startFrom(text: string) {
                 <UiCheckbox v-model="a.record" size="sm" @change="touch">保存会议记录（转写、会中聊天、进出）</UiCheckbox>
                 <UiCheckbox v-model="a.importShared" size="sm" @change="touch">导入会上共享的文档</UiCheckbox>
                 <UiCheckbox v-model="a.leaveWithOwner" size="sm" :disabled="!a.bots.length" @change="touch">我离会时机器人一起离开</UiCheckbox>
+                <UiCheckbox :model-value="a.notifyJoinFail !== false" size="sm" :disabled="!a.bots.length" @change="(v: boolean) => { a.notifyJoinFail = v; touch(); }">机器人没能入会时通知我</UiCheckbox>
               </div>
               <div class="row wrap">
                 <span class="small">旁听</span>

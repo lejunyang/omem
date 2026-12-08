@@ -489,6 +489,16 @@ async function handOver(app: App, userId: string, h: { chatId: string; chatName:
     postAnswer: true,
     meta: { messageAction: { count: h.lines.length, chats: h.from.chats, messageIds: h.from.ids }, ...(h.attachments.length ? { attachments: h.attachments } : {}) },
   });
+  // The owner took these messages up himself: 有人找你 and the rules step aside for them, as for someone
+  // @-ing the bot (mentions.ts takenElsewhere reads `addressed`), and the handling says who took them.
+  if (userId === OWNER) {
+    const { markAddressed } = await import("../rules/store.ts");
+    const { noteHandling } = await import("../core/handling.ts");
+    for (const id of h.from.ids.filter((x): x is string => !!x)) {
+      markAddressed(app, `lark:${id}`);
+      noteHandling(app, { event: id, actor: "direct", decision: "taken", by: OWNER, runId: r.runId ?? null, reason: "本人用消息快捷操作交给了助手" });
+    }
+  }
   if (r.runId) void showProgress(app, h.chatId, h.opening, r.runId, userId);
   return {
     conversationId: r.thread.id,

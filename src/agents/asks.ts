@@ -208,7 +208,8 @@ export function createAsk(
   nudgePlugin(app, ask.conversationId);
   // Suggestions belong under the reply: shown once the run has delivered it (settleAsks / showSuggestions).
   // `held`: something else may settle it within moments (releaseAsk shows it if not); the web lists it meanwhile.
-  if (kind !== "suggestion" && !input.context?.afterReply && !input.context?.held) void show(app, ask);
+  // `noCard`: never a card of its own; the web lists it and a digest names it (flows/takeover.ts ownerStep).
+  if (kind !== "suggestion" && !input.context?.afterReply && !input.context?.held && !input.context?.noCard) void show(app, ask);
   return ask;
 }
 
@@ -256,11 +257,9 @@ export async function restoreWorkerQuestions(app: App, taskId: string) {
 async function show(app: App, ask: Ask) {
   app.events.emit("outlet-ask", ask);
   run(app.db, "update asks set shown_at = coalesce(shown_at, ?) where id = ?", now(), ask.id);
-  // Asked of someone else: only they see it (their notifications, their Feishu private chat), never the asker's chat.
+  // Asked of someone else: only they see it (their Feishu private chat, else their notifications), never the
+  // asker's chat. One message: the card says whose assistant asks, a notice beside it would only repeat it.
   if (ask.askedBy) {
-    const { notify } = await import("../core/notify.ts");
-    const { nameForOthers } = await import("../core/users.ts");
-    notify(app, { askId: ask.id, userId: ask.userId, title: `${nameForOthers(app, ask.askedBy)} 的助手请你回答`, body: truncate(ask.question, 300), link: `#/ui/${ask.id}` });
     for (const s of sinks) {
       try {
         if (await s.show(app, ask)) return;
@@ -268,6 +267,9 @@ async function show(app: App, ask: Ask) {
         console.warn(`[omem] 提问 ${ask.id} 发送失败：${(e as Error).message}`);
       }
     }
+    const { notify } = await import("../core/notify.ts");
+    const { nameForOthers } = await import("../core/users.ts");
+    notify(app, { askId: ask.id, userId: ask.userId, title: `${nameForOthers(app, ask.askedBy)} 的助手请你回答`, body: truncate(ask.question, 300), link: `#/ui/${ask.id}` });
     return;
   }
   for (const s of sinks) {
@@ -335,7 +337,7 @@ export function askText(ask: Ask, app?: App) {
 /** Show a finished run's suggestions now (a channel that has just posted the reply calls this). */
 export async function showSuggestions(app: App, runId: string) {
   await deliverViews(app, runId);
-  for (const r of all<Row>(app.db, "select * from asks where run_id = ? and (kind = 'suggestion' or json_extract(context, '$.afterReply') = 1) and status = 'pending' and shown_at is null order by created_at", runId)) await show(app, toAsk(r));
+  for (const r of all<Row>(app.db, "select * from asks where run_id = ? and (kind = 'suggestion' or json_extract(context, '$.afterReply') = 1) and json_extract(context, '$.noCard') is null and status = 'pending' and shown_at is null order by created_at", runId)) await show(app, toAsk(r));
 }
 
 /**

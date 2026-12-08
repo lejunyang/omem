@@ -1,7 +1,9 @@
 import type { App } from "../core/app.ts";
 import { one, run as exec } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
-import { json, localStamp, truncate, webLink } from "../core/util.ts";
+import { OWNER } from "../core/users.ts";
+import { createAsk, registerAskHandler, setAskResult } from "./asks.ts";
+import { HttpError, json, localStamp, truncate, webLink } from "../core/util.ts";
 import { isQuotaMessage, outOfQuotaList } from "./capacity.ts";
 import type { QuotaWait } from "./code-recovery.ts";
 import { roundText, workRootOf, workTitle } from "./code-tasks.ts";
@@ -142,7 +144,13 @@ export function notifyCodeStop(app: App, run: Run, error: Error, userId: string,
   if (cause === "other") {
     // Its own words, once: there is no telling what it shares with another delegation's error.
     const said = truncate(error.message.split("\n")[0].trim(), 200);
-    notify(app, { userId, runId: run.id, title: `编码停下：${me.title}`, body: `${me.round ? `${me.round}，` : ""}编码 Agent 出错停下了：${said}\n\n已提交的改动都留着。看一下原因，在交办页点“重试”接着做；完整的报错在运行页。`, link: `#/runs/${run.id}` });
+    const body = `${me.round ? `${me.round}，` : ""}编码 Agent 出错停下了：${said}\n\n已提交的改动都留着。点“重试”在原来的工作区接着做；完整的报错在运行页。`;
+    // The card carries the retry itself (the same as the run page's button), and the run page as a link.
+    const ask = createAsk(app, { runId: run.id, conversationId: null, userId, allowText: false, question: body,
+      options: [{ label: "重试" }, { label: "先不管", style: "default" }],
+      ui: { links: [{ text: "看运行记录", url: webLink(app, `#/runs/${run.id}`) }] },
+      context: { handler: RETRY_HANDLER, notificationOnly: true, codeRunId: run.id } });
+    notify(app, { userId, runId: run.id, askId: ask.id, title: `编码停下：${me.title}`, body, link: `#/runs/${run.id}` });
     return;
   }
   // It goes on by itself when the quota is back: nothing for the owner to do now, so it comes with the day's list.
@@ -194,3 +202,21 @@ export function noteCodeSwitched(app: App, run: Run, userId: string, to: string,
     ].join("\n\n"),
   }), { urgency: "silent" });
 }
+
+/** The 重试 on a stopped round's card: the run page's retry (retry.ts), by the run's own person or the owner. */
+const RETRY_HANDLER = "code-stop-retry";
+registerAskHandler(RETRY_HANDLER, async (app, ask, ctx) => {
+  if (ask.choice !== 0) return;
+  try {
+    const next = await (await import("./retry.ts")).retryRun(app, String(ctx.codeRunId), ask.userId);
+    setAskResult(app, ask.id, `已接着做：[新的一轮](${webLink(app, `#/runs/${next.id}`)})`);
+  } catch (e) {
+    setAskResult(app, ask.id, `没能重试：${(e as Error).message}`);
+  }
+}, (app, ask, ctx, by, answer) => {
+  if (by !== ask.userId && by !== OWNER) throw new HttpError(403, "只有交办的人能重试");
+  if (answer.choice !== 0) return;
+  const r = one<{ status: string }>(app.db, "select status from runs where id = ?", String(ctx.codeRunId));
+  if (!r) throw new HttpError(404, "这一轮已经不在了");
+  if (r.status === "queued" || r.status === "running") throw new HttpError(409, "这一轮还没完全停下，稍等再点");
+});

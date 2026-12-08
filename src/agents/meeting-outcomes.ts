@@ -165,13 +165,15 @@ export function submitOutcomes(app: App, runId: string | null | undefined, space
   const count = all_.length;
   const ask = createAsk(app, {
     runId, conversationId: null, userId, allowText: false,
-    question: `会议「${m.topic || "无标题"}」的结果要记到「${item.title}」上吗？还没有确认这场会和它有关。\n\n${[
+    question: `会议「${m.topic || "无标题"}」看着和「${item.title}」有关，还没确认，所以先问你。\n\n`
+      + `点“有关，记进去”：这场会的纪要挂到「${item.title}」的材料里，下面这些决定和待办记进它的时间线，以后这场会的结果直接记、不再问；不建子事项，也不给谁派活。`
+      + `点“不用”：这场会的结果不记到它上面，也不再为这场会问它。\n\n${[
       ...(o.decisions ?? []).map((e) => `- 决定：${e.who ? `${e.who}：` : ""}${e.what}`),
       ...(o.todos ?? []).map((e) => `- 待办：${e.who ? `${e.who}：` : ""}${e.what}${e.due ? `（${e.due} 前）` : ""}`),
       ...(o.open_questions ?? []).map((e) => `- 没定的：${e.what}`),
       ...(o.deadline ? [`- 截止时间：${o.deadline.summary}（${o.deadline.due}）`] : []),
     ].slice(0, 12).join("\n")}`,
-    options: [{ label: "记到这件事" }, { label: "不用" }],
+    options: [{ label: "有关，记进去" }, { label: "不用" }],
     context: { handler: "meeting-outcomes", meetingId, itemId: item.id, outcomes: o, choice: { kind: "meeting-item", target: `${meetingId}>${item.id}` } },
   });
   return `「${item.title}」和这场会的关联还没确认：${count} 条结果先问本人（${ask.id}），本人同意后才记。`;
