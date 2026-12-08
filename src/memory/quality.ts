@@ -140,7 +140,9 @@ export function checkMemory(app: App, m: CheckInput): MemoryProblem[] {
 function nearDuplicate(app: App, spaceIds: string[], content: string, subject: string | undefined, replacing: string | undefined, threshold: number, ignoreRunId: string | null) {
   const terms = queryTerms(`${subject ?? ""} ${content}`);
   if (!terms.length || !spaceIds.length) return [];
-  const rows = textIndex(app).query("memory", { terms, spaces: spaceIds, limit: 8 * spaceIds.length, visibility: { ignoreRunId: ignoreRunId ?? "\u0000" } })
+  // Only asked to leave one run out when there is one: a sentinel string would be a parameter value,
+  // and a NUL (the obvious one) cannot travel to PostgreSQL.
+  const rows = textIndex(app).query("memory", { terms, spaces: spaceIds, limit: 8 * spaceIds.length, visibility: ignoreRunId ? { ignoreRunId } : undefined })
     .map(({ data: { id, space_id, content } }) => ({ id, space_id, content }));
   return rows
     .filter((r) => r.id !== replacing)
