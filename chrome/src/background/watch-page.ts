@@ -13,9 +13,9 @@ export type WatchRead =
 
 const PAGE_WAIT_MS = 15_000;
 const PAGE_POLL_MS = 250;
-const MISSING = { kind: "missing", reason: "找不到要盯的元素" } as const;
+const MISSING = { kind: "missing", reason: "找不到要观察的元素" } as const;
 const REDIRECTED = { kind: "missing", reason: "页面跳到了其他站点，可能需要登录" } as const;
-const TIMED_OUT = { kind: "missing", reason: "后台页面在 15 秒内没有加载出要盯的元素" } as const;
+const TIMED_OUT = { kind: "missing", reason: "后台页面在 15 秒内没有加载出要观察的元素" } as const;
 
 function hasPermission(url: string): Promise<boolean> {
   return chrome.permissions.contains({ origins: [originPattern(url)] });
@@ -129,7 +129,7 @@ export function createWatchPageReader() {
     async highlight(task: WatchTask, tabId?: number): Promise<boolean> {
       if (!(await hasPermission(task.url))) throw new Error("请先授权这个站点");
       const tab = await tabFor(task.url, tabId);
-      if (!tab) throw new Error("请先打开要盯的页面");
+      if (!tab) throw new Error("请先打开要观察的页面");
       return await invoke(tab.id, task, "highlight") === true;
     },
     async tabUrl(tabId: number): Promise<string | undefined> {
@@ -140,14 +140,14 @@ export function createWatchPageReader() {
 }
 
 /**
- * 按定位在一个标签页上标出一块（滚过去、闪一下虚线框），不经过本地任务：「盯住」页里别的浏览器建的任务、
- * 「这一页」列出的盯住项用（定位来自 omem）。只在地址相同、有站点权限、不是无痕的标签页上做；
+ * 按定位在一个标签页上标出一块（滚过去、闪一下虚线框），不经过本地任务：「观察」页里别的浏览器建的任务、
+ * 「这一页」列出的观察项用（定位来自 omem）。只在地址相同、有站点权限、不是无痕的标签页上做；
  * 页面里只跑 inject/watch.js 的 highlight（安全的查找函数 locateWatchElement），找不到就如实说。
  */
 export async function highlightLocator(tabId: number, url: string, locator: WatchLocator): Promise<WatchLocateResponse> {
   if (!(await hasPermission(url).catch(() => false))) return { ok: false, error: "请先授权这个站点" };
   const tab = await chrome.tabs.get(tabId).catch(() => undefined);
-  if (!matchesTab(tab, url)) return { ok: false, error: "请先打开要盯的页面" };
+  if (!matchesTab(tab, url)) return { ok: false, error: "请先打开要观察的页面" };
   const found = await invoke(tabId, { url, locator }, "highlight").catch(() => null);
   return found === true ? { ok: true, highlighted: true } : { ok: false, error: WATCH_LOCATE_MISSING };
 }

@@ -10,7 +10,7 @@ const task = {
   whenClosed: "skip", baselineText: "通过", baselineHash: "0".repeat(32)
 };
 
-describe("盯住任务存储", () => {
+describe("观察任务存储", () => {
   it("旧方案数据读取时补状态、次数和暂停标记，规范化 URL 和间隔", () => {
     expect(normalizeWatchTasks([task])).toEqual([expect.objectContaining({
       id: "example", url: "https://example.test/status", baselineHash: "0".repeat(32),

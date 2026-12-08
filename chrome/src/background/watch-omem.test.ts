@@ -28,7 +28,7 @@ function fixture(baselineText: string) {
     offline: () => { online = false; }, online: () => { online = true; } };
 }
 
-describe("盯住发送的文字遮盖", () => {
+describe("观察发送的文字遮盖", () => {
   it("8000 字符基线含短 token 时，遮盖后的登记副本仍在接口上限内", async () => {
     const raw = "a".repeat(7992) + " token=x";
     const h = fixture(raw);

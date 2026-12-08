@@ -3,7 +3,7 @@ import type { WatchLocator } from "../shared/watch-task";
 
 /**
  * 在一个标签页上按定位标出一块（后台 omem-watch:locate，background/watch-marks.ts）：滚过去、闪一下虚线框。
- * 「盯住」页里别的浏览器建的任务、「这一页」列出的盯住项共用；定位来自 omem，后台会再校验形状和地址。
+ * 「观察」页里别的浏览器建的任务、「这一页」列出的观察项共用；定位来自 omem，后台会再校验形状和地址。
  * 找不到时后台回“这一页上找不到这一块”，原样抛给调用方显示。
  */
 export async function locateWatch(tabId: number, url: string, locator: WatchLocator): Promise<void> {

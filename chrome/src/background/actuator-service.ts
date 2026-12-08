@@ -3,15 +3,17 @@ import type { DomCommand, DomReply } from "../shared/actuator-messages.ts";
 import { ActuatorError, actuatorPattern, loginReason } from "../shared/actuator.ts";
 import { limitBrowserResult } from "../shared/bridge-results.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
-import { loadCdpMode } from "../shared/cdp-mode.ts";
-import { loadAssistantSites } from "../shared/assistant-sites.ts";
+import { loadTaskSites, sitePatternFor, dropTaskSites } from "./task-sites.ts";
+import { canTrust } from "./cdp-input.ts";
+import { redactUrl } from "../shared/recording.ts";
 import { getStorageItems, setStorageItems } from "../shared/extension-storage.ts";
 import { normalizeStoredList } from "../shared/stored-list.ts";
-import { actuatorFetch, actuatorScene, actuatorScreenshot, invokeActuator } from "./actuator-page.ts";
+import { actuatorFetch, actuatorScene, actuatorScreenshot, invokeActuator, type TrustedDispatch } from "./actuator-page.ts";
 import { limitReplayResult, replayFailure } from "../shared/bridge-replay.ts";
 import { createTabOperationQueue } from "./tab-operation-queue.ts";
 import type { TaskControl } from "./bridge-client.ts";
 import type { NetworkReceipt } from "./bridge-requests.ts";
+import { encodeUploadFiles, type UploadFileSource } from "../shared/upload-files.ts";
 
 export const OWNED_TABS_KEY = "omem.bridge.ownedTabs";
 export interface ActuatorGate {
@@ -22,7 +24,10 @@ export interface ActuatorGate {
   assert(taskId: string): void;
   receipts(taskId: string): NetworkReceipt[];
   observed(tabId: number, since: number, request: NonNullable<ActuatorStep["expect"]>["request"], patternKind?: "regex"): boolean;
+  /** 任务期间被挡下、但不影响任务的请求（名单外的写、beacon），取出后清掉；地址已遮盖。 */
+  blocked(taskId: string): BlockedRequest[];
 }
+export interface BlockedRequest { method: string; url: string; type: string; reason: "off-list" | "beacon" }
 export const actuatorDelay = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
   const stop = () => { clearTimeout(timer); reject(signal.reason); };
   const timer = setTimeout(() => { signal.removeEventListener("abort", stop); resolve(); }, ms);
@@ -45,26 +50,78 @@ async function bounded<T>(work: Promise<T>, deadline: number, signal: AbortSigna
 type PageTab = chrome.tabs.Tab & { id: number; url: string };
 
 /** 步骤循环独立于任务 kind；回放接入时复用 runSteps，不再复制定位与审批。 */
-export function createActuatorService(gate: ActuatorGate) {
+/** CDP 开着、任务标签页连着调试器时给出这个标签页的可信输入（background.ts）；否则 undefined，执行器派合成事件。 */
+export type TrustedInputFor = (tabId: number) => TrustedDispatch | undefined;
+export function createActuatorService(gate: ActuatorGate, uploadFileSource?: UploadFileSource, trustedFor?: TrustedInputFor) {
   const queue = createTabOperationQueue();
   const background = createTabOperationQueue();
   const owned = new Set<number>();
+  const taskStates = new Map<string, { watchedTabs: Set<number> }>();
   const ready = getStorageItems(chrome.storage.session, [OWNED_TABS_KEY]).then(items => {
     for (const id of normalizeStoredList(items[OWNED_TABS_KEY])) if (Number.isInteger(id)) owned.add(id as number);
   });
   async function rememberTabs() { await setStorageItems(chrome.storage.session, { [OWNED_TABS_KEY]: [...owned] }); }
-  async function sites() { return loadAssistantSites(chrome.storage.local); }
-  async function allow(url: string) {
-    if (!matchesAnyHost(await sites(), url) || new URL(url).username || new URL(url).password) throw new ActuatorError("site", "目标不在允许助手使用的站点名单里，请本人先在管理页添加站点");
-    if (await loadCdpMode() === "on") throw new ActuatorError("cdp", "CDP 开着时助手的写请求判定未实现，任务拒绝执行");
+  /** 名单加上本人对这个任务临时允许的站点（task-sites.ts）；没有任务时只是名单。 */
+  async function sites(taskId?: string) { return loadTaskSites(taskId); }
+  /** 每个任务等本人回答“名单外的站点”花掉的时间：单步的时限要把它加回去，否则本人一考虑这一步就超时了。 */
+  const siteWaits = new Map<string, number>();
+  const siteWaited = (taskId: string) => siteWaits.get(taskId) ?? 0;
+  async function waitSite(control: TaskControl) {
+    const started = Date.now();
+    try {
+      await control.checkpoint();
+      // 正常情况下只有本人回答（omem-bridge:site）才会放开等待并把阶段改回 running；还停在 site 说明没人回答就放开了，
+      // 当成没允许，免得 allow() 的循环空转。
+      if (control.state.phase === "site") throw new ActuatorError("site", `本人没有允许 ${control.state.site?.host ?? "这个站点"}`);
+    }
+    catch (error) {
+      // 任务总时限到了还没回答：说清是在等本人，而不是笼统的“浏览器任务超时”。
+      const host = control.state.site?.host;
+      if (host && control.state.phase === "site" && !(error instanceof ActuatorError)) throw new ActuatorError("site", `等本人允许 ${host} 超时：${(error as Error).message}`);
+      throw error;
+    } finally { siteWaits.set(control.state.taskId, siteWaited(control.state.taskId) + Date.now() - started); }
+  }
+  /**
+   * 名单外的地址不再直接失败：任务停在 site 阶段，侧边栏问本人“只这一次 / 加进名单 / 不允许”（omem-bridge:site）。
+   * 不抢焦点、不切前台（和登录接管不同，本人不需要在页面上动手）；带账号密码的地址、非网页地址仍直接拒绝。
+   * 没有 control 的调用（任务开始前）照旧直接拒绝。
+   */
+  async function allow(url: string, control?: TaskControl) {
+    const parsed = URL.parse(url);
+    if (!parsed || parsed.username || parsed.password) throw new ActuatorError("site", "目标不在允许助手使用的站点名单里，请本人先在管理页添加站点");
+    while (!matchesAnyHost(await sites(control?.state.taskId), url)) {
+      const host = control && sitePatternFor(url);
+      if (!control || !host) throw new ActuatorError("site", "目标不在允许助手使用的站点名单里，请本人先在管理页添加站点");
+      await control.update({ phase: "site", site: { host, url: redactUrl(url) }, message: `要打开名单外的站点 ${host}，等本人允许` });
+      await waitSite(control);
+    }
   }
   async function tab(id: number, control: TaskControl): Promise<PageTab> {
+    const waited = siteWaited(control.state.taskId);
+    const found = await currentTab(id, control);
+    // 刚等过本人回答名单外的站点：允许后被挡的那次跳转会重新打开（bridge-gate 的 sitesChanged），
+    // 等它加载完再交给执行器，免得脚本落在半路的错误页上。
+    if (siteWaited(control.state.taskId) !== waited) { await settleLoad(id, control); return tab(id, control); }
+    return found;
+  }
+  async function settleLoad(id: number, control: TaskControl) {
+    const until = Date.now() + 15_000;
+    await actuatorDelay(150, control.signal);
+    while (Date.now() < until) {
+      const page = await chrome.tabs.get(id);
+      if (page.status === "complete" && !page.pendingUrl) return;
+      await actuatorDelay(100, control.signal);
+    }
+  }
+  async function currentTab(id: number, control: TaskControl): Promise<PageTab> {
+    // 网络闸挡下名单外的跳转时由 bridge-gate 把任务置为 site；在这里等，并把等的时间记上。
+    if (control.state.phase === "site") await waitSite(control);
     await control.checkpoint();
     const found = await chrome.tabs.get(id);
     if (!found.url || found.incognito) throw new ActuatorError("site", "无法操作这个标签页");
-    const reason = loginReason({ visibleRules: [], url: found.url, sites: await sites() });
-    if (reason) { await handoff(found, reason, control); return tab(id, control); }
-    await allow(found.url);
+    const reason = loginReason({ visibleRules: [], url: found.url, sites: await sites(control.state.taskId) });
+    if (reason) { await handoff(found, reason, control); return currentTab(id, control); }
+    await allow(found.url, control);
     return found as PageTab;
   }
   async function handoff(page: chrome.tabs.Tab, reason: string, control: TaskControl) {
@@ -75,9 +132,27 @@ export function createActuatorService(gate: ActuatorGate) {
     await control.checkpoint();
   }
   async function invoke(id: number, command: DomCommand, task: BrowserTask, control: TaskControl, deadline = task.expiresAt): Promise<DomReply> {
+    const waited = siteWaited(task.taskId);
     const page = await tab(id, control);
+    deadline = Math.min(task.expiresAt, deadline + siteWaited(task.taskId) - waited);
     await gate.prepare(id, task, control);
-    const reply = await bounded(invokeActuator(page, command, await sites(), deadline), deadline, control.signal);
+    let reply: DomReply;
+    try {
+      const allowed = await sites(task.taskId);
+      // 页面步骤可能先装上选择框包装再注入失败；进入调用前就登记，切页和重试也只清理一次。
+      if (command.kind === "step" && command.taskId) taskStates.get(task.taskId)!.watchedTabs.add(id);
+      reply = await bounded(invokeActuator(page, command, allowed, deadline, command.kind === "step" && canTrust(command.step) ? trustedFor?.(id) : undefined), deadline, control.signal);
+    }
+    catch (error) {
+      // 点击引起的跳转被网络闸挡下时，标签页先显示错误页、onErrorOccurred 稍后才到；这时脚本注入会报“showing error page”。
+      // 稍等再从 tab() 走一遍：地址已是名单外的就转成站点提问，名单内的错误页（断网等）等到单步时限后照常报错。
+      // 枚举框架时主框架带 errorOccurred 报“主框架注入失败（框架加载失败）”，同一种情况。
+      if (/showing error page|主框架注入失败.*框架加载失败/i.test((error as Error).message ?? "") && Date.now() < deadline) {
+        await actuatorDelay(150, control.signal);
+        return invoke(id, command, task, control, deadline);
+      }
+      throw error;
+    }
     if (task.kind === "replay" && reply.ok && command.kind === "step" && command.step.action === control.state.steps[control.state.index]!.action)
       await control.update({ actionDone: true });
     await control.checkpoint();
@@ -89,24 +164,27 @@ export function createActuatorService(gate: ActuatorGate) {
   }
   async function waitLoaded(id: number, task: BrowserTask, control: TaskControl, deadline: number) {
     while (Date.now() < deadline) {
+      const waited = siteWaited(task.taskId);
+      if (control.state.phase === "site") await waitSite(control);
       await control.checkpoint();
       const pending = await chrome.tabs.get(id);
       // tabs.update 返回时 url 仍可能是 about:blank；只检查待导航地址，不把空页交给执行器。
       if (pending.pendingUrl) {
         // 名单外登录跳转由网络闸阻止并转交本人；在错误事件到达前保留闸，不抢先结束任务。
-        if (loginReason({ visibleRules: [], url: pending.pendingUrl, sites: await sites() })) { await actuatorDelay(100, control.signal); continue; }
-        await allow(pending.pendingUrl);
+        if (loginReason({ visibleRules: [], url: pending.pendingUrl, sites: await sites(task.taskId) })) { await actuatorDelay(100, control.signal); continue; }
+        await allow(pending.pendingUrl, control);
       }
       if (pending.url !== "about:blank" && !pending.pendingUrl) {
         const page = await tab(id, control);
         if (page.status === "complete") return;
       }
+      deadline = Math.min(task.expiresAt, deadline + siteWaited(task.taskId) - waited);
       await actuatorDelay(100, control.signal);
     }
     throw new ActuatorError("timeout", "页面加载超时");
   }
   async function open(url: string, active: boolean, task: BrowserTask, control: TaskControl) {
-    await allow(url);
+    await allow(url, control);
     // 先开空页并绑定任务，再导航。页面的首个写请求也必须在判定范围内。
     const page = await chrome.tabs.create({ url: "about:blank", active });
     const id = page.id!; owned.add(id); await rememberTabs();
@@ -151,21 +229,26 @@ export function createActuatorService(gate: ActuatorGate) {
       const step = steps[index]!;
       await control.checkpoint(); await gate.settle(task.taskId); gate.assert(task.taskId);
       await control.update({ index, tabId: current, ...(task.kind === "replay" && { actionDone: false }) });
-      const deadline = Math.min(task.expiresAt, Date.now() + (step.timeoutMs ?? 15_000));
+      let deadline = Math.min(task.expiresAt, Date.now() + (step.timeoutMs ?? 15_000));
       const since = Date.now();
       let data: unknown;
+      let chooser: Pick<DomReply, "fileChooser" | "message"> = {};
       if (typeof step.tab === "object") current = step.tab.tabId;
       if (step.action === "open_tab" || step.tab === "new_active" || step.tab === "new_background") {
         const url = step.action === "open_tab" ? step.value : task.args.origin;
+        const waited = siteWaited(task.taskId);
         current = await open(new URL(String(url), String(task.args.origin)).href, step.tab !== "new_background", task, control);
         await control.update({ tabId: current, ...(task.kind === "replay" && step.action === "open_tab" && { actionDone: true }) });
+        deadline = Math.min(task.expiresAt, deadline + siteWaited(task.taskId) - waited);
         await waitLoaded(current, task, control, deadline);
       }
       // tab 只决定动作落在哪一页；新页加载后，仍须执行填写、点击或提取。
       await control.update({ tabId: current });
       if (step.action === "navigate") {
         const page = await tab(current, control); const url = new URL(step.value ?? "", page.url).href;
-        await allow(url); await gate.prepare(current, task, control); await chrome.tabs.update(current, { url });
+        const waited = siteWaited(task.taskId);
+        await allow(url, control); await gate.prepare(current, task, control); await chrome.tabs.update(current, { url });
+        deadline = Math.min(task.expiresAt, deadline + siteWaited(task.taskId) - waited);
         if (task.kind === "replay") await control.update({ actionDone: true });
         await waitLoaded(current, task, control, deadline);
       } else if (step.action === "close_tab") {
@@ -173,19 +256,32 @@ export function createActuatorService(gate: ActuatorGate) {
         if (!owned.has(current)) throw new ActuatorError("ownership", "只能关闭助手自己打开的标签页");
         await chrome.tabs.remove(current); owned.delete(current); await rememberTabs(); current = initial;
       } else if (step.action !== "open_tab") {
+        if (step.action === "upload" && !uploadFileSource) throw new ActuatorError("unsupported", "上传还没接通");
+        const uploadFiles = step.action === "upload" ? encodeUploadFiles(await bounded(uploadFileSource!(task, step), deadline, control.signal)) : undefined;
         let reply: DomReply;
         do {
-          reply = await invoke(current, { kind: "step", step }, task, control, deadline);
-          if (reply.ok || step.action !== "wait_for" || reply.reason !== "missing") break;
-          if (Date.now() >= deadline) throw new ActuatorError("timeout", "等待元素超时");
-          await actuatorDelay(100, control.signal);
+          const waited = siteWaited(task.taskId);
+          reply = await invoke(current, { kind: "step", step, taskId: task.taskId, ...(uploadFiles && { uploadFiles }) }, task, control, deadline);
+          // invoke 内等过站点授权后，重试循环也沿用补回等待时间的单步期限。
+          deadline = Math.min(task.expiresAt, deadline + siteWaited(task.taskId) - waited);
+          if (reply.ok || !["missing", "disabled"].includes(reply.reason ?? "")) break;
+          // SPA 渲染和控件启用共用单步期限。重找仍走 invoke，逐次核对名单、暂停和登录。
+          const remaining = deadline - Date.now();
+          if (remaining <= 200) {
+            await actuatorDelay(Math.max(0, remaining), control.signal);
+            const seconds = Math.round((deadline - since) / 100) / 10;
+            const frames = reply.outsideFrames?.length ? `；页面含名单外的框架：${reply.outsideFrames.join("、")}` : "";
+            throw new ActuatorError("timeout", (reply.reason === "disabled" ? `等了 ${seconds} 秒，元素一直不可操作` : `等了 ${seconds} 秒，元素还没出现`) + frames, reply.candidates);
+          }
+          await actuatorDelay(200, control.signal);
         } while (true);
         requireSuccess(reply);
         data = reply.data;
+        chooser = { ...(reply.fileChooser && { fileChooser: reply.fileChooser }), ...(reply.message && { message: reply.message }) };
       }
       await control.update({ tabId: current, ...(task.kind === "replay" && { actionDone: true }) });
       await expectStep(current, step, task, control, since, deadline);
-      const results = [...control.state.results, { id: step.id, ok: true, ...(task.kind === "replay" && { actionDone: true }), ...(data !== undefined && { data }) }];
+      const results = [...control.state.results, { id: step.id, ok: true, ...chooser, ...(task.kind === "replay" && { actionDone: true }), ...(data !== undefined && { data }) }];
       // click 后可能同步导航；下一步前检查新主机和登录框。
       if (step.action !== "close_tab") requireSuccess(await invoke(current, { kind: "inspect" }, task, control));
       // 这一步引起的请求判定、发送和响应也核对完才记成功；否则最后一步被拒会误报成功。
@@ -220,7 +316,7 @@ export function createActuatorService(gate: ActuatorGate) {
       const reply = await invoke(id, { kind: "read", start: Number(task.args.start ?? 0), limit: Math.min(200_000, Number(task.args.limit ?? 20_000)), selectors: task.args.selectors as Record<string, string> | undefined }, task, control);
       requireSuccess(reply);
       const { ok: _ok, ...result } = reply;
-      if (task.args.screenshot) return { ok: true, result: { ...result, screenshot: await actuatorScreenshot(await tab(id, control), await sites()) } };
+      if (task.args.screenshot) return { ok: true, result: { ...result, ...await actuatorScreenshot(await tab(id, control), await sites(task.taskId)) } };
       return { ok: true, result };
     }
     const url = new URL(String(task.args.path), String(task.args.origin));
@@ -233,17 +329,18 @@ export function createActuatorService(gate: ActuatorGate) {
   }
   async function execute(task: BrowserTask, control: TaskControl): Promise<BrowserResult> {
     await ready;
+    const taskState = { watchedTabs: new Set<number>() };
+    taskStates.set(task.taskId, taskState);
     let result: BrowserResult;
     const requests: NetworkReceipt[] = [];
     const collect = (entries: NetworkReceipt[]) => { requests.push(...entries); };
     let temporary: number | undefined;
     try {
-      if (await loadCdpMode() === "on") throw new ActuatorError("cdp", "CDP 开着时助手的写请求判定未实现，任务拒绝执行");
       if (task.kind === "tabs") {
         const allowed = await sites();
         return limitBrowserResult({ ok: true, result: { tabs: (await chrome.tabs.query({})).filter(t => t.id !== undefined && !t.incognito && matchesAnyHost(allowed, t.url ?? "")).map(t => ({ tabId: t.id, url: t.url, title: (t.title ?? "").slice(0, 500), active: t.active })) } });
       }
-      await allow(String(task.args.origin));
+      await allow(String(task.args.origin), control);
       if (task.tabId !== undefined) result = await runOnTab(task, task.tabId, control, collect);
       else result = await background(-1, async () => {
         const existing = (await chrome.tabs.query({})).find(t => t.id !== undefined && !t.incognito && t.url && new URL(t.url).origin === task.args.origin);
@@ -257,26 +354,31 @@ export function createActuatorService(gate: ActuatorGate) {
       let scene: Record<string, unknown> = {};
       if (task.kind !== "replay" && !control.signal.aborted && control.state.tabId !== undefined) {
         const page = await chrome.tabs.get(control.state.tabId).catch(() => undefined);
-        if (page?.id !== undefined && page.url && matchesAnyHost(await sites(), page.url)) {
-          const read = await invokeActuator(page as PageTab, { kind: "read", start: 0, limit: 4000 }, await sites()).catch(() => undefined);
+        if (page?.id !== undefined && page.url && matchesAnyHost(await sites(task.taskId), page.url)) {
+          const read = await invokeActuator(page as PageTab, { kind: "read", start: 0, limit: 4000 }, await sites(task.taskId)).catch(() => undefined);
           scene = { url: page.url, ...(read?.text && { text: read.text }) };
         }
       }
       result = task.kind === "replay" ? replayFailure(control.state, e,
-        control.state.tabId === undefined ? "" : await actuatorScene(control.state.tabId, await sites()), control.signal.aborted ? "page_error" : undefined)
+        control.state.tabId === undefined ? "" : await actuatorScene(control.state.tabId, await sites(task.taskId)), control.signal.aborted ? "page_error" : undefined)
         : { ok: false, error: e.message, result: { ...scene, steps: control.state.results, stoppedAt: control.state.steps[control.state.index]?.id,
         reason: error instanceof ActuatorError ? error.reason : control.signal.aborted ? "cancelled" : "page", ...(error instanceof ActuatorError && { candidates: error.candidates }) } };
     } finally {
       await gate.suspend(task.taskId);
       if (temporary !== undefined) { await chrome.tabs.remove(temporary).catch(() => undefined); owned.delete(temporary); await rememberTabs(); }
-      if (control.state.tabId !== undefined) {
-        const page = await chrome.tabs.get(control.state.tabId).catch(() => undefined);
-        if (page?.id !== undefined && page.url && matchesAnyHost(await sites(), page.url)) await invokeActuator(page as PageTab, { kind: "clear" }, await sites()).catch(() => undefined);
+      // 最后一页之外，之前切走的页面也要立即恢复原生选择框；关闭或离开名单的页沿用原来的注入边界。
+      for (const tabId of taskState.watchedTabs) {
+        const page = await chrome.tabs.get(tabId).catch(() => undefined);
+        if (page?.id !== undefined && page.url && matchesAnyHost(await sites(task.taskId), page.url)) await invokeActuator(page as PageTab, { kind: "clear" }, await sites(task.taskId)).catch(() => undefined);
       }
+      taskStates.delete(task.taskId);
+      dropTaskSites(task.taskId); siteWaits.delete(task.taskId);
     }
     // 宿主回放协议不接收 requests；不要让无用的大请求清单挤掉必须保留的步骤账本。
+    const blocked = gate.blocked(task.taskId);
     if (task.kind === "replay") return limitReplayResult(result);
-    return limitBrowserResult(requests.length ? { ...result, result: { ...result.result, requests } } : result);
+    return limitBrowserResult(requests.length || blocked.length ? { ...result, result: { ...result.result,
+      ...(requests.length && { requests }), ...(blocked.length && { blocked }) } } : result);
   }
   return { execute, runSteps };
 }

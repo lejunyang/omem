@@ -41,10 +41,10 @@ const dotTone = computed(() => ({ ok: "ok", error: "danger", checking: "ring", i
 /** 「这一页」：后台在当前网页停留 3 秒后查，结果推过来（use-page-context.ts）。 */
 const { state: here } = usePageContext(omem);
 const hereOpen = ref(false);
-/** 「这一页」上的盯住任务（本地为准）：那一行的“盯住 N”、单子里的暂停和跳转（use-here-watches.ts） */
+/** 「这一页」上的观察任务（本地为准）：那一行的“观察 N”、单子里的暂停和跳转（use-here-watches.ts） */
 const hereWatches = useHereWatches(here);
 
-/** 单子里点了一条盯住：切到「盯住」页，定位到那一条 */
+/** 单子里点了一条观察：切到「观察」页，定位到那一条 */
 function openWatch(id: string): void {
   void hereWatches.focus(id);
   requested = true;

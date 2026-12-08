@@ -2,7 +2,7 @@ import type { DiffLine } from "./ui/code";
 import type { WatchResult, WatchTask } from "./watch-task";
 import type { WatchWeak } from "./watch-messages";
 
-// 「盯住」界面用的纯函数：侧边栏的「盯住」页、「这一页」的单子、popup 和页面上的标记共用。
+// 「观察」界面用的纯函数：侧边栏的「观察」页、「这一页」的单子、popup 和页面上的标记共用。
 // 只管怎么说、怎么分组、怎么比对给人看；任务本身的规则（间隔、上限、状态怎么变）在 watch-task.ts 和后台。
 
 /** 一条任务现在给人看的状态。暂停和“规则已停”是任务上单独的标记，优先于检查状态显示。 */
@@ -240,12 +240,12 @@ export function watchInlineDiff(oldText: string, newText: string, context = 14):
   });
 }
 
-// ---------- 选中的内容值不值得盯 ----------
+// ---------- 选中的内容值不值得观察 ----------
 
 const visible = (text: string) => text.replace(/\s+/g, "").length;
 
 /**
- * 「盯住这里」时的提醒：归一化（去掉时间、合并空白，见 watch-text.ts）以后不到 4 个字的：
+ * 「观察这里」时的提醒：归一化（去掉时间、合并空白，见 watch-text.ts）以后不到 4 个字的：
  * 原文本来就短的是“太少”，原文有字、去掉时间以后没剩几个的是“全是时间”。都只是提醒，照样能建。
  */
 export function watchWeakness(rawLength: number, normalized: string): WatchWeak | undefined {
@@ -256,7 +256,7 @@ export function watchWeakness(rawLength: number, normalized: string): WatchWeak 
 
 // ---------- 分组和角标 ----------
 
-/** 侧边栏「盯住」页：这一页上的（规范化地址相同的，后台按标签页列出）和别的页面的，各自按标签排 */
+/** 侧边栏「观察」页：这一页上的（规范化地址相同的，后台按标签页列出）和别的页面的，各自按标签排 */
 export function groupWatchTasks<T extends Pick<WatchTask, "id">>(all: readonly T[], hereIds: ReadonlySet<string>): { here: T[]; other: T[] } {
   return { here: all.filter((task) => hereIds.has(task.id)), other: all.filter((task) => !hereIds.has(task.id)) };
 }
@@ -269,7 +269,7 @@ export function watchNavStatus(all: readonly Pick<WatchTask, "state">[], hereCou
 }
 
 /**
- * 「这一页」上的盯住数，以本地为准：本地有的都算；omem 返回的这个地址上的任务里，本地没有的（别的浏览器建的）再加上。
+ * 「这一页」上的观察数，以本地为准：本地有的都算；omem 返回的这个地址上的任务里，本地没有的（别的浏览器建的）再加上。
  * omem 的 total 可能比列出来的多，多出来的那部分也当作别处的。
  */
 export function hereWatchCount(localIds: readonly string[], remote: { total: number; ids: readonly string[] } | null): number {

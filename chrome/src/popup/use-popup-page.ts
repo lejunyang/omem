@@ -45,13 +45,13 @@ export function usePopupPage(activeConnectionId: Ref<string>) {
     if (!url || !activeConnectionId.value) return null;
     const result = cachedPageContext(normalizePageContextCache(cacheRaw.value), pageContextCacheKey(activeConnectionId.value, url), now.value);
     if (!result) return null;
-    // 盯住任务单独一个胶囊（“盯住 N”，以本地为准），不算进“omem 里有几项”
+    // 观察任务单独一个胶囊（“观察 N”，以本地为准），不算进“omem 里有几项”
     const total = result.groups.filter((group) => group.id !== "watches").reduce((sum, group) => sum + group.total, 0);
     return total > 0 ? total : null;
   });
 
   /**
-   * “盯住 N”：这一页上的盯住任务。问后台的本地任务（omem-watch:list 带标签页，只读 storage，不发请求）；
+   * “观察 N”：这一页上的观察任务。问后台的本地任务（omem-watch:list 带标签页，只读 storage，不发请求）；
    * 「这一页」缓存里 omem 返回的、本地没有的（别的浏览器建的）再加上（watch-view.ts 的 hereWatchCount）。
    */
   const watchIds = ref<string[] | null>(null);

@@ -62,7 +62,7 @@ function harness(initial: StoredWatchTask[] = [], api = apiFor(initial)) {
   };
 }
 
-describe("盯住的检查队列", () => {
+describe("观察的检查队列", () => {
   it("只挑最早到期的三项，已暂停、失效和未到期的项目让开", () => {
     const tasks = [
       task("later", { lastAttemptAt: 3 * MINUTE }), task("paused", { paused: true }),
@@ -184,7 +184,7 @@ describe("盯住的检查队列", () => {
   });
 });
 
-describe("盯住的双写与对账", () => {
+describe("观察的双写与对账", () => {
   const create = {
     type: "omem-watch:create", input: {
       url, element: { path: "#state", attributes: {}, name: "状态", heading: "" },
@@ -277,7 +277,7 @@ describe("盯住的双写与对账", () => {
   });
 });
 
-describe("页面里的「盯住这里」和「重新选一块」", () => {
+describe("页面里的「观察这里」和「重新选一块」", () => {
   const tab = { id: 7, url: `${url}?utm_source=x`, windowId: 1 } as chrome.tabs.Tab & { id: number };
   const element = { path: "#state", attributes: {}, name: "通过", heading: "项目 A" };
 
@@ -313,7 +313,7 @@ describe("页面里的「盯住这里」和「重新选一块」", () => {
   });
 
   it("重新选一块：换定位、重读基线、状态回到正常并补报 ok；别的页面不认", async () => {
-    const h = harness([task("a", { state: "invalid", missingCount: 3, stateReason: "找不到要盯的元素" })]);
+    const h = harness([task("a", { state: "invalid", missingCount: 3, stateReason: "找不到要观察的元素" })]);
     h.deps.reader.capture.mockResolvedValueOnce(read("待处理", "c"));
     const response = await h.service.handlePageMessage({ type: "omem-watch:relocate", id: "a", element: { ...element, path: "#new" } }, tab);
     expect(response).toMatchObject({ ok: true, task: { id: "a", state: "ok", missingCount: 0, baselineText: "待处理", locator: { css: "#new" } } });
@@ -365,7 +365,7 @@ describe("变了以后怎样、别的浏览器建的任务", () => {
     expect(await h.service.handleMessage({ type: "omem-watch:list" })).toMatchObject({ tasks: [], elsewhere: [] });
   });
 
-  it("也在这台浏览器上盯：按登记的定位读基线、同 id 重新登记、补报 ok；读不到时让本人重新选", async () => {
+  it("也在这台浏览器上观察：按登记的定位读基线、同 id 重新登记、补报 ok；读不到时让本人重新选", async () => {
     const remoteTask = task("remote", { paused: true, lastResult: result });
     const api = apiFor();
     api.list.mockResolvedValue([{ ...row(remoteTask), elsewhere: normalizeElsewhereWatch({ ...remoteTask, state: "ok" }) }]);

@@ -19,7 +19,7 @@ export type WatchMessage =
   | { type: "omem-watch:pause"; id: string; paused: boolean }
   | { type: "omem-watch:delete" | "omem-watch:check"; id: string }
   | { type: "omem-watch:highlight"; id: string; tabId?: number }
-  /** 也在这台浏览器上盯一个别处建的任务：在 tabId（已打开那一页）上按 omem 登记的定位读基线，接成本地任务 */
+  /** 也在这台浏览器上观察一个别处建的任务：在 tabId（已打开那一页）上按 omem 登记的定位读基线，接成本地任务 */
   | { type: "omem-watch:adopt"; id: string; tabId: number }
   /** omem 发来 browser-watch 的变化事件（处理结果出来了）：重新对账，读回 lastResult。侧边栏的事件订阅转来的 */
   | { type: "omem-watch:sync" };
@@ -41,7 +41,7 @@ export interface WatchChanged { type: typeof WATCH_CHANGED }
 // ---------- 页面里的「选择」发来的（内容脚本，不是扩展页面） ----------
 // 后台按 sender.tab 取地址和标签页，不信消息里带的地址；只认扩展自己的内容脚本，无痕窗口不认。
 
-/** 「盯住这里」表单打开前问一次：能不能建、文字够不够。element 同 create 的定位锚点，rawLength 是元素归一化前的字数。 */
+/** 「观察这里」表单打开前问一次：能不能建、文字够不够。element 同 create 的定位锚点，rawLength 是元素归一化前的字数。 */
 export interface WatchPrepareMessage {
   type: "omem-watch:prepare";
   element: WatchCreateInput["element"];
@@ -54,7 +54,7 @@ export type WatchWeak = "short" | "time";
 export interface WatchPrepare {
   blocked?: WatchBlocked;
   weak?: WatchWeak;
-  /** 后台读到的归一化文字的前 120 个字（给表单看盯的是什么） */
+  /** 后台读到的归一化文字的前 120 个字（给表单看观察的是什么） */
   preview?: string;
   count: number;
   max: number;
@@ -65,7 +65,7 @@ export type WatchPageMessage =
   | { type: "omem-watch:create-here"; input: Omit<WatchCreateInput, "url" | "tabId"> }
   /** 失效以后「重新选一块」：用新选的元素替换定位、重读基线，恢复检查 */
   | { type: "omem-watch:relocate"; id: string; element: WatchCreateInput["element"] }
-  /** 打开侧边栏的「盯住」页：focus 定位到一条；grant 请侧边栏授权这个站点（页面里调不了 permissions.request） */
+  /** 打开侧边栏的「观察」页：focus 定位到一条；grant 请侧边栏授权这个站点（页面里调不了 permissions.request） */
   | { type: "omem-watch:open-side"; focus?: string; grant?: boolean }
   | { type: "omem-watch:open-admin" };
 
@@ -82,8 +82,8 @@ export function isWatchPageMessage(message: unknown): message is WatchPageMessag
 }
 
 /**
- * 侧边栏「盯住」页要处理的一次请求（chrome.storage.session）：页面上点了标记的胶囊（focus）、
- * 「盯住这里」时站点没授权（grantOrigin）。和 omem.sidepanel.pendingView 一样带写入时间，15 秒内有效。
+ * 侧边栏「观察」页要处理的一次请求（chrome.storage.session）：页面上点了标记的胶囊（focus）、
+ * 「观察这里」时站点没授权（grantOrigin）。和 omem.sidepanel.pendingView 一样带写入时间，15 秒内有效。
  */
 export const WATCH_REQUEST_KEY = "omem.watch.request";
 export const WATCH_REQUEST_TTL_MS = 15_000;
@@ -107,7 +107,7 @@ export function normalizeWatchRequest(value: unknown, windowId: number | undefin
 }
 
 /**
- * 按定位在页面上标出一块（滚过去、闪一下虚线框），不经过本地任务：给“别的浏览器建的任务”和「这一页」列出的盯住项用。
+ * 按定位在页面上标出一块（滚过去、闪一下虚线框），不经过本地任务：给“别的浏览器建的任务”和「这一页」列出的观察项用。
  * 定位和地址来自 omem，当成不可信的数据：后台只认扩展自己的页面发来的、形状对的（normalizeWatchLocate），
  * 只在地址相同、有站点权限的标签页上用安全的查找函数找元素，找到了只做高亮，不做别的动作。
  */
@@ -134,7 +134,7 @@ export function normalizeWatchLocate(raw: unknown): WatchLocateMessage | null {
   return url && locator ? { type: "omem-watch:locate", tabId: value.tabId as number, url, locator } : null;
 }
 
-/** 侧边栏开着时连这个口子（带窗口），后台在这个窗口当前的网页上画盯住的标记；断开就撤。 */
+/** 侧边栏开着时连这个口子（带窗口），后台在这个窗口当前的网页上画观察的标记；断开就撤。 */
 export const WATCH_MARKS_PORT = "omem-watch:marks";
 export interface WatchMarksHello { type: "omem-watch:marks-window"; windowId: number }
 
