@@ -1,6 +1,6 @@
 import { redactedBodyPaths } from "../shared/bridge-redaction.ts";
 import { BRIDGE_PATH, type BridgeJudgment, type BridgePending, type BridgeWatch, type BrowserTask } from "../shared/bridge-protocol.ts";
-import { GATE_SYNC, inactiveGate, parseGateFailure, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type GateObservation, type HookGateState } from "../shared/bridge-hook.ts";
+import { GATE_SYNC, inactiveGate, type HookGateRequest, parseGateFailure, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type GateObservation, type HookGateState } from "../shared/bridge-hook.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { loadTaskSites, sitePatternFor } from "./task-sites.ts";
 import { loadCdpMode } from "../shared/cdp-mode.ts";
@@ -28,7 +28,10 @@ class OffListWrite extends Error {}
 const MAX_BLOCKED = 50;
 
 /** 唯一判定入口：hook 和表单只报请求材料，任务身份从后台的实际 tab 绑定取得。 */
-export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>): ActuatorGate & { install(): void; sitesChanged(taskId: string): Promise<void> } {
+/** CDP 开着时任务标签页要连调试器、在请求阶段拦下写请求（background.ts 提供；CDP 关着时不调用）。 */
+export interface BridgeCdpGate { watch(tabId: number): Promise<void>; unwatch(tabId: number): Promise<void> }
+export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>, cdpGate?: BridgeCdpGate): ActuatorGate & { install(): void; sitesChanged(taskId: string): Promise<void>;
+  networkAllows(tabId: number, request: { method: string; url: string; postData?: string; headers?: Record<string, string> }, resourceType?: string): Promise<boolean>; networkLost(tabId: number): void } {
   const leases = new Map<number, Lease>();
   const observations = new Map<number, GateObservation[]>();
   const guard = createBridgeNetworkGuard();
@@ -66,9 +69,10 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
     // 无租约只凭后台本地事实确认，不等连接、站点设置或 omem 的 /watch；documentId 仍由 sender 绑定。
     if (!lease || lease.control.signal.aborted || lease.task.expiresAt <= Date.now() || lease.control.state.phase === "login") return inactiveGate();
     const sites = await loadTaskSites(lease.task.taskId);
-    if (await loadCdpMode() === "on") return { ...inactiveGate(), active: true, epoch: lease.epoch, expiresAt: lease.task.expiresAt };
     if (!matchesAnyHost(sites, sender.url ?? "")) return { ...inactiveGate(), active: true, epoch: lease.epoch, expiresAt: lease.task.expiresAt };
-    return { active: true, sites, watch, expiresAt: lease.task.expiresAt, epoch: lease.epoch };
+    // CDP 开着时网络层（networkAllows）兜住钩子挂不住的写，钩子据此不再拒 beacon、同步 XHR 和提交到别的窗口的表单。
+    const cdp = !!cdpGate && await loadCdpMode() === "on";
+    return { active: true, sites, watch, expiresAt: lease.task.expiresAt, epoch: lease.epoch, ...(cdp && { cdp }) };
   }
   async function prepare(tabId: number, task: BrowserTask, control: TaskControl) {
     await ready; control.signal.throwIfAborted();
@@ -80,6 +84,7 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
     leases.set(tabId, lease); observations.delete(tabId);
     await save();
     await guard.arm(tabId, sites);
+    if (cdpGate && await loadCdpMode() === "on") await cdpGate.watch(tabId);
     control.signal.addEventListener("abort", () => { void suspend(task.taskId); }, { once: true });
     const page = await chrome.tabs.get(tabId);
     if (page.url?.startsWith("http")) { await injectPageBridge(tabId); await sync(tabId); }
@@ -89,7 +94,8 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
       leases.delete(tabId);
       lease.requests.close();
       await sync(tabId).catch(() => undefined);
-      await guard.remove(tabId); observations.delete(tabId);
+      await guard.remove(tabId); observations.delete(tabId); approvals.delete(tabId);
+      await cdpGate?.unwatch(tabId).catch(() => undefined);
     }
     await save();
   }
@@ -102,6 +108,12 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
     const tabId = sender.tab?.id;
     const lease = tabId === undefined ? undefined : leases.get(tabId);
     if (!input || tabId === undefined || !lease || input.epoch !== lease.epoch) throw new Error("没有有效的助手任务，请求未发送");
+    await decide(tabId, lease, input, { url: sender.url, frameId: sender.frameId, documentId: sender.documentId });
+    // CDP 开着时网络层还会再看到这一笔：记下已批准，网络层见到同一个方法和地址就放过一次，不再问第二遍。
+    rememberApproval(tabId, input.method, input.url);
+  }
+  /** 页面钩子（judge）和 CDP 网络层（networkAllows）共用的判定：名单、在场、omem 的规则和审批。 */
+  async function decide(tabId: number, lease: Lease, input: HookGateRequest, sender: { url?: string; frameId?: number; documentId?: string }) {
     const { task, control } = lease;
     await control.checkpoint();
     const sites = await loadTaskSites(task.taskId);
@@ -110,7 +122,6 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
     // 名单内的页面往名单外写：多半是统计、监控上报。拒掉这一笔（不发出），记进结果的 blocked，任务照常往下走；
     // 真是这一步要靠它完成的写，会在预期或后续步骤上失败，助手看 blocked 就知道原因、可以请本人加名单。
     if (!matchesAnyHost(sites, input.url)) throw new OffListWrite(`${input.method} 请求的目标不在允许的站点名单里，未发送`);
-    if (await loadCdpMode() === "on") throw new Error("CDP 开着时助手的写请求判定未实现，请求未发送");
     const c = await refreshWatch();
     const body = redactBody(input.body);
     const progress = task.kind === "replay" ? replayProgress(control.state, await actuatorScene(tabId, sites)) : undefined;
@@ -146,7 +157,46 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
       await work;
       if (control.state.phase === "pending") await control.update({ phase: "running", message: undefined, scene: undefined });
     } catch (error) { lease.error = (error as Error).message; throw error; }
-
+  }
+  // 页面钩子批准过的写：CDP 网络层按方法和地址（不含 #）认一次。30 秒内有效，用过就删。
+  const approvals = new Map<number, { method: string; url: string; until: number }[]>();
+  const bare = (url: string) => { const u = URL.parse(url); if (u) u.hash = ""; return u?.href ?? url; };
+  function rememberApproval(tabId: number, method: string, url: string) {
+    const now = Date.now();
+    approvals.set(tabId, [...(approvals.get(tabId) ?? []).filter(a => a.until > now), { method: method.toUpperCase(), url: bare(url), until: now + 30_000 }].slice(-50));
+  }
+  function consumeApproval(tabId: number, method: string, url: string) {
+    const list = approvals.get(tabId) ?? []; const now = Date.now();
+    const index = list.findIndex(a => a.until > now && a.method === method && a.url === bare(url));
+    if (index < 0) return false;
+    list.splice(index, 1); return true;
+  }
+  /**
+   * CDP 开着时任务标签页的第二道闸（background.ts 的 Fetch.requestPaused，请求阶段、在 Mock 之前调用）：
+   * - 不是写、没有任务：放行。页面钩子批准过的同一笔：放行一次。
+   * - 钩子挂不住的写（beacon、同步 XHR、Worker 里的请求、提交到别的窗口的表单）在这里判定：名单外的拒掉并记进 blocked，
+   *   其余照常问 omem（在场、规则、审批），请求在浏览器里挂着等结果；被拒同样让任务停下，和钩子那条路一致。
+   * 返回 false 时调用方用 Fetch.failRequest 拦下。
+   */
+  async function networkAllows(tabId: number, request: { method: string; url: string; postData?: string; headers?: Record<string, string> }, resourceType?: string) {
+    const lease = leases.get(tabId);
+    const method = request.method.toUpperCase();
+    if (!lease || !/^(POST|PUT|PATCH|DELETE)$/.test(method)) return true;
+    if (consumeApproval(tabId, method, request.url)) return true;
+    const sites = await loadTaskSites(lease.task.taskId);
+    if (!matchesAnyHost(sites, request.url)) { noteBlocked(lease.task.taskId, { method, url: request.url, type: resourceType?.toLowerCase() ?? "request", reason: "off-list" }); return false; }
+    const page = await chrome.tabs.get(tabId).catch(() => undefined);
+    const contentType = Object.entries(request.headers ?? {}).find(([k]) => k.toLowerCase() === "content-type")?.[1];
+    const input: HookGateRequest = { id: crypto.randomUUID(), epoch: lease.epoch, method, url: request.url,
+      ...(request.postData !== undefined && { body: request.postData.slice(0, 65536) }), ...((request.postData?.length ?? 0) > 65536 && { bodyTruncated: true }),
+      ...(contentType && { contentType: contentType.slice(0, 256) }) };
+    const work = decide(tabId, lease, input, { url: page?.url });
+    lease.pending.add(work);
+    try { await work; return true; }
+    catch (error) {
+      if (error instanceof OffListWrite) { noteBlocked(lease.task.taskId, { method, url: request.url, type: resourceType?.toLowerCase() ?? "request", reason: "off-list" }); return false; }
+      lease.error ??= (error as Error).message; return false;
+    } finally { lease.pending.delete(work); }
   }
   async function settle(taskId: string) {
     const held = [...leases.values()].filter(l => l.task.taskId === taskId);
@@ -194,7 +244,6 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
           const value = parseGateSending(message.raw);
           if (!lease || value?.epoch !== lease.epoch) throw new Error("原任务已失效，请求未发送");
           await lease.control.checkpoint();
-          if (await loadCdpMode() === "on") throw new Error("CDP 开着时助手请求未发送");
           lease.requests.sending(value.id, sender);
         } else if (message.type === "omem-bridge:request-complete") {
           const value = parseGateCompletion(message.raw);
@@ -289,7 +338,12 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
       if (url && matchesAnyHost(lease.sites, url)) { lease.blockedNav = undefined; await chrome.tabs.update(tabId, { url }).catch(() => undefined); }
     }
   }
-  return { install, prepare, suspend, finish, settle, assert, sitesChanged,
+  /** CDP 网络层断了（调试器被断开）：这个标签页上的任务停下。 */
+  function networkLost(tabId: number) {
+    const lease = leases.get(tabId);
+    if (lease) lease.error ??= "调试连接（CDP）断开了，写请求的网络层拦截没了，任务已停下";
+  }
+  return { install, prepare, suspend, finish, settle, assert, sitesChanged, networkAllows, networkLost,
     blocked(taskId) { const list = blockedByTask.get(taskId) ?? []; blockedByTask.delete(taskId); return list; },
     receipts: taskId => [...leases.values()].filter(l => l.task.taskId === taskId).flatMap(l => l.requests.receipts()).map(r => ({ ...r, url: redactUrl(r.url) })),
     observed(tabId, since, request, patternKind) {

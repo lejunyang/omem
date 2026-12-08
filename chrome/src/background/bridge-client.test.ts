@@ -134,7 +134,7 @@ test("任务来源和歧义候选随结束状态保留", async () => {
   expect(f.journal.entries()[0]?.state).toMatchObject({ phase: "failed", finishedAt: expect.any(Number), message: "对上多个元素", candidates: [candidate], runTitle: "核对项目 A", initiator: { channel: "web" } });
 });
 
-test("领取落盘期间开启 CDP，代次变化仍优先返回 CDP 拒绝", async () => {
+test("领取落盘期间开关 CDP：这一项不执行，交回停下的原因", async () => {
   const f = fixture(); await f.journal.ready;
   let release!: () => void;
   const add = f.journal.add.bind(f.journal);
@@ -146,7 +146,7 @@ test("领取落盘期间开启 CDP，代次变化仍优先返回 CDP 拒绝", as
   await vi.waitFor(() => expect(release).toBeDefined());
   f.client.configure({ ...f.config, endpoint: { ...f.config.endpoint, token: "om_new" } }, "on");
   release(); await tick;
-  await vi.waitFor(() => expect(f.journal.entries()[0]?.result?.error).toMatch(/CDP/));
+  await vi.waitFor(() => expect(f.journal.entries()[0]?.result?.error).toMatch(/CDP|连接已切换/));
   expect(f.execute).not.toHaveBeenCalled();
 });
 test("名单外站点：等本人回答；名单只增不减时重新登记但不停任务；拒绝时任务以 site 失败", async () => {

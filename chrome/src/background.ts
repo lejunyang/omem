@@ -145,9 +145,11 @@ const tabNetworkControls = new Map<number, NetworkControlSettings>();
 const tabMockedRequests = new Map<number, Set<string>>();
 const tabDeviceEmulations = new Map<number, DeviceEmulationState>();
 const attachedTabs = new Set<number>();
+/** CDP 开着时助手任务所在的标签页：Fetch 在请求阶段拦下写请求交给 bridge-gate 的 networkAllows（在 Mock 之前）。 */
+const taskTabs = new Set<number>();
 const debuggerAttachments = new Map<number, Promise<void>>();
 const runDeviceOperation = createTabOperationQueue();
-const simulatorService = createDeviceSimulatorService({ attachDebugger, sendDebuggerCommand, fetchPatterns: tab => mockFetchPatterns(mockTabs.entries(tab).length > 0) });
+const simulatorService = createDeviceSimulatorService({ attachDebugger, sendDebuggerCommand, fetchPatterns: tab => mockFetchPatterns(mockTabs.entries(tab).length > 0 || taskTabs.has(tab)) });
 const observedTabs = new Set<number>();
 const deviceEmulationReplayTimers = new Map<number, ReturnType<typeof setTimeout>>();
 const devtoolsPanelPorts = new Map<number, Set<chrome.runtime.Port>>();
@@ -178,7 +180,10 @@ tabTidyService.install();
 const browserBridge = createBridgeService((task, control) =>
   task.kind === "tabs-overview" || task.kind === "tabs-propose" ? tabTidyService.execute(task, control)
     : task.kind === "login-state" ? executeLoginStateTask(task, control, browserBridge) : browserActuator.execute(task, control));
-const browserGate = createBridgeGate(browserBridge);
+const browserGate = createBridgeGate(browserBridge, {
+  async watch(tab) { taskTabs.add(tab); await configureMockDebugger(tab); },
+  async unwatch(tab) { if (taskTabs.delete(tab)) await configureMockDebugger(tab); }
+});
 const browserActuator = createActuatorService(browserGate);
 browserGate.install();
 browserBridge.onSitesChanged(taskId => browserGate.sitesChanged(taskId));
@@ -405,6 +410,8 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 
 chrome.debugger.onDetach.addListener((source) => {
   if (typeof source.tabId === "number") {
+    // 任务进行中调试连接被断开（本人在提示条上点了取消、开了 DevTools 抢连接）：网络层那道闸没了，任务停下，不靠钩子硬撑。
+    if (taskTabs.delete(source.tabId)) browserGate.networkLost(source.tabId);
     cdpMocks.clear(source.tabId);
     attachedTabs.delete(source.tabId);
     tabDeviceEmulations.delete(source.tabId);
@@ -762,6 +769,12 @@ async function handleFetchPaused(tabId: number, event: FetchPausedEvent, session
   // OOPIF 的 requestId 属于子 session，正文读取和继续响应必须送回同一 session。
   const send = <T = unknown>(method: string, params?: Record<string, unknown>) => sendDebuggerCommand<T>(tabId, method, params, sessionId);
   const resume = () => continueRequest(tabId, event.requestId, sessionId);
+  // 助手任务的标签页：写请求在请求阶段先过 bridge-gate（判定在 Mock 之前，和页面钩子的顺序一致）；不放行就在浏览器里拦下。
+  if (taskTabs.has(tabId) && event.responseStatusCode === undefined && !(event as { responseErrorReason?: string }).responseErrorReason &&
+    !(await browserGate.networkAllows(tabId, event.request, event.resourceType).catch(() => false))) {
+    await send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" }).catch(() => undefined);
+    return;
+  }
   const embeddingHeaders = await simulatorService.responseHeaders(tabId, event, sessionId).catch(() => undefined);
   if (embeddingHeaders) event = { ...event, responseHeaders: embeddingHeaders };
   if (await cdpMocks.paused(tabId, event, sessionId, send)) return;
@@ -867,6 +880,7 @@ async function maybeDetachDebugger(tabId: number): Promise<void> {
   const controls = tabNetworkControls.get(tabId);
   if (
     mockTabs.entries(tabId).length > 0 ||
+    taskTabs.has(tabId) ||
     observedTabs.has(tabId) ||
     tabDeviceEmulations.has(tabId) ||
     simulatorService.has(tabId) ||
@@ -1066,7 +1080,7 @@ async function runHookScript(sender: chrome.runtime.MessageSender, message: { ru
 async function configureMockDebugger(tab: number) {
   await cdpModeReady;
   if (cdpMode !== "on") return;
-  if (mockTabs.entries(tab).length > 0) {
+  if (mockTabs.entries(tab).length > 0 || taskTabs.has(tab)) {
     await attachDebugger(tab);
     await sendDebuggerCommand(tab, "Fetch.enable", mockFetchPatterns(true));
   } else if (attachedTabs.has(tab)) {
