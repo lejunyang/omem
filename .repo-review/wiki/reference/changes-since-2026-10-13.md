@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：浏览器执行器等待元素、进入 Shadow DOM 与 iframe，增加指针动作和页面收文件
+
+新执行器让晚渲染或暂时 disabled 的控件在单步时限内等待，支持名单内的 Shadow DOM 与同源、跨域 iframe，并增加悬停、滚动、双击、右键、坐标、同框架拖拽和页面接收文件。行为约定和新增验收清单已同步；代码合并后的检查与真实 e2e 回执待编码负责人登记。
+
+- **定位与读取**：missing / disabled 每 150–250 毫秒经原 invoke 入口重找，歧义立即交候选。Shadow CSS 路径用 `>>>`，closed root 依赖 Chrome 的访问能力；定位、登录检测、extract、正文和截图遮盖一起遍历。名单内子框架汇总候选并核对目标 documentId，候选带遮盖后的 frame；子正文加 `[iframe 〈origin〉]`，按整体分页。
+- **指针与坐标**：click 派完整指针、鼠标与点击事件并保留默认行为；hover、double_click、right_click、scroll 使用同一执行入口。point 与 locator 二选一，按视口 CSS 像素命中，进入 iframe 时换算坐标；截图附 viewport。drag 支持 auto / pointer / html5 和 to，跨框架终点明确拒绝，事件仍为合成事件。
+- **页面收文件**：upload 用 `UploadFileSource=(task:BrowserTask,step:ActuatorStep)=>Promise<{name:string;type:string;bytes:ArrayBuffer}[]>` 取得文件，未接入时报“上传还没接通”。文件可交给 input 或拖放区；fileChooser 提示后续 upload，可续传到未挂进 DOM 的 input。验收以假来源和真实页面 FileReader 核对文件名、大小及字节；真实文件来源、FormData / XHR upload 的请求发送待对应模块接通。
+- **边界与验收**：名单外框架不注入，受阻定位报告主机；CDP 开启仍拒绝任务。设计从 `chrome/docs/changes/bridge/design.md` 的「步骤执行与读取」读起；检查和用例见同目录 `validation.md`、`docs/v2/acceptance.md`，状态见 `docs/v2/status.md` 的新执行器条目。
+
 ## 2026-12-09：扩展的「盯住」改叫「观察」
 
 - **起因**：本人觉得“盯住”这个说法别扭。
