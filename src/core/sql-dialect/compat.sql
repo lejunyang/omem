@@ -52,7 +52,15 @@ begin
   rest := substr(path,2);
   while rest <> '' loop
     if left(rest,1) = '.' then
-      rest := substr(rest,2); part := substring(rest from '^[a-zA-Z0-9_-]+');
+      rest := substr(rest,2);
+      -- SQLite: a double-quoted key runs to the next quote (no escapes); a bare key runs to the next '.' or '['.
+      if left(rest,1) = '"' then
+        stop := strpos(substr(rest,2),'"');
+        if stop = 0 then raise exception 'unsupported JSON path: %', path using errcode='22023'; end if;
+        result := array_append(result,substr(rest,2,stop-1)); rest := substr(rest,stop+2);
+        continue;
+      end if;
+      part := substring(rest from '^[^.\[]+');
       if part is null then raise exception 'unsupported JSON path: %', path using errcode='22023'; end if;
       result := array_append(result,part); rest := substr(rest,length(part)+1);
     elsif left(rest,1) = '[' then
@@ -167,6 +175,51 @@ begin
   return case op when '=' then comparison=0 when '!=' then comparison<>0 when '<>' then comparison<>0
     when '<' then comparison<0 when '>' then comparison>0 when '<=' then comparison<=0 when '>=' then comparison>=0 end;
 end $$;
+-- Against a TEXT column SQLite applies text affinity to json_extract's value: a JSON number compares as its
+-- text, strings compare bytewise (BINARY), objects and arrays as their JSON text.
+create function omem_compat.json_compare(doc text, path_arg text, rhs text, op text) returns boolean
+language plpgsql immutable as $$
+declare value text := omem_compat.json_extract(doc,path_arg) collate "C"; other text := rhs collate "C";
+begin
+  if value is null or rhs is null then return null; end if;
+  if jsonb_typeof(doc::jsonb #> omem_compat.json_path(path_arg)) in ('array','object') then value := omem_compat.json_text(doc,path_arg) collate "C"; end if;
+  return case op when '=' then value=other when '!=' then value<>other when '<>' then value<>other
+    when '<' then value<other when '>' then value>other when '<=' then value<=other when '>=' then value>=other end;
+end $$;
+-- SQLite's truth value of a non-boolean operand in a condition: NULL stays NULL, a number is true unless 0,
+-- text counts by its leading number ('2x' and ' 1' are true, 'abc' and '' are false).
+create function omem_compat.truth(value_arg text) returns boolean
+language sql immutable as $$
+  select case when value_arg is null then null
+    else coalesce(substring(value_arg from '^[[:space:]]*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)')::numeric <> 0, false) end
+$$;
+create function omem_compat.truth(value_arg numeric) returns boolean
+language sql immutable as $$ select value_arg <> 0 $$;
+create function omem_compat.truth(value_arg double precision) returns boolean
+language sql immutable as $$ select value_arg <> 0 $$;
+create function omem_compat.truth(value_arg bigint) returns boolean
+language sql immutable as $$ select value_arg <> 0 $$;
+create function omem_compat.truth(value_arg integer) returns boolean
+language sql immutable as $$ select value_arg <> 0 $$;
+create function omem_compat.truth(value_arg boolean) returns boolean
+language sql immutable as $$ select value_arg $$;
+-- SQLite's numeric value of an aggregate or rounding input: text counts by its leading number, other text is 0.
+-- Numbers keep their type, booleans count as 1 / 0 (a comparison inside sum()).
+create function omem_compat.num(value_arg text) returns numeric
+language sql immutable as $$
+  select case when value_arg is null then null
+    else coalesce(substring(value_arg from '^[[:space:]]*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)')::numeric, 0) end
+$$;
+create function omem_compat.num(value_arg numeric) returns numeric
+language sql immutable as $$ select value_arg $$;
+create function omem_compat.num(value_arg double precision) returns double precision
+language sql immutable as $$ select value_arg $$;
+create function omem_compat.num(value_arg bigint) returns bigint
+language sql immutable as $$ select value_arg $$;
+create function omem_compat.num(value_arg integer) returns integer
+language sql immutable as $$ select value_arg $$;
+create function omem_compat.num(value_arg boolean) returns integer
+language sql immutable as $$ select value_arg::integer $$;
 create function omem_compat.json_patch(target jsonb, patch jsonb) returns jsonb
 language plpgsql immutable as $$
 declare entry record; result jsonb;

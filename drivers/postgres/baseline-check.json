@@ -252,6 +252,8 @@
     "json_array_length",
     "json_each",
     "json_compare",
+    "truth",
+    "num",
     "json_patch",
     "json_insert",
     "json_write",
