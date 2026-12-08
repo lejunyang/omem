@@ -25,11 +25,11 @@ import UiSegmented from "../shared/ui/UiSegmented.vue";
 import UiTextarea from "../shared/ui/UiTextarea.vue";
 
 /**
- * 「盯住」页的一条（设计稿 side-watch）：条件那句话加粗，下面是看的哪一块和间隔（别的页面的写地址）；
+ * 「观察」页的一条（设计稿 side-watch）：条件那句话加粗，下面是看的哪一块和间隔（别的页面的写地址）；
  * 变过的有一块灰底写变化前后（删的红、加的绿），点开看完整对比；底下是上次看、下次看和几个链接。
  * 行尾：立刻看一次、暂停、删除；暂停的变灰带「继续」；失效的虚线框写原因，给「重新选一块」；没权限的给「授权这个站点」。
  * 变化那一块的标题后面写 omem 后来怎么处理的（命中，已通知你 / 没命中：理由 / 还在判断 / 没有规则处理），展开对比时整句理由写在下面。
- * 别的浏览器建的（elsewhere）：标“在另一台浏览器上建的”，只能看条件和状态、跳到规则、「也在这台浏览器上盯」；
+ * 别的浏览器建的（elsewhere）：标“在另一台浏览器上建的”，只能看条件和状态、跳到规则、「也在这台浏览器上观察」；
  * omem 给了登记时的定位、当前页就是那一页时，还能「在页面上标出来」（highlight 事件，父组件按定位标）。
  * 动作经父组件（WatchPanel）调后台，这里只管显示和把输入收齐。
  */
@@ -229,7 +229,7 @@ watch(
     </div>
 
     <form v-if="editing" class="watch-edit" data-testid="watch-edit" @submit.prevent="save">
-      <label class="watch-field"><span>要盯的是什么</span><UiInput v-model="label" size="sm" aria-label="要盯的是什么" data-testid="watch-edit-label" /></label>
+      <label class="watch-field"><span>要观察的是什么</span><UiInput v-model="label" size="sm" aria-label="要观察的是什么" data-testid="watch-edit-label" /></label>
       <label class="watch-field"><span>变成什么样叫我</span><UiTextarea v-model="condition" :rows="2" aria-label="变成什么样叫我" data-testid="watch-edit-condition" /></label>
       <div class="watch-field">
         <span>多久看一次</span>
@@ -253,9 +253,9 @@ watch(
       <span class="watch-seen">{{ lastSeen }}</span>
       <span v-if="resultText" class="watch-result" role="status" data-testid="watch-result">{{ resultText }}</span>
       <span class="watch-links">
-        <UiButton size="xs" data-testid="watch-adopt" :busy="props.busy" title="这台浏览器也按间隔看这一块，变了一样交给 omem" @click="emit('adopt')">也在这台浏览器上盯</UiButton>
+        <UiButton size="xs" data-testid="watch-adopt" :busy="props.busy" title="这台浏览器也按间隔看这一块，变了一样交给 omem" @click="emit('adopt')">也在这台浏览器上观察</UiButton>
         <!-- omem 给了登记时的定位、当前页就是登记的那一页：按定位标出来（只高亮，不接手） -->
-        <button v-if="props.here && 'locator' in props.task && props.task.locator" type="button" class="ui-link" data-testid="watch-mark" title="在当前页面上滚到并闪一下另一台浏览器盯的那一块" :disabled="props.busy" @click="emit('highlight')">在页面上标出来</button>
+        <button v-if="props.here && 'locator' in props.task && props.task.locator" type="button" class="ui-link" data-testid="watch-mark" title="在当前页面上滚到并闪一下另一台浏览器观察的那一块" :disabled="props.busy" @click="emit('highlight')">在页面上标出来</button>
         <a v-if="props.ruleHref" class="ui-link" :href="props.ruleHref" target="_blank" rel="noreferrer" title="在 omem 的规则页上改怎么通知" data-testid="watch-rule">规则</a>
       </span>
     </div>
@@ -268,7 +268,7 @@ watch(
       <span v-if="resultText" class="watch-result" role="status" data-testid="watch-result">{{ resultText }}</span>
       <span class="watch-links">
         <UiButton v-if="shown === 'no_permission'" size="xs" data-testid="watch-grant" @click="emit('grant')">授权这个站点</UiButton>
-        <button type="button" class="ui-link" data-testid="watch-locate" :title="props.here ? '在页面上闪一下盯的那一块' : '打开那个页面，再闪一下盯的那一块'" @click="emit('highlight')">在页面上看</button>
+        <button type="button" class="ui-link" data-testid="watch-locate" :title="props.here ? '在页面上闪一下观察的那一块' : '打开那个页面，再闪一下观察的那一块'" @click="emit('highlight')">在页面上看</button>
         <button type="button" class="ui-link" data-testid="watch-edit-open" @click="startEdit">改</button>
         <a v-if="props.ruleHref" class="ui-link" :href="props.ruleHref" target="_blank" rel="noreferrer" title="在 omem 的规则页上改怎么通知" data-testid="watch-rule">规则</a>
       </span>

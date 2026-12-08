@@ -184,7 +184,7 @@ browserGate.install();
 browserBridge.install();
 // 助手正在操作的标签页顶上的胶囊（第几步、暂停、停下）：跟着任务状态画和撤
 createAgentCapsuleService(browserBridge).install();
-// 页面上盯住的标记：侧边栏开着时（或管理页打开了“关着也显示”）在当前网页上画
+// 页面上观察的标记：侧边栏开着时（或管理页打开了“关着也显示”）在当前网页上画
 createWatchMarksService().install();
 const fallbackSimulatorTabs = new Set<number>();
 

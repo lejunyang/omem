@@ -18,7 +18,7 @@
   </div>
 </main>
 <script>
-  // 要盯的那一块从测试服务取：文字和 id 都可以换（换 id 模拟页面改版、旧的定位失效）；text 为 null 时不渲染
+  // 要观察的那一块从测试服务取：文字和 id 都可以换（换 id 模拟页面改版、旧的定位失效）；text 为 null 时不渲染
   fetch("/fixture/state").then((response) => response.json()).then(({ text, id }) => {
     if (text === null) return;
     const value = document.createElement("p");

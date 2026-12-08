@@ -134,7 +134,7 @@ export interface ContextSkill {
   name: string;
   description: string;
 }
-/** 这个地址上的盯住任务（omem 那边登记的，可能是别的浏览器建的）：带条件、地址和间隔，不带基线和新旧文字 */
+/** 这个地址上的观察任务（omem 那边登记的，可能是别的浏览器建的）：带条件、地址和间隔，不带基线和新旧文字 */
 export interface ContextWatch {
   type: "watch";
   id: string;
@@ -168,7 +168,7 @@ export const CONTEXT_GROUP_TITLES: Record<ContextGroupId, string> = {
   wiki: "引用了它们的 Wiki",
   related: "内容相近的页面和记忆",
   skills: "这个站点上的技能",
-  watches: "盯着这一页的"
+  watches: "观察这一页的"
 };
 
 /** 列表（也认数字键对象），逐项转换，转不了的丢掉。 */
@@ -192,7 +192,7 @@ function normalizeItem(value: unknown): ContextItem | null {
     const locator = normalizeWatchLocator(item.locator);
     return {
       ...(locator && { locator }),
-      type: "watch", id: str(item.id), title: str(item.title) || str(item.label) || "盯住", state: str(item.state), paused: item.paused === true, ruleId: str(item.ruleId),
+      type: "watch", id: str(item.id), title: str(item.title) || str(item.label) || "观察", state: str(item.state), paused: item.paused === true, ruleId: str(item.ruleId),
       ...(str(item.lastChangedAt) ? { lastChangedAt: str(item.lastChangedAt) } : {}),
       ...(str(item.condition).trim() ? { condition: str(item.condition).trim().slice(0, 500) } : {}),
       ...(str(item.url) ? { url: str(item.url).slice(0, 2000) } : {}),
@@ -244,7 +244,7 @@ export function pageContextHash(item: ContextItem): string {
   if (item.type === "source") return `/sources/${encodeURIComponent(item.id)}`;
   if (item.type === "page") return `/wiki/${encodeURIComponent(item.spaceId)}/${item.slug.split("/").map(encodeURIComponent).join("/")}`;
   if (item.type === "skill") return `/agents?tab=skills&name=${encodeURIComponent(item.name)}`;
-  // 盯住任务：去规则页上它那条规则（改怎么通知）
+  // 观察任务：去规则页上它那条规则（改怎么通知）
   if (item.type === "watch") return item.ruleId ? `/rules?id=${encodeURIComponent(item.ruleId)}` : "/rules";
   return "/memory";
 }

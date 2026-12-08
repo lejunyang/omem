@@ -1,4 +1,4 @@
-// 「盯住这里」的小表单（inject/watch-form.ts）：放在样式卡的位置（右上，主元素在右边时放左边），
+// 「观察这里」的小表单（inject/watch-form.ts）：放在样式卡的位置（右上，主元素在右边时放左边），
 // 输入框、文字域、例子胶囊照 shared/ui 的 UiInput / UiTextarea / UiChips 画，颜色只用 token。
 export const WATCH_FORM_CSS = `
 .watch-form {

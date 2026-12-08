@@ -33,9 +33,9 @@ test("「这一页」：第一次问，这个站点可以后立刻查、显示�
   // 追踪参数和普通片段去掉，查询参数排序
   expect(result.queries[0].url).toMatch(/\/e2e\/pick-fixture\.html$/);
   expect(result.queries[0].title).toBeTruthy();
-  // 盯住的数以本地为准：这个浏览器上没有，omem 那边有一条别处建的，也算上
-  expect(result.counts).toBe("3 材料 1 Wiki 1 技能 1 盯住");
-  // 每项链到 omem 网页上对应的地方；别处建的盯住任务放在最后，链到规则页
+  // 观察的数以本地为准：这个浏览器上没有，omem 那边有一条别处建的，也算上
+  expect(result.counts).toBe("3 材料 1 Wiki 1 技能 1 观察");
+  // 每项链到 omem 网页上对应的地方；别处建的观察任务放在最后，链到规则页
   expect(result.links).toHaveLength(5);
   expect(result.links[0]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#\/sources\/s-1$/);
   expect(result.links[2]).toMatch(/#\/wiki\/project-a\/refund\/guide$/);

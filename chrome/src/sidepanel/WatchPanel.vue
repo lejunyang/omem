@@ -13,11 +13,11 @@ import type { OmemContext } from "./use-omem";
 import { originOf, useWatch } from "./use-watch";
 import WatchItem from "./WatchItem.vue";
 
-// 侧边栏的「盯住」页（设计稿 side-watch，方案 docs/v2/browser-extension.md 第五节）：
+// 侧边栏的「观察」页（设计稿 side-watch，方案 docs/v2/browser-extension.md 第五节）：
 // 分“这一页上的”和“别的页面”，一个任务一张卡（WatchItem）；数据、跟着标签页走、页面上的标记在 use-watch.ts。
 // 变了以后由 omem 那边的规则判断要不要通知本人：每张卡上的「规则」链到 omem 规则页上那条规则（改怎么通知）。
 // 导航角标：有失效、没权限这类要处理的用提醒色的数，否则这一页上有任务时一个蓝点。
-// omem 上有、这台浏览器没有的（别的浏览器建的）按地址一样分组，标出来、只读，给「也在这台浏览器上盯」。
+// omem 上有、这台浏览器没有的（别的浏览器建的）按地址一样分组，标出来、只读，给「也在这台浏览器上观察」。
 
 type AnyTask = WatchTask | ElsewhereWatch;
 
@@ -51,7 +51,7 @@ watch(
 
 const connected = computed(() => omemStatus.value.state === "ok");
 const offlineText = computed(() => {
-  if (!omemActive.value) return "盯住要连着 omem：变化由 omem 判断要不要通知你。先在管理页连上 omem。";
+  if (!omemActive.value) return "观察要连着 omem：变化由 omem 判断要不要通知你。先在管理页连上 omem。";
   if (omemStatus.value.state === "error") return `没连上 omem：已有的照样在看，变化等连上以后补发；新建、修改和删除要等连上。`;
   return "";
 });
@@ -105,7 +105,7 @@ function save(task: AnyTask, patch: WatchPatch): void {
 }
 
 async function remove(task: AnyTask): Promise<void> {
-  const ok = await confirmDialog("删掉这个盯住？", {
+  const ok = await confirmDialog("删掉这个观察？", {
     message: `「${task.condition}」：扩展不再看这一块，omem 里对应的规则也一起删掉。`,
     okText: "删除",
     danger: true
@@ -126,12 +126,12 @@ function grant(task: AnyTask): void {
   void watchData.grant(originOf(task.url));
 }
 
-/** 也在这台浏览器上盯：找不到那一块时转成在页面上重新选，告诉本人去页面上选 */
+/** 也在这台浏览器上观察：找不到那一块时转成在页面上重新选，告诉本人去页面上选 */
 function adopt(task: AnyTask): void {
   if (!("elsewhere" in task)) return;
   void run(task.id, async () => {
     const done = await watchData.adopt(task);
-    if (done === "pick") showResult(task.id, { changed: false, note: "在页面上选好要盯的那一块，选好就在这台浏览器上接着盯" });
+    if (done === "pick") showResult(task.id, { changed: false, note: "在页面上选好要观察的那一块，选好就在这台浏览器上接着观察" });
     else showResult(task.id, { changed: false, note: "已经接手：这台浏览器也会按间隔看这一块" });
   });
 }
@@ -160,7 +160,7 @@ async function startPick(): Promise<void> {
         </template>
       </UiNotice>
       <UiNotice v-if="grantOrigin" tone="warn" class="side-notice" data-testid="watch-grant-request">
-        要盯住 {{ grantHost }} 上的内容，先授权扩展访问这个站点：它要定时打开、读这一页。授权以后回到页面再点一次「盯住这里」。
+        要观察 {{ grantHost }} 上的内容，先授权扩展访问这个站点：它要定时打开、读这一页。授权以后回到页面再点一次「观察这里」。
         <template #actions>
           <UiButton size="xs" variant="primary" data-testid="watch-grant-site" @click="watchData.grant(grantOrigin!)">授权 {{ grantHost }}</UiButton>
           <UiButton size="xs" variant="ghost" @click="grantOrigin = null">不用了</UiButton>
@@ -168,15 +168,15 @@ async function startPick(): Promise<void> {
       </UiNotice>
       <UiNotice v-if="notice" tone="danger" class="side-notice" data-testid="watch-notice">{{ notice }}</UiNotice>
 
-      <UiSkeleton v-if="!loaded" kind="row" :count="3" label="正在读盯住的内容" />
-      <UiEmpty v-else-if="error && !shownTotal" icon="warn" title="读不到盯住的内容">
+      <UiSkeleton v-if="!loaded" kind="row" :count="3" label="正在读观察的内容" />
+      <UiEmpty v-else-if="error && !shownTotal" icon="warn" title="读不到观察的内容">
         {{ error }}
         <template #actions>
           <UiButton size="sm" @click="watchData.reload()">再读一次</UiButton>
         </template>
       </UiEmpty>
-      <UiEmpty v-else-if="!shownTotal" icon="watch" class="watch-empty" title="还没有盯住的内容" data-testid="watch-empty">
-        在「选择」里选中一块，点「盯住这里」，写一句“变成什么样叫我”。扩展按间隔自己看，没变不打扰 omem；变了交给 omem 判断要不要通知你。
+      <UiEmpty v-else-if="!shownTotal" icon="watch" class="watch-empty" title="还没有观察的内容" data-testid="watch-empty">
+        在「选择」里选中一块，点「观察这里」，写一句“变成什么样叫我”。扩展按间隔自己看，没变不打扰 omem；变了交给 omem 判断要不要通知你。
         <template #actions>
           <UiButton size="sm" variant="primary" :disabled="!target" data-testid="watch-start-pick" @click="startPick">去选一块</UiButton>
         </template>
@@ -231,7 +231,7 @@ async function startPick(): Promise<void> {
           </ul>
         </section>
         <p class="watch-total">{{ total }} 个，最多 {{ WATCH_MAX_TASKS }} 个 · 页面关着时按每条的设置在后台开一下再关，或者跳过</p>
-        <p v-if="elsewhere.length" class="watch-total" data-testid="watch-elsewhere-note">另有 {{ elsewhere.length }} 个是另一台浏览器上建的，这台浏览器没在看；点「也在这台浏览器上盯」接手。</p>
+        <p v-if="elsewhere.length" class="watch-total" data-testid="watch-elsewhere-note">另有 {{ elsewhere.length }} 个是另一台浏览器上建的，这台浏览器没在看；点「也在这台浏览器上观察」接手。</p>
         <p v-if="!connected && omemActive" class="watch-total">没连上 omem 时变化先存在扩展里，每条只留最新一次。</p>
       </template>
     </div>
@@ -239,7 +239,7 @@ async function startPick(): Promise<void> {
 </template>
 
 <style>
-/* 「盯住」页（设计稿 side-watch）：一张卡一条；暂停的变灰；失效的虚线框 */
+/* 「观察」页（设计稿 side-watch）：一张卡一条；暂停的变灰；失效的虚线框 */
 .watch-group {
   display: grid;
   gap: 6px;

@@ -13,8 +13,8 @@ import type { HereWatches } from "./use-here-watches";
 /**
  * 「这一页」点开的单子（设计稿 side-here）：按组列出这一页在 omem 里的材料、Wiki、相近的页面和记忆、技能，
  * 每项链到 omem 网页上对应的地方（webUrl 由连接算；经配对设备转的连接没有网页地址，就只列不链）。
- * 盯着这一页的任务放在最后，每条写条件那句话（长了省略）：本地的可以暂停 / 继续、点了跳到「盯住」页那一条；
- * 别的浏览器建的标出来，链到规则页（「盯住」页里可以接手）。有定位的每条后面一个「在页面上看」：滚到并闪一下那一块。
+ * 观察这一页的任务放在最后，每条写条件那句话（长了省略）：本地的可以暂停 / 继续、点了跳到「观察」页那一条；
+ * 别的浏览器建的标出来，链到规则页（「观察」页里可以接手）。有定位的每条后面一个「在页面上看」：滚到并闪一下那一块。
  * 技能后面的「在这一页上用」要等后面的功能，这一版不放按钮。
  */
 const props = defineProps<{ open: boolean; result: PageContextResult | null; webUrl: (hash: string) => string | null; watches?: HereWatches }>();
@@ -67,7 +67,7 @@ function title(item: ContextItem): string {
   return item.type === "skill" ? item.name : item.title;
 }
 
-// 盯住的那一组不按 omem 返回的列：本地的为准，单独画在最后（见模板）
+// 观察的那一组不按 omem 返回的列：本地的为准，单独画在最后（见模板）
 const groups = computed(() =>
   (props.result?.groups ?? []).filter((group) => group.id !== "watches").map((group) => ({
     ...group,
@@ -101,13 +101,13 @@ const groups = computed(() =>
         <UiIcon v-if="row.href" name="ext" size="xs" class="here-item-ext" />
       </component>
     </section>
-    <section v-if="localWatches.length || remoteWatches.length" class="here-group" aria-label="盯着这一页的" data-testid="here-watches">
+    <section v-if="localWatches.length || remoteWatches.length" class="here-group" aria-label="观察这一页的" data-testid="here-watches">
       <h3 class="here-group-title">
         <span>{{ CONTEXT_GROUP_TITLES.watches }}</span><span class="here-group-total">{{ localWatches.length + remoteWatches.length }}</span>
       </h3>
       <div v-for="task in localWatches" :key="task.id" class="here-item here-watch" data-testid="here-watch">
         <UiDot :tone="watchStateTone(watchShownState(task))" :label="WATCH_STATE_LABELS[watchShownState(task)]" />
-        <button type="button" class="here-item-main here-watch-open" title="在「盯住」页里看这一条" @click="emit('open-watch', task.id)">
+        <button type="button" class="here-item-main here-watch-open" title="在「观察」页里看这一条" @click="emit('open-watch', task.id)">
           <span :title="task.condition">{{ task.condition }}</span>
           <small>{{ task.label }} · {{ WATCH_STATE_LABELS[watchShownState(task)] }}</small>
         </button>
