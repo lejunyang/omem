@@ -117,7 +117,9 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     const body = configSchema.shape.agents.unwrap().shape.members.safeParse(req.body);
     if (!body.success) throw new HttpError(400, "成员 AI 顺序或登录方式格式有误");
     const next = configSchema.parse(structuredClone(app.config));
-    next.agents.members = body.data;
+    // The order and login come from the AI-order editor; background work in members' spaces is set elsewhere: kept unless sent.
+    const sent = !!req.body && typeof req.body === "object" && "spaceWork" in (req.body as object);
+    next.agents.members = sent ? body.data : { ...body.data, spaceWork: app.config.agents.members.spaceWork ?? body.data.spaceWork };
     const saved = saveConfig(next, app.home, candidate => candidate);
     Object.assign(app.config, saved);
     audit(app, who(req), "settings.update", "settings", { changes: { members: ["agents.members"] } });
