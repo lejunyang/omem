@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
+import { dropFailure, failWrites } from "./db-backends.ts";
 import { run } from "../src/core/db.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { codeChainFor, settleCodeChain, trySettleCodeChain } from "../src/agents/code-chain.ts";
@@ -7,6 +8,7 @@ import { cancelRun, createRun, getRun, registerHandler, startWorker, waitForRun 
 
 const app = testApp();
 let warn: ReturnType<typeof vi.spyOn>;
+let handoff: ReturnType<typeof failWrites>;
 beforeAll(() => {
   vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "clearInterval", "clearTimeout"] });
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -16,9 +18,7 @@ beforeAll(() => {
     return { verdict: "approved", review: "结论：通过" };
   });
   startWorker(app);
-  app.db.exec(`create trigger reject_code_handoff before insert on messages
-    when json_extract(new.meta,'$.codeResult') is not null
-    begin select raise(abort,'private handoff failure'); end`);
+  handoff = failWrites(app.db, "messages", "insert", "private handoff failure", "json_extract(new.meta,'$.codeResult') is not null");
 });
 afterAll(() => { vi.clearAllTimers(); vi.useRealTimers(); warn.mockRestore(); app.db.close(); });
 function fixture(fail = false) {
@@ -63,7 +63,7 @@ it("cancels a queued run and emits cancelled even when its handoff fails", () =>
 it("can retry bookkeeping idempotently after the fault is removed and clears stale approval wait state", async () => {
   const { ask, code } = fixture();
   await waitForRun(app, code.id);
-  app.db.exec("drop trigger reject_code_handoff");
+  dropFailure(app.db, "messages", handoff);
   run(app.db, "update runs set output=json_set(output,'$.codeChain.awaitingUser',json('true'),'$.codeChain.waitReason','auto-limit') where id in (?,?)", ask.id, code.id);
   settleCodeChain(app, code.id);
   const messageId = getRun(app, code.id).output.codeResultMessageId;

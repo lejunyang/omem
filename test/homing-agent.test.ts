@@ -26,7 +26,7 @@ const server = await startServer(app, { port: 0, quiet: true });
 afterAll(() => server.close());
 
 const page = (space: string, slug: string, cites: string[]) => {
-  run(app.db, "insert or replace into pages(id, space_id, slug, title, body, hash, updated_at) values(?,?,?,?,?,?,?)", `${space}/${slug}`, space, slug, slug, "正文", "h", now());
+  run(app.db, "insert into pages(id, space_id, slug, title, body, hash, updated_at) values(?,?,?,?,?,?,?) on conflict(id) do update set title=excluded.title, body=excluded.body, hash=excluded.hash, updated_at=excluded.updated_at", `${space}/${slug}`, space, slug, slug, "正文", "h", now());
   for (const id of cites) run(app.db, "insert into page_cites(page_id, source_id, line_start, line_end, hash) values(?,?,1,1,'h')", `${space}/${slug}`, id);
 };
 const doc = (uri: string, title: string, meta: Record<string, unknown> = {}, spaceId = "personal", archive = true) =>

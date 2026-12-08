@@ -1,5 +1,4 @@
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { boot } from "../src/main.ts";
@@ -21,6 +20,8 @@ import * as providers from "../src/search/providers.ts";
 import * as reranking from "../src/search/rerank.ts";
 import * as jobs from "../src/agents/jobs.ts";
 import { clipSchema, saveClip } from "../src/sources/clips.ts";
+import { pgMode, testHome } from "./helpers.ts";
+import { postgresPlan, sqlitePlan, usesIndex } from "./db-backends.ts";
 
 describe("browser URL comparison", () => {
   it.each([
@@ -50,8 +51,7 @@ describe("browser URL comparison", () => {
 });
 
 describe("POST /api/browser/context", async () => {
-  const home = mkdtempSync(join(tmpdir(), "omem-browser-context-"));
-  writeFileSync(join(home, "config.json"), JSON.stringify({ auth: { enabled: true } }));
+  const home = testHome({ auth: { enabled: true } }, "omem-browser-context-");
   const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   afterEach(() => vi.restoreAllMocks());
@@ -286,7 +286,21 @@ describe("POST /api/browser/context", async () => {
   });
   it("uses indexes for exact URI, host ranges and pageUrl in the actual query", () => {
     const query = browserSourceQuery("https://shop.example.com/refund", { sources: ["project-a"], pages: ["project-a"], manages: [], userId: "member-a" });
-    const details = all<{ detail: string }>(app.db, `explain query plan ${query.sql}`, ...query.params).map(r => r.detail).join("\n");
+    const cited = browserCitedQuery(["src-a", "src-b"], { sources: ["project-a"], pages: ["project-a"], manages: [], userId: "member-a" });
+    const skills = browserSkillQuery("https://skills.example.com/page", "member-a");
+    if (pgMode) {
+      // PostgreSQL: with only these indexes on the table, each lookup has an index condition and nothing is read whole.
+      const source = postgresPlan(app.db, query.sql, query.params, ["sources_uri", "sources_uri_browser", "sources_page_url"])!;
+      for (const index of ["sources_uri", "sources_uri_browser", "sources_page_url"]) expect(usesIndex(source, index), source).toBe(true);
+      expect(source).not.toMatch(/Seq Scan on (sources|source_access|spaces)\b/);
+      const citedPg = postgresPlan(app.db, cited.sql, cited.params, ["page_cites_source"])!;
+      expect(usesIndex(citedPg, "page_cites_source"), citedPg).toBe(true);
+      expect(citedPg).not.toMatch(/Seq Scan on pages\b/);
+      const skillPg = postgresPlan(app.db, skills.sql, skills.params, ["remote_recordings_target"])!;
+      expect(usesIndex(skillPg, "remote_recordings_target"), skillPg).toBe(true);
+      return;
+    }
+    const details = sqlitePlan(app.db, query.sql, ...query.params)!.join("\n");
     expect(details).toMatch(/SEARCH sources USING INDEX sources_uri \(uri=\?\)/);
     expect(details).toMatch(/SEARCH sources USING (?:COVERING )?INDEX sources_uri_browser \(uri>\? AND uri<\?\)/);
     expect(details).toMatch(/SEARCH sources USING (?:COVERING )?INDEX sources_page_url \(<expr>>\? AND <expr><\?\)/);
@@ -295,12 +309,10 @@ describe("POST /api/browser/context", async () => {
     expect(details).toMatch(/SEARCH p USING INDEX sqlite_autoindex_spaces_1 \(id=\?\)/);
     expect(details).not.toMatch(/SCAN (?:a|d|p)\b/);
     expect(details).not.toMatch(/SCAN sources/);
-    const cited = browserCitedQuery(["src-a", "src-b"], { sources: ["project-a"], pages: ["project-a"], manages: [], userId: "member-a" });
-    const citedPlan = all<{ detail: string }>(app.db, `explain query plan ${cited.sql}`, ...cited.params).map(r => r.detail).join("\n");
+    const citedPlan = sqlitePlan(app.db, cited.sql, ...cited.params)!.join("\n");
     expect(citedPlan).toMatch(/SEARCH c USING (?:COVERING )?INDEX page_cites_source/);
     expect(citedPlan).not.toMatch(/SCAN p\b/);
-    const skills = browserSkillQuery("https://skills.example.com/page", "member-a");
-    const skillPlan = all<{ detail: string }>(app.db, `explain query plan ${skills.sql}`, ...skills.params).map(r => r.detail).join("\n");
+    const skillPlan = sqlitePlan(app.db, skills.sql, ...skills.params)!.join("\n");
     expect(skillPlan).toMatch(/SEARCH remote_recordings USING (?:COVERING )?INDEX remote_recordings_target \(target>\? AND target<\?\)/);
     expect(skillPlan).not.toMatch(/SCAN remote_recordings/);
     expect(browserHostRanges("shop.example.com")).toHaveLength(2);

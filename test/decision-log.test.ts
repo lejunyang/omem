@@ -16,6 +16,8 @@ import { triage } from "../src/mentions/triage.ts";
 import { decisionCommands } from "../src/cli-decision.ts";
 import { configSchema } from "../src/core/config.ts";
 import { peerCommands } from "../src/core/peer-exec.ts";
+import { openHome } from "./helpers.ts";
+import { queryPlan } from "./db-backends.ts";
 
 const apps: App[] = [];
 const DAY = 86400_000;
@@ -27,7 +29,7 @@ afterEach(() => {
 function setup() {
   const home = mkdtempSync(join(tmpdir(), "omem-decision-log-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ ai: { decision: { provider: "d" } } }));
-  const app = App.open(home); apps.push(app); ensurePersonalSpace(app);
+  const app = openHome(home); apps.push(app); ensurePersonalSpace(app);
   app.config.ai.providers = [{ id: "d", name: "决策", kind: "openai", backends: [] }];
   setKey(home, "d", "test-key");
   return app;
@@ -210,7 +212,8 @@ describe("按结果标注", () => {
       ["select 1 from lark_messages where chat_id = ? and create_ms > ? and sender_kind = 'owner'", ["chat", 0], "lark_messages_chat"],
       ["select run_id from decision_sweeps where source_id = ? and at >= ? order by at limit 1", ["s", ""], "decision_sweeps_source_at"],
     ] as const) {
-      expect(all<{ detail: string }>(app.db, `explain query plan ${sql}`, ...params).map((x) => x.detail).join(" ")).toContain(index);
+      const plan = queryPlan(app.db, sql, [...params], [index]);
+      if (plan.sqlite !== null) expect(plan.sqlite).toContain(index);
     }
   });
 });
