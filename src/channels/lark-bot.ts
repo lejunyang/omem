@@ -309,6 +309,35 @@ export function larkNotificationOutlet(app: App) {
     if (!target || (!("userId" in target) && !("chatId" in target) && !("replyTo" in target)) || ("userId" in target && !target.userId)) return null;
     return target;
   };
+  /**
+   * A reminder of someone @-ing the owner in a group, sent into that group as a card only the owner sees
+   * (mentions.to = ephemeral). False, to go the usual way (the private chat): another setting or channel,
+   * a private chat, a digest, the owner or the main bot not in that group, or Feishu refusing it.
+   * A card only one person sees cannot be replied to, so carrying on is done with its buttons or the web.
+   */
+  const mentionInGroup = async (n: Notification, images: Awaited<ReturnType<typeof cardImages>>, withAsk: boolean) => {
+    if (n.userId !== OWNER || app.config.mentions.to !== "ephemeral" || n.bundle?.length || n.digest || n.entityId) return false;
+    let m: ReturnType<typeof mentionOf> = null;
+    try { m = mentionOf(app, n.runId); } catch { return false; }
+    if (!m || m.chatKind !== "group" || (m.channel && m.channel !== "lark")) return false;
+    const { ownerInChatKnown } = await import("./lark-guest.ts");
+    if ((await ownerInChatKnown(app, m.chatId).catch(() => null)) === false) return false;
+    const { larkOwnerOpenId, sendEphemeral } = await import("./lark-send.ts");
+    const owner = larkOwnerOpenId(app, "main");
+    if (!owner) return false;
+    try {
+      const ask = withAsk && n.askId ? (await import("../agents/asks.ts")).getAsk(app, n.askId) : null;
+      if (ask && ask.status !== "pending") return false;
+      const sent = ask
+        ? await (await import("./lark-asks.ts")).postEphemeralAsk(app, ask, m.chatId, "main", owner, n.title)
+        : await sendEphemeral(m.chatId, owner, notificationCard(app, n, images), "main");
+      setNotificationCard(app, n.id, sent.messageId, "main");
+      return true;
+    } catch (e) {
+      console.warn(`[omem] 有人找你的提醒在群里发不出，改发私聊：${(e as Error).message}`);
+      return false;
+    }
+  };
   const push = (n: Notification, deferred = false) => withBot(notifyConversation(n)?.bot, async () => {
     const to = targetOf(n);
     if (!to) return;
@@ -371,7 +400,10 @@ export function larkNotificationOutlet(app: App) {
         return;
       }
     }
-    if (n.askId && one(app.db, "select 1 from asks where id=? and user_id=? and json_extract(context,'$.notificationOnly')=1", n.askId, n.userId)) {
+    // 有人找你 in a group (mentions.to): the reminder goes to that group, only the owner sees it; the private chat when that cannot be sent.
+    const withAsk = !!n.askId && !!one(app.db, "select 1 from asks where id=? and user_id=? and json_extract(context,'$.notificationOnly')=1", n.askId, n.userId);
+    if (await mentionInGroup(n, images, withAsk)) return;
+    if (withAsk && n.askId) {
       const sent = await postNotificationAsk(app, n.askId, target, n.title);
       if (sent) setNotificationCard(app, n.id, sent.messageId, "main");
       return;

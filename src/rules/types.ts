@@ -277,6 +277,8 @@ export const actionSchema = z.discriminatedUnion("type", [
     meetingKind: z.enum(["auto", "problem", "review", "other"]).default("auto"),
     importShared: z.boolean().default(true),
     leaveWithOwner: z.boolean().default(true),
+    /** Tell the owner when a bot could not get in (AI Summary off, no permission); off: only the rule's run log says so. Absent: on. */
+    notifyJoinFail: z.boolean().optional(),
     listen: z.enum(["window", "after"]).default("window"),
     listenEvery: z.number().int().min(1).max(60).default(5),
     listenLines: z.number().int().min(10).max(500).default(60),

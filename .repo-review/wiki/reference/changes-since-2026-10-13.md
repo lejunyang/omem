@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-12-08
 ---
 
+## 2026-12-09：几张不好用的卡片：本人要做的一步不再单发、编码停下能重试、有人找你发回原群、借账号只一张卡
+
+- **事项跟进里“等本人做”的一步**（`src/flows/takeover.ts` `ownerStep`）：原意是不单独发卡、只进待处理和早上的“今天”，但建 ask 时用的 `afterReply`，跟进那一轮结束后 `settleAsks` 的兜底计时器照样把它推成一张卡（只有动作、做到什么算完和裸 `src:` 引用，按钮“已处理 / 不用处理”）。改成 `context.noCard`：`createAsk` 不显示，`showSuggestions` 跳过，`today.ts` 的 `ownStepsPart` 认它。正文加“起因”（那条变化的 summary）和“出处：[原文1](src:…)”。`roles/item-follow.md`：等本人在已经发出的审批卡上点一下的、材料里本人已经批过的，不交 `owner` 步骤。
+- **编码出错停下**（`src/agents/code-stops.ts`，`cause = other`）：通知挂一个 `notificationOnly` 的 ask（`code-stop-retry`），按钮“重试 / 先不管”，链接“看运行记录”。点重试走 `retryRun`（和运行页同一个），只有交办的人或本人能点，这一轮还没完全停下时提示稍等；结果写回卡片。
+- **有人找你**：本人用消息快捷操作把那几条消息交给助手时（`lark-message-action.ts` `handOver`），记 `markAddressed` 和一条 `direct / taken` 的处理记录，之后的分诊把它当已接手。新设置 `mentions.to`（默认 `ephemeral`）：群里的提醒用只有本人看得到的卡片发回那个群（`lark-bot.ts` `mentionInGroup`，带按钮的用 `postEphemeralAsk`）；本人或主机器人不在群里、飞书拒绝时改发私聊；附了回复草稿的提醒仍走私聊。设置在 设置 → 代你回复 → 有人找你。
+- **会议机器人没能入会**：入会规则多一个 `notifyJoinFail`（不写时为开），规则页“机器人没能入会时通知我”；关掉后失败和之后的“已入会”都不发通知。
+- **成员借本人账号执行写操作**：`askedBy` 的提问先交给渠道发卡，发出了就不再另发一条“X 的助手请你回答”（原来同一个提问在飞书里是两条消息）；借账号卡有自己的标题“用你的…替…执行一条写操作？”，去掉“回答会交给 ta”那行。
+- **会后“记到这件事”**：卡片写明两个按钮各做什么（挂纪要、记决定和待办进时间线、以后不再问；不建子事项、不派活），第一个按钮改叫“有关，记进去”。
+- **测试**：`item-takeover`、`code-stops`、`notification-card`（群里只本人可见、被拒改私聊、设成私聊）、`lark-message-action`、`meeting-outcomes`。
+
 ## 2026-12-09：成员个人空间里的后台任务先用那个成员自己的 AI 账号
 
 - **起因**：沉淀、写作、复核这类任务记在发起它的空间里，常在成员的个人空间；运行都是本人的，全用本人的账号和豆包授权。

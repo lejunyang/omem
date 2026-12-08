@@ -68,11 +68,18 @@ function writeState(app: App, s: Step, state: string, result: string, refs: stri
   app.emit({ type: "changed", entity: "item", id: s.item_id });
 }
 
+/**
+ * A step only the owner can do: no card of its own (`noCard`). It waits in 待处理 on the web and is listed once
+ * on the next 今天 card (items/today.ts ownStepsPart). The question says why (the change it came from) and
+ * cites its sources by name, so it reads without the timeline.
+ */
 function ownerStep(app: App, s: Step, item: Item) {
   if (s.state !== "pending") return;
+  const why = one<{ summary: string }>(app.db, "select summary from item_changes where id=?", s.change_id)?.summary;
+  const refs = refsOf(app, s).map((r, i) => `[原文${i + 1}](${r})`).join(" ");
   const ask = createAsk(app, { runId: s.batch_id, conversationId: null, userId: item.userId, allowText: false,
-    question: `${s.step}\n\n「${item.title}」等本人处理；做到这一步算完：${s.done_when}\n${refsOf(app, s).join(" ")}`,
-    options: [{ label: "已处理" }, { label: "不用处理" }], context: { handler: HANDLER, itemId: item.id, stepId: s.id, afterReply: true } });
+    question: [s.step, why && why !== s.step ? `起因：${why}` : "", `属于「${item.title}」；做到这一步算完：${s.done_when}`, refs ? `出处：${refs}` : ""].filter(Boolean).join("\n\n"),
+    options: [{ label: "已处理" }, { label: "不用处理" }], context: { handler: HANDLER, itemId: item.id, stepId: s.id, noCard: true } });
   run(app.db, "update item_change_steps set state='owner',ask_id=?,updated_at=? where id=?", ask.id, now(), s.id);
 }
 

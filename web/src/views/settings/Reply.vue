@@ -174,6 +174,9 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       <SetRow label="等几分钟再开始" hint="0–240，给你自己先看的时间" :off="off">
         <input class="input set-num" type="number" inputmode="numeric" min="0" max="240" aria-label="消息发出后等几分钟再开始" :disabled="off" :value="config.mentions?.delayMinutes ?? 3" @change="saveMentions({ delayMinutes: Math.max(0, Math.min(240, Math.round(Number(($event.target as HTMLInputElement).value)) || 0)) })" />
       </SetRow>
+      <SetRow :keys="['mentions.to']" label="群里的提醒发到" hint="发在原来的群里时只有你看得到，不能引用回复接着聊，用卡片上的按钮或网页；你或机器人不在那个群、发不出时改发私聊。附了回复草稿的提醒仍发私聊" :off="off">
+        <UiSegmented size="sm" aria-label="群里的提醒发到" :model-value="config.mentions?.to ?? 'ephemeral'" :options="[{ value: 'ephemeral', label: '原来的群，只有你看得到' }, { value: 'dm', label: '和机器人的私聊' }]" @change="(v: string) => saveMentions({ to: v }, v === 'dm' ? '群里的提醒改发私聊' : '群里的提醒发在原来的群，只有你看得到')" />
+      </SetRow>
       <SetRow label="你做了这些就算处理过" hint="都不勾时，只要没有规则接手，过了上面的时间就分诊" :off="off">
         <UiCheckbox v-for="k in skipKeys" :key="k.key" size="sm" :model-value="config.mentions?.skipWhen?.[k.key] !== false" :disabled="off" @change="(v) => saveMentions({ skipWhen: { read: true, reacted: true, replied: true, ...(config.mentions?.skipWhen ?? {}), [k.key]: v } }, v ? `${k.label}算已处理` : `${k.label}不再算已处理`)">{{ k.label }}</UiCheckbox>
       </SetRow>

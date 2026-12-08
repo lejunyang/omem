@@ -594,11 +594,13 @@ async function startPlan(app: App, id: string, plan: MeetingPlan, opts: { retry?
   }
   // Each meeting is told on its own: the owner can open AI Summary in this one and the bots come in.
   // The retries of one meeting say nothing more until a bot gets in.
-  if (failed.length && !opts.retry) {
+  // The rule can keep this to its run log (notifyJoinFail: false); then nothing is said when a retry gets in either.
+  const tell = plan.notifyJoinFail !== false;
+  if (failed.length && !opts.retry && tell) {
     const n = notify(app, { title: `会议「${row.topic || "无标题"}」：机器人没能入会`, body: `${failed.map((j) => `- ${j.name}：${j.error}`).join("\n")}\n\n${waiting ? `打开 AI 纪要后，${Math.round((SUMMARY_RETRIES * SUMMARY_RETRY_MS) / 60_000)} 分钟内 omem 会自动再拉一次，不用再操作。` : ""}${plan.ruleId === INVITED || plan.contextId ? plan.ruleName : `规则「${plan.ruleName}」`}。`, ...(plan.contextId ? {} : { link: plan.ruleId === INVITED ? "#/rules" : `#/rules?id=${plan.ruleId}` }) });
     joinFailures.set(id, n.id);
   }
-  if (opts.retry && anyIn) {
+  if (opts.retry && anyIn && tell) {
     // It got in after all: this meeting's card that said it could not now says so, instead of a second message.
     const told = joinFailures.get(id);
     joinFailures.delete(id);

@@ -15,6 +15,8 @@ import type { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser, linkIdentity } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
+import { addressed } from "../src/rules/store.ts";
+import { handlingOf } from "../src/core/handling.ts";
 import { testApp } from "./helpers.ts";
 
 const OWNER_OPEN = `ou_${"o".repeat(32)}`;
@@ -125,6 +127,9 @@ describe("Feishu message action", () => {
     expect(String(m.meta.context)).toMatch(/「项目 A 讨论群」（chat_id=oc_src）.*om_1、om_2、om_3.*lark_read/s);
     expect((m.meta.attachments as { kind: string; label: string }[])[0]).toMatchObject({ kind: "image", label: "图片1" });
     expect(getRun(app, r.runId!).input.postAnswer).toBe(true);
+    // The owner took these up himself: 有人找你 and the rules leave them alone.
+    for (const id of ["om_1", "om_2", "om_3"]) expect(addressed(app, `lark:${id}`)).toBe(true);
+    expect(handlingOf(app, "om_1")).toEqual([expect.objectContaining({ actor: "direct", decision: "taken", runId: r.runId })]);
   });
 
   it("finds a member's private chat by sending to their open_id; says what could not be fetched", async () => {
