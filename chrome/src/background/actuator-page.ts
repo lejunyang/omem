@@ -5,7 +5,7 @@ import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { paginateBrowserText, redactPageText } from "../shared/bridge-results.ts";
 
 type PageTab = chrome.tabs.Tab & { id: number; url: string };
-interface FrameDocument { frameId: number; documentId: string; url: string }
+interface FrameDocument { parentFrameId?: number; frameId: number; documentId: string; url: string }
 /** 先按浏览器给的地址过滤，再注入。名单外框架不执行任何脚本。 */
 async function frameDocuments(tab: PageTab, sites: string[]): Promise<{ frames: FrameDocument[]; outside: string[] }> {
   const listed = await chrome.webNavigation.getAllFrames({ tabId: tab.id });
@@ -16,7 +16,7 @@ async function frameDocuments(tab: PageTab, sites: string[]): Promise<{ frames: 
       continue;
     }
     const [injected] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [frame.frameId] }, files: ["inject/dom-actuator.js"], injectImmediately: true });
-    if (injected?.documentId) frames.push({ frameId: frame.frameId, documentId: injected.documentId, url: frame.url });
+    if (injected?.documentId) frames.push({ parentFrameId: frame.parentFrameId, frameId: frame.frameId, documentId: injected.documentId, url: frame.url });
   }
   return { frames: frames.sort((a, b) => a.frameId - b.frameId), outside: [...outside] };
 }
@@ -41,12 +41,50 @@ export async function invokeActuator(tab: PageTab, command: DomCommand, sites: s
   const { frames, outside } = await frameDocuments(tab, sites);
   if (!frames.some(f => f.frameId === 0 && f.url === tab.url)) return { ok: false, reason: "navigation", error: "主页面已跳转，请重新读取" };
   if (command.kind === "step" && command.step.action !== "extract") {
+    if ((command.step.action === "scroll" || command.step.action === "upload") && !command.step.locator && !command.step.point)
+      return callFrame(tab, frames[0]!, command, sites, expiresAt);
+    const actionCommand = command;
+    async function resolvePoint(point: NonNullable<typeof actionCommand.step.point>) {
+      let frame = frames[0]!; const step = { ...actionCommand.step, point, locator: undefined };
+      for (let depth = 0; depth < 20; depth++) {
+        const reply = await callFrame(tab, frame, { kind: "locate", step }, sites, expiresAt);
+        if (!reply.ok) return { reply };
+        if (!reply.frameTarget) return { frame, point: step.point };
+        const target = reply.frameTarget;
+        if (!matchesAnyHost(sites, target.url)) return { reply: { ok: false, reason: "site", error: `元素在名单外的框架里：${new URL(target.url).hostname}` } as DomReply };
+        const children = frames.filter(f => f.parentFrameId === frame.frameId && f.url === target.url);
+        if (children.length !== 1) return { reply: { ok: false, reason: "ambiguous", error: "坐标命中的框架地址对应多个或已变化的文档，请改用元素定位" } as DomReply };
+        frame = children[0]!; step.point = target.point;
+      }
+      return { reply: { ok: false, reason: "unsupported", error: "框架嵌套超过20层" } as DomReply };
+    }
+    async function executeIn(frame: FrameDocument, point = actionCommand.step.point): Promise<DomReply> {
+      let step = { ...actionCommand.step, point };
+      if (step.action === "drag" && step.to?.point) {
+        const end = await resolvePoint(step.to.point);
+        if (end.reply) return end.reply;
+        if (end.frame!.frameId !== frame.frameId) return { ok: false, reason: "unsupported", error: "拖拽终点在别的框架里，当前不支持跨框架拖拽" };
+        step = { ...step, to: { ...step.to, point: end.point } };
+      }
+      if (step.action === "drag" && step.to?.locator) {
+        const ends = await Promise.all(frames.map(async f => ({ frame: f, reply: await callFrame(tab, f, { kind: "locate", step: { ...step, point: undefined, locator: step.to!.locator } }, sites, expiresAt) })));
+        const end = chooseFrame(ends);
+        if (end.ambiguous) return { ok: false, reason: "ambiguous", error: "拖拽终点对上多个元素", candidates: end.candidates };
+        if (!end.frame) return { ok: false, reason: "missing", error: "找不到拖拽终点" };
+        if (end.frame.frameId !== frame.frameId) return { ok: false, reason: "unsupported", error: "拖拽终点在别的框架里，当前不支持跨框架拖拽" };
+      }
+      return callFrame(tab, frame, { ...actionCommand, step }, sites, expiresAt);
+    }
+    if (command.step.point) {
+      const found = await resolvePoint(command.step.point);
+      return found.reply ?? executeIn(found.frame!, found.point);
+    }
     const replies = await Promise.all(frames.map(async frame => ({ frame, reply: await callFrame(tab, frame, { kind: "locate", step: command.step }, sites, expiresAt) })));
     const blocked = replies.find(r => r.reply.login || ["site", "navigation", "timeout"].includes(r.reply.reason ?? ""));
     if (blocked) return blocked.reply;
     const found = chooseFrame(replies);
     if (found.ambiguous) return { ok: false, reason: "ambiguous", error: "对上多个元素，请收窄定位", candidates: found.candidates };
-    if (found.frame) return callFrame(tab, found.frame, command, sites, expiresAt);
+    if (found.frame) return executeIn(found.frame);
     // 不读取名单外文档，所以这里只能报告框架线索，不能声称里面已经匹配到元素。
     return outside.length ? { ok: false, reason: "site", error: `名单内未找到元素，页面含名单外的框架：${outside.join("、")}` }
       : { ok: false, reason: "missing", error: "找不到要操作的元素", candidates: replies.flatMap(r => r.reply.candidates ?? []).slice(0, 20) };
