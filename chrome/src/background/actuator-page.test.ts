@@ -22,3 +22,11 @@ test("名单外框架不注入；唯一子框架按注入得到的 documentId �
   expect(executeScript.mock.calls.filter(([i]) => "files" in i).map(([i]) => i.target.frameIds)).toEqual([[0], [2]]);
   expect(executeScript.mock.calls.at(-1)![0].target.documentIds).toEqual(["child"]);
 });
+
+test("存在名单外框架仍允许延迟元素重找，回包保留主机线索", async () => {
+  const executeScript = vi.fn(async (input: { files?: string[] }) => input.files ? [{ documentId: "main" }] : [{ result: { ok: false, reason: "missing" } }]);
+  vi.stubGlobal("chrome", { webNavigation: { getAllFrames: async () => [main, { frameId: 2, url: "https://outside.example.test/" }] }, scripting: { executeScript } });
+  expect(await invokeActuator({ id: 1, url: main.url } as chrome.tabs.Tab & { id: number; url: string }, { kind: "step", step: { id: "late", action: "click", locator: { css: "#late" } } }, ["shop.example.test"]))
+    .toMatchObject({ ok: false, reason: "missing", outsideFrames: ["outside.example.test"] });
+  expect(executeScript.mock.calls.filter(([input]) => input.files)).toHaveLength(1);
+});
