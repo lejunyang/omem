@@ -1,5 +1,11 @@
 # 验证记录
 
+## 2026-12-09 空白与 srcdoc 框架坐标（T15）
+
+命令：`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test src/background/actuator-inherited-frame.test.ts src/background/actuator-page.test.ts src/inject/actuator-actions.test.ts`：3 文件、17 项通过，0 失败、0 跳过。T15 六项覆盖空 / 非法地址、about:blank / srcdoc、同父唯一匹配、歧义和名单外父框架后代。修改前新增六项中五项失败。扩展 typecheck 通过。
+
+`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test:e2e actuator-reach.e2e.test.ts`：1 项通过，0 失败、0 跳过，退出码 0。真实任务分别按主视口坐标点击 srcdoc 与无 src 框架按钮，页面 output 改变；随后读取和截图成功。单测还覆盖嵌套父链和无法唯一匹配的错误提示。
+
 ## 2026-12-09 工具入口适配上传票据（T18）
 
 `browser-bridge-tools.test.ts` 使用临时 sample.csv 文件，经真实 browser_act 工具入口生成绑定浏览器的一次性票据。断言保留 ref 和指定名字，新增 type / size / 下载地址，同时核对其余动作原样到达假扩展。
