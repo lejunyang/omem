@@ -5,6 +5,25 @@ kind: reference
 updated: 2026-12-08
 ---
 
+## 2026-12-09：成员个人空间里的后台任务先用那个成员自己的 AI 账号
+
+- **起因**：沉淀、写作、复核这类任务记在发起它的空间里，常在成员的个人空间；运行都是本人的，全用本人的账号和豆包授权。
+- **现在**：`src/agents/space-payer.ts`。本人的、`isInteractiveKind` 以外的运行，空间是某个在用成员的个人空间，且 `readableSpaces`（和 `prepareRun` 同一算法）全在他能看的空间里：候选先换成他自己的登录（`memberAccountPlan(..., "own")`）和他的豆包授权，再接本人的。本人的只在两种情况下留下：这次运行指定了 AI（`execution`、调用方给的后端或模型、角色的 `roles` / `roleModels` / `roleGroups`），或本人这个后端各额度窗口里最高的用到 `agents.members.spaceWork.ownerBelow`（默认 70）以下；读不到额度的去掉；没有按人登录的后端（API key、豆包 OpenAPI）留下。一个都不剩时运行失败并写明原因。豆包按 profile 上选中的人取令牌（`dispatch.ts`），`runAccount` 给豆包也记下是谁的。设置 → 成员 → 成员空间里的后台任务（`agents.members.spaceWork.own` / `ownerBelow`）。
+- **没做的**：运行身份、工具范围和权限不变（仍是本人的）；成员自己的运行、例行推进照旧走 `member-run-ai.ts`。
+- **测试**：`test/space-payer.test.ts`（登录和额度是模拟的）。
+
+## 2026-12-09：豆包 OpenAPI 重启后接回的一轮不再干等到总时限
+
+- **起因**：重启后按保存的回复 ID 轮询，回复一直不变成完成（12-08 有三个写作在核对的 AI 交了结论后卡住），轮询不看会话状态，只能等满每轮 2 小时。
+- **现在**：轮询时把回复内容和这次运行的事件（云端调 omem 工具会记事件）当进展。`idleTimeoutMs`（至少 2 分钟）没进展就查会话：已停则按已有内容结束；没内容时报错，按空闲失败处理，可换后端。还在跑且两倍时长没进展时，打断它并按已有内容结束；交结论的工具调用已经记下的，核对照常往下走。读取失败的状态事件带上原因。
+- **测试**：`test/doubao.test.ts` 的两条“resumed reply …”。
+
+## 2026-12-09：豆包等后端的模型 ID 显示成名字，旧记录补上名字
+
+- **起因**：豆包 OpenAPI 只认数字模型 ID，运行记录、“使用 AI：”“已连接”里只有 `9249040386` 这样的数字；探测结果里本来有名字。
+- **现在**：探测到的 ID→名字记在 `ai-keys.ts`（`rememberModelNames`），`modelDisplayName` 先查 key 的列表、再查这里；启动时读全部探测缓存。新运行在 `runs.ai` 里多记 `modelName`；旧运行在启动一分钟后、以及探测到新名字时补写（`nameRunModels`，按 ID 不分后端，只改 `ai`，时间字段不动，`pull-data` 按时间取，配对设备的备份不会重拉这些行）。补过的 ID 和名字记在 kv `run-model-names`。豆包档案没指定模型时仍显示“默认模型”。
+- **测试**：`test/run-model-names.test.ts`。
+
 ## 2026-12-09：Wiki 页面右栏不再裁掉长文字
 
 - **起因**：右栏是没定列宽的 grid，一条很长的材料地址（不换行）把列撑到 500 多像素，右栏只有 240 像素又 `overflow-x: hidden`，于是目录标题、未决问题和地址本身超出的部分都看不到。

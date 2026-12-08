@@ -99,7 +99,7 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     type: "rate-limit", window: "five_hour", usedPercent: percent, resetsAt: new Date(Date.now() + 3_600_000).toISOString(),
   });
   beforeEach(() => {
-    app.config.agents.members = { order: [], login: "wait" };
+    app.config.agents.members = { spaceWork: { own: true, ownerBelow: 70 }, order: [], login: "wait" };
     for (const fn of [card, ephemeral, image]) fn.mockClear();
     setLarkClient({ im: { message: { reply: card, create: card }, image: { create: image } }, request: ephemeral });
     setLarkCliForTests(() => { throw new Error("测试不调用真实飞书 CLI"); });
@@ -129,7 +129,7 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
   });
 
   const order = () => {
-    app.config.agents.members = { login: "meanwhile", order: [
+    app.config.agents.members = { spaceWork: { own: true, ownerBelow: 70 }, login: "meanwhile", order: [
       { profile: "codex", use: "own" }, { profile: "alternate", use: "shared" },
     ] };
   };
@@ -187,7 +187,7 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
   });
 
   it.each(["meanwhile", "wait"] as const)("贴码登录不发卡，改走账号页提醒：%s", async login => {
-    app.config.agents.members = { login, order: [
+    app.config.agents.members = { spaceWork: { own: true, ownerBelow: 70 }, login, order: [
       { profile: "input-demo", use: "own" }, { profile: "alternate", use: "shared" },
     ] };
     const start = vi.spyOn(accounts, "startLogin").mockResolvedValue({ url: "https://auth.example.test/code", input: true });
@@ -343,7 +343,7 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
   });
 
   it("默认运行和对话使用 order，本人、明确 execution、档案指定与成员个人选择保持原规则", async () => {
-    app.config.agents.members = { login: "meanwhile", order: [{ profile: "alternate", use: "shared", model: "m2" }] };
+    app.config.agents.members = { spaceWork: { own: true, ownerBelow: 70 }, login: "meanwhile", order: [{ profile: "alternate", use: "shared", model: "m2" }] };
     const backend = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ agent: "fixture", text: "完成", stopReason: "end_turn" });
     try {
       const base = { role: "assistant" as const, task: "核对说明", spaceId: "personal-bob", runId: null };

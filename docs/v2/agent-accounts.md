@@ -146,6 +146,8 @@ account?: {
 6. **未配置顺序或明确指定时**：后端和账号继续依原策略。本人额度已知充足且允许借用时优先借本人；紧张时用成员登录；额度未知时按后端账号策略。需要成员登录时也受 login 控制；meanwhile 尝试该运行允许的备用后端，wait 等待原成员授权。成员的例行推进只用本人在 成员的助手 里给的账号来源，按顺序取第一个能用的（`members.assist` 的 `uses`，见 multi-user.md）。
 7. **记录选择原因**：运行事件写明跳过、授权提醒及所用账号。`runs.ai.account`（`src/agents/run-account.ts`）记录 holder、登录检查看到的 login、是否 borrowed 和选择 reason；共享密钥写 key，设备及云端沿用原记录方式。换后端时随之更新。
 
+**成员个人空间里本人的后台任务**（`src/agents/space-payer.ts`，`agents.members.spaceWork`）：本人的、没人等着的运行（`isInteractiveKind` 以外）在某个成员的个人空间里，且这次能读的空间他都能看时，候选先换成他自己的登录和豆包授权。本人的账号只在两种情况下留下：这次运行指定了 AI（运行的 execution、调用方给的后端或模型、角色的 `roles` / `roleModels` / `roleGroups`），或本人这个后端的额度窗口最高用到 `ownerBelow`（默认 70）以下，读不到额度的不留。没有按人登录的后端（API key、豆包 OpenAPI）照常留下。运行身份、工具和范围不变，`runs.ai.account` 记下用的是谁的。
+
 **成员顺序设置接口**
 
 | 接口 | 用法 |
