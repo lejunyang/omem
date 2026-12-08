@@ -124,7 +124,7 @@
 
 给本人的每一条提醒都回答两件事：谁要本人做什么，本人现在点哪里。
 
-**发到哪**（`mentions.to`，默认 `ephemeral`）：群里的提醒用只有本人看得到的卡片发回那个群（`src/channels/lark-bot.ts mentionInGroup`，带按钮的走 `postEphemeralAsk`），本人或主机器人不在群里、飞书拒绝时改发和机器人的私聊；私聊来的、附了回复草稿的提醒照旧发私聊。只有本人看得到的卡片不能引用回复，接着聊用按钮或网页。`dm` 全部发私聊。本人用消息快捷操作交给助手的消息记为已接手（`markAddressed`），不再分诊。
+**发到哪**（`mentions.to`，默认 `ephemeral`）：群里的提醒用只有本人看得到的卡片发回那个群（`src/channels/lark-bot.ts mentionInGroup`，带按钮的走 `postEphemeralAsk`），本人或主机器人不在群里、飞书拒绝时改发和机器人的私聊；私聊来的、附了回复草稿的提醒照旧发私聊。只有本人看得到的卡片不能引用回复，接着聊用按钮或网页。`dm` 全部发私聊。本人用消息快捷操作交给助手的消息记为已接手（`markAddressed`），不再分诊。关注或持续跟进的“帮你回复”已经在群里答了或告诉了本人（处理记录 `watch` / `rule` 的 `replied`、`drafted`）的消息也不再分诊；持续跟进认领了这条消息、它的首轮还在跑时（`followLooking`：`situation_instances` + `rule_handled` + 同一会话车道上的 `first-look`），先等最多 5 分钟（等待类型 `follow`）。
 
 **标题由宿主拼**（`src/mentions/wording.ts mentionTitle`）：`<谁> 在「<群>」找你：<一句话要点>`，私聊是 `<谁> 私聊找你：…`，要本人拍板的是 `…找你，要你定：…`。要点来自结构化的字段：简短提醒用分诊的 `what`，处理用 `mention_result.point`，帮你回复用 `first_look_outcome.point`。不再截模型回答的第一行（草稿里的分隔线、半截引用会跑进标题）。要点里的 Markdown、引用和结尾标点由 `pointText` 去掉，超过 40 字截断；没有要点时标题就到“找你”为止。
 

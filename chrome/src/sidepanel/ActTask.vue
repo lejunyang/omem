@@ -60,7 +60,7 @@ const candidates = computed(() => (props.task.candidates ?? []).slice(0, 5).map(
       <li v-for="(candidate, i) in candidates" :key="i" class="ui-ellipsis" :title="candidate">{{ candidate }}</li>
     </ul>
     <footer class="act-task-acts">
-      <UiButton v-if="!paused" size="sm" icon="pause" :busy="props.busy" :disabled="props.task.phase === 'login'" data-testid="act-pause" @click="emit('control', 'pause')">暂停</UiButton>
+      <UiButton v-if="!paused" size="sm" icon="pause" :busy="props.busy" :disabled="props.task.phase === 'login' || props.task.phase === 'site'" data-testid="act-pause" @click="emit('control', 'pause')">暂停</UiButton>
       <UiButton v-else size="sm" icon="play" :busy="props.busy" data-testid="act-resume" @click="emit('control', 'resume')">继续</UiButton>
       <UiButton size="sm" variant="danger" icon="stop" :disabled="props.busy" data-testid="act-stop" @click="emit('control', 'stop')">停下</UiButton>
       <span class="ui-grow" />
@@ -94,7 +94,8 @@ const candidates = computed(() => (props.task.candidates ?? []).slice(0, 5).map(
   background: var(--accent);
 }
 .act-task.is-pending .act-task-dot,
-.act-task.is-login .act-task-dot {
+.act-task.is-login .act-task-dot,
+.act-task.is-site .act-task-dot {
   background: var(--warn);
 }
 .act-task.is-paused .act-task-dot,

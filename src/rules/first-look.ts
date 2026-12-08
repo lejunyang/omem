@@ -425,7 +425,9 @@ export async function deliverFirst(app: App, r: Run, input: FirstLookInput, mess
     const { requireInstance } = await import("../situations/instances.ts");
     const { requireSituation } = await import("../situations/settings.ts");
     const i = requireInstance(app, input.userId, input.situation.instanceId);
-    if (requireSituation(app, input.userId, i.contextId).knobs.reply === "shadow") {
+    // Shadow keeps the group out of it, not the owner: what only the owner can decide still goes to him
+    // (resolveDest sends an owner outcome to him alone), so nothing else has to step in for it (有人找你).
+    if (requireSituation(app, input.userId, i.contextId).knobs.reply === "shadow" && o.outcome !== "owner") {
       if (o.outcome !== "quiet") (await import("../situations/marks.ts")).recordSituationMark(app, i, "shadow", { content: o.text, evidence: o.evidence ?? "", source: "first-look" }, r.id);
       return { to: "none", why: ["影子档不发第一条"], messageId: null, interactionId: null, chatId: input.chat?.id ?? "", replyTo, at: now() };
     }

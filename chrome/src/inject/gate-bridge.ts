@@ -68,17 +68,22 @@ export function installGateBridge() {
   });
   document.addEventListener("omem:hook-ready", () => { push(); });
   document.addEventListener("omem:gate-unsupported", event => {
-    const reason = (event as CustomEvent).detail;
-    if (state.active && ["form", "beacon", "sync-xhr"].includes(reason)) void chrome.runtime.sendMessage({ type: "omem-bridge:unsupported", reason });
+    const detail = (event as CustomEvent).detail;
+    // 旧形状是原因字符串；beacon 带上目标地址时是 {reason,url} 的 JSON。都是页面可见的材料，只拣这两个字段。
+    let reason: unknown = detail; let url: string | undefined;
+    if (typeof detail === "string" && detail.startsWith("{") && detail.length < 4096) {
+      try { const v = JSON.parse(detail); reason = v.reason; if (typeof v.url === "string") url = v.url.slice(0, 2048); } catch { return; }
+    }
+    if (state.active && typeof reason === "string" && ["form", "beacon", "sync-xhr"].includes(reason)) void chrome.runtime.sendMessage({ type: "omem-bridge:unsupported", reason, ...(url && { url }) });
   });
   document.addEventListener(GATE_REQUEST, event => {
     const raw = (event as CustomEvent).detail;
     const request = parseGateRequest(raw);
     if (!request) return;
-    const respond = (ok: boolean, error?: string) => document.dispatchEvent(new CustomEvent(GATE_REPLY, { detail: JSON.stringify({ id: request.id, ok, error }) }));
+    const respond = (ok: boolean, error?: string, quiet = false) => document.dispatchEvent(new CustomEvent(GATE_REPLY, { detail: JSON.stringify({ id: request.id, ok, error, ...(quiet && { quiet }) }) }));
     if (!state.active || request.epoch !== state.epoch) { respond(false, "任务已结束，请求未发送"); return; }
     // URL 在扩展内保留用于关联原生网络，离开扩展前由后台遮盖；正文在隔离桥就移除密钥。
-    void chrome.runtime.sendMessage({ type: "omem-bridge:judge", raw: JSON.stringify({ ...request, body: redactBody(request.body), redactedBodyPaths: redactedBodyPaths(redactBody(request.body), request.body) }), completion: true }).then(response => respond(response?.ok === true, response?.error), error => respond(false, String(error)));
+    void chrome.runtime.sendMessage({ type: "omem-bridge:judge", raw: JSON.stringify({ ...request, body: redactBody(request.body), redactedBodyPaths: redactedBodyPaths(redactBody(request.body), request.body) }), completion: true }).then(response => respond(response?.ok === true, response?.error, response?.quiet === true), error => respond(false, String(error)));
   });
   function failure(error: unknown) {
     if (state.active) void chrome.runtime.sendMessage({ type: "omem-bridge:request-failed",
@@ -112,12 +117,13 @@ export function installGateBridge() {
     if (!state.active || (matchesAnyHost(state.sites, value.url) && !needsBridgeJudge(value.method, value.url, state.watch))) {
       submitGateForm(form, value, submitter, HTMLFormElement.prototype.submit); return;
     }
-    if (value.file || (value.target && value.target !== "_self")) {
+    // 带文件的表单照样等审批：文件留在输入框里，批准后原生提交；判定看到的是字段加文件摘要（名字、大小、类型）。
+    if (value.target && value.target !== "_self") {
       void chrome.runtime.sendMessage({ type: "omem-bridge:unsupported", reason: "form" });
-      throw new Error("需要开启 CDP 增强：文件或跨标签页表单无法安全等待审批");
+      throw new Error("需要开启 CDP 增强：提交到别的窗口的表单无法安全等待审批");
     }
     const { epoch, documentId, expiresAt } = state;
-    const raw = JSON.stringify({ id: requestId(), epoch, method: value.method, url: value.url, body: redactBody(value.fields.slice(0, 65536)), bodyTruncated: value.fields.length > 65536, contentType: value.contentType });
+    const raw = JSON.stringify({ id: requestId(), epoch, method: value.method, url: value.url, body: redactBody(value.fields.slice(0, 65536)), bodyTruncated: value.file || value.fields.length > 65536, contentType: value.contentType });
     const response = await chrome.runtime.sendMessage({ type: "omem-bridge:judge", raw });
     if (!response?.ok) throw new Error(response?.error ?? "请求未获批准");
     if (!state.active || state.epoch !== epoch || state.documentId !== documentId || Date.now() >= expiresAt || JSON.stringify(gateForm(form, submitter)) !== JSON.stringify(value)) throw new Error("审批期间表单或任务已变化，请重新提交");

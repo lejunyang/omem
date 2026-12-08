@@ -12,6 +12,7 @@ import { setKey } from "../src/core/ai-keys.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { setDecisionFetchForTests } from "../src/core/decision.ts";
 import { notify } from "../src/core/notify.ts";
+import { noteHandling as noteHandled } from "../src/core/handling.ts";
 import { OWNER } from "../src/core/users.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { queueMention } from "../src/channels/lark-mentions.ts";
@@ -211,6 +212,28 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     const done = await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id);
     expect(done.quiet).toBe(true);
     expect(decision.calls).toBe(calls);
+  }, 30000);
+
+  it("a 关注 or persistent follow that already told the owner or answered there: no triage, no second reminder; one still looking is waited for", async () => {
+    useDecision(true);
+    const calls = decision.calls;
+    const m = msg("@勒 回退残留要不要现在清退？", { thread_id: "omt_told" });
+    store([m]);
+    noteHandled(app, { event: m.message_id, actor: "watch", decision: "drafted", by: "ctx_demo", reason: "帮你回复给本人看了" });
+    const done = await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id);
+    expect(done.quiet).toBe(true);
+    expect(String(done.output.summary)).toContain("已经告诉你了");
+    expect(decision.calls).toBe(calls);
+    // A persistent follow of the chat claimed the next one and is still looking: this waits for it.
+    const n = msg("@勒 还有一个账号也占着", { thread_id: "omt_follow" });
+    store([n]);
+    run(app.db, "insert into situation_instances(id,context_id,user_id,item_id,conversation_id,space_id,title,status,started_at,window_until,current,chat_id) values('sit_demo','ctx_follow','owner','i_follow','c_follow','personal','值班','active',?,?,'','oc_team')", new Date().toISOString(), new Date(Date.now() + 86400_000).toISOString());
+    run(app.db, "insert into rule_handled(rule_id,key,at) values('situation:ctx_follow',?,?)", `lark:${n.message_id}`, new Date().toISOString());
+    const look = createRun(app, { kind: "first-look", title: "先看", lane: "c_follow", input: {}, notBefore: new Date(Date.now() + 86400_000).toISOString() });
+    const waiting = queueMention(app, group, [n], "ou_owner")!.id;
+    await vi.waitFor(() => expect(getRun(app, waiting).input.wait).toMatchObject({ kind: "follow", keys: [n.message_id] }), { timeout: 10000 });
+    cancelRun(app, look.id);
+    cancelRun(app, waiting);
   }, 30000);
 
   it("a message its sender recalled meanwhile: no triage, no reminder; of two, only the one still there is asked about", async () => {

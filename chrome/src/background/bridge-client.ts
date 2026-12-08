@@ -30,6 +30,13 @@ export interface BridgeClientDeps {
   changed(connected: boolean, error?: string): void;
 }
 
+/** 只有站点名单变多、其余通道属性都没变：这种变化不该停掉在跑的任务。 */
+function grewOnly(a: BridgeConfig, b: BridgeConfig): boolean {
+  return a.owner === b.owner && a.endpoint.base === b.endpoint.base && a.endpoint.token === b.endpoint.token &&
+    a.identity.id === b.identity.id && a.identity.name === b.identity.name && a.version === b.version &&
+    Boolean(a.allowTabs) === Boolean(b.allowTabs) && b.sites.length > a.sites.length && a.sites.every(s => b.sites.includes(s));
+}
+
 /** 一个通道只有一个 poll；取消先处理，任务独立运行，审批期间仍能接收取消。 */
 export function createBridgeClient(deps: BridgeClientDeps) {
   let config: BridgeConfig | null = null;
@@ -47,6 +54,15 @@ export function createBridgeClient(deps: BridgeClientDeps) {
   function configure(next: BridgeConfig | null, mode: CdpMode = "off") {
     next = next && (next.sites.length || next.allowTabs) ? { ...next, sites: [...new Set(next.sites)].sort() } : null;
     // storage 会因别的连接、显示名或默认空间变化而通知；只比较实际通道，不能用新建的 request 闭包判变化。
+    // 名单只增不减（本人在「名单外的站点」提问上点了“加进名单”，或在管理页加了一条）：重新登记，但不打断在跑的任务。
+    // 原地换 sites、不换代次，任务手里的 config 和正在等的判定都还有效；名单缩小、换连接、换身份仍按下面的整体重置。
+    if (cdpMode === mode && config && next && grewOnly(config, next)) {
+      config.sites = next.sites;
+      connected = false; nextAttempt = 0; failures = 0;
+      pollAbort?.abort();
+      publish();
+      return true;
+    }
     if (cdpMode === mode && (config === next || (config && next && config.owner === next.owner &&
       config.endpoint.base === next.endpoint.base && config.endpoint.token === next.endpoint.token &&
       config.identity.id === next.identity.id && config.identity.name === next.identity.name &&
@@ -55,15 +71,25 @@ export function createBridgeClient(deps: BridgeClientDeps) {
       JSON.stringify(config.sites) === JSON.stringify(next.sites)))) return false;
     epoch++;
     config = next;
-    // 名单清空或连接删除时 config 为空，能力开关仍决定正在领取任务的拒绝原因。
+    // CDP 开或关会换掉写请求的拦截方式（CDP 开着时多一道网络层的闸），进行中的任务按旧方式拿到的许可不能沿用，停下重派。
+    const toggled = cdpMode !== mode;
     cdpMode = mode;
     connected = false; nextAttempt = 0; failures = 0;
     pollAbort?.abort();
-    const reason = cdpMode === "on" ? new ActuatorError("cdp", "CDP 开着时助手的写请求判定未实现，任务拒绝执行")
+    const reason = toggled ? new ActuatorError("cdp", "CDP 开关变了，进行中的任务已停下：写请求的拦截方式跟着变，请重新派")
       : new Error("连接或站点名单已改变，任务已停止");
     for (const task of active.values()) task.abort.abort(reason);
     publish();
     return true;
+  }
+  /** 本人回答名单外站点的提问：放行（once / always，站点已由调用方加好）就继续，拒绝就让任务失败。 */
+  function answerSite(taskId: string, host: string, choice: "once" | "always" | "deny") {
+    const task = active.get(taskId);
+    if (!task) throw new Error("任务已经结束");
+    if (task.state.phase !== "site" || task.state.site?.host !== host) throw new Error("这个任务现在没有在等这个站点");
+    if (choice === "deny") task.abort.abort(new ActuatorError("site", `本人没有允许 ${host}`));
+    else { task.state.phase = "running"; task.state.site = undefined; task.state.message = undefined; for (const resume of task.waiters) resume(); }
+    void deps.journal.save().then(() => publish());
   }
   function control(taskId: string, action: "pause" | "resume" | "stop") {
     const task = active.get(taskId);
@@ -109,12 +135,10 @@ export function createBridgeClient(deps: BridgeClientDeps) {
     const timer = setTimeout(() => abort.abort(new Error("浏览器任务超时")), Math.max(0, packet.expiresAt - Date.now()));
     const update = async (patch: Partial<BridgeTaskState>) => { Object.assign(state, patch); await deps.journal.save(); publish(); };
     const checkpoint = async () => {
-      // CDP 能力闸先于代次检查；配置读取与 journal.add 交错时也必须给出真正的拒绝原因。
-      if (cdpMode === "on") throw new ActuatorError("cdp", "CDP 开着时助手的写请求判定未实现，任务拒绝执行");
       abort.signal.throwIfAborted();
       if (generation !== epoch) throw new Error("连接已切换");
       if (state.kind === "replay" && state.phase === "login") throw new ActuatorError("login", state.message ?? "页面要求登录，回放已停下");
-      if (state.phase === "paused" || state.phase === "login") await new Promise<void>((resolve, reject) => {
+      if (state.phase === "paused" || state.phase === "login" || state.phase === "site") await new Promise<void>((resolve, reject) => {
         // 页面可能并发发出多个待批请求；继续必须唤醒每个等待点，不能覆盖单个回调。
         const resume = () => { abort.signal.removeEventListener("abort", stop); running.waiters.delete(resume); resolve(); };
         const stop = () => { running.waiters.delete(resume); reject(abort.signal.reason); };
@@ -193,6 +217,6 @@ export function createBridgeClient(deps: BridgeClientDeps) {
     if (config !== c) return;
     await c.request(BRIDGE_PATH + "/presence", { body: { browser: c.identity.id, presence: value.present }, timeoutMs: 7000 });
   }
-  return { configure, control, tick, reportPresence, config: () => config, connected: () => connected,
+  return { configure, control, answerSite, tick, reportPresence, config: () => config, connected: () => connected,
     delay: () => Math.max(100, nextAttempt - Date.now()), active: () => active };
 }

@@ -2,7 +2,7 @@ import { sha256Prefix } from "./watch-sha256.ts";
 import { describe, expect, it } from "vitest";
 import { fingerprintWatchText, normalizeWatchText, WATCH_TEXT_MAX } from "./watch-text.ts";
 
-describe("盯住文字归一化", () => {
+describe("观察文字归一化", () => {
   it.each([
     ["通过\n\t   待核对", "通过 待核对"],
     ["通过 9:30 23:59:59 3:15pm 待核对", "通过 待核对"],

@@ -17,7 +17,7 @@ export const AGENT_CAPSULE_MESSAGE = "omem-act:capsule";
 
 interface BridgeLike {
   snapshot(): BridgeState;
-  client: { control(taskId: string, action: CapsuleAction): void };
+  client: { control(taskId: string, action: Exclude<CapsuleAction, "open-side">): void };
 }
 
 /** 任务状态 → 胶囊上画什么；做完、失败的不画。 */
@@ -25,7 +25,8 @@ export function capsuleViewFor(task: BridgeTaskState): (CapsuleView & { taskId: 
   const phase = task.phase === "queued" || task.phase === "running" ? "running" : task.phase === "done" || task.phase === "failed" ? null : task.phase;
   if (!phase) return null;
   const step = stepCounter(task as BridgeTaskView);
-  return { taskId: task.taskId, phase, ...(step && { step }), ...(phase === "login" && task.message && { reason: task.message }) };
+  return { taskId: task.taskId, phase, ...(step && { step }), ...(phase === "login" && task.message && { reason: task.message }),
+    ...(phase === "site" && task.site && { host: task.site.host }) };
 }
 
 export function createAgentCapsuleService(bridge: BridgeLike) {
@@ -100,7 +101,7 @@ export function createAgentCapsuleService(bridge: BridgeLike) {
       return undefined;
     }
     try {
-      bridge.client.control(task.taskId, action as CapsuleAction);
+      bridge.client.control(task.taskId, action as Exclude<CapsuleAction, "open-side">);
       reply({ ok: true });
     } catch (error) {
       reply({ ok: false, error: (error as Error).message });

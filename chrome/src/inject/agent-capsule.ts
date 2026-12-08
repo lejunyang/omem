@@ -11,7 +11,9 @@ if (!target.__omemAgentCapsule) {
     set(view) {
       renderCapsule(overlay, view, (action) => {
         if (!view) return;
-        void chrome.runtime.sendMessage({ type: "omem-act:capsule", taskId: view.taskId, action }).catch(() => undefined);
+        // 打开侧边栏走通用的 omem-side:open（本人刚点过，有用户手势）；暂停、继续、停下仍由后台核对标签页后转给通道。
+        if (action === "open-side") void chrome.runtime.sendMessage({ type: "omem-side:open", view: "act" }).catch(() => undefined);
+        else void chrome.runtime.sendMessage({ type: "omem-act:capsule", taskId: view.taskId, action }).catch(() => undefined);
       });
     }
   };

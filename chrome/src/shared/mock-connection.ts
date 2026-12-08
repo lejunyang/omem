@@ -22,7 +22,7 @@ export async function currentMockConnection() {
  */
 export const mockEventBus = new EventTarget();
 
-/** 订阅属于可见的扩展页面（侧边栏、DevTools 面板），「盯住」的处理结果也从这里转给后台。页面关闭自然断开；切换账号和断线重连时都重新核对列表。 */
+/** 订阅属于可见的扩展页面（侧边栏、DevTools 面板），「观察」的处理结果也从这里转给后台。页面关闭自然断开；切换账号和断线重连时都重新核对列表。 */
 export function watchMockChanges() {
   let controller: AbortController;
   const refresh = (event?: unknown) => chrome.runtime.sendMessage({ type: "omem-mock:invalidate", event }).catch(() => undefined);
@@ -36,7 +36,7 @@ export function watchMockChanges() {
         const { sync, server } = await currentMockConnection();
         if (!server || signal.aborted) return;
         const stream = await sync.subscribe(event => {
-          // 盯住的处理结果：交给「盯住」的后台重新对账（它按 lastResult.eventId 对上变化），不进 Mock 的刷新
+          // 观察的处理结果：交给「观察」的后台重新对账（它按 lastResult.eventId 对上变化），不进 Mock 的刷新
           if (event.type === "changed" && event.entity === "browser-watch") { void syncWatches(); return; }
           mockEventBus.dispatchEvent(new CustomEvent("event", { detail: event }));
           if (event.type === "changed") void refresh(event);

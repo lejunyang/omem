@@ -29,7 +29,7 @@ import { mayPropose } from "../items/choices.ts";
 const ref = z.string().regex(/^src:[\w-]+#L\d+(?:-L?\d+)?$/, "引用写成 src:<会议记录的材料id>#L起-L止");
 const entry = z.object({ what: z.string().trim().min(1).max(300), who: z.string().trim().max(60).optional(), refs: z.array(ref).min(1).max(6) });
 export const outcomesSchema = z.object({
-  item_id: z.string().describe("这场会关于的事项：任务里列的已确认关联的事项；只是像的也可以填，会先问本人"),
+  item_id: z.string().describe("这场会关于的事项：只能填任务里列的事项。已确认关联的直接记；“看起来相关”的会先问本人"),
   decisions: z.array(entry).max(20).optional().describe("会上定下来的：谁定的、定了什么"),
   todos: z.array(entry.extend({ due: z.string().date().optional().describe("这件待办自己的截止日期（YYYY-MM-DD）") })).max(20).optional().describe("待办：谁、做什么、什么时候之前"),
   open_questions: z.array(entry).max(20).optional().describe("提了但没定下来的问题"),
@@ -151,7 +151,11 @@ export function submitOutcomes(app: App, runId: string | null | undefined, space
   const all_ = [...(o.decisions ?? []), ...(o.todos ?? []), ...(o.open_questions ?? []), ...(o.deadline ? [o.deadline] : [])];
   if (!all_.length) throw new HttpError(400, "decisions、todos、open_questions、deadline 至少交一项");
   for (const e of all_) checkRefs(app, m, e.refs);
-  const link = meetingLinks(app, meetingId, userId).confirmed.find((c) => c.item.id === item.id);
+  const links = meetingLinks(app, meetingId, userId);
+  const link = links.confirmed.find((c) => c.item.id === item.id);
+  // Only the items the task listed: anything else is a guess the host has no ground for, and asking the owner about it is noise.
+  if (!link && !links.candidates.some((c) => c.item.id === item.id))
+    throw new HttpError(400, `「${item.title}」不在任务列出的事项里：这场会和它的关系没有依据，不交。只交已确认关联的，或列为“看起来相关”的`);
   if (link) {
     const w = writeOutcomes(app, m, item, o, runId);
     return `已记到「${item.title}」（${link.why}）：新记 ${w.created} 条，补进已有的 ${w.updated} 条${w.deadline ? `；${w.deadline}` : ""}。`;

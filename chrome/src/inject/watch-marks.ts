@@ -1,4 +1,4 @@
-// 页面上盯住的标记（设计稿 overlay-agent 里被盯的那一块）：每个盯在这一页上的任务，一个虚线框加一个小胶囊（标签 + 状态点）。
+// 页面上观察的标记（设计稿 overlay-agent 里被观察的那一块）：每个观察这一页的任务，一个虚线框加一个小胶囊（标签 + 状态点）。
 // 后台（background/watch-marks.ts）在侧边栏开着时（或管理页打开了“侧边栏关着也显示”）把这一页的任务交过来，侧边栏关了就清掉。
 // ISOLATED world 的内容脚本，用 overlay-kit 画：宿主是 omem-watch-marks，截图时一律藏（data-capture="hide"，选择、录制、诊断的截图都不带），
 // 录制和「选择」按宿主的 omem- 前缀认出来，点在上面的不记、不选。点胶囊在侧边栏里定位到那一条。
@@ -48,7 +48,7 @@ function createMarks(): WatchMarksApi {
       if (drawn.has(mark.id)) continue;
       const element = locateWatchElement(document, mark.locator);
       if (!element) continue;
-      const handle = markRegion(overlay, element, `盯住 · ${mark.label}`, {
+      const handle = markRegion(overlay, element, `观察 · ${mark.label}`, {
         icon: "watch",
         dot: () => mark.dot,
         title: `${mark.title} · 在侧边栏里看`,

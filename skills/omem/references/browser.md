@@ -8,7 +8,7 @@
 | --- | --- |
 | `browser_tabs` | 可给 `browserId`，省略时沿用本轮当前浏览器；本轮也没有时列全部在线浏览器。列出浏览器的名字、在场状态、站点名单，以及名单内标签页的 `tabId, title, url, active`。 |
 | `browser_read` | `browserId?, tabId?, url?, start?, limit?, selectors?, screenshot?`。用 `nextStart` 作为下一页的 `start`，直到结果没有 `nextStart`。每页最多返回 `limit` 个 UTF-16 单位和 200,000 个 UTF-8 字节。若 `limit: 1` 读到占两个单位的字符，用同一 `start` 和 `limit: 2` 重读。selectors 是字段名到 CSS 选择器的映射。截图随结果作为图像返回。 |
-| `browser_act` | 目标同上，`steps` 依次写 `id, description, action`。定位用 `locator: {role,name,text,css}`，输入用 `value`。从结果的 `steps, stoppedAt, reason, candidates` 看做到哪一步。出现登录或验证码时交给本人。 |
+| `browser_act` | 目标同上，`steps` 依次写 `id, description?, action`。定位用 `locator: {role?,name?,text?,css?}` 或 `point: {x,y}`，输入用 `value`。从结果的 `steps, stoppedAt, reason, candidates` 看做到哪一步。出现登录或验证码时交给本人。 |
 | `browser_fetch` | `url` 可选定站点；`path` 以 / 开头，可加 `method, query, body, headers`。只请求同源地址，头只支持小写的 accept、content-type、if-match、if-none-match。 |
 | `browser_wait` | 用挂起时返回的 `taskId` 在本轮领取最终结果。每次最多等 15 秒，提示还在等待时用同一 taskId 继续等。 |
 | `browser_replay` | `{skill, inputs:{输入名:值}, tab?, from?, browser?}`。回放技能的 `browser/steps.json`。`tab` 是标签页编号，`browser` 是浏览器编号；省略时沿用提问页。`from` 是步骤 id，包含该步。 |
@@ -18,7 +18,39 @@
 | `browser_tabs_overview` | `browser?`。本人全部标签页的紧凑清单（不限站点名单），每个一行：编号、标题、站点、地址、固定 / 出声 / 当前、分组、多久没看、和哪个重复。要本人在扩展里打开“允许助手查看全部标签页”。 |
 | `browser_tabs_propose` | `browser?, plan:{groups:[{title,color?,tabIds}], close:[{tabId,reason}], stash:[{name,tabIds,reason?}], note?}`。把整理方案交到扩展侧边栏，由本人确认应用；返回本人的处理和数量，或 `pending`（方案还在侧边栏）。 |
 
-步骤支持 navigate、open_tab、close_tab、click、fill、press_key、select_option、wait_for、extract。动作可带 tab、timeoutMs、extract，以及 `expect`（地址正则、元素出现、请求返回状态）。
+步骤可带 `tab`、`timeoutMs` 和 `expect`（地址正则、元素出现、请求返回状态）。`locator` 至少给一个定位字段；同一步只能选 `locator` 或 `point`。坐标是当前可视区的 CSS 像素，x、y 为非负有限数值，适合对照刚读到的可视区截图操作。
+
+| 动作 | 参数 |
+| --- | --- |
+| `navigate`、`open_tab`、`close_tab` | 导航地址放 `value`；open_tab 可省略地址。 |
+| `click`、`hover`、`double_click`、`right_click` | 必须给 `locator` 或 `point`，分别执行点击、悬停、双击和右键。 |
+| `fill`、`select_option`、`wait_for` | 用 `locator` 定位；填写和选择的内容放 `value`。 |
+| `press_key`、`extract` | 按键用 `value`，可带 `locator`；提取用 `extract:{字段名:CSS选择器}`。 |
+| `scroll` | `value` 为 `up`、`down`、`top`、`bottom`，或 `"x,y"` 像素位移（可为负数，如 `"0,480"`）。可给 `locator` 或 `point` 指定滚动位置，均省略时滚动页面。 |
+| `drag` | 起点用 `locator` 或 `point`；`to` 必填，只选 `{locator}`、`{point:{x,y}}`、`{offset:{x,y}}` 中一种。offset 是相对起点的像素位移，可为负数。`mode` 可选 `auto`、`pointer`、`html5`。 |
+| `upload` | `files` 必填，1–10 项，每项 `{ref,name?}`；ref 是文件引用，长度 1–500 字符，name 可指定上传文件名。可给 `locator` 或 `point` 定位文件输入框，均省略时使用本任务最近一次的文件选择框。 |
+
+- **等待定位**：定位类步骤遇到 missing（尚未出现）或 disabled（不可操作），会在 `timeoutMs`（默认 15 秒）内每约 200 毫秒重新定位；ambiguous（多个匹配）立即停止并交回候选。
+- **文件选择框**：click 等步骤返回 `fileChooser: {id,multiple,accept}` 时，页面想打开文件选择框。下一步用不带 `locator` / `point` 的 `upload`，通过 `files` 把文件交给本任务最近一次的选择框。
+- **框架候选**：来自子框架的候选带 `frame`，值为遮盖后的框架地址；主框架候选省略此字段。
+
+`point` 只用于点击、悬停、双击、右键、滚动、拖拽和上传。`to`、`mode` 只用于拖拽，`files` 只用于上传。上传引用沿用本轮已有文件引用；不要把文件正文放入步骤。
+
+```json
+{"steps":[
+  {"id":"menu","action":"hover","locator":{"text":"更多操作"}},
+  {"id":"move","action":"drag","point":{"x":120,"y":180},"to":{"offset":{"x":0,"y":240}},"mode":"pointer"},
+  {"id":"scroll","action":"scroll","value":"down"},
+  {"id":"attach","action":"upload","locator":{"css":"input[type=file]"},"files":[{"ref":"<本轮文件引用>","name":"示例.csv"}]}
+]}
+```
+
+录制草稿中的 `input` 仍转换为 `fill`，单选下拉框（`select-one`）转换为 `select_option`；受保护输入只保留输入名引用。
+
+- **名单外的站点**：步骤要打开名单外的站点（导航、开新页、点了去别的站点的链接）时，扩展先在侧边栏问本人“只这一次 / 加进名单 / 不允许”，任务挂着等；等的时间不算单步时限。本人拒绝或任务到期，结果的 `reason` 是 `site`（回放归一化后是 `page_error`），错误写“本人没有允许 〈主机〉”或“等本人允许 〈主机〉 超时”。不要换别的办法绕开这个站点，告诉本人需要它。
+- **CDP 开着时**：顶层页面里的点击、双击、右键、悬停、拖拽、填写和常用按键由浏览器发真实输入（isTrusted），只认真人点击的按钮也能点；iframe 里仍是模拟事件。本人中途开关 CDP 会让进行中的任务停下，重新发起即可。
+- **上传的文件从哪来**：上传步骤的 `files[].ref` 写这次运行看得到的文件（和 `lark_send_file` 的 path 同一个口径：本轮 /tmp、工作区、`$OMEM_ARTIFACTS`、`/api/files/` 下能读的）。单个和一次合计都最多 20 MB，超了在派任务前就报错。页面拿到文件后发的上传请求照常经写请求判定，判定和待批准卡片看到的是文件名、大小和类型，不是内容。
+- **被挡下但没停的请求**：页面自己往名单外发的写请求（统计、监控上报）和 beacon 不发出，任务照常往下走，结果里的 `blocked: [{method,url,type,reason}]` 列出它们（地址已遮盖）。后面的预期没满足而 `blocked` 里有相关的请求时，多半是这一步要靠那个站点，告诉本人。名单外的脚本、样式、图片和读请求照常加载，不受影响。
 
 ## 登录态
 
