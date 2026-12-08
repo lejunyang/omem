@@ -3,6 +3,10 @@ import { translate, tokenize, RULES } from "../src/core/sql-dialect/index.ts";
 const tables = [{ name: "things", columns: ["id", "label", "count"], primaryKey: ["id"], uniqueKeys: [], rowid: "rowid", columnTypes: { id: "bigint", count: "bigint", label: "text" } }];
 const examples: Record<string, string> = {
   'cast-integer': 'select cast(label as integer) n from things',
+  "boolean-context": "select id from things where json_extract(label,'$.on') and count>0",
+  "compound-boolean": "select label='a' f from things union all select 0 from things",
+  "aggregate-numeric": "select avg(n) from (select json_extract(label,'$.n') n from things)",
+  "round-digits": "select round(count, 1) from things",
   'recursive-terms': 'with recursive t(id) as (select 1 union select 2 union select r.id from t cross join things r on r.id=t.id) select id from t',
   'update-ignore': 'update or ignore things set label=? where label=?',
   "output-star": "select * from things", "output-expression": "select count(*) from things", "output-alias": "select id runId from things",
@@ -38,6 +42,10 @@ const examples: Record<string, string> = {
 };
 const expectedSql: Record<string, string> = {
   'cast-integer': 'select cast(label as bigint) "n" from things',
+  "boolean-context": "select id from things where omem_compat.truth(omem_compat.json_extract(label,'$.on')) and count>0",
+  "compound-boolean": "select (label='a')::integer \"f\" from things union all select 0 as \"0\" from things",
+  "aggregate-numeric": "select (avg(omem_compat.num(n)))::double precision as \"avg(n)\" from (select omem_compat.json_extract(label,'$.n') \"n\" from things) as \"__omem_shape_66\"",
+  "round-digits": "select (round((omem_compat.num(count))::numeric, 1))::double precision as \"round(count, 1)\" from things",
   'recursive-terms': 'with recursive t("id") as ((select 1 as "1"  union  select 2 as "2" ) union  select r.id from t  join things r on r.id=t.id) select id from t',
   'update-ignore': 'update things set label=$1 where label=$2',
   "output-star": 'select "things"."id", "things"."label", "things"."count" from things',
