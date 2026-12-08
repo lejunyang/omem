@@ -147,9 +147,15 @@ BEGIN、查询、COMMIT、ROLLBACK 使用同一连接。COMMIT 如果回答 ROLL
 
 `immediate` 暂对应普通 BEGIN。它与 SQLite 的全库写锁不等价：外部写者的不变量仍须原子 SQL、合适隔离级别或有针对性的行锁。事务内语句错误进入 failed 状态，宿主不自动加保存点；调用者可明确选择 SAVEPOINT、ROLLBACK TO、RELEASE，或整体回滚。
 
-有 rowid 元数据的 INSERT 自动补 RETURNING，尾部两列用于插入行号和真正插入标记，应用结果与 columns 都隐藏它们。影响行数来自 command/rowCount。默认使用 PG 16 的 xmax 标记区分 UPSERT 插入/更新；忽略、更新、删除保留连接历史，真正插入才更新最后插入值。多行普通 INSERT 取返回的最后一个插入行号。
+有 rowid 元数据的 INSERT 自动补 RETURNING，尾部两列用于插入行号和真正插入标记，应用结果与 columns 都隐藏它们。影响行数来自 command/rowCount。默认使用 PG 16 的 xmax 标记区分 UPSERT 插入/更新；忽略、更新、删除保留连接历史，真正插入才更新最后插入值。多行 INSERT 和 INSERT…SELECT 取返回的最后一个插入行号，SELECT 没出行时历史不变。两条连接并发 UPSERT 同一键时 xmax 判分支的结果已在真实 PG 上验过（前一条提交走更新、回滚走插入）。
 
-`MetadataProvider` 返回 `StatementMetadata`：可替换 SQL（保持参数槽）、rowid 表达式、插入标记和逐列输出契约。这里是写语义分支的对齐口；自动分配暂用基线 identity，不额外查询任意序列。REPLACE 暂沿用翻译层的 DO UPDATE，删除再插入的默认值、级联和行号由写契约分支收敛。大批 INSERT 的迭代行号、exec 脚本中的连接历史也在接入前一起核对。
+| 写入 | 驱动做的事（2026-12-09） |
+| --- | --- |
+| 显式写了 rowid 列的 INSERT / UPSERT / REPLACE / INSERT…SELECT | 隐藏 RETURNING 的行号经 `omem_compat.advance_identity`：小差距用 `nextval` 追上，大跳在咨询锁下 `setval`，下一次默认分配一定大于已写的行号（写契约二） |
+| REPLACE | 翻译层按 `columns.json` 的唯一键、`triggers`、`referencedBy` 选 DO UPDATE（换新行号）或单条“删冲突行再插入”；INSERT 后的 `/* omem:replace */` 让两个分支都算插入 |
+| `exec` 脚本 | `scriptWithHistory` 把顶层 INSERT 改写成只回“最后插入行号”一行的查询；传输层 `script` 只带回这些行，`exec` 按顺序更新连接历史 |
+
+`MetadataProvider` 返回 `StatementMetadata`：可替换 SQL（保持参数槽）、rowid 表达式、插入标记和逐列输出契约。`advance_identity` 在 `compat.sql` 里，已有的库要重装兼容函数（`checkPostgres` 会把它列为缺的函数）。逐表判定、并发说明、代价和缺口见 [外部服务](external-services.md) 的写契约一、二；用例在 `test/sql-pg-write-contracts.test.ts`，SQLite 与临时 PG 两边逐项比较。
 
 ## 插件与剩余边界
 

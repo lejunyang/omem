@@ -112,9 +112,9 @@ describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
   });
   it("preserves lastInsertRowid for conflict update/ignore and hides internal RETURNING columns", () => {
     const sql = "insert into driver_values(id,text_value) values(?,?) on conflict(id) do update set text_value=excluded.text_value returning id,text_value";
-    const inserted = driver.stmt(sql).all(100, "new"); expect(inserted).toEqual([{ id: 100, text_value: "new" }]);
-    expect(driver.run(sql, 1, "changed").lastInsertRowid).toBe(100);
-    expect(driver.run("insert or ignore into driver_values(id) values(?)", 1)).toEqual({ changes: 0, lastInsertRowid: 100 });
+    const inserted = driver.stmt(sql).all(1000, "new"); expect(inserted).toEqual([{ id: 1000, text_value: "new" }]);
+    expect(driver.run(sql, 1, "changed").lastInsertRowid).toBe(1000);
+    expect(driver.run("insert or ignore into driver_values(id) values(?)", 1)).toEqual({ changes: 0, lastInsertRowid: 1000 });
   });
   it("returns columns for a zero-row SELECT and does not execute INSERT in describe", () => {
     expect(driver.stmt("select id,text_value from driver_values where 1=0").columns().map(c => c.name)).toEqual(["id", "text_value"]);
