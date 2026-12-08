@@ -10,7 +10,8 @@ import { purgeSource } from "../src/sources/store.ts";
 import { openHome, pgMode } from "./helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "./db-backends.ts";
 
-it("upgrades existing libraries so purging a source uses indexed lookups and preserves other sources", () => {
+// Builds a library one migration behind by running every SQLite migration: over 20 seconds on a slow machine.
+it("upgrades existing libraries so purging a source uses indexed lookups and preserves other sources", { timeout: 120_000 }, () => {
   const home = mkdtempSync(join(tmpdir(), "omem-purge-index-"));
   // SQLite: a library one migration behind. PostgreSQL has no upgrade path of its own (the baseline is
   // installed whole), so there the same checks run against the baseline.

@@ -9,7 +9,8 @@ import { writePage } from "../src/wiki/store.ts";
 import { pgMode, testApp } from "./helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "./db-backends.ts";
 
-it("preserves the backlinks index without reading links in scoped or unscoped backfill queries", () => {
+// Builds a library one migration behind by running every SQLite migration: over 20 seconds on a slow machine.
+it("preserves the backlinks index without reading links in scoped or unscoped backfill queries", { timeout: 120_000 }, () => {
   const home = mkdtempSync(join(tmpdir(), "omem-backlinks-index-"));
   const path = join(home, "omem.db");
   // Stop at this migration's predecessor even after later migrations are appended.
