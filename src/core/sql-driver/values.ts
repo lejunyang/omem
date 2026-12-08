@@ -9,8 +9,18 @@ export function safeInteger(value: number | bigint | string): number {
   if (n > Number.MAX_SAFE_INTEGER || n < Number.MIN_SAFE_INTEGER || typeof n === "number" && !Number.isSafeInteger(n)) throw new SqlDriverError("range");
   return Number(n);
 }
-/** Decimal precision is explicit; arbitrary NUMERIC defaults to text. */
-export type OutputContract = "default" | "decimal-number" | "json-scalar";
+/**
+ * SQLite has no exact decimals: a value is INTEGER or REAL. NUMERIC (PostgreSQL's sum/avg of integers, numeric
+ * literals, json_numeric) therefore reads as a number by default: integral values within the safe range as integers,
+ * larger ones are refused like int8, others as the nearest double. `exact-numeric` keeps the decimal text;
+ * `decimal-number` refuses values a double cannot hold exactly.
+ */
+export type OutputContract = "default" | "exact-numeric" | "decimal-number" | "json-scalar";
+function sqliteNumber(text: string): number {
+  if (/^-?\d+$/.test(text)) return safeInteger(text);
+  // PostgreSQL spells non-finite numerics NaN / Infinity / -Infinity, which Number() reads as well.
+  return Number(text);
+}
 export function outputValue(value: WireValue, column: Column, contract: OutputContract = "default"): null | string | number | Uint8Array<ArrayBuffer> {
   if (value === null) return null;
   if (contract === "json-scalar") {
@@ -38,6 +48,7 @@ export function outputValue(value: WireValue, column: Column, contract: OutputCo
     if (!Number.isFinite(number) || canonical(text) !== canonical(String(number))) throw new SqlDriverError("range");
     return number;
   }
+  if (column.oid === 1700 && contract !== "exact-numeric") return sqliteNumber(value as string);
   return value as null | string | number;
 }
 export function reorderParameters(mapping: Parameter[], params: SqlParams): WireValue[] {

@@ -99,6 +99,15 @@ language sql immutable strict as $$
     when 'boolean' then case when value='true'::jsonb then 1 else 0 end else null end
   from (select doc::jsonb #> omem_compat.json_path(path) value) v
 $$;
+-- SQLite's JSON functions return minified text; jsonb's text form puts a space
+-- after every ',' and ':'. In jsonb output those separators are the only
+-- whitespace outside strings, and strings escape every '"', so splitting into
+-- string and non-string runs is exact. Member order stays jsonb's.
+create function omem_compat.json_minify(value jsonb) returns text
+language sql immutable strict as $$
+  select coalesce(string_agg(case when m[1] is not null then m[1] else replace(replace(m[2], ', ', ','), ': ', ':') end, '' order by n), '')
+  from regexp_matches(value::text, '("(?:[^"\\]|\\.)*")|([^"]+)', 'g') with ordinality r(m, n)
+$$;
 create function omem_compat.json_value(doc text, path text) returns jsonb
 language sql immutable strict as $$
  select case jsonb_typeof(value) when 'boolean' then to_jsonb(case when value='true'::jsonb then 1 else 0 end) else value end
