@@ -108,3 +108,30 @@ OMEM_TEST_DATABASE=postgres OMEM_SQL_DRIVER_DIR=<驱动目录> OMEM_PG_BIN=<cond
 | PostgreSQL 重跑改过的 21 个文件 | 3 失败 / 189 过 / 68 跳过 |
 | SQLite 跑改过的 21 个文件加 `archive`、`tool-help`、`permissions`、`config-merge`、`esm`、`sql-inventory`、`sql-pg-check` | 28 个文件：341 过、12 跳过、0 失败（`db-entry-postgres` 等真实 PG 用例用自己起的集群） |
 | `npm run typecheck`、`node scripts/sql-inventory.ts --check` | 通过 |
+
+## 7. 第二轮：按类修了四批
+
+第 5 节的 1–5 条并行做完、合在一起（1 和 3 合成一批）。改了什么见变更记录“只在 PostgreSQL 上失败的测试，按类修了四批”。各批只跑自己那一类涉及的文件：
+
+| 批 | 范围 | 文件 | PostgreSQL 失败 改前 → 改后 |
+| --- | --- | --- | --- |
+| 翻译层与 compat | G、H（除 `total_changes`）、N、Q | 18 | 65 → 14 |
+| 驱动值形状和迭代中再查询 | F、M，顺带 R 里约 25 条 | 27 | 77 → 23 |
+| 测试写法 | C、D、E、L，加上测试自己建的目录 | 45 | 87 → 36 |
+| 产品代码 | I、J、`total_changes`（测试改成数写入行数） | 6 | 只剩别的类 |
+
+Q 类的真实原因和第 3 节写的不同：带偏移的时间本来换算对了，错在 to_char 把格式里 `DDTHH24` 的 `TH` 当成序数后缀。K 类和 `preview` 的 NUL 都是测试自己写进去的：前者改成写毫秒数，后者 NUL 就是被测的东西，那一段标 `sqliteOnly`。
+
+### 这一轮查出来、还没处理的
+
+| 问题 | 在哪 | 影响 |
+| --- | --- | --- |
+| 约 72 个文件用 `boot(mkdtemp 目录)` 启动，PostgreSQL 模式下仍是 SQLite | 测试 | 第一次全量没覆盖到它们；改法是一行 `testHome(...)`，会暴露一批新失败，单独排一轮 |
+| `explain` 后面跟递归 CTE 时翻译层不改写，PostgreSQL 报 0A000 | `sql-dialect/recursive.ts` | 只影响查计划的测试 |
+| `instr(json(actions), '"fullAccess":true')` 这类在 JSON 文本里找片段的写法，PostgreSQL 的 jsonb 文本格式不同 | `own-run` 的完全访问规则清单 | 驱动那批加了 `json_minify` 之后可能已好，待第二次全量确认 |
+| PostgreSQL 基线缺外键：`long_tasks` 的 `thread_id`、`item_id`、`space_id` | `schema/postgres/baseline.sql` 生成器 | 删除时不级联或不拦，和 SQLite 不同 |
+| `progress_runs_item` 的索引表达式是 `omem_compat.json_extract(input,'$.itemId')`，查询却翻译成 `json_scalar(input::jsonb #> '{itemId}')` | 基线生成与翻译层 | 这类 JSON 表达式索引在 PostgreSQL 上可能永远用不到，没单独验证 |
+| `json_compare` 只补了文本版，右值是 double precision 列时仍找不到函数 | compat | 这一轮用例没碰到 |
+| 翻译层的别名不分作用域（CTE 的 `t` 和别处的表 `t` 混在一起） | `sql-dialect` | 这一轮靠 `json_compare` 按实际类型选版本兜住 |
+| `sql-pg-semantic-cases` 的 `json('…')` 投影：jsonb 会重排对象键 | 驱动 | 写进“值与错误”的缺口 |
+| 排序差异：NULL 在 `desc` 里 PostgreSQL 排前面（`memory-recall-scope`、`sql-dynamic-coverage`），同分时的先后（`attention`、`quality-audit`） | R 类 | 待第二次全量统计 |
