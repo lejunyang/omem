@@ -7,7 +7,7 @@ import { waitCondition } from "./wait-condition.ts";
 
 const html = `<!doctype html><meta charset="utf-8"><h1>执行器示例</h1>
 <button id="disabled" disabled onclick="document.querySelector('#clicked').textContent='enabled'">暂不可用</button><div id="open"></div><div id="closed"></div><output id="clicked"></output>
-<iframe src="https://shop.example.test/frame"></iframe><iframe src="https://frame.example.test/frame"></iframe>
+<iframe src="https://shop.example.test/start"></iframe><iframe src="https://frame.example.test/frame"></iframe>
 <button id="hover">悬停菜单</button><button id="menu" hidden>菜单项</button><button id="down">按下菜单</button><p id="down-result" hidden>已展开</p>
 <button id="double">双击</button><button id="right">右键</button><input id="check" type="checkbox">
 <div id="pointer-source" style="display:inline-block;width:60px;height:60px;background:gray">指针起点</div><div id="pointer-end" style="display:inline-block;width:60px;height:60px;background:gray">指针终点</div><output id="pointer-result"></output>
@@ -37,7 +37,7 @@ const runActuatorReach: BrowserCommand<[], void> = async ctx => {
   const ext = await context.newPage(); const page = await context.newPage();
   await context.route("https://shop.example.test/**", route => route.fulfill({ contentType: "text/html",
     ...(route.request().url().endsWith("/denied") && { headers: { "X-Frame-Options": "DENY" } }),
-    body: route.request().url().endsWith("/frame") ? frameHtml : html }));
+    body: /\/(frame|start)$/.test(route.request().url()) ? frameHtml : html }));
   await context.route("https://frame.example.test/**", route => route.fulfill({ contentType: "text/html", body: frameHtml }));
   try {
     await ext.goto(`chrome-extension://${new URL(worker.url()).host}/test-page.html`);
@@ -46,6 +46,10 @@ const runActuatorReach: BrowserCommand<[], void> = async ctx => {
       "omem.connection.active": "actuator-test", "omem.assistant.sites": ["shop.example.test", "frame.example.test"], "omem.cdpMode": "off"
     }), fixture.origin);
     await page.goto("https://shop.example.test/page");
+    const sameFrame = page.frames().find(f => f.url() === "https://shop.example.test/start")!;
+    await sameFrame.evaluate(() => history.replaceState({}, "", "/frame"));
+    assert.equal(await page.locator("iframe").first().getAttribute("src"), "https://shop.example.test/start");
+    assert.equal(sameFrame.url(), "https://shop.example.test/frame");
     await waitCondition(() => fixture.hellos.length > 0);
     const tabId = await ext.evaluate(async () => (await chrome.tabs.query({})).find(t => t.url === "https://shop.example.test/page")!.id!);
     const act = async (steps: ActuatorStep[]) => {
@@ -72,7 +76,7 @@ const runActuatorReach: BrowserCommand<[], void> = async ctx => {
     await act([{ id: "closed-point", action: "click", point: closedPoint }]);
     assert.equal(await page.locator("#clicked").textContent(), "closed");
     const ambiguous = await fixture.waitResult(fixture.task("act", tabId, { origin: "https://shop.example.test", steps: [{ id: "many", action: "fill", locator: { name: "框架输入" }, value: "wrong" }] }));
-    assert.equal(ambiguous.result?.reason, "ambiguous");
+    assert.equal(ambiguous.result?.reason, "ambiguous", JSON.stringify(ambiguous));
     assert.equal((ambiguous.result?.candidates as { frame: string }[]).length, 2);
     // 同源和跨域使用不同名字，从真实任务入口进入各自的文档执行器。
     await page.frames()[1]!.locator("input").evaluate(el => el.setAttribute("aria-label", "同源输入"));
