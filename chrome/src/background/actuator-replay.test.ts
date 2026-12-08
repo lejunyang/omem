@@ -97,10 +97,33 @@ test.each(["拒绝", "任务到期"])("等待审批超过单步超时后%s仍停
   clearTimeout(timer);
 });
 test.each(["missing", "ambiguous", "page"])("执行器 %s 失败时交回当前步骤，动作没有成功", async reason => {
+  control.state.steps[0]!.timeoutMs = 200;
   invoke.mockImplementation(async (_tab, command) => command.kind === "step" ? { ok: false, reason, error: "页面失败",
     candidates: reason === "ambiguous" ? [{ role: "button", name: "保存", text: "保存", css: "#save" }] : undefined } : { ok: true });
   const output = await createActuatorService(gate).execute(task, control);
-  expect(output).toMatchObject({ ok: false, result: { reason: reason === "page" ? "page_error" : reason, stoppedAt: "save", steps: [{ id: "save", ok: false, actionDone: false }] } });
+  expect(output).toMatchObject({ ok: false, result: { reason: reason === "page" ? "page_error" : reason === "missing" ? "timeout" : reason, stoppedAt: "save", steps: [{ id: "save", ok: false, actionDone: false }] } });
+});
+
+test.each(["missing", "disabled"])("%s 后每次经过任务检查点，元素可操作后只点击一次", async reason => {
+  vi.useFakeTimers();
+  let attempts = 0;
+  control.checkpoint = vi.fn(async () => {});
+  invoke.mockImplementation(async (_tab, command) => command.kind === "step" && command.step.action === "click" && ++attempts < 4
+    ? { ok: false, reason } : { ok: true });
+  const output = createActuatorService(gate).execute(task, control);
+  await vi.advanceTimersByTimeAsync(600);
+  expect(await output).toMatchObject({ ok: true });
+  expect(attempts).toBe(4);
+  expect(control.checkpoint).toHaveBeenCalled();
+  expect(vi.mocked(gate.prepare).mock.calls.length).toBeGreaterThanOrEqual(attempts);
+});
+test.each(["missing", "disabled"])("%s 超时说明等待原因，不执行后一步", async reason => {
+  vi.useFakeTimers(); control.state.steps[0]!.timeoutMs = 500;
+  invoke.mockImplementation(async (_tab, command) => command.kind === "step" ? { ok: false, reason } : { ok: true });
+  const output = createActuatorService(gate).execute(task, control);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(await output).toMatchObject({ ok: false, error: reason === "disabled" ? "等了 0.5 秒，元素一直不可操作" : "等了 0.5 秒，元素还没出现" });
+  expect(invoke.mock.calls.some(([, c]) => c.kind === "step" && c.step.id === "read")).toBe(false);
 });
 test("登录框停下并解除任务范围，交现场，不等待继续或重试点击", async () => {
   invoke.mockResolvedValue({ ok: false, reason: "login", login: { reason: "页面要求登录", css: "#password" } });
