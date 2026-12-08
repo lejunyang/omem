@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：跨标签页任务结束时恢复各页的文件选择框
+
+`chrome/src/background/actuator-service.ts` 在实际页面步骤调用前，把标签页记进任务的 `watchedTabs`。任务正常结束、失败或取消时，finally 逐个发送 clear，恢复之前切走页面上的 click / showPicker。重复进入同页只登记一次；已关闭或离开站点名单的页面沿用原注入边界跳过，单页清理失败不影响其余页。
+
+service / replay 定向测试覆盖切页、注入失败、取消、清理失败与名单边界。`chrome/e2e/actuator-upload.e2e.test.ts` 经假服务派任务给真实扩展，在实际 Chromium 页面核对包装恢复和用户点击后的原生文件选择框。检查命令与回执见 `chrome/docs/changes/bridge/validation.md` 的 T17 章节。
+
 ## 2026-12-09：沙箱 iframe 不再阻止普通步骤和选择框续传
 
 sandbox 禁用页面脚本时，MAIN world 的 null 回包视为没有选择框，隔离执行器仍能填写和按 locator 上传。无定位上传扫描跳过失败帧，其他文档捕获的选择框继续可用；真正需要 MAIN world 交文件时说明脚本被禁用。
