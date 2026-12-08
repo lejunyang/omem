@@ -6,13 +6,26 @@ import { paginateBrowserText, redactPageText } from "../shared/bridge-results.ts
 import { chooserCommand, startChooser } from "./actuator-chooser.ts";
 
 type PageTab = chrome.tabs.Tab & { id: number; url: string };
-interface FrameDocument { parentFrameId?: number; frameId: number; documentId: string; url: string }
+interface FrameDocument { parentFrameId?: number; frameId: number; documentId: string; url: string; scopeUrl: string }
+const inheritedUrl = (url: string) => /^about:(blank|srcdoc)(?:[?#]|$)/.test(url);
+/** 空白和 srcdoc 文档按浏览器枚举的父链继承站点范围，不采信页面提供的父地址。 */
+function frameScope(frameId: number, byId: Map<number, { parentFrameId: number; url: string }>, sites: string[]): string | undefined {
+  for (let depth = 0; depth < 20; depth++) {
+    const frame = byId.get(frameId);
+    if (!frame) return;
+    if (matchesAnyHost(sites, frame.url)) return frame.url;
+    if (!inheritedUrl(frame.url)) return;
+    frameId = frame.parentFrameId;
+  }
+}
 /** 先按浏览器给的地址过滤，再注入。名单外框架不执行任何脚本。 */
 async function frameDocuments(tab: PageTab, sites: string[]): Promise<{ frames: FrameDocument[]; outside: string[]; skipped: string[] }> {
   const listed = await chrome.webNavigation.getAllFrames({ tabId: tab.id });
+  const byId = new Map((listed ?? []).map(frame => [frame.frameId, frame]));
   const frames: FrameDocument[] = []; const outside = new Set<string>(); const skipped: string[] = [];
   for (const frame of listed ?? []) {
-    if (!matchesAnyHost(sites, frame.url)) {
+    const scopeUrl = frameScope(frame.frameId, byId, sites);
+    if (!scopeUrl) {
       try { if (/^https?:/.test(frame.url)) outside.add(new URL(frame.url).hostname); } catch { /* 特殊文档无主机。 */ }
       continue;
     }
@@ -20,7 +33,7 @@ async function frameDocuments(tab: PageTab, sites: string[]): Promise<{ frames: 
       if (frame.errorOccurred) throw new Error("框架加载失败");
       const [injected] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [frame.frameId] }, files: ["inject/dom-actuator.js"], injectImmediately: true });
       if (!injected?.documentId) throw new Error("注入没有返回文档编号");
-      frames.push({ parentFrameId: frame.parentFrameId, frameId: frame.frameId, documentId: injected.documentId, url: frame.url });
+      frames.push({ parentFrameId: frame.parentFrameId, frameId: frame.frameId, documentId: injected.documentId, url: frame.url, scopeUrl });
     } catch (error) {
       const detail = `${redactPageText(frame.url)}（${redactPageText((error as Error).message).slice(0, 500)}）`;
       // 被站点拒绝嵌入或刚移除的子框架，不应连带阻止主页面的操作与读取。
@@ -34,8 +47,8 @@ async function callFrame(tab: PageTab, frame: FrameDocument, command: DomCommand
   const before = command.kind === "step" && command.taskId ? await startChooser(tab.id, frame.documentId, command.taskId, expiresAt) : undefined;
   if (command.kind === "clear") await chooserCommand(tab.id, frame.documentId, { kind: "clear" });
   const [reply] = await chrome.scripting.executeScript({ target: { tabId: tab.id, documentIds: [frame.documentId] }, injectImmediately: true,
-    func: (c: DomCommand, allowed: string[], url: string, deadline: number) => (globalThis as typeof globalThis & { __omemActuator: (c: DomCommand, sites: string[], url: string, expiresAt: number) => Promise<DomReply> }).__omemActuator(c, allowed, url, deadline),
-    args: [command, sites, frame.url, expiresAt] });
+    func: (c: DomCommand, allowed: string[], url: string, deadline: number, scopeUrl: string) => (globalThis as typeof globalThis & { __omemActuator: (c: DomCommand, sites: string[], url: string, expiresAt: number, scopeUrl: string) => Promise<DomReply> }).__omemActuator(c, allowed, url, deadline, scopeUrl),
+    args: [command, sites, frame.url, expiresAt, frame.scopeUrl] });
   const result = parseDomReply(reply?.result);
   if (before && command.kind === "step" && command.step.action !== "upload") {
     const after = await chooserCommand(tab.id, frame.documentId, { kind: "current" });
@@ -81,8 +94,12 @@ async function runInFrames(tab: PageTab, command: DomCommand, sites: string[], e
         if (!reply.ok) return { reply };
         if (!reply.frameTarget) return { frame, point: step.point };
         const target = reply.frameTarget;
-        if (!matchesAnyHost(sites, target.url)) return { reply: { ok: false, reason: "site", error: `元素在名单外的框架里：${new URL(target.url).hostname}` } as DomReply };
-        const children = frames.filter(f => f.parentFrameId === frame.frameId && f.url === target.url);
+        let url: URL | undefined;
+        try { url = new URL(target.url); } catch { /* 无 src 框架的地址可能为空，改按真实父链核对。 */ }
+        const anonymous = !url || inheritedUrl(url.href);
+        if (url && !anonymous && !matchesAnyHost(sites, url)) return { reply: { ok: false, reason: "site", error: `元素在名单外的框架里：${url.hostname || url.protocol}` } as DomReply };
+        const children = frames.filter(f => f.parentFrameId === frame.frameId && (anonymous ? inheritedUrl(f.url) && (!url || f.url === url.href) : f.url === url!.href));
+        if (anonymous && children.length !== 1) return { reply: { ok: false, reason: children.length ? "ambiguous" : "navigation", error: "这个框架没有可核对地址，请改用元素定位" } as DomReply };
         if (!children.length) return { reply: { ok: false, reason: "navigation", error: "坐标命中的框架地址已变化或文档不可用，请重新读取或改用元素定位" } as DomReply };
         if (children.length > 1) return { reply: { ok: false, reason: "ambiguous", error: "坐标命中的框架地址对应多个文档，请改用元素定位" } as DomReply };
         frame = children[0]!; step.point = target.point;
@@ -125,7 +142,7 @@ async function runInFrames(tab: PageTab, command: DomCommand, sites: string[], e
     const failure = sections.find(r => !r.reply.ok); if (failure) return failure.reply;
     let offset = 0; let text = ""; const data: Record<string, unknown[]> = {};
     for (const { frame, reply } of sections) {
-      const marker = frame.frameId === 0 ? "" : `\n[iframe <${new URL(frame.url).origin}>]\n`;
+      const marker = frame.frameId === 0 ? "" : `\n[iframe <${new URL(frame.scopeUrl).origin}>]\n`;
       const length = reply.textLength ?? reply.text?.length ?? 0;
       const start = Math.max(0, command.start - offset);
       const remaining = command.limit - text.length;
@@ -145,7 +162,7 @@ async function runInFrames(tab: PageTab, command: DomCommand, sites: string[], e
   }
   const replies = await Promise.all(frames.map(frame => callFrame(tab, frame, command, sites, expiresAt)));
   const failed = replies.find(r => !r.ok); if (failed) return failed;
-  if (command.kind === "scene") return { ok: true, text: replies.map((r, i) => (frames[i]!.frameId === 0 ? "" : `\n[iframe <${new URL(frames[i]!.url).origin}>]\n`) + (r.text ?? "")).join("").slice(0, 4000) };
+  if (command.kind === "scene") return { ok: true, text: replies.map((r, i) => (frames[i]!.frameId === 0 ? "" : `\n[iframe <${new URL(frames[i]!.scopeUrl).origin}>]\n`) + (r.text ?? "")).join("").slice(0, 4000) };
   if (command.kind === "step") {
     const data: Record<string, unknown[]> = {};
     for (const reply of replies) for (const [key, values] of Object.entries(reply.data ?? {})) if (Array.isArray(values)) data[key] = [...(data[key] ?? []), ...values].slice(0, 100);

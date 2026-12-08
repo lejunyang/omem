@@ -8,6 +8,7 @@ import { waitCondition } from "./wait-condition.ts";
 const html = `<!doctype html><meta charset="utf-8"><h1>执行器示例</h1>
 <button id="disabled" disabled onclick="document.querySelector('#clicked').textContent='enabled'">暂不可用</button><div id="open"></div><div id="closed"></div><output id="clicked"></output>
 <iframe src="https://shop.example.test/start"></iframe><iframe src="https://frame.example.test/frame"></iframe>
+<iframe id="srcdoc" style="width:180px;height:80px" srcdoc="<button id=srcdoc-button>内联按钮</button><output>内联正文</output>"></iframe><iframe id="blank" style="width:180px;height:80px"></iframe>
 <button id="hover">悬停菜单</button><button id="menu" hidden>菜单项</button><button id="down">按下菜单</button><p id="down-result" hidden>已展开</p>
 <button id="double">双击</button><button id="right">右键</button><input id="check" type="checkbox">
 <div id="pointer-source" style="display:inline-block;width:60px;height:60px;background:gray">指针起点</div><div id="pointer-end" style="display:inline-block;width:60px;height:60px;background:gray">指针终点</div><output id="pointer-result"></output>
@@ -50,6 +51,14 @@ const runActuatorReach: BrowserCommand<[], void> = async ctx => {
     await sameFrame.evaluate(() => history.replaceState({}, "", "/frame"));
     assert.equal(await page.locator("iframe").first().getAttribute("src"), "https://shop.example.test/start");
     assert.equal(sameFrame.url(), "https://shop.example.test/frame");
+    for (const id of ["srcdoc", "blank"]) {
+      const handle = await page.locator("#" + id).elementHandle();
+      const frame = (await handle!.contentFrame())!;
+      await frame.evaluate(id => {
+        document.body.innerHTML = '<button>匿名框架按钮</button><output>匿名框架正文</output>';
+        document.querySelector("button")!.onclick = () => document.querySelector("output")!.textContent = id + "-click";
+      }, id);
+    }
     await waitCondition(() => fixture.hellos.length > 0);
     const tabId = await ext.evaluate(async () => (await chrome.tabs.query({})).find(t => t.url === "https://shop.example.test/page")!.id!);
     const act = async (steps: ActuatorStep[]) => {
@@ -105,6 +114,13 @@ const runActuatorReach: BrowserCommand<[], void> = async ctx => {
     assert.equal(await page.locator("#scroll").evaluate(el => el.scrollTop), 250);
     // 保留框架正文的读取断言。
     await act([{ id: "restore-frame", action: "fill", locator: { name: "同源输入" }, value: "same" }]);
+    for (const id of ["srcdoc", "blank"]) {
+      await page.locator("#" + id).scrollIntoViewIfNeeded();
+      const frame = (await (await page.locator("#" + id).elementHandle())!.contentFrame())!;
+      const box = await frame.locator("button").boundingBox();
+      await act([{ id: id + "-point", action: "click", point: { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 } }]);
+      assert.equal(await frame.locator("output").textContent(), id + "-click");
+    }
     const read = await fixture.waitResult(fixture.task("read", tabId, { origin: "https://shop.example.test", limit: 2000, selectors: { shadow: "#closed >>> p" } }));
     assert.equal(read.ok, true, JSON.stringify(read));
     assert.match(String(read.result?.text), /open正文/); assert.match(String(read.result?.text), /closed正文/);
