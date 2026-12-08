@@ -309,6 +309,27 @@ describe("unified ACP cleanup", () => {
     expect(deleted()).toEqual(["failed"]);
     expect(pending(app)).toEqual([]);
   });
+
+  it("still cleans a session after the same program's other settings changed, and requeues those that gave up on it", async () => {
+    const { app, profile, deleted } = acpApp(true);
+    const cleanup = await sessionCleanup(app, profile, { cwd: app.home, persistSession: true }, () => {});
+    cleanup.created("before-change");
+    expect(all(app.db, "select command from session_cleanup")).toEqual([{ command: process.execPath }]);
+    // The owner adds a flag and a variable: a new fingerprint, the same program and session store.
+    profile.args = [...profile.args, "--extra-flag"];
+    profile.env.SAMPLE_SETTING = "1";
+    run(app.db, "update session_cleanup set ready = 1, retry_at = ''");
+    await recoverSessionCleanup(app, () => {});
+    expect(deleted()).toEqual(["before-change"]);
+    expect(pending(app)).toEqual([]);
+    // A record that gave up on that before this version goes back in line.
+    const sql = migrations.at(-1)!;
+    run(app.db, "insert into session_cleanup(backend_key,session_id,transport,profile_id,fingerprint,app_id,cwd,run_id,owner_pid,ready,retry_at,attempts,failed_at,failure_reason) values('acp:old','gave-up','acp','fake-acp','old',null,?,null,?,1,'',12,'2026-12-08T00:00:00Z','创建时使用的后端配置已变更或移除，等待原配置恢复后重试')", app.home, process.pid);
+    run(app.db, sql.split(";")[1]); // the migration's requeue, the column being there already
+    expect(all(app.db, "select attempts, failed_at from session_cleanup where session_id = 'gave-up'")).toEqual([{ attempts: 0, failed_at: null }]);
+    await recoverSessionCleanup(app, () => {});
+    expect(deleted()).toEqual(["before-change", "gave-up"]);
+  });
 });
 
 describe("a cleanup that keeps failing", () => {
