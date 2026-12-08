@@ -13,7 +13,7 @@ export interface ActuatorStep {
   expect?: { urlPattern?: string; appears?: ActuatorLocator; request?: { method: string; urlPattern: string; status?: number } };
   timeoutMs?: number;
 }
-export interface StepResult { id: string; ok: boolean; actionDone?: boolean; data?: unknown }
+export interface StepResult { id: string; ok: boolean; actionDone?: boolean; data?: unknown; fileChooser?: { id: string; multiple: boolean; accept: string }; message?: string }
 export interface ReplayStepResult extends StepResult { actionDone: boolean }
 export interface ReplayCandidate { locator: ActuatorLocator; description?: string; frame?: string }
 export interface ReplayProgress { stoppedAt: string; steps: ReplayStepResult[]; text: string; candidates?: ReplayCandidate[]; screenshot?: string }

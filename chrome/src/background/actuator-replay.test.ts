@@ -178,3 +178,17 @@ test("预期探测由页面返回 timeout 时同样归为 expectation", async ()
   const output = await createActuatorService(gate).execute(task, control);
   expect(output).toMatchObject({ ok: false, result: { reason: "expectation", steps: [{ id: "save", ok: false, actionDone: true }] } });
 });
+
+test("上传来源只取一次，定位重试仍经 invoke；未接来源时明确报错", async () => {
+  vi.useFakeTimers(); task.kind = "act"; control.state.kind = "act";
+  const upload = { id: "file", action: "upload" as const, locator: { css: "#file" }, files: [{ ref: "fixture:file" }] };
+  task.args.steps = [upload]; control.state.steps = [upload];
+  let attempts = 0;
+  invoke.mockImplementation(async (_tab, command) => command.kind === "step" && ++attempts < 3 ? { ok: false, reason: "missing" } : { ok: true, data: { files: [{ name: "sample.txt" }] } });
+  const source = vi.fn(async () => [{ name: "sample.txt", type: "text/plain", bytes: new TextEncoder().encode("sample").buffer }]);
+  const work = createActuatorService(gate, source).execute(task, control);
+  await vi.advanceTimersByTimeAsync(400);
+  expect(await work).toMatchObject({ ok: true }); expect(source).toHaveBeenCalledOnce(); expect(attempts).toBe(3);
+  expect(invoke.mock.calls.filter(([, command]) => command.kind === "step").every(([, command]) => command.kind === "step" && command.uploadFiles?.[0]?.name === "sample.txt")).toBe(true);
+  expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: false, error: "上传还没接通" });
+});

@@ -12,6 +12,7 @@ import { limitReplayResult, replayFailure } from "../shared/bridge-replay.ts";
 import { createTabOperationQueue } from "./tab-operation-queue.ts";
 import type { TaskControl } from "./bridge-client.ts";
 import type { NetworkReceipt } from "./bridge-requests.ts";
+import { encodeUploadFiles, type UploadFileSource } from "../shared/upload-files.ts";
 
 export const OWNED_TABS_KEY = "omem.bridge.ownedTabs";
 export interface ActuatorGate {
@@ -45,7 +46,7 @@ async function bounded<T>(work: Promise<T>, deadline: number, signal: AbortSigna
 type PageTab = chrome.tabs.Tab & { id: number; url: string };
 
 /** 步骤循环独立于任务 kind；回放接入时复用 runSteps，不再复制定位与审批。 */
-export function createActuatorService(gate: ActuatorGate) {
+export function createActuatorService(gate: ActuatorGate, uploadFileSource?: UploadFileSource) {
   const queue = createTabOperationQueue();
   const background = createTabOperationQueue();
   const owned = new Set<number>();
@@ -154,6 +155,7 @@ export function createActuatorService(gate: ActuatorGate) {
       const deadline = Math.min(task.expiresAt, Date.now() + (step.timeoutMs ?? 15_000));
       const since = Date.now();
       let data: unknown;
+      let chooser: Pick<DomReply, "fileChooser" | "message"> = {};
       if (typeof step.tab === "object") current = step.tab.tabId;
       if (step.action === "open_tab" || step.tab === "new_active" || step.tab === "new_background") {
         const url = step.action === "open_tab" ? step.value : task.args.origin;
@@ -173,9 +175,11 @@ export function createActuatorService(gate: ActuatorGate) {
         if (!owned.has(current)) throw new ActuatorError("ownership", "只能关闭助手自己打开的标签页");
         await chrome.tabs.remove(current); owned.delete(current); await rememberTabs(); current = initial;
       } else if (step.action !== "open_tab") {
+        if (step.action === "upload" && !uploadFileSource) throw new ActuatorError("unsupported", "上传还没接通");
+        const uploadFiles = step.action === "upload" ? encodeUploadFiles(await bounded(uploadFileSource!(task, step), deadline, control.signal)) : undefined;
         let reply: DomReply;
         do {
-          reply = await invoke(current, { kind: "step", step }, task, control, deadline);
+          reply = await invoke(current, { kind: "step", step, taskId: task.taskId, ...(uploadFiles && { uploadFiles }) }, task, control, deadline);
           if (reply.ok || !["missing", "disabled"].includes(reply.reason ?? "")) break;
           // SPA 渲染和控件启用共用单步期限。重找仍走 invoke，逐次核对名单、暂停和登录。
           const remaining = deadline - Date.now();
@@ -189,10 +193,11 @@ export function createActuatorService(gate: ActuatorGate) {
         } while (true);
         requireSuccess(reply);
         data = reply.data;
+        chooser = { ...(reply.fileChooser && { fileChooser: reply.fileChooser }), ...(reply.message && { message: reply.message }) };
       }
       await control.update({ tabId: current, ...(task.kind === "replay" && { actionDone: true }) });
       await expectStep(current, step, task, control, since, deadline);
-      const results = [...control.state.results, { id: step.id, ok: true, ...(task.kind === "replay" && { actionDone: true }), ...(data !== undefined && { data }) }];
+      const results = [...control.state.results, { id: step.id, ok: true, ...chooser, ...(task.kind === "replay" && { actionDone: true }), ...(data !== undefined && { data }) }];
       // click 后可能同步导航；下一步前检查新主机和登录框。
       if (step.action !== "close_tab") requireSuccess(await invoke(current, { kind: "inspect" }, task, control));
       // 这一步引起的请求判定、发送和响应也核对完才记成功；否则最后一步被拒会误报成功。
