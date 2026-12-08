@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：现有测试整套能在 PostgreSQL 上跑（夹具和第一次全量归类）
+
+- **夹具**（`test/global-postgres.ts`、`test/postgres-test-db.ts`）：`OMEM_TEST_DATABASE=postgres` 时 vitest 整个运行共用一个临时集群（`scripts/sql-pg-check.ts` 拆出的 `startPostgres`，Windows 上照样有看守进程），模板库按 `--init` 装好；`testApp()` 给每个 home 一个库，同一 home 再打开连同一个库。复制模板在 Windows 上要几秒，所以库放进池子：测试进程用 advisory 锁占住，进程结束后下一个进程经 `omem_test.reset()` 清掉插入过行的表、恢复种子和序列，结构被改过就重新复制。不设变量时一切照旧。
+- **测试侧**：拿 SQLite 当对照的用 `sqliteTestApp()`；只测 SQLite 文件功能的（设备间拉取、占用扫描、旧版文件迁移、WAL）标 `sqliteOnly("原因")`。`OMEM_TEST_PG_DEBUG` / `OMEM_TEST_PG_LOG` 留失败 SQL 和服务端日志供排错。
+- **第一次全量**（Windows 本机）：SQLite 56 失败；PostgreSQL 369 失败，其中 315 条只在 PostgreSQL 上。归类和分派建议在 `docs/v2/pg-suite-report.md`：测试侧 88 条已处理，其余主要是翻译层的布尔上下文和类型统一、数字取回成文本、NUL 字符、查询计划和触发器注入这类测试写法。
+
 ## 2026-12-09：选了 PostgreSQL 时服务真正用它；写契约收尾；真实 PG 测试能在 Windows 上跑
 
 - **服务入口**（`src/core/database.ts`、`app.ts`）：`config.json` 的 `database.backend = "postgres"`（或 `OMEM_DATABASE_BACKEND`）时 `App.open` 打开 PostgreSQL 门面，检索读进程、导入进程、附件引用线程各开自己的连接。驱动没装、连不上、空库、没有版本记录或版本不符时服务不启动、也不退回 SQLite，错误里写原因和要跑的命令。去掉了“PostgreSQL 还在开发，服务不会用它”和启动时的 `setup-sql-driver` 事故。

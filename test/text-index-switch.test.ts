@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { readFileSync, rmSync } from "node:fs";
 import { Worker } from "node:worker_threads";
-import { testApp } from "./helpers.ts";
+import { sqliteTestApp } from "./helpers.ts";
 import { seedTextFixture } from "./text-index-fixture.ts";
 import { all, one, run, tx, sqlDriverDb } from "../src/core/db.ts";
 import { PostgresDriver } from "../src/core/sql-driver/index.ts";
@@ -28,7 +28,7 @@ it("regenerates local PostgreSQL index state independently of the baseline",()=>
   expect(readFileSync(new URL("../schema/postgres/text-index-state.sql",import.meta.url),"utf8")).toBe(postgresTextStateDdl);
 });
 it("records manual fallback once and exposes it to service health",()=>{
-  const app=testApp();app.config.embeddings.provider="none";app.config.database={backend:"postgres"};
+  const app=sqliteTestApp();app.config.embeddings.provider="none";app.config.database={backend:"postgres"};
   try {
     const selection=choosePostgresTextRanking({serverVersion:160016,extensionInstalled:false,extensionUsable:false,extensionVersion:null,preloaded:false},false,"pg_textsearch");
     recordPostgresTextStatus(app,{selection});recordPostgresTextStatus(app,{selection});
@@ -39,7 +39,7 @@ it("records manual fallback once and exposes it to service health",()=>{
   } finally {app.db.close();rmSync(app.home,{recursive:true,force:true});}
 });
 it.skipIf(!!reason)("keeps the old index, dual writes, resumes after server restart, and drops it only after completion",async()=>{
-  const app=testApp();app.config.embeddings.provider="none";seedTextFixture(app);
+  const app=sqliteTestApp();app.config.embeddings.provider="none";seedTextFixture(app);
   try {await withTextPostgres(async(rank,db,pg)=>{
     copyTextMainTables(app.db,db);
     for(const kind of kinds) {let after="";for(;;){const b=reindexTextBatch(app,rank,kind,{job:"full",after,limit:100},db);if(b.done)break;after=b.nextCursor;}}
@@ -78,7 +78,7 @@ it.skipIf(!!reason)("keeps the old index, dual writes, resumes after server rest
 },60000);
 const runtime=process.env.OMEM_PG_BM25_RUNTIME;
 it.skipIf(!!reason||!runtime)("switches all three rankings and probes extension availability as an ordinary reader",async()=>{
-  const app=testApp();app.config.embeddings.provider="none";seedTextFixture(app);
+  const app=sqliteTestApp();app.config.embeddings.provider="none";seedTextFixture(app);
   try {await withPgTextsearch(runtime!,async(db,pg)=>{
     copyTextMainTables(app.db,db);
     const index=new PostgresTextSwitch(app,db);
@@ -109,7 +109,7 @@ it.skipIf(!!reason||!runtime)("switches all three rankings and probes extension 
 },60000);
 
 it.skipIf(!!reason)("uses the application's actual embedder availability and falls back without failing startup",async()=>{
-  const app=testApp();app.config.embeddings.provider="local";
+  const app=sqliteTestApp();app.config.embeddings.provider="local";
   app.config.database={backend:"postgres",postgres:{...app.config.database.postgres,textRanking:"pg_textsearch",connectionTimeoutMillis:5000,deadlineMillis:30000,passwordEnv:"OMEM_POSTGRES_PASSWORD"}};
   const available=vi.spyOn(embeddings,"getEmbedder").mockResolvedValue(null);
   try {await withTextPostgres(async(_rank,db)=>{
@@ -121,7 +121,7 @@ it.skipIf(!!reason)("uses the application's actual embedder availability and fal
   });}finally{available.mockRestore();app.db.close();rmSync(app.home,{recursive:true,force:true});}
 },60000);
 it.skipIf(!!reason)("prints the selected ranking in setup --check and only reads PostgreSQL catalogs",async()=>{
-  const app=testApp();app.config.embeddings.provider="none";
+  const app=sqliteTestApp();app.config.embeddings.provider="none";
   try {await withTextPostgres(async(_rank,db,pg)=>{
     // The stored configuration never carries a password; the Windows cluster's random one comes from the environment.
     const {password,...connection}=pg.connection;if(password)vi.stubEnv("OMEM_POSTGRES_PASSWORD",password);
@@ -144,7 +144,7 @@ it.skipIf(!!reason)("prints the selected ranking in setup --check and only reads
 },60000);
 
 it.skipIf(!!reason)("fully builds an unrecorded index even when all four ts_rank tables already exist",async()=>{
-  const app=testApp();app.config.embeddings.provider="none";seedTextFixture(app);
+  const app=sqliteTestApp();app.config.embeddings.provider="none";seedTextFixture(app);
   try {await withTextPostgres(async(rank,db)=>{
     copyTextMainTables(app.db,db);const index=new PostgresTextSwitch(app,db);index.select("ts_rank");
     expect(index.state()).toMatchObject({active:null,building:"ts_rank"});
@@ -154,7 +154,7 @@ it.skipIf(!!reason)("fully builds an unrecorded index even when all four ts_rank
   });} finally{app.db.close();rmSync(app.home,{recursive:true,force:true});}
 },60000);
 it.skipIf(!!reason)("rebuilds pages while an owner writer holds the main row without reversing lock order",async()=>{
-  const app=testApp();app.config.embeddings.provider="none";seedTextFixture(app);
+  const app=sqliteTestApp();app.config.embeddings.provider="none";seedTextFixture(app);
   try {await withTextPostgres(async(rank,db,pg)=>{
     copyTextMainTables(app.db,db);const index=new PostgresTextSwitch(app,db);index.select("ts_rank");await index.rebuild();
     index.select("bm25");while(index.state()!.kind!=="page") index.step();

@@ -120,7 +120,7 @@ it("handles unknown provenance using search only and applies the total cap", asy
 });
 
 it("keeps the last 20 short one-line lessons within their space and registers the portable table", () => {
-  for (let i = 0; i < 22; i++) run(app.db, 'insert into page_corrections(id,space_id,slug,wrong,right,"by",at,updated_at) values(?,?,?,?,?,?,?,?)', `lesson-${i}`, "foreign", "example", `独立口径${i}\n${"长".repeat(250)}`, "独立答案", "owner", new Date(i * 1000).toISOString(), new Date().toISOString());
+  for (let i = 0; i < 22; i++) run(app.db, 'insert into page_corrections(id,space_id,slug,wrong,"right","by",at,updated_at) values(?,?,?,?,?,?,?,?)', `lesson-${i}`, "foreign", "example", `独立口径${i}\n${"长".repeat(250)}`, "独立答案", "owner", new Date(i * 1000).toISOString(), new Date().toISOString());
   const lessons = correctionLessons(app, "foreign").split("\n").filter((s) => s.startsWith("- "));
   expect(lessons).toHaveLength(20);
   expect(lessons[0]).toContain("独立口径21");

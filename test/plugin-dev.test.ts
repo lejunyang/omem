@@ -13,7 +13,7 @@ import { linkPlugin, readLinks, unlinkPlugin, watchLinkedPlugins, watchTree } fr
 import { describePlugin, findPlugin, forgetPlugin, getPlugin, loadPlugins, manifestSchema, reloadLinked, trustPlugin } from "../src/plugins/registry.ts";
 import { trustState } from "../src/plugins/trust.ts";
 import { startServer } from "../src/server/http.ts";
-import { testApp } from "./helpers.ts";
+import { sqliteOnly, testApp } from "./helpers.ts";
 
 /**
  * Developing a plugin (docs/v2/flows.md §8, “安装”): `omem plugin link` reads a directory where it is,
@@ -161,7 +161,7 @@ describe("omem plugin link", () => {
     expect(existsSync(join(dir, "plugin.yaml"))).toBe(true);
   });
 
-  it("不随设备同步：快照里没有链接，拉取覆盖后本机的链接和信任还在", async () => {
+  it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("不随设备同步：快照里没有链接，拉取覆盖后本机的链接和信任还在", async () => {
     const dir = devPlugin();
     const r = await linkPlugin(app, dir);
     await reloadLinked(app, "devnotes");

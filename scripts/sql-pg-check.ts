@@ -34,6 +34,12 @@ export function splitStatements(sql: string): string[] {
   return result;
 }
 const CLUSTER_SETTINGS = ["fsync = off", "synchronous_commit = off", "full_page_writes = off", "shared_buffers = '8MB'", "max_connections = 5", "max_locks_per_transaction = 2048", "work_mem = '1MB'", "max_wal_size = '64MB'", "min_wal_size = '32MB'"];
+/** The default settings with `overrides` replacing lines of the same name. */
+function clusterSettings(overrides: string[] = []): string[] {
+  const name = (line: string) => line.split("=")[0].trim();
+  const replaced = new Set(overrides.map(name));
+  return [...CLUSTER_SETTINGS.filter(line => !replaced.has(name(line))), ...overrides];
+}
 /** Asks the OS for a currently unused loopback port; the start loop retries if another process takes it first. */
 async function freeLoopbackPort(): Promise<number> {
   const server = createServer();
@@ -84,8 +90,20 @@ function windowsTemplate(tools: PgTools): string {
 export function restartPostgres(tools: PgTools, pg: Pick<PgInstance, "dir">) {
   execFileSync(tools.pg_ctl, ["-D", join(pg.dir, "data"), "-l", join(pg.dir, "server.log"), "-m", "fast", "-w", "restart"], { stdio: process.platform === "win32" ? "ignore" : "pipe", timeout: 30000, windowsHide: true });
 }
+/** Settings for one owned cluster: lines of postgresql.auto.conf that replace the defaults of the same name. */
+export interface PgStartOptions { settings?: string[] }
+/** A cluster held across many callers (a whole test run); `stop` is idempotent and also runs on SIGINT/SIGTERM/SIGHUP. */
+export type PgCluster = PgInstance & { stop(): void };
 /** Owns a new cluster and private endpoint, never connects to an existing server. */
-export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance) => Promise<T>): Promise<T> {
+export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance) => Promise<T>, options: PgStartOptions = {}): Promise<T> {
+  const pg = await startPostgres(tools, options);
+  try { return await callback(pg); } finally { pg.stop(); }
+}
+/**
+ * Starts an owned cluster and keeps it until `stop()`. Windows: loopback TCP and a random password, plus a
+ * detached watchdog that stops the cluster when this process is gone. POSIX: a private Unix socket directory.
+ */
+export async function startPostgres(tools: PgTools, options: PgStartOptions = {}): Promise<PgCluster> {
   const windows = process.platform === "win32";
   const dir = mkdtempSync(join(tmpdir(), "omem-pg-")), data = join(dir, "data"), socket = dir;
   // Windows: loopback TCP only, scram with a random password; it is passed to psql in the environment, never argv.
@@ -118,7 +136,7 @@ export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance)
       const log = join(dir, "server.log");
       for (let attempt = 1; ; attempt++) {
         port = await freeLoopbackPort();
-        writeFileSync(join(data, "postgresql.auto.conf"), ["listen_addresses = '127.0.0.1'", `port = ${port}`, "unix_socket_directories = ''", ...CLUSTER_SETTINGS].join("\n") + "\n");
+        writeFileSync(join(data, "postgresql.auto.conf"), ["listen_addresses = '127.0.0.1'", `port = ${port}`, "unix_socket_directories = ''", ...clusterSettings(options.settings)].join("\n") + "\n");
         const before = existsSync(log) ? readFileSync(log, "utf8").length : 0;
         try {
           // stdio ignore: postgres.exe would otherwise inherit the pipes and keep execFileSync waiting.
@@ -131,7 +149,7 @@ export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance)
       }
     } else {
       execFileSync(tools.initdb, ["-D", data, "--no-locale", "--encoding=UTF8", "--auth=trust", "-U", "postgres"], { stdio: "pipe", timeout: 30000 });
-      writeFileSync(join(data, "postgresql.auto.conf"), ["listen_addresses = ''", `unix_socket_directories = '${socket.replaceAll("'", "''")}'`, "unix_socket_permissions = 0700", ...CLUSTER_SETTINGS].join("\n") + "\n");
+      writeFileSync(join(data, "postgresql.auto.conf"), ["listen_addresses = ''", `unix_socket_directories = '${socket.replaceAll("'", "''")}'`, "unix_socket_permissions = 0700", ...clusterSettings(options.settings)].join("\n") + "\n");
       execFileSync(tools.pg_ctl, ["-D", data, "-l", join(dir, "server.log"), "-w", "-t", "15", "start"], { stdio: "pipe", timeout: 20000 });
     }
     const pid = Number(readFileSync(join(data, "postmaster.pid"), "utf8").split("\n")[0]);
@@ -172,10 +190,17 @@ export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance)
       if ((output.stderr.match(/ERROR:/g) ?? []).length !== records.length) throw new Error(`未识别的 PostgreSQL 报错：${output.stderr}`);
       return errors;
     };
-    return await callback({ dir, pid, connection, psql, prepare, useSchema });
-  } finally {
+    let stopped = false;
+    const stop = () => {
+      if (stopped) return; stopped = true;
+      for (const child of children) child.kill("SIGTERM");
+      try { cleanup(); } finally { signals.forEach((signal, n) => process.off(signal, handlers[n])); }
+    };
+    return { dir, pid, connection, psql, prepare, useSchema, stop };
+  } catch (error) {
     for (const child of children) child.kill("SIGTERM");
     try { cleanup(); } finally { signals.forEach((signal, n) => process.off(signal, handlers[n])); }
+    throw error;
   }
 }
 export type Category = "placeholders" | "translated" | "semantic" | "script" | "historical" | "unsupported" | "pg-error" | "out-of-scope" | "sqlite-only";

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { testApp } from "./helpers.ts";
+import { sqliteTestApp } from "./helpers.ts";
 import { all, exec, run, tx, type Db } from "../src/core/db.ts";
 import { SQLiteTextIndex } from "../src/search/sqlite-text-index.ts";
 import { PostgresTextIndex, postgresOrQuery } from "../src/search/postgres-text-index.ts";
@@ -27,7 +27,7 @@ it("quotes tsquery operators, apostrophes and backslashes as lexemes", () => {
 });
 const reason = textPostgresSkipReason();
 if (reason) console.log(`跳过 PostgreSQL 全文集成测试：${reason}`);
-let app: ReturnType<typeof testApp>, sqlite: SQLiteTextIndex, index: PostgresTextIndex, db: Db;
+let app: ReturnType<typeof sqliteTestApp>, sqlite: SQLiteTextIndex, index: PostgresTextIndex, db: Db;
 let release: () => void, fixture: Promise<void>, pgDir: string;
 let ids: ReturnType<typeof seedTextFixture>;
 function rebuild(kind: TextKind, batch = 17) {
@@ -57,7 +57,7 @@ function compare(kind: TextKind, args: TextQuery) {
 }
 describe.skipIf(!!reason)("PostgreSQL TextIndex", () => {
   beforeAll(async () => {
-    sequence.value = 0; app = testApp(); app.config.embeddings.provider = "none";
+    sequence.value = 0; app = sqliteTestApp(); app.config.embeddings.provider = "none";
     ids = seedTextFixture(app); sqlite = new SQLiteTextIndex(app.db);
     let ready!: () => void, fail!: (error: unknown) => void;
     const started = new Promise<void>((resolve, reject) => { ready = resolve; fail = reject; });

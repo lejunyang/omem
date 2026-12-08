@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import YAML from "yaml";
-import { testApp } from "./helpers.ts";
+import { sqliteOnly, testApp } from "./helpers.ts";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
@@ -132,7 +132,7 @@ describe("流程结束时存回顾", () => {
     await stopFlow(app, stopped.id);
     expect(all(app.db, "select how from item_flow_reviews where item_id=?", stopped.id)).toEqual([{ how: "stopped" }]);
   });
-  it("回顾随事项拉取", async () => {
+  it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("回顾随事项拉取", async () => {
     expect(pullTables.find((t) => t.name === "item_flow_reviews")).toMatchObject({ key: ["item_id", "started_at"], newer: "updated_at" });
     const local = testApp(), remote = testApp();
     saveFlow(remote, flow([{ id: "only", name: "唯一", by: "wait" }]), "owner");
