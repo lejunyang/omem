@@ -304,10 +304,16 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 | 情况 | RETURNING 与返回值 |
 | --- | --- |
 | 有 rowid/整数主键的 INSERT | 适配层按表元数据补内部 RETURNING；应用原 RETURNING 列保留，内部行号和插入分支标识隐藏 |
-| 多行 INSERT | 历史取最后实际插入的行号；驱动要保留写执行顺序，不能任取返回数组首行 |
+| 多行 INSERT、INSERT…SELECT | 历史取最后实际插入的行号（按 RETURNING 的执行顺序）；SELECT 一行都没出时历史不变 |
 | 冲突忽略或更新，无实际插入 | 返回连接历史；没有返回行也要返回历史，不是 undefined/NULL |
-| REPLACE | 当前译成 DO UPDATE，行号与删除/级联还需独立判定；不能把“目标行号”当作已恢复 SQLite 插入语义 |
+| UPSERT 的两个分支 | `xmax = 0` 判插入分支；多行 UPSERT 里插入和更新混着时，取最后一个插入的行 |
+| REPLACE | 两个分支都算插入：DO UPDATE 的写法把 rowid 换成 EXCLUDED 里新抽的值，删冲突行再插入的写法本来就是新行；内部标识用 `true`，不用 `xmax = 0` |
+| exec 脚本 | 每条顶层 INSERT 改写成只回一行“最后插入的行号”的查询，按脚本顺序更新历史（见下） |
 | changes | 从驱动 command/rowCount 获取；参考回放的普通 DML RETURNING 计数只用于本轮实验，不替代正式驱动的命令信息 |
+
+**驱动的实现（2026-12-09）**：`src/core/sql-driver/metadata.ts` 的 `defaultMetadata` 给写语句补两列隐藏的 RETURNING，翻译层在 REPLACE 的 INSERT 后面留注释标记 `/* omem:replace */`，元数据看到它就把插入标识定成 `true`。`exec` 用 `scriptWithHistory` 改写脚本：每条往有 rowid 的表插入的顶层语句变成 `with "__omem_script_insert" as (原 INSERT … returning 行号, 插入标识) select 最后一行`；语句自己带 WITH 时把 INSERT 接在它的 WITH 列表末尾（改动数据的 CTE 只能在顶层）。传输层的 `script` 只把这种两列结果的行带回主线程，其他结果照旧丢掉。缺口：脚本里有触发器正文或 `$` 引号时不改写，历史不跟着变；脚本中途失败时，PG 的多语句简单查询是一个隐式事务，整段回滚、历史不变，而 SQLite 的 exec 每条语句各自提交，失败之前的插入和历史都留下，这是脚本原子性本来的差别。
+
+**并发 UPSERT 的 `xmax = 0`**：PG 16.16 实测两条连接抢同一个键。前一条连接插入还没提交时，这边的 UPSERT 等它；前一条提交后，这边走更新分支，返回的新版本行 `xmax` 是本事务的锁，不等于 0，历史不变；前一条回滚后，这边走插入分支，历史是新行号。用例在 `test/sql-pg-write-contracts.test.ts`。
 
 `scripts/sql-write-contracts.ts` 从属性消费回追到 `run` 或句柄 `.run`。共 13 处代码读取属性，12 处用于应用结果，分布在 11 个文件；剩 1 处 helper 返回值的全部应用调用方均忽略。应用真正消费的 12 处全部在普通 INSERT 后，没有冲突分支读行号。
 
@@ -336,18 +342,46 @@ PG 16.16 的参考通道在 `scripts/sql-pg-diff.ts` 用内部 RETURNING 与 `xm
 
 差分仍实际调用两边的下一值探针。PG 同时检查表中最大值和连续两次实际分配。相等列“一样”；不低于两库下界且连续递增的跳号单列“已知且不影响”；低于下界或不单调继续失败。每次写后推进显式主键对应的水位，不回退原序列。这里只放宽允许跳号这一项，不关闭探针。
 
-| REPLACE 且没有显式整数主键的表 | 行号依赖与差异 |
-| --- | --- |
-| `kv` | 按 key 读取配置/游标；保存的游标值属于别的表，不是 kv 自身 rowid |
-| `page_aliases` | 按空间与 alias 解析 slug，不按自身 rowid 排序 |
-| `credential_run_grants` | 授权按 root/requester/holder/kind/resource 判断，changes 用于确认写入；不读自身 rowid |
-| `agent_hosts` | 按 host id 管理生命周期，不读自身 rowid |
-| `stored_file_backfill` | 自身自然键定位；pos 是被扫描主表的 rowid，不是本表 rowid |
-| `peer_grants` | 按 user/kind/name 读取授权，不读自身 rowid |
-| `file_variants` | 按原文件、模式与格式读取，不读自身 rowid |
-| `source_aliases` | 按 alias_id 解析，递归按 depth 选择，不读自身 rowid |
+**显式行号推进序列（2026-12-09）**：INSERT、UPSERT、REPLACE（含 INSERT…SELECT 和 exec 脚本里的 INSERT）的列清单里写了表的 rowid 列（整数主键别名或隐藏的 `rowid`），或者没写列清单而 rowid 是表的真实列时，元数据把隐藏 RETURNING 的行号换成 `omem_compat.advance_identity('<表>','<列>',行号)`。函数在每行插入之后、语句结束之前执行，不多一次往返：
 
-八表在 `schema/postgres/deferred.json` 的 rowid 引用清单均为 0；额外检索各表与 rowid 的组合也没有自身排序/分页消费点。DO UPDATE 保留旧行号对这八表的读取顺序没有影响。这个结论只覆盖行号；REPLACE 的省略列默认值、触发器和外键级联仍要逐表比较。普通插入生成的事件 id、FTS 映射和分页 rowid 继续严格检查。
+| 情况 | 做法 | 并发下为什么不会分出重复值 |
+| --- | --- | --- |
+| 行号不大于序列当前值 | 只读 `pg_sequence_last_value`，什么都不改 | 不动序列 |
+| 行号比当前值大，差距不超过 1024 | 循环 `nextval` 直到拿到不小于它的值 | `nextval` 只会往前走，别的连接同时分配拿到的值各不相同，也都不会被收回 |
+| 差距超过 1024（导入、跳号） | 按序列取事务级咨询锁后再读一次当前值，仍然小就 `setval` | 所有大跳在同一把锁上排队，不会互相把序列拨回去；要拨回别人的分配，得在读和 `setval` 之间有超过差距的 1024 个以上的值被抽走。即使发生，行号列有唯一索引，重复的插入报 23505，不会存成两行 |
+
+代价：单行写入多一次函数调用。本机 PG 16.16 一条语句插 20,000 行显式行号：不推进 60–120 ms，每行推进 160–195 ms，约每行 5 微秒；一次大跳 1–2 ms。显式写入后回滚，序列不退（跳号，契约允许）。没走驱动的批量导入（`psql \copy` 一类）仍须导入后按表最大值校准序列，差分脚本就是这样做的。
+
+**REPLACE 改成和 SQLite 同一种结果**：SQLite 的 REPLACE 删掉在任何唯一键上冲突的行再插入：省略列取默认值，行号重新分配（取删除前的最大值加一），changes 只记插入的行，外键的 ON DELETE 动作照常执行，删除触发器不触发（`recursive_triggers` 默认关，omem 没打开），插入触发器触发。翻译层按基线元数据选两种写法之一，不按表名特判；生成器给 `columns.json` 加了 `triggers`（SQLite 触发器的事件）和 `referencedBy`（指向这张表的外键及其 ON DELETE）：
+
+| 条件 | 译成 | 说明 |
+| --- | --- | --- |
+| 列清单覆盖到的唯一键只有一个，表上没有插入或更新触发器，没有外键指向它 | `on conflict (键) do update set 每个非键列 = excluded.列, "rowid" = excluded."rowid"` | EXCLUDED 里已经是给的值、省略列的默认值和新抽的行号；所有列都在键里时写一个“键 = excluded.键”，这一行照样算改写，changes 记 1。PG 的 ON CONFLICT 在并发下是原子的 |
+| 其余情况（多个唯一键、有插入/更新触发器、被外键引用） | 单条语句：`with 新行 as (values 或 select，按列类型 cast), 删冲突行 as (delete … where 任一键相等 returning 1) insert … select * from 新行 where (select count(*) from 删冲突行) >= 0` | 标量子查询让删除先跑完再插第一行；删除触发外键动作，和 SQLite 一样。表上有删除触发器时拒绝翻译（PG 会触发、SQLite 不会） |
+| 拒绝 | 条件或表达式唯一索引、唯一键有省略的非 rowid 列、VALUES 里写 DEFAULT、带 WITH 前缀又要自己删冲突行 | 翻译报 `replace-key` / `replace-shape` / `replace-delete-trigger`，驱动不执行 |
+
+`REPLACE INTO` 和 `INSERT OR REPLACE INTO` 一样处理；没写列清单时按表的列。
+
+代码里用到 REPLACE 的八张表逐项判定（“原来”指改之前的 DO UPDATE 译法）：
+
+| 表 | 省略列默认值 | 行号与连接历史 | 触发器 | 外键级联 | 多个唯一键 | 结论 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `kv` | 调用都写全两列 | 原来留旧行号、历史不变；SQLite 换新行号并记入历史 | 无 | 没有外键指向 | 只有主键 key | 保留 DO UPDATE，补新行号和历史 |
+| `credential_run_grants` | 五列都写 | 同上 | 无（`runs` 上的触发器删它，与 REPLACE 无关） | 它引用 `runs`，插入时两边都查父行；没有外键指向它 | 五列主键 | 保留 DO UPDATE。原来所有列都在键里译成 DO NOTHING，已存在时 changes 为 0，而 `credential-confirm.ts` 用 changes 判断授权是否写入，会误判没写进去；已修 |
+| `agent_hosts` | 调用写全 19 列，`ai`、`relay_hash` 两边都回默认 NULL | 同 kv | 无 | 无 | 只有主键 id | 保留 DO UPDATE，补新行号和历史 |
+| `stored_file_backfill` | 不写列清单，按表的三列 | 同 kv | 无 | 无 | 只有主键 origin | 保留 DO UPDATE；原来没有列清单时拒绝翻译，现在按表的列（只在迁移里用） |
+| `file_variants` | 调用写 10 列，没有省略列 | 同 kv | 无 | 无 | 只有主键 original | 保留 DO UPDATE，补新行号和历史 |
+| `peer_grants` | 五列都写 | 同 kv | 无 | 无 | 三列主键 | 保留 DO UPDATE，补新行号和历史 |
+| `source_aliases` | 五列都写 | 同 kv | 无 | 无 | 只有主键 alias_id | 保留 DO UPDATE，补新行号和历史 |
+| `page_aliases` | 三列都写 | 同 kv | 无 | 无 | 两列主键 | 保留 DO UPDATE，补新行号和历史 |
+
+八张表都没有读自身 rowid 的地方（`deferred.json` 的 rowid 引用清单为 0，按表名再查也没有自身排序或分页），所以原来的行号差异没有影响到应用；改了之后驱动给出的行号和历史也和 SQLite 一致。差分脚本 `scripts/sql-pg-diff.ts` 仍用自己的 `xmax=0` 判分支，那里 REPLACE 的冲突分支还会记成行号不同，没有改。`test/sql-pg-write-contracts.test.ts` 用每张表在代码里的原句，在 SQLite 和临时 PG 上各跑插入、冲突、换键几次，比较行、行号、changes 和连接历史，全部相同。
+
+**还不一样的地方（缺口）**：
+- SQLite 的 REPLACE 把 NULL 写进有默认值的 NOT NULL 列时改用默认值，PG 报非空约束。八张表的调用都不传这种 NULL。
+- 同一条 REPLACE 里几行互相冲突时，SQLite 留最后一行；PG 的 DO UPDATE 报 21000，自己删冲突行的写法报 23505。
+- 自己删冲突行的写法在两条连接同时替换同一个键时，后一条看不到前一条没提交的新行，提交后报 23505。现在代码里的 REPLACE 都走 DO UPDATE，不受影响。
+- UPDATE 改 rowid 列、显式插入 NULL 到 rowid 列（SQLite 会自动分配，PG 报非空）都没有处理。
 
 ### 写契约三：失败后的事务
 
@@ -397,7 +431,7 @@ PG 16.16 的参考通道在 `scripts/sql-pg-diff.ts` 用内部 RETURNING 与 `xm
 
 `miss_knowledge_query` 的应用函数仍作 SQLite 比较基准，PostgreSQL 使用本轮 SQL 兼容实现。查询形状、分组与布尔聚合有回归。两个 URL 函数继续保留应用实现，接驱动前要决定在候选处理层规范化还是提供用户函数能力。
 
-**接入门槛**：动态38条缺口已复验；还须给生成id依赖和REPLACE删除/默认值提供验证结果；差分回归覆盖上述类型/语义；80个触发器已实现并纳入派生表比较，NULL引用主键与导入数据审计仍须收敛；FTS按TextIndex方案完成；版本核对、初始化种子、升级脚本和旧 rowid 导入完成。正式基线只含结构，不包含历史迁移写入的初始业务行；外部库启动需另外复现应用初始化。满足这些条件后再接 stmt/exec 和驱动。
+**接入门槛**：动态38条缺口已复验；还须给生成id依赖提供验证结果（REPLACE 的删除、默认值和行号已在写契约二验证）；差分回归覆盖上述类型/语义；80个触发器已实现并纳入派生表比较，NULL引用主键与导入数据审计仍须收敛；FTS按TextIndex方案完成；版本核对、初始化种子、升级脚本和旧 rowid 导入完成。正式基线只含结构，不包含历史迁移写入的初始业务行；外部库启动需另外复现应用初始化。满足这些条件后再接 stmt/exec 和驱动。
 
 ### 同步驱动怎么选（2026-12-06 实测）
 
