@@ -244,6 +244,7 @@
     "json_text",
     "json_extract",
     "json_numeric",
+    "json_minify",
     "json_value",
     "json_distinct_array",
     "json_kind",

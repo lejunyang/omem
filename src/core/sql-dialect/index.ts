@@ -183,6 +183,18 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     if (sql.trim().startsWith("omem_compat.json_extract(")) { use("json-numeric"); return sql.replace("omem_compat.json_extract(", "omem_compat.json_numeric("); }
     return sql;
   };
+  // JSON built or changed here returns SQLite's minified text; nested JSON functions take the jsonb back unwrapped.
+  const MINIFY = "omem_compat.json_minify(";
+  const jsonText = (jsonb: string) => `${MINIFY}${jsonb})`;
+  const jsonbOf = (sql: string): string | undefined => {
+    const text = sql.trim();
+    if (!text.startsWith(MINIFY) || !text.endsWith(")")) return;
+    let depth = 0;
+    for (const t of tokenize(text).tokens.filter(isCode)) {
+      if (t.text === "(") depth++;
+      else if (t.text === ")" && --depth === 0) return t.end === text.length ? text.slice(MINIFY.length, -1) : undefined;
+    }
+  };
   const jsonParameters = new Map<number, number>();
   const jsonValue = (arg: Part[]) => {
     const sql = render(arg);
@@ -194,7 +206,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     }
     let value = arg.length === 1 && (arg[0].kind === "string" || word(arg[0]) === "null") ? `(${sql})::text` : sql;
     if (value !== sql) use("json-parameter");
-    if (/^(?:jsonb_build_|jsonb_(?:object_)?agg\(|omem_compat.json_(?:mutate|patch)\(|\(omem_compat.json_mutate\()/u.test(value.trim()) && value.endsWith("::text")) value = value.slice(0, -6);
+    value = jsonbOf(value) ?? value;
     if (value.trim().startsWith("omem_compat.json_extract(")) value = value.replace("omem_compat.json_extract(", "omem_compat.json_value(");
     return `coalesce(to_jsonb(${value}),'null'::jsonb)`;
   };
@@ -251,7 +263,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       } else if (["json_object", "json_array"].includes(name)) {
         use(name); if (name === "json_object" && a.length % 2) fail("json-object-arity", "json_object 需要键值成对");
         const values = args.map((arg, n) => name === "json_object" && n % 2 === 0 ? (arg.length === 1 && arg[0].kind === "parameter" ? `(${a[n]})::text` : a[n]) : jsonValue(arg));
-        out = `jsonb_build_${name === "json_object" ? "object" : "array"}(${values.join(",")})::text`;
+        out = jsonText(`jsonb_build_${name === "json_object" ? "object" : "array"}(${values.join(",")})`);
       } else if (["json_group_array", "json_group_object"].includes(name)) {
         use(name); if (arity(name === "json_group_array" ? 1 : 2)) {
           const distinct = word(args[0][0]) === "distinct";
@@ -264,17 +276,17 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
             return name === "json_group_object" && n === 0 ? `(${render(value)})::text` : jsonValue(value);
           });
           const aggregate = `coalesce(jsonb_${name === "json_group_array" ? "agg" : "object_agg"}(${values.join(",")}${order}), '${name === "json_group_array" ? "[]" : "{}"}'::jsonb)`;
-          out = `${distinct ? `omem_compat.json_distinct_array(${aggregate})` : aggregate}::text`;
+          out = jsonText(distinct ? `omem_compat.json_distinct_array(${aggregate})` : aggregate);
         }
       } else if (name === "json") { use(name); if (arity(1)) out = `(${a[0]})::jsonb`; }
       else if (["json_set", "json_insert", "json_remove"].includes(name)) {
-        use(name); let value = `(${a[0]})::jsonb`;
+        use(name); let value = jsonbOf(a[0]) ?? `(${a[0]})::jsonb`;
         if (a.length < 2 || name !== "json_remove" && a.length % 2 !== 1) fail("json-mutation-arity", `${name} 的路径和值数量不匹配`);
         for (let n = 1; n < a.length; n += name === "json_remove" ? 1 : 2) {
           value = `omem_compat.json_mutate(${value},(${a[n]})::text,${name === "json_remove" ? "'null'::jsonb" : jsonValue(args[n + 1])},'${name.slice(5)}')`;
         }
-        out = `(${value})::text`;
-      } else if (name === "json_patch") { use(name); if (arity(2)) out = `omem_compat.json_patch((${a[0]})::jsonb,(${a[1]})::jsonb)::text`; }
+        out = jsonText(value);
+      } else if (name === "json_patch") { use(name); if (arity(2)) out = jsonText(`omem_compat.json_patch(${a.map(v => jsonbOf(v) ?? `(${v})::jsonb`).join(",")})`); }
       else if (["strftime", "julianday", "unixepoch", "datetime", "date"].includes(name)) {
         use(name); const offset = name === "strftime" ? 1 : 0;
         const input = args[offset], dateValue = decode(input?.[0]);
