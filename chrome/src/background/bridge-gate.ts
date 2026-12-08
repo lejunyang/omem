@@ -2,7 +2,7 @@ import { redactedBodyPaths } from "../shared/bridge-redaction.ts";
 import { BRIDGE_PATH, type BridgeJudgment, type BridgePending, type BridgeWatch, type BrowserTask } from "../shared/bridge-protocol.ts";
 import { GATE_SYNC, inactiveGate, parseGateFailure, parseGateCompletion, parseGateObservation, parseGateRequest, parseGateSending, type GateObservation, type HookGateState } from "../shared/bridge-hook.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
-import { loadAssistantSites } from "../shared/assistant-sites.ts";
+import { loadTaskSites, sitePatternFor } from "./task-sites.ts";
 import { loadCdpMode } from "../shared/cdp-mode.ts";
 import { redactBody, redactUrl } from "../shared/recording.ts";
 import { actuatorPattern, loginReason } from "../shared/actuator.ts";
@@ -10,7 +10,7 @@ import { getStorageItems, setStorageItems } from "../shared/extension-storage.ts
 import { normalizeStoredList } from "../shared/stored-list.ts";
 import type { createBridgeService } from "./bridge-service.ts";
 import type { TaskControl } from "./bridge-client.ts";
-import { actuatorDelay, type ActuatorGate } from "./actuator-service.ts";
+import { actuatorDelay, type ActuatorGate, type BlockedRequest } from "./actuator-service.ts";
 import { injectPageBridge } from "./page-hook-registration.ts";
 import { awaitBridgeJudgment } from "./bridge-judgment.ts";
 import { createBridgeNetworkGuard } from "./bridge-network-guard.ts";
@@ -20,13 +20,24 @@ import { replayProgress } from "../shared/bridge-replay.ts";
 
 export const BRIDGE_LEASES_KEY = "omem.bridge.leases";
 export const BRIDGE_TAIL_MS = 2500;
-type Lease = { task: BrowserTask; control: TaskControl; sites: string[]; epoch: string; pending: Set<Promise<unknown>>; requests: ReturnType<typeof createBridgeRequests>; error?: string; documents: Set<string> };
+type Lease = { task: BrowserTask; control: TaskControl; sites: string[]; epoch: string; pending: Set<Promise<unknown>>; requests: ReturnType<typeof createBridgeRequests>; error?: string; documents: Set<string>;
+  /** 被网络闸挡下的名单外跳转；本人允许那个站点后重新打开它。 */
+  blockedNav?: string };
+/** 判定时发现目标在名单外：拒绝这一笔，但不停任务（多是页面自己的统计、第三方上报）。 */
+class OffListWrite extends Error {}
+const MAX_BLOCKED = 50;
 
 /** 唯一判定入口：hook 和表单只报请求材料，任务身份从后台的实际 tab 绑定取得。 */
-export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>): ActuatorGate & { install(): void } {
+export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>): ActuatorGate & { install(): void; sitesChanged(taskId: string): Promise<void> } {
   const leases = new Map<number, Lease>();
   const observations = new Map<number, GateObservation[]>();
   const guard = createBridgeNetworkGuard();
+  const blockedByTask = new Map<string, BlockedRequest[]>();
+  function noteBlocked(taskId: string, entry: Omit<BlockedRequest, "url"> & { url: string }) {
+    const list = blockedByTask.get(taskId) ?? [];
+    if (list.length < MAX_BLOCKED) list.push({ ...entry, url: redactUrl(entry.url) });
+    blockedByTask.set(taskId, list);
+  }
   let watch: BridgeWatch = { revision: "", watch: [], siteWriteMethods: ["POST", "PUT", "PATCH", "DELETE"] };
   let writes = Promise.resolve();
   const ready = getStorageItems(chrome.storage.session, [BRIDGE_LEASES_KEY]).then(async items => {
@@ -54,7 +65,7 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
     const lease = leases.get(tabId);
     // 无租约只凭后台本地事实确认，不等连接、站点设置或 omem 的 /watch；documentId 仍由 sender 绑定。
     if (!lease || lease.control.signal.aborted || lease.task.expiresAt <= Date.now() || lease.control.state.phase === "login") return inactiveGate();
-    const sites = await loadAssistantSites(chrome.storage.local);
+    const sites = await loadTaskSites(lease.task.taskId);
     if (await loadCdpMode() === "on") return { ...inactiveGate(), active: true, epoch: lease.epoch, expiresAt: lease.task.expiresAt };
     if (!matchesAnyHost(sites, sender.url ?? "")) return { ...inactiveGate(), active: true, epoch: lease.epoch, expiresAt: lease.task.expiresAt };
     return { active: true, sites, watch, expiresAt: lease.task.expiresAt, epoch: lease.epoch };
@@ -63,7 +74,7 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
     await ready; control.signal.throwIfAborted();
     if (leases.get(tabId)?.task.taskId === task.taskId) return;
     await refreshWatch();
-    const sites = await loadAssistantSites(chrome.storage.local);
+    const sites = await loadTaskSites(task.taskId);
     const lease: Lease = { task, control, sites, epoch: crypto.randomUUID(), pending: new Set(), documents: new Set(),
       requests: createBridgeRequests(control.signal, error => { lease.error = error; }) };
     leases.set(tabId, lease); observations.delete(tabId);
@@ -93,9 +104,12 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
     if (!input || tabId === undefined || !lease || input.epoch !== lease.epoch) throw new Error("没有有效的助手任务，请求未发送");
     const { task, control } = lease;
     await control.checkpoint();
-    const sites = await loadAssistantSites(chrome.storage.local);
+    const sites = await loadTaskSites(task.taskId);
     const page = await chrome.tabs.get(tabId);
-    if (!matchesAnyHost(sites, input.url) || !matchesAnyHost(sites, sender.url ?? "") || !matchesAnyHost(sites, page.url ?? "")) throw new Error("请求或页面不在允许的站点名单里，未发送");
+    if (!matchesAnyHost(sites, sender.url ?? "") || !matchesAnyHost(sites, page.url ?? "")) throw new Error("页面不在允许的站点名单里，请求未发送");
+    // 名单内的页面往名单外写：多半是统计、监控上报。拒掉这一笔（不发出），记进结果的 blocked，任务照常往下走；
+    // 真是这一步要靠它完成的写，会在预期或后续步骤上失败，助手看 blocked 就知道原因、可以请本人加名单。
+    if (!matchesAnyHost(sites, input.url)) throw new OffListWrite(`${input.method} 请求的目标不在允许的站点名单里，未发送`);
     if (await loadCdpMode() === "on") throw new Error("CDP 开着时助手的写请求判定未实现，请求未发送");
     const c = await refreshWatch();
     const body = redactBody(input.body);
@@ -160,7 +174,11 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
           const value = parseGateFailure(message.raw);
           if (lease && value?.epoch === lease.epoch && sender.documentId && lease.documents.has(sender.documentId)) lease.error = value.error;
         } else if (message.type === "omem-bridge:unsupported") {
-          if (lease && ["form", "beacon", "sync-xhr"].includes(message.reason)) lease.error = "需要开启 CDP 增强：当前请求无法安全挂起，任务已停下";
+          // beacon 不能挂起等判定，页面钩子已经让它不发出（sendBeacon 返回 false）。它多是统计上报，记一笔、不停任务；
+          // 表单（带文件或新窗口）和同步 XHR 通常就是这一步要做的事，仍然停下说明原因。
+          const target = typeof message.url === "string" && /^https?:\/\//.test(message.url) ? message.url.slice(0, 2048) : sender.url ?? "";
+          if (lease && message.reason === "beacon") noteBlocked(lease.task.taskId, { method: "POST", url: target, type: "beacon", reason: "beacon" });
+          else if (lease && ["form", "sync-xhr"].includes(message.reason)) lease.error = "需要开启 CDP 增强：当前请求无法安全挂起，任务已停下";
         } else if (message.type === "omem-bridge:hook-ready") {
           if (lease && lease.epoch === message.epoch && sender.documentId && message.documentId === sender.documentId) {
             // 所有握手文档都能报告内部失败；只有主文档握手可解除标签页的启动保护。
@@ -192,7 +210,12 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
       if (message.type === "omem-bridge:judge") current?.pending.add(result);
       void result.then(reply, error => {
         const lease = leases.get(tabId);
-        if (lease && message.type === "omem-bridge:judge") {
+        if (lease && message.type === "omem-bridge:judge" && error instanceof OffListWrite) {
+          const input = parseGateRequest(message.raw);
+          if (input?.epoch === lease.epoch) { noteBlocked(lease.task.taskId, { method: input.method, url: input.url, type: "request", reason: "off-list" }); lease.requests.drop(input.id); }
+          reply({ ok: false, error: (error as Error).message, quiet: true });
+          return;
+        } else if (lease && message.type === "omem-bridge:judge") {
           lease.error = (error as Error).message;
           const input = parseGateRequest(message.raw);
           if (input?.epoch === lease.epoch) lease.requests.finish({ id: input.id, epoch: input.epoch, ok: false, error: lease.error }, sender);
@@ -206,7 +229,7 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
       if (lease && change.status === "loading") {
         lease.requests.documentLeft();
         lease.documents.clear();
-        void loadAssistantSites(chrome.storage.local).then(sites => guard.arm(tabId, sites));
+        void loadTaskSites(lease.task.taskId).then(sites => guard.arm(tabId, sites));
       }
     });
     chrome.tabs.onRemoved.addListener(tabId => {
@@ -226,7 +249,20 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
       lease?.requests.response(details.requestId, { error: details.error });
       if (!lease || details.error !== "net::ERR_BLOCKED_BY_CLIENT") return;
       const reason = details.type === "main_frame" && loginReason({ visibleRules: [], url: details.url, sites: lease.sites });
-      if (!reason) { lease.error = "请求被本地站点或启动保护阻止，任务已停下"; return; }
+      if (!reason) {
+        // 名单内的写被挡只可能是启动保护（钩子还没握手），仍然停下；名单外的写多是第三方上报，记一笔继续。
+        if (details.type !== "main_frame") {
+          if (matchesAnyHost(lease.sites, details.url)) lease.error = "请求被启动保护阻止（页面还没准备好），任务已停下";
+          else noteBlocked(lease.task.taskId, { method: details.method, url: details.url, type: details.type, reason: "off-list" });
+          return;
+        }
+        // 名单外的页面跳转（例如点了一个去别的站点的链接）：不停任务，转成“名单外的站点”提问，等本人在侧边栏回答。
+        const host = sitePatternFor(details.url);
+        if (!host) { lease.error = "页面要跳到不能打开的地址，任务已停下"; return; }
+        lease.blockedNav = details.url;
+        void lease.control.update({ phase: "site", tabId: details.tabId, site: { host, url: redactUrl(details.url) }, message: `页面要跳到名单外的站点 ${host}，等本人允许` });
+        return;
+      }
       // 名单外登录导航先由 DNR 拦下，再解除任务范围让本人处理；不能为了识别登录而放行跳转。
       void lease.control.update({ phase: "login", tabId: details.tabId, message: reason });
       void suspend(lease.task.taskId).then(async () => {
@@ -240,7 +276,21 @@ export function createBridgeGate(bridge: ReturnType<typeof createBridgeService>)
       observations.set(details.tabId, [...(observations.get(details.tabId) ?? []), { method: details.method, url: details.url, status: details.statusCode, at: Date.now() }].slice(-200));
     }, { urls: ["http://*/*", "https://*/*"] });
   }
-  return { install, prepare, suspend, finish, settle, assert,
+  /**
+   * 本人允许了名单外的站点（只这一次或加进名单）之后：这个任务的标签页重装网络规则、让页面钩子重读名单，
+   * 被挡下的那次跳转重新打开。没有任务的标签页不动。
+   */
+  async function sitesChanged(taskId: string) {
+    for (const [tabId, lease] of leases) if (lease.task.taskId === taskId) {
+      lease.sites = await loadTaskSites(taskId);
+      await guard.arm(tabId, lease.sites);
+      await sync(tabId).catch(() => undefined);
+      const url = lease.blockedNav;
+      if (url && matchesAnyHost(lease.sites, url)) { lease.blockedNav = undefined; await chrome.tabs.update(tabId, { url }).catch(() => undefined); }
+    }
+  }
+  return { install, prepare, suspend, finish, settle, assert, sitesChanged,
+    blocked(taskId) { const list = blockedByTask.get(taskId) ?? []; blockedByTask.delete(taskId); return list; },
     receipts: taskId => [...leases.values()].filter(l => l.task.taskId === taskId).flatMap(l => l.requests.receipts()).map(r => ({ ...r, url: redactUrl(r.url) })),
     observed(tabId, since, request, patternKind) {
     return !!request && (observations.get(tabId) ?? []).some(r => r.at >= since && r.method === request.method.toUpperCase() &&

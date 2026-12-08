@@ -72,6 +72,17 @@ const runReplayBridge: BrowserCommand<[ReplayScenario], void> = async (ctx, mode
       const answer = await ext.evaluate(m => chrome.runtime.sendMessage(m), { type: "omem-bridge:answer", askId, approved: mode === "pending-allow", choice: 0 });
       assert.equal(answer.ok, true, JSON.stringify(answer));
     }
+    if (mode === "site") {
+      // 名单外的站点不再直接失败：任务停在 site 阶段等本人；侧边栏点“不允许”后才按 site 结束（宿主映射成 page_error）。
+      await until(async () => (await state()).tasks.some(t => t.taskId === task.taskId && t.phase === "site"));
+      const shown = (await state()).tasks.find(t => t.taskId === task.taskId)!;
+      assert.equal(shown.site?.host, "localhost");
+      assert.equal(fixture.results.has(task.taskId), false, "等本人回答时不能交结果");
+      const wrong = await ext.evaluate(m => chrome.runtime.sendMessage(m), { type: "omem-bridge:site", taskId: task.taskId, host: "other.example.test", choice: "always" });
+      assert.equal(wrong.ok, false, "只认任务自己提出的主机");
+      const denied = await ext.evaluate(m => chrome.runtime.sendMessage(m), { type: "omem-bridge:site", taskId: task.taskId, host: "localhost", choice: "deny" });
+      assert.equal(denied.ok, true, JSON.stringify(denied));
+    }
     if (["pause", "stop", "recovery"].includes(mode)) {
       await until(async () => (await state()).tasks.some(t => t.taskId === task.taskId && t.index === 1 && t.results.length === 1));
       if (mode === "pause") {
@@ -105,6 +116,7 @@ const runReplayBridge: BrowserCommand<[ReplayScenario], void> = async (ctx, mode
       if (mode === "pending-deny") assert.equal(fixture.writes.length, 0);
       if (mode === "ambiguous") assert.equal((output.result?.candidates as unknown[]).length, 2);
       if (mode === "recovery") { assert.match(output.error!, /第 1 步之后中断/); assert.equal(fixture.writes.length, 1); }
+      if (mode === "site") assert.match(output.error!, /本人没有允许 localhost/);
       if (mode === "expectation") {
         assert.deepEqual((output.result?.steps as unknown[])[1], { id: "fail", ok: false, actionDone: true });
         if (process.env.OMEM_ARTIFACTS) await page.screenshot({ path: join(process.env.OMEM_ARTIFACTS, "T2", "预期失败停下时的页面.png") });

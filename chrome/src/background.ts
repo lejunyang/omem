@@ -181,6 +181,7 @@ const browserBridge = createBridgeService((task, control) =>
 const browserGate = createBridgeGate(browserBridge);
 const browserActuator = createActuatorService(browserGate);
 browserGate.install();
+browserBridge.onSitesChanged(taskId => browserGate.sitesChanged(taskId));
 browserBridge.install();
 // 助手正在操作的标签页顶上的胶囊（第几步、暂停、停下）：跟着任务状态画和撤
 createAgentCapsuleService(browserBridge).install();

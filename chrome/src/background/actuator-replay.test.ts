@@ -18,7 +18,7 @@ beforeEach(() => {
     update: vi.fn(async () => ({})), query: async () => []
   }, windows: { update: vi.fn(async () => ({})) } });
   invoke.mockReset().mockResolvedValue({ ok: true }); scene.mockReset().mockResolvedValue("项目 A token=hidden");
-  gate = { prepare: vi.fn(async () => {}), suspend: vi.fn(async () => {}), finish: vi.fn(async () => {}), settle: vi.fn(async () => {}), assert: vi.fn(), receipts: () => [], observed: vi.fn(() => true) };
+  gate = { prepare: vi.fn(async () => {}), suspend: vi.fn(async () => {}), finish: vi.fn(async () => {}), settle: vi.fn(async () => {}), assert: vi.fn(), receipts: () => [], blocked: () => [], observed: vi.fn(() => true) };
   task = { kind: "replay", taskId: "task", runId: "run", skill: "order-save", tabId: 1, expiresAt: Date.now() + 10_000,
     args: { origin: "https://example.test", site: "example.test", from: "save", startStep: 2, totalSteps: 3, steps: [
       { id: "save", action: "click", locator: { css: "#save" } }, { id: "read", action: "extract", extract: { text: "#result" } }
@@ -108,11 +108,17 @@ test("登录框停下并解除任务范围，交现场，不等待继续或重�
   expect(output).toMatchObject({ ok: false, result: { reason: "login", text: "项目 A token=[REDACTED]", steps: [{ id: "save", ok: false, actionDone: false }] } });
   expect(gate.suspend).toHaveBeenCalled();
 });
-test("写请求在最后一步被拒也标该步失败；名单外站点直接拒绝", async () => {
+test("写请求在最后一步被拒也标该步失败；名单外站点先问本人，没允许就停", async () => {
   vi.mocked(gate.settle).mockImplementation(async () => { if (control.state.actionDone) throw new Error("写请求已拒绝"); });
   expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: false, result: { stoppedAt: "save", reason: "page_error", steps: [{ id: "save", ok: false, actionDone: true }] } });
   task.args.origin = "https://outside.test";
-  expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: false, error: expect.stringContaining("名单"), result: { reason: "page_error" } });
+  const phases: string[] = [];
+  const update = control.update;
+  control.update = async patch => { if (patch.phase) phases.push(patch.phase); await update(patch); };
+  // 桩的 checkpoint 立即放开、没有人回答：当成没允许。
+  expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: false, error: expect.stringContaining("本人没有允许 outside.test"), result: { reason: "page_error" } });
+  expect(phases).toContain("site");
+  expect(control.state.site).toMatchObject({ host: "outside.test" });
 });
 test("回放只交约定的步骤结果，大请求回执不会挤掉账本", async () => {
   gate.receipts = () => Array.from({ length: 100 }, (_, i) => ({ id: String(i), method: "POST", url: "https://example.test/" + "a".repeat(8000), source: "gate", outcome: "response", status: 200 }));

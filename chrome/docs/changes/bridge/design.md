@@ -63,6 +63,7 @@ worker 被回收时，执行器及在途请求的状态已经丢失。恢复后�
 | `omem-bridge:state` | 无 | `{ok,state}`：开关、连接、浏览器身份、在场及三项依据、任务、待审批、最近记录 |
 | `omem-bridge:rename` | `name` | 更新身份并重新登记后的状态 |
 | `omem-bridge:control` | `taskId,action`（pause / resume / stop） | 更新后的状态；登录处理完也发 resume |
+| `omem-bridge:site` | `taskId,host,choice`（once / always / deny） | 更新后的状态；只认任务停在 site 阶段、host 等于 `state.site.host` 的那一条 |
 | `omem-bridge:answer` | `askId,approved,choice?` | 调宿主现有审批；choice 为 0 批一次，1 对应卡片提供的以后不再审批 |
 | `omem-bridge:context` | `windowId` | 名单内前台页的 `browser:{id,tabId,url,title}` |
 | `omem-bridge:changed` | 后台广播 | `state` 与主动查询相同 |
@@ -134,6 +135,15 @@ HTTP 请求体和工具参数规则共用的保存校验接受点号字段、数
 | otp | 可见的 one-time-code 输入框 | 高亮、切前台、等继续 |
 | captcha | 可见的 captcha 标识容器、data-sitekey 或验证码 iframe | 高亮、切前台、等继续 |
 | 登录跳转 | 名单外主机含 login / signin / sso / auth / accounts 独立段 | 先阻止导航、切前台让本人处理，不在名单外执行步骤 |
+| 名单外站点 | 步骤要打开名单外的地址（navigate、open_tab、任务起始页、`tab` 指向的页），或页面跳转被网络闸挡下（`main_frame`），且不属于登录跳转 | 任务进 `phase: "site"`，`site: {host,url}`（url 遮盖）；不切前台；侧边栏 `omem-bridge:site` 回答 |
+
+**名单外站点的回答**（`background/task-sites.ts`、`bridge-service.ts`、`bridge-gate.ts` 的 `sitesChanged`）：
+
+- **once**：主机记进这个任务的临时名单（只在内存，任务结束清掉）。执行器、页面钩子的 state、判定的页面检查和 DNR 的 ALLOW 都认它；写请求照常问 omem 判定。
+- **always**：主机写进 `omem.assistant.sites`。名单只增不减时 `bridge-client.configure` 原地换 `sites`、重新登记，不换代次、不停在跑的任务；名单缩小仍按换连接处理。
+- **deny**：任务以 `ActuatorError("site", "本人没有允许 〈主机〉")` 结束。
+- 放行后请求闸给这个任务的标签页重装 DNR、通知钩子重读，被挡的那次跳转重新打开；执行器在 `tab()` 里等它加载完再继续。等回答的时间加回单步时限（navigate、open_tab、`invoke`、`waitLoaded`）。任务总时限不延长，到期报“等本人允许 〈主机〉 超时”。
+- 只认扩展页面发来的消息；页面顶部的胶囊只有「去侧边栏」（`omem-side:open` 到 `act` 页），不能回答。
 
 普通 act 接管期间暂停任务的请求拦截，让本人正常登录。名单外登录导航已被阻止，本人可手动刷新登录页；回到名单内页面后点继续。继续时重新检查页面与名单，仍有登录框就再次等待。回放交回 login 结果，由新任务的 from 续放。任务总时限不会延长。
 
@@ -184,14 +194,14 @@ pending 挂到宿主任务 expiresAt（默认 120 秒，宿主可设至 600 秒�
 ### 操作窗口与恢复
 
 - **窗口**：任务开始准备页面时起，到最后一步完成后 2,500 毫秒。窗口内已登记的请求在判定后继续跟踪到 Mock 和发送完成，受整个任务期限约束。失败、取消、本人停下立即撤掉未发送的请求。窗口结束后不再拦本人手动请求。
-- **本地网络闸**：任务标签页临时 DNR session 规则挡住名单外主机。导航初期先挡写方法，后台以 sender.documentId 绑定具体文档的握手后解除启动保护。MAIN 写请求等待该状态最多 7 秒；默认 inactive 不解除等待。进入 Mock 和原生发送前检查同一文档及任务，范围变化失败；被挡的请求会使任务停止并报告。没有任务的标签页不装这些规则。握手的状态查询、文档编号、启动确认和超时失败进入现有页面报错缓冲，`omem-diag:summary` 和 `omem-diag:snapshot` 可读取。
+- **本地网络闸**：任务标签页临时 DNR session 规则只挡名单外主机的 `main_frame` 跳转（转成站点提问）和写方法（钩子挡不住的通道的兜底）；名单外的 GET / HEAD 子资源照常加载。被挡的名单外写记进任务结果的 `blocked`，不停任务；名单内的写被挡只可能是启动保护，照旧停下。页面钩子只把写方法送去判定，名单外的写由判定拒掉（回复带 `quiet`，钩子不再报回失败），也记进 `blocked`；beacon 同样不发、记一笔、不停任务。导航初期先挡写方法，后台以 sender.documentId 绑定具体文档的握手后解除启动保护。MAIN 写请求等待该状态最多 7 秒；默认 inactive 不解除等待。进入 Mock 和原生发送前检查同一文档及任务，范围变化失败；被挡的请求会使任务停止并报告。没有任务的标签页不装这些规则。握手的状态查询、文档编号、启动确认和超时失败进入现有页面报错缓冲，`omem-diag:summary` 和 `omem-diag:snapshot` 可读取。
 - **接管**：登录或验证码期间移除该任务的钩子范围和临时网络规则，本人可以登录。继续时重新准备。暂停仍保留范围并挂住新请求；停下拒绝未发请求。
 - **重启**：session 的 lease 在 worker 恢复时撤销，遗留 DNR 规则清除；运行中的任务回报中断，避免再次点击或提交。
 - **CDP**：开启时先给出 CDP 拒绝原因，再检查任务代次；同时切换连接或清空名单也保留该原因。开启时拒绝所有助手任务，提示“CDP 开着时助手的写请求判定未实现，任务拒绝执行”。不自动开启 CDP。关闭后新任务才可执行。既有 Mock / 录制仍保留页面钩子采集响应；助手判定不获得任务范围，不参与 CDP 模式的请求。
 
 ### 已知边界
 
-- **内容脚本能力**：同步 XHR、beacon、含文件的表单和跨标签页表单无法可靠挂起，本版停止并报告；不悄悄发送。原生点击、输入和键盘事件均不是真实用户事件，要求 isTrusted 的站点可能需要本人处理。
+- **内容脚本能力**：同步 XHR、含文件的表单和跨标签页表单无法可靠挂起，本版停止并报告；不悄悄发送。beacon 也挂不住，但它多是统计上报：不发出、记进 `blocked`、任务继续。原生点击、输入和键盘事件均不是真实用户事件，要求 isTrusted 的站点可能需要本人处理。
 - **页面可信度**：页面可见的钩子不是隔离恶意页面的安全沙箱。网页可自带 Worker、保存原生请求入口或伪造 MAIN 事件。扩展只把这些事件当有界材料；名单外网络由独立 DNR 闸住。本版针对正常页面的 fetch / XHR / 表单路径，不承诺拦截页面内任意脚本的所有网络通道。
 - **界面接线**：见上面「界面接线」。「操作」页和回放均已接入；回放的技能名与完整步号读 kind、skill、startStep、totalSteps。
 - **http 站点（待修）**：`inject/hook-gate.ts` 和 `gate-bridge.ts` 给写请求编号用 `crypto.randomUUID()`，它只在安全上下文里有。名单里的站点是 http 而且不是本机（例如内网的 `http://admin.example.test`）时，任务里的写请求在判定前就报 “crypto.randomUUID is not a function”、不发出，页面自己的 fetch 收到这个错误；点击那一步照样算成功，任务交回成功，助手不知道请求没发。界面那一批截图时发现，截图改用 https 的假站点；`hook-mock-engine.ts` 已有退路写法可照抄。
