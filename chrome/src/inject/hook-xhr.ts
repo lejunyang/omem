@@ -5,6 +5,7 @@ import type { HookEngine } from "./hook-mock-engine.ts";
 import { absoluteUrl, type Remember, type Candidates } from "./hook-request.ts";
 import { sendHookRequest } from "./hook-send.ts";
 import { readXhrResponse } from "./hook-xhr-response.ts";
+import { uploadSize } from "../shared/upload-summary.ts";
 
 interface XhrMeta {
   method: string;
@@ -30,10 +31,17 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
   const { open, send, setRequestHeader, abort } = Xhr.prototype;
   const uploadUsed = new WeakSet<XMLHttpRequest>();
   const upload = Object.getOwnPropertyDescriptor(Xhr.prototype, "upload")!;
-  // Fetch 无法提供 XHR 上传事件。任务中使用 upload API 的实例明确拒绝，手动请求原样工作。
+  // 任务里的写由 fetch 代发，浏览器不会在原 XHR 的 upload 上报进度；记下用过 upload 的实例，代发时按顺序补发
+  // loadstart → progress → load → loadend（进度只有开始和发完两点，lengthComputable 用估算的总字节数）。
   Object.defineProperty(Xhr.prototype, "upload", { ...upload, get(this: XMLHttpRequest) {
     uploadUsed.add(this); return upload.get!.call(this);
   } });
+  const uploadEvents = (xhr: XMLHttpRequest, total: number) => {
+    const target = upload.get!.call(xhr) as XMLHttpRequestUpload;
+    const fire = (type: string, loaded: number) => target.dispatchEvent(new ProgressEvent(type, { lengthComputable: true, loaded, total }));
+    return { start: () => fire("loadstart", 0), done: () => { fire("progress", total); fire("load", total); fire("loadend", total); },
+      failed: () => { fire("error", 0); fire("loadend", 0); } };
+  };
   const overrideMimeType = Xhr.prototype.overrideMimeType;
   Xhr.prototype.overrideMimeType = function (mime) {
     const meta = metas.get(this); if (meta) meta.mimeOverride = true;
@@ -113,9 +121,10 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
       if (controller.signal.aborted) { release(); return; }
       scope?.assert();
       permit?.assert();
-      if (permit && (meta.credentials || meta.mimeOverride || uploadUsed.has(xhr) || xhr.responseType === "document" || body instanceof Document)) {
-        throw new Error("助手任务内的 XHR 不支持 open 凭据、upload、文档响应/正文或 overrideMimeType，请求未发送");
+      if (permit && (meta.credentials || meta.mimeOverride || xhr.responseType === "document" || body instanceof Document)) {
+        throw new Error("助手任务内的 XHR 不支持 open 凭据、文档响应/正文或 overrideMimeType，请求未发送");
       }
+      const progress = permit && uploadUsed.has(xhr) ? uploadEvents(xhr, uploadSize(body)) : undefined;
       const request = { ...meta, body: typeof body === "string" ? body : "" };
       const entry = engine.active() && engine.match(request);
       // 无 Mock 的任务写请求也必须接管；原生 XHR 无法关闭 307/308 自动重定向。
@@ -126,10 +135,18 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
         }, Math.max(0, xhr.timeout - (performance.now() - started))) : undefined;
         try {
           xhr.dispatchEvent(new ProgressEvent("loadstart")); controller.signal.throwIfAborted();
-          const real = () => sendHookRequest(nativeFetch, meta.url, {
-              method: meta.method, headers: meta.headers, body: body as BodyInit | null,
-              credentials: xhr.withCredentials ? "include" : "same-origin", signal: controller.signal,
-            }, meta.method, permit, scope);
+          progress?.start();
+          const real = async () => {
+            try {
+              const response = await sendHookRequest(nativeFetch, meta.url, {
+                method: meta.method, headers: meta.headers, body: body as BodyInit | null,
+                credentials: xhr.withCredentials ? "include" : "same-origin", signal: controller.signal,
+              }, meta.method, permit, scope);
+              // 拿到响应头说明请求体已经发完。
+              progress?.done();
+              return response;
+            } catch (error) { progress?.failed(); throw error; }
+          };
           const { response, mocked, patchMiss } = entry ? await engine.execute(entry, request, real, controller.signal)
             : { response: await real(), mocked: false, patchMiss: false };
           const { bytes, text } = await readXhrResponse(xhr, response, controller.signal);

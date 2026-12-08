@@ -4,6 +4,7 @@ import { createHandshakeDiagnostic } from "./gate-diagnostics.ts";
 import { GATE_FAILURE, GATE_COMPLETE, GATE_OBSERVED, GATE_REPLY, GATE_REQUEST, GATE_SENDING, GATE_SEND_REPLY, GATE_STATE, GATE_HANDSHAKE, GATE_HANDSHAKE_TIMEOUT, inactiveGate, type HookGateState } from "../shared/bridge-hook.ts";
 import type { BridgeRequest } from "../shared/bridge-protocol.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
+import { blobFacts, describeFile, formDataSummary } from "../shared/upload-summary.ts";
 import { needsBridgeJudge } from "../shared/bridge-state.ts";
 
 export interface GatePermit { assert(): void; sending(): Promise<void>; release(error?: unknown): void }
@@ -161,9 +162,13 @@ export async function gateBody(body: BodyInit | Document | null | undefined): Pr
   if (typeof body === "string") text = body;
   else if (body instanceof URLSearchParams) text = body.toString();
   else if (body instanceof FormData) {
-    if ([...body.values()].some(v => typeof v !== "string")) return { bodyTruncated: true };
-    text = new URLSearchParams([...body] as [string, string][]).toString();
-  } else return { bodyTruncated: true };
+    // 上传：文件只写名字、大小、类型（upload-summary.ts），判定和待批准卡片看得到传了什么；摘要不是完整正文，标 truncated。
+    const summary = formDataSummary(body);
+    if (summary.files.length) return { body: summary.body.slice(0, 65536), bodyTruncated: true };
+    text = summary.body;
+  } else if (body instanceof Blob) return { body: describeFile(blobFacts(body)), bodyTruncated: true };
+  else if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return { body: `[二进制 ${body.byteLength} 字节]`, bodyTruncated: true };
+  else return { bodyTruncated: true };
   return { body: text.slice(0, 65536), ...(text.length > 65536 && { bodyTruncated: true }) };
 }
 
@@ -180,8 +185,9 @@ export function patchDirectSubmit(gate: HookGate) {
     }
     if (!gate.needed(method, url)) return native.call(this);
     const form = this; const value = gateForm(form);
-    if (value.file || (value.target && value.target !== "_self")) { gate.unsupported("form"); return; }
-    void gate.before({ method, url, body: value.fields.slice(0, 65536), bodyTruncated: value.fields.length > 65536, contentType: value.contentType })!.then(permit => {
+    // 带文件的表单可以等审批（文件留在输入框里，批准后照原样原生提交）；只有提交到别的窗口的还挡不住。
+    if (value.target && value.target !== "_self") { gate.unsupported("form"); return; }
+    void gate.before({ method, url, body: value.fields.slice(0, 65536), bodyTruncated: value.file || value.fields.length > 65536, contentType: value.contentType })!.then(permit => {
       try {
         permit?.assert();
         if (JSON.stringify(gateForm(form)) !== JSON.stringify(value)) throw new Error("审批期间表单已变化，请重新提交");
