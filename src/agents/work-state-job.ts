@@ -190,14 +190,18 @@ export function peopleDue(app: App, opts: { since: string; limit: number }): Per
     const slug = personSlug(app, { id: s.id, name, email: who?.email });
     // Their messages to or around the owner since the card was last updated (or the window), and the owner's to them in private.
     const from = Math.max(sinceMs, seen);
+    // With no owner id nobody can be mentioned: an empty pattern rules the mentions test out (an empty
+    // LIKE alone would match the messages that mention no one), instead of a sentinel that PostgreSQL
+    // cannot store.
+    const mention = me ? `%${me}%` : "";
     const rows = all<{ chat_id: string; sender_kind: string; sender_name: string; content: string; msg_type: string; create_ms: number; source_id: string | null; line: number | null }>(
       app.db,
       `select m.chat_id, m.sender_kind, m.sender_name, m.content, m.msg_type, m.create_ms, m.source_id, m.line from lark_messages m left join lark_cursors c on c.chat_id = m.chat_id
         where m.create_ms > ? and (
-          (m.sender_id = ? and (c.kind = 'p2p' or m.mentions like ? or exists (select 1 from lark_messages o where o.chat_id = m.chat_id and o.sender_kind = 'owner' and o.create_ms between m.create_ms - 1800000 and m.create_ms + 1800000)))
+          (m.sender_id = ? and (c.kind = 'p2p' or (m.mentions like ? and ? <> '') or exists (select 1 from lark_messages o where o.chat_id = m.chat_id and o.sender_kind = 'owner' and o.create_ms between m.create_ms - 1800000 and m.create_ms + 1800000)))
           or (m.sender_kind = 'owner' and c.kind = 'p2p' and exists (select 1 from lark_messages x where x.chat_id = m.chat_id and x.sender_id = ?)))
         order by m.create_ms desc limit ?`,
-      from, s.id, me ? `%${me}%` : "\u0000", s.id, PERSON_LINES,
+      from, s.id, mention, mention, s.id, PERSON_LINES,
     ).reverse();
     out.push({
       id: s.id, name, email: who?.email ?? null, slug, score: s.score, p2p: s.p2p, mentions: s.mentions, near: s.near, last: s.last,
