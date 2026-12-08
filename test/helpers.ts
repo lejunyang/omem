@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { App } from "../src/core/app.ts";
@@ -12,8 +12,27 @@ export function testApp(at?: string) { return openTestApp(at, pgMode ? "postgres
 /** A SQLite app also when the run is on PostgreSQL: for tests that compare the two backends or test the SQLite file itself. */
 export function sqliteTestApp(at?: string) { return openTestApp(at, "sqlite"); }
 
-function openTestApp(at: string | undefined, backend: "sqlite" | "postgres") {
-  const home = at ?? mkdtempSync(join(tmpdir(), "omem-test-"));
+/**
+ * App.open for a data directory the test set up itself (its config.json written first), on the run's
+ * backend: with OMEM_TEST_DATABASE=postgres the home gets a database of its own like testApp()'s, and
+ * opening it again (App.open(home) or openHome(home)) reaches the same database. Unlike testApp() it
+ * changes no settings and creates no personal space.
+ */
+export function openHome(home: string) { return openOn(home, pgMode ? "postgres" : "sqlite"); }
+
+/**
+ * A new data directory with `config` as its config.json, for tests that start the service on it themselves
+ * (`boot(home)`, a child process): with OMEM_TEST_DATABASE=postgres it already has its database, reset
+ * like testApp()'s, so whatever opens it next reaches that database.
+ */
+export function testHome(config: Record<string, unknown> = {}, prefix = "omem-test-") {
+  const home = mkdtempSync(join(tmpdir(), prefix));
+  writeFileSync(join(home, "config.json"), JSON.stringify(config));
+  if (pgMode) openHome(home).db.close();
+  return home;
+}
+
+function openOn(home: string, backend: "sqlite" | "postgres") {
   // OMEM_TEST_DATABASE=postgres: this home gets its own database in the run's shared PostgreSQL cluster.
   const reused = backend === "postgres" ? usePostgresHome(home) : undefined;
   let app = App.open(home);
@@ -21,6 +40,11 @@ function openTestApp(at: string | undefined, backend: "sqlite" | "postgres") {
     // A test before changed its structure: copy the template again.
     app.db.close(); recopyTestDatabase(reused); app = App.open(home);
   }
+  return app;
+}
+
+function openTestApp(at: string | undefined, backend: "sqlite" | "postgres") {
+  const app = openOn(at ?? mkdtempSync(join(tmpdir(), "omem-test-")), backend);
   ensurePersonalSpace(app);
   // Tests exercise notify/items directly, not the ingest first-nudge grace window.
   app.config.notify.firstNudgeDelayMinutes = 0;

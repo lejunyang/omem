@@ -37,7 +37,7 @@ function kept(app: App, uri: string, title = uri) {
   return s.id;
 }
 const page = (app: App, space: string, slug: string, cites: string[]) => {
-  run(app.db, "insert or replace into pages(id, space_id, slug, title, body, hash, updated_at) values(?,?,?,?,?,?,?)", `${space}/${slug}`, space, slug, `页面 ${slug}`, "正文", "h", now());
+  run(app.db, "insert into pages(id, space_id, slug, title, body, hash, updated_at) values(?,?,?,?,?,?,?) on conflict(id) do update set title=excluded.title, body=excluded.body, hash=excluded.hash, updated_at=excluded.updated_at", `${space}/${slug}`, space, slug, `页面 ${slug}`, "正文", "h", now());
   for (const id of cites) run(app.db, "insert into page_cites(page_id, source_id, line_start, line_end, hash) values(?,?,1,1,'h')", `${space}/${slug}`, id);
 };
 

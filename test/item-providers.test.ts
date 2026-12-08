@@ -15,7 +15,7 @@ import { deliverPluginEvents } from "../src/plugins/event-delivery.ts";
 import { replaceSubscriptions } from "../src/plugins/event-store.ts";
 import type { ExternalItem, ItemProvider, PluginEventV1, Subscription } from "../src/plugins/types.ts";
 import { startServer } from "../src/server/http.ts";
-import { testApp } from "./helpers.ts";
+import { sqliteOnly, testApp } from "./helpers.ts";
 
 const ext = { key: "a", url: "https://example.org/items/a", title: "检查库存", status: "open", revision: "1", updatedAt: "2026-11-01T00:00:00Z" };
 let app: ReturnType<typeof testApp>;
@@ -256,7 +256,7 @@ it("includes the provider URL in created and status events without the imported 
   expect(bodies.join("")).not.toContain(items[0].summary);
 });
 
-it("migrates the first legacy mapping and its pending write on reopen", () => {
+it.skipIf(sqliteOnly("从旧版 SQLite 文件迁移"))("migrates the first legacy mapping and its pending write on reopen", () => {
   const a = configureTarget(app, "owner", config);
   const b = configureTarget(app, "owner", { ...config, target: "second" });
   const original = upsertItem(app, undefined, { title: "初次导入" });

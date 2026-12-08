@@ -14,7 +14,7 @@ import { splice, tunnelConnect } from "../src/core/peer-tunnel.ts";
 import { Duplex } from "node:stream";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { startServer } from "../src/server/http.ts";
-import { testApp } from "./helpers.ts";
+import { sqliteOnly, testApp } from "./helpers.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until<T>(f: () => Promise<T | null | undefined | false>, ms = 30_000): Promise<T> {
@@ -283,11 +283,14 @@ describe("preview of a delegation's workspace", () => {
 
     // A command that cannot even be spawned (a NUL in it) ends the preview at once, with no process to
     // stop; starting another afterwards never signals an unknown pid (kill(-1) would hit every process).
+    // The NUL has to be stored in the space's settings first, which PostgreSQL text and jsonb cannot hold.
     const kills = vi.spyOn(process, "kill");
-    updateSpace(box, repo.id, { settings: { previewCommands: `商城: "${process.execPath}" launch.mjs\n坏: echo a\u0000b`, setupCommand: `"${process.execPath}" -e "require('fs').writeFileSync('setup.txt','ok')"` } });
-    const bad = await api<{ id: string; status: string; reason: string; log: string }>("/api/previews", { method: "POST", body: JSON.stringify({ run: r.id, space: repo.id, name: "坏" }) });
-    expect(bad).toMatchObject({ status: "exited", reason: "命令没能运行（看输出）" });
-    expect(bad.log).toMatch(/null bytes/);
+    if (!sqliteOnly("设置里存 NUL 字符（PostgreSQL 的文本和 jsonb 存不了）")) {
+      updateSpace(box, repo.id, { settings: { previewCommands: `商城: "${process.execPath}" launch.mjs\n坏: echo a\u0000b`, setupCommand: `"${process.execPath}" -e "require('fs').writeFileSync('setup.txt','ok')"` } });
+      const bad = await api<{ id: string; status: string; reason: string; log: string }>("/api/previews", { method: "POST", body: JSON.stringify({ run: r.id, space: repo.id, name: "坏" }) });
+      expect(bad).toMatchObject({ status: "exited", reason: "命令没能运行（看输出）" });
+      expect(bad.log).toMatch(/null bytes/);
+    }
 
     // The workspace goes away (applied elsewhere, reclaimed): the preview stops by itself.
     // Prepared once: the next preview starts right away.

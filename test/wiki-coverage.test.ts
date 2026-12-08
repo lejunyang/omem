@@ -10,6 +10,7 @@ import { citeCounts } from "../src/sources/cites.ts";
 import { pullTables } from "../src/core/pull-data.ts";
 import { runPeerCommand } from "../src/core/peer-exec.ts";
 import { testApp } from "./helpers.ts";
+import { queryPlan } from "./db-backends.ts";
 
 let app: ReturnType<typeof testApp>;
 const at = () => new Date().toISOString();
@@ -100,9 +101,15 @@ describe("重点文档覆盖", () => {
     expect(sql.join('\n')).not.toMatch(/\b(?:text|runs|chunks)\b/);
     const linkQuery = sql.find((q) => q.includes('join lark_doc_links'))!;
     prepare.mockRestore();
-    const plan = all<{ detail: string }>(app.db, `explain query plan ${linkQuery}`, JSON.stringify([{ id: 'doc-0', token: 'TokenNumber0' }]));
-    expect(plan.some((p) => /SEARCH l USING.*INDEX/.test(p.detail))).toBe(true);
-    expect(plan.some((p) => /SEARCH m USING.*INDEX/.test(p.detail))).toBe(true);
+    const plan = queryPlan(app.db, linkQuery, [JSON.stringify([{ id: 'doc-0', token: 'TokenNumber0' }])]);
+    if (plan.sqlite !== null) {
+      expect(plan.sqlite).toMatch(/SEARCH l USING.*INDEX/);
+      expect(plan.sqlite).toMatch(/SEARCH m USING.*INDEX/);
+    } else {
+      // Both joined tables are read by index condition, neither whole.
+      expect(plan.postgres).not.toMatch(/Seq Scan on (?!json)\w+ (l|m)\b/);
+      expect(plan.postgres.match(/Index Cond: /g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    }
   });
 
   it("enforces the nightly and per-space caps and takes the globally highest scores", () => {

@@ -15,7 +15,8 @@ import { setRoleFullAccess } from "../src/agents/builtin-roles.ts";
 import { agentSpecSchema, saveAgentSpec } from "../src/agents/specs.ts";
 import { launch } from "../src/agents/spawn.ts";
 import { startServer } from "../src/server/http.ts";
-import { testApp } from "./helpers.ts";
+import { pgMode, testApp } from "./helpers.ts";
+import { postgresPlan } from "./db-backends.ts";
 import { keyedHome, useKeyHome, withKeyedUser } from "../src/core/ai-keys.ts";
 
 afterEach(() => { vi.unstubAllEnvs(); setSandboxSupportForTests(undefined); });
@@ -47,7 +48,8 @@ it("沙箱状态只给本人主目录与完全访问授权清单，规则查询�
   const plans: string[]=[];
   const prepare=app.db.prepare.bind(app.db);
   vi.spyOn(app.db,"prepare").mockImplementation(sql => {
-    if(sql.includes("rules_full_access")) plans.push(...prepare("explain query plan " + sql).all().map(r=>String(r.detail)));
+    // PostgreSQL: the statement itself; its plan is checked below, outside this spy.
+    if(sql.includes("rules_full_access")) plans.push(...(pgMode ? [sql] : prepare("explain query plan " + sql).all().map(r=>String(r.detail))));
     return prepare(sql);
   });
   const server=await startServer(app,{port:0,quiet:true});
@@ -58,6 +60,12 @@ it("沙箱状态只给本人主目录与完全访问授权清单，规则查询�
     expect(status.fullAccessGrants.profiles).toEqual([{id:"inspect",name:"inspect"}]);
     expect(status.fullAccessGrants.rules).toEqual([{id:"grant",name:"完全访问规则"}]);
     expect(plans.some(p=>p.includes("rules_full_access"))).toBe(true);
+    if (pgMode) {
+      vi.mocked(app.db.prepare).mockRestore();
+      // The partial index's predicate is the whole filter: it is walked, the table is not.
+      const pg = postgresPlan(app.db, plans[0], [], ["rules_full_access"])!;
+      expect(pg).toContain("rules_full_access"); expect(pg).not.toMatch(/Seq Scan on rules\b/);
+    }
     createUser(app,{id:"viewer",name:"查看成员",role:"admin"});
     const headers = { authorization: `Bearer ${createApiToken(app, "viewer")}` };
     expect((await server.inject({ url: "/api/security/sandbox", headers })).statusCode).toBe(403);
