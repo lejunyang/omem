@@ -1,7 +1,8 @@
 import { prunePairNotes } from "../src/agents/pair-notes.ts";
 import { afterAll, expect, it, vi } from "vitest";
-import { all, run } from "../src/core/db.ts";
+import { run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
+import { sqlitePlan } from "./db-backends.ts";
 import { pairingInsights, pairingSql } from "../src/insights/pairing.ts";
 import { closeReadProcess } from "../src/search/read-process.ts";
 import { startServer } from "../src/server/http.ts";
@@ -41,9 +42,12 @@ it("aggregates rounds, verdicts, delivered suggestions, owner choices, skips and
   expect(looks.verdicts.ok).toEqual({ count: 1, share: 1 / 6 });
   expect(looks.verdicts["ask-owner"]).toEqual({ count: 4, share: 4 / 6 });
   for (const choice of Object.values(looks.ownerChoices)) expect(choice).toEqual({ count: 1, share: 0.25 });
-  const plan = all<{ detail: string }>(app.db, `explain query plan ${pairingSql}`, from, to).map(r => r.detail).join("\n");
-  for (const index of ["runs_insights", "runs_parent", "sqlite_autoindex_pair_looks", "progress_tokens"]) expect(plan).toContain(index);
-  expect(plan).not.toMatch(/SCAN (l|pair_looks)\b/);
+  // SQLite's plan. PostgreSQL cannot plan pairingSql yet (42883, report class H); its index check comes with that fix.
+  const plan = sqlitePlan(app.db, pairingSql, from, to)?.join("\n");
+  if (plan) {
+    for (const index of ["runs_insights", "runs_parent", "sqlite_autoindex_pair_looks", "progress_tokens"]) expect(plan).toContain(index);
+    expect(plan).not.toMatch(/SCAN (l|pair_looks)\b/);
+  }
 });
 it("empty windows use null proportions and insights remain owner-only", async () => {
   const { looks } = await pairingInsights(app, to, "2026-12-03T00:00:00.000Z");

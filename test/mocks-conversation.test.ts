@@ -1,13 +1,14 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ask } from "../src/agents/jobs.ts";
 import { addMessage, createThread } from "../src/agents/threads.ts";
-import { all, one, run } from "../src/core/db.ts";
+import { one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { decideProposal, proposeMockChange } from "../src/mocks/proposals.ts";
 import { saveMockSet } from "../src/mocks/store.ts";
 import { startServer } from "../src/server/http.ts";
 import { testApp } from "./helpers.ts";
+import { queryPlan } from "./db-backends.ts";
 
 vi.mock("../src/agents/jobs.ts", async importOriginal => ({
   ...await importOriginal<typeof import("../src/agents/jobs.ts")>(), ask: vi.fn(),
@@ -139,8 +140,8 @@ describe("读取 Mock 当前对话", async () => {
     const response = (await read(`/api/mocks/conversation?conversationId=${cid}`)).json();
     expect(response.proposals).toHaveLength(100);
     expect(response.proposals.some((p: { id: string }) => p.id === hidden.id)).toBe(false);
-    const plan = all<{ detail: string }>(app.db, `explain query plan select id from mock_proposals
-      where conversation_id=? and status='pending' order by id limit 100`, cid).map(p => p.detail).join(" ");
-    expect(plan).toContain("mock_proposals_conversation");
+    const plan = queryPlan(app.db, `select id from mock_proposals
+      where conversation_id=? and status='pending' order by id limit 100`, [cid], ["mock_proposals_conversation"]);
+    if (plan.sqlite !== null) expect(plan.sqlite).toContain("mock_proposals_conversation");
   });
 });

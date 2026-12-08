@@ -3,12 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { App } from "../src/core/app.ts";
 import { migrations } from "../src/core/db.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { codeChainRounds } from "../src/agents/code-chain.ts";
 import { lastRound } from "../src/agents/code-tasks.ts";
 import { createRun } from "../src/agents/runs.ts";
+import { openHome, pgMode } from "./helpers.ts";
+import { postgresPlan, sqlitePlan, usesIndex } from "./db-backends.ts";
 
 // The shapes the coding loop uses (code-tasks.ts lastRound, code-loop.ts advanceWork and the split
 // check, code-branch.ts rounds, code-chain.ts codeChainRounds).
@@ -23,11 +24,15 @@ const SHAPES = [
 
 it("upgrades existing libraries so a delegation's rounds and a chain's runs are found by index", () => {
   const home = mkdtempSync(join(tmpdir(), "omem-runs-index-"));
-  const old = new DatabaseSync(join(home, "omem.db"));
-  for (const migration of migrations.slice(0, -1)) old.exec(migration);
-  old.exec(`pragma user_version=${migrations.length - 1}`);
-  old.close();
-  const app = App.open(home);
+  // SQLite: a library one migration behind. PostgreSQL has no upgrade path of its own (the baseline is
+  // installed whole), so there the same checks run against the baseline.
+  if (!pgMode) {
+    const old = new DatabaseSync(join(home, "omem.db"));
+    for (const migration of migrations.slice(0, -1)) old.exec(migration);
+    old.exec(`pragma user_version=${migrations.length - 1}`);
+    old.close();
+  }
+  const app = openHome(home);
   try {
     ensurePersonalSpace(app);
     const ask = createRun(app, { kind: "ask", spaceId: "personal", title: "交办", input: {} });
@@ -38,9 +43,15 @@ it("upgrades existing libraries so a delegation's rounds and a chain's runs are 
     createRun(app, { kind: "code", spaceId: "personal", title: "另一次第 2 轮", input: { task: "别的", continueFrom: other.id } });
     for (const sql of SHAPES) {
       const args = sql.split("?").length - 1 === 2 ? [root.id, root.id] : [root.id];
-      const plan = app.db.prepare(`explain query plan ${sql}`).all(...args).map((row) => String(row.detail));
-      expect(plan.some((d) => d.includes("SCAN runs") || d.includes("SCAN x")), `${sql}\n${plan.join("\n")}`).toBe(false);
-      expect(plan.some((d) => d.includes("runs_continue_from") || d.includes("runs_parent")), sql).toBe(true);
+      const plan = sqlitePlan(app.db, sql, ...args);
+      if (plan) {
+        expect(plan.some((d) => d.includes("SCAN runs") || d.includes("SCAN x")), `${sql}\n${plan.join("\n")}`).toBe(false);
+        expect(plan.some((d) => d.includes("runs_continue_from") || d.includes("runs_parent")), sql).toBe(true);
+      } else {
+        const pg = postgresPlan(app.db, sql, args, ["runs_continue_from", "runs_parent"])!;
+        expect(pg, sql).not.toMatch(/Seq Scan on runs\b/);
+        expect(usesIndex(pg, "runs_continue_from") || usesIndex(pg, "runs_parent"), `${sql}\n${pg}`).toBe(true);
+      }
     }
     // Same answers as before: the last round of this delegation only, and the chain's code runs in order.
     expect(lastRound(app, root.id).id).toBe(second.id);

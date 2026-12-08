@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { testApp } from "./helpers.ts";
-import { all, one, run } from "../src/core/db.ts";
+import { all, one } from "../src/core/db.ts";
 import { cleanAsks } from "../src/search/asks.ts";
 import { rebuildAsksIndexBatch } from "../src/search/asks-index.ts";
 import { search } from "../src/search/search.ts";
+import { textIndex } from "../src/search/text-index.ts";
+import { terms } from "../src/search/tokenize.ts";
 import { addPageAsks, parsePage, readPage, replacePageAsks, serializePage, syncWiki, writePage } from "../src/wiki/store.ts";
 import { getMemory, remember, supersede, updateMemoryText } from "../src/memory/store.ts";
 import { upsertSource } from "../src/sources/store.ts";
@@ -92,7 +94,8 @@ describe("retrieval questions in storage", () => {
     writeFileSync(file, readFileSync(file, "utf8").replace("title: 主题0", "title: 主题0\nasks: [界面为何一片空白]"));
     const dates = all(app.db, "select id,updated_at from pages order by id");
     const memoryDates = all(app.db, "select id,updated_at from memories order by id");
-    run(app.db, "update memories_fts set subject='', content='检查请求版本'");
+    // Index rows from before questions and tags were indexed: the content alone.
+    textIndex(app).put("memory", all<{ id: string; space_id: string }>(app.db, "select id, space_id from memories").map(m => ({ id: m.id, spaceId: m.space_id, titleTerms: [], bodyTerms: terms("检查请求版本") })));
     expect(rebuildAsksIndexBatch(app, 2)).toBe(2);
     expect(JSON.parse(one<{ value: string }>(app.db, "select value from kv where key='asks_fts_cursor'")!.value).after).toBe("personal/p1");
     let total = 0;

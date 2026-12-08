@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { App } from "../src/core/app.ts";
+import type { App } from "../src/core/app.ts";
+import { openHome } from "./helpers.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { one, run } from "../src/core/db.ts";
 import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/core/decision.ts";
@@ -25,7 +26,7 @@ afterEach(() => {
 function setup(decision = true) {
   const home = mkdtempSync(join(tmpdir(), "omem-reply-outcomes-"));
   writeFileSync(join(home, "config.json"), JSON.stringify(decision ? { ai: { decision: { provider: "d" } } } : {}));
-  const app = App.open(home); apps.push(app); ensurePersonalSpace(app);
+  const app = openHome(home); apps.push(app); ensurePersonalSpace(app);
   if (decision) { app.config.ai.providers = [{ id: "d", name: "决策", kind: "openai", backends: [] }]; setKey(home, "d", "test-key"); }
   return app;
 }

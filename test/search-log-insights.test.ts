@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
-import { all, run, tx } from "../src/core/db.ts";
+import { queryPlan } from "./db-backends.ts";
+import { run, tx } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createUser, addMember, createApiToken } from "../src/core/users.ts";
 import { searchFunnel, searchMisses, searchMissSummary } from "../src/insights/search-funnel.ts";
@@ -70,8 +71,8 @@ describe("search log insights", () => {
     const app = setup(); for (let i = 0; i < 60; i++) page(app, `p${i}`);
     const f = searchFunnel(app, { from, to, spaces: null });
     expect(f.byKind.page.neverFound).toBe(60); expect(f.neverFound).toHaveLength(50);
-    const plan = all<{ detail: string }>(app.db, "explain query plan select * from search_log where at >= ? and at < ?", from, to);
-    expect(plan.some(r => r.detail.includes("search_log_at"))).toBe(true);
+    const plan = queryPlan(app.db, "select * from search_log where at >= ? and at < ?", [from, to], ["search_log_at"]);
+    if (plan.sqlite !== null) expect(plan.sqlite).toContain("search_log_at");
   });
   it("serves authenticated funnel data for visible spaces and own searches, with owner-only misses", async () => {
     const app = setup();
