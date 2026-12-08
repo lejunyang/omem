@@ -21,7 +21,8 @@ export function parseHandshakeFailure(raw: unknown): { stage: HandshakeStage; er
       ? { stage: v.stage, error: v.error } : null;
   } catch { return null; }
 }
-export interface HookGateState { active: boolean; expiresAt: number; sites: string[]; watch: BridgeWatch; epoch: string; documentId?: string }
+/** cdp：CDP 开着、后台在网络层（Fetch 请求阶段）兜住钩子挂不住的写，钩子不再拒 beacon、同步 XHR 和提交到别的窗口的表单。 */
+export interface HookGateState { active: boolean; expiresAt: number; sites: string[]; watch: BridgeWatch; epoch: string; documentId?: string; cdp?: boolean }
 export const inactiveGate = (): HookGateState => ({ active: false, expiresAt: 0, sites: [], watch: { revision: "", watch: [], siteWriteMethods: [] }, epoch: "" });
 export interface HookGateRequest extends BridgeRequest { id: string; epoch: string }
 export interface GateCompletion { id: string; epoch: string; ok: boolean; error?: string }

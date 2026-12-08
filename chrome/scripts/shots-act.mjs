@@ -269,6 +269,14 @@ export async function shootAct({ browser, extUrl, shoot, wanted, omemUrl, api })
     }));
     await side.getByTestId("act-login-stop").click();
     await result(login);
+
+    // 要打开名单外的站点：第 4 步去另一个站点（虚构的合作方后台），等你允许
+    await wait(() => side.evaluate(() => chrome.runtime.sendMessage({ type: "omem-bridge:state" }).then((r) => !r.state.tasks.some(task => !["done", "failed"].includes(task.phase)))), 30_000);
+    await shop.evaluate(() => (document.querySelector("#login").innerHTML = ""));
+    const site = api.task(tabId, refundSteps(step("s4", "打开合作方后台核对这 4 笔", "navigate", { value: "https://partner.example.test/refunds/batch?ids=1,2,3,4" })));
+    await shots("side-act-{w}-site", () => side.getByTestId("act-site").waitFor({ timeout: 20_000 }));
+    await side.getByTestId("act-site-deny").click();
+    await result(site);
   } finally {
     await worker.evaluate(() => globalThis.__actRestore?.()).catch(() => undefined);
     await side.evaluate(() => chrome.storage.local.remove(["omem.assistant.sites", "omem.sidepanel.view", "omem.bridge.identity", "omem.userStateProfiles", "omem.activeUserStateProfileId"])).catch(() => undefined);

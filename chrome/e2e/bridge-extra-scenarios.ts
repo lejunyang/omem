@@ -61,9 +61,21 @@ export async function extraBridgeScenarios(context: BrowserContext, ext: Page, p
   const original = fixture.writes.length;
   const form = await result(fixture.task("act", tabId, { steps: [step("form", "click", { locator: { css: "#form button" }, expect: { urlPattern: fixture.origin + "/form" } })] }));
   assert.equal(form.ok, true, JSON.stringify(form)); assert.equal(fixture.writes.length, original + 1);
+  // CDP 开着也能做：页面钩子判定过的写在网络层只放一次、不问第二遍；钩子挂不住的 beacon 在网络层（Fetch 请求阶段）判定后发出
   await ext.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "on" }));
-  const cdp = await result(fixture.task("read", tabId)); assert.equal(cdp.ok, false); assert.match(cdp.error!, /CDP/);
+  const judgesBefore = fixture.judges.length; const writesBefore = fixture.writes.length;
+  const viaHook = await result(fixture.task("act", tabId, { steps: [step("cdp-allow", "click", { locator: { css: "#allow" }, expect: { request: { method: "POST", urlPattern: fixture.origin + "/write/allow", status: 200 } } })] }));
+  assert.equal(viaHook.ok, true, JSON.stringify(viaHook));
+  assert.equal(fixture.judges.slice(judgesBefore).filter(j => new URL(j.url).pathname === "/write/allow").length, 1, "同一笔写不能问两遍");
+  assert.equal(fixture.writes.slice(writesBefore).filter(w => w === "/write/allow").length, 1);
+  await page.locator("#show").evaluate(el => el.setAttribute("onclick", `navigator.sendBeacon('/write/beacon-cdp', 'x'); const p = document.createElement('p'); p.id = 'beacon-done'; document.body.append(p);`));
+  const beacon = await result(fixture.task("act", tabId, { steps: [step("cdp-beacon", "click", { locator: { css: "#show" }, expect: { appears: { css: "#beacon-done" } } })] }));
+  assert.equal(beacon.ok, true, JSON.stringify(beacon));
+  await until(() => fixture.writes.includes("/write/beacon-cdp"));
+  assert.ok(fixture.judges.some(j => new URL(j.url).pathname === "/write/beacon-cdp"), "beacon 要在网络层判定");
+  assert.equal(beacon.result?.blocked, undefined);
   await ext.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "off" }));
+  await page.reload();
   const writesBeforeRestart = fixture.writes.length;
   const interrupted = fixture.task("act", tabId, { steps: [step("before-restart", "click", { locator: { css: "#allow" } }), step("during-restart", "wait_for", { locator: { css: "#never" } })] });
   await phase(interrupted.taskId, "running");
@@ -81,4 +93,68 @@ export async function extraBridgeScenarios(context: BrowserContext, ext: Page, p
   assert.equal(fixture.writes.length, count);
   assert.equal(await page.locator("#controlled").inputValue(), "");
   assert.equal((await ext.evaluate(() => chrome.alarms.get("omem.bridge.poll")))?.periodInMinutes, 0.5);
+  await offListScenarios(ext, page, fixture, tabId, result, step, phase);
+}
+
+/**
+ * 名单外：页面自己去拉别的站点的脚本、往别的站点上报（fetch POST、beacon）不再停任务，只记进 blocked；
+ * 要打开名单外的站点时任务停在 site 阶段，侧边栏回答“只这一次”就接着做，“加进名单”写进管理页的名单。
+ */
+async function offListScenarios(ext: Page, page: Page, fixture: Fixture, tabId: number, result: (task: { taskId: string }) => Promise<BrowserResult>,
+  step: (id: string, action: ActuatorStep["action"], extra?: Partial<ActuatorStep>) => ActuatorStep, phase: (taskId: string, expected: string) => Promise<void>) {
+  const other = fixture.origin.replace("127.0.0.1", "localhost");
+  const otherHost = new URL(other).host;
+  const answer = (taskId: string, choice: "once" | "always" | "deny") =>
+    ext.evaluate(message => chrome.runtime.sendMessage(message), { type: "omem-bridge:site", taskId, host: otherHost, choice });
+  const site = async (taskId: string) => ((await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-bridge:state" }))) as BridgeReply & { state?: { tasks: { taskId: string; site?: { host: string } }[] } })
+    .state?.tasks.find(t => t.taskId === taskId)?.site;
+
+  await page.goto(fixture.origin);
+  const writes = fixture.writes.length;
+  await page.locator("#show").evaluate((el, origin) => el.setAttribute("onclick", `
+    const s = document.createElement('script'); s.src = '${origin}/offlist.js'; document.head.append(s);
+    fetch('${origin}/write/offlist', { method: 'POST', body: 'x' }).catch(() => {});
+    navigator.sendBeacon('${origin}/write/beacon', 'y');
+    const p = document.createElement('p'); p.id = 'offlist-done'; p.textContent = '点完了'; document.body.append(p);`), other);
+  const noisy = await result(fixture.task("act", tabId, { steps: [step("noisy", "click", { locator: { css: "#show" }, expect: { appears: { css: "#offlist-done" } } }),
+    step("after-noisy", "fill", { locator: { css: "#controlled" }, value: "照常往下" })] }));
+  assert.equal(noisy.ok, true, JSON.stringify(noisy));
+  assert.equal(await page.locator("#controlled").inputValue(), "照常往下");
+  const blocked = noisy.result?.blocked as { method: string; url: string; reason: string }[];
+  assert.ok(blocked.some(b => b.reason === "off-list" && b.url.includes("/write/offlist")), JSON.stringify(blocked));
+  assert.ok(blocked.some(b => b.reason === "beacon"), JSON.stringify(blocked));
+  assert.equal(fixture.writes.slice(writes).some(w => w.includes("offlist") || w.includes("beacon")), false, "名单外的写不能发出去");
+
+  // 助手要它去名单外的站点：先问；只这一次 → 接着做，任务结束后不留在名单里
+  const once = fixture.task("act", tabId, { steps: [step("go", "navigate", { value: other + "/page" }), step("there", "fill", { locator: { css: "#controlled" }, value: "到了别的站点" })] });
+  await phase(once.taskId, "site");
+  assert.equal((await site(once.taskId))?.host, otherHost);
+  assert.equal((await answer(once.taskId, "once") as BridgeReply).ok, true);
+  const onceResult = await result(once);
+  assert.equal(onceResult.ok, true, JSON.stringify(onceResult));
+  assert.equal(new URL(page.url()).host, otherHost);
+  assert.equal(await page.locator("#controlled").inputValue(), "到了别的站点");
+  assert.deepEqual(await ext.evaluate(async () => (await chrome.storage.local.get("omem.assistant.sites"))["omem.assistant.sites"]), ["127.0.0.1"]);
+
+  // 页面上点了去名单外站点的链接：网络闸挡下跳转、转成提问；加进名单 → 重开那次跳转并接着做
+  await page.goto(fixture.origin);
+  await page.locator("#show").evaluate((el, origin) => el.setAttribute("onclick", `location.href = '${origin}/page/linked'`), other);
+  const linked = fixture.task("act", tabId, { steps: [step("link", "click", { locator: { css: "#show" } }), step("linked-fill", "fill", { locator: { css: "#controlled" }, value: "跟着链接过去" })] });
+  await phase(linked.taskId, "site");
+  assert.equal((await answer(linked.taskId, "always") as BridgeReply).ok, true);
+  const linkedResult = await result(linked);
+  assert.equal(linkedResult.ok, true, JSON.stringify(linkedResult));
+  assert.equal(new URL(page.url()).pathname, "/page/linked");
+  assert.equal(await page.locator("#controlled").inputValue(), "跟着链接过去");
+  assert.deepEqual(await ext.evaluate(async () => (await chrome.storage.local.get("omem.assistant.sites"))["omem.assistant.sites"]), ["127.0.0.1", otherHost]);
+
+  // 不允许：任务以 site 失败
+  await ext.evaluate(() => chrome.storage.local.set({ "omem.assistant.sites": ["127.0.0.1"] }));
+  await page.goto(fixture.origin);
+  const denied = fixture.task("act", tabId, { steps: [step("go-denied", "navigate", { value: other + "/page" })] });
+  await phase(denied.taskId, "site");
+  await answer(denied.taskId, "deny");
+  const deniedResult = await result(denied);
+  assert.equal(deniedResult.ok, false); assert.equal(deniedResult.result?.reason, "site"); assert.match(deniedResult.error!, /本人没有允许/);
+  await page.goto(fixture.origin);
 }

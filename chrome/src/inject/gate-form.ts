@@ -1,3 +1,4 @@
+import { formDataSummary } from "../shared/upload-summary.ts";
 /** 记录将真正提交的表单字段与按钮覆盖项，批准后原样核对，避免审的是旧值。 */
 export function gateForm(form: HTMLFormElement, submitter?: HTMLButtonElement | HTMLInputElement | null) {
   const method = (submitter?.getAttribute("formmethod") ?? form.method).toUpperCase();
@@ -5,8 +6,10 @@ export function gateForm(form: HTMLFormElement, submitter?: HTMLButtonElement | 
   const target = submitter?.getAttribute("formtarget") ?? form.target;
   const contentType = submitter?.getAttribute("formenctype") ?? form.enctype;
   const data = new FormData(form, submitter);
-  const file = [...data.values()].some(v => typeof v !== "string" && v.size > 0);
-  const fields = new URLSearchParams([...data].filter((pair): pair is [string, string] => typeof pair[1] === "string")).toString();
+  // 文件不进 fields 的内容，只按名字、大小、类型写进摘要（upload-summary.ts）；批准前后再比一次，换了文件就要重新提交。
+  const summary = formDataSummary(data);
+  const file = summary.files.some(f => f.size > 0);
+  const fields = summary.body;
   return { method, url, contentType, target, file, fields };
 }
 /** 不再次派发 submit；隔离世界的原生方法不会经过 MAIN 的 form.submit 包装。 */

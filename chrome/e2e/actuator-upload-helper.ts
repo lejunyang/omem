@@ -4,7 +4,7 @@ import type { ActuatorStep, BrowserTask } from "../src/shared/bridge-protocol.ts
 import type { UploadFileSource } from "../src/shared/upload-files.ts";
 
 /** 只供 e2e 临时打包，发布构建不带它。上传来源和网络闸是假实现，页面执行链用真实代码。 */
-const gate: ActuatorGate = { prepare: async () => {}, suspend: async () => {}, finish: async () => {}, settle: async () => {}, assert: () => {}, receipts: () => [], observed: () => true };
+const gate: ActuatorGate = { prepare: async () => {}, suspend: async () => {}, finish: async () => {}, settle: async () => {}, assert: () => {}, receipts: () => [], blocked: () => [], observed: () => true };
 const source: UploadFileSource = async (_task, step) => step.files!.map(f => ({ name: f.name ?? "sample.txt", type: "text/plain", bytes: new TextEncoder().encode("sample-file-content").buffer }));
 const service = createActuatorService(gate, source);
 (globalThis as typeof globalThis & { __omemUploadTest: (tabId: number, steps: ActuatorStep[]) => Promise<unknown> }).__omemUploadTest = async (tabId, steps) => {

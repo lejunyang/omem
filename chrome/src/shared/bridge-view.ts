@@ -54,10 +54,10 @@ export function bridgeMode(state: BridgeState | null, omemReady: boolean): Bridg
   return state.error ? "reconnecting" : "connecting";
 }
 
-/** 要本人动手的数：等批准的写请求 + 停在登录框的任务。导航角标、横幅、popup 都用它。 */
+/** 要本人动手的数：等批准的写请求 + 停在登录框的任务 + 等允许名单外站点的任务。导航角标、横幅、popup 都用它。 */
 export function attentionCount(state: BridgeState | null): number {
   if (!state) return 0;
-  return state.pending.length + state.tasks.filter((task) => task.phase === "login").length;
+  return state.pending.length + state.tasks.filter((task) => task.phase === "login" || task.phase === "site").length;
 }
 
 /** 横幅上那一句：先说要批准的，再说要登录的。没有就是 null。 */
@@ -65,15 +65,19 @@ export function attentionText(state: BridgeState | null): string | null {
   if (!state) return null;
   const pending = state.pending.length;
   const login = state.tasks.filter((task) => task.phase === "login").length;
-  if (pending && login) return `助手等你批准 ${pending} 个写请求，还停在一个登录框`;
-  if (pending) return `助手等你批准 ${pending} 个写请求`;
+  const site = state.tasks.find((task) => task.phase === "site")?.site?.host;
+  const parts = [
+    pending ? `批准 ${pending} 个写请求` : "",
+    site ? `允许打开 ${site}` : "",
+  ].filter(Boolean);
+  if (parts.length) return `助手等你${parts.join("，还要")}${login ? "，还停在一个登录框" : ""}`;
   if (login) return "助手停在登录框，等你处理";
   return null;
 }
 
 /** 助手是不是正在动（不算暂停、不算等你）：导航上的状态点、popup 的“助手在操作”。 */
 export function operating(state: BridgeState | null): boolean {
-  return !!state?.tasks.some((task) => task.phase === "running" || task.phase === "queued" || task.phase === "pending" || task.phase === "paused" || task.phase === "login");
+  return !!state?.tasks.some((task) => task.phase === "running" || task.phase === "queued" || task.phase === "pending" || task.phase === "paused" || task.phase === "login" || task.phase === "site");
 }
 
 /** 任务是怎么来的：照某个技能回放，还是助手临场操作。read / fetch / tabs 各有一句。 */
@@ -131,14 +135,15 @@ export function stepRows(task: BridgeTaskView): StepRow[] {
     const text = step.description || stepFallback(step);
     const row: StepRow = { id: step.id, number: first + i, text, state: "todo" };
     // 等批准、等登录、失败停在 index 这一步：这一步的动作可能已经做完（点击引起的写请求在等批准），仍算“在等”这一步
-    const held = i === task.index && (task.phase === "pending" || task.phase === "login" || task.phase === "failed");
+    const held = i === task.index && (task.phase === "pending" || task.phase === "login" || task.phase === "site" || task.phase === "failed");
     if (!held && (done.has(step.id) || (task.phase === "done" && i <= task.index))) row.state = "done";
     else if (i === task.index) {
       if (task.phase === "failed") row.state = "failed";
-      else if (task.phase === "pending" || task.phase === "login") row.state = "waiting";
+      else if (task.phase === "pending" || task.phase === "login" || task.phase === "site") row.state = "waiting";
       else row.state = "current";
       if (task.phase === "pending") row.note = "等你批准";
       else if (task.phase === "login") row.note = "等你登录";
+      else if (task.phase === "site") row.note = `等你允许 ${task.site?.host ?? "名单外的站点"}`;
       else if (task.phase === "paused") row.note = "已暂停";
       else if (task.phase === "failed") row.note = task.message || "停在这一步";
     }
@@ -160,7 +165,7 @@ export function stepCounter(task: BridgeTaskView): { current: number; total: num
 
 /** 任务现在的状态，一个短词：在做、暂停、等你批准、等你登录、排队。 */
 export function phaseLabel(task: BridgeTaskState): string {
-  return ({ queued: "排队中", running: "在做", paused: "已暂停", login: "等你登录", pending: "等你批准", done: "做完了", failed: "停下了" } as Record<string, string>)[task.phase] ?? task.phase;
+  return ({ queued: "排队中", running: "在做", paused: "已暂停", login: "等你登录", pending: "等你批准", site: "等你允许站点", done: "做完了", failed: "停下了" } as Record<string, string>)[task.phase] ?? task.phase;
 }
 
 /** 等批准的这一条属于哪个任务（同一次运行）：任务卡上标“等你批准”、跳到标签页用。 */
