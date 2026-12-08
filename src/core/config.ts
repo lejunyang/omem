@@ -1321,6 +1321,13 @@ export const configSchema = z.object({
           ...aiMinuteLimits,
           models: z.record(z.string().min(1).max(200), z.object(aiMinuteLimits).strict()).optional()
             .describe("按请求中的模型名或接入点 ID 覆盖 RPM / TPM，未填的字段继承上面的值"),
+          /**
+           * Background work (no one waiting on the answer): how long one request may wait in the minute
+           * queue and keep retrying after the provider refuses it, before omem passes the refusal on.
+           * Unset: 30 minutes. Answers wait at most 90 seconds and then move to another AI.
+           */
+          backgroundWaitMinutes: z.number().int().min(1).max(720).optional()
+            .describe("后台任务按限额排队、被拒后重试的最长分钟数，不填为 30"),
         }).strict().optional(),
         /** cloudflare: the account whose Workers AI is called (not secret; the API token is the key). */
         accountId: z.string().trim().regex(/^[0-9a-f]{32}$/i, "Cloudflare 账号 ID 是 32 位十六进制").optional(),
