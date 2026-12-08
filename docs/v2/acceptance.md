@@ -3600,9 +3600,9 @@ TraeX 与其他 ACP 的清理补验：
 
 在临时数据目录运行测试服务，使用无头测试 Chromium。真实 omem 用例固定假 ACP；不操作日常浏览器和账号。命令与实测结果见 `chrome/docs/changes/bridge/validation.md`。
 
-#### 新执行器的定位、事件与页面文件验收（2026-12-09，待验）
+#### 新执行器的定位、事件与页面文件验收（2026-12-09）
 
-以下为新增验收项，最终执行器合并后运行并登记结果。入口使用 browser_act / browser_replay / browser_read，经通道和执行器执行；文件来源使用假的 UploadFileSource，文件接收由页面真实 FileReader 核对。详细用例及检查命令见 `chrome/docs/changes/bridge/validation.md` 的新执行器章节。
+以下为新增验收项，定向检查与浏览器回归结果已登记在 `chrome/docs/changes/bridge/validation.md` 的新执行器章节。act / replay / read 用例经假服务派任务给真实扩展；上传用例以假 UploadFileSource 调用真实执行器服务，由页面 FileReader 核对文件接收。详细文件清单与未覆盖边界见该回执。
 
 | 操作 | 预期 |
 | --- | --- |
@@ -3618,10 +3618,11 @@ TraeX 与其他 ACP 的清理补验：
 | upload 分别定位 input[type=file] 和拖放区，来源返回虚构文件的 name、type、ArrayBuffer | 页面收到 input / change 或 dragenter / dragover / drop；FileReader 读到文件名、大小和前几个字节，内容与来源一致。未提供 UploadFileSource 时报告“上传还没接通”。 |
 | 按钮触发 file input 的 click / showPicker，包含未挂进 DOM 的 input；接着不带 locator 执行 upload | 触发步骤动作成功并返回 fileChooser 的 id、multiple、accept，说明要用 upload 交文件；后续使用当前任务最近的选择框，页面实际读到文件。选择框提示不记为文件交付或网络上传成功。 |
 | 按 browser.md 的动作表及后续说明处理延迟元素、文件选择框和子框架候选 | 说明写明 missing / disabled 在 timeoutMs（默认 15 秒）内每约 200 毫秒重找，ambiguous 立即交候选；fileChooser 后用不带 locator / point 的 upload 向本任务最近的选择框交 files；子框架候选带遮盖后的 frame 地址，主框架省略。 |
+| 从旧版扩展更新，核对 manifest、设计文档及权限用途 | webNavigation 新权限提示对应 getAllFrames 框架枚举；设计与验证文档写明按名单过滤且不监听导航事件。 |
 | 校验新动作、point / locator、drag 的 to / mode 及 files 的数量、ref 长度和 name | 必填字段与互斥定位方式按协议校验，非法形状拒绝；旧步骤和回放继续有效。 |
 | 新动作触发写请求，另测试登录、取消、worker 重启和 CDP 开启 | 写请求继续先判定再 Mock / 发送；登录交用户接手，取消不执行后续动作，worker 重启不重放。CDP 开启仍拒绝任务。 |
 
-文件来源与真实上传发送分别验收：这里的浏览器用例只验证文件到达页面，真实 ref 获取及 FormData / XHR upload 的服务器收件要等对应实现接通。合成事件 isTrusted 为 false，跨框架 drag 和 Chrome 不提供能力时的 closed root 是明确边界；新增权限按最终 manifest 登记。
+文件来源与真实上传发送分别验收：这里的浏览器用例只验证文件到达页面，真实 ref 获取及 FormData / XHR upload 的服务器收件要等对应实现接通。合成事件 isTrusted 为 false，跨框架 drag 和 Chrome 不提供能力时的 closed root 是明确边界；新增 webNavigation 权限只用于 getAllFrames 枚举框架，按名单过滤且不监听导航事件；权限用途已在扩展设计与验证文档登记。
 
 #### 既有通道与请求保护回归
 

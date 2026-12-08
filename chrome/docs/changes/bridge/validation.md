@@ -14,9 +14,11 @@ npx vitest run test/browser-act-steps.test.ts test/browser-bridge-tools.test.ts 
 
 本项更新生成文件与配套文档，扩展 check 和浏览器 e2e 本轮未重跑；页面执行器的浏览器验收沿用前序记录。本项结果用于步骤协议校验。
 
-## 2026-12-09 新执行器验收（待合并验证）
+## 2026-12-09 新执行器验收与定向回归
 
-新执行器覆盖等待定位、Shadow DOM、名单内 iframe、完整指针事件、坐标、拖拽和页面接收文件。以下用例为验收清单，尚无合并后运行回执。历史章节的通过数字对应各自版本；最终检查与新增 e2e 的命令、提交和结果由编码负责人合并后登记。
+新执行器覆盖等待定位、Shadow DOM、名单内 iframe、完整指针事件、坐标、拖拽和页面接收文件。以下为验收清单；2026-12-09 的检查与定向回归结果登记在后面的回执表。历史章节的数字对应各自版本。
+
+执行器源码来自 `b1c40657a`。T11 补齐权限与回执文档，并为 HTTP 回归用例的主页面触发按钮设置独立 id，适配跨框架候选汇总。根类型与宿主 Vitest 复用本轮 T10 回执；HTTP 复验后重跑扩展 check，通过数字与首轮一致。
 
 ### 新增验收用例
 
@@ -50,26 +52,49 @@ npx vitest run test/browser-act-steps.test.ts test/browser-bridge-tools.test.ts 
 
 纯函数单测需覆盖 root 遍历、`>>>` 解析、坐标换算、拖拽路径与 mode 判断。浏览器用例加载真实扩展构建，沿用虚构站点的 route 和隔离 Chromium profile。文件来源使用替身，文件在页面中的接收与 FileReader 读取使用真实浏览器行为。
 
-### 合并后的检查与回执
+### 检查与回执（2026-12-09）
 
 | 检查 | 命令与结果登记 |
 | --- | --- |
-| 扩展类型、单元测试、构建 | `pnpm --filter omem-chrome run check`；待负责人合并后运行。 |
-| 根类型检查 | `npm run typecheck`；待负责人合并后运行。 |
-| 宿主相关 Vitest | 下列定向命令，加上合并后新增的步骤校验文件；待运行。 |
-| 新增执行器 e2e 与既有通道回归 | 用下列命令加入合并后的新增用例文件；待运行，最终回执写实际文件清单。 |
+| 扩展类型、单元测试、构建 | `pnpm --config.verify-deps-before-run=false --filter omem-chrome run check`；类型与构建通过，109 个测试文件、859 项通过，0 失败、0 跳过，退出码 0。 |
+| 根类型检查 | `npm run typecheck`；通过，退出码 0。 |
+| 宿主相关 Vitest | 下列定向命令；9 个文件、204 项通过，0 失败、0 跳过，退出码 0。 |
+| 新增执行器 e2e 与既有通道回归 | 四文件 17 项通过回执沿用首轮，HTTP 单文件复验 4 项通过，0 失败、0 跳过，退出码 0。首轮五文件命令为 20 项通过、1 项失败，0 跳过，退出码 1；HTTP 主、子文档同名按钮导致 ambiguous，修正后复验。 |
 
 ```bash
-npx vitest run test/browser-replay-steps.test.ts test/browser-bridge-gate.test.ts \
-  test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts \
-  test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts \
-  --maxWorkers=2
+npx vitest run test/browser-act-steps.test.ts test/browser-bridge-tools.test.ts \
+  test/browser-replay-steps.test.ts test/esm.test.ts test/tool-help.test.ts \
+  test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts \
+  test/config-merge.test.ts --maxWorkers=2
 
-pnpm --filter omem-chrome run test:e2e -- \
+pnpm --config.verify-deps-before-run=false --filter omem-chrome run test:e2e -- \
+  e2e/actuator-reach.e2e.test.ts e2e/actuator-upload.e2e.test.ts \
   e2e/bridge.e2e.test.ts e2e/bridge-replay.e2e.test.ts \
   e2e/bridge-http.e2e.test.ts --reporter=default --reporter=json \
-  --outputFile="$OMEM_ARTIFACTS/T5/执行器相关浏览器验收.json"
+  --outputFile="$OMEM_ARTIFACTS/T11/执行器相关浏览器验收.json"
 ```
+
+首轮 e2e 的文件与覆盖范围：
+
+| 文件 | 实际覆盖与结果 |
+| --- | --- |
+| actuator-reach.e2e.test.ts | 1 项通过：延迟 / disabled 按钮、open / closed shadow 定位与正文遮盖、同源 / 跨域 iframe 输入与坐标、跨框架歧义、悬停、mousedown、双击、右键、滚动和两种拖拽。真实扩展经假服务领取 act / read 任务。 |
+| actuator-upload.e2e.test.ts | 1 项通过：文件输入框、拖放区、click / showPicker 触发的未挂 DOM 选择框与无定位 upload 续传。测试入口注入假 UploadFileSource 并调用真实 createActuatorService；页面用 FileReader 核对名称、大小及前几个字节，覆盖页面收文件。 |
+| bridge.e2e.test.ts | 2 项通过：基础通道、名单、步骤、写请求判定、连接变化及 CDP 拒绝。 |
+| bridge-replay.e2e.test.ts | 13 项通过：回放完成、预期、缺失、歧义、页面错误、登录、审批、名单、暂停、停止、恢复和超时。 |
+| bridge-http.e2e.test.ts | 首轮 3 项通过（配置读取、选择器与截图遮盖），子文档内部错误用例因跨框架 #allow 歧义失败。独立定位后复验 4 项通过，0 失败、0 跳过。 |
+
+首轮报告为 `T11/执行器相关浏览器验收.json`。HTTP 用例复验使用：
+
+```bash
+pnpm --config.verify-deps-before-run=false --filter omem-chrome run test:e2e -- \
+  e2e/bridge-http.e2e.test.ts --reporter=default --reporter=json \
+  --outputFile="$OMEM_ARTIFACTS/T11/HTTP回归复验.json"
+```
+
+复验结果：1 个文件、4 项通过，0 失败、0 跳过，退出码 0。报告为 `T11/HTTP回归复验.json`；首轮的失败记录保留。
+
+本轮检查使用已有依赖。pnpm 11.18.0 默认在运行前检查依赖并尝试安装，普通命令因无交互终端而中止（退出码 1，尚未执行检查）。设置 `--config.verify-deps-before-run=false` 后执行项目原有检查脚本；未重装依赖或修改仓库配置。
 
 构建与 e2e 串行运行。回执记录实际提交、原样命令、通过 / 失败 / 跳过数量和报告位置；未运行的用例写明原因。预计超过几分钟的检查在后台运行并保留日志，不运行根目录全量测试。
 
@@ -78,7 +103,8 @@ pnpm --filter omem-chrome run test:e2e -- \
 - **文件来源**：`UploadFileSource=(task: BrowserTask, step: ActuatorStep)=>Promise<{name:string;type:string;bytes:ArrayBuffer}[]>`。替身只验证页面接收，真实 ref 解析与获取文件待文件来源实现接通。
 - **上传发送**：FormData 和 XHR upload 的写请求判定由请求层接入，文件到达页面不作为服务器收件回执。
 - **框架与事件**：跨框架 drag 明确拒绝；closed root 依赖 Chrome 提供的访问能力；合成事件的 isTrusted 为 false。CDP 开启继续拒绝助手任务。
-- **界面与权限**：fileChooser 的任务卡呈现待界面接线。新增权限按合并后的 manifest 实际变更登记；真实账号、日常 Chrome、Windows 真机与真实文件来源尚未验收。
+- **新增权限**：manifest 新增 `webNavigation`，只用于 `getAllFrames` 枚举框架，再按站点名单过滤，不监听导航事件。用户更新扩展时会看到新的权限提示。
+- **界面与真机**：fileChooser 的任务卡呈现待界面接线；真实账号、日常 Chrome、Windows 真机与真实文件来源尚未验收。
 
 ## 2026-12-02 通道测试的领取和等待
 
