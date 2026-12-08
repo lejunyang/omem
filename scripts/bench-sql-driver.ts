@@ -12,11 +12,11 @@ const distribution = (values: number[]) => {
 /** Reads only invented data in a new cluster. No network install or existing database access. */
 export async function benchmarkDriver(installation: string) {
   const tools = findPostgres();
-  if (!tools || process.platform === "win32" || process.getuid?.() === 0) throw new Error("需要可运行 initdb 的 PostgreSQL 工具；Windows 的 Unix socket 实验跳过");
+  if (!tools || process.getuid?.() === 0) throw new Error("需要可运行 initdb 的 PostgreSQL 工具（不能以 root 运行）");
   const status = inspectDriver(installation); if (!status.ready) throw new Error(status.message);
   return withPostgres(tools, async pg => {
     const dir = join(pg.dir, "driver"); cpSync(installation, dir, { recursive: true });
-    const driver = new PostgresDriver({ dir, connection: { host: pg.dir, user: "postgres", database: "postgres", connectionTimeoutMillis: 5000 } });
+    const driver = new PostgresDriver({ dir, connection: { ...pg.connection, connectionTimeoutMillis: 5000 } });
     try {
       const version = String(driver.get("select version() as version")!.version).match(/^PostgreSQL \d+\.\d+/)![0];
       const hit: number[] = [], miss: number[] = [], all: number[] = [], iterate: number[] = [];
