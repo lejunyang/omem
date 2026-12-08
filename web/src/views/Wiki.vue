@@ -847,6 +847,8 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
   overflow-x: hidden;
   padding: 32px 20px 20px 4px;
   display: grid;
+  /* An auto column grows to the widest no-wrap line (a source uri) and overflow-x clips it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 24px;
   align-content: start;
 }
