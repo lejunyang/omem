@@ -152,7 +152,9 @@ export function createHookGate(mode: "bridge" | "observer" = "bridge") {
   /** url 只给 beacon：后台记进结果的 blocked，说清被挡的是发往哪里的上报。 */
   const unsupported = (reason: "form" | "beacon" | "sync-xhr", url?: string) =>
     document.dispatchEvent(new CustomEvent("omem:gate-unsupported", { detail: url === undefined ? reason : JSON.stringify({ reason, url: url.slice(0, 2048) }) }));
-  return { active, initialized, requireBridge, ready, scope, needed, before, observed, unsupported, failure };
+  /** 后台在网络层兜着（CDP 开着）：挂不住的请求交给原生发送，由 Fetch 请求阶段判定。页面能伪造这个状态，和钩子的其余部分一样只防正常页面（设计文档「页面可信度」）。 */
+  const network = () => state.active && state.cdp === true;
+  return { active, initialized, requireBridge, ready, scope, needed, before, observed, unsupported, failure, network };
 }
 
 /** 有界地取得 JSON / 表单文本；文件和二进制标记为不完整，交给宿主按缺正文处理。 */
@@ -199,7 +201,7 @@ export function patchDirectSubmit(gate: HookGate) {
   // beacon 无法挂起等待，任务内明确失败；本人手动使用时完全走原生。
   const beacon = navigator.sendBeacon.bind(navigator);
   navigator.sendBeacon = (url, data) => {
-    if (gate.active()) { gate.unsupported("beacon", String(url)); return false; }
+    if (gate.active() && !gate.network()) { gate.unsupported("beacon", String(url)); return false; }
     return beacon(url, data);
   };
 }

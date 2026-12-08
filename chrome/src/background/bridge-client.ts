@@ -71,11 +71,12 @@ export function createBridgeClient(deps: BridgeClientDeps) {
       JSON.stringify(config.sites) === JSON.stringify(next.sites)))) return false;
     epoch++;
     config = next;
-    // 名单清空或连接删除时 config 为空，能力开关仍决定正在领取任务的拒绝原因。
+    // CDP 开或关会换掉写请求的拦截方式（CDP 开着时多一道网络层的闸），进行中的任务按旧方式拿到的许可不能沿用，停下重派。
+    const toggled = cdpMode !== mode;
     cdpMode = mode;
     connected = false; nextAttempt = 0; failures = 0;
     pollAbort?.abort();
-    const reason = cdpMode === "on" ? new ActuatorError("cdp", "CDP 开着时助手的写请求判定未实现，任务拒绝执行")
+    const reason = toggled ? new ActuatorError("cdp", "CDP 开关变了，进行中的任务已停下：写请求的拦截方式跟着变，请重新派")
       : new Error("连接或站点名单已改变，任务已停止");
     for (const task of active.values()) task.abort.abort(reason);
     publish();
@@ -134,8 +135,6 @@ export function createBridgeClient(deps: BridgeClientDeps) {
     const timer = setTimeout(() => abort.abort(new Error("浏览器任务超时")), Math.max(0, packet.expiresAt - Date.now()));
     const update = async (patch: Partial<BridgeTaskState>) => { Object.assign(state, patch); await deps.journal.save(); publish(); };
     const checkpoint = async () => {
-      // CDP 能力闸先于代次检查；配置读取与 journal.add 交错时也必须给出真正的拒绝原因。
-      if (cdpMode === "on") throw new ActuatorError("cdp", "CDP 开着时助手的写请求判定未实现，任务拒绝执行");
       abort.signal.throwIfAborted();
       if (generation !== epoch) throw new Error("连接已切换");
       if (state.kind === "replay" && state.phase === "login") throw new ActuatorError("login", state.message ?? "页面要求登录，回放已停下");

@@ -3,7 +3,6 @@ import type { DomCommand, DomReply } from "../shared/actuator-messages.ts";
 import { ActuatorError, actuatorPattern, loginReason } from "../shared/actuator.ts";
 import { limitBrowserResult } from "../shared/bridge-results.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
-import { loadCdpMode } from "../shared/cdp-mode.ts";
 import { loadTaskSites, sitePatternFor, dropTaskSites } from "./task-sites.ts";
 import { redactUrl } from "../shared/recording.ts";
 import { getStorageItems, setStorageItems } from "../shared/extension-storage.ts";
@@ -91,7 +90,6 @@ export function createActuatorService(gate: ActuatorGate) {
       await control.update({ phase: "site", site: { host, url: redactUrl(url) }, message: `要打开名单外的站点 ${host}，等本人允许` });
       await waitSite(control);
     }
-    if (await loadCdpMode() === "on") throw new ActuatorError("cdp", "CDP 开着时助手的写请求判定未实现，任务拒绝执行");
   }
   async function tab(id: number, control: TaskControl): Promise<PageTab> {
     const waited = siteWaited(control.state.taskId);
@@ -311,7 +309,6 @@ export function createActuatorService(gate: ActuatorGate) {
     const collect = (entries: NetworkReceipt[]) => { requests.push(...entries); };
     let temporary: number | undefined;
     try {
-      if (await loadCdpMode() === "on") throw new ActuatorError("cdp", "CDP 开着时助手的写请求判定未实现，任务拒绝执行");
       if (task.kind === "tabs") {
         const allowed = await sites();
         return limitBrowserResult({ ok: true, result: { tabs: (await chrome.tabs.query({})).filter(t => t.id !== undefined && !t.incognito && matchesAnyHost(allowed, t.url ?? "")).map(t => ({ tabId: t.id, url: t.url, title: (t.title ?? "").slice(0, 500), active: t.active })) } });
