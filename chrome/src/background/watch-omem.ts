@@ -17,7 +17,7 @@ type RemoteWatch = Pick<StoredWatchTask, "id" | "paused" | "lastCheckedAt" | "la
   state: WatchCheck["state"] | "rule_stopped";
   /** 最近一次变化的处理结果；还在判断或没变过时没有 */
   lastResult?: WatchResult;
-  /** 这一行原样转成“别处的任务”（本地没有时给「盯住」页看、接手用） */
+  /** 这一行原样转成“别处的任务”（本地没有时给「观察」页看、接手用） */
   elsewhere?: ElsewhereWatch;
 };
 
@@ -58,13 +58,13 @@ export function watchApi(endpoint: { base: string; token: string }): WatchApi {
     async list() {
       const result = await request<unknown>(WATCH_PATH);
       const rows = (result as { watches?: unknown } | null)?.watches;
-      if (!Array.isArray(rows)) throw new Error("omem 返回的盯住列表格式不对");
+      if (!Array.isArray(rows)) throw new Error("omem 返回的观察列表格式不对");
       // 对账会根据缺席项判断删除。格式错误时保留本地任务，不能把坏行当成远程删除。
       return rows.map((raw): RemoteWatch => {
         const task = normalizeWatchTask(raw);
         const row = raw as { state?: unknown; lastCheckedAt?: unknown; lastChangedAt?: unknown; lastResult?: unknown } | null;
         const state = row?.state;
-        if (!task?.ruleId || (!isWatchCheckState(state) && state !== "rule_stopped")) throw new Error("omem 返回的盯住任务格式不对");
+        if (!task?.ruleId || (!isWatchCheckState(state) && state !== "rule_stopped")) throw new Error("omem 返回的观察任务格式不对");
         const { id, ruleId, paused, label, condition, intervalMinutes, whenClosed, space } = task;
         return {
           id, ruleId, state, paused, label, condition, intervalMinutes, whenClosed, space,
@@ -80,7 +80,7 @@ export function watchApi(endpoint: { base: string; token: string }): WatchApi {
       const result = await request<{ id: string; ruleId: string }>(WATCH_PATH, {
         body: { id, url, label, locator, condition, intervalMinutes, whenClosed, baselineText: clipWatchText(redactPageText(baselineText)), space }
       });
-      if (result?.id !== id || typeof result.ruleId !== "string" || !result.ruleId) throw new Error("omem 没有返回有效的盯住任务和规则编号");
+      if (result?.id !== id || typeof result.ruleId !== "string" || !result.ruleId) throw new Error("omem 没有返回有效的观察任务和规则编号");
       return result;
     },
     async update(id, body) { await request(path(id), { method: "PATCH", body }); },
@@ -119,7 +119,7 @@ export function belongsToWatchConnection(task: StoredWatchTask, connection: Watc
   return !task.owner || task.owner === connection.owner;
 }
 
-/** 本地没有的那些（别的浏览器建的，或这台浏览器的记录丢了）：给「盯住」页列出来 */
+/** 本地没有的那些（别的浏览器建的，或这台浏览器的记录丢了）：给「观察」页列出来 */
 export function elsewhereWatches(rows: RemoteWatch[], tasks: StoredWatchTask[]): ElsewhereWatch[] {
   const local = new Set(tasks.map((task) => task.id));
   return rows.flatMap((row) => (!local.has(row.id) && row.elsewhere ? [row.elsewhere] : []));

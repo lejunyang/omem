@@ -142,7 +142,7 @@ describe("接口返回", () => {
     expect(pageContextHash(skills.items[0])).toBe("/agents?tab=skills&name=refund-guide");
   });
 
-  it("盯住任务一组：认得，链到规则页；不算进那一行的计数（盯住的数以本地为准）", () => {
+  it("观察任务一组：认得，链到规则页；不算进那一行的计数（观察的数以本地为准）", () => {
     const result = normalizePageContext({
       groups: [
         ...sample.groups,

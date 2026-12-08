@@ -12,10 +12,10 @@ import UiSkeleton from "../shared/ui/UiSkeleton.vue";
 const props = defineProps<{ state: PageContextState | null; open: boolean; watchCount?: number }>();
 const emit = defineEmits<{ toggle: [] }>();
 
-/** 盯住的数以本地为准（use-here-watches.ts），omem 没查（没连上、排除的站点）时也显示 */
+/** 观察的数以本地为准（use-here-watches.ts），omem 没查（没连上、排除的站点）时也显示 */
 const counts = computed(() => {
   const parts = props.state?.status === "ready" ? pageContextCounts(props.state.result) : [];
-  return props.watchCount ? [...parts, { n: props.watchCount, label: "盯住" }] : parts;
+  return props.watchCount ? [...parts, { n: props.watchCount, label: "观察" }] : parts;
 });
 const clickable = computed(() => (props.state?.status === "ready" && hasPageContext(props.state.result)) || !!props.watchCount);
 /** 读屏念的整句（几段计数之间只有间距、没有空格） */

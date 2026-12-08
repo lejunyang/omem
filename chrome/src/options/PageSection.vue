@@ -4,11 +4,11 @@ import HostListEditor from "./HostListEditor.vue";
 import UiSetRow from "../shared/ui/UiSetRow.vue";
 import type { AdminSettings } from "./use-admin-settings";
 
-// 管理页「这一页、诊断和盯住」：侧边栏顶部「这一页」什么时候查（方案第六节「什么时候查」，后台 background/context-service.ts；
+// 管理页「这一页、诊断和观察」：侧边栏顶部「这一页」什么时候查（方案第六节「什么时候查」，后台 background/context-service.ts；
 // 同意过的站点、“所有网站都查”和侧边栏的询问写的是同一个设置 omem.here.settings），
 // 诊断要不要记 console（方案第一节，和侧边栏「诊断」页里的开关是同一个设置 omem.diagnostic.console），
-// 盯住的标记侧边栏关着时要不要也显示（omem.watch.overlay，后台 background/watch-marks.ts）。
-// 稿子里的“盯住的上限”是固定的 20 个（后台定的），这里只写出来，不给改。
+// 观察的标记侧边栏关着时要不要也显示（omem.watch.overlay，后台 background/watch-marks.ts）。
+// 稿子里的“观察的上限”是固定的 20 个（后台定的），这里只写出来，不给改。
 defineProps<{ settings: AdminSettings }>();
 </script>
 
@@ -63,11 +63,11 @@ defineProps<{ settings: AdminSettings }>();
   </section>
 
   <section class="adm-card" aria-labelledby="adm-watch-title" data-testid="admin-watch">
-    <h2 id="adm-watch-title">盯住</h2>
-    <p class="adm-lead">在「选择」里选中一块、点「盯住这里」，扩展按间隔看它，变了交给 omem 判断要不要通知你。这个浏览器最多盯住 20 块，任务在侧边栏的「盯住」里管。</p>
+    <h2 id="adm-watch-title">观察</h2>
+    <p class="adm-lead">在「选择」里选中一块、点「观察这里」，扩展按间隔看它，变了交给 omem 判断要不要通知你。这个浏览器最多观察 20 块，任务在侧边栏的「观察」里管。</p>
     <div>
-      <UiSetRow bare wrap title="侧边栏关着时也显示盯住的标记" sub="被盯的那一块画一个虚线框和小胶囊。默认只在侧边栏开着时显示；标记不会进任何截图，也不会被录制记成操作。">
-        <UiCheckbox :model-value="settings.watchOverlay.value.always" switch aria-label="侧边栏关着时也显示盯住的标记" data-testid="admin-watch-overlay" @change="(on) => settings.setWatchOverlay({ always: on })" />
+      <UiSetRow bare wrap title="侧边栏关着时也显示观察的标记" sub="被观察的那一块画一个虚线框和小胶囊。默认只在侧边栏开着时显示；标记不会进任何截图，也不会被录制记成操作。">
+        <UiCheckbox :model-value="settings.watchOverlay.value.always" switch aria-label="侧边栏关着时也显示观察的标记" data-testid="admin-watch-overlay" @change="(on) => settings.setWatchOverlay({ always: on })" />
       </UiSetRow>
     </div>
   </section>

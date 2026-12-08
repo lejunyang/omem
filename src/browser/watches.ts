@@ -32,7 +32,7 @@ export const watchQuerySchema = z.strictObject({ url: urlSchema.optional() });
 
 export function parseWatch<T extends z.ZodType>(schema: T, value: unknown): z.output<T> {
   const result = schema.safeParse(value);
-  if (!result.success) throw new HttpError(400, result.error.issues.map(i => `${i.path.join(".") || "盯住任务"}：${i.message}`).join("；"));
+  if (!result.success) throw new HttpError(400, result.error.issues.map(i => `${i.path.join(".") || "观察任务"}：${i.message}`).join("；"));
   return result.data;
 }
 export type WatchState = "ok" | "missing" | "invalid" | "rule_stopped";
@@ -50,7 +50,7 @@ export type BrowserWatch = {
   lastResult: BrowserWatchResult | null;
 };
 function requireOwner(app: App, user: string) {
-  if (user !== OWNER || !isOwner(app, user)) throw new HttpError(403, "只有本人可以盯住网页内容");
+  if (user !== OWNER || !isOwner(app, user)) throw new HttpError(403, "只有本人可以观察网页内容");
 }
 function requireSpace(app: App, user: string, space: string) {
   const spaces = accessibleSpaces(app, user);
@@ -60,19 +60,19 @@ function requireSpace(app: App, user: string, space: string) {
 function rowOf(app: App, user: string, id: string) {
   requireOwner(app, user);
   const row = one<Row>(app.db, "select * from browser_watches where user_id=? and id=?", user, id);
-  if (!row) throw new HttpError(404, "盯住任务不存在");
+  if (!row) throw new HttpError(404, "观察任务不存在");
   requireSpace(app, user, row.space_id);
   return row;
 }
 function description(w: { label: string; url: string; condition: string }) {
-  return `盯着〈${w.label}〉（${truncate(w.url, 1000)}）：${w.condition}`;
+  return `观察〈${w.label}〉（${truncate(w.url, 1000)}）：${w.condition}`;
 }
 function syncRule(app: App, row: Pick<Row, "id" | "rule_id" | "space_id" | "label" | "url" | "condition">, create = false) {
   const previous = findRule(app, row.rule_id);
   // Deleting a rule on its own is an explicit stop; an extension update never recreates it.
   if (!previous && !create) return;
   saveRule(app, previous ? { ...previous, temporary: previous.temporary ?? undefined, spaceId: row.space_id, description: description(row) } : {
-    id: row.rule_id, name: `盯住：${truncate(row.label, 50)}`, description: description(row), spaceId: row.space_id,
+    id: row.rule_id, name: `观察：${truncate(row.label, 50)}`, description: description(row), spaceId: row.space_id,
     enabled: true, trigger: { event: "omem", omemTypes: ["browser.watch.changed"] },
     conditions: { field: "omem.watchId", op: "equals", value: row.id }, judge: "code+ai", actions: [{ type: "notify" }],
   }, "user", OWNER);
@@ -83,7 +83,7 @@ export function saveBrowserWatch(app: App, user: string, value: unknown) {
   return withinTx(app.db, () => {
     const previous = one<Row>(app.db, "select * from browser_watches where user_id=? and id=?", user, input.id);
     if (!previous && one<{ n: number }>(app.db, "select count(*) n from browser_watches where user_id=?", user)!.n >= 50)
-      throw new HttpError(400, "最多盯住 50 块内容，请先删除不再需要的任务");
+      throw new HttpError(400, "最多观察 50 块内容，请先删除不再需要的任务");
     const space = input.space ?? previous?.space_id ?? personalSpaceId(user);
     requireSpace(app, user, space);
     const ruleId = previous?.rule_id ?? newId("rule");
@@ -146,7 +146,7 @@ export function checkedBrowserWatch(app: App, user: string, id: string, value: u
 export function changedBrowserWatch(app: App, user: string, id: string, value: unknown) {
   const row = rowOf(app, user, id);
   const input = parseWatch(watchChangedSchema, value);
-  if (normalizeBrowserUrl(input.url) !== normalizeBrowserUrl(row.url)) throw new HttpError(400, "变化的地址与盯住任务不一致，请先更新任务地址");
+  if (normalizeBrowserUrl(input.url) !== normalizeBrowserUrl(row.url)) throw new HttpError(400, "变化的地址与观察任务不一致，请先更新任务地址");
   const eventId = newId("event");
   run(app.db, "update browser_watches set baseline_text=?,last_changed_at=?,last_event_id=?,last_result=null,updated_at=? where user_id=? and id=?",
     input.newText, input.at, eventId, now(), user, id);

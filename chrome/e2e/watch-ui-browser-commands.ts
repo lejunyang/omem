@@ -3,11 +3,11 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
 
-// 「盯住」界面的 e2e：真实扩展、真实后台（watch-service、watch-marks），omem 换成一个假服务（盯住的六个接口 + 侧边栏会问的几个），
-// 网页是 e2e/watch-ui-fixture.html（要盯的那一块的文字和 id 由测试服务控制）。走一遍：
-// 侧边栏「盯住」页是空的 → 在页面上进入「选择」、选中一块、点「盯住这里」→ 表单（标签自动填、条件必填、例子、间隔）→ 建好的提示
-// → 侧边栏出现这一条、导航上的点、「这一页」那一行的“盯住 1”→ 页面上的标记（选择的截图不带它）→ 页面变了以后「立刻看一次」显示变化和对比
-// → 暂停 / 继续 / 改 → popup 的“盯住 1”→ 元素没了三次变失效、导航上提醒色的数 →「重新选一块」恢复 → 侧边栏关了标记撤掉、
+// 「观察」界面的 e2e：真实扩展、真实后台（watch-service、watch-marks），omem 换成一个假服务（观察的六个接口 + 侧边栏会问的几个），
+// 网页是 e2e/watch-ui-fixture.html（要观察的那一块的文字和 id 由测试服务控制）。走一遍：
+// 侧边栏「观察」页是空的 → 在页面上进入「选择」、选中一块、点「观察这里」→ 表单（标签自动填、条件必填、例子、间隔）→ 建好的提示
+// → 侧边栏出现这一条、导航上的点、「这一页」那一行的“观察 1”→ 页面上的标记（选择的截图不带它）→ 页面变了以后「立刻看一次」显示变化和对比
+// → 暂停 / 继续 / 改 → popup 的“观察 1”→ 元素没了三次变失效、导航上提醒色的数 →「重新选一块」恢复 → 侧边栏关了标记撤掉、
 // 管理页的开关打开后关着也显示 → 删除。
 
 type Row = Record<string, unknown> & { id: string; ruleId: string; paused: boolean; state: string; condition: string; intervalMinutes: number };
@@ -47,7 +47,7 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
 }
 
-/** 假的 omem：盯住的六个接口、侧边栏会问的几个，加上事件流（/api/events，测试里用 emit 推处理结果）和「这一页」的返回 */
+/** 假的 omem：观察的六个接口、侧边栏会问的几个，加上事件流（/api/events，测试里用 emit 推处理结果）和「这一页」的返回 */
 export async function startFake() {
   const fixture = await readFile(new URL("watch-ui-fixture.html", import.meta.url));
   let state: { text: string | null; id: string } = { text: "6", id: "status" };
@@ -149,7 +149,7 @@ const runWatchUiScenario: BrowserCommand<[], WatchUiScenario> = async (commandCo
       await chrome.storage.local.set({
         "omem.connections": [{ id: "c-watch-ui", name: "本机", kind: "local", url: origin, token: "om_watch_ui", createdAt: 1 }],
         "omem.connection.active": "c-watch-ui",
-        // 「这一页」要先同意过站点才查（这里测的是盯住，同意本身在 here.e2e）
+        // 「这一页」要先同意过站点才查（这里测的是观察，同意本身在 here.e2e）
         "omem.here.settings": { allowAll: true },
         "omem.sidepanel.view": "watch"
       });
@@ -162,7 +162,7 @@ const runWatchUiScenario: BrowserCommand<[], WatchUiScenario> = async (commandCo
     const emptyShown = await side.getByTestId("watch-empty").waitFor({ timeout: 10_000 }).then(() => true, () => false);
     const tabId = await side.evaluate(async (target) => (await chrome.tabs.query({})).find((tab) => tab.url === target)?.id ?? -1, url);
 
-    // 在页面上进入「选择」，选中“待处理”的数，点「盯住这里」
+    // 在页面上进入「选择」，选中“待处理”的数，点「观察这里」
     const startPick = (relocate?: { id: string; label: string }) =>
       side.evaluate(([id, move]) => chrome.runtime.sendMessage({ type: "omem-pick:start", mode: "element", tabId: id, ...(move ? { relocate: move } : {}) }), [tabId, relocate ?? null] as const);
     await startPick();
@@ -181,14 +181,14 @@ const runWatchUiScenario: BrowserCommand<[], WatchUiScenario> = async (commandCo
     await form.locator('input[name="label"]').fill("待处理的单数");
     await form.locator('[data-action="submit"]').click();
     const toast = page.locator("omem-pick-root .toast");
-    await toast.filter({ hasText: "已经盯上" }).waitFor({ timeout: 10_000 });
+    await toast.filter({ hasText: "已经开始观察" }).waitFor({ timeout: 10_000 });
     const createdToast = (await toast.textContent())?.replace(/\s+/g, " ").trim() ?? "";
     const createdRow = [...fake.rows.values()][0];
     const created = createdRow ? { condition: createdRow.condition, intervalMinutes: createdRow.intervalMinutes, whenClosed: String(createdRow.whenClosed), label: String(createdRow.label) } : null;
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
 
-    // 侧边栏：这一页上的一条、导航上的蓝点、「这一页」那一行的“盯住 1”
+    // 侧边栏：这一页上的一条、导航上的蓝点、「这一页」那一行的“观察 1”
     await side.bringToFront();
     await side.getByTestId("watch-here").getByTestId("watch-item").waitFor({ timeout: 10_000 });
     const hereItems = await side.getByTestId("watch-here").getByTestId("watch-item").count();
@@ -242,7 +242,7 @@ const runWatchUiScenario: BrowserCommand<[], WatchUiScenario> = async (commandCo
     await item.locator(".watch-cond", { hasText: "待处理变成 0 就叫我" }).waitFor({ timeout: 10_000 });
     const editedCondition = [...fake.rows.values()][0]?.condition ?? "";
 
-    // popup：这一页上的“盯住 1”（把 popup 的“当前标签页”指到测试页上，和截图脚本同一个办法）
+    // popup：这一页上的“观察 1”（把 popup 的“当前标签页”指到测试页上，和截图脚本同一个办法）
     const popup = await context.newPage();
     await popup.addInitScript((target) => {
       const query = chrome.tabs.query.bind(chrome.tabs);

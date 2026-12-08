@@ -20,7 +20,7 @@ import type { WatchResult } from "./watch-task";
 
 const MINUTE = 60_000;
 
-describe("盯住的状态怎么显示", () => {
+describe("观察的状态怎么显示", () => {
   it("失效和没权限压过暂停；暂停压过规则已停；其余照检查状态", () => {
     expect(watchShownState({ state: "invalid", paused: true })).toBe("invalid");
     expect(watchShownState({ state: "no_permission", paused: true })).toBe("no_permission");
@@ -84,7 +84,7 @@ describe("新旧文字的差别", () => {
   });
 });
 
-describe("选中的内容值不值得盯", () => {
+describe("选中的内容值不值得观察", () => {
   it("字太少、全是时间的给提醒，正常的不提醒", () => {
     expect(watchWeakness(2, "OK")).toBe("short");
     expect(watchWeakness(16, "")).toBe("time");
@@ -140,7 +140,7 @@ function memoryArea(initial: Record<string, unknown> = {}) {
   return { area, data, writes: () => writes };
 }
 
-describe("盯住的标记什么时候显示（omem.watch.overlay）", () => {
+describe("观察的标记什么时候显示（omem.watch.overlay）", () => {
   it("没存过、类型不对、数字键对象都按默认（只在侧边栏开着时）", () => {
     for (const value of [undefined, null, "on", 1, [], { always: "yes" }, { 0: { always: true } }]) expect(normalizeWatchOverlay(value)).toEqual(DEFAULT_WATCH_OVERLAY);
   });

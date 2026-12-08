@@ -8,7 +8,7 @@ declare module "vitest/browser" {
   }
 }
 
-test("盯住：变了以后 omem 怎么处理的随事件更新；别的浏览器建的任务列出来、能接手", { timeout: 120_000 }, async () => {
+test("观察：变了以后 omem 怎么处理的随事件更新；别的浏览器建的任务列出来、能接手", { timeout: 120_000 }, async () => {
   const r = await commands.runWatchResultScenario();
   // 别处建的：同一页上，标出来，带那次变化的判断；底下一句说明；「这一页」的单子写条件
   expect(r.elsewhereMark).toBe("另一台浏览器上建的");
@@ -27,7 +27,7 @@ test("盯住：变了以后 omem 怎么处理的随事件更新；别的浏览�
   expect(r.adoptedBaseline).toContain("12,486.50");
   expect(r.adoptedState).toBe("ok");
   expect(r.elsewhereAfterAdopt).toBe(0);
-  // 按 omem 给的定位标出来：「这一页」的单子里本地和别处的都能闪一下；「盯住」页里别处的那条在当前页上能标出来；
+  // 按 omem 给的定位标出来：「这一页」的单子里本地和别处的都能闪一下；「观察」页里别处的那条在当前页上能标出来；
   // 定位不到如实说，形状不对的不做
   expect(r.sheetLocalFlash).toBe(true);
   expect(r.sheetRemoteFlash).toBe(true);

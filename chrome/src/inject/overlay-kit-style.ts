@@ -115,7 +115,7 @@ kbd {
   background: var(--ink); color: var(--bg); font: 600 10.5px/1 var(--sans); box-shadow: 0 0 0 2px var(--panel);
 }
 
-/* ---------- 跟随元素的框：选中（实线蓝）、加选（虚线）、正在操作（蓝框外发光）、盯住（虚线蓝）、标记（暖色） ---------- */
+/* ---------- 跟随元素的框：选中（实线蓝）、加选（虚线）、正在操作（蓝框外发光）、观察（虚线蓝）、标记（暖色） ---------- */
 .box { border-radius: 4px; pointer-events: none; }
 .box.sel { border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .box.alt { border: 2px dashed var(--accent); }
@@ -138,7 +138,7 @@ kbd {
 .callout .btn { background: transparent; color: var(--bg); border-color: color-mix(in srgb, var(--bg) 35%, transparent); }
 .callout .btn:hover { background: color-mix(in srgb, var(--bg) 12%, transparent); }
 
-/* 小胶囊（盯住 · 条件 · 间隔） */
+/* 小胶囊（观察 · 条件 · 间隔） */
 .tag {
   display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 999px;
   background: var(--accent); color: var(--accent-ink); font-size: 11px; line-height: 1; white-space: nowrap;
