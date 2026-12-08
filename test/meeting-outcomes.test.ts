@@ -102,7 +102,7 @@ describe("会议结束后，把决定结构化地写到关联的事项", () => {
     expect(r.text).toContain("先问本人");
     expect(changes(t.app, other.id)).toHaveLength(0);
     const ask = listAsks(t.app, { status: "pending" }).find((a) => a.handler === "meeting-outcomes")!;
-    expect(ask.options.map((o) => o.label)).toEqual(["记到这件事", "不用"]);
+    expect(ask.options.map((o) => o.label)).toEqual(["有关，记进去", "不用"]);
     await answerAsk(t.app, ask.id, { choice: 0, by: "owner" });
     expect(changes(t.app, other.id)).toHaveLength(3);
     expect(one(t.app.db, "select 1 from item_materials where item_id = ? and kind = 'source' and ref = ?", other.id, t.record.id)).toBeTruthy();

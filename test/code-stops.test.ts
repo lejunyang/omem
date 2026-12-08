@@ -6,7 +6,8 @@ import { noteCodeResumed, noteCodeSwitched, notifyCodeStop, QUOTA_WAITS, quotaPl
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { agentRunError } from "../src/agents/types.ts";
-import { all, run } from "../src/core/db.ts";
+import { all, one, run } from "../src/core/db.ts";
+import { answerAsk, getAsk } from "../src/agents/asks.ts";
 import { OWNER } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 
@@ -72,6 +73,23 @@ describe("telling the owner a coding round stopped", () => {
     expect(last.body).toContain("创建工作区失败");
     expect(last.body).not.toContain("at checkout");
     expect(last.replaces).toBeNull();
+  });
+
+  it("puts 重试 on the card of such a stop, which waits until the round has really stopped", async () => {
+    const r = createRun(app, { kind: "code", spaceId: "personal", title: "改结算页文案", input: { task: "文案", repos: ["personal"] }, userId: OWNER });
+    run(app.db, "update runs set status = 'running' where id = ?", r.id);
+    notifyCodeStop(app, getRun(app, r.id), new Error("Internal error: Execution could not be confirmed stopped."), OWNER);
+    const askId = one<{ askId: string }>(app.db, "select json_extract(context, '$.askId') askId from notifications order by rowid desc limit 1")!.askId;
+    const ask = getAsk(app, askId);
+    expect(ask.options.map((o) => o.label)).toEqual(["重试", "先不管"]);
+    expect(ask.ui?.links?.[0]?.text).toBe("看运行记录");
+    expect(ask.question).toContain("点“重试”");
+    await expect(answerAsk(app, askId, { choice: 0, by: OWNER })).rejects.toThrow("还没完全停下");
+    await expect(answerAsk(app, askId, { choice: 0, by: "u_someone" })).rejects.toThrow("只有交办的人");
+    run(app.db, "update runs set status = 'failed' where id = ?", r.id);
+    await answerAsk(app, askId, { choice: 0, by: OWNER });
+    await new Promise((ok) => setTimeout(ok, 50));
+    expect(getAsk(app, askId).result).toMatch(/^(已接着做|没能重试)/);
   });
 
   describe("a spent quota, by the owner's setting (agents.autoAdvance.codeOnQuota)", () => {

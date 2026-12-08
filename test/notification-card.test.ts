@@ -3,6 +3,8 @@ import { notificationCard } from "../src/channels/item-notification.ts";
 import { larkNotificationOutlet } from "../src/channels/lark-bot.ts";
 import { sendLark, setLarkClient } from "../src/channels/lark-send.ts";
 import { notify } from "../src/core/notify.ts";
+import { run } from "../src/core/db.ts";
+import { createRun } from "../src/agents/runs.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { testApp } from "./helpers.ts";
 
@@ -212,4 +214,28 @@ it("folds what happens again for the same cause into the card first sent: a coun
   const anew = fail("第二天又失败了。", "r4");
   expect(anew).toMatchObject({ title: "规则「报警处理」执行失败", times: 1 });
   expect(anew.replaces).toBeUndefined();
+});
+
+it("a reminder of someone @-ing the owner in a group goes into that group, only the owner sees it; the private chat when set so or when it cannot be sent there", async () => {
+  const app = fresh();
+  app.config.lark.ownerOpenId = "ou_owner";
+  app.config.notify.quietStart = app.config.notify.quietEnd = 0;
+  run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner')");
+  const sent: string[] = [];
+  const create = vi.fn(async ({ data }: { data: { receive_id: string } }) => { sent.push(data.receive_id); return { code: 0, data: { message_id: `om_dm${sent.length}` } }; });
+  const request = vi.fn(async ({ url, data }: { url: string; data: { chat_id: string; open_id: string } }) => { sent.push(`${url}:${data.chat_id}:${data.open_id}`); return { code: 0, data: { message_id: `om_eph${sent.length}` } }; });
+  setLarkClient({ im: { message: { create } }, request });
+  const outlet = larkNotificationOutlet(app);
+  const mention = { from: "r_x", chatId: "oc_team", chatName: "项目 A 讨论群", chatKind: "group", topicId: null, messageIds: ["om_1"], lastMessageId: "om_1", senderId: "ou_wang", senderName: "小王", refs: [], reply: "off", urgency: "normal", what: "问上线时间" };
+  const reminder = (title: string) => notify(app, { title, body: "问上线时间", runId: createRun(app, { kind: "agent", title: "处理", notBefore: new Date(Date.now() + 86400_000).toISOString(), input: { spec: "assistant", task: "", mention } }).id }, { push: false });
+  await outlet.push(reminder("小王 在「项目 A 讨论群」找你"));
+  expect(sent).toEqual(["/open-apis/ephemeral/v1/send:oc_team:ou_owner"]);
+  // Feishu refused it there (the bot is not in that group): the private chat, as before.
+  request.mockRejectedValueOnce(new Error("bot is not in the chat"));
+  await outlet.push(reminder("小王 在「项目 A 讨论群」又找你"));
+  expect(sent.at(-1)).toBe("oc_owner");
+  app.config.mentions.to = "dm";
+  await outlet.push(reminder("小王 在「项目 A 讨论群」还在找你"));
+  expect(sent.at(-1)).toBe("oc_owner");
+  expect(request).toHaveBeenCalledTimes(2);
 });

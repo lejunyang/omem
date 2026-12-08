@@ -1,7 +1,7 @@
 import { readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { answerAsk, listAsks } from "../src/agents/asks.ts";
+import { answerAsk, getAsk, listAsks, showSuggestions } from "../src/agents/asks.ts";
 import { commandGate } from "../src/agents/command-gate.ts";
 import { retryRun } from "../src/agents/retry.ts";
 import { recordRunStart } from "../src/agents/run-scope.ts";
@@ -75,6 +75,12 @@ it("一批立即接手一次，只读结果写回；本人步骤只进待处理�
   expect(inspection.input.itemTakeover).toMatchObject({ steps: [c.steps[0].id, more.steps[0].id].sort() });
   const ask = listAsks(t.app, { runId: r.id })[0];
   expect(ask.shownAt).toBeNull();
+  // No card of its own, also after the follow run ends (the fallback that shows a run's suggestions), and it says why and where from.
+  await showSuggestions(t.app, r.id);
+  expect(getAsk(t.app, ask.id).shownAt).toBeNull();
+  expect(ask.question).toContain("起因：测试待核对部署状态");
+  expect(ask.question).toContain(`出处：[原文1](${t.ref})`);
+  expect(ask.question).not.toMatch(/(^|\s)src:/m);
   expect(await pendingActions(t.app, "owner")).toEqual(expect.arrayContaining([expect.objectContaining({ title: owner.step, askId: ask.id })]));
   expect((await buildToday(t.app))?.question).toContain(owner.step);
   expect((await t.report(inspection, c.steps[0].id, { done: true })).isError).toBe(false);

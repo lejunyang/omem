@@ -128,7 +128,8 @@ export function askCard(app: App, ask: Ask, opts: { mention?: string | null; not
   const blocks: CardBlock[] = ask.handler === "credential-confirm" ? [{ markdown: cardText(ask.question) }] : questionBlocks(app, ask);
   // The asking turn's answer, when it only said again what the card says (foldIntoAsk): kept, folded.
   if (opts.note) blocks.push({ fold: { title: "这一轮的说明", markdown: resolveCitationsSync(app, truncate(opts.note, 6000)) } });
-  if (ask.askedBy) blocks.unshift({ note: `${cardText(nameForOthers(app, ask.askedBy))} 的助手替 ta 问你，回答会交给 ta。` });
+  // Lending the owner's account is the host's question (credential-confirm.ts): the answer is not handed to the asker.
+  if (ask.askedBy && ask.handler !== "credential-owner-write") blocks.unshift({ note: `${cardText(nameForOthers(app, ask.askedBy))} 的助手替 ta 问你，回答会交给 ta。` });
   // What the agent showed with the question comes first, as text (docs/v2/interactive-ui.md).
   if (ask.ui?.view?.length) {
     // An interactive page is used on the web: the card only links to the question's page.
@@ -354,8 +355,8 @@ export async function foldIntoAsk(app: App, runId: string, chatId: string, answe
   return inter.message_id;
 }
 
-export async function postEphemeralAsk(app: App, ask: Ask, chatId: string, bot: string, person: string) {
-  await postAsk(app, ask, { target: { chatId, bot }, chatId, bot }, person);
+export async function postEphemeralAsk(app: App, ask: Ask, chatId: string, bot: string, person: string, title?: string) {
+  return postAsk(app, ask, { target: { chatId, bot }, chatId, bot }, person, title);
 }
 
 /** An action attached to a notification should use the same permission and card callback as an ask. */
