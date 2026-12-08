@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { testApp } from "./helpers.ts";
+import { sqliteOnly, testApp } from "./helpers.ts";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../src/core/pull.ts";
@@ -347,7 +347,7 @@ describe("流程 HTTP", () => {
 });
 
 describe("流程随事项拉取", () => {
-  it("三个表一起合并，整数日志重编号不丢记录，依据映射到本机材料，后续状态按更新时间覆盖", async () => {
+  it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("三个表一起合并，整数日志重编号不丢记录，依据映射到本机材料，后续状态按更新时间覆盖", async () => {
     const local = fixture(), remote = fixture();
     const a = appendToSource(local, { spaceId: "personal", kind: "chat", uri: "chat:flow", title: "示例讨论", lines: ["共同消息", "本机消息"] });
     const b = appendToSource(remote, { spaceId: "personal", kind: "chat", uri: "chat:flow", title: "示例讨论", lines: ["共同消息", "远端消息"] });

@@ -8,7 +8,7 @@ import { hasStoredFile, markStoredFileAdded, storedName } from "../src/core/stor
 import { scanStorage } from "../src/core/storage-scan.ts";
 import { setToolResolverForTests, toolCommand } from "../src/core/tools.ts";
 import { keepOriginal } from "../src/sources/import.ts";
-import { testApp } from "./helpers.ts";
+import { sqliteOnly, testApp } from "./helpers.ts";
 
 const app = testApp();
 afterAll(() => app.db.close());
@@ -130,8 +130,10 @@ describe("media compression", () => {
     expect(existsSync(join(app.filesDir, "eeeeeeeeeeeeeee1.bmp"))).toBe(false);
     expect(storedName(app, "eeeeeeeeeeeeeee1.bmp")).toBe(rows[0].file);
     // The storage report counts the copy where the original was referenced.
-    const report = scanStorage(app.home);
-    expect(report.files.largest.find((f) => f.name === rows[0].file)?.origin).toBe("chat");
+    if (!sqliteOnly("占用扫描按 SQLite 文件统计（dbstat、空闲页）")) {
+      const report = scanStorage(app.home);
+      expect(report.files.largest.find((f) => f.name === rows[0].file)?.origin).toBe("chat");
+    }
 
     startMediaJob(app, only(opts({ types: ["video"] })));
     for (let i = 0; i < 1200 && !mediaJobState(app)?.finishedAt; i++) await new Promise((r) => setTimeout(r, 100));

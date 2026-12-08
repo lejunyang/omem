@@ -23,7 +23,7 @@ import { createSpace, getSpace } from "../src/core/spaces.ts";
 import { remember } from "../src/memory/store.ts";
 import { appendToSource, upsertSource } from "../src/sources/store.ts";
 import { writePage } from "../src/wiki/store.ts";
-import { testApp } from "./helpers.ts";
+import { sqliteOnly, testApp } from "./helpers.ts";
 
 async function snapshot(app: App, selection?: Parameters<typeof snapshotStream>[1]): Promise<Fetched> {
   const dir = mkdtempSync(join(tmpdir(), "omem-snap-test-"));
@@ -47,7 +47,7 @@ function repo() {
   return root;
 }
 
-describe("complete portable pulls", () => {
+describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("complete portable pulls", () => {
   it("accounts for every business table explicitly", () => {
     const app = testApp();
     // lark_message_lines: a pulled chat keeps its first copy in lark_messages.source_id / line; source_viewers is what this device saw.

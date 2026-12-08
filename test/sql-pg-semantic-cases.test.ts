@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { rmSync } from "node:fs";
-import { all, run, sqliteFunction } from "../src/core/db.ts";
+import { all, dbBackend, run, sqliteFunction } from "../src/core/db.ts";
 import { knowledgeQuery } from "../src/wiki/miss-leads.ts";
 import { testApp } from "./helpers.ts";
 
@@ -9,7 +9,8 @@ afterEach(() => { for (const app of apps.splice(0)) { app.db.close(); rmSync(app
 
 it("固定边界值回放每类读语义：日期、排序、JSON、动态类型与目录", () => {
   const app=testApp(); apps.push(app);
-  sqliteFunction(app.db,"miss_knowledge_query",{deterministic:true},v=>knowledgeQuery(String(v))?1:0);
+  // The service registers it on SQLite; PostgreSQL has it in omem_compat (schema/postgres/compat.sql).
+  if(dbBackend(app.db)==="sqlite") sqliteFunction(app.db,"miss_knowledge_query",{deterministic:true},v=>knowledgeQuery(String(v))?1:0);
   for(let n=0;n<3;n++)run(app.db,"insert into kv(key,value) values(?,?)",`semantic${n}`,JSON.stringify({n,a:[1,2],b:true}));
   const check=(sql:string,expected:unknown,...params:number[])=>expect(all(app.db,sql,...params),sql).toEqual(expected);
   for(let n=0;n<3;n++) {

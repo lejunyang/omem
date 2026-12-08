@@ -6,7 +6,7 @@ import { addMember, createUser } from "../src/core/users.ts";
 import { now } from "../src/core/util.ts";
 import { citationReach } from "../src/sources/reach.ts";
 import { archiveEvidenceFor, homingOverview, sweepHoming } from "../src/sources/homing.ts";
-import { testApp } from "./helpers.ts";
+import { sqliteOnly, testApp } from "./helpers.ts";
 
 /**
  * The nightly “从个人空间归位” check on a library the size of a real one (docs/v2/archive-routing.md
@@ -50,7 +50,7 @@ tx(app.db, () => {
 });
 // The seed went into the WAL in one go; checkpoint it now, or the first commits of the check pay for
 // copying it (a second or more on a busy disk), which is the seed's cost and not the check's.
-app.db.exec("pragma wal_checkpoint(truncate)");
+if (!sqliteOnly("WAL 检查点只有 SQLite 文件有")) app.db.exec("pragma wal_checkpoint(truncate)");
 
 it("a sweep over a large library keeps every synchronous step short and finishes", async () => {
   let last = performance.now();

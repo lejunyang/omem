@@ -6,3 +6,6 @@ disableGitFsmonitor();
 // Whatever Doubao CLI this machine has installed must not change which path the tests take.
 import { ignoreInstalledDoubaoForTests } from "../src/agents/doubao-cli.ts";
 ignoreInstalledDoubaoForTests();
+
+// OMEM_TEST_PG_DEBUG=<directory>: record which SQL failed on PostgreSQL in which test (test/postgres-debug.ts).
+if (process.env.OMEM_TEST_PG_DEBUG) await import("./postgres-debug.ts");

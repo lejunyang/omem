@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { testApp } from "./helpers.ts";
+import { sqliteTestApp } from "./helpers.ts";
 import { all, exec, run, tx, type Db } from "../src/core/db.ts";
 import { SQLiteTextIndex } from "../src/search/sqlite-text-index.ts";
 import { PostgresPgTextsearchIndex } from "../src/search/postgres-pg-textsearch-index.ts";
@@ -26,7 +26,7 @@ it("regenerates the independent PostgreSQL DDL byte for byte", () => {
 const runtime = process.env.OMEM_PG_BM25_RUNTIME;
 const reason = textPostgresSkipReason() ?? (!runtime ? "未指定临时扩展运行时 OMEM_PG_BM25_RUNTIME" : undefined);
 if (reason) console.log(`跳过 PostgreSQL 全文集成测试：${reason}`);
-let app: ReturnType<typeof testApp>, sqlite: SQLiteTextIndex, index: PostgresPgTextsearchIndex, db: Db;
+let app: ReturnType<typeof sqliteTestApp>, sqlite: SQLiteTextIndex, index: PostgresPgTextsearchIndex, db: Db;
 let release: () => void, fixture: Promise<void>, pgDir: string;
 let ids: ReturnType<typeof seedTextFixture>;
 function rebuild(kind: TextKind, batch = 17) {
@@ -56,7 +56,7 @@ function compare(kind: TextKind, args: TextQuery) {
 }
 describe.skipIf(!!reason)("pg_textsearch TextIndex", () => {
   beforeAll(async () => {
-    sequence.value = 0; app = testApp(); app.config.embeddings.provider = "none";
+    sequence.value = 0; app = sqliteTestApp(); app.config.embeddings.provider = "none";
     ids = seedTextFixture(app); sqlite = new SQLiteTextIndex(app.db);
     let ready!: () => void, fail!: (error: unknown) => void;
     const started = new Promise<void>((resolve, reject) => { ready = resolve; fail = reject; });

@@ -12,7 +12,7 @@ import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { dueItems, itemExpiry } from "../src/items/expiry.ts";
 import { getItem, itemEvents } from "../src/items/store.ts";
 import { startServer } from "../src/server/http.ts";
-import { testApp } from "./helpers.ts";
+import { sqliteOnly, testApp } from "./helpers.ts";
 
 const opened: App[] = [];
 function setup() {
@@ -106,7 +106,7 @@ describe("长任务存储和授权", () => {
     expect(one(app.db, "select json_extract(output,'$.supervisorReport.stage') stage from runs where id=?", round.id)).toEqual({ stage: "验收" });
   });
 
-  it("拉取保留任务书、补充与会话联系，远端运行和待确认卡留在原设备", async () => {
+  it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("拉取保留任务书、补充与会话联系，远端运行和待确认卡留在原设备", async () => {
     const local = setup(), remote = setup();
     const task = startLongTask(remote, input);
     confirmLongTaskBrief(remote, task.id, { doneWhen: ["有测试报告"] });

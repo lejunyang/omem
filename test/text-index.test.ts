@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readFileSync, writeFileSync, rmSync, cpSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { testApp } from "./helpers.ts";
+import { sqliteTestApp } from "./helpers.ts";
 import { all, exec, run, tx } from "../src/core/db.ts";
 import { createSpace, spaceDir } from "../src/core/spaces.ts";
 import { mergeLibrary } from "../src/core/pull.ts";
@@ -29,7 +29,7 @@ const queries = ["退款", "refundPayment", "json_extract", "sqlQuery", "refund"
 const profiles: SearchOptions[] = [{}, { spaces: ["project-a"] }, { types: ["chunk"], sourceKinds: ["note"] }, { types: ["page"] }, { types: ["memory"], includeHistory: true }, { types: ["requirement"] }, { spaces: ["project-b"], types: ["chunk", "memory"] }];
 
 /** Capture FTS membership AND every token/position: contentless tables do not retain their text. */
-function indexState(app: ReturnType<typeof testApp>) {
+function indexState(app: ReturnType<typeof sqliteTestApp>) {
   const result: Record<string, unknown> = {};
   for (const table of ["chunks_fts", "pages_fts", "memories_fts", "reqs_fts"]) {
     result[table] = all(app.db, `select rowid,* from ${table} order by rowid`);
@@ -41,7 +41,7 @@ function indexState(app: ReturnType<typeof testApp>) {
   return result;
 }
 
-function rawCandidates(app: ReturnType<typeof testApp>) {
+function rawCandidates(app: ReturnType<typeof sqliteTestApp>) {
   return queries.map(query => {
     const match = matchQuery(query);
     return [query, ...(["chunks", "pages", "memories", "reqs"] as const).map((table, i) => match ? all(app.db,
@@ -49,7 +49,7 @@ function rawCandidates(app: ReturnType<typeof testApp>) {
   });
 }
 
-async function results(app: ReturnType<typeof testApp>) {
+async function results(app: ReturnType<typeof sqliteTestApp>) {
   const result = [];
   for (const query of queries) for (const options of profiles) result.push({ query, options, hits: (await search(app, query, { ...options, routes: { vector: false, symbol: false, plugins: false }, record: false })).map(h => ({ id: h.id, type: h.type, score: h.score })) });
   return result;
@@ -58,7 +58,7 @@ async function results(app: ReturnType<typeof testApp>) {
 describe("SQLite text index compatibility", () => {
   it("matches the pre-extraction candidates, scores and index rows through every write lifecycle", async () => {
     sequence.value = 0;
-    const app = testApp();
+    const app = sqliteTestApp();
     app.config.embeddings.provider = "none";
     const captured: Record<string, unknown> = {};
     const sources: string[] = [], memories: string[] = [], requirements: string[] = [];
@@ -98,7 +98,7 @@ describe("SQLite text index compatibility", () => {
       const batches: number[] = [];
       for (let n = 0; n < 30; n++) { const count = rebuildAsksIndexBatch(app, 17); batches.push(count); if (!count) break; }
       captured.upgraded = { batches, index: indexState(app), raw: rawCandidates(app), search: await results(app) };
-      const remote = testApp();
+      const remote = sqliteTestApp();
       const fetched = join(app.home, "fetched");
       try {
         createSpace(remote, { id: "project-a", name: "project-a", kind: "project" });
@@ -137,7 +137,7 @@ describe("SQLite text index compatibility", () => {
 // These SQL expressions are the original seven query contracts, kept independently of the backend.
 describe("TextIndex boundary", () => {
   it("returns exactly the original ranks and BM25 scores for structured query filters", async () => {
-    const app = testApp();
+    const app = sqliteTestApp();
     try {
       const sources: string[] = [], memoryIds: string[] = [];
       for (let i = 0; i < 40; i++) {
@@ -176,7 +176,7 @@ describe("TextIndex boundary", () => {
   }, 60_000);
 
   it("rebuilds all kinds in bounded batches while preserving mappings and token positions", async () => {
-    const app = testApp();
+    const app = sqliteTestApp();
     try {
       const { textIndex } = await import("../src/search/text-index.ts");
       const index = textIndex(app);
@@ -204,7 +204,7 @@ describe("TextIndex boundary", () => {
   });
 
   it("keeps the upgrade checkpoint and index atomic on failure, then resumes after reopening", async () => {
-    let app = testApp();
+    let app = sqliteTestApp();
     const home = app.home;
     try {
       const { textIndex } = await import("../src/search/text-index.ts");
