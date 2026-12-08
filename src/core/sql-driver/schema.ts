@@ -1,0 +1,156 @@
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { migrations } from "../db.ts";
+import type { PostgresDriver } from "./index.ts";
+import { WRITER_LOCK_KEY } from "./index.ts";
+import type { TextRanking } from "../../search/postgres-text-ranking.ts";
+
+/**
+ * PostgreSQL structure versions. A PostgreSQL database records which SQLite migration count its
+ * structure corresponds to: a new database installs the current baseline (generated from a fully
+ * migrated SQLite file by scripts/sql-pg-schema.ts), and an older one runs one script per later
+ * SQLite migration from schema/postgres/migrations/<version>.sql. The service only reads the version.
+ */
+export const SCHEMA_TABLE = "omem_schema_version";
+export const SCHEMA_MIGRATIONS_TABLE = "omem_schema_migrations";
+/** The SQLite migration count of the first PostgreSQL baseline: no PostgreSQL database is older. */
+export const POSTGRES_FIRST_VERSION = 264;
+export const requiredVersion = () => migrations.length;
+export const INIT_COMMAND = "omem setup database --init";
+export const MIGRATE_COMMAND = "omem setup database --migrate";
+export const MIGRATION_GENERATOR = "node scripts/sql-pg-migration.ts";
+
+/** Source checkout: <root>/schema/postgres; built package: dist/src/core/sql-driver → <root>/schema/postgres. */
+export function schemaDir(): string {
+  for (const up of ["../../../schema/postgres/", "../../../../schema/postgres/"]) {
+    const dir = fileURLToPath(new URL(up, import.meta.url));
+    if (existsSync(join(dir, "baseline.sql"))) return dir;
+  }
+  throw new Error("这份 omem 里没有 PostgreSQL 基线脚本（schema/postgres/baseline.sql）");
+}
+export function baselineVersion(dir = schemaDir()): number {
+  const match = /SQLite 最终结构版本 (\d+)/.exec(readFileSync(join(dir, "baseline.sql"), "utf8").slice(0, 400));
+  if (!match) throw new Error("schema/postgres/baseline.sql 缺少版本说明行");
+  return Number(match[1]);
+}
+export const migrationName = (version: number) => `${String(version).padStart(4, "0")}.sql`;
+export function migrationPath(version: number, dir = schemaDir()) { return join(dir, "migrations", migrationName(version)); }
+/** Versions after the first baseline whose PostgreSQL script is missing. */
+export function missingMigrationScripts(dir = schemaDir(), required = requiredVersion()): number[] {
+  const present = new Set(existsSync(join(dir, "migrations")) ? readdirSync(join(dir, "migrations")) : []);
+  const missing: number[] = [];
+  for (let version = POSTGRES_FIRST_VERSION + 1; version <= required; version++) if (!present.has(migrationName(version))) missing.push(version);
+  return missing;
+}
+
+export type SchemaState =
+  | { kind: "empty" }
+  | { kind: "foreign"; tables: number }
+  | { kind: "versioned"; version: number; baselineVersion: number; dialect: string };
+/** Catalog reads only; works on a read-only connection. */
+export function readSchemaState(driver: PostgresDriver): SchemaState {
+  const present = driver.native(`select to_regclass('${SCHEMA_TABLE}') is not null as present`)[0].present;
+  if (present) {
+    const row = driver.native(`select version, baseline_version, dialect from ${SCHEMA_TABLE} where singleton = 1`)[0];
+    if (row) return { kind: "versioned", version: Number(row.version), baselineVersion: Number(row.baseline_version), dialect: String(row.dialect) };
+  }
+  const tables = Number(driver.native(`select count(*) as n from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+    where c.relkind in ('r','v','p') and (n.nspname = current_schema() or n.nspname = 'omem_compat')`)[0].n);
+  const compat = driver.native("select count(*) as n from pg_catalog.pg_namespace where nspname = 'omem_compat'")[0].n;
+  return tables || Number(compat) ? { kind: "foreign", tables } : { kind: "empty" };
+}
+
+export class DatabaseVersionError extends Error {
+  readonly command?: string;
+  constructor(message: string, command?: string) { super(command ? `${message}。运行 ${command}` : message); this.name = "DatabaseVersionError"; this.command = command; }
+}
+/** What the service needs before it may use the database; it never changes the structure itself. */
+export function checkSchemaVersion(state: SchemaState, required = requiredVersion()) {
+  if (state.kind === "empty") throw new DatabaseVersionError("PostgreSQL 库是空的，还没有装 omem 的表", INIT_COMMAND);
+  if (state.kind === "foreign") throw new DatabaseVersionError(`PostgreSQL 库里已有 ${state.tables} 张表，但没有 omem 的结构版本记录（${SCHEMA_TABLE}）；换一个空库，或确认它是 omem 的库后联系部署方处理`);
+  if (state.dialect !== "postgres") throw new DatabaseVersionError(`结构版本记录的方言是 ${state.dialect}，不是 postgres`);
+  if (state.version < required) throw new DatabaseVersionError(`PostgreSQL 库的结构版本是 ${state.version}，这一版 omem 需要 ${required}`, MIGRATE_COMMAND);
+  if (state.version > required) throw new DatabaseVersionError(`PostgreSQL 库的结构版本是 ${state.version}，比这一版 omem（${required}）新；先升级 omem`);
+}
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+/** The generated files open and close their own transaction; the installer runs them inside one. */
+const body = (text: string) => text.replace(/^\s*begin;\s*$/gim, "").replace(/^\s*commit;\s*$/gim, "");
+const textDdl: Record<TextRanking, string[]> = { ts_rank: ["text-index.sql"], bm25: ["text-index-bm25.sql"], pg_textsearch: ["text-index-pg-textsearch.sql"] };
+/**
+ * Rows the SQLite migrations insert into a new database (test/db-entry-postgres.test.ts compares them
+ * with a freshly migrated SQLite file).
+ */
+export const POSTGRES_SEED = `insert into users(id, name, role, created_at) values ('owner', '本人', 'owner', omem_compat.now_ms());
+insert into kv(key, value) values ('item_expiry_since', omem_compat.now_ms()), ('asks_fts_cursor', '');
+`;
+
+/** Install the current baseline into an empty database, in one transaction. Refuses anything else. */
+export function initSchema(driver: PostgresDriver, ranking: TextRanking, dir = schemaDir()): { version: number } {
+  const version = baselineVersion(dir), required = requiredVersion();
+  if (version !== required) throw new DatabaseVersionError(`schema/postgres/baseline.sql 是第 ${version} 版，这一版 omem 需要 ${required}；安装包不完整，或开发时没有重新生成（node scripts/sql-pg-schema.ts）`);
+  const files = ["compat.sql", "baseline.sql", "triggers.sql", "text-index-state.sql", ...textDdl[ranking]];
+  const texts = files.map(file => readFileSync(join(dir, file), "utf8"));
+  const baseline = texts[1];
+  driver.nativeScript("begin");
+  try {
+    // Two installers at once: the second waits here, then sees a non-empty database.
+    driver.native(`select pg_advisory_xact_lock(${WRITER_LOCK_KEY})`);
+    const state = readSchemaState(driver);
+    if (state.kind !== "empty") throw new DatabaseVersionError(state.kind === "versioned"
+      ? `PostgreSQL 库已经初始化过（结构版本 ${state.version}）；要升级用 ${MIGRATE_COMMAND}` : `PostgreSQL 库不是空的（已有 ${state.tables} 张表）；初始化只在空库上做`);
+    if (ranking === "pg_textsearch") driver.nativeScript("create extension if not exists pg_textsearch");
+    driver.nativeScript(texts.map(body).join("\n;\n"));
+    driver.nativeScript(POSTGRES_SEED);
+    driver.native("insert into text_index_state(singleton, active, building, kind, cursor) values (1, $1, null, 'chunk', '')", [ranking]);
+    driver.nativeScript(`create table ${SCHEMA_TABLE} (
+      singleton integer primary key check (singleton = 1),
+      dialect text not null,
+      version integer not null,
+      baseline_version integer not null,
+      baseline_sha256 text not null,
+      installed_at text not null,
+      updated_at text not null
+    );
+    create table ${SCHEMA_MIGRATIONS_TABLE} (version integer primary key, sha256 text not null, applied_at text not null);`);
+    driver.native(`insert into ${SCHEMA_TABLE} values (1, 'postgres', $1, $1, $2, omem_compat.now_ms(), omem_compat.now_ms())`, [version, sha256(baseline)]);
+    driver.nativeScript("commit");
+  } catch (error) {
+    if (driver.inTx) try { driver.nativeScript("rollback"); } catch { /* The connection is retired. */ }
+    throw error;
+  }
+  return { version };
+}
+
+/** Run the scripts after the database's version, each in its own transaction with the version update. */
+export function migrateSchema(driver: PostgresDriver, options: { dir?: string; required?: number } = {}): { from: number; to: number; applied: number[] } {
+  const dir = options.dir ?? schemaDir(), required = options.required ?? requiredVersion();
+  const state = readSchemaState(driver);
+  if (state.kind !== "versioned") checkSchemaVersion(state, required);
+  const from = (state as Extract<SchemaState, { kind: "versioned" }>).version;
+  if (from > required) checkSchemaVersion(state, required);
+  const applied: number[] = [];
+  for (let version = from + 1; version <= required; version++) {
+    const file = migrationPath(version, dir);
+    if (!existsSync(file)) throw new DatabaseVersionError(`缺少 PostgreSQL 升级脚本 schema/postgres/migrations/${migrationName(version)}；这份 omem 不完整`);
+    const text = readFileSync(file, "utf8");
+    driver.nativeScript("begin");
+    try {
+      driver.native(`select pg_advisory_xact_lock(${WRITER_LOCK_KEY})`);
+      const current = Number(driver.native(`select version from ${SCHEMA_TABLE} where singleton = 1 for update`)[0].version);
+      if (current >= version) { driver.nativeScript("rollback"); continue; }
+      if (current !== version - 1) throw new DatabaseVersionError(`升级到第 ${version} 版前库的结构版本应为 ${version - 1}，实际是 ${current}`);
+      driver.nativeScript(body(text));
+      driver.native(`insert into ${SCHEMA_MIGRATIONS_TABLE}(version, sha256, applied_at) values ($1, $2, omem_compat.now_ms())`, [version, sha256(text)]);
+      driver.native(`update ${SCHEMA_TABLE} set version = $1, updated_at = omem_compat.now_ms() where singleton = 1`, [version]);
+      driver.nativeScript("commit");
+      applied.push(version);
+    } catch (error) {
+      if (driver.inTx) try { driver.nativeScript("rollback"); } catch { /* The connection is retired. */ }
+      throw error;
+    }
+  }
+  return { from, to: Math.max(from, required), applied };
+}

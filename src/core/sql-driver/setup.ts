@@ -8,12 +8,14 @@ import type { Config } from "../config.ts";
 import { databaseSelection, postgresOptions } from "./config.ts";
 import { driverDirectory, inspectDriver, installDriver, type DriverCheck } from "./dependencies.ts";
 import { PostgresDriver } from "./index.ts";
+import { postgresDriver } from "./open.ts";
+import { initSchema, migrateSchema, readSchemaState, requiredVersion, type SchemaState } from "./schema.ts";
+import { choosePostgresTextRanking } from "../../search/postgres-text-ranking.ts";
 import baselineCheck from "../../../drivers/postgres/baseline-check.json" with { type: "json" };
 
-export const POSTGRES_DEVELOPMENT = "PostgreSQL 还在开发，服务不会用它；服务仍使用 SQLite";
 export function driverStatus(config: Pick<Config, "database">, home: string): DriverCheck | undefined {
   if (databaseSelection(config.database).backend !== "postgres") return undefined;
-  // The service asks this at start while it still runs on SQLite: a broken installation is reported, never thrown.
+  // Health asks this while the service runs: a broken installation is reported, never thrown.
   try { return inspectDriver(driverDirectory(home)); }
   catch (error) { const message = (error as Error).message; return { ready: false, packages: [], problems: [message], message, command: "" }; }
 }
@@ -34,8 +36,33 @@ export function checkPostgres(config: Pick<Config, "database">, home: string) {
     const functions = new Set(all(db,`select distinct p.proname from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace where n.nspname = 'omem_compat' and p.proname in (${baselineCheck.functions.map(() => "?").join(",")}) limit ${baselineCheck.functions.length}`, ...baselineCheck.functions).map(row => row.proname));
     const missingTables = baselineCheck.tables.filter(table => !tables.has(table));
     const missingFunctions = baselineCheck.functions.filter(name => !functions.has(name));
-    return { version, missingTables, missingFunctions, capabilities };
+    return { version, missingTables, missingFunctions, capabilities, schema: readSchemaState(driver), required: requiredVersion() };
   } finally { driver.close(); }
+}
+export function describeSchemaState(state: SchemaState, required = requiredVersion()): string {
+  if (state.kind === "empty") return "库是空的：运行 omem setup database --init 装表";
+  if (state.kind === "foreign") return `库里有 ${state.tables} 张表，但没有 omem 的结构版本记录；初始化只在空库上做`;
+  if (state.version < required) return `结构版本 ${state.version}，这一版需要 ${required}：运行 omem setup database --migrate`;
+  if (state.version > required) return `结构版本 ${state.version}，比这一版 omem（${required}）新：先升级 omem`;
+  return `结构版本 ${state.version}，和这一版 omem 一致`;
+}
+/**
+ * Install the baseline into an empty database. The full-text ranking is chosen as the service would
+ * (vectors counted as available when an embedding provider is configured); a different choice at the
+ * first start rebuilds beside it.
+ */
+export function initPostgres(config: Pick<Config, "database" | "embeddings">, home: string) {
+  const driver = postgresDriver(home, config);
+  try {
+    const capabilities = postgresTextCapabilities(sqlDriverDb(driver));
+    const ranking = choosePostgresTextRanking(capabilities, config.embeddings.provider !== "none", config.database.postgres?.textRanking);
+    return { ...initSchema(driver, ranking.ranking), ranking };
+  } finally { driver.close(); }
+}
+/** Run the PostgreSQL scripts for the SQLite migrations after the database's version. */
+export function migratePostgres(config: Pick<Config, "database">, home: string) {
+  const driver = postgresDriver(home, config);
+  try { return migrateSchema(driver); } finally { driver.close(); }
 }
 
 /** Read-only startup probe for service status; no TextIndex or driver entry is installed. */

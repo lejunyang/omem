@@ -1,16 +1,14 @@
-import { all } from "../core/db.ts";
 import type { App } from "../core/app.ts";
 import type { Db } from "../core/db.ts";
 import { loadSkillGroups, skillEnabled } from "../agents/skill-groups.ts";
-import { browserSkillQuery, queryBrowserSources, type BrowserContextScope, type BrowserSkill } from "./browser-context-query.ts";
+import { queryBrowserSkills, queryBrowserSources, type BrowserContextScope, type BrowserSkill } from "./browser-context-query.ts";
 
 export type BrowserContextJob = { op: "browser-context"; url: string; scope: BrowserContextScope; libraryDir: string; skills: boolean; outsideSkills: string[] };
 
 export async function queryBrowserContext(db: Db, job: BrowserContextJob) {
   const result = queryBrowserSources(db, job.url, job.scope);
   if (!job.skills) return result;
-  const query = browserSkillQuery(job.url, job.scope.userId);
-  const candidates = all(db, query.sql, ...query.params) as { name: string }[];
+  const candidates = queryBrowserSkills(db, job.url, job.scope.userId);
   if (!candidates.length) return result;
   const { readRaw, splitFrontmatter } = await import("../agents/specs.ts");
   const outside = new Set(job.outsideSkills);

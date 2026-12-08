@@ -16,7 +16,7 @@ import { SLOW_SEARCH_MS, takeSearchWindow } from "../search/trace.ts";
 import { rowAnswer } from "../agents/runs.ts";
 import { recentToolBugs, takeToolBugWindow, TOOL_BUGS_BAD } from "./tool-bugs.ts";
 import { recentSetupFaults, setupFaultIsBad, setupFaultLines } from "./run-setup.ts";
-import { driverStatus, POSTGRES_DEVELOPMENT } from "./sql-driver/setup.ts";
+import { driverStatus } from "./sql-driver/setup.ts";
 
 /**
  * The service's own health, kept and watched (docs/v2/status.md “服务状态”). Every few minutes the
@@ -393,7 +393,9 @@ export function judgeRunSetup(app: App, now = Date.now()): Verdict {
 export function judgeSqlDriver(app: App): Verdict {
   const status = driverStatus(app.config, app.home);
   const ranking = postgresTextStatus(app);
-  return { kind: "sql-driver", bad: !!status && !status.ready || !!ranking?.selection.fallback, title: ranking?.selection.fallback ? "PostgreSQL 全文排序已回退" : "PostgreSQL 驱动依赖未就绪", body: ranking?.selection.fallback ? postgresTextStatusLine(app)! : status ? `${status.message}。${POSTGRES_DEVELOPMENT}` : "" };
+  return { kind: "sql-driver", bad: !!status && !status.ready || !!ranking?.selection.fallback, title: ranking?.selection.fallback ? "PostgreSQL 全文排序已回退" : "PostgreSQL 驱动依赖未就绪", body: ranking?.selection.fallback ? postgresTextStatusLine(app)!
+    // The running service already holds its connection; the packages are needed again at the next start.
+    : status && !status.ready ? `${status.message}。现在的连接不受影响，但下次启动会因此失败` : "" };
 }
 
 const LINK = "#/insights?tab=omem&health=1";

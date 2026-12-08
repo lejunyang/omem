@@ -19,7 +19,7 @@ import { checkLarkApp, knownLarkApps, larkAppSecret, larkCliState, registerLarkB
 import { doclingScript } from "./sources/import.ts";
 import { databaseSchema, postgresOptions, savePostgresPassword } from "./core/sql-driver/config.ts";
 import { driverDirectory, inspectDriver, installDriver, installSource, postgresManifest } from "./core/sql-driver/dependencies.ts";
-import { checkPostgres, POSTGRES_DEVELOPMENT } from "./core/sql-driver/setup.ts";
+import { checkPostgres, describeSchemaState, initPostgres, migratePostgres } from "./core/sql-driver/setup.ts";
 
 /**
  * `omem setup`: one interactive place for everything that is not a daily
@@ -838,11 +838,19 @@ async function setupFfmpegSection(config: Config) {
 
 // ---- entry ----------------------------------------------------------------
 
-export async function setupDatabaseSection(config: Config, home: string, options: { installDriver?: boolean; check?: boolean; backend?: string; app?: App } = {}) {
-  out(POSTGRES_DEVELOPMENT);
-  const noninteractive = options.installDriver || options.check || options.backend;
-  const backend = options.backend ?? (options.installDriver ? "postgres" : noninteractive ? config.database.backend : await select({ message: "数据库", default: config.database.backend, choices: [{ value: "sqlite", name: "SQLite（默认，服务正在使用）" }, { value: "postgres", name: "PostgreSQL（开发中，检测驱动与连接）" }] }));
-  if (backend === "sqlite") { config.database = { backend: "sqlite" }; return true; }
+/**
+ * `omem setup database`: choose SQLite or PostgreSQL, install the optional driver packages, and for
+ * PostgreSQL check the connection and the structure version. `--init` installs the baseline into an
+ * empty database; `--migrate` runs the scripts for later SQLite migrations. The service itself never
+ * changes the PostgreSQL structure: it starts only when the version matches.
+ */
+export async function setupDatabaseSection(config: Config, home: string, options: { installDriver?: boolean; check?: boolean; backend?: string; init?: boolean; migrate?: boolean; app?: App } = {}) {
+  const noninteractive = options.installDriver || options.check || options.backend || options.init || options.migrate;
+  const backend = options.backend ?? (options.installDriver ? "postgres" : noninteractive ? config.database.backend : await select({ message: "数据库", default: config.database.backend, choices: [{ value: "sqlite", name: "SQLite（默认，数据在数据目录的 omem.db）" }, { value: "postgres", name: "PostgreSQL（外部数据库：检测驱动、连接和表结构）" }] }));
+  if (backend === "sqlite") {
+    if (options.init || options.migrate) throw new Error("--init / --migrate 只用于 PostgreSQL；SQLite 在服务启动时自己迁移");
+    config.database = { backend: "sqlite" }; return true;
+  }
   const database = databaseSchema.parse({ ...config.database, backend, postgres: config.database.postgres ?? {} });
   if (!noninteractive) {
     const connectionString = await input({ message: "PostgreSQL 连接串（不带密码）", default: database.postgres!.connectionString ?? "postgresql://postgres@localhost/postgres" });
@@ -863,18 +871,32 @@ export async function setupDatabaseSection(config: Config, home: string, options
       installDriver(dir); out(inspectDriver(dir).message);
     } else return false;
   }
+  // Validate TLS/secret sources before starting a worker; never print the connection options.
+  if (options.check || options.init || options.migrate || !noninteractive) postgresOptions(config.database, home);
+  if (options.init) {
+    const result = initPostgres(config, home);
+    out(`已初始化：结构版本 ${result.version}，全文排序 ${result.ranking.ranking}（${result.ranking.reason}）`);
+  }
+  if (options.migrate) {
+    const result = migratePostgres(config, home);
+    out(result.applied.length ? `已升级：结构版本 ${result.from} → ${result.to}（执行 ${result.applied.length} 个脚本）` : `结构版本 ${result.from}，不用升级`);
+  }
   if (options.check || !noninteractive) {
-    // Validate TLS/secret sources before starting a worker; never print the connection options.
-    postgresOptions(config.database, home);
     const result = checkPostgres(config, home);
     const ranking = options.app ? await resolvePostgresTextRanking(options.app, result.capabilities)
-      : choosePostgresTextRanking(result.capabilities, false, config.database.postgres?.textRanking);
-    out(`连接成功：${result.version}\n基线：缺 ${result.missingTables.length} 张表，缺 ${result.missingFunctions.length} 个兼容函数。`);
+      : choosePostgresTextRanking(result.capabilities, config.embeddings.provider !== "none", config.database.postgres?.textRanking);
+    out(`连接成功：${result.version}\n表结构：${describeSchemaState(result.schema, result.required)}`);
     out(`全文排序：${ranking.ranking}\n理由：${ranking.reason}`);
     if (ranking.fallback) out(`指定排序已回退：${ranking.fallback.reason}`);
-    if (result.missingTables.length) out(`缺表：${result.missingTables.join("、")}`);
-    if (result.missingFunctions.length) out(`缺函数：${result.missingFunctions.join("、")}`);
-    return !result.missingTables.length && !result.missingFunctions.length;
+    const versioned = result.schema.kind === "versioned";
+    if (versioned && result.missingTables.length) out(`缺表：${result.missingTables.join("、")}`);
+    if (versioned && result.missingFunctions.length) out(`缺函数：${result.missingFunctions.join("、")}`);
+    if (!noninteractive && result.schema.kind === "empty" && await confirm({ message: "现在在这个空库里装 omem 的表？", default: true })) {
+      const init = initPostgres(config, home);
+      out(`已初始化：结构版本 ${init.version}，全文排序 ${init.ranking.ranking}`);
+      return true;
+    }
+    return result.schema.kind === "versioned" && result.schema.version === result.required &&!result.missingTables.length && !result.missingFunctions.length;
   }
   return true;
 }
@@ -887,7 +909,7 @@ export async function setupInteractive(app: App) {
   const sections = await checkbox({
     message: "要设置哪些部分（空格选择，回车确认）",
     choices: [
-      { value: "database", name: "数据库：SQLite / PostgreSQL（开发中）" },
+      { value: "database", name: "数据库：SQLite / PostgreSQL" },
       { value: "agents", name: "Agent 后端与模型", checked: !config.agents.default },
       { value: "embeddings", name: "向量检索模型", checked: config.embeddings.provider === "none" },
       { value: "rerank", name: "重排模型（可选）" },

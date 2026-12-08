@@ -3,12 +3,18 @@ import { translate, type TableShape, type Translation } from "../sql-dialect/ind
 import { PostgresBridge } from "./bridge.ts";
 import { driverError, SqlDriverError } from "./errors.ts";
 import type { PostgresOptions } from "./config.ts";
-import type { Column, Request, Response, Result, TxState } from "./types.ts";
+import type { Column, Request, Response, Result, TxState, WireValue } from "./types.ts";
 import { outputValue, reorderParameters, safeInteger, type OutputContract } from "./values.ts";
 import { appendRowid, baselineTables, defaultMetadata, scalarProjections, eachProjections, type MetadataProvider } from "./metadata.ts";
 
 export interface SyncBridge { transaction: TxState; call(request: Request): Response; retire(): void; close(): void }
 type Plan = { translation: Translation; sql: string; hidden: number; outputs: Record<number, OutputContract> };
+/**
+ * Transaction-level advisory lock that stands in for SQLite's `begin immediate` (one writer for the whole
+ * database): every immediate transaction of every omem process takes it, deferred ones do not.
+ * The key is "omem" in ASCII; nothing else in omem uses advisory locks.
+ */
+export const WRITER_LOCK_KEY = 0x6f6d656d;
 export class PostgresDriver {
   private bridge?: SyncBridge;
   private readonly open: () => SyncBridge;
@@ -20,8 +26,10 @@ export class PostgresDriver {
   private activeCursor?: number;
   private generation = 0;
   private transactionGeneration?: number;
-  constructor(options: { dir: string; connection: PostgresOptions; deadlineMillis?: number; tables?: TableShape[]; metadata?: MetadataProvider; bridge?: () => SyncBridge }) {
+  private readonly timing?: (name: string, start: number) => void;
+  constructor(options: { dir: string; connection: PostgresOptions; deadlineMillis?: number; tables?: TableShape[]; metadata?: MetadataProvider; bridge?: () => SyncBridge; timing?: (name: string, start: number) => void }) {
     this.open = options.bridge ?? (() => new PostgresBridge(options.dir, options.connection, options.deadlineMillis));
+    this.timing = options.timing;
     this.tables = [...baselineTables, ...(options.tables ?? [])].filter((table, index, tables) => tables.findLastIndex(t => t.name === table.name) === index);
     this.metadata = options.metadata ?? defaultMetadata;
   }
@@ -108,16 +116,33 @@ export class PostgresDriver {
   run(sql: string, ...params: SqlParams): SqlChanges { return this.stmt(sql).run(...params); }
   iterate(sql: string, ...params: SqlParams) { return this.stmt(sql).iterate(...params); }
   exec(sql: string) { this.available(); this.call({ method: "script", sql: this.plan(sql).translation.sql }); }
-  begin(_options: { mode?: "deferred" | "immediate" } = {}) {
+  /** PostgreSQL-native statements for setup and schema management: no translation, no rowid history. */
+  native(sql: string, values: WireValue[] = []): SqlRow[] {
+    this.available();
+    const result = this.call({ method: "execute", sql, values }).result!;
+    return result.rows.map(row => Object.fromEntries(result.columns.map((column, index) => [column.name, outputValue(row[index], column)])));
+  }
+  /** A PostgreSQL-native script (simple protocol): several statements, `$$` bodies, no parameters. */
+  nativeScript(sql: string) { this.available(); this.call({ method: "script", sql }); }
+  begin(options: { mode?: "deferred" | "immediate" } = {}) {
     this.available(); if (this.inTx) throw new SqlDriverError("sql");
-    this.call({ method: "execute", sql: "BEGIN", values: [] }); this.transactionGeneration = this.generation;
+    const start = performance.now(), immediate = options.mode !== "deferred";
+    try {
+      this.call({ method: "execute", sql: "BEGIN", values: [] }); this.transactionGeneration = this.generation;
+      // Waits like SQLite's busy timeout: bounded by lock_timeout when configured, and always by the deadline.
+      if (immediate) this.call({ method: "execute", sql: `SELECT pg_advisory_xact_lock(${WRITER_LOCK_KEY})`, values: [] });
+    } catch (error) {
+      if (this.inTx) { try { this.rollback(); } catch { /* rollback() retired the connection */ } }
+      this.transactionGeneration = undefined; throw error;
+    } finally { this.timing?.(immediate ? "sql begin immediate（等写锁）" : "sql begin", start); }
   }
   commit() {
     this.available();
+    const start = performance.now();
     try {
       const result = this.call({ method: "execute", sql: "COMMIT", values: [] }).result!;
       if (result.command !== "COMMIT") throw new SqlDriverError("failed-transaction", { sqlState: "25P02" });
-    } finally { if (!this.inTx) this.transactionGeneration = undefined; }
+    } finally { if (!this.inTx) this.transactionGeneration = undefined; this.timing?.("sql commit", start); }
   }
   rollback() {
     this.available();
