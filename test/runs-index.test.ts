@@ -22,7 +22,8 @@ const SHAPES = [
   "select id from runs where parent_id = ? order by created_at",
 ];
 
-it("upgrades existing libraries so a delegation's rounds and a chain's runs are found by index", () => {
+// Builds a library one migration behind by running every SQLite migration: over 20 seconds on a slow machine.
+it("upgrades existing libraries so a delegation's rounds and a chain's runs are found by index", { timeout: 120_000 }, () => {
   const home = mkdtempSync(join(tmpdir(), "omem-runs-index-"));
   // SQLite: a library one migration behind. PostgreSQL has no upgrade path of its own (the baseline is
   // installed whole), so there the same checks run against the baseline.
