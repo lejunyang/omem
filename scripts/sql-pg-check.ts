@@ -1,7 +1,7 @@
-import { spawn, execFileSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, execFileSync, type ChildProcess } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createServer, type AddressInfo } from "node:net";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -57,6 +57,29 @@ const timer=setInterval(()=>{
   try{if(existsSync(data+"/postmaster.pid"))execFileSync(pgCtl,["-D",data,"-m","immediate","-w","-t","15","stop"],{stdio:"ignore",timeout:20000,windowsHide:true});}catch{}
   try{rmSync(dir,{recursive:true,force:true,maxRetries:20,retryDelay:100});}catch{}
 },250);`;
+/**
+ * Starts the watchdog through a short-lived intermediate process, so it is no longer a descendant once
+ * the intermediate exits and `taskkill /T` on the test runner cannot take it down with the rest of the tree.
+ * The pid goes through a file: inherited stdio pipes would outlive the intermediate.
+ */
+const LAUNCHER = `const {spawn}=require("node:child_process"),{writeFileSync}=require("node:fs");
+const [code,...args]=process.argv.slice(1);
+const child=spawn(process.execPath,["-e",code,...args],{detached:true,stdio:"ignore",windowsHide:true});
+child.unref();writeFileSync(args[3]+"/watchdog.pid",String(child.pid));`;
+/**
+ * initdb takes ~8 s on Windows. Each install of the tools gets one pristine cluster in the temp directory
+ * (never started, no password), built atomically by rename; every instance copies it and sets its own password.
+ */
+function windowsTemplate(tools: PgTools): string {
+  const root = join(tmpdir(), `omem-pg-template-${createHash("sha256").update(resolve(tools.initdb)).digest("hex").slice(0, 16)}`);
+  if (existsSync(join(root, "data", "PG_VERSION"))) return join(root, "data");
+  const build = mkdtempSync(join(tmpdir(), "omem-pg-template-build-"));
+  try {
+    execFileSync(tools.initdb, ["-D", join(build, "data"), "--no-locale", "--encoding=UTF8", "--auth=trust", "-U", "postgres"], { stdio: "pipe", timeout: 60000, windowsHide: true });
+    try { renameSync(build, root); } catch { if (!existsSync(join(root, "data", "PG_VERSION"))) throw new Error("临时实例模板生成失败"); }
+  } finally { rmSync(build, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
+  return join(root, "data");
+}
 /** Restarts an owned cluster (keeps its port and settings). On Windows postgres.exe would inherit piped stdio and keep execFileSync waiting. */
 export function restartPostgres(tools: PgTools, pg: Pick<PgInstance, "dir">) {
   execFileSync(tools.pg_ctl, ["-D", join(pg.dir, "data"), "-l", join(pg.dir, "server.log"), "-m", "fast", "-w", "restart"], { stdio: process.platform === "win32" ? "ignore" : "pipe", timeout: 30000, windowsHide: true });
@@ -67,12 +90,13 @@ export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance)
   const dir = mkdtempSync(join(tmpdir(), "omem-pg-")), data = join(dir, "data"), socket = dir;
   // Windows: loopback TCP only, scram with a random password; it is passed to psql in the environment, never argv.
   const password = windows ? randomBytes(24).toString("hex") : undefined;
-  let port: number | undefined, watchdog: ChildProcess | undefined;
+  let port: number | undefined, watchdog: number | undefined;
   const children = new Set<ChildProcess>(); let cleaned = false;
   const pgEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("PG")));
   const cleanup = () => {
     if (cleaned) return;
-    watchdog?.kill();
+    // While this process lives and the directory exists the watchdog is still running, so its pid is still its own.
+    if (watchdog) try { process.kill(watchdog); } catch { /* already gone */ }
     if (existsSync(join(data, "postmaster.pid"))) execFileSync(tools.pg_ctl, ["-D", data, "-m", "immediate", "-w", "-t", "15", "stop"], { stdio: "pipe", timeout: 20000, windowsHide: true });
     // Windows releases the data files a moment after the server exits.
     rmSync(dir, { recursive: true, force: true, maxRetries: windows ? 20 : 0, retryDelay: 100 }); cleaned = true;
@@ -84,10 +108,12 @@ export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance)
   });
   try {
     if (windows) {
-      const passwordFile = join(dir, "password");
-      writeFileSync(passwordFile, password + "\n", { mode: 0o600 });
-      try { execFileSync(tools.initdb, ["-D", data, "--no-locale", "--encoding=UTF8", "--auth=scram-sha-256", `--pwfile=${passwordFile}`, "-U", "postgres"], { stdio: "pipe", timeout: 60000, windowsHide: true }); }
-      finally { rmSync(passwordFile, { force: true }); }
+      spawnSync(process.execPath, ["-e", LAUNCHER, WATCHDOG, String(process.pid), tools.pg_ctl, data, dir], { stdio: "ignore", windowsHide: true, env: pgEnv, timeout: 15000 });
+      watchdog = Number(readFileSync(join(dir, "watchdog.pid"), "utf8"));
+      cpSync(windowsTemplate(tools), data, { recursive: true });
+      // The template has no password; set this cluster's own one in single-user mode (stdin, never argv) before it listens.
+      const single = spawnSync(join(dirname(tools.initdb), "postgres.exe"), ["--single", "-D", data, "-c", "fsync=off", "postgres"], { input: `alter user postgres password '${password}';\n`, encoding: "utf8", timeout: 30000, windowsHide: true });
+      if (single.status !== 0) throw new Error(`设置临时实例密码失败：${single.error ?? single.stderr}`);
       writeFileSync(join(data, "pg_hba.conf"), "host all all 127.0.0.1/32 scram-sha-256\nhost all all ::1/128 scram-sha-256\n");
       const log = join(dir, "server.log");
       for (let attempt = 1; ; attempt++) {
@@ -103,8 +129,6 @@ export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance)
           if (attempt >= 5 || !/could not bind|could not create any TCP\/IP sockets|address already in use/i.test(text)) throw new Error(`pg_ctl start 失败：${String(error)}\n${text}`);
         }
       }
-      watchdog = spawn(process.execPath, ["-e", WATCHDOG, String(process.pid), tools.pg_ctl, data, dir], { detached: true, stdio: "ignore", windowsHide: true, env: pgEnv });
-      watchdog.unref();
     } else {
       execFileSync(tools.initdb, ["-D", data, "--no-locale", "--encoding=UTF8", "--auth=trust", "-U", "postgres"], { stdio: "pipe", timeout: 30000 });
       writeFileSync(join(data, "postgresql.auto.conf"), ["listen_addresses = ''", `unix_socket_directories = '${socket.replaceAll("'", "''")}'`, "unix_socket_permissions = 0700", ...CLUSTER_SETTINGS].join("\n") + "\n");
