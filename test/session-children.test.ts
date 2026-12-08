@@ -97,8 +97,8 @@ it("tells the run about a kept session's helpers failing to clean up once, again
   const said: string[] = [];
   const sweep = () => recoverSessionCleanup(app, (runId, e) => { if (runId === r.id && e.type === "status") said.push(e.text); });
   const failures = () => said.filter(t => t.startsWith("后端子会话清理失败")).length;
-  // The backend's settings changed since the session was made: every sweep (a minute apart) fails the same way.
-  app.config.agents.profiles = [{ ...profile, env: { ...profile.env, FAKE_EXTRA: "1" } }];
+  // The backend is now started as another program: every sweep (a minute apart) fails the same way.
+  app.config.agents.profiles = [{ ...profile, command: "a-different-agent" }];
   for (let i = 0; i < 3; i++) await sweep();
   expect(failures()).toBe(1);
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3600_000);

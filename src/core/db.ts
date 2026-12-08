@@ -3263,6 +3263,12 @@ export const migrations: readonly string[] = [
    );
    create index line_joins_line on line_joins(line_id);
    create index line_joins_item on line_joins(item_id);`,
+  // The program a recorded session was created with (agents/session-cleanup.ts): a backend whose other
+  // settings changed since still cleans it up, one now started as another program does not. The cleanups
+  // that gave up only because those other settings changed go back in line.
+  `alter table session_cleanup add column command text;
+   update session_cleanup set attempts = 0, failed_at = null, failure_reason = null
+     where transport = 'acp' and failure_reason like '创建时使用的后端配置已变更或移除%';`,
 ];
 
 export type Db = DatabaseSync;
