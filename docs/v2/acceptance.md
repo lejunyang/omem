@@ -3617,6 +3617,7 @@ TraeX 与其他 ACP 的清理补验：
 | 同框架 pointer 与 html5 拖拽各一例，再测 auto 与跨框架终点 | pointer 沿直线分段移动到终点；html5 的同一 DataTransfer 贯穿全部拖放事件，页面实际收到 drop。auto 按起点或祖先 draggable 选模式；跨框架终点明确拒绝。 |
 | upload 分别定位 input[type=file] 和拖放区，来源返回虚构文件的 name、type、ArrayBuffer | 页面收到 input / change 或 dragenter / dragover / drop；FileReader 读到文件名、大小和前几个字节，内容与来源一致。未提供 UploadFileSource 时报告“上传还没接通”。 |
 | 按钮触发 file input 的 click / showPicker，包含未挂进 DOM 的 input；接着不带 locator 执行 upload | 触发步骤动作成功并返回 fileChooser 的 id、multiple、accept，说明要用 upload 交文件；后续使用当前任务最近的选择框，页面实际读到文件。选择框提示不记为文件交付或网络上传成功。 |
+| 按 browser.md 的动作表及后续说明处理延迟元素、文件选择框和子框架候选 | 说明写明 missing / disabled 在 timeoutMs（默认 15 秒）内每约 200 毫秒重找，ambiguous 立即交候选；fileChooser 后用不带 locator / point 的 upload 向本任务最近的选择框交 files；子框架候选带遮盖后的 frame 地址，主框架省略。 |
 | 校验新动作、point / locator、drag 的 to / mode 及 files 的数量、ref 长度和 name | 必填字段与互斥定位方式按协议校验，非法形状拒绝；旧步骤和回放继续有效。 |
 | 新动作触发写请求，另测试登录、取消、worker 重启和 CDP 开启 | 写请求继续先判定再 Mock / 发送；登录交用户接手，取消不执行后续动作，worker 重启不重放。CDP 开启仍拒绝任务。 |
 
