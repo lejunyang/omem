@@ -124,13 +124,36 @@ export function initSchema(driver: PostgresDriver, ranking: TextRanking, dir = s
   return { version };
 }
 
-/** Run the scripts after the database's version, each in its own transaction with the version update. */
+/**
+ * Bring the omem_compat functions to this release's compat.sql, in one transaction: functions a
+ * release added are created, changed bodies replaced. The schema versions count tables, not these
+ * functions, so every upgrade runs it. A function whose arguments' names or result type changed cannot
+ * be replaced in place; PostgreSQL refuses and the upgrade stops with its error.
+ */
+export function refreshCompat(driver: PostgresDriver, dir = schemaDir()) {
+  const script = body(readFileSync(join(dir, "compat.sql"), "utf8"))
+    .replace(/^create schema omem_compat;/m, "create schema if not exists omem_compat;")
+    .replace(/^create function /gm, "create or replace function ");
+  driver.nativeScript("begin");
+  try {
+    driver.native(`select pg_advisory_xact_lock(${WRITER_LOCK_KEY})`);
+    driver.nativeScript(script);
+    driver.nativeScript("commit");
+  } catch (error) {
+    if (driver.inTx) try { driver.nativeScript("rollback"); } catch { /* The connection is retired. */ }
+    throw error;
+  }
+}
+
+/** Refresh the compat functions, then run the scripts after the database's version, each in its own transaction with the version update. */
 export function migrateSchema(driver: PostgresDriver, options: { dir?: string; required?: number } = {}): { from: number; to: number; applied: number[] } {
   const dir = options.dir ?? schemaDir(), required = options.required ?? requiredVersion();
   const state = readSchemaState(driver);
   if (state.kind !== "versioned") checkSchemaVersion(state, required);
   const from = (state as Extract<SchemaState, { kind: "versioned" }>).version;
   if (from > required) checkSchemaVersion(state, required);
+  // Before the scripts, which may call a compat function this release added.
+  refreshCompat(driver, dir);
   const applied: number[] = [];
   for (let version = from + 1; version <= required; version++) {
     const file = migrationPath(version, dir);

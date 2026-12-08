@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -173,9 +173,13 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     const dir = mkdtempSync(join(tmpdir(), "omem-pg-scripts-")); homes.push(dir);
     mkdirSync(join(dir, "migrations"));
     writeFileSync(join(dir, "migrations", `${String(migrations.length).padStart(4, "0")}.sql`), "begin;\ncreate table pg_entry_probe(id integer);\ncommit;\n");
+    copyFileSync(new URL("../schema/postgres/compat.sql", import.meta.url), join(dir, "compat.sql"));
+    // A database from an older release: a compat function this one added is missing, another has an old body.
+    pg.psql("drop function omem_compat.truth(text); create or replace function omem_compat.now_ms() returns text language sql stable as $$ select 'old' $$;", db.entry);
     const driver = postgresDriver(mainHome, loadConfig(mainHome));
     try {
       expect(migrateSchema(driver, { dir })).toEqual({ from: migrations.length - 1, to: migrations.length, applied: [migrations.length] });
+      expect(driver.native("select omem_compat.truth('1') as t, omem_compat.now_ms() <> 'old' as fresh")[0]).toEqual({ t: 1, fresh: 1 });
       expect(migrateSchema(driver, { dir }).applied).toEqual([]);
       expect(readSchemaState(driver)).toMatchObject({ kind: "versioned", version: migrations.length });
       expect(driver.native("select version from omem_schema_migrations").map(r => r.version)).toEqual([migrations.length]);

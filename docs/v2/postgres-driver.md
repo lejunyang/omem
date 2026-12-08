@@ -213,6 +213,7 @@ omem setup database --check      # 打印连接、表结构版本、全文排序
 - **每版一个脚本**：`POSTGRES_FIRST_VERSION`（264，第一份基线的版本）之后的每一版 SQLite 迁移，都要有 `schema/postgres/migrations/<四位版本号>.sql`。
 - **生成**：`node scripts/sql-pg-migration.ts <版本>`。它把迁移到上一版和这一版的两个新 SQLite 文件分别生成 PostgreSQL 对象（和基线用同一个生成器），比较出新表、新列、索引、外键和视图；迁移里的数据语句（insert/update/delete）经翻译层翻译。推不出来的（已有列或约束变了、去掉外键、SQLite 触发器变了、翻译不了的语句）写成 TODO，并留一条会失败的语句，手写完删掉。用 264 版（加列加更新）和 263 版（新表加索引）试过，都不需要手写。
 - **执行**：`omem setup database --migrate` 每个脚本一个事务，脚本、版本更新和记录同时提交，并先取写锁，两处同时升级也只执行一次。`scripts/upgrade.ts` 在选了 PostgreSQL 时装完驱动就自动执行；失败只提示，服务因版本不符不启动，错误信息说明原因。
+- **兼容函数**：`omem_compat` 的函数不算进结构版本。`--migrate` 每次先在一个事务里把 `compat.sql` 按 `create or replace` 重放一遍（`refreshCompat`），新加的函数补上、改过的函数体换成新的；参数名或返回类型变了的函数不能原地替换，PostgreSQL 会拒绝，升级停在这里并报出原因。`--check` 报缺函数时提示运行 `--migrate`。
 - **守卫**：`test/db-entry-postgres.test.ts` 不需要 PostgreSQL 就检查两件事：基线版本等于 `migrations.length`，264 之后每版都有脚本。缺了就失败，信息里给出生成命令。
 
 现在基线是 264 版，等于 `migrations.length`，还没有升级脚本。
