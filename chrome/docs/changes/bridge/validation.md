@@ -1,5 +1,160 @@
 # 验证记录
 
+## 2026-12-09 跨标签页任务的文件选择框清理（T17）
+
+任务在实际页面步骤调用前登记监视过的标签页，finally 逐个清理。切页、开新页、失败或取消后，原页面立即恢复 click / showPicker；重复进入同页只登记一次。已关闭或离开名单的页按原注入边界跳过，一页清理失败仍继续处理其余页。
+
+| 检查 | 命令与结果 |
+| --- | --- |
+| 扩展包检查 | `pnpm --filter omem-chrome run check`：类型、113 文件 / 882 项单元测试、Vite 与注入脚本构建通过，0 失败、0 跳过，退出码 0。 |
+| service / replay 定向回归 | `pnpm --filter omem-chrome exec vitest run src/background/actuator-replay.test.ts src/background/actuator-page.test.ts src/background/actuator-scene.test.ts --maxWorkers=2`：3 文件、36 项通过，0 失败、0 跳过，退出码 0。新增用例覆盖切页去重、注入失败、取消、单页清理失败、关闭与名单边界及未监视的只读任务。 |
+| 真实 Chromium 页面回归 | `pnpm --filter omem-chrome run test:e2e -- actuator-upload.e2e.test.ts`：1 文件、9 项通过，0 失败、0 跳过，退出码 0。act / replay 各覆盖 step.tab 切页、open_tab、失败、停下；逐页核对原型恢复，再以可信点击打开原生选择框。原有上传接收用例也通过。 |
+| 修复前复现 | `pnpm --filter omem-chrome exec vitest run src/background/actuator-replay.test.ts --maxWorkers=2`：25 通过、6 失败，退出码 1；多页任务只收到最后一页的 clear。`pnpm --filter omem-chrome run test:e2e -- actuator-upload.e2e.test.ts -t '多标签页任务收尾'`：act / replay 均失败，1 项因名称过滤跳过，退出码 1；原页 click / showPicker 仍是包装函数。 |
+
+浏览器用例使用隔离 profile 和假 HTTP 派单服务，运行真实扩展的领取、执行与收尾链路，文件选择框由实际 Chromium 打开。原有文件接收用例使用假 UploadFileSource。真实 omem 工具入口、真实网站与日常浏览器未覆盖；根全量检查按本项分工未跑。日志按 T17 归档。
+
+## 2026-12-09 沙箱框架选择框与上传（T16）
+
+`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test src/background/actuator-chooser.test.ts src/background/actuator-page.test.ts src/background/actuator-inherited-frame.test.ts src/inject/file-chooser.test.ts`：4 文件、26 项通过，0 失败、0 跳过。chooser 新增用例覆盖 MAIN null、畸形回包、适配器缺失和单帧扫描拒绝；修改前七项中六项失败。
+
+`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test:e2e actuator-upload.e2e.test.ts`：1 项通过，0 失败、0 跳过，退出码 0。真实 sandbox 未开 allow-scripts，先核对 MAIN 回包确为 null，再核对隔离填写、input.files 的文件名 / 大小，以及主页面选择框无定位 upload 的 FileReader 结果。文件来源与请求闸为测试替身。恢复旧 chooserCommand 时用例停在 sandbox-fill，恢复修复后通过。
+
+收尾检查：`pnpm --config.verify-deps-before-run=false --filter omem-chrome run check`：类型、116 文件 / 896 项单元测试、构建通过，0 失败、0 跳过，退出码 0。`npm run typecheck` 通过，退出码 0。根定向回归使用下列命令：9 文件、204 项通过，0 失败、0 跳过，退出码 0；前序旧上传夹具导致的超时已由 T18 修正。根全量测试按交办要求不跑。
+
+```bash
+npx vitest run test/browser-act-steps.test.ts test/browser-bridge-tools.test.ts test/browser-replay-steps.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2
+```
+
+## 2026-12-09 空白与 srcdoc 框架坐标（T15）
+
+命令：`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test src/background/actuator-inherited-frame.test.ts src/background/actuator-page.test.ts src/inject/actuator-actions.test.ts`：3 文件、17 项通过，0 失败、0 跳过。T15 六项覆盖空 / 非法地址、about:blank / srcdoc、同父唯一匹配、歧义和名单外父框架后代。修改前新增六项中五项失败。扩展 typecheck 通过。
+
+`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test:e2e actuator-reach.e2e.test.ts`：1 项通过，0 失败、0 跳过，退出码 0。真实任务分别按主视口坐标点击 srcdoc 与无 src 框架按钮，页面 output 改变；随后读取和截图成功。单测还覆盖嵌套父链和无法唯一匹配的错误提示。
+
+## 2026-12-09 工具入口适配上传票据（T18）
+
+`browser-bridge-tools.test.ts` 使用临时 sample.csv 文件，经真实 browser_act 工具入口生成绑定浏览器的一次性票据。断言保留 ref 和指定名字，新增 type / size / 下载地址，同时核对其余动作原样到达假扩展。
+
+`npx vitest run test/browser-bridge-tools.test.ts --maxWorkers=2`：9 项通过，0 失败、0 跳过，退出码 0。修改前该文件单独复验为 8 项通过、1 项 20 秒超时：不存在的旧 ref 在文件解析阶段返回，测试继续等未派发的任务。本项只修夹具与断言。
+
+## 2026-12-09 重定向框架坐标路由（T14）
+
+命令：`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test src/inject/actuator-actions.test.ts src/background/actuator-page.test.ts`。2 文件、11 项通过，0 失败、0 跳过。新增单测覆盖同源实际地址、跨域 SecurityError 回退 src，以及零匹配、唯一匹配、多匹配；修改前同源实际地址断言失败。
+
+真实扩展 `actuator-reach.e2e.test.ts` 将同源 iframe 的 src 保留初始地址，内部 history 路由变化后按主视口坐标点击按钮；`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test:e2e actuator-reach.e2e.test.ts`：1 项通过，0 失败、0 跳过，退出码 0。恢复旧 pointTarget 时，真实任务停在 frame-point，恢复修复后通过。两次 302 route 夹具尝试因后续请求落到真实域名而失败，改用内部 history 导航复现相同地址差异。
+
+## 2026-12-09 子框架注入失败隔离（T13）
+
+`actuator-page.test.ts` 对子框架 executeScript 拒绝、errorOccurred 和主框架失败覆盖：6 项通过，0 失败、0 跳过。临时恢复待修基线时，新增的 3 项均失败；恢复修复后通过。扩展类型检查通过。
+
+命令：`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test src/background/actuator-page.test.ts`；`pnpm --config.verify-deps-before-run=false --filter omem-chrome run typecheck`。单测使用 Chrome API 替身；`actuator-reach.e2e.test.ts` 增加被 X-Frame-Options: DENY 拒绝的名单内子框架，从任务入口验证主页面步骤、读取和截图：`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test:e2e actuator-reach.e2e.test.ts`，1 项通过，0 失败、0 跳过，退出码 0。首个后台 attempt 随启动 shell 结束，未返回退出码，不计结果；复验取得完整退出回执。
+
+## 2026-12-09 omem 步骤 Schema 同步（T6）
+
+`skills/omem/references/browser-steps.schema.json` 由 `z.toJSONSchema(browserStepsSchema, { reused: "ref" })` 生成，补齐六种新动作和 point、to、mode、files。保留现有一致性检查，动作与字段规则继续使用 `src/remote/browser-steps.ts`。
+
+```bash
+npx vitest run test/browser-act-steps.test.ts test/browser-bridge-tools.test.ts test/browser-replay-steps.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2
+```
+
+结果：9 个文件、204 项通过，0 失败、0 跳过。工具入口测试使用假扩展领取任务，验证合法参数完整送达及非法参数在派发前被拒绝；没有启动真实 Agent。
+
+`npm run typecheck` 通过，退出码 0。日志与测试结果按 T6 归档。
+
+本项更新生成文件与配套文档，扩展 check 和浏览器 e2e 本轮未重跑；页面执行器的浏览器验收沿用前序记录。本项结果用于步骤协议校验。
+
+## 2026-12-09 新执行器验收与定向回归
+
+新执行器覆盖等待定位、Shadow DOM、名单内 iframe、完整指针事件、坐标、拖拽和页面接收文件。以下为验收清单；2026-12-09 的检查与定向回归结果登记在后面的回执表。历史章节的数字对应各自版本。
+
+执行器源码来自 `b1c40657a`。T11 补齐权限与回执文档，并为 HTTP 回归用例的主页面触发按钮设置独立 id，适配跨框架候选汇总。根类型与宿主 Vitest 复用本轮 T10 回执；HTTP 复验后重跑扩展 check，通过数字与首轮一致。
+
+### 新增验收用例
+
+| 用例 | 操作与预期 |
+| --- | --- |
+| 等待出现 | 按钮 1 秒后出现，click 在单步时限内等到并只点击一次；fill、select_option、press_key 和新增定位动作复用等待入口。 |
+| 等待可用 | 按钮先 disabled，0.5 秒后可用；可用后执行一次。持续缺失与持续 disabled 分别报告等待秒数和不可操作原因。 |
+| 等待中控制 | 重找期间暂停、继续、停下、取消或改变有效站点范围；每次经 invoke 重新检查，停止后零后续动作。 |
+| 即时歧义 | 同 root 或不同框架有两个匹配元素，立即交回 ambiguous 和有界候选，不等定位超时。 |
+| Shadow 定位 | open、closed 及嵌套 shadow root 的按钮都能点击；候选 `>>>` 路径可再次定位。Chrome 访问 closed root 的能力不可用时按 open-only 边界处理。 |
+| Shadow 读取与遮盖 | root 内正文和 extract 可读，登录框能检测；凭据对象、数组和敏感文本在读取及实际截图中遮盖，普通字段保留，截完恢复节点。 |
+| 遍历预算 | 多个 shadow root 共用 10,000 元素上限，候选仍最多 20 项。 |
+| iframe 输入 | 名单内同源、跨域 iframe 的输入框均填入指定值；动作回复核对目标 documentId，旧文档回包不执行后续步骤。 |
+| iframe 读取 | 子框架正文按 `[iframe 〈origin〉]` 标记接在主正文后，遮盖后按整体分页，连续读取得到完整结果。 |
+| iframe 名单 | 名单外框架不注入；定位受阻报告“元素在名单外的框架里”和主机。子框架候选 frame 地址遮盖，主框架省略 frame。 |
+| 点击事件与默认行为 | 只听 mousedown / pointerdown 的下拉框能打开；链接导航、勾选框切换和表单提交各执行一次，事件坐标和按钮字段正确。 |
+| 悬停菜单 | hover 后菜单出现且不立即离开，再点击菜单项。 |
+| 双击与右键 | 两次完整点击的 detail 为 1、2，随后 dblclick；右键 button=2 并派 contextmenu。 |
+| 滚动 | 页面、主滚动容器及 locator 目标分别测试 up / down、top / bottom、`x,y`；不可滚动目标滚进视野，结果包含实际位置。 |
+| 坐标命中 | 截图结果有 viewport 尺寸和 devicePixelRatio；按视口 CSS 坐标命中普通元素和 shadow 内元素，返回命中候选，视口外坐标报错。 |
+| iframe 坐标 | 主视口点落在名单内 iframe，换算后命中框架内元素；名单外 iframe 不执行动作，结果说明主机。 |
+| pointer 拖拽 | 同框架起终点间分 10–20 段移动，页面收到 down / move / up，终点结果符合页面逻辑。 |
+| html5 拖拽 | 同一 DataTransfer 贯穿 dragstart、沿途事件、drop、dragend；页面实际收到 drop 数据。 |
+| 拖拽模式与边界 | auto 对 draggable 自身和祖先选 html5，其余选 pointer；终点 locator / point / offset 按协议校验，跨框架终点明确拒绝。 |
+| 文件输入框 | 假 UploadFileSource 提供虚构文件，upload 赋给 input.files 并派 input / change；页面用 FileReader 显示文件名、大小和前几个字节，读取结果与源字节一致。 |
+| 文件拖放区 | upload 派 dragenter / dragover / drop；页面从 dataTransfer.files 实际读出文件名、大小和字节。 |
+| 文件选择框续传 | 按钮调用 file input 的 click / showPicker，触发步骤返回 fileChooser 和后续 upload 提示；不带 locator 的 upload 使用当前任务最近的选择框。另验未挂进 DOM 的 input 经 MAIN world 接到文件。 |
+| 文件来源缺失 | 不提供 UploadFileSource，upload 返回“上传还没接通”，文件不交给页面。 |
+| 步骤协议 | 校验所有新动作的必填字段、locator / point 二选一、drag 的 to / mode，以及 1–10 项 files、1–500 字 ref 和可选 name；旧技能步骤继续有效。 |
+| 既有保护 | act 与 replay 都走同一执行器；写请求先判定再 Mock / 发送，登录接管、取消和 worker 中断保持既有规则。CDP 开启继续拒绝任务。 |
+
+纯函数单测需覆盖 root 遍历、`>>>` 解析、坐标换算、拖拽路径与 mode 判断。浏览器用例加载真实扩展构建，沿用虚构站点的 route 和隔离 Chromium profile。文件来源使用替身，文件在页面中的接收与 FileReader 读取使用真实浏览器行为。
+
+### 检查与回执（2026-12-09）
+
+| 检查 | 命令与结果登记 |
+| --- | --- |
+| 扩展类型、单元测试、构建 | `pnpm --config.verify-deps-before-run=false --filter omem-chrome run check`；类型与构建通过，109 个测试文件、859 项通过，0 失败、0 跳过，退出码 0。 |
+| 根类型检查 | `npm run typecheck`；通过，退出码 0。 |
+| 宿主相关 Vitest | 下列定向命令；9 个文件、204 项通过，0 失败、0 跳过，退出码 0。 |
+| 新增执行器 e2e 与既有通道回归 | 四文件 17 项通过回执沿用首轮，HTTP 单文件复验 4 项通过，0 失败、0 跳过，退出码 0。首轮五文件命令为 20 项通过、1 项失败，0 跳过，退出码 1；HTTP 主、子文档同名按钮导致 ambiguous，修正后复验。 |
+
+```bash
+npx vitest run test/browser-act-steps.test.ts test/browser-bridge-tools.test.ts \
+  test/browser-replay-steps.test.ts test/esm.test.ts test/tool-help.test.ts \
+  test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts \
+  test/config-merge.test.ts --maxWorkers=2
+
+pnpm --config.verify-deps-before-run=false --filter omem-chrome run test:e2e -- \
+  e2e/actuator-reach.e2e.test.ts e2e/actuator-upload.e2e.test.ts \
+  e2e/bridge.e2e.test.ts e2e/bridge-replay.e2e.test.ts \
+  e2e/bridge-http.e2e.test.ts --reporter=default --reporter=json \
+  --outputFile="$OMEM_ARTIFACTS/T11/执行器相关浏览器验收.json"
+```
+
+首轮 e2e 的文件与覆盖范围：
+
+| 文件 | 实际覆盖与结果 |
+| --- | --- |
+| actuator-reach.e2e.test.ts | 1 项通过：延迟 / disabled 按钮、open / closed shadow 定位与正文遮盖、同源 / 跨域 iframe 输入与坐标、跨框架歧义、悬停、mousedown、双击、右键、滚动和两种拖拽。真实扩展经假服务领取 act / read 任务。 |
+| actuator-upload.e2e.test.ts | 1 项通过：文件输入框、拖放区、click / showPicker 触发的未挂 DOM 选择框与无定位 upload 续传。测试入口注入假 UploadFileSource 并调用真实 createActuatorService；页面用 FileReader 核对名称、大小及前几个字节，覆盖页面收文件。 |
+| bridge.e2e.test.ts | 2 项通过：基础通道、名单、步骤、写请求判定、连接变化及 CDP 拒绝。 |
+| bridge-replay.e2e.test.ts | 13 项通过：回放完成、预期、缺失、歧义、页面错误、登录、审批、名单、暂停、停止、恢复和超时。 |
+| bridge-http.e2e.test.ts | 首轮 3 项通过（配置读取、选择器与截图遮盖），子文档内部错误用例因跨框架 #allow 歧义失败。独立定位后复验 4 项通过，0 失败、0 跳过。 |
+
+首轮报告为 `T11/执行器相关浏览器验收.json`。HTTP 用例复验使用：
+
+```bash
+pnpm --config.verify-deps-before-run=false --filter omem-chrome run test:e2e -- \
+  e2e/bridge-http.e2e.test.ts --reporter=default --reporter=json \
+  --outputFile="$OMEM_ARTIFACTS/T11/HTTP回归复验.json"
+```
+
+复验结果：1 个文件、4 项通过，0 失败、0 跳过，退出码 0。报告为 `T11/HTTP回归复验.json`；首轮的失败记录保留。
+
+本轮检查使用已有依赖。pnpm 11.18.0 默认在运行前检查依赖并尝试安装，普通命令因无交互终端而中止（退出码 1，尚未执行检查）。设置 `--config.verify-deps-before-run=false` 后执行项目原有检查脚本；未重装依赖或修改仓库配置。
+
+构建与 e2e 串行运行。回执记录实际提交、原样命令、通过 / 失败 / 跳过数量和报告位置；未运行的用例写明原因。预计超过几分钟的检查在后台运行并保留日志，不运行根目录全量测试。
+
+### 接入边界
+
+- **文件来源**：`UploadFileSource=(task: BrowserTask, step: ActuatorStep)=>Promise<{name:string;type:string;bytes:ArrayBuffer}[]>`。替身只验证页面接收，真实 ref 解析与获取文件待文件来源实现接通。
+- **上传发送**：FormData 和 XHR upload 的写请求判定由请求层接入，文件到达页面不作为服务器收件回执。
+- **框架与事件**：跨框架 drag 明确拒绝；closed root 依赖 Chrome 提供的访问能力；合成事件的 isTrusted 为 false。CDP 开启继续拒绝助手任务。
+- **新增权限**：manifest 新增 `webNavigation`，只用于 `getAllFrames` 枚举框架，再按站点名单过滤，不监听导航事件。用户更新扩展时会看到新的权限提示。
+- **界面与真机**：fileChooser 的任务卡呈现待界面接线；真实账号、日常 Chrome、Windows 真机与真实文件来源尚未验收。
+
 ## 2026-12-02 通道测试的领取和等待
 
 - **假服务**：任务在 poll 中保留到 ack 或 result；在场变化取消回包时仍能重发。取消包只交一次，结果等待按原 taskId 的事件完成。
