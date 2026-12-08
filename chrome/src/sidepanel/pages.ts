@@ -77,7 +77,7 @@ export const SIDEPANEL_PAGES: SidepanelPage[] = [
     // 导航上的报错数要跟着当前标签页一直更新
     persistent: true
   },
-  // 顺序：选择、录制、诊断、操作、盯住、Mock（设计说明 3.2 的六格）
+  // 顺序：选择、录制、诊断、操作、观察、Mock（设计说明 3.2 的六格）
   {
     id: "act",
     title: "操作",
@@ -89,9 +89,9 @@ export const SIDEPANEL_PAGES: SidepanelPage[] = [
   },
   {
     id: "watch",
-    title: "盯住",
+    title: "观察",
     icon: "watch",
-    hint: "盯住页面上的一块：扩展按间隔看，变了交给 omem 判断要不要通知你",
+    hint: "观察页面上的一块：扩展按间隔看，变了交给 omem 判断要不要通知你",
     component: WatchPanel,
     // 导航角标（要处理的数、这一页上有没有）要一直报；页面上的标记也靠它连着后台（侧边栏开着才画）
     persistent: true

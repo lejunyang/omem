@@ -35,7 +35,7 @@
 - **消息边界**：扩展编辑支持省略 keep、keep:null 和 identity:null；助手提议仍必带 keep。两处旧本地保存调用在共享层转成 configure。
 - **回归**：`user-state-assistant.test.ts`、`user-state-service.test.ts`、`use-user-state-context.test.ts` 覆盖快照保留、数字键旧档案、空字段不覆盖与接管类别转换。
 
-## 盯住发送的基线与变化文字（2026-12-01）
+## 观察发送的基线与变化文字（2026-12-01）
 
 - **发送边界**：`watch-omem.ts` 的登记和变化上报直接复用 `shared/page-redaction.ts`。页面 URL、Bearer、敏感键值和完整 JSON 的敏感值只在发送副本中遮盖。本地归一化原文、全文指纹、待发变化保持不变。
 - **相关单测**：`pnpm --filter omem-chrome exec vitest run background/watch-omem.test.ts background/watch-service.test.ts shared/watch-text.test.ts`，3 文件、40 项通过，0 失败、0 跳过。覆盖安全文字、JSON 格式保留、旧任务补登记、密钥值变化、离线序列化恢复和安全补发。
@@ -385,11 +385,11 @@
 - e2e：`popup.e2e.test.ts`（总开关关闭时收到真实响应，开启后恢复原规则的 Mock 响应，规则组和规则保存内容一致；登录态切换后的刷新提示、popup 和面板换过组件的几页没有原生控件）；原来三个 popup 的 e2e 改到 DevTools 面板上（`panel-mock`、`panel-user-state`、`panel-device-emulation`），用 `e2e/panel-page.ts` 在真实扩展里打开 `panel.html` 并补一个 `chrome.devtools` 替身，storage、后台消息、权限都是真的；`user-state-login` 的 tabs 场景改在面板上点「用现在的登录更新」「应用到这个标签页」。
 - 边界：面板 e2e 不是真实停靠的 DevTools 窗口（被检查页面是替身里的 `https://example.com/`），popup 也是在普通标签页里打开、截图脚本和 e2e 把“当前标签页”指到测试页上。真实 DevTools 和真实 popup 弹窗待真机看。
 
-## 2026-11-29 盯住页面上的一块
+## 2026-11-29 观察页面上的一块
 
 - `src/background/watch-service.test.ts` 和 `watch-page.test.ts` 覆盖到期调度、并发、后台开页关闭、三次失效、权限分支、离线补发和对账。定位、文字指纹与存储迁移另有单元测试。
 - `e2e/watch.e2e.test.ts` 用实际构建加载扩展、用本地假 omem 核对上报，执行后台开关页及 worker 停止和恢复。实际侧边栏接入与真实 omem 联调待验。
-- 「盯住」分支合并前跑过 `pnpm --filter omem-chrome run check`，53 个单测文件、360 项通过。用无头 Chromium 148 跑 `pnpm --filter omem-chrome run test:e2e`，15 个文件、32 项通过。
+- 「观察」分支合并前跑过 `pnpm --filter omem-chrome run check`，53 个单测文件、360 项通过。用无头 Chromium 148 跑 `pnpm --filter omem-chrome run test:e2e`，15 个文件、32 项通过。
 - 离线补发回归用虚拟时钟推进多轮，覆盖 19 项五分钟任务占满读页名额时的两种积压：失效状态、暂停任务的变化。`pnpm --filter omem-chrome run check` 的类型检查和构建通过，56 个单测文件、391 项通过。`pnpm --filter omem-chrome run test:e2e e2e/watch.e2e.test.ts` 用无头 Chromium 和假 omem 通过 1 项。
 
 ## 2026-11-29 侧边栏「诊断」页和管理页
@@ -430,9 +430,9 @@
 - **e2e**：`mock-ui.e2e.test.ts`（侧边栏连真实 omem：选集、切场景、维度、开关、临时覆盖、命中、存成场景、和助手说到存下来、409；管理页导入导出删除）、`panel-mock.e2e.test.ts`（从请求里加接口、新变体、补丁预览、校验报错、保存、冲突后重新套、回退）、`popup.e2e.test.ts`（场景下拉、总开关）。旧的四个 DevTools Mock 用例和后台 CDP 旧规则改写用例删了：编辑由新的用例覆盖，CDP 改写由 `mock-sets.e2e`（CDP 开）覆盖；`pick-and-hook`、`record` 里原来靠旧规则造的固定响应改成本地 Mock 集（`e2e/mock-local-set.ts`）。
 - **没验的**：真实的侧边栏面板和停靠的 DevTools 窗口（e2e 和截图都是当成普通标签页打开的）；真实 Agent 交提议（e2e 直接调 `propose_mock_change` 工具接口）。
 
-## 2026-11-30 盯住的处理结果、别的浏览器建的任务，Mock 的新对话和按对话认提议
+## 2026-11-30 观察的处理结果、别的浏览器建的任务，Mock 的新对话和按对话认提议
 
-- **改动**：盯住任务存 omem 给的处理结果（`lastResult`）和变化的事件 id（`lastChange.eventId`）；对账时把 omem 上有、本地没有的任务写进 `chrome.storage.session` 的 `omem.watch.elsewhere`；新消息 `omem-watch:adopt`（接手）、`omem-watch:sync`（重新对账）。扩展页面那条 `GET /api/events` 订阅（和 Mock 共用，不另开）收到 `browser-watch` 时发 `omem-watch:sync`。Mock 的 `assist` 带 `fresh`，后台把每个集的当前对话记在 `chrome.storage.local` 的 `omem.mock.conversations`，新命令 `conversation`；侧边栏的提议按 `conversationId` 认，旧的“按 runId 或集 id 也认”删了。
+- **改动**：观察任务存 omem 给的处理结果（`lastResult`）和变化的事件 id（`lastChange.eventId`）；对账时把 omem 上有、本地没有的任务写进 `chrome.storage.session` 的 `omem.watch.elsewhere`；新消息 `omem-watch:adopt`（接手）、`omem-watch:sync`（重新对账）。扩展页面那条 `GET /api/events` 订阅（和 Mock 共用，不另开）收到 `browser-watch` 时发 `omem-watch:sync`。Mock 的 `assist` 带 `fresh`，后台把每个集的当前对话记在 `chrome.storage.local` 的 `omem.mock.conversations`，新命令 `conversation`；侧边栏的提议按 `conversationId` 认，旧的“按 runId 或集 id 也认”删了。
 - **storage**：新字段和两个新键都只加不改：旧任务没有 `lastResult`、`eventId` 照样读；两个新键读空不回写，也认数字键对象（`watch-task.test.ts`、`mock-conversations.test.ts`）。
 - **e2e**：新增 `watch-result.e2e.test.ts`（假 omem 带事件流：别处的任务和它的判断、「这一页」单子写条件、还在判断 → 事件到了换成结果、没命中和理由、规则停了、接手）；`mock-ui.e2e.test.ts` 的助手那段改成由假 ACP 在运行里交提议（`FAKE_MOCK_PROPOSE`，提议带对话 id），加了不是这段对话的提议不显示、同一张卡只出现一次、新对话（提示、撤销、omem 里多一段对话、再打开只认新的那段）；`panel-mock.e2e.test.ts` 加了流程状态起名字、维度取值选登录态档案、保存后侧边栏显示。
 - **没验的**：真实 Chrome 的侧边栏面板；真实 omem 的规则真的跑完以后发 `browser-watch` 事件（e2e 用假服务发）；两台真实浏览器之间接手；「切过去」登录态后页面上的账号真的换了（e2e 只看按钮在）。
@@ -445,9 +445,9 @@
 - **e2e**：没有新增：图标和品牌标记没有交互，e2e 不断言它们；整套照跑一遍确认没被牵连。截图 `scripts/shots.mjs` 浅色、深色各拍了带标记的几处，放大看过环在方块正中。
 - **没验的**：真实 Chrome 的工具栏（浅色、深色主题）上 16 / 32 像素图标的样子；用 `make-icons.mjs` 的无头 Chromium 生成的预览在 Chrome 深色工具栏的颜色 #35363a 上方块还认得出，#202124 上方块几乎融进去，只剩白环。
 
-## 2026-12-02 Mock 对话从 omem 读、带上这台浏览器，按 omem 的定位标出盯住的一块
+## 2026-12-02 Mock 对话从 omem 读、带上这台浏览器，按 omem 的定位标出观察的一块
 
 - **改动**：Mock 的命令 `conversation` 换成 `history`（读 omem 的对话接口，失败退回缓存）；`assist` 多带 `browser`，回 `browserIgnored`。新消息 `omem-watch:locate`（`background/watch-marks.ts`），在一个标签页上按给定的定位闪一下那一块，只用 `chrome.scripting.executeScript` 跑已有的 `inject/watch.js`，先查 `chrome.permissions.contains` 和标签页地址。
 - **storage**：`omem.mock.conversations` 的条目多了可选的 `conversationIds`、`messages`（上次从 omem 读到的消息，缓存），键也可以是 `site:<origin>`。旧结构（只有对话 id）照常读、当没有缓存；数字键对象照认；读空不回写；最近 20 条才带消息，每段 30 条、每条 4000 字符（`mock-conversations.test.ts`）。
-- **e2e**：新增 `mock-history.e2e.test.ts`（假 omem：发问请求带浏览器 id、助手回答从接口读回、omem 不认浏览器时的说明、接口坏了显示缓存并标离线、另起一个干净的资料目录连同一个假 omem 看到同样的对话、新对话后只剩新的一段）；`watch-result.e2e.test.ts` 加了「这一页」单子里本地和别处的盯住项闪一下、「盯住」页别处的那条在页面上标出来、找不到和形状不对的回答。
+- **e2e**：新增 `mock-history.e2e.test.ts`（假 omem：发问请求带浏览器 id、助手回答从接口读回、omem 不认浏览器时的说明、接口坏了显示缓存并标离线、另起一个干净的资料目录连同一个假 omem 看到同样的对话、新对话后只剩新的一段）；`watch-result.e2e.test.ts` 加了「这一页」单子里本地和别处的观察项闪一下、「观察」页别处的那条在页面上标出来、找不到和形状不对的回答。
 - **没验的**：真实 Chrome 的侧边栏面板；真实 omem 上用登记过、在线的浏览器发问后助手真的用这台浏览器（e2e 用假服务核对请求体）；两台真实电脑之间接着看同一段对话（e2e 用两个资料目录）。

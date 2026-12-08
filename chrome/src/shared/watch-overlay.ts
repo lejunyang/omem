@@ -1,7 +1,7 @@
 import { getStorageItems, type RuntimeLike, setStorageItems, type StorageAreaLike } from "./extension-storage";
 
-// 页面上盯住的标记（被盯的那一块画虚线框加小胶囊，后台 background/watch-marks.ts 画）什么时候显示：
-// 默认只在侧边栏开着时（设计说明 docs/changes/surfaces/design.md 第 10 节已定）；管理页「这一页、诊断和盯住」
+// 页面上观察的标记（被观察的那一块画虚线框加小胶囊，后台 background/watch-marks.ts 画）什么时候显示：
+// 默认只在侧边栏开着时（设计说明 docs/changes/surfaces/design.md 第 10 节已定）；管理页「这一页、诊断和观察」
 // 可以改成侧边栏关着也显示。存在 omem.watch.overlay。
 
 export const WATCH_OVERLAY_STORAGE_KEY = "omem.watch.overlay";

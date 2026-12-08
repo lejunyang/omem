@@ -6,7 +6,7 @@ import { DEFAULT_WATCH_OVERLAY, loadWatchOverlay, normalizeWatchOverlay, saveWat
 import { DEFAULT_RECORD_OVERLAY, loadRecordOverlay, normalizeRecordOverlay, RECORD_OVERLAY_STORAGE_KEY, type RecordOverlaySettings, saveRecordOverlay } from "../shared/record-overlay";
 
 // 管理页上存在 chrome.storage.local 里的几项设置：允许助手使用的站点、「这一页」的三项、console 要不要记、
-// 录制时页面上的控制条和红框、盯住的标记什么时候显示。
+// 录制时页面上的控制条和红框、观察的标记什么时候显示。
 // 读写都经各自 shared/ 里的模型（走 extension-storage.ts）；别处（侧边栏的诊断页、另一个管理页标签）改了，
 // 这里经 storage.onChanged 跟着变。写失败时把错误给页面显示，不假装存上了。
 export function useAdminSettings() {

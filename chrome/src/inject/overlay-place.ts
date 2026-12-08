@@ -59,7 +59,7 @@ export function placeCallout(
   return { x, y, placement, arrowX };
 }
 
-/** 虚线框右上方的小胶囊（盯住 · 条件 · 间隔）：横跨框的上边，离右边 10px。 */
+/** 虚线框右上方的小胶囊（观察 · 条件 · 间隔）：横跨框的上边，离右边 10px。 */
 export function placeTag(rect: Rect, size: Size, viewport: Size): { x: number; y: number } {
   return {
     x: clamp(rect.x + rect.width - size.width - 10, EDGE, viewport.width - size.width - EDGE),
@@ -68,9 +68,9 @@ export function placeTag(rect: Rect, size: Size, viewport: Size): { x: number; y
 }
 
 /**
- * 框了一块区域、要盯住它：从区域中心那一点往外的一串元素（elementsFromPoint 的顺序，从里到外）里，
+ * 框了一块区域、要观察它：从区域中心那一点往外的一串元素（elementsFromPoint 的顺序，从里到外）里，
  * 挑第一个把区域整个包住的（留 slack 像素的余量）。包住它的最小元素也比区域大太多（面积超过 maxRatio 倍）时
- * 返回 -1：那是整个页面、整列这种，盯它等于盯整页，让本人换一个更具体的元素。
+ * 返回 -1：那是整个页面、整列这种，观察它等于观察整页，让本人换一个更具体的元素。
  */
 export function pickRegionCandidate(rects: readonly Rect[], region: Rect, slack = 6, maxRatio = 6): number {
   const area = Math.max(1, region.width * region.height);

@@ -1,4 +1,4 @@
-// 页面浮层的小库：注入网页的内容脚本（选择、录制，以后的助手在操作、盯住）都用它画贴在页面上的东西。
+// 页面浮层的小库：注入网页的内容脚本（选择、录制，以后的助手在操作、观察）都用它画贴在页面上的东西。
 // 管这几件事，免得每个浮层各写一套：
 // - 隔离：一个自定义元素做宿主（行内 all: initial，挡住网页对它的样式），里面一个 Shadow DOM，样式只在里面生效；
 // - token：shared/ui/tokens.css 构建时换到 :host 上（overlay-tokens.ts），和扩展其余界面同一套颜色，深浅跟着系统；
@@ -230,7 +230,7 @@ export function highlightElement(
 }
 
 /**
- * 在一块内容上画虚线框加小胶囊（设计稿 overlay-agent：盯住的那一块，“盯住 · 超过五万提醒 · 每 30 分钟”）。
+ * 在一块内容上画虚线框加小胶囊（设计稿 overlay-agent：观察的那一块，“观察 · 超过五万提醒 · 每 30 分钟”）。
  * 胶囊横跨框的上边、靠右。
  */
 export function markRegion(
@@ -239,7 +239,7 @@ export function markRegion(
   text: string,
   options: {
     icon?: IconName | ExtraIconName;
-    /** 胶囊里的状态点（盯住的正常、找不到、失效） */
+    /** 胶囊里的状态点（观察的正常、找不到、失效） */
     dot?: () => "ok" | "warn" | "danger" | "muted";
     /** 胶囊可以点（只认本人真的点）：这时它是一个按钮，title 是读屏和悬停的说明 */
     onClick?: () => void;

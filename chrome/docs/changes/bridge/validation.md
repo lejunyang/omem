@@ -121,7 +121,7 @@
 
 - **定向浏览器**：`pnpm --filter omem-chrome run test:e2e -- bridge-replay.e2e.test.ts bridge-real.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T2/回放最终定向验证.json"`：2 文件 15 项通过，零失败、零跳过。包含整份执行、from、全部停止原因、暂停 / 继续 / 停下、worker 恢复、审批原请求复判、拒绝零发送与名单拒绝。
 - **真实宿主**：临时真实 omem HTTP 服务保存 browser/steps.json，手动创建测试运行和工具令牌，直接调 browser_replay / browser_act / browser_wait，不启动 Agent。已批准技能离场放行，未批准技能离场等待；拒绝零收件，批一次只收一次。虚构 HTTPS 域名由浏览器路由转到本地假网站。
-- **完整浏览器**：`pnpm --filter omem-chrome run test:e2e -- --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T2/扩展完整回归.json"`：32 文件 97 项通过，零失败、零跳过，耗时 503 秒，一次通过。涵盖既有通道、Mock、录制、盯住、诊断、登录态、真实 omem 接口与回放。
+- **完整浏览器**：`pnpm --filter omem-chrome run test:e2e -- --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T2/扩展完整回归.json"`：32 文件 97 项通过，零失败、零跳过，耗时 503 秒，一次通过。涵盖既有通道、Mock、录制、观察、诊断、登录态、真实 omem 接口与回放。
 - **最终构建复验**：`pnpm --filter omem-chrome run test:e2e -- bridge-replay.e2e.test.ts bridge-real.e2e.test.ts --reporter=default --reporter=json --outputFile="$OMEM_ARTIFACTS/T2/最终构建回放验证.json"`：2 文件 15 项通过，零失败、零跳过。完整回归后的恢复账本及结构预算补充用最终构建复验；回放后页面和预期失败现场的截图附在交办产物。
 - **联调修正**：初跑修正了测试按 taskId 取错判定历史、假页面重复插入提示、读取审批列表中未公开字段的问题。一轮构建与浏览器测试重叠，使注入产物暂时被清理；后续构建和测试串行。localhost / IPv4 被宿主 URL 校验拒绝，普通 HTTP 域名缺 crypto.randomUUID，改用虚构 HTTPS 域名后验证；这两项既有边界保留。
 - **未验范围**：真实账号、日常 Chrome、真实模型、Windows 真机与侧边栏「操作」页未验。回放停止结果只交文字与候选，截图为可选字段，本版未返回；页面截图留在交办产物。

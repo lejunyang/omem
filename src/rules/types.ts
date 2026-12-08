@@ -62,10 +62,10 @@ export const FIELDS = {
   "object.items": "关联的事项（标题）",
   "object.change": "变化（status 状态变了 / updated 状态没变、有更新）",
   "object.note": "这次变了什么（插件给的一句话，有更新时常有）",
-  "omem.type": "事件（run.done 运行结束 / run.failed 运行失败 / review.done 评审结束 / code.applied 交办已应用 / code.discarded 交办已丢弃 / ask.answered 提问已回答 / ask.expired 提问已失效 / item.created 新事项 / item.status 事项状态变了 / flow.stage 流程阶段变了 / plugin.signal 插件信号 / browser.watch.changed 网页盯住内容变了）",
-  "omem.watchId": "盯住任务 id",
-  "omem.label": "盯住任务的标签",
-  "omem.url": "盯住页面的地址",
+  "omem.type": "事件（run.done 运行结束 / run.failed 运行失败 / review.done 评审结束 / code.applied 交办已应用 / code.discarded 交办已丢弃 / ask.answered 提问已回答 / ask.expired 提问已失效 / item.created 新事项 / item.status 事项状态变了 / flow.stage 流程阶段变了 / plugin.signal 插件信号 / browser.watch.changed 网页观察内容变了）",
+  "omem.watchId": "观察任务 id",
+  "omem.label": "观察任务的标签",
+  "omem.url": "观察页面的地址",
   "omem.condition": "本人写的变化条件",
   "omem.oldText": "变化前的网页文字（外来材料）",
   "omem.newText": "变化后的网页文字（外来材料）",
@@ -102,7 +102,7 @@ export const OMEM_TYPES = ["run.done", "run.failed", "review.done", "code.applie
 export type OmemType = (typeof OMEM_TYPES)[number];
 export const OMEM_TYPE_LABEL: Record<OmemType, string> = {
   "run.done": "运行结束", "run.failed": "运行失败", "review.done": "评审结束", "code.applied": "交办已应用", "code.discarded": "交办已丢弃",
-  "ask.answered": "提问已回答", "ask.expired": "提问已失效", "item.created": "新事项", "item.status": "事项状态变了", "flow.stage": "流程阶段变了", "plugin.signal": "插件信号", "browser.watch.changed": "网页盯住内容变了",
+  "ask.answered": "提问已回答", "ask.expired": "提问已失效", "item.created": "新事项", "item.status": "事项状态变了", "flow.stage": "流程阶段变了", "plugin.signal": "插件信号", "browser.watch.changed": "网页观察内容变了",
 };
 /**
  * One thing that happened inside omem, as a rule sees it. `id`: what it is about (a run, an item, a

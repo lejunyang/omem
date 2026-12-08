@@ -22,7 +22,7 @@ function fixture() {
   return { root, left, right, counter };
 }
 
-describe("盯住定位", () => {
+describe("观察定位", () => {
   it("唯一路径能读到变过的正文，识别路径开头的省略符", () => {
     const { root, counter } = fixture();
     expect(locateWatchElement(root, { css: "… > #counter", name: "通过", heading: "项目 A" })).toBe(counter);

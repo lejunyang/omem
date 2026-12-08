@@ -28,7 +28,7 @@ import { PICK_OVERLAY_CSS } from "./pick-overlay-style";
 import { createWatchForm } from "./watch-form";
 import { WATCH_FORM_CSS } from "./watch-form-style";
 
-/** 失效的盯住任务「重新选一块」：进入「选择」时带上，选好以后换掉它的定位（inject/watch-form.ts 的 relocate） */
+/** 失效的观察任务「重新选一块」：进入「选择」时带上，选好以后换掉它的定位（inject/watch-form.ts 的 relocate） */
 export interface PickRelocate {
   id: string;
   label: string;
@@ -76,7 +76,7 @@ function createPicker(): PickApi {
       <span class="vsep"></span>
       <button type="button" class="check" role="checkbox" aria-checked="true" data-role="marks" title="截图里保留高亮和距离线"><span class="box">${icon("check")}</span>标注</button>
       <span class="vsep"></span>
-      <button type="button" class="btn" data-action="watch" disabled title="写一句“变成什么样叫我”，扩展定时看这一块，变了交给 omem 判断">${icon("watch")}<span class="watch-label">盯住这里</span></button>
+      <button type="button" class="btn" data-action="watch" disabled title="写一句“变成什么样叫我”，扩展定时看这一块，变了交给 omem 判断">${icon("watch")}<span class="watch-label">观察这里</span></button>
       <button type="button" class="btn primary" data-action="commit" disabled title="记下（Enter）">记下<kbd>Enter</kbd></button>
       <button type="button" class="btn ghost icon" data-action="sidepanel" title="打开侧边栏，看记下的内容（Alt+Shift+S）" aria-label="打开侧边栏">${icon("side")}</button>
       <button type="button" class="btn ghost icon" data-action="close" title="退出（Esc）" aria-label="退出">${icon("x")}</button>
@@ -201,7 +201,7 @@ function createPicker(): PickApi {
     // 在文档上捕获时，Shadow DOM 里的输入框被换成了宿主元素：真正的目标要看 composedPath 的第一个
     const inner = event.composedPath()[0] as Element | undefined;
     const editing = isOurs(event) && (inner?.tagName === "INPUT" || inner?.tagName === "TEXTAREA");
-    // 「盯住这里」的表单开着：Esc 收起表单，其余按键都留给表单（不当成「选择」的快捷键）
+    // 「观察这里」的表单开着：Esc 收起表单，其余按键都留给表单（不当成「选择」的快捷键）
     if (watchForm.isOpen()) {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -298,7 +298,7 @@ function createPicker(): PickApi {
     return index >= 0 ? stack[index] : null;
   }
 
-  /** 「盯住这里」：重新选一块时直接换定位；否则出表单。 */
+  /** 「观察这里」：重新选一块时直接换定位；否则出表单。 */
   async function startWatch(): Promise<void> {
     if (!canCommit() || busy) return;
     const target = mode === "region" ? regionElement() : primary;
@@ -338,11 +338,11 @@ function createPicker(): PickApi {
     commitButton.disabled = !canCommit() || watchForm.isOpen();
     watchButton.disabled = !canCommit() || watchForm.isOpen();
     watchButton.classList.toggle("primary", Boolean(relocating));
-    watchButton.querySelector(".watch-label")!.textContent = relocating ? "换成这一块" : "盯住这里";
+    watchButton.querySelector(".watch-label")!.textContent = relocating ? "换成这一块" : "观察这里";
     commitButton.hidden = Boolean(relocating);
     // 底部一条快捷键提示（设计稿 overlay-pick 底部的深色胶囊），跟着现在能做什么变。
     hint.innerHTML = relocating
-      ? `重新选要盯的一块（原来是「${esc(relocating.label)}」）· 选好点「换成这一块」 · <kbd>Esc</kbd> 不换了`
+      ? `重新选要观察的一块（原来是「${esc(relocating.label)}」）· 选好点「换成这一块」 · <kbd>Esc</kbd> 不换了`
       : mode === "region"
         ? region
           ? `${Math.round(region.width)} × ${Math.round(region.height)} · <kbd>Enter</kbd> 记下 · <kbd>Esc</kbd> 重选`
@@ -573,7 +573,7 @@ function createPicker(): PickApi {
   }
 
   let toastTimer = 0;
-  /** 右下角的提示。action 不带时，成功的提示上是“去侧边栏看”（「选择」页）；「盯住」的提示带自己的按钮。 */
+  /** 右下角的提示。action 不带时，成功的提示上是“去侧边栏看”（「选择」页）；「观察」的提示带自己的按钮。 */
   function showToast(text: string, ok: boolean, action?: { label: string; run(): void }): void {
     toast.hidden = false;
     toast.classList.toggle("error", !ok);

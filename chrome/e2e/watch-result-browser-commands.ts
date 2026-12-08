@@ -2,10 +2,10 @@ import type { BrowserContext, Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
 import { startFake } from "./watch-ui-browser-commands.ts";
 
-// 「盯住」变了以后怎样、别的浏览器建的任务（e2e）：真实扩展、真实后台，omem 换成 watch-ui 的假服务（带事件流）。
+// 「观察」变了以后怎样、别的浏览器建的任务（e2e）：真实扩展、真实后台，omem 换成 watch-ui 的假服务（带事件流）。
 // 走一遍：本地一条已登记的任务 + omem 上一条别的浏览器建的（同一页上的另一块）→ 侧边栏两条，别处的那条标出来、带 omem 的判断
 // →「这一页」的单子里别处的那条写条件 → 页面变了、立刻看一次：“还在判断” → omem 写好结果、发 browser-watch 事件：“命中，已通知你”
-// → 再来一次没命中（展开对比时有理由）→ 规则停了：“没有规则处理（规则已停）”→「也在这台浏览器上盯」接手别处的那条。
+// → 再来一次没命中（展开对比时有理由）→ 规则停了：“没有规则处理（规则已停）”→「也在这台浏览器上观察」接手别处的那条。
 
 export interface WatchResultScenario {
   elsewhereMark: string;
@@ -74,7 +74,7 @@ const runWatchResultScenario: BrowserCommand<[], WatchResultScenario> = async (c
       await chrome.storage.local.set({
         "omem.connections": [{ id: "c-watch-result", name: "本机", kind: "local", url: origin, token: "om_watch_ui", createdAt: 1 }],
         "omem.connection.active": "c-watch-result",
-        // 「这一页」要先同意过站点才查（这里测的是盯住，同意本身在 here.e2e）
+        // 「这一页」要先同意过站点才查（这里测的是观察，同意本身在 here.e2e）
         "omem.here.settings": { allowAll: true },
         "omem.sidepanel.view": "watch",
         "omem.watch.tasks": [{ id: "local-1", url: target, label: "待处理", locator: { css: "#status" }, condition: "待处理变成 0 就叫我", intervalMinutes: 20,
@@ -109,7 +109,7 @@ const runWatchResultScenario: BrowserCommand<[], WatchResultScenario> = async (c
     const sheetRemoteFlash = await flashed("#other > p");
     await side.keyboard.press("Escape");
 
-    // 「盯住」页：别处建的那条在当前页上，可以「在页面上标出来」
+    // 「观察」页：别处建的那条在当前页上，可以「在页面上标出来」
     const markShown = await remote.getByTestId("watch-mark").isVisible();
     await remote.getByTestId("watch-mark").click();
     const markFlash = await flashed("#other > p");

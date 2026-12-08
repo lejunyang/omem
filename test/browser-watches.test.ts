@@ -308,7 +308,7 @@ describe("browser watches", () => {
     expect(listBrowserWatches(app, "owner")[0].baselineText).toBe("待处理");
     expect(judge).not.toHaveBeenCalled();
   });
-  it("浏览器上下文的 GET 与 POST 都返回最后一组盯住任务，规范化地址且只展示五条", async () => {
+  it("浏览器上下文的 GET 与 POST 都返回最后一组观察任务，规范化地址且只展示五条", async () => {
     for (let i = 0; i < 7; i++) await create(`watch-${i}`, { intervalMinutes: 5 + i });
     await create("elsewhere", { url: "https://other.example.com" });
     const first = listBrowserWatches(app, "owner")[0];
@@ -347,7 +347,7 @@ describe("browser watches", () => {
     await create("css-only", { locator: { css: "#only" } });
     expect((await post("/api/browser/context", { url: task().url })).json().groups[0].items[1].locator).toEqual({ css: "#only" });
   });
-  it("浏览器上下文不向成员暴露本人的盯住任务，即使成员能访问任务所属空间", async () => {
+  it("浏览器上下文不向成员暴露本人的观察任务，即使成员能访问任务所属空间", async () => {
     createSpace(app, { id: "project-a", name: "项目 A" });
     await create("watch-1", { space: "project-a" });
     createUser(app, { id: "member-a", name: "小王" });

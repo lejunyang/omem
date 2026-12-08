@@ -236,7 +236,7 @@ export function watchTaskStore(area: StorageAreaLike, runtime: RuntimeLike = chr
 // ---------- 别的浏览器建的（omem 上有、这台浏览器没有） ----------
 
 /**
- * omem 上登记了、这台浏览器本地没有的任务（多半是别的浏览器建的）：只读，「盯住」页列出来、可以接手。
+ * omem 上登记了、这台浏览器本地没有的任务（多半是别的浏览器建的）：只读，「观察」页列出来、可以接手。
  * 没有新旧文字和基线；定位锚点来自 omem 的登记（坏了就没有，接手时要重新选一块）。
  */
 export interface ElsewhereWatch extends Omit<WatchTask, "locator"> {
