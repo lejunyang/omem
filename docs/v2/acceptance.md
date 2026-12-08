@@ -3682,6 +3682,7 @@ TraeX 与其他 ACP 的清理补验：
 | 离场回放点击保存，带元素出现及请求 expect；默认单步 15 秒，任务期限 60 秒，进入 pending 20 秒后才批准 | 批准前任务仍为 pending，零发送、零最终结果；批准后原请求只发送一次，元素与请求预期通过，继续后续步骤并交成功。等待审批不计入单步超时，批准后重新计算预期期限；晚拒绝或任务总期限到期仍停在当前步骤。 |
 | 扩展回放一半或最后一步请求收尾时回收 worker，再重新领取原任务 | 不执行已完成步骤；交回“在第 N 步之后中断”及当前现场。恢复后的结果满足宿主前缀校验，待发送的最终结果原样重传。 |
 | 保存合法 steps；依次传空步骤、超过 200 步、超过 256K 字符、重复 id / 输入名 / 写接口、未知引用、无定位、无值和错误正则 | 合法文件保存；非法文件返回步骤或字段错误，不覆盖原技能。JSON Schema 与校验 schema 一致。 |
+| 校验 hover、double_click、right_click、scroll、drag、upload；分别传 locator / point 双重定位、缺少 to、非法终点或 mode、空 files、11 项 files、空 ref 和 501 字 ref | 普通操作和固定步骤接受合法参数，非法参数在派发前指出字段。发布的 browser-steps.schema.json 与 `z.toJSONSchema(browserStepsSchema, { reused: "ref" })` 一致，新动作及 point、to、mode、files 均包含在生成结果中；运行 `test/browser-act-steps.test.ts`、`test/browser-bridge-tools.test.ts`、`test/browser-replay-steps.test.ts` 验证。 |
 | 在填密码的定位、敏感输入 example、普通值或说明中写令牌和敏感字段；从受保护录制输入保存普通文字 | 拒绝密码、令牌、常见密钥形态及敏感字段值。受保护填写只能用单个 {{输入名}}，输入不保存 example。 |
 | 用假扩展导入录制，再 read_recording(part=replay) 分页读 | 草稿沿用 role/name/css 和普通输入值，保护输入只留引用；列出输入和来自之前响应的参数线索，给 nextFrom 及未转换步骤。 |
 | 分别导入“按钮点击 → submit → POST”“回车 → submit → POST”及只读文本框回车后人工点击提交的录制，删掉冗余步骤后保存 | 同页同框架、一秒内且 CSS 能确认同一表单时，submissions 关联直接触发 submit 的动作，移除重复 submit；回车后人工点击仍保留按钮动作。保留按钮或回车的 sourceStep 即可保留 POST；删掉实际动作或加入虚构写接口仍被拒。 |

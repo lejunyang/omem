@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：浏览器步骤 JSON Schema 同步新动作和字段
+
+发布的 `skills/omem/references/browser-steps.schema.json` 从现有 Zod 定义重新生成，补齐 hover、double_click、right_click、scroll、drag、upload，以及 point、to、mode、files。步骤字段与扩展协议一致；定位互斥、拖拽终点和上传文件的约束继续由现有校验入口检查。
+
+从 `src/remote/browser-steps.ts` 读起。`test/browser-replay-steps.test.ts` 保留生成结果的一致性检查；新动作与非法参数用例在 `test/browser-act-steps.test.ts`，工具入口用例在 `test/browser-bridge-tools.test.ts`。
+
 ## 2026-12-09：浏览器执行器等待元素、进入 Shadow DOM 与 iframe，增加指针动作和页面收文件
 
 新执行器让晚渲染或暂时 disabled 的控件在单步时限内等待，支持名单内的 Shadow DOM 与同源、跨域 iframe，并增加悬停、滚动、双击、右键、坐标、同框架拖拽和页面接收文件。行为约定和新增验收清单已同步；代码合并后的检查与真实 e2e 回执待编码负责人登记。
