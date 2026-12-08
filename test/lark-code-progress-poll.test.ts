@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
+import { dropFailure, failWrites } from "./db-backends.ts";
 import { run } from "../src/core/db.ts";
 import { createThread, updateThread } from "../src/agents/threads.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
@@ -179,9 +180,7 @@ it("an update held back within 3 seconds of the last one is sent after them with
 it("handoff bookkeeping that keeps failing backs off and stops; it is not retried every 3 seconds", async () => {
   const { code } = chain(1, { lark: false });
   finish(code.id, "failed", {});
-  app.db.exec(`create trigger reject_handoff before insert on messages
-    when json_extract(new.meta,'$.codeResult') is not null
-    begin select raise(abort,'private failure'); end`);
+  const handoff = failWrites(app.db, "messages", "insert", "private failure", "json_extract(new.meta,'$.codeResult') is not null");
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
     dispose = registerCodeProgress(app);
@@ -193,7 +192,7 @@ it("handoff bookkeeping that keeps failing backs off and stops; it is not retrie
     await vi.advanceTimersByTimeAsync(6 * 3600_000);
     expect(warn.mock.calls.filter((c) => String(c[0]).includes("编码交办收尾失败")).length).toBe(12);
     // Fixed later: a change of the run, seen by the periodic full read (or an event, or a restart), tries again.
-    app.db.exec("drop trigger reject_handoff");
+    dropFailure(app.db, "messages", handoff);
     setRunOutput(app, code.id, { note: "改过" });
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(getRun(app, code.id).output.codeResultMessageId).toBeTruthy();

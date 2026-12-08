@@ -14,6 +14,8 @@ import { sqliteOnly, testApp } from "./helpers.ts";
 import { agentProfileSchema, saveConfig } from "../src/core/config.ts";
 import { keepSession } from "../src/agents/code-overlap.ts";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
+import { createThread } from "../src/agents/threads.ts";
+import { upsertItem } from "../src/items/store.ts";
 
 const opened: App[] = [];
 const ok = (data: unknown) => new Response(JSON.stringify({ code: 0, data }));
@@ -141,10 +143,9 @@ describe("durable Doubao cleanup", () => {
       run(app.db, "insert into session_cleanup(backend_key,session_id,transport,profile_id,fingerprint,app_id,cwd,run_id,owner_pid,ready,retry_at) values(?,?,?,?,?,?,?,?,?,-1,'')", "doubao:cli_bot", id, "doubao-cli", "doubao-cli", null, "cli_bot", app.home, runId, process.pid);
     const done = (id: string, at?: string) => run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", at ?? new Date().toISOString(), id);
     const task = (id: string, status: string, session: string) => {
-      run(app.db, "pragma foreign_keys = off");
+      const thread = createThread(app, { spaceId: "personal", channel: "web" }), item = upsertItem(app, undefined, { spaceId: "personal", title: "导出改造" });
       run(app.db, `insert into long_tasks(id,space_id,user_id,thread_id,item_id,goal,ai,status,brief,budget,notifications,state,created_at,updated_at)
-        values(?,'personal','owner',?,?,'导出改造','{}',?,'{}','{}','{}',?,'','')`, id, "t-" + id, "i-" + id, status, JSON.stringify({ session: { id: session, stage: "", ai: {} } }));
-      run(app.db, "pragma foreign_keys = on");
+        values(?,'personal','owner',?,?,'导出改造','{}',?,'{}','{}','{}',?,'','')`, id, thread.id, item.id, status, JSON.stringify({ session: { id: session, stage: "", ai: {} } }));
     };
     // Supervisor rounds: the active task's current session, an ended task's, a paused one's, and a
     // session from a round that broke off before it was saved.

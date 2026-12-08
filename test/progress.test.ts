@@ -4,7 +4,8 @@ import { callTool } from "../src/agents/tools.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createUser, createApiToken, addMember } from "../src/core/users.ts";
 import { rmSync } from "node:fs";
-import { testApp } from "./helpers.ts";
+import { pgMode, testApp } from "./helpers.ts";
+import { postgresPlan, sqlitePlan } from "./db-backends.ts";
 import { run } from "../src/core/db.ts";
 import { canReadRun } from "../src/auth/permissions.ts";
 import { addMaterials } from "../src/items/materials.ts";
@@ -380,11 +381,22 @@ describe("进度投影", () => {
     prepare.mockRestore();
     expect(code.rounds).toMatchObject([{ runId: "code" }]);
     const indexes = ["progress_board_item", "progress_tokens", "progress_review_checks", "progress_code_takeovers"];
-    const plans = queries.filter(q => q.includes("with recursive tree") || indexes.some(index => q.includes(index)))
-      .flatMap(q => app.db.prepare("explain query plan " + q).all(...Array((q.match(/\?/g) ?? []).length).fill("[]")))
-      .map(row => row.detail as string);
+    const used = queries.filter(q => q.includes("with recursive tree") || indexes.some(index => q.includes(index)));
+    const params = (q: string) => Array((q.match(/\?/g) ?? []).length).fill("[]");
+    const expected = ["runs_parent", "runs_continue_from", ...indexes];
+    if (pgMode) {
+      // PostgreSQL: runs and run_events sized like a real library's, nothing reads either table whole. The
+      // recursive walk over child runs and rounds (runs_parent, runs_continue_from) cannot be planned through
+      // `explain` (see postgresPlan), so only the usage and review lookups are checked here.
+      const flat = used.filter(q => !/^\s*with\s+recursive\b/i.test(q));
+      const plans = flat.map(q => postgresPlan(app.db, q, params(q), expected, { dropOthers: false })!).join("\n");
+      expect(plans).not.toMatch(/Seq Scan on (runs|run_events)\b/);
+      for (const index of indexes) expect(plans).toContain(index);
+      return;
+    }
+    const plans = used.flatMap(q => sqlitePlan(app.db, q, ...params(q))!);
     expect(plans.filter(s => /^SCAN (r|runs|e|run_events)\b/.test(s))).toEqual([]);
-    for (const index of ["runs_parent", "runs_continue_from", ...indexes])
+    for (const index of expected)
       expect(plans.some(s => s.startsWith("SEARCH") && s.includes(index))).toBe(true);
   });
   it("运行与事项沿用详情权限，助手同时受本轮空间限制", async () => {

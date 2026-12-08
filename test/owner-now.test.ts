@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { App } from "../src/core/app.ts";
+import { openHome } from "./helpers.ts";
 import { one, run } from "../src/core/db.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { createRun } from "../src/agents/runs.ts";
@@ -16,7 +16,7 @@ import { notify } from "../src/core/notify.ts";
 import { quietHandledNotification } from "../src/channels/notify-gate.ts";
 
 describe("what the owner is doing right now", () => {
-  const app = App.open(mkdtempSync(join(tmpdir(), "omem-owner-now-")));
+  const app = openHome(mkdtempSync(join(tmpdir(), "omem-owner-now-")));
   ensurePersonalSpace(app);
   const at = Date.parse("2026-03-04T06:30:00Z");
   const iso = (min: number) => new Date(at + min * 60_000).toISOString();

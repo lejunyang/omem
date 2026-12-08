@@ -4,6 +4,7 @@ import { run } from "../src/core/db.ts";
 import { idQuery } from "../src/core/id-query.ts";
 import { startServer } from "../src/server/http.ts";
 import { testApp } from "./helpers.ts";
+import { queryPlan } from "./db-backends.ts";
 
 it("recognizes bare ids across types and keeps copied labels and routes compatible", () => {
   for (const id of ["r0123456789abcdef0123", "s0123456789abcdef0123", "m0123456789abcdef0123", "ci0123456789abcdef0123"]) {
@@ -34,8 +35,8 @@ it("looks up a brief run by primary key with the list's filters, then searches i
     expect(related.json().runs.map((r: { id: string }) => r.id).sort()).toEqual([target.id, reference.id].sort());
     const missing = await server.inject({ url: "/api/runs?id=r_missing123&brief=1" });
     expect(missing.json()).toMatchObject({ total: 0, runs: [] });
-    const plan = app.db.prepare("explain query plan select id from runs where id = ? and quiet = 0").all(target.id) as { detail: string }[];
-    expect(plan.some((row) => /SEARCH runs USING INDEX .*\(id=\?\)/.test(row.detail))).toBe(true);
+    const plan = queryPlan(app.db, "select id from runs where id = ? and quiet = 0", [target.id], ["runs_pkey"]);
+    if (plan.sqlite !== null) expect(plan.sqlite).toMatch(/SEARCH runs USING INDEX .*\(id=\?\)/);
   } finally {
     await server.close();
     app.db.close();
