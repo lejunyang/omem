@@ -53,6 +53,7 @@ export function createActuatorService(gate: ActuatorGate, uploadFileSource?: Upl
   const queue = createTabOperationQueue();
   const background = createTabOperationQueue();
   const owned = new Set<number>();
+  const taskStates = new Map<string, { watchedTabs: Set<number> }>();
   const ready = getStorageItems(chrome.storage.session, [OWNED_TABS_KEY]).then(items => {
     for (const id of normalizeStoredList(items[OWNED_TABS_KEY])) if (Number.isInteger(id)) owned.add(id as number);
   });
@@ -133,7 +134,12 @@ export function createActuatorService(gate: ActuatorGate, uploadFileSource?: Upl
     deadline = Math.min(task.expiresAt, deadline + siteWaited(task.taskId) - waited);
     await gate.prepare(id, task, control);
     let reply: DomReply;
-    try { reply = await bounded(invokeActuator(page, command, await sites(task.taskId), deadline), deadline, control.signal); }
+    try {
+      const allowed = await sites(task.taskId);
+      // 页面步骤可能先装上选择框包装再注入失败；进入调用前就登记，切页和重试也只清理一次。
+      if (command.kind === "step" && command.taskId) taskStates.get(task.taskId)!.watchedTabs.add(id);
+      reply = await bounded(invokeActuator(page, command, allowed, deadline), deadline, control.signal);
+    }
     catch (error) {
       // 点击引起的跳转被网络闸挡下时，标签页先显示错误页、onErrorOccurred 稍后才到；这时脚本注入会报“showing error page”。
       // 稍等再从 tab() 走一遍：地址已是名单外的就转成站点提问，名单内的错误页（断网等）等到单步时限后照常报错。
@@ -319,6 +325,8 @@ export function createActuatorService(gate: ActuatorGate, uploadFileSource?: Upl
   }
   async function execute(task: BrowserTask, control: TaskControl): Promise<BrowserResult> {
     await ready;
+    const taskState = { watchedTabs: new Set<number>() };
+    taskStates.set(task.taskId, taskState);
     let result: BrowserResult;
     const requests: NetworkReceipt[] = [];
     const collect = (entries: NetworkReceipt[]) => { requests.push(...entries); };
@@ -354,10 +362,12 @@ export function createActuatorService(gate: ActuatorGate, uploadFileSource?: Upl
     } finally {
       await gate.suspend(task.taskId);
       if (temporary !== undefined) { await chrome.tabs.remove(temporary).catch(() => undefined); owned.delete(temporary); await rememberTabs(); }
-      if (control.state.tabId !== undefined) {
-        const page = await chrome.tabs.get(control.state.tabId).catch(() => undefined);
+      // 最后一页之外，之前切走的页面也要立即恢复原生选择框；关闭或离开名单的页沿用原来的注入边界。
+      for (const tabId of taskState.watchedTabs) {
+        const page = await chrome.tabs.get(tabId).catch(() => undefined);
         if (page?.id !== undefined && page.url && matchesAnyHost(await sites(task.taskId), page.url)) await invokeActuator(page as PageTab, { kind: "clear" }, await sites(task.taskId)).catch(() => undefined);
       }
+      taskStates.delete(task.taskId);
       dropTaskSites(task.taskId); siteWaits.delete(task.taskId);
     }
     // 宿主回放协议不接收 requests；不要让无用的大请求清单挤掉必须保留的步骤账本。

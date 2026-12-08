@@ -227,3 +227,71 @@ test("上传来源只取一次，定位重试仍经 invoke；未接来源时明�
   expect(invoke.mock.calls.filter(([, command]) => command.kind === "step").every(([, command]) => command.kind === "step" && command.uploadFiles?.[0]?.name === "sample.txt")).toBe(true);
   expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: false, error: "上传还没接通" });
 });
+
+test.each(["act", "replay"] as const)("%s 切页并返回原页后，结束逐个清理已监视的标签页", async kind => {
+  task.kind = kind; control.state.kind = kind;
+  const steps = [
+    { id: "first", action: "click" as const, locator: { css: "#choose" } },
+    { id: "second", action: "click" as const, tab: { tabId: 2 }, locator: { css: "#choose" } },
+    { id: "back", action: "click" as const, tab: { tabId: 1 }, locator: { css: "#choose" } }
+  ];
+  task.args.steps = steps; control.state.steps = steps;
+  expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: true });
+  expect(invoke.mock.calls.filter(([, c]) => c.kind === "clear").map(([page]) => page.id)).toEqual([1, 2]);
+});
+
+test.each(["act", "replay"] as const)("%s 切页后注入失败也清理原页和失败页", async kind => {
+  task.kind = kind; control.state.kind = kind;
+  const steps = [
+    { id: "first", action: "click" as const, locator: { css: "#choose" } },
+    { id: "second", action: "click" as const, tab: { tabId: 2 }, locator: { css: "#choose" } }
+  ];
+  task.args.steps = steps; control.state.steps = steps;
+  invoke.mockImplementation(async (page, command) => {
+    if (page.id === 2 && command.kind === "step") throw new Error("页面注入失败");
+    return { ok: true };
+  });
+  expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: false, error: "页面注入失败" });
+  expect(invoke.mock.calls.filter(([, c]) => c.kind === "clear").map(([page]) => page.id)).toEqual([1, 2]);
+});
+
+test("取消后清理所有已监视页，一页清理失败不影响下一页", async () => {
+  const abort = new AbortController(); control.signal = abort.signal;
+  control.checkpoint = async () => { if (abort.signal.aborted) throw abort.signal.reason; };
+  const steps = [
+    { id: "first", action: "click" as const, locator: { css: "#choose" } },
+    { id: "second", action: "click" as const, tab: { tabId: 2 }, locator: { css: "#choose" } }
+  ];
+  task.args.steps = steps; control.state.steps = steps;
+  invoke.mockImplementation(async (page, command) => {
+    if (page.id === 2 && command.kind === "step") abort.abort(new Error("任务已取消"));
+    if (page.id === 1 && command.kind === "clear") throw new Error("页面已离开");
+    return { ok: true };
+  });
+  expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: false, error: "任务已取消" });
+  expect(invoke.mock.calls.filter(([, c]) => c.kind === "clear").map(([page]) => page.id)).toEqual([1, 2]);
+});
+
+test.each(["closed", "off-list"])("已监视页 %s 后，仍清理其他已监视页", async outcome => {
+  const steps = [
+    { id: "first", action: "click" as const, locator: { css: "#choose" } },
+    { id: "second", action: "click" as const, tab: { tabId: 2 }, locator: { css: "#choose" } }
+  ];
+  task.args.steps = steps; control.state.steps = steps;
+  const get = chrome.tabs.get;
+  chrome.tabs.get = vi.fn(async id => {
+    if (id === 1 && control.state.results.length === 2) {
+      if (outcome === "closed") throw new Error("标签页已关闭");
+      return { id, url: "https://outside.test/", windowId: 1, status: "complete" } as chrome.tabs.Tab;
+    }
+    return get(id);
+  });
+  expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: true });
+  expect(invoke.mock.calls.filter(([, c]) => c.kind === "clear").map(([page]) => page.id)).toEqual([2]);
+});
+
+test("只读取而未开始文件选择框监视的标签页不进入清理清单", async () => {
+  task.kind = "read"; control.state.kind = "read";
+  expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: true });
+  expect(invoke.mock.calls.some(([, c]) => c.kind === "clear")).toBe(false);
+});

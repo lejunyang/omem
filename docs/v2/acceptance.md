@@ -3621,6 +3621,7 @@ TraeX 与其他 ACP 的清理补验：
 | upload 分别定位 input[type=file] 和拖放区，来源返回虚构文件的 name、type、ArrayBuffer | 页面收到 input / change 或 dragenter / dragover / drop；FileReader 读到文件名、大小和前几个字节，内容与来源一致。未提供 UploadFileSource 时报告“上传还没接通”。 |
 | 按钮触发 file input 的 click / showPicker，包含未挂进 DOM 的 input；接着不带 locator 执行 upload | 触发步骤动作成功并返回 fileChooser 的 id、multiple、accept，说明要用 upload 交文件；后续使用当前任务最近的选择框，页面实际读到文件。选择框提示不记为文件交付或网络上传成功。 |
 | 页面包含未开 allow-scripts 的 sandbox iframe，在其中 fill / 定位 upload；再在主页面触发选择框并无定位 upload，另模拟扫描中单帧被移除 | MAIN world null 不冒充格式错误，隔离执行器正常填写 / 交文件；扫描跳过失败帧，其他文档选择框仍可续传。目标 MAIN world 上传不可用时说明页面脚本被禁用。 |
+| act / replay 在标签页 A 捕获文件选择框，再用 step.tab 切到 B 或 open_tab 开新页；分别正常结束、失败和停下 | 任务在实际执行入口记录开始过监视的标签页，结束逐个清理。A、B 的 click / showPicker 立即恢复，用户再次点击上传按钮会弹原生文件选择框。重复进入同页只清理一次；已关闭或离开名单的页跳过，一页清理失败不影响其余页。 |
 | 按 browser.md 的动作表及后续说明处理延迟元素、文件选择框和子框架候选 | 说明写明 missing / disabled 在 timeoutMs（默认 15 秒）内每约 200 毫秒重找，ambiguous 立即交候选；fileChooser 后用不带 locator / point 的 upload 向本任务最近的选择框交 files；子框架候选带遮盖后的 frame 地址，主框架省略。 |
 | 从旧版扩展更新，核对 manifest、设计文档及权限用途 | webNavigation 新权限提示对应 getAllFrames 框架枚举；设计与验证文档写明按名单过滤且不监听导航事件。 |
 | 校验新动作、point / locator、drag 的 to / mode 及 files 的数量、ref 长度和 name | 必填字段与互斥定位方式按协议校验，非法形状拒绝；旧步骤和回放继续有效。 |
