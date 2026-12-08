@@ -86,7 +86,7 @@ export async function invokeActuator(tab: PageTab, command: DomCommand, sites: s
     if (found.ambiguous) return { ok: false, reason: "ambiguous", error: "对上多个元素，请收窄定位", candidates: found.candidates };
     if (found.frame) return executeIn(found.frame);
     // 不读取名单外文档，所以这里只能报告框架线索，不能声称里面已经匹配到元素。
-    return outside.length ? { ok: false, reason: "site", error: `名单内未找到元素，页面含名单外的框架：${outside.join("、")}` }
+    return outside.length ? { ok: false, reason: "missing", outsideFrames: outside, error: `名单内未找到元素，页面含名单外的框架：${outside.join("、")}` }
       : { ok: false, reason: "missing", error: "找不到要操作的元素", candidates: replies.flatMap(r => r.reply.candidates ?? []).slice(0, 20) };
   }
   if (command.kind === "read") {

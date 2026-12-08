@@ -11,6 +11,7 @@ export interface DomReply {
   ok: boolean; error?: string; reason?: string; candidates?: ActuatorCandidate[];
   login?: { reason: string; css: string }; text?: string; nextStart?: number; textLength?: number; data?: unknown;
   rank?: number; viewport?: { width: number; height: number; devicePixelRatio: number };
+  outsideFrames?: string[];
   frameTarget?: { url: string; point: { x: number; y: number }; css: string };
 }
 /** 隔离世界回包也只当材料，只拣固定字段且整体限长。 */
@@ -19,6 +20,7 @@ export function parseDomReply(raw: unknown): DomReply {
   const v = raw as DomReply;
   if (typeof v.ok !== "boolean") throw new Error("页面没有返回有效执行结果");
   return { ok: v.ok, ...(typeof v.error === "string" && { error: v.error.slice(0, 2000) }),
+    ...(Array.isArray(v.outsideFrames) && { outsideFrames: v.outsideFrames.filter(host => typeof host === "string").slice(0, 100).map(host => host.slice(0, 253)) }),
     ...(typeof v.reason === "string" && { reason: v.reason.slice(0, 40) }),
     ...(typeof v.text === "string" && { text: v.text.slice(0, 200_000) }),
     ...(Number.isInteger(v.nextStart) && { nextStart: v.nextStart }),
