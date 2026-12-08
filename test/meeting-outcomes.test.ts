@@ -97,7 +97,7 @@ describe("会议结束后，把决定结构化地写到关联的事项", () => {
 
   it("没有确认关联的只出候选，本人同意后才记，会议记录也挂到那件事上", async () => {
     const t = await setup();
-    const other = upsertItem(t.app, undefined, { title: "退款接口文档" }, "user");
+    const other = upsertItem(t.app, undefined, { title: "退款接口文档：运费跟着商品一起退，周三前发出来" }, "user");
     const r = await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(other.id));
     expect(r.text).toContain("先问本人");
     expect(changes(t.app, other.id)).toHaveLength(0);
@@ -109,9 +109,18 @@ describe("会议结束后，把决定结构化地写到关联的事项", () => {
     expect(meetingLinks(t.app, "m_demo", "owner").confirmed.map((c) => c.item.id)).toContain(other.id);
   });
 
+  it("任务没列出的事项不交，也不问本人", async () => {
+    const t = await setup();
+    const far = upsertItem(t.app, undefined, { title: "季度团建报名" }, "user");
+    const r = await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(far.id));
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("不在任务列出的事项里");
+    expect(listAsks(t.app, { status: "pending" }).filter((a) => a.handler === "meeting-outcomes")).toHaveLength(0);
+  });
+
   it("本人说“不用”记到那件事，同一场会再交也不再问", async () => {
     const t = await setup();
-    const other = upsertItem(t.app, undefined, { title: "退款接口文档" }, "user");
+    const other = upsertItem(t.app, undefined, { title: "退款接口文档：运费跟着商品一起退，周三前发出来" }, "user");
     await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(other.id));
     const ask = listAsks(t.app, { status: "pending" }).find((a) => a.handler === "meeting-outcomes")!;
     await answerAsk(t.app, ask.id, { choice: 1, by: "owner" });

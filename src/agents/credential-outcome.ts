@@ -200,6 +200,21 @@ export function deniedWrite(user: string, kind: string, args: string[]) {
 }
 export function clearDeniedWrite(user: string, kind: string, args: string[]) { deniedWrites.delete(deniedKey(user, kind, args)); }
 
+/**
+ * The owner approved, on the command gate's card that already said so (command-gate.ts ownerLend), that this
+ * call of a member's run uses his login: ownerWriteExecution takes that yes instead of a second card. In
+ * memory, once, for half an hour; after a restart the owner is simply asked on the lending card.
+ */
+const lentOnGate = new Map<string, number>();
+const lentKey = (runId: string, argsHash: string) => [runId, argsHash].join("\n");
+/** `argsHash`: the gate's digest of the argv (the card keeps no arguments in the clear). */
+export function noteOwnerLent(runId: string, argsHash: string) { lentOnGate.set(lentKey(runId, argsHash), Date.now()); }
+export function takeOwnerLent(runId: string, args: string[]) {
+  const key = lentKey(runId, digest(args)), at = lentOnGate.get(key);
+  lentOnGate.delete(key);
+  return !!at && Date.now() - at < 30 * 60_000;
+}
+
 /** Why a credential command failed, as the plugin (its outcome hook or declared outcomes) or the agent's report (report_command_trouble) say. */
 export type CommandTrouble = { reason: "denied" | "expired" | "unauthenticated"; applyUrl: string | null; resource?: string };
 export { executedCommands, type ExecutedCommand } from "./command-record.ts";

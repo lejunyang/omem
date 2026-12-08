@@ -6,7 +6,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CredentialDef } from "../packages/plugin-sdk/credential.ts";
 import { answerAsk, listAsks } from "../src/agents/asks.ts";
 import { accountHome } from "../src/agents/accounts.ts";
-import { commandGateDir, gatePaths } from "../src/agents/command-gate.ts";
+import { commandGate, commandGateDir, gatePaths } from "../src/agents/command-gate.ts";
+import { ownerLendLine } from "../src/agents/credential-execution.ts";
+import { noteOwnerLent, takeOwnerLent } from "../src/agents/credential-outcome.ts";
+import { digest } from "../src/agents/operation-policy.ts";
 import { knownAccess, recordAccess } from "../src/agents/credential-access.ts";
 import { checkCredential, credentialHold, registerCredential, setCredentialSharing } from "../src/agents/credentials.ts";
 import { credentialWaits } from "../src/agents/credential-wait.ts";
@@ -905,6 +908,46 @@ it("成员的写操作自己没权限（退出码 0 但输出是拒绝也算）�
   await report(7);
   app.config.credentials.ownerFallback = false;
   expect((await gate(write)).execution).toBeUndefined();
+});
+
+it("本人在命令审批卡上已经同意借出自己的登录：执行时不再发第二张借账号的卡", async () => {
+  app.config.credentials.ownerFallback = true;
+  mkdirSync(join(ownerHome, ".sample"), { recursive: true });
+  writeFileSync(join(ownerHome, ".sample", "fixture-account"), "sample-owner");
+  const write = ["edit", "--project", "lend"];
+  const ctx = { app, actor: "agent" as const, userId: "reader", commandHomeUser: "reader", runId, spaceId: "personal-reader", spaces: [], tools: new Set<string>() };
+  // Not refused yet: the gate's card says nothing about lending.
+  expect(ownerLendLine(app, ctx, name, write)).toBeNull();
+  await server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + token },
+    payload: { command: name, args: write, code: 0, output: JSON.stringify({ code: "DENIED" }) } });
+  // Refused on his own login: a card to the owner says approving lends the owner's login for this call.
+  expect(ownerLendLine(app, ctx, name, write)).toContain("批准就用你的");
+  noteOwnerLent(runId, digest(write));
+  const ran = await gate(write);
+  expect(ran.execution?.code, JSON.stringify(ran)).toBe(0);
+  expect(Buffer.from(ran.execution.stdout, "base64").toString()).toContain("sample-owner");
+  expect(listAsks(app, { userId: "owner", status: "pending" }).filter((x) => x.handler === "credential-owner-write")).toHaveLength(0);
+  // Taken once: lent on another call it is not.
+  expect(takeOwnerLent(runId, write)).toBe(false);
+});
+
+it("审批卡发给本人时，若这条写命令已因成员自己没权限被拒，这张卡就是借账号的卡：写明借出，只能批这一次，批了不再另问", async () => {
+  app.config.credentials.ownerFallback = true;
+  const write = ["edit", "--project", "card"];
+  await server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + token },
+    payload: { command: name, args: write, code: 0, output: JSON.stringify({ code: "DENIED" }) } });
+  app.config.security.operationRules = [{ id: "writes", revision: 1, enabled: true, action: "approve", approval: { waitSeconds: 1 }, match: { kind: "command", executable: name } }];
+  try {
+    const ctx = { app, actor: "agent" as const, userId: "reader", commandHomeUser: "reader", runId, spaceId: "personal-reader", spaces: [], tools: new Set<string>() };
+    const held = await commandGate(app, ctx, { command: name, args: write, cwd: ownerHome });
+    expect(held.decision, JSON.stringify(held)).toBe("pending");
+    const card = listAsks(app, { status: "pending" }).find((x) => x.id === held.askId)!;
+    expect(card.question).toContain("批准就用你的");
+    expect(card.options.map((o) => o.label)).toEqual(["只这一次"]);
+    await answerAsk(app, card.id, { by: "owner", approved: true, choice: 0 });
+    await vi.waitFor(() => expect(all(app.db, "select actor, action from audit_events where action = 'operation.approve'")).toHaveLength(1));
+    expect(takeOwnerLent(runId, write)).toBe(true);
+  } finally { app.config.security.operationRules = []; }
 });
 
 it("交回 Agent 的输出是完整的：超过两万字节照样全给，超过上限时只留末尾并在 stderr 说明", async () => {

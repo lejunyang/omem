@@ -15,7 +15,7 @@ import { collectedExecution, ISOLATED_CWD_NOTICE } from "./command-executor.ts";
 import { actingAs } from "../rules/acting.ts";
 import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
 import { recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders } from "./credential-access.ts";
-import { borrowedAiLogin, clearDeniedWrite, commandResource, commandWords, credentialArgs, credentialCommand, credentialOutcome, deniedWrite, reportable, type CommandTrouble } from "./credential-outcome.ts";
+import { borrowedAiLogin, clearDeniedWrite, commandResource, commandWords, credentialArgs, credentialCommand, credentialOutcome, deniedWrite, reportable, takeOwnerLent, type CommandTrouble } from "./credential-outcome.ts";
 import { credentialMethods } from "./credential-registry.ts";
 import { availableLogin, readOnlyCredentialCall, canStartLogin, credentialHold, credentialMemberEnv, memberCommandLogin, credentialRefreshPending, inviteCredential, startCredentialLogin, usableCredential } from "./credentials.ts";
 import { waitForCredential } from "./credential-wait.ts";
@@ -311,6 +311,20 @@ async function ownerRun(ctx: Caller, entry: Entry, args: string[], display: stri
  * a card whether it runs on his login this once (credential-confirm.ts confirmOwnerWrite). Read-only
  * commands go through fallbackExecution instead; nothing here is remembered beyond the one call.
  */
+/**
+ * The line a command gate card to the owner adds when that call, run again, would ask him to lend his login
+ * (a member's write his own login was refused for): approving the card then also lends it (takeOwnerLent).
+ */
+export function ownerLendLine(app: App, ctx: ToolContext, command: string, args: string[]): string | null {
+  const requester = ctx.userId ?? OWNER;
+  const entry = requester === OWNER ? null : credentialCommand(command, args);
+  if (!entry) return null;
+  const { kind, name } = entry.method;
+  if (!deniedWrite(requester, kind, args) || !ownerFallback(app, ctx) || !availableLogin(app, OWNER, kind)
+    || app.config.agents.accountIsolation === "require" || app.config.security.egress.mode === "all-sandboxed") return null;
+  return `${userName(app, requester)}自己的${name}没有权限执行它：批准就用你的${name}执行这一次（记进审计），下次再要还会问你。`;
+}
+
 async function ownerWriteExecution(ctx: Caller, entry: Entry, args: string[], display: string, live: () => boolean, runSignal: AbortSignal, executor: boolean) {
   const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { method, command } = entry, { kind } = method;
   const name = userName(app, requester), owner = nameForOthers(app, OWNER);
@@ -318,7 +332,8 @@ async function ownerWriteExecution(ctx: Caller, entry: Entry, args: string[], di
   const eligible = () => live() && !method.signal.aborted && activeUser(findUser(app, requester)) && ownerFallback(app, ctx);
   if (!availableLogin(app, OWNER, kind) || app.config.agents.accountIsolation === "require" || app.config.security.egress.mode === "all-sandboxed")
     return { decision: "deny" as const, message: `${name}没有权限执行这条写操作，${owner}的${method.name}在这里也用不了；请${name}自己申请权限` };
-  const yes = await confirmOwnerWrite(app, runId, requester, method.name, commandLine(command.name, args), AbortSignal.any([runSignal, method.signal]));
+  // Already lent on the command gate's card for this very call: no second card.
+  const yes = takeOwnerLent(runId, args) || await confirmOwnerWrite(app, runId, requester, method.name, commandLine(command.name, args), AbortSignal.any([runSignal, method.signal]));
   if (!eligible()) return { decision: "deny" as const, message: "运行或设置已变化，这条命令没有执行" };
   if (!yes) return { decision: "deny" as const, message: `${owner}没有批准用他的${method.name}执行，这条命令没有执行；请${name}自己申请权限，之后再用他自己的登录执行` };
   clearDeniedWrite(requester, kind, args);
