@@ -6,7 +6,7 @@ import { startBridgeFixture } from "./bridge-fixture.ts";
 import { waitCondition } from "./wait-condition.ts";
 
 const html = `<!doctype html><meta charset="utf-8"><h1>执行器示例</h1>
-<button id="disabled" disabled>暂不可用</button><div id="open"></div><div id="closed"></div><output id="clicked"></output>
+<button id="disabled" disabled onclick="document.querySelector('#clicked').textContent='enabled'">暂不可用</button><div id="open"></div><div id="closed"></div><output id="clicked"></output>
 <iframe src="https://shop.example.test/frame"></iframe><iframe src="https://frame.example.test/frame"></iframe>
 <button id="hover">悬停菜单</button><button id="menu" hidden>菜单项</button><button id="down">按下菜单</button><p id="down-result" hidden>已展开</p>
 <button id="double">双击</button><button id="right">右键</button><input id="check" type="checkbox">
@@ -26,7 +26,7 @@ document.querySelector('#html-source').ondragstart=e=>e.dataTransfer.setData('te
 document.querySelector('#html-end').ondragover=e=>e.preventDefault();document.querySelector('#html-end').ondrop=e=>document.querySelector('#html-result').textContent=e.dataTransfer.getData('text/plain');
 setTimeout(()=>{const b=document.createElement('button');b.id='late';b.textContent='稍后出现';b.onclick=()=>document.querySelector('#clicked').textContent='late';document.body.append(b)},1000);
 setTimeout(()=>document.querySelector('#disabled').disabled=false,500);
-for(const mode of ['open','closed']){const r=document.querySelector('#'+mode).attachShadow({mode});r.innerHTML='<button id="inside">'+mode+'按钮</button><p>'+mode+'正文</p><p>token=shadow-secret</p>';r.querySelector('button').onclick=()=>document.querySelector('#clicked').textContent=mode;}
+window.roots={};for(const mode of ['open','closed']){const r=document.querySelector('#'+mode).attachShadow({mode});window.roots[mode]=r;r.innerHTML='<button id="inside">'+mode+'按钮</button><p>'+mode+'正文</p><p>token=shadow-secret</p>';r.querySelector('button').onclick=()=>document.querySelector('#clicked').textContent=mode;}
 </script>`;
 const frameHtml = `<!doctype html><meta charset="utf-8"><input aria-label="框架输入"><button onclick="document.querySelector('output').textContent='frame-click'">框架按钮</button><output></output><script>document.querySelector('input').oninput=e=>document.querySelector('output').textContent=e.target.value;</script>`;
 
@@ -50,12 +50,25 @@ const runActuatorReach: BrowserCommand<[], void> = async ctx => {
       const result = await fixture.waitResult(fixture.task("act", tabId, { origin: "https://shop.example.test", steps }));
       assert.equal(result.ok, true, JSON.stringify(result)); return result;
     };
-    await act([{ id: "late", action: "click", locator: { css: "#late" } }, { id: "enabled", action: "click", locator: { css: "#disabled" } }]);
+    await page.evaluate(() => {
+      document.querySelector("#late")?.remove();
+      setTimeout(() => { const b = document.createElement("button"); b.id = "late"; b.textContent = "稍后出现"; b.onclick = () => document.querySelector("#clicked")!.textContent = "late"; document.body.append(b); }, 1000);
+    });
+    await act([{ id: "late", action: "click", locator: { css: "#late" } }]);
     assert.equal(await page.locator("#clicked").textContent(), "late");
+    await page.evaluate(() => { const button = document.querySelector<HTMLButtonElement>("#disabled")!; button.disabled = true; setTimeout(() => button.disabled = false, 500); });
+    await act([{ id: "enabled", action: "click", locator: { css: "#disabled" } }]);
+    assert.equal(await page.locator("#clicked").textContent(), "enabled");
     for (const mode of ["open", "closed"]) {
       await act([{ id: mode, action: "click", locator: { css: `#${mode} >>> #inside` } }]);
       assert.equal(await page.locator("#clicked").textContent(), mode);
     }
+    const closedPoint = await page.evaluate(() => {
+      const root = (window as unknown as { roots: { closed: ShadowRoot } }).roots.closed;
+      const box = root.querySelector("button")!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    });
+    await act([{ id: "closed-point", action: "click", point: closedPoint }]);
+    assert.equal(await page.locator("#clicked").textContent(), "closed");
     const ambiguous = await fixture.waitResult(fixture.task("act", tabId, { origin: "https://shop.example.test", steps: [{ id: "many", action: "fill", locator: { name: "框架输入" }, value: "wrong" }] }));
     assert.equal(ambiguous.result?.reason, "ambiguous");
     assert.equal((ambiguous.result?.candidates as { frame: string }[]).length, 2);
@@ -91,9 +104,14 @@ const runActuatorReach: BrowserCommand<[], void> = async ctx => {
     assert.match(String(read.result?.text), /open正文/); assert.match(String(read.result?.text), /closed正文/);
     assert.match(String(read.result?.text), /\[iframe <https:\/\/frame.example.test>\]/);
     assert.match(String(read.result?.text), /cross/); assert.doesNotMatch(JSON.stringify(read), /shadow-secret/);
+    const screenshot = await fixture.waitResult(fixture.task("read", tabId, { origin: "https://shop.example.test", screenshot: true, limit: 2 }));
+    assert.equal(screenshot.ok, true, JSON.stringify(screenshot));
+    assert.equal(typeof screenshot.result?.screenshot, "string");
+    const viewport = screenshot.result!.viewport as { width: number; height: number; devicePixelRatio: number };
+    assert.ok(viewport.width > 0 && viewport.height > 0 && viewport.devicePixelRatio > 0);
     let start = 0; let combined = "";
     do {
-      const result = await fixture.waitResult(fixture.task("read", tabId, { origin: "https://shop.example.test", start, limit: 13 }));
+      const result = await fixture.waitResult(fixture.task("read", tabId, { origin: "https://shop.example.test", start, limit: 117 }));
       assert.equal(result.ok, true, JSON.stringify(result)); combined += result.result?.text;
       start = result.result?.nextStart as number;
     } while (start !== undefined);
