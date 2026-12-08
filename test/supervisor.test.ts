@@ -469,6 +469,29 @@ describe("长任务跟进", () => {
     expect(all(app.db, "select id from runs where kind='supervise' and status='queued'")).toHaveLength(1);
   });
 
+  it("工作早已结束时，后端会话清理写到旧运行上的状态行不算进展，不叫醒跟进", async () => {
+    const { app, task } = await setup();
+    const ctx = turn(app, task);
+    const child = createRun(app, { kind: "code", title: "编辑说明", parentId: ctx.run.id });
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
+    run(app.db, "update runs set status='done', finished_at=? where id=?", ago(120), child.id);
+    run(app.db, "update runs set status='done' where id=?", ctx.run.id);
+    patchSupervisorState(app, task.id, { lastWake: ago(45), reportedAt: ago(44) });
+    const queued = () => all(app.db, "select id from runs where kind='supervise' and status='queued'");
+    // A cleanup that keeps failing writes its retry line on the finished run every pass.
+    for (let i = 0; i < 3; i++) {
+      addRunEvent(app, child.id, "status", { text: "后端子会话清理失败，稍后重试：创建时使用的后端配置已变更或移除，等待原配置恢复后重试" });
+      await checkSupervisorTimer(app, task.id, "check");
+    }
+    addRunEvent(app, child.id, "status", { text: "已清理后端会话 s-1（traex，恢复待清理会话）" });
+    await checkSupervisorTimer(app, task.id, "check");
+    expect(queued()).toHaveLength(0);
+    // The work really stopping after the last report still wakes it.
+    run(app.db, "update runs set finished_at=? where id=?", ago(10), child.id);
+    await checkSupervisorTimer(app, task.id, "check");
+    expect(queued()).toHaveLength(1);
+  });
+
   it("工作者的问题先留给助手，必须由本人决定的合成一张卡，答复写回原问题", async () => {
     const { app, task } = await setup();
     run(app.db, "update long_tasks set status='active' where id=?", task.id);

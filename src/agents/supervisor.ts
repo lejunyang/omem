@@ -125,7 +125,7 @@ const workers = `with recursive task as (select id,source_kind,source_id,status,
   union select child.id from related cross join runs child indexed by runs_parent on child.parent_id=related.id
   union select r.id from related cross join runs r indexed by runs_continue_from on json_extract(r.input,'$.continueFrom')=+related.id
 ), workers as (
-  select r.id,r.status,r.kind,coalesce(json_extract(r.input,'$.continueFrom'),json_extract(r.input,'$.retryOf')) root,
+  select r.id,r.status,r.kind,r.finished_at,coalesce(json_extract(r.input,'$.continueFrom'),json_extract(r.input,'$.retryOf')) root,
     (r.kind='code' and json_extract(r.input,'$.branches') is null
      or r.kind='agent' and (json_extract(r.input,'$.longTaskId') is not null
        or json_extract(r.input,'$.agentWorkId') in (select source_id from task where source_kind='agentWork'))) charged
@@ -177,7 +177,9 @@ export function supervisorUsage(app: App, task: LongTask) {
 }
 
 /**
- * `lastProgress`: the work moved (run events, tasks, checkpoints, the study's trials and findings). `lastChange` adds
+ * `lastProgress`: the work moved (run events, tasks, checkpoints, the study's trials and findings). A finished run
+ * counts until it finished: the backend-session cleanup keeps writing status lines on it for days (and every retry
+ * of a failed cleanup writes more), which is not work and must not wake an idle follow-up. `lastChange` adds
  * the study flow's own bookkeeping, which also moves while nothing is done, so only an active task is woken for it.
  */
 export function supervisorFacts(app: App, task: LongTask) {
@@ -196,7 +198,8 @@ export function supervisorFacts(app: App, task: LongTask) {
       (select count(*) from asks where status='pending' and json_extract(context,'$.supervisorTaskId')=?) pendingQuestions,
       count(*) total, count(case when done then 1 end) done,
       count(case when open then 1 end) openItems,
-      max(coalesce(max(updated_at),''),coalesce((select max((select at from run_events e where e.run_id=w.id order by seq desc limit 1)) from workers w),''),
+      max(coalesce(max(updated_at),''),coalesce((select max(case when w.status in ('running','queued') or w.finished_at is null
+          then (select at from run_events e where e.run_id=w.id order by seq desc limit 1) else w.finished_at end) from workers w),''),
         coalesce((select max(created_at) from code_checkpoints where work_id in (select id from workers)),''),
         coalesce((select max(updated_at) from study_findings indexed by study_findings_item where item_id in (select source_id from task where source_kind='study')),''),
         coalesce((select max(updated_at) from study_trials indexed by study_trials_item where item_id in (select source_id from task where source_kind='study')),'')) lastProgress,
