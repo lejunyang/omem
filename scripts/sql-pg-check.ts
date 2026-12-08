@@ -1,6 +1,8 @@
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { randomBytes } from "node:crypto";
+import { createServer, type AddressInfo } from "node:net";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { openDb } from "../src/core/db.ts";
@@ -18,7 +20,9 @@ export function findPostgres(env: NodeJS.ProcessEnv = process.env): PgTools | un
   const tools = Object.fromEntries(["initdb", "pg_ctl", "psql"].map(name => [name, dirs.map(dir => join(dir, name + suffix)).find(existsSync)]));
   return tools.initdb && tools.pg_ctl && tools.psql ? tools as unknown as PgTools : undefined;
 }
-export interface PgInstance { dir: string; pid: number; useSchema: (name: string) => string; psql: (sql: string, strict?: boolean) => Promise<{ stdout: string; stderr: string }>; prepare: (sql: Array<{ id: number; sql: string }>) => Promise<Map<number, PgError>> }
+/** How a client reaches the owned cluster: a private Unix socket directory on POSIX, loopback TCP with a random password on Windows. */
+export interface PgConnection { host: string; port?: number; user: string; password?: string; database: string }
+export interface PgInstance { dir: string; pid: number; connection: PgConnection; useSchema: (name: string) => string; psql: (sql: string, strict?: boolean) => Promise<{ stdout: string; stderr: string }>; prepare: (sql: Array<{ id: number; sql: string }>) => Promise<Map<number, PgError>> }
 export interface PgError { code: string; message: string }
 export function splitStatements(sql: string): string[] {
   const result: string[] = []; let start = 0;
@@ -29,16 +33,49 @@ export function splitStatements(sql: string): string[] {
   const tail = sql.slice(start); if (tokenize(tail).tokens.some(isCode)) result.push(tail);
   return result;
 }
-/** Owns a new cluster and private socket, never connects to an existing server. */
+const CLUSTER_SETTINGS = ["fsync = off", "synchronous_commit = off", "full_page_writes = off", "shared_buffers = '8MB'", "max_connections = 5", "max_locks_per_transaction = 2048", "work_mem = '1MB'", "max_wal_size = '64MB'", "min_wal_size = '32MB'"];
+/** Asks the OS for a currently unused loopback port; the start loop retries if another process takes it first. */
+async function freeLoopbackPort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((done, fail) => { server.once("error", fail); server.listen(0, "127.0.0.1", done); });
+  const { port } = server.address() as AddressInfo;
+  await new Promise<void>(done => server.close(() => done()));
+  return port;
+}
+/**
+ * Windows has no catchable SIGTERM: a hard-killed parent would leave postgres.exe running.
+ * This detached watcher stops the cluster and removes its directory once the owning process is gone;
+ * a normal cleanup kills it first, and it also exits on its own when the directory disappears.
+ */
+const WATCHDOG = `const {existsSync,rmSync}=require("node:fs"),{execFileSync}=require("node:child_process");
+const [parent,pgCtl,data,dir]=process.argv.slice(1);
+const alive=()=>{try{process.kill(Number(parent),0);return true;}catch(e){return e.code==="EPERM";}};
+const timer=setInterval(()=>{
+  if(!existsSync(dir)){clearInterval(timer);return;}
+  if(alive())return;
+  clearInterval(timer);
+  try{if(existsSync(data+"/postmaster.pid"))execFileSync(pgCtl,["-D",data,"-m","immediate","-w","-t","15","stop"],{stdio:"ignore",timeout:20000,windowsHide:true});}catch{}
+  try{rmSync(dir,{recursive:true,force:true,maxRetries:20,retryDelay:100});}catch{}
+},250);`;
+/** Restarts an owned cluster (keeps its port and settings). On Windows postgres.exe would inherit piped stdio and keep execFileSync waiting. */
+export function restartPostgres(tools: PgTools, pg: Pick<PgInstance, "dir">) {
+  execFileSync(tools.pg_ctl, ["-D", join(pg.dir, "data"), "-l", join(pg.dir, "server.log"), "-m", "fast", "-w", "restart"], { stdio: process.platform === "win32" ? "ignore" : "pipe", timeout: 30000, windowsHide: true });
+}
+/** Owns a new cluster and private endpoint, never connects to an existing server. */
 export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance) => Promise<T>): Promise<T> {
-  if (process.platform === "win32") throw new Error("临时检查使用 Unix socket；Windows 跳过此实验");
+  const windows = process.platform === "win32";
   const dir = mkdtempSync(join(tmpdir(), "omem-pg-")), data = join(dir, "data"), socket = dir;
+  // Windows: loopback TCP only, scram with a random password; it is passed to psql in the environment, never argv.
+  const password = windows ? randomBytes(24).toString("hex") : undefined;
+  let port: number | undefined, watchdog: ChildProcess | undefined;
   const children = new Set<ChildProcess>(); let cleaned = false;
   const pgEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("PG")));
   const cleanup = () => {
     if (cleaned) return;
-    if (existsSync(join(data, "postmaster.pid"))) execFileSync(tools.pg_ctl, ["-D", data, "-m", "immediate", "-w", "-t", "15", "stop"], { stdio: "pipe", timeout: 20000 });
-    rmSync(dir, { recursive: true, force: true }); cleaned = true;
+    watchdog?.kill();
+    if (existsSync(join(data, "postmaster.pid"))) execFileSync(tools.pg_ctl, ["-D", data, "-m", "immediate", "-w", "-t", "15", "stop"], { stdio: "pipe", timeout: 20000, windowsHide: true });
+    // Windows releases the data files a moment after the server exits.
+    rmSync(dir, { recursive: true, force: true, maxRetries: windows ? 20 : 0, retryDelay: 100 }); cleaned = true;
   };
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   const handlers = signals.map((signal, n) => {
@@ -46,20 +83,48 @@ export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance)
     process.on(signal, handler); return handler;
   });
   try {
-    execFileSync(tools.initdb, ["-D", data, "--no-locale", "--encoding=UTF8", "--auth=trust", "-U", "postgres"], { stdio: "pipe", timeout: 30000 });
-    writeFileSync(join(data, "postgresql.auto.conf"), ["listen_addresses = ''", `unix_socket_directories = '${socket.replaceAll("'", "''")}'`, "unix_socket_permissions = 0700", "fsync = off", "synchronous_commit = off", "full_page_writes = off", "shared_buffers = '8MB'", "max_connections = 5", "max_locks_per_transaction = 2048", "work_mem = '1MB'", "max_wal_size = '64MB'", "min_wal_size = '32MB'"].join("\n") + "\n");
-    execFileSync(tools.pg_ctl, ["-D", data, "-l", join(dir, "server.log"), "-w", "-t", "15", "start"], { stdio: "pipe", timeout: 20000 });
+    if (windows) {
+      const passwordFile = join(dir, "password");
+      writeFileSync(passwordFile, password + "\n", { mode: 0o600 });
+      try { execFileSync(tools.initdb, ["-D", data, "--no-locale", "--encoding=UTF8", "--auth=scram-sha-256", `--pwfile=${passwordFile}`, "-U", "postgres"], { stdio: "pipe", timeout: 60000, windowsHide: true }); }
+      finally { rmSync(passwordFile, { force: true }); }
+      writeFileSync(join(data, "pg_hba.conf"), "host all all 127.0.0.1/32 scram-sha-256\nhost all all ::1/128 scram-sha-256\n");
+      const log = join(dir, "server.log");
+      for (let attempt = 1; ; attempt++) {
+        port = await freeLoopbackPort();
+        writeFileSync(join(data, "postgresql.auto.conf"), ["listen_addresses = '127.0.0.1'", `port = ${port}`, "unix_socket_directories = ''", ...CLUSTER_SETTINGS].join("\n") + "\n");
+        const before = existsSync(log) ? readFileSync(log, "utf8").length : 0;
+        try {
+          // stdio ignore: postgres.exe would otherwise inherit the pipes and keep execFileSync waiting.
+          execFileSync(tools.pg_ctl, ["-D", data, "-l", log, "-w", "-t", "30", "start"], { stdio: "ignore", timeout: 40000, windowsHide: true });
+          break;
+        } catch (error) {
+          const text = existsSync(log) ? readFileSync(log, "utf8").slice(before) : "";
+          if (attempt >= 5 || !/could not bind|could not create any TCP\/IP sockets|address already in use/i.test(text)) throw new Error(`pg_ctl start 失败：${String(error)}\n${text}`);
+        }
+      }
+      watchdog = spawn(process.execPath, ["-e", WATCHDOG, String(process.pid), tools.pg_ctl, data, dir], { detached: true, stdio: "ignore", windowsHide: true, env: pgEnv });
+      watchdog.unref();
+    } else {
+      execFileSync(tools.initdb, ["-D", data, "--no-locale", "--encoding=UTF8", "--auth=trust", "-U", "postgres"], { stdio: "pipe", timeout: 30000 });
+      writeFileSync(join(data, "postgresql.auto.conf"), ["listen_addresses = ''", `unix_socket_directories = '${socket.replaceAll("'", "''")}'`, "unix_socket_permissions = 0700", ...CLUSTER_SETTINGS].join("\n") + "\n");
+      execFileSync(tools.pg_ctl, ["-D", data, "-l", join(dir, "server.log"), "-w", "-t", "15", "start"], { stdio: "pipe", timeout: 20000 });
+    }
     const pid = Number(readFileSync(join(data, "postmaster.pid"), "utf8").split("\n")[0]);
+    const connection: PgConnection = windows ? { host: "127.0.0.1", port, user: "postgres", password, database: "postgres" } : { host: socket, user: "postgres", database: "postgres" };
+    const endpoint = windows ? { PGHOST: "127.0.0.1", PGPORT: String(port), PGPASSWORD: password! } : {};
     let batch = 0, namespace = "public";
     const useSchema = (name: string) => { if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new Error("检查 schema 名字无效"); const previous = namespace; namespace = name; return previous; };
+    // psql writes text-mode output on Windows (\n becomes \r\n); undoing that on the whole output is exact.
+    const unixLines = (text: string) => windows ? text.replaceAll("\r\n", "\n") : text;
     const psql = (sql: string, strict = false): Promise<{ stdout: string; stderr: string }> => new Promise((resolveResult, reject) => {
       const file = join(dir, `batch-${batch++}.sql`); writeFileSync(file, sql);
-      const child = spawn(tools.psql, ["-X", "--no-password", "-h", socket, "-U", "postgres", "-d", "postgres", "-q", "-A", "-t", "-v", `ON_ERROR_STOP=${strict ? 1 : 0}`, "-f", file], { env: { ...pgEnv, PGCLIENTENCODING: "UTF8", PSQL_PAGER: "", PGOPTIONS: `-c search_path=${namespace}` }, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(tools.psql, ["-X", "--no-password", ...(windows ? [] : ["-h", socket]), "-U", "postgres", "-d", "postgres", "-q", "-A", "-t", "-v", `ON_ERROR_STOP=${strict ? 1 : 0}`, "-f", file], { env: { ...pgEnv, ...endpoint, PGCLIENTENCODING: "UTF8", PSQL_PAGER: "", PGOPTIONS: `-c search_path=${namespace}` }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
       children.add(child); let stdout = "", stderr = "";
       child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
       child.stdout.on("data", data => { stdout += data; }); child.stderr.on("data", data => { stderr += data; });
       child.on("error", reject);
-      child.on("close", code => { children.delete(child); if (code) reject(new Error(`psql 退出 ${code}：${stderr}`)); else resolveResult({ stdout, stderr }); });
+      child.on("close", code => { children.delete(child); stdout = unixLines(stdout); stderr = unixLines(stderr); if (code) reject(new Error(`psql 退出 ${code}：${stderr}`)); else resolveResult({ stdout, stderr }); });
     });
     const prepare: PgInstance["prepare"] = async statements => {
       let script = "\\set VERBOSITY verbose\n", line = 2;
@@ -83,7 +148,7 @@ export async function withPostgres<T>(tools: PgTools, callback: (pg: PgInstance)
       if ((output.stderr.match(/ERROR:/g) ?? []).length !== records.length) throw new Error(`未识别的 PostgreSQL 报错：${output.stderr}`);
       return errors;
     };
-    return await callback({ dir, pid, psql, prepare, useSchema });
+    return await callback({ dir, pid, connection, psql, prepare, useSchema });
   } finally {
     for (const child of children) child.kill("SIGTERM");
     try { cleanup(); } finally { signals.forEach((signal, n) => process.off(signal, handlers[n])); }
@@ -341,7 +406,6 @@ export async function fullCheck(tools: PgTools, root: string, jsonbExperiment = 
 async function main(args: string[]) {
   const tools = findPostgres();
   if (!tools) { console.error("没找到 PostgreSQL：需要 PATH 上的 initdb / pg_ctl / psql，或设置 OMEM_PG_BIN"); process.exitCode = PG_NOT_FOUND; return; }
-  if (process.platform === "win32") { console.error("临时 PostgreSQL 检查要求 Unix socket；Windows 不运行此实验"); process.exitCode = PG_NOT_FOUND; return; }
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const recordAt = args.indexOf("--record");
   if (recordAt >= 0 && !args[recordAt + 1]) throw new Error("--record 需要录制文件路径");

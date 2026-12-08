@@ -7,7 +7,6 @@ import { PostgresTextIndex } from "../src/search/postgres-text-index.ts";
 
 export function textPostgresSkipReason(): string | undefined {
   if (!findPostgres()) return "PATH 没找到 initdb/pg_ctl/psql";
-  if (process.platform === "win32") return "临时实例使用 Unix socket，Windows 跳过";
   if (process.getuid?.() === 0) return "initdb 不能以 root 运行";
   const dir = process.env.OMEM_SQL_DRIVER_DIR;
   if (!dir || !inspectDriver(dir).ready) return "临时驱动未安装；设置 OMEM_SQL_DRIVER_DIR 指向已安装驱动目录";
@@ -17,7 +16,7 @@ export async function withTextPostgres<T>(fn: (index: PostgresTextIndex, db: Db,
   if (reason) throw new Error(reason);
   return withPostgres(findPostgres()!, async pg => {
     await pg.psql(readFileSync(new URL("../schema/postgres/compat.sql", import.meta.url), "utf8") + "\n" + readFileSync(new URL("../schema/postgres/baseline.sql", import.meta.url), "utf8"), true);
-    const driver = new PostgresDriver({ dir: process.env.OMEM_SQL_DRIVER_DIR!, connection: { host: pg.dir, user: "postgres", database: "postgres", statement_timeout: 20000 }, deadlineMillis: 30000 });
+    const driver = new PostgresDriver({ dir: process.env.OMEM_SQL_DRIVER_DIR!, connection: { ...pg.connection, statement_timeout: 20000 }, deadlineMillis: 30000 });
     try {
       const db = sqlDriverDb(driver), index = new PostgresTextIndex(db);
       for (const kind of ["chunk", "page", "memory", "requirement"] as const) index.create(kind);

@@ -78,7 +78,8 @@ export function nativeArtifacts(dir: string): string[] {
 /** Stage separately so a failed upgrade preserves the installed version. No package scripts run. */
 export function installDriver(dir: string, options: { osdk?: boolean; run?: Executor; manifest?: DriverManifest } = {}) {
   const manifest = options.manifest ?? postgresManifest;
-  mkdirSync(dirname(dir), { recursive: true });
+  // A Windows drive root (such as D:\) already exists, and mkdir on it fails with EPERM on Windows even when recursive.
+  if (!existsSync(dirname(dir))) mkdirSync(dirname(dir), { recursive: true });
   const stage = mkdtempSync(join(dirname(dir), ".postgres-install-"));
   try {
     writeFileSync(join(stage, "package.json"), manifest.manifest);

@@ -17,7 +17,7 @@ it('递归种子分组且两种边走有索引的关联查询，预算放在物�
 });
 
 const tools = findPostgres();
-describe.skipIf(!tools || process.platform === 'win32' || process.getuid?.() === 0)('第五轮真实 PG 兼容复验', () => {
+describe.skipIf(!tools || process.getuid?.() === 0)('第五轮真实 PG 兼容复验', () => {
   it('递归环、重复边、多种种子和节点预算与 SQLite 同结果', async () => {
     const db = openSqliteFile(':memory:');
     try {
