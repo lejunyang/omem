@@ -31,6 +31,8 @@ const { status: omemStatus } = props.omem;
 const mode = computed(() => bridgeMode(state.value, omemStatus.value.state === "ok"));
 const tasks = computed(() => (state.value?.tasks ?? []) as BridgeTaskView[]);
 const logins = computed(() => tasks.value.filter((task) => task.phase === "login"));
+// 要打开名单外站点、等你决定的任务（后台 phase site）：只这一次 / 加进名单 / 不允许
+const siteAsks = computed(() => tasks.value.filter((task) => task.phase === "site" && task.site));
 const pending = computed(() => (state.value?.pending ?? []) as BridgePendingView[]);
 const busy = reactive<Record<string, boolean>>({});
 const notice = ref("");
@@ -88,6 +90,11 @@ function control(task: BridgeTaskView, action: "pause" | "resume" | "stop"): voi
   void run(task.taskId, () => bridge.run({ type: "omem-bridge:control", taskId: task.taskId, action }));
 }
 
+function answerSite(task: BridgeTaskView, choice: "once" | "always" | "deny"): void {
+  if (!task.site) return;
+  void run(`site-${task.taskId}`, () => bridge.run({ type: "omem-bridge:site", taskId: task.taskId, host: task.site!.host, choice }));
+}
+
 function answer(item: BridgePendingView, approved: boolean, choice?: 0 | 1): void {
   void run(item.askId, () => bridge.run({ type: "omem-bridge:answer", askId: item.askId, approved, ...(approved && choice !== undefined ? { choice } : {}) }));
 }
@@ -133,6 +140,18 @@ function openAdmin(): void {
             <UiButton size="sm" :disabled="busy[task.taskId]" data-testid="act-login-stop" @click="control(task, 'stop')">停下</UiButton>
             <span class="ui-grow" />
             <UiButton v-if="task.tabId !== undefined" size="sm" variant="ghost" @click="show(task)">看这个标签页</UiButton>
+          </div>
+        </section>
+
+        <!-- 等你决定：助手要打开名单外的站点（点了去别的站点的链接、或要它去那里做事） -->
+        <section v-for="task in siteAsks" :key="`site-${task.taskId}`" class="act-login act-site" data-testid="act-site" :data-host="task.site!.host" role="alert">
+          <h2><UiIcon name="globe" size="sm" />助手要打开名单外的站点</h2>
+          <p><code class="act-site-host">{{ task.site!.host }}</code> 不在「允许助手使用的站点」里。允许以后，助手可以在这个站点上读页面、替你点和填，用你在这台浏览器里的登录；写请求照常按规则判定。</p>
+          <p class="act-site-url" :title="task.site!.url">{{ task.site!.url }}</p>
+          <div class="act-login-acts">
+            <UiButton size="sm" variant="primary" :busy="busy[`site-${task.taskId}`]" data-testid="act-site-once" @click="answerSite(task, 'once')">只这一次</UiButton>
+            <UiButton size="sm" :disabled="busy[`site-${task.taskId}`]" data-testid="act-site-always" @click="answerSite(task, 'always')">加进名单</UiButton>
+            <UiButton size="sm" variant="ghost" :disabled="busy[`site-${task.taskId}`]" data-testid="act-site-deny" @click="answerSite(task, 'deny')">不允许</UiButton>
           </div>
         </section>
 
@@ -191,6 +210,22 @@ function openAdmin(): void {
 .act-login p {
   color: var(--ink-2);
   font-size: 12.5px;
+}
+.act-site-host {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.act-login p.act-site-url {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .act-login-acts {
   display: flex;

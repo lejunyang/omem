@@ -428,3 +428,27 @@ pnpm 11 要求任务状态的父目录为真实目录，因此工作区根 `node
 浏览器首次缺少项目指定的 Chromium，使用项目的 `test:e2e:install-browser` 下载后验证，未装系统依赖。开发中的测试失败已修复：测试按钮误用了 document.write 名字、空页导航检查过早、扩展页面作为标签页时被拒绝、假 poll 未处理断开、Mock 测试的路径占位符写法。一次检查与 e2e 构建同时操作 dist 导致注入文件暂缺，改为串行构建后通过。
 
 首次全套 e2e 为 22 文件通过、1 文件失败：CDP 模式移除共用页面钩子后，既有 Mock 采样收不到正文。保留原有采集钩子、保持助手任务入口拒绝 CDP 后，先定向重跑 `mock-sets.e2e.test.ts bridge.e2e.test.ts bridge-real.e2e.test.ts`（3 文件 4 项通过），再跑上述全套（全部通过）。这次失败有明确原因，未归为偶发超时。
+
+## 名单外的子资源、上报和站点提问（2026-12-09）
+
+- **e2e**：`e2e/bridge.e2e.test.ts`（`bridge-extra-scenarios.ts` 的 `offListScenarios`）：
+  - 点击后页面去名单外拉脚本、往名单外 fetch POST、发 beacon：任务照常完成，结果的 `blocked` 有 off-list 和 beacon 两条，假服务没收到这两笔写。
+  - navigate 到名单外：任务进 site 阶段，`state.site.host` 是带端口的主机；回答 once 后接着填表，名单不变。
+  - 点了去名单外的链接：网络闸挡下跳转、转成提问；回答 always 后名单多一项，被挡的跳转重开并接着填表。
+  - 回答 deny：任务以 `reason: "site"` 失败。
+- **回放**：`e2e/bridge-replay.e2e.test.ts` 的 site 场景改成先等 site 阶段、错的主机回答被拒、再 deny；宿主归一化仍为 page_error。
+- **单元**：`bridge-network-guard.test.ts`（规则形状）、`task-sites.test.ts`、`bridge-gate.test.ts`（off-list 写 / beacon / ping 只记录，main_frame 转提问，`sitesChanged` 重装和重开，名单内被挡仍停）、`bridge-client.test.ts`（名单只增不停任务、缩小仍停、answerSite）、`bridge-view.test.ts`、`actuator-replay.test.ts`。
+- **截图**：`scripts/shots-act.mjs` 加 `side-act-{320,400}-site`，浅色深色溢出检查通过。
+- **没验的**：真实站点上第三方脚本很多的页面；跨域 iframe 里的名单外写（DNR 兜底挡住，记录类型为 sub_frame 内的请求类型）。
+
+## 页面发起的上传（2026-12-09）
+
+- **e2e**：`e2e/bridge-xhr.e2e.test.ts` 的 upload：XHR 用 FormData 带一个文件（补发的 upload 事件依次是 loadstart、progress、load、loadend，progress 的 loaded 等于 total）、fetch FormData、带文件的原生表单 `requestSubmit`，三种都经判定后发出，服务端收到文件内容，判定拿到的正文只有“[文件 a.txt · 5 字节 · text/plain]”且 `bodyTruncated`。“XHR 无法保留的语义”用例去掉了 upload。
+- **单元**：`upload-summary.test.ts`（摘要、`gateBody`、总量估算）、`upload-source.test.ts`（地址只认 `/api/browser/bridge/files/`、令牌、大小核对、取过 / 过期）；omem `test/browser-files.test.ts`（一次性、绑定浏览器、过期、上限、路由鉴权）。
+- **没验的**：执行器的上传步骤（另一批）接上之后的整条链路；大文件（接近 20 MB）经 poll 外的下载在真实网络上的耗时。
+
+## CDP 开着时的助手任务（2026-12-09）
+
+- **e2e**：`e2e/bridge.e2e.test.ts`：CDP 开着点 `#allow`，判定记录里 `/write/allow` 只有一条、站点只收到一次；点了发 beacon 的按钮，判定记录里有 `/write/beacon-cdp`、站点收到、`blocked` 为空；同时换令牌和开 CDP 后 read 任务成功。`bridge-delayed-write` 的 cdp 场景（审批后、透传前开 CDP）照旧停下且没有写入。Mock（`mock-*`、`panel-mock`）和模拟器 e2e 在改了 Fetch 拦截的恢复逻辑后照过。
+- **单元**：`bridge-gate.test.ts` 的网络层（无任务放行、钩子批准过的放一次、beacon 判定、名单外拦下记 blocked、被拒让任务停、`networkLost`、结束时 unwatch）。
+- **没验的**：真机上在调试提示条点“取消”；DevTools 开着时和扩展同时连同一个标签页；跨进程 iframe（OOPIF）里的写只在模拟器开着时有子 session，平时不经网络层（仍有页面钩子）。
