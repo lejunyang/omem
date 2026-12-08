@@ -13,7 +13,14 @@ import type { TextRanking } from "./postgres-text-ranking.ts";
 import type { TextIndexBackend, TextKind, TextRecord, TextQuery, TextMatch, TextOwner } from "./text-index.ts";
 const kinds = ["chunk","page","memory","requirement"] as const;
 const tables = { ts_rank: postgresTextTables, bm25: bm25Tables, pg_textsearch: pgTextsearchTables };
-/** Independent PostgreSQL coordinator. Nothing in textIndex(app) selects it yet. */
+const switches = new WeakMap<App, PostgresTextSwitch>();
+/** The service's coordinator on its own database (textIndex(app) and the start-up selection share it). */
+export function postgresTextSwitch(app: App): PostgresTextSwitch {
+  let index = switches.get(app);
+  if (!index) switches.set(app, index = new PostgresTextSwitch(app, app.db));
+  return index;
+}
+/** PostgreSQL coordinator of the three rankings; textIndex(app) uses it when the database is PostgreSQL. */
 export class PostgresTextSwitch implements TextIndexBackend {
   readonly db: Db;
   readonly app: App;

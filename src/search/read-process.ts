@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import type { SQLInputValue } from "node:sqlite";
 import type { App } from "../core/app.ts";
+import { dbBackend } from "../core/db.ts";
+import { databaseTarget } from "../core/database.ts";
 import type { Origins } from "../core/message-origins.ts";
 import type { Config } from "../core/config.ts";
 import { vectorChanges, type VectorChange } from "./vectors.ts";
@@ -34,6 +36,7 @@ export class ReadProcess {
   private active: { id: number; reject: (e: Error) => void } | null = null;
   private unlisten: (() => void) | null = null;
   stats = { spaces: 0, vectors: 0, bytes: 0 };
+  /** The SQLite file, or a JSON DatabaseTarget for PostgreSQL (the process opens its own connection). */
   readonly path: string;
   /** Idle time before the process exits, and whether a timed-out request kills it. */
   private idleMs: number;
@@ -138,7 +141,8 @@ export function readProcess(app: App, lane: Lane = "sql") {
   }
   let reader = lanes.get(lane);
   if (!reader) {
-    lanes.set(lane, reader = new ReadProcess(join(app.home, "omem.db"), lane === "vector" ? { idleMs: 30 * 60_000, killOnTimeout: false } : {}));
+    const target = dbBackend(app.db) === "postgres" ? JSON.stringify(databaseTarget(app)) : join(app.home, "omem.db");
+    lanes.set(lane, reader = new ReadProcess(target, lane === "vector" ? { idleMs: 30 * 60_000, killOnTimeout: false } : {}));
   }
   return reader;
 }

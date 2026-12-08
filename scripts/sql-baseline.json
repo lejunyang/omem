@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 672,
+      "count": 677,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -198,7 +198,7 @@
         "src/core/incidents.ts": 1,
         "src/core/mesh-write.ts": 1,
         "src/core/notify.ts": 6,
-        "src/core/peer-exec.ts": 2,
+        "src/core/peer-exec.ts": 3,
         "src/core/pull-data.ts": 18,
         "src/core/pull-snapshot.ts": 8,
         "src/core/pull.ts": 23,
@@ -206,7 +206,7 @@
         "src/core/shares.ts": 1,
         "src/core/space-candidates.ts": 1,
         "src/core/spaces.ts": 4,
-        "src/core/sql-driver/index.ts": 4,
+        "src/core/sql-driver/index.ts": 7,
         "src/core/sql-driver/setup.ts": 2,
         "src/core/sqlite-file.ts": 1,
         "src/core/storage-scan.ts": 3,
@@ -275,8 +275,7 @@
         "src/rules/store.ts": 1,
         "src/search/ask-vectors.ts": 2,
         "src/search/asks-backfill.ts": 2,
-        "src/search/browser-context-query.ts": 1,
-        "src/search/browser-context-worker.ts": 1,
+        "src/search/browser-context-query.ts": 3,
         "src/search/embedding-index.ts": 7,
         "src/search/embeddings.ts": 4,
         "src/search/postgres-bm25-text-index.ts": 13,
@@ -393,7 +392,7 @@
         "src/agents/conversation-review.ts": 2,
         "src/agents/credential-access.ts": 1,
         "src/agents/credential-confirm.ts": 2,
-        "src/agents/credential-wait.ts": 3,
+        "src/agents/credential-wait.ts": 2,
         "src/agents/credentials.ts": 1,
         "src/agents/digest.ts": 1,
         "src/agents/drift.ts": 1,
@@ -432,7 +431,7 @@
         "src/agents/run-scope.ts": 1,
         "src/agents/run-writes.ts": 1,
         "src/agents/runner.ts": 2,
-        "src/agents/runs.ts": 17,
+        "src/agents/runs.ts": 18,
         "src/agents/sandbox-data.ts": 1,
         "src/agents/say.ts": 1,
         "src/agents/session-cleanup.ts": 5,
@@ -611,7 +610,7 @@
       }
     },
     "json_each": {
-      "count": 298,
+      "count": 299,
       "files": {
         "src/agents/agent-work.ts": 1,
         "src/agents/artifacts.ts": 1,
@@ -720,7 +719,7 @@
         "src/rules/store.ts": 1,
         "src/search/ask-vectors.ts": 4,
         "src/search/asks-backfill.ts": 3,
-        "src/search/browser-context-query.ts": 1,
+        "src/search/browser-context-query.ts": 2,
         "src/search/search-log.ts": 1,
         "src/search/search.ts": 7,
         "src/search/sqlite-text-index.ts": 2,
@@ -775,15 +774,14 @@
       }
     },
     "json_object": {
-      "count": 7,
+      "count": 6,
       "files": {
         "src/agents/long-tasks.ts": 1,
         "src/agents/runs.ts": 1,
         "src/core/db.ts": 1,
         "src/core/notify.ts": 1,
         "src/items/work.ts": 1,
-        "src/search/asks-backfill.ts": 1,
-        "src/search/browser-context-query.ts": 1
+        "src/search/asks-backfill.ts": 1
       }
     },
     "json_array": {
@@ -1189,12 +1187,11 @@
       }
     },
     "on conflict": {
-      "count": 245,
+      "count": 244,
       "files": {
         "src/agents/accounts.ts": 2,
         "src/agents/approval-ladder.ts": 2,
         "src/agents/capacity.ts": 3,
-        "src/agents/cloud-probe.ts": 1,
         "src/agents/cloud-tools.ts": 3,
         "src/agents/code-stops.ts": 1,
         "src/agents/credential-access.ts": 1,
