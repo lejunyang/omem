@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：浏览器工具说明补齐等待、文件选择框续传与框架候选
+
+`skills/omem/references/browser.md` 的动作表后补齐三条使用约定：
+
+- **等待定位**：missing / disabled 在默认 15 秒或 timeoutMs 指定时限内每约 200 毫秒重找，歧义立即交候选。
+- **文件选择框**：fileChooser 返回后用无 locator / point 的 upload 向本任务最近的选择框交 files。
+- **框架候选**：子框架候选的 frame 为遮盖后的地址，主框架省略。
+
+从该说明页的动作表读起。行为实现分别在 `chrome/src/background/actuator-service.ts` 的 runSteps 和 `chrome/src/background/actuator-page.ts`，状态与验收对应条目已同步。
+
 ## 2026-12-09：浏览器步骤 JSON Schema 同步新动作和字段
 
 发布的 `skills/omem/references/browser-steps.schema.json` 从现有 Zod 定义重新生成，补齐 hover、double_click、right_click、scroll、drag、upload，以及 point、to、mode、files。步骤字段与扩展协议一致；定位互斥、拖拽终点和上传文件的约束继续由现有校验入口检查。
