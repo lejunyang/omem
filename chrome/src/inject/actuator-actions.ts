@@ -12,7 +12,10 @@ export function pointTarget(step: ActuatorStep): { element?: Element; reply?: Do
     const point = pointInFrame(step.point!, element.getBoundingClientRect(), {
       width: element.offsetWidth, height: element.offsetHeight, borderLeft: element.clientLeft, borderTop: element.clientTop
     });
-    return { reply: { ok: true, frameTarget: { url: element.src, point, css: candidate(element).css } } };
+    let url = element.src;
+    // 同源框架重定向或内部导航后 src 仍是旧地址；跨域读取被浏览器拒绝时保留 src。
+    try { url = element.contentWindow!.location.href; } catch { /* 跨域框架由后台用真实文档地址核对。 */ }
+    return { reply: { ok: true, frameTarget: { url, point, css: candidate(element).css } } };
   }
   return { element };
 }
