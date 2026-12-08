@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 263,
+  "sqliteVersion": 264,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1520,7 +1520,7 @@
         },
         {
           "file": "src/agents/inbox.ts",
-          "line": 397,
+          "line": 414,
           "static": true
         },
         {
@@ -1981,7 +1981,7 @@
         },
         {
           "file": "src/agents/front-desk.ts",
-          "line": 40,
+          "line": 45,
           "static": true
         },
         {
@@ -2001,7 +2001,7 @@
         },
         {
           "file": "src/agents/runs.ts",
-          "line": 639,
+          "line": 691,
           "static": false
         },
         {
@@ -2037,7 +2037,7 @@
       "references": [
         {
           "file": "src/agents/runs.ts",
-          "line": 534,
+          "line": 583,
           "static": true
         }
       ]
@@ -2321,8 +2321,8 @@
     },
     {
       "file": "src/agents/runs.ts",
-      "line": 639,
-      "sql": "select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)\n       and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null\n         or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?\n         or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))\n       and ${…}\n       and (${…})\n       and (q.kind not in (${…}) or coalesce(q.user_id, 'owner') not in (select value from json_each(?)))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'\n         and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))\n     order by q.created_at limit 100"
+      "line": 691,
+      "sql": "select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)\n       and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null\n         or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?\n         or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))\n       and ${…}\n       and (${…})\n       and (not ${…} or coalesce(q.user_id, 'owner') not in (select value from json_each(?)))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'\n         and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))\n     order by ${…}, q.created_at limit 100"
     },
     {
       "file": "src/core/pull-data.ts",

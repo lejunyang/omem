@@ -18,11 +18,13 @@ import { NetworkUnavailableError, networkProfile, networkReason, withNetworkPoli
 import { recordedAccount } from "./accounts.ts";
 import { accountOf } from "./sandbox.ts";
 import { pruneUnusableSessions } from "./person-sessions.ts";
+import { withKeyedUser } from "../core/ai-keys.ts";
+import { OWNER } from "../core/users.ts";
 import type { CloudTurn } from "./dispatch.ts";
 
 type Pending = {
   backend_key: string; session_id: string; transport: string; profile_id: string | null;
-  fingerprint: string | null; app_id: string | null; cwd: string; run_id: string | null;
+  fingerprint: string | null; command: string | null; app_id: string | null; cwd: string; run_id: string | null;
   user_id: string; owner_pid: number; ready: number; retry_at: string; attempts: number;
 };
 type Key = Pick<Pending, "backend_key" | "session_id">;
@@ -70,8 +72,8 @@ export async function sessionCleanup(app: App, profile: AgentProfile, req: Pick<
   const userId = profile.transport === "doubao-cli" ? "owner" : req.runId ? runUser(app, req.runId) : req.userId ?? "owner";
   const backend = acp || cli ? `${acp ? "acp" : "doubao-cli"}:${hash}${account ? `@acct:${account.userId}` : ""}` : `doubao:${appId ?? ""}${profile.transport === "doubao" && userId !== "owner" ? `@user:${userId}` : ""}`;
   const record = (id: string, ready: number) => {
-    run(app.db, `insert into session_cleanup(backend_key,session_id,transport,profile_id,fingerprint,app_id,cwd,run_id,owner_pid,ready,retry_at,user_id) values(?,?,?,?,?,?,?,?,?,?,?,?)
-      on conflict(backend_key,session_id) do update set run_id = coalesce(excluded.run_id, session_cleanup.run_id), owner_pid = excluded.owner_pid, ready = excluded.ready`, backend, id, profile.transport, profile.id, hash, appId, req.cwd, req.runId ?? null, process.pid, ready, now(), userId);
+    run(app.db, `insert into session_cleanup(backend_key,session_id,transport,profile_id,fingerprint,command,app_id,cwd,run_id,owner_pid,ready,retry_at,user_id) values(?,?,?,?,?,?,?,?,?,?,?,?,?)
+      on conflict(backend_key,session_id) do update set run_id = coalesce(excluded.run_id, session_cleanup.run_id), owner_pid = excluded.owner_pid, ready = excluded.ready`, backend, id, profile.transport, profile.id, hash, acp || cli ? original.command : null, appId, req.cwd, req.runId ?? null, process.pid, ready, now(), userId);
   };
   return {
     created(id, retain = req.persistSession || id === req.resumeSessionId) { record(id, retain ? -1 : 0); },
@@ -122,9 +124,9 @@ async function cleanChildren(app: App, p: Pending, profile: AgentProfile, emit: 
   if (networkReason(app, profile)) return;
   for (const id of await disposableChildren(profile, p.session_id, p.cwd)) {
     // Each helper gets its own durable retry, including when its parent is kept or already archived.
-    run(app.db, `insert into session_cleanup(backend_key,session_id,transport,profile_id,fingerprint,app_id,cwd,run_id,owner_pid,ready,retry_at)
-      values(?,?,?,?,?,?,?,?,?,1,?) on conflict(backend_key,session_id) do nothing`,
-    p.backend_key, id, p.transport, p.profile_id, p.fingerprint, p.app_id, p.cwd, p.run_id, process.pid, now());
+    run(app.db, `insert into session_cleanup(backend_key,session_id,transport,profile_id,fingerprint,command,app_id,cwd,run_id,owner_pid,ready,retry_at)
+      values(?,?,?,?,?,?,?,?,?,?,1,?) on conflict(backend_key,session_id) do nothing`,
+    p.backend_key, id, p.transport, p.profile_id, p.fingerprint, p.command, p.app_id, p.cwd, p.run_id, process.pid, now());
     const child = one<Pending>(app.db, "select * from session_cleanup where backend_key = ? and session_id = ?", p.backend_key, id)!;
     await clean(app, child, emit, false, () => cleanAcp(app, profile, id, existsSync(p.cwd) ? p.cwd : app.home), profile);
   }
@@ -138,8 +140,18 @@ function accountGone(app: App, p: Pending) {
   const profile = allProfiles(app.config).find(a => a.id === p.profile_id);
   return !!profile && !recordedAccount(app, m[1], profile);
 }
+/**
+ * The backend a recorded session is cleaned up with: its configuration as it was, else the same backend,
+ * started as the same program, as it is configured now. The fingerprint also changes with what does not
+ * move a backend's sessions: an extra `-c` the owner adds, a new flag in a later omem. A member's run on
+ * the owner's API key keeps its sessions in a folder of its own (ai-keys.ts withKeyedUser): the same here. Session IDs are unique, so a backend whose store did move answers that it has no
+ * such session; nothing else is touched. Another program is another identity: not used. Records from before
+ * the program was kept (`command` null) take the configured one.
+ */
 function recordedProfile(app: App, p: Pending) {
-  const profile = allProfiles(app.config).find(a => a.id === p.profile_id && fingerprint(a) === p.fingerprint);
+  const profiles = allProfiles(app.config).filter(a => a.id === p.profile_id && a.transport === p.transport)
+    .map(a => withKeyedUser(a, p.user_id, OWNER));
+  const profile = profiles.find(a => fingerprint(a) === p.fingerprint) ?? profiles.find(a => p.command === null || a.command === p.command);
   if (!profile) throw new Error("创建时使用的后端配置已变更或移除，等待原配置恢复后重试");
   const m = ACCOUNT_KEY.exec(p.backend_key);
   if (!m) return profile;
