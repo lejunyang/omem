@@ -78,7 +78,9 @@ async function runInFrames(tab: PageTab, command: DomCommand, sites: string[], e
   if (!frames.some(f => f.frameId === 0 && f.url === tab.url)) return { ok: false, reason: "navigation", error: "主页面已跳转，请重新读取" };
   if (command.kind === "step" && command.step.action !== "extract") {
     if (command.step.action === "upload" && !command.step.locator) {
-      const current = await Promise.all(frames.map(async frame => ({ frame, reply: command.taskId ? await startChooser(tab.id, frame.documentId, command.taskId, expiresAt) : await chooserCommand(tab.id, frame.documentId, { kind: "current" }) })));
+      // 扫描选择框时单帧可能被移除或禁用 MAIN world，不应丢掉其他文档已捕获的选择框。
+      const scanned = await Promise.allSettled(frames.map(async frame => ({ frame, reply: command.taskId ? await startChooser(tab.id, frame.documentId, command.taskId, expiresAt) : await chooserCommand(tab.id, frame.documentId, { kind: "current" }) })));
+      const current = scanned.flatMap(r => r.status === "fulfilled" ? [r.value] : []);
       const latest = current.filter(r => r.reply.chooser).sort((a, b) => b.reply.at! - a.reply.at!)[0];
       if (!latest) return { ok: false, reason: "unsupported", error: "这个任务还没有文件选择框，请先点击页面上的上传按钮" };
       const reply = await chooserCommand(tab.id, latest.frame.documentId, { kind: "upload", id: latest.reply.chooser!.id, files: command.uploadFiles ?? [] });

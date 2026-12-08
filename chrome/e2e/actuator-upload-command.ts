@@ -7,6 +7,7 @@ import type { ActuatorStep, BrowserResult } from "../src/shared/bridge-protocol.
 
 const html = `<!doctype html><meta charset="utf-8"><input id="file" type="file"><div id="drop" style="width:100px;height:80px">拖放文件</div>
 <button id="choose">临时选择框</button><button id="picker">showPicker</button><output id="file-result"></output><output id="drop-result"></output><output id="chooser-result"></output>
+<iframe sandbox src="https://shop.example.test/sandbox"></iframe>
 <script>
 async function show(file,id){const reader=new FileReader();reader.onload=()=>document.querySelector('#'+id).textContent=JSON.stringify({name:file.name,size:file.size,prefix:String(reader.result).slice(0,6)});reader.readAsText(file)}
 document.querySelector('#file').onchange=e=>show(e.target.files[0],'file-result');
@@ -20,7 +21,7 @@ const runActuatorUpload: BrowserCommand<[], void> = async ctx => {
     lib: { entry: "e2e/actuator-upload-helper.ts", formats: ["iife"], name: "uploadTest", fileName: () => "actuator-upload-helper.js" } } });
   const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
   const ext = await context.newPage(); const page = await context.newPage();
-  await context.route("https://shop.example.test/**", route => route.fulfill({ contentType: "text/html", body: html }));
+  await context.route("https://shop.example.test/**", route => route.fulfill({ contentType: "text/html", body: route.request().url().endsWith("/sandbox") ? '<input id="sandbox-input"><input id="sandbox-file" type="file">' : html }));
   try {
     await ext.goto(`chrome-extension://${new URL(worker.url()).host}/test-page.html`);
     await ext.evaluate(() => chrome.storage.local.set({ "omem.assistant.sites": ["shop.example.test"], "omem.cdpMode": "off" }));
@@ -29,6 +30,21 @@ const runActuatorUpload: BrowserCommand<[], void> = async ctx => {
     await ext.addScriptTag({ url: `chrome-extension://${new URL(worker.url()).host}/e2e/actuator-upload-helper.js` });
     const act = (steps: ActuatorStep[]) => ext.evaluate(async ({ tabId, steps }) =>
       (globalThis as typeof globalThis & { __omemUploadTest: (id: number, steps: ActuatorStep[]) => Promise<BrowserResult> }).__omemUploadTest(tabId, steps), { tabId, steps });
+    const sandbox = page.frames().find(frame => frame.url() === "https://shop.example.test/sandbox")!;
+    const mainResult = await ext.evaluate(async tabId => {
+      const frames = await chrome.webNavigation.getAllFrames({ tabId });
+      const frameId = frames!.find(f => f.url.endsWith("/sandbox"))!.frameId;
+      const [reply] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, world: "MAIN", func: () => 42 });
+      return reply!.result;
+    }, tabId);
+    assert.equal(mainResult, null, "夹具必须禁用 sandbox MAIN world 的脚本");
+    const inSandbox = await act([{ id: "sandbox-fill", action: "fill", locator: { css: "#sandbox-input" }, value: "sandbox-value" },
+      { id: "sandbox-upload", action: "upload", locator: { css: "#sandbox-file" }, files: [{ ref: "fixture:sample", name: "sandbox.txt" }] }]);
+    assert.equal(inSandbox.ok, true, JSON.stringify(inSandbox));
+    assert.equal(await sandbox.locator("#sandbox-input").inputValue(), "sandbox-value");
+    assert.deepEqual(await sandbox.locator("#sandbox-file").evaluate(el => {
+      const file = (el as HTMLInputElement).files![0]!; return { name: file.name, size: file.size };
+    }), { name: "sandbox.txt", size: 19 });
     for (const [target, output] of [["file", "file-result"], ["drop", "drop-result"]]) {
       const result = await act([{ id: target!, action: "upload", locator: { css: "#" + target }, files: [{ ref: "fixture:sample", name: "sample.txt" }] }]);
       assert.equal(result.ok, true, JSON.stringify(result));
