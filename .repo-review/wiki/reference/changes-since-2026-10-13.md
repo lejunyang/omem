@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：沙箱 iframe 不再阻止普通步骤和选择框续传
+
+sandbox 禁用页面脚本时，MAIN world 的 null 回包视为没有选择框，隔离执行器仍能填写和按 locator 上传。无定位上传扫描跳过失败帧，其他文档捕获的选择框继续可用；真正需要 MAIN world 交文件时说明脚本被禁用。
+
+从 `chrome/src/background/actuator-chooser.ts` 及 actuator-page.ts 的上传扫描读起。真实 sandbox 框架回归在 `chrome/e2e/actuator-upload-command.ts`，文件来源与请求闸使用测试替身。
+
 ## 2026-12-09：坐标能进入 srcdoc 和无 src 的 iframe
 
 空白及 srcdoc 文档按浏览器枚举的父框架链继承站点名单，页面执行仍核对自身实际地址。坐标回包的地址为空或不可解析时，只进入当前父框架下唯一的空白 / srcdoc 文档；多个候选时说明改用元素定位。

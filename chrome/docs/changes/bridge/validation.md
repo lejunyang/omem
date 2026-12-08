@@ -1,5 +1,17 @@
 # 验证记录
 
+## 2026-12-09 沙箱框架选择框与上传（T16）
+
+`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test src/background/actuator-chooser.test.ts src/background/actuator-page.test.ts src/background/actuator-inherited-frame.test.ts src/inject/file-chooser.test.ts`：4 文件、26 项通过，0 失败、0 跳过。chooser 新增用例覆盖 MAIN null、畸形回包、适配器缺失和单帧扫描拒绝；修改前七项中六项失败。
+
+`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test:e2e actuator-upload.e2e.test.ts`：1 项通过，0 失败、0 跳过，退出码 0。真实 sandbox 未开 allow-scripts，先核对 MAIN 回包确为 null，再核对隔离填写、input.files 的文件名 / 大小，以及主页面选择框无定位 upload 的 FileReader 结果。文件来源与请求闸为测试替身。恢复旧 chooserCommand 时用例停在 sandbox-fill，恢复修复后通过。
+
+收尾检查：`pnpm --config.verify-deps-before-run=false --filter omem-chrome run check`：类型、116 文件 / 896 项单元测试、构建通过，0 失败、0 跳过，退出码 0。`npm run typecheck` 通过，退出码 0。根定向回归使用下列命令：9 文件、204 项通过，0 失败、0 跳过，退出码 0；前序旧上传夹具导致的超时已由 T18 修正。根全量测试按交办要求不跑。
+
+```bash
+npx vitest run test/browser-act-steps.test.ts test/browser-bridge-tools.test.ts test/browser-replay-steps.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2
+```
+
 ## 2026-12-09 空白与 srcdoc 框架坐标（T15）
 
 命令：`pnpm --config.verify-deps-before-run=false --filter omem-chrome run test src/background/actuator-inherited-frame.test.ts src/background/actuator-page.test.ts src/inject/actuator-actions.test.ts`：3 文件、17 项通过，0 失败、0 跳过。T15 六项覆盖空 / 非法地址、about:blank / srcdoc、同父唯一匹配、歧义和名单外父框架后代。修改前新增六项中五项失败。扩展 typecheck 通过。
