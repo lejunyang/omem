@@ -218,6 +218,8 @@ export type CredentialDef = {
 export type CredentialApi = {
   /** Older hosts omit this flag and cannot register memberCommandEnv. */
   supportsMemberCommandEnv?: true;
+  /** Check the host's declaration rules without reading values or claiming a variable. */
+  acceptsCommandLoginEnv?(key: string): boolean;
   credential(def: CredentialDef): void;
   /** The owner's values of this plugin's settings; read when needed so a change takes effect without reloading. In-process plugins only. */
   settings(): Record<string, string | number | boolean | string[]>;

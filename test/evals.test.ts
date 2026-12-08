@@ -142,6 +142,27 @@ describe("the recording: what is kept and how a call is matched", () => {
     expect(existsSync(tapePath(app, asked.id))).toBe(false);
   });
 
+  it("keeps JWTs out of command tapes and event previews, without making redacted commands replayable", () => {
+    const app = testApp();
+    const r = createRun(app, { kind: "ask", spaceId: "personal", title: "凭据", input: {} });
+    const jwt = [Buffer.from('{"alg":"example"}').toString("base64url"), "a".repeat(300), "signature"].join(".");
+    const args = ["whoami"];
+    for (const patch of [{ stdout: jwt }, { stderr: jwt }, { args: [jwt] },
+      { files: [{ path: "a", encoding: "base64" as const, data: Buffer.from(jwt).toString("base64") }] }]) {
+      recordCommand(app, r.id, { command: "demo", args, stdout: "ordinary result", stderr: "", code: 0, ...patch });
+    }
+    const saved = readTape(app, r.id)!;
+    expect(saved).toHaveLength(4);
+    expect(saved.every(e => !e.files && !e.text && e.partial && e.cut)).toBe(true);
+    expect(JSON.stringify(saved)).not.toContain(jwt.slice(0, 14));
+    expect(new TapeReplay(saved).recordedCommand("demo", args)).toBeNull();
+    addRunEvent(app, r.id, "status", { stdoutHead: jwt.slice(0, 200) });
+    addRunEvent(app, r.id, "tool", { output: `error ${jwt}` });
+    const rows = all<{ data: string }>(app.db, "select data from run_events where run_id=? and type in ('status','tool')", r.id);
+    expect(rows.filter(row => row.data.includes("[REDACTED]")).length).toBe(2);
+    expect(rows.some(row => row.data.includes(jwt.slice(0, 14)))).toBe(false);
+  });
+
   it("rebuilds what it can from a run's events when there was no recording, and marks cut results as not replayable", () => {
     const app = testApp();
     const r = createRun(app, { kind: "ask", spaceId: "personal", title: "问", input: {} });

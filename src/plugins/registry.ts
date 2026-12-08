@@ -6,6 +6,7 @@ import { authFetch, loginProvider, registerLoginProvider } from "../auth/provide
 import { registerAuthenticator } from "../auth/authenticators.ts";
 import { registerAgentLogin } from "../agents/agent-logins.ts";
 import { registerCredential } from "../agents/credential-registry.ts";
+import { loginEnvSchema } from "../core/protected-commands.ts";
 import { toolCredentialContext } from "../agents/credentials.ts";
 import { accountCatalog, declarePluginBackends, registerPluginBackends } from "../agents/catalog.ts";
 import { pluginBackendSchema } from "./backends.ts";
@@ -387,6 +388,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       p.logins.push(`${def.backend}:${def.id}`);
     },
     supportsMemberCommandEnv: true,
+    acceptsCommandLoginEnv: key => loginEnvSchema.safeParse([key]).success,
     credential(def) {
       if (!manifest.permissions.credential) throw new Error(`插件 ${manifest.id} 没有声明 permissions.credential`);
       credentials.push(def);
