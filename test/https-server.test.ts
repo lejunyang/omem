@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { connect, createSecureServer, type ClientHttp2Session } from "node:http2";
+import { once } from "node:events";
+import { EVENT_BUFFER_BYTES } from "../src/server/event-stream.ts";
 import { request as httpsRequest } from "node:https";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -68,6 +70,15 @@ describe.skipIf(!hasOpenssl)("HTTPS / HTTP/2 listener", () => {
       stream.close();
       for (let i = 0; i < 50 && app.events.listenerCount("event") > before; i++) await new Promise((r) => setTimeout(r, 20));
       expect(app.events.listenerCount("event")).toBe(before);
+
+      // The size guard rejects one oversized frame on its stream; the HTTP/2 session stays usable.
+      const capped = session.request({ ":path": "/api/events" });
+      const closed = once(capped, "close");
+      await once(capped, "data");
+      app.events.emit("event", { type: "changed", entity: "item", id: "a".repeat(EVENT_BUFFER_BYTES) });
+      await closed;
+      expect(app.events.listenerCount("event")).toBe(before);
+      expect((await h2get(session, "/api/me")).status).toBe(200);
 
       // HTTP/1.1 over TLS still works (curl, older clients).
       const h1 = await new Promise<{ status: number; version: string }>((ok, fail) => {

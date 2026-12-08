@@ -2568,7 +2568,8 @@ TraeX 与其他 ACP 的清理补验：
 - 占满后台槽后排入超过 100 个后台任务，再发起对话：对话立即使用自己的空位；对话槽占满时，后面的后台任务也能正常启动。同会话仍按顺序执行。
 - 修改空间的自动整理开关：只更新设置，不创建历史回溯或旧材料整理任务。显式要求回溯并整理后，历史材料在回溯完成时进入合并队列。
 - 请求较大的 API JSON 与网页 JS，带 `Accept-Encoding: gzip` 时返回 gzip，解压内容与未压缩响应一致；拒绝 gzip 时保持原文。订阅 `/api/events` 时首个事件立即到达，且没有压缩缓冲。
-- 自动回归：`test/ingest-queue.test.ts`、`test/run-queue.test.ts`、`test/http-compression.test.ts`，以及既有 `test/threads.test.ts`。
+- 实时推送短时写满后能恢复；下一帧会让待发送数据超过 256 KiB，或背压持续 20 秒时，只关闭这条订阅并移除监听和定时器。正常订阅继续按序收事件，日志不含事件正文。
+- 自动回归：`test/ingest-queue.test.ts`、`test/run-queue.test.ts`、`test/http-compression.test.ts`、`test/server-event-stream.test.ts`，以及既有 `test/threads.test.ts`。
 
 ## 定时规则群聊投递（2026-10-26）
 

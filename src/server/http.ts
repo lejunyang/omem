@@ -51,6 +51,7 @@ import { attachPluginStreams, registerHookRoutes, registerPluginRoutes } from ".
 import { IDE_BASE, IdeNotReady, attachIdeUpgrade, ensureIdeWeb, ideCli, ideFolder, newIdeSession, proxyIde, detachIdeWeb } from "./ide-web.ts";
 import { attachRemoteUpgrade, closeRemote, registerRemoteRoutes } from "../remote/http.ts";
 import { attachPreviewUpgrade, registerPreviewRoutes } from "./preview-http.ts";
+import { eventStreamWriter } from "./event-stream.ts";
 import { checkProviderEdit, configureTarget, decideProviderWrite, externalView, providerState, syncTarget, targetInput, targetsOf } from "../items/providers.ts";
 import { itemProviders } from "../plugins/process-hooks.ts";
 import { registerArtifactRoutes } from "./artifact-http.ts";
@@ -778,7 +779,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     reply.hijack();
     const res = reply.raw;
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
-    res.write(": connected\n\n");
+    const write = eventStreamWriter(res, () => {
+      clearInterval(ping);
+      app.events.off("event", listener);
+    });
     const runFilter = (req.query as { run?: string }).run;
     const shown = eventFilter(who(req));
     const listener = (e: AppEvent) => {
@@ -790,17 +794,14 @@ export async function startServer(app: App, opts: { port?: number; host?: string
         const kind = one<{kind:string}>(app.db,"select kind from runs where id=?",e.runId)?.kind;
         const showReview = kind !== "code" && kind !== "review" || canAccessRun(app, who(req), e.runId, "code.review.view");
         const event = visibleRunEvent(app, who(req), e.event, showReview);
-        res.write(`data: ${JSON.stringify({ ...e, event })}\n\n`);
+        write(`data: ${JSON.stringify({ ...e, event })}\n\n`);
         return;
       }
-      res.write(`data: ${JSON.stringify(e)}\n\n`);
+      write(`data: ${JSON.stringify(e)}\n\n`);
     };
     app.events.on("event", listener);
-    const ping = setInterval(() => res.write(": ping\n\n"), 20000);
-    req.raw.on("close", () => {
-      clearInterval(ping);
-      app.events.off("event", listener);
-    });
+    const ping = setInterval(() => write(": ping\n\n"), 20000);
+    write(": connected\n\n");
   });
 
   // ------------------------------------------------------------------- spaces
