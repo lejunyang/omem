@@ -38,7 +38,8 @@
     "sidePanel",
     "unlimitedStorage",
     "declarativeNetRequest",
-    "webRequest"
+    "webRequest",
+    "webNavigation"
   ],
   "optional_permissions": ["tabGroups"],
   "optional_host_permissions": [

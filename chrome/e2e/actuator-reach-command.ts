@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import type { BrowserCommand } from "vitest/node";
+import type { BrowserContext } from "playwright";
+import type { ActuatorStep } from "../src/shared/bridge-protocol.ts";
+import { startBridgeFixture } from "./bridge-fixture.ts";
+import { waitCondition } from "./wait-condition.ts";
+
+const html = `<!doctype html><meta charset="utf-8"><h1>执行器示例</h1>
+<button id="disabled" disabled>暂不可用</button><div id="open"></div><div id="closed"></div><output id="clicked"></output>
+<iframe src="https://shop.example.test/frame"></iframe><iframe src="https://frame.example.test/frame"></iframe>
+<script>
+setTimeout(()=>{const b=document.createElement('button');b.id='late';b.textContent='稍后出现';b.onclick=()=>document.querySelector('#clicked').textContent='late';document.body.append(b)},1000);
+setTimeout(()=>document.querySelector('#disabled').disabled=false,500);
+for(const mode of ['open','closed']){const r=document.querySelector('#'+mode).attachShadow({mode});r.innerHTML='<button id="inside">'+mode+'按钮</button><p>'+mode+'正文</p><p>token=shadow-secret</p>';r.querySelector('button').onclick=()=>document.querySelector('#clicked').textContent=mode;}
+</script>`;
+const frameHtml = `<!doctype html><meta charset="utf-8"><input aria-label="框架输入"><output></output><script>document.querySelector('input').oninput=e=>document.querySelector('output').textContent=e.target.value;</script>`;
+
+const runActuatorReach: BrowserCommand<[], void> = async ctx => {
+  const { context } = ctx as unknown as { context: BrowserContext };
+  const fixture = await startBridgeFixture();
+  const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
+  const ext = await context.newPage(); const page = await context.newPage();
+  await context.route("https://shop.example.test/**", route => route.fulfill({ contentType: "text/html", body: route.request().url().endsWith("/frame") ? frameHtml : html }));
+  await context.route("https://frame.example.test/**", route => route.fulfill({ contentType: "text/html", body: frameHtml }));
+  try {
+    await ext.goto(`chrome-extension://${new URL(worker.url()).host}/test-page.html`);
+    await ext.evaluate(async origin => chrome.storage.local.set({
+      "omem.connections": [{ id: "actuator-test", name: "测试连接", url: origin, token: "om_fixture", kind: "local", createdAt: 1 }],
+      "omem.connection.active": "actuator-test", "omem.assistant.sites": ["shop.example.test", "frame.example.test"], "omem.cdpMode": "off"
+    }), fixture.origin);
+    await page.goto("https://shop.example.test/page");
+    await waitCondition(() => fixture.hellos.length > 0);
+    const tabId = await ext.evaluate(async () => (await chrome.tabs.query({})).find(t => t.url === "https://shop.example.test/page")!.id!);
+    const act = async (steps: ActuatorStep[]) => {
+      const result = await fixture.waitResult(fixture.task("act", tabId, { origin: "https://shop.example.test", steps }));
+      assert.equal(result.ok, true, JSON.stringify(result)); return result;
+    };
+    await act([{ id: "late", action: "click", locator: { css: "#late" } }, { id: "enabled", action: "click", locator: { css: "#disabled" } }]);
+    assert.equal(await page.locator("#clicked").textContent(), "late");
+    for (const mode of ["open", "closed"]) {
+      await act([{ id: mode, action: "click", locator: { css: `#${mode} >>> #inside` } }]);
+      assert.equal(await page.locator("#clicked").textContent(), mode);
+    }
+    const ambiguous = await fixture.waitResult(fixture.task("act", tabId, { origin: "https://shop.example.test", steps: [{ id: "many", action: "fill", locator: { name: "框架输入" }, value: "wrong" }] }));
+    assert.equal(ambiguous.result?.reason, "ambiguous");
+    assert.equal((ambiguous.result?.candidates as { frame: string }[]).length, 2);
+    // 同源和跨域使用不同名字，从真实任务入口进入各自的文档执行器。
+    await page.frames()[1]!.locator("input").evaluate(el => el.setAttribute("aria-label", "同源输入"));
+    await page.frames()[2]!.locator("input").evaluate(el => el.setAttribute("aria-label", "跨域输入"));
+    await act([{ id: "same", action: "fill", locator: { name: "同源输入" }, value: "same" }, { id: "cross", action: "fill", locator: { name: "跨域输入" }, value: "cross" }]);
+    assert.equal(await page.frames()[1]!.locator("output").textContent(), "same");
+    assert.equal(await page.frames()[2]!.locator("output").textContent(), "cross");
+    const read = await fixture.waitResult(fixture.task("read", tabId, { origin: "https://shop.example.test", limit: 2000, selectors: { shadow: "#closed >>> p" } }));
+    assert.equal(read.ok, true, JSON.stringify(read));
+    assert.match(String(read.result?.text), /open正文/); assert.match(String(read.result?.text), /closed正文/);
+    assert.match(String(read.result?.text), /\[iframe <https:\/\/frame.example.test>\]/);
+    assert.match(String(read.result?.text), /cross/); assert.doesNotMatch(JSON.stringify(read), /shadow-secret/);
+    let start = 0; let combined = "";
+    do {
+      const result = await fixture.waitResult(fixture.task("read", tabId, { origin: "https://shop.example.test", start, limit: 13 }));
+      assert.equal(result.ok, true, JSON.stringify(result)); combined += result.result?.text;
+      start = result.result?.nextStart as number;
+    } while (start !== undefined);
+    assert.equal(combined, read.result?.text);
+  } finally { await page.close(); await ext.close(); await fixture.close(); }
+};
+export const actuatorReachCommands = { runActuatorReach };

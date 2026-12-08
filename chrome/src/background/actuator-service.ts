@@ -226,7 +226,7 @@ export function createActuatorService(gate: ActuatorGate) {
       const reply = await invoke(id, { kind: "read", start: Number(task.args.start ?? 0), limit: Math.min(200_000, Number(task.args.limit ?? 20_000)), selectors: task.args.selectors as Record<string, string> | undefined }, task, control);
       requireSuccess(reply);
       const { ok: _ok, ...result } = reply;
-      if (task.args.screenshot) return { ok: true, result: { ...result, screenshot: await actuatorScreenshot(await tab(id, control), await sites()) } };
+      if (task.args.screenshot) return { ok: true, result: { ...result, ...await actuatorScreenshot(await tab(id, control), await sites()) } };
       return { ok: true, result };
     }
     const url = new URL(String(task.args.path), String(task.args.origin));
