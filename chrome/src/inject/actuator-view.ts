@@ -1,14 +1,24 @@
 import { applyTextRedactions, jsonTextRedactions, plainTextRedactions, type TextRedaction } from "../shared/page-redaction.ts";
 import { REDACTED } from "../shared/recording.ts";
+import { composedParent, shadowOf } from "./actuator-tree.ts";
+import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { protectedElement } from "./actuator-dom.ts";
 
 /** 共用结构化遮盖和节点映射；正文按可访问内容过滤，截图按实际渲染过滤，原页面不改。 */
-export function pageView(root: HTMLElement, purpose: "read" | "capture" = "read"): { text: (el?: Element) => string; hidden: Set<HTMLElement> } {
-  const copy = root.cloneNode(true) as HTMLElement;
-  const originals = [root, ...root.querySelectorAll("*")];
-  const clones = [copy, ...copy.querySelectorAll("*")];
-  const copies = new Map(originals.map((el, i) => [el, clones[i]!]));
-  const sources = new Map(clones.map((el, i) => [el, originals[i]!]));
+export function pageView(root: HTMLElement, purpose: "read" | "capture" = "read", sites: string[] = []): { text: (el?: Element) => string; hidden: Set<HTMLElement> } {
+  const originals: Element[] = []; const clones: Element[] = [];
+  const copies = new Map<Element, Element>(); const sources = new Map<Element, Element>();
+  // cloneNode 不复制 shadow tree。展开各 root 并保留双向映射，遮盖仍落到原节点。
+  function clone(node: Node): Node {
+    if (!(node instanceof Element)) return node.cloneNode(true);
+    const copy = node.cloneNode(false) as Element;
+    originals.push(node); clones.push(copy); copies.set(node, copy); sources.set(copy, node);
+    const children = node instanceof HTMLSlotElement ? (node.assignedNodes().length ? node.assignedNodes() : [...node.childNodes])
+      : [...(shadowOf(node) ?? node).childNodes];
+    for (const child of children) copy.append(clone(child));
+    return copy;
+  }
+  const copy = clone(root) as HTMLElement;
   // 可见行号等 aria-hidden 文本可能破坏截图视图的 JSON 结构。两路都映射回原节点后取并集，
   // 保留正文识别出的跨行父值，同时覆盖属性隐藏但仍实际渲染的独立配置。
   const hidden = purpose === "capture" ? pageView(root).hidden : new Set<HTMLElement>();
@@ -18,10 +28,17 @@ export function pageView(root: HTMLElement, purpose: "read" | "capture" = "read"
     // display: contents 没有自己的布局盒，可见后代仍须留在视图里，逐节点过滤和遮盖。
     const rendered = el.getClientRects().length > 0 || style.display === "contents";
     // hidden 可被 CSS 覆盖，aria-hidden 只影响可访问性；截图仍须遮盖这些容器里实际显示的配置。
-    const excluded = purpose === "read" && el.closest('[hidden],[aria-hidden="true"]');
+    let excluded = false;
+    if (purpose === "read") for (let parent: Element | null = el; parent; parent = composedParent(parent)) {
+      if (parent.matches('[hidden],[aria-hidden="true"]')) { excluded = true; break; }
+    }
     if (!rendered || style.visibility === "hidden" || excluded || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName) || el.tagName.toLowerCase().startsWith("omem-")) clone.remove();
     else if (protectedElement(el)) { clone.textContent = REDACTED; hidden.add(el as HTMLElement); }
-    else if (el.tagName === "IFRAME") { clone.textContent = ""; hidden.add(el as HTMLElement); }
+    else if (el instanceof HTMLIFrameElement) {
+      clone.textContent = "";
+      // 名单内框架由自己的执行器遮盖；名单外框架整块隐藏，避免截图泄漏不可读取的内容。
+      if (purpose === "capture" && !matchesAnyHost(sites, el.src)) hidden.add(el);
+    }
     else if (["INPUT", "TEXTAREA"].includes(el.tagName)) clone.textContent = "";
     else if (/^(DIV|P|SECTION|ARTICLE|LI|TR|H[1-6])$/.test(el.tagName)) clone.prepend("\n");
   }

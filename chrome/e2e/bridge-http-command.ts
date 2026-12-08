@@ -105,7 +105,8 @@ const runBridgeHttp: BrowserCommand<[], void> = async ctx => {
       document.addEventListener("omem:gate-state", event => { (window as any).taskActive = JSON.parse((event as CustomEvent).detail).active; });
       window.Headers = class { constructor() { throw new Error("子文档判定内部错误"); } } as typeof Headers;
     });
-    await page.locator("#allow").evaluate(el => el.setAttribute("onclick", `
+    // 主、子文档共用测试页。主触发按钮需独立定位，才能走到子文档的判定错误。
+    await page.locator("#allow").evaluate(el => { el.id = "child-trigger"; el.setAttribute("onclick", `
       const child=document.querySelector('#internal-frame').contentWindow;
       const send=()=>child.write('allow');
       if(child.taskActive) send();
@@ -113,8 +114,8 @@ const runBridgeHttp: BrowserCommand<[], void> = async ctx => {
         if(!JSON.parse(event.detail).active)return;
         child.document.removeEventListener('omem:gate-state',ready);send();
       });
-    `));
-    const childTask = fixture.task("act", tabId, { origin, steps: [{ id: "child-internal", action: "click", locator: { css: "#allow" } }] });
+    `); });
+    const childTask = fixture.task("act", tabId, { origin, steps: [{ id: "child-internal", action: "click", locator: { css: "#child-trigger" } }] });
     const childDeadline = Date.now() + 25_000;
     while (!fixture.results.has(childTask.taskId)) {
       if (Date.now() > childDeadline) throw new Error("子文档失败回传超时");

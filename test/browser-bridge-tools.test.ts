@@ -1,9 +1,11 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import { callTool, contextToolNames, type ToolContext } from "../src/agents/tools.ts";
 import { loadRole } from "../src/agents/runner.ts";
 import { run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
-import { browserBridge } from "../src/remote/browser-bridge.ts";
+import { browserBridge, type BrowserTask } from "../src/remote/browser-bridge.ts";
 import { setToolResolverForTests } from "../src/core/tools.ts";
 import { testApp } from "./helpers.ts";
 
@@ -23,6 +25,49 @@ async function reportCurrentTab(bridge: ReturnType<typeof browserBridge>, url = 
   expect(discovery.kind).toBe("tabs");
   bridge.result(discovery.taskId, { ok: true, result: { tabs: [{ tabId: 42, title: "当前页", url, active: true }] } });
 }
+it("新动作通过 browser_act 工具入口完整送到扩展任务", async () => {
+  const { app, invoke, bridge } = fixture();
+  bridge.hello(info);
+  mkdirSync(app.filesDir, { recursive: true });
+  const sampleFile = join(app.filesDir, "sample.csv");
+  writeFileSync(sampleFile, "sample-file-content");
+  const steps = [
+    { id: "hover", action: "hover", locator: { text: "菜单" } },
+    { id: "double", action: "double_click", point: { x: 20.5, y: 40 } },
+    { id: "right", action: "right_click", locator: { css: "#row" } },
+    { id: "scroll", action: "scroll", value: "0,480" },
+    { id: "drag", action: "drag", point: { x: 20, y: 40 }, to: { offset: { x: -10, y: 30 } }, mode: "pointer" },
+    { id: "upload", action: "upload", files: [{ ref: sampleFile, name: "示例.csv" }] },
+  ];
+  const result = invoke("browser_act", { steps });
+  await reportCurrentTab(bridge);
+  const task = (await bridge.poll("desk", true)).tasks[0]! as BrowserTask;
+  expect(task).toMatchObject({ kind: "act", tabId: 42, args: { steps } });
+  expect(task.args.steps).toEqual([...steps.slice(0, -1), {
+    ...steps.at(-1), files: [{ ref: sampleFile, name: "示例.csv", type: "text/csv", size: 19,
+      url: expect.stringMatching(/^\/api\/browser\/bridge\/files\/[a-zA-Z0-9_-]+$/) }],
+  }]);
+  bridge.result(task.taskId, { ok: true, result: { steps: steps.map(s => ({ id: s.id, ok: true })) } });
+  expect((await result).isError).not.toBe(true);
+});
+it("browser_act 在派任务前拒绝互斥定位、非法终点、文件和滚动值", async () => {
+  const { invoke, bridge } = fixture();
+  bridge.hello(info);
+  for (const step of [
+    { action: "hover" },
+    { action: "double_click", locator: { css: "#row" }, point: { x: 1, y: 2 } },
+    { action: "fill", point: { x: 1, y: 2 }, value: "内容" },
+    { action: "drag", locator: { css: "#row" }, to: {} },
+    { action: "drag", locator: { css: "#row" }, to: { point: { x: 1, y: 2 } }, mode: "native" },
+    { action: "upload", files: [] },
+    { action: "upload", files: [{ ref: "x".repeat(501) }] },
+    { action: "scroll", value: "left" },
+  ]) expect((await invoke("browser_act", { steps: [{ id: "invalid", ...step }] })).isError).toBe(true);
+  const abort = new AbortController();
+  const pending = bridge.poll("desk", false, abort.signal);
+  abort.abort();
+  expect((await pending).tasks).toEqual([]);
+});
 it("四个工具经真实工具入口交给扩展，默认对准提问的标签页，结果标成外来材料", async () => {
   const { invoke, bridge } = fixture();
   bridge.hello(info);

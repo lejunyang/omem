@@ -1,24 +1,24 @@
 import type { ActuatorLocator } from "./bridge-protocol.ts";
 import { matchesAnyHost } from "./host-patterns.ts";
 
-export interface ActuatorCandidate { role: string; name: string; text: string; css: string }
-export type Located = { index: number; candidates: ActuatorCandidate[]; reason?: never } | { reason: "missing" | "ambiguous"; candidates: ActuatorCandidate[]; index?: never };
+export interface ActuatorCandidate { role: string; name: string; text: string; css: string; frame?: string }
+export type Located = { index: number; candidates: ActuatorCandidate[]; rank: number; reason?: never } | { reason: "missing" | "ambiguous"; candidates: ActuatorCandidate[]; rank?: number; index?: never };
 const normalized = (s: string) => s.replace(/\s+/g, " ").trim();
 /** 只有上一级零命中才降级；语义命中多个时不能偷偷用 CSS 消歧。 */
 export function locateCandidates(rows: ActuatorCandidate[], locator: ActuatorLocator, cssMatches: number[] = []): Located {
-  const choose = (indices: number[]): Located | undefined => indices.length === 0 ? undefined : indices.length === 1
-    ? { index: indices[0]!, candidates: [] }
-    : { reason: "ambiguous", candidates: indices.slice(0, 20).map(i => rows[i]!) };
+  const choose = (indices: number[], rank: number): Located | undefined => indices.length === 0 ? undefined : indices.length === 1
+    ? { index: indices[0]!, candidates: [], rank }
+    : { reason: "ambiguous", candidates: indices.slice(0, 20).map(i => rows[i]!), rank };
   if (locator.role || locator.name) {
-    const result = choose(rows.flatMap((r, i) => (!locator.role || r.role === locator.role) && (!locator.name || normalized(r.name) === normalized(locator.name)) ? [i] : []));
+    const result = choose(rows.flatMap((r, i) => (!locator.role || r.role === locator.role) && (!locator.name || normalized(r.name) === normalized(locator.name)) ? [i] : []), 0);
     if (result) return result;
   }
   if (locator.text) {
-    const result = choose(rows.flatMap((r, i) => normalized(r.text) === normalized(locator.text!) ? [i] : [])) ??
-      choose(rows.flatMap((r, i) => normalized(r.text).includes(normalized(locator.text!)) ? [i] : []));
+    const result = choose(rows.flatMap((r, i) => normalized(r.text) === normalized(locator.text!) ? [i] : []), 1) ??
+      choose(rows.flatMap((r, i) => normalized(r.text).includes(normalized(locator.text!)) ? [i] : []), 2);
     if (result) return result;
   }
-  return choose(cssMatches) ?? { reason: "missing", candidates: rows.filter(r => r.role === locator.role || (locator.name && r.name.includes(locator.name))).slice(0, 20) };
+  return choose(cssMatches, 3) ?? { reason: "missing", candidates: rows.filter(r => r.role === locator.role || (locator.name && r.name.includes(locator.name))).slice(0, 20) };
 }
 export const LOGIN_RULES = [
   { id: "password", selector: 'input[type="password"]', description: "页面出现密码输入框" },
