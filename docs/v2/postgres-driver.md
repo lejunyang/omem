@@ -147,11 +147,17 @@ Node 的 EPIPE/ETIMEDOUT 按断线/网络超时处理，不冒充 SQLSTATE。只
 
 BEGIN、查询、COMMIT、ROLLBACK 使用同一连接。COMMIT 如果回答 ROLLBACK 就抛失败；回滚失败退役连接，tx 保留回调或提交原异常。事务内断线后，回调继续调用也不会悄悄转到新连接。异常结束后下一次独立操作才能重新连。
 
-`immediate`（`tx` 的默认）在 BEGIN 之后取事务级 advisory 锁 `pg_advisory_xact_lock(WRITER_LOCK_KEY)`，固定键是 ASCII 的“omem”。所有 omem 进程的 immediate 事务互相排队，效果同 SQLite 的全库写锁：应用里依赖“读完再写不会被插队”的地方照常成立。`deferred` 不取锁。等锁受 `lock_timeout`（配置了的话，超时报 55P03）和主线程期限 `deadlineMillis` 限制，取锁失败时事务回滚。锁只约束 omem 自己的事务，库外直接写入的人不受它管。事务内语句错误进入 failed 状态，宿主不自动加保存点；调用者可明确选择 SAVEPOINT、ROLLBACK TO、RELEASE，或整体回滚。
+`immediate`（`tx` 的默认）在 BEGIN 之后取事务级 advisory 锁 `pg_advisory_xact_lock(WRITER_LOCK_KEY)`，固定键是 ASCII 的“omem”。所有 omem 进程的 immediate 事务互相排队，效果同 SQLite 的全库写锁：应用里依赖“读完再写不会被插队”的地方照常成立。`deferred` 不取锁。等锁受 `lock_timeout`（默认 5000 毫秒，同 SQLite 的 busy_timeout，超时报 55P03）和主线程期限 `deadlineMillis` 限制，取锁失败时事务回滚。锁只约束 omem 自己的事务，库外直接写入的人不受它管。事务内语句错误进入 failed 状态，宿主不自动加保存点；调用者可明确选择 SAVEPOINT、ROLLBACK TO、RELEASE，或整体回滚。
 
-有 rowid 元数据的 INSERT 自动补 RETURNING，尾部两列用于插入行号和真正插入标记，应用结果与 columns 都隐藏它们。影响行数来自 command/rowCount。默认使用 PG 16 的 xmax 标记区分 UPSERT 插入/更新；忽略、更新、删除保留连接历史，真正插入才更新最后插入值。多行普通 INSERT 取返回的最后一个插入行号。
+有 rowid 元数据的 INSERT 自动补 RETURNING，尾部两列用于插入行号和真正插入标记，应用结果与 columns 都隐藏它们。影响行数来自 command/rowCount。默认使用 PG 16 的 xmax 标记区分 UPSERT 插入/更新；忽略、更新、删除保留连接历史，真正插入才更新最后插入值。多行 INSERT 和 INSERT…SELECT 取返回的最后一个插入行号，SELECT 没出行时历史不变。两条连接并发 UPSERT 同一键时 xmax 判分支的结果已在真实 PG 上验过（前一条提交走更新、回滚走插入）。
 
-`MetadataProvider` 返回 `StatementMetadata`：可替换 SQL（保持参数槽）、rowid 表达式、插入标记和逐列输出契约。这里是写语义分支的对齐口；自动分配暂用基线 identity，不额外查询任意序列。REPLACE 暂沿用翻译层的 DO UPDATE，删除再插入的默认值、级联和行号由写契约分支收敛。大批 INSERT 的迭代行号、exec 脚本中的连接历史也在接入前一起核对。
+| 写入 | 驱动做的事（2026-12-09） |
+| --- | --- |
+| 显式写了 rowid 列的 INSERT / UPSERT / REPLACE / INSERT…SELECT | 隐藏 RETURNING 的行号经 `omem_compat.advance_identity`：小差距用 `nextval` 追上，大跳在咨询锁下 `setval`，下一次默认分配一定大于已写的行号（写契约二） |
+| REPLACE | 翻译层按 `columns.json` 的唯一键、`triggers`、`referencedBy` 选 DO UPDATE（换新行号）或单条“删冲突行再插入”；INSERT 后的 `/* omem:replace */` 让两个分支都算插入 |
+| `exec` 脚本 | `scriptWithHistory` 把顶层 INSERT 改写成只回“最后插入行号”一行的查询；传输层 `script` 只带回这些行，`exec` 按顺序更新连接历史 |
+
+`MetadataProvider` 返回 `StatementMetadata`：可替换 SQL（保持参数槽）、rowid 表达式、插入标记和逐列输出契约。`advance_identity` 在 `compat.sql` 里，已有的库要重装兼容函数（`checkPostgres` 会把它列为缺的函数）。逐表判定、并发说明、代价和缺口见 [外部服务](external-services.md) 的写契约一、二；用例在 `test/sql-pg-write-contracts.test.ts`，SQLite 与临时 PG 两边逐项比较。
 
 ## 插件与剩余边界
 
@@ -242,10 +248,9 @@ omem setup database --check      # 打印连接、表结构版本、全文排序
 ### 已知缺口
 
 - **现有测试整套在 PostgreSQL 上跑**：没做（下一条）。这一条只跑了新增的入口测试，没有启动完整的 HTTP 服务、调度和 Agent。
-- **写契约**：显式主键后的序列水位、REPLACE 的删除再插入还没对齐（另一条在做）。
+- **写契约**：显式主键后的序列水位、REPLACE 的删除再插入已对齐，见“事务与写入契约”；剩下的少数差别列在写契约一节的缺口里。
 - **目录枚举会看到派生表**：`omem_compat.catalogue()` 列出当前 schema 的全部表，包括全文索引表（`chunks_text`、`*_bm25*` 等，带 `space_id`）和版本表。空间内容统计（`spaceContent`）可能把索引表算进去、按表名显示；有材料片段时它们才有行，所以“空间是否为空”的判断不受影响。
 - **设备间拉取、占用扫描**：PostgreSQL 上只拒绝，没有对应的实现。
-- **等写锁的时间**：没配置 `lock_timeout` 时最长等到主线程期限（默认 30 秒），到期连接退役；SQLite 是 5 秒。
 - **检索读进程的连接**：不是只读会话，靠代码只发读任务。
 - **连接数**：服务一个连接，检索读进程每个通道一个，导入进程和附件引用线程用时各一个；没有连接池。
 

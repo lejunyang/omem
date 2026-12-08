@@ -5,7 +5,13 @@ import { recursiveTerms } from './recursive.ts';
 import { updateIgnore } from './update-ignore.ts';
 export { tokenize } from "./lexer.ts";
 export type Dialect = "postgres" | "mysql";
-export interface TableShape { name: string; columns: string[]; primaryKey: string[]; uniqueKeys: string[][]; rowid?: string; columnTypes?: Record<string, string>; columnInfo?: Array<{name:string;notnull:number}>; checks?: string[]; indexes?: Array<{ unique: number; partial: number; sql?:string|null; columns: Array<{ name: string | null }> }> }
+export interface TableShape { name: string; columns: string[]; primaryKey: string[]; uniqueKeys: string[][]; rowid?: string; columnTypes?: Record<string, string>; columnInfo?: Array<{name:string;notnull:number}>; checks?: string[]; indexes?: Array<{ unique: number; partial: number; sql?:string|null; columns: Array<{ name: string | null }> }>;
+  /** Events of the SQLite triggers on this table ("insert" / "update" / "delete"); REPLACE picks its translation from them. */
+  triggers?: string[];
+  /** Foreign keys pointing at this table; REPLACE deletes conflicting rows, so their ON DELETE actions apply. */
+  referencedBy?: Array<{ table: string; onDelete: string }> }
+/** Marks a translated REPLACE: both of its branches count as an insert in the connection's insert history. */
+export const REPLACE_MARKER = "/* omem:replace */";
 export interface TranslationContext { tables?: TableShape[] }
 export interface Parameter { postgres: number; sqlite: number; name?: string; encoding?: "json" }
 export interface Rule { name: string; match: string; rewrite: string; semantic?: string }
@@ -22,7 +28,7 @@ export const RULES: readonly Rule[] = [
   { name: "miss_knowledge_query", match: "miss_knowledge_query(x)", rewrite: "omem_compat.miss_knowledge_query(x)", semantic: "Unicode 查询形状规则与应用函数逐项比较" },
   { name: "parameters", match: "? / ?N / :name / @name / $name", rewrite: "$N，按 SQLite 槽位映射为连续位置" },
   { name: "insert-ignore", match: "insert or ignore", rewrite: "insert … on conflict do nothing", semantic: "SQLite 还忽略 NOT NULL/CHECK 违规；PostgreSQL 只忽略唯一冲突" },
-  { name: "insert-replace", match: "insert or replace", rewrite: "依元数据生成 on conflict … do update", semantic: "SQLite 删除后重插；更新的外键、触发器、rowid 和省略列默认值要回归" },
+  { name: "insert-replace", match: "insert or replace（以及语句开头的 REPLACE）", rewrite: "依基线元数据：只有一个冲突键、表上无插入/更新触发器且无外键引用时 on conflict … do update（省略列取默认值、换新行号）；否则先删冲突行再插入的单条语句", semantic: "NULL 写进有默认值的 NOT NULL 列时 SQLite 改用默认值，PostgreSQL 报非空约束；同一条语句里互相冲突的多行报错" },
   { name: "on-conflict", match: "on conflict", rewrite: "保留标准语法；无目标的 DO UPDATE 拒绝" },
   { name: "conflict-qualify", match: "DO UPDATE 中未限定的旧列", rewrite: "用目标表限定 RHS 列名" },
   { name: "is-value", match: "is [not] 数值/字符串", rewrite: "is [not] distinct from 值", semantic: "SQLite 的动态比较与 PostgreSQL 固定类型需回归" },
@@ -508,6 +514,10 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       use("join-without-on"); parts[i].text = "cross join";
     }
   }
+  // REPLACE INTO is INSERT OR REPLACE INTO at the start of a statement.
+  for (let i = 0; i < parts.length; i++) if (word(parts[i]) === "replace" && word(parts[i + 1]) === "into" && (i === 0 || parts[i - 1].text === ";")) {
+    parts.splice(i, 1, { ...parts[i], kind: "keyword", text: "insert" }, { ...parts[i], kind: "keyword", before: " ", text: "or" }, { ...parts[i], kind: "keyword", before: " ", text: "replace" });
+  }
   // INSERT modifiers are statement-level, outside expressions.
   for (let i = 0; i < parts.length; i++) {
     if (word(parts[i]) !== "insert" || word(parts[i + 1]) !== "or") continue;
@@ -520,20 +530,64 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     const existing = parts.slice(i, stop).some(t => word(t) === "conflict");
     let suffix = " on conflict do nothing";
     if (existing) fail("insert-conflict-combination", "INSERT OR 和显式 ON CONFLICT 组合需要单独决定");
-    if (mode === "replace") {
-      const tableName = identifier(parts[i + 4]), table = context.tables?.find(t => t.name.toLowerCase() === tableName.toLowerCase());
-      const keys = table ? [table.primaryKey, ...table.uniqueKeys].filter(k => k.length) : [];
-      const unique = keys.filter((k, n) => keys.findIndex(x => x.join(",") === k.join(",")) === n);
-      const colEnd = parts[i + 5]?.text === "(" ? closing(parts, i + 5) : -1;
-      if (!table || unique.length !== 1 || colEnd < 0 || table.indexes?.some(index => index.unique && (index.partial || index.columns.some(c => c.name === null)))) fail("replace-key", "REPLACE 需要显式列清单和唯一确定的主键/唯一键");
-      else {
-        const columns = splitArgs(parts.slice(i + 6, colEnd)).map(a => identifier(a[0]));
-        const key = unique[0]; const updates = table.columns.filter(c => !key.includes(c) && c !== "rowid").map(c => `${nameSql(c)}=${columns.includes(c) ? `excluded.${nameSql(c)}` : "default"}`);
-        suffix = ` on conflict (${key.map(nameSql).join(",")}) do ${updates.length ? `update set ${updates.join(",")}` : "nothing"}`;
-      }
+    if (mode === "replace" && !existing) {
+      const plan = replacePlan(parts, i, insertion, stop);
+      if (plan.error) { fail(plan.error.code, plan.error.message); continue; }
+      if (plan.statement !== undefined) { replace(parts, i, stop - 1, plan.statement); continue; }
+      suffix = plan.suffix!; parts[i].text += " " + REPLACE_MARKER;
     }
-    if (!existing) parts.splice(insertion, 0, { ...parts[i], kind: "punctuation", before: "", text: suffix });
+    if (!existing && suffix) parts.splice(insertion, 0, { ...parts[i], kind: "punctuation", before: "", text: suffix });
     replace(parts, i + 1, i + 2, parts[i + 2].before);
+  }
+  /**
+   * SQLite's REPLACE deletes every row that conflicts on any unique key, then inserts: omitted columns take their
+   * defaults, the row gets a new rowid, foreign-key ON DELETE actions run, and (recursive_triggers is off) delete
+   * triggers do not. ON CONFLICT DO UPDATE gives the same rows only with one conflict key, no insert or update
+   * triggers and no foreign keys pointing at the table; otherwise the statement deletes the conflicting rows itself.
+   */
+  function replacePlan(p: Part[], i: number, insertion: number, stop: number): { suffix?: string; statement?: string; error?: { code: string; message: string } } {
+    const tableName = identifier(p[i + 4]), table = context.tables?.find(t => t.name.toLowerCase() === tableName.toLowerCase());
+    // Without a column list the values follow the table's own columns.
+    const listed = p[i + 5]?.text === "(" && !["select", "with"].includes(word(p[i + 6])), colEnd = listed ? closing(p, i + 5) : i + 4;
+    if (!table || colEnd < 0 || colEnd >= insertion) return { error: { code: "replace-key", message: "REPLACE 需要已知的目标表" } };
+    if (table.indexes?.some(index => index.unique && (index.partial || index.columns.some(c => c.name === null)))) return { error: { code: "replace-key", message: "REPLACE 的目标表有条件或表达式唯一索引，冲突行无法按列判定" } };
+    const columns = listed ? splitArgs(p.slice(i + 6, colEnd)).map(a => identifier(a[0])) : table.columns;
+    const hidden = table.rowid && !table.columns.includes(table.rowid) ? table.rowid : undefined;
+    const keys = [table.primaryKey, ...table.uniqueKeys, ...(hidden && columns.includes(hidden) ? [[hidden]] : [])].filter(k => k.length);
+    const active: string[][] = [];
+    for (const key of keys.filter((k, n) => keys.findIndex(x => x.join(",") === k.join(",")) === n)) {
+      if (key.every(c => columns.includes(c))) active.push(key);
+      // An omitted rowid alias gets a fresh identity value and cannot conflict.
+      else if (!(key.length === 1 && key[0] === table.rowid)) return { error: { code: "replace-key", message: `REPLACE 省略了唯一键 ${key.join(",")} 的列，SQLite 按默认值判冲突` } };
+    }
+    if (!active.length) return { suffix: "" };
+    // Delete triggers fire on neither side; insert and update triggers would fire for the wrong branch.
+    if (active.length === 1 && !table.triggers?.some(event => event !== "delete") && !table.referencedBy?.length) {
+      const key = active[0];
+      // EXCLUDED carries the proposed row: given values, defaults for omitted columns and a newly drawn rowid.
+      const updates = [...table.columns, ...(hidden ? [hidden] : [])].filter(c => !key.includes(c)).map(c => `${nameSql(c)}=excluded.${nameSql(c)}`);
+      // With every column in the key the row is still rewritten, so changes counts it as SQLite does.
+      if (!updates.length) updates.push(`${nameSql(key[0])}=excluded.${nameSql(key[0])}`);
+      return { suffix: ` on conflict (${key.map(nameSql).join(",")}) do update set ${updates.join(",")}` };
+    }
+    if (i > 0 && p[i - 1].text !== ";") return { error: { code: "replace-shape", message: "带 WITH 的 REPLACE 需要单独处理" } };
+    if (table.triggers?.includes("delete")) return { error: { code: "replace-delete-trigger", message: "SQLite 的 REPLACE 删除冲突行时不触发删除触发器，PostgreSQL 会触发" } };
+    const type = (c: string) => table.columnTypes?.[c] ?? (c === table.rowid ? "bigint" : undefined);
+    const cast = (expression: string, c: string) => type(c) ? `cast(${expression} as ${type(c)})` : expression;
+    const source = p.slice(colEnd + 1, insertion), names = columns.map(nameSql).join(",");
+    let rows: string;
+    if (word(source[0]) === "values") {
+      const tuples = splitArgs(source.slice(1)).map(t => t[0]?.text === "(" && closing(t, 0) === t.length - 1 ? splitArgs(t.slice(1, -1)) : undefined);
+      if (tuples.some(t => !t || t.length !== columns.length || t.some(e => e.length === 1 && word(e[0]) === "default"))) return { error: { code: "replace-shape", message: "REPLACE 的 VALUES 与列清单对不上或含 DEFAULT" } };
+      rows = "values " + tuples.map(t => `(${t!.map((e, n) => cast(render(e).trim(), columns[n])).join(",")})`).join(",");
+    } else if (["select", "with"].includes(word(source[0]))) {
+      rows = `select ${columns.map(c => cast(`"__omem_replace_source".${nameSql(c)}`, c)).join(",")} from (${render(source).trim()}) as "__omem_replace_source"(${names})`;
+    } else return { error: { code: "replace-shape", message: "REPLACE 只支持 VALUES 或 SELECT 来源" } };
+    const target = render([p[i + 4]]).trim();
+    const match = active.map(k => `(${k.map(c => `"__omem_replace_old".${nameSql(c)}="__omem_replace_new".${nameSql(c)}`).join(" and ")})`).join(" or ");
+    // The scalar subquery runs the delete to completion before the first row is inserted.
+    return { statement: `with "__omem_replace_rows"(${names}) as (${rows}), "__omem_replace_deleted" as (delete from ${target} as "__omem_replace_old" where exists(select 1 from "__omem_replace_rows" as "__omem_replace_new" where ${match}) returning 1) `
+      + `insert ${REPLACE_MARKER} into ${target}(${names}) select * from "__omem_replace_rows" where (select count(*) from "__omem_replace_deleted")>=0${render(p.slice(insertion, stop))}` };
   }
   for (let i = 0; i < parts.length; i++) if (word(parts[i]) === "on" && word(parts[i + 1]) === "conflict") {
     use("on-conflict"); if (word(parts[i + 2]) === "do" && word(parts[i + 3]) === "update") fail("conflict-target", "PostgreSQL DO UPDATE 必须指定冲突目标");

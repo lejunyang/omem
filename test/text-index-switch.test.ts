@@ -128,7 +128,9 @@ it.skipIf(!!reason)("prints the selected ranking in setup --check and only reads
     app.config.database={backend:"postgres",postgres:{...connection,textRanking:"pg_textsearch",connectionTimeoutMillis:5000,deadlineMillis:30000,passwordEnv:"OMEM_POSTGRES_PASSWORD"}};
     const {setupDatabaseSection}=await import("../src/setup.ts");
     const output=vi.spyOn(process.stderr,"write").mockImplementation(()=>true);
-    try {expect(await setupDatabaseSection(app.config,app.home,{check:true,app})).toBe(true);
+    // This database only holds the text-index experiment, never `setup database --init`: the check still reports the ranking, then fails on the unversioned schema.
+    try {expect(await setupDatabaseSection(app.config,app.home,{check:true,app})).toBe(false);
+      expect(output).toHaveBeenCalledWith(expect.stringContaining("表结构："));
       expect(output).toHaveBeenCalledWith(expect.stringContaining("全文排序：bm25"));
       expect(output).toHaveBeenCalledWith(expect.stringContaining("指定排序已回退"));
     } finally {output.mockRestore();}
