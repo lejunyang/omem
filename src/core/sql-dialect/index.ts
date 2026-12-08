@@ -21,6 +21,10 @@ export const RULES: readonly Rule[] = [
   { name: "output-expression", match: "未命名输出表达式", rewrite: "用原表达式文本补带引号别名，普通列按默认短列名" },
   { name: "output-alias", match: "输出别名及派生列引用", rewrite: "加双引号，按查询作用域保留大小写" },
   { name: "integer-predicate", match: "条件位置的裸数值常量", rewrite: "显式比较非零；保留 NULL", semantic: "仅处理确定的数值常量，不推断动态标量类型" },
+  { name: "boolean-context", match: "条件位置（WHERE/ON/HAVING/搜索式 CASE WHEN/AND/OR/NOT 的操作数）的 json_extract", rewrite: "omem_compat.truth(…)：按 SQLite 真值转 boolean，保留 NULL", semantic: "文本按开头的数字算真假（'1x' 真、'abc' 假），JSON true/false 为 1/0，对象和数组为假" },
+  { name: "compound-boolean", match: "UNION/INTERSECT/EXCEPT 同一输出列有的分支是比较、有的是其他值", rewrite: "该列的比较分支转 integer；各分支都是比较的列保持 boolean" },
+  { name: "aggregate-numeric", match: "sum/avg 的参数是 json_extract 或看不出数值类型的列（CTE、子查询的列）", rewrite: "omem_compat.num(x)：文本按开头的数字取值，其他文本为 0；数值和布尔原样或转 1/0；avg 结果转 double precision", semantic: "sum 的结果类型随输入：文本输入得 numeric，SQLite 视取值为整数或实数" },
+  { name: "round-digits", match: "round(x, n)", rewrite: "(round(omem_compat.num(x)::numeric, n))::double precision", semantic: "PostgreSQL 只有 numeric 版带位数的 round；结果按 SQLite 返回实数" },
   { name: "recursive-terms", match: "多种子/多递归边及递归 LIMIT", rewrite: "种子分组、LATERAL 索引边与有预算的物化入口", semantic: "保留 UNION 去重和节点预算；无排序的预算边界需验证候选集合" },
   { name: "update-ignore", match: "单列参数 UPDATE OR IGNORE", rewrite: "按唯一键、NOT NULL 和 CHECK 筛掉冲突行", semantic: "外键仍报错；条件/表达式唯一索引和多列更新需单独契约" },
   { name: "cast-integer", match: "CAST AS INTEGER", rewrite: "使用 bigint 保留 SQLite 的 64 位整数范围" },
@@ -166,6 +170,15 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     const types = tables.flatMap(t => t?.columnTypes?.[column] ? [t.columnTypes[column]] : []);
     return types.length > 0 && types.every(t => ["bigint", "numeric", "double precision"].includes(t));
   }
+  /**
+   * A json_extract value or a column whose type the translation cannot see as numeric (a CTE or subquery
+   * column is often json_extract text): SQLite reads its number at run time, PostgreSQL needs one.
+   */
+  function dynamicOperand(p: Part[]): boolean {
+    if (p.length === 1 && p[0].kind === "punctuation" && p[0].text.trim().startsWith("omem_compat.json_extract(")) return true;
+    const column = p.length === 1 && ["identifier", "quoted"].includes(p[0].kind) || p.length === 3 && p[1].text === "." && ["identifier", "quoted"].includes(p[2].kind);
+    return column && !isNumeric(p) && !booleanAliases.has(identifier(p.at(-1)).toLowerCase());
+  }
   const numericJson = (sql: string) => {
     if (sql.trim().startsWith("omem_compat.json_extract(")) { use("json-numeric"); return sql.replace("omem_compat.json_extract(", "omem_compat.json_numeric("); }
     return sql;
@@ -218,6 +231,8 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       const arity = (...counts: number[]) => { if (counts.includes(a.length)) return true; fail("function-arity", `${name} 的参数个数未覆盖：${a.length}`); return false; };
       if (["min", "max"].includes(name) && a.length >= 2) { use("scalar-minmax"); out = `(case when array_position(array[${a.join(",")}],null) is not null then null else ${name === "max" ? "greatest" : "least"}(${a.join(",")}) end)`; }
       else if (["sum", "min", "max"].includes(name) && a.length === 1 && booleanExpression(a[0])) { use("boolean-arithmetic"); out = `${name}((${a[0]})::integer)`; }
+      else if (["sum", "avg"].includes(name) && a.length === 1 && dynamicOperand(args[0])) { use("aggregate-numeric"); out = name === "avg" ? `(avg(omem_compat.num(${a[0]})))::double precision` : `sum(omem_compat.num(${a[0]}))`; }
+      else if (name === "round" && a.length === 2) { use("round-digits"); out = `(round((omem_compat.num(${a[0]}))::numeric,${a[1]}))::double precision`; }
       else if (name === "char") { use("char"); if (arity(1)) out = `chr(${a[0]})`; }
       else if (name === "ifnull") { use(name); if (arity(2)) out = `coalesce(${a.join(",")})`; }
       else if (["typeof", "miss_knowledge_query", "instr", "json_extract", "json_each", "json_type", "json_valid", "json_array_length"].includes(name)) {
@@ -278,16 +293,24 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
           const fmt = args[0]?.length === 1 ? decode(args[0][0]) : undefined;
           if (fmt === "%s") out = `floor(extract(epoch from ${time}))::bigint::text`;
           else if (fmt) {
-            const formats: Record<string, string> = { "%Y": "YYYY", "%m": "MM", "%d": "DD", "%H": "HH24", "%M": "MI", "%S": "SS", "%f": "SS.MS", "%F": "YYYY-MM-DD", "%T": "HH24:MI:SS", "%%": "%" };
-            let format = "", good = true;
-            for (let j = 0; j < fmt.length; j++) { if (fmt[j] !== "%") format += fmt[j]; else { const key = fmt.slice(j, j + 2); j++; if (formats[key]) format += formats[key]; else good = false; } }
+            const formats: Record<string, string> = { "%Y": "YYYY", "%m": "MM", "%d": "DD", "%H": "HH24", "%M": "MI", "%S": "SS", "%f": "SS.MS", "%F": "YYYY-MM-DD", "%T": "HH24:MI:SS" };
+            // Literal text goes in to_char quotes when it has letters: "DDTHH24" would read TH as an ordinal suffix.
+            let format = "", literal = "", good = true;
+            const flush = () => { format += /[\p{L}"\\]/u.test(literal) ? `"${literal.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"` : literal; literal = ""; };
+            for (let j = 0; j < fmt.length; j++) {
+              if (fmt[j] !== "%") { literal += fmt[j]; continue; }
+              const key = fmt.slice(j, j + 2); j++;
+              if (key === "%%") literal += "%"; else if (formats[key]) { flush(); format += formats[key]; } else good = false;
+            }
+            flush();
             if (good) out = `to_char(${time} at time zone 'UTC',${lit(format)})`; else fail("time-format", "strftime 格式尚未覆盖");
           } else fail("time-format", "strftime 需要静态格式");
         }
       } else {
         if (name === "coalesce") {
           use("coalesce-types");
-          if (args.some(arg => arg.length === 1 && arg[0].kind === "number")) {
+          // A numeric branch (a literal or a numeric column) gives every branch the same type.
+          if (args.some(arg => isNumeric(arg))) {
             out = `coalesce(${a.map(value => booleanExpression(value) ? `(${value})::integer` : numericJson(value)).join(",")})`;
           }
         }
@@ -381,10 +404,23 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       else if (word(p[i]) === "between") betweenDepths.add(conditionDepth);
       else if (word(p[i]) === "and" && betweenDepths.delete(conditionDepth)) betweenConjunctions.add(i);
     }
+    // `case x when v` compares x with v: that WHEN starts no condition. Finds the CASE the WHEN belongs to.
+    const simpleWhen = (n: number) => {
+      let depth = 0, ends = 0;
+      for (let k = n - 1; k >= 0; k--) {
+        if (p[k].text === ")") depth++;
+        else if (p[k].text === "(") { if (!depth) return false; depth--; }
+        else if (!depth && word(p[k]) === "end") ends++;
+        else if (!depth && word(p[k]) === "case") { if (ends) ends--; else return word(p[k + 1]) !== "when"; }
+      }
+      return false;
+    };
     // A literal is a predicate only between condition boundaries, never in SELECT or BETWEEN.
     for (let i = 0; i < p.length; i++) {
       const numeric = p[i].kind === 'number' || p[i].kind === 'punctuation' && /^(?:omem_compat\.json_valid\(|coalesce\(.*(?:json_numeric\(|::integer))/s.test(p[i].text.trim());
-      if (!numeric) continue;
+      // json_extract gives text; as a condition SQLite takes the truth of its value (a JSON true is 1).
+      const json = p[i].kind === "punctuation" && p[i].text.trim().startsWith("omem_compat.json_extract(");
+      if (!numeric && !json) continue;
       let nested=0,inFunction=false;
       for(let n=i-1;n>=0;n--) {
         if(p[n].text===')')nested++;
@@ -394,6 +430,8 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
           if(before&&!['select','where','having','on','when','and','or','not','exists','as','in'].includes(before)){inFunction=true;break;}
           if(before)break;
         }
+        // A condition keyword inside a function's parentheses starts a condition of its own: json(case when … end).
+        else if(!nested&&['where','having','on','when','and','or','not'].includes(word(p[n])))break;
       }
       if(inFunction)continue;
       let left = i - 1, right = i + 1;
@@ -401,7 +439,8 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       while (p[right]?.text === ")") right++;
       if ((["where", "having", "on", "when", "and", "or", "not"].includes(word(p[left])) || ['and','or'].includes(word(p[right])) && !betweenConjunctions.has(right) && (!p[left] || ['(', ','].includes(p[left].text) || word(p[left])==='select'))
         && (!p[right] || ["and", "or", "then", "group", "order", "limit", "union", "returning"].includes(word(p[right])) || p[right].text === ";")
-        && !betweenConjunctions.has(left)) {
+        && !betweenConjunctions.has(left) && !(word(p[left]) === "when" && simpleWhen(left))) {
+        if (json) { use("boolean-context"); replace(p, i, i, `omem_compat.truth(${p[i].text})`); continue; }
         use("integer-predicate"); replace(p, i, i, `(${p[i].text} <> 0)`);
       }
     }
@@ -492,6 +531,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     }
   }
   functions(parts);
+  compoundBooleans(parts);
   for (let i = 1; i < parts.length; i++) {
     if (["year", "month", "day", "hour", "minute", "second"].includes(word(parts[i]))
       && ([",", ";"].includes(parts[i + 1]?.text ?? ";") || word(parts[i + 1]) === "from")) {
@@ -538,6 +578,56 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     }
     if (!existing && suffix) parts.splice(insertion, 0, { ...parts[i], kind: "punctuation", before: "", text: suffix });
     replace(parts, i + 1, i + 2, parts[i + 2].before);
+  }
+  /**
+   * SQLite comparisons are integers 0/1, so one UNION branch may give `a='x'` where another gives 0. PostgreSQL
+   * needs one type per output column: where a column mixes booleans with other values, the booleans become
+   * integers. A column that is boolean in every branch stays boolean.
+   */
+  function compoundBooleans(p: Part[]) {
+    const groups = new Map<string, number[]>(), compound = new Set<string>(), stack: number[] = [-1];
+    let statement = 0;
+    for (let i = 0; i < p.length; i++) {
+      if (p[i].text === "(") stack.push(i); else if (p[i].text === ")") stack.pop(); else if (p[i].text === ";") statement++;
+      const key = `${statement}:${stack.at(-1)}`;
+      if (word(p[i]) === "select") groups.set(key, [...groups.get(key) ?? [], i]);
+      else if (["union", "intersect", "except"].includes(word(p[i]))) compound.add(key);
+    }
+    const stops = ["from", "union", "intersect", "except", "where", "group", "order", "limit", "having", "window"];
+    const wraps: Array<[number, number]> = [];
+    for (const [key, selects] of groups) {
+      if (!compound.has(key) || selects.length < 2) continue;
+      // Each branch's output expressions, without their aliases.
+      const branches = selects.map(start => {
+        let n = start + 1; if (["distinct", "all"].includes(word(p[n]))) n++;
+        const items: Array<[number, number]> = []; let depth = 0, from = n;
+        for (; n <= p.length; n++) {
+          const t = p[n];
+          if (t?.text === "(") depth++;
+          else if (t?.text === ")" && depth) depth--;
+          else if (!depth && (!t || t.text === ")" || t.text === ";" || t.text === "," || stops.includes(word(t)))) {
+            items.push([from, n - 1]); from = n + 1;
+            if (t?.text !== ",") break;
+          }
+        }
+        return items.map(([s, e]) => {
+          // An alias follows an operand: a value, a closing parenthesis, a rewritten call, END or NULL; not an operator.
+          const before = p[e - 1];
+          const operator = before?.kind === "punctuation" && before.text !== ")" && before.text.length <= 3;
+          if (e - 1 > s && word(before) === "as") e -= 2;
+          else if (e > s && ["identifier", "quoted"].includes(p[e].kind) && !operator && (before.kind !== "keyword" || ["end", "null"].includes(word(before)))) e -= 1;
+          const sql = render(p.slice(s, e + 1));
+          return { s, e, kind: word(p[s]) === "null" && s === e ? "null" : booleanExpression(sql) ? "boolean" : "other" };
+        });
+      });
+      const width = Math.min(...branches.map(b => b.length));
+      for (let column = 0; column < width; column++) {
+        const kinds = new Set(branches.map(b => b[column].kind));
+        if (kinds.has("boolean") && kinds.has("other")) for (const b of branches) if (b[column].kind === "boolean") wraps.push([b[column].s, b[column].e]);
+      }
+    }
+    if (wraps.length) use("compound-boolean");
+    for (const [s, e] of wraps.sort((x, y) => y[0] - x[0])) replace(p, s, e, `(${render(p.slice(s, e + 1)).slice(p[s].before.length)})::integer`);
   }
   /**
    * SQLite's REPLACE deletes every row that conflicts on any unique key, then inserts: omitted columns take their
