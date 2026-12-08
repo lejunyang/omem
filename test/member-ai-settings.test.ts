@@ -48,17 +48,20 @@ describe("成员 AI 顺序设置与工具提示", () => {
 
   it("本人可完整保存顺序，整页设置和专用接口返回同一配置", async () => {
     const url = "/api/agent-accounts/members";
-    expect((await server.inject({ url })).json()).toEqual({ order: [], login: "meanwhile" });
+    expect((await server.inject({ url })).json()).toEqual({ order: [], login: "meanwhile", spaceWork: { own: true, ownerBelow: 70 } });
     expect(ROUTE_RULES["GET " + url]).toBe("owner");
     expect(ROUTE_RULES["PUT " + url]).toBe("owner");
-    expect((await server.inject({ url, method: "PUT", payload: members })).json()).toEqual(members);
-    expect(loadConfig(app.home).agents.members).toEqual(members);
-    expect((await server.inject({ url: "/api/settings?section=members" })).json().config.agents.members).toEqual(members);
+    expect((await server.inject({ url, method: "PUT", payload: members })).json()).toMatchObject(members);
+    expect(loadConfig(app.home).agents.members).toMatchObject(members);
+    expect((await server.inject({ url: "/api/settings?section=members" })).json().config.agents.members).toMatchObject(members);
     const next = { login: "wait", order: [{ profile: "demo", use: "own" }] };
     expect((await server.inject({ url: "/api/settings", method: "PUT", payload: { agents: { members: next } } })).statusCode).toBe(200);
-    expect((await server.inject({ url })).json()).toEqual(next);
+    expect((await server.inject({ url })).json()).toMatchObject(next);
+    app.config.agents.members.spaceWork = { own: true, ownerBelow: 40 };
     expect((await server.inject({ url, method: "PUT", payload: { order: [], login: "meanwhile" } })).statusCode).toBe(200);
     expect(app.config.agents.members.order).toEqual([]);
+    // The order editor sends no spaceWork: what the owner set for members' spaces stays.
+    expect(app.config.agents.members.spaceWork).toEqual({ own: true, ownerBelow: 40 });
   });
 
   it("成员即使获授设置编辑能力，也不能改成员 AI 顺序", async () => {
@@ -69,7 +72,7 @@ describe("成员 AI 顺序设置与工具提示", () => {
       expect((await server.inject({ url: "/api/agent-accounts/members", method, headers: memberHeaders, ...(method === "PUT" ? { payload: members } : {}) })).statusCode).toBe(403);
     }
     expect((await server.inject({ url: "/api/settings", method: "PUT", headers: memberHeaders, payload: { agents: { members } } })).statusCode).toBe(403);
-    expect(app.config.agents.members).toEqual({ order: [], login: "meanwhile" });
+    expect(app.config.agents.members).toEqual({ order: [], login: "meanwhile", spaceWork: { own: true, ownerBelow: 70 } });
   });
 
   it("无效的用途、登录策略和额外字段均拒绝且不改原配置", async () => {
@@ -81,7 +84,7 @@ describe("成员 AI 顺序设置与工具提示", () => {
     ]) {
       expect((await server.inject({ url: "/api/agent-accounts/members", method: "PUT", payload })).statusCode).toBe(400);
     }
-    expect(app.config.agents.members).toEqual({ order: [], login: "meanwhile" });
+    expect(app.config.agents.members).toEqual({ order: [], login: "meanwhile", spaceWork: { own: true, ownerBelow: 70 } });
   });
 
   it("list_ai_backends 仅向成员展示自己的登录状态和配置的借用方式", async () => {
