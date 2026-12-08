@@ -19,20 +19,28 @@ export type BrowserContextGroup =
 export type BrowserContextResult = { groups: BrowserContextGroup[] };
 export type BrowserContextScope = { sources: string[] | null; pages: string[] | null; manages: string[] | null; userId: string };
 
-/** Built-in SQL functions only in indexes; normalization runs on indexed host candidates in the reader. */
-export function registerBrowserUrlFunctions(db: Db) {
-  sqliteFunction(db, "browser_host", { deterministic: true }, value => typeof value === "string" ? browserHostname(value) : null);
-  sqliteFunction(db, "browser_match", { deterministic: true }, (value, host, path, key) => {
-    if (typeof value !== "string") return -1;
-    let url: URL;
-    try { url = new URL(value); } catch { return -1; }
-    if ((url.protocol !== "http:" && url.protocol !== "https:") || url.hostname !== host) return -1;
-    // Most host candidates have a different path: tracking parameters and fragments need no work.
-    if ((url.pathname.replace(/\/+$/, "") || "/") !== path) return 0;
-    return normalizeBrowserUrl(value) === key ? 1 : 0;
-  });
+/** How an address matches the page: 1 the same URL, 0 the same host on another path or query, -1 another host or not a web address. */
+export function browserMatch(value: unknown, host: string, path: string, key: string): number {
+  if (typeof value !== "string") return -1;
+  let url: URL;
+  try { url = new URL(value); } catch { return -1; }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.hostname !== host) return -1;
+  // Most host candidates have a different path: tracking parameters and fragments need no work.
+  if ((url.pathname.replace(/\/+$/, "") || "/") !== path) return 0;
+  return normalizeBrowserUrl(value) === key ? 1 : 0;
 }
 
+/**
+ * The same two functions inside SQLite, for the SQL capture and diff scripts that replay older statements.
+ * The application matches in the reader instead (browserMatch, browserHostname): PostgreSQL has no
+ * application-registered SQL functions, and both backends must give the same results.
+ */
+export function registerBrowserUrlFunctions(db: Db) {
+  sqliteFunction(db, "browser_host", { deterministic: true }, value => typeof value === "string" ? browserHostname(value) : null);
+  sqliteFunction(db, "browser_match", { deterministic: true }, (value, host, path, key) => browserMatch(value, String(host), String(path), String(key)));
+}
+
+/** Candidate sources for a page (indexed URI ranges, then the visibility filter); the URL match runs in the reader. */
 export function browserSourceQuery(url: string, scope: BrowserContextScope) {
   const key = normalizeBrowserUrl(url)!;
   const host = browserHostname(key)!;
@@ -54,51 +62,53 @@ export function browserSourceQuery(url: string, scope: BrowserContextScope) {
       and s.kind='doc' and coalesce(json_extract(d.meta,'$.documentId'),'')!=''
       and (s.visibility='lark-access' or coalesce(json_extract(p.settings,'$.larkAccess'),0)!=0)
   )`;
-  params.push(host, new URL(key).pathname, key, scope.sources === null ? null : "scoped", JSON.stringify(scope.sources),
+  params.push(scope.sources === null ? null : "scoped", JSON.stringify(scope.sources),
     scope.manages === null ? null : "scoped", JSON.stringify(scope.manages), scope.userId);
   if (scope.manages !== null) params.push(scope.userId, new Date(Date.now() - 86400_000).toISOString());
-  params.push(
-    scope.pages === null ? null : "scoped", JSON.stringify(scope.pages));
-  const sql = `with candidates as materialized (${candidates.join(" union all ")}),
-    classified as materialized (
-      select s.id, s.title, s.kind, s.space_id, s.updated_at, max(browser_match(s.address,?,?,?)) exact
-      from candidates s
-      where (? is null or s.space_id in (select value from json_each(?)))
-        and (s.visibility!='restricted' or ? is null or s.space_id in (select value from json_each(?))
-          or exists(select 1 from source_viewers v where v.source_id=s.id and v.user_id=?))
-        and ${larkVisible}
-      group by s.id
-    ), matched as materialized (
-      select * from classified where exact>=0
-    ), ranked as (
-      select *, count(*) over (partition by exact) total,
-        row_number() over (partition by exact order by updated_at desc, id) position from matched
-    ), cited as materialized (
-      select distinct p.id, p.slug, p.title, p.space_id, p.updated_at
-      from matched m join page_cites c on c.source_id=m.id join pages p on p.id=c.page_id
-      where (? is null or p.space_id in (select value from json_each(?)))
-    ), wiki as (
-      select *, count(*) over () total, row_number() over (order by updated_at desc, id) position from cited
-    )
-    select case when exact then 'url-sources' else 'site-sources' end group_id, total,
-      json_object('type','source','id',id,'ref','src:'||id,'title',title,'kind',kind,'spaceId',space_id,'updatedAt',updated_at) item
-      from ranked where position<=5
-    union all select 'wiki', total, json_object('type','page','id',id,'slug',slug,'title',title,'spaceId',space_id)
-      from wiki where position<=5`;
-  return { sql, params };
+  const sql = `with candidates as materialized (${candidates.join(" union all ")})
+    select s.id, s.title, s.kind, s.space_id, s.updated_at, s.address from candidates s
+    where (? is null or s.space_id in (select value from json_each(?)))
+      and (s.visibility!='restricted' or ? is null or s.space_id in (select value from json_each(?))
+        or exists(select 1 from source_viewers v where v.source_id=s.id and v.user_id=?))
+      and ${larkVisible}`;
+  return { sql, params, host, path: new URL(key).pathname, key };
 }
 
+/** Wiki pages citing the matched sources: the five newest and how many there are. */
+export function browserCitedQuery(ids: string[], scope: BrowserContextScope) {
+  return { sql: `select p.id, p.slug, p.title, p.space_id, count(*) over () total from pages p
+    where p.id in (select c.page_id from page_cites c where c.source_id in (select value from json_each(?)))
+      and (? is null or p.space_id in (select value from json_each(?)))
+    order by p.updated_at desc, p.id limit 5`, params: [JSON.stringify(ids), scope.pages === null ? null : "scoped", JSON.stringify(scope.pages)] as SQLInputValue[] };
+}
+
+type Candidate = { id: string; title: string; kind: string; space_id: string; updated_at: string; address: string | null };
+const newestFirst = (a: { updated_at: string; id: string }, b: { updated_at: string; id: string }) =>
+  a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 export function queryBrowserSources(db: Db, url: string, scope: BrowserContextScope): BrowserContextResult {
   const query = browserSourceQuery(url, scope);
-  const rows = all(db, query.sql, ...query.params) as { group_id: "url-sources" | "site-sources" | "wiki"; total: number; item: string }[];
+  // A source reached through several ranges keeps its best match.
+  const best = new Map<string, Candidate & { exact: number }>();
+  for (const row of all<Candidate>(db, query.sql, ...query.params)) {
+    const exact = browserMatch(row.address, query.host, query.path, query.key), seen = best.get(row.id);
+    if (!seen || exact > seen.exact) best.set(row.id, { ...row, exact });
+  }
+  const matched = [...best.values()].filter(r => r.exact >= 0).sort(newestFirst);
   const groups: BrowserContextGroup[] = [];
-  for (const id of ["url-sources", "site-sources", "wiki"] as const) {
-    const own = rows.filter(r => r.group_id === id);
-    if (own.length) groups.push({ id, total: own[0].total, items: own.map(r => JSON.parse(r.item)) });
+  for (const [id, exact] of [["url-sources", 1], ["site-sources", 0]] as const) {
+    const own = matched.filter(r => r.exact === exact);
+    if (own.length) groups.push({ id, total: own.length, items: own.slice(0, 5).map(r =>
+      ({ type: "source", id: r.id, ref: `src:${r.id}`, title: r.title, kind: r.kind, spaceId: r.space_id, updatedAt: r.updated_at })) });
+  }
+  if (matched.length) {
+    const cited = browserCitedQuery(matched.map(r => r.id), scope);
+    const pages = all<{ id: string; slug: string; title: string; space_id: string; total: number }>(db, cited.sql, ...cited.params);
+    if (pages.length) groups.push({ id: "wiki", total: pages[0].total, items: pages.map(p => ({ type: "page", id: p.id, slug: p.slug, title: p.title, spaceId: p.space_id })) });
   }
   return { groups };
 }
 
+/** Recorded skills whose target is on the page's host, newest first; the hostname check runs in the reader. */
 export function browserSkillQuery(url: string, userId: string) {
   const host = browserHostname(url)!;
   const params: SQLInputValue[] = [];
@@ -107,8 +117,16 @@ export function browserSkillQuery(url: string, userId: string) {
     return `select target, skill, created_at, user_id from remote_recordings indexed by remote_recordings_target
       where target collate nocase >= ? and target collate nocase < ? and skill is not null and skill != ''`;
   });
-  params.push(host, userId, userId);
-  return { sql: `with candidates as (${ranges.join(" union all ")}) select skill name, max(created_at) at from candidates
-    where browser_host(target)=?
-      and (?='owner' or user_id=?) group by skill order by at desc, skill`, params };
+  params.push(userId, userId);
+  return { sql: `with candidates as (${ranges.join(" union all ")}) select target, skill, created_at from candidates
+    where (?='owner' or user_id=?)`, params, host };
+}
+export function queryBrowserSkills(db: Db, url: string, userId: string): { name: string; at: string }[] {
+  const query = browserSkillQuery(url, userId);
+  const latest = new Map<string, string>();
+  for (const row of all<{ target: string; skill: string; created_at: string }>(db, query.sql, ...query.params)) {
+    if (browserHostname(row.target) !== query.host) continue;
+    if (!latest.has(row.skill) || row.created_at > latest.get(row.skill)!) latest.set(row.skill, row.created_at);
+  }
+  return [...latest].map(([name, at]) => ({ name, at })).sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 }

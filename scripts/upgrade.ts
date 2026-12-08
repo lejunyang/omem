@@ -96,20 +96,27 @@ if (!has("--no-global")) {
     if (globalRoot && existsSync(join(globalRoot, old))) step(`移除旧名字的全局 omem（npm uninstall -g ${old}）`, "npm", ["uninstall", "-g", old], { optional: true });
   step("安装为全局 omem（npm install -g .）", "npm", ["install", "-g", "."], { optional: true });
 }
-// The optional PostgreSQL packages, only where PostgreSQL is selected. Loaded from the fresh build: this script
-// itself must start on a checkout that has no node_modules yet, and its own imports predate the pull.
+// Only where PostgreSQL is selected: the optional driver packages, then the structure scripts for the new
+// SQLite migrations. Loaded from the fresh build: this script itself must start on a checkout that has no
+// node_modules yet, and its own imports predate the pull.
 try {
   const built = (file: string) => import(pathToFileURL(join(root, "dist", "src", "core", file)).href);
-  const [{ loadConfig }, { omemHome }, { driverStatus, upgradeDriver, POSTGRES_DEVELOPMENT }] = await Promise.all([built("config.js"), built("home.js"), built("sql-driver/setup.js")]);
+  const [{ loadConfig }, { omemHome }, { driverStatus, upgradeDriver, migratePostgres }] = await Promise.all([built("config.js"), built("home.js"), built("sql-driver/setup.js")]);
   const dataHome = home ?? omemHome(), databaseConfig = loadConfig(dataHome);
   if (driverStatus(databaseConfig, dataHome)) {
-    console.log(`\n▶ ${POSTGRES_DEVELOPMENT}`);
+    console.log("\n▶ PostgreSQL：驱动依赖和表结构");
     upgradeDriver(databaseConfig, dataHome);
     console.log(driverStatus(databaseConfig, dataHome)!.message);
+    try {
+      const result = migratePostgres(databaseConfig, dataHome);
+      console.log(result.applied.length ? `  表结构 ${result.from} → ${result.to}` : `  表结构已是第 ${result.from} 版`);
+    } catch (error) {
+      // The service checks the version at start and says the same thing if it still differs.
+      console.log(`  跳过：PostgreSQL 表结构没有升级（${(error as Error).message}）。服务在版本对上之前不会启动`);
+    }
   }
 } catch (error) {
-  // The service still runs on SQLite: a driver that cannot be installed is said here and in the service state, and the update goes on.
-  console.log(`  跳过：PostgreSQL 驱动依赖没有装好（${(error as Error).message}）`);
+  console.log(`  跳过：PostgreSQL 驱动依赖没有装好（${(error as Error).message}）。服务在装好之前不会启动`);
 }
 if (has("--restart")) step("重启后台服务", process.execPath, [join(root, "dist", "src", "cli.js"), ...(home ? ["--home", home] : []), "service", "restart"]);
 console.log("\n✓ 完成");

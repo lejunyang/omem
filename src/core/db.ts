@@ -3271,30 +3271,51 @@ export const migrations: readonly string[] = [
      where transport = 'acp' and failure_reason like '创建时使用的后端配置已变更或移除%';`,
 ];
 
+/**
+ * The application's database handle. SQLite is `DatabaseSync` itself; an external database (PostgreSQL)
+ * is an adapter with the same members the SQL entry below uses (`prepare`, `exec`, `isTransaction`,
+ * `isOpen`, `close`). Modules never call either directly: they go through the entry functions.
+ */
 export type Db = DatabaseSync;
-/** Execution-only adapter for independent SQL-driver experiments; never opens an App. */
+export type DbBackend = "sqlite" | "postgres";
+/** The synchronous facade an external backend provides (core/sql-driver/index.ts). */
 type DriverExecution = {
   stmt(sql: string): SqlStatement; exec(sql: string): void;
   readonly inTx: boolean;
   begin(options?: { mode?: "deferred" | "immediate" }): void;
   commit(): void; rollback(): void;
   tx<T>(fn: () => T, options?: { mode?: "deferred" | "immediate" }): T;
+  close?(): void;
 };
 const executionDrivers = new WeakMap<Db, DriverExecution>();
+/** A feature that only exists for the SQLite file (vacuum, attach, dbstat, registered SQL functions). */
+export class SqliteOnlyError extends Error {
+  /** The HTTP answer when a route reaches it (server/http.ts reads statusCode). */
+  readonly statusCode = 409;
+  constructor(what: string) { super(`${what}只在 SQLite 数据库上可用；当前数据库是 PostgreSQL`); this.name = "SqliteOnlyError"; }
+}
 export function sqlDriverDb(driver: DriverExecution): Db {
+  let open = true;
   const db = {
     prepare: (sql: string) => driver.stmt(sql),
     get isTransaction() { return driver.inTx; },
+    get isOpen() { return open; },
     exec(sql: string) {
-      if (/^begin(?: immediate)?$/i.test(sql)) driver.begin();
+      if (/^begin(?: immediate)?$/i.test(sql)) driver.begin(/immediate/i.test(sql) ? { mode: "immediate" } : { mode: "deferred" });
       else if (/^commit$/i.test(sql)) driver.commit();
       else if (/^rollback$/i.test(sql)) driver.rollback();
       else driver.exec(sql);
     },
+    close() { if (!open) return; open = false; driver.close?.(); },
+    function(name: string) { throw new SqliteOnlyError(`应用注册的 SQL 函数 ${name} `); },
   } as unknown as Db;
   executionDrivers.set(db, driver);
   return db;
 }
+export function dbBackend(db: Db): DbBackend { return executionDrivers.has(db) ? "postgres" : "sqlite"; }
+/** Refuse a SQLite-file feature on another backend with a readable reason, before any SQL runs. */
+export function requireSqlite(db: Db, what: string) { if (executionDrivers.has(db)) throw new SqliteOnlyError(what); }
+const sqliteOnly = requireSqlite;
 
 /** Open a SQLite file without application migrations or connection pragmas. */
 export function openSqliteFile(path: string, options: { readOnly?: boolean } = {}): Db {
@@ -3303,7 +3324,8 @@ export function openSqliteFile(path: string, options: { readOnly?: boolean } = {
   finally { noteSync("sqlite open file", start); }
 }
 
-export function openDb(path: string): Db {
+/** `through` stops after that many migrations: only the PostgreSQL script generator (scripts/sql-pg-migration.ts) uses it. */
+export function openDb(path: string, options: { through?: number } = {}): Db {
   const db = openSqliteFile(path);
   db.exec("pragma journal_mode = wal; pragma foreign_keys = on; pragma busy_timeout = 5000;");
   let version = (db.prepare("pragma user_version").get() as { user_version: number }).user_version;
@@ -3318,7 +3340,7 @@ export function openDb(path: string): Db {
       !db.prepare("select 1 from sqlite_schema where type='table' and name='owner_choices'").get()) {
     version--;
   }
-  for (let i = version; i < migrations.length; i++) {
+  for (let i = version; i < (options.through ?? migrations.length); i++) {
     db.exec("begin");
     try {
       // A capabilities database may already have migrated its observer role at the
@@ -3345,6 +3367,7 @@ export function withinTx<T>(db: Db, fn: () => T): T {
 
 export function tx<T>(db: Db, fn: () => T, options: { mode?: "deferred" | "immediate" } = {}): T {
   const driver = executionDrivers.get(db);
+  // The facade times its own BEGIN (with the writer lock) and COMMIT (core/sql-driver/index.ts `timing`).
   if (driver) return driver.tx(fn, options);
   // Both can hold the main thread: waiting for another process's write lock (busy_timeout, up to
   // 5 s), and the commit's sync to disk. Timed so a stall names them.
@@ -3446,18 +3469,19 @@ export function exec(db: Db, sql: string): void {
   try { if (SQL_RECORDING) recordCall(db,"exec","exec",sql,[],()=>db.exec(sql)); else db.exec(sql); } finally { noteSync(sqlName(sql), start); }
 }
 
-/** SQLite file management and catalogue reads, separate from portable SQL. */
+/** SQLite file management and catalogue reads, separate from portable SQL. Refused on other backends. */
 export function sqliteAll<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T[] {
-  return all<T>(db, sql, ...params);
+  sqliteOnly(db, "SQLite 目录与文件查询"); return all<T>(db, sql, ...params);
 }
 export function sqliteOne<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T | undefined {
-  return one<T>(db, sql, ...params);
+  sqliteOnly(db, "SQLite 目录与文件查询"); return one<T>(db, sql, ...params);
 }
 export function sqliteRun(db: Db, sql: string, ...params: SqlParams): SqlChanges {
-  return run(db, sql, ...params);
+  sqliteOnly(db, "SQLite 文件操作"); return run(db, sql, ...params);
 }
-export function sqliteExec(db: Db, sql: string): void { exec(db, sql); }
+export function sqliteExec(db: Db, sql: string): void { sqliteOnly(db, "SQLite 文件操作"); exec(db, sql); }
 export function sqliteFunction(db: Db, name: string, options: FunctionOptions, fn: (...args: SQLOutputValue[]) => SQLInputValue): void {
+  sqliteOnly(db, `应用注册的 SQL 函数 ${name} `);
   const start = performance.now();
   try { db.function(name, options, fn); } finally { noteSync(`sqlite function ${name}`, start); }
 }
