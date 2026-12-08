@@ -56,7 +56,7 @@ export function replayFailure(state: BridgeTaskState, error: Error, text = state
   const known: ReplayReason[] = ["missing", "ambiguous", "expectation", "page_error", "login", "pending", "timeout"];
   const stopReason = reason ?? (known.includes(mapped as ReplayReason) ? mapped as ReplayReason : "page_error");
   const candidates: ReplayCandidate[] | undefined = error instanceof ActuatorError && error.candidates.length
-    ? error.candidates.map(({ role, name, text, css }) => ({ locator: Object.fromEntries(Object.entries({ role, name, text, css: css.slice(0, 2000) }).filter(([, value]) => value)), description: text.slice(0, 500) })) : undefined;
+    ? error.candidates.map(({ role, name, text, css, frame }) => ({ locator: Object.fromEntries(Object.entries({ role, name, text, css: css.slice(0, 2000) }).filter(([, value]) => value)), description: text.slice(0, 500), ...(frame && { frame }) })) : undefined;
   const actionDone = state.actionDone === true || state.results[index]?.actionDone === true;
   const result = limitReplayResult({ ok: false, error: error.message, result: {
     ...replayProgress({ ...state, actionDone }, text), reason: stopReason, ...(candidates && { candidates })

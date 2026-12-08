@@ -182,7 +182,8 @@ export function createActuatorService(gate: ActuatorGate) {
           if (remaining <= 200) {
             await actuatorDelay(Math.max(0, remaining), control.signal);
             const seconds = Math.round((deadline - since) / 100) / 10;
-            throw new ActuatorError("timeout", reply.reason === "disabled" ? `等了 ${seconds} 秒，元素一直不可操作` : `等了 ${seconds} 秒，元素还没出现`, reply.candidates);
+            const frames = reply.outsideFrames?.length ? `；页面含名单外的框架：${reply.outsideFrames.join("、")}` : "";
+            throw new ActuatorError("timeout", (reply.reason === "disabled" ? `等了 ${seconds} 秒，元素一直不可操作` : `等了 ${seconds} 秒，元素还没出现`) + frames, reply.candidates);
           }
           await actuatorDelay(200, control.signal);
         } while (true);
