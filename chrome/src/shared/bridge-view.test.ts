@@ -55,6 +55,13 @@ test("要本人动手的数和横幅：等批准加上停在登录框的", () =>
   expect(attentionCount(state({ pending: [pending], tasks: [task({ phase: "login" })] }))).toBe(2);
   expect(attentionText(state({ pending: [pending] }))).toBe("助手等你批准 1 个写请求");
   expect(attentionText(state({ tasks: [task({ phase: "login" })] }))).toBe("助手停在登录框，等你处理");
+  // 等你允许名单外的站点：也算要你动手，横幅写出是哪个站点
+  const site = task({ phase: "site", site: { host: "partner.example.test", url: "https://partner.example.test/" } });
+  expect(attentionCount(state({ pending: [pending], tasks: [site] }))).toBe(2);
+  expect(attentionText(state({ tasks: [site] }))).toBe("助手等你允许打开 partner.example.test");
+  expect(attentionText(state({ pending: [pending], tasks: [site, task({ taskId: "t2", phase: "login" })] }))).toBe("助手等你批准 1 个写请求，还要允许打开 partner.example.test，还停在一个登录框");
+  expect(operating(state({ tasks: [site] }))).toBe(true);
+  expect(stepRows(site)[3]).toMatchObject({ state: "waiting", note: "等你允许 partner.example.test" });
   expect(operating(state({ tasks: [task()] }))).toBe(true);
   expect(operating(state())).toBe(false);
   expect(taskForPending(state({ tasks: [task({ phase: "pending" })] }), pending)?.taskId).toBe("t1");

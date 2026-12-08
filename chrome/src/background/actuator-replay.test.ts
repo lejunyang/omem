@@ -3,7 +3,8 @@ import { actuatorDelay, createActuatorService, type ActuatorGate } from "./actua
 import type { TaskControl } from "./bridge-client.ts";
 import type { BrowserTask } from "../shared/bridge-protocol.ts";
 import { replayTaskFields } from "../shared/bridge-replay.ts";
-import { actuatorScene, invokeActuator } from "./actuator-page.ts";
+import { actuatorScene, actuatorScreenshot, invokeActuator } from "./actuator-page.ts";
+import { dropTaskSites, grantTaskSite } from "./task-sites.ts";
 
 vi.mock("./actuator-page.ts", () => ({ invokeActuator: vi.fn(), actuatorScene: vi.fn(), actuatorScreenshot: vi.fn(), actuatorFetch: vi.fn() }));
 const invoke = vi.mocked(invokeActuator);
@@ -18,7 +19,7 @@ beforeEach(() => {
     update: vi.fn(async () => ({})), query: async () => []
   }, windows: { update: vi.fn(async () => ({})) } });
   invoke.mockReset().mockResolvedValue({ ok: true }); scene.mockReset().mockResolvedValue("项目 A token=hidden");
-  gate = { prepare: vi.fn(async () => {}), suspend: vi.fn(async () => {}), finish: vi.fn(async () => {}), settle: vi.fn(async () => {}), assert: vi.fn(), receipts: () => [], observed: vi.fn(() => true) };
+  gate = { prepare: vi.fn(async () => {}), suspend: vi.fn(async () => {}), finish: vi.fn(async () => {}), settle: vi.fn(async () => {}), assert: vi.fn(), receipts: () => [], blocked: () => [], observed: vi.fn(() => true) };
   task = { kind: "replay", taskId: "task", runId: "run", skill: "order-save", tabId: 1, expiresAt: Date.now() + 10_000,
     args: { origin: "https://example.test", site: "example.test", from: "save", startStep: 2, totalSteps: 3, steps: [
       { id: "save", action: "click", locator: { css: "#save" } }, { id: "read", action: "extract", extract: { text: "#result" } }
@@ -26,7 +27,7 @@ beforeEach(() => {
   const state = { taskId: task.taskId, runId: task.runId, kind: task.kind, phase: "running" as const, index: 0, results: [], ...replayTaskFields(task) };
   control = { state, signal: new AbortController().signal, checkpoint: async () => {}, update: async patch => { Object.assign(state, patch); } };
 });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { dropTaskSites(task.taskId); vi.useRealTimers(); vi.unstubAllGlobals(); });
 test("从中间开始只执行下发步骤，每一步回报 actionDone 并复用正则预期", async () => {
   control.state.steps[0]!.expect = { urlPattern: "^https://example\\.test/orders/\\d+$", request: { method: "POST", urlPattern: "/orders/\\d+$" } };
   const output = await createActuatorService(gate).execute(task, control);
@@ -125,17 +126,51 @@ test.each(["missing", "disabled"])("%s 超时说明等待原因，不执行后�
   expect(await output).toMatchObject({ ok: false, error: reason === "disabled" ? "等了 0.5 秒，元素一直不可操作" : "等了 0.5 秒，元素还没出现" });
   expect(invoke.mock.calls.some(([, c]) => c.kind === "step" && c.step.id === "read")).toBe(false);
 });
+test.each(["missing", "disabled"])("%s 重找期间等待站点授权，允许后仍保留单步等待时间", async reason => {
+  vi.useFakeTimers(); control.state.steps[0]!.timeoutMs = 1000;
+  let attempts = 0;
+  vi.stubGlobal("chrome", { ...chrome, tabs: { ...chrome.tabs,
+    get: vi.fn(async (id: number) => ({ id, url: attempts ? "https://outside.test/orders/17" : "https://example.test/orders/17", windowId: 1, status: "complete" }))
+  } });
+  control.checkpoint = async () => {
+    if (control.state.phase !== "site") return;
+    await actuatorDelay(2000, control.signal);
+    grantTaskSite(task.taskId, "outside.test"); control.state.phase = "running";
+  };
+  invoke.mockImplementation(async (_tab, command) => command.kind === "step" && command.step.action === "click" && ++attempts < 3
+    ? { ok: false, reason } : { ok: true });
+  const output = createActuatorService(gate).execute(task, control);
+  await vi.advanceTimersByTimeAsync(2700);
+  expect(await output).toMatchObject({ ok: true }); expect(attempts).toBe(3);
+  expect(invoke.mock.calls.filter(([, command]) => command.kind === "step" && command.step.action === "click").slice(1)
+    .every(([, , sites]) => sites.includes("outside.test"))).toBe(true);
+});
+test("读取截图展开图片与视口，遮盖同时使用任务临时名单", async () => {
+  task.kind = "read"; task.args.screenshot = true;
+  grantTaskSite(task.taskId, "frame.example.test");
+  const viewport = { width: 1440, height: 900, devicePixelRatio: 2 };
+  vi.mocked(actuatorScreenshot).mockResolvedValueOnce({ screenshot: "image", viewport });
+  const output = await createActuatorService(gate).execute(task, control);
+  expect(output).toMatchObject({ ok: true, result: { screenshot: "image", viewport } });
+  expect(actuatorScreenshot).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), ["example.test", "frame.example.test"]);
+});
 test("登录框停下并解除任务范围，交现场，不等待继续或重试点击", async () => {
   invoke.mockResolvedValue({ ok: false, reason: "login", login: { reason: "页面要求登录", css: "#password" } });
   const output = await createActuatorService(gate).execute(task, control);
   expect(output).toMatchObject({ ok: false, result: { reason: "login", text: "项目 A token=[REDACTED]", steps: [{ id: "save", ok: false, actionDone: false }] } });
   expect(gate.suspend).toHaveBeenCalled();
 });
-test("写请求在最后一步被拒也标该步失败；名单外站点直接拒绝", async () => {
+test("写请求在最后一步被拒也标该步失败；名单外站点先问本人，没允许就停", async () => {
   vi.mocked(gate.settle).mockImplementation(async () => { if (control.state.actionDone) throw new Error("写请求已拒绝"); });
   expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: false, result: { stoppedAt: "save", reason: "page_error", steps: [{ id: "save", ok: false, actionDone: true }] } });
   task.args.origin = "https://outside.test";
-  expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: false, error: expect.stringContaining("名单"), result: { reason: "page_error" } });
+  const phases: string[] = [];
+  const update = control.update;
+  control.update = async patch => { if (patch.phase) phases.push(patch.phase); await update(patch); };
+  // 桩的 checkpoint 立即放开、没有人回答：当成没允许。
+  expect(await createActuatorService(gate).execute(task, control)).toMatchObject({ ok: false, error: expect.stringContaining("本人没有允许 outside.test"), result: { reason: "page_error" } });
+  expect(phases).toContain("site");
+  expect(control.state.site).toMatchObject({ host: "outside.test" });
 });
 test("回放只交约定的步骤结果，大请求回执不会挤掉账本", async () => {
   gate.receipts = () => Array.from({ length: 100 }, (_, i) => ({ id: String(i), method: "POST", url: "https://example.test/" + "a".repeat(8000), source: "gate", outcome: "response", status: 200 }));

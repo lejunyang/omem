@@ -8,7 +8,9 @@ export interface BridgePresence { present: boolean; idleActive: boolean; foregro
 export interface BridgeIdentity { id: string; name: string }
 export interface BridgeTaskState {
   taskId: string; runId: string; kind: BrowserTask["kind"]; tabId?: number;
-  phase: "queued" | "running" | "paused" | "login" | "pending" | "done" | "failed";
+  phase: "queued" | "running" | "paused" | "login" | "pending" | "site" | "done" | "failed";
+  /** phase 为 site 时：要去的名单外站点（host 是要加进名单的主机模式，url 已遮盖），等本人在侧边栏允许或拒绝。 */
+  site?: { host: string; url: string };
   steps: ActuatorStep[]; index: number; results: StepResult[]; message?: string;
   /** skill 只取宿主任务；index 仍是本次 steps 的下标，完整技能步号为 startStep + index。 */
   /** 宿主给的任务标题（登录态这类任务直接显示它）；没有时按 kind 写一句。 */
@@ -32,6 +34,8 @@ export type BridgeMessage =
   | { type: "omem-bridge:rename"; name: string }
   | { type: "omem-bridge:control"; taskId: string; action: "pause" | "resume" | "stop" }
   | { type: "omem-bridge:answer"; askId: string; approved: boolean; choice?: 0 | 1 }
+  /** 名单外站点的提问：once 只对这个任务放行，always 加进管理页的名单，deny 让任务失败。 */
+  | { type: "omem-bridge:site"; taskId: string; host: string; choice: "once" | "always" | "deny" }
   | { type: "omem-bridge:context"; windowId: number };
 export type BridgeReply = { ok: true; state?: BridgeState; browser?: { id: string; tabId: number; url: string; title: string } } | { ok: false; error: string };
 export interface BridgeSideMessage { type: "omem-bridge:watch"; windowId: number }

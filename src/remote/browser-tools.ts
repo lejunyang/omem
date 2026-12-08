@@ -4,6 +4,7 @@ import type { ToolContext } from "../agents/tools.ts";
 import { guardEnabled, injectionScore } from "../sources/guard.ts";
 import { browserBridge, browserId, offlineMessage, webUrl, writeMethods, type BrowserInfo, type BrowserResult } from "./browser-bridge.ts";
 import { redactUrl } from "./redact.ts";
+import { issueUploadFiles, type UploadFileRef } from "./browser-files.ts";
 import { actuatorStep } from "./browser-steps.ts";
 import { BROWSER_STEPS_FILE, validateBrowserSteps } from "./browser-steps.ts";
 import { replayArguments, replayInputs } from "./browser-replay.ts";
@@ -129,6 +130,8 @@ async function perform(ctx: ToolContext, kind: "read" | "act" | "fetch" | "repla
   }
   if ("path" in params && URL.parse(params.path, page)?.origin !== page.origin) return "browser_fetch 只接受当前页面的同源路径";
   const { skill, ...taskParams } = "skill" in params ? params : { ...params, skill: undefined };
+  // 上传步骤的文件换成交给这台浏览器的一次性下载地址（browser-files.ts）；文件内容不进任务参数。
+  if (kind === "act" && "steps" in taskParams) taskParams.steps = await issueUploadFiles(ctx, b.browserId, taskParams.steps as (typeof taskParams.steps[number] & { files?: UploadFileRef[] })[]);
   const reply = await browserBridge(ctx.app).send(ctx, b.browserId, kind, { ...taskParams, origin: page.origin }, targetTab, deadline, skill);
   return material(ctx, reply, deadline);
 }

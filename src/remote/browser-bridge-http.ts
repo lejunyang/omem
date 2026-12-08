@@ -5,6 +5,7 @@ import type { App } from "../core/app.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { browserBridge, browserId, helloSchema } from "./browser-bridge.ts";
+import { takeUploadFile, uploadFileStream } from "./browser-files.ts";
 
 function parse<S extends z.ZodType>(schema: S, input: unknown): z.output<S> {
   const parsed = schema.safeParse(input);
@@ -31,6 +32,14 @@ export function registerBrowserBridge(server: FastifyInstance, app: App) {
     reply.raw.once("close", close);
     try { return await bridge.poll(q.browser, q.presence === "1", controller.signal); }
     finally { reply.raw.off("close", close); }
+  });
+  // 上传步骤的文件：一次性地址（browser-files.ts），只给登记时指定的那台浏览器。
+  server.get("/api/browser/bridge/files/:token", options, async (req, reply) => {
+    const { token: id } = parse(z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/) }), req.params);
+    const ticket = takeUploadFile(id, parse(z.object({ browser: browserId }), req.query).browser);
+    reply.header("content-type", ticket.type).header("content-length", String(ticket.size)).header("cache-control", "no-store")
+      .header("x-omem-file-name", encodeURIComponent(ticket.name));
+    return reply.send(uploadFileStream(ticket));
   });
   server.post("/api/browser/bridge/ack", options, async req => {
     const input = parse(z.object({ browser: browserId, taskId: z.string().uuid() }), req.body);
