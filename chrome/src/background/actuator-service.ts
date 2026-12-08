@@ -176,9 +176,15 @@ export function createActuatorService(gate: ActuatorGate) {
         let reply: DomReply;
         do {
           reply = await invoke(current, { kind: "step", step }, task, control, deadline);
-          if (reply.ok || step.action !== "wait_for" || reply.reason !== "missing") break;
-          if (Date.now() >= deadline) throw new ActuatorError("timeout", "等待元素超时");
-          await actuatorDelay(100, control.signal);
+          if (reply.ok || !["missing", "disabled"].includes(reply.reason ?? "")) break;
+          // SPA 渲染和控件启用共用单步期限。重找仍走 invoke，逐次核对名单、暂停和登录。
+          const remaining = deadline - Date.now();
+          if (remaining <= 200) {
+            await actuatorDelay(Math.max(0, remaining), control.signal);
+            const seconds = Math.round((deadline - since) / 100) / 10;
+            throw new ActuatorError("timeout", reply.reason === "disabled" ? `等了 ${seconds} 秒，元素一直不可操作` : `等了 ${seconds} 秒，元素还没出现`, reply.candidates);
+          }
+          await actuatorDelay(200, control.signal);
         } while (true);
         requireSuccess(reply);
         data = reply.data;
