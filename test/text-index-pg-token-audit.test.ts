@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sample, queryLexemes, audit } from "../scripts/text-index-pg-token-audit.ts";
+import { sample, queryLexemes, audit, UTF8_LOCALE } from "../scripts/text-index-pg-token-audit.ts";
 import { textPostgresSkipReason } from "../scripts/text-index-pg-experiment.ts";
 
 describe("public token audit", () => {
@@ -21,7 +21,7 @@ describe("public token audit", () => {
     expect(c.documents.positionDifferences).toBe(0);
     expect(c.queries.queryLost).toBe(0);
     expect(c.queries.querySplit).toBe(0);
-    expect(result.results.find(r=>r.locale==="C.UTF-8")!.documents.lost).toBe(1);
+    expect(result.results.find(r=>r.locale===UTF8_LOCALE)!.documents.lost).toBe(1);
     expect(result.needsDirect).toBe(true);
-  },30000);
+  },60000);
 });

@@ -1,8 +1,6 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { readFileSync, rmSync } from "node:fs";
 import { Worker } from "node:worker_threads";
-import { execFileSync } from "node:child_process";
-import { join } from "node:path";
 import { testApp } from "./helpers.ts";
 import { seedTextFixture } from "./text-index-fixture.ts";
 import { all, one, run, tx, sqlDriverDb } from "../src/core/db.ts";
@@ -13,7 +11,7 @@ import { PostgresTextIndex } from "../src/search/postgres-text-index.ts";
 import { PostgresBm25TextIndex } from "../src/search/postgres-bm25-text-index.ts";
 import { reindexTextBatch, prepareTextBatch } from "../src/search/text-reindex.ts";
 import { copyTextMainTables, textPostgresSkipReason, withTextPostgres } from "../scripts/text-index-pg-experiment.ts";
-import { findPostgres } from "../scripts/sql-pg-check.ts";
+import { findPostgres, restartPostgres } from "../scripts/sql-pg-check.ts";
 import { withPgTextsearch } from "../scripts/text-index-pg-bm25.ts";
 import { postgresTextCapabilities, choosePostgresTextRanking } from "../src/search/postgres-text-ranking.ts";
 import { recordPostgresTextStatus, postgresTextStatus } from "../src/search/postgres-text-status.ts";
@@ -61,8 +59,8 @@ it.skipIf(!!reason)("keeps the old index, dual writes, resumes after server rest
     const id=original[0];tx(db,()=>{run(db,"update chunks set text='livechange' where id=?",Number(id));index.put("chunk",[{id,spaceId:"project-a",titleTerms:[],bodyTerms:["livechange"]}]);});
     expect(index.query("chunk",{terms:["livechange"],limit:10}).map(h=>h.id)).toContain(id);
     expect(all(db,"select id from chunks_bm25_terms where term='livechange'").map(r=>String(r.id))).toContain(id);
-    execFileSync(findPostgres()!.pg_ctl,["-D",join(pg.dir,"data"),"-l",join(pg.dir,"server.log"),"-m","fast","-w","restart"],{timeout:30000,stdio:"pipe"});
-    const driver=new PostgresDriver({dir:process.env.OMEM_SQL_DRIVER_DIR!,connection:{host:pg.dir,user:"postgres",database:"postgres"}});
+    restartPostgres(findPostgres()!,pg);
+    const driver=new PostgresDriver({dir:process.env.OMEM_SQL_DRIVER_DIR!,connection:pg.connection});
     try {
       const reopenedDb=sqlDriverDb(driver),resumed=new PostgresTextSwitch(app,reopenedDb);resumed.select("bm25");
       expect(resumed.state()).toEqual(saved);await resumed.rebuild();
@@ -90,8 +88,8 @@ it.skipIf(!!reason||!runtime)("switches all three rankings and probes extension 
       for(const kind of kinds) expect(index.query(kind,{terms:["退款"],limit:5})).toHaveLength(5);
     }
     expect(postgresTextCapabilities(db)).toMatchObject({extensionInstalled:true,extensionUsable:true,preloaded:true});
-    await pg.psql("create role fixture_reader login; grant usage on schema public to fixture_reader;",true);
-    const driver=new PostgresDriver({dir:process.env.OMEM_SQL_DRIVER_DIR!,connection:{host:pg.dir,user:"fixture_reader",database:"postgres"}});
+    await pg.psql(`create role fixture_reader login${pg.connection.password?` password '${pg.connection.password}'`:""}; grant usage on schema public to fixture_reader;`,true);
+    const driver=new PostgresDriver({dir:process.env.OMEM_SQL_DRIVER_DIR!,connection:{...pg.connection,user:"fixture_reader"}});
     try {
       const reader=sqlDriverDb(driver);expect(postgresTextCapabilities(reader).extensionUsable).toBe(true);
       await pg.psql("revoke usage on schema public from public; revoke usage on schema public from fixture_reader;",true);
@@ -125,7 +123,9 @@ it.skipIf(!!reason)("uses the application's actual embedder availability and fal
 it.skipIf(!!reason)("prints the selected ranking in setup --check and only reads PostgreSQL catalogs",async()=>{
   const app=testApp();app.config.embeddings.provider="none";
   try {await withTextPostgres(async(_rank,db,pg)=>{
-    app.config.database={backend:"postgres",postgres:{host:pg.dir,user:"postgres",database:"postgres",textRanking:"pg_textsearch",connectionTimeoutMillis:5000,deadlineMillis:30000,passwordEnv:"OMEM_POSTGRES_PASSWORD"}};
+    // The stored configuration never carries a password; the Windows cluster's random one comes from the environment.
+    const {password,...connection}=pg.connection;if(password)vi.stubEnv("OMEM_POSTGRES_PASSWORD",password);
+    app.config.database={backend:"postgres",postgres:{...connection,textRanking:"pg_textsearch",connectionTimeoutMillis:5000,deadlineMillis:30000,passwordEnv:"OMEM_POSTGRES_PASSWORD"}};
     const {setupDatabaseSection}=await import("../src/setup.ts");
     const output=vi.spyOn(process.stderr,"write").mockImplementation(()=>true);
     try {expect(await setupDatabaseSection(app.config,app.home,{check:true,app})).toBe(true);
@@ -162,7 +162,7 @@ it.skipIf(!!reason)("rebuilds pages while an owner writer holds the main row wit
     const locked=new Promise<void>((resolve,reject)=>{ready=resolve;failed=reject;});
     const completed=new Promise<void>((resolve,reject)=>{done=resolve;doneFailed=reject;});
     void completed.catch(()=>{});
-    const worker=new Worker(new URL("./text-index-page-writer.ts",import.meta.url),{workerData:{dir:process.env.OMEM_SQL_DRIVER_DIR!,connection:{host:pg.dir,user:"postgres",database:"postgres"},parentPid,record}});
+    const worker=new Worker(new URL("./text-index-page-writer.ts",import.meta.url),{workerData:{dir:process.env.OMEM_SQL_DRIVER_DIR!,connection:pg.connection,parentPid,record}});
     worker.on("message",message=>{if(message==="locked")ready();else if(message==="done")done();else if(message.error){failed(new Error(message.error));doneFailed(new Error(message.error));}});
     worker.on("error",error=>{failed(error);doneFailed(error);});
     try {await locked;expect(()=>index.step()).not.toThrow();await completed;await index.rebuild();expect(index.state()).toMatchObject({active:"bm25",building:null});}

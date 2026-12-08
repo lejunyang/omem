@@ -86,7 +86,7 @@ it("自建表读收到 42P01 时列范围外并保留表名，CTE 和普通执�
     const queries=["select id from tmp_adhoc order by id","with tmp_adhoc as (select id from things) select t.id from tmp_adhoc t","select id from things"];
     const calls:SqlInvocation[]=queries.map(sql=>({kind:"call",sql,entry:"all",method:"all",params:[],database:"fixture",frames:[],result:summarizeRows(all(db,sql))}));
     db.close();
-    const pg:PgInstance={dir,pid:0,useSchema:()=>"public",prepare:async()=>new Map(),psql:vi.fn(async sql=>{
+    const pg:PgInstance={dir,pid:0,connection:{host:dir,user:"postgres",database:"postgres"},useSchema:()=>"public",prepare:async()=>new Map(),psql:vi.fn(async sql=>{
       if(!sql.includes("OMEM_DIFF_BEGIN_"))return {stdout:"",stderr:""};
       return {
         stdout:'OMEM_DIFF_BEGIN_0\nOMEM_DIFF_END_0\nOMEM_DIFF_BEGIN_1\n[{"id":1}]\nOMEM_DIFF_END_1\nOMEM_DIFF_BEGIN_2\nOMEM_DIFF_END_2\n',
@@ -107,7 +107,7 @@ it("快照缺基线表时保留 SQLite 原始导入错误，整份快照的读�
     const schema=inspectSchema(db);
     exec(db,"drop table fixture_required");
     db.close();
-    const pg:PgInstance={dir,pid:0,useSchema:()=>"public",prepare:async()=>new Map(),psql:vi.fn(async()=>({stdout:"",stderr:""}))};
+    const pg:PgInstance={dir,pid:0,connection:{host:dir,user:"postgres",database:"postgres"},useSchema:()=>"public",prepare:async()=>new Map(),psql:vi.fn(async()=>({stdout:"",stderr:""}))};
     const calls:SqlInvocation[]=["select id from things","select count(*) n from things"].map(sql=>({kind:"call",sql,entry:"all",method:"all",params:[],database:"fixture",frames:[],result:summarizeRows([])}));
     const results=await diffSnapshots(pg,schema,[{snapshot,calls}],dir);
     expect(results.map(r=>r.category)).toEqual(["out-of-scope","out-of-scope"]);
@@ -124,7 +124,7 @@ it("多行导入错误在报告中保持单行，路径脱敏且表格分隔符�
     db.close();
     const batchPath=join(dir,"batch-0.sql").replaceAll("\\","/");
     const error=`psql 退出 3：psql:${batchPath}:1: ERROR: invalid input syntax | integer\r\nCONTEXT: COPY things, line 1\nDETAIL: invalid value\rHINT: check input`;
-    const pg:PgInstance={dir,pid:0,useSchema:()=>"public",prepare:async()=>new Map(),psql:vi.fn(async sql=>{
+    const pg:PgInstance={dir,pid:0,connection:{host:dir,user:"postgres",database:"postgres"},useSchema:()=>"public",prepare:async()=>new Map(),psql:vi.fn(async sql=>{
       if(sql.includes("\\copy"))throw new Error(error);
       return {stdout:"",stderr:""};
     })};
@@ -144,7 +144,7 @@ it("多行导入错误在报告中保持单行，路径脱敏且表格分隔符�
   }finally{if(db.isOpen)db.close();rmSync(dir,{recursive:true,force:true});}
 });
 const tools=findPostgres();
-describe.skipIf(!tools || process.platform==='win32' || process.getuid?.()===0)("实际 PostgreSQL 导入与批量回放",()=>{
+describe.skipIf(!tools || process.getuid?.()===0)("实际 PostgreSQL 导入与批量回放",()=>{
   it("CSV 导入带 rowid，序列对齐，字面量实际绑定，坏语句不吞后续结果",async()=>{
     const dir=mkdtempSync(join(tmpdir(),"omem-diff-test-"));const db=openSqliteFile(":memory:");
     try {

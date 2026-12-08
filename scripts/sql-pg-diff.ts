@@ -617,7 +617,7 @@ export async function diffSnapshots(pg:PgInstance, schema:CheckSchema, manifests
   }return results;
 }
 async function main(args:string[]) {
-  const tools=findPostgres();if(!tools||process.platform==='win32'){console.error("没找到 PostgreSQL 或平台不支持临时 Unix socket；跳过");process.exitCode=PG_NOT_FOUND;return;}
+  const tools=findPostgres();if(!tools){console.error("没找到 PostgreSQL；跳过");process.exitCode=PG_NOT_FOUND;return;}
   const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");const dir=mkdtempSync(join(tmpdir(),"omem-sql-diff-")),start=performance.now();
   const tests=args.filter(a=>a.endsWith('.test.ts'));if(!tests.length)tests.push(...DEFAULT_TESTS);
   try {
