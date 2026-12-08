@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { App } from "./app.ts";
-import { one, run } from "./db.ts";
+import { dbBackend, one, run } from "./db.ts";
 import type { StorageReport } from "./storage-scan.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -20,6 +20,11 @@ export function storageStatus(app: App) {
 /** Start a scan in a child process (its memory and page reads stay out of the server) unless one is running. */
 export function startStorageScan(app: App) {
   if (running) return running.done;
+  // The scan reads the SQLite file itself (dbstat, free pages) from a child process.
+  if (dbBackend(app.db) === "postgres") {
+    lastError = "占用扫描按 SQLite 文件统计（dbstat、空闲页），当前数据库是 PostgreSQL，暂不支持；表的大小用数据库自己的工具看（pg_total_relation_size）";
+    return Promise.resolve();
+  }
   const js = resolve(here, "storage-scan.js");
   const file = existsSync(js) ? js : resolve(here, "storage-scan.ts");
   const done = new Promise<void>((ok) => {

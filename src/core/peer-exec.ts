@@ -5,7 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { unpackWorkCommand, workCommands, type WorkCaller } from "../agents/peer-work.ts";
 import { z } from "zod";
 import type { App } from "./app.ts";
-import { all, one } from "./db.ts";
+import { all, dbBackend, exec, one, tx } from "./db.ts";
 import { sqliteReadOnlyQuery } from "./sqlite-file.ts";
 import { codeVersion, listPeers, nodeId } from "./peers.ts";
 import { listSchedules, nextRuns, triggerSchedule, upsertSchedule } from "./scheduler.ts";
@@ -764,7 +764,9 @@ export const peerCommands: Record<string, Command> = {
     schema: z.object({ query: z.string().min(1).max(5000) }),
     run: (app, a) => {
       if (!/^\s*(select|with|pragma\s+table_info|pragma\s+index_list|explain)\b/i.test(a.query) || /;\s*\S/.test(a.query)) throw new HttpError(400, "只允许单条 select / with / pragma table_info 查询");
-      return sqliteReadOnlyQuery(join(app.home, "omem.db"), a.query);
+      if (dbBackend(app.db) === "sqlite") return sqliteReadOnlyQuery(join(app.home, "omem.db"), a.query);
+      // PostgreSQL: the service's connection, inside a read-only transaction (the server refuses writes).
+      return tx(app.db, () => { exec(app.db, "set transaction read only"); return all(app.db, a.query).slice(0, 500); }, { mode: "deferred" });
     },
   },
   git: {

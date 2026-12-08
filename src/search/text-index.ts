@@ -1,5 +1,7 @@
 import type { App } from "../core/app.ts";
+import { dbBackend } from "../core/db.ts";
 import { SQLiteTextIndex } from "./sqlite-text-index.ts";
+import { postgresTextSwitch } from "./postgres-text-switch.ts";
 import { reindexTextBatch } from "./text-reindex.ts";
 import { readProcess, SearchTimeout } from "./read-process.ts";
 import { searchStage } from "./trace.ts";
@@ -49,7 +51,9 @@ const indexes = new WeakMap<App, TextIndex>();
 export function textIndex(app: App): TextIndex {
   let index = indexes.get(app);
   if (!index) {
-    const storage = new SQLiteTextIndex(app.db);
+    // PostgreSQL: the coordinator writes the active and the building ranking, and queries the active one
+    // (search/postgres-text.ts selects the ranking at start and rebuilds in the background).
+    const storage: TextIndexBackend = dbBackend(app.db) === "postgres" ? postgresTextSwitch(app) : new SQLiteTextIndex(app.db);
     index = {
       create: kind => storage.create(kind),
       put: (kind, records) => storage.put(kind, records),

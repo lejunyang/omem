@@ -1,6 +1,8 @@
-# PostgreSQL 驱动第一期
+# PostgreSQL 驱动与服务入口
 
-PostgreSQL 还在开发，服务不会用它。新驱动提供独立同步门面，`src/core/db.ts` 的执行入口继续使用 SQLite。
+`config.json` 的 `database.backend` 选 `postgres`（或环境变量 `OMEM_DATABASE_BACKEND=postgres`）时，服务和它的工作进程都用 PostgreSQL：`App.open` 打开同步门面，`src/core/db.ts` 的执行入口照常使用。默认仍是 SQLite，SQLite 路径不变。
+
+PostgreSQL 起不来时服务不启动，也不退回 SQLite，免得数据分成两份。初始化、升级和 SQLite 专用功能的去向见下面的[服务入口](#服务入口2026-12-09)。现有测试整套在 PostgreSQL 上跑、写契约的序列水位和 REPLACE 还没做，见[已知缺口](#已知缺口)。
 
 ## 安装与配置
 
@@ -47,11 +49,11 @@ omem setup database --check                          # 只检测选定后端，�
 
 安装先用同一父目录的暂存目录，验证完整版本和摘要后替换。失败保留旧安装。`checkDriver()` 是纯比较，`inspectDriver()` 只读本地文件；检查直接和传递包，不联网。`setup --check` 连接一次，读取版本，按基线清单限定查询范围并检查表及兼容函数，不创建表；缺依赖或基线不完整时退出码为 1。
 
-升级完成后仅在选择 PostgreSQL 时检测并重装（用刚构建好的代码检测；装不上只提示，不中断更新，之后由服务状态提醒）。启动只检测，不联网安装；缺包/版本不符写 `setup-sql-driver` 事故，服务状态生成提醒，SQLite 服务照常启动。所有命令明确显示开发状态。入口见 [依赖](../../src/core/sql-driver/dependencies.ts)、[配置](../../src/core/sql-driver/config.ts)、[检测](../../src/core/sql-driver/setup.ts)。
+升级完成后仅在选择 PostgreSQL 时检测并重装（用刚构建好的代码检测；装不上只提示，不中断更新），接着执行表结构升级脚本。启动只检测，不联网安装：缺包时服务不启动，报错里写要跑的命令。服务运行中驱动目录被改坏时，服务状态提醒“下次启动会因此失败”。入口见 [依赖](../../src/core/sql-driver/dependencies.ts)、[配置](../../src/core/sql-driver/config.ts)、[检测](../../src/core/sql-driver/setup.ts)、[打开](../../src/core/sql-driver/open.ts)。
 
 ## 全文排序与切换（2026-12-07）
 
-PostgreSQL 一侧已提供三种全文排序和独立的启动工厂 `preparePostgresTextIndex(app, db)`。服务的数据库执行入口和 `textIndex(app)` 继续使用 SQLite；当前只有数据库检查和服务状态会只读检测 PostgreSQL 的排序条件。
+PostgreSQL 一侧提供三种全文排序和启动工厂 `preparePostgresTextIndex(app)`。服务在 PostgreSQL 上启动时由 `App.open` 在后台调用它：选出排序，和库里记录的不同时在旁边重建，期间查询照用旧索引；`textIndex(app)` 返回同一个协调器（`postgresTextSwitch(app)`）。
 
 `config.json` 的 `database.postgres.textRanking` 可选 `auto`（默认）、`ts_rank`、`bm25`、`pg_textsearch`。它不作为连接参数传给 PostgreSQL。
 
@@ -95,7 +97,7 @@ DDL 分别在 `schema/postgres/text-index.sql`、`text-index-bm25.sql`、`text-i
 
 缺少排序记录时按首次初始化重建，四张索引表存在也不作为完成凭据。首次建立索引时，查询在四类完成前返回空集；完成状态只由协调器的最后一个批次提交。
 
-`omem setup database --check` 打印选中的排序和理由，只读元数据，不安装扩展、不建表、不保存配置。服务状态的只读结果包含排序、理由和已有重建状态；强制回退沿用 `judgeSqlDriver` 的提醒路径。实际重建工厂仍等待下一期接入数据库门面。
+`omem setup database --check` 打印选中的排序和理由，只读元数据，不安装扩展、不建表、不保存配置。服务状态的只读结果包含排序、理由和已有重建状态；强制回退沿用 `judgeSqlDriver` 的提醒路径。
 
 评测脚本直接使用正式后端；`createMs` 记录空表和空索引的DDL，`loadMs` 包含增量索引维护，不与上一轮的独立CREATE INDEX耗时混用。
 
@@ -145,7 +147,7 @@ Node 的 EPIPE/ETIMEDOUT 按断线/网络超时处理，不冒充 SQLSTATE。只
 
 BEGIN、查询、COMMIT、ROLLBACK 使用同一连接。COMMIT 如果回答 ROLLBACK 就抛失败；回滚失败退役连接，tx 保留回调或提交原异常。事务内断线后，回调继续调用也不会悄悄转到新连接。异常结束后下一次独立操作才能重新连。
 
-`immediate` 暂对应普通 BEGIN。它与 SQLite 的全库写锁不等价：外部写者的不变量仍须原子 SQL、合适隔离级别或有针对性的行锁。事务内语句错误进入 failed 状态，宿主不自动加保存点；调用者可明确选择 SAVEPOINT、ROLLBACK TO、RELEASE，或整体回滚。
+`immediate`（`tx` 的默认）在 BEGIN 之后取事务级 advisory 锁 `pg_advisory_xact_lock(WRITER_LOCK_KEY)`，固定键是 ASCII 的“omem”。所有 omem 进程的 immediate 事务互相排队，效果同 SQLite 的全库写锁：应用里依赖“读完再写不会被插队”的地方照常成立。`deferred` 不取锁。等锁受 `lock_timeout`（配置了的话，超时报 55P03）和主线程期限 `deadlineMillis` 限制，取锁失败时事务回滚。锁只约束 omem 自己的事务，库外直接写入的人不受它管。事务内语句错误进入 failed 状态，宿主不自动加保存点；调用者可明确选择 SAVEPOINT、ROLLBACK TO、RELEASE，或整体回滚。
 
 有 rowid 元数据的 INSERT 自动补 RETURNING，尾部两列用于插入行号和真正插入标记，应用结果与 columns 都隐藏它们。影响行数来自 command/rowCount。默认使用 PG 16 的 xmax 标记区分 UPSERT 插入/更新；忽略、更新、删除保留连接历史，真正插入才更新最后插入值。多行普通 INSERT 取返回的最后一个插入行号。
 
@@ -155,14 +157,110 @@ BEGIN、查询、COMMIT、ROLLBACK 使用同一连接。COMMIT 如果回答 ROLL
 
 插件仅预留传输模块描述 `TransportModule { module, dialect }` 和 `TransportProvider.open(config): Promise<Transport>`。将来 module 在已信任的插件目录中解析，工作线程加载；传可克隆配置，不传 App、连接或闭包。内置传输在宿主的 `postgres.ts`，依赖从数据目录解析。MySQL 可复用安装/检查/传输类型；本期不加载插件驱动。
 
-接入前集中处理以下边界：
+驱动层还留着这些边界：
 
-- **写语义**：UPSERT/REPLACE 的行号历史、identity 与 SQLite 显式 id/回滚后的分配差异、业务捕获事务错误的恢复策略；与 `feat/sql-pg-writes` 合并对齐。
+- **写语义**：UPSERT/REPLACE 的行号历史、identity 与 SQLite 显式 id/回滚后的分配差异、业务捕获事务错误的恢复策略；由写契约那一条（序列水位、REPLACE）收敛。
 - **复杂值形状**：派生/复合 JSON 投影需要翻译层的结果类型描述；普通 text 不猜类型。无列/CAST 上下文的裸参数会被 PG 推断为 text，动态参数输出需扩展元数据。PG 数组当前报 type，域、自定义 OID、精确 numeric 字段和 `run` 非 DML 的 SQLite 历史 changes 另立契约。
-- **部署验证**：macOS/Windows 真机、TLS/连接代理、远端 RTT、断线写的幂等核对；本期只做选项透传与本地故障验证。
-- **正式启用**：入口接门面、版本/初始化/升级、FTS/触发器与全部现有测试在 PG 运行；完成前服务继续 SQLite。
+- **部署验证**：macOS/Linux 真机、TLS/连接代理、远端 RTT、断线写的幂等核对；目前只做了选项透传、本地故障验证和 Windows 本机的入口测试。
 
-下一期建议先隔离 SQLite 文件专用 API 与主连接类型，接入入口的驱动选择，约 2–3 个工程日；再将现有测试夹具按后端运行并收敛差异，约 2–4 日。这个 4–7 日估计要求写契约、正式初始化与 FTS/触发器前置就绪，它们的迁移时间另计。
+## 服务入口（2026-12-09）
+
+### 选择与启动
+
+| 情况 | 服务怎么做 |
+| --- | --- |
+| `database.backend` 是 `sqlite`（默认） | 打开数据目录的 `omem.db`，启动时自己迁移，和以前一样 |
+| 选了 PostgreSQL，驱动依赖没装好 | 不启动，报缺的包和 `omem setup database --install-driver --check` |
+| 连接设置有误、密钥文件权限不对 | 不启动，报原因和 `omem setup database --check` |
+| 连不上 | 不启动，报驱动的错误类别和 `omem setup database --check` |
+| 库是空的 | 不启动，提示 `omem setup database --init` |
+| 库里有表但没有 omem 的版本记录 | 不启动，不接管别人的库 |
+| 结构版本比这一版旧 | 不启动，提示 `omem setup database --migrate` |
+| 结构版本比这一版新 | 不启动，提示先升级 omem |
+
+所有情况都不会退回 SQLite，也不会在数据目录建 `omem.db`。打开逻辑在 `src/core/database.ts` 的 `openDatabase(home, config)`，服务、导入进程、检索读进程和附件引用线程都从这里开库，用的后端一定相同。启动只读版本，不建表、不改表；唯一例外是全文索引：选出的排序和库里记录的不同时，后台建新索引表，建完删旧表（派生数据，和以前的设计一样）。
+
+`app.db` 在 PostgreSQL 上是 `sqlDriverDb(driver)` 的适配对象，实现 `prepare`、`exec`、`isTransaction`、`isOpen`、`close`。`Db` 类型仍写作 `DatabaseSync`，普通模块只经 `db.ts` 的入口函数用它，不用改。`dbBackend(db)` 区分两种后端；`sqliteAll` / `sqliteOne` / `sqliteRun` / `sqliteExec` / `sqliteFunction` 在 PostgreSQL 上直接抛 `SqliteOnlyError`（HTTP 409），说明这是 SQLite 文件才有的功能，不会走到 SQL 报错。计时照旧：每条语句经 `stmt` 计时，BEGIN（含等写锁）和 COMMIT 由门面的 `timing` 钩子记到同一个卡顿日志里。SQL 录制照常经过入口。
+
+### 初始化和版本
+
+```bash
+omem setup database --backend postgres --install-driver --check   # 装驱动、检查连接
+omem setup database --init       # 空库：装基线、记版本
+omem setup database --migrate    # 旧库：执行之后各版的升级脚本
+omem setup database --check      # 打印连接、表结构版本、全文排序
+```
+
+`--init` 只在空库上做（当前 schema 和 `omem_compat` 里都没有表），在一个事务里依次装 `compat.sql`、`baseline.sql`、`triggers.sql`、`text-index-state.sql` 和选中排序的全文 DDL，写入种子行（本人账号和两条 kv，和新 SQLite 文件迁移完的内容一致，测试会核对），再建版本表：
+
+| 表 | 内容 |
+| --- | --- |
+| `omem_schema_version` | 一行：方言 `postgres`、结构版本（对应的 SQLite 迁移序号）、初始化时的基线版本和摘要、时间 |
+| `omem_schema_migrations` | 每执行一个升级脚本记一行：版本、脚本摘要、时间 |
+
+全文排序按服务的规则选（配置了向量提供者就当向量可用）；首次启动时服务再按实际情况选一次，不同就在旁边重建，空库上几秒完成。交互的 `omem setup database` 检查到空库时会问要不要现在初始化。`setup database` 不经 `App.open`，所以库还没初始化时也能用。
+
+### 升级
+
+`migrations` 数组以后还会在末尾追加。新库总是装当前基线，基线由 `node scripts/sql-pg-schema.ts` 从迁移完的 SQLite 重新生成，版本写在 `baseline.sql` 第二行。已有的 PostgreSQL 库靠升级脚本跟上：
+
+- **每版一个脚本**：`POSTGRES_FIRST_VERSION`（264，第一份基线的版本）之后的每一版 SQLite 迁移，都要有 `schema/postgres/migrations/<四位版本号>.sql`。
+- **生成**：`node scripts/sql-pg-migration.ts <版本>`。它把迁移到上一版和这一版的两个新 SQLite 文件分别生成 PostgreSQL 对象（和基线用同一个生成器），比较出新表、新列、索引、外键和视图；迁移里的数据语句（insert/update/delete）经翻译层翻译。推不出来的（已有列或约束变了、去掉外键、SQLite 触发器变了、翻译不了的语句）写成 TODO，并留一条会失败的语句，手写完删掉。用 264 版（加列加更新）和 263 版（新表加索引）试过，都不需要手写。
+- **执行**：`omem setup database --migrate` 每个脚本一个事务，脚本、版本更新和记录同时提交，并先取写锁，两处同时升级也只执行一次。`scripts/upgrade.ts` 在选了 PostgreSQL 时装完驱动就自动执行；失败只提示，服务因版本不符不启动，错误信息说明原因。
+- **守卫**：`test/db-entry-postgres.test.ts` 不需要 PostgreSQL 就检查两件事：基线版本等于 `migrations.length`，264 之后每版都有脚本。缺了就失败，信息里给出生成命令。
+
+现在基线是 264 版，等于 `migrations.length`，还没有升级脚本。
+
+### 工作进程
+
+| 进程 | PostgreSQL 时怎么开库 |
+| --- | --- |
+| 检索读进程（`search/read-worker.ts`） | 启动参数是 `{home, database}` 的 JSON，自己开一个门面连接。全文查询用自己的协调器，要取状态行的共享锁，所以这个连接不设只读；它只执行服务进程发来的读任务 |
+| 导入进程（`sources/import-worker.ts`） | `openDatabase(home, config)`，和服务同一个函数 |
+| 附件引用线程（`core/file-refs-worker.ts`） | `workerData` 是 `{home, database}`，自己开连接 |
+
+密码不进参数：子进程从继承的环境变量或数据目录的 `secrets/postgres.json` 读。
+
+### SQLite 专用功能的去向
+
+| 功能 | 位置 | PostgreSQL 上 |
+| --- | --- | --- |
+| 应用注册的 `browser_host` / `browser_match` | `search/browser-context-query.ts` | 匹配移到读进程的应用代码（`browserMatch`、`browserHostname`），SQL 只取按索引范围过滤后的候选和可见性；两种后端同一条路径。测试用同一批数据比 SQLite 和 PostgreSQL 的结果 |
+| `miss_knowledge_query` | `wiki/miss-leads.ts` | 只在 SQLite 上注册；PostgreSQL 用 `compat.sql` 里的同名函数（翻译层改写调用），测试实际执行对比 |
+| 设备间拉取（attach、vacuum into、按文件合并） | `core/pull*.ts` | 打包快照、合并、`omem pull` 一开始就拒绝，说明只支持 SQLite；PostgreSQL 版拉取另做，现在用数据库自己的备份和只读副本 |
+| `omem db`（文件大小、空闲页、vacuum） | `cli-main.ts`、`core/sqlite-file.ts` | 拒绝，提示用数据库自己的工具 |
+| 占用扫描（dbstat） | `core/storage.ts`、`core/storage-scan.ts` | 不扫，在占用页的错误里说明原因 |
+| 设备的只读 SQL（`peer call … sql`） | `core/peer-exec.ts` | 用服务的连接在只读事务里执行（翻译层照常改写） |
+| 事项提供方的旧表判断 | `items/provider-schema.ts` | 只在 SQLite 的 `openDb` 里跑；PostgreSQL 的基线已是最终结构，按版本表处理 |
+| 凭据库 | `auth/vault.ts` | 独立的 SQLite 文件，不变 |
+| `sqlite_master` / `pragma table_info` 枚举 | `core/spaces.ts`、`sources/duplicates.ts`、`sources/profile-coverage.ts` | 翻译层改写成 `omem_compat.catalogue()` / `table_info()`，照用；差别见缺口 |
+
+### 向量
+
+向量存在 `chunks.embedding`（PostgreSQL 是 bytea），变化由触发器写进 `vector_log`，检索读进程按日志把它们读进内存矩阵，快照文件在数据目录的 `cache/vectors`。这些都不依赖 SQLite，PostgreSQL 上照用；测试写入一条向量后检查 `vector_log` 和内存索引的检索结果。pgvector 后端没有做。
+
+### 已知缺口
+
+- **现有测试整套在 PostgreSQL 上跑**：没做（下一条）。这一条只跑了新增的入口测试，没有启动完整的 HTTP 服务、调度和 Agent。
+- **写契约**：显式主键后的序列水位、REPLACE 的删除再插入还没对齐（另一条在做）。
+- **目录枚举会看到派生表**：`omem_compat.catalogue()` 列出当前 schema 的全部表，包括全文索引表（`chunks_text`、`*_bm25*` 等，带 `space_id`）和版本表。空间内容统计（`spaceContent`）可能把索引表算进去、按表名显示；有材料片段时它们才有行，所以“空间是否为空”的判断不受影响。
+- **设备间拉取、占用扫描**：PostgreSQL 上只拒绝，没有对应的实现。
+- **等写锁的时间**：没配置 `lock_timeout` 时最长等到主线程期限（默认 30 秒），到期连接退役；SQLite 是 5 秒。
+- **检索读进程的连接**：不是只读会话，靠代码只发读任务。
+- **连接数**：服务一个连接，检索读进程每个通道一个，导入进程和附件引用线程用时各一个；没有连接池。
+
+
+### 验证记录（2026-12-09，Windows 本机，PostgreSQL 16.16）
+
+| 命令 | 结果 |
+| --- | --- |
+| `npx vitest run test/db-entry-postgres.test.ts`（`OMEM_SQL_DRIVER_DIR`、`OMEM_PG_BIN` 指向本机驱动和 PostgreSQL） | 12 通过：结构版本 3 条不需要 PostgreSQL，入口 9 条用临时实例（127.0.0.1、随机端口和密码，结束后停掉） |
+| 指定回归 `test/sql-*.test.ts test/db-entry*.test.ts test/text-index*.test.ts` 加 esm、tool-help、role-tools、permissions、config-merge、setup、health、run-setup、threads、browser-context、miss-scout 三个、pull 六个、storage、stored-file-access、search-process、import-process、vectors，`--maxWorkers=4` | 61 文件、783 条：676 通过、105 跳过、2 失败。`sql-inventory` 是跑的时候基线还没更新，更新后单跑通过；`sql-pg-diff-write` 的“段前快照缺少应用同步表”在这台 Windows 上超时（20 秒），改动前的代码同样超时 |
+| `node scripts/sql-inventory.ts --check` | 更新基线后通过：动态 SQL 672 → 677（设备只读 SQL 的 PostgreSQL 分支 1、门面的原生语句和写锁 3、浏览器候选和引用页面两条查询 2，减去旧的一条），`json_each` 298 → 299 |
+| `npm run typecheck`、`npm run build` | 通过；构建产物能找到 `schema/postgres`，`node dist/src/cli.js setup database --init / --migrate / --check` 在临时库上实测 |
+| `omem serve` 接 PostgreSQL 跑 90 秒 | 后台任务照常启动，`/api/health`、`/api/spaces`、`/api/search` 正常，事故表为空 |
+
+PostgreSQL 的现有测试（`sql-driver-postgres`、`text-index-postgres` 等）仍用 Unix socket 夹具，这台 Windows 上跳过。
 
 ## 验证记录（2026-12-06）
 

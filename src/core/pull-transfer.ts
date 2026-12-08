@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { App } from "./app.ts";
-import { all, openDb } from "./db.ts";
+import { all, openDb, requireSqlite } from "./db.ts";
 import { snapshotScript } from "./pull-snapshot.ts";
 
 /** `parts`: what was asked for (none: everything); `reused`: attachments the other side has that were not transferred because this machine has them. */
@@ -200,6 +200,7 @@ export type SnapshotSelection = PullSelection & { separateFiles?: boolean };
  * data directory. The caller removes `dir`.
  */
 export async function buildSnapshot(app: App, selection?: SnapshotSelection, into = tmpdir(), signal?: AbortSignal): Promise<{ dir: string; members: string[] }> {
+  requireSqlite(app.db, "设备间拉取（按 SQLite 文件打包、合并）");
   const dir = mkdtempSync(join(into, "omem-snap-"));
   const parts = selection?.parts ?? [...PULL_PARTS];
   try {
