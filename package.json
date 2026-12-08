@@ -72,6 +72,8 @@
     "flows/library/*.yaml",
     "dist/src/**/*.js",
     "dist/schema/postgres/columns.json",
+    "schema/postgres/*.sql",
+    "schema/postgres/migrations/*.sql",
     "dist/packages/plugin-sdk/telemetry.js",
     "dist/packages/plugin-sdk/otlp.js",
     "dist/plugins/**/*.js",

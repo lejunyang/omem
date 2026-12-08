@@ -221,6 +221,22 @@
 3. `test/sql-dynamic-coverage.test.ts` 直接调用当前 itemRuns，覆盖无关联材料、共享、会话和群聊材料，重复范围只返回一行且 item 优先。合并前的 3 个旧完整 SQL 退出当前录制检查；源 SQL 改前改后等价测试继续通过。
 4. 类型检查、指定 SQL/入口测试及共同回归通过；完整命令和批次结果见 sql-pg-diff-report.md“验收记录”。初始三类测试缺口精确数未重建，当前所有未覆盖点的原因保留在 sql-pg-uncovered.md。写差分、同步驱动代价与 MySQL 独立检查见 external-services.md。
 
+## PostgreSQL 服务入口：初始化、版本与升级（2026-12-09）
+
+准备：PATH 或 `OMEM_PG_BIN` 里有 PostgreSQL 16 的 `initdb` / `pg_ctl` / `psql`，`OMEM_SQL_DRIVER_DIR` 指向装好的驱动目录。缺任一项时入口用例跳过并打印原因，结构版本的三条照常跑。
+
+1. `npx vitest run test/db-entry-postgres.test.ts --maxWorkers=2`：测试自己起一个只听 127.0.0.1、随机端口、随机密码的临时实例，结束后停掉并删目录。
+2. 不需要 PostgreSQL 的三条：`schema/postgres/baseline.sql` 的版本等于 `migrations.length`；264 之后每版都有 `schema/postgres/migrations/<版本>.sql`，缺了失败并给出 `node scripts/sql-pg-migration.ts <版本>`；新 SQLite 文件迁移完只有 `users` 的 owner 和 `kv` 的两个键，和 PostgreSQL 的种子一致；264 版生成的升级脚本是一句加列加一句翻译后的 update，没有 TODO。
+3. 拒绝启动：空库报 `--init`，端口没人听报“连不上”，驱动目录不对报 `--install-driver`；三种都说明不会改用 SQLite，数据目录没有 `omem.db`。有一张别的表、没有版本记录的库也拒绝，`--init` 拒绝非空库，重复初始化报“已经初始化过”。
+4. 初始化后 `App.open` 用 PostgreSQL：本人账号和 kv 种子在，`ensurePersonalSpace` 建出个人空间，全文状态的当前排序是初始化选的那种。
+5. 经 `db.ts` 入口写读：导入材料有片段，记忆可读回，运行有记录；全文查询经检索读进程（自己的连接，库里能看到至少两个连接）查到片段和记忆；事务里抛错后整体回滚。附件引用线程在 PostgreSQL 上开自己的连接，正常退出。
+6. 向量：写一条 embedding 后 `vector_log` 有记录，内存索引加载后能检索到它。
+7. SQLite 专用功能在 PostgreSQL 上给出说明：`sqliteAll` 抛 `SqliteOnlyError`，打包快照拒绝并说明“设备间拉取只在 SQLite 上可用”；`miss_knowledge_query` 在 PostgreSQL 上的结果和 JavaScript 判断一致。
+8. 版本：把版本改小一版，服务不启动并提示 `--migrate`；没有脚本时 `--migrate` 报缺脚本；给一个临时脚本目录后逐版执行、记 `omem_schema_migrations`、再执行一次什么也不做；改大一版提示先升级 omem。
+9. 写锁：一个连接的 immediate 事务持锁时，另一个连接（`lock_timeout` 300 毫秒）的 immediate 事务报 55P03、事务已回滚，deferred 事务不等；前一个提交后后一个能拿到。经 `tx()` 再验一次。
+10. 浏览器上下文：同一批材料（跟踪参数、末尾斜杠、剪藏的 pageUrl、同站别的页、相似域名）和录制，在 SQLite 和 PostgreSQL 上的分组、总数和顺序相同，本人和成员两种范围都比。`test/browser-context.test.ts` 的查询计划用例分别检查候选查询和引用页面查询走索引。
+11. 手动：`omem setup database --backend postgres --install-driver --check` 后 `--init`，再 `omem serve` 能起；把 `omem_schema_version.version` 改小，`omem serve` 打出 `--migrate` 并退出；`omem db`、`omem pull` 给出 PostgreSQL 不支持的说明。
+
 ## PostgreSQL 驱动第一期：可选依赖（2026-12-06）
 
 1. `npx vitest run test/sql-driver-dependencies.test.ts --maxWorkers=2`：缺包、直接/传递版本不符、清单/锁摘要变化、osdk/npm 两条命令、失败保留旧安装、原生产物拒绝、配置/密钥解析通过。检测不联网。
@@ -230,7 +246,7 @@
 4. `npx vitest run test/sql-driver.test.ts --maxWorkers=2`：值转换、错误分类（EPIPE/ETIMEDOUT 不冒充 SQLSTATE）、参数槽（含命名/匿名混用）、插入历史、隐藏列、游标批次、COMMIT 回滚响应、失败回滚保留原异常通过。
 5. 设置 `OMEM_SQL_DRIVER_DIR` 为已安装的临时目录，再跑 `npx vitest run test/sql-driver-postgres.test.ts --maxWorkers=2`。起新实例并安装基线，覆盖各类参数、10,000 行 all/iterate、提前结束、9 MiB 单行二进制、四类约束、提交/回滚/失败事务/明确保存点、服务端与主线程期限、杀会话/线程异常退出/重连、零行描述与取消；提交中断线为 unknown-result，保留原 SQLSTATE。服务器明确拒绝提交时保留已知错误，连接可继续查询。25 条应用代表语句在同数据 SQLite/PG 严格比较。
 6. 找不到 PostgreSQL 工具或临时驱动时，真实库测试跳过并打印原因。Windows 的 Unix socket 夹具与 root 下 initdb 跳过；纯测试照常跑。
-7. `npx vitest run test/sql-driver-setup.test.ts --maxWorkers=2`：SQLite 选择不检查/安装驱动；PostgreSQL 缺包照常打开 SQLite、记事故并进入服务状态；非交互 `--check` 不安装、不保存配置。`omem setup database --backend postgres --install-driver --check` 明确提示开发状态，检查版本、正式基线表和兼容函数。
+7. `npx vitest run test/sql-driver-setup.test.ts --maxWorkers=2`：SQLite 选择不检查/安装驱动；选了 PostgreSQL 而缺包时服务不启动（2026-12-09 起），报缺的包和安装命令，数据目录里不出现 `omem.db`；服务状态在运行中缺包时提醒“下次启动会因此失败”；非交互 `--check` 不安装、不保存配置，输出里没有“开发中”。
 8. `node scripts/bench-sql-driver.ts` 在临时实例量缓存命中/未命中的小查询及 10,000 行 all/iterate，报告实际分位数。结束后测试/实验实例和安装目录消失；`npm pack --dry-run` 有清单、锁及构建后的检测清单，无 node_modules/实验文件。
 
 ## 数据库通用化触发器 A、B 期（2026-12-06）

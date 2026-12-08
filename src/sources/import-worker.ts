@@ -1,7 +1,6 @@
-import { join } from "node:path";
 import { App } from "../core/app.ts";
 import type { Config } from "../core/config.ts";
-import { openDb } from "../core/db.ts";
+import { openDatabase } from "../core/database.ts";
 import { disableGitFsmonitor } from "../core/git.ts";
 import { importDirectoryLocally, syncDirectoryLocally, type ImportReport } from "./import.ts";
 import type { ImportJob, ImportMessage } from "./import-process.ts";
@@ -29,7 +28,8 @@ async function run(m: Start) {
   let error: string | undefined;
   try {
     disableGitFsmonitor();
-    app = new App(m.home, m.config, openDb(join(m.home, "omem.db")));
+    // Its own connection to the service's database (the SQLite file, or a PostgreSQL connection).
+    app = new App(m.home, m.config, openDatabase(m.home, m.config));
     app.events.on("event", (event) => send({ event }));
     const progress = (done: number, total: number) => new Promise<void>((resolve) => {
       resume = resolve;
