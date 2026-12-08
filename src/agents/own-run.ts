@@ -84,10 +84,11 @@ export function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: b
   if (overlay.ok) {
     box.homeStore = store;
   }
-  // HOME without a layer leaves a read-only workspace truly read-only, and a backend with a sandbox of its
-  // own then fails every command creating its mount points there: a throwaway layer on the workspace alone.
+  // A read-only workspace is bound read-only over HOME's layer too (openHomeLayer leaves out what the plan
+  // mounts), and a backend with a sandbox of its own (Codex-based ones) then fails every command creating
+  // its mount points there (.git, .codex): a throwaway layer on the workspace alone, with or without HOME's.
   const dir = canonical(cwd), covers = (p: string) => dir === p || under(dir, p);
-  const layered = !overlay.ok && box.plan.ro.some(covers) && !box.plan.rw.some(covers) && !box.plan.hide.includes(dir)
+  const layered = box.plan.ro.some(covers) && !box.plan.rw.some(covers) && !box.plan.hide.includes(dir)
     && !!statSync(dir, { throwIfNoEntry: false })?.isDirectory() && !homeSubmounts(dir).length && layersWork(store);
   if (layered) box.workLayer = dir;
   return { box, note: (overlay.ok ? "HOME 的修改保存在本身份层。" : "HOME 只读：" + overlay.reason + "。") + "在 omem 沙箱里。可写：" + [...box.plan.rw.map(p => shortPath(p, box.home)), "/tmp（本轮临时目录）"].join("、") + "。"

@@ -23,7 +23,9 @@ import { notify } from "./notify.ts";
  *   retries. If still refused, pass on the 429 and set the key aside for new runs. While the agent
  *   process works on someone's answer, its requests go ahead of background work in that queue and wait
  *   no longer than its client's `maxWaitMs` (ai-relay-addr.ts): past that the request is refused as a
- *   429 at once, and the turn moves on to another AI.
+ *   429 at once, and the turn moves on to another AI. Background work waits and retries refused
+ *   requests up to the key's `limits.backgroundWaitMinutes` (30 by default), saying every minute that
+ *   it still waits so the run is not taken for stuck.
  * - `daily`: the key's backends left out until the owner's midnight.
  * - `quota` / `auth`: left out until a check on the API key page passes (a day at most), the owner
  *   told once. `daily` and `quota` are passed on as 400, which no agent retries, so the run ends in
@@ -120,6 +122,8 @@ export function forgetRelayErrors(app: App, provider: string) {
 
 const HOP = new Set(["host", "connection", "content-length", "transfer-encoding", "authorization", "x-api-key", "accept-encoding", "keep-alive", "proxy-authorization", "proxy-connection", "te", "upgrade"]);
 const RATE_WAITS = [2_000, 5_000, 10_000];
+/** Background work on a key with minute limits: how long one request waits and retries when the key's settings say nothing. */
+export const BACKGROUND_WAIT_MINUTES = 30;
 
 let relayFetch: typeof fetch = (...a) => fetch(...a);
 /** Tests stand in for the provider. */
@@ -193,13 +197,18 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
   reply.raw.on("close", () => { if (!reply.raw.writableFinished) gone.abort(); });
   // An answer's request goes ahead of background work in the key's minute queue, and waits there at
   // most this long, retries included; the process's other turns (a wake-up, a 持续跟进 signal) do neither.
-  const maxWaitMs = client?.maxWaitMs?.();
-  const deadline = maxWaitMs ? Date.now() + maxWaitMs : undefined;
+  const answerWaitMs = client?.maxWaitMs?.();
+  const maxWaitMs = answerWaitMs ?? (p.limits?.backgroundWaitMinutes ?? BACKGROUND_WAIT_MINUTES) * 60_000;
+  const deadline = Date.now() + maxWaitMs;
   const priority = client?.priority?.() ?? 0;
 
   for (let attempt = 0; ; attempt++) {
     const send = () => relayFetch(url, { method: req.method, headers, body: body ? new Uint8Array(body) : undefined, signal: gone.signal });
     let result;
+    const waitStarted = Date.now();
+    const still = fields && activity ? setInterval(() => {
+      activity(`还在按 API key 的限额排队或重试，已等 ${Math.round((Date.now() - waitStarted) / 60_000)} 分钟`);
+    }, 60_000) : undefined;
     try {
       result = fields
         ? await requestWithAiLimit(app, p, fields.model, () => {
@@ -210,6 +219,7 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
         }, {
           signal: gone.signal,
           deadline,
+          retryUntil: answerWaitMs ? undefined : deadline,
           priority,
           onWait: (ms) => activity?.(`按 API key 的限额等了 ${Math.max(1, Math.round(ms / 1000))} 秒`),
         }, send)
@@ -219,12 +229,16 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
       if (e instanceof AiRateLimitWaitExpired) {
         // Someone is waiting on this turn: minutes in the key's queue (other runs on the same key, a
         // context near the minute's token allowance) are better spent on another AI.
-        const message = `按 API key 的每分钟限额要排队超过 ${Math.round(maxWaitMs! / 1000)} 秒，对话不等，换别的 AI`;
+        const message = answerWaitMs
+          ? `按 API key 的每分钟限额要排队超过 ${Math.round(answerWaitMs / 1000)} 秒，对话不等，换别的 AI`
+          : `按 API key 的每分钟限额排队超过 ${Math.round(maxWaitMs / 60_000)} 分钟（后台任务的上限，API key 设置里可改）`;
         activity?.(message);
         noteProviderError(app, provider, 429, { kind: "rate", code: "omem_relay_wait", message }, profile);
         return reply.code(429).header("retry-after", "1").send({ error: { code: "omem_relay_wait", type: "rate_limit_error", message } });
       }
       return reply.code(502).send({ error: { code: "omem_relay_unreachable", message: `omem 转发：连不上 ${new URL(url).host}：${(e as Error).message}` } });
+    } finally {
+      clearInterval(still);
     }
     const { response: r, errorText, settle, minuteRetriesExhausted, oversized } = result;
     if (r.ok) {

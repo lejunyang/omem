@@ -54,7 +54,7 @@ describe("API key minute limits", () => {
     expect(aiRateLimitStats(app, provider)?.waits).toEqual({ count: 0, ms: 0 });
   });
 
-  it("wakes the head immediately when actual usage frees tokens and sends an oversized request", async () => {
+  it("wakes the head immediately when actual usage frees tokens, and sends an oversized request into an empty minute", async () => {
     const queue = aiRateLimit(app, makeProvider({ tpm: 20 }), ID)!;
     const first = await queue.acquire(15, live());
     const admitted = vi.fn();
@@ -64,11 +64,35 @@ describe("API key minute limits", () => {
     first(9);
     await second;
     expect(queue.snapshot(Date.now())).toMatchObject({ requests: 2, tokens: 19 });
-    await queue.acquire(80, live());
-    expect(queue.snapshot(Date.now())).toMatchObject({ requests: 3, tokens: 99 });
+    // Larger than the whole minute: it counts as the whole minute, so it waits for both to leave the window.
+    const big = vi.fn();
+    const oversized = queue.acquire(80, live()).then(big);
+    await vi.advanceTimersByTimeAsync(AI_MINUTE - 1);
+    expect(big).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2000);
+    await oversized;
+    expect(queue.snapshot(Date.now())).toMatchObject({ requests: 1, tokens: 80 });
     await vi.advanceTimersByTimeAsync(AI_MINUTE);
     first(6);
     expect(queue.snapshot(Date.now())).toMatchObject({ requests: 0, tokens: 0 });
+  });
+
+  it("holds background work after the provider refused it, while an answer still gets its own try", async () => {
+    const queue = aiRateLimit(app, makeProvider({ rpm: 100 }), ID)!;
+    queue.defer(Date.now() + AI_MINUTE, 0);
+    const sent: string[] = [];
+    const background = queue.acquire(1, { ...live(), priority: 0 }).then(() => sent.push("background"));
+    const answer = queue.acquire(1, { ...live(), priority: ANSWER_PRIORITY }).then(() => sent.push("answer"));
+    await answer;
+    expect(sent).toEqual(["answer"]);
+    // A refused answer stops everyone.
+    queue.defer(Date.now() + AI_MINUTE, ANSWER_PRIORITY);
+    const next = queue.acquire(1, { ...live(), priority: ANSWER_PRIORITY }).then(() => sent.push("answer 2"));
+    await vi.advanceTimersByTimeAsync(AI_MINUTE - 1);
+    expect(sent).toEqual(["answer"]);
+    await vi.advanceTimersByTimeAsync(1);
+    await Promise.all([background, next]);
+    expect(sent).toEqual(["answer", "answer 2", "background"]);
   });
 
   it("puts a request ahead of the waiting ones of a lower priority, first come first served within a priority", async () => {

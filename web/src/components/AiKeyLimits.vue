@@ -9,7 +9,7 @@ import Icon from "./Icon.vue";
  * Per-model rows override only the fields they fill. Saves the whole object; null clears it.
  */
 export type MinuteLimits = { rpm?: number; tpm?: number };
-export type KeyLimits = MinuteLimits & { models?: Record<string, MinuteLimits> };
+export type KeyLimits = MinuteLimits & { models?: Record<string, MinuteLimits>; backgroundWaitMinutes?: number };
 export type RateLimitView = {
   waits: { count: number; ms: number };
   windows: { model: string; rpm?: number; tpm?: number; requests: number; tokens: number; queued: number; nextReleaseAt: number | null; blockedUntil: number | null }[];
@@ -22,11 +22,13 @@ type Row = { model: string; rpm: string; tpm: string };
 const open = ref(false);
 const rpm = ref("");
 const tpm = ref("");
+const bgWait = ref("");
 const rows = ref<Row[]>([]);
 const text = (n?: number) => (n === undefined ? "" : String(n));
 function reset() {
   rpm.value = text(props.limits?.rpm);
   tpm.value = text(props.limits?.tpm);
+  bgWait.value = text(props.limits?.backgroundWaitMinutes);
   rows.value = Object.entries(props.limits?.models ?? {}).map(([model, l]) => ({ model, rpm: text(l.rpm), tpm: text(l.tpm) }));
 }
 watch(() => JSON.stringify(props.limits ?? null), reset, { immediate: true });
@@ -38,6 +40,7 @@ const num = (s: string) => {
   return Number.isInteger(n) && n > 0 ? n : NaN;
 };
 const bad = computed(() => [rpm.value, tpm.value, ...rows.value.flatMap((r) => [r.rpm, r.tpm])].some((s) => Number.isNaN(num(s))));
+const badWait = computed(() => { const n = num(bgWait.value); return Number.isNaN(n) || (n !== undefined && n > 720); });
 const dupe = computed(() => {
   const names = rows.value.map((r) => r.model.trim()).filter(Boolean);
   return names.length !== new Set(names).size;
@@ -55,10 +58,12 @@ function pack(): KeyLimits | null {
     models[m] = { ...(mr ? { rpm: mr } : {}), ...(mt ? { tpm: mt } : {}) };
   }
   if (Object.keys(models).length) out.models = models;
+  const w = num(bgWait.value);
+  if (w && (out.rpm || out.tpm || out.models)) out.backgroundWaitMinutes = w;
   return Object.keys(out).length ? out : null;
 }
 function save() {
-  if (bad.value || dupe.value) return;
+  if (bad.value || badWait.value || dupe.value) return;
   const next = pack();
   emit("save", next, next ? `已保存 ${props.name} 的每分钟限额` : `已去掉 ${props.name} 的每分钟限额`);
   open.value = false;
@@ -79,7 +84,7 @@ const summary = computed(() => {
   if (!l) return "不限";
   const base = pair(l);
   const n = Object.keys(l.models ?? {}).length;
-  return [base ? `每分钟 ${base}` : "", n ? `${n} 个模型单独设` : ""].filter(Boolean).join("；");
+  return [base ? `每分钟 ${base}` : "", n ? `${n} 个模型单独设` : "", l.backgroundWaitMinutes ? `后台任务最多等 ${l.backgroundWaitMinutes} 分钟` : ""].filter(Boolean).join("；");
 });
 const seconds = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} 秒` : `${Math.round(ms / 60_000)} 分钟`);
 const waitLine = computed(() => {
@@ -123,10 +128,17 @@ const modelChoice = computed(() => ({ default: "", models: props.choice.models.f
       </div>
       <AiModelPick :key="rows.length" class="lim-add" model-value="" :choice="modelChoice" empty-label="给某个模型单独设…" placeholder="模型名或 ep-… 接入点 ID" label="给某个模型单独设限额" @change="(v) => v && rows.push({ model: v, rpm: '', tpm: '' })" />
       <p class="hint">按提供方给这个 key 的额度填：到了就排队等下一分钟再发，不报错、不换模型。只填一项也行；单独设的模型没填的那项沿用“所有模型”的。TPM 按请求大小和输出上限估算，回答带了用量就按实际的算。</p>
+      <label class="lim-wait">
+        <span>后台任务最多等</span>
+        <input v-model="bgWait" class="input sm" inputmode="numeric" placeholder="30" :aria-label="`${name} 后台任务最多等几分钟`" />
+        <span>分钟</span>
+      </label>
+      <p class="hint">排队和被提供方拒绝后的重试都算在内，过了才把报错交给后端。有人在等的对话最多等 90 秒，然后换别的 AI。</p>
       <p v-if="bad" class="err-text">限额要填正整数，或留空表示不限。</p>
+      <p v-else-if="badWait" class="err-text">后台等待填 1 到 720 之间的整数分钟，或留空用 30。</p>
       <p v-else-if="dupe" class="err-text">同一个模型出现了两次。</p>
       <div class="row lim-acts">
-        <button type="button" class="btn sm primary" :disabled="bad || dupe" @click="save">保存</button>
+        <button type="button" class="btn sm primary" :disabled="bad || badWait || dupe" @click="save">保存</button>
         <button type="button" class="btn sm ghost" @click="cancel">取消</button>
         <button v-if="limits" type="button" class="btn sm ghost" @click="clear">不限了</button>
       </div>
@@ -185,6 +197,15 @@ const modelChoice = computed(() => ({ default: "", models: props.choice.models.f
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.lim-wait {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.lim-wait .input {
+  width: 72px;
 }
 .lim-acts {
   gap: 6px;

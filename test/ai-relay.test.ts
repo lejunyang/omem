@@ -169,7 +169,7 @@ describe("the API-key relay", () => {
     setRelayFetchForTests(null);
   });
 
-  async function setupLimited(limits: { rpm?: number; tpm?: number }) {
+  async function setupLimited(limits: { rpm?: number; tpm?: number; backgroundWaitMinutes?: number }) {
     const b = await boot(mkdtempSync(join(tmpdir(), "omem-relay-limits-")), { port: 0, quiet: true, background: false });
     servers.push(b.server);
     const providers = configSchema.parse({
@@ -326,35 +326,48 @@ describe("the API-key relay", () => {
     expect(stats().waits.count).toBe(1);
   });
 
-  it("does not wait on a request larger than the model's whole TPM", async () => {
-    const { app, call } = await setupLimited({ tpm: 1000 });
-    const fetchUpstream = vi.fn(async () => Response.json({ error: { code: "RateLimitExceeded.EndpointTPMExceeded" } }, { status: 429 }));
+  it("sends a request larger than the model's whole TPM into an empty minute and retries it like any other", async () => {
+    const { app, call } = await setupLimited({ tpm: 1000, backgroundWaitMinutes: 3 });
+    let refuse = true;
+    const fetchUpstream = vi.fn(async () => refuse
+      ? Response.json({ error: { code: "RateLimitExceeded.EndpointTPMExceeded" } }, { status: 429 })
+      : Response.json({ usage: { input_tokens: 900, output_tokens: 10 } }));
     setRelayFetchForTests(fetchUpstream);
-    const r = await call("responses", { input: "长".repeat(6000), max_tokens: 10 });
-    expect(r.statusCode).toBe(429);
-    expect(fetchUpstream).toHaveBeenCalledTimes(1);
-    expect(relayStats(app, "ark")?.last.message).toMatch(/超过 ep-example 每分钟 1K tokens 的上限，等多久都发不出去/);
+    // The provider let one through once: it goes out again after a minute.
+    const first = call("responses", { input: "长".repeat(6000), max_tokens: 10 });
+    await vi.waitFor(() => expect(fetchUpstream).toHaveBeenCalledTimes(1));
+    refuse = false;
+    await vi.advanceTimersByTimeAsync(AI_MINUTE);
+    expect((await first).statusCode).toBe(200);
+    expect(fetchUpstream).toHaveBeenCalledTimes(2);
+    // Refused every time: given up when another minute would pass the key's background wait.
+    refuse = true;
+    const second = call("responses", { input: "长".repeat(6000), max_tokens: 10 });
+    for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(AI_MINUTE);
+    expect((await second).statusCode).toBe(429);
+    expect(fetchUpstream).toHaveBeenCalledTimes(5);
+    expect(relayStats(app, "ark")?.last.message).toMatch(/比 ep-example 每分钟 1K tokens 的上限还大，空出整分钟再发仍被拒绝/);
   });
 
-  it("uses the previous fallback after three refused minute retries and never waits on a daily error", async () => {
-    const { app, call, stats } = await setupLimited({ rpm: 10 });
+  it("keeps retrying background work past three refusals within the key's wait, then passes it on; never waits on a daily error", async () => {
+    const { app, call, stats } = await setupLimited({ rpm: 10, backgroundWaitMinutes: 5 });
     const profile = keyedProfiles(app.config).find((p) => p.id === "codex@ark")!;
     let code = "RateLimitExceeded.EndpointTPMExceeded";
     const fetchUpstream = vi.fn(async () => Response.json({ error: { code } }, { status: 429 }));
     setRelayFetchForTests(fetchUpstream);
     const pending = call("responses");
-    for (let i = 1; i <= 3; i++) {
+    for (let i = 1; i <= 4; i++) {
       await vi.waitFor(() => expect(stats().windows[0]).toMatchObject({ queued: 1, blockedUntil: expect.any(Number) }));
       expect(fetchUpstream).toHaveBeenCalledTimes(i);
       await vi.advanceTimersByTimeAsync(AI_MINUTE);
     }
     expect((await pending).statusCode).toBe(429);
-    expect(fetchUpstream).toHaveBeenCalledTimes(4);
-    expect(relayStats(app, "ark")?.last.message).toContain("等了 3 轮");
+    expect(fetchUpstream).toHaveBeenCalledTimes(5);
+    expect(relayStats(app, "ark")?.last.message).toContain("排队重试过");
     expect(downReason(app, profile)).toMatch(/限流/);
     code = "ModelAccountTpdRateLimitExceeded";
     expect((await call("responses")).statusCode).toBe(400);
-    expect(fetchUpstream).toHaveBeenCalledTimes(5);
+    expect(fetchUpstream).toHaveBeenCalledTimes(6);
   });
 });
 

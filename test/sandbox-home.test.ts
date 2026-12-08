@@ -60,6 +60,33 @@ it.skipIf(!support.ok)("HOME 没有身份层时，只读的工作目录有一层
   } finally { vi.unstubAllEnvs(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); }
 });
 
+it.skipIf(!support.ok)("HOME 有身份层时，只读的工作目录照样挂一层用完即丢的（工作目录在层上仍是只读绑定） " + (support.reason ?? ""), async ctx => {
+  const app = testApp();
+  const home = mkdtempSync(join(tmpdir(), "work-layer-overlay-"));
+  const cwd = join(home, "project");
+  vi.stubEnv("HOME", home);
+  try {
+    const capability = overlaySupport(homeStore(app.home, home, "owner"));
+    ctx.skip(!capability.ok, capability.reason);
+    mkdirSync(cwd);
+    writeFileSync(join(cwd, "note"), "host");
+    app.config.agents.ownSandbox.mode = "require";
+    const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
+    // A member's run on the owner's login: not restricted, so HOME gets its layer; the workspace is read-only.
+    const { box } = ownRun(app, profile, cwd, true, undefined, { userId: "owner" });
+    expect(box!.homeStore).toBeDefined();
+    expect(box!.workLayer).toBe(realpathSync(cwd));
+    const child = launch("/bin/sh", ["-ec", "mkdir .git .codex; echo changed > note; cat note"], { cwd, ownSandbox: box });
+    let out = "", err = "";
+    child.stdout.on("data", d => out += d);
+    child.stderr.on("data", d => err += d);
+    expect((await once(child, "close"))[0], err).toBe(0);
+    expect(out.trim()).toBe("changed");
+    expect(existsSync(join(cwd, ".git"))).toBe(false);
+    expect(readFileSync(join(cwd, "note"), "utf8")).toBe("host");
+  } finally { vi.unstubAllEnvs(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); }
+});
+
 it.skipIf(!support.ok)("并发 HOME 写入按结束顺序保留，删除保持生效，宿主程序保持原样 " + (support.reason ?? ""), async ctx => {
   const app = testApp();
   const home = mkdtempSync(join(tmpdir(), "overlay-home-"));
