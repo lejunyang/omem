@@ -98,7 +98,8 @@ const runReplayBridge: BrowserCommand<[ReplayScenario], void> = async (ctx, mode
       if (mode === "complete" && process.env.OMEM_ARTIFACTS) await page.screenshot({ path: join(process.env.OMEM_ARTIFACTS, "T2", "指定起始步回放后的页面.png") });
     } else {
       assert.equal(output.ok, false, JSON.stringify(output));
-      assert.equal(output.result?.reason, ["site", "stop", "recovery", "pending-deny"].includes(mode) ? "page_error" : mode);
+      assert.equal(output.result?.reason, ["site", "stop", "recovery", "pending-deny"].includes(mode) ? "page_error" : mode === "missing" ? "timeout" : mode);
+      if (mode === "missing") assert.match(output.error!, /等了.*秒，元素还没出现/);
       assert.ok(String(output.result?.text).includes("项目 A"));
       const record = (await state()).recent.find(r => r.kind === "task" && r.taskId === task.taskId)!;
       assert.equal(record.scene?.reason, output.result?.reason); assert.equal(record.skill, "order-save");
