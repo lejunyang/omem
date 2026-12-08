@@ -12,7 +12,7 @@ import { triggerCases } from './fixtures/sql-pg-triggers.fixture.ts';
 import { sqliteErrorKind } from '../src/core/sql-record.ts';
 
 const tools = findPostgres();
-const skip = !tools || process.platform === 'win32' || process.getuid?.() === 0;
+const skip = !tools || process.getuid?.() === 0;
 const values = (rows: Record<string, unknown>[]): ValueRow[] => rows.map(row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, encodeValue(v)])));
 async function pgRows(pg: PgInstance, sql: string): Promise<ValueRow[]> {
   const r = await pg.psql(`select coalesce(json_agg(row_to_json(t.*)),'[]'::json) from (${sql}) t`, true);
@@ -171,7 +171,8 @@ it.skipIf(skip)('13 组契约同输入双库执行：主表、派生表、返回
   });
   expect(existsSync(dir)).toBe(false);
   expect(() => process.kill(pid, 0)).toThrow();
-}, 600000);
+// Each of the ~250 cases truncates all tables; on Windows that file churn alone takes ~7 s per case.
+}, process.platform === 'win32' ? 3_600_000 : 600000);
 
 async function compareState(db: Db, pg: PgInstance, schema: CheckSchema, name: string, start: number, end: number, label: string) {
   const table = schema.tables.find(t => t.name === name)!;

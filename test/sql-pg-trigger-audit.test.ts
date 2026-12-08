@@ -4,7 +4,7 @@ import { findPostgres, withPostgres } from '../scripts/sql-pg-check.ts';
 import { instrumentTriggerSql } from '../scripts/sql-pg-trigger-audit.ts';
 
 const tools=findPostgres();
-it.skipIf(!tools||process.platform==='win32'||process.getuid?.()===0)('测试通道记录实际条件分支和再入后的写表，回滚前能读到记录',async()=>{
+it.skipIf(!tools||process.getuid?.()===0)('测试通道记录实际条件分支和再入后的写表，回滚前能读到记录',async()=>{
   await withPostgres(tools!,async pg=>{
     for(const f of ['compat','baseline'])await pg.psql(readFileSync(`schema/postgres/${f}.sql`,'utf8'),true);
     await pg.psql(instrumentTriggerSql(readFileSync('schema/postgres/triggers.sql','utf8')),true);

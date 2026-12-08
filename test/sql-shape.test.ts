@@ -61,7 +61,7 @@ describe("SQLite 输出列形状", () => {
 });
 
 const tools = findPostgres();
-describe.skipIf(!tools || process.platform === "win32" || process.getuid?.() === 0)("真实双库列形状及 JSON 回归", () => {
+describe.skipIf(!tools || process.getuid?.() === 0)("真实双库列形状及 JSON 回归", () => {
   it("连接、CTE、子查询、视图及 JSON 类型/空聚合与 SQLite 一致", async () => {
     const db = openSqliteFile(":memory:");
     try {
