@@ -174,7 +174,7 @@ npx vitest run test/sql-*.test.ts test/db-entry*.test.ts test/esm.test.ts test/t
 
 指定回归共 34 文件、441 用例，441 通过、0 失败、0 跳过。新驱动测试为 68 个纯用例和 24 个真实 PG 用例。
 
-Windows 上同样能跑真实 PG 测试：临时实例只监听 127.0.0.1 的空闲端口，用随机密码（scram）登录，密码经环境变量交给 psql 和驱动；另起一个分离的看守进程，测试进程被强行结束时由它停库、删目录。osdk 的 `initdb` 等命令入口是 `.cmd` 和无后缀文件，Node 不能直接起，要把 `OMEM_PG_BIN` 设为含 `initdb.exe` 的目录（conda 包在安装目录的 `Library/bin`）。
+Windows 上同样能跑真实 PG 测试：临时实例只监听 127.0.0.1 的空闲端口，用随机密码（scram）登录，密码经环境变量交给 psql 和驱动；另起一个分离的看守进程，测试进程被强行结束时由它停库、删目录。initdb 在 Windows 上要 8 秒左右，所以每套工具只在临时目录建一个模板库，各实例复制它再设自己的密码。osdk 的 `initdb` 等命令入口是 `.cmd` 和无后缀文件，Node 不能直接起，要把 `OMEM_PG_BIN` 设为含 `initdb.exe` 的目录（conda 包在安装目录的 `Library/bin`）。
 
 另将 `OMEM_SQL_DRIVER_DIR` 指向不存在的临时目录，运行四个 `test/sql-driver*.test.ts` 文件及 `test/esm.test.ts`：74 通过、0 失败、24 跳过。跳过原因是临时驱动未安装；纯逻辑、SQLite 服务启动和原生 ESM 加载照常通过。
 
