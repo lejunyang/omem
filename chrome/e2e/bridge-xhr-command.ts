@@ -1,10 +1,50 @@
 import assert from "node:assert/strict";
 import type { BrowserCommand } from "vitest/node";
-import type { BrowserContext } from "playwright";
+import type { BrowserContext, Page } from "playwright";
 import { waitCondition } from "./wait-condition.ts";
 import { startBridgeFixture } from "./bridge-fixture.ts";
 
-const runBridgeXhr: BrowserCommand<["responses" | "unsupported" | "timeout" | "abort"], void> = async (ctx, mode) => {
+type Fixture = Awaited<ReturnType<typeof startBridgeFixture>>;
+
+/**
+ * 页面自己发起的上传在任务里不再被拒：三种发法各一次，文件内容真的到了服务端，判定拿到的正文只有文件摘要（名字、大小、类型）。
+ * 文件是页面里现造的（DataTransfer / File），不碰本机文件。
+ */
+async function uploads(page: Page, fixture: Fixture, tabId: number) {
+  const summary = "[文件 a.txt · 5 字节 · text/plain]";
+  const run = async (label: string, setup: string) => {
+    const writes = fixture.writes.length; const judges = fixture.judges.length;
+    await page.evaluate(code => { document.querySelector<HTMLButtonElement>("#xhr")!.setAttribute("onclick", code); }, setup);
+    const task = fixture.task("act", tabId, { steps: [{ id: label, description: label, action: "click", locator: { css: "#xhr" } }] });
+    const result = await fixture.waitResult(task);
+    assert.equal(result.ok, true, `${label}：${JSON.stringify(result)}`);
+    await waitCondition(() => fixture.writes.length > writes);
+    const judged = fixture.judges.slice(judges).find(j => new URL(j.url).pathname === "/write/allow")!;
+    assert.ok(judged, `${label} 没经过判定`);
+    const body = decodeURIComponent(String(judged.body).replace(/\+/g, " "));
+    assert.ok(body.includes(summary), body);
+    assert.equal(String(judged.body).includes("hello"), false, "判定不能拿到文件内容");
+    assert.equal(judged.bodyTruncated, true);
+    assert.match(String(fixture.writeBodies.at(-1)), /hello/, `${label}：文件内容没到服务端`);
+  };
+  const file = "new File(['hello'], 'a.txt', { type: 'text/plain' })";
+  await run("xhr-upload", `const w = window; w.uploadEvents = []; const x = new XMLHttpRequest(); x.open('POST', '/write/allow');
+    for (const name of ['loadstart', 'progress', 'load', 'loadend']) x.upload.addEventListener(name, ev => w.uploadEvents.push(name + ':' + ev.loaded + '/' + ev.total));
+    const data = new FormData(); data.append('note', '报销'); data.append('file', ${file}); x.send(data);`);
+  const events = await page.evaluate(() => (window as any).uploadEvents as string[]);
+  assert.deepEqual(events.map(v => v.split(":")[0]), ["loadstart", "progress", "load", "loadend"]);
+  const [loaded, total] = events[1]!.split(":")[1]!.split("/").map(Number);
+  assert.ok(total! > 0 && loaded === total, JSON.stringify(events));
+  await run("fetch-upload", `const data = new FormData(); data.append('note', '报销'); data.append('file', ${file}); fetch('/write/allow', { method: 'POST', body: data });`);
+  // 带文件的原生表单：批准后原生提交，页面跳走；之后回到测试页
+  await run("form-upload", `const f = document.createElement('form'); f.method = 'post'; f.action = '/write/allow'; f.enctype = 'multipart/form-data';
+    const note = document.createElement('input'); note.name = 'note'; note.value = '报销'; f.append(note);
+    const input = document.createElement('input'); input.type = 'file'; input.name = 'file'; const dt = new DataTransfer(); dt.items.add(${file}); input.files = dt.files; f.append(input);
+    document.body.append(f); f.requestSubmit();`);
+  await page.goto(fixture.origin);
+}
+
+const runBridgeXhr: BrowserCommand<["responses" | "unsupported" | "timeout" | "abort" | "upload"], void> = async (ctx, mode) => {
   const { context } = ctx as unknown as { context: BrowserContext };
   const fixture = await startBridgeFixture({ writeDelayMs: 250, holdWrites: mode === "timeout" });
   const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
@@ -22,8 +62,9 @@ const runBridgeXhr: BrowserCommand<["responses" | "unsupported" | "timeout" | "a
     // XHR 实例必须在 MAIN world 的钩子安装之后创建。
     await page.waitForFunction(() => !!(window as any).__omemPageHook);
     const tabId = await ext.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url)!.id!, page.url());
+    if (mode === "upload") { await uploads(page, fixture, tabId); return; }
     const cases = mode === "responses" ? ["text", "json", "arraybuffer", "blob"]
-      : mode === "unsupported" ? ["credentials", "upload", "mime", "document", "xml-body"] : [mode];
+      : mode === "unsupported" ? ["credentials", "mime", "document", "xml-body"] : [mode];
     for (const variant of cases) {
       await page.evaluate(variant => {
         const w = window as any; w.xhrResult = null; w.xhrEvents = [];
@@ -38,7 +79,6 @@ const runBridgeXhr: BrowserCommand<["responses" | "unsupported" | "timeout" | "a
         x.timeout = variant === "timeout" ? 2000 : 0;
         x.responseType = ["text", "json", "arraybuffer", "blob", "document"].includes(variant) ? variant as XMLHttpRequestResponseType : "text";
         x.setRequestHeader("content-type", "application/json"); x.setRequestHeader("x-fixture", variant);
-        if (variant === "upload") x.upload.addEventListener("progress", () => undefined);
         if (variant === "mime") x.overrideMimeType("application/xml");
         x.onreadystatechange = () => {
           w.xhrEvents.push(`state:${x.readyState}`);

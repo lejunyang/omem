@@ -137,8 +137,8 @@ function openManagePage(): void {
         <button v-if="diagTotal" type="button" class="pop-fact" :title="diagTitle" data-testid="popup-diag" @click="openSide('diagnostic')">
           <UiBadge tone="danger"><UiIcon name="diag" size="xs" />{{ diagTotal }} 条报错</UiBadge>
         </button>
-        <button v-if="watchCount" type="button" class="pop-fact" title="这一页上盯着的内容 · 在侧边栏的「盯住」里看" data-testid="popup-watch" @click="openSide('watch')">
-          <UiBadge tone="accent"><UiIcon name="watch" size="xs" />盯住 {{ watchCount }}</UiBadge>
+        <button v-if="watchCount" type="button" class="pop-fact" title="这一页上观察的内容 · 在侧边栏的「观察」里看" data-testid="popup-watch" @click="openSide('watch')">
+          <UiBadge tone="accent"><UiIcon name="watch" size="xs" />观察 {{ watchCount }}</UiBadge>
         </button>
         <button v-if="hereCount" type="button" class="pop-fact" title="这一页在 omem 里有什么 · 在侧边栏里看" data-testid="popup-here" @click="openSide()">
           <UiBadge><UiIcon name="page" size="xs" />omem 里有 {{ hereCount }} 项</UiBadge>

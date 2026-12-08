@@ -11,7 +11,7 @@ import { TAPE_FILE_SCRIPT } from "../evals/tape-files.ts";
 import { pathToFileURL } from "node:url";
 import { standardCommandLogins } from "./own-sandbox.ts";
 import { remoteGit } from "./git-command.ts";
-import { credentialArgs, credentialCommand, guestCredential } from "./credential-outcome.ts";
+import { credentialArgs, credentialCommand, guestCredential, noteOwnerLent } from "./credential-outcome.ts";
 import { availableLogin, judgeCredential, readOnlyCredentialCall, usableCredential } from "./credentials.ts";
 import { sandboxSupport } from "./sandbox.ts";
 import { shownArgv } from "./command-args.ts";
@@ -653,6 +653,8 @@ type OperationGrant = {
   runChoice?: boolean;
   /** On the caller's card: who already approved this command on a pre-request's card, and why it still comes to them. */
   preApproved?: string;
+  /** Approving also lends the owner's login for this call (credential-execution.ts ownerLendLine): what the card says about it. */
+  ownerLend?: string;
 };
 type GateContext = Partial<OperationGrant> & {
   handler: "command-gate";
@@ -882,6 +884,10 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     if (egress?.signal?.aborted) return { decision: "deny", message: "出网入口已关闭" };
     approverName = approver.name;
     const asker = guest && runId ? one<{ name: string | null }>(app.db, "select json_extract(trigger, '$.by.name') as name from runs where id = ?", runId)?.name : undefined;
+    // A member's write his own login was refused for, back at the owner: this card also lends the owner's login
+    // for this one call (credential-execution.ts), so no second card; only 只这一次.
+    const lend = op.kind === "command" && !guest && !egress && runId && approver.userId === OWNER
+      ? (await import("./credential-execution.ts")).ownerLendLine(app, ctx, command, op.argv!) : null;
     const reason = safeReason(guest ? `替群里的同事${asker ? ` ${asker} ` : ""}运行，用的是你的登录${req.reason ? `；${req.reason}` : ""}` : req.reason);
     ask = pending() ?? await openAsk(app, { runId, key, chain, command, args, cwd, rule, index, approver, reason,
       grant: { judge: decision.plugin, judgeReason: decision.reason, keyed: !!(decision.plugin && decision.judgeKey && runId),
@@ -889,7 +895,8 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
         shown: op.kind === "command" ? shownArgv(op.argv!) : undefined, member: who.member, kind: op.kind, ruleId: policy.id, revision: policy.revision, runKey, egressFallback: egress?.fallback, fieldSummary: egress?.fieldSummary, argsHash: op.kind === "command" ? digest(op.argv) : undefined,
         ownerChoices: !policy.id.startsWith("guest/") && approver.userId === OWNER && (!approver.lark || approver.lark.id === larkOwnerOpenId(app,"main")),
         runChoice: policy.id.startsWith("guest/") && !!runId && approver.userId === OWNER && (!approver.lark || approver.lark.id === larkOwnerOpenId(app,"main")),
-        ...(preNote ? { preApproved: preNote.text } : {}) } });
+        ...(preNote ? { preApproved: preNote.text } : {}),
+        ...(lend ? { ownerLend: lend, keyed: false, remember: undefined, ownerChoices: false, runChoice: false } : {}) } });
     // The pre-request led to this card: it is used up, and its own card says the command went on to a second approval.
     if (preNote && markPre(app, preNote.id, preNote.index, `执行时还要 ${approver.name === "本人" ? nameForOthers(app, OWNER) : approver.name} 再批一次`, true)) void refreshCard(app, preNote.id);
     record(app, runId, actor, "command.ask", { command, args: op.kind === "command" ? shownArgv(op.argv!) : args, cwd, approver: approver.name, result: `等 ${approver.name} 批准（${approver.why}）`, rule: index, askId: ask.id });
@@ -1312,6 +1319,7 @@ async function openAsk(
   const line = commandLine(c.command, c.grant.shown ?? c.args);
   const http = c.grant.kind === "http";
   const question = [
+    c.grant.ownerLend ? `**${c.grant.ownerLend}**` : "",
     `${c.grant.egressFallback !== undefined ? "沙箱进程要发出受保护的请求" : http ? "Agent 操作的网页要发出受保护的请求" : "Agent 要执行受保护的命令"}：\n\n\`\`\`\n${fence(truncate(line, 2000))}\n\`\`\``,
     http ? (c.cwd ? `页面：${c.cwd}` : "") : `目录：${c.cwd || "（未知）"}`,
     c.grant.fieldSummary ? `规则检查的字段：${c.grant.fieldSummary}` : "",
@@ -1506,6 +1514,7 @@ registerAskHandler("command-gate", async (app, ask, context) => {
     }
     const reuse = ask.answeredBy === OWNER && ask.choice === null ? c.reuse : "once";
     run(app.db, "update asks set context=json_set(context,'$.scope',?,'$.grantUntil',?,'$.reuse',?) where id=?", scope,new Date(Date.now() + c.expireHours * 3600_000).toISOString(),reuse,ask.id);
+    if (c.ownerLend && c.argsHash && ask.answeredBy === OWNER && ask.runId) noteOwnerLent(ask.runId, c.argsHash);
     audit(app, ask.answeredBy!, "operation.approve", c.command, {kind:c.kind, ruleId:c.ruleId, revision:c.revision, member:c.member, runId:ask.runId, approver:ask.answeredBy, approverWhy:c.approverWhy, scope, result:"批准",argsHash:c.argsHash});
   }
   record(app, ask.runId, ask.answeredBy ?? "", ask.approved ? "command.approve" : "command.reject", { command: c.command, args: c.shown ?? c.args, cwd: c.cwd, approver: by, result: ask.approved ? `${by} 批准` : `${by} 拒绝${ask.answer ? `：${truncate(ask.answer, 200)}` : ""}`, rule: c.rule, askId: ask.id });

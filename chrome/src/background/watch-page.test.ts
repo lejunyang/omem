@@ -25,7 +25,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("盯住的后台标签页", () => {
+describe("观察的后台标签页", () => {
   it("同一时刻只打开一页，注入无回包到 15 秒也关掉", async () => {
     vi.useFakeTimers();
     const fixture = chromeFixture();

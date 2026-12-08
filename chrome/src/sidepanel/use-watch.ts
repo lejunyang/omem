@@ -17,11 +17,11 @@ import type { ElsewhereWatch, WatchPatch, WatchTask } from "../shared/watch-task
 import { groupWatchTasks, watchNavStatus } from "../shared/watch-view";
 import { locateWatch } from "./watch-locate";
 
-// 侧边栏「盯住」页的数据和动作（后台 background/watch-service.ts，消息 shared/watch-messages.ts）：
+// 侧边栏「观察」页的数据和动作（后台 background/watch-service.ts，消息 shared/watch-messages.ts）：
 // - 全部任务（当前连接的）和“这一页上的”（后台按当前标签页的地址列出）；后台广播 omem-watch:changed 时重读。
 // - 跟着当前标签页走（这个窗口切了标签页、换了地址）；侧边栏被当成普通标签页打开时用这个窗口里最近看过的网页（同诊断页）。
-// - 连着 omem-watch:marks 告诉后台“侧边栏开着、在哪个窗口”，后台在当前网页上画盯住的标记；页面卸载（侧边栏关了）端口就断。
-// - 页面上点了标记的胶囊、「盯住这里」时站点没授权：后台写 omem.watch.request（session），这里读出来定位那一条、给授权按钮。
+// - 连着 omem-watch:marks 告诉后台“侧边栏开着、在哪个窗口”，后台在当前网页上画观察的标记；页面卸载（侧边栏关了）端口就断。
+// - 页面上点了标记的胶囊、「观察这里」时站点没授权：后台写 omem.watch.request（session），这里读出来定位那一条、给授权按钮。
 
 type Target = { id: number; url: string; windowId: number } | null;
 type Success = Extract<WatchResponse, { ok: true }>;
@@ -55,7 +55,7 @@ export function useWatch() {
   const now = ref(Date.now());
   /** 要定位的那一条（点了页面上的胶囊、提示上的“去侧边栏看”） */
   const focus = ref<{ id: string; at: number } | null>(null);
-  /** 「盯住这里」时没授权的站点：这里给一个授权按钮 */
+  /** 「观察这里」时没授权的站点：这里给一个授权按钮 */
   const grantOrigin = ref<string | null>(null);
   let windowId: number | undefined;
   let port: chrome.runtime.Port | null = null;
@@ -128,7 +128,7 @@ export function useWatch() {
     return opened.id;
   }
 
-  /** 看看盯的是哪一块：在页面上闪一下那块的虚线框（后台 omem-watch:highlight） */
+  /** 看看观察的是哪一块：在页面上闪一下那块的虚线框（后台 omem-watch:highlight） */
   async function highlight(task: Pick<WatchTask, "id" | "url">): Promise<void> {
     const tabId = await tabFor(task);
     // 刚打开的页面，内容可能还在加载：找不到就隔一会儿再试几次
@@ -157,7 +157,7 @@ export function useWatch() {
   }
 
   /**
-   * 也在这台浏览器上盯（别处建的任务）：在原页面上按 omem 登记的定位读一次基线，接成本地任务。
+   * 也在这台浏览器上观察（别处建的任务）：在原页面上按 omem 登记的定位读一次基线，接成本地任务。
    * omem 没给定位、或者这台浏览器上的页面里找不到唯一的那一块：转成「重新选一块」，返回 "pick"（本人在页面上选好就接手）。
    */
   async function adopt(task: ElsewhereWatch): Promise<"adopted" | "pick"> {
@@ -187,7 +187,7 @@ export function useWatch() {
   /** 空状态的「去选一块」：在当前网页上进入「选择」 */
   async function startPick(): Promise<void> {
     const tab = target.value ?? (await findTarget());
-    if (!tab) throw new Error("先切到要盯的网页");
+    if (!tab) throw new Error("先切到要观察的网页");
     const response = (await chrome.runtime.sendMessage({ type: "omem-pick:start", mode: "element", tabId: tab.id }).catch(() => undefined)) as PickResponse | undefined;
     if (!response?.ok) throw new Error(response?.needsPermission ? "从侧边栏开始要这个站点的权限：点工具栏的 omem 图标或按 Alt+Shift+X 开始选" : response?.error || "这个页面上不能选元素");
     await chrome.tabs.update(tab.id, { active: true }).catch(() => undefined);

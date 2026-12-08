@@ -168,10 +168,10 @@ const runBridgeConnections: BrowserCommand<[], void> = async commandContext => {
     await until(() => ext.evaluate(async taskId => (await chrome.storage.session.get("omem.bridge.session"))["omem.bridge.session"].entries.some((e: { taskId: string; result?: { error?: string } }) => e.taskId === taskId && /连接或站点名单已改变/.test(e.result?.error ?? "")), switched.taskId));
     await ext.evaluate(connection => chrome.storage.local.set({ "omem.connection.active": connection.id }), connection);
     assert.match((await result(switched)).error!, /连接或站点名单已改变/);
-    // 同时更换令牌与开启 CDP，经配置监听领取任务，优先得到 CDP 错误。
+    // 同时更换令牌与开启 CDP：通道照常重新登记，CDP 开着的任务照常执行。
     await ext.evaluate(connection => chrome.storage.local.set({ "omem.connections": [{ ...connection, token: "om_new" }], "omem.cdpMode": "on" }), connection);
     const cdp = await result(fixture.task("read", tabId));
-    assert.equal(cdp.ok, false); assert.match(cdp.error!, /CDP/);
+    assert.equal(cdp.ok, true, JSON.stringify(cdp));
     await ext.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "off" }));
     assert.equal((await result(fixture.task("read", tabId))).ok, true);
   } finally { await page.close(); await ext.close(); await fixture.close(); }

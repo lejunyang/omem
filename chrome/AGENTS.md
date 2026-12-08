@@ -3,7 +3,7 @@
 ## 项目目标
 
 - omem 仓库里的 Chrome 扩展（pnpm workspace 包 `omem-chrome`，目录 `chrome/`）。仓库根目录的 AGENTS.md 同样适用（公开仓库、不写真实信息、提交约定）；这里只写扩展自己的约定。
-- 核心能力：popup（这一页的状态和几个开关，不放编辑表单）、DevTools 的「omem」面板（左栏导航：网络——请求观测、高级筛选、筛选方案、响应搜索、Initiator、Network 控制项；Mock；登录态；设备模拟；资源搜索），以及 omem 的侧边栏：「选择」页（在页面上选元素看样式、量间距、截图，代码里叫 `pick`）、「录制」页（把本人的操作、请求和截图交给 omem 整理成技能；设计在仓库 `docs/v2/remote.md`「在自己的 Chrome 里录」）、「盯住」页（盯住页面上的一块，变了交给 omem 的规则；入口是「选择」工具条上的「盯住这里」，页面上的标记由后台 `background/watch-marks.ts` 画；约定在 `docs/changes/watch/design.md`）、「操作」页（助手在这台浏览器里做的事：在不在场、任务步骤、等批准的写请求、等登录、最近的记录；代码里叫 `act`，`sidepanel/ActPanel.vue`，状态全读后台的 `omem-bridge:` 消息，约定在 `docs/changes/bridge/design.md`「界面接线」）、「Mock」页（这个标签页的场景、维度、开关和流程，命中记录，存成场景，和助手说要什么数据；编辑在 DevTools 的 Mock 页）、「标签页」页（整理开着的标签页：三条本地规则和「让助手整理」出方案，本人勾选、改名后点「应用」才动；收起来的和最近关掉的；代码里叫 `tabs`，`sidepanel/TabsPanel.vue`，全经 `omem-tabs:` 消息，约定在 `docs/changes/tab-tidy/design.md`「界面」）和顶部的「演示」（进行中时在页面上选的内容和录制都记进 omem 的一次演示；状态只在 omem 那边，扩展不存，`src/shared/demo.ts`；设计在 `docs/v2/remote.md`「演示」）。
+- 核心能力：popup（这一页的状态和几个开关，不放编辑表单）、DevTools 的「omem」面板（左栏导航：网络——请求观测、高级筛选、筛选方案、响应搜索、Initiator、Network 控制项；Mock；登录态；设备模拟；资源搜索），以及 omem 的侧边栏：「选择」页（在页面上选元素看样式、量间距、截图，代码里叫 `pick`）、「录制」页（把本人的操作、请求和截图交给 omem 整理成技能；设计在仓库 `docs/v2/remote.md`「在自己的 Chrome 里录」）、「观察」页（观察页面上的一块，变了交给 omem 的规则；入口是「选择」工具条上的「观察这里」，页面上的标记由后台 `background/watch-marks.ts` 画；约定在 `docs/changes/watch/design.md`）、「操作」页（助手在这台浏览器里做的事：在不在场、任务步骤、等批准的写请求、等登录、最近的记录；代码里叫 `act`，`sidepanel/ActPanel.vue`，状态全读后台的 `omem-bridge:` 消息，约定在 `docs/changes/bridge/design.md`「界面接线」）、「Mock」页（这个标签页的场景、维度、开关和流程，命中记录，存成场景，和助手说要什么数据；编辑在 DevTools 的 Mock 页）、「标签页」页（整理开着的标签页：三条本地规则和「让助手整理」出方案，本人勾选、改名后点「应用」才动；收起来的和最近关掉的；代码里叫 `tabs`，`sidepanel/TabsPanel.vue`，全经 `omem-tabs:` 消息，约定在 `docs/changes/tab-tidy/design.md`「界面」）和顶部的「演示」（进行中时在页面上选的内容和录制都记进 omem 的一次演示；状态只在 omem 那边，扩展不存，`src/shared/demo.ts`；设计在 `docs/v2/remote.md`「演示」）。
 - 报错诊断在已授权的主文档保留最近的异常，后台按标签页保留失败请求。侧边栏经 `omem-diag:` 消息取摘要和快照，接口见 `docs/changes/diagnostics/design.md`。
 - 界面上的名字：扩展叫「omem 助手」，DevTools 面板和侧边栏都叫 omem；指侧边栏时用 Chrome 自己的叫法「侧边栏」。以前的“用户状态”界面上叫「登录态」（代码标识符、消息前缀、storage 键里的 `user-state` 不改）。「选择」是功能名，单独出现、可能被读成普通动词时加「」。不再用「拾取」「拾取篮」和扩展最早的旧名。
 - 需求、设计、任务和验证记录维护在 `docs/` 下；「不用 CDP 的默认模式」和「选择」（pick）的设计在 `docs/changes/no-cdp-and-pick/`。
@@ -42,7 +42,7 @@
 - `UiInput` 的 class 和 style 落在外层的 span 上（定宽度、在 grid 里占几列直接写在组件上），别的属性（placeholder、aria-label、data-testid、type、事件）落在里面的 `<input>` 上。`UiSelect` 默认铺满一行，放在一排按钮里时给它 `width: auto`。
 - DevTools 面板的旧样式在 `src/panel/panel.css`，只剩三块（资源搜索借用的几个小标题、资源搜索布局、请求表和详情），各自标了谁在用；Mock 页的编辑器版式在 `src/panel/mock-editor.css`；居中模拟器（`src/simulator/`）已换成新组件，不再引它；新页面的版式写 `panel-pages.css` 或组件自己的 `<style>`，不往 `panel.css` 里加。
 - 新界面和动到的界面一律用 `src/shared/ui/` 的组件和 token（设计在 `docs/changes/surfaces/design.md`）：不用浏览器原生的 select、checkbox、radio、`window.confirm` / `prompt`（用 `UiSelect`、`UiCheckbox`、`UiSegmented`、`UiChips`、`confirmDialog`）。token 只在 `shared/ui/tokens.css` 一处，和 omem 网页 `web/src/styles.css` 同名同值（`tokens.test.ts` 比对）；不要再起 `--border`、`--text-muted` 这类别名，`panel.css` 里旧的别名在动到的文件里换掉。组件样式写在各自的 `.vue` 里，类名带 `ui-` 前缀。
-- **页面浮层**（注入网页的界面：「选择」的工具条和样式卡、录制的控制条和红框、「盯住这里」的表单和盯住的标记、「助手在操作」的高亮和页面顶部的胶囊）不能用 Vue 和 `shared/ui` 的组件，一律用 `src/inject/overlay-kit.ts`，不要各写一套：
+- **页面浮层**（注入网页的界面：「选择」的工具条和样式卡、录制的控制条和红框、「观察这里」的表单和观察的标记、「助手在操作」的高亮和页面顶部的胶囊）不能用 Vue 和 `shared/ui` 的组件，一律用 `src/inject/overlay-kit.ts`，不要各写一套：
   - 宿主用 `createOverlay`（标签名以 `omem-` 开头，行内 `all: initial`，Shadow DOM 是 open 的），版式写在同目录的 `*-style.ts`，颜色只用 token（`overlay-tokens.ts` 构建时从 `tokens.css` 换来，不手抄颜色）；按钮只认 `isTrustedClick`。
   - 截图时隐藏：工具条、卡片、提示、控制条这类标 `data-capture="hide"`，高亮和距离线这类标 `data-capture="mark"`；截图前调 `hideForCapture`（它藏的是同一页上所有浮层），截完恢复。后台主动截的（录制每步的截图）先发消息让页面藏好再截。
   - 不被记成操作：录制脚本和「选择」按事件路径上有没有 `omem-` 宿主（`isOverlayNode`）认出浮层，点在上面的不记、不拦。
@@ -87,7 +87,8 @@
 - `page-hook.ts` 与隔离桥成对注册，`page-hook-observer.ts` 只供 DevTools 调用栈补注入，两者共用 `hook-install.ts`。观察入口不等待不存在的文档握手；任务入口可升级已有钩子，不能降级。
 - 新文档写请求先等 documentId 握手（最多 7 秒）。后台无租约时直接返回当前文档无任务，不依赖 omem 连接；只有这份明确回包可放行手动请求，默认 inactive 不代表无任务。首次握手失败后，下一笔写请求重新查询后台。许可及发送范围仍绑定该文档，hook-ready 携带后台返回的 documentId，后台与 sender.documentId 核对后才解除任务启动阻断。
 - 握手失败与恢复：后台七秒不响应时提示“omem 扩展没响应，刷新页面后再试”；状态查询、文档编号、启动确认和超时的失败进入现有诊断报错缓冲。BFCache 恢复重新握手，旧许可不复活。
-- CDP 开启时拒绝助手任务，不能借它跳过请求判定。后台临时 DNR 规则只用 1600000–1699999 号段。
+- CDP 开着时助手任务照常执行：页面钩子照旧判定，任务标签页另由 `bridge-gate.ts` 的 `networkAllows` 在 `Fetch.requestPaused` 请求阶段（Mock 之前）兜住钩子挂不住的写；钩子批准过的同一笔只放一次。任务中途开关 CDP 会停下进行中的任务。后台临时 DNR 规则只用 1600000–1699999 号段，只挡名单外的 `main_frame` 跳转和写方法，名单外的读和子资源不挡。
+- 名单外站点不直接失败：任务进 `phase: "site"` 等本人在侧边栏回答（`omem-bridge:site`，只认扩展页面）；“只这一次”的放行在 `background/task-sites.ts`，任务结束清掉。页面往名单外的写、beacon 不发、记进结果的 `blocked`、不停任务。
 - 界面只读 `omem-bridge:` 消息（纯函数 `shared/bridge-view.ts`，状态 `shared/use-bridge-state.ts`），不改上面三个后台文件；侧边栏的长连接只在壳里连一次（`sidepanel/use-bridge.ts` 的 `provideBridge`），popup 和管理页不连（它们开着不算侧边栏开着）。后台还没给的字段（回放、记录的依据、待批准的请求内容）界面按“有就显示”读，字段名写在设计文档里。
 - 页面顶部的胶囊：`background/agent-capsule-service.ts` 听 `omem.bridge.session` 的变化，只在任务的标签页、名单内的页面上注入 `inject/agent-capsule.js`；胶囊上的按钮发 `omem-act:capsule`（只认任务自己的标签页，只能暂停、继续、停下）。
 - 接口、规则表、消息与限制见 `docs/changes/bridge/design.md`。
@@ -95,7 +96,7 @@
 ## Storage 规则
 
 - 持久化数据使用 `chrome.storage.local`，不要使用 `window.localStorage`。
-- 扩展自己的 key 都以 `omem.` 开头；消息类型按模块分前缀：`omem-net:`（面板网络、CDP）、`omem-mock:`、`omem-resources:`、`omem-user-state:`、`omem-device:`（设备模拟和模拟器）、`omem-pick:`、`omem-record:`、`omem-side:`（打开侧边栏）、`omem-here:`（侧边栏的「这一页」）、`omem-diag:`（诊断）、`omem-tabs:`（整理标签页的清单、规则、方案、应用、恢复、设置与广播，类型在 `shared/tab-tidy-messages.ts`）、`omem-watch:`（「盯住」的管理、检查、高亮和状态广播，见 `docs/changes/watch/design.md`）。`omem-bridge:`（助手通道、任务控制、审批、上下文和状态广播，类型在 `shared/bridge-messages.ts`）、`omem-act:`（页面顶部胶囊上的暂停、继续、停下）。新模块用新前缀，不要和已有的撞。
+- 扩展自己的 key 都以 `omem.` 开头；消息类型按模块分前缀：`omem-net:`（面板网络、CDP）、`omem-mock:`、`omem-resources:`、`omem-user-state:`、`omem-device:`（设备模拟和模拟器）、`omem-pick:`、`omem-record:`、`omem-side:`（打开侧边栏）、`omem-here:`（侧边栏的「这一页」）、`omem-diag:`（诊断）、`omem-tabs:`（整理标签页的清单、规则、方案、应用、恢复、设置与广播，类型在 `shared/tab-tidy-messages.ts`）、`omem-watch:`（「观察」的管理、检查、高亮和状态广播，见 `docs/changes/watch/design.md`）。`omem-bridge:`（助手通道、任务控制、审批、上下文和状态广播，类型在 `shared/bridge-messages.ts`）、`omem-act:`（页面顶部胶囊上的暂停、继续、停下）。新模块用新前缀，不要和已有的撞。
 - 重要 key：
   - `omem.bridge.identity`（local，稳定浏览器 id / 名字）；`omem.bridge.session`（session，任务领取、结果待发和最近 50 条记录）；`omem.bridge.ownedTabs`（session，助手开的标签页）；`omem.bridge.leases`（session，操作窗口的标签页 id）
   - `omem.tabs.settings`（local：`{ idleDays: 7, autoStash: false, urls: "redacted", allowAssistant: false }`）、`omem.tabs.stash`（local：完整地址、标题、固定状态及分组的收起记录；200 组 / 每组 300）、`omem.tabs.closed`（local：最近关掉的，7 天 / 500 条）、`omem.tabs.auto`（local：`{ at, count }`，最近自动收起数量）
@@ -115,9 +116,9 @@
   - `omem.assistant.sites`（允许助手使用的站点，主机模式数组，`shared/assistant-sites.ts`；管理页编辑，通道、执行器和写请求判定共用硬闸）
   - `omem.diagnostic.console`（诊断要不要包装 console，布尔，默认关）
   - `omem.watch.tasks`（后台写入的任务、定位锚点、检查进度和每项最新待发变化，浏览器最多 20 项）
-  - `omem.watch.overlay`（盯住的标记侧边栏关着时要不要也显示：`{ always }`，`shared/watch-overlay.ts`；没存过只在侧边栏开着时显示，管理页「这一页、诊断和盯住」改）
-  - `omem.watch.elsewhere`（`chrome.storage.session`：omem 上有、这台浏览器没有的盯住任务（别的浏览器建的），`{ owner, tasks }`，对账时整份重写，只读）
-  - `omem.watch.request`（`chrome.storage.session`：页面上点了标记的胶囊、「盯住这里」时站点没授权，后台写、侧边栏「盯住」页读，15 秒内有效）
+  - `omem.watch.overlay`（观察的标记侧边栏关着时要不要也显示：`{ always }`，`shared/watch-overlay.ts`；没存过只在侧边栏开着时显示，管理页「这一页、诊断和观察」改）
+  - `omem.watch.elsewhere`（`chrome.storage.session`：omem 上有、这台浏览器没有的观察任务（别的浏览器建的），`{ owner, tasks }`，对账时整份重写，只读）
+  - `omem.watch.request`（`chrome.storage.session`：页面上点了标记的胶囊、「观察这里」时站点没授权，后台写、侧边栏「观察」页读，15 秒内有效）
   - `omem.record.overlay`（录制时网页上的控制条和红框：`{ bar, frame }`，`shared/record-overlay.ts`；没存过两样都开，管理页「其他」改，录制脚本读）
 - 读写 `chrome.storage.local` 必须走 `src/shared/extension-storage.ts`，不得在 UI 逻辑中裸调。
 - 初始化读取时不得把缺失 key 无条件回写为空数组或空对象，避免关闭并重开 DevTools 后清空用户数据。

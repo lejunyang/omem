@@ -94,18 +94,18 @@ test.each(["switch", "endpoint", "token", "user", "sites", "identity", "peer-end
   expect(f.service.journal.entries()[0]?.result?.error).toMatch(/连接或站点名单已改变/);
 });
 
-test("CDP 与连接同时变化先报 CDP；CDP 开着领取拒绝，关闭后可以执行", async () => {
+test("CDP 与连接同时变化：进行中的任务按 CDP 开关变了停下；CDP 开着照常领取执行，关闭后也可以", async () => {
   const f = await fixture(); const signal = await f.start();
   await f.update({ "omem.cdpMode": "on", "omem.connections": [{ ...f.connection, token: "om_new" }] });
   expect(signal.aborted).toBe(true);
-  expect(f.service.journal.entries()[0]?.result?.error).toMatch(/CDP/);
-  // 新任务在 CDP 打开时不会到达执行器；关闭后的任务通过同一个配置入口恢复。
+  expect(f.service.journal.entries()[0]?.result?.error).toMatch(/CDP 开关变了/);
+  // CDP 开着的新任务照常到执行器（写请求由页面钩子和网络层两道闸判定）。
   const request = vi.mocked(omemRequest);
   const packet = (id: string): BrowserTask => ({ taskId: id, runId: "run", kind: "read", tabId: 1, args: {}, expiresAt: Date.now() + 10_000 });
   request.mockImplementationOnce(async () => ({ tasks: [packet("cdp")] }) as never);
-  await f.service.client.tick(); await f.flush();
-  expect(f.service.journal.entries().find(e => e.taskId === "cdp")?.result?.error).toMatch(/CDP/);
-  expect(f.execute).toHaveBeenCalledTimes(1);
+  await f.service.client.tick(); await f.flush(); f.release(); await f.flush();
+  expect(f.service.journal.entries().find(e => e.taskId === "cdp")?.result?.ok).toBe(true);
+  expect(f.execute).toHaveBeenCalledTimes(2);
   await f.update({ "omem.cdpMode": "off" });
   request.mockImplementationOnce(async () => ({ tasks: [packet("off")] }) as never);
   await f.service.client.tick(); await f.flush(); f.release(); await f.flush();

@@ -71,7 +71,7 @@ const toggles = ref<string | null | string[]>(["timeout"]);
 const answer = ref("");
 
 async function askConfirm(): Promise<void> {
-  answer.value = (await confirmDialog("删除这个盯住任务？", { message: "“出现状态是失败的行就叫我”和它起草的规则会一起删掉，删了不能恢复。", okText: "删除", danger: true })) ? "点了删除" : "取消了";
+  answer.value = (await confirmDialog("删除这个观察任务？", { message: "“出现状态是失败的行就叫我”和它起草的规则会一起删掉，删了不能恢复。", okText: "删除", danger: true })) ? "点了删除" : "取消了";
 }
 async function askPrompt(): Promise<void> {
   const value = await promptDialog("给这次录制起个名字", { value: "导出本周的退款明细", okText: "保存" });
@@ -91,7 +91,7 @@ const sixPages = [
   { id: "record", title: "录制", icon: "record" as const },
   { id: "diag", title: "诊断", icon: "diag" as const },
   { id: "act", title: "操作", icon: "hand" as const },
-  { id: "watch", title: "盯住", icon: "watch" as const },
+  { id: "watch", title: "观察", icon: "watch" as const },
   { id: "mock", title: "Mock", icon: "mock" as const }
 ];
 const sixStatuses: Record<string, PageStatus> = { pick: { count: 3, tone: "muted" }, diag: { count: 12, tone: "danger" }, act: { count: 1, tone: "warn" }, watch: { dot: "accent" }, mock: { dot: "ok" } };
@@ -298,7 +298,7 @@ const json = '{\n  "list": [{ "id": "r-88131", "amount": 128.5, "urgent": true, 
 
       <section class="gallery-box">
         <h2>空状态和骨架 <small>UiEmpty · UiSkeleton</small></h2>
-        <UiEmpty icon="watch" title="还没有盯住的内容">
+        <UiEmpty icon="watch" title="还没有观察的内容">
           说清现状，再给一个能点的动作。
           <template #actions><UiButton size="sm" variant="primary">去选一块</UiButton></template>
         </UiEmpty>

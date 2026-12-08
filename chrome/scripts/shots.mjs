@@ -87,7 +87,7 @@ const mockApi = createMockApi();
 const actApi = createActApi();
 /** 整理标签页的两个接口（shots-tabs.mjs）：「让助手整理」那几张用 */
 const tabsApi = createTabsApi();
-/** 盯住的六个接口（方案第五节）：登记、列表、改、删、检查、变化；down 为真时整个假 omem 都答 502（“没连上 omem”的截图） */
+/** 观察的六个接口（方案第五节）：登记、列表、改、删、检查、变化；down 为真时整个假 omem 都答 502（“没连上 omem”的截图） */
 const watches = { rows: new Map(), down: false };
 async function answerWatch(req, res, path) {
   const send = (status, value) => {
@@ -188,7 +188,7 @@ try {
     const page = await browser.newPage();
     await page.setViewportSize({ width: 1280, height: 760 });
     const tabOf = (url) => ext.evaluate(async (target) => (await chrome.tabs.query({})).find((tab) => tab.url === target)?.id ?? -1, url);
-    // 「盯住这里」要连着 omem：先连上假的 omem（侧边栏那一段会重新设一遍）
+    // 「观察这里」要连着 omem：先连上假的 omem（侧边栏那一段会重新设一遍）
     await ext.evaluate(async (url) => {
       await chrome.storage.local.remove("omem.watch.tasks");
       await chrome.storage.local.set({ "omem.connections": [{ id: "c-demo", name: "本机 omem", kind: "local", url, token: "om_demo", space: "refund", createdAt: 1 }], "omem.connection.active": "c-demo" });
@@ -232,21 +232,21 @@ try {
       await page.keyboard.press("Escape");
       await page.keyboard.press("Escape");
 
-      // 盯住这里：选中“待处理”那张卡，点「盯住这里」，就地出表单；点一个例子；建好以后右下角的提示
+      // 观察这里：选中“待处理”那张卡，点「观察这里」，就地出表单；点一个例子；建好以后右下角的提示
       await ext.evaluate((id) => chrome.runtime.sendMessage({ type: "omem-pick:start", mode: "element", tabId: id }), tabId);
       await page.bringToFront();
       await page.locator("omem-pick-root .toolbar").waitFor({ state: "visible" });
       await page.click("#stat-pending");
       await page.locator('omem-pick-root [data-action="watch"]').click();
       const watchForm = page.locator("omem-pick-root .watch-form");
-      await watchForm.locator(".wf-preview").waitFor({ timeout: 10_000 }).catch(() => console.log("浮层：盯住表单没有等到预览"));
+      await watchForm.locator(".wf-preview").waitFor({ timeout: 10_000 }).catch(() => console.log("浮层：观察表单没有等到预览"));
       await watchForm.locator('input[name="label"]').fill("待处理的单数");
       await watchForm.locator('[data-action="example"]', { hasText: "数量变成 0" }).click();
       await page.mouse.move(640, 700);
       await page.waitForTimeout(200);
       await shoot(page, `overlay-watch-form${tag}`);
       await watchForm.locator('[data-action="submit"]').click();
-      await page.locator("omem-pick-root .toast").filter({ hasText: "已经盯上" }).waitFor({ timeout: 10_000 }).catch(() => console.log("浮层：没有等到“已经盯上”"));
+      await page.locator("omem-pick-root .toast").filter({ hasText: "已经开始观察" }).waitFor({ timeout: 10_000 }).catch(() => console.log("浮层：没有等到“已经开始观察”"));
       await page.hover("omem-pick-root .toast");
       await page.waitForTimeout(200);
       await shoot(page, `overlay-watch-saved${tag}`);
@@ -255,7 +255,7 @@ try {
       // 页面上的标记：截图时没有侧边栏，临时打开“关着也显示”
       await ext.evaluate(() => chrome.storage.local.set({ "omem.watch.overlay": { always: true } }));
       await page.reload();
-      await page.locator("omem-watch-marks .tag").waitFor({ timeout: 10_000 }).catch(() => console.log("浮层：没有等到盯住的标记"));
+      await page.locator("omem-watch-marks .tag").waitFor({ timeout: 10_000 }).catch(() => console.log("浮层：没有等到观察的标记"));
       await page.mouse.move(640, 700);
       await page.waitForTimeout(300);
       await shoot(page, `overlay-watch-marks${tag}`);
@@ -289,7 +289,7 @@ try {
       await shoot(page, `overlay-record-stopped${tag}`);
       await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-record:discard" }));
 
-      // 助手在操作：正在点的元素、盯住的那一块、页面顶部的胶囊（演示页自己调同一套画法）
+      // 助手在操作：正在点的元素、观察的那一块、页面顶部的胶囊（演示页自己调同一套画法）
       await page.goto(`${url}${bg ? "&" : "?"}agent=1`);
       await page.locator("omem-agent-demo .callout").waitFor({ state: "visible" });
       await page.waitForTimeout(200);
@@ -479,7 +479,7 @@ try {
   await quiet.close();
   await diagPage.close();
 
-  // 盯住页：空的 → 四条（这一页上两条，一条变过；别的页面一条暂停、一条失效）→ 展开对比 → 失效和没权限 → 没连上 omem
+  // 观察页：空的 → 四条（这一页上两条，一条变过；别的页面一条暂停、一条失效）→ 展开对比 → 失效和没权限 → 没连上 omem
   {
     await side.evaluate(() => chrome.storage.local.remove("omem.watch.tasks"));
     watches.rows.clear();
@@ -493,7 +493,7 @@ try {
     await side.bringToFront();
     await side.reload();
     await side.getByTestId("side-tab-watch").click();
-    await side.getByTestId("watch-empty").waitFor({ timeout: 10_000 }).catch(() => console.log("盯住页：没有等到空的样子"));
+    await side.getByTestId("watch-empty").waitFor({ timeout: 10_000 }).catch(() => console.log("观察页：没有等到空的样子"));
     await sideShots("watch-{w}-empty");
 
     const ids = await side.evaluate(async ({ refundUrl, otherUrl }) => {
@@ -514,11 +514,11 @@ try {
         await create(otherUrl, "#grant", "", "", "工单回复", "工单里有新回复就叫我", 20, "open_background")
       ];
     }, { refundUrl, otherUrl }).catch((error) => {
-      console.log(`盯住页：建任务失败 ${error.message}`);
+      console.log(`观察页：建任务失败 ${error.message}`);
       return [];
     });
     // 演示数据：第一条十点半变过一次（审核中 → 失败，omem 判断命中、已通知），第三条暂停，第四条连续三次找不到（失效）；
-    // 另有一条是另一台浏览器建的（omem 上有、这台浏览器没有），也盯着退款页，上午变过一次、已交给助手
+    // 另有一条是另一台浏览器建的（omem 上有、这台浏览器没有），也在观察退款页，上午变过一次、已交给助手
     const changedAt = new Date();
     changedAt.setHours(10, 32, 0, 0);
     const resultAt = new Date(changedAt.getTime() + 40_000).toISOString();
@@ -553,12 +553,12 @@ try {
           task.lastChangedAt = at.getTime();
           task.lastChange = { at: at.getTime(), url: task.url, oldText: "r-88102 华东一店 ¥ 58.00 审核中 r-88117 华东二店 ¥ 300.00 审核中 退款渠道返回“处理中”", newText: "r-88102 华东一店 ¥ 58.00 审核中 r-88117 华东二店 ¥ 300.00 失败 退款渠道返回“余额不足”", eventId: "event-demo-1" };
         }
-        if (task.id === fourth) Object.assign(task, { state: "invalid", missingCount: 3, stateReason: "找不到要盯的元素" });
+        if (task.id === fourth) Object.assign(task, { state: "invalid", missingCount: 3, stateReason: "找不到要观察的元素" });
       }
       await chrome.storage.local.set({ "omem.watch.tasks": tasks });
       // 读回 omem 的处理结果和别处的任务（和收到 browser-watch 事件时一样）
       await chrome.runtime.sendMessage({ type: "omem-watch:sync" });
-      // 「这一页」重新查一次（前面的截图查过这一页，那时还没有盯住组）
+      // 「这一页」重新查一次（前面的截图查过这一页，那时还没有观察组）
       await chrome.storage.session.remove("omem.here.cache");
     }, [...ids, changedAt.getTime()]);
     await side.reload();
@@ -567,7 +567,7 @@ try {
     await side.bringToFront();
     await side.reload();
     await side.getByTestId("side-tab-watch").click();
-    await side.getByTestId("watch-item").first().waitFor({ timeout: 10_000 }).catch(() => console.log("盯住页：没有等到任务"));
+    await side.getByTestId("watch-item").first().waitFor({ timeout: 10_000 }).catch(() => console.log("观察页：没有等到任务"));
     await sideShots("watch-{w}", () => side.evaluate(() => (document.querySelector("[data-page=watch] .side-scroll").scrollTop = 0)));
     await sideShots("watch-{w}-diff", async () => {
       const toggle = side.getByTestId("watch-diff-toggle").first();
@@ -576,14 +576,14 @@ try {
     // 别的浏览器建的那条：当前页就是它登记的那一页，可以按 omem 给的定位「在页面上标出来」；页面上闪的虚线框也截一张
     await sideShots("watch-{w}-elsewhere", () => side.locator('[data-watch-id="elsewhere-1"]').scrollIntoViewIfNeeded().catch(() => undefined));
     await here.bringToFront();
-    await side.locator('[data-watch-id="elsewhere-1"]').getByTestId("watch-mark").click().catch(() => console.log("盯住页：没有「在页面上标出来」"));
+    await side.locator('[data-watch-id="elsewhere-1"]').getByTestId("watch-mark").click().catch(() => console.log("观察页：没有「在页面上标出来」"));
     await here.waitForTimeout(300);
     await shoot(here, "watch-elsewhere-marked");
     await side.bringToFront();
     await sideShots("here-watch-{w}", async () => {
       if (!(await side.getByTestId("here-sheet").count())) await side.getByTestId("here-row").click();
       await side.getByTestId("here-sheet").waitFor();
-      // 盯着这一页的在单子最后：滚到底
+      // 观察这一页的在单子最后：滚到底
       await side.evaluate(() => {
         const sheet = document.querySelector("[data-testid=here-sheet]");
         sheet.scrollTop = sheet.scrollHeight;
@@ -608,7 +608,7 @@ try {
       }, [ids[1], Date.now() - 60_000]);
       await side.reload();
       await side.getByTestId("side-tab-watch").click();
-      await side.getByTestId("watch-verdict").first().waitFor({ timeout: 10_000 }).catch(() => console.log("盯住页：没有等到处理结果"));
+      await side.getByTestId("watch-verdict").first().waitFor({ timeout: 10_000 }).catch(() => console.log("观察页：没有等到处理结果"));
       await sideShots("watch-{w}-verdicts", async () => {
         const toggle = side.locator('[data-watch-id="elsewhere-1"]');
         await toggle.scrollIntoViewIfNeeded().catch(() => undefined);
@@ -623,7 +623,7 @@ try {
     }, ids);
     await side.reload();
     await side.getByTestId("side-tab-watch").click();
-    await side.locator('[data-state="no_permission"]').waitFor({ timeout: 10_000 }).catch(() => console.log("盯住页：没有等到没权限"));
+    await side.locator('[data-state="no_permission"]').waitFor({ timeout: 10_000 }).catch(() => console.log("观察页：没有等到没权限"));
     await sideShots("watch-{w}-attention");
 
     // 没连上 omem：假 omem 不答了，立刻看一次让后台发现
@@ -633,7 +633,7 @@ try {
     }, ids.slice(0, 1));
     await side.reload();
     await side.getByTestId("side-tab-watch").click();
-    await side.getByTestId("watch-offline").waitFor({ timeout: 10_000 }).catch(() => console.log("盯住页：没有等到没连上"));
+    await side.getByTestId("watch-offline").waitFor({ timeout: 10_000 }).catch(() => console.log("观察页：没有等到没连上"));
     await sideShots("watch-{w}-offline");
     watches.down = false;
     await side.evaluate(async (list) => {
@@ -730,7 +730,7 @@ try {
       { url: diagUrl, context }
     );
     await page.waitForFunction(async () => (await chrome.runtime.sendMessage({ type: "omem-diag:summary", tabId: (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id }))?.summary?.errorCount > 0, null, { timeout: 10_000 }).catch(() => console.log("popup：诊断没有等到报错"));
-    // 这一页上盯着一块：popup 里的“盯住 1”
+    // 这一页上观察着一块：popup 里的“观察 1”
     await page.evaluate(async (url) => {
       const tab = (await chrome.tabs.query({})).find((item) => item.url === url);
       const response = await chrome.runtime.sendMessage({ type: "omem-watch:create", input: { url, tabId: tab?.id, element: { path: "#trigger", attributes: {}, name: "", heading: "" }, label: "批量通过", condition: "按钮变成不能点时提醒我", intervalMinutes: 20, whenClosed: "skip" } });
@@ -739,7 +739,7 @@ try {
     await page.reload();
     await page.locator(".pop-conn .ui-dot.is-ok").waitFor({ timeout: 10_000 }).catch(() => console.log("popup：没有连上假的 omem"));
     await page.getByTestId("popup-diag").waitFor({ timeout: 5000 }).catch(() => console.log("popup：没有报错角标"));
-    await page.getByTestId("popup-watch").waitFor({ timeout: 5000 }).catch(() => console.log("popup：没有“盯住”角标"));
+    await page.getByTestId("popup-watch").waitFor({ timeout: 5000 }).catch(() => console.log("popup：没有“观察”角标"));
     await page.waitForTimeout(300);
     await shoot(page, "popup", { element: ".popup" });
     await page.evaluate(async () => {

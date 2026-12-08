@@ -7,8 +7,8 @@ import { publicWatchTask, WATCH_TASKS_KEY, watchTaskStore, watchUrl, type WatchT
 import { WATCH_STATE_LABELS, watchShownState } from "../shared/watch-view.ts";
 import { activeWatchConnection, belongsToWatchConnection } from "./watch-omem.ts";
 
-// 页面上盯住的标记由谁画、画在哪：
-// - 侧边栏开着时（「盯住」页常驻，经 WATCH_MARKS_PORT 连过来报窗口），在那个窗口当前的网页上画；侧边栏关了（端口断开）就撤。
+// 页面上观察的标记由谁画、画在哪：
+// - 侧边栏开着时（「观察」页常驻，经 WATCH_MARKS_PORT 连过来报窗口），在那个窗口当前的网页上画；侧边栏关了（端口断开）就撤。
 // - 管理页打开“侧边栏关着也显示”（omem.watch.overlay）时，每个窗口当前的网页都画。
 // - 只在有站点权限的页面上画（不为它弹授权），无痕窗口不画；任务、连接、设置变了，切了标签页、页面加载完都重画一次。
 // 页面里的脚本是 inject/watch-marks.js；它找不到元素就不画，也不计找不到（找不到的次数只由定时检查算）。
@@ -114,7 +114,7 @@ export function createWatchMarksService() {
         void refresh();
       });
     });
-    // 按 omem 给的定位标出一块（别的浏览器建的任务、「这一页」的盯住项）：只认扩展自己的页面，形状不对的不做
+    // 按 omem 给的定位标出一块（别的浏览器建的任务、「这一页」的观察项）：只认扩展自己的页面，形状不对的不做
     chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
       if (!isWatchLocateMessage(raw)) return;
       const message = normalizeWatchLocate(raw);

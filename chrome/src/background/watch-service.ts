@@ -14,7 +14,7 @@ import { activeWatchConnection, belongsToWatchConnection, elsewhereWatches, newW
 import { createWatchPageReader } from "./watch-page.ts";
 
 export const WATCH_ALARM = "omem.watch.minute";
-const DISCONNECTED = "请先连接 omem，再管理盯住任务";
+const DISCONNECTED = "请先连接 omem，再管理观察任务";
 
 export interface WatchServiceDeps {
   store: ReturnType<typeof watchTaskStore>;
@@ -90,7 +90,7 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
   async function runBatch(tasks: StoredWatchTask[], batch: WatchTicket[], connection: WatchConnection) {
     const observed = await Promise.all(batch.map(async ({ task, check }) => {
       if (!check) return { task, outcome: "skipped" as WatchOutcome };
-      const read = await deps.reader.read(task).catch(() => ({ kind: "missing", reason: "Chrome 没能读取要盯的页面" } as const));
+      const read = await deps.reader.read(task).catch(() => ({ kind: "missing", reason: "Chrome 没能读取要观察的页面" } as const));
       return observeWatch(task, read, deps.now());
     }));
     const replace = (entries: StoredWatchTask[]) => {
@@ -129,16 +129,16 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
   }
 
   /**
-   * 也在这台浏览器上盯：在已打开的原页面上按定位读一次基线，用同一个 id 重新登记（omem 那边是更新，规则、暂停不变），
+   * 也在这台浏览器上观察：在已打开的原页面上按定位读一次基线，用同一个 id 重新登记（omem 那边是更新，规则、暂停不变），
    * 存成本地任务并补报一次 ok。locator 不给就用 omem 登记的；读不到唯一的一块时让本人重新选。
    */
   async function adopt(id: string, tab: { id: number; url: string }, tasks: StoredWatchTask[], connection: WatchConnection, locator?: WatchLocator): Promise<WatchTask> {
     if (!connection.api || !connection.owner) throw new Error(DISCONNECTED);
     const current = tasks.filter((task) => belongsToWatchConnection(task, connection));
     const remote = (await readElsewhere(connection, current)).find((task) => task.id === id);
-    if (!remote) throw new Error("这个盯住任务已经不在了");
-    if (tasks.length >= WATCH_MAX_TASKS) throw new Error("这个浏览器最多盯住 20 块内容");
-    if (watchUrl(tab.url) !== watchUrl(remote.url)) throw new Error("这是另一个页面：请在原来盯的页面上接手");
+    if (!remote) throw new Error("这个观察任务已经不在了");
+    if (tasks.length >= WATCH_MAX_TASKS) throw new Error("这个浏览器最多观察 20 块内容");
+    if (watchUrl(tab.url) !== watchUrl(remote.url)) throw new Error("这是另一个页面：请在原来观察的页面上接手");
     const use = locator ?? remote.locator;
     if (!use) throw new Error("omem 上没有这一块的位置：在那个页面上重新选一块");
     const read = await deps.reader.capture({ url: remote.url, locator: use }, tab.id);
@@ -161,17 +161,17 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
   }
 
   async function create(input: WatchCreateInput, tasks: StoredWatchTask[], connection: WatchConnection): Promise<WatchResponse> {
-    if (!connection.api || !connection.owner) throw new Error("请先连接 omem，再盯住这里");
-    if (tasks.length >= WATCH_MAX_TASKS) throw new Error("这个浏览器最多盯住 20 块内容");
+    if (!connection.api || !connection.owner) throw new Error("请先连接 omem，再观察这里");
+    if (tasks.length >= WATCH_MAX_TASKS) throw new Error("这个浏览器最多观察 20 块内容");
     const url = watchAddress(typeof input?.url === "string" ? input.url : undefined);
     const locator = locatorFromElement(input?.element);
     const condition = typeof input?.condition === "string" ? input.condition.trim().slice(0, WATCH_CONDITION_MAX) : "";
-    if (!url || !locator) throw new Error("请在网页上重新选择要盯的元素");
+    if (!url || !locator) throw new Error("请在网页上重新选择要观察的元素");
     if (!condition) throw new Error("请写一句什么变化值得提醒");
     if (input.whenClosed !== "skip" && input.whenClosed !== "open_background") throw new Error("请选择页面关闭后的检查方式");
     const baseline = await deps.reader.capture({ url, locator }, input.tabId);
     if (baseline.kind === "no_permission") throw new Error("请先授权这个站点");
-    if (baseline.kind !== "read") throw new Error("请打开原页面并重新选择要盯的元素");
+    if (baseline.kind !== "read") throw new Error("请打开原页面并重新选择要观察的元素");
     const at = deps.now();
     const task: StoredWatchTask = {
       id: deps.newId(), url, locator, condition,
@@ -211,9 +211,9 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
     }
     if (message.type === "omem-watch:create") return create(message.input, tasks, connection);
     const task = current.find((item) => item.id === message.id);
-    if (!task) throw new Error("这个盯住任务已经不在了");
+    if (!task) throw new Error("这个观察任务已经不在了");
     if (message.type === "omem-watch:highlight") {
-      if (!(await deps.reader.highlight(task, message.tabId))) throw new Error("在这个页面上找不到要盯的元素");
+      if (!(await deps.reader.highlight(task, message.tabId))) throw new Error("在这个页面上找不到要观察的元素");
       return { ok: true, highlighted: true };
     }
     if (message.type === "omem-watch:check") {
@@ -241,7 +241,7 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
     }));
   }
 
-  /** 「盯住这里」打开表单前的检查：按“没连 → 满了 → 没授权 → 定位不唯一”的顺序只报第一个，免得一次说一串。 */
+  /** 「观察这里」打开表单前的检查：按“没连 → 满了 → 没授权 → 定位不唯一”的顺序只报第一个，免得一次说一串。 */
   async function prepare(message: Extract<WatchPageMessage, { type: "omem-watch:prepare" }>, tab: { id: number; url: string }): Promise<WatchPrepare> {
     const connection = await deps.connection();
     const tasks = await deps.store.read();
@@ -266,10 +266,10 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
     const locator = locatorFromElement(element);
     // 别处建的、还没接手的：重新选的这一块就是接手时用的定位
     if (!task && locator) return adopt(id, tab, tasks, connection, locator);
-    if (!task) throw new Error("这个盯住任务已经不在了");
+    if (!task) throw new Error("这个观察任务已经不在了");
     if (!connection.api) throw new Error(DISCONNECTED);
-    if (watchUrl(tab.url) !== watchUrl(task.url)) throw new Error("这是另一个页面：请在原来盯的页面上重新选");
-    if (!locator) throw new Error("请在网页上重新选择要盯的元素");
+    if (watchUrl(tab.url) !== watchUrl(task.url)) throw new Error("这是另一个页面：请在原来观察的页面上重新选");
+    if (!locator) throw new Error("请在网页上重新选择要观察的元素");
     const read = await deps.reader.capture({ url: task.url, locator }, tab.id);
     if (read.kind === "no_permission") throw new Error("请先授权这个站点");
     if (read.kind !== "read") throw new Error("换一个更具体的元素：这一块在页面上找不到唯一的位置");
@@ -292,10 +292,10 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
     if (message.type === "omem-watch:create-here") {
       const connection = await deps.connection();
       const response = await create({ ...message.input, url, tabId: tab.id }, await deps.store.read(), connection);
-      return "task" in response ? { ok: true, task: response.task } : { ok: false, error: "没能建好这个盯住任务" };
+      return "task" in response ? { ok: true, task: response.task } : { ok: false, error: "没能建好这个观察任务" };
     }
     if (message.type === "omem-watch:relocate") return { ok: true, task: await relocate(message.id, message.element, { id: tab.id, url }) };
-    return { ok: false, error: "未知的盯住消息" };
+    return { ok: false, error: "未知的观察消息" };
   }
 
   /** 页面里的「选择」发来的：读写任务的进同一个队列；打开侧边栏、管理页在消息处理里同步发起（尽量保住手势）。 */
@@ -303,7 +303,7 @@ export function createWatchService(deps: WatchServiceDeps = chromeDeps()) {
     return enqueue(() => handlePage(message, tab)).catch((error: unknown) => {
       const text = error instanceof Error ? error.message : String(error);
       // 建的时候才发现的几种，也带上原因，页面按原因给出路
-      const blocked = text.startsWith("请先连接") ? "offline" : text.startsWith("请先授权") ? "no_permission" : text.includes("最多盯住") ? "full"
+      const blocked = text.startsWith("请先连接") ? "offline" : text.startsWith("请先授权") ? "no_permission" : text.includes("最多观察") ? "full"
         : text.startsWith("请打开原页面") || text.startsWith("请在网页上") || text.startsWith("换一个") ? "unstable" : undefined;
       return { ok: false, error: text, ...(blocked ? { blocked } : {}) } as WatchPageResponse;
     });

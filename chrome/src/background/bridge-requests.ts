@@ -92,5 +92,7 @@ export function createBridgeRequests(signal: AbortSignal, onError: (error: strin
   signal.addEventListener("abort", close, { once: true });
   return { start, finish, sending, sent, response, documentLeft, close,
     approve(id: string) { const request = requests.get(id); if (request) request.approved = true; },
+    /** 判定拒掉、但不算任务失败的请求（名单外的写）：直接撤掉登记，不报错。 */
+    drop(id: string) { const request = requests.get(id); if (request) end(request); },
     receipts: () => [...receipts], pending: () => [...requests.values()].map(r => r.done) };
 }

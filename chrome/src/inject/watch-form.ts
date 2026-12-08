@@ -1,6 +1,6 @@
-// 「选择」里的「盯住这里」：选中一个元素（或框了一块、能落到一个元素上）以后，在页面上就地出一张小表单（不跳走）：
-// 要盯的是什么（标签）、变成什么样叫我（一句话，必填）、多久看一次、页面没开着时怎么办。确认后交给后台建任务
-// （omem-watch:create-here，后台按 sender.tab 取地址），页面上提示“已经盯上 · 去侧边栏看”。
+// 「选择」里的「观察这里」：选中一个元素（或框了一块、能落到一个元素上）以后，在页面上就地出一张小表单（不跳走）：
+// 要观察的是什么（标签）、变成什么样叫我（一句话，必填）、多久看一次、页面没开着时怎么办。确认后交给后台建任务
+// （omem-watch:create-here，后台按 sender.tab 取地址），页面上提示“已经开始观察 · 去侧边栏看”。
 // 打开时先问后台一次（omem-watch:prepare）：没连 omem、站点没授权、满了 20 个、定位不到唯一的元素时直接说清楚并给出路；
 // 文字太少、全是时间时提醒一句（判断用后台归一化以后的文字，watch-view.ts 的 watchWeakness）。
 // 失效任务的「重新选一块」也走这里的 relocate：不出表单，选好直接换定位。
@@ -17,10 +17,10 @@ const EXAMPLES = ["出现状态是失败的行", "数量变成 0", "有新的一
 
 /** 每种建不了的原因：一句话和出路（按钮）。按钮的动作经后台做：内容脚本打不开管理页，也调不了 permissions.request。 */
 const BLOCKED: Record<WatchBlocked, { text: string; action?: { label: string; message: { type: string; grant?: boolean } } }> = {
-  offline: { text: "盯住要连着 omem：变化由 omem 判断要不要通知你。先在管理页连上 omem。", action: { label: "打开管理页", message: { type: "omem-watch:open-admin" } } },
-  no_permission: { text: "扩展还没有这个站点的权限，没法定时看这一页。在侧边栏里授权以后再点一次「盯住这里」。", action: { label: "去侧边栏授权", message: { type: "omem-watch:open-side", grant: true } } },
-  full: { text: "这个浏览器最多盯住 20 块。先在侧边栏的「盯住」里删掉不用的。", action: { label: "去侧边栏", message: { type: "omem-watch:open-side" } } },
-  unstable: { text: "这一块在页面上找不到唯一的位置：换一个更具体的元素（比如一张卡片、一张表），再点「盯住这里」。" }
+  offline: { text: "观察要连着 omem：变化由 omem 判断要不要通知你。先在管理页连上 omem。", action: { label: "打开管理页", message: { type: "omem-watch:open-admin" } } },
+  no_permission: { text: "扩展还没有这个站点的权限，没法定时看这一页。在侧边栏里授权以后再点一次「观察这里」。", action: { label: "去侧边栏授权", message: { type: "omem-watch:open-side", grant: true } } },
+  full: { text: "这个浏览器最多观察 20 块。先在侧边栏的「观察」里删掉不用的。", action: { label: "去侧边栏", message: { type: "omem-watch:open-side" } } },
+  unstable: { text: "这一块在页面上找不到唯一的位置：换一个更具体的元素（比如一张卡片、一张表），再点「观察这里」。" }
 };
 
 export interface WatchFormHost {
@@ -51,7 +51,7 @@ export function createWatchForm(host: WatchFormHost) {
   card.className = "card watch-form";
   card.dataset.capture = "hide";
   card.setAttribute("role", "dialog");
-  card.setAttribute("aria-label", "盯住这里");
+  card.setAttribute("aria-label", "观察这里");
   card.hidden = true;
   host.kit.layer.append(card);
 
@@ -123,15 +123,15 @@ export function createWatchForm(host: WatchFormHost) {
     const weak = !blocked && prepare?.weak
       ? prepare.weak === "time"
         ? "这一块去掉时间以后几乎没剩什么字：时间每次都变，扩展比对时会忽略它们，可能一直看不出变化。"
-        : "这一块字很少，变化可能不明显。确实只要看这几个字就照常盯。"
+        : "这一块字很少，变化可能不明显。确实只要看这几个字就照常观察。"
       : "";
     card.innerHTML = `
-      <header class="wf-head">${icon("watch")}<strong>盯住这里</strong><span class="grow"></span>
-        <button type="button" class="btn ghost xs icon" data-action="close" title="不盯了（Esc）" aria-label="关闭">${icon("x", "xs")}</button></header>
+      <header class="wf-head">${icon("watch")}<strong>观察这里</strong><span class="grow"></span>
+        <button type="button" class="btn ghost xs icon" data-action="close" title="不观察了（Esc）" aria-label="关闭">${icon("x", "xs")}</button></header>
       ${notice ? `<div class="wf-notice" role="alert" data-testid="watch-form-blocked" data-blocked="${blocked}"><span>${esc(notice.text)}</span>${notice.action ? `<button type="button" class="btn xs" data-action="blocked">${esc(notice.action.label)}</button>` : ""}</div>` : ""}
       ${!prepare && !blocked ? `<p class="wf-muted">正在看这一块…</p>` : ""}
-      <label class="wf-field"><span>要盯的是什么</span>
-        <input name="label" type="text" maxlength="160" value="${esc(label)}" placeholder="例如：退款列表" aria-label="要盯的是什么" /></label>
+      <label class="wf-field"><span>要观察的是什么</span>
+        <input name="label" type="text" maxlength="160" value="${esc(label)}" placeholder="例如：退款列表" aria-label="要观察的是什么" /></label>
       ${prepare?.preview ? `<p class="wf-preview" title="${esc(prepare.preview)}">现在是「${esc(prepare.preview)}」</p>` : ""}
       <label class="wf-field"><span>变成什么样叫我 <em>必填</em></span>
         <textarea name="condition" rows="2" maxlength="500" placeholder="一句话，例如：出现状态是“失败”的行就叫我" aria-label="变成什么样叫我" aria-required="true">${esc(condition)}</textarea></label>
@@ -150,7 +150,7 @@ export function createWatchForm(host: WatchFormHost) {
       ${error ? `<p class="wf-error" role="alert">${esc(error)}</p>` : ""}
       <footer class="wf-foot"><span class="wf-muted">变了以后由 omem 判断要不要通知你</span>
         <button type="button" class="btn" data-action="cancel">取消</button>
-        <button type="button" class="btn primary" data-action="submit" ${blocked || busy ? "disabled" : ""}>${busy ? "正在盯…" : "盯住"}</button></footer>`;
+        <button type="button" class="btn primary" data-action="submit" ${blocked || busy ? "disabled" : ""}>${busy ? "正在登记…" : "观察"}</button></footer>`;
   }
 
   async function open(next: Element): Promise<void> {
@@ -165,7 +165,7 @@ export function createWatchForm(host: WatchFormHost) {
     custom = "";
     whenClosed = "open_background";
     card.hidden = false;
-    // 主元素在右侧时放左边，免得挡住要盯的东西（和样式卡一样）
+    // 主元素在右侧时放左边，免得挡住要观察的东西（和样式卡一样）
     const rect = next.getBoundingClientRect();
     card.classList.toggle("left", rect.x + rect.width / 2 > window.innerWidth * 0.6);
     render();
@@ -215,7 +215,7 @@ export function createWatchForm(host: WatchFormHost) {
       const task: WatchTask = response.task;
       host.onDone();
       close();
-      host.toast("已经盯上", true, { label: "去侧边栏看", run: () => void send({ type: "omem-watch:open-side", focus: task.id }) });
+      host.toast("已经开始观察", true, { label: "去侧边栏看", run: () => void send({ type: "omem-watch:open-side", focus: task.id }) });
       return;
     }
     const failure = response && !response.ok ? response : undefined;
@@ -239,7 +239,7 @@ export function createWatchForm(host: WatchFormHost) {
     const { path, attributes, name, heading } = watchElement(next);
     const response = await send<WatchPageResponse>({ type: "omem-watch:relocate", id, element: { path, attributes, name, heading } });
     if (response?.ok && "task" in response) {
-      host.toast("已经换成这一块，接着盯", true, { label: "去侧边栏看", run: () => void send({ type: "omem-watch:open-side", focus: id }) });
+      host.toast("已经换成这一块，接着观察", true, { label: "去侧边栏看", run: () => void send({ type: "omem-watch:open-side", focus: id }) });
       return true;
     }
     host.toast((response && !response.ok && response.error) || "没能换好，稍后再试。", false);

@@ -8,7 +8,7 @@ declare module "vitest/browser" {
   }
 }
 
-test("盯住：变化上报、关页后台检查或跳过、worker 恢复及定位失效", { timeout: 45_000 }, async () => {
+test("观察：变化上报、关页后台检查或跳过、worker 恢复及定位失效", { timeout: 45_000 }, async () => {
   const result = await commands.runWatchScenario();
   expect(result.task).toMatchObject({ baselineText: "通过 token=fixture-old", state: "ok", ruleId: `rule-${result.task.id}` });
   expect(result.registration.baselineText).toBe("通过 token=[REDACTED]");

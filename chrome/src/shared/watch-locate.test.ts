@@ -3,7 +3,7 @@ import { isWatchLocateMessage, isWatchMessage, normalizeWatchLocate } from "./wa
 import { normalizePageContext } from "./page-context.ts";
 
 // 「在页面上标出来」用的定位来自 omem：按不可信数据校验、限长，只认固定形状
-describe("盯住：按 omem 给的定位标出来", () => {
+describe("观察：按 omem 给的定位标出来", () => {
   const ok = { type: "omem-watch:locate", tabId: 7, url: "https://shop.example.test/orders?token=abc&page=2#top", locator: { css: "#orders", role: "table", name: "订单", heading: "订单列表" } };
 
   it("形状对的收下：地址遮掉密钥、定位四个字段", () => {
@@ -31,7 +31,7 @@ describe("盯住：按 omem 给的定位标出来", () => {
     expect(extra && "onclick" in extra.locator).toBe(false);
   });
 
-  it("「这一页」的盯住项带定位：形状不对的定位丢掉，条目照留", () => {
+  it("「这一页」的观察项带定位：形状不对的定位丢掉，条目照留", () => {
     const result = normalizePageContext({ groups: [{ id: "watches", total: 2, items: [
       { type: "watch", id: "w-1", title: "订单", url: "https://shop.example.test/orders", locator: { css: "#orders", heading: "订单列表" } },
       { type: "watch", id: "w-2", title: "库存", url: "https://shop.example.test/orders", locator: { css: 5 } }

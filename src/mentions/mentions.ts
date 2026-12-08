@@ -10,7 +10,7 @@ import { createRun, getRun, queuedInLane, registerHandler, registerRequeueHook, 
 import { quietReason } from "../agents/quiet.ts";
 import { larkBy } from "../core/run-trigger.ts";
 import { ruleClaim, rulesJudging } from "../rules/store.ts";
-import { noteYield, yieldTo } from "../core/handling.ts";
+import { handlingOf, noteYield, yieldTo } from "../core/handling.ts";
 import { handledKey, mentionChannel, mentionChannels, MENTION_FOLLOW_MS, type MentionChannel, type MentionChat, type MentionInfo, type MentionMessage, type Replied, type ReplyMode } from "./channel.ts";
 
 export type { MentionChannel, MentionChat, MentionInfo, MentionMessage } from "./channel.ts";
@@ -63,6 +63,8 @@ import "./decide.ts";
 const RULE_WAIT_MS = 8 * 60_000;
 const AHEAD_WAIT_MS = 4 * 60_000;
 const INGEST_WAIT_MS = 3 * 60_000;
+/** A persistent follow (situations/) looking at the same message: its first look takes about a minute. */
+const FOLLOW_WAIT_MS = 5 * 60_000;
 /** Messages handed here this long ago are no longer news to the ingest run (handedToMentions). */
 const HANDED_MS = 6 * 3600_000;
 /**
@@ -72,7 +74,7 @@ const HANDED_MS = 6 * 3600_000;
  */
 export const MENTION_DENY = [...CODE_STARTERS, "apply_code_run", "code_branch", "clean_code_runs", "set_code_workspaces", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "run_agent", "ask_agent", "lark_write", "lark_invite", "lark_chat_create","lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_doc_authorize"];
 
-type MentionWait = { kind: "ahead" | "rules"; keys: string[] } | { kind: "ingest"; sources: string[] };
+type MentionWait = { kind: "ahead" | "rules"; keys: string[] } | { kind: "ingest"; sources: string[] } | { kind: "follow"; chatId: string; keys: string[] };
 export type MentionRunInput = { channel?: string; chatId: string; chatName: string; chatKind: "p2p" | "group"; topicId: string | null; messageIds: string[]; ingestBy?: string; waitStartedAt?: number; wait?: MentionWait;
   /** Some of the messages were found ahead of the rules (queueMentions `ahead`): the run waits for the chat's own read to hand them over. */
   ahead?: boolean;
@@ -222,7 +224,24 @@ function ingestPending(app: App, sourceIds: string[], by: string) {
 function waitReady(app: App, wait: MentionWait, ingestBy: string) {
   if (wait.kind === "ingest") return !ingestPending(app, wait.sources, ingestBy);
   if (wait.kind === "ahead") return wait.keys.every((key) => withRules.has(key));
+  if (wait.kind === "follow") return !wait.keys.some((id) => followLooking(app, wait.chatId, id));
   return !wait.keys.some(rulesJudging);
+}
+
+/**
+ * A persistent follow of this chat claimed the message and its first look is still under way: it may tell
+ * the owner itself (rules/first-look.ts; in shadow too, what only the owner can decide), so this waits for it.
+ */
+function followLooking(app: App, chatId: string, messageId: string) {
+  return !!one(app.db, `select 1 from situation_instances i
+      join rule_handled h on h.rule_id = 'situation:' || i.context_id and h.key = ?
+      join runs r on r.lane = i.conversation_id and r.kind = 'first-look' and r.status in ('queued','running')
+    where i.chat_id = ? and i.status = 'active' limit 1`, `lark:${messageId}`, chatId);
+}
+
+/** Another path already answered the message in its chat or told the owner about it (a 关注 or persistent follow's 帮你回复, a rule); taking it up is not telling (a rule that gives it back). */
+function toldOwner(app: App, messageId: string) {
+  return handlingOf(app, messageId).find((h) => (h.actor === "watch" || h.actor === "rule") && (h.decision === "replied" || h.decision === "drafted")) ?? null;
 }
 
 function wakeWaitingMentions(app: App, kind: MentionWait["kind"], matches: (wait: MentionWait) => boolean = () => true) {
@@ -380,6 +399,11 @@ registerHandler("mention", async (ctx: RunContext) => {
     const keys = stored.map((m) => channel.ruleKey(m.id)).filter(rulesJudging);
     if (keys.length) later({ kind: "rules", keys }, RULE_WAIT_MS, "规则还在判断这几条消息");
   }
+  // A persistent follow of the chat is looking at these: wait for what it tells the owner.
+  if (!returned && canWait(FOLLOW_WAIT_MS)) {
+    const keys = stored.filter((m) => followLooking(app, input.chatId, m.id)).map((m) => m.id);
+    if (keys.length) later({ kind: "follow", chatId: input.chatId, keys }, FOLLOW_WAIT_MS, "持续跟进还在看这几条消息");
+  }
   // Still the owner's to answer: no rule took it, not read, reacted to or answered meanwhile, and nothing else took it.
   const open: MentionMessage[] = [];
   const taken: string[] = [];
@@ -394,6 +418,12 @@ registerHandler("mention", async (ctx: RunContext) => {
       // Who: the path before this one that took it (core/handling.ts REPLY_ORDER), or the 关注 replying in this chat.
       const holder = yieldTo(app, "mention", m.id);
       noteYield(app, { event: m.id, actor: "mention", to: holder?.label ?? "这个群的关注", reason: holder ? `${holder.label}已经接手` : "这个群的关注在管这里的回复", runId: ctx.run.id });
+      continue;
+    }
+    const told = toldOwner(app, m.id);
+    if (told) {
+      taken.push(`${told.label}${told.decision === "replied" ? "已经在群里答了" : "已经告诉你了"}`);
+      noteYield(app, { event: m.id, actor: "mention", to: told.label, reason: `${told.label}已经接手`, runId: ctx.run.id });
       continue;
     }
     if (await channel.ownerSeen(app, m, app.config.mentions.skipWhen)) continue;
