@@ -26,6 +26,8 @@ let defaultPriority: () => number = () => 0;
 export function setDefaultAiPriority(fn: () => number) {
   defaultPriority = fn;
 }
+/** A caller's priority, or the run queue's for the run it is made for. */
+export const aiPriority = (given?: number) => given ?? defaultPriority();
 
 export class AiRateLimitWaitExpired extends Error {
   constructor() {
@@ -47,7 +49,10 @@ class MinuteQueue {
   private tokens = 0;
   private pending: Request[] = [];
   private timer?: ReturnType<typeof setTimeout>;
+  /** The provider refused an answer: everyone waits. */
   private blockedUntil = 0;
+  /** The provider refused background work: background waits, answers may still try (ANSWER_PRIORITY and up). */
+  private backgroundBlockedUntil = 0;
   limits: Limits;
   private waited: (ms: number) => void;
 
@@ -66,12 +71,13 @@ class MinuteQueue {
     if (expired) this.usage.splice(0, expired);
   }
 
-  private readyAt(tokens: number, now: number) {
+  private readyAt(tokens: number, now: number, priority: number) {
     const { rpm = Infinity, tpm = Infinity } = this.limits;
     let requests = this.usage.length;
-    // An oversized request is still subject to RPM and any upstream wait.
-    let total = tokens > tpm ? 0 : this.tokens + tokens;
-    let ready = Math.max(now, this.blockedUntil);
+    // A request larger than the whole minute counts as the whole minute: it goes once the window is empty.
+    // The provider has let such requests through (its own count discounts cached input or allows bursts).
+    let total = this.tokens + Math.min(tokens, tpm);
+    let ready = Math.max(now, this.blockedUntil, priority < ANSWER_PRIORITY ? this.backgroundBlockedUntil : 0);
     for (const sent of this.usage) {
       if (requests < rpm && total <= tpm) break;
       ready = Math.max(ready, sent.at + AI_MINUTE);
@@ -87,7 +93,7 @@ class MinuteQueue {
     this.expire(now);
     while (this.pending.length) {
       const head = this.pending[0];
-      const ready = this.readyAt(head.tokens, now);
+      const ready = this.readyAt(head.tokens, now, head.priority);
       if (ready > now) {
         if (head.deadline !== undefined && ready >= head.deadline) {
           this.remove(head, now);
@@ -157,8 +163,10 @@ class MinuteQueue {
     });
   }
 
-  defer(until: number) {
-    this.blockedUntil = Math.max(this.blockedUntil, until);
+  /** The provider refused a request of this priority: hold that work, and anything below it, until then. */
+  defer(until: number, priority = 0) {
+    if (priority >= ANSWER_PRIORITY) this.blockedUntil = Math.max(this.blockedUntil, until);
+    else this.backgroundBlockedUntil = Math.max(this.backgroundBlockedUntil, until);
     this.pump();
   }
 
@@ -167,7 +175,7 @@ class MinuteQueue {
     return {
       ...this.limits, requests: this.usage.length, tokens: this.tokens, queued: this.pending.length,
       nextReleaseAt: this.usage.length ? this.usage[0].at + AI_MINUTE : null,
-      blockedUntil: this.blockedUntil > now ? this.blockedUntil : null,
+      blockedUntil: Math.max(this.blockedUntil, this.backgroundBlockedUntil) > now ? Math.max(this.blockedUntil, this.backgroundBlockedUntil) : null,
     };
   }
 }

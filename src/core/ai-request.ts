@@ -1,5 +1,5 @@
 import { classifyError, isMinuteRateLimit } from "./ai-errors.ts";
-import { AI_MINUTE, aiRateLimit } from "./ai-rate-limit.ts";
+import { AI_MINUTE, aiPriority, aiRateLimit } from "./ai-rate-limit.ts";
 import type { App } from "./app.ts";
 import type { Config } from "./config.ts";
 import { inlineImages } from "./image-tokens.ts";
@@ -8,24 +8,29 @@ type Provider = Config["ai"]["providers"][number];
 type Settle = (tokens: number) => void;
 type Result = { response: Response; errorText?: string; settle?: Settle; minuteRetriesExhausted?: boolean; oversized?: { tokens: number; tpm: number } };
 const MINUTE_RETRIES = 3;
-export const MINUTE_LIMIT_EXHAUSTED = "按 API key 的分钟限额等了 3 轮，上游仍然拒绝。请核对 RPM / TPM 设置和同一账号的其他流量。";
-/** One request larger than the model's whole minute allowance: no wait lets it through. */
+export const MINUTE_LIMIT_EXHAUSTED = "按 API key 的分钟限额排队重试过，上游仍然拒绝。请核对 RPM / TPM 设置和同一账号的其他流量。";
+/** A request larger than the model's whole minute allowance, sent each time into an empty minute and still refused. */
 export const oversizedText = (model: string, o: { tokens: number; tpm: number }) =>
-  `这一次请求约 ${Math.round(o.tokens / 1000)}K tokens，超过 ${model} 每分钟 ${Math.round(o.tpm / 1000)}K tokens 的上限，等多久都发不出去：换每分钟上限更大的模型，或换新会话让上下文变小。`;
+  `这一次请求约 ${Math.round(o.tokens / 1000)}K tokens，比 ${model} 每分钟 ${Math.round(o.tpm / 1000)}K tokens 的上限还大，空出整分钟再发仍被拒绝：换每分钟上限更大的模型，或换新会话让上下文变小。`;
 
-/** Admit every upstream attempt, including retries, through the same key/model queue. */
+/**
+ * Admit every upstream attempt, including retries, through the same key/model queue. A minute-limit
+ * refusal stops the model's queue for a minute and puts the retry at its tail, three times, or for as long
+ * as `retryUntil` allows when that is later (background work that may wait).
+ */
 export async function requestWithAiLimit(
   app: App,
   provider: Provider,
   model: string,
   estimate: () => number,
-  options: { signal?: AbortSignal; deadline?: number; onWait?: (ms: number) => void; priority?: number },
+  options: { signal?: AbortSignal; deadline?: number; retryUntil?: number; onWait?: (ms: number) => void; priority?: number },
   send: () => Promise<Response>,
 ): Promise<Result> {
   const queue = aiRateLimit(app, provider, model);
   if (!queue) return { response: await send() };
   const tokens = estimate();
-  const wait = { ...options, signal: options.signal ?? new AbortController().signal };
+  const { retryUntil, ...rest } = options;
+  const wait = { ...rest, priority: aiPriority(options.priority), signal: options.signal ?? new AbortController().signal };
   for (let retry = 0; ; retry++) {
     const settle = await queue.acquire(tokens, wait);
     wait.signal.throwIfAborted();
@@ -34,19 +39,17 @@ export async function requestWithAiLimit(
     const errorText = await response.text().catch(() => "");
     wait.signal.throwIfAborted();
     if (!isMinuteRateLimit(classifyError(provider.kind, response.status, errorText))) return { response, errorText };
-    // Larger than the whole minute: waiting for the window to clear cannot help.
-    const tpm = queue.limits.tpm;
-    if (tpm && tokens > tpm) {
+    // Another minute would pass the caller's deadline, or the retries (and the time allowed for more) are used up.
+    const late = wait.deadline !== undefined && Date.now() + AI_MINUTE >= wait.deadline;
+    if (late || (retry >= MINUTE_RETRIES && !(retryUntil && Date.now() + AI_MINUTE < retryUntil))) {
       settle(0);
-      return { response, errorText, oversized: { tokens, tpm } };
-    }
-    if (retry === MINUTE_RETRIES) {
-      settle(0);
-      return { response, errorText, minuteRetriesExhausted: true };
+      const tpm = queue.limits.tpm;
+      return { response, errorText, minuteRetriesExhausted: true, ...(tpm && tokens > tpm ? { oversized: { tokens, tpm } } : {}) };
     }
     // The provider may be counting traffic from other processes or keys on the same account.
     // Stop this model's queue for a full minute, then put the retry at its tail.
-    queue.defer(Date.now() + AI_MINUTE);
+    // Background work refused: it waits, an answer behind it still gets its own try.
+    queue.defer(Date.now() + AI_MINUTE, wait.priority);
     settle(0);
   }
 }

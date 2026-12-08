@@ -121,7 +121,7 @@ export type SandboxPlan = {
   dataView?: { source: string; path: string };
   overlay?: import("./sandbox-home.ts").HomeOverlay;
   /**
-   * A read-only workspace mounted with a throwaway layer on top when HOME has no layer of its own: a
+   * A read-only workspace mounted with a throwaway layer on top (over HOME's layer when there is one): a
    * backend that runs its commands in a sandbox of its own (Codex-based ones) creates mount points in the
    * workspace (.git, .codex) before every command, and fails each one where it cannot. Nothing written
    * there reaches the host or outlives the run.
@@ -192,7 +192,7 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   }
   for (const p of plan.ro) add(p, "ro");
   for (const p of plan.rw) add(p, "rw");
-  if (plan.workLayer && !plan.overlay) add(plan.workLayer, "layer");
+  if (plan.workLayer) add(plan.workLayer, "layer");
   // /proc/self/mountinfo names the folder behind the private /tmp. Codex-based backends (traex, codex)
   // also mask their daemon folder at that name before running a command, so it has to exist there too.
   const tmpAlias = privateTmpAlias(plan.privateTmp);
