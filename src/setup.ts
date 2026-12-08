@@ -890,7 +890,7 @@ export async function setupDatabaseSection(config: Config, home: string, options
     if (ranking.fallback) out(`指定排序已回退：${ranking.fallback.reason}`);
     const versioned = result.schema.kind === "versioned";
     if (versioned && result.missingTables.length) out(`缺表：${result.missingTables.join("、")}`);
-    if (versioned && result.missingFunctions.length) out(`缺函数：${result.missingFunctions.join("、")}`);
+    if (versioned && result.missingFunctions.length) out(`缺函数：${result.missingFunctions.join("、")}（运行 omem setup database --migrate 补上）`);
     if (!noninteractive && result.schema.kind === "empty" && await confirm({ message: "现在在这个空库里装 omem 的表？", default: true })) {
       const init = initPostgres(config, home);
       out(`已初始化：结构版本 ${init.version}，全文排序 ${init.ranking.ranking}`);
