@@ -61,9 +61,21 @@ export async function extraBridgeScenarios(context: BrowserContext, ext: Page, p
   const original = fixture.writes.length;
   const form = await result(fixture.task("act", tabId, { steps: [step("form", "click", { locator: { css: "#form button" }, expect: { urlPattern: fixture.origin + "/form" } })] }));
   assert.equal(form.ok, true, JSON.stringify(form)); assert.equal(fixture.writes.length, original + 1);
+  // CDP 开着也能做：页面钩子判定过的写在网络层只放一次、不问第二遍；钩子挂不住的 beacon 在网络层（Fetch 请求阶段）判定后发出
   await ext.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "on" }));
-  const cdp = await result(fixture.task("read", tabId)); assert.equal(cdp.ok, false); assert.match(cdp.error!, /CDP/);
+  const judgesBefore = fixture.judges.length; const writesBefore = fixture.writes.length;
+  const viaHook = await result(fixture.task("act", tabId, { steps: [step("cdp-allow", "click", { locator: { css: "#allow" }, expect: { request: { method: "POST", urlPattern: fixture.origin + "/write/allow", status: 200 } } })] }));
+  assert.equal(viaHook.ok, true, JSON.stringify(viaHook));
+  assert.equal(fixture.judges.slice(judgesBefore).filter(j => new URL(j.url).pathname === "/write/allow").length, 1, "同一笔写不能问两遍");
+  assert.equal(fixture.writes.slice(writesBefore).filter(w => w === "/write/allow").length, 1);
+  await page.locator("#show").evaluate(el => el.setAttribute("onclick", `navigator.sendBeacon('/write/beacon-cdp', 'x'); const p = document.createElement('p'); p.id = 'beacon-done'; document.body.append(p);`));
+  const beacon = await result(fixture.task("act", tabId, { steps: [step("cdp-beacon", "click", { locator: { css: "#show" }, expect: { appears: { css: "#beacon-done" } } })] }));
+  assert.equal(beacon.ok, true, JSON.stringify(beacon));
+  await until(() => fixture.writes.includes("/write/beacon-cdp"));
+  assert.ok(fixture.judges.some(j => new URL(j.url).pathname === "/write/beacon-cdp"), "beacon 要在网络层判定");
+  assert.equal(beacon.result?.blocked, undefined);
   await ext.evaluate(() => chrome.storage.local.set({ "omem.cdpMode": "off" }));
+  await page.reload();
   const writesBeforeRestart = fixture.writes.length;
   const interrupted = fixture.task("act", tabId, { steps: [step("before-restart", "click", { locator: { css: "#allow" } }), step("during-restart", "wait_for", { locator: { css: "#never" } })] });
   await phase(interrupted.taskId, "running");

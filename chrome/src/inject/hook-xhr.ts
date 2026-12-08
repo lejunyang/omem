@@ -88,7 +88,7 @@ export function patchXhr(remember: Remember, candidatesFor: Candidates, tap: Bod
     const tapRequest = () => tap.xhr(this, meta.method, meta.url, Date.now(), () => meta.mocked, typeof body === "string" ? body : undefined);
     if (!meta.async) {
       if (!gate.initialized() && /^(POST|PUT|PATCH|DELETE)$/.test(meta.method)) throw new Error("页面尚未握手，同步 XHR 请求未发送");
-      if (gate.needed(meta.method, meta.url)) { gate.unsupported("sync-xhr"); finishError(this, "error"); throw new Error("助手任务内的同步 XHR 无法等待审批，请求未发送"); }
+      if (gate.needed(meta.method, meta.url) && !gate.network()) { gate.unsupported("sync-xhr"); finishError(this, "error"); throw new Error("助手任务内的同步 XHR 无法等待审批，请求未发送"); }
       tapRequest(); return send.call(this, body);
     }
     remember(meta.method, meta.url);

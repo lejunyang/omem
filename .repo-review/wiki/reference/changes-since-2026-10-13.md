@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：CDP 开着时助手也能操作浏览器，写请求多一道网络层的闸
+
+- **起因**：本人问“为什么 CDP 开启时不允许操作”。原来是保守做法：写请求判定只在页面钩子上验过，CDP 开着就整个拒绝任务。
+- **现在**：任务照常执行；页面钩子照旧判定（hook-state 带 `cdp: true`）；任务标签页由 `chrome/src/background.ts` 的 `taskTabs` 连调试器、`Fetch.enable` 请求阶段，`handleFetchPaused` 在 Mock 之前调 `bridge-gate.ts` 的 `networkAllows`：钩子批准过的同一笔放一次，钩子挂不住的写（beacon、同步 XHR、Worker）在这里判定，名单外的拦下记进 `blocked`，被拒的 `Fetch.failRequest`。钩子在 `cdp` 时不再拒 beacon 和同步 XHR。
+- **停下的情况**：任务中途开关 CDP（“CDP 开关变了”，`bridge-client.ts`）；调试连接被断开（`networkLost`）。任务结束按 Mock、模拟器的需要恢复 Fetch 或断开（`configureMockDebugger`、`maybeDetachDebugger` 认 `taskTabs`）。
+- **没做**：用 CDP 发可信的鼠标、键盘输入（等执行器的新动作合并后接）。
+- **测试**：`bridge-gate.test.ts`（网络层的四种情况）、`bridge-client.test.ts` / `bridge-service.test.ts` 改成新语义；e2e `bridge.e2e.test.ts`（CDP 下点击写请求只判定一次、beacon 在网络层判定后发出；换令牌同时开 CDP 后任务照常执行），Mock、模拟器、bridge 其余 e2e 照过。
+
 ## 2026-12-09：助手操作浏览器时页面发起的上传不再被拒；上传文件从 omem 到扩展的通道
 
 - **起因**：本人问“触发了上传文件会怎样”。原来任务里带文件的表单、用过 XHR upload 的请求在发送前就被拒（“需要 CDP 增强”），fetch 的 FormData 虽然能发但判定看不到传了什么。
