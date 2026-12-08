@@ -1,3 +1,4 @@
+import { pointerAction, pointTarget, scrollAction } from "./actuator-actions.ts";
 import type { ActuatorStep } from "../shared/bridge-protocol.ts";
 import { LOGIN_RULES, loginReason } from "../shared/actuator.ts";
 import type { DomCommand, DomReply } from "../shared/actuator-messages.ts";
@@ -44,7 +45,7 @@ if (!target.__omemActuator) {
         if (element instanceof HTMLInputElement && element.form) element.form.requestSubmit();
         else if (element instanceof HTMLButtonElement || element instanceof HTMLAnchorElement) element.click();
       } else if (key === "Tab") {
-        const focusable = [...document.querySelectorAll<HTMLElement>('a[href],button,input,textarea,select,[tabindex="0"]')].filter(visible);
+        const focusable = queryDeep(document, 'a[href],button,input,textarea,select,[tabindex="0"]').filter(visible) as HTMLElement[];
         focusable[(focusable.indexOf(element) + (modifiers.shiftKey ? -1 : 1) + focusable.length) % focusable.length]?.focus();
       } else if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
         if ((modifiers.ctrlKey || modifiers.metaKey) && key.toLowerCase() === "a") element.select();
@@ -56,19 +57,24 @@ if (!target.__omemActuator) {
     }
     element.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, ...modifiers }));
   }
-  function step(input: ActuatorStep): DomReply {
+  async function step(input: ActuatorStep, expiresAt: number): Promise<DomReply> {
     if (input.action === "extract") return { ok: true, data: extract(input.extract ?? {}) };
-    const found = locate(document, input.locator ?? {});
+    if (input.action === "scroll" && !input.locator) return scrollAction(input);
+    const hit = input.point ? pointTarget(input) : undefined;
+    if (hit?.reply) return hit.reply;
+    const found = hit?.element ? { element: hit.element, reason: undefined } : locate(document, input.locator ?? {});
     if (found.reason) return { ok: false, reason: found.reason, candidates: found.candidates, error: found.reason === "ambiguous" ? "对上多个元素，请收窄定位" : "找不到要操作的元素" };
     const el = found.element;
-    if (el instanceof HTMLIFrameElement || (el instanceof HTMLInputElement && el.type === "file"))
+    if (el instanceof HTMLIFrameElement)
       return { ok: false, reason: "cdp", error: "此操作需要开启 CDP 增强；当前助手的 CDP 写请求判定尚未实现" };
     if (!(el instanceof HTMLElement)) return { ok: false, reason: "unsupported", error: "这个元素不支持内容脚本操作" };
     if (el.matches(":disabled,[aria-disabled=true]")) return { ok: false, reason: "disabled", error: "元素当前不可操作" };
     highlight(el, input.description ?? input.action);
-    el.scrollIntoView({ block: "nearest", inline: "nearest" });
-    if (input.action === "click") { el.focus(); el.click(); }
-    else if (input.action === "fill") {
+    if (input.action === "scroll") return scrollAction(input, el);
+    if (!input.point) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const pointer = await pointerAction(input, el, expiresAt);
+    if (pointer) return pointer;
+    if (input.action === "fill") {
       el.focus();
       if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) setValue(el, input.value ?? "");
       else if (el.isContentEditable) { el.textContent = input.value ?? ""; el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: input.value })); el.dispatchEvent(new Event("change", { bubbles: true })); }
@@ -92,7 +98,7 @@ if (!target.__omemActuator) {
       if (location.href !== expectedUrl) return { ok: false, reason: "navigation", error: "页面在操作前已跳转，请重新读取" };
       if (command.kind === "capture-hide") {
         const originals: { el: HTMLElement; value: string; priority: string }[] = [];
-        for (const el of pageView(document.body, "capture").hidden) {
+        for (const el of pageView(document.body, "capture", sites).hidden) {
           originals.push({ el, value: el.style.getPropertyValue("visibility"), priority: el.style.getPropertyPriority("visibility") });
           el.style.setProperty("visibility", "hidden", "important");
         }
@@ -112,11 +118,15 @@ if (!target.__omemActuator) {
         return { ok: true, ...page, textLength: text.length, ...(command.selectors && { data: extract(command.selectors, view) }) };
       }
       if (command.kind === "locate") {
+        if ((command.step.action === "scroll" || command.step.action === "upload") && !command.step.locator && !command.step.point) return { ok: true };
+        const hit = command.step.point ? pointTarget(command.step) : undefined;
+        if (hit?.reply) return hit.reply;
+        if (hit?.element) return { ok: true, candidates: [candidate(hit.element)], rank: 0 };
         const found = locate(document, command.step.locator ?? {});
         return found.reason ? { ok: false, reason: found.reason, candidates: found.candidates, rank: found.rank }
           : { ok: true, candidates: [candidate(found.element)], rank: found.rank };
       }
-      return step(command.step);
+      return step(command.step, expiresAt);
     } catch (error) { return { ok: false, error: (error as Error).message, reason: "page" }; }
   };
 }

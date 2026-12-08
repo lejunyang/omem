@@ -11,6 +11,7 @@ export interface DomReply {
   ok: boolean; error?: string; reason?: string; candidates?: ActuatorCandidate[];
   login?: { reason: string; css: string }; text?: string; nextStart?: number; textLength?: number; data?: unknown;
   rank?: number; viewport?: { width: number; height: number; devicePixelRatio: number };
+  frameTarget?: { url: string; point: { x: number; y: number }; css: string };
 }
 /** 隔离世界回包也只当材料，只拣固定字段且整体限长。 */
 export function parseDomReply(raw: unknown): DomReply {
@@ -23,6 +24,7 @@ export function parseDomReply(raw: unknown): DomReply {
     ...(Number.isInteger(v.nextStart) && { nextStart: v.nextStart }),
     ...(Number.isInteger(v.textLength) && v.textLength! >= 0 && { textLength: v.textLength }),
     ...(Number.isInteger(v.rank) && v.rank! >= 0 && v.rank! <= 3 && { rank: v.rank }),
+    ...(v.frameTarget && typeof v.frameTarget.url === "string" && v.frameTarget.url.length <= 8192 && typeof v.frameTarget.css === "string" && v.frameTarget.css.length <= 2048 && v.frameTarget.point && [v.frameTarget.point.x, v.frameTarget.point.y].every(Number.isFinite) && { frameTarget: { url: v.frameTarget.url, css: v.frameTarget.css, point: { x: v.frameTarget.point.x, y: v.frameTarget.point.y } } }),
     ...(v.viewport && [v.viewport.width, v.viewport.height, v.viewport.devicePixelRatio].every(n => Number.isFinite(n) && n > 0 && n <= 100_000) && { viewport: { width: v.viewport.width, height: v.viewport.height, devicePixelRatio: v.viewport.devicePixelRatio } }),
     ...(v.data !== undefined && { data: v.data }),
     ...(v.login && typeof v.login.reason === "string" && typeof v.login.css === "string" && { login: { reason: v.login.reason.slice(0, 200), css: v.login.css.slice(0, 2048) } }),

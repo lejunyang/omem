@@ -8,12 +8,27 @@ import { waitCondition } from "./wait-condition.ts";
 const html = `<!doctype html><meta charset="utf-8"><h1>执行器示例</h1>
 <button id="disabled" disabled>暂不可用</button><div id="open"></div><div id="closed"></div><output id="clicked"></output>
 <iframe src="https://shop.example.test/frame"></iframe><iframe src="https://frame.example.test/frame"></iframe>
+<button id="hover">悬停菜单</button><button id="menu" hidden>菜单项</button><button id="down">按下菜单</button><p id="down-result" hidden>已展开</p>
+<button id="double">双击</button><button id="right">右键</button><input id="check" type="checkbox">
+<div id="pointer-source" style="display:inline-block;width:60px;height:60px;background:gray">指针起点</div><div id="pointer-end" style="display:inline-block;width:60px;height:60px;background:gray">指针终点</div><output id="pointer-result"></output>
+<div id="html-source" draggable="true" style="display:inline-block;width:60px;height:60px;background:gray">拖放起点</div><div id="html-end" style="display:inline-block;width:60px;height:60px;background:gray">拖放终点</div><output id="html-result"></output>
+<div id="scroll" style="height:50px;overflow:auto"><div style="height:300px">滚动内容</div></div>
 <script>
+document.querySelector('#hover').onpointerover=()=>document.querySelector('#menu').hidden=false;
+document.querySelector('#menu').onclick=()=>document.querySelector('#clicked').textContent='menu';
+document.querySelector('#down').onmousedown=()=>document.querySelector('#down-result').hidden=false;
+document.querySelector('#double').ondblclick=e=>document.querySelector('#clicked').textContent='double:'+e.detail;
+document.querySelector('#right').oncontextmenu=e=>{e.preventDefault();document.querySelector('#clicked').textContent='right:'+e.button};
+let dragging=false;document.querySelector('#pointer-source').onpointerdown=()=>dragging=true;
+document.addEventListener('pointermove',e=>{if(dragging)document.querySelector('#pointer-result').textContent=e.clientX+','+e.clientY});
+document.addEventListener('pointerup',()=>dragging=false);
+document.querySelector('#html-source').ondragstart=e=>e.dataTransfer.setData('text/plain','drag-data');
+document.querySelector('#html-end').ondragover=e=>e.preventDefault();document.querySelector('#html-end').ondrop=e=>document.querySelector('#html-result').textContent=e.dataTransfer.getData('text/plain');
 setTimeout(()=>{const b=document.createElement('button');b.id='late';b.textContent='稍后出现';b.onclick=()=>document.querySelector('#clicked').textContent='late';document.body.append(b)},1000);
 setTimeout(()=>document.querySelector('#disabled').disabled=false,500);
 for(const mode of ['open','closed']){const r=document.querySelector('#'+mode).attachShadow({mode});r.innerHTML='<button id="inside">'+mode+'按钮</button><p>'+mode+'正文</p><p>token=shadow-secret</p>';r.querySelector('button').onclick=()=>document.querySelector('#clicked').textContent=mode;}
 </script>`;
-const frameHtml = `<!doctype html><meta charset="utf-8"><input aria-label="框架输入"><output></output><script>document.querySelector('input').oninput=e=>document.querySelector('output').textContent=e.target.value;</script>`;
+const frameHtml = `<!doctype html><meta charset="utf-8"><input aria-label="框架输入"><button onclick="document.querySelector('output').textContent='frame-click'">框架按钮</button><output></output><script>document.querySelector('input').oninput=e=>document.querySelector('output').textContent=e.target.value;</script>`;
 
 const runActuatorReach: BrowserCommand<[], void> = async ctx => {
   const { context } = ctx as unknown as { context: BrowserContext };
@@ -50,6 +65,27 @@ const runActuatorReach: BrowserCommand<[], void> = async ctx => {
     await act([{ id: "same", action: "fill", locator: { name: "同源输入" }, value: "same" }, { id: "cross", action: "fill", locator: { name: "跨域输入" }, value: "cross" }]);
     assert.equal(await page.frames()[1]!.locator("output").textContent(), "same");
     assert.equal(await page.frames()[2]!.locator("output").textContent(), "cross");
+    await act([{ id: "hover", action: "hover", locator: { css: "#hover" } }, { id: "menu", action: "click", locator: { css: "#menu" } }, { id: "down", action: "click", locator: { css: "#down" } }]);
+    assert.equal(await page.locator("#clicked").textContent(), "menu"); assert.equal(await page.locator("#down-result").isVisible(), true);
+    await act([{ id: "double", action: "double_click", locator: { css: "#double" } }]);
+    assert.equal(await page.locator("#clicked").textContent(), "double:2");
+    await act([{ id: "right", action: "right_click", locator: { css: "#right" } }]);
+    assert.equal(await page.locator("#clicked").textContent(), "right:2");
+    const box = await page.locator("#check").boundingBox();
+    const point = { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 };
+    const hit = await act([{ id: "coordinate", action: "click", point }]);
+    assert.equal(await page.locator("#check").isChecked(), true);
+    assert.equal((hit.result!.steps as { data: { hit: { role: string } } }[])[0]!.data.hit.role, "checkbox");
+    const frameBox = await page.frames()[1]!.locator("button").boundingBox();
+    await act([{ id: "frame-point", action: "click", point: { x: frameBox!.x + frameBox!.width / 2, y: frameBox!.y + frameBox!.height / 2 } }]);
+    assert.equal(await page.frames()[1]!.locator("output").textContent(), "frame-click");
+    await act([{ id: "pointer-drag", action: "drag", locator: { css: "#pointer-source" }, to: { locator: { css: "#pointer-end" } }, mode: "pointer" },
+      { id: "html-drag", action: "drag", locator: { css: "#html-source" }, to: { locator: { css: "#html-end" } }, mode: "html5" }]);
+    assert.match(await page.locator("#pointer-result").textContent() ?? "", /\d+,\d+/); assert.equal(await page.locator("#html-result").textContent(), "drag-data");
+    await act([{ id: "scroll", action: "scroll", locator: { css: "#scroll" }, value: "bottom" }]);
+    assert.equal(await page.locator("#scroll").evaluate(el => el.scrollTop), 250);
+    // 保留框架正文的读取断言。
+    await act([{ id: "restore-frame", action: "fill", locator: { name: "同源输入" }, value: "same" }]);
     const read = await fixture.waitResult(fixture.task("read", tabId, { origin: "https://shop.example.test", limit: 2000, selectors: { shadow: "#closed >>> p" } }));
     assert.equal(read.ok, true, JSON.stringify(read));
     assert.match(String(read.result?.text), /open正文/); assert.match(String(read.result?.text), /closed正文/);
