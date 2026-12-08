@@ -1,5 +1,17 @@
 # 验证记录
 
+## 2026-12-09 跨标签页任务的文件选择框清理（T17）
+
+- **Chrome API**：执行器按任务登记实际开始过文件选择框监视的标签页，收尾对每页调用 clear；关闭或离开名单的页按现有注入边界跳过。
+- **扩展包检查**：`pnpm --filter omem-chrome run check`：类型、113 文件 / 882 项单元测试及构建通过，0 失败、0 跳过，退出码 0。
+- **定向回归**：`pnpm --filter omem-chrome exec vitest run src/background/actuator-replay.test.ts src/background/actuator-page.test.ts src/background/actuator-scene.test.ts --maxWorkers=2`：3 文件、36 项通过，0 失败、0 跳过。
+- **浏览器**：`pnpm --filter omem-chrome run test:e2e -- actuator-upload.e2e.test.ts`：9 项通过，0 失败、0 跳过。隔离 Chromium 经假服务派单给真实扩展，act / replay 各覆盖切页、开新页、失败和停下，收尾后可信点击再次打开各页的原生选择框。完整回执及未覆盖范围见 `../bridge/validation.md` 的 T17 章节。
+
+## 2026-12-09 执行器跳过加载失败的子框架
+
+- **Chrome API**：getAllFrames 的 errorOccurred 和逐帧 executeScript 拒绝只隔离该子框架，主框架失败保留地址及原因。
+- **验证**：actuator-page.test.ts 六项通过，类型检查通过；浏览器故障框架用例及后续回执见 `../bridge/validation.md`。权限无变化。
+
 ## 2026-12-05 大组恢复等流式标题
 
 - **Chrome API**：打开超过十页的收起组和撤销时，地址提交后继续等加载完成或标题不再是网址。地址和标题共用每页五秒期限；标题超时但地址已提交时照常休眠，地址未提交时继续加载。

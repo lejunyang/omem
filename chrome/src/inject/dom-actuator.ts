@@ -1,20 +1,24 @@
+import { pointerAction, pointTarget, scrollAction } from "./actuator-actions.ts";
+import { decodeUploadFiles, fileTransfer, inputFiles, type UploadFileData } from "../shared/upload-files.ts";
+import { dropFiles } from "./actuator-events.ts";
 import type { ActuatorStep } from "../shared/bridge-protocol.ts";
 import { LOGIN_RULES, loginReason } from "../shared/actuator.ts";
 import type { DomCommand, DomReply } from "../shared/actuator-messages.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { paginateBrowserText } from "../shared/bridge-results.ts";
+import { queryDeep } from "./actuator-tree.ts";
 import { candidate, locate, visible } from "./actuator-dom.ts";
 import { pageText, pageView } from "./actuator-view.ts";
 import { createOverlay, highlightElement, type FollowHandle } from "./overlay-kit.ts";
 
-const target = globalThis as typeof globalThis & { __omemActuator?: (command: DomCommand, sites: string[], expectedUrl: string, expiresAt: number) => Promise<DomReply> };
+const target = globalThis as typeof globalThis & { __omemActuator?: (command: DomCommand, sites: string[], expectedUrl: string, expiresAt: number, scopeUrl?: string) => Promise<DomReply> };
 if (!target.__omemActuator) {
   const overlay = createOverlay({ name: "omem-actuator" });
   let mark: FollowHandle | undefined;
   let restoreCapture: (() => void) | undefined;
   const highlight = (element: Element, text: string) => { mark?.destroy(); mark = highlightElement(overlay, element, text); };
   function login() {
-    const matches = LOGIN_RULES.map(rule => ({ rule, element: [...document.querySelectorAll(rule.selector)].find(visible) }));
+    const matches = LOGIN_RULES.map(rule => ({ rule, element: queryDeep(document, rule.selector).find(visible) }));
     const found = matches.find(item => item.element);
     if (!found?.element) return;
     const reason = loginReason({ visibleRules: [found.rule.id], url: location.href, sites: [] })!;
@@ -23,7 +27,7 @@ if (!target.__omemActuator) {
   }
   function extract(selectors: Record<string, string>, view = pageView(document.body)) {
     return Object.fromEntries(Object.entries(selectors).slice(0, 50).map(([key, css]) => [key,
-      [...document.querySelectorAll(css)].filter(visible).slice(0, 100).map(el => view.text(el).slice(0, 2000))]));
+      queryDeep(document, css).filter(visible).slice(0, 100).map(el => view.text(el).slice(0, 2000))]));
   }
   function setValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) {
     const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
@@ -43,7 +47,7 @@ if (!target.__omemActuator) {
         if (element instanceof HTMLInputElement && element.form) element.form.requestSubmit();
         else if (element instanceof HTMLButtonElement || element instanceof HTMLAnchorElement) element.click();
       } else if (key === "Tab") {
-        const focusable = [...document.querySelectorAll<HTMLElement>('a[href],button,input,textarea,select,[tabindex="0"]')].filter(visible);
+        const focusable = queryDeep(document, 'a[href],button,input,textarea,select,[tabindex="0"]').filter(visible) as HTMLElement[];
         focusable[(focusable.indexOf(element) + (modifiers.shiftKey ? -1 : 1) + focusable.length) % focusable.length]?.focus();
       } else if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
         if ((modifiers.ctrlKey || modifiers.metaKey) && key.toLowerCase() === "a") element.select();
@@ -55,19 +59,30 @@ if (!target.__omemActuator) {
     }
     element.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, ...modifiers }));
   }
-  function step(input: ActuatorStep): DomReply {
+  async function step(input: ActuatorStep, expiresAt: number, uploadFiles?: UploadFileData[]): Promise<DomReply> {
     if (input.action === "extract") return { ok: true, data: extract(input.extract ?? {}) };
-    const found = locate(document, input.locator ?? {});
+    if (input.action === "scroll" && !input.locator) return scrollAction(input);
+    const hit = input.point ? pointTarget(input) : undefined;
+    if (hit?.reply) return hit.reply;
+    const found = hit?.element ? { element: hit.element, reason: undefined } : locate(document, input.locator ?? {});
     if (found.reason) return { ok: false, reason: found.reason, candidates: found.candidates, error: found.reason === "ambiguous" ? "对上多个元素，请收窄定位" : "找不到要操作的元素" };
     const el = found.element;
-    if (el instanceof HTMLIFrameElement || (el instanceof HTMLInputElement && el.type === "file"))
+    if (el instanceof HTMLIFrameElement)
       return { ok: false, reason: "cdp", error: "此操作需要开启 CDP 增强；当前助手的 CDP 写请求判定尚未实现" };
     if (!(el instanceof HTMLElement)) return { ok: false, reason: "unsupported", error: "这个元素不支持内容脚本操作" };
     if (el.matches(":disabled,[aria-disabled=true]")) return { ok: false, reason: "disabled", error: "元素当前不可操作" };
     highlight(el, input.description ?? input.action);
-    el.scrollIntoView({ block: "nearest", inline: "nearest" });
-    if (input.action === "click") { el.focus(); el.click(); }
-    else if (input.action === "fill") {
+    if (input.action === "scroll") return scrollAction(input, el);
+    if (!input.point) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (input.action === "upload") {
+      const files = decodeUploadFiles(uploadFiles);
+      if (el instanceof HTMLInputElement && el.type === "file") inputFiles(el, files);
+      else dropFiles(el, fileTransfer(files));
+      return { ok: true, data: { files: files.map(f => ({ name: f.name, type: f.type, size: f.size })) } };
+    }
+    const pointer = await pointerAction(input, el, expiresAt);
+    if (pointer) return pointer;
+    if (input.action === "fill") {
       el.focus();
       if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) setValue(el, input.value ?? "");
       else if (el.isContentEditable) { el.textContent = input.value ?? ""; el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: input.value })); el.dispatchEvent(new Event("change", { bubbles: true })); }
@@ -82,22 +97,24 @@ if (!target.__omemActuator) {
     else if (input.action !== "wait_for") return { ok: false, reason: "unsupported", error: "内容脚本不支持这一步" };
     return { ok: true };
   }
-  target.__omemActuator = async (command, sites, expectedUrl, expiresAt) => {
+  target.__omemActuator = async (command, sites, expectedUrl, expiresAt, scopeUrl = expectedUrl) => {
     try {
       if (command.kind === "clear") { mark?.destroy(); overlay.unmount(); return { ok: true }; }
       if (command.kind === "capture-restore") { restoreCapture?.(); restoreCapture = undefined; return { ok: true }; }
       if (Date.now() >= expiresAt) return { ok: false, reason: "timeout", error: "步骤已超时，未执行" };
-      if (!matchesAnyHost(sites, location.href)) return { ok: false, reason: "site", error: "当前页面不在允许助手使用的站点名单里" };
+      // about 文档没有主机；后台从真实父框架链核对范围，当前文档地址仍须与 expectedUrl 相同。
+      const accessUrl = /^about:(blank|srcdoc)(?:[?#]|$)/.test(location.href) ? scopeUrl : location.href;
+      if (!matchesAnyHost(sites, accessUrl)) return { ok: false, reason: "site", error: "当前页面不在允许助手使用的站点名单里" };
       if (location.href !== expectedUrl) return { ok: false, reason: "navigation", error: "页面在操作前已跳转，请重新读取" };
       if (command.kind === "capture-hide") {
         const originals: { el: HTMLElement; value: string; priority: string }[] = [];
-        for (const el of pageView(document.body, "capture").hidden) {
+        for (const el of pageView(document.body, "capture", sites).hidden) {
           originals.push({ el, value: el.style.getPropertyValue("visibility"), priority: el.style.getPropertyPriority("visibility") });
           el.style.setProperty("visibility", "hidden", "important");
         }
         const restore = await overlay.hideForCapture();
         restoreCapture = () => { restore(); for (const { el, value, priority } of originals) el.style.setProperty("visibility", value, priority); };
-        return { ok: true };
+        return { ok: true, viewport: { width: innerWidth, height: innerHeight, devicePixelRatio } };
       }
       // 现场读取只取遮盖后的正文，登录框出现时仍须能把现场交回，绝不触发页面动作。
       if (command.kind === "scene") return { ok: true, ...paginateBrowserText(pageText(document.body), 0, 4000) };
@@ -106,10 +123,20 @@ if (!target.__omemActuator) {
       if (command.kind === "inspect") return { ok: true };
       if (command.kind === "read") {
         const view = pageView(document.body);
-        const page = paginateBrowserText(view.text(), command.start, command.limit);
-        return { ok: true, ...page, ...(command.selectors && { data: extract(command.selectors, view) }) };
+        const text = view.text();
+        const page = paginateBrowserText(text, command.start, command.limit);
+        return { ok: true, ...page, textLength: text.length, ...(command.selectors && { data: extract(command.selectors, view) }) };
       }
-      return step(command.step);
+      if (command.kind === "locate") {
+        if ((command.step.action === "scroll" || command.step.action === "upload") && !command.step.locator && !command.step.point) return { ok: true };
+        const hit = command.step.point ? pointTarget(command.step) : undefined;
+        if (hit?.reply) return hit.reply;
+        if (hit?.element) return { ok: true, candidates: [candidate(hit.element)], rank: 0 };
+        const found = locate(document, command.step.locator ?? {});
+        return found.reason ? { ok: false, reason: found.reason, candidates: found.candidates, rank: found.rank }
+          : { ok: true, candidates: [candidate(found.element)], rank: found.rank };
+      }
+      return step(command.step, expiresAt, command.uploadFiles);
     } catch (error) { return { ok: false, error: (error as Error).message, reason: "page" }; }
   };
 }

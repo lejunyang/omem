@@ -3600,6 +3600,37 @@ TraeX 与其他 ACP 的清理补验：
 
 在临时数据目录运行测试服务，使用无头测试 Chromium。真实 omem 用例固定假 ACP；不操作日常浏览器和账号。命令与实测结果见 `chrome/docs/changes/bridge/validation.md`。
 
+#### 新执行器的定位、事件与页面文件验收（2026-12-09）
+
+以下为新增验收项，定向检查与浏览器回归结果已登记在 `chrome/docs/changes/bridge/validation.md` 的新执行器章节。act / replay / read 用例经假服务派任务给真实扩展；上传用例以假 UploadFileSource 调用真实执行器服务，由页面 FileReader 核对文件接收。详细文件清单与未覆盖边界见该回执。
+
+| 操作 | 预期 |
+| --- | --- |
+| 按钮 1 秒后才出现，另一按钮先 disabled、0.5 秒后可用；再测持续缺失与持续 disabled | 定位动作每 150–250 毫秒重找，可用后只执行一次；超过单步时限分别说明“等了 N 秒还没出现”和“一直不可操作”。等待期间暂停、继续、停下及名单检查仍生效。 |
+| 同 root 及不同框架各放两个同名元素 | 立即返回 ambiguous 和最多 20 个候选，后续动作不执行；子框架候选带遮盖后的 frame 地址，主框架省略。 |
+| 点击 open、closed 和嵌套 shadow root 的按钮，用 `>>>` 候选路径再次定位；读取正文、extract、登录框和截图 | 支持的 root 内均可定位及读取，敏感字段在读取和实际截图中遮盖，普通字段保留，截图后恢复节点；root 共用 10,000 元素上限。closed 访问能力不可用时按只支持 open 的边界处理。 |
+| 在名单内同源和跨域 iframe 填输入框、读正文；另放名单外 iframe | 动作在目标框架执行并核对 documentId，旧文档回包不继续动作；子正文以 `[iframe 〈origin〉]` 接在主正文后，遮盖及分页按整体处理。名单外不注入，受阻定位说明主机。 |
+| 名单内页面嵌入被 X-Frame-Options 拒绝或注入前被移除的子框架；另令主框架注入失败 | 子框架失败不妨碍主页面步骤、读取与截图，message 记录遮盖后的地址及原因；主框架失败中止，说明主框架地址。 |
+| 点击只听 mousedown / pointerdown 的下拉框，再点击链接、勾选框和提交按钮 | 完整事件序列打开组件，链接、切换和提交各发生一次；clientX/Y、button、buttons、pointerId、isPrimary 符合动作。 |
+| hover 出菜单后点菜单项；另执行 double_click 和 right_click | 悬停保持到下一个动作；双击经历 detail=1、2 和 dblclick；右键为 button=2 的按下、释放与 contextmenu。 |
+| 对页面、可滚动容器及不可滚动元素执行 scroll | up / down 移动约一屏的 80%，top / bottom 到边界，`x,y` 为增量；不可滚动目标进入视野，结果含实际滚动位置。 |
+| browser_read 截图后按 CSS 像素点普通元素、shadow 内元素和名单内 iframe 元素；另用视口外点 | 截图附 width、height、devicePixelRatio；坐标进入 shadow 或换算到 iframe 内，结果含命中候选。视口外点报错，名单外 iframe 不执行动作。 |
+| 同源 iframe 的 src 经 302 或内部导航改变地址，再按坐标点击；分别模拟零匹配和多个同址子框架 | 同源读取实际地址并进入当前文档；跨域读取被拒时回退 src。零匹配报告文档变化，多个匹配报告歧义。 |
+| 按坐标点击 srcdoc、无 src 及嵌套空白 iframe 内按钮；同父框架并列放两个无可核对地址的框架；另测名单外父框架的空白后代 | 内联文档按浏览器父链继承名单，定位与执行仍核对 documentId / 当前地址；空或非法地址只进入同父框架唯一空白文档，不唯一说明改用元素定位。名单外父框架的空白后代不注入。 |
+| 同框架 pointer 与 html5 拖拽各一例，再测 auto 与跨框架终点 | pointer 沿直线分段移动到终点；html5 的同一 DataTransfer 贯穿全部拖放事件，页面实际收到 drop。auto 按起点或祖先 draggable 选模式；跨框架终点明确拒绝。 |
+| upload 分别定位 input[type=file] 和拖放区，来源返回虚构文件的 name、type、ArrayBuffer | 页面收到 input / change 或 dragenter / dragover / drop；FileReader 读到文件名、大小和前几个字节，内容与来源一致。未提供 UploadFileSource 时报告“上传还没接通”。 |
+| 按钮触发 file input 的 click / showPicker，包含未挂进 DOM 的 input；接着不带 locator 执行 upload | 触发步骤动作成功并返回 fileChooser 的 id、multiple、accept，说明要用 upload 交文件；后续使用当前任务最近的选择框，页面实际读到文件。选择框提示不记为文件交付或网络上传成功。 |
+| 页面包含未开 allow-scripts 的 sandbox iframe，在其中 fill / 定位 upload；再在主页面触发选择框并无定位 upload，另模拟扫描中单帧被移除 | MAIN world null 不冒充格式错误，隔离执行器正常填写 / 交文件；扫描跳过失败帧，其他文档选择框仍可续传。目标 MAIN world 上传不可用时说明页面脚本被禁用。 |
+| act / replay 在标签页 A 捕获文件选择框，再用 step.tab 切到 B 或 open_tab 开新页；分别正常结束、失败和停下 | 任务在实际执行入口记录开始过监视的标签页，结束逐个清理。A、B 的 click / showPicker 立即恢复，用户再次点击上传按钮会弹原生文件选择框。重复进入同页只清理一次；已关闭或离开名单的页跳过，一页清理失败不影响其余页。 |
+| 按 browser.md 的动作表及后续说明处理延迟元素、文件选择框和子框架候选 | 说明写明 missing / disabled 在 timeoutMs（默认 15 秒）内每约 200 毫秒重找，ambiguous 立即交候选；fileChooser 后用不带 locator / point 的 upload 向本任务最近的选择框交 files；子框架候选带遮盖后的 frame 地址，主框架省略。 |
+| 从旧版扩展更新，核对 manifest、设计文档及权限用途 | webNavigation 新权限提示对应 getAllFrames 框架枚举；设计与验证文档写明按名单过滤且不监听导航事件。 |
+| 校验新动作、point / locator、drag 的 to / mode 及 files 的数量、ref 长度和 name | 必填字段与互斥定位方式按协议校验，非法形状拒绝；旧步骤和回放继续有效。 |
+| 新动作触发写请求，另测试登录、取消、worker 重启和 CDP 开启 | 写请求继续先判定再 Mock / 发送；登录交用户接手，取消不执行后续动作，worker 重启不重放。CDP 开启仍拒绝任务。 |
+
+文件来源与真实上传发送分别验收：这里的浏览器用例只验证文件到达页面，真实 ref 获取及 FormData / XHR upload 的服务器收件要等对应实现接通。合成事件 isTrusted 为 false，跨框架 drag 和 Chrome 不提供能力时的 closed root 是明确边界；新增 webNavigation 权限只用于 getAllFrames 枚举框架，按名单过滤且不监听导航事件；权限用途已在扩展设计与验证文档登记。
+
+#### 既有通道与请求保护回归
+
 | 操作 | 预期 |
 | --- | --- |
 | 连接 omem，先留空名单，再加入测试主机 | 空名单没有 hello / poll；加入后登记、领取任务。名单外目标拒绝；名字和 id 在状态消息中可读。 |
@@ -3658,6 +3689,7 @@ TraeX 与其他 ACP 的清理补验：
 | 离场回放点击保存，带元素出现及请求 expect；默认单步 15 秒，任务期限 60 秒，进入 pending 20 秒后才批准 | 批准前任务仍为 pending，零发送、零最终结果；批准后原请求只发送一次，元素与请求预期通过，继续后续步骤并交成功。等待审批不计入单步超时，批准后重新计算预期期限；晚拒绝或任务总期限到期仍停在当前步骤。 |
 | 扩展回放一半或最后一步请求收尾时回收 worker，再重新领取原任务 | 不执行已完成步骤；交回“在第 N 步之后中断”及当前现场。恢复后的结果满足宿主前缀校验，待发送的最终结果原样重传。 |
 | 保存合法 steps；依次传空步骤、超过 200 步、超过 256K 字符、重复 id / 输入名 / 写接口、未知引用、无定位、无值和错误正则 | 合法文件保存；非法文件返回步骤或字段错误，不覆盖原技能。JSON Schema 与校验 schema 一致。 |
+| 校验 hover、double_click、right_click、scroll、drag、upload；分别传 locator / point 双重定位、缺少 to、非法终点或 mode、空 files、11 项 files、空 ref 和 501 字 ref | 普通操作和固定步骤接受合法参数，非法参数在派发前指出字段。发布的 browser-steps.schema.json 与 `z.toJSONSchema(browserStepsSchema, { reused: "ref" })` 一致，新动作及 point、to、mode、files 均包含在生成结果中；运行 `test/browser-act-steps.test.ts`、`test/browser-bridge-tools.test.ts`、`test/browser-replay-steps.test.ts` 验证。 |
 | 在填密码的定位、敏感输入 example、普通值或说明中写令牌和敏感字段；从受保护录制输入保存普通文字 | 拒绝密码、令牌、常见密钥形态及敏感字段值。受保护填写只能用单个 {{输入名}}，输入不保存 example。 |
 | 用假扩展导入录制，再 read_recording(part=replay) 分页读 | 草稿沿用 role/name/css 和普通输入值，保护输入只留引用；列出输入和来自之前响应的参数线索，给 nextFrom 及未转换步骤。 |
 | 分别导入“按钮点击 → submit → POST”“回车 → submit → POST”及只读文本框回车后人工点击提交的录制，删掉冗余步骤后保存 | 同页同框架、一秒内且 CSS 能确认同一表单时，submissions 关联直接触发 submit 的动作，移除重复 submit；回车后人工点击仍保留按钮动作。保留按钮或回车的 sourceStep 即可保留 POST；删掉实际动作或加入虚构写接口仍被拒。 |

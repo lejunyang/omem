@@ -7,11 +7,15 @@ import { BROWSER_STEPS_FILE, browserStepsSchema, validateBrowserSteps } from "..
 import { readRecording, verifySkillBrowserSteps } from "../src/remote/recordings.ts";
 import { replayFixture } from "./browser-replay-fixtures.ts";
 
-it("步骤文件和 JSON Schema 一致，覆盖九种动作和预期", () => {
+it("步骤文件和 JSON Schema 一致", () => {
   expect(JSON.parse(readFileSync(new URL('../skills/omem/references/browser-steps.schema.json', import.meta.url), 'utf8'))).toEqual(z.toJSONSchema(browserStepsSchema, { reused: 'ref' }));
+});
+it("步骤文件覆盖全部动作和预期", () => {
   const { data } = replayFixture();
   for (const action of browserStepsSchema.shape.steps.element.shape.action.options) {
-    const s = { id: action, action, locator: { css: '#target' }, value: action === 'navigate' || action === 'open_tab' ? '/orders' : 'value', extract: { field: '#target' },
+    const s = { id: action, action, locator: { css: '#target' }, value: action === 'navigate' || action === 'open_tab' ? '/orders' : action === 'scroll' ? 'down' : 'value', extract: { field: '#target' },
+      ...(action === 'drag' ? { to: { point: { x: 100, y: 200 } }, mode: 'auto' } : {}),
+      ...(action === 'upload' ? { files: [{ ref: 'attachment-ref', name: '示例.csv' }] } : {}),
       expect: { urlPattern: '^https://', appears: { role: 'status' }, request: { method: 'GET', urlPattern: '^https://', status: 200 } } };
     expect(validateBrowserSteps({ ...data, steps: [s] }).steps[0]!.action).toBe(action);
   }

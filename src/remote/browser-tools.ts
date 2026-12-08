@@ -137,7 +137,7 @@ async function perform(ctx: ToolContext, kind: "read" | "act" | "fetch" | "repla
 }
 export const readTool = { name: "browser_read", description: "读取标签页正文、选择器字段或可视区截图。", schema: readSchema,
   handler: (ctx: ToolContext, a: z.output<typeof readSchema>) => perform(ctx, "read", a) };
-export const actTool = { name: "browser_act", description: "在标签页依次执行定位、点击、填写等步骤，返回每步结果及停下的原因。", write: true, schema: actSchema,
+export const actTool = { name: "browser_act", description: "在标签页依次执行点击、悬停、双击、右键、滚动、拖拽、上传和填写等步骤。locator 与 point 二选一；drag 用 to 指定终点，upload 用 files 指定文件引用。返回每步结果及停下的原因。", write: true, schema: actSchema,
   handler: (ctx: ToolContext, a: z.output<typeof actSchema>) => perform(ctx, "act", a) };
 export const fetchTool = { name: "browser_fetch", description: "在已允许站点的页面里发送同源请求，使用页面自己的登录。", write: true, schema: fetchSchema,
   handler: (ctx: ToolContext, a: z.output<typeof fetchSchema>) => perform(ctx, "fetch", a) };
