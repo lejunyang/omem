@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：只在 PostgreSQL 上失败的测试，按类修了四批
+
+- **翻译层与 compat**（`src/core/sql-dialect/`、`compat.sql`）：条件位置的 `json_extract` 按 SQLite 真值转 boolean（`omem_compat.truth`）；UNION 同一列混着比较和其他值时比较转整数；sum/avg 里的 JSON 文本和类型看不出的列先转数值（`omem_compat.num`）；带位数的 `round` 走 numeric；coalesce 里有数值列时 JSON 分支取数值；`json_compare` 可以和文本比；JSON 路径支持带引号的键。strftime 格式里的字母文本加 to_char 引号：原来 `%dT%H` 的 `TH` 被当成序数后缀，`'%Y-%m-%dT%H:%M:%fZ'` 在 PostgreSQL 上全错，事项到期和临期查询因此失效。
+- **驱动值形状**（`src/core/sql-driver/`）：numeric 结果（sum、avg、numeric 字面量、`json_numeric`）按 SQLite 读成整数或浮点，超出安全整数报 `range`；不带 AS 的 `json_extract` 投影、只投影一个 `json_extract` 的标量子查询、逗号连接的 `json_each` 值都按 JSON 类型返回。迭代器开着时同一连接上跑别的语句，先把剩下的行读进内存（每次 1,024 行）再执行，嵌套迭代也行。JSON 写入、构造和聚合输出和 SQLite 一样的紧凑文本（`omem_compat.json_minify`），对象成员顺序仍按 jsonb。约定写在 `docs/v2/postgres-driver.md`“值与错误”。
+- **产品代码**：浏览器站点查询的宽松 GROUP BY 换成窗口函数每组取一行；记忆查重、运行故障指纹、近况消息查询不再用 NUL 当哨兵或分隔符。
+- **兼容函数随升级更新**：`omem_compat` 不算进结构版本，`--migrate` 先在一个事务里把 `compat.sql` 按 `create or replace` 重放，再跑升级脚本；`--check` 报缺函数时提示 `--migrate`。
+- **测试写法**（`test/db-backends.ts`）：`sqlitePlan` / `postgresPlan` / `usesIndex` / `queryPlan`（PostgreSQL 上问“这个索引能不能按条件用上”：回滚的事务里删掉同表别的索引、把统计改成真实规模、关掉顺序扫描）；`failWrites` / `dropFailure`（SQLite 建触发器、PostgreSQL 建触发器函数，失败按 `sqlState` 加约束名比对）；测试自己建的目录用 `openHome` / `testHome` 也分到自己的库。只测旧版 SQLite 文件迁移和存 NUL 的标 `sqliteOnly`。
+- **各批在 PostgreSQL 下的数字**（各自那一类的文件，改前 → 改后失败数）：翻译层 18 个文件 65 → 14、驱动 27 个文件 77 → 23、测试写法 45 个文件 87 → 36；剩下的分属别的类。
+
 ## 2026-12-09：现有测试整套能在 PostgreSQL 上跑（夹具和第一次全量归类）
 
 - **夹具**（`test/global-postgres.ts`、`test/postgres-test-db.ts`）：`OMEM_TEST_DATABASE=postgres` 时 vitest 整个运行共用一个临时集群（`scripts/sql-pg-check.ts` 拆出的 `startPostgres`，Windows 上照样有看守进程），模板库按 `--init` 装好；`testApp()` 给每个 home 一个库，同一 home 再打开连同一个库。复制模板在 Windows 上要几秒，所以库放进池子：测试进程用 advisory 锁占住，进程结束后下一个进程经 `omem_test.reset()` 清掉插入过行的表、恢复种子和序列，结构被改过就重新复制。不设变量时一切照旧。
