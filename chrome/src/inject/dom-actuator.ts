@@ -3,6 +3,7 @@ import { LOGIN_RULES, loginReason } from "../shared/actuator.ts";
 import type { DomCommand, DomReply } from "../shared/actuator-messages.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
 import { paginateBrowserText } from "../shared/bridge-results.ts";
+import { queryDeep } from "./actuator-tree.ts";
 import { candidate, locate, visible } from "./actuator-dom.ts";
 import { pageText, pageView } from "./actuator-view.ts";
 import { createOverlay, highlightElement, type FollowHandle } from "./overlay-kit.ts";
@@ -14,7 +15,7 @@ if (!target.__omemActuator) {
   let restoreCapture: (() => void) | undefined;
   const highlight = (element: Element, text: string) => { mark?.destroy(); mark = highlightElement(overlay, element, text); };
   function login() {
-    const matches = LOGIN_RULES.map(rule => ({ rule, element: [...document.querySelectorAll(rule.selector)].find(visible) }));
+    const matches = LOGIN_RULES.map(rule => ({ rule, element: queryDeep(document, rule.selector).find(visible) }));
     const found = matches.find(item => item.element);
     if (!found?.element) return;
     const reason = loginReason({ visibleRules: [found.rule.id], url: location.href, sites: [] })!;
@@ -23,7 +24,7 @@ if (!target.__omemActuator) {
   }
   function extract(selectors: Record<string, string>, view = pageView(document.body)) {
     return Object.fromEntries(Object.entries(selectors).slice(0, 50).map(([key, css]) => [key,
-      [...document.querySelectorAll(css)].filter(visible).slice(0, 100).map(el => view.text(el).slice(0, 2000))]));
+      queryDeep(document, css).filter(visible).slice(0, 100).map(el => view.text(el).slice(0, 2000))]));
   }
   function setValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) {
     const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
@@ -97,7 +98,7 @@ if (!target.__omemActuator) {
         }
         const restore = await overlay.hideForCapture();
         restoreCapture = () => { restore(); for (const { el, value, priority } of originals) el.style.setProperty("visibility", value, priority); };
-        return { ok: true };
+        return { ok: true, viewport: { width: innerWidth, height: innerHeight, devicePixelRatio } };
       }
       // 现场读取只取遮盖后的正文，登录框出现时仍须能把现场交回，绝不触发页面动作。
       if (command.kind === "scene") return { ok: true, ...paginateBrowserText(pageText(document.body), 0, 4000) };
@@ -106,8 +107,14 @@ if (!target.__omemActuator) {
       if (command.kind === "inspect") return { ok: true };
       if (command.kind === "read") {
         const view = pageView(document.body);
-        const page = paginateBrowserText(view.text(), command.start, command.limit);
-        return { ok: true, ...page, ...(command.selectors && { data: extract(command.selectors, view) }) };
+        const text = view.text();
+        const page = paginateBrowserText(text, command.start, command.limit);
+        return { ok: true, ...page, textLength: text.length, ...(command.selectors && { data: extract(command.selectors, view) }) };
+      }
+      if (command.kind === "locate") {
+        const found = locate(document, command.step.locator ?? {});
+        return found.reason ? { ok: false, reason: found.reason, candidates: found.candidates, rank: found.rank }
+          : { ok: true, candidates: [candidate(found.element)], rank: found.rank };
       }
       return step(command.step);
     } catch (error) { return { ok: false, error: (error as Error).message, reason: "page" }; }

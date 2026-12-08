@@ -11,7 +11,7 @@ test("定位按语义、文字、CSS 顺序，歧义时停止并带候选", () =
   expect(locateCandidates(rows, { role: "link", name: "详情", css: "#save" }, [0])).toMatchObject({ index: 1 });
   expect(locateCandidates(rows, { name: "未找到", text: "查看详情" }, [0])).toMatchObject({ index: 1 });
   expect(locateCandidates(rows, { name: "未找到", text: "不存在", css: "#save" }, [0])).toMatchObject({ index: 0 });
-  expect(locateCandidates(rows, { role: "button", name: "提交", css: "#save" }, [0])).toEqual({ reason: "ambiguous", candidates: [rows[0], rows[2]] });
+  expect(locateCandidates(rows, { role: "button", name: "提交", css: "#save" }, [0])).toEqual({ reason: "ambiguous", candidates: [rows[0], rows[2]], rank: 0 });
   expect(locateCandidates(rows, { css: "#gone" })).toMatchObject({ reason: "missing" });
 });
 test("登录规则表覆盖密码、验证码和名单外登录主机", () => {

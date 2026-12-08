@@ -1,4 +1,5 @@
 import { bridgeHttpCommands } from "./bridge-http-command.ts";
+import { actuatorReachCommands } from "./actuator-reach-command.ts";
 import { tabTidyCommands } from "./tab-tidy-command.ts";
 import { tabsUiCommands } from "./tabs-ui-command.ts";
 import { bridgeObserverCommands } from "./bridge-observer-command.ts";
@@ -147,6 +148,7 @@ interface PanelHarnessRequest {
 }
 
 export const bridgeCommands = {
+  ...actuatorReachCommands,
   // Mock 试用要核对没有写入；独立资料目录避免继承其他用例的通道授权而额外发 hello。
   runMockTrial,
   ...tabTidyCommands,

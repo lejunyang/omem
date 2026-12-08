@@ -2,20 +2,92 @@ import { parseDomReply, type DomCommand, type DomReply } from "../shared/actuato
 import type { PageFetchInput, PageFetchResult } from "../inject/browser-fetch.ts";
 import { captureVisible } from "./capture-visible.ts";
 import { matchesAnyHost } from "../shared/host-patterns.ts";
-import { redactPageText } from "../shared/bridge-results.ts";
+import { paginateBrowserText, redactPageText } from "../shared/bridge-results.ts";
 
-/** 只调用本扩展打包的隔离世界执行器，文档 id 避免一次操作跨导航落到另一页。 */
-export async function invokeActuator(tab: chrome.tabs.Tab & { id: number; url: string }, command: DomCommand, sites: string[], expiresAt = Date.now() + 15_000): Promise<DomReply> {
-  const [injected] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["inject/dom-actuator.js"], injectImmediately: true });
-  const [reply] = await chrome.scripting.executeScript({ target: { tabId: tab.id, documentIds: [injected!.documentId!] }, injectImmediately: true,
+type PageTab = chrome.tabs.Tab & { id: number; url: string };
+interface FrameDocument { frameId: number; documentId: string; url: string }
+/** 先按浏览器给的地址过滤，再注入。名单外框架不执行任何脚本。 */
+async function frameDocuments(tab: PageTab, sites: string[]): Promise<{ frames: FrameDocument[]; outside: string[] }> {
+  const listed = await chrome.webNavigation.getAllFrames({ tabId: tab.id });
+  const frames: FrameDocument[] = []; const outside = new Set<string>();
+  for (const frame of listed ?? []) {
+    if (!matchesAnyHost(sites, frame.url)) {
+      try { if (/^https?:/.test(frame.url)) outside.add(new URL(frame.url).hostname); } catch { /* 特殊文档无主机。 */ }
+      continue;
+    }
+    const [injected] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [frame.frameId] }, files: ["inject/dom-actuator.js"], injectImmediately: true });
+    if (injected?.documentId) frames.push({ frameId: frame.frameId, documentId: injected.documentId, url: frame.url });
+  }
+  return { frames: frames.sort((a, b) => a.frameId - b.frameId), outside: [...outside] };
+}
+async function callFrame(tab: PageTab, frame: FrameDocument, command: DomCommand, sites: string[], expiresAt: number): Promise<DomReply> {
+  const [reply] = await chrome.scripting.executeScript({ target: { tabId: tab.id, documentIds: [frame.documentId] }, injectImmediately: true,
     func: (c: DomCommand, allowed: string[], url: string, deadline: number) => (globalThis as typeof globalThis & { __omemActuator: (c: DomCommand, sites: string[], url: string, expiresAt: number) => Promise<DomReply> }).__omemActuator(c, allowed, url, deadline),
-    args: [command, sites, tab.url, expiresAt] });
+    args: [command, sites, frame.url, expiresAt] });
   return parseDomReply(reply?.result);
 }
-export async function actuatorScreenshot(tab: chrome.tabs.Tab & { id: number; url: string }, sites: string[]): Promise<string> {
+/** 各框架只交最佳定位层级；全局先比较层级，再判断是否唯一。 */
+export function chooseFrame(replies: { frame: FrameDocument; reply: DomReply }[]) {
+  const matched = replies.filter(r => r.reply.rank !== undefined);
+  const rank = Math.min(...matched.map(r => r.reply.rank!));
+  const best = matched.filter(r => r.reply.rank === rank);
+  const candidates = best.flatMap(({ frame, reply }) => (reply.candidates ?? []).map(c => ({ ...c,
+    ...(frame.frameId !== 0 && { frame: redactPageText(frame.url) }) }))).slice(0, 20);
+  return { frame: best.length === 1 && best[0]!.reply.ok ? best[0]!.frame : undefined,
+    ambiguous: best.length > 1 || best.some(r => r.reply.reason === "ambiguous"), candidates };
+}
+/** 文档 id 把定位和执行锁在同一文档；每次调用重新枚举名单内的框架。 */
+export async function invokeActuator(tab: PageTab, command: DomCommand, sites: string[], expiresAt = Date.now() + 15_000): Promise<DomReply> {
+  const { frames, outside } = await frameDocuments(tab, sites);
+  if (!frames.some(f => f.frameId === 0 && f.url === tab.url)) return { ok: false, reason: "navigation", error: "主页面已跳转，请重新读取" };
+  if (command.kind === "step" && command.step.action !== "extract") {
+    const replies = await Promise.all(frames.map(async frame => ({ frame, reply: await callFrame(tab, frame, { kind: "locate", step: command.step }, sites, expiresAt) })));
+    const blocked = replies.find(r => r.reply.login || ["site", "navigation", "timeout"].includes(r.reply.reason ?? ""));
+    if (blocked) return blocked.reply;
+    const found = chooseFrame(replies);
+    if (found.ambiguous) return { ok: false, reason: "ambiguous", error: "对上多个元素，请收窄定位", candidates: found.candidates };
+    if (found.frame) return callFrame(tab, found.frame, command, sites, expiresAt);
+    // 不读取名单外文档，所以这里只能报告框架线索，不能声称里面已经匹配到元素。
+    return outside.length ? { ok: false, reason: "site", error: `名单内未找到元素，页面含名单外的框架：${outside.join("、")}` }
+      : { ok: false, reason: "missing", error: "找不到要操作的元素", candidates: replies.flatMap(r => r.reply.candidates ?? []).slice(0, 20) };
+  }
+  if (command.kind === "read") {
+    const sections = await Promise.all(frames.map(async frame => ({ frame, reply: await callFrame(tab, frame, { ...command, start: 0, limit: 2 }, sites, expiresAt) })));
+    const failure = sections.find(r => !r.reply.ok); if (failure) return failure.reply;
+    let offset = 0; let text = ""; const data: Record<string, unknown[]> = {};
+    for (const { frame, reply } of sections) {
+      const marker = frame.frameId === 0 ? "" : `\n[iframe <${new URL(frame.url).origin}>]\n`;
+      const length = reply.textLength ?? reply.text?.length ?? 0;
+      const start = Math.max(0, command.start - offset);
+      const remaining = command.limit - text.length;
+      if (start < marker.length && remaining > 0) text += marker.slice(start, start + remaining);
+      const bodyStart = Math.max(0, start - marker.length);
+      if (command.limit > text.length && bodyStart < length) {
+        const body = await callFrame(tab, frame, { ...command, start: bodyStart, limit: command.limit - text.length }, sites, expiresAt);
+        if (!body.ok) return body;
+        text += body.text ?? "";
+      }
+      for (const [key, values] of Object.entries(reply.data ?? {})) if (Array.isArray(values)) data[key] = [...(data[key] ?? []), ...values].slice(0, 100);
+      offset += marker.length + length;
+    }
+    const page = paginateBrowserText(text, 0, command.limit);
+    const nextStart = command.start + page.text.length;
+    return { ok: true, text: page.text, ...(nextStart < offset && { nextStart }), ...(command.selectors && { data }) };
+  }
+  const replies = await Promise.all(frames.map(frame => callFrame(tab, frame, command, sites, expiresAt)));
+  const failed = replies.find(r => !r.ok); if (failed) return failed;
+  if (command.kind === "scene") return { ok: true, text: replies.map((r, i) => (frames[i]!.frameId === 0 ? "" : `\n[iframe <${new URL(frames[i]!.url).origin}>]\n`) + (r.text ?? "")).join("").slice(0, 4000) };
+  if (command.kind === "step") {
+    const data: Record<string, unknown[]> = {};
+    for (const reply of replies) for (const [key, values] of Object.entries(reply.data ?? {})) if (Array.isArray(values)) data[key] = [...(data[key] ?? []), ...values].slice(0, 100);
+    return { ok: true, data };
+  }
+  return replies[0]!;
+}
+export async function actuatorScreenshot(tab: PageTab, sites: string[]): Promise<{ screenshot: string; viewport: NonNullable<DomReply["viewport"]> }> {
   const hidden = await invokeActuator(tab, { kind: "capture-hide" }, sites);
-  if (!hidden.ok) throw new Error(hidden.error);
-  try { return await captureVisible(tab.id, tab.windowId, { format: "png" }, tab.url); }
+  if (!hidden.ok || !hidden.viewport) throw new Error(hidden.error ?? "没有返回视口大小");
+  try { return { screenshot: await captureVisible(tab.id, tab.windowId, { format: "png" }, tab.url), viewport: hidden.viewport }; }
   finally { await invokeActuator(tab, { kind: "capture-restore" }, sites).catch(() => undefined); }
 }
 /** 现场查询不走任务检查点或登录接管；失败时如实交空摘要，不沿用上一页的正文。 */
