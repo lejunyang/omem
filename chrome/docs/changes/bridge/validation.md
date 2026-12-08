@@ -1,5 +1,19 @@
 # 验证记录
 
+## 2026-12-09 omem 步骤 Schema 同步（T6）
+
+`skills/omem/references/browser-steps.schema.json` 由 `z.toJSONSchema(browserStepsSchema, { reused: "ref" })` 生成，补齐六种新动作和 point、to、mode、files。保留现有一致性检查，动作与字段规则继续使用 `src/remote/browser-steps.ts`。
+
+```bash
+npx vitest run test/browser-act-steps.test.ts test/browser-bridge-tools.test.ts test/browser-replay-steps.test.ts test/esm.test.ts test/tool-help.test.ts test/role-tools.test.ts test/permissions.test.ts test/pull-complete.test.ts test/config-merge.test.ts --maxWorkers=2
+```
+
+结果：9 个文件、204 项通过，0 失败、0 跳过。工具入口测试使用假扩展领取任务，验证合法参数完整送达及非法参数在派发前被拒绝；没有启动真实 Agent。
+
+`npm run typecheck` 通过，退出码 0。日志与测试结果按 T6 归档。
+
+本项更新生成文件与配套文档，扩展 check 和浏览器 e2e 本轮未重跑；页面执行器的浏览器验收沿用前序记录。本项结果用于步骤协议校验。
+
 ## 2026-12-09 新执行器验收（待合并验证）
 
 新执行器覆盖等待定位、Shadow DOM、名单内 iframe、完整指针事件、坐标、拖拽和页面接收文件。以下用例为验收清单，尚无合并后运行回执。历史章节的通过数字对应各自版本；最终检查与新增 e2e 的命令、提交和结果由编码负责人合并后登记。
