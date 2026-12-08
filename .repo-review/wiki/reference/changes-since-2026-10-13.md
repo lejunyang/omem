@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：坐标能进入 srcdoc 和无 src 的 iframe
+
+空白及 srcdoc 文档按浏览器枚举的父框架链继承站点名单，页面执行仍核对自身实际地址。坐标回包的地址为空或不可解析时，只进入当前父框架下唯一的空白 / srcdoc 文档；多个候选时说明改用元素定位。
+
+从 `chrome/src/background/actuator-page.ts` 的 frameScope / resolvePoint 和 `chrome/src/inject/dom-actuator.ts` 的地址检查读起。名单外父框架的空白后代不注入。
+
 ## 2026-12-09：iframe 重定向后仍能按坐标操作
 
 坐标命中同源 iframe 时，页面侧读取实际文档地址；跨域读取被拒时回退 src。后台按父框架和地址核对文档，零匹配说明文档已变化，多个匹配说明歧义。

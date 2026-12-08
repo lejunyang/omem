@@ -11,7 +11,7 @@ import { candidate, locate, visible } from "./actuator-dom.ts";
 import { pageText, pageView } from "./actuator-view.ts";
 import { createOverlay, highlightElement, type FollowHandle } from "./overlay-kit.ts";
 
-const target = globalThis as typeof globalThis & { __omemActuator?: (command: DomCommand, sites: string[], expectedUrl: string, expiresAt: number) => Promise<DomReply> };
+const target = globalThis as typeof globalThis & { __omemActuator?: (command: DomCommand, sites: string[], expectedUrl: string, expiresAt: number, scopeUrl?: string) => Promise<DomReply> };
 if (!target.__omemActuator) {
   const overlay = createOverlay({ name: "omem-actuator" });
   let mark: FollowHandle | undefined;
@@ -97,12 +97,14 @@ if (!target.__omemActuator) {
     else if (input.action !== "wait_for") return { ok: false, reason: "unsupported", error: "内容脚本不支持这一步" };
     return { ok: true };
   }
-  target.__omemActuator = async (command, sites, expectedUrl, expiresAt) => {
+  target.__omemActuator = async (command, sites, expectedUrl, expiresAt, scopeUrl = expectedUrl) => {
     try {
       if (command.kind === "clear") { mark?.destroy(); overlay.unmount(); return { ok: true }; }
       if (command.kind === "capture-restore") { restoreCapture?.(); restoreCapture = undefined; return { ok: true }; }
       if (Date.now() >= expiresAt) return { ok: false, reason: "timeout", error: "步骤已超时，未执行" };
-      if (!matchesAnyHost(sites, location.href)) return { ok: false, reason: "site", error: "当前页面不在允许助手使用的站点名单里" };
+      // about 文档没有主机；后台从真实父框架链核对范围，当前文档地址仍须与 expectedUrl 相同。
+      const accessUrl = /^about:(blank|srcdoc)(?:[?#]|$)/.test(location.href) ? scopeUrl : location.href;
+      if (!matchesAnyHost(sites, accessUrl)) return { ok: false, reason: "site", error: "当前页面不在允许助手使用的站点名单里" };
       if (location.href !== expectedUrl) return { ok: false, reason: "navigation", error: "页面在操作前已跳转，请重新读取" };
       if (command.kind === "capture-hide") {
         const originals: { el: HTMLElement; value: string; priority: string }[] = [];

@@ -1,8 +1,8 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { chooseFrame, invokeActuator } from "./actuator-page.ts";
 const candidate = { role: "button", name: "确认", text: "确认", css: "#save" };
-const main = { frameId: 0, documentId: "main", url: "https://shop.example.test/" };
-const child = { frameId: 2, documentId: "child", url: "https://frame.example.test/?token=hidden" };
+const main = { frameId: 0, documentId: "main", url: "https://shop.example.test/", scopeUrl: "https://shop.example.test/" };
+const child = { frameId: 2, documentId: "child", url: "https://frame.example.test/?token=hidden", scopeUrl: "https://frame.example.test/" };
 afterEach(() => vi.unstubAllGlobals());
 test("跨框架唯一定位、同层级歧义及低优先级 CSS 回退", () => {
   expect(chooseFrame([{ frame: main, reply: { ok: true, rank: 3, candidates: [candidate] } }, { frame: child, reply: { ok: true, rank: 0, candidates: [candidate] } }]).frame).toBe(child);
