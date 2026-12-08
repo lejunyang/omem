@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：值班持续跟进影子档也告诉本人要定的事；有人找你等它、让它；审批卡兼借账号卡；会后只交列出的事项
+
+- **起因**：一个值班工单群里有人 @ 本人，“值班工单”持续跟进认领了这条消息、首轮快速通道判成“要本人定”，但它在影子档，`deliverFirst` 影子档对所有结论都不发；“有人找你”不看持续跟进（`ruleClaim` 排除 situation），于是由它补发了一张私聊卡。
+- **影子档**（`src/rules/first-look.ts`）：结论是 `owner` 的照常走 `resolveDest`（只给本人：群里只有本人看得到的卡片或私聊），不记影子；`answered` / `escalate` 仍只记影子、不发。
+- **有人找你**（`src/mentions/mentions.ts`）：`toldOwner` 看处理记录，关注或持续跟进的“帮你回复”已经 `replied` / `drafted` 的消息不再分诊（规则只是认领的 `taken` 不算，规则失败后交回照常处理）；`followLooking` 发现持续跟进认领了这条、首轮还在跑时，等待类型 `follow`，最多 5 分钟。
+- **审批卡兼借账号卡**（`command-gate.ts`、`credential-execution.ts ownerLendLine`、`credential-outcome.ts noteOwnerLent / takeOwnerLent`）：成员的写命令自己的登录被拒过、又要本人审批时，这张审批卡开头写“批准就用你的…执行这一次”，选项只有“只这一次”；本人批了，按运行和参数摘要记在内存里（30 分钟、一次），`ownerWriteExecution` 不再发借账号卡。第一次执行前不知道会被拒，那一张审批卡照旧。
+- **会后整理**（`meeting-outcomes.ts`）：`meeting_outcomes` 只收任务里列出的事项（已确认关联的，或候选里的），别的直接报错、不问本人。
+- **测试**：`situation-marks`、`lark-mentions`（已告诉本人的让开、持续跟进在看时等）、`credential-execution`（审批卡写明借出、批了不再另问）、`meeting-outcomes`（没列出的不交）。
+
 ## 2026-12-09：长任务跟进不再被后端会话清理叫醒空转
 
 - **现象**：研究的编码早已停下（一个等本人发版，一个用完预算），跟进仍每 40–80 分钟醒一轮，每轮两三分钟、什么也不做，两天里两个跟进共醒了一百多轮。

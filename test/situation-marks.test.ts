@@ -42,6 +42,15 @@ describe("影子回复和按单记录", () => {
     expect(delivery.to).toBe("none");
     expect(send).not.toHaveBeenCalled();
     expect(all(app.db, "select seq from situation_marks where kind='shadow'")).toHaveLength(2);
+    // What only the owner can decide still reaches him in shadow (only him, never the group), and is no shadow.
+    app.config.lark.ownerOpenId = "ou_owner";
+    const request = vi.fn(async () => ({ code: 0, data: { message_id: "om_eph" } }));
+    setLarkClient({ im: { message: { create: send, reply: send } }, request } as never);
+    const ask = await deliverFirst(app, fast, { source: "situation", userId: "owner", chat: { id: "oc_demo", name: "项目 A", kind: "group" }, messages: [{ id: "om_q", text: "要不要现在清退？", sender: "小王", topicId: null, at: new Date().toISOString() }], brief: "", probes: [], to: "ephemeral", direct: false, situation: { instanceId: i.id, contextId: c.id, name: "项目 A", text: "", event: {} } }, [{ id: "om_q", text: "要不要现在清退？", sender: "小王", topicId: null, at: new Date().toISOString() }], { outcome: "owner", text: "要不要现在清退？", evidence: "查到残留", by: "model" });
+    expect(ask.to).toBe("ephemeral");
+    expect(request).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    expect(all(app.db, "select seq from situation_marks where kind='shadow'")).toHaveLength(2);
     app.db.close();
   });
 

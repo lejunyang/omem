@@ -97,7 +97,7 @@
 
 ### 6. 回复质量：先影子，再草稿，再自动
 
-- **影子**（`knobs.reply: "shadow"`）：照常查、用 `lark_send` 写想回的话，宿主不发，只记 `shadow`。首轮快速通道同样不发；已有草稿改到影子档后不能再发。收尾提示附首批 20 条影子和真人答复；余下用只给本次处理运行的 `read_situation_review` 分页读全（每页最多 50 条，`more/next/message` 游标），再由处理者用 `mark_situation(kind="shadow-verdict", shadow=编号, verdict="correct" | "wrong" | "should-not-answer", evidence=依据)` 逐条判定。
+- **影子**（`knobs.reply: "shadow"`）：照常查、用 `lark_send` 写想回的话，宿主不发，只记 `shadow`。首轮快速通道同样不发群；但结论是“要本人定”的，照常只发给本人（`resolveDest`，不记影子），“有人找你”据此让开；已有草稿改到影子档后不能再发。收尾提示附首批 20 条影子和真人答复；余下用只给本次处理运行的 `read_situation_review` 分页读全（每页最多 50 条，`more/next/message` 游标），再由处理者用 `mark_situation(kind="shadow-verdict", shadow=编号, verdict="correct" | "wrong" | "should-not-answer", evidence=依据)` 逐条判定。
 - **草稿**：影子在某个场景上够准以后，本人把规则改成“先给我看”。
 - **自动**：草稿照发够次数后，沿用现有的升档询问（`promoteAfter`），本人点了才改成直接发。以后可以只对答得准的场景直接发（`autoScenes`）。
 - **回答要求**：处理者说明要求每个档位先查材料、有依据才回；宿主保留引用和判定依据，不替模型认证业务结论。
