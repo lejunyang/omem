@@ -9,6 +9,7 @@ import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, identitiesOf, linkIdentity, resolveIdentity } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 /** Feishu as the fake sees it: each authorization code is one person. */
 const people: Record<string, { open_id: string; union_id: string; name: string; tenant_key?: string; email?: string; enterprise_email?: string }> = {
@@ -52,7 +53,7 @@ describe("logging in", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-auth-"));
   process.env.OMEM_TEST_LARK_SECRET = "test-secret";
   writeFileSync(join(home, "config.json"), JSON.stringify({ webUrl: "http://omem.test", lark: { appId: "cli_test", appSecretEnv: "OMEM_TEST_LARK_SECRET", ownerOpenId: "ou_owner" }, auth: { enabled: true } }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const base = app.baseUrl!;
 

@@ -18,6 +18,7 @@ import { one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 describe("当轮事项", async () => {
   const home = mkdtempSync(join(tmpdir(), "turn-context-"));
@@ -25,7 +26,7 @@ describe("当轮事项", async () => {
   writeFileSync(join(home, "config.json"), JSON.stringify({
     agents: { default: "echo", profiles: [{ id: "echo", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_PROMPT_LOG: prompts } }] },
   }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(async () => { releaseAll(); await server.close(); });
   const ask = (body: Record<string, unknown>) => fetch(app.baseUrl + "/api/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "进展如何？", ...body }) });
 

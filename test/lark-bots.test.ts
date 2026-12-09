@@ -14,6 +14,7 @@ import { botRoster, larkUser, relayMentions, rosterNote, setMainMemberForTests }
 import { rememberPerson, resolveMention } from "../src/channels/lark-people.ts";
 import { getInteraction, postedByOmem, recordInteraction, setLarkBotClient } from "../src/channels/lark-send.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
 
@@ -67,7 +68,7 @@ describe("several Feishu bots, the same abilities, each its own profile", async 
       sessions: { mergeMs: 0 },
     }),
   );
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   saveAgentSpec(app, { name: "code-checker", description: "代码检查员：看改动有没有问题", prompt: "只看代码。" }, "user");
   const mainSent: Sent[] = [];
   const botSent: Sent[] = [];

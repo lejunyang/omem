@@ -9,6 +9,7 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createUser } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { setAttention } from "../src/sources/attention.ts";
 import { chatBrief, organizedChats, sourceIdsIn } from "../src/sources/chat-brief.ts";
 import { archiveEvidenceFor } from "../src/sources/homing.ts";
@@ -27,7 +28,7 @@ describe("downstream runs read the chat's findings and profile", async () => {
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo", FAKE_PROMPT_LOG: prompts } }] },
     sessions: { background: { enabled: false } },
   }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const promptLog = () => existsSync(prompts) ? readFileSync(prompts, "utf8").trim().split("\n").filter(Boolean).map((s) => JSON.parse(s) as string) : [];
 

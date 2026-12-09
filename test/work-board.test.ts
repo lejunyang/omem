@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { all, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, createApiToken } from "../src/core/users.ts";
@@ -22,7 +23,7 @@ describe("协同任务板", async () => {
       profiles: [{ id: "fake", transport: "acp", model: "m1", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")],
         env: { FAKE_MODE: "board", FAKE_TRAE: "1", FAKE_USAGE: "321" } }] },
   }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(async () => { stopWorker(); releaseAll(); await server.close(); });
   function origin(): ToolContext & { runId: string } {
     const thread = createThread(app, { spaceId: "personal", channel: "web" });

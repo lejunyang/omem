@@ -14,7 +14,7 @@ import { one, run } from "../src/core/db.ts";
 import { listNotifications } from "../src/core/notify.ts";
 import { newId } from "../src/core/util.ts";
 import { boot } from "../src/main.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome } from "./helpers.ts";
 
 const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
 
@@ -79,7 +79,7 @@ describe("staying quiet end to end", async () => {
     join(home, "config.json"),
     JSON.stringify({ agents: { default: "fake", profiles: [fake("fake", { FAKE_MODE: "thread" }), fake("quiet", { FAKE_SAY: "没有新变化。", FAKE_QUIET: "查过了，没有新变化" }), fake("unresolvedq", { FAKE_SAY: "已结束。", FAKE_QUIET: "核实问题仍在，没有安排后续", FAKE_QUIET_STATE: "unresolved" }), fake("emptyq", { FAKE_SAY: "没有新变化。", FAKE_QUIET: "查过了，没有新变化", FAKE_EMPTY_STREAM: "1" })] }, sessions: { mergeMs: 0 } }),
   );
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => {
     releaseAll();
     server.close();

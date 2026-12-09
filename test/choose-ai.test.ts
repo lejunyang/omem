@@ -22,7 +22,7 @@ import { getThread } from "../src/agents/threads.ts";
 import { boot } from "../src/main.ts";
 import type { App } from "../src/core/app.ts";
 import type { AgentEvent } from "../src/agents/types.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome } from "./helpers.ts";
 
 afterEach(() => setDecisionFetchForTests(null));
 
@@ -353,7 +353,7 @@ describe("moving on when a backend breaks down", () => {
     const home = mkdtempSync(join(tmpdir(), "omem-down-"));
     const agent = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", ...env } });
     writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "dying", fallback: [{ profile: "spare" }], profiles: [agent("dying", { [failure]: "1" }), agent("spare", {})] } }));
-    const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
       const turn = async (text: string) => {
         const { runId } = await receive(app, { channel: "web", chatId: "down", text, mergeMs: 0 });
@@ -394,7 +394,7 @@ describe("moving on when a backend breaks down", () => {
       capacity: { limits: next === "unavailable" ? [{ profile: next, max: 0 }] : [] },
       profiles: [fakeAgent("primary", { FAKE_DIE: "1" }), hot, cold, fakeAgent("unavailable")],
     } }));
-    const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
       const profile = allProfiles(app.config).find(p => p.id === "hot")!;
       await refreshQuota(app, profile, 0);
@@ -422,7 +422,7 @@ describe("moving on when a backend breaks down", () => {
       { id: "dying", transport: "claude-cli", command: script },
       { id: "spare", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } },
     ] } }));
-    const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
       const { runId } = await receive(app, { channel: "web", chatId: "cli-down", text: "你好", mergeMs: 0 });
       const r = await waitForRun(app, runId!);
@@ -445,7 +445,7 @@ it("本人用 /agent 给当前会话点名时照用，并记录越过的规则",
       policy: { classes: { chat: { deny: ["backend:named"] } } }
     }
   }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   try {
     await receive(app, { channel: "web", chatId: "named", text: "/agent named", mergeMs: 0 });
     const { runId } = await receive(app, { channel: "web", chatId: "named", text: "你好", mergeMs: 0 });

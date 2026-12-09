@@ -17,7 +17,7 @@ import { remember } from "../src/memory/store.ts";
 import { markUsed, memoriesWithRecall, recallPurpose, recallStats, recordRecalls } from "../src/memory/recall-stats.ts";
 import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/search/embeddings.ts";
 import { readProcess, SearchTimeout } from "../src/search/read-process.ts";
-import { fakeEmbedder, testApp } from "./helpers.ts";
+import { fakeEmbedder, testApp, readyHome } from "./helpers.ts";
 
 type TestApp = ReturnType<typeof testApp>;
 const apps: TestApp[] = [];
@@ -170,7 +170,7 @@ describe("recall scope over ACP", () => {
   async function backend(mode: "echo" | "thread") {
     const home = mkdtempSync(join(tmpdir(), "omem-recall-scope-"));
     writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: mode } }] }, sessions: { mergeMs: 0 } }));
-    return boot(home, { port: 0, quiet: true, background: false });
+    return boot(readyHome(home), { port: 0, quiet: true, background: false });
   }
 
   it("adds task memories and records answer lessons and passive hits, but not upkeep", async () => {

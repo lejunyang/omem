@@ -8,6 +8,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 /**
  * The light client (packages/cli, npm @omem-ai/cli): only the remote modules of the app go into its
@@ -43,7 +44,7 @@ describe("@omem-ai/cli", async () => {
 
   const home = mkdtempSync(join(tmpdir(), "omem-cli-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ webUrl: "http://omem.test", auth: { enabled: true } }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   createSpace(app, { id: "proj-a", name: "项目 A" });
   createSpace(app, { id: "proj-b", name: "项目 B" });

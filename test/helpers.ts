@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { App } from "../src/core/app.ts";
@@ -28,8 +28,29 @@ export function openHome(home: string) { return openOn(home, pgMode ? "postgres"
 export function testHome(config: Record<string, unknown> = {}, prefix = "omem-test-") {
   const home = mkdtempSync(join(tmpdir(), prefix));
   writeFileSync(join(home, "config.json"), JSON.stringify(config));
+  return readyHome(home);
+}
+
+/**
+ * A data directory the test made and filled itself (config.json written or not), about to be started with
+ * `boot(home)` or handed to a child process: `boot(readyHome(home), …)`. With OMEM_TEST_DATABASE=postgres
+ * the home gets its database now (reset like testApp()'s; one it already has is kept), on SQLite nothing
+ * changes. Returns the directory.
+ */
+export function readyHome(home: string) {
   if (pgMode) openHome(home).db.close();
   return home;
+}
+
+/**
+ * Replaces config.json of a home testApp() or testHome() made, keeping its `database` section: on
+ * PostgreSQL that names the home's database, and without it the next App.open (boot, a child process)
+ * would start an empty SQLite file instead.
+ */
+export function writeHomeConfig(home: string, config: Record<string, unknown>) {
+  const path = join(home, "config.json");
+  const database = existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>).database : undefined;
+  writeFileSync(path, JSON.stringify(database === undefined ? config : { ...config, database }));
 }
 
 function openOn(home: string, backend: "sqlite" | "postgres") {

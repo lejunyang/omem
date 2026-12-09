@@ -11,6 +11,7 @@ import { getThread } from "../src/agents/threads.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser, updateUser } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 type Echo = { session: string; turn: number; resumed: boolean; cold: boolean };
 
@@ -22,7 +23,7 @@ describe("per-person agent sessions in one conversation", async () => {
     agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_PROMPT_LOG: prompts, FAKE_DELETE_LOG: deleted } }] },
     sessions: { mergeMs: 0, liveMinutes: 5, maxLive: 4, maxTurns: 40, idleHours: 0 },
   }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => {
     releaseAll();
     server.close();

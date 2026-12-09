@@ -18,6 +18,7 @@ import { candidatesNote, itemPlaces } from "../src/items/places.ts";
 import { MENTION_DENY } from "../src/mentions/mentions.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
 
@@ -38,7 +39,7 @@ describe("runs that know about each other and about the owner", async () => {
       sessions: { mergeMs: 0 },
     }),
   );
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => {
     setLarkCliForTests(null);
     releaseAll();

@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process";
-import { writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { Command } from "commander";
@@ -9,7 +8,7 @@ import { all } from "../src/core/db.ts";
 import { ensureDefaultSchedules } from "../src/core/scheduler.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { remember } from "../src/memory/store.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, writeHomeConfig } from "./helpers.ts";
 
 it("passes the object limit and space through the command, including the default 20 and daily cap", async () => {
   const app = testApp();
@@ -40,13 +39,13 @@ it("passes the object limit and space through the command, including the default
 
 it("reports completion only after every requested batch finishes (fake ACP)", async () => {
   const app = testApp();
-  writeFileSync(join(app.home, "config.json"), JSON.stringify({
+  writeHomeConfig(app.home, {
     port: 0,
     agents: { default: "fake", restartHold: { enabled: false }, profiles: [{
       id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_DELAY: "300" },
     }] },
     search: { embeddings: { provider: "none" }, rerank: { enabled: false } },
-  }));
+  });
   for (let i = 0; i < 21; i++) remember(app, { spaceId: "personal", kind: "experience", content: `核对协议第 ${i} 项`, createdBy: "user" });
   const child = execFile(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "asks-backfill", "--limit", "21"], {
     encoding: "utf8", timeout: 45_000, env: { ...process.env, OMEM_URL: "", OMEM_TOKEN: "" },
@@ -81,13 +80,13 @@ it.skipIf(process.platform === "win32").each([21, 41])("one SIGINT cancels %i ob
     });
   });
   const token = "test-cli-token";
-  writeFileSync(join(app.home, "config.json"), JSON.stringify({
+  writeHomeConfig(app.home, {
     port, token,
     agents: { default: "fake", restartHold: { enabled: false }, profiles: [{
       id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_DELAY: "30000" },
     }] },
     search: { embeddings: { provider: "none" }, rerank: { enabled: false } },
-  }));
+  });
   for (let i = 0; i < limit; i++) remember(app, { spaceId: "personal", kind: "experience", content: `核对协议第 ${i} 项`, createdBy: "user" });
   const env = { ...process.env, OMEM_URL: "", OMEM_TOKEN: "" };
   const service = execFile(process.execPath, ["src/cli.ts", "--home", app.home, "serve", "--no-background"], { env, timeout: 60_000 });
@@ -129,13 +128,13 @@ it.skipIf(process.platform === "win32").each([21, 41])("one SIGINT cancels %i ob
 it.skipIf(process.platform === "win32").each([1, 2])("one SIGINT cancels all requested batches with concurrency %i (fake ACP)", async concurrency => {
   // Windows process.kill cannot deliver a catchable SIGINT to this CLI subprocess.
   const app = testApp();
-  writeFileSync(join(app.home, "config.json"), JSON.stringify({
+  writeHomeConfig(app.home, {
     port: 0, concurrency,
     agents: { default: "fake", restartHold: { enabled: false }, profiles: [{
       id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_DELAY: "30000" },
     }] },
     search: { embeddings: { provider: "none" }, rerank: { enabled: false } },
-  }));
+  });
   for (let i = 0; i < 21; i++) remember(app, { spaceId: "personal", kind: "experience", content: `检查协议第 ${i} 项`, createdBy: "user" });
   const child = execFile(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "asks-backfill", "--limit", "21"], {
     encoding: "utf8", timeout: 45_000, env: { ...process.env, OMEM_URL: "", OMEM_TOKEN: "" },

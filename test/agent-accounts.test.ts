@@ -22,6 +22,7 @@ import { all, one as sqlOne, run as sqlRun } from "../src/core/db.ts";
 import { recoverSessionCleanup, sessionCleanup } from "../src/agents/session-cleanup.ts";
 import { createApiToken, createUser, OWNER, personalSpaceId } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 describe("bubblewrap arguments", () => {
   const plan = {
@@ -153,7 +154,7 @@ describe("the catalog", () => {
 describe("accounts of members", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-accounts-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({}));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(async () => {
     setSandboxSupportForTests(undefined);
     stopAccountLogins();

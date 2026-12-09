@@ -9,6 +9,7 @@ import { flushOutbox, listOutbox, placementOf } from "../src/core/mesh-write.ts"
 import { addPeer, invite } from "../src/core/peers.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { importText } from "../src/sources/import.ts";
 
 /**
@@ -20,8 +21,8 @@ describe("a space has one home: writes into its mirror go there", async () => {
   const homeB = mkdtempSync(join(tmpdir(), "omem-laptop-"));
   writeFileSync(join(homeA, "config.json"), JSON.stringify({ node: { id: "server" } }));
   writeFileSync(join(homeB, "config.json"), JSON.stringify({ node: { id: "laptop" } }));
-  const a = await boot(homeA, { port: 0, quiet: true, background: false });
-  const b = await boot(homeB, { port: 0, quiet: true, background: false });
+  const a = await boot(readyHome(homeA), { port: 0, quiet: true, background: false });
+  const b = await boot(readyHome(homeB), { port: 0, quiet: true, background: false });
   afterAll(async () => {
     await b.server.close();
     await a.server.close();
