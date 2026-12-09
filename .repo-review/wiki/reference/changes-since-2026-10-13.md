@@ -12,6 +12,16 @@ updated: 2026-12-10
 - 页面上判断不了的不查：`component-override`（拿不到组件默认值，只在源码检查里查）；和祖先同色的文字按继承处理；渐变、图片背景和整层 `opacity` 不参与对比度。
 - 还没有调用方：页面快照的采集、存检查结果的表和工具在后面的包。测试 `test/uidesign-page-rules.test.ts`。
 
+## 2026-12-10：目录树：知识库文档原地更新，知识库节点变化只清相关空间
+
+- `src/sources/catalog.ts`：知识库文档只改了标题（地址、节点、知识库都没变，最常见的情况）时 `retitlePage` 只改它的节点或副本叶子的标题和排序，放回原父节点（由下面更早的页面先建成目录的节点保留原排序键；新位置与邻居同级相同才整棵重建）。其他改动由 `patchCatalog` 调用 `rebuildHead`，按 `build` 的做法把该文档所在知识库（`wiki:<id>` 或 `wiki:?`）那一支从树里的行重新生成（行按 `rowOrder`、灰显节点按 `wiki_nodes` 顺序逐轮加入，用 `WikiData.kids` 索引），只在依赖其他分支的情况下放弃（“知识库互相挂靠”“同级排序相同”）。返回值里的 `others` 是位置跟着变了的其他材料（第二份副本成为节点本身），逐篇重算目录关注程度。
+- 新增 `catalogWikiChanged(app, touched, {moved, added})`：只丢掉含有被改节点、其上下级或所在知识库的树；`moved` 时整空间重算只针对丢掉树的空间和没有缓存树的空间（`scheduleNodeLevels` 新增 `except`）；新读到的节点和读权限变化（`shift`）只逐篇重算其下材料。`scheduleNodeLevelsLater` 也带 `except`。`catalogRenamed` 不带 `touched` 时行为不变。
+- `src/channels/lark-wiki.ts` `recordWikiNodes`：记录改动的节点、上下级、知识库，交给 `catalogWikiChanged`；带副本的新节点改为只重算这篇副本的目录关注程度，不再丢掉该空间的树。
+- `catalogChanged`：没有空间的材料事件按材料原地更新（以前清掉所有空间的树）；带空间、id 不是材料的事件（设目录关注程度）不再丢树，调用方已在同一棵树上传过关注程度。`setAttention`、`fileWorkRecords` 对每篇改动的材料通知目录树。
+- `scheduleNodeLevels`：材料删除时忘掉上次经过的位置，恢复时重新传关注程度（以前恢复的材料会留着删除前的值）。
+- 测试：`test/catalog-incremental.test.ts` 随机等价测试加入两个知识库、两个域名、/docx/ 副本、位置未读取的页面、跨库节点、节点改名/新增/移动/无权限，每一步对比整棵重建和关注程度；另加五个确定性用例（原地改名、跨分支回退、副本升为节点后的关注程度、灰显节点的轮次顺序、跨库挂靠时最后一篇被删）。`test/node-levels-pass.test.ts` 第二个用例改为断言无关空间的树保持不变。
+- 合成数据（1 万篇材料、2 万个知识库节点）上：整棵重建 130–290 ms；知识库文档改标题 4–5 ms，删除或恢复（重建一支）80–110 ms。
+
 ## 2026-12-10：界面设计的源码检查（`uidesign_lint`）
 
 - 方案 `docs/v2/ui-design.md` 第 12 节的 A5。检查器在 `src/uidesign/check/`，纯函数：`scan.ts` 从 CSS、Less、SCSS、Vue 单文件、JSX / TSX、HTML 里取出样式声明和模板里的原生标签，`values.ts` 读颜色和长度，`source-lint.ts` 按规范出 `Finding[]` 和给 Agent 的紧凑文字版。不加依赖。
@@ -85,7 +95,7 @@ updated: 2026-12-10
 - **目录树增量维护**：材料变化时不再丢掉整个空间的树，`src/sources/catalog.ts` 的 `catalogSourceChanged` 在缓存的树上删掉旧节点、按顺序插入新节点，结果和 `buildCatalog` 整棵重建一样；知识库文档、被别的文档链接、聊天类型变了、同级排序键和标题都相同时才整棵重建。目录定级只给位置变了的那一条重算，`wiki_nodes` 在进程内缓存。绕过 `upsertSource` 改 meta、uri 或删除材料的地方（飞书文档、purge、合并重复、拉取）现在要显式通知目录树。`/api/diag` 的 `eventLoop.catalog` 记重建、补丁和回退次数，卡顿日志里整棵重建叫“目录树：整棵重建”。测试 `test/catalog-incremental.test.ts`。
 - **群聊来新消息只重写尾部切块**：`upsertSource` 对聊天走 `patchChatIndex`（`src/sources/store.ts`），窗口位置和行都没变的切块连同向量、全文索引行原样保留，其余重写，结果与整段重切一致，对不上就退回整段重建。`persistChatMessages` 查材料不再 `select *`，每个材料只读一次文本，追加时不再整段 split，行号先用 `lark_messages` 记的。测试 `test/chat-index.test.ts`。
 - **大群按月留作历史档**（2026-12-10 合入）：活群聊材料到 2000 行以上、来了新月份的消息时，原材料的 id、文本、行号、切块都不动，只把地址改成 `lark:<群>@<最新月份>`（同月已有历史档时加 `~2`），新消息记到一份继承空间、归档判断、关注级别、可见性和查看者的新活材料；启动 5 分钟后分批处理现有大群（`src/channels/lark-chat-roll.ts`，进度在 kv `chat_roll_migration`）。目录里跨月整份留下的显示“起始月 至 最新月”。读群聊的几处跟着改：挂着旧材料的事项同时挂上新材料；判断本人回过没有时，活材料晚于查询时刻才开始就连上一份历史档一起读；机器人补历史时每行标出它所在的材料；从地址取群 id 统一走 `src/channels/chat-uri.ts` 的 `chatOfUri`。测试 `test/chat-roll.test.ts`。
-- **SQLite 检查点交给后台线程**：`src/core/wal-checkpoint.ts` 起一个 worker 线程，用自己的连接每 5 秒做一次 PASSIVE 检查点（WAL 超过 16 MB 时每秒一次，超过 64 MB 时每 10 分钟最多一次 TRUNCATE）。主连接改为 `synchronous = NORMAL`，`wal_autocheckpoint = 10000` 只作兜底，`journal_size_limit = 64 MB`。线程退出后自动重启，连续 5 次退出就只靠兜底。超过 200 ms 的写入和提交在卡顿日志里带 WAL 大小，`/api/health` 多了 `wal` 字段。PostgreSQL 不变。SQL 基线的 `pragma` 加一。测试 `test/wal-checkpoint.test.ts`。
+- **SQLite 检查点交给后台线程**：`src/core/wal-checkpoint.ts` 起一个 worker 线程，用自己的连接每 5 秒做一次 PASSIVE 检查点（WAL 在用超过 16 MB 时每秒一次，文件超过 64 MB 时每 10 分钟最多一次 TRUNCATE）。主连接改为 `synchronous = NORMAL`，`wal_autocheckpoint = 10000` 只作兜底，`journal_size_limit = 64 MB`。线程退出后自动重启，连续 5 次退出就只靠兜底。超过 200 ms 的写入和提交在卡顿日志里带 WAL 的用量（“WAL 已用 x MB、未写回 y MB（n 秒前），文件 z MB”），`/api/health` 多了 `wal` 字段。2026-12-10 补：WAL 文件在两次重置之间保持大小，忙时一直是 64 MB，所以用量改按检查点返回的 `log` / `checkpointed` 帧数乘帧大小（页大小从 WAL 文件头读，`walFrameBytes`）算，`wal` 多了 `usedMb`、`pendingMb`，没写回的超过 256 MB 也提醒；每秒一次的快档也改看在用的量，不再因为文件停在 64 MB 一直每秒跑。PostgreSQL 不变。SQL 基线的 `pragma` 加一。测试 `test/wal-checkpoint.test.ts`。
 - **引用锚补建先让一轮**：`src/sources/cite-backfill.ts` 在第一片之前先让出一次事件循环，启动它的请求先回“running”。
 
 ## 2026-12-09：主进程堆采样（`diag.heapSampling`）

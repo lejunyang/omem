@@ -11,7 +11,11 @@ import { testApp } from "./helpers.ts";
 afterEach(() => { vi.useRealTimers(); });
 
 const ORIGIN = "https://tenant.larkoffice.com";
+/** The same tenant under another host: greyed nodes take their link from the first page of their knowledge base. */
+const ORIGIN_B = "https://tenant.feishu.cn";
 const KB = "kb1";
+/** A knowledge base the owner is not a member of: no name, titled by its top-most page. */
+const KB2 = "kb2";
 
 /** A small deterministic random source (mulberry32), so a failing seed can be run again. */
 function rng(seed: number) {
@@ -38,11 +42,11 @@ function plain(cat: Catalog) {
   };
 }
 
-const wn = (token: string, parent: string | undefined, title: string): WikiNode =>
-  ({ spaceId: KB, nodeToken: token, parentNodeToken: parent, title, objToken: `obj_${token}`, objType: "docx", nodeType: "origin", hasChild: false });
+const wn = (token: string, parent: string | undefined, title: string, space = KB): WikiNode =>
+  ({ spaceId: space, nodeToken: token, parentNodeToken: parent, title, objToken: `obj_${token}`, objType: "docx", nodeType: "origin", hasChild: false });
 
 describe("the cached tree takes source changes in place, exactly as building it again would", () => {
-  for (const seed of [1, 2, 3, 4, 5, 6]) {
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
     it(`random changes, seed ${seed}`, () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date("2026-11-20T10:00:00Z"));
@@ -55,6 +59,10 @@ describe("the cached tree takes source changes in place, exactly as building it 
       recordWikiNodes(app, [wn("w3", "w2", "退款方案"), wn("w2", "w1", "退款"), wn("w1", undefined, "根目录")], { spaceName: "项目 A 知识库" });
       recordWikiNodes(app, [wn("w4", "w2", "退款台账"), wn("w2", "w1", "退款"), wn("w1", undefined, "根目录")]);
       recordWikiNodes(app, [wn("w5", "w1", "周报"), wn("w1", undefined, "根目录")]);
+      // A page whose parent could not be read (w9: its copy, if any, sits under 位置还没读取), and a second
+      // knowledge base nobody named.
+      recordWikiNodes(app, [wn("w8", "w9", "子页")]);
+      recordWikiNodes(app, [wn("v2", "v1", "排期"), wn("v1", undefined, "项目 B 首页", KB2)].map((n) => ({ ...n, spaceId: KB2 })));
       for (const s of spaces) {
         setNodeLevel(app, s, "chat:oc_a", "ignore", "owner", { future: true });
         setNodeLevel(app, s, "dir:src", "reference", "agent", { future: true });
@@ -94,10 +102,15 @@ describe("the cached tree takes source changes in place, exactly as building it 
           upsertSource(app, { spaceId: "proj", kind: "code", uri: r.next() < 0.1 ? "README.md" : path, title: path, text: text() });
         },
         () => upsertSource(app, { spaceId: space(), kind: "doc", uri: `docs/${r.pick(["guide", "api"])}/${r.pick(["a", "b", "c"])}.md`, title: r.pick(["指南", "接口"]), text: text() }),
-        // Feishu docs: in a knowledge base, in drive, linked from another.
+        // Feishu docs: in a knowledge base (folders and pages, pages nobody recorded, under two hosts, a
+        // second copy by its /docx/ link), in drive, linked from another.
         () => {
-          const token = r.pick(["w3", "w4", "w5", "w6"]);
-          upsertSource(app, { spaceId: space(), kind: "doc", uri: `${ORIGIN}/wiki/${token}`, title: r.pick(["退款方案", "台账", "周报"]), text: text(), meta: { via: "lark-cli", url: `${ORIGIN}/wiki/${token}`, wikiNodeToken: token, wikiSpaceId: KB } });
+          const token = r.pick(["w1", "w2", "w3", "w4", "w5", "w6", "w8", "w8", "w9", "w9", "g1", "g2", "v1", "v2", "v3", "x1"]);
+          const host = r.next() < 0.7 ? ORIGIN : ORIGIN_B;
+          const url = r.next() < 0.25 ? `${host}/docx/obj_${token}` : `${host}/wiki/${token}`;
+          // w9 is never recorded: without the knowledge base from its copy it sits under 位置还没读取.
+          const ws = r.next() < (token === "w9" ? 0.2 : 0.7) ? (/^[vx]/.test(token) ? KB2 : KB) : undefined;
+          upsertSource(app, { spaceId: space(), kind: "doc", uri: url, title: r.pick(["退款方案", "台账", "周报", "退款"]), text: text(), meta: { via: "lark-cli", url, wikiNodeToken: token, ...(ws ? { wikiSpaceId: ws } : {}) } });
         },
         () => {
           const d = r.int(4);
@@ -145,11 +158,27 @@ describe("the cached tree takes source changes in place, exactly as building it 
           const keys = [...catalog(app, s).nodes.keys()].sort();
           if (keys.length) setNodeLevel(app, s, r.pick(keys), r.pick(["focus", "reference", "ignore", null] as (Level | null)[]), r.pick(["owner", "agent"] as SetBy[]));
         },
+        // The knowledge bases change under the trees: titles, new pages nobody has a copy of, moves, a
+        // folder that cannot be read, a name learned. Only trees showing what changed are dropped.
         () => recordWikiNodes(app, [wn("w5", "w1", r.pick(["周报", "周报（新）"])), wn("w1", undefined, "根目录")]),
+        () => recordWikiNodes(app, [wn("w2", "w1", r.pick(["退款", "退款（旧）"])), wn("w1", undefined, "根目录")]),
+        // Pages nobody has a copy of, some with equal titles, some recorded before what they hang under.
+        () => {
+          const t = `g${r.int(5)}`;
+          recordWikiNodes(app, [wn(t, r.pick(["w1", "w2", "w4", "w9", "g0", "g1", undefined]), r.pick(["页面", "附录"]))]);
+        },
+        // A node of the second knowledge base under a folder of the first: the trees must not mix them up.
+        () => recordWikiNodes(app, [wn("x1", r.pick(["w2", "w9", "v1"]), "跨库页面", KB2)]),
+        () => recordWikiNodes(app, [wn("w4", r.pick(["w2", "w1"]), "退款台账")]),
+        () => recordWikiNodes(app, [wn("w8", "w9", r.pick(["子页", "子页（新）"]))], r.next() < 0.5 ? { error: "无权限" } : {}),
+        () => {
+          const t = r.pick(["v2", "v3"]);
+          recordWikiNodes(app, [wn(t, r.pick(["v1", "v2"]) === t ? "v1" : r.pick(["v1", "v2"]), r.pick(["排期", "需求"]), KB2), wn("v1", undefined, r.pick(["项目 B 首页", "首页"]), KB2)], { spaceName: r.next() < 0.15 ? r.pick(["项目 B 知识库", "项目 A 知识库"]) : "" });
+        },
       ];
 
       const before = catalogStats();
-      for (let step = 0; step < 140; step++) {
+      for (let step = 0; step < 200; step++) {
         r.pick(ops)();
         vi.advanceTimersByTime(3500);
         for (const s of spaces) {
@@ -218,4 +247,143 @@ describe("source changes that do not need the whole tree", () => {
     expect(all(app.db, "select node_level from sources where id = ?", month)).toEqual([{ node_level: "ignore" }]);
     expect(plain(cat)).toEqual(plain(buildCatalog(app, "proj")));
   });
+});
+
+describe("knowledge-base pages are patched in place where the build order allows", () => {
+  const page = (app: ReturnType<typeof testApp>, token: string, opts: { host?: string; ws?: string; docx?: boolean; title?: string } = {}) => {
+    const url = opts.docx ? `${opts.host ?? ORIGIN}/docx/obj_${token}` : `${opts.host ?? ORIGIN}/wiki/${token}`;
+    return upsertSource(app, { spaceId: "proj", kind: "doc", uri: url, title: opts.title ?? `页面 ${token}`, text: `${opts.title ?? token}${opts.docx ? "（副本）" : ""}`, meta: { via: "lark-cli", url, wikiNodeToken: token, ...(opts.ws ? { wikiSpaceId: opts.ws } : {}) } }).id;
+  };
+  const same = (app: ReturnType<typeof testApp>, what: string) => expect(plain(catalog(app, "proj")), what).toEqual(plain(buildCatalog(app, "proj")));
+  const dropped = () => Object.values(catalogStats().dropped).reduce((a, b) => a + b, 0);
+
+  it("pages come, change and go without building the tree; what depends on another folder builds it", () => {
+    const app = testApp();
+    createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
+    recordWikiNodes(app, [wn("w3", "w2", "退款方案"), wn("w2", "w1", "退款"), wn("w1", undefined, "根目录")], { spaceName: "项目 A 知识库" });
+    recordWikiNodes(app, [wn("w8", "w9", "子页")]);
+    recordWikiNodes(app, [wn("x1", "w2", "跨库页面", KB2)]);
+    catalog(app, "proj");
+    const tree = catalog(app, "proj"), drops = dropped();
+    // A page of the knowledge base, a second copy of it, a new title, gone: all in place.
+    const w3 = page(app, "w3", { title: "方案" });
+    same(app, "first page of the knowledge base");
+    const w1 = page(app, "w1");
+    same(app, "a folder captured");
+    const w3b = page(app, "w3", { docx: true, title: "方案（副本）" });
+    expect(chainOf(catalog(app, "proj"), w3b).at(-2)).toBe("wn:w3");
+    same(app, "a second copy");
+    page(app, "w3", { title: "方案（新）" });
+    same(app, "a new title");
+    deleteSource(app, w1);
+    same(app, "a folder gone, its pages stay");
+    // w9 was never read: its copy sits under 位置还没读取, w8 greyed under it, linked by the knowledge base's first page.
+    const w9 = page(app, "w9");
+    same(app, "位置还没读取");
+    expect(catalog(app, "proj").nodes.get("wn:w8")).toMatchObject({ parent: "wn:w9", uncaptured: true, url: `${ORIGIN}/wiki/w8` });
+    expect(catalog(app, "proj")).toBe(tree);
+    expect(dropped()).toBe(drops);
+    // A page that comes first under another host: greyed w8 elsewhere would take its link from it.
+    page(app, "w2", { host: ORIGIN_B, title: "退款" });
+    same(app, "first page under another host");
+    expect(catalog(app, "proj").nodes.get("wn:w8")?.url).toBe(`${ORIGIN_B}/wiki/w8`);
+    // w8 captured while greyed under 位置还没读取, then gone again: it goes back there.
+    const w8 = page(app, "w8");
+    same(app, "w8 captured");
+    deleteSource(app, w8);
+    same(app, "w8 gone");
+    expect(catalog(app, "proj").nodes.get("wn:w8")).toMatchObject({ parent: "wn:w9", uncaptured: true });
+    // A page of the second knowledge base whose chain runs through the first's folders.
+    const x1 = page(app, "x1", { ws: KB2 });
+    same(app, "a page filed under another knowledge base's folder");
+    page(app, "w3", { title: "方案（再改）" });
+    same(app, "the first knowledge base changes around it");
+    deleteSource(app, x1);
+    same(app, "it goes");
+    deleteSource(app, w3);
+    same(app, "the first copy gone, the second is the page now");
+    deleteSource(app, w9);
+    same(app, "位置还没读取 gone");
+    expect(dropped()).toBeGreaterThan(drops);
+  });
+
+  it("a page's new title renames its node where it is; a folder made by a page below it keeps its place", () => {
+    const app = testApp();
+    createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
+    recordWikiNodes(app, [wn("w3", "w2", "退款方案"), wn("w2", "w1", "退款"), wn("w1", undefined, "根目录")], { spaceName: "项目 A 知识库" });
+    recordWikiNodes(app, [wn("w4", "w1", "周报"), wn("w1", undefined, "根目录")]);
+    recordWikiNodes(app, [wn("w5", "w1", "月报"), wn("w1", undefined, "根目录")]);
+    // w3 under the other host comes first: it makes w2 as a folder, sorted by the node's own title.
+    page(app, "w3", { host: ORIGIN_B });
+    page(app, "w2", { title: "退款汇总" });
+    page(app, "w4", { title: "周报" });
+    page(app, "w5", { title: "月报" });
+    const tree = catalog(app, "proj");
+    expect(tree.nodes.get("wn:w2")).toMatchObject({ title: "退款汇总", sort: "退款" });
+    page(app, "w2", { title: "退款总览" });
+    same(app, "a folder's page renamed");
+    page(app, "w4", { title: "周会" });
+    same(app, "a page renamed");
+    expect(catalog(app, "proj")).toBe(tree);
+    // Renamed to its neighbour's title: which comes first is the order they were made in.
+    page(app, "w4", { title: "月报" });
+    same(app, "renamed to a neighbour's title");
+    expect(catalog(app, "proj")).not.toBe(tree);
+  });
+
+  it("a second copy that becomes the page gets the folder level of where it is now", () => {
+    vi.useFakeTimers();
+    const app = testApp();
+    createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
+    recordWikiNodes(app, [wn("w3", "w1", "退款方案"), wn("w1", undefined, "根目录")], { spaceName: "项目 A 知识库" });
+    const first = page(app, "w3");
+    const copy = page(app, "w3", { docx: true });
+    expect(chainOf(catalog(app, "proj"), copy).at(-1)).toBe(`src:${copy}`);
+    setNodeLevel(app, "proj", `src:${copy}`, "ignore", "owner");
+    expect(all(app.db, "select node_level from sources where id = ?", copy)).toEqual([{ node_level: "ignore" }]);
+    const tree = catalog(app, "proj");
+    deleteSource(app, first);
+    vi.advanceTimersByTime(4000);
+    expect(catalog(app, "proj")).toBe(tree);
+    expect(chainOf(catalog(app, "proj"), copy).at(-1)).toBe("wn:w3");
+    expect(all(app.db, "select node_level from sources where id = ?", copy)).toEqual([{ node_level: null }]);
+  });
+
+  it("greyed pages keep the order the build gives them: round by round, in the order the nodes were read", () => {
+    const app = testApp();
+    createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
+    recordWikiNodes(app, [wn("w1", undefined, "根目录")], { spaceName: "项目 A 知识库" });
+    // a1 and a2 are read before the folder they hang under, z1 and z2 after; all have the same title. However
+    // the nodes are listed (by when they were read, or by token), the a's come before the folder, the z's after.
+    recordWikiNodes(app, [wn("a1", "m1", "附录")]);
+    recordWikiNodes(app, [wn("a2", "m1", "附录")]);
+    recordWikiNodes(app, [wn("m1", "w1", "资料")]);
+    recordWikiNodes(app, [wn("z1", "m1", "附录")]);
+    recordWikiNodes(app, [wn("z2", "m1", "附录")]);
+    page(app, "w1");
+    const order = () => catalog(app, "proj").children.get("wn:m1");
+    // The z's come in the round the folder does, the a's one round later.
+    expect(order()).toEqual(["wn:z1", "wn:z2", "wn:a1", "wn:a2"]);
+    const tree = catalog(app, "proj");
+    page(app, "w1", { title: "根目录（新）" });
+    expect(catalog(app, "proj")).toBe(tree);
+    expect(order()).toEqual(["wn:z1", "wn:z2", "wn:a1", "wn:a2"]);
+    same(app, "after the patch");
+  });
+
+  it("a knowledge base's last page goes while another's page hangs in its folders: the tree is built again", () => {
+    const app = testApp();
+    createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
+    recordWikiNodes(app, [wn("w3", "w2", "退款方案"), wn("w2", "w1", "退款"), wn("w1", undefined, "根目录")], { spaceName: "项目 A 知识库" });
+    recordWikiNodes(app, [wn("x1", "w2", "跨库页面", KB2)]);
+    const w3 = page(app, "w3");
+    page(app, "x1", { ws: KB2 });
+    expect(chainOf(catalog(app, "proj"), w3).slice(0, 3)).toEqual([`wiki:${KB}`, "wn:w1", "wn:w2"]);
+    same(app, "before");
+    const drops = Object.values(catalogStats().dropped).reduce((a, b) => a + b, 0);
+    deleteSource(app, w3);
+    same(app, "the first knowledge base's last page gone");
+    expect(Object.values(catalogStats().dropped).reduce((a, b) => a + b, 0)).toBe(drops + 1);
+  });
+
 });
