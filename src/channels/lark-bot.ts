@@ -12,7 +12,7 @@ import { isMentionRun, mentionOf } from "../mentions/mentions.ts";
 import { chatSpace } from "./lark-personal.ts";
 import { cardImages, notificationCard } from "./item-notification.ts";
 import * as lark from "@larksuiteoapi/node-sdk";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scheduleIngest } from "../agents/jobs.ts";
@@ -1260,6 +1260,27 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     }
   };
 
+  /** A reply under a prototype version's message: its words and images become a comment on that version. */
+  const protoComment = async (msg: { message_id: string; message_type: string; content: string }, m: Inbound, comments: typeof import("../uidesign/comments.ts")) => {
+    const keys = msg.message_type === "image" ? [String((JSON.parse(msg.content || "{}") as { image_key?: string }).image_key ?? "")] : msg.message_type === "post" ? [...resourceKeys(msg.content).required] : [];
+    const images: { data: Uint8Array; name: string }[] = [];
+    for (const key of keys.filter((k) => k.startsWith("img_")).slice(0, 6)) {
+      const dir = await mkdtemp(join(tmpdir(), "omem-lark-"));
+      try {
+        const file = join(dir, `${key}.png`);
+        const res = await client.im.messageResource.get({ path: { message_id: msg.message_id, file_key: key }, params: { type: "image" } });
+        await res.writeFile(file);
+        images.push({ data: await readFile(file), name: `${key}.png` });
+      } catch (e) {
+        console.warn(`[omem] 批注里的飞书图片没取到：${(e as Error).message}`);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+    const c = await comments.larkReplyComment(app, { messageId: m.messageId, parentId: m.parentId, rootId: m.rootId, userId: who(m), senderName: m.senderName, text: m.text, images });
+    if (c) await reactLark(m.messageId, "DONE").catch(() => {});
+  };
+
   /** Everything after the acknowledgement: names, quotes and the turn may take seconds. */
   const processEvent = async (data: any) => {
     const msg = data.message;
@@ -1296,6 +1317,16 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     // Images pasted into a rich-text message (often the same message that asks): kept like a group's own images.
     if (msg.message_type === "post" && m.chatType === "group" && keeps)
       for (const key of resourceKeys(msg.content).required) if (key.startsWith("img_")) saveResource(msg, m, key).catch((e) => console.warn("[omem] 飞书附件保存失败", e));
+    // A reply under a prototype version's message (uidesign/comments.ts) is a comment on that version, not
+    // a question for the assistant; one that @s the bot still asks it.
+    if (m.parentId && !fromApp && !m.mentionsBot && (m.chatType === "p2p" || keeps)) {
+      const comments = await import("../uidesign/comments.ts");
+      if (comments.versionOfLarkMessage(app, m.parentId, m.rootId)) {
+        await protoComment(msg, m, comments).catch((e) => console.warn(`[omem] 原型批注没记下：${(e as Error).message}`));
+        if (m.chatType === "group") captureGroup(m);
+        return;
+      }
+    }
     // Feishu sends an image or file as a message of its own (it cannot carry an @): in a private chat it
     // is part of the conversation; in a group, when its sender asked the bot here moments ago, of that request.
     const attachment = msg.message_type === "image" || msg.message_type === "file";

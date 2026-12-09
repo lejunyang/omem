@@ -418,11 +418,15 @@ export function versionOfLarkMessage(app: App, ...messageIds: (string | undefine
 /**
  * A reply in Feishu under a version's message, recorded as a `lark` comment on that version (no place on
  * the page). `userId`: the omem user the sender is, when they are one and may read the space; anyone
- * else in that chat is recorded by name. `images`: the reply's images, already stored (artifact links).
+ * else in that chat is recorded by name. `images`: the reply's images, kept as artifacts of the prototype's latest run.
  */
-export async function larkReplyComment(app: App, input: { parentId?: string; rootId?: string; userId: string | null; senderName: string; text: string; images?: { data: Uint8Array; name: string }[] }): Promise<UiComment | null> {
+export async function larkReplyComment(app: App, input: { messageId: string; parentId?: string; rootId?: string; userId: string | null; senderName: string; text: string; images?: { data: Uint8Array; name: string }[] }): Promise<UiComment | null> {
   const at = versionOfLarkMessage(app, input.parentId, input.rootId);
   if (!at) return null;
+  // Each bot in the chat hears the same reply: kept once.
+  const seen = `uidesign-lark-reply:${input.messageId}`;
+  if (one(app.db, "select 1 from kv where key = ?", seen)) return null;
+  run(app.db, "insert into kv(key, value) values(?, ?)", seen, now());
   let p: UiProto;
   try {
     p = getProto(app, at.proto);
