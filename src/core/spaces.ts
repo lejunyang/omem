@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { browserSitesSchema } from "../mocks/site-settings.ts";
-import { checkPlayground, checkRepoProto } from "../uidesign/repo-proto.ts";
+import { checkFixPaths, checkPlayground, checkRepoProto } from "../uidesign/repo-proto.ts";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { commitLibrary } from "./git.ts";
@@ -150,6 +150,18 @@ export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "na
       throw new HttpError(400, `原型工作区设置有误：${(e as Error).message}`);
     }
     patch = { ...patch, settings: { ...patch.settings, uidesign: { ...(patch.settings!.uidesign as object), playground: clean } } };
+  }
+  // Where a style-only delegation may change files (uidesign/fix.ts), checked when it changes.
+  const fixPaths = (v: unknown) => (v as { fixPaths?: unknown } | undefined)?.fixPaths;
+  const nextFix = patch.settings ? fixPaths(patch.settings.uidesign) : undefined;
+  if (nextFix !== undefined && nextFix !== null && JSON.stringify(nextFix) !== JSON.stringify(fixPaths(s.settings.uidesign))) {
+    let clean;
+    try {
+      clean = checkFixPaths(nextFix);
+    } catch (e) {
+      throw new HttpError(400, `只改样式的路径有误：${(e as Error).message}`);
+    }
+    patch = { ...patch, settings: { ...patch.settings, uidesign: { ...(patch.settings!.uidesign as object), fixPaths: clean } } };
   }
   const previewMock = (v: unknown) => (v as { previewMock?: unknown } | undefined)?.previewMock;
   const nextMock = previewMock(patch.settings?.uidesign);
