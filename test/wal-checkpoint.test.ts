@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { exec, openDb, run, sqliteExec, sqliteFilePath, sqliteFunction, sqliteOne, walFileBytes, type Db } from "../src/core/db.ts";
+import { exec, openDb, openSqliteFile, run, sqliteExec, sqliteFilePath, sqliteFunction, sqliteOne, walFileBytes, walFrameBytes, type Db } from "../src/core/db.ts";
 import { healthReport } from "../src/core/health.ts";
 import { sqliteCheckpoint } from "../src/core/sqlite-file.ts";
 import { loopStats, resetLoopStats, startLoopMonitor, stopLoopMonitor } from "../src/core/loop-monitor.ts";
@@ -147,6 +147,8 @@ it("health reports the WAL and the checkpointer, and warns when it has not check
   expect(report.walBytes).toBeGreaterThanOrEqual(0);
   expect(report.checkpointer).toMatchObject({ running: true, fallback: false });
   expect(report.checkpointer!.last).toMatchObject({ busy: 0 });
+  expect(report).toMatchObject({ pendingMb: 0 });
+  expect(report.usedMb).toBeGreaterThanOrEqual(0);
   expect(report.warn).toBeNull();
   const later = Date.parse(walCheckpointStatus(a)!.lastOkAt!) + 6 * 60_000;
   expect(walHealth(a, later)!.warn).toContain("分钟没有成功");
@@ -163,6 +165,46 @@ it("a slow write names the WAL size in the stall line", async () => {
   await sleep(250);
   const stall = loopStats().stalls[0];
   expect(stall.spans[0].name).toContain("insert into slow_rows");
-  expect(stall.spans[0].detail).toMatch(/^WAL [\d.]+ MB/);
-  expect(warn.mock.calls.some((c) => String(c[0]).includes("事件循环卡了") && /WAL [\d.]+ MB/.test(String(c[0])))).toBe(true);
+  expect(stall.spans[0].detail).toMatch(/^WAL 文件 [\d.]+ MB/);
+  expect(warn.mock.calls.some((c) => String(c[0]).includes("事件循环卡了") && /WAL 文件 [\d.]+ MB/.test(String(c[0])))).toBe(true);
+});
+
+it("reports how much of the WAL is in use and not yet written back, not just the file's size", async () => {
+  const a = app();
+  const path = sqliteFilePath(a.db)!;
+  writeRounds(a.db, 20);
+  const frame = walFrameBytes(path)!;
+  expect(frame).toBe(sqliteOne<{ page_size: number }>(a.db, "pragma page_size")!.page_size + 24);
+  // A reader holding a snapshot keeps what was written after it from being copied back.
+  const reader = openSqliteFile(path);
+  dbs.push(reader);
+  sqliteExec(reader, "begin");
+  sqliteOne(reader, "select count(*) n from filler");
+  writeRounds(a.db, 20);
+  startWalCheckpoints(a, { intervalMs: 50 });
+  await until(() => !!walCheckpointStatus(a)?.last);
+  let last = walCheckpointStatus(a)!.last!;
+  expect(last.usedBytes).toBe(last.log * frame);
+  expect(last.pendingBytes).toBe((last.log - last.checkpointed) * frame);
+  expect(last.pendingBytes).toBeGreaterThan(500_000);
+  expect(walHealth(a)!.pendingMb).toBeGreaterThan(0.4);
+  sqliteExec(reader, "commit");
+  await until(() => walCheckpointStatus(a)!.last!.pendingBytes === 0);
+  last = walCheckpointStatus(a)!.last!;
+  expect(last.usedBytes).toBeGreaterThan(0);
+  expect(walHealth(a)).toMatchObject({ pendingMb: 0, warn: null });
+  // The file keeps its size; the next writes start the WAL over: in use drops, the file does not.
+  const file = walFileBytes(path);
+  run(a.db, "insert into filler(body) values(?)", new Uint8Array(10));
+  await until(() => walCheckpointStatus(a)!.last!.usedBytes < 100_000);
+  expect(walFileBytes(path)).toBe(file);
+  // A slow write's stall line says the same.
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  sqliteFunction(a.db, "slow_value", {}, () => { busy(400); return 1; });
+  startLoopMonitor({ thresholdMs: 150 });
+  await sleep(250);
+  run(a.db, "insert into filler(body) values(slow_value())");
+  await sleep(250);
+  expect(loopStats().stalls[0].spans[0].detail).toMatch(/^WAL 已用 [\d.]+ MB、未写回 [\d.]+ MB（\d+ 秒前），文件 [\d.]+ MB$/);
+  warn.mockRestore();
 });
