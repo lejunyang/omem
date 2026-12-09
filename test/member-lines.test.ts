@@ -17,6 +17,7 @@ import { lineRoutine } from "../src/items/member-routine.ts";
 import { getItem, upsertItem } from "../src/items/store.ts";
 import { queueWrapUp } from "../src/items/lifecycle.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 /**
  * A member's and an observer's work page (docs/v2/multi-user.md “成员的线”): the lines they may read, whole
@@ -26,7 +27,7 @@ import { boot } from "../src/main.ts";
 describe("members' work lines", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-member-lines-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({}));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(async () => {
     setSandboxSupportForTests(undefined);
     await server.close();

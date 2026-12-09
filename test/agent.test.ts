@@ -7,6 +7,7 @@ import { runEvents, waitForRun } from "../src/agents/runs.ts";
 import { listMemories } from "../src/memory/store.ts";
 import { importText } from "../src/sources/import.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 describe("agent loop over ACP + MCP bridge", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-agent-"));
@@ -14,7 +15,7 @@ describe("agent loop over ACP + MCP bridge", async () => {
     join(home, "config.json"),
     JSON.stringify({ agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")] }] } }),
   );
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
 
   it("answers with tools, records events and writes a memory through the bridge", async () => {

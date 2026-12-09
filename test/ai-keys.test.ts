@@ -9,7 +9,7 @@ import { allProfiles, configSchema, keyedModelEnv, keyedProfiles, providerFormat
 import { backendAvailable } from "../src/agents/availability.ts";
 import { backendHosts } from "../src/agents/egress-policy.ts";
 import { cachedProbe, probeProfile, saveProbe } from "../src/agents/probe.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome } from "./helpers.ts";
 
 const servers: { close(): Promise<unknown> }[] = [];
 afterAll(async () => {
@@ -288,7 +288,7 @@ describe("API-key providers", () => {
 
   it("keeps keys out of config and settings, and drops a removed provider's key", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-keys-"));
-    const b = await boot(home, { port: 0, quiet: true, background: false });
+    const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     servers.push(b.server);
     const api = (path: string, method = "GET", body?: unknown) =>
       fetch(`${b.app.baseUrl}${path}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined }).then(async (r) => ({ status: r.status, body: await r.json() }));

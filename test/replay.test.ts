@@ -20,7 +20,7 @@ import { all, one, run } from "../src/core/db.ts";
 import { remember, retract, supersede } from "../src/memory/store.ts";
 import { setAttention } from "../src/sources/attention.ts";
 import { upsertSource } from "../src/sources/store.ts";
-import { fakeEmbedder, testApp as makeTestApp } from "./helpers.ts";
+import { fakeEmbedder, readyHome, testApp as makeTestApp } from "./helpers.ts";
 
 // These tests exercise file writes and adoption without creating library Git history.
 vi.mock("../src/core/git.ts", async (original) => ({ ...await original<typeof import("../src/core/git.ts")>(), ensureLibraryRepo: () => {}, commitLibrary: () => null }));
@@ -362,7 +362,7 @@ describe("replay end to end over ACP: both arms read only, the judge in both ord
   const { boot } = await import("../src/main.ts");
   const { ask } = await import("../src/agents/jobs.ts");
   const { importText } = await import("../src/sources/import.ts");
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   cleanupApps.push(app);
   afterAll(async () => { await server.close(); });
 
@@ -433,7 +433,7 @@ describe("K1 end to end over ACP", async () => {
     ],
   } }));
   const { boot } = await import("../src/main.ts");
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   cleanupApps.push(app);
   afterAll(async () => { await server.close(); });
 

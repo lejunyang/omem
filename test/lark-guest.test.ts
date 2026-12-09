@@ -16,6 +16,7 @@ import { dispatchRuleEvent } from "../src/rules/engine.ts";
 import { claimedByRule, listFirings, markAddressed, saveRule } from "../src/rules/store.ts";
 import type { RuleEvent } from "../src/rules/types.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts";
 import { setDoubaoVerifyDelaysForTests } from "../src/channels/doubao-send.ts";
 import { saveLarkSecret } from "../src/channels/lark-setup.ts";
@@ -40,7 +41,7 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
       sessions: { mergeMs: 0 },
     }),
   );
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   createSpace(app, { id: "team", name: "项目 A", kind: "project" });
   afterAll(() => {
     releaseAll();

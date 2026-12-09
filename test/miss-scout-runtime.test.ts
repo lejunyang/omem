@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome, writeHomeConfig } from "./helpers.ts";
 import type { App } from "../src/core/app.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
@@ -88,7 +88,7 @@ describe("miss-scout runtime", () => {
     await expect(scheduleMissScout(app, { limit: 5 })).rejects.toThrow("并行上限设成了 0");
     expect(all(app.db, "select id from distill_leads")).toEqual([]);
     expect(all(app.db, "select id from runs where kind='miss-scout'")).toEqual([]);
-    writeFileSync(join(app.home, "config.json"), JSON.stringify({ agents: app.config.agents }));
+    writeHomeConfig(app.home, { agents: app.config.agents });
     let stderr = "";
     try {
       execFileSync(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "miss-scout", "--limit", "5"], { encoding: "utf8", stdio: "pipe" });
@@ -180,7 +180,7 @@ describe("miss-scout runtime", () => {
       { name: "read_page", arguments: { space: "team", page: "renewal" }, expectText: "服务续期前先确认服务范围" },
       { name: "settle_leads", arguments: { leads: [{ id: lead, outcome: "covered", note: "项目 A 空间的 renewal 已有续期条件" }] } },
     ];
-    writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "fake", profiles: [fake({ FAKE_SEARCH_STEPS: JSON.stringify(steps) })] } }));
+    writeHomeConfig(home, { agents: { default: "fake", profiles: [fake({ FAKE_SEARCH_STEPS: JSON.stringify(steps) })] } });
     const app = testApp(home);
     const server = await startServer(app, { port: 0, quiet: true });
     try {
@@ -201,9 +201,9 @@ describe("miss-scout runtime", () => {
       JSON.stringify(restriction === "scope" ? ["shared"] : ["shared", "team"]), lead);
     if (restriction === "access") run(seedApp.db, "delete from space_members where space_id='team' and user_id='member'");
     seedApp.db.close();
-    writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "fake", profiles: [fake({
+    writeHomeConfig(home, { agents: { default: "fake", profiles: [fake({
       FAKE_SEARCH_STEPS: JSON.stringify([{ name: "search", arguments: { query: "服务续期条件", space: "team" } }]),
-    })] } }));
+    })] } });
     const app = testApp(home);
     const server = await startServer(app, { port: 0, quiet: true });
     try {
@@ -295,8 +295,8 @@ describe("miss-scout runtime", () => {
       { name: "nominate_distill", arguments: { leads: [leads[1]], kind: "knowledge", conclusion: "服务续期应先确认适用条件", detail: "服务续期前核对范围。问法：服务续期怎么处理？", refs: [`mem:${mem.id}`] } },
     ];
     const promptLog = join(home, "prompts.jsonl");
-    writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "fake", profiles: [fake({ FAKE_SEARCH_STEPS: JSON.stringify(steps), FAKE_PROMPT_LOG: promptLog })] } }));
-    const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+    writeHomeConfig(home, { agents: { default: "fake", profiles: [fake({ FAKE_SEARCH_STEPS: JSON.stringify(steps), FAKE_PROMPT_LOG: promptLog })] } });
+    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
       const [job] = await scheduleMissScout(app, { limit: 5 });
       const done = await waitForRun(app, job.id);

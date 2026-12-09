@@ -13,6 +13,7 @@ import { fedSearch, serviceAccount, setShares } from "../src/core/federation.ts"
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { importText } from "../src/sources/import.ts";
 import { getSource, upsertSource } from "../src/sources/store.ts";
 
@@ -20,7 +21,7 @@ import { getSource, upsertSource } from "../src/sources/store.ts";
 describe("who may see a source", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-vis-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ lark: { appId: "cli_test" } }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   const asked: string[] = [];
   setAuthFetchForTests((async (url: string | URL | Request, init?: RequestInit) => {
     const auth = new Headers(init?.headers).get("authorization") ?? "";

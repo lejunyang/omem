@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { addPeer, invite, openPeerUi, pluginPageFile } from "../src/core/peers.ts";
 import { PLUGIN_STREAM, tunneled } from "../src/core/peer-tunnel.ts";
 
@@ -20,7 +21,7 @@ afterAll(async () => {
 async function node(id: string, prepare?: (home: string) => void) {
   const home = mkdtempSync(join(tmpdir(), `omem-peerpage-${id}-`));
   prepare?.(home);
-  const b = await boot(home, { port: 0, quiet: true, background: false });
+  const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   b.app.config.node = { id };
   b.app.config.token = `owner-${id}`;
   closers.push(() => b.server.close());

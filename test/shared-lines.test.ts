@@ -25,7 +25,7 @@ import { getItem, upsertItem } from "../src/items/store.ts";
 import { buildToday } from "../src/items/today.ts";
 import { boot } from "../src/main.ts";
 import { upsertSource } from "../src/sources/store.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome } from "./helpers.ts";
 
 /**
  * 团队协作第 3b 期 (docs/v2/team-work.md 第 5 节): a line several people follow in a shared space, its
@@ -183,7 +183,7 @@ describe("the line page's people (work-http.ts)", () => {
   it("adds, edits, leaves and hands over through the page, each by who may", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-shared-lines-"));
     writeFileSync(join(home, "config.json"), JSON.stringify({}));
-    const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
       createSpace(app, { id: "proj", name: "项目 A" });
       const at = new Date().toISOString();
