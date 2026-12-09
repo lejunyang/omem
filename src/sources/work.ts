@@ -4,6 +4,7 @@ import { all, one, run, tx } from "../core/db.ts";
 import { getSpace } from "../core/spaces.ts";
 import { vectorIndex } from "../search/vectors.ts";
 import { HttpError, json, now } from "../core/util.ts";
+import { catalogSourceChanged } from "./catalog.ts";
 import { deleteSource, getSource, purgeSource, sourceText, upsertSource } from "./store.ts";
 import { checkDefinitionWrite, isCatalogPath, isDefinitionPath } from "../data/definitions.ts";
 
@@ -258,6 +259,7 @@ export function fileWorkRecords(app: App, opts: { apply?: boolean; at?: number }
       run(app.db, "insert into work_record_changes(source_id, at, before, after) values(?,?,?,?)", p.id, stamp, JSON.stringify(p.before), JSON.stringify(p.after));
     }
   });
+  for (const p of plan) catalogSourceChanged(app, p.id);
   if (plan.length) app.emit({ type: "changed", entity: "source", id: plan[0].id });
   return { ...out, changed: plan.length };
 }

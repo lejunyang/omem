@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：目录树：知识库文档原地更新，知识库节点变化只清相关空间
+
+- `src/sources/catalog.ts`：知识库文档只改了标题（地址、节点、知识库都没变，最常见的情况）时 `retitlePage` 只改它的节点或副本叶子的标题和排序，放回原父节点（由下面更早的页面先建成目录的节点保留原排序键；新位置与邻居同级相同才整棵重建）。其他改动由 `patchCatalog` 调用 `rebuildHead`，按 `build` 的做法把该文档所在知识库（`wiki:<id>` 或 `wiki:?`）那一支从树里的行重新生成（行按 `rowOrder`、灰显节点按 `wiki_nodes` 顺序逐轮加入，用 `WikiData.kids` 索引），只在依赖其他分支的情况下放弃（“知识库互相挂靠”“同级排序相同”）。返回值里的 `others` 是位置跟着变了的其他材料（第二份副本成为节点本身），逐篇重算目录关注程度。
+- 新增 `catalogWikiChanged(app, touched, {moved, added})`：只丢掉含有被改节点、其上下级或所在知识库的树；`moved` 时整空间重算只针对丢掉树的空间和没有缓存树的空间（`scheduleNodeLevels` 新增 `except`）；新读到的节点和读权限变化（`shift`）只逐篇重算其下材料。`scheduleNodeLevelsLater` 也带 `except`。`catalogRenamed` 不带 `touched` 时行为不变。
+- `src/channels/lark-wiki.ts` `recordWikiNodes`：记录改动的节点、上下级、知识库，交给 `catalogWikiChanged`；带副本的新节点改为只重算这篇副本的目录关注程度，不再丢掉该空间的树。
+- `catalogChanged`：没有空间的材料事件按材料原地更新（以前清掉所有空间的树）；带空间、id 不是材料的事件（设目录关注程度）不再丢树，调用方已在同一棵树上传过关注程度。`setAttention`、`fileWorkRecords` 对每篇改动的材料通知目录树。
+- `scheduleNodeLevels`：材料删除时忘掉上次经过的位置，恢复时重新传关注程度（以前恢复的材料会留着删除前的值）。
+- 测试：`test/catalog-incremental.test.ts` 随机等价测试加入两个知识库、两个域名、/docx/ 副本、位置未读取的页面、跨库节点、节点改名/新增/移动/无权限，每一步对比整棵重建和关注程度；另加五个确定性用例（原地改名、跨分支回退、副本升为节点后的关注程度、灰显节点的轮次顺序、跨库挂靠时最后一篇被删）。`test/node-levels-pass.test.ts` 第二个用例改为断言无关空间的树保持不变。
+- 合成数据（1 万篇材料、2 万个知识库节点）上：整棵重建 130–290 ms；知识库文档改标题 4–5 ms，删除或恢复（重建一支）80–110 ms。
+
 ## 2026-12-10：界面设计的源码检查（`uidesign_lint`）
 
 - 方案 `docs/v2/ui-design.md` 第 12 节的 A5。检查器在 `src/uidesign/check/`，纯函数：`scan.ts` 从 CSS、Less、SCSS、Vue 单文件、JSX / TSX、HTML 里取出样式声明和模板里的原生标签，`values.ts` 读颜色和长度，`source-lint.ts` 按规范出 `Finding[]` 和给 Agent 的紧凑文字版。不加依赖。
