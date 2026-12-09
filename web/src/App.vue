@@ -31,6 +31,8 @@ watch(() => state.space, () => {
   if (["ask", "sources", "runs"].includes(section) && route.path !== "/sources/kb") void router.replace(`/${section}`);
   // An open delegation (编码 → 交办) leaves with the space too; 方案 has its own space filter.
   else if (route.matched.at(-1)?.path === "/code/:id?" && route.params.id) void router.replace("/code");
+  // 设计: the lists follow the space; what was open belonged to the old one (the spec opened is the new space's).
+  else if (section === "uidesign" && route.params.id) void router.replace(`/uidesign/${route.path.split("/")[2] ?? "specs"}`);
 });
 const menu = ref(false);
 const loadError = ref("");
@@ -53,6 +55,8 @@ const nav = ref<NavEntry[]>([
   { to: "/board", label: "流程", icon: "branch", space: "flows.view" },
   // 交办, 方案 and 需求 (components/CodeTabs.vue): for whoever may read any of them.
   { to: "/code", label: "编码", icon: "code", spaces: ["code.work.view", "designs.view", "requirements.view"], own: true },
+  // 设计 (views/UiDesign*.vue): specs, briefs, prototypes and checks in the spaces the person may read; the server filters.
+  { to: "/uidesign", label: "设计", icon: "compass", member: true },
   { to: "/memory", label: "记忆", icon: "brain", space: "memories.view" },
   { to: "/sources", label: "材料", icon: "file", space: "sources.view" },
   { to: "/learn", label: "学习", icon: "cap" },
