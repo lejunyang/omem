@@ -6476,13 +6476,20 @@ def({
 });
 def({
   name: "uidesign_proto_continue",
-  description: "对一个原型提新的修改要求（“把按钮挪到右边”“加一个空态”）：交给同一个处理者的同一个会话，工作区和开发服务不关，改完交新一版。处理者还在做上一个要求时会被拒，等它交了再提。",
+  description: "对一个原型提新的修改要求（“把按钮挪到右边”“加一个空态”）：交给同一个处理者的同一个会话，工作区和开发服务不关，改完交新一版。comments=true 是“按批注改”：把现在待改的批注作为一批交给处理者（request 可以补一句），这批标成“在改”，交新一版时改了的记在那一版上、没改的退回待改。处理者还在做上一个要求时会被拒，等它交了再提。",
   write: true,
   schema: z.object({
     proto: z.string().min(1).max(80).describe("原型 id（udp…）"),
-    request: z.string().trim().min(1).max(6000).describe("要改什么，写清哪个页面、哪个状态"),
+    request: z.string().trim().max(6000).optional().describe("要改什么，写清哪个页面、哪个状态；comments=true 时是给这批批注的补充，可不写"),
+    comments: z.boolean().optional().describe("按批注改：把待改的批注作为一批交给处理者"),
   }),
   handler: async (ctx, a) => {
+    if (a.comments) {
+      const { handOffComments } = await import("../uidesign/comments.ts");
+      const r = handOffComments(ctx.app, ctx.userId ?? OWNER, a.proto, a.request);
+      return `已把 ${r.comments.length} 条批注（${r.comments.map((c) => `#${c.seq}`).join("、")}）作为一批交给原型「${r.proto.title}」的处理者（运行 ${r.runId}），改完会交第 ${r.proto.version + 1} 版，版本消息里会列出改了哪些、没改哪些。`;
+    }
+    if (!a.request) throw new HttpError(400, "写清要改什么（request），或者用 comments=true 按批注改");
     const { continueProto } = await import("../uidesign/protos.ts");
     const { proto, runId } = continueProto(ctx.app, ctx.userId ?? OWNER, a.proto, a.request);
     return `已交给原型「${proto.title}」的处理者（运行 ${runId}），改完会交第 ${proto.version + 1} 版。`;
@@ -6512,12 +6519,27 @@ def({
 });
 def({
   name: "uidesign_proto_comments",
-  description: "读一个原型某一版上的批注（预览页、浏览器扩展、飞书回复、Figma 评论）。不给 version 时读最新一版。",
-  schema: z.object({ proto: z.string().min(1).max(80), version: z.number().int().min(1).optional() }),
+  description: "读一个原型的批注（预览页上点元素提的、浏览器扩展“提给原型”的、飞书里回复版本消息的、omem 网页提的）：编号、状态、谁提的、场景、选择器和元素的文字、正文、图片、处理者的回话。给 version 时只列那一版的（最新一版还带着之前没改完的），status 只列一种状态。原型处理者在自己那一轮里用 update 逐条交代：done（改好了，note 写一句怎么改的，交下一版时记在那一版上）或 ask（拿不准或不打算改，note 写问题或理由，留给提的人看）。",
+  schema: z.object({
+    proto: z.string().min(1).max(80).describe("原型 id（udp…）"),
+    version: z.number().int().min(1).optional(),
+    status: z.enum(["open", "doing", "done", "dropped"]).optional().describe("只列这种状态：open 待改、doing 这一批在改、done 改好了、dropped 关掉了"),
+    update: z.array(z.object({
+      comment: z.number().int().min(1).describe("批注的编号"),
+      status: z.enum(["done", "ask"]),
+      note: z.string().trim().min(1).max(1000).describe("done：一句怎么改的；ask：问提的人的话，或不改的理由"),
+    })).min(1).max(100).optional().describe("只给原型处理者：逐条交代这一批批注"),
+  }),
   handler: async (ctx, a) => {
-    const { readProto } = await import("../uidesign/protos.ts");
-    const p = readProto(ctx.app, ctx.userId ?? OWNER, a.proto);
-    return `原型「${p.title}」第 ${a.version ?? p.version} 版：还没有批注功能（批注之后接上）。现在的修改要求由发起人在对话里提，经 uidesign_proto_continue 交给处理者。`;
+    const comments = await import("../uidesign/comments.ts");
+    if (a.update) {
+      if (ctx.shadow) throw new HttpError(403, "对比运行不改批注");
+      if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只有原型处理者在原型的运行里能交代批注");
+      const lines = comments.prototyperUpdate(ctx.app, ctx.runId, a.proto, a.update);
+      addRunEvent(ctx.app, ctx.runId, "tool-write", { name: "uidesign_proto_comments", args: { update: a.update.map((u) => ({ comment: u.comment, status: u.status })) }, result: `${a.update.length} 条` });
+      return lines.join("\n");
+    }
+    return comments.commentsText(ctx.app, ctx.userId ?? OWNER, a.proto, { version: a.version, status: a.status });
   },
 });
 def({

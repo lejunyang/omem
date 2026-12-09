@@ -1,0 +1,472 @@
+/**
+ * Comments on a prototype (docs/v2/ui-design.md §7): people say what to change right on the page. Four
+ * ways in land in one table (`uidesign_comments`): the preview page's own overlay (comments-preview.ts,
+ * a logged-in person or a key link's holder), the browser extension's “提给原型” (with the element's
+ * computed styles), a reply under the version's message in Feishu (text and images, no place on the
+ * page), and the web (`/api/uidesign/protos/:id/comments`, no place either).
+ *
+ * The comments that are still open go to the prototyper as one batch (`handOffComments`, “按批注改”):
+ * the same session as any later request (protos.ts continueProto), the batch marked `doing`. The
+ * prototyper marks each one done with a word on how, or asks the person who wrote it
+ * (`uidesign_proto_comments` with `update`); when it hands the next version in, what it marked done is
+ * recorded at that version and what it left goes back to `open` (`settleCommentBatch`), and the
+ * version's message says which.
+ *
+ * Who may: anyone who may read the prototype's space, and a key link's holder on the preview page, read
+ * and add. Changing a comment's status (closing it) is for whoever wrote it, whoever started the
+ * prototype, or the owner; a key link's holder may only rewrite what they wrote.
+ */
+import type { App } from "../core/app.ts";
+import { all, one, run } from "../core/db.ts";
+import { getSpace } from "../core/spaces.ts";
+import { accessibleSpaces, OWNER, userName } from "../core/users.ts";
+import { HttpError, newId, now, truncate } from "../core/util.ts";
+import { repoProtoOf, sceneAddress } from "./repo-proto.ts";
+import { continueProto, getProto, protoOfRun, protoVersions, type UiProto } from "./protos.ts";
+
+export type CommentStatus = "open" | "doing" | "done" | "dropped";
+export type CommentSource = "preview" | "extension" | "lark" | "web";
+export const COMMENT_STATUSES: CommentStatus[] = ["open", "doing", "done", "dropped"];
+
+/** Where on the page: the element's text (its start), its box in page coordinates, the viewport, the page's path. */
+export type CommentAnchor = {
+  text?: string;
+  rect?: { x: number; y: number; w: number; h: number };
+  viewport?: { w: number; h: number };
+  /** The page's path under the preview's base, query included. */
+  path?: string;
+};
+export type CommentImage = { url: string; title?: string };
+
+export type UiComment = {
+  id: string;
+  protoId: string;
+  seq: number;
+  version: number;
+  scene: string | null;
+  selector: string | null;
+  anchor: CommentAnchor | null;
+  shotId: string | null;
+  body: string;
+  images: CommentImage[];
+  author: { userId: string | null; keyId: string | null; name: string };
+  source: CommentSource;
+  status: CommentStatus;
+  batchRun: string | null;
+  fixedIn: number | null;
+  reply: string | null;
+  replyAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type Row = {
+  id: string; proto_id: string; space_id: string; seq: number; version: number; scene: string | null; selector: string | null; anchor: string | null; shot_id: string | null;
+  body: string; images: string; author_user: string | null; author_key: string | null; author_name: string; source: CommentSource; status: CommentStatus;
+  batch_run: string | null; fixed_in: number | null; reply: string | null; reply_at: string | null; created_at: string; updated_at: string;
+};
+const toComment = (r: Row): UiComment => ({
+  id: r.id, protoId: r.proto_id, seq: r.seq, version: r.version, scene: r.scene, selector: r.selector, anchor: r.anchor ? (JSON.parse(r.anchor) as CommentAnchor) : null,
+  shotId: r.shot_id, body: r.body, images: JSON.parse(r.images || "[]") as CommentImage[], author: { userId: r.author_user, keyId: r.author_key, name: r.author_name },
+  source: r.source, status: r.status, batchRun: r.batch_run, fixedIn: r.fixed_in, reply: r.reply, replyAt: r.reply_at, createdAt: r.created_at, updatedAt: r.updated_at,
+});
+
+/**
+ * Who is commenting: a person (logged in to omem, by the web, the extension or a preview ticket), the
+ * holder of a preview's key link (with the name they gave), or someone in Feishu who is no user here.
+ */
+export type Commenter = { userId: string } | { keyId: string; name: string } | { larkName: string };
+
+/** Said under each version's message: where people say what to change. */
+export const COMMENT_HINT = "要改的地方：打开场景链接，点页面右下角的“批注”指着元素提；也可以直接回复这条消息（飞书里的回复记成这一版的批注）。攒够了让助手“按批注改”。";
+
+const LIST_MAX = 300;
+const BATCH_MAX = 50;
+
+const readable = (app: App, userId: string, p: Pick<UiProto, "spaceId" | "repoSpaceId">) => {
+  if (userId === OWNER) return true;
+  const spaces = accessibleSpaces(app, userId);
+  return !spaces || spaces.includes(p.spaceId) || spaces.includes(p.repoSpaceId);
+};
+
+/** The prototype as this commenter may see it: a key link only for the prototype its preview belongs to. */
+function protoFor(app: App, by: Commenter, id: string, preview?: string): UiProto {
+  const p = getProto(app, id);
+  if ("userId" in by) {
+    if (!readable(app, by.userId, p)) throw new HttpError(404, `没有这个原型：${id}`);
+  } else if ("keyId" in by) {
+    if (!preview || p.previewId !== preview) throw new HttpError(404, `没有这个原型：${id}`);
+  }
+  return p;
+}
+
+/** The prototype a preview belongs to (its preview page gets the comments overlay); null for any other preview. */
+export function protoByPreview(app: App, previewId: string): UiProto | null {
+  const r = one<{ id: string }>(app.db, "select id from uidesign_protos where preview_id = ? and status <> 'dropped' order by updated_at desc limit 1", previewId);
+  return r ? getProto(app, r.id) : null;
+}
+
+/**
+ * Which scene an address shows, by the repository's `sceneParam`: a path part (`/scene/{scene}`) at the
+ * start of the page's path, or a query (`__mock=preset:{scene}`). `path` is under the preview's base,
+ * query included. Null when it names none.
+ */
+export function sceneFromPath(path: string, sceneParam: string | undefined): string | null {
+  if (!sceneParam || !sceneParam.includes("{scene}")) return null;
+  const [rawPath, rawQuery = ""] = path.split("#")[0].split("?");
+  const quote = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const decode = (s: string) => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  };
+  if (sceneParam.startsWith("/")) {
+    const tpl = "/" + sceneParam.replace(/^\/+|\/+$/g, "");
+    const [before, after] = tpl.split("{scene}");
+    const m = new RegExp(`^${quote(before)}([^/?#]+)${quote(after)}(?:/|$)`).exec("/" + rawPath.replace(/^\/+/, ""));
+    return m ? decode(m[1]) : null;
+  }
+  // A query: the part holding {scene} is `key=value-pattern`.
+  const part = sceneParam.replace(/^[?&]/, "").split("&").find((x) => x.includes("{scene}"));
+  if (!part) return null;
+  const eq = part.indexOf("=");
+  if (eq < 0) return null;
+  const key = part.slice(0, eq);
+  const [before, after] = part.slice(eq + 1).split("{scene}");
+  for (const kv of rawQuery.split("&")) {
+    const i = kv.indexOf("=");
+    if (i < 0 || decode(kv.slice(0, i).replace(/\+/g, " ")) !== key) continue;
+    const value = decode(kv.slice(i + 1).replace(/\+/g, " "));
+    if (value.startsWith(before) && value.endsWith(after) && value.length > before.length + after.length) return value.slice(before.length, value.length - after.length);
+  }
+  return null;
+}
+
+/** The scene a page of this prototype shows (by the repository's convention). */
+export function protoSceneOf(app: App, p: UiProto, path: string): string | null {
+  let param: string | undefined;
+  try {
+    param = repoProtoOf(getSpace(app, p.repoSpaceId))?.sceneParam;
+  } catch {
+    return null;
+  }
+  return sceneFromPath(path, param);
+}
+
+/** The part of a preview address under its base (`/pv/<id>/refund/1?x` → `/refund/1?x`); null when it is no preview address. */
+export function previewOfUrl(url: string): { preview: string; path: string } | null {
+  let pathname = url;
+  try {
+    const u = new URL(url, "http://x");
+    pathname = u.pathname + u.search;
+  } catch {
+    return null;
+  }
+  const m = /^\/pv\/([A-Za-z0-9_-]{1,64})(\/[^#]*)?$/.exec(pathname);
+  if (!m) return null;
+  return { preview: m[1], path: (m[2] ?? "/").replace(/^\/~\d{2,5}(?=\/|$)/, "") || "/" };
+}
+
+// ---- reading ------------------------------------------------------------------------------------
+
+export type ListOpts = { version?: number; status?: CommentStatus; scene?: string };
+
+/**
+ * A prototype's comments, by number. `version`: what was said on that version, and, on the latest one,
+ * what is still open or being changed from before and what that version fixed.
+ */
+export function protoComments(app: App, p: UiProto, opts: ListOpts = {}): UiComment[] {
+  const rows = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? order by seq limit ?", p.id, LIST_MAX).map(toComment);
+  return rows.filter((c) => {
+    if (opts.status && c.status !== opts.status) return false;
+    if (opts.scene && c.scene !== opts.scene) return false;
+    if (opts.version === undefined) return true;
+    if (c.version === opts.version || c.fixedIn === opts.version) return true;
+    return opts.version === p.version && c.version < p.version && (c.status === "open" || c.status === "doing");
+  });
+}
+
+export function listComments(app: App, by: Commenter, protoId: string, opts: ListOpts & { preview?: string } = {}): UiComment[] {
+  return protoComments(app, protoFor(app, by, protoId, opts.preview), opts);
+}
+
+export function getComment(app: App, id: string): UiComment {
+  const r = one<Row>(app.db, "select * from uidesign_comments where id = ?", id);
+  if (!r) throw new HttpError(404, `没有这条批注：${id}`);
+  return toComment(r);
+}
+function commentBySeq(app: App, protoId: string, seq: number): UiComment | null {
+  const r = one<Row>(app.db, "select * from uidesign_comments where proto_id = ? and seq = ?", protoId, seq);
+  return r ? toComment(r) : null;
+}
+
+const mine = (by: Commenter, c: UiComment) => ("userId" in by ? c.author.userId === by.userId : "keyId" in by ? c.author.keyId === by.keyId : false);
+/** May change its status (close it, reopen it, say it is done): whoever wrote it, whoever started the prototype, the owner. */
+export function mayManage(p: UiProto, by: Commenter, c: UiComment): boolean {
+  if (!("userId" in by)) return false;
+  return by.userId === OWNER || by.userId === p.createdBy || c.author.userId === by.userId;
+}
+/** What a viewer may do with a comment, for the page and the web. */
+export function commentView(p: UiProto, by: Commenter, c: UiComment) {
+  return { ...c, mine: mine(by, c), canManage: mayManage(p, by, c) };
+}
+
+// ---- adding and changing --------------------------------------------------------------------------
+
+export type AddInput = {
+  body: string;
+  version?: number;
+  scene?: string | null;
+  selector?: string | null;
+  anchor?: CommentAnchor | null;
+  shotId?: string | null;
+  images?: CommentImage[];
+  source: CommentSource;
+  /** The preview a key link's holder is on (checked against the prototype's). */
+  preview?: string;
+};
+
+export function addComment(app: App, by: Commenter, protoId: string, input: AddInput): UiComment {
+  const p = protoFor(app, by, protoId, input.preview);
+  if (p.status === "dropped") throw new HttpError(409, "这个原型已经放弃了，不再收批注");
+  const body = input.body.trim();
+  if (!body && !input.images?.length) throw new HttpError(400, "批注要写点什么");
+  const version = input.version && input.version >= 1 && input.version <= p.version ? input.version : p.version;
+  const author = "userId" in by
+    ? { user: by.userId, key: null, name: by.userId === OWNER ? userName(app, OWNER) : userName(app, by.userId) }
+    : "keyId" in by ? { user: null, key: by.keyId, name: by.name.trim().slice(0, 40) } : { user: null, key: null, name: by.larkName.trim().slice(0, 40) || "飞书用户" };
+  if (!author.name) throw new HttpError(400, "先写上你的名字，大家才知道是谁提的");
+  const anchor = input.anchor ? JSON.stringify(cleanAnchor(input.anchor)) : null;
+  const id = newId("udc");
+  const at = now();
+  run(app.db, `insert into uidesign_comments(id,proto_id,space_id,seq,version,scene,selector,anchor,shot_id,body,images,author_user,author_key,author_name,source,status,batch_run,fixed_in,reply,reply_at,created_at,updated_at)
+    select ?,?,?,coalesce(max(seq),0)+1,?,?,?,?,?,?,?,?,?,?,?,'open',null,null,null,null,?,? from uidesign_comments where proto_id = ?`,
+    id, p.id, p.spaceId, version, input.scene?.trim().slice(0, 80) || null, input.selector?.trim().slice(0, 1000) || null, anchor, input.shotId ?? null,
+    body.slice(0, 8000), JSON.stringify((input.images ?? []).slice(0, 10)), author.user, author.key, author.name, input.source, at, at, p.id);
+  return getComment(app, id);
+}
+
+function cleanAnchor(a: CommentAnchor): CommentAnchor {
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : 0);
+  return {
+    ...(a.text ? { text: a.text.replace(/\s+/g, " ").trim().slice(0, 120) } : {}),
+    ...(a.rect ? { rect: { x: n(a.rect.x), y: n(a.rect.y), w: n(a.rect.w), h: n(a.rect.h) } } : {}),
+    ...(a.viewport ? { viewport: { w: n(a.viewport.w), h: n(a.viewport.h) } } : {}),
+    ...(a.path ? { path: a.path.slice(0, 500) } : {}),
+  };
+}
+
+export type CommentPatch = { status?: Exclude<CommentStatus, "doing">; body?: string };
+
+/**
+ * A person changes a comment: its status (whoever wrote it, started the prototype, or the owner) or
+ * its words (only whoever wrote it). A key link's holder may only rewrite their own.
+ */
+export function updateComment(app: App, by: Commenter, id: string, patch: CommentPatch, preview?: string): UiComment {
+  const c = getComment(app, id);
+  const p = protoFor(app, by, c.protoId, preview);
+  if (patch.body !== undefined) {
+    if (!mine(by, c)) throw new HttpError(403, "只能改自己提的批注");
+    if (!patch.body.trim()) throw new HttpError(400, "批注要写点什么");
+    run(app.db, "update uidesign_comments set body = ?, updated_at = ? where id = ?", patch.body.trim().slice(0, 8000), now(), id);
+  }
+  if (patch.status && patch.status !== c.status) {
+    if (!mayManage(p, by, c)) throw new HttpError(403, "keyId" in by || "larkName" in by ? "访客只能看和提批注，不能改状态" : "只有提的人、原型的发起人或本人能改批注的状态");
+    // Closed or reopened by a person: out of any batch; done by a person counts at the current version.
+    run(app.db, "update uidesign_comments set status = ?, batch_run = null, fixed_in = ?, updated_at = ? where id = ?",
+      patch.status, patch.status === "done" ? p.version || null : null, now(), id);
+  }
+  return getComment(app, id);
+}
+
+// ---- the batch to the prototyper -------------------------------------------------------------------
+
+const runActive = (app: App, runId: string | null) => {
+  if (!runId) return false;
+  const s = one<{ status: string }>(app.db, "select status from runs where id = ?", runId)?.status;
+  return s === "queued" || s === "running";
+};
+
+/** What the prototyper reads about one comment (the batch, the tool). */
+export function commentLine(c: UiComment, opts: { long?: boolean } = {}): string {
+  const where = [c.scene ? `场景 ${c.scene}` : "", c.selector ? `元素 \`${truncate(c.selector, 200)}\`` : "", c.anchor?.text ? `元素的文字“${truncate(c.anchor.text, 60)}”` : "", c.anchor?.path ? `页面 ${c.anchor.path}` : ""].filter(Boolean).join("，");
+  const label: Record<CommentStatus, string> = { open: "待改", doing: "这一批在改", done: `改好了${c.fixedIn ? `（第 ${c.fixedIn} 版）` : ""}`, dropped: "关掉了" };
+  const from = { preview: "预览页", extension: "浏览器扩展", lark: "飞书回复", web: "omem 网页" }[c.source];
+  const lines = [
+    `- #${c.seq}［${label[c.status]}］${c.author.name}（${from}，第 ${c.version} 版）${where ? `：${where}` : "：没有定位"}`,
+    `  ${truncate(c.body, opts.long ? 4000 : 600).replace(/\n/g, "\n  ")}`,
+  ];
+  for (const img of c.images) lines.push(`  图片：${img.url}${img.title ? `（${img.title}）` : ""}`);
+  if (c.shotId) lines.push(`  元素截图：产物 ${c.shotId}`);
+  if (c.reply) lines.push(`  处理者的回话：${truncate(c.reply, 600)}`);
+  return lines.join("\n");
+}
+
+/**
+ * “按批注改”: the prototype's open comments go to its prototyper as one batch, in the same session
+ * (continueProto checks who may and that it is not busy), and are marked `doing`. Comments of a batch
+ * whose run ended without a version (failed, stopped) are open again and come along.
+ */
+export function handOffComments(app: App, userId: string, protoId: string, note?: string): { proto: UiProto; runId: string; comments: UiComment[] } {
+  const p = getProto(app, protoId);
+  if (!readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${protoId}`);
+  for (const c of protoComments(app, p, { status: "doing" })) if (!runActive(app, c.batchRun)) run(app.db, "update uidesign_comments set status = 'open', batch_run = null, updated_at = ? where id = ? and status = 'doing'", now(), c.id);
+  const open = protoComments(app, p, { status: "open" });
+  if (!open.length) throw new HttpError(400, `原型「${p.title}」没有待改的批注`);
+  const batch = open.slice(0, BATCH_MAX);
+  const text = [
+    `按批注改：下面 ${batch.length} 条批注是一批${open.length > batch.length ? `（共 ${open.length} 条待改，先交这 ${batch.length} 条）` : ""}，一起改完再交新一版。`,
+    note?.trim() ? `发起的人补充：${note.trim()}` : "",
+    batch.map((c) => commentLine(c)).join("\n"),
+    "每条改完用 uidesign_proto_comments(proto, update=[{comment: 编号, status: \"done\", note: 一句怎么改的}]) 标上；拿不准、或者不打算改的，用 status \"ask\" 写一句问题或理由，留给提的人看。都过一遍以后用 uidesign_proto_snapshot 交新一版：标了 done 的记在新版本上，没标的退回待改。",
+  ].filter(Boolean).join("\n\n");
+  const r = continueProto(app, userId, p.id, text);
+  for (const c of batch) run(app.db, "update uidesign_comments set status = 'doing', batch_run = ?, updated_at = ? where id = ? and status = 'open'", r.runId, now(), c.id);
+  return { proto: r.proto, runId: r.runId, comments: batch.map((c) => getComment(app, c.id)) };
+}
+
+export type ProtoCommentUpdate = { comment: number; status: "done" | "ask"; note: string };
+
+/**
+ * The prototyper (in a turn of this prototype) settles comments: done with a word on how (recorded at the
+ * next version it hands in), or a question or reason left for whoever wrote it (the comment stays as it is).
+ */
+export function prototyperUpdate(app: App, runId: string, protoId: string, updates: ProtoCommentUpdate[]): string[] {
+  const p = protoOfRun(app, runId);
+  if (p.id !== protoId) throw new HttpError(403, `这一轮是原型 ${p.id} 的，不能改别的原型的批注`);
+  return updates.map((u) => {
+    const c = commentBySeq(app, p.id, u.comment);
+    if (!c) return `- #${u.comment}：没有这条批注`;
+    if (c.status === "dropped") return `- #${u.comment}：已经关掉了，不用改`;
+    const at = now();
+    if (u.status === "done") {
+      run(app.db, "update uidesign_comments set status = 'done', fixed_in = null, reply = ?, reply_at = ?, updated_at = ? where id = ?", u.note.trim(), at, at, c.id);
+      return `- #${u.comment}：标为改好，交下一版时记在那一版上`;
+    }
+    run(app.db, "update uidesign_comments set reply = ?, reply_at = ?, updated_at = ? where id = ?", u.note.trim(), at, at, c.id);
+    return `- #${u.comment}：已留话给${c.author.name}`;
+  });
+}
+
+/**
+ * When a version is handed in: comments the prototyper marked done (not yet at a version) are recorded at
+ * it; those of this turn's batch it left are open again. The lines for the version's message; empty when
+ * there was no batch and nothing was marked.
+ */
+export function settleCommentBatch(app: App, protoId: string, runId: string, seq: number): string {
+  const done = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'done' and fixed_in is null order by seq limit ?", protoId, LIST_MAX).map(toComment);
+  const left = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'doing' and batch_run = ? order by seq limit ?", protoId, runId, LIST_MAX).map(toComment);
+  const at = now();
+  for (const c of done) run(app.db, "update uidesign_comments set fixed_in = ?, batch_run = null, updated_at = ? where id = ?", seq, at, c.id);
+  for (const c of left) run(app.db, "update uidesign_comments set status = 'open', batch_run = null, updated_at = ? where id = ?", at, c.id);
+  if (!done.length && !left.length) return "";
+  const lines = ["**这一批批注**"];
+  if (done.length) lines.push(`改了 ${done.length} 条：\n${done.map((c) => `- #${c.seq}（${c.author.name}）${truncate(c.body.split("\n")[0], 60)}${c.reply ? ` → ${truncate(c.reply, 120)}` : ""}`).join("\n")}`);
+  if (left.length) lines.push(`没改 ${left.length} 条，退回待改：\n${left.map((c) => `- #${c.seq}（${c.author.name}）${truncate(c.body.split("\n")[0], 60)}：${c.reply ? truncate(c.reply, 160) : "处理者没说原因"}`).join("\n")}`);
+  return lines.join("\n\n");
+}
+
+/** `uidesign_proto_comments`: the list the prototyper and the assistant read. */
+export function commentsText(app: App, userId: string, protoId: string, opts: ListOpts = {}): string {
+  const p = getProto(app, protoId);
+  if (!readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${protoId}`);
+  const list = protoComments(app, p, opts);
+  const head = `原型「${p.title}」（${p.id}）${opts.version ? `第 ${opts.version} 版` : "全部版本"}${opts.status ? `、状态 ${opts.status}` : ""}的批注：${list.length} 条（当前第 ${p.version} 版）。`;
+  if (!list.length) return `${head}\n\n批注从预览页右下角的“批注”、浏览器扩展的“提给原型”、在版本消息下回复（飞书）或 omem 网页提。`;
+  const counts = COMMENT_STATUSES.map((s) => [s, list.filter((c) => c.status === s).length] as const).filter(([, n]) => n);
+  return [head, counts.map(([s, n]) => `${{ open: "待改", doing: "在改", done: "改好了", dropped: "关掉了" }[s]} ${n}`).join("，"), list.map((c) => commentLine(c, { long: true })).join("\n")].join("\n\n");
+}
+
+// ---- Feishu: replies under a version's message ---------------------------------------------------
+
+const LARK_KEY = (messageId: string) => `uidesign-lark:${messageId}`;
+
+/**
+ * After a version's message was sent (protos.ts say): what it became in Feishu, so a reply under it is
+ * known as a comment on that version. Read from the conversation's latest messages (the channel notes
+ * `larkMessageId` on the one it sent).
+ */
+export function noteVersionMessage(app: App, p: UiProto, seq: number) {
+  if (!p.conversationId) return;
+  const rows = all<{ meta: string }>(app.db, "select meta from messages where conversation_id = ? and role = 'assistant' order by created_at desc limit 5", p.conversationId);
+  for (const r of rows) {
+    let meta: Record<string, unknown>;
+    try {
+      meta = JSON.parse(r.meta || "{}");
+    } catch {
+      continue;
+    }
+    if (meta.uidesignProto !== p.id || meta.version !== seq || typeof meta.larkMessageId !== "string") continue;
+    run(app.db, "delete from kv where key = ?", LARK_KEY(meta.larkMessageId));
+    run(app.db, "insert into kv(key, value) values(?, ?)", LARK_KEY(meta.larkMessageId), JSON.stringify({ proto: p.id, version: seq }));
+    return;
+  }
+}
+
+/** The prototype version a Feishu message is the message of (a reply's parent or its root). */
+export function versionOfLarkMessage(app: App, ...messageIds: (string | undefined)[]): { proto: string; version: number } | null {
+  for (const id of messageIds) {
+    if (!id) continue;
+    const v = one<{ value: string }>(app.db, "select value from kv where key = ?", LARK_KEY(id))?.value;
+    if (v) return JSON.parse(v) as { proto: string; version: number };
+  }
+  return null;
+}
+
+/**
+ * A reply in Feishu under a version's message, recorded as a `lark` comment on that version (no place on
+ * the page). `userId`: the omem user the sender is, when they are one and may read the space; anyone
+ * else in that chat is recorded by name. `images`: the reply's images, already stored (artifact links).
+ */
+export async function larkReplyComment(app: App, input: { parentId?: string; rootId?: string; userId: string | null; senderName: string; text: string; images?: { data: Uint8Array; name: string }[] }): Promise<UiComment | null> {
+  const at = versionOfLarkMessage(app, input.parentId, input.rootId);
+  if (!at) return null;
+  let p: UiProto;
+  try {
+    p = getProto(app, at.proto);
+  } catch {
+    return null;
+  }
+  if (p.status === "dropped") return null;
+  const by: Commenter = input.userId && readable(app, input.userId, p) ? { userId: input.userId } : { larkName: input.senderName };
+  const images: CommentImage[] = [];
+  const holder = p.runId ?? p.holderRunId;
+  if (holder && input.images?.length) {
+    const { attachBytes } = await import("../agents/artifacts.ts");
+    for (const img of input.images.slice(0, 6)) {
+      try {
+        const art = await attachBytes(app, holder, img.data, img.name, { source: "check", by: "host", caption: `原型「${p.title}」第 ${at.version} 版的批注图片` });
+        images.push({ url: art.url, title: img.name });
+      } catch (e) {
+        console.warn(`[omem] 批注的图片没存下：${(e as Error).message}`);
+      }
+    }
+  }
+  return addComment(app, by, p.id, { body: input.text, version: at.version, images, source: "lark" });
+}
+
+/** An image sent with a comment (the extension's element screenshot): kept as an artifact of the prototype's latest run. */
+export async function storeCommentImage(app: App, p: UiProto, data: Uint8Array, name: string): Promise<{ id: string; url: string } | null> {
+  const holder = p.runId ?? p.holderRunId;
+  if (!holder) return null;
+  const { attachBytes } = await import("../agents/artifacts.ts");
+  const art = await attachBytes(app, holder, data, name, { source: "check", by: "host", caption: `原型「${p.title}」的批注截图` });
+  return { id: art.id, url: art.url };
+}
+
+/** For the version switcher: each version's scenes and the addresses they open at under the preview's base. */
+export function versionScenes(app: App, p: UiProto, base: string) {
+  let param: string | undefined;
+  try {
+    param = repoProtoOf(getSpace(app, p.repoSpaceId))?.sceneParam;
+  } catch {
+    param = undefined;
+  }
+  return protoVersions(app, p.id).slice(-20).map((v) => ({
+    seq: v.seq,
+    note: truncate(v.note.split("\n")[0], 80),
+    scenes: v.scenes.map((s) => ({ name: s.name, title: s.title ?? s.name, href: sceneAddress(base, s.path, s.name, param) })),
+  }));
+}
