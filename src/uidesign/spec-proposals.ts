@@ -183,15 +183,16 @@ export function proposeSpecChange(app: App, input: { space: string; spec?: strin
 
 /** Proposals by spec and status, newest first, in the spaces given (null: all). */
 export function listSpecProposals(app: App, opts: { spec?: string; status?: string; spaces: string[] | null; limit?: number }): SpecProposal[] {
-  const where: string[] = ["status = ?"];
-  const params: (string | number)[] = [opts.status ?? "pending"];
-  if (opts.spec) { where.push("spec = ?"); params.push(opts.spec); }
-  if (opts.spaces) {
-    if (!opts.spaces.length) return [];
-    where.push(`space_id in (${opts.spaces.map(() => "?").join(",")})`);
-    params.push(...opts.spaces);
-  }
-  return all<Row>(app.db, `select * from uidesign_spec_proposals where ${where.join(" and ")} order by created_at desc, id desc limit ?`, ...params, Math.min(opts.limit ?? 100, 200)).map(toProposal);
+  const status = opts.status ?? "pending";
+  const spec = opts.spec ?? "";
+  const limit = Math.min(opts.limit ?? 100, 200);
+  const rows = opts.spaces
+    ? opts.spaces.flatMap((space) => all<Row>(app.db, `select * from uidesign_spec_proposals where space_id = ? and status = ? and (spec = ? or ? = '')
+        order by created_at desc, id desc limit ?`, space, status, spec, spec, limit))
+    : all<Row>(app.db, `select * from uidesign_spec_proposals where status = ? and (spec = ? or ? = '')
+        order by created_at desc, id desc limit ?`, status, spec, spec, limit);
+  const newest = (a: Row, b: Row) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id);
+  return rows.sort(newest).slice(0, limit).map(toProposal);
 }
 
 export function getSpecProposal(app: App, id: string): SpecProposal {
