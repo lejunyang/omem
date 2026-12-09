@@ -76,6 +76,7 @@ import type { ResolvedInvite } from "../channels/lark-invite.ts";
 import { studyPushSchema, proposalSchema, trialReportSchema, ledgerSchema, recordFindingSchema, followTrialSchema,closeDirectionSchema, reviseStudyFindingSchema, queueStudyFixesSchema } from "../studies/schema.ts";
 import { attachText, deleteArtifacts, evidenceTextSchema } from "./artifacts.ts";
 import { memberToolAccess, trimTools } from "../auth/tools.ts";
+import { fixRunTool } from "../uidesign/fix-runs.ts";
 import { webRead, webReady, webSearch } from "../web/service.ts";
 import { featuresOff } from "../auth/connections.ts";
 import { featuresOf, larkDomainFeature } from "../auth/features.ts";
@@ -9995,7 +9996,10 @@ export function dropUnavailable(app: App, userId: string, names: Set<string>) {
 
 export function contextToolNames(ctx: ToolContext) {
   const names = new Set(toolList(ctx.tools).map(tool => tool.name));
+  // A member's style-only delegation keeps the hand-in tools of coding and review (uidesign/fix-runs.ts).
+  const fixKept = ctx.userId && ctx.userId !== OWNER ? [...names].filter((t) => fixRunTool(ctx.app, ctx.userId!, ctx.runId, t)) : [];
   trimTools(ctx.app, ctx.userId ?? OWNER, names, ctx);
+  for (const t of fixKept) names.add(t);
   dropUnavailable(ctx.app, ctx.userId ?? OWNER, names);
   if (ctx.role === "guest" || ctx.role === "gatekeeper") for (const name of WEB_TOOL_NAMES) names.delete(name);
   return names;
@@ -10189,7 +10193,9 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   const caller = ctx.userId ?? OWNER;
   const listen = caller !== OWNER ? await import("../channels/listen-member.ts") : null;
   const ownWatch = !!listen && listen.OWN_WATCH_TOOLS.includes(name) && listen.ownWatchRun(ctx.app, caller, ctx.runId);
-  const scope = ownWatch ? { spaces: scopeFor(ctx.app, caller, ctx.spaces) } : memberToolAccess(ctx.app, caller, ctx)(name);
+  // A member's style-only delegation: its coding and review runs hand in as in any delegation (uidesign/fix-runs.ts).
+  const fixRun = caller !== OWNER && fixRunTool(ctx.app, caller, ctx.runId, name);
+  const scope = ownWatch || fixRun ? { spaces: scopeFor(ctx.app, caller, ctx.spaces) } : memberToolAccess(ctx.app, caller, ctx)(name);
   if ("deniedCapability" in scope) return {
     text: `工具 ${name} 不可用：${scope.reason}（${scope.deniedCapability}）。请勿重试。`,
     deniedCapability: scope.deniedCapability, isError: true,
