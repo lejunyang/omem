@@ -475,6 +475,28 @@ describe("feishu docs as originals", () => {
     expect(peak).toBe(4);
   });
 
+  it("keeps media downloads to a few at a time across docs read together", async () => {
+    const app = testApp();
+    let running = 0;
+    let peak = 0;
+    // The doc's token is the last part of the link given to --doc.
+    const content = (doc: string) => Array.from({ length: 8 }, (_, i) => `![图${i}](${ORIGIN}/file/${doc.split("/").pop()}IMG${i})`).join("\n\n");
+    setLarkCliForTests(async (args, cwd) => {
+      const flag = (n: string) => args[args.indexOf(n) + 1];
+      if (args[1] === "+fetch") return { ok: true, data: { document: { revision_id: 1, content: `<title>${flag("--doc")}</title>\n${content(flag("--doc"))}` } } };
+      if (args[0] === "wiki" && args[1] === "+node-get") throw new Error("131014 not mounted in wiki");
+      running++;
+      peak = Math.max(peak, running);
+      await new Promise((r) => setTimeout(r, 20));
+      writeFileSync(join(cwd!, flag("--output")), Buffer.concat([PNG, Buffer.from(flag("--token"))]));
+      running--;
+      return { ok: true, data: {} };
+    });
+    const docs = await Promise.all(["DocA", "DocB", "DocC"].map((d) => importLarkDocument(app, "personal", `${ORIGIN}/docx/${d}`)));
+    for (const r of docs) expect(one<{ text: string }>(app.db, "select text from sources where id = ?", r.id)!.text.match(/omem-file:/g)).toHaveLength(8);
+    expect(peak).toBe(4);
+  });
+
   it("reading docs again follows only the levels each was reached with", async () => {
     const app = testApp();
     // A given → B (its link) → C (link of a link) → D (not read).

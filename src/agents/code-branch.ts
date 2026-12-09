@@ -473,6 +473,12 @@ function releaseWorktree(root: string, first: string, wt: WorktreeRef) {
   git(root, ["worktree", "prune"]);
 }
 
+async function releaseWorktreeAsync(root: string, first: string, wt: WorktreeRef) {
+  if (wt.slot) releaseWorkspace(first, wt);
+  else if (existsSync(wt.path)) await gitAsync(root, ["worktree", "remove", "--force", wt.path]);
+  await gitAsync(root, ["worktree", "prune"]);
+}
+
 /**
  * Push one work branch to origin as its upstream; a remote that moved on is refused unless `force` (with a lease).
  * The fetch and the push go over the network (each took over ten seconds on a slow remote): they run without
@@ -673,7 +679,7 @@ async function confirmBranchRunNow(app: App, runId: string, opts: { squash?: str
   // Every workspace goes back, the repositories left alone too: their branches stay where they are.
   for (const wt of every) {
     const root = getSpace(app, wt.space).rootPath!;
-    releaseWorktree(root, first, wt);
+    await releaseWorktreeAsync(root, first, wt);
   }
   for (const s of worktreeSpacesOf(app, first)) void dropWorktreeSpace(app, s.id);
   const appliedAt = new Date().toISOString();
@@ -708,8 +714,24 @@ export function releaseBranchRun(app: App, runId: string, opts: { discard?: bool
   return { deleted };
 }
 
+export async function releaseBranchRunAsync(app: App, runId: string, opts: { discard?: boolean } = {}) {
+  const run = getRun(app, runId);
+  const first = String(run.input.continueFrom ?? run.id);
+  const deleted: string[] = [];
+  for (const wt of ((getRun(app, first).output.worktrees ?? []) as WorktreeRef[]).filter((w) => w.commits)) {
+    const root = findSpace(app, wt.space)?.rootPath;
+    if (!root || !existsSync(root)) continue;
+    await releaseWorktreeAsync(root, first, wt);
+    if (!opts.discard || !wt.newBranch) continue;
+    const pushed = (await gitAsync(root, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${wt.branch}`])).ok;
+    if (!pushed && !checkedOutAt(root, wt.branch) && (await gitAsync(root, ["branch", "-D", wt.branch])).ok) deleted.push(wt.branch);
+  }
+  if (opts.discard) for (const s of worktreeSpacesOf(app, first)) void dropWorktreeSpace(app, s.id);
+  return { deleted };
+}
+
 /** An item ended: its delegations that are not running give their workspaces back (branches stay for later). */
-export function releaseItemWorkspaces(app: App, itemId: string) {
+export async function releaseItemWorkspaces(app: App, itemId: string) {
   const runs = all<{ ref: string }>(app.db, "select ref from item_materials where item_id = ? and kind = 'run'", itemId);
   const released: string[] = [];
   for (const { ref } of runs) {
@@ -725,7 +747,7 @@ export function releaseItemWorkspaces(app: App, itemId: string) {
     const wts = ((out.worktrees ?? []) as WorktreeRef[]).filter((w) => w.commits && existsSync(w.path));
     if (wts.some((w) => w.pending)) continue;
     if (!wts.length) continue;
-    releaseBranchRun(app, first);
+    await releaseBranchRunAsync(app, first);
     released.push(first);
   }
   return released;
@@ -759,17 +781,17 @@ export async function settleCodeWorks(app: App) {
     if (first.output.activeBranchSync || (first.output.syncPending as unknown[] | undefined)?.length) continue;
     const wts = (first.output.worktrees ?? []) as WorktreeRef[];
     if (!wts.length) continue;
-    const settle = (patch: Record<string, unknown>) => {
+    const settle = async (patch: Record<string, unknown>) => {
       for (const id of list.map((x) => x.id)) {
         setRunOutput(app, id, patch);
         cancelHostAsks(app, id, SETTLE_ASKS);
       }
-      releaseBranchRun(app, r.id);
+      await releaseBranchRunAsync(app, r.id);
       for (const s of worktreeSpacesOf(app, r.id)) void dropWorktreeSpace(app, s.id);
     };
     const pushed = await pushedOutside(app, first.output, wts);
     if (pushed) {
-      settle({ appliedAt: new Date().toISOString(), settled: "pushed-outside", pushed: [...((first.output.pushed ?? []) as unknown[]), ...pushed] });
+      await settle({ appliedAt: new Date().toISOString(), settled: "pushed-outside", pushed: [...((first.output.pushed ?? []) as unknown[]), ...pushed] });
       out.pushed.push(r.id);
       continue;
     }
@@ -780,7 +802,7 @@ export async function settleCodeWorks(app: App) {
     for (const t of tasks.listTasks(app, r.id))
       if (["todo", "coding", "verify", "disputed", "assistant", "owner"].includes(t.state))
         tasks.updateTask(app, r.id, t.seq, { state: "wontdo" }, { by: "host", kind: "host", text: `同一分支上后来的交办 ${later.id} 接着做了` });
-    settle({ supersededBy: later.id, settled: "superseded" });
+    await settle({ supersededBy: later.id, settled: "superseded" });
     out.superseded.push(r.id);
   }
   return out;

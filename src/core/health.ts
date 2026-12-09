@@ -17,6 +17,7 @@ import { rowAnswer } from "../agents/runs.ts";
 import { recentToolBugs, takeToolBugWindow, TOOL_BUGS_BAD } from "./tool-bugs.ts";
 import { recentSetupFaults, setupFaultIsBad, setupFaultLines } from "./run-setup.ts";
 import { driverStatus } from "./sql-driver/setup.ts";
+import { walHealth } from "./wal-checkpoint.ts";
 
 /**
  * The service's own health, kept and watched (docs/v2/status.md “服务状态”). Every few minutes the
@@ -520,6 +521,8 @@ export function healthReport(app: App, now = Date.now()) {
     sources: stallSources(app, 24, now),
     searchStages: searchStages(app, 24, now),
     postgresTextRanking: postgresTextStatus(app),
+    // SQLite only (null on PostgreSQL): the WAL's size and the background checkpointer (core/wal-checkpoint.ts).
+    wal: walHealth(app, now),
     memory: { mainRssMb: mem.main.rssMb, heapUsedMb: mem.main.heapUsedMb, heapShare: Math.round(mem.heapShare * 100) / 100, searchRssMb: mem.search.rssMb, lanes: mem.search.lanes, availableShare: mem.availableShare === null ? null : Math.round(mem.availableShare * 100) / 100 },
     thresholds: { badHours: BAD_HOURS, timesUsual: TIMES_USUAL, minStalls: MIN_STALLS, stallMsBad: STALL_MS_BAD, p99BadMs: P99_BAD_MS, minSlowSearches: MIN_SLOW_SEARCHES, slowSearchMs: SLOW_SEARCH_MS },
   };
@@ -530,13 +533,16 @@ export function healthLines(app: App, now = Date.now()): string[] {
   const open = loadAlerts(app);
   const titles = Object.values(open).map((a) => one<{ title: string }>(app.db, "select title from notifications where id = ?", a!.id)?.title).filter(Boolean) as string[];
   const [prev, cur] = healthSeries(app, { hours: 2, now });
-  if (!titles.length && !prev.searches && !prev.stalls && !cur.searches && !cur.stalls && !prev.mainRssMb && !cur.mainRssMb) return ["服务状态：还没有记录（服务启动后每 5 分钟记一次）", ...[postgresTextStatusLine(app)].filter((s): s is string => !!s)];
+  // From another process (omem service status) only the file's size is known; the checkpointer's state is the service's.
+  const wal = walHealth(app, now)?.warn;
+  const walLine = wal ? `  数据库 WAL：${wal}` : null;
+  if (!titles.length && !prev.searches && !prev.stalls && !cur.searches && !cur.stalls && !prev.mainRssMb && !cur.mainRssMb) return ["服务状态：还没有记录（服务启动后每 5 分钟记一次）", ...[postgresTextStatusLine(app), walLine].filter((s): s is string => !!s)];
   const h = { stalls: prev.stalls + cur.stalls, stallMs: prev.stallMs + cur.stallMs, slow: prev.slow + cur.slow, searches: prev.searches + cur.searches };
   const top = stallSources(app, 2, now)[0];
   return [
     `服务状态：${titles.length ? `有问题：${titles.join("；")}` : "正常"}`,
     `  最近两小时：主线程卡了 ${h.stalls} 次（合计 ${seconds(h.stallMs)}），检索 ${h.searches} 次、其中慢的 ${h.slow} 次${top ? `；卡得最多的是「${top.label}」` : ""}`,
-    ...[postgresTextStatusLine(app)].filter((s): s is string => !!s),
+    ...[postgresTextStatusLine(app), walLine].filter((s): s is string => !!s),
     "  走势和明细：网页 数据 → omem 自己 → 服务状态，或 omem diag",
   ];
 }

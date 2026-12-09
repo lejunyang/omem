@@ -15,13 +15,18 @@ const toSchedule = (r: Row): Schedule => ({ id: r.id, kind: r.kind, cron: r.cron
  * Built-in schedules exist from the start. A library created after a default changed gets the new
  * default; existing ones keep the row they have (`insert or ignore`), so turning the nightly dream on
  * by default does not switch it on for libraries that already had it off.
+ *
+ * Frequent tasks start at different minutes (`1-59/10`, `3-59/10`, …) rather than all on the hour:
+ * firing together they blocked the event loop for seconds at every :00. `previous` lists the crons a
+ * default used to have; a stored row still holding one of them was never changed by the owner and is
+ * moved to the new default, any other value is the owner's and stays.
  */
-const DEFAULTS: { id: string; kind: string; cron: string; enabled: boolean; label: string }[] = [
+const DEFAULTS: { id: string; kind: string; cron: string; previous?: string[]; enabled: boolean; label: string }[] = [
   { id: "wiki-coverage", kind: "wiki-coverage", cron: "10 4 * * *", enabled: true, label: "每晚把尚未被页面引用的重点文档写进 Wiki（按统计信号排序，沿用规划、写作和核对）" },
   { id: "holiday-refresh", kind: "holiday-refresh", cron: "0 1 * * *", enabled: true, label: "每天刷新工作时间口径的公开节假日来源；失败时保留上次数据" },
-  { id: "heartbeat", kind: "heartbeat", cron: "*/15 * * * *", enabled: true, label: "巡检：到期提醒、等待回复与关注事项" },
-  { id: "activity", kind: "activity", cron: "*/30 * * * *", enabled: true, label: "记录代码仓库的活动：新提交和未提交的改动（只读本机 Git）" },
-  { id: "learn", kind: "learn", cron: "*/15 * * * *", enabled: true, label: "学习：每天按学习目标出新卡，到点提醒复习（没有学习目标时什么都不做）" },
+  { id: "heartbeat", kind: "heartbeat", cron: "2-59/15 * * * *", previous: ["*/15 * * * *"], enabled: true, label: "巡检：到期提醒、等待回复与关注事项" },
+  { id: "activity", kind: "activity", cron: "22-59/30 * * * *", previous: ["*/30 * * * *"], enabled: true, label: "记录代码仓库的活动：新提交和未提交的改动（只读本机 Git）" },
+  { id: "learn", kind: "learn", cron: "12-59/15 * * * *", previous: ["*/15 * * * *"], enabled: true, label: "学习：每天按学习目标出新卡，到点提醒复习（没有学习目标时什么都不做）" },
   { id: "brief", kind: "brief", cron: "45 8 * * 1-5", enabled: false, label: "工作日早上的简报：今天最要紧的、替你备好的、清单里没有的变化；早上的“今天”开着时是那张卡的开头一段，不单独发" },
   { id: "weekly-report", kind: "weekly-report", cron: "0 17 * * 5", enabled: true, label: "周报：每周五下午把这周的关注、事项和流程、编码、会议、指标和本人近况写成个人空间里的 周报/<年>-W<周>.md，发一条不急的通知；本人在文件里改过的地方，下周照着写" },
   { id: "asks-backfill", kind: "asks-backfill", cron: "20 4 * * *", enabled: false, label: "补写问法：每批最多 20 个页面或记忆，每天默认最多 5 批；两次没有写成的跳过（config.batchesPerDay 可调每日批数）" },
@@ -40,25 +45,28 @@ const DEFAULTS: { id: string; kind: string; cron: string; enabled: boolean; labe
   { id: "outcome-review", kind: "outcome-review", cron: "20 5 * * *", enabled: true, label: "回扫回答：发出满一天的回答由 outcome-reviewer 带着整段对话再读一遍，分成一件件事，判每次回答的结果、每件的类型，记下查数记录；只在设定的时段里排（默认凌晨 0–7 点），一段交完接着排下一段；本人标的和按表情记的不碰（时段和每天条数在设置 → 代你回复 里改）" },
   { id: "replay", kind: "replay", cron: "30 4 * * *", enabled: false, label: "夜间复盘：挑最近的问题回到提问时重答，基线和只改一处的变体对比，盲评后把结论用在记忆复核、材料级别和任务选型上（先给 replay-judge 选模型；每晚题数在设置 → 自检与复盘 里改）" },
   { id: "eval-collect", kind: "eval-collect", cron: "50 4 * * *", enabled: true, label: "评测集收题：每晚把最近被本人纠正过、得到负面表情的问答收进评测集，标“助手挑的”，冻结当时引用的证据和外部查询的返回（每晚最多 3 题，不调模型）；顺手清掉过期的工具录像" },
-  { id: "repo-sync", kind: "repo-sync", cron: "0 * * * *", enabled: true, label: "每小时同步代码仓库：拉取远端（只 fetch，不动工作目录），基线或工作目录有变化才重读变了的文件，刷新跟着的分支，清理过期的分支和交办索引，并检查受影响页面（没有变化时只问一次远端各分支的位置，不拉取）" },
+  { id: "repo-sync", kind: "repo-sync", cron: "5 * * * *", previous: ["0 * * * *"], enabled: true, label: "每小时同步代码仓库：拉取远端（只 fetch，不动工作目录），基线或工作目录有变化才重读变了的文件，刷新跟着的分支，清理过期的分支和交办索引，并检查受影响页面（没有变化时只问一次远端各分支的位置，不拉取）" },
   { id: "lark-curate", kind: "lark-curate", cron: "15 9 * * 1", enabled: false, label: "每周按设定方向筛选值得关注的飞书群（需要填写方向）" },
   { id: "lark-docs-watch", kind: "lark-docs-watch", cron: "40 4 * * *", enabled: true, label: "检查飞书文档有没有更新：上次修改后 7 天、1 个月、3 个月、半年、一年各查一次，有修改才重新读（没有飞书文档时什么都不做）" },
-  { id: "digest", kind: "digest", cron: "*/10 * * * *", enabled: true, label: "整理存量材料：按本人开的整理任务，一批一批地给材料分级、把重点材料提炼成知识页和记忆（没有进行中的整理任务时什么都不做）" },
-  { id: "lark-readers", kind: "lark-readers", cron: "*/10 * * * *", enabled: true, label: "同步谁能看飞书来的材料：群成员名单、文档是否对全公司公开、连了飞书的成员对其余文档的阅读权限，一批一批地刷新（成员据此读到记在别人空间里的群和文档）" },
-  { id: "lark-poll", kind: "lark-poll", cron: "*/10 * * * *", enabled: false, label: "采集飞书消息（全部或已订阅的会话，含附件和文档）、日程和妙记（只读）；被监听的群交给处理 Agent" },
+  { id: "digest", kind: "digest", cron: "1-59/10 * * * *", previous: ["*/10 * * * *"], enabled: true, label: "整理存量材料：按本人开的整理任务，一批一批地给材料分级、把重点材料提炼成知识页和记忆（没有进行中的整理任务时什么都不做）" },
+  { id: "lark-readers", kind: "lark-readers", cron: "3-59/10 * * * *", previous: ["*/10 * * * *"], enabled: true, label: "同步谁能看飞书来的材料：群成员名单、文档是否对全公司公开、连了飞书的成员对其余文档的阅读权限，一批一批地刷新（成员据此读到记在别人空间里的群和文档）" },
+  { id: "lark-poll", kind: "lark-poll", cron: "6-59/10 * * * *", previous: ["*/10 * * * *"], enabled: false, label: "采集飞书消息（全部或已订阅的会话，含附件和文档）、日程和妙记（只读）；被监听的群交给处理 Agent" },
   { id: "lark-kb-discover", kind: "lark-kb-discover", cron: "20 2 * * 0", enabled: true, label: "每周列出能看到的飞书知识库：新出现的浅读一层目录，交给助理按本人写的方向提归属建议（只读；lark-cli 没有本人登录时什么都不做）" },
-  { id: "review-thread-sync", kind: "review-thread-sync", cron: "*/5 * * * *", enabled: true, label: "读回平台上的评审讨论" },
-  { id: "item-provider-sync", kind: "item-provider-sync", cron: "*/10 * * * *", enabled: true, label: "同步订阅的外部事项和已授权的状态回写" },
-  { id: "platform-sync", kind: "platform-sync", cron: "*/20 * * * *", enabled: true, label: "同步盯着的平台内容：Figma、Notion、GitHub 等平台上你让助手盯着的文件、页面、仓库，改过的重新存成材料（以盯的人的连接读；没有盯着的东西时什么都不做）" },
+  { id: "review-thread-sync", kind: "review-thread-sync", cron: "4-59/5 * * * *", previous: ["*/5 * * * *"], enabled: true, label: "读回平台上的评审讨论" },
+  { id: "item-provider-sync", kind: "item-provider-sync", cron: "8-59/10 * * * *", previous: ["*/10 * * * *"], enabled: true, label: "同步订阅的外部事项和已授权的状态回写" },
+  { id: "platform-sync", kind: "platform-sync", cron: "10-59/20 * * * *", previous: ["*/20 * * * *"], enabled: true, label: "同步盯着的平台内容：Figma、Notion、GitHub 等平台上你让助手盯着的文件、页面、仓库，改过的重新存成材料（以盯的人的连接读；没有盯着的东西时什么都不做）" },
   { id: "archive-sweep", kind: "archive-sweep", cron: "40 1 * * *", enabled: true, label: "每晚把该归到业务空间的材料从个人空间移走：挂在业务事项或规则上的工作文件跟过去；被业务页面、事项或记忆引用、同目录文档已归档、空间或归档规则有变化的个人空间材料，按预算交给归档判断（预算在归档规则页改；没有待判的什么都不做）" },
   { id: "lark-kb-read", kind: "lark-kb-read", cron: "30 2 * * *", enabled: true, label: "每晚从已归入空间的飞书知识库读一批文档，再把读到还没整理的交一批给整理：篇数和读取节奏在设置 → 采集 → 飞书知识库里设（选了全天持续读时这里只整理），空间里已有的不重复读（没有归入的知识库时什么都不做）" },
-  { id: "peer-backup", kind: "peer-backup", cron: "*/20 * * * *", enabled: true, label: "备份别的设备的数据：到期的备份看一眼那台设备连不连得上（直连或经别的设备），连得上就把它的数据拉进设定的目录；没有设置备份时什么都不做（omem peer backup）" },
+  { id: "peer-backup", kind: "peer-backup", cron: "15-59/20 * * * *", previous: ["*/20 * * * *"], enabled: true, label: "备份别的设备的数据：到期的备份看一眼那台设备连不连得上（直连或经别的设备），连得上就把它的数据拉进设定的目录；没有设置备份时什么都不做（omem peer backup）" },
 ];
 export const scheduleLabels = Object.fromEntries(DEFAULTS.map((d) => [d.kind, d.label]));
 
 export function ensureDefaultSchedules(app: App) {
-  for (const d of DEFAULTS)
+  for (const d of DEFAULTS) {
     run(app.db, "insert or ignore into schedules(id,kind,cron,config,enabled) values(?,?,?,?,?)", d.id, d.kind, d.cron, "{}", d.enabled ? 1 : 0);
+    // Only the cron moves; enabled, config and last run stay as they are.
+    for (const old of d.previous ?? []) run(app.db, "update schedules set cron = ? where id = ? and kind = ? and cron = ?", d.cron, d.id, d.kind, old);
+  }
 }
 
 export function listSchedules(app: App) {
