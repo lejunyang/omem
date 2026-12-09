@@ -10,6 +10,7 @@
 // Mock 的几张（侧边栏 side-mock-*、DevTools panel-mock-*、popup-mock、admin-mocks-*）在 shots-mock.mjs：假的 omem 上一个演示集，
 // 一个用 route 接住的假网站 shop.example.test，在上面真的选集、切场景、和助手说、试用、冲突。
 // 登录态两样设定的几张（panel-login-who、panel-login-settings*、panel-login-pick、panel-login-switched）在 shots-login.mjs。
+// 「选择」页「走查」分段的几张（side-walk-*）和页面上的标记（overlay-walk）在 shots-walk.mjs。
 //
 // 侧边栏的数据：起一个假的 omem（只回答侧边栏会问的几个接口，演示数据是虚构的「示例商城 · 退款改造」），
 // 在 e2e 的测试页上真的选两个元素、真的录一段、真的出几次错（诊断页），所以截到的是真实的组件和状态。
@@ -25,6 +26,7 @@ import { createServer } from "vite";
 import { createActApi, shootAct } from "./shots-act.mjs";
 import { createMockApi, shootMock } from "./shots-mock.mjs";
 import { shootLogin } from "./shots-login.mjs";
+import { createWalkApi, shootWalk } from "./shots-walk.mjs";
 import { createTabsApi, shootTabs } from "./shots-tabs.mjs";
 
 /** 诊断测试页上两个接口和那张图：真实的失败状态码（和 e2e/diagnostic-panel-commands.ts 一样）。 */
@@ -87,6 +89,8 @@ const mockApi = createMockApi();
 const actApi = createActApi();
 /** 整理标签页的两个接口（shots-tabs.mjs）：「让助手整理」那几张用 */
 const tabsApi = createTabsApi();
+/** 「选择」页「走查」分段的接口（shots-walk.mjs） */
+const walkApi = createWalkApi();
 /** 观察的六个接口（方案第五节）：登记、列表、改、删、检查、变化；down 为真时整个假 omem 都答 502（“没连上 omem”的截图） */
 const watches = { rows: new Map(), down: false };
 async function answerWatch(req, res, path) {
@@ -120,6 +124,7 @@ const fake = createHttpServer(async (req, res) => {
   if (mockApi.handle(req, res)) return;
   if (actApi.handle(req, res)) return;
   if (tabsApi.handle(req, res)) return;
+  if (walkApi.handle(req, res)) return;
   if (path.startsWith("/api/browser/watches")) return answerWatch(req, res, path);
   const answers = {
     "/api/me": { id: "owner", name: "小王", writes: null },
@@ -653,6 +658,9 @@ try {
 
   // ---------- 「操作」：侧边栏各状态、横幅、popup 的胶囊（shots-act.mjs） ----------
   await shootAct({ browser, extUrl, shoot, wanted, omemUrl, api: actApi });
+
+  // ---------- 「选择」页的「走查」：还没走查、走查中、结果、忽略、出错，页面上的标记（shots-walk.mjs） ----------
+  await shootWalk({ browser, extUrl, shoot, wanted, omemUrl, origin, api: walkApi });
 
   // ---------- 登录态的两样设定、现在是谁、切换后的提示（shots-login.mjs） ----------
   await shootLogin({ browser, extUrl, shoot, wanted });
