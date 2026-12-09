@@ -23,6 +23,16 @@ updated: 2026-12-10
 - **成员**：能力 `uidesign.fix`（按仓库，默认关），是“发起交办只限本人”的一个例外；成员发起的在沙箱里跑，他的这次交办里编码和评审能用交结果的工具（`src/uidesign/fix-runs.ts`）。
 - 测试 `test/uidesign-tweak.test.ts`、`test/uidesign-fix.test.ts`。
 
+## 2026-12-10：网页的“设计”：规范、简报、原型、检查（uidesign U）
+
+- **入口**：侧栏“设计”，列表列顶上四个标签，地址 `#/uidesign/<specs|briefs|protos|checks>/<对象>`；列表按当前空间（和它的仓库）取，换空间跟着换。代码 `web/src/views/UiDesign*.vue`、`web/src/components/UiDesign*.vue`，纯逻辑 `web/src/lib/uidesign.ts`。
+- **规范**：合并后的 token、组件和自有块、页面模式、规则和例外，每项写来自哪份规范（页面读继承链上每一份的 `own` 自己判断）；读不了时写出文件和字段；这份和上一级的提议带“现在 / 提议改成”的对照，有 `uidesign.spec.edit` 的人接受或拒绝；原文件逐个改、加、删，保存时服务端校验，失败写在那个文件下面。
+- **简报**：覆盖判断、状态、用时，全文和设计同学的决定。
+- **原型**：版本时间线、场景截图、预览票和钥匙链接（把 `t` / `k` 加到场景地址上）、每版的检查、批注和“按批注改”、确认、放弃、转正、确认下一档、交付包；按钮照服务端给的 `can`。
+- **检查**：按规则分组的问题清单，筛选，多选标已改 / 忽略（可记成例外）/ 重新打开，源码问题能复制 `文件:行`。
+- **设置**：空间设置加“界面设计”一组（`uidesign.spec`、`repoProto`、`playground`、`previewMock`），推进工作加“交任务时查界面规范”。
+- **接口只加字段**：原型的 `createdByName`、`designerName`、`itemTitle`、`busy`、`can`、`packageText`，简报的 `designerName`、`itemTitle`，提议的 `createdByName`。
+- 演示数据 `scripts/doc-screens-uidesign.ts`（示例商城 · 退款改造），测试 `test/web-uidesign.test.ts`。
 ## 2026-12-10：原型转成正式代码，独立页面（uidesign C3、B3）
 
 - **四档完成度**：确认的原型记 `confirmed` → `migrated`（前端迁移完成）→ `integrated`（真实接口接入完成）→ `gated`（上线检查通过），每档记谁、何时、依据，有事项时进时间线（表 `uidesign_protos` 加 `stage`、`stages`、`promote`、`promote_run_id`，第 271 版迁移）。只能记下一档、不能往回；Agent 不能记任何一档；确认版本时宿主记第一档，转正交办评审通过时宿主记第二档，后两档由人在 `POST /api/uidesign/protos/:id/stage {stage, note}` 带说明确认。代码 `src/uidesign/promote.ts`。

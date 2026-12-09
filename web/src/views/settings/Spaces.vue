@@ -13,6 +13,7 @@ import MonoLine from "../../components/MonoLine.vue";
 import RepoLessons from "../../components/RepoLessons.vue";
 import UiCheckbox from "../../components/UiCheckbox.vue";
 import UiSelect from "../../components/UiSelect.vue";
+import UiDesignSpaceSettings from "../../components/UiDesignSpaceSettings.vue";
 
 /**
  * 设置 → 知识 → 空间: the spaces on the left (business spaces with their repositories under them, then
@@ -505,6 +506,11 @@ onMounted(() => {
               <span v-else class="muted small">还没有，第一次交办时建。</span>
             </div>
             <RepoLessons v-if="editing.kind === 'repo' && (!state.me || state.me.role === 'owner')" :key="editing.id" :space="editing.id" />
+          </div>
+
+          <div v-if="editing.kind !== 'personal' && editing.kind !== 'worktree'" class="sp-sec">
+            <h4>界面设计</h4>
+            <UiDesignSpaceSettings :key="editing.id" :settings="editing.settings" :kind="editing.kind" :space-id="editing.id" :parent-id="editing.parentId" />
           </div>
 
           <div class="sp-sec">
