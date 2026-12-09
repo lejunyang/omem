@@ -25,7 +25,7 @@ export const repoProtoSchema = z.strictObject({
   quickCheck: z.string().trim().max(500).optional(),
   /** The repository's own way of making prototypes: a skill's name. */
   skill: z.string().trim().max(80).optional(),
-  /** Turning a confirmed prototype into production code (kept for that step, not used yet). */
+  /** Turning a confirmed prototype into production code (uidesign/promote.ts): the skill and the check added to that delegation. */
   promote: z.strictObject({ skill: z.string().trim().max(80).optional(), check: z.string().trim().max(500).optional() }).optional(),
 });
 export type RepoProto = z.infer<typeof repoProtoSchema>;
@@ -83,6 +83,36 @@ export function inProtoPaths(file: string, paths: string[]): boolean {
     const dir = p.replace(/\/\*\*$/, "").replace(/\/$/, "");
     return !/[*?[{]/.test(dir) && (f === dir || f.startsWith(dir + "/"));
   });
+}
+
+// ---- the prototype workspace for standalone pages (uidesign/playground.ts) ---------------------------
+
+const stateParam = z.string().trim().min(1).max(40).regex(/^[A-Za-z_][\w-]*$/, "参数名只用字母、数字、_ 和 -，字母或 _ 开头");
+/** The space setting `uidesign.playground`: the repository space of the prototype workspace, or that with its options. */
+export const playgroundSchema = z.union([
+  z.string().trim().min(1).max(100).transform((space) => ({ space })),
+  z.strictObject({
+    /** The repository space of the prototype workspace. */
+    space: z.string().trim().min(1).max(100),
+    /** Its preview command (by name); the first of the space's preview commands when not given. */
+    command: z.string().trim().min(1).max(80).optional(),
+    /** The address parameter that picks a state: `state` when not given. */
+    stateParam: stateParam.optional(),
+    /** Run on every version (type check, build). */
+    quickCheck: z.string().trim().max(500).optional(),
+  }),
+]);
+export type Playground = { space: string; command?: string; stateParam?: string; quickCheck?: string };
+export const DEFAULT_STATE_PARAM = "state";
+
+/** Checks `uidesign.playground` when a space's settings are saved; returns the cleaned value. */
+export function checkPlayground(raw: unknown): Playground {
+  const r = playgroundSchema.safeParse(raw);
+  if (!r.success) {
+    const i = r.error.issues[0];
+    throw new Error(`uidesign.playground${i.path.length ? "." + i.path.join(".") : ""}：${i.message}`);
+  }
+  return r.data;
 }
 
 /** Where a scene opens: the page's path under the preview's base, with the scene put in by `sceneParam`. */
