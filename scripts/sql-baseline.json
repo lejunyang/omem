@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 679,
+      "count": 680,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -285,7 +285,7 @@
         "src/search/postgres-text-switch.ts": 5,
         "src/search/present.ts": 4,
         "src/search/read-process.ts": 1,
-        "src/search/read-worker.ts": 2,
+        "src/search/read-worker.ts": 3,
         "src/search/search.ts": 7,
         "src/search/sqlite-text-index.ts": 12,
         "src/search/vectors.ts": 1,
