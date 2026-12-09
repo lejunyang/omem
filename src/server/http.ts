@@ -2496,6 +2496,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   (await import("../uidesign/compare-http.ts")).registerUiDesignCompareRoutes(server, app, who);
   // The style-only delegation (uidesign/fix.ts, §7).
   (await import("../uidesign/fix-http.ts")).registerUiDesignFixRoutes(server, app, who);
+  // The data page's numbers of the design work (uidesign/stats.ts, §15).
+  (await import("../uidesign/stats-http.ts")).registerUiDesignStatsRoutes(server, app, who);
   registerLongTaskRoutes(server, app, who);
   registerStudyRoutes(server, app, who);
   attachPluginStreams(app, server.server);

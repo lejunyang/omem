@@ -433,6 +433,8 @@ export type UdSettings = {
   repoProto?: { command?: string; sceneParam?: string; scenes?: string | string[]; paths?: string | string[]; quickCheck?: string; skill?: string; promote?: { skill?: string; check?: string } };
   playground?: string | { space: string; command?: string; stateParam?: string; quickCheck?: string };
   previewMock?: { set?: string; param?: string };
+  /** A repository's paths a style-only delegation may change (src/uidesign/repo-proto.ts fixPathsSchema). */
+  fixPaths?: string | string[];
 };
 const emptyish = (v: unknown): boolean =>
   v === undefined || v === null || (typeof v === "string" && !v.trim()) || (Array.isArray(v) && !v.length) || (typeof v === "object" && !Array.isArray(v) && !Object.keys(v as object).length);
