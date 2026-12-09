@@ -7,6 +7,7 @@
 import { PassThrough, Readable, Writable } from "node:stream";
 import { execFile, execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { AgentSideConnection, ndJsonStream, RequestError, type McpServer } from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -20,6 +21,8 @@ function runAcme() {
 
 const sessions = new Map<string, McpServer[]>();
 const cwds = new Map<string, string>();
+/** FAKE_MODE=uidesign-fix: each session's script of turns and the turn it is at. */
+const fixScripts = new Map<string, { turns: ({ write: string; text: string } | { remove: string })[][]; at: number }>();
 // FAKE_SYSTEM=1: take the client's systemPrompt (ACP, append mode) on new and resumed sessions.
 const takesSystem = process.env.FAKE_SYSTEM === "1";
 const systems = new Map<string, string>();
@@ -98,7 +101,7 @@ new AgentSideConnection(
     async initialize() {
       return {
         protocolVersion: 1,
-        agentCapabilities: { mcpCapabilities: { http: false }, sessionCapabilities: { ...(threadMode || echo || process.env.FAKE_MODE === "tasks" || process.env.FAKE_MODE === "uidesign-proto" ? { resume: {} } : {}), ...(process.env.FAKE_DELETE_LOG ? { delete: {} } : {}), ...(takesSystem ? { systemPrompt: {} } : {}) } },
+        agentCapabilities: { mcpCapabilities: { http: false }, sessionCapabilities: { ...(threadMode || echo || process.env.FAKE_MODE === "tasks" || process.env.FAKE_MODE === "uidesign-proto" || process.env.FAKE_MODE === "uidesign-fix" ? { resume: {} } : {}), ...(process.env.FAKE_DELETE_LOG ? { delete: {} } : {}), ...(takesSystem ? { systemPrompt: {} } : {}) } },
         agentInfo: { name: "fake-agent", version: "1" },
       } as never;
     },
@@ -932,6 +935,44 @@ new AgentSideConnection(
           if (initialSync) await say(`编码前已读取：${readFileSync(join(cwd, "integration.txt"), "utf8").trim()}`);
           await say(JSON.stringify(result.content));
         } finally { await client.close(); }
+        return { stopReason: "end_turn" as const };
+      }
+      // FAKE_MODE=uidesign-fix: a style-only delegation (test/uidesign-fix.test.ts). The coder follows the
+      // task's `FIX_SCRIPT:<base64 of turns>`: each turn of the session (the first, then each “这一轮作废了”)
+      // writes or removes files in its working directory; a review check approves.
+      if (process.env.FAKE_MODE === "uidesign-fix") {
+        if (prompt.includes("只输出一个 JSON")) {
+          await say("{}");
+          return { stopReason: "end_turn" as const };
+        }
+        const check = /你负责的评审项：(\S+)/.exec(prompt)?.[1];
+        if (check) {
+          const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
+          const client = new Client({ name: "fake-fix-review", version: "1" });
+          await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map((e) => [e.name, e.value])) } as Record<string, string> }));
+          try {
+            await client.callTool({ name: "submit_review", arguments: { verdict: "approved", summary: `${check}：只动了样式`, findings: [] } });
+          } finally { await client.close(); }
+          await say("结论：通过");
+          return { stopReason: "end_turn" as const };
+        }
+        // The task's title may carry a cut-off copy: the longest one is the whole script.
+        const mark = [...prompt.matchAll(/FIX_SCRIPT:([A-Za-z0-9+/=]+)/g)].map((m) => m[1]).sort((x, y) => y.length - x.length)[0];
+        // Kept in a file too: a resumed session may be a new process of this agent.
+        const stateFile = join(tmpdir(), `omem-fake-fix-${process.env.FAKE_FIX_TAG ?? ""}${p.sessionId.replace(/[^\w-]/g, "_")}.json`);
+        if (mark) fixScripts.set(p.sessionId, { turns: JSON.parse(Buffer.from(mark, "base64").toString("utf8")), at: 0 });
+        else if (!fixScripts.has(p.sessionId) && existsSync(stateFile)) fixScripts.set(p.sessionId, JSON.parse(readFileSync(stateFile, "utf8")));
+        const s = fixScripts.get(p.sessionId);
+        const turn = s ? s.turns[s.at++] ?? [] : [];
+        if (s) writeFileSync(stateFile, JSON.stringify(s));
+        const cwd = cwds.get(p.sessionId)!;
+        for (const st of turn) {
+          if ("write" in st) {
+            mkdirSync(dirname(join(cwd, st.write)), { recursive: true });
+            writeFileSync(join(cwd, st.write), st.text);
+          } else rmSync(join(cwd, st.remove), { force: true });
+        }
+        await say(`改了 ${turn.length} 处样式${prompt.includes("这一轮作废了") ? "（回退后重做）" : ""}。`);
         return { stopReason: "end_turn" as const };
       }
       // FAKE_MODE=review: the coder edits a file in its worktree; a review check reports with
