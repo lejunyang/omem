@@ -46,26 +46,37 @@ describe("the folder-level pass runs only when a source's place in the tree chan
     expect(level(app, b)).toBeNull();
   });
 
-  it("reading a knowledge-base node again where it was does not drop the trees; a moved node does", () => {
+  it("reading a knowledge-base node again where it was does not drop the trees; a changed node drops only the trees that show it", () => {
     vi.useFakeTimers();
     const app = testApp();
     createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
+    createSpace(app, { id: "side", name: "项目 B", kind: "project" });
     const node = { nodeToken: "wikA", spaceId: "ws1", parentNodeToken: "", title: "《差旅报销制度》", objToken: "docA", objType: "docx", nodeType: "origin", hasChild: false };
     recordWikiNodes(app, [node as never], { spaceName: "制度库" });
+    // proj has a copy of a page in the knowledge base; side has nothing from it.
+    const url = "https://tenant.larkoffice.com/wiki/wikA";
+    upsertSource(app, { spaceId: "proj", kind: "doc", uri: url, title: "《差旅报销制度》", text: "x", meta: { via: "lark-cli", url, wikiNodeToken: "wikA", wikiSpaceId: "ws1" } });
+    upsertSource(app, { spaceId: "side", kind: "note", uri: "note/n1", title: "想法", text: "x" });
     vi.advanceTimersByTime(4000);
     const first = catalogModule.catalog(app, "proj");
+    const other = catalogModule.catalog(app, "side");
     recordWikiNodes(app, [node as never], { spaceName: "制度库" });
     expect(catalogModule.catalog(app, "proj")).toBe(first);
-    // Renamed: the cached tree goes, nothing is scheduled for levels.
+    // Renamed: the tree showing it goes, nothing is scheduled for levels; a tree without it is kept.
     recordWikiNodes(app, [{ ...node, title: "《差旅报销制度（新）》" } as never], { spaceName: "制度库" });
     const second = catalogModule.catalog(app, "proj");
     expect(second).not.toBe(first);
-    // A page nobody has a copy of, seen for the first time: the tree shows it, levels are made sure of later.
+    expect(catalogModule.catalog(app, "side")).toBe(other);
+    // A page nobody has a copy of, seen for the first time: the tree of its knowledge base shows it.
     recordWikiNodes(app, [{ ...node, nodeToken: "wikB", title: "《请假制度》", objToken: "docB" } as never], { spaceName: "制度库" });
     const third = catalogModule.catalog(app, "proj");
     expect(third).not.toBe(second);
-    // Moved under another node: the trees are rebuilt.
+    expect(third.nodes.get("wn:wikB")?.uncaptured).toBe(true);
+    expect(catalogModule.catalog(app, "side")).toBe(other);
+    // Moved under another node: the tree showing it is rebuilt, the other kept.
     recordWikiNodes(app, [{ ...node, title: "《差旅报销制度（新）》", parentNodeToken: "wikP" } as never], { spaceName: "制度库" });
     expect(catalogModule.catalog(app, "proj")).not.toBe(third);
+    expect(catalogModule.catalog(app, "side")).toBe(other);
+    for (const s of ["proj", "side"]) expect(catalogModule.catalog(app, s).nodes).toEqual(catalogModule.buildCatalog(app, s).nodes);
   });
 });

@@ -112,7 +112,12 @@ const drop = (why: string) => void (stats.dropped[why] = (stats.dropped[why] ?? 
 // ---- the knowledge-base tree, shared by every space ---------------------------------------------
 
 type WikiRow = { token: string; wiki_space_id: string | null; parent_token: string | null; title: string; obj_type: string | null; node_type: string | null; has_child: number | null; error: string | null };
-type WikiData = { wiki: Map<string, WikiRow>; wikiNames: Map<string, string>; topPage: Map<string, { title: string; depth: number }>; at: number };
+type WikiData = {
+  wiki: Map<string, WikiRow>; wikiNames: Map<string, string>; topPage: Map<string, { title: string; depth: number }>; at: number;
+  /** Nodes by the key of the node they hang under when nobody captured them, in the order of `wiki` (`wikiKids`). */
+  kids?: Map<string, WikiKid[]>;
+};
+type WikiKid = { n: WikiRow; i: number };
 const wikiCaches = new WeakMap<App, WikiData>();
 
 /**
@@ -148,6 +153,21 @@ const spaceTitle = (w: WikiData, wsid: string) => {
   return w.wikiNames.get(wsid) || (t ? `「${t.length > 30 ? t.slice(0, 29) + "…" : t}」所在的知识库` : "未加入的知识库");
 };
 const nodeTitle = (n: WikiRow) => n.title || (n.error ? "（无权限查看的目录）" : "（还没读到标题的目录）");
+/** The key a node nobody captured hangs under (`build`, the last loop). */
+const greyParent = (n: WikiRow) => (n.parent_token ? `wn:${n.parent_token}` : `wiki:${n.wiki_space_id}`);
+function wikiKids(w: WikiData) {
+  if (w.kids) return w.kids;
+  const kids = new Map<string, WikiKid[]>();
+  let i = 0;
+  for (const n of w.wiki.values()) {
+    const at = i++;
+    if (!n.wiki_space_id) continue;
+    const list = kids.get(greyParent(n));
+    if (list) list.push({ n, i: at });
+    else kids.set(greyParent(n), [{ n, i: at }]);
+  }
+  return (w.kids = kids);
+}
 
 // ---- invalidation -------------------------------------------------------------------------------
 
@@ -156,8 +176,11 @@ const nodeTitle = (n: WikiRow) => n.title || (n.error ? "（无权限查看的�
  * moved get their folder level again. With `sourceId`, see `catalogSourceChanged`.
  */
 export function catalogChanged(app: App, spaceId?: string, sourceId?: string) {
-  // An id that is no source is a folder whose level changed (setNodeLevel): its tree is dropped as before.
-  if (spaceId && sourceId && catalogSourceChanged(app, sourceId)) return;
+  if (sourceId && catalogSourceChanged(app, sourceId)) return;
+  // An id that is no source, with its space, is a folder whose level changed (attention.ts setNodeLevel and
+  // the reviews of one): the level was passed down over this very tree, which shows nothing else of it.
+  // Dropping it cost a build, and a whole pass to give the levels just given.
+  if (spaceId && sourceId) return;
   stats.cleared++;
   const c = caches.get(app);
   if (spaceId) c?.delete(spaceId);
@@ -189,10 +212,12 @@ export function catalogSourceChanged(app: App, sourceId: string, opts: { gone?: 
       c!.delete(space);
       continue;
     }
-    const done = patchCatalog(cat, sourceId, space === live?.space_id ? toRow(live) : null);
-    if (done === true || done === "same") {
-      stats[done === true ? "patched" : "same"]++;
+    const done = patchCatalog(cat, sourceId, space === live?.space_id ? toRow(live) : null, () => wikiData(app));
+    if (done === "same" || "others" in done) {
+      stats[done === "same" ? "same" : "patched"]++;
       if (space === live?.space_id) patched = true;
+      // A second copy of a page that now comes first (or no longer does) moved with it.
+      if (done !== "same") for (const other of done.others) scheduleNodeLevels(app, space, other, { moved: true });
     } else {
       drop(done.why);
       c!.delete(space);
@@ -207,12 +232,56 @@ export function catalogSourceChanged(app: App, sourceId: string, opts: { gone?: 
 /**
  * What the trees show changed without moving any source that is there (a title; a node nobody has a
  * copy of seen for the first time): the cached trees go, and folder levels are only made sure of later.
+ * `touched`: see `catalogWikiChanged`; without it every tree goes.
  */
-export function catalogRenamed(app: App, opts: { added?: boolean } = {}) {
+export function catalogRenamed(app: App, opts: { added?: boolean; touched?: WikiTouched } = {}) {
+  if (opts.touched) return void catalogWikiChanged(app, opts.touched, { added: opts.added });
   stats.cleared++;
   wikiNodesChanged(app);
   caches.get(app)?.clear();
   if (opts.added) scheduleNodeLevelsLater(app);
+}
+
+/**
+ * Knowledge-base nodes that were written (lark-wiki.ts recordWikiNodes): `tokens` the nodes, `near` the
+ * nodes they hang under now or did before and the nodes that hang under them, `spaces` the knowledge
+ * bases they are in now or were in. `shift`: nodes whose copies and what is under them moved without
+ * the node moving (seen for the first time, so a copy leaves 位置还没读取; a folder that could not be
+ * read, or now can, so what is under it leaves or joins 无权限或未读取的上级).
+ */
+export type WikiTouched = { tokens: string[]; near: string[]; spaces: string[]; shift?: string[] };
+/**
+ * Knowledge-base nodes changed. A tree shows a node only as `wn:<token>` (a page's own node, a folder
+ * above one, or a node nobody captured hanging under one of those or under its knowledge base), and a
+ * knowledge base's title comes from its nodes: so only a tree holding one of the nodes, a node next to
+ * them, or one of their knowledge bases can change. Those trees go; the others are kept as they are.
+ * Folder levels: `moved` (sources under the nodes moved): the spaces whose trees went, and those with
+ * no tree at hand, are passed over again now. Otherwise the sources under `shift` in the trees that went
+ * are passed over, and spaces with no tree at hand later (`scheduleNodeLevelsLater`).
+ */
+export function catalogWikiChanged(app: App, touched: WikiTouched, opts: { moved?: boolean; added?: boolean } = {}) {
+  wikiNodesChanged(app);
+  const keys = new Set([...touched.tokens, ...touched.near].map((t) => `wn:${t}`));
+  for (const ws of touched.spaces) keys.add(`wiki:${ws}`);
+  const kept = new Set<string>();
+  const moves: [string, CatalogRow][] = [];
+  const c = caches.get(app);
+  for (const [space, cat] of c ?? []) {
+    const fresh = Date.now() - cat.builtAt < CATALOG_TTL_MS;
+    if (fresh && ![...keys].some((k) => cat.nodes.has(k))) {
+      kept.add(space);
+      continue;
+    }
+    c!.delete(space);
+    stats.cleared++;
+    if (!fresh || opts.moved) continue;
+    // Known exactly from the tree that went: the others in it stay where they are.
+    kept.add(space);
+    for (const t of touched.shift ?? []) if (cat.nodes.has(`wn:${t}`)) for (const id of sourcesUnder(cat, `wn:${t}`)) moves.push([space, cat.rows.get(id)!]);
+  }
+  if (opts.moved) return void scheduleNodeLevels(app, undefined, undefined, { except: kept });
+  for (const [space, row] of moves) scheduleNodeLevels(app, space, row.id, { row: { ...row, space_id: space, deleted_at: null }, moved: true });
+  if (opts.added || touched.shift?.length) scheduleNodeLevelsLater(app, kept);
 }
 
 /** Follow source changes (once per app): cached trees take the change or are dropped, folder levels reach new sources. */
@@ -271,6 +340,23 @@ type Leaf = Part & { sourceId: string };
 type Placement = { parts: Part[]; leaf: Leaf; wiki?: "own" | "plain"; origin?: [string, string] };
 type Chat = { type: string; title: string; latest: string };
 type Ctx = { wiki: () => WikiData; chats: Map<string, Chat>; from: (token: string) => CatalogRow | undefined };
+
+/** The knowledge-base page a source is a copy of (branch `wiki`). */
+const wikiToken = (r: CatalogRow) => {
+  const docUrl = DOC_URL.exec(r.url ?? r.uri);
+  return r.wiki_node || (docUrl?.[1] === "wiki" ? docUrl[2] : "");
+};
+const wikiSpaceOf = (w: WikiData, r: CatalogRow, token: string) => w.wiki.get(token)?.wiki_space_id || r.wiki_space || "";
+/** The top folder a knowledge-base page goes under: its knowledge base, or 位置还没读取 (kept per row and read of the nodes). */
+const heads = new WeakMap<CatalogRow, { w: WikiData; head: string }>();
+const wikiHead = (w: WikiData, r: CatalogRow) => {
+  const hit = heads.get(r);
+  if (hit?.w === w) return hit.head;
+  const wsid = wikiSpaceOf(w, r, wikiToken(r));
+  const head = wsid ? `wiki:${wsid}` : "wiki:?";
+  heads.set(r, { w, head });
+  return head;
+};
 
 /** Which rule of the table at the top places a source. */
 type Branch = "chat" | "wiki" | "drive" | "web" | "period" | "work" | "path" | "other";
@@ -351,8 +437,7 @@ function placeRow(r: CatalogRow, ctx: Ctx): Placement {
     const token = r.wiki_node || (docUrl[1] === "wiki" ? docUrl[2] : "");
     if (token) {
       const w = ctx.wiki();
-      const node = w.wiki.get(token);
-      const wsid = node?.wiki_space_id || r.wiki_space || "";
+      const wsid = wikiSpaceOf(w, r, token);
       const own: Leaf = { key: `wn:${token}`, title: r.title, kind: "wiki-node", sourceId: r.id };
       if (wsid) return { parts: wikiChain(w, token, wsid), leaf: own, wiki: "own", origin: [wsid, (r.url ?? r.uri).replace(/^(https?:\/\/[^/]+).*$/, "$1")] };
       return { parts: [{ key: "wiki:?", title: "知识库（位置还没读取）", kind: "group", sort: "2" }], leaf: own, wiki: "plain" };
@@ -498,25 +583,27 @@ function build(app: App, spaceId: string): Catalog {
 
 // ---- one source into a cached tree --------------------------------------------------------------
 
-type Patched = true | "same" | { why: string };
+/** `same`: nothing the tree shows changed; `others`: sources besides this one whose place changed with it. */
+type Patched = "same" | { others: string[] } | { why: string };
 
 /**
  * Take one source's change (`row`: as it is now in this space; null: gone from it) into a built tree in
  * place, leaving it exactly as `buildCatalog` would build it now. What depends on more than the source
  * itself is checked: a chat's name and type come from all its archives; a doc linked from others names
- * their folder; a knowledge-base page claims a node others hang under, and its greyed children follow.
- * Where the result could depend on the order sources are placed in — knowledge-base pages, a folder
+ * their folder. A knowledge-base page is placed by building its knowledge base's folder again from the
+ * tree's own rows (`rebuildHead`), the way `build` does, so every order the build has is kept there.
+ * Where the result could depend on the order sources are placed in and this cannot follow it — a folder
  * made by different sources with different titles (`chat:other`), equal neighbours in a folder whose
- * order is the order they were made in — it does not try: the tree is dropped and built again.
+ * order is the order they were made in, knowledge bases sharing nodes — it does not try: the tree is
+ * dropped and built again.
  */
-function patchCatalog(cat: Catalog, id: string, row: CatalogRow | null): Patched {
+function patchCatalog(cat: Catalog, id: string, row: CatalogRow | null, wiki: () => WikiData): Patched {
   const old = cat.rows.get(id);
   if (!old && !row) return "same";
   if (old && row && sameInputs(old, row)) {
     cat.rows.set(id, row);
     return "same";
   }
-  if ((old && branchOf(old) === "wiki") || (row && branchOf(row) === "wiki")) return { why: "知识库文档" };
   // Another doc's folder is named after this one (`from:`): it would move or be renamed with it.
   const tokens = new Set([...tokensOf(old), ...tokensOf(row)]);
   if (tokens.size)
@@ -524,24 +611,256 @@ function patchCatalog(cat: Catalog, id: string, row: CatalogRow | null): Patched
       if (r.id !== id && r.parent_url && tokens.has(DOC_URL.exec(r.parent_url)?.[2] ?? "")) return { why: "被别的文档链接" };
   const before = old ? chainOf(cat, id) : [];
   if (before.includes("chat:other")) return { why: "其他会话" };
+  const oldWiki = !!old && branchOf(old) === "wiki", newWiki = !!row && branchOf(row) === "wiki";
 
   if (row) cat.rows.set(id, row);
   else cat.rows.delete(id);
-  if (old && !removeLeaf(cat, id)) return { why: "同级排序相同" };
+  if (old && !oldWiki && !removeLeaf(cat, id)) return { why: "同级排序相同" };
   const chats = chatsOf.get(cat);
   if (!chats) return { why: "没有会话汇总" };
   for (const chatId of new Set([old, row].flatMap((r) => (r?.kind === "chat" && r.chat_id ? [r.chat_id] : [])))) {
     const why = refreshChat(cat, chats, chatId);
     if (why) return { why };
   }
-  if (row) {
+  // Knowledge-base folders before the rest: a copy that leaves one may have been a leaf of the same key there.
+  const others: string[] = [];
+  // Only the title of a page changed (the common case): its node is renamed where it is.
+  const kept = oldWiki && newWiki ? retitlePage(cat, old!, row!, wiki) : false;
+  if (typeof kept === "string") return { why: kept };
+  if (!kept && (oldWiki || newWiki)) {
+    const w = wiki();
+    for (const head of new Set([...(oldWiki ? [wikiHead(w, old!)] : []), ...(newWiki ? [wikiHead(w, row!)] : [])])) {
+      const done = rebuildHead(cat, head, w, id, oldWiki ? old! : null);
+      if (typeof done === "string") return { why: done };
+      others.push(...done);
+    }
+  }
+  if (row && !newWiki) {
     const ctx: Ctx = { wiki: () => { throw new Error("not a knowledge-base page"); }, chats, from: (t) => fromOf(cat, t) };
     const p = placeRow(row, ctx);
     if (p.wiki || p.parts.some((x) => x.key === "chat:other")) return { why: "其他会话" };
     const why = addPlacement(cat, p);
     if (why) return { why };
   }
-  return true;
+  return { others };
+}
+
+/**
+ * A knowledge-base page whose place is what it was (same address, node and knowledge base): what can
+ * differ is its title, which is its node's title and sort key, or its leaf's beside the node it is a
+ * second copy of. A node an earlier page made as a folder above it keeps that folder's sort key and
+ * takes the title only when there is one. False when the page has no node of its own here (a second
+ * copy under 位置还没读取); a reason when its new place among equal neighbours depends on the build order.
+ */
+function retitlePage(cat: Catalog, old: CatalogRow, row: CatalogRow, wiki: () => WikiData): boolean | string {
+  if (old.uri !== row.uri || old.url !== row.url || old.wiki_node !== row.wiki_node || old.wiki_space !== row.wiki_space) return false;
+  const key = cat.nodeOf.get(row.id);
+  const node = key ? cat.nodes.get(key) : undefined;
+  if (!key || node?.sourceId !== row.id) return false;
+  let title = row.title, sort = row.title;
+  if (key.startsWith("wn:")) {
+    // Made first as a folder of a page placed before this one (a page below it that is no second copy of it).
+    const folder = sourcesUnder(cat, key).some((s) => {
+      if (s === row.id) return false;
+      const own = cat.nodeOf.get(s);
+      if (own === `src:${s}` && cat.nodes.get(own)?.parent === key) return false;
+      return rowOrder(cat.rows.get(s)!, row) < 0;
+    });
+    if (folder) {
+      const n = wiki().wiki.get(key.slice(3));
+      if (!n) return false;
+      title = row.title || nodeTitle(n);
+      sort = node.sort;
+    }
+  }
+  if (node.title === title && node.sort === sort) return true;
+  // Only this node moves among its neighbours: equal ones it leaves keep their order; where it lands, it must have none.
+  detach(cat, key, false);
+  node.title = title;
+  node.sort = sort;
+  return insert(cat, node) || "同级排序相同";
+}
+
+class Tangled extends Error {}
+
+/**
+ * Build one knowledge base's folder (`wiki:<id>`, or `wiki:?`) of a tree again from the tree's rows and
+ * the knowledge-base nodes, the way `build` does: its pages in `rowOrder`, each with its chain, then the
+ * nodes nobody captured, round by round in the order of `wiki_nodes`. Inside the folder that makes the
+ * same nodes in the same order, so equal neighbours keep the build's order too. It holds while the folder
+ * shares nothing with the rest of the tree; otherwise (a page filed under another knowledge base's node,
+ * a node that leaves and would hang greyed elsewhere, greyed nodes elsewhere whose link comes from this
+ * folder's first page) it says why. `patched`/`was`: the source that changed and how it was before.
+ * Returns the other sources whose place changed (a second copy of a page that now comes first).
+ */
+function rebuildHead(cat: Catalog, head: string, w: WikiData, patched: string, was: CatalogRow | null): string[] | string {
+  const headW = head === "wiki:?" ? null : head.slice("wiki:".length);
+  // In `rowOrder`, the address test done once per page (as `build` does).
+  const mine = [...cat.rows.values()]
+    .filter((r) => branchOf(r) === "wiki" && wikiHead(w, r) === head)
+    .map((r) => ({ r, wiki: isWikiUri(r.uri) }))
+    .sort((a, b) => (a.wiki !== b.wiki ? (a.wiki ? -1 : 1) : a.r.uri < b.r.uri ? -1 : a.r.uri > b.r.uri ? 1 : a.r.id < b.r.id ? -1 : a.r.id > b.r.id ? 1 : 0))
+    .map((x) => x.r);
+
+  // The folder as it is: every node in it belongs to a page of this knowledge base.
+  const old = new Set<string>();
+  for (const stack = cat.nodes.has(head) ? [head] : []; stack.length; ) {
+    const k = stack.pop()!;
+    old.add(k);
+    for (const c of cat.children.get(k) ?? []) stack.push(c);
+  }
+  for (const k of old) {
+    const s = cat.nodes.get(k)!.sourceId;
+    if (!s || s === patched) continue;
+    const r = cat.rows.get(s);
+    if (!r || branchOf(r) !== "wiki" || wikiHead(w, r) !== head) return "知识库互相挂靠";
+  }
+  // ...and the page that changed was in it (a page's chain may run through another knowledge base's
+  // folder made first: then its node is there, and building this folder alone would leave it behind).
+  // Pages still here whose nodes are elsewhere run into those nodes below (`add`).
+  const wasKey = was && wikiHead(w, was) === head ? cat.nodeOf.get(patched) : undefined;
+  if (wasKey && !old.has(wasKey)) return "知识库互相挂靠";
+  const hostOf = (r: CatalogRow | undefined) => (r ? (r.url ?? r.uri).replace(/^(https?:\/\/[^/]+).*$/, "$1") : undefined);
+  // `build` takes the link of greyed nodes from the first page of their knowledge base (`origins`).
+  const stayed = mine.find((r) => r.id !== patched);
+  const firstBefore = was && wikiHead(w, was) === head && (!stayed || rowOrder(was, stayed) < 0) ? was : stayed;
+  const originBefore = headW ? hostOf(firstBefore) : undefined;
+  const headHost = headW ? hostOf(mine[0]) : undefined;
+  const chainBefore = new Map(mine.map((r) => [r.id, cat.nodeOf.get(r.id)]));
+
+  for (const k of old) {
+    const n = cat.nodes.get(k)!;
+    if (n.sourceId && cat.nodeOf.get(n.sourceId) === k) cat.nodeOf.delete(n.sourceId);
+    cat.nodes.delete(k);
+    cat.children.delete(k);
+  }
+  if (old.size) detachKey(cat, ROOT, head);
+
+  const made = new Set<string>();
+  const lists = new Map<string, string[]>();
+  let top: CatalogNode | undefined;
+  const add = (n: Omit<CatalogNode, "sort"> & { sort?: string }) => {
+    const have = cat.nodes.get(n.key);
+    if (have) {
+      if (!made.has(n.key)) throw new Tangled();
+      if (n.sourceId && !have.sourceId) Object.assign(have, { sourceId: n.sourceId, title: n.title || have.title, uncaptured: false });
+      return;
+    }
+    const node: CatalogNode = { ...n, sort: n.sort ?? n.title };
+    if (n.parent === ROOT) {
+      if (n.key !== head) throw new Tangled();
+      top = node;
+    } else if (!made.has(n.parent)) throw new Tangled();
+    else {
+      const list = lists.get(n.parent);
+      if (list) list.push(n.key);
+      else lists.set(n.parent, [n.key]);
+    }
+    cat.nodes.set(n.key, node);
+    made.add(n.key);
+  };
+  const ctx: Ctx = { wiki: () => w, chats: new Map(), from: () => undefined };
+  // Hosts of the other knowledge bases, for greyed nodes of theirs that hang in this folder (rare).
+  let hosts: Map<string, string> | undefined;
+  const hostFor = (ws: string) => {
+    if (!hosts) {
+      hosts = new Map();
+      for (const r of [...cat.rows.values()].filter((r) => branchOf(r) === "wiki").sort(rowOrder)) {
+        const rw = wikiSpaceOf(w, r, wikiToken(r));
+        if (rw && !hosts.has(rw)) hosts.set(rw, hostOf(r)!);
+      }
+    }
+    return hosts.get(ws);
+  };
+  try {
+    for (const r of mine) {
+      const p = placeRow(r, ctx);
+      let parent = ROOT;
+      for (const part of p.parts) {
+        add({ ...part, parent });
+        parent = part.key;
+      }
+      const own = p.wiki === "own" ? cat.nodes.get(p.leaf.key) : undefined;
+      if (own?.sourceId) add({ key: `src:${r.id}`, title: r.title, kind: "source", sourceId: r.id, parent: own.key });
+      else add({ ...p.leaf, parent });
+    }
+    // Nodes nobody captured, as `build` adds them: a round goes through `wiki_nodes` in order, and a node is
+    // added when what it hangs under is there by then (one added earlier in the same round counts).
+    const kids = wikiKids(w);
+    const heap = new MinHeap<WikiKid>((a, b) => a.i - b.i);
+    for (const k of made) for (const c of kids.get(k) ?? []) heap.push(c);
+    let next: WikiKid[] = [];
+    for (let round = 0; round < 64 && heap.size; round++) {
+      while (heap.size) {
+        const c = heap.pop()!;
+        const key = `wn:${c.n.token}`;
+        if (cat.nodes.has(key)) continue;
+        const ws = c.n.wiki_space_id!;
+        const from = ws === headW ? headHost : hostFor(ws);
+        add({ key, title: nodeTitle(c.n), kind: "wiki-node", parent: greyParent(c.n), uncaptured: true, ...(from ? { url: `${from}/wiki/${c.n.token}` } : {}) });
+        for (const d of kids.get(key) ?? []) (d.i > c.i ? heap : next).push(d);
+      }
+      for (const d of next) heap.push(d);
+      next = [];
+    }
+  } catch (e) {
+    if (e instanceof Tangled) return "知识库互相挂靠";
+    throw e;
+  }
+  // A node that left the folder may hang greyed under what is still there elsewhere.
+  for (const k of old) if (!made.has(k) && k.startsWith("wn:")) {
+    const n = w.wiki.get(k.slice(3));
+    if (n?.wiki_space_id && cat.nodes.has(greyParent(n))) return "知识库互相挂靠";
+  }
+  // The first page of the knowledge base changed host: its greyed nodes in other folders would change link.
+  if (headW && headHost !== originBefore)
+    for (const n of cat.nodes.values())
+      if (n.uncaptured && !made.has(n.key) && w.wiki.get(n.key.slice(3))?.wiki_space_id === headW) return "知识库互相挂靠";
+
+  for (const [parent, list] of lists) cat.children.set(parent, list.sort((a, b) => nodeOrder(cat.nodes.get(a)!, cat.nodes.get(b)!)));
+  for (const k of made) {
+    const n = cat.nodes.get(k)!;
+    if (n.sourceId) cat.nodeOf.set(n.sourceId, k);
+  }
+  // Where it sits among the top folders depends on when it was made there: only without an equal neighbour.
+  if (top && !insert(cat, top)) return "同级排序相同";
+  return mine.filter((r) => r.id !== patched && cat.nodeOf.get(r.id) !== chainBefore.get(r.id)).map((r) => r.id);
+}
+
+/** A min-heap (the next node of a round in `wiki_nodes` order). */
+class MinHeap<T> {
+  private items: T[] = [];
+  private less: (a: T, b: T) => number;
+  constructor(less: (a: T, b: T) => number) { this.less = less; }
+  get size() { return this.items.length; }
+  push(x: T) {
+    const a = this.items;
+    a.push(x);
+    for (let i = a.length - 1; i > 0; ) {
+      const p = (i - 1) >> 1;
+      if (this.less(a[i], a[p]) >= 0) break;
+      [a[i], a[p]] = [a[p], a[i]];
+      i = p;
+    }
+  }
+  pop() {
+    const a = this.items;
+    const top = a[0];
+    const last = a.pop();
+    if (a.length && last !== undefined) {
+      a[0] = last;
+      for (let i = 0; ; ) {
+        const l = 2 * i + 1, r = l + 1;
+        let m = i;
+        if (l < a.length && this.less(a[l], a[m]) < 0) m = l;
+        if (r < a.length && this.less(a[r], a[m]) < 0) m = r;
+        if (m === i) break;
+        [a[i], a[m]] = [a[m], a[i]];
+        i = m;
+      }
+    }
+    return top;
+  }
 }
 
 /** Whether a source changed nothing `buildCatalog` reads of it (its level and text aside). */
@@ -598,6 +917,14 @@ function insert(cat: Catalog, node: CatalogNode) {
   }
   list.splice(lo, 0, node.key);
   return !tied(cat, node.key);
+}
+/** Take a key out of a parent's list (the node itself may be gone already). */
+function detachKey(cat: Catalog, parent: string, key: string) {
+  const list = cat.children.get(parent);
+  const i = list ? list.indexOf(key) : -1;
+  if (i < 0) return;
+  list!.splice(i, 1);
+  if (!list!.length) cat.children.delete(parent);
 }
 /** Take a node out of its parent's list (and out of the tree unless `keep` is false). */
 function detach(cat: Catalog, key: string, remove = true) {
