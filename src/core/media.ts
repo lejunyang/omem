@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
-import { cpus, setPriority } from "node:os";
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { cpus, freemem, setPriority, totalmem } from "node:os";
 import { extname, join } from "node:path";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
@@ -16,10 +16,12 @@ import { forgetTool, installArgs, installSpec, toolCommand, toolStatus } from ".
  * when it saves at least 10%; otherwise the original is recorded as kept and not tried again
  * with the same settings.
  *
- * One job at a time in the server process, running `media.concurrency` ffmpeg at once at low
- * priority (read as it goes: a change applies to the running job). Progress is saved as it goes;
- * a job cut off by a restart or crash carries on when the service starts again (resumeMediaJob),
- * and one stopped by hand continues from the page. Finished files are never redone: candidates()
+ * One job at a time in the server process, running up to `media.concurrency` ffmpeg at once at low
+ * priority (read as it goes: a change applies to the running job). Each file waits until the memory
+ * it is expected to take is free (see "memory" below); video is never encoded larger than 4K.
+ * Progress is saved as it goes; a job cut off by a restart or crash carries on when the service
+ * starts again (resumeMediaJob: the files that were being compressed then go last, one at a time,
+ * and are given up after a second cut), and one stopped by hand continues from the page. Finished files are never redone: candidates()
  * skips what file_variants already has. A copy is renamed into files/ under a 'pending' row, so a
  * crash in between leaves nothing unaccounted for (cleanPending).
  *
@@ -55,12 +57,15 @@ export type MediaJob = {
   failed: number;
   processedBytes: number;
   savedBytes: number;
-  running: { name: string; type: MediaKind; bytes: number; progress: number }[];
+  /** `waiting`: started, but waiting for memory before ffmpeg runs. */
+  running: { name: string; type: MediaKind; bytes: number; progress: number; waiting?: boolean }[];
   recent: Result[];
   /** Started by media.auto for newly stored files. */
   auto?: boolean;
   /** Times it carried on after a restart or a stop. */
   resumed?: number;
+  /** Files that were being compressed when the job was cut off, and how many times. */
+  interrupted?: Record<string, number>;
 };
 
 const LAST = "media_compress_last";
@@ -203,15 +208,171 @@ export function mediaOverview(app: App) {
   };
 }
 
+// ---- memory ---------------------------------------------------------------------------
+//
+// Encoders hold many whole frames at once, and SVT-AV1 ignores ffmpeg's -threads: it starts
+// threads and frame buffers for every core. Measured with SVT-AV1 1.4 on 64 cores: an 8K clip took
+// 24 GiB (1,900 threads); with lp=6 the same clip took 5.5 GiB scaled to 4K, 1080p took 1.2 GiB.
+// Eight 8K encodes at once once used up 247 GiB on a machine without swap and froze it. So: video
+// is encoded at most 4K, SVT-AV1 gets lp, each file waits until its estimate fits in what the
+// system has free (less a reserve), and a watchdog stops the largest encode when memory runs low.
+
+const GiB = 2 ** 30;
+const MiB = 2 ** 20;
+/** Longest side video is encoded at, even when no limit is set. */
+export const VIDEO_MAX_SIDE = 3840;
+/** SVT-AV1 `lp`: 1–6 means the same in every version (cores before 2.0, level of parallelism since). */
+const SVT_LP_MAX = 6;
+/** Two 4K encodes at once are allowed only when the estimate says they fit and neither is this big. */
+const HEAVY_PIXELS = 2560 * 1440;
+/** A file waits this long for memory while nothing else runs, then fails (retry from the page). */
+const WAIT_ALONE_MS = 10 * 60_000;
+
+type MemoryProbe = { available: () => number; total: () => number; rss: (pid: number) => number | null };
+const systemMemory: MemoryProbe = {
+  // freemem() is MemAvailable on Linux; availableMemory() adds a cgroup limit when there is one.
+  available: () => Math.min(freemem(), process.availableMemory?.() ?? Infinity),
+  total: () => totalmem(),
+  rss: (pid) => {
+    try {
+      const kb = /VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1];
+      return kb ? Number(kb) * 1024 : null;
+    } catch { return null; }
+  },
+};
+let memory: MemoryProbe = systemMemory;
+let pollMs = 3000;
+let watchMs = 2000;
+let waitAloneMs = WAIT_ALONE_MS;
+
+/** Tests: a fake view of memory and faster polling; null puts the real ones back. */
+export function setMediaMemoryForTests(probe: Partial<MemoryProbe> | null, timing: { pollMs?: number; watchMs?: number; waitAloneMs?: number } = {}) {
+  memory = probe ? { ...systemMemory, ...probe } : systemMemory;
+  pollMs = timing.pollMs ?? (probe ? 20 : 3000);
+  watchMs = timing.watchMs ?? (probe ? 20 : 2000);
+  waitAloneMs = timing.waitAloneMs ?? WAIT_ALONE_MS;
+}
+
+/** Kept free for everything else: 15% of memory, between 1 and 8 GiB. */
+const reserve = (total: number) => Math.min(8 * GiB, Math.max(1 * GiB, total * 0.15));
+/** Below this the watchdog stops an encode: 5% of memory, between 512 MiB and 4 GiB. */
+const floor = (total: number) => Math.min(4 * GiB, Math.max(512 * MiB, total * 0.05));
+
+/** The longest side a file is encoded at, or 0 for its own size. */
+function maxSideFor(type: MediaKind, o: Pick<CompressOptions, "mode" | "maxSide">) {
+  const set = o.mode === "lossy" && o.maxSide > 0 ? o.maxSide : 0;
+  if (type !== "video") return type === "image" ? set : 0;
+  return set ? Math.min(set, VIDEO_MAX_SIDE) : VIDEO_MAX_SIDE;
+}
+
+/** Width and height after scaling the longest side down to `side` (never up). */
+function fitted(w: number, h: number, side: number) {
+  const k = side && Math.max(w, h) > side ? side / Math.max(w, h) : 1;
+  return { w: Math.round(w * k), h: Math.round(h * k) };
+}
+
+/**
+ * What compressing one file is expected to take at its peak, from the measurements above with
+ * some room: decoding costs about 64 bytes a source pixel, encoding about 600 an output pixel.
+ * Unknown sizes count as 4K.
+ */
+export function memoryEstimate(type: MediaKind, size: { width?: number; height?: number }, side: number) {
+  if (type === "audio") return 256 * MiB;
+  const known = !!(size.width && size.height);
+  const w = known ? size.width! : 3840, h = known ? size.height! : 2160;
+  if (type === "image") return known ? 256 * MiB + w * h * 24 : 512 * MiB;
+  const out = fitted(w, h, side);
+  return 512 * MiB + w * h * 64 + out.w * out.h * 600;
+}
+
+type Lease = { name: string; need: number; heavy: boolean; alone: boolean; child?: ChildProcess; stoppedFor?: string };
+const leases = new Set<Lease>();
+let watchdog: ReturnType<typeof setInterval> | null = null;
+const fmtGiB = (n: number) => `${(n / GiB).toFixed(1)} GB`;
+
+/** What the admitted encodes are still expected to add: their estimate less what they already use. */
+function stillComing() {
+  let sum = 0;
+  for (const l of leases) sum += Math.max(0, l.need - ((l.child?.pid && memory.rss(l.child.pid)) || 0));
+  return sum;
+}
+
+/**
+ * Wait until this file may start: memory for its estimate is free on top of the reserve and what
+ * running encodes will still take, at most one big video at a time, and a file marked `alone`
+ * runs by itself. Resolves to null when admitted (release() after), or why it gives up.
+ */
+async function admit(lease: Lease, slot: { waiting?: boolean }): Promise<string | null> {
+  const since = Date.now();
+  for (;;) {
+    if (stopping) return "已停止";
+    const others = [...leases];
+    const blocked = (lease.alone && others.length > 0) || others.some((l) => l.alone) || (lease.heavy && others.some((l) => l.heavy));
+    if (!blocked) {
+      const total = memory.total(), available = memory.available();
+      const room = available - reserve(total) - stillComing();
+      if (room >= lease.need) {
+        leases.add(lease);
+        slot.waiting = false;
+        watch();
+        return null;
+      }
+      if (!others.length && Date.now() - since > waitAloneMs)
+        return `可用内存不够：估计要 ${fmtGiB(lease.need)}，可用 ${fmtGiB(available)}（给其他程序留 ${fmtGiB(reserve(total))}）；把长边上限调小后可以重试`;
+    }
+    slot.waiting = true;
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
+}
+
+function release(lease: Lease) {
+  leases.delete(lease);
+  if (!leases.size && watchdog) {
+    clearInterval(watchdog);
+    watchdog = null;
+  }
+}
+
+/** While encodes run: when free memory falls below the floor, stop the one using the most. */
+function watch() {
+  if (watchdog) return;
+  watchdog = setInterval(() => {
+    const total = memory.total(), available = memory.available();
+    if (available >= floor(total)) return;
+    const live = [...leases].filter((l) => l.child && !l.stoppedFor && l.child.exitCode === null);
+    if (!live.length) return;
+    const size = (l: Lease) => (l.child?.pid && memory.rss(l.child.pid)) || 0;
+    // Without a reading (not Linux), the last one started.
+    const worst = live.reduce((a, b) => (size(b) >= size(a) ? b : a));
+    const used = size(worst);
+    worst.stoppedFor = `压缩时可用内存只剩 ${fmtGiB(available)}，停下了这个文件${used ? `（它占 ${fmtGiB(used)}）` : ""}；把长边上限调小后可以重试`;
+    console.warn(`[omem] ${worst.stoppedFor}：${worst.name}`);
+    worst.child!.kill("SIGKILL");
+  }, watchMs);
+  watchdog.unref?.();
+}
+
+let svtParams: boolean | null = null;
+/** ffmpeg 5.1 and later take -svtav1-params; older ones fail on it. */
+function hasSvtParams(ffmpeg: string[]) {
+  if (svtParams == null) {
+    const r = spawnSync(ffmpeg[0], [...ffmpeg.slice(1), "-hide_banner", "-h", "encoder=libsvtav1"], { encoding: "utf8", windowsHide: true, timeout: 30_000 });
+    svtParams = String(r.stdout ?? "").includes("svtav1-params");
+  }
+  return svtParams;
+}
+
 // ---- encoding -------------------------------------------------------------------------
 
 /** ffmpeg output arguments and extension for one file, or why it cannot be done. */
 export function encodePlan(name: string, type: MediaKind, o: CompressOptions, enc: string[]): { ext: string; codec: string; args: string[] } | string {
   const ext = extname(name).toLowerCase();
   const has = (e: string) => enc.includes(e);
-  // AV1 and H.264 in 4:2:0 need even sides, so video is always scaled (to the same size when there is no limit).
-  const fit = (even: boolean) => (o.mode === "lossy" && o.maxSide > 0
-    ? ["-vf", `scale=w='min(iw,${o.maxSide})':h='min(ih,${o.maxSide})':force_original_aspect_ratio=decrease${even ? ":force_divisible_by=2" : ""}`]
+  // AV1 and H.264 in 4:2:0 need even sides, so video is always scaled; it is also never encoded
+  // larger than 4K, whatever the limit (an 8K encode takes tens of GB, see maxSideFor).
+  const side = maxSideFor(type, o);
+  const fit = (even: boolean) => (side
+    ? ["-vf", `scale=w='min(iw,${side})':h='min(ih,${side})':force_original_aspect_ratio=decrease${even ? ":force_divisible_by=2" : ""}`]
     : even ? ["-vf", "scale=w='trunc(iw/2)*2':h='trunc(ih/2)*2'"] : []);
   if (type === "image") {
     const anim = ext === ".gif";
@@ -240,10 +401,11 @@ const children = new Set<ChildProcess>();
 let stopping = false;
 
 /** Run a tool and collect its output; `onLine` sees stdout lines as they come (ffmpeg -progress). */
-function runTool(cmd: string[], args: string[], onLine?: (line: string) => void): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function runTool(cmd: string[], args: string[], onLine?: (line: string) => void, onSpawn?: (p: ChildProcess) => void): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((ok) => {
     const p = spawn(cmd[0], [...cmd.slice(1), ...args], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     children.add(p);
+    onSpawn?.(p);
     if (p.pid) try { setPriority(p.pid, 15); } catch { /* not permitted here */ }
     let stdout = "", stderr = "", buf = "";
     p.stdout!.on("data", (d: Buffer) => {
@@ -262,11 +424,23 @@ function runTool(cmd: string[], args: string[], onLine?: (line: string) => void)
 }
 
 async function probeDuration(path: string): Promise<number | null> {
+  return (await probeMedia(path)).duration ?? null;
+}
+
+/** Duration and the first video stream's size, as far as ffprobe can tell. */
+async function probeMedia(path: string): Promise<{ duration?: number; width?: number; height?: number }> {
   const cmd = toolCommand("ffprobe");
-  if (!cmd) return null;
-  const r = await runTool(cmd, ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path]);
-  const n = Number.parseFloat(r.stdout.trim().split("\n").pop() ?? "");
-  return r.code === 0 && Number.isFinite(n) ? n : null;
+  if (!cmd) return {};
+  const r = await runTool(cmd, ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", path]);
+  if (r.code !== 0) return {};
+  try {
+    const j = JSON.parse(r.stdout) as { streams?: { width?: number; height?: number }[]; format?: { duration?: string } };
+    const n = Number.parseFloat(j.format?.duration ?? "");
+    const s = j.streams?.[0];
+    return { duration: Number.isFinite(n) ? n : undefined, width: s?.width || undefined, height: s?.height || undefined };
+  } catch {
+    return {};
+  }
 }
 
 function hashFile(path: string): Promise<string> {
@@ -278,28 +452,48 @@ function hashFile(path: string): Promise<string> {
 
 const lastError = (stderr: string) => stderr.trim().split("\n").filter((l) => !/already installed/.test(l)).pop()?.slice(0, 300) || "ffmpeg 失败";
 
+type VariantRecord = Omit<Result, "name" | "type" | "from" | "status"> & { status: Result["status"] | "pending" };
+
+/** Write the outcome for one file to file_variants. */
+function recordVariant<R extends VariantRecord>(app: App, c: Candidate, o: CompressOptions, r: R, codec = "") {
+  run(app.db, `insert or replace into file_variants(original, status, file, mode, quality, codec, original_bytes, bytes, error, created_at) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    c.name, r.status, r.file ?? null, o.mode, o.mode === "lossy" ? o.quality : "", codec, c.bytes, r.to ?? null, r.error ?? null, new Date().toISOString());
+  return { name: c.name, type: c.type, from: c.bytes, ...r } as Result;
+}
+
 /** Compress one stored file; records the outcome in file_variants. */
-async function compressOne(app: App, c: Candidate, o: CompressOptions, enc: string[], tmpDir: string, slot: MediaJob["running"][number]): Promise<Result> {
-  const record = <R extends Omit<Result, "name" | "type" | "from" | "status"> & { status: Result["status"] | "pending" }>(r: R, codec = "") => {
-    run(app.db, `insert or replace into file_variants(original, status, file, mode, quality, codec, original_bytes, bytes, error, created_at) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      c.name, r.status, r.file ?? null, o.mode, o.mode === "lossy" ? o.quality : "", codec, c.bytes, r.to ?? null, r.error ?? null, new Date().toISOString());
-    return { name: c.name, type: c.type, from: c.bytes, ...r };
-  };
+async function compressOne(app: App, c: Candidate, o: CompressOptions, enc: string[], tmpDir: string, slot: MediaJob["running"][number], alone = false): Promise<Result> {
+  const record = <R extends VariantRecord>(r: R, codec = "") => recordVariant(app, c, o, r, codec);
   const plan = encodePlan(c.name, c.type, o, enc);
   if (typeof plan === "string") return record({ status: "failed", error: plan });
   const ffmpeg = toolCommand("ffmpeg");
   if (!ffmpeg) throw new Error("找不到 ffmpeg");
   const input = join(app.filesDir, c.name);
   const tmp = join(tmpDir, `${c.name}${plan.ext}`);
+  let lease: Lease | null = null;
   try {
-    const duration = c.type === "image" ? null : await probeDuration(input);
+    const probed = await probeMedia(input);
+    const duration = c.type === "image" ? null : probed.duration ?? null;
+    const side = maxSideFor(c.type, o);
+    const out = probed.width && probed.height ? fitted(probed.width, probed.height, side) : null;
+    lease = { name: c.name, need: memoryEstimate(c.type, probed, side), heavy: c.type === "video" && (!out || out.w * out.h > HEAVY_PIXELS), alone };
+    const refused = await admit(lease, slot);
+    if (refused) {
+      lease = null;
+      if (stopping) return { name: c.name, type: c.type, from: c.bytes, status: "failed", error: "已停止" };
+      return record({ status: "failed", error: refused }, plan.codec);
+    }
     // Several run at once: each gets its share of the cores rather than all of them.
-    const threads = String(Math.max(1, Math.floor(cpus().length / concurrency(app))));
-    const r = await runTool(ffmpeg, ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", input, ...plan.args, "-threads", threads, "-progress", "pipe:1", "-nostats", tmp], (line) => {
+    const threads = Math.max(1, Math.floor(cpus().length / concurrency(app)));
+    // SVT-AV1 does not take -threads; lp bounds its threads and with them its frame buffers.
+    const svt = plan.codec === "av1" && hasSvtParams(ffmpeg) ? ["-svtav1-params", `lp=${Math.min(threads, SVT_LP_MAX)}`] : [];
+    const held = lease;
+    const r = await runTool(ffmpeg, ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", input, ...plan.args, ...svt, "-threads", String(threads), "-progress", "pipe:1", "-nostats", tmp], (line) => {
       const us = /^out_time_us=(\d+)/.exec(line)?.[1];
       if (us && duration) slot.progress = Math.min(1, Number(us) / 1e6 / duration);
-    });
+    }, (p) => { held.child = p; });
     if (stopping) return { name: c.name, type: c.type, from: c.bytes, status: "failed", error: "已停止" };
+    if (held.stoppedFor) return record({ status: "failed", error: held.stoppedFor }, plan.codec);
     if (r.code !== 0 || !existsSync(tmp)) return record({ status: "failed", error: lastError(r.stderr) }, plan.codec);
     const size = statSync(tmp).size;
     if (!size) return record({ status: "failed", error: "输出为空" }, plan.codec);
@@ -322,6 +516,7 @@ async function compressOne(app: App, c: Candidate, o: CompressOptions, enc: stri
     if (o.deleteOriginals) try { unlinkSync(input); } catch { /* kept */ }
     return result;
   } finally {
+    if (lease) release(lease);
     rmSync(tmp, { force: true });
   }
 }
@@ -369,13 +564,17 @@ function cleanPending(app: App) {
 const save = (app: App, state: MediaJob) => run(app.db, "insert or replace into kv(key, value) values(?, ?)", LAST, JSON.stringify(state));
 const autoSince = (app: App) => Number(one<{ value: string }>(app.db, "select value from kv where key = ?", AUTO_SINCE)?.value ?? 0);
 
+function savedJob(app: App): MediaJob | null {
+  const raw = one<{ value: string }>(app.db, "select value from kv where key = ?", LAST)?.value;
+  return raw ? JSON.parse(raw) as MediaJob : null;
+}
+
 /** The running job, or the last one (kept in kv across restarts). */
 export function mediaJobState(app: App): MediaJob | null {
   if (job) return job;
-  const raw = one<{ value: string }>(app.db, "select value from kv where key = ?", LAST)?.value;
-  if (!raw) return null;
+  const saved = savedJob(app);
   // Saved by a process that is gone (or before jobs ran several at once): nothing is running.
-  return { ...(JSON.parse(raw) as MediaJob), running: [] };
+  return saved && { ...saved, running: [] };
 }
 
 export function stopMediaJob() {
@@ -412,10 +611,24 @@ export function resumeMediaJob(app: App, opts: { stopped?: boolean } = {}) {
   const handled = last.done + last.kept + last.failed;
   let list = candidates(app, last.options, last.auto ? autoSince(app) : 0);
   if (last.options.limit > 0) list = list.slice(0, Math.max(0, last.options.limit - handled));
-  return runJob(app, last.options, list, last);
+  // Cut off (not stopped by hand): what was being compressed then may be what brought the machine
+  // down. It goes last and runs by itself; cut off a second time while on it, it is given up.
+  const interrupted = { ...last.interrupted };
+  if (!last.finishedAt) for (const r of savedJob(app)?.running ?? []) interrupted[r.name] = (interrupted[r.name] ?? 0) + 1;
+  const prev: MediaJob = { ...last, interrupted };
+  for (const c of list.filter((c) => (interrupted[c.name] ?? 0) >= 2)) {
+    const r = recordVariant(app, c, last.options, { status: "failed", error: "服务两次在压它的时候中断，不再自动压；勾“重试之前失败的”可以再试" });
+    prev.failed++;
+    prev.processedBytes += c.bytes;
+    prev.recent = [r, ...prev.recent].slice(0, 30);
+  }
+  list = list.filter((c) => (interrupted[c.name] ?? 0) < 2);
+  const alone = new Set(list.filter((c) => interrupted[c.name]).map((c) => c.name));
+  list = [...list.filter((c) => !alone.has(c.name)), ...list.filter((c) => alone.has(c.name))];
+  return runJob(app, last.options, list, prev, false, alone);
 }
 
-function runJob(app: App, o: CompressOptions, list: Candidate[], prev?: MediaJob, auto = false): MediaJob {
+function runJob(app: App, o: CompressOptions, list: Candidate[], prev?: MediaJob, auto = false, alone = new Set<string>()): MediaJob {
   const enc = ffmpegEncoders();
   stopping = false;
   const state: MediaJob = prev
@@ -446,7 +659,7 @@ function runJob(app: App, o: CompressOptions, list: Candidate[], prev?: MediaJob
     const slot = { ...c, progress: 0 };
     state.running.push(slot);
     try {
-      const r = await compressOne(app, c, o, enc, tmpDir, slot);
+      const r = await compressOne(app, c, o, enc, tmpDir, slot, alone.has(c.name));
       if (stopping) return;
       state[r.status === "done" ? "done" : r.status === "kept" ? "kept" : "failed"]++;
       state.processedBytes += c.bytes;
