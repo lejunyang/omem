@@ -129,7 +129,7 @@ export function memoriesWithRecall(app: App, opts: { spaceId?: string; sort?: "r
   const order =
     opts.sort === "never" ? "recalls asc, m.updated_at desc"
     : opts.sort === "unused" ? "used asc, recalls desc, m.updated_at desc"
-    : opts.sort === "recent" ? "lastRecalledAt desc"
+    : opts.sort === "recent" ? "lastRecalledAt desc nulls last" // SQLite puts NULL last in desc, PostgreSQL first
     : "recalls desc, used desc, m.updated_at desc";
   return all<MemoryRecallRow>(
     app.db,

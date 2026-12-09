@@ -77,6 +77,8 @@ function storedMessages(app: App, ids: string[]): MentionMessage[] {
 
 /** The talk around the messages: the same topic (or the chat), up to LIMITS before and a few after. */
 function talkAround(app: App, chatId: string, topicId: string | null, messages: MentionMessage[]) {
+  // No messages, nothing to be around (and min / max of nothing are infinities, which PostgreSQL will not compare with a bigint).
+  if (!messages.length) return "";
   const ids = new Set(messages.map((m) => m.id));
   const first = Math.min(...messages.map((m) => m.atMs));
   const last = Math.max(...messages.map((m) => m.atMs));

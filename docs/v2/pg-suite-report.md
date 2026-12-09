@@ -126,7 +126,7 @@ Q 类的真实原因和第 3 节写的不同：带偏移的时间本来换算对
 
 | 问题 | 在哪 | 影响 |
 | --- | --- | --- |
-| 约 72 个文件用 `boot(mkdtemp 目录)` 启动，PostgreSQL 模式下仍是 SQLite | 测试 | 第一次全量没覆盖到它们；改法是一行 `testHome(...)`，会暴露一批新失败，单独排一轮 |
+| ~~约 72 个文件用 `boot(mkdtemp 目录)` 启动，PostgreSQL 模式下仍是 SQLite~~：已改 | 测试 | 74 个文件改走 `readyHome`；设备间拉取的 14 条标 `sqliteOnly`；只在 PostgreSQL 上失败的 6 条（`substr` 负起点 4、`Infinity` 参数 1、NULL 排序 1）已修 |
 | `explain` 后面跟递归 CTE 时翻译层不改写，PostgreSQL 报 0A000 | `sql-dialect/recursive.ts` | 只影响查计划的测试 |
 | `instr(json(actions), '"fullAccess":true')` 这类在 JSON 文本里找片段的写法，PostgreSQL 的 jsonb 文本格式不同 | `own-run` 的完全访问规则清单 | 驱动那批加了 `json_minify` 之后可能已好，待第二次全量确认 |
 | ~~PostgreSQL 基线缺外键~~：核实后不成立 | 生成器在基线末尾用 `alter table … add foreign key` 补外键 | SQLite 的 70 个外键 PostgreSQL 都有，`on update` / `on delete` 一致；守卫在 `test/pg-json-indexes.test.ts` |

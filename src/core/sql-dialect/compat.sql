@@ -41,6 +41,13 @@ begin
   return value_arg::timestamptz;
 exception when invalid_datetime_format or datetime_field_overflow then return null;
 end $$;
+-- SQLite counts a negative start from the end: substr('abcd', -2) is 'cd'. Given that start as length + start + 1,
+-- PostgreSQL's substr treats what falls before the first character the way SQLite does.
+create function omem_compat.substr(value_arg text, start_arg bigint) returns text
+language sql immutable strict as $$ select substr(value_arg, (case when start_arg < 0 then length(value_arg) + start_arg + 1 else start_arg end)::integer) $$;
+create function omem_compat.substr(value_arg text, start_arg bigint, count_arg bigint) returns text
+language sql immutable strict as $$ select substr(value_arg, (case when start_arg < 0 then length(value_arg) + start_arg + 1 else start_arg end)::integer, count_arg::integer) $$;
+
 create function omem_compat.instr(haystack text, needle text) returns integer
 language sql immutable strict as $$ select strpos(haystack, needle) $$;
 
