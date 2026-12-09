@@ -22,9 +22,38 @@ let vectors: typeof import("./vectors.ts") | undefined;
 async function vectorEngine() {
   if (!vectors) {
     vectors = await import("./vectors.ts");
-    vectors.setVectorIndex(new vectors.MemoryIndex({ snapshotDir: join(home, "cache", "vectors") }));
+    vectors.setVectorIndex(new vectors.MemoryIndex({ snapshotDir: join(home, "cache", "vectors"), graph: await graphOptions() }));
   }
   return vectors;
+}
+/**
+ * Large spaces are searched through a graph when usearch loads here (search/vector-graph.ts). Each
+ * generation is built by a child process at low priority; it keeps going if this process exits idle
+ * and the next one picks its files up. OMEM_VECTOR_GRAPH_MIN sets the smallest such space (rows), or
+ * `off`, for evaluating against exact scanning.
+ */
+async function graphOptions(): Promise<import("./vectors.ts").GraphOptions | undefined> {
+  const env = process.env.OMEM_VECTOR_GRAPH_MIN;
+  if (env === "off") return undefined;
+  const { graphLib } = await import("./vector-graph.ts");
+  if (!graphLib()) return undefined;
+  const { fork } = await import("node:child_process");
+  const { setPriority } = await import("node:os");
+  const { fileURLToPath } = await import("node:url");
+  const { buildThreads } = await import("./vector-graph-build.ts");
+  const file = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./vector-graph-worker.ts" : "./vector-graph-worker.js", import.meta.url));
+  const dir = join(home, "cache", "vectors");
+  return {
+    min: env && Number.isFinite(Number(env)) ? Number(env) : 10_000,
+    build: (space, key, gen) => new Promise((resolve) => {
+      const child = fork(file, [process.argv[2], space, dir, key, String(gen), String(buildThreads())], { execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"] });
+      try { if (child.pid) setPriority(child.pid, 10); } catch { /* not allowed here */ }
+      child.on("error", () => resolve(false));
+      child.on("exit", (code) => resolve(code === 0));
+      // fork needs the channel; nothing goes over it, and the build does not stop when this process exits.
+      child.unref(); child.channel?.unref();
+    }),
+  };
 }
 // The vector lane holds the loaded matrices: it waits longer before giving their memory back.
 const idleMs = Number(process.argv[3]) || 300_000;
