@@ -5269,6 +5269,14 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-09 | `curl /api/peer/snapshot` 中途断开 | 复制快照的子进程随之结束 | `test/pull-snapshot-abort.test.ts` |
 | hl-10 | 在设了目录定级的空间里，同一个群连着进来新消息；再进来这个群另一个月份的记录 | 前者不重建目录树、不下发定级；后者拿到这个群的定级 | `test/node-levels-pass.test.ts` |
 | hl-11 | 再读一次位置没变的知识库节点；把它挪到另一个节点下 | 前者目录树缓存还在；后者重建 | `test/node-levels-pass.test.ts` |
+| hl-12 | 一个仓库空间跟着几个分支，看每小时第 5 分的 repo-sync 前后的服务日志；让一个交办分支过期，清退核对途中重启；从另一台设备发一次远程升级 | 同一个共享仓库这一轮只跑一次 `for-each-ref`，同步期间计时器和请求照常响应，卡顿日志里没有几十秒的 git；分支索引的文件（子目录、中文、换行文件名、大小上限、二进制过滤）和以前一样；重启后接着核对，把材料引用迁到基线，已删的小索引不再重复报过期；等升级脚本期间服务照常响应，超时、输出截断和退出码和以前一样 | `test/git-refs.test.ts`、`test/peer-sh.test.ts`、`test/code-index.test.ts`；手动 |
+| hl-13 | 在有几个十几 MB 群聊的空间里用常见词 `scan`，再带时间段和回放时间点各扫一次；让读进程超时；用精确地址、唯一后缀、多个同后缀分别 `read_source`；打开大空间的详情，删一个空空间和一个只有切块的空间 | 卡顿日志里没有 scan 的长停顿，命中行、上下文、记忆和统计与以前一致，回放时间点之后的行照常藏起；超时时提示缩小空间、时间段或换更具体的词，不返回空结果；精确地址不起后缀查询，后缀多候选照常报；空间详情计数和逐表 count 相同；空空间直接删、不做完整计数，只有切块的空间被拒；飞书阅读范围同步的结果不变，公开范围查询走 `sources_doc_token` | `test/stall-queries.test.ts`、`test/spaces.test.ts`、`test/chat-readers.test.ts` |
+| hl-14 | 在数据目录里手改一个技能的 SKILL.md 后发起一次运行；在技能页停用、删除另一个技能；升级后打开 设置 → 定时任务 | 运行看到改后的说明，停用和删除立即生效；高频任务仍显示“每 N 分钟”，下次运行时间不在整点，repo-sync 在每小时第 5 分；本人改过间隔的任务保持原样；整点附近不再连着出现多条 `schedule …` 卡顿 | `test/skill-cache.test.ts`、`test/schedule-stagger.test.ts`；手动 |
+| hl-15 | 服务跑一阵后看 `omem diag` 的 `memory.spawner`，抓一次飞书知识库；`kill -9` 辅助进程；再 `kill -STOP` 新的那个；同时读几篇图多的飞书文档 | `pid` 是常驻的小进程（RSS 几十 MB），`handled` 随 lark-cli 和 git 调用增长、`direct` 不涨；kill 后下一次调用照常成功，`crashes` 加 1、`pid` 换新；STOP 后在等的调用在时限过后约 20 秒内报“辅助进程没有响应”，之后换新进程照常成功；同时跑的 `+media-download` 不超过 4 个；卡顿来源里不再有起 lark-cli 的几十毫秒停顿 | `test/spawner.test.ts`、`test/spawner-wedge.test.ts`、`test/lark-docs.test.ts`；手动 |
+| hl-16 | 在设了目录定级的空间里连续进同一个群的消息、加新月份存档、加几个代码文件；再删除一条、把一条移到别的空间、改一个聊天的类型 | 前三步 `/api/diag` 的 `eventLoop.catalog.builds` 不增加，`patched` / `same` 增加，新月份存档几秒内拿到群的定级；后三步之后目录页和重启后整棵重建看到的一样 | `test/catalog-incremental.test.ts` |
+| hl-17 | 在一个上万行的群聊材料上追加一条消息；再编辑一条中间的旧消息 | 追加后 `chunks` 里除最后一两块外 id 和向量都不变，编辑只重写涉及的窗口；切块结果和对整段文本重新切块完全一致；采集时不再整段读出这个群聊材料 | `test/chat-index.test.ts` |
+| hl-18 | 常驻服务跑着时看 `/api/health` 的 `wal`，写一大批数据；结束后台检查点线程；连续结束到上限；PostgreSQL 模式下再看 | `checkpointer.lastOkAt` 在最近几秒内，`walMb` 保持几 MB，写入后 `last.checkpointed` 大于 0；结束后日志有重启提示、`restarts` 加 1；到上限后提示“不再重启”，`fallback` 为 true，WAL 仍不超过约 40 MB；超过 200 ms 的写入在“事件循环卡了”那行带 `WAL x MB`；PostgreSQL 下 `wal` 为 null、不起线程 | `test/wal-checkpoint.test.ts`、`test/health.test.ts` |
+| hl-19 | 本人 `POST /api/cite-anchors/backfill` 启动补建 | 请求马上回 `running`，补建随后分片进行 | `test/cite-backfill.test.ts` |
 
 ## 整段会话评测、命令录像补全、查法提名、复盘对话（2026-12-04）
 

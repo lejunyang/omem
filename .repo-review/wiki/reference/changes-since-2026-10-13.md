@@ -5,6 +5,19 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：主线程卡顿修复（同步 git、全文扫描、目录树、fork、检查点）
+
+常驻服务一天记了 4858 条“事件循环卡了”，合计约 7800 秒。profile 里的大头有五类：整点 repo-sync 里的同步 git（110 秒里占 28 秒）；`scan` 全文扫描每次 10–25 秒，一天约 190 次；目录树一天整棵重建约 1600 次，每次 0.5–1.8 秒；fork 的耗时随进程内存涨（52 MB 时 1.3 ms，1.7 GB 时 51 ms，4.2 GB 时 119 ms），抓飞书时每分钟要起 375–557 个 lark-cli；每次远程升级前服务冻住 57 秒。下面按来源分条。
+
+- **仓库同步和后台清理的 git 改成异步**：`refreshRepoSpaces`、`refreshBranchIndexes` / `indexBranch`、`recordCodeActivity`、过期清退的合并检查和后台各处 `worktree remove` 不再在主线程等 git。同一个共享仓库一轮只跑一次 `for-each-ref`（`src/core/git.ts` 的 `repoRefsAsync`），分支文件先查大小、每批最多读 100 个对象。过期清退待核对的分支记在原空间的 settings 里，中途重启接着核对。交互里的丢弃、工作区准备和基线内容读取仍用同步 git。远程命令（`peer-exec.ts` 的 `sh`，含升级）改用 `spawn`，超时、输出上限和截断不变。测试 `test/git-refs.test.ts`、`test/peer-sh.test.ts`。
+- **大查询挪进只读子进程**：`scan` 的材料查询和逐行匹配都在检索读进程里做（`src/search/scan-lines.ts`），只带回命中行和上下文，十几 MB 的群聊全文不再传回主线程；回放按时间截断的聊天仍整份带回，由主线程先藏掉截断后的行。预算 60 秒，超时时提示缩小空间、时间段或换更具体的词。`read_source` 等按地址找材料时先按 URI 精确查（走索引），查不到才在子进程里做后缀匹配，方案的 URL 别名同样处理。空间详情的各表计数在子进程里一次算完，删空间先用 `limit 1` 看有没有内容。飞书阅读范围同步（`syncDocPublic`、`syncMemberDocAccess`）的候选查询也挪过去，新增 `sources_doc_token` 部分索引（第 265 版迁移，PostgreSQL 一起加）。测试 `test/stall-queries.test.ts`。
+- **技能读盘缓存，定时任务错开整点**：`src/agents/specs.ts` 的 `readSkill` / `listSkills` 按 SKILL.md 和技能目录的 stat 缓存解析结果，两秒内改过的不缓存；omem 自己写技能后调 `forgetSkillCache()`，外面手改的下次读时按 stat 发现。`*/5` 到 `*/30` 的任务和每小时的 repo-sync 原来都在整点一起跑，现在默认从每小时第 1 到第 22 分错开起跑，repo-sync 改到第 5 分；库里还是旧默认值的行自动换成新值，本人改过的不动。设置页认得 `a-59/n`，照旧显示“每 N 分钟”。测试 `test/skill-cache.test.ts`、`test/schedule-stagger.test.ts`。
+- **短命令交给常驻的小进程起**：`src/core/spawner.ts` 第一次用时 fork 一个小 Node 进程，之后 lark-cli、`gitAsync` 和 `git cat-file --batch`、ffprobe 和截图压缩的 ffmpeg、沙箱清理的 `du`、文档转换命令都由它起，主线程只发一条 IPC，结果和报错与 `promisify(execFile)` 一致。辅助进程退出或卡住不回 ping 时，在等的命令报错、不重发，下一次调用自动重启；5 分钟内退出 3 次，之后 10 分钟由主进程自己起。实测 RSS 4.2 GB 时起一个进程，主线程阻塞从 109.5 ms 降到 0.19 ms。飞书文档的图片下载全局同时最多 4 个。`omem diag` 的内存一节有 `spawner`。mock `node:child_process` 的测试用 `setSpawnerDirectForTests` 在本进程里跑命令。同步的 `git()`（`spawnSync`）没改。测试 `test/spawner.test.ts`、`test/spawner-wedge.test.ts`。
+- **目录树增量维护**：材料变化时不再丢掉整个空间的树，`src/sources/catalog.ts` 的 `catalogSourceChanged` 在缓存的树上删掉旧节点、按顺序插入新节点，结果和 `buildCatalog` 整棵重建一样；知识库文档、被别的文档链接、聊天类型变了、同级排序键和标题都相同时才整棵重建。目录定级只给位置变了的那一条重算，`wiki_nodes` 在进程内缓存。绕过 `upsertSource` 改 meta、uri 或删除材料的地方（飞书文档、purge、合并重复、拉取）现在要显式通知目录树。`/api/diag` 的 `eventLoop.catalog` 记重建、补丁和回退次数，卡顿日志里整棵重建叫“目录树：整棵重建”。测试 `test/catalog-incremental.test.ts`。
+- **群聊来新消息只重写尾部切块**：`upsertSource` 对聊天走 `patchChatIndex`（`src/sources/store.ts`），窗口位置和行都没变的切块连同向量、全文索引行原样保留，其余重写，结果与整段重切一致，对不上就退回整段重建。`persistChatMessages` 查材料不再 `select *`，每个材料只读一次文本，追加时不再整段 split，行号先用 `lark_messages` 记的。测试 `test/chat-index.test.ts`。大群按月留作历史档的做法另在分支上，没有合进来。
+- **SQLite 检查点交给后台线程**：`src/core/wal-checkpoint.ts` 起一个 worker 线程，用自己的连接每 5 秒做一次 PASSIVE 检查点（WAL 超过 16 MB 时每秒一次，超过 64 MB 时每 10 分钟最多一次 TRUNCATE）。主连接改为 `synchronous = NORMAL`，`wal_autocheckpoint = 10000` 只作兜底，`journal_size_limit = 64 MB`。线程退出后自动重启，连续 5 次退出就只靠兜底。超过 200 ms 的写入和提交在卡顿日志里带 WAL 大小，`/api/health` 多了 `wal` 字段。PostgreSQL 不变。SQL 基线的 `pragma` 加一。测试 `test/wal-checkpoint.test.ts`。
+- **引用锚补建先让一轮**：`src/sources/cite-backfill.ts` 在第一片之前先让出一次事件循环，启动它的请求先回“running”。
+
 ## 2026-12-09：主进程堆采样（`diag.heapSampling`）
 
 - **起因**：主进程的 V8 堆几天里有三次在 6–9 小时里从约 1 GB 涨到 3.5–4 GB，12-08 撞到 4.2 GB 上限崩了一次；其中一次没重启也降了回来，不像永久泄漏，现有指标对不出是哪类活动。整堆快照要停服务一分钟，所以改用采样。
