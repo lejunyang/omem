@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type { App } from "../core/app.ts";
-import { git } from "../core/git.ts";
+import { gitAsync } from "../core/git.ts";
 import { repositoryRoot, sameRepository } from "../core/repositories.ts";
 import { getSpace, updateSpace } from "../core/spaces.ts";
 import { HttpError } from "../core/util.ts";
@@ -18,7 +18,7 @@ export type RelinkResult =
  * omem's own reusable worktrees belong to the old checkout and are removed (made again from the new
  * one when used); the new directory leaves the space's list of reusable workspaces.
  */
-export function relinkRepoSpace(app: App, id: string, path: string, opts: { discard?: boolean; userId?: string | null } = {}): RelinkResult {
+export async function relinkRepoSpace(app: App, id: string, path: string, opts: { discard?: boolean; userId?: string | null } = {}): Promise<RelinkResult> {
   const s = getSpace(app, id);
   const root = repositoryRoot(path);
   const old = s.rootPath;
@@ -31,14 +31,14 @@ export function relinkRepoSpace(app: App, id: string, path: string, opts: { disc
   let discarded: string[] = [];
   if (open.items.length) {
     if (pending.length && !opts.discard) return { done: false, pending };
-    const r = cleanItems(app, open.items);
+    const r = await cleanItems(app, open.items);
     if (r.failed.length) throw new HttpError(409, `清理旧仓库里的交办没有成功：${r.failed.join("；")}`);
     discarded = pending.map((p) => p.run);
   }
   // omem's workspaces belong to the old repository's worktree list; made again on the new one when needed.
   let pool = 0;
-  for (let n = 1; n <= MAX_POOL; n++) if (existsSync(managedSlot(app, id, n)) && git(old, ["worktree", "remove", "--force", managedSlot(app, id, n)]).ok) pool++;
-  git(old, ["worktree", "prune"]);
+  for (let n = 1; n <= MAX_POOL; n++) if (existsSync(managedSlot(app, id, n)) && (await gitAsync(old, ["worktree", "remove", "--force", managedSlot(app, id, n)])).ok) pool++;
+  await gitAsync(old, ["worktree", "prune"]);
   const { pool: _p, workspaces: _w, inPlace: _i, ...settings } = s.settings as Record<string, unknown>;
   updateSpace(app, id, { rootPath: root, settings });
   return { done: true, old, root, pool, discarded };

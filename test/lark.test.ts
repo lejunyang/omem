@@ -576,7 +576,7 @@ describe("feishu messages as a chat", () => {
 });
 
 describe("code activity", () => {
-  it("records new commits and the shape of uncommitted work", () => {
+  it("records new commits and the shape of uncommitted work", async () => {
     const app = testApp();
     const dir = mkdtempSync(join(tmpdir(), "omem-act-"));
     const g = (...a: string[]) => execFileSync("git", a, { cwd: dir, env: { ...process.env, GIT_AUTHOR_NAME: "me", GIT_COMMITTER_NAME: "me", GIT_AUTHOR_EMAIL: "m@x", GIT_COMMITTER_EMAIL: "m@x" } });
@@ -585,17 +585,17 @@ describe("code activity", () => {
     g("add", ".");
     g("commit", "-qm", "first");
     createSpace(app, { id: "repo", name: "repo", kind: "repo", rootPath: dir });
-    recordCodeActivity(app);
+    await recordCodeActivity(app);
     writeFileSync(join(dir, "b.ts"), "export const b = 2;\n");
     g("add", ".");
     g("commit", "-qm", "add b");
     writeFileSync(join(dir, "a.ts"), "export const a = 3;\n");
-    const r = recordCodeActivity(app);
+    const r = await recordCodeActivity(app);
     expect(r).toHaveLength(1);
     const text = all<{ text: string }>(app.db, "select text from sources where kind = 'activity'")[0].text;
     expect(text).toMatch(/提交 [0-9a-f]+（me，main）：add b｜1 file changed/);
     expect(text).toMatch(/未提交改动 1 个文件.*a\.ts/);
-    expect(recordCodeActivity(app)).toHaveLength(0);
+    expect(await recordCodeActivity(app)).toHaveLength(0);
   });
 });
 

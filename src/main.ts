@@ -151,7 +151,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     if (r.asks || r.questions) console.log(`[omem] Wiki 未决问题不再发卡片问本人：关掉 ${r.asks} 张还开着的问题卡片，${r.questions} 个问题留在页面的未决问题清单里${r.restored ? `（其中 ${r.restored} 个从卡片补回）` : ""}`);
   };
   if (opts.background === false || !app.config.lark.enabled) await retireWikiForms();
-  sweepWorktreeSpaces(app);
+  await sweepWorktreeSpaces(app);
   // Snapshots an earlier process kept for a puller (core/pull-held.ts): gigabytes nobody can ask for any more.
   (await import("./core/pull-held.ts")).clearHeldSnapshots(app);
   {

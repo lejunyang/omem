@@ -3,12 +3,12 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
-import { defaultBaseRef, fetchBranchAsync, git, resolveRef } from "../core/git.ts";
+import { defaultBaseRefAsync, fetchBranchAsync, git, gitAsync, gitBlobBatchAsync, repoRefsAsync, resolveRefAsync } from "../core/git.ts";
 import { findSpace, getSpace, listSpaces, type Space } from "../core/spaces.ts";
 import { HttpError, json, now } from "../core/util.ts";
 import { resolveCodeRefs } from "../sources/callgraph.ts";
 import { mergeSources } from "../sources/duplicates.ts";
-import { baselineRef, codeIndexConfig } from "../sources/code-baseline.ts";
+import { baselineRefAsync, codeIndexConfig } from "../sources/code-baseline.ts";
 import { purgeSources, upsertSource } from "../sources/store.ts";
 import { ensureGrammars } from "../sources/treesitter.ts";
 import { changeBase } from "./code-branch.ts";
@@ -43,6 +43,8 @@ type WorktreeSettings = { runId?: string; repo: string; path?: string; base: str
   committedAt?: string | null; usedAt?: string;
   /** Being dropped (dropWorktreeSpace), since then: no longer anyone's index, its rows still going. */
   dropping?: string;
+  /** An ancestry check interrupted by a restart still has the refs needed to preserve citations. */
+  mergeCheck?: { branch: string; commit: string; baseRef: string };
   /** Set with `dropping`: the repository its branch was merged into, whose files its copies become aliases of. */
   mergedInto?: string | null };
 
@@ -104,18 +106,18 @@ function retireCopies(app: App, repoId: string | null, ids: string[], budgetMs =
 }
 
 /** The repository a branch index's branch is merged into (its commit is on the base), else null. */
-function mergedRepo(app: App, st: WorktreeSettings): string | null {
+async function mergedRepo(app: App, st: WorktreeSettings): Promise<string | null> {
   if (!st.branch || st.runId || !st.commit || !st.baseRef) return null;
   const root = findSpace(app, st.repo)?.rootPath;
-  const base = root && existsSync(root) ? resolveRef(root, st.baseRef) : null;
-  return root && base && git(root, ["merge-base", "--is-ancestor", st.commit, base.commit]).ok ? st.repo : null;
+  const base = root && existsSync(root) ? await resolveRefAsync(root, st.baseRef) : null;
+  return root && base && (await gitAsync(root, ["merge-base", "--is-ancestor", st.commit, base.commit])).ok ? st.repo : null;
 }
 
 /**
  * Index `files` (path → reader returning the text, or null when too big or binary) into space `id`,
  * dropping what is no longer there (`mergedInto`: a branch merged into that repository, see retireCopies).
  */
-async function indexFiles(app: App, id: string, files: [string, () => string | null][], meta: Record<string, unknown>, mergedInto: string | null = null) {
+async function indexFiles(app: App, id: string, files: [string, () => string | null | Promise<string | null>][], meta: Record<string, unknown>, mergedInto: string | null = null) {
   const keep = new Set<string>();
   await ensureGrammars(files.map(([rel]) => rel));
   // A delegation over a large repository changes thousands of files: indexed in slices, so the
@@ -127,7 +129,7 @@ async function indexFiles(app: App, id: string, files: [string, () => string | n
       slice = performance.now();
     }
     try {
-      const text = read();
+      const text = await read();
       if (text === null) continue;
       upsertSource(app, { spaceId: id, kind: docKind(rel), uri: rel, title: rel, text, meta });
       keep.add(rel);
@@ -181,26 +183,27 @@ export type BranchIndex = { space: string; repo: string; branch: string; baseRef
  * `base` (default: origin's default branch), read from the commit (`git show`), no checkout. Only
  * re-reads when the branch or the base moved. `fetch` first updates both from origin.
  */
-export async function indexBranch(app: App, repoId: string, branch: string, opts: { base?: string; fetch?: boolean; touch?: boolean } = {}): Promise<BranchIndex> {
+export async function indexBranch(app: App, repoId: string, branch: string, opts: { base?: string; fetch?: boolean; touch?: boolean; refs?: Map<string, string> | null } = {}): Promise<BranchIndex> {
   const repo = getSpace(app, repoId);
   const root = repo.rootPath;
-  if (repo.kind === "worktree" || !root || !existsSync(root) || !git(root, ["rev-parse", "--git-dir"]).ok) throw new HttpError(400, `空间 ${repoId} 没有关联 Git 仓库`);
+  if (repo.kind === "worktree" || !root || !existsSync(root) || (opts.refs == null && !(await gitAsync(root, ["rev-parse", "--git-dir"])).ok)) throw new HttpError(400, `空间 ${repoId} 没有关联 Git 仓库`);
   const id = branchSpaceId(repo.id, branch);
   const before = findSpace(app, id)?.settings as WorktreeSettings | undefined;
   // Compared with the repository's baseline when it has one (docs/v2/code-index.md), else origin's default branch.
-  const baseRef = opts.base ?? before?.baseRef ?? repoBaseline(repo) ?? defaultBaseRef(root);
+  const baseRef = opts.base ?? before?.baseRef ?? await repoBaseline(repo, opts.refs) ?? await defaultBaseRefAsync(root, opts.refs);
   if (!baseRef) throw new HttpError(400, `${repoId} 找不到默认分支（main / master），请指定 base`);
   if (opts.fetch) {
     for (const name of new Set([branch, baseRef])) {
       const f = await fetchBranchAsync(root, name);
-      if (!f.ok && !resolveRef(root, name)) throw new HttpError(400, `从 origin 拉取 ${name} 失败：${f.stderr.trim().slice(0, 300)}`);
+      if (!f.ok && !await resolveRefAsync(root, name)) throw new HttpError(400, `从 origin 拉取 ${name} 失败：${f.stderr.trim().slice(0, 300)}`);
     }
   }
-  const tip = resolveRef(root, branch);
+  const refs = opts.fetch ? undefined : opts.refs;
+  const tip = await resolveRefAsync(root, branch, refs);
   if (!tip) throw new HttpError(404, `${repoId} 里没有分支 ${branch}${opts.fetch ? "" : "（远端新建的分支先拉取：fetch）"}`);
-  const baseTip = resolveRef(root, baseRef);
+  const baseTip = await resolveRefAsync(root, baseRef, refs);
   if (!baseTip) throw new HttpError(404, `${repoId} 里没有 ${baseRef}`);
-  const mb = git(root, ["merge-base", baseTip.commit, tip.commit]);
+  const mb = await gitAsync(root, ["merge-base", baseTip.commit, tip.commit]);
   if (!mb.ok) throw new HttpError(400, `${branch} 和 ${baseRef} 没有共同的提交`);
   const base = mb.stdout.trim();
   const usedAt = opts.touch === false ? before?.usedAt : now();
@@ -210,19 +213,43 @@ export async function indexBranch(app: App, repoId: string, branch: string, opts
     return { space: id, repo: repo.id, branch, baseRef, base, commit: tip.commit, files, deleted: before.deleted?.length ?? 0, refreshed: false };
   }
   // Paths relative to the space's directory, which may be a folder inside the repository (`--relative`, `<commit>:./path`).
-  const changes = git(root, ["diff", "--name-status", "--no-renames", "--relative", "-z", base, tip.commit]).stdout.split("\0").filter(Boolean);
+  const changes = (await gitAsync(root, ["diff", "--name-status", "--no-renames", "--relative", "-z", base, tip.commit])).stdout.split("\0").filter(Boolean);
   const added: string[] = [];
   const deleted: string[] = [];
   for (let i = 0; i + 1 < changes.length; i += 2) (changes[i] === "D" ? deleted : added).push(changes[i + 1]);
-  const committedAt = git(root, ["show", "-s", "--format=%cI", tip.commit]).stdout.trim() || null;
+  const committedAt = (await gitAsync(root, ["show", "-s", "--format=%cI", tip.commit])).stdout.trim() || null;
   saveIndexSpace(app, id, `${repo.name} · 分支 ${branch}`,
     `${repo.id} 的分支 ${branch}（${tip.commit.slice(0, 8)}）相对 ${baseRef} 改过的文件；和 ${repo.id} 一起检索时以这里为准，其余文件以 ${repo.id} 为准。`,
     { repo: repo.id, branch, baseRef, base, commit: tip.commit, deleted, committedAt, ...(usedAt ? { usedAt } : {}) });
-  const files = added.map((rel): [string, () => string | null] => [rel, () => {
-    const size = Number(git(root, ["cat-file", "-s", `${tip.commit}:./${rel}`]).stdout.trim());
+  // Check sizes in one process, then read bounded batches rather than starting Git per file.
+  // Newlines cannot be represented in cat-file's line protocol; those paths use single reads.
+  const objects = added.filter((rel) => !rel.includes("\n")).map((rel) => `${tip.commit}:./${rel}`);
+  const checked = objects.length ? await gitAsync(root, ["cat-file", "--batch-check"], { input: objects.join("\n") + "\n" }) : null;
+  const sizes = new Map<string, { size: number; type: string }>();
+  if (checked?.ok) checked.stdout.trimEnd().split("\n").forEach((line, i) => {
+    const [, type, bytes] = line.split(" ");
+    if (bytes) sizes.set(objects[i], { size: Number(bytes), type });
+  });
+  const readable = objects.filter((object) => {
+    const info = sizes.get(object);
+    return info?.type === "blob" && info.size > 0 && info.size <= MAX_BYTES;
+  });
+  const batchOf = new Map(readable.map((object, i) => [object, Math.floor(i / 100)]));
+  let batch = -1;
+  let blobs = new Map<string, Buffer>();
+  const files = added.map((rel): [string, () => Promise<string | null>] => [rel, async () => {
+    const object = `${tip.commit}:./${rel}`;
+    const size = sizes.get(object)?.size ?? Number((await gitAsync(root, ["cat-file", "-s", object])).stdout.trim());
     if (!size || size > MAX_BYTES) return null;
-    const r = git(root, ["show", `${tip.commit}:./${rel}`]);
-    return !r.ok || r.stdout.slice(0, 8000).includes("\0") ? null : r.stdout;
+    const next = batchOf.get(object);
+    if (next !== undefined && next !== batch) {
+      // Only one batch stays in memory, even when a branch changes thousands of large files.
+      blobs = await gitBlobBatchAsync(root, readable.slice(next * 100, (next + 1) * 100));
+      batch = next;
+    }
+    const buf = blobs.get(object);
+    const text = buf ? buf.toString("utf8") : await gitAsync(root, ["show", object]).then((r) => r.ok ? r.stdout : null);
+    return text === null || text.slice(0, 8000).includes("\0") ? null : text;
   }]);
   // Merged into the base (its tip is where they meet): the copies' files are in the repository now.
   const n = await indexFiles(app, id, files, { branch, repo: repo.id, commit: tip.commit }, base === tip.commit ? repo.id : null);
@@ -244,6 +271,13 @@ export function overlayRepo(app: App, id: string): string | null {
 }
 
 const dropping = new Map<string, Promise<void>>();
+const dropChecks = new Map<string, Promise<void>>();
+
+/** Wait for ancestry and the first slice, leaving a large purge to continue in the background. */
+export async function startDropWorktreeSpace(app: App, id: string) {
+  void dropWorktreeSpace(app, id);
+  await dropChecks.get(id);
+}
 
 /**
  * Drop a worktree space and its index. A delegation's index over a large repository holds thousands
@@ -262,7 +296,35 @@ export function dropWorktreeSpace(app: App, id: string): Promise<void> {
   run(app.db, "delete from space_relations where space_a = ? or space_b = ?", id, id);
   const st = json<WorktreeSettings>(s.settings, { repo: "", base: "" });
   // A branch merged into its base: its copies become aliases of the repository's files (retireCopies).
-  if (!st.dropping) run(app.db, "update spaces set settings = ? where id = ?", JSON.stringify({ repo: st.repo, base: st.base, dropping: now(), mergedInto: mergedRepo(app, st) }), id);
+  const mergeCheck = st.mergeCheck ?? (!st.dropping && st.branch && !st.runId && st.commit && st.baseRef ? { branch: st.branch, commit: st.commit, baseRef: st.baseRef } : null);
+  if (!st.dropping) run(app.db, "update spaces set settings = ? where id = ?", JSON.stringify({ repo: st.repo, base: st.base, dropping: now(), mergedInto: null, ...(mergeCheck ? { mergeCheck } : {}) }), id);
+  if (mergeCheck) {
+    let checked!: () => void;
+    const ready = new Promise<void>((resolve) => { checked = resolve; });
+    dropChecks.set(id, ready);
+    let pending!: Promise<void>;
+    pending = (async () => {
+      try {
+        const mergedInto = await mergedRepo(app, { ...st, ...mergeCheck });
+        const current = json<WorktreeSettings>(one<{ settings: string }>(app.db, "select settings from spaces where id = ?", id)?.settings, { repo: "", base: "" });
+        if (!current.dropping) return;
+        const { mergeCheck: _check, ...settings } = current;
+        run(app.db, "update spaces set settings = ? where id = ?", JSON.stringify({ ...settings, mergedInto }), id);
+        dropping.delete(id);
+        const done = dropWorktreeSpace(app, id);
+        checked();
+        await done;
+      } catch (e) {
+        console.warn(`[omem] 删除索引 ${id} 没有做完（之后再接着删）：${(e as Error).message}`);
+      } finally {
+        checked();
+        if (dropChecks.get(id) === ready) dropChecks.delete(id);
+        if (dropping.get(id) === pending) dropping.delete(id);
+      }
+    })();
+    dropping.set(id, pending);
+    return pending;
+  }
   const start = performance.now();
   while (performance.now() - start < SLICE_MS) if (dropSlice(app, id)) return Promise.resolve();
   const p = (async () => {
@@ -326,13 +388,14 @@ export function runOverlaySpaces(app: App, runId: string | null | undefined): st
 }
 
 /** The ref a repository space's index follows, when it is indexed from a baseline. */
-function repoBaseline(repo: Space) {
+async function repoBaseline(repo: Space, refs?: Map<string, string> | null) {
   const c = codeIndexConfig(repo);
-  return c.mode === "baseline" && repo.rootPath ? baselineRef(repo.rootPath, c) : null;
+  return c.mode === "baseline" && repo.rootPath ? baselineRefAsync(repo.rootPath, c, refs) : null;
 }
 
 /** Worktree spaces whose worktree is gone (removed by hand, or the run was cleaned up); branch indexes whose repository or branch is gone. */
-export function sweepWorktreeSpaces(app: App): number {
+export async function sweepWorktreeSpaces(app: App): Promise<number> {
+  const getRefs = refReader();
   let n = 0;
   for (const s of listSpaces(app, { worktrees: true })) {
     if (s.kind !== "worktree") continue;
@@ -341,9 +404,9 @@ export function sweepWorktreeSpaces(app: App): number {
     if (st.dropping) continue;
     if (st.branch && !st.runId) {
       const root = findSpace(app, st.repo)?.rootPath;
-      if (root && existsSync(root) && resolveRef(root, st.branch)) continue;
+      if (root && existsSync(root) && await resolveRefAsync(root, st.branch, await getRefs(root))) continue;
     } else if (st.path && existsSync(st.path)) continue;
-    void dropWorktreeSpace(app, s.id);
+    await startDropWorktreeSpace(app, s.id);
     n++;
   }
   return n;
@@ -351,11 +414,33 @@ export function sweepWorktreeSpaces(app: App): number {
 
 /** Re-read branch indexes whose branch moved (repository sync). */
 export async function refreshBranchIndexes(app: App) {
+  const getRefs = refReader();
   for (const s of branchIndexes(app)) {
     try {
-      await indexBranch(app, s.settings.repo, s.settings.branch!, { base: s.settings.baseRef, touch: false });
+      const root = findSpace(app, s.settings.repo)?.rootPath;
+      await indexBranch(app, s.settings.repo, s.settings.branch!, { base: s.settings.baseRef, touch: false, refs: root ? await getRefs(root) : null });
     } catch (e) {
       console.warn(`[omem] 更新分支索引 ${s.id} 失败：${(e as Error).message}`);
     }
   }
+}
+
+/** Spaces inside one repository or worktrees share a ref listing for this refresh only. */
+function refReader() {
+  const roots = new Map<string, Promise<Map<string, string> | null>>();
+  const repos = new Map<string, Promise<Map<string, string> | null>>();
+  return (root: string) => {
+    let pending = roots.get(root);
+    if (!pending) {
+      pending = (async () => {
+        const common = await gitAsync(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+        const key = common.ok ? common.stdout.trim() : root;
+        let refs = repos.get(key);
+        if (!refs) { refs = repoRefsAsync(root); repos.set(key, refs); }
+        return refs;
+      })();
+      roots.set(root, pending);
+    }
+    return pending;
+  };
 }

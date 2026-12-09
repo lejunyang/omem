@@ -515,7 +515,7 @@ async function viewSearch(ctx: ToolContext, query: string, opts: SearchOptions) 
 async function relinkSpace(ctx: ToolContext, id: string, root: string) {
   const s = findSpace(ctx.app, id)!;
   const { relinkRepoSpace } = await import("./repo-relink.ts");
-  const r = relinkRepoSpace(ctx.app, id, root);
+  const r = await relinkRepoSpace(ctx.app, id, root);
   if (!r.done) throw new HttpError(409, `空间 ${id} 还有没应用的交办（${r.pending.map((p) => p.run).join("、")}），它们的工作区在原来的仓库里；先应用，或本人同意后用 clean_code_runs 丢弃再改`);
   const report = await syncDirectorySpace(ctx.app, id, undefined, ctx.userId ?? OWNER);
   return `空间 ${id}（${s.name}）改为关联 ${r.root}（原来是 ${r.old}）。重新导入：新增 ${report.created}，更新 ${report.updated}。${r.pool ? `omem 自建的 ${r.pool} 个工作区属于原来的仓库，已删掉，下次交办在新目录的仓库上重建。` : ""}交办在 repo_spaces 里写 "${id}"。`;
@@ -8317,7 +8317,7 @@ def({
     const list = found.items.map((i) => `- [${label[i.kind]}] ${i.run} · ${i.title} · ${i.space}${i.branch ? `（${i.branch}）` : ""}\n  ${i.path} · ${i.changed ? `改了 ${i.changed} 个文件` : "没有改动"}`).join("\n");
     const busy = found.running.length ? `\n进行中、没有列入：${found.running.map((r) => `${r.run}（${r.title}）`).join("、")}` : "";
     if (!a.confirm) return found.items.length ? `可以清理的（还没动）：\n${list}${busy}\n\n本人同意后带 confirm: true 和 run_ids 再调。${a.receivers ? "" : "已应用交办的接收工作区没有列出，要一起看传 receivers: true。"}` : `没有可清理的交办工作区。${busy}`;
-    const res = cleanItems(ctx.app, found.items);
+    const res = await cleanItems(ctx.app, found.items);
     return `已清理：\n${res.done.map((d) => `- ${d}`).join("\n") || "（无）"}${res.failed.length ? `\n没能清理：\n${res.failed.map((f) => `- ${f}`).join("\n")}` : ""}${busy}`;
   },
 });

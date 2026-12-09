@@ -3,12 +3,12 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { git, gitAsync, resolveRef } from "../core/git.ts";
+import { git, gitAsync, repoRefsAsync, resolveRefAsync } from "../core/git.ts";
 import { remoteKey, remoteKeys } from "../core/repositories.ts";
 import { findSpace, listSpaces, spaceFamily, type Space } from "../core/spaces.ts";
 import { HttpError, now } from "../core/util.ts";
 import { parserList } from "../plugins/formats.ts";
-import { baselineParserKey, baselineRef, codeIndexConfig, codeIndexState, hasOrigin, patchState, usesBaseline, workKeyOf } from "./code-baseline.ts";
+import { baselineParserKey, baselineRef, baselineRefAsync, codeIndexConfig, codeIndexState, hasOrigin, hasOriginAsync, patchState, usesBaseline, usesBaselineAsync, workKeyOf } from "./code-baseline.ts";
 
 /**
  * Keeping repository spaces' code indexes current (docs/v2/code-index.md): fetch each repository
@@ -27,17 +27,17 @@ type Repo = Space & { rootPath: string };
 const isRepo = (s: Space): s is Repo => !!s.rootPath && s.kind !== "worktree" && existsSync(s.rootPath) && git(s.rootPath, ["rev-parse", "--git-dir"]).ok;
 
 /** The repository a directory belongs to (its common git dir), so folders of one repository share a fetch. */
-function repoKey(root: string) {
-  const r = git(root, ["rev-parse", "--git-common-dir"]);
+async function repoKey(root: string) {
+  const r = await gitAsync(root, ["rev-parse", "--git-common-dir"]);
   return r.ok ? resolve(root, r.stdout.trim()) : resolve(root);
 }
 
 /** origin/x or x → the branch name on origin; null for a tag, a commit or a ref of another remote. */
-function originBranch(root: string, ref: string) {
+async function originBranch(root: string, ref: string) {
   const m = /^(?:refs\/remotes\/)?origin\/(.+)$/.exec(ref);
   if (m) return m[1];
   if (/^[0-9a-f]{7,40}$/.test(ref) || ref.startsWith("refs/tags/")) return null;
-  return git(root, ["rev-parse", "--verify", "--quiet", `refs/tags/${ref}`]).ok ? null : ref.replace(/^refs\/heads\//, "");
+  return (await gitAsync(root, ["rev-parse", "--verify", "--quiet", `refs/tags/${ref}`])).ok ? null : ref.replace(/^refs\/heads\//, "");
 }
 
 /** Whether a sync of the space is queued or running already. */
@@ -52,9 +52,15 @@ export type RefreshReport = { spaces: { id: string; fetched?: boolean; synced: b
  */
 export async function refreshRepoSpaces(app: App, opts: { spaces?: string[]; force?: boolean; branch?: string } = {}): Promise<RefreshReport> {
   const wanted = opts.spaces ? new Set(opts.spaces) : null;
-  const repos = listSpaces(app).filter((s) => (!wanted || wanted.has(s.id)) && isRepo(s)) as Repo[];
+  const repos: Repo[] = [];
+  for (const s of listSpaces(app)) {
+    if ((!wanted || wanted.has(s.id)) && s.rootPath && s.kind !== "worktree" && existsSync(s.rootPath) && (await gitAsync(s.rootPath, ["rev-parse", "--git-dir"])).ok) repos.push(s as Repo);
+  }
   const groups = new Map<string, Repo[]>();
-  for (const s of repos) groups.set(repoKey(s.rootPath), [...(groups.get(repoKey(s.rootPath)) ?? []), s]);
+  for (const s of repos) {
+    const key = await repoKey(s.rootPath);
+    groups.set(key, [...(groups.get(key) ?? []), s]);
+  }
   const report: RefreshReport = { spaces: [], fetches: 0 };
   const { scheduleSpaceSync } = await import("../agents/jobs.ts");
   for (const group of groups.values()) {
@@ -62,21 +68,23 @@ export async function refreshRepoSpaces(app: App, opts: { spaces?: string[]; for
     // One fetch per repository: every baseline and followed branch of its spaces, and the branch a notification named.
     let fetched: boolean | undefined;
     let fetchError: string | undefined;
-    if (hasOrigin(root)) {
+    const origin = await hasOriginAsync(root);
+    let refs: Map<string, string> | null | undefined;
+    if (origin) {
       const names = new Set<string>();
       for (const s of group) {
         const c = codeIndexConfig(s);
-        if (usesBaseline(s)) {
-          const b = originBranch(root, baselineRef(root, c) ?? "");
+        if (await usesBaselineAsync(s, origin)) {
+          const b = await originBranch(root, await baselineRefAsync(root, c) ?? "");
           if (b) names.add(b);
         }
         for (const b of c.branches ?? []) {
-          const n = originBranch(root, b);
+          const n = await originBranch(root, b);
           if (n) names.add(n);
         }
       }
       if (opts.branch) {
-        const n = originBranch(root, opts.branch);
+        const n = await originBranch(root, opts.branch);
         if (n && overlayFor(app, group.map((s) => s.id), opts.branch)) names.add(n);
       }
       if (names.size) {
@@ -89,10 +97,17 @@ export async function refreshRepoSpaces(app: App, opts: { spaces?: string[]; for
           fetchError = failed(ls);
         } else {
           const remote = new Map(ls.stdout.split("\n").map((l) => l.split("\t")).filter((p) => p.length === 2).map(([sha, ref]) => [ref.trim().replace(/^refs\/heads\//, ""), sha.trim()]));
-          const behind = [...names].filter((n) => remote.has(n) && git(root, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${n}`]).stdout.trim() !== remote.get(n));
+          refs = await repoRefsAsync(root);
+          const behind: string[] = [];
+          for (const n of names) {
+            if (!remote.has(n)) continue;
+            const local = refs?.get(`refs/remotes/origin/${n}`) ?? (await gitAsync(root, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${n}`])).stdout.trim();
+            if (local !== remote.get(n)) behind.push(n);
+          }
           fetched = true;
           if (behind.length) {
             const r = await gitAsync(root, ["fetch", "-q", "--no-tags", "origin", ...behind.map((n) => `+refs/heads/${n}:refs/remotes/origin/${n}`)], { timeoutMs: 120_000 });
+            refs = undefined; // Fetch may have changed the refs used for indexing below.
             report.fetches++;
             fetched = r.ok;
             if (!r.ok) fetchError = failed(r);
@@ -100,10 +115,12 @@ export async function refreshRepoSpaces(app: App, opts: { spaces?: string[]; for
         }
       }
     }
+    if (refs === undefined) refs = await repoRefsAsync(root);
     for (const s of group) {
       const at = now();
-      if (fetched !== undefined) patchState(app, s.id, fetched ? { fetchedAt: at, error: null, errorAt: null } : { error: fetchError, errorAt: at });
-      const need = await needsSync(app, s, opts.force);
+      const mode = await usesBaselineAsync(s, origin) ? "baseline" : "directory";
+      if (fetched !== undefined) patchState(app, s.id, fetched ? { fetchedAt: at, error: null, errorAt: null } : { error: fetchError, errorAt: at }, {}, mode);
+      const need = await needsSync(app, s, opts.force, refs, origin);
       const pending = syncPending(app, s.id);
       if (need && !pending) scheduleSpaceSync(app, s.id);
       report.spaces.push({ id: s.id, fetched, synced: need && !pending, reason: pending ? "已有同步在排队" : need ? "索引落后" : "没有变化", ...(fetchError ? { error: fetchError } : {}) });
@@ -116,12 +133,12 @@ export async function refreshRepoSpaces(app: App, opts: { spaces?: string[]; for
       if (opts.branch && overlayFor(app, [s.id], opts.branch)) follow.add(opts.branch);
       for (const b of follow) {
         try {
-          await indexBranch(app, s.id, b, { touch: false });
+          await indexBranch(app, s.id, b, { touch: false, refs });
         } catch (e) {
           errors[b] = (e as Error).message.slice(0, 300);
         }
       }
-      if (follow.size || codeIndexState(s)?.branchErrors) patchState(app, s.id, { branchErrors: Object.keys(errors).length ? errors : undefined });
+      if (follow.size || codeIndexState(s)?.branchErrors) patchState(app, s.id, { branchErrors: Object.keys(errors).length ? errors : undefined }, {}, await usesBaselineAsync(s, origin) ? "baseline" : "directory");
     }
   }
   return report;
@@ -136,14 +153,14 @@ function overlayFor(app: App, spaces: string[], branch: string) {
 }
 
 /** Whether the space's index is behind: the baseline's commit moved, or (read from the directory) HEAD or the working tree changed. */
-async function needsSync(app: App, s: Repo, force?: boolean) {
+async function needsSync(app: App, s: Repo, force?: boolean, refs?: Map<string, string> | null, origin?: boolean) {
   if (force) return true;
   const st = codeIndexState(s);
   if (!s.settings.lastSync) return true;
-  if (usesBaseline(s)) {
-    const ref = baselineRef(s.rootPath, codeIndexConfig(s));
+  if (await usesBaselineAsync(s, origin)) {
+    const ref = await baselineRefAsync(s.rootPath, codeIndexConfig(s), refs);
     if (!ref) return false;
-    const tip = resolveRef(s.rootPath, ref);
+    const tip = await resolveRefAsync(s.rootPath, ref, refs);
     return !!tip && (st?.mode !== "baseline" || st.ref !== ref || st.commit !== tip.commit || (st.parserKey ?? "") !== baselineParserKey(app, parserList(s.id)));
   }
   // `git status` can take a while on a large working tree: off the main thread.
@@ -166,7 +183,7 @@ const days = (iso: string | null | undefined, at: number) => (iso ? (at - Date.p
  *   (a commit sha after OVERLAY_DAYS.sha days, a branch after OVERLAY_DAYS.branch).
  */
 export async function expireOverlays(app: App, at = Date.now()): Promise<{ dropped: string[] }> {
-  const { dropWorktreeSpace, sweepWorktreeSpaces } = await import("../agents/worktree-index.ts");
+  const { startDropWorktreeSpace, sweepWorktreeSpaces } = await import("../agents/worktree-index.ts");
   const dropped: string[] = [];
   const followed = new Map<string, Set<string>>();
   for (const s of listSpaces(app)) followed.set(s.id, new Set(codeIndexConfig(s).branches ?? []));
@@ -183,12 +200,12 @@ export async function expireOverlays(app: App, at = Date.now()): Promise<{ dropp
       }
     }
     if (drop) {
-      void dropWorktreeSpace(app, r.id);
+      await startDropWorktreeSpace(app, r.id);
       dropped.push(r.id);
     }
   }
   // Worktrees removed by hand, branches that are gone (the old sweep).
-  sweepWorktreeSpaces(app);
+  await sweepWorktreeSpaces(app);
   return { dropped };
 }
 
