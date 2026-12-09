@@ -9143,6 +9143,8 @@ def({
     const scope = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
     if (a.update) {
       if (ctx.shadow) throw new HttpError(403, "对比运行不改问题状态");
+      // A review check reads and reports (submit_review); what to fix or ignore is the people's call.
+      if (ctx.tools?.has("submit_review")) throw new HttpError(403, "评审只读问题清单，不改状态：要改的写进 submit_review");
       const res = checks.updateFindings(ctx.app, { userId: ctx.userId ?? OWNER, runId: ctx.runId, conversationId: runThread(ctx) }, scope, a.update);
       if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "tool-write", { name: "uidesign_findings", args: { update: a.update.map((u) => ({ id: u.id, status: u.status })) }, result: `${res.filter((r) => !r.error).length} 条已改` });
       return res.map((r) => `- ${r.id}：${r.error ? `没改（${r.error}）` : `${r.status}${r.proposal ? `，已提议例外 ${r.proposal}` : ""}`}`).join("\n");
