@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { backfillPulledRepositories, PULLED_REPOSITORIES_MIGRATION } from "./pull-repos.ts";
 import { SITUATIONS_MIGRATION, SITUATION_CHAT_MIGRATION, SITUATION_RULE_NAME_MIGRATION, SITUATION_SPEAKER_MIGRATION, SITUATION_WATCH_MIGRATION } from "../situations/schema.ts";
@@ -3421,27 +3421,48 @@ export function sqliteFilePath(db: Db): string | null {
 export function walFileBytes(path: string): number {
   try { return statSync(`${path}-wal`).size; } catch { return 0; }
 }
-/** The WAL size last seen for a connection (by a slow write below, or by core/wal-checkpoint.ts every few seconds). */
-const walSeen = new WeakMap<Db, { bytes: number; at: number }>();
-export function noteWalBytes(db: Db, bytes: number, at = Date.now()) { walSeen.set(db, { bytes, at }); }
+/**
+ * Bytes one WAL frame takes (page size + 24-byte frame header), from the WAL file's own header (the
+ * page size is at byte 8, big-endian; 1 means 65536). Null when there is no WAL or no header yet.
+ */
+export function walFrameBytes(path: string): number | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(`${path}-wal`, "r");
+    const head = Buffer.alloc(32);
+    if (readSync(fd, head, 0, 32, 0) < 32) return null;
+    const page = head.readUInt32BE(8);
+    return (page === 1 ? 65536 : page) + 24;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+/**
+ * What core/wal-checkpoint.ts saw at its last checkpoint: frames in the WAL (`used`) and frames not yet
+ * copied into the database (`pending`), in bytes. The WAL file itself keeps its size between resets (up
+ * to journal_size_limit), so its size says little about how much of it is in use.
+ */
+export type WalSeen = { usedBytes: number; pendingBytes: number; at: number };
+const walSeen = new WeakMap<Db, WalSeen>();
+export function noteWalUse(db: Db, seen: WalSeen) { walSeen.set(db, seen); }
 /** A write or commit this slow gets the WAL size in its stall line: a checkpoint inside a commit shows as a full WAL. */
 const WAL_NOTE_MS = 200;
 const walMb = (bytes: number) => (bytes / 2 ** 20).toFixed(1);
 /**
- * Only after a slow write: one stat of the WAL now, against the size last seen (no stat on the fast
- * path, so "before" is the latest observation, a few seconds old at most while the checkpointer runs).
+ * Only after a slow write: how much of the WAL was in use and not yet copied back at the checkpointer's
+ * last look (a few seconds old at most while it runs), and one stat of the file now (none on the fast path).
  */
 function walDetail(db: Db, start: number): string | undefined {
   if (performance.now() - start < WAL_NOTE_MS) return undefined;
   const path = sqliteFilePath(db);
   if (!path) return undefined;
-  const now = Date.now();
-  const after = walFileBytes(path);
-  const before = walSeen.get(db);
-  walSeen.set(db, { bytes: after, at: now });
-  return before
-    ? `WAL ${walMb(before.bytes)} MB（${Math.max(0, Math.round((now - before.at) / 1000))} 秒前）→ ${walMb(after)} MB`
-    : `WAL ${walMb(after)} MB`;
+  const file = `文件 ${walMb(walFileBytes(path))} MB`;
+  const seen = walSeen.get(db);
+  return seen
+    ? `WAL 已用 ${walMb(seen.usedBytes)} MB、未写回 ${walMb(seen.pendingBytes)} MB（${Math.max(0, Math.round((Date.now() - seen.at) / 1000))} 秒前），${file}`
+    : `WAL ${file}`;
 }
 
 /** `through` stops after that many migrations: only the PostgreSQL script generator (scripts/sql-pg-migration.ts) uses it. */
