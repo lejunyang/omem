@@ -1,6 +1,6 @@
 import type { Finding, Probe, ProbeNode, RuleId, RuleSetting, Spec } from "../types.ts";
 import { rawControlMatcher } from "./source-lint.ts";
-import { colorDistance, colorOver, colorsIn, colorText, contrastRatio, kebab, lengthsIn, nearest, parsePaintColor, type Rgba } from "./values.ts";
+import { allowedLength, allowedPadding, colorDistance, colorOver, colorsIn, colorOverride, colorText, contrastRatio, enterSelectors, indexOverrides, nearest, overrideAllows, parsePaintColor, type Allows, type Rgba } from "./values.ts";
 
 /** The hard rules of a spec over computed styles, independent of how the probe was captured. */
 export type PageCheckOptions = {
@@ -44,79 +44,6 @@ function sourceLocation(src?: string): Pick<Finding, "file" | "line"> {
 
 function sameColor(a: Rgba, b: Rgba): boolean {
   return a.every((channel, i) => channel === b[i]);
-}
-
-function norm(raw: string) {
-  return raw.trim().toLowerCase().replace(/\s+/g, " ").replace(/\s*,\s*/g, ",");
-}
-
-function pixels(raw: string | number): number[] {
-  if (typeof raw === "number") return [raw];
-  const text = norm(raw);
-  const parts = lengthsIn(text);
-  return parts.every((p) => p.unit === "px" || !p.unit) && parts.map((p) => p.text).join(" ") === text ? parts.map((p) => p.n) : [];
-}
-
-function overrideProp(prop: string): string {
-  const css = kebab(prop);
-  switch (css) {
-    case "background": case "background-color": return "bg";
-    case "pad": return "padding";
-    case "box-shadow": case "text-shadow": return "shadow";
-    case "stroke": return "border-color";
-    default: return css;
-  }
-}
-
-type Allows = (prop: string, equals: (value: string | number) => boolean) => boolean;
-
-function allowedLength(allows: Allows, prop: string, value: number, style: Style): boolean {
-  return allows(prop, (raw) => {
-    if (prop === "font-weight" && typeof raw === "string") {
-      const v = norm(raw);
-      if (v === "normal") return value === 400;
-      if (v === "bold") return value === 700;
-      if (v.endsWith("px")) return false;
-    }
-    const parts = pixels(raw);
-    if (parts.length !== 1) return false;
-    // A unitless CSS line-height is a ratio; a numeric override can specify the computed px value.
-    const expected = prop === "line-height" && typeof raw === "string" && !norm(raw).endsWith("px") ? parts[0] * (style.fontSize ?? NaN) : parts[0];
-    return Math.abs(value - expected) < 1e-9;
-  });
-}
-
-function allowedPadding(allows: Allows, pad: NonNullable<Style["pad"]>): boolean {
-  return allows("padding", (raw) => {
-    const values = pixels(raw);
-    if (!values.length || values.length > 4) return false;
-    const [top, right = top, bottom = top, left = right] = values;
-    return pad[0] === top && pad[1] === right && pad[2] === bottom && pad[3] === left;
-  });
-}
-
-function paintValue(raw: string): string {
-  // A shorthand override has to match the whole property, not just one color in it.
-  const value = norm(raw);
-  let end = 0;
-  let out = "";
-  for (const { text, at } of colorsIn(value, true)) {
-    const color = parsePaintColor(text);
-    if (!color) continue;
-    out += value.slice(end, at) + colorText(color);
-    end = at + text.length;
-  }
-  return out + value.slice(end);
-}
-
-function colorOverride(allows: Allows, prop: string, raw: string, color?: Rgba): boolean {
-  return allows(prop, (v) => {
-    if (typeof v !== "string") return false;
-    if (norm(v) === norm(raw)) return true;
-    if (prop === "border" || prop === "shadow") return paintValue(v) === paintValue(raw);
-    const c = color && parsePaintColor(v);
-    return !!c && !!color && sameColor(c, color);
-  });
 }
 
 function checkColors(style: Style, foreground: Rgba | null, inherited: boolean, palette: { name: string; color: Rgba }[], tolerance: number, allows: Allows, add: Add) {
@@ -230,22 +157,10 @@ export function checkProbe(probe: Probe, spec: Spec, opts: PageCheckOptions = {}
   const path = pagePath(probe.url);
   const exceptions = spec.exceptions.filter((e) => rules.has(e.rule) && !(e.file && !e.page && !e.selector) &&
     (!e.page || (path !== null && pageGlob(e.page).test(path))));
-  const overrides = new Map<string, { where: string; value: string | number }[]>();
-  if (rules.has("token-color") || rules.has("spacing-scale") || rules.has("font-scale")) {
-    for (const c of spec.components) for (const { where, props } of c.overrides ?? []) {
-      for (const [prop, value] of Object.entries(props)) {
-        const key = overrideProp(prop);
-        const list = overrides.get(key);
-        if (list) list.push({ where, value });
-        else overrides.set(key, [{ where, value }]);
-      }
-    }
-  }
-  const selectors = new Set<string>();
+  const { overrides, selectors } = indexOverrides(rules.has("token-color") || rules.has("spacing-scale") || rules.has("font-scale") ? spec.components : []);
   for (const e of exceptions) if (e.selector) selectors.add(e.selector);
-  for (const list of overrides.values()) for (const { where } of list) if (where) selectors.add(where);
   const matched = new Set<string>();
-  const allows: Allows = (prop, equals) => overrides.get(prop)?.some(({ where, value }) => (!where || matched.has(where)) && equals(value)) ?? false;
+  const allows = overrideAllows(overrides, matched);
 
   const palette = rules.has("token-color") ? Object.entries(spec.tokens.color).flatMap(([name, v]) =>
     (typeof v === "string" ? [[name, v]] : Object.entries(v).map(([mode, x]) => [`${name}（${mode}）`, x])).flatMap(([label, raw]) => {
@@ -292,11 +207,7 @@ export function checkProbe(probe: Probe, spec: Spec, opts: PageCheckOptions = {}
     }
     const { node } = frame;
     const start = ++nodes;
-    let added: string[] | undefined;
-    for (const s of selectors) if (!matched.has(s) && node.sel.includes(s)) {
-      matched.add(s);
-      (added ??= []).push(s);
-    }
+    const added = enterSelectors(node.sel, selectors, matched);
 
     const { style } = node;
     const text = !!node.text?.trim();
