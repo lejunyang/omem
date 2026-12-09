@@ -101,13 +101,24 @@ const stats = {
   dropped: {} as Record<string, number>,
   /** Whole trees dropped otherwise (a space or the knowledge-base tree changed, a folder level set). */
   cleared: 0,
+  /** What dropped whole trees (`cleared`), and the last few drops with the space they hit ("*": all). */
+  clearedBy: {} as Record<string, number>,
+  recentClears: [] as { at: string; why: string; space: string }[],
+  /** Why a tree was built whole: none cached, or the cached one was too old. */
+  buildsBy: {} as Record<string, number>,
   wikiReads: 0,
 };
 /** For diag (core/peer-exec.ts): how often trees were built whole and how often a change was patched in. */
 export function catalogStats() {
-  return { ...stats, dropped: { ...stats.dropped }, buildAvgMs: stats.builds ? Math.round(stats.buildMs / stats.builds) : 0 };
+  return { ...stats, dropped: { ...stats.dropped }, clearedBy: { ...stats.clearedBy }, recentClears: [...stats.recentClears], buildsBy: { ...stats.buildsBy }, buildAvgMs: stats.builds ? Math.round(stats.buildMs / stats.builds) : 0 };
 }
 const drop = (why: string) => void (stats.dropped[why] = (stats.dropped[why] ?? 0) + 1);
+const cleared = (why: string, space = "*") => {
+  stats.cleared++;
+  stats.clearedBy[why] = (stats.clearedBy[why] ?? 0) + 1;
+  stats.recentClears.push({ at: new Date().toISOString(), why, space });
+  if (stats.recentClears.length > 30) stats.recentClears.shift();
+};
 
 // ---- the knowledge-base tree, shared by every space ---------------------------------------------
 
@@ -175,13 +186,13 @@ function wikiKids(w: WikiData) {
  * A change in the trees. Without `sourceId`, the cached trees go (all spaces, or one) and sources that
  * moved get their folder level again. With `sourceId`, see `catalogSourceChanged`.
  */
-export function catalogChanged(app: App, spaceId?: string, sourceId?: string) {
+export function catalogChanged(app: App, spaceId?: string, sourceId?: string, why = "其他") {
   if (sourceId && catalogSourceChanged(app, sourceId)) return;
   // An id that is no source, with its space, is a folder whose level changed (attention.ts setNodeLevel and
   // the reviews of one): the level was passed down over this very tree, which shows nothing else of it.
   // Dropping it cost a build, and a whole pass to give the levels just given.
   if (spaceId && sourceId) return;
-  stats.cleared++;
+  cleared(why, spaceId);
   const c = caches.get(app);
   if (spaceId) c?.delete(spaceId);
   else c?.clear();
@@ -236,7 +247,7 @@ export function catalogSourceChanged(app: App, sourceId: string, opts: { gone?: 
  */
 export function catalogRenamed(app: App, opts: { added?: boolean; touched?: WikiTouched } = {}) {
   if (opts.touched) return void catalogWikiChanged(app, opts.touched, { added: opts.added });
-  stats.cleared++;
+  cleared("知识库节点");
   wikiNodesChanged(app);
   caches.get(app)?.clear();
   if (opts.added) scheduleNodeLevelsLater(app);
@@ -273,7 +284,7 @@ export function catalogWikiChanged(app: App, touched: WikiTouched, opts: { moved
       continue;
     }
     c!.delete(space);
-    stats.cleared++;
+    cleared(opts.moved ? "知识库节点移动" : "知识库节点", space);
     if (!fresh || opts.moved) continue;
     // Known exactly from the tree that went: the others in it stay where they are.
     kept.add(space);
@@ -289,7 +300,8 @@ export function watchCatalog(app: App) {
   if (listening.has(app)) return;
   listening.add(app);
   app.events.on("event", (e) => {
-    if (e.type === "changed" && (e.entity === "source" || e.entity === "space")) catalogChanged(app, e.entity === "source" ? e.spaceId : undefined, e.entity === "source" && typeof e.id === "string" ? e.id : undefined);
+    if (e.type === "changed" && e.entity === "space") catalogChanged(app, undefined, undefined, `空间变了（${e.id}）`);
+    else if (e.type === "changed" && e.entity === "source") catalogChanged(app, e.spaceId, typeof e.id === "string" ? e.id : undefined, "材料事件里不是已知材料");
   });
 }
 
@@ -300,6 +312,8 @@ export function catalog(app: App, spaceId: string): Catalog {
   watchCatalog(app);
   const hit = cache.get(spaceId);
   if (hit && Date.now() - hit.builtAt < CATALOG_TTL_MS) return hit;
+  const by = hit ? "缓存过期" : "没有缓存";
+  stats.buildsBy[by] = (stats.buildsBy[by] ?? 0) + 1;
   const built = buildCatalog(app, spaceId);
   cache.set(spaceId, built);
   return built;
