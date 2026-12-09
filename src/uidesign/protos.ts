@@ -32,6 +32,7 @@ import type { WorktreeRef } from "../agents/worktree-index.ts";
 import { leasedTo, leaseWorkspace, releaseWorkspace, workDirOf } from "../agents/workspaces.ts";
 import type { ViewComponent } from "../agents/ui-blocks.ts";
 import { checkProbe } from "./check/page-rules.ts";
+import { carryStatus, recordCheck } from "./checks.ts";
 import { inProtoPaths, repoProtoGaps, repoProtoOf, sceneAddress, type RepoProto } from "./repo-proto.ts";
 import { loadSpec, SpecError } from "./spec.ts";
 import type { Finding, Probe, Spec } from "./types.ts";
@@ -124,7 +125,10 @@ export type ProtoScene = {
   status?: number;
   note?: string;
   shot?: { id: string; url: string } | null;
-  page?: { errors: number; warns: number; nodes: number; top: string[] } | null;
+  /** The page check (open errors and warnings after statuses carried over from the last version) and the check it was kept as. */
+  page?: { errors: number; warns: number; nodes: number; top: string[]; check?: string } | null;
+  /** The page probe kept of this scene (probe-store.ts): the baseline of a comparison once the version is confirmed. */
+  probe?: string | null;
 };
 export type ProtoChecks = {
   quick: { command: string; ok: boolean; code: number; ms: number; tail: string } | null;
@@ -226,6 +230,10 @@ let capture: SceneCapture | null = null;
 /** The headless page snapshot (B1b) registers here; without one, versions are kept without screenshots. */
 export function setSceneCapture(fn: SceneCapture | null) {
   capture = fn;
+}
+/** What takes a scene's page now (uidesign/compare-migrated.ts opens production pages with it too); null when nothing does. */
+export function sceneCapture(): SceneCapture | null {
+  return capture;
 }
 export const NO_CAPTURE = "这台机器上还没有页面快照，没有截图和页面检查";
 
@@ -678,11 +686,14 @@ async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: SnapshotA
           const art = await attachBytes(app, runId, c.shot.data, c.shot.name ?? `${p.id}-v${seq}-${s.name}.png`, { source: "check", by: "host", caption: `原型「${p.title}」第 ${seq} 版 · ${s.title ?? s.name}` });
           scene.shot = { id: art.id, url: art.url };
         }
-        if (c.probe && spec) {
-          const r = checkProbe({ ...c.probe, scene: s.name }, spec);
-          scene.page = { errors: errorsOf(r.findings), warns: r.findings.length - errorsOf(r.findings), nodes: r.nodes,
-            top: r.findings.filter((f) => f.level === "error").slice(0, 5).map((f) => `${f.rule}${f.node ? ` ${f.node}` : ""}${f.actual ? `：${f.actual}` : ""}${f.fix ? ` → ${f.fix}` : ""}`) };
-        } else if (c.probe && specNote) scene.note = specNote;
+        if (c.probe) {
+          // Kept: once the version is confirmed it is the baseline of a comparison (compare-check.ts).
+          const probe = { ...c.probe, scene: s.name };
+          const { saveProbe } = await import("./probe-store.ts");
+          scene.probe = saveProbe(app, runId, probe, p.repoSpaceId);
+          if (spec) scene.page = scenePageCheck(app, p, s.name, probe, scene.probe, spec, runId);
+          else if (specNote) scene.note = specNote;
+        }
       } catch (e) {
         scene.note = `截图或页面快照失败：${(e as Error).message}`;
       }
@@ -690,6 +701,25 @@ async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: SnapshotA
     out.push(scene);
   }
   return out;
+}
+
+/**
+ * A scene's page check, kept as a check of “this prototype, this scene” (checks.ts): what was ignored
+ * on the last version stays ignored, and only what is still open counts against the version.
+ */
+function scenePageCheck(app: App, p: UiProto, scene: string, probe: Probe, probeId: string, spec: Spec, runId: string): NonNullable<ProtoScene["page"]> {
+  const r = checkProbe(probe, spec);
+  const target = `proto:${p.id}#scene=${scene}`;
+  const findings = carryStatus(app, target, "page", r.findings);
+  const open = findings.filter((f) => f.status === "open");
+  const more = Object.values(r.more).reduce((n, x) => n + x, 0);
+  const c = recordCheck(app, {
+    spaceId: p.repoSpaceId, runId, kind: "page", target, scene, spec: spec.name, probeId, findings,
+    outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean",
+    summary: { nodes: r.nodes, ...(more ? { note: `另有 ${more} 处同类问题没有逐条列出` } : {}) },
+  });
+  return { errors: errorsOf(open), warns: open.length - errorsOf(open), nodes: r.nodes, check: c.id,
+    top: open.filter((f) => f.level === "error").slice(0, 5).map((f) => `${f.rule}${f.node ? ` ${f.node}` : ""}${f.actual ? `：${f.actual}` : ""}${f.fix ? ` → ${f.fix}` : ""}`) };
 }
 
 function checksLine(c: ProtoChecks): string {
@@ -707,7 +737,7 @@ function versionText(p: UiProto, v: ProtoVersion): string {
   if (c.quick && !c.quick.ok) lines.push(`## 快速检查的输出（末尾）\n\n${c.quick.tail}`);
   if (!("skipped" in c.lint) && (c.lint.errors || c.lint.warns)) lines.push(`## 源码检查\n\n${c.lint.text}`);
   const bad = v.scenes.filter((s) => s.opened === false || s.page?.errors);
-  if (bad.length) lines.push(`## 场景\n\n${bad.map((s) => `- ${s.name}（${s.path}）：${s.note ?? ""}${s.page?.errors ? ` 页面检查 ${s.page.errors} 个错误：${s.page.top.join("；")}` : ""}`).join("\n")}`);
+  if (bad.length) lines.push(`## 场景\n\n${bad.map((s) => `- ${s.name}（${s.path}）：${s.note ?? ""}${s.page?.errors ? ` 页面检查 ${s.page.errors} 个错误${s.page.check ? `（检查 ${s.page.check}，uidesign_findings 能读、改状态）` : ""}：${s.page.top.join("；")}` : ""}`).join("\n")}`);
   lines.push(v.failing
     ? "有没过的检查：改不改由你决定（技能里的约定是自己最多改三轮）；改了就再交一版，确实要留的在下一版的 note 里写清理由。"
     : "检查都过了。这一版已经发给发起人确认；确认之前记得用 uidesign_proto_handoff 交一次交付说明（做了什么、没做什么、假设的接口、和需求不一致的地方）。");
