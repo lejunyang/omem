@@ -259,7 +259,7 @@ describe("source changes that do not need the whole tree", () => {
     const after = catalogStats();
     expect((after.buildsBy["没有缓存"] ?? 0) - (before.buildsBy["没有缓存"] ?? 0)).toBe(2);
     expect((after.clearedBy["空间变了（proj）"] ?? 0) - (before.clearedBy["空间变了（proj）"] ?? 0)).toBe(1);
-    expect(after.recentClears.at(-1)).toMatchObject({ why: "空间变了（proj）", space: "*" });
+    expect(after.recentClears.at(-1)).toMatchObject({ why: "空间变了（proj）", space: "proj" });
   });
 });
 

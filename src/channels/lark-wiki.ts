@@ -90,10 +90,17 @@ export function recordWikiNodes(app: App, nodes: WikiNode[], opts: { sourceId?: 
     for (const t of [n.parentNodeToken, old?.parent_token]) if (t) touched.near.push(t);
     for (const ws of [n.spaceId, old?.wiki_space_id]) if (ws) touched.spaces.push(ws);
   };
+  // The top of the chain whose parent could not be read (set below). The trees show only whether a node
+  // has an error: the same unreadable parent read again every minute changes nothing they show.
+  const top = nodes.at(-1);
+  const errTop = opts.error && top?.parentNodeToken ? top.nodeToken : null;
+  let errWas = false;
   // Judged against what was there before this call: the chain being written is its own nodes' parents.
   for (const n of nodes) {
     if (!n.nodeToken) continue;
     const old = was.get(n.nodeToken) as { wiki_space_id: string | null; parent_token: string | null; title: string; error: string | null } | undefined;
+    if (n.nodeToken === errTop) errWas = !!old?.error;
+    const errFlip = !!old && !!old.error !== (n.nodeToken === errTop);
     if (!old) {
       const kids = children.all(n.nodeToken) as { token: string }[];
       if (kids.length) moved = true;
@@ -102,11 +109,11 @@ export function recordWikiNodes(app: App, nodes: WikiNode[], opts: { sourceId?: 
       touched.shift.push(n.nodeToken);
       touch(n);
     } else if (old.wiki_space_id !== (n.spaceId || null) || old.parent_token !== (n.parentNodeToken ?? null)) (moved = true), touch(n, old);
-    else if ((n.title && n.title !== old.title) || old.error) {
+    else if ((n.title && n.title !== old.title) || errFlip) {
       renamed = true;
       touch(n, old);
-      // Readable again: what is under it leaves 无权限或未读取的上级.
-      if (old.error) touched.shift.push(n.nodeToken);
+      // Readable again, or no longer: what is under it leaves or joins 无权限或未读取的上级.
+      if (errFlip) touched.shift.push(n.nodeToken);
     }
   }
   for (const n of nodes) {
@@ -116,8 +123,11 @@ export function recordWikiNodes(app: App, nodes: WikiNode[], opts: { sourceId?: 
   // The copy of a page and its chain, known together now: the space that holds the copy gets its levels again.
   const linked = !!opts.sourceId && !!nodes[0]?.nodeToken && Number(run(app.db, "update wiki_nodes set source_id = ? where token = ? and source_id is not ?", opts.sourceId, nodes[0].nodeToken, opts.sourceId).changes) > 0;
   const linkedSpace = (linked || (added && opts.sourceId)) ? one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", opts.sourceId!)?.space_id : undefined;
-  const top = nodes.at(-1);
-  if (opts.error && top?.parentNodeToken) { run(app.db, "update wiki_nodes set error = ? where token = ?", opts.error.slice(0, 300), top.nodeToken); renamed = true; touch(top); touched.shift.push(top.nodeToken); }
+  if (errTop) {
+    run(app.db, "update wiki_nodes set error = ? where token = ?", opts.error!.slice(0, 300), errTop);
+    // Unreadable before as well: counted above if it moved or was renamed, nothing else to show.
+    if (!errWas) (renamed = true), touch(top!), touched.shift.push(errTop);
+  }
   const space = nodes[0]?.spaceId;
   // A knowledge base seen for the first time, or its name learned: the trees show it.
   const spaceNamed = space ? run(app.db, `insert into wiki_spaces(id, name, checked_at) values(?, ?, ?) on conflict(id) do update set
