@@ -3272,6 +3272,31 @@ export const migrations: readonly string[] = [
      where transport = 'acp' and failure_reason like '创建时使用的后端配置已变更或移除%';`,
   // Reader synchronization scans only live documents, ordered or looked up by their Feishu token.
   `create index if not exists sources_doc_token on sources(json_extract(meta, '$.documentId')) where kind = 'doc' and deleted_at is null;`,
+  // Previews opened by path on the preview port (agents/preview-access.ts, docs/v2/preview.md): what a
+  // preview id was started from, so a link still opens it after it stopped for being idle or omem
+  // restarted; and the key links people made for those who have no account.
+  `create table preview_records (
+     id text primary key,
+     run_id text not null,
+     space_id text not null,
+     name text not null,
+     base text not null default '',             -- /pv/<id>/ when it was opened by path, else ''
+     started_at text not null,
+     ended_at text,
+     end_kind text                              -- idle / omem: opening the link starts it again
+   );
+   create table preview_keys (
+     id text primary key,
+     preview_id text not null,
+     key_hash text not null unique,
+     label text not null default '',
+     created_by text not null,
+     created_at text not null,
+     expires_at text not null,
+     revoked_at text,
+     revoked_by text
+   );
+   create index preview_keys_preview on preview_keys(preview_id);`,
 ];
 
 /**

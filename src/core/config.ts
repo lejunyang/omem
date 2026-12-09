@@ -1099,8 +1099,19 @@ export const configSchema = z.object({
         .default({}),
     })
     .default({ web: {} }),
-  /** Previews of a delegation's workspace (docs/v2/preview.md): stopped after this long with no connection. */
-  preview: z.object({ idleMinutes: z.number().int().min(1).max(24 * 60).default(30) }).default({ idleMinutes: 30 }),
+  /**
+   * Previews of a delegation's workspace (docs/v2/preview.md): stopped after this long with no connection.
+   * `port`: a separate listener that opens previews by path (`/pv/<id>/`) for members and key links; it
+   * has no omem API, so a previewed page cannot use its viewer's omem login. Unset: that way is off.
+   * `host`: the host name in the links (else the one the omem page was reached by); `url`: the whole
+   * address in front of `/pv/` when a reverse proxy serves the port (https, no port number). Read at start.
+   */
+  preview: z.object({
+    idleMinutes: z.number().int().min(1).max(24 * 60).default(30),
+    port: z.number().int().min(1).max(65535).optional(),
+    host: z.string().regex(/^[A-Za-z0-9.-]+$|^\[[0-9a-fA-F:]+\]$/, "只填主机名").optional(),
+    url: z.string().url().optional(),
+  }).default({ idleMinutes: 30 }),
   /** This instance among its peers (`omem peer`): defaults to the host name. */
   node: z.object({
     id: z.string().optional(),
