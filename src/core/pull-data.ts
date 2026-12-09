@@ -119,6 +119,7 @@ export const pullTables: Table[] = [
   // The workspace, preview and session belong to the machine the prototyper runs on.
   { name: "uidesign_protos", key: ["id"], newer: "updated_at", local: ["holder_run_id", "preview_id", "session_id"] },
   { name: "uidesign_proto_versions", key: ["id"], newer: "updated_at" },
+  { name: "uidesign_comments", key: ["id"], newer: "updated_at" },
   // Metrics (src/data/metrics.ts): definitions by their last change, points as recorded.
   { name: "metrics", key: ["id"], newer: "updated_at" },
   { name: "metric_points", key: ["metric_id", "at", "dims"], newer: "created_at" },

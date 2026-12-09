@@ -3448,6 +3448,38 @@ export const migrations: readonly string[] = [
      updated_at text not null
    );
    create unique index if not exists uidesign_proto_versions_seq on uidesign_proto_versions(proto_id, seq);`,
+  // Comments on a prototype (uidesign/comments.ts): numbered per prototype, at a version and scene,
+  // where on the page (selector, the element's text and box, the viewport; all may be missing), who
+  // (a user, or a key link's holder with the name they gave), from where, and how far it got: open,
+  // doing (handed to the prototyper in a batch, `batch_run`), done (`fixed_in` the version), dropped.
+  // A prototype is found by its preview (the preview page's comments).
+  `create table if not exists uidesign_comments (
+     id text primary key,
+     proto_id text not null,
+     space_id text not null,
+     seq integer not null,
+     version integer not null,
+     scene text,
+     selector text,
+     anchor text,
+     shot_id text,
+     body text not null,
+     images text not null default '[]',
+     author_user text,
+     author_key text,
+     author_name text not null,
+     source text not null,
+     status text not null default 'open',
+     batch_run text,
+     fixed_in integer,
+     reply text,
+     reply_at text,
+     created_at text not null,
+     updated_at text not null
+   );
+   create unique index if not exists uidesign_comments_seq on uidesign_comments(proto_id, seq);
+   create index if not exists uidesign_comments_status on uidesign_comments(proto_id, status);
+   create index if not exists uidesign_protos_preview on uidesign_protos(preview_id);`,
 ];
 
 /**
