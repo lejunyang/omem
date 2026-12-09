@@ -115,10 +115,20 @@
 | `scenes` | 场景清单或场景文件在哪 |
 | `quickCheck` | 每版都跑的快速检查命令 |
 | `skill` | 仓库自己的原型做法（技能名） |
+| `promote` | 转成正式代码时用的 `skill`（技能名）和 `check`（检查命令，如“线上产物里没有 Mock”） |
+
+和现有代码没关系的页面做成**独立页面**（`carrier: "page"`）：业务空间（或它的仓库）的设置 `uidesign.playground` 指向团队的原型工作区仓库空间，原型是那里 `protos/<原型 id>/` 下的一个页面，数据写死在页面里，状态用地址参数切（默认 `state`）。不需要 `repoProto`；改动范围固定是这个目录，预览命令取工作区的（`command` 不写取第一条）。
+
+| `uidesign.playground` 的项 | 含义 |
+| --- | --- |
+| `space` | 原型工作区的仓库空间（只写这一项时可以直接写空间 id） |
+| `command` | 工作区的预览命令名，默认第一条 |
+| `stateParam` | 切状态的地址参数名，默认 `state` |
+| `quickCheck` | 每版都跑的快速检查命令 |
 
 ### 发起和接着改（主助手）
 
-- `uidesign_proto_start(repo_space, title, brief?, item_id?, from_branch?)`：`brief` 写要做的内容，或设计助理交的简报 id（`udb…`），背景、状态和设计同学的决定从简报取，简报里的设计同学也能确认版本。约定缺项时会列出缺什么。成员要有“发起原型”的权限（按仓库），且运行要能进沙箱。
+- `uidesign_proto_start(repo_space, title, brief?, item_id?, from_branch?, carrier?)`：`brief` 写要做的内容，或设计助理交的简报 id（`udb…`），背景、状态和设计同学的决定从简报取，简报里的设计同学也能确认版本。约定缺项时会列出缺什么。成员要有“发起原型”的权限（按仓库），且运行要能进沙箱。`carrier: "page"` 时 `repo_space` 写设了 `uidesign.playground` 的空间。
 - `uidesign_proto_continue(proto, request)`：后面的修改要求交给同一个处理者的同一个会话，工作区和开发服务不关。处理者还在做上一个要求时会被拒。
 - `uidesign_proto_status(proto, key_link?)`：状态、每一版的说明、场景链接、检查摘要和截图，能看空间的人都能读。`key_link=true`（只有发起人）另给一个没有账号的人也能开的钥匙链接。
 - `uidesign_proto_comments(proto, version?)`：读批注。批注功能还没做，现在会直说。
@@ -136,6 +146,11 @@
   6. 这台机器有页面快照时截图、做页面检查。
 - 检查没过的版本照样存下，标“有没过的检查”，结果原样回给你，改不改你定（技能里约定自己最多改三轮）。
 - `uidesign_proto_handoff(done, not_done?, apis?, deviations?, note?)`：确认前交一次交付说明。`apis` 写原型假设的接口（`method`、`path`、`request`、`response` 的样子），`deviations` 写和原始需求不一致的决定和原因。之后又改了再交。
+
+### 转成正式代码
+
+- `uidesign_proto_promote(proto, branch?, note?)`：对一个最新一版已确认的仓库原型发起一次普通的编码交办（完整的检查和评审）。要有交办编码的权限（同 `delegate_code`），只在本人或发起人明确要转正式代码时用。任务书由宿主拼：交付包、确认的版本和场景、做法的硬要求（从最新主干新开分支、拆掉演示依赖、接真实接口和权限、没确认的接口保留标明的 Mock 并列为“未接入”、视觉以确认的版本为准、Mock 不进线上产物）、仓库 `promote` 里的技能，以及转正检查表（技能 `uidesign-promote`）。`promote.check` 并进这次交办的检查命令。独立页面的原型不能用它转正，用 `delegate_code` 并附上交付包。
+- 完成度分四档，记在原型上，有事项时也记进事项时间线：原型确认 → 前端迁移完成 → 真实接口接入完成 → 上线检查通过。只能一档一档往前走。前两档由宿主记（确认版本时、转正交办评审通过时）；后两档由人在网页或接口上确认并写一句说明，`promote.check` 通过的结果只作“上线检查通过”的依据。你不能宣布任何一档，`uidesign_proto_status` 能看到现状。
 
 ## Figma（figma、figma-write）
 
