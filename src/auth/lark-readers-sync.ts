@@ -3,6 +3,7 @@ import { all, one, run, tx } from "../core/db.ts";
 import { findUser, OWNER } from "../core/users.ts";
 import { forgetReaders, openIdsOf } from "./chat-readers.ts";
 import { docObjType } from "./visibility.ts";
+import { readProcess } from "../search/read-process.ts";
 
 /**
  * Keeps up who can see what in Feishu, for reading captured chats and documents beyond the space they
@@ -148,12 +149,13 @@ async function linkShare(token: string, type: string) {
 
 /** Whether each captured Feishu document is open to the whole company by link, asked as the owner. */
 export async function syncDocPublic(app: App, limit = BUDGET.docs) {
-  const due = all<{ token: string; uri: string }>(app.db,
-    `select json_extract(s.meta, '$.documentId') token, min(s.uri) uri from sources s
+  const due = await readProcess(app).request<{ token: string; uri: string }[]>({ op: "sql", stage: "lark-doc-public",
+    sql: `select json_extract(s.meta, '$.documentId') token, min(s.uri) uri from sources s
        left join lark_doc_public p on p.token = json_extract(s.meta, '$.documentId')
      where s.kind = 'doc' and s.deleted_at is null and coalesce(json_extract(s.meta, '$.documentId'), '') != ''
        and (p.checked_at is null or p.checked_at < ?)
-     group by 1 order by max(p.checked_at is not null), max(p.checked_at) limit ?`, ago(7 * DAY_MS), limit);
+     group by 1 order by max(p.checked_at is not null), max(p.checked_at) limit ?`, params: [ago(7 * DAY_MS), limit],
+  }, 60_000);
   let changed = 0;
   for (const d of due) {
     const type = docObjType(app, d.token, d.uri);
@@ -184,12 +186,13 @@ export async function syncMemberDocAccess(app: App, limit = BUDGET.checks) {
   const each = Math.max(1, Math.floor(limit / people.length));
   let asked = 0;
   for (const u of people) {
-    const due = all<{ id: string }>(app.db,
-      `select s.id from sources s left join source_access a on a.source_id = s.id and a.user_id = ?
+    const due = await readProcess(app).request<{ id: string }[]>({ op: "sql", stage: "lark-member-doc-access",
+      sql: `select s.id from sources s left join source_access a on a.source_id = s.id and a.user_id = ?
        where s.kind = 'doc' and s.deleted_at is null and s.visibility != 'restricted' and coalesce(json_extract(s.meta, '$.documentId'), '') != ''
          and not exists(select 1 from lark_doc_public p where p.token = json_extract(s.meta, '$.documentId') and p.open = 1)
          and (a.checked_at is null or a.checked_at < ?)
-       order by a.checked_at is not null, a.checked_at, s.updated_at desc limit ?`, u, ago(7 * DAY_MS), each);
+       order by a.checked_at is not null, a.checked_at, s.updated_at desc limit ?`, params: [u, ago(7 * DAY_MS), each],
+    }, 60_000);
     for (const d of due) {
       const before = Date.now();
       await askFeishuAbout(app, u, d.id);

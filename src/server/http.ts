@@ -866,7 +866,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/spaces/:id/repo-suggestions", async (req) => (await import("../core/space-repos.ts")).repoSuggestions(app, (req.params as { id: string }).id));
   server.get("/api/spaces/:id", async (req) => {
     const id = (req.params as { id: string }).id;
-    return { ...spaceView(getSpace(app, id), req), guide: spaceGuide(app, id), content: spaceContent(app, id) };
+    return { ...spaceView(getSpace(app, id), req), guide: spaceGuide(app, id), content: await spaceContent(app, id) };
   });
   // Only a space that holds nothing (core/spaces.ts deleteSpace says what is in the way).
   server.delete("/api/spaces/:id", async (req) => deleteSpace(app, (req.params as { id: string }).id));

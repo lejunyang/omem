@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 677,
+      "count": 679,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -158,7 +158,7 @@
         "src/agents/supervisor.ts": 5,
         "src/agents/task-types.ts": 1,
         "src/agents/threads.ts": 4,
-        "src/agents/tools.ts": 13,
+        "src/agents/tools.ts": 14,
         "src/agents/turn-focus.ts": 1,
         "src/agents/work-board.ts": 7,
         "src/agents/work-state.ts": 1,
@@ -205,7 +205,7 @@
         "src/core/run-trigger.ts": 1,
         "src/core/shares.ts": 1,
         "src/core/space-candidates.ts": 1,
-        "src/core/spaces.ts": 4,
+        "src/core/spaces.ts": 5,
         "src/core/sql-driver/index.ts": 7,
         "src/core/sql-driver/setup.ts": 2,
         "src/core/sqlite-file.ts": 1,
@@ -356,7 +356,7 @@
       }
     },
     "json_extract": {
-      "count": 702,
+      "count": 703,
       "files": {
         "src/agents/agent-work.ts": 6,
         "src/agents/ai-policy.ts": 1,
@@ -486,7 +486,7 @@
         "src/channels/notify-read.ts": 5,
         "src/channels/owner-notification-knowledge.ts": 1,
         "src/channels/watch-trial.ts": 3,
-        "src/core/db.ts": 41,
+        "src/core/db.ts": 42,
         "src/core/decision-log.ts": 2,
         "src/core/file-refs.ts": 1,
         "src/core/mesh.ts": 1,
@@ -1551,9 +1551,9 @@
       }
     },
     "partial-index": {
-      "count": 82,
+      "count": 83,
       "files": {
-        "src/core/db.ts": 79,
+        "src/core/db.ts": 80,
         "src/core/file-refs.ts": 1,
         "src/plugins/hook-schema.ts": 1,
         "src/situations/schema.ts": 1

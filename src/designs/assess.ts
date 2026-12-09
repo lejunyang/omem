@@ -6,6 +6,7 @@ import { scopeFor } from "../core/users.ts";
 import { HttpError, truncate } from "../core/util.ts";
 import { requireReadable } from "../auth/visibility.ts";
 import { canonicalSourceId } from "../sources/duplicates.ts";
+import { readProcess } from "../search/read-process.ts";
 import { materialSpaces, materialsBrief } from "../items/materials.ts";
 import type { Execution } from "../agents/execution.ts";
 import { homeOf } from "../agents/home.ts";
@@ -31,7 +32,18 @@ export async function resolveDesignSources(app: App, refs: string[], who: { user
     if (!ref) continue;
     const bare = ref.startsWith("src:") ? ref.slice(4).replace(/#.*$/, "") : ref;
     const byId = one<{ id: string; space_id: string }>(app.db, "select id, space_id from sources where id = ? and deleted_at is null", canonicalSourceId(app, bare));
-    const rows = byId ? [byId] : all<{ id: string; space_id: string }>(app.db, "select id, space_id from sources where (uri = ? or json_extract(meta, '$.url') = ?) and deleted_at is null order by length(uri) limit 5", ref, ref);
+    let rows: { id: string; space_id: string }[];
+    if (byId) rows = [byId];
+    else {
+      type Candidate = { id: string; space_id: string; uri_length: number };
+      const exact = all<Candidate>(app.db, "select id, space_id, length(uri) uri_length from sources where uri = ? and deleted_at is null order by length(uri) limit 5", ref);
+      // Keep URL aliases in the candidate set even when an exact URI exists, so ambiguity is preserved.
+      const aliases = await readProcess(app).request<Candidate[]>({ op: "sql", stage: "resolve-design-source",
+        sql: "select id, space_id, length(uri) uri_length from sources where json_extract(meta, '$.url') = ? and uri != ? and deleted_at is null order by length(uri) limit 5",
+        params: [ref, ref],
+      }, 60_000);
+      rows = [...exact, ...aliases].sort((a, b) => a.uri_length - b.uri_length).slice(0, 5);
+    }
     const readable = rows.filter((r) => !who.spaces || who.spaces.includes(r.space_id));
     if (!rows.length) throw new HttpError(404, `找不到材料 ${ref}：先用 import_url 把文档收进来（飞书文档也一样），再传它的 src:<材料id>`);
     if (!readable.length) throw new HttpError(403, `材料 ${ref} 所在的空间这次不能读`);
