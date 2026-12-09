@@ -2492,6 +2492,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   (await import("../uidesign/protos-http.ts")).registerUiDesignProtoRoutes(server, app, who);
   // Comments on a prototype, and the overlay on its preview page (uidesign/comments.ts, §7).
   (await import("../uidesign/comments-http.ts")).registerUiDesignCommentRoutes(server, app, who);
+  // The style-only delegation (uidesign/fix.ts, §7).
+  (await import("../uidesign/fix-http.ts")).registerUiDesignFixRoutes(server, app, who);
   registerLongTaskRoutes(server, app, who);
   registerStudyRoutes(server, app, who);
   attachPluginStreams(app, server.server);
