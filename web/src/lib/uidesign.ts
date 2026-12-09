@@ -283,8 +283,12 @@ export type ProtoStatus = "drafting" | "review" | "confirmed" | "dropped";
 export type ProtoStage = "confirmed" | "migrated" | "integrated" | "gated";
 export type ProtoScene = {
   name: string; title?: string; path: string; url: string | null; opened: boolean | null; status?: number; note?: string;
-  shot?: { id: string; url: string } | null; page?: { errors: number; warns: number; nodes: number; top: string[] } | null;
+  shot?: { id: string; url: string } | null; page?: { errors: number; warns: number; nodes: number; top: string[]; check?: string } | null;
+  /** The page probe kept of this scene: the baseline of a comparison once the version is confirmed. */
+  probe?: string | null;
 };
+/** The target of the comparison made of a scene after the prototype became production code (src/uidesign/compare-migrated.ts). */
+export const migratedTarget = (protoId: string, scene: string) => `proto:${protoId}#scene=${scene}@code`;
 export type ProtoChecks = {
   quick: { command: string; ok: boolean; code: number; ms: number; tail: string } | null;
   lint: { errors: number; warns: number; files: number; text: string } | { skipped: string };
@@ -354,11 +358,41 @@ export function paramOf(url: string, key: string): string | null {
 }
 
 export type CommentStatus = "open" | "doing" | "done" | "dropped";
+/** A style patch tweaked on the preview page (src/uidesign/patches.ts StylePatch). */
+export type PatchChange = { prop: string; from: string; to: string; token?: string; offScale?: boolean };
+export type StylePatch = {
+  selector: string; tag?: string; text?: string; scope: "one" | "all"; count?: number; src?: string; changes: PatchChange[];
+  /** The prototyper could not write it back: the comment became an ordinary one. */
+  writeback?: { state: "cannot"; note: string; runId: string | null; at: string };
+};
 export type UiComment = {
   id: string; protoId: string; seq: number; version: number; scene: string | null; selector: string | null; body: string; images: { url: string; title?: string }[];
   author: { userId: string | null; keyId: string | null; name: string }; source: "preview" | "extension" | "lark" | "web"; status: CommentStatus;
   fixedIn: number | null; reply: string | null; replyAt: string | null; createdAt: string; mine: boolean; canManage: boolean;
+  patch?: StylePatch | null;
 };
+/** The properties the panel tweaks, as people call them (the same words as src/uidesign/patches.ts PATCH_PROPS). */
+export const PATCH_PROPS: Record<string, string> = {
+  "padding-top": "上内边距", "padding-right": "右内边距", "padding-bottom": "下内边距", "padding-left": "左内边距",
+  "margin-top": "上外边距", "margin-right": "右外边距", "margin-bottom": "下外边距", "margin-left": "左外边距",
+  gap: "间距", "font-size": "字号", "font-weight": "字重", "line-height": "行高",
+  color: "文字颜色", "background-color": "背景色", "border-radius": "圆角", width: "宽", height: "高",
+};
+/** A patch's changes as rows to show: what the property is called, the old and new value, the token the new value is. */
+export function patchRows(p: Pick<StylePatch, "changes">): { prop: string; label: string; from: string; to: string; token: string | null; offScale: boolean }[] {
+  return p.changes.map((c) => ({ prop: c.prop, label: PATCH_PROPS[c.prop] ?? c.prop, from: c.from || "—", to: c.to, token: c.token?.trim() || null, offScale: !!c.offScale }));
+}
+/**
+ * Where a style patch stands: written back (the comment is done), cannot be written back (it became an
+ * ordinary comment, with why), dropped, or waiting to be written back (open, or in the batch now).
+ */
+export function patchState(c: Pick<UiComment, "status" | "patch">): { key: "written" | "cannot" | "dropped" | "pending"; label: string; tone: string; note: string | null } | null {
+  if (!c.patch) return null;
+  if (c.status === "done") return { key: "written", label: "已写回", tone: "ok", note: null };
+  if (c.patch.writeback?.state === "cannot") return { key: "cannot", label: "写不回", tone: "warn", note: c.patch.writeback.note || null };
+  if (c.status === "dropped") return { key: "dropped", label: "不改了", tone: "", note: null };
+  return { key: "pending", label: c.status === "doing" ? "在写回" : "待写回", tone: c.status === "doing" ? "accent" : "", note: null };
+}
 export const COMMENT_STATUS: Record<CommentStatus, { label: string; tone: string }> = {
   open: { label: "待改", tone: "warn" }, doing: { label: "在改", tone: "accent" }, done: { label: "改好了", tone: "ok" }, dropped: { label: "不改了", tone: "" },
 };
@@ -376,7 +410,29 @@ export type UiCheck = {
   id: string; spaceId: string; runId: string | null; workId: string | null; taskSeq: number | null; kind: CheckKind; target: string; scene: string | null; spec: string | null;
   probeId: string | null; outcome: CheckOutcome; summary: { error: number; warn: number; design: number; ignored: number; files?: number; nodes?: number; note?: string };
   createdBy: string; createdAt: string;
+  /** A comparison: what the page was compared against (`figma:<file>:<node>`, `proto:<id>:<version>:<scene>`, `probe:<id>`). */
+  baseline?: string | null; baselineProbeId?: string | null;
 };
+/** What one check's detail adds for 交给修复 (src/uidesign/checks-http.ts FixView). */
+export type FixTarget = { id: string; name: string; ok: boolean; reason?: string };
+export type FixView = { space: string | null; branch: string | null; spaces: FixTarget[] };
+/** A comparison's baseline as the server read it (checks-http.ts BaselineView). */
+export type BaselineView = {
+  kind: "figma" | "proto" | "probe" | "other"; raw: string;
+  file?: string; node?: string; proto?: string; version?: number; scene?: string; title?: string | null; probe?: string; url?: string | null;
+};
+export type NodePair = { expected: string; actual: string };
+export type PairSide = { value: string; label: string; found: boolean };
+export type UsedPair = { expected: string; actual: string; expectedLabel: string; actualLabel: string; how: "person" | "selector" | "auto"; score: number };
+export type CompareView = {
+  baseline: BaselineView;
+  key: { space: string; baseline: string; page: string; root: string } | null;
+  kept?: { id: string; pairs: { expected: PairSide; actual: PairSide }[]; updatedAt: string } | null;
+  used?: { person: number; selector: number; auto: number; total: number; list: UsedPair[] };
+  missing?: Record<string, { id: string; sel: string | null; label: string }>;
+  note?: string;
+};
+export type CheckDetail = { check: UiCheck; findings: StoredFinding[]; fix?: FixView; compare?: CompareView };
 export type StoredFinding = Omit<Finding, "id"> & { id: string; findingId: string; check: string; spaceId: string; statusBy: string | null; statusAt: string | null; updatedAt: string };
 export const CHECK_KIND: Record<CheckKind, string> = { source: "源码", page: "页面", compare: "对照" };
 export const OUTCOME: Record<CheckOutcome, { label: string; tone: string }> = {
@@ -394,6 +450,9 @@ export function checkTarget(c: Pick<UiCheck, "target" | "scene" | "kind" | "task
   if (m) return { text: `交办的改动${m[2] ? ` · ${m[2]}` : ""}`, link: `#/code/${m[1]}`, title: t };
   m = /^run:([^@]+)(?:@(.+))?$/.exec(t);
   if (m) return { text: `运行的改动${m[2] ? ` · ${m[2]}` : ""}`, link: `#/runs/${m[1]}`, title: t };
+  // A prototype's page after it became production code (src/uidesign/compare-migrated.ts).
+  m = /^proto:([^#@]+)#scene=([^@]*)@code$/.exec(t);
+  if (m) return { text: `原型转正后的页面 · ${m[2]}`, link: `#${udPath("protos", m[1])}`, title: t };
   const [addr] = t.split("#scene=");
   let text = addr;
   try {
@@ -425,6 +484,125 @@ export const findingPlace = (f: Pick<Finding, "file" | "line" | "node">) => (f.f
 /** Comparison rules cannot be written down as exceptions (src/uidesign/checks.ts). */
 export const exceptionable = (f: Pick<Finding, "rule">) => !f.rule.startsWith("compare.");
 
+// ---- comparisons ---------------------------------------------------------------------------------
+
+/** The parts of a comparison's findings, in reading order: what is missing or extra first, then the four layers. */
+export const COMPARE_PARTS = [
+  { key: "missing", label: "基准里有、页面里没找到", hint: "页面上其实有、只是结构或位置不同的，给它配一对对应关系" },
+  { key: "extra", label: "页面里多出来的", hint: "基准里没有：页面可能是对的，基准或规范要更新" },
+  { key: "component", label: "组件", hint: "是不是那个组件、那个变体" },
+  { key: "style", label: "样式", hint: "文字、字号字重行高、颜色、圆角、描边、阴影" },
+  { key: "relation", label: "布局关系", hint: "方向、间距、内边距、对齐" },
+  { key: "size", label: "尺寸", hint: "固定、撑满、随内容" },
+] as const;
+export type ComparePart = (typeof COMPARE_PARTS)[number]["key"];
+/** Which part a comparison finding belongs to (rules `compare.<layer>.<prop>`; missing and extra are component findings of their own). */
+export function comparePart(f: Pick<Finding, "rule" | "layer">): ComparePart | null {
+  if (f.rule === "compare.component.missing") return "missing";
+  if (f.rule === "compare.component.extra") return "extra";
+  const m = /^compare\.(component|style|relation|size)\./.exec(f.rule);
+  const layer = m?.[1] ?? f.layer;
+  return layer === "component" || layer === "style" || layer === "relation" || layer === "size" ? layer : null;
+}
+/** What each compared property is called (src/uidesign/check/compare.ts: the second part of `compare.<layer>.<prop>`). */
+export const COMPARE_PROP: Record<string, string> = {
+  name: "组件", variant: "变体", missing: "没找到", extra: "多出来",
+  color: "文字颜色", bg: "背景色", text: "文字", fontSize: "字号", fontWeight: "字重", lineHeight: "行高", radius: "圆角", border: "描边", shadow: "阴影", opacity: "透明度",
+  dir: "方向", gap: "间距", pad: "内边距", align: "交叉轴对齐", justify: "主轴对齐",
+  width: "宽", height: "高",
+};
+/** A comparison rule inside its part: just the property's name (“字号”); the part says the layer. */
+export function compareRuleText(rule: string): string {
+  const m = /^compare\.\w+\.(.+)$/.exec(rule);
+  return m ? COMPARE_PROP[m[1]] ?? m[1] : ruleText(rule);
+}
+export type CompareSection = { part: ComparePart | "other"; label: string; hint: string; groups: FindingGroup[]; count: number; open: number };
+/** A comparison's findings by part (missing, extra, the four layers; anything else last), each part's findings by rule. Parts with none are left out. */
+export function groupCompare(list: StoredFinding[]): CompareSection[] {
+  const by = new Map<string, StoredFinding[]>();
+  for (const f of list) {
+    const part = comparePart(f) ?? "other";
+    by.set(part, [...(by.get(part) ?? []), f]);
+  }
+  const parts: { key: ComparePart | "other"; label: string; hint: string }[] = [...COMPARE_PARTS, { key: "other", label: "其他", hint: "" }];
+  return parts.filter((p) => by.has(p.key)).map((p) => {
+    const items = by.get(p.key)!;
+    const groups = groupFindings(items).map((g) => ({ ...g, label: compareRuleText(g.rule) }));
+    return { part: p.key, label: p.label, hint: p.hint, groups, count: items.length, open: items.filter((f) => f.status === "open").length };
+  });
+}
+
+/** What a comparison was against, in words, with a link where there is one (a Figma node, the prototype's version and scene). */
+export function baselineText(b: BaselineView | null | undefined): { kind: string; text: string; link: string | null; external: boolean } | null {
+  if (!b || !b.raw) return null;
+  switch (b.kind) {
+    case "figma":
+      return { kind: "Figma 节点", text: `${b.node}（文件 ${b.file}）`, link: `https://www.figma.com/design/${encodeURIComponent(b.file!)}?node-id=${encodeURIComponent(b.node!.replace(/:/g, "-"))}`, external: true };
+    case "proto":
+      return { kind: "原型", text: `${b.title ? `「${b.title}」` : b.proto}第 ${b.version} 版 · 场景 ${b.scene}`, link: b.title === null ? null : `#${udPath("protos", b.proto)}?v=${b.version}&scene=${encodeURIComponent(b.scene!)}`, external: false };
+    case "probe":
+      return { kind: "页面快照", text: b.url ? checkTarget({ target: b.url, scene: null, kind: "page", taskSeq: null }).text : b.probe!, link: null, external: false };
+    default:
+      return { kind: "基准", text: b.raw, link: null, external: false };
+  }
+}
+
+export const PAIR_HOW: Record<UsedPair["how"], string> = { person: "人给的", selector: "按相同选择器配的", auto: "按组件、文字和位置配的" };
+/** How sure an automatic pair is, in words: the engine pairs from 0.34 up (src/uidesign/check/compare.ts MIN_SCORE). */
+export const pairSure = (score: number) => (score >= 0.75 ? "很有把握" : score >= 0.5 ? "比较有把握" : "把握不大");
+
+/** The kept pairs after taking one away (by its place in the list). An empty list removes them on the server. */
+export function pairsWithout(list: NodePair[], at: number): NodePair[] {
+  return list.filter((_, i) => i !== at);
+}
+/**
+ * The kept pairs with one more: both sides trimmed and non-empty; a baseline node already paired is
+ * re-pointed (pairs are one to one), the same pair twice is kept once; `{ error }` says why when it cannot be added.
+ */
+export function pairsWith(list: NodePair[], add: NodePair): { pairs: NodePair[] } | { error: string } {
+  const p = { expected: add.expected.trim(), actual: add.actual.trim() };
+  if (!p.expected || !p.actual) return { error: "两边都要填：基准的节点 id 或选择器，页面的节点 id 或选择器" };
+  if (p.expected.length > 2000 || p.actual.length > 2000) return { error: "节点写得太长了" };
+  const rest = list.filter((x) => x.expected !== p.expected && x.actual !== p.actual);
+  if (rest.length >= 200) return { error: "一组最多 200 对" };
+  return { pairs: [...rest, p] };
+}
+/** What “指给它” fills in for a “没找到” finding: the baseline node's selector, else its id (from the server's `missing`, else from the finding's id). */
+export function missingNode(f: Pick<StoredFinding, "id" | "findingId" | "rule">, missing: CompareView["missing"]): string | null {
+  if (f.rule !== "compare.component.missing") return null;
+  const m = missing?.[f.id];
+  if (m) return m.sel || m.id;
+  const prefix = "cmp:compare.component.missing:";
+  return f.findingId.startsWith(prefix) ? f.findingId.slice(prefix.length).replace(/:$/, "") || null : null;
+}
+
+// ---- 交给修复 (the style-only delegation, src/uidesign/fix.ts) -----------------------------------------
+
+/** A finding a style-only delegation can work on: it has a place in the source. */
+export const fixable = (f: Pick<Finding, "file">) => !!f.file;
+/**
+ * Whether “交给修复” can be pressed for the picked findings in the chosen repository, and why not: the
+ * server's word on the repository (permission, `fixPaths`, a member's sandbox), and at least one picked
+ * finding with a file position. `count` is how many of the picked go to the delegation.
+ */
+export function fixState(picked: Pick<Finding, "file">[], fix: FixView | null | undefined, space: string | null): { ok: boolean; reason: string | null; count: number; skipped: number } {
+  const count = picked.filter(fixable).length, skipped = picked.length - count;
+  if (!fix) return { ok: false, reason: "这台 omem 的服务端还不支持从检查页交给修复", count, skipped };
+  if (!fix.spaces.length) return { ok: false, reason: "你能看的空间里没有仓库空间", count, skipped };
+  if (!picked.length) return { ok: false, reason: "先勾选要修的问题", count, skipped };
+  if (!count) return { ok: false, reason: "选中的问题都没有源码位置（页面和对照检查的问题多半没有），只改样式的交办要按文件和行去改", count, skipped };
+  const target = fix.spaces.find((s) => s.id === space);
+  if (!target) return { ok: false, reason: "选一个仓库空间", count, skipped };
+  if (!target.ok) return { ok: false, reason: target.reason ?? "这个仓库不能交给修复", count, skipped };
+  return { ok: true, reason: null, count, skipped };
+}
+/** Whether the button shows enabled before a repository is picked: the default one, else any that can. */
+export function fixDefault(fix: FixView | null | undefined): string | null {
+  if (!fix) return null;
+  if (fix.space && fix.spaces.some((s) => s.id === fix.space)) return fix.space;
+  return fix.spaces.find((s) => s.ok)?.id ?? fix.spaces[0]?.id ?? null;
+}
+
 // ---- the space settings `uidesign` ----------------------------------------------------------------
 
 /** The space setting `uidesign` (src/core/spaces.ts, uidesign/repo-proto.ts): checked by the server when saved. */
@@ -433,6 +611,8 @@ export type UdSettings = {
   repoProto?: { command?: string; sceneParam?: string; scenes?: string | string[]; paths?: string | string[]; quickCheck?: string; skill?: string; promote?: { skill?: string; check?: string } };
   playground?: string | { space: string; command?: string; stateParam?: string; quickCheck?: string };
   previewMock?: { set?: string; param?: string };
+  /** A repository's paths a style-only delegation may change (src/uidesign/repo-proto.ts fixPathsSchema). */
+  fixPaths?: string | string[];
 };
 const emptyish = (v: unknown): boolean =>
   v === undefined || v === null || (typeof v === "string" && !v.trim()) || (Array.isArray(v) && !v.length) || (typeof v === "object" && !Array.isArray(v) && !Object.keys(v as object).length);
@@ -510,4 +690,59 @@ export function specForSpace(spaces: { id: string; kind: string; parentId?: stri
   };
   const here = spaces.find((s) => s.id === current);
   return of(current) ?? (here?.kind === "repo" ? of(here.parentId) : null);
+}
+
+// ---- the data page: numbers of the design work (GET /api/uidesign/stats, src/uidesign/stats.ts) --------
+
+export type UiDesignStats = {
+  from: string; to: string; spaces: string[]; capped: boolean;
+  briefs: { total: number; covered: { yes: number; choice: number; no: number }; leadMedianMs: number | null; timed: number; overturned: number; overturnRate: number | null };
+  protos: {
+    total: number; carriers: { repo: number; page: number; figma: number }; dropped: number; confirmed: number;
+    versionsToConfirm: number | null; confirmMedianMs: number | null; stages: { confirmed: number; migrated: number; integrated: number; gated: number };
+  };
+  checks: {
+    source: { total: number; blocked: number; released: number }; page: { total: number; findings: number }; compare: { total: number; findings: number };
+    ignored: number; exceptions: { total: number; accepted: number; pending: number; rejected: number };
+  };
+};
+type Figure = { label: string; value: string | number; unit?: string; note?: string; hint?: string };
+/** A time as a figure: minutes under two hours, hours under two days, else days; a dash with none. */
+export function durationFigure(ms: number | null): { value: string; unit: string } {
+  if (ms === null || !Number.isFinite(ms)) return { value: "—", unit: "" };
+  const min = ms / 60_000;
+  if (min < 120) return { value: String(Math.max(0, Math.round(min))), unit: "分钟" };
+  const h = min / 60;
+  if (h < 48) return { value: String(Math.round(h * 10) / 10), unit: "小时" };
+  return { value: String(Math.round((h / 24) * 10) / 10), unit: "天" };
+}
+const pctFigure = (v: number | null) => (v === null ? { value: "—", unit: "" } : { value: String(Math.round(v * 1000) / 10), unit: "%" });
+const joined = (xs: [string, number][]) => xs.filter(([, n]) => n).map(([w, n]) => `${w} ${n}`).join(" · ");
+/**
+ * The three parts of the data page's design block, each its figures (for MetricRow) or null when the
+ * period has none of it, and the brief judgments as a share (only with at least three briefs: a dial
+ * of one or two says nothing).
+ */
+export function statsFigures(s: UiDesignStats) {
+  const b = s.briefs, p = s.protos, c = s.checks;
+  const briefs: Figure[] | null = b.total ? [
+    { label: "简报", value: b.total, unit: "份", note: joined([["规范覆盖", b.covered.yes], ["有得选", b.covered.choice], ["没覆盖", b.covered.no]]) },
+    { label: "从提问到简报（中位）", ...durationFigure(b.leadMedianMs), note: b.timed < b.total ? `${b.timed} 份记了时间` : undefined, hint: "从群里有人问到设计助理交出简报" },
+    { label: "被设计同学推翻", ...pctFigure(b.overturnRate), note: b.covered.yes ? `规范覆盖的 ${b.covered.yes} 份里 ${b.overturned} 份` : "没有规范覆盖的简报", hint: "设计同学在规范覆盖的简报上点了“不对，我来看”" },
+  ] : null;
+  const share = b.total >= 3 ? { labels: ["规范覆盖", "有得选", "没覆盖"], values: [b.covered.yes, b.covered.choice, b.covered.no] } : null;
+  const protos: Figure[] | null = p.total ? [
+    { label: "原型", value: p.total, unit: "个", note: joined([["仓库", p.carriers.repo], ["独立页面", p.carriers.page], ["Figma", p.carriers.figma], ["放弃", p.dropped]]) },
+    { label: "到确认平均几版", value: p.versionsToConfirm === null ? "—" : String(Math.round(p.versionsToConfirm * 10) / 10), unit: p.versionsToConfirm === null ? "" : "版", note: p.confirmed ? `确认了 ${p.confirmed} 个` : "还没有确认的" },
+    { label: "从发起到确认（中位）", ...durationFigure(p.confirmMedianMs) },
+    { label: "转成正式代码", value: p.stages.migrated, unit: "个", note: joined([["接口接入", p.stages.integrated], ["上线检查通过", p.stages.gated]]) || "还没有接口接入和上线的", hint: "四档完成度：原型确认、前端迁移完成、真实接口接入完成、上线检查通过；到了后一档的也算在前一档里" },
+  ] : null;
+  const anyCheck = c.source.total + c.page.total + c.compare.total;
+  const checks: Figure[] | null = anyCheck ? [
+    { label: "源码检查挡住交付", value: c.source.blocked, unit: "次", note: `最后放行 ${c.source.released} 次 · 共查 ${c.source.total} 次`, hint: "交任务时改了界面文件、有错误就不算完成；同一项连续挡三次后第四次放行" },
+    { label: "页面检查的问题", value: c.page.findings, unit: "条", note: `${c.page.total} 次检查` },
+    { label: "对照检查的问题", value: c.compare.findings, unit: "条", note: `${c.compare.total} 次检查` },
+    { label: "忽略的问题", value: c.ignored, unit: "条", note: c.exceptions.total ? `提了 ${c.exceptions.total} 条例外：${joined([["接受", c.exceptions.accepted], ["待定", c.exceptions.pending], ["拒绝", c.exceptions.rejected]])}` : "没有记成例外的", hint: "这段时间被标成忽略的问题；记成例外的会给规范提一条提议，等改规范的人接受" },
+  ] : null;
+  return { briefs, share, protos, checks, empty: !briefs && !protos && !checks };
 }
