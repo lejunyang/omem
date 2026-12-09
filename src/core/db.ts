@@ -3448,6 +3448,13 @@ export const migrations: readonly string[] = [
      updated_at text not null
    );
    create unique index if not exists uidesign_proto_versions_seq on uidesign_proto_versions(proto_id, seq);`,
+  // A prototype's completion (uidesign/promote.ts): confirmed → migrated → integrated → gated, each
+  // with who, when and on what grounds; and the delegation that turns it into production code.
+  `alter table uidesign_protos add column stage text;
+   alter table uidesign_protos add column stages text;
+   alter table uidesign_protos add column promote text;
+   alter table uidesign_protos add column promote_run_id text;
+   create index if not exists uidesign_protos_promote on uidesign_protos(promote_run_id);`,
 ];
 
 /**
