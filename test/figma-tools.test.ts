@@ -3,6 +3,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { listArtifacts } from "../src/agents/artifacts.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
+import { setFeatureOff } from "../src/auth/connections.ts";
 import { setAuthFetchForTests } from "../src/auth/providers.ts";
 import { storeConnection } from "../src/auth/vault.ts";
 import { all, one } from "../src/core/db.ts";
@@ -179,7 +180,10 @@ describe("figma tools", async () => {
   const app = testApp();
   await loadPlugins(app);
   createUser(app, { name: "小安", id: "ann" });
-  storeConnection(app, { userId: "ann", provider: "connect-figma", accountId: "a", accountName: "小安", scopes: [], accessToken: "tok-figma", expiresIn: 3600 });
+  storeConnection(app, {
+    userId: "ann", provider: "connect-figma", accountId: "a", accountName: "小安", accessToken: "tok-figma", expiresIn: 3600,
+    scopes: ["current_user:read", "file_content:read", "file_metadata:read", "file_variables:read", "library_content:read", "library_assets:read", "team_library_content:read", "file_comments:write", "file_dev_resources:write"],
+  });
   const ctx = (runId: string | null = null) => toolContextForToken(app, issueToolToken({ runId, spaceId: "personal-ann", spaces: null, tools: null, actor: "agent", userId: "ann" }))!;
   const tool = async (name: string, args: Record<string, unknown>, runId: string | null = null) => {
     const r = await callTool(ctx(runId), name, args);
@@ -334,6 +338,68 @@ describe("figma tools", async () => {
     await expect(tool("figma_comment", { file: "K1", node: "1:2", message: "x" })).rejects.toThrow(/写评论/);
   });
 
+  it("blocks disabled Figma writes before any request and resumes comments when re-enabled", async () => {
+    calls.length = 0;
+    routes = [[/\/v1\/files\/K1\/comments$/, () => ({ id: "cm-on" })]];
+    const comment = { file: "K1", node: "1:2", message: "退款卡片的间距已核对" };
+    setFeatureOff(app, "ann", "connect-figma", "comments-write", true);
+    setFeatureOff(app, "ann", "connect-figma", "dev-write", true);
+    try {
+      await expect(tool("figma_comment", comment)).rejects.toThrow(/“写评论”在账号页被关掉了/);
+      await expect(tool("figma_dev_resource", { file: "K1", node: "1:2", url: "https://preview.example.com/refund", name: "退款原型" })).rejects.toThrow(/“写开发资源”在账号页被关掉了/);
+      expect(calls).toEqual([]);
+    } finally {
+      setFeatureOff(app, "ann", "connect-figma", "comments-write", false);
+      setFeatureOff(app, "ann", "connect-figma", "dev-write", false);
+    }
+    expect(await tool("figma_comment", comment)).toContain("cm-on");
+    expect(calls).toEqual([expect.objectContaining({ method: "POST" })]);
+  });
+
+  it("checks the design switch before reading nodes, renders or components", async () => {
+    calls.length = 0;
+    setFeatureOff(app, "ann", "connect-figma", "design", true);
+    try {
+      await expect(tool("figma_node", { file: "K1", nodes: "1:2" })).rejects.toThrow(/“读设计稿”在账号页被关掉了/);
+      await expect(tool("figma_render", { file: "K1", nodes: "1:2" })).rejects.toThrow(/“读设计稿”在账号页被关掉了/);
+      await expect(tool("figma_components", { file: "K1" })).rejects.toThrow(/“读设计稿”在账号页被关掉了/);
+      expect(calls).toEqual([]);
+    } finally {
+      setFeatureOff(app, "ann", "connect-figma", "design", false);
+    }
+  });
+
+  it("skips requests for disabled variables and falls back to published styles", async () => {
+    calls.length = 0;
+    routes = [
+      [/\/v1\/files\/K1\/nodes\?ids=1%3A2&depth=4$/, () => nodesAnswer],
+      [/\/v1\/files\/K1\/styles$/, () => ({ meta: { styles: [{ node_id: "1:2", style_type: "FILL", name: "Brand/Primary" }] } })],
+      [/\/v1\/files\/K1\/nodes\?ids=1%3A2&depth=1$/, () => nodesAnswer],
+    ];
+    setFeatureOff(app, "ann", "connect-figma", "variables", true);
+    try {
+      const nodes = await tool("figma_node", { file: "K1", nodes: "1:2" });
+      expect(nodes).toContain('"bg":"VariableID:1:1"');
+      const tokens = await tool("figma_tokens", { file: "K1" });
+      expect(tokens).toContain("来自样式");
+      expect(tokens).toContain("没有开启“读变量”");
+      expect(tokens).toContain('"Brand/Primary":"#ffffff"');
+      expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/v1/files/K1/nodes", "/v1/files/K1/styles", "/v1/files/K1/nodes"]);
+
+      calls.length = 0;
+      setFeatureOff(app, "ann", "connect-figma", "design", true);
+      try {
+        const stylesOnly = await tool("figma_tokens", { file: "K1" });
+        expect(stylesOnly).toContain("未读取样式节点的值");
+        expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/v1/files/K1/styles"]);
+      } finally {
+        setFeatureOff(app, "ann", "connect-figma", "design", false);
+      }
+    } finally {
+      setFeatureOff(app, "ann", "connect-figma", "variables", false);
+    }
+  });
+
   it("is offered only to people with a Figma connection", async () => {
     const { toolList } = await import("../src/agents/tools.ts");
     const t = toolList().find((x) => x.name === "figma_node")!;
@@ -348,7 +414,7 @@ describe("figma connections shared with members", async () => {
   await loadPlugins(app);
   createUser(app, { name: "小林", id: "lin" });
   createUser(app, { name: "小王", id: "wang" });
-  storeConnection(app, { userId: "owner", provider: "connect-figma", accountId: "o", accountName: "设计负责人", scopes: [], accessToken: "tok-owner", expiresIn: 3600 });
+  storeConnection(app, { userId: "owner", provider: "connect-figma", accountId: "o", accountName: "设计负责人", scopes: ["file_comments:write"], accessToken: "tok-owner", expiresIn: 3600 });
   const as = (userId: string) => toolContextForToken(app, issueToolToken({ runId: null, spaceId: `personal-${userId}`, spaces: null, tools: null, actor: "agent", userId }))!;
   const { setConnectionSharing, connectionSharing, sharedWithMe } = await import("../src/auth/connection-sharing.ts");
   const { toolList } = await import("../src/agents/tools.ts");
@@ -384,9 +450,26 @@ describe("figma connections shared with members", async () => {
     expect(available("lin")).toBe(false);
   });
 
+  it("uses the connection owner's comments switch for shared writes", async () => {
+    setConnectionSharing(app, "owner", "connect-figma", { scope: "members", members: ["lin"] });
+    calls.length = 0;
+    routes = [[/\/v1\/files\/K1\/comments$/, () => ({ id: "cm-shared" })]];
+    const comment = { file: "K1", message: "退款卡片的间距已核对" };
+    setFeatureOff(app, "owner", "connect-figma", "comments-write", true);
+    try {
+      const blocked = await callTool(as("lin"), "figma_comment", comment);
+      expect(blocked.isError).toBe(true);
+      expect(blocked.text).toContain("“写评论”在连接主人的账号页被关掉了");
+      expect(calls).toEqual([]);
+    } finally {
+      setFeatureOff(app, "owner", "connect-figma", "comments-write", false);
+      setConnectionSharing(app, "owner", "connect-figma", { scope: "self" });
+    }
+  });
+
   it("does not stand in for a member's own connection, and only on platforms that allow sharing", async () => {
     setConnectionSharing(app, "owner", "connect-figma", { scope: "all" });
-    storeConnection(app, { userId: "wang", provider: "connect-figma", accountId: "w", accountName: "小王", scopes: [], accessToken: "tok-wang", expiresIn: 3600 });
+    storeConnection(app, { userId: "wang", provider: "connect-figma", accountId: "w", accountName: "小王", scopes: ["file_comments:write"], accessToken: "tok-wang", expiresIn: 3600 });
     calls.length = 0;
     routes = [[/\/v1\/files\/K1\/comments$/, () => ({ id: "cm2" })]];
     const own = await callTool(as("wang"), "figma_comment", { file: "K1", node: "1:2", message: "好" });

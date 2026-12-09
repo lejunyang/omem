@@ -5,7 +5,7 @@
  * Rules (each at its level in `spec.rules`; a rule not listed there, or `off`, is not checked):
  * - `token-color`: a color literal that is not one of the token colors; a near one (every channel within
  *   `tolerance.color`) names the token to use, a far one the nearest.
- * - `spacing-scale`: a px margin / padding / gap / inset not on `tokens.space` (or the rule's `allow`).
+ * - `spacing-scale`: a px or rem margin / padding / gap / inset not on `tokens.space` (or the rule's `allow`).
  * - `font-scale`: a font-size, font-weight or line-height not on `tokens.font`.
  * - `component-override`: a declaration under a selector with a library component's `classPrefix` that is
  *   not one of that component's `overrides`. A declaration an override lists is expected: no rule reports it.
@@ -17,7 +17,7 @@
 
 import type { ComponentEntry, Finding, RuleId, RuleSetting, Spec } from "../types.ts";
 import { scanFile, type Decl, type TagUse } from "./scan.ts";
-import { colorDistance, colorsIn, colorText, kebab, lengthsIn, maskValue, nearest, onSpacingScale, parseColor, takesColor, type Rgba } from "./values.ts";
+import { colorDistance, colorsIn, colorText, fontParts, kebab, lengthsIn, maskValue, nearest, onSpacingScale, parseColor, scaleLengthText, scalePx, takesColor, type Rgba } from "./values.ts";
 
 /** A file to check: its path (relative to the workspace, as reported) and text; `lines` limits it to changed lines (1-based, inclusive). */
 export type LintFile = { path: string; text: string; lines?: [number, number][] };
@@ -148,12 +148,13 @@ function checkDecl(ctx: Ctx, d: Decl, add: Add) {
   }
   if (ctx.rules.has("token-color")) checkColor(ctx, d, add, where);
   if (ctx.rules.has("spacing-scale") && onSpacingScale(d.prop)) {
-    for (const len of pxLengths(d)) {
-      if (ctx.space.has(Math.abs(len.n))) continue;
-      const near = nearest(ctx.spaceScale, Math.abs(len.n));
+    for (const len of scaleLengths(d)) {
+      if (ctx.space.has(Math.abs(len.px))) continue;
+      const near = nearest(ctx.spaceScale, Math.abs(len.px));
       if (near === null) continue;
-      const to = len.n < 0 ? -near : near;
-      add({ rule: "spacing-scale", line: d.line, selector: where, actual: `${d.prop}: ${len.text}`, expected: `${to}px`, delta: Math.abs(Math.abs(len.n) - near), fix: `改成档位里的 ${to}px（间距档位 ${ctx.spaceScale.join("/")}）` });
+      const to = len.px < 0 ? -near : near;
+      const expected = scaleLengthText(to, len.unit);
+      add({ rule: "spacing-scale", line: d.line, selector: where, actual: `${d.prop}: ${len.text}`, expected, delta: Math.abs(Math.abs(len.px) - near), fix: `改成档位里的 ${expected}（间距档位 ${ctx.spaceScale.join("/")}）` });
     }
   }
   if (ctx.rules.has("font-scale")) checkFont(ctx, d, add, where);
@@ -179,12 +180,22 @@ function checkColor(ctx: Ctx, d: Decl, add: Add, where: string | undefined) {
   }
 }
 
-function checkFont(ctx: Ctx, d: Decl, add: Add, where: string | undefined) {
-  if (d.prop === "font-size" && ctx.sizes.length) {
-    for (const len of pxLengths(d)) {
-      if (ctx.sizes.includes(len.n)) continue;
-      const near = nearest(ctx.sizes, len.n)!;
-      add({ rule: "font-scale", line: d.line, selector: where, actual: `font-size: ${len.text}`, expected: `${near}px`, delta: Math.abs(len.n - near), fix: `字号改成档位里的 ${near}px（${ctx.sizes.join("/")}）` });
+function checkFont(ctx: Ctx, d: Decl, add: Add, where: string | undefined, fontSizePx?: number) {
+  if (d.prop === "font") {
+    const parts = d.interpolated ? null : fontParts(d.value);
+    if (!parts) return;
+    const size = scaleLengths({ ...d, value: parts.size })[0];
+    checkFont(ctx, { ...d, prop: "font-size", value: parts.size }, add, where);
+    if (parts.weight) checkFont(ctx, { ...d, prop: "font-weight", value: parts.weight }, add, where);
+    // A unitless height cannot be resolved for a size such as `small` or `1em`.
+    if (parts.height && (size || !/^[\d.]+$/.test(parts.height)))
+      checkFont(ctx, { ...d, prop: "line-height", value: parts.height }, add, where, size?.px);
+  } else if (d.prop === "font-size" && ctx.sizes.length) {
+    for (const len of scaleLengths(d)) {
+      if (ctx.sizes.includes(len.px)) continue;
+      const near = nearest(ctx.sizes, len.px)!;
+      const expected = scaleLengthText(near, len.unit);
+      add({ rule: "font-scale", line: d.line, selector: where, actual: `font-size: ${len.text}`, expected, delta: Math.abs(len.px - near), fix: `字号改成档位里的 ${expected}（${ctx.sizes.join("/")}）` });
     }
   } else if (d.prop === "font-weight" && ctx.weights.length) {
     const v = d.value.trim().toLowerCase();
@@ -196,19 +207,27 @@ function checkFont(ctx: Ctx, d: Decl, add: Add, where: string | undefined) {
   } else if (d.prop === "line-height") {
     const v = maskValue(d.value).trim();
     // In React a bare lineHeight number is a ratio, like unitless CSS.
-    const px = /^(\d*\.?\d+)px$/.exec(v);
+    const length = /^(\d*\.?\d+)(px|rem)$/i.exec(v);
     const ratio = /^(\d*\.?\d+)$/.exec(v);
-    const [n, scale, unit] = px ? [Number(px[1]), ctx.lhPx, "px"] : ratio ? [Number(ratio[1]), ctx.lhRatio, ""] : [NaN, [], ""];
+    if (!length && !ratio) return;
+    const unit = length?.[2].toLowerCase() ?? (fontSizePx === undefined ? "" : "px");
+    // A shorthand supplies the size needed to compare a ratio with the px scale.
+    const n = length ? scalePx(Number(length[1]), unit)! : fontSizePx === undefined ? Number(v) : Number((Number(v) * fontSizePx).toPrecision(15));
+    const scale = unit ? ctx.lhPx : ctx.lhRatio;
     if (!Number.isFinite(n) || !scale.length || scale.includes(n)) return;
     const near = nearest(scale, n)!;
-    add({ rule: "font-scale", line: d.line, selector: where, actual: `line-height: ${d.value}`, expected: `${near}${unit}`, delta: Math.abs(n - near), fix: `行高改成档位里的 ${near}${unit}（${scale.join("/")}${unit}）` });
+    const expected = unit ? scaleLengthText(near, unit) : String(near);
+    const steps = `${scale.join("/")}${unit ? "px" : ""}`;
+    add({ rule: "font-scale", line: d.line, selector: where, actual: `line-height: ${d.value}`, expected, delta: Math.abs(n - near), fix: `行高改成档位里的 ${expected}（${steps}）` });
   }
 }
 
-/** The px lengths of a declaration: `12px`, or a bare JS number where React reads px. */
-function pxLengths(d: Decl) {
-  if (d.bare) return d.numbersArePx && Number(d.value) !== 0 ? [{ n: Number(d.value), text: d.value, unit: "px", at: 0 }] : [];
-  return lengthsIn(d.value).filter((l) => l.unit === "px" && l.n !== 0);
+function scaleLengths(d: Decl) {
+  if (d.bare) return d.numbersArePx && Number(d.value) !== 0 ? [{ px: Number(d.value), text: d.value, unit: "px" }] : [];
+  return lengthsIn(d.value).flatMap((l) => {
+    const px = scalePx(l.n, l.unit);
+    return px === null || px === 0 ? [] : [{ ...l, px }];
+  });
 }
 
 function checkTag(ctx: Ctx, t: TagUse, add: Add) {

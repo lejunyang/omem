@@ -36,11 +36,12 @@ export type PluginRunAs = {
   members: { userId: string; name: string; status: "pending" | "granted" | "declined" | "revoked" | "unavailable"; reason: string | null; updatedAt: string | null; usable: boolean; larkOpenId: string | null }[];
 };
 /**
+ * `features`: what the connection's owner granted and has not turned off in omem.
  * `shared`: the caller has not connected the platform and this is a connection someone shared with
  * them; the platform sees its owner (`ownerName`), so what is written for the caller should say who
  * asked for it (`forName`).
  */
-export type PluginConnection = { account: string; scopes: string[]; base: string | null; fetch(path: string, init?: RequestInit): Promise<Response>; shared?: PluginSharedConnection };
+export type PluginConnection = { account: string; scopes: string[]; features?: string[]; base: string | null; fetch(path: string, init?: RequestInit): Promise<Response>; shared?: PluginSharedConnection };
 export type PluginSharedConnection = { owner: string; ownerName: string; for: string; forName: string };
 export type PluginSignal = { kind: string; keys: Record<string, unknown>; payload?: unknown };
 /**

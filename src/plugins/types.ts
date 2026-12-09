@@ -145,11 +145,12 @@ export type PlatformWatch = { id: string; provider: string; kind: string; target
 export type PluginSourceInput = { space?: string; kind?: "doc" | "chat" | "web" | "note"; uri: string; title: string; text: string; meta?: Record<string, unknown> };
 
 /**
+ * `features`: what the connection's owner granted and has not turned off in omem.
  * `base`: where its calls go (the provider's apiBase), null when the owner has not set it up.
  * `shared`: the caller has not connected the platform and this is someone else's connection shared with
  * them; the platform sees its owner, so what is written for the caller should say who asked for it.
  */
-export type PluginConnection = { account: string; scopes: string[]; base: string | null; fetch(path: string, init?: RequestInit): Promise<Response>; shared?: PluginSharedConnection };
+export type PluginConnection = { account: string; scopes: string[]; features?: string[]; base: string | null; fetch(path: string, init?: RequestInit): Promise<Response>; shared?: PluginSharedConnection };
 export type { PluginSharedConnection } from "../../packages/plugin-sdk/objects.ts";
 import type { PluginSharedConnection } from "../../packages/plugin-sdk/objects.ts";
 
