@@ -8971,6 +8971,41 @@ def({
 });
 
 def({
+  name: "uidesign_lint",
+  description:
+    "按这个空间的界面设计规范查源码（不起浏览器，几秒出结果）：样式文件（CSS、Less、SCSS、Vue 的 <style>）和组件里的内联样式、样式对象中，颜色不是 token、间距和字号字重行高不在档位里、覆盖了组件库的样式又不在规范允许的覆盖里、手写了该用组件的原生控件。默认只查这次交办相对基线改动的行（没跟踪的新文件整份查）。改了界面文件，交之前先查一遍，按每行的建议改。只读，不改代码。",
+  schema: z.object({
+    paths: z.array(z.string().min(1).max(1000)).max(50).optional().describe("只查这些文件或目录（工作区里的相对路径）；不给时查全部改动的文件"),
+    base: z.string().max(200).optional().describe("和哪个提交、分支比，取改动的行；不给时用这次交办的基线"),
+    all: z.boolean().optional().describe("true：paths 里的文件整份查，不只改动的行"),
+  }),
+  handler: async (ctx, a) => {
+    if (!ctx.runId) throw new HttpError(400, "uidesign_lint 只能在运行里用");
+    const art = await import("./artifacts.ts");
+    const me = getRun(ctx.app, ctx.runId);
+    const own = me.kind === "agent" ? (me.output.worktrees as import("./worktree-index.ts").WorktreeRef[] | undefined) : undefined;
+    const workId = own ? null : await art.workOf(ctx.app, ctx.runId);
+    const { worktreesOf } = await import("./code.ts");
+    const { workDirOf } = await import("./workspaces.ts");
+    const { changeBase } = await import("./code-branch.ts");
+    const wts = own ?? (workId ? worktreesOf(ctx.app, workId) : []);
+    const readable = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
+    const roots = wts.filter((w) => !readable || readable.includes(w.space)).map((w) => {
+      const dir = workDirOf(w);
+      let base: string | null = w.base || null;
+      try {
+        base = changeBase(dir, w) || base;
+      } catch {
+        // The base as recorded.
+      }
+      return { dir, space: w.space, base };
+    });
+    const { lintWorkspaces } = await import("../uidesign/lint.ts");
+    return (await lintWorkspaces(ctx.app, roots, a)).text;
+  },
+});
+
+def({
   name: "report_tests",
   description:
     "交这一轮跑过的测试结果：每个用例对应哪个需求点或测试点（req，任务里“需求点”一节或 req_read 的 id）、结果、怎么跑的，可带截图、录屏、报告的路径。需求页上每个点显示最近的结果和产物，评审和下一轮拿得到。怎么跑测试、从哪里读结果按这个项目的技能或空间说明；跑一批交一次，重跑后再交一次（按时间取最新）。同一个测试只保留最近 3 次结果的产物。",
