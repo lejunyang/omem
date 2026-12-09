@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { featuresOf } from "../src/auth/features.ts";
 import { setAppConfig } from "../src/auth/apps.ts";
+import { scopesToKeep } from "../src/auth/connections.ts";
 import { beginLogin } from "../src/auth/login.ts";
 import { setAuthFetchForTests } from "../src/auth/providers.ts";
 import { storeConnection } from "../src/auth/vault.ts";
@@ -44,15 +45,30 @@ describe("platform packs", async () => {
   };
 
   it("gives a platform its own features, each asking for its scopes", () => {
-    expect(featuresOf("connect-figma").map((f) => f.id)).toEqual(["design", "comments", "projects"]);
+    expect(featuresOf("connect-figma").map((f) => f.id)).toEqual(["design", "comments", "projects", "versions", "library", "variables", "dev", "selection"]);
+    const asked = featuresOf("connect-figma").flatMap((f) => f.scopes);
     // `projects:read` is deprecated at Figma: an app made today cannot be given it, and asking for it fails the whole authorization.
-    expect(featuresOf("connect-figma").flatMap((f) => f.scopes)).toEqual(["current_user:read", "file_content:read", "file_metadata:read", "file_comments:read", "folders:read"]);
+    expect(asked).toContain("folders:read");
+    expect(asked).not.toContain("projects:read");
+    // The tools only read: nothing that writes to Figma is asked for.
+    expect(asked.filter((s) => !s.endsWith(":read"))).toEqual([]);
     // The owner is told which scopes to give the app on the platform's side.
     const fields = setAppConfig(app, "connect-figma", { clientId: "fid", clientSecret: "fsec" });
-    expect(fields.find((f) => f.key === "scopes")?.help).toContain("file_content:read、file_metadata:read、file_comments:read、folders:read");
+    expect(fields.find((f) => f.key === "scopes")?.help).toContain("file_content:read、file_metadata:read、file_comments:read、folders:read、file_versions:read");
     const url = new URL(beginLogin(app, { provider: "connect-figma", purpose: "connect", redirectUri: "https://omem.test/cb", userId: "ann", scopes: ["file_content:read", "file_comments:read"] }));
     // Figma separates scopes with commas.
     expect(url.searchParams.get("scope")).toContain("file_content:read,file_comments:read");
+  });
+
+  it("asks again for what a connection already has when one more feature is turned on", () => {
+    createUser(app, { name: "小林", id: "lin" });
+    expect(scopesToKeep(app, "lin", "connect-figma")).toEqual([]);
+    // A new authorization takes the old one's place: without these the features already on would stop working.
+    storeConnection(app, { userId: "lin", provider: "connect-figma", accountId: "l", accountName: "小林", scopes: ["current_user:read", "file_content:read", "file_metadata:read", "projects:read"], accessToken: "tok", expiresIn: 3600 });
+    // A scope no feature names any more is left behind.
+    expect(scopesToKeep(app, "lin", "connect-figma")).toEqual(["current_user:read", "file_content:read", "file_metadata:read"]);
+    // Feishu's new token carries what was granted before.
+    expect(scopesToKeep(app, "lin", "lark")).toEqual([]);
   });
 
   it("reads a Figma file as pages, frames, their text and the comments on them", async () => {

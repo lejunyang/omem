@@ -5,14 +5,16 @@ kind: reference
 updated: 2026-12-09
 ---
 
-## 2026-12-09：写方案的角色改名 `tech-designer`，Figma 授权报 invalid scope
+## 2026-12-09：写方案的角色改名 `tech-designer`，Figma 平台包补全读权限
 
 - **角色改名**：内置角色 `designer`（写技术方案、评估别人的方案）改叫 `tech-designer`，把 “designer” 留给以后和视觉设计有关的角色。只换名字，说明和工具没变。
-- **旧名字照常能用**：`RETIRED_ROLES` 加了 `designer → tech-designer`，流程阶段、设备上的调用写旧名时得到新角色；`agents.roles` / `roleModels` / `roleGroups` 和操作规则里的旧名在加载时换成新名；按角色筛运行时，记在旧名下的也找得到。
-- **本人改过的说明跟着改名**：改名的角色（`RENAMED_ROLES`）在 `library/_roles` 里的副本和它的 `.base` 直接换成新文件名，不像并入别的角色那样放进 `.retired/`；叠加设置照旧并过去。
+- **不兼容旧名**：流程文件或设置里还写 `designer` 的要手动改成新名；`agents.roles` / `roleModels` / `roleGroups` 里记在旧名下的 AI 选择、`library/_roles/designer.*` 的自定义和叠加设置不会自动跟过来。
+- **旧角色名的迁移一并去掉**：12-03 `item-keeper` 并入 `item-follow` 时加的 `RETIRED_ROLES`、`currentRoleName`、加载时搬设置（`moveRetiredRoles`）、启动时并 overlay 和挪副本（`retireRoles`）都删了。旧名不再认：流程阶段或设备调用写 `item-keeper` 会报没有这个角色，按 `item-follow` 筛运行时看不到 12-03 以前记在旧名下的那些。
 - **Figma 授权失败**：平台包的“读项目和团队的文件列表”申请的是 `projects:read`，Figma 已弃用，新建的应用勾不了，授权页直接报 “invalid scope for this app”。改成 `folders:read`。
+- **Figma 多了五项功能**：读版本历史（`file_versions:read`）、读组件库（`library_content:read`、`library_assets:read`、`team_library_content:read`）、读变量（`file_variables:read`，仅企业版）、读开发资源（`file_dev_resources:read`）、读当前选中（`selections:read`）。都只读，各自在账号页打开；读成材料的仍是文字大纲和评论，这些接口由助手用 `connect_request` 读（平台包的说明里写了路径）。写权限没有申请，现在没有能写 Figma 的工具。
+- **再打开一项功能时带上已有的 scope**：飞书的新令牌带着以前授过的，别的平台新授权会顶掉旧的，只申请新功能的 scope 会让已打开的功能失效。现在连接时把这条连接已有、且仍有功能在用的 scope 一起申请（`src/auth/connections.ts` 的 `scopesToKeep`）。
 - **告诉主人要开通哪些 scope**：设置里平台应用的“额外的权限”一栏下面，列出这个平台各项功能会申请的 scope（`src/auth/apps.ts` 的 `appView`）。平台应用后台没开通的 scope 一旦出现在授权链接里，整次授权都会被拒。
-- 测试 `test/item-role.test.ts`、`test/platform-packs.test.ts`。
+- 测试 `test/platform-packs.test.ts`。
 
 ## 2026-12-09：主进程堆采样（`diag.heapSampling`）
 
