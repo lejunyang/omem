@@ -12,7 +12,9 @@ export function cronText(cron: string): string {
   if (dom !== "*" || mon !== "*") return cron;
   const num = (s: string) => (/^\d+$/.test(s) ? Number(s) : NaN);
   let m: RegExpExecArray | null;
-  if ((m = /^\*\/(\d+)$/.exec(mi)) && h === "*" && dow === "*") return `每 ${m[1]} 分钟`;
+  // `3-59/10` is every 10 minutes too, starting at :03 (built-in tasks start off the hour); an
+  // offset as large as the step skips part of the hour and is shown as written.
+  if ((m = /^(?:\*|(\d+)-59)\/(\d+)$/.exec(mi)) && h === "*" && dow === "*" && Number(m[1] ?? 0) < Number(m[2])) return `每 ${m[2]} 分钟`;
   if (mi === "*" && h === "*" && dow === "*") return "每分钟";
   if (!Number.isNaN(num(mi)) && dow === "*") {
     if (h === "*") return `每小时第 ${num(mi)} 分`;

@@ -8,7 +8,7 @@ import { commitLibrary } from "../core/git.ts";
 import { HttpError } from "../core/util.ts";
 import { accountCatalog, acpCatalog } from "./catalog.ts";
 import { GROUP_ID, groupTitle, loadSkillGroups, saveSkillGroups, skillEnabled, type SkillGroups } from "./skill-groups.ts";
-import { listSkills, readSkill } from "./specs.ts";
+import { forgetSkillCache, listSkills, readSkill } from "./specs.ts";
 import { omemSkillDir } from "./tool-help.ts";
 
 /**
@@ -209,6 +209,7 @@ export function sweepAgentSkills(app: App, opts: { dryRun?: boolean; env?: NodeJ
   }
   for (const g of new Set(Object.values(state.skills).map((s) => s.group).filter(Boolean) as string[])) state.groups[g] ??= { enabled: true };
   if (result.adopted.length || result.updated.length) {
+    forgetSkillCache();
     saveSkillGroups(app, state);
     commitLibrary(app.libraryDir, `omem: take over agent skills (${[...result.adopted.map((n) => `+${n}`), ...result.updated.map((n) => `~${n}`)].slice(0, 20).join(", ")}${result.adopted.length + result.updated.length > 20 ? ", …" : ""})`);
   }
