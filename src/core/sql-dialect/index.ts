@@ -49,6 +49,7 @@ export const RULES: readonly Rule[] = [
   { name: "char", match: "char(n)", rewrite: "chr(n)", semantic: "Unicode 编码范围和非法码点需回归" },
   { name: "cross-join-on", match: "CROSS JOIN … ON", rewrite: "JOIN … ON", semantic: "结果同内连接，SQLite CROSS JOIN 固定的优化顺序不保留" },
   { name: "ifnull", match: "ifnull(a,b)", rewrite: "coalesce(a,b)", semantic: "PostgreSQL 要求两个分支具有共同类型" },
+  { name: "substr-negative", match: "substr(x, -n[, m])", rewrite: "omem_compat.substr(…)", semantic: "负起点从末尾数，同 SQLite；PostgreSQL 的 substr 把负起点当作第一个字符之前" },
   { name: "instr", match: "instr(a,b)", rewrite: "omem_compat.instr(a,b)", semantic: "首版只支持 text；BLOB 和动态数字转换需回归" },
   { name: "group-concat", match: "group_concat(x[,sep])", rewrite: "string_agg(x::text, sep)", semantic: "无 ORDER BY 时顺序未约定，SQLite 动态转换和 DISTINCT 需核对" },
   { name: "glob", match: "a [not] glob b", rewrite: "[not] omem_compat.glob(b,a)", semantic: "text 匹配；数字转换、方括号和 Unicode 行为需回归" },
@@ -245,6 +246,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       else if (["sum", "min", "max"].includes(name) && a.length === 1 && booleanExpression(a[0])) { use("boolean-arithmetic"); out = `${name}((${a[0]})::integer)`; }
       else if (["sum", "avg"].includes(name) && a.length === 1 && dynamicOperand(args[0])) { use("aggregate-numeric"); out = name === "avg" ? `(avg(omem_compat.num(${a[0]})))::double precision` : `sum(omem_compat.num(${a[0]}))`; }
       else if (name === "round" && a.length === 2) { use("round-digits"); out = `(round((omem_compat.num(${a[0]}))::numeric,${a[1]}))::double precision`; }
+      else if (name === "substr" && args[1]?.[0]?.text === "-") { use("substr-negative"); if (arity(2, 3)) out = `omem_compat.substr(${a.join(",")})`; }
       else if (name === "char") { use("char"); if (arity(1)) out = `chr(${a[0]})`; }
       else if (name === "ifnull") { use(name); if (arity(2)) out = `coalesce(${a.join(",")})`; }
       else if (["typeof", "miss_knowledge_query", "instr", "json_extract", "json_each", "json_type", "json_valid", "json_array_length"].includes(name)) {

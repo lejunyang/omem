@@ -238,6 +238,7 @@
     "sync_key",
     "advance_identity",
     "time_input",
+    "substr",
     "instr",
     "json_path",
     "json_scalar",

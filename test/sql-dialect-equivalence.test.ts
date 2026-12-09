@@ -103,3 +103,11 @@ describe("strftime 格式里的字母和带偏移的时间", () => {
     same("select strftime('%Hh%Mm', '2026-10-28T16:40:00Z') a", [{ a: "16h40m" }]);
   });
 });
+
+describe("substr 的负起点从末尾数（substr-negative）", () => {
+  it("末尾 n 个字符、超出长度、带长度的负起点", () => {
+    same("select substr('rule:ws:oc_1', -length(?)) a, substr('abc', -5) b, substr('abcdef', -3, 2) c, substr('abc', -5, 3) d, substr('abc', 2) e",
+      [{ a: ":oc_1", b: "abc", c: "de", d: "a", e: "bc" }], ":oc_1");
+    same("select key from kv where key like 'eq:%' and substr(key, -length(?)) = ? order by key", [{ key: "eq:q" }], ":q", ":q");
+  });
+});
