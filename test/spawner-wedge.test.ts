@@ -11,6 +11,8 @@ afterAll(() => stopSpawner());
 
 describe("a helper that stops answering", () => {
   it("is stopped when a timed command has not come back after its deadline, and the next call gets a new one", async () => {
+    // This case is about the deadline: the check for long waits (stale) must not get there first.
+    setSpawnerTimingForTests({ stale: 60_000 });
     await execFileAsync(node, ["-e", ""]);
     const stuck = spawnerStats().pid!;
     const crashes = spawnerStats().crashes;
@@ -27,6 +29,7 @@ describe("a helper that stops answering", () => {
     const r = await execFileAsync(node, ["-e", "process.stdout.write(String(process.ppid))"]);
     expect(Number(r.stdout)).not.toBe(stuck);
     expect(Number(r.stdout)).toBe(spawnerStats().pid);
+    setSpawnerTimingForTests({ stale: 400 });
   });
 
   it("keeps a helper that answers, even when a command outlives its timeout", async () => {
