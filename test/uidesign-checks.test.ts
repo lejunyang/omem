@@ -232,12 +232,11 @@ describe("问题清单：状态、权限、例外和接口", () => {
     const probe: Probe = { source: "browser", url: "https://shop.example.test/refund/1", viewport: [1440, 900], dpr: 1, scene: "审核中", at: "2026-12-10T00:00:00Z", root: { id: "n0", sel: "body", tag: "body", box: [0, 0, 1440, 900], style: {}, children: [] } };
     const id = saveProbe(app, null, probe, "shop");
     const ctx: ToolContext = { app, userId: OWNER, runId: null, spaceId: "shop", spaces: null, actor: "agent", tools: null };
-    const r = await callTool(ctx, "uidesign_check", { probe: id, baseline: "figma:1:2" });
+    const r = await callTool(ctx, "uidesign_check", { probe: id });
     expect(r.isError, r.text).toBe(false);
-    expect(r.text).toContain("对照检查（target / baseline）还没有做");
     const check = /检查 (uck\w+)/.exec(r.text)![1];
     expect(listChecks(app, null, { target: "https://shop.example.test/refund/1#scene=审核中" })[0]).toMatchObject({ id: check, kind: "page", probeId: id, scene: "审核中" });
-    expect((await callTool(ctx, "uidesign_check", { target: "https://shop.example.test" })).text).toContain("对照检查");
+    expect((await callTool(ctx, "uidesign_check", { target: "https://shop.example.test" })).text).toContain("给 probe");
     // Someone who cannot read the probe's space does not get it.
     const member: ToolContext = { ...ctx, userId: "wang", spaces: [] };
     expect((await callTool(member, "uidesign_check", { probe: id })).isError).toBe(true);
