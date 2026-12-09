@@ -9202,16 +9202,21 @@ def({
 // Checks kept as records (docs/v2/ui-design.md §8.5, uidesign/checks.ts): a page check of a probe, and the findings people work through.
 def({
   name: "uidesign_check",
-  description: "对一个已经采好的页面快照（probe：uidesign_probe 或扩展给的句柄）按空间的界面设计规范跑页面检查，存成一次检查，返回紧凑的问题清单和检查 id（之后用 uidesign_findings 读、改状态）。同一个页面和场景再查时，忽略过的问题仍是忽略。target / baseline 是对照检查（对着 Figma 节点或确认过的原型版本）用的，还没有做。",
+  description: "对一个已经采好的页面快照（probe：uidesign_probe 或扩展给的句柄）按空间的界面设计规范跑页面检查，存成一次检查，返回紧凑的问题清单和检查 id（之后用 uidesign_findings 读、改状态）。给了 baseline 时再和基准逐层对照（组件、样式、布局关系、尺寸，不比像素），另存一次对照检查。基准可以是页面快照句柄、Figma 节点（figma:<文件 key>:<节点 id>，以你的 Figma 连接读）或确认过的原型版本的场景（proto:<原型 id>[:<版本>]:<场景>）。同一个对象再查时，忽略过的问题仍是忽略。",
   write: true,
   schema: z.strictObject({
-    probe: z.string().max(80).optional().describe("页面快照的句柄"),
-    target: z.string().max(2000).optional().describe("对照检查的对象（页面地址或原型版本）；对照检查还没有做"),
-    baseline: z.string().max(2000).optional().describe("对照检查的基准（Figma 节点或确认的原型版本）；对照检查还没有做"),
+    probe: z.string().max(80).optional().describe("页面快照的句柄（要检查、要和基准对照的那个页面）"),
+    target: z.string().max(2000).optional().describe("给这次检查的对象起名（哪个页面、哪个场景，如“退款详情 · 审核中”）；再查同一个对象时按它沿用忽略过的问题。不给时用页面地址和场景"),
+    baseline: z.string().max(2000).optional().describe("对照的基准：页面快照句柄 prb…；Figma 节点 figma:<文件 key>:<节点 id> 或带 node-id 的 Figma 链接；原型 proto:<原型 id>[:<版本>]:<场景>（不写版本是确认的那一版）"),
+    pairs: z.array(z.strictObject({
+      expected: z.string().min(1).max(2000).describe("基准里的节点：节点 id 或选择器（Figma 是节点 id）"),
+      actual: z.string().min(1).max(2000).describe("页面里的节点：节点 id 或选择器"),
+    })).max(200).optional().describe("对照时人配的对应关系，一般给区域的根；存下后同一个基准对同一个页面下次自动用上。不给时用存下的"),
+    rules: z.boolean().optional().describe("给了 baseline 时是否也跑页面规则检查，默认 true（两次检查各存一次）；false 只做对照"),
   }),
   handler: async (ctx, a) => {
-    const later = a.target || a.baseline ? "对照检查（target / baseline）还没有做，这次只跑页面检查。" : "";
-    if (!a.probe) throw new HttpError(400, a.target || a.baseline ? "对照检查（target / baseline）还没有做：先用 probe 给一个页面快照，跑页面检查" : "给 probe：页面快照的句柄");
+    if (!a.probe) throw new HttpError(400, "给 probe：页面快照的句柄（先用 uidesign_probe 采页面）");
+    if (a.pairs?.length && !a.baseline) throw new HttpError(400, "pairs 是对照用的：同时给 baseline");
     const { probeInfo, readProbe } = await import("../uidesign/probe-store.ts");
     const info = probeInfo(ctx.app, a.probe);
     const probe = info && readProbe(ctx.app, a.probe);
@@ -9219,37 +9224,74 @@ def({
     const id = space(ctx, info.space);
     const checks = await import("../uidesign/checks.ts");
     const { loadSpec, specNameFor, SpecError } = await import("../uidesign/spec.ts");
-    const target = probe.scene ? `${probe.url}#scene=${probe.scene}` : probe.url;
+    const target = a.target?.trim() || (probe.scene ? `${probe.url}#scene=${probe.scene}` : probe.url);
     const workId = ctx.runId ? await (await import("./artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
-    const base = { spaceId: id, runId: ctx.runId, workId, kind: "page" as const, target, scene: probe.scene ?? null, probeId: a.probe, spec: specNameFor(ctx.app, id)?.name ?? null, by: ctx.userId ?? OWNER };
+    const specName = specNameFor(ctx.app, id)?.name ?? null;
+    const base = { spaceId: id, runId: ctx.runId, workId, target, scene: probe.scene ?? null, probeId: a.probe, spec: specName, by: ctx.userId ?? OWNER };
+    const out: string[] = [];
     let spec: import("../uidesign/types.ts").Spec | null;
     try {
       spec = loadSpec(ctx.app, id);
     } catch (e) {
       if (!(e instanceof SpecError)) throw e;
-      const c = checks.recordCheck(ctx.app, { ...base, outcome: "unchecked", findings: [], summary: { note: `设计规范读不了：${e.message}` } });
-      return `${later}设计规范读不了，没有检查（记为检查 ${c.id}）：${e.message}`;
+      const c = checks.recordCheck(ctx.app, { ...base, kind: a.baseline ? "compare" : "page", ...(a.baseline ? { baseline: a.baseline.trim() } : {}), outcome: "unchecked", findings: [], summary: { note: `设计规范读不了：${e.message}` } });
+      return `设计规范读不了，没有检查（记为检查 ${c.id}）：${e.message}`;
     }
-    if (!spec) return `${later}空间 ${id} 还没有设计规范，没有检查。`;
-    const { checkProbe } = await import("../uidesign/check/page-rules.ts");
-    const r = checkProbe(probe, spec);
-    const findings = checks.carryStatus(ctx.app, target, "page", r.findings);
-    const open = findings.filter((f) => f.status === "open");
-    const more = Object.values(r.more).reduce((n, x) => n + x, 0);
-    const c = checks.recordCheck(ctx.app, {
-      ...base, findings, outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean",
-      summary: { nodes: r.nodes, ...(more ? { note: `另有 ${more} 处同类问题没有逐条列出` } : {}) },
-    });
-    return `${later}${checks.checkText(c, checks.checkFindings(ctx.app, c.id, "open"))}`;
+    if (!a.baseline || a.rules !== false) {
+      if (!spec) out.push(`空间 ${id} 还没有设计规范，没有页面检查。`);
+      else {
+        const { checkProbe } = await import("../uidesign/check/page-rules.ts");
+        const r = checkProbe(probe, spec);
+        const findings = checks.carryStatus(ctx.app, target, "page", r.findings);
+        const open = findings.filter((f) => f.status === "open");
+        const more = Object.values(r.more).reduce((n, x) => n + x, 0);
+        const c = checks.recordCheck(ctx.app, {
+          ...base, kind: "page", findings, outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean",
+          summary: { nodes: r.nodes, ...(more ? { note: `另有 ${more} 处同类问题没有逐条列出` } : {}) },
+        });
+        out.push(checks.checkText(c, checks.checkFindings(ctx.app, c.id, "open")));
+      }
+    }
+    if (a.baseline) {
+      if (ctx.shadow) throw new HttpError(403, "对比运行不做对照检查");
+      const { compareAndRecord, resolveBaseline } = await import("../uidesign/compare-check.ts");
+      const scope = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
+      const baseline = await resolveBaseline(ctx.app, { userId: ctx.userId ?? OWNER, runId: ctx.runId, spaceId: id, canRead: (s) => !scope || scope.includes(s) }, a.baseline);
+      const r = compareAndRecord(ctx.app, { ...base, target: a.target?.trim() || `${target} 对照 ${baseline.key}`, actual: probe, actualId: a.probe, baseline, pairs: a.pairs, spec, specName });
+      out.push(r.text);
+    }
+    return out.join("\n\n");
   },
 });
+
+/** `uidesign_probe` given a prototype (`<id>[:<version>][:<scene>]`): the address of that scene on its preview. */
+async function protoSceneAddress(ctx: ToolContext, ref: string): Promise<{ url: string; scene: string; note: string }> {
+  const parts = ref.split(":");
+  const protoId = parts.shift()!;
+  const version = parts.length && /^\d+$/.test(parts[0]) ? Number(parts.shift()) : undefined;
+  const sceneName = parts.join(":").trim();
+  const { protoConventions, readProto } = await import("../uidesign/protos.ts");
+  const p = readProto(ctx.app, ctx.userId ?? OWNER, protoId);
+  space(ctx, canRead(ctx, p.repoSpaceId) ? p.repoSpaceId : p.spaceId);
+  const seq = version ?? p.version;
+  const v = p.versions.find((x) => x.seq === seq);
+  if (!v) throw new HttpError(404, p.version ? `原型 ${p.id} 没有第 ${seq} 版` : `原型 ${p.id} 还没有交过版本，没有场景可采`);
+  const scene = sceneName ? v.scenes.find((s) => s.name === sceneName) : v.scenes[0];
+  if (!scene) throw new HttpError(404, `原型 ${p.id} 第 ${seq} 版没有场景 ${sceneName}；有 ${v.scenes.map((s) => s.name).join("、") || "（没有）"}`);
+  if (!p.previewId) throw new HttpError(409, `原型 ${p.id} 还没有预览`);
+  const cfg = await protoConventions(ctx.app, p);
+  const { previewBasePath } = await import("./previews.ts");
+  const { sceneAddress } = await import("../uidesign/repo-proto.ts");
+  const note = seq !== p.version ? `（注意：预览跑的是最新的第 ${p.version} 版代码，不是第 ${seq} 版）` : "";
+  return { url: sceneAddress(previewBasePath(p.previewId), scene.path, scene.name, cfg?.sceneParam), scene: scene.name, note: `原型「${p.title}」第 ${seq} 版 · ${scene.title ?? scene.name}${note}：` };
+}
 
 // Page snapshots (docs/v2/ui-design.md §8.3): a page read as a tree with computed styles, kept for uidesign_check.
 def({
   name: "uidesign_probe",
   description: "把一个页面读成带计算样式的节点树（页面快照）并截一张可见区域的图，存下来交给 uidesign_check 做页面检查。via=browser：在本人自己的 Chrome 里（扩展，登录态和真实数据都在，页面要开着、站点在扩展名单里）；via=server：宿主用无界面浏览器打开（只能开 omem 的预览地址 /pv/<预览>/… 和本机开发服务）。不给 via 时，本人在场且扩展连着用 browser，否则 server。返回节点数、认出的组件、截图和快照句柄。",
   schema: z.strictObject({
-    target: z.string().min(1).max(4000).describe("页面地址（预览可以只给 /pv/<预览>/… 路径）；原型 id 还不能直接给，先用 uidesign_proto_status 拿场景地址"),
+    target: z.string().min(1).max(4000).describe("页面地址（预览可以只给 /pv/<预览>/… 路径），或原型：<原型 id>[:<版本>][:<场景>]（采那个原型预览里这个场景的页面；不写场景是第一个）"),
     selector: z.string().max(500).optional().describe("只采这一块：CSS 选择器，默认 body"),
     via: z.enum(["server", "browser"]).optional().describe("谁来打开页面"),
     viewport: z.tuple([z.number().int().min(200).max(4000), z.number().int().min(200).max(4000)]).optional().describe("via=server 时的视口宽高，默认 [1440, 900]"),
@@ -9258,7 +9300,18 @@ def({
     space: z.string().max(100).optional().describe("快照算哪个空间的（认组件用它的规范），默认预览所在的空间或当前空间"),
   }),
   handler: async (ctx, a) => {
-    if (/^udp[\w-]+$/.test(a.target.trim())) throw new HttpError(400, "原型 id 还不能直接给：用 uidesign_proto_status 拿某个场景的地址，再把地址给 target");
+    let pageUrl = a.target.trim();
+    let protoScene: string | undefined;
+    let protoNote = "";
+    if (/^udp[0-9a-z]+(:|$)/.test(pageUrl)) {
+      // A prototype: its preview, at one scene of a version (the dev server always runs the latest code).
+      if (a.via === "browser") throw new HttpError(400, "原型由宿主打开（via=server）：本人浏览器里要采的话给场景的地址");
+      const at = await protoSceneAddress(ctx, pageUrl);
+      pageUrl = at.url;
+      protoScene = at.scene;
+      protoNote = at.note;
+      a = { ...a, via: "server" };
+    }
     const server = await import("../uidesign/probe-server.ts");
     const browser = await import("../uidesign/probe-browser.ts");
     const { loadSpec, SpecError } = await import("../uidesign/spec.ts");
@@ -9277,8 +9330,8 @@ def({
     };
     let via = a.via;
     let target: import("../uidesign/probe-server.ts").ServerTarget | null = null;
-    const serverTarget = async () => (target ??= await server.resolveServerUrl(ctx.app, a.target, userId));
-    if (!via) via = await browser.probeBrowserReady(ctx) && /^https?:/i.test(a.target.trim()) ? "browser" : "server";
+    const serverTarget = async () => (target ??= await server.resolveServerUrl(ctx.app, pageUrl, userId));
+    if (!via) via = await browser.probeBrowserReady(ctx) && /^https?:/i.test(pageUrl) ? "browser" : "server";
     let probe: import("../uidesign/types.ts").Probe;
     let shot: Uint8Array | null = null;
     let id: string;
@@ -9286,7 +9339,7 @@ def({
     if (via === "browser") {
       id = space(ctx, a.space);
       try {
-        const got = await browser.probeInBrowser(ctx, { url: a.target.trim(), tabId: a.tab, browserId: a.browser, selector: a.selector, spec: specOf(id) });
+        const got = await browser.probeInBrowser(ctx, { url: pageUrl, tabId: a.tab, browserId: a.browser, selector: a.selector, spec: specOf(id) });
         probe = got.probe;
         shot = got.shot;
         if (got.shotNote) notes.push(got.shotNote);
@@ -9300,7 +9353,7 @@ def({
     if (via === "server") {
       const t = await serverTarget();
       id = space(ctx, a.space ?? t.spaceId);
-      const got = await server.captureUrl(ctx.app, a.target.trim(), { selector: a.selector, viewport: a.viewport, spec: specOf(id), userId });
+      const got = await server.captureUrl(ctx.app, pageUrl, { selector: a.selector, viewport: a.viewport, spec: specOf(id), userId, ...(protoScene ? { scene: protoScene } : {}) });
       probe = got.probe;
       shot = got.shot?.data ?? null;
     }
@@ -9322,7 +9375,7 @@ def({
     walk(probe!.root);
     const compLine = comps.size ? `认出的组件：${[...comps].sort((x, y) => y[1] - x[1]).slice(0, 12).map(([n, k]) => `${n} ×${k}`).join("、")}` : "没有认出组件";
     return [
-      `${tried}页面快照 ${handle}（${via === "browser" ? "本人的浏览器" : "宿主的无界面浏览器"}，${probe!.url}，视口 ${probe!.viewport.join("×")}，${nodes} 个节点）。`,
+      `${protoNote}${tried}页面快照 ${handle}（${via === "browser" ? "本人的浏览器" : "宿主的无界面浏览器"}，${probe!.url}，视口 ${probe!.viewport.join("×")}，${nodes} 个节点）。`,
       `${compLine}；${shotLine}。`,
       probe!.note ? `说明：${probe!.note}` : "",
       notes.length ? notes.join("；") : "",

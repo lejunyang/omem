@@ -65,6 +65,11 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/uidesign/protos/:id/comments/hand-off": "self",
   "POST /api/uidesign/comments/:id": "self",
   "GET /api/uidesign/comment-target": "self",
+  // Node pairs of comparison checks: read, replaced and removed in the spaces the person may read (uidesign/compare-check.ts).
+  "GET /api/uidesign/pairs": "self",
+  "GET /api/uidesign/pairs/:id": "self",
+  "PUT /api/uidesign/pairs": "self",
+  "DELETE /api/uidesign/pairs/:id": "self",
   "GET /api/tools/turn/:key": "public",
   "GET /api/tools/turn/:key/:name": "public",
   "POST /api/cloud-tools/challenge/:nonce": "public",
