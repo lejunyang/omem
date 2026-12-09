@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import "../src/agents/jobs.ts";
 import { createPreviewKey, issueTicket } from "../src/agents/preview-access.ts";
@@ -12,12 +12,16 @@ import { releaseAll } from "../src/agents/sessions.ts";
 import { addMessage, createThread, threadMessages } from "../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
+import { run } from "../src/core/db.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { loadPlugins } from "../src/plugins/registry.ts";
 import { startServer } from "../src/server/http.ts";
 import { locate, lostPoint, overlayScript, selectorFor, stableClass, textStart, type ElLike } from "../src/uidesign/comment-overlay.ts";
-import { addComment, getComment, handOffComments, larkReplyComment, listComments, noteVersionMessage, previewOfUrl, sceneFromPath, versionOfLarkMessage } from "../src/uidesign/comments.ts";
+import {
+  addComment, getComment, handOffComments, larkReplyComment, listComments, noteVersionMessage, previewOfUrl, sceneFromPath,
+  setCommentNoticeWindowForTests, settleCommentBatch, versionOfLarkMessage,
+} from "../src/uidesign/comments.ts";
 import { registerUiDesignCommentRoutes } from "../src/uidesign/comments-http.ts";
 import { overlayTag } from "../src/uidesign/comments-preview.ts";
 import { setLintSpecForTests } from "../src/uidesign/lint.ts";
@@ -202,6 +206,104 @@ const done = async (runId: string) => {
   return JSON.parse(String(r.output.answer)) as { results: { tool: string; isError: boolean; text: string }[] };
 };
 const scenes = [{ name: "pending", title: "审核中", path: "/refund/1" }, { name: "failed", title: "撤回失败", path: "/refund/1" }];
+
+describe("原型的新批注提醒", () => {
+  const windowMs = 2_000;
+  const proto = "udp-refund";
+  const at = "2026-01-01T00:00:00Z";
+  let store: ReturnType<typeof testApp>;
+  let threadId: string;
+
+  beforeEach(() => {
+    store = testApp();
+    createSpace(store, { id: "shop", name: "示例商城" });
+    createUser(store, { id: "lin", name: "小林" });
+    addMember(store, "shop", "lin", "editor");
+    threadId = createThread(store, { spaceId: "shop", channel: "web", userId: "owner" }).id;
+    run(store.db, `insert into uidesign_protos(id, space_id, repo_space_id, title, request, created_by, conversation_id, carrier, branch, status, version, preview_id, created_at, updated_at)
+      values(?, 'shop', 'shop', '退款撤回', '退款详情页加撤回', 'owner', ?, 'repo', 'proto/refund', 'review', 1, 'pv-refund', ?, ?)`, proto, threadId, at, at);
+    run(store.db, `insert into uidesign_proto_versions(id, proto_id, seq, commit_sha, note, scenes, checks, files, created_at, updated_at)
+      values('udv-refund', ?, 1, 'example', '第一版', ?, '{}', '[]', ?, ?)`, proto, JSON.stringify(scenes), at, at);
+    setCommentNoticeWindowForTests(windowMs);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+
+  afterEach(() => {
+    store?.db.close();
+    vi.useRealTimers();
+    setCommentNoticeWindowForTests(null);
+  });
+
+  const messages = () => threadMessages(store, threadId).map((m) => m.text);
+  const tick = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms);
+    await vi.dynamicImportSettled();
+  };
+
+  it("窗口结束后在发起会话发一条，摘要最多一百字，待改取发送时的总数", async () => {
+    addComment(store, { userId: "owner" }, proto, { body: "已有一条", source: "web" });
+    const body = "撤回按钮往上挪。".repeat(20);
+    addComment(store, { userId: "lin" }, proto, { body, scene: "pending", source: "preview" });
+    await tick(windowMs - 1);
+    expect(messages()).toEqual([]);
+    await tick(1);
+    expect(messages()).toHaveLength(1);
+    expect(messages()[0]).toContain("小林提了 1 条批注");
+    expect(messages()[0]).toContain(`小林 · 第 1 版 · 场景 审核中（pending）：“${body.slice(0, 99)}…”`);
+    expect(messages()[0]).toContain("现在有 2 条批注待改。可以在这里说“按批注改”。");
+  });
+
+  it("不同来源的三条合成一条，按作者去重，窗口从第一条开始", async () => {
+    addComment(store, { userId: "lin" }, proto, { body: "撤回按钮往上挪", source: "web" });
+    await tick(windowMs / 2);
+    addComment(store, { userId: "lin" }, proto, { body: "按钮之间留点空", source: "extension" });
+    addComment(store, { larkName: "小周" }, proto, { body: "提示文案再短一点", source: "lark" });
+    expect(messages()).toEqual([]);
+    await tick(windowMs / 2);
+    expect(messages()).toHaveLength(1);
+    expect(messages()[0]).toContain("小林等 2 人提了 3 条批注");
+    expect(messages()[0].match(/^- /gm)).toHaveLength(3);
+    expect(messages()[0]).toContain("未指定场景");
+    expect(messages()[0]).toContain("现在有 3 条批注待改");
+    await tick(windowMs);
+    expect(messages()).toHaveLength(1);
+  });
+
+  it("发起人自己提的不提醒", async () => {
+    addComment(store, { userId: "owner" }, proto, { body: "留白多一点", source: "web" });
+    await tick(windowMs);
+    expect(messages()).toEqual([]);
+  });
+
+  it("处理者在改时不提醒，交新版时只把批次外待改数并进版本消息", async () => {
+    const first = addComment(store, { userId: "lin" }, proto, { body: "先改按钮", source: "web" });
+    // Link a running turn without launching an Agent or a preview for this test.
+    run(store.db, "insert into runs(id, kind, status, created_at) values('r-refund', 'agent', 'running', ?)", at);
+    run(store.db, "update uidesign_protos set run_id = 'r-refund' where id = ?", proto);
+    run(store.db, "update uidesign_comments set status = 'doing', batch_run = 'r-refund' where id = ?", first.id);
+    addComment(store, { userId: "lin" }, proto, { body: "再改标题", source: "web" });
+    await tick(windowMs);
+    expect(messages()).toEqual([]);
+    run(store.db, "update uidesign_protos set version = 2 where id = ?", proto);
+    expect(settleCommentBatch(store, proto, "r-refund", 2)).toContain("本轮批次之外还有 1 条批注待改");
+    run(store.db, "update runs set status = 'done' where id = 'r-refund'");
+    await tick(windowMs * 2);
+    expect(messages()).toEqual([]);
+  });
+
+  it("钥匙访客显示自己填写的名字，超过三条只列前三条摘要", async () => {
+    addComment(store, { keyId: "key-refund", name: "小周" }, proto, { body: "颜色淡一点", preview: "pv-refund", source: "preview" });
+    for (const body of ["再看标题", "补一个空态", "第四条不列摘要"]) {
+      addComment(store, { userId: "lin" }, proto, { body, source: "web" });
+    }
+    await tick(windowMs);
+    expect(messages()).toHaveLength(1);
+    expect(messages()[0]).toContain("小周（访客）等 2 人提了 4 条批注");
+    expect(messages()[0]).toContain("小周（访客） · 第 1 版 · 未指定场景：“颜色淡一点”");
+    expect(messages()[0].match(/^- /gm)).toHaveLength(3);
+    expect(messages()[0]).not.toContain("第四条不列摘要");
+  });
+});
 
 describe("原型的批注", () => {
   let protoId = "";
