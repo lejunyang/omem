@@ -17,6 +17,7 @@ import { loopStats, timed } from "./loop-monitor.ts";
 import { vectorIndex } from "../search/vectors.ts";
 import { searchLatency } from "../search/trace.ts";
 import { readProcessStats } from "../search/read-process.ts";
+import { spawnerStats } from "./spawner.ts";
 import { insights, insightFilters } from "../insights/insights.ts";
 
 /**
@@ -118,7 +119,8 @@ export async function diag(app: App) {
   const [version, memory, eventLoop, counts, tools, schedules, recentFailures, lark, accounts, replay, health, commandGate] = await Promise.all([
     part("版本", async () => codeVersion(await root)),
     // RSS minus V8 heap and buffers is native memory (the local embedding model's arena, SQLite).
-    part("内存", () => ({ now: memoryNow(), vectorIndex: vectorIndex().stats(), searchProcess: readProcessStats(app), history: memoryHistory() })),
+    // spawner: the helper that starts short commands (core/spawner.ts): its pid, commands run, crashes.
+    part("内存", () => ({ now: memoryNow(), vectorIndex: vectorIndex().stats(), searchProcess: readProcessStats(app), spawner: spawnerStats(), history: memoryHistory() })),
     // Main-thread stalls and the synchronous steps behind them (core/loop-monitor.ts).
     part("事件循环", () => loopStats()),
     part("计数", () => ({

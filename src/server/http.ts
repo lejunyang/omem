@@ -140,6 +140,7 @@ import { testReranker, rerankStatus } from "../search/rerank.ts";
 import { modelSource } from "../search/local-models.ts";
 import { searchRun } from "../search/trace.ts";
 import { closeReadProcess } from "../search/read-process.ts";
+import { stopSpawner } from "../core/spawner.ts";
 import { importFile, importText, importUrl } from "../sources/import.ts";
 import { readRunFile, type RunFile } from "../agents/run-file.ts";
 import { deleteSource, getSource, listSourcePaths, listSources, readSource, resolveSourceUris, sourceOutline } from "../sources/store.ts";
@@ -208,6 +209,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.addHook("onClose", async () => {
     stopNetworkPolicies(app);
     closeReadProcess(app);
+    stopSpawner();
     const { releaseBackgroundSessions } = await import("../agents/background-sessions.ts");
     await releaseBackgroundSessions(app);
     const { stopSessionCleanup } = await import("../agents/session-cleanup.ts");

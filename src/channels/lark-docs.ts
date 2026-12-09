@@ -131,7 +131,28 @@ async function patient(args: string[], timeoutMs: number, cwd: string) {
   }
 }
 
+/**
+ * Media downloads running at once across all docs: each is a lark-cli process, and several docs can be
+ * read at the same time (a refresh, a wiki crawl, a message's links), each with PARALLEL_DOWNLOADS workers.
+ */
+const DOWNLOAD_SLOTS = 4;
+let downloading = 0;
+const downloadQueue: (() => void)[] = [];
+
 async function downloadMedia(app: App, token: string, type: "media" | "whiteboard"): Promise<string> {
+  if (downloading >= DOWNLOAD_SLOTS) await new Promise<void>((r) => downloadQueue.push(r));
+  else downloading++;
+  try {
+    return await downloadMediaNow(app, token, type);
+  } finally {
+    // The slot passes straight to the next waiter, so the count never drops below what is running.
+    const next = downloadQueue.shift();
+    if (next) next();
+    else downloading--;
+  }
+}
+
+async function downloadMediaNow(app: App, token: string, type: "media" | "whiteboard"): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), "omem-doc-"));
   try {
     try {
