@@ -89,4 +89,6 @@ for (const q of queries) {
 const n = queries.length;
 const pct = (x: number) => ((100 * x) / n).toFixed(2);
 const mode = (vectorOnly ? "vector" : vector ? "fts+vector (RRF)" : "fts") + (rerank ? ` + rerank top ${app.config.rerank.top}` : "");
-console.log(JSON.stringify({ mode, queries: n, "nDCG@10": pct(ndcg), "Recall@10": pct(r10), "Recall@50": pct(r50), "MRR@10": pct(mrr), avgMs: (ms / n).toFixed(1) }));
+// The vector lane's index after the run: a space searched through its graph keeps eight bytes a row in memory instead of its codes.
+const { readProcessStats } = await import("../src/search/read-process.ts");
+console.log(JSON.stringify({ mode, queries: n, "nDCG@10": pct(ndcg), "Recall@10": pct(r10), "Recall@50": pct(r50), "MRR@10": pct(mrr), avgMs: (ms / n).toFixed(1), ...(vector ? { vectorIndex: readProcessStats(app).vector } : {}) }));

@@ -47,7 +47,8 @@
   },
   "optionalDependencies": {
     "@huggingface/transformers": "3.8.1",
-    "@nangohq/providers": "0.72.2"
+    "@nangohq/providers": "0.72.2",
+    "usearch": "2.26.5"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
