@@ -6,7 +6,8 @@ import { notify } from "../core/notify.ts";
 import { HttpError, json, newId } from "../core/util.ts";
 import { asOwner } from "./lark-auth.ts";
 import { larkActing, larkCli } from "./lark-cli.ts";
-import { catalogChanged, catalogRenamed } from "../sources/catalog.ts";
+import { scheduleNodeLevels } from "../sources/attention.ts";
+import { catalogWikiChanged } from "../sources/catalog.ts";
 
 /**
  * Feishu knowledge bases (wiki) read as the owner: a node's place in the tree and its children.
@@ -79,15 +80,34 @@ export function recordWikiNodes(app: App, nodes: WikiNode[], opts: { sourceId?: 
   // was broken is now whole) or it comes with its copy (`sourceId`, below): a crawl listing pages nobody
   // has a copy of only changes what the trees show.
   const was = stmt(app.db, "select wiki_space_id, parent_token, title, error from wiki_nodes where token = ?");
-  const hasChild = stmt(app.db, "select 1 from wiki_nodes where parent_token = ? limit 1");
+  const children = stmt(app.db, "select token from wiki_nodes where parent_token = ?");
   let moved = false, renamed = false, added = false;
+  // What the trees may show differently (sources/catalog.ts catalogWikiChanged): the nodes that changed,
+  // the nodes they hang under (now and before) and those hanging under a node new here, their knowledge bases.
+  const touched = { tokens: [] as string[], near: [] as string[], spaces: [] as string[], shift: [] as string[] };
+  const touch = (n: WikiNode, old?: { wiki_space_id: string | null; parent_token: string | null }) => {
+    touched.tokens.push(n.nodeToken);
+    for (const t of [n.parentNodeToken, old?.parent_token]) if (t) touched.near.push(t);
+    for (const ws of [n.spaceId, old?.wiki_space_id]) if (ws) touched.spaces.push(ws);
+  };
   // Judged against what was there before this call: the chain being written is its own nodes' parents.
   for (const n of nodes) {
     if (!n.nodeToken) continue;
     const old = was.get(n.nodeToken) as { wiki_space_id: string | null; parent_token: string | null; title: string; error: string | null } | undefined;
-    if (!old) { if (hasChild.get(n.nodeToken)) moved = true; else added = true; }
-    else if (old.wiki_space_id !== (n.spaceId || null) || old.parent_token !== (n.parentNodeToken ?? null)) moved = true;
-    else if ((n.title && n.title !== old.title) || old.error) renamed = true;
+    if (!old) {
+      const kids = children.all(n.nodeToken) as { token: string }[];
+      if (kids.length) moved = true;
+      else added = true;
+      touched.near.push(...kids.map((k) => k.token));
+      touched.shift.push(n.nodeToken);
+      touch(n);
+    } else if (old.wiki_space_id !== (n.spaceId || null) || old.parent_token !== (n.parentNodeToken ?? null)) (moved = true), touch(n, old);
+    else if ((n.title && n.title !== old.title) || old.error) {
+      renamed = true;
+      touch(n, old);
+      // Readable again: what is under it leaves 无权限或未读取的上级.
+      if (old.error) touched.shift.push(n.nodeToken);
+    }
   }
   for (const n of nodes) {
     if (!n.nodeToken) continue;
@@ -97,17 +117,19 @@ export function recordWikiNodes(app: App, nodes: WikiNode[], opts: { sourceId?: 
   const linked = !!opts.sourceId && !!nodes[0]?.nodeToken && Number(run(app.db, "update wiki_nodes set source_id = ? where token = ? and source_id is not ?", opts.sourceId, nodes[0].nodeToken, opts.sourceId).changes) > 0;
   const linkedSpace = (linked || (added && opts.sourceId)) ? one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", opts.sourceId!)?.space_id : undefined;
   const top = nodes.at(-1);
-  if (opts.error && top?.parentNodeToken) { run(app.db, "update wiki_nodes set error = ? where token = ?", opts.error.slice(0, 300), top.nodeToken); renamed = true; }
+  if (opts.error && top?.parentNodeToken) { run(app.db, "update wiki_nodes set error = ? where token = ?", opts.error.slice(0, 300), top.nodeToken); renamed = true; touch(top); touched.shift.push(top.nodeToken); }
   const space = nodes[0]?.spaceId;
   // A knowledge base seen for the first time, or its name learned: the trees show it.
   const spaceNamed = space ? run(app.db, `insert into wiki_spaces(id, name, checked_at) values(?, ?, ?) on conflict(id) do update set
     name = excluded.name, checked_at = excluded.checked_at where excluded.name != '' and excluded.name != wiki_spaces.name`, space, opts.spaceName ?? "", at) : null;
   if (space && !Number(spaceNamed?.changes)) run(app.db, "update wiki_spaces set checked_at = ? where id = ?", at, space);
-  if (space && Number(spaceNamed?.changes)) renamed = true;
-  if (moved) catalogChanged(app);
+  if (space && Number(spaceNamed?.changes)) (renamed = true), touched.spaces.push(space);
+  // Only the trees that show one of these go; a moved node gets the folder levels of their spaces again now.
+  if (moved) catalogWikiChanged(app, touched, { moved: true });
   else {
-    if (renamed || added) catalogRenamed(app, { added: added && !linkedSpace });
-    if (linkedSpace) catalogChanged(app, linkedSpace);
+    if (renamed || added) catalogWikiChanged(app, touched, { added: added && !linkedSpace });
+    // Only the copy moved (to its place under the nodes new here): its tree went above if it showed it.
+    if (linkedSpace) scheduleNodeLevels(app, linkedSpace, opts.sourceId, { moved: true });
   }
 }
 const locationCaches = new WeakMap<App, Map<string, { until: number; value: Promise<unknown> }>>();

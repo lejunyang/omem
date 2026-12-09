@@ -4,7 +4,7 @@ import { all, one, run, tx, stmt } from "../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../core/util.ts";
 import { archiveCondition, matchesArchive, type ArchiveCondition } from "./archive.ts";
 import { hashOf, passageOf, quoteOf, locate } from "./anchor.ts";
-import { catalog, nodePath, ROW_SQL, sourcesUnder, type Catalog, type CatalogRow } from "./catalog.ts";
+import { catalog, catalogSourceChanged, nodePath, ROW_SQL, sourcesUnder, type Catalog, type CatalogRow } from "./catalog.ts";
 import { timed } from "../core/loop-monitor.ts";
 import type { UpsertInput } from "./store.ts";
 
@@ -59,6 +59,7 @@ export const levelSql = (a = "s") =>
 export function setAttention(app: App, ids: string[], level: Level | null, by: SetBy, opts: { reason?: string; runId?: string | null } = {}): { changed: number; kept: number } {
   let changed = 0;
   let kept = 0;
+  const done: string[] = [];
   tx(app.db, () => {
     for (const id of new Set(ids)) {
       const row = one<{ attention: string | null; attention_by: SetBy | null; attention_at: string | null }>(app.db, "select attention, attention_by, attention_at from sources where id = ?", id);
@@ -72,9 +73,12 @@ export function setAttention(app: App, ids: string[], level: Level | null, by: S
       if (row.attention === value && row.attention_by === setter) continue;
       const at = new Date(Math.max(Date.now(), Date.parse(row.attention_at ?? '') + 1 || 0)).toISOString();
       run(app.db, "update sources set attention = ?, attention_by = ?, attention_at = ?, attention_reason = ?, attention_run = ? where id = ?", value, setter, at, opts.reason ?? "", opts.runId ?? null, id);
+      done.push(id);
       changed++;
     }
   });
+  // The cached trees keep each source's level (the web tree filters by it): each one changed is taken in.
+  for (const id of done) catalogSourceChanged(app, id);
   if (changed) app.emit({ type: "changed", entity: "source", id: ids[0] });
   return { changed, kept };
 }
@@ -189,18 +193,22 @@ const pending = new WeakMap<App, Map<string, Set<string> | "all">>();
  * nothing moved and there is no pass, else only that source is looked at again. `opts.whole`: the
  * cached tree could not take the change in place (catalog.ts patchCatalog), so other sources may have
  * moved with it: the whole space is passed over. `opts.row`: the source as already read by the caller.
+ * `opts.moved`: the tree says it moved though nothing of its own changed (another source took its place).
+ * `opts.except`: spaces left out of a pass over all (their trees were kept: nothing in them moved).
  */
-export function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: string, opts: { row?: (Placed & { space_id: string; deleted_at: string | null }) | null; whole?: boolean } = {}) {
+export function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: string, opts: { row?: (Placed & { space_id: string; deleted_at: string | null }) | null; whole?: boolean; moved?: boolean; except?: ReadonlySet<string> } = {}) {
   let only: string | undefined;
   if (sourceId) {
     const r = opts.row !== undefined ? opts.row : sourceRow(app, sourceId);
     if (r) {
-      if (r.deleted_at || placed.get(app)?.get(sourceId) === placeOf(r.space_id, r)) return;
+      // A deleted source is passed over by nobody (the trees leave it out): when it comes back, it is passed.
+      if (r.deleted_at) return void placed.get(app)?.delete(sourceId);
+      if (!opts.moved && placed.get(app)?.get(sourceId) === placeOf(r.space_id, r)) return;
       spaceId = r.space_id;
       if (!opts.whole) only = sourceId;
     }
   }
-  const spaces = spaceId ? [spaceId] : all<{ space_id: string }>(app.db, "select distinct space_id from source_node_levels").map((r) => r.space_id);
+  const spaces = spaceId ? [spaceId] : all<{ space_id: string }>(app.db, "select distinct space_id from source_node_levels").map((r) => r.space_id).filter((s) => !opts.except?.has(s));
   let todo = pending.get(app);
   const fresh = spaces.filter((s) => (todo?.has(s) || one(app.db, "select 1 from source_node_levels where space_id = ? limit 1", s)));
   if (!fresh.length) return;
@@ -236,22 +244,30 @@ export function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: string
   }, 3000).unref?.();
 }
 
-const later = new WeakMap<App, NodeJS.Timeout>();
+/** The pass waiting (`scheduleNodeLevelsLater`), and the spaces it may leave out. */
+const later = new WeakMap<App, { timer: NodeJS.Timeout; except: Set<string> }>();
 /** How long a pass that only makes sure (see `scheduleNodeLevelsLater`) may wait. */
 export const LEVELS_LATER_MS = 10 * 60_000;
 /**
  * Something changed that almost never moves a source (a knowledge-base node nobody has a copy of was
  * seen for the first time): every space with folder levels is passed over once, later, however many
- * such changes come in the meantime. A crawl sees thousands of these.
+ * such changes come in the meantime. A crawl sees thousands of these. `except`: spaces this change
+ * could not reach (their trees were kept); a space is left out only when no change in the meantime
+ * reached it.
  */
-export function scheduleNodeLevelsLater(app: App) {
-  if (later.has(app)) return;
+export function scheduleNodeLevelsLater(app: App, except: ReadonlySet<string> = new Set()) {
+  const have = later.get(app);
+  if (have) {
+    for (const s of have.except) if (!except.has(s)) have.except.delete(s);
+    return;
+  }
   const t = setTimeout(() => {
+    const done = later.get(app);
     later.delete(app);
-    scheduleNodeLevels(app);
+    scheduleNodeLevels(app, undefined, undefined, { except: done?.except });
   }, LEVELS_LATER_MS);
   t.unref?.();
-  later.set(app, t);
+  later.set(app, { timer: t, except: new Set(except) });
 }
 
 // ---- selecting many at once --------------------------------------------------------------------
