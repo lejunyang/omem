@@ -205,6 +205,25 @@ new AgentSideConnection(
         } else await say("已检查演练范围，依据记录在当前会话。");
         return { stopReason: "end_turn" };
       }
+      // FAKE_MODE=uidesign: the design assistant (test/uidesign-briefs.test.ts). A new signal carrying
+      // `UIDESIGN_CALL:<base64 of {tool, args}>` makes that one omem tool call and says what it returned;
+      // the designer's answer coming back (`[设计同学]`) is acknowledged.
+      if (process.env.FAKE_MODE === "uidesign") {
+        const fresh = prompt.slice(Math.max(0, prompt.indexOf("## 新信号与进展")));
+        const marker = /UIDESIGN_CALL:([A-Za-z0-9+/=]+)/.exec(fresh);
+        if (marker) {
+          const { tool, args } = JSON.parse(Buffer.from(marker[1], "base64").toString("utf8")) as { tool: string; args: Record<string, unknown> };
+          const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
+          const client = new Client({ name: "fake-uidesign", version: "1" });
+          await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
+          try {
+            const result = await client.callTool({ name: tool, arguments: args });
+            const text = (result.content as { type: string; text?: string }[]).map(c => c.text ?? "").join("");
+            await say(JSON.stringify({ tool, isError: !!result.isError, text }));
+          } finally { await client.close(); }
+        } else await say(fresh.includes("[设计同学]") ? "已按设计同学的结论回群。" : "已读。");
+        return { stopReason: "end_turn" };
+      }
       if (process.env.FAKE_MODE === "mcp-names") {
         await say(JSON.stringify((sessions.get(p.sessionId) ?? []).map((server) => server.name)));
         return { stopReason: "end_turn" };
