@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
-import { accessibleSpaces } from "../core/users.ts";
+import { accessibleSpaces, nameForOthers } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { decideSpecProposal, getSpecProposal, listSpecProposals } from "./spec-proposals.ts";
 import {
@@ -85,7 +85,8 @@ export function registerUiDesignSpecRoutes(server: FastifyInstance, app: App, wh
     const name = nameOf(req);
     visible(req, name);
     const { status } = parse(z.strictObject({ status: z.enum(["pending", "accepted", "rejected"]).optional() }), req.query);
-    return { proposals: listSpecProposals(app, { spec: name, status, spaces: accessibleSpaces(app, who(req)) }) };
+    // The proposer's name, for the spec page.
+    return { proposals: listSpecProposals(app, { spec: name, status, spaces: accessibleSpaces(app, who(req)) }).map((p) => ({ ...p, createdByName: nameForOthers(app, p.createdBy) })) };
   });
 
   const decide = (accept: boolean) => async (req: FastifyRequest) => {

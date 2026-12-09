@@ -1,9 +1,13 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
+import { one } from "../core/db.ts";
+import { accessibleSpaces, canWrite, nameForOthers, OWNER } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
+import { can } from "../auth/permissions.ts";
+import { findItem } from "../items/store.ts";
 // Loaded at startup: the confirm card's handler must be there when someone confirms after a restart.
-import { confirmProto, dropProto, listProtos, readProto } from "./protos.ts";
+import { confirmProto, deliveryPackage, dropProto, listProtos, readProto, type UiProto } from "./protos.ts";
 import { promoteProto, protoStages, recordStage, settleProtoPromotion, watchPromotions } from "./promote.ts";
 
 /**
@@ -22,10 +26,40 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
     return r.data;
   };
   const id = (req: FastifyRequest) => (req.params as { id: string }).id;
+  /**
+   * For the web page: people's names, the item's title (when the viewer may read its space), whether
+   * the prototyper is at work, and which buttons the viewer gets — the same rules protos.ts and
+   * promote.ts apply when the button is pressed (confirm, drop, promote, stage, continue).
+   */
+  const forWeb = <P extends UiProto>(p: P, userId: string) => {
+    const spaces = accessibleSpaces(app, userId);
+    const item = p.itemId ? findItem(app, p.itemId) : null;
+    const st = p.runId ? one<{ status: string }>(app.db, "select status from runs where id = ?", p.runId)?.status : null;
+    const owner = userId === OWNER;
+    const mayProto = owner || can(app, userId, "uidesign.proto", p.repoSpaceId);
+    return {
+      ...p,
+      createdByName: nameForOthers(app, p.createdBy),
+      designerName: p.designer ? nameForOthers(app, p.designer) : null,
+      itemTitle: item && (!spaces || spaces.includes(item.spaceId)) ? item.title : null,
+      busy: st === "queued" || st === "running",
+      can: {
+        confirm: owner || userId === p.createdBy || (!!p.designer && userId === p.designer),
+        drop: owner || userId === p.createdBy,
+        promote: (owner || can(app, userId, "code.delegate")) && canWrite(app, userId, p.repoSpaceId),
+        stage: owner || userId === p.createdBy || userId === p.designer || userId === p.promote?.by || (can(app, userId, "code.delegate") && canWrite(app, userId, p.repoSpaceId)),
+        continue: userId === p.createdBy || userId === p.designer || mayProto,
+      },
+    };
+  };
   /** One prototype with its versions and where its four completion stages stand. */
   const view = (req: FastifyRequest) => {
     const p = readProto(app, who(req), id(req));
-    return { ...p, progress: protoStages(p) };
+    const progress = protoStages(p);
+    const named = progress.steps.map((s) => (s.record ? { ...s, record: { ...s.record, byName: s.record.by === "host" ? "宿主" : nameForOthers(app, s.record.by) } } : s));
+    // The delivery package of the confirmed version, as the host writes it (also kept as the run's artifact).
+    const confirmed = p.confirmedVersion ? p.versions.find((v) => v.seq === p.confirmedVersion) : undefined;
+    return { ...forWeb(p, who(req)), progress: { ...progress, steps: named }, packageText: confirmed ? deliveryPackage(app, p, confirmed) : null };
   };
   server.get("/api/uidesign/protos", async (req) => {
     const q = parse(z.object({
@@ -33,7 +67,7 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
       status: z.enum(["drafting", "review", "confirmed", "dropped"]).optional(),
       limit: z.coerce.number().int().min(1).max(200).optional(),
     }), req.query);
-    return listProtos(app, who(req), { spaceId: q.space, status: q.status, limit: q.limit });
+    return listProtos(app, who(req), { spaceId: q.space, status: q.status, limit: q.limit }).map((p) => forWeb(p, who(req)));
   });
   server.get("/api/uidesign/protos/:id", async (req) => {
     readProto(app, who(req), id(req));
