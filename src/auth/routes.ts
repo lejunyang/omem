@@ -74,6 +74,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/uidesign/fix": "self",
   // Walking a page from the extension: the space must be readable, the checks keep to it (uidesign/walk.ts).
   "POST /api/uidesign/walk": "self",
+  // Numbers of the design work for the data page: counted only in the spaces the person may read (uidesign/stats.ts).
+  "GET /api/uidesign/stats": "self",
   "GET /api/tools/turn/:key": "public",
   "GET /api/tools/turn/:key/:name": "public",
   "POST /api/cloud-tools/challenge/:nonce": "public",

@@ -2,18 +2,23 @@
  * Demo data for the 设计 pages (views/UiDesign*.vue), made up: 示例商城 · 退款改造. A team spec
  * `acme-base` (the repository's example spec) and the shop's `shop-web` on top of it, two proposals, a
  * brief from the design assistant, a prototype in the repository with two versions, scenes and comments,
- * and two checks with findings. scripts/doc-screens.ts calls it before the server starts.
+ * two checks with findings; style patches on the prototype (one written back, one that could not be),
+ * a second prototype already turned into production code with its comparisons (one with node pairs and
+ * findings in every layer), a style-only delegation from the check page, and enough briefs and
+ * prototypes for the data page's 界面设计 block. scripts/doc-screens.ts calls it before the server starts.
  */
 import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { App } from "../src/core/app.ts";
-import { run } from "../src/core/db.ts";
+import { all, run } from "../src/core/db.ts";
 import { getSpace, updateSpace } from "../src/core/spaces.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { createRun, setRunOutput } from "../src/agents/runs.ts";
 import { recordCheck } from "../src/uidesign/checks.ts";
+import { pageKey, savePairs } from "../src/uidesign/compare-check.ts";
+import { saveProbe } from "../src/uidesign/probe-store.ts";
 import { proposeSpecChange } from "../src/uidesign/spec-proposals.ts";
-import type { Finding } from "../src/uidesign/types.ts";
+import type { Finding, Probe, ProbeNode } from "../src/uidesign/types.ts";
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 
@@ -69,7 +74,7 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
   updateSpace(app, o.space, { settings: {
     ...s.settings,
     previewCommands: [s.settings.previewCommands, "原型: pnpm dev:mock"].filter(Boolean).join("\n"),
-    uidesign: { spec: "shop-web", repoProto: { command: "原型", sceneParam: "__mock=preset:{scene}", scenes: ["mock/scenes/**/*.ts"], paths: ["src/pages/refund/**", "mock/**"], quickCheck: "pnpm typecheck" } },
+    uidesign: { spec: "shop-web", fixPaths: ["src/pages/**", "src/blocks/**", "src/styles/**"], repoProto: { command: "原型", sceneParam: "__mock=preset:{scene}", scenes: ["mock/scenes/**/*.ts"], paths: ["src/pages/refund/**", "mock/**"], quickCheck: "pnpm typecheck" } },
   } });
 
   // Two proposals: a spacing token the checks keep tripping on, and a rule's level.
@@ -98,9 +103,19 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
   const r1 = createRun(app, { kind: "agent", spaceId: o.space, title: "原型：退款弹窗（部分退款）", input: { uidesignProto: protoId } });
   const r2 = createRun(app, { kind: "agent", spaceId: o.space, title: "原型：退款弹窗（部分退款）（接着改）", input: { uidesignProto: protoId } });
   for (const r of [r1, r2]) run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(60), r.id);
-  const scene = (name: string, title: string, page: { errors: number; warns: number; top: string[] } | null, opened = true) => ({
+  // Page probes of the second version's scenes (the baseline of a comparison once confirmed).
+  const v2Probes: Record<string, string> = {};
+  for (const name of ["default", "partial", "over-limit"]) v2Probes[name] = saveProbe(app, r2.id, refundProbe(`/pv/pvdemo/orders/10086?__mock=preset:${name}`, name), o.space);
+  // The page check of the default scene, kept as a check the version's scene links to.
+  const page: Finding[] = [
+    { id: "page:contrast:n1:color", rule: "contrast", layer: "rule", level: "error", node: ".refund-dialog-foot > button.acme-btn.acme-btn-primary[disabled]", expected: "对比度 ≥ 4.5", actual: "2.9", fix: "禁用态文字用 `text-secondary`", status: "open" },
+    { id: "page:text-overflow:n2:text", rule: "text-overflow", layer: "rule", level: "warn", node: ".acme-table-row:nth-of-type(3) > td.goods-name", expected: "省略号或换行", actual: "被裁掉", fix: "加 `text-overflow: ellipsis` 或允许两行", status: "open" },
+    { id: "page:pattern-consistency:n3:pad", rule: "pattern-consistency", layer: "rule", level: "design", node: ".amount-bar", expected: "pad 12 16 12 16（退款金额条的样板）", actual: "pad 12 20 12 20", fix: "照样板改，或更新样板", status: "open" },
+  ];
+  const pageCheck = recordCheck(app, { spaceId: o.space, runId: r2.id, kind: "page", target: `http://127.0.0.1:5173/pv/pvdemo/orders/10086?__mock=preset:default#scene=default`, scene: "default", spec: "shop-web", probeId: v2Probes.default, outcome: "errors", findings: page, summary: { nodes: 412 }, by: "owner" });
+  const scene = (name: string, title: string, page: { errors: number; warns: number; top: string[] } | null, opened = true, probe: string | null = null, check: string | null = null) => ({
     name, title, path: `/orders/10086?__mock=preset:${name}`, url: null, opened, ...(opened ? {} : { note: "返回 500：场景里缺订单详情接口的变体" }),
-    shot: null, page: page ? { ...page, nodes: 412 } : null,
+    shot: null, page: page ? { ...page, nodes: 412, ...(check ? { check } : {}) } : null, probe,
   });
   const checks = (lintErrors: number, pages: { errors: number; warns: number }, failed: number) => ({
     quick: { command: "pnpm typecheck", ok: true, code: 0, ms: 14_200, tail: "" },
@@ -109,7 +124,11 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
     scenes: { total: 3, opened: 3 - failed, failed, unchecked: 0 },
   });
   const v1Scenes = [scene("default", "默认", { errors: 2, warns: 1, top: ["spacing-scale", "token-color"] }), scene("partial", "部分发货", { errors: 1, warns: 0, top: ["spacing-scale"] }), scene("over-limit", "金额超限", null, false)];
-  const v2Scenes = [scene("default", "默认", { errors: 0, warns: 1, top: ["contrast"] }), scene("partial", "部分发货", { errors: 0, warns: 0, top: [] }), scene("over-limit", "金额超限", { errors: 0, warns: 1, top: ["text-overflow"] })];
+  const v2Scenes = [
+    scene("default", "默认", { errors: 0, warns: 1, top: ["contrast"] }, true, v2Probes.default, pageCheck.id),
+    scene("partial", "部分发货", { errors: 0, warns: 0, top: [] }, true, v2Probes.partial),
+    scene("over-limit", "金额超限", { errors: 0, warns: 1, top: ["text-overflow"] }, true, v2Probes["over-limit"]),
+  ];
   const files = ["src/pages/refund/RefundDialog.vue", "src/pages/refund/RefundAmountBar.vue", "mock/scenes/refund.ts", "src/pages/order/OrderDetail.vue"];
   run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at,stage,stages,promote,promote_run_id)
     values(?,?,?,?,?,?,null,?,?,?,'repo',?,?,'confirmed',2,2,null,?,?,null,?,?,?,'confirmed',?,null,null)`,
@@ -124,14 +143,24 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
   version(1, r1.id, "第一版：订单详情的“退款”按钮打开新弹窗，金额条在表格上方；默认和部分发货两个场景能看，金额超限的 Mock 还缺订单详情接口。", v1Scenes, checks(3, { errors: 3, warns: 1 }, 1), true, ago(60 * 22), false);
   version(2, r2.id, "按批注改：间距换成档位里的 16 / 24，金额条用 refund-highlight 底色；补了金额超限的场景，超限时金额条下方写一行原因、确认按钮不可点。", v2Scenes, checks(0, { errors: 0, warns: 2 }, 0), false, ago(60 * 3), true);
 
-  const comment = (seq: number, ver: number, sceneName: string | null, text: string, who: { user: string | null; name: string }, source: string, status: string, fixedIn: number | null, reply: string | null, at: string, selector: string | null = null) =>
-    run(app.db, `insert into uidesign_comments(id,proto_id,space_id,seq,version,scene,selector,anchor,shot_id,body,images,author_user,author_key,author_name,source,status,batch_run,fixed_in,reply,reply_at,created_at,updated_at)
-      values(?,?,?,?,?,?,?,null,null,?,'[]',?,null,?,?,?,null,?,?,?,?,?)`, `udc_demo_${seq}`, protoId, o.space, seq, ver, sceneName, selector, text, who.user, who.name, source, status, fixedIn, reply, reply ? at : null, at, at);
+  const comment = (seq: number, ver: number, sceneName: string | null, text: string, who: { user: string | null; name: string }, source: string, status: string, fixedIn: number | null, reply: string | null, at: string, selector: string | null = null, patch: unknown = null) =>
+    run(app.db, `insert into uidesign_comments(id,proto_id,space_id,seq,version,scene,selector,anchor,shot_id,body,images,author_user,author_key,author_name,source,status,batch_run,fixed_in,reply,reply_at,patch,created_at,updated_at)
+      values(?,?,?,?,?,?,?,null,null,?,'[]',?,null,?,?,?,null,?,?,?,?,?,?)`, `udc_demo_${seq}`, protoId, o.space, seq, ver, sceneName, selector, text, who.user, who.name, source, status, fixedIn, reply, reply ? at : null, patch ? JSON.stringify(patch) : null, at, at);
   comment(1, 1, "default", "金额条和表格之间的间距太挤了，按规范用 24。", { user: o.designer, name: "小林" }, "preview", "done", 2, "间距改成 24（space 档位）。", ago(60 * 20), ".refund-dialog > .amount-bar");
   comment(2, 1, "partial", "未发货的行灰掉以后，最好在行尾写一句“未发货，不能退”。", { user: "owner", name: "本人" }, "web", "done", 2, "行尾加了灰字说明。", ago(60 * 19));
   comment(3, 1, null, "金额超限的场景打不开，先补上。", { user: null, name: "产品小王" }, "lark", "done", 2, "补了订单详情接口的 Mock 变体。", ago(60 * 18));
   comment(4, 2, "default", "确认按钮的禁用态对比度有点低，看看能不能用规范里的 text-secondary。", { user: o.designer, name: "小林" }, "preview", "open", null, null, ago(60 * 1), ".refund-dialog-foot .acme-btn-primary");
   comment(5, 2, "over-limit", "超限提示的文案改成“最多可退 ¥128.40”，带上具体金额。", { user: null, name: "产品小王" }, "lark", "open", null, null, ago(40));
+  // Style patches tweaked on the preview page: one written back into the source, one that could not be.
+  comment(6, 1, "default", "金额条：左右内边距 20 → 16（space.16），背景色换成 refund-highlight", { user: o.designer, name: "小林" }, "preview", "done", 2,
+    "写回了 src/blocks/RefundAmountBar.vue 的内边距和底色，用的 --space-16 和 --color-refund-highlight。", ago(60 * 19), ".refund-dialog > .amount-bar",
+    { selector: ".refund-dialog > .amount-bar", tag: "div", text: "可退金额 ¥128.40", scope: "one", src: "src/blocks/RefundAmountBar.vue:12",
+      changes: [{ prop: "padding-left", from: "20px", to: "16px", token: "space.16" }, { prop: "padding-right", from: "20px", to: "16px", token: "space.16" }, { prop: "background-color", from: "rgb(255, 243, 224)", to: "#FFF4E5", token: "color.refund-highlight" }] });
+  comment(7, 2, "default", "表格行：行高 44 → 40，商品名字号 15 → 14（font.size.14）。想让表格紧凑一点。", { user: o.designer, name: "小林" }, "preview", "open", null,
+    "表格行高由 @acme/ui 的 Table 的 size 决定，单独改一行要覆盖组件内部样式（规范不允许）；要改得把整张表换成 size=small，留给设计同学定。", ago(50), "tr.acme-table-row",
+    { selector: "tr.acme-table-row", tag: "tr", text: "蓝牙耳机 Pro 2", scope: "all", count: 4,
+      changes: [{ prop: "height", from: "44px", to: "40px", offScale: true }, { prop: "font-size", from: "15px", to: "14px", token: "font.size.14" }],
+      writeback: { state: "cannot", note: "表格行高由组件的 size 决定，单独改一行要覆盖组件内部样式（规范不允许）；要改得把整张表换成 size=small", runId: r2.id, at: ago(45) } });
 
   // Two checks: the source check when a coding task was handed in, and a page check of a scene.
   const src: Finding[] = [
@@ -142,11 +171,139 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
     { id: "src:5", rule: "font-scale", layer: "source", level: "warn", file: "src/pages/order/OrderDetail.vue", line: 410, expected: "12 14 16 20 24", actual: "13px", fix: "换成 12 或 14", status: "ignored", note: "旧页面，下个月整页换掉" },
   ];
   recordCheck(app, { spaceId: o.space, runId: r1.id, workId: r1.id, taskSeq: 2, kind: "source", target: `task:${r1.id}:T2`, spec: "shop-web", outcome: "blocked", findings: src, summary: { files: 3 }, by: "host" });
-  const page: Finding[] = [
-    { id: "page:contrast:n1:color", rule: "contrast", layer: "rule", level: "error", node: ".refund-dialog-foot > button.acme-btn.acme-btn-primary[disabled]", expected: "对比度 ≥ 4.5", actual: "2.9", fix: "禁用态文字用 `text-secondary`", status: "open" },
-    { id: "page:text-overflow:n2:text", rule: "text-overflow", layer: "rule", level: "warn", node: ".acme-table-row:nth-of-type(3) > td.goods-name", expected: "省略号或换行", actual: "被裁掉", fix: "加 `text-overflow: ellipsis` 或允许两行", status: "open" },
-    { id: "page:pattern-consistency:n3:pad", rule: "pattern-consistency", layer: "rule", level: "design", node: ".amount-bar", expected: "pad 12 16 12 16（退款金额条的样板）", actual: "pad 12 20 12 20", fix: "照样板改，或更新样板", status: "open" },
+  const more = seedMore(app, o, protoId);
+  return { protoId, briefId, ...more };
+}
+
+// ---- page trees (made up): what a probe of the refund dialog and of the order filter looks like -----
+
+type NodeSpec = Partial<ProbeNode> & Pick<ProbeNode, "id" | "sel" | "tag" | "box">;
+const node = (n: NodeSpec, children: ProbeNode[] = []): ProbeNode => ({ style: {}, ...n, children });
+const probeOf = (url: string, scene: string, root: ProbeNode): Probe => ({ source: "server", url: `http://127.0.0.1:5173${url}`, viewport: [1440, 900], dpr: 1, scene, at: ago(60 * 3), root });
+
+function refundProbe(url: string, scene: string): Probe {
+  return probeOf(url, scene, node({ id: "r0", sel: "body", tag: "body", box: [0, 0, 1440, 900] }, [
+    node({ id: "r1", sel: ".refund-dialog", tag: "div", box: [440, 120, 560, 520], style: { bg: "#FFFFFF", radius: 8, pad: [24, 24, 24, 24], dir: "column", gap: 16 } }, [
+      node({ id: "r2", sel: ".refund-dialog > .amount-bar", tag: "div", text: "可退金额 ¥128.40", comp: { name: "退款金额条", custom: true }, box: [0, 0, 512, 56], style: { bg: "#FFF4E5", radius: 8, pad: [12, 16, 12, 16] }, src: "src/blocks/RefundAmountBar.vue:12" }),
+      node({ id: "r3", sel: "table.acme-table", tag: "table", comp: { name: "Table" }, box: [0, 72, 512, 220] }),
+      node({ id: "r4", sel: ".refund-dialog-foot", tag: "div", box: [0, 440, 512, 56], style: { dir: "row", gap: 12, justify: "flex-end" } }, [
+        node({ id: "r5", sel: ".refund-dialog-foot > button.acme-btn", tag: "button", text: "取消", comp: { name: "Button", variants: { type: "default" } }, box: [300, 12, 88, 32] }),
+        node({ id: "r6", sel: ".refund-dialog-foot > button.acme-btn.acme-btn-primary", tag: "button", text: "确认退款", comp: { name: "Button", variants: { type: "primary" } }, box: [400, 12, 112, 32] }),
+      ]),
+    ]),
+  ]));
+}
+
+/** The order filter as confirmed (the prototype) and as it came out in production code (a few differences in every layer). */
+function filterProbe(url: string, scene: string, production: boolean): Probe {
+  const p = production;
+  return probeOf(url, scene, node({ id: p ? "a0" : "f0", sel: "body", tag: "body", box: [0, 0, 1440, 900] }, [
+    node({ id: p ? "a1" : "f1", sel: p ? ".order-filter-v2" : ".order-filter", tag: "form", box: [24, 88, 1392, 64], style: { dir: "row", gap: p ? 8 : 12, align: p ? "flex-start" : "center", pad: [12, 16, 12, 16] }, ...(p ? { src: "src/pages/order/OrderFilter.vue:31" } : {}) }, [
+      node({ id: p ? "a2" : "f2", sel: ".order-filter input.acme-input", tag: "input", comp: { name: "Input" }, box: [16, 12, p ? 320 : 360, 40] }),
+      node({ id: p ? "a3" : "f3", sel: ".order-filter .acme-select", tag: "div", comp: { name: "Select" }, box: [388, 12, 200, 40] }),
+      node({ id: p ? "a4" : "f4", sel: ".order-filter button.acme-btn-primary", tag: "button", text: "查询", comp: { name: "Button", variants: { type: p ? "default" : "primary" } }, box: [600, 12, 72, 40], style: { color: p ? "#2B6DE0" : "#1A5FD6", fontSize: p ? 13 : 14 }, ...(p ? { src: "src/pages/order/OrderFilter.vue:48" } : {}) }),
+      ...(p ? [node({ id: "a20", sel: ".order-filter .picked-count", tag: "span", text: "已选 3 项", box: [690, 22, 64, 20], src: "src/pages/order/OrderFilter.vue:55" })]
+        : [node({ id: "f12", sel: ".order-filter button.reset", tag: "button", text: "重置", comp: { name: "Button", variants: { type: "link" } }, box: [684, 12, 56, 40] })]),
+    ]),
+  ]));
+}
+
+/**
+ * What the newer pages show: more briefs and prototypes for the data page, a prototype already turned
+ * into production code with its comparisons (node pairs, findings in every layer), and a style-only
+ * delegation started from a check.
+ */
+function seedMore(app: App, o: { space: string; itemId?: string; designer: string; asker: string }, mainProto: string) {
+  // Briefs of each judgment: covered (one the designer overturned), uncovered.
+  const brief = (id: string, title: string, covered: "yes" | "choice" | "no", status: string, overturned: boolean, leadMin: number, atMin: number) =>
+    run(app.db, `insert into uidesign_briefs(id,space_id,run_id,conversation_id,chat_id,asked_by,item_id,designer,requester,title,covered,pattern,decide,body,status,ask_id,overturned,decision,asked_at,lead_ms,created_at,updated_at,decided_at)
+      values(?,?,null,null,null,?,null,?,?,?,?,null,null,?,?,null,?,null,?,?,?,?,null)`,
+      id, o.space, o.asker, o.designer, "owner", title, covered, JSON.stringify({ background: title, flow: "", states: [], options: [] }), status, overturned ? 1 : 0, ago(atMin + leadMin), leadMin * 60_000, ago(atMin), ago(atMin));
+  brief("udb_demo_coupon", "优惠券列表的空状态怎么画", "yes", "answered", false, 3, 60 * 50);
+  brief("udb_demo_badge", "退款中的订单用什么颜色的标签", "yes", "overturned", true, 6, 60 * 30);
+  brief("udb_demo_export", "导出账单的进度放在哪", "no", "waiting", false, 25, 60 * 8);
+
+  // A prototype already turned into production code: its promotion delegation and the comparisons after it.
+  const protoId = "udp_demo_filter";
+  const promote = createRun(app, { kind: "code", spaceId: o.space, title: "原型转正：订单列表的筛选栏", input: { task: "按交付包把订单列表的筛选栏迁成正式代码", repos: [o.space] } });
+  run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(60 * 5), promote.id);
+  setRunOutput(app, promote.id, { worktrees: [{ space: o.space, branch: "feat/order-filter" }] });
+  const pr = createRun(app, { kind: "agent", spaceId: o.space, title: "原型：订单列表的筛选栏", input: { uidesignProto: protoId } });
+  run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(60 * 30), pr.id);
+  const confirmedProbes = { default: saveProbe(app, pr.id, filterProbe("/pv/pvdemo2/orders?__mock=preset:default", "default", false), o.space), empty: saveProbe(app, pr.id, filterProbe("/pv/pvdemo2/orders?__mock=preset:empty", "empty", false), o.space) };
+  const fscene = (name: string, title: string, probe: string | null) => ({ name, title, path: `/orders?__mock=preset:${name}`, url: null, opened: true, shot: null, page: { errors: 0, warns: 0, nodes: 96, top: [] }, probe });
+  const fchecks = { quick: { command: "pnpm typecheck", ok: true, code: 0, ms: 9_800, tail: "" }, lint: { errors: 0, warns: 0, files: 2, text: "" }, pages: { captured: 2, errors: 0, warns: 0 }, scenes: { total: 2, opened: 2, failed: 0, unchecked: 0 } };
+  run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at,stage,stages,promote,promote_run_id)
+    values(?,?,?,?,?,?,null,null,null,?,'repo',?,?,'confirmed',3,3,null,null,?,null,null,?,?,'migrated',?,?,?)`,
+    protoId, o.space, o.space, "订单列表的筛选栏", "订单列表顶部加筛选栏：关键词、订单状态、查询和重置；没有结果时显示空状态。", "owner", o.designer, `proto/${protoId}`, "a1b2c3d4e5", pr.id,
+    ago(60 * 72), ago(60 * 4),
+    JSON.stringify([
+      { stage: "confirmed", by: o.designer, via: "person", at: ago(60 * 40), version: 3, commit: "77aa66bb55cc" },
+      { stage: "migrated", by: "host", via: "host", at: ago(60 * 5), runId: promote.id },
+    ]),
+    JSON.stringify({ runId: promote.id, by: "owner", at: ago(60 * 20), version: 3, branch: "feat/order-filter" }), promote.id);
+  for (const seq of [1, 2, 3]) {
+    const scenes = seq === 3 ? [fscene("default", "默认", confirmedProbes.default), fscene("empty", "没有结果", confirmedProbes.empty)] : [fscene("default", "默认", null), fscene("empty", "没有结果", null)];
+    run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,run_id,note,scenes,checks,files,failing,ask_ids,confirmed_by,confirmed_at,created_at,updated_at)
+      values(?,?,?,?,?,?,?,?,?,0,'[]',?,?,?,?)`, `udv_demo_f${seq}`, protoId, seq, `${seq}7aa66bb55cc`, pr.id, `第 ${seq} 版：筛选栏${seq === 3 ? "，按批注把查询按钮换成主按钮、加了重置" : ""}。`,
+    JSON.stringify(scenes), JSON.stringify(fchecks), JSON.stringify(["src/pages/order/OrderFilter.vue", "mock/scenes/orders.ts"]), seq === 3 ? o.designer : null, seq === 3 ? ago(60 * 40) : null, ago(60 * (70 - seq * 10)), ago(60 * (70 - seq * 10)));
+  }
+
+  // The comparisons after it became production code: the default scene with pairs and findings in every layer, the empty one clean.
+  const actual = filterProbe("/pv/pvdemo3/orders?__mock=preset:default", "default", true);
+  const actualId = saveProbe(app, promote.id, actual, o.space);
+  const where = pageKey(actual);
+  savePairs(app, { spaceId: o.space, baseline: `proto:${protoId}:default`, page: where.page, root: where.root, pairs: [{ expected: ".order-filter", actual: ".order-filter-v2" }], by: o.designer });
+  const cmp = (rule: string, e: string, a: string, f: Omit<Finding, "id" | "rule" | "layer" | "status">): Finding => ({ id: `cmp:${rule}:${e}:${a}`, rule, layer: rule.split(".")[1] as Finding["layer"], status: "open", ...f });
+  const findings: Finding[] = [
+    cmp("compare.component.missing", "f12", "", { level: "error", expected: "重置", actual: "基准里有、页面里没找到" }),
+    cmp("compare.component.variant", "f4", "a4", { level: "error", node: ".order-filter button.acme-btn-primary", file: "src/pages/order/OrderFilter.vue", line: 48, expected: "Button type=primary", actual: "Button type=default", fix: "查询按钮用主按钮（type=primary）" }),
+    cmp("compare.style.color", "f4", "a4", { level: "error", node: ".order-filter button.acme-btn-primary", file: "src/pages/order/OrderFilter.vue", line: 48, expected: "#1A5FD6（primary）", actual: "#2B6DE0", delta: 9, fix: "用 `primary`" }),
+    cmp("compare.style.fontSize", "f4", "a4", { level: "warn", node: ".order-filter button.acme-btn-primary", file: "src/pages/order/OrderFilter.vue", line: 48, expected: "14", actual: "13", delta: 1 }),
+    cmp("compare.relation.gap", "f1", "a1", { level: "error", node: ".order-filter-v2", file: "src/pages/order/OrderFilter.vue", line: 31, expected: "12", actual: "8", delta: 4, fix: "间距用 `space.12`" }),
+    cmp("compare.relation.align", "f1", "a1", { level: "warn", node: ".order-filter-v2", file: "src/pages/order/OrderFilter.vue", line: 31, expected: "center", actual: "flex-start" }),
+    cmp("compare.size.width", "f2", "a2", { level: "warn", node: ".order-filter input.acme-input", expected: "360（固定）", actual: "320（固定）", delta: 40 }),
+    cmp("compare.component.extra", "", "a20", { level: "design", node: ".order-filter .picked-count", file: "src/pages/order/OrderFilter.vue", line: 55, expected: "基准里没有", actual: "已选 3 项" }),
   ];
-  recordCheck(app, { spaceId: o.space, runId: r2.id, kind: "page", target: `http://127.0.0.1:5173/pv/pvdemo/orders/10086?__mock=preset:default#scene=default`, scene: "default", spec: "shop-web", outcome: "errors", findings: page, summary: { nodes: 412 }, by: "owner" });
-  return { protoId, briefId };
+  const compareCheck = recordCheck(app, {
+    spaceId: o.space, runId: promote.id, workId: promote.id, kind: "compare", target: `proto:${protoId}#scene=default@code`, scene: "default", spec: "shop-web",
+    probeId: actualId, baseline: `proto:${protoId}:3:default`, baselineProbeId: confirmedProbes.default, findings, outcome: "errors",
+    summary: { nodes: 6, note: "对照：4 个错误、3 个提醒、1 处规范要改；用了存下的 1 对对应关系" }, by: "host",
+  });
+  const emptyActual = saveProbe(app, promote.id, filterProbe("/pv/pvdemo3/orders?__mock=preset:empty", "empty", false), o.space);
+  recordCheck(app, {
+    spaceId: o.space, runId: promote.id, workId: promote.id, kind: "compare", target: `proto:${protoId}#scene=empty@code`, scene: "empty", spec: "shop-web",
+    probeId: emptyActual, baseline: `proto:${protoId}:3:empty`, baselineProbeId: confirmedProbes.empty, findings: [], outcome: "clean", summary: { nodes: 6, note: "按两边相同的选择器自动配了 5 对节点" }, by: "host",
+  });
+  // A source check of the promotion's task that was let through after being held up three times.
+  recordCheck(app, { spaceId: o.space, runId: promote.id, workId: promote.id, taskSeq: 1, kind: "source", target: `task:${promote.id}:T1`, spec: "shop-web", outcome: "released",
+    findings: [{ id: "src:9", rule: "spacing-scale", layer: "source", level: "error", file: "src/pages/order/OrderFilter.vue", line: 31, expected: "0 4 8 12 16 24 32 48 中的一档", actual: "10px", fix: "换成 8 或 12", status: "open" }], summary: { files: 1 }, by: "host" });
+
+  // Two standalone pages: one still on its first version, one confirmed.
+  const pageProto = (id: string, title: string, status: string, version: number, confirmed: number | null, startedMin: number, confirmedMin: number | null) =>
+    run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at,stage,stages,promote,promote_run_id)
+      values(?,?,?,?,?,?,null,null,null,?,'page',?,null,?,?,?,null,null,null,null,null,?,?,?,?,null,null)`,
+      id, o.space, o.space, title, title, "owner", o.designer, `proto/${id}`, status, version, confirmed, ago(startedMin), ago(confirmedMin ?? startedMin),
+      confirmed ? "confirmed" : null, confirmed ? JSON.stringify([{ stage: "confirmed", by: o.designer, via: "person", at: ago(confirmedMin!), version: confirmed }]) : null);
+  pageProto("udp_demo_coupon", "优惠券领取页", "drafting", 1, null, 60 * 6, null);
+  pageProto("udp_demo_progress", "售后进度页", "confirmed", 2, 2, 60 * 52, 60 * 45);
+
+  // A style-only delegation started from the refund check: on a new fix/ branch, done, its findings checked again.
+  const fixed = [
+    ...all<{ id: string }>(app.db, "select id from uidesign_findings where space_id = ? and file = ? and line = ?", o.space, "src/pages/refund/RefundDialog.vue", 142),
+    ...all<{ id: string }>(app.db, "select id from uidesign_findings where space_id = ? and file = ? and line = ?", o.space, "src/pages/refund/RefundAmountBar.vue", 31),
+  ].map((r) => r.id);
+  const fix = createRun(app, {
+    kind: "code", spaceId: o.space, title: "只改样式：退款弹窗的间距和金额条底色",
+    input: {
+      task: "只改样式：把退款弹窗里不在档位的间距和金额条的颜色换成规范的 token。", repos: [o.space], fromBranches: { [o.space]: "fix/refund-dialog-k7m2q9" },
+      taskMode: false, preCheck: false, design: "never",
+      uidesignFix: { repo: o.space, from: "feat/refund-dialog", branch: "fix/refund-dialog-k7m2q9", paths: ["src/pages/**", "src/blocks/**", "src/styles/**"], findings: fixed, by: "owner" },
+    },
+  });
+  run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(30), fix.id);
+  setRunOutput(app, fix.id, { worktrees: [{ space: o.space, branch: "fix/refund-dialog-k7m2q9" }], fixStrikes: 0, fixSettled: ago(30), fixRecheck: { fixed, still: [], unchecked: [] } });
+  for (const id of fixed) run(app.db, "update uidesign_findings set status = 'fixed', note = ?, status_by = 'host', status_at = ?, updated_at = ? where id = ?", `只改样式的交办 ${fix.id} 改完后重查，没再出现`, ago(30), ago(30), id);
+  void mainProto;
+  return { migratedProtoId: protoId, compareCheckId: compareCheck.id, fixRunId: fix.id };
 }
