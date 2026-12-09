@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { z } from "zod";
 import { browserSitesSchema } from "../mocks/site-settings.ts";
 import { checkRepoProto } from "../uidesign/repo-proto.ts";
 import type { App } from "./app.ts";
@@ -112,6 +113,12 @@ export function siteRepository(app: App, space: Space, repoId?: string | null) {
   return repo.id;
 }
 
+export const previewMockSettingsSchema = z.strictObject({
+  set: z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/, "请输入 Mock 集 id"),
+  param: z.string().trim().min(1).max(80).regex(/^[\w.~\-]+$/, "请输入 URL 查询参数名")
+    .refine(param => param !== "t" && param !== "k", "t 和 k 是预览链接保留参数").optional(),
+});
+
 export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "name" | "description" | "settings" | "rootPath">>) {
   const s = getSpace(app, id);
   if (patch.settings && "sites" in patch.settings && JSON.stringify(patch.settings.sites) !== JSON.stringify(s.settings.sites)) {
@@ -131,6 +138,16 @@ export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "na
       throw new HttpError(400, `原型约定有误：${(e as Error).message}`);
     }
     patch = { ...patch, settings: { ...patch.settings, uidesign: { ...(patch.settings!.uidesign as object), repoProto: clean } } };
+  }
+  const previewMock = (v: unknown) => (v as { previewMock?: unknown } | undefined)?.previewMock;
+  const nextMock = previewMock(patch.settings?.uidesign);
+  if (nextMock != null && JSON.stringify(nextMock) !== JSON.stringify(previewMock(s.settings.uidesign))) {
+    const parsed = previewMockSettingsSchema.safeParse(nextMock);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      throw new HttpError(400, `预览 Mock 设置有误：uidesign.previewMock${issue.path.length ? "." + issue.path.join(".") : ""}：${issue.message}`);
+    }
+    patch = { ...patch, settings: { ...patch.settings, uidesign: { ...(patch.settings!.uidesign as object), previewMock: parsed.data } } };
   }
   run(
     app.db,

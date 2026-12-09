@@ -1,4 +1,7 @@
 import type { MockContent, MockInterface, MockJson, MockVariant } from "./mock-set.ts";
+import { atPath, isObject, readBody } from "../../../src/mocks/match.ts";
+
+export { matchMockInterface } from "../../../src/mocks/match.ts";
 
 type Bindings = Record<string, string>;
 
@@ -22,7 +25,6 @@ export interface CompiledInterface {
 }
 
 type Flow = MockContent["flows"][number];
-type MockRequest = { url: string; method: string; body?: string };
 
 export function emptySetSelection(): SetSelection {
   return { dimensions: {}, switches: {}, flows: {}, overrides: {}, remembered: {} };
@@ -31,10 +33,6 @@ export function emptySetSelection(): SetSelection {
 function currentState(flow: Flow, selection: SetSelection) {
   const selected = selection.flows[flow.id];
   return flow.states.find(state => state.id === selected) ?? flow.states.find(state => state.id === flow.initial)!;
-}
-
-function isObject(value: MockJson | undefined): value is { [key: string]: MockJson } {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /** 整个字符串只有一个占位符时保留 JSON 类型，嵌入文本时转成字符串。 */
@@ -97,65 +95,6 @@ export function compileMockSets(sets: { id: string; content: MockContent }[], se
     }
   }
   return entries;
-}
-
-/** 读宿主 schema 支持的 $.field[0] 路径；缺字段与显式 null 分开。 */
-function atPath(value: MockJson | undefined, path: string): MockJson | undefined {
-  for (const [, field, index] of path.matchAll(/\.([\w-]+)|\[(\d+)\]/g)) {
-    if (index !== undefined) {
-      if (!Array.isArray(value)) return undefined;
-      value = value[Number(index)];
-    } else {
-      if (!isObject(value) || !Object.hasOwn(value, field)) return undefined;
-      value = value[field];
-    }
-  }
-  return value;
-}
-
-function readBody(body?: string): MockJson | undefined {
-  if (!body) return undefined;
-  try { return JSON.parse(body); } catch { return undefined; }
-}
-
-/** JSON 对象的键顺序与空白由发送方决定，不影响字段相等。 */
-function jsonEquals(value: MockJson | undefined, expected: MockJson): boolean {
-  if (value === expected) return true;
-  if (Array.isArray(expected)) return Array.isArray(value) && value.length === expected.length &&
-    expected.every((item, index) => jsonEquals(value[index], item));
-  if (!isObject(value) || !isObject(expected)) return false;
-  return Object.keys(expected).length === Object.keys(value).length &&
-    Object.entries(expected).every(([key, item]) => Object.hasOwn(value, key) && jsonEquals(value[key], item));
-}
-
-/** :id 只匹配一个非空路径段；其余字符按字面量匹配。 */
-function matchesPath(pattern: string, path: string[]) {
-  const parts = pattern.split("/");
-  return parts.length === path.length && parts.every((part, i) =>
-    /^:[\w-]+$/.test(part) ? path[i].length > 0 : part === path[i]);
-}
-
-export function matchMockInterface(entries: CompiledInterface[], request: MockRequest): CompiledInterface | undefined {
-  const url = URL.parse(request.url);
-  if (!url) return undefined;
-  const path = url.pathname.split("/");
-  const method = request.method.toUpperCase();
-  let body: MockJson | undefined;
-  let read = false;
-  return entries.find(({ match }) => {
-    if (match.method !== method || (match.host && match.host.toLowerCase() !== url.hostname) || !matchesPath(match.path, path)) return false;
-    if (!Object.entries(match.query ?? {}).every(([key, value]) => url.searchParams.getAll(key).includes(value))) return false;
-    if (!match.operationName && !match.body?.length) return true;
-    if (!read) {
-      body = readBody(request.body);
-      read = true;
-    }
-    if (match.operationName) {
-      const operation = method === "GET" ? url.searchParams.get("operationName") : isObject(body) && body.operationName;
-      if (operation !== match.operationName) return false;
-    }
-    return !match.body || match.body.every(rule => jsonEquals(atPath(body, rule.jsonPath), rule.equals));
-  });
 }
 
 /** JSON Merge Patch（RFC 7396）：对象递归、null 成员删除、数组和标量整值替换。 */
