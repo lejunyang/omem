@@ -13,7 +13,7 @@ import { run } from "../src/core/db.ts";
 import { isRetryableAgentError, runRole } from "../src/agents/runner.ts";
 import { allProfiles } from "../src/core/config.ts";
 import type { AgentEvent } from "../src/agents/types.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome } from "./helpers.ts";
 
 describe("usage quota", () => {
   it("reads when the quota resets from the provider's message", () => {
@@ -97,7 +97,7 @@ describe("usage quota", () => {
     const home = mkdtempSync(join(tmpdir(), "omem-quota-"));
     const agent = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", ...env } });
     writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "spent", fallback: [{ profile: "spare" }], profiles: [agent("spent", { FAKE_QUOTA: quotaSignal }), agent("spare", {})] } }));
-    const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
       const turn = async (text: string) => {
         const { runId } = await receive(app, { channel: "web", chatId: "quota", text, mergeMs: 0 });
@@ -127,7 +127,7 @@ describe("usage quota", () => {
     writeFileSync(join(home, "config.json"), JSON.stringify({ agents: {
       default: "primary", profiles: [primary, agent("spare")], routing: { automatic: false }, capacity: { quotaAvoidAbove: 95 },
     } }));
-    const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
       const turn = async (text: string) => {
         const { runId, thread } = await receive(app, { channel: "web", chatId: "quota-continue", text, mergeMs: 0 });

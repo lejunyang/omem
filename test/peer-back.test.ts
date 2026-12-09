@@ -9,6 +9,7 @@ import { addPeer, findPeer, invite, peerJson } from "../src/core/peers.ts";
 import { backState, openBack, setServeBack } from "../src/core/peer-back.ts";
 import { userForToken } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 const servers: { close(): Promise<unknown> }[] = [];
 afterAll(async () => {
@@ -18,7 +19,7 @@ afterAll(async () => {
 async function node(id: string, config: object = {}) {
   const home = mkdtempSync(join(tmpdir(), `omem-peerback-${id}-`));
   writeFileSync(join(home, "config.json"), JSON.stringify(config));
-  const b = await boot(home, { port: 0, quiet: true, background: false });
+  const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   b.app.config.node = { id };
   b.app.config.token = `owner-${id}`;
   servers.push(b.server);

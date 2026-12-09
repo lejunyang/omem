@@ -7,6 +7,7 @@ import { one } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { startDemo } from "../src/remote/demos.ts";
 import { imageExt } from "../src/sources/clips.ts";
 
@@ -20,7 +21,7 @@ describe("clips", async () => {
   writeFileSync(join(home, "config.json"), JSON.stringify({ auth: { enabled: true },
     agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath,
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_PROMPT_LOG: prompts } }] } }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const base = app.baseUrl!;
   createSpace(app, { id: "proj-a", name: "项目 A" });

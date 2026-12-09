@@ -1,4 +1,3 @@
-import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { receive, registerThreadSender, flushRecoveredReplies, deliverToThread } from "../src/agents/inbox.ts";
@@ -8,14 +7,14 @@ import { createThread, threadMessages } from "../src/agents/threads.ts";
 import { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { boot } from "../src/main.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, writeHomeConfig } from "./helpers.ts";
 
 it("resumes channel turns without a live adapter waiter and retries their saved reply after reconnecting", async () => {
   const previous = testApp();
-  writeFileSync(resolve(previous.home, "config.json"), JSON.stringify({
+  writeHomeConfig(previous.home, {
     agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } }] },
     sessions: { mergeMs: 0 },
-  }));
+  });
   const pending = await receive(previous, { channel: "recovery-test", chatId: "room", text: "请核对项目 A", mergeMs: 0 });
   run(previous.db, "update runs set status = 'running' where id = ?", pending.runId);
   const web = await receive(previous, { channel: "web", chatId: "web-room", text: "网页提问", mergeMs: 0 });

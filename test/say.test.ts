@@ -14,7 +14,7 @@ import { setLarkBotClient } from "../src/channels/lark-send.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { boot } from "../src/main.ts";
 import { upsertSource } from "../src/sources/store.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome } from "./helpers.ts";
 
 const stamp = (at: number) => new Date(at).toISOString();
 const REMINDER = "【宿主提醒，不是本人说的】";
@@ -136,7 +136,7 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_THREAD_GATE: gate, FAKE_STEER: "1" } }] },
     sessions: { mergeMs: 0 },
   }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   try {
     app.config.webUrl = "https://omem.example.test/";
     const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "work/refund-guide", title: "退款说明", text: "申请后需确认" });
@@ -226,7 +226,7 @@ it("a turn started from a card option speaks inside the conversation's topic, no
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } }] },
     sessions: { mergeMs: 0 },
   }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   try {
     const replies: { path: { message_id: string }; data: { content: string; reply_in_thread: boolean } }[] = [];
     const patches: { path: { message_id: string }; data: { content: string } }[] = [];
@@ -267,7 +267,7 @@ it.each([["answers a Feishu message on the card the turn spoke on: one message f
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_THREAD_SAY: text, FAKE_FRONT_GATE: home } }] },
     sessions: { mergeMs: 0, contentWaitMs: 0 },
   }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   const info = vi.spyOn(console, "info").mockImplementation(() => {});
   const replies: { to: string; content: string }[] = [];
   const patches: { id: string; content: string }[] = [];

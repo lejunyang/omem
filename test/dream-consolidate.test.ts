@@ -16,7 +16,7 @@ import { skillCandidates } from "../src/agents/replay-skills.ts";
 import { recentChanges } from "../src/agents/behavior-changes.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { boot } from "../src/main.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome } from "./helpers.ts";
 
 // The feature tests do not create commits, even in their disposable libraries.
 vi.mock("../src/core/git.ts", async (original) => ({
@@ -219,7 +219,7 @@ describe("做梦把过大的专属经验目录交给 Agent", () => {
       agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "dream" } }] },
       sessions: { background: { enabled: false } },
     }));
-    const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     apps.push(app); servers.push(server);
     saveAgentSpec(app, { name: "investigator", description: "调查项目 A", prompt: "按材料调查" }, "user");
     seed(app, 30);

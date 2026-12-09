@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome } from "./helpers.ts";
 import { failWrites } from "./db-backends.ts";
 import { all, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
@@ -123,7 +123,7 @@ describe("recall search accounting", () => {
   it("counts recall-only answers in found, opened, cited and lifetime first hits through fake ACP/MCP", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-recall-log-"));
     writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "search-log", FAKE_SEARCH_STEPS: JSON.stringify([{ name: "recall", arguments: { query: "报销制度" } }]) } }] }, sessions: { mergeMs: 0 } }));
-    const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
       const m = memory(app, "报销制度要留凭据");
       run(app.db, "update memories set created_at = '2026-10-01T00:00:00.000Z' where id = ?", m.id);

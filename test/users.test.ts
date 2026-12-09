@@ -11,6 +11,7 @@ import { accessibleSpaces, addMember, createApiToken, createUser, linkIdentity, 
 import { listItems } from "../src/items/store.ts";
 import { importText } from "../src/sources/import.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 describe("users: identities, spaces, per-user turns and API", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-users-"));
@@ -22,7 +23,7 @@ describe("users: identities, spaces, per-user turns and API", async () => {
       sessions: { mergeMs: 0 },
     }),
   );
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => {
     releaseAll();
     server.close();

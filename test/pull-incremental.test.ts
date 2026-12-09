@@ -11,11 +11,14 @@ import { createSpace } from "../src/core/spaces.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { boot } from "../src/main.ts";
+import { readyHome, sqliteOnly } from "./helpers.ts";
 import { remember } from "../src/memory/store.ts";
 import { importText } from "../src/sources/import.ts";
 import { getSource, upsertSource } from "../src/sources/store.ts";
 import { moveSource } from "../src/sources/archive.ts";
 import { mergeSources } from "../src/sources/duplicates.ts";
+
+const pullIt = it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"));
 
 /**
  * A pull's snapshot (core/pull-snapshot.ts): built table by table without the derived tables, and,
@@ -26,8 +29,8 @@ describe("the snapshot a pull takes", async () => {
   const homeB = mkdtempSync(join(tmpdir(), "omem-snap-laptop-"));
   writeFileSync(join(homeA, "config.json"), JSON.stringify({ node: { id: "server" } }));
   writeFileSync(join(homeB, "config.json"), JSON.stringify({ node: { id: "laptop" } }));
-  const a = await boot(homeA, { port: 0, quiet: true, background: false });
-  const b = await boot(homeB, { port: 0, quiet: true, background: false });
+  const a = await boot(readyHome(homeA), { port: 0, quiet: true, background: false });
+  const b = await boot(readyHome(homeB), { port: 0, quiet: true, background: false });
   afterAll(async () => {
     await b.server.close();
     await a.server.close();
@@ -51,7 +54,7 @@ describe("the snapshot a pull takes", async () => {
   let takenAt = "";
   let again = "";
 
-  it("is built without the search chunks and code outline, and is otherwise the whole library", async () => {
+  pullIt("is built without the search chunks and code outline, and is otherwise the whole library", async () => {
     expect(one<{ n: number }>(A.db, "select count(*) n from chunks")!.n).toBeGreaterThan(0);
     const fetched = await fetchPeer(B, "server", { selection: { parts: [], strip: true } });
     try {
@@ -81,7 +84,7 @@ describe("the snapshot a pull takes", async () => {
     expect(one<{ n: number }>(B.db, "select count(*) n from chunks where source_id = ?", rules.id)!.n).toBeGreaterThan(0);
   }, 60_000);
 
-  it("from then on carries only what changed, and still maps the ids of what it left out", async () => {
+  pullIt("from then on carries only what changed, and still maps the ids of what it left out", async () => {
     await new Promise((r) => setTimeout(r, 20));
     // On the server since the first pull: one document changed, one new, an item citing an unchanged one.
     upsertSource(A, { spaceId: "handbook", kind: "doc", uri: one<{ uri: string }>(A.db, "select uri from sources where id = ?", rules.id)!.uri, title: "报销制度", text: "# 报销制度\n\n差旅报销在出差结束后 45 天内提交。" });
@@ -106,7 +109,7 @@ describe("the snapshot a pull takes", async () => {
     expect(JSON.parse(one<{ source_refs: string }>(B.db, "select source_refs from items where id = ?", item.id)!.source_refs)).toEqual([`src:${mine.id}#L3`]);
   }, 60_000);
 
-  it("rewrites what refers to sources in a table of thousands of rows, read a few thousand at a time", async () => {
+  pullIt("rewrites what refers to sources in a table of thousands of rows, read a few thousand at a time", async () => {
     // Two weeks of run events did not fit in memory in one piece: the merge reads them in pages.
     const patrol = createRun(A, { kind: "heartbeat", title: "巡检" });
     const add = A.db.prepare("insert into run_events(run_id,seq,at,type,data) values(?,?,?,?,?)");
@@ -125,7 +128,7 @@ describe("the snapshot a pull takes", async () => {
     expect(got.filter((e) => JSON.parse(e.data).ref !== `src:${mine.id}#L3`)).toEqual([]);
   }, 120_000);
 
-  it("follows a source the other side has moved to another space, unless it was moved here later", async () => {
+  pullIt("follows a source the other side has moved to another space, unless it was moved here later", async () => {
     await new Promise((r) => setTimeout(r, 20));
     createSpace(A, { id: "finance", name: "财务" });
     // Moving changes neither the text nor the time of a document: the next snapshot leaves all three out.
@@ -158,7 +161,7 @@ describe("the snapshot a pull takes", async () => {
     expect([place(rules.id), place(mine.id), place(meals)]).toEqual(["finance", "finance", "personal"]);
   }, 60_000);
 
-  it("follows a copy the other side has merged into another source: what hung on it is not taken twice", async () => {
+  pullIt("follows a copy the other side has merged into another source: what hung on it is not taken twice", async () => {
     await new Promise((r) => setTimeout(r, 20));
     // A second copy of the rules, read by a digest job; the laptop has both after a pull.
     const copy = importText(A, "finance", { title: "报销制度（旧链接）", text: "# 报销制度\n\n差旅报销在出差结束后 45 天内提交。", kind: "doc" });
@@ -188,7 +191,7 @@ describe("the snapshot a pull takes", async () => {
     expect(one<{ deleted_at: string | null }>(B.db, "select deleted_at from sources where id = ?", copy.id)!.deleted_at).toBeTruthy();
   }, 60_000);
 
-  it("looks a row's sync key up by its index, not by reading the whole table for every row", async () => {
+  pullIt("looks a row's sync key up by its index, not by reading the whole table for every row", async () => {
     const { knownBySyncKey } = await import("../src/core/pull.ts");
     // The tables whose rows carry a sync key and are large on a real library.
     for (const table of ["lark_messages", "source_routes", "memory_recalls"]) {
@@ -198,7 +201,7 @@ describe("the snapshot a pull takes", async () => {
     }
   });
 
-  it("keeps apart a source the other side moved away and a new one that came to the place it left", async () => {
+  pullIt("keeps apart a source the other side moved away and a new one that came to the place it left", async () => {
     const duty = importText(A, "handbook", { title: "值班表", text: "# 值班表\n\n周一小王，周二小林。", kind: "doc" });
     const first = await fetchPeer(B, "server", { selection: { parts: [], strip: true } });
     let taken = "";
@@ -228,7 +231,7 @@ describe("the snapshot a pull takes", async () => {
     expect(all<{ source_id: string }>(B.db, "select source_id from source_routes where source_id in (?, 's0newdutyroster000001') order by source_id", duty.id).map((r) => r.source_id).sort()).toEqual([duty.id, "s0newdutyroster000001"].sort());
   }, 60_000);
 
-  it("does not take a copy the other side merged away and purged for the one captured again at its address", async () => {
+  pullIt("does not take a copy the other side merged away and purged for the one captured again at its address", async () => {
     const kept = importText(A, "handbook", { title: "门禁说明", text: "# 门禁说明\n\n工牌刷卡进门。", kind: "doc" });
     const stray = importText(A, "handbook", { title: "门禁说明（旧链接）", text: "# 门禁说明\n\n工牌刷卡进门，访客登记。", kind: "doc" });
     const first = await fetchPeer(B, "server", { selection: { parts: [], strip: true } });

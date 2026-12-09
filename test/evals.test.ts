@@ -22,7 +22,7 @@ import { remember } from "../src/memory/store.ts";
 import { startServer } from "../src/server/http.ts";
 import { deleteSource, upsertSource } from "../src/sources/store.ts";
 import { deletePage, writePage } from "../src/wiki/store.ts";
-import { testApp as makeTestApp } from "./helpers.ts";
+import { readyHome, testApp as makeTestApp } from "./helpers.ts";
 
 // File writes without creating library Git history.
 vi.mock("../src/core/git.ts", async (original) => ({ ...await original<typeof import("../src/core/git.ts")>(), ensureLibraryRepo: () => {}, commitLibrary: () => null }));
@@ -594,7 +594,7 @@ describe.skipIf(win)("end to end: collect a question, re-run it under several co
   );
   const { boot } = await import("../src/main.ts");
   const { ask } = await import("../src/agents/jobs.ts");
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   cleanupApps.push(app);
   afterAll(async () => { await server.close(); });
   const api = async <T>(method: string, path: string, body?: unknown) => {

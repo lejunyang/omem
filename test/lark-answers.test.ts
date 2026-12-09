@@ -12,6 +12,7 @@ import { setupLarkBot } from "../src/channels/lark-bot.ts";
 import { setCotSdk } from "../src/channels/lark-cot.ts";
 import { setLarkBotClient } from "../src/channels/lark-send.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
 
@@ -60,7 +61,7 @@ describe("answers in groups and where thinking bubbles go", async () => {
       sessions: { mergeMs: 0, contentWaitMs: 0 },
     }),
   );
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   vi.spyOn(console, "info").mockImplementation(() => {});
   const replies: Reply[] = [];
   // The bubble API: records what each bubble was created with; message lookups say which ids sit in a topic.
