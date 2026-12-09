@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 265,
+  "sqliteVersion": 266,
   "objects": [
     {
       "name": "chunks_fts",
@@ -833,7 +833,7 @@
       "references": [
         {
           "file": "src/sources/attention.ts",
-          "line": 309,
+          "line": 335,
           "static": true
         }
       ]
@@ -1323,7 +1323,13 @@
     {
       "table": "lark_cursors",
       "column": "rowid",
-      "references": []
+      "references": [
+        {
+          "file": "src/channels/lark-personal.ts",
+          "line": 490,
+          "static": true
+        }
+      ]
     },
     {
       "table": "lark_doc_links",
@@ -1351,7 +1357,7 @@
       "references": [
         {
           "file": "src/channels/lark-knowledge.ts",
-          "line": 832,
+          "line": 835,
           "static": false
         }
       ]
@@ -1800,6 +1806,16 @@
       "references": []
     },
     {
+      "table": "preview_keys",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "preview_records",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "profile_facts",
       "column": "rowid",
       "references": []
@@ -2001,7 +2017,7 @@
         },
         {
           "file": "src/agents/runs.ts",
-          "line": 691,
+          "line": 689,
           "static": false
         },
         {
@@ -2037,7 +2053,7 @@
       "references": [
         {
           "file": "src/agents/runs.ts",
-          "line": 583,
+          "line": 581,
           "static": true
         }
       ]
@@ -2321,7 +2337,7 @@
     },
     {
       "file": "src/agents/runs.ts",
-      "line": 691,
+      "line": 689,
       "sql": "select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)\n       and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null\n         or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?\n         or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))\n       and ${…}\n       and (${…})\n       and (not ${…} or coalesce(q.user_id, 'owner') not in (select value from json_each(?)))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'\n         and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))\n     order by ${…}, q.created_at limit 100"
     },
     {
@@ -2361,12 +2377,12 @@
     },
     {
       "file": "src/core/pull.ts",
-      "line": 180,
+      "line": 181,
       "sql": "select rowid as _rowid, * from ${…}"
     },
     {
       "file": "src/core/pull.ts",
-      "line": 182,
+      "line": 183,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {

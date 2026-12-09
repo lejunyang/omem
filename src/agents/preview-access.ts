@@ -134,8 +134,9 @@ function secret(app: App): string {
   if (cached) return cached;
   let value = one<{ value: string }>(app.db, "select value from kv where key = ?", SECRET_KEY)?.value;
   if (!value) {
-    run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do nothing", SECRET_KEY, randomBytes(32).toString("base64url"));
-    value = one<{ value: string }>(app.db, "select value from kv where key = ?", SECRET_KEY)!.value;
+    // Synchronous between the read and the write: nothing else writes it meanwhile.
+    value = randomBytes(32).toString("base64url");
+    run(app.db, "insert into kv(key, value) values(?, ?)", SECRET_KEY, value);
   }
   secrets.set(app, value);
   return value;
