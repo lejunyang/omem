@@ -1,0 +1,60 @@
+{
+  "name": "shop-lint",
+  "tokens": {
+    "version": 1,
+    "modes": ["light", "dark"],
+    "color": {
+      "primary": "#1677ff",
+      "text": { "light": "rgba(0, 0, 0, 0.88)", "dark": "rgba(255, 255, 255, 0.85)" },
+      "text-secondary": "rgba(0, 0, 0, 0.65)",
+      "bg": "#ffffff",
+      "border": "#d9d9d9",
+      "danger": "#ff4d4f"
+    },
+    "space": [4, 8, 12, 16, 24, 32],
+    "radius": [2, 4, 8],
+    "font": { "size": [12, 14, 16, 20, 24], "weight": [400, 500, 600], "lineHeight": { "s": 20, "m": 22, "l": 24, "ratio": 1.5 } },
+    "shadow": { "card": "0 1px 2px rgba(0, 0, 0, 0.06)" }
+  },
+  "components": [
+    {
+      "name": "Button",
+      "code": { "import": "@acme/ui", "component": "Button", "classPrefix": "acme-btn" },
+      "use": "一个区域里主操作最多一个 Primary",
+      "insteadOf": ["原生 button", "带点击的 div", "像按钮的链接"],
+      "overrides": [{ "where": ".refund-toolbar", "props": { "height": 28, "fontSize": 12 }, "reason": "工具条里用紧凑尺寸" }]
+    },
+    {
+      "name": "Checkbox",
+      "code": { "import": "@acme/ui", "component": "Checkbox", "classPrefix": "acme-checkbox" },
+      "insteadOf": ["原生 checkbox"]
+    },
+    {
+      "name": "Input",
+      "code": { "import": "@acme/ui", "component": "Input", "classPrefix": "acme-input" },
+      "insteadOf": ["原生 input", "原生 textarea"]
+    },
+    {
+      "name": "数据卡片",
+      "kind": "custom",
+      "code": { "path": "src/blocks/StatCard" },
+      "key": { "radius": 8, "pad": [16, 16, 16, 16], "titleSize": 14, "valueSize": 24 }
+    }
+  ],
+  "patterns": [],
+  "rules": [
+    { "id": "token-color", "level": "error" },
+    { "id": "spacing-scale", "level": "error", "allow": [1] },
+    { "id": "font-scale", "level": "error" },
+    { "id": "raw-control", "level": "warn" },
+    { "id": "component-override", "level": "warn" },
+    { "id": "contrast", "level": "warn", "min": 4.5 }
+  ],
+  "exceptions": [
+    { "rule": "spacing-scale", "selector": ".timeline", "reason": "时间轴刻度", "by": "u_lin", "at": "2026-12-10" },
+    { "rule": "token-color", "file": "src/legacy/**", "reason": "老页面整体换肤前先不改" },
+    { "rule": "spacing-scale", "page": "/refund/*", "reason": "只对页面检查" }
+  ],
+  "tolerance": { "length": 2, "fontSize": 1, "lineHeight": 2, "color": 4, "radius": 2 },
+  "readme": "示例商城的界面规范（检查器测试用）。"
+}
