@@ -32,11 +32,14 @@ OMEM_TEST_DATABASE=postgres OMEM_SQL_DRIVER_DIR=<驱动目录> OMEM_PG_BIN=<cond
 | --- | --- | --- | --- | --- |
 | SQLite（改动前的 `pg-entry-merge`） | 28 / 690 / 15（733） | 56 / 6,024 / 356（6,436） | 3 | 73 分钟 |
 | PostgreSQL（夹具，改测试之前） | 137 / 583 / 13（733） | 369 / 5,794 / 272（6,435） | 7 | 101 分钟 |
+| PostgreSQL 第二次（第 7 节四批和 `boot` 改走夹具之后，`37fb4a4e2`） | 49 / 673 / 17（739） | 78 / 6,148 / 339（6,565） | 5 | 80 分钟 |
 
 - **两边都失败的 54 条**是这台 Windows 上本来就红的（`spawn EFTYPE`、EPERM、`sql-pg-diff-write` 超时等），不算进下面的归类。
 - **只在 PostgreSQL 上失败的 315 条**，其中 25 条在 SQLite 那次是跳过的（`text-index-*` 的真实 PostgreSQL 用例，SQLite 那次没给驱动目录）。
 - **只在 SQLite 上失败的 2 条**（`flow-signals` 一条、`runs-index`），PostgreSQL 上过了，是偶发或环境问题。
 - **SQLite 那次耗时偏长**：前二十分钟本机同时在试夹具。PostgreSQL 多出的时间主要在每次 `testApp()` 的约 1 秒和同步调用的往返；未处理错误里 4 条是 vitest 工作进程 “Timeout calling onTaskUpdate”（同步等待数据库时事件循环被占住），1 条是应用关掉后后台任务还在查库。
+
+第二次全量的 78 条里，把那 49 个文件在同一提交上用 SQLite 再跑一遍：52 条两边都失败（本机的 EPERM、`spawn EFTYPE`、路径等），**只在 PostgreSQL 上失败的剩 26 条**（第一次 315 条），1 条只在 SQLite 上失败（`session-cleanup`，偶发）。5 个未处理错误都是 vitest 工作进程的 “Timeout calling onTaskUpdate”。26 条的去向见第 8 节。
 
 归类用的是把这 113 个文件带排错记录重跑的一次（同样的代码，313 条只在 PostgreSQL 上失败，比全量少 2 条偶发）。
 
@@ -127,13 +130,63 @@ Q 类的真实原因和第 3 节写的不同：带偏移的时间本来换算对
 | 问题 | 在哪 | 影响 |
 | --- | --- | --- |
 | ~~约 72 个文件用 `boot(mkdtemp 目录)` 启动，PostgreSQL 模式下仍是 SQLite~~：已改 | 测试 | 74 个文件改走 `readyHome`；设备间拉取的 14 条标 `sqliteOnly`；只在 PostgreSQL 上失败的 6 条（`substr` 负起点 4、`Infinity` 参数 1、NULL 排序 1）已修 |
-| `explain` 后面跟递归 CTE 时翻译层不改写，PostgreSQL 报 0A000 | `sql-dialect/recursive.ts` | 只影响查计划的测试 |
-| `instr(json(actions), '"fullAccess":true')` 这类在 JSON 文本里找片段的写法，PostgreSQL 的 jsonb 文本格式不同 | `own-run` 的完全访问规则清单 | 驱动那批加了 `json_minify` 之后可能已好，待第二次全量确认 |
+| ~~`explain` 后面跟递归 CTE 时翻译层不改写，PostgreSQL 报 0A000~~ | `sql-dialect/recursive.ts` | 已修（第 8 节） |
+| ~~`instr(json(actions), '"fullAccess":true')` 这类在 JSON 文本里找片段的写法，PostgreSQL 的 jsonb 文本格式不同~~ | `own-run` 的完全访问规则清单 | 已修：`json(x)` 保持成员顺序（第 8 节） |
 | ~~PostgreSQL 基线缺外键~~：核实后不成立 | 生成器在基线末尾用 `alter table … add foreign key` 补外键 | SQLite 的 70 个外键 PostgreSQL 都有，`on update` / `on delete` 一致；守卫在 `test/pg-json-indexes.test.ts` |
 | ~~JSON 表达式索引和查询表达式对不上~~：核实后不成立 | 基线和查询走同一个翻译层，`omem_compat.json_extract` 是可内联的 immutable SQL 函数，两边都展开成 `json_scalar(…#>…)` | 39 个 JSON 索引里 38 个有产品查询按条件用上；`credential_ask_expiry` 两种库都用不上（部分索引条件只含一种 handler）。守卫 `test/pg-json-indexes.test.ts` 给每个索引配一条产品代码里的代表查询 |
-| EXPLAIN 的结果被驱动按内层查询第一列的约定解析，第一列是 JSON 值时报 `Unexpected token` | `sql-driver/values.ts` | 只影响查计划的测试（`progress` 一条） |
+| ~~EXPLAIN 的结果被驱动按内层查询第一列的约定解析，第一列是 JSON 值时报 `Unexpected token`~~ | `sql-driver/values.ts` | 已修：驱动对 explain 不套输出约定（第 8 节） |
 | JSON 里的毫秒数和 `Date.now()` 比较时按文本比（`flow_runner_deadlines`） | 翻译层 | 位数相同时结果碰巧对，位数变了会错 |
-| `json_compare` 只补了文本版，右值是 double precision 列时仍找不到函数 | compat | 这一轮用例没碰到 |
+| ~~`json_compare` 只补了文本版，右值是 double precision 列时仍找不到函数~~ | compat | 已修：补了实数、整数版（第 8 节） |
 | 翻译层的别名不分作用域（CTE 的 `t` 和别处的表 `t` 混在一起） | `sql-dialect` | 这一轮靠 `json_compare` 按实际类型选版本兜住 |
-| `sql-pg-semantic-cases` 的 `json('…')` 投影：jsonb 会重排对象键 | 驱动 | 写进“值与错误”的缺口 |
-| 排序差异：NULL 在 `desc` 里 PostgreSQL 排前面（`memory-recall-scope`、`sql-dynamic-coverage`），同分时的先后（`attention`、`quality-audit`） | R 类 | 待第二次全量统计 |
+| ~~`sql-pg-semantic-cases` 的 `json('…')` 投影：jsonb 会重排对象键~~ | 驱动 | 已修：`omem_compat.json`（第 8 节） |
+| ~~排序差异：NULL 在 `desc` 里 PostgreSQL 排前面（`memory-recall-scope`、`sql-dynamic-coverage`），同分时的先后（`attention`、`quality-audit`）~~ | R 类 | 第二次全量里只剩 `attention` 一条，已修（第 8 节） |
+
+## 8. 第三轮：第二次全量剩下的 26 条
+
+第二次全量后只在 PostgreSQL 上失败的 26 条分两批并行修：一批在翻译层、驱动和查询计划一侧，一批在行为、顺序和时序一侧。
+
+| 用例 | 原因 | 改在哪 |
+| --- | --- | --- |
+| `pending` | 测试里用 `lower(hex(randomblob(8)))` 造 id，PostgreSQL 没有这个函数（产品只在触发器里用，触发器另有 PostgreSQL 版） | 测试 |
+| `sql-pg-semantic-cases` 的 `json('…')`、`own-run` 的完全访问规则清单 | `json(x)` 翻成 `::jsonb`，键被重排、多了空格，`instr(json(actions), '"fullAccess":true')` 找不到 | compat 加 `omem_compat.json(text)`：校验后去掉字符串外的空白，成员保持原顺序；放进别的 JSON 函数当参数时仍取 jsonb。基线重新生成 |
+| `sql-dynamic-read-gaps`（42803） | `group by j.value`（json_each）时驱动把输出改写成读 `j.type` 和 `j.value`，`j.type` 不在分组里 | 驱动 `metadata.ts`：分组里有被改写的 json_each 列时一起分 `j.type`（SQLite 本来也把 1 和 '1' 分开） |
+| `pair-check` / `pair-double` / `pair-scout` 的统计 | JSON 里的毫秒数取出来是文本，排序和最大值按文本算 | 产品 SQL `src/insights/pairing.ts`：先转 numeric；加了 9、10、200 的用例 |
+| `progress` | 驱动按内层查询第一列的约定解析 EXPLAIN 的输出 | 驱动：explain 开头的语句不套输出或写入约定 |
+| `health` | 驱动的错误文字不带表名 | 驱动 `errors.ts`：42P01 / 42703 从服务端英文报错的固定格式里取表名、列名，错误文字带上表、列、约束名，其余原文照旧丢弃 |
+| `search-log-insights`（9.7 秒，要求 1 秒） | 不缺索引：compat 的 `json_each` 是 plpgsql 循环，每个元素再转文本解析一遍 | compat：`json_each` 改成可内联的 SQL 函数，文档只解析一次（60 万个元素 4.9 秒 → 1.3 秒），这条统计约 5.5 秒，**仍超线**，见下 |
+| `attention` | `order by 级别 = 'focus' desc` 里普通级别是 NULL，PostgreSQL 在 desc 里把 NULL 排最前 | 产品 `src/agents/digest.ts`：改成 case，补 `s.id` 定先后 |
+| `lark-history` | `pendingBackfill` 没写 order by，PostgreSQL 上被 update 过的行挪到堆末尾，超过并发数就轮不到 | 产品 `src/channels/lark-personal.ts`：按加入顺序 |
+| `first-look-card`、`execution` | 经 `json_set` 写回的对象在 PostgreSQL 上键被重排，`JSON.stringify(a) === JSON.stringify(b)` 判成不同 | 产品：新增 `sameJson`（不看键的顺序），用在 `src/rules/first-look.ts`、`src/agents/jobs.ts` |
+| `lark-wiki` | SQL 里拿对象的 JSON 文本和参数比，两种库打印 JSON 的格式不同，找不到已有申请又建一张卡 | 产品 `src/agents/tools.ts`：查出等批准的申请后在代码里比 |
+| `cloud-http` | PostgreSQL 不按书写顺序求条件：先对 kv 里的日期值算 `cast(value as bigint)`，22P02 | 产品 `src/auth/cloud-probe-ticket.ts`：cast 放进 `case when key… then … end` |
+| `session-cleanup`、`search-api-embeddings` | PostgreSQL 的测试目录里已有带 `database` 节的 config.json，`saveConfig` 合并后整节替换，测试手里的对象不再是配置里那份 | 测试 |
+| `plugins` 一条 | 测的是设备间拉取怎样改写引用 | 测试：标 `sqliteOnly` |
+| `eval-pairing` | 第一次检索要起检索进程（约 2 秒），和帮查固定的 1.5 秒延迟赛跑；SQLite 上也只有约 0.35 秒余量 | 测试：假 Agent 等两边都答完再记提醒 |
+| `prompt-budget` | 约 500 次 `prepareRun`，PostgreSQL 22.8 秒超过默认 20 秒 | 测试：这条给 60 秒 |
+| `sql-dialect-equivalence`、`pg-json-indexes`、`review-simplify-due` | 单独连跑三次都过，几十个文件一起跑时会失败（合并后的验证里前一条和后一条又失败了）。前一条是条件求值顺序：EXISTS 子查询扫 `kv` 时先对别的行（不是 JSON 的值）算 `json_extract`，22P02，和下面“条件里的 cast”是同一类。后两条是测试把表规模定成十万行后，`reviews` 走主键整表读和从 `runs_code_history` 起头代价相近，计划随统计在两者间换 | 没改 |
+
+这一轮还修了第 7 节的三条：explain 后面跟递归 CTE 照常改写（`lexer.ts` 的 `afterExplain`，`postgresPlan` 不再拒绝递归 CTE）；`json_compare` 补了实数、整数版。
+
+### 还开着的
+
+| 问题 | 在哪 | 说明 |
+| --- | --- | --- |
+| 检索统计六万条要 1 秒内：PostgreSQL 约 5.5 秒 | `search_log.results` 是文本存的 JSON | 光是 `jsonb_array_elements(results::jsonb)` 就要约 1.05 秒。要过只能把 JSON 列存成 jsonb，或者统计改用 `search_seen` 这类已拆开的表 |
+| 检索读进程在 PostgreSQL 上不是只读会话 | `src/search/read-worker.ts` | 全文检索要 `FOR SHARE`，只读事务里不许。经读进程发的写语句会真的执行（`search-process` 一条）；超时杀掉读进程后服务端的慢查询可能还在跑。要定：会话默认只读、全文检索那一步单开读写事务，以及 `statement_timeout` 或由服务进程取消 |
+| 研究“改后重跑”和修改队列的先后 | `tickFixQueue` | 两种库都有：评审一通过，修改队列就把发现标成已改好，之后重跑是 unclear / blocked 也不再打开；测试只在那次 tick 没赶上时过（`study-fix`，偶发）。是产品语义，要人定 |
+| JSON 值和数值列比较时 JSON 字符串 '4' | `json_compare` | SQLite 先把 '4' 当数字比，现在的 `json_compare` 一律按“字符串大于任何数字”。要翻译层告诉函数右边是列还是常量 |
+| 代码里约 34 处 `JSON.stringify(a) === JSON.stringify(b)` | 产品 | 比较的值如果经过 `json_set` / `json_patch` 写回，在 PostgreSQL 上会误判；这一轮只改了测试碰到的三处 |
+| 条件里的 cast 依赖求值顺序 | 产品 | PostgreSQL 不按书写顺序求 `and` 的两边，`cast` 写在过滤条件后面的别处也可能报 22P02 |
+| 已有 PostgreSQL 库升级时 | compat | `json_each` 函数体变了，`--migrate` 会重建一次基于 compat 函数的索引；`rules_full_access` 的条件变了，已有库里的旧索引不会换（结果对，只是用不上），要等有 `schema/postgres/migrations` |
+| `flow_runner_deadlines` 毫秒数按文本比、别名不分作用域 | 翻译层 | 同第 7 节 |
+
+### 验证
+
+合并两批后，把这 26 条所在的文件加上 `sql-dialect`、`sql-driver`、`sql-inventory`、`sql-driver-dependencies`、`sql-shape`、`db-entry-postgres`、`tool-help`、`role-tools`、`permissions`、`pull-complete`、`config-merge`、`esm`、`first-look`、`cloud-probe`、`lark-backfill-entry` 一起跑：
+
+| 后端 | 失败 |
+| --- | --- |
+| SQLite | 2 条，都是本机本来就红的（`cloud-http` 的通道凭据、`own-run` 的豆包沙箱路径） |
+| PostgreSQL | 同样那 2 条，加 `search-log-insights`（约 7.3 秒）、`search-process`（读进程不是只读会话）、`sql-dialect-equivalence` 和 `review-simplify-due`（负载下的求值顺序和计划，见上表） |
+
+`npm run typecheck`、`node scripts/sql-inventory.ts --check` 通过。
