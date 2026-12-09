@@ -272,3 +272,142 @@ export function contrastRatio(a: Rgba, b: Rgba): number {
   const y = luminance(b);
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
+
+type ProbeStyle = import("../types.ts").ProbeNode["style"];
+type OverrideIndex = Map<string, { where: string; value: string | number }[]>;
+export type Allows = (prop: string, equals: (value: string | number) => boolean) => boolean;
+
+function norm(raw: string) {
+  return raw.trim().toLowerCase().replace(/\s+/g, " ").replace(/\s*,\s*/g, ",");
+}
+
+function pixels(raw: string | number): number[] {
+  if (typeof raw === "number") return [raw];
+  const text = norm(raw);
+  const parts = lengthsIn(text);
+  return parts.every((p) => p.unit === "px" || !p.unit) && parts.map((p) => p.text).join(" ") === text ? parts.map((p) => p.n) : [];
+}
+
+function overrideProp(prop: string): string {
+  const css = kebab(prop);
+  switch (css) {
+    case "background": case "background-color": return "bg";
+    case "pad": return "padding";
+    case "box-shadow": case "text-shadow": return "shadow";
+    case "stroke": return "border-color";
+    default: return css;
+  }
+}
+
+export function indexOverrides(components: import("../types.ts").ComponentEntry[]) {
+  const overrides: OverrideIndex = new Map();
+  const selectors = new Set<string>();
+  for (const c of components) for (const { where, props } of c.overrides ?? []) {
+    for (const [prop, value] of Object.entries(props)) {
+      const key = overrideProp(prop);
+      const list = overrides.get(key);
+      if (list) list.push({ where, value });
+      else overrides.set(key, [{ where, value }]);
+      if (where) selectors.add(where);
+    }
+  }
+  return { overrides, selectors };
+}
+
+export function overrideAllows(overrides: OverrideIndex, matched: ReadonlySet<string>): Allows {
+  return (prop, equals) => overrides.get(prop)?.some(({ where, value }) => (!where || matched.has(where)) && equals(value)) ?? false;
+}
+
+/** The probe has selector strings, not a DOM; the caller drops new matches when leaving a subtree. */
+export function enterSelectors(sel: string, selectors: ReadonlySet<string>, matched: Set<string>): string[] | undefined {
+  let added: string[] | undefined;
+  for (const s of selectors) if (!matched.has(s) && sel.includes(s)) {
+    matched.add(s);
+    (added ??= []).push(s);
+  }
+  return added;
+}
+
+export function allowedLength(allows: Allows, prop: string, value: number, style: ProbeStyle): boolean {
+  return allows(prop, (raw) => {
+    if (prop === "font-weight" && typeof raw === "string") {
+      const v = norm(raw);
+      if (v === "normal") return value === 400;
+      if (v === "bold") return value === 700;
+      if (v.endsWith("px")) return false;
+    }
+    const parts = pixels(raw);
+    if (parts.length !== 1) return false;
+    // A unitless CSS line-height is a ratio; a numeric override can specify the computed px value.
+    const expected = prop === "line-height" && typeof raw === "string" && !norm(raw).endsWith("px") ? parts[0] * (style.fontSize ?? NaN) : parts[0];
+    return Math.abs(value - expected) < 1e-9;
+  });
+}
+
+export function allowedPadding(allows: Allows, pad: NonNullable<ProbeStyle["pad"]>): boolean {
+  return allows("padding", (raw) => {
+    const values = pixels(raw);
+    if (!values.length || values.length > 4) return false;
+    const [top, right = top, bottom = top, left = right] = values;
+    return pad[0] === top && pad[1] === right && pad[2] === bottom && pad[3] === left;
+  });
+}
+
+function paintValue(raw: string): string {
+  // A shorthand override has to match the whole property, not just one color in it.
+  const value = norm(raw);
+  let end = 0;
+  let out = "";
+  for (const { text, at } of colorsIn(value, true)) {
+    const color = parsePaintColor(text);
+    if (!color) continue;
+    out += value.slice(end, at) + colorText(color);
+    end = at + text.length;
+  }
+  return out + value.slice(end);
+}
+
+export function colorOverride(allows: Allows, prop: string, raw: string, color?: Rgba): boolean {
+  return allows(prop, (v) => {
+    if (typeof v !== "string") return false;
+    if (norm(v) === norm(raw)) return true;
+    if (prop === "border" || prop === "shadow") return paintValue(v) === paintValue(raw);
+    const c = color && parsePaintColor(v);
+    return !!c && !!color && c.every((channel, i) => channel === color[i]);
+  });
+}
+
+/** Take the paint out before reading lengths; rgb() channels can look like bare numbers. */
+function shorthandPaint(raw: string) {
+  const value = norm(raw);
+  const literal = colorsIn(value, true)[0];
+  const transparent = /\btransparent\b/.exec(value);
+  const paint = literal ?? (transparent && { text: transparent[0], at: transparent.index });
+  return paint ? { rest: norm(`${value.slice(0, paint.at)} ${value.slice(paint.at + paint.text.length)}`), color: parsePaintColor(paint.text) ?? undefined }
+    : { rest: value, color: undefined };
+}
+
+export function borderParts(raw: string): { width?: number; color?: Rgba } {
+  const { rest, color } = shorthandPaint(raw);
+  const part = lengthsIn(rest)[0];
+  const width = /\b(?:none|hidden)\b/.test(rest) ? 0 : part && (part.unit === "px" || !part.unit) ? part.n : undefined;
+  return { width, color };
+}
+
+type ShadowParts = { lengths: [number, number, number]; inset: boolean; color?: Rgba };
+
+/** Figma and CSS both use a comma-separated list, with commas inside color functions. */
+export function shadowParts(raw: string): ShadowParts[] | null {
+  if (norm(raw) === "none") return [];
+  const shadows: ShadowParts[] = [];
+  for (const item of raw.split(/,(?![^()]*\))/)) {
+    const { rest, color } = shorthandPaint(item);
+    const inset = /\binset\b/.test(rest);
+    const parts = pixels(norm(rest.replace(/\binset\b/, " ")));
+    if (parts.length < 2 || parts.length > 4) return null;
+    const [x, y, blur = 0, spread = 0] = parts;
+    if (color?.[3] === 0 || (!x && !y && !blur && !spread)) continue;
+    shadows.push({ lengths: [x, y, blur], inset, color });
+  }
+  return shadows;
+}
