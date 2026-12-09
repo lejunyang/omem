@@ -26,7 +26,7 @@ export const CORE_TOOLS = new Set([
  * assistant task, a hand-off, a lent run, a rule's or a mention's handling) are denied all of them.
  * A new tool that queues coding or review rounds goes here.
  */
-export const CODE_STARTERS = ["delegate_code", "review_branch", "continue_code_run", "settle_code_task", "uidesign_proto_promote"];
+export const CODE_STARTERS = ["delegate_code", "review_branch", "continue_code_run", "settle_code_task", "uidesign_proto_promote", "uidesign_fix"];
 
 /** Local conversation work. The writes require run_agent; none are lent to workers. */
 export const WORK_BOARD_TOOLS = ["dispatch_work", "work_status", "work_review", "work_cancel"];
@@ -84,6 +84,8 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "skills", capability: "agents.manage", label: "技能与档案", doc: "agents", tools: ["list_skills", "read_skill", "save_skill", "organize_skills", "save_agent", "propose_profile_change", "read_change", "revise_proposal"] },
   { id: "mock", capability: "sources.view", label: "浏览器 Mock 集与站点归属", doc: "mock", tools: ["list_mock_sets", "read_mock_set", "propose_mock_change", "link_site"] },
   { id: "uidesign", capability: "sources.view", label: "界面设计：规范、原型与检查", doc: "uidesign", tools: ["uidesign_spec", "uidesign_spec_propose", "uidesign_lint", "uidesign_check", "uidesign_findings", "uidesign_brief", "uidesign_proto_start", "uidesign_proto_continue", "uidesign_proto_status", "uidesign_proto_comments", "uidesign_proto_snapshot", "uidesign_proto_handoff", "uidesign_proto_promote", "uidesign_probe"] },
+  // The style-only delegation (uidesign/fix.ts): the owner, and members the owner gave uidesign.fix on a repository.
+  { id: "uidesign-fix", capability: "uidesign.fix", label: "界面设计：只改样式的交办", doc: "uidesign", tools: ["uidesign_fix"] },
   { id: "browser", capability: "owner", label: "本人的浏览器", doc: "browser", tools: ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait", "browser_replay", "browser_login_state", "browser_login_propose", "browser_login_switch", "browser_tabs_overview", "browser_tabs_propose", "submit_tab_plan"] },
   { id: "remote", capability: "owner", label: "远程操作的录制", doc: "remote", tools: ["list_recordings", "read_recording", "propose_operation_rule"] },
   { id: "ask", capability: "owner", label: "问人与通知", doc: "owner", tools: ["ask_user", "ask_member_progress", "wait_answer", "withdraw_ask", "suggest_next", "say", "show", "ui_page", "notify", "stay_quiet", "mention_result"] },

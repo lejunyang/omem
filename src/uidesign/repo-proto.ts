@@ -85,6 +85,29 @@ export function inProtoPaths(file: string, paths: string[]): boolean {
   });
 }
 
+// ---- where a style-only delegation may change files (uidesign/fix.ts) --------------------------------
+
+/** The repository space's setting `uidesign.fixPaths`: the files a style-only delegation may change (globs or folders). */
+export const fixPathsSchema = z.union([glob, z.array(glob).min(1).max(40)]).transform((v) => (Array.isArray(v) ? v : [v]));
+
+/** Checks `uidesign.fixPaths` when a space's settings are saved; returns the cleaned value. */
+export function checkFixPaths(raw: unknown): string[] {
+  const r = fixPathsSchema.safeParse(raw);
+  if (!r.success) {
+    const i = r.error.issues[0];
+    throw new Error(`uidesign.fixPaths${i.path.length ? "." + i.path.join(".") : ""}：${i.message}`);
+  }
+  return r.data;
+}
+
+/** The setting as stored; null when the space has none (then no style-only delegation there). */
+export function fixPathsOf(space: Pick<Space, "settings">): string[] | null {
+  const raw = (space.settings?.uidesign as { fixPaths?: unknown } | undefined)?.fixPaths;
+  if (raw === undefined || raw === null) return null;
+  const r = fixPathsSchema.safeParse(raw);
+  return r.success ? r.data : null;
+}
+
 // ---- the prototype workspace for standalone pages (uidesign/playground.ts) ---------------------------
 
 const stateParam = z.string().trim().min(1).max(40).regex(/^[A-Za-z_][\w-]*$/, "参数名只用字母、数字、_ 和 -，字母或 _ 开头");
