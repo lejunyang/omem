@@ -129,16 +129,35 @@ export function initSchema(driver: PostgresDriver, ranking: TextRanking, dir = s
  * release added are created, changed bodies replaced. The schema versions count tables, not these
  * functions, so every upgrade runs it. A function whose arguments' names or result type changed cannot
  * be replaced in place; PostgreSQL refuses and the upgrade stops with its error.
+ *
+ * The JSON expression indexes are built from these functions (immutable, so PostgreSQL stores their
+ * results), and replacing a body does not rebuild them: an index would keep the old function's values and
+ * a lookup through it would miss rows. When any body changed, every index over an omem_compat function is
+ * rebuilt in the same transaction. Every one, not only those naming the changed function: a SQL function's
+ * body calls others (json_extract calls json_scalar and json_path) and PostgreSQL does not record that.
  */
-export function refreshCompat(driver: PostgresDriver, dir = schemaDir()) {
+export function refreshCompat(driver: PostgresDriver, dir = schemaDir()): { changed: string[]; reindexed: string[] } {
   const script = body(readFileSync(join(dir, "compat.sql"), "utf8"))
     .replace(/^create schema omem_compat;/m, "create schema if not exists omem_compat;")
     .replace(/^create function /gm, "create or replace function ");
+  const compat = "select p.oid from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace where n.nspname = 'omem_compat'";
+  // `create or replace` keeps a function's oid; aggregates have no definition text and no index uses them.
+  const definitions = () => new Map(driver.native(`select p.oid::text as oid, p.oid::regprocedure::text as name, md5(pg_catalog.pg_get_functiondef(p.oid)) as def
+    from pg_catalog.pg_proc p where p.oid in (${compat}) and p.prokind in ('f', 'p')`).map(row => [String(row.oid), { name: String(row.name), def: String(row.def) }]));
   driver.nativeScript("begin");
   try {
     driver.native(`select pg_advisory_xact_lock(${WRITER_LOCK_KEY})`);
+    const before = definitions();
     driver.nativeScript(script);
+    const after = definitions();
+    const changed = [...before].filter(([oid, { def }]) => after.has(oid) && after.get(oid)!.def !== def).map(([, { name }]) => name).sort();
+    const reindexed = changed.length ? driver.native(`select distinct c.oid::regclass::text as name from pg_catalog.pg_depend d
+        join pg_catalog.pg_class c on c.oid = d.objid and c.relkind = 'i'
+      where d.classid = 'pg_catalog.pg_class'::regclass and d.refclassid = 'pg_catalog.pg_proc'::regclass and d.refobjid in (${compat})
+      order by 1`).map(row => String(row.name)) : [];
+    for (const name of reindexed) driver.nativeScript(`reindex index ${name}`);
     driver.nativeScript("commit");
+    return { changed, reindexed };
   } catch (error) {
     if (driver.inTx) try { driver.nativeScript("rollback"); } catch { /* The connection is retired. */ }
     throw error;

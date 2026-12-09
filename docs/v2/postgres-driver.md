@@ -228,9 +228,17 @@ omem setup database --check      # 打印连接、表结构版本、全文排序
 - **生成**：`node scripts/sql-pg-migration.ts <版本>`。它把迁移到上一版和这一版的两个新 SQLite 文件分别生成 PostgreSQL 对象（和基线用同一个生成器），比较出新表、新列、索引、外键和视图；迁移里的数据语句（insert/update/delete）经翻译层翻译。推不出来的（已有列或约束变了、去掉外键、SQLite 触发器变了、翻译不了的语句）写成 TODO，并留一条会失败的语句，手写完删掉。用 264 版（加列加更新）和 263 版（新表加索引）试过，都不需要手写。
 - **执行**：`omem setup database --migrate` 每个脚本一个事务，脚本、版本更新和记录同时提交，并先取写锁，两处同时升级也只执行一次。`scripts/upgrade.ts` 在选了 PostgreSQL 时装完驱动就自动执行；失败只提示，服务因版本不符不启动，错误信息说明原因。
 - **兼容函数**：`omem_compat` 的函数不算进结构版本。`--migrate` 每次先在一个事务里把 `compat.sql` 按 `create or replace` 重放一遍（`refreshCompat`），新加的函数补上、改过的函数体换成新的；参数名或返回类型变了的函数不能原地替换，PostgreSQL 会拒绝，升级停在这里并报出原因。`--check` 报缺函数时提示运行 `--migrate`。
+- **兼容函数变了要重建索引**：JSON 表达式索引存的是兼容函数算出的值，换掉函数体不会重算，旧值留在索引里，按索引查就会漏行。所以重放前后各取一次每个函数的定义摘要，有任何一个变了，就在同一个事务里 `reindex` 所有用到 `omem_compat` 函数的索引（现在约 40 个）。不只重建直接写了那个函数的索引：SQL 函数体里调用的别的函数（`json_extract` 调 `json_scalar`、`json_path`）PostgreSQL 不记依赖。函数没变时什么都不做。重建期间这些表的写入要等，大库上可能要几分钟。
 - **守卫**：`test/db-entry-postgres.test.ts` 不需要 PostgreSQL 就检查两件事：基线版本等于 `migrations.length`，264 之后每版都有脚本。缺了就失败，信息里给出生成命令。
 
 现在基线是 264 版，等于 `migrations.length`，还没有升级脚本。
+
+### 基线里的 JSON 表达式索引和外键
+
+- **索引和查询走同一条翻译**：生成器（`scripts/sql-pg-schema.ts` 的 `schemaObjects`）把 SQLite 的建索引语句整条交给翻译层，和运行时的查询是同一个 `translate`。`json_extract(input,'$.itemId')` 在两边都变成 `omem_compat.json_extract(input,'$.itemId')`；它是可内联的 SQL 函数，规划器在查询和索引两边都把它展开成 `omem_compat.json_scalar((input)::jsonb #> '{itemId}'::text[])`，所以能对上。计划里看到的就是展开后的样子，并不是两边写法不同。
+- **哪些查询用不上**：翻译层把 JSON 值和数字比较改写成 `json_compare(…)`、把 `is 数字` 改写成 `json_numeric`，这些表达式和只建在 `json_extract` 上的索引对不上。现有查询里没有拿索引列和数字字面量比的（和 `?` 参数比不改写）；`flow_runner_deadlines` 的条件里有 `is not 1`，索引和查询都翻成 `json_numeric(…) is distinct from 1`，对得上。`credential_ask_expiry` 的部分索引条件只有一种 handler，到期查询按两种 handler 取，两种库都用不上，留着没动。
+- **外键**：生成器按 SQLite 的 `pragma foreign_key_list` 对每张表生成 `alter table … add foreign key`（放在基线末尾，不在建表语句里），`on update` / `on delete` 照抄。全表对照过一次，SQLite 的 70 个外键在 PostgreSQL 上都有，列、被引用列和动作一致（`long_tasks` 的三个也在）；PostgreSQL 多出的 4 个是 BM25 全文索引自己的表。
+- **守卫**：`test/pg-json-indexes.test.ts`。基线里每个 JSON 表达式索引都要在表里有一条取自产品代码的查询（列出来源文件，文件里还得有这些 JSON 路径），在 PostgreSQL 上按条件用上它（`postgresPlan` / `usesIndex`）；只靠 JSON 条件挑行的部分索引只要求读到它。用不上的列在 `unused` 里并写明原因，一旦能用上测试会提示挪走。新加的 JSON 索引没有对应查询就失败。外键两边逐条对照；兼容函数换了函数体后，索引能按新函数查到行。
 
 ### 工作进程
 
