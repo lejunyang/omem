@@ -8,6 +8,8 @@ import AgentAccounts from "../components/AgentAccounts.vue";
 import MyCloudLevels from "../components/MyCloudLevels.vue";
 import NotifyOutlets from "../components/NotifyOutlets.vue";
 import UiCheckbox from "../components/UiCheckbox.vue";
+import UiSegmented from "../components/UiSegmented.vue";
+import ChipPicker from "../components/ChipPicker.vue";
 import Skeleton from "../components/Skeleton.vue";
 import HelpText from "../components/HelpText.vue";
 import LarkDocExclusions from "../components/LarkDocExclusions.vue";
@@ -85,10 +87,11 @@ const notice = computed(() =>
 );
 // Connected platforms (src/auth/connections.ts): features turned on one at a time (an incremental authorization each).
 type Feature = { id: string; label: string; description: string; on?: boolean; paused?: boolean };
-type Conn = { id: string; provider: string; label: string; accountName: string; status: "active" | "expired" | "error"; scopes: string[]; features: Feature[]; background: boolean; lastError: string | null; updatedAt: string; capture?: { group: boolean; p2p: boolean; docs: boolean } };
+type ShareScope = "self" | "members" | "all";
+type Conn = { id: string; provider: string; label: string; accountName: string; status: "active" | "expired" | "error"; scopes: string[]; features: Feature[]; background: boolean; lastError: string | null; updatedAt: string; capture?: { group: boolean; p2p: boolean; docs: boolean }; sharing?: { scope: ShareScope; members: string[] } };
 type KeyField = { key: string; label: string; secret: boolean; optional: boolean; hint: string };
 type Available = { id: string; label: string; unavailable: string | null; group: string; docs: string; identity: boolean; credentials: KeyField[] | null; features: Feature[] };
-type Connections = { connections: Conn[]; available: Available[]; may: boolean };
+type Connections = { connections: Conn[]; available: Available[]; may: boolean; shareWith?: { id: string; name: string }[]; sharedWithMe?: { provider: string; owner: string; ownerName: string }[] };
 const conns = ref<Connections | null>(null);
 const picked = ref<Record<string, string[]>>({});
 // A call ran into a missing scope (a link from a notification): ask for just that one.
@@ -158,6 +161,33 @@ async function setCapture(patch: { group?: boolean; p2p?: boolean; docs?: boolea
   }
 }
 const featureOn = (c: Conn, id: string) => c.features.some((f) => f.id === id && f.on && !f.paused);
+/**
+ * Sharing a connection with members (src/auth/connection-sharing.ts), on platforms that allow it: they
+ * use it when they have not connected their own. 指定成员 is saved once someone is picked.
+ */
+const SHARE_LABEL: Record<ShareScope, string> = { self: "只给自己", members: "指定成员", all: "所有成员" };
+const sharePicking = ref<Record<string, boolean>>({});
+const sharePeople = computed(() => (conns.value?.shareWith ?? []).map((u) => ({ value: u.id, label: u.name })));
+const shareScopeOf = (c: Conn) => (sharePicking.value[c.provider] ? "members" : c.sharing?.scope ?? "self");
+const shareOptions = (c: Conn) => (["self", "members", "all"] as ShareScope[]).filter((s) => s !== "members" || sharePeople.value.length || c.sharing?.scope === "members").map((s) => ({ value: s, label: SHARE_LABEL[s] }));
+const sharedFrom = (provider: string) => conns.value?.sharedWithMe?.find((s) => s.provider === provider) ?? null;
+function chooseShare(c: Conn, scope: ShareScope) {
+  if (scope === "members" && c.sharing?.scope !== "members") sharePicking.value = { ...sharePicking.value, [c.provider]: true };
+  else {
+    sharePicking.value = { ...sharePicking.value, [c.provider]: false };
+    if (scope !== c.sharing?.scope) void shareConn(c, scope, []);
+  }
+}
+async function shareConn(c: Conn, scope: ShareScope, members: string[]) {
+  sharePicking.value = { ...sharePicking.value, [c.provider]: false };
+  try {
+    conns.value = { ...conns.value!, ...(await put<{ connections: Conn[] }>(`/api/auth/connections/${c.provider}/sharing`, { scope, members: scope === "members" ? members : [] })) };
+    toast(scope === "self" ? "已保存：只给你自己用" : scope === "all" ? "已保存：所有成员都能用" : `已保存：${members.length} 位成员能用`, "ok");
+  } catch (e) {
+    toast((e as Error).message, "error");
+    await loadConnections();
+  }
+}
 function connect(provider: string, features: string[], scopes = "") {
   const q = new URLSearchParams({ purpose: "connect" });
   if (features.length) q.set("features", features.join(","));
@@ -430,6 +460,16 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
           </div>
           <LarkDocExclusions v-if="featureOn(connOf('lark')!, 'docs')" :disabled="!connOf('lark')!.capture!.docs" />
         </div>
+        <div v-if="connOf(p.id)?.sharing" class="stack tight capture">
+          <strong class="small">共享给成员</strong>
+          <p class="muted small">没连{{ p.label }}的成员可以用你的连接读稿子、发评论；{{ p.label }}里显示的是你的名字，评论末尾会注明是谁让发的，每次写都记审计。</p>
+          <div class="row wrap feature">
+            <UiSegmented :model-value="shareScopeOf(connOf(p.id)!)" size="sm" :aria-label="`${p.label}连接共享给谁`" :options="shareOptions(connOf(p.id)!)" @change="(v) => chooseShare(connOf(p.id)!, v as ShareScope)" />
+            <ChipPicker v-if="shareScopeOf(connOf(p.id)!) === 'members' && sharePeople.length" :model-value="connOf(p.id)!.sharing!.members" :options="sharePeople" labels add-label="＋ 成员" @update:model-value="(m: string[]) => shareConn(connOf(p.id)!, m.length ? 'members' : 'self', m)" />
+            <span v-if="sharePicking[p.id]" class="small muted">选了人才保存</span>
+          </div>
+        </div>
+        <p v-if="!connOf(p.id) && sharedFrom(p.id)" class="muted small">{{ sharedFrom(p.id)!.ownerName }} 把{{ p.label }}连接共享给了你：你没连时助手用它读写，{{ p.label }}里显示的是对方的名字。</p>
         <p v-if="connOf(p.id) && !p.credentials" class="muted small">关掉的功能 omem 不再使用，{{ p.label }}那边的授权还在；要连授权一起撤销，在{{ p.label }}里取消对这个应用的授权。</p>
         <p v-if="connOf(p.id)?.lastError" class="small warn-text">{{ connOf(p.id)!.lastError }}</p>
         <div v-if="watchesOf(p.id).length" class="stack tight">

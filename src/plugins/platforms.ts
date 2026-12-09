@@ -5,6 +5,7 @@ import { HttpError, newId, now } from "../core/util.ts";
 import { canWrite } from "../core/users.ts";
 import { overrideFeatures } from "../auth/features.ts";
 import { loginProvider } from "../auth/providers.ts";
+import { markShareable } from "../auth/shareable-providers.ts";
 import { pluginConnection } from "../auth/connections.ts";
 import { upsertSource } from "../sources/store.ts";
 import type { PlatformDoc, PlatformReader, PlatformWatch, PluginPlatform } from "./types.ts";
@@ -29,9 +30,11 @@ export function registerPlatform(plugin: string, def: PluginPlatform) {
   const entry = { ...def, plugin };
   packs.set(def.provider, entry);
   const undoFeatures = def.features?.length ? overrideFeatures(def.provider, def.features) : null;
+  const undoShare = def.shareable ? markShareable(def.provider) : null;
   return () => {
     if (packs.get(def.provider) === entry) packs.delete(def.provider);
     undoFeatures?.();
+    undoShare?.();
   };
 }
 export const platformOf = (provider: string) => packs.get(provider) ?? null;
