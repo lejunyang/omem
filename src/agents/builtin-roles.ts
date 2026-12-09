@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
-import { RETIRED_ROLES, roleNames, type RoleName } from "../core/config.ts";
+import { RENAMED_ROLES, RETIRED_ROLES, roleNames, type RoleName } from "../core/config.ts";
 import { commitLibrary, fileHistory, git } from "../core/git.ts";
 import { expandTools, ROLE_TOOLS, TOOL_GROUPS, unknownGroups } from "./tool-help.ts";
 import { HttpError } from "../core/util.ts";
@@ -406,10 +406,11 @@ export const simplifyRoleCopies = (app: App) => roleNames.filter((n) => existsSy
  * library/_roles goes to the new one. Skills and tools added or taken out (the overlay) join the new
  * role's overlay, and so do its MCP servers; 完全访问 stays as the new role has it. A customized copy of
  * the old text cannot be merged into another role's text: it is kept under `_roles/.retired/` (in the
- * library's Git history too) and named in the result, for the owner to carry over by hand. Run at boot.
+ * library's Git history too) and named in the result, for the owner to carry over by hand. A role that
+ * only changed its name (RENAMED_ROLES) keeps its customized text under the new name (`moved`). Run at boot.
  */
-export function retireRoles(app: App): { role: string; into: string; overlay: boolean; copy: string | null }[] {
-  const out: { role: string; into: string; overlay: boolean; copy: string | null }[] = [];
+export function retireRoles(app: App): { role: string; into: string; overlay: boolean; copy: string | null; renamed?: true; moved?: true }[] {
+  const out: { role: string; into: string; overlay: boolean; copy: string | null; renamed?: true; moved?: true }[] = [];
   for (const [old, into] of Object.entries(RETIRED_ROLES)) {
     const overlayPath = join(dir(app), `${old}.overlay.yaml`);
     const copyPath = join(dir(app), `${old}.md`);
@@ -427,6 +428,13 @@ export function retireRoles(app: App): { role: string; into: string; overlay: bo
       overlay = true;
     }
     let copy: string | null = null;
+    let moved = false;
+    // The same role under a new name: its customized text is still that role's text, so it moves with its base.
+    if (existsSync(copyPath) && RENAMED_ROLES.has(old) && !existsSync(join(dir(app), `${into}.md`))) {
+      renameSync(copyPath, join(dir(app), `${into}.md`));
+      if (existsSync(join(baseDir(app), `${old}.md`))) renameSync(join(baseDir(app), `${old}.md`), join(baseDir(app), `${into}.md`));
+      moved = true;
+    }
     if (existsSync(copyPath)) {
       const retired = join(dir(app), ".retired");
       mkdirSync(retired, { recursive: true });
@@ -435,8 +443,8 @@ export function retireRoles(app: App): { role: string; into: string; overlay: bo
       rmSync(copyPath, { force: true });
       rmSync(join(baseDir(app), `${old}.md`), { force: true });
     }
-    commitLibrary(app.libraryDir, `omem: built-in role ${old} is now part of ${into}; move its settings there`);
-    out.push({ role: old, into, overlay, copy });
+    commitLibrary(app.libraryDir, `omem: built-in role ${old} is now ${RENAMED_ROLES.has(old) ? "named" : "part of"} ${into}; move its settings there`);
+    out.push({ role: old, into, overlay, copy, ...(RENAMED_ROLES.has(old) ? { renamed: true as const } : {}), ...(moved ? { moved: true as const } : {}) });
   }
   return out;
 }

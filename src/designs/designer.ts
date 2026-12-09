@@ -4,7 +4,7 @@ import { designMarkdown } from "./render.ts";
 import { getDesign, type Design } from "./store.ts";
 
 /**
- * The owner's own design, before coding (docs/v2/coding-plan.md §3): `designer` investigates in the
+ * The owner's own design, before coding (docs/v2/coding-plan.md §3): `tech-designer` investigates in the
  * delegation's workspace (read-only) and hands in the design with submit_design, which writes into
  * the design the run is bound to (`run.input.designId`). When it is called, how the owner confirms
  * and how coding goes on afterwards is the delegation's business; this only runs the role.
@@ -23,7 +23,7 @@ export async function runDesigner(app: App, o: {
   o.event("status", { phase: "design", text: o.design.revision ? `改方案：按意见写第 ${o.design.revision + 1} 版` : "写方案：调查后交一份方案，等本人确认后再编码" });
   const before = o.design.revision;
   const res = await runRole(app, {
-    role: "designer",
+    role: "tech-designer",
     spaceId: o.run.spaceId ?? o.design.spaceId,
     spaces: o.spaces,
     task: [

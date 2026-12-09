@@ -9090,7 +9090,7 @@ def({
       throw new HttpError(400, "这次运行没有绑定方案：submit_design 只在写方案、评估别人的方案、编码后交变更说明或分支评审拆分的运行里用");
     // Only the designer writes an own or someone else's design; the coder and the split write change descriptions.
     const target = s.getDesign(ctx.app, designId);
-    if (target.origin !== "derived" && ctx.role !== "designer")
+    if (target.origin !== "derived" && ctx.role !== "tech-designer")
       throw new HttpError(400, `这次${code && !(code.input as { branches?: unknown }).branches ? "交办照方案" : "评审对照方案"} ${target.id} 做，不交变更说明：${code && (code.input as { branches?: unknown }).branches ? "拆分用 submit_change_points 的 decisions 把文件归到决定上" : "偏差和更简单的做法写在 finish_task 里"}`);
     const { note, ...body } = a;
     const { submitRevision } = s;
@@ -9130,7 +9130,7 @@ def({
 
 def({
   name: "assess_design",
-  description: "跟进别人写的技术方案：让写方案的角色（designer）读文档和要改的仓库，如实提取作者决定了什么、回到代码核对事实，再逐个写意见（问题、风险、改进、要问作者的），交成一份“别人的方案”。后台运行，完成后通知本人，结果也回到这个会话。文档要先是材料（飞书文档或网页先 import_url）；有事项就挂上。文档更新后对同一份方案再调用（传 design_id），上一版的意见会逐条给出现在的状态。返回运行 id 和方案 id。",
+  description: "跟进别人写的技术方案：让写方案的角色（tech-designer）读文档和要改的仓库，如实提取作者决定了什么、回到代码核对事实，再逐个写意见（问题、风险、改进、要问作者的），交成一份“别人的方案”。后台运行，完成后通知本人，结果也回到这个会话。文档要先是材料（飞书文档或网页先 import_url）；有事项就挂上。文档更新后对同一份方案再调用（传 design_id），上一版的意见会逐条给出现在的状态。返回运行 id 和方案 id。",
   write: true,
   schema: z.object({
     title: z.string().min(1).max(200).describe("方案的名字，一般是文档标题"),
@@ -9141,7 +9141,7 @@ def({
     author: z.string().max(80).optional().describe("方案作者（显示名）"),
     note: z.string().max(4000).optional().describe("本人关心的点：要重点看什么、担心什么"),
     design_id: z.string().optional().describe("重新评估已有的别人的方案（文档更新后）"),
-    execution: executionSchema.optional().describe("评估用哪个 AI；不给时按 designer 角色的设置"),
+    execution: executionSchema.optional().describe("评估用哪个 AI；不给时按 tech-designer 角色的设置"),
   }),
   handler: async (ctx, a) => {
     const execution = validateExecution(ctx.app, a.execution, ctx.userId, false, policyScope(ctx.app, "design"));

@@ -74,7 +74,7 @@ export default function register(api: PluginApi) {
     features: [
       { id: "design", label: "读设计稿", description: "读你能看到的 Figma 文件：页面、画框里的文字和组件", scopes: ["current_user:read", "file_content:read", "file_metadata:read"] },
       { id: "comments", label: "读评论", description: "连同文件上的评论一起读", scopes: ["file_comments:read"] },
-      { id: "projects", label: "读项目和团队的文件列表", description: "盯着一个项目或团队时，找出里面改过的文件", scopes: ["projects:read"] },
+      { id: "projects", label: "读项目和团队的文件列表", description: "盯着一个项目或团队时，找出里面改过的文件", scopes: ["folders:read"] },
     ],
     syncMinutes: 120,
     guide: "file 的 id 是文件链接里 /file/ 或 /design/ 后面那段（直接给链接也行）；project、team 的 id 在 Figma 网页地址 …/team/<团队 id>/project/<项目 id> 里。",

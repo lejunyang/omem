@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：写方案的角色改名 `tech-designer`，Figma 授权报 invalid scope
+
+- **角色改名**：内置角色 `designer`（写技术方案、评估别人的方案）改叫 `tech-designer`，把 “designer” 留给以后和视觉设计有关的角色。只换名字，说明和工具没变。
+- **旧名字照常能用**：`RETIRED_ROLES` 加了 `designer → tech-designer`，流程阶段、设备上的调用写旧名时得到新角色；`agents.roles` / `roleModels` / `roleGroups` 和操作规则里的旧名在加载时换成新名；按角色筛运行时，记在旧名下的也找得到。
+- **本人改过的说明跟着改名**：改名的角色（`RENAMED_ROLES`）在 `library/_roles` 里的副本和它的 `.base` 直接换成新文件名，不像并入别的角色那样放进 `.retired/`；叠加设置照旧并过去。
+- **Figma 授权失败**：平台包的“读项目和团队的文件列表”申请的是 `projects:read`，Figma 已弃用，新建的应用勾不了，授权页直接报 “invalid scope for this app”。改成 `folders:read`。
+- **告诉主人要开通哪些 scope**：设置里平台应用的“额外的权限”一栏下面，列出这个平台各项功能会申请的 scope（`src/auth/apps.ts` 的 `appView`）。平台应用后台没开通的 scope 一旦出现在授权链接里，整次授权都会被拒。
+- 测试 `test/item-role.test.ts`、`test/platform-packs.test.ts`。
+
 ## 2026-12-09：主进程堆采样（`diag.heapSampling`）
 
 - **起因**：主进程的 V8 堆几天里有三次在 6–9 小时里从约 1 GB 涨到 3.5–4 GB，12-08 撞到 4.2 GB 上限崩了一次；其中一次没重启也降了回来，不像永久泄漏，现有指标对不出是哪类活动。整堆快照要停服务一分钟，所以改用采样。

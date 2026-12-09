@@ -115,7 +115,7 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
 "kb-scout": ["kb-scout", 4834, 4781, 2781, 2728],
 "req-splitter": ["req-split", 6056, 6003, 3482, 3429],
 "business-analyst": ["code", 5394, 5341, 2820, 2767],
-"designer": ["design", 5943, 5890, 3253, 3200],
+"tech-designer": ["design", 5943, 5890, 3253, 3200],
   // 实测 2026-12-02：本人刚在这个会话里说过话（“N 分钟前”）不选 handle、草稿多半没用上的同类不选 handle 之后。
 "mention-triage": ["mention", 3833, 3780, 2818, 2765],
   // 实测 2026-12-02：人物卡以共享画像为准、可用 update_profile 记角色和在做的事之后。
