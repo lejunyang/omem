@@ -117,13 +117,15 @@ describe("evaluation scouts over fake ACP", () => {
   });
   const evaluate = async (pair: object) => {
     writeFileSync(planFile, JSON.stringify({ pair: { read: source, ...pair } }));
+    rmSync(`${planFile}.answers`, { force: true });
     const started = startEval(app, { caseIds: [caseId], configs: [{ label: "关闭", pairing: { mode: "off" } }, { label: "帮查", pairing: { mode: "scout" } }] });
     const done = await waitForRun(app, started.runId);
     expect(done.error).toBeNull();
     return getEval(app, started.id);
   };
   it("scores the final revised answer, compares off/scout, and never writes live notes", async () => {
-    const e = await evaluate({ delay: 1500 });
+    // The scout notes after both arms answered: the run's first search starts the search process and can outlast a fixed delay.
+    const e = await evaluate({ afterAnswers: 2 });
     expect(e.rows[0].results.A).toMatchObject({ status: "done", score: 0.5 });
     const b = e.rows[0].results.B;
     expect(b).toMatchObject({ status: "done", score: 1, pairing: [{ status: "done", revised: true, changed: true, notes: [{ delivered: true, beforeAnswer: false, cited: true }] }] });

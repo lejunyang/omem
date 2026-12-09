@@ -197,7 +197,8 @@ function acpApp(protocol: boolean) {
   const log = join(app.home, "deleted.txt");
   const profile = agentProfileSchema.parse({ id: "fake-acp", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], archiveArgs: [resolve("test/fake-session-archive.ts"), protocol ? join(app.home, "fallback.txt") : log], env: { FAKE_MODE: "background", ...(protocol ? { FAKE_DELETE_LOG: log } : {}) } });
   app.config.agents.profiles = [profile]; saveConfig(app.config, app.home);
-  return { app, profile, deleted: () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [] };
+  // Saving merges with the file on disk and may replace the section: changes below must reach the configured profile.
+  return { app, profile: app.config.agents.profiles.find((p) => p.id === profile.id)!, deleted: () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [] };
 }
 
 describe("unified ACP cleanup", () => {

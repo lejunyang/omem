@@ -18,7 +18,7 @@ import { commitLibrary, ensureLibraryRepo } from "../src/core/git.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startServer } from "../src/server/http.ts";
-import { testApp } from "./helpers.ts";
+import { sqliteOnly, testApp } from "./helpers.ts";
 
 async function englishApp() {
   const app = testApp();
@@ -282,7 +282,8 @@ describe("plugins", () => {
     expect(snapshot(store).recentMaterials).toMatchObject([{ sourceId: id, ...material }]);
   });
 
-  it("keeps a pulled single-line chat citation when opening and answering a bank quiz", async () => {
+  // What is tested is how a pull rewrites the citation; the local-citation path is the test above.
+  it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("keeps a pulled single-line chat citation when opening and answering a bank quiz", async () => {
     const app = await englishApp();
     const peer = testApp();
     createSpace(peer, { id: "english", name: "英语", kind: "learning" });
