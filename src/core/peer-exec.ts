@@ -122,7 +122,8 @@ export async function diag(app: App) {
     // spawner: the helper that starts short commands (core/spawner.ts): its pid, commands run, crashes.
     part("内存", () => ({ now: memoryNow(), vectorIndex: vectorIndex().stats(), searchProcess: readProcessStats(app), spawner: spawnerStats(), history: memoryHistory() })),
     // Main-thread stalls and the synchronous steps behind them (core/loop-monitor.ts).
-    part("事件循环", () => loopStats()),
+    // With how often the source trees were built whole and how often a change was patched in (sources/catalog.ts).
+    part("事件循环", () => import("../sources/catalog.ts").then((m) => ({ ...loopStats(), catalog: m.catalogStats() }))),
     part("计数", () => ({
       sources: count("select count(*) n from sources where deleted_at is null"),
       chatMessages: count("select count(*) n from lark_messages"),
