@@ -64,9 +64,57 @@ describe("comparison pairing", () => {
     ]);
   });
 
-  it("does not pair bare tags by geometry alone or pair text to non-text, even with a shared component", () => {
+  const card = (id: string, x: number, tag = "div", label = "查看退款记录") => node(id, {
+    tag, box: [x, 0, 100, 60],
+    children: [node(`${id}-label`, { text: label }), node(`${id}-button`, { comp: button, box: [0, 30, 80, 24] })],
+  });
+  const row = (id: string, children: ProbeNode[]) => node(id, { children });
+
+  it("pairs same-size anonymous containers and continues pairing their descendants", () => {
+    const result = run(row("e", [card("e-card", 0)]), row("a", [card("a-card", 0)]));
+    expect(result.pairs.map(({ expected, actual }) => [expected, actual])).toEqual([
+      ["e", "a"], ["e-card", "a-card"], ["e-card-button", "a-card-button"], ["e-card-label", "a-card-label"],
+    ]);
+    expect(result.pairs[1].score).toBeGreaterThan(0.4);
+    expect(result.unmatched).toEqual({ expected: [], actual: [] });
+  });
+
+  it("uses both the length tolerance and relative size to pair anonymous nodes", () => {
+    const result = run(row("e", [node("e-box", { box: [0, 0, 20, 100] })]),
+      row("a", [node("a-box", { box: [0, 0, 23, 110] })]), undefined,
+      { ...spec(), tolerance: { ...DEFAULT_TOLERANCE, length: 3 } });
+    expect(result.pairs[1]).toMatchObject({ expected: "e-box", actual: "a-box" });
+  });
+
+  it.each([10, 210])("pairs %i repeated anonymous cards by position, regardless of sibling order", (count) => {
+    const cards = (prefix: string, offset: number) => Array.from({ length: count }, (_, i) => card(`${prefix}-${i}`, i * 55 + offset));
+    const result = run(row("e", cards("e", 0)), row("a", cards("a", 4).reverse()));
+    expect(result.pairs).toHaveLength(count * 3 + 1);
+    expect(result.pairs.every(({ expected, actual }) => expected.slice(1) === actual.slice(1))).toBe(true);
+  });
+
+  it("prefers stronger descendant overlap when cards have shifted and one has an extra child", () => {
+    const first = card("a-first", 15, "div", "退款进度");
+    first.children.push(node("a-first-note", { text: "正在审核" }));
+    const result = run(row("e", [card("e-first", 0, "div", "退款进度"), card("e-second", 15)]),
+      row("a", [card("a-second", 0), first]));
+    expect(result.pairs.filter(({ expected }) => /^e-(first|second)$/.test(expected))).toEqual([
+      expect.objectContaining({ expected: "e-second", actual: "a-second" }),
+      expect.objectContaining({ expected: "e-first", actual: "a-first" }),
+    ]);
+  });
+
+  it("pairs Figma containers with different tags using size and descendant structure", () => {
+    const e = probe(row("e", [card("e-card", 0, "frame")]), "figma");
+    const a = probe(row("a", [card("a-card", 12, "section")]));
+    const result = compareProbes(e, a, spec());
+    expect(result.pairs[1]).toMatchObject({ expected: "e-card", actual: "a-card" });
+    expect(result.unmatched).toEqual({ expected: [], actual: [] });
+  });
+
+  it("rejects nearby bare tags of very different sizes and text-to-non-text pairs", () => {
     const result = run(node("e", { children: [node("e-div"), node("e-button", { comp: button, text: "退款" })] }),
-      node("a", { children: [node("a-div"), node("a-button", { comp: button })] }));
+      node("a", { children: [node("a-div", { box: [1, 1, 350, 240] }), node("a-button", { comp: button })] }));
     expect(result.unmatched).toEqual({ expected: ["e-div", "e-button"], actual: ["a-div", "a-button"] });
     expect(result.pairs).toHaveLength(1);
     const onlyStyle = run(node("e", { children: [node("e-div")] }), node("a"), { layers: ["style"] });
