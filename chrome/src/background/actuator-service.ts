@@ -14,6 +14,8 @@ import { createTabOperationQueue } from "./tab-operation-queue.ts";
 import type { TaskControl } from "./bridge-client.ts";
 import type { NetworkReceipt } from "./bridge-requests.ts";
 import { encodeUploadFiles, type UploadFileSource } from "../shared/upload-files.ts";
+import { parseProbeArgs } from "../shared/ui-probe.ts";
+import { pageProbe } from "./ui-probe-page.ts";
 
 export const OWNED_TABS_KEY = "omem.bridge.ownedTabs";
 export interface ActuatorGate {
@@ -312,6 +314,13 @@ export function createActuatorService(gate: ActuatorGate, uploadFileSource?: Upl
     await control.update({ tabId: id });
     requireSuccess(await invoke(id, { kind: "inspect" }, task, control));
     if (task.kind === "act" || task.kind === "replay") return runSteps(task, id, control);
+    if (task.kind === "read" && task.args.probe) {
+      // 页面快照（omem 的 uidesign_probe）：节点树 + 可见区域截图。截图失败不连累快照，原因随结果交回。
+      const probe = await pageProbe(id, parseProbeArgs(task.args.probe));
+      if (!task.args.screenshot) return { ok: true, result: { probe } };
+      const shot = await actuatorScreenshot(await tab(id, control), await sites(task.taskId)).catch((e: Error) => ({ screenshotError: e.message.slice(0, 300) }));
+      return { ok: true, result: { probe, ...shot } };
+    }
     if (task.kind === "read") {
       const reply = await invoke(id, { kind: "read", start: Number(task.args.start ?? 0), limit: Math.min(200_000, Number(task.args.limit ?? 20_000)), selectors: task.args.selectors as Record<string, string> | undefined }, task, control);
       requireSuccess(reply);

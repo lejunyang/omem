@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "vite";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const entries = ["page-hook", "page-hook-observer", "page-bridge", "dom-actuator", "file-chooser", "agent-capsule", "browser-fetch", "runtime-buffer", "runtime-buffer-late", "runtime-console", "diagnostic-bridge", "simulator-env", "pick-overlay", "watch", "watch-marks", "recorder", "user-state-storage-hook"];
+const entries = ["page-hook", "page-hook-observer", "page-bridge", "dom-actuator", "file-chooser", "agent-capsule", "browser-fetch", "runtime-buffer", "runtime-buffer-late", "runtime-console", "diagnostic-bridge", "simulator-env", "pick-overlay", "watch", "watch-marks", "recorder", "user-state-storage-hook", "ui-probe"];
 const watch = process.argv.includes("--watch");
 
 for (const name of entries) {
