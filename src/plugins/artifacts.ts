@@ -1,5 +1,5 @@
 import type { App } from "../core/app.ts";
-import { HttpError } from "../core/util.ts";
+import { HttpError, webBase } from "../core/util.ts";
 import type { PluginArtifact, PluginArtifactInput } from "./types.ts";
 
 /**
@@ -30,12 +30,12 @@ export async function savePluginArtifact(app: App, call: { userId: string; runId
     if (exists) {
       const { attachBytes, artifactPath } = await import("../agents/artifacts.ts");
       const a = await attachBytes(app, call.runId, input.data, name, { caption, source: "agent", by: call.userId });
-      return { id: a.id, kind: "artifact", name: a.name, mime: a.mime, size: a.size, url: a.url, path: artifactPath(app, a) };
+      return { id: a.id, kind: "artifact", name: a.name, mime: a.mime, size: a.size, url: `${webBase(app) ?? ""}${a.url}`, path: artifactPath(app, a) };
     }
   }
   const { saveAttachment } = await import("../agents/attachments.ts");
   const { storedPath } = await import("../core/stored-files.ts");
   const { mimeOf } = await import("../agents/artifacts.ts");
   const saved = saveAttachment(app, Buffer.from(input.data.buffer, input.data.byteOffset, input.data.byteLength), name, mimeOf(name), call.userId);
-  return { id: `file:${saved.name}`, kind: "file", name: saved.filename, mime: mimeOf(saved.name), size: saved.size, url: `/api/files/${saved.name}`, path: storedPath(app, saved.name) ?? undefined };
+  return { id: `file:${saved.name}`, kind: "file", name: saved.filename, mime: mimeOf(saved.name), size: saved.size, url: `${webBase(app) ?? ""}/api/files/${saved.name}`, path: storedPath(app, saved.name) ?? undefined };
 }

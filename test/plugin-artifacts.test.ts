@@ -13,7 +13,7 @@ const PNG = new Uint8Array(Buffer.from("89504e470d0a1a0a0000000d4948445200000001
 describe("plugin artifacts", () => {
   it("keeps bytes on the run as one of its artifacts", async () => {
     const app = testApp();
-    const r = createRun(app, { kind: "chat", spaceId: "personal", title: "渲染" });
+    const r = createRun(app, { kind: "ask", spaceId: "personal", title: "渲染" });
     const a = await savePluginArtifact(app, { userId: "owner", runId: r.id, plugin: "figma" }, { name: "../登录页.png", data: PNG, caption: "登录页" });
     expect(a).toMatchObject({ kind: "artifact", name: "登录页.png", mime: "image/png", size: PNG.length });
     expect(a.id).toMatch(/^af/);
