@@ -202,6 +202,30 @@ describe("问题清单：状态、权限、例外和接口", () => {
     expect(listChecks(app, null, { target: "run:demo" })[0].summary).toMatchObject({ error: 0, ignored: 1 });
   });
 
+  it("页面问题记成例外带上元素的选择器，不放过整页", () => {
+    // A page finding names its node by the selector: the exception is for that element on that page.
+    const page = recordCheck(app, { spaceId: "shop", runId: null, kind: "page", target: "https://shop.example/orders/10086#scene=default", outcome: "errors", by: OWNER,
+      findings: [
+        finding({ id: "page:spacing-scale:n7:gap", layer: "rule", file: undefined, line: undefined, node: ".refund-dialog > .amount-bar", actual: "间距 7px" }),
+        finding({ id: "page:token-color:root:bg", rule: "token-color", layer: "rule", file: undefined, line: undefined, node: undefined, actual: "背景色：#123456" }),
+      ] });
+    const [withNode, noNode] = checkFindings(app, page.id);
+    const [made] = updateFindings(app, owner, null, [{ id: withNode.id, status: "ignored", note: "金额条的特殊间距", exception: true }]);
+    const p = listSpecProposals(app, { spec: "example-shop", spaces: null }).find((x) => x.id === made.proposal)!;
+    expect(p.change.value).toMatchObject({ rule: "spacing-scale", page: "/orders/10086", selector: ".refund-dialog > .amount-bar" });
+    // Without an element the exception would cover the whole page: refused, the finding stays as it was.
+    const [refused] = updateFindings(app, owner, null, [{ id: noNode.id, status: "ignored", note: "整页的底色", exception: true }]);
+    expect(refused.error).toContain("放过整页");
+    expect(checkFindings(app, page.id, "open").map((f) => f.id)).toContain(noNode.id);
+    // A prototype's target is not an address: the selector alone.
+    const proto = recordCheck(app, { spaceId: "shop", runId: null, kind: "page", target: "proto:udp_demo#scene=empty", outcome: "errors", by: OWNER,
+      findings: [finding({ id: "page:spacing-scale:n2:gap", layer: "rule", file: undefined, line: undefined, node: ".empty-state", actual: "间距 5px" })] });
+    const [made2] = updateFindings(app, owner, null, [{ id: checkFindings(app, proto.id)[0].id, status: "ignored", note: "空态的留白", exception: true }]);
+    const p2 = listSpecProposals(app, { spec: "example-shop", spaces: null }).find((x) => x.id === made2.proposal)!;
+    expect(p2.change.value).toMatchObject({ selector: ".empty-state" });
+    expect((p2.change.value as { page?: string }).page).toBeUndefined();
+  });
+
   it("重新检查同一对象时只沿用忽略：改好过的再出现算没改好", () => {
     const c = recordCheck(app, { spaceId: "shop", runId: null, kind: "source", target: "run:carry", outcome: "errors", findings: [finding(), finding({ id: "x2", line: 9, actual: "margin: 9px" })], by: OWNER });
     const [a, b] = checkFindings(app, c.id);
