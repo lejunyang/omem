@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { dimsOf, isPacked, pack, unpackInto } from "./vector-codec.ts";
+import { GRAPH_CANDIDATES, GraphRows, buildRunning, removeOtherGenerations } from "./vector-graph.ts";
 
 /** Read-only search processes drop their matrices when the host clears them (model change). */
 export const vectorChanges = new EventEmitter();
@@ -28,9 +29,12 @@ export type VectorChange = { op: "clear" };
  * the file and replays the log since then. A million 1024-dim vectors took 20+ seconds to read
  * from SQLite (4 GB of float32 blobs) every time the search process had been idle and exited.
  *
- * It is exact (brute force). Measured on 2 CPU cores with 512-dim vectors: ~170k chunks across 10
- * spaces search in a few hundred ms over all spaces and tens of ms within one. Beyond roughly
- * half a million chunks, put an ANN engine (sqlite-vec, Qdrant, pgvector…) behind this interface.
+ * Small spaces are scanned exactly (brute force): a million rows take about a second. A space with
+ * at least `graph.min` rows instead gets a graph (search/vector-graph.ts), built in its own process
+ * while the space is still scanned in memory; once it is there the space's rows leave memory, the
+ * graph proposes candidates and they are scored the same way. Changes since the graph was built are
+ * replayed from the log: changed and removed rows are masked, current rows sit in a small in-memory
+ * matrix next to it, and past a share of the space a new generation is built in the background.
  */
 export interface VectorIndex {
   /** Bring loaded spaces up to date and load these spaces (all when omitted) without blocking. */
@@ -49,6 +53,33 @@ export interface VectorIndex {
 type Seg = { n: number; ids: Int32Array; codes: Int8Array; scales: Float32Array };
 type SpaceMatrix = { dims: number; segs: Seg[] };
 const count = (m: SpaceMatrix) => m.segs.reduce((a, g) => a + g.n, 0);
+/** A space searched through its graph: rows of the graph's generation that changed since (masked), and their current form. */
+type GraphSpace = { graph: GraphRows; masked: Set<number>; delta: SpaceMatrix | null };
+type Entry = SpaceMatrix | GraphSpace | null;
+const isGraph = (e: Entry | undefined): e is GraphSpace => !!e && "graph" in e;
+const entryCount = (e: Entry) => (!e ? 0 : isGraph(e) ? e.graph.n - e.masked.size + (e.delta ? count(e.delta) : 0) : count(e));
+/** Changes to a graph space past which a new generation is built. */
+const GRAPH_REBUILD = (n: number) => Math.max(5000, Math.floor(n * 0.05));
+/** After a build fails, the same space is not tried again for this long. */
+const GRAPH_RETRY_MS = 3_600_000;
+/** Graph options: the smallest space that gets one, and how a generation is built (its own process in the search process). */
+export type GraphOptions = { min: number; build: (space: string, key: string, gen: number) => Promise<boolean> };
+
+/** The best `limit` scores, kept sorted (limit is tens, rows are many). */
+class Top {
+  readonly items: { chunkId: number; score: number }[] = [];
+  floor = -Infinity;
+  private limit: number;
+  constructor(limit: number) { this.limit = limit; }
+  push(chunkId: number, score: number) {
+    const top = this.items;
+    let j = top.length;
+    while (j > 0 && top[j - 1].score < score) j--;
+    top.splice(j, 0, { chunkId, score });
+    if (top.length > this.limit) top.pop();
+    if (top.length >= this.limit) this.floor = top[top.length - 1].score;
+  }
+}
 
 const PAGE = 4000;
 /** Changes to one space past which reading it again is cheaper than patching it. */
@@ -59,15 +90,15 @@ const HEADER = 32;
 
 
 const yieldLoop = () => new Promise<void>((ok) => setImmediate(ok));
-const modelOf = (db: Db) => one<{ value: string }>(db, "select value from kv where key = 'embedding_model'")?.value ?? "";
-const logEnd = (db: Db) => one<{ s: number | null }>(db, "select max(seq) s from vector_log")?.s ?? 0;
+export const modelOf = (db: Db) => one<{ value: string }>(db, "select value from kv where key = 'embedding_model'")?.value ?? "";
+export const logEnd = (db: Db) => one<{ s: number | null }>(db, "select max(seq) s from vector_log")?.s ?? 0;
 const logFloor = (db: Db) => Number(one<{ value: string }>(db, "select value from kv where key = 'vector_log_floor'")?.value ?? 0) || 0;
-const modelHash = (model: string) => createHash("sha256").update(model).digest().subarray(0, 8);
+export const modelHash = (model: string) => createHash("sha256").update(model).digest().subarray(0, 8);
 
 let tmpSeq = 0;
 
 export class MemoryIndex implements VectorIndex {
-  private spaces = new Map<string, SpaceMatrix | null>();
+  private spaces = new Map<string, Entry>();
   /** Log position the loaded spaces reflect; -1 before the first look. */
   private seq = -1;
   private model: string | null = null;
@@ -77,12 +108,26 @@ export class MemoryIndex implements VectorIndex {
   private snapshotMin: number;
   /** Spaces whose snapshot should be (re)written once the current search is answered. */
   private dirty = new Set<string>();
+  private graphOpts: GraphOptions | null;
+  /** Spaces waiting for a graph build, the one being built, and those built (opened at the next prepare). */
+  private graphQueue: string[] = [];
+  private graphBuilding: string | null = null;
+  private graphBuilt = new Set<string>();
+  /** Spaces another process is building; looked at again at each prepare. */
+  private graphElsewhere = new Set<string>();
+  private graphFailed = new Map<string, number>();
   /** Snapshot activity, for tests and diag. */
-  readonly counters = { snapshotReads: 0, snapshotWrites: 0, fullLoads: 0, patched: 0 };
+  readonly counters = { snapshotReads: 0, snapshotWrites: 0, fullLoads: 0, patched: 0, graphOpens: 0, graphBuilds: 0 };
 
-  constructor(opts: { snapshotDir?: string; snapshotMin?: number } = {}) {
+  constructor(opts: { snapshotDir?: string; snapshotMin?: number; graph?: GraphOptions } = {}) {
     this.snapshotDir = opts.snapshotDir ?? null;
     this.snapshotMin = opts.snapshotMin ?? 20_000;
+    this.graphOpts = opts.graph && this.snapshotDir ? opts.graph : null;
+  }
+
+  /** Resolves once no graph build is queued or running (tests). */
+  async graphsIdle() {
+    while (this.graphBuilding || this.graphQueue.length) await new Promise((ok) => setTimeout(ok, 20));
   }
 
   prepare(app: App, spaces?: string[]) {
@@ -94,6 +139,7 @@ export class MemoryIndex implements VectorIndex {
   private async doPrepare(db: Db, spaces?: string[]) {
     if (this.db !== db) this.reset(db);
     this.catchUp(db);
+    this.openBuiltGraphs(db);
     const ids = spaces ?? all<{ id: string }>(db, "select id from spaces").map((r) => r.id);
     for (const sp of ids) {
       if (!this.spaces.has(sp)) await this.load(db, sp);
@@ -103,6 +149,10 @@ export class MemoryIndex implements VectorIndex {
   }
 
   private reset(db: Db | null) {
+    for (const e of this.spaces.values()) if (isGraph(e)) e.graph.close();
+    this.graphQueue = [];
+    this.graphBuilt.clear();
+    this.graphElsewhere.clear();
     this.spaces.clear();
     this.dirty.clear();
     this.seq = -1;
@@ -115,6 +165,7 @@ export class MemoryIndex implements VectorIndex {
     const model = modelOf(db);
     if (this.seq < 0 || model !== this.model) {
       // First look, or the model changed (every vector was cleared and is being made again).
+      for (const e of this.spaces.values()) if (isGraph(e)) e.graph.close();
       this.spaces.clear();
       this.model = model;
       this.seq = logEnd(db);
@@ -140,21 +191,14 @@ export class MemoryIndex implements VectorIndex {
   private patch(db: Db, sp: string, ids: Set<number>) {
     const m = this.spaces.get(sp);
     if (m === undefined) return;
+    if (isGraph(m)) return this.patchGraph(db, sp, m, ids);
     if (m && ids.size > PATCH_MAX(count(m))) {
       this.spaces.delete(sp);
       return;
     }
     let target = m;
     if (target) removeIds(target, ids);
-    const list = [...ids];
-    for (let i = 0; i < list.length; i += 500) {
-      const part = list.slice(i, i + 500);
-      const rows = all<{ id: number; embedding: Uint8Array }>(db, `select id, embedding from chunks where space_id = ? and embedding is not null and id in (${part.map(() => "?").join(",")})`, sp, ...part);
-      for (const r of rows) {
-        target ??= alloc(dimsOf(r.embedding), rows.length);
-        push(target, r.id, r.embedding);
-      }
-    }
+    target = readInto(db, sp, ids, target);
     if (target !== m) this.spaces.set(sp, target);
     this.counters.patched += ids.size;
     if (!target) return;
@@ -163,7 +207,101 @@ export class MemoryIndex implements VectorIndex {
     if (count(target) >= this.snapshotMin && ids.size > Math.max(1000, count(target) * 0.05)) this.dirty.add(sp);
   }
 
+  /** Mask the graph's rows of these ids and keep their current form beside it. */
+  private patchGraph(db: Db, sp: string, e: GraphSpace, ids: Set<number>) {
+    for (const id of ids) {
+      const row = e.graph.rowOf(id);
+      if (row >= 0) e.masked.add(row);
+    }
+    if (e.delta) removeIds(e.delta, ids);
+    e.delta = readInto(db, sp, ids, e.delta);
+    this.counters.patched += ids.size;
+    if (e.masked.size + (e.delta ? count(e.delta) : 0) > GRAPH_REBUILD(e.graph.n)) this.wantGraph(sp);
+  }
+
+  /** The space's current graph generation, brought up to date, if it is whole and agrees with the database. */
+  private openGraph(db: Db, sp: string): GraphSpace | null {
+    if (!this.graphOpts) return null;
+    const key = fileKey(sp);
+    const graph = GraphRows.open(this.snapshotDir!, key, modelHash(this.model ?? modelOf(db)));
+    if (!graph) return null;
+    // Older than the log reaches back: changes in between are unknown.
+    if (graph.seq < logFloor(db)) { graph.close(); return null; }
+    const e: GraphSpace = { graph, masked: new Set(), delta: null };
+    const ids = new Set(all<{ chunk_id: number }>(db, "select chunk_id from vector_log where space_id = ? and seq > ?", sp, graph.seq).map((r) => r.chunk_id));
+    if (ids.size) this.patchGraph(db, sp, e, ids);
+    const total = one<{ n: number }>(db, "select count(*) n from chunks where space_id = ? and embedding is not null", sp)?.n ?? 0;
+    if (entryCount(e) !== total || !graphSampleMatches(db, sp, e)) { graph.close(); return null; }
+    this.counters.graphOpens++;
+    removeOtherGenerations(this.snapshotDir!, key, graph.gen);
+    // Its rows now live in the graph's own file.
+    void rm(this.snapshotFile(sp), { force: true }).catch(() => {});
+    return e;
+  }
+
+  /** Swap in graphs built since the last prepare, for spaces that are loaded. */
+  private openBuiltGraphs(db: Db) {
+    for (const sp of this.graphElsewhere) {
+      if (buildRunning(this.snapshotDir!, fileKey(sp))) continue;
+      this.graphElsewhere.delete(sp);
+      this.graphBuilt.add(sp);
+    }
+    for (const sp of this.graphBuilt) {
+      const old = this.spaces.get(sp);
+      if (old === undefined) continue;
+      const next = this.openGraph(db, sp);
+      if (!next) continue;
+      if (isGraph(old)) old.graph.close();
+      this.spaces.set(sp, next);
+      this.dirty.delete(sp);
+    }
+    this.graphBuilt.clear();
+  }
+
+  /** Queue a graph build for a space (one at a time). */
+  private wantGraph(sp: string) {
+    if (!this.graphOpts || this.graphBuilding === sp || this.graphQueue.includes(sp) || this.graphElsewhere.has(sp)) return;
+    if (Date.now() - (this.graphFailed.get(sp) ?? 0) < GRAPH_RETRY_MS) return;
+    this.graphQueue.push(sp);
+    this.nextGraph();
+  }
+
+  private nextGraph(): void {
+    if (!this.graphOpts || this.graphBuilding) return;
+    const sp = this.graphQueue.shift();
+    if (sp === undefined) return;
+    const key = fileKey(sp);
+    if (buildRunning(this.snapshotDir!, key)) {
+      this.graphElsewhere.add(sp);
+      return this.nextGraph();
+    }
+    this.graphBuilding = sp;
+    const db = this.db;
+    void mkdir(this.snapshotDir!, { recursive: true })
+      .then(() => this.graphOpts!.build(sp, key, Date.now()))
+      .then((ok) => {
+        if (this.db !== db) return;
+        if (ok) { this.graphBuilt.add(sp); this.counters.graphBuilds++; } else this.graphFailed.set(sp, Date.now());
+      }, (e) => {
+        this.graphFailed.set(sp, Date.now());
+        console.warn(`[omem] 向量图索引构建失败（${sp}）：${(e as Error).message}`);
+      })
+      .finally(() => { this.graphBuilding = null; this.nextGraph(); });
+  }
+
   private async load(db: Db, sp: string) {
+    if (this.graphOpts) {
+      const total = one<{ n: number }>(db, "select count(*) n from chunks where space_id = ? and embedding is not null", sp)?.n ?? 0;
+      if (total >= this.graphOpts.min) {
+        const g = this.openGraph(db, sp);
+        if (g) {
+          this.spaces.set(sp, g);
+          return;
+        }
+        // Scanned in memory until its graph is there.
+        this.wantGraph(sp);
+      }
+    }
     // Position first: whatever changes while the pages are read is replayed by the next catch-up.
     const base = logEnd(db);
     const snap = await this.readSnapshot(db, sp);
@@ -175,7 +313,7 @@ export class MemoryIndex implements VectorIndex {
       // database (a data directory whose database was replaced), mean it is not this library's.
       const total = one<{ n: number }>(db, "select count(*) n from chunks where space_id = ? and embedding is not null", sp)?.n ?? 0;
       const now = this.spaces.get(sp);
-      if (now !== undefined && (now ? count(now) : 0) === total && (!now || sampleMatches(db, sp, now))) return;
+      if (now !== undefined && !isGraph(now) && (now ? count(now) : 0) === total && (!now || sampleMatches(db, sp, now))) return;
       this.spaces.delete(sp);
     }
     this.counters.fullLoads++;
@@ -200,7 +338,7 @@ export class MemoryIndex implements VectorIndex {
   }
 
   private snapshotFile(sp: string) {
-    return join(this.snapshotDir!, createHash("sha256").update(sp).digest("hex").slice(0, 24) + ".vec");
+    return join(this.snapshotDir!, fileKey(sp) + ".vec");
   }
 
   private async readSnapshot(db: Db, sp: string): Promise<{ m: SpaceMatrix; seq: number } | null> {
@@ -241,7 +379,7 @@ export class MemoryIndex implements VectorIndex {
     this.dirty.clear();
     for (const sp of list) {
       const m = this.spaces.get(sp);
-      if (!m || this.db !== db) continue;
+      if (!m || isGraph(m) || this.db !== db) continue;
       // A space read in full reflects the log up to where it started reading; a patched one, up to now.
       const seq = Math.min(snapshotSeq.get(m) ?? this.seq, this.seq);
       try {
@@ -279,30 +417,16 @@ export class MemoryIndex implements VectorIndex {
 
   search(_app: App, q: Float32Array, spaces: string[] | undefined, limit: number) {
     const ids = spaces ?? [...this.spaces.keys()];
-    // Keep the best `limit` in a small sorted array (limit is tens, n is large).
-    const top: { chunkId: number; score: number }[] = [];
-    let floor = -Infinity;
+    const top = new Top(limit);
     for (const sp of ids) {
       const m = this.spaces.get(sp);
-      if (!m || m.dims !== q.length) continue;
-      const dims = m.dims;
-      for (const g of m.segs) {
-        const { codes, scales } = g;
-        for (let i = 0; i < g.n; i++) {
-          let s = 0;
-          const off = i * dims;
-          for (let k = 0; k < dims; k++) s += codes[off + k] * q[k];
-          s *= scales[i];
-          if (top.length >= limit && s <= floor) continue;
-          let j = top.length;
-          while (j > 0 && top[j - 1].score < s) j--;
-          top.splice(j, 0, { chunkId: g.ids[i], score: s });
-          if (top.length > limit) top.pop();
-          if (top.length >= limit) floor = top[top.length - 1].score;
-        }
-      }
+      if (!m) continue;
+      if (isGraph(m)) {
+        searchGraph(m, q, limit, top);
+        if (m.delta) scan(m.delta, q, top);
+      } else scan(m, q, top);
     }
-    return top;
+    return top.items;
   }
 
   clear() {
@@ -313,9 +437,14 @@ export class MemoryIndex implements VectorIndex {
   stats() {
     let vectors = 0;
     let bytes = 0;
-    for (const m of this.spaces.values()) {
-      if (!m) continue;
-      for (const g of m.segs) {
+    for (const e of this.spaces.values()) {
+      if (!e) continue;
+      const m = isGraph(e) ? e.delta : e;
+      if (isGraph(e)) {
+        vectors += e.graph.n - e.masked.size;
+        bytes += e.graph.ids.byteLength + e.graph.scales.byteLength;
+      }
+      for (const g of m?.segs ?? []) {
         vectors += g.n;
         bytes += g.codes.byteLength + g.ids.byteLength + g.scales.byteLength;
       }
@@ -326,6 +455,74 @@ export class MemoryIndex implements VectorIndex {
 
 /** Log position a matrix reflects (for its snapshot). */
 const snapshotSeq = new WeakMap<SpaceMatrix, number>();
+
+/** A space's file name stem in the snapshot directory. */
+const fileKey = (sp: string) => createHash("sha256").update(sp).digest("hex").slice(0, 24);
+
+/** Score every row of a matrix into `top`. */
+function scan(m: SpaceMatrix, q: Float32Array, top: Top) {
+  if (m.dims !== q.length) return;
+  const dims = m.dims;
+  for (const g of m.segs) {
+    const { codes, scales } = g;
+    for (let i = 0; i < g.n; i++) {
+      let s = 0;
+      const off = i * dims;
+      for (let k = 0; k < dims; k++) s += codes[off + k] * q[k];
+      s *= scales[i];
+      if (s > top.floor) top.push(g.ids[i], s);
+    }
+  }
+}
+
+/** Candidates from the graph, read back and scored like a matrix row. */
+function searchGraph(e: GraphSpace, q: Float32Array, limit: number, top: Top) {
+  const g = e.graph;
+  if (g.dims !== q.length) return;
+  const k = Math.max(GRAPH_CANDIDATES, limit * 2) + Math.min(e.masked.size, GRAPH_CANDIDATES);
+  // In file order, so neighbouring rows share pages.
+  for (const row of g.candidates(q, k).sort((a, b) => a - b)) {
+    if (e.masked.has(row)) continue;
+    const codes = g.codes(row);
+    let s = 0;
+    for (let d = 0; d < g.dims; d++) s += codes[d] * q[d];
+    s *= g.scales[row];
+    if (s > top.floor) top.push(g.ids[row], s);
+  }
+}
+
+/** Read these ids' current vectors in a space into `m` (made when there is none yet). */
+function readInto(db: Db, sp: string, ids: Set<number>, m: SpaceMatrix | null) {
+  const list = [...ids];
+  for (let i = 0; i < list.length; i += 500) {
+    const part = list.slice(i, i + 500);
+    const rows = all<{ id: number; embedding: Uint8Array }>(db, `select id, embedding from chunks where space_id = ? and embedding is not null and id in (${part.map(() => "?").join(",")})`, sp, ...part);
+    for (const r of rows) {
+      m ??= alloc(dimsOf(r.embedding), rows.length);
+      push(m, r.id, r.embedding);
+    }
+  }
+  return m;
+}
+
+/** A few unmasked rows of a graph's file, compared with what the database holds for them now. */
+function graphSampleMatches(db: Db, sp: string, e: GraphSpace, samples = 16) {
+  const g = e.graph;
+  const codes = new Int8Array(g.dims);
+  let checked = 0;
+  for (let k = 0; k < samples && k < g.n; k++) {
+    const row = Math.floor(((k + 0.5) * g.n) / Math.min(samples, g.n));
+    if (e.masked.has(row)) continue;
+    const r = one<{ embedding: Uint8Array }>(db, "select embedding from chunks where id = ? and space_id = ? and embedding is not null", g.ids[row], sp);
+    if (!r || dimsOf(r.embedding) !== g.dims) return false;
+    const scale = unpackInto(r.embedding, codes, 0);
+    if (Math.abs(scale - g.scales[row]) > 1e-6 * Math.max(1, scale)) return false;
+    const stored = g.codes(row);
+    for (let d = 0; d < g.dims; d++) if (codes[d] !== stored[d]) return false;
+    checked++;
+  }
+  return checked > 0 || g.n === 0 || e.masked.size >= g.n;
+}
 
 function seg(dims: number, cap: number): Seg {
   return { n: 0, ids: new Int32Array(cap), codes: new Int8Array(cap * dims), scales: new Float32Array(cap) };
