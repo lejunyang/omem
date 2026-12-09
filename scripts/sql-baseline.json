@@ -1359,7 +1359,7 @@
       }
     },
     "rowid": {
-      "count": 108,
+      "count": 109,
       "files": {
         "src/agents/code-auto-follow.ts": 2,
         "src/agents/code-chain.ts": 1,
@@ -1382,6 +1382,7 @@
         "src/channels/lark-doc-approval.ts": 2,
         "src/channels/lark-knowledge.ts": 1,
         "src/channels/lark-people.ts": 3,
+        "src/channels/lark-personal.ts": 1,
         "src/core/db.ts": 4,
         "src/core/decision-log.ts": 1,
         "src/core/file-refs.ts": 8,

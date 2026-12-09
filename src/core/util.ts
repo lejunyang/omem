@@ -39,6 +39,21 @@ export function json<T>(text: string | null | undefined, fallback: T): T {
 }
 
 /**
+ * Whether two values are the same JSON, whatever the order of object keys. Values read back from the
+ * database may have been rewritten by SQL JSON functions, and databases differ in the key order they
+ * keep, so `JSON.stringify(a) === JSON.stringify(b)` can tell apart what is the same setting.
+ */
+export function sameJson(a: unknown, b: unknown) {
+  const sorted = (v: unknown): unknown =>
+    Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([k, w]) => [k, sorted(w)])) : v;
+  const text = (v: unknown) => {
+    const s = JSON.stringify(v);
+    return s === undefined ? s : JSON.stringify(sorted(JSON.parse(s)));
+  };
+  return text(a) === text(b);
+}
+
+/**
  * How much of a message a run's or a conversation's title keeps. Pages show long titles in two lines
  * with the whole on hover, and a turn's page shows its messages whole; the cut only keeps lists light.
  */

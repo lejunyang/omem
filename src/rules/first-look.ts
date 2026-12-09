@@ -4,7 +4,7 @@ import { one, run as sql } from "../core/db.ts";
 import { noteHandling } from "../core/handling.ts";
 import { notify } from "../core/notify.ts";
 import { larkOpenIdOf, OWNER } from "../core/users.ts";
-import { now, truncate } from "../core/util.ts";
+import { now, sameJson, truncate } from "../core/util.ts";
 import { addRunEvent, getRun, setRunOutput, stopRun, type Run, type RunContext } from "../agents/runs.ts";
 import { eventSummary } from "./compile.ts";
 import { continuedMaterial, evidenceLines, OWNER_CONTINUED, splitFirstLookText } from "./first-look-material.ts";
@@ -486,7 +486,7 @@ async function deepRule(app: App, r: Run, input: FirstLookInput, d: Delivered, m
   const { findRule } = await import("./store.ts");
   const rule = findRule(app, input.rule!.id);
   if (!rule || !rule.enabled) return { runId: null, detail: "规则已停用或删除，没有起深查" };
-  if (requested && !rule.actions.some((action) => JSON.stringify(action) === JSON.stringify(input.rule!.action))) return { runId: null, detail: "规则动作已修改，请重新触发" };
+  if (requested && !rule.actions.some((action) => sameJson(action, input.rule!.action))) return { runId: null, detail: "规则动作已修改，请重新触发" };
   const { deepAgent } = await import("./actions.ts");
   const to = d.to === "none" ? resolveDest(input, "escalate").to : d.to;
   try {

@@ -193,7 +193,8 @@ it("保存和再次确认都按磁盘合并后的地址校验权限与重建目�
   expect(storedModel(app)).toBe(original);
   expect(vectorCounts(app).clear).toBe(2);
   expect(app.config.ai.providers[0].baseUrl).toBe(base);
-  expect(JSON.parse(readFileSync(path, "utf8")).search.retrievers).toEqual([]);
+  // Not saved: the file keeps no retrievers (a file that only holds changed sections has no search section at all).
+  expect(JSON.parse(readFileSync(path, "utf8")).search?.retrievers ?? []).toEqual([]);
 
   expect((await save(second.json().token)).statusCode).toBe(200);
   expect(app.config.ai.providers[0].baseUrl).toBe(base + "/second");
