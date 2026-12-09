@@ -52,6 +52,7 @@ const knobsSchema = z
     firstLook: z.boolean().nullable(),
     probes: z.array(z.string().trim().min(1).max(40)).max(8).nullable(),
     firstTo: z.enum(["chat", "dm", "ephemeral"]).nullable(),
+    forMember: z.string().trim().min(1).max(80).nullable(),
   })
   .partial();
 /** A body that does not parse is the client's mistake (400), not the server's. */

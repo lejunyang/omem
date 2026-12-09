@@ -1,6 +1,6 @@
 # 界面设计协作：设计助理、原型、检查与走查
 
-状态：2026-12-10 设计第三版。设计规范库（A2）已实现，实际做法见 4.1；其余未实现。此前已经在 main 上的有两件：Figma 平台包的只读功能（设计稿、评论、文件列表、版本、组件库、变量、开发资源），账号页勾选几项一起授权。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
+状态：2026-12-10 设计第三版。已经实现的：Figma 平台包的只读功能和账号页勾选几项一起授权；设计规范库（A2，见 4.1）；设计助理（A3，见 5.1、5.2）；预览对成员和访客开放（A4，见 6.4）；源码检查（A5，见 8.2）。其余未实现。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
 
 名字：这件事在代码里叫 `uidesign`。`design` 已经指“技术方案”（`src/designs/`、`read_design`、`submit_design`、角色 `tech-designer`），不再混用。
 
@@ -188,6 +188,60 @@ exceptions:
   decide?: string,               // 要设计同学定的那一点，一句话
   options?: { label: string, note?: string, proto?: string, image?: string }[] }
 ```
+
+### 5.1 实际做法（已实现，2026-12-10）
+
+| 部分 | 做成了什么 |
+| --- | --- |
+| 档案和技能 | 内置插件 `plugins/uidesign/`：档案 `uidesign-assistant`（`agents/assistant.md`），技能 `uidesign-intake`（追问清单、怎么判断规范是否覆盖、三种简报的写法、不该自己答的）。没有服务端代码 |
+| 工具 | `uidesign_brief`，分组 `uidesign`，放进 `ROLE_TOOLS`（只给点名它的档案，不随分组授出）。参数照上面的片段，另加 `answer`：`covered=yes` 时必填，是助手会在群里答的那段。`choice` 要 2–4 个选项，`no` 和 `choice` 要 `decide`；选项的链接只收看的人打得开的 http(s) 地址 |
+| 表 | `uidesign_briefs`：空间、发起的运行、会话、群、提问的人、事项、设计同学（`designer`）、运行的主人（`requester`）、`covered`、模式、要定的点、正文（背景、链路、状态、选项、答复）、状态、卡片（`ask_id`）、是否被推翻、设计同学的决定、提问时刻、从提问到简报的毫秒数。进拉取同步 |
+| 卡片 | 一张普通的提问（`asks`），带宿主处理器 `uidesign-brief`：私聊发给设计同学，网页也能答，只有他能答。设计同学不是运行的主人时按 `ask_user` 的 `to` 那样记 `askedBy`。`yes` 是带“不对，我来看”的知会，`choice` 是选项按钮加说明、原型链接和示意图，`no` 是背景、链路、状态加文字回复 |
+| 回答怎么回来 | 处理器先改简报状态，再把 `[设计同学] …选了 / 的决定 / 点了“不对，我来看”` 作为一条新消息送回这次跟进的会话（持续跟进走 `deliverSituation`，不被预筛掉），助手接着回群里。没有会话的运行只通知运行的主人 |
+| 状态 | `answered`（规范覆盖，知会还开着）、`waiting`（等设计同学）、`decided`、`overturned`（点了“不对，我来看”）、`replaced`（同一会话同一标题又交了一份，旧卡片收回） |
+| 接口 | `GET /api/uidesign/briefs?space=&status=&limit=`、`GET /api/uidesign/briefs/:id`，路由 `self`，按看的人能读的空间筛（读不到的空间 403，读不到的那一份 404） |
+| 统计字段 | `covered`、`lead_ms`、`overturned` 都在表里，数据页之后接 |
+
+**和方案不同的一处：持续跟进原来不能“为成员做”。** `runAsFor: member` 只在普通规则的 Agent 动作上有，持续跟进的动作由宿主固定为 `context`，没有 `runAs`。这一包补了一个持续跟进的设置 `knobs.forMember`（成员的 id），做法和 `runAsAnyone` 的同意一样：
+
+- 保存时宿主在私聊里问这位成员一次（`rule_run_as`，规则 id 是 `situation:<id>`），他同意前每一次仍为本人做；他可以在账号页撤回。换人或取消时，旧的同意卡收回、记录删掉。
+- 他同意以后，每一次跟进的每一轮开始时宿主把这一轮换成为他做（`setActing(runId, 成员, forMember)`），和规则里 `act_as` 换人之后一样：草稿确认、`notify`、`uidesign_brief` 的卡片发给他，读写的空间按他的权限算。所以这条持续跟进的空间要选他能读、能改事项的空间。
+- 换人后 `update_situation` 改现状、标题、小结照常；绑定群（`chat`）要用本人的登录核对本人在不在群里，仍然拒绝，所以这类规则用 `instanceKey: chat` 按群自动绑定。
+- 提示词里写明为谁做、他同意了没有。
+
+**草稿确认发给谁（核实结果）**：原来持续跟进和规则的“先给我看”草稿卡一律发给本人（`larkPost` 用的是 `lark.ownerOpenId`）。现在换成为成员做时发到这位成员的私聊，`allowed` 只有他，本人点不了；卡片上的“（X 确认，草稿已发出）”写点的人。没换人时照旧发给本人。持续跟进的草稿不走回复阶梯：“照发够次数问要不要改成自动”只有关注（`watch-trial.ts`）有，持续跟进的回复档由本人在规则页改。
+
+### 5.2 怎么建这条规则（已实现，2026-12-10）
+
+没有“规则模板”的机制，这里只写做法。本人在自己的对话里对助手说，例如：
+
+> 帮我建一条持续跟进：示例商城的几个需求群里，有人问界面怎么做、要设计确认样式或交互、提了会改界面的需求，就交给设计助理处理，为小林做，群里的回复先给小林看。
+
+助手调 `save_situation`（本人明确要求时带 `owner_requested=true`）：
+
+```json
+{
+  "name": "设计提问",
+  "recognize": "群里有人问界面怎么做、要设计确认样式或交互、提了会改界面的需求",
+  "note": "按技能 uidesign-intake 问清楚后交简报；规范覆盖的直接答，有几种做法或没覆盖的交给设计同学。设计同学定了以后回群里答复提问的人。",
+  "spec": "uidesign-assistant",
+  "space": "shop",
+  "reply": "draft",
+  "for_member": "小林",
+  "owner_requested": true
+}
+```
+
+`save_situation` 还不收按群分次、窗口这些设置，建好后本人在规则页（或 `PUT /api/listen/<id>`）补上：
+
+```json
+{ "knobs": { "instanceKey": "chat", "windowMinutes": 1440, "maxActive": 10, "reply": "draft", "forMember": "u_lin" } }
+```
+
+- **回复档先用 `draft`**：每条群里的话先给小林确认。
+- **空间**：选小林能读、能改事项的空间（这里是 `shop`），不然换成他以后读不到材料、写不了这一次的事项。
+- **小林要先同意**：保存后机器人私聊问他一次，他同意前这条规则仍为本人做，卡片和草稿发给本人。
+- **规范**：没有规范库（A2）时助手一律按“没覆盖”交简报。
 
 ## 6. 原型
 
@@ -461,8 +515,8 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | --- | --- | --- | --- |
 | **A1 Figma 读写工具** | `figma_node`、`figma_render`、`figma_tokens`、`figma_components`、`figma_comment`、`figma_dev_resource`；两项写功能；连接共享给成员；插件上下文加 `saveArtifact`；AGENTS.md 的清单 | 无 | 假客户端测试覆盖六个工具；节点树有大小上限；非企业版的变量走样式回退；写入记审计，共享连接发的评论带署名 |
 | **A2 设计规范库**（已实现，见 4.1） | `library/_uidesign` 的读写和继承、格式校验（含 `overrides`、自有块）、`uidesign_spec` / `_propose`、接口、空间设置 `uidesign.spec`、示例规范 | 无 | 继承合并、校验报错、提议接受后进 Git；工具按空间限定 |
-| **A3 设计助理** | 表 `uidesign_briefs`、`uidesign_brief` 工具和三种卡片、档案 `uidesign-assistant`、技能 `uidesign-intake`、规则模板；核对“为成员做”时草稿确认发给成员 | 无（规范不存在时按“没覆盖”走） | 假 Agent 走通三种判断；真实模型跑两个提问 |
-| **A4 预览对成员和访客开放** | `/pv/<id>/` 路径转发（含 WebSocket）、`OMEM_PREVIEW_BASE`、登录和 key 两种鉴权、访问时拉起、HTML 注入的挂钩 | 无 | 成员能开、无权的人 403、key 只在本路径有效；热更新在转发下可用 |
+| **A3 设计助理**（已实现，见 5.1） | 表 `uidesign_briefs`、`uidesign_brief` 工具和三种卡片、档案 `uidesign-assistant`、技能 `uidesign-intake`、规则的建法（没有模板机制，只写文档）；持续跟进的“为成员做”（`knobs.forMember`），为成员做时草稿确认发给成员 | 无（规范不存在时按“没覆盖”走） | 假 Agent 走通三种判断；真实模型跑两个提问（还没跑） |
+| **A4 预览对成员和访客开放**（已实现，见 6.4） | `/pv/<id>/` 路径转发（含 WebSocket）、`OMEM_PREVIEW_BASE`、登录和 key 两种鉴权、访问时拉起、HTML 注入的挂钩 | 无 | 成员能开、无权的人 403、key 只在本路径有效；热更新在转发下可用 |
 | **A5 源码检查**（已实现） | 样式文件和内联样式的解析、对 token 和 `components.yaml` 的规则、只报改动行、`uidesign_lint`、紧凑文字输出 | A2 的格式（按第 4 节约定可先做） | 每条规则有正反用例；三种样式语法；一万行的改动在几秒内 |
 | **B1 页面检查，接进编码流程** | `ProbeNode`、扩展的快照任务、宿主无界面快照、规则检查器、表 `uidesign_checks` / `_findings`、`uidesign_probe` / `_check` / `_findings`、档案 `uidesign-checker`；`finish_task` 时自动查、编码和原型角色的说明、评审检查项 | A2、A5 | 每条硬规则有正反用例；两种页面来源的快照结构一致；改了界面文件的任务带着 error 交不了 |
 | **B2 仓库里的原型** | `uidesign.repoProto` 约定、原型分支和工作区、档案 `uidesign-prototyper` 和技能、表 `uidesign_protos` / `_versions`、`uidesign_proto_*`、按场景截图和检查、版本消息、确认、交付包 | A4；B1 的检查接口（可先桩住） | 假 Agent 在示例仓库出一版并确认；成员在沙箱里跑通；真实模型在一个真实页面上加一个带三个状态的弹窗 |
@@ -508,7 +562,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | Figma 插件的沙箱能不能执行下发的脚本 | D1 | 改成声明式的图层描述：节点树 JSON 加 SVG |
 | Figma 插件的界面在 https 页面里，omem 的地址是不是必须 https；跨域头要放开到什么程度 | D1 | 插件只连 https 的 omem 地址；通道接口只认令牌、不认 cookie |
 | 仓库现有的原型运行时能不能给出场景清单和带 Mock 的启动命令 | B2 | 约定里缺的项由仓库的技能说明，Agent 按技能做 |
-| “为成员做”的规则里，草稿确认卡是不是发给成员 | A3 | 在回复阶梯里补上 |
+| “为成员做”的规则里，草稿确认卡是不是发给成员 | A3 | 已核实：原来发给本人，已改成发给成员（5.1）；持续跟进原来不能为成员做，补了 `knobs.forMember` |
 
 ## 14. 这一轮不做的
 

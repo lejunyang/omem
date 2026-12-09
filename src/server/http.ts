@@ -2482,6 +2482,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   (await import("../rules/probes-http.ts")).registerProbeRoutes(server, app, who);
   // Metrics (src/data/): an item's numbers, omem's own use.
   (await import("../data/http.ts")).registerMetricRoutes(server, app, who);
+  // The design assistant's briefs (uidesign/, docs/v2/ui-design.md §5).
+  (await import("../uidesign/briefs-http.ts")).registerUiDesignRoutes(server, app, who);
   registerLongTaskRoutes(server, app, who);
   registerStudyRoutes(server, app, who);
   attachPluginStreams(app, server.server);

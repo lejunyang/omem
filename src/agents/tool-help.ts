@@ -43,6 +43,9 @@ CORE_TOOLS.add("sync_branch");
 // 整理 hands in what a batch said (docs/v2/source-findings.md); everything else reads them with read_findings.
 ROLE_TOOLS.push("record_findings");
 CORE_TOOLS.add("record_findings");
+// The design assistant hands in what it found out (uidesign/briefs.ts); only its profile names it.
+ROLE_TOOLS.push("uidesign_brief");
+CORE_TOOLS.add("uidesign_brief");
 /**
  * A run allowed this few tools gets every one of them directly: a background role or profile
  * with an exact list just over the line otherwise spends a turn on omem_help for each tool it
@@ -77,7 +80,7 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "front", capability: "ask.send", label: "前台轮转交与停止", doc: "agents", tools: ["pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant", "use_owner_login"] },
   { id: "skills", capability: "agents.manage", label: "技能与档案", doc: "agents", tools: ["list_skills", "read_skill", "save_skill", "organize_skills", "save_agent", "propose_profile_change", "read_change", "revise_proposal"] },
   { id: "mock", capability: "sources.view", label: "浏览器 Mock 集与站点归属", doc: "mock", tools: ["list_mock_sets", "read_mock_set", "propose_mock_change", "link_site"] },
-  { id: "uidesign", capability: "sources.view", label: "界面设计：规范、原型与检查", doc: "uidesign", tools: ["uidesign_spec", "uidesign_spec_propose", "uidesign_lint"] },
+  { id: "uidesign", capability: "sources.view", label: "界面设计：规范、原型与检查", doc: "uidesign", tools: ["uidesign_spec", "uidesign_spec_propose", "uidesign_lint", "uidesign_brief"] },
   { id: "browser", capability: "owner", label: "本人的浏览器", doc: "browser", tools: ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait", "browser_replay", "browser_login_state", "browser_login_propose", "browser_login_switch", "browser_tabs_overview", "browser_tabs_propose", "submit_tab_plan"] },
   { id: "remote", capability: "owner", label: "远程操作的录制", doc: "remote", tools: ["list_recordings", "read_recording", "propose_operation_rule"] },
   { id: "ask", capability: "owner", label: "问人与通知", doc: "owner", tools: ["ask_user", "ask_member_progress", "wait_answer", "withdraw_ask", "suggest_next", "say", "show", "ui_page", "notify", "stay_quiet", "mention_result"] },
