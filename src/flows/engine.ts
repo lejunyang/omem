@@ -19,7 +19,7 @@ import { cancelAsk, createAsk, getAsk, registerAskHandler, reviseAsk, type Ask }
 import { stopRun, createRun, getRun, registerHandler } from "../agents/runs.ts";
 import { validateExecution, executionArgs, type Execution } from "../agents/execution.ts";
 import { dailyCapReached, outOfQuotaUntil } from "../agents/capacity.ts";
-import { currentRoleName, roleNames, type RoleName } from "../core/config.ts";
+import { roleNames, type RoleName } from "../core/config.ts";
 import { userBy } from "../core/run-trigger.ts";
 import { findAgentSpec, readSkill, skillUsable } from "../agents/specs.ts";
 import { getItem, type Item } from "../items/store.ts";
@@ -493,7 +493,7 @@ const localStage = (d: FlowStage) => typeof d.by === "object" &&
 async function stageAI(app: App, f: ItemFlow, d: FlowStage, s: StageRow, at: Date) {
   const choice = s.control.escalated && d.escalate ? d.escalate.to : d.ai;
   if (!choice) return { s, execution: undefined, waitUntil: null };
-  const name = currentRoleName(typeof d.by === "object" ? "run" in d.by ? d.by.run.agent ?? "assistant" : "agent" in d.by ? d.by.agent ?? "assistant" : "assistant" : "assistant");
+  const name = typeof d.by === "object" ? "run" in d.by ? d.by.run.agent ?? "assistant" : "agent" in d.by ? d.by.agent ?? "assistant" : "assistant" : "assistant";
   const role = (roleNames as readonly string[]).includes(name) ? name as RoleName : null;
   const spec = role ? null : findAgentSpec(app, name);
   if (!role && !spec) throw new HttpError(400, `没有 Agent 档案 ${name}`);
@@ -1931,7 +1931,7 @@ async function runStageAgent(ctx: Parameters<Parameters<typeof registerHandler>[
     return result;
   }
   const { runRole } = await import("../agents/runner.ts");
-  const name = currentRoleName(String(input.agent ?? "assistant"));
+  const name = String(input.agent ?? "assistant");
   const role = (roleNames as readonly string[]).includes(name) ? name as RoleName : "assistant";
   const spec = (roleNames as readonly string[]).includes(name) ? undefined : findAgentSpec(ctx.app, name);
   if (spec === null) throw new HttpError(404, `没有 Agent 档案 ${name}`);

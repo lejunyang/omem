@@ -5205,8 +5205,6 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 编号 | 操作 | 预期 | 自动化 |
 |---|---|---|---|
-| ctx-01 | 配置里 `agents.roles` 给 item-keeper 设了某个 AI，重启 | 设置页 Agent 页“事项与流程”只有“事项的后台维护”一行，用的是原来给 item-keeper 设的 AI（item-follow 自己设过的优先）；`config.json` 里不再有 item-keeper | `test/item-role.test.ts` |
-| ctx-02 | 本人改过 item-keeper 的说明，重启 | 改过的副本在 `library/_roles/.retired/item-keeper.md`，加过的技能和工具出现在 item-follow 上 | `test/item-role.test.ts` |
 | ctx-03 | 一件挂在“退款改造”线下的事项起一次收尾 | 任务末尾有“涉及的群和人”，写着这件事属于「退款改造」、群是干什么的、谁在推；系统提示只有“收尾”“到期前看一眼”，没有“有新动静” | `test/item-role.test.ts`、`test/run-context.test.ts` |
 | ctx-04 | 成员小林的运行、访客的运行读同一个群 | 小林看到群画像和自己可见的共享画像，看不到本人的人物卡、线和事项；访客看不到个人空间里的任何画像；没有画像的群和人不出空标题 | `test/run-context.test.ts` |
 | ctx-05 | 一个上千行的群上次巡检后来了几条，整理读过其中一部分 | 巡检任务写着新内容在哪几行、整理读过哪几行，附整理结果；巡检的 `source-read` 不从第 1 行读 | `test/run-context.test.ts`（任务文字）；读的范围要看线上运行 |
