@@ -164,7 +164,7 @@ export function scanSheet(text: string, from: number, to: number, lang: "css" | 
     if (c === "{") {
       const sel = buf.trim();
       // An at-rule (@media, @include x {…}) or a nested property (`font: {`) keeps the selector around it.
-      stack.push(sel.startsWith("@") || sel.endsWith(":") ? null : sel);
+      stack.push((sel.startsWith("@") && !sel.startsWith("@{")) || sel.endsWith(":") ? null : sel);
       buf = "";
       start = -1;
     } else if (c === ";") flushDecl();
@@ -352,12 +352,18 @@ const PLAIN = new Set(["button", "input", "select", "textarea", "div", "span", "
  * expression can start (after `(`, `=`, `return`, `?`, `:`, `,`, `{`, `>`, `&&`…), not in `a < b` or `Array<T>`.
  */
 function scanTags(text: string, from: number, to: number, mode: "vue" | "html" | "jsx", lineOf: (o: number) => number, out: Scan) {
-  const re = /<([A-Za-z][\w.:-]*)/g;
+  const re = /<!--|<([A-Za-z][\w.:-]*)/g;
   re.lastIndex = from;
   for (let m = re.exec(text); m && m.index < to; m = re.exec(text)) {
     const at = m.index;
+    if (m[0] === "<!--") {
+      if (mode === "jsx") continue;
+      const end = text.indexOf("-->", at + 4);
+      if (end < 0) return;
+      re.lastIndex = end + 3;
+      continue;
+    }
     if (mode === "jsx" && !opensTag(text, at)) continue;
-    if (mode !== "jsx" && text.startsWith("<!--", at)) continue;
     const tag = m[1];
     const attrsFrom = at + m[0].length;
     const end = attrsEnd(text, attrsFrom, Math.min(to, attrsFrom + 20_000));
