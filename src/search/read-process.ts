@@ -17,6 +17,7 @@ export type ReadJob =
   | { op: "memory-vectors"; vector: Float32Array; sql: string; params: SQLInputValue[]; threshold: number; limit: number }
   | BrowserContextJob
   | { op: "sql"; sql: string; params: SQLInputValue[]; stage?: string }
+  | ({ op: "scan-lines"; sql: string; params: SQLInputValue[]; stage?: string } & import("./scan-lines.ts").ScanLinesJob)
   | { op: "watch-origins"; runId: string; granted?: readonly string[] }
   | { op: "prepare"; spaces?: string[] }
   | { op: "vector"; query: string; spaces?: string[]; limit: number; config: Pick<Config, "embeddings">; vector?: Float32Array }

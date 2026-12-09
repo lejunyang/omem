@@ -2,7 +2,7 @@ import { restrictedSourceFilter } from "../auth/visibility.ts";
 import { prepareArchive, finishArchive, moveSource } from "./archive.ts";
 import { applyAttentionRules, effectiveLevel, levelSql, relocateNotes } from "./attention.ts";
 import { goneAnchors, relocateAnchors } from "./cite-anchors.ts";
-import { watchCatalog } from "./catalog.ts";
+import { catalogSourceChanged, watchCatalog } from "./catalog.ts";
 import { aliasTarget } from "./duplicates.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run, tx, stmt } from "../core/db.ts";
@@ -12,7 +12,7 @@ import { textIndex, type TextRecord } from "../search/text-index.ts";
 import { readProcess } from "../search/read-process.ts";
 import { vectorIndex } from "../search/vectors.ts";
 import { sourceDisplaySchema } from "../plugins/formats.ts";
-import { chunkSource } from "./chunk.ts";
+import { chatWindows, chunkSource } from "./chunk.ts";
 
 export type SourceKind = "doc" | "code" | "chat" | "note" | "web" | "image" | "conversation" | "event" | "meeting" | "activity" | "work";
 export type Source = {
@@ -89,6 +89,11 @@ export type UpsertInput = {
   text: string;
   mime?: string | null;
   meta?: Record<string, unknown>;
+  /**
+   * The stored text this one was made from, when the caller read it anyway (a chat it appended to):
+   * spares reading it again for the partial reindex. Used only when its hash is the stored one.
+   */
+  previousText?: string;
 };
 export type UpsertResult = { id: string; status: "created" | "updated" | "unchanged" };
 
@@ -127,9 +132,9 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
   }
   const text = input.text.replace(/\r\n?/g, "\n");
   const hash = sha256(text);
-  const existing = one<{ id: string; hash: string; meta: string; title: string; mime: string | null; deleted_at: string | null }>(
+  const existing = one<{ id: string; kind: string; hash: string; meta: string; title: string; mime: string | null; deleted_at: string | null }>(
     app.db,
-    "select id, hash, meta, title, mime, deleted_at from sources where space_id = ? and uri = ?",
+    "select id, kind, hash, meta, title, mime, deleted_at from sources where space_id = ? and uri = ?",
     input.spaceId,
     input.uri,
   );
@@ -145,9 +150,14 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
   const before = existing && !existing.deleted_at && !["chat", "conversation", "activity"].includes(input.kind) && one(app.db, "select 1 from source_notes where source_id = ? and line_start is not null limit 1", id)
     ? sourceText(app, id)
     : null;
+  // A chat that grew (or had a few lines rewritten) keeps the chunks none of whose lines changed.
+  const chatBefore = existing && !existing.deleted_at && existing.kind === "chat" && input.kind === "chat" && !parsed
+    ? (input.previousText !== undefined && sha256(input.previousText.replace(/\r\n?/g, "\n")) === existing.hash ? input.previousText.replace(/\r\n?/g, "\n") : sourceText(app, id))
+    : null;
   tx(app.db, () => {
+    const patched = chatBefore !== null && patchChatIndex(app, id, input.spaceId, input.uri, input.title, chatBefore, text);
     if (existing) {
-      clearIndex(app, id);
+      if (!patched) clearIndex(app, id);
       run(
         app.db,
         "update sources set kind=?, title=?, mime=?, hash=?, text=?, meta=?, updated_at=?, deleted_at=null, origin_key=coalesce(?, origin_key) where id=?",
@@ -179,7 +189,7 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
         originKeyOf(input),
       );
     }
-    writeIndex(app, id, input.spaceId, input.kind, input.uri, input.title, text, input.meta);
+    if (!patched) writeIndex(app, id, input.spaceId, input.kind, input.uri, input.title, text, input.meta);
     if (before !== null) relocateNotes(app, id, before, text);
     if (existing) relocateAnchors(app, id, text);
   });
@@ -209,6 +219,48 @@ function writeIndex(app: App, id: string, spaceId: string, kind: SourceKind, uri
     const insRef = stmt(app.db, "insert into code_refs(source_id,space_id,from_qname,to_name,kind,line,qualifier,bindings) values(?,?,?,?,?,?,?,?)");
     for (const r of outline.refs) insRef.run(id, spaceId, r.fromQname, r.toName, r.kind, r.line, r.qualifier ?? null, r.bindings ? JSON.stringify(r.bindings) : null);
   }
+}
+
+/**
+ * Reindex a chat whose text went from `before` to `text` without clearing it: chat windows (chunk.ts
+ * chatWindows) depend only on the line count, so a window whose place and lines are unchanged keeps its
+ * row, its vector and its full-text entry; only the others are deleted and written again. The result
+ * is the rows writeIndex would write. A big chat grows by a line per message, and clearing it cost a
+ * delete of thousands of rows and a full re-embedding each time. False (nothing done) when the stored
+ * chunks are not what chunkChat made of `before`, the chat shrank, or nothing would be kept: the
+ * caller rebuilds it whole then. Inside the caller's transaction.
+ */
+function patchChatIndex(app: App, id: string, spaceId: string, uri: string, title: string, before: string, text: string): boolean {
+  const old = before.split("\n");
+  const lines = text.split("\n");
+  if (lines.length < old.length) return false;
+  const rows = all<{ id: number; space_id: string; ord: number; kind: string; title: string; path: string; line_start: number; line_end: number }>(
+    app.db, "select id, space_id, ord, kind, title, path, line_start, line_end from chunks where source_id = ? order by ord", id);
+  const was = chatWindows(old);
+  if (rows.length !== was.length || rows.some((r, i) => r.ord !== i || r.space_id !== spaceId || r.kind !== "message" || r.title !== title || r.path !== "" || r.line_start !== was[i][0] || r.line_end !== was[i][1])) return false;
+  // changedUpTo[k]: how many of the first k old lines differ in the new text.
+  const changedUpTo = new Int32Array(old.length + 1);
+  for (let k = 0; k < old.length; k++) changedUpTo[k + 1] = changedUpTo[k] + (old[k] === lines[k] ? 0 : 1);
+  const now = chatWindows(lines);
+  const keep = now.map(([a, b], i) => i < rows.length && rows[i].line_start === a && rows[i].line_end === b && b <= old.length && changedUpTo[b] === changedUpTo[a - 1]);
+  if (!keep.some(Boolean)) return false;
+  const gone = rows.filter((r) => !keep[r.ord]).map((r) => r.id);
+  if (gone.length) {
+    vectorIndex().forget(gone);
+    textIndex(app).remove("chunk", gone.map(String));
+    const del = stmt(app.db, "delete from chunks where id = ?");
+    for (const g of gone) del.run(g);
+  }
+  const insChunk = stmt(app.db, "insert into chunks(source_id,space_id,ord,kind,title,path,line_start,line_end,text) values(?,?,?,?,?,?,?,?,?)");
+  const records: TextRecord[] = [];
+  now.forEach(([a, b], i) => {
+    if (keep[i]) return;
+    const body = lines.slice(a - 1, b).join("\n");
+    const r = insChunk.run(id, spaceId, i, "message", title, "", a, b, body);
+    records.push({ id: String(r.lastInsertRowid), spaceId, titleTerms: terms(`${title} ${title}  ${uri}`), bodyTerms: terms(body) });
+  });
+  textIndex(app).put("chunk", records);
+  return true;
 }
 
 /** Rebuild one stored source's index from its text, inside the caller's transaction (merging libraries). */
@@ -245,6 +297,7 @@ export function purgeSource(app: App, id: string) {
     run(app.db, "delete from sources where id = ?", id);
     goneAnchors(app, id);
   });
+  catalogSourceChanged(app, id, { gone: true });
 }
 
 /**
@@ -264,6 +317,7 @@ export function purgeSources(app: App, ids: string[], budgetMs = Infinity) {
       if (performance.now() - start >= budgetMs) break;
     }
   });
+  for (const id of ids.slice(0, n)) catalogSourceChanged(app, id, { gone: true });
   return n;
 }
 
@@ -447,5 +501,5 @@ export function appendToSource(app: App, input: Omit<UpsertInput, "text"> & { li
   // Returned: where these lines begin. Kept in meta: where the lines no ingest run has read begin.
   const appendedFrom = prev ? prev.split("\n").length + 1 : 1;
   const unread = appendedStart(app, existing && !existing.deletedAt ? existing : null, appendedFrom);
-  return { ...upsertSource(app, { ...input, text, meta: { ...(existing?.meta ?? {}), ...(input.meta ?? {}), appendedFrom: unread } }), appendedFrom };
+  return { ...upsertSource(app, { ...input, text, previousText: prev, meta: { ...(existing?.meta ?? {}), ...(input.meta ?? {}), appendedFrom: unread } }), appendedFrom };
 }

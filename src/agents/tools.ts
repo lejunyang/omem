@@ -104,7 +104,7 @@ import { checkMemory, formatProblems, logRejection, markReviewed, similarMemorie
 import { defaultBaseRef, fetchBranchAsync, git, listBranches, resolveRef } from "../core/git.ts";
 import { embeddingSpaces } from "../search/embeddings.ts";
 import { recordReadMessages } from "../core/message-origins.ts";
-import { readWatchOrigins } from "../search/read-process.ts";
+import { readProcess, readWatchOrigins } from "../search/read-process.ts";
 import { search, shadowedFiles, withOverlays, type HitType } from "../search/search.ts";
 import { terms } from "../search/tokenize.ts";
 import { codeVersion, codeVersions } from "../sources/code-index.ts";
@@ -434,7 +434,7 @@ function checkEvidencePaths(ctx: ToolContext, refs: string[]) {
   if (ctx.via === "cloud-http" && refs.some(evidencePath)) throw new HttpError(400, cloudPathHint);
 }
 
-function resolveSource(ctx: ToolContext, ref: string, spaceId?: string | null) {
+async function resolveSource(ctx: ToolContext, ref: string, spaceId?: string | null) {
   const clean = ref.replace(/^src:/, "").replace(/#.*$/, "");
   const scope = ctx.spaces;
   // Conversation messages and memories are first-class sources for the agent (refs msg:/mem:).
@@ -460,13 +460,20 @@ function resolveSource(ctx: ToolContext, ref: string, spaceId?: string | null) {
   const reader = readerOf(ctx);
   if (byId && reader && readerAccess(ctx.app, reader, byId.id)) return byId.id;
   const sid = spaceId ? space(ctx, spaceId) : null;
-  const rows = all<{ id: string; space_id: string; uri: string }>(
+  type Candidate = { id: string; space_id: string; uri: string };
+  // Exact addresses use sources_uri; only the unindexed suffix lookup needs a separate process.
+  const exact = all<Candidate>(
     ctx.app.db,
-    `select id, space_id, uri from sources where (uri = ? or uri like ?) ${sid ? "and space_id = ?" : ""} and deleted_at is null order by length(uri) limit 5`,
+    `select id, space_id, uri from sources where uri = ? ${sid ? "and space_id = ?" : ""} and deleted_at is null order by length(uri) limit 5`,
     clean,
-    `%${clean}`,
     ...(sid ? [sid] : []),
   ).filter((r) => !scope || scope.includes(r.space_id));
+  if (exact.length) return exact[0].id;
+  const rows = (await readProcess(ctx.app).request<Candidate[]>({
+    op: "sql", stage: "resolve-source",
+    sql: `select id, space_id, uri from sources where uri like ? ${sid ? "and space_id = ?" : ""} and deleted_at is null order by length(uri) limit 5`,
+    params: [`%${clean}`, ...(sid ? [sid] : [])],
+  }, 60_000)).filter((r) => !scope || scope.includes(r.space_id));
   if (rows.length === 1 || (rows.length && rows[0].uri === clean)) return rows[0].id;
   if (rows.length > 1) throw new HttpError(400, `“${ref}”对应多个材料：${rows.map((r) => `${r.id} (${r.space_id}:${r.uri})`).join("; ")}`);
   throw new HttpError(404, `找不到材料 ${ref}`);
@@ -515,7 +522,7 @@ async function viewSearch(ctx: ToolContext, query: string, opts: SearchOptions) 
 async function relinkSpace(ctx: ToolContext, id: string, root: string) {
   const s = findSpace(ctx.app, id)!;
   const { relinkRepoSpace } = await import("./repo-relink.ts");
-  const r = relinkRepoSpace(ctx.app, id, root);
+  const r = await relinkRepoSpace(ctx.app, id, root);
   if (!r.done) throw new HttpError(409, `空间 ${id} 还有没应用的交办（${r.pending.map((p) => p.run).join("、")}），它们的工作区在原来的仓库里；先应用，或本人同意后用 clean_code_runs 丢弃再改`);
   const report = await syncDirectorySpace(ctx.app, id, undefined, ctx.userId ?? OWNER);
   return `空间 ${id}（${s.name}）改为关联 ${r.root}（原来是 ${r.old}）。重新导入：新增 ${report.created}，更新 ${report.updated}。${r.pool ? `omem 自建的 ${r.pool} 个工作区属于原来的仓库，已删掉，下次交办在新目录的仓库上重建。` : ""}交办在 repo_spaces 里写 "${id}"。`;
@@ -800,7 +807,7 @@ def({
     if (given) return given;
     const location = messageId ? await larkMessageSource(ctx, messageId, a.space) : null;
     let id: string;
-    try { id = location?.id ?? resolveSource(ctx, a.source, a.space); }
+    try { id = location?.id ?? await resolveSource(ctx, a.source, a.space); }
     catch (e) {
       if (e instanceof HttpError && e.status === 404 && ctx.via === "cloud-http" && evidencePath(a.source))
         throw new HttpError(404, `宿主找不到这条材料路径。如果它是你那边沙箱里的文件，宿主读不到。${["trial_report", "stage_report", "record_finding"].some(name => ctx.tools?.has(name)) ? "把要交的正文放进交结果工具的 evidence_text 参数。" : "用 search 找已收录的材料，再把材料 id 填入 source。"}`);
@@ -908,7 +915,7 @@ def({
   description: "查看材料结构：Markdown 章节或代码符号（函数/类/类型）及其行号，用来决定读哪一段。",
   schema: z.object({ source: z.string(), space: z.string().optional() }),
   handler: async (ctx, a) => {
-    const id = resolveSource(ctx, a.source, a.space);
+    const id = await resolveSource(ctx, a.source, a.space);
     const s = getSource(ctx.app, id);
     await requireReadable(ctx.app, ctx.userId ?? OWNER, id);
     const o = sourceOutline(ctx.app, id);
@@ -932,7 +939,7 @@ def({
     context: z.number().int().min(0).max(3).optional().describe("每处命中前后各带几行，默认 0"),
     limit: z.number().int().min(1).max(400).optional().describe("最多返回多少行，默认 150"),
   }),
-  handler: (ctx, a) => {
+  handler: async (ctx, a) => {
     const sp = spacesFor(ctx, a.space);
     const member = ctx.userId ?? OWNER;
     const within = (cap: Capability) => {
@@ -953,22 +960,34 @@ def({
     ].join(" and ");
     const params = [...(sourceSpaces ?? []), ...(a.source_kind ? [a.source_kind] : []), ...(a.since ? [a.since] : []), ...(a.until ? [a.until] : []), ...terms];
     const view = ctx.view;
-    const rows = all<{ id: string; uri: string; title: string; text: string; date: string; kind: string; captured_at: string; level: string | null; updated_at: string }>(
-      ctx.app.db,
-      `select id, uri, title, text, kind, captured_at, updated_at, ${levelSql("sources")} level, coalesce(json_extract(meta,'$.date'), captured_at) as date from sources where ${where} order by date`,
-      ...params,
-    ).filter((r) => !view || (!(view.asOf && r.captured_at > view.asOf) && (!view.sourceLevels || view.sourceLevels.includes((r.level ?? "normal") as Level))));
-    const readable = member === OWNER ? null : readableSourceIds(ctx.app, member, rows.map(r => r.id));
-    const matches = readable ? rows.filter(row => readable.has(row.id)) : rows;
+    type ScanRow = { id: string; uri: string; title: string; date: string; kind: string; captured_at: string; level: string | null; updated_at: string; text?: string; matched?: number[]; lineCount?: number; snippets?: Record<number, string> };
     const limit = a.limit ?? 150;
     const ctxLines = a.context ?? 0;
+    let scanned: ScanRow[];
+    try {
+      // Matching runs in the read process (search/scan-lines.ts): only the matching lines come back,
+      // except for the kinds a replay cuts by time, which need their whole text here.
+      scanned = await readProcess(ctx.app).request<ScanRow[]>({
+        op: "scan-lines", stage: "scan",
+        sql: `select id, uri, title, text, kind, captured_at, updated_at, ${levelSql("sources")} level, coalesce(json_extract(meta,'$.date'), captured_at) as date from sources where ${where} order by date`,
+        params, terms, context: ctxLines, perRow: limit, lineMax: 400, textKinds: view?.asOf ? [...TIME_CUT_KINDS] : [],
+      }, 60_000);
+    } catch (e) {
+      if ((e as Error).name === "SearchTimeout") return "扫描材料超时；请缩小空间或时间范围，或换更具体的关键词后再扫。";
+      throw e;
+    }
+    const rows = scanned.filter((r) => !view || (!(view.asOf && r.captured_at > view.asOf) && (!view.sourceLevels || view.sourceLevels.includes((r.level ?? "normal") as Level))));
+    const readable = member === OWNER ? null : readableSourceIds(ctx.app, member, rows.map(r => r.id));
+    const matches = readable ? rows.filter(row => readable.has(row.id)) : rows;
     const out: string[] = [];
     let hits = 0;
     let shown = 0;
     for (const r of matches) {
-      const lines = r.text.split("\n");
-      const vis = view?.asOf && TIME_CUT_KINDS.has(r.kind) ? visibleLines(ctx.app, view, r.id, r.text) : null;
-      const matched = lines.map((l, i) => (terms.some((t) => l.toLowerCase().includes(t)) && (!vis || vis[i]) ? i : -1)).filter((i) => i >= 0);
+      const lines = r.text?.split("\n");
+      const count = lines?.length ?? r.lineCount ?? 0;
+      const lineAt = (k: number) => lines ? lines[k] : (r.snippets?.[k] ?? "");
+      const vis = lines && view?.asOf && TIME_CUT_KINDS.has(r.kind) ? visibleLines(ctx.app, view, r.id, r.text!) : null;
+      const matched = lines ? lines.map((l, i) => (terms.some((t) => l.toLowerCase().includes(t)) && (!vis || vis[i]) ? i : -1)).filter((i) => i >= 0) : (r.matched ?? []);
       if (!matched.length) continue;
       hits += matched.length;
       if (shown >= limit) continue;
@@ -977,8 +996,10 @@ def({
       for (const i of matched) {
         if (shown >= limit) break;
         const from = Math.max(0, i - ctxLines);
-        const to = Math.min(lines.length - 1, i + ctxLines);
-        out.push(`L${i + 1}: ${truncate(lines.slice(from, to + 1).filter((_, k) => !vis || vis[from + k]).join(" ⏎ "), 400)}`);
+        const to = Math.min(count - 1, i + ctxLines);
+        const window: string[] = [];
+        for (let k = from; k <= to; k++) if (!vis || vis[k]) window.push(lineAt(k));
+        out.push(`L${i + 1}: ${truncate(window.join(" ⏎ "), 400)}`);
         shown++;
       }
     }
@@ -1104,7 +1125,7 @@ def({
     remove: z.number().int().optional().describe("删除这条标注（标注 id，read_source 里能看到）"),
   }),
   handler: async (ctx, a) => {
-    const id = resolveSource(ctx, a.source);
+    const id = await resolveSource(ctx, a.source);
     await requireReadable(ctx.app, ctx.userId ?? OWNER, id);
     const s = getSource(ctx.app, id);
     inScope(ctx, s.spaceId, "材料标注", "sources.edit");
@@ -3405,7 +3426,7 @@ async function flowRefs(ctx: ToolContext, list: string[], itemId?: string) {
   const allowed = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
   for (const ref of list) {
     if (ref.startsWith("msg:") && ctx.role === "flow-reconcile") {
-      resolveSource(ctx, ref);
+      await resolveSource(ctx, ref);
       if (!one(ctx.app.db, "select 1 from messages m join conversations c on c.id=m.conversation_id where m.id=? and c.user_id=?", ref.slice(4), ctx.userId ?? OWNER)) throw new HttpError(403, "不能引用其他用户的会话");
       continue;
     }
@@ -6388,7 +6409,7 @@ def({
   write: true,
   schema: z.object({ source: z.string(), description: z.string().describe("Markdown：先一句话概括，再写图中文字和细节") }),
   handler: async (ctx, a) => {
-    const id = resolveSource(ctx, a.source);
+    const id = await resolveSource(ctx, a.source);
     await requireReadable(ctx.app, ctx.userId ?? OWNER, id);
     const s = getSource(ctx.app, id);
     inScope(ctx, s.spaceId, "材料", "sources.edit");
@@ -8317,7 +8338,7 @@ def({
     const list = found.items.map((i) => `- [${label[i.kind]}] ${i.run} · ${i.title} · ${i.space}${i.branch ? `（${i.branch}）` : ""}\n  ${i.path} · ${i.changed ? `改了 ${i.changed} 个文件` : "没有改动"}`).join("\n");
     const busy = found.running.length ? `\n进行中、没有列入：${found.running.map((r) => `${r.run}（${r.title}）`).join("、")}` : "";
     if (!a.confirm) return found.items.length ? `可以清理的（还没动）：\n${list}${busy}\n\n本人同意后带 confirm: true 和 run_ids 再调。${a.receivers ? "" : "已应用交办的接收工作区没有列出，要一起看传 receivers: true。"}` : `没有可清理的交办工作区。${busy}`;
-    const res = cleanItems(ctx.app, found.items);
+    const res = await cleanItems(ctx.app, found.items);
     return `已清理：\n${res.done.map((d) => `- ${d}`).join("\n") || "（无）"}${res.failed.length ? `\n没能清理：\n${res.failed.map((f) => `- ${f}`).join("\n")}` : ""}${busy}`;
   },
 });

@@ -8,6 +8,7 @@ import { loadConfig } from "../src/core/config.ts";
 import { all, dbBackend, inTx, migrations, one, openDb, run, sqliteAll, SqliteOnlyError, tx, type Db } from "../src/core/db.ts";
 import { databaseTarget } from "../src/core/database.ts";
 import { ensurePersonalSpace, createSpace, spaceContent } from "../src/core/spaces.ts";
+import { closeReadProcess } from "../src/search/read-process.ts";
 import { refTables } from "../src/sources/duplicates.ts";
 import { postgresDriver } from "../src/core/sql-driver/open.ts";
 import { initPostgres, migratePostgres } from "../src/core/sql-driver/setup.ts";
@@ -76,7 +77,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     for (const name of ["entry", "spare", "browser"] as const) db[name] = pg.createDatabase(name);
   }, 120000);
   afterAll(() => {
-    for (const app of apps) if (app.db.isOpen) app.db.close();
+    for (const app of apps) { closeReadProcess(app); if (app.db.isOpen) app.db.close(); }
     pg?.stop();
     vi.unstubAllEnvs();
     for (const dir of homes) rmSync(dir, { recursive: true, force: true });
@@ -159,7 +160,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     await expect(buildSnapshot(main)).rejects.toThrow(/设备间拉取.*只在 SQLite 数据库上可用/);
     expect(() => run(main.db, "select 1")).not.toThrow();
     // Catalogue reads (sqlite_master, pragma table_info) go through the compatibility functions.
-    expect(spaceContent(main, "personal").map(c => c.table)).toContain("sources");
+    expect((await spaceContent(main, "personal")).map(c => c.table)).toContain("sources");
     expect(refTables(main)).toContain("page_cites");
     expect(Number(all<{ x: number }>(main.db, "select miss_knowledge_query(?) x", "退款怎么审批")[0].x)).toBe(knowledgeQuery("退款怎么审批") ? 1 : 0);
     expect(Number(all<{ x: number }>(main.db, "select miss_knowledge_query(?) x", "report.pdf")[0].x)).toBe(knowledgeQuery("report.pdf") ? 1 : 0);

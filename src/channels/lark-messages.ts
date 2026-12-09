@@ -582,22 +582,77 @@ export function fillResourcesStatus() {
   return filling ? { running: true, ...filling } : lastFill ? { running: false, ...lastFill } : null;
 }
 
+type PersistInput = { chatId: string; spaceId: string; name: string; messages: LarkMessage[]; owner?: string; resources?: Map<string, Record<string, ResourceRef>>; archive?: string; userId?: string };
+/** What is read of a chat source to place messages in it: never its text, which a busy chat has megabytes of. */
+type ChatSourceRow = { id: string; space_id: string; uri: string; title: string; meta: string };
+
+/** Where each line of a chat text starts (an empty text has no lines). */
+function lineStarts(text: string): number[] {
+  if (!text) return [];
+  const out = [0];
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) out.push(i + 1);
+  return out;
+}
+/** Whether line `k` (0-based) of the text ends with `(<message id>)`, as every line of a message does. */
+const lineIs = (text: string, starts: number[], k: number, id: string) => {
+  const end = k + 1 < starts.length ? starts[k + 1] - 1 : text.length;
+  return k >= 0 && k < starts.length && end - starts[k] >= id.length + 2 && text.startsWith(`(${id})`, end - id.length - 2);
+};
+/** The first line (0-based) at or after character `from` that ends with `(<message id>)`. */
+function lineOfMessage(text: string, starts: number[], id: string, from = 0): number | undefined {
+  const needle = `(${id})`;
+  for (let at = text.indexOf(needle, from); at >= 0; at = text.indexOf(needle, at + 1)) {
+    const end = at + needle.length;
+    if (end !== text.length && text[end] !== "\n") continue;
+    let lo = 0, hi = starts.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= at) lo = mid; else hi = mid - 1; }
+    return lo;
+  }
+  return undefined;
+}
+
 /** Both identities use the same chat/message location. Replayed messages update that line. */
 /** `userId`: whose capture it is (the owner's by default). */
-export function persistChatMessages(app: App, input: { chatId: string; spaceId: string; name: string; messages: LarkMessage[]; owner?: string; resources?: Map<string, Record<string, ResourceRef>>; archive?: string; userId?: string }) {
-  type SourceRow = { id: string; space_id: string; uri: string; title: string; text: string; meta: string };
-  // The owner's capture goes on in the chat's existing copy wherever it is; someone else's only in its own
-  // space (docs/v2/multi-user.md): another space may hold another person's copy, neither read nor written here.
+export function persistChatMessages(app: App, input: PersistInput) {
+  return persistInto(app, input, new Map(input.messages.map(m => [m.message_id, m])));
+}
+
+/** The chat's live source this capture writes to: the owner's goes on in the chat's existing copy wherever it is. */
+function liveChatSource(app: App, input: Pick<PersistInput, "chatId" | "spaceId" | "userId">) {
+  // Someone else's capture only in its own space (docs/v2/multi-user.md): another space may hold another
+  // person's copy, neither read nor written here.
   const mine = !input.userId || input.userId === "owner";
-  const existing =
-    one<SourceRow>(app.db, "select * from sources where uri=? and space_id=? and deleted_at is null order by captured_at limit 1", `lark:${input.chatId}`, input.spaceId) ??
-    (mine ? one<SourceRow>(app.db, "select * from sources where uri=? and deleted_at is null order by captured_at limit 1", `lark:${input.chatId}`) : undefined);
+  return one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where uri=? and space_id=? and deleted_at is null order by captured_at limit 1", `lark:${input.chatId}`, input.spaceId) ??
+    (mine ? one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where uri=? and deleted_at is null order by captured_at limit 1", `lark:${input.chatId}`) : undefined);
+}
+
+function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMessage>) {
+  const existing = liveChatSource(app, input);
   const spaceId = existing?.space_id ?? input.spaceId;
-  const targets = new Map<string, { source?: SourceRow; had: number; lines: string[]; positions: Map<string, number>; writes: { message: LarkMessage; line: number; resources: Record<string, ResourceRef> }[] }>();
-  const validSources = new Map<string, SourceRow | undefined>();
+  type Target = {
+    source?: ChatSourceRow;
+    /** The stored text, read once when the first message is placed in this source, and where its lines start. */
+    text: string;
+    starts: number[];
+    had: number;
+    /** All lines, split only when a message already there is written again. */
+    lines?: string[];
+    appended: string[];
+    changed: boolean;
+    positions: Map<string, number>;
+    writes: { message: LarkMessage; line: number; resources: Record<string, ResourceRef> }[];
+  };
+  const targets = new Map<string, Target>();
+  const validSources = new Map<string, ChatSourceRow | undefined>();
   let sourceId: string | undefined;
   let status: UpsertResult["status"] = "unchanged";
-  const inBatch = new Map(input.messages.map(m => [m.message_id, m]));
+  // Lines written as text only (before rows were kept) are of messages older than every row; a newer
+  // message without a row is new, or its line was written just before a failed row write (the tail).
+  let newestRow: number | null | undefined;
+  const mayBeLegacy = (m: LarkMessage) => {
+    if (newestRow === undefined) newestRow = one<{ ms: number | null }>(app.db, "select max(create_ms) ms from lark_messages where chat_id = ?", input.chatId)?.ms ?? null;
+    return newestRow === null || !(timeMs(m.create_time) > newestRow);
+  };
   for (const m of input.messages) {
     const row0 = one<{ source_id: string | null; line: number | null; resources: string }>(app.db, "select source_id,line,resources from lark_messages where chat_id=? and message_id=?", input.chatId, m.message_id);
     // Its line in a copy in this space, if any (the row's own columns may be another space's copy).
@@ -605,25 +660,36 @@ export function persistChatMessages(app: App, input: { chatId: string; spaceId: 
     const sameSpace = (id: string | null) => !!id && one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", id)?.space_id === spaceId;
     const row = row0 && { ...row0, source_id: here?.source_id ?? (sameSpace(row0.source_id) ? row0.source_id : null), line: here?.line ?? (sameSpace(row0.source_id) ? row0.line : null) };
     const resources = { ...json<Record<string, ResourceRef>>(row?.resources, {}), ...input.resources?.get(m.message_id) };
-    if (row?.source_id && !validSources.has(row.source_id)) validSources.set(row.source_id, one<SourceRow>(app.db, "select * from sources where id=? and deleted_at is null", row.source_id));
-    const legacy = !row?.source_id ? one<SourceRow>(app.db, "select * from sources where deleted_at is null and space_id=? and (uri=? or uri glob ?) and instr(text,?)>0 limit 1", spaceId, `lark:${input.chatId}`, `lark:${input.chatId}@*`, `(${m.message_id})`) : undefined;
-    const archive = input.archive ? one<SourceRow>(app.db, "select * from sources where deleted_at is null and space_id=? and uri=? limit 1", spaceId, `lark:${input.chatId}@${input.archive}`) : undefined;
-    const source = (row?.source_id ? validSources.get(row.source_id) : undefined) ?? legacy ?? (input.archive ? archive : existing);
+    if (row?.source_id && !validSources.has(row.source_id)) validSources.set(row.source_id, one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where id=? and deleted_at is null", row.source_id));
+    const legacy = !row?.source_id && mayBeLegacy(m) ? one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where deleted_at is null and space_id=? and (uri=? or uri glob ?) and instr(text,?)>0 limit 1", spaceId, `lark:${input.chatId}`, `lark:${input.chatId}@*`, `(${m.message_id})`) : undefined;
+    const archive = input.archive ? one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where deleted_at is null and space_id=? and uri=? limit 1", spaceId, `lark:${input.chatId}@${input.archive}`) : undefined;
+    const known = row?.source_id ? validSources.get(row.source_id) : undefined;
+    const source = known ?? legacy ?? (input.archive ? archive : existing);
     const targetKey = source?.id ?? `new:${input.archive ?? "live"}`;
     let target = targets.get(targetKey);
     if (!target) {
-      const lines = source?.text ? source.text.split("\n") : [];
-      const positions = new Map<string, number>();
-      lines.forEach((line, i) => { const id = /\(([^()]+)\)$/.exec(line)?.[1]; if (id && !positions.has(id)) positions.set(id, i); });
-      target = { source, had: lines.length, lines, positions, writes: [] };
+      const text = source ? sourceText(app, source.id) : "";
+      const starts = lineStarts(text);
+      target = { source, text, starts, had: starts.length, appended: [], changed: false, positions: new Map(), writes: [] };
       targets.set(targetKey, target);
     }
-    // Text-only legacy messages (or a previous failed structured write) reuse their old line.
-    const index = target.positions.get(m.message_id) ?? target.lines.length;
+    // Where it goes: written in this batch already, its row's line, its line found in the text (a
+    // legacy line, or one whose row write failed), else a new line at the end.
+    let index = target.positions.get(m.message_id);
+    if (index === undefined && known && row?.line && lineIs(target.text, target.starts, row.line - 1, m.message_id)) index = row.line - 1;
+    if (index === undefined && source && target.text)
+      index = lineOfMessage(target.text, target.starts, m.message_id, known || source === legacy ? 0 : Math.max(0, target.text.length - 200_000));
+    if (index === undefined) index = target.had + target.appended.length;
     const parent = parentOf(m);
     const batchParent = inBatch.get(parent);
     const quote = batchParent ? { sender_name: batchParent.sender?.name ?? "?", content: messageText(batchParent) } : parent ? one<{ sender_name: string; content: string }>(app.db, "select sender_name,content from lark_messages where message_id=? and chat_id=?", parent, input.chatId) : undefined;
-    target.lines[index] = formatLine(m, { owner: input.owner, resources, quoted: quote ? { sender: quote.sender_name, text: quote.content } : null });
+    const line = formatLine(m, { owner: input.owner, resources, quoted: quote ? { sender: quote.sender_name, text: quote.content } : null });
+    if (index >= target.had) target.appended[index - target.had] = line;
+    else {
+      target.lines ??= target.text.split("\n");
+      if (target.lines[index] !== line) target.changed = true;
+      target.lines[index] = line;
+    }
     target.positions.set(m.message_id, index);
     target.writes.push({ message: m, line: index + 1, resources });
   }
@@ -634,7 +700,10 @@ export function persistChatMessages(app: App, input: { chatId: string; spaceId: 
     // new message had the whole chat read again from its first line. A replayed message changes no count.
     const added = target.writes.filter(w => w.line > target.had).map(w => w.line);
     if (added.length) meta.appendedFrom = appendedStart(app, source ? { id: source.id, meta } : null, Math.min(...added));
-    const r = upsertSource(app, { archive: true, spaceId: source?.space_id ?? spaceId, uri: source?.uri ?? `lark:${input.chatId}${input.archive ? `@${input.archive}` : ""}`, title: source?.title ?? (input.archive ? `${input.name}（${input.archive} 历史）` : input.name), kind: "chat", text: target.lines.join("\n"), meta });
+    const uri = source?.uri ?? `lark:${input.chatId}${input.archive ? `@${input.archive}` : ""}`;
+    const head = target.changed ? target.lines!.join("\n") : target.text;
+    const text = !target.appended.length ? head : head ? `${head}\n${target.appended.join("\n")}` : target.appended.join("\n");
+    const r = upsertSource(app, { archive: true, spaceId: source?.space_id ?? spaceId, uri, title: source?.title ?? (input.archive ? `${input.name}（${input.archive} 历史）` : input.name), kind: "chat", text, previousText: source ? target.text : undefined, meta });
     sourceId = r.id;
     if (r.status !== "unchanged") status = status === "created" ? status : r.status;
     // The source is written first: on failure the next call recovers each message id from its text.

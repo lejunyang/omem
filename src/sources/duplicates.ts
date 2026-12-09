@@ -4,7 +4,7 @@ import { all, one, run, tx } from "../core/db.ts";
 import { json, now } from "../core/util.ts";
 import { vectorIndex } from "../search/vectors.ts";
 import { hashOf, locate, passageOf, quoteOf } from "./anchor.ts";
-import { catalogChanged } from "./catalog.ts";
+import { catalogChanged, catalogSourceChanged } from "./catalog.ts";
 import { moveAnchors } from "./cite-anchors.ts";
 
 /**
@@ -153,6 +153,8 @@ export function mergeSources(app: App, dropId: string, keepId: string, reason: s
   if (detail) {
     vectorIndex().evict([drop.space_id]);
     app.emit({ type: "changed", entity: "source", id: keepId, spaceId: keep.space_id });
+    // The dropped copy is deleted without an event of its own: the trees let it go.
+    catalogSourceChanged(app, dropId);
   }
   return detail;
 }

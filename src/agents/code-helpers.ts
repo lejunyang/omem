@@ -2,7 +2,7 @@ import { commitWorktree, receivedMemberHead, inspectUnreceivedMemberGit } from "
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../core/app.ts";
-import { git } from "../core/git.ts";
+import { git, gitAsync } from "../core/git.ts";
 import { all, run as sql } from "../core/db.ts";
 import { HttpError, now, truncate } from "../core/util.ts";
 import type { Execution } from "./execution.ts";
@@ -346,7 +346,7 @@ export async function joinHelpers(app: App, roundRunId: string, resolve: (wt: Wo
     for (const wt of h.worktrees) {
       if (run.status === "failed" || keep.has(wt.space)) continue;
       if (wt.slot) releaseWorkspace(h.runId, { path: wt.path, slot: wt.slot });
-      else if (existsSync(wt.path)) git(getSpace(app, wt.space).rootPath!, ["worktree", "remove", "--force", wt.path]);
+      else if (existsSync(wt.path)) await gitAsync(getSpace(app, wt.space).rootPath!, ["worktree", "remove", "--force", wt.path]);
     }
   }
   return round.helpers.map((h) => h.runId);

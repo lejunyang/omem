@@ -195,7 +195,7 @@ describe("delegated coding across repositories", () => {
     const a = finishedRun({ "shop-web": { "app.ts": "export function showOrder() {\n  return 3;\n}\n" } });
     await indexWorktree(app, a.id, a.worktrees[0]);
     sh(web, "worktree", "remove", "--force", a.worktrees[0].path);
-    expect(sweepWorktreeSpaces(app)).toBe(1);
+    expect(await sweepWorktreeSpaces(app)).toBe(1);
     expect(worktreeSpacesOf(app, a.id)).toEqual([]);
 
     const b = finishedRun({ "shop-api": { "orders.ts": "export function listOrders() {\n  return [2];\n}\n" } });

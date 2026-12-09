@@ -8,6 +8,7 @@ import { HttpError, json, now, slugify } from "../core/util.ts";
 import { runRole } from "../agents/runner.ts";
 import { createRun, registerHandler } from "../agents/runs.ts";
 import { setNodeLevel } from "../sources/attention.ts";
+import { wikiNodesChanged } from "../sources/catalog.ts";
 import { asOwner, cliUser } from "./lark-auth.ts";
 import { larkCli } from "./lark-cli.ts";
 import { knowledgeOrigin } from "./lark-host.ts";
@@ -238,6 +239,8 @@ export async function discoverKnowledgeBases(app: App, opts: { walk?: number; sc
       report.gone = missing.length;
     } else report.errors.push("知识库列表没有读完（has_more），这次不标记消失的");
   });
+  // Knowledge-base names title the trees (sources/catalog.ts): the next tree reads them again.
+  wikiNodesChanged(app);
   const stale = new Date(Date.now() - SAMPLE_MS).toISOString();
   const toWalk = all<{ id: string }>(
     app.db,
