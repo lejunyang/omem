@@ -397,7 +397,7 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
     report.wiki = mergeWikiFiles(app, lib, log, !!opts.preferRemote);
     for (const s of listSpaces(app)) syncWiki(app, s.id);
     // Sources and knowledge-base nodes came in around upsertSource: the cached trees are built again.
-    catalogChanged(app);
+    catalogChanged(app, undefined, undefined, "拉取");
     if (report.rules?.added || report.schedules?.added) log("新拉来的任务规则和定时任务已停用；在本机启用后才执行。");
   }
   return report;

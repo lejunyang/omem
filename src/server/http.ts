@@ -1116,7 +1116,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const b = q(z.object({ id: z.string().min(1).max(80), name: z.string().trim().min(1).max(80) }), req.body);
     if (!run(app.db, "update wiki_spaces set name = ? where id = ?", b.name, b.id).changes) throw new HttpError(404, "没有这个知识库");
     const { catalogChanged } = await import("../sources/catalog.ts");
-    catalogChanged(app);
+    catalogChanged(app, undefined, undefined, "知识库命名");
     return { ok: true };
   });
   server.get("/api/sources/paths", async (req) => {
