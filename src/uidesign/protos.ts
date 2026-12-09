@@ -540,8 +540,12 @@ export async function snapshotProto(app: App, runId: string, a: SnapshotArgs): P
   const version = versionOf(app, p.id, seq)!;
   const asks = confirmCards(app, fresh, version);
   run(app.db, "update uidesign_proto_versions set ask_ids = ?, updated_at = ? where id = ?", JSON.stringify(asks), now(), vid);
-  await say(app, fresh, versionMessage(app, fresh, version), { uidesignProto: fresh.id, version: seq });
-  return versionText(fresh, version);
+  // Comments (comments.ts): what the prototyper marked done is recorded at this version, the rest of its batch is open again.
+  const comments = await import("./comments.ts");
+  const batch = comments.settleCommentBatch(app, p.id, runId, seq);
+  await say(app, fresh, [versionMessage(app, fresh, version), batch, comments.COMMENT_HINT].filter(Boolean).join("\n\n"), { uidesignProto: fresh.id, version: seq });
+  comments.noteVersionMessage(app, fresh, seq);
+  return [versionText(fresh, version), batch].filter(Boolean).join("\n\n");
 }
 
 async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: SnapshotArgs["scenes"], seq: number, runId: string): Promise<ProtoScene[]> {
