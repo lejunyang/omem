@@ -31,6 +31,16 @@ updated: 2026-12-10
 - 测试：`test/catalog-incremental.test.ts` 随机等价测试加入两个知识库、两个域名、/docx/ 副本、位置未读取的页面、跨库节点、节点改名/新增/移动/无权限，每一步对比整棵重建和关注程度；另加五个确定性用例（原地改名、跨分支回退、副本升为节点后的关注程度、灰显节点的轮次顺序、跨库挂靠时最后一篇被删）。`test/node-levels-pass.test.ts` 第二个用例改为断言无关空间的树保持不变。
 - 合成数据（1 万篇材料、2 万个知识库节点）上：整棵重建 130–290 ms；知识库文档改标题 4–5 ms，删除或恢复（重建一支）80–110 ms。
 
+## 2026-12-10：界面检查的结果存下来，接进交付和评审（uidesign B1c）
+
+- **存下每次检查**：新表 `uidesign_checks`（一次检查）和 `uidesign_findings`（一条问题，带状态 open / fixed / ignored、备注、改的人和时间），进拉取同步，第 269 版迁移（PostgreSQL 升级脚本一起生成）。同一对象（`task:<交办>:T<n>`、`work:<交办>`、页面地址加场景）再查时沿用“忽略”：按问题 id 认，行号变了按规则、文件或节点、值认。代码 `src/uidesign/checks.ts`。
+- **交付时自动查**：按修改项推进的交办里，`finish_task` 时这一项的提交改了界面文件、仓库空间有设计规范，宿主查这一项改的行（`src/uidesign/finish-lint.ts`）。有错误：这一项不算完成，工具报错并给问题清单；只有提醒：照常完成，提醒附在这一项上；连续三次被挡：放行，这一项上写“界面规范检查未过”给评审；规范读不了：不挡，写明没查。设置 `uidesign.lintOnFinish`（默认开，在“助手”区域）；没有规范的空间不跑 Git、不多花时间。
+- **工具**（分组 `uidesign`）：`uidesign_check(probe)` 对页面快照跑页面检查并存下（页面检查器还是桩，B1a 在写；`target` / `baseline` 是对照检查的参数，先说明还没做）；`uidesign_findings` 列检查、读问题、批量改状态，忽略时 `exception: true` 生成一条规范的例外提议（不直接改规范），评审运行里只读；`uidesign_lint` 加 `save` 存成一次检查。页面快照的最小存取 `src/uidesign/probe-store.ts`（存在数据目录 `uidesign/probes/`，按空间限定），合并 B1b 时对齐。
+- **接口**：`GET /api/uidesign/checks`（按空间、交办、运行、对象、种类）、`GET /api/uidesign/checks/:id`、`GET /api/uidesign/findings`（按空间和状态）、`POST /api/uidesign/findings/status`（批量），都只到看的人能读的空间。
+- **评审项“界面规范”**：内置插件 `uidesign` 加档案 `uidesign-checker` 和技能 `uidesign-check`。Agent 档案的 frontmatter 现在可以写 `review`（标签、阻断级别、加入条件）：本人没在 `review.checks` 里配它时，它就是一个评审项（`src/agents/review.ts` 的 `offeredChecks`），本人的配置优先。评审条件加字段 `change.uiSpec`（有改动的仓库所在空间有规范）；`uidesign-checker` 的条件是它为真且改了样式或组件文件。按修改项推进的交办里，评审负责人的说明会列出满足加入条件的评审项。评审运行可用 `uidesign_spec`、`uidesign_lint`、`uidesign_findings`。
+- **编码角色**：`coder` 加 `uidesign_lint`、`uidesign_spec` 和“界面规范”一节；`skills/omem/references/code.md`、`uidesign.md` 同步。
+- 测试 `test/uidesign-checks.test.ts`（假 Agent 走一轮：`FAKE_UI_LINT` 让编码 Agent 先写出档位外的间距，被挡后照建议改）。
+
 ## 2026-12-10：界面设计的源码检查（`uidesign_lint`）
 
 - 方案 `docs/v2/ui-design.md` 第 12 节的 A5。检查器在 `src/uidesign/check/`，纯函数：`scan.ts` 从 CSS、Less、SCSS、Vue 单文件、JSX / TSX、HTML 里取出样式声明和模板里的原生标签，`values.ts` 读颜色和长度，`source-lint.ts` 按规范出 `Finding[]` 和给 Agent 的紧凑文字版。不加依赖。

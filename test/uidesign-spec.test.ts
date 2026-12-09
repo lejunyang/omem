@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
@@ -282,5 +282,73 @@ describe("设计规范库", () => {
     expect(one.own.components).toHaveLength(2);
     expect(one.merged.components).toHaveLength(3);
     expect(one.files["rules.yaml"]).toContain("extends: base");
+  });
+
+  it("删除页面模式和固定文件后读不到它们；一次只提交这份规范，重删返回 404", async () => {
+    put("delete-pattern", { "patterns/refund.md": "---\ntitle: 退款\n---\n", "tokens.json": '{"space":[8]}' });
+    commitLibrary(app.libraryDir, "test: 删除前", ["_uidesign/delete-pattern"]);
+    put("delete-other", { "README.md": "项目 A 的规范" });
+    expect(git(app.libraryDir, ["add", "--", "_uidesign/delete-other"]).ok).toBe(true);
+    const before = git(app.libraryDir, ["rev-parse", "HEAD"]).stdout.trim();
+    const url = "/api/uidesign/specs/delete-pattern";
+    expect(readSpec(app, "delete-pattern").patterns).toHaveLength(1);
+
+    const deleted = await server.inject({ method: "DELETE", url: `${url}/files/patterns/refund.md` });
+    expect(deleted.statusCode, deleted.body).toBe(200);
+    const { commit } = deleted.json();
+    expect(commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(git(app.libraryDir, ["rev-list", "--count", `${before}..HEAD`]).stdout.trim()).toBe("1");
+    expect(git(app.libraryDir, ["diff", "--name-only", before, commit]).stdout.trim()).toBe("_uidesign/delete-pattern/patterns/refund.md");
+    expect(git(app.libraryDir, ["diff", "--cached", "--name-only"]).stdout.trim()).toBe("_uidesign/delete-other/README.md");
+    const read = (await server.inject({ url })).json();
+    expect(read.merged.patterns).toEqual([]);
+    expect(read.files).not.toHaveProperty(["patterns/refund.md"]);
+    expect((await server.inject({ method: "DELETE", url: `${url}/files/patterns/refund.md` })).statusCode).toBe(404);
+    expect((await server.inject({ method: "DELETE", url: `${url}/files/tokens.json` })).statusCode).toBe(200);
+    expect(readSpec(app, "delete-pattern").tokens.space).toEqual([]);
+    expect((await server.inject({ method: "DELETE", url: `${url}/files/tokens.json` })).statusCode).toBe(404);
+  });
+
+  it("继承者读不了时不删文件，也不提交", async () => {
+    put("delete-base", { "README.md": "退款规范" });
+    put("delete-child", { "rules.yaml": "extends: delete-base\n", "tokens.json": '{"space":"不是数组"}' });
+    const before = git(app.libraryDir, ["rev-parse", "HEAD"]).stdout.trim();
+    const res = await server.inject({ method: "DELETE", url: "/api/uidesign/specs/delete-base/files/README.md" });
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toContain("delete-child");
+    expect(res.body).toContain("tokens.json");
+    expect(readFileSync(join(dir("delete-base"), "README.md"), "utf8")).toBe("退款规范");
+    expect(git(app.libraryDir, ["rev-parse", "HEAD"]).stdout.trim()).toBe(before);
+  });
+
+  it("没有编辑能力或看不到规范的人不能删文件", async () => {
+    createUser(app, { id: "refund-reader", name: "小林" });
+    addMember(app, "shop", "refund-reader", "reader");
+    const url = "/api/uidesign/specs/example-shop/files/README.md";
+    expect((await server.inject({ method: "DELETE", url, headers: headersOf("refund-reader") })).statusCode).toBe(403);
+    createUser(app, { id: "refund-outsider", name: "小王" });
+    run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,'uidesign.spec.edit','global','','allow','0','owner','0')", "refund-outsider");
+    expect((await server.inject({ method: "DELETE", url, headers: headersOf("refund-outsider") })).statusCode).toBe(404);
+    expect(existsSync(join(dir("example-shop"), "README.md"))).toBe(true);
+  });
+
+  it("不能删除页面模式或自有块引用的样板，包括继承者引用的样板", async () => {
+    const rel = "patterns/samples/refund.json";
+    put("sample-base", { [rel]: "{}", "patterns/samples/unused.json": "{}" });
+    put("sample-child", {
+      "rules.yaml": "extends: sample-base\n",
+      "patterns/refund.md": `---\ntitle: 退款列表\nsample: ${rel}\n---\n`,
+      "components.yaml": `- name: 数据卡片\n  kind: custom\n  sample: ${rel}\n`,
+    });
+    const url = "/api/uidesign/specs/sample-base/files";
+    expect(readSpec(app, "sample-child").patterns[0].sample).toBe(rel);
+    const res = await server.inject({ method: "DELETE", url: `${url}/${rel}` });
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toContain("sample-child");
+    expect(res.body).toContain("退款列表");
+    expect(res.body).toContain("数据卡片");
+    expect(existsSync(join(dir("sample-base"), rel))).toBe(true);
+    expect((await server.inject({ method: "DELETE", url: `${url}/patterns/samples/unused.json` })).statusCode).toBe(200);
+    expect(existsSync(join(dir("sample-base"), "patterns/samples/unused.json"))).toBe(false);
   });
 });

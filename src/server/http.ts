@@ -2484,6 +2484,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   (await import("../data/http.ts")).registerMetricRoutes(server, app, who);
   // The design assistant's briefs (uidesign/, docs/v2/ui-design.md §5).
   (await import("../uidesign/briefs-http.ts")).registerUiDesignRoutes(server, app, who);
+  // Interface checks and their findings (uidesign/checks.ts, docs/v2/ui-design.md §8.5).
+  (await import("../uidesign/checks-http.ts")).registerUiDesignCheckRoutes(server, app, who);
   registerLongTaskRoutes(server, app, who);
   registerStudyRoutes(server, app, who);
   attachPluginStreams(app, server.server);

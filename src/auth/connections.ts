@@ -202,6 +202,7 @@ export function pluginConnection(app: App, userId: string, provider: string) {
   return {
     account: c.accountName || c.accountId,
     scopes: c.scopes,
+    features: usableFeatures(app, c),
     base: base ?? null,
     async fetch(path: string, init: RequestInit = {}) {
       if (!base) throw new HttpError(400, `${provider} 没有声明 apiBase，不能代发请求`);

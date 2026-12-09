@@ -112,6 +112,9 @@ export const pullTables: Table[] = [
   { name: "listen_problems", key: ["id"], newer: "updated_at" },
   // The design assistant's briefs (uidesign/briefs.ts): the designer's latest answer wins.
   { name: "uidesign_briefs", key: ["id"], newer: "updated_at" },
+  // Interface checks and their findings (uidesign/checks.ts): a check is written once; a finding's latest status wins.
+  { name: "uidesign_checks", key: ["id"] },
+  { name: "uidesign_findings", key: ["id"], newer: "updated_at" },
   // Metrics (src/data/metrics.ts): definitions by their last change, points as recorded.
   { name: "metrics", key: ["id"], newer: "updated_at" },
   { name: "metric_points", key: ["metric_id", "at", "dims"], newer: "created_at" },
