@@ -112,6 +112,10 @@ export const pullTables: Table[] = [
   { name: "listen_problems", key: ["id"], newer: "updated_at" },
   // The design assistant's briefs (uidesign/briefs.ts): the designer's latest answer wins.
   { name: "uidesign_briefs", key: ["id"], newer: "updated_at" },
+  // Prototypes (uidesign/protos.ts): the latest state wins; versions are written once, then confirmed.
+  // The workspace, preview and session belong to the machine the prototyper runs on.
+  { name: "uidesign_protos", key: ["id"], newer: "updated_at", local: ["holder_run_id", "preview_id", "session_id"] },
+  { name: "uidesign_proto_versions", key: ["id"], newer: "max(created_at, coalesce(confirmed_at, ''))" },
   // Metrics (src/data/metrics.ts): definitions by their last change, points as recorded.
   { name: "metrics", key: ["id"], newer: "updated_at" },
   { name: "metric_points", key: ["metric_id", "at", "dims"], newer: "created_at" },
