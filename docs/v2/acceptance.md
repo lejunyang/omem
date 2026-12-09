@@ -5451,3 +5451,19 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 本地 git 不算绕过 | 运行里的 `git worktree list`、`git -C 仓库 status`、`bash -lc "git diff"` 不记“受管命令没有经过 omem 的拦截”；`git -C 仓库 push` 没经过垫片时照常记 | test/command-replay.test.ts |
 | 后端开场提示 | 会话开始时 `Config warning: … is ignored.`（连同缩进的下几行）、一轮开头和第一句正文同块发来的 `Warning: …` 段落都记成状态，回答里只有正文；模型说过话以后的 `Warning:` 仍是正文 | test/stall.test.ts |
 | 子会话清理不刷屏 | 保留会话的子会话每分钟清理都同样失败：运行里只记一条失败，过一小时再记一条，恢复正常时记一条“恢复正常” | test/session-children.test.ts |
+
+## 界面设计：源码检查 `uidesign_lint`（2026-12-10，docs/v2/ui-design.md §8.2）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 颜色 | `#1678fe` 报 `token-color`，建议换成只差 1 的 `primary`；`#123456` 报出最近的 token；token 本身、`var(--x, #fff)`、`white`（等于某个 token）、字体名里的 Red、等于阴影 token 的 `box-shadow` 不报 | test/uidesign-lint.test.ts |
+| 间距与字号 | `margin: 8px 13px` 只报 13px（建议 12px）；0、百分比、`auto`、`calc()`、`allow` 里的 1px 不报；字号 13px、字重 700 / bold、行高 21px 和 1.6 报出档位里最近的值 | test/uidesign-lint.test.ts |
+| 组件覆盖 | `.acme-btn { height: 30px }` 报 `component-override`；`.refund-toolbar .acme-btn { height: 28px; font-size: 12px }` 在 `overrides` 里，哪条规则都不报；同一处写 32px 时提示允许的是 28px；`.my-acme-btn` 不算组件类名 | test/uidesign-lint.test.ts |
+| 原生控件 | Vue 模板里 `<button>`、`<div @click>`、`<input type="checkbox">`（提示 Checkbox）、`<input>`（提示 Input）报 `raw-control`；`<input type="hidden">`、`<Button>`、注释里的标签不报；判断不了的 `insteadOf` 短语列在结果末尾 | test/uidesign-lint.test.ts |
+| 三种样式语法和两种框架 | Less 的变量、注释、`@{}` 选择器、mixin 调用，SCSS 的 `$x`、`#{}`、`@include`、`@media` 里的声明；Vue 的 `<style lang="scss">` 行号对得上；JSX 的 `style={{}}` 数字按 px、`lineHeight: 1.5` 按倍数、样式对象和 `styled.div` 模板；`a < b`、`Array<string>` 不当成标签 | test/uidesign-lint.test.ts |
+| 只报改动行 | 给了改动行范围只报范围里的；工具在交办的工作区里只报相对基线新增的行，没跟踪的新文件整份查；`all: true` 查整份 | test/uidesign-lint.test.ts |
+| 例外和级别 | `exceptions` 的 `file: src/legacy/**` 只放过那条规则；规则 `off` 或没列不查 | test/uidesign-lint.test.ts |
+| 不出工作区 | `paths` 写 `../别的目录/x.css`、工作区外的绝对路径、指向工作区外的目录联接都被拒，遍历目录时也不跟进去；`base` 写成 `--output=x` 被拒 | test/uidesign-lint.test.ts |
+| 没有规范 | 空间没有设计规范时工具回“这个空间还没有设计规范，没有检查。” | test/uidesign-lint.test.ts |
+| 性能 | 5000 行 SCSS 加 5000 行 TSX 全部算改动，几百毫秒内出结果（测试上限放宽到 15 秒） | test/uidesign-lint.test.ts |
+| 真实运行 | A2 合并后，在一个有规范的仓库空间里交办改一处样式，编码 Agent 调 `uidesign_lint`，结果按文件分组、每行有建议 | 手动 |
