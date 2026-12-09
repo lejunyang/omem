@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-10：界面设计的源码检查（`uidesign_lint`）
+
+- 方案 `docs/v2/ui-design.md` 第 12 节的 A5。检查器在 `src/uidesign/check/`，纯函数：`scan.ts` 从 CSS、Less、SCSS、Vue 单文件、JSX / TSX、HTML 里取出样式声明和模板里的原生标签，`values.ts` 读颜色和长度，`source-lint.ts` 按规范出 `Finding[]` 和给 Agent 的紧凑文字版。不加依赖。
+- 五条规则：`token-color`、`spacing-scale`、`font-scale`、`component-override`、`raw-control`，级别取规范的 `rules`，没列的规则不查。组件 `overrides` 里列过的声明哪条规则都不报。`raw-control` 只认原生 button / input / select / textarea（含 checkbox、radio）和带点击的 div / span，别的 `insteadOf` 短语不查并在结果末尾列出。例外按 `file` 和 `selector` 生效，只写 `page` 的留给页面检查。
+- 工具 `uidesign_lint`（新分组 `uidesign`，说明页 `skills/omem/references/uidesign.md`）：在运行自己的工作区里查，默认只报相对交办基线改动的行（`git diff -U0`，没跟踪的新文件整份），参数 `paths`、`base`、`all`。路径按真实路径判断，不能出工作区。只读。
+- 还没接进 `finish_task` 和编码角色的说明（B1 做）；`loadSpec` 要等 A2，之前真实空间上都会回“没有设计规范”。测试 `test/uidesign-lint.test.ts`，夹具 `test/fixtures/uidesign/lint-spec.json`。
+
 ## 2026-12-10：界面设计协作的方案
 
 - 方案在 `docs/v2/ui-design.md`，未实现：设计规范库（token、组件对照和允许的覆盖、项目自有的块、页面模式、规则和例外）、设计助理（持续跟进规则加档案，交简报）、原型（主要在业务仓库的分支上改，Mock 在仓库这一层；也可独立页面或在 Figma 里画）、预览对成员和访客开放（`/pv/<id>/` 路径转发）、批注与快改、检查（写代码时的源码检查、页面检查、四层对照）、确认的原型转成正式代码、Figma 的读写工具和插件。
