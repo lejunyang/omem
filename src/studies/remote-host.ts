@@ -11,7 +11,7 @@ import { nodeId } from "../core/peers.ts";
 import { gitAsync } from "../core/git.ts";
 import { remoteKey } from "../core/repositories.ts";
 import { getSpace, listSpaces, type Space } from "../core/spaces.ts";
-import { currentRoleName, roleNames, type RoleName } from "../core/config.ts";
+import { roleNames, type RoleName } from "../core/config.ts";
 import { cancelRun, createRun, getRun, registerHandler, setRunOutput, type RunContext, type RunStatus } from "../agents/runs.ts";
 import { artifactInbox, artifactPath, artifactsByIds, attachPath, attachText } from "../agents/artifacts.ts";
 import { validateExecution } from "../agents/execution.ts";
@@ -185,7 +185,7 @@ async function runPeerTrial(ctx: RunContext) {
     try { dirs = await prepare(app, r.id, input.repos); }
     catch (e) { return blocked(`无法在 ${nodeId(app)} 上准备试验工作区：${(e as Error).message}`); }
     const notes: string[] = [];
-    const name = currentRoleName(req.agent ?? "assistant");
+    const name = req.agent ?? "assistant";
     const builtin = (roleNames as readonly string[]).includes(name);
     const spec = builtin ? undefined : findAgentSpec(app, name);
     if (!builtin && (!spec || spec.status !== "active")) notes.push(`这台没有启用的 Agent 档案 ${name}，由主助手来做。`);

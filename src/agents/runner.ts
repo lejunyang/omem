@@ -22,7 +22,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import type { App } from "../core/app.ts";
-import { currentRoleName, keyedModelInfo, peerProfile, allProfiles, type AgentProfile, type RoleName } from "../core/config.ts";
+import { keyedModelInfo, peerProfile, allProfiles, type AgentProfile, type RoleName } from "../core/config.ts";
 import { ownFolderNote } from "../memory/folders.ts";
 import { passiveBlock, passiveRecall } from "../memory/passive.ts";
 import { recallPurpose, recordRecalls } from "../memory/recall-stats.ts";
@@ -120,8 +120,6 @@ export function roleFromText(name: string, text: string, app: App): Role {
 const roleCache = new Map<string, Role>();
 /** A built-in role: the owner's customized copy in the library when there is one, else the package's. */
 export function loadRole(name: string, app?: App): Role {
-  // A retired role's name (a flow stage, an older caller) means the role that took its work.
-  name = currentRoleName(name);
   const own = app && isBuiltinRole(name) ? roleOverrideText(app, name) : null;
   // Skills and tools the owner added on top, whichever version is in use (builtin-roles.ts).
   const overlay = app && isBuiltinRole(name) ? roleOverlay(app, name) : undefined;

@@ -14,7 +14,7 @@ import { HttpError, now } from "../core/util.ts";
 import { addMember, createUser, emailHolder, findUser, getUser, identitiesOf, listUsers, ownTokens, OWNER, removeMember, revokeOwnToken, setUserRole, unlinkIdentity, updateUser, userForToken } from "../core/users.ts";
 import { AUDIT_GROUPS, auditRows } from "./audit-view.ts";
 import { audit, auditLog, can, deleteRole, findRole, GLOBAL_PERMS, listRoles, requirePerm, saveRole, SPACE_PERMS } from "./permissions.ts";
-import { connectionsOf, connectWithCredentials, disconnect, setChatCapture, setFeatureOff } from "./connections.ts";
+import { connectionsOf, connectWithCredentials, disconnect, scopesToKeep, setChatCapture, setFeatureOff } from "./connections.ts";
 import { docCaptureOf, setDocCapture } from "../channels/lark-doc-filter.ts";
 import { appView, setAppConfig } from "./apps.ts";
 import { listWatches, removeWatch, syncWatches } from "../plugins/platforms.ts";
@@ -223,6 +223,8 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
       const identity = [...(lp?.identityScopes ?? []), ...(lp?.optionalIdentityScopes ?? []).filter((s) => enabled?.has(s))];
       const scopes = [...new Set([
         ...(o.purpose === "connect" ? [] : identity),
+        // Outside Feishu the new authorization replaces the old one: what is already on is asked for again.
+        ...(o.purpose === "connect" && a ? scopesToKeep(app, a.userId, provider) : []),
         ...featureScopes,
         ...requested, ...(requested.length ? scopesFor(provider, ["offline"]) : []),
       ])];

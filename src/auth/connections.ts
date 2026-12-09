@@ -66,6 +66,17 @@ export function usableFeatures(app: App, c: Pick<Connection, "userId" | "provide
   const off = new Set(featuresOff(app, c.userId, c.provider));
   return grantedFeatures(c.provider, c.scopes).filter((f) => !off.has(f));
 }
+/**
+ * What turning one more feature on asks for again. Feishu's new token carries everything granted
+ * before; on the other platforms a new authorization takes the old one's place, so the scopes the
+ * connection has go along, or the features already on would stop working. A scope no feature names any
+ * more (one the platform retired) is left behind.
+ */
+export function scopesToKeep(app: App, userId: string, provider: string): string[] {
+  if (provider === "lark") return [];
+  const named = new Set(featuresOf(provider).flatMap((f) => f.scopes));
+  return (findConnection(app, userId, provider)?.scopes ?? []).filter((s) => named.has(s));
+}
 export function setFeatureOff(app: App, userId: string, provider: string, feature: string, off: boolean) {
   if (!featuresOf(provider).some((f) => f.id === feature) || feature === "offline") throw new HttpError(400, `没有这个功能：${feature}`);
   const u = findUser(app, userId);
