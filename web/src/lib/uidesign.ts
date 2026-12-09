@@ -544,7 +544,7 @@ export function pairsWithout(list: NodePair[], at: number): NodePair[] {
 }
 /**
  * The kept pairs with one more: both sides trimmed and non-empty; a baseline node already paired is
- * re-pointed (pairs are one to one), the same pair twice is kept once. null with why when it cannot be added.
+ * re-pointed (pairs are one to one), the same pair twice is kept once; `{ error }` says why when it cannot be added.
  */
 export function pairsWith(list: NodePair[], add: NodePair): { pairs: NodePair[] } | { error: string } {
   const p = { expected: add.expected.trim(), actual: add.actual.trim() };
