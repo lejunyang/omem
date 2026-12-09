@@ -10,6 +10,7 @@
 import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
 import type { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { getSpace, updateSpace } from "../src/core/spaces.ts";
@@ -108,11 +109,11 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
   for (const name of ["default", "partial", "over-limit"]) v2Probes[name] = saveProbe(app, r2.id, refundProbe(`/pv/pvdemo/orders/10086?__mock=preset:${name}`, name), o.space);
   // The page check of the default scene, kept as a check the version's scene links to.
   const page: Finding[] = [
-    { id: "page:contrast:n1:color", rule: "contrast", layer: "rule", level: "error", node: ".refund-dialog-foot > button.acme-btn.acme-btn-primary[disabled]", expected: "对比度 ≥ 4.5", actual: "2.9", fix: "禁用态文字用 `text-secondary`", status: "open" },
+    { id: "page:contrast:n1:color", rule: "contrast", layer: "rule", level: "warn", node: ".refund-dialog-foot > button.acme-btn.acme-btn-primary[disabled]", expected: "对比度 ≥ 4.5", actual: "2.9", fix: "禁用态文字用 `text-secondary`", status: "open" },
     { id: "page:text-overflow:n2:text", rule: "text-overflow", layer: "rule", level: "warn", node: ".acme-table-row:nth-of-type(3) > td.goods-name", expected: "省略号或换行", actual: "被裁掉", fix: "加 `text-overflow: ellipsis` 或允许两行", status: "open" },
     { id: "page:pattern-consistency:n3:pad", rule: "pattern-consistency", layer: "rule", level: "design", node: ".amount-bar", expected: "pad 12 16 12 16（退款金额条的样板）", actual: "pad 12 20 12 20", fix: "照样板改，或更新样板", status: "open" },
   ];
-  const pageCheck = recordCheck(app, { spaceId: o.space, runId: r2.id, kind: "page", target: `http://127.0.0.1:5173/pv/pvdemo/orders/10086?__mock=preset:default#scene=default`, scene: "default", spec: "shop-web", probeId: v2Probes.default, outcome: "errors", findings: page, summary: { nodes: 412 }, by: "owner" });
+  const pageCheck = recordCheck(app, { spaceId: o.space, runId: r2.id, kind: "page", target: `http://127.0.0.1:5173/pv/pvdemo/orders/10086?__mock=preset:default#scene=default`, scene: "default", spec: "shop-web", probeId: v2Probes.default, outcome: "warned", findings: page.filter((f) => f.rule !== "text-overflow"), summary: { nodes: 412 }, by: "owner" });
   const scene = (name: string, title: string, page: { errors: number; warns: number; top: string[] } | null, opened = true, probe: string | null = null, check: string | null = null) => ({
     name, title, path: `/orders/10086?__mock=preset:${name}`, url: null, opened, ...(opened ? {} : { note: "返回 500：场景里缺订单详情接口的变体" }),
     shot: null, page: page ? { ...page, nodes: 412, ...(check ? { check } : {}) } : null, probe,
@@ -170,6 +171,8 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
     { id: "src:4", rule: "raw-control", layer: "source", level: "warn", file: "src/pages/refund/RefundDialog.vue", line: 87, expected: "Button", actual: "<button class=\"link-btn\">", fix: "用 `@acme/ui` 的 Button（type=link）", status: "open" },
     { id: "src:5", rule: "font-scale", layer: "source", level: "warn", file: "src/pages/order/OrderDetail.vue", line: 410, expected: "12 14 16 20 24", actual: "13px", fix: "换成 12 或 14", status: "ignored", note: "旧页面，下个月整页换掉" },
   ];
+  // The branch that delegation works on: what “交给修复” offers as the branch to fix.
+  setRunOutput(app, r1.id, { worktrees: [{ space: o.space, branch: "feat/refund-dialog" }] });
   recordCheck(app, { spaceId: o.space, runId: r1.id, workId: r1.id, taskSeq: 2, kind: "source", target: `task:${r1.id}:T2`, spec: "shop-web", outcome: "blocked", findings: src, summary: { files: 3 }, by: "host" });
   const more = seedMore(app, o, protoId);
   return { protoId, briefId, ...more };
@@ -306,4 +309,71 @@ function seedMore(app: App, o: { space: string; itemId?: string; designer: strin
   for (const id of fixed) run(app.db, "update uidesign_findings set status = 'fixed', note = ?, status_by = 'host', status_at = ?, updated_at = ? where id = ?", `只改样式的交办 ${fix.id} 改完后重查，没再出现`, ago(30), ago(30), id);
   void mainProto;
   return { migratedProtoId: protoId, compareCheckId: compareCheck.id, fixRunId: fix.id };
+}
+
+/**
+ * A scene of the refund dialog as a picture, drawn here from flat blocks (no text): the dimmed order page,
+ * the dialog with its amount bar, the lines to tick and the two buttons. `first`: the first version, where
+ * the bar sat tight against the table.
+ */
+function sceneShot(scene: string, first: boolean): Buffer {
+  const w = 960, h = 600, px = Buffer.alloc((w * 4 + 1) * h);
+  const fill = (x0: number, y0: number, x1: number, y1: number, [r, g, b]: number[]) => {
+    for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) for (let x = Math.max(0, x0); x < Math.min(w, x1); x++) { const o = y * (w * 4 + 1) + 1 + x * 4; px[o] = r; px[o + 1] = g; px[o + 2] = b; px[o + 3] = 255; }
+  };
+  const box = (x0: number, y0: number, x1: number, y1: number, line: number[], inside: number[]) => { fill(x0, y0, x1, y1, line); fill(x0 + 1, y0 + 1, x1 - 1, y1 - 1, inside); };
+  const ink = [31, 35, 40], soft = [145, 152, 161], line = [216, 222, 228], primary = [26, 95, 214];
+  // The order page behind the scrim.
+  fill(0, 0, w, h, [138, 139, 142]);
+  fill(0, 0, w, 44, [22, 24, 28]);
+  fill(0, 44, 168, h, [126, 127, 130]);
+  for (let i = 0; i < 9; i++) fill(24, 72 + i * 36, 120 - (i * 23) % 40, 84 + i * 36, [108, 110, 114]);
+  for (let i = 0; i < 6; i++) fill(200, 76 + i * 84, 920, 140 + i * 84, [148, 149, 152]);
+  // The dialog.
+  const x0 = 220, x1 = 740, y0 = 64, y1 = 536;
+  fill(x0, y0, x1, y1, [255, 255, 255]);
+  fill(x0 + 24, y0 + 24, x0 + 152, y0 + 40, ink);
+  fill(x1 - 40, y0 + 24, x1 - 24, y0 + 40, soft);
+  const barTop = y0 + 64, barBottom = barTop + 52;
+  fill(x0 + 24, barTop, x1 - 24, barBottom, first ? [255, 243, 224] : [255, 244, 229]);
+  fill(x0 + 40, barTop + 12, x0 + 128, barTop + 22, [138, 90, 0]);
+  fill(x0 + 40, barTop + 30, x0 + 232, barTop + 40, [176, 132, 46]);
+  fill(x1 - 136, barTop + 16, x1 - 40, barTop + 36, ink);
+  let y = barBottom + (first ? 8 : 24);
+  if (scene === "over-limit") { fill(x0 + 24, barBottom + 6, x0 + 268, barBottom + 16, [209, 36, 47]); y = barBottom + 28; }
+  fill(x0 + 24, y, x1 - 24, y + 32, [246, 248, 250]);
+  for (const [a, b] of [[64, 120], [300, 344], [400, 448]]) fill(x0 + a, y + 11, x0 + b, y + 21, soft);
+  y += 32;
+  for (let i = 0; i < 4; i++) {
+    const off = scene === "partial" && i >= 2, on = !off && (scene === "over-limit" || i < 2);
+    fill(x0 + 24, y + 43, x1 - 24, y + 44, line);
+    if (on) fill(x0 + 36, y + 14, x0 + 52, y + 30, primary); else box(x0 + 36, y + 14, x0 + 52, y + 30, off ? line : soft, off ? [246, 248, 250] : [255, 255, 255]);
+    fill(x0 + 64, y + 16, x0 + 200 + (i * 37) % 70, y + 28, off ? line : ink);
+    fill(x0 + 300, y + 16, x0 + 332, y + 28, off ? line : soft);
+    fill(x0 + 400, y + 16, x0 + 456, y + 28, off ? line : ink);
+    y += 44;
+  }
+  // The foot: 取消 and the primary button (not clickable when the amount is over the limit).
+  fill(x0, y1 - 64, x1, y1 - 63, line);
+  box(x1 - 208, y1 - 48, x1 - 128, y1 - 16, line, [255, 255, 255]);
+  fill(x1 - 184, y1 - 37, x1 - 152, y1 - 27, ink);
+  fill(x1 - 116, y1 - 48, x1 - 24, y1 - 16, scene === "over-limit" ? [168, 193, 238] : primary);
+  fill(x1 - 96, y1 - 37, x1 - 44, y1 - 27, [255, 255, 255]);
+  const chunk = (type: string, data: Buffer) => { const b = Buffer.concat([Buffer.from(type), data]); const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(b) >>> 0); return Buffer.concat([len, b, crc]); };
+  const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 6;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(px)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** The refund prototype's scenes get their screenshots (kept as artifacts of the version's run, as a real version's are). */
+export async function seedUiDesignShots(app: App, protoId: string) {
+  const { attachBytes } = await import("../src/agents/artifacts.ts");
+  for (const v of all<{ id: string; seq: number; run_id: string; scenes: string }>(app.db, "select id, seq, run_id, scenes from uidesign_proto_versions where proto_id = ? order by seq", protoId)) {
+    const scenes = JSON.parse(v.scenes) as { name: string; title?: string; opened: boolean; shot: { id: string; url: string } | null }[];
+    for (const s of scenes) {
+      if (!s.opened) continue;
+      const art = await attachBytes(app, v.run_id, sceneShot(s.name, v.seq === 1), `${protoId}-v${v.seq}-${s.name}.png`, { source: "check", by: "host", caption: `第 ${v.seq} 版 · ${s.title ?? s.name}` });
+      s.shot = { id: art.id, url: art.url };
+    }
+    run(app.db, "update uidesign_proto_versions set scenes = ? where id = ?", JSON.stringify(scenes), v.id);
+  }
 }
