@@ -4,6 +4,7 @@ import { notify } from "../core/notify.ts";
 import { findUser, updateUser } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { featuresOf, grantedFeatures } from "./features.ts";
+import { isShareable } from "./shareable-providers.ts";
 import { apiBaseOf, authFetch, grantRejected, loginProvider, type ProviderIdentity, type ProviderTokens } from "./providers.ts";
 import { connectionSecrets, deleteConnection, expireAccessToken, findConnection, listConnections, markConnection, replaceTokens, storeConnection, type Connection } from "./vault.ts";
 
@@ -96,7 +97,8 @@ export function setChatCapture(app: App, userId: string, patch: { group?: boolea
   updateUser(app, userId, { settings: { larkCapture: { ...(u.settings.larkCapture ?? {}), ...patch } } });
 }
 
-export type ConnectionView = Connection & { label: string; features: { id: string; label: string; description: string; on: boolean; paused: boolean }[]; background: boolean; credentials: boolean; capture?: { group: boolean; p2p: boolean; docs: boolean } };
+/** `sharing`: on a platform whose connections may be shared (auth/connection-sharing.ts), with whom this one is. */
+export type ConnectionView = Connection & { label: string; features: { id: string; label: string; description: string; on: boolean; paused: boolean }[]; background: boolean; credentials: boolean; capture?: { group: boolean; p2p: boolean; docs: boolean }; sharing?: { scope: "self" | "members" | "all"; members: string[] } };
 export function connectionView(app: App, c: Connection): ConnectionView {
   const on = new Set(grantedFeatures(c.provider, c.scopes));
   const off = new Set(featuresOff(app, c.userId, c.provider));
@@ -107,6 +109,7 @@ export function connectionView(app: App, c: Connection): ConnectionView {
     // A key does not run out: it works in the background as long as it is valid.
     background: !!loginProvider(c.provider)?.credentials || !!connectionSecrets(app, c.id)?.refreshToken,
     credentials: !!loginProvider(c.provider)?.credentials,
+    ...(isShareable(c.provider) ? { sharing: findUser(app, c.userId)?.settings.connectionSharing?.[c.provider] ?? { scope: "self" as const, members: [] } } : {}),
     ...(c.provider === "lark" ? { capture: { group: !!findUser(app, c.userId)?.settings.larkCapture?.group, p2p: !!findUser(app, c.userId)?.settings.larkCapture?.p2p, docs: findUser(app, c.userId)?.settings.larkCapture?.docs ?? true } } : {}),
   };
 }

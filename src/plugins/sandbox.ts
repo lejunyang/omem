@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
-import { pluginConnection } from "../auth/connections.ts";
+import { pluginConnectionFor } from "../auth/connection-sharing.ts";
 import { registerTool, saveSourceFor, watchesFor, type ToolContext } from "../agents/tools.ts";
 import { OWNER } from "../core/users.ts";
 import { asActing } from "../rules/acting.ts";
@@ -75,7 +75,7 @@ export async function startSandbox(
   function connectionHandle(call: Pending, connection: PluginConnection) {
     const handle = `c${++seq}`;
     call.connections.set(handle, connection);
-    return { handle, account: connection.account, scopes: connection.scopes, base: connection.base };
+    return { handle, account: connection.account, scopes: connection.scopes, base: connection.base, ...(connection.shared ? { shared: connection.shared } : {}) };
   }
   const ask = (msg: Record<string, unknown>, ctx?: ToolContext, scope?: import("./types.ts").CallContext | AbortSignal, readerConnection?: PluginConnection, telemetryCtx?: TelemetryContext) =>
     new Promise<any>((ok, fail) => {
@@ -140,7 +140,7 @@ export async function startSandbox(
         return { status: r.status, headers, body: Buffer.from(await r.arrayBuffer()).toString("base64") };
       }
       case "connection": {
-        const c = eventCtx ? await eventCtx.connection(String(a.provider)) : pluginConnection(app, need().userId ?? OWNER, String(a.provider));
+        const c = eventCtx ? await eventCtx.connection(String(a.provider)) : await pluginConnectionFor(app, need().userId ?? OWNER, String(a.provider));
         return c ? connectionHandle(call!, c) : null;
       }
       case "store.get":

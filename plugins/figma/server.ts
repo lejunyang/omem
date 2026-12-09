@@ -87,6 +87,8 @@ export default function register(api: PluginApi) {
       ...WRITE_FEATURES,
     ],
     syncMinutes: 120,
+    // A connection may be shared with members, for reading and for comments and dev resources (auth/connection-sharing.ts).
+    shareable: true,
     guide: "file 的 id 是文件链接里 /file/ 或 /design/ 后面那段（直接给链接也行）；project、team 的 id 在 Figma 网页地址 …/team/<团队 id>/project/<项目 id> 里。\n读成材料的只有文字大纲和评论。要节点的尺寸、布局、颜色用 figma_node，渲染图用 figma_render，变量和样式整理成 token 用 figma_tokens，组件和变体用 figma_components；版本等别的接口用 connect_request（/v1/files/<key>/versions）。没打开对应功能时接口回 403，请在账号页打开。",
     readers: [
       {

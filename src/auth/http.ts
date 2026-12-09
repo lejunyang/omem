@@ -336,6 +336,12 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
       .filter((p) => p.credentials || featuresOf(p.id).length)
       .map((p) => ({ ...providerView(app, p.id)!, group: p.group ?? "", docs: p.docs ?? "", identity: canLogIn(p), credentials: p.credentials?.fields.map((f) => ({ key: f.key, label: f.label, secret: !!f.secret, optional: !!f.optional, hint: f.hint ?? "" })) ?? null, features: featuresOf(p.id).map((f) => ({ id: f.id, label: f.label, description: f.description })) })),
     may: can(app, who(req), "connector.use"),
+    ...(await (async () => {
+      // Sharing a connection with members (auth/connection-sharing.ts): whom it can go to, and what others share with them.
+      const { shareCandidates, sharedWithMe } = await import("./connection-sharing.ts");
+      const mine = connectionsOf(app, who(req));
+      return { shareWith: mine.some((c) => c.sharing) ? shareCandidates(app, who(req)) : [], sharedWithMe: sharedWithMe(app, who(req)) };
+    })()),
   }));
   // Connect a platform by filling in a key (an API key, a user name and password).
   server.post("/api/auth/connections/:provider/credentials", async (req) => {
@@ -365,6 +371,13 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     const { on } = parse(z.object({ on: z.boolean() }), req.body);
     setFeatureOff(app, who(req), provider, feature, !on);
     audit(app, who(req), on ? "connection.feature.on" : "connection.feature.off", who(req), { provider, feature });
+    return { connections: connectionsOf(app, who(req)) };
+  });
+  // Share their connection with members (only platforms whose pack allows it: auth/connection-sharing.ts).
+  server.put("/api/auth/connections/:provider/sharing", async (req) => {
+    const { provider } = req.params as { provider: string };
+    const { setConnectionSharing } = await import("./connection-sharing.ts");
+    await setConnectionSharing(app, who(req), provider, req.body);
     return { connections: connectionsOf(app, who(req)) };
   });
   // Which of their Feishu chats omem saves (granting the messages features alone saves nothing).

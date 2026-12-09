@@ -110,9 +110,13 @@ async function auditedCall(plugin: string, tool: string, ctx: ToolContext, args:
     const { audit } = await import("../auth/permissions.ts");
     const { OWNER } = await import("../core/users.ts");
     const said = (error ? (error as Error).message ?? String(error) : text).replace(/\s+/g, " ").trim();
+    // Written with someone else's connection shared with the caller: the row names its owner too.
+    const { sharedUsesOf } = await import("../auth/connection-sharing.ts");
+    const shared = sharedUsesOf(ctx);
     audit(ctx.app, ctx.userId ?? OWNER, "plugin.tool.write", tool, {
       plugin,
       by: ctx.actor,
+      ...(shared.length ? { connectionOwner: shared[0].owner, sharedConnections: shared } : {}),
       ...(ctx.actor === "agent" ? { agent: ctx.spec ?? ctx.role ?? "assistant", run: ctx.runId, approved: !!ctx.approved } : {}),
       args: auditArgs(args),
       ok: !error,
