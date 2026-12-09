@@ -1,3 +1,4 @@
+import { grantedFeatures } from "../../src/auth/features.ts";
 import type { PluginApi, PluginConnection, PluginContext } from "../../src/plugins/types.ts";
 import { figma, figmaJson, fileKey, nodeId, nodeLink, PROVIDER } from "./api.ts";
 
@@ -12,12 +13,14 @@ export const WRITE_FEATURES = [
   { id: "dev-write", label: "写开发资源", description: "助手把原型、分支或文档的链接挂到 Figma 节点上（开发模式里能看到）", scopes: ["file_dev_resources:write"] },
 ];
 
-/** The connection must carry the scope of the feature; when it does not, say how to turn it on. */
-function needFeature(ctx: PluginContext, c: PluginConnection, feature: (typeof WRITE_FEATURES)[number], what: string) {
-  // A connection that does not report its scopes is let through: Figma answers 403 if it is missing.
-  if (!c.scopes.length || feature.scopes.every((s) => c.scopes.includes(s))) return;
-  const reason = `${what}要 Figma 的“${feature.label}”权限，现在的连接没有：请在账号页给 Figma 打开“${feature.label}”`;
-  throw new Error(ctx.needAccess ? ctx.needAccess({ provider: PROVIDER, features: [feature.id], reason }) : reason);
+/** Request OAuth only for missing grants; a local switch needs to be turned back on in omem. */
+export function needFeature(ctx: PluginContext, c: PluginConnection, feature: { id: string; label: string }, what: string) {
+  if (c.features?.includes(feature.id)) return;
+  const account = c.shared ? "连接主人的账号页" : "账号页";
+  if (c.features && grantedFeatures(PROVIDER, c.scopes).includes(feature.id))
+    throw new Error(`Figma 的“${feature.label}”在${account}被关掉了，打开后再试`);
+  const reason = `${what}要 Figma 的“${feature.label}”权限，现在的连接未授权：请在${account}给 Figma 打开“${feature.label}”`;
+  throw new Error(!c.shared && ctx.needAccess ? ctx.needAccess({ provider: PROVIDER, features: [feature.id], reason }) : reason);
 }
 
 /** Figma said no: name the feature to turn on, or the file the person cannot comment on. */
