@@ -20,17 +20,19 @@ import { testApp } from "./helpers.ts";
  * renders kept as artifacts, variables and styles as tokens, components with their variants.
  * Figma is a fake answering the host's fetch.
  */
-type Call = { url: string; method: string; body: string };
+type Call = { url: string; method: string; body: string; auth: string };
 const calls: Call[] = [];
 let routes: [RegExp, (c: Call) => unknown][] = [];
 setAuthFetchForTests((async (url: string | URL | Request, init?: RequestInit) => {
-  const c = { url: String(url), method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : "" };
+  const c = { url: String(url), method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : "", auth: new Headers(init?.headers).get("authorization") ?? "" };
   calls.push(c);
   const hit = routes.find(([re]) => re.test(c.url));
   if (!hit) return new Response(`no route ${c.url}`, { status: 404 });
   const v = hit[1](c);
   return v instanceof Response ? v : new Response(JSON.stringify(v), { headers: { "content-type": "application/json" } });
 }) as typeof fetch);
+
+afterAll(() => setAuthFetchForTests(null));
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000001", "hex");
 const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
@@ -175,7 +177,6 @@ describe("figma tokens and components", () => {
 
 describe("figma tools", async () => {
   const app = testApp();
-  afterAll(() => setAuthFetchForTests(null));
   await loadPlugins(app);
   createUser(app, { name: "小安", id: "ann" });
   storeConnection(app, { userId: "ann", provider: "connect-figma", accountId: "a", accountName: "小安", scopes: [], accessToken: "tok-figma", expiresIn: 3600 });
@@ -339,5 +340,62 @@ describe("figma tools", async () => {
     expect(t.available?.(app, "ann")).toBe(true);
     createUser(app, { name: "小王", id: "wang" });
     expect(t.available?.(app, "wang")).toBe(false);
+  });
+});
+
+describe("figma connections shared with members", async () => {
+  const app = testApp();
+  await loadPlugins(app);
+  createUser(app, { name: "小林", id: "lin" });
+  createUser(app, { name: "小王", id: "wang" });
+  storeConnection(app, { userId: "owner", provider: "connect-figma", accountId: "o", accountName: "设计负责人", scopes: [], accessToken: "tok-owner", expiresIn: 3600 });
+  const as = (userId: string) => toolContextForToken(app, issueToolToken({ runId: null, spaceId: `personal-${userId}`, spaces: null, tools: null, actor: "agent", userId }))!;
+  const { setConnectionSharing, connectionSharing, sharedWithMe } = await import("../src/auth/connection-sharing.ts");
+  const { toolList } = await import("../src/agents/tools.ts");
+  const available = (userId: string) => toolList().find((x) => x.name === "figma_comment")!.available!(app, userId);
+
+  it("is used by the members it is shared with, and says who asked for each comment", async () => {
+    expect(available("lin")).toBe(false);
+    expect((await callTool(as("lin"), "figma_comment", { file: "K1", node: "1:2", message: "间距对不上" })).text).toContain("不可用");
+    expect(setConnectionSharing(app, "owner", "connect-figma", { scope: "members", members: ["lin"] })).toEqual({ scope: "members", members: ["lin"] });
+    expect(connectionSharing(app, "owner", "connect-figma").scope).toBe("members");
+    expect(available("lin")).toBe(true);
+    expect(available("wang")).toBe(false);
+    expect(sharedWithMe(app, "lin")).toEqual([{ provider: "connect-figma", owner: "owner", ownerName: expect.any(String) }]);
+
+    calls.length = 0;
+    routes = [[/\/v1\/files\/K1\/comments$/, () => ({ id: "cm1" })]];
+    const r = await callTool(as("lin"), "figma_comment", { file: "K1", node: "1:2", message: "间距对不上" });
+    expect(r).toMatchObject({ isError: false });
+    expect(r.text).toContain("共享的连接");
+    expect(calls[0].auth).toBe("Bearer tok-owner");
+    expect(JSON.parse(calls[0].body).message).toBe("间距对不上\n\n（由小林经 omem 发出）");
+    const row = one<{ actor: string; detail: string }>(app.db, "select actor, detail from audit_events where action = 'plugin.tool.write' and target = 'figma_comment' order by id desc limit 1")!;
+    expect(row.actor).toBe("lin");
+    expect(JSON.parse(row.detail)).toMatchObject({ connectionOwner: "owner", sharedConnections: [{ provider: "connect-figma", owner: "owner" }], ok: true });
+    expect(one(app.db, "select 1 from audit_events where action = 'connections.sharing' and actor = 'owner' and target = 'connect-figma'")).toBeTruthy();
+
+    // Reading goes through the same connection; someone it is not shared with still has none.
+    expect((await callTool(as("wang"), "figma_comment", { file: "K1", node: "1:2", message: "x" })).text).toContain("不可用");
+    // Shared with everyone: 小王 too. Taken back: nobody.
+    setConnectionSharing(app, "owner", "connect-figma", { scope: "all" });
+    expect(available("wang")).toBe(true);
+    setConnectionSharing(app, "owner", "connect-figma", { scope: "self" });
+    expect(available("lin")).toBe(false);
+  });
+
+  it("does not stand in for a member's own connection, and only on platforms that allow sharing", async () => {
+    setConnectionSharing(app, "owner", "connect-figma", { scope: "all" });
+    storeConnection(app, { userId: "wang", provider: "connect-figma", accountId: "w", accountName: "小王", scopes: [], accessToken: "tok-wang", expiresIn: 3600 });
+    calls.length = 0;
+    routes = [[/\/v1\/files\/K1\/comments$/, () => ({ id: "cm2" })]];
+    const own = await callTool(as("wang"), "figma_comment", { file: "K1", node: "1:2", message: "好" });
+    expect(own.text).not.toContain("共享");
+    expect(calls[0].auth).toBe("Bearer tok-wang");
+    expect(JSON.parse(calls[0].body).message).toBe("好");
+    storeConnection(app, { userId: "owner", provider: "lark", accountId: "o", accountName: "本人", scopes: [], accessToken: "tok-lark", expiresIn: 3600 });
+    expect(() => setConnectionSharing(app, "owner", "lark", { scope: "all" })).toThrow(/不能共享/);
+    expect(() => setConnectionSharing(app, "owner", "connect-figma", { scope: "members", members: [] })).toThrow(/至少选一个人/);
+    expect(() => setConnectionSharing(app, "owner", "connect-figma", { scope: "members", members: ["nobody"] })).toThrow(/启用的成员/);
   });
 });

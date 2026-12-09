@@ -15,6 +15,7 @@ import { registerProcessHooks, rememberGateScopes, subscriptions } from "./proce
 import { registerFeatures } from "../auth/features.ts";
 import { appConfig } from "../auth/apps.ts";
 import { listConnections } from "../auth/vault.ts";
+import { noteSharedUse, sharedConnectionOwner } from "../auth/connection-sharing.ts";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
@@ -219,11 +220,14 @@ export function pluginSourceSpaces(app: App, id: string, userId: string): string
 
 /**
  * A plugin's `whenConnected` tools: for people with a working connection to one of its connectors, or
- * to a platform one of its packs builds on (`providers`: the Figma pack's tools follow `connect-figma`).
+ * to a platform one of its packs builds on (`providers`: the Figma pack's tools follow `connect-figma`),
+ * including one someone shared with them (auth/connection-sharing.ts).
  */
 export const connectedTo = (plugin: string, providers: () => string[] = () => []) => (app: App, userId: string) => {
   const packs = providers();
-  return listConnections(app, userId).some((c) => c.status === "active" && (c.provider.startsWith(`${plugin}-`) || packs.includes(c.provider)));
+  const own = listConnections(app, userId);
+  if (own.some((c) => c.status === "active" && (c.provider.startsWith(`${plugin}-`) || packs.includes(c.provider)))) return true;
+  return packs.some((p) => !own.some((c) => c.provider === p) && !!sharedConnectionOwner(app, userId, p));
 };
 
 /** The ToolContext of a plugin tool's call, narrowed to what server.ts may see. */
@@ -231,7 +235,11 @@ function asPlugin(env: PluginEnv, call: ToolContext) {
   // After act_as in a rule run, plugin code sees the member the run works for (rules/acting.ts).
   const ctx = asActing(call);
   const userId = ctx.userId ?? OWNER;
-  return { ...pluginContext(ctx.app, env, { userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, sourceSpaces: ctx.sourceSpaces ?? ctx.spaces }), saveSource: (input: PluginSourceInput) => saveSourceFor(ctx, input), watches: watchesFor(ctx), needAccess: (need: AccessNeed) => needAccessFor(ctx.app, userId, ctx.actor === "agent" ? ctx.runId : null, need) };
+  return {
+    ...pluginContext(ctx.app, env, { userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, sourceSpaces: ctx.sourceSpaces ?? ctx.spaces }),
+    // A connection shared with them is noted on the call, so the audit of a write names its owner too (objects.ts).
+    connection: async (provider: string) => (await import("../auth/connection-sharing.ts")).pluginConnectionFor(ctx.app, userId, provider, (use) => noteSharedUse(call, use)),
+    saveSource: (input: PluginSourceInput) => saveSourceFor(ctx, input), watches: watchesFor(ctx), needAccess: (need: AccessNeed) => needAccessFor(ctx.app, userId, ctx.actor === "agent" ? ctx.runId : null, need) };
 }
 
 /**
