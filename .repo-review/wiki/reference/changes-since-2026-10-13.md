@@ -5,6 +5,17 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：仓库里的原型（界面设计协作 B2）
+
+- **约定**：仓库空间设置 `uidesign.repoProto` 写这个仓库怎么出原型：`command`（带 Mock 起开发服务的预览命令名）、`paths`（原型可以改的目录）、`sceneParam`（地址里选场景的写法，含 `{scene}`）、`scenes`、`quickCheck`、`skill`、`promote`（只存）。保存时校验；发起时缺什么就列什么。代码 `src/uidesign/repo-proto.ts`。
+- **一个原型**：表 `uidesign_protos`（第 269 版迁移）。处理者是内置插件 `uidesign` 的档案 `uidesign-prototyper`，做法在技能 `uidesign-prototype`。每一轮是标了 `uidesign.proto` 的 `agent` 运行（`agents/jobs.ts` 交给 `src/uidesign/protos.ts` 的 `runProtoTurn`）：第一轮从交办的工作区池租工作区、从主干开 `proto/<id>`、起固定 id 的预览；之后的要求沿用同一个 Agent 会话，工作区和开发服务不关。在做和等确认的原型，工作区不会被交办收回。
+- **交版本**：`uidesign_proto_snapshot`。宿主先核对改动都在 `paths` 里（越界整版不收），再提交、跑 `quickCheck`、逐个场景请求开发服务、做源码检查；有页面快照的实现（`setSceneCapture`，B1b 注册）时再截图和调 `checkProbe`。检查没过的版本照存，标出来交给处理者定。版本存在 `uidesign_proto_versions`，消息发到发起的会话。
+- **确认和交付包**：发起人和简报里的设计同学各收到一张“确认这一版”卡；确认后原型进 `confirmed`，宿主把交付说明（`uidesign_proto_handoff`）、场景、检查和改动的文件整理成 Markdown，存成运行产物并记进事项时间线。再交版本回到 `review`。
+- **工具和接口**：主助手用 `uidesign_proto_start`、`uidesign_proto_continue`、`uidesign_proto_status`（发起人可要钥匙链接）、`uidesign_proto_comments`（批注还没做）；接口 `/api/uidesign/protos*`（列表、读、确认、放弃）。
+- **成员**：新能力 `uidesign.proto`（空间，默认关）。成员发起要这台机器能放进沙箱；这一轮实际没进沙箱时在后端启动前失败（`runRole` 的新选项 `requireSandbox`）。
+- **顺带修的**：内置插件 `uidesign` 和宿主的工具分组 `uidesign` 同名，加载插件时分组的工具被清空，成员拿不到任何 `uidesign_*` 工具（`src/plugins/registry.ts`）。
+- 测试 `test/uidesign-protos.test.ts`，假 Agent 的 `FAKE_MODE=uidesign-proto`。没做：确认版本的静态构建、推送原型分支；同一仓库两个原型的预览会互相停掉。
+
 ## 2026-12-10：界面设计的源码检查（`uidesign_lint`）
 
 - 方案 `docs/v2/ui-design.md` 第 12 节的 A5。检查器在 `src/uidesign/check/`，纯函数：`scan.ts` 从 CSS、Less、SCSS、Vue 单文件、JSX / TSX、HTML 里取出样式声明和模板里的原生标签，`values.ts` 读颜色和长度，`source-lint.ts` 按规范出 `Finding[]` 和给 Agent 的紧凑文字版。不加依赖。

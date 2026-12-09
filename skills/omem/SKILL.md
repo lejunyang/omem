@@ -91,7 +91,7 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `front` | 前台轮转交消息、停止工作轮（角色专用） | [references/agents.md](references/agents.md) |
 | `skills` | 技能与 Agent 档案 | 同上 |
 | `mock` | 按站点读 Mock 集、提议改动、确认站点与仓库的关系 | [references/mock.md](references/mock.md) |
-| `uidesign` | 界面设计：读空间的设计规范、提议改规范；按规范查源码（颜色、间距、字号是不是 token，组件覆盖，该用组件的原生控件）；设计助理交简报（`uidesign_brief`，只给设计助理的档案） | [references/uidesign.md](references/uidesign.md) |
+| `uidesign` | 界面设计：读空间的设计规范、提议改规范；按规范查源码（颜色、间距、字号是不是 token，组件覆盖，该用组件的原生控件）；设计助理交简报（`uidesign_brief`，只给设计助理的档案）；在业务仓库里发起和推进原型（`uidesign_proto_start` / `_continue` / `_status` / `_comments`），原型处理者交版本和交付说明（`uidesign_proto_snapshot` / `_handoff`，只给原型处理者的档案） | [references/uidesign.md](references/uidesign.md) |
 | `browser` | 在本人的 Chrome 中列标签页、读页面、执行步骤、发同源请求 | [references/browser.md](references/browser.md) |
 | `remote` | 远程操作的录制：列出、读步骤和请求，整理成技能（配合 `save_skill` 的 `from_recording`） | [references/remote.md](references/remote.md) |
 | `ask` | 问本人（可带表单或交互页）、等回答、下一步按钮、在回答下展示表格和图表、写交互页、通知本人 | [references/owner.md](references/owner.md) |
