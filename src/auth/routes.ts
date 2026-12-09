@@ -51,6 +51,11 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/uidesign/checks/:id": "self",
   "GET /api/uidesign/findings": "self",
   "POST /api/uidesign/findings/status": "self",
+  // Prototypes: read in the spaces the person may read; confirming and dropping check who started it (uidesign/protos.ts).
+  "GET /api/uidesign/protos": "self",
+  "GET /api/uidesign/protos/:id": "self",
+  "POST /api/uidesign/protos/:id/confirm": "self",
+  "POST /api/uidesign/protos/:id/drop": "self",
   "GET /api/tools/turn/:key": "public",
   "GET /api/tools/turn/:key/:name": "public",
   "POST /api/cloud-tools/challenge/:nonce": "public",

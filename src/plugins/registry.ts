@@ -499,6 +499,8 @@ function groupTools(p: LoadedPlugin) {
   releaseGroups(p);
   for (const [id, tools] of byGroup) {
     const group = TOOL_GROUPS.find((g) => g.id === id);
+    // A plugin without tools of its own named like a host group (the built-in `uidesign`) leaves that group's tools alone.
+    if (group && !tools.length && group.tools.some((t) => !names.includes(t))) continue;
     if (group) group.tools = tools;
     else if (tools.length) TOOL_GROUPS.push({ capability: "owner", id, label: id === p.manifest.id ? p.manifest.name : `${p.manifest.name}（${id.slice(p.manifest.id.length + 1)}）`, tools });
     if (group || tools.length) p.groups.push(id);
@@ -626,8 +628,9 @@ function unloadCode(p: LoadedPlugin) {
   stopPluginServices(p.manifest.id);
   releaseGroups(p);
   // The plugin's own group, also when an earlier load filled it before groups were recorded.
+  // A host group of the same name (the built-in plugin `uidesign` and the host's `uidesign` tools) is not the plugin's to empty.
   const group = TOOL_GROUPS.findIndex((g) => g.id === p.manifest.id);
-  if (group >= 0) {
+  if (group >= 0 && TOOL_GROUPS[group].tools.every((t) => names.includes(t))) {
     if (TOOL_GROUPS[group].doc) TOOL_GROUPS[group].tools = [];
     else TOOL_GROUPS.splice(group, 1);
   }
