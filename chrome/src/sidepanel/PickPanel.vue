@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { clipForDemo } from "../shared/demo";
 import { buildClip } from "../shared/pick-clip";
+import { buildProtoComment, previewIdOf } from "../shared/pick-proto";
 import type { PickStartMode } from "../shared/pick-messages";
 import UiButton from "../shared/ui/UiButton.vue";
 import UiButtonGroup from "../shared/ui/UiButtonGroup.vue";
@@ -16,8 +17,9 @@ import PickRecordDetail from "./PickRecordDetail.vue";
 import SendResult from "./SendResult.vue";
 import { type SendMode, useClipSend } from "./use-clip-send";
 import type { DemoContext } from "./use-demo";
-import type { OmemContext } from "./use-omem";
+import type { OmemContext, ProtoTarget } from "./use-omem";
 import { usePick } from "./use-pick";
+import { useWebTab } from "./use-web-tab";
 
 // 侧边栏的「选择」页（设计稿 side-pick）：开始选（元素 / 区域 / 可视区 / 整页）、记下的内容列表，
 // 底部固定的输入框和发送。连接和空间由壳（SidepanelApp.vue）管，这里只读；演示中（shared/demo.ts）发送改成记进演示。
@@ -121,6 +123,51 @@ function send(mode: SendMode): void {
   });
 }
 
+// 「提给原型」：当前标签页是本人能看的原型预览时多一个去向，把输入框和引用的元素记成原型的一条批注（shared/pick-proto.ts）。
+// 标签页地址或连接变了才问 omem；不是预览地址（/pv/<id>/）的页面不问。
+const webTab = useWebTab();
+const protoTarget = ref<ProtoTarget | null>(null);
+type ProtoSendState = { phase: "sending" } | { phase: "done"; text: string } | { phase: "error"; text: string };
+const protoState = ref<ProtoSendState | null>(null);
+let targetSeq = 0;
+watch(
+  () => [webTab.tab.value?.url ?? "", omemStatus.value.state] as const,
+  async ([url, state]) => {
+    const seq = ++targetSeq;
+    if (!url || state !== "ok" || !previewIdOf(url)) {
+      protoTarget.value = null;
+      return;
+    }
+    const target = await props.omem.protoTarget(url).catch(() => null);
+    if (seq === targetSeq) protoTarget.value = target;
+  },
+  { immediate: true }
+);
+const protoLabel = computed(() => {
+  const target = protoTarget.value;
+  if (!target) return "";
+  return `原型「${target.proto.title}」第 ${target.proto.version} 版${target.scene ? ` · ${target.scene}` : ""}`;
+});
+
+/** 发给原型：截图用引用的那条元素记录的截图；样式和间距进附注。发完清空输入框。 */
+async function sendProto(): Promise<void> {
+  const target = protoTarget.value;
+  const url = webTab.tab.value?.url;
+  const comment = target && url ? buildProtoComment(draft.value, records.value, url) : null;
+  if (!target || !comment) return;
+  protoState.value = { phase: "sending" };
+  try {
+    const record = comment.imageRecordId ? records.value.find((item) => item.id === comment.imageRecordId) : undefined;
+    const image = record ? { data: await imageForUpload(record.image), name: `批注截图-${record.seq}.png` } : undefined;
+    const { imageRecordId: _image, ...body } = comment;
+    const result = await props.omem.protoComment(target.proto.id, { ...body, ...(image ? { image } : {}) });
+    protoState.value = { phase: "done", text: `已记成原型「${target.proto.title}」的第 ${result.seq} 条批注` };
+    composer.value?.clear();
+  } catch (error) {
+    protoState.value = { phase: "error", text: (error as Error).message };
+  }
+}
+
 function clearAfterSend(): void {
   composer.value?.clear();
   sender.clear();
@@ -198,6 +245,22 @@ function time(value: number): string {
 
     <footer class="composer side-foot">
       <PickComposer ref="composer" :segments="draft" :ready="draftLoaded" :records="records" @change="pick.setDraft" @focus-record="focusRecord" />
+      <div v-if="protoTarget && !demoCurrent" class="composer-actions" data-testid="pick-proto-row">
+        <span class="send-hint" :title="protoLabel">{{ protoLabel }}</span>
+        <UiButton
+          size="sm"
+          :disabled="!hasDraft || protoState?.phase === 'sending'"
+          data-testid="pick-proto"
+          title="把输入框的话和引用的元素（选择器、样式、间距、截图）记成这个原型的一条批注"
+          @click="sendProto"
+        >{{ protoState?.phase === "sending" ? "正在提…" : "提给原型" }}</UiButton>
+      </div>
+      <UiNotice v-if="protoState && protoState.phase !== 'sending'" :tone="protoState.phase === 'error' ? 'warn' : 'ok'" data-testid="pick-proto-result">
+        {{ protoState.text }}
+        <template #actions>
+          <UiButton size="xs" variant="ghost" @click="protoState = null">知道了</UiButton>
+        </template>
+      </UiNotice>
       <SendResult v-if="sendState" :state="sendState" @clear="clearAfterSend" />
       <div class="composer-actions">
         <span class="send-hint" :title="footHint">{{ footHint }}</span>
