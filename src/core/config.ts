@@ -1112,6 +1112,14 @@ export const configSchema = z.object({
     host: z.string().regex(/^[A-Za-z0-9.-]+$|^\[[0-9a-fA-F:]+\]$/, "只填主机名").optional(),
     url: z.string().url().optional(),
   }).default({ idleMinutes: 30 }),
+  /**
+   * Interface design (docs/v2/ui-design.md). `lintOnFinish`: when a coding task changed interface files
+   * in a space with a design spec, check the lines it changed at finish_task; open errors keep the task
+   * from counting as done (uidesign/finish-lint.ts). Off: never runs.
+   */
+  uidesign: z.object({
+    lintOnFinish: z.boolean().default(true),
+  }).default({ lintOnFinish: true }),
   /** This instance among its peers (`omem peer`): defaults to the host name. */
   node: z.object({
     id: z.string().optional(),

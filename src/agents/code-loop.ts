@@ -24,7 +24,7 @@ import { reviewCardLinks } from "./review-card.ts";
 import { confirmHold, releaseHeldConfirms } from "./code-confirm-hold.ts";
 import { autoConfirms } from "./code-ci.ts";
 import { queueStandaloneFix } from "./review-fix.ts";
-import { checkLabel, namedReviewAI, planReview, reviewChecks, roundFindings, independenceWarnings, type ReviewPlan } from "./review.ts";
+import { checkLabel, matchesReview, namedReviewAI, planReview, reviewChecks, roundFindings, independenceWarnings, type ReviewPlan } from "./review.ts";
 import { runRole } from "./runner.ts";
 import { addRunEvent, getRun, runUser, setRunOutput, type Run } from "./runs.ts";
 import { reviewWorkspace, workDirOf } from "./workspaces.ts";
@@ -227,9 +227,11 @@ async function planStage(app: App, run: Run, rc: RoundContext, since: Record<str
   const input = root.input as { task?: string; reviewTier?: string; reviewChecks?: string[] };
   // Checks the owner named when delegating, or picked for the rounds since (运行页“之后的评审”).
   const must = [...new Set([...(input.reviewChecks ?? []), ...((run.input as { roundReview?: { checks?: string[] } }).roundReview?.checks ?? [])])];
-  const metrics = reviewMetrics(worktrees, (getRun(app, run.id).output.repos ?? []) as never, String(input.task ?? ""));
+  const metrics = reviewMetrics(worktrees, (getRun(app, run.id).output.repos ?? []) as never, String(input.task ?? ""), app);
   const simplify = checks.some((c) => c.name === "review-simplify") && !must.includes("review-simplify") ? simplifyDue(app, rootId, Number(metrics["change.codeLines"] ?? 0)) : null;
-  const ownerSaid = [input.reviewTier ? `本人点名的评审档位：${input.reviewTier}` : "", must.length ? `本人要求加上的评审项：${must.join("、")}（必须选上）` : "", simplify ? `这次必须选上 review-simplify：${simplify}` : ""].filter(Boolean).join("\n");
+  // Checks whose own condition this change meets (the owner's, or what a profile offers: the interface check on a spec'd repository).
+  const joining = checks.filter((c) => c.when && !must.includes(c.name) && matchesReview(c.when, metrics)).map((c) => `${c.name}（${c.label}）`);
+  const ownerSaid = [input.reviewTier ? `本人点名的评审档位：${input.reviewTier}` : "", must.length ? `本人要求加上的评审项：${must.join("、")}（必须选上）` : "", simplify ? `这次必须选上 review-simplify：${simplify}` : "", joining.length ? `改动满足加入条件的评审项：${joining.join("、")}（和这段改动明显无关时才不选，并在 skipped 里写理由）` : ""].filter(Boolean).join("\n");
   if (simplify) must.push("review-simplify");
   // The owner said either way (每轮换模型 / 不换模型), or there is no other model: not review-lead's call.
   const lookable = (app.config.review.rotation ?? []).length > 0 && (run.input as { roundReview?: { rotate?: boolean } }).roundReview?.rotate === undefined;
