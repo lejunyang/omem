@@ -1,0 +1,43 @@
+# 示例商城的组件对照（虚构，组件库 @acme/ui）。
+- name: Button
+  figma: { key: "example-button-set", names: [Button, 按钮] }
+  code: { import: "@acme/ui", component: Button, classPrefix: acme-btn }
+  variants:
+    Type:
+      Primary: { prop: type, value: primary, class: acme-btn-primary }
+      Default: { prop: type, value: default, class: acme-btn-default }
+      Danger: { prop: danger, value: true, class: acme-btn-dangerous }
+    Size:
+      Middle: { prop: size, value: middle }
+      Small: { prop: size, value: small, class: acme-btn-sm }
+  use: 一个区域里主操作最多一个 Primary
+  insteadOf: [原生 button, 带点击的 div]
+  overrides:
+    - { where: ".refund-toolbar", props: { height: 28, fontSize: 12 }, reason: 退款工具条里用紧凑尺寸 }
+
+- name: Table
+  figma: { names: [Table, 表格] }
+  code: { import: "@acme/ui", component: Table, classPrefix: acme-table }
+  use: 列表页的主体；超过一屏要分页
+  insteadOf: [手写的 table 元素]
+
+- name: Tag
+  figma: { names: [Tag, 标签] }
+  code: { import: "@acme/ui", component: Tag, classPrefix: acme-tag }
+  variants:
+    Status:
+      Processing: { prop: color, value: processing }
+      Success: { prop: color, value: success }
+      Error: { prop: color, value: error }
+  use: 退款状态这类短状态
+
+- name: Empty
+  code: { import: "@acme/ui", component: Empty, classPrefix: acme-empty }
+  use: 列表没有数据时
+
+- name: 数据卡片
+  kind: custom
+  code: { path: "src/blocks/StatCard" }
+  use: 列表页顶部的汇总数字，一行三到四个
+  key: { radius: 8, pad: [16, 16, 16, 16], titleSize: 14, valueSize: 24 }
+  sample: patterns/samples/stat-card.json

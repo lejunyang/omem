@@ -2,7 +2,7 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-09
+updated: 2026-12-10
 ---
 
 ## 2026-12-10：界面设计的源码检查（`uidesign_lint`）
@@ -11,6 +11,16 @@ updated: 2026-12-09
 - 五条规则：`token-color`、`spacing-scale`、`font-scale`、`component-override`、`raw-control`，级别取规范的 `rules`，没列的规则不查。组件 `overrides` 里列过的声明哪条规则都不报。`raw-control` 只认原生 button / input / select / textarea（含 checkbox、radio）和带点击的 div / span，别的 `insteadOf` 短语不查并在结果末尾列出。例外按 `file` 和 `selector` 生效，只写 `page` 的留给页面检查。
 - 工具 `uidesign_lint`（新分组 `uidesign`，说明页 `skills/omem/references/uidesign.md`）：在运行自己的工作区里查，默认只报相对交办基线改动的行（`git diff -U0`，没跟踪的新文件整份），参数 `paths`、`base`、`all`。路径按真实路径判断，不能出工作区。只读。
 - 还没接进 `finish_task` 和编码角色的说明（B1 做）；`loadSpec` 要等 A2，之前真实空间上都会回“没有设计规范”。测试 `test/uidesign-lint.test.ts`，夹具 `test/fixtures/uidesign/lint-spec.json`。
+## 2026-12-10：界面设计规范库（uidesign A2）
+
+- **放在哪**：一份规范是知识库里的 `library/_uidesign/<规范名>/`，随知识库的 Git 留版本：`tokens.json`、`components.yaml`（组件对照、允许的覆盖 `overrides`、`kind: custom` 的自有块）、`patterns/<id>.md`、`rules.yaml`（`extends`、规则、例外、容差）、`README.md`。缺的文件按空，只有 `tokens.json` 也能用。
+- **读和校验**：`src/uidesign/spec.ts` 用 zod 校验，`SpecError` 带文件和字段（如 `components.yaml 第 1 项（Button）.overrides[0].where`，YAML 写法错时给行列）。`loadSpec(app, 空间)` 返回合并了继承的规范，没有规范时返回 null，规范读不了时抛 `SpecError`；按文件 stat 缓存，omem 自己写完清缓存。
+- **继承**：token 逐键（档位整组替换），组件按名字（字段覆盖，`overrides` 追加），页面模式和规则按 id，例外追加，容差逐键，README 基础的在前。循环、继承自己、继承不存在的都报错。
+- **空间用哪份**：空间设置 `uidesign.spec`；仓库空间不设时用所属业务空间的，分支和交办索引跟仓库。
+- **工具**（新分组 `uidesign`，说明页 `skills/omem/references/uidesign.md`）：`uidesign_spec` 读（默认摘要，`part` 选 tokens、components、pattern:<id>、rules、readme，最多约 1.2 万字）；`uidesign_spec_propose` 只提议，一次一项（组件、自有块、覆盖、例外、页面模式、规则、token），带理由和材料引用，提议当时就校验。
+- **接口和权限**：`/api/uidesign/specs*`（列出、读合并前后和原文件、写文件、写一整份 tokens、提议列表、接受、拒绝）。新能力 `uidesign.spec.edit`（全局，默认谁都没有，本人按人打开）管写文件和接受拒绝；读按能读的空间（空间用到的规范和它继承的）。接受时那一项在提议后被改过就 409。新表 `uidesign_spec_proposals`（第 266 版迁移，PostgreSQL 升级脚本和基线一起生成，留在本机不随拉取）。
+- **示例**：`test/fixtures/uidesign/example-spec/`（示例商城，组件库 `@acme/ui`），后面的检查器拿它当样例。
+- 测试 `test/uidesign-spec.test.ts`。
 
 ## 2026-12-10：界面设计协作的方案
 

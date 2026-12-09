@@ -39,6 +39,7 @@ const definitions = {
   "remote.operate": ["global", "操作远程会话", "操作授权给他的远程会话"],
   "remote.browser": ["global", "用自己的远程浏览器", "在远程页开自己的浏览器、保存自己的登录配置；不能连桌面，也访问不了运行 omem 的机器上的地址"],
   "settings.members": ["global", "管理成员权限", "修改成员的预设和能力覆盖"],
+  "uidesign.spec.edit": ["global", "改设计规范", "接受或拒绝对设计规范的提议，直接改规范文件和导入 token（只限他能看到的空间所用的规范）"],
   "listen.own": ["global", "观察自己的群", "建自己的关注：看自己采集的群和机器人也在的群，按他自己的身份和本人给的 AI 账号来源分诊和处理，回复只出草稿给他确认"],
 } as const;
 export type Capability = keyof typeof definitions;
