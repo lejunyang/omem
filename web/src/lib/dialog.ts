@@ -13,7 +13,8 @@ export type DialogRequest = {
   danger?: boolean;
   text?: string;
   placeholder?: string;
-  fields?: { id: string; label: string; value: string; required?: boolean; maxLength?: number }[];
+  /** `line`: a one-line value (a name, a branch): an input instead of the text area. */
+  fields?: { id: string; label: string; value: string; required?: boolean; maxLength?: number; line?: boolean }[];
   resolve: (v: boolean | string | Record<string, string> | null) => void;
 };
 
