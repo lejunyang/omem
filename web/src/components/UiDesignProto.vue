@@ -96,7 +96,7 @@ async function drop() {
 async function promote() {
   const r = await promptDialog("转成正式代码", {
     message: "按交付包新开一次交办：从主干新开分支，只迁这件需求的业务代码，拆掉演示依赖、接真实接口，走完整的检查和评审。评审通过后完成度记到“前端迁移完成”。",
-    fields: [{ id: "note", label: "补充要求（可不写）", value: "" }, { id: "branch", label: "分支名（可不写，默认按交办起名）", value: "" }],
+    fields: [{ id: "note", label: "补充要求（可不写）", value: "" }, { id: "branch", label: "分支名（可不写，默认按交办起名）", value: "", line: true }],
     okText: "开始交办",
   });
   if (!r) return;
@@ -324,6 +324,7 @@ const showPackage = ref(false);
           :proto-id="p.id"
           :version="version.seq"
           :scene="sceneName"
+          :scene-label="scene?.title || sceneName"
           :latest="p.version"
           :dropped="p.status === 'dropped'"
           :can-hand-off="!!acts?.handOff"

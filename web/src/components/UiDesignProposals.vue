@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { get, post } from "../api";
 import { promptDialog } from "../lib/dialog";
-import { PROPOSAL_KIND, proposalCompare, proposalFile, type Spec, type SpecProposal } from "../lib/uidesign";
+import { PROPOSAL_KIND, proposalCompare, proposalFile, udPath, type Spec, type SpecProposal } from "../lib/uidesign";
 import { relTime, state, toast } from "../store";
 import ChangeBlocks from "./ChangeBlocks.vue";
 import RichText from "./RichText.vue";
@@ -31,8 +31,11 @@ watch([() => props.chain.join(" "), status], load, { immediate: true });
 
 const MODE: Record<string, string> = { replace: "替换", add: "新增", append: "追加", remove: "删除" };
 const shown = computed(() => (list.value ?? []).map((p) => ({ p, cmp: proposalCompare(p.change, props.merged), file: proposalFile(p, props.merged) })));
-/** The evidence as citations: `src:` / `mem:` / `msg:` open in the drawer, an address opens as a link. */
-const evidence = (p: SpecProposal) => p.evidence.map((e, i) => (/^(src|mem|msg):/.test(e) || /^https?:\/\//.test(e) ? `[依据 ${i + 1}](${e})` : `\`${e}\``)).join(" · ");
+/** The evidence as citations: `src:` / `mem:` / `msg:` open in the drawer, an address opens as a link, a check (an exception proposed from its finding) links to that check. */
+const CHECK_REF = "uidesign-check:";
+/** The heading without the kind it repeats: the badge before it already says 规则 / Token / 组件. */
+const heading = (p: SpecProposal, what: string) => (what.toLowerCase().startsWith(`${PROPOSAL_KIND[p.kind].toLowerCase()} `) ? what.slice(PROPOSAL_KIND[p.kind].length + 1) : what);
+const evidence = (p: SpecProposal) => p.evidence.map((e, i) => (e.startsWith(CHECK_REF) ? `[这次检查](#${udPath("checks", e.slice(CHECK_REF.length))})` : /^(src|mem|msg):/.test(e) || /^https?:\/\//.test(e) ? `[依据 ${i + 1}](${e})` : `\`${e}\``)).join(" · ");
 const who = (p: SpecProposal) => (p.createdBy === state.me?.id ? "你" : p.createdByName ?? p.createdBy);
 
 async function decide(p: SpecProposal, accept: boolean) {
@@ -65,7 +68,7 @@ async function decide(p: SpecProposal, accept: boolean) {
     <article v-for="{ p, cmp, file } in shown" :key="p.id" class="ud-prop">
       <header class="row wrap">
         <span class="badge accent">{{ PROPOSAL_KIND[p.kind] }}</span>
-        <strong class="ud-what">{{ cmp.what }}</strong>
+        <strong class="ud-what">{{ heading(p, cmp.what) }}</strong>
         <span class="badge">{{ MODE[cmp.mode] }}</span>
         <span class="spacer" />
         <span class="small muted">{{ who(p) }} · {{ relTime(p.createdAt) }} · <code>{{ p.file }}</code>{{ p.spec !== spec ? ` · 改的是上一级 ${p.spec}` : "" }}</span>

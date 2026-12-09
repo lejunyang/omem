@@ -13,7 +13,7 @@ import Skeleton from "./Skeleton.vue";
  * added here; whoever wrote one (or started the prototype) changes its status; “按批注改” hands the open
  * ones to the prototyper as one batch, not while it is still at work.
  */
-const props = defineProps<{ protoId: string; version: number; scene: string | null; latest: number; dropped: boolean; canHandOff: boolean; busy: boolean }>();
+const props = defineProps<{ protoId: string; version: number; scene: string | null; /** The scene as its tab names it (its title), for the hint in the box. */ sceneLabel?: string | null; latest: number; dropped: boolean; canHandOff: boolean; busy: boolean }>();
 const emit = defineEmits<{ handed: [runId: string] }>();
 const all = ref<UiComment[] | null>(null);
 const draft = ref("");
@@ -125,7 +125,7 @@ const imgSrc = (u: string) => (u.startsWith("/api/") ? authUrl(u) : u);
       </li>
     </ol>
     <form v-if="!dropped" class="ud-c-new" @submit.prevent="add">
-      <textarea v-model="draft" class="textarea" rows="2" :placeholder="`对第 ${version} 版${scene ? `的“${scene}”` : ''}说点什么：哪里要改、改成什么样`" aria-label="写一条批注" @keydown.enter.ctrl.prevent="add" @keydown.enter.meta.prevent="add" />
+      <textarea v-model="draft" class="textarea" rows="2" :placeholder="`对第 ${version} 版${scene ? `的“${sceneLabel || scene}”` : ''}说点什么：哪里要改、改成什么样`" aria-label="写一条批注" @keydown.enter.ctrl.prevent="add" @keydown.enter.meta.prevent="add" />
       <p v-if="error" class="small ud-err" role="alert">{{ error }}</p>
       <div class="row"><span class="small muted">Ctrl + Enter 提交</span><span class="spacer" /><button class="btn sm primary" :disabled="sending || !draft.trim()">提批注</button></div>
     </form>
