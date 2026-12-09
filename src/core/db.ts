@@ -3272,6 +3272,31 @@ export const migrations: readonly string[] = [
      where transport = 'acp' and failure_reason like '创建时使用的后端配置已变更或移除%';`,
   // Reader synchronization scans only live documents, ordered or looked up by their Feishu token.
   `create index if not exists sources_doc_token on sources(json_extract(meta, '$.documentId')) where kind = 'doc' and deleted_at is null;`,
+  // Proposed changes to a design spec in library/_uidesign (uidesign/spec-proposals.ts): one change each,
+  // with what the item looked like when proposed (guard), accepted into the spec's files or rejected.
+  `create table uidesign_spec_proposals (
+     id text primary key,
+     spec text not null,
+     space_id text not null references spaces(id) on delete cascade,
+     file text not null,
+     kind text not null,
+     target text not null,
+     change text not null,
+     reason text not null,
+     evidence text not null default '[]',
+     guard text not null,
+     status text not null default 'pending',
+     created_by text not null,
+     run_id text,
+     conversation_id text,
+     created_at text not null,
+     decided_by text,
+     decided_at text,
+     decision_note text,
+     commit_hash text
+   );
+   create index uidesign_spec_proposals_spec on uidesign_spec_proposals(spec, status, created_at);
+   create index uidesign_spec_proposals_space on uidesign_spec_proposals(space_id, status, created_at);`,
 ];
 
 /**

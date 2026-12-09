@@ -61,6 +61,7 @@ import { registerTabPlanRoutes } from "../remote/browser-tabs-plan.ts";
 import { registerMockAssistRoute } from "../mocks/assist.ts";
 import { registerBrowserWatchRoutes } from "../browser/http.ts";
 import { registerMockRoutes } from "../mocks/http.ts";
+import { registerUiDesignSpecRoutes } from "../uidesign/http.ts";
 import { MockConflict } from "../mocks/store.ts";
 import { registerDesignRoutes } from "./design-http.ts";
 import { registerAgentAccountRoutes } from "./agent-accounts-http.ts";
@@ -2458,6 +2459,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerArtifactRoutes(server, app, who);
   registerDesignRoutes(server, app, who);
   registerMockRoutes(server, app, who);
+  registerUiDesignSpecRoutes(server, app, who);
   registerBrowserBridge(server, app);
   registerBrowserWatchRoutes(server, app, who);
   registerSiteRoutes(server, app, who);

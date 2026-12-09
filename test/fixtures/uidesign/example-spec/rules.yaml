@@ -1,0 +1,15 @@
+# 示例商城的硬规则（虚构）。
+rules:
+  - { id: token-color, level: error }
+  - { id: spacing-scale, level: error, allow: [1] }
+  - { id: font-scale, level: error }
+  - { id: raw-control, level: warn }
+  - { id: component-override, level: warn }
+  - { id: text-overflow, level: error }
+  - { id: contrast, level: warn, min: 4.5 }
+  - { id: pattern-consistency, level: warn }
+exceptions:
+  - { rule: spacing-scale, page: "/refund/*", selector: ".timeline", reason: 时间轴刻度, by: u_lin, at: "2026-12-10" }
+tolerance:
+  length: 2
+  color: 4
