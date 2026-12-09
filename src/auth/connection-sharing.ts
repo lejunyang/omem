@@ -106,6 +106,7 @@ export async function pluginConnectionFor(app: App, userId: string, provider: st
   if (own || listConnections(app, userId).some((c) => c.provider === provider)) return own;
   const owner = sharedConnectionOwner(app, userId, provider);
   if (!owner) return null;
+  // Use the owner's connection view so their feature switches also apply to borrowers.
   const c = pluginConnection(app, owner, provider);
   if (!c) return null;
   onShared?.({ provider, owner });
