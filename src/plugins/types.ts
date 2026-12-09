@@ -2,6 +2,8 @@ import type { z } from "zod";
 import type { App } from "../core/app.ts";
 import type { PluginStore } from "./store.ts";
 export type { CloudIdentity } from "../../packages/plugin-sdk/cloud-identity.ts";
+import type { PluginArtifact, PluginArtifactInput } from "../../packages/plugin-sdk/objects.ts";
+export type { PluginArtifact, PluginArtifactInput };
 
 export type { PluginStore };
 
@@ -73,6 +75,12 @@ export type PluginContext = {
    * space this call may write (the run's own by default). Tool calls only; the same uri updates it.
    */
   saveSource?(input: PluginSourceInput): { id: string; created: boolean; changed: boolean; space: string };
+  /**
+   * Keep an image or other bytes (a rendered frame, an export), at most 20 MB: on this call's run as
+   * one of its artifacts (src/agents/artifacts.ts), or, with no run, as a stored file of this person
+   * (src/agents/attachments.ts). Tool calls only.
+   */
+  saveArtifact?(input: PluginArtifactInput): Promise<PluginArtifact>;
   /** This person's watches: things on a connected platform kept in sync as sources (src/plugins/platforms.ts). Tool calls only. */
   watches?: {
     add(input: { provider: string; kind: string; target: string; title?: string; space?: string }): PlatformWatch;
