@@ -162,3 +162,9 @@
 - [x] Mock 对话从 omem 读（`history`），本地 `omem.mock.conversations` 只当缓存；离线标一句；换资料目录也看得到（e2e `mock-history`）。
 - [x] 「观察」页别的浏览器建的任务、「这一页」的观察项，按 omem 给的定位在页面上标出来（`omem-watch:locate`）。
 - [ ] 真实 Chrome 的侧边栏面板里过一遍。
+
+## 2026-12-10 「选择」页的「走查」
+
+- [x] 「选择」页顶上的分段“选择 / 走查”；走查这一页：侧边栏直接注入 `inject/ui-probe.js` 采快照，交给 omem 的 `POST /api/uidesign/walk`，按规则分组显示问题（`shared/walk.ts`，单元测试 `walk.test.ts`）。
+- [x] 点一条在页面上框出元素并滚到可见、悬停临时框（`inject/walk-marks.ts`，overlay-kit 的 `highlightElement`；选择器跨 Shadow DOM 和同源 iframe 找回 `walk-locate.ts`）；忽略（可记成例外）、提给原型、复制；页面变了提示重新走查。e2e `walk.e2e.test.ts`，截图 `side-walk-*`、`overlay-walk`。
+- [ ] 真实 Chrome 和真实 omem 上走一遍（站点绑到有规范的空间）。
