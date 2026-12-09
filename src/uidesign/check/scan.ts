@@ -15,6 +15,7 @@ export type Decl = {
   line: number;
   /** From an inline style or a style object (not a style sheet). */
   inline?: boolean;
+  interpolated?: boolean;
   /** The value was a bare JS number: px for lengths where React adds px (`numbersArePx`). */
   bare?: boolean;
   numbersArePx?: boolean;
@@ -109,16 +110,20 @@ function templateRange(text: string): { from: number; to: number } | null {
  * carried along as text. Declarations of variables (`$x:`, `@x:`, `--x:`) and mixin calls are not
  * declarations of a property and are left out.
  */
-export function scanSheet(text: string, from: number, to: number, lang: "css" | "less" | "scss", lineOf: (o: number) => number, out: Decl[], outer: string[], extra?: Partial<Decl>) {
+export function scanSheet(text: string, from: number, to: number, lang: "css" | "less" | "scss", lineOf: (o: number) => number, out: Decl[], outer: string[], extra?: Partial<Decl>, template?: string) {
   const stack: (string | null)[] = [...outer];
   let buf = "";
   let start = -1;
   let paren = 0;
-  const flushDecl = () => {
+  const flushDecl = (end: number) => {
     const s = buf.trim();
     if (s && start >= 0) {
       const d = declOf(s);
-      if (d) out.push({ selector: selectorOf(stack), prop: d.prop, value: d.value, line: lineOf(start), ...extra });
+      if (d) {
+        // Keep the masked declaration for other rules, but do not infer font parts across a hole.
+        const interpolated = d.prop === "font" && template?.slice(start, end).includes("${");
+        out.push({ selector: selectorOf(stack), prop: d.prop, value: d.value, line: lineOf(start), ...extra, ...(interpolated ? { interpolated: true } : {}) });
+      }
     }
     buf = "";
     start = -1;
@@ -167,13 +172,13 @@ export function scanSheet(text: string, from: number, to: number, lang: "css" | 
       stack.push((sel.startsWith("@") && !sel.startsWith("@{")) || sel.endsWith(":") ? null : sel);
       buf = "";
       start = -1;
-    } else if (c === ";") flushDecl();
+    } else if (c === ";") flushDecl(i);
     else if (c === "}") {
-      flushDecl();
+      flushDecl(i);
       if (stack.length > outer.length) stack.pop();
     } else buf += c;
   }
-  flushDecl();
+  flushDecl(to);
 }
 
 function declOf(s: string): { prop: string; value: string } | null {
@@ -222,8 +227,9 @@ function scanScript(text: string, from: number, to: number, lineOf: (o: number) 
     const open = from + m.index + m[0].length;
     const close = templateEnd(text, open, to);
     // The ${…} holes are blanked (same length) so that lines and offsets stay.
-    const masked = blankHoles(text.slice(open, close));
-    scanSheet(masked, 0, masked.length, "scss", (o) => lineOf(o + open), out.decls, [], { inline: true });
+    const template = text.slice(open, close);
+    const masked = blankHoles(template);
+    scanSheet(masked, 0, masked.length, "scss", (o) => lineOf(o + open), out.decls, [], { inline: true }, template);
     tagged.lastIndex = close - from;
   }
   if (jsx) scanTags(text, from, to, "jsx", lineOf, out);
@@ -335,8 +341,9 @@ function parseObject(text: string, open: number, to: number, selector: string, l
 
 function literal(raw: string): { value: string; bare: boolean } | null {
   if (/^-?\d*\.?\d+$/.test(raw)) return { value: raw, bare: true };
-  const q = /^(['"])([^'"\\\n]*)\1$/.exec(raw);
-  if (q) return { value: q[2], bare: false };
+  // A CSS family can use the opposite quotes inside a JS string literal.
+  const q = /^(?:'([^'\\\n]*)'|"([^"\\\n]*)")$/.exec(raw);
+  if (q) return { value: q[1] ?? q[2], bare: false };
   const t = /^`([^`$\\]*)`$/.exec(raw);
   if (t) return { value: t[1], bare: false };
   return null;

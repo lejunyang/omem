@@ -187,6 +187,40 @@ export function lengthsIn(value: string): Length[] {
   return out;
 }
 
+// The source check has no computed root style, so rem always uses the same baseline.
+const ROOT_PX = 16;
+
+export function scalePx(n: number, unit: string): number | null {
+  return unit === "px" ? n : unit === "rem" ? n * ROOT_PX : null;
+}
+
+export function scaleLengthText(px: number, unit: string): string {
+  return unit === "rem" ? `${px / ROOT_PX}rem（${px}px）` : `${px}px`;
+}
+
+const FONT_NUMBER = "(?:\\d*\\.\\d+|\\d+)";
+const FONT_PREFIX = /^(?:normal|italic|oblique|small-caps|(?:ultra-|extra-|semi-)?(?:condensed|expanded)|bold|bolder|lighter|\d+(?:\.\d+)?)\s+/i;
+const FONT_TAIL = new RegExp(`^(${FONT_NUMBER}(?:[a-z%]+)?|[a-z-]+)(?:\\s*/\\s*(${FONT_NUMBER}(?:[a-z%]+)?|normal))?\\s+([^\\s/,].*)$`, "is");
+
+/** Read literal parts only: a substitution anywhere can change how the shorthand is parsed. */
+export function fontParts(value: string): { size: string; weight?: string; height?: string } | null {
+  if (/\b(?:var|env|theme|constant)\(|[#@$]\{|[@$][\w-]/i.test(value)) return null;
+  let rest = value.trim();
+  let weight: string | undefined;
+  for (let m = FONT_PREFIX.exec(rest); m; m = FONT_PREFIX.exec(rest)) {
+    const word = m[0].trim();
+    // `normal` can stand for several properties, so do not infer a weight from it.
+    if (/^(?:bold|bolder|lighter|\d+(?:\.\d+)?)$/i.test(word)) weight = word;
+    rest = rest.slice(m[0].length);
+  }
+  const m = FONT_TAIL.exec(rest);
+  if (!m) return null;
+  const [, size, height] = m;
+  // A keyword with no size (including a system font) does not describe literal parts.
+  if (!/^(?:\d|\.|(?:xx?-small|small|medium|large|x{1,3}-large|smaller|larger|math)$)/i.test(size)) return null;
+  return { size, weight, height };
+}
+
 /** Properties whose value takes a color (named colors read only there). */
 export function takesColor(prop: string): boolean {
   return /^(color|background|background-color|border|border-(top|right|bottom|left|block|inline)(-(start|end))?(-color)?|border-color|outline|outline-color|fill|stroke|box-shadow|text-shadow|caret-color|text-decoration|text-decoration-color|column-rule|column-rule-color|accent-color|stop-color|flood-color|lighting-color)$/.test(prop);

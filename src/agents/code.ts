@@ -9,6 +9,7 @@ import { killPid } from "../core/procs.ts";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { App } from "../core/app.ts";
+import { specNameFor } from "../uidesign/spec.ts";
 import { toolAllowed } from "../auth/tools.ts";
 import { audit } from "../auth/permissions.ts";
 import { all, one, withinTx } from "../core/db.ts";
@@ -1057,7 +1058,7 @@ ${input.task}
   // The owner's choice for this round on (read now: it may have been set while the round coded).
   const owned = (getRun(app, run.id).input as { roundReview?: RoundReview }).roundReview;
   const ownerSays = !!(owned?.tier || owned?.checks?.length);
-  let plan = planReview(app, reviewMetrics(worktrees, results, input.task), ownerSays
+  let plan = planReview(app, reviewMetrics(worktrees, results, input.task, app), ownerSays
     ? { tier: owned!.tier ?? input.reviewTier, extraChecks: owned!.checks?.length ? [] : input.reviewChecks, only: owned!.checks }
     : { tier: input.reviewTier, extraChecks: input.reviewChecks, previous: previousPlan });
   if (ownerSays) {
@@ -1170,7 +1171,7 @@ export function ignoredText(repos: { space: string; ignored?: IgnoredFiles[] }[]
 }
 
 /** What review tiers are chosen by: the size and place of the change, whether checks passed. */
-export function reviewMetrics(worktrees: WorktreeRef[], results: RepoResult[], task: string): ReviewMetrics {
+export function reviewMetrics(worktrees: WorktreeRef[], results: RepoResult[], task: string, app?: App): ReviewMetrics {
   let lines = 0;
   let codeLines = 0;
   const paths: string[] = [];
@@ -1192,6 +1193,8 @@ export function reviewMetrics(worktrees: WorktreeRef[], results: RepoResult[], t
     "change.repos": results.filter((r) => r.diffBytes).length,
     "change.paths": paths,
     "change.checksPassed": results.every((r) => !r.check || r.check.code === 0),
+    // A repository changed here whose space names a design spec (uidesign/spec.ts): the interface check may join.
+    ...(app ? { "change.uiSpec": results.some((r, i) => !!r.diffBytes && !!worktrees[i] && !!specNameFor(app, worktrees[i].space)) } : {}),
     "task.text": task,
   };
 }

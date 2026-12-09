@@ -1,6 +1,6 @@
 # 界面设计协作：设计助理、原型、检查与走查
 
-状态：2026-12-10 设计第三版。第一批五包已实现：Figma 读写工具和连接共享（A1，见 9.1、9.2）、设计规范库（A2，见 4.1）、设计助理（A3，见 5.1、5.2）、预览对成员和访客开放（A4，见 6.4）、源码检查（A5，见 8.2）。此前已有 Figma 平台包的只读功能和账号页勾选几项一起授权。其余未实现。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
+状态：2026-12-10 设计第三版。第一批五包已实现：Figma 读写工具和连接共享（A1，见 9.1、9.2）、设计规范库（A2，见 4.1）、设计助理（A3，见 5.1、5.2）、预览对成员和访客开放（A4，见 6.4）、源码检查（A5，见 8.2）。第二批里检查结果的存取和接进编码流程、评审（B1c，见 8.1、8.5）已实现。此前已有 Figma 平台包的只读功能和账号页勾选几项一起授权。其余未实现。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
 
 名字：这件事在代码里叫 `uidesign`。`design` 已经指“技术方案”（`src/designs/`、`read_design`、`submit_design`、角色 `tech-designer`），不再混用。
 
@@ -343,6 +343,33 @@ exceptions:
 
 写代码时就查，是为了不把“间距不在档位里”这类问题留到走查。走查留给程序判断不了的东西和对照。
 
+**已实现（2026-12-10，B1c）**：前两个时机的源码检查和评审项。
+
+| 项 | 实际做法 |
+| --- | --- |
+| 写代码时 | `coder` 角色有 `uidesign_lint`、`uidesign_spec` 和一节“界面规范”：动了样式或组件，交之前先跑，按建议换成 token 和组件，要保留的在 `finish_task` 里写理由 |
+| 交任务时 | `finish_task` 时，这一项的提交（`Omem-Task: T<n>`，从工作区起点算）改了 `fileKind` 认得的文件、仓库空间有规范，宿主用 `uidesign_lint` 的同一套代码查这一项改的行（基线是这一项第一个提交的父提交；几个提交不相连时，中间别的项在同一文件里改的行也会算进来）。有错误：工具报错、带问题清单，这一项仍在编码中；只有提醒：完成，提醒作为宿主的说明附在这一项上；连续三次被挡：第四次放行，这一项上写“界面规范检查未过”；规范读不了（`SpecError`）：不挡，写明没查。代码 `src/uidesign/finish-lint.ts` |
+| 开关 | 设置 `uidesign.lintOnFinish`（默认开，“助手”区域）。没有规范的空间先按设置判断，不跑 Git |
+| `fileKind` 含 `.ts` / `.js` | 只改了逻辑的 `.ts` 文件也会查（多半没有问题），这是方案定的判断；评审项的加入条件另外排除了它们 |
+| 原型出版本时 | 不在这一包，B2 自己调 |
+| 评审时 | 档案 `uidesign-checker`（`plugins/uidesign/agents/checker.md`）和技能 `uidesign-check`：读宿主存下的检查（`uidesign_findings`）、规范的软规则，必要时自己 `uidesign_lint`，分成要改、规范该更新、可以记成例外，用 `submit_review` 交 |
+
+**评审项怎么启用**：不用本人手配。Agent 档案的 frontmatter 可以写 `review`（`label`、`blocks`、`when`），本人没在 `review.checks` 里配这个档案时，它就是一个评审项（`src/agents/review.ts` 的 `offeredChecks`）。`uidesign-checker` 写的条件是：
+
+```yaml
+review:
+  label: 界面规范
+  blocks: major
+  when:
+    all:
+      - { field: change.uiSpec, op: is, value: true }   # 新的评审条件字段：有改动的仓库所在空间有规范
+      - { field: change.paths, op: endsWith, value: [".css", ".pcss", ".less", ".scss", ".vue", ".jsx", ".tsx", ".html"] }
+```
+
+- 不按修改项推进的交办：条件满足时自动加进评审计划（和本人配了 `when` 的评审项一样）。
+- 按修改项推进的交办：评审负责人决定看什么，说明里会列出“改动满足加入条件的评审项”，要它除非明显无关都选上；它仍可以不选，并写理由。
+- 本人想改标签、阻断级别或条件，在评审设置里给 `uidesign-checker` 加一条，以本人的为准；不想要它就停用插件 `uidesign`，或给它配一个永远不满足的条件。
+
 ### 8.2 源码检查
 
 不起浏览器，只读改动的文件，几秒出结果：
@@ -423,6 +450,28 @@ type Finding = {
 ```
 
 清单按严重程度排，同一条规则的问题折在一起。给编码 Agent 的是紧凑的文字版（文件、行、建议改法）。给人的是带截图的页面，批量处理：确认（进修改）、忽略（可顺手记成例外或允许的覆盖）、标成“规范要改”。确认的那些可以直接发起快改，改完对同一批节点重查。
+
+**已实现（2026-12-10，B1c）**，代码在 `src/uidesign/checks.ts`：
+
+| 项 | 实际做法 |
+| --- | --- |
+| 表 | `uidesign_checks`：空间、运行、交办（`work_id`）、修改项（`task_seq`）、种类 `source` / `page` / `compare`、对象 `target`、场景、规范名、页面快照、结果（`clean` / `warned` / `errors` / `blocked` / `released` / `unchecked`）、摘要（还开着的错误、提醒、规范要改数，忽略数，文件数或节点数，备注）、谁、时间。`uidesign_findings`：`Finding` 的字段（问题自己的 id 存在 `finding_id`），加所属检查、空间、状态、备注、改状态的人和时间。索引按检查、按空间和状态、按对象、按交办。都进拉取同步。一次检查最多存 2000 条问题 |
+| 对象 | 交付时的源码检查 `task:<交办>:T<n>`；`uidesign_lint(save)` 是 `work:<交办>`（不在交办里时 `run:<运行>`，几个仓库时后面加 `@<空间>`）；页面检查是地址，有场景时加 `#scene=<场景>` |
+| 沿用状态 | 同一对象、同一种类的上一次检查里，被忽略的问题在这一次仍是忽略（备注跟着）。先按问题 id 认，认不出再按规则、文件或节点、实际值、期望值认（源码问题的 id 带行号，代码上面加了行就变了）。改成“已改”的再出现时是开着的 |
+| `Finding` | 没改字段。存下的问题 `id` 是行自己的 id（改状态用它），问题原来的 id 在 `findingId`，所属检查在 `check` |
+| 改状态 | 能看那个空间就能改（不另要能力）。`ignored` 加 `exception: true`（要写备注）时，调 `proposeSpecChange` 提一条 `exception`：规则、文件（源码）或页面路径和节点的选择器（页面检查，从快照里找）、理由、人、日期；对照检查的规则（`compare.*`）记不成例外。规范本身不变，等有 `uidesign.spec.edit` 的人接受 |
+| 页面快照 | `src/uidesign/probe-store.ts`：`saveProbe(app, runId, probe, space) → id`、`readProbe(app, id)`、`probeInfo(app, id)`，存在数据目录的 `uidesign/probes/<id>.json`，带空间；B1b 合并时对齐 |
+
+工具：`uidesign_check(probe)` 对一个页面快照跑页面检查（`checkProbe`）并存成一次检查，返回清单和检查 id；`target` / `baseline` 先定了名字，给了时说明对照检查还没做（只给它们时报错）。`uidesign_findings` 不带参数列这次交办（或空间）的检查，`check` 读一次检查的问题，`update` 批量改状态；评审运行里只读。`uidesign_lint` 加 `save`。
+
+接口（路由 `self`，处理函数里按能读的空间筛）：
+
+| 接口 | 做什么 |
+| --- | --- |
+| `GET /api/uidesign/checks?space=&work=&run=&target=&kind=&limit=` | 检查列表，新的在前；指定读不到的空间 403 |
+| `GET /api/uidesign/checks/:id?status=` | 一次检查和它的问题（错误在前）；读不到 404 |
+| `GET /api/uidesign/findings?space=&status=&limit=` | 按空间和状态（默认 open）列问题，最近改过的在前 |
+| `POST /api/uidesign/findings/status` | `{updates: [{id, status, note?, exception?}]}` 批量改，逐条返回结果、提议 id 或没改的原因 |
 
 ## 9. Figma
 
@@ -510,7 +559,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | `uidesign_brief` | 设计助理交结果 |
 | `uidesign_proto_start`、`uidesign_proto_snapshot`、`uidesign_proto_comments` | 主助手发起；原型档案交版本、读批注 |
 | `uidesign_lint` | 编码 Agent、原型档案 |
-| `uidesign_probe`、`uidesign_check`、`uidesign_findings` | 走查档案、原型档案、主助手 |
+| `uidesign_probe`、`uidesign_check`、`uidesign_findings` | 走查档案、原型档案、主助手；评审项 `uidesign-checker` 读 `uidesign_findings` |
 
 ## 12. 分包
 
@@ -523,7 +572,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | **A3 设计助理**（已实现，见 5.1） | 表 `uidesign_briefs`、`uidesign_brief` 工具和三种卡片、档案 `uidesign-assistant`、技能 `uidesign-intake`、规则的建法（没有模板机制，只写文档）；持续跟进的“为成员做”（`knobs.forMember`），为成员做时草稿确认发给成员 | 无（规范不存在时按“没覆盖”走） | 假 Agent 走通三种判断；真实模型跑两个提问（还没跑） |
 | **A4 预览对成员和访客开放**（已实现，见 6.4） | `/pv/<id>/` 路径转发（含 WebSocket）、`OMEM_PREVIEW_BASE`、登录和 key 两种鉴权、访问时拉起、HTML 注入的挂钩 | 无 | 成员能开、无权的人 403、key 只在本路径有效；热更新在转发下可用 |
 | **A5 源码检查**（已实现） | 样式文件和内联样式的解析、对 token 和 `components.yaml` 的规则、只报改动行、`uidesign_lint`、紧凑文字输出 | A2 的格式（按第 4 节约定可先做） | 每条规则有正反用例；三种样式语法；一万行的改动在几秒内 |
-| **B1 页面检查，接进编码流程** | `ProbeNode`、扩展的快照任务、宿主无界面快照、规则检查器、表 `uidesign_checks` / `_findings`、`uidesign_probe` / `_check` / `_findings`、档案 `uidesign-checker`；`finish_task` 时自动查、编码和原型角色的说明、评审检查项 | A2、A5 | 每条硬规则有正反用例；两种页面来源的快照结构一致；改了界面文件的任务带着 error 交不了 |
+| **B1 页面检查，接进编码流程**（其中 B1c 检查结果的存取、`finish_task`、评审项已实现，见 8.1、8.5） | `ProbeNode`、扩展的快照任务、宿主无界面快照、规则检查器、表 `uidesign_checks` / `_findings`、`uidesign_probe` / `_check` / `_findings`、档案 `uidesign-checker`；`finish_task` 时自动查、编码和原型角色的说明、评审检查项 | A2、A5 | 每条硬规则有正反用例；两种页面来源的快照结构一致；改了界面文件的任务带着 error 交不了 |
 | **B2 仓库里的原型** | `uidesign.repoProto` 约定、原型分支和工作区、档案 `uidesign-prototyper` 和技能、表 `uidesign_protos` / `_versions`、`uidesign_proto_*`、按场景截图和检查、版本消息、确认、交付包 | A4；B1 的检查接口（可先桩住） | 假 Agent 在示例仓库出一版并确认；成员在沙箱里跑通；真实模型在一个真实页面上加一个带三个状态的弹窗 |
 | **B3 独立页面** | 原型工作区、示例模板仓库、`uidesign.playground` | B2 | 真实模型出一个列表页，数据写死，三个状态可切 |
 | **C1 批注和快改** | 表 `uidesign_comments`、预览页注入脚本、扩展“提给原型 / 走查”、飞书回复和 Figma 评论进批注、成批修改、样式补丁写回、只改样式的交办和 `uidesign.fix` | A4、B2 | 四个入口落同一张表；补丁写回失败退成批注；越界改动作废 |

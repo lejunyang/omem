@@ -82,6 +82,17 @@ export const agentSpecSchema = z.object({
    * `research`: looks beyond this library (the web, other systems) — nightly replay's R3 axis.
    */
   traits: z.array(z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)).default([]),
+  /**
+   * The review check this profile offers (agents/review.ts): with it, the profile is a review check
+   * without an entry in the owner's `review.checks` (label, what blocks, the condition it joins on);
+   * an entry the owner saves for it wins. `when` is checked as a review condition where it is used.
+   */
+  review: z.object({
+    label: z.string().trim().min(1).max(12),
+    blocks: z.enum(["blocker", "major", "minor"]).default("major"),
+    when: z.unknown().optional(),
+    guide: z.string().trim().max(2000).optional(),
+  }).optional(),
 });
 export type AgentSpec = z.infer<typeof agentSpecSchema> & { prompt: string; updatedBy?: string };
 
