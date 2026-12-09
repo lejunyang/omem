@@ -367,8 +367,9 @@ export async function runProtoTurn(ctx: RunContext) {
   const { replyOf } = await import("../agents/types.ts");
   const spec = readAgentSpec(app, PROTOTYPER);
   const before = p.version;
-  const task = mark.ask ? continueTask(p, mark.ask) : firstTask(app, p, repo, cfg, wt, preview.note);
-  const go = (resume?: string) => runRole(app, {
+  // A later request in a new session (none kept, or it could not be continued) brings the prototype's own task along.
+  const fresh = () => mark.ask ? `${firstTask(app, p, repo, cfg, wt, preview.note)}\n\n---\n\n${continueTask(p, mark.ask)}` : firstTask(app, p, repo, cfg, wt, preview.note);
+  const go = (resume?: string, task = resume ? continueTask(p, mark.ask ?? p.request) : fresh()) => runRole(app, {
     role: "assistant", spec, spaceId: repo.id, spaces: [...new Set([p.spaceId, repo.id])], task, runId: ctx.run.id,
     cwd: workDirOf(wt), worktrees: [wt], requireSandbox: p.createdBy !== OWNER, requiresLocal: true,
     addTools: ["uidesign_proto_snapshot", "uidesign_proto_handoff", "uidesign_proto_comments", "uidesign_lint"],
