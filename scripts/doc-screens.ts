@@ -2671,6 +2671,28 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.locator(".sheet .prose").waitFor();
     await p.waitForTimeout(1200);
   } },
+  // 界面设计 (site/features/uidesign.md), on the 示例商城 demo (scripts/doc-screens-uidesign.ts): the shop's spec on top of the team's,
+  // the design assistant's brief, the refund prototype, the source check that held a task up, a comparison after promotion, the data block.
+  { name: "uidesign-specs", path: "/uidesign/specs/shop-web", space: "shop" },
+  { name: "uidesign-brief", path: `/uidesign/briefs/${uidesignDemo.briefId}`, space: "shop" },
+  { name: "uidesign-proto", path: `/uidesign/protos/${uidesignDemo.protoId}`, space: "shop" },
+  { name: "uidesign-check", path: "/uidesign/checks", space: "shop", prepare: async (p) => {
+    const id = await p.evaluate(async () => {
+      const r = await fetch("/api/uidesign/checks?space=shop&kind=source&limit=20").then((x) => x.json());
+      const list = (Array.isArray(r) ? r : r.checks) as { id: string; outcome: string }[];
+      return list.find((c) => c.outcome === "blocked")!.id;
+    });
+    await p.goto(`${url}/#/uidesign/checks/${id}`);
+    await p.waitForLoadState("networkidle");
+    await p.waitForTimeout(800);
+  } },
+  { name: "uidesign-compare", path: `/uidesign/checks/${uidesignDemo.compareCheckId}`, space: "shop" },
+  { name: "insights-uidesign", path: "/insights?tab=omem", space: "shop", prepare: async (p) => {
+    await p.locator(".ud-ins .part").first().waitFor();
+    await p.locator(".ud-ins").evaluate((el) => { const sec = el.closest(".sec") as HTMLElement; sec.style.scrollMarginTop = "56px"; sec.scrollIntoView({ block: "start" }); });
+    await p.mouse.move(4, 4);
+    await p.waitForTimeout(1200);
+  } },
   { name: "ask-citations", path: `/ask/${t.id}` },
   { name: "wiki-tree", path: "/wiki/shop/refund/cases/partial-shipment-over-refund" },
   { name: "wiki-tree-mobile", path: "/wiki/shop/refund/cases/partial-shipment-over-refund", width: 390, prepare: async (p) => { await p.getByRole("button", { name: "目录" }).click(); await p.waitForTimeout(400); } },
