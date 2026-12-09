@@ -82,6 +82,8 @@ export function recordWikiNodes(app: App, nodes: WikiNode[], opts: { sourceId?: 
   const was = stmt(app.db, "select wiki_space_id, parent_token, title, error from wiki_nodes where token = ?");
   const children = stmt(app.db, "select token from wiki_nodes where parent_token = ?");
   let moved = false, renamed = false, added = false;
+  // For diag (catalog.ts clearedBy): which kinds of change these were.
+  const what = new Set<string>();
   // What the trees may show differently (sources/catalog.ts catalogWikiChanged): the nodes that changed,
   // the nodes they hang under (now and before) and those hanging under a node new here, their knowledge bases.
   const touched = { tokens: [] as string[], near: [] as string[], spaces: [] as string[], shift: [] as string[] };
@@ -105,13 +107,15 @@ export function recordWikiNodes(app: App, nodes: WikiNode[], opts: { sourceId?: 
       const kids = children.all(n.nodeToken) as { token: string }[];
       if (kids.length) moved = true;
       else added = true;
+      what.add(kids.length ? "新节点（下面已有节点）" : "新节点");
       touched.near.push(...kids.map((k) => k.token));
       touched.shift.push(n.nodeToken);
       touch(n);
-    } else if (old.wiki_space_id !== (n.spaceId || null) || old.parent_token !== (n.parentNodeToken ?? null)) (moved = true), touch(n, old);
+    } else if (old.wiki_space_id !== (n.spaceId || null) || old.parent_token !== (n.parentNodeToken ?? null)) (moved = true), touch(n, old), what.add("移动");
     else if ((n.title && n.title !== old.title) || errFlip) {
       renamed = true;
       touch(n, old);
+      what.add(errFlip ? "读权限变了" : "改名");
       // Readable again, or no longer: what is under it leaves or joins 无权限或未读取的上级.
       if (errFlip) touched.shift.push(n.nodeToken);
     }
@@ -126,18 +130,19 @@ export function recordWikiNodes(app: App, nodes: WikiNode[], opts: { sourceId?: 
   if (errTop) {
     run(app.db, "update wiki_nodes set error = ? where token = ?", opts.error!.slice(0, 300), errTop);
     // Unreadable before as well: counted above if it moved or was renamed, nothing else to show.
-    if (!errWas) (renamed = true), touch(top!), touched.shift.push(errTop);
+    if (!errWas) (renamed = true), touch(top!), touched.shift.push(errTop), what.add("上级读不了");
   }
   const space = nodes[0]?.spaceId;
   // A knowledge base seen for the first time, or its name learned: the trees show it.
   const spaceNamed = space ? run(app.db, `insert into wiki_spaces(id, name, checked_at) values(?, ?, ?) on conflict(id) do update set
     name = excluded.name, checked_at = excluded.checked_at where excluded.name != '' and excluded.name != wiki_spaces.name`, space, opts.spaceName ?? "", at) : null;
   if (space && !Number(spaceNamed?.changes)) run(app.db, "update wiki_spaces set checked_at = ? where id = ?", at, space);
-  if (space && Number(spaceNamed?.changes)) (renamed = true), touched.spaces.push(space);
+  if (space && Number(spaceNamed?.changes)) (renamed = true), touched.spaces.push(space), what.add("知识库名");
   // Only the trees that show one of these go; a moved node gets the folder levels of their spaces again now.
-  if (moved) catalogWikiChanged(app, touched, { moved: true });
+  const whatText = [...what].join("、");
+  if (moved) catalogWikiChanged(app, touched, { moved: true, what: whatText });
   else {
-    if (renamed || added) catalogWikiChanged(app, touched, { added: added && !linkedSpace });
+    if (renamed || added) catalogWikiChanged(app, touched, { added: added && !linkedSpace, what: whatText });
     // Only the copy moved (to its place under the nodes new here): its tree went above if it showed it.
     if (linkedSpace) scheduleNodeLevels(app, linkedSpace, opts.sourceId, { moved: true });
   }
