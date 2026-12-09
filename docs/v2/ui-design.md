@@ -1,6 +1,6 @@
 # 界面设计协作：设计助理、原型、检查与走查
 
-状态：2026-12-10 设计第三版。第一批五包已实现：Figma 读写工具和连接共享（A1，见 9.1、9.2）、设计规范库（A2，见 4.1）、设计助理（A3，见 5.1、5.2）、预览对成员和访客开放（A4，见 6.4）、源码检查（A5，见 8.2）。第二批已实现：页面规则检查器（B1a，见 8.3）、页面快照的两个来源（B1b，见 8.3）、检查结果的存取和接进编码流程、评审（B1c，见 8.1、8.5）、仓库里的原型（B2，见 6.1）、独立页面（B3，见 6.2）。第三批里对照检查的比较引擎（C2a，见 8.4）和确认的原型转成正式代码（C3，见 6.5）、原型的批注和成批修改（C1a，见 7.1）、预览转发层的 Mock（C4，见 6.1）已实现。其余未实现。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
+状态：2026-12-10 设计第三版。第一批五包已实现：Figma 读写工具和连接共享（A1，见 9.1、9.2）、设计规范库（A2，见 4.1）、设计助理（A3，见 5.1、5.2）、预览对成员和访客开放（A4，见 6.4）、源码检查（A5，见 8.2）。第二批已实现：页面规则检查器（B1a，见 8.3）、页面快照的两个来源（B1b，见 8.3）、检查结果的存取和接进编码流程、评审（B1c，见 8.1、8.5）、仓库里的原型（B2，见 6.1）、独立页面（B3，见 6.2）。第三批里对照检查的比较引擎（C2a，见 8.4）和它的接线（C2b，见 8.4、8.5）、确认的原型转成正式代码（C3，见 6.5）、原型的批注和成批修改（C1a，见 7.1）、预览转发层的 Mock（C4，见 6.1）已实现。其余未实现。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
 
 名字：这件事在代码里叫 `uidesign`。`design` 已经指“技术方案”（`src/designs/`、`read_design`、`submit_design`、角色 `tech-designer`），不再混用。
 
@@ -292,9 +292,10 @@ exceptions:
 | 放弃 | `POST …/drop`（发起人或本人）：收回卡片、停在跑的一轮和预览、工作区还给池子 |
 | 工作区占用 | 在做和等确认的原型，工作区不会被交办收回（`code-branch.ts` 的 idle）；确认过的可以被收回，之后再改时重新租 |
 | 截图和页面快照 | `setSceneCapture(fn)` 的实现由 B1b 在服务启动时注册（8.3 的“页面快照的两个来源”）：每个场景经宿主的无界面浏览器截图、读页面树；没有注册（测试、没起后台）时版本照存，写“这台机器上还没有页面快照，没有截图和页面检查”；这台机器没装 aad 时每个场景记“截图或页面快照失败”和原因 |
+| 场景的快照和检查记录（C2b） | 采到页面树时存成页面快照（`saveProbe`，空间是仓库空间），句柄记在版本场景的 `probe` 上（`uidesign_proto_versions.scenes` 的 JSON，没加列），确认后它就是对照检查的基准（8.4）。有规范时页面检查经 `recordCheck` 存成一次 `page` 检查，对象 `proto:<原型 id>#scene=<场景>`，所以上一版被忽略的问题这一版仍是忽略；场景的 `page` 记还开着的错误和提醒数和检查 id（`check`），“有没过的检查”只看还开着的错误。版本仍然照存 |
 | 批注 | C1a 接上了（7.1）：`uidesign_proto_comments(proto, version?, status?, update?)`；交版本时结算这一批批注，版本消息末尾列出改了哪些、没改哪些 |
 
-工具（分组 `uidesign`）：主助手用 `uidesign_proto_start`、`uidesign_proto_continue`（方案没写，后续要求交给同一个会话用它）、`uidesign_proto_status`、`uidesign_proto_comments`；处理者用 `uidesign_proto_snapshot`、`uidesign_proto_handoff`（`ROLE_TOOLS`，只给点名的档案）。`brief` 参数可以是一段要求，也可以是设计助理的简报 id（背景、链路、状态、设计同学的决定都从简报取，设计同学从简报来）。
+工具（分组 `uidesign-proto`，C2b 从 `uidesign` 拆出来）：主助手用 `uidesign_proto_start`、`uidesign_proto_continue`（方案没写，后续要求交给同一个会话用它）、`uidesign_proto_status`、`uidesign_proto_comments`；处理者用 `uidesign_proto_snapshot`、`uidesign_proto_handoff`（`ROLE_TOOLS`，只给点名的档案）。`brief` 参数可以是一段要求，也可以是设计助理的简报 id（背景、链路、状态、设计同学的决定都从简报取，设计同学从简报来）。
 
 接口：`GET /api/uidesign/protos?space=&status=&limit=`、`GET /api/uidesign/protos/:id`（含版本）、`POST /api/uidesign/protos/:id/confirm {version?}`、`POST /api/uidesign/protos/:id/drop {reason?}`，都是 `self`，按能读的空间筛。
 
@@ -373,7 +374,7 @@ exceptions:
 
 规则：只能记下一档（不跳档）；不能往回写（已经在后面的档时，再确认版本也不动完成度）；Agent 一档都不能记；人要能读这个原型，并且是本人、发起人、设计同学、发起转正的人，或在这个仓库有交办权的人。原型交了新版本、还没确认时，后面几档照样能记（基准仍是确认过的那一版）。
 
-**发起转正**：工具 `uidesign_proto_promote(proto, branch?, note?)`（分组 `uidesign`，也算进编码交办的发起工具 `CODE_STARTERS`，各处禁止发起交办的地方一并禁止）和接口 `POST /api/uidesign/protos/:id/promote {branch?, note?}`（路由要 `code.delegate`）。条件：原型最新一版已确认、载体是 `repo`、发起的人有 `code.delegate`（本人除外）并能写仓库空间；同一个原型已有在做的转正交办时拒绝。交办是普通的 `queueCodeWork`：
+**发起转正**：工具 `uidesign_proto_promote(proto, branch?, note?)`（分组 `uidesign-proto`，也算进编码交办的发起工具 `CODE_STARTERS`，各处禁止发起交办的地方一并禁止）和接口 `POST /api/uidesign/protos/:id/promote {branch?, note?}`（路由要 `code.delegate`）。条件：原型最新一版已确认、载体是 `repo`、发起的人有 `code.delegate`（本人除外）并能写仓库空间；同一个原型已有在做的转正交办时拒绝。交办是普通的 `queueCodeWork`：
 
 - 从仓库的主干（`defaultBaseRef`，本地看到的最新提交）新开分支（`startCommits`），`branch` 给了就用它的名字。
 - 检查命令：仓库空间的 `checkCommand` 和 `repoProto.promote.check` 用 `&&` 连成一条，作为这次交办这个仓库的检查。
@@ -384,7 +385,7 @@ exceptions:
 
 **接口**：`GET /api/uidesign/protos/:id` 多返回 `progress`（`current`、`next`、`steps` 四档各自的 `done` 和记录、`promote`）；`POST /api/uidesign/protos/:id/stage {stage, note}` 由人确认一档（路由 `self`，处理函数里按上面的规则）。
 
-**给走查（C2）留的接入点**：`onProtoStage(fn)`，每记一档调一次（`migrated` 时可以开始对着确认的版本走查）。
+**给走查（C2）留的接入点**：`onProtoStage(fn)`，每记一档调一次（`migrated` 时可以开始对着确认的版本走查）。C2b 接在这里：进到 `migrated` 后自动对照一次，见 8.4 的“转正后自动对照”。
 
 和方案不同的地方：独立页面的原型不走这个工具；没有单独“评审项”，评审靠任务书和检查表；`integrated` 还没有宿主能跑的检查，实际都由人确认。
 
@@ -530,7 +531,7 @@ type Probe = { url: string; viewport: [number, number]; dpr: number; scene?: str
 | 宿主 | `src/uidesign/probe-server.ts` 的 `captureUrl(app, url, { selector, viewport, scene, spec })`：`aad mcp --allow-input` 的 `browser_open` 开一个无界面、临时资料的浏览器（不发任何输入），经调试端口设视口（默认 1440×900）、打开地址、等 load 后再等 0.8 秒、执行采集、截可见区域，最后 `browser_close`。地址只允许预览（`/pv/<预览>/…`，直接转到预览自己的开发服务）和本机回环地址（预览的端口；本人和宿主自己还可以开别的本机开发服务，omem 自己的端口不行）；成员只能开自己看得到的预览。打开返回 4xx/5xx、导航失败、脚本出错、超时（默认 45 秒）各有原因 |
 | 没装 aad | 报“这台机器上还没有页面快照……”，服务状态提醒（种类 `page-probe`）开一次、不重复，之后能采了就收回 |
 | 原型 | 服务启动时 `setSceneCapture(sceneCaptureFor(app))`：原型每个场景经 `captureUrl` 采，认组件用仓库空间的规范 |
-| 工具 | `uidesign_probe(target, selector?, via?, viewport?, tab?, browser?, space?)`（分组 `uidesign`）。不给 `via` 时本人在场且扩展能采就用 `browser`，否则 `server`；默认走 `browser` 而本人浏览器里没开着这一页时改由宿主打开。快照经 `saveProbe` 存成句柄（空间：预览所在的空间，或当前空间），截图存成运行产物，返回节点数、认出的组件、截图地址和句柄。`target` 给原型 id 时说明还不能（先用 `uidesign_proto_status` 拿场景地址） |
+| 工具 | `uidesign_probe(target, selector?, via?, viewport?, tab?, browser?, space?)`（分组 `uidesign`）。不给 `via` 时本人在场且扩展能采就用 `browser`，否则 `server`；默认走 `browser` 而本人浏览器里没开着这一页时改由宿主打开。快照经 `saveProbe` 存成句柄（空间：预览所在的空间，或当前空间），截图存成运行产物，返回节点数、认出的组件、截图地址和句柄。`target` 也可以给原型（C2b）：`<原型 id>[:<版本>][:<场景>]`，宿主拼出这个场景在原型预览上的地址（`sceneAddress`），由宿主打开（`via=browser` 时拒绝），快照带场景名；不写场景取那一版的第一个，给了旧版本时说明预览跑的是最新一版的代码 |
 
 ### 8.4 对照检查
 
@@ -543,6 +544,30 @@ type Probe = { url: string; viewport: [number, number]; dpr: number; scene?: str
 - 数据文字不比内容，只比样式；多出来的包装元素忽略。
 
 容差写在规范里（长度 2px、字号 1、颜色每通道 4），可以按规范调。
+
+**已实现（2026-12-10）**：比较引擎（C2a，`src/uidesign/check/compare.ts` 的 `compareProbes` / `compareText`，纯函数）和接线（C2b，`src/uidesign/compare-check.ts`、`compare-migrated.ts`、`figma-probe.ts`、`compare-http.ts`）。
+
+| 项 | 实际做法 |
+| --- | --- |
+| 入口 | `uidesign_check(probe, target?, baseline?, pairs?, rules?)`：给了 `baseline` 就把 `probe`（页面）和基准对照，存成一次 `compare` 检查，返回 `compareText` 的摘要和检查文字版；`rules` 默认 true，同时跑页面规则检查、另存一次 `page` 检查（两种分开存，各自沿用状态），false 只做对照 |
+| 基准 | 三种写法：页面快照句柄 `prb…`；`figma:<文件 key>:<节点 id>` 或带 `node-id` 的 Figma 链接，宿主以调用者的 Figma 连接（或共享给他的）读节点、用插件的 `figmaToProbe` 转成树（深度 6）并存成快照；`proto:<原型 id>[:<版本>]:<场景>`，读那一版场景存下的快照，不写版本用确认的那一版。读不到时各有原因：没连 Figma、没开“读设计稿”、原型没确认过、没有这个场景（列出有哪些）、那一版没存快照 |
+| 组件名 | Figma 的组件名是组件集的名字，页面上是规范里的名字：Figma 这边按规范 `components.yaml` 的 `figma.names`（和名字本身，不分大小写）换成规范里的名字再比 |
+| `figma_node(save)` | 插件上下文加了 `saveProbe`（进程内和隔离插件的 rpc 都有，5 MB 上限），`figma_node` 的 `save: true` 把每个节点整棵（按 `depth`，不受 `max_chars` 截断）存成快照，返回句柄 |
+| 对象 | `target` 给了就用它（再查同一个对象时按它沿用状态）；不给时页面检查是地址加场景，对照检查是“地址加场景 对照 基准”。检查表加了 `baseline`（`probe:<id>`、`figma:<文件>:<节点>`、`proto:<原型>:<版本>:<场景>`）和 `baseline_probe_id`（第 273 版迁移） |
+| 配对 | 人给的 `pairs`（`{expected, actual}`，节点 id 或选择器）先在两棵树里找到，找不到的列出来报错；找到后按选择器存进表 `uidesign_pairs`，键是空间、基准（原型不带版本）、页面（路径去掉 `/pv/<预览>`，有场景时加 `#scene=`）、根选择器。没给时用存下的那组（这次找不到的几处跳过并说明）。都没有、两边都是页面树（不是 Figma）时，两边各只出现一次的选择器自动配成对（连同两个根）：只靠打分时，没有文字、没有组件的同类 `div` 得分到不了门槛，原型版本对正式页面这种结构相同的情况会整块配不上 |
+| 配不上的提示 | 基准里有节点没配上时，结果末尾列出前几个（名字和选择器），说明可以给 `pairs`，一般给区域的根就够，存下后下次自动用上 |
+| 没有规范 | 按默认容差比，组件覆盖都不算预期内，结果里说明；规范读不了（`SpecError`）时记一次 `unchecked` 并说明，不比 |
+| 接口 | `GET /api/uidesign/pairs?space=&baseline=&page=&limit=`、`GET /api/uidesign/pairs/:id`、`PUT /api/uidesign/pairs {space, baseline, page, root?, pairs}`（整组替换，空列表就是删）、`DELETE /api/uidesign/pairs/:id`，都是 `self`，按能读的空间。表进拉取 |
+| 档案 | `uidesign-checker`、`uidesign-prototyper` 和插件清单加了 `uidesign_probe`、`uidesign_check`；评审运行可用的工具（`REVIEW_TOOLS`）也加了这两个，评审项能自己采页面对照；技能 `uidesign-check`、`uidesign-prototype` 各补了什么时候对照 |
+
+**转正后自动对照**（`compare-migrated.ts`）：服务启动时注册 `onProtoStage`，原型进到 `migrated` 时：
+
+1. 确认的那一版没有存快照的场景，或这台机器没有页面快照（没注册 `setSceneCapture`），只在原型的会话里说明，不对照。
+2. 用仓库原型约定的预览命令（`repoProto.command`）起转正交办的工作区（`startPreview`，同一仓库同时只能开一个预览，原型自己的预览会被停掉），最多等 3 分钟。起不来也只说明。
+3. 逐个有快照的场景，按同样的场景地址（`sceneAddress`）采正式代码的页面，和确认版本的快照对照，存成 `compare` 检查（对象 `proto:<原型 id>#scene=<场景>@code`，运行和交办记转正交办），用存下的对应关系或相同选择器配对。
+4. 停掉这次起的预览，在原型的会话里说一声：每个场景几个错误、几个提醒、检查 id，怎么看。
+
+设置 `uidesign.compareOnMigrated`（默认开，“助手”区域）。哪一步失败都只说明、记日志，不影响转正本身和 `migrated` 这一档。
 
 ### 8.5 问题清单
 
@@ -573,7 +598,7 @@ type Finding = {
 | 改状态 | 能看那个空间就能改（不另要能力）。`ignored` 加 `exception: true`（要写备注）时，调 `proposeSpecChange` 提一条 `exception`：规则、文件（源码）或页面路径和节点的选择器（页面检查，从快照里找）、理由、人、日期；对照检查的规则（`compare.*`）记不成例外。规范本身不变，等有 `uidesign.spec.edit` 的人接受 |
 | 页面快照 | `src/uidesign/probe-store.ts`：`saveProbe(app, runId, probe, space) → id`、`readProbe(app, id)`、`probeInfo(app, id)`，存在数据目录的 `uidesign/probes/<id>.json`，带空间；B1b 合并时对齐 |
 
-工具：`uidesign_check(probe)` 对一个页面快照跑页面检查（`checkProbe`）并存成一次检查，返回清单和检查 id；`target` / `baseline` 先定了名字，给了时说明对照检查还没做（只给它们时报错）。`uidesign_findings` 不带参数列这次交办（或空间）的检查，`check` 读一次检查的问题，`update` 批量改状态；评审运行里只读。`uidesign_lint` 加 `save`。
+工具：`uidesign_check(probe)` 对一个页面快照跑页面检查（`checkProbe`）并存成一次检查，返回清单和检查 id；给了 `baseline` 时另做一次对照检查（C2b，见 8.4），`target` 给检查的对象起名。`uidesign_findings` 不带参数列这次交办（或空间）的检查，`check` 读一次检查的问题，`update` 批量改状态；评审运行里只读。`uidesign_lint` 加 `save`。
 
 接口（路由 `self`，处理函数里按能读的空间筛）：
 
@@ -662,7 +687,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 
 表：`uidesign_spec_proposals`（规范的提议，A2 已建）、`uidesign_briefs`、`uidesign_protos`、`uidesign_proto_versions`、`uidesign_comments`、`uidesign_checks`、`uidesign_findings`、`uidesign_pairs`（节点对应关系）。都按空间限定，新表加进 `pull-data.ts`。
 
-工具（都在分组 `uidesign`，说明页 `skills/omem/references/uidesign.md`）：
+工具（分组 `uidesign`：规范、检查与对照、简报；`uidesign-proto`：原型的发起、继续、批注、交版本、转正；说明页共用 `skills/omem/references/uidesign.md`）：
 
 | 工具 | 谁用 |
 | --- | --- |
@@ -687,7 +712,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | **B2 仓库里的原型**（已实现，见 6.1） | `uidesign.repoProto` 约定、原型分支和工作区、档案 `uidesign-prototyper` 和技能、表 `uidesign_protos` / `_versions`、`uidesign_proto_*`、按场景截图和检查、版本消息、确认、交付包 | A4；B1 的检查接口（可先桩住） | 假 Agent 在示例仓库出一版并确认；成员在沙箱里跑通；真实模型在一个真实页面上加一个带三个状态的弹窗 |
 | **B3 独立页面**（已实现，见 6.2） | 原型工作区、示例模板仓库、`uidesign.playground` | B2 | 真实模型出一个列表页，数据写死，三个状态可切 |
 | **C1 批注和快改**（批注和成批修改 C1a 已实现，见 7.1） | 表 `uidesign_comments`、预览页注入脚本、扩展“提给原型 / 走查”、飞书回复和 Figma 评论进批注、成批修改、样式补丁写回、只改样式的交办和 `uidesign.fix` | A4、B2 | 四个入口落同一张表；补丁写回失败退成批注；越界改动作废 |
-| **C2 对照检查** | Figma 节点和确认版本编译成基准树、节点配对、四层比较、表 `uidesign_pairs`；挂了基准的事项交办后自动对照 | A1、B1 | 配对和四层各有用例；`overrides` 里的差异不报 |
+| **C2 对照检查**（C2a 比较引擎、C2b 接线已实现，见 8.4） | Figma 节点和确认版本编译成基准树、节点配对、四层比较、表 `uidesign_pairs`；挂了基准的事项交办后自动对照（实际做成：原型转正后对着确认的版本自动对照一次；事项上挂 Figma 稿的自动对照没做） | A1、B1 | 配对和四层各有用例；`overrides` 里的差异不报 |
 | **C3 转成正式代码**（已实现，见 6.5） | 由交付包生成任务书、迁移清单、四档完成度记在事项上、原型代码常见问题的检查清单（技能） | B2 | 示例仓库里把一个确认的原型迁成不带演示依赖的分支，线上构建里没有 Mock |
 | **C4 转发层 Mock** | 预览转发按场景参数回 Mock 集里的变体；扩展录的请求转成场景 | A4 | 同源请求命中场景；没配场景的请求照常透传 |
 | **D1 Figma 插件** | `packages/figma-plugin` 包、任务通道、执行绘制程序、读选中、标问题、按原型生成图层、画稿读回做规则检查、导出；构建参数里的 omem 地址 | C2 | 改已有图层前要确认；生成的图层用组件实例和变量；组织内发布走通 |

@@ -5542,7 +5542,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | udc-06 | 把被挡的那条问题改成 `ignored`，在它上面加一行后再交 | 不再挡；新检查里这条仍是忽略（备注沿用），只是行号变了；改成 `fixed` 的再出现时是 `open` | 同上 |
 | udc-07 | 没权限的成员改状态；忽略并 `exception: true`（不写理由、状态不是 ignored、写了理由） | 没权限的说“没有这条问题”；前两种拒绝，第三种生成一条 `exception` 规范提议（规则、文件、理由、人、日期），规范本身不变 | 同上 |
 | udc-08 | `GET /api/uidesign/checks`、`/checks/:id`、`/findings`、`POST /api/uidesign/findings/status`，成员和看不到空间的人各调一次 | 成员只看到能读的空间；看不到的 403 / 404；批量改状态后 `statusBy`、`note` 记下 | 同上 |
-| udc-09 | `uidesign_check(probe)` 对一个存好的页面快照；带 `baseline`；只给 `target`；看不到快照所在空间的人调 | 存一次 `page` 检查（对象是地址加场景）；带 `baseline` 时说明对照检查还没做、照样跑页面检查；只给 `target` 报错；看不到的报错 | 同上 |
+| udc-09 | `uidesign_check(probe)` 对一个存好的页面快照；只给 `target`；看不到快照所在空间的人调 | 存一次 `page` 检查（对象是地址加场景）；只给 `target` 报错（要 probe）；看不到的报错。带 `baseline` 的对照见下面 C2b 一节 | 同上 |
 | udc-10 | 评审运行里 `uidesign_findings(update)` | 拒绝：评审只读 | 同上 |
 | udc-11 | 装了 `uidesign` 插件，改动带 `.vue` 文件、仓库空间有规范；没有规范；只改 `.ts` | 第一种评审计划里有 `uidesign-checker`（界面规范），后两种没有；本人在 `review.checks` 里给它配了自己的设置时以本人的为准 | 同上 |
 | udc-12 | 假 Agent 走一轮按修改项的交办：第一项改出 `margin: 7px` 的样式 | 第一次 `finish_task` 被挡，它按建议改成 8px 再交，这一项完成；工作分支上 `refund.css` 是 8px | 同上（`FAKE_UI_LINT`） |
@@ -5642,3 +5642,25 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 6. 用发起人要的钥匙链接在无痕窗口打开：第一次提批注要填名字，之后不再问；看不到“关掉”，只能改自己的。
 7. 扩展：在预览页上「选择」一个元素记下、引用到输入框写一句，底部有“原型「…」第 N 版 · 场景”和“提给原型”，点了提示“已记成第 N 条批注”；网页预览的侧栏里能看到它带着样式附注和截图。
 8. 飞书：在版本消息下回复一句带图，消息上出现“完成”表情；`uidesign_proto_comments` 里有这一条和图片地址。
+
+## 对照检查的接线（界面设计协作 C2b，2026-12-10，docs/v2/ui-design.md §8.4、§8.5）
+
+| 场景 | 预期 | 怎么验 |
+| --- | --- | --- |
+| 快照句柄作基准 | `uidesign_check(probe, baseline: prb…, target)`：存一次 `compare` 检查（`baseline` 记 `probe:<id>`、`baselineProbeId`）和一次 `page` 检查；`rules: false` 只存对照；把 `compare.relation.pad` 忽略后再对照同一个对象，这条仍是忽略、备注沿用 | test/uidesign-compare-wire.test.ts |
+| Figma 节点作基准 | `baseline: "figma:K1:1:2"`：宿主以本人的 Figma 连接读节点（假 Figma），存成 `figma` 来源的快照；Figma 的“按钮”按规范换成 `Button`，不报组件名不同；两边的根不同时结果末尾提示“可以给出对应关系” | test/uidesign-compare-wire.test.ts |
+| 对应关系 | 给 `pairs: [{expected: "1:2", actual: ".refund-card"}]` 后对照出 `compare.relation.pad`，`uidesign_pairs` 里按选择器存下；换一个新快照（节点 id 不同）不给 pairs 再对照，写“用了存下的 1 对对应关系”；给了两边都找不到的节点时报错并列出 | test/uidesign-compare-wire.test.ts |
+| `figma_node(save)` | 返回 `1:2 → prb…`，句柄在调用者的空间，直接作 `baseline` | test/uidesign-compare-wire.test.ts |
+| 原型确认版本作基准 | `proto:<id>:pending` 用确认的第 1 版的快照（`baseline` 记成 `proto:<id>:1:pending`）；场景不对时列出有哪些、那一版没存快照、没有那一版都说清楚；读不到原型所在空间的人得到“没有这个原型” | test/uidesign-compare-wire.test.ts |
+| 对应关系的接口 | 成员 `PUT /api/uidesign/pairs` 存一组、按基准列出、删掉；读不到空间的人存 403、读 404 | test/uidesign-compare-wire.test.ts |
+| 原型出版本的检查记录 | 交第 1 版：场景存了快照（`probe`）、页面检查存成 `page` 检查（对象 `proto:<id>#scene=pending`），版本标“有没过的检查”，回给处理者的话里带检查 id；把错误都忽略后交第 2 版：新检查里这些仍是忽略，场景错误数 0，版本不再标没过 | test/uidesign-compare-wire.test.ts |
+| `uidesign_probe` 认原型 | `target: "<原型 id>:pending"` 由宿主打开原型预览上这个场景的地址，快照带场景名、算仓库空间的；场景不对时列出有哪些 | test/uidesign-compare-wire.test.ts |
+| 转正后自动对照 | 有快照的两个场景逐个采正式代码的页面（地址带场景参数），存两次 `compare` 检查（对象 `…@code`，运行记转正交办），在原型的会话里说每个场景几个错误、几个提醒，停掉起的预览；忽略后再对照一次错误数为 0 | test/uidesign-compare-wire.test.ts（起预览和采集用桩） |
+| 自动对照的失败 | 起不了预览、采集报错、确认的版本没存快照：都只在会话里说明，不抛错；设置 `uidesign.compareOnMigrated` 关掉时进到 `migrated` 不对照，打开时进到 `migrated` 就对照一次 | test/uidesign-compare-wire.test.ts |
+| 真实页面对 Figma 节点（待验，本人手动） | 见下面第 1 段 | 手动 |
+| 真实页面对确认版本（待验，本人手动） | 见下面第 2 段 | 手动 |
+
+手动验：
+
+1. **Figma 节点**：本人连好 Figma（账号页打开“读设计稿”），在一个有规范、起着预览的仓库空间里对助手说“采一下 /pv/<预览>/refund/1，和 Figma 的 <带 node-id 的链接> 对照”。助手先 `uidesign_probe`，再 `uidesign_check(baseline=<链接>)`。第一次多半提示“可以给出对应关系”：把 Figma 画框的节点 id 和页面上对应区域的选择器给它，再对照一次，看问题是不是落在真正不一样的地方（间距、字号、颜色），组件名没有误报；第三次不给对应关系，结果写“用了存下的”。
+2. **确认版本**：在配好约定的仓库里起一个原型，交一版（这台机器装了 aad，版本消息里有截图）并确认。转正交办评审通过后，原型的会话里应出现“转成正式代码后的自动对照”，每个场景有检查 id；`uidesign_findings(check=…)` 读得到问题。再拿一个正式代码的页面，手动 `uidesign_check(baseline="proto:<原型 id>:<场景>")` 对照一次，结果和自动那次一致。
