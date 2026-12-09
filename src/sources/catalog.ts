@@ -276,7 +276,7 @@ export type WikiTouched = { tokens: string[]; near: string[]; spaces: string[]; 
  * no tree at hand, are passed over again now. Otherwise the sources under `shift` in the trees that went
  * are passed over, and spaces with no tree at hand later (`scheduleNodeLevelsLater`).
  */
-export function catalogWikiChanged(app: App, touched: WikiTouched, opts: { moved?: boolean; added?: boolean; what?: string } = {}) {
+export function catalogWikiChanged(app: App, touched: WikiTouched, opts: { moved?: boolean; added?: boolean; leaves?: boolean; what?: string } = {}) {
   wikiNodesChanged(app);
   const keys = new Set([...touched.tokens, ...touched.near].map((t) => `wn:${t}`));
   for (const ws of touched.spaces) keys.add(`wiki:${ws}`);
@@ -290,10 +290,22 @@ export function catalogWikiChanged(app: App, touched: WikiTouched, opts: { moved
       kept.add(space);
       continue;
     }
+    // A crawl finds pages nobody has a copy of, one call at a time: their knowledge base's folder is built again.
+    if (fresh && opts.leaves) {
+      const done = addLeaves(cat, wikiData(app), touched.tokens);
+      if (done === true) {
+        stats.patched++;
+        kept.add(space);
+        continue;
+      }
+      drop(done);
+    }
     c!.delete(space);
+    // A tree past its time is built again when next asked for anyway: nothing to count or pass over.
+    if (!fresh) continue;
     // For diag: what changed, and what of it this tree shows (a node or the knowledge base itself).
-    cleared(`${opts.moved ? "知识库节点移动" : "知识库节点"}${opts.what ? `：${opts.what}` : ""}${hit ? `，树里有${hit.startsWith("wiki:") ? "所在知识库" : touched.tokens.includes(hit.slice(3)) ? "这个节点" : "相邻节点"}` : "，树已过期"}`, space);
-    if (!fresh || opts.moved) continue;
+    if (!opts.leaves) cleared(`${opts.moved ? "知识库节点移动" : "知识库节点"}${opts.what ? `：${opts.what}` : ""}，树里有${hit!.startsWith("wiki:") ? "所在知识库" : touched.tokens.includes(hit!.slice(3)) ? "这个节点" : "相邻节点"}`, space);
+    if (opts.moved) continue;
     // Known exactly from the tree that went: the others in it stay where they are.
     kept.add(space);
     for (const t of touched.shift ?? []) if (cat.nodes.has(`wn:${t}`)) for (const id of sourcesUnder(cat, `wn:${t}`)) moves.push([space, cat.rows.get(id)!]);
@@ -301,6 +313,33 @@ export function catalogWikiChanged(app: App, touched: WikiTouched, opts: { moved
   if (opts.moved) return void scheduleNodeLevels(app, undefined, undefined, { except: kept });
   for (const [space, row] of moves) scheduleNodeLevels(app, space, row.id, { row: { ...row, space_id: space, deleted_at: null }, moved: true });
   if (opts.added || touched.shift?.length) scheduleNodeLevelsLater(app, kept);
+}
+
+/**
+ * Nodes seen for the first time that nothing hangs under and nobody has a copy of (`catalogWikiChanged`
+ * with `leaves`): they show greyed under their parent, and an unnamed knowledge base may take its title
+ * from one. Each knowledge base of theirs this tree shows is built again (`rebuildHead`); a node whose
+ * parent is shown outside its knowledge base's folder, or a key the tree has already, is a reason to drop it.
+ */
+function addLeaves(cat: Catalog, w: WikiData, tokens: string[]): true | string {
+  const heads = new Set<string>();
+  for (const t of tokens) {
+    const n = w.wiki.get(t);
+    if (!n?.wiki_space_id || cat.nodes.has(`wn:${t}`)) return "知识库新节点";
+    const head = `wiki:${n.wiki_space_id}`;
+    const parent = greyParent(n);
+    if (cat.nodes.has(head)) heads.add(head);
+    if (!cat.nodes.has(parent)) continue;
+    let k: string | undefined = parent;
+    while (k && k !== head && k !== ROOT) k = cat.nodes.get(k)?.parent;
+    if (k !== head) return "知识库互相挂靠";
+  }
+  for (const head of heads) {
+    const done = rebuildHead(cat, head, w, "", null);
+    if (typeof done === "string") return done;
+    if (done.length) return "知识库新节点";
+  }
+  return true;
 }
 
 /** Follow source changes (once per app): cached trees take the change or are dropped, folder levels reach new sources. */
