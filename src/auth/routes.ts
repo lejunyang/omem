@@ -59,6 +59,12 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   // Turning a confirmed prototype into production code is a delegation; completion stages are confirmed by the people involved (uidesign/promote.ts).
   "POST /api/uidesign/protos/:id/promote": CODE,
   "POST /api/uidesign/protos/:id/stage": "self",
+  // Comments on a prototype: read and added in the spaces the person may read; status changes by whoever wrote it, started the prototype, or the owner (uidesign/comments.ts).
+  "GET /api/uidesign/protos/:id/comments": "self",
+  "POST /api/uidesign/protos/:id/comments": "self",
+  "POST /api/uidesign/protos/:id/comments/hand-off": "self",
+  "POST /api/uidesign/comments/:id": "self",
+  "GET /api/uidesign/comment-target": "self",
   "GET /api/tools/turn/:key": "public",
   "GET /api/tools/turn/:key/:name": "public",
   "POST /api/cloud-tools/challenge/:nonce": "public",
