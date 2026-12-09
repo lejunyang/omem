@@ -42,6 +42,21 @@ export function readProbe(app: App, id: string): Probe | null {
   return readStored(app, id)?.probe ?? null;
 }
 
+/** Probes a plugin hands in (PluginContext.saveProbe) are at most this large as JSON. */
+const MAX_PLUGIN_PROBE = 5 * 1024 * 1024;
+
+/**
+ * A plugin tool keeping a probe it built (figma_node with `save`): checked to be the shape of one and
+ * not too large, kept in the call's space and run. Returns the handle and the space.
+ */
+export function savePluginProbe(app: App, call: { runId: string | null; spaceId: string }, probe: unknown): { id: string; space: string } {
+  const p = probe as Probe | null;
+  if (!p || typeof p !== "object" || typeof p.url !== "string" || !p.root || typeof p.root !== "object" || !Array.isArray(p.root.children)) throw new Error("saveProbe 要给页面快照（url、root 和 root.children）");
+  if (!["browser", "server", "figma"].includes(p.source)) throw new Error("saveProbe 的 source 要是 browser、server 或 figma");
+  if (JSON.stringify(p).length > MAX_PLUGIN_PROBE) throw new Error(`页面快照超过 ${MAX_PLUGIN_PROBE / 1024 / 1024} MB`);
+  return { id: saveProbe(app, call.runId, p, call.spaceId), space: call.spaceId };
+}
+
 /** Which space and run a probe belongs to: callers check the space before reading it. */
 export function probeInfo(app: App, id: string): { space: string; runId: string | null; at: string } | null {
   const s = readStored(app, id);

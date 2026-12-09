@@ -14,6 +14,7 @@ description: 评审界面代码是否按设计规范写：怎么读宿主跑好�
 | 规范 | `uidesign_spec`：`summary` 先看全貌，`components` 看组件对照和允许的覆盖，`rules` 看规则和已有的例外，`readme` 和 `pattern:<id>` 看软规则 |
 | 宿主跑过的检查 | `uidesign_findings` 不带参数：这次交办的检查列表（源码、页面），`T<n>` 是哪一项；再 `uidesign_findings(check: <id>)` 读问题，`status: ignored` 看人已经忽略的 |
 | 补查 | 没有检查记录，或之后又改过：`uidesign_lint`（只查改动的行）；它只读不改 |
+| 对照 | 事项上挂了确认的原型或 Figma 稿、这次交办起着预览时：`uidesign_probe` 采受影响的页面，`uidesign_check(probe, baseline: "proto:<原型 id>:<场景>" 或 "figma:<文件 key>:<节点 id>")` 对照；`compare.*` 的问题按同样三类判断，`design` 级的多半是“规范或稿子该更新” |
 | 改动本身 | `read_source`、`scan` 看改动前后和相邻文件里同类的写法 |
 
 ## 三类结论
