@@ -129,8 +129,10 @@ Q 类的真实原因和第 3 节写的不同：带偏移的时间本来换算对
 | 约 72 个文件用 `boot(mkdtemp 目录)` 启动，PostgreSQL 模式下仍是 SQLite | 测试 | 第一次全量没覆盖到它们；改法是一行 `testHome(...)`，会暴露一批新失败，单独排一轮 |
 | `explain` 后面跟递归 CTE 时翻译层不改写，PostgreSQL 报 0A000 | `sql-dialect/recursive.ts` | 只影响查计划的测试 |
 | `instr(json(actions), '"fullAccess":true')` 这类在 JSON 文本里找片段的写法，PostgreSQL 的 jsonb 文本格式不同 | `own-run` 的完全访问规则清单 | 驱动那批加了 `json_minify` 之后可能已好，待第二次全量确认 |
-| PostgreSQL 基线缺外键：`long_tasks` 的 `thread_id`、`item_id`、`space_id` | `schema/postgres/baseline.sql` 生成器 | 删除时不级联或不拦，和 SQLite 不同 |
-| `progress_runs_item` 的索引表达式是 `omem_compat.json_extract(input,'$.itemId')`，查询却翻译成 `json_scalar(input::jsonb #> '{itemId}')` | 基线生成与翻译层 | 这类 JSON 表达式索引在 PostgreSQL 上可能永远用不到，没单独验证 |
+| ~~PostgreSQL 基线缺外键~~：核实后不成立 | 生成器在基线末尾用 `alter table … add foreign key` 补外键 | SQLite 的 70 个外键 PostgreSQL 都有，`on update` / `on delete` 一致；守卫在 `test/pg-json-indexes.test.ts` |
+| ~~JSON 表达式索引和查询表达式对不上~~：核实后不成立 | 基线和查询走同一个翻译层，`omem_compat.json_extract` 是可内联的 immutable SQL 函数，两边都展开成 `json_scalar(…#>…)` | 39 个 JSON 索引里 38 个有产品查询按条件用上；`credential_ask_expiry` 两种库都用不上（部分索引条件只含一种 handler）。守卫 `test/pg-json-indexes.test.ts` 给每个索引配一条产品代码里的代表查询 |
+| EXPLAIN 的结果被驱动按内层查询第一列的约定解析，第一列是 JSON 值时报 `Unexpected token` | `sql-driver/values.ts` | 只影响查计划的测试（`progress` 一条） |
+| JSON 里的毫秒数和 `Date.now()` 比较时按文本比（`flow_runner_deadlines`） | 翻译层 | 位数相同时结果碰巧对，位数变了会错 |
 | `json_compare` 只补了文本版，右值是 double precision 列时仍找不到函数 | compat | 这一轮用例没碰到 |
 | 翻译层的别名不分作用域（CTE 的 `t` 和别处的表 `t` 混在一起） | `sql-dialect` | 这一轮靠 `json_compare` 按实际类型选版本兜住 |
 | `sql-pg-semantic-cases` 的 `json('…')` 投影：jsonb 会重排对象键 | 驱动 | 写进“值与错误”的缺口 |
