@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-09
 ---
 
+## 2026-12-09：第二次 PostgreSQL 全量后剩下的 26 条
+
+- **第二次全量**：78 失败，减掉同一批文件在 SQLite 上也失败的（本机 Windows 的 EPERM、EFTYPE 等），只在 PostgreSQL 上的剩 26 条（第一次 315 条）。修掉 20 条，4 条单独跑能过，2 条没过（检索统计的 1 秒线、检索读进程）；明细在 `docs/v2/pg-suite-report.md` 第 8 节。
+- **compat 与驱动**：`json_each` 改成可内联的 SQL 函数（60 万个元素 4.9 秒到 1.3 秒）；`json(x)` 换成 `omem_compat.json`，保持成员顺序并去空白，完全访问规则清单在 PostgreSQL 上找得到了；`json_compare` 补实数、整数版；explain 后面的递归 CTE 照常改写，驱动对 explain 不套输出约定；`group by` json_each 的值时一起分它的类型；表或列不存在时错误文字带上名字（只从服务端英文报错的固定格式里取）。
+- **产品**：Pair 统计的时长先转 numeric 再排序取最大；整理批次和飞书历史补全排序；判断同一个 AI 或规则动作时不看 JSON 键的顺序（`sameJson`）；节点写入授权在代码里比范围，不再拿 JSON 文本在 SQL 里比；探测票据的类型转换不再依赖条件的求值顺序。
+- **开着、要定的**：检索读进程在 PostgreSQL 上不是只读会话；研究“改后重跑”时修改队列先把发现标成已改好（两种库都有）；检索统计在 PostgreSQL 上 5.5–7.3 秒（文本存的 JSON 解析太慢，要过得改 jsonb 列或换统计来源）。
+
 ## 2026-12-09：只在 PostgreSQL 上失败的测试，按类修了四批
 
 - **翻译层与 compat**（`src/core/sql-dialect/`、`compat.sql`）：条件位置的 `json_extract` 按 SQLite 真值转 boolean（`omem_compat.truth`）；UNION 同一列混着比较和其他值时比较转整数；sum/avg 里的 JSON 文本和类型看不出的列先转数值（`omem_compat.num`）；带位数的 `round` 走 numeric；coalesce 里有数值列时 JSON 分支取数值；`json_compare` 可以和文本比；JSON 路径支持带引号的键。strftime 格式里的字母文本加 to_char 引号：原来 `%dT%H` 的 `TH` 被当成序数后缀，`'%Y-%m-%dT%H:%M:%fZ'` 在 PostgreSQL 上全错，事项到期和临期查询因此失效。
