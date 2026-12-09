@@ -118,6 +118,30 @@ export function resolvePairs(expected: Probe, actual: Probe, pairs: NodePair[]) 
   return { ids, sels, missing };
 }
 
+/**
+ * The roots, then every node whose selector appears exactly once in each tree, as pairs (node ids):
+ * one to one by construction. Below a list of the same selector repeated nothing is paired this way.
+ */
+export function selectorPairs(expected: Probe, actual: Probe): NodePair[] {
+  const index = (root: ProbeNode) => {
+    const by = new Map<string, string | null>();
+    const stack = [root];
+    while (stack.length) {
+      const n = stack.pop()!;
+      if (n !== root && n.sel) by.set(n.sel, by.has(n.sel) ? null : n.id);
+      stack.push(...n.children);
+    }
+    return by;
+  };
+  const e = index(expected.root), a = index(actual.root);
+  const out: NodePair[] = [{ expected: expected.root.id, actual: actual.root.id }];
+  for (const [sel, id] of e) {
+    const other = a.get(sel);
+    if (id && other) out.push({ expected: id, actual: other });
+  }
+  return out;
+}
+
 /** The page a probe is of, for keeping pairs: its path (a preview's `/pv/<id>` taken off), its scene, and the root selector it was read from. */
 export function pageKey(probe: Probe): { page: string; root: string } {
   let path = probe.url;
@@ -218,6 +242,15 @@ export function compareAndRecord(app: App, c: CompareInput): CompareOutcome {
         notes.push(`用了存下的 ${r.ids.length} 对对应关系（${kept.id}）`);
       }
       if (r.missing.length) notes.push(`存下的对应关系有 ${r.missing.length} 处这次找不到，没用上：${r.missing.slice(0, 3).join("；")}`);
+    }
+    // Two page trees (a prototype version and its production page, two probes of one page) mostly
+    // share selectors: those found once on each side are paired, the roots with them.
+    if (!anchors && expected.source !== "figma" && c.actual.source !== "figma") {
+      const same = selectorPairs(expected, c.actual);
+      if (same.length > 1) {
+        anchors = same;
+        notes.push(`按两边相同的选择器自动配了 ${same.length - 1} 对节点`);
+      }
     }
   }
   let result: CompareResult;

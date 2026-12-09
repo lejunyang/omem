@@ -227,6 +227,7 @@
     "uidesign_checks",
     "uidesign_comments",
     "uidesign_findings",
+    "uidesign_pairs",
     "uidesign_proto_versions",
     "uidesign_protos",
     "uidesign_spec_proposals",
