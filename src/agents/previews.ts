@@ -217,8 +217,9 @@ export function startPreview(app: App, b: { run: string; space: string; name?: s
     pid: -1, current: "", log: "", idleSince: now, commandAt: now, everPorts: false, lastScan: 0, scanning: false, endKind: null,
   };
   previews.set(id, p);
-  run(app.db, "insert into preview_records(id, run_id, space_id, name, base, started_at) values(?,?,?,?,?,?) on conflict(id) do update set run_id = excluded.run_id, space_id = excluded.space_id, name = excluded.name, base = excluded.base, started_at = excluded.started_at, ended_at = null, end_kind = null",
-    id, root, b.space, cmd.name, base === "/" ? "" : base, p.startedAt);
+  // Started again under the same id: the record is renewed (its key links stay).
+  run(app.db, "delete from preview_records where id = ?", id);
+  run(app.db, "insert into preview_records(id, run_id, space_id, name, base, started_at) values(?,?,?,?,?,?)", id, root, b.space, cmd.name, base === "/" ? "" : base, p.startedAt);
   const go = () => {
     Object.assign(p, { status: "starting", commandAt: Date.now() });
     launch(app, p, cmd.command, (code) => {
