@@ -178,5 +178,117 @@ describe("addresses and spaces", () => {
     expect(ud.specFileName("./patterns/refund-dialog.md")).toBe("patterns/refund-dialog.md");
     expect(ud.specFileName("patterns/Bad Name.md")).toBeNull();
     expect(ud.specFileOrder(["patterns/a.md", "README.md", "tokens.json", "patterns/samples/x.json"])).toEqual(["tokens.json", "README.md", "patterns/a.md", "patterns/samples/x.json"]);
+    expect(ud.setUd({ spec: "a" }, ["fixPaths"], ud.linesGlob("src/**/*.vue\n\nsrc/styles/**"))).toEqual({ spec: "a", fixPaths: ["src/**/*.vue", "src/styles/**"] });
+  });
+});
+
+describe("comparisons", () => {
+  const f = (id: string, rule: string, layer: string, level: "error" | "warn" | "design" = "error", status: "open" | "fixed" | "ignored" = "open", extra: object = {}) =>
+    ({ id, findingId: `cmp:${rule}:e${id}:a${id}`, check: "c", spaceId: "s", rule, layer, level, status, statusBy: null, statusAt: null, updatedAt: "", ...extra }) as any;
+  const list = [
+    f("1", "compare.style.color", "style"), f("2", "compare.relation.gap", "relation", "warn"), f("3", "compare.component.extra", "component", "design"),
+    f("4", "compare.size.width", "size", "warn"), f("5", "compare.component.missing", "component", "error", "open", { findingId: "cmp:compare.component.missing:12:34:" }),
+    f("6", "compare.component.variant", "component"), f("7", "compare.style.fontSize", "style", "warn", "fixed"),
+  ];
+  it("groups a comparison's findings: missing, extra, then the four layers, each by rule", () => {
+    const s = ud.groupCompare(list);
+    expect(s.map((x: any) => x.part)).toEqual(["missing", "extra", "component", "style", "relation", "size"]);
+    expect(s[3]).toMatchObject({ label: "样式", count: 2, open: 1 });
+    expect(s[3].groups.map((g: any) => g.rule)).toEqual(["compare.style.color", "compare.style.fontSize"]);
+    expect(ud.groupCompare([f("9", "x-rule", "rule")])[0].part).toBe("other");
+    expect(ud.comparePart({ rule: "compare.relation.align", layer: "relation" })).toBe("relation");
+  });
+  it("says what the baseline is and links to it", () => {
+    expect(ud.baselineText({ kind: "figma", raw: "figma:K9:3:4", file: "K9", node: "3:4" })).toMatchObject({ kind: "Figma 节点", link: "https://www.figma.com/design/K9?node-id=3-4", external: true });
+    expect(ud.baselineText({ kind: "proto", raw: "proto:udp1:3:empty", proto: "udp1", version: 3, scene: "empty", title: "订单筛选" })).toMatchObject({ text: "「订单筛选」第 3 版 · 场景 empty", link: "#/uidesign/protos/udp1?v=3&scene=empty" });
+    // A prototype the viewer cannot read: named by id, no link.
+    expect(ud.baselineText({ kind: "proto", raw: "proto:udp1:3:a", proto: "udp1", version: 3, scene: "a", title: null })).toMatchObject({ text: "udp1第 3 版 · 场景 a", link: null });
+    expect(ud.baselineText({ kind: "probe", raw: "probe:prb1", probe: "prb1", url: "http://127.0.0.1:5173/pv/pv1/orders" }).text).toBe("/orders");
+    expect(ud.baselineText(null)).toBeNull();
+    expect(ud.checkTarget({ target: "proto:udp1#scene=empty@code", scene: "empty", kind: "compare", taskSeq: null })).toMatchObject({ text: "原型转正后的页面 · empty", link: "#/uidesign/protos/udp1" });
+    expect(ud.migratedTarget("udp1", "empty")).toBe("proto:udp1#scene=empty@code");
+  });
+  it("adds and removes a pair, one to one", () => {
+    const kept = [{ expected: ".a", actual: ".b" }, { expected: ".c", actual: ".d" }];
+    expect(ud.pairsWithout(kept, 0)).toEqual([{ expected: ".c", actual: ".d" }]);
+    expect(ud.pairsWith(kept, { expected: " .e ", actual: ".f" })).toEqual({ pairs: [...kept, { expected: ".e", actual: ".f" }] });
+    // The baseline node already paired is re-pointed; so is the page node.
+    expect(ud.pairsWith(kept, { expected: ".a", actual: ".x" })).toEqual({ pairs: [{ expected: ".c", actual: ".d" }, { expected: ".a", actual: ".x" }] });
+    expect(ud.pairsWith(kept, { expected: ".y", actual: ".d" })).toEqual({ pairs: [{ expected: ".a", actual: ".b" }, { expected: ".y", actual: ".d" }] });
+    expect(ud.pairsWith(kept, { expected: "", actual: ".x" })).toHaveProperty("error");
+  });
+  it("fills “指给它” with the baseline node: its selector from the server, else the id in the finding", () => {
+    const missing = list[4];
+    expect(ud.missingNode(missing, { [missing.id]: { id: "12:34", sel: ".filter .reset", label: "重置" } })).toBe(".filter .reset");
+    expect(ud.missingNode(missing, { [missing.id]: { id: "12:34", sel: null, label: "重置" } })).toBe("12:34");
+    expect(ud.missingNode(missing, undefined)).toBe("12:34");
+    expect(ud.missingNode(list[0], undefined)).toBeNull();
+    expect(ud.pairSure(0.9)).toBe("很有把握");
+    expect(ud.pairSure(0.4)).toBe("把握不大");
+  });
+});
+
+describe("交给修复", () => {
+  const fix = { space: "web", branch: "feat/x", spaces: [{ id: "web", name: "网页", ok: true }, { id: "app", name: "App", ok: false, reason: "没有配路径" }] };
+  const src = { file: "a.vue" }, page = {};
+  it("is open only for findings with a file, in a repository that can take it", () => {
+    expect(ud.fixState([src, page], fix, "web")).toEqual({ ok: true, reason: null, count: 1, skipped: 1 });
+    expect(ud.fixState([page], fix, "web")).toMatchObject({ ok: false, reason: expect.stringContaining("没有源码位置") });
+    expect(ud.fixState([src], fix, "app")).toMatchObject({ ok: false, reason: "没有配路径" });
+    expect(ud.fixState([], fix, "web")).toMatchObject({ ok: false, reason: "先勾选要修的问题" });
+    expect(ud.fixState([src], null, "web").ok).toBe(false);
+    expect(ud.fixState([src], { ...fix, spaces: [] }, null).reason).toContain("没有仓库空间");
+  });
+  it("defaults to the check's repository, else one that can take it", () => {
+    expect(ud.fixDefault(fix)).toBe("web");
+    expect(ud.fixDefault({ ...fix, space: null, spaces: [fix.spaces[1], { id: "web2", name: "w", ok: true }] })).toBe("web2");
+    expect(ud.fixDefault({ space: null, branch: null, spaces: [] })).toBeNull();
+  });
+});
+
+describe("style patches", () => {
+  const patch = { selector: ".bar", scope: "one", changes: [{ prop: "padding-top", from: "12px", to: "8px", token: "space.8" }, { prop: "height", from: "", to: "40px", offScale: true }] };
+  it("lists each change with the property's name, old and new value and the token", () => {
+    expect(ud.patchRows(patch)).toEqual([
+      { prop: "padding-top", label: "上内边距", from: "12px", to: "8px", token: "space.8", offScale: false },
+      { prop: "height", label: "高", from: "—", to: "40px", token: null, offScale: true },
+    ]);
+  });
+  it("says whether it was written back, or why it could not be", () => {
+    expect(ud.patchState({ status: "done", patch })).toMatchObject({ key: "written", label: "已写回" });
+    expect(ud.patchState({ status: "open", patch: { ...patch, writeback: { state: "cannot", note: "要动结构", runId: null, at: "" } } })).toMatchObject({ key: "cannot", note: "要动结构" });
+    expect(ud.patchState({ status: "doing", patch })).toMatchObject({ key: "pending", label: "在写回" });
+    expect(ud.patchState({ status: "open", patch: null })).toBeNull();
+  });
+});
+
+describe("the data page's design numbers", () => {
+  const zero = {
+    from: "2026-11-11", to: "2026-12-10", spaces: ["s"], capped: false,
+    briefs: { total: 0, covered: { yes: 0, choice: 0, no: 0 }, leadMedianMs: null, timed: 0, overturned: 0, overturnRate: null },
+    protos: { total: 0, carriers: { repo: 0, page: 0, figma: 0 }, dropped: 0, confirmed: 0, versionsToConfirm: null, confirmMedianMs: null, stages: { confirmed: 0, migrated: 0, integrated: 0, gated: 0 } },
+    checks: { source: { total: 0, blocked: 0, released: 0 }, page: { total: 0, findings: 0 }, compare: { total: 0, findings: 0 }, ignored: 0, exceptions: { total: 0, accepted: 0, pending: 0, rejected: 0 } },
+  };
+  it("says there is nothing rather than drawing empty charts", () => {
+    expect(ud.statsFigures(zero)).toMatchObject({ briefs: null, protos: null, checks: null, share: null, empty: true });
+  });
+  it("counts what there is; a share only from three briefs", () => {
+    const two = ud.statsFigures({ ...zero, briefs: { ...zero.briefs, total: 2, covered: { yes: 1, choice: 1, no: 0 }, leadMedianMs: 5 * 60_000, timed: 2, overturnRate: 0 } });
+    expect(two.share).toBeNull();
+    expect(two.empty).toBe(false);
+    expect(two.briefs[0]).toMatchObject({ value: 2, note: "规范覆盖 1 · 有得选 1" });
+    expect(two.briefs[1]).toMatchObject({ value: "5", unit: "分钟" });
+    expect(two.protos).toBeNull();
+    const s = ud.statsFigures({ ...zero, briefs: { ...zero.briefs, total: 3, covered: { yes: 2, choice: 0, no: 1 } }, protos: { ...zero.protos, total: 2, carriers: { repo: 1, page: 1, figma: 0 }, confirmed: 2, versionsToConfirm: 2.5, confirmMedianMs: 3 * 3_600_000, stages: { confirmed: 2, migrated: 1, integrated: 0, gated: 0 } } });
+    expect(s.share).toEqual({ labels: ["规范覆盖", "有得选", "没覆盖"], values: [2, 0, 1] });
+    expect(s.protos[1]).toMatchObject({ value: "2.5", unit: "版" });
+    expect(s.protos[2]).toMatchObject({ value: "3", unit: "小时" });
+    expect(s.protos[3]).toMatchObject({ value: 1, note: "还没有接口接入和上线的" });
+  });
+  it("writes a time in minutes, hours or days", () => {
+    expect(ud.durationFigure(null)).toEqual({ value: "—", unit: "" });
+    expect(ud.durationFigure(90 * 60_000)).toEqual({ value: "90", unit: "分钟" });
+    expect(ud.durationFigure(30 * 3_600_000)).toEqual({ value: "30", unit: "小时" });
+    expect(ud.durationFigure(72 * 3_600_000)).toEqual({ value: "3", unit: "天" });
   });
 });

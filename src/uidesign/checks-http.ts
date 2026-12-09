@@ -152,7 +152,7 @@ export function readBaseline(raw: string): BaselineView {
 const pairsKeyOf = (b: BaselineView) => (b.kind === "proto" ? `proto:${b.proto}:${b.scene}` : b.raw);
 
 const nodeLabel = (n: ProbeNode | null | undefined, fallback: string) =>
-  n ? n.name ?? n.comp?.name ?? (n.text ? truncate(n.text.replace(/\s+/g, " "), 24) : `<${n.tag}>`) : fallback;
+  n ? n.name ?? (n.text ? truncate(n.text.replace(/\s+/g, " "), 24) : null) ?? n.comp?.name ?? `<${n.tag}>` : fallback;
 
 /** No spec (or one that does not read): the default tolerances, as compare-check.ts compares then. */
 const NO_SPEC: Spec = {
