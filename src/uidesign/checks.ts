@@ -87,9 +87,9 @@ const toFinding = (r: FindingRow): StoredFinding => {
 /** What a finding is, apart from where its line went: the same problem found again. */
 const sameness = (f: Pick<Finding, "rule" | "file" | "node" | "actual" | "expected">) => [f.rule, f.file ?? "", f.node ?? "", f.actual ?? "", f.expected ?? ""].join("\u0001");
 
-/** The last check of a target (of this kind), or null. */
+/** The last check of a target (of this kind) that checked something (not one whose spec did not read), or null. */
 export function lastCheckOf(app: App, target: string, kind: CheckKind): UiCheck | null {
-  const r = one<CheckRow>(app.db, "select * from uidesign_checks where target = ? and kind = ? order by created_at desc, id desc limit 1", target, kind);
+  const r = one<CheckRow>(app.db, "select * from uidesign_checks where target = ? and kind = ? and outcome <> 'unchecked' order by created_at desc, id desc limit 1", target, kind);
   return r ? toCheck(r) : null;
 }
 
