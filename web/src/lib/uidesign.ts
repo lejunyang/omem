@@ -218,7 +218,7 @@ export function lineBlocks(before: string, after: string): ChangeBlock[] {
   let i = 0, j = 0;
   while (i < n || j < m) {
     if (i < n && j < m && a[i] === b[j]) out.push({ kind: "same", text: a[i++] }), j++;
-    else if (j < m && (i >= n || lcs[i][j + 1] >= lcs[i + 1][j])) out.push({ kind: "add", text: b[j++] });
+    else if (j < m && (i >= n || lcs[i][j + 1] > lcs[i + 1][j])) out.push({ kind: "add", text: b[j++] });
     else out.push({ kind: "del", text: a[i++] });
   }
   return out;
@@ -239,10 +239,12 @@ export function proposalFile(p: Pick<SpecProposal, "file" | "change">, merged: S
   const counts = { removed: blocks.filter((x) => x.kind === "del").length, added: blocks.filter((x) => x.kind === "add").length, rewrite: 0 };
   return { path: p.file, name: cmp.what, status: !before ? "added" : !after ? "removed" : "changed", format: isPattern ? "md" : "text", counts, blocks };
 }
+/** Stands for a line break inside a paragraph while paragraphs are compared as lines. */
+const SEP = String.fromCharCode(0x2028);
 function paragraphBlocks(before: string, after: string): ChangeBlock[] {
   const split = (s: string) => (s ? s.split(/\n{2,}/) : []);
-  const join = (xs: string[]) => xs.map((x) => x.replace(/\n/g, " ")).join("\n");
-  return lineBlocks(join(split(before)), join(split(after))).map((x) => ({ ...x, text: x.text.replace(/ /g, "\n") }));
+  const join = (xs: string[]) => xs.map((x) => x.split("\n").join(SEP)).join("\n");
+  return lineBlocks(join(split(before)), join(split(after))).map((x) => ({ ...x, text: x.text.split(SEP).join("\n") }));
 }
 
 // ---- briefs ------------------------------------------------------------------------------------

@@ -47,12 +47,12 @@ async function load() {
     if (my === seq) failed.value = (e as Error).message;
   }
 }
-async function loadPending() {
-  const r = await get<{ proposals: SpecProposal[] }>(`/api/uidesign/specs/${encodeURIComponent(props.name)}/proposals`).catch(() => ({ proposals: [] }));
-  pending.value = r.proposals.length;
+/** Pending proposals on this spec and on what it extends (a proposal may change the team's spec). */
+async function loadPending(chain = detail.value?.chain ?? [props.name]) {
+  const lists = await Promise.all(chain.map((n) => get<{ proposals: SpecProposal[] }>(`/api/uidesign/specs/${encodeURIComponent(n)}/proposals`).then((r) => r.proposals).catch(() => [])));
+  pending.value = lists.flat().length;
 }
-void load();
-void loadPending();
+void load().then(() => loadPending());
 let timer: ReturnType<typeof setTimeout> | undefined;
 const off = onServerEvent((e) => {
   const ev = e as { type: string; entity?: string };
@@ -155,7 +155,7 @@ watch(() => props.name, () => { openComp.value = null; openPattern.value = null;
               <span class="ud-swatches">
                 <span v-for="v in c.values" :key="v.mode" class="ud-swatch" :title="`${v.mode ? modeLabel(v.mode) + '：' : ''}${v.value}`">
                   <i v-if="paintable(v.value)" :style="{ background: v.value }" />
-                  <span class="small"><span v-if="v.mode" class="muted">{{ modeLabel(v.mode) }} </span><code>{{ v.value }}</code></span>
+                  <span class="small ud-sw-text"><span v-if="v.mode" class="muted">{{ modeLabel(v.mode) }}</span><code>{{ v.value }}</code></span>
                 </span>
               </span>
               <span class="ud-origin small muted">{{ c.origin }}</span>
@@ -267,7 +267,7 @@ watch(() => props.name, () => { openComp.value = null; openPattern.value = null;
         </template>
       </section>
 
-      <UiDesignProposals v-else-if="part === 'proposals'" :spec="detail.name" :merged="spec" :editor="editor" @changed="load(); loadPending()" />
+      <UiDesignProposals v-else-if="part === 'proposals'" :spec="detail.name" :chain="chain" :merged="spec" :editor="editor" @changed="load().then(() => loadPending())" />
       <UiDesignSpecFiles v-else :spec="detail.name" :files="detail.files" :fault="detail.error" :editor="editor" @saved="load" />
     </template>
 
@@ -365,6 +365,10 @@ watch(() => props.name, () => { openComp.value = null; openPattern.value = null;
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+.ud-sw-text {
+  display: inline-flex;
+  gap: 4px;
 }
 .ud-swatch i {
   width: 18px;
