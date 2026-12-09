@@ -20,7 +20,7 @@ export type AppEvent =
   | { type: "changed"; entity: "source" | "page" | "memory" | "item" | "card" | "space" | "requirement" | "code-task" | "rule" | "design" | "mock-set"; id: string; spaceId?: string }
   | { type: "changed"; entity: "mock-proposal"; id: string; proposalId: string; spaceId: string; runId: string | null; conversationId: string | null }
   | { type: "changed"; entity: "browser-watch"; id: string; spaceId: string; eventId: string }
-  | { type: "changed"; entity: "uidesign-spec" | "uidesign-spec-proposal"; id: string; spaceId?: string }
+  | { type: "changed"; entity: "uidesign-spec" | "uidesign-spec-proposal" | "uidesign-check"; id: string; spaceId?: string }
   | { type: "ask"; id: string; status: string; conversationId: string | null }
   | { type: "conversation"; conversationId: string }
   | { type: "ui"; id: string; conversationId: string }

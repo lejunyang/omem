@@ -116,11 +116,19 @@ function walk(abs: string, realDir: string, into: string[]) {
   }
 }
 
+/** The spec a space's check uses (what tests give, else loadSpec): null without one; throws SpecError when it does not read. */
+export function lintSpecOf(app: App, space: string): Spec | null {
+  return (specOverride ?? loadSpec)(app, space);
+}
+
+/** One workspace's result: `result` null when it was not checked (`note` says why: no spec, a spec that does not read). */
+export type RootLint = { space: string; result: LintResult | null; note?: "no-spec" | "spec-error" };
+
 /**
  * Check the workspaces: changed lines since each one's base (or `args.base`), limited to `args.paths`
  * when given; with `args.all`, or without a base, whole files under `args.paths`.
  */
-export async function lintWorkspaces(app: App, roots: LintRoot[], args: LintArgs): Promise<{ text: string; result: LintResult | null }> {
+export async function lintWorkspaces(app: App, roots: LintRoot[], args: LintArgs): Promise<{ text: string; result: LintResult | null; roots: RootLint[] }> {
   if (!roots.length) throw new HttpError(400, "uidesign_lint 只能在带工作区的运行里用（交办编码、评审、原型）");
   const known = roots.flatMap((root) => {
     const realDir = real(root.dir);
@@ -131,21 +139,24 @@ export async function lintWorkspaces(app: App, roots: LintRoot[], args: LintArgs
   const base = args.base ? safeBase(args.base) : null;
 
   const texts: string[] = [];
+  const done: RootLint[] = [];
   let last: LintResult | null = null;
   for (const r of known) {
     const mine = targets?.filter((t) => t.root === r.root);
     if (targets && !mine!.length) continue;
     let spec: Spec | null;
     try {
-      spec = (specOverride ?? loadSpec)(app, r.root.space);
+      spec = lintSpecOf(app, r.root.space);
     } catch (e) {
       // A spec that does not read is said, not passed over as “no spec”: the check would let everything through.
       if (!(e instanceof SpecError)) throw e;
       texts.push(`${known.length > 1 ? `${r.root.space}：` : ""}设计规范读不了，没有检查。${e.message}`);
+      done.push({ space: r.root.space, result: null, note: "spec-error" });
       continue;
     }
     if (!spec) {
       texts.push(`${known.length > 1 ? `${r.root.space}：` : ""}这个空间还没有设计规范，没有检查。`);
+      done.push({ space: r.root.space, result: null, note: "no-spec" });
       continue;
     }
     const files: LintFile[] = [];
@@ -174,9 +185,10 @@ export async function lintWorkspaces(app: App, roots: LintRoot[], args: LintArgs
     }
     const result = lintSources(files, spec);
     last = result;
+    done.push({ space: r.root.space, result });
     const scope = from && !args.all ? `和 ${from.length > 12 && /^[0-9a-f]+$/.test(from) ? from.slice(0, 10) : from} 比的改动行` : "整个文件";
     texts.push(lintText(result, { header: `${known.length > 1 ? `${r.root.space}，` : ""}${scope}` }));
   }
   if (!texts.length) throw new HttpError(400, "paths 不在任何一个工作区里");
-  return { text: texts.join("\n\n"), result: known.length === 1 ? last : null };
+  return { text: texts.join("\n\n"), result: known.length === 1 ? last : null, roots: done };
 }

@@ -46,6 +46,11 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   // The design assistant's briefs: the handler keeps to the spaces the person may read (uidesign/briefs.ts).
   "GET /api/uidesign/briefs": "self",
   "GET /api/uidesign/briefs/:id": "self",
+  // Interface checks and findings: lists and status changes keep to the spaces the person may read (uidesign/checks.ts).
+  "GET /api/uidesign/checks": "self",
+  "GET /api/uidesign/checks/:id": "self",
+  "GET /api/uidesign/findings": "self",
+  "POST /api/uidesign/findings/status": "self",
   "GET /api/tools/turn/:key": "public",
   "GET /api/tools/turn/:key/:name": "public",
   "POST /api/cloud-tools/challenge/:nonce": "public",

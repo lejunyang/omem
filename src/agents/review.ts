@@ -9,7 +9,7 @@ import { HttpError, newId, now } from "../core/util.ts";
 import { anchorHolder, dropReviewAnchors, findingHolder } from "../sources/cite-anchors.ts";
 import { leafMatches } from "../rules/conditions.ts";
 import { isBuiltinRole } from "./builtin-roles.ts";
-import { findAgentSpec } from "./specs.ts";
+import { findAgentSpec, listAgentSpecs } from "./specs.ts";
 import { independence, type AI, type Independence } from "./families.ts";
 
 /**
@@ -19,7 +19,7 @@ import { independence, type AI, type Independence } from "./families.ts";
  */
 
 /** What a check may use, whatever its profile allows elsewhere: reading, plus submit_review. */
-export const REVIEW_TOOLS = ["list_spaces", "search", "req_read", "req_tree", "scan", "read_source", "source_outline", "list_sources", "find_symbol", "list_pages", "read_page", "recall", "list_items", "read_item", "list_conversations", "read_conversation", "list_skills", "read_skill", "code_history"];
+export const REVIEW_TOOLS = ["list_spaces", "search", "req_read", "req_tree", "scan", "read_source", "source_outline", "list_sources", "find_symbol", "list_pages", "read_page", "recall", "list_items", "read_item", "list_conversations", "read_conversation", "list_skills", "read_skill", "code_history", "uidesign_spec", "uidesign_lint", "uidesign_findings"];
 
 /** Built-in checks: label and one line on what each looks at. */
 export const BUILTIN_CHECKS: Record<string, { label: string; about: string }> = {
@@ -44,6 +44,7 @@ export const REVIEW_FIELDS = {
   "change.repos": "改动仓库数",
   "change.paths": "改动路径",
   "change.checksPassed": "检查全部通过",
+  "change.uiSpec": "仓库有界面设计规范",
   "task.text": "任务原文",
 } as const;
 export const REVIEW_FIELD_HELP: Record<keyof typeof REVIEW_FIELDS, string> = {
@@ -53,6 +54,7 @@ export const REVIEW_FIELD_HELP: Record<keyof typeof REVIEW_FIELDS, string> = {
   "change.repos": "有改动的仓库数。",
   "change.paths": "改动文件在仓库里的路径；“包含 auth”表示任一路径带 auth。",
   "change.checksPassed": "配置了检查命令的仓库是否全部通过；没有检查命令算通过。",
+  "change.uiSpec": "有改动的仓库里，至少一个所在的空间指定了界面设计规范（空间设置 uidesign.spec，仓库没设时看所属空间）。",
   "task.text": "交办时的任务原文，可按关键词判断。",
 };
 const NUMERIC = new Set(["change.lines", "change.codeLines", "change.files", "change.repos"]);
@@ -71,7 +73,7 @@ export const reviewCondition: z.ZodType<ReviewCondition> = z.lazy(() => z.union(
   z.object({ not: reviewCondition }),
 ]));
 
-export type ReviewMetrics = { "change.lines": number; "change.codeLines": number; "change.files": number; "change.repos": number; "change.paths": string[]; "change.checksPassed": boolean; "task.text": string };
+export type ReviewMetrics = { "change.lines": number; "change.codeLines": number; "change.files": number; "change.repos": number; "change.paths": string[]; "change.checksPassed": boolean; "change.uiSpec"?: boolean; "task.text": string };
 
 export function matchesReview(c: ReviewCondition | null | undefined, m: ReviewMetrics): boolean {
   if (!c) return true;
@@ -95,7 +97,24 @@ export function reviewTiers(app: App): Tier[] {
   return app.config.review.tiers as Tier[];
 }
 
-/** Built-in checks always exist; an agent spec is a check once it has review settings. */
+/**
+ * Profiles that offer themselves as a review check (`review:` in their frontmatter, e.g. a plugin's
+ * checker) and that the owner has no entry for: a check with the offered label and condition. One whose
+ * condition does not read is left out.
+ */
+function offeredChecks(app: App, own: Record<string, CheckSetting>): CheckInfo[] {
+  return listAgentSpecs(app).flatMap((spec): CheckInfo[] => {
+    if (!spec.review || own[spec.name] || BUILTIN_CHECKS[spec.name]) return [];
+    const when = reviewCondition.nullable().safeParse(spec.review.when ?? null);
+    if (!when.success) {
+      console.warn(`[omem] Agent 档案 ${spec.name} 的 review.when 读不了，不作为评审项：${when.error.issues[0]?.message ?? ""}`);
+      return [];
+    }
+    return [{ name: spec.name, builtin: false, about: spec.description, missing: spec.status !== "active", label: spec.review.label, blocks: spec.review.blocks, when: when.data, guide: spec.review.guide ?? "" }];
+  });
+}
+
+/** Built-in checks always exist; an agent spec is a check once it has review settings (the owner's, or what it offers). */
 export function reviewChecks(app: App): CheckInfo[] {
   const own = app.config.review.checks as Record<string, CheckSetting>;
   const builtin = Object.entries(BUILTIN_CHECKS).map(([name, b]): CheckInfo => ({ name, builtin: true, about: b.about, missing: false, ...({ label: b.label, blocks: "major", when: null } as CheckSetting), ...own[name] }));
@@ -103,7 +122,7 @@ export function reviewChecks(app: App): CheckInfo[] {
     const spec = findAgentSpec(app, name);
     return { name, builtin: false, about: spec?.description ?? "", missing: !spec || spec.status !== "active", ...s };
   });
-  return [...builtin, ...custom];
+  return [...builtin, ...custom, ...offeredChecks(app, own)];
 }
 
 export const tierSchema = z.object({
@@ -141,7 +160,7 @@ export function validateReviewSettings(app: App, input: unknown) {
     if (isBuiltinRole(name)) throw new HttpError(400, `${name} 是内置角色，不能用作评审项`);
     if (!findAgentSpec(app, name)) throw new HttpError(400, `没有 Agent 档案 ${name}`);
   }
-  const known = new Set([...Object.keys(BUILTIN_CHECKS), ...Object.keys(s.checks)]);
+  const known = new Set([...Object.keys(BUILTIN_CHECKS), ...Object.keys(s.checks), ...offeredChecks(app, s.checks as Record<string, CheckSetting>).map((c) => c.name)]);
   const ids = new Set<string>();
   for (const t of s.tiers) {
     if (ids.has(t.id)) throw new HttpError(400, `档位 id 重复：${t.id}`);
