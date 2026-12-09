@@ -1,5 +1,6 @@
 import type { SqlStatement, SqlParams, SqlRow, SqlColumn, SqlChanges } from "../db.ts";
 import { translate, type TableShape, type Translation } from "../sql-dialect/index.ts";
+import { tokenize, isCode, word } from "../sql-dialect/lexer.ts";
 import { PostgresBridge } from "./bridge.ts";
 import { driverError, SqlDriverError } from "./errors.ts";
 import type { PostgresOptions } from "./config.ts";
@@ -58,6 +59,12 @@ export class PostgresDriver {
     if (plan) return plan;
     const translation = translate(sql, "postgres", { tables: this.tables });
     if (translation.unsupported.length) throw new SqlDriverError("sql");
+    // EXPLAIN returns plan lines, not the rows of the statement it describes: no output or write contracts.
+    if (word(tokenize(translation.sql, "postgres").tokens.find(isCode)) === "explain") {
+      plan = { translation, sql: translation.sql, hidden: 0, outputs: {} };
+      if (this.cache.size >= 1024) this.cache.delete(this.cache.keys().next().value!);
+      this.cache.set(sql, plan); return plan;
+    }
     const metadata = this.metadata(sql, translation, this.tables), scalars = scalarProjections(metadata.sql ?? translation.sql), each = eachProjections(scalars.sql);
     plan = { translation, sql: metadata.write ? appendRowid(each.sql, metadata.write) : each.sql, hidden: metadata.write ? 2 : 0, outputs: { ...scalars.outputs, ...each.outputs, ...metadata.outputs } };
     // Bound memory for dynamically generated SQL. Handles retain their own plan when evicted.

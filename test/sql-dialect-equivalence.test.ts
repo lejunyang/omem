@@ -88,11 +88,34 @@ describe("JSON 路径与比较（compat）", () => {
     same(`select json_extract(value, ?) t, json_type(value, ?) k from kv where key='eq:q'`, [{ t: "新版", k: "text" }], '$.change.files."_skills/a.b/SKILL.md".after.text', '$.change.files."_skills/a.b/SKILL.md".after.text');
     same(`select cast(json_extract(value, '$.中文 键') as integer) n from kv where key='eq:q'`, [{ n: 1 }]);
   });
+  it("和实数列比较（json_compare 的 double precision 版），整数列和常量照旧", () => {
+    for (const db of dbs) {
+      run(db, "insert into metrics(id,name,status,created_at,updated_at) values('eq:p','实数','proposed','t','t')");
+      run(db, "insert into metric_points(metric_id,at,value,created_at) values('eq:p','t',2.5,'t')");
+    }
+    const sql = (op: string) => `select k.key from kv k join metric_points p on p.metric_id='eq:p' where k.key like 'eq:%' and json_extract(k.value,'$.n') ${op} p.value order by k.key`;
+    same(sql(">"), [{ key: "eq:f" }, { key: "eq:z" }]);
+    same(sql("<"), [{ key: "eq:t" }]);
+    same("select key from kv k join lark_messages m on m.message_id='eq:m1' where key in ('eq:t','eq:f') and json_extract(k.value,'$.n') < m.position and json_extract(k.value,'$.n') >= 3 order by key", [{ key: "eq:f" }]);
+  });
   it("翻译看不清列类型时，和文本列比较走文本比较", () => {
     // `t` is a text CTE column here, while another scope's `t` is a table with a numeric column of that name.
     same(`with t as (select key create_ms from kv where key like 'eq:%')
       select k.key from (select key, value from kv where key like 'eq:%' limit 100) k join t on json_extract(k.value,'$.ref')=t.create_ms
       where exists(select 1 from lark_messages t where t.create_ms>0) order by k.key`, [{ key: "eq:f" }, { key: "eq:t" }]);
+  });
+});
+
+describe("json(x) 的文本和 json_each 的分组", () => {
+  it("json(x) 去掉空白、保持成员顺序，放进其他 JSON 函数和 instr 里也一样", () => {
+    same(`select json('{"n":0, "a":[1, 2],  "b":true,"s":" a , b "}') j, json_array(json('[1, 2]')) a, json(?) p`,
+      [{ j: '{"n":0,"a":[1,2],"b":true,"s":" a , b "}', a: "[[1,2]]", p: '{"z":1,"a":{"y":2,"b":3}}' }], '{"z": 1, "a": {"y": 2, "b": 3}}');
+    same(`select instr(json(?), '"fullAccess":true') > 0 f`, [{ f: 1 }], '{"name": "x", "fullAccess": true}');
+  });
+  it("按 json_each 的值分组：值相同、类型不同的分开，同 SQLite", () => {
+    same(`select j.value v, count(*) n from json_each('[1,"1","1",2,2,2]') j group by j.value order by n`, [{ v: 1, n: 1 }, { v: "1", n: 2 }, { v: 2, n: 3 }]);
+    same(`select value v, count(*) n from json_each('{"a":"x","b":"x","c":"y"}') group by value order by n desc`, [{ v: "x", n: 2 }, { v: "y", n: 1 }]);
+    same(`select j.key k, count(*) n from json_each('[5,6]') j group by j.key order by k`, [{ k: 0, n: 1 }, { k: 1, n: 1 }]);
   });
 });
 
