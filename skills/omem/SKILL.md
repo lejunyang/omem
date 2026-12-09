@@ -115,6 +115,8 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `github` | GitHub：读仓库、分支、提交、PR 全貌和 issue 列表，搜索；连了 GitHub 才能用 | [references/github.md](references/github.md) |
 | `github-write` | GitHub：开改 PR 和 issue、请求评审、提交评审、评论、建删分支、发布；关闭、删除、发布默认每次先问本人 | [references/github.md](references/github.md) |
 | `github-ci` | GitHub：检查结论、Actions 运行和失败日志、重跑、取消、手动触发工作流 | [references/github.md](references/github.md) |
+| `figma` | Figma：读节点整理成和网页检查同一种的节点树、渲染图存成产物、变量和样式整理成 token、发布的组件和变体；连了 Figma 才有 | [references/uidesign.md](references/uidesign.md) |
+| `figma-write` | Figma：在节点上发评论或回复、把链接挂成节点的开发资源；以调用者的连接直接写、记审计 | [references/uidesign.md](references/uidesign.md) |
 | `object-actions` | 对事项上挂的平台对象做事（如 `github_merge_pull_request` 合并 PR）：插件声明的动作工具，和事项页卡片上的按钮是同一个；默认每次先问本人 | [references/flows.md](references/flows.md) |
 
 以前的分组名（`sources`、`items`、`agents`、`owner`、`code`、`lark`）仍可写在档案的 `tools:` 里，等于它们拆成的那几组。
