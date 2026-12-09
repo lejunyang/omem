@@ -110,6 +110,8 @@ export const pullTables: Table[] = [
   { name: "situation_instances", key: ["id"], newer: "coalesce(ended_at, started_at)", local: ["closing_run", "closing_deadline"] },
   // The problems each 关注 follows (channels/listen-problems.ts): where each stands, its last update wins.
   { name: "listen_problems", key: ["id"], newer: "updated_at" },
+  // The design assistant's briefs (uidesign/briefs.ts): the designer's latest answer wins.
+  { name: "uidesign_briefs", key: ["id"], newer: "updated_at" },
   // Metrics (src/data/metrics.ts): definitions by their last change, points as recorded.
   { name: "metrics", key: ["id"], newer: "updated_at" },
   { name: "metric_points", key: ["metric_id", "at", "dims"], newer: "created_at" },

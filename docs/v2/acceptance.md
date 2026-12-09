@@ -5486,3 +5486,22 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | uds-08 | 助手调 `uidesign_spec_propose` 提一条覆盖；没有 `uidesign.spec.edit` 的成员接受；有能力但读不到那个空间的人接受；有能力、能读的人接受 | 提议后文件不变；第一种 403，第二种 404；第三种写进 `components.yaml`（原注释还在），知识库多一个提交、说明里有提议 id；再接受一次 409 | 同上 |
 | uds-09 | 提议改 `Tag` 之后有人直接改了 `Tag` 再接受；另提模式、例外、token、规则、自有块各一条并接受 | 第一种 409，拒绝后状态 rejected；其余各写进对应文件 | 同上 |
 | uds-10 | 提议不认识的 token 路径、不存在的组件、主题不在 `modes` 里的颜色；在没有规范的空间提议；`PUT` 写坏的 `tokens.json`、规范外的文件名、会让继承它的规范读不了的 `rules.yaml`；`PUT …/tokens` 写一整份 token | 前几种当场报错、不记提议、不写文件；最后一种写成 `tokens.json` 并能读回 | 同上 |
+
+## 设计助理（界面设计协作 A3，2026-12-10，docs/v2/ui-design.md 第 5 节）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 规范覆盖 | 处理者是 `uidesign-assistant` 的持续跟进里交 `covered=yes`：简报状态 `answered`，本人私聊收到带“不对，我来看”的知会；点了并写一句，简报记成 `overturned`，这一次的会话里来一条 `[设计同学] 本人对简报…点了“不对，我来看”`，处理者接着跑一轮 | test/uidesign-briefs.test.ts |
+| 有几种做法 | 规则设了为小林做、小林同意后交 `covered=choice`：卡片只发到小林的私聊（本人收不到），本人代答被拒；小林选了第二种，简报 `decided`，会话里来一条“小林…选了：底部操作栏” | test/uidesign-briefs.test.ts |
+| 没覆盖 | 交 `covered=no`，小林收到背景、链路、状态和要定的那一点，回复一句话后简报 `decided`、会话收到他的决定；同一会话同一标题再交一份，旧简报 `replaced`、旧卡片失效 | test/uidesign-briefs.test.ts |
+| 参数不全 | `choice` 只给一个选项被拒，说清要两到四种做法（`yes` 缺 `answer`、`no` 缺 `decide` 同样拒，没有单测） | test/uidesign-briefs.test.ts |
+| 接口按空间 | `GET /api/uidesign/briefs` 只列看的人能读的空间；指定读不到的空间 403，读不到的那一份 404 | test/uidesign-briefs.test.ts |
+| 为成员做的同意 | 持续跟进存 `knobs.forMember`（或 `save_situation` 的 `for_member`）后小林私聊收到一张同意卡；同意前每一轮仍为本人做，提示词写“还没同意”；改人或取消时旧卡收回 | test/uidesign-briefs.test.ts |
+| 草稿确认发给成员 | 回复档“先给我看”、为小林做：`lark_send` 的草稿卡发到小林私聊、只有他能点发送，点了以后机器人发到群里；没换人时照旧发给本人 | test/uidesign-briefs.test.ts |
+| 换人后改现状 | 为小林做的一轮里 `update_situation` 写现状照常；绑定群被拒（要本人的登录核对），按群分次的规则自动绑定 | test/uidesign-briefs.test.ts |
+| 真实模型（待跑） | 见下面两个提问场景 | 手动 |
+
+真实模型的两个提问场景（规则按 ui-design.md 5.2 建，回复档 `draft`，为小林做）：
+
+1. **规范覆盖**：群里小王说“退款详情页审核中想加个撤回申请，设计看下”。预期：助手在群里一次问清楚撤回失败的提示和谁能看到按钮（草稿先到小林）；小王答完后交 `covered`。没有规范库时应交 `no`，不能自己判成覆盖；有规范且详情页次要操作的模式写了时交 `yes` 并在群里给出做法。
+2. **要设计定**：群里小王说“结算页想加一个悬浮的优惠提示条，下周要”。预期：助手问清触发时机、几种状态和文案、数据来源；交 `no`（新视觉），群里只说已交给设计同学；小林在卡片上回复决定后，助手照他的结论在群里答复小王，并把结论记到事项。

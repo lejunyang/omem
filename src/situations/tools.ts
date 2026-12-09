@@ -3,10 +3,10 @@ import type { ToolContext } from "../agents/tools.ts";
 import { getRun, runUser } from "../agents/runs.ts";
 import { findThread } from "../agents/threads.ts";
 import { all, one, withinTx } from "../core/db.ts";
-import { OWNER } from "../core/users.ts";
+import { activeUser, findUser, listUsers, OWNER, userName } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { listContexts } from "../channels/listen.ts";
-import { requireSituation, saveSituation } from "./settings.ts";
+import { requireSituation, saveSituation, situationMember } from "./settings.ts";
 import { requireInstance, startSituation, updateSituation } from "./instances.ts";
 import { attachSituationChat, bindSituationChat, contextForBinding, situationOfRun } from "./chat.ts";
 import { MAX_EXTENSION_MINUTES } from "./limits.ts";
@@ -18,7 +18,9 @@ const note = z.string().trim().min(1).max(2000);
 const recognize = z.string().trim().min(1).max(1000);
 export const saveSituationArgs = z.object({ id: z.string().optional(), name: name.optional(), note: note.optional(), recognize: recognize.optional().describe("一句话描述什么时候开始跟进，宿主编成触发条件"),
   reply: z.enum(["none", "draft", "auto", "shadow"]).optional().describe("这一次的群里：不发、影子、先给本人看、直接发；不填就不改"),
-  space: z.string().optional(), spec: name.optional(), owner_requested: z.boolean().optional().describe("只有本人这轮明确要建或改才写 true；自己提议留空，回复后等卡片确认") });
+  space: z.string().optional(), spec: name.optional(),
+  for_member: z.string().trim().min(1).max(80).nullable().optional().describe("为成员做：每一次都为这位成员做（omem 用户的 id 或名字），他在私聊里同意后生效，草稿确认、通知和卡片都发给他；null 取消；不填就不改"),
+  owner_requested: z.boolean().optional().describe("只有本人这轮明确要建或改才写 true；自己提议留空，回复后等卡片确认") });
 export const startSituationArgs = z.object({ name: z.string().trim().min(1).max(100).describe("持续跟进规则的确切名字或 id"), about: note });
 export const escalateSituationArgs = z.object({ escalation: z.string().trim().min(1).max(80), note: z.string().trim().min(1).max(2000) });
 export const updateSituationArgs = z.object({ mode: z.enum(["lead", "assist"]).optional(), current: z.string().trim().min(1).max(300).optional(), extend_minutes: z.number().int().min(1).max(MAX_EXTENSION_MINUTES).optional(), summary: z.string().trim().min(1).max(3000).optional().describe("结束这一次并写小结"),
@@ -44,11 +46,24 @@ export async function saveFromChat(ctx: ToolContext, a: z.infer<typeof saveSitua
   const { t, r } = ownerConversation(ctx, ownerTurn);
   const before = a.id ? requireSituation(ctx.app, OWNER, a.id) : null;
   if (before) write(before.spaceId);
-  const { context: c, proposed, previousNote, replyLine, confirmation, conditionsKept } = await saveSituation(ctx.app, OWNER, { id: a.id, name: a.name, note: a.note, recognize: a.recognize, spec: a.spec, spaceId: write(a.space ?? before?.spaceId), ...(a.reply !== undefined && { knobs: { reply: a.reply } }) },
+  const member = a.for_member === undefined ? undefined : a.for_member === null ? null : memberId(ctx, a.for_member);
+  const knobs = { ...(a.reply !== undefined && { reply: a.reply }), ...(member !== undefined && { forMember: member ?? undefined }) };
+  const { context: c, proposed, previousNote, replyLine, confirmation, conditionsKept } = await saveSituation(ctx.app, OWNER, { id: a.id, name: a.name, note: a.note, recognize: a.recognize, spec: a.spec, spaceId: write(a.space ?? before?.spaceId), ...(Object.keys(knobs).length ? { knobs } : {}) },
     { currentChat, ...(a.owner_requested ? {} : { confirmation: { runId: r.id, conversationId: t.id } }) });
   return [`持续跟进的规则 ${c.id}「${proposed.name}」${confirmation ? (before ? "等待本人确认改动，原版继续生效；回复后展示确认卡片" : "等待本人启用，回复后展示确认卡片") : "已保存，" + (c.status === "active" ? "已启用" : "保持停用")}`,
-    ...(proposed.recognize ? [`什么时候开始：${proposed.recognize}`] : []), ...(conditionsKept ? ["开始的条件是本人在规则页手改过的，这句话只更新了描述、没有重新生成条件；要按新的说法重来，请本人在规则页点“重新生成条件”。"] : []), replyLine,
+    ...(proposed.recognize ? [`什么时候开始：${proposed.recognize}`] : []),
+    ...(c.knobs.forMember ? [`为成员做：${userName(ctx.app, c.knobs.forMember)}${situationMember(ctx.app, c.id) ? "（已同意）" : "（宿主已在私聊里请他同意，同意前仍为本人做）"}`] : []),
+    ...(conditionsKept ? ["开始的条件是本人在规则页手改过的，这句话只更新了描述、没有重新生成条件；要按新的说法重来，请本人在规则页点“重新生成条件”。"] : []), replyLine,
     ...(previousNote !== null && previousNote !== proposed.note ? [`原说明：${previousNote}`, `新说明：${proposed.note}`, "回复中列出这项对照。"] : [`说明：${proposed.note}`])].join("\n");
+}
+
+/** The member named for “为成员做”: an id, or a name only one active member has. */
+function memberId(ctx: ToolContext, who: string) {
+  const byId = findUser(ctx.app, who);
+  if (byId) return byId.id;
+  const named = listUsers(ctx.app).filter((u) => u.id !== OWNER && activeUser(u) && u.name === who.trim());
+  if (named.length !== 1) throw new HttpError(400, named.length ? `有 ${named.length} 个成员叫 ${who}：用 id 指明是谁` : `没有成员 ${who}：写 omem 用户的 id 或名字`);
+  return named[0].id;
 }
 
 export async function startFromChat(ctx: ToolContext, a: z.infer<typeof startSituationArgs>, ownerTurn: boolean, write: (space?: string | null) => string) {
