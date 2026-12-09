@@ -129,12 +129,15 @@ function inflight(app: App, jobId: string) {
     .map((r) => ({ id: r.id, sourceIds: json<{ sourceIds?: string[] }>(r.input, {}).sourceIds ?? [] }));
 }
 
-/** The next sources of a job, leaving out those other batches took: focus first, then the most recently updated. */
+/**
+ * The next sources of a job, leaving out those other batches took: focus first, then the most recently updated.
+ * A normal level is null, so the focus test is a case rather than a bare comparison (null sorts differently per database).
+ */
 function nextBatch(app: App, job: DigestJob, taken: Set<string>) {
   const q = pendingSql(app, job);
   const rows = all<{ id: string; size: number }>(
     app.db,
-    `select s.id, length(s.text) size ${q.from} and (d.source_id is null or d.hash != s.hash) order by ${levelSql()} = 'focus' desc, s.updated_at desc limit ?`,
+    `select s.id, length(s.text) size ${q.from} and (d.source_id is null or d.hash != s.hash) order by case when ${levelSql()} = 'focus' then 0 else 1 end, s.updated_at desc, s.id limit ?`,
     ...q.params,
     400 + taken.size,
   ).filter((r) => !taken.has(r.id));
