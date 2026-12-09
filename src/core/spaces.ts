@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { browserSitesSchema } from "../mocks/site-settings.ts";
-import { checkRepoProto } from "../uidesign/repo-proto.ts";
+import { checkPlayground, checkRepoProto } from "../uidesign/repo-proto.ts";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { commitLibrary } from "./git.ts";
@@ -131,6 +131,18 @@ export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "na
       throw new HttpError(400, `原型约定有误：${(e as Error).message}`);
     }
     patch = { ...patch, settings: { ...patch.settings, uidesign: { ...(patch.settings!.uidesign as object), repoProto: clean } } };
+  }
+  // The prototype workspace for standalone pages (uidesign/playground.ts), checked when it changes.
+  const ground = (v: unknown) => (v as { playground?: unknown } | undefined)?.playground;
+  const nextGround = patch.settings ? ground(patch.settings.uidesign) : undefined;
+  if (nextGround !== undefined && nextGround !== null && nextGround !== "" && JSON.stringify(nextGround) !== JSON.stringify(ground(s.settings.uidesign))) {
+    let clean;
+    try {
+      clean = checkPlayground(nextGround);
+    } catch (e) {
+      throw new HttpError(400, `原型工作区设置有误：${(e as Error).message}`);
+    }
+    patch = { ...patch, settings: { ...patch.settings, uidesign: { ...(patch.settings!.uidesign as object), playground: clean } } };
   }
   run(
     app.db,
