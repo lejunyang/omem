@@ -67,17 +67,40 @@ describe("the folder-level pass runs only when a source's place in the tree chan
     const second = catalogModule.catalog(app, "proj");
     expect(second).not.toBe(first);
     expect(catalogModule.catalog(app, "side")).toBe(other);
-    // A page nobody has a copy of, seen for the first time: the tree of its knowledge base shows it.
+    // A page nobody has a copy of, seen for the first time: the tree of its knowledge base shows it,
+    // added in place (its knowledge base's folder is built again), no tree built whole.
+    const builds = catalogModule.catalogStats().builds;
     recordWikiNodes(app, [{ ...node, nodeToken: "wikB", title: "《请假制度》", objToken: "docB" } as never], { spaceName: "制度库" });
     const third = catalogModule.catalog(app, "proj");
-    expect(third).not.toBe(second);
+    expect(third).toBe(second);
+    expect(catalogModule.catalogStats().builds).toBe(builds);
     expect(third.nodes.get("wn:wikB")?.uncaptured).toBe(true);
+    expect(third.nodes).toEqual(catalogModule.buildCatalog(app, "proj").nodes);
     expect(catalogModule.catalog(app, "side")).toBe(other);
     // Moved under another node: the tree showing it is rebuilt, the other kept.
     recordWikiNodes(app, [{ ...node, title: "《差旅报销制度（新）》", parentNodeToken: "wikP" } as never], { spaceName: "制度库" });
     expect(catalogModule.catalog(app, "proj")).not.toBe(third);
     expect(catalogModule.catalog(app, "side")).toBe(other);
     for (const s of ["proj", "side"]) expect(catalogModule.catalog(app, s).nodes).toEqual(catalogModule.buildCatalog(app, s).nodes);
+  });
+
+  it("a new page of another knowledge base hanging under a shown page drops the tree, so it is shown as a build shows it", () => {
+    vi.useFakeTimers();
+    const app = testApp();
+    createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
+    const node = { nodeToken: "wikA", spaceId: "ws1", parentNodeToken: "", title: "《差旅报销制度》", objToken: "docA", objType: "docx", nodeType: "origin", hasChild: false };
+    recordWikiNodes(app, [node as never], { spaceName: "制度库" });
+    recordWikiNodes(app, [{ ...node, nodeToken: "wikY", spaceId: "ws2", title: "另一个库的首页" } as never], { spaceName: "另一个库" });
+    const url = "https://tenant.larkoffice.com/wiki/wikA";
+    upsertSource(app, { spaceId: "proj", kind: "doc", uri: url, title: "《差旅报销制度》", text: "x", meta: { via: "lark-cli", url, wikiNodeToken: "wikA", wikiSpaceId: "ws1" } });
+    vi.advanceTimersByTime(4000);
+    catalogModule.catalog(app, "proj");
+    const dropped = catalogModule.catalogStats().dropped["知识库互相挂靠"] ?? 0;
+    recordWikiNodes(app, [{ ...node, nodeToken: "wikX", spaceId: "ws2", parentNodeToken: "wikA", title: "别的库的页" } as never], { spaceName: "另一个库" });
+    expect(catalogModule.catalogStats().dropped["知识库互相挂靠"]).toBe(dropped + 1);
+    const after = catalogModule.catalog(app, "proj");
+    expect(after.nodes.get("wn:wikX")?.uncaptured).toBe(true);
+    expect(after.nodes).toEqual(catalogModule.buildCatalog(app, "proj").nodes);
   });
 
   it("reading again a page whose parent cannot be read keeps the trees; becoming readable drops the one showing it", () => {
