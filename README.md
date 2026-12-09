@@ -95,7 +95,7 @@ pnpm --filter omem-docs run dev   # 启动 VitePress 文档站
 ```text
 src/core        配置、SQLite 数据库、空间、用户与令牌、只读分享、Git、调度、通知、多设备组网与快照合并 (peers/pull/mesh)、端口转发
 src/sources     材料导入与解析、目录树 (catalog)、关注程度与标注复核 (attention)、归档规则与个人空间归位 (archive/homing)、AST 切分、调用图、代码基线索引
-src/search      中文双字与标识符分词、FTS5、按空间 int8 向量矩阵、RRF 融合、交叉编码器重排 (rerank)
+src/search      中文双字与标识符分词、FTS5、按空间 int8 向量（大空间走 HNSW 图索引）、RRF 融合、交叉编码器重排 (rerank)
 src/memory      记忆存储、三层目录树、版本链 (supersede)、写入前确定性检查与独立模型盲评 (quality)、被动召回
 src/items       事项、工作线 (现状、关键变化幂等台账 changes、观察期与自动收尾 lifecycle、今日卡片 today、需求到交付链路 chain)、需求树与测试点
 src/flows       事项流程引擎：YAML 定义、阶段推进、外部对象轮询与动作、耗时回顾与定义优化建议
