@@ -2686,7 +2686,11 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForLoadState("networkidle");
     await p.waitForTimeout(800);
   } },
-  { name: "uidesign-compare", path: `/uidesign/checks/${uidesignDemo.compareCheckId}`, space: "shop" },
+  { name: "uidesign-compare", path: `/uidesign/checks/${uidesignDemo.compareCheckId}`, space: "shop", prepare: async (p) => {
+    await p.getByRole("button", { name: "看和改" }).click();
+    await p.waitForLoadState("networkidle");
+    await p.waitForTimeout(800);
+  } },
   { name: "insights-uidesign", path: "/insights?tab=omem", space: "shop", prepare: async (p) => {
     await p.locator(".ud-ins .part").first().waitFor();
     await p.locator(".ud-ins").evaluate((el) => { const sec = el.closest(".sec") as HTMLElement; sec.style.scrollMarginTop = "56px"; sec.scrollIntoView({ block: "start" }); });
