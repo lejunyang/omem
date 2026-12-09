@@ -71,7 +71,7 @@ import { nameIds, notify } from "../core/notify.ts";
 import { storedPath } from "../core/stored-files.ts";
 import { createSpace, findSpace, kindLabel, listSpaces, relatedIds, relatedSpaces, relateSpaces, setSpaceParent, spaceFamily, unrelateSpaces, updateSpace } from "../core/spaces.ts";
 import { cloneRepository, initRepository, remoteKeys, repositoryRoot, sameRepository } from "../core/repositories.ts";
-import { accessibleSpaces, activeUser, identityOwner, findUser, requireMembershipSpace, OWNER, canWrite, nameForOthers, personalSpaceId, scopeFor, userName, wordingForOthers } from "../core/users.ts";
+import { accessibleSpaces, activeUser, identityOwner, findUser, larkOpenIdOf, requireMembershipSpace, OWNER, canWrite, nameForOthers, personalSpaceId, scopeFor, userName, wordingForOthers } from "../core/users.ts";
 import type { ResolvedInvite } from "../channels/lark-invite.ts";
 import { studyPushSchema, proposalSchema, trialReportSchema, ledgerSchema, recordFindingSchema, followTrialSchema,closeDirectionSchema, reviseStudyFindingSchema, queueStudyFixesSchema } from "../studies/schema.ts";
 import { attachText, deleteArtifacts, evidenceTextSchema } from "./artifacts.ts";
@@ -84,6 +84,7 @@ import { asLarkUser, asRuleLarkUser, canActOnLark } from "../auth/lark-user.ts";
 import { larkActor } from "../channels/lark-cli.ts";
 import { commandPath } from "../channels/lark-cli-tools.ts";
 import { actingFor, actingMember } from "../rules/acting.ts";
+import { briefArgs, submitBrief } from "../uidesign/briefs.ts";
 import { needConnection } from "../auth/connect-wait.ts";
 import { hiddenSourceIds, readableSourceIds, hitFilter, isRestricted, requireReadable, sourceReadable, visibleHits } from "../auth/visibility.ts";
 import { anchorItemEvent, anchorsOf, citedFooter, citedPassage, citeText, citeTranslate, refreshAnchors } from "../sources/cite-anchors.ts";
@@ -4701,9 +4702,11 @@ async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("..
     return `已作为草稿发给${to}确认（只有${to}看得到，还没有发出）。${skippedNote}`;
   }
   if (ctx.larkDraft) {
-    // Draft: the owner sees exactly what would be sent and decides.
-    const ownerTarget = ctx.app.config.lark.ownerOpenId;
-    if (!ownerTarget) throw new HttpError(400, "草稿需要知道本人的飞书 open_id（lark.ownerOpenId）");
+    // Draft: the owner sees exactly what would be sent and decides. In a rule working for the member it
+    // switched to (runAsFor member), that member is who confirms: the card goes to their private chat.
+    const member = actingFor(ctx);
+    const ownerTarget = member ? larkOpenIdOf(ctx.app, member) : ctx.app.config.lark.ownerOpenId;
+    if (!ownerTarget) throw new HttpError(400, member ? `草稿要发给${userName(ctx.app, member)}确认，但他没有关联飞书账号` : "草稿需要知道本人的飞书 open_id（lark.ownerOpenId）");
     const preview = "markdown" in content ? content.markdown : "text" in content ? content.text : "post" in content ? content.post.markdown : "card" in content ? "（一张交互卡片，发送后可见）" : "（图片或文件）";
     const card = send.buildCard({
       title: "待确认的回复",
@@ -4712,7 +4715,7 @@ async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("..
     });
     const sent = await send.sendLark({ userId: ownerTarget }, { card });
     send.recordInteraction(ctx.app, { messageId: sent.messageId, chatId: null, conversationId: runThread(ctx), runId: ctx.runId, purpose: "draft", allowed: [ownerTarget], payload: { target, content, delivery, ...(situation && { situationChat: chat }) } });
-    return `已作为草稿发给本人确认（还没有发出）。${skippedNote}`;
+    return `已作为草稿发给${member ? userName(ctx.app, member) : "本人"}确认（还没有发出）。${skippedNote}`;
   }
   const sent = await send.deliverLark({ ...target, runId: ctx.runId ?? null, conversationId: runThread(ctx) }, content, delivery);
   if (situation) recordSituationMark(ctx.app, situation, "first-response", { messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt), by: "bot" }, ctx.runId);
@@ -6430,6 +6433,23 @@ def({
     if (n.replaces && !a.replaces) return `这件事已经有一张本人还没处理的卡片，已把它更新成这次的内容（新 id ${n.id}），不另发。`;
     if (n.need === "result") return `已记下（id ${n.id}）：${n.urgency === "later" ? "和别的结果一起在固定时点发给本人" : n.urgency === "silent" ? "不单独推送，本人在网页的通知列表里能看到" : "已发给本人"}。`;
     return a.replaces ? `已更新通知 ${a.replaces}（新 id ${n.id}）` : `已通知（id ${n.id}；之后状态变了可传 replaces=${n.id} 更新这张卡片）`;
+  },
+});
+
+def({
+  name: "uidesign_brief",
+  description: "设计助理交简报：把群里一个界面问题问清楚、对照规范后交一次（docs/v2/ui-design.md 第 5 节）。covered=yes 规范覆盖，设计同学收到带“不对，我来看”的知会，你可以按 answer 在群里答；choice 给两到四种做法，设计同学在卡片上选；no 只整理背景，设计同学回复要定的那一点。设计同学是这次运行为谁做的那个人（为成员做的规则里是那位成员），他的选择或回复会回到这个会话，你再回群里。同一件事改了再交，传同样的 title，旧的那张卡片会收回。",
+  write: true,
+  schema: briefArgs,
+  handler: async (ctx, a) => {
+    if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只在 Agent 的运行里交简报");
+    if (a.item_id) {
+      const item = requireItem(ctx.app, a.item_id, ctx.userId ?? OWNER, "read");
+      space(ctx, item.spaceId);
+    }
+    // The designer: the member a rule's run works for after act_as (runAsFor member), else the run's own person.
+    const requester = ctx.userId ?? OWNER;
+    return submitBrief({ app: ctx.app, runId: ctx.runId, requester, designer: actingFor(ctx) ?? requester, spaceId: space(ctx) }, a);
   },
 });
 
@@ -9685,6 +9705,9 @@ const ruleLarkMember = (ctx: ToolContext) => actingMember(ctx);
 function larkToolIdentity(name: string, args: Record<string, unknown>) {
   if ((name === "lark_doc_fetch" || name === "lark_doc_update") && args.identity === "bot") return "bot";
   if (name === "import_url" && !isLarkImportUrl(String(args.url))) return undefined;
+  // Only binding a chat checks the owner's membership with the owner's login; the round's state, title and
+  // summary are not Feishu at all, and a 持续跟进 working for a member (knobs.forMember) still writes them.
+  if (name === "update_situation" && !args.chat) return undefined;
   return LARK_TOOL_IDENTITIES[name];
 }
 
@@ -9991,7 +10014,9 @@ function runWithLarkIdentity(ctx: ToolContext, tool: Tool, args: Record<string, 
   const userId = ctx.larkUserId ?? (citationRead ? ruleLarkMember(ctx) : null) ?? owner;
   const invoke = () => withBot(ctx.larkBot, () => tool.handler(ctx, args));
   if (userId !== owner) {
-    const ruleId = runId && (getRun(app, runId).input.rule as { id?: string } | undefined)?.id;
+    // A rule's agent action names its rule; a 持续跟进 working for a member (knobs.forMember) is its own rule.
+    const situation = runId ? situationOfRun(app, runId, owner) : null;
+    const ruleId = runId && ((getRun(app, runId).input.rule as { id?: string } | undefined)?.id ?? (situation ? `situation:${situation.contextId}` : undefined));
     if (!ruleId || !runId) throw new HttpError(403, "找不到这次换身份的规则");
     const actor = { userId, ruleId, runId };
     if (citationRead) return asRuleLarkUser(app, actor, invoke, { citationPositionsOnly: true });

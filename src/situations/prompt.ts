@@ -7,6 +7,8 @@ import { playbookOf } from "../channels/listen-cases.ts";
 import { truncate } from "../core/util.ts";
 import { watchOf } from "./watch.ts";
 import { situationCases, type SituationInstance } from "./instances.ts";
+import { situationMember } from "./settings.ts";
+import { userName } from "../core/users.ts";
 
 function replyNote(chatId: string | null, reply: "none" | "draft" | "auto" | "shadow") {
   if (reply === "shadow") return "这一次是影子档：照常调查，用 lark_send 交想回的内容和引用；宿主只记影子，不发群。";
@@ -20,7 +22,7 @@ export function situationPrompt(app: App, i: SituationInstance, material: string
   const c = getContext(app, i.contextId);
   const watching = watchOf(i.watch);
   const start = `# 持续跟进：${i.title}\n\n事项 ${i.itemId}；开始 ${i.startedAt}；窗口到 ${i.windowUntil}；现状：${i.current}${watching.length ? `；在盯：${watching.join("、")}` : ""}`;
-  const note = c?.note ? `本人的说明：${c.note}` : "";
+  const note = [c?.note ? `本人的说明：${c.note}` : "", c ? forMemberNote(app, c.id, c.knobs.forMember) : ""].filter(Boolean).join("\n\n");
   const mode = c?.knobs.reply ?? "none";
   const reply = withTools ? replyNote(i.chatId, mode) : "";
   const closingSend = mode === "none" ? "" : "说明要求群里发小结时，按上面的回复档先发。";
@@ -36,6 +38,15 @@ export function situationPrompt(app: App, i: SituationInstance, material: string
     reply,
     withTools ? `开始时先查清这一次的范围，把范围和依据记到事项；${watching.length ? "" : "查清后用 update_situation(title=看得懂是哪一次的标题, watch=[服务名、发布单名或单号、项目名…]) 改标题、登记要盯的标识，别的会话里（含机器人发的卡片）出现这些标识的新消息会送进来；"}窗口内按说明盯着，自己用 wake 排窗口内下一次复查。用 update_situation 留现状，到结束时写小结。${closingSend}已经发过或没有新情况要说就 stay_quiet。` : "按说明判断这一次的范围、进展和下一步。",
   ].filter(Boolean).join("\n\n");
+}
+
+/** Whom this 持续跟进 works for (knobs.forMember), and what that changes for the round. */
+function forMemberNote(app: App, contextId: string, member: string | undefined) {
+  if (!member) return "";
+  const name = userName(app, member);
+  return situationMember(app, contextId)
+    ? `这条持续跟进为${name}做：群里回复的草稿确认、notify 和交给设计同学的卡片都发给${name}，不发给本人；你能读写的空间也按${name}的权限算。`
+    : `这条持续跟进设了为${name}做，但${name}还没同意：这一次仍为本人做，草稿确认、通知和卡片发给本人。`;
 }
 
 /** Read at the start of the handler turn, after the preceding look has left this lane. */
