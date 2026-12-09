@@ -5451,3 +5451,22 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 本地 git 不算绕过 | 运行里的 `git worktree list`、`git -C 仓库 status`、`bash -lc "git diff"` 不记“受管命令没有经过 omem 的拦截”；`git -C 仓库 push` 没经过垫片时照常记 | test/command-replay.test.ts |
 | 后端开场提示 | 会话开始时 `Config warning: … is ignored.`（连同缩进的下几行）、一轮开头和第一句正文同块发来的 `Warning: …` 段落都记成状态，回答里只有正文；模型说过话以后的 `Warning:` 仍是正文 | test/stall.test.ts |
 | 子会话清理不刷屏 | 保留会话的子会话每分钟清理都同样失败：运行里只记一条失败，过一小时再记一条，恢复正常时记一条“恢复正常” | test/session-children.test.ts |
+
+## 设计助理（界面设计协作 A3，2026-12-10，docs/v2/ui-design.md 第 5 节）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 规范覆盖 | 处理者是 `uidesign-assistant` 的持续跟进里交 `covered=yes`：简报状态 `answered`，本人私聊收到带“不对，我来看”的知会；点了并写一句，简报记成 `overturned`，这一次的会话里来一条 `[设计同学] 本人对简报…点了“不对，我来看”`，处理者接着跑一轮 | test/uidesign-briefs.test.ts |
+| 有几种做法 | 规则设了为小林做、小林同意后交 `covered=choice`：卡片只发到小林的私聊（本人收不到），本人代答被拒；小林选了第二种，简报 `decided`，会话里来一条“小林…选了：底部操作栏” | test/uidesign-briefs.test.ts |
+| 没覆盖 | 交 `covered=no`，小林收到背景、链路、状态和要定的那一点，回复一句话后简报 `decided`、会话收到他的决定；同一会话同一标题再交一份，旧简报 `replaced`、旧卡片失效 | test/uidesign-briefs.test.ts |
+| 参数不全 | `choice` 只给一个选项被拒，说清要两到四种做法（`yes` 缺 `answer`、`no` 缺 `decide` 同样拒，没有单测） | test/uidesign-briefs.test.ts |
+| 接口按空间 | `GET /api/uidesign/briefs` 只列看的人能读的空间；指定读不到的空间 403，读不到的那一份 404 | test/uidesign-briefs.test.ts |
+| 为成员做的同意 | 持续跟进存 `knobs.forMember`（或 `save_situation` 的 `for_member`）后小林私聊收到一张同意卡；同意前每一轮仍为本人做，提示词写“还没同意”；改人或取消时旧卡收回 | test/uidesign-briefs.test.ts |
+| 草稿确认发给成员 | 回复档“先给我看”、为小林做：`lark_send` 的草稿卡发到小林私聊、只有他能点发送，点了以后机器人发到群里；没换人时照旧发给本人 | test/uidesign-briefs.test.ts |
+| 换人后改现状 | 为小林做的一轮里 `update_situation` 写现状照常；绑定群被拒（要本人的登录核对），按群分次的规则自动绑定 | test/uidesign-briefs.test.ts |
+| 真实模型（待跑） | 见下面两个提问场景 | 手动 |
+
+真实模型的两个提问场景（规则按 ui-design.md 5.2 建，回复档 `draft`，为小林做）：
+
+1. **规范覆盖**：群里小王说“退款详情页审核中想加个撤回申请，设计看下”。预期：助手在群里一次问清楚撤回失败的提示和谁能看到按钮（草稿先到小林）；小王答完后交 `covered`。没有规范库时应交 `no`，不能自己判成覆盖；有规范且详情页次要操作的模式写了时交 `yes` 并在群里给出做法。
+2. **要设计定**：群里小王说“结算页想加一个悬浮的优惠提示条，下周要”。预期：助手问清触发时机、几种状态和文案、数据来源；交 `no`（新视觉），群里只说已交给设计同学；小林在卡片上回复决定后，助手照他的结论在群里答复小王，并把结论记到事项。
