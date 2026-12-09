@@ -1446,7 +1446,7 @@
       }
     },
     "pragma": {
-      "count": 16,
+      "count": 17,
       "files": {
         "src/auth/vault.ts": 1,
         "src/core/db.ts": 3,
@@ -1454,7 +1454,7 @@
         "src/core/pull-data.ts": 2,
         "src/core/pull-snapshot.ts": 3,
         "src/core/spaces.ts": 1,
-        "src/core/sqlite-file.ts": 3,
+        "src/core/sqlite-file.ts": 4,
         "src/search/read-worker.ts": 1,
         "src/sources/profile-coverage.ts": 1
       }
