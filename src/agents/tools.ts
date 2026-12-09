@@ -76,6 +76,7 @@ import type { ResolvedInvite } from "../channels/lark-invite.ts";
 import { studyPushSchema, proposalSchema, trialReportSchema, ledgerSchema, recordFindingSchema, followTrialSchema,closeDirectionSchema, reviseStudyFindingSchema, queueStudyFixesSchema } from "../studies/schema.ts";
 import { attachText, deleteArtifacts, evidenceTextSchema } from "./artifacts.ts";
 import { memberToolAccess, trimTools } from "../auth/tools.ts";
+import { fixRunTool } from "../uidesign/fix-runs.ts";
 import { webRead, webReady, webSearch } from "../web/service.ts";
 import { featuresOff } from "../auth/connections.ts";
 import { featuresOf, larkDomainFeature } from "../auth/features.ts";
@@ -6527,8 +6528,8 @@ def({
     status: z.enum(["open", "doing", "done", "dropped"]).optional().describe("只列这种状态：open 待改、doing 这一批在改、done 改好了、dropped 关掉了"),
     update: z.array(z.object({
       comment: z.number().int().min(1).describe("批注的编号"),
-      status: z.enum(["done", "ask"]),
-      note: z.string().trim().min(1).max(1000).describe("done：一句怎么改的；ask：问提的人的话，或不改的理由"),
+      status: z.enum(["done", "ask", "cannot"]),
+      note: z.string().trim().min(1).max(1000).describe("done：一句怎么改的；ask：问提的人的话，或不改的理由；cannot：样式补丁写不回的原因（找不到落点、要动结构），宿主把它退成普通批注"),
     })).min(1).max(100).optional().describe("只给原型处理者：逐条交代这一批批注"),
   }),
   handler: async (ctx, a) => {
@@ -6570,6 +6571,26 @@ def({
     const { promoteProto } = await import("../uidesign/promote.ts");
     const { proto, runId } = await promoteProto(ctx.app, { userId: user, id: a.proto, branch: a.branch, note: a.note, parentRunId: ctx.runId });
     return `已交办原型「${proto.title}」第 ${proto.promote!.version} 版的转正，运行 ${runId}${proto.promote!.checkCommand ? `，检查命令：${proto.promote!.checkCommand}` : ""}。评审通过后原型进“前端迁移完成”；后两档由人确认。进度用 read_run 或 uidesign_proto_status(proto="${proto.id}")。`;
+  },
+});
+def({
+  name: "uidesign_fix",
+  description: "在一个已有的开发分支上发起“只改样式”的交办（走查后的修复）：只改样式和组件的外观属性、不改逻辑；不做编码前检查、不写方案，评审用最轻的一档、整批只过一次。改动限定在仓库空间设置 uidesign.fixPaths 列的路径里，越界的那一轮宿主整轮回退、让编码 Agent 重做，连续两次就停下。结果放在从 branch 分出的新分支 fix/… 上，不进 branch，也不进主干；做完告诉发起的人分支名和改了什么，带了 findings 的重查一遍、过了的标“已改”。本人，和在这个仓库有“只改样式的交办”权限（uidesign.fix）的成员能用；成员发起的在沙箱里跑。",
+  write: true,
+  schema: z.object({
+    repo_space: z.string().min(1).max(100).describe("代码仓库空间 id（要配了 uidesign.fixPaths）"),
+    branch: z.string().trim().min(1).max(200).describe("要修的开发分支（本地或 origin 上的）；结果放在从它分出的 fix/… 分支上"),
+    request: z.string().trim().max(6000).optional().describe("要改什么：哪个页面、哪个元素、改成什么样，越具体越好"),
+    findings: z.array(z.string().min(1).max(80)).max(200).optional().describe("检查里的问题 id（uidesign_findings 列出的 ufd…）：宿主把文件、行、现在的值、期望和建议展开进任务书"),
+    item_id: z.string().max(80).optional().describe("这次修改所属的事项"),
+  }),
+  handler: async (ctx, a) => {
+    if (ctx.peer) throw new HttpError(400, "设备的外部 Agent 不能发起只改样式的交办");
+    const user = ctx.userId ?? OWNER;
+    const repo = space(ctx, a.repo_space);
+    const { startFix } = await import("../uidesign/fix.ts");
+    const r = await startFix(ctx.app, { userId: user, repoSpace: repo, branch: a.branch, request: a.request, findings: a.findings, itemId: a.item_id, parentRunId: ctx.runId });
+    return `已交办只改样式的修改，运行 ${r.runId}。工作分支 ${r.branch}（从 ${a.branch} 分出，不会动 ${a.branch} 和主干）。做完会通知发起的人分支名和改了什么${a.findings?.length ? `，并重查这 ${a.findings.length} 条问题` : ""}；进度用 read_run 查看。`;
   },
 });
 
@@ -10028,7 +10049,10 @@ export function dropUnavailable(app: App, userId: string, names: Set<string>) {
 
 export function contextToolNames(ctx: ToolContext) {
   const names = new Set(toolList(ctx.tools).map(tool => tool.name));
+  // A member's style-only delegation keeps the hand-in tools of coding and review (uidesign/fix-runs.ts).
+  const fixKept = ctx.userId && ctx.userId !== OWNER ? [...names].filter((t) => fixRunTool(ctx.app, ctx.userId!, ctx.runId, t)) : [];
   trimTools(ctx.app, ctx.userId ?? OWNER, names, ctx);
+  for (const t of fixKept) names.add(t);
   dropUnavailable(ctx.app, ctx.userId ?? OWNER, names);
   if (ctx.role === "guest" || ctx.role === "gatekeeper") for (const name of WEB_TOOL_NAMES) names.delete(name);
   return names;
@@ -10222,7 +10246,9 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   const caller = ctx.userId ?? OWNER;
   const listen = caller !== OWNER ? await import("../channels/listen-member.ts") : null;
   const ownWatch = !!listen && listen.OWN_WATCH_TOOLS.includes(name) && listen.ownWatchRun(ctx.app, caller, ctx.runId);
-  const scope = ownWatch ? { spaces: scopeFor(ctx.app, caller, ctx.spaces) } : memberToolAccess(ctx.app, caller, ctx)(name);
+  // A member's style-only delegation: its coding and review runs hand in as in any delegation (uidesign/fix-runs.ts).
+  const fixRun = caller !== OWNER && fixRunTool(ctx.app, caller, ctx.runId, name);
+  const scope = ownWatch || fixRun ? { spaces: scopeFor(ctx.app, caller, ctx.spaces) } : memberToolAccess(ctx.app, caller, ctx)(name);
   if ("deniedCapability" in scope) return {
     text: `工具 ${name} 不可用：${scope.reason}（${scope.deniedCapability}）。请勿重试。`,
     deniedCapability: scope.deniedCapability, isError: true,

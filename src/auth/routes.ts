@@ -70,6 +70,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/uidesign/pairs/:id": "self",
   "PUT /api/uidesign/pairs": "self",
   "DELETE /api/uidesign/pairs/:id": "self",
+  // The style-only delegation: the owner, or a member with uidesign.fix on that repository (checked in uidesign/fix.ts startFix).
+  "POST /api/uidesign/fix": "self",
   "GET /api/tools/turn/:key": "public",
   "GET /api/tools/turn/:key/:name": "public",
   "POST /api/cloud-tools/challenge/:nonce": "public",

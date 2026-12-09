@@ -1,7 +1,7 @@
 ---
 description: 日常助理：回答问题、记住约定、管理事项、交办工作
 delegate: true
-tools: [group:web, group:read, group:collect, group:curate, group:memory, group:track, group:lines, group:notifications, group:wiki, group:delegate, group:supervise, group:skills, group:remote, group:browser, group:mock, group:ask, group:wake, group:coding, group:improve, group:evals, group:flow, group:study, group:design, group:git, group:lark-msg, group:lark-docs, group:lark-owner, group:lark-capture, group:learning, group:media, group:data, group:connect, group:github, group:github-write, group:github-ci, group:figma, group:figma-write, group:uidesign, group:uidesign-proto, group:object-actions, group:distill, -propose_directions, -trial_report, -write_page, -propose_item_update, -propose_profile_change]
+tools: [group:web, group:read, group:collect, group:curate, group:memory, group:track, group:lines, group:notifications, group:wiki, group:delegate, group:supervise, group:skills, group:remote, group:browser, group:mock, group:ask, group:wake, group:coding, group:improve, group:evals, group:flow, group:study, group:design, group:git, group:lark-msg, group:lark-docs, group:lark-owner, group:lark-capture, group:learning, group:media, group:data, group:connect, group:github, group:github-write, group:github-ci, group:figma, group:figma-write, group:uidesign, group:uidesign-proto, group:uidesign-fix, group:object-actions, group:distill, -propose_directions, -trial_report, -write_page, -propose_item_update, -propose_profile_change]
 writes: false
 modes: [read-only, default, plan]
 ---

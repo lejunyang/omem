@@ -14,6 +14,14 @@ updated: 2026-12-10
 - **转正后自动对照**：原型进到“前端迁移完成”时，宿主起转正交办工作区的预览，逐个场景和确认的版本对照，结果说在原型的会话里（`compare-migrated.ts`，设置 `uidesign.compareOnMigrated`，默认开）；起不来、采不到、没有快照都只说明，不影响转正。
 - **工具分组**：`uidesign`（规范、检查与对照、简报）和新的 `uidesign-proto`（原型的发起、继续、批注、交版本、转正），说明页共用；主助手的工具加上这两组。评审可用 `uidesign_probe`、`uidesign_check`。
 - 测试 `test/uidesign-compare-wire.test.ts`。
+## 2026-12-10：先改后写的样式补丁，只改样式的交办（uidesign C1b）
+
+- **调值面板**：原型预览页的批注浮层里，选中元素后点“调样式”，能改内外边距、间距、字号、字重、行高、文字和背景颜色、圆角、宽高。候选是规范的 token（间距档、字号档、带色块的颜色），也能填任意值，档位外的会标出来。改动马上作用在页面上，可以逐项或全部撤销；同一类元素有好几个时可以选“只改这一个 / 改这一类”。纯函数在 `src/uidesign/tweak-overlay.ts`。
+- **样式补丁**：“存成补丁”记成一条批注（`uidesign_comments.patch`，第 273 版迁移），正文是宿主写的一句话，访客也能存（`src/uidesign/patches.ts`）。这一版没写回的补丁页面上自动套上；旧版本的、写不回的点“再套上看看”才套。
+- **写回源码**：按批注改时补丁结构化地交给原型处理者（选择器、范围、元素文字、源码位置、原值、新值、token）；技能 `uidesign-prototype` 加了“样式补丁怎么写回”；写不回的标 `cannot`，退成普通批注、补丁留着。
+- **只改样式的交办**：工具 `uidesign_fix(repo_space, branch, request?, findings?)`（分组 `uidesign-fix`）和 `POST /api/uidesign/fix`。不做编码前检查、不写方案，评审最轻一档且只过一次；仓库空间设置 `uidesign.fixPaths` 限定能改的文件，越界的一轮整轮回退重做，连续两次停下；结果在新分支 `fix/…` 上；评审通过后重查带来的问题，没再出现的标“已改”（`src/uidesign/fix.ts`）。
+- **成员**：能力 `uidesign.fix`（按仓库，默认关），是“发起交办只限本人”的一个例外；成员发起的在沙箱里跑，他的这次交办里编码和评审能用交结果的工具（`src/uidesign/fix-runs.ts`）。
+- 测试 `test/uidesign-tweak.test.ts`、`test/uidesign-fix.test.ts`。
 
 ## 2026-12-10：原型转成正式代码，独立页面（uidesign C3、B3）
 
