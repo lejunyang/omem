@@ -76,6 +76,52 @@ describe("style sheets", () => {
     ]);
   });
 
+  it("checks rem spacing, font size and line height against px steps", () => {
+    const css = [
+      ".a { padding: 1.5rem; top: -.9rem; gap: 1.1rem; }",
+      ".b { font-size: .875rem; font-size: .99rem; line-height: 1.375rem; line-height: 1.01rem; }",
+      ".c { padding: 3em 5% 13vw 15vh 7ch; font-size: 2em; line-height: 123%; }",
+    ].join("\n");
+    const fs = lint("src/a.css", css);
+    expect(fs.map((f) => [f.actual, f.expected])).toEqual([
+      ["top: -.9rem", "-1rem（-16px）"], ["gap: 1.1rem", "1rem（16px）"],
+      ["font-size: .99rem", "1rem（16px）"], ["line-height: 1.01rem", "1.25rem（20px）"],
+    ]);
+    expect(fs[1].fix).toContain("1rem（16px）");
+  });
+
+  it("checks literal font shorthand parts, including a ratio resolved using the declared size", () => {
+    const scss = [
+      '.a { font: 500 14px/22px "PingFang SC", sans-serif; }',
+      ".b { font: italic bold 12px/1.5 Arial; }",
+      ".c { font: 14px Arial; font: italic 600 1rem / 1.5 Arial; }",
+      ".d { font: 13px/21px Arial; font: .99rem/1.01rem Arial; }",
+      ".e { font: inherit; font: caption; font: menu; font: var(--x); }",
+      ".f { font: 700 13px/21px var(--family); font: 13px $family; font: 13px #{$family}; }",
+      ".g { font: 1em/120% Arial; font: 1em/1.6 Arial; }",
+    ].join("\n");
+    const fs = lint("src/a.scss", scss);
+    expect(brief(fs)).toEqual([
+      "2 font-scale font-weight: bold", "2 font-scale line-height: 1.5",
+      "4 font-scale font-size: 13px", "4 font-scale line-height: 21px",
+      "4 font-scale font-size: .99rem", "4 font-scale line-height: 1.01rem",
+    ]);
+    expect(fs[1]).toMatchObject({ expected: "20px", delta: 2 });
+    expect(fs[5].fix).toContain("1.25rem（20px）");
+  });
+
+  it("checks literal fonts in style objects and tagged templates, but skips interpolated fonts", () => {
+    const tsx = [
+      'const cardStyle = { font: \'500 13px/22px "PingFang SC", sans-serif\' };',
+      'const Box = styled.div`',
+      '  font: 700 ${size} 13px Arial;',
+      '  font: ${weight} 13px Arial;',
+      '  font: 13px Arial;',
+      '`;',
+    ].join("\n");
+    expect(brief(lint("src/a.tsx", tsx))).toEqual(["1 font-scale font-size: 13px", "5 font-scale font-size: 13px"]);
+  });
+
   it("component-override: a library class changed outside its overrides; a listed override is not reported by any rule", () => {
     const css = [
       ".acme-btn { height: 30px; }",

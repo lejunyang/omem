@@ -1,9 +1,9 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { join, posix } from "node:path";
 import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
-import { commitLibrary } from "../core/git.ts";
+import { commitLibrary, git, gitAvailable } from "../core/git.ts";
 import { findSpace, listSpaces, type Space } from "../core/spaces.ts";
 import { accessibleSpaces } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
@@ -522,6 +522,36 @@ export function writeSpecFile(app: App, name: string, rel: string, content: stri
   writeFileSync(file, content.endsWith("\n") ? content : `${content}\n`);
   forgetSpecCache();
   const commit = commitLibrary(app.libraryDir, message ?? `${actor}: update ui design spec ${name} ${rel}`, [`${SPEC_DIR}/${name}`]);
+  app.emit({ type: "changed", entity: "uidesign-spec", id: name });
+  return { spec: name, file: rel, commit };
+}
+
+/** Validate the proposed absence before removing the file, so a failed check leaves the library untouched. */
+export function deleteSpecFile(app: App, name: string, rel: string, actor: string) {
+  const file = specPath(app, name, checkSpecFile(rel));
+  if (!statSync(file, { throwIfNoEntry: false })?.isFile()) throw new HttpError(404, `设计规范 ${name} 没有文件 ${rel}`);
+  const overlay: Overlay = new Map([[`${name}/${rel}`, null]]);
+  for (const n of [name, ...dependents(app, name)]) {
+    const spec = readSpec(app, n, overlay);
+    if (!SAMPLE_FILE.test(rel)) continue;
+    const matches = (sample?: string) => sample !== undefined && posix.normalize(sample.trim()) === rel;
+    const refs = [
+      ...spec.patterns.filter((p) => matches(p.sample)).map((p) => `页面模式 ${p.title}（patterns/${p.id}.md）`),
+      ...spec.components.filter((c) => c.kind === "custom" && matches(c.sample)).map((c) => `自有块 ${c.name}（components.yaml）`),
+    ];
+    // A dependent can have its own sample at the same path; only block the deletion if it uses this copy.
+    if (refs.length && specChain(app, n).find((owner) => existsSync(specPath(app, owner, rel))) === name)
+      throw new SpecError(n, rel, "sample", `不能删除 ${name} 的样板，仍被${refs.join("、")}引用`);
+  }
+  unlinkSync(file);
+  forgetSpecCache();
+  const path = `${SPEC_DIR}/${name}`;
+  let commit: string | null = null;
+  // A path-limited commit keeps staged edits to other specs or library files out of this change.
+  if (gitAvailable() && existsSync(join(app.libraryDir, ".git")) && git(app.libraryDir, ["add", "-A", "--", path]).ok) {
+    const result = git(app.libraryDir, ["commit", "-q", "--only", "-m", `${actor}: 删除设计规范 ${name} 的 ${rel}`, "--", path]);
+    if (result.ok) commit = git(app.libraryDir, ["rev-parse", "HEAD"]).stdout.trim() || null;
+  }
   app.emit({ type: "changed", entity: "uidesign-spec", id: name });
   return { spec: name, file: rel, commit };
 }

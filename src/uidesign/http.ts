@@ -5,14 +5,14 @@ import { accessibleSpaces } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { decideSpecProposal, getSpecProposal, listSpecProposals } from "./spec-proposals.ts";
 import {
-  checkSpecFile, checkSpecName, readRawSpec, readSpec, readSpecFile, SpecError, specChain, specExists, specNames, specSpaces,
+  checkSpecFile, checkSpecName, deleteSpecFile, readRawSpec, readSpec, readSpecFile, SpecError, specChain, specExists, specNames, specSpaces,
   tokensFileSchema, visibleSpecs, writeSpecFile, writeSpecTokens,
 } from "./spec.ts";
 
 /**
- * Design specs over HTTP (docs/v2/ui-design.md §4): list, read (own files and merged), write a file
- * or the tokens, and the proposals agents made. Reading goes by the spaces a person can read (a spec
- * a readable space uses, and what it extends); writing and deciding need `uidesign.spec.edit`
+ * Design specs over HTTP (docs/v2/ui-design.md §4): list, read (own files and merged), write or delete
+ * a file, import tokens, and decide proposals. Reading goes by the spaces a person can read (a spec
+ * a readable space uses, and what it extends); changing a file or deciding need `uidesign.spec.edit`
  * (auth/routes.ts) and, for a spec that exists, that it is one the person can see.
  */
 export function registerUiDesignSpecRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
@@ -65,6 +65,12 @@ export function registerUiDesignSpecRoutes(server: FastifyInstance, app: App, wh
     const rel = checkSpecFile((req.params as { "*": string })["*"]);
     const { content } = parse(z.strictObject({ content: z.string() }), req.body);
     return writeSpecFile(app, name, rel, content, who(req));
+  });
+
+  server.delete("/api/uidesign/specs/:name/files/*", async (req) => {
+    const name = nameOf(req);
+    visible(req, name);
+    return deleteSpecFile(app, name, (req.params as { "*": string })["*"], who(req));
   });
 
   // What figma_tokens reads out of a Figma file, as a whole tokens.json.

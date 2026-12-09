@@ -8956,10 +8956,15 @@ def({
     const committed = await t.commitTask(ctx.app, actor, rootId, seq, worktrees ?? worktreesOf(ctx.app, rootId), identity);
     // The round's own commits are on the work branch already (a helper's are picked there at the round's end).
     if (!helper) t.attributeCommits(ctx.app, rootId, worktreesOf(ctx.app, rootId), seq);
+    // Interface files changed in a space with a design spec: the lines the task changed are checked
+    // first; open errors keep it from counting as done (uidesign/finish-lint.ts, setting uidesign.lintOnFinish).
+    const ui = await (await import("../uidesign/finish-lint.ts")).lintFinishedTask(ctx.app, { rootId, runId: actor, seq, worktrees: worktrees ?? worktreesOf(ctx.app, rootId), userId: ctx.userId });
+    if (ui.hold) throw new HttpError(409, ui.text);
     // Screenshots and reports it left in OMEM_ARTIFACTS while doing it are this task's.
     const art = await import("./artifacts.ts");
     const taken = await art.collectInbox(ctx.app, actor, { task: seq, source: "agent", by: "coder", keep: true });
     t.updateTask(ctx.app, rootId, seq, { state: task.verifier ? "verify" : "done" }, { by: "coder", kind: "coder", text: `${a.summary}${a.validation ? `\n验证：${a.validation}` : ""}` });
+    if (ui.note) t.updateTask(ctx.app, rootId, seq, {}, { by: "host", kind: "host", text: ui.note });
     // The round's own tasks are verified as they are finished, while it codes on (code-overlap.ts).
     const started = !helper && task.verifier ? (await import("./code-overlap.ts")).taskFinished(ctx.app, actor, seq) : false;
     const left = t.listTasks(ctx.app, rootId).filter((x) => x.coderRun === actor && x.state === "coding");
@@ -8975,7 +8980,7 @@ def({
       t.updateTask(ctx.app, rootId, seq, {}, { by: "coder", kind: "coder", text: [a.deviation?.trim() ? `偏差：${a.deviation.trim()}` : "", a.simpler?.trim() ? `更简单的做法：${a.simpler.trim()}` : ""].filter(Boolean).join("\n") });
     }
     const delivery = !helper ? (await import("./code-delivery.ts")).partialDeliveryHint(ctx.app, getRun(ctx.app, actor), rootId) : "";
-    return `已记下 ${t.taskLabel(seq)}${after}${committed.length ? "，工作区里没提交的改动已作为这一项提交" : ""}${taken.made.length || taken.skipped.length ? `；${art.takenText(taken)}` : ""}${task.verifier ? `，交给 ${task.verifier} 验证${started ? "（已经开始，你接着做别的项；没改好会在这一轮告诉你）" : ""}` : ""}。${left.length ? `这一轮还有：${left.map((x) => t.taskLabel(x.seq)).join("、")}` : "这一轮的项都做完了，写最后的说明。"}${delivery}`;
+    return `已记下 ${t.taskLabel(seq)}${after}${ui.reply ? `；${ui.reply}` : ""}${committed.length ? "，工作区里没提交的改动已作为这一项提交" : ""}${taken.made.length || taken.skipped.length ? `；${art.takenText(taken)}` : ""}${task.verifier ? `，交给 ${task.verifier} 验证${started ? "（已经开始，你接着做别的项；没改好会在这一轮告诉你）" : ""}` : ""}。${left.length ? `这一轮还有：${left.map((x) => t.taskLabel(x.seq)).join("、")}` : "这一轮的项都做完了，写最后的说明。"}${delivery}`;
   },
 });
 
@@ -9028,6 +9033,7 @@ def({
     paths: z.array(z.string().min(1).max(1000)).max(50).optional().describe("只查这些文件或目录（工作区里的相对路径）；不给时查全部改动的文件"),
     base: z.string().max(200).optional().describe("和哪个提交、分支比，取改动的行；不给时用这次交办的基线"),
     all: z.boolean().optional().describe("true：paths 里的文件整份查，不只改动的行"),
+    save: z.boolean().optional().describe("true：把结果存成一次检查（uidesign_findings 能读、改状态）；同一次交办再查时，忽略过的问题仍是忽略"),
   }),
   handler: async (ctx, a) => {
     if (!ctx.runId) throw new HttpError(400, "uidesign_lint 只能在运行里用");
@@ -9051,7 +9057,106 @@ def({
       return { dir, space: w.space, base };
     });
     const { lintWorkspaces } = await import("../uidesign/lint.ts");
-    return (await lintWorkspaces(ctx.app, roots, a)).text;
+    const { save, ...args } = a;
+    const out = await lintWorkspaces(ctx.app, roots, args);
+    if (!save || ctx.shadow) return out.text;
+    // Kept as checks: one per workspace checked, by the delegation (or this run) and the workspace.
+    const checks = await import("../uidesign/checks.ts");
+    const { specNameFor } = await import("../uidesign/spec.ts");
+    const kept: string[] = [];
+    for (const r of out.roots) {
+      if (!r.result) continue;
+      const target = `${workId ? `work:${workId}` : `run:${ctx.runId}`}${out.roots.length > 1 ? `@${r.space}` : ""}`;
+      const findings = checks.carryStatus(ctx.app, target, "source", r.result.findings);
+      const open = findings.filter((f) => f.status === "open");
+      const c = checks.recordCheck(ctx.app, {
+        spaceId: r.space, runId: ctx.runId, workId, kind: "source", target, spec: specNameFor(ctx.app, r.space)?.name ?? null, by: ctx.userId ?? OWNER, findings,
+        outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean", summary: { files: r.result.files },
+      });
+      kept.push(`${c.id}${out.roots.length > 1 ? `（${r.space}）` : ""}${c.summary.ignored ? `，其中 ${c.summary.ignored} 条以前忽略过` : ""}`);
+    }
+    return kept.length ? `${out.text}\n\n已存成检查 ${kept.join("、")}。` : out.text;
+  },
+});
+
+// Checks kept as records (docs/v2/ui-design.md §8.5, uidesign/checks.ts): a page check of a probe, and the findings people work through.
+def({
+  name: "uidesign_check",
+  description: "对一个已经采好的页面快照（probe：uidesign_probe 或扩展给的句柄）按空间的界面设计规范跑页面检查，存成一次检查，返回紧凑的问题清单和检查 id（之后用 uidesign_findings 读、改状态）。同一个页面和场景再查时，忽略过的问题仍是忽略。target / baseline 是对照检查（对着 Figma 节点或确认过的原型版本）用的，还没有做。",
+  write: true,
+  schema: z.strictObject({
+    probe: z.string().max(80).optional().describe("页面快照的句柄"),
+    target: z.string().max(2000).optional().describe("对照检查的对象（页面地址或原型版本）；对照检查还没有做"),
+    baseline: z.string().max(2000).optional().describe("对照检查的基准（Figma 节点或确认的原型版本）；对照检查还没有做"),
+  }),
+  handler: async (ctx, a) => {
+    const later = a.target || a.baseline ? "对照检查（target / baseline）还没有做，这次只跑页面检查。" : "";
+    if (!a.probe) throw new HttpError(400, a.target || a.baseline ? "对照检查（target / baseline）还没有做：先用 probe 给一个页面快照，跑页面检查" : "给 probe：页面快照的句柄");
+    const { probeInfo, readProbe } = await import("../uidesign/probe-store.ts");
+    const info = probeInfo(ctx.app, a.probe);
+    const probe = info && readProbe(ctx.app, a.probe);
+    if (!info || !probe) throw new HttpError(404, `没有页面快照 ${a.probe}`);
+    const id = space(ctx, info.space);
+    const checks = await import("../uidesign/checks.ts");
+    const { loadSpec, specNameFor, SpecError } = await import("../uidesign/spec.ts");
+    const target = probe.scene ? `${probe.url}#scene=${probe.scene}` : probe.url;
+    const workId = ctx.runId ? await (await import("./artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
+    const base = { spaceId: id, runId: ctx.runId, workId, kind: "page" as const, target, scene: probe.scene ?? null, probeId: a.probe, spec: specNameFor(ctx.app, id)?.name ?? null, by: ctx.userId ?? OWNER };
+    let spec: import("../uidesign/types.ts").Spec | null;
+    try {
+      spec = loadSpec(ctx.app, id);
+    } catch (e) {
+      if (!(e instanceof SpecError)) throw e;
+      const c = checks.recordCheck(ctx.app, { ...base, outcome: "unchecked", findings: [], summary: { note: `设计规范读不了：${e.message}` } });
+      return `${later}设计规范读不了，没有检查（记为检查 ${c.id}）：${e.message}`;
+    }
+    if (!spec) return `${later}空间 ${id} 还没有设计规范，没有检查。`;
+    const { checkProbe } = await import("../uidesign/check/page-rules.ts");
+    const r = checkProbe(probe, spec);
+    const findings = checks.carryStatus(ctx.app, target, "page", r.findings);
+    const open = findings.filter((f) => f.status === "open");
+    const more = Object.values(r.more).reduce((n, x) => n + x, 0);
+    const c = checks.recordCheck(ctx.app, {
+      ...base, findings, outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean",
+      summary: { nodes: r.nodes, ...(more ? { note: `另有 ${more} 处同类问题没有逐条列出` } : {}) },
+    });
+    return `${later}${checks.checkText(c, checks.checkFindings(ctx.app, c.id, "open"))}`;
+  },
+});
+
+def({
+  name: "uidesign_findings",
+  description: "读界面检查的问题清单，或批量改问题的状态。check 给检查 id 时列出那次的问题（每条带 [id]）；不给时列出这次交办（或空间）最近的检查。update 批量改状态：fixed（改好了）、ignored（不用改，note 写理由）、open（重新打开）；ignored 加 exception=true 会同时向规范提议一条例外（不直接改规范，等有“改设计规范”权限的人接受）。评审时只读，不改状态。",
+  schema: z.strictObject({
+    check: z.string().max(80).optional().describe("检查 id"),
+    space: z.string().max(100).optional().describe("不给 check 时：列哪个空间的检查，默认这次交办的检查或当前空间"),
+    status: z.enum(["open", "fixed", "ignored"]).optional().describe("给 check 时只列这种状态的问题，默认 open"),
+    update: z.array(z.strictObject({
+      id: z.string().min(1).max(80).describe("问题的 id（列表里方括号里的）"),
+      status: z.enum(["open", "fixed", "ignored"]),
+      note: z.string().max(1000).optional().describe("备注；ignored 写为什么不用改"),
+      exception: z.boolean().optional().describe("ignored 时同时提议把它记成规范的例外"),
+    })).min(1).max(200).optional(),
+  }),
+  handler: async (ctx, a) => {
+    const checks = await import("../uidesign/checks.ts");
+    const scope = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
+    if (a.update) {
+      if (ctx.shadow) throw new HttpError(403, "对比运行不改问题状态");
+      // A review check reads and reports (submit_review); what to fix or ignore is the people's call.
+      if (ctx.tools?.has("submit_review")) throw new HttpError(403, "评审只读问题清单，不改状态：要改的写进 submit_review");
+      const res = checks.updateFindings(ctx.app, { userId: ctx.userId ?? OWNER, runId: ctx.runId, conversationId: runThread(ctx) }, scope, a.update);
+      if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "tool-write", { name: "uidesign_findings", args: { update: a.update.map((u) => ({ id: u.id, status: u.status })) }, result: `${res.filter((r) => !r.error).length} 条已改` });
+      return res.map((r) => `- ${r.id}：${r.error ? `没改（${r.error}）` : `${r.status}${r.proposal ? `，已提议例外 ${r.proposal}` : ""}`}`).join("\n");
+    }
+    if (a.check) {
+      const c = checks.readCheck(ctx.app, scope, a.check);
+      return checks.checkText(c, checks.checkFindings(ctx.app, c.id, a.status ?? "open"));
+    }
+    const workId = !a.space && ctx.runId ? await (await import("./artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
+    const list = workId ? checks.listChecks(ctx.app, scope, { work: workId, limit: 20 }) : checks.listChecks(ctx.app, scope, { space: space(ctx, a.space), limit: 20 });
+    if (!list.length) return workId ? "这次交办还没有界面检查。" : "这个空间还没有界面检查。";
+    return list.map((c) => `- ${c.id} ${c.createdAt.slice(0, 16)} ${c.kind === "source" ? "源码" : c.kind === "page" ? "页面" : "对照"} ${truncate(c.target, 100)}${c.taskSeq ? `（T${c.taskSeq}）` : ""}：${c.outcome}，错误 ${c.summary.error}，提醒 ${c.summary.warn}${c.summary.ignored ? `，忽略 ${c.summary.ignored}` : ""}`).join("\n");
   },
 });
 

@@ -831,6 +831,21 @@ new AgentSideConnection(
                 writeFileSync(join(process.env.OMEM_ARTIFACTS, `T${seqs[1]}`, "测试报告.txt"), "2 passed");
               }
             }
+            // FAKE_UI_LINT: the first task also styles the refund page with a spacing off the scale; held up at
+            // finish_task (uidesign/finish-lint.ts), it takes the value the check suggests and finishes again.
+            if (process.env.FAKE_UI_LINT && seq === seqs[0] && prompt.includes(PLAN_ASK)) {
+              const css = (margin: number) => {
+                writeFileSync(join(cwd, "refund.css"), `.refund {\n  margin: ${margin}px;\n}\n`);
+                execFileSync("git", ["add", "refund.css"], { cwd });
+                execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", `T${seq} 的样式\n\nOmem-Task: T${seq}`], { cwd });
+              };
+              css(7);
+              const held = await call("finish_task", { task: `T${seq}`, summary: `做完了 T${seq}，跑了测试` });
+              const said = (held.content as { text: string }[]).map((c) => c.text).join("\n");
+              await say(`界面检查：${held.isError ? "被挡" : "通过"}｜${said}`);
+              if (held.isError && said.includes("界面规范检查没过")) css(Number(/margin: 7px → .*?(\d+)px/.exec(said)?.[1] ?? 8));
+              else continue;
+            }
             await call("finish_task", { task: `T${seq}`, summary: `做完了 T${seq}，跑了测试`, ...(seq === 1 && prompt.includes("## 方案（") ? { deviation: "对账脚本也顺手改成调用 refund.ts", simpler: "导出任务也可以改成同一个函数，这次没做" } : {}) });
           }
           // FAKE_OVERLAP: still at work while its checks verify and a second look runs; what comes back
