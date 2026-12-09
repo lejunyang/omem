@@ -13,14 +13,15 @@ const props = defineProps<{ modelValue: string; timezone?: string }>();
 const emit = defineEmits<{ change: [cron: string] }>();
 
 type Mode = "minutes" | "hours" | "daily" | "weekdays" | "weekly" | "custom";
-type State = { mode: Mode; every: number; hour: number; minute: number; days: number[]; raw: string };
+/** `offset`: the minute an every-N-minutes schedule starts at (`3-59/10`), kept when the step changes. */
+type State = { mode: Mode; every: number; offset: number; hour: number; minute: number; days: number[]; raw: string };
 
 const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** Understand the cron forms this editor writes; anything else is "custom". */
 function parse(cron: string): State {
-  const base: State = { mode: "custom", every: 15, hour: 9, minute: 0, days: [1], raw: cron };
+  const base: State = { mode: "custom", every: 15, offset: 0, hour: 9, minute: 0, days: [1], raw: cron };
   const f = cron.trim().split(/\s+/);
   if (f.length !== 5) return base;
   const [mi, h, dom, mon, dow] = f;
@@ -28,6 +29,8 @@ function parse(cron: string): State {
   const num = (s: string) => (/^\d+$/.test(s) ? Number(s) : NaN);
   let m: RegExpExecArray | null;
   if ((m = /^\*\/(\d+)$/.exec(mi)) && h === "*" && dow === "*") return { ...base, mode: "minutes", every: Number(m[1]) };
+  // Built-in tasks run every N minutes off the hour (`3-59/10`); an offset as large as the step is not that.
+  if ((m = /^(\d+)-59\/(\d+)$/.exec(mi)) && h === "*" && dow === "*" && Number(m[1]) < Number(m[2])) return { ...base, mode: "minutes", every: Number(m[2]), offset: Number(m[1]) };
   if (mi === "*" && h === "*" && dow === "*") return { ...base, mode: "minutes", every: 1 };
   if (!Number.isNaN(num(mi)) && dow === "*") {
     if (h === "*") return { ...base, mode: "hours", every: 1, minute: num(mi) };
@@ -44,7 +47,8 @@ function parse(cron: string): State {
 function build(s: State): string {
   switch (s.mode) {
     case "minutes":
-      return s.every === 1 ? "* * * * *" : `*/${s.every} * * * *`;
+      if (s.every === 1) return "* * * * *";
+      return s.offset % s.every ? `${s.offset % s.every}-59/${s.every} * * * *` : `*/${s.every} * * * *`;
     case "hours":
       return s.every === 1 ? `${s.minute} * * * *` : `${s.minute} */${s.every} * * *`;
     case "daily":

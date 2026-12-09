@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { App } from "../core/app.ts";
 import type { RoleName } from "../core/config.ts";
 import { all, one, run as sql } from "../core/db.ts";
-import { git } from "../core/git.ts";
+import { git, gitAsync } from "../core/git.ts";
 import { HttpError, json, now, truncate } from "../core/util.ts";
 import { checkCommandOf, latestCheck, worktreesOf } from "./code.ts";
 import { addRoundFeedback, takeRoundFeedback, type RoundReview } from "./code-steer.ts";
@@ -141,12 +141,12 @@ export async function checkScope(app: App, run: Run) {
  * under `base` (HEAD of each worktree, or `heads`), so a check reads what it judges while the coder
  * goes on in the work's own worktrees. `release` removes them.
  */
-export function snapshot(worktrees: WorktreeRef[], base: string, heads?: Record<string, string>, reuse = false) {
+export async function snapshot(worktrees: WorktreeRef[], base: string, heads?: Record<string, string>, reuse = false) {
   mkdirSync(base, { recursive: true });
   const made: { from: string; path: string }[] = [];
   const dirs: Record<string, string> = {};
-  const release = () => {
-    for (const m of made.splice(0)) drop(m.from, m.path);
+  const release = async () => {
+    for (const m of made.splice(0)) await drop(m.from, m.path);
   };
   try {
     for (const wt of worktrees) {
@@ -156,7 +156,7 @@ export function snapshot(worktrees: WorktreeRef[], base: string, heads?: Record<
       if (reuse && existsSync(path) && git(path, ["rev-parse", "HEAD"]).stdout.trim() === at) {
         made.push({ from, path }); dirs[wt.space] = path; continue;
       }
-      if (existsSync(path)) drop(from, path);
+      if (existsSync(path)) await drop(from, path);
       // No hooks: what a post-checkout hook does (installing, building) is not what reading needs.
       const r = git(from, ["-c", `core.hooksPath=${join(base, ".no-hooks")}`, "worktree", "add", "--detach", "--force", path, at]);
       if (!r.ok) throw new Error(`没能取出 ${wt.space} 的快照：${truncate(r.stderr.trim(), 300)}`);
@@ -164,7 +164,7 @@ export function snapshot(worktrees: WorktreeRef[], base: string, heads?: Record<
       dirs[wt.space] = path;
     }
   } catch (e) {
-    release();
+    await release();
     throw e;
   }
   return { dirs, cwd: worktrees.length > 1 ? base : dirs[worktrees[0].space], release };
@@ -174,13 +174,13 @@ export function snapshot(worktrees: WorktreeRef[], base: string, heads?: Record<
  * Remove a snapshot, never throwing. The check's agent may still be running there (a kept session's
  * process has it as its working directory, which Windows will not delete): tried again a few times later.
  */
-function drop(from: string, path: string, tries = 0) {
-  git(from, ["worktree", "remove", "--force", path]);
+async function drop(from: string, path: string, tries = 0) {
+  await gitAsync(from, ["worktree", "remove", "--force", path]);
   try {
     rmSync(path, { recursive: true, force: true });
-    git(from, ["worktree", "prune"]);
+    await gitAsync(from, ["worktree", "prune"]);
   } catch {
-    if (tries < 5) setTimeout(() => drop(from, path, tries + 1), 60_000 * (tries + 1)).unref();
+    if (tries < 5) setTimeout(() => { void drop(from, path, tries + 1); }, 60_000 * (tries + 1)).unref();
   }
 }
 
@@ -307,12 +307,12 @@ function verifyNow(app: App, runId: string, r: OpenRound, check: string) {
     r.waiting.delete(check);
     const tasks = listTasks(app, r.rootId).filter((x) => x.coderRun === runId && x.verifier === check && x.state === "verify");
     if (!tasks.length || r.signal.aborted) return;
-    const snap = snapshot(worktreesOf(app, r.rootId), join(app.runsDir, runId, "snap", `v${++r.snaps}`));
+    const snap = await snapshot(worktreesOf(app, r.rootId), join(app.runsDir, runId, "snap", `v${++r.snaps}`));
     try {
       r.event("status", { text: `${checkLabel(new Map(reviewChecks(app).map((c) => [c.name, c])), check)}验证 ${tasks.map((t) => taskLabel(t.seq)).join("、")}（编码 Agent 接着做别的项）` });
       await verifyGroup(app, { run: getRun(app, runId), check, tasks, runId, signal: r.signal, event: r.event, cwd: snap.cwd, snapshot: true });
     } finally {
-      snap.release();
+      await snap.release();
     }
     afterVerify(app, runId, r, tasks);
   }).catch((e) => {
@@ -488,9 +488,9 @@ async function runLook(app: App, rootId: string, look: LookState) {
   const event = (type: string, data: unknown) => addRunEvent(app, child.id, type, data);
   const tell = (text: string) => addRunEvent(app, lastRound(app, rootId).id, "status", { text });
   tell(`${title}，和修改同时进行`);
-  let snap: ReturnType<typeof snapshot> | null = null;
+  let snap: Awaited<ReturnType<typeof snapshot>> | null = null;
   try {
-    snap = snapshot(worktreesOf(app, rootId), join(app.runsDir, child.id, "snap"), look.heads, !!saved);
+    snap = await snapshot(worktreesOf(app, rootId), join(app.runsDir, child.id, "snap"), look.heads, !!saved);
     setRunOutput(app, reviewed.id, { lookReviewHeads: look.heads, reviewPlan: { ...plan, looks: [...new Set([...(plan.looks ?? []), ...names])] } });
     const ctx = await reviewContext(app, reviewed.id, undefined, { since: look.since, to: look.heads, dirs: snap.dirs, cwd: snap.cwd });
     const round = look.round;
@@ -547,7 +547,7 @@ async function runLook(app: App, rootId: string, look: LookState) {
     app.emit({ type: "run", runId: child.id, status: cancelled ? "cancelled" : "failed" });
     tell(`复看没有完成：${truncate((e as Error).message, 300)}`);
   } finally {
-    if (!isStopping()) snap?.release();
+    if (!isStopping()) await snap?.release();
     untrack();
   }
 }

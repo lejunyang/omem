@@ -53,6 +53,10 @@ process.on("message", (message: { id: number; job: ReadJob; op?: string; change?
     try {
       let result: unknown;
       if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => all(db, job.sql, ...job.params));
+      else if (job.op === "scan-lines") {
+        const { scanLines } = await import("./scan-lines.ts");
+        result = await measure(`${job.stage ?? "scan"}.sql`, async () => scanLines(all(db, job.sql, ...job.params) as Parameters<typeof scanLines>[0], job));
+      }
       else if (job.op === "text-query") result = await measure(`${job.stage}.sql`, async () => textIndex().query(job.kind, job.args));
       else if (job.op === "ask-vectors" || job.op === "memory-vectors") {
         const { scanAskVectors, scanMemoryVectors } = await import("./ask-vectors.ts");

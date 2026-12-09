@@ -19,9 +19,9 @@ const TICK_MS = 100;
 const SPAN_MS = 100;
 let stallMs = 500;
 
-type Span = { name: string; ms: number; end: number };
+type Span = { name: string; ms: number; end: number; detail?: string };
 type Mark = { label: string; t: number };
-export type Stall = { at: string; ms: number; spans: { name: string; ms: number }[]; started: string[] };
+export type Stall = { at: string; ms: number; spans: { name: string; ms: number; detail?: string }[]; started: string[] };
 
 const spans: Span[] = [];
 const marks: Mark[] = [];
@@ -54,13 +54,17 @@ export function mark(label: string) {
   push(marks, { label: label.slice(0, 120), t: performance.now() }, 64);
 }
 
-/** A synchronous step finished `ms` after `start` (performance.now()); kept when slow. */
-export function noteSync(name: string, start: number) {
+/**
+ * A synchronous step finished `ms` after `start` (performance.now()); kept when slow. `detail` is
+ * shown with the step in the stall line (e.g. the SQLite WAL size around a slow write) but is not
+ * part of its name, so the same step still adds up under one name in diag and health.
+ */
+export function noteSync(name: string, start: number, detail?: string) {
   const end = performance.now();
   const ms = end - start;
   if (ms < SPAN_MS) return;
   const label = name.replace(/\s+/g, " ").trim().slice(0, 160);
-  push(spans, { name: label, ms: Math.round(ms), end }, 64);
+  push(spans, { name: label, ms: Math.round(ms), end, ...(detail && { detail }) }, 64);
   const s = byName.get(label) ?? { n: 0, totalMs: 0, maxMs: 0, lastAt: "" };
   s.n++;
   s.totalMs += Math.round(ms);
@@ -102,7 +106,7 @@ function tick(expected: number) {
   if (lag > maxLagMs) maxLagMs = lag;
   if (lag >= stallMs) {
     const from = expected - TICK_MS;
-    const during = spans.filter((s) => s.end > from).sort((a, b) => b.ms - a.ms).slice(0, 3).map(({ name, ms }) => ({ name, ms }));
+    const during = spans.filter((s) => s.end > from).sort((a, b) => b.ms - a.ms).slice(0, 3).map(({ name, ms, detail }) => ({ name, ms, ...(detail && { detail }) }));
     const started = [...new Set(marks.filter((m) => m.t > from).map((m) => m.label))].slice(-5);
     const stall: Stall = { at: new Date().toISOString(), ms: Math.round(lag), spans: during, started };
     push(stalls, stall, 30);
@@ -119,7 +123,7 @@ function tick(expected: number) {
       const keep = [...window.sources].sort((a, b) => b[1].ms - a[1].ms).slice(0, 100);
       window.sources = new Map(keep);
     }
-    const who = during.length ? during.map((s) => `${s.name}（${s.ms} ms）`).join("；") : "没有计时的同步步骤";
+    const who = during.length ? during.map((s) => `${s.name}（${s.ms} ms${s.detail ? `，${s.detail}` : ""}）`).join("；") : "没有计时的同步步骤";
     console.warn(`[omem] 事件循环卡了 ${stall.ms} ms：${who}${started.length ? `；期间开始的：${started.join("、")}` : ""}`);
   }
   schedule();

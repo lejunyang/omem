@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { dirname } from "node:path";
 import { backfillPulledRepositories, PULLED_REPOSITORIES_MIGRATION } from "./pull-repos.ts";
 import { SITUATIONS_MIGRATION, SITUATION_CHAT_MIGRATION, SITUATION_RULE_NAME_MIGRATION, SITUATION_SPEAKER_MIGRATION, SITUATION_WATCH_MIGRATION } from "../situations/schema.ts";
@@ -3269,6 +3270,8 @@ export const migrations: readonly string[] = [
   `alter table session_cleanup add column command text;
    update session_cleanup set attempts = 0, failed_at = null, failure_reason = null
      where transport = 'acp' and failure_reason like '创建时使用的后端配置已变更或移除%';`,
+  // Reader synchronization scans only live documents, ordered or looked up by their Feishu token.
+  `create index if not exists sources_doc_token on sources(json_extract(meta, '$.documentId')) where kind = 'doc' and deleted_at is null;`,
 ];
 
 /**
@@ -3317,17 +3320,61 @@ export function dbBackend(db: Db): DbBackend { return executionDrivers.has(db) ?
 export function requireSqlite(db: Db, what: string) { if (executionDrivers.has(db)) throw new SqliteOnlyError(what); }
 const sqliteOnly = requireSqlite;
 
-/** Open a SQLite file without application migrations or connection pragmas. */
-export function openSqliteFile(path: string, options: { readOnly?: boolean } = {}): Db {
+/** Open a SQLite file without application migrations or connection pragmas. `timeout`: busy timeout in ms. */
+export function openSqliteFile(path: string, options: { readOnly?: boolean; timeout?: number } = {}): Db {
   const start = performance.now();
   try { return new DatabaseSync(path, options); }
   finally { noteSync("sqlite open file", start); }
 }
 
+/**
+ * The file each application connection opened (openDb), for the WAL size beside it. Only SQLite
+ * connections are here; the PostgreSQL facade never is.
+ */
+const sqliteFiles = new WeakMap<Db, string>();
+/** The application database file behind `db`; null for PostgreSQL, `:memory:` and other connections. */
+export function sqliteFilePath(db: Db): string | null {
+  const path = sqliteFiles.get(db);
+  return path && path !== ":memory:" ? path : null;
+}
+/** Size of the `-wal` file beside the database (0 when there is none). */
+export function walFileBytes(path: string): number {
+  try { return statSync(`${path}-wal`).size; } catch { return 0; }
+}
+/** The WAL size last seen for a connection (by a slow write below, or by core/wal-checkpoint.ts every few seconds). */
+const walSeen = new WeakMap<Db, { bytes: number; at: number }>();
+export function noteWalBytes(db: Db, bytes: number, at = Date.now()) { walSeen.set(db, { bytes, at }); }
+/** A write or commit this slow gets the WAL size in its stall line: a checkpoint inside a commit shows as a full WAL. */
+const WAL_NOTE_MS = 200;
+const walMb = (bytes: number) => (bytes / 2 ** 20).toFixed(1);
+/**
+ * Only after a slow write: one stat of the WAL now, against the size last seen (no stat on the fast
+ * path, so "before" is the latest observation, a few seconds old at most while the checkpointer runs).
+ */
+function walDetail(db: Db, start: number): string | undefined {
+  if (performance.now() - start < WAL_NOTE_MS) return undefined;
+  const path = sqliteFilePath(db);
+  if (!path) return undefined;
+  const now = Date.now();
+  const after = walFileBytes(path);
+  const before = walSeen.get(db);
+  walSeen.set(db, { bytes: after, at: now });
+  return before
+    ? `WAL ${walMb(before.bytes)} MB（${Math.max(0, Math.round((now - before.at) / 1000))} 秒前）→ ${walMb(after)} MB`
+    : `WAL ${walMb(after)} MB`;
+}
+
 /** `through` stops after that many migrations: only the PostgreSQL script generator (scripts/sql-pg-migration.ts) uses it. */
 export function openDb(path: string, options: { through?: number } = {}): Db {
   const db = openSqliteFile(path);
-  db.exec("pragma journal_mode = wal; pragma foreign_keys = on; pragma busy_timeout = 5000;");
+  // synchronous = NORMAL: in WAL mode a commit no longer waits for fsync (the WAL is synced at
+  // checkpoints); a power loss can drop the last commits but cannot corrupt the file.
+  // wal_autocheckpoint: core/wal-checkpoint.ts checkpoints in a worker thread every few seconds; the
+  // automatic checkpoint inside a commit (on this thread) is only the fallback that keeps the WAL
+  // bounded when that worker is not running (about 40 MB of 4 KB pages, instead of SQLite's 1000).
+  // journal_size_limit: a WAL that grew past 64 MB is cut back to it when it starts over.
+  db.exec("pragma journal_mode = wal; pragma foreign_keys = on; pragma busy_timeout = 5000; pragma synchronous = normal; pragma wal_autocheckpoint = 10000; pragma journal_size_limit = 67108864;");
+  sqliteFiles.set(db, path);
   let version = (db.prepare("pragma user_version").get() as { user_version: number }).user_version;
   // Plugin and operation branches used the first file-reference slot for their own schema.
   if (version === migrations.indexOf(FILE_REFS_MIGRATION) + 1 &&
@@ -3378,7 +3425,7 @@ export function tx<T>(db: Db, fn: () => T, options: { mode?: "deferred" | "immed
     const result = fn();
     start = performance.now();
     db.exec("commit");
-    noteSync("sql commit", start);
+    noteSync("sql commit", start, walDetail(db, start));
     return result;
   } catch (error) {
     exec(db, "rollback");
@@ -3433,7 +3480,7 @@ export function stmt(db: Db, sql: string): SqlStatement {
     },
     run(...params) {
       const start = performance.now();
-      try { return write(...params); } finally { noteSync(name, start); }
+      try { return write(...params); } finally { noteSync(name, start, walDetail(db, start)); }
     },
     iterate(...params) {
       const start = performance.now();
@@ -3466,7 +3513,7 @@ export function iterate<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): 
 /** Execute scripts and DDL; parameters belong in run/stmt. */
 export function exec(db: Db, sql: string): void {
   const start = performance.now();
-  try { if (SQL_RECORDING) recordCall(db,"exec","exec",sql,[],()=>db.exec(sql)); else db.exec(sql); } finally { noteSync(sqlName(sql), start); }
+  try { if (SQL_RECORDING) recordCall(db,"exec","exec",sql,[],()=>db.exec(sql)); else db.exec(sql); } finally { noteSync(sqlName(sql), start, walDetail(db, start)); }
 }
 
 /** SQLite file management and catalogue reads, separate from portable SQL. Refused on other backends. */
@@ -3509,5 +3556,5 @@ export function run(db: Db, sql: string, ...params: SqlParams) {
     if (SQL_RECORDING) return recordCall(db, "run", "run", sql, params, () => (db.prepare(sql).run as (...params: SqlParams) => SqlChanges)(...params));
     const statement = db.prepare(sql); return (statement.run as (...params: SqlParams) => SqlChanges)(...params);
   }
-  finally { noteSync(sqlName(sql), start); }
+  finally { noteSync(sqlName(sql), start, walDetail(db, start)); }
 }

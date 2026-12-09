@@ -7,6 +7,7 @@ import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { mediaType, type MediaType } from "./storage-scan.ts";
 import { takeStoredFileAdded } from "./stored-files.ts";
+import { execFileAsync, type ExecError } from "./spawner.ts";
 import { forgetTool, installArgs, installSpec, toolCommand, toolStatus } from "./tools.ts";
 
 /**
@@ -400,8 +401,13 @@ let job: MediaJob | null = null;
 const children = new Set<ChildProcess>();
 let stopping = false;
 
+const quick = new Set<AbortController>();
+
 /** Run a tool and collect its output; `onLine` sees stdout lines as they come (ffmpeg -progress). */
 function runTool(cmd: string[], args: string[], onLine?: (line: string) => void, onSpawn?: (p: ChildProcess) => void): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  // A run nobody watches (ffprobe, an image) is started by the spawner helper, off the service's main
+  // thread; encodes whose progress and memory are watched need their own process handle.
+  if (!onLine && !onSpawn) return runQuick(cmd, args);
   return new Promise((ok) => {
     const p = spawn(cmd[0], [...cmd.slice(1), ...args], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     children.add(p);
@@ -421,6 +427,22 @@ function runTool(cmd: string[], args: string[], onLine?: (line: string) => void,
     p.on("error", (e) => { stderr += e.message; });
     p.on("close", (code) => { children.delete(p); ok({ code, stdout, stderr }); });
   });
+}
+
+async function runQuick(cmd: string[], args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const stop = new AbortController();
+  quick.add(stop);
+  try {
+    const r = await execFileAsync(cmd[0], [...cmd.slice(1), ...args], { windowsHide: true, maxBuffer: 64 * 1024 * 1024, signal: stop.signal, priority: 15 });
+    return { code: 0, stdout: r.stdout, stderr: r.stderr.slice(-4000) };
+  } catch (e) {
+    const err = e as ExecError;
+    const stderr = typeof err.stderr === "string" ? err.stderr : "";
+    // A command that could not start says why in stderr, as the spawn path does.
+    return { code: typeof err.code === "number" ? err.code : null, stdout: typeof err.stdout === "string" ? err.stdout : "", stderr: (typeof err.code === "number" || err.signal ? stderr : stderr + err.message).slice(-4000) };
+  } finally {
+    quick.delete(stop);
+  }
 }
 
 async function probeDuration(path: string): Promise<number | null> {
@@ -581,6 +603,7 @@ export function stopMediaJob() {
   if (!job || job.finishedAt) return false;
   stopping = true;
   for (const p of children) p.kill();
+  for (const c of quick) c.abort();
   return true;
 }
 

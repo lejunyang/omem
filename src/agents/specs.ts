@@ -216,12 +216,51 @@ export function skillUsable(app: App, s: Pick<Skill, "requires">) {
   });
 }
 
+/**
+ * Every run lists the skills (the index, the space's skills, suggestions), and reading and parsing
+ * each SKILL.md on every run kept the main thread busy for seconds at a time. So what was read is
+ * kept, each skill with the stat (inode, size, mtime) of its SKILL.md and of every folder in it, the
+ * folder of skills with its own: a stat that no longer matches means read again. Writers in omem
+ * call forgetSkillCache; a change made outside (an edit in the folder, a git pull) shows at the next
+ * read by its stat. Something read within FRESH_MS of its mtime is not kept, as an edit in the same
+ * clock tick would leave the stat unchanged.
+ */
+type SkillEntry = { skill: Skill; stamps: [string, string][] };
+const skillCache = new Map<string, SkillEntry>();
+const skillDirCache = new Map<string, { stamp: string; names: string[] }>();
+const FRESH_MS = 2000;
+/** The library holds tens of skills; a test process makes many libraries. Past this the cache starts over. */
+const SKILL_CACHE_MAX = 2000;
+
+function stampOf(path: string): string | null {
+  const st = statSync(path, { throwIfNoEntry: false });
+  return st ? `${st.ino}:${st.size}:${st.mtimeMs}` : null;
+}
+const settled = (stamps: [string, string][]) => stamps.every(([, s]) => Date.now() - Number(s.slice(s.lastIndexOf(":") + 1)) >= FRESH_MS);
+
+/** After omem wrote into the skills folder: everything is read again. */
+export function forgetSkillCache() {
+  skillCache.clear();
+  skillDirCache.clear();
+}
+
+/** The folder names under `_skills`, sorted, kept while the folder's stat stays the same. */
+function skillDirNames(dir: string): string[] {
+  const stamp = stampOf(dir);
+  if (!stamp) return [];
+  const hit = skillDirCache.get(dir);
+  if (hit?.stamp === stamp) return hit.names;
+  const names = readdirSync(dir).sort();
+  if (skillDirCache.size >= SKILL_CACHE_MAX) skillDirCache.clear();
+  if (settled([[dir, stamp]])) skillDirCache.set(dir, { stamp, names });
+  return names;
+}
+
 export function listSkills(app: App, opts: { includeDrafts?: boolean; exclude?: ReadonlySet<string> } = {}): Skill[] {
-  const dir = skillsDir(app);
-  if (!existsSync(dir)) return [];
   const out: Skill[] = [];
-  for (const name of readdirSync(dir).sort()) {
-    if (opts.exclude?.has(name) || !existsSync(join(dir, name, "SKILL.md"))) continue;
+  // A folder without SKILL.md (or with a name no skill can have) is not a skill: readSkill throws and it is skipped.
+  for (const name of skillDirNames(skillsDir(app))) {
+    if (opts.exclude?.has(name)) continue;
     try {
       const s = readSkill(app, name);
       if (s.status === "active" || opts.includeDrafts) out.push(s);
@@ -237,17 +276,27 @@ export function findSkill(app: App, name: string) {
 export function readSkill(app: App, name: string): Skill {
   const dir = join(skillsDir(app), checkName(name));
   const file = skillPath(app, name, "SKILL.md");
-  if (!existsSync(file)) throw new HttpError(404, `没有名为 ${name} 的技能`);
+  const copy = (s: Skill): Skill => ({ ...s, requires: [...s.requires], files: [...s.files] });
+  const hit = skillCache.get(file);
+  if (hit && hit.stamps.every(([p, s]) => stampOf(p) === s)) return copy(hit.skill);
+  // Stat before reading: a change in between is read now and seen as a change at the next read.
+  const fileStamp = stampOf(file);
+  if (!fileStamp) throw new HttpError(404, `没有名为 ${name} 的技能`);
+  const stamps: [string, string][] = [[file, fileStamp]];
   const { meta, body } = splitFrontmatter(readFileSync(file, "utf8"));
-  return {
+  const skill: Skill = {
     name,
     description: String(meta.description ?? ""),
     status: meta.status === "draft" ? "draft" : "active",
     requires: Array.isArray(meta.requires) ? meta.requires.map(String) : typeof meta.requires === "string" ? [meta.requires] : [],
     body,
     dir,
-    files: listSkillFiles(app, name).filter((f) => f.type === "file" && f.path !== "SKILL.md").map((f) => f.path),
+    files: walkSkill(app, name, stamps).filter((f) => f.type === "file" && f.path !== "SKILL.md").map((f) => f.path),
   };
+  if (skillCache.size >= SKILL_CACHE_MAX) skillCache.clear();
+  if (settled(stamps)) skillCache.set(file, { skill, stamps });
+  else skillCache.delete(file);
+  return copy(skill);
 }
 
 /** Paths are relative to one skill; never follow links out of the library. */
@@ -267,9 +316,15 @@ function skillPath(app: App, name: string, path: string) {
 export function listSkillFiles(app: App, name: string): { path: string; type: "file" | "directory" }[] {
   const root = skillPath(app, name, "SKILL.md");
   if (!existsSync(root)) throw new HttpError(404, "技能不存在");
+  return walkSkill(app, name);
+}
+
+/** The files and folders of a skill; `stamps` collects each folder's stat, taken before it is listed. */
+function walkSkill(app: App, name: string, stamps?: [string, string][]): { path: string; type: "file" | "directory" }[] {
   const result: { path: string; type: "file" | "directory" }[] = [];
   function walk(rel: string) {
     const dir = join(skillsDir(app), name, rel);
+    if (stamps) stamps.push([dir, stampOf(dir) ?? ""]);
     for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => Number(b.name === "SKILL.md") - Number(a.name === "SKILL.md") || Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))) {
       if (entry.isSymbolicLink() || entry.name === ".git") continue;
       const path = rel ? `${rel}/${entry.name}` : entry.name;
@@ -306,6 +361,7 @@ export function saveSkillFile(app: App, name: string, path: string, raw: string,
   readSkill(app, name);
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, raw);
+  forgetSkillCache();
   commitLibrary(app.libraryDir, `user: edit skill ${name}/${path}`);
   if (path === BROWSER_STEPS_FILE) reconcileSkillBrowserRules(app, name, validateBrowserSteps(raw));
 }
@@ -315,6 +371,7 @@ export function deleteSkillFile(app: App, name: string, path: string) {
   if (path === "SKILL.md") throw new HttpError(400, "SKILL.md 是技能入口，不能单独删除");
   readSkillFile(app, name, path);
   rmSync(file);
+  forgetSkillCache();
   commitLibrary(app.libraryDir, `user: delete skill ${name}/${path}`);
   if (path === BROWSER_STEPS_FILE) reconcileSkillBrowserRules(app, name);
 }
@@ -343,6 +400,7 @@ export function saveSkill(app: App, input: { name: string; description: string; 
     mkdirSync(join(dir, rel, ".."), { recursive: true });
     writeFileSync(join(dir, rel), content);
   }
+  forgetSkillCache();
   commitLibrary(app.libraryDir, input.adopted ? `${actor}: ${ADOPT}${input.adopted} for skill ${input.name}` : `${actor}: ${prev ? "update" : "create"} skill ${input.name}${input.status === "draft" ? " (draft)" : ""}`);
   if (input.files?.[BROWSER_STEPS_FILE] !== undefined) reconcileSkillBrowserRules(app, input.name, validateBrowserSteps(input.files[BROWSER_STEPS_FILE]), input.runId);
   return readSkill(app, input.name);
@@ -363,6 +421,7 @@ export function setSkillStatus(app: App, name: string, status: "active" | "draft
     if (actor === "user") meta.tryout = false;
   }
   writeFileSync(join(skillsDir(app), name, "SKILL.md"), ["---", YAML.stringify(meta).trim(), "---", "", s.body.trim(), ""].join("\n"));
+  forgetSkillCache();
   commitLibrary(app.libraryDir, `${actor}: turn skill ${name} ${status === "draft" ? "off" : "on"}`);
   return readSkill(app, name);
 }
@@ -418,6 +477,7 @@ export function deleteSkill(app: App, name: string, actor: "user" | "agent" = "u
   skillPath(app, name, "SKILL.md");
   if (!existsSync(dir)) throw new HttpError(404, `没有名为 ${name} 的技能`);
   rmSync(dir, { recursive: true, force: true });
+  forgetSkillCache();
   reconcileSkillBrowserRules(app, name);
   // A skill taken over from an agent's folder keeps its entry, switched off: installed there again,
   // it comes back off rather than on (agent-skills.ts).
@@ -537,6 +597,7 @@ export function saveRaw(app: App, kind: "agent" | "skill", name: string, raw: st
   if (!String(meta.description ?? "").trim()) throw new HttpError(400, "技能需要 description");
   mkdirSync(join(skillsDir(app), name), { recursive: true });
   writeFileSync(join(skillsDir(app), name, "SKILL.md"), raw.endsWith("\n") ? raw : raw + "\n");
+  forgetSkillCache();
   commitLibrary(app.libraryDir, `user: edit skill ${name}`);
   return readSkill(app, name);
 }
@@ -587,6 +648,7 @@ export function seedBuiltinSkills(app: App, packageRoot: string) {
     if (mergedFiles.length) merged.push(`${name}（${mergedFiles.join("、")}）`);
     partlyPaths.push(...mergedFiles.map((f) => `_skills/${name}/${f.replace(/\\/g, "/")}`));
   }
+  if (added.length || updated.length || partly.length || merged.length) forgetSkillCache();
   // Only what was written here: an edit lying uncommitted in the library must not pass for omem's.
   if (added.length) commitLibrary(app.libraryDir, `omem: add built-in skills ${added.join(", ")}`, added.map((n) => `_skills/${n}`));
   // Merged files are not omem's text (the message says merge, not update): they stay marked as changed and keep being merged.
@@ -713,6 +775,7 @@ export function resetBuiltinSkill(app: App, packageRoot: string, name: string) {
   const pkg = join(packageRoot, "skills", "library", checkName(name));
   if (!existsSync(join(pkg, "SKILL.md"))) throw new HttpError(404, `${name} 不是内置技能`);
   cpSync(pkg, join(skillsDir(app), name), { recursive: true, force: true });
+  forgetSkillCache();
   commitLibrary(app.libraryDir, `omem: update built-in skills ${name}（本人换成内置新版）`, [`_skills/${name}`]);
   return readSkill(app, name);
 }

@@ -1,5 +1,3 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { resolveCodeRefs } from "./callgraph.ts";
 import { directoryImport } from "./import-process.ts";
 import { ensureGrammars } from "./treesitter.ts";
@@ -11,6 +9,7 @@ import { all, run } from "../core/db.ts";
 import { headCommit, listRepoFiles } from "../core/git.ts";
 import { getSpace, updateSpace } from "../core/spaces.ts";
 import { toolCommand } from "../core/tools.ts";
+import { execFileAsync } from "../core/spawner.ts";
 import { HttpError, newId, sha256 } from "../core/util.ts";
 import { hasStoredFile, markStoredFileAdded } from "../core/stored-files.ts";
 import { OWNER } from "../core/users.ts";
@@ -27,7 +26,8 @@ const MAX_TEXT_BYTES = 1_000_000;
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
 const DOC_EXT = new Set([".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".csv", ".html", ".htm", ".epub"]);
 export const needsDocumentConversion = (file: string) => DOC_EXT.has(extname(file).toLowerCase());
-const exec = promisify(execFile);
+// Converters are started by the spawner helper, not forked from the service.
+const exec = execFileAsync;
 
 function looksBinary(buf: Buffer) {
   const n = Math.min(buf.length, 8000);

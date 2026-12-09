@@ -97,18 +97,18 @@ describe("delegation workspaces from the assistant", () => {
     expect(getSpace(app, "shop").rootPath).toBe(realpathSync(second));
   });
 
-  it("moves the space to another clone once unapplied work is let go, and only to the same repository", () => {
+  it("moves the space to another clone once unapplied work is let go, and only to the same repository", async () => {
     const r = createRun(app, { kind: "code", spaceId: "shop", title: "改标题", input: { task: "改标题", repos: ["shop"] } });
     const work = join(app.runsDir, r.id, "work", "shop");
     git(second, "worktree", "add", "-q", "-b", `omem/${r.id}`, work, "HEAD");
     setRunOutput(app, r.id, { worktrees: [{ space: "shop", path: work, branch: `omem/${r.id}`, base: git(second, "rev-parse", "HEAD").trim() }] });
     sql(app.db, "update runs set status = 'done' where id = ?", r.id);
 
-    const asked = relinkRepoSpace(app, "shop", first);
+    const asked = await relinkRepoSpace(app, "shop", first);
     expect(asked).toEqual({ done: false, pending: [{ run: r.id, title: "改标题" }] });
     expect(getSpace(app, "shop").rootPath).toBe(realpathSync(second));
 
-    const done = relinkRepoSpace(app, "shop", first, { discard: true });
+    const done = await relinkRepoSpace(app, "shop", first, { discard: true });
     expect(done).toMatchObject({ done: true, root: realpathSync(first), discarded: [r.id] });
     expect(getRun(app, r.id).output.discardedAt).toBeTruthy();
     expect(existsSync(work)).toBe(false);
@@ -117,6 +117,6 @@ describe("delegation workspaces from the assistant", () => {
     mkdirSync(other);
     git(other, "init", "-q");
     git(other, "remote", "add", "origin", "https://example.com/team/other.git");
-    expect(() => relinkRepoSpace(app, "shop", other)).toThrow(/不是同一个/);
+    await expect(relinkRepoSpace(app, "shop", other)).rejects.toThrow(/不是同一个/);
   });
 });

@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import { one, run } from "../core/db.ts";
-import { git, isGitRepo } from "../core/git.ts";
+import { gitAsync, isGitRepoAsync } from "../core/git.ts";
 import { listSpaces } from "../core/spaces.ts";
 import { sha256 } from "../core/util.ts";
 import { appendToSource } from "./store.ts";
@@ -17,18 +17,18 @@ function kv(app: App, key: string, value?: string) {
   return value;
 }
 
-export function recordCodeActivity(app: App) {
+export async function recordCodeActivity(app: App) {
   const touched: { spaceId: string; sourceId: string; lines: number }[] = [];
   for (const space of listSpaces(app)) {
-    if (!space.rootPath || !isGitRepo(space.rootPath)) continue;
+    if (!space.rootPath || !await isGitRepoAsync(space.rootPath)) continue;
     const root = space.rootPath;
     const lines: string[] = [];
-    const head = git(root, ["rev-parse", "HEAD"]).stdout.trim();
-    const branch = git(root, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.trim();
+    const head = (await gitAsync(root, ["rev-parse", "HEAD"])).stdout.trim();
+    const branch = (await gitAsync(root, ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
     const lastHead = kv(app, `activity:${space.id}:head`);
     if (head && head !== lastHead) {
-      const range = lastHead && git(root, ["cat-file", "-e", lastHead]).ok ? [`${lastHead}..${head}`] : ["--since=24.hours", head];
-      const log = git(root, ["log", ...range, "--no-merges", "--date=format:%m-%d %H:%M", "--pretty=format:%x1e%h%x1f%an%x1f%ad%x1f%s", "--shortstat"]).stdout;
+      const range = lastHead && (await gitAsync(root, ["cat-file", "-e", lastHead])).ok ? [`${lastHead}..${head}`] : ["--since=24.hours", head];
+      const log = (await gitAsync(root, ["log", ...range, "--no-merges", "--date=format:%m-%d %H:%M", "--pretty=format:%x1e%h%x1f%an%x1f%ad%x1f%s", "--shortstat"])).stdout;
       for (const entry of log.split("\x1e").filter((e) => e.trim())) {
         const [header, ...rest] = entry.split("\n");
         const [hash, author, date, subject] = header.split("\x1f");
@@ -39,11 +39,12 @@ export function recordCodeActivity(app: App) {
     }
     // Uncommitted work: record it when its shape changes.
     // Porcelain lines start with a two-letter status and may begin with a space: only trim the end.
-    const status = git(root, ["status", "--porcelain"]).stdout.trimEnd();
-    const sig = sha256(status + git(root, ["diff", "--shortstat"]).stdout);
+    const status = (await gitAsync(root, ["status", "--porcelain"])).stdout.trimEnd();
+    const shortstat = (await gitAsync(root, ["diff", "--shortstat"])).stdout;
+    const sig = sha256(status + shortstat);
     if (status && sig !== kv(app, `activity:${space.id}:dirty`)) {
       const files = status.split("\n").filter(Boolean).map((l) => l.slice(3).trim());
-      const stat = git(root, ["diff", "--shortstat"]).stdout.trim();
+      const stat = shortstat.trim();
       const at = new Date().toTimeString().slice(0, 5);
       lines.push(`[${at}] 未提交改动 ${files.length} 个文件${stat ? `（${stat}）` : ""}：${files.slice(0, 12).join(", ")}${files.length > 12 ? " …" : ""}`);
     }

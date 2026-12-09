@@ -11,6 +11,7 @@ import { listSources } from "../src/sources/store.ts";
 import { importText, syncDirectorySpace } from "../src/sources/import.ts";
 import { testApp } from "./helpers.ts";
 import { pageContext, writePage } from "../src/wiki/store.ts";
+import { closeReadProcess } from "../src/search/read-process.ts";
 
 const app = testApp();
 const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
@@ -21,7 +22,7 @@ execFileSync("git", ["init", "-q", "-b", "main", repo]);
 writeFileSync(join(repo, "example.ts"), "export const example = 42;\n");
 execFileSync("git", ["-C", repo, "add", "."]);
 execFileSync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "initial"]);
-afterAll(() => app.db.close());
+afterAll(() => { closeReadProcess(app); app.db.close(); });
 
 it("resolves cross-space wiki links and backlinks without false missing-page reports", async () => {
   await callTool(ctx, "create_space", { id: "wiki-repo", name: "代码知识" });
@@ -232,11 +233,11 @@ it("deletes an empty space only, and says what is in the way otherwise", async (
   await callTool(ctx, "create_space", { id: "to-delete", name: "要删的" });
   await callTool(ctx, "create_space", { id: "has-stuff", name: "有内容的" });
   importText(app, "has-stuff", { text: "一条笔记", kind: "note" });
-  expect(spaceContent(app, "to-delete")).toEqual([]);
-  expect(deleteSpace(app, "to-delete")).toEqual({ deleted: "to-delete" });
+  expect(await spaceContent(app, "to-delete")).toEqual([]);
+  expect(await deleteSpace(app, "to-delete")).toEqual({ deleted: "to-delete" });
   expect(listSpaces(app).some((s) => s.id === "to-delete")).toBe(false);
-  expect(() => deleteSpace(app, "has-stuff")).toThrow(/材料/);
-  expect(() => deleteSpace(app, "personal")).toThrow(/个人空间/);
+  await expect(deleteSpace(app, "has-stuff")).rejects.toThrow(/材料/);
+  await expect(deleteSpace(app, "personal")).rejects.toThrow(/个人空间/);
 });
 
 it("switches the branch a repository's own directory has checked out, never over uncommitted changes", async () => {

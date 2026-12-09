@@ -112,6 +112,8 @@ describe("工作项的链路：需求 → 发现 → 方案 → 交付", () => {
     const b = upsertItem(app, undefined, { spaceId: "shop", title: "退款对账", userId: OWNER }, "user");
     const quiet = upsertItem(app, undefined, { spaceId: "shop", title: "什么都没挂的", userId: OWNER }, "user");
     for (const x of [a, b, quiet]) setParent(app, x.id, line.id);
+    // Children made in the same millisecond tie on created_at: give them the order they were made in.
+    [a, b, quiet].forEach((x, i) => run(app.db, "update items set created_at = ? where id = ?", `2026-01-01T00:0${i}:00.000Z`, x.id));
     const w = code(app, a.id, "按已发货行退款");
     addLocalMaterials(app, a.id, [{ kind: "req", ref: page }, { kind: "run", ref: w.id }], OWNER, "user");
     addLocalMaterials(app, b.id, [{ kind: "run", ref: w.id }], OWNER, "user");

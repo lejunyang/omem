@@ -14,5 +14,18 @@ export function sqliteFreeBytes(db: Db): number {
 
 export function sqliteCompact(db: Db): void {
   sqliteExec(db, "vacuum");
-  sqliteExec(db, "pragma wal_checkpoint(truncate)");
+  sqliteCheckpoint(db, "truncate");
+}
+
+/** What `pragma wal_checkpoint` answers: busy 1 when it could not finish, frames in the WAL, frames copied into the database. */
+export type CheckpointResult = { busy: number; log: number; checkpointed: number };
+/**
+ * One WAL checkpoint. Passive copies what it can without waiting for anyone; truncate waits (up to the
+ * connection's busy timeout) for writers and readers, then empties the WAL file.
+ */
+export function sqliteCheckpoint(db: Db, mode: "passive" | "truncate"): CheckpointResult {
+  const row = mode === "truncate"
+    ? sqliteOne<CheckpointResult>(db, "pragma wal_checkpoint(truncate)")
+    : sqliteOne<CheckpointResult>(db, "pragma wal_checkpoint(passive)");
+  return { busy: Number(row?.busy ?? 0), log: Number(row?.log ?? 0), checkpointed: Number(row?.checkpointed ?? 0) };
 }
