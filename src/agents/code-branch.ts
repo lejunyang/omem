@@ -180,6 +180,8 @@ export function temporaryWorkBranch(wt: Pick<WorktreeRef, "branch" | "newBranch"
  */
 const idle = (app: App) => (id: string) => {
   if (one(app.db, "select 1 from study_directions where workspace_run_id=?", id)) return false;
+  // A prototype being made or looked at keeps its workspace and dev server (uidesign/protos.ts).
+  if (one(app.db, "select 1 from uidesign_protos where holder_run_id=? and status in ('drafting','review')", id)) return false;
   let rootId = id;
   try {
     const run = getRun(app, id);
