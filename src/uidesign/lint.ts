@@ -12,7 +12,7 @@ import { gitAsync } from "../core/git.ts";
 import { HttpError } from "../core/util.ts";
 import { lintSources, lintText, type LintFile, type LintResult } from "./check/source-lint.ts";
 import { fileKind } from "./check/scan.ts";
-import { loadSpec } from "./spec.ts";
+import { loadSpec, SpecError } from "./spec.ts";
 import type { Spec } from "./types.ts";
 
 /** A workspace to check: its directory, the space it is a checkout of, the commit its changes start from. */
@@ -135,7 +135,15 @@ export async function lintWorkspaces(app: App, roots: LintRoot[], args: LintArgs
   for (const r of known) {
     const mine = targets?.filter((t) => t.root === r.root);
     if (targets && !mine!.length) continue;
-    const spec = (specOverride ?? loadSpec)(app, r.root.space);
+    let spec: Spec | null;
+    try {
+      spec = (specOverride ?? loadSpec)(app, r.root.space);
+    } catch (e) {
+      // A spec that does not read is said, not passed over as “no spec”: the check would let everything through.
+      if (!(e instanceof SpecError)) throw e;
+      texts.push(`${known.length > 1 ? `${r.root.space}：` : ""}设计规范读不了，没有检查。${e.message}`);
+      continue;
+    }
     if (!spec) {
       texts.push(`${known.length > 1 ? `${r.root.space}：` : ""}这个空间还没有设计规范，没有检查。`);
       continue;

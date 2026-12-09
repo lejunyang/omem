@@ -1,0 +1,11 @@
+{
+  "tag": "div",
+  "sel": ".stat-card",
+  "comp": { "name": "数据卡片", "custom": true },
+  "box": [0, 0, 240, 96],
+  "style": { "bg": "#FFFFFF", "radius": 8, "pad": [16, 16, 16, 16], "shadow": "0 1px 3px rgba(31, 35, 40, 0.12)" },
+  "children": [
+    { "tag": "div", "sel": ".stat-card__title", "text": "待处理", "box": [16, 16, 208, 22], "style": { "fontSize": 14, "color": "#59636E" }, "children": [] },
+    { "tag": "div", "sel": ".stat-card__value", "text": "128", "box": [16, 46, 208, 32], "style": { "fontSize": 24, "fontWeight": 600, "color": "#1F2328" }, "children": [] }
+  ]
+}
