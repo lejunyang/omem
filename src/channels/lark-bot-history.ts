@@ -11,7 +11,7 @@ import { chatSpace } from "./lark-personal.ts";
  * setting (“新成员可查看历史消息”). What it reads goes into the chat's source like any capture, so the
  * lines can be cited (`src:…#L…`) and are found by search afterwards.
  */
-export type HistoryPage = { sourceId: string | null; lines: { line: number | null; text: string }[]; cursor: string | null; note?: string };
+export type HistoryPage = { sourceId: string | null; lines: { line: number | null; text: string; /** Set when the line is in a source put aside as history, not `sourceId`. */ in?: string }[]; cursor: string | null; note?: string };
 
 type ApiMessage = {
   message_id?: string; msg_type?: string; create_time?: string; deleted?: boolean; thread_id?: string; parent_id?: string; root_id?: string; chat_id?: string;
@@ -79,8 +79,16 @@ export async function readChatHistory(app: App, client: any, opts: { chatId: str
   const name = one<{ title: string }>(app.db, "select title from sources where uri = ? and deleted_at is null order by captured_at limit 1", `lark:${opts.chatId}`)?.title ?? opts.chatName ?? opts.chatId;
   const saved = persistChatMessages(app, { chatId: opts.chatId, spaceId, name, messages, owner: app.config.lark.ownerOpenId || undefined });
   const ids = messages.map((m) => m.message_id);
-  const at = new Map(all<{ message_id: string; line: number; source_id: string }>(app.db, `select message_id, line, source_id from lark_message_lines where message_id in (${ids.map(() => "?").join(",")})`, ...ids)
-    .filter((x) => x.source_id === saved.id).map((x) => [x.message_id, x.line]));
-  const text = saved.id ? (one<{ text: string }>(app.db, "select text from sources where id = ?", saved.id)?.text ?? "").split("\n") : [];
-  return { sourceId: saved.id ?? null, lines: ids.map((id) => { const line = at.get(id) ?? null; return { line, text: line ? text[line - 1] ?? "" : "" }; }).filter((x) => x.text), cursor };
+  // A busy chat's older messages may sit in a source put aside as history (lark-chat-roll.ts): each line
+  // is read where it is, and says which source it is in when that is not the live one.
+  const written = new Set([saved.id, ...(saved.written ?? [])].filter(Boolean));
+  const rows = all<{ message_id: string; line: number; source_id: string }>(app.db, `select message_id, line, source_id from lark_message_lines where message_id in (${ids.map(() => "?").join(",")})`, ...ids)
+    .filter((x) => written.has(x.source_id) || x.source_id === saved.id || one(app.db, "select 1 from sources where id = ? and uri >= ? and uri < ?", x.source_id, `lark:${opts.chatId}@`, `lark:${opts.chatId}@\uffff`));
+  const at = new Map(rows.map((x) => [x.message_id, x]));
+  const texts = new Map<string, string[]>();
+  const textOf = (id: string) => texts.get(id) ?? texts.set(id, (one<{ text: string }>(app.db, "select text from sources where id = ?", id)?.text ?? "").split("\n")).get(id)!;
+  return { sourceId: saved.id ?? null, lines: ids.map((id) => {
+    const r = at.get(id);
+    return r ? { line: r.line, text: textOf(r.source_id)[r.line - 1] ?? "", ...(r.source_id !== saved.id ? { in: r.source_id } : {}) } : { line: null, text: "" };
+  }).filter((x) => x.text), cursor };
 }

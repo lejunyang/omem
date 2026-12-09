@@ -83,6 +83,8 @@ async function captureChats(app: App, userId: string, touched: Map<string, Set<s
         const self = spaceId === personalSpaceId(userId) ? me : app.config.lark.ownerOpenId || undefined;
         const r = persistChatMessages(app, { chatId: chat.chat_id, spaceId, name: chat.name || chat.chat_id, messages: fresh, owner: self, userId });
         if (r.id && r.status !== "unchanged") touched.set(spaceId, (touched.get(spaceId) ?? new Set()).add(r.id));
+        // A chat put aside at a new month (lark-chat-roll.ts) got its last lines in this batch too.
+        for (const id of r.written) touched.set(spaceId, (touched.get(spaceId) ?? new Set()).add(id));
         kept += fresh.length;
       }
       saveCursor(app, userId, chat.chat_id, fresh, prev);

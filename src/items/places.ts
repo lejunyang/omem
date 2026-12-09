@@ -10,6 +10,7 @@ import { itemScope } from "./access.ts";
 import { prepareMaterials } from "./materials.ts";
 import { chatFollowChoices, materialChat } from "./chat-follow-state.ts";
 import { getItem, toItem, type Item, type ItemRow } from "./store.ts";
+import { chatOfUri } from "../channels/chat-uri.ts";
 
 /**
  * One piece of work in several places (docs/v2/awareness.md §3): an item is linked to the
@@ -253,7 +254,8 @@ export function itemRuns(app: App, itemId: string, userId: string, shared = fals
   const chatIds = places.flatMap((p) => {
     if (p.kind === "conversation") return [];
     const uri = one<{ uri: string }>(app.db, "select uri from sources where id = ? and kind = 'chat'", p.ref)?.uri;
-    return uri?.startsWith("lark:oc_") ? [uri.slice(5)] : [];
+    const chat = chatOfUri(uri);
+    return chat ? [chat] : [];
   });
   const convs = places.filter((p) => p.kind === "conversation").map((p) => p.ref);
   const rows = all<{ id: string; kind: string; title: string; status: string; started_at: string | null; output: string; via: string }>(app.db,
