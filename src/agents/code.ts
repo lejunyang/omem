@@ -12,7 +12,7 @@ import type { App } from "../core/app.ts";
 import { toolAllowed } from "../auth/tools.ts";
 import { audit } from "../auth/permissions.ts";
 import { all, one, withinTx } from "../core/db.ts";
-import { defaultBaseRef, fetchBranchAsync, git, isGitRepo, resolveRef } from "../core/git.ts";
+import { defaultBaseRef, fetchBranchAsync, git, gitAsync, isGitRepo, resolveRef } from "../core/git.ts";
 import { notify } from "../core/notify.ts";
 import { cancelHostAsks, createAsk, getAsk, lapseAsk, registerAskHandler, ROUND_ASKS, setAskResult } from "./asks.ts";
 import { abortSync, syncInProgress, unmerged } from "./code-sync.ts";
@@ -26,7 +26,7 @@ import type { ReviewEstimate, ReviewMetrics, ReviewPlan } from "./review.ts";
 import { addRunEvent, getRun, ResumeRunAt, runUser, setRunOutput, type Run, type RunContext } from "./runs.ts";
 import { dropWorktreeSpace, indexWorktree, worktreeSpacesOf, type WorktreeRef } from "./worktree-index.ts";
 import { leasedTo, leaseWorkspace, releaseWorkspace, setupCommandFor, setupDone, setupKey, workDirOf } from "./workspaces.ts";
-import { branchWorktree, changeBase, checkedOutAt, confirmBranchRun, isBranchWork, planBranch, releaseBranchRun, settleRound, temporaryWorkBranch, siblingsText, withDiffBase } from "./code-branch.ts";
+import { branchWorktree, changeBase, checkedOutAt, confirmBranchRun, isBranchWork, planBranch, releaseBranchRun, releaseBranchRunAsync, settleRound, temporaryWorkBranch, siblingsText, withDiffBase } from "./code-branch.ts";
 import { replyOf } from "./types.ts";
 import { latestRound, markNotesDelivered, notesText, pendingNotes, roundStage, type RoundReview } from "./code-steer.ts";
 import { codingAttemptOf, priorCodingRun, recoveryBrief, type CodingAI } from "./code-recovery.ts";
@@ -1376,7 +1376,7 @@ export function codeApplyTargets(app: App, runId: string): AppliedTarget[] {
 }
 
 /** Remove the run's worktrees and branches, and the temporary index of what they changed. */
-function removeWorktrees(app: App, runId: string, opts: { applied?: boolean } = {}) {
+function* worktreeRemoval(app: App, runId: string, opts: { applied?: boolean } = {}) {
   const leasedBy = String(getRun(app, runId).input.continueFrom ?? runId);
   for (const wt of worktreesOf(app, runId)) {
     if (wt.commits) continue;
@@ -1384,12 +1384,20 @@ function removeWorktrees(app: App, runId: string, opts: { applied?: boolean } = 
     if (!root || !existsSync(root)) continue;
     // A reusable slot is reset and kept for the next run; the main directory keeps an applied run's changes.
     if (!releaseWorkspace(leasedBy, wt, { keep: opts.applied && wt.inPlace })) {
-      if (existsSync(wt.path)) git(root, ["worktree", "remove", "--force", wt.path]);
-      else git(root, ["worktree", "prune"]);
+      if (existsSync(wt.path)) yield { root, args: ["worktree", "remove", "--force", wt.path] };
+      else yield { root, args: ["worktree", "prune"] };
     }
-    if (wt.branch) git(root, ["branch", "-D", wt.branch]);
+    if (wt.branch) yield { root, args: ["branch", "-D", wt.branch] };
   }
   for (const s of worktreeSpacesOf(app, runId)) void dropWorktreeSpace(app, s.id);
+}
+
+function removeWorktrees(app: App, runId: string, opts: { applied?: boolean } = {}) {
+  for (const { root, args } of worktreeRemoval(app, runId, opts)) git(root, args);
+}
+
+async function removeWorktreesAsync(app: App, runId: string, opts: { applied?: boolean } = {}) {
+  for (const { root, args } of worktreeRemoval(app, runId, opts)) await gitAsync(root, args);
 }
 
 /**
@@ -1452,7 +1460,7 @@ export async function applyCodeRun(app: App, runId: string, opts: { keepWorking?
     // After application starts, retain every destination for recovery, even on failure.
     if (!applying) for (const { target, before } of forwarded.reverse()) git(target.path, ["reset", "-q", "--keep", before]);
     if (!applying) for (const t of created.reverse()) {
-      const removed = git(t.root, ["worktree", "remove", t.path]);
+      const removed = await gitAsync(t.root, ["worktree", "remove", t.path]);
       if (removed.ok && t.newBranch && git(t.root, ["rev-parse", `refs/heads/${t.branch}`]).stdout.trim() === t.createdHead)
         git(t.root, ["branch", "-D", t.branch!]);
     }
@@ -1484,7 +1492,7 @@ export async function applyCodeRun(app: App, runId: string, opts: { keepWorking?
     return { applied: true, spaces: applied, targets: appliedTo };
   }
   for (const id of new Set([firstId, runId])) setRunOutput(app, id, { appliedAt, appliedTo });
-  removeWorktrees(app, runId, { applied: true });
+  await removeWorktreesAsync(app, runId, { applied: true });
   for (const id of workRoundIds(app, firstId)) cancelHostAsks(app, id, ROUND_ASKS);
   // Questions its agents still had open lapse with it (ask-expiry.ts).
   lapseWorkAsks(app, firstId);
@@ -1496,9 +1504,22 @@ export function discardCodeRun(app: App, runId: string) {
   if (getRun(app, String(r.input.continueFrom ?? r.id)).output.appliedAt && isBranchWork(worktreesOf(app, runId))) throw new HttpError(409, "这次交办已经确认过");
   releaseBranchRun(app, runId, { discard: true });
   removeWorktrees(app, runId);
+  finishDiscard(app, runId, r);
+}
+
+function finishDiscard(app: App, runId: string, r: Run) {
   setRunOutput(app, runId, { discardedAt: new Date().toISOString() });
   for (const id of workRoundIds(app, String(r.input.continueFrom ?? r.id))) cancelHostAsks(app, id, [...ROUND_ASKS, "code-sync", "work-deliver", "design-confirm"]);
   lapseWorkAsks(app, runId);
+}
+
+/** Background cleanup waits for Git without blocking other runs. */
+export async function discardCodeRunAsync(app: App, runId: string) {
+  const r = getRun(app, runId);
+  if (getRun(app, String(r.input.continueFrom ?? r.id)).output.appliedAt && isBranchWork(worktreesOf(app, runId))) throw new HttpError(409, "这次交办已经确认过");
+  await releaseBranchRunAsync(app, runId, { discard: true });
+  await removeWorktreesAsync(app, runId);
+  finishDiscard(app, runId, r);
 }
 
 /** Every round of a delegation or branch review, from its first run. */

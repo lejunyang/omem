@@ -47,9 +47,9 @@ export function git(cwd: string, args: string[], input?: string, env?: Record<st
  * ls-remote) or may take seconds on a large repository. Every HTTP request, tool call and timer
  * waited while a synchronous `git fetch` ran (up to its two-minute timeout).
  */
-export function gitAsync(cwd: string, args: string[], opts: { timeoutMs?: number; maxBuffer?: number; env?: Record<string, string> } = {}): Promise<GitResult> {
+export function gitAsync(cwd: string, args: string[], opts: { timeoutMs?: number; maxBuffer?: number; env?: Record<string, string>; input?: string } = {}): Promise<GitResult> {
   return new Promise((resolve) => {
-    execFile("git", args, {
+    const child = execFile("git", args, {
       cwd,
       encoding: "utf8",
       maxBuffer: opts.maxBuffer ?? 256 * 1024 * 1024,
@@ -57,6 +57,10 @@ export function gitAsync(cwd: string, args: string[], opts: { timeoutMs?: number
       env: { ...process.env, ...GIT_ENV, ...opts.env },
       windowsHide: true,
     }, (error, stdout, stderr) => resolve({ ok: !error, stdout: stdout ?? "", stderr: stderr || (error ? String(error) : "") }));
+    if (opts.input !== undefined) {
+      child.stdin?.on("error", () => {}); // A failed command may close stdin before reading it.
+      child.stdin?.end(opts.input);
+    }
   });
 }
 
@@ -68,6 +72,10 @@ export function gitAvailable() {
 
 export function isGitRepo(dir: string) {
   return gitAvailable() && git(dir, ["rev-parse", "--is-inside-work-tree"]).stdout.trim() === "true";
+}
+
+export async function isGitRepoAsync(dir: string) {
+  return (await gitAsync(dir, ["rev-parse", "--is-inside-work-tree"])).stdout.trim() === "true";
 }
 
 /** The knowledge library is its own Git repository so every page change has history. */
@@ -147,12 +155,73 @@ export function headCommit(dir: string) {
 
 /** A branch, tag or commit: the local branch first, then the one on `origin`. */
 export function resolveRef(dir: string, name: string): { ref: string; commit: string } | null {
-  const short = name.replace(/^refs\/heads\//, "");
-  for (const ref of [`refs/heads/${short}`, `refs/remotes/origin/${short.replace(/^origin\//, "")}`, `refs/remotes/${short}`, `refs/tags/${short}`, short]) {
+  for (const ref of refCandidates(name)) {
     const r = git(dir, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
     if (r.ok && r.stdout.trim()) return { ref, commit: r.stdout.trim() };
   }
   return null;
+}
+
+function refCandidates(name: string) {
+  const short = name.replace(/^refs\/heads\//, "");
+  return [`refs/heads/${short}`, `refs/remotes/origin/${short.replace(/^origin\//, "")}`, `refs/remotes/${short}`, `refs/tags/${short}`, short];
+}
+
+/** One process for all commit refs, including the commits behind annotated tags. */
+const unpeeledRefs = new WeakMap<Map<string, string>, Set<string>>();
+export async function repoRefsAsync(dir: string): Promise<Map<string, string> | null> {
+  const r = await gitAsync(dir, ["for-each-ref", "--format=%(refname)%1f%(objecttype)%1f%(objectname)%1f%(*objecttype)%1f%(*objectname)", "refs/heads", "refs/remotes", "refs/tags"]);
+  if (!r.ok) return null;
+  const refs = new Map<string, string>();
+  const unpeeled = new Set<string>();
+  for (const line of r.stdout.split("\n").filter(Boolean)) {
+    const [name, type, object, peeledType, peeled] = line.split("\x1f");
+    if (type === "commit") refs.set(name, object);
+    else if (peeledType === "commit") refs.set(name, peeled);
+    else if (peeledType === "tag") unpeeled.add(name);
+  }
+  unpeeledRefs.set(refs, unpeeled);
+  return refs;
+}
+
+/** Same precedence as resolveRef; hashes and revision expressions still use Git's parser. */
+export async function resolveRefAsync(dir: string, name: string, refs?: Map<string, string> | null): Promise<{ ref: string; commit: string } | null> {
+  if (refs) for (const ref of refCandidates(name)) {
+    // for-each-ref peels one tag layer; Git resolves nested tags on the fallback path.
+    if (unpeeledRefs.get(refs)?.has(ref)) break;
+    const commit = refs.get(ref);
+    if (commit) return { ref, commit };
+  }
+  for (const ref of refCandidates(name)) {
+    const r = await gitAsync(dir, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+    if (r.ok && r.stdout.trim()) return { ref, commit: r.stdout.trim() };
+  }
+  return null;
+}
+
+/** Batch output contains byte counts, so decode each blob only after splitting the buffer. */
+export function gitBlobBatchAsync(dir: string, objects: string[]): Promise<Map<string, Buffer>> {
+  return new Promise((resolve) => {
+    const child = execFile("git", ["cat-file", "--batch"], { cwd: dir, encoding: "buffer", maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...GIT_ENV }, windowsHide: true }, (error, stdout) => {
+      const blobs = new Map<string, Buffer>();
+      if (!error) {
+        let at = 0;
+        for (const object of objects) {
+          const nl = stdout.indexOf(10, at);
+          if (nl < 0) break;
+          const [, type, bytes] = stdout.subarray(at, nl).toString("utf8").split(" ");
+          at = nl + 1;
+          if (!bytes || !/^\d+$/.test(bytes)) continue;
+          const size = Number(bytes);
+          if (type === "blob") blobs.set(object, stdout.subarray(at, at + size));
+          at += size + 1;
+        }
+      }
+      resolve(blobs);
+    });
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(objects.join("\n") + "\n");
+  });
 }
 
 /**
@@ -228,6 +297,13 @@ export function defaultBaseRef(dir: string): string | null {
   const head = git(dir, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
   if (head.ok && head.stdout.trim()) return head.stdout.trim();
   for (const name of ["origin/main", "origin/master", "main", "master"]) if (resolveRef(dir, name)) return name;
+  return null;
+}
+
+export async function defaultBaseRefAsync(dir: string, refs?: Map<string, string> | null): Promise<string | null> {
+  const head = await gitAsync(dir, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
+  if (head.ok && head.stdout.trim()) return head.stdout.trim();
+  for (const name of ["origin/main", "origin/master", "main", "master"]) if (await resolveRefAsync(dir, name, refs)) return name;
   return null;
 }
 

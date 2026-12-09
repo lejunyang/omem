@@ -106,7 +106,7 @@ describe("branches of a repository space", () => {
     expect((await search(app, "movedOn", { spaces: ["shop-api", moved.space] })).some((h) => h.spaceId === moved.space)).toBe(true);
     const oldId = sourceAt(moved.space, "refund.ts")!.id;
     git("branch", "-q", "-D", "tmp/old");
-    sweepWorktreeSpaces(app);
+    await sweepWorktreeSpaces(app);
     expect(branchIndexes(app, "shop-api").map((s) => s.settings.branch)).toEqual(["feature/refund"]);
     // Never merged: its copies are gone, ids and all.
     expect(() => getSource(app, oldId)).toThrow(/材料不存在/);
@@ -151,7 +151,7 @@ describe("branches of a repository space", () => {
     const copy = sourceAt(gone.space, "gone.ts")!;
     await merge("tmp/gone", ["gone.ts"]);
     git("branch", "-q", "-D", "tmp/gone");
-    sweepWorktreeSpaces(app);
+    await sweepWorktreeSpaces(app);
     await new Promise((r) => setTimeout(r, 50));
     expect(getSource(app, copy.id)).toMatchObject({ spaceId: "shop-api", uri: "gone.ts" });
     expect(branchIndexes(app, "shop-api").map((s) => s.settings.branch).sort()).toEqual(["feature/refund", "tmp/merged"]);
