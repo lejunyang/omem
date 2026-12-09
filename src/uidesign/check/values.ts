@@ -210,3 +210,31 @@ export function nearest(scale: number[], n: number): number | null {
   for (const s of scale) if (best === null || Math.abs(s - n) < Math.abs(best - n) || (Math.abs(s - n) === Math.abs(best - n) && s < best)) best = s;
   return best;
 }
+
+/** A flat paint from a probe; missing, inherited, and non-solid paints have no literal color. */
+export function parsePaintColor(raw?: string): Rgba | null {
+  const text = raw?.trim().toLowerCase();
+  if (text === "transparent") return [0, 0, 0, 0];
+  // Only pass literal candidates to the shared parser, not keywords such as `inherit`.
+  return text && (text.startsWith("#") || /^(?:rgba?|hsla?)\(/.test(text) || isNamedColor(text)) ? parseColor(text) : null;
+}
+
+/** A literal drawn over an opaque backdrop. Keep fractional channels until computing luminance. */
+export function colorOver(fg: Rgba, bg: Rgba): Rgba {
+  const a = Math.min(1, Math.max(0, fg[3]));
+  if (a === 0) return bg;
+  if (a === 1) return fg;
+  return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a), 1];
+}
+
+/** WCAG contrast of two opaque colors, after any alpha has been composited. */
+export function contrastRatio(a: Rgba, b: Rgba): number {
+  const linear = (n: number) => {
+    const s = Math.min(255, Math.max(0, n)) / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = ([r, g, b]: Rgba) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  const x = luminance(a);
+  const y = luminance(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
