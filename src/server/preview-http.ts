@@ -34,9 +34,10 @@ export function registerPreviewRoutes(server: FastifyInstance, app: App, who: (r
    * The address others open (`/pv/<id>/` on the preview port), or why there is none: the port is not
    * configured, or the preview's command does not set its dev server's base path.
    */
-  const shareOf = (req: FastifyRequest, v: PreviewView): { url: string | null; reason: string | null } => {
+  const shareOf = (req: FastifyRequest, v: PreviewView): { url: string | null; reason: string | null } | null => {
     const origin = previewOrigin(app, reqHost(req));
-    if (!origin || !pathPreviews(app)) return { url: null, reason: "没有配置预览端口（preview.port），预览只能本人经 omem peer open 打开" };
+    // Off: previews are the owner's alone, as before.
+    if (!origin || !pathPreviews(app)) return null;
     if (v.base === "/" && !usesPreviewBase(v.command)) return { url: null, reason: "预览命令没有用 OMEM_PREVIEW_BASE 设开发服务的基础路径，不能经链接打开" };
     if (v.base === "/") return { url: null, reason: "这个预览是在配置预览端口之前开的，重新开一次就能经链接打开" };
     return { url: `${origin}${v.base}`, reason: null };
@@ -54,7 +55,7 @@ export function registerPreviewRoutes(server: FastifyInstance, app: App, who: (r
   server.get("/api/runs/:id/previews", async (req) => {
     owner(req);
     const id = (req.params as { id: string }).id;
-    return { local: isLocal(req), targets: previewTargets(app, id), previews: listPreviews(app, id) };
+    return { local: isLocal(req), targets: previewTargets(app, id), previews: listPreviews(app, id).map((v) => ({ ...v, share: shareOf(req, v) })) };
   });
   server.get("/api/previews", async (req) => {
     owner(req);
