@@ -3352,6 +3352,52 @@ export const migrations: readonly string[] = [
    create index if not exists uidesign_briefs_space on uidesign_briefs(space_id, created_at);
    create index if not exists uidesign_briefs_created on uidesign_briefs(created_at);
    create index if not exists uidesign_briefs_conversation on uidesign_briefs(conversation_id, title);`,
+  // Interface checks (uidesign/checks.ts): one row per check (a source check of a task or a run, a page
+  // check of a probe), its findings beside it. A finding's status carries over to the next check of the
+  // same target (`target`) by its finding id, so an ignored one stays ignored.
+  `create table if not exists uidesign_checks (
+     id text primary key,
+     space_id text not null,
+     run_id text,
+     work_id text,
+     task_seq integer,
+     kind text not null,
+     target text not null,
+     scene text,
+     spec text,
+     probe_id text,
+     outcome text not null,
+     summary text not null,
+     created_by text not null,
+     created_at text not null
+   );
+   create index if not exists uidesign_checks_space on uidesign_checks(space_id, created_at);
+   create index if not exists uidesign_checks_target on uidesign_checks(target, created_at);
+   create index if not exists uidesign_checks_work on uidesign_checks(work_id, created_at);
+   create table if not exists uidesign_findings (
+     id text primary key,
+     check_id text not null,
+     space_id text not null,
+     finding_id text not null,
+     rule text not null,
+     layer text not null,
+     level text not null,
+     node text,
+     file text,
+     line integer,
+     expected text,
+     actual text,
+     delta real,
+     fix text,
+     shot text,
+     status text not null,
+     note text,
+     status_by text,
+     status_at text,
+     updated_at text not null
+   );
+   create index if not exists uidesign_findings_check on uidesign_findings(check_id, level);
+   create index if not exists uidesign_findings_space on uidesign_findings(space_id, status, updated_at);`,
 ];
 
 /**
