@@ -12,6 +12,12 @@ updated: 2026-12-10
 - **技能 `uidesign-promote`**（内置插件 `uidesign`）：交互、加载、媒体和上传、依赖、接口约定、上线门禁六类检查表。
 - **独立页面**：空间设置 `uidesign.playground` 指向原型工作区仓库空间；`uidesign_proto_start(carrier: "page")` 在那里 `protos/<原型 id>/` 下做页面，数据写死，状态用地址参数（默认 `state`）切，不需要 `repoProto`。示例模板在 `test/fixtures/uidesign/playground/`。
 - 测试：`test/uidesign-promote.test.ts`、`test/uidesign-playground.test.ts`。
+## 2026-12-10：界面设计的页面快照（`uidesign_probe`）
+
+- 页面能读成带计算样式的节点树了，两个来源结构相同：本人 Chrome 里的扩展（助手通道的 `read` 任务带 `probe`，登录态和真实数据都在），和宿主经 ai-auto-desktop 开的无界面浏览器（只开 omem 的预览地址和本机开发服务）。
+- 采集代码只有一份（`src/uidesign/probe/collect.ts`）：扩展打包进注入脚本，宿主拼成源码文本执行。节点带选择器、相对父节点的位置、有意义的样式、按规范认出的组件和变体、源码位置、文字是否被裁；看不见的跳过，包装元素折掉，最多 5000 个元素。
+- 工具 `uidesign_probe(target, selector?, via?)` 把快照存成句柄、截图存成产物，交给 `uidesign_check` 做页面检查；原型每出一版也用宿主这一路给每个场景截图和查页面。
+- 这台机器没装 aad 时宿主这一路直接说“还没有页面快照”，服务状态提醒一次。
 
 ## 2026-12-10：界面设计的页面规则检查器（`checkProbe`）
 

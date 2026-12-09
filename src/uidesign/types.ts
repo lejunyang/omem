@@ -108,7 +108,11 @@ export type ProbeNode = {
   children: ProbeNode[];
 };
 export type ProbeSource = "browser" | "server" | "figma";
-export type Probe = { source: ProbeSource; url: string; viewport: [number, number]; dpr: number; scene?: string; at: string; root: ProbeNode; shot?: string };
+export type Probe = {
+  source: ProbeSource; url: string; viewport: [number, number]; dpr: number; scene?: string; at: string; root: ProbeNode; shot?: string;
+  /** What the snapshot left out or could not read (a node or depth limit, a cross-origin frame), when anything. */
+  note?: string;
+};
 
 export type FindingLayer = "source" | "rule" | "component" | "style" | "relation" | "size";
 /** `design`: the page may be right and the design or the spec is what needs to change. */
