@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { authUrl, get, onServerEvent, post } from "../api";
 import { promptDialog } from "../lib/dialog";
-import { COMMENT_SOURCE, COMMENT_STATUS, commentsFor, type CommentStatus, type UiComment } from "../lib/uidesign";
+import { COMMENT_SOURCE, COMMENT_STATUS, commentsFor, patchRows, patchState, type CommentStatus, type UiComment } from "../lib/uidesign";
 import { relTime, toast } from "../store";
 import Markdown from "./Markdown.vue";
 import Skeleton from "./Skeleton.vue";
@@ -95,9 +95,23 @@ const imgSrc = (u: string) => (u.startsWith("/api/") ? authUrl(u) : u);
           <strong>{{ c.mine ? "你" : c.author.name }}</strong>
           <span class="small muted">{{ COMMENT_SOURCE[c.source] }} · {{ relTime(c.createdAt) }}{{ c.version !== version ? ` · 第 ${c.version} 版提的` : "" }}{{ c.scene && !scene ? ` · ${c.scene}` : "" }}</span>
           <span class="spacer" />
-          <span class="badge" :class="COMMENT_STATUS[c.status].tone">{{ COMMENT_STATUS[c.status].label }}{{ c.fixedIn ? ` · 第 ${c.fixedIn} 版` : "" }}</span>
+          <span v-if="c.patch" class="badge ud-patch-tag">样式补丁</span>
+          <span v-if="patchState(c)?.key === 'cannot'" class="badge warn">写不回</span>
+          <span class="badge" :class="COMMENT_STATUS[c.status].tone">{{ c.patch && c.status === "done" ? "已写回" : COMMENT_STATUS[c.status].label }}{{ c.fixedIn ? ` · 第 ${c.fixedIn} 版` : "" }}</span>
         </div>
         <Markdown :source="c.body" compact :linkify="false" />
+        <div v-if="c.patch" class="ud-patch">
+          <p class="small muted">{{ c.patch.scope === "all" ? `改这一类${c.patch.count ? `（${c.patch.count} 个）` : ""}` : "只改这一个元素" }}<template v-if="c.patch.src"> · <code>{{ c.patch.src }}</code></template></p>
+          <ul>
+            <li v-for="row in patchRows(c.patch)" :key="row.prop">
+              <span class="ud-pp">{{ row.label }}</span>
+              <span class="ud-pv"><code class="from">{{ row.from }}</code><span class="muted" aria-label="改成"> → </span><code>{{ row.to }}</code></span>
+              <span v-if="row.token" class="ud-tok" :title="`规范里的 token：${row.token}`">{{ row.token }}</span>
+              <span v-else-if="row.offScale" class="small ud-off">不在档位里</span>
+            </li>
+          </ul>
+          <p v-if="patchState(c)?.key === 'cannot'" class="small ud-cannot"><strong>写不回：</strong>{{ patchState(c)!.note || "处理者没写原因" }}。现在是一条普通批注，再按批注改时照普通批注交出。</p>
+        </div>
         <code v-if="c.selector" class="small muted ud-sel" :title="c.selector">{{ c.selector }}</code>
         <div v-if="c.images.length" class="ud-c-imgs">
           <a v-for="(im, i) in c.images" :key="i" :href="imgSrc(im.url)" target="_blank" rel="noopener"><img :src="imgSrc(im.url)" :alt="im.title ?? `批注 #${c.seq} 的图`" loading="lazy" /></a>
@@ -171,6 +185,69 @@ const imgSrc = (u: string) => (u.startsWith("/api/") ? authUrl(u) : u);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   object-fit: cover;
+}
+.ud-patch-tag {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent);
+}
+.ud-patch {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--accent);
+  background: var(--sunken);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  min-width: 0;
+}
+.ud-patch p {
+  margin: 0;
+}
+.ud-patch code {
+  overflow-wrap: anywhere;
+}
+.ud-patch ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+}
+.ud-patch li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  font-size: 13px;
+  min-width: 0;
+}
+.ud-pp {
+  min-width: 5em;
+  color: var(--ink-2);
+}
+.ud-pv {
+  min-width: 0;
+}
+.ud-pv .from {
+  color: var(--ink-2);
+}
+.ud-tok {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.ud-off {
+  color: var(--warn);
+}
+.ud-cannot {
+  color: var(--warn);
+}
+.ud-cannot strong {
+  font-weight: 600;
 }
 .ud-reply {
   margin: 0;

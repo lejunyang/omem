@@ -20,6 +20,7 @@ import MetricFiles from "../components/MetricFiles.vue";
 import InsightDrawer from "../components/InsightDrawer.vue";
 import SearchFunnel from "../components/SearchFunnel.vue";
 import PairingInsights from "../components/PairingInsights.vue";
+import UiDesignInsights from "../components/UiDesignInsights.vue";
 import type { ChartSpec, MetricItem } from "@omem-ai/plugin-sdk/charts";
 import { dayKey, fmt, fromWallDate, timeZone } from "../lib/time";
 import { state } from "../store";
@@ -396,6 +397,10 @@ const answered = computed(() => allMetrics.value.find(m => m.key === "shield:ans
           <!-- Pair · 帮查 has its own interface, only the owner's (GET /api/insights/pairing). -->
           <div v-if="c.id === 'answers' && data.owner !== false" class="sec">
             <PairingInsights :from="data.from" :to="data.to" />
+          </div>
+          <!-- 界面设计: briefs, prototypes and checks (GET /api/uidesign/stats), in the spaces the viewer reads. -->
+          <div v-if="c.id === 'code'" class="sec">
+            <UiDesignInsights :from="data.from" :to="data.to" :space="q('space') || undefined" />
           </div>
           <div v-if="c.id === 'notify'" class="sec notify-effect">
             <NotifyEffect />

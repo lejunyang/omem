@@ -5,7 +5,7 @@ import { authUrl, get, onServerEvent, post } from "../api";
 import { confirmDialog, promptDialog } from "../lib/dialog";
 import { fmt } from "../lib/time";
 import {
-  CARRIER, CHECK_KIND, OUTCOME, paramOf, PROTO_STATUS, protoActions, STAGES, udPath, withParam,
+  CARRIER, CHECK_KIND, migratedTarget, OUTCOME, paramOf, PROTO_STATUS, protoActions, stageCount, STAGES, udPath, withParam,
   type ProtoDetail, type ProtoScene, type ProtoVersion, type UiCheck,
 } from "../lib/uidesign";
 import { relTime, state, toast } from "../store";
@@ -163,6 +163,22 @@ watch(() => version.value?.runId, async (run) => {
   if (version.value?.runId === run) checks.value = r.checks;
 }, { immediate: true });
 
+/**
+ * After it became production code (`migrated`), the host compared each scene of the confirmed version with
+ * the production page (src/uidesign/compare-migrated.ts): the newest such check of each scene.
+ */
+const migratedChecks = ref<{ scene: ProtoScene; check: UiCheck | null }[] | null>(null);
+const confirmedScenes = computed(() => (p.value?.confirmedVersion ? p.value.versions.find((v) => v.seq === p.value!.confirmedVersion)?.scenes ?? [] : []));
+watch(() => (p.value && stageCount(p.value.stage) >= 2 ? `${p.value.id}:${confirmedScenes.value.map((s) => s.name).join(",")}:${p.value.updatedAt}` : null), async (key) => {
+  if (!key || !p.value) return void (migratedChecks.value = null);
+  const id = p.value.id;
+  const list = await Promise.all(confirmedScenes.value.map(async (scene) => {
+    const r = await get<{ checks: UiCheck[] }>(`/api/uidesign/checks?target=${encodeURIComponent(migratedTarget(id, scene.name))}&kind=compare&limit=1`).catch(() => ({ checks: [] as UiCheck[] }));
+    return { scene, check: r.checks[0] ?? null };
+  }));
+  if (p.value?.id === id) migratedChecks.value = list;
+}, { immediate: true });
+
 const quickLine = (v: ProtoVersion) => (v.checks.quick ? `${v.checks.quick.ok ? "通过" : "没过"}（${v.checks.quick.command}，${Math.round(v.checks.quick.ms / 1000)} 秒）` : "没配快速检查");
 const lintLine = (v: ProtoVersion) => ("skipped" in v.checks.lint ? `没查：${v.checks.lint.skipped}` : `${v.checks.lint.errors} 个错误、${v.checks.lint.warns} 个提醒（${v.checks.lint.files} 个文件）`);
 const sceneLine = (v: ProtoVersion) => `${v.checks.scenes.opened} / ${v.checks.scenes.total} 个能打开${v.checks.scenes.failed ? `，${v.checks.scenes.failed} 个打不开` : ""}${v.checks.scenes.unchecked ? `，${v.checks.scenes.unchecked} 个没查` : ""}`;
@@ -216,6 +232,24 @@ const showPackage = ref(false);
       </div>
     </section>
 
+    <!-- 转正后的自动对照: each scene of the confirmed version against the production page. -->
+    <section v-if="migratedChecks" class="ud-migrated" aria-labelledby="ud-migrated-h">
+      <h3 id="ud-migrated-h">转正后的对照 <span class="small muted">· 正式代码的页面对着第 {{ p.confirmedVersion }} 版</span></h3>
+      <p v-if="!migratedChecks.some((m) => m.check)" class="small muted">还没有对照结果：确认的版本没有存页面快照、这台机器采不了页面，或正式代码的预览没起来时不会对照，原因写在原型的会话里。</p>
+      <ul v-else class="ud-migrated-list">
+        <li v-for="m in migratedChecks" :key="m.scene.name">
+          <span class="ud-m-scene">{{ m.scene.title || m.scene.name }}</span>
+          <template v-if="m.check">
+            <span class="badge" :class="OUTCOME[m.check.outcome].tone">{{ OUTCOME[m.check.outcome].label }}</span>
+            <span class="small" :class="{ 'ud-bad': m.check.summary.error }">{{ m.check.summary.error }} 个错误</span>
+            <span class="small muted">{{ m.check.summary.warn }} 个提醒</span>
+            <router-link class="small" :to="udPath('checks', m.check.id)">看对照</router-link>
+          </template>
+          <span v-else class="small muted">{{ m.scene.probe ? "没有对照" : "这个场景没有页面快照，没有对照" }}</span>
+        </li>
+      </ul>
+    </section>
+
     <section class="ud-request">
       <button type="button" class="lnk small" :aria-expanded="showRequest" @click="showRequest = !showRequest">原始需求{{ showRequest ? " · 收起" : " · 展开" }}</button>
       <Markdown v-if="showRequest" :source="p.request" :space="p.spaceId" compact />
@@ -255,7 +289,10 @@ const showPackage = ref(false);
           <div class="ud-scene-side">
             <code class="small ud-path" :title="scene.path">{{ scene.path }}</code>
             <p v-if="scene.opened === false" class="small ud-bad">打不开{{ scene.status ? `（${scene.status}）` : "" }}：{{ scene.note }}</p>
-            <p v-if="scene.page" class="small">页面检查：{{ scene.page.errors }} 个错误、{{ scene.page.warns }} 个提醒（{{ scene.page.nodes }} 个元素）<template v-if="scene.page.top.length">；最多的是 {{ scene.page.top.join("、") }}</template></p>
+            <p v-if="scene.page" class="small">
+              <router-link v-if="scene.page.check" :to="udPath('checks', scene.page.check)">页面检查</router-link><template v-else>页面检查</template>：{{ scene.page.errors }} 个错误、{{ scene.page.warns }} 个提醒（{{ scene.page.nodes }} 个元素）<template v-if="scene.page.top.length">；最多的是 {{ scene.page.top.join("、") }}</template>
+            </p>
+            <p v-if="scene.probe" class="small muted ud-probe"><Icon name="layers" :size="13" />有页面快照{{ version.confirmedAt ? "：转正后和正式页面对照时用它作基准" : "：这一版确认后可以作对照的基准" }}</p>
             <div class="row wrap">
               <button class="btn sm" :disabled="!p.previewId || p.status === 'dropped'" @click="openPreview(scene)"><Icon name="external" :size="14" />打开预览</button>
               <button class="btn ghost sm" :disabled="!p.previewId || p.status === 'dropped'" @click="copyKeyLink(scene)"><Icon name="link" :size="14" />复制给没有账号的人的链接</button>
@@ -364,6 +401,43 @@ const showPackage = ref(false);
 .ud-stage.next i {
   background: var(--accent);
   opacity: 0.45;
+}
+.ud-migrated {
+  display: grid;
+  gap: 6px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.ud-migrated h3 {
+  font-size: 14px;
+  font-weight: 650;
+}
+.ud-migrated p {
+  margin: 0;
+}
+.ud-migrated-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.ud-migrated-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.ud-m-scene {
+  min-width: 6em;
+  font-size: 13.5px;
+}
+.ud-probe {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 .ud-request {
   display: grid;
