@@ -213,7 +213,9 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
 .bar{pointer-events:auto;position:fixed;left:50%;top:12px;transform:translateX(-50%);max-width:calc(100vw - 24px);display:flex;align-items:center;gap:8px;padding:6px 8px 6px 12px;border-radius:8px;background:var(--ink);color:var(--panel);font-size:12px;box-shadow:var(--shadow-lg);}
 .bar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .pop.tweak{width:340px;max-height:min(72vh,600px);}
-.tw-rows{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:1px;}
+.pop.tweak>*{flex:none;}
+.pop.tweak>.tw-rows{flex:1 1 auto;min-height:0;}
+.tw-rows{position:relative;overflow:auto;display:flex;flex-direction:column;gap:1px;}
 .tw-row{display:flex;align-items:center;gap:6px;width:100%;min-height:28px;padding:2px 6px;border:0;border-radius:6px;background:none;color:var(--ink);font-size:12px;text-align:left;}
 .tw-row:hover,.tw-row[aria-expanded=true]{background:var(--sunken);}
 .tw-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;}
@@ -576,6 +578,7 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
     if (!state?.tokens) parts.push(el("div", { class: "note", text: state?.tokensNote ?? "没有设计规范：只能填任意值" }));
     const rows = el("div", { class: "tw-rows" });
     let focus: HTMLInputElement | null = null;
+    let openBox: HTMLElement | null = null;
     for (const [prop, name] of helpers.props) {
       const edit = t.edits.get(prop);
       const cur = computed(t.target, prop);
@@ -598,6 +601,7 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
       };
       input.onchange = () => setValue(prop, input.value);
       focus = input;
+      openBox = box;
       const line = el("div", { class: "row" }, input);
       if (edit) {
         const undo = el("button", { class: "btn", type: "button" }, "撤销");
@@ -680,12 +684,20 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
       }
     };
     parts.push(el("div", { class: "end" }, reset, cancel, save));
+    // The list keeps where it was scrolled, and the row being edited is shown whole.
+    const scrolled = (pop.querySelector(".tw-rows") as HTMLElement | null)?.scrollTop ?? 0;
     pop.replaceChildren(...parts);
     pop.hidden = false;
     const r = t.target.getBoundingClientRect();
     pop.style.left = `${Math.max(8, Math.min(innerWidth - 352, r.right + 360 < innerWidth ? r.right + 8 : r.left - 352))}px`;
     pop.style.top = `${Math.max(8, Math.min(innerHeight - Math.min(innerHeight * 0.72, 600) - 8, r.top))}px`;
-    if (focus) setTimeout(() => focus!.focus(), 0);
+    rows.scrollTop = scrolled;
+    if (openBox) {
+      const b = openBox as HTMLElement;
+      if (b.offsetTop + b.offsetHeight > rows.scrollTop + rows.clientHeight) rows.scrollTop = b.offsetTop + b.offsetHeight - rows.clientHeight;
+      if (b.offsetTop - 30 < rows.scrollTop) rows.scrollTop = Math.max(0, b.offsetTop - 30);
+    }
+    if (focus) setTimeout(() => focus!.focus({ preventScroll: true }), 0);
   }
 
   function focusComment(c: View) {
