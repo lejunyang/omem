@@ -5714,3 +5714,19 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 交任务时查界面规范 | 设置 → 推进工作 多一张卡“交任务时查界面规范”（`uidesign.lintOnFinish`），默认开 | `#/settings?card=uidesign-lint` |
 | 纯逻辑 | 来源判断、提议对照、问题分组和筛选、原型按钮、预览链接加票、批注归属、地址、空间设置的清理 | `test/web-uidesign.test.ts` |
 | 截图检查 | 上面各页在 1440 和 390 下 `scripts/screens.ts` 的溢出检查没有问题 | 手动 |
+
+## 界面设计：扩展里走查这一页（X1，2026-12-10，docs/v2/ui-design.md §8.6）
+
+| 验收点 | 预期 | 验证 |
+| --- | --- | --- |
+| 先问 | 不带快照时按站点找到空间，回规范名、检查对象（地址去掉查询参数和 hash）和认组件的规则 | test/uidesign-walk.test.ts |
+| 有规范 | 带快照时跑页面检查并存成 `page` 检查，问题带选择器、元素标签和文字；检查的 `created_by` 是走查的人 | test/uidesign-walk.test.ts |
+| 没有规范、规范坏了、没对上空间 | 分别回 `no-spec`、`bad-spec`（规范名）、`choose-space`（列出能读、有规范的空间）；指定了空间就按它查 | test/uidesign-walk.test.ts |
+| 空间不可读 | 指定读不了的空间 403；读不了的空间里绑的站点对他不生效 | test/uidesign-walk.test.ts |
+| 同一页再查 | 上次忽略的问题（带备注）这次仍是忽略，换了查询参数也算同一页 | test/uidesign-walk.test.ts |
+| 带基准 | 原型预览页认出场景，确认的版本有这个场景的快照时给 `baseline`；带基准走查另存一次 `compare` 检查；基准读不了时页面检查照存、回 `compareError` | test/uidesign-walk.test.ts |
+| 快照是不可信输入 | 不是 JSON、节点形状不对 400，采集脚本报错 422，超过 3 MB 413，非 HTTP 页面 400 | test/uidesign-walk.test.ts |
+| 扩展的纯逻辑 | 问题分组和排序、摘要、规则名、元素称呼、页面变了的判断、复制和提给原型的文字、按快照选择器跨 Shadow DOM 和 iframe 找回元素 | chrome/src/shared/walk.test.ts |
+| 扩展里走一遍 | 测试页上切到“走查”→ 走查这一页 → 先问再交快照 → 摘要和清单 → 点一条，页面上的框和元素位置对得上 → 忽略写理由，进“已忽略” → 刷新页面提示页面变了 | chrome/e2e/walk.e2e.test.ts |
+| 界面 | 侧边栏 320 和 400 宽、浅色深色：还没走查、走查中、有结果、忽略的表单、出错，页面上的标记，溢出检查通过 | `node chrome/scripts/shots.mjs <目录> --only=side-walk,overlay-walk` |
+| 真实浏览器 | 重新加载扩展，开一个空间绑了站点、空间有规范的页面，走查、点问题看高亮、忽略一条再查一次（那条仍是忽略） | 手动 |
