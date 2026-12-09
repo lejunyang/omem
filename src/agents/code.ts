@@ -493,6 +493,8 @@ ${input.task}
       [conflictTask(wt, stopped.conflicts, stopped.label, input.task, true), ...conflictContext()].filter(Boolean).join("\n\n"),
   };
   const taskWork = !!getRun(app, rootRunId).input.taskMode && !input.branches && !input.peerCoder;
+  // A style-only delegation (uidesign/fix.ts): each coding turn is held to the repository's fixPaths.
+  const fixing = !!getRun(app, rootRunId).input.uidesignFix;
   const hasWork = taskWork && (await import("./code-tasks.ts")).listTasks(app, rootRunId).some(task => task.state === "todo" || task.state === "coding");
   const skipCoder = !!(input.moveToTarget || (input.syncOnly && !hasWork));
   const inlineSync = taskWork && !skipCoder && !input.syncResume ? input.sync : undefined;
@@ -853,6 +855,8 @@ ${input.task}
       persistSession: true,
       artifacts: true,
       onEvent: onCoderEvent,
+      // A member's style-only delegation edits files only inside a sandbox (as a member's prototype does).
+      ...(fixing && owner !== OWNER ? { requireSandbox: true } : {}),
       });
       await goingAgain();
       ctx.output({ coderProgress: truncate(replyOf(result), 3500), ...(result.sessionId ? { coderAttempt: { ai: result.ai, sessionId: result.sessionId } } : {}) });
@@ -896,6 +900,8 @@ ${input.task}
     let reply: string;
     const closeBranchSync = openBranchSyncRound(branchSyncRound);
     const syncFirst = takeBranchSyncSteering(app, run.id);
+    const fix = fixing ? await import("../uidesign/fix.ts") : null;
+    const fixStart = fix?.turnStart(worktrees) ?? null;
     try {
       coder = await runCoder([syncFirst, coderTask].filter(Boolean).join("\n\n"), resumeCoder, resumeAI, true);
       if (previousSession && coder.sessionId && previousSession !== coder.sessionId)
@@ -933,6 +939,19 @@ ${input.task}
         const now = progress();
         moved = now !== mark;
         mark = now;
+      }
+      // A style-only delegation: a turn that changed files outside the paths is undone and done again; twice in a row, it stops.
+      while (fix && fixStart && !ctx.signal.aborted) {
+        const outside = fix.outsidePaths(fixStart, fix.fixOf(app, rootRunId)!.paths);
+        if (!outside.length) {
+          fix.clearStrikes(app, rootRunId);
+          break;
+        }
+        const strike = fix.strikeTurn(app, rootRunId, fixStart, outside);
+        ctx.event("status", { phase: "coder", text: `这一轮改了允许范围以外的文件（${outside.flatMap((o) => o.files).slice(0, 5).join("、")}），改动已回退${strike.stop ? "；连续越界，交办停下" : "，让编码 Agent 重做"}` });
+        if (strike.stop) throw new Error(strike.stop);
+        coder = await runCoder(strike.retry!, coder.sessionId, coder.ai);
+        reply = `${reply}\n\n## 回退后重做\n\n${replyOf(coder)}`;
       }
       await closeBranchSync();
       if (!activeBranchSync(app, rootRunId)) for (const wt of worktrees) await receiveMemberGit(app, run.id, wt.space, wt.path, run.title);
@@ -1066,7 +1085,7 @@ ${input.task}
   } else if (input.peerReviewer) {
     // The outside Agent reviews and nobody here rules: no triage, no lead, no plan to confirm.
     plan = { ...plan, lead: false, confirmPlan: false, rotateModels: false, reasons: [...plan.reasons, `由设备 ${input.peerReviewer.caller} 的外部 Agent 评审`] };
-  } else if (!previousPlan) {
+  } else if (!previousPlan && !fixing) {
     // Triage after coding: the owner's words on tiers and checks, review-lead's estimate, and with a
     // lead one step lighter when the change turned out small. Weighed once, on the first round.
     const estimate = getRun(app, run.id).output.reviewEstimate as ReviewEstimate | undefined;
@@ -1076,6 +1095,8 @@ ${input.task}
     const only = plan.checks.filter((c) => input.reviewOnly!.includes(c));
     if (only.length) plan = { ...plan, checks: only, reasons: [...plan.reasons, `这一轮只复审要改的问题所在的评审项：${only.join("、")}（每 ${app.config.review.rereviewAllEvery} 轮全部重审）`] };
   }
+  // A style-only delegation: the tier it was given, gone through once for the whole batch (no automatic second round).
+  if (fixing) plan = { ...plan, maxRounds: 1, confirmPlan: false, reasons: [...plan.reasons, "只改样式的交办：最轻的一档，整批只评审一次"] };
   ctx.output({ reviewPlan: plan });
   const { askPlan, reviewRound } = await import("./review-chain.ts");
   if (input.peerReviewer) {

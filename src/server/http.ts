@@ -2494,6 +2494,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   (await import("../uidesign/comments-http.ts")).registerUiDesignCommentRoutes(server, app, who);
   // Node pairs of comparison checks, and the comparison after a prototype is migrated (uidesign/compare-check.ts, §8.4).
   (await import("../uidesign/compare-http.ts")).registerUiDesignCompareRoutes(server, app, who);
+  // The style-only delegation (uidesign/fix.ts, §7).
+  (await import("../uidesign/fix-http.ts")).registerUiDesignFixRoutes(server, app, who);
   registerLongTaskRoutes(server, app, who);
   registerStudyRoutes(server, app, who);
   attachPluginStreams(app, server.server);

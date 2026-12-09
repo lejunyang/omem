@@ -5,13 +5,18 @@
  * reach the page. A small button in the corner; opened, a side list of this version's comments
  * (who, what, how far), switches for version and scene, and a mode where hovering highlights an
  * element and clicking it asks for a comment. Comments with a place get a numbered marker on their
- * element, put again when the page's route changes.
+ * element, put again when the page's route changes. From a picked element the person can also tweak
+ * its styles (“调样式”: spacing, type, colors, radius, size, the spec's tokens offered) and keep the
+ * set as a style patch (patches.ts); the patches of this version not yet written back are applied
+ * again on the page, older ones only when asked (“再套上看看”).
  *
  * The functions here are written in TypeScript but sent as their own source (`Function.toString`,
  * the types already gone at run time), so each one stands alone: no imports, no names from outside
  * the script. The ones that decide something (the selector, finding the element again, where a lost
  * element's marker goes) take plain arguments and are tested in test/uidesign-comments.test.ts.
  */
+
+import { tweakChoices, tweakMatch, TWEAK_PROPS, type PanelTokens } from "./tweak-overlay.ts";
 
 /** The bits of a DOM element the selector code reads (a real Element has them all). */
 export type ElLike = {
@@ -130,19 +135,27 @@ export function lostPoint(anchor: { rect?: { x: number; y: number; w: number; h:
   return { x: Math.max(12, Math.min(width - 12, x)), y: Math.max(12, Math.round(anchor.rect.y)) };
 }
 
+type PatchView = { selector: string; text?: string; scope: "one" | "all"; changes: { prop: string; from: string; to: string; token?: string; offScale?: boolean }[]; writeback?: { note: string } };
 type View = {
   id: string; seq: number; version: number; scene: string | null; selector: string | null; anchor: { text?: string; rect?: { x: number; y: number; w: number; h: number }; viewport?: { w: number; h: number }; path?: string } | null;
   body: string; images: { url: string; title?: string }[]; author: { name: string }; source: string; status: "open" | "doing" | "done" | "dropped"; fixedIn: number | null; reply: string | null; mine: boolean; canManage: boolean;
+  patch: PatchView | null;
 };
 type State = {
   proto: { id: string; title: string; version: number; status: string };
   version: number; scene: string | null; viewer: { kind: "user" | "guest"; name: string | null };
   versions: { seq: number; note: string; scenes: { name: string; title: string; href: string }[] }[];
   comments: View[];
+  tokens: PanelTokens;
+  tokensNote?: string;
+};
+type Helpers = {
+  selectorFor: typeof selectorFor; locate: typeof locate; lostPoint: typeof lostPoint; textStart: typeof textStart; stableClass: typeof stableClass;
+  tweakChoices: typeof tweakChoices; tweakMatch: typeof tweakMatch; props: [string, string][];
 };
 
 /** The overlay itself (runs in the page). `api`: where the host answers, `/pv/<id>/__omem/`. */
-export function overlayMain(api: string, helpers: { selectorFor: typeof selectorFor; locate: typeof locate; lostPoint: typeof lostPoint; textStart: typeof textStart }) {
+export function overlayMain(api: string, helpers: Helpers) {
   if (window.top !== window || document.querySelector("omem-comments")) return;
   const base = api.replace(/__omem\/$/, "");
   const NAME_KEY = "omem-comment-name";
@@ -199,7 +212,22 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
 .err{color:var(--danger);font-size:12px;}
 .bar{pointer-events:auto;position:fixed;left:50%;top:12px;transform:translateX(-50%);max-width:calc(100vw - 24px);display:flex;align-items:center;gap:8px;padding:6px 8px 6px 12px;border-radius:8px;background:var(--ink);color:var(--panel);font-size:12px;box-shadow:var(--shadow-lg);}
 .bar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-@media (max-width:480px){.panel{top:auto;left:8px;right:8px;bottom:58px;width:auto;height:62vh;}.pop{left:8px!important;right:8px;bottom:58px;top:auto!important;width:auto;}}
+.pop.tweak{width:340px;max-height:min(72vh,600px);}
+.pop.tweak>*{flex:none;}
+.pop.tweak>.tw-rows{flex:1 1 auto;min-height:0;}
+.tw-rows{position:relative;overflow:auto;display:flex;flex-direction:column;gap:1px;}
+.tw-row{display:flex;align-items:center;gap:6px;width:100%;min-height:28px;padding:2px 6px;border:0;border-radius:6px;background:none;color:var(--ink);font-size:12px;text-align:left;}
+.tw-row:hover,.tw-row[aria-expanded=true]{background:var(--sunken);}
+.tw-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;}
+.tw-row .k{flex:none;width:60px;color:var(--ink2);}
+.tw-row .v{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums;}
+.tw-row .v b{color:var(--accent);font-weight:600;}
+.tw-edit{display:flex;flex-direction:column;gap:6px;padding:6px;margin:0 0 4px;border:1px solid var(--line);border-radius:8px;}
+.tw-edit .row input{flex:1;min-width:0;}
+.sw{display:inline-block;flex:none;width:12px;height:12px;border-radius:3px;border:1px solid var(--line);vertical-align:-2px;margin-right:4px;}
+.warn{color:var(--warn);font-size:12px;}
+.patch{margin-top:4px;padding:4px 8px;border-radius:6px;background:var(--sunken);color:var(--ink2);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;}
+@media (max-width:480px){.panel{top:auto;left:8px;right:8px;bottom:58px;width:auto;height:62vh;}.pop,.pop.tweak{left:8px!important;right:8px;bottom:58px;top:auto!important;width:auto;}.pop.tweak{max-height:70vh;}}
 `;
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...kids: (Node | string | null | false)[]) => {
     const e = document.createElement(tag);
@@ -219,7 +247,9 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
   const panel = el("aside", { class: "panel", hidden: "", "aria-label": "原型的批注" });
   const pop = el("div", { class: "pop", hidden: "", role: "dialog", "aria-label": "提一条批注" });
   const bar = el("div", { class: "bar", hidden: "" });
-  root.append(style, layer, hl, panel, pop, bar, fab);
+  // Colors compared as the page computes them (a token's hex and a computed rgb() are the same color).
+  const normBox = el("span", { hidden: "" });
+  root.append(style, layer, hl, panel, pop, bar, fab, normBox);
   document.documentElement.append(host);
 
   let state: State | null = null;
@@ -229,6 +259,45 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
   let error = "";
   let editing: string | null = null;
   const placed = new Map<string, { el: Element | null; mark: HTMLElement }>();
+  // Inline styles the panel or a patch put on the page, to take them off again.
+  type Restore = { el: HTMLElement; prop: string; value: string; priority: string };
+  type Edit = { from: string; to: string; token?: string; offScale: boolean };
+  type Tweak = { target: Element; unique: string; kind: string | null; count: number; scope: "one" | "all"; edits: Map<string, Edit>; restore: Restore[]; open: string | null; note: string };
+  let tweak: Tweak | null = null;
+  const applied = new Map<string, Restore[]>();
+  const dismissed = new Set<string>();
+  const norm = (v: string) => {
+    normBox.style.color = "";
+    normBox.style.color = v;
+    return getComputedStyle(normBox).color || v;
+  };
+  const computed = (e: Element, prop: string) => getComputedStyle(e).getPropertyValue(prop).trim();
+  function setInline(els: Element[], prop: string, value: string, into: Restore[]) {
+    for (const x of els) {
+      const h = x as HTMLElement;
+      if (!h.style) continue;
+      if (!into.some((r) => r.el === h && r.prop === prop)) into.push({ el: h, prop, value: h.style.getPropertyValue(prop), priority: h.style.getPropertyPriority(prop) });
+      h.style.setProperty(prop, value, "important");
+    }
+  }
+  function unsetInline(list: Restore[], prop?: string) {
+    for (const r of [...list].reverse()) {
+      if (prop && r.prop !== prop) continue;
+      if (r.value) r.el.style.setProperty(r.prop, r.value, r.priority);
+      else r.el.style.removeProperty(r.prop);
+      list.splice(list.indexOf(r), 1);
+    }
+  }
+  /** Where in the source the page says an element (or an ancestor) comes from: `file:line` (a column dropped). */
+  const srcOf = (e: Element | null) => {
+    for (let cur = e, i = 0; cur && i < 8; cur = cur.parentElement, i++) {
+      for (const a of ["data-insp-path", "data-source", "data-loc"]) {
+        const v = cur.getAttribute(a);
+        if (v) return v.replace(/(:\d+):\d+$/, "$1").slice(0, 300);
+      }
+    }
+    return undefined;
+  };
 
   const at = () => {
     const p = location.pathname;
@@ -249,6 +318,8 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
     try {
       state = (await call(`api/state?at=${encodeURIComponent(at())}${viewVersion ? `&version=${viewVersion}` : ""}`)) as State;
       error = "";
+      dropStale();
+      applyPending();
     } catch (e) {
       error = (e as Error).message;
     }
@@ -356,6 +427,10 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
     }
     if (lost) item.append(el("div", { class: "lost", text: "元素找不到了：标记放在它原来的位置" }));
     if (!c.selector && c.source !== "preview" && c.source !== "extension") item.append(el("div", { class: "note", text: "没有定位" }));
+    if (c.patch) {
+      const lines = c.patch.changes.map((x) => `${(helpers.props.find((p) => p[0] === x.prop) ?? [x.prop, x.prop])[1]}：${x.from || "无"} → ${x.to}${x.token ? `（${x.token}）` : x.offScale ? "（不在档位里）" : ""}`);
+      item.append(el("div", { class: "patch", text: `样式补丁${c.patch.scope === "all" ? "（这一类）" : ""}\n${lines.join("\n")}${c.patch.writeback ? `\n写不回：${c.patch.writeback.note}` : ""}` }));
+    }
     if (c.reply) item.append(el("div", { class: "reply", text: `处理者：${c.reply}` }));
     const acts = el("div", { class: "acts" });
     const add = (label: string, fn: () => void) => {
@@ -372,6 +447,11 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
       add("关掉", () => void act(c, { status: "dropped" }));
     }
     if (c.canManage && (c.status === "done" || c.status === "dropped")) add("重新打开", () => void act(c, { status: "open" }));
+    // A patch not written back: on the page again or off it, on the latest version's page only.
+    if (c.patch && c.status !== "done" && c.status !== "dropped" && state && state.version === state.proto.version) {
+      if (applied.has(c.id)) add("撤掉看原样", () => unapplyPatch(c));
+      else add("再套上看看", () => applyPatch(c));
+    }
     if (acts.childNodes.length) item.append(acts);
     item.onclick = () => focusComment(c);
     item.onkeydown = (ev) => {
@@ -389,6 +469,235 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
       error = (e as Error).message;
       render();
     }
+  }
+
+  function patchTargets(c: View): Element[] {
+    const p = c.patch!;
+    if (p.scope === "all") return find(p.selector);
+    const one = helpers.locate({ selector: p.selector, text: p.text ?? c.anchor?.text }, find, textOf);
+    return one ? [one] : [];
+  }
+  function putOn(c: View): boolean {
+    const els = patchTargets(c);
+    if (!els.length) return false;
+    const list: Restore[] = [];
+    for (const x of c.patch!.changes) setInline(els, x.prop, x.to, list);
+    applied.set(c.id, list);
+    return true;
+  }
+  function applyPatch(c: View) {
+    if (!c.patch || applied.has(c.id)) return;
+    if (!putOn(c)) error = `第 ${c.seq} 条补丁的元素找不到了`;
+    else dismissed.delete(c.id);
+    render();
+  }
+  function unapplyPatch(c: View) {
+    unsetInline(applied.get(c.id) ?? []);
+    applied.delete(c.id);
+    dismissed.add(c.id);
+    render();
+  }
+  /** This version's patches not yet written back go on the page again (an older version's only when asked). */
+  function applyPending() {
+    if (!state || state.version !== state.proto.version) return;
+    const page = at().split("?")[0];
+    for (const c of shown()) {
+      if (!c.patch || c.patch.writeback || applied.has(c.id) || dismissed.has(c.id)) continue;
+      if ((c.status !== "open" && c.status !== "doing") || c.version !== state.proto.version || !sceneHere(c)) continue;
+      if (c.anchor?.path && c.anchor.path.split("?")[0] !== page) continue;
+      putOn(c);
+    }
+  }
+  /** Written back, closed, gone from the list: their inline styles come off. */
+  function dropStale() {
+    const live = new Map((state?.comments ?? []).map((c) => [c.id, c]));
+    for (const [id, list] of applied) {
+      const c = live.get(id);
+      if (!c || c.status === "done" || c.status === "dropped") {
+        unsetInline(list);
+        applied.delete(id);
+      }
+    }
+  }
+
+  // ---- the style panel (“调样式”) ----
+  function openTweak(target: Element) {
+    const unique = helpers.selectorFor(target as never, (sel: string) => find(sel).length === 1);
+    const classes = (typeof target.className === "string" ? target.className : "").split(/\s+/).filter((x) => x && helpers.stableClass(x)).slice(0, 2);
+    const kind = classes.length ? `${target.tagName.toLowerCase()}${classes.map((x) => `.${x}`).join("")}` : null;
+    const count = kind ? find(kind).length : 1;
+    error = "";
+    tweak = { target, unique, kind, count, scope: "one", edits: new Map(), restore: [], open: null, note: "" };
+    renderTweak();
+  }
+  const tweakEls = () => (!tweak ? [] : tweak.scope === "all" && tweak.kind ? find(tweak.kind) : [tweak.target]);
+  function setValue(prop: string, raw: string, token?: string) {
+    if (!tweak) return;
+    const value = raw.trim();
+    if (!value) return undoProp(prop);
+    if (/[;{}<>\\@]|url\s*\(/i.test(value)) {
+      error = "只能填普通的样式值（不含分号、括号块和 url()）";
+      return renderTweak();
+    }
+    const from = tweak.edits.get(prop)?.from ?? computed(tweak.target, prop);
+    setInline(tweakEls(), prop, value, tweak.restore);
+    const m = token ? { token, offScale: false } : helpers.tweakMatch(prop, value, state?.tokens ?? null, norm);
+    tweak.edits.set(prop, { from, to: value, ...m });
+    error = "";
+    renderTweak();
+  }
+  function undoProp(prop: string) {
+    if (!tweak) return;
+    unsetInline(tweak.restore, prop);
+    tweak.edits.delete(prop);
+    renderTweak();
+  }
+  function setScope(scope: "one" | "all") {
+    if (!tweak || tweak.scope === scope) return;
+    unsetInline(tweak.restore);
+    tweak.scope = scope;
+    for (const [prop, e] of tweak.edits) setInline(tweakEls(), prop, e.to, tweak.restore);
+    renderTweak();
+  }
+  function renderTweak() {
+    if (!tweak) return;
+    const t = tweak;
+    const needName = state?.viewer.kind === "guest";
+    pop.className = "pop tweak";
+    const label = `${t.target.tagName.toLowerCase()}${helpers.textStart(textOf(t.target), 30) ? `：${helpers.textStart(textOf(t.target), 30)}` : ""}`;
+    const parts: Node[] = [el("div", { class: "target", text: `调样式 · ${label}` })];
+    if (t.kind && t.count > 1) {
+      const seg = el("div", { class: "chips", role: "group", "aria-label": "改哪些元素" });
+      for (const [k, text] of [["one", "只改这一个"], ["all", `改这一类（${t.count} 个）`]] as const) {
+        const b = el("button", { class: "chip", type: "button", "aria-pressed": String(t.scope === k) }, text);
+        b.onclick = () => setScope(k);
+        seg.append(b);
+      }
+      parts.push(seg);
+    }
+    if (!state?.tokens) parts.push(el("div", { class: "note", text: state?.tokensNote ?? "没有设计规范：只能填任意值" }));
+    const rows = el("div", { class: "tw-rows" });
+    let focus: HTMLInputElement | null = null;
+    let openBox: HTMLElement | null = null;
+    for (const [prop, name] of helpers.props) {
+      const edit = t.edits.get(prop);
+      const cur = computed(t.target, prop);
+      const row = el("button", { class: "tw-row", type: "button", "aria-expanded": String(t.open === prop) }, el("span", { class: "k", text: name }));
+      const v = el("span", { class: "v" });
+      if (edit) v.append(`${edit.from || "无"} → `, el("b", { text: edit.to }));
+      else v.append(cur || "—");
+      row.append(v);
+      row.onclick = () => {
+        t.open = t.open === prop ? null : prop;
+        renderTweak();
+      };
+      rows.append(row);
+      if (t.open !== prop) continue;
+      const box = el("div", { class: "tw-edit" });
+      const input = el("input", { "aria-label": `${name}的新值`, placeholder: "填任意值，或点下面的档位" }) as HTMLInputElement;
+      input.value = edit?.to ?? cur;
+      input.onkeydown = (ev) => {
+        if (ev.key === "Enter") setValue(prop, input.value);
+      };
+      input.onchange = () => setValue(prop, input.value);
+      focus = input;
+      openBox = box;
+      const line = el("div", { class: "row" }, input);
+      if (edit) {
+        const undo = el("button", { class: "btn", type: "button" }, "撤销");
+        undo.onclick = () => undoProp(prop);
+        line.append(undo);
+      }
+      box.append(line);
+      const choices = helpers.tweakChoices(prop, state?.tokens ?? null, edit?.to ?? cur);
+      if (choices.length) {
+        const chips = el("div", { class: "chips" });
+        for (const c of choices) {
+          const b = el("button", { class: "chip", type: "button", title: c.token, "aria-pressed": String(edit?.token === c.token) });
+          if (c.swatch) b.append(el("span", { class: "sw", style: `background:${c.swatch}` }));
+          b.append(c.label);
+          b.onclick = () => setValue(prop, c.value, c.token);
+          chips.append(b);
+        }
+        box.append(chips);
+      }
+      if (edit?.offScale) box.append(el("div", { class: "warn", text: "不在档位里：确实要这个值就照存，补丁里会标出来" }));
+      else if (edit?.token) box.append(el("div", { class: "note", text: `是 token ${edit.token}` }));
+      rows.append(box);
+    }
+    parts.push(rows);
+    const name = el("input", { placeholder: "你的名字（只问一次）", "aria-label": "你的名字" }) as HTMLInputElement;
+    name.value = localStorage.getItem(NAME_KEY) ?? "";
+    if (needName && !name.value) parts.push(name);
+    const note = el("input", { placeholder: "补一句（可不写）", "aria-label": "补充说明" }) as HTMLInputElement;
+    note.value = t.note;
+    note.oninput = () => (t.note = note.value);
+    parts.push(note);
+    if (error) parts.push(el("div", { class: "err", text: error }));
+    const reset = el("button", { class: "btn ghost", type: "button" }, "全部撤销") as HTMLButtonElement;
+    reset.disabled = !t.edits.size;
+    reset.onclick = () => {
+      unsetInline(t.restore);
+      t.edits.clear();
+      renderTweak();
+    };
+    const cancel = el("button", { class: "btn", type: "button" }, "取消");
+    cancel.onclick = closeForm;
+    const save = el("button", { class: "btn primary", type: "button" }, `存成补丁${t.edits.size ? `（${t.edits.size}）` : ""}`) as HTMLButtonElement;
+    save.disabled = !t.edits.size;
+    save.onclick = async () => {
+      if (needName && !name.value.trim()) {
+        error = "先写上你的名字";
+        return renderTweak();
+      }
+      if (needName) localStorage.setItem(NAME_KEY, name.value.trim());
+      save.disabled = true;
+      const r = t.target.getBoundingClientRect();
+      const text = helpers.textStart(textOf(t.target), 60);
+      const src = srcOf(t.target);
+      const all = t.scope === "all" && !!t.kind;
+      try {
+        const made = (await call("api/comments", {
+          method: "POST",
+          body: {
+            body: t.note.trim(), at: at(),
+            ...(needName ? { name: name.value.trim() || localStorage.getItem(NAME_KEY) } : {}),
+            selector: t.unique,
+            anchor: { text, rect: { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }, viewport: { w: innerWidth, h: innerHeight }, path: at() },
+            patch: {
+              selector: all ? t.kind : t.unique, tag: t.target.tagName.toLowerCase(), ...(text ? { text } : {}),
+              scope: all ? "all" : "one", ...(all ? { count: t.count } : {}), ...(src ? { src } : {}),
+              changes: [...t.edits].map(([prop, e]) => ({ prop, from: e.from, to: e.to, ...(e.token ? { token: e.token } : {}), ...(e.offScale ? { offScale: true } : {}) })),
+            },
+          },
+        })) as View;
+        // What is on the page now is that patch: it stays on, and comes off with it.
+        applied.set(made.id, t.restore);
+        tweak = null;
+        closeForm();
+        viewVersion = null;
+        toggle(true);
+        await load();
+      } catch (e) {
+        error = (e as Error).message;
+        renderTweak();
+      }
+    };
+    parts.push(el("div", { class: "end" }, reset, cancel, save));
+    // The list keeps where it was scrolled, and the row being edited is shown whole.
+    const scrolled = (pop.querySelector(".tw-rows") as HTMLElement | null)?.scrollTop ?? 0;
+    pop.replaceChildren(...parts);
+    pop.hidden = false;
+    const r = t.target.getBoundingClientRect();
+    pop.style.left = `${Math.max(8, Math.min(innerWidth - 352, r.right + 360 < innerWidth ? r.right + 8 : r.left - 352))}px`;
+    pop.style.top = `${Math.max(8, Math.min(innerHeight - Math.min(innerHeight * 0.72, 600) - 8, r.top))}px`;
+    rows.scrollTop = scrolled;
+    if (openBox) {
+      const b = openBox as HTMLElement;
+      if (b.offsetTop + b.offsetHeight > rows.scrollTop + rows.clientHeight) rows.scrollTop = b.offsetTop + b.offsetHeight - rows.clientHeight;
+      if (b.offsetTop - 30 < rows.scrollTop) rows.scrollTop = Math.max(0, b.offsetTop - 30);
+    }
+    if (focus) setTimeout(() => focus!.focus({ preventScroll: true }), 0);
   }
 
   function focusComment(c: View) {
@@ -494,8 +803,11 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
     const send = el("button", { class: "btn primary", type: "button" }, "提交") as HTMLButtonElement;
     const cancel = el("button", { class: "btn", type: "button" }, "取消");
     cancel.onclick = closeForm;
+    const tweakBtn = target ? el("button", { class: "btn ghost", type: "button", title: "直接改这个元素的间距、字号、颜色，改完存成样式补丁" }, "调样式") : null;
+    if (tweakBtn && target) tweakBtn.onclick = () => openTweak(target);
+    pop.className = "pop";
     const label = target ? `${target.tagName.toLowerCase()}${helpers.textStart(textOf(target), 30) ? `：${helpers.textStart(textOf(target), 30)}` : ""}` : "不指元素，整页的意见";
-    pop.replaceChildren(el("div", { class: "target", text: label }), ...(needName && !name.value ? [name] : []), ta, err, el("div", { class: "end" }, cancel, send));
+    pop.replaceChildren(el("div", { class: "target", text: label }), ...(needName && !name.value ? [name] : []), ta, err, el("div", { class: "end" }, ...(tweakBtn ? [tweakBtn] : []), cancel, send));
     send.onclick = async () => {
       if (!ta.value.trim()) return void (err.textContent = "写一句要改的地方");
       if (needName && !name.value.trim()) return void (err.textContent = "先写上你的名字");
@@ -533,7 +845,11 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
     setTimeout(() => (needName && !name.value ? name : ta).focus(), 0);
   }
   function closeForm() {
+    // Leaving the panel without keeping a patch takes its changes off the page.
+    if (tweak) unsetInline(tweak.restore);
+    tweak = null;
     pop.hidden = true;
+    pop.className = "pop";
     pop.replaceChildren();
   }
   function toggle(open?: boolean) {
@@ -570,6 +886,8 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
     if (now === lastAt) return;
     lastAt = now;
     for (const p of placed.values()) p.el = null;
+    for (const list of applied.values()) unsetInline(list);
+    applied.clear();
     void load();
   };
   for (const m of ["pushState", "replaceState"] as const) {
@@ -587,6 +905,6 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
 
 /** The script the preview page loads: the helpers above, then the overlay started with where the host answers. */
 export function overlayScript(api: string): string {
-  const fns = [stableClass, cssQuote, selectorFor, textStart, locate, lostPoint];
-  return `(function(){"use strict";\n${fns.map((f) => f.toString()).join("\n")}\n(${overlayMain.toString()})(${JSON.stringify(api)}, { selectorFor: selectorFor, locate: locate, lostPoint: lostPoint, textStart: textStart });\n})();\n`;
+  const fns = [stableClass, cssQuote, selectorFor, textStart, locate, lostPoint, tweakChoices, tweakMatch];
+  return `(function(){"use strict";\n${fns.map((f) => f.toString()).join("\n")}\n(${overlayMain.toString()})(${JSON.stringify(api)}, { selectorFor: selectorFor, locate: locate, lostPoint: lostPoint, textStart: textStart, stableClass: stableClass, tweakChoices: tweakChoices, tweakMatch: tweakMatch, props: ${JSON.stringify(TWEAK_PROPS)} });\n})();\n`;
 }

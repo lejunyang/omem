@@ -23,6 +23,7 @@ import { accessibleSpaces, OWNER, userName } from "../core/users.ts";
 import { HttpError, newId, now, truncate } from "../core/util.ts";
 import { repoProtoOf, sceneAddress } from "./repo-proto.ts";
 import { continueProto, getProto, protoOfRun, protoVersions, type UiProto } from "./protos.ts";
+import { patchLines, patchSentence, type StylePatch } from "./patches.ts";
 
 export type CommentStatus = "open" | "doing" | "done" | "dropped";
 export type CommentSource = "preview" | "extension" | "lark" | "web";
@@ -56,6 +57,8 @@ export type UiComment = {
   fixedIn: number | null;
   reply: string | null;
   replyAt: string | null;
+  /** A style patch tweaked on the preview page (patches.ts); null for words only. */
+  patch: StylePatch | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -63,12 +66,12 @@ export type UiComment = {
 type Row = {
   id: string; proto_id: string; space_id: string; seq: number; version: number; scene: string | null; selector: string | null; anchor: string | null; shot_id: string | null;
   body: string; images: string; author_user: string | null; author_key: string | null; author_name: string; source: CommentSource; status: CommentStatus;
-  batch_run: string | null; fixed_in: number | null; reply: string | null; reply_at: string | null; created_at: string; updated_at: string;
+  batch_run: string | null; fixed_in: number | null; reply: string | null; reply_at: string | null; patch?: string | null; created_at: string; updated_at: string;
 };
 const toComment = (r: Row): UiComment => ({
   id: r.id, protoId: r.proto_id, seq: r.seq, version: r.version, scene: r.scene, selector: r.selector, anchor: r.anchor ? (JSON.parse(r.anchor) as CommentAnchor) : null,
   shotId: r.shot_id, body: r.body, images: JSON.parse(r.images || "[]") as CommentImage[], author: { userId: r.author_user, keyId: r.author_key, name: r.author_name },
-  source: r.source, status: r.status, batchRun: r.batch_run, fixedIn: r.fixed_in, reply: r.reply, replyAt: r.reply_at, createdAt: r.created_at, updatedAt: r.updated_at,
+  source: r.source, status: r.status, batchRun: r.batch_run, fixedIn: r.fixed_in, reply: r.reply, replyAt: r.reply_at, patch: r.patch ? (JSON.parse(r.patch) as StylePatch) : null, createdAt: r.created_at, updatedAt: r.updated_at,
 });
 
 /**
@@ -224,6 +227,8 @@ export type AddInput = {
   shotId?: string | null;
   images?: CommentImage[];
   source: CommentSource;
+  /** A style patch (checked by patches.ts checkPatch); its sentence is the body when no words were written. */
+  patch?: StylePatch | null;
   /** The preview a key link's holder is on (checked against the prototype's). */
   preview?: string;
 };
@@ -231,7 +236,9 @@ export type AddInput = {
 export function addComment(app: App, by: Commenter, protoId: string, input: AddInput): UiComment {
   const p = protoFor(app, by, protoId, input.preview);
   if (p.status === "dropped") throw new HttpError(409, "这个原型已经放弃了，不再收批注");
-  const body = input.body.trim();
+  const words = input.body.trim();
+  // A patch says itself: the sentence first, what the person added after it.
+  const body = input.patch ? [patchSentence(input.patch), words].filter(Boolean).join("\n\n") : words;
   if (!body && !input.images?.length) throw new HttpError(400, "批注要写点什么");
   const version = input.version && input.version >= 1 && input.version <= p.version ? input.version : p.version;
   const author = "userId" in by
@@ -241,10 +248,10 @@ export function addComment(app: App, by: Commenter, protoId: string, input: AddI
   const anchor = input.anchor ? JSON.stringify(cleanAnchor(input.anchor)) : null;
   const id = newId("udc");
   const at = now();
-  run(app.db, `insert into uidesign_comments(id,proto_id,space_id,seq,version,scene,selector,anchor,shot_id,body,images,author_user,author_key,author_name,source,status,batch_run,fixed_in,reply,reply_at,created_at,updated_at)
-    select ?,?,?,coalesce(max(seq),0)+1,?,?,?,?,?,?,?,?,?,?,?,'open',null,null,null,null,?,? from uidesign_comments where proto_id = ?`,
+  run(app.db, `insert into uidesign_comments(id,proto_id,space_id,seq,version,scene,selector,anchor,shot_id,body,images,author_user,author_key,author_name,source,status,batch_run,fixed_in,reply,reply_at,patch,created_at,updated_at)
+    select ?,?,?,coalesce(max(seq),0)+1,?,?,?,?,?,?,?,?,?,?,?,'open',null,null,null,null,?,?,? from uidesign_comments where proto_id = ?`,
     id, p.id, p.spaceId, version, input.scene?.trim().slice(0, 80) || null, input.selector?.trim().slice(0, 1000) || null, anchor, input.shotId ?? null,
-    body.slice(0, 8000), JSON.stringify((input.images ?? []).slice(0, 10)), author.user, author.key, author.name, input.source, at, at, p.id);
+    body.slice(0, 8000), JSON.stringify((input.images ?? []).slice(0, 10)), author.user, author.key, author.name, input.source, input.patch ? JSON.stringify(input.patch) : null, at, at, p.id);
   return getComment(app, id);
 }
 
@@ -299,6 +306,7 @@ export function commentLine(c: UiComment, opts: { long?: boolean } = {}): string
     `  ${truncate(c.body, opts.long ? 4000 : 600).replace(/\n/g, "\n  ")}`,
   ];
   for (const img of c.images) lines.push(`  图片：${img.url}${img.title ? `（${img.title}）` : ""}`);
+  if (c.patch) for (const l of patchLines(c.patch)) lines.push(`  ${l}`);
   if (c.shotId) lines.push(`  元素截图：产物 ${c.shotId}`);
   if (c.reply) lines.push(`  处理者的回话：${truncate(c.reply, 600)}`);
   return lines.join("\n");
@@ -320,6 +328,7 @@ export function handOffComments(app: App, userId: string, protoId: string, note?
     `按批注改：下面 ${batch.length} 条批注是一批${open.length > batch.length ? `（共 ${open.length} 条待改，先交这 ${batch.length} 条）` : ""}，一起改完再交新一版。`,
     note?.trim() ? `发起的人补充：${note.trim()}` : "",
     batch.map((c) => commentLine(c)).join("\n"),
+    batch.some((c) => c.patch && !c.patch.writeback) ? PATCH_HINT : "",
     "每条改完用 uidesign_proto_comments(proto, update=[{comment: 编号, status: \"done\", note: 一句怎么改的}]) 标上；拿不准、或者不打算改的，用 status \"ask\" 写一句问题或理由，留给提的人看。都过一遍以后用 uidesign_proto_snapshot 交新一版：标了 done 的记在新版本上，没标的退回待改。",
   ].filter(Boolean).join("\n\n");
   const r = continueProto(app, userId, p.id, text);
@@ -327,7 +336,11 @@ export function handOffComments(app: App, userId: string, protoId: string, note?
   return { proto: r.proto, runId: r.runId, comments: batch.map((c) => getComment(app, c.id)) };
 }
 
-export type ProtoCommentUpdate = { comment: number; status: "done" | "ask"; note: string };
+/** Said with a batch that has style patches: how to write them back (the skill uidesign-prototype says more). */
+export const PATCH_HINT = "带“样式补丁”的几条是设计同学在页面上直接调好的值，照着写回源码：找到决定这个元素样式的那条规则或组件属性（有源码位置先看那里；“改这一类”改共用的规则，“只改这一个”只改它自己的），值用补丁里写的 token 对应的变量或类名，不写字面量；补丁里标了“不在档位里”的值照写，并在 note 里说一句。改完用 uidesign_lint 查一遍，再用 uidesign_proto_comments 标 done。找不到落点、或者要改结构（换组件、挪元素）才能做到的，标 status \"cannot\" 并写一句为什么：宿主把它退成普通批注，等提的人再说。";
+
+/** done: fixed, at the next version; ask: a question or reason left for whoever wrote it; cannot: a style patch that cannot be written back (it becomes an ordinary comment). */
+export type ProtoCommentUpdate = { comment: number; status: "done" | "ask" | "cannot"; note: string };
 
 /**
  * The prototyper (in a turn of this prototype) settles comments: done with a word on how (recorded at the
@@ -341,6 +354,13 @@ export function prototyperUpdate(app: App, runId: string, protoId: string, updat
     if (!c) return `- #${u.comment}：没有这条批注`;
     if (c.status === "dropped") return `- #${u.comment}：已经关掉了，不用改`;
     const at = now();
+    if (u.status === "cannot") {
+      if (!c.patch) return `- #${u.comment}：这条不是样式补丁，用 ask 说明为什么不改`;
+      // Back to an ordinary comment: open, out of the batch, the patch kept with why it did not go in.
+      const patch: StylePatch = { ...c.patch, writeback: { state: "cannot", note: u.note.trim(), runId, at } };
+      run(app.db, "update uidesign_comments set status = 'open', batch_run = null, fixed_in = null, patch = ?, reply = ?, reply_at = ?, updated_at = ? where id = ?", JSON.stringify(patch), u.note.trim(), at, at, c.id);
+      return `- #${u.comment}：写不回，已退成普通批注（补丁留着），等${c.author.name}再说`;
+    }
     if (u.status === "done") {
       run(app.db, "update uidesign_comments set status = 'done', fixed_in = null, reply = ?, reply_at = ?, updated_at = ? where id = ?", u.note.trim(), at, at, c.id);
       return `- #${u.comment}：标为改好，交下一版时记在那一版上`;
@@ -361,9 +381,13 @@ export function settleCommentBatch(app: App, protoId: string, runId: string, seq
   const at = now();
   for (const c of done) run(app.db, "update uidesign_comments set fixed_in = ?, batch_run = null, updated_at = ? where id = ?", seq, at, c.id);
   for (const c of left) run(app.db, "update uidesign_comments set status = 'open', batch_run = null, updated_at = ? where id = ?", at, c.id);
-  if (!done.length && !left.length) return "";
+  // Style patches of this turn the prototyper could not write back (already open again, as ordinary comments).
+  const cannot = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'open' and patch is not null order by seq limit ?", protoId, LIST_MAX)
+    .map(toComment).filter((c) => c.patch?.writeback?.runId === runId);
+  if (!done.length && !left.length && !cannot.length) return "";
   const lines = ["**这一批批注**"];
   if (done.length) lines.push(`改了 ${done.length} 条：\n${done.map((c) => `- #${c.seq}（${c.author.name}）${truncate(c.body.split("\n")[0], 60)}${c.reply ? ` → ${truncate(c.reply, 120)}` : ""}`).join("\n")}`);
+  if (cannot.length) lines.push(`样式补丁写不回 ${cannot.length} 条，退成普通批注（补丁留着）：\n${cannot.map((c) => `- #${c.seq}（${c.author.name}）${truncate(c.body.split("\n")[0], 60)}：${truncate(c.patch!.writeback!.note, 160)}`).join("\n")}`);
   if (left.length) lines.push(`没改 ${left.length} 条，退回待改：\n${left.map((c) => `- #${c.seq}（${c.author.name}）${truncate(c.body.split("\n")[0], 60)}：${c.reply ? truncate(c.reply, 160) : "处理者没说原因"}`).join("\n")}`);
   return lines.join("\n\n");
 }

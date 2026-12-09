@@ -3506,6 +3506,9 @@ export const migrations: readonly string[] = [
    );
    create unique index if not exists uidesign_pairs_key on uidesign_pairs(space_id, baseline, page, root);
    create index if not exists uidesign_pairs_space on uidesign_pairs(space_id, updated_at);`,
+  // A style patch on a comment (uidesign/patches.ts): values tweaked on the preview page, kept as JSON
+  // (selector, element text, each property's old and new value and token); the prototyper writes it back.
+  `alter table uidesign_comments add column patch text;`,
 ];
 
 /**
