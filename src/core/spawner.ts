@@ -59,6 +59,9 @@ let seq = 0;
 const pending = new Map<number, Pending>();
 let crashTimes: number[] = [];
 let directUntil = 0;
+/** Tests that mock node:child_process in their own process: commands run there, not in the helper. */
+let directForTests = false;
+export function setSpawnerDirectForTests(on: boolean) { directForTests = on; }
 const counts = { handled: 0, crashes: 0, direct: 0 };
 let pings = 0;
 const pongs = new Map<number, () => void>();
@@ -214,7 +217,7 @@ export function execFileAsync(file: string, args: readonly string[] = [], option
       return;
     }
     const req: RunRequest = { ...rest, file, args: [...args], env: env ?? { ...process.env } };
-    const child = start();
+    const child = directForTests ? null : start();
     if (child) {
       const id = ++seq;
       let deadline: ReturnType<typeof setTimeout> | undefined;

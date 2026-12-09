@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { migrations } from "../src/core/db.ts";
+import { migrations, run } from "../src/core/db.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { codeChainRounds } from "../src/agents/code-chain.ts";
 import { lastRound } from "../src/agents/code-tasks.ts";
@@ -41,7 +41,10 @@ it("upgrades existing libraries so a delegation's rounds and a chain's runs are 
     const second = createRun(app, { kind: "code", spaceId: "personal", title: "第 2 轮", input: { task: "退款", round: 2, continueFrom: root.id }, parentId: ask.id });
     createRun(app, { kind: "review", spaceId: "personal", title: "评审", input: { codeRunId: second.id }, parentId: second.id });
     const other = createRun(app, { kind: "code", spaceId: "personal", title: "另一次", input: { task: "别的" } });
-    createRun(app, { kind: "code", spaceId: "personal", title: "另一次第 2 轮", input: { task: "别的", continueFrom: other.id } });
+    const otherSecond = createRun(app, { kind: "code", spaceId: "personal", title: "另一次第 2 轮", input: { task: "别的", continueFrom: other.id } });
+    // Two runs made in the same millisecond tie on created_at; rounds are minutes apart in practice.
+    run(app.db, "update runs set created_at = ? where id = ?", "2026-01-01T00:00:00.000Z", other.id);
+    run(app.db, "update runs set created_at = ? where id = ?", "2026-01-01T00:05:00.000Z", otherSecond.id);
     for (const sql of SHAPES) {
       const args = sql.split("?").length - 1 === 2 ? [root.id, root.id] : [root.id];
       const plan = sqlitePlan(app.db, sql, ...args);

@@ -10,6 +10,9 @@ import { dropWorktreeSpace, indexBranch, refreshBranchIndexes, sweepWorktreeSpac
 import { cleanItems } from "../src/agents/code-cleanup.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { testApp } from "./helpers.ts";
+import { setSpawnerDirectForTests } from "../src/core/spawner.ts";
+// The execFile mock below lives in this process; git commands must start here, not in the spawner helper.
+setSpawnerDirectForTests(true);
 
 const calls = vi.hoisted(() => { vi.resetModules(); return [] as string[][]; });
 vi.mock("node:child_process", async (original) => {
