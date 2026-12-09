@@ -14,7 +14,7 @@ import UiSegmented from "./UiSegmented.vue";
  * spec as it is now, why, and what it rests on (citations open in the drawer). Whoever may edit specs
  * accepts (written into the file and committed) or rejects; everyone else reads.
  */
-const props = defineProps<{ spec: string; merged: Spec | null; editor: boolean }>();
+const props = defineProps<{ spec: string; chain: string[]; merged: Spec | null; editor: boolean }>();
 const emit = defineEmits<{ changed: [] }>();
 const status = ref<"pending" | "accepted" | "rejected">("pending");
 const list = ref<SpecProposal[] | null>(null);
@@ -23,10 +23,11 @@ let seq = 0;
 async function load() {
   const my = ++seq;
   list.value = null;
-  const r = await get<{ proposals: SpecProposal[] }>(`/api/uidesign/specs/${encodeURIComponent(props.spec)}/proposals?status=${status.value}`).catch(() => ({ proposals: [] as SpecProposal[] }));
-  if (my === seq) list.value = r.proposals;
+  // This spec's and those of the specs it extends: what is proposed on the team's spec changes this one too.
+  const lists = await Promise.all(props.chain.map((n) => get<{ proposals: SpecProposal[] }>(`/api/uidesign/specs/${encodeURIComponent(n)}/proposals?status=${status.value}`).then((r) => r.proposals).catch(() => [] as SpecProposal[])));
+  if (my === seq) list.value = lists.flat().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
-watch([() => props.spec, status], load, { immediate: true });
+watch([() => props.chain.join(" "), status], load, { immediate: true });
 
 const MODE: Record<string, string> = { replace: "替换", add: "新增", append: "追加", remove: "删除" };
 const shown = computed(() => (list.value ?? []).map((p) => ({ p, cmp: proposalCompare(p.change, props.merged), file: proposalFile(p, props.merged) })));
@@ -42,7 +43,7 @@ async function decide(p: SpecProposal, accept: boolean) {
     note = t.trim() || undefined;
   }
   try {
-    await post(`/api/uidesign/specs/${encodeURIComponent(props.spec)}/proposals/${p.id}/${accept ? "accept" : "reject"}`, note ? { note } : {});
+    await post(`/api/uidesign/specs/${encodeURIComponent(p.spec)}/proposals/${p.id}/${accept ? "accept" : "reject"}`, note ? { note } : {});
     toast(accept ? "已接受，规范文件已更新" : "已拒绝", "ok");
     delete errors.value[p.id];
     emit("changed");
@@ -67,7 +68,7 @@ async function decide(p: SpecProposal, accept: boolean) {
         <strong class="ud-what">{{ cmp.what }}</strong>
         <span class="badge">{{ MODE[cmp.mode] }}</span>
         <span class="spacer" />
-        <span class="small muted">{{ who(p) }} · {{ relTime(p.createdAt) }} · <code>{{ p.file }}</code>{{ p.spec !== spec ? ` · 规范 ${p.spec}` : "" }}</span>
+        <span class="small muted">{{ who(p) }} · {{ relTime(p.createdAt) }} · <code>{{ p.file }}</code>{{ p.spec !== spec ? ` · 改的是上一级 ${p.spec}` : "" }}</span>
       </header>
       <p class="ud-reason"><RichText :text="p.reason" :space="p.space" /></p>
       <p v-if="p.evidence.length" class="small"><span class="muted">依据：</span><RichText :text="evidence(p)" :space="p.space" /></p>

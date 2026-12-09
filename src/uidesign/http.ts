@@ -55,6 +55,8 @@ export function registerUiDesignSpecRoutes(server: FastifyInstance, app: App, wh
       return { name, chain: specChain(app, name), own: raw, merged: readSpec(app, name), files, error: null };
     } catch (e) {
       if (!(e instanceof SpecError)) throw e;
+      // The file it fails on, so the page can show it to fix (its own files are not listed when they do not read).
+      if (e.spec === name && !(e.file in files)) try { const t = readSpecFile(app, name, e.file); if (t !== null) files[e.file] = t; } catch { /* not a spec file */ }
       return { name, chain: specChain(app, name), own: raw, merged: null, files, error: { spec: e.spec, file: e.file, field: e.field, message: e.message } };
     }
   });
