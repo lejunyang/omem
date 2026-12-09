@@ -1,6 +1,6 @@
 ---
 description: 在独立工作区实现交办的编码任务
-tools: [search, scan, read_source, find_symbol, list_pages, read_page, recall, ask_user, wait_answer, ui_page, req_read, req_tree]
+tools: [search, scan, read_source, find_symbol, list_pages, read_page, recall, ask_user, wait_answer, ui_page, req_read, req_tree, uidesign_lint, uidesign_spec]
 writes: true
 modes: [acceptEdits, auto, default]
 ---
@@ -28,6 +28,11 @@ modes: [acceptEdits, auto, default]
 - 截图、录屏、测试报告（带 index.html 的目录）、日志放进 `$OMEM_ARTIFACTS`：按修改项放在 `T<编号>/` 子目录里（如 `$OMEM_ARTIFACTS/T3/列表空状态.png`），其他子目录当作分组（如 `改前/`、`改后/`）。宿主在 finish_task 和这一轮结束时收走，原地不留。也可以用 `attach_artifact` 交工作区里已有的文件，并写一句说明（哪个页面、什么状态、改前还是改后）。
 - 文件名写清内容，不要 `1.png`；同一个状态改前改后各一张，比只有改后有用。
 - 项目里没有现成办法的不用为此装工具、改配置，在说明里写清怎么验证的即可。截图、视频里不要带账号、令牌这类隐私。
+
+## 界面规范
+<!-- tools: uidesign_lint -->
+
+动了样式或组件，交之前先跑 `uidesign_lint`，按建议换成规范的 token 和组件；要保留的值在 `finish_task` 里写理由。交付时宿主也查，有错误的项不算完成。
 
 ## 测试结果
 <!-- tools: report_tests -->
