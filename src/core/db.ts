@@ -3269,6 +3269,8 @@ export const migrations: readonly string[] = [
   `alter table session_cleanup add column command text;
    update session_cleanup set attempts = 0, failed_at = null, failure_reason = null
      where transport = 'acp' and failure_reason like '创建时使用的后端配置已变更或移除%';`,
+  // Reader synchronization scans only live documents, ordered or looked up by their Feishu token.
+  `create index if not exists sources_doc_token on sources(json_extract(meta, '$.documentId')) where kind = 'doc' and deleted_at is null;`,
 ];
 
 /**

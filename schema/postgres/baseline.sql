@@ -1,5 +1,5 @@
 -- 由 node scripts/sql-pg-schema.ts 生成；不要手改。
--- SQLite 最终结构版本 264；PostgreSQL 16+。先安装 compat.sql。
+-- SQLite 最终结构版本 265；PostgreSQL 16+。先安装 compat.sql。
 begin;
 
 -- table: agent_hosts
@@ -1758,6 +1758,9 @@ CREATE INDEX source_routes_verdict on source_routes(verdict) where verdict is no
 
 -- index: source_routes_sync
 CREATE UNIQUE INDEX source_routes_sync on source_routes(sync_key) where sync_key != '';
+
+-- index: sources_doc_token
+CREATE INDEX sources_doc_token on sources(omem_compat.json_extract(meta, '$.documentId')) where kind = 'doc' and deleted_at is null;
 
 -- index: sources_definitions
 CREATE INDEX sources_definitions on sources(space_id, captured_at, id, title)
