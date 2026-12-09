@@ -18,6 +18,8 @@
 | **记忆与技能** | 夜间做梦（`dreamer`）、记忆盲评复核（`memory-reviewer`）、记忆目录整理（`memory-organizer`）、技能分组整理（`skill-organizer`） |
 | **复盘与改进** | 档案复盘（`coach`）、盯群经验提炼（`listen-coach`）、夜间回放盲评（`replay-judge`）、评测集评判（`eval-judge`）、回复效果回扫（`outcome-reviewer`）、AI 规则起草（`ai-policy-writer`） |
 
+内置插件也带档案，在列表里归在“来自插件”。比如“界面设计协作”插件带三个：设计助理（`uidesign-assistant`，群里的界面需求先问清楚再交给设计同学）、原型处理者（`uidesign-prototyper`，在业务仓库的真实页面上改出原型）、界面规范评审（`uidesign-checker`，改了界面文件时自动加进评审，对着规范走查代码）。用法见[界面设计协作](./uidesign)。
+
 ### 档案多了怎么找：分组和搜索
 
 Agent 页左边的列表按分组折叠，顶上有一个搜索框：
