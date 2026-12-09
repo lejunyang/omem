@@ -45,7 +45,7 @@ describe("platform packs", async () => {
   };
 
   it("gives a platform its own features, each asking for its scopes", () => {
-    expect(featuresOf("connect-figma").map((f) => f.id)).toEqual(["design", "comments", "projects", "versions", "library", "variables", "dev", "selection"]);
+    expect(featuresOf("connect-figma").map((f) => f.id)).toEqual(["design", "comments", "projects", "versions", "library", "variables", "dev"]);
     const asked = featuresOf("connect-figma").flatMap((f) => f.scopes);
     // `projects:read` is deprecated at Figma: an app made today cannot be given it, and asking for it fails the whole authorization.
     expect(asked).toContain("folders:read");

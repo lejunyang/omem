@@ -164,6 +164,13 @@ function connect(provider: string, features: string[], scopes = "") {
   if (scopes) q.set("scopes", scopes);
   location.href = `/api/auth/${provider}/start?${q}`;
 }
+/** A platform's features that are not granted yet, and the ones of them ticked to authorize together. */
+const pendingOf = (p: Available) => (connOf(p.id)?.features ?? p.features).filter((f) => !f.on).map((f) => f.id);
+const chosenOf = (p: Available) => (picked.value[p.id] ?? []).filter((id) => pendingOf(p).includes(id));
+function pickAll(p: Available) {
+  const all = pendingOf(p);
+  picked.value[p.id] = chosenOf(p).length === all.length ? [] : all;
+}
 async function disconnectProvider(c: Conn) {
   if (!(await confirmDialog(`断开${c.label}连接？`, { message: "omem 不再以你的身份读写，已经保存的内容保留。之后要用再连接。", okText: "断开", danger: true }))) return;
   try {
@@ -189,7 +196,7 @@ function provSummary(p: Available) {
 }
 /** Connecting from a folded card: with nothing chosen yet, open it to choose first. */
 function connectFolded(p: Available) {
-  const chosen = picked.value[p.id] ?? [];
+  const chosen = chosenOf(p);
   if (p.credentials || !chosen.length) openProv.value[p.id] = true;
   else connect(p.id, chosen);
 }
@@ -395,8 +402,12 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
               <UiCheckbox :model-value="!f.paused" switch size="sm" :aria-label="`omem 使用${f.label}`" @change="(v) => useFeature(p.id, f, v)" />
             </template>
             <span v-else-if="f.on" class="badge accent">已打开</span>
-            <button v-else-if="connOf(p.id)" class="btn sm" :disabled="!conns?.may || !!p.unavailable" @click="connect(p.id, [f.id])">打开</button>
-            <UiCheckbox v-else v-model="picked[p.id]" :value="f.id" size="sm" :aria-label="f.label" />
+            <UiCheckbox v-else v-model="picked[p.id]" :value="f.id" size="sm" :disabled="!conns?.may || !!p.unavailable" :aria-label="f.label" />
+          </div>
+          <!-- What is not granted yet is ticked and authorized in one go, connected or not: one trip to the platform. -->
+          <div v-if="pendingOf(p).length" class="row wrap">
+            <button class="btn sm primary" :disabled="!conns?.may || !!p.unavailable || !chosenOf(p).length" @click="connect(p.id, chosenOf(p))">{{ connOf(p.id) ? `授权选中的 ${chosenOf(p).length} 项` : `连接${p.label}` }}</button>
+            <button v-if="pendingOf(p).length > 1" class="btn ghost sm" :disabled="!conns?.may || !!p.unavailable" @click="pickAll(p)">{{ chosenOf(p).length === pendingOf(p).length ? "全不选" : "全选" }}</button>
           </div>
         </div>
         <div v-if="p.id === 'lark' && connOf('lark')?.capture" class="stack tight capture">
@@ -420,7 +431,6 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
           <LarkDocExclusions v-if="featureOn(connOf('lark')!, 'docs')" :disabled="!connOf('lark')!.capture!.docs" />
         </div>
         <p v-if="connOf(p.id) && !p.credentials" class="muted small">关掉的功能 omem 不再使用，{{ p.label }}那边的授权还在；要连授权一起撤销，在{{ p.label }}里取消对这个应用的授权。</p>
-        <div v-if="!connOf(p.id) && !p.credentials" class="row"><button class="btn sm primary" :disabled="!conns?.may || !!p.unavailable || !(picked[p.id] ?? []).length" @click="connect(p.id, picked[p.id] ?? [])">连接{{ p.label }}</button></div>
         <p v-if="connOf(p.id)?.lastError" class="small warn-text">{{ connOf(p.id)!.lastError }}</p>
         <div v-if="watchesOf(p.id).length" class="stack tight">
           <span class="small muted">定时同步（让助手“盯着”某个文件、页面或仓库后出现在这里）：</span>
