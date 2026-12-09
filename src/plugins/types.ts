@@ -2,6 +2,8 @@ import type { z } from "zod";
 import type { App } from "../core/app.ts";
 import type { PluginStore } from "./store.ts";
 export type { CloudIdentity } from "../../packages/plugin-sdk/cloud-identity.ts";
+import type { PluginArtifact, PluginArtifactInput } from "../../packages/plugin-sdk/objects.ts";
+export type { PluginArtifact, PluginArtifactInput };
 
 export type { PluginStore };
 
@@ -73,6 +75,12 @@ export type PluginContext = {
    * space this call may write (the run's own by default). Tool calls only; the same uri updates it.
    */
   saveSource?(input: PluginSourceInput): { id: string; created: boolean; changed: boolean; space: string };
+  /**
+   * Keep an image or other bytes (a rendered frame, an export), at most 20 MB: on this call's run as
+   * one of its artifacts (src/agents/artifacts.ts), or, with no run, as a stored file of this person
+   * (src/agents/attachments.ts). Tool calls only.
+   */
+  saveArtifact?(input: PluginArtifactInput): Promise<PluginArtifact>;
   /** This person's watches: things on a connected platform kept in sync as sources (src/plugins/platforms.ts). Tool calls only. */
   watches?: {
     add(input: { provider: string; kind: string; target: string; title?: string; space?: string }): PlatformWatch;
@@ -125,14 +133,25 @@ export type PluginPlatform = {
   syncMinutes?: number;
   /** A few lines for the agent: how to find ids, what each reader gives. */
   guide?: string;
+  /**
+   * People may share their connection with members (src/auth/connection-sharing.ts): a member who has
+   * not connected the platform uses it through `ctx.connection()`, which then says so (`shared`).
+   */
+  shareable?: boolean;
 };
 export type PlatformWatch = { id: string; provider: string; kind: string; target: string; title: string; spaceId: string; lastRunAt: string | null; lastError: string | null };
 
 /** `uri`: the platform's own stable address of the thing (`notion:page/<id>`), so a later capture updates it instead of adding another. */
 export type PluginSourceInput = { space?: string; kind?: "doc" | "chat" | "web" | "note"; uri: string; title: string; text: string; meta?: Record<string, unknown> };
 
-/** `base`: where its calls go (the provider's apiBase), null when the owner has not set it up. */
-export type PluginConnection = { account: string; scopes: string[]; base: string | null; fetch(path: string, init?: RequestInit): Promise<Response> };
+/**
+ * `base`: where its calls go (the provider's apiBase), null when the owner has not set it up.
+ * `shared`: the caller has not connected the platform and this is someone else's connection shared with
+ * them; the platform sees its owner, so what is written for the caller should say who asked for it.
+ */
+export type PluginConnection = { account: string; scopes: string[]; base: string | null; fetch(path: string, init?: RequestInit): Promise<Response>; shared?: PluginSharedConnection };
+export type { PluginSharedConnection } from "../../packages/plugin-sdk/objects.ts";
+import type { PluginSharedConnection } from "../../packages/plugin-sdk/objects.ts";
 
 export type PluginSignal = { kind: string; keys: Record<string, unknown>; payload?: unknown };
 /**

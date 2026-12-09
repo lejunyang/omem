@@ -1,1 +1,0 @@
-import { run } from "../../src/core/db.ts"; import type { Db } from "../../src/core/db.ts"; export function insert(db: Db) { run(db, "insert into things values (?)"); }

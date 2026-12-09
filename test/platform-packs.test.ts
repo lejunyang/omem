@@ -45,13 +45,13 @@ describe("platform packs", async () => {
   };
 
   it("gives a platform its own features, each asking for its scopes", () => {
-    expect(featuresOf("connect-figma").map((f) => f.id)).toEqual(["design", "comments", "projects", "versions", "library", "variables", "dev"]);
+    expect(featuresOf("connect-figma").map((f) => f.id)).toEqual(["design", "comments", "projects", "versions", "library", "variables", "dev", "comments-write", "dev-write"]);
     const asked = featuresOf("connect-figma").flatMap((f) => f.scopes);
     // `projects:read` is deprecated at Figma: an app made today cannot be given it, and asking for it fails the whole authorization.
     expect(asked).toContain("folders:read");
     expect(asked).not.toContain("projects:read");
-    // The tools only read: nothing that writes to Figma is asked for.
-    expect(asked.filter((s) => !s.endsWith(":read"))).toEqual([]);
+    // Writing is only comments and dev resources, each its own feature (docs/v2/ui-design.md §9.2); never variables.
+    expect(asked.filter((s) => !s.endsWith(":read"))).toEqual(["file_comments:write", "file_dev_resources:write"]);
     // The owner is told which scopes to give the app on the platform's side.
     const fields = setAppConfig(app, "connect-figma", { clientId: "fid", clientSecret: "fsec" });
     expect(fields.find((f) => f.key === "scopes")?.help).toContain("file_content:read、file_metadata:read、file_comments:read、folders:read、file_versions:read");

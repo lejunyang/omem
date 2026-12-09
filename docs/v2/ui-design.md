@@ -1,6 +1,6 @@
 # 界面设计协作：设计助理、原型、检查与走查
 
-状态：2026-12-10 设计第三版。已经实现的：Figma 平台包的只读功能和账号页勾选几项一起授权；设计规范库（A2，见 4.1）；设计助理（A3，见 5.1、5.2）；预览对成员和访客开放（A4，见 6.4）；源码检查（A5，见 8.2）。其余未实现。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
+状态：2026-12-10 设计第三版。第一批五包已实现：Figma 读写工具和连接共享（A1，见 9.1、9.2）、设计规范库（A2，见 4.1）、设计助理（A3，见 5.1、5.2）、预览对成员和访客开放（A4，见 6.4）、源码检查（A5，见 8.2）。此前已有 Figma 平台包的只读功能和账号页勾选几项一起授权。其余未实现。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
 
 名字：这件事在代码里叫 `uidesign`。`design` 已经指“技术方案”（`src/designs/`、`read_design`、`submit_design`、角色 `tech-designer`），不再混用。
 
@@ -424,28 +424,31 @@ type Finding = {
 
 ## 9. Figma
 
-### 9.1 读
+### 9.1 读（已实现，2026-12-10）
 
-工具放在 `plugins/figma`：
+工具放在 `plugins/figma`（`read-tools.ts`），分组 `figma`，连了 Figma（自己的或共享给他的）才有：
 
 | 工具 | 做什么 |
 | --- | --- |
-| `figma_node` | 读一个或几个节点：尺寸、自动布局、填充描边、文字样式、组件引用和变体、绑定的变量，整理成紧凑的树；限深度和大小 |
-| `figma_render` | 把节点渲染成图片，存成运行产物或材料 |
-| `figma_tokens` | 变量和样式整理成 `tokens.json` 的结构；不是企业版时只读样式并说明 |
-| `figma_components` | 文件或团队发布的组件、组件集和变体清单 |
+| `figma_node` | 读一个或几个节点（最多 10 个），整理成 `ProbeNode` 树，每个节点一份 `Probe`（`source: "figma"`）。`box` 相对父节点内容区（去掉内边距）；自动布局 → `dir` / `gap` / `pad` / `align` / `justify`；第一个可见的纯色填充 → `bg`（文字是 `color`）；文字样式、圆角、描边、阴影、透明度；组件实例 → `comp`（组件集名和变体值）；绑定的变量 → `vars`（按样式键记变量名，变量接口读不到时是 id）。深度默认 4、最多 8；结果超过 `max_chars`（默认 4 万字符）时从最深一层往上截，被截的节点写 `more` |
+| `figma_render` | `/v1/images` 拿签名地址后下载，用 `ctx.saveArtifact` 存成运行产物（没有运行时存成调用者的文件）；一次最多 6 个，png / jpg / svg，scale 0.5–4 |
+| `figma_tokens` | 变量整理成 `Tokens`：颜色按模式（各模式值相同时只写一个），间距、圆角、字号、字重取档位去重排序，别名解到最终值（按同名模式，否则目标集合的默认模式），可按集合名筛。数值变量先看 Figma 里设的用途（scopes），没设时看名字。变量接口回 403 时读 `/styles` 加样式所在的节点，说明“只读了样式” |
+| `figma_components` | 文件（`/components`、`/component_sets`）或团队库（`/v1/teams/:id/…`，最多 5 页）的组件集和变体取值、单独的组件，每项带 `figma.key` 和名字 |
 
-要给插件上下文补一个能力：存图片和二进制（`ctx.saveArtifact`），现在插件只能存文字材料。
+转换是导出的纯函数（`probe.ts` 的 `figmaToProbe` / `fitProbes`，`tokens.ts` 的 `variablesToTokens` / `stylesToTokens`，`components.ts` 的 `componentCatalog`），对照检查和 Figma 插件复用。`ProbeNode` 为此加了三个可选字段：`name`（图层名）、`vars`、`more`。
 
-### 9.2 写评论和开发资源
+插件上下文的 `ctx.saveArtifact({ name, data, caption })`（`src/plugins/artifacts.ts`）：有运行时存成这次运行的产物（`src/agents/artifacts.ts` 的 `attachBytes`，带 key 的地址），没有运行时（插件页、外部 Agent）存成调用者的存储文件（`/api/files/<名字>`，和对话里的附件同一处）。单个 20 MB，隔离运行的插件经 rpc 同样能用。
 
-`figma_comment` 在节点上发评论、回复评论，`figma_dev_resource` 把原型或分支链接挂到节点上。
+### 9.2 写评论和开发资源（已实现，2026-12-10）
 
-- **身份**：以对话里这个人的 Figma 连接写。他自己没连、但有人把连接共享给他时，用共享的那条（读和写都可以共享，和别的凭据的共享方式一样）。用共享的连接发的评论，在 Figma 里显示的是连接主人的名字，正文末尾注明是谁让发的。
-- **不用批准**：评论和开发资源直接写，每次记审计。要拦的话由本人写操作规则。
-- **授权**：账号页多两项功能“写评论”“写开发资源”，申请 `file_comments:write` 和 `file_dev_resources:write`。
+`figma_comment` 在节点上发评论、回复评论（或对整个文件），`figma_dev_resource` 把原型或分支链接挂到节点上。分组 `figma-write`。
 
-这是一条新的以本人或成员身份写的路径，实现时在 AGENTS.md 的清单里加上。变量的写入（`file_variables:write`，仅企业版）这一轮不做。
+- **身份**：以对话里这个人的 Figma 连接写。他自己没连、但有人把连接共享给他时，用共享的那条。用共享的连接发的评论，在 Figma 里显示的是连接主人的名字，正文末尾写“（由某某经 omem 发出）”。
+- **不用批准**：评论和开发资源直接写。每次写一条 `audit_events`（`plugin.tool.write`，用共享连接时 `connectionOwner` 记连接的主人，actor 是调用的人）和一条运行状态事件。要拦的话由本人写操作规则。
+- **授权**：账号页多两项功能“写评论”（`comments-write`，`file_comments:write`）、“写开发资源”（`dev-write`，`file_dev_resources:write`）。连接缺这项或 Figma 回 403 时工具报错，有对话时给这个人发授权链接。
+- **共享**（`src/auth/connection-sharing.ts`）：照凭据的出借设置做。平台包声明 `shareable: true` 的平台（现在只有 Figma）才能共享，飞书这类能以本人身份写别处的连接不能。连接的主人在账号页选只给自己 / 指定成员 / 所有成员，存在用户设置 `connectionSharing`（`PUT /api/auth/connections/:provider/sharing`）。成员自己没有这个平台的连接时，`ctx.connection()` 返回共享给他的那条（本人的优先，其余按连接的先后），带 `shared`；他自己有连接（哪怕过期）时不借用。`whenConnected` 的工具对能用共享连接的人开放。
+
+这是一条新的以本人或成员身份写的路径，AGENTS.md 的清单在合并时加上。变量的写入（`file_variables:write`，仅企业版）这一轮不做。`connect_request` 仍只读。
 
 ### 9.3 在画布上画：omem 的 Figma 插件
 
@@ -513,7 +516,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 
 | 包 | 内容 | 依赖 | 完成标准 |
 | --- | --- | --- | --- |
-| **A1 Figma 读写工具** | `figma_node`、`figma_render`、`figma_tokens`、`figma_components`、`figma_comment`、`figma_dev_resource`；两项写功能；连接共享给成员；插件上下文加 `saveArtifact`；AGENTS.md 的清单 | 无 | 假客户端测试覆盖六个工具；节点树有大小上限；非企业版的变量走样式回退；写入记审计，共享连接发的评论带署名 |
+| **A1 Figma 读写工具**（已实现，见 9.1、9.2） | `figma_node`、`figma_render`、`figma_tokens`、`figma_components`、`figma_comment`、`figma_dev_resource`；两项写功能；连接共享给成员；插件上下文加 `saveArtifact`；AGENTS.md 的清单 | 无 | 假客户端测试覆盖六个工具；节点树有大小上限；非企业版的变量走样式回退；写入记审计，共享连接发的评论带署名 |
 | **A2 设计规范库**（已实现，见 4.1） | `library/_uidesign` 的读写和继承、格式校验（含 `overrides`、自有块）、`uidesign_spec` / `_propose`、接口、空间设置 `uidesign.spec`、示例规范 | 无 | 继承合并、校验报错、提议接受后进 Git；工具按空间限定 |
 | **A3 设计助理**（已实现，见 5.1） | 表 `uidesign_briefs`、`uidesign_brief` 工具和三种卡片、档案 `uidesign-assistant`、技能 `uidesign-intake`、规则的建法（没有模板机制，只写文档）；持续跟进的“为成员做”（`knobs.forMember`），为成员做时草稿确认发给成员 | 无（规范不存在时按“没覆盖”走） | 假 Agent 走通三种判断；真实模型跑两个提问（还没跑） |
 | **A4 预览对成员和访客开放**（已实现，见 6.4） | `/pv/<id>/` 路径转发（含 WebSocket）、`OMEM_PREVIEW_BASE`、登录和 key 两种鉴权、访问时拉起、HTML 注入的挂钩 | 无 | 成员能开、无权的人 403、key 只在本路径有效；热更新在转发下可用 |

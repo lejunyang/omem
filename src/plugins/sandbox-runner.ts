@@ -31,11 +31,12 @@ const unsupported = (what: string) => () => {
 };
 
 /** A connection's view: its fetch goes through omem, which adds the token. */
-function connectionOf(c: { handle: string; account: string; scopes: string[]; base: string | null }, call: number): PluginConnection {
+function connectionOf(c: { handle: string; account: string; scopes: string[]; base: string | null; shared?: PluginConnection["shared"] }, call: number): PluginConnection {
   return {
     account: c.account,
     scopes: c.scopes,
     base: c.base,
+    ...(c.shared ? { shared: c.shared } : {}),
     async fetch(path, init = {}) {
       const headers: Record<string, string> = {};
       new Headers(init.headers).forEach((v, k) => (headers[k] = v));
@@ -73,6 +74,8 @@ function contextOf(c: { call: number; userId: string; spaceId: string; runId: st
       return info ? connectionOf(info, call) : null;
     },
     saveSource: (input: unknown) => rpc("saveSource", { input, call }),
+    saveArtifact: (input: { name: string; data: Uint8Array; caption?: string }) =>
+      rpc("saveArtifact", { input: { name: input?.name, caption: input?.caption, data: Buffer.from(input?.data ?? new Uint8Array()).toString("base64") }, call }),
     watches: {
       add: (input: unknown) => rpc("watches.add", { input, call }),
       remove: (id: string) => rpc("watches.remove", { id, call }),
