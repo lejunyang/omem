@@ -2,9 +2,9 @@ import { existsSync, realpathSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
-import { git } from "../core/git.ts";
+import { git, gitAsync } from "../core/git.ts";
 import { findSpace } from "../core/spaces.ts";
-import { discardCodeRun, worktreesOf } from "./code.ts";
+import { discardCodeRunAsync, worktreesOf } from "./code.ts";
 import { listRuns, runUser, type Run } from "./runs.ts";
 import { workDirOf } from "./workspaces.ts";
 import { changeBase } from "./code-branch.ts";
@@ -117,12 +117,12 @@ function repoSpaces(app: App) {
 }
 
 /** Clean exactly these items (from `cleanupCandidates`); returns what happened to each. */
-export function cleanItems(app: App, items: CleanupItem[]) {
+export async function cleanItems(app: App, items: CleanupItem[]) {
   const done: string[] = [];
   const failed: string[] = [];
   for (const run of new Set(items.filter((i) => i.kind === "discard").map((i) => i.run))) {
     try {
-      discardCodeRun(app, run);
+      await discardCodeRunAsync(app, run);
       done.push(`丢弃交办 ${run}`);
     } catch (e) {
       failed.push(`${run}：${(e as Error).message}`);
@@ -131,12 +131,12 @@ export function cleanItems(app: App, items: CleanupItem[]) {
   for (const i of items.filter((i) => i.kind !== "discard")) {
     const root = findSpace(app, i.space)?.rootPath;
     if (!root) continue;
-    const r = git(root, ["worktree", "remove", "--force", i.path]);
+    const r = await gitAsync(root, ["worktree", "remove", "--force", i.path]);
     (r.ok || !existsSync(i.path) ? done : failed).push(r.ok || !existsSync(i.path) ? `删掉${i.kind === "receiver" ? "接收工作区" : "遗留工作区"} ${i.path}` : `${i.path}：${r.stderr.trim().slice(0, 300)}`);
   }
   for (const s of new Set(items.map((i) => i.space))) {
     const root = findSpace(app, s)?.rootPath;
-    if (root) git(root, ["worktree", "prune"]);
+    if (root) await gitAsync(root, ["worktree", "prune"]);
   }
   return { done, failed };
 }

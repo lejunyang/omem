@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../core/app.ts";
 import { all, run } from "../core/db.ts";
-import { defaultBaseRef, git, resolveRef, submodules } from "../core/git.ts";
+import { defaultBaseRef, defaultBaseRefAsync, git, gitAsync, resolveRef, submodules } from "../core/git.ts";
 import { findSpace, getSpace, updateSpace, type Space } from "../core/spaces.ts";
 import { fileParser, parseFileBytes } from "./import.ts";
 import { fileParsers, MAX_INPUT, type FileParsers } from "../plugins/formats.ts";
@@ -74,6 +74,7 @@ export const codeIndexConfig = (s: Pick<Space, "settings">): CodeIndexConfig => 
 export const codeIndexState = (s: Pick<Space, "settings">): CodeIndexState | null => (s.settings.codeIndexState as CodeIndexState | undefined) ?? null;
 
 export const hasOrigin = (root: string) => git(root, ["remote", "get-url", "origin"]).ok;
+export const hasOriginAsync = async (root: string) => (await gitAsync(root, ["remote", "get-url", "origin"])).ok;
 
 /**
  * Whether the space is indexed from its baseline. Spaces that never set it keep reading the
@@ -86,9 +87,19 @@ export function usesBaseline(s: Space) {
   return s.kind === "repo" && !s.settings.lastSync && !!s.rootPath && existsSync(s.rootPath) && hasOrigin(s.rootPath);
 }
 
+export async function usesBaselineAsync(s: Space, origin?: boolean) {
+  const c = codeIndexConfig(s);
+  if (c.mode) return c.mode === "baseline";
+  return s.kind === "repo" && !s.settings.lastSync && !!s.rootPath && existsSync(s.rootPath) && (origin ?? await hasOriginAsync(s.rootPath));
+}
+
 /** The ref the baseline follows: the one set, else origin's default branch (main / master without origin). */
 export function baselineRef(root: string, c: CodeIndexConfig) {
   return c.ref?.trim() || defaultBaseRef(root);
+}
+
+export async function baselineRefAsync(root: string, c: CodeIndexConfig, refs?: Map<string, string> | null) {
+  return c.ref?.trim() || await defaultBaseRefAsync(root, refs);
 }
 
 /** Commit date and subject. */
@@ -99,10 +110,10 @@ export function commitInfo(root: string, commit: string) {
 }
 
 /** Write part of the state on a fresh copy of the settings (a sync takes minutes; the owner may have saved meanwhile). */
-export function patchState(app: App, spaceId: string, patch: Partial<CodeIndexState>, extra: Record<string, unknown> = {}) {
+export function patchState(app: App, spaceId: string, patch: Partial<CodeIndexState>, extra: Record<string, unknown> = {}, defaultMode?: "baseline" | "directory") {
   const s = findSpace(app, spaceId);
   if (!s) return;
-  const prev = codeIndexState(s) ?? { mode: usesBaseline(s) ? "baseline" : "directory" };
+  const prev = codeIndexState(s) ?? { mode: defaultMode ?? (usesBaseline(s) ? "baseline" : "directory") };
   updateSpace(app, spaceId, { settings: { ...s.settings, ...extra, codeIndexState: { ...prev, ...patch } } });
 }
 

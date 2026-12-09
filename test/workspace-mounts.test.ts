@@ -155,7 +155,7 @@ describe("delegation sandbox mounts", () => {
     const backend = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ text: "结论：通过", agent: "fixture", stopReason: "end_turn" });
     const baseUrl = app.baseUrl;
     app.baseUrl = "http://127.0.0.1:1";
-    const snap = snapshot(trees, join(app.runsDir, review.id, "snap"));
+    const snap = await snapshot(trees, join(app.runsDir, review.id, "snap"));
     const probe = (cwd: string, script: string) => {
       const [, selected, req] = backend.mock.calls.at(-1)!;
       expect(req.cwd).toBe(cwd);
@@ -172,7 +172,7 @@ describe("delegation sandbox mounts", () => {
         spaces: [a.id, b.id], indexed: [], onEvent() {} });
       probe(snap.cwd, 'touch web/probe api/probe && test ! -e "$1/probe" && test ! -e "$2/probe"');
     } finally {
-      snap.release(); backend.mockRestore(); app.config.agents.profiles.pop(); app.baseUrl = baseUrl;
+      await snap.release(); backend.mockRestore(); app.config.agents.profiles.pop(); app.baseUrl = baseUrl;
     }
   });
 

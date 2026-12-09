@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -189,11 +189,33 @@ function tail(file: string, lines: number) {
   return text.split("\n").slice(-lines).join("\n");
 }
 
-function sh(cmd: string, args: string[], cwd: string, timeoutMs = 120_000) {
+export function sh(cmd: string, args: string[], cwd: string, timeoutMs = 120_000): Promise<{ code: number | null; stdout: string; stderr: string }> {
   // .cmd shims (pnpm, npm) need a shell on Windows; an absolute path (node itself) must not
   // go through one, since it may contain spaces.
-  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: timeoutMs, maxBuffer: 50_000_000, shell: process.platform === "win32" && !isAbsolute(cmd) });
-  return { code: r.status, stdout: (r.stdout ?? "").slice(-200_000), stderr: (r.stderr ?? "").slice(-50_000) };
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { cwd, shell: process.platform === "win32" && !isAbsolute(cmd), stdio: ["ignore", "pipe", "pipe"] });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    let bytes = 0;
+    let stopped = false;
+    let failedToStart = false;
+    const stop = () => { stopped = true; child.kill(); };
+    const collect = (chunks: Buffer[], chunk: Buffer) => {
+      // spawnSync's limit covers both output streams; keep the chunk that crosses it.
+      if (stopped) return;
+      chunks.push(chunk);
+      bytes += chunk.length;
+      if (bytes > 50_000_000 && !stopped) stop();
+    };
+    child.stdout.on("data", (chunk: Buffer) => collect(stdout, chunk));
+    child.stderr.on("data", (chunk: Buffer) => collect(stderr, chunk));
+    const timer = timeoutMs > 0 ? setTimeout(stop, timeoutMs) : undefined;
+    child.on("error", () => { failedToStart = true; stopped = true; });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code: failedToStart ? null : code, stdout: Buffer.concat(stdout).toString("utf8").slice(-200_000), stderr: Buffer.concat(stderr).toString("utf8").slice(-50_000) });
+    });
+  });
 }
 
 /** The public npm registry omem installs from (osdk.toml `[registries.npm] default`); null when it is not there. */
@@ -813,7 +835,7 @@ export const peerCommands: Record<string, Command> = {
       if (!file.startsWith(app.libraryDir)) throw new HttpError(400, "路径越界");
       mkdirSync(join(file, ".."), { recursive: true });
       writeFileSync(file, a.content, "utf8");
-      return sh("git", ["-C", app.libraryDir, "add", a.path], app.libraryDir).code === 0
+      return (await sh("git", ["-C", app.libraryDir, "add", a.path], app.libraryDir)).code === 0
         ? sh("git", ["-C", app.libraryDir, "commit", "-m", `owner: ${a.message}`, "--", a.path], app.libraryDir)
         : { error: "git add failed" };
     },
@@ -825,7 +847,7 @@ export const peerCommands: Record<string, Command> = {
       const root = await packageRoot();
       const script = join(root, "scripts", "upgrade.ts");
       if (!existsSync(script)) throw new HttpError(400, "这台机器上的 omem 不是源码仓库（没有 scripts/upgrade.ts），不能远程更新");
-      const r = sh(process.execPath, [script, ...(a.global ? [] : ["--no-global"])], root, 900_000);
+      const r = await sh(process.execPath, [script, ...(a.global ? [] : ["--no-global"])], root, 900_000);
       const tail = (r.stdout + r.stderr).split("\n").slice(-40).join("\n");
       if (r.code !== 0) return { ok: false, code: r.code, output: tail };
       if (a.restart) restartSoon(app);
