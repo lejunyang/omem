@@ -8,6 +8,7 @@ import { getContext, removeContext, saveContext, type ContextInput, type ListenC
 import { deleteRule, findRule, saveRule } from "../rules/store.ts";
 import { currentChatIn } from "../rules/conditions.ts";
 import { ruleInputSchema, type Rule } from "../rules/types.ts";
+import { consented, forgetRunAs, syncSituationMember } from "../rules/run-as.ts";
 
 const REPLY_LABEL = { none: "不发", shadow: "影子，不发群", draft: "先给你看", auto: "直接发" } as const;
 /** What a 持续跟进 rule does, in one sentence for the owner (cards, the rules page). */
@@ -103,6 +104,7 @@ export async function saveSituation(app: App, userId: string, input: SituationIn
     return persist(app, userId, opts.confirmation ? { ...desired, status: "paused", knobs: { ...desired.knobs, reply: "none" } } : desired, compiled, manual);
   });
   for (const { id: askId } of all<{ id: string }>(app.db, `select id from asks where status='pending' and json_extract(context,'$.handler')='situation-enable' and json_extract(context,'$.contextId')=?`, id)) cancelAsk(app, askId);
+  syncSituationMember(app, ruleId, c.knobs.forMember ?? null);
   const confirmation = opts.confirmation ? createAsk(app, {
     ...opts.confirmation, userId, question: [before ? `应用持续跟进「${name}」的改动吗？` : `启用持续跟进「${name}」吗？`, FOLLOW_WHAT, replyLine, `说明：${note}`, ...(recognize ? [`什么时候开始：${recognize}`] : []), ...(before ? [`原说明：${before.note}`] : [])].join("\n\n"),
     options: before ? [{ label: "应用改动" }, { label: "保留原版" }] : [{ label: "启用" }, { label: "先不启用" }], allowText: false,
@@ -142,6 +144,15 @@ export async function saveSituationAsRule(app: App, userId: string, contextId: s
   return findRule(app, situationRuleId(c.id))!;
 }
 
+/**
+ * The member a 持续跟进's rounds work for (knobs.forMember), once they agreed; null otherwise, and then
+ * the rounds work for the owner as before. sessions.ts switches each round to them (rules/acting.ts).
+ */
+export function situationMember(app: App, contextId: string): string | null {
+  const member = getContext(app, contextId)?.knobs.forMember;
+  return member && consented(app, situationRuleId(contextId), member) ? member : null;
+}
+
 const revision = (c: ListenContext) => sha256(JSON.stringify([c.name, c.note, c.recognize, c.spaceId, c.spec, c.status, c.knobs, c.expiresAt]));
 export const activeSituation = (c: ListenContext) => c.status === "active" && (!c.expiresAt || c.expiresAt > now());
 
@@ -154,7 +165,8 @@ registerAskAction("situation-enable", (app, ask, ctx) => {
   if (ctx.change) {
     const desired = ctx.change as ContextInput;
     validate(app, OWNER, desired);
-    persist(app, OWNER, desired, ctx.compiled as StartRule, !!ctx.manual);
+    const saved = persist(app, OWNER, desired, ctx.compiled as StartRule, !!ctx.manual);
+    syncSituationMember(app, situationRuleId(saved.id), saved.knobs.forMember ?? null);
     return `持续跟进「${desired.name}」已更新。`;
   }
   const rule = findRule(app, situationRuleId(c.id));
@@ -176,5 +188,6 @@ export async function deleteSituation(app: App, userId: string, id: string) {
     if (rule) deleteRule(app, rule.id, id);
     removeContext(app, id);
   });
+  forgetRunAs(app, situationRuleId(id));
   for (const { id: askId } of all<{ id: string }>(app.db, `select id from asks where status='pending' and json_extract(context,'$.handler')='situation-enable' and json_extract(context,'$.contextId')=?`, id)) cancelAsk(app, askId);
 }

@@ -7,6 +7,7 @@ import { hasRoom } from "./capacity.ts";
 import { pickOf, policyReason, scopedProfiles, waitForPolicy } from "./ai-policy.ts";
 import { instanceOfThread } from "../situations/instances.ts";
 import { situationLookMaterial, situationPrompt } from "../situations/prompt.ts";
+import { setActing } from "../rules/acting.ts";
 import { contextOfConversation, getContext } from "../channels/listen.ts";
 import { credentialSucceeded, selectedCredential } from "./credentials.ts";
 import { recordWatchMaterial, summaryOrigins } from "../core/message-origins.ts";
@@ -484,6 +485,13 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   if (!promptOverride) stopPair(app, threadId, undefined, ctx.run.id);
   const situation = t.channel === "listen" && userId === "owner" ? instanceOfThread(app, t.id) : null;
   const situationClosing = !!situation && messages.some(m => m.meta.situationClose);
+  // A 持续跟进 that works for a member who agreed (knobs.forMember): the round works for them, like a
+  // rule's run after act_as with runAsFor member (rules/acting.ts) — drafts, notices and cards go to them.
+  if (situation) {
+    const { situationMember } = await import("../situations/settings.ts");
+    const member = situationMember(app, situation.contextId);
+    if (member) setActing(ctx.run.id, member, true);
+  }
   const resolved = contextForTurn(ctx, t, messages, userId);
   const approvedStep = !!ctx.run.input.itemStepApproval;
   const { actor, label } = approvedStep ? { actor: { role: "assistant" } as const, label: "assistant" } : threadActor(app, t);
