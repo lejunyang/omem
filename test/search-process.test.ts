@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { testApp } from "./helpers.ts";
+import { dbBackend } from "../src/core/db.ts";
+import { databaseTarget } from "../src/core/database.ts";
 import { ReadProcess, SearchTimeout, closeReadProcess, readProcess } from "../src/search/read-process.ts";
 import { vectorIndex } from "../src/search/vectors.ts";
 import { upsertSource } from "../src/sources/store.ts";
@@ -12,7 +14,7 @@ import { embedPending, embedQuery, resetEmbedder } from "../src/search/embedding
 
 it("kills a synchronous read on its deadline, keeps HTTP responsive, and restarts read-only", async () => {
   const app = testApp();
-  const reader = new ReadProcess(join(app.home, "omem.db"));
+  const reader = new ReadProcess(dbBackend(app.db) === "postgres" ? JSON.stringify(databaseTarget(app)) : join(app.home, "omem.db"));
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     await reader.request({ op: "sql", sql: "select 1", params: [] });

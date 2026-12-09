@@ -200,7 +200,8 @@ it("bounds standing instructions for a fixed space, skill library and four lesso
     }
   }
   app.db.close();
-});
+  // About 500 prepared runs: some 16 s alone on SQLite and 23 s on PostgreSQL, past the default 20 s under load.
+}, 60_000);
 
 it("bounds the HTTP instructions for each cloud role including every allowed tool", async () => {
   const { confirmProbe, probeCloud } = await import("../src/agents/cloud-probe.ts");

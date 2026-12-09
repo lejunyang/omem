@@ -481,12 +481,12 @@ export function backfillStatus(app: App, chatId: string) {
 
 /**
  * Chats whose requested history is not yet exhausted, least recently attempted first (failures
- * included, so one bad chat cannot starve the rest). `due` leaves out chats waiting out a backoff
+ * included, so one bad chat cannot starve the rest), then in the order they were added. `due` leaves out chats waiting out a backoff
  * and those given up on (no longer a member, no permission).
  */
 function pendingBackfill(app: App, due = false) {
   const rows = all<{ chat_id: string; name: string; backfill_to_ms: number; backfill_ingest: number }>(app.db,
-    "select chat_id,name,backfill_to_ms,backfill_ingest from lark_cursors where chat_id not like 'thread:%' and backfill_to_ms is not null");
+    "select chat_id,name,backfill_to_ms,backfill_ingest from lark_cursors where chat_id not like 'thread:%' and backfill_to_ms is not null order by rowid");
   return rows
     .map((c) => ({ ...c, scan: historyScan(app, c.chat_id) }))
     .filter((c) => !(c.scan?.phase === "done" && c.scan.evidence === "remote-exhausted" && c.scan.target === c.backfill_to_ms))

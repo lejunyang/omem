@@ -25,7 +25,7 @@ import type { RuleTrigger } from "../rules/actions.ts";
 import { all, one, run, tx, inTx } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
 import { findSpace, getSpace, listSpaces, relatedIds, relatedSpaces, updateSpace } from "../core/spaces.ts";
-import { json, sha256, newId, now, truncate, localStamp } from "../core/util.ts";
+import { json, sameJson, sha256, newId, now, truncate, localStamp } from "../core/util.ts";
 import { itemLessons } from "../items/auto.ts";
 import { deliverDueReminders } from "../items/reminders.ts";
 import { offerDeadlineChecks, queueDeadlineCheck } from "../items/deadline-check.ts";
@@ -442,7 +442,7 @@ async function runAgentTask(ctx: RunContext) {
   }
   if (resumeFromRun && !resumeSessionId) {
     const previous = getRun(ctx.app, resumeFromRun);
-    const same = previous.input.spec === name && JSON.stringify(previous.input.execution) === JSON.stringify(execution) && JSON.stringify(previous.input.assistantScope) === JSON.stringify(assistantScope);
+    const same = previous.input.spec === name && sameJson(previous.input.execution, execution) && sameJson(previous.input.assistantScope, assistantScope);
     if (same && previous.status === "done") resumeSessionId = previous.output.sessionId as string | undefined;
   }
   if (agentWorkId && !ctx.run.input.boardTaskId) {
@@ -453,8 +453,8 @@ async function runAgentTask(ctx: RunContext) {
       const previous = prev ? getRun(ctx.app, prev.runId) : undefined;
       const expected = resolveRunProfile(ctx.app, { actor: spec ? { spec } : { role }, ...executionArgs(execution) });
       const ai = { profile: expected.id, model: expected.model, effort: expected.effort };
-      const compatible = previous?.output.ai ? JSON.stringify(previous.output.ai) === JSON.stringify(ai) : previous?.profileId === expected.id && !previous.input.execution && !execution;
-      resumeSessionId = compatible && JSON.stringify(previous?.input.assistantScope) === JSON.stringify(assistantScope) ? previous?.output.sessionId as string | undefined : undefined;
+      const compatible = previous?.output.ai ? sameJson(previous.output.ai, ai) : previous?.profileId === expected.id && !previous.input.execution && !execution;
+      resumeSessionId = compatible && sameJson(previous?.input.assistantScope, assistantScope) ? previous?.output.sessionId as string | undefined : undefined;
       const context = workContext(ctx.app, work, ctx.run.id);
       if (context) fullTask = `${context}\n\n---\n\n# 这一轮的任务\n\n${task}`;
     }
