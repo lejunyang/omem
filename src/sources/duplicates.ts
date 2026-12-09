@@ -174,7 +174,7 @@ export function mergeDuplicateDocs(app: App, opts: { space?: string; dryRun?: bo
     console.log(`[omem] 合并重复文档：${p.docx.id}（docx）→ ${p.wiki.id}（知识库）《${p.wiki.title}》`);
     app.emit({ type: "changed", entity: "source", id: p.wiki.id, spaceId: p.spaceId });
   }
-  if (merged.length) catalogChanged(app);
+  if (merged.length) catalogChanged(app, undefined, undefined, "合并重复文档");
   return { dryRun: false, pairs: pairs.length, merged: merged.length, items: merged.slice(0, 200) };
 }
 

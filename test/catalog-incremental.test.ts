@@ -247,6 +247,20 @@ describe("source changes that do not need the whole tree", () => {
     expect(all(app.db, "select node_level from sources where id = ?", month)).toEqual([{ node_level: "ignore" }]);
     expect(plain(cat)).toEqual(plain(buildCatalog(app, "proj")));
   });
+
+  it("says why whole trees were dropped and built", () => {
+    const app = testApp();
+    createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
+    upsertSource(app, { spaceId: "proj", kind: "code", uri: "src/a.ts", title: "a", text: "x" });
+    const before = catalogStats();
+    catalog(app, "proj");
+    app.emit({ type: "changed", entity: "space", id: "proj" });
+    catalog(app, "proj");
+    const after = catalogStats();
+    expect((after.buildsBy["没有缓存"] ?? 0) - (before.buildsBy["没有缓存"] ?? 0)).toBe(2);
+    expect((after.clearedBy["空间变了（proj）"] ?? 0) - (before.clearedBy["空间变了（proj）"] ?? 0)).toBe(1);
+    expect(after.recentClears.at(-1)).toMatchObject({ why: "空间变了（proj）", space: "*" });
+  });
 });
 
 describe("knowledge-base pages are patched in place where the build order allows", () => {

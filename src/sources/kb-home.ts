@@ -255,7 +255,7 @@ export async function rehomeKb(app: App, opts: { kb?: string; dryRun?: boolean; 
     }
   }
   if (report.moved || report.merged) {
-    catalogChanged(app);
+    catalogChanged(app, undefined, undefined, "知识库归位");
     console.log(`[omem] 知识库归位：移动 ${report.moved} 份，合并 ${report.merged} 份${report.failed.length ? `，${report.failed.length} 份没成` : ""}`);
   }
   return report;
