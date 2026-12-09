@@ -1,6 +1,6 @@
 # 界面设计协作：设计助理、原型、检查与走查
 
-状态：2026-12-10 设计第三版，未实现。已经在 main 上的只有两件：Figma 平台包的只读功能（设计稿、评论、文件列表、版本、组件库、变量、开发资源），账号页勾选几项一起授权。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
+状态：2026-12-10 设计第三版。设计规范库（A2）已实现，实际做法见 4.1；其余未实现。此前已经在 main 上的有两件：Figma 平台包的只读功能（设计稿、评论、文件列表、版本、组件库、变量、开发资源），账号页勾选几项一起授权。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
 
 名字：这件事在代码里叫 `uidesign`。`design` 已经指“技术方案”（`src/designs/`、`read_design`、`submit_design`、角色 `tech-designer`），不再混用。
 
@@ -128,6 +128,33 @@ exceptions:
 - **从哪来**：token 从 Figma 变量和样式导入（`figma_tokens`），和组件库主题对一遍；组件对照由 Agent 读 Figma 组件库和仓库的代码索引起草，人确认；页面模式和自有块的样板用扩展在线上页面采快照。
 - **怎么改**：Agent 只能提议（`uidesign_spec_propose`），有 `uidesign.spec.edit` 的人在规范页接受或改。检查里被忽略的问题可以一键记成例外或“允许的覆盖”，带范围、理由和人。反复出现的自绘块，检查器提议登记成自有块。
 - **软规则**（层级、密度、文案语气）写在 `README.md` 和页面模式的正文里，由模型看截图判断，拿不准的列给设计同学，不由模型自己放行。
+
+### 4.1 已实现的部分（A2，2026-12-10）
+
+代码在 `src/uidesign/spec.ts`（读、校验、继承、空间用哪份、写文件）、`spec-proposals.ts`（提议）、`spec-text.ts`（工具输出）、`http.ts`（接口）。示例规范在 `test/fixtures/uidesign/example-spec/`。
+
+| 项 | 实际做法 |
+| --- | --- |
+| 缺文件 | 按空处理，只有 `tokens.json` 也是一份规范；`tokens.json` 里的各项都可省（继承时只写差别） |
+| 校验 | zod，未知字段也报；`SpecError` 带文件和字段，YAML 写法错给行列；另查组件重名、规则 id 重复、主题不在 `modes` 里、页面模式 frontmatter 的 `id` 和文件名不一致 |
+| 页面模式 | `patterns/<id>.md`，开头必须有 frontmatter（至少 `title`）；`patterns/samples/<名>.json` 是样板，只校验是 JSON |
+| 继承 | token：颜色、阴影、行高按名字逐个覆盖，`space`、`radius`、字号、字重、`modes` 给了就整组替换；组件按 `name`，子规范的字段盖在上一级的条目上、`overrides` 追加（所以只写 `name` 和 `overrides` 就是给继承来的组件加覆盖）；页面模式按 `id` 整篇替换；规则按 `id`，字段盖在上一级的规则上；例外追加；容差逐键，没写的用默认值；README 上一级的在前，本规范的接在“规范 X 在 Y 之上”下面 |
+| 空间用哪份 | 空间设置 `settings.uidesign.spec`；没有时仓库空间看所属业务空间，分支和交办索引看它的仓库 |
+| `loadSpec` | 没指定、或指定的规范不在知识库里，返回 null；规范读不了时抛 `SpecError`（检查器应把它报给人，而不是当作没有规范）。按每个文件和目录的 stat 缓存，两秒内改过的不缓存；omem 写完清缓存 |
+| 写文件 | 先把这份规范和所有继承它的规范按新内容读一遍，都能读才落盘并提交知识库（只提交 `_uidesign/<名>`）。写一整份 tokens 有单独的入口，给 `figma_tokens` 的结果用 |
+| 提议 | 表 `uidesign_spec_proposals`，一条提议一项改动：`component`、`custom-block`、`override`、`exception`、`pattern`、`rule`、`token`（`path` 是 `color.<名>`、`shadow.<名>`、`font.lineHeight.<名>` 或整组的 `space` 等），带 `reason` 和 `evidence`。提议时就校验；默认改空间直接用的那份，`spec` 可指继承链上的上一级。接受时那一项在提议后被改过返回 409。YAML 文件按文档改，原有注释保留 |
+| 权限 | `uidesign.spec.edit` 是全局能力，默认谁都没有。读：能读的空间用到的规范和它们继承的；写和接受还要求那份规范对他可见（新建的规范除外），接受时提议来自的空间他也要能读 |
+
+接口：
+
+| 接口 | 做什么 | 权限 |
+| --- | --- | --- |
+| `GET /api/uidesign/specs` | 列出能看的规范：继承谁、哪些空间直接用、组件和模式数，读不了的带 `error`（文件、字段） | 登录 |
+| `GET /api/uidesign/specs/:name` | `chain`（继承链）、`own`（本规范自己的文件内容）、`merged`（合并后）、`files`（原文）、`error` | 登录，按空间可见 |
+| `PUT /api/uidesign/specs/:name/files/*` | `{content}` 写一个文件 | `uidesign.spec.edit` |
+| `PUT /api/uidesign/specs/:name/tokens` | `{tokens}` 写一整份 `tokens.json` | `uidesign.spec.edit` |
+| `GET /api/uidesign/specs/:name/proposals?status=` | 提议列表（默认 pending，只列能读的空间来的） | 登录，按空间可见 |
+| `POST /api/uidesign/specs/:name/proposals/:pid/accept`、`/reject` | `{note?}` 接受（落盘、提交）或拒绝 | `uidesign.spec.edit` |
 
 ## 5. 设计助理
 
@@ -397,7 +424,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | Figma 插件 | 新包 `packages/figma-plugin` |
 | 网页 | `web/src/views/UiDesign*.vue`：规范、原型、检查三页 |
 
-表：`uidesign_briefs`、`uidesign_protos`、`uidesign_proto_versions`、`uidesign_comments`、`uidesign_checks`、`uidesign_findings`、`uidesign_pairs`（节点对应关系）。都按空间限定，新表加进 `pull-data.ts`。
+表：`uidesign_spec_proposals`（规范的提议，A2 已建）、`uidesign_briefs`、`uidesign_protos`、`uidesign_proto_versions`、`uidesign_comments`、`uidesign_checks`、`uidesign_findings`、`uidesign_pairs`（节点对应关系）。都按空间限定，新表加进 `pull-data.ts`。
 
 工具（都在分组 `uidesign`，说明页 `skills/omem/references/uidesign.md`）：
 
@@ -416,7 +443,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | 包 | 内容 | 依赖 | 完成标准 |
 | --- | --- | --- | --- |
 | **A1 Figma 读写工具** | `figma_node`、`figma_render`、`figma_tokens`、`figma_components`、`figma_comment`、`figma_dev_resource`；两项写功能；连接共享给成员；插件上下文加 `saveArtifact`；AGENTS.md 的清单 | 无 | 假客户端测试覆盖六个工具；节点树有大小上限；非企业版的变量走样式回退；写入记审计，共享连接发的评论带署名 |
-| **A2 设计规范库** | `library/_uidesign` 的读写和继承、格式校验（含 `overrides`、自有块）、`uidesign_spec` / `_propose`、接口、空间设置 `uidesign.spec`、示例规范 | 无 | 继承合并、校验报错、提议接受后进 Git；工具按空间限定 |
+| **A2 设计规范库**（已实现，见 4.1） | `library/_uidesign` 的读写和继承、格式校验（含 `overrides`、自有块）、`uidesign_spec` / `_propose`、接口、空间设置 `uidesign.spec`、示例规范 | 无 | 继承合并、校验报错、提议接受后进 Git；工具按空间限定 |
 | **A3 设计助理** | 表 `uidesign_briefs`、`uidesign_brief` 工具和三种卡片、档案 `uidesign-assistant`、技能 `uidesign-intake`、规则模板；核对“为成员做”时草稿确认发给成员 | 无（规范不存在时按“没覆盖”走） | 假 Agent 走通三种判断；真实模型跑两个提问 |
 | **A4 预览对成员和访客开放** | `/pv/<id>/` 路径转发（含 WebSocket）、`OMEM_PREVIEW_BASE`、登录和 key 两种鉴权、访问时拉起、HTML 注入的挂钩 | 无 | 成员能开、无权的人 403、key 只在本路径有效；热更新在转发下可用 |
 | **A5 源码检查** | 样式文件和内联样式的解析、对 token 和 `components.yaml` 的规则、只报改动行、`uidesign_lint`、紧凑文字输出 | A2 的格式（按第 4 节约定可先做） | 每条规则有正反用例；三种样式语法；一万行的改动在几秒内 |
