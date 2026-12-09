@@ -42,9 +42,8 @@ it("upgrades existing libraries so a delegation's rounds and a chain's runs are 
     createRun(app, { kind: "review", spaceId: "personal", title: "评审", input: { codeRunId: second.id }, parentId: second.id });
     const other = createRun(app, { kind: "code", spaceId: "personal", title: "另一次", input: { task: "别的" } });
     const otherSecond = createRun(app, { kind: "code", spaceId: "personal", title: "另一次第 2 轮", input: { task: "别的", continueFrom: other.id } });
-    // Two runs made in the same millisecond tie on created_at; rounds are minutes apart in practice.
-    run(app.db, "update runs set created_at = ? where id = ?", "2026-01-01T00:00:00.000Z", other.id);
-    run(app.db, "update runs set created_at = ? where id = ?", "2026-01-01T00:05:00.000Z", otherSecond.id);
+    // Runs made in the same millisecond tie on created_at; rounds are minutes apart in practice.
+    [root, second, other, otherSecond].forEach((r, i) => run(app.db, "update runs set created_at = ? where id = ?", `2026-01-01T00:0${i}:00.000Z`, r.id));
     for (const sql of SHAPES) {
       const args = sql.split("?").length - 1 === 2 ? [root.id, root.id] : [root.id];
       const plan = sqlitePlan(app.db, sql, ...args);

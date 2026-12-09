@@ -8,6 +8,7 @@ import { OWNER } from "../core/users.ts";
 import { truncate } from "../core/util.ts";
 import { refExcerpt } from "../items/evidence.ts";
 import { OWNER_WORDS } from "../situations/awareness.ts";
+import { chatOfUri } from "./chat-uri.ts";
 
 const RECENT_MS = 4 * 3600_000;
 const REFS = /(?:src:[\w-]+(?:#L\d+(?:-L?\d+)?)?|msg:[\w-]+)/g;
@@ -67,7 +68,8 @@ function relatedWords(app: App, n: Notification, runId: string) {
     for (const token of clues(refExcerpt(app, ref, 1200, OWNER)?.text ?? "")) tokens.add(token);
     const source = /^src:([\w-]+)/.exec(ref)?.[1];
     const uri = source && one<{ uri: string }>(app.db, "select uri from sources where id=? and kind='chat' and deleted_at is null", source)?.uri;
-    if (uri && uri.startsWith("lark:oc_") && !citedPlaces.some(p => p.chatId === uri.slice(5))) places.push({ chatId: uri.slice(5), topic: null });
+    const chat = chatOfUri(uri);
+    if (chat && !citedPlaces.some(p => p.chatId === chat)) places.push({ chatId: chat, topic: null });
     if (ref.startsWith("msg:")) {
       const row = one<{ conversation_id: string }>(app.db, "select conversation_id from messages where id=?", ref.slice(4));
       if (row) conversations.add(row.conversation_id);

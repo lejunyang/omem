@@ -356,6 +356,11 @@ export async function boot(home?: string, opts: BootOptions = {}) {
         .then((m) => { if (m.resumeCiteBackfill(app)) console.log("[omem] 开始（或继续）为已有材料补建引用锚"); })
         .catch((e) => console.warn("[omem] 补建引用锚失败：", e.message));
     }, 60_000).unref();
+    // Long chats captured whole over months are put aside as history, so new messages stop rewriting
+    // them (channels/lark-chat-roll.ts): a few minutes after start, a few chats at a time, once.
+    import("./channels/lark-chat-roll.ts")
+      .then((m) => m.startChatRollMigration(app))
+      .catch((e) => console.warn("[omem] 安排拆分大群聊材料失败：", e.message));
     import("./channels/lark-wiki.ts")
       .then((m) => m.resumeCrawls(app))
       .catch((e) => console.warn("[omem] 继续爬取飞书知识库失败：", e.message));

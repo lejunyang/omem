@@ -8,6 +8,7 @@ import { addRunEvent, cancelRun, getRun, isStopping, runUser, setRunOutput, type
 import { mayStayQuiet, quietReason } from "./quiet.ts";
 import { addScope, chatName, conclusionOf, relatedNote, scopeOf } from "./run-scope.ts";
 import { candidatesNote, itemPlacesNote, linkRunPlaces, placeView } from "../items/places.ts";
+import { chatOfUri } from "../channels/chat-uri.ts";
 
 /**
  * Runs that know about each other and about the owner (docs/v2/awareness.md). Four pieces, all
@@ -119,7 +120,8 @@ export function ownerMoves(app: App, runId: string): OwnerMove[] {
     for (const m of all<{ kind: string; ref: string }>(app.db, "select kind, ref from item_materials where item_id = ? and kind in ('conversation','source')", item.key)) {
       if (m.kind === "conversation") { if (!convs.has(m.ref)) convs.set(m.ref, "item"); continue; }
       const uri = one<{ uri: string }>(app.db, "select uri from sources where id = ? and kind = 'chat'", m.ref)?.uri;
-      if (uri?.startsWith("lark:oc_")) itemChats.add(uri.slice(5));
+      const chat = chatOfUri(uri);
+      if (chat) itemChats.add(chat);
     }
   }
   const seen = new Set(awareOf(r).seen ?? []);
