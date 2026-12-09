@@ -80,6 +80,7 @@ import type { WorktreeRef } from "./worktree-index.ts";
 import { runAccount } from "./run-account.ts";
 import { accountOf, egressRequested, egressSupport, type WorkspaceMounts } from "./sandbox.ts";
 import { currentRules } from "./operation-policy.ts";
+import { FIX_RUN_TOOLS, fixRunTool } from "../uidesign/fix-runs.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -729,7 +730,10 @@ export function prepareRun(
   const readable = scoped ? [...new Set([...scoped, ...related.map((r) => r.space), ...(input.alsoRead ?? []).filter((id) => !allowed || allowed.includes(id))])] : null;
   const sourceSpaces = spec?.plugin ? pluginSourceSpaces(app, spec.plugin, userId)?.filter(id => (!allowed || allowed.includes(id)) && (!input.spaces || input.spaces.includes(id))) : undefined;
   const writable = input.boardAccess === "read" ? [] : scoped ?? undefined;
+  // A member's style-only delegation keeps the hand-in tools of coding and review (uidesign/fix-runs.ts).
+  const fixKept = userId !== OWNER ? [...tools].filter((t) => FIX_RUN_TOOLS.includes(t) && fixRunTool(app, userId, input.runId, t)) : [];
   trimTools(app, userId, tools, { spaces: readable, writable });
+  for (const t of fixKept) tools.add(t);
   // A member's own 关注 drafts its replies to him through the bot, only into its groups (LarkAccess.ownWatch;
   // the same two tools callTool lets through for it, channels/listen-member.ts OWN_WATCH_TOOLS).
   if (input.lark?.ownWatch && userId !== OWNER && input.lark.draft && input.lark.chats?.length && !guest && !input.guestTurn)

@@ -41,6 +41,7 @@ const definitions = {
   "settings.members": ["global", "管理成员权限", "修改成员的预设和能力覆盖"],
   "uidesign.spec.edit": ["global", "改设计规范", "接受或拒绝对设计规范的提议，直接改规范文件和导入 token（只限他能看到的空间所用的规范）"],
   "uidesign.proto": ["space", "发起原型", "在这个仓库空间发起原型、让处理者接着改、确认版本（成员发起的在沙箱里跑，只改原型约定里列的目录）"],
+  "uidesign.fix": ["space", "只改样式的交办", "在这个仓库空间的开发分支上发起只改样式和组件属性的交办（成员发起的在沙箱里跑，只改 uidesign.fixPaths 列的路径，结果推到新的 fix/ 分支）"],
   "listen.own":["global", "观察自己的群", "建自己的关注：看自己采集的群和机器人也在的群，按他自己的身份和本人给的 AI 账号来源分诊和处理，回复只出草稿给他确认"],
 } as const;
 export type Capability = keyof typeof definitions;
