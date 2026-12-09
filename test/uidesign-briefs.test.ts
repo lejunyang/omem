@@ -24,7 +24,7 @@ import { requireInstance, startSituation } from "../src/situations/instances.ts"
 import { situationPrompt } from "../src/situations/prompt.ts";
 import { deleteSituation, saveSituation, situationMember, situationRuleId } from "../src/situations/settings.ts";
 import { getBrief, listBriefs } from "../src/uidesign/briefs.ts";
-import { registerUiDesignRoutes } from "../src/uidesign/http.ts";
+import { registerUiDesignRoutes } from "../src/uidesign/briefs-http.ts";
 
 const app = testApp();
 const sent: { receive_id: string; content: string }[] = [];
