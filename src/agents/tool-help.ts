@@ -105,6 +105,9 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "github", capability: "owner", label: "GitHub：读仓库、PR、issue 和搜索", doc: "github", tools: [] },
   { id: "github-write", capability: "owner", label: "GitHub：开改 PR 和 issue、评审、评论、分支和发布", doc: "github", tools: [] },
   { id: "github-ci", capability: "owner", label: "GitHub：检查和 Actions 运行（看日志、重跑、手动触发）", doc: "github", tools: [] },
+  // The built-in Figma plugin's tools (plugins/figma), as the caller's Figma connection (or one shared with them).
+  { id: "figma", capability: "owner", label: "Figma：读节点、渲染图、变量和组件", doc: "uidesign", tools: [] },
+  { id: "figma-write", capability: "owner", label: "Figma：在节点上发评论、挂开发资源链接", doc: "uidesign", tools: [] },
   // Filled by plugins whose object kinds declare actions (github_merge_pull_request…): the same tools as
   // the buttons on an item's object cards, each under its own approval rung (src/flows/object-actions.ts).
   { id: "object-actions", capability: "owner", label: "平台对象的动作（合并请求的合并……）", doc: "flows", tools: [] },

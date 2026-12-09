@@ -217,8 +217,14 @@ export function pluginSourceSpaces(app: App, id: string, userId: string): string
   if (p?.env.sourceSetting) return materialSpaceScope(p.env, p.env.settings(app, userId));
 }
 
-/** A plugin's `whenConnected` tools: for people with a working connection to one of its connectors. */
-export const connectedTo = (plugin: string) => (app: App, userId: string) => listConnections(app, userId).some((c) => c.status === "active" && c.provider.startsWith(`${plugin}-`));
+/**
+ * A plugin's `whenConnected` tools: for people with a working connection to one of its connectors, or
+ * to a platform one of its packs builds on (`providers`: the Figma pack's tools follow `connect-figma`).
+ */
+export const connectedTo = (plugin: string, providers: () => string[] = () => []) => (app: App, userId: string) => {
+  const packs = providers();
+  return listConnections(app, userId).some((c) => c.status === "active" && (c.provider.startsWith(`${plugin}-`) || packs.includes(c.provider)));
+};
 
 /** The ToolContext of a plugin tool's call, narrowed to what server.ts may see. */
 function asPlugin(env: PluginEnv, call: ToolContext) {
@@ -350,7 +356,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       const withLogin = (ctx: ToolContext) => manifest.permissions.credential
         ? { ...asPlugin(p.env, ctx), credential: (id: string) => toolCredentialContext(ctx.app, asActing(ctx).userId ?? OWNER, `${manifest.id}:${id}`) }
         : asPlugin(p.env, ctx);
-      registerTool({ name: t.name, description: t.description, schema: t.schema, write: t.write, available: t.whenConnected ? connectedTo(manifest.id) : undefined, handler: withObjectActions(manifest.id, t.name, (ctx, args) => t.handler(withLogin(ctx), args), audited) }, { approval: t.approval });
+      registerTool({ name: t.name, description: t.description, schema: t.schema, write: t.write, available: t.whenConnected ? connectedTo(manifest.id, () => p.platforms) : undefined, handler: withObjectActions(manifest.id, t.name, (ctx, args) => t.handler(withLogin(ctx), args), audited) }, { approval: t.approval });
       p.tools.push({ name: t.name, page: !!t.page, write: !!t.write, approval: !!t.approval, members: !!t.members, ...(t.group ? { group: t.group } : {}), ...(t.rung ? { rung: t.rung } : {}) });
     },
     block(b: PluginBlock<any>) {
@@ -515,7 +521,7 @@ async function loadIsolated(app: App, p: LoadedPlugin) {
     answerAsk: outletAnswerFor(app, p),
     prefix: `${manifest.id}_`,
     packageRoot: packageRoot(),
-    connected: connectedTo(manifest.id),
+    connected: connectedTo(manifest.id, () => p.platforms),
     settings: (userId) => pluginSettings(app, manifest.id, manifest.settings, userId),
     saveSettings: (userId, patch) => {
       const values = savePluginSettings(app, manifest.id, manifest.settings, userId, manifest.space?.id ?? "personal", patch, manifest);
