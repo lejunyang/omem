@@ -3297,6 +3297,31 @@ export const migrations: readonly string[] = [
    );
    create index uidesign_spec_proposals_spec on uidesign_spec_proposals(spec, status, created_at);
    create index uidesign_spec_proposals_space on uidesign_spec_proposals(space_id, status, created_at);`,
+  // Previews opened by path on the preview port (agents/preview-access.ts, docs/v2/preview.md): what a
+  // preview id was started from, so a link still opens it after it stopped for being idle or omem
+  // restarted; and the key links people made for those who have no account.
+  `create table preview_records (
+     id text primary key,
+     run_id text not null,
+     space_id text not null,
+     name text not null,
+     base text not null default '',             -- /pv/<id>/ when it was opened by path, else ''
+     started_at text not null,
+     ended_at text,
+     end_kind text                              -- idle / omem: opening the link starts it again
+   );
+   create table preview_keys (
+     id text primary key,
+     preview_id text not null,
+     key_hash text not null unique,
+     label text not null default '',
+     created_by text not null,
+     created_at text not null,
+     expires_at text not null,
+     revoked_at text,
+     revoked_by text
+   );
+   create index preview_keys_preview on preview_keys(preview_id);`,
 ];
 
 /**

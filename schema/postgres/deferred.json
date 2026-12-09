@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 266,
+  "sqliteVersion": 267,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1802,6 +1802,16 @@
     },
     {
       "table": "plugin_subscriptions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "preview_keys",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "preview_records",
       "column": "rowid",
       "references": []
     },

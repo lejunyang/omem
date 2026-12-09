@@ -174,6 +174,10 @@ export const ownerControls: Record<string, string[]> = {
   ],
   "studies.envs": [],
   "ide": [],
+  // The preview port opens agent-written pages to members and key links (server/preview-open.ts).
+  "preview.port": [],
+  "preview.host": [],
+  "preview.url": [],
   "notify.outlets": [],
   "notify.outletAskGrants": [],
   "notify.itemPush": [],

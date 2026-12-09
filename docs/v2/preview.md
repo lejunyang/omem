@@ -36,7 +36,7 @@
 - 没人在看就停：预览的端口上没有连接（浏览器标签关了、热更新的 WebSocket 断了）超过 `preview.idleMinutes`（默认 30）分钟，停掉。
 - 交办的工作区被收回、交办应用或丢弃后，预览跟着停。
 - omem 重启时，上次留下的预览进程按记录（kv `previews`）停掉。
-- 只对本人开放，和网页版 VS Code 一样：预览命令是本人写的，起的服务能看到工作区里的代码。
+- 起停只对本人开放，和网页版 VS Code 一样：预览命令是本人写的，起的服务能看到工作区里的代码。给别人看用下面“经 omem 地址打开”。
 - 输出里出现文件监听到上限的报错（`EMFILE` 加 `watch`：inotify 实例数；`ENOSPC`：监听数）时，页面在状态下面说明原因（`previewHint`）。Linux 上同一用户的 inotify 实例常见上限是 128，桌面程序、编辑器都占，开发服务器各占一个；满了就是这台机器的设置要调，不是项目的错。
 
 ## 接口
@@ -46,9 +46,87 @@
 - 升级请求 `/api/previews/:id/tcp?port=`：隧道，只接受本人令牌（或没设令牌时本机的请求）。
 - `omem peer open` 的本机进程另外处理 `/api/local/forwards`（列出、`POST { preview, ports }` 打开、`DELETE /api/local/forwards/:preview` 关闭），不转发给设备；omem 自己的服务对这个地址回 `{ forwarder: false }`。
 
+## 经 omem 地址打开（成员和没有账号的人）
+
+上面的做法只有本人能用。给设计、产品直接点链接看，另有一种按路径转发的打开方式，实现在 `src/server/preview-open.ts`（预览端口）、`src/agents/preview-access.ts`（票、钥匙链接、cookie）、`src/agents/preview-hooks.ts`（挂钩）。本机转发的方式不变，两种可以同时用。
+
+### 两种打开方式
+
+| | 本机转发（本人） | 经 omem 地址（成员、访客） |
+| --- | --- | --- |
+| 地址 | `http://localhost:<原端口>/` | `http://<主机>:<preview.port>/pv/<预览 id>/` |
+| 要什么 | 本人电脑上跑 `omem peer open` | 能看预览所在空间的登录用户，或带钥匙的链接 |
+| 项目要配合 | 不用 | 开发服务按 `OMEM_PREVIEW_BASE` 设基础路径 |
+| 写死 `localhost:端口` 的多应用项目 | 能用 | 用不了，退回本机转发 |
+
+### 怎么开
+
+1. 设置里填 `preview.port`（单独的端口，和 omem 自己的不同；改了要重启）。可选 `preview.host`：链接里的主机名，不填用打开 omem 网页时的主机名；`preview.url`：前面有反向代理（https、没有端口号）时整段地址，如 `https://pv.example.com`。没填 `preview.port` 时这一功能关着，预览和以前一样只给本人。
+2. 仓库的预览命令里用 `OMEM_PREVIEW_BASE` 设开发服务的基础路径。omem 起预览时给命令这些环境变量：
+
+   | 变量 | 值 |
+   | --- | --- |
+   | `OMEM_PREVIEW_BASE` | `/pv/<预览 id>/`；预览端口没开或命令里没用到它时是 `/`，同一条命令两种方式都能用 |
+   | `OMEM_PREVIEW_ID` | 预览 id |
+   | `OMEM_PREVIEW_PORT` | 预览端口号（热更新客户端要指定端口时用） |
+   | `OMEM_PREVIEW_URL` | 配了 `preview.url` 时，带基础路径的完整地址 |
+
+   ```text
+   商城: pnpm --dir apps/web exec vite --base "$OMEM_PREVIEW_BASE"
+   后台: pnpm --dir apps/admin dev -- --base "$OMEM_PREVIEW_BASE"
+   ```
+
+   Windows 上写 `%OMEM_PREVIEW_BASE%`。omem 只看命令文字里有没有 `OMEM_PREVIEW_BASE`：有才提供路径转发。脚本自己读这个变量的，在命令里把它当参数传一遍，让 omem 认得出。webpack 一类写 `output.publicPath` 和 `devServer` 的路径前缀；热更新的 WebSocket 地址默认跟页面走，同样在基础路径下。
+3. 预览开起来后，交办视图的预览里点“复制给别人的链接”：生成一条 3 天有效的钥匙链接复制下来。
+
+一个预览开出几个端口时，`/pv/<id>/` 转给主端口（第一个回网页的，否则第一个），`/pv/<id>/~<端口>/…` 转给其他端口；那个应用的基础路径要设成 `${OMEM_PREVIEW_BASE}~<端口>/`。
+
+### 谁能开
+
+- **登录的人**：能看预览所在空间的人（本人总能）。从 omem 网页打开时，主站先签一张一次性的票（`POST /api/previews/:id/ticket`，60 秒内用一次），带到预览端口换成只在 `/pv/<id>/` 下有效的 cookie。
+- **没有账号的人**：带钥匙的链接 `?k=`，同样换成路径 cookie。钥匙由能看的人生成，有效期 1 小时到 30 天（默认 3 天），只对这一个预览有效；生成的人或本人可以作废。库里只存钥匙的哈希。
+- cookie 由 omem 签名（密钥在 kv），写明是哪个预览、哪个人或哪把钥匙，12 小时过期；每个请求都再查一次这个人还能不能看那个空间、钥匙还在不在（结果缓存 5 秒，作废钥匙立即生效）。
+- 没权限给 403 说明页；预览停了给“这个预览已经停了”的说明页（410），不白屏。
+
+### 隔离
+
+预览页里跑的是 Agent 写的代码，不能让它用上看的人的 omem 登录：
+
+- **单独的端口**：转发放在 `preview.port` 上，那里只有 `/pv/*`，没有任何 `/api`。
+- **转发前去掉**：名字以 `omem` 开头的 cookie（登录 `omem_sid`、预览自己的 `omem_pv_*` 等）、`Authorization`、`Proxy-Authorization`、浏览器带来的 `X-Forwarded-*`。`Host` 和 `Origin` 换成 `localhost:<端口>`（Vite 等开发服务会拦不认识的主机名）。
+- **开发服务的 cookie 留在预览里**：回来的 `Set-Cookie` 去掉 `Domain`，`Path` 放到 `/pv/<id>/` 下面；名字以 `omem` 开头的丢掉。跳转地址指回开发服务自己的，换成预览路径。
+- **主站这一侧**：cookie 不分端口，浏览器会把 omem 的登录 cookie（`HttpOnly; SameSite=Lax; Path=/`）也带给预览端口，也会在预览页的脚本向主站发请求时带上（同一站点）。所以预览端口开着时：来源（`Origin`）是预览端口的请求不算同源，写请求被拒，本机免登录也不给；`Sec-Fetch-Site: same-site` 且不是页面跳转的请求不认登录 cookie（`src/server/origin.ts` 的 `previewSibling`）。预览页的脚本读不到 `HttpOnly` 的登录 cookie，也拿不到主站接口的回复（主站不发 CORS 头）。
+
+还开着的风险和建议：
+
+- 所有预览共用预览端口这一个源：一个预览的脚本能读用户打开过的另一个预览的页面。要完全分开得每个预览一个子域名，没做。
+- 预览页的脚本能给主站的主机名写 cookie（`document.cookie`，不分端口），可以塞一个同名的登录 cookie。omem 读 cookie 时同名取最后一个（路径最短的那个，也就是真的登录 cookie），目前塞不进去；更稳的办法是把登录 cookie 改成 `__Host-` 前缀（要 https），没做。
+- 最好给 `preview.host` 或 `preview.url` 用和 omem 不同站点的域名（不同的注册域名）：浏览器就不会把 omem 的登录 cookie 带给预览，上面两条都不成立。
+
+### 访问时拉起
+
+预览因为空闲（`preview.idleMinutes`）或 omem 停止而停掉后，有权限的人打开链接时，用同一个 id 重新起（工作区还在、预览命令还在、同一仓库没有别的预览在跑），起的过程中给一页会自己刷新的“预览正在启动”。本人手动停的、被另一个预览替下的、命令自己退出的、工作区收回的，不再拉起，给说明页。预览 id 和它从哪来记在 `preview_records`，钥匙在 `preview_keys`，都只在本机（不随设备拉取）；停了 30 天且没有钥匙的记录在启动时清掉。
+
+### 挂钩（给之后的批注脚本和转发层 Mock）
+
+`src/agents/preview-hooks.ts` 有两种注册函数，默认一个都没有：
+
+- `registerPreviewRequestHook(name, hook)`：请求转给开发服务之前，挂钩可以直接回（状态、头、正文）；第一个回了的生效。能读请求体（一次，最多 2 MB），没人回时开发服务收到同样的字节。只管 HTTP，WebSocket 照常转。
+- `registerPreviewHtmlHook(name, hook)`：GET、200、`text/html` 的页面，把各挂钩返回的片段插在 `<head>` 后面（没有 `<head>` 时插在 `<html>` 或 doctype 后面）。gzip、deflate、br 压缩的先解压再发（去掉 `Content-Encoding` 和 `Content-Length`），别的编码原样转、不插。页面按流转发，只扣住开头直到找到 `<head>`（最多 64 KB），流式渲染的页面不会被整页缓存。页面自己的 CSP 不许内联脚本时，插进去的脚本会被浏览器拦，这要挂钩自己处理（比如用带 nonce 的外链）。
+
+### 接口
+
+- `GET /api/previews/:id`：多了 `base`（`/pv/<id>/` 或 `/`）和 `share`（`{ url, reason }`；预览端口没开时是 null）。能看那个空间的成员也能调，看不到命令、目录和输出。`GET /api/runs/:id/previews` 的每个预览同样带 `share`。
+- `POST /api/previews/:id/ticket`：`{ url }`，带一次性票的地址。
+- `GET /api/previews/:id/keys`、`POST /api/previews/:id/keys`（`{ hours?, label? }`，回 `{ id, key, url, expiresAt, … }`，钥匙只在这时给出）、`DELETE /api/previews/:id/keys/:key`。
+
+### 不只挂在交办上
+
+`POST /api/previews` 的 `run` 除了交办编码，也可以是任何在 `output.worktrees` 里记了工作区的运行（之后原型在租来的工作区里起预览用）；工作区不在了预览照样停。
+
 ## 不做的
 
-- 手机上看：手机上没有 omem，没法按原端口号监听。以后可以加一个单端口的转发，只适合资源都用相对路径的项目。
+- 手机上看：手机上没有 omem，没法按原端口号监听。经 omem 地址打开（上一节）能在手机上看，只限开发服务能设基础路径的项目。
 - 接真实后端：要公司域名和登录态，交给项目自己的 Mock 或代理配置。
 - 同一仓库的几个交办同时预览：端口是项目写死的。以后在 Linux 上可以给每个工作区一个独立的网络命名空间。
 - Agent 用预览截图：Agent 在那台机器上直接访问 `localhost` 就行，不需要转发；截图交给运行的做法另外设计。

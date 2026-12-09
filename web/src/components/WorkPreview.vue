@@ -14,7 +14,9 @@ const props = defineProps<{ runId: string }>();
 type Command = { name: string; command: string };
 type Target = { space: string; spaceName: string; folder: string; kind: "work" | "applied"; branch: string | null; commands: Command[] };
 type Port = { port: number; hosts: string[]; page: boolean | null; connections: number };
-type Preview = { id: string; space: string; name: string; command: string; status: "preparing" | "starting" | "running" | "exited" | "stopped"; ports: Port[]; startedAt: string; endedAt: string | null; reason: string | null; hint: string | null; log: string };
+/** `share`: the address others open on the preview port (`/pv/<id>/`), or why there is none; null when that port is off. */
+type Share = { url: string | null; reason: string | null };
+type Preview = { id: string; space: string; name: string; command: string; status: "preparing" | "starting" | "running" | "exited" | "stopped"; ports: Port[]; startedAt: string; endedAt: string | null; reason: string | null; hint: string | null; base?: string; share?: Share | null; log: string };
 type Data = { local: boolean; targets: Target[]; previews: Preview[] };
 type ForwardPort = { port: number; ok: boolean; error: string | null };
 type Forwards = { forwarder: boolean; peer?: string; forwards?: { preview: string; ports: ForwardPort[] }[] };
@@ -97,6 +99,27 @@ async function stop(p: Preview) {
   }
 }
 
+/**
+ * A key link for people without an account (3 days), copied: it opens this preview on the preview
+ * port, and starts it again if it stopped for being idle meanwhile.
+ */
+async function copyShare(p: Preview) {
+  busy.value = `share:${p.id}`;
+  try {
+    const k = await post<{ url: string; expiresAt: string }>(`/api/previews/${p.id}/keys`, { hours: 72 });
+    try {
+      await navigator.clipboard.writeText(k.url);
+      toast("已复制给别人的链接：不用登录就能看这个预览，3 天内有效", "ok");
+    } catch {
+      toast(`复制失败，链接是：${k.url}`, "error");
+    }
+  } catch (e) {
+    toast((e as Error).message, "error");
+  } finally {
+    busy.value = "";
+  }
+}
+
 /** Where this browser reaches a port: here directly, or through the local forward. */
 const forwardOf = (p: Preview, port: number) => fwd.value?.forwards?.find((f) => f.preview === p.id)?.ports.find((x) => x.port === port) ?? null;
 const reachable = (p: Preview, port: number) => !!data.value?.local || !!forwardOf(p, port)?.ok;
@@ -158,13 +181,19 @@ onBeforeUnmount(() => (open.value = false));
             <p v-if="p.hint" class="warn small">{{ p.hint }}</p>
             <ul v-if="live(p) && p.ports.length" class="ports">
               <li v-for="x in p.ports" :key="x.port" class="row">
-                <a v-if="reachable(p, x.port)" class="mono" :href="`http://localhost:${x.port}/`" target="_blank" rel="noopener">localhost:{{ x.port }}<Icon name="external" :size="12" /></a>
+                <a v-if="reachable(p, x.port)" class="mono" :href="`http://localhost:${x.port}${p.base ?? '/'}`" target="_blank" rel="noopener">localhost:{{ x.port }}<Icon name="external" :size="12" /></a>
                 <span v-else class="mono muted">localhost:{{ x.port }}</span>
                 <span v-if="x.page" class="badge">网页</span>
                 <span v-if="forwardOf(p, x.port)?.error" class="warn small">{{ forwardOf(p, x.port)!.error }}</span>
               </li>
             </ul>
-            <p v-else-if="p.status === 'preparing'" class="muted small">这个工作区还没装依赖，先运行仓库的准备命令，装好后自动启动。</p>
+            <div v-if="live(p) && p.share" class="row share">
+              <button class="btn sm" :disabled="!p.share.url || !!busy" :title="p.share.reason ?? undefined" @click="copyShare(p)">
+                <Icon name="link" :size="13" />复制给别人的链接
+              </button>
+              <span v-if="!p.share.url" class="muted small grow">{{ p.share.reason }}</span>
+            </div>
+            <p v-if="p.status === 'preparing'" class="muted small">这个工作区还没装依赖，先运行仓库的准备命令，装好后自动启动。</p>
             <p v-else-if="p.status === 'starting'" class="muted small">等它开始监听端口（大仓库可能要几分钟）。</p>
             <details class="log">
               <summary class="small">输出</summary>
@@ -220,7 +249,8 @@ onBeforeUnmount(() => (open.value = false));
 }
 .head,
 .cmd,
-.status {
+.status,
+.share {
   gap: 8px;
   align-items: center;
   min-width: 0;
