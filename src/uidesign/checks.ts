@@ -215,29 +215,24 @@ export type UpdateResult = { id: string; status: FindingStatus; proposal?: strin
 
 const RULE_IDS = new Set<RuleId>(["token-color", "spacing-scale", "font-scale", "raw-control", "component-override", "text-overflow", "contrast", "pattern-consistency"]);
 
-function nodeIn(root: ProbeNode, id: string): ProbeNode | null {
-  if (root.id === id) return root;
-  for (const c of root.children) {
-    const hit = nodeIn(c, id);
-    if (hit) return hit;
-  }
-  return null;
-}
-
 /** The exception a finding would be in the spec: its rule, where (file, or the page and the node's selector), why, who, when. */
 function exceptionOf(app: App, f: StoredFinding, c: UiCheck, reason: string, by: string) {
   if (!RULE_IDS.has(f.rule as RuleId)) throw new HttpError(400, `${f.rule} 不是规范里的规则，记不成例外`);
   const where: { file?: string; page?: string; selector?: string } = {};
   if (f.file) where.file = f.file;
   if (c.kind !== "source") {
-    try {
-      where.page = new URL(c.target).pathname;
-    } catch {
-      // A target that is not an address: the selector alone.
+    // Only a real address has a page path: a prototype's target (`proto:<id>#scene=…`) parses as a URL too.
+    if (c.target.startsWith("http://") || c.target.startsWith("https://")) {
+      try {
+        where.page = new URL(c.target).pathname;
+      } catch {
+        // Not an address after all: the selector alone.
+      }
     }
-    const probe = c.probeId && f.node ? readProbe(app, c.probeId) : null;
-    const node = probe && f.node ? nodeIn(probe.root, f.node) : null;
-    if (node?.sel) where.selector = node.sel;
+    // A page or comparison finding names its node by the selector (ProbeNode.sel): the exception is for
+    // that node, never for the whole page because the node could not be looked up.
+    if (f.node) where.selector = f.node;
+    else if (where.page) throw new HttpError(400, "这条问题没有指到页面上的元素，记成例外会放过整页：请在规范里手写范围");
   }
   if (!where.file && !where.page && !where.selector) throw new HttpError(400, "这条问题没有文件、页面或节点，记不成例外");
   return { rule: f.rule as RuleId, ...where, reason, by, at: now().slice(0, 10) };
