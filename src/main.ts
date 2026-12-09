@@ -265,6 +265,9 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     void import("./core/wal-checkpoint.ts").then((m) => m.startWalCheckpoints(app)).catch((e) => console.warn("[omem] 启动后台 WAL 检查点失败：", (e as Error).message));
     // The service's own health by the hour, and a word to the owner when it gets clearly worse (core/health.ts).
     void import("./core/health.ts").then((m) => m.startHealth(app)).catch((e) => console.warn("[omem] 启动服务状态记录失败：", (e as Error).message));
+    // Prototype versions take each scene's screenshot and page tree with the host's headless browser (uidesign/probe-server.ts).
+    void Promise.all([import("./uidesign/protos.ts"), import("./uidesign/probe-server.ts")])
+      .then(([p, s]) => p.setSceneCapture(s.sceneCaptureFor(app))).catch((e) => console.warn("[omem] 注册页面快照失败：", (e as Error).message));
     // Temporary directories a restart interrupted (a snapshot half built, an export): nobody else removes them.
     void import("./core/temp-sweep.ts").then((m) => m.sweepTemp()).then((n) => { if (n) console.log(`[omem] 清掉了 ${n} 个上次没来得及删的临时目录`); });
     restartScheduler(app);
