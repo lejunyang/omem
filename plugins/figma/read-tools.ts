@@ -56,12 +56,14 @@ export function registerReadTools(api: PluginApi) {
     description:
       "读 Figma 里一个或几个节点（画框、组件、图层），整理成和网页检查同一种的节点树（ProbeNode）：box 是相对父节点内容区的 x、y、宽、高；自动布局写成 dir / gap / pad / align / justify；" +
       "填充是 bg（文字是 color），文字样式 fontSize / fontWeight / lineHeight，圆角 radius、描边 border、阴影 shadow、透明度 opacity；组件实例带 comp（组件名和变体值）；绑定了变量的属性在 vars 里写变量名。" +
-      `depth 限层数（默认 ${DEPTH.default}，最多 ${DEPTH.max}），结果超过 max_chars 时从最深的一层往上截，被截掉的节点写 more（下面还有几个）。要看图用 figma_render。`,
+      `depth 限层数（默认 ${DEPTH.default}，最多 ${DEPTH.max}），结果超过 max_chars 时从最深的一层往上截，被截掉的节点写 more（下面还有几个）。要看图用 figma_render。` +
+      "save=true 时把每个节点（按 depth 读到的整棵，不受 max_chars 截断）存成页面快照，返回句柄：uidesign_check(probe=页面的快照, baseline=这个句柄) 拿它作对照的基准。",
     schema: z.object({
       file: fileArg,
       nodes: nodesArg,
       depth: z.number().int().min(0).max(DEPTH.max).optional().describe(`往下读几层，默认 ${DEPTH.default}`),
       max_chars: z.number().int().min(MAX_CHARS.min).max(MAX_CHARS.max).optional().describe(`结果最多多少字符，默认 ${MAX_CHARS.default}`),
+      save: z.boolean().optional().describe("true：每个节点存成页面快照，返回句柄（对照检查的基准）"),
     }),
     async handler(ctx, a) {
       const c = await figma(ctx);
@@ -92,6 +94,18 @@ export function registerReadTools(api: PluginApi) {
         const root = figmaToProbe(n.document, { depth, library: { components: n.components, componentSets: n.componentSets }, variables: names });
         return { source: "figma", url: nodeLink(key, id), viewport: [root.box[2], root.box[3]], dpr: 1, at: r.lastModified, root };
       });
+      const saved: string[] = [];
+      if (a.save) {
+        if (!ctx.saveProbe) notes.push("这里存不了页面快照（save 没生效）");
+        else for (const [i, p] of probes.entries()) {
+          try {
+            saved.push(`${found[i]} → ${(await ctx.saveProbe(p)).id}`);
+          } catch (e) {
+            notes.push(`${found[i]} 没存成页面快照：${(e as Error).message}`);
+          }
+        }
+        if (saved.length) notes.push(`已存成页面快照（作对照的基准：uidesign_check 的 baseline 给句柄）：${saved.join("，")}`);
+      }
       const fit = fitProbes(probes, a.max_chars ?? MAX_CHARS.default);
       if (fit.depth < 0) notes.push(`节点本身已经超过 ${a.max_chars ?? MAX_CHARS.default} 字符：少给几个节点，或调大 max_chars`);
       else if (fit.cut) notes.push(`结果太长，只给到第 ${fit.depth} 层（被截的节点写了 more）；要更深的，对子节点单独读`);

@@ -39,6 +39,7 @@ description: 在业务仓库的真实页面上做原型：先读规范和仓库�
 1. `uidesign_lint` 查一遍，按每行的建议改。确实要留的值，在 note 里写理由。
 2. 在工作区里跑一下仓库的快速检查（任务里写了命令），先把类型和构建错误修掉。
 3. 自己打开几个场景看一眼：开发服务热更新，改完就能看。
+4. 有 Figma 稿或要和上一版确认的原型对齐时，可以先 `uidesign_probe(target=<原型 id>:<场景>)` 采一个场景，再 `uidesign_check(probe=…, baseline="figma:<文件 key>:<节点 id>")` 或 `baseline="proto:<原型 id>:<场景>"` 对照，按 `compare.*` 的问题改；节点配不上时按提示给 `pairs`。
 
 ## 交版本
 
