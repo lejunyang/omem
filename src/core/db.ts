@@ -3398,6 +3398,56 @@ export const migrations: readonly string[] = [
    );
    create index if not exists uidesign_findings_check on uidesign_findings(check_id, level);
    create index if not exists uidesign_findings_space on uidesign_findings(space_id, status, updated_at);`,
+  // Prototypes made in a business repository (uidesign/protos.ts): one row per prototype, its branch
+  // proto/<id> in a leased workspace (held by `holder_run_id`), the prototyper's latest run and session;
+  // one row per version handed in, with its commit, scenes, screenshots and the checks' summary.
+  `create table if not exists uidesign_protos (
+     id text primary key,
+     space_id text not null,
+     repo_space_id text not null,
+     title text not null,
+     request text not null,
+     created_by text not null,
+     conversation_id text,
+     item_id text,
+     brief_id text,
+     designer text,
+     carrier text not null,
+     branch text not null,
+     base text,
+     status text not null,
+     version integer not null default 0,
+     confirmed_version integer,
+     preview_id text,
+     holder_run_id text,
+     run_id text,
+     session_id text,
+     handoff text,
+     created_at text not null,
+     updated_at text not null
+   );
+   create index if not exists uidesign_protos_space on uidesign_protos(space_id, status, updated_at);
+   create index if not exists uidesign_protos_repo on uidesign_protos(repo_space_id, status);
+   create index if not exists uidesign_protos_run on uidesign_protos(run_id);
+   create index if not exists uidesign_protos_holder on uidesign_protos(holder_run_id);
+   create table if not exists uidesign_proto_versions (
+     id text primary key,
+     proto_id text not null,
+     seq integer not null,
+     commit_sha text not null,
+     run_id text,
+     note text not null,
+     scenes text not null,
+     checks text not null,
+     files text not null,
+     failing integer not null default 0,
+     ask_ids text,
+     confirmed_by text,
+     confirmed_at text,
+     created_at text not null,
+     updated_at text not null
+   );
+   create unique index if not exists uidesign_proto_versions_seq on uidesign_proto_versions(proto_id, seq);`,
 ];
 
 /**

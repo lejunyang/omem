@@ -350,6 +350,11 @@ export type RoleRunInput = {
   itemTakeoverRead?: boolean;
   /** Host-assigned trees for this invocation (helpers carry their own leases). */
   worktrees?: WorktreeRef[];
+  /**
+   * A member's run that may only go on inside a sandbox (omem's own, or their account's): an attempt that
+   * would run outside one fails before the backend starts (a prototype a member started, uidesign/protos.ts).
+   */
+  requireSandbox?: boolean;
   worktreeAccess?: "read" | "commit";
   /** This run needs the host's filesystem or commands, even without an assigned cwd. */
   requiresLocal?: boolean;
@@ -1579,6 +1584,8 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
       let requestedSession: string | undefined;
       try {
         recordIsolation(app, input.runId, input.userId!, prep.profile);
+        if (input.requireSandbox && input.userId !== OWNER && !prep.isolation.box && !accountOf(prep.profile))
+          throw new HttpError(403, `${userName(app, input.userId!)}的这次运行没进沙箱（${unisolatedReason(app, input.userId!, prep.profile) ?? "这台机器或这个后端不能隔离成员的运行"}），不能在工作区里改文件`);
         if (prep.isolation.note) emit({ type: "status", text: prep.isolation.note });
         const task = [input.task, passiveBlock(hits, "这次任务", prep.tools.has("recall"), app), prep.tools.has("read_skill") ? skillBlock(skillHits, "这次任务") : ""].filter(Boolean).join("\n\n");
         const workspace = prep.workspace;

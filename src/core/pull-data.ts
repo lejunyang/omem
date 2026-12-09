@@ -115,6 +115,10 @@ export const pullTables: Table[] = [
   // Interface checks and their findings (uidesign/checks.ts): a check is written once; a finding's latest status wins.
   { name: "uidesign_checks", key: ["id"] },
   { name: "uidesign_findings", key: ["id"], newer: "updated_at" },
+  // Prototypes (uidesign/protos.ts): the latest state wins; versions are written once, then confirmed.
+  // The workspace, preview and session belong to the machine the prototyper runs on.
+  { name: "uidesign_protos", key: ["id"], newer: "updated_at", local: ["holder_run_id", "preview_id", "session_id"] },
+  { name: "uidesign_proto_versions", key: ["id"], newer: "updated_at" },
   // Metrics (src/data/metrics.ts): definitions by their last change, points as recorded.
   { name: "metrics", key: ["id"], newer: "updated_at" },
   { name: "metric_points", key: ["metric_id", "at", "dims"], newer: "created_at" },
