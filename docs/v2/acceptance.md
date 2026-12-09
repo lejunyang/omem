@@ -5451,3 +5451,18 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 本地 git 不算绕过 | 运行里的 `git worktree list`、`git -C 仓库 status`、`bash -lc "git diff"` 不记“受管命令没有经过 omem 的拦截”；`git -C 仓库 push` 没经过垫片时照常记 | test/command-replay.test.ts |
 | 后端开场提示 | 会话开始时 `Config warning: … is ignored.`（连同缩进的下几行）、一轮开头和第一句正文同块发来的 `Warning: …` 段落都记成状态，回答里只有正文；模型说过话以后的 `Warning:` 仍是正文 | test/stall.test.ts |
 | 子会话清理不刷屏 | 保留会话的子会话每分钟清理都同样失败：运行里只记一条失败，过一小时再记一条，恢复正常时记一条“恢复正常” | test/session-children.test.ts |
+
+## 界面设计：设计规范库（A2，2026-12-10，docs/v2/ui-design.md 第 4 节）
+
+| 编号 | 做什么 | 应当看到 | 怎么验 |
+| --- | --- | --- | --- |
+| uds-01 | 把 `test/fixtures/uidesign/example-spec/` 放进 `library/_uidesign/example-shop/`，空间设置 `uidesign: { spec: "example-shop" }`，读 `loadSpec` | 5 个组件（`Button` 带一条覆盖，`数据卡片` 是 `kind: custom`）、2 个页面模式、8 条规则、1 条例外，容差没写的项用默认值 | `test/uidesign-spec.test.ts` |
+| uds-02 | 没设规范的空间、设了但知识库里没有那份的空间读 `loadSpec`；只放一个 `tokens.json` 的规范 | 前两种返回 null 不报错；只有 tokens 的规范能读，其余为空 | 同上 |
+| uds-03 | 各文件写错：间距写成字符串、主题不在 `modes` 里、覆盖缺 `where`、YAML 括号没闭合、组件重名、规则 id 拼错、页面模式缺 `title` | 报错指到文件和字段，如 `components.yaml 第 1 项（Button）.overrides[0].where`、`tokens.json color.text.dark`、`第 N 行第 M 列` | 同上 |
+| uds-04 | 子规范 `extends` 基础规范，两边都写 token、组件、模式、规则、例外、容差、README | token 逐键（整组的档位整组替换），组件同名时字段覆盖、`overrides` 追加，模式和规则按 id，例外追加，容差逐键，README 基础在前；基础规范本身不变 | 同上 |
+| uds-05 | 两份规范互相 `extends`；`extends` 指自己；指一份不存在的 | 都报 `rules.yaml extends`，写明循环、不能继承自己或不存在 | 同上 |
+| uds-06 | 仓库空间不设 `uidesign.spec`；再给它设一份 | 不设时用所属业务空间的；设了用自己的 | 同上 |
+| uds-07 | 助手在有规范的空间调 `uidesign_spec`（默认、`part=components name=按钮`、`pattern:<id>`）；在没有规范的空间调；运行读不到的空间调 | 摘要列出 token 档位、组件和自有块、页面模式和状态；筛选只出匹配的组件；没有规范时说“这个空间还没有设计规范”；读不到的空间报错 | 同上 |
+| uds-08 | 助手调 `uidesign_spec_propose` 提一条覆盖；没有 `uidesign.spec.edit` 的成员接受；有能力但读不到那个空间的人接受；有能力、能读的人接受 | 提议后文件不变；第一种 403，第二种 404；第三种写进 `components.yaml`（原注释还在），知识库多一个提交、说明里有提议 id；再接受一次 409 | 同上 |
+| uds-09 | 提议改 `Tag` 之后有人直接改了 `Tag` 再接受；另提模式、例外、token、规则、自有块各一条并接受 | 第一种 409，拒绝后状态 rejected；其余各写进对应文件 | 同上 |
+| uds-10 | 提议不认识的 token 路径、不存在的组件、主题不在 `modes` 里的颜色；在没有规范的空间提议；`PUT` 写坏的 `tokens.json`、规范外的文件名、会让继承它的规范读不了的 `rules.yaml`；`PUT …/tokens` 写一整份 token | 前几种当场报错、不记提议、不写文件；最后一种写成 `tokens.json` 并能读回 | 同上 |
