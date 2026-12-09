@@ -9640,6 +9640,9 @@ const ruleLarkMember = (ctx: ToolContext) => actingMember(ctx);
 function larkToolIdentity(name: string, args: Record<string, unknown>) {
   if ((name === "lark_doc_fetch" || name === "lark_doc_update") && args.identity === "bot") return "bot";
   if (name === "import_url" && !isLarkImportUrl(String(args.url))) return undefined;
+  // Only binding a chat checks the owner's membership with the owner's login; the round's state, title and
+  // summary are not Feishu at all, and a 持续跟进 working for a member (knobs.forMember) still writes them.
+  if (name === "update_situation" && !args.chat) return undefined;
   return LARK_TOOL_IDENTITIES[name];
 }
 
@@ -9946,7 +9949,9 @@ function runWithLarkIdentity(ctx: ToolContext, tool: Tool, args: Record<string, 
   const userId = ctx.larkUserId ?? (citationRead ? ruleLarkMember(ctx) : null) ?? owner;
   const invoke = () => withBot(ctx.larkBot, () => tool.handler(ctx, args));
   if (userId !== owner) {
-    const ruleId = runId && (getRun(app, runId).input.rule as { id?: string } | undefined)?.id;
+    // A rule's agent action names its rule; a 持续跟进 working for a member (knobs.forMember) is its own rule.
+    const situation = runId ? situationOfRun(app, runId, owner) : null;
+    const ruleId = runId && ((getRun(app, runId).input.rule as { id?: string } | undefined)?.id ?? (situation ? `situation:${situation.contextId}` : undefined));
     if (!ruleId || !runId) throw new HttpError(403, "找不到这次换身份的规则");
     const actor = { userId, ruleId, runId };
     if (citationRead) return asRuleLarkUser(app, actor, invoke, { citationPositionsOnly: true });
