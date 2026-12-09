@@ -1,0 +1,347 @@
+/*
+ * 「选择」页的「走查」分段（WalkPanel.vue、WalkFindingItem.vue）。宽 320–400；颜色只用 shared/ui/tokens.css 的 token。
+ * 级别的颜色和「诊断」页一样走左边一道色条：错误 danger、提醒 warn、规范要改 accent。
+ */
+
+/* 「选择」页顶上的分段（选择 / 走查），PickPanel.vue */
+.pick-seg {
+  flex: none;
+  padding: 8px 10px 0;
+}
+
+.walk {
+  gap: 10px;
+}
+
+/* 顶上：这一页的地址、主按钮、对照的开关 */
+.walk-head {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.walk-page {
+  display: flex;
+  min-width: 0;
+}
+.walk-page-url {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.walk-baseline {
+  min-width: 0;
+  font-size: 12.5px;
+}
+.walk-muted {
+  color: var(--muted);
+  font-size: 12px;
+}
+.walk-choose {
+  gap: 8px;
+}
+.walk-choose p {
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+/* 走查中：三步，当前一步是强调色，做完的打勾色 */
+.walk-progress {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.walk-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.walk-steps li {
+  padding-top: 5px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-top: 2px solid var(--line);
+}
+.walk-steps li.is-done {
+  color: var(--ink-2);
+  border-top-color: var(--ok);
+}
+.walk-steps li.is-now {
+  color: var(--ink);
+  font-weight: 600;
+  border-top-color: var(--accent);
+}
+
+/* 摘要：数（大一点）、查了多少元素和规范、去 omem 的链接 */
+.walk-summary {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 10px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.walk-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  align-items: baseline;
+  min-width: 0;
+  font-size: 12.5px;
+}
+.walk-count b {
+  margin-right: 1px;
+  font-size: 18px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.walk-count.is-error b {
+  color: var(--danger);
+}
+.walk-count.is-warn b {
+  color: var(--warn);
+}
+.walk-count.is-design b {
+  color: var(--accent);
+}
+.walk-count.is-ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+.walk-meta {
+  display: flex;
+  gap: 4px 10px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.walk-meta > span {
+  flex: none;
+}
+.walk-meta .walk-meta-spec {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.walk-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-left: -6px;
+}
+
+.walk-filter {
+  display: flex;
+  min-width: 0;
+}
+
+/* 一组：规则名、条数和级别 */
+.walk-group {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.walk-group-head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.walk-group-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.walk-group-dot.is-warn {
+  background: var(--warn);
+}
+.walk-group-dot.is-design {
+  background: var(--accent);
+}
+.walk-group-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.walk-group-count {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+.walk-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 一条问题 */
+.walk-item {
+  min-width: 0;
+  border-left: 3px solid var(--danger);
+  border-radius: 0 8px 8px 0;
+  background: var(--panel);
+  transition: box-shadow 0.12s;
+}
+.walk-item.is-warn {
+  border-left-color: var(--warn);
+}
+.walk-item.is-design {
+  border-left-color: var(--accent);
+}
+.walk-item.is-ignored {
+  border-left-color: var(--line-strong);
+}
+.walk-item.is-selected {
+  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft);
+}
+.walk-item-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px 7px 9px;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  border: 0;
+  border-radius: 0 8px 8px 0;
+  background: none;
+  cursor: pointer;
+}
+.walk-item-main:hover {
+  background: var(--hover);
+}
+.walk-item-main:focus-visible {
+  outline-offset: -2px;
+}
+.walk-el {
+  display: flex;
+  gap: 2px;
+  align-items: baseline;
+  min-width: 0;
+}
+.walk-el code {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.walk-el-text {
+  flex: 0 10 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.walk-expect {
+  min-width: 0;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.walk-fix {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* 选中后展开的：找不到元素的说明、源码、动作、忽略的小表单 */
+.walk-item-more {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 8px 0 9px;
+  padding: 6px 0 8px;
+  border-top: 1px dashed var(--line);
+}
+.walk-missing {
+  padding: 5px 7px;
+  color: var(--ink);
+  font-size: 12px;
+  border-radius: 6px;
+  background: var(--warn-soft);
+}
+.walk-src {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.walk-src code {
+  color: var(--ink-2);
+  font-family: var(--mono);
+}
+.walk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+.walk-ignore {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.walk-ignore-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+.walk-hint {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.walk-message {
+  color: var(--danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.walk-message.is-ok {
+  color: var(--ok);
+}
+
+/* 「选择」分段的内容：原来的滚动区和底部输入框，照旧上面滚、底部固定 */
+.pick-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
