@@ -56,6 +56,9 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/uidesign/protos/:id": "self",
   "POST /api/uidesign/protos/:id/confirm": "self",
   "POST /api/uidesign/protos/:id/drop": "self",
+  // Turning a confirmed prototype into production code is a delegation; completion stages are confirmed by the people involved (uidesign/promote.ts).
+  "POST /api/uidesign/protos/:id/promote": CODE,
+  "POST /api/uidesign/protos/:id/stage": "self",
   "GET /api/tools/turn/:key": "public",
   "GET /api/tools/turn/:key/:name": "public",
   "POST /api/cloud-tools/challenge/:nonce": "public",

@@ -51,6 +51,37 @@ export type ProtoHandoff = {
   at: string;
 };
 
+/** How far a confirmed prototype has come toward production (uidesign/promote.ts); null before it is confirmed. */
+export type ProtoStage = "confirmed" | "migrated" | "integrated" | "gated";
+/** One step of that: who (a person, or `host`), when, and on what grounds. */
+export type ProtoStageRecord = {
+  stage: ProtoStage;
+  by: string;
+  via: "person" | "host";
+  at: string;
+  /** The confirmed version and its commit (confirmed), the delegation's round (migrated). */
+  version?: number;
+  commit?: string;
+  runId?: string;
+  /** A check command the host ran and its result. */
+  check?: { command: string; ok: boolean; commit?: string; runId?: string };
+  note?: string;
+};
+/** The delegation that turns the prototype into production code. */
+export type ProtoPromote = {
+  runId: string;
+  by: string;
+  at: string;
+  version: number;
+  branch?: string;
+  /** The repository's check commands for it, the promote check (`repoProto.promote.check`) among them. */
+  checkCommand?: string;
+  promoteCheck?: string;
+  skill?: string;
+  /** The promote check's result once the delegation passed review: grounds for `gated`, which a person still confirms. */
+  gateCheck?: { command: string; ok: boolean; commit?: string; runId?: string; at: string };
+};
+
 export type UiProto = {
   id: string;
   spaceId: string;
@@ -75,6 +106,10 @@ export type UiProto = {
   handoff: ProtoHandoff | null;
   createdAt: string;
   updatedAt: string;
+  /** Completion: the furthest stage recorded, every step, and the delegation to production code. */
+  stage: ProtoStage | null;
+  stages: ProtoStageRecord[];
+  promote: ProtoPromote | null;
 };
 
 /** A scene of a version: where it opens, whether it did, its screenshot and page check when taken. */
@@ -118,7 +153,7 @@ type Row = {
   id: string; space_id: string; repo_space_id: string; title: string; request: string; created_by: string; conversation_id: string | null; item_id: string | null;
   brief_id: string | null; designer: string | null; carrier: ProtoCarrier; branch: string; base: string | null; status: ProtoStatus; version: number;
   confirmed_version: number | null; preview_id: string | null; holder_run_id: string | null; run_id: string | null; session_id: string | null; handoff: string | null;
-  created_at: string; updated_at: string;
+  created_at: string; updated_at: string; stage?: ProtoStage | null; stages?: string | null; promote?: string | null;
 };
 type VersionRow = {
   id: string; proto_id: string; seq: number; commit_sha: string; run_id: string | null; note: string; scenes: string; checks: string; files: string; failing: number;
@@ -130,6 +165,7 @@ const toProto = (r: Row): UiProto => ({
   itemId: r.item_id, briefId: r.brief_id, designer: r.designer, carrier: r.carrier, branch: r.branch, base: r.base, status: r.status, version: r.version,
   confirmedVersion: r.confirmed_version, previewId: r.preview_id, holderRunId: r.holder_run_id, runId: r.run_id, sessionId: r.session_id,
   handoff: r.handoff ? (JSON.parse(r.handoff) as ProtoHandoff) : null, createdAt: r.created_at, updatedAt: r.updated_at,
+  stage: r.stage ?? null, stages: r.stages ? (JSON.parse(r.stages) as ProtoStageRecord[]) : [], promote: r.promote ? (JSON.parse(r.promote) as ProtoPromote) : null,
 });
 const toVersion = (r: VersionRow): ProtoVersion => ({
   id: r.id, protoId: r.proto_id, seq: r.seq, commit: r.commit_sha, runId: r.run_id, note: r.note, scenes: JSON.parse(r.scenes) as ProtoScene[],
@@ -212,7 +248,21 @@ export type StartInput = {
   fromBranch?: string;
   /** Where its versions are said: the conversation it was started from. */
   conversationId?: string | null;
+  /** `repo` (default): on the business repository's real pages. `page`: a standalone page in the prototype workspace (`uidesign.playground`). */
+  carrier?: "repo" | "page";
 };
+
+/**
+ * The conventions a prototype's versions are checked by: the repository's `uidesign.repoProto`, or for a
+ * standalone page its own folder `protos/<id>/`, states by an address parameter, the workspace's preview command.
+ */
+export async function protoConventions(app: App, p: Pick<UiProto, "id" | "carrier" | "spaceId" | "repoSpaceId">): Promise<RepoProto | null> {
+  const repo = getSpace(app, p.repoSpaceId);
+  if (p.carrier !== "page") return repoProtoOf(repo);
+  const { previewCommands } = await import("../agents/previews.ts");
+  const { pageConventions, playgroundOfProto } = await import("./playground.ts");
+  return pageConventions(p.id, playgroundOfProto(app, p), previewCommands(repo.settings));
+}
 
 /** May this person start a prototype in this repository, and work on one there. */
 function mayProto(app: App, userId: string, repo: string) {
@@ -224,10 +274,23 @@ function mayProto(app: App, userId: string, repo: string) {
  * prototyper's first run is queued; its workspace and branch are made when it starts.
  */
 export async function startProto(app: App, s: StartInput): Promise<{ proto: UiProto; runId: string }> {
-  const repo = getSpace(app, s.repoSpace);
   const { previewCommands } = await import("../agents/previews.ts");
-  const gaps = repoProtoGaps(repo, previewCommands(repo.settings));
-  if (gaps.length) throw new HttpError(400, `仓库空间 ${repo.name}（${repo.id}）还不能出原型：\n- ${gaps.join("\n- ")}\n仓库空间的设置里补上 uidesign.repoProto（原型约定）后再发起。`);
+  const carrier = s.carrier ?? "repo";
+  let repo = getSpace(app, s.repoSpace);
+  let home: string | null = null;
+  if (carrier === "page") {
+    // A standalone page: the prototype workspace the space (or its business space) names; no repoProto needed.
+    const { playgroundFor, playgroundGaps } = await import("./playground.ts");
+    const pg = playgroundFor(app, repo.id);
+    if (!pg) throw new HttpError(400, `空间 ${repo.name}（${repo.id}）还没有原型工作区：在它（或所属业务空间）的设置里加 uidesign.playground，指向团队的原型工作区仓库空间`);
+    const gaps = playgroundGaps(pg.repo, pg.cfg, pg.repo ? previewCommands(pg.repo.settings) : []);
+    if (gaps.length) throw new HttpError(400, `原型工作区还不能出独立页面：\n- ${gaps.join("\n- ")}`);
+    repo = pg.repo!;
+    home = pg.home.id;
+  } else {
+    const gaps = repoProtoGaps(repo, previewCommands(repo.settings));
+    if (gaps.length) throw new HttpError(400, `仓库空间 ${repo.name}（${repo.id}）还不能出原型：\n- ${gaps.join("\n- ")}\n仓库空间的设置里补上 uidesign.repoProto（原型约定）后再发起。${repo.kind === "repo" ? "" : "和现有代码没关系的页面可以用 carrier=page 做独立页面。"}`);
+  }
   if (!mayProto(app, s.userId, repo.id)) throw new HttpError(403, `${userName(app, s.userId)}在 ${repo.name} 没有“发起原型”的权限（uidesign.proto），请本人在成员设置里按仓库打开`);
   if (s.userId !== OWNER) {
     const { sandboxSupport } = await import("../agents/sandbox.ts");
@@ -248,10 +311,10 @@ export async function startProto(app: App, s: StartInput): Promise<{ proto: UiPr
   }
   const id = newId("udp");
   const at = now();
-  const space = repo.parentId ?? repo.id;
+  const space = home ?? repo.parentId ?? repo.id;
   run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at)
-    values(?,?,?,?,?,?,?,?,?,?,'repo',?,null,'drafting',0,null,null,null,null,null,null,?,?)`,
-    id, space, repo.id, s.title, request, s.userId, s.conversationId ?? null, itemId, briefId, designer, `proto/${id}`, at, at);
+    values(?,?,?,?,?,?,?,?,?,?,?,?,null,'drafting',0,null,null,null,null,null,null,?,?)`,
+    id, space, repo.id, s.title, request, s.userId, s.conversationId ?? null, itemId, briefId, designer, carrier, `proto/${id}`, at, at);
   const r = queueTurn(app, getProto(app, id), null, s.fromBranch);
   return { proto: getProto(app, id), runId: r };
 }
@@ -354,8 +417,8 @@ export async function runProtoTurn(ctx: RunContext) {
   if (p.status === "dropped") throw new Error("这个原型已经放弃了");
   touch(app, p.id, { runId: ctx.run.id });
   const repo = getSpace(app, p.repoSpaceId);
-  const cfg = repoProtoOf(repo);
-  if (!cfg) throw new Error(`仓库空间 ${repo.id} 的原型约定（uidesign.repoProto）不见了`);
+  const cfg = await protoConventions(app, p);
+  if (!cfg?.command) throw new Error(p.carrier === "page" ? `原型工作区 ${repo.id} 没有预览命令了` : `仓库空间 ${repo.id} 的原型约定（uidesign.repoProto）不见了`);
   const log = (text: string) => ctx.event("status", { text });
   const wt = ensureWorkspace(app, p, ctx.run.id, repo, mark.fromBranch, log);
   p = getProto(app, p.id);
@@ -393,6 +456,7 @@ export async function runProtoTurn(ctx: RunContext) {
 
 function firstTask(app: App, p: UiProto, repo: Space, cfg: RepoProto, wt: WorktreeRef, previewNote: string) {
   const who = p.createdBy === OWNER ? "本人" : userName(app, p.createdBy);
+  if (p.carrier === "page") return pageTask(app, p, repo, cfg, wt, previewNote, who);
   return [
     `# 原型：${p.title}`,
     p.request,
@@ -409,6 +473,27 @@ function firstTask(app: App, p: UiProto, repo: Space, cfg: RepoProto, wt: Worktr
     `## 预览\n\n${previewNote}`,
     "## 交版本\n\n一版做完调 `uidesign_proto_snapshot`（note 写这一版改了什么、还差什么；scenes 列每个场景的名字和页面路径）。宿主会核对改动范围、跑快速检查、逐个场景打开、做源码检查，结果回给你；有没过的检查自己决定改不改（技能里写了最多改几轮）。最后一版交之前用 `uidesign_proto_handoff` 交一次交付说明。",
   ].filter(Boolean).join("\n\n");
+}
+
+/** The first task of a standalone page (uidesign/playground.ts): its own folder, data written in, states by an address parameter. */
+function pageTask(app: App, p: UiProto, repo: Space, cfg: RepoProto, wt: WorktreeRef, previewNote: string, who: string) {
+  const dir = `protos/${p.id}/`;
+  const param = (cfg.sceneParam ?? "state={scene}").split("=")[0];
+  return [
+    `# 原型（独立页面）：${p.title}`,
+    p.request,
+    `发起人：${who}${p.designer && p.designer !== p.createdBy ? `；简报里的设计同学：${p.designer === OWNER ? "本人" : userName(app, p.designer)}` : ""}${p.itemId ? `；事项：${p.itemId}` : ""}${p.briefId ? `；简报：${p.briefId}` : ""}`,
+    "## 原型工作区",
+    [
+      `- 工作目录：${workDirOf(wt)}（原型工作区 ${repo.name}，分支 ${p.branch}，从 ${(p.base ?? "").slice(0, 10)} 开出）。不要提交、不要推送：交版本时宿主提交`,
+      `- 这个原型是 ${dir} 下的一个页面。只能改这个目录，别处的文件（模板、依赖、别的原型）一个也不要动，改了这一版不收。先看工作区的 README 和模板（组件库、路由、页面模式的样板），照模板建`,
+      "- 数据和状态流转直接写在页面里，不接 Mock、不连接口；数据写成看得出是示例的",
+      `- 每个状态一个地址参数：${param}=<状态名>（如 ?${param}=empty），页面读这个参数切到对应的数据和状态。交版本时 scenes 的 name 就是状态名，path 是页面路径（如 /${dir}）`,
+      cfg.quickCheck ? `- 每版宿主都跑快速检查：${cfg.quickCheck}` : "",
+    ].filter(Boolean).join("\n"),
+    `## 预览\n\n${previewNote}`,
+    "## 交版本\n\n一版做完调 `uidesign_proto_snapshot`（note 写这一版改了什么、还差什么；scenes 列每个状态的名字和页面路径）。宿主会核对改动范围、跑快速检查、逐个状态打开、做源码检查，结果回给你。最后一版交之前用 `uidesign_proto_handoff` 交一次交付说明（页面里写死的数据对应的接口，写进 apis）。做法见技能 uidesign-prototype 的“独立页面”一节。",
+  ].join("\n\n");
 }
 
 function continueTask(p: UiProto, ask: string) {
@@ -467,7 +552,7 @@ const errorsOf = (fs: Finding[]) => fs.filter((f) => f.level === "error").length
 export async function snapshotProto(app: App, runId: string, a: SnapshotArgs): Promise<string> {
   const p = protoOfRun(app, runId);
   const repo = getSpace(app, p.repoSpaceId);
-  const cfg = repoProtoOf(repo);
+  const cfg = await protoConventions(app, p);
   if (!cfg?.paths?.length) throw new HttpError(409, `仓库空间 ${repo.id} 的原型约定（uidesign.repoProto.paths）不见了`);
   const wt = protoWorktree(app, p);
   const dir = workDirOf(wt);
@@ -645,7 +730,7 @@ function versionMessage(app: App, p: UiProto, v: ProtoVersion): string {
 }
 
 /** Said where the prototype is followed: its conversation, else a notice to whoever started it. */
-async function say(app: App, p: UiProto, text: string, meta: Record<string, unknown> = {}) {
+export async function say(app: App, p: UiProto, text: string, meta: Record<string, unknown> = {}) {
   const { findThread } = await import("../agents/threads.ts");
   if (p.conversationId && findThread(app, p.conversationId)) {
     // Kept in the conversation (the web), and sent on to its channel (Feishu) when it has one.
@@ -717,7 +802,10 @@ export async function confirmProto(app: App, userId: string, id: string, version
       addItemEvent(app, fresh.itemId, "note", `原型「${fresh.title}」第 ${seq} 版由${who}确认，作为开发和走查的基准（分支 ${fresh.branch}，提交 ${confirmed.commit.slice(0, 10)}）。${pkg ? `交付包：[原型交付包](${pkg.url})` : ""}\n\n${md}`, "agent", [], holder ?? undefined);
   }
   await say(app, fresh, `原型「${fresh.title}」第 ${seq} 版已由${who}确认，之后再改要重新确认。${pkg ? `交付包：[原型交付包](${pkg.url})` : ""}`, { uidesignProto: fresh.id, version: seq, confirmed: true });
-  return { proto: fresh, version: confirmed, package: pkg };
+  // The first of the four completion stages (uidesign/promote.ts).
+  const { noteConfirmed } = await import("./promote.ts");
+  noteConfirmed(app, fresh, confirmed, userId);
+  return { proto: getProto(app, id), version: confirmed, package: pkg };
 }
 
 /** The delivery package (Markdown): what the host knows, and what the prototyper wrote in its handoff. */
@@ -800,6 +888,9 @@ export async function dropProto(app: App, userId: string, id: string, reason?: s
 
 /** `uidesign_proto_status`: where a prototype stands, for anyone who may read it. `keyLink`: whoever started it asks for a link people without an account can open. */
 export async function protoStatusText(app: App, userId: string, id: string, opts: { keyLink?: boolean } = {}): Promise<string> {
+  readProto(app, userId, id);
+  // A delegation to production code that has passed review and was not noticed yet (uidesign/promote.ts).
+  await (await import("./promote.ts")).settleProtoPromotion(app, id);
   const p = readProto(app, userId, id);
   const who = (u: string) => (u === OWNER ? "本人" : userName(app, u));
   const label: Record<ProtoStatus, string> = { drafting: "还在做第一版", review: "等确认", confirmed: `第 ${p.confirmedVersion} 版已确认`, dropped: "已放弃" };
@@ -810,6 +901,9 @@ export async function protoStatusText(app: App, userId: string, id: string, opts
     p.runId ? `处理者最近的运行：${p.runId}` : "",
     p.previewId ? (origin ? `预览：${origin}/pv/${p.previewId}/（登录 omem 后打开）` : `预览 ${p.previewId}：这台 omem 没有开预览端口，只能本人经 omem peer open 打开`) : "预览：还没有",
   ];
+  const { stagesText } = await import("./promote.ts");
+  const stages = stagesText(app, p);
+  if (stages) lines.push(stages);
   if (opts.keyLink) {
     if (userId !== p.createdBy && userId !== OWNER) lines.push("钥匙链接只有发起人能要。");
     else if (!p.previewId || !origin) lines.push("没有可以给钥匙链接的预览（还没起预览，或没有开预览端口）。");
