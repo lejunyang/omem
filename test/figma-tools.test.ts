@@ -5,6 +5,7 @@ import { createRun } from "../src/agents/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { setAuthFetchForTests } from "../src/auth/providers.ts";
 import { storeConnection } from "../src/auth/vault.ts";
+import { all, one } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
 import { loadPlugins } from "../src/plugins/registry.ts";
 import { componentCatalog } from "../plugins/figma/components.ts";
@@ -282,6 +283,54 @@ describe("figma tools", async () => {
     const team = await tool("figma_components", { team: "T1", query: "t" });
     expect(JSON.parse(team.slice(team.indexOf("["))).map((e: { name: string }) => e.name)).toEqual(["Tag", "Toast"]);
     await expect(tool("figma_components", {})).rejects.toThrow(/file 和 team 给一个/);
+  });
+
+  it("figma_comment posts on a node or as a reply, without approval, and audits each call", async () => {
+    calls.length = 0;
+    routes = [[/\/v1\/files\/K1\/comments$/, (c) => ({ id: `cm-${calls.filter((x) => x.method === "POST").length}`, message: JSON.parse(c.body).message })]];
+    const r = createRun(app, { kind: "ask", spaceId: "personal-ann", title: "走查", userId: "ann" });
+    const text = await tool("figma_comment", { file: "https://www.figma.com/design/K1/x?node-id=1-3", message: "标题字号和规范不一致" }, r.id);
+    expect(text).toContain("在节点 1:3 上发了评论");
+    const posts = calls.filter((c) => c.method === "POST");
+    expect(JSON.parse(posts[0].body)).toEqual({ message: "标题字号和规范不一致", client_meta: { node_id: "1:3", node_offset: { x: 0, y: 0 } } });
+    await tool("figma_comment", { file: "K1", reply_to: "c9", message: "已改" });
+    expect(JSON.parse(calls.filter((c) => c.method === "POST")[1].body)).toEqual({ message: "已改", comment_id: "c9" });
+    const rows = all<{ actor: string; action: string; target: string; detail: string }>(app.db, "select actor, action, target, detail from audit_events where target = 'figma_comment' order by id");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ actor: "ann", action: "plugin.tool.write" });
+    const detail = JSON.parse(rows[0].detail);
+    expect(detail).toMatchObject({ plugin: "figma", ok: true, run: r.id, args: { file: "https://www.figma.com/design/K1/x?node-id=1-3", message: "（10 字）" } });
+    const events = all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'status'", r.id);
+    expect(events.some((e) => JSON.parse(e.data).write?.tool === "figma_comment")).toBe(true);
+  });
+
+  it("figma_dev_resource puts a link on a node", async () => {
+    calls.length = 0;
+    routes = [[/\/v1\/dev_resources$/, () => ({ links_created: [{ id: "dr1" }], errors: [] })]];
+    const text = await tool("figma_dev_resource", { file: "K1", node: "1-2", url: "https://preview.example.com/pv/1/", name: "退款弹窗原型" });
+    expect(text).toContain("开发资源 dr1");
+    expect(JSON.parse(calls[0].body)).toEqual({ dev_resources: [{ name: "退款弹窗原型", url: "https://preview.example.com/pv/1/", file_key: "K1", node_id: "1:2" }] });
+    routes = [[/\/v1\/dev_resources$/, () => ({ links_created: [], errors: [{ error: "Node not found", node_id: "1:2" }] })]];
+    await expect(tool("figma_dev_resource", { file: "K1", node: "1:2", url: "https://x.example.com", name: "x" })).rejects.toThrow(/没挂上：Node not found/);
+    await expect(tool("figma_dev_resource", { file: "K1", url: "https://x.example.com", name: "x" })).rejects.toThrow(/要给节点/);
+  });
+
+  it("says which feature to turn on when the connection cannot write", async () => {
+    createUser(app, { name: "小林", id: "lin" });
+    storeConnection(app, { userId: "lin", provider: "connect-figma", accountId: "l", accountName: "小林", scopes: ["current_user:read", "file_content:read"], accessToken: "tok-lin", expiresIn: 3600 });
+    const asLin = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal-lin", spaces: null, tools: null, actor: "agent", userId: "lin" }))!;
+    calls.length = 0;
+    const r = await callTool(asLin, "figma_comment", { file: "K1", node: "1:2", message: "x" });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("写评论");
+    expect(r.text).toMatch(/授权|账号页/);
+    const d = await callTool(asLin, "figma_dev_resource", { file: "K1", node: "1:2", url: "https://x.example.com", name: "x" });
+    expect(d.text).toContain("写开发资源");
+    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+    expect(JSON.parse(one<{ detail: string }>(app.db, "select detail from audit_events where actor = 'lin' and target = 'figma_comment'")!.detail).ok).toBe(false);
+    // Figma itself refusing (no comment access to the file) is said the same way.
+    routes = [[/\/v1\/files\/K1\/comments$/, () => new Response("{\"status\":403,\"err\":\"Forbidden\"}", { status: 403 })]];
+    await expect(tool("figma_comment", { file: "K1", node: "1:2", message: "x" })).rejects.toThrow(/写评论/);
   });
 
   it("is offered only to people with a Figma connection", async () => {
