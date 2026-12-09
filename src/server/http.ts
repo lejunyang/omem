@@ -198,6 +198,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   let secure: SecureListener | null = null;
   // The preview port (server/preview-open.ts): previews opened by path, beside omem's own port.
   let previewPort: import("node:http").Server | null = null;
+  let stopPreviewMock: (() => void) | undefined;
   server.addHook("onClose", async () => {
     holdCloudGrants(app);
     await closeAllRunGit(app, true);
@@ -207,6 +208,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const pv = previewPort;
     previewPort = null;
     await stopPreviewPort(pv);
+    stopPreviewMock?.();
   });
   // Every API route, for test/route-perms.test.ts: each must say what it needs (src/auth/routes.ts).
   server.addHook("onRoute", (r) => {
@@ -4766,7 +4768,14 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   useRelayBase(app.baseUrl);
   if (!opts.quiet) console.log(`omem 已启动：${app.baseUrl}${dist ? "" : "（未找到网页构建产物，仅 API）"}`);
   if (app.config.preview?.port && app.config.preview.port === Number(url.port)) console.error("[omem] preview.port 和 omem 自己的端口相同，预览端口没有启动");
-  else previewPort = await startPreviewPort(app, host, opts.quiet);
+  else if (app.config.preview?.port) {
+    stopPreviewMock = (await import("../uidesign/preview-mock.ts")).registerPreviewMock(app);
+    previewPort = await startPreviewPort(app, host, opts.quiet);
+    if (!previewPort) {
+      stopPreviewMock();
+      stopPreviewMock = undefined;
+    }
+  }
   // HTTPS (HTTP/2) for browsers beside the plain port (src/server/secure.ts). Not starting it does
   // not stop omem: the plain port is still there.
   const https = app.config.https;
