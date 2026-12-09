@@ -166,6 +166,24 @@ describe("设计助理的简报", () => {
   }, 90_000);
 });
 
+describe("为成员做的持续跟进：同意", () => {
+  it("小林同意前仍为本人做；取消为成员做时收回同意卡", async () => {
+    const { context: c } = await saveSituation(app, "owner", { name: "设计提问（待同意）", note: "问清楚后交简报", recognize: "群里有人要设计看下界面", rule: START,
+      spec: "uidesign-assistant", spaceId: "shop", knobs: { batchMinutes: 0, forMember: "lin" } });
+    const [q] = listAsks(app, { userId: "lin", status: "pending" }).filter((a) => a.handler === "rule-run-as" && a.question.includes("待同意"));
+    expect(q.conversationId).toBeNull();
+    expect(situationMember(app, c.id)).toBeNull();
+    const { instance, runId } = await startSituation(app, "owner", c.id, "小王问撤回入口");
+    await waitForRun(app, runId!);
+    expect(situationPrompt(app, requireInstance(app, "owner", instance.id), "新线索", false, true)).toContain("小林还没同意：这一次仍为本人做");
+    await expect(saveSituation(app, "owner", { id: c.id, knobs: { forMember: "nobody" } })).rejects.toThrow(/可用成员/);
+    await saveSituation(app, "owner", { id: c.id, knobs: { forMember: undefined } });
+    expect(getAsk(app, q.id).status).toBe("cancelled");
+    expect(situationPrompt(app, requireInstance(app, "owner", instance.id), "新线索", false, true)).not.toContain("小林");
+    await deleteSituation(app, "owner", c.id);
+  }, 90_000);
+});
+
 describe("为成员做的持续跟进：群里回复的草稿确认", () => {
   it("草稿卡发给小林，只有小林能点发送；没有换人时照旧发给本人", async () => {
     const c = await situation("设计提问（草稿）", true, "draft");
