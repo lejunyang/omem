@@ -235,7 +235,8 @@ function exceptionOf(app: App, f: StoredFinding, c: UiCheck, reason: string, by:
     else if (where.page) throw new HttpError(400, "这条问题没有指到页面上的元素，记成例外会放过整页：请在规范里手写范围");
   }
   if (!where.file && !where.page && !where.selector) throw new HttpError(400, "这条问题没有文件、页面或节点，记不成例外");
-  return { rule: f.rule as RuleId, ...where, reason, by, at: now().slice(0, 10) };
+  // The day as people here read it (the configured time zone), not the UTC date.
+  return { rule: f.rule as RuleId, ...where, reason, by, at: new Date().toLocaleDateString("sv-SE", { timeZone: app.config.timezone }) };
 }
 
 /**

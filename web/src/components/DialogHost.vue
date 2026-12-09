@@ -49,7 +49,8 @@ function onKey(e: KeyboardEvent) {
           <template v-if="d.fields">
             <label v-for="f in d.fields" :key="f.id" class="field">
               <span>{{ f.label }}</span>
-              <textarea v-model="f.value" class="textarea" rows="3" :required="f.required" :maxlength="f.maxLength" />
+              <input v-if="f.line" v-model="f.value" class="input" :required="f.required" :maxlength="f.maxLength" />
+              <textarea v-else v-model="f.value" class="textarea" rows="3" :required="f.required" :maxlength="f.maxLength" />
             </label>
           </template>
           <input v-else-if="d.kind === 'prompt'" v-model="d.text" class="input" :placeholder="d.placeholder" />
