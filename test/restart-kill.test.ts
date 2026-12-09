@@ -6,6 +6,7 @@ import { createRun, getRun, INTERRUPT_GRACE_MS, runEvents, stopWorker, waitForRu
 import { releaseAll } from "../src/agents/sessions.ts";
 import { addMessage, createThread } from "../src/agents/threads.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
 
@@ -16,7 +17,7 @@ describe("an agent process killed by a signal", async () => {
     agents: { default: "killed", restartHold: { enabled: false }, profiles: [fake("killed", { FAKE_MODE: "thread", FAKE_DIE: "signal" })] },
     sessions: { mergeMs: 0 },
   }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => {
     releaseAll();
     server.close();

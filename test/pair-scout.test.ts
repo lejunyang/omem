@@ -14,7 +14,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { createUser, addMember } from "../src/core/users.ts";
 import { recordLarkSent } from "../src/channels/lark-feedback.ts";
 import { boot } from "../src/main.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome } from "./helpers.ts";
 
 it("keeps the disabled gate synchronous with zero queries, runs or timers", () => {
   const app = testApp();
@@ -64,7 +64,7 @@ describe("paired conversation through ACP and MCP", async () => {
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_PAIR_HOME: home, FAKE_STEER: "1", FAKE_STEER_LOG: join(home, "steer.jsonl") } }] },
     sessions: { mergeMs: 0, liveMinutes: 5 }, pairing: { scout: { enabled: true } },
   }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   const threads: string[] = [];
   afterEach(() => { for (const id of threads.splice(0)) stopPair(app, id); app.config.pairing.scout.enabled = true; app.config.pairing.scout.deliver = "followup"; app.config.pairing.scout.holdSeconds = 30; });
   afterAll(async () => { releaseAll(); await server.close(); });

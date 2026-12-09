@@ -14,7 +14,7 @@ import { answerAsk, getAsk } from "../src/agents/asks.ts";
 import { receive } from "../src/agents/inbox.ts";
 import { ask } from "../src/agents/jobs.ts";
 import { boot } from "../src/main.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome } from "./helpers.ts";
 import { all } from "../src/core/db.ts";
 
 function manualClock() {
@@ -69,7 +69,7 @@ describe("watch live answers with fake ACP and an injected clock", async () => {
     id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")],
     env: { FAKE_MODE: "thread", FAKE_PAIR_HOME: home, FAKE_STEER: "1", FAKE_STEER_LOG: join(home, "steer.jsonl") },
   }] }, sessions: { mergeMs: 0 }, pairing: { watch: { enabled: true } } }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   let time = manualClock(); setPairWatchClockForTests(app, time.clock);
   const active: { runId: string; conversationId: string }[] = [];
   afterEach(async () => {

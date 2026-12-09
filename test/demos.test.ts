@@ -10,6 +10,7 @@ import { all, one, run } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { currentDemo } from "../src/remote/demos.ts";
 import { createRecording, recordingDir, updateRecording } from "../src/remote/recordings.ts";
 import { writeWorkFile } from "../src/sources/work.ts";
@@ -22,7 +23,7 @@ import { writeWorkFile } from "../src/sources/work.ts";
 describe("demonstrations", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-demos-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ auth: { enabled: true }, webUrl: "https://omem.example.test" }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const owner = createApiToken(app, "owner", "chrome");
   createUser(app, { id: "wang", name: "小王" });

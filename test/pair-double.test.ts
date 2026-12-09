@@ -24,7 +24,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { boot } from "../src/main.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome } from "./helpers.ts";
 
 it("disabled double gate has no queries or timers even with a request marker", () => {
   const app = testApp(), t = createThread(app, { channel: "web", spaceId: "personal" });
@@ -55,7 +55,7 @@ describe("double through fake ACP and the real MCP bridge", async () => {
   writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "first", profiles: [profile("first", "gpt-6.1-sol"), profile("second", "claude-opus")],
     groups: [{ id: "standard", name: "标准", items: [{ profile: "first", model: "gpt-6.1-sol" }, { profile: "second", model: "claude-opus" }] }] },
     sessions: { mergeMs: 0, liveMinutes: 5 }, pairing: { double: { enabled: true, ai: { profile: "second", model: "claude-opus" } } } }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   const threads: string[] = [];
   afterEach(() => { for (const id of threads.splice(0)) stopPair(app, id); Object.assign(app.config.pairing.double, { enabled: true, ai: { profile: "second", model: "claude-opus" }, timeoutSeconds: 300, members: false }); app.config.pairing.check.enabled = false; app.config.pairing.scout.enabled = false; app.config.pairing.watch.enabled = false; setPairWatchClockForTests(app); });
   afterAll(async () => { releaseAll(); await server.close(); });

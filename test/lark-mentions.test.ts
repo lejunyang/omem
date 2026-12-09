@@ -34,6 +34,7 @@ import { dispatchRuleEvent, forgetChatBots } from "../src/rules/engine.ts";
 import { deleteRule, endJudging, recordFiring, ruleClaim, saveRule, startJudging } from "../src/rules/store.ts";
 import type { RuleEvent } from "../src/rules/types.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { routeWatchedMessages } from "../src/channels/lark-watch.ts";
 import { trackProblem } from "../src/channels/listen-problems.ts";
 
@@ -72,7 +73,7 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
       sessions: { mergeMs: 0 },
     }),
   );
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => {
     setLarkCliForTests(null);
     setLarkClient(null);

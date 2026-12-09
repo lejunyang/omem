@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { receive, registerThreadSender } from "../src/agents/inbox.ts";
@@ -17,7 +16,7 @@ import { createUser, linkIdentity } from "../src/core/users.ts";
 import { boot } from "../src/main.ts";
 import { addressed } from "../src/rules/store.ts";
 import { handlingOf } from "../src/core/handling.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, writeHomeConfig } from "./helpers.ts";
 
 const OWNER_OPEN = `ou_${"o".repeat(32)}`;
 const WANG = `ou_${"a".repeat(32)}`;
@@ -252,9 +251,9 @@ describe("Feishu message action", () => {
 
 it("a turn handed over with postAnswer posts its own answer into the thread", async () => {
   const seed = testApp();
-  writeFileSync(resolve(seed.home, "config.json"), JSON.stringify({
+  writeHomeConfig(seed.home, {
     agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } }] },
-  }));
+  });
   const home = seed.home;
   seed.db.close();
   const { app, server } = await boot(home, { port: 0, quiet: true, background: false });

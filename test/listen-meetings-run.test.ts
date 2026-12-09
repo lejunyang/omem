@@ -8,6 +8,7 @@ import { saveAgentSpec } from "../src/agents/specs.ts";
 import { threadMessages } from "../src/agents/threads.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 // A booted app runs its run worker: kept apart from test/listen-meetings.test.ts, whose runs must stay queued.
 const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
@@ -15,7 +16,7 @@ const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp
 describe("a 关注's meeting: what the listening agent noted, end to end", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-listen-meet-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "say", profiles: [fake("say", { FAKE_SAY: "小李说今晚八点回滚支付服务，等本人确认。" }), fake("quiet", { FAKE_SAY: "这一段没什么。", FAKE_QUIET: "这一段和关注无关" })] }, sessions: { mergeMs: 0 } }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => {
     releaseAll();
     server.close();

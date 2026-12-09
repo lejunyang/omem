@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { generateImage, setImageFetchForTests } from "../src/core/images.ts";
 import { liveConnect, listVoiceSessions, realtimeSecret, saveVoiceSession, setVoiceFetchForTests, transcribe, voiceTool } from "../src/core/voice.ts";
@@ -21,7 +22,7 @@ afterEach(() => {
 
 async function appWithOpenAI(): Promise<App> {
   const home = mkdtempSync(join(tmpdir(), "omem-media-"));
-  const b = await boot(home, { port: 0, quiet: true, background: false });
+  const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   servers.push(b.server);
   b.app.config.ai.providers = [{ id: "o", name: "", kind: "openai", backends: [] }];
   setKey(home, "o", "sk-1");

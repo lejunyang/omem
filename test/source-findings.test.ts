@@ -10,6 +10,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { itemEvents, upsertItem } from "../src/items/store.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { listFindings } from "../src/sources/findings.ts";
 import { chatOpenItems, personKey, personOfPage, profileFacts, speakerProfiles } from "../src/sources/profiles.ts";
 import { upsertSource } from "../src/sources/store.ts";
@@ -18,7 +19,7 @@ import { upsertSource } from "../src/sources/store.ts";
 describe("source findings and profiles", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-findings-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ lark: { appId: "cli_test" } }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const base = app.baseUrl!;
 

@@ -6,6 +6,7 @@ import { receive } from "../src/agents/inbox.ts";
 import { getRun, waitForRun } from "../src/agents/runs.ts";
 import { liveSessionInfo, releaseAll } from "../src/agents/sessions.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 // An agent that takes words mid-turn (codex-acp `_session/steering`): a message sent while the turn
 // runs reaches it at once, not at its next omem tool call (steer.ts) or as a turn of its own.
@@ -15,7 +16,7 @@ it("hands a message to the running turn through the agent's steering, without a 
     agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_DELAY: "2500", FAKE_STEER: "1" } }] },
     sessions: { mergeMs: 0, liveMinutes: 5, maxLive: 2, maxTurns: 40, idleHours: 12 },
   }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => { releaseAll(); server.close(); });
   const first = await receive(app, { channel: "web", conversationId: "c_live", text: "查一下登录失败的原因" });
   // Wait until the agent is in the turn.

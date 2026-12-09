@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { decide, decisionReady, judgeYesNo, setDecisionFetchForTests } from "../src/core/decision.ts";
 import { aiJudge } from "../src/rules/compile.ts";
@@ -29,7 +30,7 @@ function fake(answer: (c: Call) => unknown, status = 200) {
 
 async function appWith(kind: string, model = ""): Promise<App> {
   const home = mkdtempSync(join(tmpdir(), "omem-decision-"));
-  const b = await boot(home, { port: 0, quiet: true, background: false });
+  const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   servers.push(b.server);
   b.app.config.ai.providers = [{ id: "d", name: "决策", kind: kind as never, backends: [] }];
   b.app.config.ai.decision = { provider: "d", model, fallback: "general", gatekeeper: true };

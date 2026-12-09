@@ -6,13 +6,14 @@ import { createRun, getRun, INTERRUPT_GRACE_MS, stopWorker, waitForRun } from ".
 import { releaseAll } from "../src/agents/sessions.ts";
 import { addMessage, createThread, threadMessages, updateThread } from "../src/agents/threads.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
 
 describe("an agent that ends its turn as cancelled by itself", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-interrupt-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "cut", profiles: [fake("cut", { FAKE_MODE: "cancelled" })] }, sessions: { mergeMs: 0 } }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => {
     releaseAll();
     server.close();

@@ -15,7 +15,7 @@ import { answerFromChannel } from "../src/channels/common.ts";
 import { remember } from "../src/memory/store.ts";
 import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/search/embeddings.ts";
 import { boot } from "../src/main.ts";
-import { fakeEmbedder } from "./helpers.ts";
+import { fakeEmbedder, readyHome } from "./helpers.ts";
 
 type Echo = { session: string; turn: number; resumed: boolean; cold: boolean; msgs: string[]; role: string; summary: string | null; context: boolean; memories: string[]; woken: boolean };
 
@@ -29,7 +29,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
       sessions: { mergeMs: 400, liveMinutes: 5, maxLive: 2, maxTurns: 40, idleHours: 12 },
     }),
   );
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => {
     releaseAll();
     server.close();
