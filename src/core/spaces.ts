@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { browserSitesSchema } from "../mocks/site-settings.ts";
+import { checkRepoProto } from "../uidesign/repo-proto.ts";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { commitLibrary } from "./git.ts";
@@ -118,6 +119,18 @@ export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "na
     if (!parsed.success) throw new HttpError(400, `站点设置有误：${parsed.error.issues[0].message}`);
     for (const site of parsed.data) siteRepository(app, s, site.repo);
     patch = { ...patch, settings: { ...patch.settings, sites: parsed.data } };
+  }
+  // A repository's prototype conventions (uidesign/repo-proto.ts), checked when they change.
+  const proto = (v: unknown) => (v as { repoProto?: unknown } | undefined)?.repoProto;
+  const nextProto = patch.settings ? proto(patch.settings.uidesign) : undefined;
+  if (nextProto !== undefined && nextProto !== null && JSON.stringify(nextProto) !== JSON.stringify(proto(s.settings.uidesign))) {
+    let clean;
+    try {
+      clean = checkRepoProto(nextProto);
+    } catch (e) {
+      throw new HttpError(400, `原型约定有误：${(e as Error).message}`);
+    }
+    patch = { ...patch, settings: { ...patch.settings, uidesign: { ...(patch.settings!.uidesign as object), repoProto: clean } } };
   }
   run(
     app.db,

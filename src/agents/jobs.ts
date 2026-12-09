@@ -384,6 +384,8 @@ export async function deliverCoordination(ctx: RunContext, coordinate: { workId:
 registerHandler("peer-work", async ctx => (await import("./peer-work.ts")).runIncomingWork(ctx));
 
 registerHandler("agent", async (ctx) => {
+  // A turn of a prototype's prototyper (uidesign/protos.ts): its workspace, preview and session.
+  if (ctx.run.input.uidesignProto) return (await import("../uidesign/protos.ts")).runProtoTurn(ctx);
   // Someone looking for the owner, handled (mentions/mentions.ts): its time limit and the short reminder when it fails.
   if (ctx.run.input.mention) return runMentionHandling(ctx, runAgentTask);
   try { return await runAgentTask(ctx); }

@@ -1,10 +1,10 @@
 id: uidesign
 name: 界面设计协作
-description: 设计助理：在群里认出和界面设计有关的提问，先向提问的人问清楚，对照规范，再告诉设计同学要拍板的是哪一点；规范已经覆盖的直接给做法。评审项“界面规范”：改了界面文件、空间有规范时自动加入评审
+description: 设计助理：在群里认出和界面设计有关的提问，先向提问的人问清楚，对照规范，再告诉设计同学要拍板的是哪一点；规范已经覆盖的直接给做法。评审项“界面规范”：改了界面文件、空间有规范时自动加入评审。原型处理者：在业务仓库的真实页面上做原型，交版本给人确认
 icon: layers
-agents: [assistant, checker]
-skills: [uidesign-intake, uidesign-check]
+agents: [assistant, checker, prototyper]
+skills: [uidesign-intake, uidesign-check, uidesign-prototype]
 # Host tools its profile may use besides the plugin tools (ask_user, show…). uidesign_spec comes with the
 # spec library (docs/v2/ui-design.md §4); until it is there the profile treats every question as not covered.
 # The checker (a review check) reads code and the checks the host kept; a review keeps it to reading whatever is listed.
-tools: [list_spaces, search, read_source, list_sources, recall, list_items, read_item, upsert_item, lark_send, lark_card, lark_chat_history, notify, stay_quiet, wake, uidesign_brief, uidesign_spec, scan, find_symbol, list_pages, read_page, read_skill, uidesign_lint, uidesign_findings]
+tools: [list_spaces, search, read_source, list_sources, recall, list_items, read_item, upsert_item, lark_send, lark_card, lark_chat_history, notify, stay_quiet, wake, uidesign_brief, uidesign_spec, scan, find_symbol, list_pages, read_page, read_skill, uidesign_lint, uidesign_findings, uidesign_proto_snapshot, uidesign_proto_handoff, uidesign_proto_comments, uidesign_proto_status]
