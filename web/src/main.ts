@@ -42,6 +42,12 @@ const routes: RouteRecordRaw[] = [
       ? { path: `/code/${to.query.work}`, query: typeof to.query.tab === "string" ? { tab: to.query.tab } : {} }
       : { path: `/code/reqs${to.params.id ? `/${String(to.params.id)}` : ""}`, query: to.query }),
   },
+  // 设计 (docs/v2/ui-design.md): design specs, the design assistant's briefs, prototypes and interface checks, one tab each (components/UiDesignTabs.vue).
+  view("/uidesign/specs/:id?", () => import("./views/UiDesignSpecs.vue"), "/uidesign"),
+  view("/uidesign/briefs/:id?", () => import("./views/UiDesignBriefs.vue"), "/uidesign/briefs"),
+  view("/uidesign/protos/:id?", () => import("./views/UiDesignProtos.vue"), "/uidesign/protos"),
+  view("/uidesign/checks/:id?", () => import("./views/UiDesignChecks.vue"), "/uidesign/checks"),
+  { path: "/uidesign", redirect: "/uidesign/specs" },
   view("/memory", () => import("./views/Memory.vue")),
   view("/sources/kb", () => import("./views/KnowledgeBases.vue"), "/sources/kb"),
   view("/sources/:id?", () => import("./views/Sources.vue"), "/sources"),
@@ -93,7 +99,7 @@ setNavigation((to) => void router.isReady().then(() => router.replace(to)));
 // After the first view has settled, pull every other chunk at idle; a share link or a login page
 // (opened by someone who may never see the app) does not.
 const BARE_START = /^\/(share\/|login|cli-login)/;
-router.isReady().then(() => !BARE_START.test(router.currentRoute.value.path) && preloadWhenIdle(["/", "/work", "/ask", "/graph", "/wiki", "/items", "/code", "/code/designs", "/code/reqs", "/memory", "/sources", "/sources/kb", "/learn", "/plugin", "/runs", "/remote", "/agents", "/evolution", "/rules", "/rules/archive", "/rules/probes", "/flows", "/notifications", "/settings", "/listen", "/account"]));
+router.isReady().then(() => !BARE_START.test(router.currentRoute.value.path) && preloadWhenIdle(["/", "/work", "/ask", "/graph", "/wiki", "/items", "/code", "/code/designs", "/code/reqs", "/uidesign", "/uidesign/briefs", "/uidesign/protos", "/uidesign/checks", "/memory", "/sources", "/sources/kb", "/learn", "/plugin", "/runs", "/remote", "/agents", "/evolution", "/rules", "/rules/archive", "/rules/probes", "/flows", "/notifications", "/settings", "/listen", "/account"]));
 
 // After the service is updated, chunks the open page knows by their old names are gone. Opening a
 // view that needs one reloads once (the new index points at the new chunks); a part of a page that

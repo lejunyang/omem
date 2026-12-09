@@ -42,7 +42,7 @@ const TAB_KEYS: Record<Tab, { keys: string[]; legacy?: boolean }> = {
   storage: { keys: ["media"], legacy: true },
   notify: { keys: ["notify", "agents.progress"] },
   reply: { keys: ["mentions", "firstLook", "lark.guests", "lark.commands", "lark.invite", "replies"] },
-  advance: { keys: ["agents.autoAdvance", "flows", "agents.design", "agents.codeCi", "items", "studies"] },
+  advance: { keys: ["agents.autoAdvance", "flows", "agents.design", "agents.codeCi", "items", "studies", "uidesign"] },
   review: { keys: ["quality", "replay", "pairing"] },
   schedules: { keys: ["timezone", "heartbeat", "workState"] },
   agents: { keys: ["agents", "ai", "concurrency", "interactiveConcurrency"], legacy: true },
@@ -96,7 +96,7 @@ const VIEWS: Partial<Record<Tab, ReturnType<typeof defineAsyncComponent>>> = {
 const CARDS: Record<string, Tab> = {
   mentions: "reply", "first-look": "reply", others: "reply", guests: "reply", commands: "reply", invite: "reply", "reply-check": "reply", "reply-outcome": "reply",
   "notify-times": "notify", "notify-outlets": "notify", "item-push": "notify", progress: "notify",
-  "auto-advance": "advance", "flow-follow": "advance", "gate-ladder": "advance", "commit-claim": "advance", design: "advance", "code-ci": "advance", "study-envs": "advance", "item-expiry": "advance", "item-sync": "advance",
+  "auto-advance": "advance", "flow-follow": "advance", "gate-ladder": "advance", "commit-claim": "advance", design: "advance", "code-ci": "advance", "uidesign-lint": "advance", "study-envs": "advance", "item-expiry": "advance", "item-sync": "advance",
   audit: "review", replay: "review", pairing: "review",
   backends: "agents", "default-ai": "agents", fallback: "agents", "ai-say": "agents", "ai-rules": "agents", "ai-groups": "agents",
   "memory-quality": "search", rerank: "search", embeddings: "search", "passive-memory": "search", "run-context": "search", "search-providers": "search", "asks-backfill": "search", "distill-limits": "search", citations: "search",
