@@ -97,6 +97,8 @@ export type ProbeNode = {
   };
   /** file:line, when the page can tell. */
   src?: string;
+  /** Its text is cut off (it overflows its box) and there is no ellipsis to say so. */
+  clipped?: boolean;
   /** The layer's own name (a Figma node). */
   name?: string;
   /** Design variables bound to its properties, by the `style` key they set (`bg`, `gap`, `pad`, `fontSize`…): the variable's name, or its id when the name is unknown. */
