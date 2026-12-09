@@ -3398,7 +3398,8 @@ export const migrations: readonly string[] = [
      ask_ids text,
      confirmed_by text,
      confirmed_at text,
-     created_at text not null
+     created_at text not null,
+     updated_at text not null
    );
    create unique index if not exists uidesign_proto_versions_seq on uidesign_proto_versions(proto_id, seq);`,
 ];

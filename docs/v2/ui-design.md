@@ -1,6 +1,6 @@
 # 界面设计协作：设计助理、原型、检查与走查
 
-状态：2026-12-10 设计第三版。第一批五包已实现：Figma 读写工具和连接共享（A1，见 9.1、9.2）、设计规范库（A2，见 4.1）、设计助理（A3，见 5.1、5.2）、预览对成员和访客开放（A4，见 6.4）、源码检查（A5，见 8.2）。此前已有 Figma 平台包的只读功能和账号页勾选几项一起授权。其余未实现。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
+状态：2026-12-10 设计第三版。第一批五包已实现：Figma 读写工具和连接共享（A1，见 9.1、9.2）、设计规范库（A2，见 4.1）、设计助理（A3，见 5.1、5.2）、预览对成员和访客开放（A4，见 6.4）、源码检查（A5，见 8.2）；第二批的仓库里的原型（B2，见 6.1 的“已实现的部分”）。此前已有 Figma 平台包的只读功能和账号页勾选几项一起授权。其余未实现。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
 
 名字：这件事在代码里叫 `uidesign`。`design` 已经指“技术方案”（`src/designs/`、`read_design`、`submit_design`、角色 `tech-designer`），不再混用。
 
@@ -275,6 +275,31 @@ exceptions:
 
 一个版本里记着它的场景清单，每个场景有稳定的地址。评审、批注、检查、之后的走查都按“版本 + 场景”定位，所有人打开的是同一个状态。
 
+#### 已实现的部分（B2，2026-12-10）
+
+代码在 `src/uidesign/protos.ts`（发起、每一轮、交版本、确认、交付包、放弃）、`repo-proto.ts`（约定的格式、目录核对、场景地址）、`proto-args.ts`、`protos-http.ts`；档案 `plugins/uidesign/agents/prototyper.md`（`uidesign-prototyper`），技能 `uidesign-prototype`。
+
+| 项 | 实际做法 |
+| --- | --- |
+| 约定 | 仓库空间设置 `uidesign.repoProto`：`command`（预览命令的名字）、`sceneParam`（要含 `{scene}`；以 `/` 开头时放在页面路径前面，否则当查询参数）、`scenes`、`paths`（glob 或目录名）、`quickCheck`、`skill`、`promote`（只存）。保存空间设置时校验（`updateSpace`）。发起时缺 `command` 或 `paths`、`command` 不在预览命令里、空间不是关联了目录的仓库，都列出来报错 |
+| 一个原型 | 表 `uidesign_protos` 一行：所属空间（仓库所属的业务空间，没有就是仓库自己）、仓库、标题、要求、发起人、会话、事项、简报、设计同学、载体（只有 `repo`）、分支 `proto/<id>`、基线、状态、当前版本、确认的版本、预览 id、持有工作区的运行、最近一轮的运行和会话、交付说明 |
+| 每一轮 | 一个 `agent` 运行，输入带 `uidesignProto`，`agents/jobs.ts` 交给 `runProtoTurn`。第一轮租工作区（交办的工作区池）、从 `from_branch`（默认主干）开分支，成为工作区的持有者；预览记在持有者名下、id 固定，重起后链接不变。之后每一轮沿用同一个 Agent 会话（`persistSession`、续不上时新开），工作区和开发服务都不关。持有者的工作区被交办收回时，下一轮重新租并切回原型分支 |
+| 成员 | 有 `uidesign.proto`（空间能力，默认关，本人按人按仓库打开）才能发起；这台机器不能把成员的运行放进沙箱（`sandboxSupport`）时发起就拒绝；运行时这一轮没进沙箱（omem 的沙箱或他的账号环境都没有）时，在后端启动前失败（`runRole` 的 `requireSandbox`）。运行算发起人的 |
+| 交版本 | `uidesign_proto_snapshot(note, scenes)`：先核对相对基线改过的文件（含没跟踪的）都在 `paths` 里，越界的整版不收并列出文件；然后宿主提交（处理者不提交），分支跟到这个提交；跑 `quickCheck`（同交办检查命令的跑法，10 分钟上限）；按场景拼地址，在本机向开发服务逐个请求，4xx/5xx 和连不上记成打不开（预览还在起时最多等 2 分钟）；源码检查（`lintWorkspaces`，和基线比的改动行）；有 `setSceneCapture` 注册的实现时逐个场景截图（存成运行产物）并对页面树调 `checkProbe`。快速检查没过、源码或页面检查有 error、场景打不开，都标“有没过的检查”，版本照样存，结果原样回给处理者 |
+| 版本消息 | 发到发起时的会话（`deliverToThread`，网页和飞书都在），没有会话时通知发起人：标题、版本、说明、场景和链接、检查摘要、最多三张截图。场景链接是预览端口上的 `/pv/<id>/…`，登录且能看仓库空间的人打得开；钥匙链接由发起人经 `uidesign_proto_status(key_link=true)` 要 |
+| 确认 | 每个版本给发起人（和简报里的设计同学，不是同一人时）各一张“确认这一版”的卡片（处理器 `uidesign-proto-confirm`，只有收到卡片的人能点）；接口 `POST …/confirm` 发起人、设计同学或本人能用，只能确认最新一版。确认后原型 `confirmed`，记确认人；再交版本回到 `review`，旧卡片收回 |
+| 交付包 | 处理者确认前交 `uidesign_proto_handoff`（做了什么、没做什么、假设的接口、和需求不一致的决定）。确认时宿主整理成 Markdown：原始需求、交付说明、场景和地址、检查摘要、改动的文件，存成运行产物；有事项时再记一条事项时间线（`note`，带全文和产物链接） |
+| 放弃 | `POST …/drop`（发起人或本人）：收回卡片、停在跑的一轮和预览、工作区还给池子 |
+| 工作区占用 | 在做和等确认的原型，工作区不会被交办收回（`code-branch.ts` 的 idle）；确认过的可以被收回，之后再改时重新租 |
+| 截图和页面快照 | 这一包不实现，`setSceneCapture(fn)` 留给 B1b；没有实现时版本照存，写“这台机器上还没有页面快照，没有截图和页面检查” |
+| 批注 | `uidesign_proto_comments` 先回“还没有批注功能”，参数定为 `proto`、`version` |
+
+工具（分组 `uidesign`）：主助手用 `uidesign_proto_start`、`uidesign_proto_continue`（方案没写，后续要求交给同一个会话用它）、`uidesign_proto_status`、`uidesign_proto_comments`；处理者用 `uidesign_proto_snapshot`、`uidesign_proto_handoff`（`ROLE_TOOLS`，只给点名的档案）。`brief` 参数可以是一段要求，也可以是设计助理的简报 id（背景、链路、状态、设计同学的决定都从简报取，设计同学从简报来）。
+
+接口：`GET /api/uidesign/protos?space=&status=&limit=`、`GET /api/uidesign/protos/:id`（含版本）、`POST /api/uidesign/protos/:id/confirm {version?}`、`POST /api/uidesign/protos/:id/drop {reason?}`，都是 `self`，按能读的空间筛。
+
+还没做：确认的版本另存一份静态构建；推送原型分支；同一仓库同时只能开一个预览（两个原型会互相停掉对方的开发服务）。
+
 ### 6.2 独立页面
 
 和现有代码没关系的页面放在原型工作区（空间设置 `uidesign.playground` 指向的仓库空间）：预装组件库、路由和各页面模式的模板，一个原型是 `protos/<原型 id>/` 下的一个页面。数据和状态流转直接写在页面里，不接 Mock。要不同状态时用地址参数切。
@@ -522,7 +547,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | **A4 预览对成员和访客开放**（已实现，见 6.4） | `/pv/<id>/` 路径转发（含 WebSocket）、`OMEM_PREVIEW_BASE`、登录和 key 两种鉴权、访问时拉起、HTML 注入的挂钩 | 无 | 成员能开、无权的人 403、key 只在本路径有效；热更新在转发下可用 |
 | **A5 源码检查**（已实现） | 样式文件和内联样式的解析、对 token 和 `components.yaml` 的规则、只报改动行、`uidesign_lint`、紧凑文字输出 | A2 的格式（按第 4 节约定可先做） | 每条规则有正反用例；三种样式语法；一万行的改动在几秒内 |
 | **B1 页面检查，接进编码流程** | `ProbeNode`、扩展的快照任务、宿主无界面快照、规则检查器、表 `uidesign_checks` / `_findings`、`uidesign_probe` / `_check` / `_findings`、档案 `uidesign-checker`；`finish_task` 时自动查、编码和原型角色的说明、评审检查项 | A2、A5 | 每条硬规则有正反用例；两种页面来源的快照结构一致；改了界面文件的任务带着 error 交不了 |
-| **B2 仓库里的原型** | `uidesign.repoProto` 约定、原型分支和工作区、档案 `uidesign-prototyper` 和技能、表 `uidesign_protos` / `_versions`、`uidesign_proto_*`、按场景截图和检查、版本消息、确认、交付包 | A4；B1 的检查接口（可先桩住） | 假 Agent 在示例仓库出一版并确认；成员在沙箱里跑通；真实模型在一个真实页面上加一个带三个状态的弹窗 |
+| **B2 仓库里的原型**（已实现，见 6.1） | `uidesign.repoProto` 约定、原型分支和工作区、档案 `uidesign-prototyper` 和技能、表 `uidesign_protos` / `_versions`、`uidesign_proto_*`、按场景截图和检查、版本消息、确认、交付包 | A4；B1 的检查接口（可先桩住） | 假 Agent 在示例仓库出一版并确认；成员在沙箱里跑通；真实模型在一个真实页面上加一个带三个状态的弹窗 |
 | **B3 独立页面** | 原型工作区、示例模板仓库、`uidesign.playground` | B2 | 真实模型出一个列表页，数据写死，三个状态可切 |
 | **C1 批注和快改** | 表 `uidesign_comments`、预览页注入脚本、扩展“提给原型 / 走查”、飞书回复和 Figma 评论进批注、成批修改、样式补丁写回、只改样式的交办和 `uidesign.fix` | A4、B2 | 四个入口落同一张表；补丁写回失败退成批注；越界改动作废 |
 | **C2 对照检查** | Figma 节点和确认版本编译成基准树、节点配对、四层比较、表 `uidesign_pairs`；挂了基准的事项交办后自动对照 | A1、B1 | 配对和四层各有用例；`overrides` 里的差异不报 |
