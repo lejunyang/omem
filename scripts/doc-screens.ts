@@ -70,6 +70,7 @@ import { upsertSource } from "../src/sources/store.ts";
 import { addSourceNote, setAttention, setNodeLevel } from "../src/sources/attention.ts";
 import { recordWikiNodes } from "../src/channels/lark-wiki.ts";
 import { writePage } from "../src/wiki/store.ts";
+import { seedUiDesign } from "./doc-screens-uidesign.ts";
 import { defineMetric, recordPoints } from "../src/data/metrics.ts";
 import { snapshotOmemUsage } from "../src/data/omem-usage.ts";
 import { writeWorkFile } from "../src/sources/work.ts";
@@ -2473,6 +2474,9 @@ for (const a of [{ type: "doc", name: "退款分摊评审意见", url: "https://
   put("probe", xiaolin.id, probe("demo-xl", xiaolin.id, 2, 5, false));
 }
 
+// The 设计 pages: a spec on top of the team's, proposals, a brief, a prototype with two versions and comments, two checks.
+const uidesignDemo = seedUiDesign(app, { space: "shop", itemId: item.id, designer: xiaolin.id, asker: "客服小周" });
+
 // ---- capture ----------------------------------------------------------------------------------
 const server = await startServer(app, { port: Number(process.env.DEMO_PORT ?? 0), host: "127.0.0.1", quiet: true });
 const url = app.baseUrl;
@@ -2492,6 +2496,7 @@ if (serveOnly) {
   console.log(`快速通道：${url}/#/rules/probes；${url}/#/rules?id=${FAST_RULE}；帮你回复 ${url}/#/runs/${fl?.lookRun}；持续跟进 ${url}/#/rules?id=situation:${DRILL}&tab=rounds、事项 ${url}/#/items/${fl?.drillItem}`);
   console.log(`演示数据：${url}/#/code/${r.id}（Ctrl+C 结束）；九轮的长交办 ${url}/#/code/${longWork}；流程 ${url}/#/items/${flowItem.id}；插件拦下的 ${url}/#/work/${blockedItem.id}、等标记的 ${url}/#/work/${waitingItem.id}（标记文件 ${join(home, "plugin-data", "stagekit", "ready.txt")}）；分头在做的 ${url}/#/runs/${boardAsk.id}、${url}/#/work/${flowItem.id}；分享页 ${url}/#/share/${shareToken}；数据页 ${url}/#/insights；各种图表 ${url}/#/ui/uv_charts_demo`);
   console.log(`进行中的长轮次（中途消息、前台回应）：${url}/#/ask/${longTurn.id}`);
+  console.log(`设计：规范 ${url}/#/uidesign/specs/shop-web、简报 ${url}/#/uidesign/briefs/${uidesignDemo.briefId}、原型 ${url}/#/uidesign/protos/${uidesignDemo.protoId}、检查 ${url}/#/uidesign/checks（当前空间选“示例商城”）`);
   console.log(`在豆包云端跑的一轮（交换仓库、产物）：${url}/#/runs/${cloudRun.id}；云端级别（本人带令牌）${url}/?token=${ownerToken}#/settings?card=cloud-tools、小林的账号页 ${url}/?token=${xiaolinToken}#/account`);
   console.log(`向量和重排的假云端接口：${fakeApiUrl}（模型名写 missing-model 会失败）`);
   console.log(`以别人的身份看（演示令牌）：小周（只读观察者）${url}/?token=${xiaozhouToken}；小林（成员，另设几项）${url}/?token=${xiaolinToken}；小吴（成员）${url}/?token=${xiaowuToken}；本人带令牌（云端工具要它）${url}/?token=${ownerToken}`);
