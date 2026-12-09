@@ -19,7 +19,7 @@ import { docCaptureOf, setDocCapture } from "../channels/lark-doc-filter.ts";
 import { appView, setAppConfig } from "./apps.ts";
 import { listWatches, removeWatch, syncWatches } from "../plugins/platforms.ts";
 import { featuresOf, scopesFor } from "./features.ts";
-import { sameOrigin, trustedLocal } from "../server/origin.ts";
+import { previewSibling, sameOrigin, trustedLocal } from "../server/origin.ts";
 import { approveUser, beginLogin, captureChoice, completeLogin, consumeLoginLink, pendingCapture, createLoginLink, larkAppLogin, createInvite, hasPrimary, listInvites, peekLoginLink, revokeInvite, safeReturn, validInvite } from "./login.ts";
 import { knownBearer } from "./authenticators.ts";
 import { approveCliLogin, cliLoginInfo, denyCliLogin, normalizeCode, pollCliLogin, startCliLogin } from "./cli-login.ts";
@@ -58,7 +58,8 @@ export function resolveAuth(app: App, req: FastifyRequest): RequestAuth | null {
     const u = b ? findUser(app, b.userId) : null;
     return b && u && !u.disabledAt ? { userId: b.userId, via: "token", restricted: false, sessionHash: null, provider: b.provider } : null;
   }
-  const s = sessionFor(app, cookies(req.raw)[SESSION_COOKIE]);
+  // A preview page (server/preview-open.ts) asking omem with its viewer's cookie: no login for it.
+  const s = previewSibling(req.raw) ? null : sessionFor(app, cookies(req.raw)[SESSION_COOKIE]);
   if (s) {
     // The cookie goes along with another site's form too: a write must come from this page.
     if (req.method !== "GET" && req.method !== "HEAD" && !sameOrigin(req.raw)) return null;
