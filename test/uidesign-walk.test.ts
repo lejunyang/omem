@@ -107,7 +107,7 @@ describe("走查这一页：POST /api/uidesign/walk", () => {
   it("快照按不可信输入查：形状不对、太大、不是 HTTP 页面都拒绝", async () => {
     expect((await post({ url: "https://shop.example.test/x", probe: "{" })).status).toBe(400);
     expect((await post({ url: "https://shop.example.test/x", probe: JSON.stringify({ ok: true, viewport: [1, 1], dpr: 1, root: { id: "a", children: [] } }) })).status).toBe(400);
-    expect((await post({ url: "https://shop.example.test/x", probe: JSON.stringify({ ok: false, url: "x", error: "找不到根元素 #app" }) })).body.error).toContain("#app");
+    expect((await post({ url: "https://shop.example.test/x", probe: JSON.stringify({ ok: false, url: "x", error: "找不到根元素 #app" }) })).status).toBe(422);
     expect((await post({ url: "chrome://settings" })).status).toBe(400);
     expect(() => parseWalkProbe("x".repeat(3 * 1024 * 1024 + 1), "https://a.test/", null)).toThrow(/3 MB/);
     const big = (await post({ url: "https://shop.example.test/x", probe: "x".repeat(3 * 1024 * 1024 + 1) })).status;
@@ -115,7 +115,8 @@ describe("走查这一页：POST /api/uidesign/walk", () => {
   });
 
   it("原型的预览页：认出场景，确认的版本有这个场景的快照时可以对照", async () => {
-    createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", parentId: "shop" });
+    mkdirSync(join(app.home, "shop-web"), { recursive: true });
+    createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: join(app.home, "shop-web"), parentId: "shop" });
     updateSpace(app, "shop-web", { settings: { uidesign: { repoProto: { command: "原型", sceneParam: "__mock=preset:{scene}", paths: ["src/**"] } } } });
     const baseProbe: Probe = { source: "server", url: "http://127.0.0.1:4320/pv/pvwalk1/refund/1?__mock=preset:pending", viewport: [1280, 800], dpr: 1, scene: "pending", at: now(), root: ROOT };
     const pending = saveProbe(app, null, baseProbe, "shop-web");
