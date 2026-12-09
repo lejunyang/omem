@@ -98,8 +98,9 @@ export function uidesignStats(app: App, userId: string, q: { space?: string; day
   const since = from, until = `${to}￿`;
   const spaces = statsSpaces(app, userId, q.space);
   let capped = false;
-  const read = <T>(sql: string, ...params: (string | number)[]): T[] => {
-    const rows = all<T>(app.db, sql, ...params, STATS_CAP + 1);
+  // One more than the cap is read, so a space with more says so.
+  const n = STATS_CAP + 1;
+  const cap = <T>(rows: T[]): T[] => {
     if (rows.length > STATS_CAP) capped = true;
     return rows.slice(0, STATS_CAP);
   };
@@ -108,11 +109,11 @@ export function uidesignStats(app: App, userId: string, q: { space?: string; day
   let ignored = 0;
   const exceptions = { total: 0, accepted: 0, pending: 0, rejected: 0 };
   for (const s of spaces) {
-    briefs.push(...read<BriefRow>("select covered, overturned, lead_ms from uidesign_briefs where space_id = ? and created_at >= ? and created_at <= ? order by created_at desc limit ?", s, since, until));
-    protos.push(...read<ProtoRow>("select carrier, status, confirmed_version, stage, stages, created_at from uidesign_protos where space_id = ? and created_at >= ? and created_at <= ? order by created_at desc limit ?", s, since, until));
-    checks.push(...read<CheckRow>("select id, kind, outcome from uidesign_checks where space_id = ? and created_at >= ? and created_at <= ? order by created_at desc limit ?", s, since, until));
+    briefs.push(...cap(all<BriefRow>(app.db, "select covered, overturned, lead_ms from uidesign_briefs where space_id = ? and created_at >= ? and created_at <= ? order by created_at desc limit ?", s, since, until, n)));
+    protos.push(...cap(all<ProtoRow>(app.db, "select carrier, status, confirmed_version, stage, stages, created_at from uidesign_protos where space_id = ? and created_at >= ? and created_at <= ? order by created_at desc limit ?", s, since, until, n)));
+    checks.push(...cap(all<CheckRow>(app.db, "select id, kind, outcome from uidesign_checks where space_id = ? and created_at >= ? and created_at <= ? order by created_at desc limit ?", s, since, until, n)));
     ignored += one<{ n: number }>(app.db, "select count(*) as n from uidesign_findings where space_id = ? and status = 'ignored' and updated_at >= ? and updated_at <= ?", s, since, until)?.n ?? 0;
-    for (const p of read<{ status: string }>("select status from uidesign_spec_proposals where space_id = ? and kind = 'exception' and created_at >= ? and created_at <= ? and evidence like '%uidesign-check:%' order by created_at desc limit ?", s, since, until)) {
+    for (const p of cap(all<{ status: string }>(app.db, "select status from uidesign_spec_proposals where space_id = ? and kind = 'exception' and created_at >= ? and created_at <= ? and evidence like '%uidesign-check:%' order by created_at desc limit ?", s, since, until, n))) {
       exceptions.total++;
       if (p.status === "accepted" || p.status === "pending" || p.status === "rejected") exceptions[p.status]++;
     }
