@@ -158,7 +158,7 @@ button{font:inherit;cursor:pointer;}
 .fab b{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--accent-ink);font-size:11px;font-weight:600;}
 .fab:focus-visible,.btn:focus-visible,.chip:focus-visible,.item:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
 .panel{pointer-events:auto;position:fixed;top:12px;right:12px;bottom:60px;width:340px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-lg);font-size:13px;line-height:1.5;overflow:hidden;}
-.panel[hidden],.pop[hidden],.hl[hidden]{display:none;}
+[hidden]{display:none!important;}
 .head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);}
 .title{flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .sec{padding:8px 12px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:6px;}
@@ -402,7 +402,10 @@ textarea:focus,input:focus{outline:2px solid var(--accent-soft);border-color:var
   }
 
   function placeMarks() {
-    const want = state && state.version === state.proto.version ? shown().filter((c) => c.selector && sceneHere(c) && c.status !== "dropped") : [];
+    // Markers for this page only: the comment's recorded page (path without the query) is this one.
+    const page = at().split("?")[0];
+    const onPage = (c: View) => !c.anchor?.path || c.anchor.path.split("?")[0] === page;
+    const want = state && state.version === state.proto.version ? shown().filter((c) => c.selector && sceneHere(c) && onPage(c) && c.status !== "dropped") : [];
     const keep = new Set(want.map((c) => c.id));
     for (const [id, p] of placed) if (!keep.has(id)) (p.mark.remove(), placed.delete(id));
     for (const c of want) {
