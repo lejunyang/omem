@@ -79,7 +79,6 @@ export default function register(api: PluginApi) {
       { id: "library", label: "读组件库", description: "文件和团队发布的组件、组件集和样式", scopes: ["library_content:read", "library_assets:read", "team_library_content:read"] },
       { id: "variables", label: "读变量（企业版）", description: "文件里的变量和集合：颜色、间距、字号这些设计 token。Figma 只对企业版开放这个接口", scopes: ["file_variables:read"] },
       { id: "dev", label: "读开发资源", description: "节点上挂的开发资源链接（代码、文档、预览）", scopes: ["file_dev_resources:read"] },
-      { id: "selection", label: "读当前选中", description: "你在 Figma 文件里最近选中的节点，说“我选中的这个”时用", scopes: ["selections:read"] },
     ],
     syncMinutes: 120,
     guide: "file 的 id 是文件链接里 /file/ 或 /design/ 后面那段（直接给链接也行）；project、team 的 id 在 Figma 网页地址 …/team/<团队 id>/project/<项目 id> 里。\n读成材料的只有文字大纲和评论；要节点的尺寸、布局、颜色时用 connect_request 读 /v1/files/<key>/nodes?ids=<节点 id>（链接里的 node-id=1-2 写成 1:2），渲染图是 /v1/images/<key>?ids=…&format=png，版本 /v1/files/<key>/versions，组件和样式 /v1/files/<key>/components、/styles，变量 /v1/files/<key>/variables/local（仅企业版，别的套餐回 403）。本人没打开对应功能时接口回 403，请本人在账号页打开。",
