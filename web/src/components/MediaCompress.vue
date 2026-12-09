@@ -21,7 +21,7 @@ type Job = {
   options: { types: Kind[]; mode: "lossless" | "lossy"; quality: string; maxSide: number; deleteOriginals: boolean; limit: number };
   startedAt: string; finishedAt: string | null; stopped: boolean; error: string | null;
   total: number; totalBytes: number; done: number; kept: number; failed: number; processedBytes: number; savedBytes: number;
-  running?: { name: string; type: Kind; bytes: number; progress: number }[];
+  running?: { name: string; type: Kind; bytes: number; progress: number; waiting?: boolean }[];
   recent: Result[];
   auto?: boolean;
   resumed?: number;
@@ -211,7 +211,7 @@ const resultText = (r: Result) =>
           <span class="label">同时压缩</span>
           <div class="row wrap">
             <UiSelect :model-value="state.settings.concurrency" size="sm" width="9rem" aria-label="同时压缩几个" :options="concurrencyOptions" @change="(v) => saveMedia({ concurrency: Number(v) })" />
-            <span class="muted small">个文件；改了对进行中的压缩也生效，每个 ffmpeg 分到“核数 ÷ 这个数”的线程</span>
+            <span class="muted small">个文件以内；改了对进行中的压缩也生效。每个文件先估算要多少内存，可用内存不够时排队等，超过 4K 的视频缩到 4K</span>
           </div>
           <span class="label" />
           <UiCheckbox v-model="deleteOriginals" switch size="sm">压缩后删除原文件<span class="muted">（关掉则两份都留着，确认没问题后再删）</span></UiCheckbox>
@@ -253,7 +253,7 @@ const resultText = (r: Result) =>
           <div v-for="r in job.running" :key="r.name" class="result small">
             <span class="mono name" :title="r.name">{{ r.name }}</span>
             <span class="muted">{{ KINDS[r.type] }}</span>
-            <span class="muted">{{ fmt(r.bytes) }}<template v-if="r.progress"> · {{ Math.round(r.progress * 100) }}%</template></span>
+            <span class="muted">{{ fmt(r.bytes) }}<template v-if="r.waiting"> · 等内存</template><template v-else-if="r.progress"> · {{ Math.round(r.progress * 100) }}%</template></span>
           </div>
         </div>
         <div v-if="job.error" class="small danger-text">{{ job.error }}</div>

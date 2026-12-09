@@ -3,7 +3,7 @@ import { existsSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { all, run as sql } from "../src/core/db.ts";
-import { candidates, compressedSummary, deleteCompressedOriginals, encodePlan, mediaJobState, resumeMediaJob, startMediaJob, tickAutoCompress, type CompressOptions, type MediaJob } from "../src/core/media.ts";
+import { candidates, compressedSummary, deleteCompressedOriginals, encodePlan, mediaJobState, memoryEstimate, resumeMediaJob, setMediaMemoryForTests, startMediaJob, tickAutoCompress, type CompressOptions, type MediaJob } from "../src/core/media.ts";
 import { hasStoredFile, markStoredFileAdded, storedName } from "../src/core/stored-files.ts";
 import { scanStorage } from "../src/core/storage-scan.ts";
 import { setToolResolverForTests, toolCommand } from "../src/core/tools.ts";
@@ -28,9 +28,28 @@ describe("media compression", () => {
     expect(encodePlan("a.png", "image", opts(), [])).toMatch(/libwebp/);
     const scaled = encodePlan("a.mp4", "video", opts({ maxSide: 1280 }), ALL) as { args: string[] };
     expect(scaled.args.join(" ")).toContain("min(iw,1280)");
-    // Odd-sized video still encodes: sides are rounded to even.
-    expect((encodePlan("a.mp4", "video", opts(), ALL) as { args: string[] }).args.join(" ")).toContain("trunc(iw/2)*2");
+    // Video is never encoded larger than 4K, with or without a limit; sides stay even.
+    const plain = (encodePlan("a.mp4", "video", opts(), ALL) as { args: string[] }).args.join(" ");
+    expect(plain).toContain("min(iw,3840)");
+    expect(plain).toContain("force_divisible_by=2");
+    expect((encodePlan("a.mp4", "video", opts({ maxSide: 8000 }), ALL) as { args: string[] }).args.join(" ")).toContain("min(iw,3840)");
     expect((encodePlan("a.png", "image", opts(), ALL) as { args: string[] }).args).not.toContain("-vf");
+    expect((encodePlan("a.png", "image", opts({ maxSide: 8000 }), ALL) as { args: string[] }).args.join(" ")).toContain("min(iw,8000)");
+  });
+
+  it("estimates memory from what is decoded and what is encoded", () => {
+    const GiB = 2 ** 30;
+    const k8 = memoryEstimate("video", { width: 7680, height: 4320 }, 3840);
+    const hd = memoryEstimate("video", { width: 1920, height: 1080 }, 3840);
+    // Measured peaks with SVT-AV1 lp=6: 5.5 GiB for 8K scaled to 4K, 1.2 GiB for 1080p.
+    expect(k8).toBeGreaterThan(5.5 * GiB);
+    expect(k8).toBeLessThan(10 * GiB);
+    expect(hd).toBeGreaterThan(1.2 * GiB);
+    expect(hd).toBeLessThan(3 * GiB);
+    // Scaled down further: less to encode, the same to decode.
+    expect(memoryEstimate("video", { width: 7680, height: 4320 }, 1920)).toBeLessThan(k8);
+    expect(memoryEstimate("video", {}, 3840)).toBe(memoryEstimate("video", { width: 3840, height: 2160 }, 3840));
+    expect(memoryEstimate("audio", {}, 0)).toBeLessThan(GiB);
   });
 
   it("picks candidates and skips what was tried with the same settings", () => {
@@ -178,5 +197,59 @@ describe("media compression", () => {
     expect(storedName(app, "eeeeeeeeeeeeeee9.bmp")).toMatch(/\.webp$/);
     expect(storedName(app, "eeeeeeeeeeeeeeea.bmp")).toBe("eeeeeeeeeeeeeeea.bmp");
     expect(tickAutoCompress(app)).toBeNull();
+  }, 180_000);
+
+  it.skipIf(!toolCommand("ffmpeg"))("waits for memory, stops an encode when memory runs out, and gives up a file that was cut off twice", async () => {
+    const ff = toolCommand("ffmpeg")!;
+    const make = (name: string, args: string[]) => {
+      const r = spawnSync(ff[0], [...ff.slice(1), "-hide_banner", "-loglevel", "error", "-y", ...args, join(app.filesDir, name)]);
+      expect(r.status, String(r.stderr)).toBe(0);
+    };
+    const GiB = 2 ** 30;
+    let available = 0.5 * GiB;
+    setMediaMemoryForTests({ available: () => available, total: () => 16 * GiB, rss: () => null }, { waitAloneMs: 60_000 });
+    const until = async (ok: () => boolean, ms = 60_000) => {
+      for (let t = 0; t < ms && !ok(); t += 20) await new Promise((r) => setTimeout(r, 20));
+      expect(ok()).toBe(true);
+    };
+    const variant = (name: string) => all<{ status: string; error: string | null }>(app.db, "select status, error from file_variants where original = ?", name)[0];
+    try {
+      app.config.media.concurrency = 2;
+      // Not enough free: the file waits and says so; once memory is there it is compressed.
+      make("mmmmmmmmmmmmmmm1.mp4", ["-f", "lavfi", "-i", "testsrc=size=160x120:rate=10:duration=1", "-c:v", "mjpeg", "-q:v", "2"]);
+      startMediaJob(app, opts({ types: ["video"], minBytes: 0 }));
+      await until(() => mediaJobState(app)?.running.some((r) => r.name === "mmmmmmmmmmmmmmm1.mp4" && r.waiting) ?? false);
+      await new Promise((r) => setTimeout(r, 200));
+      expect(variant("mmmmmmmmmmmmmmm1.mp4")).toBeUndefined();
+      available = 64 * GiB;
+      await until(() => !!mediaJobState(app)?.finishedAt);
+      expect(variant("mmmmmmmmmmmmmmm1.mp4")?.status).toBe("done");
+
+      // Memory falls below the floor while ffmpeg runs: that encode is stopped and recorded as failed.
+      make("mmmmmmmmmmmmmmm2.mp4", ["-f", "lavfi", "-i", "testsrc=size=640x480:rate=30:duration=60", "-c:v", "mjpeg", "-q:v", "2"]);
+      startMediaJob(app, opts({ types: ["video"], minBytes: 0 }));
+      await until(() => mediaJobState(app)?.running.some((r) => r.name === "mmmmmmmmmmmmmmm2.mp4" && r.waiting === false) ?? false);
+      await new Promise((r) => setTimeout(r, 100));
+      available = 0.1 * GiB;
+      await until(() => !!mediaJobState(app)?.finishedAt);
+      expect(variant("mmmmmmmmmmmmmmm2.mp4")).toMatchObject({ status: "failed", error: expect.stringMatching(/可用内存只剩/) });
+      expect(existsSync(join(app.filesDir, "mmmmmmmmmmmmmmm2.mp4"))).toBe(true);
+      available = 64 * GiB;
+
+      // Cut off while compressing two files: the one cut off before is given up, the other is done.
+      make("mmmmmmmmmmmmmmm3.bmp", ["-f", "lavfi", "-i", "testsrc=size=320x240", "-frames:v", "1"]);
+      make("mmmmmmmmmmmmmmm4.bmp", ["-f", "lavfi", "-i", "testsrc2=size=320x240", "-frames:v", "1"]);
+      const o = opts({ mode: "lossless", types: ["image"], minBytes: 0 });
+      const cut: MediaJob = { options: o, startedAt: "", finishedAt: null, stopped: false, error: null, total: 2, totalBytes: 2, done: 0, kept: 0, failed: 0, processedBytes: 0, savedBytes: 0,
+        running: [{ name: "mmmmmmmmmmmmmmm3.bmp", type: "image", bytes: 1, progress: 0 }, { name: "mmmmmmmmmmmmmmm4.bmp", type: "image", bytes: 1, progress: 0 }], recent: [], interrupted: { "mmmmmmmmmmmmmmm3.bmp": 1 } };
+      sql(app.db, "insert or replace into kv(key, value) values('media_compress_last', ?)", JSON.stringify(cut));
+      expect(resumeMediaJob(app)).not.toBeNull();
+      await until(() => !!mediaJobState(app)?.finishedAt);
+      expect(variant("mmmmmmmmmmmmmmm3.bmp")).toMatchObject({ status: "failed", error: expect.stringMatching(/两次/) });
+      expect(variant("mmmmmmmmmmmmmmm4.bmp")?.status).toBe("done");
+      expect(mediaJobState(app)?.interrupted).toEqual({ "mmmmmmmmmmmmmmm3.bmp": 2, "mmmmmmmmmmmmmmm4.bmp": 1 });
+    } finally {
+      setMediaMemoryForTests(null);
+    }
   }, 180_000);
 });
