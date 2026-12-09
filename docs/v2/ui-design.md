@@ -272,6 +272,22 @@ exceptions:
 
 它是纯函数（文件内容和规范进，问题出），可以作为工具、交办的检查命令和仓库 CI 里的命令（`omem tool uidesign_lint`）用。
 
+**已实现（2026-12-10，A5）**，和上面不同或方案没写到的地方：
+
+| 项 | 实际做法 |
+| --- | --- |
+| 代码 | `src/uidesign/check/scan.ts`（取声明和标签）、`values.ts`（颜色、长度、档位）、`source-lint.ts`（规则和文字版）；工具的取文件和改动行在 `src/uidesign/lint.ts` |
+| 读哪些 | CSS、Less、SCSS、Vue 的 `<style>` 和模板里的 `style` / `:style`、JSX 的 `style={{}}` / `sx={{}}`、名字带 style 或 css 的样式对象、`css` / `styled.x` 模板；HTML 的 `<style>` 和 `style`。缩进语法的 Sass 不读 |
+| 不算字面量 | `var()`、`env()`、`url()`、字符串、`$x`、`@x`、插值；`calc()` 里的长度不按档位查；CSS 自定义属性的定义（`--x: #fff`）不查 |
+| 圆角、阴影 | 圆角没有单独的规则，没查；阴影里的颜色按 `token-color` 查，整串等于某个阴影 token 时不报 |
+| 规则没列 | `rules.yaml` 里没列的规则不查（等同 `off`） |
+| 组件覆盖 | 只看样式表选择器里的类名前缀；`overrides` 列过的声明（位置、属性、值都对上）哪条规则都不报。内联样式写在组件标签上（`<Button style>`）不报覆盖 |
+| `insteadOf` | 认得原生 button / input / select / textarea、checkbox / radio、带点击的 div / span；别的短语（如“像按钮的链接”）不查，结果末尾列出 |
+| 例外 | 按 `rule` 加 `file`（glob）和 / 或 `selector`；只写 `page` 的例外不用于源码检查 |
+| 工具参数 | `paths`、`base`、`all`（整份查）；不给 `base` 时用交办的基线（`changeBase`），没跟踪的新文件整份查；路径按真实路径限定在工作区里 |
+| 在哪能用 | 只在带工作区的运行里（交办编码、评审、原型）；`omem tool uidesign_lint` 在运行外和设备的外部 Agent（`code_workspace`）都还用不了，仓库 CI 要用时另加入口 |
+| 输出 | `Finding` 的 `id` 是 `src:<文件>:<行>:<规则>:<序号>`；文字版每个文件里同一规则超过 5 处折成“另有 N 处” |
+
 ### 8.3 页面检查
 
 先把页面读成一棵带计算样式的树，之后的检查都是对这棵树的纯函数：
@@ -419,7 +435,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | **A2 设计规范库** | `library/_uidesign` 的读写和继承、格式校验（含 `overrides`、自有块）、`uidesign_spec` / `_propose`、接口、空间设置 `uidesign.spec`、示例规范 | 无 | 继承合并、校验报错、提议接受后进 Git；工具按空间限定 |
 | **A3 设计助理** | 表 `uidesign_briefs`、`uidesign_brief` 工具和三种卡片、档案 `uidesign-assistant`、技能 `uidesign-intake`、规则模板；核对“为成员做”时草稿确认发给成员 | 无（规范不存在时按“没覆盖”走） | 假 Agent 走通三种判断；真实模型跑两个提问 |
 | **A4 预览对成员和访客开放** | `/pv/<id>/` 路径转发（含 WebSocket）、`OMEM_PREVIEW_BASE`、登录和 key 两种鉴权、访问时拉起、HTML 注入的挂钩 | 无 | 成员能开、无权的人 403、key 只在本路径有效；热更新在转发下可用 |
-| **A5 源码检查** | 样式文件和内联样式的解析、对 token 和 `components.yaml` 的规则、只报改动行、`uidesign_lint`、紧凑文字输出 | A2 的格式（按第 4 节约定可先做） | 每条规则有正反用例；三种样式语法；一万行的改动在几秒内 |
+| **A5 源码检查**（已实现） | 样式文件和内联样式的解析、对 token 和 `components.yaml` 的规则、只报改动行、`uidesign_lint`、紧凑文字输出 | A2 的格式（按第 4 节约定可先做） | 每条规则有正反用例；三种样式语法；一万行的改动在几秒内 |
 | **B1 页面检查，接进编码流程** | `ProbeNode`、扩展的快照任务、宿主无界面快照、规则检查器、表 `uidesign_checks` / `_findings`、`uidesign_probe` / `_check` / `_findings`、档案 `uidesign-checker`；`finish_task` 时自动查、编码和原型角色的说明、评审检查项 | A2、A5 | 每条硬规则有正反用例；两种页面来源的快照结构一致；改了界面文件的任务带着 error 交不了 |
 | **B2 仓库里的原型** | `uidesign.repoProto` 约定、原型分支和工作区、档案 `uidesign-prototyper` 和技能、表 `uidesign_protos` / `_versions`、`uidesign_proto_*`、按场景截图和检查、版本消息、确认、交付包 | A4；B1 的检查接口（可先桩住） | 假 Agent 在示例仓库出一版并确认；成员在沙箱里跑通；真实模型在一个真实页面上加一个带三个状态的弹窗 |
 | **B3 独立页面** | 原型工作区、示例模板仓库、`uidesign.playground` | B2 | 真实模型出一个列表页，数据写死，三个状态可切 |
