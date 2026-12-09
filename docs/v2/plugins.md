@@ -321,6 +321,8 @@ api.agentLogin(login);
 - 工具里权限不够时调 `ctx.needAccess({ provider, features?, scopes?, reason, link? })`，把返回的话当错误交给模型：宿主给这个人发补授权的通知，授权回来后原会话接着做；`link` 是平台自己的页面（组织审批之类），只发通知不等。隔离进程里没有它。
 - `ctx.runAs()`：在本人的、能以成员身份运行的规则运行里，返回能换成谁（列过或问过的人、各自状态、`act_as` 认不认、主机器人应用下的飞书 open_id）、现在换成了谁、是不是为成员做（`forMember`）；其他调用返回 null。为成员做的规则 `act_as` 之后，工具看到的 `ctx.userId` 就是那位成员。
 - 工具里 `ctx.saveSource({ uri, title, text, space? })` 存材料：`uri` 写 `平台:编号`，同一个 uri 再存是更新，也作 origin_key。
+- 工具里 `ctx.saveArtifact({ name, data, caption? })` 存图片或二进制（`data` 是 `Uint8Array`，单个 20 MB）：这次调用属于一次运行时存成运行产物（返回 `af…` 和带 key 的地址），没有运行时存成调用者的存储文件（`file:<名字>`、`/api/files/<名字>`）；`path` 是本机路径，给能读图的 Agent。Figma 的 `figma_render` 是例子。
+- `ctx.connection(provider)` 返回的连接带 `shared` 时，是别人共享给调用者的（平台包声明了 `shareable`，见 docs/v2/connectors.md“共享给成员”）：平台上显示的是连接主人的名字，代他写的内容要注明是谁让写的。
 - 内置的 `connect` 插件就是这样接入几百个平台的，见 docs/v2/connectors.md。
 
 ### 平台包：给已连接的平台加读取能力

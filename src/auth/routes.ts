@@ -728,6 +728,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/auth/connections": "self",
   "DELETE /api/auth/connections/:provider": "self",
   "PUT /api/auth/connections/:provider/features/:feature": "self",
+  "PUT /api/auth/connections/:provider/sharing": "self",
   "GET /api/lark/doc-capture": "self",
   // Rules that asked to use one's identity (rules/run-as.ts): each person sees and decides their own.
   "GET /api/me/run-as": "self",

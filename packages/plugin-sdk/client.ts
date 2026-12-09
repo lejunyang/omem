@@ -20,7 +20,7 @@ export type PluginSlotView = SlotViewOf<Exclude<SlotComponentAll, { type: "page"
 /** A slot's block: `load` as the person looking (in the item's space), `view` to display components. */
 export type PluginSlotBlock<T> = SlotBlockOf<T, SlotPluginContext, Exclude<SlotComponentAll, { type: "page" }>>;
 export type * from "./server";
-export type { PluginObject, PluginObjectAction, PluginObjectState, PluginObjectContext, PluginObjectApi, PluginConnection, PluginSignal, PluginHook, PluginHookRequest, PluginHookResult } from "./objects";
+export type { PluginObject, PluginObjectAction, PluginObjectState, PluginObjectContext, PluginObjectApi, PluginConnection, PluginSignal, PluginHook, PluginHookRequest, PluginHookResult, PluginArtifact, PluginArtifactInput } from "./objects";
 export type * from "./hook.ts";
 export type { AgentLoginApi, AgentLoginContext, AgentLoginDef, AgentLoginResult } from "./agent-login";
 export type { CommandJudgeCall, CommandVerdict, CredentialApi, CredentialCommand, CredentialContext, CredentialDef, CredentialOutcome, CredentialPrompt, CredentialShow, CredentialStep } from "./credential";

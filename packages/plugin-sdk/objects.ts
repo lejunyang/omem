@@ -17,12 +17,31 @@ export type PluginObjectContext = {
    * Null in any other call. Tool calls only.
    */
   runAs?(): Promise<PluginRunAs | null>;
+  /**
+   * Keep an image or other bytes (a rendered frame, an export): on this call's run as one of its
+   * artifacts, otherwise as a stored file of this person. Tool calls only; at most 20 MB.
+   */
+  saveArtifact?(input: PluginArtifactInput): Promise<PluginArtifact>;
 };
+/** `name`: a file name with its extension (frame.png); `caption`: a line shown with it. */
+export type PluginArtifactInput = { name: string; data: Uint8Array; caption?: string };
+/**
+ * What was kept. `kind: "artifact"`: on the run (id `af…`, `url` opens it without logging in, like the
+ * run's other artifacts); `kind: "file"`: a stored file (id `file:<name>`, `url` for people who may read
+ * it). `path`: where it is on omem's machine, for an agent that reads images.
+ */
+export type PluginArtifact = { id: string; kind: "artifact" | "file"; name: string; mime: string; size: number; url: string; path?: string };
 export type PluginRunAs = {
   ruleId: string; anyone: boolean; forMember: boolean; acting: string | null;
   members: { userId: string; name: string; status: "pending" | "granted" | "declined" | "revoked" | "unavailable"; reason: string | null; updatedAt: string | null; usable: boolean; larkOpenId: string | null }[];
 };
-export type PluginConnection = { account: string; scopes: string[]; base: string | null; fetch(path: string, init?: RequestInit): Promise<Response> };
+/**
+ * `shared`: the caller has not connected the platform and this is a connection someone shared with
+ * them; the platform sees its owner (`ownerName`), so what is written for the caller should say who
+ * asked for it (`forName`).
+ */
+export type PluginConnection = { account: string; scopes: string[]; base: string | null; fetch(path: string, init?: RequestInit): Promise<Response>; shared?: PluginSharedConnection };
+export type PluginSharedConnection = { owner: string; ownerName: string; for: string; forName: string };
 export type PluginSignal = { kind: string; keys: Record<string, unknown>; payload?: unknown };
 /**
  * `revision`: your own mark of a change that is not a status (head commit + comment count); when it

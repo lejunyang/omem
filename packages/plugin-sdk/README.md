@@ -112,6 +112,17 @@ api.object({ ...object, actions: [{ id: "merge", label: "合并", tool: "shop_me
 - 事项页对象卡上按当前状态出按钮。本人点了确认后直接执行（不出审批卡片）；Agent 调用同一个工具时走它的审批档位，第一次见到时是“每次问”。每次执行写审计，执行完宿主马上重读一次对象。
 - 动作工具放在 `object-actions` 分组，主助手可以用。插件拿不到令牌：工具里照常用 `ctx.connection(...).fetch` 代发；隔离运行的插件同样可以声明动作。GitHub 的“合并”（`github_merge_pull_request`）是完整例子。
 
+### 存图片和二进制
+
+工具里用 `ctx.saveArtifact({ name, data, caption })` 存一张图或一个导出文件（`data` 是 `Uint8Array`，最多 20 MB，`name` 带扩展名）。返回 `PluginArtifact`：
+
+| 情况 | 存在哪 | `id` | `url` |
+| --- | --- | --- | --- |
+| 这次调用属于一次运行 | 运行的产物，运行页能看到 | `af…` | 带 key 的地址，不登录也能打开 |
+| 没有运行（本人在页面上调、外部 Agent 调） | 调用者的存储文件 | `file:<名字>` | `/api/files/<名字>`，调用者自己能打开 |
+
+`path` 是文件在 omem 机器上的位置，给能读图片的 Agent。Figma 的 `figma_render` 是完整例子。
+
 ## 界面插槽
 
 服务端的 `api.slot(at, { block, when })` 把一个只展示的内容块放到 omem 自己的页面上：`item.panel`（事项页侧栏）、`flow.stage`（流程阶段下面）、`today`（今日页）。本包从主入口导出 `PluginSlot / PluginSlotWhen / PluginSlotPlace / PluginSlotContext / PluginSlotView / PluginSlotBlock / PluginSlotApi` 类型（`slots.ts`）。

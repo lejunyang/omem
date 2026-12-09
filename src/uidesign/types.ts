@@ -97,6 +97,12 @@ export type ProbeNode = {
   };
   /** file:line, when the page can tell. */
   src?: string;
+  /** The layer's own name (a Figma node). */
+  name?: string;
+  /** Design variables bound to its properties, by the `style` key they set (`bg`, `gap`, `pad`, `fontSize`…): the variable's name, or its id when the name is unknown. */
+  vars?: Record<string, string>;
+  /** Children left out (a depth or size limit), when there were some. */
+  more?: number;
   children: ProbeNode[];
 };
 export type ProbeSource = "browser" | "server" | "figma";
