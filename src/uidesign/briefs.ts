@@ -186,17 +186,15 @@ export function getBrief(app: App, id: string): UiBrief {
 export function listBriefs(app: App, userId: string, opts: { spaceId?: string; status?: BriefStatus; limit?: number } = {}): UiBrief[] {
   const spaces = accessibleSpaces(app, userId);
   if (opts.spaceId && spaces && !spaces.includes(opts.spaceId)) throw new HttpError(403, "不能看这个空间");
-  const where: string[] = [];
-  const params: (string | number)[] = [];
-  if (opts.spaceId) where.push("space_id = ?") && params.push(opts.spaceId);
-  else if (spaces) {
-    if (!spaces.length) return [];
-    where.push(`space_id in (${spaces.map(() => "?").join(",")})`);
-    params.push(...spaces);
-  }
-  if (opts.status) where.push("status = ?") && params.push(opts.status);
-  params.push(Math.min(Math.max(opts.limit ?? 50, 1), 200));
-  return all<Row>(app.db, `select * from uidesign_briefs ${where.length ? `where ${where.join(" and ")}` : ""} order by created_at desc limit ?`, ...params).map(toBrief);
+  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+  const status = opts.status ?? null;
+  const inSpace = (spaceId: string) => all<Row>(app.db,
+    "select * from uidesign_briefs where space_id = ? and (? is null or status = ?) order by created_at desc limit ?", spaceId, status, status, limit);
+  // The owner reads every space; a member's spaces one at a time (each by its index), newest first overall.
+  const rows = opts.spaceId ? inSpace(opts.spaceId)
+    : spaces ? spaces.flatMap(inSpace).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, limit)
+    : all<Row>(app.db, "select * from uidesign_briefs where (? is null or status = ?) order by created_at desc limit ?", status, status, limit);
+  return rows.map(toBrief);
 }
 
 export function readBrief(app: App, userId: string, id: string): UiBrief {
