@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：界面设计的页面快照（`uidesign_probe`）
+
+- 页面能读成带计算样式的节点树了，两个来源结构相同：本人 Chrome 里的扩展（助手通道的 `read` 任务带 `probe`，登录态和真实数据都在），和宿主经 ai-auto-desktop 开的无界面浏览器（只开 omem 的预览地址和本机开发服务）。
+- 采集代码只有一份（`src/uidesign/probe/collect.ts`）：扩展打包进注入脚本，宿主拼成源码文本执行。节点带选择器、相对父节点的位置、有意义的样式、按规范认出的组件和变体、源码位置、文字是否被裁；看不见的跳过，包装元素折掉，最多 5000 个元素。
+- 工具 `uidesign_probe(target, selector?, via?)` 把快照存成句柄、截图存成产物，交给 `uidesign_check` 做页面检查；原型每出一版也用宿主这一路给每个场景截图和查页面。
+- 这台机器没装 aad 时宿主这一路直接说“还没有页面快照”，服务状态提醒一次。
+
 ## 2026-12-10：界面设计的页面规则检查器（`checkProbe`）
 
 - `src/uidesign/check/page-rules.ts` 的 `checkProbe(probe, spec)` 实现了：对一棵带计算样式的页面树（来自扩展、宿主的无界面浏览器或 Figma 节点）查 `token-color`、`spacing-scale`、`font-scale`、`raw-control`、`text-overflow`、`contrast`、`pattern-consistency`。纯函数，三种来源同一套代码；`pageCheckText` 出给 Agent 的文字版。
