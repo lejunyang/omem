@@ -138,6 +138,8 @@ const probes: Record<string, Probe> = {
     sql: "select space_id space, count(*) n from sources where json_extract(meta, '$.wikiParentNodeToken') = ? and deleted_at is null and id != ? group by space_id order by n desc limit 8", params: ["p1", "s1"] },
   sources_chat: { from: "src/sources/archive.ts",
     sql: "select s.id from sources s where json_extract(s.meta, '$.chatId') = ? and s.id != ? and s.deleted_at is null", params: ["oc_1", "s1"] },
+  sources_doc_token: { from: "src/auth/lark-readers-sync.ts",
+    sql: "select s.id from sources s where s.kind = 'doc' and s.deleted_at is null and json_extract(s.meta, '$.documentId') = ?", params: ["token-a"] },
 };
 /**
  * JSON indexes no product query can use, on either database. The index stays (this does not change SQLite's
