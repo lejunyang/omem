@@ -97,11 +97,11 @@
 - **开发服务的 cookie 留在预览里**：回来的 `Set-Cookie` 去掉 `Domain`，`Path` 放到 `/pv/<id>/` 下面；名字以 `omem` 开头的丢掉。跳转地址指回开发服务自己的，换成预览路径。
 - **主站这一侧**：cookie 不分端口，浏览器会把 omem 的登录 cookie（`HttpOnly; SameSite=Lax; Path=/`）也带给预览端口，也会在预览页的脚本向主站发请求时带上（同一站点）。所以预览端口开着时：来源（`Origin`）是预览端口的请求不算同源，写请求被拒，本机免登录也不给；`Sec-Fetch-Site: same-site` 且不是页面跳转的请求不认登录 cookie（`src/server/origin.ts` 的 `previewSibling`）。预览页的脚本读不到 `HttpOnly` 的登录 cookie，也拿不到主站接口的回复（主站不发 CORS 头）。
 
-还开着的风险和建议：
+已知并接受的两点（本人 2026-12-10：预览页不会做什么破坏，和 omem 同一个域名也可以，不用为它另配域名）：
 
 - 所有预览共用预览端口这一个源：一个预览的脚本能读用户打开过的另一个预览的页面。要完全分开得每个预览一个子域名，没做。
 - 预览页的脚本能给主站的主机名写 cookie（`document.cookie`，不分端口），可以塞一个同名的登录 cookie。omem 读 cookie 时同名取最后一个（路径最短的那个，也就是真的登录 cookie），目前塞不进去；更稳的办法是把登录 cookie 改成 `__Host-` 前缀（要 https），没做。
-- 最好给 `preview.host` 或 `preview.url` 用和 omem 不同站点的域名（不同的注册域名）：浏览器就不会把 omem 的登录 cookie 带给预览，上面两条都不成立。
+- 想把这两点也去掉时，给 `preview.host` 或 `preview.url` 用和 omem 不同站点的域名（不同的注册域名）；不是必须。
 
 ### 访问时拉起
 
