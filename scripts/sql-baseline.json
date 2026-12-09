@@ -1559,7 +1559,7 @@
       }
     },
     "other-sqlite": {
-      "count": 103,
+      "count": 104,
       "files": {
         "src/agents/agent-skills.ts": 1,
         "src/agents/cloud-probe.ts": 1,
@@ -1583,6 +1583,7 @@
         "src/core/pull.ts": 2,
         "src/core/spaces.ts": 1,
         "src/core/sql-dialect/index.ts": 1,
+        "src/core/sql-driver/schema.ts": 1,
         "src/core/storage-scan.ts": 4,
         "src/core/storage.ts": 1,
         "src/flows/commits.ts": 1,
