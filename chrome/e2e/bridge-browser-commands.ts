@@ -118,6 +118,13 @@ const runBridgeScenario: BrowserCommand<[], Record<string, unknown>> = async com
     await page.bringToFront();
     const screenshot = await result(fixture.task("read", tabId, { screenshot: true }));
     assert.equal(screenshot.ok, true, JSON.stringify(screenshot)); assert.match(String(screenshot.result?.screenshot), /^iVBOR/);
+    // 页面快照（omem 的 uidesign_probe）：同一个 read 任务带 probe，交回节点树的 JSON 和截图。
+    assert.ok((fixture.hellos.at(-1) as { capabilities: string[] }).capabilities.includes("uidesign-probe-v1"));
+    const probed = await result(fixture.task("read", tabId, { probe: { components: [{ name: "标题", classes: [], attrs: [] }] }, screenshot: true }));
+    assert.equal(probed.ok, true, JSON.stringify(probed).slice(0, 2000)); assert.match(String(probed.result?.screenshot), /^iVBOR/);
+    const tree = JSON.parse(String(probed.result?.probe)) as { ok: boolean; root: { tag: string; children: unknown[] }; nodes: number; url: string };
+    assert.equal(tree.ok, true, JSON.stringify(tree).slice(0, 2000)); assert.equal(tree.root.tag, "body"); assert.ok(tree.nodes > 1); assert.equal(tree.url, page.url());
+    assert.match(JSON.stringify(tree.root), /"sel":"[^"]+"/);
     await coexistBridgeScenario(ext, fixture, tabId, result);
     const temporaryFixture = await startBridgeFixture();
     try {

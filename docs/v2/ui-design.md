@@ -1,6 +1,6 @@
 # 界面设计协作：设计助理、原型、检查与走查
 
-状态：2026-12-10 设计第三版。第一批五包已实现：Figma 读写工具和连接共享（A1，见 9.1、9.2）、设计规范库（A2，见 4.1）、设计助理（A3，见 5.1、5.2）、预览对成员和访客开放（A4，见 6.4）、源码检查（A5，见 8.2）。第二批里检查结果的存取和接进编码流程、评审（B1c，见 8.1、8.5）、页面规则检查器（B1a，见 8.3）和仓库里的原型（B2，见 6.1 的“已实现的部分”）已实现。第三批的转成正式代码（C3，见 6.5）和独立页面（B3，见 6.2）已实现。此前已有 Figma 平台包的只读功能和账号页勾选几项一起授权。其余未实现。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
+状态：2026-12-10 设计第三版。第一批五包已实现：Figma 读写工具和连接共享（A1，见 9.1、9.2）、设计规范库（A2，见 4.1）、设计助理（A3，见 5.1、5.2）、预览对成员和访客开放（A4，见 6.4）、源码检查（A5，见 8.2）。第二批已实现：页面规则检查器（B1a，见 8.3）、页面快照的两个来源（B1b，见 8.3）、检查结果的存取和接进编码流程、评审（B1c，见 8.1、8.5）、仓库里的原型（B2，见 6.1）、独立页面（B3，见 6.2）。第三批里对照检查的比较引擎（C2a，见 8.4）和确认的原型转成正式代码（C3，见 6.5）已实现。其余未实现。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
 
 名字：这件事在代码里叫 `uidesign`。`design` 已经指“技术方案”（`src/designs/`、`read_design`、`submit_design`、角色 `tech-designer`），不再混用。
 
@@ -291,7 +291,7 @@ exceptions:
 | 交付包 | 处理者确认前交 `uidesign_proto_handoff`（做了什么、没做什么、假设的接口、和需求不一致的决定）。确认时宿主整理成 Markdown：原始需求、交付说明、场景和地址、检查摘要、改动的文件，存成运行产物；有事项时再记一条事项时间线（`note`，带全文和产物链接） |
 | 放弃 | `POST …/drop`（发起人或本人）：收回卡片、停在跑的一轮和预览、工作区还给池子 |
 | 工作区占用 | 在做和等确认的原型，工作区不会被交办收回（`code-branch.ts` 的 idle）；确认过的可以被收回，之后再改时重新租 |
-| 截图和页面快照 | 这一包不实现，`setSceneCapture(fn)` 留给 B1b；没有实现时版本照存，写“这台机器上还没有页面快照，没有截图和页面检查” |
+| 截图和页面快照 | `setSceneCapture(fn)` 的实现由 B1b 在服务启动时注册（8.3 的“页面快照的两个来源”）：每个场景经宿主的无界面浏览器截图、读页面树；没有注册（测试、没起后台）时版本照存，写“这台机器上还没有页面快照，没有截图和页面检查”；这台机器没装 aad 时每个场景记“截图或页面快照失败”和原因 |
 | 批注 | `uidesign_proto_comments` 先回“还没有批注功能”，参数定为 `proto`、`version` |
 
 工具（分组 `uidesign`）：主助手用 `uidesign_proto_start`、`uidesign_proto_continue`（方案没写，后续要求交给同一个会话用它）、`uidesign_proto_status`、`uidesign_proto_comments`；处理者用 `uidesign_proto_snapshot`、`uidesign_proto_handoff`（`ROLE_TOOLS`，只给点名的档案）。`brief` 参数可以是一段要求，也可以是设计助理的简报 id（背景、链路、状态、设计同学的决定都从简报取，设计同学从简报来）。
@@ -474,7 +474,7 @@ review:
 
 ### 8.3 页面检查
 
-规则检查器已实现（`src/uidesign/check/page-rules.ts` 的 `checkProbe`，2026-12-10）；页面快照的采集和存取还没做。
+规则检查器已实现（`src/uidesign/check/page-rules.ts` 的 `checkProbe`，2026-12-10）；页面快照的两个来源（扩展、宿主的无界面浏览器）和工具 `uidesign_probe` 已实现（B1b，2026-12-10，见本节末尾）。
 
 先把页面读成一棵带计算样式的树，之后的检查都是对这棵树的纯函数：
 
@@ -495,6 +495,23 @@ type Probe = { url: string; viewport: [number, number]; dpr: number; scene?: str
 树有三个来源，结构相同：设计同学自己浏览器里的扩展（登录态和真实数据都在）、宿主用无界面浏览器打开预览地址（没有人在场时）、Figma 的节点树（查画稿）。规则检查对三种来源是同一套代码。
 
 页面检查查 `rules.yaml` 的硬规则，再和同一页面模式、同一种自有块的样板比关键尺寸。组件上的样式和组件默认值不同、又在 `overrides` 里的不报；自己画的块只按 token 和档位查。
+
+**页面快照的两个来源（已实现，2026-12-10，B1b）**：
+
+| 项 | 实际做法 |
+| --- | --- |
+| 采集脚本 | `src/uidesign/probe/collect.ts` 的 `collectProbe`，纯 DOM 代码，一份两处用：扩展把它打包成注入脚本 `chrome/src/inject/ui-probe.ts`；宿主把它连同几个纯函数（`PROBE_PARTS`）拼成一段源码文本（`probeExpression`）在无界面浏览器里执行。所以它和这些纯函数只能用自己的参数和页面的全局对象，测试在一个假页面里执行这段文本来守着 |
+| 节点 | 从根元素（选择器，默认 `body`）往下走。`sel`：唯一的 id、`data-testid` 是锚点，否则从锚点或 `body` 起按“标签 + 最多三个稳定类名（去掉 CSS Modules、CSS-in-JS 生成的哈希类）+ 必要时 `:nth-of-type`”拼，用 `>` 连；跨 Shadow DOM 和同源 iframe 用 ` >>> ` 分段。`box` 相对父节点内容区，根节点按页面坐标（滚动不影响）。`style` 只留有意义的值：颜色（有文字或和父元素不同时）、不透明的背景、有文字时的字号字重行高、左上圆角、第一条有效描边、阴影、小于 1 的透明度、flex / grid 的方向间距对齐、非零内边距 |
+| 跳过和折叠 | `display: none`、透明度 0、尺寸为 0（`overflow: visible` 的零尺寸盒子和 `display: contents`、`visibility: hidden` 只让子元素接到上一层）、`aria-hidden` 且看不见的跳过；`script`、`style` 等和扩展自己的浮层（`omem-*`）跳过。只有一个子元素、自己没样式文字组件源码位置的包装元素（`div`、`span` 这类和自定义元素）折掉 |
+| `clipped` | 有文字、不是行内元素，滚动尺寸超过可见尺寸且溢出被藏（`hidden` / `clip`），横向没有 `text-overflow: ellipsis`、纵向没有 `-webkit-line-clamp`。溢出但可见（`visible`）不算 |
+| `comp` | 宿主从规范算出识别规则（`compMatchers`）传进脚本：组件库组件认 `code.classPrefix` 这个类名本身（前缀开头的子部件类名不算，免得表格的每个单元格都认成表格），变体认 `variants` 里的 `class`；自有块认 `code.path` 文件名的几种写法（`stat-card`、`StatCard`、`statCard`）作类名，或 `data-comp` / `data-component` / `data-block` 等于块名。组件库组件里面的原生控件算组件自己的部件（带同名 `comp`，免得 `raw-control` 误报） |
+| `src` | 默认认 `data-insp-path`、`data-source`、`data-loc`（可配置），`文件:行:列` 去掉列号 |
+| 限制 | 最多 5000 个元素、60 层，超了截断，节点上 `more` 是略去的子元素数；`Probe` 加了可选字段 `note` 说明截断和跨域 iframe（跨域 iframe 只留占位节点，`name` 写明没读） |
+| 扩展 | 助手通道的 `read` 任务带 `probe`（采集选项）时，在任务标签页主框架注入 `inject/ui-probe.js` 采集，节点文字按“读页面”的规则遮盖，交回整段 JSON（通道里单独 3 MB 的预算，超了记成截断而不是截半段）和可见区域截图；扩展登记时多声明能力 `uidesign-probe-v1`。站点名单、任务租约和截图都沿用 `read` 的现有做法，侧边栏的“走查这一页”不在这一包 |
+| 宿主 | `src/uidesign/probe-server.ts` 的 `captureUrl(app, url, { selector, viewport, scene, spec })`：`aad mcp --allow-input` 的 `browser_open` 开一个无界面、临时资料的浏览器（不发任何输入），经调试端口设视口（默认 1440×900）、打开地址、等 load 后再等 0.8 秒、执行采集、截可见区域，最后 `browser_close`。地址只允许预览（`/pv/<预览>/…`，直接转到预览自己的开发服务）和本机回环地址（预览的端口；本人和宿主自己还可以开别的本机开发服务，omem 自己的端口不行）；成员只能开自己看得到的预览。打开返回 4xx/5xx、导航失败、脚本出错、超时（默认 45 秒）各有原因 |
+| 没装 aad | 报“这台机器上还没有页面快照……”，服务状态提醒（种类 `page-probe`）开一次、不重复，之后能采了就收回 |
+| 原型 | 服务启动时 `setSceneCapture(sceneCaptureFor(app))`：原型每个场景经 `captureUrl` 采，认组件用仓库空间的规范 |
+| 工具 | `uidesign_probe(target, selector?, via?, viewport?, tab?, browser?, space?)`（分组 `uidesign`）。不给 `via` 时本人在场且扩展能采就用 `browser`，否则 `server`；默认走 `browser` 而本人浏览器里没开着这一页时改由宿主打开。快照经 `saveProbe` 存成句柄（空间：预览所在的空间，或当前空间），截图存成运行产物，返回节点数、认出的组件、截图地址和句柄。`target` 给原型 id 时说明还不能（先用 `uidesign_proto_status` 拿场景地址） |
 
 ### 8.4 对照检查
 
@@ -647,7 +664,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | **A3 设计助理**（已实现，见 5.1） | 表 `uidesign_briefs`、`uidesign_brief` 工具和三种卡片、档案 `uidesign-assistant`、技能 `uidesign-intake`、规则的建法（没有模板机制，只写文档）；持续跟进的“为成员做”（`knobs.forMember`），为成员做时草稿确认发给成员 | 无（规范不存在时按“没覆盖”走） | 假 Agent 走通三种判断；真实模型跑两个提问（还没跑） |
 | **A4 预览对成员和访客开放**（已实现，见 6.4） | `/pv/<id>/` 路径转发（含 WebSocket）、`OMEM_PREVIEW_BASE`、登录和 key 两种鉴权、访问时拉起、HTML 注入的挂钩 | 无 | 成员能开、无权的人 403、key 只在本路径有效；热更新在转发下可用 |
 | **A5 源码检查**（已实现） | 样式文件和内联样式的解析、对 token 和 `components.yaml` 的规则、只报改动行、`uidesign_lint`、紧凑文字输出 | A2 的格式（按第 4 节约定可先做） | 每条规则有正反用例；三种样式语法；一万行的改动在几秒内 |
-| **B1 页面检查，接进编码流程**（其中 B1c 检查结果的存取、`finish_task`、评审项已实现，见 8.1、8.5） | `ProbeNode`、扩展的快照任务、宿主无界面快照、规则检查器、表 `uidesign_checks` / `_findings`、`uidesign_probe` / `_check` / `_findings`、档案 `uidesign-checker`；`finish_task` 时自动查、编码和原型角色的说明、评审检查项 | A2、A5 | 每条硬规则有正反用例；两种页面来源的快照结构一致；改了界面文件的任务带着 error 交不了 |
+| **B1 页面检查，接进编码流程**（B1a 规则检查器、B1b 页面快照的两个来源、B1c 检查结果的存取、`finish_task`、评审项已实现，见 8.1、8.3、8.5） | `ProbeNode`、扩展的快照任务、宿主无界面快照、规则检查器、表 `uidesign_checks` / `_findings`、`uidesign_probe` / `_check` / `_findings`、档案 `uidesign-checker`；`finish_task` 时自动查、编码和原型角色的说明、评审检查项 | A2、A5 | 每条硬规则有正反用例；两种页面来源的快照结构一致；改了界面文件的任务带着 error 交不了 |
 | **B2 仓库里的原型**（已实现，见 6.1） | `uidesign.repoProto` 约定、原型分支和工作区、档案 `uidesign-prototyper` 和技能、表 `uidesign_protos` / `_versions`、`uidesign_proto_*`、按场景截图和检查、版本消息、确认、交付包 | A4；B1 的检查接口（可先桩住） | 假 Agent 在示例仓库出一版并确认；成员在沙箱里跑通；真实模型在一个真实页面上加一个带三个状态的弹窗 |
 | **B3 独立页面**（已实现，见 6.2） | 原型工作区、示例模板仓库、`uidesign.playground` | B2 | 真实模型出一个列表页，数据写死，三个状态可切 |
 | **C1 批注和快改** | 表 `uidesign_comments`、预览页注入脚本、扩展“提给原型 / 走查”、飞书回复和 Figma 评论进批注、成批修改、样式补丁写回、只改样式的交办和 `uidesign.fix` | A4、B2 | 四个入口落同一张表；补丁写回失败退成批注；越界改动作废 |
