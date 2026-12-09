@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { request } from "node:http";
 import { resolve } from "node:path";
 import type { App } from "../core/app.ts";
@@ -7,10 +8,10 @@ import { one, run } from "../core/db.ts";
 import { scanPorts } from "../core/listening.ts";
 import { commandLine, killPid } from "../core/procs.ts";
 import { findSpace } from "../core/spaces.ts";
-import { HttpError, stripAnsi } from "../core/util.ts";
-import { codeFolders } from "./code.ts";
+import { HttpError, now as isoNow, stripAnsi } from "../core/util.ts";
+import { codeFolders, worktreesOf } from "./code.ts";
 import { getRun } from "./runs.ts";
-import { setupCommandFor, setupDone, setupKey } from "./workspaces.ts";
+import { setupCommandFor, setupDone, setupKey, workDirOf } from "./workspaces.ts";
 
 /**
  * Previews of a coding delegation's workspace (docs/v2/preview.md): the repository's preview
@@ -23,6 +24,12 @@ import { setupCommandFor, setupDone, setupKey } from "./workspaces.ts";
 export type PreviewCommand = { name: string; command: string };
 export type PreviewPort = { port: number; hosts: string[]; page: boolean | null; connections: number };
 export type PreviewStatus = "preparing" | "starting" | "running" | "exited" | "stopped";
+/**
+ * Why a preview ended. Only `idle` (nobody looked) and `omem` (omem stopped) leave it to be started
+ * again by opening its link; the others were meant (stopped, replaced) or would fail again.
+ */
+export type PreviewEnd = "idle" | "omem" | "stopped" | "replaced" | "gone" | "exited" | "failed";
+const RESUMABLE: PreviewEnd[] = ["idle", "omem"];
 export type PreviewView = {
   id: string;
   run: string;
@@ -39,11 +46,16 @@ export type PreviewView = {
   reason: string | null;
   /** What a known failure in the output means for this machine (file-watch limits), or null. */
   hint: string | null;
+  /**
+   * `/pv/<id>/` when the preview is opened by path on the preview port (`preview.port` set and the
+   * command uses OMEM_PREVIEW_BASE); the dev server serves under it. `/` otherwise.
+   */
+  base: string;
   log: string;
 };
 
 /** `current`: what runs now (the setup command, then the preview command); `commandAt`: when the preview command started. */
-type Preview = Omit<PreviewView, "log" | "hint"> & { pid: number; current: string; log: string; idleSince: number; commandAt: number; everPorts: boolean; lastScan: number; scanning: boolean };
+type Preview = Omit<PreviewView, "log" | "hint"> & { pid: number; current: string; log: string; idleSince: number; commandAt: number; everPorts: boolean; lastScan: number; scanning: boolean; endKind: PreviewEnd | null };
 
 /**
  * Dev servers watch files; on Linux each user has a fixed number of inotify instances and watches,
@@ -79,7 +91,7 @@ export function previewCommands(settings: Record<string, unknown>): PreviewComma
 }
 
 function view(p: Preview, logChars = 8000): PreviewView {
-  const { pid: _pid, current: _c, idleSince: _i, commandAt: _a, everPorts: _e, lastScan: _l, scanning: _s, log, ...rest } = p;
+  const { pid: _pid, current: _c, idleSince: _i, commandAt: _a, everPorts: _e, lastScan: _l, scanning: _s, endKind: _k, log, ...rest } = p;
   return { ...rest, ports: p.ports.map((x) => ({ ...x })), hint: previewHint(log), log: log.slice(-logChars) };
 }
 
@@ -101,21 +113,38 @@ export function stopLeftovers(app: App) {
     if (l.pid > 1 && commandLine(l.pid).includes(l.command.slice(0, 60))) killPid(l.pid);
   }
   remember(app);
+  // Ones that were running when omem went away: their links start them again.
+  run(app.db, "update preview_records set ended_at = ?, end_kind = 'omem' where ended_at is null", isoNow());
+  // Old ones go, unless a key link still opens them.
+  const old = new Date(Date.now() - 30 * 86400_000).toISOString();
+  run(app.db, "delete from preview_keys where expires_at < ? or revoked_at < ?", old, old);
+  run(app.db, "delete from preview_records where ended_at < ? and not exists (select 1 from preview_keys k where k.preview_id = preview_records.id)", old);
 }
 
-/** The root delegation of a coding run (where its workspaces are recorded). */
+/**
+ * The run a preview is recorded under: a coding delegation's root (where its workspaces are
+ * recorded), or any other run that holds workspaces of its own (`output.worktrees`, like a prototype
+ * working in a leased workspace).
+ */
 const rootOf = (app: App, runId: string) => {
   const r = getRun(app, runId);
-  if (r.kind !== "code") throw new HttpError(400, "只有交办编码的运行能预览");
-  return String(r.input.continueFrom ?? r.id);
+  if (r.kind === "code") return String(r.input.continueFrom ?? r.id);
+  if (worktreesOf(app, r.id).length) return r.id;
+  throw new HttpError(400, "只有交办编码或带工作区的运行能预览");
 };
+
+/** The folders a run can preview: a delegation's worktrees or applied targets; another run's own workspaces. */
+function previewFolders(app: App, root: string): ReturnType<typeof codeFolders> {
+  if (getRun(app, root).kind === "code") return codeFolders(app, root);
+  return worktreesOf(app, root).filter((w) => existsSync(w.path)).map((w) => ({ space: w.space, path: workDirOf(w), kind: "work" as const, branch: w.branch || null }));
+}
 
 const norm = (p: string) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
 
 /** What a delegation can preview: each repository's folder and its preview commands. */
 export function previewTargets(app: App, runId: string) {
   const root = rootOf(app, runId);
-  return codeFolders(app, root).map((f) => {
+  return previewFolders(app, root).map((f) => {
     const space = findSpace(app, f.space);
     return { space: f.space, spaceName: space?.name ?? f.space, folder: f.path, kind: f.kind, branch: f.branch, commands: space ? previewCommands(space.settings) : [] };
   });
@@ -132,33 +161,42 @@ export function getPreview(id: string, logChars = 8000): PreviewView {
   return view(p, logChars);
 }
 
-function end(app: App, p: Preview, status: PreviewStatus, reason: string | null, code: number | null = null) {
+function end(app: App, p: Preview, status: PreviewStatus, reason: string | null, kind: PreviewEnd, code: number | null = null) {
   if (p.status === "exited" || p.status === "stopped") return;
-  Object.assign(p, { status, reason, exitCode: code, endedAt: new Date().toISOString(), ports: [] });
+  Object.assign(p, { status, reason, exitCode: code, endedAt: new Date().toISOString(), ports: [], endKind: kind });
   // The group: what the command started in the background goes too (`a & b`). Never an unknown pid (killPid refuses it too).
   if (p.pid > 1) killPid(p.pid);
   children.delete(p.id);
   remember(app);
+  if (app.db.isOpen) run(app.db, "update preview_records set ended_at = ?, end_kind = ? where id = ?", p.endedAt, kind, p.id);
   // Ended ones stay listed a while, so the page can say why; then they go.
   setTimeout(() => {
     if (previews.get(p.id) === p) previews.delete(p.id);
   }, 10 * 60_000).unref();
 }
 
-export function stopPreview(app: App, id: string, reason = "你停掉了"): PreviewView {
+/** `kind`: why, for whether its link may start it again (only `idle` and `omem` do). */
+export function stopPreview(app: App, id: string, reason = "你停掉了", kind: PreviewEnd = "stopped"): PreviewView {
   const p = previews.get(id);
   if (!p) throw new HttpError(404, "没有这个预览");
-  end(app, p, "stopped", reason);
+  end(app, p, "stopped", reason, kind);
   return view(p);
 }
 
 export function stopAllPreviews(app: App) {
-  for (const p of previews.values()) end(app, p, "stopped", "omem 停止了");
+  for (const p of previews.values()) end(app, p, "stopped", "omem 停止了", "omem");
   if (timer) clearInterval(timer);
   timer = null;
 }
 
-export function startPreview(app: App, b: { run: string; space: string; name?: string }): PreviewView {
+/** Whether previews are opened by path on the preview port at all (`preview.port`). */
+export const pathPreviews = (app: App) => !!app.config.preview?.port;
+/** A command that sets its dev server's base path from OMEM_PREVIEW_BASE can be opened by path. */
+export const usesPreviewBase = (command: string) => /\bOMEM_PREVIEW_BASE\b/.test(command);
+export const previewBasePath = (id: string) => `/pv/${id}/`;
+
+/** `id`: start a preview that ended under this id again (its link opens it; agents/preview-access.ts). */
+export function startPreview(app: App, b: { run: string; space: string; name?: string }, id = `pv${randomBytes(6).toString("hex")}`): PreviewView {
   const root = rootOf(app, b.run);
   const target = previewTargets(app, root).find((t) => t.space === b.space);
   if (!target) throw new HttpError(409, "这次交办在这个仓库没有工作区（可能已经收回、应用或丢弃）");
@@ -166,31 +204,34 @@ export function startPreview(app: App, b: { run: string; space: string; name?: s
   const cmd = b.name ? target.commands.find((c) => c.name === b.name) : target.commands[0];
   if (!cmd) throw new HttpError(404, `没有名为 ${b.name} 的预览命令`);
   // The project's ports are fixed: one preview per repository.
-  for (const p of previews.values()) if (p.space === b.space && live(p)) end(app, p, "stopped", "同一个仓库开了另一个预览");
+  for (const p of previews.values()) if (p.space === b.space && live(p)) end(app, p, "stopped", "同一个仓库开了另一个预览", "replaced");
   // Dependencies first, by the same rule as coding: when this folder never ran the setup command, or its lockfiles changed.
   const repo = findSpace(app, b.space);
   const setup = repo ? setupCommandFor(repo, target.folder) : null;
   const setupAs = setup ? setupKey(target.folder, setup) : null;
-  const id = `pv${randomBytes(6).toString("hex")}`;
   const now = Date.now();
+  const base = pathPreviews(app) && usesPreviewBase(cmd.command) ? previewBasePath(id) : "/";
   const p: Preview = {
     id, run: root, space: b.space, folder: target.folder, branch: target.branch, name: cmd.name, command: cmd.command,
-    status: setupAs ? "preparing" : "starting", ports: [], startedAt: new Date(now).toISOString(), endedAt: null, exitCode: null, reason: null,
-    pid: -1, current: "", log: "", idleSince: now, commandAt: now, everPorts: false, lastScan: 0, scanning: false,
+    status: setupAs ? "preparing" : "starting", ports: [], startedAt: new Date(now).toISOString(), endedAt: null, exitCode: null, reason: null, base,
+    pid: -1, current: "", log: "", idleSince: now, commandAt: now, everPorts: false, lastScan: 0, scanning: false, endKind: null,
   };
   previews.set(id, p);
+  // Started again under the same id: the record is renewed (its key links stay).
+  run(app.db, "delete from preview_records where id = ?", id);
+  run(app.db, "insert into preview_records(id, run_id, space_id, name, base, started_at) values(?,?,?,?,?,?)", id, root, b.space, cmd.name, base === "/" ? "" : base, p.startedAt);
   const go = () => {
     Object.assign(p, { status: "starting", commandAt: Date.now() });
     launch(app, p, cmd.command, (code) => {
       const ports = p.everPorts ? "" : "，没有开出端口（看输出）";
-      end(app, p, "exited", code === 0 ? `命令结束了${ports}` : `命令退出（${code ?? "被终止"}）${ports}`, code);
+      end(app, p, "exited", code === 0 ? `命令结束了${ports}` : `命令退出（${code ?? "被终止"}）${ports}`, "exited", code);
     });
   };
   if (setup && setupAs) {
     const started = Date.now();
     launch(app, p, setup, (code) => {
       if (p.status !== "preparing") return;
-      if (code !== 0) return end(app, p, "exited", `准备命令失败（退出码 ${code ?? "被终止"}）`, code);
+      if (code !== 0) return end(app, p, "exited", `准备命令失败（退出码 ${code ?? "被终止"}）`, "exited", code);
       setupDone(target.folder, setupAs);
       p.log = `${p.log}\n[omem] 依赖已准备，用时 ${Math.round((Date.now() - started) / 1000)} 秒\n`;
       go();
@@ -207,10 +248,17 @@ const live = (p: Preview) => p.status === "preparing" || p.status === "starting"
  * runs omem with NODE_ENV=production (core/service.ts), and a dev server that inherits it builds
  * for production (hashed bundles, CDN asset hosts) instead of serving the workspace. A command that
  * wants a NODE_ENV sets it itself.
+ *
+ * `OMEM_PREVIEW_BASE`: the path the dev server serves under (`/pv/<id>/` when previews open by path,
+ * else `/`, so the same command works both ways); `OMEM_PREVIEW_ID`; `OMEM_PREVIEW_PORT` and
+ * `OMEM_PREVIEW_URL`: where the browser reaches it (for a hot-reload client that needs the port).
  */
-export function previewEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function previewEnv(base: NodeJS.ProcessEnv = process.env, p?: { id: string; base: string }, open?: { port?: number; url?: string }): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base, BROWSER: "none", OMEM_PREVIEW: "1" };
   delete env.NODE_ENV;
+  if (p) Object.assign(env, { OMEM_PREVIEW_ID: p.id, OMEM_PREVIEW_BASE: p.base });
+  if (p && p.base !== "/" && open?.port) env.OMEM_PREVIEW_PORT = String(open.port);
+  if (p && p.base !== "/" && open?.url) env.OMEM_PREVIEW_URL = open.url.replace(/\/+$/, "") + p.base;
   return env;
 }
 
@@ -227,12 +275,12 @@ function launch(app: App, p: Preview, command: string, exited: (code: number | n
       windowsHide: true,
       windowsVerbatimArguments: isWin,
       stdio: ["ignore", "pipe", "pipe"],
-      env: previewEnv(),
+      env: previewEnv(process.env, p, app.config.preview),
     });
   } catch (e) {
     p.log = `${p.log}${(e as Error).message}\n`.slice(-LOG_MAX);
     Object.assign(p, { pid: -1, current: command });
-    return end(app, p, "exited", "命令没能运行（看输出）", -1);
+    return end(app, p, "exited", "命令没能运行（看输出）", "exited", -1);
   }
   Object.assign(p, { pid: child.pid ?? -1, current: command });
   children.set(p.id, child);
@@ -244,7 +292,7 @@ function launch(app: App, p: Preview, command: string, exited: (code: number | n
   let done = false;
   child.on("error", (e) => {
     add(Buffer.from(`\n${e.message}\n`));
-    if (!done) (done = true), end(app, p, "exited", "命令没能运行", -1);
+    if (!done) (done = true), end(app, p, "exited", "命令没能运行", "exited", -1);
   });
   child.on("exit", (code) => {
     if (!done) (done = true), exited(code);
@@ -253,9 +301,9 @@ function launch(app: App, p: Preview, command: string, exited: (code: number | n
 }
 
 /** Whether `/` on the port answers with a web page (checked once per port). */
-function isPage(host: string, port: number) {
+function isPage(host: string, port: number, path = "/") {
   return new Promise<boolean>((ok) => {
-    const req = request({ host, port, path: "/", method: "GET", headers: { accept: "text/html", host: `localhost:${port}` }, timeout: 5000 }, (res) => {
+    const req = request({ host, port, path, method: "GET", headers: { accept: "text/html", host: `localhost:${port}` }, timeout: 5000 }, (res) => {
       ok(/text\/html/.test(String(res.headers["content-type"] ?? "")) || (res.statusCode ?? 0) >= 300 && (res.statusCode ?? 0) < 400);
       res.destroy();
     });
@@ -278,12 +326,12 @@ async function scan(app: App, p: Preview) {
     if (p.ports.length) p.everPorts = true;
     if (p.ports.length && p.status === "starting") Object.assign(p, { status: "running", idleSince: Date.now() });
     // A dev server can listen before its first build is done and answer 404 meanwhile: ask again for a while.
-    for (const x of p.ports) if (x.page === null || (x.page === false && Date.now() - p.commandAt < 180_000)) x.page = await isPage(x.hosts[0], x.port);
+    for (const x of p.ports) if (x.page === null || (x.page === false && Date.now() - p.commandAt < 180_000)) x.page = await isPage(x.hosts[0], x.port, p.base);
     const now = Date.now();
     if (p.status === "starting") {
-      if (now - p.commandAt > STARTUP_MS) end(app, p, "stopped", `${STARTUP_MS / 60_000} 分钟还没有监听任何端口，停掉了`);
+      if (now - p.commandAt > STARTUP_MS) end(app, p, "stopped", `${STARTUP_MS / 60_000} 分钟还没有监听任何端口，停掉了`, "failed");
     } else if (p.ports.some((x) => x.connections > 0)) p.idleSince = now;
-    else if (now - p.idleSince > idleMs(app)) end(app, p, "stopped", `${Math.round(idleMs(app) / 60_000)} 分钟没人看，停掉了`);
+    else if (now - p.idleSince > idleMs(app)) end(app, p, "stopped", `${Math.round(idleMs(app) / 60_000)} 分钟没人看，停掉了`, "idle");
   } catch (e) {
     p.log = (p.log + `\n[omem] 查端口失败：${(e as Error).message}\n`).slice(-LOG_MAX);
   } finally {
@@ -303,12 +351,12 @@ async function tick(app: App) {
     // The workspace went back to the pool, or the change was applied or dropped.
     let here = true;
     try {
-      here = codeFolders(app, p.run).some((f) => norm(f.path) === norm(p.folder));
+      here = previewFolders(app, p.run).some((f) => norm(f.path) === norm(p.folder));
     } catch {
       here = false;
     }
     if (!here) {
-      end(app, p, "stopped", "交办的工作区已经收回");
+      end(app, p, "stopped", "交办的工作区已经收回", "gone");
       continue;
     }
     // Nothing listens while dependencies install. Then every 2 s while it comes up, every 15 s after.
@@ -325,4 +373,68 @@ export function previewDial(id: string, port: number): { hosts: string[]; opened
   const x = p.ports.find((q) => q.port === port);
   if (!x) return null;
   return { hosts: x.hosts, opened: () => (p.idleSince = Date.now()) };
+}
+
+// ---- opened by path on the preview port (server/preview-open.ts) ---------------------------------
+
+export type PreviewRecord = { id: string; run_id: string; space_id: string; name: string; base: string; started_at: string; ended_at: string | null; end_kind: PreviewEnd | null };
+
+/** What a preview id was started from: kept after it ends, so its link can start it again. */
+export function previewRecord(app: App, id: string): PreviewRecord | null {
+  return one<PreviewRecord>(app.db, "select id, run_id, space_id, name, base, started_at, ended_at, end_kind from preview_records where id = ?", id) ?? null;
+}
+
+/** The space a preview belongs to, running or ended: who may open it is decided by this space. */
+export function previewSpace(app: App, id: string): string | null {
+  return previews.get(id)?.space ?? previewRecord(app, id)?.space_id ?? null;
+}
+
+/**
+ * Where a request for the preview goes. `port`: one of its ports (`/pv/<id>/~<port>/…`), else the
+ * main one: the first that answers with a web page, else the first.
+ */
+export type PreviewRoute =
+  | { state: "running"; base: string; port: number; hosts: string[]; ports: number[]; opened: () => void }
+  | { state: "starting"; base: string }
+  | { state: "ended"; reason: string | null; resumable: boolean }
+  | { state: "unknown" };
+
+export function previewRoute(app: App, id: string, port?: number): PreviewRoute {
+  const p = previews.get(id);
+  if (p && live(p)) {
+    if (p.status !== "running" || !p.ports.length) return { state: "starting", base: p.base };
+    const x = (port ? p.ports.find((q) => q.port === port) : null) ?? p.ports.find((q) => q.page) ?? p.ports[0];
+    return { state: "running", base: p.base, port: x.port, hosts: x.hosts, ports: p.ports.map((q) => q.port), opened: () => (p.idleSince = Date.now()) };
+  }
+  const r = previewRecord(app, id);
+  if (!r) return p ? { state: "ended", reason: p.reason, resumable: false } : { state: "unknown" };
+  return { state: "ended", reason: p?.reason ?? null, resumable: !!r.end_kind && RESUMABLE.includes(r.end_kind) && !!r.base };
+}
+
+/**
+ * Start a preview that stopped for being idle (or with omem) again under the same id, when someone
+ * who may see it opens its link: only while its workspace is still there, its command still exists
+ * and still opens by path, and no other preview of the repository runs now (that one would be stopped).
+ */
+export function resumePreview(app: App, id: string): { ok: true } | { ok: false; reason: string } {
+  const r = previewRecord(app, id);
+  if (!r || !r.end_kind || !RESUMABLE.includes(r.end_kind)) return { ok: false, reason: "这个预览已经停了" };
+  const busy = [...previews.values()].find((p) => p.space === r.space_id && live(p) && p.id !== id);
+  if (busy) return { ok: false, reason: "这个仓库现在开着另一个预览（同一仓库同时只能开一个）" };
+  let target: ReturnType<typeof previewTargets>[number] | undefined;
+  try {
+    target = previewTargets(app, r.run_id).find((t) => t.space === r.space_id);
+  } catch {
+    target = undefined;
+  }
+  if (!target) return { ok: false, reason: "这个预览已经停了，它的工作区也已经收回" };
+  const cmd = target.commands.find((c) => c.name === r.name);
+  if (!cmd) return { ok: false, reason: `这个预览已经停了：预览命令“${r.name}”已经不在空间设置里` };
+  if (!pathPreviews(app) || !usesPreviewBase(cmd.command)) return { ok: false, reason: "这个预览已经停了：它的预览命令没有用 OMEM_PREVIEW_BASE，不能经链接打开" };
+  try {
+    startPreview(app, { run: r.run_id, space: r.space_id, name: r.name }, id);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: (e as Error).message };
+  }
 }

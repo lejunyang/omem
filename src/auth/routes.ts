@@ -498,8 +498,14 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/artifacts/:token/*": "public",
   "GET /api/previews": "owner",
   "POST /api/previews": "owner",
-  "GET /api/previews/:id": "owner",
+  "GET /api/previews/:id": "handler", // server/preview-http.ts: the owner, or someone who may read the preview's space (no command, folder, log)
   "DELETE /api/previews/:id": "owner",
+  // Opening a preview on the preview port (agents/preview-access.ts): whoever may read its space.
+  "POST /api/previews/:id/ticket": "handler",
+  "GET /api/previews/:id/keys": "handler",
+  "POST /api/previews/:id/keys": "handler",
+  "DELETE /api/previews/:id/keys/:key": "handler", // its maker or the owner
+
   // Nothing to forward here: `omem peer open` answers this path itself on the owner's machine.
   "GET /api/local/forwards": "self",
   ...Object.fromEntries(

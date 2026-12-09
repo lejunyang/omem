@@ -17,12 +17,41 @@ function header(req: Pick<IncomingMessage, "headers">, name: string) {
   return Array.isArray(v) ? v[0] : v;
 }
 
+/**
+ * The preview port (server/preview-open.ts) serves pages agents wrote, on the same host as omem or a
+ * sibling one: the same site, so the browser sends omem's SameSite=Lax login cookie along with what
+ * they ask of omem, and a loopback origin would pass the loopback check below. Its origin is never
+ * omem's own, and (while it listens) a same-site request that is not a navigation gets no login.
+ */
+let preview: { port: number | null; origin: string | null } = { port: null, origin: null };
+export function notePreviewListener(port: number | null, url?: string) {
+  let origin: string | null = null;
+  try {
+    origin = url ? new URL(url).origin : null;
+  } catch {}
+  preview = { port, origin };
+}
+function fromPreview(o: URL) {
+  if (preview.origin) return o.origin === preview.origin;
+  return preview.port !== null && Number(o.port || (o.protocol === "https:" ? 443 : 80)) === preview.port;
+}
+/**
+ * A request a page on a sibling origin of the same site made (fetch, an image, a form), not a
+ * navigation, while the preview port listens: such a page is the preview's, never omem's own
+ * (omem's page asks its own origin). Sec-Fetch-* cannot be set by the page's script.
+ */
+export function previewSibling(req: Pick<IncomingMessage, "headers">) {
+  if (preview.port === null) return false;
+  return header(req, "sec-fetch-site") === "same-site" && header(req, "sec-fetch-mode") !== "navigate";
+}
+
 /** The browser's Origin, when present, names the host the request went to. */
 export function sameOrigin(req: Pick<IncomingMessage, "headers">) {
   const origin = header(req, "origin");
   if (!origin || origin === "null") return !origin;
   try {
     const o = new URL(origin);
+    if (fromPreview(o)) return false;
     const host = header(req, "x-forwarded-host") ?? header(req, "host") ?? "";
     // A dev server or `omem peer open` in front: both ends on this machine.
     return o.host === host || (LOOPBACK_HOST.test(o.host) && LOOPBACK_HOST.test(host));
@@ -43,5 +72,6 @@ export const viaProxy = (req: Pick<IncomingMessage, "headers">) => !!(header(req
  */
 export function trustedLocal(req: Pick<IncomingMessage, "headers">, ip: string, opts: { refuseProxied?: boolean } = {}) {
   if (opts.refuseProxied && viaProxy(req)) return false;
+  if (previewSibling(req)) return false;
   return loopbackIp(ip) && LOOPBACK_HOST.test(header(req, "host") ?? "") && sameOrigin(req);
 }

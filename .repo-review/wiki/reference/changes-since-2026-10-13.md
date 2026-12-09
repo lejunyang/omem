@@ -21,6 +21,16 @@ updated: 2026-12-10
 - **接口和权限**：`/api/uidesign/specs*`（列出、读合并前后和原文件、写文件、写一整份 tokens、提议列表、接受、拒绝）。新能力 `uidesign.spec.edit`（全局，默认谁都没有，本人按人打开）管写文件和接受拒绝；读按能读的空间（空间用到的规范和它继承的）。接受时那一项在提议后被改过就 409。新表 `uidesign_spec_proposals`（第 266 版迁移，PostgreSQL 升级脚本和基线一起生成，留在本机不随拉取）。
 - **示例**：`test/fixtures/uidesign/example-spec/`（示例商城，组件库 `@acme/ui`），后面的检查器拿它当样例。
 - 测试 `test/uidesign-spec.test.ts`。
+## 2026-12-10：预览经 omem 地址打开（界面设计协作 A4）
+
+- **单独的预览端口**：设置 `preview.port`（可另配 `preview.host`、`preview.url`，改了要重启）后，omem 在那个端口上只服务 `/pv/<预览 id>/*`，把 HTTP 和 WebSocket 转给预览的开发服务，热更新照常。没配时这一功能关着，预览照旧只给本人经 `omem peer open` 看。实现在 `src/server/preview-open.ts`。
+- **预览命令配合**：命令拿到 `OMEM_PREVIEW_BASE`（`/pv/<id>/`），用它设开发服务的基础路径（`vite --base "$OMEM_PREVIEW_BASE"`）；命令文字里没用到它的预览不提供路径转发。另有 `OMEM_PREVIEW_ID`、`OMEM_PREVIEW_PORT`、`OMEM_PREVIEW_URL`。
+- **谁能开**：能看预览所在空间的登录用户，从 omem 拿一次性票（60 秒）；没有账号的人用钥匙链接（`?k=`，能看的人生成，1 小时到 30 天，只对这一个预览，可作废）。都换成只在 `/pv/<id>/` 下有效的签名 cookie（`src/agents/preview-access.ts`）。没权限、停了的给说明页。
+- **隔离**：转发前去掉 omem 的 cookie 和授权头，开发服务的 `Set-Cookie` 限定在预览路径。主站这边，来源是预览端口的请求不算同源；预览端口开着时，`Sec-Fetch-Site: same-site` 又不是页面跳转的请求不认登录 cookie（`src/server/origin.ts`）。几个预览共用一个源、可以互相读，建议预览用和 omem 不同站点的域名。
+- **访问时拉起**：因空闲或 omem 停止而停的预览，有权限的人打开链接时用同一个 id 重新起，先给等待页。记录在 `preview_records`、钥匙在 `preview_keys`，都只在本机。
+- **挂钩**：`src/agents/preview-hooks.ts` 的 `registerPreviewRequestHook`（宿主直接回请求，给之后的转发层 Mock）、`registerPreviewHtmlHook`（往页面 `<head>` 后插片段，给之后的批注脚本），默认没有。
+- **不只交办**：`output.worktrees` 里记了工作区的运行也能开预览。交办视图的预览多了“复制给别人的链接”。
+- 测试 `test/preview-open.test.ts`；文档 `docs/v2/preview.md` 的“经 omem 地址打开”。
 
 ## 2026-12-10：界面设计协作的方案
 
