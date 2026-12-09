@@ -8,6 +8,7 @@ import { one, run } from "../src/core/db.ts";
 import { addMaterials } from "../src/items/materials.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { ingestChatContext } from "../src/sources/ingest-context.ts";
 import { profileFacts, retractProfileFactAs } from "../src/sources/profiles.ts";
 import { ingestReadRanges, upsertSource } from "../src/sources/store.ts";
@@ -21,7 +22,7 @@ describe("ingest task: the chat's profile, people, items and last findings", asy
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo", FAKE_PROMPT_LOG: prompts } }] },
     sessions: { background: { enabled: false } },
   }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const promptLog = () => existsSync(prompts) ? readFileSync(prompts, "utf8").trim().split("\n").filter(Boolean).map((s) => JSON.parse(s) as string) : [];
 

@@ -14,7 +14,7 @@ import { createApiToken, createUser, linkIdentity, personalSpaceId, updateUser }
 import { validateItemRefs } from "../src/items/evidence.ts";
 import { boot } from "../src/main.ts";
 import { upsertSource } from "../src/sources/store.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome } from "./helpers.ts";
 
 const HOUR = 3_600_000;
 const msg = (id: string, at: number, who: [string, string], t: string) => ({ message_id: id, create_time: String(at), msg_type: "text", content: JSON.stringify({ text: t }), sender: { id: who[0], name: who[1] } });
@@ -170,7 +170,7 @@ describe("where someone's history starts, when their own Feishu says", () => {
 
 describe("the web page of a chat, for a member in it", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-readers-"));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => {
     setChatMemberListerForTests(null);
     server.close();

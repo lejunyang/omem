@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { boot } from "../src/main.ts";
+import { readyHome, sqliteOnly } from "./helpers.ts";
 import { addPeer, decodeInvite, findPeer, invite, localUrls, openPeerUi, peerJson, setPeerUrl } from "../src/core/peers.ts";
 import { cleanupFetched, fetchPeer, mergeLibrary } from "../src/core/pull.ts";
 import { remember, listMemories } from "../src/memory/store.ts";
@@ -17,7 +18,7 @@ afterAll(async () => {
 
 async function node(id: string) {
   const home = mkdtempSync(join(tmpdir(), `omem-peer-${id}-`));
-  const b = await boot(home, { port: 0, quiet: true, background: false });
+  const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   b.app.config.node = { id };
   // A token makes the API refuse anyone without one, like a server listening on the LAN.
   b.app.config.token = `owner-${id}`;
@@ -81,6 +82,7 @@ describe("peers", () => {
     const snapshotDenied = await fetch(`${server.baseUrl}/api/peer/snapshot`, { headers: { authorization: `Bearer ${memberToken}` } });
     expect(snapshotDenied.status).toBe(403);
 
+    if (sqliteOnly("设备间拉取按 SQLite 文件打包、合并")) return;
     const fetched = await fetchPeer(laptop, "server");
     try {
       mergeLibrary(laptop, fetched);
@@ -165,7 +167,7 @@ describe("uploads through a middle node", () => {
 describe("api auth without a configured token", () => {
   it("trusts only this machine", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-auth-"));
-    const b = await boot(home, { port: 0, quiet: true, background: false });
+    const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     servers.push(b.server);
     const s = b.server as unknown as { inject(o: object): Promise<{ statusCode: number }> };
     expect((await s.inject({ method: "GET", url: "/api/me", remoteAddress: "127.0.0.1" })).statusCode).toBe(200);
@@ -176,7 +178,7 @@ describe("api auth without a configured token", () => {
 describe("invite addresses", () => {
   it("lists this machine's addresses when listening on all interfaces, none on loopback", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-inv-"));
-    const b = await boot(home, { port: 0, quiet: true, background: false });
+    const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     servers.push(b.server);
     b.app.config.host = "127.0.0.1";
     expect(localUrls(b.app)).toEqual([]);

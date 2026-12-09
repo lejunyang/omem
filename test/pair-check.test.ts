@@ -11,7 +11,7 @@ import { conversationMessages, createThread, type ThreadMessage } from "../src/a
 import { pairChecks } from "../src/agents/pair-checks.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { boot } from "../src/main.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome } from "./helpers.ts";
 import { createUser, addMember } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { recordLarkSent } from "../src/channels/lark-feedback.ts";
@@ -53,7 +53,7 @@ describe("check after generation through fake ACP and MCP", async () => {
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_PAIR_HOME: home } }] },
     sessions: { mergeMs: 0, liveMinutes: 5 }, pairing: { check: { enabled: true } },
   }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   const threads: string[] = [];
   afterEach(() => {
     for (const id of threads.splice(0)) stopPair(app, id);

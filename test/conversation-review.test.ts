@@ -14,6 +14,7 @@ import { createApiToken, createUser } from "../src/core/users.ts";
 import { getCase } from "../src/evals/cases.ts";
 import { recordCommand, recordTool } from "../src/evals/tape.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { markUsed, recordRecalls } from "../src/memory/recall-stats.ts";
 import { remember } from "../src/memory/store.ts";
 import { writePage } from "../src/wiki/store.ts";
@@ -28,7 +29,7 @@ describe("owner's conversation review", async () => {
     agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath,
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_PROMPT_LOG: promptLog } }] },
   }));
-  const { app, server } = await boot(home, { port: 0, background: false, quiet: true });
+  const { app, server } = await boot(readyHome(home), { port: 0, background: false, quiet: true });
   const member = createUser(app, { name: "小林", id: "member-test" });
   const authorization = `Bearer ${createApiToken(app, member.id)}`;
   afterAll(async () => { releaseAll(); await server.close(); });

@@ -9,6 +9,7 @@ import { one, run } from "../src/core/db.ts";
 import { setDecisionFetchForTests } from "../src/core/decision.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { upsertSource } from "../src/sources/store.ts";
 
 describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () => {
@@ -20,7 +21,7 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
     sessions: { background: { enabled: false } },
     ai: { providers: [{ id: "d", name: "决策", kind: "openai" }], decision: { provider: "d" } },
   }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   setKey(home, "d", "test-key");
   let asked = 0;
   let probability = 0.1;

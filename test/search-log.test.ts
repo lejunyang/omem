@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome } from "./helpers.ts";
 import { dropFailure, failWrites } from "./db-backends.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { upsertSource } from "../src/sources/store.ts";
@@ -132,7 +132,7 @@ describe("search log", () => {
   it("records and completes a real ACP/MCP turn using the fake agent", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-search-log-"));
     writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "search-log", FAKE_SEARCH_STEPS: JSON.stringify([{ name: "search", arguments: { query: "报销制度", scope: "pages" } }, { name: "read_page", arguments: { page: "guide" } }]), FAKE_SEARCH_ANSWER: "按 [[guide]] 办理。" } }] }, sessions: { mergeMs: 0 } }));
-    const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
       await writePage(app, "personal", "guide", { meta: { title: "报销制度", kind: "page" }, body: "报销制度：提交凭据。" });
       const r = await receive(app, { channel: "web", chatId: "search", text: "查报销制度", mergeMs: 0 });

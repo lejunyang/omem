@@ -10,6 +10,7 @@ import { all } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { redactBody, redactUrl } from "../src/remote/redact.ts";
 import { getRecording, readRecording } from "../src/remote/recordings.ts";
 
@@ -23,7 +24,7 @@ describe("recordings imported from the Chrome extension", async () => {
   writeFileSync(join(home, "config.json"), JSON.stringify({ auth: { enabled: true } }));
   // The organize tests verify the queued message, without starting an installed agent.
   stopWorker();
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const owner = createApiToken(app, "owner", "chrome");
   createUser(app, { id: "wang", name: "小王" });

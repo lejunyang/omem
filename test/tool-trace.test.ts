@@ -3,12 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { issueToolToken } from "../src/agents/tools.ts";
 import { createRun, runEvents } from "../src/agents/runs.ts";
 
 describe("tool calls from outside the process", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-trace-"));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const call = (token: string, name: string, body: unknown) =>
     fetch(`${app.baseUrl}/api/tools/${name}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });

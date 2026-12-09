@@ -19,6 +19,7 @@ import { run } from "../src/core/db.ts";
 import { addMember, createApiToken, createUser, updateUser } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 const future = new Date(Date.now() + 3600_000).toISOString();
 const FRONT_ANSWER = "已经核对退款记录，正在复查差异。";
@@ -35,7 +36,7 @@ describe("front desk during a live ask", async () => {
     sessions: { mergeMs: 0, liveMinutes: 5 },
     lark: { ownerOpenId: "ou_owner", appId: "cli_bot" },
   }));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(async () => { releaseAll(); await server.close(); });
 
   const release = (key: string) => writeFileSync(join(home, key + ".go"), "");

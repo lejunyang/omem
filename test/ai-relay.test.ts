@@ -13,7 +13,7 @@ import { downReason, outOfQuotaUntil } from "../src/agents/capacity.ts";
 import { codexErrorReply } from "../src/agents/acp.ts";
 import { isRetryableAgentError } from "../src/agents/runner.ts";
 import { decide, decisionOrder, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/core/decision.ts";
-import { testApp } from "./helpers.ts";
+import { testApp, readyHome } from "./helpers.ts";
 
 const servers: { close(): Promise<unknown> }[] = [];
 afterAll(async () => {
@@ -109,7 +109,7 @@ describe("the API-key relay", () => {
 
   it("passes requests on with the key, waits out short limits, stops runs on spent quota", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-relay-"));
-    const b = await boot(home, { port: 0, quiet: true, background: false });
+    const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     servers.push(b.server);
     const app = b.app;
     app.config.ai.providers = [{ id: "ark", name: "方舟", kind: "ark", baseUrl: "https://ark.example.com/api/v3", model: "ep-1", backends: ["codex", "claude"] }] as never;
@@ -170,7 +170,7 @@ describe("the API-key relay", () => {
   });
 
   async function setupLimited(limits: { rpm?: number; tpm?: number; backgroundWaitMinutes?: number }) {
-    const b = await boot(mkdtempSync(join(tmpdir(), "omem-relay-limits-")), { port: 0, quiet: true, background: false });
+    const b = await boot(readyHome(mkdtempSync(join(tmpdir(), "omem-relay-limits-"))), { port: 0, quiet: true, background: false });
     servers.push(b.server);
     const providers = configSchema.parse({
       ai: { providers: [{ id: "ark", kind: "ark", baseUrl: "https://ark.example.com/api/v3", models: ["ep-example"], backends: ["codex", "claude"], limits }] },

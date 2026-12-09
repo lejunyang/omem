@@ -9,6 +9,7 @@ import { App } from "../src/core/app.ts";
 import { backupTick, listBackups, removeBackup, runBackup, setBackup, setBackupPullerForTests } from "../src/core/peer-backup.ts";
 import { addPeer, invite } from "../src/core/peers.ts";
 import { boot } from "../src/main.ts";
+import { readyHome, sqliteOnly } from "./helpers.ts";
 import { importText } from "../src/sources/import.ts";
 
 /** The laptop keeps a copy of the server's data in a directory of its own, whenever the server can be reached. */
@@ -17,8 +18,8 @@ describe("backing up another device by itself", async () => {
   const homeB = mkdtempSync(join(tmpdir(), "omem-bk-laptop-"));
   writeFileSync(join(homeA, "config.json"), JSON.stringify({ node: { id: "server" } }));
   writeFileSync(join(homeB, "config.json"), JSON.stringify({ node: { id: "laptop" } }));
-  const a = await boot(homeA, { port: 0, quiet: true, background: false });
-  const b = await boot(homeB, { port: 0, quiet: true, background: false });
+  const a = await boot(readyHome(homeA), { port: 0, quiet: true, background: false });
+  const b = await boot(readyHome(homeB), { port: 0, quiet: true, background: false });
   stopWorker();
   afterAll(async () => {
     await b.server.close();
@@ -39,7 +40,7 @@ describe("backing up another device by itself", async () => {
     expect(listBackups(B)).toEqual([expect.objectContaining({ peer: "server", running: false, paired: true })]);
   });
 
-  it("pulls into the directory when the device answers (the real pull, in a process of its own)", async () => {
+  it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("pulls into the directory when the device answers (the real pull, in a process of its own)", async () => {
     // Left by a pull that was killed halfway, days ago, and by one that may still be running.
     const { existsSync, mkdirSync, utimesSync } = await import("node:fs");
     const stale = join(dir, ".pull-tmp", "omem-pull-stale");
