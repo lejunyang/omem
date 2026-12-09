@@ -1927,7 +1927,7 @@ async function runStageAgent(ctx: Parameters<Parameters<typeof registerHandler>[
     const result = await runDesigner(ctx.app, { design: getDesign(ctx.app, input.designId), run: ctx.run, task: String(input.task), spaces: stageSpaces, signal: ctx.signal, event: ctx.event });
     await reportStage(ctx.app, itemId, stageId, result.design
       ? { state: "done", note: "方案已交，等本人确认", evidence: [`design:${result.design.id}`] }
-      : { state: "blocked", note: "这一段的运行结束了，没有交代结果：没有提交方案", waitingOn: "owner" }, { actor: "designer", runId: ctx.run.id, userId: item.userId });
+      : { state: "blocked", note: "这一段的运行结束了，没有交代结果：没有提交方案", waitingOn: "owner" }, { actor: "tech-designer", runId: ctx.run.id, userId: item.userId });
     return result;
   }
   const { runRole } = await import("../agents/runner.ts");

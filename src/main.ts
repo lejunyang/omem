@@ -138,7 +138,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   // Built-in roles copied only to attach a skill follow the source again (builtin-roles.ts).
   const { retireRoles, simplifyRoleCopies } = await import("./agents/builtin-roles.ts");
   // A role folded into another takes its overlay along; a customized copy of its text is set aside (config.ts RETIRED_ROLES).
-  for (const r of retireRoles(app)) console.log(`[omem] 内置角色 ${r.role} 已并入 ${r.into}${r.overlay ? "：加挂的技能和工具已移过去" : ""}${r.copy ? `；你改过的说明放在 ${r.copy}，需要的话照着改 ${r.into}` : ""}`);
+  for (const r of retireRoles(app)) console.log(`[omem] 内置角色 ${r.role} ${r.renamed ? "已改名为" : "已并入"} ${r.into}${r.overlay ? "：加挂的技能和工具已移过去" : ""}${r.moved ? "；你改过的说明一起改了名" : ""}${r.copy ? `；你改过的说明放在 ${r.copy}，需要的话照着改 ${r.into}` : ""}`);
   for (const n of simplifyRoleCopies(app)) console.log(`[omem] 内置角色 ${n} 只多挂了技能或工具：改成叠加设置，以后跟着源码更新`);
   for (const s of listSpaces(app)) syncWiki(app, s.id);
   // Once: the old template's “还没查清” sections leave the pages for their open questions (wiki/migrate.ts).

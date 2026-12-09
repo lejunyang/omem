@@ -161,7 +161,7 @@ it.skipIf(!hasGit)("runs the coder through role selection and fake OpenAPI, then
   expect(JSON.stringify(runEvents(f.app, f.id))).not.toContain(sent!.ticket);
 }, 60000);
 
-it.skipIf(!hasGit).each(["designer", "business-analyst"] as const)("gives the read-only coding role %s a read-only workspace ticket", async role => {
+it.skipIf(!hasGit).each(["tech-designer", "business-analyst"] as const)("gives the read-only coding role %s a read-only workspace ticket", async role => {
   const f = await fixture(); await promote(f);
   f.app.config.agents.fallback = [];
   fakeApi(async prompt => {
@@ -180,7 +180,7 @@ it.skipIf(!hasGit).each(["designer", "business-analyst"] as const)("gives the re
   expect(getRun(f.app, f.id).output.gitExchange).toMatchObject({ status: "closed", deferred: false });
 }, 60000);
 
-it.skipIf(!hasGit).each(["req-splitter", "designer"] as const)("runs %s without a workspace or Git ticket", async role => {
+it.skipIf(!hasGit).each(["req-splitter", "tech-designer"] as const)("runs %s without a workspace or Git ticket", async role => {
   const f = await fixture(); await promote(f);
   f.app.config.agents.fallback = [];
   run(f.app.db, "update runs set kind=?,output='{}' where id=?", role === "req-splitter" ? "req-split" : "design", f.id);
@@ -204,7 +204,7 @@ it.skipIf(!hasGit)("does not select the cloud workspace backend for an unbound l
   f.app.config.agents.fallback = [];
   run(f.app.db, "update runs set kind='design',output='{}' where id=?", f.id);
   const created = fakeApi(async () => { throw new Error("不应启动云端轮次"); });
-  await expect(runRole(f.app, { role: "designer", profileId: profile.id, fixedAI: true, spaceId: "repo", runId: f.id,
+  await expect(runRole(f.app, { role: "tech-designer", profileId: profile.id, fixedAI: true, spaceId: "repo", runId: f.id,
     cwd: f.workspace, task: "只读调查", signal: new AbortController().signal })).rejects.toThrow("没有可交付这次任务的后端");
   expect(created()).toBe(0);
   expect(getRun(f.app, f.id).output.gitExchange).toBeUndefined();
@@ -213,7 +213,7 @@ it.skipIf(!hasGit)("does not select the cloud workspace backend for an unbound l
 it.skipIf(!hasGit)("gives an explicitly writable coding role a write ticket", async () => {
   const f = await fixture(); await promote(f);
   f.app.config.agents.fallback = [];
-  updateRoleMeta(f.app, "designer", meta => ({ ...meta, writes: true }), "user");
+  updateRoleMeta(f.app, "tech-designer", meta => ({ ...meta, writes: true }), "user");
   let accepted = "";
   fakeApi(async prompt => {
     expect(prompt).toContain("只推交办分支");
@@ -221,7 +221,7 @@ it.skipIf(!hasGit)("gives an explicitly writable coding role a write ticket", as
     accepted = commit(sent.clone, "允许写入的角色改动");
     await sent.command(["push", "origin", "HEAD:feat/task"]);
   });
-  await runRole(f.app, { role: "designer", profileId: profile.id, fixedAI: true, spaceId: "repo", runId: f.id,
+  await runRole(f.app, { role: "tech-designer", profileId: profile.id, fixedAI: true, spaceId: "repo", runId: f.id,
     cwd: f.workspace, task: "实现功能", signal: new AbortController().signal });
   expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(accepted);
 }, 60000);

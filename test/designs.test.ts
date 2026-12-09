@@ -161,7 +161,7 @@ describe("design tools", () => {
     expect(refused.text).toContain("没有绑定方案");
     const d = createDesign(app, { spaceId: "shop", title: "退款改造", origin: "own" });
     const bound = createRun(app, { kind: "code", spaceId: "shop", title: "写方案", input: { designId: d.id } });
-    const ok = await callTool(base({ runId: bound.id, role: "designer" }), "submit_design", { ...ownChange(), note: "第一版" });
+    const ok = await callTool(base({ runId: bound.id, role: "tech-designer" }), "submit_design", { ...ownChange(), note: "第一版" });
     expect(ok.isError, ok.text).toBe(false);
     expect(ok.text).toContain("1 个决定，1 个要你定");
     expect(getDesign(app, d.id)).toMatchObject({ status: "review", revision: 1, runId: bound.id });

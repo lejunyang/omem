@@ -44,7 +44,7 @@
 方案是一组决定（新增 / 修改 / 删除 / 重构，各有各的栏目），挂在事项上或放在一个空间里，有三种来历：自己的方案（交办编码前写，本人确认）、别人的方案（别人的技术方案文档，提取后评估）、变更说明（编码后补的）。决定和整份方案上可以挂意见：问题、风险、改进、要问作者的，各有 open / resolved / dropped 状态。设计见 docs/v2/coding-plan.md。
 
 - `read_design(design_id | run_id | item_id, revision?, brief?)`：读方案的 Markdown：事实、整体行为表、不一致的地方、整体意见，逐个决定的栏目（约定片段和行为表）、不选的做法、要本人定的问题、意见和状态。`run_id` 取那次交办、分支评审或评估运行对应的，`item_id` 取事项上最新的一份，`brief` 每栏只要一句。
-- `assess_design(title, sources, repo_spaces?, item_id?, space?, author?, note?, design_id?, execution?)`：跟进别人的技术方案。`sources` 是材料（`src:<id>`、材料 id 或已收进来的链接；飞书文档、网页先 `import_url`），逐个校验存在且可读；`repo_spaces` 是方案要改的仓库，用来核对事实；本人关心的点写 `note`。`designer` 在后台提取作者的决定、回到代码核对、写意见，交成别人的方案（“已评估”），完成后通知本人，发起的会话里也会收到结果。文档更新后对同一份方案再调用并传 `design_id`：版本号加一，上一版每条意见都会给出现在的状态。不替作者改方案，也不自动把意见发给作者。
+- `assess_design(title, sources, repo_spaces?, item_id?, space?, author?, note?, design_id?, execution?)`：跟进别人的技术方案。`sources` 是材料（`src:<id>`、材料 id 或已收进来的链接；飞书文档、网页先 `import_url`），逐个校验存在且可读；`repo_spaces` 是方案要改的仓库，用来核对事实；本人关心的点写 `note`。`tech-designer` 在后台提取作者的决定、回到代码核对、写意见，交成别人的方案（“已评估”），完成后通知本人，发起的会话里也会收到结果。文档更新后对同一份方案再调用并传 `design_id`：版本号加一，上一版每条意见都会给出现在的状态。不替作者改方案，也不自动把意见发给作者。
 - `settle_design(design_id, action, …)`：自己的方案等确认时，`approve` 通过、`comment` 提意见（`text`，写方案的会话按它改一版）、`rethink` 换个思路；转达本人原话传 `owner_words: true`（这一轮本人说了才行）。设置 `agents.design.confirm` 为 `assistant` 时，没有要本人定的问题的方案助手可以自己确认。`answer`（`decision` + `text`）转达本人对某个决定的问题的回答，`approve` / `comment` 也可以带 `answers: { D2: "…" }` 一起回答；还有没回答的问题时不能通过。`concern`（`concern` + `state` + `note`）标一条意见的状态，别人的方案也可以。
 - `submit_design`：写方案、评估、交变更说明的运行交结果，写进这次运行绑定的方案（没有绑定时报错），版本号加一。按来历检查：自己的方案每个栏目都要有一句 `brief`，约定给签名和字段（一个决定不超过 30 行）、行为给表；别人的方案没写的栏目留空，文档没写但实现必须定的决定标 `stated: false`；变更说明只要标题、种类和行为上的变化。决定 id（D1…）和意见 id（C1…）由宿主编号，各版本保持不变：沿用上一版的写它的 id，新的不写。
 - 设置 `agents.design.mode`（`auto` / `always` / `never`）决定交办前要不要先写方案，`agents.design.confirm`（`owner` / `assistant`）决定谁确认。
@@ -52,7 +52,7 @@
 ### 交办里的方案
 
 - 要不要写：`delegate_code` 的 `design`（`always` 本人说先出方案 / `never` 本人说直接改；不传为 `auto`）→ 任一涉及的仓库空间设置 `design: "always"` → `agents.design.mode` → `auto` 时看编码前检查 `submit_brief` 的 `design: { needed, why }`（要改现有分工或接口、有两种以上影响别处的做法、任务要求重构收敛统一，任一条就要；没答就不写）。`design_id` 以一份已有的方案为基线（本人确认过的自己的方案，或评估完的别人的方案），这次不再写方案。
-- 流程：编码前检查之后，`designer` 在工作区里只读地写方案（`submit_design`），交了以后这一轮以 `awaiting-design` 结束，不占并发；本人收到确认卡片（每个决定一行、链接到方案页，有要定的问题时卡片上直接选），通过 / 提意见（同一个写方案的会话改一版）/ 换个思路（新会话重写）。卡片、网页和 `settle_design` 任一处确认都只处理一次，交办接着编码。`agents.design.confirm = assistant` 且没有要本人定的问题时不问本人，叫醒发起交办的助手用 `settle_design` 确认。写方案的角色没交方案时直接编码，不卡住交办。
+- 流程：编码前检查之后，`tech-designer` 在工作区里只读地写方案（`submit_design`），交了以后这一轮以 `awaiting-design` 结束，不占并发；本人收到确认卡片（每个决定一行、链接到方案页，有要定的问题时卡片上直接选），通过 / 提意见（同一个写方案的会话改一版）/ 换个思路（新会话重写）。卡片、网页和 `settle_design` 任一处确认都只处理一次，交办接着编码。`agents.design.confirm = assistant` 且没有要本人定的问题时不问本人，叫醒发起交办的助手用 `settle_design` 确认。写方案的角色没交方案时直接编码，不卡住交办。
 - 等确认时：`continue_code_run` 带 `when: now` 的话记下，开始编码时交给编码 Agent（对方案的意见用 `settle_design` comment）；不带 `when` 的 `continue_code_run` 表示不等方案直接编码，方案留着只作参考，不再是基线。
 - 编码时：编码 Agent 的任务里带方案全文。`plan_tasks` 每项可填 `decision`（方案里的决定 id，填错会被拒绝）；`finish_task` 可填 `deviation`（实际做法和方案哪里不一样）、`simpler`（做完看出的更简单做法），写进那一项所属决定的“偏差 / 更简单的做法”，同一决定几项时各占一段。做不下去要换做法时 `report_task` 说明，不要悄悄偏离。
 - 没走方案的交办：宿主在第一轮建一份空的变更说明，编码 Agent 结束前用 `submit_design` 交（通常一两个决定，`tasks` 写对应的修改项）；没交不算失败。照方案做的交办不交变更说明。

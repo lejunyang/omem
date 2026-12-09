@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { App } from "../core/app.ts";
 import { keyHint } from "../core/ai-keys.ts";
 import { HttpError } from "../core/util.ts";
+import { featuresOf } from "./features.ts";
 import { loginProvider, type LoginProvider } from "./providers.ts";
 
 /**
@@ -49,12 +50,16 @@ export function setAppConfig(app: App, provider: string, patch: Record<string, s
 /** For the settings page: each field with its value, secrets only as a hint. */
 export function appView(app: App, p: LoginProvider) {
   const values = appConfig(app, p.id);
+  // A platform refuses the whole authorization when it asks for a scope its app has not been given
+  // (Figma: "invalid scope for this app"), so the owner sees which ones the features will ask for.
+  const asked = [...new Set(featuresOf(p.id).flatMap((f) => f.scopes))];
+  const note = asked.length ? `各项功能会申请这些，要先在平台的应用后台开通：${asked.join("、")}` : "";
   return (p.appFields ?? []).map((f) => ({
     key: f.key,
     label: f.label,
     secret: !!f.secret,
     optional: !!f.optional,
-    help: f.hint ?? "",
+    help: f.key === "scopes" && note ? [f.hint, note].filter(Boolean).join("。") : (f.hint ?? ""),
     value: f.secret ? "" : (values[f.key] ?? ""),
     masked: f.secret ? keyHint(values[f.key] ?? "") : "",
     set: !!values[f.key],
