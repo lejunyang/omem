@@ -5246,6 +5246,14 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ds-15 | 上线后第一次巡检 | 每份已有的工作文件一条 `file` 线索，同时排出 3 个“核查工作文件”运行；之后新写的工作文件不再排 | `test/distill.test.ts` |
 | ds-16 | 核查一份计划：提名改它自己，再提名补一份口径条目；其余交 nothing；另两个运行失败 | 两条提名都带这份的线索；失败运行的线索回到队列，`tries` 不变、`failures` 加一，失败 5 次标“核查运行失败了 5 次” | `test/distill.test.ts` |
 
+## 主进程堆采样（2026-12-09）
+
+- `config.json` 里设 `"diag": { "heapSampling": true }` 后重启：输出日志有“开始堆采样（diag.heapSampling）”，`ss -ltnp` 看不到新的调试端口，服务不卡。
+- 两小时后 `~/.omem/cache/heap-sampling/routine/` 有一份 `.heapprofile` 和同名 `.txt`；`.txt` 列出按文件和分配位置汇总的存活内存，`.heapprofile` 能在 Chrome DevTools → Memory 打开。
+- 主进程堆涨过 2 GB：`abnormal/` 多一份，错误日志写“堆用到 … MB”；之后每再涨 512 MB 多一份，接近上限时再一份；这些文件不会被后来的采样删掉，重启后的新进程另起文件名（带进程号）。
+- 把开关改回 `false`：一分钟内日志写“停止堆采样”，不再写新文件。
+- 回归：`test/heap-sampling.test.ts`。
+
 ## 主线程卡顿与服务状态（2026-12-03）
 
 | 编号 | 做什么 | 应当看到 | 怎么验 |

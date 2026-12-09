@@ -260,6 +260,8 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   });
   if (opts.background !== false) {
     startMemoryWatch();
+    // diag.heapSampling: where the V8 heap goes, while the owner has it on (core/heap-sampling.ts).
+    void import("./core/heap-sampling.ts").then((m) => m.startHeapSampling(app));
     startLoopMonitor();
     // The service's own health by the hour, and a word to the owner when it gets clearly worse (core/health.ts).
     void import("./core/health.ts").then((m) => m.startHealth(app)).catch((e) => console.warn("[omem] 启动服务状态记录失败：", (e as Error).message));
