@@ -135,7 +135,7 @@ function open(url: string | null): void {
       <UiSkeleton kind="row" :count="3" label="正在走查" />
     </section>
 
-    <template v-else-if="result && summary">
+    <template v-else-if="result && summary && current?.phase !== 'error'">
       <section class="walk-summary" :class="{ 'is-clean': summary.clean }" data-testid="walk-summary">
         <div class="walk-counts">
           <span v-if="summary.error" class="walk-count is-error"><b>{{ summary.error }}</b> 个错误</span>

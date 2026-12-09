@@ -20,6 +20,7 @@ import { mockSetsBrowserCommands } from "./mock-sets-browser-commands.ts";
 import { mockHistoryBrowserCommands } from "./mock-history-browser-commands.ts";
 import { runDiagnosticBufferScenario } from "./diagnostic-browser-command";
 import { hereBrowserCommands } from "./here-browser-commands";
+import { walkBrowserCommands } from "./walk-browser-commands";
 import { watchBrowserCommands } from "./watch-browser-commands.ts";
 import { watchUiBrowserCommands } from "./watch-ui-browser-commands.ts";
 import { watchResultBrowserCommands } from "./watch-result-browser-commands.ts";
@@ -185,6 +186,7 @@ export const browserCommands = {
   ...diagnosticPanelCommands,
   ...adminBrowserCommands,
   ...hereBrowserCommands,
+  ...walkBrowserCommands,
   ...watchBrowserCommands,
   ...watchUiBrowserCommands,
   ...watchResultBrowserCommands,
