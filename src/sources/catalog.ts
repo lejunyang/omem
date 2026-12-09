@@ -56,6 +56,8 @@ export type CatalogRow = {
   chat_id: string | null;
   chat_kind: string | null;
   month: string | null;
+  /** A chat put aside whole over several months (channels/lark-chat-roll.ts): its first month. */
+  from_month?: string | null;
   wiki_node: string | null;
   wiki_space: string | null;
   parent_url: string | null;
@@ -236,12 +238,12 @@ export function catalog(app: App, spaceId: string): Catalog {
 
 export const ROW_SQL = `select id, kind, uri, title, updated_at, captured_at, attention, attention_by, node_level, node_level_by, hash,
   json_extract(meta, '$.chatId') chat_id, coalesce(nullif(json_extract(meta, '$.chatKind'), ''), json_extract(meta, '$.chatMode')) chat_kind,
-  json_extract(meta, '$.month') month, json_extract(meta, '$.wikiNodeToken') wiki_node, json_extract(meta, '$.wikiSpaceId') wiki_space,
+  json_extract(meta, '$.month') month, json_extract(meta, '$.fromMonth') from_month, json_extract(meta, '$.wikiNodeToken') wiki_node, json_extract(meta, '$.wikiSpaceId') wiki_space,
   json_extract(meta, '$.parentUrl') parent_url, json_extract(meta, '$.token') token, json_extract(meta, '$.url') url,
   coalesce(json_extract(meta, '$.start'), json_extract(meta, '$.date')) date
   from sources`;
 
-const ROW_KEYS = ["id", "kind", "uri", "title", "updated_at", "captured_at", "attention", "attention_by", "node_level", "node_level_by", "hash", "chat_id", "chat_kind", "month", "wiki_node", "wiki_space", "parent_url", "token", "url", "date"] as const;
+const ROW_KEYS = ["id", "kind", "uri", "title", "updated_at", "captured_at", "attention", "attention_by", "node_level", "node_level_by", "hash", "chat_id", "chat_kind", "month", "from_month", "wiki_node", "wiki_space", "parent_url", "token", "url", "date"] as const;
 const toRow = (r: Record<string, unknown>) => Object.fromEntries(ROW_KEYS.map((k) => [k, r[k]])) as CatalogRow;
 
 // ---- placing one source -------------------------------------------------------------------------
@@ -339,7 +341,10 @@ function placeRow(r: CatalogRow, ctx: Ctx): Placement {
     const chatId = r.kind === "chat" ? r.chat_id : r.uri.slice(5, r.uri.indexOf("/"));
     if (!chatId) return { parts: [{ key: "chat:other", title: CHAT_TYPES.other, kind: "chat-type", sort: "49" }], leaf };
     if (r.kind === "image") return { parts: [...chatChain(ctx, chatId), { key: `chat:${chatId}:images`, title: "图片", kind: "images", sort: "￿" }], leaf: { ...leaf, sort: desc(r.captured_at) } };
-    return { parts: chatChain(ctx, chatId), leaf: { ...leaf, title: r.month ? r.month : "最近", sort: r.month ? `1${desc(r.month)}` : "0" } };
+    // A month put aside a second time (`…@2026-11~2`) or a chat put aside whole over months says so.
+    const part = /~(\d+)$/.exec(r.uri)?.[1];
+    const label = r.month ? `${r.from_month ? `${r.from_month} 至 ` : ""}${r.month}${part ? `（${part}）` : ""}` : "最近";
+    return { parts: chatChain(ctx, chatId), leaf: { ...leaf, title: label, sort: r.month ? `1${desc(r.month)}${part ? desc(part.padStart(4, "0")) : "\uffff"}` : "0" } };
   }
   if (branch === "wiki" || branch === "drive") {
     const docUrl = DOC_URL.exec(r.url ?? r.uri)!;
@@ -541,7 +546,7 @@ function patchCatalog(cat: Catalog, id: string, row: CatalogRow | null): Patched
 
 /** Whether a source changed nothing `buildCatalog` reads of it (its level and text aside). */
 function sameInputs(a: CatalogRow, b: CatalogRow) {
-  for (const k of ["kind", "uri", "title", "captured_at", "chat_id", "chat_kind", "month", "wiki_node", "wiki_space", "parent_url", "token", "url", "date"] as const)
+  for (const k of ["kind", "uri", "title", "captured_at", "chat_id", "chat_kind", "month", "from_month", "wiki_node", "wiki_space", "parent_url", "token", "url", "date"] as const)
     if (a[k] !== b[k]) return false;
   // The time of the last change orders loose notes and names a chat; elsewhere it is not read.
   return a.updated_at === b.updated_at || !((b.kind === "chat" && b.chat_id) || (branchOf(b) === "other" && b.kind !== "doc"));

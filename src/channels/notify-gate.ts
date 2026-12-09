@@ -5,6 +5,7 @@ import { markQuiet, markReadIds, QUIET_HANDLED, type Notification } from "../cor
 import { readMessageIds } from "./lark-read.ts";
 import { larkCli } from "./lark-cli.ts";
 import { ownerReactionsSeen } from "./lark-feedback.ts";
+import { chatOfUri } from "./chat-uri.ts";
 
 /**
  * Decide whether a notification should actually ping the owner.
@@ -46,7 +47,7 @@ function refChatLines(app: App, ref: string): ChatLine[] {
   if (!m) return [];
   const row = one<{ kind: string; uri: string; text: string }>(app.db, "select kind, uri, text from sources where id=? and deleted_at is null", m[1]);
   if (!row || row.kind !== "chat" || !row.uri.startsWith("lark:oc_")) return [];
-  const chatId = row.uri.slice("lark:".length);
+  const chatId = chatOfUri(row.uri)!;
   const lines = row.text.split("\n");
   const from = m[2] ? Math.max(1, Number(m[2])) : 1;
   const to = m[3] ? Number(m[3]) : Math.min(lines.length, from + 2);
@@ -119,7 +120,7 @@ function chatOfRef(app: App, ref: string): string | null {
   const m = /^src:([A-Za-z0-9_-]+)/.exec(ref);
   if (!m) return null;
   const row = one<{ kind: string; uri: string }>(app.db, "select kind, uri from sources where id=? and deleted_at is null", m[1]);
-  return row && row.kind === "chat" && row.uri.startsWith("lark:oc_") ? row.uri.slice("lark:".length) : null;
+  return row && row.kind === "chat" ? chatOfUri(row.uri) : null;
 }
 
 let cliOwner: { at: number; id: string | undefined } | null = null;
@@ -197,15 +198,21 @@ export function ownerFollowUp(app: App, refs: string[], limit = 6, userId: strin
     const after = Math.max(...triggers.filter((x) => x.chatId === t.chatId).map((x) => x.atMs));
     // Several people may capture the same chat, each copy marking its own capturer “（本人）”: read this
     // person's own copy, else the cited one.
-    const row = one<{ id: string; text: string }>(app.db, "select id, text from sources where space_id = ? and uri = ? and deleted_at is null", personalSpaceId(userId), `lark:${t.chatId}`)
-      ?? one<{ id: string; text: string }>(app.db, "select id, text from sources where id = ? and deleted_at is null", t.sourceId);
-    if (!row) continue;
-    row.text.split("\n").forEach((line, i) => {
-      const p = parseChatLine(row.id, t.chatId, line);
-      if (!p || !p.self || p.atMs <= after) return;
-      if (t.topicId && p.topicId && p.topicId !== t.topicId) return;
-      out.lines.push({ atMs: p.atMs, text: line.trim().slice(0, 300), ref: `src:${row.id}#L${i + 1}` });
-    });
+    let rows = chatSince(app, t.chatId, after, personalSpaceId(userId));
+    if (!rows.length) {
+      const cited = one<{ id: string; text: string; space_id: string }>(app.db, "select id, text, space_id from sources where id = ? and deleted_at is null", t.sourceId);
+      if (!cited) continue;
+      // The cited one, and the chat's live source in its space when the cited one was put aside since.
+      const live = chatSince(app, t.chatId, after, cited.space_id).filter((r) => r.id !== cited.id);
+      rows = [cited, ...live.slice(-1)];
+    }
+    for (const row of rows)
+      row.text.split("\n").forEach((line, i) => {
+        const p = parseChatLine(row.id, t.chatId, line);
+        if (!p || !p.self || p.atMs <= after) return;
+        if (t.topicId && p.topicId && p.topicId !== t.topicId) return;
+        out.lines.push({ atMs: p.atMs, text: line.trim().slice(0, 300), ref: `src:${row.id}#L${i + 1}` });
+      });
   }
   out.lines.sort((a, b) => a.atMs - b.atMs);
   out.latestMs = out.lines.at(-1)?.atMs ?? 0;
@@ -214,17 +221,40 @@ export function ownerFollowUp(app: App, refs: string[], limit = 6, userId: strin
 }
 
 /**
+ * The chat's captured text from `sinceMs` on, oldest source first: its live source (`lark:<chatId>`),
+ * and also the one put aside before it (channels/lark-chat-roll.ts) when the live one begins after
+ * `sinceMs`. A busy chat starts a new live source each month, so a reply on the 31st is in the old one.
+ */
+function chatSince(app: App, chatId: string, sinceMs: number, spaceId?: string): { id: string; text: string }[] {
+  const space = spaceId ?? null;
+  const live = one<{ id: string; text: string }>(app.db, "select id, text from sources where (? is null or space_id = ?) and uri = ? and deleted_at is null", space, space, `lark:${chatId}`);
+  if (!live) return [];
+  let first: number | null = null;
+  for (const line of live.text.split("\n", 50)) {
+    const p = parseChatLine("", chatId, line);
+    if (p) { first = p.atMs; break; }
+  }
+  if (first !== null && first <= sinceMs) return [live];
+  const prefix = `lark:${chatId}@`;
+  // The latest month first, and of one month the part put aside last (`…@2026-11~2` after `…@2026-11`).
+  const before = one<{ id: string; text: string }>(app.db,
+    "select id, text from sources where (? is null or space_id = ?) and uri >= ? and uri < ? and deleted_at is null and kind = 'chat' order by uri desc limit 1",
+    space, space, prefix, `${prefix}\uffff`);
+  return before ? [before, live] : [live];
+}
+
+/**
  * A later owner line in the same chat — and same topic when the trigger is in
  * one — means the owner is actively handling it. Uses already-captured lines.
  */
 function ownerRepliedAfter(app: App, chatId: string, topicId: string | null, afterMs: number, triggerId: string | null = null): boolean {
-  const row = one<{ text: string }>(app.db, "select text from sources where uri = ? and deleted_at is null", `lark:${chatId}`);
-  if (!row) return false;
   // Captured lines carry the minute only: a reply in the same minute as the message (“在的”) counts when
   // it comes after the message's own line in the record, which is in order.
   const minute = Math.floor(afterMs / 60_000) * 60_000;
+  const rows = chatSince(app, chatId, minute);
+  if (!rows.length) return false;
   let reached = false;
-  for (const line of row.text.split("\n")) {
+  for (const line of rows.flatMap((r) => r.text.split("\n"))) {
     const p = parseChatLine("", chatId, line);
     if (!p || p.atMs < minute) continue;
     // Only require topic equality when BOTH sides carry one; many captured group
@@ -241,10 +271,10 @@ function ownerRepliedAfter(app: App, chatId: string, topicId: string | null, aft
 
 /** Owner spoke in the chat within `windowMs` before now (fallback when no trigger time). */
 function ownerRepliedRecently(app: App, chatId: string, windowMs: number): boolean {
-  const row = one<{ text: string }>(app.db, "select text from sources where uri = ? and deleted_at is null", `lark:${chatId}`);
-  if (!row) return false;
   const cutoff = Date.now() - windowMs;
-  for (const line of row.text.split("\n")) {
+  const rows = chatSince(app, chatId, cutoff);
+  if (!rows.length) return false;
+  for (const line of rows.flatMap((r) => r.text.split("\n"))) {
     const p = parseChatLine("", chatId, line);
     if (p && p.self && p.atMs >= cutoff) return true;
   }

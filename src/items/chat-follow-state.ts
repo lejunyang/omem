@@ -7,7 +7,7 @@ import { itemContext } from "../channels/listen.ts";
 import { rootOf } from "./tree.ts";
 
 export function larkChatOfUri(uri: string) {
-  return /^lark:(oc_[\w-]+)(?:@\d{4}-\d{2})?$/.exec(uri)?.[1];
+  return /^lark:(oc_[\w-]+)(?:@\d{4}-\d{2}(?:~\d+)?)?$/.exec(uri)?.[1];
 }
 
 type SourceCopy = { id: string; space_id: string; captured_at: string };

@@ -103,7 +103,8 @@ export type UpsertResult = { id: string; status: "created" | "updated" | "unchan
  * its address. Null for what has no such identity (notes, uploads, code).
  */
 export function originKeyOf(input: { kind: string; uri: string; meta?: Record<string, unknown> }): string | null {
-  const chat = /^lark:(oc_[\w-]+(?:@\d{4}-\d{2})?)$/.exec(input.uri);
+  // A month put aside: `@2026-11`, or `@2026-11~2` when that month already had one (lark-chat-roll.ts).
+  const chat = /^lark:(oc_[\w-]+(?:@\d{4}-\d{2}(?:~\d+)?)?)$/.exec(input.uri);
   if (chat) return `lark:chat:${chat[1]}`;
   if (/^lark:(meeting|minutes):/.test(input.uri)) return input.uri;
   if (input.uri.startsWith("lark:calendar:")) return `lark:event:${input.uri.slice(14)}`;

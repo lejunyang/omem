@@ -1,6 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { json, now, truncate } from "../core/util.ts";
+import { chatOfUri } from "../channels/chat-uri.ts";
 
 /**
  * What a run is working on (docs/v2/awareness.md), kept as keys in `run_scope`: the Feishu chat and
@@ -80,7 +81,7 @@ export function deriveScope(app: App, r: RunRow): ScopeKey[] {
   // New material from chats (the ingest role writes items and notifies from them).
   const sources = (inp.sourceIds as string[] | undefined) ?? [];
   if (sources.length && sources.length <= 20) {
-    for (const s of all<{ uri: string }>(app.db, `select uri from sources where id in (${sources.map(() => "?").join(",")}) and kind = 'chat' and uri like 'lark:oc_%'`, ...sources)) add("chat", s.uri.slice(5));
+    for (const s of all<{ uri: string }>(app.db, `select uri from sources where id in (${sources.map(() => "?").join(",")}) and kind = 'chat' and uri like 'lark:oc_%'`, ...sources)) add("chat", chatOfUri(s.uri)!);
   }
   return out;
 }

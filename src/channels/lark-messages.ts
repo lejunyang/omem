@@ -10,6 +10,7 @@ import { resourceKeys } from "./lark-resource-keys.ts";
 import { queueResourceParsing } from "./lark-resource-parse.ts";
 import { appendedStart, findSourceByUri, sourceText, upsertSource, type UpsertResult } from "../sources/store.ts";
 import { larkActing, larkCli } from "./lark-cli.ts";
+import { rollChatSource, rollDue } from "./lark-chat-roll.ts";
 import { noteDocLinks } from "../sources/doc-links.ts";
 import { cliIdsIn, learnCliPeople, peopleByCliIds } from "./lark-people.ts";
 
@@ -585,6 +586,7 @@ export function fillResourcesStatus() {
 type PersistInput = { chatId: string; spaceId: string; name: string; messages: LarkMessage[]; owner?: string; resources?: Map<string, Record<string, ResourceRef>>; archive?: string; userId?: string };
 /** What is read of a chat source to place messages in it: never its text, which a busy chat has megabytes of. */
 type ChatSourceRow = { id: string; space_id: string; uri: string; title: string; meta: string };
+const monthOfTime = (t: string) => { const ms = timeMs(t); return Number.isFinite(ms) ? monthOf(ms) : ""; };
 
 /** Where each line of a chat text starts (an empty text has no lines). */
 function lineStarts(text: string): number[] {
@@ -614,7 +616,21 @@ function lineOfMessage(text: string, starts: number[], id: string, from = 0): nu
 /** Both identities use the same chat/message location. Replayed messages update that line. */
 /** `userId`: whose capture it is (the owner's by default). */
 export function persistChatMessages(app: App, input: PersistInput) {
-  return persistInto(app, input, new Map(input.messages.map(m => [m.message_id, m])));
+  const inBatch = new Map(input.messages.map(m => [m.message_id, m]));
+  if (input.archive) return persistInto(app, input, inBatch);
+  // A busy chat's live source is put aside when a new month starts (lark-chat-roll.ts): the messages
+  // up to its month still go to it, the later ones to the new live source.
+  const live = liveChatSource(app, input);
+  const until = live ? rollDue(app, { id: live.id, uri: live.uri, meta: json(live.meta, {}) }, input.messages) : null;
+  if (!live || !until) return persistInto(app, input, inBatch);
+  const before = input.messages.filter((m) => monthOfTime(m.create_time) <= until);
+  const after = input.messages.filter((m) => monthOfTime(m.create_time) > until);
+  const first = before.length ? persistInto(app, { ...input, messages: before }, inBatch) : undefined;
+  rollChatSource(app, live.id);
+  const last = persistInto(app, { ...input, messages: after }, inBatch);
+  // `id` stays the chat's live source; `written` also has the one put aside when its last lines came in this batch (to be read by 整理).
+  return { ...last, written: [...(first?.written ?? []), ...last.written],
+    status: first?.status === "created" || last.status === "created" ? "created" as const : first?.status === "updated" || last.status === "updated" ? "updated" as const : "unchanged" as const };
 }
 
 /** The chat's live source this capture writes to: the owner's goes on in the chat's existing copy wherever it is. */
@@ -646,6 +662,7 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
   const validSources = new Map<string, ChatSourceRow | undefined>();
   let sourceId: string | undefined;
   let status: UpsertResult["status"] = "unchanged";
+  const written: string[] = [];
   // Lines written as text only (before rows were kept) are of messages older than every row; a newer
   // message without a row is new, or its line was written just before a failed row write (the tail).
   let newestRow: number | null | undefined;
@@ -701,16 +718,24 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     const added = target.writes.filter(w => w.line > target.had).map(w => w.line);
     if (added.length) meta.appendedFrom = appendedStart(app, source ? { id: source.id, meta } : null, Math.min(...added));
     const uri = source?.uri ?? `lark:${input.chatId}${input.archive ? `@${input.archive}` : ""}`;
+    // The newest month of a live source, for putting it aside when the next one begins (lark-chat-roll.ts).
+    if (!uri.includes("@") && added.length) {
+      const months = target.writes.filter(w => w.line > target.had).map(w => monthOfTime(w.message.create_time)).filter(Boolean);
+      const newest = [...months, typeof meta.lastMonth === "string" ? meta.lastMonth : ""].sort().at(-1);
+      if (newest) meta.lastMonth = newest;
+    }
     const head = target.changed ? target.lines!.join("\n") : target.text;
     const text = !target.appended.length ? head : head ? `${head}\n${target.appended.join("\n")}` : target.appended.join("\n");
     const r = upsertSource(app, { archive: true, spaceId: source?.space_id ?? spaceId, uri, title: source?.title ?? (input.archive ? `${input.name}（${input.archive} 历史）` : input.name), kind: "chat", text, previousText: source ? target.text : undefined, meta });
     sourceId = r.id;
     if (r.status !== "unchanged") status = status === "created" ? status : r.status;
+    if (added.length && r.status !== "unchanged" && !written.includes(r.id)) written.push(r.id);
     // The source is written first: on failure the next call recovers each message id from its text.
     for (const w of target.writes) {
-      storeMessages(app, input.chatId, [w.message], { owner: input.owner, sourceId, firstLine: w.line, archive: source?.uri.includes("@") ? source.uri.split("@").pop() : source ? undefined : input.archive, resources: new Map([[w.message.message_id, w.resources]]) });
+      // `archive` marks what a history backfill fetched; a live source put aside (`meta.rolledAt`) was captured live.
+      storeMessages(app, input.chatId, [w.message], { owner: input.owner, sourceId, firstLine: w.line, archive: source?.uri.includes("@") ? (meta.rolledAt ? undefined : source.uri.split("@").pop()) : source ? undefined : input.archive, resources: new Map([[w.message.message_id, w.resources]]) });
       queueResourceParsing(app, source?.space_id ?? spaceId, w.message.message_id);
     }
   }
-  return { id: sourceId, spaceId, status };
+  return { id: sourceId, spaceId, status, written };
 }

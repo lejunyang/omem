@@ -394,6 +394,8 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
     // Only what the policy says is worth understanding goes to the ingest role; the rest stays searchable.
     if (ingest) {
       if (r.id) ids.add(r.id);
+      // A chat put aside at a new month (lark-chat-roll.ts) got its last lines in this batch too.
+      for (const id of r.written) ids.add(id);
       for (const refs of resources.values()) for (const ref of Object.values(refs)) if (ref.sourceId) ids.add(ref.sourceId);
       for (const id of linked) ids.add(id);
       touched.set(spaceId, ids);

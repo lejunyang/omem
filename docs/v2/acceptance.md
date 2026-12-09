@@ -5275,6 +5275,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-17 | 在一个上万行的群聊材料上追加一条消息；再编辑一条中间的旧消息 | 追加后 `chunks` 里除最后一两块外 id 和向量都不变，编辑只重写涉及的窗口；切块结果和对整段文本重新切块完全一致；采集时不再整段读出这个群聊材料 | `test/chat-index.test.ts` |
 | hl-18 | 常驻服务跑着时看 `/api/health` 的 `wal`，写一大批数据；结束后台检查点线程；连续结束到上限；PostgreSQL 模式下再看 | `checkpointer.lastOkAt` 在最近几秒内，`walMb` 保持几 MB，写入后 `last.checkpointed` 大于 0；结束后日志有重启提示、`restarts` 加 1；到上限后提示“不再重启”，`fallback` 为 true，WAL 仍不超过约 40 MB；超过 200 ms 的写入在“事件循环卡了”那行带 `WAL x MB`；PostgreSQL 下 `wal` 为 null、不起线程 | `test/wal-checkpoint.test.ts`、`test/health.test.ts` |
 | hl-19 | 本人 `POST /api/cite-anchors/backfill` 启动补建 | 请求马上回 `running`，补建随后分片进行 | `test/cite-backfill.test.ts` |
+| hl-20 | 一个 2000 行以上的群在月初来了第一条新消息；之后引用旧月份某几行，再在本月回复上个月末的一条消息，等“有人找你”判断；挂着这个群的事项看新消息 | 旧材料地址变成 `lark:<群>@<上月>`，原来的 `src:` 引用打开还是同几行；新材料只有本月消息并继承关注级别和可见性；本月的回复算作已处理；事项的材料里同时有新旧两份 | `test/chat-roll.test.ts` |
 
 ## 整段会话评测、命令录像补全、查法提名、复盘对话（2026-12-04）
 
