@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { execFile, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { larkCliInstallation } from "./lark-cli-path.ts";
-import { promisify } from "node:util";
+import { execFileAsync } from "../core/spawner.ts";
 import { Client, Domain, LoggerLevel } from "@larksuiteoapi/node-sdk";
 
-const exec = promisify(execFile);
+// Started by the spawner helper: a Feishu crawl runs hundreds a minute, too many to fork from the service.
+const exec = execFileAsync;
 const botClients = new Map<string, Client>();
 
 /** `as`: whose token a call ran with (someone's connection); absent: lark-cli's own login, the owner's. */

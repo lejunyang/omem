@@ -1,10 +1,9 @@
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, statSync, utimesSync } from "node:fs";
 import { chmod, open, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { sha256 } from "../core/util.ts";
+import { execFileAsync } from "../core/spawner.ts";
 import type { App } from "../core/app.ts";
 import { workRootOf } from "./code-tasks.ts";
 import { getRun } from "./runs.ts";
@@ -13,7 +12,8 @@ const retention = 7 * 86400_000;
 const capacity = 2 * 1024 ** 3;
 const active = new Map<string, number>();
 const pending = new WeakSet<App>();
-const du = promisify(execFile);
+// Started by the spawner helper: a prune measures every changed scope, each a fork from the service otherwise.
+const du = execFileAsync;
 // Unmounted scopes cannot change until their next acquisition.
 const sizes = new Map<string, { used: number; bytes: number }>();
 
