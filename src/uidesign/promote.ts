@@ -328,8 +328,19 @@ export async function settleProtoPromotion(app: App, id: string): Promise<UiProt
   let gate: ProtoPromote["gateCheck"];
   if (p.promote.promoteCheck && p.promote.checkCommand) {
     const { checkHistoryOf } = await import("../agents/code-check-state.ts");
+    // A delegation by tasks keeps check evidence per commit; one by rounds keeps each round's check with its repositories.
     const ev = checkHistoryOf(app, w.rootId).find((e) => e.space === p.repoSpaceId && e.full === p.promote!.checkCommand && e.mode !== "skip");
     if (ev) gate = { command: p.promote.promoteCheck, ok: ev.passed, commit: ev.head, runId: w.latestId, at: now() };
+    else {
+      const { getRun } = await import("../agents/runs.ts");
+      for (const round of [...w.roundList].reverse()) {
+        const c = ((getRun(app, round.id).output.repos ?? []) as { space: string; check?: { command: string; code: number; commit?: string } | null }[])
+          .find((x) => x.space === p.repoSpaceId)?.check;
+        if (c?.command !== p.promote.checkCommand) continue;
+        gate = { command: p.promote.promoteCheck, ok: c.code === 0, ...(c.commit ? { commit: c.commit } : {}), runId: round.id, at: now() };
+        break;
+      }
+    }
   }
   if (gate) run(app.db, "update uidesign_protos set promote = ?, updated_at = ? where id = ?", JSON.stringify({ ...p.promote, gateCheck: gate }), now(), p.id);
   const fresh = recordStage(app, p.id, "migrated", { kind: "host" }, {
