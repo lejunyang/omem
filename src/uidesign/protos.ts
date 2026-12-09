@@ -149,8 +149,13 @@ function versionOf(app: App, id: string, seq: number): ProtoVersion | null {
   const r = one<VersionRow>(app.db, "select * from uidesign_proto_versions where proto_id = ? and seq = ?", id, seq);
   return r ? toVersion(r) : null;
 }
-const touch = (app: App, id: string, set: string, ...args: unknown[]) =>
-  run(app.db, `update uidesign_protos set ${set}, updated_at = ? where id = ?`, ...(args as never[]), now(), id);
+type Patch = { runId?: string; holderRunId?: string; base?: string; previewId?: string; sessionId?: string; version?: number; status?: ProtoStatus; confirmedVersion?: number; handoff?: string };
+/** Set what is given (a column given nothing keeps its value; `base` is only filled in once). */
+const touch = (app: App, id: string, f: Patch) =>
+  run(app.db, `update uidesign_protos set run_id = coalesce(?, run_id), holder_run_id = coalesce(?, holder_run_id), base = coalesce(base, ?), preview_id = coalesce(?, preview_id),
+    session_id = coalesce(?, session_id), version = coalesce(?, version), status = coalesce(?, status), confirmed_version = coalesce(?, confirmed_version), handoff = coalesce(?, handoff),
+    updated_at = ? where id = ?`, f.runId ?? null, f.holderRunId ?? null, f.base ?? null, f.previewId ?? null, f.sessionId ?? null, f.version ?? null, f.status ?? null,
+    f.confirmedVersion ?? null, f.handoff ?? null, now(), id);
 
 const readable = (app: App, userId: string, p: Pick<UiProto, "spaceId" | "repoSpaceId">) => {
   const spaces = accessibleSpaces(app, userId);
@@ -267,7 +272,7 @@ function queueTurn(app: App, p: UiProto, ask: string | null, fromBranch?: string
     kind: "agent", spaceId: p.repoSpaceId, userId: p.createdBy, title: `原型：${truncate(p.title, 60)}${ask ? "（接着改）" : ""}`,
     input: { spec: PROTOTYPER, task: ask ?? p.request, uidesignProto: { id: p.id, ...(ask ? { ask } : {}), ...(fromBranch ? { fromBranch } : {}) }, spaces: [...new Set([p.spaceId, p.repoSpaceId])] },
   });
-  touch(app, p.id, "run_id = ?", r.id);
+  touch(app, p.id, { runId: r.id });
   return r.id;
 }
 
@@ -312,7 +317,7 @@ function ensureWorkspace(app: App, p: UiProto, runId: string, repo: Space, fromB
     if (!tip) git(root, ["branch", p.branch, base!]);
   }
   const wt: WorktreeRef = { space: repo.id, path, branch: p.branch, base: base ?? tip!, ...(slot ? { slot: slot.path } : {}) };
-  touch(app, p.id, "holder_run_id = ?, base = coalesce(base, ?)", runId, base ?? tip);
+  touch(app, p.id, { holderRunId: runId, base: base ?? tip! });
   setRunOutput(app, runId, { worktrees: [wt] });
   log(`原型的工作区：${workDirOf(wt)}（分支 ${p.branch}）`);
   return wt;
@@ -334,7 +339,7 @@ async function ensurePreview(app: App, p: UiProto, holder: string, cfg: RepoProt
   if (state === "running" || state === "starting") return { id, note: `预览在跑（${previewBasePath(id)}），改完的文件开发服务会热更新。` };
   try {
     startPreview(app, { run: holder, space: p.repoSpaceId, name: cfg.command }, id);
-    touch(app, p.id, "preview_id = ?", id);
+    touch(app, p.id, { previewId: id });
     return { id, note: `已用预览命令“${cfg.command}”起开发服务（预览 ${id}），交版本时宿主会按场景打开检查。` };
   } catch (e) {
     return { id: p.previewId, note: `预览没起来：${(e as Error).message}。交版本时场景没法检查，先在工作区里自己跑起来看。` };
@@ -347,7 +352,7 @@ export async function runProtoTurn(ctx: RunContext) {
   const mark = ctx.run.input.uidesignProto as { id: string; ask?: string; fromBranch?: string };
   let p = getProto(app, mark.id);
   if (p.status === "dropped") throw new Error("这个原型已经放弃了");
-  touch(app, p.id, "run_id = ?", ctx.run.id);
+  touch(app, p.id, { runId: ctx.run.id });
   const repo = getSpace(app, p.repoSpaceId);
   const cfg = repoProtoOf(repo);
   if (!cfg) throw new Error(`仓库空间 ${repo.id} 的原型约定（uidesign.repoProto）不见了`);
@@ -377,7 +382,7 @@ export async function runProtoTurn(ctx: RunContext) {
     ctx.event("status", { text: "接不上原型处理者上一轮的会话，改用新会话" });
     r = await go(undefined);
   }
-  if (r.sessionId) touch(app, p.id, "session_id = ?", r.sessionId);
+  if (r.sessionId) touch(app, p.id, { sessionId: r.sessionId });
   const answer = replyOf(r).trim() || "（没有输出）";
   // A turn that ended without a new version: what it said goes where the prototype is followed.
   const after = getProto(app, p.id);
@@ -524,15 +529,16 @@ export async function snapshotProto(app: App, runId: string, a: SnapshotArgs): P
   const failing = (!!quick && !quick.ok) || ("errors" in lint && lint.errors > 0) || failed > 0 || pageErrors > 0;
   const files = git(dir, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", base, commit]).stdout.split("\n").filter(Boolean);
   const vid = newId("udv");
-  run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,run_id,note,scenes,checks,files,failing,ask_ids,confirmed_by,confirmed_at,created_at)
-    values(?,?,?,?,?,?,?,?,?,?,null,null,null,?)`, vid, p.id, seq, commit, runId, a.note, JSON.stringify(scenes), JSON.stringify(checks), JSON.stringify(files), failing ? 1 : 0, now());
+  const at0 = now();
+  run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,run_id,note,scenes,checks,files,failing,ask_ids,confirmed_by,confirmed_at,created_at,updated_at)
+    values(?,?,?,?,?,?,?,?,?,?,null,null,null,?,?)`, vid, p.id, seq, commit, runId, a.note, JSON.stringify(scenes), JSON.stringify(checks), JSON.stringify(files), failing ? 1 : 0, at0, at0);
   // A new version takes the place of the one before: its cards go, and a confirmed prototype is open again.
   if (previous) for (const ask of previous.askIds) cancelAsk(app, ask, `第 ${seq} 版已经交了`);
-  touch(app, p.id, "version = ?, status = 'review'", seq);
+  touch(app, p.id, { version: seq, status: "review" });
   const fresh = getProto(app, p.id);
   const version = versionOf(app, p.id, seq)!;
   const asks = confirmCards(app, fresh, version);
-  run(app.db, "update uidesign_proto_versions set ask_ids = ? where id = ?", JSON.stringify(asks), vid);
+  run(app.db, "update uidesign_proto_versions set ask_ids = ?, updated_at = ? where id = ?", JSON.stringify(asks), now(), vid);
   await say(app, fresh, versionMessage(app, fresh, version), { uidesignProto: fresh.id, version: seq });
   return versionText(fresh, version);
 }
@@ -690,8 +696,8 @@ export async function confirmProto(app: App, userId: string, id: string, version
   if (seq !== p.version) throw new HttpError(409, `已经有更新的第 ${p.version} 版，确认最新的那一版`);
   if (v.confirmedAt) return { proto: p, version: v, package: null };
   const at = now();
-  run(app.db, "update uidesign_proto_versions set confirmed_by = ?, confirmed_at = ? where id = ?", userId, at, v.id);
-  touch(app, id, "status = 'confirmed', confirmed_version = ?", seq);
+  run(app.db, "update uidesign_proto_versions set confirmed_by = ?, confirmed_at = ?, updated_at = ? where id = ?", userId, at, at, v.id);
+  touch(app, id, { status: "confirmed", confirmedVersion: seq });
   for (const ask of v.askIds) cancelAsk(app, ask, `${userId === OWNER ? "本人" : userName(app, userId)}已经确认了这一版`);
   const fresh = getProto(app, id);
   const confirmed = versionOf(app, id, seq)!;
@@ -754,7 +760,7 @@ export function handoffProto(app: App, runId: string, a: HandoffArgs): string {
   const p = protoOfRun(app, runId);
   if (!p.version) throw new HttpError(400, "还没有交过版本：先交一版，再交交付说明");
   const h: ProtoHandoff = { done: a.done, ...(a.not_done ? { notDone: a.not_done } : {}), ...(a.apis?.length ? { apis: a.apis } : {}), ...(a.deviations?.length ? { deviations: a.deviations } : {}), ...(a.note ? { note: a.note } : {}), version: p.version, at: now() };
-  touch(app, p.id, "handoff = ?", JSON.stringify(h));
+  touch(app, p.id, { handoff: JSON.stringify(h) });
   return `交付说明已记下（第 ${p.version} 版）。确认时宿主把它和场景、改动的文件一起整理成交付包${p.itemId ? `挂在事项 ${p.itemId} 上` : "存成运行产物"}。之后又改了的话，再交一次。`;
 }
 
@@ -764,7 +770,7 @@ export async function dropProto(app: App, userId: string, id: string, reason?: s
   if (!readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${id}`);
   if (userId !== OWNER && userId !== p.createdBy) throw new HttpError(403, "只有发起人或本人能放弃原型");
   if (p.status === "dropped") return p;
-  touch(app, id, "status = 'dropped'");
+  touch(app, id, { status: "dropped" });
   const v = p.version ? versionOf(app, id, p.version) : null;
   for (const ask of v?.askIds ?? []) cancelAsk(app, ask, "原型已经放弃");
   if (p.runId) {
