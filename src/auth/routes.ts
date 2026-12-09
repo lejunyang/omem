@@ -43,6 +43,9 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/runs/:id/git/*": "public",
   "POST /api/runs/:id/git/*": "public",
   "GET /api/situations/:contextId/marks": "owner",
+  // The design assistant's briefs: the handler keeps to the spaces the person may read (uidesign/briefs.ts).
+  "GET /api/uidesign/briefs": "self",
+  "GET /api/uidesign/briefs/:id": "self",
   "GET /api/tools/turn/:key": "public",
   "GET /api/tools/turn/:key/:name": "public",
   "POST /api/cloud-tools/challenge/:nonce": "public",

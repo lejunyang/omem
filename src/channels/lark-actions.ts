@@ -373,7 +373,11 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
       }
     }
     if (inter.conversationId && findThread(app, inter.conversationId))
-      addMessage(app, inter.conversationId, "assistant", choice === "send" ? "（本人确认，草稿已发出）" : "（本人决定不发这条草稿）", null, { command: true });
+    {
+      // A rule working for a member sends its drafts to that member (tools.ts larkPost): say who decided.
+      const who = opName || "本人";
+      addMessage(app, inter.conversationId, "assistant", choice === "send" ? `（${who}确认，草稿已发出）` : `（${who}决定不发这条草稿）`, null, { command: true });
+    }
     // The new card goes back in the callback response, like the other cards here: an API update made
     // while the callback is still open does not reliably replace what the clicker sees.
     const sent = choice === "send";

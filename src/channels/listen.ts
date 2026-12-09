@@ -6,7 +6,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { HttpError, json, newId, now } from "../core/util.ts";
 import { captureSpace } from "../core/capture-space.ts";
-import { OWNER, personalSpaceId } from "../core/users.ts";
+import { findUser, OWNER, personalSpaceId } from "../core/users.ts";
 import { addMessage, chatSettings, createThread, findThread, setChatSettings, updateThread, type WatchBrief, type WatchRule } from "../agents/threads.ts";
 import { findAgentSpec } from "../agents/specs.ts";
 
@@ -81,6 +81,12 @@ export type ListenKnobs = {
   firstLook?: boolean;
   probes?: string[];
   firstTo?: "chat" | "dm" | "ephemeral";
+  /**
+   * 持续跟进 only: every round works for this member (a user id) once they agreed, like a rule's agent
+   * action with `runAsFor: member` (situations/settings.ts situationMember): drafts, notices and the
+   * design assistant's cards go to them. Their spaces bound what the round reads and writes.
+   */
+  forMember?: string;
 };
 export type ListenContext = {
   id: string;
@@ -312,7 +318,11 @@ export function saveContext(app: App, input: ContextInput, chatName: (chatId: st
     }
     if (knobs.quietDays !== undefined && (!Number.isInteger(knobs.quietDays) || knobs.quietDays < 1 || knobs.quietDays > 365)) throw new HttpError(400, "quietDays 应为 1–365 的整数");
     if (knobs.instanceKey !== undefined && knobs.instanceKey !== "chat") throw new HttpError(400, "instanceKey 只能设为 chat");
-  }
+    if (knobs.forMember !== undefined) {
+      const u = findUser(app, knobs.forMember);
+      if (!u || knobs.forMember === OWNER || u.disabledAt || u.status !== "active") throw new HttpError(400, `“为成员做”要写一位可用成员的 id：${knobs.forMember}`);
+    }
+  } else delete knobs.forMember;
   if (knobs.pattern) {
     try {
       new RegExp(knobs.pattern);
