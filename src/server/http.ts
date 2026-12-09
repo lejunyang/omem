@@ -2496,6 +2496,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   (await import("../uidesign/compare-http.ts")).registerUiDesignCompareRoutes(server, app, who);
   // The style-only delegation (uidesign/fix.ts, §7).
   (await import("../uidesign/fix-http.ts")).registerUiDesignFixRoutes(server, app, who);
+  // “走查这一页” from the extension's side panel (uidesign/walk.ts, §8.6).
+  (await import("../uidesign/walk-http.ts")).registerUiDesignWalkRoutes(server, app, who);
   registerLongTaskRoutes(server, app, who);
   registerStudyRoutes(server, app, who);
   attachPluginStreams(app, server.server);
