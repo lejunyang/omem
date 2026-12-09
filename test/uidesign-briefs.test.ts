@@ -29,7 +29,7 @@ import { registerUiDesignRoutes } from "../src/uidesign/http.ts";
 const app = testApp();
 const sent: { receive_id: string; content: string }[] = [];
 let server: Awaited<ReturnType<typeof startServer>>;
-const START = { trigger: { event: "message" as const }, conditions: { field: "message.text", op: "contains", value: "设计看下" }, judge: "code" as const };
+const START = { trigger: { event: "message" as const }, conditions: { field: "message.text", op: "contains" as const, value: "设计看下" }, judge: "code" as const };
 
 beforeAll(async () => {
   app.config.agents.default = "fake";
@@ -63,7 +63,7 @@ const brief = (covered: "yes" | "choice" | "no", extra: Record<string, unknown> 
 const lastRun = (lane: string) => one<{ id: string }>(app.db, "select id from runs where lane=? order by rowid desc limit 1", lane)!.id;
 /** A 持续跟进 that the design assistant handles; `lin`: it works for 小林 once he agreed. */
 async function situation(name: string, lin: boolean, reply: "none" | "draft" = "none") {
-  const { context: c } = await saveSituation(app, "owner", { name, note: "群里有人问界面怎么做时，问清楚后交简报", recognize: "群里有人要设计看下界面", rule: START,
+  const { context: c } = await saveSituation(app, "owner", { name, note: "群里有人问界面怎么做时，问清楚后交简报", recognize: "群里有人要设计看下界面", rule: START as never,
     spec: "uidesign-assistant", spaceId: "shop", knobs: { batchMinutes: 0, reply, ...(lin ? { forMember: "lin" } : {}) } });
   if (lin) {
     const [q] = listAsks(app, { userId: "lin", status: "pending" }).filter((a) => a.handler === "rule-run-as");
@@ -168,7 +168,7 @@ describe("设计助理的简报", () => {
 
 describe("为成员做的持续跟进：同意", () => {
   it("小林同意前仍为本人做；取消为成员做时收回同意卡", async () => {
-    const { context: c } = await saveSituation(app, "owner", { name: "设计提问（待同意）", note: "问清楚后交简报", recognize: "群里有人要设计看下界面", rule: START,
+    const { context: c } = await saveSituation(app, "owner", { name: "设计提问（待同意）", note: "问清楚后交简报", recognize: "群里有人要设计看下界面", rule: START as never,
       spec: "uidesign-assistant", spaceId: "shop", knobs: { batchMinutes: 0, forMember: "lin" } });
     const [q] = listAsks(app, { userId: "lin", status: "pending" }).filter((a) => a.handler === "rule-run-as" && a.question.includes("待同意"));
     expect(q.conversationId).toBeNull();
