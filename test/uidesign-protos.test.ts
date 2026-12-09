@@ -207,7 +207,7 @@ describe("仓库里的原型", () => {
     expect(status).toContain("第 2 版已确认");
     expect(status).toContain("审核中可撤回");
     expect(listProtos(app, "owner", { spaceId: "shop" }).map((x) => x.id)).toContain(proto.id);
-    expect((await callTool(ctx, "uidesign_proto_comments", { proto: proto.id })).text).toContain("还没有批注功能");
+    expect((await callTool(ctx, "uidesign_proto_comments", { proto: proto.id })).text).toContain("的批注：0 条");
 
     // Given up: the workspace goes back to the pool, the preview stops.
     const slot = (await waitForRun(app, runId)).output.worktrees as { path: string; slot?: string }[];

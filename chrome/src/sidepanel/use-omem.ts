@@ -279,6 +279,25 @@ export function useOmem() {
     return result.messages;
   }
 
+  /** 这个地址是不是本人能看的原型预览：是就给原型和场景，不是（404）或旧版 omem 没有这个接口时为 null。 */
+  async function protoTarget(url: string): Promise<ProtoTarget | null> {
+    const connection = active.value;
+    if (!connection || status.value.state !== "ok") return null;
+    try {
+      return await requestFor(connection, connections.value)<ProtoTarget>(`/api/uidesign/comment-target?url=${encodeURIComponent(url)}`);
+    } catch (error) {
+      if (error instanceof OmemError && (error.status === 404 || error.status === 403)) return null;
+      throw error;
+    }
+  }
+
+  /** 「提给原型」：一条 extension 来源的批注（原型的 POST /api/uidesign/protos/:id/comments）。 */
+  async function protoComment(protoId: string, body: ProtoCommentRequest): Promise<{ seq: number }> {
+    const connection = active.value;
+    if (!connection) throw new Error("还没有连接 omem");
+    return requestFor(connection, connections.value)<{ seq: number }>(`/api/uidesign/protos/${encodeURIComponent(protoId)}/comments`, { body: { ...body, source: "extension" }, timeoutMs: 120_000 });
+  }
+
   /** 在浏览器里打开 omem 的某一页；peer 没有直接的网页地址。 */
   function webUrl(hash: string): string | null {
     const connection = active.value;
@@ -302,6 +321,8 @@ export function useOmem() {
     loaded,
     login,
     pending,
+    protoComment,
+    protoTarget,
     recordingTargets,
     remove,
     rename,
@@ -318,3 +339,19 @@ export function useOmem() {
 }
 
 export type OmemContext = ReturnType<typeof useOmem>;
+
+/** 当前标签页对应的原型（omem 的 GET /api/uidesign/comment-target）。 */
+export interface ProtoTarget {
+  proto: { id: string; title: string; version: number; status: string };
+  scene: string | null;
+}
+
+/** 「提给原型」发给 omem 的内容（shared/pick-proto.ts 整理，截图另转成 base64）。 */
+export interface ProtoCommentRequest {
+  body: string;
+  pageUrl: string;
+  selector?: string;
+  anchor?: { text?: string; rect?: { x: number; y: number; w: number; h: number }; viewport?: { w: number; h: number } };
+  note?: string;
+  image?: { data: string; name: string };
+}
