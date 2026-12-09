@@ -118,6 +118,11 @@ async function auditedCall(plugin: string, tool: string, ctx: ToolContext, args:
       ok: !error,
       result: said.length > 200 ? `${said.slice(0, 199)}…` : said,
     });
+    // The run shows it too, among its steps: what was written where, done or refused.
+    if (ctx.runId) {
+      const { addRunEvent } = await import("../agents/runs.ts");
+      addRunEvent(ctx.app, ctx.runId, "status", { text: `${tool}${error ? " 没写成" : " 已写入"}：${said.length > 160 ? `${said.slice(0, 159)}…` : said}`, write: { plugin, tool, ok: !error } });
+    }
   } catch (e) {
     console.warn(`[omem] ${tool} 没有写进审计：${(e as Error).message}`);
   }
