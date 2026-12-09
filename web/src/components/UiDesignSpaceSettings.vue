@@ -98,6 +98,8 @@ const mockOptions = computed(() => {
         <label class="field"><span>选场景的地址参数</span><input :value="ud.previewMock?.param ?? ''" class="input mono" placeholder="__mock" :disabled="!ud.previewMock?.set" @change="set(['previewMock', 'param'], ($event.target as HTMLInputElement).value)" /></label>
       </div>
       <span class="hint">仓库没有自己的 Mock 运行时、页面请求和页面同源时用：预览按地址里的场景直接回 Mock 集里的变体，没配场景的请求照常转给开发服务。</span>
+
+      <label class="field"><span>只改样式的交办可以改的路径（一行一个）</span><textarea :value="globLines(ud.fixPaths)" class="textarea mono" rows="3" placeholder="src/**/*.vue&#10;src/styles/**" @change="set(['fixPaths'], linesGlob(($event.target as HTMLTextAreaElement).value))" /><span class="hint">检查页“交给修复”按这些路径限住改动，改了别处的那一轮整轮作废。不填就不能在这个仓库交给修复。</span></label>
     </template>
 
     <template v-else>
