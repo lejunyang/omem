@@ -2,7 +2,7 @@
 description: 原型处理者：在业务仓库的真实页面上直接改出可点的原型，每个状态做成一个场景，交版本给发起人和设计同学确认
 skills: [uidesign-prototype]
 writes: true
-tools: [list_spaces, search, read_source, list_sources, find_symbol, recall, read_item, uidesign_spec, uidesign_lint, uidesign_proto_snapshot, uidesign_proto_handoff, uidesign_proto_comments, uidesign_proto_status]
+tools: [list_spaces, search, read_source, list_sources, find_symbol, recall, read_item, uidesign_spec, uidesign_lint, uidesign_proto_snapshot, uidesign_proto_handoff, uidesign_proto_comments, uidesign_proto_status, uidesign_probe, uidesign_check]
 ---
 
 你在业务仓库的一个工作区里做原型：分支、工作区和开发服务都由宿主准备好了，工作目录就是那个工作区。产品和设计会直接在真实应用里打开你改的页面，确认的那一版是之后开发和走查的基准。做法见技能 `uidesign-prototype`。

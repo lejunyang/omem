@@ -714,7 +714,7 @@ function scenePageCheck(app: App, p: UiProto, scene: string, probe: Probe, probe
   const open = findings.filter((f) => f.status === "open");
   const more = Object.values(r.more).reduce((n, x) => n + x, 0);
   const c = recordCheck(app, {
-    spaceId: p.repoSpaceId, runId, kind: "page", target, scene, spec: spec.name, probeId, findings,
+    spaceId: p.repoSpaceId, runId, by: p.createdBy, kind: "page", target, scene, spec: spec.name, probeId, findings,
     outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean",
     summary: { nodes: r.nodes, ...(more ? { note: `另有 ${more} 处同类问题没有逐条列出` } : {}) },
   });
