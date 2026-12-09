@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：界面设计的页面规则检查器（`checkProbe`）
+
+- `src/uidesign/check/page-rules.ts` 的 `checkProbe(probe, spec)` 实现了：对一棵带计算样式的页面树（来自扩展、宿主的无界面浏览器或 Figma 节点）查 `token-color`、`spacing-scale`、`font-scale`、`raw-control`、`text-overflow`、`contrast`、`pattern-consistency`。纯函数，三种来源同一套代码；`pageCheckText` 出给 Agent 的文字版。
+- 例外按页面路径（glob）和选择器（自己或祖先命中）；规范里“允许的覆盖”按 `where` 和属性放行；每条规则最多报 50 条，多出来的记数。
+- 页面上判断不了的不查：`component-override`（拿不到组件默认值，只在源码检查里查）；和祖先同色的文字按继承处理；渐变、图片背景和整层 `opacity` 不参与对比度。
+- 还没有调用方：页面快照的采集、存检查结果的表和工具在后面的包。测试 `test/uidesign-page-rules.test.ts`。
+
 ## 2026-12-10：界面设计的源码检查（`uidesign_lint`）
 
 - 方案 `docs/v2/ui-design.md` 第 12 节的 A5。检查器在 `src/uidesign/check/`，纯函数：`scan.ts` 从 CSS、Less、SCSS、Vue 单文件、JSX / TSX、HTML 里取出样式声明和模板里的原生标签，`values.ts` 读颜色和长度，`source-lint.ts` 按规范出 `Finding[]` 和给 Agent 的紧凑文字版。不加依赖。
