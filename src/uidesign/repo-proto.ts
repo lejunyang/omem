@@ -25,7 +25,7 @@ export const repoProtoSchema = z.strictObject({
   quickCheck: z.string().trim().max(500).optional(),
   /** The repository's own way of making prototypes: a skill's name. */
   skill: z.string().trim().max(80).optional(),
-  /** Turning a confirmed prototype into production code (kept for that step, not used yet). */
+  /** Turning a confirmed prototype into production code (uidesign/promote.ts): the skill and the check added to that delegation. */
   promote: z.strictObject({ skill: z.string().trim().max(80).optional(), check: z.string().trim().max(500).optional() }).optional(),
 });
 export type RepoProto = z.infer<typeof repoProtoSchema>;
