@@ -30,6 +30,7 @@ type Entry = {
   parent?: Entry;
   children: Entry[];
   where: ReadonlySet<string>;
+  signals?: ReadonlySet<string>;
   covered?: boolean;
   data?: boolean;
 };
@@ -44,6 +45,18 @@ const ABSENT = "未采集到";
 const MIN_SCORE = 0.34;
 const POSITION_RANGE = 80;
 const TEXT_POSITION = 16;
+const SCORE = {
+  component: 50, // A known component can match even after moving.
+  exactText: 30, // Equal copy is strong evidence, but still needs some proximity.
+  textPrefix: 18, // A shared prefix needs closer geometry than exact copy.
+  position: 20, // The position contribution falls to zero at POSITION_RANGE.
+  tag: 10, // A shared DOM tag is weak evidence and has no Figma equivalent.
+  size: 16, // Similar size and position can match even without a comparable tag.
+  structure: 14, // Shared descendant signals can outweigh a small position shift.
+};
+const SIZE_RATIO = 0.1;
+const CHILD_COUNT_SLOP = 1;
+const SIGNAL_LIMIT = 64; // Bound per-node work even in deep trees with unique labels.
 const outside = (delta: number, tolerance: number) => delta - tolerance > 1e-9;
 
 function wrapper(node: ProbeNode, text: string): boolean {
@@ -90,24 +103,63 @@ function indexTree(root: ProbeNode, anchors: ReadonlySet<string>, selectors: Rea
       stack.push({ node: node.children[i], x: 0, y: 0, parent: entry, where: matched });
     }
   }
+  // Summarize once on the folded tree so scoring never has to walk a subtree.
+  for (let i = entries.length - 1; i >= 0; i--) entries[i].signals = subtreeSignals(entries[i]);
   return { byId, entries, nodes };
+}
+
+function subtreeSignals(entry: Entry): ReadonlySet<string> | undefined {
+  const { node, text, children } = entry;
+  if (!node.comp && !text && children.length < 2) return children[0]?.signals;
+  const signals = new Set<string>();
+  if (node.comp) signals.add(`c:${node.comp.name}`);
+  if (text) signals.add(`t:${text}`);
+  for (const child of children) {
+    if (child.signals) for (const key of child.signals) {
+      signals.add(key);
+      if (signals.size === SIGNAL_LIMIT) return signals;
+    }
+  }
+  return signals.size ? signals : undefined;
 }
 
 const position = (e: Entry, a: Entry) => Math.abs(e.x - a.x) + Math.abs(e.y - a.y);
 const prefixMatches = (e: Entry, a: Entry) => !!e.prefix && e.prefix === a.prefix;
+const anonymous = (entry: Entry) => !entry.node.comp && !entry.text;
 
-function score(e: Entry, a: Entry): number {
+type Scoring = { lengthTolerance: number; compareTags: boolean };
+
+function structureScore(e: Entry, a: Entry) {
+  const count = (entry: Entry) => entry.children.length + (entry.node.more ?? 0);
+  if (Math.abs(count(e) - count(a)) > CHILD_COUNT_SLOP || !e.signals || !a.signals) return 0;
+  const [small, large] = e.signals.size <= a.signals.size ? [e.signals, a.signals] : [a.signals, e.signals];
+  let shared = 0;
+  for (const key of small) if (large.has(key)) shared++;
+  return SCORE.structure * shared / (small.size + large.size - shared);
+}
+
+function score(e: Entry, a: Entry, { lengthTolerance, compareTags }: Scoring): number {
   if (!!e.text !== !!a.text) return 0;
+  const distance = position(e, a);
+  const geometry = SCORE.position * Math.max(0, POSITION_RANGE - distance) / POSITION_RANGE;
+  if (anonymous(e) && anonymous(a)) {
+    // Repeated layouts should not match across unrelated regions solely on structure and size.
+    if (distance >= POSITION_RANGE) return 0;
+    const tag = compareTags && e.node.tag === a.node.tag ? SCORE.tag : 0;
+    const [, , ew, eh] = e.node.box, [, , aw, ah] = a.node.box;
+    const close = (from: number, to: number) => !outside(Math.abs(from - to), Math.max(lengthTolerance, from * SIZE_RATIO));
+    const size = close(ew, aw) && close(eh, ah) ? SCORE.size : 0;
+    return (geometry + tag + size + structureScore(e, a)) / 100;
+  }
   const ec = e.node.comp, ac = a.node.comp;
-  const identity = ec && ec.name === ac?.name ? 50 : 0;
-  const copy = !e.text ? 0 : e.text === a.text ? 30 : prefixMatches(e, a) ? 18 : 0;
-  const tag = !e.text && !ec && !ac && e.node.tag === a.node.tag ? 10 : 0;
-  const geometry = 20 * Math.max(0, POSITION_RANGE - position(e, a)) / POSITION_RANGE;
-  return (identity + copy + tag + geometry) / 100;
+  const identity = ec && ec.name === ac?.name ? SCORE.component : 0;
+  const copy = !e.text ? 0 : e.text === a.text ? SCORE.exactText : prefixMatches(e, a) ? SCORE.textPrefix : 0;
+  return (identity + copy + geometry) / 100;
 }
 
 function bucketKeys(entry: Entry): string[] {
   const { node, text, prefix } = entry;
+  if (anonymous(entry)) return ["anonymous"];
   const keys = node.comp ? [`c${text ? 1 : 0}:${node.comp.name}`] : [];
   if (text) keys.push(`t:${text}`);
   if (prefix) keys.push(`p:${prefix}`);
@@ -139,16 +191,15 @@ function nearby(list: Entry[], axis: "x" | "y", target: Entry): number {
   return lo;
 }
 
-function candidates(es: Entry[], as: Entry[]): Match[] {
+function candidates(es: Entry[], as: Entry[], scoring: Scoring): Match[] {
   const out: Match[] = [];
   const add = (e: Entry, a: Entry) => {
-    const value = score(e, a);
+    const value = score(e, a, scoring);
     if (value >= MIN_SCORE - 1e-9) out.push({ e, a, score: value, given: false });
   };
   if (es.length <= 200 || as.length <= 200) {
     for (const e of es) for (const a of as) add(e, a);
   } else {
-    // Without a component, exact text or a text prefix, even perfect geometry cannot meet the cutoff.
     // Dense buckets keep bounded geometry windows plus an order window for indistinguishable repeats.
     const right = buckets(as);
     for (const [key, left] of buckets(es)) {
@@ -355,6 +406,7 @@ function label({ node, text }: Entry): string { return node.comp?.name ?? node.n
 export function compareProbes(expected: Probe, actual: Probe, spec: Spec, opts: CompareOptions = {}): CompareResult {
   const anchors = opts.pairs ?? [{ expected: expected.root.id, actual: actual.root.id }];
   const layers = new Set(opts.layers ?? LAYERS);
+  const scoring = { lengthTolerance: spec.tolerance.length, compareTags: expected.source !== "figma" };
   const { overrides, selectors } = indexOverrides(spec.components);
   const eTree = indexTree(expected.root, new Set(anchors.map((p) => p.expected)), new Set());
   const aTree = indexTree(actual.root, new Set(anchors.map((p) => p.actual)), selectors);
@@ -379,7 +431,7 @@ export function compareProbes(expected: Probe, actual: Probe, spec: Spec, opts: 
     const freeE = () => e.children.filter((child) => !ea.has(child));
     const freeA = () => a.children.filter((child) => !ae.has(child));
     const greedilyPair = (es: Entry[], as: Entry[]) => {
-      for (const candidate of candidates(es, as)) if (!ea.has(candidate.e) && !ae.has(candidate.a)) pair(candidate);
+      for (const candidate of candidates(es, as, scoring)) if (!ea.has(candidate.e) && !ae.has(candidate.a)) pair(candidate);
     };
     const es = freeE(), as = freeA();
     greedilyPair(es, as);
