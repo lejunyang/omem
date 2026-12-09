@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { releaseAll } from "../src/agents/sessions.ts";
 import { deliverToThread } from "../src/agents/inbox.ts";
 import { one } from "../src/core/db.ts";
@@ -28,7 +29,7 @@ describe("插件聊天渠道", async () => {
       send: async (to, text) => { if (state.fail) throw new Error("示例发送失败"); state.sent.push({ to, text }); } });
     state.receive = channel.receive;
   }`);
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(async () => { forgetPlugin("chatfixture"); releaseAll(); await server.close(); });
   const message = (senderId: string, extra = {}) => ({ chatId: senderId, senderId, isGroup: false, text: "项目 A 进展", messageId: `m-${Math.random()}`, ...extra });
   const bind = (id: string) => savePluginSettings(app, "chatfixture", getPlugin("chatfixture").manifest.settings, "owner", "personal", { ownerId: id });

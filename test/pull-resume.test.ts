@@ -9,7 +9,10 @@ import { addPeer, invite, peerFetch } from "../src/core/peers.ts";
 import { cleanupFetched, fetchPeer } from "../src/core/pull.ts";
 import { byteRange, sweepHeldSnapshotsForTests } from "../src/core/pull-held.ts";
 import { boot } from "../src/main.ts";
+import { readyHome, sqliteOnly } from "./helpers.ts";
 import { importText } from "../src/sources/import.ts";
+
+const pullIt = it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"));
 
 /**
  * A pull over a link that breaks (core/pull-transfer.ts, core/pull-held.ts): the other side keeps the
@@ -21,8 +24,8 @@ describe("pulling a snapshot over a link that breaks", async () => {
   const homeB = mkdtempSync(join(tmpdir(), "omem-resume-laptop-"));
   writeFileSync(join(homeA, "config.json"), JSON.stringify({ node: { id: "server" } }));
   writeFileSync(join(homeB, "config.json"), JSON.stringify({ node: { id: "laptop" } }));
-  const a = await boot(homeA, { port: 0, quiet: true, background: false });
-  const b = await boot(homeB, { port: 0, quiet: true, background: false });
+  const a = await boot(readyHome(homeA), { port: 0, quiet: true, background: false });
+  const b = await boot(readyHome(homeB), { port: 0, quiet: true, background: false });
   const A = a.app;
   const B = b.app;
   A.config.token = "owner-server";
@@ -84,7 +87,7 @@ describe("pulling a snapshot over a link that breaks", async () => {
   const quick = { chunkBytes: 256 * 1024, retryMs: 5, pollMs: 20 };
   const heldOnDisk = () => (existsSync(join(A.home, "tmp", "pull-held")) ? readdirSync(join(A.home, "tmp", "pull-held")) : []);
 
-  it("goes on from the byte a broken piece stopped at, and the other side drops its copy afterwards", async () => {
+  pullIt("goes on from the byte a broken piece stopped at, and the other side drops its copy afterwards", async () => {
     link.cutDataAfter = 100 * 1024;
     const said: string[] = [];
     const fetched = await fetchPeer(B, "server", { selection: { parts: ["library"], strip: true }, log: (s) => said.push(s), ...quick });
@@ -109,13 +112,13 @@ describe("pulling a snapshot over a link that breaks", async () => {
     expect(heldOnDisk()).toEqual([]);
   }, 60_000);
 
-  it("gives up once nothing has got through for the time allowed, saying how far it came", async () => {
+  pullIt("gives up once nothing has got through for the time allowed, saying how far it came", async () => {
     link.cutDataAfter = 0;
     await expect(fetchPeer(B, "server", { selection: { parts: [], strip: true }, ...quick, stallMs: 300 })).rejects.toThrow(/快照传到 0\.0 MB \/ .* MB 后 .*没再收到数据/);
     expect(heldOnDisk()).toEqual([]);
   }, 60_000);
 
-  it("asks for a new snapshot when the other side lost the one it kept (a restart)", async () => {
+  pullIt("asks for a new snapshot when the other side lost the one it kept (a restart)", async () => {
     link.dataGone = 1;
     const said: string[] = [];
     const fetched = await fetchPeer(B, "server", { selection: { parts: [], strip: true }, log: (s) => said.push(s), ...quick });
@@ -124,7 +127,7 @@ describe("pulling a snapshot over a link that breaks", async () => {
     expect(said.join("\n")).toMatch(/重新要一份/);
   }, 60_000);
 
-  it("takes the snapshot in one stream from an older device", async () => {
+  pullIt("takes the snapshot in one stream from an older device", async () => {
     link.oldServer = true;
     const fetched = await fetchPeer(B, "server", { selection: { parts: [], strip: true }, ...quick });
     try { expect(titles(fetched.dbDir)).toHaveLength(40); } finally { cleanupFetched(fetched); }
@@ -132,7 +135,7 @@ describe("pulling a snapshot over a link that breaks", async () => {
     expect(seen.some((s) => s.includes("/data"))).toBe(false);
   }, 60_000);
 
-  it("serves a kept snapshot by byte range, keeps two at most, and removes one nobody asked about for half an hour", async () => {
+  pullIt("serves a kept snapshot by byte range, keeps two at most, and removes one nobody asked about for half an hour", async () => {
     const ask = async () => ((await (await peerFetch(B, "server", "/api/peer/snapshot", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ parts: "", strip: true, files: "separate" }) })).json()) as { id: string }).id;
     const info = async (id: string) => {
       const res = await peerFetch(B, "server", `/api/peer/snapshot/${id}`);

@@ -9,6 +9,7 @@ import { fedSearch, fedSource, peerRead, peerSearch, revokeShareAccount, shareIn
 import { addPeer } from "../src/core/peers.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { remember } from "../src/memory/store.ts";
 import { importText } from "../src/sources/import.ts";
 import { readPage, writePage } from "../src/wiki/store.ts";
@@ -19,8 +20,8 @@ describe("sharing between servers", async () => {
   const homeB = mkdtempSync(join(tmpdir(), "omem-fed-b-"));
   writeFileSync(join(homeA, "config.json"), JSON.stringify({ node: { id: "server-a" } }));
   writeFileSync(join(homeB, "config.json"), JSON.stringify({ node: { id: "server-b" } }));
-  const a = await boot(homeA, { port: 0, quiet: true, background: false });
-  const b = await boot(homeB, { port: 0, quiet: true, background: false });
+  const a = await boot(readyHome(homeA), { port: 0, quiet: true, background: false });
+  const b = await boot(readyHome(homeB), { port: 0, quiet: true, background: false });
   stopWorker();
   afterAll(() => {
     a.server.close();

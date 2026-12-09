@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { sameSecret } from "../src/core/util.ts";
 
 describe("loopback trust", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-origin-"));
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const port = new URL(app.baseUrl!).port;
   const get = (path: string, headers: Record<string, string> = {}, method = "GET") =>

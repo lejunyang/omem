@@ -9,6 +9,7 @@ import { askPeerAgent, knownCards, meshNote, nodeCard, refreshCards, setGrants }
 import { addPeer } from "../src/core/peers.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 import { getSource } from "../src/sources/store.ts";
 import { importText } from "../src/sources/import.ts";
 
@@ -18,8 +19,8 @@ describe("several omem working together", async () => {
   const homeB = mkdtempSync(join(tmpdir(), "omem-mesh-b-"));
   writeFileSync(join(homeA, "config.json"), JSON.stringify({ node: { id: "server-a" } }));
   writeFileSync(join(homeB, "config.json"), JSON.stringify({ node: { id: "server-b" } }));
-  const a = await boot(homeA, { port: 0, quiet: true, background: false });
-  const b = await boot(homeB, { port: 0, quiet: true, background: false });
+  const a = await boot(readyHome(homeA), { port: 0, quiet: true, background: false });
+  const b = await boot(readyHome(homeB), { port: 0, quiet: true, background: false });
   afterAll(() => {
     a.server.close();
     b.server.close();
@@ -93,8 +94,8 @@ describe("lending an AI backend to another person's server", async () => {
   const homeB = mkdtempSync(join(tmpdir(), "omem-lend-b-"));
   writeFileSync(join(homeA, "config.json"), JSON.stringify({ node: { id: "lender" }, agents: { profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")] }] } }));
   writeFileSync(join(homeB, "config.json"), JSON.stringify({ node: { id: "borrower" } }));
-  const a = await boot(homeA, { port: 0, quiet: true, background: false });
-  const b = await boot(homeB, { port: 0, quiet: true, background: false });
+  const a = await boot(readyHome(homeA), { port: 0, quiet: true, background: false });
+  const b = await boot(readyHome(homeB), { port: 0, quiet: true, background: false });
   afterAll(async () => {
     await b.server.close();
     await a.server.close();

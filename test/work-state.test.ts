@@ -25,6 +25,7 @@ import { personBrief } from "../src/sources/run-context.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { readPage, writePage } from "../src/wiki/store.ts";
 import { boot } from "../src/main.ts";
+import { readyHome } from "./helpers.ts";
 
 const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
 
@@ -50,7 +51,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
       sessions: { mergeMs: 0 },
     }),
   );
-  const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => {
     releaseAll();
     server.close();
@@ -132,7 +133,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
 
   it("moves a card's word on someone's role into their shared profile, and fills in a chat's missing purpose", async () => {
     // 整理 has written about the group, which still has no purpose or kind.
-    const team = one<{ source_id: string; line: number }>(app.db, "select source_id, min(line) line from lark_messages where chat_id = 'oc_team' and sender_id = 'ou_li'")!;
+    const team = one<{ source_id: string; line: number }>(app.db, "select source_id, line from lark_messages where chat_id = 'oc_team' and sender_id = 'ou_li' and line is not null order by line limit 1")!;
     const ingest: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: OWNER, role: "ingest" };
     expect((await callTool(ingest, "record_findings", { findings: [{ kind: "info", summary: "小李约周四评审退款改造方案", refs: [`src:${team.source_id}#L${team.line}-L${team.line}`] }] })).isError).toBe(false);
     const r = await waitForRun(app, createRun(app, { kind: "work-state", spaceId: "personal", title: "整理工作近况与人物卡" }).id);
