@@ -263,6 +263,8 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     // diag.heapSampling: where the V8 heap goes, while the owner has it on (core/heap-sampling.ts).
     void import("./core/heap-sampling.ts").then((m) => m.startHeapSampling(app));
     startLoopMonitor();
+    // SQLite WAL checkpoints in a worker thread, off the main thread's commits (core/wal-checkpoint.ts); nothing on PostgreSQL.
+    void import("./core/wal-checkpoint.ts").then((m) => m.startWalCheckpoints(app)).catch((e) => console.warn("[omem] 启动后台 WAL 检查点失败：", (e as Error).message));
     // The service's own health by the hour, and a word to the owner when it gets clearly worse (core/health.ts).
     void import("./core/health.ts").then((m) => m.startHealth(app)).catch((e) => console.warn("[omem] 启动服务状态记录失败：", (e as Error).message));
     // Temporary directories a restart interrupted (a snapshot half built, an export): nobody else removes them.
