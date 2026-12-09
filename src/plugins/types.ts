@@ -81,6 +81,12 @@ export type PluginContext = {
    * (src/agents/attachments.ts). Tool calls only.
    */
   saveArtifact?(input: PluginArtifactInput): Promise<PluginArtifact>;
+  /**
+   * Keep a page probe (src/uidesign/types.ts `Probe`, such as a Figma frame read as a page tree) for
+   * the interface checks (uidesign_check's probe or baseline), in this call's space and run. Returns its
+   * handle. Tool calls only; at most 5 MB as JSON.
+   */
+  saveProbe?(probe: import("../uidesign/types.ts").Probe): Promise<{ id: string; space: string }>;
   /** This person's watches: things on a connected platform kept in sync as sources (src/plugins/platforms.ts). Tool calls only. */
   watches?: {
     add(input: { provider: string; kind: string; target: string; title?: string; space?: string }): PlatformWatch;

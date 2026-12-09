@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：对照检查接上了（uidesign C2b）
+
+- **`uidesign_check` 能对照了**：给 `baseline` 时把页面快照和基准逐层比（组件、样式、布局关系、尺寸），存成一次 `compare` 检查，忽略过的问题下次仍是忽略；默认同时跑页面规则检查，另存一次。`target` 给检查对象起名。代码 `src/uidesign/compare-check.ts`。
+- **三种基准**：快照句柄 `prb…`；Figma 节点 `figma:<文件 key>:<节点 id>`（或带 node-id 的链接），宿主以调用者的 Figma 连接读、转成同一种树并存成快照（`figma-probe.ts`，组件名按规范的 `figma.names` 换）；原型版本的场景 `proto:<原型 id>[:<版本>]:<场景>`，用出版本时存下的快照。`figma_node` 加了 `save: true`（插件上下文的 `saveProbe`）。
+- **对应关系**：人给的 `pairs`（区域的根，节点 id 或选择器）按“基准 + 页面路径 + 根选择器”存进表 `uidesign_pairs`，下次自动用上；两个页面快照之间没有对应关系时按相同选择器自动配。配不上的区域在结果里提示可以给对应关系。接口 `/api/uidesign/pairs*`。检查表加了 `baseline`、`baseline_probe_id`（第 273 版迁移）。
+- **原型的版本**：每个场景存页面快照（句柄记在版本的场景上），页面检查存成检查记录（对象 `proto:<id>#scene=<场景>`），上一版忽略的问题这一版仍是忽略，“有没过的检查”只看还开着的错误。`uidesign_probe` 可以直接给原型 id（可带版本和场景）。
+- **转正后自动对照**：原型进到“前端迁移完成”时，宿主起转正交办工作区的预览，逐个场景和确认的版本对照，结果说在原型的会话里（`compare-migrated.ts`，设置 `uidesign.compareOnMigrated`，默认开）；起不来、采不到、没有快照都只说明，不影响转正。
+- **工具分组**：`uidesign`（规范、检查与对照、简报）和新的 `uidesign-proto`（原型的发起、继续、批注、交版本、转正），说明页共用；主助手的工具加上这两组。评审可用 `uidesign_probe`、`uidesign_check`。
+- 测试 `test/uidesign-compare-wire.test.ts`。
+
 ## 2026-12-10：原型转成正式代码，独立页面（uidesign C3、B3）
 
 - **四档完成度**：确认的原型记 `confirmed` → `migrated`（前端迁移完成）→ `integrated`（真实接口接入完成）→ `gated`（上线检查通过），每档记谁、何时、依据，有事项时进时间线（表 `uidesign_protos` 加 `stage`、`stages`、`promote`、`promote_run_id`，第 271 版迁移）。只能记下一档、不能往回；Agent 不能记任何一档；确认版本时宿主记第一档，转正交办评审通过时宿主记第二档，后两档由人在 `POST /api/uidesign/protos/:id/stage {stage, note}` 带说明确认。代码 `src/uidesign/promote.ts`。

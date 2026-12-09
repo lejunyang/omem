@@ -43,6 +43,9 @@ export type UiCheck = {
   scene: string | null;
   spec: string | null;
   probeId: string | null;
+  /** A comparison: what the page was compared against (`figma:<file>:<node>`, `proto:<id>:<version>:<scene>`, `probe:<id>`) and that baseline's probe. */
+  baseline: string | null;
+  baselineProbeId: string | null;
   outcome: CheckOutcome;
   summary: CheckSummary;
   createdBy: string;
@@ -56,6 +59,7 @@ export type StoredFinding = Omit<Finding, "id"> & {
 type CheckRow = {
   id: string; space_id: string; run_id: string | null; work_id: string | null; task_seq: number | null; kind: CheckKind; target: string; scene: string | null;
   spec: string | null; probe_id: string | null; outcome: CheckOutcome; summary: string; created_by: string; created_at: string;
+  baseline?: string | null; baseline_probe_id?: string | null;
 };
 type FindingRow = {
   id: string; check_id: string; space_id: string; finding_id: string; rule: string; layer: Finding["layer"]; level: FindingLevel; node: string | null; file: string | null;
@@ -65,7 +69,7 @@ type FindingRow = {
 
 const toCheck = (r: CheckRow): UiCheck => ({
   id: r.id, spaceId: r.space_id, runId: r.run_id, workId: r.work_id, taskSeq: r.task_seq, kind: r.kind, target: r.target, scene: r.scene,
-  spec: r.spec, probeId: r.probe_id, outcome: r.outcome, summary: JSON.parse(r.summary) as CheckSummary, createdBy: r.created_by, createdAt: r.created_at,
+  spec: r.spec, probeId: r.probe_id, baseline: r.baseline ?? null, baselineProbeId: r.baseline_probe_id ?? null, outcome: r.outcome, summary: JSON.parse(r.summary) as CheckSummary, createdBy: r.created_by, createdAt: r.created_at,
 });
 const toFinding = (r: FindingRow): StoredFinding => {
   const f: StoredFinding = {
@@ -132,7 +136,7 @@ export function summarize(findings: Finding[], extra: Omit<CheckSummary, "error"
 
 export type NewCheck = {
   spaceId: string; runId: string | null; workId?: string | null; taskSeq?: number | null; kind: CheckKind; target: string; scene?: string | null;
-  spec?: string | null; probeId?: string | null; outcome: CheckOutcome; findings: Finding[]; summary?: Omit<CheckSummary, "error" | "warn" | "design" | "ignored">; by: string;
+  spec?: string | null; probeId?: string | null; baseline?: string | null; baselineProbeId?: string | null; outcome: CheckOutcome; findings: Finding[]; summary?: Omit<CheckSummary, "error" | "warn" | "design" | "ignored">; by: string;
 };
 
 /** At most this many findings are kept per check (the rest are counted, not stored). */
@@ -145,9 +149,9 @@ export function recordCheck(app: App, c: NewCheck): UiCheck {
   const kept = c.findings.slice(0, MAX_KEPT);
   const summary = summarize(c.findings, { ...c.summary, ...(c.findings.length > MAX_KEPT ? { note: `${c.summary?.note ? `${c.summary.note}；` : ""}只存了前 ${MAX_KEPT} 条问题，共 ${c.findings.length} 条` } : {}) });
   tx(app.db, () => {
-    run(app.db, `insert into uidesign_checks(id,space_id,run_id,work_id,task_seq,kind,target,scene,spec,probe_id,outcome,summary,created_by,created_at)
-      values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, c.spaceId, c.runId, c.workId ?? null, c.taskSeq ?? null, c.kind, c.target, c.scene ?? null, c.spec ?? null,
-    c.probeId ?? null, c.outcome, JSON.stringify(summary), c.by, at);
+    run(app.db, `insert into uidesign_checks(id,space_id,run_id,work_id,task_seq,kind,target,scene,spec,probe_id,baseline,baseline_probe_id,outcome,summary,created_by,created_at)
+      values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, c.spaceId, c.runId, c.workId ?? null, c.taskSeq ?? null, c.kind, c.target, c.scene ?? null, c.spec ?? null,
+    c.probeId ?? null, c.baseline ?? null, c.baselineProbeId ?? null, c.outcome, JSON.stringify(summary), c.by, at);
     for (const f of kept) {
       run(app.db, `insert into uidesign_findings(id,check_id,space_id,finding_id,rule,layer,level,node,file,line,expected,actual,delta,fix,shot,status,note,status_by,status_at,updated_at)
         values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,null,null,?)`, newId("ufd"), id, c.spaceId, f.id, f.rule, f.layer, f.level, f.node ?? null, f.file ?? null, f.line ?? null,
@@ -298,7 +302,7 @@ export function checkText(c: UiCheck, findings: StoredFinding[], opts: { perRule
   const perRule = opts.perRule ?? 5;
   const max = opts.max ?? 60;
   const s = c.summary;
-  const head = `检查 ${c.id}（${c.kind === "source" ? "源码" : c.kind === "page" ? "页面" : "对照"}，${truncate(c.target, 120)}${c.scene ? `，场景 ${c.scene}` : ""}${c.spec ? `，规范 ${c.spec}` : ""}）：${OUTCOME_WORD[c.outcome]}。待处理：错误 ${s.error}，提醒 ${s.warn}${s.design ? `，规范要改 ${s.design}` : ""}${s.ignored ? `；已忽略 ${s.ignored}` : ""}。${s.note ? s.note : ""}`;
+  const head = `检查 ${c.id}（${c.kind === "source" ? "源码" : c.kind === "page" ? "页面" : "对照"}，${truncate(c.target, 120)}${c.scene ? `，场景 ${c.scene}` : ""}${c.baseline ? `，基准 ${truncate(c.baseline, 120)}` : ""}${c.spec ? `，规范 ${c.spec}` : ""}）：${OUTCOME_WORD[c.outcome]}。待处理：错误 ${s.error}，提醒 ${s.warn}${s.design ? `，规范要改 ${s.design}` : ""}${s.ignored ? `；已忽略 ${s.ignored}` : ""}。${s.note ? s.note : ""}`;
   const open = findings;
   if (!open.length) return head;
   const lines = [head, ""];

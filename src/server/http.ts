@@ -2492,6 +2492,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   (await import("../uidesign/protos-http.ts")).registerUiDesignProtoRoutes(server, app, who);
   // Comments on a prototype, and the overlay on its preview page (uidesign/comments.ts, §7).
   (await import("../uidesign/comments-http.ts")).registerUiDesignCommentRoutes(server, app, who);
+  // Node pairs of comparison checks, and the comparison after a prototype is migrated (uidesign/compare-check.ts, §8.4).
+  (await import("../uidesign/compare-http.ts")).registerUiDesignCompareRoutes(server, app, who);
   registerLongTaskRoutes(server, app, who);
   registerStudyRoutes(server, app, who);
   attachPluginStreams(app, server.server);

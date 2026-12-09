@@ -152,6 +152,7 @@ export function pluginContext(app: App, env: PluginEnv, c: { userId: string; spa
     // Their own connection, or one someone shared with them (auth/connection-sharing.ts).
     connection: async (provider) => (await import("../auth/connection-sharing.ts")).pluginConnectionFor(app, c.userId, provider),
     saveArtifact: async (input) => (await import("./artifacts.ts")).savePluginArtifact(app, { userId: c.userId, runId: c.runId, plugin: env.id }, input),
+    saveProbe: async (probe) => (await import("../uidesign/probe-store.ts")).savePluginProbe(app, { runId: c.runId, spaceId: c.spaceId }, probe),
   };
 }
 
