@@ -74,7 +74,9 @@ type Row = { key: string; section?: CompareSection; group?: FindingGroup; f?: St
 const rows = computed<Row[]>(() => {
   const ofGroup = (g: FindingGroup, part = ""): Row[] => [{ key: `g:${part}:${g.rule}`, group: g }, ...g.items.map((f) => ({ key: f.id, group: g, f }))];
   if (!isCompare.value) return groups.value.flatMap((g) => ofGroup(g));
-  return sections.value.flatMap((s) => [{ key: `s:${s.part}`, section: s }, ...s.groups.flatMap((g) => ofGroup(g, s.part))]);
+  // “没找到” and “多出来的” are one rule each: the part's heading says it, no rule row under it.
+  const bare = (s: CompareSection) => (s.part === "missing" || s.part === "extra") && s.groups.length === 1;
+  return sections.value.flatMap((s) => [{ key: `s:${s.part}`, section: s }, ...s.groups.flatMap((g) => (bare(s) ? ofGroup(g, s.part).slice(1) : ofGroup(g, s.part)))]);
 });
 const count = (s: StoredFinding["status"]) => findings.value.filter((f) => f.status === s).length;
 const statusOptions = computed(() => [
@@ -306,7 +308,7 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
               <form class="ud-add" @submit.prevent="addPair">
                 <label class="field"><span>基准节点</span><input v-model="addExpected" class="input mono sm" placeholder="节点 id 或选择器" aria-label="基准节点的 id 或选择器" /></label>
                 <span class="ud-arrow" aria-hidden="true">↔</span>
-                <label class="field"><span>页面节点</span><input ref="actualInput" v-model="addActual" class="input mono sm" placeholder=".refund-dialog > .amount-bar" aria-label="页面节点的 id 或选择器" /></label>
+                <label class="field"><span>页面节点</span><input ref="actualInput" v-model="addActual" class="input mono sm" placeholder="节点 id 或选择器" aria-label="页面节点的 id 或选择器" /></label>
                 <button class="btn sm" :disabled="saving || !addExpected.trim() || !addActual.trim()">加一对</button>
               </form>
               <p v-if="addError" class="small ud-err" role="alert">{{ addError }}</p>
@@ -416,7 +418,8 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
                 <button v-if="r.f.rule === 'compare.component.missing' && r.f.status === 'open' && compare?.key !== null" type="button" class="btn ghost sm" @click="pointAt(r.f)">指给它</button>
                 <span v-if="r.f.status !== 'open'" class="badge" :class="{ ok: r.f.status === 'fixed' }">{{ FINDING_STATUS[r.f.status] }}</span>
               </div>
-              <p v-if="(r.f.expected || r.f.actual) && r.f.rule !== 'compare.component.missing'" class="small ud-delta">
+              <p v-if="r.f.rule === 'compare.component.extra'" class="small"><span class="muted">页面上多出：</span>{{ r.f.actual }}</p>
+              <p v-else-if="(r.f.expected || r.f.actual) && r.f.rule !== 'compare.component.missing'" class="small ud-delta">
                 <span class="muted">期望</span> <code>{{ r.f.expected ?? "—" }}</code> <span class="muted">→ 实际</span> <code>{{ r.f.actual ?? "—" }}</code><template v-if="r.f.delta !== undefined"> <span class="muted">（差 {{ r.f.delta }}）</span></template>
               </p>
               <p v-if="r.f.fix" class="small"><span class="muted">建议：</span><RichText :text="r.f.fix" /></p>
@@ -547,6 +550,12 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
   font-size: 14px;
   font-weight: 650;
 }
+.ud-used {
+  justify-items: start;
+}
+.ud-used > .ud-used-list {
+  justify-self: stretch;
+}
 .ud-kept,
 .ud-used {
   display: grid;
@@ -629,6 +638,9 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
   padding: 18px 4px 8px;
   border-bottom: 2px solid var(--line-strong);
   min-width: 0;
+}
+.ud-part > :first-child {
+  flex: none;
 }
 .ud-part-t {
   display: grid;
