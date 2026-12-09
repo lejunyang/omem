@@ -232,7 +232,7 @@ export function compareAndRecord(app: App, c: CompareInput): CompareOutcome {
   const more = Object.values(result.more).reduce((n, x) => n + x, 0);
   const head = compareText(result, { perRule: 0 }).split("\n")[0];
   const check = recordCheck(app, {
-    spaceId: c.spaceId, runId: c.runId, workId: c.workId ?? null, kind: "compare", target: c.target, scene: c.actual.scene ?? null, spec: c.specName,
+    spaceId: c.spaceId, runId: c.runId, workId: c.workId ?? null, by: c.by, kind: "compare", target: c.target, scene: c.actual.scene ?? null, spec: c.specName,
     probeId: c.actualId, baseline: c.baseline.key, baselineProbeId: c.baseline.probeId, findings,
     outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean",
     summary: { nodes: result.nodes.actual, note: [head, more ? `另有 ${more} 处同类问题没有逐条存` : ""].filter(Boolean).join("；") },

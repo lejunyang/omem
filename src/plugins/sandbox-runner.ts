@@ -76,6 +76,7 @@ function contextOf(c: { call: number; userId: string; spaceId: string; runId: st
     saveSource: (input: unknown) => rpc("saveSource", { input, call }),
     saveArtifact: (input: { name: string; data: Uint8Array; caption?: string }) =>
       rpc("saveArtifact", { input: { name: input?.name, caption: input?.caption, data: Buffer.from(input?.data ?? new Uint8Array()).toString("base64") }, call }),
+    saveProbe: (probe: unknown) => rpc("saveProbe", { probe, call }),
     watches: {
       add: (input: unknown) => rpc("watches.add", { input, call }),
       remove: (id: string) => rpc("watches.remove", { id, call }),

@@ -1,7 +1,7 @@
 ---
 description: 评审项“界面规范”：这次改动里的界面代码有没有按空间的设计规范写（token、组件、允许的覆盖），哪些要改、哪些该改规范、哪些可以记成例外
 skills: [uidesign-check]
-tools: [search, scan, read_source, find_symbol, list_pages, read_page, read_skill, uidesign_spec, uidesign_lint, uidesign_findings]
+tools: [search, scan, read_source, find_symbol, list_pages, read_page, read_skill, uidesign_spec, uidesign_lint, uidesign_findings, uidesign_probe, uidesign_check]
 review:
   label: 界面规范
   blocks: major
