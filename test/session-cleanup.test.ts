@@ -325,7 +325,7 @@ describe("unified ACP cleanup", () => {
     expect(deleted()).toEqual(["before-change"]);
     expect(pending(app)).toEqual([]);
     // A record that gave up on that before this version goes back in line.
-    const sql = migrations.at(-1)!;
+    const sql = migrations.find((m) => m.includes("alter table session_cleanup add column command"))!;
     run(app.db, "insert into session_cleanup(backend_key,session_id,transport,profile_id,fingerprint,app_id,cwd,run_id,owner_pid,ready,retry_at,attempts,failed_at,failure_reason) values('acp:old','gave-up','acp','fake-acp','old',null,?,null,?,1,'',12,'2026-12-08T00:00:00Z','创建时使用的后端配置已变更或移除，等待原配置恢复后重试')", app.home, process.pid);
     run(app.db, sql.split(";")[1]); // the migration's requeue, the column being there already
     expect(all(app.db, "select attempts, failed_at from session_cleanup where session_id = 'gave-up'")).toEqual([{ attempts: 0, failed_at: null }]);

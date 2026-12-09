@@ -1,4 +1,5 @@
-import { execFile, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { execFileAsync, type ExecError } from "./spawner.ts";
 import { existsSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -47,21 +48,16 @@ export function git(cwd: string, args: string[], input?: string, env?: Record<st
  * ls-remote) or may take seconds on a large repository. Every HTTP request, tool call and timer
  * waited while a synchronous `git fetch` ran (up to its two-minute timeout).
  */
-export function gitAsync(cwd: string, args: string[], opts: { timeoutMs?: number; maxBuffer?: number; env?: Record<string, string>; input?: string } = {}): Promise<GitResult> {
-  return new Promise((resolve) => {
-    const child = execFile("git", args, {
-      cwd,
-      encoding: "utf8",
-      maxBuffer: opts.maxBuffer ?? 256 * 1024 * 1024,
-      timeout: opts.timeoutMs ?? 0,
-      env: { ...process.env, ...GIT_ENV, ...opts.env },
-      windowsHide: true,
-    }, (error, stdout, stderr) => resolve({ ok: !error, stdout: stdout ?? "", stderr: stderr || (error ? String(error) : "") }));
-    if (opts.input !== undefined) {
-      child.stdin?.on("error", () => {}); // A failed command may close stdin before reading it.
-      child.stdin?.end(opts.input);
-    }
-  });
+export async function gitAsync(cwd: string, args: string[], opts: { timeoutMs?: number; maxBuffer?: number; env?: Record<string, string>; input?: string } = {}): Promise<GitResult> {
+  // Started by the resident helper (core/spawner.ts): a fork from the service itself blocks its main
+  // thread for 50–120 ms at the sizes it runs at.
+  try {
+    const r = await execFileAsync("git", args, { cwd, maxBuffer: opts.maxBuffer ?? 256 * 1024 * 1024, timeout: opts.timeoutMs ?? 0, env: { ...process.env, ...GIT_ENV, ...opts.env }, windowsHide: true, ...(opts.input !== undefined ? { input: opts.input } : {}) });
+    return { ok: true, stdout: r.stdout, stderr: r.stderr };
+  } catch (e) {
+    const err = e as ExecError;
+    return { ok: false, stdout: String(err.stdout ?? ""), stderr: String(err.stderr ?? "") || String(err) };
+  }
 }
 
 let available: boolean | undefined;
@@ -200,28 +196,26 @@ export async function resolveRefAsync(dir: string, name: string, refs?: Map<stri
 }
 
 /** Batch output contains byte counts, so decode each blob only after splitting the buffer. */
-export function gitBlobBatchAsync(dir: string, objects: string[]): Promise<Map<string, Buffer>> {
-  return new Promise((resolve) => {
-    const child = execFile("git", ["cat-file", "--batch"], { cwd: dir, encoding: "buffer", maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...GIT_ENV }, windowsHide: true }, (error, stdout) => {
-      const blobs = new Map<string, Buffer>();
-      if (!error) {
-        let at = 0;
-        for (const object of objects) {
-          const nl = stdout.indexOf(10, at);
-          if (nl < 0) break;
-          const [, type, bytes] = stdout.subarray(at, nl).toString("utf8").split(" ");
-          at = nl + 1;
-          if (!bytes || !/^\d+$/.test(bytes)) continue;
-          const size = Number(bytes);
-          if (type === "blob") blobs.set(object, stdout.subarray(at, at + size));
-          at += size + 1;
-        }
-      }
-      resolve(blobs);
-    });
-    child.stdin?.on("error", () => {});
-    child.stdin?.end(objects.join("\n") + "\n");
-  });
+export async function gitBlobBatchAsync(dir: string, objects: string[]): Promise<Map<string, Buffer>> {
+  const blobs = new Map<string, Buffer>();
+  let stdout: Buffer;
+  try {
+    stdout = (await execFileAsync("git", ["cat-file", "--batch"], { cwd: dir, encoding: "buffer", maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...GIT_ENV }, windowsHide: true, input: objects.join("\n") + "\n" })).stdout;
+  } catch {
+    return blobs;
+  }
+  let at = 0;
+  for (const object of objects) {
+    const nl = stdout.indexOf(10, at);
+    if (nl < 0) break;
+    const [, type, bytes] = stdout.subarray(at, nl).toString("utf8").split(" ");
+    at = nl + 1;
+    if (!bytes || !/^\d+$/.test(bytes)) continue;
+    const size = Number(bytes);
+    if (type === "blob") blobs.set(object, stdout.subarray(at, at + size));
+    at += size + 1;
+  }
+  return blobs;
 }
 
 /**

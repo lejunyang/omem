@@ -443,6 +443,8 @@ const pause = () => new Promise<void>((r) => setTimeout(r, 10));
 let active: { app: App; stop: boolean; done: Promise<void> } | null = null;
 
 async function loop(app: App, st: BackfillState, me: { stop: boolean }) {
+  // The first slice waits a turn too: the request that started it answers first ("running").
+  await pause();
   const ctx = { repos: repos(app) };
   try {
     while (!me.stop) {
