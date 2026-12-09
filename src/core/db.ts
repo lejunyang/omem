@@ -3487,6 +3487,25 @@ export const migrations: readonly string[] = [
    create unique index if not exists uidesign_comments_seq on uidesign_comments(proto_id, seq);
    create index if not exists uidesign_comments_status on uidesign_comments(proto_id, status);
    create index if not exists uidesign_protos_preview on uidesign_protos(preview_id);`,
+  // Comparison checks (uidesign/compare-check.ts): what a page was compared against (`baseline`: a
+  // probe, a Figma node, a confirmed prototype version's scene) and the baseline's own probe. Node
+  // pairs people gave between a baseline and a page (path and root selector) are kept and used again.
+  `alter table uidesign_checks add column baseline text;
+   alter table uidesign_checks add column baseline_probe_id text;
+   create table if not exists uidesign_pairs (
+     id text primary key,
+     space_id text not null,
+     baseline text not null,
+     page text not null,
+     root text not null,
+     pairs text not null,
+     created_by text not null,
+     created_at text not null,
+     updated_by text not null,
+     updated_at text not null
+   );
+   create unique index if not exists uidesign_pairs_key on uidesign_pairs(space_id, baseline, page, root);
+   create index if not exists uidesign_pairs_space on uidesign_pairs(space_id, updated_at);`,
 ];
 
 /**
