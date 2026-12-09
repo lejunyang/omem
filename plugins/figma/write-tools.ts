@@ -52,7 +52,8 @@ export function registerWriteTools(api: PluginApi) {
       const key = fileKey(a.file);
       const node = a.node ? nodeId(a.node) : /[?&]node-id=/.test(a.file) ? nodeId(a.file) : undefined;
       if (node && !/^I?\d+:\d+(;I?\d+:\d+)*$/.test(node)) throw new Error(`节点 id 不对：${node}（写成 1:2，或链接里的 node-id=1-2）`);
-      const message = a.message;
+      // A connection shared with the caller posts as its owner: the comment says who asked for it.
+      const message = c.shared ? `${a.message}\n\n（由${c.shared.forName}经 omem 发出）` : a.message;
       const body = a.reply_to ? { message, comment_id: a.reply_to.trim() } : node ? { message, client_meta: { node_id: node, node_offset: { x: 0, y: 0 } } } : { message };
       let r: { id?: string };
       try {
@@ -61,7 +62,7 @@ export function registerWriteTools(api: PluginApi) {
         writeRefused(ctx, e, feature, "发评论");
       }
       const where = a.reply_to ? `回复了评论 ${a.reply_to}` : node ? `在节点 ${node} 上发了评论` : "对文件发了评论";
-      return `已${where}（评论 ${r.id ?? "?"}，以 ${c.account} 的身份）：${node ? nodeLink(key, node) : `https://www.figma.com/design/${key}`}`;
+      return `已${where}（评论 ${r.id ?? "?"}，以 ${c.account} 的身份${c.shared ? `，用 ${c.shared.ownerName} 共享的连接，正文末尾注明了是你让发的` : ""}）：${node ? nodeLink(key, node) : `https://www.figma.com/design/${key}`}`;
     },
   });
 
@@ -92,7 +93,7 @@ export function registerWriteTools(api: PluginApi) {
         writeRefused(ctx, e, feature, "挂开发资源");
       }
       if (r.errors?.length) throw new Error(`Figma 没挂上：${r.errors.map((x) => x.error).join("；")}`);
-      return `已把“${a.name}”挂到节点 ${node} 上（开发资源 ${r.links_created?.[0]?.id ?? "?"}，以 ${c.account} 的身份）：${nodeLink(key, node)}`;
+      return `已把“${a.name}”挂到节点 ${node} 上（开发资源 ${r.links_created?.[0]?.id ?? "?"}，以 ${c.account} 的身份${c.shared ? `，用 ${c.shared.ownerName} 共享的连接` : ""}）：${nodeLink(key, node)}`;
     },
   });
 }

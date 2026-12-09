@@ -133,14 +133,25 @@ export type PluginPlatform = {
   syncMinutes?: number;
   /** A few lines for the agent: how to find ids, what each reader gives. */
   guide?: string;
+  /**
+   * People may share their connection with members (src/auth/connection-sharing.ts): a member who has
+   * not connected the platform uses it through `ctx.connection()`, which then says so (`shared`).
+   */
+  shareable?: boolean;
 };
 export type PlatformWatch = { id: string; provider: string; kind: string; target: string; title: string; spaceId: string; lastRunAt: string | null; lastError: string | null };
 
 /** `uri`: the platform's own stable address of the thing (`notion:page/<id>`), so a later capture updates it instead of adding another. */
 export type PluginSourceInput = { space?: string; kind?: "doc" | "chat" | "web" | "note"; uri: string; title: string; text: string; meta?: Record<string, unknown> };
 
-/** `base`: where its calls go (the provider's apiBase), null when the owner has not set it up. */
-export type PluginConnection = { account: string; scopes: string[]; base: string | null; fetch(path: string, init?: RequestInit): Promise<Response> };
+/**
+ * `base`: where its calls go (the provider's apiBase), null when the owner has not set it up.
+ * `shared`: the caller has not connected the platform and this is someone else's connection shared with
+ * them; the platform sees its owner, so what is written for the caller should say who asked for it.
+ */
+export type PluginConnection = { account: string; scopes: string[]; base: string | null; fetch(path: string, init?: RequestInit): Promise<Response>; shared?: PluginSharedConnection };
+export type { PluginSharedConnection } from "../../packages/plugin-sdk/objects.ts";
+import type { PluginSharedConnection } from "../../packages/plugin-sdk/objects.ts";
 
 export type PluginSignal = { kind: string; keys: Record<string, unknown>; payload?: unknown };
 /**

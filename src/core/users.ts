@@ -27,6 +27,11 @@ export type UserStatus = "active" | "pending";
 export type UserSettings = {
   sessionOthers?: import("./config.ts").SessionOthers | null;
   loginAny?: boolean; featuresOff?: Record<string, string[]>;
+  /**
+   * Connections the person shares with others, by provider (auth/connection-sharing.ts): `members` the
+   * ones listed, `all` every member; left out, only themselves. Only platforms whose pack allows it.
+   */
+  connectionSharing?: Record<string, { scope: "members" | "all"; members: string[] }>;
   /** `docs`: their recently opened documents (on when never set, as before it existed). */
   larkCapture?: { group?: boolean; p2p?: boolean; docs?: boolean };
   /** Which documents omem leaves out when it keeps them on its own (channels/lark-doc-filter.ts). */

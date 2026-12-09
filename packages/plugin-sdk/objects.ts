@@ -35,7 +35,13 @@ export type PluginRunAs = {
   ruleId: string; anyone: boolean; forMember: boolean; acting: string | null;
   members: { userId: string; name: string; status: "pending" | "granted" | "declined" | "revoked" | "unavailable"; reason: string | null; updatedAt: string | null; usable: boolean; larkOpenId: string | null }[];
 };
-export type PluginConnection = { account: string; scopes: string[]; base: string | null; fetch(path: string, init?: RequestInit): Promise<Response> };
+/**
+ * `shared`: the caller has not connected the platform and this is a connection someone shared with
+ * them; the platform sees its owner (`ownerName`), so what is written for the caller should say who
+ * asked for it (`forName`).
+ */
+export type PluginConnection = { account: string; scopes: string[]; base: string | null; fetch(path: string, init?: RequestInit): Promise<Response>; shared?: PluginSharedConnection };
+export type PluginSharedConnection = { owner: string; ownerName: string; for: string; forName: string };
 export type PluginSignal = { kind: string; keys: Record<string, unknown>; payload?: unknown };
 /**
  * `revision`: your own mark of a change that is not a status (head commit + comment count); when it
