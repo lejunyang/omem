@@ -35,9 +35,6 @@ export function sqlitePlan(db: Db, sql: string, ...params: SqlParams): string[] 
  */
 export function postgresPlan(db: Db, sql: string, params: SqlParams = [], indexes: string[] = [], options: { dropOthers?: boolean } = {}): string | null {
   if (dbBackend(db) !== "postgres") return null;
-  // The translation layer rewrites a recursive CTE only at the start of a statement (sql-dialect/recursive.ts),
-  // not after `explain`: PostgreSQL would refuse the SQLite form (0A000).
-  if (/^\s*with\s+recursive\b/i.test(sql)) throw new Error("postgresPlan：翻译层不改写 explain 后面的递归 CTE，这类语句没法看 PostgreSQL 的计划");
   exec(db, "begin");
   try {
     if (indexes.length) {
