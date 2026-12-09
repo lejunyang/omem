@@ -3487,6 +3487,9 @@ export const migrations: readonly string[] = [
    create unique index if not exists uidesign_comments_seq on uidesign_comments(proto_id, seq);
    create index if not exists uidesign_comments_status on uidesign_comments(proto_id, status);
    create index if not exists uidesign_protos_preview on uidesign_protos(preview_id);`,
+  // A style patch on a comment (uidesign/patches.ts): values tweaked on the preview page, kept as JSON
+  // (selector, element text, each property's old and new value and token); the prototyper writes it back.
+  `alter table uidesign_comments add column patch text;`,
 ];
 
 /**
