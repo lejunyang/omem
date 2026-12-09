@@ -46,3 +46,17 @@ export function tokenize(sql: string, dialect: "sqlite" | "postgres" = "sqlite")
 export const isCode = (t: Token) => t.kind !== "space" && t.kind !== "comment";
 export const word = (t: Token | undefined) => t && ["identifier", "keyword"].includes(t.kind) ? t.text.toLowerCase() : "";
 export const identifier = (t: Token | undefined) => !t ? "" : t.kind === "quoted" ? t.text.slice(1, -1).replaceAll('""', '"') : t.text;
+/**
+ * Index of the first code token after an `explain` prefix (`explain`, `explain analyze verbose`,
+ * `explain (format text)`), `at` itself when there is none: the statement it describes starts there.
+ */
+export function afterExplain(code: Token[], at = 0): number {
+  if (word(code[at]) !== "explain") return at;
+  let n = at + 1;
+  if (code[n]?.text === "(") {
+    for (let depth = 0; n < code.length; n++) { if (code[n].text === "(") depth++; else if (code[n].text === ")" && --depth === 0) break; }
+    return n + 1;
+  }
+  while (["analyze", "analyse", "verbose"].includes(word(code[n]))) n++;
+  return n;
+}

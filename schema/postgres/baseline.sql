@@ -1556,7 +1556,7 @@ CREATE INDEX rule_firings_rule on rule_firings(rule_id, at);
 CREATE INDEX rule_handled_key on rule_handled(key);
 
 -- index: rules_full_access
-CREATE INDEX rules_full_access on rules(id,name) where omem_compat.instr(((actions)::jsonb)::text, '"fullAccess":true') > 0;
+CREATE INDEX rules_full_access on rules(id,name) where omem_compat.instr(omem_compat.json(actions), '"fullAccess":true') > 0;
 
 -- index: rules_by_space
 CREATE INDEX rules_by_space on rules(space_id,created_at);

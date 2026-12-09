@@ -1,4 +1,4 @@
-import { tokenize, isCode, word, identifier, type Token } from "./lexer.ts";
+import { tokenize, isCode, word, identifier, afterExplain, type Token } from "./lexer.ts";
 import type { TableShape } from "./index.ts";
 
 interface Edit { start: number; end: number; text: string }
@@ -207,7 +207,7 @@ export function outputShape(sql: string, tables: TableShape[]) {
   }
   let start = 0;
   for (let i = 0; i <= ts.length; i++) if (i === ts.length || ts[i].text === ";") {
-    let qstart = start;
+    let qstart = afterExplain(ts, start);
     if (word(ts[start]) === "create" && word(ts[start + 1]) === "view") {
       const as = ts.findIndex((t, n) => n > start && n < i && word(t) === "as"); if (as >= 0) qstart = as + 1;
     }

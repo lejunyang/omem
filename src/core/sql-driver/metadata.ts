@@ -176,6 +176,7 @@ export function eachProjections(sql: string): { sql: string; outputs: Record<num
   }
   if (!aliases.size) return { sql, outputs: {} };
   const outputs: Record<number, OutputContract> = {}, edits: Array<{ start: number; end: number; text: string }> = [];
+  const typed: Array<{ alias: string; col: string }> = [];
   let start = -1, columnIndex = 0; depth = 0;
   const project = (end: number) => {
     const part = tokens.slice(start, end); if (word(part[0]) === "distinct") part.shift();
@@ -183,6 +184,7 @@ export function eachProjections(sql: string): { sql: string; outputs: Record<num
     const alias = qualified ? pgName(part[0]) : relations === 1 && aliases.size === 1 ? [...aliases][0] : "";
     const col = identifier(part[qualified ? 2 : 0]), expressionEnd = qualified ? 3 : 1;
     if (aliases.has(alias) && ["key", "value", "atom"].includes(col) && (part.length === expressionEnd || word(part[expressionEnd]) === "as" || bareAlias(part, expressionEnd))) {
+      typed.push({ alias, col });
       const q = quote(alias), value = `${q}.${quote(col)}`;
       const expression = col === "key" ? `case when ${q}.fullkey = ${q}.path || '[' || ${q}.key || ']' then to_jsonb(${value}::bigint) else to_jsonb(${value}) end`
         : `case when ${q}.type in ('integer','real','true','false','array','object') then ${value}::jsonb when ${q}.type='null' then null::jsonb else to_jsonb(${value}) end`;
@@ -200,6 +202,43 @@ export function eachProjections(sql: string): { sql: string; outputs: Record<num
     else if (!depth && start >= 0 && token.text === ",") { project(i); start = i + 1; }
   }
   if (start >= 0) project(tokens.length);
-  for (const edit of edits.reverse()) sql = sql.slice(0, edit.start) + edit.text + sql.slice(edit.end);
+  const grouping = groupByTypes(tokens, typed, relations === 1 && aliases.size === 1 ? [...aliases][0] : "");
+  if (grouping) edits.push(grouping);
+  for (const edit of edits.sort((a, b) => b.start - a.start)) sql = sql.slice(0, edit.start) + edit.text + sql.slice(edit.end);
   return { sql, outputs };
+}
+/**
+ * `select j.value … group by j.value`: the output now reads the value together with its type (and a key with
+ * fullkey and path), which PostgreSQL refuses unless those are grouped too (42803). Grouping by them as well
+ * changes nothing SQLite would group together: SQLite also keeps 1 and '1' apart.
+ */
+function groupByTypes(tokens: Token[], typed: Array<{ alias: string; col: string }>, implicit: string): { start: number; end: number; text: string } | undefined {
+  if (!typed.length) return;
+  let depth = 0, from = -1, to = tokens.length;
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i].text === "(") depth++;
+    else if (tokens[i].text === ")") depth--;
+    else if (depth) continue;
+    else if (from < 0 && word(tokens[i]) === "group" && word(tokens[i + 1]) === "by") from = i + 2;
+    else if (from >= 0 && (["having", "order", "limit", "offset", "window", "union", "intersect", "except"].includes(word(tokens[i])) || tokens[i].text === ";")) { to = i; break; }
+  }
+  if (from < 0 || to <= from) return;
+  const items: Token[][] = [];
+  for (let i = from, d = 0, s = from; i <= to; i++) {
+    if (i < to && tokens[i].text === "(") d++; else if (i < to && tokens[i].text === ")") d--;
+    else if (i === to || !d && tokens[i].text === ",") { items.push(tokens.slice(s, i)); s = i + 1; }
+  }
+  const named = (item: Token[]) => item.length === 3 && item[1].text === "." ? { alias: pgName(item[0]), col: identifier(item[2]) } : item.length === 1 ? { alias: implicit, col: identifier(item[0]) } : undefined;
+  const present = new Set(items.map(named).filter(n => n).map(n => `${n!.alias}.${n!.col}`));
+  const extra: string[] = [];
+  for (const { alias, col } of typed) {
+    if (!present.has(`${alias}.${col}`)) continue;
+    for (const needed of col === "key" ? ["fullkey", "path"] : ["type"]) {
+      if (present.has(`${alias}.${needed}`)) continue;
+      present.add(`${alias}.${needed}`); extra.push(`${quote(alias)}.${quote(needed)}`);
+    }
+  }
+  if (!extra.length) return;
+  const end = tokens[to - 1].end;
+  return { start: end, end, text: `, ${extra.join(", ")}` };
 }

@@ -44,6 +44,15 @@ it("counts paired and unpaired rounds, states, adoption, hold percentiles and re
   const plan = sqlitePlan(app.db, pairingSql, from, to)?.join("\n");
   if (plan) for (const index of ["runs_insights", "runs_parent", "pair_notes_scout", "progress_tokens"]) expect(plan).toContain(index);
 });
+it("orders hold times as numbers whatever their number of digits", async () => {
+  // As text 200 sorts before 9: the median would be 200 and the maximum "9".
+  const day = "2026-12-05T12:00:00.000Z", insert = "insert into runs(id,kind,status,title,created_at,space_id,input,output,parent_id) values(?,?,'done','测试',?,'personal',?,?,?)";
+  for (const [n, holdMs] of [9, 10, 200].entries()) {
+    run(app.db, insert, `digits-${n}`, "ask", day, "{}", JSON.stringify({ personalTurn: true }), null);
+    run(app.db, insert, `digits-scout-${n}`, "pair-scout", day, JSON.stringify({ deliver: "hold" }), JSON.stringify({ pairing: { holdMs } }), `digits-${n}`);
+  }
+  expect((await pairingInsights(app, "2026-12-05T00:00:00.000Z", "2026-12-06T00:00:00.000Z")).hold).toEqual({ rounds: 3, medianMs: 10, maxMs: 200 });
+});
 it("serves the date-filtered endpoint only to the owner", async () => {
   const owner = await server.inject("/api/insights/pairing?from=2026-12-01&to=2026-12-01");
   expect(owner.statusCode).toBe(200);
