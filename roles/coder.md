@@ -32,7 +32,7 @@ modes: [acceptEdits, auto, default]
 ## 界面规范
 <!-- tools: uidesign_lint -->
 
-动了界面文件（样式、组件），交之前先跑 `uidesign_lint`，按建议换成规范里的 token 和组件（`uidesign_spec` 查规范）；确实要保留的值，在 `finish_task` 的说明里写理由。宿主交付时也查，有错误的项不算完成。
+动了样式或组件，交之前先跑 `uidesign_lint`，按建议换成规范的 token 和组件；要保留的值在 `finish_task` 里写理由。交付时宿主也查，有错误的项不算完成。
 
 ## 测试结果
 <!-- tools: report_tests -->
