@@ -229,7 +229,10 @@ new AgentSideConnection(
       // file, remove one, or make an omem tool call; it says the calls' results (and the session) as JSON.
       if (process.env.FAKE_MODE === "uidesign-proto") {
         const marks = [...prompt.matchAll(/PROTO_SCRIPT:([A-Za-z0-9+/=]+)/g)];
-        const steps = marks.length ? JSON.parse(Buffer.from(marks.at(-1)![1], "base64").toString("utf8")) as ({ write: string; text: string } | { remove: string } | { call: string; args: Record<string, unknown> })[] : [];
+        // `{proto}` in a step stands for the prototype's id, read from the task (a standalone page's folder protos/<id>/).
+        const protoId = /protos\/(udp[\w-]+)\//.exec(prompt)?.[1] ?? "";
+        const script = marks.length ? Buffer.from(marks.at(-1)![1], "base64").toString("utf8").replaceAll("{proto}", protoId) : "[]";
+        const steps = JSON.parse(script) as ({ write: string; text: string } | { remove: string } | { call: string; args: Record<string, unknown> })[];
         const cwd = cwds.get(p.sessionId)!;
         const results: { tool: string; isError: boolean; text: string }[] = [];
         let client: Client | null = null;
