@@ -150,6 +150,7 @@ export function pluginContext(app: App, env: PluginEnv, c: { userId: string; spa
     },
     present: (kind, data, conversationId) => presentBlock(app, env, { ...c, kind, data, conversationId }).id,
     connection: async (provider) => (await import("../auth/connections.ts")).pluginConnection(app, c.userId, provider),
+    saveArtifact: async (input) => (await import("./artifacts.ts")).savePluginArtifact(app, { userId: c.userId, runId: c.runId, plugin: env.id }, input),
   };
 }
 

@@ -181,6 +181,25 @@ export async function attachText(app: App, runId: string, content: string, meta:
   }
 }
 
+/**
+ * Bytes handed in by a tool (a plugin's ctx.saveArtifact: a rendered Figma frame, an export) as one
+ * artifact of the run, under the same limits as a file in the inbox. `name` is reduced to a file name.
+ */
+export async function attachBytes(app: App, runId: string, data: Uint8Array, name: string, meta: Meta): Promise<Artifact> {
+  const workId = await workOf(app, runId), spaceId = getRun(app, runId).spaceId;
+  const clean = basename(name.replace(/\\/g, "/")).replace(/[\u0000-\u001f<>:"|?*]/g, "_").replace(/^\.+/, "").slice(0, 120) || "file.bin";
+  const dir = mkdtempSync(join(artifactInbox(app, runId), ".bytes-"));
+  const file = join(dir, clean);
+  try {
+    writeFileSync(file, data, { mode: 0o600 });
+    const { artifact, skipped } = take(app, runId, workId, spaceId, file, clean, meta, true);
+    if (!artifact) throw new HttpError(400, `没有存下：${skipped}`);
+    return artifact;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** Bytes a delegation (or a run outside one) already keeps. */
 const used = (app: App, runId: string, workId: string | null) =>
   one<{ n: number }>(app.db, workId ? "select coalesce(sum(size), 0) n from run_artifacts where work_id = ?" : "select coalesce(sum(size), 0) n from run_artifacts where run_id = ? and work_id is null", workId ?? runId)!.n;

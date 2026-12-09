@@ -162,6 +162,13 @@ export async function startSandbox(
       }
       case "saveSource":
         return saveSourceFor(need(), a.input);
+      case "saveArtifact": {
+        const x = need();
+        const { savePluginArtifact, MAX_PLUGIN_ARTIFACT } = await import("./artifacts.ts");
+        const data = typeof a.input?.data === "string" ? a.input.data : "";
+        if (data.length > Math.ceil(MAX_PLUGIN_ARTIFACT / 3) * 4 + 4) throw new Error(`超过 ${MAX_PLUGIN_ARTIFACT / 1024 / 1024} MB 上限`);
+        return savePluginArtifact(app, { userId: x.userId ?? OWNER, runId: x.runId, plugin: plugin.id }, { name: String(a.input?.name ?? ""), caption: typeof a.input?.caption === "string" ? a.input.caption : undefined, data: new Uint8Array(Buffer.from(data, "base64")) });
+      }
       case "watches.add":
         return watchesFor(need()).add(a.input);
       case "watches.remove":
