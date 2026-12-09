@@ -11,6 +11,9 @@ import { classSchema, specAiSchema } from "../core/ai-policy-schema.ts";
 import { proposalArgs, startPolicyDraft, submitPolicyDraft } from "./ai-policy-proposal.ts";
 import { listMockSets, getMockSet, getMockSpace } from "../mocks/store.ts";
 import { proposalInput, proposeMockChange } from "../mocks/proposals.ts";
+import { specProposalInput, proposeSpecChange } from "../uidesign/spec-proposals.ts";
+import { readSpec, specExists, specNameFor } from "../uidesign/spec.ts";
+import { specText } from "../uidesign/spec-text.ts";
 import { actTool, fetchTool, readTool, replayTool, tabsTool, waitTool, type BrowserOrigin } from "../remote/browser-tools.ts";
 import { tabsOverviewTool, tabsProposeTool } from "../remote/browser-tabs-tools.ts";
 import { submitTabPlanTool } from "../remote/browser-tabs-plan.ts";
@@ -1987,6 +1990,33 @@ def({
     const target = writeSpace(ctx, a.setId ? getMockSpace(ctx.app, a.setId) : a.space, "sources.edit");
     if (a.space && a.space !== target) throw new HttpError(400, "集不在指定空间");
     return JSON.stringify(proposeMockChange(ctx.app, a, target, ctx.runId, runThread(ctx)));
+  },
+});
+
+// Design specs (docs/v2/ui-design.md §4, uidesign/spec.ts): read the space's spec, propose a change to it.
+def({
+  name: "uidesign_spec",
+  description: "读这个空间的界面设计规范（已合并继承）。part：summary（默认：token 档位、组件和自有块的名字、页面模式和它们的状态、开着的规则）、tokens、components（name 按名字筛）、pattern:<id>、rules（规则、例外、容差）、readme（范围、主题、软规则）。仓库空间没设时用所属业务空间的规范。",
+  schema: z.strictObject({
+    part: z.string().max(100).optional().describe("summary | tokens | components | pattern:<id> | rules | readme"),
+    space: z.string().max(100).optional().describe("默认当前空间"),
+    name: z.string().max(100).optional().describe("part=components 时按组件名或 Figma 名筛"),
+  }),
+  handler: (ctx, a) => {
+    const id = space(ctx, a.space);
+    const which = specNameFor(ctx.app, id);
+    if (!which) return `这个空间还没有设计规范（空间 ${id} 的设置 uidesign.spec 没有指定，所属的业务空间也没有）。`;
+    if (!specExists(ctx.app, which.name)) return `空间 ${which.from} 的设置指定了设计规范 ${which.name}，但知识库里还没有这份规范（library/_uidesign/${which.name}/）。`;
+    return specText(readSpec(ctx.app, which.name), a.part ?? "summary", { from: which.from, name: a.name });
+  },
+});
+def({
+  name: "uidesign_spec_propose", write: true, schema: specProposalInput,
+  description: "提议改这个空间的设计规范（不会直接改）：change.kind 是 component（组件对照）、custom-block（项目自有的块）、override（某组件允许的样式覆盖）、exception（规则例外）、pattern（页面模式）、rule（规则开关和参数）或 token（path 如 color.primary、space）。每条带 reason 和 evidence（材料引用）。有“改设计规范”权限的人接受后才写进规范文件并提交。",
+  handler: (ctx, a) => {
+    const id = space(ctx, a.space);
+    const p = proposeSpecChange(ctx.app, { space: id, spec: a.spec, change: a.change }, { userId: ctx.userId ?? OWNER, runId: ctx.runId, conversationId: runThread(ctx) });
+    return `已记下提议 ${p.id}：规范 ${p.spec} 的 ${p.file}（${p.target}）。等有“改设计规范”权限的人接受后才生效。`;
   },
 });
 
