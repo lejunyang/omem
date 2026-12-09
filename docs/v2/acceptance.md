@@ -5290,9 +5290,10 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-15 | 服务跑一阵后看 `omem diag` 的 `memory.spawner`，抓一次飞书知识库；`kill -9` 辅助进程；再 `kill -STOP` 新的那个；同时读几篇图多的飞书文档 | `pid` 是常驻的小进程（RSS 几十 MB），`handled` 随 lark-cli 和 git 调用增长、`direct` 不涨；kill 后下一次调用照常成功，`crashes` 加 1、`pid` 换新；STOP 后在等的调用在时限过后约 20 秒内报“辅助进程没有响应”，之后换新进程照常成功；同时跑的 `+media-download` 不超过 4 个；卡顿来源里不再有起 lark-cli 的几十毫秒停顿 | `test/spawner.test.ts`、`test/spawner-wedge.test.ts`、`test/lark-docs.test.ts`；手动 |
 | hl-16 | 在设了目录定级的空间里连续进同一个群的消息、加新月份存档、加几个代码文件；再删除一条、把一条移到别的空间、改一个聊天的类型 | 前三步 `/api/diag` 的 `eventLoop.catalog.builds` 不增加，`patched` / `same` 增加，新月份存档几秒内拿到群的定级；后三步之后目录页和重启后整棵重建看到的一样 | `test/catalog-incremental.test.ts` |
 | hl-17 | 在一个上万行的群聊材料上追加一条消息；再编辑一条中间的旧消息 | 追加后 `chunks` 里除最后一两块外 id 和向量都不变，编辑只重写涉及的窗口；切块结果和对整段文本重新切块完全一致；采集时不再整段读出这个群聊材料 | `test/chat-index.test.ts` |
-| hl-18 | 常驻服务跑着时看 `/api/health` 的 `wal`，写一大批数据；结束后台检查点线程；连续结束到上限；PostgreSQL 模式下再看 | `checkpointer.lastOkAt` 在最近几秒内，`walMb` 保持几 MB，写入后 `last.checkpointed` 大于 0；结束后日志有重启提示、`restarts` 加 1；到上限后提示“不再重启”，`fallback` 为 true，WAL 仍不超过约 40 MB；超过 200 ms 的写入在“事件循环卡了”那行带 `WAL x MB`；PostgreSQL 下 `wal` 为 null、不起线程 | `test/wal-checkpoint.test.ts`、`test/health.test.ts` |
+| hl-18 | 常驻服务跑着时看 `/api/health` 的 `wal`，写一大批数据；结束后台检查点线程；连续结束到上限；PostgreSQL 模式下再看 | `checkpointer.lastOkAt` 在最近几秒内，`pendingMb` 保持在 1 MB 以内（`walMb` 是文件大小，忙时停在 64 MB 属正常），写入后 `last.checkpointed` 大于 0；结束后日志有重启提示、`restarts` 加 1；到上限后提示“不再重启”，`fallback` 为 true，WAL 仍不超过约 40 MB；超过 200 ms 的写入在“事件循环卡了”那行带 `WAL 已用 x MB、未写回 y MB（n 秒前），文件 z MB`；PostgreSQL 下 `wal` 为 null、不起线程 | `test/wal-checkpoint.test.ts`、`test/health.test.ts` |
 | hl-19 | 本人 `POST /api/cite-anchors/backfill` 启动补建 | 请求马上回 `running`，补建随后分片进行 | `test/cite-backfill.test.ts` |
 | hl-20 | 一个 2000 行以上的群在月初来了第一条新消息；之后引用旧月份某几行，再在本月回复上个月末的一条消息，等“有人找你”判断；挂着这个群的事项看新消息 | 旧材料地址变成 `lark:<群>@<上月>`，原来的 `src:` 引用打开还是同几行；新材料只有本月消息并继承关注级别和可见性；本月的回复算作已处理；事项的材料里同时有新旧两份 | `test/chat-roll.test.ts` |
+| hl-21 | 常驻服务上改一篇知识库文档的标题、新收一篇、删一篇；只有空间 A 收了某知识库的文档时爬取这个知识库；在目录上设关注程度 | `/api/diag` 的 catalog 里 builds 不增加、patched 增加，dropped 里没有“知识库文档”；空间 B 的树保持缓存，不出现它的“定时：目录关注程度”整空间重算；设关注程度后 3 秒内没有“目录树：整棵重建”；删掉 /wiki/ 副本、同节点的 /docx/ 副本成为节点后它的目录关注程度按新位置更新 | `test/catalog-incremental.test.ts`、`test/node-levels-pass.test.ts` |
 
 ## 整段会话评测、命令录像补全、查法提名、复盘对话（2026-12-04）
 
