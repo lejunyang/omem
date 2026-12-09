@@ -79,4 +79,30 @@ describe("the folder-level pass runs only when a source's place in the tree chan
     expect(catalogModule.catalog(app, "side")).toBe(other);
     for (const s of ["proj", "side"]) expect(catalogModule.catalog(app, s).nodes).toEqual(catalogModule.buildCatalog(app, s).nodes);
   });
+
+  it("reading again a page whose parent cannot be read keeps the trees; becoming readable drops the one showing it", () => {
+    vi.useFakeTimers();
+    const app = testApp();
+    createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
+    const node = { nodeToken: "wikA", spaceId: "ws1", parentNodeToken: "wikP", title: "《差旅报销制度》", objToken: "docA", objType: "docx", nodeType: "origin", hasChild: false };
+    const url = "https://tenant.larkoffice.com/wiki/wikA";
+    upsertSource(app, { spaceId: "proj", kind: "doc", uri: url, title: "《差旅报销制度》", text: "x", meta: { via: "lark-cli", url, wikiNodeToken: "wikA", wikiSpaceId: "ws1" } });
+    recordWikiNodes(app, [node as never], { spaceName: "制度库", error: "无权限" });
+    vi.advanceTimersByTime(4000);
+    const first = catalogModule.catalog(app, "proj");
+    // The same unreadable parent, read every minute by a refresh: nothing the tree shows changed.
+    const cleared = catalogModule.catalogStats().cleared;
+    for (let i = 0; i < 3; i++) recordWikiNodes(app, [node as never], { spaceName: "制度库", error: "无权限" });
+    expect(catalogModule.catalog(app, "proj")).toBe(first);
+    expect(catalogModule.catalogStats().cleared).toBe(cleared);
+    // The parent can be read now: the page leaves 无权限或未读取的上级.
+    recordWikiNodes(app, [node as never, { ...node, nodeToken: "wikP", parentNodeToken: "", title: "制度" } as never], { spaceName: "制度库" });
+    const second = catalogModule.catalog(app, "proj");
+    expect(second).not.toBe(first);
+    expect(second.nodes).toEqual(catalogModule.buildCatalog(app, "proj").nodes);
+    // And unreadable again.
+    recordWikiNodes(app, [node as never], { spaceName: "制度库", error: "无权限" });
+    expect(catalogModule.catalog(app, "proj")).not.toBe(second);
+    expect(catalogModule.catalog(app, "proj").nodes).toEqual(catalogModule.buildCatalog(app, "proj").nodes);
+  });
 });

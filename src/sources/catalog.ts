@@ -240,6 +240,12 @@ export function catalogSourceChanged(app: App, sourceId: string, opts: { gone?: 
   for (const s of failed) if (s !== live?.space_id) scheduleNodeLevels(app, s);
   return true;
 }
+/** A space changed (settings, parent, its code index, gone): its tree goes and its folder levels are made sure of. */
+function catalogSpaceChanged(app: App, spaceId: string) {
+  if (caches.get(app)?.delete(spaceId)) cleared(`空间变了（${spaceId}）`, spaceId);
+  scheduleNodeLevels(app, spaceId);
+}
+
 /**
  * What the trees show changed without moving any source that is there (a title; a node nobody has a
  * copy of seen for the first time): the cached trees go, and folder levels are only made sure of later.
@@ -300,7 +306,8 @@ export function watchCatalog(app: App) {
   if (listening.has(app)) return;
   listening.add(app);
   app.events.on("event", (e) => {
-    if (e.type === "changed" && e.entity === "space") catalogChanged(app, undefined, undefined, `空间变了（${e.id}）`);
+    // A space's own settings, parent or code index: only its own tree shows them.
+    if (e.type === "changed" && e.entity === "space") catalogSpaceChanged(app, e.id);
     else if (e.type === "changed" && e.entity === "source") catalogChanged(app, e.spaceId, typeof e.id === "string" ? e.id : undefined, "材料事件里不是已知材料");
   });
 }
