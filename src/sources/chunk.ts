@@ -72,12 +72,22 @@ export function chunkPlain(text: string, title: string): Chunk[] {
 /** Chat transcripts: one line per message, "[time] speaker: text". Windows keep turns together. */
 export function chunkChat(text: string, title: string): Chunk[] {
   const lines = text.split("\n");
-  const out: Chunk[] = [];
+  return chatWindows(lines).map(([a, b]) => ({ kind: "message" as const, title, path: "", lineStart: a, lineEnd: b, text: lines.slice(a - 1, b).join("\n") }));
+}
+
+/**
+ * The 1-based line ranges chunkChat makes of these lines: windows of 24 lines every 20, those with only
+ * blank lines left out. They depend on nothing but the line count and which windows are blank, so a
+ * chat that grew keeps every window that was full before (store.ts reindexes only the rest).
+ */
+export function chatWindows(lines: string[]): [number, number][] {
+  const out: [number, number][] = [];
   const PER = 24;
   for (let i = 0; i < lines.length; i += PER - 4) {
     const end = Math.min(lines.length - 1, i + PER - 1);
-    const body = lines.slice(i, end + 1).join("\n");
-    if (body.trim()) out.push({ kind: "message", title, path: "", lineStart: i + 1, lineEnd: end + 1, text: body });
+    let blank = true;
+    for (let k = i; k <= end && blank; k++) if (lines[k].trim()) blank = false;
+    if (!blank) out.push([i + 1, end + 1]);
     if (end === lines.length - 1) break;
   }
   return out;
