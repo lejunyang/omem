@@ -385,13 +385,11 @@ describe("进度投影", () => {
     const params = (q: string) => Array((q.match(/\?/g) ?? []).length).fill("[]");
     const expected = ["runs_parent", "runs_continue_from", ...indexes];
     if (pgMode) {
-      // PostgreSQL: runs and run_events sized like a real library's, nothing reads either table whole. The
-      // recursive walk over child runs and rounds (runs_parent, runs_continue_from) cannot be planned through
-      // `explain` (see postgresPlan), so only the usage and review lookups are checked here.
-      const flat = used.filter(q => !/^\s*with\s+recursive\b/i.test(q));
-      const plans = flat.map(q => postgresPlan(app.db, q, params(q), expected, { dropOthers: false })!).join("\n");
+      // PostgreSQL: runs and run_events sized like a real library's, nothing reads either table whole,
+      // including the recursive walk over child runs and rounds.
+      const plans = used.map(q => postgresPlan(app.db, q, params(q), expected, { dropOthers: false })!).join("\n");
       expect(plans).not.toMatch(/Seq Scan on (runs|run_events)\b/);
-      for (const index of indexes) expect(plans).toContain(index);
+      for (const index of expected) expect(plans).toContain(index);
       return;
     }
     const plans = used.flatMap(q => sqlitePlan(app.db, q, ...params(q))!);

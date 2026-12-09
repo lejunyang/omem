@@ -99,7 +99,7 @@ const expectedSql: Record<string, string> = {
   "json_array": "select omem_compat.json_minify(jsonb_build_array(coalesce(to_jsonb(1),'null'::jsonb),coalesce(to_jsonb(2),'null'::jsonb))) as \"json_array(1,2)\"",
   "json_group_array": "select omem_compat.json_minify(coalesce(jsonb_agg(coalesce(to_jsonb(id),'null'::jsonb)), '[]'::jsonb)) as \"json_group_array(id)\" from things",
   "json_group_object": "select omem_compat.json_minify(coalesce(jsonb_object_agg((id)::text,coalesce(to_jsonb(label),'null'::jsonb)), '{}'::jsonb)) as \"json_group_object(id,label)\" from things",
-  "json": "select (label)::jsonb as \"json(label)\" from things",
+  "json": "select omem_compat.json(label) as \"json(label)\" from things",
   "json-arrow": "select omem_compat.json_extract((label)::text,'$.a') as \"label->>'a'\" from things",
   "rowid": "select rowid as \"rowid\" from things",
   "limit-negative": "select \"things\".\"id\", \"things\".\"label\", \"things\".\"count\" from things limit all",
@@ -189,6 +189,17 @@ describe("词法 SQL 方言", () => {
     const repeated = translate("update things set label=json_set(label,'$.a',:v) where label=:v", "postgres");
     expect(repeated.sql).toBe("update things set label=omem_compat.json_minify(omem_compat.json_mutate((label)::jsonb,('$.a')::text,($1)::jsonb,'set')) where label=$2");
     expect(repeated.parameters).toEqual([{ postgres: 1, sqlite: 1, name: ":v", encoding: "json" }, { postgres: 2, sqlite: 1, name: ":v" }]);
+  });
+  it("explain 后面的语句和单独时一样改写（递归 CTE、输出列名）", () => {
+    const sql = "with recursive tree(id) as (select ? union select r.id from tree join runs r on r.parent_id=tree.id union select r.id from tree join runs r on json_extract(r.input,'$.continueFrom')=tree.id) select id from tree";
+    const alone = translate(sql, "postgres").sql;
+    expect(alone).toContain("cross join lateral");
+    for (const prefix of ["explain ", "explain analyze verbose ", "explain (format text) "]) expect(translate(prefix + sql, "postgres").sql).toBe(prefix + alone);
+  });
+  it("json(x) 保持成员顺序，放进其他 JSON 函数时仍取 jsonb", () => {
+    expect(translate("select json(label) j from things", "postgres").sql).toBe('select omem_compat.json(label) "j" from things');
+    expect(translate("select json_array(json(label)) j from things", "postgres").sql).toBe(`select omem_compat.json_minify(jsonb_build_array(coalesce(to_jsonb((label)::jsonb),'null'::jsonb))) "j" from things`);
+    expect(translate("select instr(json(label), 'x') from things", "postgres").sql).toContain("omem_compat.instr(omem_compat.json(label), 'x')");
   });
   it("MySQL 预留接口明确返回未实现", () => expect(translate("select ?", "mysql").unsupported[0].code).toBe("dialect-not-implemented"));
 });
