@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：扩展里走查这一页（uidesign X1）
+
+- **入口**：扩展侧边栏「选择」页顶上多了分段“选择 / 走查”。“走查这一页”在当前标签页采页面快照（和助手的 `uidesign_probe` 同一套采集，节点文字先遮盖），按页面所在空间的设计规范检查，不经助手。
+- **接口** `POST /api/uidesign/walk`：不带快照时回空间、规范、认组件的规则，原型预览页另回能不能和确认的版本对照；带快照时跑页面检查（给了 `baseline` 再对照），按“页面地址 + 场景”存成检查，上次忽略的问题沿用。没对上空间、没有规范、规范读不了各有回答。
+- **结果**：摘要、按规则分组的问题；点一条在页面上框出元素并滚到可见，悬停临时框；每条可忽略（可记成例外）、提给原型、复制；“在 omem 里打开”到检查页。页面刷新或地址变了提示重新走查。
+- 代码 `src/uidesign/walk.ts`、`chrome/src/sidepanel/WalkPanel.vue`、`use-walk.ts`、`chrome/src/inject/walk-marks.ts`；设计在 `docs/v2/ui-design.md` §8.6。
+
 ## 2026-12-10：对照检查接上了（uidesign C2b）
 
 - **`uidesign_check` 能对照了**：给 `baseline` 时把页面快照和基准逐层比（组件、样式、布局关系、尺寸），存成一次 `compare` 检查，忽略过的问题下次仍是忽略；默认同时跑页面规则检查，另存一次。`target` 给检查对象起名。代码 `src/uidesign/compare-check.ts`。
