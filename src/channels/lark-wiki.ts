@@ -142,7 +142,9 @@ export function recordWikiNodes(app: App, nodes: WikiNode[], opts: { sourceId?: 
   const whatText = [...what].join("、");
   if (moved) catalogWikiChanged(app, touched, { moved: true, what: whatText });
   else {
-    if (renamed || added) catalogWikiChanged(app, touched, { added: added && !linkedSpace, what: whatText });
+    // Only pages nobody has a copy of, seen for the first time with nothing under them: patched in (catalog.ts addLeaves).
+    const leaves = added && !renamed && !linkedSpace && !opts.sourceId;
+    if (renamed || added) catalogWikiChanged(app, touched, { added: added && !linkedSpace, leaves, what: whatText });
     // Only the copy moved (to its place under the nodes new here): its tree went above if it showed it.
     if (linkedSpace) scheduleNodeLevels(app, linkedSpace, opts.sourceId, { moved: true });
   }
