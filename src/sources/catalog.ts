@@ -276,7 +276,7 @@ export type WikiTouched = { tokens: string[]; near: string[]; spaces: string[]; 
  * no tree at hand, are passed over again now. Otherwise the sources under `shift` in the trees that went
  * are passed over, and spaces with no tree at hand later (`scheduleNodeLevelsLater`).
  */
-export function catalogWikiChanged(app: App, touched: WikiTouched, opts: { moved?: boolean; added?: boolean } = {}) {
+export function catalogWikiChanged(app: App, touched: WikiTouched, opts: { moved?: boolean; added?: boolean; what?: string } = {}) {
   wikiNodesChanged(app);
   const keys = new Set([...touched.tokens, ...touched.near].map((t) => `wn:${t}`));
   for (const ws of touched.spaces) keys.add(`wiki:${ws}`);
@@ -285,12 +285,14 @@ export function catalogWikiChanged(app: App, touched: WikiTouched, opts: { moved
   const c = caches.get(app);
   for (const [space, cat] of c ?? []) {
     const fresh = Date.now() - cat.builtAt < CATALOG_TTL_MS;
-    if (fresh && ![...keys].some((k) => cat.nodes.has(k))) {
+    const hit = [...keys].find((k) => cat.nodes.has(k));
+    if (fresh && !hit) {
       kept.add(space);
       continue;
     }
     c!.delete(space);
-    cleared(opts.moved ? "知识库节点移动" : "知识库节点", space);
+    // For diag: what changed, and what of it this tree shows (a node or the knowledge base itself).
+    cleared(`${opts.moved ? "知识库节点移动" : "知识库节点"}${opts.what ? `：${opts.what}` : ""}${hit ? `，树里有${hit.startsWith("wiki:") ? "所在知识库" : touched.tokens.includes(hit.slice(3)) ? "这个节点" : "相邻节点"}` : "，树已过期"}`, space);
     if (!fresh || opts.moved) continue;
     // Known exactly from the tree that went: the others in it stay where they are.
     kept.add(space);
