@@ -6,8 +6,8 @@
  */
 import { PassThrough, Readable, Writable } from "node:stream";
 import { execFile, execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { AgentSideConnection, ndJsonStream, RequestError, type McpServer } from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -98,7 +98,7 @@ new AgentSideConnection(
     async initialize() {
       return {
         protocolVersion: 1,
-        agentCapabilities: { mcpCapabilities: { http: false }, sessionCapabilities: { ...(threadMode || echo || process.env.FAKE_MODE === "tasks" ? { resume: {} } : {}), ...(process.env.FAKE_DELETE_LOG ? { delete: {} } : {}), ...(takesSystem ? { systemPrompt: {} } : {}) } },
+        agentCapabilities: { mcpCapabilities: { http: false }, sessionCapabilities: { ...(threadMode || echo || process.env.FAKE_MODE === "tasks" || process.env.FAKE_MODE === "uidesign-proto" ? { resume: {} } : {}), ...(process.env.FAKE_DELETE_LOG ? { delete: {} } : {}), ...(takesSystem ? { systemPrompt: {} } : {}) } },
         agentInfo: { name: "fake-agent", version: "1" },
       } as never;
     },
@@ -222,6 +222,35 @@ new AgentSideConnection(
             await say(JSON.stringify({ tool, isError: !!result.isError, text }));
           } finally { await client.close(); }
         } else await say(fresh.includes("[设计同学]") ? "已按设计同学的结论回群。" : "已读。");
+        return { stopReason: "end_turn" };
+      }
+      // FAKE_MODE=uidesign-proto: the prototyper (test/uidesign-protos.test.ts). The task's last
+      // `PROTO_SCRIPT:<base64 of steps>` is done in order in the session's working directory: write a
+      // file, remove one, or make an omem tool call; it says the calls' results (and the session) as JSON.
+      if (process.env.FAKE_MODE === "uidesign-proto") {
+        const marks = [...prompt.matchAll(/PROTO_SCRIPT:([A-Za-z0-9+/=]+)/g)];
+        const steps = marks.length ? JSON.parse(Buffer.from(marks.at(-1)![1], "base64").toString("utf8")) as ({ write: string; text: string } | { remove: string } | { call: string; args: Record<string, unknown> })[] : [];
+        const cwd = cwds.get(p.sessionId)!;
+        const results: { tool: string; isError: boolean; text: string }[] = [];
+        let client: Client | null = null;
+        try {
+          for (const st of steps) {
+            if ("write" in st) {
+              mkdirSync(dirname(join(cwd, st.write)), { recursive: true });
+              writeFileSync(join(cwd, st.write), st.text);
+            } else if ("remove" in st) rmSync(join(cwd, st.remove), { force: true });
+            else {
+              if (!client) {
+                const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
+                client = new Client({ name: "fake-proto", version: "1" });
+                await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
+              }
+              const r = await client.callTool({ name: st.call, arguments: st.args }, undefined, { timeout: 120_000 });
+              results.push({ tool: st.call, isError: !!r.isError, text: (r.content as { type: string; text?: string }[]).map(c => c.text ?? "").join("") });
+            }
+          }
+        } finally { await client?.close(); }
+        await say(JSON.stringify({ session: p.sessionId, resumed: resumed.has(p.sessionId), results }));
         return { stopReason: "end_turn" };
       }
       if (process.env.FAKE_MODE === "mcp-names") {
