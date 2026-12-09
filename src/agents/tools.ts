@@ -85,6 +85,7 @@ import { larkActor } from "../channels/lark-cli.ts";
 import { commandPath } from "../channels/lark-cli-tools.ts";
 import { actingFor, actingMember } from "../rules/acting.ts";
 import { briefArgs, submitBrief } from "../uidesign/briefs.ts";
+import { handoffArgs, snapshotArgs } from "../uidesign/proto-args.ts";
 import { needConnection } from "../auth/connect-wait.ts";
 import { hiddenSourceIds, readableSourceIds, hitFilter, isRestricted, requireReadable, sourceReadable, visibleHits } from "../auth/visibility.ts";
 import { anchorItemEvent, anchorsOf, citedFooter, citedPassage, citeText, citeTranslate, refreshAnchors } from "../sources/cite-anchors.ts";
@@ -6450,6 +6451,82 @@ def({
     // The designer: the member a rule's run works for after act_as (runAsFor member), else the run's own person.
     const requester = ctx.userId ?? OWNER;
     return submitBrief({ app: ctx.app, runId: ctx.runId, requester, designer: actingFor(ctx) ?? requester, spaceId: space(ctx) }, a);
+  },
+});
+
+// Prototypes in a business repository (docs/v2/ui-design.md §6.1, uidesign/protos.ts).
+def({
+  name: "uidesign_proto_start",
+  description: "在业务仓库的真实页面上做一个原型：宿主从主干开分支 proto/<原型 id>，租工作区、用仓库的预览命令带 Mock 起开发服务，交给原型处理者（档案 uidesign-prototyper）去改。仓库空间要先在设置里配好原型约定（uidesign.repoProto），没配时会说缺什么。每交一版，结果和确认卡片回到这个会话。之后的修改要求用 uidesign_proto_continue，进度用 uidesign_proto_status。",
+  write: true,
+  schema: z.object({
+    repo_space: z.string().min(1).max(100).describe("业务仓库的空间 id"),
+    title: z.string().trim().min(1).max(120).describe("原型做什么，一句话（“退款详情页加撤回弹窗”）"),
+    brief: z.string().trim().max(6000).optional().describe("要做的内容：页面、入口、状态、文案；或设计助理交的简报 id（udb…），背景、链路、状态和设计同学的决定都从简报里取"),
+    item_id: z.string().max(80).optional().describe("关联的事项：确认后的交付包挂在它上面"),
+    from_branch: z.string().max(200).optional().describe("从哪个分支开；默认仓库的主干"),
+  }),
+  handler: async (ctx, a) => {
+    const repo = space(ctx, a.repo_space);
+    if (a.item_id) requireItem(ctx.app, a.item_id, ctx.userId ?? OWNER, "read");
+    const { startProto } = await import("../uidesign/protos.ts");
+    const { proto, runId } = await startProto(ctx.app, { userId: ctx.userId ?? OWNER, repoSpace: repo, title: a.title, brief: a.brief, itemId: a.item_id, fromBranch: a.from_branch, conversationId: runThread(ctx) });
+    return `已发起原型 ${proto.id}（分支 ${proto.branch}），处理者的运行 ${runId}。每交一版，场景链接、检查结果和“确认这一版”的卡片会发到这个会话；要改什么用 uidesign_proto_continue(proto="${proto.id}", request=…)，看进度用 uidesign_proto_status(proto="${proto.id}")。`;
+  },
+});
+def({
+  name: "uidesign_proto_continue",
+  description: "对一个原型提新的修改要求（“把按钮挪到右边”“加一个空态”）：交给同一个处理者的同一个会话，工作区和开发服务不关，改完交新一版。处理者还在做上一个要求时会被拒，等它交了再提。",
+  write: true,
+  schema: z.object({
+    proto: z.string().min(1).max(80).describe("原型 id（udp…）"),
+    request: z.string().trim().min(1).max(6000).describe("要改什么，写清哪个页面、哪个状态"),
+  }),
+  handler: async (ctx, a) => {
+    const { continueProto } = await import("../uidesign/protos.ts");
+    const { proto, runId } = continueProto(ctx.app, ctx.userId ?? OWNER, a.proto, a.request);
+    return `已交给原型「${proto.title}」的处理者（运行 ${runId}），改完会交第 ${proto.version + 1} 版。`;
+  },
+});
+def({
+  name: "uidesign_proto_snapshot",
+  description: "原型处理者交一个版本：宿主提交工作区的改动、核对改动都在原型约定的目录里（越界的这一版不收，会列出文件）、跑仓库的快速检查、按场景拼出地址并确认打得开、跑源码检查，有页面快照时再截图和做页面检查，然后存成新版本、发到发起的会话等人确认。有没过的检查原样回给你，这一版仍然存下但标“有没过的检查”。",
+  write: true,
+  schema: snapshotArgs,
+  handler: async (ctx, a) => {
+    if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只在原型处理者的运行里交版本");
+    const { snapshotProto } = await import("../uidesign/protos.ts");
+    return snapshotProto(ctx.app, ctx.runId, a);
+  },
+});
+def({
+  name: "uidesign_proto_handoff",
+  description: "原型处理者交交付说明（确认前交一次，之后又改了再交）：做了什么、没做什么、原型假设的接口（请求和返回的样子）、和原始需求不一致的决定。确认时宿主把它和场景、改动的文件一起整理成交付包。",
+  write: true,
+  schema: handoffArgs,
+  handler: async (ctx, a) => {
+    if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只在原型处理者的运行里交交付说明");
+    const { handoffProto } = await import("../uidesign/protos.ts");
+    return handoffProto(ctx.app, ctx.runId, a);
+  },
+});
+def({
+  name: "uidesign_proto_comments",
+  description: "读一个原型某一版上的批注（预览页、浏览器扩展、飞书回复、Figma 评论）。不给 version 时读最新一版。",
+  schema: z.object({ proto: z.string().min(1).max(80), version: z.number().int().min(1).optional() }),
+  handler: async (ctx, a) => {
+    const { readProto } = await import("../uidesign/protos.ts");
+    const p = readProto(ctx.app, ctx.userId ?? OWNER, a.proto);
+    return `原型「${p.title}」第 ${a.version ?? p.version} 版：还没有批注功能（批注之后接上）。现在的修改要求由发起人在对话里提，经 uidesign_proto_continue 交给处理者。`;
+  },
+});
+def({
+  name: "uidesign_proto_status",
+  description: "看一个原型的进度：状态、每一版的说明、场景和链接、检查摘要、截图。能看这个空间的人都能读。key_link=true 时（只有发起人能要）另给一个没有账号的人也能开的钥匙链接。",
+  schema: z.object({ proto: z.string().min(1).max(80), key_link: z.boolean().optional() }),
+  handler: async (ctx, a) => {
+    const { protoStatusText } = await import("../uidesign/protos.ts");
+    return protoStatusText(ctx.app, ctx.userId ?? OWNER, a.proto, { keyLink: a.key_link });
   },
 });
 
