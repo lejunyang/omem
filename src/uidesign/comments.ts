@@ -10,7 +10,7 @@
  * prototyper marks each one done with a word on how, or asks the person who wrote it
  * (`uidesign_proto_comments` with `update`); when it hands the next version in, what it marked done is
  * recorded at that version and what it left goes back to `open` (`settleCommentBatch`), and the
- * version's message says which.
+ * version's message says which, plus the pending comments that were not part of that turn's batch.
  *
  * Who may: anyone who may read the prototype's space, and a key link's holder on the preview page, read
  * and add. Changing a comment's status (closing it) is for whoever wrote it, whoever started the
@@ -22,7 +22,7 @@ import { getSpace } from "../core/spaces.ts";
 import { accessibleSpaces, OWNER, userName } from "../core/users.ts";
 import { HttpError, newId, now, truncate } from "../core/util.ts";
 import { repoProtoOf, sceneAddress } from "./repo-proto.ts";
-import { continueProto, getProto, protoOfRun, protoVersions, type UiProto } from "./protos.ts";
+import { continueProto, getProto, protoOfRun, protoVersions, say, type UiProto } from "./protos.ts";
 
 export type CommentStatus = "open" | "doing" | "done" | "dropped";
 export type CommentSource = "preview" | "extension" | "lark" | "web";
@@ -245,7 +245,9 @@ export function addComment(app: App, by: Commenter, protoId: string, input: AddI
     select ?,?,?,coalesce(max(seq),0)+1,?,?,?,?,?,?,?,?,?,?,?,'open',null,null,null,null,?,? from uidesign_comments where proto_id = ?`,
     id, p.id, p.spaceId, version, input.scene?.trim().slice(0, 80) || null, input.selector?.trim().slice(0, 1000) || null, anchor, input.shotId ?? null,
     body.slice(0, 8000), JSON.stringify((input.images ?? []).slice(0, 10)), author.user, author.key, author.name, input.source, at, at, p.id);
-  return getComment(app, id);
+  const comment = getComment(app, id);
+  if (comment.author.userId !== p.createdBy) queueCommentNotice(app, p.id, comment);
+  return comment;
 }
 
 function cleanAnchor(a: CommentAnchor): CommentAnchor {
@@ -281,13 +283,96 @@ export function updateComment(app: App, by: Commenter, id: string, patch: Commen
   return getComment(app, id);
 }
 
-// ---- the batch to the prototyper -------------------------------------------------------------------
-
 const runActive = (app: App, runId: string | null) => {
   if (!runId) return false;
   const s = one<{ status: string }>(app.db, "select status from runs where id = ?", runId)?.status;
   return s === "queued" || s === "running";
 };
+
+// ---- comment notices ------------------------------------------------------------------------------
+
+const NOTICE_WINDOW_MS = 120_000;
+const NOTICE_LINES = 3;
+let noticeWindowMs = NOTICE_WINDOW_MS;
+export function setCommentNoticeWindowForTests(ms: number | null) {
+  noticeWindowMs = ms ?? NOTICE_WINDOW_MS;
+}
+
+type NoticeBatch = { count: number; authors: Set<string>; first: number[]; timer?: ReturnType<typeof setTimeout> };
+const notices = new WeakMap<App, Map<string, NoticeBatch>>();
+
+function clearCommentNotice(app: App, protoId: string) {
+  const batches = notices.get(app);
+  const timer = batches?.get(protoId)?.timer;
+  if (timer) clearTimeout(timer);
+  batches?.delete(protoId);
+}
+
+// These excerpts are quoted in Markdown, not interpreted as formatting or Feishu mentions.
+const singleLine = (text: string) => text.replace(/\s+/g, " ").trim();
+const literal = (text: string) => singleLine(text).replace(/([\\`*_~!\[\]])/g, "\\$1")
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/@/g, "＠");
+const noticeAuthor = (c: UiComment) => `${literal(c.author.name)}${c.author.keyId ? "（访客）" : ""}`;
+const pendingCount = (app: App, protoId: string) => Number(one<{ n: number }>(app.db,
+  "select count(*) as n from uidesign_comments where proto_id = ? and status = 'open'", protoId)?.n ?? 0);
+
+function queueCommentNotice(app: App, protoId: string, comment: UiComment) {
+  let batches = notices.get(app);
+  if (!batches) {
+    batches = new Map();
+    notices.set(app, batches);
+    app.events.once("close", () => { for (const id of notices.get(app)?.keys() ?? []) clearCommentNotice(app, id); });
+  }
+  let batch = batches.get(protoId);
+  if (!batch) {
+    batch = { count: 0, authors: new Set(), first: [] };
+    batches.set(protoId, batch);
+  }
+  const { userId, keyId, name } = comment.author;
+  const authorKey = userId ? `user:${userId}` : keyId ? `guest:${JSON.stringify([keyId, name])}` : `lark:${name}`;
+  batch.authors.add(authorKey);
+  batch.count++;
+  if (batch.first.length < NOTICE_LINES) batch.first.push(comment.seq);
+  // Anchor the window to the first comment so a steady stream cannot delay delivery indefinitely.
+  if (!batch.timer) scheduleCommentNotice(app, protoId, batch, noticeWindowMs);
+}
+
+function scheduleCommentNotice(app: App, protoId: string, batch: NoticeBatch, delay: number) {
+  batch.timer = setTimeout(() => {
+    void flushCommentNotice(app, protoId, batch).catch((e: Error) => {
+      if (notices.get(app)?.get(protoId) === batch) clearCommentNotice(app, protoId);
+      console.warn(`[omem] 原型的新批注提醒没发出：${e.message}`);
+    });
+  }, delay).unref();
+}
+
+async function flushCommentNotice(app: App, protoId: string, batch: NoticeBatch) {
+  const p = getProto(app, protoId);
+  if (p.status === "dropped") { clearCommentNotice(app, protoId); return; }
+  // A version hand-in consumes the batch. Retry only in case the run ends without one.
+  if (runActive(app, p.runId)) { scheduleCommentNotice(app, protoId, batch, noticeWindowMs); return; }
+  clearCommentNotice(app, protoId);
+  const examples = batch.first.map((seq) => commentBySeq(app, protoId, seq)).filter((c) => c !== null);
+  if (!examples.length) return;
+  const who = noticeAuthor(examples[0]);
+  const authors = batch.authors.size > 1 ? `${who}等 ${batch.authors.size} 人` : who;
+  const versions = examples.some((c) => c.scene) ? protoVersions(app, protoId) : [];
+  const lines = examples.map((c) => {
+    const scene = c.scene ? versions.find((v) => v.seq === c.version)?.scenes.find((s) => s.name === c.scene) : undefined;
+    const where = scene?.title && scene.title !== c.scene ? `${scene.title}（${c.scene}）` : c.scene;
+    const text = Array.from(singleLine(c.body));
+    const excerpt = text.length > 100 ? text.slice(0, 99).join("") + "…" : text.join("");
+    return `- ${noticeAuthor(c)} · 第 ${c.version} 版 · ${where ? `场景 ${literal(where)}` : "未指定场景"}：${excerpt ? `“${literal(excerpt)}”` : "发了图片"}`;
+  });
+  const remaining = pendingCount(app, protoId);
+  await say(app, p, [
+    `原型「${literal(p.title)}」：${authors}提了 ${batch.count} 条批注。`,
+    lines.join("\n"),
+    `现在有 ${remaining} 条批注待改。${remaining ? "可以在这里说“按批注改”。" : ""}`,
+  ].filter(Boolean).join("\n\n"), { uidesignCommentNotice: true });
+}
+
+// ---- the batch to the prototyper -------------------------------------------------------------------
 
 /** What the prototyper reads about one comment (the batch, the tool). */
 export function commentLine(c: UiComment, opts: { long?: boolean } = {}): string {
@@ -352,19 +437,23 @@ export function prototyperUpdate(app: App, runId: string, protoId: string, updat
 
 /**
  * When a version is handed in: comments the prototyper marked done (not yet at a version) are recorded at
- * it; those of this turn's batch it left are open again. The lines for the version's message; empty when
- * there was no batch and nothing was marked.
+ * it; those of this turn's batch it left are open again. The lines for the version's message, including
+ * open comments outside the batch that no longer need a separate notice.
  */
 export function settleCommentBatch(app: App, protoId: string, runId: string, seq: number): string {
+  // Count before reopening the current batch so those comments are not counted twice in the message.
+  const otherOpen = pendingCount(app, protoId);
+  clearCommentNotice(app, protoId);
   const done = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'done' and fixed_in is null order by seq limit ?", protoId, LIST_MAX).map(toComment);
   const left = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'doing' and batch_run = ? order by seq limit ?", protoId, runId, LIST_MAX).map(toComment);
   const at = now();
   for (const c of done) run(app.db, "update uidesign_comments set fixed_in = ?, batch_run = null, updated_at = ? where id = ?", seq, at, c.id);
   for (const c of left) run(app.db, "update uidesign_comments set status = 'open', batch_run = null, updated_at = ? where id = ?", at, c.id);
-  if (!done.length && !left.length) return "";
+  if (!done.length && !left.length && !otherOpen) return "";
   const lines = ["**这一批批注**"];
   if (done.length) lines.push(`改了 ${done.length} 条：\n${done.map((c) => `- #${c.seq}（${c.author.name}）${truncate(c.body.split("\n")[0], 60)}${c.reply ? ` → ${truncate(c.reply, 120)}` : ""}`).join("\n")}`);
   if (left.length) lines.push(`没改 ${left.length} 条，退回待改：\n${left.map((c) => `- #${c.seq}（${c.author.name}）${truncate(c.body.split("\n")[0], 60)}：${c.reply ? truncate(c.reply, 160) : "处理者没说原因"}`).join("\n")}`);
+  if (otherOpen) lines.push(`本轮批次之外还有 ${otherOpen} 条批注待改。可以说“按批注改”。`);
   return lines.join("\n\n");
 }
 
