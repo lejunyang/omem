@@ -173,7 +173,8 @@ export function useWalk(omem: OmemContext) {
       return;
     }
     if (answer.state === "ready") return fail(walk, { text: "omem 没有检查页面（版本太旧？）", action: "retry" });
-    fail(walk, { text: answer.message });
+    // 没有规范、规范读不了：说清在哪里补（omem 的空间设置「界面设计」、规范页），再走查
+    fail(walk, { text: answer.state === "no-spec" ? `${answer.message}：在 omem 的空间设置「界面设计」里选一份规范后再走查` : `${answer.message}。在 omem 的设计页「规范」里改好后再走查` });
   }
 
   /** 「授权这个站点」：必须在点击里直接申请（第一个 await），给了就接着走查。 */
