@@ -283,7 +283,7 @@ export function searchStages(app: App, hours = 24, now = Date.now()) {
 
 // ---- judging -----------------------------------------------------------------------------------------
 
-export type AlertKind = "loop" | "search" | "crash" | "memory" | "collect" | "tool" | "run-setup" | "sql-driver" | "command-gate-bypass";
+export type AlertKind = "loop" | "search" | "crash" | "memory" | "collect" | "tool" | "run-setup" | "sql-driver" | "command-gate-bypass" | "page-probe";
 type Open = { id: string; since: string; good: number; last: string };
 const ALERTS_KEY = "health_alerts";
 const loadAlerts = (app: App): Partial<Record<AlertKind, Open>> => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", ALERTS_KEY)?.value ?? "{}");

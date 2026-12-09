@@ -9201,6 +9201,93 @@ def({
   },
 });
 
+// Page snapshots (docs/v2/ui-design.md §8.3): a page read as a tree with computed styles, kept for uidesign_check.
+def({
+  name: "uidesign_probe",
+  description: "把一个页面读成带计算样式的节点树（页面快照）并截一张可见区域的图，存下来交给 uidesign_check 做页面检查。via=browser：在本人自己的 Chrome 里（扩展，登录态和真实数据都在，页面要开着、站点在扩展名单里）；via=server：宿主用无界面浏览器打开（只能开 omem 的预览地址 /pv/<预览>/… 和本机开发服务）。不给 via 时，本人在场且扩展连着用 browser，否则 server。返回节点数、认出的组件、截图和快照句柄。",
+  schema: z.strictObject({
+    target: z.string().min(1).max(4000).describe("页面地址（预览可以只给 /pv/<预览>/… 路径）；原型 id 还不能直接给，先用 uidesign_proto_status 拿场景地址"),
+    selector: z.string().max(500).optional().describe("只采这一块：CSS 选择器，默认 body"),
+    via: z.enum(["server", "browser"]).optional().describe("谁来打开页面"),
+    viewport: z.tuple([z.number().int().min(200).max(4000), z.number().int().min(200).max(4000)]).optional().describe("via=server 时的视口宽高，默认 [1440, 900]"),
+    tab: z.number().int().nonnegative().optional().describe("via=browser：采哪个标签页（browser_tabs 列出的 tabId），默认开着这个地址的那个"),
+    browser: z.string().max(128).optional().describe("via=browser：连着好几个浏览器时选哪个"),
+    space: z.string().max(100).optional().describe("快照算哪个空间的（认组件用它的规范），默认预览所在的空间或当前空间"),
+  }),
+  handler: async (ctx, a) => {
+    if (/^udp[\w-]+$/.test(a.target.trim())) throw new HttpError(400, "原型 id 还不能直接给：用 uidesign_proto_status 拿某个场景的地址，再把地址给 target");
+    const server = await import("../uidesign/probe-server.ts");
+    const browser = await import("../uidesign/probe-browser.ts");
+    const { loadSpec, SpecError } = await import("../uidesign/spec.ts");
+    const userId = ctx.userId ?? OWNER;
+    const notes: string[] = [];
+    const specOf = (id: string) => {
+      try {
+        const s = loadSpec(ctx.app, id);
+        if (!s) notes.push(`空间 ${id} 没有设计规范，没有认组件`);
+        return s;
+      } catch (e) {
+        if (!(e instanceof SpecError)) throw e;
+        notes.push(`设计规范读不了，没有认组件：${e.message}`);
+        return null;
+      }
+    };
+    let via = a.via;
+    let target: import("../uidesign/probe-server.ts").ServerTarget | null = null;
+    const serverTarget = async () => (target ??= await server.resolveServerUrl(ctx.app, a.target, userId));
+    if (!via) via = await browser.probeBrowserReady(ctx) && /^https?:/i.test(a.target.trim()) ? "browser" : "server";
+    let probe: import("../uidesign/types.ts").Probe;
+    let shot: Uint8Array | null = null;
+    let id: string;
+    let tried = "";
+    if (via === "browser") {
+      id = space(ctx, a.space);
+      try {
+        const got = await browser.probeInBrowser(ctx, { url: a.target.trim(), tabId: a.tab, browserId: a.browser, selector: a.selector, spec: specOf(id) });
+        probe = got.probe;
+        shot = got.shot;
+        if (got.shotNote) notes.push(got.shotNote);
+      } catch (e) {
+        // Chosen by default and the page is not open in the browser: the host opens it when it may.
+        if (a.via || !(e instanceof server.ProbeError) || e.fault !== "open") throw e;
+        tried = `本人浏览器里没有开着这一页，改由宿主打开。`;
+        via = "server";
+      }
+    }
+    if (via === "server") {
+      const t = await serverTarget();
+      id = space(ctx, a.space ?? t.spaceId);
+      const got = await server.captureUrl(ctx.app, a.target.trim(), { selector: a.selector, viewport: a.viewport, spec: specOf(id), userId });
+      probe = got.probe;
+      shot = got.shot?.data ?? null;
+    }
+    const { saveProbe } = await import("../uidesign/probe-store.ts");
+    const handle = saveProbe(ctx.app, ctx.runId, probe!, id!);
+    let shotLine = "没有截图";
+    if (shot && ctx.runId) {
+      const { attachBytes } = await import("./artifacts.ts");
+      const art = await attachBytes(ctx.app, ctx.runId, shot, `probe-${handle}.png`, { source: "check", by: "host", caption: `页面快照 ${probe!.url}` });
+      shotLine = `截图 ${art.url}`;
+    } else if (shot) shotLine = "截了图，但不在运行里，没有存";
+    const comps = new Map<string, number>();
+    let nodes = 0;
+    const walk = (n: import("../uidesign/types.ts").ProbeNode) => {
+      nodes++;
+      if (n.comp) comps.set(n.comp.name, (comps.get(n.comp.name) ?? 0) + 1);
+      n.children.forEach(walk);
+    };
+    walk(probe!.root);
+    const compLine = comps.size ? `认出的组件：${[...comps].sort((x, y) => y[1] - x[1]).slice(0, 12).map(([n, k]) => `${n} ×${k}`).join("、")}` : "没有认出组件";
+    return [
+      `${tried}页面快照 ${handle}（${via === "browser" ? "本人的浏览器" : "宿主的无界面浏览器"}，${probe!.url}，视口 ${probe!.viewport.join("×")}，${nodes} 个节点）。`,
+      `${compLine}；${shotLine}。`,
+      probe!.note ? `说明：${probe!.note}` : "",
+      notes.length ? notes.join("；") : "",
+      `用 uidesign_check(probe="${handle}") 跑页面检查。`,
+    ].filter(Boolean).join("\n");
+  },
+});
+
 def({
   name: "uidesign_findings",
   description: "读界面检查的问题清单，或批量改问题的状态。check 给检查 id 时列出那次的问题（每条带 [id]）；不给时列出这次交办（或空间）最近的检查。update 批量改状态：fixed（改好了）、ignored（不用改，note 写理由）、open（重新打开）；ignored 加 exception=true 会同时向规范提议一条例外（不直接改规范，等有“改设计规范”权限的人接受）。评审时只读，不改状态。",

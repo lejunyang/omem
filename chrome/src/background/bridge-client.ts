@@ -10,6 +10,7 @@ import { ActuatorError } from "../shared/actuator.ts";
 import { actuatorScene } from "./actuator-page.ts";
 import type { CdpMode } from "../shared/cdp-mode.ts";
 import { TABS_CAPABILITY } from "../shared/tab-tidy.ts";
+import { UI_PROBE_CAPABILITY } from "../shared/ui-probe.ts";
 
 export interface TaskControl {
   signal: AbortSignal;
@@ -186,7 +187,7 @@ export function createBridgeClient(deps: BridgeClientDeps) {
     try {
       if (!connected) {
         await c.request(BRIDGE_PATH + "/hello", { body: { browserId: c.identity.id, name: c.identity.name,
-          version: c.version, sites: registrationSites(c.sites), capabilities: [TABS_CAPABILITY, ...["read", "act", "fetch", "replay", "login-state"].map(k => "bridge-v1:" + k)] }, signal: pollAbort.signal, timeoutMs: 10_000 });
+          version: c.version, sites: registrationSites(c.sites), capabilities: [TABS_CAPABILITY, UI_PROBE_CAPABILITY, ...["read", "act", "fetch", "replay", "login-state"].map(k => "bridge-v1:" + k)] }, signal: pollAbort.signal, timeoutMs: 10_000 });
         if (epoch !== generation) return;
         connected = true; publish();
       }

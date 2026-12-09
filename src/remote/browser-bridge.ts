@@ -45,9 +45,12 @@ function prefix(text: string, limit: number) {
   return buf.toString("utf8", 0, end);
 }
 
+/** A page snapshot's JSON (uidesign/probe-browser.ts), at most: 5000 nodes take about 2 MB. */
+const PROBE_CHARS = 3 * 1024 * 1024;
+
 // Text and structured fields have separate budgets. A partial encoded image is unusable.
 function limited(input: BrowserResult, dataLimit = 200_000): BrowserResult {
-  const { text, screenshot, ...fields } = input.result ?? {};
+  const { text, screenshot, probe, ...fields } = input.result ?? {};
   const truncated = [...(input.truncated ?? [])];
   const json = JSON.stringify(fields);
   const data = prefix(json, dataLimit);
@@ -60,6 +63,11 @@ function limited(input: BrowserResult, dataLimit = 200_000): BrowserResult {
   if (typeof screenshot === "string") {
     if (screenshot.length <= 4 * 1024 * 1024 && /^[\w+/]*={0,2}$/.test(screenshot)) result.screenshot = screenshot;
     else truncated.push("screenshot");
+  }
+  // A snapshot cut short does not parse: it comes whole or not at all.
+  if (typeof probe === "string") {
+    if (probe.length <= PROBE_CHARS) result.probe = probe;
+    else truncated.push("probe");
   }
   const error = input.error && prefix(input.error, 200_000);
   if (error !== input.error) truncated.push("error");

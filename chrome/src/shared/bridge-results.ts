@@ -4,6 +4,8 @@ export { redactPageText } from "./page-redaction.ts";
 import type { BrowserResult } from "./bridge-protocol.ts";
 
 const RESULT_TEXT_BYTES = 200_000;
+/** 页面快照 JSON 的上限：五千个节点约 2 MB；和 omem 那边 browser-bridge.ts 的同名上限一致。 */
+const PROBE_CHARS = 3 * 1024 * 1024;
 
 /** encodeInto 返回用掉的 UTF-16 单位数，从原字符串切片可保留原样。 */
 export function utf8Prefix(text: string, limit: number): string {
@@ -32,7 +34,7 @@ function clean(value: unknown): unknown {
 }
 /** 先遮盖再按 UTF-8 分预算；不能返回截断图片，结构化字段退为 jsonPrefix。 */
 export function limitBrowserResult(input: BrowserResult): BrowserResult {
-  const { text, screenshot, ...rest } = input.result ?? {};
+  const { text, screenshot, probe, ...rest } = input.result ?? {};
   const truncated = [...(input.truncated ?? [])];
   const fields = clean(rest) as Record<string, unknown>;
   const json = JSON.stringify(fields);
@@ -48,6 +50,11 @@ export function limitBrowserResult(input: BrowserResult): BrowserResult {
     const base64 = screenshot.replace(/^data:image\/png;base64,/, "");
     if (base64.length <= 4 * 1024 * 1024 && /^[\w+/]*={0,2}$/.test(base64)) result.screenshot = base64;
     else truncated.push("screenshot");
+  }
+  // 页面快照是一整段 JSON（节点文字已在采集后遮盖），截半段就读不了：要么整段交，要么记成截断。
+  if (typeof probe === "string") {
+    if (probe.length <= PROBE_CHARS) result.probe = probe;
+    else truncated.push("probe");
   }
   const error = input.error && utf8Prefix(redactPageText(input.error), 200_000);
   return { ok: input.ok, ...(input.result && { result }), ...(error && { error }), ...(truncated.length && { truncated: [...new Set(truncated)].slice(0, 8) }) };
