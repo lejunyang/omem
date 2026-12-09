@@ -194,6 +194,15 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/mocks/:id/proposals/:pid/accept": cap("sources.edit", "mockDraft:p.id"),
   "POST /api/mocks/:id/proposals/:pid/reject": cap("sources.edit", "mockDraft:p.id"),
 
+  // Design specs (uidesign/http.ts): reading is checked against the spaces a person can read in the handler.
+  "GET /api/uidesign/specs": "self",
+  "GET /api/uidesign/specs/:name": "self",
+  "PUT /api/uidesign/specs/:name/files/*": cap("uidesign.spec.edit"),
+  "PUT /api/uidesign/specs/:name/tokens": cap("uidesign.spec.edit"),
+  "GET /api/uidesign/specs/:name/proposals": "self",
+  "POST /api/uidesign/specs/:name/proposals/:pid/accept": cap("uidesign.spec.edit"),
+  "POST /api/uidesign/specs/:name/proposals/:pid/reject": cap("uidesign.spec.edit"),
+
   // sources
   "GET /api/sources": cap("sources.view", "q.space"),
   "GET /api/sources/parsers": cap("sources.view", "list"),
