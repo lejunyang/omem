@@ -323,7 +323,7 @@ describe("uidesign_probe 工具", () => {
     const app = testApp();
     createSpace(app, { id: "shop", name: "示例商城" });
     const ctx = { app, runId: null, spaceId: "shop", spaces: null, tools: new Set(["uidesign_probe"]), actor: "agent", role: "assistant" } as ToolContext;
-    expect(await callTool(ctx, "uidesign_probe", { target: "udp0abc123def456" })).toMatchObject({ isError: true, text: expect.stringContaining("uidesign_proto_status") });
+    expect(await callTool(ctx, "uidesign_probe", { target: "udp0abc123def456" })).toMatchObject({ isError: true, text: expect.stringContaining("没有这个原型") });
     expect(await callTool(ctx, "uidesign_probe", { target: "https://shop.example.com/", via: "server" })).toMatchObject({ isError: true, text: expect.stringContaining("via=browser") });
     expect(await callTool(ctx, "uidesign_probe", { target: "https://shop.example.com/", via: "browser" })).toMatchObject({ isError: true, text: expect.stringContaining("浏览器没连上") });
   });
