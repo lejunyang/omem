@@ -329,7 +329,7 @@ exceptions:
 
 ### 6.3 Figma 里的画稿
 
-见第 9 节。画完的稿子同样记成原型的版本：版本指向 Figma 文件的版本号和画稿所在的页面，截图用渲染图，检查对节点树做。
+见第 9 节。现在 Figma 里的稿子不记成原型的版本（发起原型只有仓库和独立页面两种载体）：助手读稿、渲染、留评论，稿子的节点可以直接作对照检查的基准。原先设想的“版本指向 Figma 文件的版本号和画稿所在的页面”没做，等 Figma 插件（D1）一起定。
 
 ### 6.4 预览对成员和访客开放（A4 已实现，2026-12-10）
 
@@ -520,7 +520,7 @@ review:
 | `insteadOf` | 认得原生 button / input / select / textarea、checkbox / radio、带点击的 div / span；别的短语（如“像按钮的链接”）不查，结果末尾列出 |
 | 例外 | 按 `rule` 加 `file`（glob）和 / 或 `selector`；只写 `page` 的例外不用于源码检查 |
 | 工具参数 | `paths`、`base`、`all`（整份查）；不给 `base` 时用交办的基线（`changeBase`），没跟踪的新文件整份查；路径按真实路径限定在工作区里 |
-| 在哪能用 | 只在带工作区的运行里（交办编码、评审、原型）；`omem tool uidesign_lint` 在运行外和设备的外部 Agent（`code_workspace`）都还用不了，仓库 CI 要用时另加入口 |
+| 在哪能用 | 只在带工作区的运行里（交办编码、评审、原型）；`omem tool uidesign_lint` 在运行外和设备的外部 Agent（`code_workspace`）都还用不了；运行外和仓库 CI 用命令行 `omem uidesign lint`（不起 Agent，按规范名或空间查检出目录） |
 | 输出 | `Finding` 的 `id` 是 `src:<文件>:<行>:<规则>:<序号>`；文字版每个文件里同一规则超过 5 处折成“另有 N 处” |
 
 ### 8.3 页面检查

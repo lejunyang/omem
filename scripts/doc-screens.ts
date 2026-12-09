@@ -70,7 +70,7 @@ import { upsertSource } from "../src/sources/store.ts";
 import { addSourceNote, setAttention, setNodeLevel } from "../src/sources/attention.ts";
 import { recordWikiNodes } from "../src/channels/lark-wiki.ts";
 import { writePage } from "../src/wiki/store.ts";
-import { seedUiDesign } from "./doc-screens-uidesign.ts";
+import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
 import { defineMetric, recordPoints } from "../src/data/metrics.ts";
 import { snapshotOmemUsage } from "../src/data/omem-usage.ts";
 import { writeWorkFile } from "../src/sources/work.ts";
@@ -2476,6 +2476,7 @@ for (const a of [{ type: "doc", name: "退款分摊评审意见", url: "https://
 
 // The 设计 pages: a spec on top of the team's, proposals, a brief, a prototype with two versions and comments, two checks.
 const uidesignDemo = seedUiDesign(app, { space: "shop", itemId: item.id, designer: xiaolin.id, asker: "客服小周" });
+await seedUiDesignShots(app, uidesignDemo.protoId);
 
 // ---- capture ----------------------------------------------------------------------------------
 const server = await startServer(app, { port: Number(process.env.DEMO_PORT ?? 0), host: "127.0.0.1", quiet: true });
