@@ -5261,6 +5261,17 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ds-15 | 上线后第一次巡检 | 每份已有的工作文件一条 `file` 线索，同时排出 3 个“核查工作文件”运行；之后新写的工作文件不再排 | `test/distill.test.ts` |
 | ds-16 | 核查一份计划：提名改它自己，再提名补一份口径条目；其余交 nothing；另两个运行失败 | 两条提名都带这份的线索；失败运行的线索回到队列，`tries` 不变、`failures` 加一，失败 5 次标“核查运行失败了 5 次” | `test/distill.test.ts` |
 
+## 大空间向量图索引（2026-12-10）
+
+- 装好依赖后 `node -e 'require("usearch")'` 不报错（Linux x64 / arm64、macOS、Windows x64 用随包的预编译件，不现场编译）。
+- 有一万片段以上的空间时，启动后第一次检索：该空间照常返回向量结果；几分钟内 `~/.omem/cache/vectors/` 出现 `<键>.g<代>.rows`、`.hnsw` 和 `<键>.graph.json`，构建时有 `<键>.graph.building`，结束后消失。构建进程是 `vector-graph-worker`，`ps -o ni` 为 10。
+- 之后的检索：`omem diag` 里检索进程的向量 `bytes` 明显下降（图空间每行只占 8 字节）；`vector.scan` 明显变短（260 万片段的库上，跨全部空间约 3.7 秒 → 0.4 秒，限定在命中的几个空间约 0.16 秒 → 0.01 秒）。
+- 在大空间里改、删、加材料：下一次检索就反映改动（不用等重建）；改动累计超过该空间 5% 后后台出现新一代文件，用上后旧一代被删。
+- 检索进程闲置退出时构建还在跑：构建照样完成，下一个检索进程直接用它的文件。
+- 删掉 `node_modules/usearch` 再启动：错误日志一行“向量图索引不可用”，检索照常，所有空间在内存里逐条比对。
+- 评测：`OMEM_VECTOR_GRAPH_MIN=off` 和默认各跑一次 `scripts/eval-retrieval.ts`，nDCG@10 相差不超过 0.1；输出里的 `vectorIndex.bytes` 在图模式下只有行数 × 8 左右。
+- 回归：`test/vectors.test.ts` 的 graph spaces（建好前后结果和逐条比对一致、改动回放、下一进程直接打开、换模型或换库不信任旧图、没开时不建）。
+
 ## 主进程堆采样（2026-12-09）
 
 - `config.json` 里设 `"diag": { "heapSampling": true }` 后重启：输出日志有“开始堆采样（diag.heapSampling）”，`ss -ltnp` 看不到新的调试端口，服务不卡。

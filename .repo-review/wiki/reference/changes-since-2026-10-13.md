@@ -12,6 +12,15 @@ updated: 2026-12-10
 - 页面上判断不了的不查：`component-override`（拿不到组件默认值，只在源码检查里查）；和祖先同色的文字按继承处理；渐变、图片背景和整层 `opacity` 不参与对比度。
 - 还没有调用方：页面快照的采集、存检查结果的表和工具在后面的包。测试 `test/uidesign-page-rules.test.ts`。
 
+## 2026-12-10：一万片段以上的空间走向量图索引
+
+- `src/search/vector-graph.ts`：usearch（可选依赖，`allowBuilds` 放行，经 CommonJS 入口加载，ESM 入口在 pnpm 目录里找不到二进制）的 HNSW 图，余弦、int8，连接数 32，查询看 512 个候选。每个空间一代两份文件：`<键>.g<代>.rows`（头 32 字节 `OMG1` + 按片段 id 排好的 int8 向量 + ids + scales）和 `<键>.g<代>.hnsw`（键是行号），`<键>.graph.json` 指向当前一代（模型哈希、日志位置、行数）。`GraphRows.open` 只把 ids 和 scales 读进内存，图用 `view` 映射。
+- `MemoryIndex`（`vectors.ts`）新增 `graph: { min, build }`：过门槛的空间先找能用的一代，校验模型、日志下限、行数和抽样后打开，从 `vector_log` 回放（改过、删掉的行进 `masked`，当前内容进旁边的小矩阵 `delta`）；没有就照旧载入内存并排队建图，建好后下一次 `prepare` 换上并删掉旧一代和原来的 `.vec` 快照。检索时图给 `max(200, 2 × limit)` 个候选（再加最多 200 补被屏蔽的），从 rows 文件读回向量，按和矩阵相同的式子打分。`masked` 加 `delta` 超过该空间 5%（至少 5000）时建新一代；失败的空间一小时内不重试。
+- 建图：`vector-graph-build.ts` 的 `buildGraph` 从库里按 id 分页读，边写 rows 文件边加进图，最后写指针；`vector-graph-worker.ts` 是检索进程派生的子进程（nice 10，一半核最多 8 线程），写 `<键>.graph.building` 标记，检索进程退出时不停。别的进程在建时只等它的结果。
+- `read-worker.ts`：usearch 能加载时打开图，门槛默认 1 万，`OMEM_VECTOR_GRAPH_MIN` 改门槛或 `off`。`scripts/eval-retrieval.ts` 输出带上检索进程的 `vectorIndex` 统计。
+- 效果（数字和对照组在 `docs/v2/evaluation.md`「向量图索引对照」）：T2 子集融合 nDCG@10 86.55 → 86.48；真实问题完整检索 150 个里 146 个前 10 条不变；向量一路跨全部空间 3.7 s → 0.43 s，内存 2.75 GB → 0.21 GB，`cache/vectors` 2.1 GB → 5.3 GB。
+- 测试：`test/vectors.test.ts` 的 graph spaces。
+
 ## 2026-12-10：目录树：知识库文档原地更新，知识库节点变化只清相关空间
 
 - `src/sources/catalog.ts`：知识库文档只改了标题（地址、节点、知识库都没变，最常见的情况）时 `retitlePage` 只改它的节点或副本叶子的标题和排序，放回原父节点（由下面更早的页面先建成目录的节点保留原排序键；新位置与邻居同级相同才整棵重建）。其他改动由 `patchCatalog` 调用 `rebuildHead`，按 `build` 的做法把该文档所在知识库（`wiki:<id>` 或 `wiki:?`）那一支从树里的行重新生成（行按 `rowOrder`、灰显节点按 `wiki_nodes` 顺序逐轮加入，用 `WikiData.kids` 索引），只在依赖其他分支的情况下放弃（“知识库互相挂靠”“同级排序相同”）。返回值里的 `others` 是位置跟着变了的其他材料（第二份副本成为节点本身），逐篇重算目录关注程度。
@@ -314,85 +323,3 @@ sandbox 禁用页面脚本时，MAIN world 的 null 回包视为没有选择框�
 - **起因**：成员的整理和提问借本人的 TraeX 登录时走本人的沙箱，HOME 有身份层；12-02 给只读工作目录挂的一次性可写层只在 HOME 没有身份层时才挂，可工作目录在身份层上仍是只读绑定。traex / codex 每条命令前要在工作目录建 `.git`、`.codex` 挂载点，于是连读文件都报 `bwrap: Can't mkdir …/library/personal-<成员>/.git: Read-only file system`（常驻服务器上 12-02 到 12-08 反复出现）。
 - **现在**：只读工作目录有没有 HOME 身份层都挂这一层（`own-run.ts`、`sandbox.ts` 的 `workLayer`），写进去的东西不落盘。
 - **测试**：`test/sandbox-home.test.ts` 的“HOME 有身份层时……”（只在 Linux 上跑）。
-
-## 2026-12-08：实时推送不再为慢连接一直积压
-
-网页不再读取事件时，`/api/events` 会在单条连接即将超过 256 KiB 缓冲，或连续 20 秒未排空时断开该订阅。其他页面照常接收，断开的页面重连后重新取数。服务日志记断开原因和待发送字节数。
-
-## 2026-12-08：受管命令的登录令牌不进录像
-
-命令插件可用 `acceptsCommandLoginEnv` 检查宿主是否支持某个登录变量名。带独立 `JWT` 字段的变量可登记为命令凭据，不从宿主继承到成员沙箱，也不进入受管 Agent 的环境。
-
-命令参数、输出或输出文件含 JWT 时，录像只留调用记录，不参与重放；运行里的工具和状态事件也遮住 JWT 和截短的预览。命令本身收到的原始输出不变。
-
-## 2026-12-08：网页版 VS Code 的 serve-web 活过 omem 的重启
-
-- **起因**：每次部署（`peer call <设备> update`）omem 退出时一起结束 serve-web（退出钩子、fastify `onClose`，PM2 重启时也会结束整棵进程树），下次用到 `/ide` 时起一个新的，connection token 重新随机。开着的窗口重连时服务端回 `Unauthorized client refused: auth mismatch`（token 一样也会回 `Unknown reconnection token`），VS Code 当成永久失败，弹“无法重新连接。请重新加载窗口。”。经中间设备实测两次部署都是这样；没有部署时同一条连接撑了 33 分钟。
-- **现在**：`src/server/ide-process.ts` 经启动器 `ide-launch.ts`（马上退出，和 Agent 宿主同一个做法）启动 serve-web，它不在 omem 的进程树里；进程号、端口、token、提交、CLI 和环境摘要记在 `ide/serve-web.json`（0600）。omem 启动后第一次用到 `/ide` 时，进程还在、命令行是那个端口上的 serve-web、端口能连上、提交 / CLI / 环境都没变就接着用，否则结束它再起新的。omem 关闭只放手（`detachIdeWeb`），`omem service stop` 才结束它（`stopIdeProcess`）。`ide` 远程命令的报告里 `running.pidFile` 换成 `running.recorded`（不含 token）。
-- **没改的**：部署时 `update` 仍在主线程里同步构建，这一分钟里 omem 什么都不转发，窗口会先显示“正在尝试重新连接”，omem 回来后接上。
-- **测试**：`test/ide-web.test.ts` 的 “serve-web across omem restarts”：重启后同一进程、端口和 token，不是 omem 的子进程，记录文件 0600；进程没了重起；换 CLI、换服务端版本重起并结束旧的；service stop 结束它；记录的进程号被别的程序占用时不动它。
-
-## 2026-12-08：没进沙箱的成员运行不给浏览器和桌面
-
-- **起因**：成员运行没进沙箱时，Agent 以 omem 服务的系统身份运行，`browser.mjs` 或 `aad mcp` 可以指向任何人的资料目录；`browser.mjs` 在没有 `OMEM_BROWSER_PROFILES` 时还会退回本人的资料目录。原来这类运行带 `OMEM_BROWSER_PROXY` 经本机地址守卫开浏览器，守卫只管网络。
-- **做法**：`runner.ts` 在算出沙箱之后才给资料目录，`unisolatedMember`（不是本人、没有本人沙箱也没有成员账号）不设 `OMEM_BROWSER_PROFILES`、设 `OMEM_DESKTOP_TOOLS=off`，提示词写明请本人来做；运行不再带 `OMEM_BROWSER_PROXY`（`browser-guard.ts` 的 `guardUrlNow` 删了，守卫只给远程页的浏览器用）。`browser.mjs` 遇到 `OMEM_DESKTOP_TOOLS=off` 直接拒绝。`agent-browser.ts` 登记成员的浏览器时必须来自执行器（有 viewer）。
-- **没挡住的**：没进沙箱的 Agent 自己读文件仍不受限；要彻底挡住得让成员的运行都进沙箱（`agents.accountIsolation: require` 或打开本人沙箱）。
-
-## 2026-12-08：经中间设备转发的上传不再报“不是 multipart”
-
-- **起因**：本机连不到的设备经另一台设备转发（`via`）时，中间设备的 `/api/peers/:id/*` 把所有请求体按 JSON 重编码、固定成 `application/json`，所以 `omem peer open` 打开这类设备的网页后，上传附件、上传材料都报 “the request is not multipart”。
-- **现在**：这条路由放进单独的作用域，去掉 multipart 的默认解析，其余类型按原始字节读完（上限是附件的 50MB 加 1MB 表单余量，超了 413），连同原来的 `content-type`（含 boundary）交给 `peerFetch`。JSON 和 `text/plain` 仍解析后按 JSON 发、没有请求体的 POST 仍发 `{}`，和原来一样。中间设备要更新到这一版才生效。
-- **测试**：`test/peers.test.ts` 的 “uploads through a middle node”：两跳和经 `omem peer open` 三跳上传附件，文件逐字节不变；JSON 请求照旧。
-
-## 2026-12-08：成员运行里的浏览器照常打开公司内网站点
-
-- **策略**：`egress-policy.ts` 的 `judge` 原来只给本人的执行器开远端内网的默认出网策略，成员的执行器一律按“内网地址需要显式放行”拒绝，成员用自己的浏览器资料打开公司站点也被拦（浏览器只显示 `ERR_TUNNEL_CONNECTION_FAILED`）。桌面执行器只挂这一轮那个人自己的资料目录（`runBrowserProfilesRoot`），成员本来就碰不到别人的资料和登录，所以现在执行器来源的远端内网对本人和成员一样按默认策略。运行 omem 的这台机器上的地址、链路本地地址和 Agent 直连的内网仍要显式放行。
-- **说法**：`browserRefusalText` 去掉了“omem 不让成员运行里的浏览器访问内网站点”那一句；本机地址的拒绝改成“浏览器不能访问运行 omem 的这台机器上的地址，没有设置能放开”。`report_command_trouble` 对没被拒绝过的远端内网主机答“这一轮的代理没有拒绝过”。
-
-## 2026-12-08：Agent 说登录过期时先让插件查一次；后端在两轮之间自己跑的命令不叫人登录
-
-- **先查再标过期**：`credential-report.ts` 在插件的 `outcome` 没意见、Agent 报告没登录或登录过期时，先跑插件的 `check`。起因：一个工具自己缓存的令牌失效，Agent 报成账号登录过期，omem 把本人有效的登录标成过期、发了“登录过期了”的卡片。检查说有效时不标、不发、不记进学到的失败。
-- **两轮之间的命令**：TraeX 启动时会自己跑 `git ls-remote` 看插件源，走到命令入口后被当成这一轮的命令，失败了就叫人登录。现在 ACP 会话给令牌标 `commandTurns`，没有 `commandTurn` 时的登记命令被拒、结果不判。
-
-## 2026-12-08：模型没有的思考强度换成最近的一档；卡片选项开始的一轮在话题里说进展
-
-- **思考强度**：`probe.ts` 的 `fitEffort` 把模型没有的强度换成高一档里最近的。起因：团队接入点的 deepseek flash 只有 none / low / high / max，组里配的是 medium，运行按后端默认强度跑，真正处理任务的轮次显示 medium。启动时和列候选时都换，严格强度不换。
-- **话题里的进展卡**：从卡片选项开始的一轮没有触发它的飞书消息，`postToThread` 原来把“处理中”的进展卡发到群的顶层，答完也不更新；现在用会话记下的最后一条消息回复到话题里。
-
-## 2026-12-08：豆包云端只探测一次；本人可以请成员授权豆包
-
-- **不再定时重探**：去掉了 `main.ts` 每小时的 `reprobeCloudDue`。探测时存下的身份是两小时的样本，原来按它的到期时间重探，等于每一两个小时开一次豆包云端会话，没跑成还“下一小时再试”。现在探测只在本人或成员点“探测”时跑；`cloudFailure` 也不再因为样本过期就把 L2 直接降到 L1，只按连续三轮失败降一级，通知里写明去哪里重新探测。
-- **请成员授权**：`src/agents/doubao-members.ts` 列出成员的豆包授权情况，`askDoubaoMembers` 给没授权、一周内没问过的成员发一条机器人通知（链接是 omem 的飞书登录，没在网页上登录过的人也能用）（授权链接和账号页探测的说明），写审计。接口 `GET /api/cloud-tools/members`、`POST /api/cloud-tools/members/ask`，网页在 设置 → 安全 → 云端后端调工具。
-
-## 2026-12-08：按有没有人在等分对话槽和后台槽
-
-起因：常驻服务器上本人发的消息常排在唤醒、持续跟进这些后台轮次后面，它们都是 `ask`，原来按类型全算对话槽。
-
-- **怎么算有人在等**：`runs.ts` 的 `isAnswer` / `answerSql`：`front`、`tab-plan` 总算；`ask`、`agent`、`first-look` 看 `input.answer`。`inbox.ts` 的 `queueTurn` 在人发的消息起一轮或并进排着的一轮时写上（`Inbound.answer`，不填时没有 `speaker` 就算）；前台交给下一轮、另起话题时也写；`ask_agent` 的子运行随父运行。唤醒、持续跟进的例行信号、有人找你、规则与会议、任务板分块都不算。
-- **排队**：`classOf` 按行判断；只有在等的回答占对话槽和每人的名额（`runningFor`、`nextRunnable`、`queueReason`）；其余 ask / agent / first-look 进后台槽，在后台里排在整理这类之前（`rankSql`）。卡住看门狗、中断补发、安静判断仍按类型。`health.ts` 的排队等待按同一规则分对话和后台。默认 `concurrency: 2` 没改，新装的实例上这些轮次和整理共用两个位置。
-- **API key 队列**：`MinuteQueue.acquire` 带 `priority`，插到第一个低优先级等待者前面，同级先来先到。中转客户端登记时带 `RelayOptions`（`maxWaitMs`、`priority` 都是取值函数，`answerRelay`），按当前用那个进程的运行算，所以同一个 ACP 进程里后台的一轮不插队、也不受 90 秒上限；`sessions.ts` 的 `Live.turn` 记当前运行。决策、检索调用经 `setDefaultAiPriority` 按 `searchRun` 里的当前运行取优先级。原来按场景含 chat 带 90 秒上限，改成按是否在等；`guest`、`lark-command` 仍在后台槽，但照旧带上限和优先级。
-- **前台**：`frontWork` 把没人在等的进行中一轮当成已经够久，新消息马上交给前台；点名 AI 的消息（`turnAi`）在这种时候也走前台，前台交出去的那一轮带着 `turnAi` 和 `commandNotes`（`carried`）；正在跑的是在等的回答时照旧另排一轮。
-- **持续跟进**：`deliverSituation` 只给开始、本人发言、提问、本人在别处的动作、收尾和 `attended` 的消息标 `addressed`，例行信号照关注的每天上限和预筛走；提问那一轮 `answer: true`。
-- **网页与设置**：两项改叫“每人的对话（有人在等的回答）同时最多”“后台任务（含唤醒、持续跟进、有人找你、规则与会议）同时最多”。测试 `test/run-queue-answers.test.ts`，另扩了 `ai-rate-limit`、`ai-relay`、`front-desk`、`situation-signals`。
-
-## 2026-12-08：对话的请求在 API key 的分钟队列里最多等 90 秒
-
-转发客户端登记时可带 `maxWaitMs`（`ai-relay-addr.ts` 的 `CONVERSATION_RELAY_WAIT_MS`），会话里的回合和场景含 chat 的运行都带上。请求在 key 的分钟队列里预计要等更久时，`ai-relay.ts` 立即返回 429（`omem_relay_wait`）并按限流记一次，这一轮换下一个 AI；后台运行照旧排队。起因：一次对话换到每分钟 100K tokens 的接入点后，每步排队 4–9 分钟，空等了两个半小时。
-
-## 2026-12-08：`lark_write` 能写文档里的画板
-
-`whiteboard` 加进可写的域。`target` 填画板所在文档的链接，按文档判断归属和批准；`boardTarget` 用 `docs +fetch` 读出这篇文档里的画板 token，命令里的 `--whiteboard-token` 必须是其中之一。`whiteboard` 命令归「文档与知识库」/「让助手写文档」功能。不能写的域的报错不再说“不能以本人身份写”（成员用的是他自己的身份），改为列出能写的种类。
-
-## 2026-12-08：命令垫片等待、本地 git 误报、后端开场提示、子会话清理记录
-
-- **垫片不再 5 秒放弃**：`/api/command-gate` 认过令牌就先回 102（`http.ts` 的 `gateCommand`），之后的规则、插件判定和审批等多久都不算超时（垫片收到 102 就换成长等待）。垫片在沙箱和重答里本来就没有离线放行可退，没有规则的命令也按长等待（`command-gate.ts` 的 `quick`），主线程忙一阵不再报“连不上 omem：omem 请求超时”。
-- **本地 git 不算绕过**：`command-gate-watch.ts` 的 `namesIn` 对 `git` 只数 `remoteGit` 认为连远端的调用。沙箱里垫片自己跑本地 git、不问 omem，之前每条 `git status` 都被算成没经过拦截，服务状态因此一直报 `command-gate-bypass`。
-- **后端开场提示不当回答**：`acp.ts` 的 `splitNotices` 把一块消息开头的提示段落（提示行、下面缩进的几行、后面的空行）拆成状态事件，正文留下。原来固定几句的 `AGENT_NOTICE` 在任何块开头都认；`Config warning:` / `Warning:` 开头的只在会话开始时或一轮里模型说话前认。之前 TraeX 的“忽略了几项配置”“插件市场更新失败”“无法访问 Git 仓库”都进了回答正文，别的 Agent 用 `read_run` 读到后以为 git 坏了。
-- **子会话清理不刷屏**：`session-cleanup.ts` 恢复清理里保留会话的子会话仍每分钟试一次，失败只在第一次、原因变了或过了一小时才往运行里记一条（`childFailures`，按会话），恢复正常时记一条；会话不再保留时丢掉记录。之前一个会话一分钟一条，一天写了几万条状态。
-
-## 2026-12-08：成员运行里浏览器打不开内网站点时先说清原因
-
-- **打开前判定**：桌面执行器总在本轮出网代理后面（来源 `executor`），成员运行的浏览器访问没有规则放行的内网地址会被内置规则“内网地址需要显式放行”拒绝，浏览器只显示 `ERR_TUNNEL_CONNECTION_FAILED`。现在成员运行带 `--url` 调 `aad omem-browser open` / `browser-record start` 时，`desktop-executor.ts` 的 `runDesktop` 先解析主机，用 `egress-policy.ts` 的 `egressVerdict`（从 `check` 抽出的同一套判定，不发审批、不记审计）和 `refusedBrowserUrl` 判定；确定拒绝的不启动浏览器，退出码 126，stderr 一行 `[omem]`（`browserRefusalText`：替谁运行、规则名、请本人自己发起或在操作规则里放行这个主机）。策略没变。
-- **后来的拒绝**：`egress-proxy.ts` 的 `refuse()` 把原因和规则名记进 `HostUsage.error` / `rule`，经新的 `onRefused` 交给 `egress-run.ts`；每个主机第一次被拒绝时写运行事件 `egressDenied`，`runDenials` 从开着的代理和这些事件读回。`runDesktop` 在调用期间有主机被拒绝时，在退出码那行之前补一行 `[omem]`（同一主机五分钟一次）。
-- **诊断**：`command-trouble.ts` 对 `aad` 的 `sandbox` 报告按执行器代理实际拒绝的主机回答，`chrome-error://` 对到最近被拒绝的主机；回环地址报 EPERM / EACCES（垫片“连不上 omem”，后端自己的命令沙箱在 omem 沙箱里照旧生效）答成后端沙箱，让 Agent 为这条命令申请提权后原样重试。两种都不再答“omem 的沙箱不挡任何地址”。
-- **环境变量**：`runner.ts` 只在浏览器开在宿主上（没有 `commandSandbox`）时给成员运行设 `OMEM_BROWSER_PROXY`；执行器里的浏览器用 `desktop-worker.ts` 设的本轮代理。`browser-guard.ts` 注释、`docs/v2/remote.md`、`docs/v2/command-gate.md`、`desktop-control` 技能、`skills/omem/references/commands.md` 同步改了说法；技能加了一条：遇到这种 `[omem]` 拒绝不重试、不绕开，告诉对方该找谁。
