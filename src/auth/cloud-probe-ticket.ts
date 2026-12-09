@@ -7,11 +7,13 @@ import { sha256 } from "../core/util.ts";
 export function issueProbeTicket(app: App) {
   const token = "om_probe." + randomBytes(24).toString("base64url");
   const now = Date.now();
-  run(app.db, "delete from kv where key glob 'cli-probe:*' and cast(value as integer)<=?", now);
+  // The cast sits in a case: kv holds other values (dates, JSON), and a database may test the conditions in any order.
+  run(app.db, "delete from kv where key glob 'cli-probe:*' and case when key glob 'cli-probe:*' then cast(value as integer) end <= ?", now);
   run(app.db, "insert into kv(key,value) values(?,?)", "cli-probe:" + sha256(token), String(now + 60_000));
   return token;
 }
 
 export function consumeProbeTicket(app: App, token: string) {
-  return run(app.db, "delete from kv where key=? and cast(value as integer)>?", "cli-probe:" + sha256(token), Date.now()).changes === 1;
+  const key = "cli-probe:" + sha256(token);
+  return run(app.db, "delete from kv where key=? and case when key=? then cast(value as integer) end > ?", key, key, Date.now()).changes === 1;
 }

@@ -84,7 +84,7 @@ import { actingFor, actingMember } from "../rules/acting.ts";
 import { needConnection } from "../auth/connect-wait.ts";
 import { hiddenSourceIds, readableSourceIds, hitFilter, isRestricted, requireReadable, sourceReadable, visibleHits } from "../auth/visibility.ts";
 import { anchorItemEvent, anchorsOf, citedFooter, citedPassage, citeText, citeTranslate, refreshAnchors } from "../sources/cite-anchors.ts";
-import { HttpError, newId, now, sameSecret, slugify, truncate, localStamp } from "../core/util.ts";
+import { HttpError, json, newId, now, sameSecret, slugify, truncate, localStamp } from "../core/util.ts";
 import { checkBrief } from "./brief.ts";
 import { createCard } from "../learn/cards.ts";
 import { getGoal, goalSummary, listGoals, upsertGoal } from "../learn/goals.ts";
@@ -6697,7 +6697,10 @@ def({
     const user = ctx.larkUserId ?? ctx.userId ?? OWNER;
     if (user === (ctx.userId ?? OWNER) ? ctx.approved : ctx.larkApproved) return `已批准 ${place.label} 及所有子页面的指定操作；后续在范围内的写入可复用。`;
     const scope: WikiWriteScope = { root: { spaceId: place.node.spaceId, nodeToken: place.node.nodeToken }, operations: [...new Set(a.operations)].sort() };
-    const pending = one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'lark_doc_authorize' and status = 'pending' and json_extract(context, '$.wikiWriteScope') = ? order by created_at desc limit 1", user, JSON.stringify(scope));
+    // Compared here rather than as JSON text in SQL: databases differ in how they print a JSON object.
+    const sameScope = (s?: WikiWriteScope) => !!s && s.root?.spaceId === scope.root.spaceId && s.root?.nodeToken === scope.root.nodeToken && JSON.stringify([...(s.operations ?? [])].sort()) === JSON.stringify(scope.operations);
+    const pending = all<{ id: string; context: string | null }>(ctx.app.db, "select id, context from asks where user_id = ? and tool = 'lark_doc_authorize' and status = 'pending' and json_extract(context, '$.wikiWriteScope') is not null order by created_at desc, id desc", user)
+      .find((r) => sameScope(json<{ wikiWriteScope?: WikiWriteScope }>(r.context, {}).wikiWriteScope));
     if (pending) return `节点授权正在等本人批准（${pending.id}），用 wait_answer 等结果，不要重复申请。`;
     const labels = { create: "新建子页面", copy: "完整复制文档到范围内", edit: "追加和局部编辑", move: "范围内移动（来源和目标都在此节点下）" };
     const r = await holdLarkWrite(ctx, "lark_doc_authorize", a, `批准 ${place.label} 及所有子页面的写入？\n节点：${a.under}\n\n用途：${docPreview(a.summary)}\n操作：${scope.operations.map(op => labels[op]).join("、")}\n\n包括以后新增的子页面，跨会话和定时规则持续有效。整篇覆盖、范围外写入需另行批准；实际操作仍按你的要求执行。`, { wikiWriteScope: scope });

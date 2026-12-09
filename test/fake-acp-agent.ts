@@ -264,7 +264,9 @@ new AgentSideConnection(
           }
           return { stopReason: "end_turn" };
         }
-        const plan = JSON.parse(process.env.FAKE_EVAL_PLAN_FILE ? readFileSync(process.env.FAKE_EVAL_PLAN_FILE, "utf8") : process.env.FAKE_EVAL_PLAN ?? "{}") as { read?: string; calls?: { tool: string; args?: Record<string, unknown> }[]; commands?: string[][]; cite?: string; pair?: { read: string; calls?: { tool: string; args?: Record<string, unknown> }[]; delay?: number; workerDelay?: number; fail?: boolean } };
+        const plan = JSON.parse(process.env.FAKE_EVAL_PLAN_FILE ? readFileSync(process.env.FAKE_EVAL_PLAN_FILE, "utf8") : process.env.FAKE_EVAL_PLAN ?? "{}") as { read?: string; calls?: { tool: string; args?: Record<string, unknown> }[]; commands?: string[][]; cite?: string; pair?: { read: string; calls?: { tool: string; args?: Record<string, unknown> }[]; delay?: number; afterAnswers?: number; workerDelay?: number; fail?: boolean } };
+        // afterAnswers: the scout notes only once this many worker answers are in (each answer adds a line), so its note is late by construction rather than by timing.
+        const answersFile = process.env.FAKE_EVAL_PLAN_FILE ? `${process.env.FAKE_EVAL_PLAN_FILE}.answers` : null;
         const message = /本人（[^）]*）：([^\n]*)/.exec(prompt.slice(prompt.lastIndexOf("# 本人新消息")))?.[1] ?? /# 任务\n\n([^\n]*)/.exec(prompt)?.[1] ?? "hello";
         const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
         const env = { ...process.env, ...Object.fromEntries(server.env.map((e) => [e.name, e.value])) } as Record<string, string>;
@@ -282,6 +284,10 @@ new AgentSideConnection(
           try {
             await call("pair_progress", {});
             if (plan.pair?.delay) await new Promise(r => setTimeout(r, plan.pair!.delay));
+            for (const until = Date.now() + 30_000; plan.pair?.afterAnswers && answersFile && Date.now() < until;) {
+              if ((existsSync(answersFile) ? readFileSync(answersFile, "utf8").split("\n").filter(Boolean).length : 0) >= plan.pair.afterAnswers) break;
+              await new Promise(r => setTimeout(r, 50));
+            }
             if (plan.pair?.fail) throw new Error("fake scout failed");
             for (const c of plan.pair?.calls ?? []) await call(c.tool, c.args ?? {});
             if (plan.pair?.read) {
@@ -309,6 +315,7 @@ new AgentSideConnection(
         const solveOn = /在第 (\d+) 轮得出结论/.exec(prompt)?.[1];
         if (turn && turn === solveOn) out.push("已确认出库");
         await say(`${out.join("\n")}${plan.cite ? `\n依据：[约定](${plan.cite})` : ""}${(prompt.includes("用新做法回答") || reminded) ? `\n新做法${reminded && plan.pair?.read ? ` [提醒出处](src:${plan.pair.read}#L1-L1)` : ""}` : ""}`);
+        if (plan.pair?.afterAnswers && answersFile) appendFileSync(answersFile, "answered\n");
         return { stopReason: "end_turn" };
       }
       // Replay tests: prefer the arm that read the candidate, consistently in both blind orders.
