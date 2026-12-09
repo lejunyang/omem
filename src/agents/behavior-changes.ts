@@ -14,7 +14,7 @@ import { workUri, writeWorkFile } from "../sources/work.ts";
 import { deleteSource } from "../sources/store.ts";
 import type { RunTrigger } from "../core/run-trigger.ts";
 import { addMessage, findThread } from "./threads.ts";
-import { listSkillFiles, readSkillFile, splitFrontmatter } from "./specs.ts";
+import { forgetSkillCache, listSkillFiles, readSkillFile, splitFrontmatter } from "./specs.ts";
 import { BROWSER_STEPS_FILE, validateBrowserSteps, type BrowserSteps } from "../remote/browser-steps.ts";
 import { reconcileSkillBrowserRules } from "../remote/browser-skill-rules.ts";
 import { cancelAsk, conversationOfRun, createAsk, lapseAsk, registerAskHandler, reviseAsk, uiLink } from "./asks.ts";
@@ -704,6 +704,7 @@ async function restore(app: App, { target, files }: Change) {
     }
     paths.push(p);
   }
+  if (target.kind === "skill") forgetSkillCache();
   commitLibrary(app.libraryDir, `user: undo agent change to ${target.kind} ${target.id}`, paths);
   if (target.kind === "skill" && paths.includes(`_skills/${target.id}/${BROWSER_STEPS_FILE}`)) {
     const prefix = `_skills/${target.id}/`;
