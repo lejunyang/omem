@@ -1,8 +1,7 @@
 /**
- * `uidesign_lint` (docs/v2/ui-design.md §8.2): the source check over a run's own workspaces. Which
- * files and lines come from Git (the changes since the delegation's base, untracked files whole);
- * the check itself is the pure `lintSources`. Nothing outside the workspaces is read: every path is
- * resolved through links and must stay inside its workspace.
+ * Source checking for runs and the CLI (docs/v2/ui-design.md §8.2). Git can limit the check to changed
+ * lines; untracked files are checked whole. Every source path is resolved through links and must
+ * stay inside the directory before it is read.
  */
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -43,13 +42,13 @@ function inside(base: string, p: string) {
 
 const posix = (p: string) => p.split(sep).join("/");
 
-type Target = { root: LintRoot; realDir: string; rel: string; abs: string };
+type Target<R> = { root: R; rel: string; abs: string };
 
-/** The asked paths, each in the workspace it is found in; refused when it resolves outside them. */
-function resolveTargets(roots: { root: LintRoot; realDir: string }[], paths: string[]): Target[] {
-  const out: Target[] = [];
+/** Assign each path to the first root that contains its real path. */
+function resolveTargets<R extends { dir: string }>(roots: { root: R; realDir: string }[], paths: string[], workspace: boolean): Target<R>[] {
+  const out: Target<R>[] = [];
   for (const p of paths) {
-    let found: Target | null = null;
+    let found: Target<R> | null = null;
     let outside = false;
     for (const r of roots) {
       const cand = isAbsolute(p) ? p : resolve(r.root.dir, p);
@@ -59,10 +58,13 @@ function resolveTargets(roots: { root: LintRoot; realDir: string }[], paths: str
         outside = true;
         continue;
       }
-      found = { root: r.root, realDir: r.realDir, rel: posix(relative(r.realDir, abs)), abs };
+      found = { root: r.root, rel: posix(relative(r.realDir, abs)), abs };
       break;
     }
-    if (!found) throw new HttpError(400, outside ? `${p} 不在这次运行的工作区里：只能查工作区里的文件` : `找不到 ${p}：写工作区里的相对路径`);
+    if (!found) {
+      const where = workspace ? "工作区" : "检查目录";
+      throw new HttpError(400, outside ? `${p} 不在${workspace ? "这次运行的" : ""}${where}里：只能查${where}里的文件` : `找不到 ${p}：写${where}里的相对路径`);
+    }
     out.push(found);
   }
   return out;
@@ -74,18 +76,31 @@ function safeBase(base: string) {
 }
 
 /** Changed lines per file since `base` (working tree included), untracked files whole (no ranges). */
-async function changedLines(dir: string, base: string, specs: string[]): Promise<Map<string, [number, number][] | null>> {
-  const ok = await gitAsync(dir, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`]);
-  if (!ok.ok) throw new HttpError(400, `工作区里没有提交 ${base}`);
-  const diff = await gitAsync(dir, ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-renames", "-U0", base, "--", ...specs], { timeoutMs: 60_000 });
+async function changedLines(dir: string, base: string, specs: string[], workspace: boolean): Promise<Map<string, [number, number][] | null>> {
+  const rev = await gitAsync(dir, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`]);
+  if (!rev.ok) {
+    const detail = rev.stderr.trim().slice(0, 300);
+    throw new HttpError(400, workspace ? `工作区里没有提交 ${base}` : `找不到基线提交 ${base}${detail ? `：${detail}` : ""}`);
+  }
+  // Keep paths relative to the inspected directory, even when it is below the Git root.
+  const diff = await gitAsync(dir, [
+    "--literal-pathspecs", "-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "diff",
+    "--relative", "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-textconv",
+    "--no-renames", "--inter-hunk-context=0", "-U0", rev.stdout.trim(), "--", ...specs,
+  ], { timeoutMs: 60_000 });
   if (!diff.ok) throw new HttpError(500, `git diff 失败：${diff.stderr.slice(0, 300)}`);
   const out = new Map<string, [number, number][] | null>();
   let file: string | null = null;
+  let inHunk = false;
   for (const line of diff.stdout.split("\n")) {
-    if (line.startsWith("+++ ")) {
+    if (line.startsWith("diff --git ")) {
+      file = null;
+      inHunk = false;
+    } else if (!inHunk && line.startsWith("+++ ")) {
       file = line === "+++ /dev/null" ? null : line.slice(4).replace(/^b\//, "").replace(/\t$/, "");
       if (file && !out.has(file)) out.set(file, []);
     } else if (file && line.startsWith("@@")) {
+      inHunk = true;
       const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
       if (!m) continue;
       const start = Number(m[1]);
@@ -93,27 +108,65 @@ async function changedLines(dir: string, base: string, specs: string[]): Promise
       if (count > 0) out.get(file)!.push([start, start + count - 1]);
     }
   }
-  const untracked = await gitAsync(dir, ["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z", "--", ...specs]);
+  const untracked = await gitAsync(dir, ["--literal-pathspecs", "-c", "core.fsmonitor=false", "ls-files", "--others", "--exclude-standard", "-z", "--", ...specs]);
   if (untracked.ok) for (const f of untracked.stdout.split("\0").filter(Boolean)) out.set(f, null);
+  else if (!workspace) throw new HttpError(500, `git ls-files 失败：${untracked.stderr.slice(0, 300)}`);
   for (const [f, ranges] of out) if (ranges && !ranges.length) out.delete(f);
   return out;
 }
 
 /** Files of a kind the check reads under a path (a file itself, or walked), skipping dependency and build folders. */
-function walk(abs: string, realDir: string, into: string[]) {
+function walk(abs: string, realDir: string, into: string[], parents = new Set<string>()) {
+  if (parents.has(abs) || into.length >= MAX_FILES) return;
   const st = statSync(abs);
   if (st.isFile()) {
     if (fileKind(abs)) into.push(abs);
     return;
   }
   if (!st.isDirectory()) return;
+  // A link can point back to an ancestor even when its target stays inside the directory.
+  parents.add(abs);
   for (const e of readdirSync(abs, { withFileTypes: true })) {
-    if (into.length >= MAX_FILES) return;
+    if (into.length >= MAX_FILES) break;
     if (e.isDirectory() && (SKIP_DIRS.has(e.name) || e.name.startsWith("."))) continue;
     const p = real(join(abs, e.name));
     if (!p || !inside(realDir, p)) continue;
-    walk(p, realDir, into);
+    walk(p, realDir, into, parents);
   }
+  parents.delete(abs);
+}
+
+type LintDirectoryArgs = { paths?: string[]; base?: string };
+type WorkspacePaths = { targets: Pick<Target<LintRoot>, "rel" | "abs">[] | null; prefix?: string };
+
+/** Check one directory without a run. The run adapter can pass paths it already assigned among workspaces. */
+export async function lintDirectory(spec: Spec, dir: string, args: LintDirectoryArgs = {}, workspace?: WorkspacePaths): Promise<LintResult> {
+  const realDir = workspace ? dir : real(dir);
+  if (!realDir || !statSync(realDir).isDirectory()) throw new HttpError(400, `不是可读的目录：${dir}`);
+  const targets = workspace ? workspace.targets : args.paths?.length ? resolveTargets([{ root: { dir }, realDir }], args.paths, false) : null;
+  const files: LintFile[] = [];
+  const read = (abs: string, rel: string, lines?: [number, number][]) => {
+    const p = real(abs);
+    if (!p || !inside(realDir, p) || !fileKind(p)) return;
+    const st = statSync(p);
+    if (!st.isFile() || st.size > MAX_BYTES) return;
+    files.push({ path: workspace?.prefix ? `${workspace.prefix}/${rel}` : rel, text: readFileSync(p, "utf8"), ...(lines ? { lines } : {}) });
+  };
+  if (args.base) {
+    const changed = await changedLines(realDir, args.base, targets?.map((t) => t.rel || ".") ?? [], !!workspace);
+    for (const [rel, lines] of changed) {
+      if (files.length >= MAX_FILES) break;
+      if (!fileKind(rel)) continue;
+      const abs = join(realDir, rel);
+      if (existsSync(abs)) read(abs, rel, lines ?? undefined);
+    }
+  } else {
+    if (workspace && !targets) throw new HttpError(400, "没有可比的基线：给 paths 查整个文件，或给 base 只查改动的行");
+    const all: string[] = [];
+    for (const t of targets ?? [{ abs: realDir }]) walk(t.abs, realDir, all);
+    for (const abs of all) read(abs, posix(relative(realDir, abs)));
+  }
+  return lintSources(files, spec);
 }
 
 /** The spec a space's check uses (what tests give, else loadSpec): null without one; throws SpecError when it does not read. */
@@ -135,7 +188,7 @@ export async function lintWorkspaces(app: App, roots: LintRoot[], args: LintArgs
     return realDir ? [{ root, realDir }] : [];
   });
   if (!known.length) throw new HttpError(400, "这次运行的工作区已经不在了");
-  const targets = args.paths?.length ? resolveTargets(known, args.paths) : null;
+  const targets = args.paths?.length ? resolveTargets(known, args.paths, true) : null;
   const base = args.base ? safeBase(args.base) : null;
 
   const texts: string[] = [];
@@ -159,31 +212,11 @@ export async function lintWorkspaces(app: App, roots: LintRoot[], args: LintArgs
       done.push({ space: r.root.space, result: null, note: "no-spec" });
       continue;
     }
-    const files: LintFile[] = [];
     const from = base ?? r.root.base ?? null;
-    const label = (rel: string) => (known.length > 1 ? `${r.root.space}/${rel}` : rel);
-    const read = (abs: string, rel: string, lines?: [number, number][]) => {
-      const p = real(abs);
-      if (!p || !inside(r.realDir, p) || !fileKind(p)) return;
-      const st = statSync(p);
-      if (!st.isFile() || st.size > MAX_BYTES) return;
-      files.push({ path: label(rel), text: readFileSync(p, "utf8"), ...(lines ? { lines } : {}) });
-    };
-    if (from && !args.all) {
-      const changed = await changedLines(r.realDir, from, mine?.map((t) => t.rel || ".") ?? []);
-      for (const [rel, lines] of changed) {
-        if (files.length >= MAX_FILES) break;
-        if (!fileKind(rel)) continue;
-        const abs = join(r.realDir, rel);
-        if (existsSync(abs)) read(abs, rel, lines ?? undefined);
-      }
-    } else {
-      if (!mine) throw new HttpError(400, "没有可比的基线：给 paths 查整个文件，或给 base 只查改动的行");
-      const all: string[] = [];
-      for (const t of mine) walk(t.abs, r.realDir, all);
-      for (const abs of all.slice(0, MAX_FILES)) read(abs, posix(relative(r.realDir, abs)));
-    }
-    const result = lintSources(files, spec);
+    const result = await lintDirectory(spec, r.realDir, { base: args.all ? undefined : from ?? undefined }, {
+      targets: mine ?? null,
+      prefix: known.length > 1 ? r.root.space : undefined,
+    });
     last = result;
     done.push({ space: r.root.space, result });
     const scope = from && !args.all ? `和 ${from.length > 12 && /^[0-9a-f]+$/.test(from) ? from.slice(0, 10) : from} 比的改动行` : "整个文件";
