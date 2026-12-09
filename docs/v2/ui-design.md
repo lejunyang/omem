@@ -372,6 +372,8 @@ exceptions:
 
 ### 8.3 页面检查
 
+规则检查器已实现（`src/uidesign/check/page-rules.ts` 的 `checkProbe`，2026-12-10）；页面快照的采集和存取还没做。
+
 先把页面读成一棵带计算样式的树，之后的检查都是对这棵树的纯函数：
 
 ```ts
