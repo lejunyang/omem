@@ -2,8 +2,17 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-09
+updated: 2026-12-10
 ---
+
+## 2026-12-10：Figma 读写工具、插件存图片、连接共享给成员（界面设计协作 A1）
+
+- **读（分组 `figma`）**：`figma_node` 把节点读成和网页检查同一种的节点树（`ProbeNode`：相对父节点内容区的 box、自动布局、填充、文字样式、圆角、描边、阴影、组件实例和变体、绑定的变量名），默认深 4 层、最多 8 层，结果超过 `max_chars` 从最深一层往上截；`figma_render` 渲染节点并存下来；`figma_tokens` 把变量整理成规范的 `tokens.json` 结构，非企业版回退到发布的样式；`figma_components` 列文件或团队库的组件集和变体取值。转换是 `plugins/figma/probe.ts` 的纯函数，对照检查和 Figma 插件以后复用。
+- **写（分组 `figma-write`）**：账号页 Figma 多两项功能“写评论”（`file_comments:write`）、“写开发资源”（`file_dev_resources:write`）。`figma_comment` 在节点上发评论或回复，`figma_dev_resource` 把链接挂到节点上；以调用者的连接写，不走审批。内置插件的写工具每次写 `audit_events`，现在也在运行里记一条状态事件。`connect_request` 仍只读。
+- **插件存图片和二进制**：`ctx.saveArtifact({ name, data, caption })`，有运行时存成运行产物（运行页可见、带 key 的地址），没有时存成调用者的存储文件（`/api/files/…`）；单个 20 MB。隔离运行的插件经 rpc 同样能用。
+- **连接共享给成员**：平台包可以声明 `shareable`（目前只有 Figma）。连接的主人在账号页选只给自己 / 指定成员 / 所有成员（用户设置 `connectionSharing`）。成员自己没连时插件的 `ctx.connection()` 用共享的那条并带 `shared`，`whenConnected` 的工具也对他开放；用共享连接发的评论末尾写“（由某某经 omem 发出）”，审计的 actor 是调用的人、`connectionOwner` 是连接的主人。自己有连接（哪怕过期）时不借用。
+- `whenConnected` 也认插件平台包所依的连接（Figma 工具跟着 `connect-figma`）。`ProbeNode` 加了可选字段 `name`、`vars`、`more`。
+- 测试 `test/figma-tools.test.ts`、`test/plugin-artifacts.test.ts`；没有连真实 Figma。
 
 ## 2026-12-10：界面设计协作的方案
 
