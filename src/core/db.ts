@@ -3272,6 +3272,36 @@ export const migrations: readonly string[] = [
      where transport = 'acp' and failure_reason like '创建时使用的后端配置已变更或移除%';`,
   // Reader synchronization scans only live documents, ordered or looked up by their Feishu token.
   `create index if not exists sources_doc_token on sources(json_extract(meta, '$.documentId')) where kind = 'doc' and deleted_at is null;`,
+  // The design assistant's briefs (uidesign/briefs.ts): one per uidesign_brief call, with the designer's
+  // card and what came of it; covered, lead_ms and overturned are what the data page will count.
+  `create table if not exists uidesign_briefs (
+     id text primary key,
+     space_id text not null,
+     run_id text,
+     conversation_id text,
+     chat_id text,
+     asked_by text not null,
+     item_id text,
+     designer text not null,
+     requester text not null,
+     title text not null,
+     covered text not null,
+     pattern text,
+     decide text,
+     body text not null,
+     status text not null,
+     ask_id text,
+     overturned integer not null default 0,
+     decision text,
+     asked_at text,
+     lead_ms integer,
+     created_at text not null,
+     updated_at text not null,
+     decided_at text
+   );
+   create index if not exists uidesign_briefs_space on uidesign_briefs(space_id, created_at);
+   create index if not exists uidesign_briefs_created on uidesign_briefs(created_at);
+   create index if not exists uidesign_briefs_conversation on uidesign_briefs(conversation_id, title);`,
 ];
 
 /**

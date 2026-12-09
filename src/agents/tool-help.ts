@@ -43,6 +43,9 @@ CORE_TOOLS.add("sync_branch");
 // 整理 hands in what a batch said (docs/v2/source-findings.md); everything else reads them with read_findings.
 ROLE_TOOLS.push("record_findings");
 CORE_TOOLS.add("record_findings");
+// The design assistant hands in what it found out (uidesign/briefs.ts); only its profile names it.
+ROLE_TOOLS.push("uidesign_brief");
+CORE_TOOLS.add("uidesign_brief");
 /**
  * A run allowed this few tools gets every one of them directly: a background role or profile
  * with an exact list just over the line otherwise spends a turn on omem_help for each tool it
@@ -97,6 +100,7 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "data", capability: "memory.write", label: "数据：指标、采集和报表", doc: "data", tools: ["metric_define", "metric_record", "metric_read"] },
   { id: "media", capability: "owner", label: "图片生成", doc: "media", tools: ["generate_image"] },
   { id: "plugins", capability: "owner", label: "插件", doc: "plugins", tools: ["plugin_query", "plugin_put"] },
+  { id: "uidesign", capability: "sources.view", label: "界面设计协作：设计助理的简报", doc: "uidesign", tools: ["uidesign_brief"] },
   // Filled by the plugin of the same id when it loads (connect_list, connect_read…): roles name the group
   // before the plugin is there, and its tools come with it.
   { id: "english", capability: "owner", label: "英语练习与今日学习", doc: "learning", tools: [] },

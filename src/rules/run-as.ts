@@ -125,6 +125,22 @@ export function reaskRunAs(app: App, rule: Rule, userId: string) {
   return runAsOf(app, rule);
 }
 
+/**
+ * A 持续跟进 rule that works for one member (its knobs.forMember, situations/settings.ts): the member is
+ * asked once, privately, like a rule's `runAsAnyone`; anyone asked before for this rule is let go. Its
+ * rounds switch to them only after they agreed (situationMember).
+ */
+export function syncSituationMember(app: App, ruleId: string, member: string | null) {
+  for (const r of all<Row>(app.db, "select * from rule_run_as where rule_id = ?", ruleId)) {
+    if (r.user_id === member) continue;
+    if (r.status === "pending" && r.ask_id) cancelAsk(app, r.ask_id, "规则不再为他做");
+    run(app.db, "delete from rule_run_as where rule_id = ? and user_id = ?", ruleId, r.user_id);
+  }
+  if (!member) return;
+  const r = rowOf(app, ruleId, member);
+  if (!r || r.status === "unavailable") ask(app, storedRule(app, ruleId), member, true);
+}
+
 export function forgetRunAs(app: App, ruleId: string) {
   for (const r of all<Row>(app.db, "select * from rule_run_as where rule_id = ? and status = 'pending'", ruleId)) if (r.ask_id) cancelAsk(app, r.ask_id, "规则已删除");
   run(app.db, "delete from rule_run_as where rule_id = ?", ruleId);
