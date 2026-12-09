@@ -45,7 +45,11 @@ describe("platform packs", async () => {
 
   it("gives a platform its own features, each asking for its scopes", () => {
     expect(featuresOf("connect-figma").map((f) => f.id)).toEqual(["design", "comments", "projects"]);
-    setAppConfig(app, "connect-figma", { clientId: "fid", clientSecret: "fsec" });
+    // `projects:read` is deprecated at Figma: an app made today cannot be given it, and asking for it fails the whole authorization.
+    expect(featuresOf("connect-figma").flatMap((f) => f.scopes)).toEqual(["current_user:read", "file_content:read", "file_metadata:read", "file_comments:read", "folders:read"]);
+    // The owner is told which scopes to give the app on the platform's side.
+    const fields = setAppConfig(app, "connect-figma", { clientId: "fid", clientSecret: "fsec" });
+    expect(fields.find((f) => f.key === "scopes")?.help).toContain("file_content:read、file_metadata:read、file_comments:read、folders:read");
     const url = new URL(beginLogin(app, { provider: "connect-figma", purpose: "connect", redirectUri: "https://omem.test/cb", userId: "ann", scopes: ["file_content:read", "file_comments:read"] }));
     // Figma separates scopes with commas.
     expect(url.searchParams.get("scope")).toContain("file_content:read,file_comments:read");

@@ -15,8 +15,8 @@
 
 | 来历（`origin`） | 谁定的做法 | 谁写成方案 | 什么时候 | 之后 |
 | --- | --- | --- | --- | --- |
-| `own` 自己的方案 | omem 的写方案角色，本人确认 | `designer` | 交办编码之前 | 通过后是这次交办的基线 |
-| `external` 别人的方案 | 别人（技术方案文档） | `designer` 读文档和代码，如实提取决定，再逐个评估 | 本人让助手跟进时；文档更新后可重新评估 | 别人的分支出来后，评审对照它 |
+| `own` 自己的方案 | omem 的写方案角色，本人确认 | `tech-designer` | 交办编码之前 | 通过后是这次交办的基线 |
+| `external` 别人的方案 | 别人（技术方案文档） | `tech-designer` 读文档和代码，如实提取决定，再逐个评估 | 本人让助手跟进时；文档更新后可重新评估 | 别人的分支出来后，评审对照它 |
 | `derived` 事后的变更说明 | 已经写完的代码 | 编码 Agent（小改动不走方案） | 编码结束 / 评审开始 | 只用来看改动 |
 
 代码这一侧同样统一：一个决定最后落在哪些改动上。
@@ -83,7 +83,7 @@
 
 每条带位置（文件:行、文档里的哪一节）和依据（`src:`、`mem:`、提交）。意见有状态 `open` / `resolved` / `dropped`：文档更新后重新评估时，上一版的每条意见要给出现在的状态；本人也可以在页面上标掉。
 
-评估别人的方案时 `designer` 要做的是：先不带评价地提取“作者决定了什么”，再回到代码核对每个决定依赖的事实，最后才写意见；整份方案漏掉的部分（没有说旧数据怎么办、没有说回滚）写在整体意见里。不替作者改方案。
+评估别人的方案时 `tech-designer` 要做的是：先不带评价地提取“作者决定了什么”，再回到代码核对每个决定依赖的事实，最后才写意见；整份方案漏掉的部分（没有说旧数据怎么办、没有说回滚）写在整体意见里。不替作者改方案。
 
 ### 2.4 编码后
 
@@ -109,7 +109,7 @@
 
 流程：
 
-1. 编码前检查之后、编码之前，`designer` 在工作区里只读地调查，交 `submit_design`（状态 `review`）。
+1. 编码前检查之后、编码之前，`tech-designer` 在工作区里只读地调查，交 `submit_design`（状态 `review`）。
 2. 发给本人确认：通过、对某个决定提意见（回到同一个会话改一版，版本号加一）、或“换个思路”（重写）。`agents.design.confirm` 为 `assistant` 时，没有待本人定的问题的方案由发起交办的助手确认（默认 `owner`）。等确认期间这一轮结束，不占并发槽。
 3. 通过后（`approved`）是这次交办的基线：
    - 编码 Agent 的任务里带上方案；`plan_tasks` 每项填 `decision`；做不下去要换做法时用 `report_task` 说明，方案改一版，不能悄悄偏离；`finish_task` 可填 `deviation`、`simpler`。
@@ -124,7 +124,7 @@
 本人把技术方案文档（飞书文档链接、已有的材料）交给助手，说“跟进一下这个方案”：
 
 1. 助手确保文档已是材料（没有就 `import_url`），有事项就挂到事项上，然后 `assess_design`：`sources`（文档）、`repo_spaces`（方案要改的仓库，用来核对事实）、`author`、`note`（本人关心的点）、`item_id`。
-2. `designer` 读文档和代码，交 `external` 的方案：提取的决定、每个决定的意见、整体意见（状态 `assessed`，不需要本人“通过”——那是别人的方案）。
+2. `tech-designer` 读文档和代码，交 `external` 的方案：提取的决定、每个决定的意见、整体意见（状态 `assessed`，不需要本人“通过”——那是别人的方案）。
 3. 本人收到一条通知（几个决定、几条问题 / 风险 / 改进 / 要问作者的，链接到方案页）。助手可以把“要问作者的”和问题整理成一段话给本人；发给作者由本人决定（发消息、写文档评论仍走现有的草稿和批准，不新增以本人身份写的路径）。
 4. 文档更新后：对同一份方案再 `assess_design`（传 `design_id`），版本号加一，上一版每条意见给出现在的状态。要自动的话用现有的文档变更规则触发助手，不另做一条流程。
 
@@ -246,7 +246,7 @@ type DesignBody = {
 
 | 工具 | 给谁 | 作用 |
 | --- | --- | --- |
-| `submit_design` | `designer`、编码 Agent（`derived`），放 `ROLE_TOOLS` | 交一版方案：写进本次运行绑定的方案（`input.designId`），版本号加一；按来历校验栏目 |
+| `submit_design` | `tech-designer`、编码 Agent（`derived`），放 `ROLE_TOOLS` | 交一版方案：写进本次运行绑定的方案（`input.designId`），版本号加一；按来历校验栏目 |
 | `read_design` | 助手、编码、评审（`coding` 组） | 读方案的 Markdown（`design_id`，或 `run_id` / `item_id` 取对应的）；`revision` 可选 |
 | `assess_design` | 助手（`coding` 组） | 跟进别人的技术方案（4.1），返回运行 id |
 | `settle_design` | 助手（`coding` 组） | 转达本人对自己方案的确认 / 意见 / 换思路，或回答某个决定的问题；`agents.design.confirm=assistant` 时助手自己确认；也用来标意见的状态 |
@@ -276,7 +276,7 @@ type DesignBody = {
 
 ### 6.5 角色与设置
 
-- 新角色 `designer`（`roles/designer.md`，`roleNames` 同步）：只读工具 + `submit_design`。两段说明：自己写方案、评估别人的方案。它用哪个模型在 Agent 页给这个角色选，建议最强的；照方案实现的编码 Agent 可以用便宜的。
+- 新角色 `tech-designer`（`roles/tech-designer.md`，`roleNames` 同步）：只读工具 + `submit_design`。两段说明：自己写方案、评估别人的方案。它用哪个模型在 Agent 页给这个角色选，建议最强的；照方案实现的编码 Agent 可以用便宜的。
 - `roles/coder.md`、`review-lead.md`、`reviewer.md`、`review-simplify.md`、`business-analyst.md`、`assistant.md` 各加几句。
 - 设置 `agents.design`：`mode`（`auto` / `always` / `never`）、`confirm`（`owner` / `assistant`）。
 

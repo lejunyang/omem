@@ -47,7 +47,7 @@ const ROLE_RUNS: Record<string, string[]> = {
   guest: ["guest"],
   "kb-scout": ["kb-scout"],
   "req-splitter": ["req-split"],
-  designer: ["design"],
+  "tech-designer": ["design"],
   "mention-triage": ["mention"],
   "work-state": ["work-state"],
   "first-look": ["first-look"],

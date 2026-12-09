@@ -299,7 +299,7 @@ export const roleNames = [
   "kb-scout",
   "req-splitter",
   "business-analyst",
-  "designer",
+  "tech-designer",
   "mention-triage",
   "work-state",
   "listen-coach",
@@ -318,7 +318,7 @@ export const roleGroups: readonly { id: string; title: string; roles: readonly R
   { id: "research", title: "调研", roles: ["researcher"] },
   { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "pair-scout", "pair-checker", "pair-watcher", "gatekeeper", "guest", "first-look", "mention-triage", "listen-triage", "summarizer", "tab-organizer"] },
   { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-follow", "flow-reconcile", "commit-claim", "work-state", "supervisor"] },
-  { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "designer", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
+  { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "tech-designer", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "kb-scout", "note-reviewer"] },
   { id: "wiki", title: "Wiki", roles: ["wiki-planner", "wiki-writer", "wiki-checker", "wiki-linter", "wiki-organizer", "distiller", "distill-scout", "file-scout", "miss-scout", "asks-writer", "tutor"] },
   { id: "memory", title: "记忆与技能", roles: ["dreamer", "memory-reviewer", "memory-organizer", "skill-organizer"] },
@@ -331,8 +331,12 @@ export const roleGroups: readonly { id: string; title: string; roles: readonly R
  * retireRoles); a flow stage or an older caller that names the old role gets the new one.
  * `item-keeper` (事项收尾) became part of `item-follow` on 2026-12-03: one role for an item's
  * background upkeep, its sections chosen by the run's kind.
+ * `designer` (写技术方案) is `tech-designer` since 2026-12-09: the same role under a name that leaves
+ * “designer” free for work with visual designs. A rename, not a merge (RENAMED_ROLES).
  */
-export const RETIRED_ROLES: Readonly<Record<string, RoleName>> = { "item-keeper": "item-follow" };
+export const RETIRED_ROLES: Readonly<Record<string, RoleName>> = { "item-keeper": "item-follow", designer: "tech-designer" };
+/** The retired names that are the same role under a new name: the owner's customized copy of its text moves along as it is. */
+export const RENAMED_ROLES: ReadonlySet<string> = new Set(["designer"]);
 /** A role name as saved somewhere, as the built-in role it means now (unchanged when it is not a retired one). */
 export const currentRoleName = (name: string): string => RETIRED_ROLES[name] ?? name;
 

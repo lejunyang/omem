@@ -109,3 +109,37 @@ describe("one role for an item's background upkeep", () => {
     app.db.close();
   });
 });
+
+/** 写技术方案 was `designer`: now `tech-designer`, the same role, so what the owner set and wrote for it follows the name. */
+describe("a built-in role under a new name", () => {
+  it("answers to the old name and keeps its settings", () => {
+    expect(roleNames).toContain("tech-designer");
+    expect(roleNames as readonly string[]).not.toContain("designer");
+    expect(loadRole("designer").name).toBe("tech-designer");
+    const raw = { agents: { roles: { designer: "claude" }, roleGroups: { designer: "deep" } }, security: { operationRules: [{ id: "r1", scope: { roles: ["designer"] } }] } };
+    moveOldSettings(raw);
+    expect(raw.agents.roles).toEqual({ "tech-designer": "claude" });
+    expect(raw.agents.roleGroups).toEqual({ "tech-designer": "deep" });
+    expect(raw.security.operationRules[0].scope.roles).toEqual(["tech-designer"]);
+  });
+
+  it("moves the owner's customized text along with its base, not aside", () => {
+    const app = testApp();
+    const dir = join(app.libraryDir, "_roles");
+    mkdirSync(join(dir, ".base"), { recursive: true });
+    const mine = readFileSync(join(import.meta.dirname, "..", "roles", "tech-designer.md"), "utf8") + "\n\n本人加的一段：方案里先写回滚办法。\n";
+    writeFileSync(join(dir, "designer.md"), mine);
+    writeFileSync(join(dir, ".base", "designer.md"), "当时的源码版本");
+    expect(retireRoles(app)).toEqual([{ role: "designer", into: "tech-designer", overlay: false, copy: null, renamed: true, moved: true }]);
+    expect(existsSync(join(dir, "designer.md"))).toBe(false);
+    expect(readFileSync(join(dir, "tech-designer.md"), "utf8")).toBe(mine);
+    expect(readFileSync(join(dir, ".base", "tech-designer.md"), "utf8")).toBe("当时的源码版本");
+    expect(existsSync(join(dir, ".retired", "designer.md"))).toBe(false);
+    expect(loadRole("tech-designer", app).body).toContain("方案里先写回滚办法");
+    expect(retireRoles(app)).toEqual([]);
+    // Runs recorded under the old name still show when filtered by the new one.
+    run(app.db, "insert into runs(id,kind,status,title,created_at,roles) values('old_design','design','done','以前的方案',?,'|designer|')", new Date().toISOString());
+    expect(listRuns(app, { kind: "role:tech-designer" }).map((r) => r.id)).toContain("old_design");
+    app.db.close();
+  });
+});
