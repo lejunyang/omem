@@ -35,8 +35,8 @@ describe("pending actions", () => {
     const recentDraft = new Date(Date.now() - 86_400_000).toISOString();
     const oldDraft = new Date(Date.now() - 3 * 86_400_000).toISOString();
     run(app.db, "insert into card_interactions(id,purpose,created_at) values('old-draft','draft',?)", oldDraft);
-    for (const purpose of ["draft", "mention-reply", "watch-draft", "meeting-answer", "draft"]) {
-      run(app.db, "insert into card_interactions(id,purpose,created_at) values(lower(hex(randomblob(8))),?,?)", purpose, recentDraft);
+    for (const [n, purpose] of ["draft", "mention-reply", "watch-draft", "meeting-answer", "draft"].entries()) {
+      run(app.db, "insert into card_interactions(id,purpose,created_at) values(?,?,?)", `recent-${n}`, purpose, recentDraft);
     }
     for (const id of ["a", "b"])
       run(app.db, "insert into profile_proposals(id,target,kind,title,body,created_at) values(?,'assistant','prompt','调整','{}',?)", id, at);

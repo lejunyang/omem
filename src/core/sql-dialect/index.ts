@@ -58,7 +58,8 @@ export const RULES: readonly Rule[] = [
   { name: "is-parameter", match: "is [not] 参数", rewrite: "is [not] distinct from 参数" },
   ...["strftime", "julianday", "unixepoch", "datetime", "date"].map(name => ({ name, match: `${name}(…)`, rewrite: "PostgreSQL 时间表达式；支持列值、now、已知字面量与动态间隔", semantic: "UTC、精度、非法日期及数字时间输入要回归" })),
   ...["json_extract", "json_each", "json_type", "json_valid", "json_array_length"].map(name => ({ name, match: `${name}(…)`, rewrite: `omem_compat.${name}(…)`, semantic: "JSON 文本边界；取值和展开返回 text，SQLite 动态标量类型需回归" })),
-  ...["json_set", "json_remove", "json_patch", "json_insert", "json_object", "json_array", "json_group_array", "json_group_object", "json"].map(name => ({ name, match: `${name}(…)`, rewrite: "jsonb 原生操作/构造/聚合；结果按 JSON 文本边界返回", semantic: "JSON 子类型、参数类型、嵌套路径、空聚合与空值行为需回归" })),
+  { name: "json", match: "单参数的 json 函数", rewrite: "omem_compat.json(x)：按 json 类型校验，去掉字符串外的空白，成员保持原顺序；作其他 JSON 函数的参数时取 (x)::jsonb", semantic: "JSON5 输入 PostgreSQL 不认；SQLite 对重复键的处理未核对" },
+  ...["json_set", "json_remove", "json_patch", "json_insert", "json_object", "json_array", "json_group_array", "json_group_object"].map(name => ({ name, match: `${name}(…)`, rewrite: "jsonb 原生操作/构造/聚合；结果按 JSON 文本边界返回", semantic: "JSON 子类型、参数类型、嵌套路径、空聚合与空值行为需回归" })),
   { name: "json-arrow", match: "x -> / ->> key/path", rewrite: "jsonb 路径操作", semantic: "text 转 jsonb，JSON 标量的动态类型和路径要回归" },
   { name: "rowid", match: "隐含 rowid", rewrite: "普通表补同名 identity 列；整数主键别名由翻译层改写", semantic: "现有游标需迁入原 rowid；删除重插与整数主键别名要回归" },
   { name: "limit-negative", match: "limit -1", rewrite: "limit all" },
@@ -185,15 +186,20 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     return sql;
   };
   // JSON built or changed here returns SQLite's minified text; nested JSON functions take the jsonb back unwrapped.
-  const MINIFY = "omem_compat.json_minify(";
+  const MINIFY = "omem_compat.json_minify(", JSON_TEXT = "omem_compat.json(";
   const jsonText = (jsonb: string) => `${MINIFY}${jsonb})`;
+  // SQLite's one-argument json keeps the member order as text; inside another JSON function it is the jsonb of x.
   const jsonbOf = (sql: string): string | undefined => {
-    const text = sql.trim();
-    if (!text.startsWith(MINIFY) || !text.endsWith(")")) return;
+    const text = sql.trim(), prefix = [MINIFY, JSON_TEXT].find(p => text.startsWith(p));
+    if (!prefix || !text.endsWith(")")) return;
     let depth = 0;
     for (const t of tokenize(text).tokens.filter(isCode)) {
       if (t.text === "(") depth++;
-      else if (t.text === ")" && --depth === 0) return t.end === text.length ? text.slice(MINIFY.length, -1) : undefined;
+      else if (t.text === ")" && --depth === 0) {
+        if (t.end !== text.length) return;
+        const inner = text.slice(prefix.length, -1);
+        return prefix === MINIFY ? inner : `(${inner})::jsonb`;
+      }
     }
   };
   const jsonParameters = new Map<number, number>();
@@ -280,7 +286,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
           const aggregate = `coalesce(jsonb_${name === "json_group_array" ? "agg" : "object_agg"}(${values.join(",")}${order}), '${name === "json_group_array" ? "[]" : "{}"}'::jsonb)`;
           out = jsonText(distinct ? `omem_compat.json_distinct_array(${aggregate})` : aggregate);
         }
-      } else if (name === "json") { use(name); if (arity(1)) out = `(${a[0]})::jsonb`; }
+      } else if (name === "json") { use(name); if (arity(1)) out = jsonbOf(a[0]) !== undefined && a[0].trim().startsWith(MINIFY) ? a[0] : `${JSON_TEXT}${a[0]})`; }
       else if (["json_set", "json_insert", "json_remove"].includes(name)) {
         use(name); let value = jsonbOf(a[0]) ?? `(${a[0]})::jsonb`;
         if (a.length < 2 || name !== "json_remove" && a.length % 2 !== 1) fail("json-mutation-arity", `${name} 的路径和值数量不匹配`);

@@ -3,6 +3,8 @@ import { readProcess } from "../search/read-process.ts";
 
 // Time-bounded indexed reads run off the HTTP thread. Notes use the scout index; usage uses the
 // existing latest split-token projection, not context-window snapshots or a scan of run events.
+// Hold and wait times are cast to numeric before they are ordered and maximised: on PostgreSQL a JSON
+// value comes out as text, which would order 5 after 40 and return the maximum as a string.
 export const pairingSql = `with turns as materialized (
   select id,json_extract(output,'$.pairing.double') double_info from runs indexed by runs_insights where created_at>=? and created_at<? and kind='ask'
     and json_extract(output,'$.personalTurn')=1
@@ -23,7 +25,7 @@ export const pairingSql = `with turns as materialized (
   where r.kind='pair-second' or r.kind='pair-followup' and json_extract(r.input,'$.pairMerge')=1
 ), double_reasons as (
   select json_extract(d,'$.reason') reason,count(*) n from double_turns where json_extract(d,'$.result')='first' group by reason
-), double_held as (select json_extract(d,'$.waitMs') ms from double_turns where json_type(d,'$.waitMs') in ('integer','real')),
+), double_held as (select cast(json_extract(d,'$.waitMs') as numeric) ms from double_turns where json_type(d,'$.waitMs') in ('integer','real')),
 double_ordered as (select ms,row_number() over(order by ms) pos,count(*) over() total from double_held),
 look_runs as materialized (
   select w.id,w.parent_id from turns t cross join runs w indexed by runs_parent on w.parent_id=t.id where w.kind='pair-watch'
@@ -38,14 +40,14 @@ check_rows as materialized (
   select check_run_id,run_status,count(*) items,sum(case when result='no' then 1 else 0 end) gaps,
     max(changed) changed from check_rows group by check_run_id,run_status
 ), check_distribution as (select item,count(*) n from check_rows where result='no' group by item),
-check_held as (select json_extract(output,'$.pairing.checkHoldMs') ms from check_runs
+check_held as (select cast(json_extract(output,'$.pairing.checkHoldMs') as numeric) ms from check_runs
   where json_extract(input,'$.deliver')='hold' and json_type(output,'$.pairing.checkHoldMs') in ('integer','real')),
 check_ordered as (select ms,row_number() over(order by ms) pos,count(*) over() total from check_held),
 readers as (select id,'scout' component from scouts union all select id,'check' component from check_runs union all select id,'watch' component from look_runs union all select id,component from double_runs),
 notes as materialized (
   select n.state,n.opened,n.cited,n.changed from scouts s cross join pair_notes n indexed by pair_notes_scout on n.scout_run_id=s.id
 ), states as (select state,count(*) n from notes group by state),
-held as (select json_extract(output,'$.pairing.holdMs') ms from scouts
+held as (select cast(json_extract(output,'$.pairing.holdMs') as numeric) ms from scouts
   where json_extract(input,'$.deliver')='hold' and json_type(output,'$.pairing.holdMs') in ('integer','real')),
 ordered as (select ms,row_number() over(order by ms) pos,count(*) over() total from held),
 usage as materialized (

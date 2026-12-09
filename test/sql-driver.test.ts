@@ -51,6 +51,15 @@ describe("driver errors", () => {
   it.each([["23505", "unique"], ["23502", "not-null"], ["23514", "check"], ["23503", "foreign-key"]])("maps %s to SQLite's recognized constraint kind", (code, category) => {
     const error = driverError({ code, constraint: "fixture_constraint", message: "secret-value" }); expect(error.category).toBe(category); expect(error.sqlState).toBe(code); expect(sqliteErrorKind(error)).toBe(category); expect(error.message).not.toContain("secret-value");
   });
+  it("names a missing table or column like SQLite does, from the server message's fixed shape only", () => {
+    expect(driverError({ code: "42P01", message: 'relation "lark_cursors" does not exist' })).toMatchObject({ table: "lark_cursors", message: "PostgreSQL sql（SQLSTATE 42P01，表 lark_cursors）" });
+    expect(driverError({ code: "42703", message: 'column "secret" of relation "kv" does not exist' })).toMatchObject({ column: "secret", table: "kv" });
+    expect(driverError({ code: "42703", message: 'column "n" does not exist' })).toMatchObject({ column: "n", table: undefined });
+    // Any other text, or another SQLSTATE, gives no name.
+    expect(driverError({ code: "42P01", message: 'relation "x" does not exist; value 42' }).message).toBe("PostgreSQL sql（SQLSTATE 42P01）");
+    expect(driverError({ code: "22P02", message: 'invalid input syntax for type json: "secret"' }).message).toBe("PostgreSQL sql（SQLSTATE 22P02）");
+    expect(driverError({ code: "23505", constraint: "kv_pkey", message: "Key (key)=(secret) already exists." }).message).toBe("PostgreSQL unique（SQLSTATE 23505，约束 kv_pkey）");
+  });
   it.each([["25P02", "failed-transaction"], ["57014", "timeout"], ["55P03", "timeout"], ["57P01", "disconnected"], ["08006", "disconnected"], ["22012", "sql"]])("classifies %s", (code, category) => { expect(driverError({ code }).category).toBe(category); });
   it("marks commit disconnect or bridge deadline as unknown result", () => {
     expect(driverError({ code: "ECONNRESET" }, true).category).toBe("unknown-result");

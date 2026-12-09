@@ -123,6 +123,14 @@ language sql immutable strict as $$
   select coalesce(string_agg(case when m[1] is not null then m[1] else replace(replace(m[2], ', ', ','), ': ', ':') end, '' order by n), '')
   from regexp_matches(value::text, '("(?:[^"\\]|\\.)*")|([^"]+)', 'g') with ordinality r(m, n)
 $$;
+-- SQLite's json(x): the same JSON, minified, its members in their own order (jsonb sorts the keys
+-- and json_minify above keeps that order). The json type checks the text and keeps it as written;
+-- outside strings JSON allows only space, tab, CR and LF as whitespace.
+create function omem_compat.json(doc text) returns text
+language sql immutable strict as $$
+  select coalesce(string_agg(case when m[1] is not null then m[1] else regexp_replace(m[2], '[ \t\r\n]+', '', 'g') end, '' order by n), '')
+  from regexp_matches((doc::json)::text, '("(?:[^"\\]|\\.)*")|([^"]+)', 'g') with ordinality r(m, n)
+$$;
 create function omem_compat.json_value(doc text, path text) returns jsonb
 language sql immutable strict as $$
  select case jsonb_typeof(value) when 'boolean' then to_jsonb(case when value='true'::jsonb then 1 else 0 end) else value end
@@ -154,27 +162,26 @@ language sql immutable strict as $$
   select case when value is null then null when jsonb_typeof(value)='array' then jsonb_array_length(value) else 0 end
   from (select doc::jsonb #> omem_compat.json_path(path) value) v
 $$;
+-- One SELECT in a non-strict SQL function, so the planner inlines it into the calling query: a
+-- plpgsql loop costs several times as much per element.
+-- A NULL document or path gives no rows, as the strict version did.
 create function omem_compat.json_each(doc text, path_arg text default '$')
 returns table(key text, value text, type text, atom text, id bigint, parent bigint, fullkey text, path text)
-language plpgsql immutable strict as $$
-declare data jsonb; entry record; n bigint := 0;
-begin
-  data := doc::jsonb #> omem_compat.json_path(path_arg);
-  if data is null then return; end if;
-  for entry in
-    select e.key k, e.value v from jsonb_each(case when jsonb_typeof(data)='object' then data else '{}'::jsonb end) e
+language sql immutable as $$
+  select e.k, omem_compat.json_scalar(e.v), omem_compat.json_kind(e.v),
+    case when jsonb_typeof(e.v) in ('array','object') then null else omem_compat.json_scalar(e.v) end,
+    e.n, null::bigint,
+    path_arg || case when e.k is null then '' when e.arr then '['||e.k||']' else '.'||e.k end, path_arg
+  -- OFFSET 0 keeps this a subquery of its own: the document is parsed once, not once per reference to d.
+  from (select doc::jsonb #> omem_compat.json_path(path_arg) d offset 0) s
+  cross join lateral (
+    select o.key k, o.value v, false arr, o.n from jsonb_each(case when jsonb_typeof(s.d)='object' then s.d else '{}'::jsonb end) with ordinality o(key,value,n)
     union all
-    select (a.ord-1)::text, a.value from jsonb_array_elements(case when jsonb_typeof(data)='array' then data else '[]'::jsonb end) with ordinality a(value,ord)
+    select (a.n-1)::text, a.value, true, a.n from jsonb_array_elements(case when jsonb_typeof(s.d)='array' then s.d else '[]'::jsonb end) with ordinality a(value,n)
     union all
-    select null::text,data where jsonb_typeof(data) not in ('array','object')
-  loop
-    n := n+1; key := entry.k; value := omem_compat.json_scalar(entry.v); type := omem_compat.json_kind(entry.v);
-    atom := case when type in ('array','object') then null else value end;
-    id := n; parent := null; path := path_arg;
-    fullkey := path_arg || case when key is null then '' when jsonb_typeof(data)='array' then '['||key||']' else '.'||key end;
-    return next;
-  end loop;
-end $$;
+    select null::text, s.d, false, 1::bigint where jsonb_typeof(s.d) not in ('array','object')
+  ) e
+$$;
 -- json_extract has no column affinity: SQLite compares storage classes, so
 -- JSON strings (including "0") and array/object text sort above every number.
 -- Arithmetic still uses json_numeric; IS uses numeric equality without coercion.
@@ -192,6 +199,26 @@ begin
   return case op when '=' then comparison=0 when '!=' then comparison<>0 when '<>' then comparison<>0
     when '<' then comparison<0 when '>' then comparison>0 when '<=' then comparison<=0 when '>=' then comparison>=0 end;
 end $$;
+-- A double precision column has no implicit cast to numeric. With this overload an integer or bigint would
+-- resolve to double precision (the preferred numeric type), so those get their own exact overloads.
+create function omem_compat.json_compare(doc text, path_arg text, rhs double precision, op text) returns boolean
+language plpgsql immutable as $$
+declare value jsonb; comparison integer; n double precision;
+begin
+  value := doc::jsonb #> omem_compat.json_path(path_arg);
+  if value is null or value='null'::jsonb or rhs is null then return null; end if;
+  if jsonb_typeof(value) in ('string','array','object') then comparison := 1;
+  else
+    n := case value when 'true'::jsonb then 1 when 'false'::jsonb then 0 else (value #>> '{}')::double precision end;
+    comparison := case when n<rhs then -1 when n>rhs then 1 else 0 end;
+  end if;
+  return case op when '=' then comparison=0 when '!=' then comparison<>0 when '<>' then comparison<>0
+    when '<' then comparison<0 when '>' then comparison>0 when '<=' then comparison<=0 when '>=' then comparison>=0 end;
+end $$;
+create function omem_compat.json_compare(doc text, path_arg text, rhs bigint, op text) returns boolean
+language sql immutable as $$ select omem_compat.json_compare(doc, path_arg, rhs::numeric, op) $$;
+create function omem_compat.json_compare(doc text, path_arg text, rhs integer, op text) returns boolean
+language sql immutable as $$ select omem_compat.json_compare(doc, path_arg, rhs::numeric, op) $$;
 -- Against a TEXT column SQLite applies text affinity to json_extract's value: a JSON number compares as its
 -- text, strings compare bytewise (BINARY), objects and arrays as their JSON text.
 create function omem_compat.json_compare(doc text, path_arg text, rhs text, op text) returns boolean
@@ -327,7 +354,7 @@ create function omem_compat.json_array_length(doc jsonb, path text default '$') 
 language sql immutable strict as $$ select omem_compat.json_array_length(doc::text,path) $$;
 create function omem_compat.json_each(doc jsonb, path_arg text default '$')
 returns table(key text, value text, type text, atom text, id bigint, parent bigint, fullkey text, path text)
-language sql immutable strict as $$ select * from omem_compat.json_each(doc::text,path_arg) $$;
+language sql immutable as $$ select * from omem_compat.json_each(doc::text,path_arg) $$;
 
 -- SQLite storage type names. JSON text loses its original scalar type at the view boundary.
 create function omem_compat.typeof(value anyelement) returns text

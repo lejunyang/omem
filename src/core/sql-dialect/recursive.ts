@@ -1,13 +1,15 @@
-import { tokenize, isCode, word, identifier } from './lexer.ts';
+import { tokenize, isCode, word, identifier, afterExplain } from './lexer.ts';
 
 /** PostgreSQL needs one seed term and one recursive reference. Keep indexed
  * edge lookups in a correlated LATERAL rather than materializing all edges. */
 export function recursiveTerms(sql: string): string {
   const code = tokenize(sql, 'postgres').tokens.filter(isCode);
-  if (word(code[0]) !== 'with' || word(code[1]) !== 'recursive') return sql;
+  // `explain … with recursive` describes the same statement, which needs the same rewrite.
+  const at = afterExplain(code);
+  if (word(code[at]) !== 'with' || word(code[at + 1]) !== 'recursive') return sql;
   const edits: Array<{ start: number; end: number; text: string }> = [];
   let depth = 0;
-  for (let n = 2; n < code.length; n++) {
+  for (let n = at + 2; n < code.length; n++) {
     const token = code[n];
     if (token.text === '(') depth++;
     else if (token.text === ')') depth--;
@@ -23,7 +25,7 @@ export function recursiveTerms(sql: string): string {
     let header = n - 1;
     if (code[header].text === ')') {
       let d = 1;
-      while (--header >= 2) {
+      while (--header >= at + 2) {
         if (code[header].text === ')') d++;
         else if (code[header].text === '(' && --d === 0) { header--; break; }
       }
