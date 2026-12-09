@@ -14,6 +14,7 @@ import { reindexMemory } from "../memory/store.ts";
 import { reindexReq } from "../items/requirements.ts";
 import { reindexSource } from "../sources/store.ts";
 import { refTables } from "../sources/duplicates.ts";
+import { catalogChanged } from "../sources/catalog.ts";
 import { syncWiki } from "../wiki/store.ts";
 import { App } from "./app.ts";
 import { all, one, openDb, run, tx, sqliteRun, sqliteExec, requireSqlite } from "./db.ts";
@@ -395,6 +396,8 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
     rewriteLibrary(lib, prepared, paths);
     report.wiki = mergeWikiFiles(app, lib, log, !!opts.preferRemote);
     for (const s of listSpaces(app)) syncWiki(app, s.id);
+    // Sources and knowledge-base nodes came in around upsertSource: the cached trees are built again.
+    catalogChanged(app);
     if (report.rules?.added || report.schedules?.added) log("新拉来的任务规则和定时任务已停用；在本机启用后才执行。");
   }
   return report;

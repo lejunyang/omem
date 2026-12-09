@@ -2,7 +2,7 @@ import { restrictedSourceFilter } from "../auth/visibility.ts";
 import { prepareArchive, finishArchive, moveSource } from "./archive.ts";
 import { applyAttentionRules, effectiveLevel, levelSql, relocateNotes } from "./attention.ts";
 import { goneAnchors, relocateAnchors } from "./cite-anchors.ts";
-import { watchCatalog } from "./catalog.ts";
+import { catalogSourceChanged, watchCatalog } from "./catalog.ts";
 import { aliasTarget } from "./duplicates.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run, tx, stmt } from "../core/db.ts";
@@ -245,6 +245,7 @@ export function purgeSource(app: App, id: string) {
     run(app.db, "delete from sources where id = ?", id);
     goneAnchors(app, id);
   });
+  catalogSourceChanged(app, id, { gone: true });
 }
 
 /**
@@ -264,6 +265,7 @@ export function purgeSources(app: App, ids: string[], budgetMs = Infinity) {
       if (performance.now() - start >= budgetMs) break;
     }
   });
+  for (const id of ids.slice(0, n)) catalogSourceChanged(app, id, { gone: true });
   return n;
 }
 
