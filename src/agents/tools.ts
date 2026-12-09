@@ -6465,12 +6465,13 @@ def({
     brief: z.string().trim().max(6000).optional().describe("要做的内容：页面、入口、状态、文案；或设计助理交的简报 id（udb…），背景、链路、状态和设计同学的决定都从简报里取"),
     item_id: z.string().max(80).optional().describe("关联的事项：确认后的交付包挂在它上面"),
     from_branch: z.string().max(200).optional().describe("从哪个分支开；默认仓库的主干"),
+    carrier: z.enum(["repo", "page"]).optional().describe("repo（默认）：在业务仓库的真实页面上改；page：和现有代码没关系的页面，做成原型工作区（空间设置 uidesign.playground）里 protos/<原型 id>/ 下的独立页面，数据写死、状态用地址参数切。page 时 repo_space 写设了 uidesign.playground 的空间"),
   }),
   handler: async (ctx, a) => {
     const repo = space(ctx, a.repo_space);
     if (a.item_id) requireItem(ctx.app, a.item_id, ctx.userId ?? OWNER, "read");
     const { startProto } = await import("../uidesign/protos.ts");
-    const { proto, runId } = await startProto(ctx.app, { userId: ctx.userId ?? OWNER, repoSpace: repo, title: a.title, brief: a.brief, itemId: a.item_id, fromBranch: a.from_branch, conversationId: runThread(ctx) });
+    const { proto, runId } = await startProto(ctx.app, { userId: ctx.userId ?? OWNER, repoSpace: repo, title: a.title, brief: a.brief, itemId: a.item_id, fromBranch: a.from_branch, conversationId: runThread(ctx), carrier: a.carrier });
     return `已发起原型 ${proto.id}（分支 ${proto.branch}），处理者的运行 ${runId}。每交一版，场景链接、检查结果和“确认这一版”的卡片会发到这个会话；要改什么用 uidesign_proto_continue(proto="${proto.id}", request=…)，看进度用 uidesign_proto_status(proto="${proto.id}")。`;
   },
 });
@@ -6527,6 +6528,26 @@ def({
   handler: async (ctx, a) => {
     const { protoStatusText } = await import("../uidesign/protos.ts");
     return protoStatusText(ctx.app, ctx.userId ?? OWNER, a.proto, { keyLink: a.key_link });
+  },
+});
+def({
+  name: "uidesign_proto_promote",
+  description: "把一个已确认的仓库原型转成正式代码：发起一次普通的编码交办（完整的检查和评审）。任务书由宿主按交付包拼：确认的版本和场景、从最新主干新开分支只迁业务代码、拆掉演示依赖、接真实接口和权限（没确认的接口保留标明的 Mock 并列为“未接入”）、视觉以确认的版本为准、仓库配的转正技能和检查命令、原型转正检查表。交办评审通过后原型进“前端迁移完成”；“真实接口接入完成”“上线检查通过”由人确认。和 delegate_code 一样要有交办编码的权限；只在本人或发起人明确要转正式代码时用。",
+  write: true,
+  schema: z.object({
+    proto: z.string().min(1).max(80).describe("原型 id（udp…），要已确认最新一版"),
+    branch: z.string().trim().max(200).optional().describe("新工作分支的名字（本人指定了才传）；不传用临时名"),
+    note: z.string().trim().max(4000).optional().describe("本人的补充：先迁哪部分、真实接口的情况、哪些接口还没定"),
+  }),
+  handler: async (ctx, a) => {
+    if (ctx.peer) throw new HttpError(400, "设备的外部 Agent 不能发起原型转正");
+    const user = ctx.userId ?? OWNER;
+    if (user !== OWNER && !can(ctx.app, user, "code.delegate")) throw new HttpError(403, "没有交办编码的权限（code.delegate），转成正式代码是一次交办");
+    const { readProto } = await import("../uidesign/protos.ts");
+    codeSpace(ctx, readProto(ctx.app, user, a.proto).repoSpaceId);
+    const { promoteProto } = await import("../uidesign/promote.ts");
+    const { proto, runId } = await promoteProto(ctx.app, { userId: user, id: a.proto, branch: a.branch, note: a.note, parentRunId: ctx.runId });
+    return `已交办原型「${proto.title}」第 ${proto.promote!.version} 版的转正，运行 ${runId}${proto.promote!.checkCommand ? `，检查命令：${proto.promote!.checkCommand}` : ""}。评审通过后原型进“前端迁移完成”；后两档由人确认。进度用 read_run 或 uidesign_proto_status(proto="${proto.id}")。`;
   },
 });
 

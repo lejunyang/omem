@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：原型转成正式代码，独立页面（uidesign C3、B3）
+
+- **四档完成度**：确认的原型记 `confirmed` → `migrated`（前端迁移完成）→ `integrated`（真实接口接入完成）→ `gated`（上线检查通过），每档记谁、何时、依据，有事项时进时间线（表 `uidesign_protos` 加 `stage`、`stages`、`promote`、`promote_run_id`，第 271 版迁移）。只能记下一档、不能往回；Agent 不能记任何一档；确认版本时宿主记第一档，转正交办评审通过时宿主记第二档，后两档由人在 `POST /api/uidesign/protos/:id/stage {stage, note}` 带说明确认。代码 `src/uidesign/promote.ts`。
+- **转正交办**：工具 `uidesign_proto_promote(proto, branch?, note?)`（分组 `uidesign`，也算进 `CODE_STARTERS`）和 `POST /api/uidesign/protos/:id/promote`，要 `code.delegate`。宿主从主干新开分支，检查命令是仓库检查 `&&` `uidesign.repoProto.promote.check`，任务书含交付包、确认的版本和场景、硬要求（拆演示依赖、接真实接口、没确认的接口留标明的 Mock 并列为“未接入”、视觉以确认的版本为准、Mock 不进线上产物）、仓库的转正技能和检查表全文（编码和评审角色没有 `read_skill`）。转正检查的结果记进 `promote.gateCheck`，只作 `gated` 的依据。`onProtoStage` 是留给走查（C2）的挂钩。
+- **技能 `uidesign-promote`**（内置插件 `uidesign`）：交互、加载、媒体和上传、依赖、接口约定、上线门禁六类检查表。
+- **独立页面**：空间设置 `uidesign.playground` 指向原型工作区仓库空间；`uidesign_proto_start(carrier: "page")` 在那里 `protos/<原型 id>/` 下做页面，数据写死，状态用地址参数（默认 `state`）切，不需要 `repoProto`。示例模板在 `test/fixtures/uidesign/playground/`。
+- 测试：`test/uidesign-promote.test.ts`、`test/uidesign-playground.test.ts`。
+
 ## 2026-12-10：界面设计的页面规则检查器（`checkProbe`）
 
 - `src/uidesign/check/page-rules.ts` 的 `checkProbe(probe, spec)` 实现了：对一棵带计算样式的页面树（来自扩展、宿主的无界面浏览器或 Figma 节点）查 `token-color`、`spacing-scale`、`font-scale`、`raw-control`、`text-overflow`、`contrast`、`pattern-consistency`。纯函数，三种来源同一套代码；`pageCheckText` 出给 Agent 的文字版。

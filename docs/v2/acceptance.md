@@ -5570,3 +5570,37 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 - 第一版的三个场景都打得开，检查摘要和链接出现在会话里；有没过的检查时，它自己改一到两轮；
 - 本人说“把撤回按钮挪到标题右侧”，同一个会话接着改，第二版交上来，旧卡片收回；
 - 确认前交了交付说明，接口写了撤回请求和返回的样子；确认后事项上有交付包。
+
+## 原型转成正式代码（界面设计协作 C3，2026-12-10，docs/v2/ui-design.md 6.5）
+
+| 场景 | 预期 | 怎么验 |
+| --- | --- | --- |
+| 没确认 | 最新一版还没确认时 `uidesign_proto_promote` / `POST …/promote` 报“还没有确认过版本”；人确认“前端迁移完成”报不能跳档 | test/uidesign-promote.test.ts |
+| 原型确认 | 点“确认这一版”后原型 `stage` 是 `confirmed`，记录里有确认人、版本；事项时间线多一条“完成度：原型确认” | test/uidesign-promote.test.ts |
+| Agent 不能宣布 | `recordStage` 以 Agent 身份记 `integrated`、`gated` 都被拒（“不能由 Agent 自己宣布”）；宿主记 `gated` 被拒 | test/uidesign-promote.test.ts |
+| 人要写说明、不跳档 | 人在 `confirmed` 时直接确认 `integrated` 报不能跳档；不写说明报要写一句说明 | test/uidesign-promote.test.ts |
+| 没有交办权 | 没有 `code.delegate` 的成员调工具或函数都被拒，提到 `code.delegate`；接口路由本身要 `code.delegate` | test/uidesign-promote.test.ts |
+| 任务书 | 包含“原型转正”的说明、发起人的补充、确认的版本（原型 id、分支、场景）、从最新主干新开分支、拆演示依赖、“未接入”、视觉以确认的版本为准、Mock 不进线上产物、仓库的转正技能名、检查表 `uidesign-promote` 的条目、交付包里的接口和不一致的决定；检查命令是仓库检查 `&&` 转正检查；起点是主干的提交；挂在原型的事项上 | test/uidesign-promote.test.ts |
+| 不重复发起 | 同一个原型的转正交办还在做时再发起被拒 | test/uidesign-promote.test.ts |
+| 评审通过进 migrated | 假 Agent 编码、检查通过、唯一的评审项通过：原型进 `migrated`（宿主记，带运行和“评审通过”）；转正检查通过记进 `promote.gateCheck`；`onProtoStage` 收到两档；原型的会话里说“前端迁移完成” | test/uidesign-promote.test.ts |
+| 后两档 | 人带说明确认 `integrated`、经接口确认 `gated`；之后再确认 `migrated` 报不能往回；看不到原型的人调接口 404；`GET …/:id` 的 `progress.steps` 四档都 `done`，最后一档记着确认人和说明；`uidesign_proto_status` 有“完成度：上线检查通过” | test/uidesign-promote.test.ts |
+| 真实模型（待跑） | 见下面 | 手动 |
+
+真实模型的场景：示例商城前端仓库，`uidesign.repoProto.promote` 配 `{ "skill": "<仓库的转正技能>", "check": "pnpm build && node scripts/no-mock-in-dist.mjs" }`，一个确认过的“退款撤回弹窗”原型（三个场景，交付包里有撤回接口）。本人说“把这个原型转成正式代码，撤回接口已经有了，权限接口还没定”。预期：
+
+- 主助手调 `uidesign_proto_promote`，不自己写任务书；交办在新分支上做，不合并、不挑拣 `proto/<id>` 分支，只看它的提交做参照；
+- 编码说明里列出拆掉的开关、演示参数和写死的数据；撤回接口接真实的，权限接口保留一层集中、有注释的 Mock，并列为“未接入”；
+- 三个状态在正式代码里都能到，视觉没有重新设计；检查表里六类都有交代；
+- 评审意见里能看出评审知道这是原型转正（查演示依赖、Mock 是否进产物）；
+- 评审通过后原型进“前端迁移完成”，会话里说了一声；本人没确认前不会出现后两档。
+
+## 独立页面（界面设计协作 B3，2026-12-10，docs/v2/ui-design.md 6.2）
+
+| 场景 | 预期 | 怎么验 |
+| --- | --- | --- |
+| 设置 | `uidesign.playground.stateParam` 写成带空格的中文被拒；没设时 `carrier: "page"` 报要加 `uidesign.playground`；指向没有预览命令的工作区报缺预览命令 | test/uidesign-playground.test.ts |
+| 发起 | 工作区没有 `repoProto` 也能发起；原型属于设了这项的业务空间，仓库是工作区，载体 `page` | test/uidesign-playground.test.ts |
+| 范围 | 处理者在别的原型目录写了文件再交：整版不收，列出那个文件和允许的 `protos/<id>/**`；删掉后再交才存，提交里只有 `protos/<id>/index.html` | test/uidesign-playground.test.ts |
+| 状态地址 | 两个状态的场景地址是 `…/pv/<预览>/protos/<id>/?state=list`、`?state=empty`，都打得开 | test/uidesign-playground.test.ts |
+| 确认、转正 | 点卡片确认后进 `confirmed`；`uidesign_proto_promote` 拒绝独立页面 | test/uidesign-playground.test.ts |
+| 真实模型（待跑） | 原型工作区照 `test/fixtures/uidesign/playground/` 建好、装好依赖，本人说“做一个会员成长分记录的列表页，有数据、空、出错三种状态”：处理者只在 `protos/<id>/` 下建页面，照模板用组件库，数据写死，三个状态用 `?state=` 切，三个链接都打得开 | 手动 |
