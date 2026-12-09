@@ -201,6 +201,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/uidesign/specs": "self",
   "GET /api/uidesign/specs/:name": "self",
   "PUT /api/uidesign/specs/:name/files/*": cap("uidesign.spec.edit"),
+  "DELETE /api/uidesign/specs/:name/files/*": cap("uidesign.spec.edit"),
   "PUT /api/uidesign/specs/:name/tokens": cap("uidesign.spec.edit"),
   "GET /api/uidesign/specs/:name/proposals": "self",
   "POST /api/uidesign/specs/:name/proposals/:pid/accept": cap("uidesign.spec.edit"),

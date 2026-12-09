@@ -4,6 +4,9 @@ import { figma, figmaJson, fileKey, nodeIds, nodeLink, refused } from "./api.ts"
 import { componentCatalog, type FigmaComponentMeta, type FigmaComponentSetMeta } from "./components.ts";
 import { boundVariableIds, figmaToProbe, fitProbes, type FigmaLibrary, type FigmaNode, type VariableNames } from "./probe.ts";
 import { stylesToTokens, variablesToTokens, type FigmaStyle, type FigmaVariablesMeta } from "./tokens.ts";
+import { needFeature } from "./write-tools.ts";
+
+const DESIGN = { id: "design", label: "读设计稿" };
 
 /**
  * Reading a design for the interface-design work (docs/v2/ui-design.md §9.1, group `figma`): nodes as
@@ -19,6 +22,7 @@ export const MAX_NODES = 10;
 export const MAX_RENDER = 6;
 
 async function variableNames(c: PluginConnection, key: string): Promise<VariableNames | null> {
+  if (!c.features?.includes("variables")) return null;
   try {
     const r = await figmaJson<{ meta: FigmaVariablesMeta }>(c, `/v1/files/${encodeURIComponent(key)}/variables/local`);
     return Object.fromEntries(Object.values(r.meta?.variables ?? {}).map((v) => [v.id, v.name]));
@@ -61,6 +65,7 @@ export function registerReadTools(api: PluginApi) {
     }),
     async handler(ctx, a) {
       const c = await figma(ctx);
+      needFeature(ctx, c, DESIGN, "读节点");
       const key = fileKey(a.file);
       const ids = nodeIds(a.file, a.nodes, MAX_NODES);
       const depth = a.depth ?? DEPTH.default;
@@ -109,6 +114,7 @@ export function registerReadTools(api: PluginApi) {
     async handler(ctx, a) {
       if (!ctx.saveArtifact) throw new Error("这里存不了图片");
       const c = await figma(ctx);
+      needFeature(ctx, c, DESIGN, "渲染节点");
       const key = fileKey(a.file);
       const ids = nodeIds(a.file, a.nodes, MAX_RENDER);
       const format = a.format ?? "png";
@@ -154,7 +160,7 @@ export function registerReadTools(api: PluginApi) {
     whenConnected: true,
     description:
       "把 Figma 文件的变量（和样式）整理成设计规范 tokens.json 的结构：颜色按模式（浅色 / 深色），间距、圆角、字号字重取数值档位去重排序，别名变量解到最终值。collections 只要这些集合。" +
-      "变量接口只对企业版开放：回 403 时改读发布的样式（颜色、文字、阴影样式），结果里会说明。",
+      "变量接口只对企业版开放：没开启“读变量”或接口回 403 时改读发布的样式（颜色、文字、阴影样式），结果里会说明。",
     schema: z.object({
       file: fileArg,
       collections: z.array(z.string()).optional().describe("只整理这些变量集合（名字，不分大小写）"),
@@ -162,16 +168,21 @@ export function registerReadTools(api: PluginApi) {
     async handler(ctx, a) {
       const c = await figma(ctx);
       const key = fileKey(a.file);
+      const variables = c.features?.includes("variables");
       let from = "variables";
-      let result: ReturnType<typeof variablesToTokens>;
-      try {
-        const r = await figmaJson<{ meta: FigmaVariablesMeta }>(c, `/v1/files/${encodeURIComponent(key)}/variables/local`);
-        result = variablesToTokens(r.meta, { collections: a.collections });
-      } catch (e) {
-        if ((e as { status?: number }).status !== 403) throw e;
+      let result: ReturnType<typeof variablesToTokens> | undefined;
+      if (variables) {
+        try {
+          const r = await figmaJson<{ meta: FigmaVariablesMeta }>(c, `/v1/files/${encodeURIComponent(key)}/variables/local`);
+          result = variablesToTokens(r.meta, { collections: a.collections });
+        } catch (e) {
+          if ((e as { status?: number }).status !== 403) throw e;
+        }
+      }
+      if (!result) {
         from = "styles";
         result = await fromStyles(ctx, c, key);
-        result.notes.unshift("变量接口回 403（不是企业版，或没打开“读变量”）：只读了样式");
+        result.notes.unshift(variables ? "变量接口回 403（不是企业版，或没打开“读变量”）：改读样式" : "没有开启“读变量”：改读样式");
       }
       const tokens = { ...result.tokens, source: { figma: { file: key, ...(a.collections?.length ? { collections: a.collections } : {}) }, syncedAt: new Date().toISOString() } };
       const count = Object.keys(tokens.color).length;
@@ -196,6 +207,7 @@ export function registerReadTools(api: PluginApi) {
     async handler(ctx, a) {
       if (!a.file === !a.team) throw new Error("file 和 team 给一个");
       const c = await figma(ctx);
+      needFeature(ctx, c, DESIGN, "读组件库");
       let components: FigmaComponentMeta[] = [];
       let sets: FigmaComponentSetMeta[] = [];
       let more = false;
@@ -245,6 +257,12 @@ async function fromStyles(ctx: PluginContext, c: PluginConnection, key: string) 
     return { tokens: { version: 1 as const, color: {}, space: [], radius: [], font: { size: [], weight: [] } }, notes: [said] };
   }
   const usable = styles.filter((s) => s.style_type !== "GRID").slice(0, 500);
+  // Style entries describe where their values live, but reading those nodes still needs design access.
+  if (usable.length && !c.features?.includes(DESIGN.id)) {
+    const r = stylesToTokens([], {});
+    r.notes.push("已读样式列表；没有开启“读设计稿”，未读取样式节点的值");
+    return r;
+  }
   const nodes = usable.length ? await readNodes(c, key, [...new Set(usable.map((s) => s.node_id))], 1) : { nodes: {} as NodesAnswer["nodes"] };
   const docs = Object.fromEntries(Object.entries(nodes.nodes).map(([id, n]) => [id, n?.document]));
   const r = stylesToTokens(usable, docs);
