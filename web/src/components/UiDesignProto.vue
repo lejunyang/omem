@@ -65,7 +65,12 @@ const sceneOptions = computed(() => (version.value?.scenes ?? []).map((s) => ({ 
 
 const acts = computed(() => (p.value ? protoActions(p.value, p.value.progress) : null));
 const stageLabel = (s: string) => STAGES.find((x) => x.stage === s)?.label ?? s;
-const who = (id: string | null | undefined, name?: string | null) => (!id ? "" : id === state.me?.id ? "你" : name ?? id);
+/** A person as the viewer reads them: “你”, or the name the server gave for whoever started it or designs it. */
+const who = (id: string | null | undefined, name?: string | null) => {
+  if (!id) return "";
+  if (id === state.me?.id || (!state.me && id === "owner")) return "你";
+  return name ?? (id === p.value?.createdBy ? p.value.createdByName : id === p.value?.designer ? p.value.designerName : null) ?? id;
+};
 
 async function confirmVersion() {
   const v = p.value!;
