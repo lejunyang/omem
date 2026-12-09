@@ -218,7 +218,7 @@ function checkTag(ctx: Ctx, t: TagUse, add: Add) {
   const pick = specific.length ? specific : hits;
   const names = [...new Set(pick.map((h) => h.comp.code?.component ?? h.comp.name))];
   const lib = pick[0].comp.code?.import;
-  const what = t.clickable ? `<${t.tag} 带点击>` : t.type ? `<${t.tag} type="${t.type}">` : `<${t.tag}>`;
+  const what = t.clickable && (t.tag === "div" || t.tag === "span") ? `<${t.tag} 带点击>` : t.type ? `<${t.tag} type="${t.type}">` : `<${t.tag}>`;
   add({ rule: "raw-control", line: t.line, selector: `<${t.tag}>`, actual: what, expected: names.join(" / "), fix: `改用 ${names.join(" 或 ")}${lib ? `（${lib}）` : ""}，规范写明“${pick[0].phrase}”要换成它` });
 }
 
