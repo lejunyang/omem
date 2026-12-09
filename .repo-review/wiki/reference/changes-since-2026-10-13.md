@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：原型的批注，成批交给处理者改（uidesign C1a）
+
+- **一张表**：`uidesign_comments`（第 271 版迁移，PostgreSQL 升级脚本一起生成，进拉取）记原型的每条批注：原型内编号、版本、场景、选择器和定位、正文、图片、谁提的、来源（预览页、扩展、飞书、网页）、状态（待改、在改、改好了、关掉了）、在哪一版改掉、处理者的回话。代码 `src/uidesign/comments.ts`。
+- **预览页上提**：属于原型的预览，转发层在页面里插一段浮层脚本（`comment-overlay.ts`，原生 JS、Shadow DOM），脚本和它的接口由宿主在 `/pv/<id>/__omem/` 下直接回（`comments-preview.ts`，用 A4 留的两个挂钩），按预览 cookie 认人：登录的人记账号，钥匙访客填名字。右下角“批注”展开侧栏，点选元素提、切版本和场景、看谁说了什么；元素上有编号标记，路由变了重摆，元素找不到时标记放在原来的位置。
+- **扩展和网页**：扩展「选择」在原型预览页上多一个“提给原型”，带计算样式、间距和截图；网页接口 `/api/uidesign/protos/:id/comments`（列表、提）、`/api/uidesign/comments/:id`（改）、`…/comments/hand-off`（按批注改）、`/api/uidesign/comment-target`（扩展认页面）。
+- **飞书**：版本消息发到飞书后记下消息 id；在它下面回复（不 @ 机器人）记成这一版的批注，带图片，不再交给助手。
+- **按批注改**：`uidesign_proto_continue(comments=true)` 把待改的批注作为一批交给同一个处理者会话，标“在改”；处理者用 `uidesign_proto_comments(update=…)` 逐条标改好或留话；交新一版时改好的记在那一版、其余退回待改，版本消息列出改了哪些、没改哪些。处理者的技能 `uidesign-prototype` 加了“按批注改”一节。
+- **权限**：能看原型所在空间的人和钥匙访客能看和提；改状态要是提的人、原型的发起人或本人。
+- 测试 `test/uidesign-comments.test.ts`、`chrome/src/shared/pick-proto.test.ts`。
+
 ## 2026-12-10：界面设计的页面规则检查器（`checkProbe`）
 
 - `src/uidesign/check/page-rules.ts` 的 `checkProbe(probe, spec)` 实现了：对一棵带计算样式的页面树（来自扩展、宿主的无界面浏览器或 Figma 节点）查 `token-color`、`spacing-scale`、`font-scale`、`raw-control`、`text-overflow`、`contrast`、`pattern-consistency`。纯函数，三种来源同一套代码；`pageCheckText` 出给 Agent 的文字版。
