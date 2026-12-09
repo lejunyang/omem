@@ -12,6 +12,7 @@ import { findConnection } from "../auth/vault.ts";
 import { keepOriginal } from "../sources/import.ts";
 import { hasStoredFile } from "../core/stored-files.ts";
 import { sourceText, upsertSource, type UpsertResult } from "../sources/store.ts";
+import { catalogSourceChanged } from "../sources/catalog.ts";
 import { moveSource, sourceRoute } from "../sources/archive.ts";
 import { kbHomeFor, noteKbRoute, pinned, type KbHome } from "../sources/kb-home.ts";
 import { larkActing, larkCli } from "./lark-cli.ts";
@@ -596,6 +597,8 @@ export async function refreshLarkWikiLocation(app: App, id: string) {
   const current = one<{ meta: string }>(app.db, "select meta from sources where id=? and uri=? and deleted_at is null", id, row.uri);
   if (!current) throw new Error("文档已变化，请重新读取目录");
   run(app.db, "update sources set meta=? where id=?", JSON.stringify({ ...json(current.meta, {}), ...meta }), id);
+  // Its place in the knowledge base is in meta, written without an event: the trees take it (sources/catalog.ts).
+  catalogSourceChanged(app, id);
   if (node) linkWikiSource(app, node.nodeToken, id);
   if (meta.wikiMetadataError) throw new Error(meta.wikiMetadataError);
   return meta;
@@ -653,6 +656,8 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
     const meta = { ...prev, ...wikiMeta, fetchedAt, depth, ...(uri === wikiUrl ? { url: wikiUrl } : {}) };
     if (opts.archive) upsertSource(app, { archive: true, spaceId, kind: "doc", uri, title: existing.title, text: sourceText(app, existing.id), meta });
     run(app.db, "update sources set meta = ? where id = ?", JSON.stringify(meta), existing.id);
+    // The address and the knowledge-base place may have changed without an event: the trees take them.
+    catalogSourceChanged(app, existing.id);
     if (wiki) linkWikiSource(app, wiki.nodeToken, existing.id);
     if (redirected) noteKbRoute(app, existing.id, asked, uri, redirected);
     return { id: existing.id, status: "unchanged", related: [], missing: [] };
@@ -736,7 +741,10 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
     }
   }
   const r = upsertSource(app, { archive: opts.archive, spaceId, kind: "doc", uri, title: doc.title, text, meta });
-  if (r.status === "unchanged") run(app.db, "update sources set meta = ? where id = ?", JSON.stringify(meta), r.id);
+  if (r.status === "unchanged") {
+    run(app.db, "update sources set meta = ? where id = ?", JSON.stringify(meta), r.id);
+    catalogSourceChanged(app, r.id);
+  }
   if (wiki) linkWikiSource(app, wiki.nodeToken, r.id);
   if (redirected) noteKbRoute(app, r.id, asked, uri, redirected);
   if (missing.length && !acting?.ruleId) {

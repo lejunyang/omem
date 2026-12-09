@@ -4,7 +4,7 @@ import { all, one, run, type SqlParams } from "../src/core/db.ts";
 import { levelCandidates, levelEvidence, type LevelCandidate } from "../src/quality/levels.ts";
 import { levelOf, levelSql, reviewLevelAudit, reviewQueue, setAttention, setNodeLevel } from "../src/sources/attention.ts";
 import { upsertSource } from "../src/sources/store.ts";
-import { catalog, ROW_SQL } from "../src/sources/catalog.ts";
+import { catalog, catalogSourceChanged, ROW_SQL } from "../src/sources/catalog.ts";
 import { rmSync } from "node:fs";
 import { auditCandidates, flaggedPipelines, pickSamples, pipelineStats, updateFlags, verdictOf, type Candidate } from "../src/quality/audit.ts";
 import { writePage } from "../src/wiki/store.ts";
@@ -235,6 +235,8 @@ it("uses bounded source evidence and 15 titles spread over a folder, updating ne
   expect(evidence).toContain("29.md");
   doc(app, "spread/new.md");
   run(app.db, "update sources set uri = 'elsewhere/a.md' where id = ?", ids[0]);
+  // Written around upsertSource: the cached tree is told, as every such write in src does.
+  catalogSourceChanged(app, ids[0]);
   picked = levelCandidates(app);
   expect(picked.find((r) => r.key === "dir:spread")?.sources).toBe(30);
   expect(picked.find((r) => r.key === "dir:spread/sub")?.sources).toBe(29);

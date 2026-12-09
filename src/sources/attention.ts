@@ -4,7 +4,7 @@ import { all, one, run, tx, stmt } from "../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../core/util.ts";
 import { archiveCondition, matchesArchive, type ArchiveCondition } from "./archive.ts";
 import { hashOf, passageOf, quoteOf, locate } from "./anchor.ts";
-import { catalog, nodePath, ROW_SQL, sourcesUnder, type CatalogRow } from "./catalog.ts";
+import { catalog, nodePath, ROW_SQL, sourcesUnder, type Catalog, type CatalogRow } from "./catalog.ts";
 import { timed } from "../core/loop-monitor.ts";
 import type { UpsertInput } from "./store.ts";
 
@@ -133,29 +133,37 @@ export function reviewNodeLevel(app: App, spaceId: string, key: string, decision
 
 /**
  * What places a source in the tree (catalog.ts buildCatalog reads exactly these of a row), as of the last
- * pass over its space. A pass builds the whole tree of the space (a second on a few thousand sources, on
- * the main thread), and most changes of a source are new lines in a chat or new text in a document, which
- * move nothing: `scheduleNodeLevels` skips a source whose place is what the last pass saw.
+ * pass over it. Most changes of a source are new lines in a chat or new text in a document, which move
+ * nothing: `scheduleNodeLevels` skips a source whose place is what the last pass saw.
  */
 type Placed = Pick<CatalogRow, "kind" | "uri" | "chat_id" | "chat_kind" | "month" | "wiki_node" | "wiki_space" | "parent_url" | "token" | "url" | "date" | "captured_at">;
 const placeOf = (spaceId: string, r: Placed) =>
   JSON.stringify([spaceId, r.kind, r.uri, r.chat_id, r.chat_kind, r.month, r.wiki_node, r.wiki_space, r.parent_url, r.token, r.url, (r.date ?? "").slice(0, 7), (r.captured_at ?? "").slice(0, 7)]);
 const placed = new WeakMap<App, Map<string, string>>();
 
-/** Write each source's nearest folder level (`sources.node_level`) for a space. */
-export function applyNodeLevels(app: App, spaceId: string) {
+/** The folder level nearest above a source in the tree (none: null). */
+export function nearestLevel(cat: Catalog, levels: Map<string, NodeLevel>, id: string): NodeLevel | null {
+  if (!levels.size) return null;
+  for (let k = cat.nodeOf.get(id); k; k = cat.nodes.get(k)?.parent) {
+    const found = levels.get(k);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Write each source's nearest folder level (`sources.node_level`) for a space; `ids`: only these sources. */
+export function applyNodeLevels(app: App, spaceId: string, ids?: Iterable<string>) {
   const levels = new Map(nodeLevels(app, spaceId).map((l) => [l.key, l]));
   const cat = catalog(app, spaceId);
+  const rows = ids ? [...new Set(ids)].flatMap((id) => cat.rows.get(id) ?? []) : [...cat.rows.values()];
   let seen = placed.get(app);
   if (!seen) placed.set(app, (seen = new Map()));
-  for (const r of cat.rows.values()) seen.set(r.id, placeOf(spaceId, r));
+  for (const r of rows) seen.set(r.id, placeOf(spaceId, r));
   let changed = 0;
   tx(app.db, () => {
     const up = stmt(app.db, "update sources set node_level = ?, node_level_by = ? where id = ?");
-    for (const r of cat.rows.values()) {
-      let found: NodeLevel | undefined;
-      if (levels.size)
-        for (let k = cat.nodeOf.get(r.id); k && !found; k = cat.nodes.get(k)?.parent) found = levels.get(k);
+    for (const r of rows) {
+      const found = nearestLevel(cat, levels, r.id);
       const level = found?.level ?? null;
       const by = found?.by ?? null;
       if (level === r.node_level && by === r.node_level_by) continue;
@@ -168,38 +176,56 @@ export function applyNodeLevels(app: App, spaceId: string) {
   return { changed };
 }
 
-const pending = new WeakMap<App, Set<string>>();
+/** One source as the tree reads it (catalog.ts ROW_SQL), with its space and whether it is deleted. */
+export function sourceRow(app: App, id: string) {
+  return one<CatalogRow & { space_id: string; deleted_at: string | null }>(app.db, `${ROW_SQL.replace("select id,", "select space_id, deleted_at, id,")} where id = ?`, id) ?? null;
+}
+
+/** Spaces waiting for a pass: the sources to look at, or every source of the space. */
+const pending = new WeakMap<App, Map<string, Set<string> | "all">>();
 /**
  * Sources arrived or moved in a space with folder levels: give them theirs shortly (several changes, one
  * pass). `sourceId`: the one source that changed; when it sits where the last pass saw it (or is gone),
- * nothing moved and there is no pass.
+ * nothing moved and there is no pass, else only that source is looked at again. `opts.whole`: the
+ * cached tree could not take the change in place (catalog.ts patchCatalog), so other sources may have
+ * moved with it: the whole space is passed over. `opts.row`: the source as already read by the caller.
  */
-export function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: string) {
+export function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: string, opts: { row?: (Placed & { space_id: string; deleted_at: string | null }) | null; whole?: boolean } = {}) {
+  let only: string | undefined;
   if (sourceId) {
-    const r = one<Placed & { space_id: string; deleted_at: string | null }>(app.db, `${ROW_SQL.replace("select id,", "select space_id, deleted_at, id,")} where id = ?`, sourceId);
+    const r = opts.row !== undefined ? opts.row : sourceRow(app, sourceId);
     if (r) {
       if (r.deleted_at || placed.get(app)?.get(sourceId) === placeOf(r.space_id, r)) return;
       spaceId = r.space_id;
+      if (!opts.whole) only = sourceId;
     }
   }
   const spaces = spaceId ? [spaceId] : all<{ space_id: string }>(app.db, "select distinct space_id from source_node_levels").map((r) => r.space_id);
-  const todo = pending.get(app);
-  const fresh = spaces.filter((s) => !todo?.has(s) && one(app.db, "select 1 from source_node_levels where space_id = ? limit 1", s));
+  let todo = pending.get(app);
+  const fresh = spaces.filter((s) => (todo?.has(s) || one(app.db, "select 1 from source_node_levels where space_id = ? limit 1", s)));
   if (!fresh.length) return;
-  if (todo) return void fresh.forEach((s) => todo.add(s));
-  const set = new Set(fresh);
-  pending.set(app, set);
+  const started = !!todo;
+  if (!todo) pending.set(app, (todo = new Map()));
+  for (const s of fresh) {
+    const have = todo.get(s);
+    if (have === "all") continue;
+    if (only) todo.set(s, (have ?? new Set()).add(only));
+    else todo.set(s, "all");
+  }
+  if (started) return;
+  const set = todo;
   setTimeout(() => {
     pending.delete(app);
-    // One space per turn of the loop: a pass builds the space's whole tree (up to half a second on a
+    // One space per turn of the loop: a whole pass may build the space's tree (up to half a second on a
     // few thousand sources), and nine spaces in a row froze the service for seconds.
     const queue = [...set];
     const next = () => {
-      const s = queue.shift();
-      if (s === undefined) return;
-      timed("定时：目录关注程度", () => {
+      const item = queue.shift();
+      if (item === undefined) return;
+      const [s, which] = item;
+      timed(which === "all" ? "定时：目录关注程度" : "定时：目录关注程度（个别材料）", () => {
         try {
-          applyNodeLevels(app, s);
+          applyNodeLevels(app, s, which === "all" ? undefined : which);
         } catch (e) {
           console.warn(`[omem] 目录关注程度没有更新（${s}）：${(e as Error).message}`);
         }
