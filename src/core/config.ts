@@ -1995,6 +1995,15 @@ export const configSchema = z.object({
         .default({ enabled: false, types: ["image", "video", "audio"], mode: "lossy", quality: "medium", maxSide: 0, minBytes: 100 * 1024, deleteOriginals: true }),
     })
     .default({ concurrency: 2, auto: { enabled: false, types: ["image", "video", "audio"], mode: "lossy", quality: "medium", maxSide: 0, minBytes: 100 * 1024, deleteOriginals: true } }),
+  /**
+   * Diagnostics of omem itself. `heapSampling`: the service samples where the V8 heap's live objects
+   * were allocated, in process (node:inspector, no port), and saves the samples under
+   * `<home>/cache/heap-sampling` (src/core/heap-sampling.ts). Read on every check, so turning it off
+   * applies without a restart.
+   */
+  diag: z
+    .object({ heapSampling: z.boolean().default(false) })
+    .default({ heapSampling: false }),
   /** OneBot v11 forward WebSocket: QQ (NapCat / LLOneBot / Lagrange) and compatible WeChat bridges. */
   onebot: z
     .object({
