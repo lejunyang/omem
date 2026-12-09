@@ -148,15 +148,15 @@ const imgSrc = (u: string) => (u.startsWith("/api/") ? authUrl(u) : u);
   padding: 0;
   display: grid;
 }
-.ud-c-list li {
+.ud-c-list > li {
   display: grid;
   gap: 6px;
   padding: 10px 0;
   border-bottom: 1px solid var(--line);
   min-width: 0;
 }
-.ud-c-list li.dropped,
-.ud-c-list li.done {
+.ud-c-list > li.dropped,
+.ud-c-list > li.done {
   color: var(--ink-2);
 }
 .ud-c-meta {
