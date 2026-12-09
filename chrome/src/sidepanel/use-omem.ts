@@ -28,6 +28,7 @@ import {
 } from "../shared/omem-client";
 import { type DemoInfo, type DemoList, type DemoOrganize, normalizeDemo, normalizeDemoList } from "../shared/demo";
 import type { ImportRequest } from "../shared/recording";
+import type { WalkAnswer } from "../shared/walk";
 
 export type ConnectionStatus = { state: "idle" } | { state: "checking" } | { state: "ok"; me: OmemMe } | { state: "error"; message: string; relogin: boolean };
 
@@ -298,6 +299,24 @@ export function useOmem() {
     return requestFor(connection, connections.value)<{ seq: number }>(`/api/uidesign/protos/${encodeURIComponent(protoId)}/comments`, { body: { ...body, source: "extension" }, timeoutMs: 120_000 });
   }
 
+  /**
+   * 「走查」（shared/walk.ts）：不带 probe 时问这一页按哪个空间、哪份规范查，带上页面快照（采集结果的 JSON 文本）时检查并存下。
+   * 快照最多 3 MB，经设备转发时也要传过去，所以等久一点。
+   */
+  async function walk(body: { url: string; space?: string; baseline?: string; probe?: string }): Promise<WalkAnswer> {
+    const connection = active.value;
+    if (!connection) throw new Error("还没有连接 omem");
+    return requestFor(connection, connections.value)<WalkAnswer>("/api/uidesign/walk", { body, timeoutMs: body.probe ? 120_000 : 30_000 });
+  }
+
+  /** 改检查里问题的状态（走查里“忽略”，可同时记成规范的例外）：逐条返回改成了什么，或没改的原因。 */
+  async function updateFindings(updates: Array<{ id: string; status: "open" | "fixed" | "ignored"; note?: string; exception?: boolean }>): Promise<Array<{ id: string; status: string; proposal?: string; error?: string }>> {
+    const connection = active.value;
+    if (!connection) throw new Error("还没有连接 omem");
+    const result = await requestFor(connection, connections.value)<{ results: Array<{ id: string; status: string; proposal?: string; error?: string }> }>("/api/uidesign/findings/status", { body: { updates } });
+    return result.results;
+  }
+
   /** 在浏览器里打开 omem 的某一页；peer 没有直接的网页地址。 */
   function webUrl(hash: string): string | null {
     const connection = active.value;
@@ -334,6 +353,8 @@ export function useOmem() {
     startDemo,
     status,
     stopDemo,
+    updateFindings,
+    walk,
     webUrl
   };
 }

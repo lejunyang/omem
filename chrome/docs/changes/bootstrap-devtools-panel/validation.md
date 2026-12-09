@@ -463,3 +463,11 @@
 - **storage**：`omem.mock.conversations` 的条目多了可选的 `conversationIds`、`messages`（上次从 omem 读到的消息，缓存），键也可以是 `site:<origin>`。旧结构（只有对话 id）照常读、当没有缓存；数字键对象照认；读空不回写；最近 20 条才带消息，每段 30 条、每条 4000 字符（`mock-conversations.test.ts`）。
 - **e2e**：新增 `mock-history.e2e.test.ts`（假 omem：发问请求带浏览器 id、助手回答从接口读回、omem 不认浏览器时的说明、接口坏了显示缓存并标离线、另起一个干净的资料目录连同一个假 omem 看到同样的对话、新对话后只剩新的一段）；`watch-result.e2e.test.ts` 加了「这一页」单子里本地和别处的观察项闪一下、「观察」页别处的那条在页面上标出来、找不到和形状不对的回答。
 - **没验的**：真实 Chrome 的侧边栏面板；真实 omem 上用登记过、在线的浏览器发问后助手真的用这台浏览器（e2e 用假服务核对请求体）；两台真实电脑之间接着看同一段对话（e2e 用两个资料目录）。
+
+## 2026-12-10 「选择」页的「走查」
+
+- **Chrome API**：侧边栏（扩展页面）直接调 `chrome.scripting.executeScript` 注入 `inject/ui-probe.js` 和 `inject/walk-marks.js`，要这个站点的主机权限；没有时由本人在侧边栏点“授权这个站点”，`chrome.permissions.request` 是那次点击里的第一个 await。浏览器内置页面、扩展商店读不了，说明原因。
+- **页面上的框什么时候撤**：`walk-marks.js` 画的时候 `chrome.runtime.connect` 一个 `omem-walk-marks` 端口，侧边栏的走查页在 `runtime.onConnect` 里接住；侧边栏关了端口断开，框就撤。页面上按 Esc、切回「选择」也撤。
+- **storage**：没有新键。每个标签页上一次的结果只在侧边栏内存里（`use-walk.ts`），侧边栏关了就没了；页面变没变按地址和 `tabs.onUpdated` 的 `loading` 次数判断。
+- **e2e**：`walk.e2e.test.ts` 在测试页上真的采快照，假 omem 从采集结果里挑标题出一条问题，验证先问再交快照、页面上的框和元素位置对得上、忽略的请求、刷新后提示页面变了。
+- **没验的**：真实 Chrome 的侧边栏面板、真实 omem 和规范；关着的 Shadow root 和跨域 iframe 里的元素（找不到，清单里说明）；iframe 里的元素框的是 iframe 本身。
