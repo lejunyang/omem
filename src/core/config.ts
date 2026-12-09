@@ -1115,11 +1115,14 @@ export const configSchema = z.object({
   /**
    * Interface design (docs/v2/ui-design.md). `lintOnFinish`: when a coding task changed interface files
    * in a space with a design spec, check the lines it changed at finish_task; open errors keep the task
-   * from counting as done (uidesign/finish-lint.ts). Off: never runs.
+   * from counting as done (uidesign/finish-lint.ts). Off: never runs. `compareOnMigrated`: once a
+   * confirmed prototype became production code, open its scenes on the delegation's workspace and compare
+   * them with the confirmed version (uidesign/compare-migrated.ts). Off: not compared by itself.
    */
   uidesign: z.object({
     lintOnFinish: z.boolean().default(true),
-  }).default({ lintOnFinish: true }),
+    compareOnMigrated: z.boolean().default(true),
+  }).default({ lintOnFinish: true, compareOnMigrated: true }),
   /** This instance among its peers (`omem peer`): defaults to the host name. */
   node: z.object({
     id: z.string().optional(),

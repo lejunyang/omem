@@ -120,6 +120,8 @@ export const pullTables: Table[] = [
   { name: "uidesign_protos", key: ["id"], newer: "updated_at", local: ["holder_run_id", "preview_id", "session_id"] },
   { name: "uidesign_proto_versions", key: ["id"], newer: "updated_at" },
   { name: "uidesign_comments", key: ["id"], newer: "updated_at" },
+  // Node pairs people gave between a baseline and a page (uidesign/compare-check.ts): the latest edit wins.
+  { name: "uidesign_pairs", key: ["id"], newer: "updated_at" },
   // Metrics (src/data/metrics.ts): definitions by their last change, points as recorded.
   { name: "metrics", key: ["id"], newer: "updated_at" },
   { name: "metric_points", key: ["metric_id", "at", "dims"], newer: "created_at" },
