@@ -61,7 +61,7 @@ function getIn(obj: unknown, path: string[]): unknown {
 function yamlDoc(text: string | null, empty: unknown[] | Record<string, unknown>) {
   const doc = YAML.parseDocument(text ?? "");
   if (doc.errors.length) throw new HttpError(409, `文件现在读不了，先修好再接受：${doc.errors[0].message.split("\n")[0]}`);
-  if (doc.contents === null) doc.contents = doc.createNode(empty) as typeof doc.contents;
+  if (doc.contents === null) (doc as YAML.Document).contents = doc.createNode(empty);
   return doc;
 }
 function appendIn(doc: YAML.Document, path: (string | number)[], value: unknown) {
