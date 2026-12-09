@@ -504,6 +504,18 @@ export function comparePart(f: Pick<Finding, "rule" | "layer">): ComparePart | n
   const layer = m?.[1] ?? f.layer;
   return layer === "component" || layer === "style" || layer === "relation" || layer === "size" ? layer : null;
 }
+/** What each compared property is called (src/uidesign/check/compare.ts: the second part of `compare.<layer>.<prop>`). */
+export const COMPARE_PROP: Record<string, string> = {
+  name: "组件", variant: "变体", missing: "没找到", extra: "多出来",
+  color: "文字颜色", bg: "背景色", text: "文字", fontSize: "字号", fontWeight: "字重", lineHeight: "行高", radius: "圆角", border: "描边", shadow: "阴影", opacity: "透明度",
+  dir: "方向", gap: "间距", pad: "内边距", align: "交叉轴对齐", justify: "主轴对齐",
+  width: "宽", height: "高",
+};
+/** A comparison rule inside its part: just the property's name (“字号”); the part says the layer. */
+export function compareRuleText(rule: string): string {
+  const m = /^compare\.\w+\.(.+)$/.exec(rule);
+  return m ? COMPARE_PROP[m[1]] ?? m[1] : ruleText(rule);
+}
 export type CompareSection = { part: ComparePart | "other"; label: string; hint: string; groups: FindingGroup[]; count: number; open: number };
 /** A comparison's findings by part (missing, extra, the four layers; anything else last), each part's findings by rule. Parts with none are left out. */
 export function groupCompare(list: StoredFinding[]): CompareSection[] {
@@ -515,7 +527,8 @@ export function groupCompare(list: StoredFinding[]): CompareSection[] {
   const parts: { key: ComparePart | "other"; label: string; hint: string }[] = [...COMPARE_PARTS, { key: "other", label: "其他", hint: "" }];
   return parts.filter((p) => by.has(p.key)).map((p) => {
     const items = by.get(p.key)!;
-    return { part: p.key, label: p.label, hint: p.hint, groups: groupFindings(items), count: items.length, open: items.filter((f) => f.status === "open").length };
+    const groups = groupFindings(items).map((g) => ({ ...g, label: compareRuleText(g.rule) }));
+    return { part: p.key, label: p.label, hint: p.hint, groups, count: items.length, open: items.filter((f) => f.status === "open").length };
   });
 }
 
