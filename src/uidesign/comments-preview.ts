@@ -23,7 +23,8 @@ import { SpecError } from "./spec.ts";
 import type { UiProto } from "./protos.ts";
 
 export const OVERLAY_PREFIX = "/__omem/";
-const api = (preview: string) => `/pv/${preview}${OVERLAY_PREFIX}`;
+/** Where the overlay asks, under the preview's root (`/pv/<id>/`, or `/` on its own port). */
+const api = (base: string) => `${base.replace(/\/+$/, "")}${OVERLAY_PREFIX}`;
 
 const json = (status: number, body: unknown): PreviewHookReply => ({ status, headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(body) });
 
@@ -33,13 +34,18 @@ function commenterOf(viewer: PreviewViewer, name?: unknown): Commenter | null {
   return typeof name === "string" && name.trim() ? { keyId: viewer.keyId, name: name.trim() } : null;
 }
 
-/** Sent by the overlay of this preview: our header, and a page under this preview when the browser says which. */
+/**
+ * Sent by the overlay of this preview: our header, and a page under this preview when the browser says
+ * which (on the preview's own port: a page on that port).
+ */
 function fromOverlay(req: PreviewHookRequest): boolean {
   if (req.headers["x-omem-comments"] !== "1") return false;
   const ref = String(req.headers.referer ?? "");
   if (!ref) return true;
   try {
-    return new URL(ref).pathname.startsWith(`/pv/${req.preview}/`);
+    const u = new URL(ref);
+    if (req.direct) return Number(u.port) === req.direct;
+    return u.pathname.startsWith(req.base);
   } catch {
     return false;
   }
@@ -79,7 +85,7 @@ export async function answerOverlay(app: App, req: PreviewHookRequest): Promise<
   if (!p) return json(404, { message: "这个预览不属于任何原型，没有批注" });
   const [path, query = ""] = req.path.slice(OVERLAY_PREFIX.length).split("?");
   if (path === "comments.js" && req.method === "GET")
-    return { status: 200, headers: { "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff" }, body: overlayScript(api(req.preview)) };
+    return { status: 200, headers: { "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff" }, body: overlayScript(api(req.base)) };
   if (!path.startsWith("api/")) return json(404, { message: "没有这个地址" });
   if (!fromOverlay(req)) return json(403, { message: "只接受预览页上批注浮层发来的请求" });
   try {
@@ -94,7 +100,7 @@ export async function answerOverlay(app: App, req: PreviewHookRequest): Promise<
         proto: { id: p.id, title: p.title, version: p.version, status: p.status },
         version, scene: protoSceneOf(app, p, at),
         viewer: "userId" in req.viewer ? { kind: "user", name: userName(app, req.viewer.userId) } : { kind: "guest", name: null },
-        versions: versionScenes(app, p, `/pv/${req.preview}/`),
+        versions: versionScenes(app, p, req.base),
         comments,
         ...(await tokensFor(app, p, at)),
       });
@@ -145,16 +151,16 @@ export async function answerOverlay(app: App, req: PreviewHookRequest): Promise<
 }
 
 /** The overlay's script tag, for the pages of a prototype's preview (not for its own `/__omem/` answers). */
-export function overlayTag(app: App, preview: string, path: string): string | null {
+export function overlayTag(app: App, preview: string, path: string, base = `/pv/${preview}/`): string | null {
   if (path.startsWith(OVERLAY_PREFIX)) return null;
   if (!protoByPreview(app, preview)) return null;
-  return `<script src="${api(preview)}comments.js" defer data-omem-comments></script>`;
+  return `<script src="${api(base)}comments.js" defer data-omem-comments></script>`;
 }
 
 /** Hooks on the preview port's forwarding (registered when omem's server starts). */
 export function registerPreviewCommentHooks(app: App): () => void {
   const offReq = registerPreviewRequestHook("uidesign-comments", (req) => answerOverlay(app, req));
-  const offHtml = registerPreviewHtmlHook("uidesign-comments", (ctx) => overlayTag(app, ctx.preview, ctx.path));
+  const offHtml = registerPreviewHtmlHook("uidesign-comments", (ctx) => overlayTag(app, ctx.preview, ctx.path, ctx.base));
   return () => {
     offReq();
     offHtml();

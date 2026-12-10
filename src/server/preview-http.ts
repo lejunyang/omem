@@ -2,8 +2,8 @@ import type { IncomingMessage, Server } from "node:http";
 import { connect, type Socket } from "node:net";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { createPreviewKey, issueTicket, listPreviewKeys, previewOrigin, requireViewPreview, revokePreviewKey } from "../agents/preview-access.ts";
-import { getPreview, listPreviews, pathPreviews, previewBasePath, previewDial, previewRecord, previewTargets, startPreview, stopAllPreviews, stopLeftovers, stopPreview, usesPreviewBase, type PreviewView } from "../agents/previews.ts";
+import { createPreviewKey, issueTicket, listPreviewKeys, previewShare, requireViewPreview, revokePreviewKey } from "../agents/preview-access.ts";
+import { getPreview, listPreviews, previewDial, previewRecord, previewTargets, startPreview, stopAllPreviews, stopLeftovers, stopPreview, type PreviewView } from "../agents/previews.ts";
 import type { App } from "../core/app.ts";
 import { PREVIEW_TCP, splice } from "../core/peer-tunnel.ts";
 import { OWNER, userForToken } from "../core/users.ts";
@@ -31,25 +31,17 @@ export function registerPreviewRoutes(server: FastifyInstance, app: App, who: (r
   const isLocal = (req: FastifyRequest) => !bearerToken(req) && /^(127\.|::1$|::ffff:127\.)/.test(req.ip ?? "");
   const reqHost = (req: FastifyRequest) => String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "");
   /**
-   * The address others open (`/pv/<id>/` on the preview port), or why there is none: the port is not
-   * configured, or the preview's command does not set its dev server's base path.
+   * The address others open (`/pv/<id>/` on the preview port, or the preview's own port), or why there is
+   * none; null when neither way is configured (agents/preview-access.ts `previewShare`).
    */
-  const shareOf = (req: FastifyRequest, v: PreviewView): { url: string | null; reason: string | null } | null => {
-    const origin = previewOrigin(app, reqHost(req));
-    // Off: previews are the owner's alone, as before.
-    if (!origin || !pathPreviews(app)) return null;
-    if (v.base === "/" && !usesPreviewBase(v.command)) return { url: null, reason: "预览命令没有用 OMEM_PREVIEW_BASE 设开发服务的基础路径，不能经链接打开" };
-    if (v.base === "/") return { url: null, reason: "这个预览是在配置预览端口之前开的，重新开一次就能经链接打开" };
-    return { url: `${origin}${v.base}`, reason: null };
-  };
-  /** Where the preview opens by path, for a ticket or a key link; refused when it cannot be. */
+  const shareOf = (req: FastifyRequest, v: PreviewView) => previewShare(app, v.id, reqHost(req));
+  /** Where others open the preview, for a ticket or a key link; refused when it cannot be. */
   const openBase = (req: FastifyRequest, id: string) => {
-    const origin = previewOrigin(app, reqHost(req));
-    if (!origin) throw new HttpError(409, "没有配置预览端口（preview.port），预览只能本人经 omem peer open 打开");
-    const r = previewRecord(app, id);
-    if (!r) throw new HttpError(404, "没有这个预览");
-    if (!r.base) throw new HttpError(409, "这个预览的命令没有用 OMEM_PREVIEW_BASE，不能经链接打开");
-    return `${origin}${previewBasePath(id)}`;
+    if (!previewRecord(app, id)) throw new HttpError(404, "没有这个预览");
+    const s = previewShare(app, id, reqHost(req));
+    if (!s) throw new HttpError(409, "没有配置预览端口（preview.port）或直通端口（preview.ports），预览只能本人经 omem peer open 打开");
+    if (!s.url) throw new HttpError(409, s.reason ?? "这个预览不能经链接打开");
+    return { url: s.url, via: s.via };
   };
 
   server.get("/api/runs/:id/previews", async (req) => {
@@ -80,7 +72,7 @@ export function registerPreviewRoutes(server: FastifyInstance, app: App, who: (r
     const id = (req.params as { id: string }).id;
     requireViewPreview(app, who(req), id);
     const base = openBase(req, id);
-    return { url: `${base}?t=${issueTicket(app, id, who(req))}` };
+    return { url: `${base.url}?t=${issueTicket(app, id, who(req))}`, via: base.via };
   });
   // Key links for people without an account: made and listed by whoever may see it, revoked by its maker or the owner.
   server.get("/api/previews/:id/keys", async (req) => {
@@ -94,7 +86,7 @@ export function registerPreviewRoutes(server: FastifyInstance, app: App, who: (r
     requireViewPreview(app, who(req), id);
     const base = openBase(req, id);
     const k = createPreviewKey(app, id, who(req), b);
-    return { ...k, url: `${base}?k=${k.key}` };
+    return { ...k, url: `${base.url}?k=${k.key}`, via: base.via };
   });
   server.delete("/api/previews/:id/keys/:key", async (req) => {
     const { id, key } = req.params as { id: string; key: string };

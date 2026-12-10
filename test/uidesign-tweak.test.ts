@@ -153,7 +153,7 @@ describe("样式补丁", () => {
     }
     const ask = async (viewer: PreviewViewer, path: string, body?: unknown) => {
       const r = await answerOverlay(app, {
-        preview: previewId!, space: "shop-web", port: 1, method: body ? "POST" : "GET", url: `/pv/${previewId}/__omem/${path}`, path: `/__omem/${path}`,
+        preview: previewId!, space: "shop-web", port: 1, method: body ? "POST" : "GET", url: `/pv/${previewId}/__omem/${path}`, path: `/__omem/${path}`, base: `/pv/${previewId}/`,
         headers: { "x-omem-comments": "1", referer: `http://pv.example.test/pv/${previewId}/refund/1` }, viewer, body: async () => Buffer.from(body ? JSON.stringify(body) : ""),
       });
       return { status: r!.status, json: JSON.parse(String(r!.body)) };
