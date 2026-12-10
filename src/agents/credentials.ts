@@ -19,6 +19,8 @@ import { backendLoginReady, credentialReady, credentialWaits } from "./credentia
 export { registerCredential } from "./credential-registry.ts";
 import { commandDeclarations, credentialKindsForBackend, credentialMethod, credentialMethods, declaredPaths, defaultSharingScope, requireCredential, type CredentialMethod } from "./credential-registry.ts";
 const THREE_DAYS = 3 * 86400_000;
+/** A member's login nobody has used (or logged in to) for this long gets no reminders from the background checks. */
+const IDLE_REMINDERS = 14 * 86400_000;
 const MINUTE = 60_000;
 const REFRESH_PENDING = "正在重试续签";
 const REFRESH_REJECTED = "续签凭据已失效，需要重新授权";
@@ -363,9 +365,16 @@ export function inviteCredential(app: App, id: string, m: CredentialMethod, reas
     notify(app, { userId: id, title: `请授权 ${m.name}`, body: why, link: "#/account" });
   }
 }
+/**
+ * Reminders from the daily check, a refresh or a finished login (not from a command that needs the login now):
+ * a member hears about a login only while it is in use (used by a command, or logged in, within two weeks). One idle longer stays quiet; when a run needs it
+ * again, that run starts the login (inviteCredential, expireCommandCredential).
+ */
+const idleHold = (id: string, s: Hold) => id !== OWNER &&
+  ![s.lastUsedAt, s.notified.login].some(at => at && Date.now() - Date.parse(at) < IDLE_REMINDERS);
 function remindHold(app: App, id: string, m: CredentialMethod) {
   const s = credentialHold(app, id, m.kind);
-  if (renewableLogin(id, m, s)) return;
+  if (renewableLogin(id, m, s) || idleHold(id, s)) return;
   if (s.state === "expired" || s.expiresAt !== undefined && s.expiresAt <= Date.now()) reminder(app, id, m, "expired");
   else if (s.state === "logged-in" && s.expiresAt !== undefined && s.expiresAt - Date.now() <= THREE_DAYS) reminder(app, id, m, "expiring");
 }
@@ -449,7 +458,9 @@ export function startCredentialLogin(app: App, id: string, kind: string, why?: s
       if (!owner && m.provide) await untilAbort(signal, () => m.provide!(ctx));
       signal.throwIfAborted();
       save(app, id, kind, { ...credentialHold(app, id, kind), ...result, suppliedBackends: m.provides.backends, expiresAt: result.expiresAt, state: "logged-in",
-        refreshAt: owner ? undefined : refreshAt(m, result.expiresAt), checkedAt: now(), checkedDay: day(app), error: undefined, notified: {} });
+        refreshAt: owner ? undefined : refreshAt(m, result.expiresAt), checkedAt: now(), checkedDay: day(app), error: undefined,
+        // The day of this login: its reminders follow for two weeks even before a command uses it (idleHold).
+        notified: { login: day(app) } });
       loggedInAt.set(key, Date.now());
       settleLoginCard(app, id, m, p, "done");
       remindHold(app, id, m);
@@ -590,7 +601,7 @@ export function checkCredential(app: App, id: string, kind: string) {
       }
     } catch {
       save(app, id, kind, { ...credentialHold(app, id, kind), checkedAt: now(), checkedDay: day(app), error: s.error === REFRESH_REJECTED ? s.error : "检查失败，请稍后重试" });
-      if (!renewableLogin(id, m, s) && s.error !== REFRESH_REJECTED) reminder(app, id, m, "failed");
+      if (!renewableLogin(id, m, s) && s.error !== REFRESH_REJECTED && !idleHold(id, s)) reminder(app, id, m, "failed");
     }
     remindHold(app, id, m);
     return credentialHold(app, id, kind);
