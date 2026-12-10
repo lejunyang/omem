@@ -20,6 +20,7 @@ import MemberCaps, { type Capability, type MemberCapsData } from "./MemberCaps.v
 import NotifyOutlets from "./NotifyOutlets.vue";
 import CredentialHolds from "./CredentialHolds.vue";
 import MemberAssistSettings from "./MemberAssistSettings.vue";
+import MemberSkills from "./MemberSkills.vue";
 
 /**
  * Settings → 成员 (src/auth, docs/v2/multi-user.md): whether other people can log in and with what,
@@ -492,6 +493,8 @@ onMounted(() => load().catch(fail));
                 </template>
               </span>
             </div>
+            <!-- 他的技能 (components/MemberSkills): his own skills, read only, the owner's to see; nothing when he has none. -->
+            <MemberSkills v-if="u.role !== 'owner' && isOwner" :user="u.id" :user-name="u.name" />
             <div v-if="u.role !== 'owner' && mayManage && !u.disabledAt" class="p-line small">
               <span class="p-k">通知出口</span>
               <span><button type="button" class="link-btn" :aria-expanded="outletsFor === u.id" @click="outletsFor = outletsFor === u.id ? null : u.id">{{ outletsFor === u.id ? "收起" : "查看和设置" }}</button></span>
