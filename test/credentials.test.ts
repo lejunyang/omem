@@ -8,14 +8,14 @@ import { queryPlan } from "./db-backends.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { closeVault, connectionSecrets, listConnections } from "../src/auth/vault.ts";
-import { accountHome, accountRun, accountState, checkAccount, ensureAccountHome, loggedIn, removeAccount, saveToken, withAccount } from "../src/agents/accounts.ts";
+import { accountHome, accountRun, localAccount, accountState, checkAccount, ensureAccountHome, loggedIn, removeAccount, saveToken, withAccount } from "../src/agents/accounts.ts";
 import { agentProfileSchema, allProfiles } from "../src/core/config.ts";
 import { canonical } from "../src/agents/own-sandbox.ts";
 import { openAcp } from "../src/agents/acp.ts";
 import { sandboxStatus } from "../src/agents/own-run.ts";
 import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
 import { allCredentials, checkCredential, credentialHold, credentialInstallDirs, expireCommandCredential, logoutCredential, myCredentials, registerCredential, refreshCredential, startCredentialLogin, stopCredentialLogins, setCredentialSharing, selectedCredential, tickCredentialChecks, tickCredentialRefreshes } from "../src/agents/credentials.ts";
-import { requireCredential } from "../src/agents/credential-registry.ts";
+import { requireCredential, retireCredentialPlugin } from "../src/agents/credential-registry.ts";
 import type { CredentialDef } from "../packages/plugin-sdk/credential.ts";
 import { forgetPlugin, loadPlugins, setPluginEnabled, trustPlugin, untrustPlugin } from "../src/plugins/registry.ts";
 import { codeHash, setTrust, trustState } from "../src/plugins/trust.ts";
@@ -625,6 +625,28 @@ it("登录文件（stateFiles）只建所在目录，以前建错的空目录准
   // A login file is still a login path: hidden from the owner's sandbox like the folders.
   expect(sandboxStatus(app).defaults.hidden).toContain(canonical(join(homedir(), ".acme-auth/auth.json")));
   expect(() => registerCredential("bad", { id: "sso", name: "坏路径", login: async () => ({ user: "a" }), provides: { commands: [{ name: "x", stateFiles: ["../secrets.json"] }] } }, () => ({}), app)).toThrow();
+});
+it("插件的凭据没注册上时（代码加载失败、待重新信任），它以前声明的登录路径照样遮住；本人删掉插件才放开", () => {
+  const hidden = () => sandboxStatus(app).defaults.hidden;
+  const login = canonical(join(homedir(), ".acme/data")), file = canonical(join(homedir(), ".acme-auth/auth.json"));
+  const drop = registerCredential("sample", { id: "sso", name: "示例授权", login: async () => ({ user: "a" }),
+    provides: { commands: [{ name: "acme", state: [".acme/data"], stateFiles: [".acme-auth/auth.json"] }] } }, () => ({}), app);
+  expect(hidden()).toEqual(expect.arrayContaining([login, file]));
+  // The plugin's new code fails to load: its credential is gone from this process, the gate with it.
+  drop();
+  expect(requireCredential.bind(null, "sample:sso")).toThrow();
+  expect(hidden()).toEqual(expect.arrayContaining([login, file]));
+  // A member's account folder still masks them.
+  expect(localAccount(app, "ann", "traex").masked)
+    .toEqual(expect.arrayContaining([join(accountHome(app, "ann"), ".acme/data"), join(accountHome(app, "ann"), ".acme-auth/auth.json")]));
+  // The owner removed the plugin: let go. Loading it again holds them again.
+  retireCredentialPlugin(app, "sample");
+  expect(hidden()).not.toContain(login);
+  expect(hidden()).not.toContain(file);
+  undo.push(registerCredential("sample", { id: "sso", name: "示例授权", login: async () => ({ user: "a" }),
+    provides: { commands: [{ name: "acme", state: [".acme/data"] }] } }, () => ({}), app));
+  undo.pop()!();
+  expect(hidden()).toContain(login);
 });
 it("凭据清单返回出借方式和至多 200 位可选成员，仅含 id 和显示名", async () => {
   const { startServer } = await import("../src/server/http.ts");
