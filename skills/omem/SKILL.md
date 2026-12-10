@@ -120,6 +120,7 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `uidesign-fix` | 界面设计：在开发分支上发起只改样式的交办（`uidesign_fix`）：限定在仓库的 `uidesign.fixPaths` 里，越界的一轮回退，结果放在新的 `fix/` 分支上；本人和有 `uidesign.fix` 的成员能用 | [references/uidesign.md](references/uidesign.md) |
 | `figma` | Figma：读节点整理成和网页检查同一种的节点树、渲染图存成产物、变量和样式整理成 token、发布的组件和变体；连了 Figma 才有 | [references/uidesign.md](references/uidesign.md) |
 | `figma-write` | Figma：在节点上发评论或回复、把链接挂成节点的开发资源；以调用者的连接直接写、记审计 | [references/uidesign.md](references/uidesign.md) |
+| `figma-canvas` | Figma 画布：经自己配对、正开着的 omem Figma 插件读选中、画图（改已有图层要设计同学在插件里确认）、把问题标到画布上、按原型生成图层 | [references/uidesign.md](references/uidesign.md) |
 | `object-actions` | 对事项上挂的平台对象做事（如 `github_merge_pull_request` 合并 PR）：插件声明的动作工具，和事项页卡片上的按钮是同一个；默认每次先问本人 | [references/flows.md](references/flows.md) |
 
 以前的分组名（`sources`、`items`、`agents`、`owner`、`code`、`lark`）仍可写在档案的 `tools:` 里，等于它们拆成的那几组。

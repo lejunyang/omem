@@ -253,3 +253,30 @@ Figma 的接口只能写评论和开发资源，改不了图层。两个工具�
 要在账号页给 Figma 打开“写评论”“写开发资源”。没打开时工具报错并给这个人发授权链接，你把链接转给他。变量不能写。
 
 没打开对应功能时 Figma 回 403：工具会给这个人发授权链接，你把链接转给他，授权后会接着做。
+
+## Figma 画布（figma-canvas）
+
+经调用者自己的 omem Figma 插件读写画布：设计同学（或本人）在账号页的“Figma 插件”里生成配对码、粘到插件里配对，在 Figma 里从菜单启动插件，开着的时候工具才接得上。每个人只能用自己的插件：工具只发给调用者自己配对、正开着的插件，只动他开着的文件；没有共享，本人也不能经工具往成员的画布上画。插件没开着时工具立刻报“某某的 Figma 插件没开着”，请他打开后再试，不要反复重试。
+
+- `figma_canvas_status`：开着哪个文件、哪一页、选中了什么，是不是在等确认。插件开在几个文件里时，其余工具用 `file`（文件 key 或文件名）选，默认最近在用的。
+- `figma_canvas_selection(render?, depth?)`：读当前选中的图层，存成页面快照（`source=figma`，节点 id 就是 Figma 节点 id），返回句柄，直接 `uidesign_check(probe=…)`，或当对照的 `baseline`。`render=true` 时另存渲染图（最多 3 个）。设计同学说“我选中的这个”时先用它。
+- `figma_canvas_draw(layers?, changes?, page?, parent?, at?)`：按图层描述画，默认画在“AI 草稿”页（没有就建），一次是一步撤销。返回新图层的链接、没画成的（组件 key 不存在、字体装不上……，其余照画）和读回的快照句柄。画完用 `uidesign_check` 查读回的快照，有 error 就改了再画，最多三轮。
+  - `changes` 改已有图层（`node` 节点 id、`set` 要改的项、`why` 一句理由）：插件先把会动的图层（名字、所在页面、改什么）列给设计同学，他点“执行”才改；点“不执行”或五分钟没人点，返回“没有执行”，画布不变。只画新图层不用确认。
+- `figma_canvas_annotate(check? | items?, clear?, labels?)`：把问题标到画布上。`check` 给检查 id（检查的要是 Figma 稿，比如 `figma_canvas_selection` 的快照）；`items` 直接给节点和话。优先用 Figma 的标注，节点不支持时画成带编号的小标签，放在“omem 标注”分组里；`clear=true` 清掉 omem 以前标的。
+- `figma_canvas_from_proto(proto, node?, page?, at?)`：按原型确认版本某个场景的快照（`proto:<原型 id>[:<版本>]:<场景>`，或快照句柄 `prb…`）生成图层：规范 `components.yaml` 里有 `figma.key` 的组件换成组件库实例（带变体值，按钮的文字填进第一个文字属性），自有块和其余节点按样式画，颜色、间距、圆角、字号对上规范令牌且 `tokens.json` 的 `figmaVars` 记了变量 key 的绑变量，其余写死。之后同 `figma_canvas_draw`。
+
+画、改、标注都直接写（改已有图层要设计同学确认），每次记审计和运行事件。只在本人或设计同学要你画、要你标的时候用。
+
+**图层描述**：一棵 JSON 树，每个节点一个 `type`：
+
+| `type` | 要带的 | 说明 |
+| --- | --- | --- |
+| `frame` | `width`、`height` | `layout: {dir, gap, pad, align, justify, wrap}` 是自动布局；`children` 只有 frame 能有；`clip` 裁切 |
+| `text` | `text` | `font: {family, style, size, weight, lineHeight}`（默认 Inter，装不上的字体退回 Inter 并在结果里说）、`color`、`textAlign` |
+| `rect` / `ellipse` | `width`、`height` | |
+| `instance` | `component: {key}` | 组件集写 `set: true` 和 `variant: {属性: 值}`；`props` 填组件属性（`text` 指第一个文字属性） |
+| `svg` | `svg` | 一段 SVG 文本，插件用 Figma 自带的导入画成图层 |
+
+- 通用项：`name`、`x`、`y`（自动布局里不用写）、`sizing: {h, v}`（`fixed` / `hug` / `fill`，在自动布局里）、`fill`、`stroke: {color, weight}`、`radius`、`opacity`、`shadow: [{x, y, blur, spread, color, inset}]`。
+- 颜色写 `#rrggbb` / `#rrggbbaa`，或 `{var: "<变量 key>", value: "#…"}` 绑变量（导入不了时用 `value`）；数值（`gap`、`pad` 各项、`radius`、`width`、`height`、字号）同样可以写 `{var, value}`。变量 key 从 `figma_tokens` 写进规范的 `figmaVars` 里来（`color.<名>`、`space.<数>`、`radius.<数>`、`fontSize.<数>`）。
+- 不下发脚本，也不建变量、不改变量的值。一次最多 2000 个图层。
