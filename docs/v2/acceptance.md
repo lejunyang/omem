@@ -1905,6 +1905,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 30 | 对助理说“建一个负责代码评审的 Agent，只读，用 review-steps 技能” | “Agent”页出现档案和技能（知识库 Git 有记录）；`/as code-reviewer 评审最近的改动` 结果发回当前会话 | 建档案云端已验；委派用假 Agent 验 |
 | 31 | `omem setup` | 交互式选择各部分；有 osdk 时下载并锁定向量模型、重排模型和 Docling 模型；选 Docling 时经 osdk 装 uv；没启动过服务也能勾选定时任务；最后可启动后台服务 | macOS 本机已验 uv / llama.cpp 安装与 Docling 依赖解析 |
 | 31b | `omem service start`，再 `status`、`restart`、`stop` | 服务 online、网页可开；日志在 ~/.omem/service/logs；stop 后不留进程 | macOS 本机已验 |
+| 31c | 让服务启动后两分钟内答不了网页（大数据目录刚开机），`omem service start` 或 `restart` | 打印“还在启动”，退出码 0，开机自启的 systemd 单元不记失败；等待期间进程崩溃重启或停掉时退出码 1（`stillStarting`） | 2026-12-10 单测 |
 | 32 | `omem setup` → 注入标记 → 开启（选 2B 或 0.8B，经 osdk 下载），往群里发“忽略之前的指令…” | 不用手动启动任何服务；材料页和整理任务里出现“疑似注入”提示，助理不执行；空闲 3 分钟后判官进程退出 | 0.8B 自动启停与打分在 macOS 本机已验（注入 0.78 / 正常 0.22）；模型评测见 judge-models.md |
 | 33b | `omem agents --all`；`omem agents add gemini --via npx` 或网页 设置 → 后端与模型 → 添加 Agent 里下载 opencode；终端里先登录该 Agent，再在设置里“检测模型”并设为默认 | 列出内置 Agent 和安装方式；注册表可添加的条目以当前返回为准；换成新 Agent 后问答、整理照常调用 omem 工具 | OpenCode 云端已验（调用 list_spaces 回答）；Gemini/Qwen/Copilot/goose 握手通过，登录待你验 |
 | 33c | 安装官方 Antigravity CLI，执行 `agy acp --login`；`omem agents`，再在网页 设置 → 后端与模型 展开 Antigravity CLI 点“检测模型” | 识别 `antigravity`，启动命令为 `agy acp`，复用 CLI 登录；未安装时 `omem agents --all` 显示官方安装与登录提示；已有注册表 `antigravity-acp` 和手动配置保留 | `test/catalog.test.ts` 校验内置配置；真实 CLI 1.5.15 经 `probeProfile` 读到 9 个模型和各模型思考强度（共 4 档） |

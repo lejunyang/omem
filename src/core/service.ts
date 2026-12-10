@@ -135,8 +135,12 @@ export async function manageService(home: string, action: ServiceAction) {
     (await import("../server/ide-process.ts")).stopIdeProcess(home);
   }
   let h = await health();
+  const launched = (action === "start" || action === "restart") && !h.healthy ? await find(NAME) : null;
   if (action === "start" || action === "restart") for (let i = 0; !h.healthy && i < 40; i++) await new Promise((r) => setTimeout(r, 500)), (h = await health());
   app = await find(NAME);
+  // After a reboot the first start can take minutes to answer (cold disk, a large database): still starting, not a
+  // failure, as long as PM2 keeps the same process online through the wait. A crash loop shows as new restarts.
+  const starting = stillStarting(h.healthy, launched, app);
   return {
     state: app?.pm2_env?.status ?? "stopped",
     pid: app?.pid || null,
@@ -144,15 +148,26 @@ export async function manageService(home: string, action: ServiceAction) {
     since: app?.pm2_env?.pm_uptime ? new Date(app.pm2_env.pm_uptime).toISOString() : null,
     url,
     healthy: h.healthy,
+    starting,
     logs: [join(logs, "omem.out.log"), join(logs, "omem.err.log")],
     autostart: await import("./autostart.ts").then((m) => m.autostartStatus(home)).catch(() => null),
   };
 }
 
+type Pm2Process = { pid?: number; pm2_env?: { status?: string; restart_time?: number } };
+/**
+ * The web check gave up, but the same process PM2 launched is still online with no restart since: it is still
+ * starting (a first start after a reboot can take minutes), not a failure. A crash loop shows as a new pid or restart.
+ */
+export function stillStarting(healthy: boolean, launched: Pm2Process | null, now: Pm2Process | null) {
+  return !healthy && !!launched?.pid && now?.pm2_env?.status === "online" && now.pid === launched.pid &&
+    (now.pm2_env.restart_time ?? 0) === (launched.pm2_env?.restart_time ?? 0);
+}
+
 export function formatService(s: Awaited<ReturnType<typeof manageService>>) {
   return [
     `服务：${s.state}${s.pid ? ` · PID ${s.pid}` : ""}${s.restarts ? ` · 重启过 ${s.restarts} 次` : ""}${s.since ? ` · 启动于 ${localStamp(s.since, undefined, { seconds: true })}` : ""}`,
-    `网页：${s.url}（${s.healthy ? "正常" : "无响应"}）`,
+    `网页：${s.url}（${s.healthy ? "正常" : s.starting ? "还在启动：进程在运行，网页还没响应，稍后用 omem service status 再看" : "无响应"}）`,
     `日志：${s.logs.join("  ")}`,
     s.autostart ? `开机自启：已设置（${s.autostart}）` : "开机自启：未设置（omem service enable）；电脑重启后需要 omem service start。",
   ].join("\n");
