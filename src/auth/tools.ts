@@ -33,6 +33,8 @@ const toolCapabilities: Record<string, ToolCapability> = {
   track_problem: "owner", revise_reply_outcome: "owner", classify_source: "sources.edit",
   create_space: "owner", connect_repository: "owner", propose_archive_rule: "agents.manage",
   digest_sources: "agents.manage", lark_wiki_crawl: "settings.manage",
+  // The team's skills with agents.manage, one's own with 建自己的技能 (skills.own): memberToolAccess lets either through, the handler tells them apart.
+  save_skill: "skills.own", share_skill: "skills.own",
   list_skills: "agents.view", read_skill: "agents.view", list_agents: "agents.view", list_ai_backends: "agents.view",
   run_agent: "runs.operate", ask_agent: "runs.operate", dispatch_work: "runs.operate", work_cancel: "runs.operate",
   work_review: "runs.operate", work_status: "runs.view", list_item_proposals: "items.view",
@@ -106,6 +108,7 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
     if (cap === "owner") return userId === OWNER && access.preset === "owner"
       ? scope : { ...denied, reason: `这项操作仅限${nameForOthers(app, OWNER)}` };
     if (access.preset === "owner") return scope;
+    if (name === "save_skill") return access.source("skills.own") || can(app, userId, "agents.manage") ? allowedScope : denied;
     // Retrieval metadata can belong to either kind; the handler checks the target permission.
     if (name === "add_asks") {
       const writable = writableInRun([...new Set([...(spacesWith(app, userId, "wiki.write") ?? []), ...(spacesWith(app, userId, "memory.write") ?? [])])]);
