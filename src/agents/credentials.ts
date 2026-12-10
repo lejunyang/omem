@@ -17,7 +17,7 @@ import { accountCatalog } from "./catalog.ts";
 import { backendLoginReady, credentialReady, credentialWaits } from "./credential-wait.ts";
 
 export { registerCredential } from "./credential-registry.ts";
-import { commandDeclarations, credentialKindsForBackend, credentialMethod, credentialMethods, declaredPaths, defaultSharingScope, requireCredential, type CredentialMethod } from "./credential-registry.ts";
+import { commandDeclarations, commandStateRels, credentialKindsForBackend, credentialMethod, credentialMethods, declaredPaths, defaultSharingScope, requireCredential, type CredentialMethod } from "./credential-registry.ts";
 const THREE_DAYS = 3 * 86400_000;
 /** A member's login nobody has used (or logged in to) for this long gets no reminders from the background checks. */
 const IDLE_REMINDERS = 14 * 86400_000;
@@ -39,7 +39,7 @@ export type CredentialSharing = z.infer<typeof sharingSchema>;
 type Provision = { backends: string[]; commands: string[]; paths: string[] };
 function declarationProvision(app: App, provides: CredentialMethod["provides"]): Provision {
   return { backends: provides.backends, commands: provides.commands.map(c => c.name),
-    paths: [...provides.commands.flatMap(c => c.state ?? []),
+    paths: [...provides.commands.flatMap(commandStateRels),
       ...accountCatalog(app.config.agents.profiles, "declared").filter(e => provides.backends.includes(e.id)).flatMap(e => e.account.owns)] };
 }
 function mergeProvision(previous: Provision | undefined, next: Provision): Provision {
@@ -709,9 +709,16 @@ export function credentialInstallDirs(app: App) {
 export function credentialStatePaths(app: App) {
   return declaredPaths(app, commandDeclarations(app.config.security.protectedCommands)).state;
 }
+/** Every declared login path, folders and files, relative to HOME. */
 export function credentialStateRels(app: App) {
+  const { dirs, files } = credentialStateLayout(app);
+  return [...new Set([...dirs, ...files])];
+}
+/** The declared login folders and login files apart: a member's account HOME gets the folders made, and only the files' folders. */
+export function credentialStateLayout(app: App) {
   credentialStatePaths(app);
-  return [...new Set(commandDeclarations(app.config.security.protectedCommands).flatMap(c => c.state ?? []))];
+  const commands = commandDeclarations(app.config.security.protectedCommands);
+  return { dirs: [...new Set(commands.flatMap(c => c.state ?? []))], files: [...new Set(commands.flatMap(c => c.stateFiles ?? []))] };
 }
 export function maybeSendCredentialOnboarding(app: App, id: string) {
   if (!member(app, id)) return false;
