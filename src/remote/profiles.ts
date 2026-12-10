@@ -183,6 +183,7 @@ function lastUsed(dir: string) {
 }
 
 /** Why a profile cannot be removed or renamed now, or null. `sessions`: the profile names open on the 远程 page. */
+export async function profileBusy(dir: string, name: string, sessions: Set<string>) { return busy(dir, name, sessions); }
 async function busy(dir: string, name: string, sessions: Set<string>) {
   if (sessions.has(name)) return "远程页上正开着它";
   if (await alivePort(dir)) return "有浏览器正开着它";

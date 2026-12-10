@@ -9,7 +9,8 @@ import { all } from "../core/db.ts";
 import { capabilityAccess } from "../auth/capabilities.ts";
 import { can } from "../auth/permissions.ts";
 import { effectiveGrant, endSessionGrants, grantsFor, recentlyEnded, type Mode } from "./grants.ts";
-import { OWNER, activeUser, findUser } from "../core/users.ts";
+import { OWNER, activeUser, findUser, nameForOthers } from "../core/users.ts";
+import { canonical } from "../agents/own-sandbox.ts";
 import { AadMcp, aadJson, finalJson, firstJsonLine, spawnAad } from "./aad.ts";
 import { checkGuardedUrl, guardedBrowserEnv } from "./browser-guard.ts";
 import { createRecording, recordingDir, recordingSummary, updateRecording, type Recording } from "./recordings.ts";
@@ -43,6 +44,8 @@ type Live = {
   window?: string;
   /** An agent's page. `ended`: its run is over; the page stays only while someone watches it. */
   origin?: { runId: string; spaceId: string; detach: () => void; ended?: boolean };
+  /** A browser on someone else's profile lent to the run (lending.ts): its owner sees it and may take it back. */
+  lend?: { id: string; lender: string; mode: string };
   /** Closes the browser when the session ends: one taken over or left by a finished run (not opened by `mcp`). */
   release?: () => Promise<void>;
   recording?: { id: string; done?: Promise<any>; proc?: ChildProcess };
@@ -66,12 +69,15 @@ export const sessionView = (s: Live) => ({
   recording: s.recording?.id ?? null,
   viewers: s.connections.size,
   guarded: !!s.guarded,
+  lend: s.lend ? { lender: s.lend.lender, mode: s.lend.mode } : null,
 });
 
 export function viewerAccess(app: App, s: Live, user: string) {
   const managesBrowser = user === OWNER && s.kind === "browser";
   if (managesBrowser || (s.userId === user && (s.origin ? activeUser(findUser(app, user)) : user === OWNER || (s.kind === "browser" && mayBrowse(app, user)))))
     return { mode: "operate" as Mode, grantId: null, expiresAt: null };
+  // The owner of a lent profile watches what the borrowing run does with it; the run keeps the controls.
+  if (lentBy(app, s, user)) return { mode: "view" as Mode, grantId: null, expiresAt: null };
   const grant = effectiveGrant(app, s, user);
   if (!grant) throw new HttpError(403, "没有这个会话的有效授权");
   // A browser that can reach this machine is only shown to someone else, never handed over (browser-guard.ts).
@@ -91,13 +97,21 @@ export function ownsAgentBrowser(user: string) {
   return [...live.values()].some(s => s.origin && s.userId === user);
 }
 
+/** This person lent the profile this session's browser runs on (and is still an active user). */
+const lentBy = (app: App, s: Live, user: string) => !!s.lend && s.lend.lender === user && s.userId !== user && !s.origin?.ended &&
+  (user === OWNER || activeUser(findUser(app, user)));
+
+/** The pages a lend's browser has on the 远程 page (lending.ts closes them when it ends). */
+export const lentSessions = (lendId: string) => [...live.values()].filter(s => s.lend?.id === lendId).map(s => s.id);
+
 export function listSessions(app: App, user: string) {
   const desktop = mayBrowse(app, user);
   const access = capabilityAccess(app, user, null);
   const sessions = [...live.values()];
   const manages = (s: Live) => s.userId === user || (user === OWNER && s.kind === "browser");
   const ownsAgentPage = access.active && ownsAgentBrowser(user);
-  if (!ownsAgentPage && !desktop && !access.source("remote.view") && !access.source("remote.operate")) throw new HttpError(403, "没有远程会话权限");
+  const lends = sessions.some(s => lentBy(app, s, user));
+  if (!ownsAgentPage && !lends && !desktop && !access.source("remote.view") && !access.source("remote.operate")) throw new HttpError(403, "没有远程会话权限");
   const grants = grantsFor(app, [...live.keys()], sessions.filter(manages).map(s => s.id), user);
   const bySession = new Map<string, typeof grants>();
   for (const grant of grants) {
@@ -113,12 +127,13 @@ export function listSessions(app: App, user: string) {
     const manager = manages(s);
     const assigned = bySession.get(s.id) ?? [];
     const grant = assigned.find(g => g.userId === user && access.source(`remote.${g.mode}`));
-    if (!(manager && desktop) && !(mine && s.origin && access.active) && !grant) return [];
+    const lent = lentBy(app, s, user);
+    if (!(manager && desktop) && !(mine && s.origin && access.active) && !grant && !lent) return [];
     const connections = [...s.connections];
     const connected = new Set(connections.map(c => c.userId));
     return [{
       ...sessionView(s), ownerId: s.userId, ownerName: owners.get(s.userId), mine, grant: grant ?? null,
-      runId: s.origin?.runId ?? null, spaceId: s.origin?.spaceId ?? null,
+      runId: s.origin?.runId ?? null, spaceId: s.origin?.spaceId ?? null, lentOut: lent ? s.lend!.id : null,
       ...(manager ? { connections, grants: assigned.map(g => ({ ...g, connected: connected.has(g.userId) })) } : {}),
     }];
   });
@@ -242,6 +257,9 @@ export async function openBrowser(app: App, opts: { url?: string; browser?: stri
   if (opts.profile) {
     checkName(opts.profile);
     opts = { ...opts, profile: resolveName(profilesRoot(app, opts.userId), opts.profile) };
+    // Lent to someone's run for now (lending.ts): one browser at a time on a profile.
+    const lent = (await import("./lending.ts")).lendOfDir(canonical(profileDir(app, opts.profile!, opts.userId)));
+    if (lent) throw new HttpError(409, `这份资料正借给${nameForOthers(app, lent.borrower)}的一次运行，那次运行结束后才能打开；也可以在远程页收回`);
   }
   if (opts.profile && !opts.closeRunning) {
     // Already open here (an agent's page too): join it rather than start a second browser on it.
@@ -317,6 +335,7 @@ export async function openBrowser(app: App, opts: { url?: string; browser?: stri
 /** Attach only the viewer. The process that opened the browser retains its lifetime. */
 export async function attachAgentPage(app: App, opts: {
   userId: string; runId: string; spaceId: string; profile: string; pageId: string; port: number; detach: () => void; guarded?: boolean; viewer?: DesktopViewer;
+  lend?: Live["lend"];
 }) {
   const existing = () => [...live.values()].find(s => s.origin?.runId === opts.runId && s.userId === opts.userId &&
     s.browser?.port === opts.port && s.browser.pageId === opts.pageId);
@@ -341,7 +360,8 @@ export async function attachAgentPage(app: App, opts: {
   }
   const session = add(app, { userId: opts.userId, kind: "browser", source, assist, title: opts.profile,
     origin: { runId: opts.runId, spaceId: opts.spaceId, detach: opts.detach },
-    browser: { name: "chrome", profile: opts.profile, port: opts.port, pageId: opts.pageId, url: null }, guarded: !!opts.guarded });
+    browser: { name: "chrome", profile: opts.profile, port: opts.port, pageId: opts.pageId, url: null }, guarded: !!opts.guarded,
+    ...(opts.lend ? { lend: opts.lend } : {}) });
   return { session, added: true };
 }
 

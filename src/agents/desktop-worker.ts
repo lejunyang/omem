@@ -13,12 +13,13 @@ mkdirSync("/tmp/.omem-executor-tmp", { recursive: true });
 
 /** The run is ending: close every browser open on a managed profile, and wait (a little) for each to let go. */
 async function closeBrowsers() {
-  const root = process.env.OMEM_BROWSER_PROFILES;
-  if (!root) return;
-  let names: string[] = [];
-  try { names = readdirSync(root).filter(n => !n.startsWith("@")); } catch { return; }
-  await Promise.all(names.map(async name => {
-    const dir = join(root, name);
+  // Profiles lent to this run (OMEM_BROWSER_LENT_ROOT) close the same way: their logins go back to their owners.
+  const dirs: string[] = [];
+  for (const root of [process.env.OMEM_BROWSER_PROFILES, process.env.OMEM_BROWSER_LENT_ROOT]) {
+    if (!root) continue;
+    try { dirs.push(...readdirSync(root).filter(n => !n.startsWith("@")).map(n => join(root, n))); } catch { /* none */ }
+  }
+  await Promise.all(dirs.map(async dir => {
     let port: number;
     try { port = Number(readFileSync(join(dir, "DevToolsActivePort"), "utf8").split("\n")[0]); } catch { return; }
     try {

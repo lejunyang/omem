@@ -140,6 +140,8 @@ export type SandboxPlan = {
   /** Host-assigned pool links to recreate inside the private run directory. */
   links?: { path: string; target: string }[];
   pointers?: { source: string; path: string }[];
+  /** Writable folders shown at another path, under a private mount (a browser profile lent for one run, lending.ts). */
+  binds?: { source: string; path: string }[];
   cwd: string;
   command: string;
   args: string[];
@@ -242,6 +244,7 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   });
   const links = (plan.links ?? []).flatMap(({ path, target }) => ["--symlink", target, path]);
   const pointers = (plan.pointers ?? []).flatMap(p => ["--ro-bind", p.source, p.path]);
+  const binds = (plan.binds ?? []).flatMap(p => ["--bind", p.source, p.path]);
   // Apply credential masks last, including inside writable caches or a mounted account HOME.
   const configs = configFiles.filter(path => credentials.includes(path) && statSync(path, { throwIfNoEntry: false })?.isFile());
   const masks = credentials.filter(path => !configs.includes(path)).flatMap(path => {
@@ -256,7 +259,7 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   // A read-only host root still exposes live filesystem sockets. Networked runs start with
   // the runtime directories and explicit run mounts, leaving host service sockets outside.
   const root = n || plan.minimalRoot ? ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"].flatMap(p => ["--ro-bind-try", p, p]) : ["--ro-bind", "/", "/"];
-  const args = ["--die-with-parent", "--unshare-pid", "--unshare-user", ...root, "--proc", "/proc", "--dev", "/dev", ...mounts, ...pointers, ...links, ...snapshotLinks, ...masks, ...(plan.commandMounts ?? []),
+  const args = ["--die-with-parent", "--unshare-pid", "--unshare-user", ...root, "--proc", "/proc", "--dev", "/dev", ...mounts, ...pointers, ...binds, ...links, ...snapshotLinks, ...masks, ...(plan.commandMounts ?? []),
     ...configs.flatMap((path, i) => ["--ro-bind-data", String(3 + i), path]),
     ...[...snapshots].flatMap(([p, access]) => access === "ro" ? ["--remount-ro", p] : []),
     ...(n ? ["--unshare-net", "--tmpfs", "/run", ...(n.secrets && existsSync(n.secrets) ? ["--tmpfs", n.secrets] : []), "--ro-bind", n.socket, "/tmp/omem-egress.sock", ...(n.bundle ? ["--ro-bind", n.bundle, "/tmp/omem-ca.pem"] : [])] : []),

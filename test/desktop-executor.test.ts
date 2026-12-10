@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
@@ -15,7 +15,10 @@ import { getSession, closeSession } from "../src/remote/sessions.ts";
 import { prepareRun } from "../src/agents/runner.ts";
 import { accountOf, egressSupport } from "../src/agents/sandbox.ts";
 import { launch } from "../src/agents/spawn.ts";
-import { revokeToolToken } from "../src/agents/tools.ts";
+import { revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
+import { answerAsk, listAsks } from "../src/agents/asks.ts";
+import { run } from "../src/core/db.ts";
+import { borrowProfile, lendsFor } from "../src/remote/lending.ts";
 import { startServer } from "../src/server/http.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
@@ -37,6 +40,9 @@ it("成员的运行只在沙箱里拿到浏览器：没进沙箱的不给浏览�
     expect(plain.mcp.env).not.toHaveProperty("OMEM_BROWSER_PROXY");
     expect(plain.mcp.env?.OMEM_DESKTOP_TOOLS).toBe("off");
     expect(plain.system).toContain("这一轮没进沙箱，omem 不给浏览器和桌面");
+    // Nothing to mount a lent profile in: no borrowing either.
+    expect(plain.system).not.toContain("borrow_browser_profile");
+    expect(boxed.system).toContain("先调 omem 工具 borrow_browser_profile 请资料的主人批准");
     // In his own sandbox the browser opens in the executor, which mounts his profiles alone.
     expect(boxed.mcp.env?.OMEM_BROWSER_PROFILES).toBe(join(accountHome(app, member), ".omem", "remote", "profiles"));
     expect(boxed.mcp.env).not.toHaveProperty("OMEM_BROWSER_PROXY");
@@ -199,6 +205,100 @@ const fs = require("node:fs"), path = require("node:path");
   } finally {
     if (token) revokeToolToken(token);
     await server.close(); unregister(); vi.unstubAllEnvs(); app.db.close();
+    rmSync(root, { recursive: true, force: true }); rmSync(app.home, { recursive: true, force: true });
+  }
+}, 30000);
+
+it.skipIf(!support.ok)("成员借另一位成员的浏览器资料：执行器里只看得到借来的那一份，可写，运行结束后收回", async () => {
+  const app = testApp(), root = mkdtempSync(join(tmpdir(), "desktop-lend-"));
+  const cwd = join(root, "work"), executable = join(root, "aad");
+  mkdirSync(cwd);
+  const borrower = "member-a", lender = "member-b";
+  const profilesOf = (id: string) => join(accountHome(app, id), ".omem", "remote", "profiles");
+  for (const [id, name] of [[borrower, "小王"], [lender, "小林"]]) { createUser(app, { id, name }); ensureAccountHome(app, id); }
+  for (const name of ["work", "other"]) { mkdirSync(join(profilesOf(lender), name), { recursive: true }); writeFileSync(join(profilesOf(lender), name, "marker"), name); }
+  mkdirSync(profilesOf(borrower), { recursive: true });
+  writeFileSync(executable, `#!/usr/bin/env node
+const fs = require("node:fs"), path = require("node:path"), cp = require("node:child_process");
+const lent = process.env.OMEM_BROWSER_LENT_ROOT;
+const names = lent && fs.existsSync(lent) ? fs.readdirSync(lent) : null;
+const alias = names && names[0];
+if (process.argv[2] === "cdp") {
+  // A browser on the lent profile: its DevTools port in the profile, its identity in /json/version.
+  const dir = path.join(lent, alias);
+  cp.spawn(process.execPath, ["-e", \`const s=require("node:http").createServer((q,r)=>r.end(JSON.stringify({webSocketDebuggerUrl:"ws://127.0.0.1:"+s.address().port+"/devtools/browser/LENT-UUID"})));
+s.listen(0,"127.0.0.1",()=>require("node:fs").writeFileSync(\${JSON.stringify(dir)}+"/DevToolsActivePort",s.address().port+"\\\\n/devtools/browser/LENT-UUID"))\`], { detached: true, stdio: "ignore" }).unref();
+  return;
+}
+if (process.argv[2] === "gate") return (async () => {
+  const ask = (session, url) => fetch(process.env.OMEM_URL + "/api/operation-gate/http", { method: "POST",
+    headers: { authorization: "Bearer " + process.env.OMEM_TOKEN, "content-type": "application/json" },
+    body: JSON.stringify({ method: "POST", url, session }) }).then(r => r.json()).then(d => d.decision);
+  console.log(JSON.stringify({ lent: await ask("LENT-UUID", "https://pay.example.com/transfer"), own: await ask("OWN-UUID", "https://pay.example.com/transfer"),
+    lentOther: await ask("LENT-UUID", "https://release.example.com/api/publish") }));
+})();
+if (alias) fs.writeFileSync(path.join(lent, alias, "from-run"), "written");
+console.log(JSON.stringify({ names, marker: alias ? fs.readFileSync(path.join(lent, alias, "marker"), "utf8") : null,
+  seesOther: fs.existsSync(process.argv[2]), seesLenderRoot: fs.existsSync(process.argv[3]) }));
+`, { mode: 0o755 });
+  vi.stubEnv("OMEM_TOOL_AAD", executable); vi.stubEnv("OMEM_DESKTOP_TOOLS", "");
+  const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
+  const base = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
+  const profile = { ...base, ownAccount: localAccount(app, borrower, base.id) };
+  const spaceId = personalSpaceId(borrower);
+  const job = createRun(app, { kind: "agent", spaceId, title: "看项目 A 的发布单", userId: borrower });
+  run(app.db, "update runs set status = 'running' where id = ?", job.id);
+  const prep = prepareRun(app, { actor: { role: "assistant" }, spaceId, runId: job.id, userId: borrower, profile, cwd });
+  const aad = async (args: string) => {
+    const child = await launchRun(profile, { app, mcp: prep.mcp }, account =>
+      launch("/bin/sh", ["-ec", `exec aad ${args}`], { cwd, sandbox: account, workspace: prep.workspace, env: prep.mcp.env }));
+    let out = "", err = "";
+    child.stdout.on("data", b => out += b); child.stderr.on("data", b => err += b);
+    child.stdin.end();
+    const code = (await once(child, "close"))[0];
+    return { code, out, err };
+  };
+  try {
+    expect(prep.system).toContain("borrow_browser_profile");
+    const ctx = toolContextForToken(app, prep.token)!;
+    const borrowing = borrowProfile(ctx, { owner: "小林", profile: "work", reason: "看发布单", sites: ["release.example.com"] });
+    await expect.poll(() => listAsks(app, { status: "pending" }).filter(a => a.handler === "browser-lend")).toHaveLength(1);
+    const ask = listAsks(app, { status: "pending" }).find(a => a.handler === "browser-lend")!;
+    await answerAsk(app, ask.id, { choice: 3, by: lender });
+    const told = await borrowing;
+    const alias = /aad omem-browser open (借-\S+)/.exec(told)?.[1];
+    expect(alias, told).toBeTruthy();
+    const other = join(profilesOf(lender), "other"), lenderRoot = profilesOf(lender);
+    const first = await aad(`x "${other}" "${lenderRoot}"`);
+    expect(first.code, first.err).toBe(0);
+    expect(JSON.parse(first.out)).toEqual({ names: [alias], marker: "work", seesOther: false, seesLenderRoot: false });
+    // Chrome writes its logins: the lent directory is the owner's own, nothing is copied or linked on this machine.
+    expect(readFileSync(join(profilesOf(lender), "work", "from-run"), "utf8")).toBe("written");
+    expect(readdirSync(profilesOf(borrower))).toEqual([]);
+    // Requests are told apart by the browser that sends them: the lent one is judged by its owner's rules.
+    app.config.security.operationRules = [{ id: "theirs", enabled: true, revision: 1, action: "deny", scope: { members: [lender] },
+      match: { kind: "http", source: "browser", host: "pay.example.com" } }];
+    expect((await aad("cdp")).code).toBe(0);
+    await expect.poll(() => existsSync(join(profilesOf(lender), "work", "DevToolsActivePort"))).toBe(true);
+    const gate = await aad("gate");
+    expect(gate.code, gate.err).toBe(0);
+    expect(JSON.parse(gate.out)).toEqual({ lent: "deny", own: "allow", lentOther: "allow" });
+    const listed = await aad("omem-browser list");
+    expect(listed.code, listed.err).toBe(0);
+    expect(JSON.parse(listed.out)).toContainEqual({ profile: alias, port: expect.any(Number), lent: true });
+    // The run ends: the lend goes, and the next executor of this token mounts nothing of the owner's.
+    run(app.db, "update runs set status = 'done' where id = ?", job.id);
+    app.emit({ type: "run", runId: job.id, status: "done" });
+    await expect.poll(() => lendsFor(ctx)).toEqual([]);
+    run(app.db, "update runs set status = 'running' where id = ?", job.id);
+    const after = await aad(`x "${other}" "${lenderRoot}"`);
+    expect(after.code, after.err).toBe(0);
+    expect(JSON.parse(after.out)).toMatchObject({ names: null, marker: null });
+    const reopen = await aad(`omem-browser open ${alias}`);
+    expect(reopen.code).toBe(126);
+    expect(reopen.err).toContain("借用只在批准的那次运行里有效");
+  } finally {
+    revokeToolToken(prep.token); await server.close(); vi.unstubAllEnvs(); app.db.close();
     rmSync(root, { recursive: true, force: true }); rmSync(app.home, { recursive: true, force: true });
   }
 }, 30000);

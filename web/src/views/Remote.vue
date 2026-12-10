@@ -21,7 +21,9 @@ import { endedMessage, endedText, expiryLabel, isEnded, MODE_LABEL, type EndedGr
  */
 type Session = { id: string; kind: "browser" | "desktop"; title: string; createdAt: string; browser: { name: string; url: string | null; profile: string | null } | null; window: string | null; recording: string | null; viewers: number; src?: string; guarded?: boolean;
   /** Whose it is; `grant`: what this person was handed; `grants`: who the owner handed it to (owner only); `runId`: opened by a run. */
-  ownerId?: string; ownerName?: string; mine?: boolean; grant?: RemoteGrant | null; grants?: RemoteGrant[]; runId?: string | null; spaceId?: string | null };
+  ownerId?: string; ownerName?: string; mine?: boolean; grant?: RemoteGrant | null; grants?: RemoteGrant[]; runId?: string | null; spaceId?: string | null;
+  /** A browser on this person's profile, lent to someone's run: they watch it and may take it back. `lend`: on the borrower's side too. */
+  lentOut?: string | null; lend?: { lender: string; mode: string } | null };
 type BrowserProfile = { browser: "chrome" | "edge" | "brave"; id: string; name: string };
 type Recording = { id: string; kind: "browser" | "desktop"; goal: string; target: string; status: "recording" | "done" | "failed"; summary: Record<string, any>; conversationId: string | null; skill: string | null; createdAt: string };
 type Settings = { format: string; quality: number; fps: number; maxWidth: number; cursor: boolean; clipboard: boolean; clipboardMaxMb: number; browser: "" | "chrome" | "edge" | "brave" };
@@ -568,6 +570,13 @@ async function close(s: Session) {
   if (active.value?.id === s.id) active.value = null;
   void loadRecordings();
 }
+/** The owner of a lent profile takes it back: the borrowing run's browsers close and the lend ends. */
+async function takeBack(s: Session) {
+  if (!(await confirmDialog("收回借出的资料？", { message: `「${s.title}」所在运行的浏览器会关掉，借用到此结束。`, okText: "收回", danger: true }))) return;
+  await del(`/api/remote/sessions/${s.id}`).catch((e) => toast((e as Error).message, "error"));
+  sessions.value = sessions.value.filter((x) => x.id !== s.id);
+  if (active.value?.id === s.id) active.value = null;
+}
 async function loadRecordings() {
   recordings.value = await get<Recording[]>("/api/remote/recordings").catch(() => recordings.value);
 }
@@ -659,7 +668,7 @@ const counts = (r: Recording) => {
               :title="s.browser?.url || s.title"
               @click="show(s)"
               @keydown.enter.self="show(s)"
-              @auxclick.middle="close(s)"
+              @auxclick.middle="s.lentOut ? takeBack(s) : close(s)"
             >
               <Icon :name="s.kind === 'browser' ? 'globe' : 'monitor'" :size="14" />
               <span class="ellipsis">{{ s.title }}</span>
@@ -668,7 +677,10 @@ const counts = (r: Recording) => {
               <span v-if="s.guarded && machine && s.mine !== false" class="stab-tag" title="访问不了这台机器上的地址，可以交给成员操作">给成员用</span>
               <span v-if="s.grants?.length" class="stab-tag on" :title="`交给了 ${s.grants.map((g) => g.userName).join('、')}`">交给 {{ s.grants.length }} 人</span>
               <span v-if="s.recording" class="dot" title="录制中" />
-              <button v-if="canControl && s.mine !== false" class="x" :aria-label="`关闭 ${s.title}`" title="关闭会话" @click.stop="close(s)"><Icon name="x" :size="13" /></button>
+              <span v-if="s.lentOut" class="stab-tag on" title="这次运行借的是你的浏览器资料，运行结束时收回">借你的资料</span>
+              <span v-else-if="s.lend && s.mine !== false" class="stab-tag" title="借来的别人的浏览器资料，只在这次运行里用">借来的</span>
+              <button v-if="s.lentOut" class="x" :aria-label="`收回 ${s.title}`" title="收回借出的资料（关掉这个浏览器）" @click.stop="takeBack(s)"><Icon name="x" :size="13" /></button>
+              <button v-else-if="canControl && s.mine !== false" class="x" :aria-label="`关闭 ${s.title}`" title="关闭会话" @click.stop="close(s)"><Icon name="x" :size="13" /></button>
             </div>
             <button v-if="canControl" class="stab add" :class="{ on: !active }" role="tab" :aria-selected="!active" title="打开新的远程画面" @click="active = null">
               <Icon name="plus" :size="14" /><span v-if="!sessions.length || !active">新会话</span>

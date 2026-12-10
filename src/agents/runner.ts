@@ -782,6 +782,9 @@ export function prepareRun(
   // browser could be pointed at anyone's profile: omem gives it no browser and no desktop.
   const unisolatedMember = userId !== OWNER && !isolation.box && !account;
   const browserProfilesRoot = browserRun && !unisolatedMember ? runBrowserProfilesRoot(app, userId, !!account) : undefined;
+  // A lent profile is mounted only in a sandbox's desktop executor (remote/lending.ts).
+  const executorBrowser = !!browserProfilesRoot && !!(isolation.box || account);
+  if (!executorBrowser) tools.delete("borrow_browser_profile");
   let workspace: WorkspaceMounts | undefined = isolation.box?.plan ?? (account ? mounts(false) : undefined);
   // An overlapping check can write its host-created detached snapshot, alongside the read-only originals.
   if (account && workspace && input.worktreeAccess === "read" && input.runId) {
@@ -847,8 +850,9 @@ export function prepareRun(
   // A sandboxed run reaches browsers only through its desktop executor (desktop-executor.ts), which
   // runs the packaged script and puts the request gate in front of the page; the library copy of
   // the script may be an older one, and is not even visible inside the sandbox.
-  const browserNote = capabilities.localTools && browserProfilesRoot && (isolation.box || account)
-    ? "- 开浏览器用 `aad omem-browser open <资料名> [--url 网址]`（还有 close、list，参数同 desktop-control 的 browser.mjs），不要自己起 Chrome\n"
+  const browserNote = capabilities.localTools && executorBrowser
+    ? "- 开浏览器用 `aad omem-browser open <资料名> [--url 网址]`（还有 close、list，参数同 desktop-control 的 browser.mjs），不要自己起 Chrome\n" +
+      (tools.has("borrow_browser_profile") ? "- 要用别人登录过的浏览器资料，先调 omem 工具 borrow_browser_profile 请资料的主人批准，再按它给的名字打开；不要按别人的资料名直接打开，那只会新建一份空资料\n" : "")
     : browserRun && unisolatedMember ? `- 这一轮没进沙箱，omem 不给浏览器和桌面：不要自己起 Chrome 或用别的资料目录。要开网页或操作桌面时，告诉对方这一步请${nameForOthers(app, OWNER)}来做\n` : "";
   const commandNote = (!capabilities.localTools ? (tools.has("run_protected_command") ? cloudCommandsNote(protectedCommandLabels(app.config.security.protectedCommands)) : "")
     : unrunnable.length ? protectedCommandsNote(unrunnable, tools) : commandLoginNote(app, userId)) + browserNote;
