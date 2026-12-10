@@ -30,6 +30,7 @@ import { spawnSync } from "node:child_process";
 import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { symbolRelations } from "../sources/callgraph.ts";
 import { agentSpecSchema, splitFrontmatter, deleteSkillFile, listSkillFiles, readSkillFile, saveSkillFile, DEFAULT_SPEC_TOOLS, deleteAgentSpec, deleteSkill, listAgentSpecs, listSkills, readAgentSpec, readRaw, readSkill, saveAgentSpec, setSkillStatus, saveRaw, saveSkill } from "../agents/specs.ts";
+import { deletePersonalSkill, listPersonalSkills, mayOwnSkills, PERSONAL_SKILL_LIMITS, readPersonalSkill, readPersonalSkillFile, savePersonalSkill, setPersonalSkillStatus, takeBackSkill } from "../agents/personal-skills.ts";
 import { listMcpServers, saveMcpServer, deleteMcpServer } from "../agents/mcp-servers.ts";
 import { testMcpServer } from "../agents/mcp-test.ts";
 import { customizeRole, followRoleSource, isBuiltinRole, listRoleStates, mergeRole, resetRole, roleTools, saveRoleOverride, setRoleFullAccess, setRoleMcp, setRoleTools } from "../agents/builtin-roles.ts";
@@ -1750,6 +1751,42 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     deleteSkill(app, (req.params as { name: string }).name, "user");
     return { ok: true };
   });
+
+  const personalSkillSummaries = (userId: string) => listPersonalSkills(app, userId, { includeDrafts: true })
+    .map(({ name, description, status, files, shadowed }) => ({ name, description, status, files, shadowed }));
+  const personalSkillEditor = (req: FastifyRequest) => {
+    const userId = who(req);
+    if (!mayOwnSkills(app, userId)) throw new HttpError(403, "没有编辑个人技能的权限，请联系本人开通");
+    return userId;
+  };
+  const personalSkillStatus = z.enum(["active", "draft"]);
+  server.get("/api/my/skills", async req => {
+    const userId = who(req);
+    return { skills: personalSkillSummaries(userId), limits: PERSONAL_SKILL_LIMITS, allowed: mayOwnSkills(app, userId) };
+  });
+  server.get<{ Params: { name: string } }>("/api/my/skills/:name", async req => readPersonalSkill(app, who(req), req.params.name));
+  server.put<{ Params: { name: string } }>("/api/my/skills/:name", async req => {
+    const userId = personalSkillEditor(req);
+    const b = q(z.object({ description: z.string(), body: z.string(), status: personalSkillStatus.optional(), files: z.record(z.string(), z.string()).optional() }), req.body);
+    return savePersonalSkill(app, userId, { name: req.params.name, ...b }, "user");
+  });
+  server.put<{ Params: { name: string } }>("/api/my/skills/:name/status", async req => {
+    const userId = personalSkillEditor(req);
+    const { status } = q(z.object({ status: personalSkillStatus }), req.body);
+    return setPersonalSkillStatus(app, userId, req.params.name, status, "user");
+  });
+  server.delete<{ Params: { name: string } }>("/api/my/skills/:name", async req => {
+    deletePersonalSkill(app, personalSkillEditor(req), req.params.name, "user");
+    return { ok: true };
+  });
+  server.get<{ Params: { name: string } }>("/api/my/skills/:name/file", async req => {
+    const { path } = q(z.object({ path: z.string() }), req.query);
+    return { raw: readPersonalSkillFile(app, who(req), req.params.name, path) };
+  });
+  server.post<{ Params: { name: string } }>("/api/skills/:name/take-back", async req => takeBackSkill(app, req.params.name));
+  server.get<{ Params: { id: string } }>("/api/members/:id/skills", async req => ({ skills: personalSkillSummaries(req.params.id) }));
+  server.get<{ Params: { id: string; name: string } }>("/api/members/:id/skills/:name", async req => readPersonalSkill(app, req.params.id, req.params.name));
+
   server.get("/api/conversations/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     const c = one<{ user_id: string }>(app.db, "select * from conversations where id = ?", id);
