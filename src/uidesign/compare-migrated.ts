@@ -140,8 +140,7 @@ export async function compareMigrated(app: App, p: UiProto): Promise<string> {
   return tell([
     `${head}（对着确认的第 ${v.seq} 版）：${total}`,
     lines.join("\n"),
-    [...notes].join("
-"),
+    [...notes].join("\n"),
     checks.length ? `问题清单用 uidesign_findings(check=…) 看和改状态（之后的检查页也会列出）；忽略掉的问题，下次对照同一个场景时仍是忽略。` : "",
   ].filter(Boolean).join("\n\n"));
 }

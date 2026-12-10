@@ -1,0 +1,9 @@
+# 示例商城移动端 H5 的组件对照（虚构，组件库 @acme/mobile）。
+- name: Button
+  code: { import: "@acme/mobile", component: Button, classPrefix: am-button }
+  use: 底部操作栏里主操作占满宽度
+  insteadOf: [原生 button]
+
+- name: Cell
+  code: { import: "@acme/mobile", component: Cell, classPrefix: am-cell }
+  use: 列表的每一行
