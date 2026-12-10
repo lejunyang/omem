@@ -26,7 +26,10 @@ export type Probe = { id: string; url: string; fingerprint: string; at: string; 
   identityResults: IdentityResult[];
   environment: Environment | null; git?: { ok: boolean; reason: string; commit?: string; author?: string }; failures: number; failureReason: string | null; lastFailureRun: string | null;
   confirmation: string;
+  /** What the fingerprint was made of, item by item, so a lapse can say which one changed (older records have none). */
+  fingerprintParts?: FingerprintParts;
 };
+type FingerprintParts = { launch: string; identitySources: string[]; plugins: string[] };
 type IdentitySource = { plugin: string; authenticator: string; command: string; commands: string[] };
 type IdentityResult = { source: string; authenticator: string; userId: string; expiresAt: string | null; reason: string | null };
 type Environment = { git: string; node: string; cli: string; npx?: string; commands: Record<string, string | null> };
@@ -70,13 +73,49 @@ export async function checkCloudAddress(app: App, url: string) {
 }
 
 /**
- * What a confirmation is bound to: the backend's launch, whose Doubao token it uses, the identity sources and
- * which plugins (with their trust) are on, since those decide the tools a cloud run can reach. A plugin's
- * wording, version or settings changing does not void it (the full manifest once did, on every update).
+ * What a confirmation is bound to: the backend's launch, the identity sources and which plugins (with their
+ * trust) are on, since those decide the tools a cloud run can reach. A plugin's wording, version or settings
+ * changing does not void it (the full manifest once did, on every update). Whose Doubao authorization runs
+ * a turn is not part of it: the cloud environment is the same for everyone, and the owner's confirmation
+ * applies to every person who authorized Doubao (2026-12-10).
  */
-function fingerprint(app: App, p: AgentProfile, userId: string) {
-  return createHash("sha256").update(JSON.stringify(["http-probe-v5", p.transport, p.command, p.args, p.env,
-    doubaoTokenSource(app, userId, p), cloudIdentitySources(), listPlugins().filter(p => p.enabled).map(p => [p.manifest.id, p.trust]).sort()])).digest("hex");
+function fingerprintParts(p: AgentProfile): FingerprintParts {
+  return {
+    launch: createHash("sha256").update(JSON.stringify([p.transport, p.command, p.args, p.env])).digest("hex").slice(0, 16),
+    identitySources: cloudIdentitySources().map(s => `${s.plugin}：${s.authenticator}（${s.commands.join("、") || "无命令"}）`).sort(),
+    plugins: listPlugins().filter(p => p.enabled).map(p => `${p.manifest.id}（${p.trust}）`).sort(),
+  };
+}
+function fingerprint(p: AgentProfile) {
+  const parts = fingerprintParts(p);
+  return createHash("sha256").update(JSON.stringify(["http-probe-v6", parts.launch, parts.identitySources, parts.plugins])).digest("hex");
+}
+const listDiff = (before: string[], now: string[]) => {
+  const added = now.filter(x => !before.includes(x)), removed = before.filter(x => !now.includes(x));
+  return [added.length && "新增 " + added.join("、"), removed.length && "去掉 " + removed.join("、")].filter(Boolean).join("；");
+};
+/** Which items changed since the confirmation, in words (records from before 2026-12-10 kept only the hash). */
+function fingerprintChanges(r: Probe, p: AgentProfile): string {
+  const before = r.fingerprintParts;
+  if (!before) return "确认是在旧版本里做的，记录里没有分项，比不出是哪一项";
+  const now = fingerprintParts(p);
+  return [
+    before.launch !== now.launch && "后端的启动配置（命令、参数或环境变量）变了",
+    listDiff(before.identitySources, now.identitySources) && "插件提供的身份来源变了：" + listDiff(before.identitySources, now.identitySources),
+    listDiff(before.plugins, now.plugins) && "启用的插件变了：" + listDiff(before.plugins, now.plugins),
+  ].filter(Boolean).join("；") || "比不出是哪一项";
+}
+/**
+ * Tell the owner once when a confirmed probe stops applying, and why: it otherwise drops to L0 without a word
+ * and is only seen on the settings page. Once per confirmation and cause.
+ */
+function noteLapse(app: App, p: AgentProfile, r: Probe, cause: string) {
+  const mark = `cloud-tools:lapse-noted:${p.id}`;
+  const value = `${r.id}|${cause}`;
+  if (one<{ value: string }>(app.db, "select value from kv where key=?", mark)?.value === value) return;
+  run(app.db, "insert or replace into kv(key,value) values(?,?)", mark, value);
+  notify(app, { userId: OWNER, title: `${p.name ?? p.id} 的确认失效了，现在按 L0 用`,
+    body: `你确认过的 L${r.level} 不再生效：${cause}。在 设置 → 安全 → 云端后端调工具 重新探测并确认后恢复。`, urgency: "normal" });
 }
 const key = (id: string, userId: string, active = false) => "cloud-tools:" + (active ? "active:" : "probe:") + JSON.stringify([id, userId]);
 export function lastProbe(app: App, id: string, userId = OWNER, active = false): Probe | null {
@@ -85,15 +124,16 @@ export function lastProbe(app: App, id: string, userId = OWNER, active = false):
 }
 export function cloudBackendStatus(app: App, userId = OWNER) {
   const profiles = allProfiles(app.config).filter(p => backendCapabilities(p).where === "cloud");
+  // The probe and confirmation are the owner's, for everyone (cloudAccess): a member sees them, read only.
   const rows = all<{ key: string; value: string }>(app.db, "select key,value from kv where key in (select value from json_each(?))",
-    JSON.stringify(profiles.flatMap(p => [key(p.id, userId), key(p.id, userId, true)])));
+    JSON.stringify(profiles.flatMap(p => [key(p.id, OWNER), key(p.id, OWNER, true)])));
   const records = new Map(rows.map(row => [row.key, JSON.parse(row.value) as Probe]));
   return profiles.map(p => {
-    const probe = records.get(key(p.id, userId)) ?? null;
-    const active = records.get(key(p.id, userId, true)) ?? null;
-    const access = cloudAccess(app, p, active, userId);
+    const probe = records.get(key(p.id, OWNER)) ?? null;
+    const active = records.get(key(p.id, OWNER, true)) ?? null;
+    const access = cloudAccess(app, p, undefined, userId);
     // `name` lets a member's account page say which backend it is (they cannot read the settings).
-    return { backend: p.id, name: p.name ?? p.id, userId, probe, active, level: access.level ?? 0, reason: access.reason };
+    return { backend: p.id, name: p.name ?? p.id, userId, probe, active, level: access.level ?? 0, reason: access.reason, shared: userId !== OWNER };
   });
 }
 function save(app: App, backend: string, result: Probe, active = false) {
@@ -156,6 +196,7 @@ const quote = (s: string) => "'" + s.replaceAll("'", "'\"'\"'") + "'";
 
 export async function probeCloud(app: App, backend: string, execute?: typeof runBackend, userId = OWNER) {
   const p = cloudProfile(app, backend);
+  if (userId !== OWNER) throw new HttpError(403, "豆包云端的环境大家都一样，由本人统一探测和确认；你授权豆包后就按本人确认的级别用");
   if (!activeUser(findUser(app, userId))) throw new HttpError(403, "账号已停用");
   const url = cloudAddress(app);
   if (!url) throw new HttpError(400, cloudAddressHint(app));
@@ -203,7 +244,6 @@ export async function probeCloud(app: App, backend: string, execute?: typeof run
   let level: Probe["level"] = entry.mode ? 1 : 0;
   if (identity) {
     if (identity.userId !== userId || tokenOwner !== userId) identity.reason = "沙箱身份与豆包令牌的主人或本次用户不一致";
-    else if (identity.expiresAt && Date.parse(identity.expiresAt) <= Date.now()) identity.reason = "身份凭据已过期";
     else if (!environment?.git || !environment.node || !environment.cli) identity.reason = "环境探测未完成";
     else if (!entry.mode) identity.reason = "工具回调未通过";
     else level = 2;
@@ -250,7 +290,7 @@ export async function probeCloud(app: App, backend: string, execute?: typeof run
     }
     reason = git.reason;
   }
-  return save(app, backend, { id: nonce, userId, url, fingerprint: fingerprint(app, p, userId), at: new Date().toISOString(),
+  return save(app, backend, { id: nonce, userId, url, fingerprint: fingerprint(p), fingerprintParts: fingerprintParts(p), at: new Date().toISOString(),
     mode: entry.mode, reason, level, identitySources: sources, identity, identityResults: sources.map(source => identities.find(i => i.source === source.plugin) ??
       { source: source.plugin, authenticator: source.authenticator, userId: "", expiresAt: null, reason: "没有收到身份请求" }), environment, git, confirmed: false,
     failures: 0, failureReason: null, lastFailureRun: null, confirmation: level >= 2 ? cloudIdentityNotice + (level === 3 ? "；编码时代码会进入豆包云端沙箱，推回 omem 后照常检查和评审，推到 origin 仍由本人确认" : "") : "确认后允许该后端调用配置内的云端工具" });
@@ -259,9 +299,9 @@ export async function probeCloud(app: App, backend: string, execute?: typeof run
 export function confirmProbe(app: App, backend: string, id: string, userId = OWNER, actor = userId) {
   const p = cloudProfile(app, backend);
   const r = lastProbe(app, p.id, userId);
-  if (actor !== userId && actor !== OWNER) throw new HttpError(403, "只能确认自己的身份探测");
-  if (!r?.mode || r.id !== id || r.url !== cloudAddress(app) || r.fingerprint !== fingerprint(app, p, userId) ||
-    r.level >= 2 && r.identity?.expiresAt && Date.parse(r.identity.expiresAt) <= Date.now()) throw new HttpError(409, "请重新探测后确认");
+  if (userId !== OWNER || actor !== OWNER) throw new HttpError(403, "豆包云端的探测由本人统一确认");
+  // The identity the probe saw is a sample of the session's short-lived token: its age says nothing about later turns.
+  if (!r?.mode || r.id !== id || r.url !== cloudAddress(app) || r.fingerprint !== fingerprint(p)) throw new HttpError(409, "请重新探测后确认");
   const result = { ...r, confirmed: true };
   save(app, backend, result, true);
   return save(app, backend, result);
@@ -274,11 +314,21 @@ export function cloudAccess(app: App, p: AgentProfile, probe?: Probe | null, use
   if (!cfg.enabled || caps.where !== "cloud") return { reason: "云端工具未启用" };
   if (!cfg.backends.includes(p.id)) return { reason: "未选中这个后端" };
   if (!url) return { reason: cloudAddressHint(app) };
-  const r = probe === undefined ? lastProbe(app, p.id, userId, true) : probe;
+  // One confirmation for everyone: the cloud environment does not depend on whose Doubao authorization runs the
+  // turn. A member needs their own authorization (each turn runs on it, with their own identity), nothing else.
+  if (userId !== OWNER && !doubaoTokenSource(app, userId, p)) return { reason: "还没授权豆包云端 AI" };
+  const r = probe === undefined ? lastProbe(app, p.id, OWNER, true) : probe;
   if (!r) return { reason: "还没确认过探测" };
   if (!r.mode || !r.confirmed || r.level === 0) return { reason: "需要本人确认一次成功的探测" };
-  if (r.url !== url) return { reason: "确认之后回调地址换过，要重新探测并确认" };
-  if (r.fingerprint !== fingerprint(app, p, userId)) return { reason: "确认之后后端的启动配置、豆包授权或启用的插件变了，要重新探测并确认" };
+  if (r.url !== url) {
+    noteLapse(app, p, r, `回调地址从 ${r.url} 换成了 ${url}`);
+    return { reason: "确认之后回调地址换过，要重新探测并确认" };
+  }
+  if (r.fingerprint !== fingerprint(p)) {
+    const changed = fingerprintChanges(r, p);
+    noteLapse(app, p, r, changed);
+    return { reason: `确认之后有变化，要重新探测并确认：${changed}` };
+  }
   if (r.level < 2 && cfg.credentialIn === "channel" && !caps.credentialChannel) return { level: r.level, reason: "后端没有安全凭据通道" };
   return { mode: r.level >= 2 ? "header" as const : r.mode, url, level: r.level, identity: r.identity, probeId: r.id };
 }
@@ -286,14 +336,16 @@ export function cloudLevel(app: App, p: AgentProfile, userId = OWNER): Probe["le
   return cloudAccess(app, p, undefined, userId).level ?? 0;
 }
 registerCloudCapability((app, profile, userId) => {
-  const probe = lastProbe(app, profile.id, userId, true);
-  const access = cloudAccess(app, profile, probe, userId);
+  const probe = lastProbe(app, profile.id, OWNER, true);
+  const access = cloudAccess(app, profile, undefined, userId);
   return { ...access, commands: (access.level ?? 0) >= 2 && !!probe?.environment &&
     probe.identitySources.some(s => s.commands.some(c => !!probe.environment!.commands[c])) };
 });
 
 /** Count each failing turn once, even if the sandbox retries the same request. */
 export function cloudFailure(app: App, p: AgentProfile, userId: string, runId: string, reason: string) {
+  // The confirmation is shared: a member's turn failing (their own authorization or identity) lowers nothing for others.
+  if (userId !== OWNER) return;
   const r = lastProbe(app, p.id, userId, true);
   if (!r || r.lastFailureRun === runId || r.level === 0) return;
   // The identity the probe saw is a short-lived sample (a two-hour token): each turn brings its own, so

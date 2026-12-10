@@ -41,7 +41,7 @@ export function askDoubaoMembers(app: App, actor: string, userIds?: string[], at
     try {
       notify(app, { userId: m.userId, urgency: "normal", link, title: "豆包云端 AI：请授权一次",
         body: "授权后，你交给助手的任务可以在豆包的云端会话里跑，不用在本机排队。打开链接，用飞书登录并确认「豆包云端 AI」就行，豆包以你的身份运行，随时可以在账号页关掉。" +
-          "要让云端也能用 omem 的工具，授权后在账号页的“云端 AI 的级别”点一次探测并确认。" });
+          "云端能用哪些 omem 工具按主人确认过的级别来，你不用自己探测。" });
     } catch (e) { skipped.push({ userId: m.userId, name: m.name, reason: (e as Error).message }); continue; }
     run(app.db, "delete from kv where key = ?", askedKey(m.userId));
     run(app.db, "insert into kv(key, value) values(?, ?)", askedKey(m.userId), new Date(at).toISOString());
