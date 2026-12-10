@@ -3,13 +3,15 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError, newId, now, truncate } from "../core/util.ts";
 import { customizeRole, isBuiltinRole, saveRoleOverride, updateRoleMeta } from "./builtin-roles.ts";
-import { DEFAULT_SPEC_TOOLS, findAgentSpec, findSkill, listSkills, saveAgentSpec, saveSkill, setSkillStatus, skillEditedByOwner, skillHeld, skillWriter } from "./specs.ts";
+import { DEFAULT_SPEC_TOOLS, findAgentSpec, findSkill, listSkills, saveAgentSpec, saveSkill, setSkillStatus, skillEditedByOwner, skillHeld, skillWriter, spaceSkillNames } from "./specs.ts";
+import { deletePersonalSkill, findPersonalSkill } from "./personal-skills.ts";
+import { findSpace, updateSpace } from "../core/spaces.ts";
 import { fileHistory } from "../core/git.ts";
 import { notify } from "../core/notify.ts";
 import { beforeBehavior, noteBehavior, UNDO_DAYS, type ReviewRef } from "./behavior-changes.ts";
 import type { ToolContext } from "./tools.ts";
 import { expandTools } from "./tool-help.ts";
-import { OWNER } from "../core/users.ts";
+import { OWNER, userName } from "../core/users.ts";
 import { contentVersion, fingerprint, mayPropose, recordChoice } from "../items/choices.ts";
 
 /** A profile change as an object of the owner's choices: the profile, the kind and the title. */
@@ -25,10 +27,28 @@ export const proposalTarget = (p: { target: string; kind: string; title: string 
  */
 export const proposalContent = {
   prompt: z.object({ prompt: z.string().trim().min(1).max(12000) }),
-  skill: z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/), description: z.string().trim().min(1), body: z.string().trim().min(1) }),
+  /** `from`: a member's change to a team skill (save_skill by someone who does not manage skills): they hear what became of it. `attach: false`: adopted, it is not mounted on `target`. */
+  skill: z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/), description: z.string().trim().min(1), body: z.string().trim().min(1), attach: z.boolean().optional(), from: z.string().optional() }),
   settings: z.object({ add_tools: z.array(z.string()).default([]), remove_tools: z.array(z.string()).default([]), add_skills: z.array(z.string()).default([]), remove_skills: z.array(z.string()).default([]) }),
+  /**
+   * A person's own skill offered to the team (skill-share.ts, docs/v2/personal-skills.md 第 5 节): the team's
+   * version of it as they confirmed it, whose it is (`from`, and its name among their own skills), and where
+   * it would go (`to`: a space's id, or SHARE_ALL for the whole library). Its `target` is the main assistant:
+   * it is not a change of one profile.
+   */
+  share: z.object({
+    from: z.string().min(1), source: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/), name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
+    description: z.string().trim().min(1), body: z.string().trim().min(1), references: z.record(z.string().regex(/^references\/.+\.md$/), z.string()).default({}),
+    to: z.string().min(1), note: z.string().trim().max(500).default(""),
+  }),
 };
 export type ProposalKind = keyof typeof proposalContent;
+export type SkillShare = z.infer<typeof proposalContent.share>;
+export const SHARE_ALL = "*";
+/** Where a shared skill goes, in words. */
+export const shareWhere = (app: App, to: string) => (to === SHARE_ALL ? "全库" : `空间「${findSpace(app, to)?.name ?? to}」`);
+/** What whoever adopts a shared skill may change first: its name, its text, where it goes. */
+export const shareChange = z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/), description: z.string().trim().min(1), body: z.string().trim().min(1), to: z.string().min(1) }).partial();
 
 export function profileExists(app: App, name: string) {
   return isBuiltinRole(name) || !!findAgentSpec(app, name);
@@ -61,11 +81,17 @@ export function createProposal(app: App, input: { target: string; kind: Proposal
 
 type Row = { id: string; target: string; kind: ProposalKind; body: string; status: string };
 
-export function applyProposal(app: App, id: string, by = "owner") {
+export function applyProposal(app: App, id: string, by = "owner", change?: z.infer<typeof shareChange>) {
   const p = one<Row>(app.db, "select id, target, kind, body, status from profile_proposals where id = ?", id);
   if (!p) throw new HttpError(404, "建议不存在");
   if (p.status !== "pending") throw new HttpError(409, "这条建议已经处理过");
-  applyProposalContent(app, p.target, p.kind, JSON.parse(p.body), p.id);
+  let content = JSON.parse(p.body);
+  if (p.kind === "share" && change && Object.values(change).some((v) => v !== undefined)) {
+    // Adopted with a change of name, text or place: what was adopted is what the proposal keeps.
+    content = proposalContent.share.parse({ ...content, ...Object.fromEntries(Object.entries(change).filter(([, v]) => v !== undefined)) });
+    run(app.db, "update profile_proposals set body = ? where id = ?", JSON.stringify(content), id);
+  }
+  applyProposalContent(app, p.target, p.kind, content, p.id);
   run(app.db, "update profile_proposals set status = 'applied', resolved_at = ?, resolved_by = ? where id = ?", now(), by, id);
   return { ok: true };
 }
@@ -84,7 +110,18 @@ export function applyProposalContent(app: App, target: string, kind: ProposalKin
     const s = proposalContent.skill.parse(content);
     // The commit says it was adopted: the owner agreed to this text, they did not write it (specs.ts skillWriter).
     saveSkill(app, { name: s.name, description: s.description, body: s.body, status: "active", ...(adopted ? { adopted } : {}) }, "user");
-    attachSkills(app, target, [s.name], []);
+    if (s.attach !== false) attachSkills(app, target, [s.name], []);
+    if (s.from && adopted) notify(app, { userId: s.from, title: `你对团队技能「${s.name}」提的改动被采纳了`, body: "新的做法已经生效。", urgency: "later" });
+  } else if (kind === "share") {
+    const s = proposalContent.share.parse(content);
+    const space = s.to === SHARE_ALL ? null : findSpace(app, s.to);
+    if (s.to !== SHARE_ALL && (!space || space.kind === "personal")) throw new HttpError(400, `没有可以放的空间 ${s.to}：换成一个团队空间，或 ${SHARE_ALL}（全库）`);
+    if (findSkill(app, s.name)) throw new HttpError(409, `团队里已经有名为 ${s.name} 的技能：换一个名字再采纳`);
+    saveSkill(app, { name: s.name, description: s.description, body: s.body, files: s.references, status: "active", ...(adopted ? { adopted } : {}) }, "user");
+    if (space && !spaceSkillNames(space.settings).includes(s.name)) updateSpace(app, space.id, { settings: { ...space.settings, skills: [...spaceSkillNames(space.settings), s.name] } });
+    // One copy: the person's own goes once the team has it.
+    if (findPersonalSkill(app, s.from, s.source)) deletePersonalSkill(app, s.from, s.source, "user");
+    if (adopted) notify(app, { userId: s.from, title: `你提给团队的技能「${s.name}」被采纳了`, body: `现在是${shareWhere(app, s.to)}的技能，你自己那份已经收掉；以后想改它的做法，照常和助手说。`, urgency: "later" });
   } else {
     const s = proposalContent.settings.parse(content);
     attachSkills(app, target, s.add_skills, s.remove_skills);
@@ -106,11 +143,20 @@ export function applyProposalContent(app: App, target: string, kind: ProposalKin
   }
 }
 
-export function rejectProposal(app: App, id: string, by = "owner") {
+export function rejectProposal(app: App, id: string, by = "owner", reason?: string) {
   const r = run(app.db, "update profile_proposals set status = 'rejected', resolved_at = ?, resolved_by = ? where id = ? and status = 'pending'", now(), by, id);
   if (!r.changes) throw new HttpError(404, "没有待处理的这条建议");
   const p = one<{ target: string; kind: string; title: string; body: string }>(app.db, "select target, kind, title, body from profile_proposals where id = ?", id)!;
   recordChoice(app, { userId: OWNER, kind: "profile", target: proposalTarget(p), version: contentVersion(p.body), choice: "drop", via: by === "owner" ? "web" : by });
+  if (p.kind === "skill") {
+    const s = proposalContent.skill.safeParse(JSON.parse(p.body));
+    if (s.success && s.data.from) notify(app, { userId: s.data.from, title: `你对团队技能「${s.data.name}」提的改动没有被采纳`, body: reason?.trim() ? `${userName(app, OWNER)}说：${reason.trim()}` : "技能保持原样。", urgency: "later" });
+  }
+  if (p.kind === "share") {
+    // The person who offered it hears what became of it; their own skill stays theirs.
+    const s = proposalContent.share.safeParse(JSON.parse(p.body));
+    if (s.success) notify(app, { userId: s.data.from, title: `你提给团队的技能「${s.data.name}」没有被采纳`, body: [reason?.trim() && `${userName(app, OWNER)}说：${reason.trim()}`, "它还是你自己的技能，照常能用；内容改过之后可以再提。"].filter(Boolean).join("\n"), urgency: "later" });
+  }
   return { ok: true };
 }
 

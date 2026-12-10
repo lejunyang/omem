@@ -30,6 +30,7 @@ import { spawnSync } from "node:child_process";
 import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { symbolRelations } from "../sources/callgraph.ts";
 import { agentSpecSchema, splitFrontmatter, deleteSkillFile, listSkillFiles, readSkillFile, saveSkillFile, DEFAULT_SPEC_TOOLS, deleteAgentSpec, deleteSkill, listAgentSpecs, listSkills, readAgentSpec, readRaw, readSkill, saveAgentSpec, setSkillStatus, saveRaw, saveSkill } from "../agents/specs.ts";
+import { deletePersonalSkill, listPersonalSkills, mayOwnSkills, PERSONAL_SKILL_LIMITS, readPersonalSkill, readPersonalSkillFile, savePersonalSkill, setPersonalSkillStatus, takeBackSkill } from "../agents/personal-skills.ts";
 import { listMcpServers, saveMcpServer, deleteMcpServer } from "../agents/mcp-servers.ts";
 import { testMcpServer } from "../agents/mcp-test.ts";
 import { customizeRole, followRoleSource, isBuiltinRole, listRoleStates, mergeRole, resetRole, roleTools, saveRoleOverride, setRoleFullAccess, setRoleMcp, setRoleTools } from "../agents/builtin-roles.ts";
@@ -1629,8 +1630,13 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const p = req.params as { id: string; action: string };
     return (await import("../agents/evolution.ts")).actOnEvolution(app, p.id, z.enum(["undo", "adopt", "reject"]).parse(p.action));
   });
-  server.post("/api/profile-proposals/:id/apply", async (req) => applyProposal(app, (req.params as { id: string }).id));
-  server.post("/api/profile-proposals/:id/reject", async (req) => rejectProposal(app, (req.params as { id: string }).id));
+  // A person's skill offered to the team may be adopted with another name, text or place, and declined with a word for them.
+  server.post("/api/profile-proposals/:id/apply", async (req) => applyProposal(app, (req.params as { id: string }).id, "owner", (await import("../agents/proposals.ts")).shareChange.parse(req.body ?? {})));
+  server.post("/api/profile-proposals/:id/reject", async (req) => rejectProposal(app, (req.params as { id: string }).id, "owner", z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {}).reason));
+  server.post("/api/my/skills/:name/share", async (req) => {
+    const b = q(z.object({ to: z.string().min(1), name: z.string().optional(), description: z.string().optional(), body: z.string().optional(), note: z.string().max(500).optional() }), req.body);
+    return (await import("../agents/skill-share.ts")).proposeShare(app, who(req), { source: (req.params as { name: string }).name, ...b }, null);
+  });
   server.put("/api/agents/:name", async (req) => {
     const name = (req.params as { name: string }).name;
     const body = q(z.record(z.string(), z.unknown()), req.body);
@@ -1675,8 +1681,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     // `mark`: the assistant made or changed it and its text is still that (agents/behavior-changes.ts skillMarks). The owner's to see, as 进化 is.
     const marks = who(req) === OWNER ? (await import("../agents/behavior-changes.ts")).skillMarks(app) : null;
     // `builtin`: a skill omem ships; `files` are the ones that differ from this omem's version and stay as they are.
-    const { builtinSkillState } = await import("../agents/specs.ts"), root = (await import("../setup.ts")).packageRoot();
-    return listSkills(app, { includeDrafts: true }).map(({ body: _b, files: _f, ...s }) => {
+    const { builtinSkillState, skillsOutsideScope } = await import("../agents/specs.ts"), root = (await import("../setup.ts")).packageRoot();
+    // A skill mounted on spaces is listed for those who read one of them (and for whoever manages skills).
+    const outside = manage ? undefined : skillsOutsideScope(app, undefined, accessibleSpaces(app, who(req)));
+    return listSkills(app, { includeDrafts: true, exclude: outside }).map(({ body: _b, files: _f, ...s }) => {
       const builtin = builtinSkillState(app, root, s.name);
       return { ...s, canEdit: manage, canDelete: manage, group: groups.skills[s.name]?.group ?? null, purpose: groups.skills[s.name]?.purpose ?? "", enabled: skillEnabled(groups, s.name), replay: skillDisplayTally(app, s.name), ...(marks?.has(s.name) ? { mark: marks.get(s.name) } : {}), ...(builtin ? { builtin } : {}) };
     });
@@ -1752,6 +1760,56 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     deleteSkill(app, (req.params as { name: string }).name, "user");
     return { ok: true };
   });
+
+  const personalSkillSummaries = (userId: string) => listPersonalSkills(app, userId, { includeDrafts: true })
+    .map(({ name, description, status, files, shadowed }) => ({ name, description, status, files, shadowed }));
+  const personalSkillEditor = (req: FastifyRequest) => {
+    const userId = who(req);
+    if (!mayOwnSkills(app, userId)) throw new HttpError(403, "没有编辑个人技能的权限，请联系本人开通");
+    return userId;
+  };
+  const personalSkillStatus = z.enum(["active", "draft"]);
+  server.get("/api/my/skills", async req => {
+    const userId = who(req);
+    return { skills: personalSkillSummaries(userId), limits: PERSONAL_SKILL_LIMITS, allowed: mayOwnSkills(app, userId) };
+  });
+  server.get<{ Params: { name: string } }>("/api/my/skills/:name", async req => readPersonalSkill(app, who(req), req.params.name));
+  server.put<{ Params: { name: string } }>("/api/my/skills/:name", async req => {
+    const userId = personalSkillEditor(req);
+    const b = q(z.object({ description: z.string(), body: z.string(), status: personalSkillStatus.optional(), files: z.record(z.string(), z.string()).optional() }), req.body);
+    return savePersonalSkill(app, userId, { name: req.params.name, ...b }, "user");
+  });
+  server.put<{ Params: { name: string } }>("/api/my/skills/:name/status", async req => {
+    const userId = personalSkillEditor(req);
+    const { status } = q(z.object({ status: personalSkillStatus }), req.body);
+    return setPersonalSkillStatus(app, userId, req.params.name, status, "user");
+  });
+  server.delete<{ Params: { name: string } }>("/api/my/skills/:name", async req => {
+    const userId = personalSkillEditor(req);
+    // One their assistant wrote and they threw away: it is not written again by itself for a while (tools.ts save_skill scope=personal).
+    const own = readPersonalSkill(app, userId, req.params.name);
+    const byAgent = (await import("../agents/personal-skills.ts")).personalSkillByAgent(app, userId, req.params.name);
+    deletePersonalSkill(app, userId, req.params.name, "user");
+    if (byAgent) {
+      const { contentVersion, recordChoice } = await import("../items/choices.ts");
+      recordChoice(app, { userId, kind: "skill", target: `personal:${req.params.name}`, version: contentVersion(own.body.trim()), choice: "drop", via: "web" });
+    }
+    return { ok: true };
+  });
+  server.get<{ Params: { name: string } }>("/api/my/skills/:name/file", async req => {
+    const { path } = q(z.object({ path: z.string() }), req.query);
+    return { raw: readPersonalSkillFile(app, who(req), req.params.name, path) };
+  });
+  // 数据页: who has skills of their own and how much they are used, what is worth offering to the team now, and what was offered.
+  server.get("/api/skills/personal-stats", async () => {
+    const m = await import("../agents/skill-promote.ts");
+    const shares = all<{ status: string; n: number }>(app.db, "select status, count(*) n from profile_proposals where kind = 'share' group by status");
+    return { people: m.personalSkillStats(app).filter((p) => p.skills > 0), hints: await m.promoteHints(app), shares: Object.fromEntries(shares.map((s) => [s.status, s.n])) };
+  });
+  server.post<{ Params: { name: string } }>("/api/skills/:name/take-back", async req => takeBackSkill(app, req.params.name));
+  server.get<{ Params: { id: string } }>("/api/members/:id/skills", async req => ({ skills: personalSkillSummaries(req.params.id) }));
+  server.get<{ Params: { id: string; name: string } }>("/api/members/:id/skills/:name", async req => readPersonalSkill(app, req.params.id, req.params.name));
+
   server.get("/api/conversations/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     const c = one<{ user_id: string }>(app.db, "select * from conversations where id = ?", id);

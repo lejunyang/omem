@@ -584,6 +584,18 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/evals/runs/:id/compare": "owner", "POST /api/evals/retrieval": "owner",
   "PUT /api/agent-skills/settings": "owner", "POST /api/agent-skills/sweep": "owner", "POST /api/agent-skills/restore": "owner", "POST /api/agent-skills/organize": "owner",
 
+  // Personal skills are separate from the shared skill catalog and its management permission.
+  "GET /api/my/skills": "self",
+  "GET /api/my/skills/:name": "self",
+  "PUT /api/my/skills/:name": "self",
+  "PUT /api/my/skills/:name/status": "self",
+  "DELETE /api/my/skills/:name": "self",
+  "GET /api/my/skills/:name/file": "self",
+  "POST /api/skills/:name/take-back": "owner",
+  "GET /api/skills/personal-stats": "owner",
+  "GET /api/members/:id/skills": "owner",
+  "GET /api/members/:id/skills/:name": "owner",
+
   // agents, skills, rules and schedules: shared by everyone, managed by a few
   ...Object.fromEntries(
     [
@@ -633,6 +645,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/agent-registry": cap("settings.ai.view"),
   "GET /api/agents/load": cap("settings.ai.view"),
   // Values are kept per person (plugins/settings.ts): anyone saves their own, as a tool can with ctx.saveSettings.
+  // Offering one's own skill to the team (agents/skill-share.ts): the handler keeps each person to their own.
+  "POST /api/my/skills/:name/share": "self",
   "PUT /api/plugins/:id/settings": "self",
   "PUT /api/plugins/:id/telemetry": "owner",
   "POST /api/plugins/telemetry/reload": "owner",
