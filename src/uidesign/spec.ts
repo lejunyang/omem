@@ -116,6 +116,8 @@ const rulesFileSchema = z.strictObject({
   rules: z.array(ruleSchema).optional(),
   exceptions: z.array(exceptionSchema).optional(),
   tolerance: toleranceSchema.optional(),
+  /** Class-name prefixes the component library owns (`acme-`): see Spec.libraryClasses. */
+  libraryClasses: z.array(z.string().trim().min(2).max(60).regex(/^[A-Za-z_][\w-]*$/,"写类名的前缀（字母、数字、连字符和下划线），如 acme-")).max(40).optional(),
 });
 export type RulesFile = z.infer<typeof rulesFileSchema>;
 
@@ -324,7 +326,7 @@ function mergeTokens(base: Tokens, own: TokensFile): Tokens {
  *   size and weight, modes) as a whole when the spec gives it;
  * - components by `name`: the spec's fields over the base entry's, `overrides` appended;
  * - patterns by `id`, rules by `id` (fields over the base rule's), each replacing the base one;
- * - exceptions appended; tolerance key by key; the README after the base's.
+ * - exceptions appended; tolerance key by key; `libraryClasses` joined; the README after the base's.
  */
 export function mergeSpec(base: Spec | null, own: RawSpec): Spec {
   const tokens = mergeTokens(base?.tokens ?? EMPTY_TOKENS, own.tokens);
@@ -350,8 +352,9 @@ export function mergeSpec(base: Spec | null, own: RawSpec): Spec {
   }
   const exceptions: RuleException[] = [...(base?.exceptions ?? []), ...((own.rules.exceptions ?? []) as RuleException[])];
   const tolerance: Tolerance = { ...DEFAULT_TOLERANCE, ...base?.tolerance, ...own.rules.tolerance };
+  const libraryClasses = [...new Set([...(base?.libraryClasses ?? []), ...(own.rules.libraryClasses ?? [])])];
   const readme = base?.readme && own.readme ? `${base.readme}\n\n## 规范 ${own.name} 在 ${base.name} 之上\n\n${own.readme}` : own.readme || base?.readme || "";
-  return { name: own.name, ...(own.rules.extends ? { extends: own.rules.extends } : {}), tokens, components, patterns, rules, exceptions, tolerance, readme };
+  return { name: own.name, ...(own.rules.extends ? { extends: own.rules.extends } : {}), tokens, components, patterns, rules, exceptions, tolerance, ...(libraryClasses.length ? { libraryClasses } : {}), readme };
 }
 
 type Cached = { spec: Spec; raw: RawSpec; stamps: Stamps };
