@@ -2,8 +2,18 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-10
+updated: 2026-12-11
 ---
+
+## 2026-12-11：一个空间按目录和页面用几份设计规范
+
+一个仓库里常常 PC 端和移动端 H5 都有，两端的组件库、字号档、类名前缀不一样。以前一个空间只能用一份规范，二选一或者并成一份（移动端的字号在 PC 代码里也算合规）。现在空间设置在 `uidesign.spec` 旁边加 `uidesign.specs`，按目录和页面另配几份。
+
+- **设置**（`src/uidesign/spec-scope.ts`，保存时在 `src/core/spaces.ts` 校验）：每行 `spec`、`label`、`paths`（仓库里的 glob 或目录名）、`pages`（路径 glob，或“主机/路径” glob）、`maxWidth`；靠前的先中，都不中用 `uidesign.spec`。仓库空间没有自己的 `spec` 和 `specs` 时整个沿用业务空间的，有其中一项就不混合。指到还没建的规范照样能存。
+- **取规范**（`src/uidesign/spec.ts`）：`specNameFor` / `loadSpec` 加可选位置 `{file, page, width}`，不给时和原来一样；新增 `spaceSpecs`、`pickSpaceSpec`、`hasSpaceSpec`、`loadSpecNamed`；`specSpaces`、`visibleSpecs` 算上按范围用的。
+- **各处**：源码检查（`uidesign_lint`、交任务时、`omem uidesign lint --space`）每个文件按路径用各自的规范、分段写结果，没对应规范的文件不查并写明，检查记录的 `spec` 逗号连接用到的几份；`uidesign_probe`、`uidesign_check` 按页面地址和视口宽度选，加 `spec` 参数；原型（`protos.ts` 的 `protoSpecChoice`）先按场景页面，再按原型可以改的目录；走查请求可带 `spec`、`width`，返回 `spec` 和 `specs`；`uidesign_spec` 加 `spec`、`for`；提议和“记成例外”落到对应的那份；`change.uiSpec` 有任意一份就算。
+- **网页**：空间设置“界面设计”里加“按目录或页面用别的规范”；设计 → 规范的列表和详情写出“示例商城 · 移动端 H5：wap/**、/m/**”。演示数据加了 `shop-h5`。
+- **测试**：`test/uidesign-spec-scopes.test.ts`，示例规范 `test/fixtures/uidesign/example-spec-mobile`。
 
 ## 2026-12-10：浏览器资料可以借给别人的一次运行
 
