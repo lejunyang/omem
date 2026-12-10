@@ -13,6 +13,11 @@ export type Tokens = {
   radius: number[];
   font: { size: number[]; weight: number[]; lineHeight?: Record<string, number> };
   shadow?: Record<string, string>;
+  /**
+   * Figma variable keys of tokens, for drawing in Figma with variables bound (the Figma plugin): a color
+   * by `color.<name>`, a step by `space.<n>`, `radius.<n>`, `fontSize.<n>`.
+   */
+  figmaVars?: Record<string, string>;
   /** Where the tokens came from, for the next import. */
   source?: { figma?: { file: string; collections?: string[] }; syncedAt?: string };
 };

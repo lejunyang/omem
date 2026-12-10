@@ -76,6 +76,17 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/uidesign/walk": "self",
   // Numbers of the design work for the data page: counted only in the spaces the person may read (uidesign/stats.ts).
   "GET /api/uidesign/stats": "self",
+  // omem's Figma plugin (uidesign/figma-plugin/): each person pairs and revokes their own plugins; the
+  // plugin's channel takes only its own token (checked in the handler) and never a login session.
+  "GET /api/uidesign/figma-plugin/pairings": "self",
+  "POST /api/uidesign/figma-plugin/codes": "self",
+  "DELETE /api/uidesign/figma-plugin/pairings/:id": "self",
+  "OPTIONS /api/uidesign/figma-plugin/*": "public",
+  "POST /api/uidesign/figma-plugin/pair": "public",
+  "POST /api/uidesign/figma-plugin/hello": "public",
+  "GET /api/uidesign/figma-plugin/poll": "public",
+  "POST /api/uidesign/figma-plugin/presence": "public",
+  "POST /api/uidesign/figma-plugin/result": "public",
   "GET /api/tools/turn/:key": "public",
   "GET /api/tools/turn/:key/:name": "public",
   "POST /api/cloud-tools/challenge/:nonce": "public",
