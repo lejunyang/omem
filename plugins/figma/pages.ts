@@ -26,7 +26,9 @@ export type FigmaComment = { id: string; message: string; created_at: string; re
 type FileMeta = { name: string; lastModified: string; version?: string; document: FigmaNode };
 
 /** A page's response above this many bytes is not read; the page's source says so instead. */
-export const PAGE_BYTES = 64 * 1024 * 1024;
+export const PAGE_BYTES = 32 * 1024 * 1024;
+/** Components in frames without text (icons) are named in one closing line, up to this many. */
+const BARE_COMPONENTS = 300;
 /** One frame's text in a page's source. */
 export const FRAME_CHARS = 20_000;
 /** A whole file read at once (`connect_read` of a file); a watched file is kept by page instead. */
@@ -362,6 +364,7 @@ export function renderPage(key: string, page: FigmaNode, opts: { level: number; 
   const h = "#".repeat(opts.level);
   const sections: string[] = [];
   const loose: Piece[] = [];
+  const bare: string[] = [];
   for (const n of page.children ?? []) {
     if (n.visible === false) continue;
     if (!FRAMES.has(n.type)) {
@@ -372,7 +375,11 @@ export function renderPage(key: string, page: FigmaNode, opts: { level: number; 
     const components: string[] = [];
     const ids: string[] = [];
     collect(n, pieces, components, ids, false);
-    if (!pieces.length && !components.length) continue;
+    if (!pieces.length) {
+      // A frame without text (an icon, a drawing) gets no section of its own: an icon page has thousands.
+      bare.push(...components);
+      continue;
+    }
     let title = n.name.trim();
     let body = pieces;
     if (!title || DEFAULT_NAME.test(title)) {
@@ -387,6 +394,10 @@ export function renderPage(key: string, page: FigmaNode, opts: { level: number; 
     sections.push(`${h} ${title}\n\n[在 Figma 打开](${nodeLink(key, n.id)})${text ? `\n\n${text}` : ""}`);
   }
   if (loose.length) sections.push(`${h} （画框以外的文字）\n\n${capped(writeRows(loose, opts.level + 1).join("\n"), cap)}`);
+  if (bare.length) {
+    const names = [...new Set(bare)];
+    sections.push(`${h} （没有文字的组件）\n\n- 组件：${names.slice(0, BARE_COMPONENTS).join("、")}${names.length > BARE_COMPONENTS ? ` 等 ${names.length} 个` : ""}`);
+  }
   return { text: sections.join("\n\n"), where, nodes };
 }
 

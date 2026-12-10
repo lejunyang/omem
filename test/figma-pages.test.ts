@@ -107,11 +107,11 @@ describe("Figma pages", async () => {
     const r = renderPage("K1", page("1:0", "列表", [unnamed, buttons, bare]), { level: 2 });
     expect(r.text).toContain("## 退款列表\n\n[在 Figma 打开](https://www.figma.com/design/K1?node-id=4-0)\n\n- 筛选\n- 申请中");
     expect(r.text).not.toContain("Frame 12");
-    expect(r.text).toContain("## 按钮");
-    expect(r.text).toContain("- 组件：按钮");
     expect(r.text).not.toContain("size=large");
-    expect(r.text).toContain("## 画框 7:0");
-    expect(r.text).toContain("- 组件：图标/关闭");
+    // Frames without text get no section of their own; their components are named once at the end.
+    expect(r.text).not.toContain("## 按钮");
+    expect(r.text).not.toContain("## 画框 7:0");
+    expect(r.text).toContain("## （没有文字的组件）\n\n- 组件：按钮、图标/关闭");
     // One frame's text is capped.
     const long = renderPage("K1", page("1:0", "长", [frame("9:0", "说明", Array.from({ length: 50 }, (_, i) => t(`9:${i + 1}`, `第 ${i} 条说明文字`, 0, i * 30)))]), { level: 2, frameChars: 200 });
     expect(long.text).toContain("（这个画框的文字超过 200 字符，后面的没列）");
