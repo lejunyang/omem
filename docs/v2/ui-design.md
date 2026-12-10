@@ -123,7 +123,7 @@ exceptions:
   - { rule: spacing-scale, page: "/refund/*", selector: ".timeline", reason: 时间轴刻度, by: u_lin, at: 2026-12-10 }
 ```
 
-- **四层**：token、组件和自有块、页面模式、项目覆盖。项目覆盖就是另一份 `extends` 上一级的规范。空间用哪份由空间设置 `uidesign.spec` 指定，仓库空间不设时跟所属空间。
+- **四层**：token、组件和自有块、页面模式、项目覆盖。项目覆盖就是另一份 `extends` 上一级的规范。空间用哪份由空间设置 `uidesign.spec` 指定，仓库空间不设时跟所属空间；一个仓库两端都有时用 `uidesign.specs` 按目录和页面另配几份（4.2）。
 - **交互**：页面模式里的“状态”一栏列出空、加载、出错、超长、无权限、不同身份等。原型要逐个状态能切到，检查逐个状态查。
 - **从哪来**：token 从 Figma 变量和样式导入（`figma_tokens`），和组件库主题对一遍；组件对照由 Agent 读 Figma 组件库和仓库的代码索引起草，人确认；页面模式和自有块的样板用扩展在线上页面采快照。
 - **怎么改**：Agent 只能提议（`uidesign_spec_propose`），有 `uidesign.spec.edit` 的人在规范页接受或改。检查里被忽略的问题可以一键记成例外或“允许的覆盖”，带范围、理由和人。反复出现的自绘块，检查器提议登记成自有块。
@@ -139,7 +139,7 @@ exceptions:
 | 校验 | zod，未知字段也报；`SpecError` 带文件和字段，YAML 写法错给行列；另查组件重名、规则 id 重复、主题不在 `modes` 里、页面模式 frontmatter 的 `id` 和文件名不一致 |
 | 页面模式 | `patterns/<id>.md`，开头必须有 frontmatter（至少 `title`）；`patterns/samples/<名>.json` 是样板，只校验是 JSON |
 | 继承 | token：颜色、阴影、行高按名字逐个覆盖，`space`、`radius`、字号、字重、`modes` 给了就整组替换；组件按 `name`，子规范的字段盖在上一级的条目上、`overrides` 追加（所以只写 `name` 和 `overrides` 就是给继承来的组件加覆盖）；页面模式按 `id` 整篇替换；规则按 `id`，字段盖在上一级的规则上；例外追加；容差逐键，没写的用默认值；README 上一级的在前，本规范的接在“规范 X 在 Y 之上”下面 |
-| 空间用哪份 | 空间设置 `settings.uidesign.spec`；没有时仓库空间看所属业务空间，分支和交办索引看它的仓库 |
+| 空间用哪份 | 空间设置 `settings.uidesign.spec`；没有时仓库空间看所属业务空间，分支和交办索引看它的仓库。按目录和页面另配的见 4.2 |
 | `loadSpec` | 没指定、或指定的规范不在知识库里，返回 null；规范读不了时抛 `SpecError`（检查器应把它报给人，而不是当作没有规范）。按每个文件和目录的 stat 缓存，两秒内改过的不缓存；omem 写完清缓存 |
 | 写文件 | 先把这份规范和所有继承它的规范按新内容读一遍，都能读才落盘并提交知识库（只提交 `_uidesign/<名>`）。写一整份 tokens 有单独的入口，给 `figma_tokens` 的结果用 |
 | 提议 | 表 `uidesign_spec_proposals`，一条提议一项改动：`component`、`custom-block`、`override`、`exception`、`pattern`、`rule`、`token`（`path` 是 `color.<名>`、`shadow.<名>`、`font.lineHeight.<名>` 或整组的 `space` 等），带 `reason` 和 `evidence`。提议时就校验；默认改空间直接用的那份，`spec` 可指继承链上的上一级。接受时那一项在提议后被改过返回 409。YAML 文件按文档改，原有注释保留 |
@@ -155,6 +155,50 @@ exceptions:
 | `PUT /api/uidesign/specs/:name/tokens` | `{tokens}` 写一整份 `tokens.json` | `uidesign.spec.edit` |
 | `GET /api/uidesign/specs/:name/proposals?status=` | 提议列表（默认 pending，只列能读的空间来的） | 登录，按空间可见 |
 | `POST /api/uidesign/specs/:name/proposals/:pid/accept`、`/reject` | `{note?}` 接受（落盘、提交）或拒绝 | `uidesign.spec.edit` |
+
+### 4.2 一个空间按目录和页面用几份规范（已实现，F2，2026-12-11）
+
+真实的仓库常常两端都有：`apps/**` 是 PC 端（一套 PC 组件库、字号 12/14/16/18），`wap/**` 是移动端 H5（另一套移动组件库、字号 10–20 共八档）。只能配一份时，要么二选一，要么并成一份（移动端的字号在 PC 代码里也算合规）。平台不同就是不同的规范，公共部分靠 `extends` 共享；一份规范里不分平台。
+
+空间设置在 `uidesign.spec` 旁边加 `uidesign.specs`：
+
+```yaml
+uidesign:
+  spec: example-shop-pc          # 默认的那份
+  specs:
+    - spec: example-shop-mobile
+      label: 移动端 H5            # 给人看的名字，可不写
+      paths: ["wap/**", "libs/h5_lib"]        # 仓库里的相对路径，glob 或目录名
+      pages: ["/m/**", "*.m.example.com/**"]  # 路径 glob，或 主机/路径 glob；可不写
+      maxWidth: 500              # 视口宽度不超过它的页面算这一份；可不写
+```
+
+| 项 | 实际做法 |
+| --- | --- |
+| 匹配顺序 | 数组里靠前的先中；都不中用 `uidesign.spec`；它也没有时这个位置“没有规范” |
+| 一行怎么算中 | 文件只看 `paths`（`posix.matchesGlob`，写目录名或 `dir/**` 时目录本身和下面的文件都算）；页面先看 `pages`，不中再看 `maxWidth`（视口宽度 ≤ 它）。`/` 开头的页面写法和地址的路径比，不带 `/` 的（`*.m.example.com/**`）和“主机/路径”比，只给路径的页面只认前一种；omem 预览（`/pv/<预览>/…`）按里面的页面路径算 |
+| 继承 | 第一个有 `spec` 或 `specs` 的空间说了算（交办索引 → 仓库 → 业务空间）；有其中一项就整个用自己的，不和上一级混合 |
+| 校验 | 保存空间设置时（`src/core/spaces.ts`，同 `fixPaths` 的做法）：规范名的格式、glob 非空且是相对路径不含 `..`、`maxWidth` 正整数、一行至少写目录、页面、宽度中的一项、最多 20 行；指到规范库里还没有的规范不拦 |
+| 入口 | `src/uidesign/spec-scope.ts`（格式和匹配，不读库）；`spec.ts` 的 `specNameFor` / `loadSpec(app, space, where?)`，`where = { file?, page?, width? }`，不给时和原来一样是默认那份；`spaceSpecs`（这个空间能用的全部，范围的在前、默认的最后）、`pickSpaceSpec`（指定的名字必须在里面，否则 400 并列出可选的）、`hasSpaceSpec`；`specSpaces`、`visibleSpecs` 把按范围用的也算上 |
+
+各处怎么取：
+
+| 场景 | 做法 |
+| --- | --- |
+| 源码检查（`uidesign_lint`、交任务时的检查、`omem uidesign lint --space`） | 空间有按范围的规范时，每个文件按它在仓库里的路径取，分组各查各的，文字按规范分段；哪份都不中的文件不查，末尾写“另有 N 个文件没有对应的设计规范”。检查记录的 `spec` 列存用到的几份，逗号连接（交任务时的检查跨几个仓库时本来就是这样存的，不加列）。空间只有默认那份时走原来的路径，文字不变 |
+| `omem uidesign lint --spec <名>` | 不变，整批用这一份 |
+| 页面快照和页面检查（`uidesign_probe`、`uidesign_check`） | 按快照的页面地址和视口宽度取（`uidesign_probe` 走本人浏览器时只按地址，采之前不知道宽度）；工具加 `spec` 参数盖过自动选择；`uidesign_check` 在空间有几份时第一行写“用的是默认的 / 按页面地址和视口宽度选的（移动端 H5）/ 指定的规范 X” |
+| 对照检查 | 用同一次 `uidesign_check` 选出的那份 |
+| 原型（版本的场景检查、场景快照认组件、转正后的对照、预览页调样式面板的 token） | `protos.ts` 的 `protoSpecChoice`：先按场景的页面和视口；没中按原型约定的 `paths`（独立页面是 `protos/<id>/`）里第一个被某行 `paths` 盖住的；再没有用默认 |
+| 扩展走查（`POST /api/uidesign/walk`） | 按页面地址（原型预览按里面的路径）和视口取：第一步用请求里的 `width`，第二步用快照自带的视口；请求可带 `spec` 指定。返回里 `spec` 是用的那份，`specs` 是这个空间的可选清单 |
+| `uidesign_spec` | 几份时不带参数的 summary 先列出它们和范围，再给默认那份；`spec`（名字）或 `for`（文件路径或页面地址）选一份 |
+| `uidesign_spec_propose` | `spec` 可以是这个空间能用的任意一份或它们继承链上的；不给时例外按它的 `file` / `page` 取，其余用默认那份；只有按范围的规范、又定不下来时报错让指定 |
+| 检查页的“记成例外”、只改样式的交办 | 落到那条问题所属检查用的规范上（检查只用了一份时用它；用了几份时按问题的文件取） |
+| `code.ts` 的 `change.uiSpec` | 有任意一份就算有 |
+
+接口：`GET /api/uidesign/specs` 每份规范的 `spaces` 里每项带 `default`（是不是默认那份），按范围用的还带 `label`、`paths`、`pages`、`maxWidth`；同一空间既默认又按范围用同一份时列两项。空间设置的读写沿用现有接口。
+
+网页：空间设置的“界面设计”一块在“设计规范”下加“按目录或页面用别的规范”，一行一份（规范、名字、目录、页面地址、视口宽度上限），没选规范的行只留在页面上不保存；设计 → 规范的列表写“用在 示例商城 · 移动端 H5：wap/**、/m/**、视口 ≤500px”，当前空间按范围用的标“当前空间按范围用”。
 
 ## 5. 设计助理
 

@@ -19,6 +19,7 @@ import { all, one, run, tx } from "../core/db.ts";
 import { HttpError, newId, now, truncate } from "../core/util.ts";
 import { readProbe } from "./probe-store.ts";
 import { proposeSpecChange } from "./spec-proposals.ts";
+import { spaceSpecs, specChain } from "./spec.ts";
 import type { Finding, FindingLevel, ProbeNode, RuleId } from "./types.ts";
 
 export type CheckKind = "source" | "page" | "compare";
@@ -268,7 +269,12 @@ export function updateFindings(app: App, by: { userId: string; runId: string | n
       try {
         const c = getCheck(app, r.check_id);
         const value = exceptionOf(app, toFinding(r), c, note, by.userId);
-        proposal = proposeSpecChange(app, { space: r.space_id, change: { kind: "exception", reason: note, evidence: [`uidesign-check:${c.id}`], value } }, by).id;
+        // The spec the check used, when it used one (a page check, a source check of one spec); a source
+        // check over several (comma-joined) leaves it to the finding's file (spec-proposals.ts).
+        // A spec the space no longer uses is left out too: then the default one, as before.
+        const single = c.spec && !c.spec.includes(",") ? c.spec : undefined;
+        const used = single && spaceSpecs(app, r.space_id).some((s) => specChain(app, s.name).includes(single)) ? single : undefined;
+        proposal = proposeSpecChange(app, { space: r.space_id, ...(used ? { spec: used } : {}), change: { kind: "exception", reason: note, evidence: [`uidesign-check:${c.id}`], value } }, by).id;
       } catch (e) {
         out.push({ id: u.id, status: r.status, error: `没能提议例外：${(e as Error).message}` });
         continue;

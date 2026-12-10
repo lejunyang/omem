@@ -54,7 +54,7 @@ export const REVIEW_FIELD_HELP: Record<keyof typeof REVIEW_FIELDS, string> = {
   "change.repos": "有改动的仓库数。",
   "change.paths": "改动文件在仓库里的路径；“包含 auth”表示任一路径带 auth。",
   "change.checksPassed": "配置了检查命令的仓库是否全部通过；没有检查命令算通过。",
-  "change.uiSpec": "有改动的仓库里，至少一个所在的空间指定了界面设计规范（空间设置 uidesign.spec，仓库没设时看所属空间）。",
+  "change.uiSpec": "有改动的仓库里，至少一个所在的空间指定了界面设计规范（空间设置 uidesign.spec 或按目录、页面的 uidesign.specs，仓库没设时看所属空间）。",
   "task.text": "交办时的任务原文，可按关键词判断。",
 };
 const NUMERIC = new Set(["change.lines", "change.codeLines", "change.files", "change.repos"]);

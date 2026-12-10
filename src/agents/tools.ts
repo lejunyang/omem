@@ -12,7 +12,7 @@ import { proposalArgs, startPolicyDraft, submitPolicyDraft } from "./ai-policy-p
 import { listMockSets, getMockSet, getMockSpace } from "../mocks/store.ts";
 import { proposalInput, proposeMockChange } from "../mocks/proposals.ts";
 import { specProposalInput, proposeSpecChange } from "../uidesign/spec-proposals.ts";
-import { readSpec, specExists, specNameFor } from "../uidesign/spec.ts";
+import { pickSpaceSpec, readSpec, scopeText, spaceSpecs, specExists, specNameFor } from "../uidesign/spec.ts";
 import { specText } from "../uidesign/spec-text.ts";
 import { actTool, fetchTool, readTool, replayTool, tabsTool, waitTool, type BrowserOrigin } from "../remote/browser-tools.ts";
 import { tabsOverviewTool, tabsProposeTool } from "../remote/browser-tabs-tools.ts";
@@ -2015,18 +2015,36 @@ def({
 // Design specs (docs/v2/ui-design.md §4, uidesign/spec.ts): read the space's spec, propose a change to it.
 def({
   name: "uidesign_spec",
-  description: "读这个空间的界面设计规范（已合并继承）。part：summary（默认：token 档位、组件和自有块的名字、页面模式和它们的状态、开着的规则）、tokens、components（name 按名字筛）、pattern:<id>、rules（规则、例外、容差）、readme（范围、主题、软规则）。仓库空间没设时用所属业务空间的规范。",
+  description: "读这个空间的界面设计规范（已合并继承）。part：summary（默认：token 档位、组件和自有块的名字、页面模式和它们的状态、开着的规则）、tokens、components（name 按名字筛）、pattern:<id>、rules（规则、例外、容差）、readme（范围、主题、软规则）。仓库空间没设时用所属业务空间的规范。空间按目录或页面用几份规范（比如 PC 端和移动端各一份）时，summary 先列出这几份和各自管的范围，再给默认那份；用 spec（规范名）或 for（一个文件路径或页面地址）读其中一份。",
   schema: z.strictObject({
     part: z.string().max(100).optional().describe("summary | tokens | components | pattern:<id> | rules | readme"),
     space: z.string().max(100).optional().describe("默认当前空间"),
     name: z.string().max(100).optional().describe("part=components 时按组件名或 Figma 名筛"),
+    spec: z.string().max(64).optional().describe("读这个空间能用的哪一份（规范名），默认按 for 选，再没有就是默认那份"),
+    for: z.string().max(2000).optional().describe("按这个位置选规范：仓库里的文件路径（如 wap/src/pages/refund.vue），或页面地址（https://… 或 /m/…）"),
   }),
   handler: (ctx, a) => {
     const id = space(ctx, a.space);
-    const which = specNameFor(ctx.app, id);
-    if (!which) return `这个空间还没有设计规范（空间 ${id} 的设置 uidesign.spec 没有指定，所属的业务空间也没有）。`;
-    if (!specExists(ctx.app, which.name)) return `空间 ${which.from} 的设置指定了设计规范 ${which.name}，但知识库里还没有这份规范（library/_uidesign/${which.name}/）。`;
-    return specText(readSpec(ctx.app, which.name), a.part ?? "summary", { from: which.from, name: a.name });
+    const all = spaceSpecs(ctx.app, id);
+    if (!all.length) return `这个空间还没有设计规范（空间 ${id} 的设置 uidesign.spec 和 uidesign.specs 都没有指定，所属的业务空间也没有）。`;
+    const at = a.for?.trim();
+    const which = a.spec?.trim()
+      ? pickSpaceSpec(ctx.app, id, a.spec)
+      : at
+        ? (() => {
+          const c = specNameFor(ctx.app, id, /^https?:\/\//i.test(at) || at.startsWith("/") ? { page: at } : { file: at });
+          return c ? all.find((s) => s.name === c.name && (c.scope ? !s.default : s.default)) ?? null : null;
+        })()
+        : all.find((s) => s.default) ?? null;
+    const listed = all.length > 1 || !all[0].default
+      ? `这个空间能用 ${all.length} 份设计规范（靠前的先中，都不中用默认那份）：\n${all.map((s) => `- ${s.name}：${scopeText(s)}`).join("\n")}\n用 spec 或 for 读其中一份。`
+      : "";
+    if (!which) return [listed, at ? `${at} 没有对应的设计规范。` : "这个空间没有默认的那份规范。"].filter(Boolean).join("\n\n");
+    if (!specExists(ctx.app, which.name)) return [listed, `空间 ${which.from} 的设置指定了设计规范 ${which.name}，但知识库里还没有这份规范（library/_uidesign/${which.name}/）。`].filter(Boolean).join("\n\n");
+    const part = a.part ?? "summary";
+    const text = specText(readSpec(ctx.app, which.name), part, { from: which.from, name: a.name });
+    // The list only goes with the summary asked without a choice: a part of one spec is that spec alone.
+    return listed && part === "summary" && !a.spec && !at ? `${listed}\n\n下面是默认那份：\n\n${text}` : text;
   },
 });
 def({
@@ -9236,7 +9254,7 @@ def({
 def({
   name: "uidesign_lint",
   description:
-    "按这个空间的界面设计规范查源码（不起浏览器，几秒出结果）：样式文件（CSS、Less、SCSS、Vue 的 <style>）和组件里的内联样式、样式对象中，颜色不是 token、间距和字号字重行高不在档位里、覆盖了组件库的样式又不在规范允许的覆盖里、手写了该用组件的原生控件。默认只查这次交办相对基线改动的行（没跟踪的新文件整份查）。改了界面文件，交之前先查一遍，按每行的建议改。只读，不改代码。",
+    "按这个空间的界面设计规范查源码（不起浏览器，几秒出结果）：样式文件（CSS、Less、SCSS、Vue 的 <style>）和组件里的内联样式、样式对象中，颜色不是 token、间距和字号字重行高不在档位里、覆盖了组件库的样式又不在规范允许的覆盖里、手写了该用组件的原生控件。默认只查这次交办相对基线改动的行（没跟踪的新文件整份查）。改了界面文件，交之前先查一遍，按每行的建议改。空间按目录用几份规范（uidesign.specs，比如 PC 端和移动端各一份）时，每个文件按自己的路径用对应的那份、结果按规范分开写，哪份都不对应的文件不查并在末尾写明。只读，不改代码。",
   schema: z.object({
     paths: z.array(z.string().min(1).max(1000)).max(50).optional().describe("只查这些文件或目录（工作区里的相对路径）；不给时查全部改动的文件"),
     base: z.string().max(200).optional().describe("和哪个提交、分支比，取改动的行；不给时用这次交办的基线"),
@@ -9270,7 +9288,6 @@ def({
     if (!save || ctx.shadow) return out.text;
     // Kept as checks: one per workspace checked, by the delegation (or this run) and the workspace.
     const checks = await import("../uidesign/checks.ts");
-    const { specNameFor } = await import("../uidesign/spec.ts");
     const kept: string[] = [];
     for (const r of out.roots) {
       if (!r.result) continue;
@@ -9278,8 +9295,8 @@ def({
       const findings = checks.carryStatus(ctx.app, target, "source", r.result.findings);
       const open = findings.filter((f) => f.status === "open");
       const c = checks.recordCheck(ctx.app, {
-        spaceId: r.space, runId: ctx.runId, workId, kind: "source", target, spec: specNameFor(ctx.app, r.space)?.name ?? null, by: ctx.userId ?? OWNER, findings,
-        outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean", summary: { files: r.result.files },
+        spaceId: r.space, runId: ctx.runId, workId, kind: "source", target, spec: r.spec || null, by: ctx.userId ?? OWNER, findings,
+        outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean", summary: { files: r.result.files, ...(r.unmatched ? { note: `另有 ${r.unmatched} 个文件没有对应的设计规范，没有查` } : {}) },
       });
       kept.push(`${c.id}${out.roots.length > 1 ? `（${r.space}）` : ""}${c.summary.ignored ? `，其中 ${c.summary.ignored} 条以前忽略过` : ""}`);
     }
@@ -9290,7 +9307,7 @@ def({
 // Checks kept as records (docs/v2/ui-design.md §8.5, uidesign/checks.ts): a page check of a probe, and the findings people work through.
 def({
   name: "uidesign_check",
-  description: "对一个已经采好的页面快照（probe：uidesign_probe 或扩展给的句柄）按空间的界面设计规范跑页面检查，存成一次检查，返回紧凑的问题清单和检查 id（之后用 uidesign_findings 读、改状态）。给了 baseline 时再和基准逐层对照（组件、样式、布局关系、尺寸，不比像素），另存一次对照检查。基准可以是页面快照句柄、Figma 节点（figma:<文件 key>:<节点 id>，以你的 Figma 连接读）或确认过的原型版本的场景（proto:<原型 id>[:<版本>]:<场景>）。同一个对象再查时，忽略过的问题仍是忽略。",
+  description: "对一个已经采好的页面快照（probe：uidesign_probe 或扩展给的句柄）按空间的界面设计规范跑页面检查，存成一次检查，返回紧凑的问题清单和检查 id（之后用 uidesign_findings 读、改状态）。给了 baseline 时再和基准逐层对照（组件、样式、布局关系、尺寸，不比像素），另存一次对照检查。基准可以是页面快照句柄、Figma 节点（figma:<文件 key>:<节点 id>，以你的 Figma 连接读）或确认过的原型版本的场景（proto:<原型 id>[:<版本>]:<场景>）。同一个对象再查时，忽略过的问题仍是忽略。空间按页面用几份规范（uidesign.specs，比如移动端 H5 单独一份）时按快照的页面地址和视口宽度选，结果第一行写用的是哪份；spec 可以指定其中一份。",
   write: true,
   schema: z.strictObject({
     probe: z.string().max(80).optional().describe("页面快照的句柄（要检查、要和基准对照的那个页面）"),
@@ -9301,6 +9318,7 @@ def({
       actual: z.string().min(1).max(2000).describe("页面里的节点：节点 id 或选择器"),
     })).max(200).optional().describe("对照时人配的对应关系，一般给区域的根；存下后同一个基准对同一个页面下次自动用上。不给时用存下的"),
     rules: z.boolean().optional().describe("给了 baseline 时是否也跑页面规则检查，默认 true（两次检查各存一次）；false 只做对照"),
+    spec: z.string().max(64).optional().describe("用这个空间能用的哪一份规范（规范名）；不给时按快照的页面地址和视口宽度选（空间设置 uidesign.specs），都不中用默认那份"),
   }),
   handler: async (ctx, a) => {
     if (!a.probe) throw new HttpError(400, "给 probe：页面快照的句柄（先用 uidesign_probe 采页面）");
@@ -9311,22 +9329,29 @@ def({
     if (!info || !probe) throw new HttpError(404, `没有页面快照 ${a.probe}`);
     const id = space(ctx, info.space);
     const checks = await import("../uidesign/checks.ts");
-    const { loadSpec, specNameFor, SpecError } = await import("../uidesign/spec.ts");
+    const { loadSpecNamed, SpecError } = await import("../uidesign/spec.ts");
+    const { pageWhere } = await import("../uidesign/spec-scope.ts");
     const target = a.target?.trim() || (probe.scene ? `${probe.url}#scene=${probe.scene}` : probe.url);
     const workId = ctx.runId ? await (await import("./artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
-    const specName = specNameFor(ctx.app, id)?.name ?? null;
+    // The spec by the page's address and viewport (uidesign.specs), or the one asked for.
+    const chosen = a.spec?.trim() ? { name: pickSpaceSpec(ctx.app, id, a.spec).name, how: "指定的" } : (() => {
+      const c = specNameFor(ctx.app, id, pageWhere(probe.url, probe.viewport?.[0]));
+      return c ? { name: c.name, how: c.scope ? `按页面地址和视口宽度选的${c.label ? `（${c.label}）` : ""}` : "默认的" } : null;
+    })();
+    const specName = chosen?.name ?? null;
     const base = { spaceId: id, runId: ctx.runId, workId, target, scene: probe.scene ?? null, probeId: a.probe, spec: specName, by: ctx.userId ?? OWNER };
     const out: string[] = [];
+    if (chosen && spaceSpecs(ctx.app, id).length > 1) out.push(`用的是${chosen.how}规范 ${chosen.name}。`);
     let spec: import("../uidesign/types.ts").Spec | null;
     try {
-      spec = loadSpec(ctx.app, id);
+      spec = specName ? loadSpecNamed(ctx.app, specName) : null;
     } catch (e) {
       if (!(e instanceof SpecError)) throw e;
       const c = checks.recordCheck(ctx.app, { ...base, kind: a.baseline ? "compare" : "page", ...(a.baseline ? { baseline: a.baseline.trim() } : {}), outcome: "unchecked", findings: [], summary: { note: `设计规范读不了：${e.message}` } });
       return `设计规范读不了，没有检查（记为检查 ${c.id}）：${e.message}`;
     }
     if (!a.baseline || a.rules !== false) {
-      if (!spec) out.push(`空间 ${id} 还没有设计规范，没有页面检查。`);
+      if (!spec) out.push(specName ? `规范库里没有 ${specName}，没有页面检查。` : `空间 ${id} 还没有设计规范${spaceSpecs(ctx.app, id).length ? "（这个页面不在任何一份的范围里）" : ""}，没有页面检查。`);
       else {
         const { checkProbe } = await import("../uidesign/check/page-rules.ts");
         const r = checkProbe(probe, spec);
@@ -9386,6 +9411,7 @@ def({
     tab: z.number().int().nonnegative().optional().describe("via=browser：采哪个标签页（browser_tabs 列出的 tabId），默认开着这个地址的那个"),
     browser: z.string().max(128).optional().describe("via=browser：连着好几个浏览器时选哪个"),
     space: z.string().max(100).optional().describe("快照算哪个空间的（认组件用它的规范），默认预览所在的空间或当前空间"),
+    spec: z.string().max(64).optional().describe("认组件用这个空间能用的哪一份规范（规范名）；不给时按页面地址和视口宽度选（空间设置 uidesign.specs），都不中用默认那份"),
   }),
   handler: async (ctx, a) => {
     let pageUrl = a.target.trim();
@@ -9402,13 +9428,17 @@ def({
     }
     const server = await import("../uidesign/probe-server.ts");
     const browser = await import("../uidesign/probe-browser.ts");
-    const { loadSpec, SpecError } = await import("../uidesign/spec.ts");
+    const { loadSpecNamed, SpecError } = await import("../uidesign/spec.ts");
+    const { pageWhere } = await import("../uidesign/spec-scope.ts");
     const userId = ctx.userId ?? OWNER;
     const notes: string[] = [];
-    const specOf = (id: string) => {
+    // The spec that recognizes components: the one asked for, else by the page's address and viewport (uidesign.specs).
+    const specOf = (id: string, width?: number) => {
       try {
-        const s = loadSpec(ctx.app, id);
-        if (!s) notes.push(`空间 ${id} 没有设计规范，没有认组件`);
+        const name = a.spec?.trim() ? pickSpaceSpec(ctx.app, id, a.spec).name : specNameFor(ctx.app, id, pageWhere(pageUrl, width))?.name;
+        const s = name ? loadSpecNamed(ctx.app, name) : null;
+        if (!s) notes.push(name ? `规范库里没有 ${name}，没有认组件` : `空间 ${id} 没有设计规范，没有认组件`);
+        else if (spaceSpecs(ctx.app, id).length > 1) notes.push(`认组件用的是规范 ${s.name}`);
         return s;
       } catch (e) {
         if (!(e instanceof SpecError)) throw e;
@@ -9441,7 +9471,7 @@ def({
     if (via === "server") {
       const t = await serverTarget();
       id = space(ctx, a.space ?? t.spaceId);
-      const got = await server.captureUrl(ctx.app, pageUrl, { selector: a.selector, viewport: a.viewport, spec: specOf(id), userId, ...(protoScene ? { scene: protoScene } : {}) });
+      const got = await server.captureUrl(ctx.app, pageUrl, { selector: a.selector, viewport: a.viewport, spec: specOf(id, (a.viewport ?? server.DEFAULT_VIEWPORT)[0]), userId, ...(protoScene ? { scene: protoScene } : {}) });
       probe = got.probe;
       shot = got.shot?.data ?? null;
     }

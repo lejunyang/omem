@@ -87,17 +87,21 @@ export async function compareMigrated(app: App, p: UiProto): Promise<string> {
   if (!capture) return tell(`${head}：这台机器上没有页面快照（宿主的无界面浏览器），没法自动对照。`);
   const opened = await (openForTests ?? openProduction)(app, p);
   if ("error" in opened) return tell(`${head}：${opened.error}，没有自动对照。转正本身不受影响；之后可以起正式代码的预览，用 uidesign_probe 采页面、uidesign_check(baseline="proto:${p.id}:${v.seq}:<场景>") 对照。`);
-  const { loadSpec, SpecError } = await import("./spec.ts");
+  const { SpecError } = await import("./spec.ts");
+  const { loadProtoSpec } = await import("./protos.ts");
   const { saveProbe } = await import("./probe-store.ts");
   const { compareAndRecord, resolveBaseline } = await import("./compare-check.ts");
-  let spec: Spec | null = null;
-  let specNote = "";
-  try {
-    spec = loadSpec(app, p.repoSpaceId);
-  } catch (e) {
-    if (!(e instanceof SpecError)) throw e;
-    specNote = `设计规范读不了（${e.message}），按默认容差比`;
-  }
+  const notes = new Set<string>();
+  // Each scene by its own spec (the page and viewport, then the prototype's folders: protos.ts protoSpecChoice).
+  const specOf = async (path: string, width?: number): Promise<Spec | null> => {
+    try {
+      return await loadProtoSpec(app, p, { path, ...(width ? { width } : {}) });
+    } catch (e) {
+      if (!(e instanceof SpecError)) throw e;
+      notes.add(`设计规范读不了（${e.message}），按默认容差比`);
+      return null;
+    }
+  };
   const lines: string[] = [];
   let errors = 0, warns = 0;
   const checks: string[] = [];
@@ -105,13 +109,14 @@ export async function compareMigrated(app: App, p: UiProto): Promise<string> {
     for (const s of scenes) {
       const label = s.title ? `${s.title}（${s.name}）` : s.name;
       try {
-        const got = await capture(opened.address(s), { scene: s.name, protoId: p.id, version: v.seq });
+        const got = await capture(opened.address(s), { scene: s.name, protoId: p.id, version: v.seq, path: s.path });
         if (!got.probe) {
           lines.push(`- ${label}：没采到页面`);
           continue;
         }
         const actual = { ...got.probe, scene: s.name };
         const actualId = saveProbe(app, p.promote?.runId ?? null, actual, p.repoSpaceId);
+        const spec = await specOf(s.path, actual.viewport?.[0]);
         const baseline = await resolveBaseline(app, { userId: OWNER, runId: p.promote?.runId ?? null, spaceId: p.repoSpaceId, canRead: () => true }, `proto:${p.id}:${v.seq}:${s.name}`);
         const out = compareAndRecord(app, {
           spaceId: p.repoSpaceId, runId: p.promote?.runId ?? null, workId: p.promote?.runId ?? null, by: "host",
@@ -135,7 +140,7 @@ export async function compareMigrated(app: App, p: UiProto): Promise<string> {
   return tell([
     `${head}（对着确认的第 ${v.seq} 版）：${total}`,
     lines.join("\n"),
-    specNote,
+    [...notes].join("\n"),
     checks.length ? `问题清单用 uidesign_findings(check=…) 看和改状态（之后的检查页也会列出）；忽略掉的问题，下次对照同一个场景时仍是忽略。` : "",
   ].filter(Boolean).join("\n\n"));
 }
