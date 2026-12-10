@@ -35,6 +35,12 @@ const parts = computed(() => {
   return { lead: ps[0] ?? "", body: ps.slice(1).join("\n\n") };
 });
 const long = computed(() => !props.full && parts.value.body.length > 700);
+/**
+ * A command approval (src/agents/command-gate.ts) offers its own ways to approve ("只这一次", "这次运行里的同类操作",
+ * "只读，以后这类不用问"…): each is an approve button in the card's order, and the decline stays one button.
+ * Other approvals keep 批准 / 拒绝.
+ */
+const approveChoices = computed(() => (props.ask.kind === "approval" && props.ask.handler === "command-gate" && props.ask.options.length ? props.ask.options : null));
 const expanded = ref(false);
 
 async function answer(body: { choice?: number; approved?: boolean; value?: Record<string, unknown> }) {
@@ -45,6 +51,8 @@ async function answer(body: { choice?: number; approved?: boolean; value?: Recor
   try {
     const done = await post<Ask>(`/api/asks/${props.ask.id}/answer`, { ...body, text: text.value.trim() || undefined });
     text.value = "";
+    // The host's receipt for a command approval (a warning when a key with a write verb was called read-only).
+    if (approveChoices.value && done.result) toast(done.result, /请核对|^失败/.test(done.result) ? "error" : "ok");
     emit("answered", done);
   } catch (e) {
     if (body.value) error.value = (e as Error).message;
@@ -88,7 +96,11 @@ async function answer(body: { choice?: number; approved?: boolean; value?: Recor
       </div>
     </form>
     <div v-else class="row wrap gap">
-      <template v-if="ask.kind === 'approval'">
+      <template v-if="approveChoices">
+        <button v-for="(o, i) in approveChoices" :key="i" class="btn sm choice" :class="i === 0 ? 'primary' : ''" :disabled="busy" :title="o.message || o.label" @click="answer({ approved: true, choice: i })">{{ o.label }}</button>
+        <button class="btn danger sm" :disabled="busy" @click="answer({ approved: false })">拒绝</button>
+      </template>
+      <template v-else-if="ask.kind === 'approval'">
         <button class="btn primary sm" :disabled="busy" @click="answer({ approved: true })">批准</button>
         <button class="btn danger sm" :disabled="busy" @click="answer({ approved: false })">拒绝</button>
       </template>
