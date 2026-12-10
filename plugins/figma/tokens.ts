@@ -10,7 +10,7 @@ import { figmaColor, type FigmaNode } from "./probe.ts";
 type Color = { r: number; g: number; b: number; a?: number };
 type Alias = { type: "VARIABLE_ALIAS"; id: string };
 type Value = Color | number | string | boolean | Alias;
-export type FigmaVariable = { id: string; name: string; variableCollectionId: string; resolvedType: "COLOR" | "FLOAT" | "STRING" | "BOOLEAN"; valuesByMode: Record<string, Value>; scopes?: string[]; remote?: boolean };
+export type FigmaVariable = { id: string; key?: string; name: string; variableCollectionId: string; resolvedType: "COLOR" | "FLOAT" | "STRING" | "BOOLEAN"; valuesByMode: Record<string, Value>; scopes?: string[]; remote?: boolean };
 export type FigmaCollection = { id: string; name: string; modes: { modeId: string; name: string }[]; defaultModeId: string; remote?: boolean };
 export type FigmaVariablesMeta = { variables: Record<string, FigmaVariable>; variableCollections: Record<string, FigmaCollection> };
 export type FigmaStyle = { key?: string; node_id: string; style_type: "FILL" | "TEXT" | "EFFECT" | "GRID"; name: string };
@@ -78,6 +78,7 @@ export function variablesToTokens(meta: FigmaVariablesMeta, opts: { collections?
           tokens.color[v.name] = Object.fromEntries(values);
           for (const [m] of values) modes.add(m);
         } else tokens.color[v.name] = values[0][1];
+        if (v.key) (tokens.figmaVars ??= {})[`color.${v.name}`] = v.key;
       } else if (v.resolvedType === "FLOAT") {
         const kind = numberKind(v);
         const values = byMode.map((e) => e[1]).filter((x): x is number => typeof x === "number");
@@ -90,6 +91,9 @@ export function variablesToTokens(meta: FigmaVariablesMeta, opts: { collections?
           tokens.font.lineHeight[v.name] = values[0];
         }
         nums[kind].push(...values);
+        // The Figma plugin binds a drawn value to the variable that holds it (the first one of that value).
+        if (v.key && kind !== "fontWeight" && kind !== "lineHeight")
+          for (const n of values) (tokens.figmaVars ??= {})[`${kind}.${Math.round(n * 100) / 100}`] ??= v.key;
       }
     }
   }

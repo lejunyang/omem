@@ -65,6 +65,7 @@ export const tokensFileSchema = z.strictObject({
     lineHeight: z.record(z.string().min(1), num.positive()).optional(),
   }).optional(),
   shadow: z.record(z.string().min(1), text).optional(),
+  figmaVars: z.record(z.string().regex(/^(?:color\.\S.*|(?:space|radius|fontSize)\.\d+(?:\.\d+)?)$/, "写成 color.<名字>、space.<数>、radius.<数> 或 fontSize.<数>"), text).optional(),
   source: z.strictObject({
     figma: z.strictObject({ file: text, collections: z.array(z.string()).optional() }).optional(),
     syncedAt: z.string().optional(),
@@ -316,6 +317,7 @@ function mergeTokens(base: Tokens, own: TokensFile): Tokens {
   if (own.font?.weight) out.font.weight = [...own.font.weight];
   if (own.font?.lineHeight) out.font.lineHeight = { ...out.font.lineHeight, ...own.font.lineHeight };
   if (own.shadow) out.shadow = { ...out.shadow, ...own.shadow };
+  if (own.figmaVars) out.figmaVars = { ...out.figmaVars, ...own.figmaVars };
   if (own.source) out.source = own.source;
   return out;
 }

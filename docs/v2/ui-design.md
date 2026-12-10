@@ -1,6 +1,6 @@
 # 界面设计协作：设计助理、原型、检查与走查
 
-状态：2026-12-10 设计第三版。第一批五包已实现：Figma 读写工具和连接共享（A1，见 9.1、9.2）、设计规范库（A2，见 4.1）、设计助理（A3，见 5.1、5.2）、预览对成员和访客开放（A4，见 6.4）、源码检查（A5，见 8.2）。第二批已实现：页面规则检查器（B1a，见 8.3）、页面快照的两个来源（B1b，见 8.3）、检查结果的存取和接进编码流程、评审（B1c，见 8.1、8.5）、仓库里的原型（B2，见 6.1）、独立页面（B3，见 6.2）。第三批里对照检查的比较引擎（C2a，见 8.4）和它的接线（C2b，见 8.4、8.5）、确认的原型转成正式代码（C3，见 6.5）、原型的批注和成批修改（C1a，见 7.1）、预览转发层的 Mock（C4，见 6.1）、样式补丁和只改样式的交办（C1b，见 7.2）已实现。网页的设计页（规范、简报、原型、检查，见第 15 节）已实现。扩展侧边栏的“走查这一页”（X1，见 8.6）已实现。用户文档在文档站 `site/features/uidesign.md`。还没做的：Figma 插件（D1）。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
+状态：2026-12-10 设计第三版。第一批五包已实现：Figma 读写工具和连接共享（A1，见 9.1、9.2）、设计规范库（A2，见 4.1）、设计助理（A3，见 5.1、5.2）、预览对成员和访客开放（A4，见 6.4）、源码检查（A5，见 8.2）。第二批已实现：页面规则检查器（B1a，见 8.3）、页面快照的两个来源（B1b，见 8.3）、检查结果的存取和接进编码流程、评审（B1c，见 8.1、8.5）、仓库里的原型（B2，见 6.1）、独立页面（B3，见 6.2）。第三批里对照检查的比较引擎（C2a，见 8.4）和它的接线（C2b，见 8.4、8.5）、确认的原型转成正式代码（C3，见 6.5）、原型的批注和成批修改（C1a，见 7.1）、预览转发层的 Mock（C4，见 6.1）、样式补丁和只改样式的交办（C1b，见 7.2）已实现。网页的设计页（规范、简报、原型、检查，见第 15 节）已实现。扩展侧边栏的“走查这一页”（X1，见 8.6）已实现。Figma 插件（D1，见 9.3）已实现，还没在真实 Figma 里跑过。用户文档在文档站 `site/features/uidesign.md`。第 12 节是可以并行交办的分包，第 13 节是已经定的和还要核实的。
 
 名字：这件事在代码里叫 `uidesign`。`design` 已经指“技术方案”（`src/designs/`、`read_design`、`submit_design`、角色 `tech-designer`），不再混用。
 
@@ -374,7 +374,7 @@ uidesign:
 
 ### 6.3 Figma 里的画稿
 
-见第 9 节。现在 Figma 里的稿子不记成原型的版本（发起原型只有仓库和独立页面两种载体）：助手读稿、渲染、留评论，稿子的节点可以直接作对照检查的基准。原先设想的“版本指向 Figma 文件的版本号和画稿所在的页面”没做，等 Figma 插件（D1）一起定。
+见第 9 节。现在 Figma 里的稿子不记成原型的版本（发起原型只有仓库和独立页面两种载体）：助手读稿、渲染、留评论，稿子的节点可以直接作对照检查的基准。原先设想的“版本指向 Figma 文件的版本号和画稿所在的页面”没做；Figma 插件（D1）也不把稿子记成版本，只负责读选中、画图和标注。
 
 ### 6.4 预览对成员和访客开放（A4 已实现，2026-12-10）
 
@@ -763,27 +763,43 @@ type Finding = {
 
 这是一条新的以本人或成员身份写的路径，AGENTS.md 的清单在合并时加上。变量的写入（`file_variables:write`，仅企业版）这一轮不做。`connect_request` 仍只读。
 
-### 9.3 在画布上画：omem 的 Figma 插件
+### 9.3 在画布上画：omem 的 Figma 插件（已实现，D1，2026-12-11）
 
-REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/figma-plugin`）。它排在最后一批：每次都要设计同学打开 Figma、从菜单启动插件，开着的时候才接任务，所以它不是出原型的快路，用处在于把结果送进 Figma 和把 Figma 里的选择带出来。
+REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/figma-plugin`）。每次都要设计同学打开 Figma、从菜单启动插件，开着的时候才接任务，所以它不是出原型的快路，用处在于把结果送进 Figma 和把 Figma 里的选择带出来。
 
-| 能力 | 用在哪 |
+| 能力 | 工具（分组 `figma-canvas`） | 用在哪 |
+| --- | --- | --- |
+| 看插件开没开 | `figma_canvas_status` | 开着哪个文件、哪一页、选中了什么，是不是在等确认 |
+| 读当前选中 | `figma_canvas_selection` | 选中的图层经 `exportAsync({ format: "JSON_REST_V1" })` 导出成和 REST 同形的 JSON，宿主用 `figmaToProbe` 转成页面快照（`source: "figma"`）存下，句柄直接交给 `uidesign_check`；可选导出 PNG 存成运行产物。不占 REST 的限额 |
+| 按图层描述画 | `figma_canvas_draw` | 声明式的节点树（下面），默认画在“AI 草稿”页（没有就建），一次是一步撤销；画不成的节点记原因、其余照画；返回新图层的链接和读回的快照句柄 |
+| 改已有图层 | `figma_canvas_draw` 的 `changes` | 插件界面先列出会动哪些图层（名字、所在页面、改什么、理由），设计同学点“执行”才改；“不执行”或五分钟没人点就返回“没有执行”。插件报告改了却没带确认时宿主不认 |
+| 把问题标到画布上 | `figma_canvas_annotate` | 给检查 id（Figma 稿的检查）或问题清单；优先写 Figma 的标注（annotations），节点不支持时画成带编号的小标签，放在页面上名为“omem 标注”的分组里；插件和工具都能一键清掉 |
+| 按原型生成图层 | `figma_canvas_from_proto` | 确认版本某个场景的快照经纯函数 `probeToLayers`（`src/uidesign/probe-to-layers.ts`）转成图层描述：规范里有 `figma.key` 的组件换成实例（带变体值），自有块和其余节点按样式画，颜色、间距、圆角、字号对上令牌且规范记了变量 key 的绑变量，其余写死；再走 `figma_canvas_draw` |
+
+**不下发脚本**（第 13 节的退路）。图层描述是一棵 JSON 树（`src/uidesign/canvas-layers.ts`）：`frame`（可带自动布局 `layout`）、`text`、`rect`、`ellipse`、`instance`（组件或组件集的 key、变体、属性）、`svg`（用 `createNodeFromSvg`）；颜色和数值写死，或写 `{var: <变量 key>, value}` 绑变量（导入不了时用 `value`）。一次最多 2000 个图层。变量 key 记在规范 `tokens.json` 的新字段 `figmaVars`（`color.<名>`、`space.<数>`、`radius.<数>`、`fontSize.<数>` → 变量 key），`figma_tokens` 从变量接口读出时顺带填上。
+
+画完的稿子用读回的快照跑规则检查（8.3），有 error 的由 Agent 改，最多三轮（技能 `uidesign-figma-canvas`）。
+
+**通道**（`src/uidesign/figma-plugin/`）：照浏览器扩展的做法，插件轮询取任务、回结果，omem 不主动连它，插件不能在后台运行。
+
+| 部分 | 做法 |
 | --- | --- |
-| 执行绘制程序 | Agent 写一段用 Plugin API 的脚本，连同一个小的辅助库（按 key 放组件实例、绑变量、自动布局）交给插件执行，能画任意图层；默认画在“AI 草稿”页面，一次执行是一步撤销。要改已有图层时，插件界面先列出会动哪些图层，设计同学点了才执行 |
-| 读当前选中 | 走查配节点；对助手说“我选中的这个” |
-| 把问题标到画布上 | `level: design` 的问题和走查结果，设计同学在稿子里直接看到 |
-| 按原型生成图层 | 读确认版本的页面快照，组件换成组件库实例，自有块按样式画出来，间距颜色绑到变量 |
-| 导出 | 节点属性和渲染图，不占 REST 的限额 |
+| 配对 | 账号页“已连接的应用”下面的“Figma 插件”生成配对码（8 位，十分钟内有效，只能用一次；全站一分钟内错 20 次就先拒一分钟），粘进插件换成插件令牌 `ofp_…`；表 `uidesign_figma_plugins` 只存码和令牌的哈希，记最近一次连上的时间、文件、页面和插件版本。每个人配自己的（成员也能），可以在账号页作废，令牌当场失效；停用的人的令牌也失效 |
+| 接口 | 插件用 `POST /api/uidesign/figma-plugin/pair`、`hello`、`GET …/poll`（长轮询 25 秒）、`POST …/presence`（页面、选中、是否在等确认）、`POST …/result`。只认插件令牌：不认登录会话、API 令牌，也不因为是本机来源就放行。插件界面的 iframe 来源是 `null`，只有这几个接口回 `Access-Control-Allow-Origin: *`（不带凭据），`OPTIONS` 预检也只在这里；别的接口照旧不回跨域头。账号页用 `POST …/codes`、`GET …/pairings`、`DELETE …/pairings/:id`，只管自己的 |
+| 任务 | 放在内存里，和等它的工具调用同生共死：重启后调用失败，插件那边的任务在下一次轮询时作废。插件没开时工具立刻说“某某的 Figma 插件没开着”；读和标注 60 秒、画 120 秒、要确认的 300 秒没有回音就算失败并通知插件丢弃；运行结束时取消它的任务 |
+| 谁的画布 | 任务只发给调用者（`ctx.userId`）自己的插件，结果只有接到任务的插件能交；一个人开在几个文件里时默认最近在用的那个，工具可用 `file` 选。没有共享，本人也不能经工具往成员的画布上画 |
+| 审计 | 画、改、标注每次写一条 `audit_events`（`figma.canvas.draw` / `figma.canvas.annotate`，actor 是调用的人，带文件 key、页面、新建 / 改动 / 失败的数量，改已有图层没执行的也记）和一条运行状态事件 |
 
-画完的稿子读回节点树（`figma_node` 或插件导出），跑规则检查（8.3），有 error 的由 Agent 改，最多三轮，再渲染成图交版本。
+工具放在宿主（`src/uidesign/figma-plugin/tools.ts`），没放平台包 `plugins/figma`：要知道对话者是谁、他配对的插件开没开，这些只在宿主的通道里；平台包的工具以 Figma 连接调 REST，和插件令牌无关。
 
-插件和 omem 之间沿用浏览器扩展的做法：插件轮询取任务、回结果，omem 不主动连它。插件不能在后台运行。
+**插件怎么打包和发布**（`packages/figma-plugin/README.md`）：
 
-**插件怎么打包和发布：**
-
-- 打包出来是三个文件：`manifest.json`、主线程脚本（在 Figma 的沙箱里跑，能碰图层，碰不到浏览器接口）、界面的 HTML（在 iframe 里跑，能发网络请求，碰不到图层）。两边靠消息互通。
-- `manifest.json` 的 `networkAccess.allowedDomains` 要列出 omem 的地址，别的域名的请求会被 Figma 拦掉。地址每个部署不同，所以是构建参数，仓库里不写。
+- 打包出来是三个文件：`manifest.json`、主线程脚本 `code.js`（在 Figma 的沙箱里跑，能碰图层，碰不到浏览器接口）、界面 `ui.html`（脚本和样式内联，在 iframe 里跑，能发网络请求，碰不到图层）。两边靠 `postMessage` 互通。构建用仓库根上的 vite，不加依赖；Plugin API 的类型是按官方文档手写的子集（`src/figma-api.d.ts`）。
+- omem 的地址是构建参数：`OMEM_URL=https://omem.example.com pnpm --filter omem-figma-plugin run build`，写进 `networkAccess.allowedDomains` 和界面的默认地址；只接受 https，本机调试的 `http://localhost:<端口>` 进 `devAllowedDomains`。仓库里不写真实地址。manifest 用 `documentAccess: "dynamic-page"`，开 `enablePrivatePluginApi`（组织内发布的插件才拿得到文件 key）。
 - 发布有三种：开发时在 Figma 桌面端从本地 manifest 导入（只有桌面端能导）；发布到组织内（组织版和企业版，不经 Figma 审核，只有组织成员能装，在桌面端 Plugins → Manage plugins → Publish 里把发布对象选成组织）；公开发布到社区（要过 Figma 审核）。我们用第二种。
+- 界面约 320×480：没配对时粘配对码；配对后显示连着哪个 omem、以谁的身份、当前状态（等任务 / 正在做 / 等你确认 / 连不上几秒后重连）、最近的任务和结果、要确认的改动和“执行 / 不执行”、“清掉 omem 的标注”和“断开”（只清本机的令牌）。令牌存 `figma.clientStorage`，颜色沿用 `web/src/styles.css` 的 token，深浅跟 Figma 的主题。
+
+没在真实 Figma 里跑过：上面这些 Plugin API 的用法都按官方文档写、只对着假的 `figma` 对象测过，拿不准的几处列在插件包 README 的“没在真实 Figma 里跑过的”。
 
 ## 10. 权限与身份
 
@@ -808,7 +824,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | Figma 工具 | `plugins/figma/` |
 | 预览的路径转发、批注脚本、转发层 Mock | `src/server/preview-http.ts`、`src/agents/previews.ts` |
 | 扩展 | `chrome/`：页面快照、提给原型或走查、调值面板 |
-| Figma 插件 | 新包 `packages/figma-plugin` |
+| Figma 插件 | 新包 `packages/figma-plugin`；宿主的配对、通道和工具在 `src/uidesign/figma-plugin/` |
 | 网页 | `web/src/views/UiDesign*.vue`：规范、原型、检查三页 |
 
 表：`uidesign_spec_proposals`（规范的提议，A2 已建）、`uidesign_briefs`、`uidesign_protos`、`uidesign_proto_versions`、`uidesign_comments`、`uidesign_checks`、`uidesign_findings`、`uidesign_pairs`（节点对应关系）。都按空间限定，新表加进 `pull-data.ts`。
@@ -841,7 +857,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | **C2 对照检查**（C2a 比较引擎、C2b 接线已实现，见 8.4） | Figma 节点和确认版本编译成基准树、节点配对、四层比较、表 `uidesign_pairs`；挂了基准的事项交办后自动对照（实际做成：原型转正后对着确认的版本自动对照一次；事项上挂 Figma 稿的自动对照没做） | A1、B1 | 配对和四层各有用例；`overrides` 里的差异不报 |
 | **C3 转成正式代码**（已实现，见 6.5） | 由交付包生成任务书、迁移清单、四档完成度记在事项上、原型代码常见问题的检查清单（技能） | B2 | 示例仓库里把一个确认的原型迁成不带演示依赖的分支，线上构建里没有 Mock |
 | **C4 转发层 Mock** | 预览转发按场景参数回 Mock 集里的变体；扩展录的请求转成场景 | A4 | 同源请求命中场景；没配场景的请求照常透传 |
-| **D1 Figma 插件** | `packages/figma-plugin` 包、任务通道、执行绘制程序、读选中、标问题、按原型生成图层、画稿读回做规则检查、导出；构建参数里的 omem 地址 | C2 | 改已有图层前要确认；生成的图层用组件实例和变量；组织内发布走通 |
+| **D1 Figma 插件**（已实现，见 9.3） | `packages/figma-plugin` 包、配对和任务通道、声明式的图层描述（不执行脚本）、读选中、标问题、按原型生成图层、画稿读回做规则检查；构建参数里的 omem 地址 | C2 | 改已有图层前要确认；生成的图层用组件实例和变量；组织内发布走通（还没在真实 Figma 里走过） |
 | **U1–U3 界面**（网页四页已实现，见第 15 节） | U1 规范页和助理的简报列表；U2 原型页（版本、场景、批注、确认）和扩展面板；U3 检查页（清单、批量处理）和数据页统计 | 各自的后端 | 按 `omem-design`；1440 和 390 截图无溢出 |
 
 并行安排：
@@ -876,8 +892,8 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 
 | 事 | 在哪一包 | 退路 |
 | --- | --- | --- |
-| Figma 插件的沙箱能不能执行下发的脚本 | D1 | 改成声明式的图层描述：节点树 JSON 加 SVG |
-| Figma 插件的界面在 https 页面里，omem 的地址是不是必须 https；跨域头要放开到什么程度 | D1 | 插件只连 https 的 omem 地址；通道接口只认令牌、不认 cookie |
+| Figma 插件的沙箱能不能执行下发的脚本 | D1 | 已定（D1）：不执行下发的脚本，用声明式的图层描述（节点树 JSON 加 SVG），见 9.3 |
+| Figma 插件的界面在 https 页面里，omem 的地址是不是必须 https；跨域头要放开到什么程度 | D1 | 已按退路做（D1）：插件只连 https 的 omem 地址（本机调试例外）；通道接口只认插件令牌、不认 cookie，只有这几个接口回 `Access-Control-Allow-Origin: *`。真实 Figma 里还没验 |
 | 仓库现有的原型运行时能不能给出场景清单和带 Mock 的启动命令 | B2 | 约定里缺的项由仓库的技能说明，Agent 按技能做 |
 | “为成员做”的规则里，草稿确认卡是不是发给成员 | A3 | 已核实：原来发给本人，已改成发给成员（5.1）；持续跟进原来不能为成员做，补了 `knobs.forMember` |
 
