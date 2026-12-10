@@ -491,6 +491,25 @@ posixIt("提前半小时续签，过了短令牌期限仍重试，恢复不通�
   await checkCredential(app, "ann", kind);
   expect(notices()).toEqual([expect.objectContaining({ title: "示例授权 登录过期了" })]);
 });
+posixIt("成员两周没用过的登录，每日检查不再提醒过期；登录或用过之后照常提醒", async () => {
+  const kind = "sample:sso";
+  let state: "ok" | "expired" = "ok";
+  add({ async check() { return { state }; } });
+  await startCredentialLogin(app, "ann", kind);
+  await until(() => credentialHold(app, "ann", kind).state === "logged-in");
+  const notices = () => all<{ title: string }>(app.db, "select title from notifications where user_id='ann' and title like '%过期%'");
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.now() + 15 * 86400_000);
+  state = "expired";
+  await checkCredential(app, "ann", kind);
+  expect(credentialHold(app, "ann", kind).state).toBe("expired");
+  expect(notices()).toHaveLength(0);
+  // 一次运行用过它（credential-outcome.ts 记 last_used_at），之后的检查照常提醒。
+  run(app.db, "update credential_holds set last_used_at=? where user_id='ann' and kind=?", new Date().toISOString(), kind);
+  vi.setSystemTime(Date.now() + 86400_000);
+  await checkCredential(app, "ann", kind);
+  expect(notices()).toEqual([{ title: "示例授权 登录过期了" }]);
+});
 posixIt("命令拒绝短令牌时立即排续签，旧令牌不再出借，也不催重新授权", async () => {
   const kind = "sample:sso", refresh = vi.fn(async () => ({ expiresAt: Date.now() + 3600_000 }));
   add({ refresh });
