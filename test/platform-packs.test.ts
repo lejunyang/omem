@@ -73,25 +73,22 @@ describe("platform packs", async () => {
 
   it("reads a Figma file as pages, frames, their text and the comments on them", async () => {
     connect("connect-figma");
+    // More in figma-pages.test.ts: the file is read page by page, never whole.
+    const home = { id: "1:0", name: "首页", type: "CANVAS", children: [{ id: "2:0", name: "申请退款", type: "FRAME", children: [{ id: "2:1", name: "按钮", type: "TEXT", characters: "提交申请" }, { id: "2:2", name: "隐藏", type: "TEXT", characters: "看不到", visible: false }, { id: "2:3", name: "主按钮", type: "COMPONENT", children: [] }] }] };
     routes = [
       [/api\.figma\.com\/v1\/files\/K1\/comments/, () => ({ comments: [{ id: "c1", message: "按钮再大一点", created_at: "2026-11-01T10:00:00Z", user: { handle: "小王" }, client_meta: { node_id: "2:1" } }, { id: "c2", parent_id: "c1", message: "好", created_at: "2026-11-01T11:00:00Z", user: { handle: "小安" } }] })],
-      [
-        /api\.figma\.com\/v1\/files\/K1$/,
-        () => ({
-          name: "退款流程",
-          lastModified: "2026-11-02T00:00:00Z",
-          document: { id: "0:0", name: "Document", type: "DOCUMENT", children: [{ id: "1:0", name: "首页", type: "CANVAS", children: [{ id: "2:0", name: "申请退款", type: "FRAME", children: [{ id: "2:1", name: "按钮", type: "TEXT", characters: "提交申请" }, { id: "2:2", name: "隐藏", type: "TEXT", characters: "看不到", visible: false }, { id: "2:3", name: "主按钮", type: "COMPONENT", children: [] }] }] }] },
-        }),
-      ],
+      [/api\.figma\.com\/v1\/files\/K1\/nodes\?ids=1%3A0$/, () => ({ name: "退款流程", lastModified: "2026-11-02T00:00:00Z", nodes: { "1:0": { document: home } } })],
+      [/api\.figma\.com\/v1\/files\/K1\?depth=1$/, () => ({ name: "退款流程", lastModified: "2026-11-02T00:00:00Z", document: { id: "0:0", name: "Document", type: "DOCUMENT", children: [{ ...home, children: undefined }] } })],
     ];
     const text = await tool("connect_read", { provider: "figma", kind: "file", id: "https://www.figma.com/design/K1/xxx", save: true });
+    expect(calls.some((c) => /\/v1\/files\/K1$/.test(c.url))).toBe(false);
     expect(text).toContain("# 退款流程");
     expect(text).toContain("## 首页");
     expect(text).toContain("### 申请退款");
     expect(text).toContain("- 提交申请");
     expect(text).not.toContain("看不到");
     expect(text).toContain("组件：主按钮");
-    expect(text).toContain("小王 · 2026-11-01 10:00：按钮再大一点（在“申请退款”）");
+    expect(text).toContain("小王 · 2026-11-01 10:00：按钮再大一点（在“首页 · 申请退款”）");
     expect(text).toContain("  - 小安");
     expect(one<{ uri: string }>(app.db, "select uri from sources where uri = ?", "figma:file/K1")).toBeTruthy();
   });
