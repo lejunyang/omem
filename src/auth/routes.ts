@@ -584,6 +584,17 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/evals/runs/:id/compare": "owner", "POST /api/evals/retrieval": "owner",
   "PUT /api/agent-skills/settings": "owner", "POST /api/agent-skills/sweep": "owner", "POST /api/agent-skills/restore": "owner", "POST /api/agent-skills/organize": "owner",
 
+  // Personal skills are separate from the shared skill catalog and its management permission.
+  "GET /api/my/skills": "self",
+  "GET /api/my/skills/:name": "self",
+  "PUT /api/my/skills/:name": "self",
+  "PUT /api/my/skills/:name/status": "self",
+  "DELETE /api/my/skills/:name": "self",
+  "GET /api/my/skills/:name/file": "self",
+  "POST /api/skills/:name/take-back": "owner",
+  "GET /api/members/:id/skills": "owner",
+  "GET /api/members/:id/skills/:name": "owner",
+
   // agents, skills, rules and schedules: shared by everyone, managed by a few
   ...Object.fromEntries(
     [
