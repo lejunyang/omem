@@ -1,6 +1,7 @@
 import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import YAML from "yaml";
+import { capabilityAccess, SKILLS_OWN } from "../auth/capabilities.ts";
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { commitLibrary } from "../core/git.ts";
@@ -30,9 +31,9 @@ const ENTRY = "SKILL.md";
 const TEAM_BROWSER_ONLY = "带浏览器固定步骤的技能只能放在团队层";
 const missing = (name: string) => new HttpError(404, `没有名为 ${name} 的技能`);
 
-// 能力接入前的占位，由调用方替换
-export function mayOwnSkills(_app: App, userId: string): boolean {
-  return userId === OWNER;
+/** Who may have skills of their own: the owner, and a member the owner gave 建自己的技能 (`skills.own`, auth/capabilities.ts). */
+export function mayOwnSkills(app: App, userId: string): boolean {
+  return userId === OWNER || capabilityAccess(app, userId, null).source(SKILLS_OWN) !== null;
 }
 
 function checkId(id: string, label: string) {

@@ -94,7 +94,7 @@ function changes(app: App, f: EvolutionFilter, since: string | undefined, askId?
   }));
 }
 
-type ProposalRow = { id: string; target: string; kind: "prompt" | "skill" | "settings"; title: string; body: string; reason: string; status: string; run_id: string | null; created_at: string; resolved_by: string | null; run_kind: string | null; via: string | null };
+type ProposalRow = { id: string; target: string; kind: ProposalKind; title: string; body: string; reason: string; status: string; run_id: string | null; created_at: string; resolved_by: string | null; run_kind: string | null; via: string | null };
 function proposals(app: App, f: EvolutionFilter, since: string | undefined, id?: string): EvolutionEntry[] {
   const where = ["1=1"], args: string[] = [];
   // A review's skill change that took effect by itself is listed as the change it made (changes()).
