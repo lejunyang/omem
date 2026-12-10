@@ -45,6 +45,8 @@ it.skipIf(!support.ok).each(["owner", "member"] as const)("%s 的两份 Git 配�
     '[http "https://example.test"]', '  extraHeader = Authorization: Bearer fake-login',
     '[url "https://user:fake-login@example.test/"]', '  insteadOf = example:',
     '[url "https://example.test/"]', '  insteadOf = https://fake-login@example.test/', '  insteadOf = public:',
+    '[url "git@code.example.test:"]', '  insteadOf = https://code.example.test/',
+    '[url "user:fake-login@code.example.test:"]', '  insteadOf = https://other.example.test/',
     '[includeIf "gitdir:**"]', '  path = ~/.git-credentials', '[include]', '  path = ~/.git-credentials',
     '[alias]', '  st = status -sb', '  auth = !echo fake-login',
     '[core]', '  sshCommand = ssh -i ~/.ssh/fake-login', '  quotePath = false',
@@ -68,6 +70,9 @@ it.skipIf(!support.ok).each(["owner", "member"] as const)("%s 的两份 Git 配�
     'test "$(cat "$HOME/.npmrc")" = registry=https://example.test/',
     'git init -q', 'git st', 'test "$(git config core.quotepath)" = false',
     'test "$(git config --get-all url.https://example.test/.insteadOf)" = public:',
+    // A key-based login's HTTPS-to-SSH rewrite reaches the sandbox; a rewrite carrying a password does not.
+    'test "$(git ls-remote --get-url https://code.example.test/a/b.git)" = git@code.example.test:a/b.git',
+    'test "$(git ls-remote --get-url https://other.example.test/a.git)" = https://other.example.test/a.git',
     'git commit --allow-empty -qm fixture', 'git log -1 --format="%an <%ae>"',
   ].join("\n")], { ...options, cwd, baseEnv: { HOME: home, PATH: "/usr/bin:/bin" }, env: { OMEM_DESKTOP_TOOLS: "off" } });
   let output = "", errors = "";

@@ -15,6 +15,10 @@ const preferences = new Set([
 const simpleAlias = /^(?:add|blame|branch|checkout|cherry-pick|commit|diff|fetch|log|merge|pull|push|rebase|reset|restore|revert|show|stash|status|switch|tag)(?: +--?[a-zA-Z0-9-]+)*$/;
 // Keep ordinary URL shortcuts, including "example:", with no userinfo, query or fragment.
 const publicUrl = /^(?:https?|git|ssh):\/\/[a-z0-9.-]+(?::\d+)?(?:\/[a-z0-9._~/-]*)?$/i;
+// An SSH target may name the SSH user (`git@host:`, `ssh://git@host/`): a user name, never a password (scp form has
+// no room for one). A login's rewrite of HTTPS addresses to SSH (a key-based Git login) then works in the sandbox:
+// git there calls the gated ssh, which the executor runs on the identity's own ~/.ssh (command-executor.ts memberSshArgs).
+const sshTarget = /^(?:[a-z0-9._-]+@)?[a-z0-9.-]+:(?![\\/]{2})[a-z0-9._~/-]*$|^ssh:\/\/(?:[a-z0-9._-]+@)?[a-z0-9.-]+(?::\d+)?(?:\/[a-z0-9._~/-]*)?$/i;
 
 export function sandboxGitConfig(path: string): Buffer {
   const input = readSandboxConfig(path);
@@ -36,7 +40,7 @@ export function sandboxGitConfig(path: string): Buffer {
     const name = key.slice(key.lastIndexOf(".") + 1);
     if (section === "url" && (name === "insteadof" || name === "pushinsteadof")) {
       const base = key.slice(4, key.lastIndexOf("."));
-      if (!publicUrl.test(base) || !(publicUrl.test(value) || /^[a-z][a-z0-9-]*:$/i.test(value))) continue;
+      if (!(publicUrl.test(base) || sshTarget.test(base)) || !(publicUrl.test(value) || /^[a-z][a-z0-9-]*:$/i.test(value))) continue;
       section = `url "${base}"`;
     } else if (!preferences.has(key) && !(/^alias\.[a-z][a-z0-9-]*$/.test(key) && simpleAlias.test(value))) continue;
     const quoted = value.replace(/[\\"]/g, "\\$&");
