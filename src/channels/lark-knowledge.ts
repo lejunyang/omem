@@ -12,7 +12,7 @@ import { wikiNodesChanged } from "../sources/catalog.ts";
 import { asOwner, cliUser } from "./lark-auth.ts";
 import { larkCli } from "./lark-cli.ts";
 import { knowledgeOrigin } from "./lark-host.ts";
-import { CRAWL_HALT, FAILURE_KINDS, continueCrawl, crawlBusy, crawlLoop, crawlSummary, failureKind, forgetCrawl, getCrawl, markCrawlTracked, requeueCrawl, startSpaceCrawl, stopCrawl, wikiChildren, type FailureKind, type WikiCrawl } from "./lark-wiki.ts";
+import { CRAWL_HALT, FAILURE_KINDS, continueCrawl, crawlBusy, crawlLoop, crawlPage, crawlSummary, failureKind, forgetCrawl, getCrawl, markCrawlTracked, requeueCrawl, startSpaceCrawl, stopCrawl, wikiChildren, type FailureKind, type WikiCrawl } from "./lark-wiki.ts";
 
 export { knowledgeOrigin };
 
@@ -660,13 +660,25 @@ async function readOne(app: App, kb: KnowledgeBase, share: number): Promise<KbRe
   if (crawlBusy(c.id)) return { ...out, skippedBecause: "正在读" };
   const before = { read: c.read, known: c.known ?? 0, skipped: c.skipped, failed: c.failed };
   continueCrawl(app, c.id, { batch: share, background: false });
-  const after = await crawlLoop(app, c.id);
+  readingOn.set(app, { kb: kb.id, name: kb.name, crawl: c.id, since: Date.now() });
+  const after = await crawlLoop(app, c.id).finally(() => readingOn.delete(app));
   Object.assign(out, { read: after.read - before.read, known: (after.known ?? 0) - before.known, skipped: after.skipped - before.skipped, failed: after.failed - before.failed, done: after.status === "done" });
   // Paused on a lost login, a missing permission or a broken network: said, and the reading stops there.
   if (after.status === "paused" && after.halted) out.error = after.halted;
   if (out.read || out.known || out.skipped || out.failed)
     run(app.db, "insert into lark_kb_reads(at, kb_id, space_id, read, known, skipped, failed) values(?,?,?,?,?,?,?)", now(), kb.id, kb.targetSpace!, out.read, out.known, out.skipped, out.failed);
   return out;
+}
+
+/** The knowledge base the reading is on now (one at a time), for the overview. */
+const readingOn = new WeakMap<App, { kb: string; name: string; crawl: string; since: number }>();
+/** What the reading is on now: the knowledge base, since when, and the page it is reading (a slow page shows here). */
+export function readingNow(app: App) {
+  const r = readingOn.get(app);
+  if (!r) return null;
+  const page = crawlPage(r.crawl);
+  const sec = (t: number) => Math.round((Date.now() - t) / 1000);
+  return { kb: r.kb, name: r.name, seconds: sec(r.since), page: page ? { title: page.title, url: page.url, seconds: sec(page.since) } : null };
 }
 
 export type DailyReport = { at: string; budget: number; read: number; results: KbReadResult[]; skipped?: string };
@@ -1068,7 +1080,7 @@ export function knowledgeOverview(app: App) {
   return {
     counts,
     discovery: { running: discoveryRunning(app), last: lastDiscovery(app) },
-    reading: { running: readingRunning(app), last: lastReading(app), day, hold: paceHold(app) },
+    reading: { running: readingRunning(app), now: readingNow(app), last: lastReading(app), day, hold: paceHold(app) },
     digest: { pending: one<{ n: number }>(app.db, "select count(*) n from lark_kb_pending")!.n, budget: digestBudget(app), last: lastDigest(app) },
     missing,
     settings: app.config.lark.knowledge,

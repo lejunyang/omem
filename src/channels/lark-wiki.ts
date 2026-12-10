@@ -464,6 +464,9 @@ export function resumeCrawls(app: App) {
 const driving = new Set<string>();
 /** Crawls whose queue a loop holds right now, whoever started it (the background drive, a batch awaited by the nightly reading). */
 const looping = new Set<string>();
+/** The page each crawl is reading now (not kept: for the diagnosis of a reading that seems to stand still). */
+const onPage = new Map<string, { title: string; url: string; since: number }>();
+export const crawlPage = (id: string) => onPage.get(id) ?? null;
 
 /** Errors no page of a crawl gets past (lark-cli.ts wording, old and new): the crawl pauses on them. */
 export const CRAWL_HALT = /缺少飞书权限|登录不可用|没有可用的飞书个人登录|已撤回同意或账号不可用|token_missing|need_user_authorization|不接受你的授权|ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|socket hang up|请检查登录和网络/i;
@@ -539,7 +542,8 @@ async function readCrawl(app: App, id: string) {
       else if (c.skipCaptured && node && captured(c, entry.url, node)) c.known = (c.known ?? 0) + 1;
       else {
         // Only this page: its children come from the queue, its links stay links (or local copies).
-        const r = await importLarkDocument(app, c.spaceId, entry.url, { depth: 0, wikiChildren: false });
+        onPage.set(id, { title: entry.title ?? node?.title ?? "", url: entry.url, since: Date.now() });
+        const r = await importLarkDocument(app, c.spaceId, entry.url, { depth: 0, wikiChildren: false }).finally(() => onPage.delete(id));
         if (!c.ids.includes(r.id)) c.ids.push(r.id);
         c.read++;
         inBatch++;
