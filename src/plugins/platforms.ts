@@ -7,7 +7,7 @@ import { overrideFeatures } from "../auth/features.ts";
 import { loginProvider } from "../auth/providers.ts";
 import { markShareable } from "../auth/shareable-providers.ts";
 import { pluginConnection } from "../auth/connections.ts";
-import { upsertSource } from "../sources/store.ts";
+import { deleteSource, findSourceByUri, upsertSource } from "../sources/store.ts";
 import type { PlatformDoc, PlatformReader, PlatformWatch, PluginPlatform } from "./types.ts";
 
 /**
@@ -131,18 +131,42 @@ async function syncOne(app: App, w: Row) {
   const c = pluginConnection(app, w.user_id, w.provider);
   if (!c) throw new Error(`没有可用的${label(w.provider)}连接（没连接或要重新授权）`);
   const reader = readerOf(w.provider, w.kind);
-  const keep = async (kind: string, id: string) => {
-    const doc = await readerOf(w.provider, kind).read!(c, id);
+  const read = async (kind: string, id: string) => {
+    const r = readerOf(w.provider, kind);
+    if (!r.read) return 0;
+    const doc = await r.read(c, id);
     if (!doc?.text.trim()) return 0;
     return savePlatformDoc(app, { userId: w.user_id, spaceId: w.space_id, provider: w.provider, kind, id: doc.id ?? id, doc }).changed ? 1 : 0;
   };
-  if (!reader.changes) return keep(w.kind, w.target);
-  const { items, cursor } = await reader.changes(c, w.target, w.cursor);
+  // What a container no longer holds: its sources here are removed, keeping a tombstone.
+  const bury = (gone: { kind: string; id: string }[] | undefined) => {
+    let n = 0;
+    for (const g of gone ?? []) {
+      const s = findSourceByUri(app, w.space_id, sourceUri(w.provider, g.kind, g.id));
+      if (s && !s.deletedAt) {
+        deleteSource(app, s.id);
+        n++;
+      }
+    }
+    return n;
+  };
+  // An item that is itself a container (a file in a project) is kept by everything it holds now.
+  const keep = async (kind: string, id: string) => {
+    const r = readerOf(w.provider, kind);
+    if (!r.changes) return read(kind, id);
+    const inner = await r.changes(c, id, null);
+    let n = 0;
+    for (const it of inner.items) n += await read(it.kind, it.id);
+    return n + bury(inner.gone);
+  };
+  if (!reader.changes) return read(w.kind, w.target);
+  const { items, cursor, gone } = await reader.changes(c, w.target, w.cursor);
   // More than one pass holds: stop at an item that says where it is, and go on from there next time.
   const cut = items.length > PER_PASS ? items.slice(0, PER_PASS).findLastIndex((it) => it.cursor) : -1;
   const batch = cut >= 0 ? items.slice(0, cut + 1) : items;
   let saved = 0;
   for (const it of batch) saved += await keep(it.kind, it.id);
+  saved += bury(gone);
   run(app.db, "update platform_watches set cursor = ? where id = ?", cut >= 0 ? items[cut].cursor! : cursor, w.id);
   return saved;
 }

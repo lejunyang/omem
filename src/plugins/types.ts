@@ -116,7 +116,10 @@ export type PlatformDoc = { title: string; text: string; url?: string; updatedAt
  * One kind of thing on a platform (a Figma file, a Notion page, a GitHub repository's issues). `read`
  * turns one into a source; a container has `changes`: what in it changed since `cursor` (oldest
  * first, as things `read` by their own kind, each with the cursor just past it when it has one), and the
- * cursor to continue from next time.
+ * cursor to continue from next time. `gone`: things it no longer holds (a Figma file kept whole before
+ * its pages were kept one by one), whose sources in the watch's space are removed (with a tombstone)
+ * once the items were kept. An item that is itself a container (a file in a watched project) is
+ * kept by what it holds.
  */
 export type PlatformReader = {
   kind: string;
@@ -124,7 +127,7 @@ export type PlatformReader = {
   /** What the id is and where to find it, for the agent and the person. */
   id: string;
   read?(c: PluginConnection, id: string): Promise<PlatformDoc | null>;
-  changes?(c: PluginConnection, id: string, cursor: string | null): Promise<{ items: { kind: string; id: string; cursor?: string }[]; cursor: string | null }>;
+  changes?(c: PluginConnection, id: string, cursor: string | null): Promise<{ items: { kind: string; id: string; cursor?: string }[]; cursor: string | null; gone?: { kind: string; id: string }[] }>;
 };
 /**
  * A platform pack (docs/v2/connectors.md): what a connected platform can do beyond its authorization.
