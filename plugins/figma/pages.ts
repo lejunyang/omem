@@ -100,26 +100,38 @@ function remember<T>(c: PluginConnection, key: string, make: () => Promise<T>, f
 export const fileMeta = (c: PluginConnection, key: string, fresh = false) => remember(c, `meta ${key}`, () => figmaJson<FileMeta>(c, `/v1/files/${enc(key)}?depth=1`), fresh);
 
 /** The file's comments, or null without the comments scope. */
-const fileComments = (c: PluginConnection, key: string) =>
-  remember(c, `comments ${key}`, async () => {
-    try {
-      return (await figmaJson<{ comments: FigmaComment[] }>(c, `/v1/files/${enc(key)}/comments`)).comments;
-    } catch (e) {
-      if ((e as { status?: number }).status === 403) return null;
-      throw e;
-    }
-  });
+const fileComments = (c: PluginConnection, key: string, fresh = false) =>
+  remember(
+    c,
+    `comments ${key}`,
+    async () => {
+      try {
+        return (await figmaJson<{ comments: FigmaComment[] }>(c, `/v1/files/${enc(key)}/comments`)).comments;
+      } catch (e) {
+        if ((e as { status?: number }).status === 403) return null;
+        throw e;
+      }
+    },
+    fresh,
+  );
 
 type NodesReply = { name: string; lastModified: string; nodes: Record<string, { document: FigmaNode } | null> };
 
-/** One node with everything under it, or `tooBig` with how many nodes sit directly in it. */
-async function loadNode(c: PluginConnection, key: string, id: string, maxBytes: number): Promise<{ file: string; lastModified: string; node: FigmaNode | null; tooBig?: number }> {
+/**
+ * One node with everything under it, or, past `maxBytes`, `tooBig`: how many nodes sit directly in it
+ * (null when even that list is too large).
+ */
+async function loadNode(c: PluginConnection, key: string, id: string, maxBytes: number): Promise<{ file: string; lastModified: string; node: FigmaNode | null; tooBig?: number | null }> {
   const r = await boundedJson<NodesReply>(c, `/v1/files/${enc(key)}/nodes?ids=${enc(id)}`, maxBytes);
   if (r) return { file: r.name, lastModified: r.lastModified, node: r.nodes[id]?.document ?? null };
   const top = await boundedJson<NodesReply>(c, `/v1/files/${enc(key)}/nodes?ids=${enc(id)}&depth=1`, maxBytes);
-  const node = top?.nodes[id]?.document ?? null;
-  return { file: top?.name ?? key, lastModified: top?.lastModified ?? "", node: node ? { ...node, children: [] } : null, tooBig: node?.children?.length ?? 0 };
+  const node = top?.nodes[id]?.document;
+  if (node) return { file: top.name, lastModified: top.lastModified, node: { ...node, children: [] }, tooBig: node.children?.length ?? 0 };
+  const meta = await fileMeta(c, key);
+  const known = (meta.document.children ?? []).find((p) => p.id === id);
+  return { file: meta.name, lastModified: meta.lastModified, node: { id, name: known?.name ?? id, type: known?.type ?? "CANVAS", children: [] }, tooBig: null };
 }
+const tooBigText = (name: string, n: number | null) => `这一页太大，没读：${name}（${n === null ? "顶层节点太多" : `${n} 个顶层节点`}）`;
 
 /** `<file key>:<node id>`, or a link with `node-id`. */
 export function pageRef(id: string): { key: string; node: string } {
@@ -162,7 +174,7 @@ export async function readPage(c: PluginConnection, id: string, opts: { maxBytes
   if (!loaded.node) throw new FigmaError(`Figma 文件 ${key} 里没有节点 ${page}`, 404);
   const n = loaded.node;
   const base = { id: `${key}:${page}`, title: `${loaded.file} · ${n.name}`, url: nodeLink(key, page), updatedAt: loaded.lastModified || undefined };
-  if (loaded.tooBig !== undefined) return { ...base, text: `这一页太大，没读：${n.name}（${loaded.tooBig} 个顶层节点）` };
+  if (loaded.tooBig !== undefined) return { ...base, text: tooBigText(n.name, loaded.tooBig) };
   // A node that is not a page reads as the one frame it is.
   const r = renderPage(key, n.type === "CANVAS" ? n : { ...n, id: `${n.id}#`, name: n.name, type: "CANVAS", children: [n] }, { level: 2 });
   if (!r.text) return { ...base, text: "" };
@@ -177,14 +189,21 @@ export async function readPage(c: PluginConnection, id: string, opts: { maxBytes
   return { ...base, text: `${r.text}${tail}` };
 }
 
-/** The file's visible pages as `page` items when it changed after `cursor` (its `lastModified`). */
+/**
+ * The file's visible pages as `page` items when it changed since `cursor`: its `lastModified`, then
+ * how many comments it has and the latest time one was made or resolved (comments do not move
+ * `lastModified`, and they are part of the pages' sources).
+ */
 export async function fileChanges(c: PluginConnection, id: string, cursor: string | null) {
   const key = fileKey(id);
   const meta = await fileMeta(c, key, true);
+  const comments = await fileComments(c, key, true);
+  const latest = (comments ?? []).reduce((m, x) => [m, x.created_at, x.resolved_at ?? ""].sort().at(-1)!, "");
+  const now = comments ? `${meta.lastModified} ${comments.length} ${latest}` : meta.lastModified;
   // The whole file kept as one source before pages were: pages take its place.
   const gone = [{ kind: "file", id: key }];
-  if (cursor && meta.lastModified <= cursor) return { items: [], cursor, gone };
-  return { items: visiblePages(meta).map((p) => ({ kind: "page", id: `${key}:${p.id}` })), cursor: meta.lastModified, gone };
+  if (cursor === now) return { items: [], cursor, gone };
+  return { items: visiblePages(meta).map((p) => ({ kind: "page", id: `${key}:${p.id}` })), cursor: now, gone };
 }
 
 /** A whole file at once, page after page, up to FILE_CHARS. */
@@ -205,7 +224,7 @@ export async function readFile(c: PluginConnection, id: string, opts: { maxBytes
     const p = pages[i];
     const loaded = await loadNode(c, key, p.id, opts.maxBytes ?? PAGE_BYTES);
     let part: string;
-    if (loaded.tooBig !== undefined) part = `## ${p.name}\n\n这一页太大，没读：${p.name}（${loaded.tooBig} 个顶层节点）`;
+    if (loaded.tooBig !== undefined) part = `## ${p.name}\n\n${tooBigText(p.name, loaded.tooBig)}`;
     else {
       if (!loaded.node) continue;
       const r = renderPage(key, loaded.node, { level: 3 });
@@ -220,7 +239,7 @@ export async function readFile(c: PluginConnection, id: string, opts: { maxBytes
   let text = parts.join("\n\n");
   if (text.length > cap) text = `${text.slice(0, cap)}\n\n（已截断：超过 ${cap} 字符）`;
   if (left) text += `\n\n（还有 ${left} 个页面没列，盯着这个文件（connect_watch）可以按页面存）`;
-  const comments = await fileComments(c, key);
+  const comments = await fileComments(c, key, true);
   const tail = comments?.length ? `\n\n## 评论\n\n${commentsText(comments, where)}` : "";
   return { id: key, title: meta.name, text: `${text || "（文件里没有文字）"}${tail}`, url: `https://www.figma.com/design/${key}`, updatedAt: meta.lastModified };
 }
