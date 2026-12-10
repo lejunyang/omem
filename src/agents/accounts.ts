@@ -192,8 +192,7 @@ export function accountEnv(app: App, userId: string, entry: AccountEntry): Recor
   return Object.fromEntries(Object.entries(entry.account.env).map(([k, v]) => [k, expandHome(v, home)]));
 }
 
-export function localAccount(app: App, userId: string, backend: string): SandboxAccount {
-  const home = accountHome(app, userId);
+export function localAccount(app: App, userId: string, backend: string, home = accountHome(app, userId)): SandboxAccount {
   const masked = [...credentialStateRels(app).map(rel => join(home, rel)), ...defaultLoginPaths.map(path => path.startsWith("~/") ? join(home, path.slice(2)) : path),
     ...(process.env.SSH_AUTH_SOCK ? [process.env.SSH_AUTH_SOCK] : [])];
   return { userId, backend, home, masked, env: {}, hide: [app.home], ro: [join(app.home, "bin"), omemInstallDir(), ...credentialInstallDirs(app)] };

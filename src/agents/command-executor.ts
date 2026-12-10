@@ -97,7 +97,7 @@ export function memberSshArgs(command: string, args: readonly string[], home: st
   return statSync(config, { throwIfNoEntry: false })?.isFile() && canonical(config) === config ? ["-F", config, ...args] : [...args];
 }
 
-function executorMounts(app: App, user: string, scope: CommandSandbox, call: Call, command: CredentialCommand | undefined, git: boolean, npm: boolean,
+export function executorMounts(app: App, user: string, scope: CommandSandbox, call: Call, command: CredentialCommand | undefined, git: boolean, npm: boolean,
   method?: CredentialMethod) {
   if (!isAbsolute(call.cwd)) throw new Error("工作目录必须是绝对路径");
   // cwd is interpreted INSIDE the new namespace. It never authorizes a host bind mount.

@@ -1,0 +1,126 @@
+import { z } from "zod";
+import type { CommandJudgeCall } from "../../packages/plugin-sdk/credential.ts";
+import { audit } from "../auth/permissions.ts";
+import type { App } from "../core/app.ts";
+import { all, one, run, withinTx } from "../core/db.ts";
+import { OWNER } from "../core/users.ts";
+import { HttpError, now } from "../core/util.ts";
+import { credentialArgs, type credentialCommand } from "./credential-outcome.ts";
+import { describeCredential, readOnlyCredentialCall } from "./credentials.ts";
+import { addRunEvent } from "./runs.ts";
+
+type Entry = NonNullable<ReturnType<typeof credentialCommand>>;
+export const operationPluginSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}:[a-z][a-z0-9-]{0,31}$/);
+export const operationEffectSchema = z.enum(["read", "write"]);
+const opSchema = z.string().min(1).max(300).refine(op => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(op), "操作键必须是单行且没有控制字符");
+export const operationFactSchema = z.object({ plugin: operationPluginSchema, op: opSchema, effect: operationEffectSchema.nullable() }).strict();
+const descriptionSchema = z.object({
+  op: opSchema, effect: z.enum(["read", "write", "unknown"]), lendable: z.boolean().optional(),
+  label: z.string().max(120).optional(), why: z.string().max(200).optional(),
+}).strict();
+
+type Effect = z.infer<typeof operationEffectSchema>;
+type FactChange = z.infer<typeof operationFactSchema>;
+type Fact = FactChange & {
+  label: string | null; why: string | null; source: "card" | "settings" | null; by: string | null;
+  ask_id: string | null; run_id: string | null; seen: number; last_seen_at: string | null;
+  hits: number; last_hit_at: string | null; created_at: string; updated_at: string;
+};
+export type DescribedOperation = z.infer<typeof descriptionSchema> & {
+  plugin: string; declared: z.infer<typeof descriptionSchema>["effect"]; source: "owner" | "plugin";
+};
+
+export async function describeCall(app: App, { method, command }: Entry, call: CommandJudgeCall): Promise<DescribedOperation | null> {
+  if (!command.describe) return null;
+  const hook = command.describe;
+  const described = await describeCredential(app, method, async (input, ctx) =>
+    descriptionSchema.parse(await hook(input, ctx)), { ...call, argv: [...call.argv] });
+  if (!described || method.signal.aborted) return null;
+  const { op, effect: declared, label, why } = described, plugin = method.kind;
+  const fact = one<Fact>(app.db, "select * from operation_facts where plugin=? and op=?", plugin, op);
+  const at = now(), cutoff = new Date(Date.parse(at) - 60_000).toISOString();
+  // Read facts on every call. Throttle only observation writes, without delaying an owner edit.
+  if ((fact || declared === "unknown") && (!fact?.last_seen_at || fact.last_seen_at <= cutoff)) {
+    withinTx(app.db, () => {
+      const changed = run(app.db, `update operation_facts set label=?, why=?, seen=seen+1, last_seen_at=?
+        where plugin=? and op=? and (last_seen_at is null or last_seen_at<=?)`, label ?? null, why ?? null, at, plugin, op, cutoff).changes;
+      if (!changed && !fact) run(app.db, `insert into operation_facts(plugin,op,label,why,seen,last_seen_at,created_at,updated_at)
+        select ?,?,?,?,1,?,?,? where not exists (select 1 from operation_facts where plugin=? and op=?)`,
+      plugin, op, label ?? null, why ?? null, at, at, at, plugin, op);
+    });
+  }
+  return { ...described, plugin, declared, effect: fact?.effect ?? declared, source: fact?.effect ? "owner" : "plugin" };
+}
+
+export function describedCall<T extends CommandJudgeCall>(call: T, description: DescribedOperation | null): T {
+  if (!description) return call;
+  const { op, effect, source } = description;
+  return { ...call, described: { op, effect, source } };
+}
+
+export async function credentialReadOnly(app: App, { method, command }: Entry, call: CommandJudgeCall,
+  description: DescribedOperation | null, legacy = true) {
+  const declared = command.readOnly?.find(credentialArgs(call.argv).matches);
+  if (description?.source === "owner")
+    return { read: description.effect === "read" && description.lendable !== false, declared };
+  if (declared) return { read: true, declared };
+  if (description) return { read: description.effect === "read" && description.lendable !== false, declared };
+  const read = legacy && !!command.readOnlyCall && await readOnlyCredentialCall(app, method, command.readOnlyCall, { ...call, argv: [...call.argv], cwd: "" });
+  return { read, declared };
+}
+
+export function listOperationFacts(app: App, by: string, filters: { plugin?: string; effect?: Effect | "pending" } = {}) {
+  if (by !== OWNER) throw new HttpError(403, "操作认定只有本人能查看");
+  const { plugin, effect } = filters;
+  return all<Fact>(app.db, `select * from operation_facts
+    where plugin=coalesce(?,plugin) and (coalesce(?,'all')='all' or coalesce(effect,'pending')=?)
+    order by plugin, op`, plugin ?? null, effect ?? null, effect ?? null);
+}
+
+export function setOperationFact(app: App, by: string, change: FactChange,
+  evidence?: { askId: string; runId: string | null; label?: string; why?: string }) {
+  if (by !== OWNER) throw new HttpError(403, "操作认定只有本人能修改");
+  const { plugin, op, effect } = operationFactSchema.parse(change);
+  withinTx(app.db, () => {
+    const before = one<Pick<Fact, "effect" | "label" | "why">>(app.db, "select effect, label, why from operation_facts where plugin=? and op=?", plugin, op);
+    const at = now(), source = evidence ? "card" : "settings";
+    if (before) {
+      run(app.db, `update operation_facts set effect=?,label=?,why=?,source=?,by=?,ask_id=?,run_id=?,updated_at=? where plugin=? and op=?`,
+        effect, evidence ? evidence.label ?? null : before.label, evidence ? evidence.why ?? null : before.why,
+        source, by, evidence?.askId ?? null, evidence?.runId ?? null, at, plugin, op);
+    } else if (effect !== null) {
+      run(app.db, `insert into operation_facts(plugin,op,effect,label,why,source,by,ask_id,run_id,created_at,updated_at)
+        values(?,?,?,?,?,?,?,?,?,?,?)`,
+      plugin, op, effect, evidence?.label ?? null, evidence?.why ?? null, source, by, evidence?.askId ?? null, evidence?.runId ?? null, at, at);
+    }
+    audit(app, by, "operation.fact", plugin, { plugin, op, from: before?.effect ?? null, to: effect, source,
+      askId: evidence?.askId ?? null, runId: evidence?.runId ?? null });
+  });
+}
+
+export function clearOperationFact(app: App, by: string, key: Pick<FactChange, "plugin" | "op">) {
+  setOperationFact(app, by, { ...key, effect: null });
+}
+
+export function noteOperationFactHit(app: App, runId: string | null, description: DescribedOperation | null) {
+  if (description?.source !== "owner" || description.effect !== "read" || description.lendable === false) return;
+  const { plugin, op } = description;
+  const hit = run(app.db, "update operation_facts set hits=hits+1, last_hit_at=? where plugin=? and op=? and effect='read'", now(), plugin, op);
+  if (hit.changes && runId) addRunEvent(app, runId, "status", { text: `按本人的认定：只读（${op}）`, plugin, op });
+}
+
+export function operationFactText(description: DescribedOperation) {
+  const { op, label, effect, source } = description;
+  const known = `${source === "owner" ? "本人已认定为" : "插件判断为"}${effect === "read" ? "只读" : "写操作"}`;
+  return [`操作：${label || op}`, effect === "unknown" ? "" : known].filter(Boolean).join("\n");
+}
+
+export function answerOperationFact(app: App, description: DescribedOperation, effect: Effect, by: string, askId: string, runId: string | null) {
+  const { plugin, op, label, why } = description;
+  setOperationFact(app, by, { plugin, op, effect }, { askId, runId, label, why });
+  const writeVerb = /(?:^|[^a-z0-9])(?:create|update|delete|send|remove|insert|write|modify|patch|publish|submit|deploy)(?=$|[^a-z0-9])/i;
+  if (effect !== "read" || !writeVerb.test(op.replace(/([a-z0-9])([A-Z])/g, "$1 $2"))) return;
+  const warning = "操作键含有常见的写操作动词，已按你的选择记为只读，请核对。";
+  if (runId) addRunEvent(app, runId, "status", { text: warning, plugin, op, askId });
+  return warning;
+}

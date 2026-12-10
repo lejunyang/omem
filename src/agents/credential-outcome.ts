@@ -1,7 +1,8 @@
+import { credentialReadOnly, describeCall, describedCall, type DescribedOperation } from "./operation-facts.ts";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { one, run } from "../core/db.ts";
-import { COMMAND_OUTPUT_LIMIT, now } from "../core/util.ts";
+import { COMMAND_FULL_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT, now } from "../core/util.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
 import { canStartLogin, credentialHold, credentialOutcomeCall, expireCommandCredential, renewableLogin, startCredentialLogin } from "./credentials.ts";
@@ -46,6 +47,8 @@ export function borrowedAiLogin(ctx: ToolContext) {
 export const outcomeSchema = z.object({
   command: z.string().min(1).max(100), args: z.array(z.string().max(100_000)).max(10_000),
   code: z.number().int(), output: z.string().max(COMMAND_OUTPUT_LIMIT), cwd: z.string().max(4000).optional(),
+  stdout: z.string().max(Math.ceil(COMMAND_FULL_OUTPUT_LIMIT / 3) * 4).optional(),
+  stderr: z.string().max(Math.ceil(COMMAND_FULL_OUTPUT_LIMIT / 3) * 4).optional(),
 }).strict();
 
 /**
@@ -68,7 +71,7 @@ export function credentialCommand(name: string, args: string[] = []) {
   return best;
 }
 
-export function credentialArgs(args: string[]) {
+export function credentialArgs(args: readonly string[]) {
   const options = new Map<string, string | true>();
   for (const [i, arg] of args.entries()) {
     if (arg === "--") break;
@@ -224,12 +227,14 @@ export { executedCommands, type ExecutedCommand } from "./command-record.ts";
  * `reported`: the agent's reading of it (report_command_trouble), for the plugin to confirm or correct.
  */
 export async function pluginOutcome(app: App, entry: NonNullable<ReturnType<typeof credentialCommand>>, call: { holder: string; runId: string; command: string; args: string[]; cwd?: string; code: number; output: string },
-  reported?: NonNullable<CommandOutcomeCall["reported"]>) {
+  reported?: NonNullable<CommandOutcomeCall["reported"]>, description?: DescribedOperation | null) {
   const { method, command } = entry;
   if (!command.outcome) return null;
   const member = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", call.runId)?.user_id ?? call.holder;
-  const verdict = await credentialOutcomeCall(app, method, command.outcome, { command: call.command, argv: [...call.args], cwd: call.cwd ?? "", member, runId: call.runId,
-    code: call.code, output: call.output, holder: call.holder, ...(reported ? { reported } : {}) });
+  const input = { command: call.command, argv: [...call.args], cwd: call.cwd ?? "", member, runId: call.runId,
+    code: call.code, output: call.output, holder: call.holder, ...(reported ? { reported } : {}) };
+  const described = description === undefined ? await describeCall(app, entry, input) : description;
+  const verdict = await credentialOutcomeCall(app, method, command.outcome, describedCall(input, described));
   if (!verdict || method.signal.aborted) return null;
   return { ...verdict, applyUrl: verdict.reason === "denied" ? applicationUrl(verdict.applyUrl) : null };
 }
@@ -240,14 +245,18 @@ export async function pluginOutcome(app: App, entry: NonNullable<ReturnType<type
  * plugin had said so (the plugin's hook was asked about the report first); the execution itself was recorded when it ended.
  */
 export async function credentialOutcome(app: App, user: string, runId: string, req: z.infer<typeof outcomeSchema>, remind = true, onBehalf = false,
-  verdict?: CommandTrouble): Promise<{ reason?: OutcomeReason; applyUrl?: string | null; notice?: string; why?: string }> {
+  verdict?: CommandTrouble): Promise<{ reason?: OutcomeReason; applyUrl?: string | null; notice?: string; why?: string; unrecognized?: boolean }> {
   const entry = credentialCommand(req.command, req.args);
   if (!entry) return {};
   const { method, command } = entry;
   const record = (reason?: OutcomeReason) => rememberExecuted(runId, { holder: user, command: req.command, args: req.args, cwd: req.cwd ?? "",
     code: req.code, output: req.output, plugin: method.kind, sandbox: false, reason, remind, onBehalf });
+  const canAskOwner = remind && user !== OWNER && app.config.credentials.ownerFallback;
+  const member = command.describe ? one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", runId)?.user_id ?? user : user;
+  const call = { command: req.command, argv: req.args, cwd: req.cwd ?? "", member, runId };
+  const described = !verdict && command.outcome ? await describeCall(app, entry, call) : undefined;
   // The plugin's code first; without an answer from it, the declared JSON fields.
-  const hook = verdict ? null : await pluginOutcome(app, entry, { holder: user, runId, command: req.command, args: req.args, cwd: req.cwd, code: req.code, output: req.output });
+  const hook = verdict ? null : await pluginOutcome(app, entry, { holder: user, runId, command: req.command, args: req.args, cwd: req.cwd, code: req.code, output: req.output }, undefined, described);
   const seen = { plugin: method.kind, program: baseName(req.command), argsHash: digest(req.args), holder: user, runId };
   if (hook && hook.reason !== "ok" && hook.reason !== "failed") pluginRecognized(app, seen.plugin, seen.program, req.output);
   // The plugin's code said nothing: an output the agent's reports taught omem before (command-learning.ts), never on exit 0.
@@ -273,7 +282,8 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     const trouble = !hook && undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
     if (trouble) reportTrouble(app, runId, trouble);
     const hint = failureHint(runId, req.command);
-    return hint ? { ...result, notice: hint } : result;
+    // An explicit plugin verdict is authoritative, even when its exit code says otherwise.
+    return { ...result, ...(!hook && { unrecognized: true }), ...(hint && { notice: hint }) };
   }
   let notice: string | undefined;
   if (result.reason === "expired" || result.reason === "unauthenticated") {
@@ -295,12 +305,15 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     }
   }
   if (resource && result.reason === "denied") recordAccess(app, method.kind, resource, user, false, runId, result.applyUrl ?? undefined);
-  // A member's own write (not a declared read) that his login may not do: the owner can be asked to run it once.
-  if (result.reason === "denied" && remind && user !== OWNER && app.config.credentials.ownerFallback &&
-      !command.readOnly?.find(credentialArgs(req.args).matches)) {
-    for (const [key, at] of deniedWrites) if (Date.now() - at >= DENIED_WRITE_MS) deniedWrites.delete(key);
-    deniedWrites.set(deniedKey(user, method.kind, req.args), Date.now());
-    notice = (notice ? notice + " " : "") + `这是写操作。可以先让${userName(app, user)}自己申请权限；要请${nameForOthers(app, OWNER)}用他的${method.name}执行这一次，就原样再运行同一条命令，omem 会发卡片请他批准（只对这一次有效）。`;
+  if (result.reason === "denied" && canAskOwner) {
+    const description = described === undefined ? await describeCall(app, entry, call) : described;
+    const { read } = await credentialReadOnly(app, entry, call, description, false);
+    if (!read && description?.lendable !== false) {
+      for (const [key, at] of deniedWrites) if (Date.now() - at >= DENIED_WRITE_MS) deniedWrites.delete(key);
+      deniedWrites.set(deniedKey(user, method.kind, req.args), Date.now());
+      const effect = description?.effect === "unknown" ? "还未认定这条命令的性质。" : "这是写操作。";
+      notice = (notice ? notice + " " : "") + `${effect}可以先让${userName(app, user)}自己申请权限；要请${nameForOthers(app, OWNER)}用他的${method.name}执行这一次，就原样再运行同一条命令，omem 会发卡片请他批准（只对这一次有效）。`;
+    }
   }
   const said = [learned?.notice, notice].filter(Boolean).join(" ");
   return said ? { ...result, notice: said } : result;

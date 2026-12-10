@@ -75,6 +75,7 @@ import type { CodingRecovery } from "./code-recovery.ts";
 import { SandboxStartError } from "./spawn.ts";
 import { canonical, runAccess, under } from "./own-sandbox.ts";
 import { ownRun } from "./own-run.ts";
+import { applyGrants } from "./sandbox-grants.ts";
 import { workspaceMounts } from "./workspaces.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
 import { runAccount } from "./run-account.ts";
@@ -775,7 +776,7 @@ export function prepareRun(
       input.worktreeAccess === "read" || readOnly ? "read" : "write") : undefined;
   };
   const isolation = ownRun(app, profile, cwd, guestTurn || !allowWrites || !!input.shadow, input.runId,
-    { workspace: mounts, userId, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? sandboxKind(input) : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app)) });
+    { workspace: mounts, userId, spaceId: space.id, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? sandboxKind(input) : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app)) });
   if (isolation.box?.isolatedNetwork) { base.hostname = "127.0.0.1"; toolBase = base.origin; }
   // Someone else's browser opens only in a desktop executor, which mounts that person's own profiles and nothing
   // else (desktop-executor.ts). A member's run outside any sandbox runs here as omem's own system user, where a
@@ -790,6 +791,20 @@ export function prepareRun(
   if (account && workspace && input.worktreeAccess === "read" && input.runId) {
     const dir = canonical(cwd);
     if (under(dir, join(canonical(app.runsDir), input.runId, "snap"))) workspace.rw.push(dir);
+  }
+  // A member's account sandbox: the owner's card-approved mounts for this user or space. The same
+  // workspace object reaches the command executor (commandWork), so protected commands share them;
+  // a one-off run on a borrowed login replaces the workspace with an empty one and gets none.
+  if (account && !guestTurn && !input.shadow) {
+    const granted = applyGrants(app, { userId, spaceId: space.id, runId: input.runId ?? null,
+      home: canonical(account.home), masked: account.masked });
+    if (granted.grants.length || granted.missing.length) {
+      workspace = { ...(workspace ?? { ro: [], rw: [] }),
+        ro: [...(workspace?.ro ?? []), ...granted.ro], rw: [...(workspace?.rw ?? []), ...granted.rw],
+        grants: granted.grants };
+      if (granted.missing.length && input.runId)
+        addRunEvent(app, input.runId, "status", { text: "本人授权但这台机器上不存在的目录本轮跳过：" + granted.missing.join("、") });
+    }
   }
   if (isolation.box && spec?.cwd && !input.cwd) {
     const target = canonical(cwd);
@@ -861,7 +876,13 @@ export function prepareRun(
   const environment = `# 环境\n\n${userId !== OWNER ? `- 这次是在为 ${userName(app, userId)} 工作（不是 omem 的主人），只能使用其有权访问的空间；对话里的“本人”指 ${userName(app, userId)}；omem 的主人是 ${nameForOthers(app, OWNER)}，提到时写名字\n` : outward ? `- 说明里的“本人”指 ${outward}。回答和发出去的消息里不写“本人”：对别人称“${outward}”，对 ${outward} 自己称“你”\n` : ""}${commandNote}- 当前空间：${space.id}（${space.name}，${kindLabel(space.kind)}）${textOnly}${!capabilities.localTools ? "" : space.rootPath ? `\n- 工作目录是该空间关联的目录：${space.rootPath}` : `\n- 工作目录是该空间的知识库目录（wiki/ 下是页面 Markdown）`}${guide ? `\n\n## 空间说明（SPACE.md）\n\n${guide}` : ""}${repoGuides ? `\n\n${repoGuides}` : ""}${related.length ? `\n\n## 相关空间\n\n${relatedGuide(related, !!scoped, searchTools)}` : ""}${mesh ? `\n\n## 网络里的其他 omem\n\n${mesh}` : ""}${lessons ? `\n\n## 本人的偏好与以往经验（记忆中保存，按需遵循；与本次要求冲突时以本次为准）\n\n${lessons}` : ""}${mounted.text ? `\n\n## 这个空间和仓库的技能（这里的做法，做对应的事之前先用 read_skill 读全文并照做）\n\n${mounted.text}` : ""}${skills ? `\n\n## 可用技能（做对应的事之前先读全文并照做）\n\n${skills}` : ""}${agents ? `\n\n## 已有的 Agent 档案（${agentUse}）\n\n${agents}` : ""}${routing ? `\n\n## 任务选型（交办时用 execution 选择）\n\n${routing}` : ""}`;
   const system = [common, body, environment].join("\n\n---\n\n");
   const commandWork = (): WorkspaceMounts => {
-    if (isolation.box) return isolation.box.plan.work;
+    // The executor shares the run's final mounts: card-approved folders go with it too. A run on a
+    // borrowed login replaces this workspace with an empty one below, so those one-offs get none.
+    if (isolation.box) {
+      const work = isolation.box.plan.work;
+      return { ...work, ro: [...work.ro, ...(isolation.box.grantRo ?? [])], rw: [...work.rw, ...(isolation.box.grantRw ?? [])],
+        grants: isolation.box.grants };
+    }
     const dir = canonical(cwd);
     const shareCwd = ![canonical(app.home), canonical(account!.home), "/tmp", "/"].some(root => under(root, dir));
     const read = guestTurn || !allowWrites || !!input.shadow;

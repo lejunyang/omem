@@ -58,7 +58,21 @@ type CommandMatch = {
   /** Named options, e.g. { instance: "sample", verbose: true }. False requires absence. */
   options?: Record<string, string | boolean>;
 };
-export type CommandJudgeCall = { command: string; argv: readonly string[]; cwd: string; member: string; runId: string | null };
+export type CommandDescription = {
+  /** Stable operation key (1–300 characters, single line, no control characters). */
+  op: string;
+  /** Effect on the remote service. Writing a local output file does not count. */
+  effect: "read" | "write" | "unknown";
+  /** False if this invocation must never borrow a login, even for a read. */
+  lendable?: boolean;
+  label?: string;
+  why?: string;
+};
+export type CommandJudgeCall = {
+  command: string; argv: readonly string[]; cwd: string; member: string; runId: string | null;
+  /** The host's current reading of the operation, including any owner fact. */
+  described?: Pick<CommandDescription, "op" | "effect"> & { source: "owner" | "plugin" };
+};
 export type CommandVerdict = {
   action: "allow" | "approve" | "deny" | "log"; title?: string; reason?: string; approver?: "caller" | "owner"; key?: string;
   /**
@@ -67,6 +81,8 @@ export type CommandVerdict = {
    * the judge can let such calls through from then on; the person sees and edits the list in the plugin's settings.
    */
   remember?: { setting: string; value: string; label?: string };
+  /** With `approve`: asks the owner to classify an operation whose effect is uncertain. */
+  askEffect?: boolean;
 };
 /** One command-line tool the credential provides. */
 export type CredentialCommand = {
@@ -92,6 +108,8 @@ export type CredentialCommand = {
   memberCommandEnv?(ctx: CredentialContext, argv: readonly string[]): Promise<Record<string, string>>;
   /** Called after enabled operation rules, with the caller's read-only credential context. */
   judge?(call: CommandJudgeCall, ctx: CredentialContext): Promise<CommandVerdict | null> | CommandVerdict | null;
+  /** Classify the full invocation in the owner's read-only context, within 3 seconds. */
+  describe?(call: CommandJudgeCall, ctx: CredentialContext): Promise<CommandDescription | null> | CommandDescription | null;
   readOnly?: CommandMatch[];
   /** Optional rules for replaying this command during an evaluation. */
   replay?: {
@@ -223,6 +241,8 @@ export type CredentialDef = {
 export type CredentialApi = {
   /** Older hosts omit this flag and cannot register memberCommandEnv. */
   supportsMemberCommandEnv?: true;
+  /** Older hosts omit this flag: they reject a command's `describe` and a verdict's `askEffect`. */
+  supportsCommandDescribe?: true;
   /** Check the host's declaration rules without reading values or claiming a variable. */
   acceptsCommandLoginEnv?(key: string): boolean;
   credential(def: CredentialDef): void;

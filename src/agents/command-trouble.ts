@@ -37,7 +37,8 @@ import { currentRules, decide, digest, operationWho, saveOperationRules } from "
 import { canonical, normalizeSandbox, shortPath, under } from "./own-sandbox.ts";
 import { reportTrouble, type TroubleArea } from "./run-trouble.ts";
 import { addRunEvent } from "./runs.ts";
-import { pathAccess, sandboxView, writableRoots, type SandboxView } from "./sandbox-access.ts";
+import { grantAt, pathAccess, sandboxView, writableRoots, type SandboxView } from "./sandbox-access.ts";
+import { offerSandboxGrant } from "./sandbox-grants.ts";
 import type { ToolContext } from "./tools.ts";
 
 export const TROUBLE_KINDS = ["no_login", "expired", "denied", "sandbox", "missing_tool"] as const;
@@ -269,7 +270,11 @@ async function sandboxReport(ctx: ToolContext, runId: string, a: TroubleReport, 
     const got = pathAccess(view, target);
     const need = a.access ?? "read";
     const allowed = need === "write" ? ["rw", "tmp", "layer"].includes(got.access) : !["hidden", "absent"].includes(got.access);
-    if (allowed) return seen + `omem 的沙箱允许${need === "write" ? "写" : "读"} ${target}（${describe(got)}）。挡住它的不是 omem 的沙箱：看看路径存不存在、文件本身的权限，或者 Agent 后端自己的沙箱。omem 没有按沙箱问题处理。`;
+    if (allowed) {
+      const expanded = target.startsWith("~") ? join(view.home, target.slice(1)) : target;
+      const grant = grantAt(view, expanded);
+      return seen + `omem 的沙箱允许${need === "write" ? "写" : "读"} ${target}（${describe(got)}${grant ? "，这是本人授权的目录" : ""}）。挡住它的不是 omem 的沙箱：看看路径存不存在、文件本身的权限，或者 Agent 后端自己的沙箱。omem 没有按沙箱问题处理。`;
+    }
     return seen + blockedPath(ctx, runId, view, a, got, program);
   }
   if (host) return seen + blockedHost(ctx, runId, view, host, program);
@@ -293,6 +298,7 @@ function blockedPath(ctx: ToolContext, runId: string, view: SandboxView, a: Trou
   if (got.access === "hidden" && view.hiddenBySetting.some(h => canonical(expanded).startsWith(canonical(h))))
     return head + "这是本人在沙箱设置里隐藏的位置（设置 → 安全 → 沙箱），本人定的，不要绕开；需要的话告诉本人。";
   // The one setting that opens a place to a run: the owner's own sandbox lists extra writable folders.
+  // This path stays for folders inside the owner's HOME; everywhere else asks for a scoped grant below.
   if (view.kind === "own" && (ctx.userId ?? OWNER) === OWNER) {
     const dir = directoryOf(canonical(expanded));
     let path: string | null = null;
@@ -304,10 +310,21 @@ function blockedPath(ctx: ToolContext, runId: string, view: SandboxView, a: Trou
       return head + `已问本人要不要把 ${shortPath(path)} 加进沙箱的可写目录${asked === "again" ? "（之前问过，还在等回答）" : ""}，同意后从下一轮起生效。这一轮先把文件写到可写的地方，或先做别的。`;
     }
   }
+  // Every other grantable path (a member's account sandbox, or a HOME-outside path in the owner's):
+  // ask the owner once and keep the answer as a scoped sandbox grant for the next run.
+  const subject = ctx.userId ?? OWNER;
+  const offered = offerSandboxGrant(app, {
+    runId, subject, spaceId: ctx.spaceId, path: expanded, need, program, why: a.why,
+    home: view.home, masked: view.masked,
+  });
+  if (offered === "asked" || offered === "again")
+    return head + `已请本人决定要不要把这个目录开放给沙箱${offered === "again" ? "（之前问过，还在等回答）" : ""}；同意后下一轮起可用，这一轮先换别的办法或告诉对方。`;
+  if (offered === "refused")
+    return head + "本人之前对这个目录选过“不行”，七天内不会再问；这一轮先换别的办法或告诉对方。";
   troubleFor(app, runId, "sandbox", program, `${need === "write" ? "写" : "读"} ${target} 被挡：${describe(got)}（${a.why}）`, program);
   return head + (view.kind === "account"
-    ? "成员的账号沙箱只挂他的账号目录和工作区，没有能加挂载的设置；已记给本人。这一轮换个可写的地方，或告诉对方。"
-    : "没有现成的设置能放开它；已记给本人。这一轮换个可写的地方，或告诉对方。");
+    ? "成员的账号沙箱只挂他的账号目录和工作区，这个位置不能授权；已记给本人。这一轮换个可写的地方，或告诉对方。"
+    : "没有现成的设置能放开它，这个位置也不能授权；已记给本人。这一轮换个可写的地方，或告诉对方。");
 }
 
 function directoryOf(path: string) {
