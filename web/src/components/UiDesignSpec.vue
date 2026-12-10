@@ -4,8 +4,8 @@ import { useRoute, useRouter } from "vue-router";
 import { get, onServerEvent } from "../api";
 import { hasCap } from "../lib/caps";
 import {
-  colorValues, LEVEL_LABEL, modeLabel, originOf, originRef, originText, paintable, ruleText, valueText,
-  type ComponentEntry, type Pattern, type RawSpec, type SpecDetail, type SpecProposal,
+  colorValues, LEVEL_LABEL, modeLabel, originOf, originRef, originText, paintable, ruleText, specUseText, valueText,
+  type ComponentEntry, type Pattern, type RawSpec, type SpecDetail, type SpecProposal, type SpecUse, type UdSettings,
 } from "../lib/uidesign";
 import { state } from "../store";
 import Icon from "./Icon.vue";
@@ -84,7 +84,14 @@ const parts = computed(() => [
 const spec = computed(() => detail.value?.merged ?? null);
 const chain = computed(() => detail.value?.chain ?? [props.name]);
 const from = (ref: Parameters<typeof originOf>[0]) => originText(originOf(ref, chain.value, owns.value), props.name);
-const spaces = computed(() => state.spaces.filter((s) => (s.settings?.uidesign as { spec?: string } | undefined)?.spec === props.name));
+// The spaces whose own settings use it: by default (`uidesign.spec`) or for some folders or pages (`uidesign.specs`).
+const spaces = computed<SpecUse[]>(() => state.spaces.flatMap((s) => {
+  const ud = (s.settings?.uidesign ?? {}) as UdSettings;
+  return [
+    ...(ud.specs ?? []).filter((e) => e.spec === props.name).map((e) => ({ id: s.id, name: s.name, default: false, ...(e.label ? { label: e.label } : {}), ...(e.paths ? { paths: e.paths } : {}), ...(e.pages ? { pages: e.pages } : {}), ...(e.maxWidth ? { maxWidth: e.maxWidth } : {}) })),
+    ...(ud.spec === props.name ? [{ id: s.id, name: s.name, default: true }] : []),
+  ];
+}));
 
 const colors = computed(() => Object.entries(spec.value?.tokens.color ?? {}).map(([name, v]) => ({ name, values: colorValues(v, spec.value?.tokens.modes), origin: from(originRef.color(name)) })));
 const scales = computed(() => {
@@ -127,7 +134,7 @@ watch(() => props.name, () => { openComp.value = null; openPattern.value = null;
         <h2>{{ detail.name }}</h2>
         <p class="muted small">
           <template v-if="chain.length > 1">继承 {{ chain.slice(1).join(" → ") }}</template><template v-else>不继承别的规范</template>
-          <template v-if="spaces.length"> · 用在 {{ spaces.map((s) => s.name).join("、") }}</template>
+          <template v-if="spaces.length"> · 用在 {{ spaces.map(specUseText).join("；") }}</template>
           <template v-else> · 没有空间直接用它</template>
         </p>
       </header>

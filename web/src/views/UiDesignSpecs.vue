@@ -71,7 +71,7 @@ const settingsLink = computed(() => `#/settings?tab=spaces&space=${encodeURIComp
           <span v-if="s.error" class="badge danger" :title="s.error.message">读不了</span>
           <span v-if="s.extends" class="muted">继承 {{ s.extends }}</span>
           <span v-if="s.components !== undefined" class="muted">组件 {{ s.components }} · 模式 {{ s.patterns }}</span>
-          <span v-if="s.spaces.length" class="muted ellipsis sp" :title="s.spaces.map(specUseText).join('；')">用在 {{ s.spaces.map(specUseText).join("；") }}</span>
+          <span v-for="(u, k) in s.spaces" :key="`${u.id}-${k}`" class="muted use">用在 {{ specUseText(u) }}</span>
         </span>
       </router-link>
     </template>
@@ -92,8 +92,11 @@ const settingsLink = computed(() => `#/settings?tab=spaces&space=${encodeURIComp
 </template>
 
 <style scoped>
-.sp {
+/* One line per space that uses it; a scope's folders and pages wrap instead of being cut off. */
+.use {
   max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .err {
   color: var(--danger);
