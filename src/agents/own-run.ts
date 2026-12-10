@@ -21,6 +21,7 @@ import { sandboxData } from "./sandbox-data.ts";
 import { homeStore, homeLayers, homeSubmounts, layersWork, overlaySupport } from "./sandbox-home.ts";
 import { addRunEvent, runUser } from "./runs.ts";
 import { defaultLoginPaths, canonical, normalizeSandbox, ownMounts, shortPath, under, type OwnSandbox } from "./own-sandbox.ts";
+import { applyGrants, grantCount } from "./sandbox-grants.ts";
 
 function backendState(profile: AgentProfile | undefined, profiles: AgentProfile[]) {
   const layout = profile && (profile.stateLayout ?? sourceOf(profile));
@@ -52,7 +53,7 @@ function checkStateDirectory(path: string) {
     throw new Error("沙箱状态路径需要目录：" + dir);
 }
 
-type MountContext = { userId?: string; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: string[] };
+type MountContext = { userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: string[] };
 
 export function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: boolean, runId?: string | null, context: MountContext = {}): { box?: OwnSandbox; note?: string } {
   const settings = app.config.agents.ownSandbox;
@@ -92,7 +93,8 @@ export function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: b
     && !!statSync(dir, { throwIfNoEntry: false })?.isDirectory() && !homeSubmounts(dir).length && layersWork(store);
   if (layered) box.workLayer = dir;
   return { box, note: (overlay.ok ? "HOME 的修改保存在本身份层。" : "HOME 只读：" + overlay.reason + "。") + "在 omem 沙箱里。可写：" + [...box.plan.rw.map(p => shortPath(p, box.home)), "/tmp（本轮临时目录）"].join("、") + "。"
-    + (layered ? "工作目录只读：本轮在里面写的东西不落盘、结束即丢。" : "") };
+    + (layered ? "工作目录只读：本轮在里面写的东西不落盘、结束即丢。" : "")
+    + (box.grantMissing?.length ? `本人授权但这台机器上不存在的目录本轮跳过：${box.grantMissing.map(p => shortPath(p, box.home)).join("、")}。` : "") };
 }
 
 function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readOnly: boolean, runId: string | null | undefined, context: MountContext, settings: App["config"]["agents"]["ownSandbox"], stateLayout = backendState(profile, app.config.agents.profiles)): OwnSandbox {
@@ -142,7 +144,14 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
     throw new Error("工作目录范围太大，不能在本人沙箱中授予写权限");
   const exe = profile?.transport === "doubao-cli" ? doubaoExecutable(profile) : profile?.command;
   const program = exe ? resolveCommand(exe, withAgentPath({ ...process.env, ...profile?.env, ...context.env })) : null;
-  return { ...box, plan: ownMounts(box, dir, context.workspace?.(readOnly), context.inbox, program) };
+  // Card-approved mounts for this user/space (sandbox-grants.ts): re-checked against the login layout now.
+  // The synthetic "example" run of the status page must not count hits.
+  // A restricted run (a guest's turn, a shadow, a read-only investigation) gets none: the owner approved them for ordinary runs.
+  const grants = context.restricted ? { ro: [], rw: [], missing: [], grants: [], skipped: [] } : applyGrants(app, { userId: context.userId ?? runUser(app, runId ?? null), spaceId: context.spaceId ?? null,
+    runId: runId && runId !== "example" ? runId : null, home, masked });
+  const planned = ownMounts({ ...box, grantRo: grants.ro, grantRw: grants.rw, grants: grants.grants, grantMissing: grants.missing },
+    dir, context.workspace?.(readOnly), context.inbox, program);
+  return { ...box, grantRo: grants.ro, grantRw: grants.rw, grants: grants.grants, grantMissing: grants.missing, plan: planned };
 }
 
 export function sandboxStatus(app: App, config = app.config) {
@@ -165,6 +174,7 @@ export function sandboxStatus(app: App, config = app.config) {
   };
   const store = homeStore(data, home, "owner");
   return { ...config.agents.ownSandbox, home, overlay: overlaySupport(store), layers: homeLayers(store), fullAccessGrants, fullAccess: config.agents.fullAccess, support: sandboxSupport(), backends,
+    grants: grantCount(app),
     defaults: { exampleBackend: example?.id, writable, hidden: [data, ...credentialStatePaths(app)], loginPaths: defaultLoginPaths },
     visibility: "默认遮住常用登录文件和凭据插件的状态目录，其他 HOME 文件的写入由本机写时复制能力决定，额外隐藏目录可加到 hidden。成员自有账号另行隔离，云端和其他设备不在这台的沙箱里。",
     warning: config.agents.fullAccess === "all" ? "没进沙箱的运行不受任何限制（指后端的沙箱和审批）。omem 工具授权与命令垫片照常检查。" : undefined };

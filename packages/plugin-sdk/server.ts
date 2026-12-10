@@ -4,7 +4,7 @@ export type * from "./otlp.ts";
 export type { TelemetryEventV1, TelemetryLevel, TelemetryType, TelemetryPattern, TelemetryContent, TelemetryContext, TelemetrySubscription } from "./telemetry.ts";
 import type { TelemetrySubscription } from "./telemetry.ts";
 import type { ZodType } from "zod";
-export type { CommandJudgeCall, CommandOutcomeCall, CommandOutcomeVerdict, CommandVerdict, CredentialApi, CredentialCommand, CredentialContext, CredentialDef, CredentialOutcome, CredentialPrompt, CredentialShow, CredentialStep } from "./credential.ts";
+export type { CommandDescription, CommandJudgeCall, CommandOutcomeCall, CommandOutcomeVerdict, CommandVerdict, CredentialApi, CredentialCommand, CredentialContext, CredentialDef, CredentialOutcome, CredentialPrompt, CredentialShow, CredentialStep } from "./credential.ts";
 import type { PluginConnection } from "./objects.ts";
 
 export type CallContext = {

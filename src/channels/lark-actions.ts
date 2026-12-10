@@ -270,9 +270,9 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
     // A command held by the command rules, waiting for its approver (agents/command-gate.ts).
     const { decideCommandCard } = await import("../agents/command-gate.ts");
     const act = String(value?.action ?? "");
-    const approve = ["approve","run","always"].includes(act);
+    const approve = ["approve", "run", "always", "effect-read", "effect-write"].includes(act);
     try {
-      const card = await decideCommandCard(app, inter.payload as { askId?: string }, approve, operatorUser() ?? `lark:${operator}`, approve ? ["approve","run","always"].indexOf(act) : undefined);
+      const card = await decideCommandCard(app, inter.payload as { askId?: string }, approve, operatorUser() ?? `lark:${operator}`, approve ? act : undefined);
       closeInteraction(app, inter.id, operator);
       return { toast: { type: "success", content: approve ? "已批准" : "已拒绝" }, card: rawCard(buildCard(card as never)) };
     } catch (e) {

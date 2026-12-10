@@ -1,0 +1,192 @@
+---
+title: 2026-12-10 前半的变化
+summary: 从最近变化页移出的记录，正文保持原样。
+kind: reference
+updated: 2026-12-11
+---
+
+## 2026-12-10：设计页点测后的几处修正
+
+在演示数据上把设计页的流程点了一遍（提议的接受和拒绝、改原文件并保存、批注、批量忽略并记成例外、交给修复的面板、对应关系的增删、数据页），改了这些：
+
+- **例外的日期**：检查页“记成例外”写进规范的 `at` 原来取 UTC 的日子，早上八点前会写成前一天；现在按配置的时区（`src/uidesign/checks.ts`）。
+- **提议的依据**：例外提议的依据是某次检查（`uidesign-check:<id>`），规范页原来把这串内部写法原样显示，现在是链到那次检查的“这次检查”；提议标题不再重复前面标签里的种类。
+- **小处**：原型页批注框的提示用场景的名字；“转成正式代码”弹层里的分支名是单行输入（`promptDialog` 的字段加了 `line`）。
+- **演示数据**：退款原型的各个场景有了截图（代码里画的示意图，存成那一版运行的产物）；确认的那一版的页面检查和场景摘要对上；源码检查所在的交办有分支，“交给修复”的分支会预填。`uidesign-proto`、`uidesign-check`、`uidesign-compare` 三张文档截图重画。
+- **没点的**：“按批注改”“转成正式代码”“交给修复”只看了弹层和面板，没有提交（演示服务上提交会起真的 Agent）；这三条的后端路径在测试里用假 Agent 走过。
+
+## 2026-12-10：文档站有了“界面设计协作”一页
+
+- **新页** `site/features/uidesign.md`，放在导航“编码”一组里：规范库、设计助理和简报、原型（三种做法、版本和场景、批注、调样式、按批注改、确认、转正的四档完成度）、源码 / 页面 / 对照三种检查和问题怎么处理、扩展里走查这一页、Figma 能读能写什么；末尾是设置键、三项权限、`omem uidesign lint` 和已知的限制。
+- **相关页各加一句链过来**：Agent 与技能（插件带的三个档案）、浏览器扩展（「选择」页的提给原型和走查）、编码（交付时的界面检查、章节表）、交办与评审（“界面规范”评审项）、数据（编码与流程里的“界面设计”）、插件（Figma 平台包）。
+- **六张截图**：`uidesign-specs`、`uidesign-brief`、`uidesign-proto`、`uidesign-check`、`uidesign-compare`、`insights-uidesign`，由 `scripts/doc-screens.ts` 用示例商城的演示数据生成。
+
+## 2026-12-10：页面问题记成例外时带上元素的选择器
+
+- 页面检查和对照检查的问题，`node` 存的是元素的选择器；原来记成例外时按节点 id 去快照里找，找不到，例外只带页面路径，等于把整页都放过。现在直接用问题上的选择器。
+- 没有指到元素的页面问题不能一键记成例外（会放过整页），提示在规范里手写范围。原型的检查对象不是地址，例外只带选择器。
+- 代码 `src/uidesign/checks.ts` 的 `exceptionOf`，测试 `test/uidesign-checks.test.ts`。
+
+## 2026-12-10：扩展里走查这一页（uidesign X1）
+
+- **入口**：扩展侧边栏「选择」页顶上多了分段“选择 / 走查”。“走查这一页”在当前标签页采页面快照（和助手的 `uidesign_probe` 同一套采集，节点文字先遮盖），按页面所在空间的设计规范检查，不经助手。
+- **接口** `POST /api/uidesign/walk`：不带快照时回空间、规范、认组件的规则，原型预览页另回能不能和确认的版本对照；带快照时跑页面检查（给了 `baseline` 再对照），按“页面地址 + 场景”存成检查，上次忽略的问题沿用。没对上空间、没有规范、规范读不了各有回答。
+- **结果**：摘要、按规则分组的问题；点一条在页面上框出元素并滚到可见，悬停临时框；每条可忽略（可记成例外）、提给原型、复制；“在 omem 里打开”到检查页。页面刷新或地址变了提示重新走查。
+- 代码 `src/uidesign/walk.ts`、`chrome/src/sidepanel/WalkPanel.vue`、`use-walk.ts`、`chrome/src/inject/walk-marks.ts`；设计在 `docs/v2/ui-design.md` §8.6。
+## 2026-12-10：设计页补上对照、修复、样式补丁的入口，数据页有了“界面设计”（uidesign U2）
+
+- **检查页的对照检查**：标题区写基准（原型的版本和场景、Figma 节点、页面快照，能链的链过去），问题按“没找到 / 多出来的 / 组件 / 样式 / 布局关系 / 尺寸”分块。“对应关系”一块列出人给的配对和这次用上的配对（按选择器、按打分和把握），能删一对、加一对（`PUT /api/uidesign/pairs`）；“没找到”的问题上“指给它”预填基准一边。页面上没有“重新检查”，存下后让助手在对话里再对照一次。
+- **交给修复**：多选问题后“交给修复…”选仓库空间和分支、补一句，调 `POST /api/uidesign/fix`；只交有文件位置的问题；不能交时写原因（权限、没配路径、沙箱、没有文件位置）。仓库空间的“界面设计”设置里能填 `uidesign.fixPaths` 了。
+- **原型页**：样式补丁的批注带标记，列出每个属性的原值 → 新值和 token，写不回的写原因；场景的页面检查链到检查记录；转正后每个场景的对照结果列在完成度下面。
+- **数据页**：数据 → omem 自己 → 编码与流程 下面多“界面设计”，简报、原型、检查各一排数，没有数据时写清楚。新接口 `GET /api/uidesign/stats?space=&days=`（`src/uidesign/stats.ts`）。
+- **检查详情多了只读字段**：`fix`（能不能交给修复、原因、默认分支），对照检查的 `compare`（基准、对应关系存在哪），`?pairs=1` 再带配对明细和“没找到”的基准节点（`src/uidesign/checks-http.ts`）。
+
+## 2026-12-10：对照检查接上了（uidesign C2b）
+
+- **`uidesign_check` 能对照了**：给 `baseline` 时把页面快照和基准逐层比（组件、样式、布局关系、尺寸），存成一次 `compare` 检查，忽略过的问题下次仍是忽略；默认同时跑页面规则检查，另存一次。`target` 给检查对象起名。代码 `src/uidesign/compare-check.ts`。
+- **三种基准**：快照句柄 `prb…`；Figma 节点 `figma:<文件 key>:<节点 id>`（或带 node-id 的链接），宿主以调用者的 Figma 连接读、转成同一种树并存成快照（`figma-probe.ts`，组件名按规范的 `figma.names` 换）；原型版本的场景 `proto:<原型 id>[:<版本>]:<场景>`，用出版本时存下的快照。`figma_node` 加了 `save: true`（插件上下文的 `saveProbe`）。
+- **对应关系**：人给的 `pairs`（区域的根，节点 id 或选择器）按“基准 + 页面路径 + 根选择器”存进表 `uidesign_pairs`，下次自动用上；两个页面快照之间没有对应关系时按相同选择器自动配。配不上的区域在结果里提示可以给对应关系。接口 `/api/uidesign/pairs*`。检查表加了 `baseline`、`baseline_probe_id`（第 273 版迁移）。
+- **原型的版本**：每个场景存页面快照（句柄记在版本的场景上），页面检查存成检查记录（对象 `proto:<id>#scene=<场景>`），上一版忽略的问题这一版仍是忽略，“有没过的检查”只看还开着的错误。`uidesign_probe` 可以直接给原型 id（可带版本和场景）。
+- **转正后自动对照**：原型进到“前端迁移完成”时，宿主起转正交办工作区的预览，逐个场景和确认的版本对照，结果说在原型的会话里（`compare-migrated.ts`，设置 `uidesign.compareOnMigrated`，默认开）；起不来、采不到、没有快照都只说明，不影响转正。
+- **工具分组**：`uidesign`（规范、检查与对照、简报）和新的 `uidesign-proto`（原型的发起、继续、批注、交版本、转正），说明页共用；主助手的工具加上这两组。评审可用 `uidesign_probe`、`uidesign_check`。
+- 测试 `test/uidesign-compare-wire.test.ts`。
+## 2026-12-10：先改后写的样式补丁，只改样式的交办（uidesign C1b）
+
+- **调值面板**：原型预览页的批注浮层里，选中元素后点“调样式”，能改内外边距、间距、字号、字重、行高、文字和背景颜色、圆角、宽高。候选是规范的 token（间距档、字号档、带色块的颜色），也能填任意值，档位外的会标出来。改动马上作用在页面上，可以逐项或全部撤销；同一类元素有好几个时可以选“只改这一个 / 改这一类”。纯函数在 `src/uidesign/tweak-overlay.ts`。
+- **样式补丁**：“存成补丁”记成一条批注（`uidesign_comments.patch`，第 273 版迁移），正文是宿主写的一句话，访客也能存（`src/uidesign/patches.ts`）。这一版没写回的补丁页面上自动套上；旧版本的、写不回的点“再套上看看”才套。
+- **写回源码**：按批注改时补丁结构化地交给原型处理者（选择器、范围、元素文字、源码位置、原值、新值、token）；技能 `uidesign-prototype` 加了“样式补丁怎么写回”；写不回的标 `cannot`，退成普通批注、补丁留着。
+- **只改样式的交办**：工具 `uidesign_fix(repo_space, branch, request?, findings?)`（分组 `uidesign-fix`）和 `POST /api/uidesign/fix`。不做编码前检查、不写方案，评审最轻一档且只过一次；仓库空间设置 `uidesign.fixPaths` 限定能改的文件，越界的一轮整轮回退重做，连续两次停下；结果在新分支 `fix/…` 上；评审通过后重查带来的问题，没再出现的标“已改”（`src/uidesign/fix.ts`）。
+- **成员**：能力 `uidesign.fix`（按仓库，默认关），是“发起交办只限本人”的一个例外；成员发起的在沙箱里跑，他的这次交办里编码和评审能用交结果的工具（`src/uidesign/fix-runs.ts`）。
+- 测试 `test/uidesign-tweak.test.ts`、`test/uidesign-fix.test.ts`。
+
+## 2026-12-10：网页的“设计”：规范、简报、原型、检查（uidesign U）
+
+- **入口**：侧栏“设计”，列表列顶上四个标签，地址 `#/uidesign/<specs|briefs|protos|checks>/<对象>`；列表按当前空间（和它的仓库）取，换空间跟着换。代码 `web/src/views/UiDesign*.vue`、`web/src/components/UiDesign*.vue`，纯逻辑 `web/src/lib/uidesign.ts`。
+- **规范**：合并后的 token、组件和自有块、页面模式、规则和例外，每项写来自哪份规范（页面读继承链上每一份的 `own` 自己判断）；读不了时写出文件和字段；这份和上一级的提议带“现在 / 提议改成”的对照，有 `uidesign.spec.edit` 的人接受或拒绝；原文件逐个改、加、删，保存时服务端校验，失败写在那个文件下面。
+- **简报**：覆盖判断、状态、用时，全文和设计同学的决定。
+- **原型**：版本时间线、场景截图、预览票和钥匙链接（把 `t` / `k` 加到场景地址上）、每版的检查、批注和“按批注改”、确认、放弃、转正、确认下一档、交付包；按钮照服务端给的 `can`。
+- **检查**：按规则分组的问题清单，筛选，多选标已改 / 忽略（可记成例外）/ 重新打开，源码问题能复制 `文件:行`。
+- **设置**：空间设置加“界面设计”一组（`uidesign.spec`、`repoProto`、`playground`、`previewMock`），推进工作加“交任务时查界面规范”。
+- **接口只加字段**：原型的 `createdByName`、`designerName`、`itemTitle`、`busy`、`can`、`packageText`，简报的 `designerName`、`itemTitle`，提议的 `createdByName`。
+- 演示数据 `scripts/doc-screens-uidesign.ts`（示例商城 · 退款改造），测试 `test/web-uidesign.test.ts`。
+## 2026-12-10：原型转成正式代码，独立页面（uidesign C3、B3）
+
+- **四档完成度**：确认的原型记 `confirmed` → `migrated`（前端迁移完成）→ `integrated`（真实接口接入完成）→ `gated`（上线检查通过），每档记谁、何时、依据，有事项时进时间线（表 `uidesign_protos` 加 `stage`、`stages`、`promote`、`promote_run_id`，第 271 版迁移）。只能记下一档、不能往回；Agent 不能记任何一档；确认版本时宿主记第一档，转正交办评审通过时宿主记第二档，后两档由人在 `POST /api/uidesign/protos/:id/stage {stage, note}` 带说明确认。代码 `src/uidesign/promote.ts`。
+- **转正交办**：工具 `uidesign_proto_promote(proto, branch?, note?)`（分组 `uidesign`，也算进 `CODE_STARTERS`）和 `POST /api/uidesign/protos/:id/promote`，要 `code.delegate`。宿主从主干新开分支，检查命令是仓库检查 `&&` `uidesign.repoProto.promote.check`，任务书含交付包、确认的版本和场景、硬要求（拆演示依赖、接真实接口、没确认的接口留标明的 Mock 并列为“未接入”、视觉以确认的版本为准、Mock 不进线上产物）、仓库的转正技能和检查表全文（编码和评审角色没有 `read_skill`）。转正检查的结果记进 `promote.gateCheck`，只作 `gated` 的依据。`onProtoStage` 是留给走查（C2）的挂钩。
+- **技能 `uidesign-promote`**（内置插件 `uidesign`）：交互、加载、媒体和上传、依赖、接口约定、上线门禁六类检查表。
+- **独立页面**：空间设置 `uidesign.playground` 指向原型工作区仓库空间；`uidesign_proto_start(carrier: "page")` 在那里 `protos/<原型 id>/` 下做页面，数据写死，状态用地址参数（默认 `state`）切，不需要 `repoProto`。示例模板在 `test/fixtures/uidesign/playground/`。
+- 测试：`test/uidesign-promote.test.ts`、`test/uidesign-playground.test.ts`。
+## 2026-12-10：界面设计的页面快照（`uidesign_probe`）
+
+- 页面能读成带计算样式的节点树了，两个来源结构相同：本人 Chrome 里的扩展（助手通道的 `read` 任务带 `probe`，登录态和真实数据都在），和宿主经 ai-auto-desktop 开的无界面浏览器（只开 omem 的预览地址和本机开发服务）。
+- 采集代码只有一份（`src/uidesign/probe/collect.ts`）：扩展打包进注入脚本，宿主拼成源码文本执行。节点带选择器、相对父节点的位置、有意义的样式、按规范认出的组件和变体、源码位置、文字是否被裁；看不见的跳过，包装元素折掉，最多 5000 个元素。
+- 工具 `uidesign_probe(target, selector?, via?)` 把快照存成句柄、截图存成产物，交给 `uidesign_check` 做页面检查；原型每出一版也用宿主这一路给每个场景截图和查页面。
+- 这台机器没装 aad 时宿主这一路直接说“还没有页面快照”，服务状态提醒一次。
+## 2026-12-10：原型的批注，成批交给处理者改（uidesign C1a）
+
+- **一张表**：`uidesign_comments`（第 271 版迁移，PostgreSQL 升级脚本一起生成，进拉取）记原型的每条批注：原型内编号、版本、场景、选择器和定位、正文、图片、谁提的、来源（预览页、扩展、飞书、网页）、状态（待改、在改、改好了、关掉了）、在哪一版改掉、处理者的回话。代码 `src/uidesign/comments.ts`。
+- **预览页上提**：属于原型的预览，转发层在页面里插一段浮层脚本（`comment-overlay.ts`，原生 JS、Shadow DOM），脚本和它的接口由宿主在 `/pv/<id>/__omem/` 下直接回（`comments-preview.ts`，用 A4 留的两个挂钩），按预览 cookie 认人：登录的人记账号，钥匙访客填名字。右下角“批注”展开侧栏，点选元素提、切版本和场景、看谁说了什么；元素上有编号标记，路由变了重摆，元素找不到时标记放在原来的位置。
+- **扩展和网页**：扩展「选择」在原型预览页上多一个“提给原型”，带计算样式、间距和截图；网页接口 `/api/uidesign/protos/:id/comments`（列表、提）、`/api/uidesign/comments/:id`（改）、`…/comments/hand-off`（按批注改）、`/api/uidesign/comment-target`（扩展认页面）。
+- **飞书**：版本消息发到飞书后记下消息 id；在它下面回复（不 @ 机器人）记成这一版的批注，带图片，不再交给助手。
+- **按批注改**：`uidesign_proto_continue(comments=true)` 把待改的批注作为一批交给同一个处理者会话，标“在改”；处理者用 `uidesign_proto_comments(update=…)` 逐条标改好或留话；交新一版时改好的记在那一版、其余退回待改，版本消息列出改了哪些、没改哪些。处理者的技能 `uidesign-prototype` 加了“按批注改”一节。
+- **权限**：能看原型所在空间的人和钥匙访客能看和提；改状态要是提的人、原型的发起人或本人。
+- 测试 `test/uidesign-comments.test.ts`、`chrome/src/shared/pick-proto.test.ts`。
+
+## 2026-12-10：界面设计的页面规则检查器（`checkProbe`）
+
+- `src/uidesign/check/page-rules.ts` 的 `checkProbe(probe, spec)` 实现了：对一棵带计算样式的页面树（来自扩展、宿主的无界面浏览器或 Figma 节点）查 `token-color`、`spacing-scale`、`font-scale`、`raw-control`、`text-overflow`、`contrast`、`pattern-consistency`。纯函数，三种来源同一套代码；`pageCheckText` 出给 Agent 的文字版。
+- 例外按页面路径（glob）和选择器（自己或祖先命中）；规范里“允许的覆盖”按 `where` 和属性放行；每条规则最多报 50 条，多出来的记数。
+- 页面上判断不了的不查：`component-override`（拿不到组件默认值，只在源码检查里查）；和祖先同色的文字按继承处理；渐变、图片背景和整层 `opacity` 不参与对比度。
+- 还没有调用方：页面快照的采集、存检查结果的表和工具在后面的包。测试 `test/uidesign-page-rules.test.ts`。
+
+## 2026-12-10：一万片段以上的空间走向量图索引
+
+- `src/search/vector-graph.ts`：usearch（可选依赖，`allowBuilds` 放行，经 CommonJS 入口加载，ESM 入口在 pnpm 目录里找不到二进制）的 HNSW 图，余弦、int8，连接数 32，查询看 512 个候选。每个空间一代两份文件：`<键>.g<代>.rows`（头 32 字节 `OMG1` + 按片段 id 排好的 int8 向量 + ids + scales）和 `<键>.g<代>.hnsw`（键是行号），`<键>.graph.json` 指向当前一代（模型哈希、日志位置、行数）。`GraphRows.open` 只把 ids 和 scales 读进内存，图用 `view` 映射。
+- `MemoryIndex`（`vectors.ts`）新增 `graph: { min, build }`：过门槛的空间先找能用的一代，校验模型、日志下限、行数和抽样后打开，从 `vector_log` 回放（改过、删掉的行进 `masked`，当前内容进旁边的小矩阵 `delta`）；没有就照旧载入内存并排队建图，建好后下一次 `prepare` 换上并删掉旧一代和原来的 `.vec` 快照。检索时图给 `max(200, 2 × limit)` 个候选（再加最多 200 补被屏蔽的），从 rows 文件读回向量，按和矩阵相同的式子打分。`masked` 加 `delta` 超过该空间 5%（至少 5000）时建新一代；失败的空间一小时内不重试。
+- 建图：`vector-graph-build.ts` 的 `buildGraph` 从库里按 id 分页读，边写 rows 文件边加进图，最后写指针；`vector-graph-worker.ts` 是检索进程派生的子进程（nice 10，一半核最多 8 线程），写 `<键>.graph.building` 标记，检索进程退出时不停。别的进程在建时只等它的结果。
+- `read-worker.ts`：usearch 能加载时打开图，门槛默认 1 万，`OMEM_VECTOR_GRAPH_MIN` 改门槛或 `off`。`scripts/eval-retrieval.ts` 输出带上检索进程的 `vectorIndex` 统计。
+- 效果（数字和对照组在 `docs/v2/evaluation.md`「向量图索引对照」）：T2 子集融合 nDCG@10 86.55 → 86.48；真实问题完整检索 150 个里 146 个前 10 条不变；向量一路跨全部空间 3.7 s → 0.43 s，内存 2.75 GB → 0.21 GB，`cache/vectors` 2.1 GB → 5.3 GB。
+- 测试：`test/vectors.test.ts` 的 graph spaces。
+
+## 2026-12-10：目录树：知识库文档原地更新，知识库节点变化只清相关空间
+
+- `src/sources/catalog.ts`：知识库文档只改了标题（地址、节点、知识库都没变，最常见的情况）时 `retitlePage` 只改它的节点或副本叶子的标题和排序，放回原父节点（由下面更早的页面先建成目录的节点保留原排序键；新位置与邻居同级相同才整棵重建）。其他改动由 `patchCatalog` 调用 `rebuildHead`，按 `build` 的做法把该文档所在知识库（`wiki:<id>` 或 `wiki:?`）那一支从树里的行重新生成（行按 `rowOrder`、灰显节点按 `wiki_nodes` 顺序逐轮加入，用 `WikiData.kids` 索引），只在依赖其他分支的情况下放弃（“知识库互相挂靠”“同级排序相同”）。返回值里的 `others` 是位置跟着变了的其他材料（第二份副本成为节点本身），逐篇重算目录关注程度。
+- 新增 `catalogWikiChanged(app, touched, {moved, added})`：只丢掉含有被改节点、其上下级或所在知识库的树；`moved` 时整空间重算只针对丢掉树的空间和没有缓存树的空间（`scheduleNodeLevels` 新增 `except`）；新读到的节点和读权限变化（`shift`）只逐篇重算其下材料。`scheduleNodeLevelsLater` 也带 `except`。`catalogRenamed` 不带 `touched` 时行为不变。
+- `src/channels/lark-wiki.ts` `recordWikiNodes`：记录改动的节点、上下级、知识库，交给 `catalogWikiChanged`；带副本的新节点改为只重算这篇副本的目录关注程度，不再丢掉该空间的树。
+- `catalogChanged`：没有空间的材料事件按材料原地更新（以前清掉所有空间的树）；带空间、id 不是材料的事件（设目录关注程度）不再丢树，调用方已在同一棵树上传过关注程度。`setAttention`、`fileWorkRecords` 对每篇改动的材料通知目录树。
+- `scheduleNodeLevels`：材料删除时忘掉上次经过的位置，恢复时重新传关注程度（以前恢复的材料会留着删除前的值）。
+- 测试：`test/catalog-incremental.test.ts` 随机等价测试加入两个知识库、两个域名、/docx/ 副本、位置未读取的页面、跨库节点、节点改名/新增/移动/无权限，每一步对比整棵重建和关注程度；另加五个确定性用例（原地改名、跨分支回退、副本升为节点后的关注程度、灰显节点的轮次顺序、跨库挂靠时最后一篇被删）。`test/node-levels-pass.test.ts` 第二个用例改为断言无关空间的树保持不变。
+- 合成数据（1 万篇材料、2 万个知识库节点）上：整棵重建 130–290 ms；知识库文档改标题 4–5 ms，删除或恢复（重建一支）80–110 ms。
+- `/api/diag` 的 `eventLoop.catalog` 新增 `clearedBy`（整棵丢掉的原因：空间变了（空间 id）、知识库节点、知识库节点移动、知识库归位、合并重复文档、拉取等）、`recentClears`（最近 30 次，带时间和空间，`*` 为全部）和 `buildsBy`（没有缓存 / 缓存过期），用来查还在整棵重建的来源。
+- 常驻服务上按上面的原因计数查到两处还在整棵丢树：同一个上级无权限的知识库页面被定时刷新反复读到（`recordWikiNodes` 先把 error 写空再写回，每次都算“改了”，一个空间每分钟重建一次），改为只在能读和不能读之间变化时才算；空间的变更事件（设置、上级、代码索引、删除）以前丢掉所有空间的树，改为只丢这个空间的。
+- 之后剩下的主要是爬取知识库时一次读到一个没人采集、下面也没有节点的新页面（灰显），每次都丢掉显示它上级的树（一个空间一两分钟重建一次）。现在这种调用（`recordWikiNodes` 只有新叶子节点、不带副本）在缓存的树上重建它所在知识库那一支（`addLeaves` → `rebuildHead`）；上级显示在别的知识库下面、树里已有同名键等情况仍丢树。过期的树被清掉时不再计入 `cleared`。`clearedBy` 的“知识库节点”带上变化种类（新节点、改名、移动、读权限变了、上级读不了、知识库名）和树里显示的是这个节点、相邻节点还是所在知识库。
+
+## 2026-12-10：界面检查的结果存下来，接进交付和评审（uidesign B1c）
+
+- **存下每次检查**：新表 `uidesign_checks`（一次检查）和 `uidesign_findings`（一条问题，带状态 open / fixed / ignored、备注、改的人和时间），进拉取同步，第 269 版迁移（PostgreSQL 升级脚本一起生成）。同一对象（`task:<交办>:T<n>`、`work:<交办>`、页面地址加场景）再查时沿用“忽略”：按问题 id 认，行号变了按规则、文件或节点、值认。代码 `src/uidesign/checks.ts`。
+- **交付时自动查**：按修改项推进的交办里，`finish_task` 时这一项的提交改了界面文件、仓库空间有设计规范，宿主查这一项改的行（`src/uidesign/finish-lint.ts`）。有错误：这一项不算完成，工具报错并给问题清单；只有提醒：照常完成，提醒附在这一项上；连续三次被挡：放行，这一项上写“界面规范检查未过”给评审；规范读不了：不挡，写明没查。设置 `uidesign.lintOnFinish`（默认开，在“助手”区域）；没有规范的空间不跑 Git、不多花时间。
+- **工具**（分组 `uidesign`）：`uidesign_check(probe)` 对页面快照跑页面检查并存下（页面检查器还是桩，B1a 在写；`target` / `baseline` 是对照检查的参数，先说明还没做）；`uidesign_findings` 列检查、读问题、批量改状态，忽略时 `exception: true` 生成一条规范的例外提议（不直接改规范），评审运行里只读；`uidesign_lint` 加 `save` 存成一次检查。页面快照的最小存取 `src/uidesign/probe-store.ts`（存在数据目录 `uidesign/probes/`，按空间限定），合并 B1b 时对齐。
+- **接口**：`GET /api/uidesign/checks`（按空间、交办、运行、对象、种类）、`GET /api/uidesign/checks/:id`、`GET /api/uidesign/findings`（按空间和状态）、`POST /api/uidesign/findings/status`（批量），都只到看的人能读的空间。
+- **评审项“界面规范”**：内置插件 `uidesign` 加档案 `uidesign-checker` 和技能 `uidesign-check`。Agent 档案的 frontmatter 现在可以写 `review`（标签、阻断级别、加入条件）：本人没在 `review.checks` 里配它时，它就是一个评审项（`src/agents/review.ts` 的 `offeredChecks`），本人的配置优先。评审条件加字段 `change.uiSpec`（有改动的仓库所在空间有规范）；`uidesign-checker` 的条件是它为真且改了样式或组件文件。按修改项推进的交办里，评审负责人的说明会列出满足加入条件的评审项。评审运行可用 `uidesign_spec`、`uidesign_lint`、`uidesign_findings`。
+- **编码角色**：`coder` 加 `uidesign_lint`、`uidesign_spec` 和“界面规范”一节；`skills/omem/references/code.md`、`uidesign.md` 同步。
+- 测试 `test/uidesign-checks.test.ts`（假 Agent 走一轮：`FAKE_UI_LINT` 让编码 Agent 先写出档位外的间距，被挡后照建议改）。
+## 2026-12-10：仓库里的原型（界面设计协作 B2）
+
+- **约定**：仓库空间设置 `uidesign.repoProto` 写这个仓库怎么出原型：`command`（带 Mock 起开发服务的预览命令名）、`paths`（原型可以改的目录）、`sceneParam`（地址里选场景的写法，含 `{scene}`）、`scenes`、`quickCheck`、`skill`、`promote`（只存）。保存时校验；发起时缺什么就列什么。代码 `src/uidesign/repo-proto.ts`。
+- **一个原型**：表 `uidesign_protos`（第 269 版迁移）。处理者是内置插件 `uidesign` 的档案 `uidesign-prototyper`，做法在技能 `uidesign-prototype`。每一轮是标了 `uidesign.proto` 的 `agent` 运行（`agents/jobs.ts` 交给 `src/uidesign/protos.ts` 的 `runProtoTurn`）：第一轮从交办的工作区池租工作区、从主干开 `proto/<id>`、起固定 id 的预览；之后的要求沿用同一个 Agent 会话，工作区和开发服务不关。在做和等确认的原型，工作区不会被交办收回。
+- **交版本**：`uidesign_proto_snapshot`。宿主先核对改动都在 `paths` 里（越界整版不收），再提交、跑 `quickCheck`、逐个场景请求开发服务、做源码检查；有页面快照的实现（`setSceneCapture`，B1b 注册）时再截图和调 `checkProbe`。检查没过的版本照存，标出来交给处理者定。版本存在 `uidesign_proto_versions`，消息发到发起的会话。
+- **确认和交付包**：发起人和简报里的设计同学各收到一张“确认这一版”卡；确认后原型进 `confirmed`，宿主把交付说明（`uidesign_proto_handoff`）、场景、检查和改动的文件整理成 Markdown，存成运行产物并记进事项时间线。再交版本回到 `review`。
+- **工具和接口**：主助手用 `uidesign_proto_start`、`uidesign_proto_continue`、`uidesign_proto_status`（发起人可要钥匙链接）、`uidesign_proto_comments`（批注还没做）；接口 `/api/uidesign/protos*`（列表、读、确认、放弃）。
+- **成员**：新能力 `uidesign.proto`（空间，默认关）。成员发起要这台机器能放进沙箱；这一轮实际没进沙箱时在后端启动前失败（`runRole` 的新选项 `requireSandbox`）。
+- **顺带修的**：内置插件 `uidesign` 和宿主的工具分组 `uidesign` 同名，加载插件时分组的工具被清空，成员拿不到任何 `uidesign_*` 工具（`src/plugins/registry.ts`）。
+- 测试 `test/uidesign-protos.test.ts`，假 Agent 的 `FAKE_MODE=uidesign-proto`。没做：确认版本的静态构建、推送原型分支；同一仓库两个原型的预览会互相停掉。
+
+## 2026-12-10：界面设计的源码检查（`uidesign_lint`）
+
+- 方案 `docs/v2/ui-design.md` 第 12 节的 A5。检查器在 `src/uidesign/check/`，纯函数：`scan.ts` 从 CSS、Less、SCSS、Vue 单文件、JSX / TSX、HTML 里取出样式声明和模板里的原生标签，`values.ts` 读颜色和长度，`source-lint.ts` 按规范出 `Finding[]` 和给 Agent 的紧凑文字版。不加依赖。
+- 五条规则：`token-color`、`spacing-scale`、`font-scale`、`component-override`、`raw-control`，级别取规范的 `rules`，没列的规则不查。组件 `overrides` 里列过的声明哪条规则都不报。`raw-control` 只认原生 button / input / select / textarea（含 checkbox、radio）和带点击的 div / span，别的 `insteadOf` 短语不查并在结果末尾列出。例外按 `file` 和 `selector` 生效，只写 `page` 的留给页面检查。
+- 工具 `uidesign_lint`（新分组 `uidesign`，说明页 `skills/omem/references/uidesign.md`）：在运行自己的工作区里查，默认只报相对交办基线改动的行（`git diff -U0`，没跟踪的新文件整份），参数 `paths`、`base`、`all`。路径按真实路径判断，不能出工作区。只读。
+- 还没接进 `finish_task` 和编码角色的说明（B1 做）；`loadSpec` 要等 A2，之前真实空间上都会回“没有设计规范”。测试 `test/uidesign-lint.test.ts`，夹具 `test/fixtures/uidesign/lint-spec.json`。
+## 2026-12-10：界面设计规范库（uidesign A2）
+
+- **放在哪**：一份规范是知识库里的 `library/_uidesign/<规范名>/`，随知识库的 Git 留版本：`tokens.json`、`components.yaml`（组件对照、允许的覆盖 `overrides`、`kind: custom` 的自有块）、`patterns/<id>.md`、`rules.yaml`（`extends`、规则、例外、容差）、`README.md`。缺的文件按空，只有 `tokens.json` 也能用。
+- **读和校验**：`src/uidesign/spec.ts` 用 zod 校验，`SpecError` 带文件和字段（如 `components.yaml 第 1 项（Button）.overrides[0].where`，YAML 写法错时给行列）。`loadSpec(app, 空间)` 返回合并了继承的规范，没有规范时返回 null，规范读不了时抛 `SpecError`；按文件 stat 缓存，omem 自己写完清缓存。
+- **继承**：token 逐键（档位整组替换），组件按名字（字段覆盖，`overrides` 追加），页面模式和规则按 id，例外追加，容差逐键，README 基础的在前。循环、继承自己、继承不存在的都报错。
+- **空间用哪份**：空间设置 `uidesign.spec`；仓库空间不设时用所属业务空间的，分支和交办索引跟仓库。
+- **工具**（新分组 `uidesign`，说明页 `skills/omem/references/uidesign.md`）：`uidesign_spec` 读（默认摘要，`part` 选 tokens、components、pattern:<id>、rules、readme，最多约 1.2 万字）；`uidesign_spec_propose` 只提议，一次一项（组件、自有块、覆盖、例外、页面模式、规则、token），带理由和材料引用，提议当时就校验。
+- **接口和权限**：`/api/uidesign/specs*`（列出、读合并前后和原文件、写文件、写一整份 tokens、提议列表、接受、拒绝）。新能力 `uidesign.spec.edit`（全局，默认谁都没有，本人按人打开）管写文件和接受拒绝；读按能读的空间（空间用到的规范和它继承的）。接受时那一项在提议后被改过就 409。新表 `uidesign_spec_proposals`（第 266 版迁移，PostgreSQL 升级脚本和基线一起生成，留在本机不随拉取）。
+- **示例**：`test/fixtures/uidesign/example-spec/`（示例商城，组件库 `@acme/ui`），后面的检查器拿它当样例。
+- 测试 `test/uidesign-spec.test.ts`。
+## 2026-12-10：预览经 omem 地址打开（界面设计协作 A4）
+
+- **单独的预览端口**：设置 `preview.port`（可另配 `preview.host`、`preview.url`，改了要重启）后，omem 在那个端口上只服务 `/pv/<预览 id>/*`，把 HTTP 和 WebSocket 转给预览的开发服务，热更新照常。没配时这一功能关着，预览照旧只给本人经 `omem peer open` 看。实现在 `src/server/preview-open.ts`。
+- **预览命令配合**：命令拿到 `OMEM_PREVIEW_BASE`（`/pv/<id>/`），用它设开发服务的基础路径（`vite --base "$OMEM_PREVIEW_BASE"`）；命令文字里没用到它的预览不提供路径转发。另有 `OMEM_PREVIEW_ID`、`OMEM_PREVIEW_PORT`、`OMEM_PREVIEW_URL`。
+- **谁能开**：能看预览所在空间的登录用户，从 omem 拿一次性票（60 秒）；没有账号的人用钥匙链接（`?k=`，能看的人生成，1 小时到 30 天，只对这一个预览，可作废）。都换成只在 `/pv/<id>/` 下有效的签名 cookie（`src/agents/preview-access.ts`）。没权限、停了的给说明页。
+- **隔离**：转发前去掉 omem 的 cookie 和授权头，开发服务的 `Set-Cookie` 限定在预览路径。主站这边，来源是预览端口的请求不算同源；预览端口开着时，`Sec-Fetch-Site: same-site` 又不是页面跳转的请求不认登录 cookie（`src/server/origin.ts`）。几个预览共用一个源、可以互相读，建议预览用和 omem 不同站点的域名。
+- **访问时拉起**：因空闲或 omem 停止而停的预览，有权限的人打开链接时用同一个 id 重新起，先给等待页。记录在 `preview_records`、钥匙在 `preview_keys`，都只在本机。
+- **挂钩**：`src/agents/preview-hooks.ts` 的 `registerPreviewRequestHook`（宿主直接回请求，给之后的转发层 Mock）、`registerPreviewHtmlHook`（往页面 `<head>` 后插片段，给之后的批注脚本），默认没有。
+- **不只交办**：`output.worktrees` 里记了工作区的运行也能开预览。交办视图的预览多了“复制给别人的链接”。
+- 测试 `test/preview-open.test.ts`；文档 `docs/v2/preview.md` 的“经 omem 地址打开”。
+
+## 2026-12-10：设计助理（界面设计协作 A3）
+
+- **档案和技能**：内置插件 `plugins/uidesign/` 带档案 `uidesign-assistant` 和技能 `uidesign-intake`。它跑在本人建的持续跟进规则上：认出群里的界面提问，按清单一次问清，对照规范，交简报，设计同学定了以后回群里。建法见 `docs/v2/ui-design.md` 5.2。
+- **`uidesign_brief`**：分组 `uidesign`，只给点名它的档案。`covered=yes` 给设计同学一条带“不对，我来看”的知会，助手可以照规范答；`choice` 给带选项的卡片；`no` 给背景、链路和要定的那一点。卡片私聊发给设计同学，网页也能答，回答以 `[设计同学]` 开头回到这次跟进的会话。同一会话同一标题再交，旧卡片收回。
+- **表和接口**：`uidesign_briefs` 记每份简报、状态、从提问到简报的时长和是否被推翻；`GET /api/uidesign/briefs`、`/:id` 按看的人能读的空间筛。
+- **持续跟进能为成员做**：新设置 `knobs.forMember`（`save_situation` 的 `for_member`）。机器人先私聊问这位成员，他同意后每一轮都为他做，草稿确认、通知和简报卡发给他，读写按他的权限。规则空间要选他能读、能改事项的。换人后不能手动绑群，用 `instanceKey: chat`。
+- **草稿确认发给成员**：“先给我看”的草稿卡原来一律发给本人；换成为成员做（规则的 `act_as` 加 `runAsFor: member`，或上面的持续跟进）时改发到成员私聊，只有他能点。
+- 测试 `test/uidesign-briefs.test.ts`。没用真实模型跑过；规范库（A2）还没合进来时助手一律按没覆盖交。
+## 2026-12-10：Figma 读写工具、插件存图片、连接共享给成员（界面设计协作 A1）
+
+- **读（分组 `figma`）**：`figma_node` 把节点读成和网页检查同一种的节点树（`ProbeNode`：相对父节点内容区的 box、自动布局、填充、文字样式、圆角、描边、阴影、组件实例和变体、绑定的变量名），默认深 4 层、最多 8 层，结果超过 `max_chars` 从最深一层往上截；`figma_render` 渲染节点并存下来；`figma_tokens` 把变量整理成规范的 `tokens.json` 结构，非企业版回退到发布的样式；`figma_components` 列文件或团队库的组件集和变体取值。转换是 `plugins/figma/probe.ts` 的纯函数，对照检查和 Figma 插件以后复用。
+- **写（分组 `figma-write`）**：账号页 Figma 多两项功能“写评论”（`file_comments:write`）、“写开发资源”（`file_dev_resources:write`）。`figma_comment` 在节点上发评论或回复，`figma_dev_resource` 把链接挂到节点上；以调用者的连接写，不走审批。内置插件的写工具每次写 `audit_events`，现在也在运行里记一条状态事件。`connect_request` 仍只读。
+- **插件存图片和二进制**：`ctx.saveArtifact({ name, data, caption })`，有运行时存成运行产物（运行页可见、带 key 的地址），没有时存成调用者的存储文件（`/api/files/…`）；单个 20 MB。隔离运行的插件经 rpc 同样能用。
+- **连接共享给成员**：平台包可以声明 `shareable`（目前只有 Figma）。连接的主人在账号页选只给自己 / 指定成员 / 所有成员（用户设置 `connectionSharing`）。成员自己没连时插件的 `ctx.connection()` 用共享的那条并带 `shared`，`whenConnected` 的工具也对他开放；用共享连接发的评论末尾写“（由某某经 omem 发出）”，审计的 actor 是调用的人、`connectionOwner` 是连接的主人。自己有连接（哪怕过期）时不借用。
+- `whenConnected` 也认插件平台包所依的连接（Figma 工具跟着 `connect-figma`）。`ProbeNode` 加了可选字段 `name`、`vars`、`more`。
+- 测试 `test/figma-tools.test.ts`、`test/plugin-artifacts.test.ts`；没有连真实 Figma。
+
+## 2026-12-10：界面设计协作的方案
+
+- 方案在 `docs/v2/ui-design.md`，未实现：设计规范库（token、组件对照和允许的覆盖、项目自有的块、页面模式、规则和例外）、设计助理（持续跟进规则加档案，交简报）、原型（主要在业务仓库的分支上改，Mock 在仓库这一层；也可独立页面或在 Figma 里画）、预览对成员和访客开放（`/pv/<id>/` 路径转发）、批注与快改、检查（写代码时的源码检查、页面检查、四层对照）、确认的原型转成正式代码、Figma 的读写工具和插件。
+- 12-10 按本人的意见改过：不限制只用组件，覆盖和自绘都允许，质量靠检查；原型的主要方式改成在业务仓库里改；检查提前到写代码和交任务时；Figma 评论不用批准；改图层只做自己的 Figma 插件（`packages/figma-plugin`，最后一批），不用官方 MCP。
+- 代码里这件事叫 `uidesign`，和技术方案的 `design` 分开。分包和并行顺序在文档第 12 节，要本人定的在第 13 节。

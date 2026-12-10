@@ -7,7 +7,7 @@ import type { CredentialDef } from "../packages/plugin-sdk/credential.ts";
 import { answerAsk, listAsks } from "../src/agents/asks.ts";
 import { accountHome } from "../src/agents/accounts.ts";
 import { commandGate, commandGateDir, gatePaths } from "../src/agents/command-gate.ts";
-import { ownerLendLine } from "../src/agents/credential-execution.ts";
+import { UNKNOWN_FALLBACK_LIMIT, credentialExecution, ownerLendLine } from "../src/agents/credential-execution.ts";
 import { noteOwnerLent, takeOwnerLent } from "../src/agents/credential-outcome.ts";
 import { digest } from "../src/agents/operation-policy.ts";
 import { knownAccess, recordAccess } from "../src/agents/credential-access.ts";
@@ -15,11 +15,13 @@ import { checkCredential, credentialHold, registerCredential, setCredentialShari
 import { credentialWaits } from "../src/agents/credential-wait.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { sandboxSupport, setSandboxSupportForTests } from "../src/agents/sandbox.ts";
-import { issueToolToken, revokeToolToken } from "../src/agents/tools.ts";
+import { issueToolToken, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
 import { startServer } from "../src/server/http.ts";
 import { testApp } from "./helpers.ts";
+import { executedCommands } from "../src/agents/command-record.ts";
+import { endActing, setActing } from "../src/rules/acting.ts";
 
 const name = "sample-read", kind = "fixture:account", args = ["show", "--project", "sample"];
 const resource = "project:sample", url = "https://example.test/request";
@@ -40,9 +42,9 @@ function hold(user: string, scope: "all" | "self") {
   if (user !== "owner") mkdirSync(accountHome(app, user), { recursive: true });
   run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in',?)", user, kind, JSON.stringify({ scope }));
 }
-function registerFixture(ownerLogin?: CredentialDef["ownerLogin"]) {
+function registerFixture(ownerLogin?: CredentialDef["ownerLogin"], describe?: import("../packages/plugin-sdk/credential.ts").CredentialCommand["describe"]) {
   drop = registerCredential("fixture", { id: "account", name: "示例账号", login: (ctx, show) => login(ctx, show), ownerLogin,
-    check, precheck: verify, provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], readOnlyCall: (call, ctx) => readOnlyCall(call, ctx), state: [".sample"],
+    check, precheck: verify, provides: { commands: [{ name, describe, readOnly: [{ subcommand: ["show"] }], readOnlyCall: (call, ctx) => readOnlyCall(call, ctx), state: [".sample"],
       resource: [{ key: "project:{option.project}", match: {} }], outcomes: { denied: [{ json: "$.code", equals: "DENIED" }], applyUrl: "$.url" } }] },
   }, () => ({}), app);
 }
@@ -73,12 +75,17 @@ beforeEach(async () => {
   writeFileSync(join(bin, program), `#!/usr/bin/env node
 const fs = require("node:fs");
 if (process.env.REQUESTER_ONLY) {
+  if (process.env.REQUESTER_ONLY === "unknown") {
+    console.log("member preview"); console.error("viewer account cannot inspect project 123"); process.exit(9);
+  }
   if (process.env.REQUESTER_ONLY === "stdout") console.log(JSON.stringify({code:"DENIED",url:"https://example.test/request"}));
   else console.error(JSON.stringify({code:"DENIED",url:"https://example.test/request"}));
   process.exitCode = 7;
 } else {
   const path = require("node:path");
   const login = path.join(process.env.HOME, ".sample", "fixture-account");
+  const unknown = path.join(process.env.HOME, ".sample", "fixture-unknown");
+  if (fs.existsSync(unknown)) { console.log("member preview"); process.stderr.write(fs.readFileSync(unknown, "utf8")); process.exit(9); }
   if (fs.existsSync(path.join(process.env.HOME, ".sample", "fixture-denied"))) {
     console.error(JSON.stringify({code:"DENIED"})); process.exit(7);
   }
@@ -94,6 +101,7 @@ if (process.env.REQUESTER_ONLY) {
     console.error(JSON.stringify({code:"DENIED",url:"https://example.test/request"})); process.exit(7);
   }
   const argv = process.argv.slice(2);
+  if (argv.includes("--hang")) { setTimeout(() => {}, 5000); return; }
   if (argv.includes("--big")) { process.stdout.write("a".repeat(Number(argv[argv.indexOf("--big") + 1])) + "end"); return; }
   if (argv.includes("--write")) fs.writeFileSync(argv[argv.indexOf("--write") + 1], "written");
   console.log(JSON.stringify({ args:process.argv.slice(2), cwd:process.cwd(), files:fs.readdirSync("."), token:!!process.env.OMEM_TOKEN,
@@ -116,8 +124,8 @@ async function gate(argv = args, extra = {}, auth = token) {
     payload: { command: name, args: argv, cwd: app.home, credentialExecution: true, ...extra } });
   return { status: r.statusCode, ...r.json() };
 }
-function wrapper(auth = token, deniedOutput = "1") {
-  const p = spawn(process.execPath, [gatePaths(app.home).script, name, ...args], { env: { ...process.env, REQUESTER_ONLY: deniedOutput, OMEM_URL: app.baseUrl, OMEM_TOKEN: auth } });
+function wrapper(auth = token, deniedOutput = "1", sandbox = false) {
+  const p = spawn(process.execPath, [gatePaths(sandbox ? join(app.home, "bin", "sandbox") : app.home).script, name, ...args], { env: { ...process.env, REQUESTER_ONLY: deniedOutput, OMEM_URL: app.baseUrl, OMEM_TOKEN: auth } });
   const out: Buffer[] = [], err: Buffer[] = [];
   p.stdout.on("data", d => out.push(d)); p.stderr.on("data", d => err.push(d));
   return new Promise<{ stdout: string; stderr: Buffer; code: number | null }>((resolve, reject) => {
@@ -910,6 +918,60 @@ it("成员的写操作自己没权限（退出码 0 但输出是拒绝也算）�
   expect((await gate(write)).execution).toBeUndefined();
 });
 
+it.each([[0, "read"], [1, "write"], [2, null]] as const)("成员登录被拒后的性质卡选择 %i", async (choice, effect) => {
+  drop();
+  registerFixture(undefined, () => ({ op: "sample.update", effect: "unknown", label: "查询项目详情" }));
+  app.config.credentials.ownerFallback = true;
+  mkdirSync(join(ownerHome, ".sample"));
+  writeFileSync(join(ownerHome, ".sample", "fixture-account"), "sample-owner");
+  const write = ["edit", "--project", "sample", "--token", "test-secret"];
+  const report = () => server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + token },
+    payload: { command: name, args: write, code: 7, output: JSON.stringify({ code: "DENIED" }), cwd: app.home } });
+  expect((await report()).json().notice).toContain("还未认定");
+  const waiting = gate(write);
+  const pending = () => listAsks(app, { userId: "owner", status: "pending" }).find(x => x.handler === "credential-owner-write");
+  const card = await vi.waitFor(() => {
+    const ask = pending();
+    expect(ask).toBeDefined();
+    return ask!;
+  });
+  expect(card.options.map(o => o.label)).toEqual(["只读，以后直接用我的登录", "是写操作，只这一次", "不行"]);
+  expect(card.question).toContain("查询项目详情");
+  expect(card.question).toContain("[REDACTED]");
+  expect(card.question).not.toContain("test-secret");
+  const answer = await answerAsk(app, card.id, { by: "owner", choice });
+  const result = await waiting;
+  if (effect) {
+    expect(result.execution?.code).toBe(0);
+    expect(Buffer.from(result.execution.stdout, "base64").toString()).toContain("sample-owner");
+  } else expect(result).toMatchObject({ decision: "deny" });
+  expect(all(app.db, "select effect, ask_id, run_id from operation_facts where plugin=? and op=?", kind, "sample.update")).toEqual([
+    { effect, ask_id: effect ? card.id : null, run_id: effect ? runId : null },
+  ]);
+  if (effect === "read") {
+    verify.mockImplementation(async (_ctx, req) => ({ allowed: req.user === "owner", verifiedRead: req.user === "owner" && JSON.stringify(req.command?.args) === JSON.stringify(write) ? true : undefined }));
+    expect(answer.result).toContain("操作键含有常见的写操作动词");
+    const next = await gate(write);
+    expect(next.execution?.code, JSON.stringify(next)).toBe(0);
+    expect(verify).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner" }), expect.objectContaining({ user: "owner" }));
+    expect(pending()).toBeUndefined();
+    expect(all(app.db, "select hits from operation_facts where plugin=? and op=?", kind, "sample.update")).toEqual([{ hits: 1 }]);
+  }
+  if (effect === "write") {
+    await report();
+    const next = gate(write);
+    const known = await vi.waitFor(() => {
+      const ask = pending();
+      expect(ask).toBeDefined();
+      return ask!;
+    });
+    expect(known.question).toContain("已认定为写操作");
+    expect(known.options.map(o => o.label)).toEqual(["用我的账号执行这一次", "不行"]);
+    await answerAsk(app, known.id, { by: "owner", choice: 1 });
+    expect((await next).decision).toBe("deny");
+  }
+});
+
 it("本人在命令审批卡上已经同意借出自己的登录：执行时不再发第二张借账号的卡", async () => {
   app.config.credentials.ownerFallback = true;
   mkdirSync(join(ownerHome, ".sample"), { recursive: true });
@@ -1003,4 +1065,237 @@ it.skipIf(!linuxSandbox)("沙箱运行里用发起人自己的登录代跑：和
     expect(existsSync(join(privateTmp, "w1", "owner.json"))).toBe(false);
     expect(Buffer.from(fallback.execution.stderr, "base64").toString()).toContain("一次性的隔离目录");
   } finally { revokeToolToken(boxed); rmSync(privateTmp, { recursive: true, force: true }); }
+});
+
+
+const unknownText = "viewer account cannot inspect project 123";
+const examples = () => all<{ kind: string; evidence: string }>(app.db, "select * from learned_command_troubles");
+const fallbackAudits = () => all(app.db, "select * from audit_events where action='credentials.command' and json_extract(detail,'$.reason') like '%原因未识别%' ");
+function ownerFailure(text: string) {
+  mkdirSync(join(ownerHome, ".sample"), { recursive: true });
+  writeFileSync(join(ownerHome, ".sample", "fixture-unknown"), text);
+}
+async function unknownOutcome(text = unknownText, argv = args, code = 9, auth = token) {
+  return (await server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + auth },
+    payload: { command: name, args: argv, code, output: "member preview\n" + text + "\n", stdout: Buffer.from("member preview\n").toString("base64"),
+      stderr: Buffer.from(text + "\n").toString("base64") } })).json();
+}
+function readyUnknown() {
+  app.config.credentials.ownerFallback = true;
+  hold("reader", "self");
+}
+
+it.skipIf(!linuxSandbox)("直接执行的认不出失败：本人成功后交回本人结果并学到；下次已认出，只执行本人那一次", async () => {
+  readyUnknown();
+  const dir = join(accountHome(app, "reader"), ".sample");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "fixture-unknown"), unknownText);
+  const first = await gate();
+  expect(first.execution.code).toBe(0);
+  expect(first.notice).toContain("原因没认出来");
+  expect(examples()).toMatchObject([{ kind: "denied", evidence: "本人的登录原样重跑成功" }]);
+  expect(knownAccess(app, kind, resource, "reader")?.allowed).toBe(0);
+  expect(knownAccess(app, kind, resource, "owner")?.allowed).toBe(1);
+  const statuses = () => all<{ data: string }>(app.db, "select data from run_events where run_id=? and data like '%发起人自己的登录%'", runId);
+  expect(statuses()).toHaveLength(1);
+  verify.mockResolvedValueOnce({ allowed: true, verifiedRead: true });
+  expect((await gate()).execution.code).toBe(0);
+  expect(statuses()).toHaveLength(1);
+});
+
+it("垫片结果上报：认不出的失败回闸门用本人成功的结果取证，不再执行成员的命令", async () => {
+  readyUnknown();
+  expect(await unknownOutcome()).toMatchObject({ retryUnknown: true });
+  const out = await gate(args, { retryUnknown: true });
+  expect(out.execution.code).toBe(0);
+  expect(out.notice).toContain("原因没认出来");
+  expect(out.notice).toContain("主人");
+  expect(examples()).toMatchObject([{ kind: "denied", evidence: "本人的登录原样重跑成功" }]);
+  expect(all(app.db, "select * from command_trouble_reports")).toHaveLength(0);
+  expect(fallbackAudits()).toHaveLength(1);
+  const next = await unknownOutcome();
+  expect(next.reason).toBe("denied");
+  expect(next.retryUnknown).toBeUndefined();
+  expect(next.retryDenied).toBe(true);
+  verify.mockResolvedValueOnce({ allowed: true, verifiedRead: true });
+  expect((await gate(args, { retryDenied: true })).execution.code).toBe(0);
+  expect(fallbackAudits()).toHaveLength(1);
+});
+
+it.each([unknownText.replace("123", "987"), "the backend is temporarily unavailable"])("本人也失败：保留成员的原始输出，只有不同失败才补说明（%s）", async text => {
+  readyUnknown(); ownerFailure(text);
+  expect(await unknownOutcome()).toMatchObject({ retryUnknown: true });
+  const out = await gate(args, { retryUnknown: true });
+  expect(out.execution).toEqual({ code: 9, stdout: Buffer.from("member preview\n").toString("base64"), stderr: Buffer.from(unknownText + "\n").toString("base64") });
+  expect(!!out.notice).toBe(text !== unknownText.replace("123", "987"));
+  if (out.notice) expect(out.notice).toContain("也没查到");
+  expect(executedCommands(runId, name, args)[0].holder).toBe("reader");
+  expect(examples()).toHaveLength(0);
+  expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
+});
+
+it.each(["unknown option --bad", "unknown command inspect", "unknown flag --bad", "usage: acme show", "missing required parameter", "required option --id", "invalid argument project", "未知命令", "未知选项", "缺少参数"])("用法错误直接交回，不重跑：%s", async text => {
+  readyUnknown();
+  expect((await unknownOutcome(text)).retryUnknown).toBeUndefined();
+  expect(fallbackAudits()).toHaveLength(0);
+});
+
+it("同一组参数只试一次，每次运行至多试五条不同命令；失败不标过期", async () => {
+  readyUnknown(); ownerFailure(unknownText);
+  for (let i = 0; i < UNKNOWN_FALLBACK_LIMIT; i++) {
+    const argv = ["show", "--project", "sample-" + i];
+    expect(await unknownOutcome(unknownText, argv)).toMatchObject({ retryUnknown: true });
+    expect((await gate(argv, { retryUnknown: true })).execution.code).toBe(9);
+    expect((await unknownOutcome(unknownText, argv)).retryUnknown).toBeUndefined();
+  }
+  expect((await unknownOutcome(unknownText, ["show", "--project", "sixth"])).retryUnknown).toBeUndefined();
+  expect(fallbackAudits()).toHaveLength(UNKNOWN_FALLBACK_LIMIT);
+  expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
+  expect(examples()).toHaveLength(0);
+});
+
+it("写操作、退出码零、act_as 和访客不做未知失败重查", async () => {
+  readyUnknown();
+  expect((await unknownOutcome(unknownText, ["edit", "--project", "sample"])).retryUnknown).toBeUndefined();
+  expect((await unknownOutcome(unknownText, args, 0)).retryUnknown).toBeUndefined();
+  setActing(runId, "reader");
+  try { expect((await unknownOutcome()).retryUnknown).toBeUndefined(); } finally { endActing(runId); }
+  run(app.db, "update runs set kind='guest' where id=?", runId);
+  expect((await unknownOutcome()).retryUnknown).toBeUndefined();
+  expect(fallbackAudits()).toHaveLength(0);
+});
+
+it.each(["failed", "ok"] as const)("插件明确说 %s 时尊重插件，不重跑", async reason => {
+  readyUnknown(); drop();
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }), check,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], outcome: () => ({ reason }) }] } }, () => ({}), app);
+  expect((await unknownOutcome()).retryUnknown).toBeUndefined();
+  expect(fallbackAudits()).toHaveLength(0);
+});
+
+it.each(["expired", "missing"] as const)("本人成功、检查成员登录是 %s：学到登录失效，提醒带上成功结果", async state => {
+  readyUnknown();
+  check.mockResolvedValue({ state });
+  expect(await unknownOutcome()).toMatchObject({ retryUnknown: true });
+  const out = await gate(args, { retryUnknown: true });
+  expect(out.execution.code).toBe(0);
+  expect(examples()).toMatchObject([{ kind: state === "missing" ? "unauthenticated" : "expired" }]);
+  expect(credentialHold(app, "reader", kind).state).toBe("expired");
+  const notices = all<{ body: string }>(app.db, "select body from notifications where user_id='reader'");
+  expect(notices.some(n => n.body.includes('结果：') && n.body.includes('sample'))).toBe(true);
+  expect(notices.some(n => n.body.includes('先把这次没查到'))).toBe(false);
+});
+
+it("登录检查失败只交回本人成功的结果，不学、不标过期", async () => {
+  readyUnknown(); check.mockRejectedValue(new Error("unavailable"));
+  expect(await unknownOutcome()).toMatchObject({ retryUnknown: true });
+  expect((await gate(args, { retryUnknown: true })).execution.code).toBe(0);
+  expect(examples()).toHaveLength(0);
+  expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
+});
+
+it("本人登录中途不可用时保留成员结果", async () => {
+  readyUnknown();
+  expect(await unknownOutcome()).toMatchObject({ retryUnknown: true });
+  await setCredentialSharing(app, "owner", kind, { scope: "self", members: [] });
+  const out = await gate(args, { retryUnknown: true });
+  expect(out.execution.code).toBe(9);
+  expect(out.notice).toBeUndefined();
+  expect(examples()).toHaveLength(0);
+});
+
+it("真实垫片将认不出的失败换成本人的成功输出，不先泄出成员的预览", async () => {
+  hold("reader", "self"); drop();
+  // Switch on fallback only after the wrapper's own command finished, exercising its outcome/reentry path.
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }), check, precheck: verify,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], state: [".sample"], resource: [{ key: "project:{option.project}", match: {} }],
+      outcome: call => { if (call.holder === "reader") app.config.credentials.ownerFallback = true; return null; } }] } }, () => ({}), app);
+  const out = await wrapper(token, "unknown");
+  expect(out.code).toBe(0);
+  expect(out.stdout).not.toContain("member preview");
+  expect(out.stderr.toString()).toContain("原因没认出来");
+  expect(examples()).toHaveLength(1);
+});
+
+
+it("本人重跑被中止时保留成员的输出与退出码", async () => {
+  readyUnknown();
+  const argv = [...args, "--hang"];
+  expect(await unknownOutcome(unknownText, argv)).toMatchObject({ retryUnknown: true });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 250);
+  try {
+    const { credentialCommand } = await import("../src/agents/credential-outcome.ts");
+    const out = await credentialExecution(toolContextForToken(app, token)!, credentialCommand(name, argv)!, argv,
+      () => true, controller.signal, false, app.home, false, true);
+    expect(out && "execution" in out && out.execution?.code).toBe(9);
+    expect(out && "notice" in out && out.notice).toBeFalsy();
+    expect(examples()).toHaveLength(0);
+  } finally { clearTimeout(timer); }
+});
+
+it("未提供登录检查时仍交回本人成功结果，不学", async () => {
+  readyUnknown(); drop();
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }),
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }] }] } }, () => ({}), app);
+  expect(await unknownOutcome()).toMatchObject({ retryUnknown: true });
+  expect((await gate(args, { retryUnknown: true })).execution.code).toBe(0);
+  expect(examples()).toHaveLength(0);
+});
+
+it("本人退出码零但插件认成拒绝时保留成员失败，不学", async () => {
+  readyUnknown(); drop();
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }), check,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], outcome: c => c.holder === "owner" ? { reason: "denied" } : null }] } }, () => ({}), app);
+  expect(await unknownOutcome()).toMatchObject({ retryUnknown: true });
+  const out = await gate(args, { retryUnknown: true });
+  expect(out.execution.code).toBe(9);
+  expect(out.notice).toContain("也没查到");
+  expect(examples()).toHaveLength(0);
+});
+
+it.skipIf(!linuxSandbox).each([undefined, unknownText, "backend service unavailable"])("执行器垫片上报未知失败，宿主成功替换或保留原始失败（%s）", async ownerProblem => {
+  hold("reader", "self"); drop();
+  const state = join(accountHome(app, "reader"), ".sample");
+  mkdirSync(state, { recursive: true });
+  writeFileSync(join(state, "fixture-unknown"), unknownText);
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }), check, precheck: verify,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], state: [".sample"], resource: [{ key: "project:{option.project}", match: {} }],
+      outcome: call => { if (call.holder === "reader") app.config.credentials.ownerFallback = true; return null; } }] } }, () => ({}), app);
+  const { agentProfileSchema } = await import("../src/core/config.ts");
+  const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
+  const boxed = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "reader", runId, spaceId: "personal-reader", spaces: [], tools: new Set(),
+    commandSandbox: { profile, workspace: { ro: [], rw: [] } } });
+  commandGateDir(app, true);
+  if (ownerProblem) ownerFailure(ownerProblem);
+  try {
+    const out = await wrapper(boxed, "", true);
+    if (ownerProblem) {
+      expect(out.code, out.stderr.toString()).toBe(9);
+      expect(out.stdout).toBe("member preview\n");
+      expect(out.stderr.toString()).toContain(unknownText);
+      expect(out.stderr.toString()).not.toContain("原因没认出来");
+      expect(out.stderr.toString().includes("也没查到")).toBe(ownerProblem !== unknownText);
+      expect(examples()).toHaveLength(0);
+    } else {
+      expect(out.code, out.stderr.toString()).toBe(0);
+      expect(out.stdout).not.toContain("member preview");
+      expect(out.stderr.toString()).toContain("原因没认出来");
+      expect(examples()).toHaveLength(1);
+    }
+  } finally { revokeToolToken(boxed); }
+});
+
+
+it("检查确认短令牌过期时也学到 expired，先自动续签，不先催成员重新登录", async () => {
+  readyUnknown(); drop();
+  check.mockResolvedValue({ state: "expired" });
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }), check,
+    refresh: async () => ({ expiresAt: Date.now() + 60_000 }),
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }] }] } }, () => ({}), app);
+  expect(await unknownOutcome()).toMatchObject({ retryUnknown: true });
+  expect((await gate(args, { retryUnknown: true })).execution.code).toBe(0);
+  expect(examples()).toMatchObject([{ kind: "expired" }]);
+  expect(credentialHold(app, "reader", kind).error).toContain("正在重试续签");
+  expect(all(app.db, "select * from notifications where user_id='reader'")).toHaveLength(0);
 });

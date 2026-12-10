@@ -1,3 +1,4 @@
+import { cardText } from "../channels/lark-send.ts";
 import { audit } from "../auth/permissions.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
@@ -10,6 +11,7 @@ import { addRunEvent } from "./runs.ts";
 import { findThread } from "./threads.ts";
 import { availableLogin, canStartLogin, startCredentialLogin } from "./credentials.ts";
 import { waitUntilCredentialReady } from "./credential-wait.ts";
+import { answerOperationFact, operationFactText, type DescribedOperation } from "./operation-facts.ts";
 import type { CredentialMethod } from "./credential-registry.ts";
 
 const handler = "credential-confirm";
@@ -32,11 +34,16 @@ export const threadLine = (thread: { title?: string | null; key?: string | null 
 
 const ownerWrite = "credential-owner-write";
 const ownerWriteOptions = ["用我的账号执行这一次", "不行"].map(label => ({ label }));
+const ownerEffectOptions = ["只读，以后直接用我的登录", "是写操作，只这一次", "不行"].map(label => ({ label }));
 
 registerAskHandler(ownerWrite, async (_app, ask) => { signalDecision(ask); }, (_app, ask, context, by, answer) => {
   if (by !== OWNER) throw new HttpError(403, "只有本人能批准用自己的账号执行");
   if (String(context.expiresAt) <= now()) throw new HttpError(409, "确认已过期");
   if (answer.choice === null) throw new HttpError(400, "请选择是否同意");
+}, undefined, (app, ask, context) => {
+  const operation = context.operation as DescribedOperation | undefined;
+  if (operation?.effect !== "unknown" || ask.choice === null || ask.choice > 1) return;
+  return answerOperationFact(app, operation, ask.choice === 0 ? "read" : "write", ask.answeredBy!, ask.id, String(context.fromRun));
 });
 
 export function expireCredentialAsks(app: App) {
@@ -47,20 +54,24 @@ export function expireCredentialAsks(app: App) {
 }
 
 /**
- * A member's write command came back "no permission" on his own login (credential-outcome.ts): the owner
- * is asked, on a card only he can answer, whether this one call may run on his login. Every call asks
- * again; nothing is remembered. True only when the owner said yes within the time.
+ * A member's command was refused on his own login. The owner may run it once on their login and
+ * classify an operation whose effect is still unknown.
  */
-export async function confirmOwnerWrite(app: App, runId: string, requester: string, methodName: string, line: string, signal: AbortSignal) {
+export async function confirmOwnerWrite(app: App, runId: string, requester: string, methodName: string, line: string, signal: AbortSignal, operation?: DescribedOperation | null) {
   const title = one<{ title: string }>(app.db, "select title from runs where id = ?", runId)?.title ?? "";
   const conversation = conversationOfRun(app, runId) ?? conversationOfRun(app, rootRun(app, runId, { user: OWNER }) ?? null);
   const thread = conversation ? findThread(app, conversation) : null;
   const expiresAt = new Date(Date.now() + timeout).toISOString();
-  const ask = createAsk(app, { runId: null, userId: OWNER, allowText: false, options: ownerWriteOptions,
-    question: `${userName(app, requester)}要执行一条写操作，他自己的${methodName}没有权限。批准后用你的${methodName}执行这一次（记进审计），下次再要还会问你。\n任务：${title}${threadLine(thread)}\n命令：\n${line}`,
-    // Its own head: the generic "X 的助手请你回答" said neither what nor whose account.
-    ui: { head: { title: `用你的${methodName}替${userName(app, requester)}执行一条写操作？`, tag: { text: "10 分钟内有效", tone: "warning" } } },
-    context: { handler: ownerWrite, askedBy: requester, fromRun: runId, expiresAt } });
+  const unknown = operation?.effect === "unknown";
+  const kind = !operation || operation.effect === "write" ? "写操作" : "命令";
+  const ask = createAsk(app, { runId: null, userId: OWNER, allowText: false, options: unknown ? ownerEffectOptions : ownerWriteOptions,
+    question: [
+      `${userName(app, requester)}要执行一条${kind}，他自己的${methodName}没有权限。批准后用你的${methodName}执行这一次（记进审计）。`,
+      `任务：${title}${threadLine(thread)}`, operation ? cardText(operationFactText(operation)) : "",
+      `命令：\n\n\`\`\`\n${line.replaceAll("\`\`\`", "ʼʼʼ")}\n\`\`\``,
+    ].filter(Boolean).join("\n\n"),
+    ui: { head: { title: `用你的${methodName}替${userName(app, requester)}执行一条${kind}？`, tag: { text: "10 分钟内有效", tone: "warning" } } },
+    context: { handler: ownerWrite, askedBy: requester, fromRun: runId, expiresAt, operation } });
   const pending = waitDecision(ask.id, timeout, signal);
   if (thread) void import("./inbox.ts").then(({ deliverToThread }) =>
     deliverToThread(app, thread.id, `已请${nameForOthers(app, OWNER)}确认用他的账号执行这一条，等他答复（10 分钟内）。`)).catch(() => {});
@@ -68,8 +79,8 @@ export async function confirmOwnerWrite(app: App, runId: string, requester: stri
   if (!answer) cancelAsk(app, ask.id, "本人没批准");
   // The requester reads his run's events: the owner goes by name there.
   const owner = nameForOthers(app, OWNER);
-  addRunEvent(app, runId, "status", { text: `用${owner}的${methodName}执行写操作：${answer?.answer ?? owner + " 10 分钟内没批准"}`, askId: ask.id, requester });
-  return !signal.aborted && answer?.choice === 0;
+  addRunEvent(app, runId, "status", { text: `用${owner}的${methodName}执行命令：${answer?.answer ?? owner + " 10 分钟内没批准"}`, askId: ask.id, requester });
+  return !signal.aborted && (answer?.choice === 0 || unknown && answer?.choice === 1);
 }
 
 const pendingLoans = new WeakMap<App, Set<string>>();

@@ -402,6 +402,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       p.logins.push(`${def.backend}:${def.id}`);
     },
     supportsMemberCommandEnv: true,
+    supportsCommandDescribe: true,
     acceptsCommandLoginEnv: key => loginEnvSchema.safeParse([key]).success,
     credential(def) {
       if (!manifest.permissions.credential) throw new Error(`插件 ${manifest.id} 没有声明 permissions.credential`);
