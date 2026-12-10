@@ -222,6 +222,8 @@ it("retires a restarted rule run's replaced session and cleans the last one when
       return String(out.sessionId);
     };
     const old = await exec();
+    // The restart cut the first turn off before its stage was saved (stage-results.ts): the run starts that turn again.
+    setRunOutput(app, r.id, { stageResults: {} });
     const next = await exec();
     expect(next).not.toBe(old);
     expect(readFileSync(deleted, "utf8").trim().split("\n")).toEqual([old]);
