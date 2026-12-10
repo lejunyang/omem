@@ -146,6 +146,9 @@ export async function diag(app: App) {
       backfilling: count("select count(*) n from lark_cursors where backfill_to_ms is not null and oldest_ms > backfill_to_ms"),
       lastMentionsCheck: kv("lark_mentions_since_ms") ? new Date(Number(kv("lark_mentions_since_ms"))).toISOString() : null,
       lastHeartbeat: kv("heartbeat_at"),
+      // Doc media downloads (lark-docs.ts): what runs and waits now, and the docs whose media took long lately.
+      media: (await import("../channels/lark-docs.ts")).mediaDownloadState(),
+      kbReading: (await import("../channels/lark-knowledge.ts")).readingNow(app),
       // Reaction feedback (lark-feedback.ts): whether the events arrive at all; samples in kv lark_reaction_samples.
       reactions: (await import("../channels/lark-feedback.ts")).reactionEventsQuiet(app),
     })),
