@@ -2363,6 +2363,32 @@ let evolutionCompare = "";
   }
   addIgnoreRule(app, "构建成功的例行通知不用提醒", "示例商城：main 构建成功");
 }
+// ---- 个人技能 (shots skills-mine, evolution-share; docs/v2/personal-skills.md): 小林 has 建自己的技能 and three
+// skills of his own — one with a template under references/, one turned off — used in a few runs; he offered
+// one to the shop space and it waits on 进化; 小吴 proposed a change to the team's weekly-report.
+{
+  const { savePersonalSkill, setPersonalSkillStatus } = await import("../src/agents/personal-skills.ts");
+  const { notePersonalSkillRead } = await import("../src/agents/skill-promote.ts");
+  const { createProposal } = await import("../src/agents/proposals.ts");
+  // 建自己的技能 is one of 成员的助手's switches (members.assist, src/auth/capabilities.ts ASSIST_CAPABILITIES): on for 小林 alone.
+  app.config.members.assist.people[xiaolin.id] = { ...app.config.members.assist.people[xiaolin.id], skills: true };
+  const standup = "## 什么时候用\n\n每天早上整理站会要说的三件事。\n\n## 步骤\n\n1. 读昨天自己的事项和交办，列出做完的\n2. 列今天要做的，最多三条\n3. 卡住的事单独一段，写清在等谁\n\n## 格式\n\n照 `references/站会模板.md` 写，每段不超过两行。";
+  savePersonalSkill(app, xiaolin.id, { name: "daily-standup", description: "整理每天站会要说的：昨天做完的、今天要做的、卡在哪", body: standup, files: { "references/站会模板.md": "**昨天**：……\n\n**今天**：……\n\n**卡住**：……（在等谁）" } }, "user");
+  savePersonalSkill(app, xiaolin.id, { name: "export-check", description: "订单导出改动上线前自己过一遍的检查", body: "## 检查\n\n1. 按发货状态筛选的导出，行数和列表页一致\n2. 金额列保留两位小数\n3. 大于一万行时分文件" }, "user");
+  savePersonalSkill(app, xiaolin.id, { name: "reply-short", description: "回复群里的问题时先给结论", body: "先一句结论，再列依据，最多三行。" }, "user");
+  setPersonalSkillStatus(app, xiaolin.id, "reply-short", "draft", "user");
+  for (let i = 0; i < 6; i++) notePersonalSkillRead(app, xiaolin.id, "daily-standup", `r_demo_standup_${i}`);
+  notePersonalSkillRead(app, xiaolin.id, "export-check", "r_demo_export_0");
+  // His offer of daily-standup to the shop space, as share_skill leaves it (src/agents/skill-share.ts), without the notice.
+  createProposal(app, { target: "assistant", kind: "share", title: "小林 的技能「daily-standup」提给空间「示例商城」", reason: "我用它整理站会两周了，组里每天站会都用得上",
+    content: { from: xiaolin.id, source: "daily-standup", name: "daily-standup", to: "shop", note: "我用它整理站会两周了，组里每天站会都用得上",
+      description: "整理每天站会要说的：昨天做完的、今天要做的、卡在哪",
+      body: "## 什么时候用\n\n站会前整理一个人要说的三件事。\n\n## 步骤\n\n1. 读这个人昨天的事项和交办，列出做完的\n2. 列今天要做的，最多三条\n3. 卡住的事单独一段，写清在等谁\n\n## 格式\n\n照 `references/站会模板.md` 写，每段不超过两行。",
+      references: { "references/站会模板.md": "**昨天**：……\n\n**今天**：……\n\n**卡住**：……（在等谁）" } }, runId: null });
+  // 小吴's change to the team's weekly-report (save_skill by someone who does not manage skills, src/agents/tools.ts).
+  createProposal(app, { target: "assistant", kind: "skill", title: "周报末尾加一段“需要别人帮忙的”", reason: "小吴 提的改动。\n\n组里周报常漏掉要别人配合的事",
+    content: { name: "weekly-report", description: "写周报", body: "先写结论，最多三句，再按事项列进展和卡点。\n\n最后列下周计划，最多三条；需要别人帮忙的单独列一段。", attach: false, from: xiaowu.id }, runId: null });
+}
 // ---- 评测集 (shot evals-compare): five questions kept as cases — two the owner collected, two the assistant
 // picked from a correction and a thumbs-down, one whose outside lookup was never recorded — and one
 // evaluation of them under two configurations, as its results would be stored (no agent runs here).
@@ -2823,6 +2849,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "rules", path: `/rules?id=${rule.id}` },
   { name: "meeting-rule-confirmation", path: `/rules?id=${meetingRule.id}`, prepare: async (p) => { await p.getByText("入会确认", { exact: true }).scrollIntoViewIfNeeded(); } },
   { name: "agents", path: "/agents" },
+  // 技能 → 我的 as 小林 sees it: his own skills, one open with its template under references/.
+  { name: "skills-mine", path: "/agents?tab=skills&mine=daily-standup", init: { "omem-token": xiaolinToken }, prepare: async (p) => { await p.locator(".ref-row").first().click(); await p.locator(".ref-body textarea").waitFor(); } },
+  // 进化: 小林's skill offered to the shop space, opened to the team's version and its template.
+  { name: "evolution-share", path: "/evolution", prepare: async (p) => { const e = p.locator(".entry", { hasText: "提给团队的技能" }).first(); await e.locator(".fold").click(); await p.locator(".team-copy").waitFor(); await e.locator(".team-copy details summary").first().click(); await p.waitForTimeout(300); } },
   { name: "evolution", path: "/evolution", prepare: async (p) => { await p.locator(".entry", { hasText: "refund-eta" }).locator(".fold").click(); await p.locator(".replay").first().waitFor(); } },
   // The full comparison of one change, old and new side by side, in the sheet over the list.
   { name: "evolution-compare", path: `/evolution?change=change:${evolutionCompare}`, init: { "omem.diffLayout": "split" }, prepare: async (p) => { await p.locator(".side-sheet .pair").first().waitFor(); } },

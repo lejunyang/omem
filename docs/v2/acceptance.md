@@ -5869,6 +5869,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 不能借的调用不重跑 | 插件 `describe` 标 `lendable: false`、命令又命中静态只读声明：成员的失败原因认不出时，结果上报不返回 `retryUnknown`，不用本人登录重跑 | 同上 |
 | 三类沙箱的挂载快照 | 五组固定的假目录输入（可写、只读、出网代理、授权挂载、命令状态目录）下，本人沙箱、成员账号沙箱、执行器生成的 bubblewrap 参数和环境与快照逐项相同；借登录的一次性空工作区不带本轮目录和授权 | `test/mount-plan-golden.test.ts` |
 | 执行器里用得到本轮目录 | 本人和成员的 Agent 分别进 `$OMEM_RUN_DIR`，经命令垫片和执行器写草稿与产物：执行器看到的两个路径和当前目录与 Agent 一致，Agent 和宿主都读得到写出的文件；兼容矩阵里执行器计划的 `run-dir`、`artifacts` 是 `ok` | `test/executor-run-dirs.test.ts`、`test/sandbox-conformance.test.ts` |
+
 | 操作认定卡 | 本人打开 设置 → 安全：“操作认定”卡里待认定的排最前，标题旁写“N 条待认定”；每行有名称、等宽的操作键（长键一行省略、悬停看全、可复制）、插件说的理由、来源（审批卡片或这里）、见过几次、只读的还写按只读直接跑了几次；超过 6 条出现按状态和插件的筛选与搜索 | `test/web-operation-facts.test.ts`；`doc-screens.ts --serve` 打开 `#/settings?card=operation-facts` |
 | 在设置里改认定 | 点“认定为只读 / 认定为写操作 / 撤销认定”后 `PUT /api/security/operation-facts` 只带这一条，列表换成服务端返回的，来源变成“你在这里认定”；被拒时原因写在那一行下面 | 同上，手动 |
 | 写动词先确认 | 操作键含 create、update、delete、send、remove、insert、write、modify、patch、publish、submit、deploy（按词，驼峰拆开）时，点“认定为只读”先弹确认，取消不发请求；`updates.list`、`sender.show` 不弹 | `test/web-operation-facts.test.ts`；手动 |
@@ -5883,3 +5884,24 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 错误通知 | 只有 error 时标题和正文写计划没能跑起来，列计划和原因；只有 fail 时维持检查失败通知；同时有两者时在同一通知中分别列出。重复运行同一组结果只存一条通知。 | 同上，3 种通知夹具 |
 | 结束与准备失败清理 | 完成后 HOME、runs、artifacts/inbox 的目录条目与运行前一致；sandbox/conformance 无矩阵目录。准备垫片失败、执行器挂载规划失败、后端第二个 box 失败时也清理已创建的目录。 | 同上 |
 | 不带工具的启动 | 同一个旧数据夹具走没有 context 和 MCP 的 `launchRun`（宿主给它加命令垫片并遮住桌面相关目录）：沙箱能启动，数据目录的只读视图里浏览器资料目录在但是空的 | `test/sandbox-conformance.test.ts`，真实 bubblewrap |
+
+## 个人技能与晋升（2026-12-11，docs/v2/personal-skills.md）
+
+| 场景 | 预期 | 怎么验 |
+| --- | --- | --- |
+| 各人的技能互相看不到 | 小王存的技能，小林和本人的 `list_skills`、`read_skill` 都没有；团队技能列表里也没有 | `test/personal-skills.test.ts`、`test/personal-skills-tools.test.ts` |
+| 成员在自己的对话里存 | 没有管理权限的成员调 `save_skill` 不填 `scope`：存进他的个人层，提交记 `agent: … for <他>`，他收到一条通知，本人没有通知 | `test/personal-skills-tools.test.ts` |
+| 不能存的情况 | 后台运行、没被打开“建自己的技能”的成员、带 `agent` 或脚本文件的：拒绝并说明。本人关掉开关后，他已有的技能不再出现在目录里 | 同上 |
+| 重名和上限 | 新建时和团队技能、技能分组同名被拒；之后出现同名团队技能时个人的标成被盖住、不进目录；成员超过 30 个、正文超 20 KB、references 合计超 200 KB 被拒；任何人存 `browser/steps.json` 被拒 | `test/personal-skills.test.ts` |
+| 删掉的不再自己存 | 他删掉助手写的个人技能后，助手同样的内容再存被拒；带 `owner_request` 时可以 | `test/personal-skills-tools.test.ts` |
+| 本人收回团队技能 | 挂在档案、内置角色、空间上的被拒并列出位置；没挂的移到本人的个人层，团队里不再有 | `test/personal-skills.test.ts` |
+| 提给一个空间 | 落点是他读不到的空间被拒；正文引用了他个人空间的材料被拒并指出引用；通过后有一条 `share` 提议，本人收到通知，进化页那条不能“接着改” | `test/personal-skills-tools.test.ts` |
+| 改名采纳 | `apply` 带 `name`：团队里是新名字，挂到那个空间，他的个人副本没了，他收到“被采纳了” | 同上 |
+| 不采纳 | `reject` 带原因：他收到“没有被采纳”和原因，技能还是他自己的 | 同上 |
+| 自己能管技能的人提 | 本人把自己的个人技能提给全库：直接变成团队技能，没有提议 | 同上 |
+| 成员改团队技能 | 团队技能不变，留成技能提议，本人收到通知；采纳后生效并通知他；成员新建团队技能被拒并提示存成个人的 | 同上 |
+| 空间挂载的读过滤 | 技能挂在小王读不到的空间上：他的 `read_skill` 返回没有这个技能，`list_skills` 不列；本人照常能读 | 同上 |
+| 用量和三类提示 | 同一次运行读几次只记一次；用得多的问他本人且只问一次；两个人说明相近的技能告诉本人；和团队技能相近的告诉他；一晚最多 10 条；关掉 `agents.skillPromote.enabled` 不发 | `test/skill-promote.test.ts` |
+| 真实模型：存成我的技能 | 演示成员对助手说“把刚才整理周报的步骤存成我的技能”：用 `save_skill` 存进个人层，说明写得下次能被找到；回复里告诉他只有他的运行会用到 | 手动，演示数据 |
+| 真实模型：偏好不建技能 | 他说“周报以后都按项目分段”：存成记忆，没有另建技能 | 手动 |
+| 真实模型：提给团队 | 他说“这个给项目 A 用”：助手先给他看改成通用版的正文，他同意后调 `share_skill`；本人在进化页采纳后，另一位成员在项目 A 里提问时用上，在别的空间里读不到 | 手动 |

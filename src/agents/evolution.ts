@@ -2,14 +2,14 @@ import { missTasks, type MissContext } from "../wiki/miss-leads.ts";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { listIgnoreRules, deleteIgnoreRule } from "../core/notify-lessons.ts";
-import { OWNER } from "../core/users.ts";
+import { OWNER, userName } from "../core/users.ts";
 import { HttpError, json, localStamp, truncate } from "../core/util.ts";
 import { answerAsk } from "./asks.ts";
 import { beforeBehavior, behaviorChangeView, noteBehavior, ORIGINS, originOf, recentChanges, targetLink, textComparison } from "./behavior-changes.ts";
 import { isBuiltinRole } from "./builtin-roles.ts";
 import { saveLesson } from "./code-lessons.ts";
 import { followLinks, followOfRun } from "./evolution-follow.ts";
-import { applyProposal, applyProposalContent, PROPOSAL_DAYS, rejectProposal, type ProposalKind } from "./proposals.ts";
+import { applyProposal, applyProposalContent, PROPOSAL_DAYS, rejectProposal, shareWhere, type ProposalKind, type SkillShare } from "./proposals.ts";
 import { loadRole } from "./runner.ts";
 import { findAgentSpec, findSkill } from "./specs.ts";
 import type { ToolContext } from "./tools.ts";
@@ -55,6 +55,8 @@ export type EvolutionEntry = {
   /** Replays that tried it: how many said better, how many worse. */
   tally: { wins: number; losses: number } | null;
   /** Retrieval investigations, with the conclusion beside its queries and evidence. */
+  /** Not one a conversation keeps changing (接着改): a person's skill offered to the team is adopted, with changes or not, or declined. */
+  fixed?: true;
   learning?: { leadId: string; runId: string; spaceId: string; outcome: string | null; note: string; nomination: string | null;
     queries: MissContext["queries"]; tasks: MissContext["tasks"]; askTarget: string | null };
 };
@@ -92,7 +94,7 @@ function changes(app: App, f: EvolutionFilter, since: string | undefined, askId?
   }));
 }
 
-type ProposalRow = { id: string; target: string; kind: "prompt" | "skill" | "settings"; title: string; body: string; reason: string; status: string; run_id: string | null; created_at: string; resolved_by: string | null; run_kind: string | null; via: string | null };
+type ProposalRow = { id: string; target: string; kind: ProposalKind; title: string; body: string; reason: string; status: string; run_id: string | null; created_at: string; resolved_by: string | null; run_kind: string | null; via: string | null };
 function proposals(app: App, f: EvolutionFilter, since: string | undefined, id?: string): EvolutionEntry[] {
   const where = ["1=1"], args: string[] = [];
   // A review's skill change that took effect by itself is listed as the change it made (changes()).
@@ -106,12 +108,24 @@ function proposals(app: App, f: EvolutionFilter, since: string | undefined, id?:
   return all<ProposalRow>(app.db, `select p.id, p.target, p.kind, p.title, p.body, coalesce(p.reason, '') reason, p.status, p.run_id, p.created_at, p.resolved_by,
     (select r.kind from runs r where r.id = p.run_id) run_kind, (select json_extract(r.trigger,'$.via') from runs r where r.id = p.run_id) via from profile_proposals p where ${where.join(" and ")} order by p.created_at desc limit 300`, ...args).map((p) => {
     const skill = p.kind === "skill" ? String(json<{ name?: string }>(p.body, {}).name ?? "") : "";
+    // A member's change to a team skill (tools.ts save_skill): said as theirs.
+    const from = p.kind === "skill" ? json<{ from?: string }>(p.body, {}).from : undefined;
+    // A person's own skill offered to the team (skill-share.ts): theirs to name, the team's once adopted.
+    const share = p.kind === "share" ? json<Partial<SkillShare>>(p.body, {}) : null;
+    if (share) return {
+      id: `proposal:${p.id}`, at: p.created_at, by: by("owner", userName(app, share.from ?? "")),
+      object: { type: "skill", label: "提给团队的技能", name: share.name ?? "", link: p.status === "applied" ? targetLink("skill", share.name ?? "") : null },
+      effect: `${userName(app, share.from ?? "")} 自己的技能，提给${shareWhere(app, share.to ?? "*")}：${oneline(share.description ?? "", 200)}`, reason: p.reason || null,
+      state: p.status === "pending" ? "pending" : p.status === "applied" ? "applied" : p.status === "expired" ? "expired" : "rejected",
+      actions: p.status === "pending" ? ["adopt", "reject"] : [], daysLeft: p.status === "pending" ? left(p.created_at, PROPOSAL_DAYS) : null,
+      compare: null, runs: p.run_id ? [p.run_id] : [], tally: null, fixed: true,
+    } satisfies EvolutionEntry;
     return {
       // Reviews are who mostly proposes (also the ones whose run is gone); another run's proposal says whose it is.
-      id: `proposal:${p.id}`, at: p.created_at, by: p.run_kind ? originOf(p.run_kind, p.via) : by("review"),
+      id: `proposal:${p.id}`, at: p.created_at, by: from ? by("owner", userName(app, from)) : p.run_kind ? originOf(p.run_kind, p.via) : by("review"),
       object: p.kind === "skill" ? { type: "skill", label: "技能", name: skill, link: targetLink("skill", skill) }
         : { type: "profile", label: p.kind === "prompt" ? "提示词" : "工具和技能的设置", name: p.target, link: targetLink(isBuiltinRole(p.target) ? "role" : "agent", p.target) },
-      effect: p.kind === "skill" ? `${oneline(p.title, 200)}（给 ${p.target} 用）` : oneline(p.title, 200), reason: p.reason || null,
+      effect: p.kind === "skill" ? (from ? `${userName(app, from)} 提的改动：${oneline(p.title, 200)}` : `${oneline(p.title, 200)}（给 ${p.target} 用）`) : oneline(p.title, 200), reason: p.reason || null,
       // Closed because a newer version of it took its place: another proposal's text, or the one the owner asked for in conversation.
       state: p.status === "pending" ? "pending" : p.resolved_by === "revised" || p.resolved_by === "superseded" ? "superseded" : p.status === "applied" ? "applied" : p.status === "expired" ? "expired" : "rejected",
       actions: p.status === "pending" ? ["adopt", "reject"] : [], daysLeft: p.status === "pending" ? left(p.created_at, PROPOSAL_DAYS) : null,
@@ -213,7 +227,7 @@ function rows(app: App, entries: EvolutionEntry[]): EvolutionRow[] {
     return e ? refOf(e) : null;
   };
   return entries.map((e) => ({
-    ...e, revise: (e.state === "applied" || e.state === "pending") && REVISABLE.has(e.object.type),
+    ...e, revise: (e.state === "applied" || e.state === "pending") && REVISABLE.has(e.object.type) && !e.fixed,
     follows: links.filter((l) => l.id === e.id).map((l) => ref(l.follows))[0] ?? null,
     followedBy: links.filter((l) => l.follows === e.id).flatMap((l) => ref(l.id) ?? []),
   }));
@@ -255,7 +269,7 @@ export function evolutionDetail(app: App, id: string) {
   const content = p ? json<Record<string, unknown>>(p.body, {}) : {};
   // What a proposed text would replace, paragraph by paragraph, as the comparison of a change shows it (settings are a short list: no comparison).
   const compare = p?.kind === "prompt" ? [textComparison("提示词", current, String(content.prompt ?? ""))]
-    : p?.kind === "skill" ? [textComparison("技能正文", findSkill(app, String(content.name ?? ""))?.body ?? null, String(content.body ?? ""))] : null;
+    : p?.kind === "skill" || p?.kind === "share" ? [textComparison("技能正文", findSkill(app, String(content.name ?? ""))?.body ?? null, String(content.body ?? ""))] : null;
   return { entry, proposal: p ? { kind: p.kind, target: p.target, content, current } : null, runs, replays, compare };
 }
 

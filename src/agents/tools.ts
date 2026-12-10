@@ -132,6 +132,8 @@ import { say, sayAllowed, takeSayNudge } from "./say.ts";
 import { abortBranchSyncForBlock, assertBranchSyncIdle, checkSyncBranch, normalizeBranchSync, queueBranchSync, syncBranchTool, takeBranchSyncSteering, type BranchSync } from "./code-round-sync.ts";
 import { afterToolCall, isBackgroundNotification, ownerNews, preSendCheck } from "./awareness.ts";
 import { homeOf, moveHome, replyAnchor } from "./home.ts";
+import { findPersonalSkill, listPersonalSkills, mayOwnSkills, readPersonalSkillFile, savePersonalSkill } from "./personal-skills.ts";
+import { notePersonalSkillRead } from "./skill-promote.ts";
 import { findAgentSpec, findSkill, listAgentSpecs, listSkills, readSkillFile, skillsOutsideScope, skillUsable, readAgentSpec, readSkill, saveAgentSpec, saveSkill, skillEditedByOwner, skillHeld } from "./specs.ts";
 import { delegatableRole, isBuiltinRole, listRoleStates, updateRoleMeta } from "./builtin-roles.ts";
 import { describeThread, findThread, getThread, handedReportAgent, listThreads, threadMessages, updateThread } from "./threads.ts";
@@ -1869,8 +1871,24 @@ ${r.answer}${r.missed.length ? `
   },
 });
 
+/**
+ * Whose personal skills a call reads and writes (agents/personal-skills.ts): the person the run is for.
+ * Nobody's on a borrowed device or for work handed to another one, in a shadow run and in an evaluation
+ * arm: those stay on the team's skills. Nor a member's the owner has not (or no longer) given 建自己的技能.
+ */
+function personalSkillUser(ctx: Pick<ToolContext, "app" | "boardAccess" | "shadow" | "view" | "userId">) {
+  if (ctx.boardAccess || ctx.shadow || ctx.view) return null;
+  const user = ctx.userId ?? OWNER;
+  return mayOwnSkills(ctx.app, user) ? user : null;
+}
+
 function hiddenSkills(ctx: ToolContext) {
-  const outside = ctx.boardAccess ? skillsOutsideScope(ctx.app, ctx.profileSkills, ctx.spaces) : undefined;
+  // A skill mounted on a space is read where that space is: a run on a borrowed device or handed out keeps to
+  // its own scope, a member's run to the spaces they can read (and what the run's profile names). The owner's
+  // own runs read them all.
+  const member = (ctx.userId ?? OWNER) !== OWNER;
+  const outside = ctx.boardAccess ? skillsOutsideScope(ctx.app, ctx.profileSkills, ctx.spaces)
+    : member ? skillsOutsideScope(ctx.app, ctx.profileSkills ?? (ctx.spec ? findAgentSpec(ctx.app, ctx.spec)?.skills : undefined), scopeFor(ctx.app, ctx.userId!, ctx.spaces)) : undefined;
   // An evaluation arm whose configuration runs without some skills.
   const off = ctx.view?.hideSkills;
   return off?.length ? new Set([...(outside ?? []), ...off]) : outside;
@@ -1891,7 +1909,9 @@ def({
     }
     const list = listSkills(ctx.app, { includeDrafts: a.include_drafts, exclude: hidden }).filter((s) => skillUsable(ctx.app, s) && !state.skills[s.name]?.group && skillEnabled(state, s.name));
     const groups = listSkillGroups(ctx.app, state).map((g) => `- ${g.id}（分组「${g.title}」，启用 ${g.enabledCount}/${g.count}${g.enabled ? "" : "，整组停用"}）：${g.description || g.autoDescription}`);
-    const lines = [...list.map((x) => `- ${x.name}${x.status === "draft" ? "（已停用）" : ""}：${x.description}`), ...groups];
+    const me = personalSkillUser(ctx);
+    const mine = me ? listPersonalSkills(ctx.app, me, { includeDrafts: a.include_drafts }).filter((x) => !x.shadowed) : [];
+    const lines = [...mine.map((x) => `- ${x.name}（个人${x.status === "draft" ? "，已停用" : ""}）：${x.description}`), ...list.map((x) => `- ${x.name}${x.status === "draft" ? "（已停用）" : ""}：${x.description}`), ...groups];
     return lines.length ? lines.join("\n") : "还没有技能。";
   },
 });
@@ -1911,6 +1931,15 @@ def({
         const text = hub.files[a.file ?? "SKILL.md"];
         if (text === undefined) throw new HttpError(404, `分组 ${a.name} 没有文件 ${a.file}`);
         return text;
+      }
+      // The team's skill of a name wins; without one, the caller's own (never another person's).
+      const me = personalSkillUser(ctx);
+      const mine = me ? findPersonalSkill(ctx.app, me, a.name) : null;
+      if (me && mine) {
+        // Counted once a run: a skill of one's own that is used a lot is worth offering to the team (skill-promote.ts).
+        if (!mine.shadowed && mine.status === "active") notePersonalSkillRead(ctx.app, me, a.name, ctx.runId);
+        if (a.file) return readPersonalSkillFile(ctx.app, me, a.name, a.file);
+        return `# ${mine.name}（个人技能${mine.status === "draft" ? "，已停用" : ""}）\n${mine.description}\n\n${mine.body}${mine.files.length ? `\n\n附带文件：${mine.files.join(", ")}（要看内容用 read_skill 的 file 参数）` : ""}`;
       }
     }
     const sk = readSkill(ctx.app, a.name);
@@ -2142,12 +2171,40 @@ def({
   },
 });
 
+/**
+ * save_skill with scope=personal: the skill of the person this run is for, read by their own runs only
+ * (docs/v2/personal-skills.md 第 3 节). Written on that person's word in their own conversation; a
+ * background run for them leaves it to them. They are told, and one they deleted is not written again
+ * within the month unless they ask.
+ */
+async function savePersonalFromTool(ctx: ToolContext, a: { name: string; description: string; body: string; files?: Record<string, string>; owner_request?: string; change_effect?: string; change_reason?: string }) {
+  if (ctx.boardAccess || ctx.shadow || ctx.view) throw new HttpError(403, "这次运行不能存个人技能");
+  const me = ctx.userId ?? OWNER;
+  const whose = me === OWNER ? "本人" : userName(ctx.app, me);
+  if (!mayOwnSkills(ctx.app, me)) throw new HttpError(403, `${nameForOthers(ctx.app, OWNER)}还没有给${whose}打开“建自己的技能”`);
+  if (!ownTurn(ctx)) throw new HttpError(403, `个人技能只在${whose}自己的对话里、按他的话存。这次是后台运行：把想固定下来的做法写进回复或报告，由他决定要不要存`);
+  const prev = findPersonalSkill(ctx.app, me, a.name);
+  const byAgent = ctx.actor === "agent" && !!ctx.runId;
+  if (byAgent && !a.owner_request) {
+    const { contentVersion, mayPropose } = await import("../items/choices.ts");
+    const taken = mayPropose(ctx.app, me, "skill", `personal:${a.name}`, contentVersion(a.body.trim()));
+    if (!taken.ok) throw new HttpError(409, `${whose} ${taken.at.slice(0, 10)} 删掉过个人技能 ${a.name}：一个月内不要自己再存同样的。他这一轮明确要求时带上 owner_request（他的原话）再保存`);
+  }
+  const sk = savePersonalSkill(ctx.app, me, { name: a.name, description: a.description, body: a.body, files: a.files, status: "active" }, ctx.actor === "agent" ? "agent" : "user");
+  if (byAgent) {
+    const body = [a.change_effect?.trim(), a.change_reason?.trim() && `原因：${a.change_reason.trim()}`, "只有为你跑的运行会用到它；在技能页的“我的”里可以改、停用或删除。"].filter(Boolean).join("\n");
+    notify(ctx.app, { userId: me, title: `${prev ? "改了" : "新建了"}你的个人技能「${sk.name}」`, body, link: `#/agents?tab=skills&mine=${sk.name}`, runId: ctx.runId, urgency: "silent", agentInitiated: true });
+  }
+  return `已存成${whose}自己的技能 ${sk.name}，已经生效：只有为${whose}跑的运行会用到，别的成员看不到。`;
+}
+
 def({
   name: "save_skill",
   description:
-    "新建或修改技能：把一套做法（步骤、格式、命令、检查清单）写成可复用的 SKILL.md。保存后就生效，宿主告诉本人改了什么，本人 7 天内可以撤回；你自己提炼的（本人没要求）也一样，所以做法确实固定了再存。本人停用的、撤回过的，只有本人这一轮明确要求（带 owner_request）才改。",
+    "新建或修改技能：把一套做法（步骤、格式、命令、检查清单）写成可复用的 SKILL.md。保存后就生效，宿主告诉本人改了什么，本人 7 天内可以撤回；你自己提炼的（本人没要求）也一样，所以做法确实固定了再存。本人停用的、撤回过的，只有本人这一轮明确要求（带 owner_request）才改。scope=personal 存成这次对话的人自己的技能：只有为他跑的运行会用到，只能带 references/ 下的 Markdown，不挂档案；只是偏好（格式、语气、习惯）用 remember，不建技能。",
   schema: z.object({
     ...changeWords,
+    scope: z.enum(["team", "personal"]).optional().describe("team：全库共用的技能（要有改技能和档案的权限）；personal：这次对话的人自己的技能。不填时有权限的人存 team，其余存 personal"),
     name: z.string().describe("小写字母、数字、连字符"),
     description: z.string().describe("一句话：做什么、什么时候用"),
     body: z.string().describe("Markdown 正文：何时用、步骤、示例、注意事项"),
@@ -2160,6 +2217,26 @@ def({
     attach: z.boolean().optional().describe("保存后是否挂到目标档案，默认 true；false 表示只建技能、不改任何档案"),
   }),
   handler: async (ctx, a) => {
+    const manages = can(ctx.app, ctx.userId ?? OWNER, "agents.manage");
+    if ((a.scope ?? (manages ? "team" : "personal")) === "personal") {
+      if (a.agent !== undefined || a.attach === true || a.from_recording !== undefined || a.browser_steps !== undefined || a.recording_requests !== undefined)
+        throw new HttpError(400, "个人技能不挂档案，也不带录制和浏览器固定步骤：去掉 agent、attach、from_recording、browser_steps、recording_requests");
+      return savePersonalFromTool(ctx, a);
+    }
+    if (!manages) {
+      // A member's change to a team skill waits for whoever manages skills (docs/v2/personal-skills.md 5.4).
+      const me = ctx.userId ?? OWNER, whose = userName(ctx.app, me), keeper = nameForOthers(ctx.app, OWNER);
+      if (!findSkill(ctx.app, a.name) || hiddenSkills(ctx)?.has(a.name)) throw new HttpError(403, `团队技能只有${keeper}和管理员能新建。要存成${whose}自己的技能用 scope=personal，之后可以用 share_skill 提给团队`);
+      if (a.agent !== undefined || a.attach === true || a.from_recording !== undefined || a.browser_steps !== undefined || a.recording_requests !== undefined || Object.keys(a.files ?? {}).length)
+        throw new HttpError(400, "给团队技能提改动只能改说明和正文：去掉 files、agent、attach、from_recording、browser_steps、recording_requests");
+      if (!ownTurn(ctx)) throw new HttpError(403, `给团队技能提改动要${whose}在自己的对话里说。这次是后台运行：在回复或报告里写清想改哪里`);
+      const { createProposal } = await import("./proposals.ts");
+      const title = truncate((a.change_effect?.trim() || a.description).replace(/\s+/g, " ").trim(), 160);
+      const id = createProposal(ctx.app, { target: "assistant", kind: "skill", title, reason: [`${whose} 提的改动。`, a.change_reason?.trim()].filter(Boolean).join("\n\n"),
+        content: { name: a.name, description: a.description, body: a.body, attach: false, from: me }, runId: ctx.runId ?? null });
+      notify(ctx.app, { userId: OWNER, title: `${whose} 想改团队技能「${a.name}」`, body: [title, a.change_reason?.trim() && `原因：${a.change_reason.trim()}`, "在进化页里对照着看，采纳后生效。"].filter(Boolean).join("\n"), link: "#/evolution", runId: ctx.runId, urgency: "later" });
+      return `团队技能 ${a.name} 没有直接改：已留成提议 ${id}，等${keeper}或管理员采纳，采不采纳都会通知${whose}。`;
+    }
     const methodBatch = ctx.runId && one(ctx.app.db, "select 1 from runs where id = ? and kind = 'distill' and json_extract(input, '$.group') = 'method'", ctx.runId);
     if (methodBatch && (a.attach === true || a.agent !== undefined || a.from_recording !== undefined || a.browser_steps !== undefined || a.recording_requests !== undefined || Object.keys(a.files ?? {}).some((f) => !/^references\/.+\.md$/.test(f))))
       throw new HttpError(400, "查法只能改技能正文和 references/ 下的 Markdown，不改档案、录制或操作规则");
@@ -2224,6 +2301,30 @@ def({
     const where = attachedTo ? `，并挂到 ${attachedTo}` : "";
     if (ctx.role === "dreamer" && ctx.runId && attachedTo) addRunEvent(ctx.app, ctx.runId, "dream-skill", { name: sk.name, agent: attachedTo });
     return `已保存技能 ${sk.name}${where}，已经生效${ctx.actor === "agent" && ctx.runId ? "；宿主会告诉本人改了什么，本人 7 天内可以撤回" : ""}。`;
+  },
+});
+
+def({
+  name: "share_skill",
+  description:
+    "把这次对话的人自己的一个技能提给团队：留成一条提议，本人或管理员采纳后变成团队技能（只在某个空间里用，或全库都用），他自己那份随之收掉。调用前先把正文改成团队能直接照做的版本：只和他有关的偏好、称呼和例子拿掉（偏好另用 remember 留给他），引用换成落点读得到的材料；改好的全文给他看过、他同意了再提。",
+  schema: z.object({
+    name: z.string().describe("他自己的技能名"),
+    to: z.string().describe("落点：一个团队空间的 id（只有这个空间里的运行会用到），或 all（全库）"),
+    new_name: z.string().optional().describe("团队里用的名字；不填沿用原名，团队里已有同名时必须换"),
+    description: z.string().optional().describe("团队版的一句话说明；不填沿用原来的"),
+    body: z.string().optional().describe("团队版全文（他确认过的）；不填沿用原文"),
+    note: z.string().max(500).describe("为什么值得给团队用，一两句，采纳的人会看到"),
+  }),
+  handler: async (ctx, a) => {
+    const me = personalSkillUser(ctx);
+    if (!me) throw new HttpError(403, "这次运行不能提个人技能");
+    const whose = me === OWNER ? "本人" : userName(ctx.app, me);
+    if (!ownTurn(ctx)) throw new HttpError(403, `提给团队要${whose}在自己的对话里说。这次是后台运行：在回复或报告里建议他提`);
+    const { proposeShare } = await import("./skill-share.ts");
+    const r = proposeShare(ctx.app, me, { source: a.name, to: a.to, name: a.new_name, description: a.description, body: a.body, note: a.note }, ctx.runId ?? null);
+    return r.applied ? `技能 ${r.name} 已经是${r.where}的团队技能，${whose}自己那份收掉了。`
+      : `已把技能 ${r.name} 提给${r.where}（提议 ${r.id}）：等${nameForOthers(ctx.app, OWNER)}或管理员采纳，采不采纳都会通知${whose}；采纳前它还是${whose}自己的技能，照常能用。`;
   },
 });
 

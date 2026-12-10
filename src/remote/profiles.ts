@@ -237,21 +237,27 @@ export function setExpiry(app: App, userId: string, name: string, days: number |
 }
 
 /** Where the old name still appears: the person's skills and agent profiles, and active memories. */
-function mentions(app: App, name: string) {
+function mentions(app: App, userId: string, name: string) {
   const files: string[] = [];
-  const lib = join(app.home, "library");
-  const scan = (d: string, depth: number) => {
+  const lib = app.libraryDir;
+  const scan = (d: string, depth: number, only?: string) => {
     let entries;
-    try { entries = readdirSync(d, { withFileTypes: true }); } catch { return; }
+    try {
+      if (!lstatSync(d, { throwIfNoEntry: false })?.isDirectory()) return;
+      entries = readdirSync(d, { withFileTypes: true });
+    } catch { return; }
     for (const e of entries) {
+      if (only !== undefined && (e.name !== only || !e.isDirectory())) continue;
       const p = join(d, e.name);
-      if (e.isDirectory() && depth < 4 && !e.name.startsWith(".")) scan(p, depth + 1);
+      if (e.isDirectory() && depth > 0 && !e.name.startsWith(".")) scan(p, depth - 1);
       else if (e.isFile() && /\.(md|mjs|js|ts|json|ya?ml|txt)$/.test(e.name)) {
         try { if (statSync(p).size < 1 << 20 && readFileSync(p, "utf8").includes(name)) files.push(p.slice(lib.length + 1).replaceAll("\\", "/")); } catch { /* unreadable */ }
       }
     }
   };
-  for (const sub of ["_skills", "_agents"]) scan(join(lib, sub), 0);
+  for (const sub of ["_skills", "_agents"]) scan(join(lib, sub), 4);
+  // Profile names are local to each person; a rename must not expose another person's skill paths.
+  scan(join(lib, "_users"), 6, userId);
   const memories = all<{ id: string; subject: string }>(app.db,
     "select id, subject from memories where status = 'active' and content like ? escape '\\' order by created_at desc limit 20",
     `%${name.replace(/[\\%_]/g, (c) => "\\" + c)}%`);
@@ -275,7 +281,7 @@ export async function renameProfile(app: App, userId: string, name: string, to: 
   for (const k of Object.keys(aliases)) if (aliases[k] === name) aliases[k] = to;
   aliases[name] = to;
   writeAliases(root, aliases);
-  return { ok: true, name: to, mentions: mentions(app, name) };
+  return { ok: true, name: to, mentions: mentions(app, userId, name) };
 }
 
 /** Delete temporary profiles past their date that nothing uses. Returns what went. */

@@ -39,9 +39,12 @@ const loadError = ref("");
 // Who gets an entry (lib/caps.ts): `cap` a global capability, `space` a space-scoped one held in any
 // space (`own`: the person's own items and runs count), `spaces` any of several such, `perm` an old
 // global permission, `member` anyone. An entry with none of these is the owner's.
-type NavEntry = { to: string; label: string; icon: string; exact?: boolean; member?: boolean; cap?: string; space?: string; spaces?: string[]; own?: boolean; perm?: string };
+type NavEntry = { to: string; label: string; icon: string; exact?: boolean; member?: boolean; cap?: string; caps?: string[]; space?: string; spaces?: string[]; own?: boolean; perm?: string };
 const reviewEntry: NavEntry = { to: "/agents?tab=review", label: "评审设置", icon: "layers", cap: "settings.assistant.view" };
 const reviewTab = computed(() => route.path === "/agents" && route.query.tab === "review");
+/** The skill page for whoever reads the team's skills or has skills of their own (技能 → 我的), without managing agents. */
+const skillsEntry: NavEntry = { to: "/agents?tab=skills", label: "技能", icon: "box", caps: ["agents.view", "skills.own"] };
+const skillsTab = computed(() => route.path === "/agents" && route.query.tab !== "review");
 const nav = ref<NavEntry[]>([
   // The work lines (views/Work.vue): the start page. Others with 看工作线 read the owner's lines there.
   { to: "/", label: "工作", icon: "home", exact: true, space: "work.view" },
@@ -95,6 +98,7 @@ watch(() => state.pluginsChanged, addPluginPages);
 // The owner's flows live on the work page (按阶段, and 流程定义 from there): 工作 stays lit for them.
 const isActive = (to: string, exact?: boolean) =>
   to === reviewEntry.to ? reviewTab.value
+  : to === skillsEntry.to ? skillsTab.value
   : to === "/" ? route.path === "/" || route.path.startsWith("/work/") || (owner.value && route.path === "/flows")
   : to === "/board" ? route.path === "/board" || route.path === "/flows"
   : exact ? route.path === to : route.path === to || route.path.startsWith(to + "/") || (to === "/wiki" && route.path.startsWith("/graph"));
@@ -114,10 +118,10 @@ const owner = computed(() => !state.me || state.me.role === "owner");
 const settingsEntry = computed(() => owner.value || settingsAnywhere() || hasPerm("users.manage"));
 const settingsLabel = computed(() => (owner.value || ["knowledge", "assistant", "ai", "channels", "system"].some((a) => settingsArea(a as "ai", "view")) ? "设置" : "成员与记录"));
 const allowed = (n: NavEntry) =>
-  owner.value || !!n.member || (!!n.cap && hasCap(n.cap)) || (!!n.space && capAnywhere(n.space, { own: n.own })) || (!!n.spaces && n.spaces.some((c) => capAnywhere(c, { own: n.own }))) || (!!n.perm && hasPerm(n.perm));
+  owner.value || !!n.member || (!!n.cap && hasCap(n.cap)) || (!!n.caps && n.caps.some((c) => hasCap(c))) || (!!n.space && capAnywhere(n.space, { own: n.own })) || (!!n.spaces && n.spaces.some((c) => capAnywhere(c, { own: n.own }))) || (!!n.perm && hasPerm(n.perm));
 // The owner finds the flow board on the work page (按阶段); everyone else in the nav.
 const shownNav = computed(() => nav.value
-  .map(n => n.to === "/agents" && !hasPerm("agents.manage") ? reviewEntry : n)
+  .flatMap(n => n.to === "/agents" && !hasPerm("agents.manage") ? [skillsEntry, reviewEntry] : [n])
   .filter(allowed).filter(n => !((n.to === "/board" || n.to === "/listen") && owner.value)));
 // Pages someone other than the owner may open: the nav they see, a line's page under 工作, the graph (Wiki), their account.
 const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.value.some((n) => n.to === "/") ? ["/work"] : []), "/graph", "/account", ...(settingsEntry.value ? ["/settings"] : []),
@@ -130,7 +134,7 @@ const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.va
 const routed = ref(false);
 void router.isReady().then(() => (routed.value = true));
 const pathOpen = computed(() => owner.value || !state.me || !routed.value || bare.value || (reviewTab.value
-  ? allowed(reviewEntry) : open.value.some((p) => route.path === p || route.path.startsWith(p + "/"))));
+  ? allowed(reviewEntry) : skillsTab.value && !hasPerm("agents.manage") ? allowed(skillsEntry) : open.value.some((p) => route.path === p || route.path.startsWith(p + "/"))));
 watch(pathOpen, (ok) => {
   if (!ok) void router.replace("/ask");
 });
