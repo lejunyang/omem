@@ -93,6 +93,42 @@ describe("usage quota", () => {
     expect(excluded(app, spent)).toBe(false);
   }, 60_000);
 
+  it("hands a request the provider's safeguards declined to the next backend, without setting the first aside", async () => {
+    const app = testApp();
+    app.baseUrl = "http://127.0.0.1:1";
+    const agent = (id: string, env: Record<string, string>) => app.config.agents.profiles.push({ id, name: id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", ...env }, idleTimeoutMs: 60000, model: "m1" });
+    agent("guarded", { FAKE_REFUSAL: "1" });
+    agent("spare", {});
+    app.config.agents.default = "guarded";
+    app.config.agents.fallback = [{ profile: "spare" }];
+    const events: AgentEvent[] = [];
+    const r = await runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结一下", onEvent: (e) => events.push(e) });
+    expect(r.profileId).toBe("spare");
+    expect(r.text).not.toMatch(/API Error|safeguards/);
+    expect(events.some((e) => e.type === "status" && /guarded 触发了风控.*竞品模型/.test(e.text) && /改用 spare/.test(e.text))).toBe(true);
+    expect(excluded(app, allProfiles(app.config).find((p) => p.id === "guarded")!)).toBe(false);
+    expect(outOfQuotaList(app)).toEqual([]);
+  }, 60_000);
+
+  it("answers a conversation turn the safeguards declined on the fallback and says so under the answer", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omem-quota-"));
+    const agent = (id: string, env: Record<string, string>) => ({ id, name: id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", ...env } });
+    writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "guarded", fallback: [{ profile: "spare" }], profiles: [agent("guarded", { FAKE_REFUSAL: "1" }), agent("spare", {})] } }));
+    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+    try {
+      const { runId } = await receive(app, { channel: "web", chatId: "refusal", text: "你好", mergeMs: 0 });
+      const r = await waitForRun(app, runId!);
+      expect(r.error).toBeNull();
+      expect(r.ai?.profile).toBe("spare");
+      const answer = String(r.output.answer);
+      expect(answer).not.toMatch(/API Error/);
+      expect(answer).toMatch(/（guarded 触发了风控，拒绝回答这次请求（判定可能违反提供方关于开发竞品模型的条款），这次改由 spare 回答。）$/);
+    } finally {
+      releaseAll();
+      server.close();
+    }
+  }, 60_000);
+
   it.each(["1", "text", "text-split"])("answers a conversation turn on the fallback (%s quota signal), and starts the next turn there", async (quotaSignal) => {
     const home = mkdtempSync(join(tmpdir(), "omem-quota-"));
     const agent = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", ...env } });

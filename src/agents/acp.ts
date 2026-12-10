@@ -81,6 +81,20 @@ export function codexErrorReply(last: string): Error | null {
   // Busy or failing upstream: worth another backend. A refusal (403, 404…): not retried as busy.
   return agentRunError(`后端报错：${last.trim().slice(0, 300)}`, status === 429 || status >= 500 ? "rate-limit" : "other");
 }
+/**
+ * The provider's safeguards stopped the turn (Claude Code: stopReason "refusal", and the turn's text is the
+ * API error — "…'s safeguards flagged this message…", "This request was blocked as our automated systems
+ * flagged…" — not an answer). It concerns this request on this provider, not the backend: another one
+ * takes the same request, and this one stays in use for the next runs. The text is only matched where the
+ * error itself begins a line of the last segment, so an answer that quotes it is still an answer.
+ */
+const SAFEGUARD_REFUSAL = /(?:^|\n)(?:API Error: [^\n]{0,80}safeguards flagged this message|This request was blocked as our automated systems flagged)/;
+export function safeguardRefusal(name: string, stopReason: string, last: string): Error | null {
+  if (stopReason !== "refusal" && !SAFEGUARD_REFUSAL.test(last)) return null;
+  const why = /competing model products/i.test(last) ? "判定可能违反提供方关于开发竞品模型的条款"
+    : /safeguards flagged/i.test(last) ? "提供方的安全检查拦下了这次请求" : "模型拒绝回答";
+  return agentRunError(`${name} 触发了风控，拒绝回答这次请求（${why}）`, "refused");
+}
 const STREAM_QUOTA_NOTICE = /^⚠\uFE0F? Individual quota reached\. Please upgrade your subscription to increase your limits\.(?: Resets in (?:\d+[dhms]\s*)+\.)?$/i;
 
 function optionValues(option: SessionConfigOption): string[] {  if (option.type !== "select") return [];
@@ -1010,6 +1024,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           if (result.stopReason === "cancelled") throw Object.assign(new Error("Agent 没做完就结束了这一轮（cancelled）"), { interrupted: true });
           const last = segments.at(-1)!.trim();
           if (STREAM_QUOTA_NOTICE.test(last)) throw agentRunError(last, "quota");
+          const refusal = safeguardRefusal(profile.name ?? profile.id, result.stopReason, last);
+          if (refusal) throw refusal;
           const codexError = codexErrorReply(last);
           if (codexError) throw codexError;
           return { text, reply: replyFromSegments(segments), stopReason: result.stopReason, sessionId, agent: agentName, contextUsage, model: profile.keyModels ? profile.model : selectedModel };

@@ -393,6 +393,12 @@ new AgentSideConnection(
         await say("改了一半");
         return { stopReason: "cancelled" };
       }
+      // FAKE_REFUSAL=1: Claude Code's provider safeguards decline the request (stopReason "refusal", the API error as text).
+      if (process.env.FAKE_REFUSAL === "1") {
+        await say("\n\n> **Notice:** Model's safeguards stopped the response above · continuing once with that noted\n\n");
+        await say("API Error: Model's safeguards flagged this message (https://www.anthropic.com/legal/aup). This sometimes happens with safe, normal conversations.\n\nThis request was blocked as our automated systems flagged that it may violate Anthropic's Terms of Service restrictions on developing competing model products.");
+        return { stopReason: "refusal" };
+      }
       if (process.env.FAKE_QUOTA === "1") {
         const message = "You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again in 2 hours.";
         await say(`${message}\n\n`);
