@@ -6,6 +6,7 @@ import UiSelect from "../components/UiSelect.vue";
 import AssistantsSettings from "../components/AssistantsSettings.vue";
 import AgentAccounts from "../components/AgentAccounts.vue";
 import MyCloudLevels from "../components/MyCloudLevels.vue";
+import FigmaPluginPairing from "../components/FigmaPluginPairing.vue";
 import NotifyOutlets from "../components/NotifyOutlets.vue";
 import UiCheckbox from "../components/UiCheckbox.vue";
 import UiSegmented from "../components/UiSegmented.vue";
@@ -488,6 +489,8 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
         </template>
       </div>
       <p v-if="conns && !shownProviders.length && state.me?.role !== 'owner'" class="muted small">omem 还没有可以连接的平台。</p>
+      <!-- omem's own Figma plugin (uidesign/figma-plugin/): paired per person, beside the Figma connection. -->
+      <FigmaPluginPairing />
 
       <AgentAccounts />
       <MyCloudLevels />
