@@ -209,6 +209,8 @@
 
 写法：`file` 写文件 key 或文件链接（`figma.com/design/<key>/…`，分支链接也认）；`nodes` 写节点 id `1:2`，或带 `node-id=1-2` 的链接，可以几个。`file` 本身是带 `node-id` 的链接时可以不写 `nodes`。
 
+设计规范文件要长期查的，用 `connect_watch`（provider `figma`，kind `file`）盯着：每个页面存一份材料，按画框分节、文字按阅读顺序、带链接和评论，检索能落到“按钮”那一页。读一页用 `connect_read` 的 kind `page`（`<文件 key>:<页面 id>` 或带 `node-id` 的链接）。材料里只有文字、链接和评论，尺寸、颜色、布局仍用下面的 `figma_node`。
+
 ### 读（figma）
 
 - `figma_node`：读一个或几个节点（最多 10 个），返回一行说明加 JSON。`probes` 里每项是一棵节点树（和网页检查同一种 `ProbeNode`）：
