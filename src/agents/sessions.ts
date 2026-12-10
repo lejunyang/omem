@@ -472,7 +472,8 @@ function coordinationNote(app: App, workId: string, messages: ThreadMessage[]) {
   ].join("\n");
 }
 
-export type TurnResult = { text: string; agent: string; profileId: string; mode: "live" | "resumed" | "fresh" };
+/** `refused`: a backend's safeguards declined this turn before another answered it (said under the answer, jobs.ts). */
+export type TurnResult = { text: string; agent: string; profileId: string; mode: "live" | "resumed" | "fresh"; refused?: string };
 
 /**
  * Answer the newest messages of a thread, continuing its agent session when
@@ -884,6 +885,9 @@ ${WAKE_NOTE}`
   const quotaWhy = !promptOverride && !approvedStep && chain.length > 1 ? (pinned ? loadAvoid(app, prep.profile) : quotaPressure(app, prep.profile).reason) : null;
   const avoidPrimary = !!quotaWhy && chain.slice(1).some(quotaReady);
   let firstFailure: Error | undefined;
+  /** A backend's safeguards declined this turn (acp.ts `safeguardRefusal`): the one that answers instead says so. */
+  let refused: string | undefined;
+  const noteRefused = (e: unknown) => { if (isAgentRunError(e) && e.kind === "refused") refused = e.message; };
   let firstReplacement: AgentProfile | undefined;
   if (prep.profile.transport !== "acp" && !avoidPrimary && !queueUnavailableReason(app, queueProfileOf(app, prep.profile))) {
     // CLI agents and Doubao: no live process, but their own sessions (files / the Doubao session) can be resumed.
@@ -938,6 +942,7 @@ ${WAKE_NOTE}`
     } catch (e) {
       if (prompted || ctx.signal?.aborted) throw e;
       if (await stoppedMeanwhile(e, ctx.signal)) throw e;
+      noteRefused(e);
       if (canSwitchAccount(prep.profile) && (noteQuota(app, prep.profile, e, emit) || e instanceof MemberOwnerQuotaChanged)) {
         firstReplacement = await memberRetry(prep.profile);
       } else if (isAgentRunError(e) && e.kind === "queue") noteBreakdown(app, prep.profile, e, emit);
@@ -1170,6 +1175,7 @@ ${WAKE_NOTE}`
       }
       if (await stoppedMeanwhile(e, ctx.signal)) throw e;
       const used = curPrep.profile;
+      noteRefused(e);
       const spent = noteQuota(app, used, e, emit);
       if ((spent || e instanceof MemberOwnerQuotaChanged) && canSwitchAccount(used)) {
         revokeToolToken(curPrep.token);
@@ -1203,5 +1209,7 @@ ${WAKE_NOTE}`
     throw new ModelUnavailableError(app, chain);
   }
   if (!live.get(threadId)) revokeToolToken(curPrep.token);
-  return { text: answer, agent: curPrep.profile.name ?? curPrep.profile.id, profileId: curPrep.profile.id, mode };
+  const answeredBy = curPrep.profile.name ?? curPrep.profile.id;
+  // A guest is not told about the owner's backends.
+  return { text: answer, agent: answeredBy, profileId: curPrep.profile.id, mode, ...(refused && !guestTurn ? { refused: `${refused}，这次改由 ${answeredBy} 回答` } : {}) };
 }

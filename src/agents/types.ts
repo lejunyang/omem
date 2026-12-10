@@ -138,7 +138,8 @@ export type AgentProbe = {
 };
 /** Why a run failed; used to decide whether a fallback backend/model is worth trying. */
 /** `catalog`: the agent listed fewer models or thinking levels than it is known to have (acp.ts openAcp): openAcp tries fresh sessions itself; the runner does not move a named run elsewhere for it. */
-export type AgentFailureKind = "queue" | "unavailable" | "idle" | "rate-limit" | "quota" | "catalog" | "other";
+/** `refused`: the provider's safeguards declined this request (acp.ts `safeguardRefusal`); another backend may answer it. */
+export type AgentFailureKind = "queue" | "unavailable" | "idle" | "rate-limit" | "quota" | "catalog" | "refused" | "other";
 export type AgentResult = {
   /** Actual model ID when confirmed by the backend. */
   model?: string;
