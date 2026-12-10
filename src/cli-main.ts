@@ -274,7 +274,7 @@ program
       try { for (const l of (await import("./core/health.ts")).healthLines(open())) console.log(l); }
       catch (e) { console.log(`服务状态：没拿到（${(e as Error).message}）`); }
     }
-    if ((a === "start" || a === "restart") && !s.healthy) process.exitCode = 1;
+    if ((a === "start" || a === "restart") && !s.healthy && !s.starting) process.exitCode = 1;
   });
 
 // ------------------------------------------------------------------- peers
