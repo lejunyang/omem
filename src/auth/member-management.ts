@@ -7,7 +7,7 @@ import { capabilityAccess, capabilityCatalog, globalCapability, legacyCapabiliti
 import { can, findRole, requirePerm, type GlobalPerm, type SpacePerm } from "./permissions.ts";
 
 const ordinaryRoles = ["member", "viewer", "observer"];
-export const ownerOnlyMemberGrants = new Set<string>(["settings.members.edit", "settings.security.edit", "settings.system.edit", "listen.own"]);
+export const ownerOnlyMemberGrants = new Set<string>(["settings.members.edit", "settings.security.edit", "settings.system.edit", "listen.own", "skills.own"]);
 
 export type MemberAction = "read" | "manage" | "identity" | "revokeInvite";
 
