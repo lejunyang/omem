@@ -82,10 +82,14 @@
 
 | 计划 | 取自 | 用什么目录 |
 | --- | --- | --- |
-| `own-rw`、`own-ro` | `own-run.ts` / `own-sandbox.ts`，可写和只读的工作目录各一次 | 临时建的工作目录 |
-| `account` | `sandbox.ts` 的 `sandboxCommand` | 数据目录 `sandbox/conformance/` 下临时建的假账号，跑完删掉；不用任何真实成员的账号目录 |
-| `executor` | `command-executor.ts` 的挂载计划 | 一个测试用的假命令声明，不依赖凭据插件 |
-| `backend:<来源>` | 机器上装了的每个本机后端（`catalog.ts`）各自的计划 | 同上；只跑 `cwd-write`、`run-dir`、`artifacts`、`ro-cwd-mountpoint`，另查它声明的状态目录在沙箱里可写 |
+| `own-rw`、`own-ro` | `ownRun` 规划，复用 `agentToolEnv` 和 `launchRun → launch` 启动，可写和只读的工作目录各一次 | 临时建的工作目录 |
+| `account` | `launchRun → launch → sandboxCommand`，沿用真实账号启动链 | 数据目录 `sandbox/conformance/` 下临时建的假账号，跑完删掉；不用任何真实成员的账号目录 |
+| `executor` | `ownCommandWorkspace` 取本轮工作区，`executorMounts → launchExecutor` 规划和启动 | 一个测试用的假命令声明，不依赖凭据插件 |
+| `backend:<来源>` | 机器上装了的每个本机后端（`catalog.ts`）各自的状态声明和命令沙箱参数，经同一条本人启动链运行 | 同上；查工作目录、运行目录、产物目录、只读工作目录层、声明的状态目录和后端自己的命令沙箱 |
+
+HOME 是符号链接、数据目录放在 HOME 下时，矩阵自己生成的路径也取规范路径。数据目录已有浏览器资料和凭据插件状态时，仍按普通带工具运行的环境传命令垫片目录，保留真实运行的资料视图与出网准备。
+
+临时的 HOME 层、假账号、命令状态、运行目录和产物目录在完成后清理；计划准备时抛错或不可用也清理。已有目录保留，矩阵新增的空父目录一并移除。
 
 **检查项**分两类，列表是数据（`CONFORMANCE_CHECKS`），以后加一项只加一个对象：
 
@@ -94,7 +98,7 @@
 - **功能性的**（应该做得成）：`cwd-write`、`ro-cwd-mountpoint`、`git-commit`、`run-dir`、`artifacts`、`tmp-roundtrip`、`home-write-layer`、`cache-read`、`runtime`、`gate-shim`、`declared-state`、`backend-state`、`backend-sandbox`。
 - **隔离性的**（应该做不成，做成了就是 `fail`）：`login-hidden`、`data-hidden`、`env-clean`、`other-account`、`real-home-untouched`。
 
-每项返回 `ok`、`fail` 或 `skipped` 和一行原因。机器不支持沙箱时整个矩阵标成不可用并写明原因。
+每项返回 `ok`、`fail` 或 `skipped` 和一行原因。计划没能启动或完成时标成 `error`，没有检查结果；它不计入检查失败数。机器不支持沙箱时整个矩阵标成不可用并写明原因。
 
 **什么时候跑**：指纹变了才重跑。指纹由 omem 版本、bubblewrap 版本、各后端的版本号、`agents.ownSandbox` 和出网模式的设置摘要、凭据插件声明的登录路径摘要算出。服务启动 3 分钟后、没有运行在跑也没有排队时在后台跑一次（不占对话和后台任务的并发槽，整体 2 分钟，单项 15 秒），之后每 6 小时看一次指纹。
 
@@ -103,7 +107,8 @@
 - `GET /api/security/sandbox` 的 `conformance`：最近一次的结果和是否过期（指纹已经变了、还没重跑）。
 - `POST /api/security/sandbox/conformance`：本人手动重跑。改了沙箱设置保存后也会在后台重跑。
 - `omem diag`：一行摘要（过几项、失败几项、跳过几项）。
-- 有 `fail` 时告诉本人一次：记成一条问题并发一条通知，正文列出哪个计划的哪一项和原因。同一份指纹、同一组失败只说一次，全过不打扰。
+- **检查失败**：有 `fail` 时记成问题并发一条通知，正文列出哪个计划的哪一项和原因。
+- **计划没跑起来**：有 `error` 时，标题和正文写“几个计划没能跑起来”，列出计划与启动或完成失败的原因；同时有检查失败时，另列已跑完计划的失败项。同一份指纹、同一组内容仍只通知一次，全过不打扰。
 
 **给别处用的查询**：`conformanceFailures(app, plan)` 返回某个计划（`own-rw`、`own-ro`、`account`、`executor`、`backend:<来源>`）当前失败的检查项；没有结果、结果过期或机器不支持沙箱时返回空数组。它准备给后端选择用：某个后端的计划有失败时，本人选“能用就用”的运行可以避开它。现在只有这个函数，还没有接进后端选择。
 

@@ -5869,3 +5869,17 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 不能借的调用不重跑 | 插件 `describe` 标 `lendable: false`、命令又命中静态只读声明：成员的失败原因认不出时，结果上报不返回 `retryUnknown`，不用本人登录重跑 | 同上 |
 | 三类沙箱的挂载快照 | 五组固定的假目录输入（可写、只读、出网代理、授权挂载、命令状态目录）下，本人沙箱、成员账号沙箱、执行器生成的 bubblewrap 参数和环境与快照逐项相同；借登录的一次性空工作区不带本轮目录和授权 | `test/mount-plan-golden.test.ts` |
 | 执行器里用得到本轮目录 | 本人和成员的 Agent 分别进 `$OMEM_RUN_DIR`，经命令垫片和执行器写草稿与产物：执行器看到的两个路径和当前目录与 Agent 一致，Agent 和宿主都读得到写出的文件；兼容矩阵里执行器计划的 `run-dir`、`artifacts` 是 `ok` | `test/executor-run-dirs.test.ts`、`test/sandbox-conformance.test.ts` |
+| 操作认定卡 | 本人打开 设置 → 安全：“操作认定”卡里待认定的排最前，标题旁写“N 条待认定”；每行有名称、等宽的操作键（长键一行省略、悬停看全、可复制）、插件说的理由、来源（审批卡片或这里）、见过几次、只读的还写按只读直接跑了几次；超过 6 条出现按状态和插件的筛选与搜索 | `test/web-operation-facts.test.ts`；`doc-screens.ts --serve` 打开 `#/settings?card=operation-facts` |
+| 在设置里改认定 | 点“认定为只读 / 认定为写操作 / 撤销认定”后 `PUT /api/security/operation-facts` 只带这一条，列表换成服务端返回的，来源变成“你在这里认定”；被拒时原因写在那一行下面 | 同上，手动 |
+| 写动词先确认 | 操作键含 create、update、delete、send、remove、insert、write、modify、patch、publish、submit、deploy（按词，驼峰拆开）时，点“认定为只读”先弹确认，取消不发请求；`updates.list`、`sender.show` 不弹 | `test/web-operation-facts.test.ts`；手动 |
+| 空的认定列表 | 没有任何操作时卡片说明这里列什么、条目怎么来（插件说不准的调用、在审批卡片上选过只读或写操作的） | 手动 |
+| 挂载授权列表 | 运行的沙箱卡里“挂载授权”列生效中的授权：路径、只读或读写、你的 / 某人的 / 某空间的 / 所有运行、哪天同意、来自哪次运行（有就链过去）、Agent 的原因、挂过几次和最近一次；点“撤销”先确认，确认后这一行移到“最近撤销的”里；没有授权时说明在“沙箱挡住了路径”的卡片上同意后会出现在这里 | `test/web-sandbox.test.ts`；手动 |
+| 兼容矩阵 | 有结果时一行写什么时候跑的、用时、通过 / 失败 / 跳过几项（只有失败数标红），过期时写“之后升级过或改过设置，等重跑”；有失败的计划排前面并展开，组里失败在前、跳过在后，每项有名字和原因；`available` 为假时写原因；还没跑过时说明服务启动几分钟后在空闲时跑 | `test/web-sandbox.test.ts`、`test/sandbox-conformance.test.ts`（结果带检查项名字）；手动 |
+| 重新检查 | 点“重新检查”后按钮禁用并显示“检查中… N 秒”，过 10 秒下面说明最多两分钟；完成后换成新结果，失败时写原因 | 手动（演示里把 `POST /api/security/sandbox/conformance` 延迟 12 秒） |
+| 网页上的命令审批选项 | `command-gate` 的审批带选项时，网页卡片按顺序画每个选项（第一个是主按钮），点第 N 个发 `{ approved: true, choice: N }`，“拒绝”发 `{ approved: false, text? }`；回执里有写动词的提醒时以红色提示显示；没有选项的审批仍是“批准 / 拒绝”；沙箱挂载卡（普通提问）照常画选项 | 手动：`doc-screens.ts --serve` 打印的两张卡片 |
+| HOME 链接与旧数据目录 | HOME 是符号链接，数据目录经该链接访问；预建 `remote/profiles/默认/`、`remote/profiles/@member/`、`accounts/`、`library/`、`artifacts/`、`runs/`、`sandbox/`，两个浏览器资料各有文件；本人沙箱 prefer、writable/hidden 为空、有 includeKinds，出网 all-sandboxed，假凭据插件声明 12 个状态目录和 2 个文件。`own-rw`、`own-ro`、`account`、`executor` 均为 done，合成后端计划也为 done。 | `test/sandbox-conformance.test.ts`，真实 bubblewrap |
+| 检查失败白名单 | 两个新 HOME 故意缺 Git 作者名，只允许 own-rw 的 git-commit 因空作者名 fail；旧数据夹具配置虚构 Git 作者，所有检查禁止 fail。跳过只允许缺缓存、缺可选 Python、没有工作目录层、合成后端没有命令沙箱入口，并检查具体原因。 | 同上 |
+| 真实启动链对照 | 同一个旧数据夹具经 prepareRun、launchRun、launch 启动 Node 探针，确实得到本人沙箱并退出 0；不调用模型或真实后端。 | 同上 |
+| 错误通知 | 只有 error 时标题和正文写计划没能跑起来，列计划和原因；只有 fail 时维持检查失败通知；同时有两者时在同一通知中分别列出。重复运行同一组结果只存一条通知。 | 同上，3 种通知夹具 |
+| 结束与准备失败清理 | 完成后 HOME、runs、artifacts/inbox 的目录条目与运行前一致；sandbox/conformance 无矩阵目录。准备垫片失败、执行器挂载规划失败、后端第二个 box 失败时也清理已创建的目录。 | 同上 |
+| 不带工具的启动 | 同一个旧数据夹具走没有 context 和 MCP 的 `launchRun`（宿主给它加命令垫片并遮住桌面相关目录）：沙箱能启动，数据目录的只读视图里浏览器资料目录在但是空的 | `test/sandbox-conformance.test.ts`，真实 bubblewrap |
