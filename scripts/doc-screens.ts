@@ -586,6 +586,56 @@ for (const [i, e] of [
     kind === "denied" ? "助手：输出写着 you are not a member of project；小王的登录被拒后，同一条命令用主人的登录成功了" : "助手：输出说登录已经失效；重新登录后，同一条命令成功了",
     new Date(Date.now() - (3 + i) * 86_400_000).toISOString(), new Date(Date.now() - (2 + i) * 86_400_000).toISOString(), hits, last === null ? null : new Date(Date.now() - last * 60_000).toISOString());
 }
+// 设置 → 安全 → 操作认定 (agents/operation-facts.ts): operations the demo credential plugin (and a fictional
+// second one) described, three waiting for the owner, the others decided on a card or in settings; one key is
+// long, to see it stay on its line.
+{
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  for (const [plugin, op, effect, label, why, source, seen, hits, lastSeen] of [
+    ["acmeauth:demo", "project.members", null, "列出项目成员", "这个子命令没有声明读写", null, 3, 0, 35],
+    ["acmeauth:demo", "report.export", null, "导出退款报表", "导出会在服务端生成一个文件，说不准算不算写", null, 2, 0, 180],
+    ["deploykit:cli", "release.status", null, null, null, null, 1, 0, 60 * 26],
+    ["acmeauth:demo", "project.show", "read", "查看项目", null, "card", 41, 37, 12],
+    ["acmeauth:demo", "order.refund.preview", "read", "预览退款金额", "只算金额，不提交", "settings", 15, 12, 60 * 5],
+    ["acmeauth:demo", "workspace.refund-demo.ledger.entries.list-by-shipment-and-coupon-allocation-with-tail-difference-on-the-last-line", "read", "按发货行列出退款流水", null, "card", 6, 4, 60 * 30],
+    ["acmeauth:demo", "order.refund.create", "write", "发起退款", null, "card", 9, 0, 60 * 3],
+    ["acmeauth:demo", "mr.merge", "write", "合并请求", null, "settings", 4, 0, 60 * 50],
+    ["deploykit:cli", "release.deploy", "write", "发布到环境", null, "card", 2, 0, 60 * 72],
+  ] as const) {
+    run(app.db, `insert into operation_facts(plugin,op,effect,label,why,source,by,ask_id,run_id,seen,last_seen_at,hits,last_hit_at,created_at,updated_at)
+      values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, plugin, op, effect, label, why, source, source ? "owner" : null, null, source === "card" ? r.id : null,
+    seen, ago(lastSeen), hits, hits ? ago(lastSeen) : null, ago(60 * 24 * 6), ago(lastSeen + 30));
+  }
+  // 设置 → 安全 → 运行的沙箱 → 挂载授权 (agents/sandbox-grants.ts): three folders the owner opened on a "blocked path"
+  // card (fictional paths), one revoked.
+  for (const [i, [scopeKind, scopeId, path, access, reason, hits, created, revoked]] of ([
+    ["user", "owner", "/home/demo/datasets/refund-samples", "ro", "回放部分发货的退款要读这里的样本 CSV", 6, 60 * 24 * 3, null],
+    ["space", "shop", "/srv/shared/price-tables", "ro", "核对优惠分摊要用价格表", 2, 60 * 24 * 2, null],
+    ["user", "xiaolin", "/home/demo/work/shop-assets", "rw", "生成退款页的示意图要写到素材目录", 0, 60 * 5, null],
+    ["all", null, "/home/demo/Downloads", "ro", "读用户下载的对账单", 1, 60 * 24 * 9, 60 * 24 * 2],
+  ] as const).entries()) {
+    run(app.db, `insert into sandbox_grants(id, scope_kind, scope_id, path, access, "by", ask_id, run_id, reason, created_at, revoked_at, hits, last_hit_at)
+      values(?,?,?,?,?,?,?,?,?,?,?,?,?)`, `grant_demo_${i}`, scopeKind, scopeId, path, access, "owner", null, i < 2 ? r.id : null, reason,
+    ago(created), revoked === null ? null : ago(revoked), hits, hits ? ago(Math.min(created, 90)) : null);
+  }
+  // 兼容矩阵 (agents/sandbox-conformance.ts): the last result as the service keeps it, with one failure and a few
+  // checks skipped (a folder or a backend sandbox this demo machine does not have).
+  const ok = (ids: string[], skipped: Record<string, string> = {}, fail: Record<string, string> = {}) =>
+    ids.map((id) => fail[id] ? { id, status: "fail", reason: fail[id] } : skipped[id] ? { id, status: "skipped", reason: skipped[id] } : { id, status: "ok" });
+  const own = ["run-dir", "artifacts", "tmp-roundtrip", "home-write-layer", "cache-read", "runtime", "gate-shim", "login-hidden", "data-hidden", "env-clean", "real-home-untouched"];
+  const noCache = { "cache-read": "这台机器上没有 ~/.npm 和 ~/.cache" };
+  run(app.db, "insert into kv(key, value) values(?, ?)", "sandbox_conformance", JSON.stringify({
+    fingerprint: "demo-fingerprint", at: ago(60 * 3), durationMs: 52_300, available: true, told: [],
+    plans: [
+      { id: "own-rw", name: "本人沙箱 · 可写工作目录", status: "done", checks: ok(["cwd-write", "git-commit", ...own], noCache) },
+      { id: "own-ro", name: "本人沙箱 · 只读工作目录", status: "done", checks: ok(["ro-cwd-mountpoint", ...own], noCache) },
+      { id: "account", name: "成员账号沙箱", status: "done", checks: ok(["cwd-write", "git-commit", ...own.filter((id) => id !== "real-home-untouched"), "other-account", "real-home-untouched"], noCache,
+        { "git-commit": "提交失败：沙箱里看不到 Git 的作者设置（user.email 为空）" }) },
+      { id: "executor", name: "命令执行器", status: "done", checks: ok(["cwd-write", "run-dir", "artifacts", "tmp-roundtrip", "home-write-layer", "declared-state", "login-hidden", "data-hidden", "env-clean", "real-home-untouched"]) },
+      { id: "backend:codex", name: "后端 Codex 的计划", status: "done", checks: ok(["cwd-write", "run-dir", "artifacts", "backend-state", "backend-sandbox", "ro-cwd-mountpoint"], { "backend-sandbox": "这个后端在这台没有自己的命令沙箱" }) },
+    ],
+  }));
+}
 // 设置 → 插件: a linked plugin in development with two callbacks (one with a secret and a few deliveries, one
 // still without), and a hand-made one whose code waits for trust. Both are fictional.
 const eventhubDir = join(home, "dev", "eventhub");
@@ -2485,6 +2535,19 @@ if (serveOnly) {
   const fl = await fastLane();
   await seedFindings();
   const citeThread = seedCiteAnswers();
+  // Two cards for the web's 需要你处理: a command approval with its own ways to approve (agents/command-gate.ts,
+  // the operation not yet decided) and a "blocked path" card (agents/sandbox-grants.ts). For looking only.
+  const gateAsk = createAsk(app, { runId: r.id, conversationId: null, kind: "approval", allowText: true, tool: "command",
+    question: ["Agent 要执行受保护的命令：\n\n```\nacme-demo report export --month 2026-11 --space refund-demo\n```", "目录：~/shop", "操作：导出退款报表",
+      "插件判定：导出会在服务端生成一个文件，说不准算不算写", "原因（Agent 填写）：核对 11 月部分发货的退款金额", "审批人：本人（规则要求）"].join("\n\n"),
+    options: [{ label: "只这一次" }, { label: "只读，以后这类不用问" }, { label: "是写操作" }],
+    args: { command: "acme-demo", args: ["report", "export", "--month", "2026-11", "--space", "refund-demo"], cwd: "~/shop" },
+    context: { handler: "command-gate", expiresAt: new Date(Date.now() + 86_400_000).toISOString() } });
+  const grantAsk = createAsk(app, { runId: r.id, conversationId: null, kind: "question", allowText: false,
+    question: "成员的运行里的 node 要读 ~/datasets/coupon-rules（/home/demo/datasets/coupon-rules）。要把这个目录开放给沙箱吗？同意后从下一轮运行起生效，在 设置 → 安全 里可以撤销。\nAgent 给出的原因：核对满减券分摊要读规则表",
+    options: [{ label: "让他的运行可以读" }, { label: "这个空间的运行都可以读" }, { label: "不行", style: "default" }],
+    context: { handler: "sandbox-grant", key: "grant:xiaolin:/home/demo/datasets/coupon-rules" } });
+  console.log(`命令审批卡片（带选项）${url}/#/ui/${gateAsk.id}；沙箱挂载卡片 ${url}/#/ui/${grantAsk.id}；操作认定和挂载授权 ${url}/#/settings?card=operation-facts`);
   // A stage handed to 小林 on the owner's item (src/flows/people.ts): 等 小林 for the owner, 交给你 for him.
   const handed = upsertItem(app, undefined, { spaceId: "shop", kind: "todo", title: "订单导出上线", detail: "导出金额口径和财务对齐后上线。" }, "user");
   await startFlow(app, handed.id, { name: "导出上线", stages: [
@@ -3018,7 +3081,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   // a run gets and two backends' state); saving still goes to the demo server.
   { name: "settings-sandbox", path: "/settings?card=sandbox", before: async (p) => {
     const home = "/home/demo", data = `${home}/.omem`;
-    await p.route("**/api/security/sandbox", (route) => route.request().method() !== "GET" ? route.fallback() : route.fulfill({ json: {
+    // The demo's conformance result and grant count come from the demo server; the fingerprint is the demo's, so it is not stale.
+    await p.route("**/api/security/sandbox", async (route) => route.request().method() !== "GET" ? route.fallback() : route.fulfill({ json: {
+      ...await route.fetch().then((res) => res.json()).then((real: { grants?: number; conformance?: object | null }) => ({ grants: real.grants, conformance: real.conformance ? { ...real.conformance, stale: false } : null })),
       mode: "prefer", writable: [`${home}/work/tools`, `${home}/.config/acme`], hidden: [`${home}/private`], fullAccess: "sandboxed", includeKinds: ["thread-summary", "memory-organize", "first-look"],
       support: { ok: true, bwrap: "/usr/bin/bwrap", version: "0.9.0" },
       overlay: { ok: true }, layers: [{ identity: "owner", bytes: 186_400_000 }, { identity: "xiaolin", bytes: 23_800_000 }],
