@@ -202,6 +202,12 @@ describe("agent stalls and provider queue", () => {
       const r = await runAcp({ ...fake({ FAKE_TRAE: "1", FAKE_CUT_UNTIL: String(Date.now() + 600_000) }, 8000), model: "m2", effort: "high" }, { app, cwd: process.cwd(), prompt: "hi" }, (e) => loose.push(e));
       expect(r.text).toContain('"turn":1');
       expect(statusOf(loose).some((t) => /不支持设置 effort，使用其默认值/.test(t))).toBe(true);
+      // A model the probe knows to have no levels (m1): a required level is dropped, not a failure.
+      const none: AgentEvent[] = [];
+      const plain = await runAcp({ ...fake({ FAKE_TRAE: "1" }, 8000), model: "m1", effort: "high" }, { ...named }, (e) => none.push(e));
+      expect(plain.text).toContain('"turn":1');
+      expect(statusOf(none).some((t) => /没有思考强度设置，不用 high，按它的默认/.test(t))).toBe(true);
+      expect(statusOf(none).some((t) => /等它加载完再取|不支持设置/.test(t))).toBe(false);
       // A level this backend never had is still refused at once (nothing known says it should be there).
       const never = await runAcp({ ...fake({ FAKE_TRAE: "1" }, 8000), model: "m2", effort: "ultra" }, { ...named }, () => {}).catch((e) => e);
       expect(String((never as Error).message)).toMatch(/指定 effort=ultra 不可用/);

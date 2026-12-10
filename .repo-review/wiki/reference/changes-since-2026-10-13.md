@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：没有思考强度的模型不再因“指定了强度”而失败
+
+成员的 AI 顺序都满了时，运行退到本人的候选里，选中 `traex · Doubao-Seed-Evolving · high`。成员运行按严格选择处理模型和强度（`strictSelection`），TraeX 的 Seed 系列没有思考强度，ACP 在设置 `high` 时等了一会儿后报“该 Agent 不支持设置 effort，无法使用指定值 high”，整轮失败。
+
+- `runAcp`（`src/agents/acp.ts`）：检测结果（probe 的 `effortsByModel`）里这个模型的强度列表为空，且后端不在启动时接收强度（`launchConfig.effort`）时，直接不设强度，状态写“X 没有思考强度设置，不用 high，按它的默认”；指定了也不算失败，也不再等强度选项出现。模型有强度但没有指定的那一档时照旧拒绝。
+- 测试：`test/stall.test.ts`。
+
 ## 2026-12-10：模型风控拒答时换后端
 
 12-09 起常驻服务上 Claude Code 的 Sonnet 5.5 运行约五分之一（Opus 约 1%）（对话、有人找你、对账、流程阶段、整理）在第一次请求就被提供方风控拦下：claude-agent-acp 自己重试一次后以 `stopReason: "refusal"` 结束，正文是 `API Error: …safeguards flagged this message…` 和 “restrictions on developing competing model products”。原来这段报错被当成回答：对话把它发给了提问的人，对账因此“没有交对账结论”。
