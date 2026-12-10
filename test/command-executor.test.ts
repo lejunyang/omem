@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, it, vi } from "vitest";
@@ -13,9 +13,28 @@ import { launchRun } from "../src/agents/egress-run.ts";
 import { egressSupport, sandboxSupport } from "../src/agents/sandbox.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { remoteGit } from "../src/agents/git-command.ts";
+import { memberSshArgs } from "../src/agents/command-executor.ts";
 import { accountEntry, accountRun, ensureAccountHome } from "../src/agents/accounts.ts";
 import { createUser, OWNER, personalSpaceId } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
+
+it("成员的 ssh、scp、sftp 用他账号目录里的 ~/.ssh/config，自己带 -F 的不改", () => {
+  const home = mkdtempSync(join(tmpdir(), "omem-ssh-home-"));
+  try {
+    const args = ["-o", "SendEnv=GIT_PROTOCOL", "git@git.example.test", "git-upload-archive 'a/b.git'"];
+    expect(memberSshArgs("ssh", args, home, true)).toEqual(args);
+    mkdirSync(join(home, ".ssh"));
+    writeFileSync(join(home, ".ssh", "config"), "Host git.example.test\n");
+    const config = join(realpathSync(home), ".ssh", "config");
+    expect(memberSshArgs("ssh", args, realpathSync(home), true)).toEqual(["-F", config, ...args]);
+    expect(memberSshArgs("scp", ["a", "b:c"], realpathSync(home), true)).toEqual(["-F", config, "a", "b:c"]);
+    expect(memberSshArgs("ssh", ["-F", "/x", "h"], realpathSync(home), true)).toEqual(["-F", "/x", "h"]);
+    expect(memberSshArgs("ssh", ["-vF/x", "h"], realpathSync(home), true)).toEqual(["-vF/x", "h"]);
+    expect(memberSshArgs("ssh", ["-oForwardAgent=no", "h"], realpathSync(home), true)).toEqual(["-F", config, "-oForwardAgent=no", "h"]);
+    expect(memberSshArgs("ssh", args, realpathSync(home), false)).toEqual(args);
+    expect(memberSshArgs("git", ["fetch"], realpathSync(home), true)).toEqual(["fetch"]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
 
 it("识别 Git 远端操作及其全局选项", () => {
   expect(remoteGit(["-C", "project", "ls-remote", "origin"])).toBe(true);
