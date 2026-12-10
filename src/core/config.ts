@@ -599,6 +599,8 @@ const memberAssistShape = {
   perDay: z.number().int().min(0).max(200),
   /** Their own 关注 (stored now; phase 2 of docs/v2/team-work.md uses it). */
   listen: z.boolean(),
+  /** Their own skills, read only by their own runs (agents/personal-skills.ts, docs/v2/personal-skills.md). */
+  skills: z.boolean(),
   /** Their own morning card (items/today.ts), at `todayAt` (null: the owner's `notify.today.at`). */
   today: z.boolean(),
   todayAt: hhmm.nullable(),
@@ -612,6 +614,7 @@ export const memberAssistValues = z.object({
   uses: memberAssistShape.uses.default(["own", "shared"]),
   perDay: memberAssistShape.perDay.default(12),
   listen: memberAssistShape.listen.default(false),
+  skills: memberAssistShape.skills.default(false),
   today: memberAssistShape.today.default(false),
   todayAt: memberAssistShape.todayAt.default(null),
   flowReview: memberAssistShape.flowReview.default(false),
