@@ -291,6 +291,8 @@ async function answerTurn(ctx: RunContext) {
   }
   const pair = pairForRun(ctx.app, ctx.run.id);
   if (pair) answer = await finishPairAnswer(ctx, pair, answer);
+  // The first backend's safeguards declined the request and another answered: one line under the answer says so.
+  if (r.refused) answer += `\n\n（${r.refused}。）`;
   const pairing = pair ? { pairing: pairMeta(pair) } : {};
   if (pair) ctx.output(pairing);
   // What the command noted (another backend that answers to the same name) is for whoever typed it, in the run's

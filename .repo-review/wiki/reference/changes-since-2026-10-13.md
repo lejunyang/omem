@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：模型风控拒答时换后端
+
+12-09 起常驻服务上 Claude Code 的 Sonnet 5.5 运行约五分之一（Opus 约 1%）（对话、有人找你、对账、流程阶段、整理）在第一次请求就被提供方风控拦下：claude-agent-acp 自己重试一次后以 `stopReason: "refusal"` 结束，正文是 `API Error: …safeguards flagged this message…` 和 “restrictions on developing competing model products”。原来这段报错被当成回答：对话把它发给了提问的人，对账因此“没有交对账结论”。
+
+- `safeguardRefusal`（`src/agents/acp.ts`）：`stopReason` 为 `refusal`，或最后一段里有一行以上述报错开头，抛 `agentRunError(…, "refused")`。只认行首，回答里引用这段报错不算。
+- `AgentFailureKind` 加 `refused`，`isRetryableAgentError` 认它：runRole 和对话都交给下一个候选后端。它不进 `noteBreakdown` / `noteQuota`，Claude 照常用于之后的运行。
+- 对话（`threadTurn` 的 `TurnResult.refused`，`jobs.ts`）：换后端答出来时，回答末尾加一句谁触发了风控、改由谁回答；访客轮不加。
+- 验收 12i-refusal。
+
 ## 2026-12-10：服务启动慢时不再报失败
 
 常驻机器 12-09 重启后，开机自启的 `omem service start` 等了约两分钟网页还没响应（大数据目录冷启动），按失败退出，systemd 单元一直显示失败停止；PM2 早已把 omem 拉起来，之后正常运行。`upgrade.ts --restart` 偶尔打印“重启后台服务 失败”也是同一原因。
