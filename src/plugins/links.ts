@@ -5,6 +5,7 @@ import type { App } from "../core/app.ts";
 import { HttpError, now } from "../core/util.ts";
 import { forgetPluginHooks } from "./hooks.ts";
 import { setTrust } from "./trust.ts";
+import { retireCredentialPlugin } from "../agents/credential-registry.ts";
 
 /**
  * Linked plugins (docs/v2/plugins.md, “开发中的插件”): `omem plugin link <dir>` while writing one. omem
@@ -75,6 +76,7 @@ export function unlinkPlugin(app: App, id: string) {
   writeLinks(app, all);
   setTrust(app, id, null);
   forgetPluginHooks(app, id);
+  retireCredentialPlugin(app, id);
   return true;
 }
 

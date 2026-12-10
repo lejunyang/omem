@@ -3,7 +3,7 @@ import { isAbsolute, join, relative, sep, win32 } from "node:path";
 import { z } from "zod";
 import type { CredentialDef, CredentialContext, CredentialCommand, CredentialOutcome } from "../../packages/plugin-sdk/credential.ts";
 import type { App } from "../core/app.ts";
-import { run } from "../core/db.ts";
+import { all, run } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { canonical, normalizeSandbox, under } from "./own-sandbox.ts";
@@ -162,6 +162,7 @@ export function registerCredential(plugin: string, def: CredentialDef, settings 
     declaredPaths(app, m.provides.commands);
     run(app.db, "insert into credential_kinds(kind,plugin,declaration) values(?,?,?) on conflict(kind) do update set declaration=excluded.declaration",
       kind, plugin, JSON.stringify({ id: def.id, name: def.name, describe: def.describe, required: !!def.required, provides }));
+    run(app.db, "delete from kv where key=?", RETIRED + plugin);
     // Registered again (new code, trust given again): the owner's last check is stale, check on the next tick.
     run(app.db, `insert into credential_holds(user_id,kind,sharing) values(?,?,?)
       on conflict(user_id,kind) do update set check_day=''`, OWNER, kind, JSON.stringify({ scope: defaultSharingScope(OWNER), members: [] }));
@@ -170,6 +171,42 @@ export function registerCredential(plugin: string, def: CredentialDef, settings 
   return () => { lifetime.abort(); if (registry.get(kind) === m) registry.delete(kind); };
 }
 export const credentialMethods = () => [...registry.values()];
+
+const RETIRED = "credential-retired:";
+/**
+ * The owner removed a plugin (uninstalled it or dropped its link): the login paths its credentials
+ * declared before stop being held hidden. Registering one of its credentials again takes this back.
+ */
+export function retireCredentialPlugin(app: App, plugin: string) {
+  run(app.db, "delete from kv where key=?", RETIRED + plugin);
+  run(app.db, "insert into kv(key,value) values(?,?)", RETIRED + plugin, new Date().toISOString());
+}
+
+/**
+ * The commands of credential kinds a plugin registered before but that are not registered now: its code
+ * failed to load after a change, waits for trust again, or the plugin is turned off. Their login paths
+ * stay hidden from sandboxes, so a plugin that broke does not hand its holder's login to every run
+ * (the gate that lent it is gone with the plugin). Only the login paths are kept; a plugin the owner
+ * removed is let go (retireCredentialPlugin).
+ */
+export function rememberedCredentialCommands(app: App): CredentialCommand[] {
+  const retired = new Set(all<{ key: string }>(app.db, "select key from kv where key like ?", RETIRED + "%").map(r => r.key.slice(RETIRED.length)));
+  const out: CredentialCommand[] = [];
+  for (const row of all<{ kind: string; plugin: string; declaration: string }>(app.db, "select kind,plugin,declaration from credential_kinds")) {
+    if (registry.has(row.kind) || retired.has(row.plugin)) continue;
+    let commands: unknown;
+    try { commands = (JSON.parse(row.declaration) as { provides?: { commands?: unknown } }).provides?.commands; } catch { continue; }
+    if (!Array.isArray(commands)) continue;
+    for (const c of commands as Partial<CredentialCommand>[]) {
+      const strings = (v: unknown) => Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+      const command = { name: String(c?.name ?? ""), state: strings(c?.state), stateFiles: strings(c?.stateFiles), install: [] } as CredentialCommand;
+      if (!command.state!.length && !command.stateFiles!.length) continue;
+      try { declaredPaths(app, [command]); } catch { continue; }
+      out.push(command);
+    }
+  }
+  return out;
+}
 export const credentialMethod = (kind: string) => registry.get(kind) ?? null;
 export const credentialKindsForBackend = (backend: string) => credentialMethods().filter(m => m.provides.backends.includes(backend));
 export function requireCredential(kind: string) {

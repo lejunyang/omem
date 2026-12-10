@@ -17,7 +17,7 @@ import { accountCatalog } from "./catalog.ts";
 import { backendLoginReady, credentialReady, credentialWaits } from "./credential-wait.ts";
 
 export { registerCredential } from "./credential-registry.ts";
-import { commandDeclarations, commandStateRels, credentialKindsForBackend, credentialMethod, credentialMethods, declaredPaths, defaultSharingScope, requireCredential, type CredentialMethod } from "./credential-registry.ts";
+import { commandDeclarations, commandStateRels, credentialKindsForBackend, credentialMethod, credentialMethods, declaredPaths, defaultSharingScope, rememberedCredentialCommands, requireCredential, type CredentialMethod } from "./credential-registry.ts";
 const THREE_DAYS = 3 * 86400_000;
 /** A member's login nobody has used (or logged in to) for this long gets no reminders from the background checks. */
 const IDLE_REMINDERS = 14 * 86400_000;
@@ -707,7 +707,7 @@ export function credentialInstallDirs(app: App) {
   return [...new Set(credentialMethods().flatMap(m => declaredPaths(app, m.provides.commands).install.map(d => d.path)).filter(installed))];
 }
 export function credentialStatePaths(app: App) {
-  return declaredPaths(app, commandDeclarations(app.config.security.protectedCommands)).state;
+  return declaredPaths(app, [...commandDeclarations(app.config.security.protectedCommands), ...rememberedCredentialCommands(app)]).state;
 }
 /** Every declared login path, folders and files, relative to HOME. */
 export function credentialStateRels(app: App) {
@@ -717,7 +717,7 @@ export function credentialStateRels(app: App) {
 /** The declared login folders and login files apart: a member's account HOME gets the folders made, and only the files' folders. */
 export function credentialStateLayout(app: App) {
   credentialStatePaths(app);
-  const commands = commandDeclarations(app.config.security.protectedCommands);
+  const commands = [...commandDeclarations(app.config.security.protectedCommands), ...rememberedCredentialCommands(app)];
   return { dirs: [...new Set(commands.flatMap(c => c.state ?? []))], files: [...new Set(commands.flatMap(c => c.stateFiles ?? []))] };
 }
 export function maybeSendCredentialOnboarding(app: App, id: string) {
