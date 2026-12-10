@@ -164,6 +164,26 @@ describe("command rules", () => {
     expect(r.err).toContain("循环启动");
   });
 
+  it.skipIf(process.platform !== "linux")("runs past a forwarder that execs the next program of the same name on PATH", async () => {
+    app.config.security.commandRules = [rule({ command: "acmectl", args: "^deploy" })];
+    // Like a devbox's helper: skips only its own file, execs the first other `acmectl` on PATH (our wrapper comes first).
+    const forwarderDir = mkdtempSync(join(tmpdir(), "omem-gate-forwarder-"));
+    const self = join(forwarderDir, "acmectl");
+    writeFileSync(self, `#!/usr/bin/env bash\nIFS=':' read -r -a dirs <<< "$PATH"\nfor d in "\${dirs[@]}"; do\n  c="$d/acmectl"\n  [ -x "$c" ] && [ "$c" != "${self}" ] && exec "$c" "$@"\ndone\nexit 127\n`);
+    chmodSync(self, 0o755);
+    const env = envWith();
+    env[pathKey] = [syncCommandGate(app.home, app.config.security.commandRules), forwarderDir, realDir, process.env[pathKey]].filter(Boolean).join(delimiter);
+    const r = await acmectl(["status", "a b"], env);
+    expect(r.err).not.toContain("循环启动");
+    expect(r.out).toContain("REAL status a b");
+    expect(r.code).toBe(0);
+    // A different call from the program the wrapper started is still refused.
+    writeFileSync(self, `#!/bin/sh\nexec acmectl other\n`);
+    const loop = await acmectl(["status"], env);
+    expect(loop.code).toBe(GATE_EXIT);
+    expect(loop.err).toContain("循环启动");
+  });
+
   it("the server refuses the same call repeated too fast", () => {
     const key = `burst-${Math.random()}`;
     const at = Date.now();

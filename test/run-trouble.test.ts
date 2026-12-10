@@ -38,6 +38,11 @@ it("reads a refusal the plugin did not declare, and leaves other failures alone"
   expect(undeclaredDenial("sample-cli", ["get"], "Error: permission denied, please apply")?.area).toBe("access");
   expect(undeclaredDenial("sample-cli", ["get"], "timeout after 403 ms; logid 2026120140112")).toBeNull();
   expect(undeclaredDenial("sample-cli", ["get"], "connection reset")).toBeNull();
+  // omem's own notice from a nested command lists "没有权限" among the reasons to report: not the command's refusal.
+  const notice = "[omem] 这条命令失败了。输出如果说的是没登录、登录过期、没有权限……这一轮里 inner-cli 再失败不再提示。";
+  expect(undeclaredDenial("sample-cli", ["get"], `[omem] 命令 inner-cli 嵌套 3 层，不执行。\n${notice}`)).toBeNull();
+  expect(undeclaredDenial("sample-cli", ["get"], JSON.stringify({ error: { message: "inner-cli failed", stderr: `${notice}\n` } }))).toBeNull();
+  expect(undeclaredDenial("sample-cli", ["get"], `${notice}\nError: permission denied`)?.line).toBe("Error: permission denied");
 });
 
 it("folds the same problem across runs into one notification, once per run", () => {
