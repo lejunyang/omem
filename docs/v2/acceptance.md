@@ -5129,6 +5129,14 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 垫片报 `[omem] 连不上 omem：connect EPERM 127.0.0.1:<端口>` 后 Agent 调 `report_command_trouble`（`kind: sandbox`，`target` 是这个地址或命令名） | 回答是 Agent 后端自己的命令沙箱不给联网，为这条命令申请提权后原样重试；成员账号沙箱、不在 omem 沙箱里的运行都一样 | `test/command-trouble.test.ts` |
 | 成员的运行准备环境 | 没进沙箱：不带 `OMEM_BROWSER_PROFILES` 和 `OMEM_BROWSER_PROXY`，`OMEM_DESKTOP_TOOLS=off`，提示词写“这一轮没进沙箱，omem 不给浏览器和桌面”；在这个环境里跑 `browser.mjs open` 报“这一轮没有浏览器”，用它的令牌登记浏览器返回 403。进了自己的沙箱：资料目录是他账号 HOME 下的 `.omem/remote/profiles`，不带守卫地址。本人的运行照常有浏览器 | `test/desktop-executor.test.ts` 第一例（各平台）、`test/remote-grants.test.ts` 登记那一例 |
 
+助手开的浏览器登记（2026-12-10）：
+
+| 操作 | 预期 | 自动化 |
+|---|---|---|
+| 还没做过视频编码检查时，助手的运行 `aad omem-browser open demo --url …` | 登记用的 `aad assist` 带 `--codecs tiles,webp,jpeg`、不点名编码器，几百毫秒内登记成功并打开网址；后台跑一次 `aad assist --probe-video`，结果存进 `remote_video_probe` | `test/agent-browser-assist-args.test.ts` |
+| 检查过之后再开一个页面 | assist 只提供检查通过的视频编码，每个都带 `--encoder`，不再检查第二次 | 同上 |
+| 真实 Linux：成员的沙箱运行打开自己的资料 | `omem-browser open` 不再报“aad 没有按时开始”，远程页能看到这个标签页 | 手动 |
+
 ## 整理结果与画像（2026-12-02）
 
 设计见 `docs/v2/source-findings.md`。

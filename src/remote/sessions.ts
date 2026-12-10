@@ -13,6 +13,7 @@ import { OWNER, activeUser, findUser } from "../core/users.ts";
 import { AadMcp, aadJson, finalJson, firstJsonLine, spawnAad } from "./aad.ts";
 import { checkGuardedUrl, guardedBrowserEnv } from "./browser-guard.ts";
 import { createRecording, recordingDir, recordingSummary, updateRecording, type Recording } from "./recordings.ts";
+import { cachedProbe, probeRunning, probeVideo, readSettings, viewerArgs } from "./settings.ts";
 import { alivePort, checkName, clearStaleLock, closeBrowserAt, markNew, profilesRoot, resolveName } from "./profiles.ts";
 
 /**
@@ -326,7 +327,13 @@ export async function attachAgentPage(app: App, opts: {
   const registered = existing();
   if (registered) return reuse(registered);
   const source = ["--browser-port", String(opts.port), "--page", opts.pageId];
-  const assist = await startAssist(source, opts.viewer);
+  // assist holds the page's request gate, so it starts now even with nobody watching. Started with "auto" it
+  // tries every video encoder again (one that never emits a frame waits 15 s), which outlasts the wait here:
+  // name the encoders the cached check found, and with no check yet offer pictures only and check once now.
+  const probe = cachedProbe(app);
+  if (!probe && !probeRunning()) void probeVideo(app).catch(e => console.warn(`[omem] 视频编码检查失败：${(e as Error).message}`));
+  const settings = readSettings(app, opts.userId);
+  const assist = await startAssist([...source, ...viewerArgs(probe ? settings : { ...settings, format: "tiles" }, "browser", probe)], opts.viewer);
   const concurrent = existing();
   if (concurrent) {
     assist.proc.kill();

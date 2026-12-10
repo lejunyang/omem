@@ -217,7 +217,9 @@ describe("browser session grants", () => {
       const { sessionId } = JSON.parse((await launch()).stdout);
       expect(JSON.parse((await launch()).stdout).sessionId).toBe(sessionId);
       const calls = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line));
-      expect(calls.filter(args => args[0] === "assist")).toHaveLength(1);
+      // One viewer for the page; the first page with no video check yet also checks once.
+      expect(calls.filter(args => args[0] === "assist" && !args.includes("--probe-video"))).toHaveLength(1);
+      expect(calls.filter(args => args.includes("--probe-video")).length).toBeLessThanOrEqual(1);
       const list = await (await api("")).json();
       expect(list.sessions).toContainEqual(expect.objectContaining({ id: sessionId, runId: job.id, mine: true }));
       expect(runEvents(app, job.id).filter(e => "link" in e.data && e.data.link === "#/remote/" + sessionId)).toHaveLength(1);
