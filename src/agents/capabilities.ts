@@ -2,6 +2,7 @@ import { modelDisplayName } from "../core/ai-keys.ts";
 import type { App } from "../core/app.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { one } from "../core/db.ts";
+import { commandDeclarations } from "./credential-registry.ts";
 import { doubaoFeatures } from "./doubao-cli.ts";
 import { OWNER } from "../core/users.ts";
 type CloudCapability = { mode?: "header" | "url"; level?: number; commands: boolean };
@@ -16,7 +17,7 @@ export type BackendCapabilities = {
   credentialChannel?: boolean;
   localTools: boolean;
   /**
-   * Its terminal runs the protected commands plugins declare (`security.protectedCommands`), through
+   * Its terminal runs the protected commands (a credential plugin's and the owner's `security.protectedCommands`), through
    * the command gate with the run's token. The Doubao CLI's shells run in its shared background
    * service without one (`withoutRunToken`), and the cloud Doubao has no terminal here.
    */
@@ -60,7 +61,7 @@ export const runsProtectedCommands = (profile: Pick<AgentProfile, "transport"> &
  * them. A preference only: the others stay in the chain after the ones that can.
  */
 export function prefersProtectedCommands(app: App, o: { classId?: string; situation?: boolean; parentRunId?: string | null }) {
-  if (!app.config.security.protectedCommands.length) return false;
+  if (!commandDeclarations(app.config.security.protectedCommands).length) return false;
   if (o.classId === "watch" || o.situation) return true;
   if (!o.parentRunId) return false;
   const parent = one<{ profile_id: string | null }>(app.db, "select profile_id from runs where id = ?", o.parentRunId);
