@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：插件登记的受保护命令也算“需要内部命令行”
+
+持续跟进的一轮被排到了豆包命令行：它去跑一条内部命令行，被命令垫片以“没有 omem 运行的令牌”拒绝，最后回复说“已交给能执行的助手”，其实没有交办。原因是两处判断只看配置里的 `security.protectedCommands`（常驻服务器上是空的），凭据插件登记的命令没算进去：
+
+- **选后端**：`prefersProtectedCommands`（`src/agents/capabilities.ts`）改按 `commandDeclarations(...)` 判断，巡检分诊、持续跟进、由执行不了的后端交出的运行重新把能执行的后端排在前面。
+- **运行说明**：执行不了的后端，说明里列出的命令改用 `protectedCommandLabels`（`src/agents/credential-registry.ts`）：插件和配置的都在，只登记了部分子命令的写成“git 的 push、fetch”。
+- **测试**：`test/protected-commands-routing.test.ts` 加一条只有插件登记命令的情况。
+- **实测（豆包 CLI 2.39.2）**：客户端在 ACP `initialize` 里声明 `terminal: true`，豆包也不调用 `terminal/create`，命令仍在它的共享服务 `doubao --type=service` 下执行；两个会话先后开时，后开的终端里看到的是先开那个进程的环境变量。所以豆包的终端仍然拿不到本轮令牌，受保护命令在里面执行不了。
+
 ## 2026-12-10：整套测试里一直红着的 15 个文件修好，其中三处是产品问题
 
 `npx vitest run` 在这台机器上有 15 个文件失败，HEAD 上单独跑也一样。逐个查过：

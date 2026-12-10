@@ -102,6 +102,21 @@ export function commandDeclarations(configured: CredentialCommand[] = []): Crede
   return [...credentialMethods().flatMap(method => method.provides.commands), ...configured];
 }
 
+/**
+ * The commands the gate protects, plugins' and the owner's, as a run is told about them: a name declared
+ * only for some subcommands (a plugin's remote `git`) shows those, since the rest of it runs as usual.
+ */
+export function protectedCommandLabels(configured: CredentialCommand[] = []): string[] {
+  const subs = new Map<string, Set<string> | null>();
+  for (const c of commandDeclarations(configured)) {
+    const known = subs.get(c.name);
+    if (known === null) continue;
+    if (!c.subcommand?.length) { subs.set(c.name, null); continue; }
+    subs.set(c.name, (known ?? new Set()).add(c.subcommand.join(" ")));
+  }
+  return [...subs].map(([name, only]) => only ? `${name} 的 ${[...only].join("、")}` : name);
+}
+
 /** The backend starts its own tools in the same mount namespace. Check only when starting a sandbox. */
 export function checkBackendCommandState(backend: string, home: string, backendPaths: string[]) {
   const paths = [...new Set(backendPaths.map(canonical))];
