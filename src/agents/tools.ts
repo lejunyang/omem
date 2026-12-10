@@ -133,6 +133,7 @@ import { abortBranchSyncForBlock, assertBranchSyncIdle, checkSyncBranch, normali
 import { afterToolCall, isBackgroundNotification, ownerNews, preSendCheck } from "./awareness.ts";
 import { homeOf, moveHome, replyAnchor } from "./home.ts";
 import { findPersonalSkill, listPersonalSkills, mayOwnSkills, readPersonalSkillFile, savePersonalSkill } from "./personal-skills.ts";
+import { notePersonalSkillRead } from "./skill-promote.ts";
 import { findAgentSpec, findSkill, listAgentSpecs, listSkills, readSkillFile, skillsOutsideScope, skillUsable, readAgentSpec, readSkill, saveAgentSpec, saveSkill, skillEditedByOwner, skillHeld } from "./specs.ts";
 import { delegatableRole, isBuiltinRole, listRoleStates, updateRoleMeta } from "./builtin-roles.ts";
 import { describeThread, findThread, getThread, handedReportAgent, listThreads, threadMessages, updateThread } from "./threads.ts";
@@ -1873,9 +1874,13 @@ ${r.answer}${r.missed.length ? `
 /**
  * Whose personal skills a call reads and writes (agents/personal-skills.ts): the person the run is for.
  * Nobody's on a borrowed device or for work handed to another one, in a shadow run and in an evaluation
- * arm: those stay on the team's skills.
+ * arm: those stay on the team's skills. Nor a member's the owner has not (or no longer) given 建自己的技能.
  */
-const personalSkillUser = (ctx: Pick<ToolContext, "boardAccess" | "shadow" | "view" | "userId">) => (ctx.boardAccess || ctx.shadow || ctx.view ? null : ctx.userId ?? OWNER);
+function personalSkillUser(ctx: Pick<ToolContext, "app" | "boardAccess" | "shadow" | "view" | "userId">) {
+  if (ctx.boardAccess || ctx.shadow || ctx.view) return null;
+  const user = ctx.userId ?? OWNER;
+  return mayOwnSkills(ctx.app, user) ? user : null;
+}
 
 function hiddenSkills(ctx: ToolContext) {
   // A skill mounted on a space is read where that space is: a run on a borrowed device or handed out keeps to
@@ -1931,6 +1936,8 @@ def({
       const me = personalSkillUser(ctx);
       const mine = me ? findPersonalSkill(ctx.app, me, a.name) : null;
       if (me && mine) {
+        // Counted once a run: a skill of one's own that is used a lot is worth offering to the team (skill-promote.ts).
+        if (!mine.shadowed && mine.status === "active") notePersonalSkillRead(ctx.app, me, a.name, ctx.runId);
         if (a.file) return readPersonalSkillFile(ctx.app, me, a.name, a.file);
         return `# ${mine.name}（个人技能${mine.status === "draft" ? "，已停用" : ""}）\n${mine.description}\n\n${mine.body}${mine.files.length ? `\n\n附带文件：${mine.files.join(", ")}（要看内容用 read_skill 的 file 参数）` : ""}`;
       }
@@ -2171,8 +2178,8 @@ def({
  * within the month unless they ask.
  */
 async function savePersonalFromTool(ctx: ToolContext, a: { name: string; description: string; body: string; files?: Record<string, string>; owner_request?: string; change_effect?: string; change_reason?: string }) {
-  const me = personalSkillUser(ctx);
-  if (!me) throw new HttpError(403, "这次运行不能存个人技能");
+  if (ctx.boardAccess || ctx.shadow || ctx.view) throw new HttpError(403, "这次运行不能存个人技能");
+  const me = ctx.userId ?? OWNER;
   const whose = me === OWNER ? "本人" : userName(ctx.app, me);
   if (!mayOwnSkills(ctx.app, me)) throw new HttpError(403, `${nameForOthers(ctx.app, OWNER)}还没有给${whose}打开“建自己的技能”`);
   if (!ownTurn(ctx)) throw new HttpError(403, `个人技能只在${whose}自己的对话里、按他的话存。这次是后台运行：把想固定下来的做法写进回复或报告，由他决定要不要存`);
@@ -2186,7 +2193,7 @@ async function savePersonalFromTool(ctx: ToolContext, a: { name: string; descrip
   const sk = savePersonalSkill(ctx.app, me, { name: a.name, description: a.description, body: a.body, files: a.files, status: "active" }, ctx.actor === "agent" ? "agent" : "user");
   if (byAgent) {
     const body = [a.change_effect?.trim(), a.change_reason?.trim() && `原因：${a.change_reason.trim()}`, "只有为你跑的运行会用到它；在 Agent → 技能 → 我的 里可以改、停用或删除。"].filter(Boolean).join("\n");
-    notify(ctx.app, { userId: me, title: `${prev ? "改了" : "新建了"}你的个人技能「${sk.name}」`, body, link: `#/agents/skills/mine/${sk.name}`, runId: ctx.runId, urgency: "silent", agentInitiated: true });
+    notify(ctx.app, { userId: me, title: `${prev ? "改了" : "新建了"}你的个人技能「${sk.name}」`, body, link: `#/agents?tab=skills&mine=${sk.name}`, runId: ctx.runId, urgency: "silent", agentInitiated: true });
   }
   return `已存成${whose}自己的技能 ${sk.name}，已经生效：只有为${whose}跑的运行会用到，别的成员看不到。`;
 }

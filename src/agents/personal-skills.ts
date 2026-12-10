@@ -4,7 +4,7 @@ import YAML from "yaml";
 import { capabilityAccess, SKILLS_OWN } from "../auth/capabilities.ts";
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
-import { commitLibrary } from "../core/git.ts";
+import { commitLibrary, fileHistory } from "../core/git.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError, json } from "../core/util.ts";
 import { BROWSER_STEPS_FILE } from "../remote/browser-steps.ts";
@@ -204,7 +204,14 @@ export function deletePersonalSkill(app: App, userId: string, name: string, acto
   commitPersonalSkill(app, userId, name, "delete", actor);
 }
 
+/** The lines a run for this person is told (runner.ts); nothing once the owner took 建自己的技能 back from them. */
+/** Whether the text there is one the person's assistant wrote for them (the last commit of its SKILL.md says who). */
+export function personalSkillByAgent(app: App, userId: string, name: string): boolean {
+  return !!fileHistory(app.libraryDir, [...skillParts(userId, name), ENTRY].join("/"), 1)[0]?.message.startsWith("agent: ");
+}
+
 export function personalSkillLines(app: App, userId: string): string {
+  if (!mayOwnSkills(app, userId)) return "";
   return listPersonalSkills(app, userId).filter(s => !s.shadowed).map(s => `- ${s.name}：${s.description}`).join("\n");
 }
 
