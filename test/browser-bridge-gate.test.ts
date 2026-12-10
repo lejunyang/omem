@@ -127,7 +127,7 @@ it.each(["fetch", "act", "failed"])("扩展通过 HTTP 完成审批后，助手�
     const ctx: ToolContext = { app, actor: "agent", role: "assistant", tools: null, spaces: null, spaceId: "personal", runId: "turn" };
     bridge.hello({ ...bridge.list()[0]!, capabilities: ["bridge-v1:fetch", "bridge-v1:act"] });
     const target = { url: "https://shop.example.test/orders", tabId: 42 };
-    const steps = [{ id: "save", description: "保存", action: "click" }, { id: "summary", description: "读取摘要", action: "extract" }];
+    const steps = [{ id: "save", description: "保存", action: "click", locator: { css: "#save" } }, { id: "summary", description: "读取摘要", action: "extract" }];
     const tool = scenario === "act" ? callTool(ctx, "browser_act", { ...target, steps })
       : callTool(ctx, "browser_fetch", { ...target, path: "/orders", method: "PUT" });
     const [task] = (await get("poll?browser=desk&presence=0")).json().tasks;

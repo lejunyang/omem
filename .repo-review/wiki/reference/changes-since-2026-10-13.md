@@ -5,6 +5,18 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：整套测试里一直红着的 15 个文件修好，其中三处是产品问题
+
+`npx vitest run` 在这台机器上有 15 个文件失败，HEAD 上单独跑也一样。逐个查过：
+
+- **沙箱里登记浏览器查看器会卡住**（`runDesktop`，`src/agents/desktop-executor.ts`）：12-08 为了把“代理拒绝了什么”插在退出码前面，改成整行缓冲、总扣着最后一行；`aad assist` 只打一行就一直运行，这行永远发不出去，`/api/remote/agent-browser` 一直等。现在输出行到了就转发，只扣住 `[0, code]` 退出行。
+- **决策模型被上游按分钟拒绝时不再被搁一分钟**（`src/core/decision.ts`）：12-09 的限额排队改动让“再等一分钟会超时限”直接返回上游的 429，决策随即把这个模型暂停一分钟、改了顺序；按 `ai-models.md` 的约定，这种情况只跳过、下次仍按原顺序，现在抛 `AiRateLimitWaitExpired`。
+- **关注运行的向量搜索第一次被跳过**（`querySourceSpaces`，`src/agents/tools.ts`）：查本轮消息来源走只读子进程后，还用着向量模型的超时（测试里 300 毫秒），子进程冷启动就超时，返回 null 后插件拒绝向量化；改用只读进程自己的时限。
+- **同一毫秒写入的消息顺序**（`addMessage`，`src/agents/threads.ts`）：命令的回复和提问同一毫秒落库时按时间排序会颠倒；新消息的时间至少比会话里上一条晚 1 毫秒。
+- `cloud-probe.ts` 新加的 `insert or replace` 改成标准 SQL；`schema/postgres/deferred.json` 按行号重新生成。
+- 测试本身过时或写错的：`boot()` 自己写配置的测试默认开着 Agent 宿主（`test/helpers.ts` 的 `readyHome` 现在和 `testApp()` 一样默认关）；`rule-merge` 模拟重启时要清掉已保存的阶段结果；`node-mode` 的问答要带 `answer: true` 才算有人在等；`ide-web` 等进程退出要轮询；`remote-profiles` 假浏览器的参数前要加 `--`（Node 24 把它当成自己的选项退出）；`browser-bridge-gate` 的点击步骤要带 `locator`。
+- `sql-pg-diff-write`、`wiki-verify`、`instructions` 单独跑能过，整套并发时偶尔超时。
+
 ## 2026-12-10：借用凭据的确认卡把会话标题标明是标题
 
 成员的一次运行在查数据库表结构时没有权限，宿主请本人批准用他的账号执行，卡片写着“来源会话：这次对表格的处理过程能写个skill么……”。那是会话的标题（成员在这个会话里最早说的话），这一轮其实在查别的事，本人读成了“成员要写技能，为什么让我批数据库命令”。

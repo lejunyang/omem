@@ -402,10 +402,17 @@ export function handedReportAgent(meta: Record<string, unknown>): string | null 
   return report ? report.agent ?? "Agent" : null;
 }
 
+/** Now, or just after the conversation's last message: a reply written in the same millisecond as the question still reads after it. */
+function nextMessageTime(app: App, conversationId: string) {
+  const at = now();
+  const last = one<{ at: string | null }>(app.db, "select max(created_at) as at from messages where conversation_id = ?", conversationId)?.at;
+  return last && last >= at ? new Date(Date.parse(last) + 1).toISOString() : at;
+}
+
 export function addMessage(app: App, conversationId: string, role: "user" | "assistant", text: string, runId?: string | null, meta: Record<string, unknown> = {}) {
   if (role === "assistant") text = plainAgentMarkup(text);
   const id = newId("msg");
-  run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)", id, conversationId, role, text, runId ?? null, JSON.stringify(meta), now());
+  run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)", id, conversationId, role, text, runId ?? null, JSON.stringify(meta), nextMessageTime(app, conversationId));
   emitTelemetry(app, "content.message", () => ({ ...telemetryMessageScope(app, conversationId, runId),
     entity: { kind: "message", id }, fields: { metrics: { role }, content: { text } } }));
   // Which sources answers cite (a light ranking boost, sources/cites.ts).
