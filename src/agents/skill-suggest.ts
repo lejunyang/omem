@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { App } from "../core/app.ts";
 import { OWNER, personalSpaceId } from "../core/users.ts";
 import { embeddingId } from "../search/embedding-index.ts";
-import { embedQuery, embedTexts } from "../search/embeddings.ts";
+import { embedQuery, embeddingSpaces, embedTexts } from "../search/embeddings.ts";
 import { groupOf, loadSkillGroups, skillEnabled } from "./skill-groups.ts";
 import { listSkills, skillUsable } from "./specs.ts";
 
@@ -100,6 +100,41 @@ export function skillSuggestReady(app: App): boolean {
   if (list.every((c) => st.vectors.has(c.hash))) return true;
   if (!st.building && Date.now() >= st.retryAt) void build(app, st, list);
   return false;
+}
+
+/** Look up skill texts in the same model cache, adding missing entries without pruning other skills. */
+export async function skillTextVectors(app: App, texts: string[], sourceSpaces: readonly string[] = [personalSpaceId(OWNER)]): Promise<Map<string, Float32Array> | null> {
+  const model = app.config.agents.skillSuggest.enabled ? embeddingId(app.config) : null;
+  if (!model) return null;
+  const st = stateOf(app, model);
+  while (st.building) await st.building;
+  const stillSelected = () => app.config.agents.skillSuggest.enabled && embeddingId(app.config) === model
+    && embeddingSpaces(app, sourceSpaces)?.length === new Set(sourceSpaces).size;
+  if (!stillSelected()) return null;
+  const hashes = new Map([...new Set(texts)].map(text => [text, hashOf(text)]));
+  const missing = [...hashes].filter(([, hash]) => !st.vectors.has(hash));
+  if (missing.length) {
+    st.building = (async () => {
+      try {
+        const rows = await embedTexts(app, missing.map(([text]) => text), "passage", sourceSpaces);
+        if (!rows || !stillSelected()) return;
+        missing.forEach(([, hash], i) => st.vectors.set(hash, rows[i]));
+        mkdirSync(join(app.home, "cache"), { recursive: true });
+        writeFileSync(file(app), JSON.stringify({ model, vectors: Object.fromEntries([...st.vectors].map(([hash, v]) => [hash, Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString("base64")])) }));
+      } catch (e) {
+        console.warn("[omem] 给技能说明算向量失败：", (e as Error).message);
+      }
+    })().finally(() => { st.building = null; });
+    await st.building;
+  }
+  if (!stillSelected()) return null;
+  const found = new Map<string, Float32Array>();
+  for (const [text, hash] of hashes) {
+    const v = st.vectors.get(hash);
+    if (!v) return null;
+    found.set(text, v);
+  }
+  return found;
 }
 
 export type SkillHit = { name: string; description: string; group?: string; score: number };
