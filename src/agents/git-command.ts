@@ -19,6 +19,11 @@ export function remoteGit(args: string[]) {
       }
       return false;
     }
+    // `git archive --remote=<repo>` reads from a remote (IDL download tools use it); without it, a local tree.
+    if (arg === "archive") {
+      for (let j = next; j < args.length && args[j] !== "--"; j++) if (args[j] === "--remote" || args[j]!.startsWith("--remote=")) return true;
+      return false;
+    }
     return ["push", "fetch", "pull", "clone", "ls-remote"].includes(arg);
   }
   return false;

@@ -771,7 +771,7 @@
 
 20. 宿主设置模拟 `GH_TOKEN`，本人档案配置 `NPM_TOKEN`，用户 `.npmrc` 用 `${NPM_TOKEN}` 认证。Agent 环境中两者均为空；调用 gh 和受规则保护的 npm 时，两条命令各用自己的模拟令牌认证，审计记录 argv 和 cwd。用声明了登录变量的插件命令核对成员只取得本账号配置的值。
 
-20. 临时工作区中依次运行 `git status`、`git remote update` 和 `git submodule update --remote`。两条远端更新均使用模拟 Git 登录，逐条核对 `command.execute` 的完整 argv 与 cwd。`status`、查看和增删 remote、`--remote` 仅作为路径名的子模块更新保持本地判定。
+20. 临时工作区中依次运行 `git status`、`git remote update` 和 `git submodule update --remote`。两条远端更新均使用模拟 Git 登录，逐条核对 `command.execute` 的完整 argv 与 cwd。`status`、查看和增删 remote、`--remote` 仅作为路径名的子模块更新保持本地判定。再运行 `git archive --remote=<远端> master 某文件`：同样经执行器、用成员自己的 Git 登录，不在 Agent 沙箱里直接起 ssh；`git archive HEAD` 留在本地。
 
 21. `includeKinds` 只放 `review`、完全访问为 `sandboxed` 时发起一次交办：编码轮记“本轮未列入本人沙箱的运行类型：code”，评审项和评审负责人记“在 omem 沙箱里”和后端的完全访问模式；评审在编码工作区跑 vitest 不再申请跳出沙箱。HOME 没有写时复制层时，评审在沙箱里跑 vitest 能写链到主检出的 `node_modules/.vite-temp` 和工作树里被忽略的 `dist/`，写被跟踪的源码报只读。评审经 ACP 申请写 `node_modules/.vite-temp` 下的文件放行，改被跟踪的源码拒绝。模拟 Agent 停在一个没结束的命令里超过空闲时限：报错写出命令，换后端接着做，但这个后端不记“刚出故障”。
 

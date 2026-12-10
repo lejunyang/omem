@@ -22,10 +22,13 @@ it("识别 Git 远端操作及其全局选项", () => {
   expect(remoteGit(["--git-dir=.git", "fetch"])).toBe(true);
   expect(remoteGit(["-C", "project", "remote", "-v", "update", "--prune"])).toBe(true);
   expect(remoteGit(["submodule", "--quiet", "update", "--jobs", "2", "--remote", "--", "lib"])).toBe(true);
+  expect(remoteGit(["archive", "--remote=git@git.example.test:a/b.git", "master", "x.thrift"])).toBe(true);
+  expect(remoteGit(["archive", "--format", "tar", "--remote", "origin", "HEAD"])).toBe(true);
   for (const args of [
     ["remote", "-v"], ["remote", "add", "update", "url"], ["remote", "remove", "update"],
     ["submodule", "update", "--init"], ["submodule", "update", "--", "--remote"],
     ["submodule", "update", "--reference", "--remote"], ["submodule", "status", "--remote"],
+    ["archive", "HEAD"], ["archive", "HEAD", "--", "--remote"],
   ]) expect(remoteGit(args), args.join(" ")).toBe(false);
   expect(remoteGit(["status"])).toBe(false);
 });
