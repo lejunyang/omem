@@ -1,0 +1,12 @@
+{
+  "name": "omem-figma-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "omem's Figma plugin: reads the selection, draws layer descriptions, marks findings on the canvas. Built per deployment with the omem address; not published to npm.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.ts",
+    "test": "node run-tests.ts"
+  }
+}

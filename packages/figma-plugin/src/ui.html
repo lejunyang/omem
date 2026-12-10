@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<style>/*STYLE*/</style>
+</head>
+<body>
+<section id="pair" hidden>
+  <h1>连接 omem</h1>
+  <p class="muted">在 omem 的账号页 → Figma 插件里点“生成配对码”，把码粘到下面。配对后，助手能读你选中的图层、在“AI 草稿”页画图、把问题标到稿子上；改已有图层前会先问你。</p>
+  <label class="field">omem 地址<input id="pair-base" type="url" spellcheck="false" autocomplete="off" /></label>
+  <label class="field">配对码<input id="pair-code" placeholder="ABCD-EFGH" spellcheck="false" autocomplete="off" /></label>
+  <button id="pair-go" class="primary">配对</button>
+  <p id="pair-error" class="error" role="alert"></p>
+</section>
+<section id="main" hidden>
+  <header>
+    <div class="line"><strong id="server"></strong><span id="who" class="muted"></span></div>
+    <div id="file" class="muted ellipsis"></div>
+  </header>
+  <p id="status" data-tone="idle" role="status"></p>
+  <div id="confirm" class="confirm" hidden>
+    <h2 id="confirm-title"></h2>
+    <p class="muted">执行后这些图层会被改动，可以用一次撤销退回。</p>
+    <ul id="confirm-list"></ul>
+    <div class="actions"><button id="confirm-yes" class="primary">执行</button><button id="confirm-no">不执行</button></div>
+  </div>
+  <h2>最近的任务</h2>
+  <ul id="log"></ul>
+  <p id="log-empty" class="muted">还没有任务。在 omem 里让助手读选中、画图或标注时，会出现在这里。</p>
+  <footer>
+    <button id="clear">清掉 omem 的标注</button>
+    <button id="disconnect">断开</button>
+    <span id="version" class="muted"></span>
+  </footer>
+</section>
+<script>/*SCRIPT*/</script>
+</body>
+</html>
