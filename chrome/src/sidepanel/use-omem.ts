@@ -303,7 +303,7 @@ export function useOmem() {
    * 「走查」（shared/walk.ts）：不带 probe 时问这一页按哪个空间、哪份规范查，带上页面快照（采集结果的 JSON 文本）时检查并存下。
    * 快照最多 3 MB，经设备转发时也要传过去，所以等久一点。
    */
-  async function walk(body: { url: string; space?: string; baseline?: string; probe?: string }): Promise<WalkAnswer> {
+  async function walk(body: { url: string; space?: string; baseline?: string; probe?: string; width?: number }): Promise<WalkAnswer> {
     const connection = active.value;
     if (!connection) throw new Error("还没有连接 omem");
     return requestFor(connection, connections.value)<WalkAnswer>("/api/uidesign/walk", { body, timeoutMs: body.probe ? 120_000 : 30_000 });
