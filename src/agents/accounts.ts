@@ -18,6 +18,7 @@ import { outOfQuotaUntil, sourceOf } from "./capacity.ts";
 import { accountCatalog, type AccountSpec, type CatalogEntry } from "./catalog.ts";
 import { forgetQuota, quotaKind, quotaOf, quotaPressure, quotaView, refreshQuota } from "./quota.ts";
 import { canonical, defaultLoginPaths } from "./own-sandbox.ts";
+import { credentialMaskPlan } from "./mount-plan.ts";
 import { accountOf, omemInstallDir, sandboxSupport, type SandboxAccount } from "./sandbox.ts";
 import { launch, stop } from "./spawn.ts";
 import { credentialMethod, credentialKindsForBackend } from "./credential-registry.ts";
@@ -193,8 +194,10 @@ export function accountEnv(app: App, userId: string, entry: AccountEntry): Recor
 }
 
 export function localAccount(app: App, userId: string, backend: string, home = accountHome(app, userId)): SandboxAccount {
-  const masked = [...credentialStateRels(app).map(rel => join(home, rel)), ...defaultLoginPaths.map(path => path.startsWith("~/") ? join(home, path.slice(2)) : path),
-    ...(process.env.SSH_AUTH_SOCK ? [process.env.SSH_AUTH_SOCK] : [])];
+  // A member has his own HOME: retain the built-in list instead of the owner's configurable list.
+  const masked = credentialMaskPlan({ declared: credentialStateRels(app).map(rel => join(home, rel)),
+    state: [...defaultLoginPaths.map(path => path.startsWith("~/") ? join(home, path.slice(2)) : path),
+      ...(process.env.SSH_AUTH_SOCK ? [process.env.SSH_AUTH_SOCK] : [])] });
   return { userId, backend, home, masked, env: {}, hide: [app.home], ro: [join(app.home, "bin"), omemInstallDir(), ...credentialInstallDirs(app)] };
 }
 

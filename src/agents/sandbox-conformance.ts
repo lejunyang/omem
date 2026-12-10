@@ -503,16 +503,20 @@ function openExecutor(app: App, scratch: ConformanceScratch): ConformanceOpened 
   const rel = ".omem-conformance-state-" + scratch.tag, undeclared = ".omem-conformance-other-" + scratch.tag;
   for (const dir of [rel, undeclared]) { mkdirSync(join(home, dir), { recursive: true }); writeFileSync(join(home, dir, "login"), "fixture"); }
   const command: CredentialCommand = { name, state: [rel], stateFiles: [], install: [] };
-  const scope: CommandSandbox = { profile: agentProfileSchema.parse({ id: "conformance-executor", transport: "acp", command: "/bin/sh" }), workspace: { ro: [], rw: [scratch.cwd], privateTmp: scratch.tmp } };
+  const runDir = join(canonical(app.runsDir), scratch.runId, "scratch"), inbox = join(app.home, "artifacts", "inbox", scratch.runId);
+  mkdirSync(inbox, { recursive: true, mode: 0o700 });
+  const scope: CommandSandbox = { profile: agentProfileSchema.parse({ id: "conformance-executor", transport: "acp", command: "/bin/sh" }),
+    workspace: { ro: [], rw: [scratch.cwd], privateTmp: scratch.tmp, runDirs: { runDir, artifactDir: inbox } } };
   // The executor finds a declared command on the service's PATH.
   const path = process.env.PATH;
   process.env.PATH = bin + ":" + (path ?? "");
   let mounts: ReturnType<typeof executorMounts>;
   try { mounts = executorMounts(app, OWNER, scope, { command: name, args: [], cwd: scratch.cwd }, command, false, false); }
   finally { process.env.PATH = path; }
-  const view: ConformanceView = { cwd: scratch.cwd, layered: false, gate: false, required: [], tmp: tmpContext(scratch, 1), homeFile: scratch.homeFile,
+  const view: ConformanceView = { cwd: scratch.cwd, layered: false, gate: false, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, 1), homeFile: scratch.homeFile,
     state: { dir: rel, file: "login", content: "fixture", other: undeclared }, logins: logins(home), data: dataFiles(app) };
-  return { view, cleanup() { rmSync(bin, { recursive: true, force: true }); rmSync(join(home, rel), { recursive: true, force: true }); rmSync(join(home, undeclared), { recursive: true, force: true }); },
+  return { view, cleanup() { rmSync(bin, { recursive: true, force: true }); rmSync(join(home, rel), { recursive: true, force: true }); rmSync(join(home, undeclared), { recursive: true, force: true });
+    rmSync(join(app.runsDir, scratch.runId), { recursive: true, force: true }); rmSync(inbox, { recursive: true, force: true }); },
     run(ids, ctx) {
       // The same mounts as launchExecutor (command-executor.ts); the command is the declared one, which starts the probe.
       const { args } = bwrapArgs({ ...scope.workspace, links: mounts.links, minimalRoot: true, ro: [...mounts.ro, conformanceProbePath], rw: mounts.rw, privateDirs: [mounts.home],

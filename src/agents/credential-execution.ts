@@ -17,7 +17,9 @@ import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
 import { recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders, recordAccess } from "./credential-access.ts";
 import { baseName, executedCommands, rememberExecuted } from "./command-record.ts";
 import { learnOwnerFallback, normalizeOutput, outputApplyUrl } from "./command-learning.ts";
-import { borrowedAiLogin, clearDeniedWrite, commandResource, commandWords, credentialArgs, credentialCommand, credentialOutcome, deniedWrite, reportable, takeOwnerLent, type CommandTrouble } from "./credential-outcome.ts";
+import { borrowedAiLogin, clearDeniedWrite, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, takeOwnerLent, type CommandTrouble } from "./credential-outcome.ts";
+import { routeCredentialCall, type CredentialCallFacts } from "./credential-route.ts";
+import { collectLentOutput } from "./lent-output.ts";
 import { commandStateRels, credentialMethods } from "./credential-registry.ts";
 import { availableLogin, canStartLogin, checkCredential, expireCommandCredential, credentialHold, credentialMemberEnv, memberCommandLogin, credentialRefreshPending, inviteCredential, startCredentialLogin, usableCredential } from "./credentials.ts";
 import { credentialReadOnly, describeCall, noteOperationFactHit, type DescribedOperation } from "./operation-facts.ts";
@@ -160,7 +162,25 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
       return launch(command.name, args, { cwd, sandbox, ownSandbox, baseEnv: commandEnv(owner, gatePaths(app.home).guarded), directOnly: true, stdin: "ignore" });
     });
     const { execution, output } = await collect(child, signal);
-    return { execution: withNotice(execution, THROWAWAY_NOTICE), output, aborted: signal.aborted };
+    const aborted = signal.aborted;
+    let notice = THROWAWAY_NOTICE;
+    if (holder !== (ctx.userId ?? OWNER) && !aborted) {
+      const box = ctx.commandSandbox;
+      const returned = await collectLentOutput(cwd, {
+        runsDir: app.runsDir, runId, sandboxed: !!box, privateTmp: box?.workspace.privateTmp ?? box?.own?.plan.privateTmp,
+      }, signal);
+      const { paths, bytes, skipped } = returned;
+      if (paths.length) {
+        notice = "\n[omem] 这条命令在一次性的隔离目录里运行，交回的文件：\n" +
+          paths.map(path => "[omem] " + JSON.stringify(path) + "\n").join("");
+      }
+      if (skipped) notice += `[omem] 有 ${skipped} 个文件未交回（超过限额或无法安全复制）。\n`;
+      if (paths.length || skipped) addRunEvent(app, runId, "status", {
+        text: `代跑命令交回 ${paths.length} 个文件（${bytes} 字节）`,
+        lentOutput: { files: paths.length, bytes, skipped },
+      });
+    }
+    return { execution: withNotice(execution, notice), output, aborted };
   } catch {
     return;
   } finally { rmSync(cwd, { recursive: true, force: true }); }
@@ -261,7 +281,9 @@ async function retryUnrecognized(ctx: Caller, entry: Entry, args: string[], own:
   const text = Buffer.from(own.execution.stderr, "base64").toString().slice(-8000) + "\n" + own.output.slice(-8000);
   if (/unknown\s+(?:option|command|flag)|usage\s*:|missing\s+required|required\s+option|invalid\s+argument|未知命令|未知选项|缺少参数/i.test(text)) return false;
   const resource = commandResource(entry.command, args);
-  if ((resource && knownAccess(ctx.app, entry.method.kind, resource, OWNER)?.allowed === 0) || !(await readOnlyCall(ctx, entry, args, ctx.commandCwd ?? "")).read) return false;
+  // Read-only by the static declaration can still be a call the plugin says must not run on someone else's login.
+  const checked = await readOnlyCall(ctx, entry, args, ctx.commandCwd ?? "");
+  if ((resource && knownAccess(ctx.app, entry.method.kind, resource, OWNER)?.allowed === 0) || !checked.read || checked.operation?.lendable === false) return false;
   const state = retries(ctx.app, ctx.runId);
   return !state.tried.has(retryKey(entry, args)) && state.tried.size < UNKNOWN_FALLBACK_LIMIT;
 }
@@ -605,6 +627,26 @@ export async function reportedFailure(ctx: ToolContext & { runId: string }, entr
   return { outcome, follow, holder: executed.holder };
 }
 
+function collectCredentialFacts(ctx: Caller, entry: Entry, args: string[], checked: Awaited<ReturnType<typeof readOnlyCall>>,
+  executor: boolean, retryDenied: boolean, retryUnknown: boolean): CredentialCallFacts {
+  const { app, runId, userId: requester = OWNER } = ctx, { method, command } = entry;
+  const lendable = checked.operation?.lendable !== false;
+  return {
+    caller: ctx.role === "guest" ? "guest" : requester === OWNER ? "owner" : "member",
+    readOnly: checked.read, lendable,
+    resource: !retryUnknown && checked.read && lendable && method.precheck ? commandResource(command, args) ?? "" : "",
+    hasPrecheck: !!method.precheck, declaredRead: !!(checked.declared || checked.operation), pluginActive: !method.signal.aborted,
+    ownerSaid: !retryUnknown && ownerSaid(app, runId, requester),
+    borrowedAi: borrowedAiLogin(ctx), reportsOutcomes: reportable(ctx),
+    deniedWrite: !retryUnknown && lendable && requester !== OWNER && deniedWrite(requester, method.kind, args),
+    ownerApproval: "unchecked",
+    fallbackContext: ownerFallback(app, ctx, true),
+    ownerFallbackEnabled: app.config.credentials.ownerFallback, lending: app.config.credentials.lending,
+    ownLogin: "unchecked", knownDenied: false,
+    retryDenied, retryUnknown, executor, hasSandbox: !!ctx.commandSandbox,
+  };
+}
+
 /** Called only after the command gate allows the original argv in this run. */
 export async function credentialExecution(ctx: ToolContext, entry: Entry, args: string[], live: () => boolean, runSignal: AbortSignal, executor = false, cwd = "", retryDenied = false, retryUnknown = false) {
   const { app, runId } = ctx, requester = ctx.userId ?? OWNER;
@@ -612,53 +654,61 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
   if (!runId || !live() || !activeUser(findUser(app, requester))) return;
   const checked = await readOnlyCall(ctx, entry, args, cwd);
   const caller: Caller = { ...ctx, runId, commandCwd: cwd, operation: checked.operation };
-  if (retryUnknown) {
-    const state = retries(app, runId), key = retryKey(entry, args), prior = state.pending.get(key);
-    state.pending.delete(key);
-    if (!prior) return { decision: "deny" as const, message: "没有这条命令待重查的结果" };
-    return unknownOwnerRun(caller, entry, args, [command.name, ...commandWords(args)].join(" "), prior, live, runSignal);
-  }
-  const parsed = credentialArgs(args);
-  const words = commandWords(args);
-  const resource = readResource(entry, args, checked);
-  const readOnly = checked.read;
-  const said = ownerSaid(app, runId, requester);
-  const borrowed = borrowedAiLogin(ctx);
-  if (retryDenied && (!resource || said || app.config.credentials.lending === "off"))
-    return { decision: "deny" as const, message: "出借条件已变化，这次没有用别人的登录执行" };
-  if (checked.operation?.lendable !== false && requester !== OWNER && deniedWrite(requester, kind, args) && ownerFallback(app, ctx)) {
-    const approved = takeOwnerLent(runId, args);
-    if (!readOnly || approved) return ownerWriteExecution(caller, entry, args, [command.name, ...words].join(" "), live, runSignal, executor, approved);
-  }
-  if (!readOnly && !borrowed) return;
-  const display = [command.name, ...(readOnly && checked.declared ? checked.declared.subcommand ?? [] : words)].join(" ");
-  const missing = !availableLogin(app, requester, kind);
-  if (resource && (reportable(ctx) || borrowed) && !said) {
-    const denied = knownAccess(app, kind, resource, requester);
-    if (denied?.allowed === 0 && app.config.credentials.lending !== "off") {
-      if (missing) inviteMissingLogin(caller, entry, display);
-      const loan = await lendExecution(caller, entry, args, resource, display, live, runSignal, { denied: true, applyUrl: denied.apply_url });
-      if (!loan.execution && missing) rememberMissingLogin(caller, entry);
-      return loan;
+  const facts = collectCredentialFacts(caller, entry, args, checked, executor, retryDenied, retryUnknown);
+  const fullDisplay = [command.name, ...commandWords(args)].join(" ");
+  const display = checked.read && checked.declared ? [command.name, ...checked.declared.subcommand ?? []].join(" ") : fullDisplay;
+  let applyUrl: string | null | undefined;
+  for (;;) {
+    const route = routeCredentialCall(facts);
+    switch (route.kind) {
+      case "unhandled":
+        return;
+      case "retry-unknown": {
+        const state = retries(app, runId), key = retryKey(entry, args), prior = state.pending.get(key);
+        state.pending.delete(key);
+        if (!prior) return { decision: "deny" as const, message: "没有这条命令待重查的结果" };
+        return unknownOwnerRun(caller, entry, args, fullDisplay, prior, live, runSignal);
+      }
+      case "deny":
+        return { decision: "deny" as const, message: route.reason === "lending-changed"
+          ? "出借条件已变化，这次没有用别人的登录执行" : "这次没有用别人的登录执行" };
+      case "take-owner-approval":
+        facts.ownerApproval = takeOwnerLent(runId, args) ? "granted" : "missing";
+        continue;
+      case "owner-write":
+        return ownerWriteExecution(caller, entry, args, fullDisplay, live, runSignal, executor, route.approved);
+      case "check-login": {
+        facts.ownLogin = availableLogin(app, requester, kind) ? "available" : "missing";
+        const access = route.accessResource ? knownAccess(app, kind, route.accessResource, requester) : undefined;
+        facts.knownDenied = access?.allowed === 0;
+        applyUrl = access?.apply_url;
+        continue;
+      }
+      case "lend-denied": {
+        const missing = facts.ownLogin === "missing";
+        if (missing) inviteMissingLogin(caller, entry, display);
+        const loan = await lendExecution(caller, entry, args, route.resource, display, live, runSignal, { denied: true, applyUrl });
+        if (!loan.execution && missing) rememberMissingLogin(caller, entry);
+        return loan;
+      }
+      case "owner-fallback":
+        return fallbackExecution(caller, entry, args, display, live, runSignal, executor);
+      case "requester-executor":
+        return { executor: true as const };
+      case "requester-login":
+        return requesterExecution(caller, entry, args, display, live, runSignal);
+      case "lend-missing": {
+        const loginNotice = inviteMissingLogin(caller, entry, display);
+        const loan = await lendExecution(caller, entry, args, route.resource, display, live, runSignal, { denied: false });
+        if (!loan.execution) rememberMissingLogin(caller, entry);
+        if (loan.decision || loan.execution) return loan;
+        const notice = [loan.notice, loginNotice].filter(Boolean).join("；");
+        return facts.borrowedAi ? { decision: "deny" as const, message: notice } : { ...loan, notice };
+      }
+      case "ask-for-login":
+        return { decision: "deny" as const, message: askForLogin(caller, entry, display) };
     }
   }
-  if (retryDenied) return { decision: "deny" as const, message: "这次没有用别人的登录执行" };
-  if (readOnly && checked.operation?.lendable !== false && ownerFallback(app, ctx, said)) return fallbackExecution(caller, entry, args, display, live, runSignal, executor);
-  if (borrowed && !missing) {
-    // Preserve this run's workspace and stdin when its own login goes through the executor.
-    if (executor && ctx.commandSandbox) return { executor: true as const };
-    return requesterExecution(caller, entry, args, display, live, runSignal);
-  }
-  const missingResource = resource ?? (readOnly && checked.operation?.lendable !== false && method.precheck ? commandResource(command, args, parsed) : undefined);
-  if (missingResource && missing && (reportable(ctx) || borrowed) && app.config.credentials.lending !== "off") {
-    const loginNotice = inviteMissingLogin(caller, entry, display);
-    const loan = await lendExecution(caller, entry, args, missingResource, display, live, runSignal, { denied: false });
-    if (!loan.execution) rememberMissingLogin(caller, entry);
-    if (loan.decision || loan.execution) return loan;
-    return borrowed ? { decision: "deny" as const, message: [loan.notice, loginNotice].filter(Boolean).join("；") }
-      : { ...loan, notice: [loan.notice, loginNotice].filter(Boolean).join("；") };
-  }
-  if (borrowed) return { decision: "deny" as const, message: askForLogin(caller, entry, display) };
 }
 
 const sharesWith = (hold: ReturnType<typeof credentialHold>, requester: string) =>

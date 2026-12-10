@@ -30,6 +30,7 @@ import { stop } from "./spawn.ts";
 import { onToolTokenRevoked, toolContextForToken, type ToolContext } from "./tools.ts";
 import { larkCliInstallation } from "../channels/lark-cli-path.ts";
 import { actingAs } from "../rules/acting.ts";
+import { credentialMaskPlan, EXECUTOR_SCRATCH, privateTmpEnv, runDirectoryMountPlan, workspaceMountPlan } from "./mount-plan.ts";
 
 export type CommandSandbox = { profile: AgentProfile; workspace: WorkspaceMounts; own?: OwnSandbox };
 type Call = { command: string; args: string[]; cwd: string; desktopPort?: number };
@@ -102,9 +103,16 @@ export function executorMounts(app: App, user: string, scope: CommandSandbox, ca
   if (!isAbsolute(call.cwd)) throw new Error("工作目录必须是绝对路径");
   // cwd is interpreted INSIDE the new namespace. It never authorizes a host bind mount.
   const home = canonical(user === OWNER ? homedir() : accountHome(app, user));
-  const ro = [...scope.workspace.ro], rw = [...scope.workspace.rw];
+  const { ro, rw } = workspaceMountPlan(scope.workspace);
   const workspacePaths = [...ro, ...rw];
   if (workspacePaths.some(path => canonical(path) !== path)) throw new Error("工作区挂载已改变");
+  // Metadata is carried only by this turn's final workspace. The empty workspace of a one-off
+  // borrowed login carries none, even when scope.own still describes the agent's sandbox.
+  const dirs = scope.workspace.runDirs ?? {};
+  for (const path of [dirs.runDir, dirs.artifactDir])
+    if (path && canonical(path) !== path) throw new Error("运行目录挂载已改变");
+  const runMounts = runDirectoryMountPlan(dirs, { createRun: true });
+  for (const path of runMounts.rw) if (!rw.includes(path)) rw.push(path);
   const writable = scope.own?.plan.rw ?? [...rw, home];
   const executable = program(call.command, writable);
   const file = executable.real;
@@ -134,7 +142,7 @@ export function executorMounts(app: App, user: string, scope: CommandSandbox, ca
     if (writable.some(dir => under(dir, modules) || under(modules, dir))) throw new Error("命令依赖与 Agent 可写目录重叠");
     ro.push(modules);
   }
-  const env: NodeJS.ProcessEnv = { HOME: home, PATH: [dirname(process.execPath), "/usr/local/bin", "/usr/bin", "/bin"].join(":"), LANG: process.env.LANG ?? "C", TMPDIR: "/tmp/.omem-executor-tmp" };
+  const env: NodeJS.ProcessEnv = { HOME: home, PATH: [dirname(process.execPath), "/usr/local/bin", "/usr/bin", "/bin"].join(":"), LANG: process.env.LANG ?? "C", ...privateTmpEnv(true), ...runMounts.env };
   const account = accountOf(scope.profile);
   // A run whose AI account is someone else's (a member's run on the owner's AI login): a declared command
   // takes the requester's own login environment, never the AI account's.
@@ -182,8 +190,7 @@ export function executorMounts(app: App, user: string, scope: CommandSandbox, ca
   // The root is empty outside the explicit mounts. A login's parent need not be masked
   // if the only visible directory inside it is the selected login itself.
   const privatePaths = [...(scope.own?.masked ?? account?.masked?.map(canonical) ?? []), ...(scope.own?.state ?? []), ...(scope.own?.stateFiles ?? [])];
-  const masked = [...(scope.own?.hidden ?? []), ...privatePaths.filter(path =>
-    !granted.has(path) && [...ro, ...rw].some(root => under(path, root)))];
+  const masked = credentialMaskPlan({ hidden: scope.own?.hidden, state: privatePaths, granted: [...granted], roots: [...ro, ...rw] });
   const links = [...(scope.workspace.links ?? [])];
   if (user === OWNER && home !== homedir() && !links.some(link => link.path === homedir()))
     links.push({ path: homedir(), target: home });
@@ -193,7 +200,7 @@ export function executorMounts(app: App, user: string, scope: CommandSandbox, ca
 }
 
 /** The executor's own scratch (its TMPDIR): a private folder below the shared /tmp, hidden from the agent. */
-export const EXECUTOR_SCRATCH = "/tmp/.omem-executor-tmp";
+export { EXECUTOR_SCRATCH } from "./mount-plan.ts";
 export const ISOLATED_CWD_NOTICE = "[omem] 这条命令在隔离目录里运行，看不到你所在的目录；要保存输出请用重定向（> 文件），或先 cd 到本轮的 /tmp 或工作区再运行\n";
 
 /**
@@ -204,7 +211,8 @@ export const ISOLATED_CWD_NOTICE = "[omem] 这条命令在隔离目录里运行�
 export function executorCwd(scope: CommandSandbox, cwd: string): { cwd: string; shared: boolean } {
   const dir = isAbsolute(cwd) ? posix.normalize(cwd).replace(/(.)\/+$/, "$1") : "";
   const tmp = scope.workspace.privateTmp;
-  if (dir && [...scope.workspace.rw, ...scope.workspace.ro].some(root => under(dir, root)) && existsSync(dir)) return { cwd: dir, shared: true };
+  const runDirs = runDirectoryMountPlan(scope.workspace.runDirs ?? {}).rw;
+  if (dir && [...scope.workspace.rw, ...scope.workspace.ro, ...runDirs].some(root => under(dir, root)) && existsSync(dir)) return { cwd: dir, shared: true };
   if (dir && tmp && under(dir, "/tmp") && !under(dir, EXECUTOR_SCRATCH) && existsSync(join(tmp, relative("/tmp", dir)))) return { cwd: dir, shared: true };
   return { cwd: EXECUTOR_SCRATCH, shared: false };
 }
