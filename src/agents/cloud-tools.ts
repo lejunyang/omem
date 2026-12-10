@@ -137,7 +137,7 @@ type SavedGrant = { runId: string; profileId: string; access: Access; expires: n
   git: CloudGitAccess; slot: string; ctx: Omit<ToolContext, "app" | "tools"> & { tools: string[] } };
 function saveGrant(g: Grant) {
   if (!g.slot) return;
-  const { app, tools, commandSandbox, commandHomeUser, commandTurn, browserProfilesRoot, incomingWork, ...ctx } = g.ctx;
+  const { app, tools, commandSandbox, commandHomeUser, commandTurn, browserProfilesRoot, incomingWork, token: _token, ...ctx } = g.ctx;
   const value: SavedGrant = { runId: g.runId, profileId: g.profile.id, access: g.access, expires: g.expires, limit: g.limit,
     session: g.session, git: g.git, slot: g.slot, ctx: { ...ctx, tools: [...tools!] } };
   run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", "cloud-tools:grant:" + g.hash, JSON.stringify(value));

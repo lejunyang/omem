@@ -78,7 +78,9 @@ export function protectedFirst<T extends AgentProfile>(list: T[], app?: App, use
 /** The status line for a run that needs the protected commands and ends up on a backend that cannot run them. */
 export function protectedCommandsMissing(profile: AgentProfile, named = false) {
   const who = `${profile.name ?? profile.id}${profile.model ? ` · ${modelDisplayName(profile.model)}` : ""}`;
+  // Its terminal cannot, but it has this host's tools: it runs them through omem (run_protected_command, runner.ts).
+  const via = !profile.peer && backendCapabilities(profile).localTools;
   return named
-    ? `本次需要内部命令行，这次定了用 ${who}，它执行不了，内部命令行查不了`
-    : `本次需要内部命令行，可用的后端都执行不了，改用 ${who}，内部命令行查不了`;
+    ? `本次需要内部命令行，这次定了用 ${who}，${via ? "它的终端执行不了，改经 omem 的工具运行" : "它执行不了，内部命令行查不了"}`
+    : `本次需要内部命令行，可用的后端都执行不了，改用 ${who}，${via ? "它的终端执行不了，改经 omem 的工具运行" : "内部命令行查不了"}`;
 }

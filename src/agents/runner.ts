@@ -6,7 +6,7 @@ import { modelDisplayName } from "../core/ai-keys.ts";
 import { audit } from "../auth/permissions.ts";
 import { credentialSucceeded, mayUseCredential, selectedCredential } from "./credentials.ts";
 import { commandLoginNote } from "./credential-execution.ts";
-import { credentialMethods, protectedCommandLabels } from "./credential-registry.ts";
+import { commandDeclarations, credentialMethods, protectedCommandLabels } from "./credential-registry.ts";
 import { sceneWords, toolSections, UnknownScene, type InstructionScene } from "./instruction-sections.ts";
 import { dataActive } from "../data/definitions.ts";
 import type { RunKind } from "./run-kinds.ts";
@@ -617,7 +617,14 @@ const boardWrites = new Set(["remember", "write_page", "upsert_item"]);
  * the work needs them, so it neither tries the internal platforms in a browser nor reads the chat and
  * calls that checked.
  */
+/** For the owner's cloud Doubao at L2: the protected commands run on this host through omem, reads only. */
+export function cloudCommandsNote(names: string[]) {
+  return `- 内部命令行（${names.join("、")}）：用 omem 工具 run_protected_command 在 omem 所在的机器上运行（command 写程序名，args 写参数数组），用本人的登录、经 omem 的命令规则，能查到内网；只能跑插件登记为只读的调用，写操作不执行。查这些系统时用它，不用云端沙箱里自己装的同名命令\n`;
+}
+
 export function protectedCommandsNote(names: string[], tools: ReadonlySet<string>) {
+  if (tools.has("run_protected_command"))
+    return `- 内部命令行（${names.join("、")}）：这个后端的终端执行不了，不是没登录，也不用去登录。用 omem 工具 run_protected_command 运行它们（command 写程序名，args 写参数数组，不经 shell），规则、审批和登录由 omem 按这一轮处理；它们的其余用法（先读 help、输出长就写文件再读）照常。不要改用浏览器打开内部平台，也不要只读消息就当作查过了\n`;
   const handOn = ["run_agent", "ask_agent"].filter(t => tools.has(t));
   const how = handOn.length
     ? `需要用它们查的，用 ${handOn.join(" 或 ")} 交给别的 Agent 去查（omem 会交给能执行它们的后端），写清要查什么、用哪条命令；交办时不要指定执行不了它们的后端`
@@ -719,6 +726,11 @@ export function prepareRun(
   const capabilities: BackendCapabilities = access?.mode ? { ...baseCapabilities, omemAccess: (access.level ?? 0) >= 2 ? "cloud-cli" : "http", cloudHttp: access.mode } : baseCapabilities;
   if (access?.mode && (access.level ?? 0) < 2) for (const t of tools) if (!app.config.agents.cloudTools.tools.some(name => name === t)) tools.delete(t);
   if (capabilities.omemAccess === "none") tools.clear();
+  // The protected commands through omem (run_protected_command, protected-run.ts): for a backend with this host's
+  // terminal that cannot run them there (the Doubao CLI), and, reads only, for the owner's cloud Doubao at L2.
+  const commandsViaOmem = !profile.peer && (capabilities.localTools && !capabilities.protectedCommands || capabilities.omemAccess === "cloud-cli" && userId === OWNER);
+  if (commandsViaOmem && !guest && !input.guestTurn && !input.shadow && !input.denyTools?.includes("run_protected_command") &&
+    commandDeclarations(app.config.security.protectedCommands).length) tools.add("run_protected_command");
   const spaces =
     input.spaces !== undefined ? input.spaces : spec ? (spec.spaces.includes("*") ? null : [...new Set([space.id, ...spec.spaces])]) : roleName === "assistant" ? null : [space.id];
   const scoped = scopeFor(app, userId, spaces)?.filter(id => !input.readScope || input.readScope.includes(id)) ?? (input.readScope ?? null);
@@ -838,7 +850,8 @@ export function prepareRun(
   const browserNote = capabilities.localTools && browserProfilesRoot && (isolation.box || account)
     ? "- 开浏览器用 `aad omem-browser open <资料名> [--url 网址]`（还有 close、list，参数同 desktop-control 的 browser.mjs），不要自己起 Chrome\n"
     : browserRun && unisolatedMember ? `- 这一轮没进沙箱，omem 不给浏览器和桌面：不要自己起 Chrome 或用别的资料目录。要开网页或操作桌面时，告诉对方这一步请${nameForOthers(app, OWNER)}来做\n` : "";
-  const commandNote = (!capabilities.localTools ? "" : unrunnable.length ? protectedCommandsNote(unrunnable, tools) : commandLoginNote(app, userId)) + browserNote;
+  const commandNote = (!capabilities.localTools ? (tools.has("run_protected_command") ? cloudCommandsNote(protectedCommandLabels(app.config.security.protectedCommands)) : "")
+    : unrunnable.length ? protectedCommandsNote(unrunnable, tools) : commandLoginNote(app, userId)) + browserNote;
   // Role texts call the owner "本人"; other people reading an answer do not know who that is.
   const outward = userId === OWNER && (scene.includes("chat") || scene.includes("front") || ["lark_send", "reply_to_asker"].some(t => tools.has(t))) ? nameForOthers(app, OWNER) : "";
   const environment = `# 环境\n\n${userId !== OWNER ? `- 这次是在为 ${userName(app, userId)} 工作（不是 omem 的主人），只能使用其有权访问的空间；对话里的“本人”指 ${userName(app, userId)}；omem 的主人是 ${nameForOthers(app, OWNER)}，提到时写名字\n` : outward ? `- 说明里的“本人”指 ${outward}。回答和发出去的消息里不写“本人”：对别人称“${outward}”，对 ${outward} 自己称“你”\n` : ""}${commandNote}- 当前空间：${space.id}（${space.name}，${kindLabel(space.kind)}）${textOnly}${!capabilities.localTools ? "" : space.rootPath ? `\n- 工作目录是该空间关联的目录：${space.rootPath}` : `\n- 工作目录是该空间的知识库目录（wiki/ 下是页面 Markdown）`}${guide ? `\n\n## 空间说明（SPACE.md）\n\n${guide}` : ""}${repoGuides ? `\n\n${repoGuides}` : ""}${related.length ? `\n\n## 相关空间\n\n${relatedGuide(related, !!scoped, searchTools)}` : ""}${mesh ? `\n\n## 网络里的其他 omem\n\n${mesh}` : ""}${lessons ? `\n\n## 本人的偏好与以往经验（记忆中保存，按需遵循；与本次要求冲突时以本次为准）\n\n${lessons}` : ""}${mounted.text ? `\n\n## 这个空间和仓库的技能（这里的做法，做对应的事之前先用 read_skill 读全文并照做）\n\n${mounted.text}` : ""}${skills ? `\n\n## 可用技能（做对应的事之前先读全文并照做）\n\n${skills}` : ""}${agents ? `\n\n## 已有的 Agent 档案（${agentUse}）\n\n${agents}` : ""}${routing ? `\n\n## 任务选型（交办时用 execution 选择）\n\n${routing}` : ""}`;

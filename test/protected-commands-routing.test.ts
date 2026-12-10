@@ -115,7 +115,7 @@ it("uses the Doubao CLI when no backend that can run them is available, and says
   const events: AgentEvent[] = [];
   const r = await runRole(app, { role: "triager", spaceId: "personal", runId, task: "看一下这条消息", onEvent: e => events.push(e) });
   expect(r.profileId).toBe("dbcli");
-  expect(statuses(events)).toContainEqual(expect.stringMatching(/本次需要内部命令行，可用的后端都执行不了，改用 dbcli，内部命令行查不了/));
+  expect(statuses(events)).toContainEqual(expect.stringMatching(/本次需要内部命令行，可用的后端都执行不了，改用 dbcli，它的终端执行不了，改经 omem 的工具运行/));
   app.db.close();
 }, 60_000);
 

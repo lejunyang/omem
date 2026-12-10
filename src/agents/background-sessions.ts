@@ -65,7 +65,7 @@ async function pooledTurn(app: App, prep: PreparedRun, req: AgentRequest, task: 
   if (req.ownSandbox || accountOf(prep.profile) || !config.enabled || config.maxLive === 0 || config.liveMinutes === 0) return runAcp(prep.profile, { ...req, app }, emit);
   const ctx = toolContextForToken(app, prep.token);
   if (!ctx) throw new Error("后台会话的工具权限已失效");
-  const { app: _app, runId: _run, ...scope } = ctx;
+  const { app: _app, runId: _run, token: _token, ...scope } = ctx;
   // Whose account the agent runs with (a member's own, agents/accounts.ts, or the machine's): never shared across accounts.
   const key = createHash("sha256").update(JSON.stringify(stable({
     account: accountOf(prep.profile)?.userId ?? "owner",
