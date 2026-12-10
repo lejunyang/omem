@@ -29,6 +29,11 @@ import { moveSkill } from "../lib/skill-move";
 import { markShort, markText, type SkillMark } from "../lib/skill-mark";
 import { compactDiff, diffLines } from "../lib/diff";
 import { confirmDialog, promptDialog } from "../lib/dialog";
+import { mineLead, mineQuery, skillsView, usageLine, type MySkillsAnswer } from "../lib/personal-skills";
+import { ownerCalled } from "../lib/owner-name";
+import MySkillPage from "../components/MySkillPage.vue";
+import MoreMenu from "../components/MoreMenu.vue";
+import UiSegmented from "../components/UiSegmented.vue";
 import { fmtTime, relTime, state, toast } from "../store";
 
 /**
@@ -54,13 +59,44 @@ type RoleSummary = Pick<RoleDetail, "name" | "description" | "defaults">;
 const route = useRoute();
 const router = useRouter();
 const owner = computed(() => state.me?.role === "owner");
-const tab = computed(() => (route.query.tab === "mcp" && owner.value ? "mcp" : route.query.tab === "skills" ? "skills" : route.query.tab === "review" ? "review" : "agents"));
+/** Whoever manages agents sees every tab; anyone else comes for the skills (the team's, read only, and their own) or 评审. */
+const manager = computed(() => hasPerm("agents.manage"));
+/** The team's skills, read only, need 查看技能与助手档案; one's own need only that they are one's own. */
+const teamVisible = computed(() => manager.value || hasCap("agents.view"));
+const tab = computed(() => {
+  const t = route.query.tab;
+  if (!manager.value) return t === "review" && hasCap("settings.assistant.view") ? "review" : "skills";
+  return t === "mcp" && owner.value ? "mcp" : t === "skills" ? "skills" : t === "review" ? "review" : "agents";
+});
+/** 技能 → 我的 (`?tab=skills&mine=<名>`, lib/personal-skills.ts); without the team's to read there is only 我的. */
+const view = computed(() => skillsView(route.query));
+const mineView = computed(() => tab.value === "skills" && (view.value.mine || !teamVisible.value));
+const mine = ref<MySkillsAnswer | null>(null);
+let mineSeq = 0;
+async function loadMine() {
+  const seq = ++mineSeq;
+  try {
+    const r = await get<MySkillsAnswer>("/api/my/skills");
+    if (seq === mineSeq) mine.value = r;
+  } catch (e) {
+    if (seq === mineSeq) mine.value = { skills: [], limits: { count: 30, bodyBytes: 20480, referenceBytes: 204800 }, allowed: false };
+    if (seq === mineSeq && (e as { status?: number }).status !== 403) toast((e as Error).message, "error");
+  }
+}
+const mineHits = computed(() => (mine.value?.skills ?? []).filter((s) => hit(s.name, s.description)));
+const ownerName = computed(() => ownerCalled(state.me));
+/** Team names a skill offered to the team may not take (as far as this reader sees them). */
+const teamNames = computed(() => skills.value.map((s) => s.name));
+const segment = computed<"team" | "mine">(() => (mineView.value ? "mine" : "team"));
+const segments = [{ value: "team" as const, label: "团队" }, { value: "mine" as const, label: "我的" }];
+const setSegment = (v: "team" | "mine") => void go(v === "mine" ? mineQuery() : { tab: "skills" });
+const mineDirty = ref(false);
 const specName = computed(() => (tab.value === "agents" && typeof route.query.name === "string" ? route.query.name : null));
 const roleName = computed(() => (tab.value === "agents" && typeof route.query.role === "string" ? route.query.role : null));
-const skillName = computed(() => (tab.value === "skills" && typeof route.query.name === "string" ? route.query.name : null));
+const skillName = computed(() => (tab.value === "skills" && !mineView.value && typeof route.query.name === "string" ? route.query.name : null));
 const groupId = computed(() => (tab.value === "skills" && typeof route.query.group === "string" ? route.query.group : null));
 const purposeQ = computed(() => (groupId.value && typeof route.query.purpose === "string" ? route.query.purpose : null));
-const creating = computed(() => route.query.new === "1" && (tab.value !== "agents" || owner.value));
+const creating = computed(() => route.query.new === "1" && !mineView.value && (tab.value === "skills" ? manager.value : tab.value !== "agents" || owner.value));
 
 const specs = ref<SpecRow[]>([]);
 const roles = ref<RoleRow[]>([]);
@@ -533,12 +569,13 @@ async function removeSkill() {
 
 // ---- navigation -------------------------------------------------------------------
 async function go(query: Record<string, string>) {
-  if (dirty.value && !(await confirmDialog("有未保存的修改，放弃吗？", { okText: "放弃修改", danger: true }))) return;
+  if ((dirty.value || mineDirty.value) && !(await confirmDialog("有未保存的修改，放弃吗？", { okText: "放弃修改", danger: true }))) return;
   dirty.value = false;
+  mineDirty.value = false;
   // Pushed, so the browser's back returns from a skill to the group it was opened from.
   await router.push({ query });
 }
-onBeforeRouteLeave(async () => !dirty.value || (await confirmDialog("有未保存的修改，放弃吗？", { okText: "放弃修改", danger: true })));
+onBeforeRouteLeave(async () => !(dirty.value || mineDirty.value) || (await confirmDialog("有未保存的修改，放弃吗？", { okText: "放弃修改", danger: true })));
 async function loadCurrent() {
   ++specSeq; ++roleSeq; ++skillSeq; ++fileRequest;
   rawMode.value = false;
@@ -550,14 +587,36 @@ async function loadCurrent() {
   await Promise.all([loadSpec(), loadRole(), loadSkill()]);
 }
 onMounted(async () => {
-  if (!hasPerm("agents.manage")) return;
+  void loadMine();
+  if (!manager.value) {
+    // The team's skills, names and descriptions only (GET /api/skills answers 查看技能与助手档案).
+    if (teamVisible.value) skills.value = await get<Skill[]>("/api/skills").catch(() => []);
+    loading.value = false;
+    return;
+  }
   // What the categories allow, beside each role's default AI and in a profile's “能用的 AI”.
   if (owner.value) { void loadAiPolicy(); void loadAiOld(); }
   await Promise.all([loadLists(), get<Options>("/api/profile-options").then((o) => (options.value = o)).catch(() => {})]);
   await loadCurrent();
 });
-watch(() => [route.query.tab, route.query.name, route.query.role, route.query.new], () => { if (hasPerm("agents.manage")) void loadCurrent(); });
-const empty = computed(() => !creating.value && !specName.value && !roleName.value && !skillName.value && !groupId.value);
+watch(() => [route.query.tab, route.query.name, route.query.role, route.query.new], () => { if (manager.value) void loadCurrent(); });
+const empty = computed(() => !mineView.value && !creating.value && !specName.value && !roleName.value && !skillName.value && !groupId.value);
+
+/**
+ * 收回成个人的: the owner takes a team skill back into his own layer (POST /api/skills/:name/take-back);
+ * refused while a profile, a role or a space uses it, and the reason is the server's.
+ */
+async function takeBack() {
+  const name = skillName.value;
+  if (!name || !(await confirmDialog(`把 ${name} 收回成你个人的？`, { message: "收回后它只进为你跑的运行，成员和团队空间里的运行都用不到它。挂在档案、角色或空间上的要先摘掉。", okText: "收回" }))) return;
+  try {
+    await post(`/api/skills/${encodeURIComponent(name)}/take-back`, {});
+    dirty.value = false;
+    toast("已收回成你个人的技能", "ok");
+    await Promise.all([loadLists(), loadMine()]);
+    await router.replace({ query: mineQuery({ name }) });
+  } catch (e) { toast((e as Error).message, "error"); }
+}
 </script>
 
 <template>
@@ -583,16 +642,34 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
   <div v-else class="agents">
     <aside class="list-col">
       <div class="head row wrap">
-        <button class="tab" :class="{ on: tab === 'agents' }" @click="go({ tab: 'agents' })">Agent 档案</button>
+        <button v-if="manager" class="tab" :class="{ on: tab === 'agents' }" @click="go({ tab: 'agents' })">Agent 档案</button>
         <button class="tab" :class="{ on: tab === 'skills' }" @click="go({ tab: 'skills' })">技能</button>
         <button v-if="owner" class="tab" @click="go({ tab: 'mcp' })">MCP 服务</button>
         <button v-if="hasCap('settings.assistant.view')" class="tab" @click="go({ tab: 'review' })">评审</button>
       </div>
+      <div v-if="tab === 'skills' && teamVisible" class="seg">
+        <UiSegmented :model-value="segment" :options="segments" size="sm" aria-label="团队的技能还是我的" @update:model-value="setSegment" />
+      </div>
       <div class="find">
-        <input v-model="query" class="input sm" type="search" :placeholder="tab === 'agents' ? '搜索档案和角色' : '搜索技能'" :aria-label="tab === 'agents' ? '搜索档案和角色' : '搜索技能'" />
+        <input v-model="query" class="input sm" type="search" :placeholder="tab === 'agents' ? '搜索档案和角色' : mineView ? '搜索我的技能' : '搜索技能'" :aria-label="tab === 'agents' ? '搜索档案和角色' : '搜索技能'" />
       </div>
       <div class="items">
-        <Skeleton v-if="loading" :rows="6" />
+        <template v-if="mineView">
+          <Skeleton v-if="!mine" :rows="4" />
+          <template v-else>
+            <div class="group row"><span>我的技能 · {{ usageLine(mine.skills.length, mine.limits.count, !owner) }}</span><span class="spacer" /><button v-if="mine.allowed && (owner || mine.skills.length < mine.limits.count)" class="add" @click="go(mineQuery({ creating: true }))"><Icon name="plus" :size="12" />新建</button></div>
+            <p class="muted small hint">{{ mineLead(owner, ownerName) }}</p>
+            <button v-for="x in mineHits" :key="x.name" class="li" :class="{ on: x.name === view.name }" @click="go(mineQuery({ name: x.name }))">
+              <div class="grow">
+                <div class="row"><strong class="ellipsis">{{ x.name }}</strong><span v-if="x.status === 'draft'" class="badge">停用</span><span v-if="x.shadowed" class="badge warn" title="团队里有同名的技能，运行时用团队的">被盖住</span></div>
+                <div class="muted small clamp">{{ x.description }}</div>
+              </div>
+            </button>
+            <p v-if="!mine.skills.length" class="muted small hint">{{ mine.allowed ? "还没有。点“新建”，或对助手说“把刚才的步骤存成我的技能”。" : `还没有开通，找${ownerName}在成员设置里打开“建自己的技能”。` }}</p>
+            <p v-else-if="!mineHits.length" class="muted small hint">没有名字或说明里带“{{ query.trim() }}”的技能。</p>
+          </template>
+        </template>
+        <Skeleton v-else-if="loading" :rows="6" />
         <template v-else-if="tab === 'agents'">
           <div class="group row"><span>{{ owner ? "我的档案" : "Agent 档案" }}</span><span class="spacer" /><button v-if="owner" class="add" @click="go({ tab: 'agents', new: '1' })"><Icon name="plus" :size="12" />新建</button></div>
           <template v-for="g in specGroups" :key="g.key">
@@ -631,7 +708,7 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
           <p v-if="needle && !roleGroups.length" class="muted small hint">没有匹配的内置角色。</p>
         </template>
         <template v-else-if="needle">
-          <div class="group row"><span>找到 {{ skillHits.length }} 个技能</span><span class="spacer" /><button class="add" @click="go({ tab: 'skills', new: '1' })"><Icon name="plus" :size="12" />新建</button></div>
+          <div class="group row"><span>找到 {{ skillHits.length }} 个技能</span><span class="spacer" /><button v-if="manager" class="add" @click="go({ tab: 'skills', new: '1' })"><Icon name="plus" :size="12" />新建</button></div>
           <button v-for="x in skillHits.slice(0, SKILL_HITS)" :key="x.name" class="li" :class="{ on: x.name === skillName }" @click="go({ tab: 'skills', name: x.name })">
             <div class="grow">
               <div class="row"><strong class="ellipsis">{{ x.name }}</strong><span v-if="x.status === 'draft' || x.enabled === false" class="badge">停用</span><span v-if="x.mark" class="badge accent" :title="markText(x.mark, relTime(x.mark.at))">{{ markShort(x.mark) }}</span><span v-if="x.builtin?.files.length" class="badge" :title="`和 omem 自带的版本不同：${x.builtin.files.join('、')}；omem 更新时合进新版、保留改动`">内置·已改过</span></div>
@@ -643,7 +720,7 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
           <p v-if="!skillHits.length" class="muted small hint">没有名字、说明、用途或分组里带“{{ query.trim() }}”的技能。</p>
         </template>
         <template v-else>
-          <div class="group row"><span>{{ skillGroups.length ? "技能分组" : "技能" }}</span><span class="spacer" /><button class="add" @click="go({ tab: 'skills', new: '1' })"><Icon name="plus" :size="12" />新建</button></div>
+          <div class="group row"><span>{{ skillGroups.length ? "技能分组" : "团队的技能" }}</span><span class="spacer" /><button v-if="manager" class="add" @click="go({ tab: 'skills', new: '1' })"><Icon name="plus" :size="12" />新建</button></div>
           <template v-if="skillGroups.length">
             <SkillTree :skills="skills" :groups="skillGroups" :group="groupId" :purpose="purposeQ" :skill="skillName" @group="(id, p) => go(p === undefined ? { tab: 'skills', group: id } : { tab: 'skills', group: id, purpose: p })" @skill="(n) => go({ tab: 'skills', name: n })" />
             <div v-if="looseSkills.length" class="group">未分组</div>
@@ -655,21 +732,22 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
               <div v-if="x.replay" class="muted small">复盘 {{ x.replay.wins }} 胜 {{ x.replay.losses }} 负<span v-if="x.replay.adopted"> · 回放后采纳</span></div>
             </div>
           </button>
-          <p v-if="!skills.length" class="muted small hint">还没有技能。点“新建”，或对助理说“把刚才整理周报的做法记成技能”。</p>
+          <p v-if="!skills.length" class="muted small hint">{{ manager ? "还没有技能。点“新建”，或对助理说“把刚才整理周报的做法记成技能”。" : "团队里还没有技能。" }}</p>
         </template>
       </div>
     </aside>
 
     <main class="detail">
-      <div v-if="empty" class="empty">
+      <MySkillPage v-if="mineView" :name="view.name" :creating="view.creating" :answer="mine" :owner="owner" :owner-name="ownerName" :taken="teamNames" @changed="loadMine" @dirty="(on) => (mineDirty = on)" @open="(n, c) => go(mineQuery({ name: n, creating: c }))" />
+      <div v-else-if="empty" class="empty">
         <Icon name="layers" :size="34" />
         <h3>{{ tab === "agents" ? "Agent 档案" : "技能" }}</h3>
         <p v-if="tab === 'agents'">专门做某类事的 Agent：用途、提示词、后端与模型、工具和技能。内置角色是 omem 自己调用的，也可以自定义。</p>
         <p v-else>可复用的做法（SKILL.md）。挂到档案上，它做对应的事之前会先读全文照做。停用的技能不出现在目录里。</p>
-        <button v-if="tab === 'skills' || owner" class="btn" @click="go({ tab, new: '1' })"><Icon name="plus" :size="14" />{{ tab === "agents" ? "新建 Agent 档案" : "新建技能" }}</button>
+        <button v-if="tab === 'skills' ? manager : owner" class="btn" @click="go({ tab, new: '1' })"><Icon name="plus" :size="14" />{{ tab === "agents" ? "新建 Agent 档案" : "新建技能" }}</button>
         <FeedbackStats v-if="tab === 'agents'" class="feedback" />
         <ReplayList v-if="tab === 'agents'" class="feedback" />
-        <AgentSkillsPanel v-if="tab === 'skills'" @changed="loadLists" />
+        <AgentSkillsPanel v-if="tab === 'skills' && manager" @changed="loadLists" />
       </div>
       <div v-else-if="detailLoading" class="pad"><Skeleton variant="lines" :rows="14" /></div>
 
@@ -855,6 +933,13 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
           <label class="field"><span>正文</span><textarea v-model="newSkill.body" class="editor mono" spellcheck="false" @input="dirty = true" /></label>
         </div>
       </div>
+      <!-- someone who reads the team's skills without managing them: what it is for, no text -->
+      <div v-else-if="tab === 'skills' && skillName && !manager" class="page">
+        <header class="dh row"><h2 class="mono">{{ skillName }}</h2><span class="badge">团队</span><span v-if="currentSkill?.status === 'draft' || currentSkill?.enabled === false" class="badge">已停用</span></header>
+        <p v-if="currentSkill">{{ currentSkill.description }}</p>
+        <p v-else class="muted">没有这个技能，或你读不到它。</p>
+        <p class="muted small">团队技能的全文只有能管理技能的人在这里看；助手为你做这类事时会自己去读。</p>
+      </div>
       <div v-else-if="tab === 'skills' && skillName" class="page">
         <nav v-if="currentSkill?.group" class="crumbs small" aria-label="所在分组">
           <button class="link" @click="go({ tab: 'skills', group: currentSkill.group })"><Icon name="left" :size="13" />{{ groupTitleOf(currentSkill.group) }}</button>
@@ -879,6 +964,11 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
             <button class="btn sm primary" :disabled="saving || !dirty" @click="saveSkill">保存</button>
           </template>
           <button v-if="currentSkill && currentSkill.canDelete !== false" class="btn ghost sm icon danger" title="删除" @click="removeSkill"><Icon name="trash" :size="14" /></button>
+          <MoreMenu v-if="owner && currentSkill">
+            <template #default="{ pick }">
+              <button role="menuitem" type="button" @click="pick(takeBack)">收回成个人的<span class="muted small">只进为你跑的运行，成员用不到</span></button>
+            </template>
+          </MoreMenu>
         </header>
         <p v-if="currentSkill?.mark" class="skill-mark muted small">
           <span :title="fmtTime(currentSkill.mark.at)">{{ markText(currentSkill.mark, relTime(currentSkill.mark.at)) }}</span>
@@ -963,6 +1053,9 @@ const empty = computed(() => !creating.value && !specName.value && !roleName.val
   font-weight: 600;
 }
 .find {
+  padding: 8px 12px 0;
+}
+.seg {
   padding: 8px 12px 0;
 }
 .find .input {
