@@ -43,7 +43,7 @@ type NavEntry = { to: string; label: string; icon: string; exact?: boolean; memb
 const reviewEntry: NavEntry = { to: "/agents?tab=review", label: "评审设置", icon: "layers", cap: "settings.assistant.view" };
 const reviewTab = computed(() => route.path === "/agents" && route.query.tab === "review");
 /** The skill page for whoever reads the team's skills or has skills of their own (技能 → 我的), without managing agents. */
-const skillsEntry: NavEntry = { to: "/agents?tab=skills", label: "技能", icon: "layers", caps: ["agents.view", "skills.own"] };
+const skillsEntry: NavEntry = { to: "/agents?tab=skills", label: "技能", icon: "box", caps: ["agents.view", "skills.own"] };
 const skillsTab = computed(() => route.path === "/agents" && route.query.tab !== "review");
 const nav = ref<NavEntry[]>([
   // The work lines (views/Work.vue): the start page. Others with 看工作线 read the owner's lines there.
