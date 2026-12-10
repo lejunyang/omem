@@ -219,7 +219,7 @@ export function executorCwd(scope: CommandSandbox, cwd: string): { cwd: string; 
 
 type Mounts = ReturnType<typeof executorMounts>;
 
-function launchExecutor(ctx: ToolContext, scope: CommandSandbox, mounts: Mounts, call: Call, user: string, git: boolean, signal: AbortSignal, check?: () => void) {
+export function launchExecutor(ctx: ToolContext, scope: CommandSandbox, mounts: Mounts, call: Call, user: string, git: boolean, signal: AbortSignal, check?: () => void) {
   const { app, runId } = ctx;
   const support = sandboxSupport();
   if (!support.ok || !support.bwrap) throw new Error("命令执行器需要 Linux 沙箱");

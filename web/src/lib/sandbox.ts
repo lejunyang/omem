@@ -35,6 +35,10 @@ export type SandboxStatus = {
   overlay?: { ok: boolean; reason?: string };
   /** Each identity's HOME layer (`owner` or a member's id) and its size; cleared with `DELETE /api/security/sandbox/layers/:identity`. */
   layers?: { identity: string; bytes: number }[];
+  /** How many mount grants are active (the list: `GET /api/security/sandbox/grants`). */
+  grants?: number;
+  /** The conformance matrix's last result (src/agents/sandbox-conformance.ts); null: it has not run yet. */
+  conformance?: ConformanceReport | null;
 };
 export type SandboxSettings = { mode: SandboxMode; writable: string[]; hidden: string[]; fullAccess: FullAccessMode; includeKinds?: string[]; excludeKinds?: string[] };
 
@@ -151,3 +155,102 @@ export function layerRows(layers: SandboxStatus["layers"], names: Record<string,
     identity: l.identity, name: l.identity === "owner" ? "你" : names[l.identity] ?? l.identity, size: fmtBytes(l.bytes),
   }));
 }
+
+// ---------------------------------------------------------------- mount grants
+
+/**
+ * A folder the owner once let a sandbox mount, answering a "blocked path" card (src/agents/sandbox-grants.ts):
+ * for one person's runs, one space's, or all; read-only or read-write; revoked ones stay listed for a while.
+ */
+export type SandboxGrant = {
+  id: string;
+  scopeKind: "user" | "space" | "all";
+  scopeId: string | null;
+  path: string;
+  access: "ro" | "rw";
+  by: string;
+  askId: string | null;
+  runId: string | null;
+  reason: string;
+  createdAt: string;
+  revokedAt: string | null;
+  hits: number;
+  lastHitAt: string | null;
+};
+
+/** Whose runs get the folder, in the owner's words: 你的运行, 小林的运行, 空间「示例商城」的运行, 所有运行. */
+export function grantScope(g: Pick<SandboxGrant, "scopeKind" | "scopeId">, users: Record<string, string>, spaces: Record<string, string>): string {
+  if (g.scopeKind === "all") return "所有运行";
+  if (g.scopeKind === "space") return `空间「${spaces[g.scopeId ?? ""] ?? g.scopeId ?? "?"}」的运行`;
+  return g.scopeId === "owner" ? "你的运行" : `${users[g.scopeId ?? ""] ?? g.scopeId ?? "?"}的运行`;
+}
+export const accessLabel = (a: SandboxGrant["access"]) => (a === "rw" ? "读写" : "只读");
+
+/** Active grants (newest first, as the server sends them) and revoked ones (most recently revoked first). */
+export function splitGrants(list: readonly SandboxGrant[]): { active: SandboxGrant[]; revoked: SandboxGrant[] } {
+  const active = list.filter((g) => !g.revokedAt);
+  const revoked = list.filter((g) => !!g.revokedAt).sort((a, b) => (b.revokedAt ?? "").localeCompare(a.revokedAt ?? ""));
+  return { active, revoked };
+}
+
+// ---------------------------------------------------------------- conformance matrix
+
+export type ConformanceCheckResult = { id: string; status: "ok" | "fail" | "skipped"; reason?: string; name?: string; kind?: "function" | "isolation" };
+export type ConformancePlan = { id: string; name: string; status: "done" | "unavailable" | "error"; reason?: string; checks: ConformanceCheckResult[] };
+export type ConformanceReport = {
+  fingerprint: string;
+  at: string;
+  durationMs: number;
+  /** false: this machine has no sandbox, nothing ran (`reason` says why). */
+  available: boolean;
+  reason?: string;
+  plans: ConformancePlan[];
+  /** true: omem's version, a backend's or the sandbox settings changed since; null: not known yet. */
+  stale?: boolean | null;
+};
+
+export type ConformanceCounts = { ok: number; fail: number; skipped: number; error: number; unavailable: number };
+export function conformanceCounts(r: Pick<ConformanceReport, "plans">): ConformanceCounts {
+  const out = { ok: 0, fail: 0, skipped: 0, error: 0, unavailable: 0 };
+  for (const p of r.plans) {
+    if (p.status !== "done") out[p.status]++;
+    for (const c of p.checks) out[c.status]++;
+  }
+  return out;
+}
+
+/** The summary in parts (通过 52, 失败 1, 跳过 6, then plans that did not finish or are not on this machine); `bad` ones are shown in red. */
+export function conformanceParts(r: Pick<ConformanceReport, "plans">): { text: string; bad: boolean }[] {
+  const n = conformanceCounts(r);
+  return [
+    { text: `通过 ${n.ok}`, bad: false }, { text: `失败 ${n.fail}`, bad: n.fail > 0 }, { text: `跳过 ${n.skipped}`, bad: false },
+    ...(n.error ? [{ text: `没跑完的计划 ${n.error}`, bad: true }] : []), ...(n.unavailable ? [{ text: `这台没有的计划 ${n.unavailable}`, bad: false }] : []),
+  ];
+}
+export const conformanceLine = (r: Pick<ConformanceReport, "plans">) => conformanceParts(r).map((p) => p.text).join(" · ");
+
+/** A duration in the units people read: 850 毫秒, 48 秒, 1 分 52 秒. */
+export function fmtDuration(ms: number): string {
+  if (ms < 1000) return `${Math.max(0, Math.round(ms))} 毫秒`;
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分${s % 60 ? ` ${s % 60} 秒` : ""}`;
+}
+
+const CHECK_ORDER = { fail: 0, ok: 1, skipped: 2 } as const;
+/**
+ * The plans to show, those with a failure or that did not finish first (and open), then the rest in the
+ * server's order (closed). Inside a plan the failures come first, then passes, then skipped checks.
+ */
+export function conformancePlans(r: Pick<ConformanceReport, "plans">): (ConformancePlan & { trouble: boolean; failed: number })[] {
+  return r.plans
+    .map((p, i) => {
+      const failed = p.checks.filter((c) => c.status === "fail").length;
+      const checks = p.checks.map((c, j) => ({ c, j })).sort((a, b) => CHECK_ORDER[a.c.status] - CHECK_ORDER[b.c.status] || a.j - b.j).map(({ c }) => c);
+      return { p: { ...p, checks, failed, trouble: failed > 0 || p.status === "error" }, i };
+    })
+    .sort((a, b) => Number(b.p.trouble) - Number(a.p.trouble) || a.i - b.i)
+    .map(({ p }) => p);
+}
+
+export const CHECK_STATUS: Record<ConformanceCheckResult["status"], string> = { ok: "通过", fail: "没通过", skipped: "跳过" };
+export const PLAN_STATUS: Record<ConformancePlan["status"], string> = { done: "", unavailable: "这台没有", error: "没跑完" };
