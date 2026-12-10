@@ -21,7 +21,8 @@ export type CloudProbe = {
   failures?: number; failureReason?: string | null; lastFailureRun?: string | null;
 };
 /** One cloud backend for one person: the level in effect, the latest probe and the confirmed one. */
-export type CloudProfileStatus = { backend: string; name?: string; userId?: string; probe: CloudProbe | null; active?: CloudProbe | null; level?: CloudLevel; reason?: string };
+/** `shared`: a member's view of the owner's probe and confirmation, which apply to them too (read only). */
+export type CloudProfileStatus = { backend: string; name?: string; userId?: string; probe: CloudProbe | null; active?: CloudProbe | null; level?: CloudLevel; reason?: string; shared?: boolean };
 export type CloudStatus = CloudToolsConfig & {
   url: string | null; addressError: string | null; activeCredentials: number;
   /** `title`: the run's own title (null when the run is gone; absent from an older server). */
@@ -95,11 +96,8 @@ export function probeFacts(p: CloudProbe, now = Date.now()): ProbeFact[] {
   if (p.level !== undefined) out.push({ label: "级别", text: `L${p.level}`, hint: LEVEL_TEXT[p.level] });
   const id = p.identity;
   if (id) {
+    // Its expiry is not shown: the probe only saw a sample of the session's short-lived token, and each turn brings its own.
     out.push({ label: "身份", text: `${id.source} · ${id.authenticator}`, tone: id.reason ? "warn" : undefined, hint: id.reason ?? undefined });
-    if (id.expiresAt) {
-      const left = Date.parse(id.expiresAt) - now;
-      out.push({ label: "有效期", text: left <= 0 ? `已过期（${day(id.expiresAt)}）` : `到 ${day(id.expiresAt)}`, tone: left <= 0 ? "warn" : undefined, hint: id.expiresAt });
-    } else out.push({ label: "有效期", text: "没有到期时间", tone: "muted" });
   } else if (p.identitySources?.length) out.push({ label: "身份", text: "没有收到身份请求", tone: "warn" });
   const env = p.environment;
   if (env) {

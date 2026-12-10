@@ -34,7 +34,7 @@ it("lists who has authorized Doubao and asks the rest once a week, through the b
   const sent = all<{ user_id: string; link: string; body: string }>(app.db, "select user_id, link, body from notifications where title = '豆包云端 AI：请授权一次' order by user_id");
   expect(sent.map(s => s.user_id)).toEqual(["user-b", "user-c"]);
   expect(sent[0].link).toContain("features=doubao");
-  expect(sent[0].body).toContain("云端 AI 的级别");
+  expect(sent[0].body).toContain("你不用自己探测");
   expect(all(app.db, "select actor from audit_events where action = 'doubao.ask-members'")).toEqual([{ actor: "owner" }]);
   // Pressing the button again the same week asks nobody; a week later the one still missing is asked again.
   expect(askDoubaoMembers(app, "owner", undefined, at + 3600_000)).toMatchObject({ asked: [], skipped: expect.arrayContaining([{ userId: "user-b", name: "用户 B", reason: "一周内问过" }]) });

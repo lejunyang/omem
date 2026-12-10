@@ -64,7 +64,7 @@ it("uses host receipts for all L2 checks and requires this person's confirmation
   expect(result).toMatchObject({ level: 2, identity: { userId: "owner", authenticator: "sandboxkit-login" }, environment });
   expect(result.confirmation).toContain("能以你的身份操作飞书（建文档、发消息）");
   expect(cloudLevel(app, profile)).toBe(0);
-  expect(() => confirmProbe(app, profile.id, result.id, "owner", "other")).toThrow("自己的身份");
+  expect(() => confirmProbe(app, profile.id, result.id, "owner", "other")).toThrow("由本人统一确认");
   confirmProbe(app, profile.id, result.id);
   expect(cloudAccess(app, profile)).toMatchObject({ level: 2, mode: "header" });
   expect(cloudLevel(app, profile, "other")).toBe(0);
@@ -107,28 +107,49 @@ it.each(["other", "missing environment"])("does not promote an incomplete or wro
   expect(result.reason).toContain(issue === "other" ? "不一致" : "环境探测未完成");
 });
 
-it("lets a member probe and confirm their own token without sharing the owner's result", async () => {
+it("gives a member the owner's confirmed level once they authorized Doubao, without probing themselves", async () => {
   const app = await cloudP2App();
   app.config.lark.appId = "demo";
+  // Not authorized yet: no level, whatever the owner confirmed.
+  const result = await probeCloud(app, profile.id, async (_a, _p, req) => receiveP2(app, req.prompt));
+  confirmProbe(app, profile.id, result.id);
+  expect(cloudAccess(app, profile, undefined, "other").reason).toBe("还没授权豆包云端 AI");
   storeConnection(app, { userId: "other", provider: "lark", accountId: "other", accountName: "示例成员", scopes: DOUBAO_SCOPES, accessToken: "other-token", expiresIn: 7200 });
-  setDoubaoFetchForTests(async (_url, init) => {
-    expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer other-token");
-    return new Response(JSON.stringify({ code: 0, data: { email: "other@example.com" } }));
-  });
-  const result = await probeCloud(app, profile.id, async (_a, _p, req) => receiveP2(app, req.prompt, "other"), "other");
-  expect(result.level).toBe(2);
-  confirmProbe(app, profile.id, result.id, "other");
   expect(cloudLevel(app, profile, "other")).toBe(2);
-  expect(cloudLevel(app, profile, "owner")).toBe(0);
+  expect(cloudLevel(app, profile, "owner")).toBe(2);
+  // A member cannot probe or confirm; their failing turns lower nothing for anyone.
+  await expect(probeCloud(app, profile.id, async () => ({ text: "", agent: "test", stopReason: "end_turn" }), "other")).rejects.toThrow("由本人统一探测");
+  expect(() => confirmProbe(app, profile.id, result.id, "other")).toThrow("由本人统一确认");
+  for (const id of ["m-a", "m-b", "m-c"]) cloudFailure(app, profile, "other", id, "成员的身份绑定失败");
+  expect(cloudLevel(app, profile, "other")).toBe(2);
   const server = await startServer(app, { port: 0, quiet: true, host: "127.0.0.1", secure: false });
   try {
     const headers = { authorization: `Bearer sample:other:${Date.now() + 3600_000}` };
     const status = await server.inject({ url: "/api/me/cloud-tools", headers });
-    expect(status.json().profiles.find((p: { backend: string }) => p.backend === profile.id)).toMatchObject({ userId: "other", level: 2 });
-    const confirm = await server.inject({ method: "POST", url: "/api/me/cloud-tools/probe/confirm", headers, payload: { backend: profile.id, id: result.id } });
-    expect(confirm.statusCode).toBe(200);
-    expect(confirm.json().confirmation).toContain("这一点 omem 拦不住");
+    expect(status.json().profiles.find((p: { backend: string }) => p.backend === profile.id)).toMatchObject({ userId: "other", level: 2, shared: true, active: { id: result.id } });
+    const probe = await server.inject({ method: "POST", url: "/api/me/cloud-tools/probe", headers, payload: { backend: profile.id } });
+    expect(probe.statusCode).toBe(403);
   } finally { await server.close(); }
+});
+
+it("tells the owner once which item changed when a confirmation stops applying", async () => {
+  const app = await cloudP2App();
+  const result = await probeCloud(app, profile.id, async (_a, _p, req) => receiveP2(app, req.prompt));
+  confirmProbe(app, profile.id, result.id);
+  expect(cloudLevel(app, profile)).toBe(2);
+  await setPluginEnabled(app, "sandboxkit", false);
+  const reason = cloudAccess(app, profile).reason!;
+  expect(reason).toContain("插件提供的身份来源变了：去掉 sandboxkit");
+  expect(reason).toContain("启用的插件变了：去掉 sandboxkit");
+  cloudAccess(app, profile); cloudLevel(app, profile, "owner");
+  const notes = all<{ title: string; body: string }>(app.db, "select title, body from notifications where title like '%确认失效%'");
+  expect(notes).toHaveLength(1);
+  expect(notes[0].body).toContain("去掉 sandboxkit");
+  await setPluginEnabled(app, "sandboxkit", true);
+  expect(cloudLevel(app, profile)).toBe(2);
+  // An old record with only the hash: it says it cannot tell which item.
+  run(app.db, "update kv set value=? where key=?", JSON.stringify({ ...lastProbe(app, profile.id, "owner", true), fingerprint: "old", fingerprintParts: undefined }), 'cloud-tools:active:["cloud-p2","owner"]');
+  expect(cloudAccess(app, profile).reason).toContain("旧版本");
 });
 
 it("counts failing turns once and downgrades after three, with one notification", async () => {
@@ -232,6 +253,14 @@ it("renews an expired probe credential from a successful live identity, and a st
   cloudFailure(app, profile, "owner", "expired-turn", "凭据已过期且没有新身份");
   expect(cloudLevel(app, profile)).toBe(2);
   expect(lastProbe(app, profile.id, "owner", true)).toMatchObject({ level: 2, failures: 1 });
+});
+
+it("confirms a probe whose identity sample has since expired", async () => {
+  const app = await cloudP2App();
+  const result = await probeCloud(app, profile.id, async (_a, _p, req) => receiveP2(app, req.prompt));
+  run(app.db, "update kv set value=? where key=?", JSON.stringify({ ...result, identity: { ...result.identity, expiresAt: new Date(Date.now() - 1000).toISOString() } }), 'cloud-tools:probe:["cloud-p2","owner"]');
+  confirmProbe(app, profile.id, result.id);
+  expect(cloudLevel(app, profile)).toBe(2);
 });
 
 it("derives role tools, default classes and read-only command candidates from this person's L2", async () => {
