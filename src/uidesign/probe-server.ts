@@ -75,6 +75,20 @@ export async function resolveServerUrl(app: App, raw: string, userId: string | n
     return { url: `http://${dialHost(route.hosts[0])}:${route.port}${path}${u.search}`, spaceId: space, previewId: id };
   }
   if (bare) throw new ProbeError("url", 400, "只给路径时要是预览的路径 /pv/<预览>/…");
+  // A preview's own port (`preview.ports`): `/` is its main port, `/~<port>/…` another of its ports.
+  const { directRange, previewByDirectPort } = await import("../agents/previews.ts");
+  const range = directRange(app);
+  if (range && u.protocol === "http:" && portOf(u) >= range.from && portOf(u) <= range.to) {
+    const id = previewByDirectPort(app, portOf(u));
+    if (!id) throw new ProbeError("url", 404, `${u.host} 没有对应的预览`);
+    const space = previewSpace(app, id)!;
+    if (userId && !canViewPreview(app, userId, id)) throw new ProbeError("url", 403, `看不了预览 ${id} 所在的空间`);
+    const sub = /^\/~(\d{2,5})(?=\/|$)/.exec(u.pathname);
+    const route = previewRoute(app, id, sub ? Number(sub[1]) : undefined);
+    if (route.state !== "running") throw new ProbeError("open", 409, route.state === "starting" ? `预览 ${id} 还在启动，等它起来再采` : `预览 ${id} 没在跑：先打开这个预览（它的链接能把停了的预览再拉起来）`);
+    const path = sub ? u.pathname.slice(sub[0].length) || "/" : u.pathname;
+    return { url: `http://${dialHost(route.hosts[0])}:${route.port}${path}${u.search}`, spaceId: space, previewId: id };
+  }
   if (!LOOPBACK(u.hostname)) throw new ProbeError("url", 400, `无界面快照只打开 omem 的预览地址（/pv/<预览>/…）和这台机器上的开发服务（localhost），${u.host} 不行；本人浏览器里开着的页面用 via=browser`);
   const port = portOf(u);
   if (port === app.config.port || port === previewPort) throw new ProbeError("url", 400, `${u.host} 是 omem 自己的端口，不是开发服务；预览用 /pv/<预览>/… 的地址`);

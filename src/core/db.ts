@@ -3557,6 +3557,10 @@ export const migrations: readonly string[] = [
    create unique index uidesign_figma_plugins_token on uidesign_figma_plugins(token_hash);
    create unique index uidesign_figma_plugins_code on uidesign_figma_plugins(code_hash);
    create index uidesign_figma_plugins_user on uidesign_figma_plugins(user_id, created_at);`,
+  // A preview's own port when it opens from `/` (`preview.ports`, server/preview-direct.ts): kept with the
+  // record so a restart under the same id keeps its address; the port is free again when the record goes.
+  `alter table preview_records add column direct_port integer;
+   create index preview_records_direct on preview_records(direct_port);`,
 ];
 
 /**

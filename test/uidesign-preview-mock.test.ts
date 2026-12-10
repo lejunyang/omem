@@ -207,7 +207,7 @@ it("场景记忆会过期，并能用自定义参数；缓存会重新核对未�
   try {
     const body = vi.fn(async () => Buffer.alloc(0));
     const request = (path: string, headers = {}, preview = "pv-shop", viewer: PreviewHookRequest["viewer"] = { userId: "viewer" }) =>
-      answerByHook({ preview, viewer, space: repo.id, port: 5173, method: "GET", path, url: `/pv/${preview}${path}`, headers, body });
+      answerByHook({ preview, viewer, space: repo.id, port: 5173, method: "GET", path, url: `/pv/${preview}${path}`, base: `/pv/${preview}/`, headers, body });
     expect(await request("/api/refunds?scenario=pending")).toBeNull();
     expect(await request("/?scenario=pending", navigation)).toBeNull();
     expect((await request("/api/refunds"))?.body).toBe(JSON.stringify([{ state: "待审核" }]));

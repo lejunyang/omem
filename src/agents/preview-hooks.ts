@@ -22,10 +22,16 @@ export type PreviewHookRequest = {
   /** The port of the dev server the request would go to. */
   port: number;
   method: string;
-  /** As the browser asked, base path included (`/pv/<id>/api/orders?x=1`). */
+  /** As the browser asked, base path included (`/pv/<id>/api/orders?x=1`; on its own port `/api/orders?x=1`). */
   url: string;
   /** The path under the preview's base, query included (`/api/orders?x=1`). */
   path: string;
+  /**
+   * The preview's root as the browser sees it: `/pv/<id>/` on the preview port, `/` on the preview's own
+   * port (`direct`, its number; `preview.ports`, server/preview-direct.ts).
+   */
+  base: string;
+  direct?: number;
   /** What the browser sent, minus omem's own cookies and the authorization header. */
   headers: IncomingHttpHeaders;
   viewer: PreviewViewer;

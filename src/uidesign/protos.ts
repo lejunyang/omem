@@ -28,6 +28,7 @@ import { can } from "../auth/permissions.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "../agents/asks.ts";
 import { createRun, getRun, setRunOutput, type RunContext } from "../agents/runs.ts";
 import type { PreviewRoute } from "../agents/previews.ts";
+import type { PreviewShare } from "../agents/preview-access.ts";
 import type { WorktreeRef } from "../agents/worktree-index.ts";
 import { leasedTo, leaseWorkspace, releaseWorkspace, workDirOf } from "../agents/workspaces.ts";
 import type { ViewComponent } from "../agents/ui-blocks.ts";
@@ -119,7 +120,10 @@ export type ProtoScene = {
   name: string;
   title?: string;
   path: string;
-  /** For people (the preview port, after logging in to omem); null when previews do not open by link here. */
+  /**
+   * For people (the preview port, or the preview's own port with `preview.ports`, after logging in to
+   * omem); null when this preview does not open by link here.
+   */
   url: string | null;
   /** true / false: opened or not (with `note`); null: not checked (the preview was not up). */
   opened: boolean | null;
@@ -671,9 +675,10 @@ export async function snapshotProto(app: App, runId: string, a: SnapshotArgs): P
 }
 
 async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: SnapshotArgs["scenes"], seq: number, runId: string): Promise<ProtoScene[]> {
-  const { previewRoute, previewBasePath } = await import("../agents/previews.ts");
-  const { previewOrigin } = await import("../agents/preview-access.ts");
-  const origin = p.previewId ? previewOrigin(app) : null;
+  const { previewRoute } = await import("../agents/previews.ts");
+  const { previewShare } = await import("../agents/preview-access.ts");
+  // Where people open it: by path on the preview port, or on its own port (agents/preview-access.ts).
+  const share = p.previewId ? previewShare(app, p.previewId) : null;
   let route: PreviewRoute = p.previewId ? previewRoute(app, p.previewId) : { state: "unknown" };
   // The dev server may still be coming up (or installing dependencies): wait a while.
   const until = Date.now() + sceneWaitMs;
@@ -694,7 +699,7 @@ async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: SnapshotA
   const out: ProtoScene[] = [];
   for (const s of list) {
     const scene: ProtoScene = { name: s.name, ...(s.title ? { title: s.title } : {}), path: s.path, url: null, opened: null };
-    if (origin && p.previewId) scene.url = `${origin}${sceneAddress(previewBasePath(p.previewId), s.path, s.name, cfg.sceneParam)}`;
+    scene.url = sceneLink(share, s.path, s.name, cfg.sceneParam);
     if (route.state !== "running") {
       scene.note = route.state === "starting" ? "预览还没起来，没有检查" : "预览没在跑，没有检查";
       out.push(scene);
@@ -774,6 +779,22 @@ function versionText(p: UiProto, v: ProtoVersion): string {
 }
 
 /** The message in the prototype's conversation (web and Feishu): title, version, scenes and links, checks. */
+/**
+ * Where people open a scene of the prototype's preview: by path on the preview port, or on the preview's
+ * own port (`preview.ports`) from `/`; null when it does not open by link (agents/preview-access.ts).
+ */
+export function sceneLink(share: PreviewShare | null, path: string, scene: string, sceneParam: string | undefined): string | null {
+  return share?.url && share.origin && share.base ? `${share.origin}${sceneAddress(share.base, path, scene, sceneParam)}` : null;
+}
+
+/** The line under a version's scenes: who can open the links, or why there are none. */
+export function sceneLinkHint(app: App, linked: boolean): string {
+  if (linked) return "场景链接要登录 omem、能看这个仓库空间才打得开；没有账号的人请发起人用 uidesign_proto_status 要一个钥匙链接。";
+  if (app.config.preview?.ports) return "这个预览没有分到直通端口（看预览的状态），场景链接只能本人经 omem peer open 打开。";
+  if (app.config.preview?.port) return "预览命令没有用 OMEM_PREVIEW_BASE 设基础路径，场景链接只能本人经 omem peer open 打开；开发服务认不了基础路径时，在设置里开直通端口（preview.ports）。";
+  return "这台 omem 没有开预览端口（preview.port），场景链接只能本人经 omem peer open 打开。";
+}
+
 function versionMessage(app: App, p: UiProto, v: ProtoVersion): string {
   const scene = (s: ProtoScene) => {
     const label = s.title ? `${s.title}（${s.name}）` : s.name;
@@ -786,7 +807,7 @@ function versionMessage(app: App, p: UiProto, v: ProtoVersion): string {
     v.note,
     `场景：\n${v.scenes.map(scene).join("\n")}`,
     `检查：${checksLine(v.checks)}`,
-    v.scenes.some((s) => s.url) ? "场景链接要登录 omem、能看这个仓库空间才打得开；没有账号的人请发起人用 uidesign_proto_status 要一个钥匙链接。" : "这台 omem 没有开预览端口（preview.port），场景链接只能本人经 omem peer open 打开。",
+    sceneLinkHint(app, v.scenes.some((s) => s.url)),
     ...shots,
     `确认这一版：在卡片上点“确认这一版”（发起人${p.designer && p.designer !== p.createdBy ? "或简报里的设计同学" : ""}）。`,
   ].filter(Boolean).join("\n\n");
@@ -957,12 +978,13 @@ export async function protoStatusText(app: App, userId: string, id: string, opts
   const p = readProto(app, userId, id);
   const who = (u: string) => (u === OWNER ? "本人" : userName(app, u));
   const label: Record<ProtoStatus, string> = { drafting: "还在做第一版", review: "等确认", confirmed: `第 ${p.confirmedVersion} 版已确认`, dropped: "已放弃" };
-  const { previewOrigin } = await import("../agents/preview-access.ts");
-  const origin = previewOrigin(app);
+  const { previewShare } = await import("../agents/preview-access.ts");
+  const share = p.previewId ? previewShare(app, p.previewId) : null;
+  const origin = share?.url ?? null;
   const lines = [
     `原型「${p.title}」（${p.id}）：${label[p.status]}，当前第 ${p.version} 版。仓库 ${p.repoSpaceId}，分支 ${p.branch}；发起人 ${who(p.createdBy)}${p.designer ? `，设计同学 ${who(p.designer)}` : ""}${p.itemId ? `，事项 ${p.itemId}` : ""}。`,
     p.runId ? `处理者最近的运行：${p.runId}` : "",
-    p.previewId ? (origin ? `预览：${origin}/pv/${p.previewId}/（登录 omem 后打开）` : `预览 ${p.previewId}：这台 omem 没有开预览端口，只能本人经 omem peer open 打开`) : "预览：还没有",
+    p.previewId ? (origin ? `预览：${origin}（登录 omem 后打开）` : `预览 ${p.previewId}：${share?.reason ?? "这台 omem 没有开预览端口"}，只能本人经 omem peer open 打开`) : "预览：还没有",
   ];
   const { stagesText } = await import("./promote.ts");
   const stages = stagesText(app, p);
@@ -973,7 +995,7 @@ export async function protoStatusText(app: App, userId: string, id: string, opts
     else {
       const { createPreviewKey } = await import("../agents/preview-access.ts");
       const k = createPreviewKey(app, p.previewId, userId, { label: `原型 ${p.id}` });
-      lines.push(`钥匙链接（没有账号的人也能开，${k.expiresAt} 过期，生成者或本人可作废）：${origin}/pv/${p.previewId}/?k=${k.key}`);
+      lines.push(`钥匙链接（没有账号的人也能开，${k.expiresAt} 过期，生成者或本人可作废）：${origin}?k=${k.key}`);
     }
   }
   for (const v of p.versions.slice(-10)) {

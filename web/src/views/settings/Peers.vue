@@ -11,8 +11,21 @@ import PeerSettings from "../../components/PeerSettings.vue";
 import SetCard from "../../components/SetCard.vue";
 import SetRow from "../../components/SetRow.vue";
 
-/** 设置 → 渠道与协作 → 设备: this omem's web address, paired devices, sharing with other omem servers, desktop and browser control. */
+/**
+ * 设置 → 渠道与协作 → 设备: this omem's web address, who else may open previews (docs/v2/preview.md
+ * “给别人看”), paired devices, sharing with other omem servers, desktop and browser control.
+ */
 const { config, saveConfig } = useSettings();
+
+/** `preview.port` / `preview.ports` / `preview.host`: an empty value takes it out (that way is off). */
+async function savePreview(field: "port" | "ports" | "host", raw: string) {
+  const v = raw.trim();
+  if (field === "port" && v && !/^\d{1,5}$/.test(v)) return toast("预览端口要是一个端口号，如 4320", "error");
+  if (field === "ports" && v && !/^\d{1,5}(\s*-\s*\d{1,5})?$/.test(v)) return toast("直通端口填一段端口，如 4400-4419", "error");
+  const value = !v ? null : field === "port" ? Number(v) : v;
+  const said = { port: v ? `预览端口 ${v}` : "已关掉预览端口", ports: v ? `直通端口 ${v}` : "已关掉直通端口", host: v ? `预览链接用主机名 ${v}` : "预览链接用打开 omem 时的主机名" }[field];
+  await saveConfig({ preview: { ...(config.value.preview ?? {}), [field]: value } }, said);
+}
 
 // Desktop and browser control (ai-auto-desktop's aad): optional, installed through osdk.
 type Desktop = { installed: boolean; version: string | null; via: "path" | "osdk" | null; spec: string };
@@ -40,6 +53,18 @@ async function installDesktop() {
         <input class="input mono" aria-label="网页地址" :value="config.webUrl ?? ''" placeholder="如 http://192.0.2.10:4317，或反向代理的地址" @change="saveConfig({ webUrl: ($event.target as HTMLInputElement).value.trim() }, '已保存网页地址')" />
       </SetRow>
     </SetCard>
+    <SetCard v-if="config" id="set-preview-share" title="把预览给别人看" :keys="['preview.port', 'preview.ports', 'preview.host']">
+      <template #help>交办和原型的预览默认只有你能看。开了下面的端口，成员登录后、没有账号的人用钥匙链接，就能在自己的浏览器里打开预览。两种端口可以只开一种，也可以都开；改了要重启服务。</template>
+      <SetRow label="预览端口" hint="开发服务认基础路径（预览命令里用了 OMEM_PREVIEW_BASE）的项目，经这个端口的 /pv/ 地址打开">
+        <input class="input mono port" aria-label="预览端口" inputmode="numeric" :value="config.preview?.port ?? ''" placeholder="如 4320" @change="savePreview('port', ($event.target as HTMLInputElement).value)" />
+      </SetRow>
+      <SetRow label="直通端口" hint="给不认基础路径的项目用（资源地址写死 localhost、微前端）：每个预览分一个端口。要在防火墙放开这段端口；不填就关着">
+        <input class="input mono range" aria-label="直通端口范围" :value="config.preview?.ports ?? ''" placeholder="如 4400-4419" @change="savePreview('ports', ($event.target as HTMLInputElement).value)" />
+      </SetRow>
+      <SetRow label="链接里的主机名" hint="不填用打开 omem 网页时的主机名">
+        <input class="input mono host" aria-label="预览链接里的主机名" :value="config.preview?.host ?? ''" placeholder="如 omem.example.com" @change="savePreview('host', ($event.target as HTMLInputElement).value)" />
+      </SetRow>
+    </SetCard>
     <NodeModeSettings />
     <PeerSettings />
     <AcceptWorkSettings />
@@ -64,5 +89,15 @@ async function installDesktop() {
 <style scoped>
 .spec {
   max-width: 220px;
+}
+.port {
+  width: 96px;
+}
+.range {
+  width: 140px;
+}
+.host {
+  width: 200px;
+  max-width: 100%;
 }
 </style>

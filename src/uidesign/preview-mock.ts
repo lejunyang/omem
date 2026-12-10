@@ -67,7 +67,10 @@ function navigation(req: PreviewHookRequest, path: string, method: string) {
 
 function samePreviewReferer(req: PreviewHookRequest, publicOrigin: URL | null, port: number | undefined): URL | null {
   const ref = req.headers.referer && URL.parse(req.headers.referer);
-  if (!ref || !["https:", "http:"].includes(ref.protocol) || !ref.pathname.startsWith(`/pv/${req.preview}/`)) return null;
+  if (!ref || !["https:", "http:"].includes(ref.protocol)) return null;
+  // On the preview's own port (`preview.ports`): a page of that port, which is this preview's alone.
+  if (req.direct) return ref.protocol === "http:" && Number(ref.port) === req.direct ? ref : null;
+  if (!ref.pathname.startsWith(`/pv/${req.preview}/`)) return null;
   if (req.headers["sec-fetch-site"] === "same-origin" || ref.origin === publicOrigin?.origin) return ref;
   // The hook sees the rewritten Host. Without Fetch Metadata, use the configured origin or
   // fall back to the listener port when there is no public address configured.

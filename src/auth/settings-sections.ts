@@ -181,6 +181,8 @@ export const ownerControls: Record<string, string[]> = {
   "preview.port": [],
   "preview.host": [],
   "preview.url": [],
+  // Each preview's own port (server/preview-direct.ts): which ports of this machine open agent-written pages.
+  "preview.ports": [],
   "notify.outlets": [],
   "notify.outletAskGrants": [],
   "notify.itemPush": [],
@@ -273,6 +275,10 @@ export function settingsPatch(config: Config, body: unknown): Values {
       if (key === "longTasks" && object(val.auto)) merged.auto = { ...config.longTasks.auto, ...val.auto };
       if (key === "embeddings") {
         for (const field of ["keyRef", "url", "dimensions"]) if (merged[field] === null) delete merged[field];
+      }
+      // A preview way turned off from the settings card: null or an empty value takes it out.
+      if (key === "preview") {
+        for (const field of ["port", "host", "url", "ports"]) if (merged[field] === null || merged[field] === "") delete merged[field];
       }
       if (key === "ai" && Array.isArray(val.providers)) {
         // Older settings clients omit limits when they save the provider list. Null explicitly clears it.

@@ -7,12 +7,13 @@ import { cookies } from "../auth/sessions.ts";
 import type { App } from "../core/app.ts";
 import { splice } from "../core/peer-tunnel.ts";
 import { answerByHook, hasHtmlHooks, htmlSnippets, insertAt, type PreviewHookRequest, type PreviewViewer } from "../agents/preview-hooks.ts";
-import { previewCookie, previewCookieName, useKey, useTicket, viewerFromCookie, canViewPreview } from "../agents/preview-access.ts";
+import { previewCookie, previewCookieName, previewHost, useKey, useTicket, viewerFromCookie, canViewPreview } from "../agents/preview-access.ts";
 import { previewRoute, previewSpace, resumePreview, type PreviewRoute } from "../agents/previews.ts";
 import { notePreviewListener } from "./origin.ts";
+import { directReplacements, hostRewriter, isTextual, rewriteHosts } from "./preview-rewrite.ts";
 
 /**
- * The preview port (`preview.port`, docs/v2/preview.md “经 omem 地址打开”): `/pv/<id>/…` goes to the
+ * The preview port (`preview.port`, docs/v2/preview.md “给别人看”): `/pv/<id>/…` goes to the
  * dev server of preview `<id>`, HTTP and WebSocket (hot reload) alike. Nothing else is served here, no
  * `/api` at all: the page is code an agent wrote, and the browser sends it whatever cookies its host
  * has (ports do not separate cookies), so omem's own cookies and the authorization header are taken
@@ -21,6 +22,10 @@ import { notePreviewListener } from "./origin.ts";
  * Who may open it: a signed cookie for `/pv/<id>/` only, got from a one-time ticket (someone logged in
  * to omem who may see the preview's space) or a key link (`?k=`). A preview that stopped for being
  * idle starts again when such a person opens it; a waiting page shows meanwhile.
+ *
+ * The same handling serves a preview's own port (`preview.ports`, server/preview-direct.ts, `Mount`
+ * `direct`): there `/` is the dev server's `/`, its other ports are under `/~<port>/`, the cookie is the
+ * preview's by name (Path `/`), and text answers have the dev server's own addresses replaced.
  */
 
 const PV = /^\/pv\/([A-Za-z0-9_-]{1,64})(\/[^?#]*)?(\?.*)?$/;
@@ -56,7 +61,8 @@ export function upstreamHeaders(h: IncomingHttpHeaders, port: number, base: stri
   const kept = String(h.cookie ?? "").split(";").map((c) => c.trim()).filter((c) => c && !/^omem/i.test(c.slice(0, Math.max(0, c.indexOf("=")))));
   if (kept.length) out.cookie = kept.join("; ");
   out["x-forwarded-proto"] = opts.https ? "https" : "http";
-  out["x-forwarded-prefix"] = base.replace(/\/$/, "");
+  const prefix = base.replace(/\/$/, "");
+  if (prefix) out["x-forwarded-prefix"] = prefix;
   return out;
 }
 
@@ -93,14 +99,24 @@ export function rewriteLocation(loc: string, base: string, ports: number[]): str
   return path;
 }
 
-function responseHeaders(h: IncomingHttpHeaders, base: string, ports: number[]): OutgoingHttpHeaders {
+/**
+ * The same on a preview's own port: the preview's addresses become this port's (`rewriteHosts`), and a
+ * path from another of its ports (`prefix` `/~<port>/`) stays under that port's prefix.
+ */
+export function rewriteDirectLocation(loc: string, prefix: string, map: Map<number, string>): string {
+  const out = rewriteHosts(loc, map);
+  if (prefix !== "/" && out.startsWith("/") && !out.startsWith("//") && !out.startsWith(prefix)) return prefix + out.slice(1);
+  return out;
+}
+
+function responseHeaders(h: IncomingHttpHeaders, m: Mounted): OutgoingHttpHeaders {
   const out: OutgoingHttpHeaders = {};
   for (const [k, v] of Object.entries(h)) {
     if (v === undefined || HOP.has(k)) continue;
     if (k === "set-cookie") {
-      const kept = (v as string[]).map((c) => rewriteSetCookie(c, base)).filter((c): c is string => !!c);
+      const kept = (v as string[]).map((c) => rewriteSetCookie(c, m.cookieBase)).filter((c): c is string => !!c);
       if (kept.length) out[k] = kept;
-    } else if (k === "location") out[k] = rewriteLocation(String(v), base, ports);
+    } else if (k === "location") out[k] = m.map ? rewriteDirectLocation(String(v), m.prefix, m.map) : rewriteLocation(String(v), m.route.base, m.route.ports);
     else out[k] = v;
   }
   return out;
@@ -164,23 +180,68 @@ function bodyReader(req: IncomingMessage) {
   };
 }
 
-type Target = { id: string; rest: string; query: string; port?: number };
-function parse(url: string): Target | "slash" | null {
+/**
+ * Which listener a request came in on: the preview port (`/pv/<id>/…`, every preview that opens by
+ * path) or one preview's own port (`preview.ports`, server/preview-direct.ts), where `/` is the dev
+ * server's `/` and the preview's other ports sit under `/~<port>/`.
+ */
+export type Mount = { kind: "path" } | { kind: "direct"; id: string; port: number };
+
+/**
+ * `rest`: the path under the preview's root (`/…`); `root`: that root as the browser sees it (`/pv/<id>/`
+ * or `/`); `prefix`: the root of the port asked (`/~<port>/` under it for another port); `upstream`: the
+ * path and query the dev server gets.
+ */
+type Target = { id: string; rest: string; query: string; port?: number; root: string; prefix: string; upstream: string };
+function parse(url: string, mount: Mount): Target | "slash" | null {
+  if (mount.kind === "direct") {
+    const q = url.indexOf("?");
+    const path = (q < 0 ? url : url.slice(0, q)) || "/";
+    const query = q < 0 ? "" : url.slice(q);
+    if (!path.startsWith("/")) return null;
+    const sub = SUB_PORT.exec(path);
+    const port = sub ? Number(sub[1]) : undefined;
+    const upstream = sub ? `${path.slice(sub[0].length) || "/"}${query}` : `${path}${query}`;
+    return { id: mount.id, rest: path, query, port, root: "/", prefix: sub ? `/~${port}/` : "/", upstream };
+  }
   const m = PV.exec(url);
   if (!m) return null;
   if (!m[2]) return "slash";
   const sub = SUB_PORT.exec(m[2]);
-  return { id: m[1], rest: m[2], query: m[3] ?? "", port: sub ? Number(sub[1]) : undefined };
+  const root = `/pv/${m[1]}/`;
+  return { id: m[1], rest: m[2], query: m[3] ?? "", port: sub ? Number(sub[1]) : undefined, root, prefix: sub ? `${root}~${sub[1]}/` : root, upstream: url };
 }
 
-async function forward(app: App, req: IncomingMessage, res: ServerResponse, t: Target, route: Extract<PreviewRoute, { state: "running" }>, viewer: PreviewViewer) {
+type Running = Extract<PreviewRoute, { state: "running" }>;
+/**
+ * A request matched to a running preview. `cookieBase`: where the dev server's cookies are kept;
+ * `map`: on a preview's own port, what its addresses become in headers and text (null on the preview port).
+ */
+type Mounted = { t: Target; route: Running; mount: Mount; cookieBase: string; prefix: string; map: Map<number, string> | null; https: boolean };
+
+function mounted(app: App, req: IncomingMessage, t: Target, route: Running, mount: Mount): Mounted {
+  if (mount.kind === "path") return { t, route, mount, cookieBase: route.base, prefix: t.prefix, map: null, https: isHttps(app, req) };
+  // http only: a reverse proxy's https address (`preview.url`) is the preview port's, not these.
+  const host = previewHost(app, String(req.headers.host ?? ""));
+  return { t, route, mount, cookieBase: t.prefix, prefix: t.prefix, map: directReplacements(route.ports, route.main, host, mount.port), https: false };
+}
+
+/** `X-Forwarded-Prefix` the dev server gets: the preview's base on the preview port, the port's prefix on its own. */
+const fwdBase = (m: Mounted) => (m.mount.kind === "path" ? m.route.base : m.prefix);
+
+async function forward(app: App, req: IncomingMessage, res: ServerResponse, m: Mounted, viewer: PreviewViewer) {
+  const { t, route } = m;
   route.opened();
-  const https = isHttps(app, req);
-  const headers = upstreamHeaders(req.headers, route.port, route.base, { https });
+  const headers = upstreamHeaders(req.headers, route.port, fwdBase(m), { https: m.https });
+  // The text is rewritten on a preview's own port: the dev server answers uncompressed.
+  if (m.map) delete headers["accept-encoding"];
   const reader = bodyReader(req);
   const space = previewSpace(app, t.id) ?? "";
-  const under = req.url!.slice(route.base.length - 1);
-  const hookReq: PreviewHookRequest = { preview: t.id, space, port: route.port, method: req.method ?? "GET", url: req.url!, path: under || "/", headers, viewer, body: reader.body };
+  const under = m.mount.kind === "path" ? req.url!.slice(t.root.length - 1) : req.url!;
+  const hookReq: PreviewHookRequest = {
+    preview: t.id, space, port: route.port, method: req.method ?? "GET", url: req.url!, path: under || "/", headers, viewer, body: reader.body,
+    base: t.root, ...(m.mount.kind === "direct" ? { direct: m.mount.port } : {}),
+  };
   const answer = await answerByHook(hookReq);
   if (answer) {
     if (res.headersSent) return;
@@ -188,25 +249,34 @@ async function forward(app: App, req: IncomingMessage, res: ServerResponse, t: T
     return void res.end(answer.body ?? "");
   }
   const wantHtml = hasHtmlHooks() && (req.method === "GET" || req.method === undefined);
-  const up = request({ host: route.hosts[0], port: route.port, method: req.method, path: req.url, headers }, (r) => {
+  const up = request({ host: route.hosts[0], port: route.port, method: req.method, path: t.upstream, headers }, (r) => {
     route.opened();
-    const out = responseHeaders(r.headers, route.base, route.ports);
-    const html = wantHtml && r.statusCode === 200 && /text\/html/i.test(String(r.headers["content-type"] ?? ""));
-    const dec = html ? decoder(String(r.headers["content-encoding"] ?? "").trim().toLowerCase()) : null;
-    if (!html || !dec) {
+    const out = responseHeaders(r.headers, m);
+    const type = String(r.headers["content-type"] ?? "");
+    const bodyless = req.method === "HEAD" || r.statusCode === 204 || r.statusCode === 304;
+    const text = !!m.map && !bodyless && isTextual(type);
+    const html = wantHtml && r.statusCode === 200 && /text\/html/i.test(type);
+    const dec = text || html ? decoder(String(r.headers["content-encoding"] ?? "").trim().toLowerCase()) : null;
+    const plain = () => {
       res.writeHead(r.statusCode ?? 502, out);
-      return void pipeline(r, res, () => {});
-    }
-    void htmlSnippets({ ...hookReq, status: 200 }).then((snippet) => {
-      if (!snippet) {
-        res.writeHead(r.statusCode ?? 502, out);
-        return void pipeline(r, res, () => {});
-      }
+      pipeline(r, res, () => {});
+    };
+    if (!dec) return plain();
+    void (html ? htmlSnippets({ ...hookReq, status: 200 }) : Promise.resolve("")).then((snippet) => {
+      if (!snippet && !text) return plain();
+      // The length changes; a validator of the original bytes would not name these.
       delete out["content-length"];
+      if (text) {
+        delete out.etag;
+        delete out["last-modified"];
+      }
       if (dec !== "none") delete out["content-encoding"];
-      res.writeHead(200, out);
-      const src: Readable = r;
-      const steps = dec === "none" ? [src, injector(Buffer.from(snippet)), res] : [src, dec, injector(Buffer.from(snippet)), res];
+      res.writeHead(r.statusCode ?? 502, out);
+      const steps: (Readable | Transform | ServerResponse)[] = [r];
+      if (dec !== "none") steps.push(dec);
+      if (text) steps.push(hostRewriter(m.map!));
+      if (snippet) steps.push(injector(Buffer.from(snippet)));
+      steps.push(res);
       pipeline(steps as unknown as [Readable, Transform, ServerResponse], () => {});
     });
   });
@@ -221,18 +291,20 @@ function viewerOf(app: App, id: string, req: IncomingMessage) {
   return viewerFromCookie(app, id, cookies(req)[previewCookieName(id)]);
 }
 
-async function handle(app: App, req: IncomingMessage, res: ServerResponse) {
-  const t = parse(req.url ?? "/");
+async function handle(app: App, req: IncomingMessage, res: ServerResponse, mount: Mount) {
+  const t = parse(req.url ?? "/", mount);
   if (t === "slash") {
     const m = PV.exec(req.url!)!;
     res.writeHead(301, { location: `/pv/${m[1]}/${m[3] ?? ""}`, "cache-control": "no-store" });
     return void res.end();
   }
-  if (!t) return page(res, 404, "这里只有预览", "这个端口只用来打开 omem 的预览，地址形如 /pv/<预览>/。");
+  if (!t) return page(res, 404, "这里只有预览", mount.kind === "path" ? "这个端口只用来打开 omem 的预览，地址形如 /pv/<预览>/。" : "这个端口只用来打开 omem 的一个预览。");
   const known = previewSpace(app, t.id);
   if (!known) return page(res, 404, "没有这个预览", "预览的地址不对，或者它已经被清理了。");
+  const cookiePath = mount.kind === "path" ? t.root : "/";
+  const browserPath = mount.kind === "path" ? `/pv/${t.id}${t.rest}` : t.rest;
 
-  // A ticket or a key in the address: exchanged for this path's cookie, then the same address without it.
+  // A ticket or a key in the address: exchanged for this preview's cookie, then the same address without it.
   const q = new URLSearchParams(t.query.slice(1));
   const ticket = q.get("t"), key = q.get("k");
   if (ticket !== null || key !== null) {
@@ -242,7 +314,8 @@ async function handle(app: App, req: IncomingMessage, res: ServerResponse) {
     q.delete("t");
     q.delete("k");
     const rest = q.toString();
-    res.writeHead(302, { location: `/pv/${t.id}${t.rest}${rest ? `?${rest}` : ""}`, "set-cookie": previewCookie(app, t.id, viewer, isHttps(app, req)), "cache-control": "no-store", "referrer-policy": "no-referrer" });
+    const secure = mount.kind === "path" && isHttps(app, req);
+    res.writeHead(302, { location: `${browserPath}${rest ? `?${rest}` : ""}`, "set-cookie": previewCookie(app, t.id, viewer, secure, cookiePath), "cache-control": "no-store", "referrer-policy": "no-referrer" });
     return void res.end();
   }
   const viewer = viewerOf(app, t.id, req);
@@ -256,35 +329,64 @@ async function handle(app: App, req: IncomingMessage, res: ServerResponse) {
   }
   if (route.state === "unknown") return page(res, 404, "没有这个预览", "预览的地址不对，或者它已经被清理了。");
   if (route.state === "ended") return page(res, 410, "这个预览已经停了", route.reason ? `${route.reason}。请让发起的人重新开一次预览。` : "请让发起的人重新开一次预览。");
-  if (route.base === "/") return page(res, 409, "这个预览不能经链接打开", "它的预览命令没有用 OMEM_PREVIEW_BASE 设开发服务的基础路径；请在空间设置的预览命令里加上，再重新开预览。");
+  if (mount.kind === "path" && route.base === "/") return page(res, 409, "这个预览不能经链接打开", "它的预览命令没有用 OMEM_PREVIEW_BASE 设开发服务的基础路径；请在空间设置的预览命令里加上，再重新开预览。");
+  if (mount.kind === "direct" && route.base !== "/") return page(res, 409, "这个预览不在这个端口上", "它的开发服务设了基础路径，要经预览端口的 /pv/ 地址打开。");
   if (route.state === "starting") {
     if (/text\/html/.test(String(req.headers.accept ?? ""))) return page(res, 503, "预览正在启动", "开发服务正在启动（大仓库可能要几分钟），这一页会自己刷新。", { "retry-after": "2" }, true);
     res.writeHead(503, { "retry-after": "2", "cache-control": "no-store" });
     return void res.end();
   }
-  await forward(app, req, res, t, route, viewer);
+  await forward(app, req, res, mounted(app, req, t, route, mount), viewer);
 }
 
-/** A WebSocket (hot reload) on the preview's path: the cookie only, then the bytes both ways. */
-function upgrade(app: App, req: IncomingMessage, socket: Socket, head: Buffer) {
+/** A WebSocket (hot reload) on the preview: the cookie only, then the bytes both ways. */
+function upgrade(app: App, req: IncomingMessage, socket: Socket, head: Buffer, mount: Mount) {
   socket.on("error", () => {});
-  const t = parse(req.url ?? "/");
+  const t = parse(req.url ?? "/", mount);
   if (!t || t === "slash") return void socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
   if (!viewerOf(app, t.id, req)) return void socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
   const route = previewRoute(app, t.id, t.port);
-  if (route.state !== "running" || route.base === "/") return void socket.end("HTTP/1.1 503 Service Unavailable\r\n\r\n");
-  const headers = upstreamHeaders(req.headers, route.port, route.base, { upgrade: true, https: isHttps(app, req) });
+  if (route.state !== "running" || (mount.kind === "path") === (route.base === "/")) return void socket.end("HTTP/1.1 503 Service Unavailable\r\n\r\n");
+  const m = mounted(app, req, t, route, mount);
+  const headers = upstreamHeaders(req.headers, route.port, fwdBase(m), { upgrade: true, https: m.https });
   const up = connect(route.port, route.hosts[0]);
   up.once("connect", () => {
     up.removeAllListeners("error");
     route.opened();
-    const lines = [`${req.method ?? "GET"} ${req.url} HTTP/1.1`];
+    const lines = [`${req.method ?? "GET"} ${t.upstream} HTTP/1.1`];
     for (const [k, v] of Object.entries(headers)) for (const x of [v].flat()) lines.push(`${k}: ${x.replace(/[\r\n]/g, "")}`);
     up.write(`${lines.join("\r\n")}\r\n\r\n`);
     if (head.length) up.write(head);
     splice(up, socket);
   });
   up.once("error", () => socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n"));
+}
+
+/** An HTTP server that serves previews on `mount`: requests, WebSockets, nothing of omem's own. */
+export function previewServer(app: App, mount: Mount): Server {
+  const server = createServer((req, res) => {
+    handle(app, req, res, mount).catch((e) => {
+      console.error(`[omem] 预览端口出错：${(e as Error).message}`);
+      page(res, 500, "预览出错了", (e as Error).message);
+    });
+  });
+  server.on("upgrade", (req, socket, head) => upgrade(app, req, socket as Socket, head, mount));
+  server.on("clientError", (_e, socket) => socket.destroy());
+  return server;
+}
+
+/** Listen, or the error; afterwards a listener error is ignored (the server stays as it is). */
+export function listenOn(server: Server, port: number, host: string): Promise<void> {
+  return new Promise<void>((ok, fail) => server.once("error", fail).listen(port, host, () => {
+    server.removeAllListeners("error");
+    server.on("error", () => {});
+    ok();
+  }));
+}
+
+export async function closeServer(server: Server) {
+  server.closeAllConnections?.();
+  await new Promise<void>((ok) => server.close(() => ok()));
 }
 
 /**
@@ -294,20 +396,9 @@ function upgrade(app: App, req: IncomingMessage, socket: Socket, head: Buffer) {
 export async function startPreviewPort(app: App, host: string, quiet = false): Promise<Server | null> {
   const port = app.config.preview?.port;
   if (!port) return null;
-  const server = createServer((req, res) => {
-    handle(app, req, res).catch((e) => {
-      console.error(`[omem] 预览端口出错：${(e as Error).message}`);
-      page(res, 500, "预览出错了", (e as Error).message);
-    });
-  });
-  server.on("upgrade", (req, socket, head) => upgrade(app, req, socket as Socket, head));
-  server.on("clientError", (_e, socket) => socket.destroy());
+  const server = previewServer(app, { kind: "path" });
   try {
-    await new Promise<void>((ok, fail) => server.once("error", fail).listen(port, host, () => {
-      server.removeAllListeners("error");
-      server.on("error", () => {});
-      ok();
-    }));
+    await listenOn(server, port, host);
   } catch (e) {
     console.error(`[omem] 预览端口 ${port} 没有启动：${(e as Error).message}；预览只能本人经 omem peer open 打开`);
     return null;
@@ -320,6 +411,5 @@ export async function startPreviewPort(app: App, host: string, quiet = false): P
 export async function stopPreviewPort(server: Server | null) {
   if (!server) return;
   notePreviewListener(null);
-  server.closeAllConnections?.();
-  await new Promise<void>((ok) => server.close(() => ok()));
+  await closeServer(server);
 }
