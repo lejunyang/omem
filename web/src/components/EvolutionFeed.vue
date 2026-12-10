@@ -377,7 +377,7 @@ watch([wanted, loading], async ([id, busy]) => {
                   <span v-if="r.reason" class="muted reason">{{ r.reason }}</span>
                 </div>
               </div>
-              <p v-else-if="e.object.type === 'skill'" class="muted">还没有回放验证过这条。</p>
+              <p v-else-if="e.object.type === 'skill' && !isShare(e)" class="muted">还没有回放验证过这条。</p>
             </template>
             <p class="refs">
               <button v-if="e.compare || detailOf(e)?.compare?.length" type="button" class="link" @click="openCompare(e)">看完整对照</button>
