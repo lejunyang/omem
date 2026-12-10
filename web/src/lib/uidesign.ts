@@ -12,7 +12,15 @@ export type { ComponentEntry, Pattern, RuleException, RuleSetting, Spec, Tokens 
 // ---- specs ------------------------------------------------------------------------------------
 
 export type SpecFault = { spec?: string; file?: string; field?: string; message: string };
-export type SpecEntry = { name: string; extends: string | null; spaces: { id: string; name: string }[]; components?: number; patterns?: number; error: SpecFault | null };
+/** A space that uses a spec: by default (`uidesign.spec`) or for some folders or pages (`uidesign.specs`, src/uidesign/spec.ts `SpecUse`). */
+export type SpecUse = { id: string; name: string; default?: boolean; label?: string; paths?: string[]; pages?: string[]; maxWidth?: number };
+export type SpecEntry = { name: string; extends: string | null; spaces: SpecUse[]; components?: number; patterns?: number; error: SpecFault | null };
+/** Where a spec is used, for the list: `示例商城` by default, `示例商城 · 移动端 H5：wap/**、/m/**` for a scope. */
+export function specUseText(u: SpecUse): string {
+  if (u.default !== false) return u.name;
+  const parts = [...(u.paths ?? []), ...(u.pages ?? []), ...(u.maxWidth ? [`视口 ≤${u.maxWidth}px`] : [])];
+  return `${u.name}${u.label ? ` · ${u.label}` : ""}${parts.length ? `：${parts.join("、")}` : ""}`;
+}
 /** A spec's own files as read (src/uidesign/spec.ts RawSpec): only what this spec writes itself. */
 export type RawSpec = {
   name: string;
@@ -606,8 +614,11 @@ export function fixDefault(fix: FixView | null | undefined): string | null {
 // ---- the space settings `uidesign` ----------------------------------------------------------------
 
 /** The space setting `uidesign` (src/core/spaces.ts, uidesign/repo-proto.ts): checked by the server when saved. */
+/** One entry of `uidesign.specs` (src/uidesign/spec-scope.ts `specScopeSchema`). */
+export type SpecScopeSetting = { spec: string; label?: string; paths?: string[]; pages?: string[]; maxWidth?: number };
 export type UdSettings = {
   spec?: string;
+  specs?: SpecScopeSetting[];
   repoProto?: { command?: string; sceneParam?: string; scenes?: string | string[]; paths?: string | string[]; quickCheck?: string; skill?: string; promote?: { skill?: string; check?: string } };
   playground?: string | { space: string; command?: string; stateParam?: string; quickCheck?: string };
   previewMock?: { set?: string; param?: string };
@@ -689,7 +700,21 @@ export function specForSpace(spaces: { id: string; kind: string; parentId?: stri
     return typeof v === "string" && v.trim() ? v.trim() : null;
   };
   const here = spaces.find((s) => s.id === current);
-  return of(current) ?? (here?.kind === "repo" ? of(here.parentId) : null);
+  // A space with specs for some folders of its own does not take its business space's default.
+  const scoped = ((here?.settings?.uidesign as UdSettings | undefined)?.specs ?? []).length > 0;
+  return of(current) ?? (here?.kind === "repo" && !scoped ? of(here.parentId) : null);
+}
+
+/**
+ * The specs a space uses for some folders or pages (`uidesign.specs`), as the server picks them: the
+ * space's own setting when it has `spec` or `specs`, else a repository's business space's.
+ */
+export function scopedSpecsForSpace(spaces: { id: string; kind: string; parentId?: string | null; settings?: Record<string, unknown> }[], current: string): string[] {
+  const ud = (id: string | null | undefined) => (spaces.find((s) => s.id === id)?.settings?.uidesign ?? {}) as UdSettings;
+  const owns = (u: UdSettings) => !!(typeof u.spec === "string" && u.spec.trim()) || !!u.specs?.length;
+  const here = spaces.find((s) => s.id === current);
+  const from = owns(ud(current)) ? ud(current) : here?.kind === "repo" ? ud(here.parentId) : {};
+  return [...new Set((from.specs ?? []).map((e) => e.spec).filter(Boolean))];
 }
 
 // ---- the data page: numbers of the design work (GET /api/uidesign/stats, src/uidesign/stats.ts) --------

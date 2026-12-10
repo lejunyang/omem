@@ -9,7 +9,7 @@ import { killPid } from "../core/procs.ts";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { App } from "../core/app.ts";
-import { specNameFor } from "../uidesign/spec.ts";
+import { hasSpaceSpec } from "../uidesign/spec.ts";
 import { toolAllowed } from "../auth/tools.ts";
 import { audit } from "../auth/permissions.ts";
 import { all, one, withinTx } from "../core/db.ts";
@@ -1214,8 +1214,8 @@ export function reviewMetrics(worktrees: WorktreeRef[], results: RepoResult[], t
     "change.repos": results.filter((r) => r.diffBytes).length,
     "change.paths": paths,
     "change.checksPassed": results.every((r) => !r.check || r.check.code === 0),
-    // A repository changed here whose space names a design spec (uidesign/spec.ts): the interface check may join.
-    ...(app ? { "change.uiSpec": results.some((r, i) => !!r.diffBytes && !!worktrees[i] && !!specNameFor(app, worktrees[i].space)) } : {}),
+    // A repository changed here whose space names a design spec, by default or for some folders (uidesign/spec.ts): the interface check may join.
+    ...(app ? { "change.uiSpec": results.some((r, i) => !!r.diffBytes && !!worktrees[i] && hasSpaceSpec(app, worktrees[i].space)) } : {}),
     "task.text": task,
   };
 }

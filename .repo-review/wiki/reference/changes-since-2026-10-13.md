@@ -14,6 +14,16 @@ Figma 平台包以前把一个文件整份拉下来（`GET /v1/files/<key>`）�
 - **框架**（`src/plugins/platforms.ts`）：`changes` 可带 `gone`，盯着的空间里对应的材料标成删除留墓碑，以前整份存的 `figma:file/<key>` 就这样去掉；容器交出的项本身是容器时按它装着的逐项读，所以项目、团队里改过的文件也按页面存。
 - **测试**：`test/figma-pages.test.ts`；`test/platform-packs.test.ts` 的 Figma 用例改成按页面的接口。
 
+## 2026-12-11：一个空间按目录和页面用几份设计规范
+
+一个仓库里常常 PC 端和移动端 H5 都有，两端的组件库、字号档、类名前缀不一样。以前一个空间只能用一份规范，二选一或者并成一份（移动端的字号在 PC 代码里也算合规）。现在空间设置在 `uidesign.spec` 旁边加 `uidesign.specs`，按目录和页面另配几份。
+
+- **设置**（`src/uidesign/spec-scope.ts`，保存时在 `src/core/spaces.ts` 校验）：每行 `spec`、`label`、`paths`（仓库里的 glob 或目录名）、`pages`（路径 glob，或“主机/路径” glob）、`maxWidth`；靠前的先中，都不中用 `uidesign.spec`。仓库空间没有自己的 `spec` 和 `specs` 时整个沿用业务空间的，有其中一项就不混合。指到还没建的规范照样能存。
+- **取规范**（`src/uidesign/spec.ts`）：`specNameFor` / `loadSpec` 加可选位置 `{file, page, width}`，不给时和原来一样；新增 `spaceSpecs`、`pickSpaceSpec`、`hasSpaceSpec`、`loadSpecNamed`；`specSpaces`、`visibleSpecs` 算上按范围用的。
+- **各处**：源码检查（`uidesign_lint`、交任务时、`omem uidesign lint --space`）每个文件按路径用各自的规范、分段写结果，没对应规范的文件不查并写明，检查记录的 `spec` 逗号连接用到的几份；`uidesign_probe`、`uidesign_check` 按页面地址和视口宽度选，加 `spec` 参数；原型（`protos.ts` 的 `protoSpecChoice`）先按场景页面，再按原型可以改的目录；走查请求可带 `spec`、`width`，返回 `spec` 和 `specs`；`uidesign_spec` 加 `spec`、`for`；提议和“记成例外”落到对应的那份；`change.uiSpec` 有任意一份就算。
+- **网页**：空间设置“界面设计”里加“按目录或页面用别的规范”；设计 → 规范的列表和详情写出“示例商城 · 移动端 H5：wap/**、/m/**”。演示数据加了 `shop-h5`。
+- **测试**：`test/uidesign-spec-scopes.test.ts`，示例规范 `test/fixtures/uidesign/example-spec-mobile`。
+
 ## 2026-12-10：浏览器资料可以借给别人的一次运行
 
 成员要做的事常常要用本人（或别的成员）登录过的网站，以前只能自己再登录一遍。现在助手调 `borrow_browser_profile` 请资料的主人批准，主人在卡上选不借、只读、可写且写请求逐条问他、可写且这次运行一律放行；借用只管那一次运行，运行结束（或主人在远程页收回）就关掉浏览器、登录写回主人的资料，并告诉主人借了多久、写请求放行和拒绝各几次。

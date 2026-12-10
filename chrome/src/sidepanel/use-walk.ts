@@ -136,7 +136,9 @@ export function useWalk(omem: OmemContext) {
     if (!granted) return fail(walk, { text: `扩展还不能读 ${new URL(target.url).host} 的页面：授权这个站点后再走查`, action: "grant" });
     try {
       walk.phase = "preparing";
-      const ask = { url: target.url, ...(walk.space ? { space: walk.space } : {}) };
+      // 视口宽度：空间按宽度分规范时（手机宽度用移动端那份），第一步就选对认组件用的规范
+      const width = (await chrome.tabs.get(target.id).catch(() => null))?.width;
+      const ask = { url: target.url, ...(walk.space ? { space: walk.space } : {}), ...(width ? { width } : {}) };
       const ready = await omem.walk(ask);
       if (ready.state !== "ready") return settle(walk, ready);
       walk.phase = "reading";
