@@ -17,7 +17,10 @@ const DAY_MS = 86_400_000;
 const identity = (userId: string, name: string) => `${userId}/${name}`;
 const useKey = (userId: string, name: string) => `personal-skill-use:${identity(userId, name)}`;
 const kv = (app: App, key: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", key);
-const setKv = (app: App, key: string, value: string) => run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, value);
+// Update first, insert when there was nothing to update: plain SQL on both databases.
+const setKv = (app: App, key: string, value: string) => {
+  if (!run(app.db, "update kv set value = ? where key = ?", value, key).changes) run(app.db, "insert into kv(key,value) values(?,?)", key, value);
+};
 const readUsage = (app: App, key: string) => json<Usage>(kv(app, key)?.value, { days: {}, runs: [], last: null });
 const dayOf = (app: App, at: Date) => zonedParts(at, app.config.timezone).date;
 // Shift a calendar date, not an instant in the configured zone (whose days can span 23 or 25 hours).
