@@ -28,6 +28,7 @@ import { can } from "../auth/permissions.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "../agents/asks.ts";
 import { createRun, getRun, setRunOutput, type RunContext } from "../agents/runs.ts";
 import type { PreviewRoute } from "../agents/previews.ts";
+import type { PreviewShare } from "../agents/preview-access.ts";
 import type { WorktreeRef } from "../agents/worktree-index.ts";
 import { leasedTo, leaseWorkspace, releaseWorkspace, workDirOf } from "../agents/workspaces.ts";
 import type { ViewComponent } from "../agents/ui-blocks.ts";
@@ -698,7 +699,7 @@ async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: SnapshotA
   const out: ProtoScene[] = [];
   for (const s of list) {
     const scene: ProtoScene = { name: s.name, ...(s.title ? { title: s.title } : {}), path: s.path, url: null, opened: null };
-    if (share?.url && share.origin && share.base) scene.url = `${share.origin}${sceneAddress(share.base, s.path, s.name, cfg.sceneParam)}`;
+    scene.url = sceneLink(share, s.path, s.name, cfg.sceneParam);
     if (route.state !== "running") {
       scene.note = route.state === "starting" ? "预览还没起来，没有检查" : "预览没在跑，没有检查";
       out.push(scene);
@@ -778,6 +779,22 @@ function versionText(p: UiProto, v: ProtoVersion): string {
 }
 
 /** The message in the prototype's conversation (web and Feishu): title, version, scenes and links, checks. */
+/**
+ * Where people open a scene of the prototype's preview: by path on the preview port, or on the preview's
+ * own port (`preview.ports`) from `/`; null when it does not open by link (agents/preview-access.ts).
+ */
+export function sceneLink(share: PreviewShare | null, path: string, scene: string, sceneParam: string | undefined): string | null {
+  return share?.url && share.origin && share.base ? `${share.origin}${sceneAddress(share.base, path, scene, sceneParam)}` : null;
+}
+
+/** The line under a version's scenes: who can open the links, or why there are none. */
+export function sceneLinkHint(app: App, linked: boolean): string {
+  if (linked) return "场景链接要登录 omem、能看这个仓库空间才打得开；没有账号的人请发起人用 uidesign_proto_status 要一个钥匙链接。";
+  if (app.config.preview?.ports) return "这个预览没有分到直通端口（看预览的状态），场景链接只能本人经 omem peer open 打开。";
+  if (app.config.preview?.port) return "预览命令没有用 OMEM_PREVIEW_BASE 设基础路径，场景链接只能本人经 omem peer open 打开；开发服务认不了基础路径时，在设置里开直通端口（preview.ports）。";
+  return "这台 omem 没有开预览端口（preview.port），场景链接只能本人经 omem peer open 打开。";
+}
+
 function versionMessage(app: App, p: UiProto, v: ProtoVersion): string {
   const scene = (s: ProtoScene) => {
     const label = s.title ? `${s.title}（${s.name}）` : s.name;
@@ -790,7 +807,7 @@ function versionMessage(app: App, p: UiProto, v: ProtoVersion): string {
     v.note,
     `场景：\n${v.scenes.map(scene).join("\n")}`,
     `检查：${checksLine(v.checks)}`,
-    v.scenes.some((s) => s.url) ? "场景链接要登录 omem、能看这个仓库空间才打得开；没有账号的人请发起人用 uidesign_proto_status 要一个钥匙链接。" : app.config.preview?.port || app.config.preview?.ports ? "这个预览不能经链接打开（预览命令没有用 OMEM_PREVIEW_BASE，也没有直通端口），场景链接只能本人经 omem peer open 打开。" : "这台 omem 没有开预览端口（preview.port），场景链接只能本人经 omem peer open 打开。",
+    sceneLinkHint(app, v.scenes.some((s) => s.url)),
     ...shots,
     `确认这一版：在卡片上点“确认这一版”（发起人${p.designer && p.designer !== p.createdBy ? "或简报里的设计同学" : ""}）。`,
   ].filter(Boolean).join("\n\n");
