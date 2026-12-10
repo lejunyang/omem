@@ -2224,13 +2224,10 @@ def({
         throw new HttpError(400, "给团队技能提改动只能改说明和正文：去掉 files、agent、attach、from_recording、browser_steps、recording_requests");
       if (!ownTurn(ctx)) throw new HttpError(403, `给团队技能提改动要${whose}在自己的对话里说。这次是后台运行：在回复或报告里写清想改哪里`);
       const { createProposal } = await import("./proposals.ts");
-      const title = truncate((a.change_effect?.trim() || a.description).replace(/s+/g, " ").trim(), 160);
-      const id = createProposal(ctx.app, { target: "assistant", kind: "skill", title, reason: [`${whose} 提的改动。`, a.change_reason?.trim()].filter(Boolean).join("
-
-"),
+      const title = truncate((a.change_effect?.trim() || a.description).replace(/\s+/g, " ").trim(), 160);
+      const id = createProposal(ctx.app, { target: "assistant", kind: "skill", title, reason: [`${whose} 提的改动。`, a.change_reason?.trim()].filter(Boolean).join("\n\n"),
         content: { name: a.name, description: a.description, body: a.body, attach: false, from: me }, runId: ctx.runId ?? null });
-      notify(ctx.app, { userId: OWNER, title: `${whose} 想改团队技能「${a.name}」`, body: [title, a.change_reason?.trim() && `原因：${a.change_reason.trim()}`, "在进化页里对照着看，采纳后生效。"].filter(Boolean).join("
-"), link: "#/evolution", runId: ctx.runId, urgency: "later" });
+      notify(ctx.app, { userId: OWNER, title: `${whose} 想改团队技能「${a.name}」`, body: [title, a.change_reason?.trim() && `原因：${a.change_reason.trim()}`, "在进化页里对照着看，采纳后生效。"].filter(Boolean).join("\n"), link: "#/evolution", runId: ctx.runId, urgency: "later" });
       return `团队技能 ${a.name} 没有直接改：已留成提议 ${id}，等${keeper}或管理员采纳，采不采纳都会通知${whose}。`;
     }
     const methodBatch = ctx.runId && one(ctx.app.db, "select 1 from runs where id = ? and kind = 'distill' and json_extract(input, '$.group') = 'method'", ctx.runId);
