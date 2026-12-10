@@ -118,6 +118,8 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   // The built-in Figma plugin's tools (plugins/figma), as the caller's Figma connection (or one shared with them).
   { id: "figma", capability: "owner", label: "Figma：读节点、渲染图、变量和组件", doc: "uidesign", tools: [] },
   { id: "figma-write", capability: "owner", label: "Figma：在节点上发评论、挂开发资源链接", doc: "uidesign", tools: [] },
+  // The caller's own canvas through the omem Figma plugin they paired and have open (uidesign/figma-plugin/): members use their own.
+  { id: "figma-canvas", capability: "sources.view", label: "Figma 画布：经自己开着的 omem 插件读选中、画图、标问题、按原型生成图层", doc: "uidesign", tools: ["figma_canvas_status", "figma_canvas_selection", "figma_canvas_draw", "figma_canvas_annotate", "figma_canvas_from_proto"] },
   // Filled by plugins whose object kinds declare actions (github_merge_pull_request…): the same tools as
   // the buttons on an item's object cards, each under its own approval rung (src/flows/object-actions.ts).
   { id: "object-actions", capability: "owner", label: "平台对象的动作（合并请求的合并……）", doc: "flows", tools: [] },
