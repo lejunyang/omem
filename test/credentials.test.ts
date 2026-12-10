@@ -607,6 +607,25 @@ it.skipIf(process.platform === "win32")("安装目录只读、状态预建；本
   expect(() => ensureAccountHome(app, "ann")).toThrow(/符号链接/);
   expect(() => registerCredential("third", { id: "sso", name: "安装", login: async () => ({ user: "a" }), provides: { commands: [{ name: "x", install: [app.home] }] } }, () => ({}), app)).toThrow();
 });
+it("登录文件（stateFiles）只建所在目录，以前建错的空目录准备账号目录时删掉", () => {
+  add({ provides: { backends: ["traex"], commands: [{ name: "acme", state: [".acme/data"], stateFiles: [".acme-auth/auth.json", "top.json"] }] } });
+  const home = accountHome(app, "ann");
+  // Before the fix: the file was made as a folder (EISDIR for the tool); one with something in it is not ours to remove.
+  for (const dir of [".acme-auth/auth.json", "top.json"]) mkdirSync(join(home, dir), { recursive: true });
+  ensureAccountHome(app, "ann");
+  expect(existsSync(join(home, ".acme/data"))).toBe(true);
+  expect(existsSync(join(home, ".acme-auth"))).toBe(true);
+  expect(existsSync(join(home, ".acme-auth/auth.json"))).toBe(false);
+  expect(existsSync(join(home, "top.json"))).toBe(false);
+  writeFileSync(join(home, ".acme-auth/auth.json"), "{}");
+  mkdirSync(join(home, "top.json")); writeFileSync(join(home, "top.json", "kept"), "x");
+  ensureAccountHome(app, "ann");
+  expect(readFileSync(join(home, ".acme-auth/auth.json"), "utf8")).toBe("{}");
+  expect(existsSync(join(home, "top.json", "kept"))).toBe(true);
+  // A login file is still a login path: hidden from the owner's sandbox like the folders.
+  expect(sandboxStatus(app).defaults.hidden).toContain(canonical(join(homedir(), ".acme-auth/auth.json")));
+  expect(() => registerCredential("bad", { id: "sso", name: "坏路径", login: async () => ({ user: "a" }), provides: { commands: [{ name: "x", stateFiles: ["../secrets.json"] }] } }, () => ({}), app)).toThrow();
+});
 it("凭据清单返回出借方式和至多 200 位可选成员，仅含 id 和显示名", async () => {
   const { startServer } = await import("../src/server/http.ts");
   add();

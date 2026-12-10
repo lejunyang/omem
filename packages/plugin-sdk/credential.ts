@@ -79,8 +79,13 @@ export type CredentialCommand = {
   subcommand?: string[];
   /** Install directories mounted read-only into members' sandboxes (`~` is this machine's HOME). */
   install?: string[];
-  /** State directories it writes, relative to HOME. */
+  /** State directories it writes, relative to HOME. omem creates them in a member's account HOME. */
   state?: string[];
+  /**
+   * State files it writes, relative to HOME (e.g. `.acme/auth.json`). Declare a login file here, not in
+   * `state`: omem creates only its folder, and mounts the file into a member's command once it exists.
+   */
+  stateFiles?: string[];
   /** Command login variable names (e.g. ACME_TOKEN) to restore for this invocation in the executor. */
   loginEnv?: string[];
   /** At execution only: supply this command's declared loginEnv keys for the selected member. Never called for the machine login or passed to the Agent. */
