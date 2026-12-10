@@ -58,7 +58,7 @@
 
 ### 4. 登录配置的只读快照
 
-`~/.gitconfig`（和 `~/.config/git/config`）像 `~/.npmrc` 一样给一份过滤后的只读副本：作者、别名、核心设置留着，凭据助手、`http.*.extraHeader`、带口令的 `url.*.insteadOf`、指向被藏路径的 `include` 去掉。push、fetch 照旧经执行器用完整配置。
+`~/.gitconfig`（和 `~/.config/git/config`）像 `~/.npmrc` 一样给一份过滤后的只读副本：作者、别名、核心设置留着，凭据助手、`http.*.extraHeader`、带口令的 `url.*.insteadOf`、指向被藏路径的 `include` 去掉。改写成 SSH 地址的 `insteadOf`（`git@主机:`、`ssh://git@主机/`，SSH 用户名不是口令）保留：Git 登录是一把 SSH 密钥时，登录会把这台主机的 HTTPS 地址改写成 SSH，沙箱里不在远端清单上的 git（子模块、`remote show`……）遇到 HTTPS 地址也改走 SSH，再经被拦截的 `ssh` 用当前身份的 `~/.ssh` 连上。push、fetch 照旧经执行器用完整配置。
 
 ### 5. 没声明的登录工具
 
