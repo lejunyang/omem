@@ -1,0 +1,55 @@
+/* A small copy of omem's tokens (web/src/styles.css): light by default, dark when Figma's theme is
+   dark (with `themeColors: true` Figma puts `figma-dark` on <html>). */
+:root {
+  --bg: #f7f6f3; --panel: #ffffff; --sunken: #f0eee9; --hover: rgba(31, 35, 40, 0.05);
+  --line: #e4e1da; --line-strong: #d2cec5; --ink: #1f2328; --ink-2: #4b5059; --muted: #7a7f88;
+  --accent: #2f5bd3; --accent-ink: #ffffff; --accent-soft: #e9effd;
+  --ok: #2c7a4b; --ok-soft: #e6f3eb; --warn: #9a6200; --warn-soft: #fbf1dc; --danger: #b4322e; --danger-soft: #fbe9e8;
+  --radius: 10px; --radius-sm: 6px;
+  --sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+}
+html.figma-dark {
+  --bg: #15171a; --panel: #1c1f23; --sunken: #121417; --hover: rgba(255, 255, 255, 0.06);
+  --line: #2b2f35; --line-strong: #3a3f46; --ink: #e8e6e1; --ink-2: #b9b6b0; --muted: #8b8f96;
+  --accent: #7ea2ff; --accent-ink: #0f1320; --accent-soft: #1f2a44;
+  --ok: #6cc391; --ok-soft: #18291f; --warn: #e2b45a; --warn-soft: #2d2412; --danger: #f08a85; --danger-soft: #331a19;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 12px; font: 12px/1.5 var(--sans); color: var(--ink); background: var(--bg); }
+h1 { font-size: 14px; margin: 0 0 6px; }
+h2 { font-size: 12px; margin: 14px 0 6px; color: var(--ink-2); }
+p { margin: 0 0 8px; }
+.muted { color: var(--muted); }
+.error { color: var(--danger); min-height: 1em; overflow-wrap: anywhere; }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.field { display: grid; gap: 4px; margin: 0 0 10px; color: var(--ink-2); }
+input { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 6px 8px; min-width: 0; }
+input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 5px 10px; cursor: pointer; }
+button:hover { background: var(--hover); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+header { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+header .line { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+header .line strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#status { margin: 10px 0; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--sunken); overflow-wrap: anywhere; }
+#status[data-tone="busy"] { background: var(--accent-soft); color: var(--accent); }
+#status[data-tone="warn"] { background: var(--warn-soft); color: var(--warn); }
+#status[data-tone="bad"] { background: var(--danger-soft); color: var(--danger); }
+.confirm { padding: 10px; border: 1px solid var(--warn); border-radius: var(--radius); background: var(--panel); }
+.confirm h2 { margin-top: 0; color: var(--ink); }
+.confirm ul { list-style: none; margin: 0 0 10px; padding: 0; max-height: 180px; overflow: auto; }
+.confirm li { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.confirm li.missing { color: var(--muted); }
+.confirm .what { color: var(--ink-2); }
+.actions { display: flex; gap: 8px; }
+#log { list-style: none; margin: 0; padding: 0; }
+#log li { display: grid; grid-template-columns: 16px 1fr auto; gap: 4px; padding: 5px 0; border-top: 1px solid var(--line); }
+#log .mark { font-weight: 600; }
+#log li.ok .mark { color: var(--ok); }
+#log li.bad .mark { color: var(--danger); }
+#log .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#log .time { color: var(--muted); }
+#log .note { grid-column: 2 / 4; color: var(--muted); overflow-wrap: anywhere; }
+footer { display: flex; gap: 8px; align-items: center; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+footer #version { margin-left: auto; }
