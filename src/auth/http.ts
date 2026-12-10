@@ -1,6 +1,6 @@
 import { maybeSendCredentialOnboarding } from "../agents/credentials.ts";
 import { ownerOnlyMemberGrants, requireDelegableChanges, requireMemberSpaceGrant } from "./member-management.ts";
-import { capabilityAccess, capabilityCatalog, globalCapability, isCapability, LISTEN_OWN, memberCapabilities, type Override } from "./capabilities.ts";
+import { capabilityAccess, capabilityCatalog, ASSIST_CAPABILITIES, assistKey, capabilityLabel, globalCapability, isCapability, memberCapabilities, type Capability, type Override } from "./capabilities.ts";
 import { setAssist } from "../core/member-assist.ts";
 import { consumeProbeTicket } from "./cloud-probe-ticket.ts";
 import { grantScopes, guestUserId, readGrant } from "./grants.ts";
@@ -129,15 +129,18 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     }).safeParse(req.body);
     if (!body.success) throw new HttpError(400, "成员能力格式有误");
     const { preset } = body.data;
-    // 观察自己的群 is the owner's `members.assist.listen` for this person (auth/capabilities.ts LISTEN_OWN):
-    // allow / deny / following the default here set it there, and only the owner changes it.
-    const listen = body.data.overrides.filter(o => o.capability === LISTEN_OWN);
-    if (listen.length > 1 || listen.some(o => o.scope_kind !== "global" || o.scope_id)) throw new HttpError(400, "能力或作用域有误");
-    const listenWanted = listen[0] ? listen[0].effect === "allow" : undefined;
-    const listenNow = app.config.members.assist.people[id]?.listen;
-    const listenChanged = listenWanted !== listenNow && id !== OWNER;
-    if (listenChanged && actor !== OWNER) throw new HttpError(403, "只有本人能给成员“观察自己的群”");
-    const overrides = body.data.overrides.filter(o => o.capability !== LISTEN_OWN);
+    // 观察自己的群 and 建自己的技能 are the owner's `members.assist` switches for this person (auth/capabilities.ts
+    // ASSIST_CAPABILITIES): allow / deny / following the default here set them there, and only the owner changes them.
+    const assistPatch: Record<string, boolean | null> = {};
+    for (const [capability, key] of Object.entries(ASSIST_CAPABILITIES)) {
+      const set = body.data.overrides.filter(o => o.capability === capability);
+      if (set.length > 1 || set.some(o => o.scope_kind !== "global" || o.scope_id)) throw new HttpError(400, "能力或作用域有误");
+      const wanted = set[0] ? set[0].effect === "allow" : undefined;
+      if (id === OWNER || wanted === app.config.members.assist.people[id]?.[key]) continue;
+      if (actor !== OWNER) throw new HttpError(403, `只有本人能给成员“${capabilityLabel(capability as Capability)}”`);
+      assistPatch[key] = wanted ?? null;
+    }
+    const overrides = body.data.overrides.filter(o => !assistKey(o.capability));
     const keyOf = (o: { capability: string; scope_kind: string; scope_id: string }) => JSON.stringify([o.capability, o.scope_kind, o.scope_id]);
     const next = new Map<string, Override>();
     for (const o of overrides) {
@@ -149,7 +152,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     }
     tx(app.db, () => {
       const current = capabilityAccess(app, id, null);
-      const stored = current.overrides.filter(o => o.capability !== LISTEN_OWN);
+      const stored = current.overrides.filter(o => !assistKey(o.capability));
       const before = new Map(stored.map(o => [keyOf(o), o.effect]));
       const added = [...next.values()].filter(o => before.get(keyOf(o)) !== o.effect);
       const removed = stored.filter(o => !next.has(keyOf(o)));
@@ -160,7 +163,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
       for (const o of added) run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,?,?,?,?) on conflict(user_id,capability,scope_kind,scope_id) do update set effect=excluded.effect,created_at=excluded.created_at,created_by=excluded.created_by,updated_at=excluded.updated_at,revoked=0", id, o.capability, o.scope_kind, o.scope_id, o.effect, at, actor, at);
       audit(app, actor, "member.capabilities", id, { preset, overrides: body.data.overrides });
     });
-    if (listenChanged) setAssist(app, { people: { [id]: { listen: listenWanted ?? null } } });
+    if (Object.keys(assistPatch).length) setAssist(app, { people: { [id]: assistPatch } });
     app.events.emit("member-access", id);
     return memberCapabilities(app, id);
   });

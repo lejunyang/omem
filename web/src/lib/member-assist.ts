@@ -6,7 +6,7 @@ import type { Routine } from "./routine.js";
  * settings card, a member's row under 设置 → 成员 and the account page share.
  */
 export type AccountUse = "own" | "shared" | "owner";
-export type Assist = { routine: boolean; uses: AccountUse[]; perDay: number; listen: boolean; today: boolean; todayAt: string | null; flowReview: boolean; push: boolean };
+export type Assist = { routine: boolean; uses: AccountUse[]; perDay: number; listen: boolean; skills: boolean; today: boolean; todayAt: string | null; flowReview: boolean; push: boolean };
 export type AssistOverride = Partial<Assist>;
 export type SelfSwitch = { on: boolean; locked: boolean; lark: boolean };
 /** GET /api/me/assist, GET /api/members/:id/assist (the latter with `defaults` and `ownerTodayAt`). */
@@ -31,9 +31,9 @@ export const USE_HINT: Record<AccountUse, string> = {
 };
 
 /** The switches that are on or off, by name, in the order the card lists them. */
-export const SWITCHES = ["routine", "today", "flowReview", "push", "listen"] as const;
+export const SWITCHES = ["routine", "today", "flowReview", "push", "listen", "skills"] as const;
 export type SwitchKey = (typeof SWITCHES)[number];
-export const SWITCH_LABEL: Record<SwitchKey, string> = { routine: "例行推进", today: "每天的事项卡", flowReview: "流程回顾", push: "推到飞书", listen: "观察" };
+export const SWITCH_LABEL: Record<SwitchKey, string> = { routine: "例行推进", today: "每天的事项卡", flowReview: "流程回顾", push: "推到飞书", listen: "观察", skills: "自己的技能" };
 
 export const usesText = (uses: AccountUse[]) => uses.map((u) => USE_LABEL[u]).join(" → ");
 
