@@ -142,6 +142,25 @@ describe("持续跟进的规则", () => {
       } finally { await deleteSituation(app, "owner", c.id); }
     }, 90_000);
 
+    it("本人已经在群里回了：帮你回复不看也不弹卡片，告诉处理的这一轮", async () => {
+      const { context: c } = await saveSituation(app, "owner", { name: "项目 C 值班", note: "核对项目 C 的问题", recognize: "群里有人提问",
+        knobs: { batchMinutes: 0, firstLook: true, firstTo: "ephemeral" } });
+      try {
+        const t = Date.now();
+        run(app.db, "insert into lark_messages(message_id, chat_id, sender_kind, sender_name, content, create_ms) values(?,?,?,?,?,?)", "om_c_ask", "oc_demo", "user", "小王", "演练开始 项目 C 帮忙看看", t - 60_000);
+        run(app.db, "insert into lark_messages(message_id, chat_id, sender_kind, sender_name, content, create_ms) values(?,?,?,?,?,?)", "om_c_owner", "oc_demo", "owner", "本人", "我来看", t - 30_000);
+        await dispatchRuleEvent(app, signal("om_c_ask", "演练开始 项目 C 帮忙看看"));
+        const [i] = listSituations(app, "owner", { contextId: c.id });
+        const [look] = lookOf(i.conversationId);
+        expect((await waitForRun(app, look.id)).output).toMatchObject({ yielded: "这几条之后本人已经在群里回了", quiet: true });
+        expect((await waitForRun(app, look.id)).output.stages).not.toHaveProperty("look");
+        const handlerRun = one<{ id: string }>(app.db, "select id from runs where lane=? and kind='ask'", i.conversationId)!;
+        expect((await waitForRun(app, handlerRun.id)).status).toBe("done");
+        expect(promptsOf().find(p => p.includes(`# 持续跟进：${i.title}`))).toContain("本人已经在管这一次");
+        expect(sent).toHaveLength(0);
+      } finally { await deleteSituation(app, "owner", c.id); }
+    }, 90_000);
+
     it("手工开始超时照常处理，非群事件降为私聊；当天先看上限不挡新开", async () => {
       setFirstLookBudgetForTests(2000);
       const { context: c } = await saveSituation(app, "owner", { name: "手工演练", note: "核对范围", recognize: "群里说了演练开始",

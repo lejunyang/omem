@@ -145,12 +145,22 @@ const DRAFT_WAITS_MS = 24 * 3600_000;
 export function answeredMeanwhile(app: App, input: FirstLookInput, messages: LookMessage[], since: string): string | null {
   const chat = input.chat?.id, l = input.listen;
   if (!chat || !l) return null;
+  const said = chatAnsweredSince(app, chat, messages, since);
+  if (said) return said;
+  if (one(app.db, `select 1 from card_interactions where status = 'open' and purpose = 'watch-draft' and conversation_id = ?
+    and json_extract(payload, '$.chatId') = ? and created_at >= ? limit 1`, l.conversationId, chat, new Date(Date.now() - DRAFT_WAITS_MS).toISOString())) return "这个群还有一条等本人确认的草稿";
+  return null;
+}
+
+/**
+ * A reply that went into the chat after these messages: omem's answer since `since` (this machine's
+ * clock, as lark_sent.at is), or the owner's own words (Feishu's clock, against the messages' own times).
+ */
+export function chatAnsweredSince(app: App, chat: string, messages: LookMessage[], since: string): string | null {
   if (one(app.db, "select 1 from lark_sent where chat_id = ? and purpose = 'answer' and at >= ? limit 1", chat, since)) return "这几条之后已经有回复发进了这个群";
   const ids = messages.map((m) => m.id);
   const last = ids.length ? one<{ ms: number | null }>(app.db, `select max(create_ms) ms from lark_messages where message_id in (${ids.map(() => "?").join(",")})`, ...ids)?.ms : null;
   if (last && one(app.db, "select 1 from lark_messages where chat_id = ? and sender_kind = 'owner' and create_ms > ? limit 1", chat, last)) return "这几条之后本人已经在群里回了";
-  if (one(app.db, `select 1 from card_interactions where status = 'open' and purpose = 'watch-draft' and conversation_id = ?
-    and json_extract(payload, '$.chatId') = ? and created_at >= ? limit 1`, l.conversationId, chat, new Date(Date.now() - DRAFT_WAITS_MS).toISOString())) return "这个群还有一条等本人确认的草稿";
   return null;
 }
 

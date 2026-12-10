@@ -2,9 +2,10 @@ import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { now, truncate } from "../core/util.ts";
 import { createRun } from "../agents/runs.ts";
-import { looksToday } from "../channels/listen-first-look.ts";
+import { chatAnsweredSince, looksToday } from "../channels/listen-first-look.ts";
+import { noteYield } from "../core/handling.ts";
 import type { ListenContext } from "../channels/listen.ts";
-import { DEST_TEXT, type Delivered, type FirstLookInput, type Outcome } from "../rules/first-look.ts";
+import { DEST_TEXT, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../rules/first-look.ts";
 import { PROBE_NO_MATCH, probesText, runProbes, type ProbeResult } from "../rules/probes.ts";
 import type { RuleEvent } from "../rules/types.ts";
 import type { SituationInstance } from "./instances.ts";
@@ -33,6 +34,20 @@ function probeEvent(text: string, e?: RuleEvent): Record<string, unknown> {
 
 export function lookStillNeeded(app: App, instanceId: string) {
   return !!one(app.db, "select 1 from situation_instances where id=? and status='active' and closing_run is null", instanceId);
+}
+
+/**
+ * The owner already took this up in the chat (his own words after the trigger, or an omem answer sent
+ * there since): the look sends no card. Returns what the handler is told, or null to go on.
+ */
+export function ownerTookItUp(app: App, input: FirstLookInput, messages: LookMessage[], runId: string) {
+  const chat = input.chat?.id;
+  if (!chat || !messages.length) return null;
+  const since = messages.map(m => m.at).sort()[0];
+  const why = chatAnsweredSince(app, chat, messages, since);
+  if (!why) return null;
+  for (const m of messages) noteYield(app, { event: m.id, actor: "watch", to: "本人", reason: `${why}，帮你回复让开`, runId });
+  return { why, situationLook: `帮你回复没有发：${why}。本人已经在管这一次，先读群里本人说了什么，接着跟进，不重复本人的话。` };
 }
 
 export function probeMaterial(results: ProbeResult[]) {

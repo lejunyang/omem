@@ -186,6 +186,13 @@ async function enough(app: App, r: Run, input: FirstLookInput, messages: LookMes
   }
 }
 
+function yieldToOwner(ctx: RunContext, stages: Record<string, unknown>, t: { why: string; situationLook: string }, o?: Outcome) {
+  ctx.event("status", { text: `第一条没有发：${t.why}` });
+  const out = { ...(o ? { answer: o.text, outcome: o.outcome } : {}), stages, yielded: t.why, situationLook: t.situationLook, quiet: true };
+  ctx.output(out);
+  return out;
+}
+
 /** Run kind first-look (agents/jobs.ts). */
 export async function firstLookRun(ctx: RunContext) {
   const { app } = ctx;
@@ -217,6 +224,9 @@ export async function firstLookRun(ctx: RunContext) {
     if (results.length) ctx.event("status", { text: `预查（${Date.now() - p0} 毫秒）：${results.map((x) => `「${x.name}」${x.skipped ? "跳过" : x.ok ? "完成" : x.timedOut ? "超时" : "失败"}`).join("、")}` });
     const situationProbes = situation?.probeMaterial(results);
     ctx.output({ stages, ...(situationProbes ? { situationProbes } : {}) });
+    // The owner is already on it in the chat: no look, no card; the handler is told why.
+    const tookUp = situation?.ownerTookItUp(app, input, messages, r.id);
+    if (tookUp) return yieldToOwner(ctx, stages, tookUp);
     // 2. the first look
     const l0 = Date.now();
     const direct = directOutcome(results);
@@ -270,6 +280,8 @@ export async function firstLookRun(ctx: RunContext) {
     }
     // 4. the first message
     if (input.situation && !situation?.lookStillNeeded(app, input.situation.instanceId)) return { quiet: true };
+    const tookUpMeanwhile = situation?.ownerTookItUp(app, input, messages, r.id);
+    if (tookUpMeanwhile) return yieldToOwner(ctx, stages, tookUpMeanwhile, o);
     ctx.output({ firstLookResult: { outcome: o.outcome, text: o.text, evidence: o.evidence, next: o.next, reason: o.reason, by: o.by }, lookedMessageIds: messages.map((message) => message.id) });
     const delivered = await deliverFirst(app, r, input, messages, o);
     stages.first = { at: delivered.at, to: delivered.to, why: delivered.why };
