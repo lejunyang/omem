@@ -50,6 +50,14 @@ export type CatalogEntry = {
    */
   ownMemoryOff?: { args?: string[]; env?: Record<string, string> };
   /**
+   * The agent runs the commands it starts in a sandbox of its own, writable only in its working folder and
+   * /tmp: how it is told about the other folders omem lets the run write (its scratch and artifact folders,
+   * the workspace, folders the owner opened), so what omem announces as writable is. `codex-permissions`:
+   * a permission profile extending the agent's `:workspace` one, made the default with `-c` (Codex-family
+   * config). A session mode set afterwards replaces it, so omem sets none when the current one is wanted.
+   */
+  extraWritable?: "codex-permissions";
+  /**
    * How the plan's usage limits of the logged-in account can be read (agents/quota.ts):
    * `codex-app-server` asks `codex app-server` (account/rateLimits/read), `claude-usage` runs the
    * local `/usage` command in an ACP session; `antigravity-usage` reads the CLI's structured /usage.
@@ -108,7 +116,7 @@ export const acpCatalog: CatalogEntry[] = [
   },
   // headless_queue_status: traex reports the provider queue as session_info_update._meta.trae.queueStatus.
   {
-    id: "traex", statePaths: ["${TRAE_HOME:-~/.trae}"], name: "TraeX", command: "traex", args: ["acp", "serve", "-c", "features.headless_queue_status=true"], ownMemoryOff: { args: ["-c", "features.memories=false"] }, archiveArgs: ["archive"], previousArgs: [["acp", "serve"]], model: "gpt-6.1-sol", effort: "low", install: "安装 TraeX CLI", skills: { read: ["${TRAE_HOME:-~/.trae}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
+    id: "traex", statePaths: ["${TRAE_HOME:-~/.trae}"], name: "TraeX", command: "traex", args: ["acp", "serve", "-c", "features.headless_queue_status=true"], ownMemoryOff: { args: ["-c", "features.memories=false"] }, extraWritable: "codex-permissions", archiveArgs: ["archive"], previousArgs: [["acp", "serve"]], model: "gpt-6.1-sol", effort: "low", install: "安装 TraeX CLI", skills: { read: ["${TRAE_HOME:-~/.trae}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
     quota: { command: "traex", args: ["debug", "models", "--remote"], soft: true, mapping: {
       items: ["models"], model: ["slug"], usedPercent: ["business_metadata", "internal_daily_usage", "usagePercent"],
       resetsAt: ["business_metadata", "internal_daily_usage", "resetTime"], windowMinutes: 1440, resetUnit: "seconds",
@@ -295,6 +303,15 @@ export function entryForProfile(profile: Pick<AgentProfile, "source" | "id" | "c
 export function ownMemoryOff(profile: Pick<AgentProfile, "source" | "id" | "command">): { args: string[]; env: Record<string, string> } {
   const off = entryForProfile(profile)?.ownMemoryOff;
   return { args: off?.args ?? [], env: off?.env ?? {} };
+}
+
+/** Launch args that let the agent's own sandbox write the folders omem's lets this run write (extraWritable). */
+export function extraWritableArgs(profile: Pick<AgentProfile, "source" | "id" | "command">, dirs: (string | undefined)[]): string[] {
+  const paths = [...new Set(dirs.filter((d): d is string => !!d && d.startsWith("/") && d !== "/" && !/[\x00-\x1f]/.test(d)))];
+  if (entryForProfile(profile)?.extraWritable !== "codex-permissions" || !paths.length) return [];
+  // JSON strings are TOML basic strings for these (no control characters).
+  return ["-c", 'default_permissions="omem"', "-c", 'permissions.omem.extends=":workspace"',
+    "-c", `permissions.omem.filesystem={${paths.map(p => `${JSON.stringify(p)}="write"`).join(",")}}`];
 }
 
 /** A saved profile with the catalog's current default args when it still has an earlier default. */
