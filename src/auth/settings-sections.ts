@@ -276,6 +276,10 @@ export function settingsPatch(config: Config, body: unknown): Values {
       if (key === "embeddings") {
         for (const field of ["keyRef", "url", "dimensions"]) if (merged[field] === null) delete merged[field];
       }
+      // A preview way turned off from the settings card: null or an empty value takes it out.
+      if (key === "preview") {
+        for (const field of ["port", "host", "url", "ports"]) if (merged[field] === null || merged[field] === "") delete merged[field];
+      }
       if (key === "ai" && Array.isArray(val.providers)) {
         // Older settings clients omit limits when they save the provider list. Null explicitly clears it.
         const limits = new Map(config.ai.providers.map(p => [p.id, p.limits]));
