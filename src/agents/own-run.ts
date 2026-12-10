@@ -6,6 +6,8 @@ import { keyedHome } from "../core/ai-keys.ts";
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { listAgentSpecs } from "./specs.ts";
+import { personalSkillsDir } from "./personal-skills.ts";
+import { OWNER } from "../core/users.ts";
 import { listRoleStates } from "./builtin-roles.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { checkBackendCommandState } from "./credential-registry.ts";
@@ -120,8 +122,12 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   for (const file of existing) {
     if (!statSync(file).isFile()) throw new Error("沙箱状态文件需要普通文件：" + file);
   }
-  const machineSkills = (context.userId ?? runUser(app, runId ?? null)) === "owner" && !context.restricted
+  const machineSkills = (context.userId ?? runUser(app, runId ?? null)) === OWNER && !context.restricted
     ? [join(data, "library", "_skills"), join(data, "agent-skills", "hubs")] : [];
+  if (machineSkills.length) {
+    const ownSkills = personalSkillsDir(app, OWNER);
+    if (existsSync(ownSkills)) machineSkills.push(ownSkills);
+  }
   // A member account's install mount (the Doubao CLI's app folder) lies in the backend's own state
   // here, which it writes (its runtime lock): only the executable's folder stays read-only (ownMounts).
   const runtime = [join(data, "bin"), ...machineSkills, omemInstallDir(), dirname(dirname(process.execPath)),
