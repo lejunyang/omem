@@ -180,7 +180,31 @@ const win = process.platform === "win32";
 // A wrapper that ends up starting a wrapper again (its own file under another path, another data
 // directory's wrappers, a mount) would recurse without end, one process per level. Stop before asking omem.
 const depth = Number(process.env.OMEM_GATE_DEPTH) || 0;
-if (process.env.OMEM_GATE_SPAWN === name + ":" + process.ppid || depth >= ${GATE_MAX_DEPTH}) {
+// The program a wrapper started may be a forwarder that skips only itself and execs the next "name" on PATH,
+// which is this wrapper again. When the wrapper that started it is still our parent and is running exactly
+// this call (read from /proc, so not where that is missing), omem already allowed it: run the next program
+// on PATH after the ones tried, without asking again.
+function sameCallAsParent() {
+  try {
+    const parent = tapeFs.readFileSync("/proc/" + process.ppid + "/cmdline", "utf8").split("\0");
+    if (parent.at(-1) === "") parent.pop();
+    const self = tapeFs.realpathSync(fileURLToPath(import.meta.url));
+    const at = parent.findIndex(a => a.endsWith("command-gate.mjs") && (() => { try { return tapeFs.realpathSync(a) === self; } catch { return false; } })());
+    if (at < 0) return false;
+    const call = parent.slice(at + 1);
+    return call.length === args.length + 1 && call[0] === name && args.every((a, i) => call[i + 1] === a);
+  } catch { return false; }
+}
+function triedBefore() {
+  try {
+    const t = JSON.parse(process.env.OMEM_GATE_TRIED || "null");
+    return t && t.name === name && Array.isArray(t.files) ? t.files.filter(f => typeof f === "string") : [];
+  } catch { return []; }
+}
+const reentered = process.env.OMEM_GATE_SPAWN === name + ":" + process.ppid;
+const forwarded = reentered && !win && sameCallAsParent();
+const tried = forwarded ? triedBefore() : [];
+if ((reentered && !forwarded) || depth >= ${GATE_MAX_DEPTH}) {
   process.stderr.write("[omem] 命令 " + name + " 经 omem 的命令拦截垫片又启动了垫片自己（嵌套 " + (depth + 1) + " 层），可能在循环启动，不执行。\n");
   process.exit(DENIED);
 }
@@ -219,7 +243,7 @@ function realCommand() {
       const f = join(d, name + e);
       try {
         const st = statSync(f);
-        if (!st.isFile() || same(f, join(guarded, name + e)) || isWrapper(f, st.size)) continue;
+        if (!st.isFile() || same(f, join(guarded, name + e)) || isWrapper(f, st.size) || tried.some(t => same(f, t))) continue;
         accessSync(f, win ? constants.F_OK : constants.X_OK);
         return f;
       } catch {}
@@ -360,7 +384,7 @@ if (localGit && name === "git" && !remoteGit(args)) {
       input.length > 8192 || runInNewContext("new RegExp(pattern).test(input)", { pattern, input }, { timeout: 25 })));
   } catch { /* Ask the host if the local check cannot decide. */ }
 }
-const v = local ? { decision: "allow" } : await ask();
+const v = forwarded || local ? { decision: "allow" } : await ask();
 if (v.decision !== "allow") fail(v.message || "omem 的命令规则不允许执行 " + name + "。");
 if (v.notice) process.stderr.write("[omem] " + v.notice + "\n");
 const tape = v.tape ? taper() : null;
@@ -456,7 +480,8 @@ if (v.permit) {
 const file = isolated ? (name === "git" && !remoteGit(args) ? "/tmp/.omem-programs/git" : null) : realCommand();
 if (!file) await failSeen(127, "omem 放行了 " + name + "，但 PATH 里（除拦截目录外）找不到这个命令。");
 let child;
-const env = { ...process.env, OMEM_GATE_DEPTH: String(depth + 1), OMEM_GATE_SPAWN: name + ":" + process.pid };
+const env = { ...process.env, OMEM_GATE_DEPTH: String(depth + 1), OMEM_GATE_SPAWN: name + ":" + process.pid,
+  OMEM_GATE_TRIED: JSON.stringify({ name, files: [...tried, file] }) };
 if (win && /\.(cmd|bat)$/i.test(file)) {
   const q = (s) => (s === "" || /[\s"&|<>^()%!,;=]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s);
   child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", '"' + [file, ...args].map(q).join(" ") + '"'], { stdio, env, windowsVerbatimArguments: true });
