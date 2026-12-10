@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：服务启动慢时不再报失败
+
+常驻机器 12-09 重启后，开机自启的 `omem service start` 等了约两分钟网页还没响应（大数据目录冷启动），按失败退出，systemd 单元一直显示失败停止；PM2 早已把 omem 拉起来，之后正常运行。`upgrade.ts --restart` 偶尔打印“重启后台服务 失败”也是同一原因。
+
+- `stillStarting`（`src/core/service.ts`）：网页检查等不到回应，但 PM2 拉起的还是同一个进程、仍在运行、等待期间没重启过，就算“还在启动”：输出写“还在启动”，`service start` / `restart` 退出码 0。进程换了、重启过或不在运行时仍是 1。
+- 验收 31c。
+
 ## 2026-12-10：`git archive --remote` 走执行器，用成员自己的 Git 登录
 
 成员的编码运行里，`pnpm gen-rpc` 按文件下载 IDL 时调用 `git archive --remote=git@<代码主机>:…`，连续报 “Host key verification failed”；同一轮里 `git clone`、`git ls-remote` 都成功。原因是宿主只把 push/fetch/pull/clone/ls-remote（以及 `remote update`、`submodule update --remote`）当远端操作交给执行器，`archive` 被当成本地命令留在 Agent 沙箱里直接跑，里面的 ssh 拿不到成员登录供给的 SSH 配置和 known_hosts。
