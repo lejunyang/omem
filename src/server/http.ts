@@ -201,6 +201,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // The preview port (server/preview-open.ts): previews opened by path, beside omem's own port.
   let previewPort: import("node:http").Server | null = null;
   let stopPreviewMock: (() => void) | undefined;
+  // Each preview's own port (server/preview-direct.ts, `preview.ports`).
+  let directPorts: import("./preview-direct.ts").DirectPorts | null = null;
   server.addHook("onClose", async () => {
     holdCloudGrants(app);
     await closeAllRunGit(app, true);
@@ -210,6 +212,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const pv = previewPort;
     previewPort = null;
     await stopPreviewPort(pv);
+    const dp = directPorts;
+    directPorts = null;
+    await dp?.stop();
     stopPreviewMock?.();
   });
   // Every API route, for test/route-perms.test.ts: each must say what it needs (src/auth/routes.ts).
@@ -4572,6 +4577,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
       ["QQ / 微信（OneBot）", (c) => c.onebot],
       // Schedules and the run queue follow it at once (core/node-mode.ts); channels and background loops only from a start.
       ["这台的用途（渠道和后台循环）", (c) => c.node.mode ?? "full"],
+      ["预览端口和直通端口", (c) => [c.preview?.port, c.preview?.ports, c.preview?.url]],
     ];
     const restart = atStartup.filter(([, pick]) => JSON.stringify(pick(app.config)) !== JSON.stringify(pick(candidate))).map(([label]) => label);
     const changes = changedSettings(app.config, candidate, access.edit, access.owner);
@@ -4828,14 +4834,13 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   useRelayBase(app.baseUrl);
   if (!opts.quiet) console.log(`omem 已启动：${app.baseUrl}${dist ? "" : "（未找到网页构建产物，仅 API）"}`);
   if (app.config.preview?.port && app.config.preview.port === Number(url.port)) console.error("[omem] preview.port 和 omem 自己的端口相同，预览端口没有启动");
-  else if (app.config.preview?.port) {
-    stopPreviewMock = (await import("../uidesign/preview-mock.ts")).registerPreviewMock(app);
-    previewPort = await startPreviewPort(app, host, opts.quiet);
-    if (!previewPort) {
-      stopPreviewMock();
-      stopPreviewMock = undefined;
-    }
+  else if (app.config.preview?.port) previewPort = await startPreviewPort(app, host, opts.quiet);
+  if (app.config.preview?.ports) {
+    const own = [Number(url.port), app.config.preview.port].filter((p): p is number => !!p);
+    directPorts = await (await import("./preview-direct.ts")).startPreviewDirect(app, host, own, opts.quiet);
   }
+  // The forwarding layer's mocks (uidesign/preview-mock.ts): on whichever way previews open to others.
+  if (previewPort || directPorts) stopPreviewMock = (await import("../uidesign/preview-mock.ts")).registerPreviewMock(app);
   // HTTPS (HTTP/2) for browsers beside the plain port (src/server/secure.ts). Not starting it does
   // not stop omem: the plain port is still there.
   const https = app.config.https;

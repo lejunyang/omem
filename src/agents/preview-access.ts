@@ -4,7 +4,7 @@ import { all, one, run } from "../core/db.ts";
 import { accessibleSpaces, activeUser, findUser, OWNER } from "../core/users.ts";
 import { HttpError, now, sameSecret, sha256 } from "../core/util.ts";
 import type { PreviewViewer } from "./preview-hooks.ts";
-import { previewBasePath, previewRecord, previewSpace } from "./previews.ts";
+import { directRange, getPreview, previewBasePath, previewRecord, previewSpace, usesPreviewBase, type PreviewView } from "./previews.ts";
 
 /**
  * Who may open a preview on the preview port (docs/v2/preview.md, “经 omem 地址打开”), and the
@@ -49,9 +49,50 @@ export function previewOrigin(app: App, reqHost?: string): string | null {
   const c = app.config.preview;
   if (!c?.port) return null;
   if (c.url) return c.url.replace(/\/+$/, "");
-  const fromReq = (reqHost ?? "").split(",")[0].trim().replace(/:\d+$/, "");
-  const host = c.host ?? (fromReq || "localhost");
-  return `http://${host}:${c.port}`;
+  return `http://${previewHost(app, reqHost)}:${c.port}`;
+}
+
+/**
+ * The host name in links to previews: `preview.host`, else the one in `reqHost` (a `Host` header, its
+ * port taken off), else localhost. Only host-name characters pass (it is written into pages).
+ */
+export function previewHost(app: App, reqHost?: string): string {
+  const raw = (reqHost ?? "").split(",")[0].trim();
+  const fromReq = raw.startsWith("[") ? (/^\[[0-9a-fA-F:.]+\]/.exec(raw)?.[0] ?? "") : raw.replace(/:\d+$/, "");
+  const host = app.config.preview?.host ?? (/^[A-Za-z0-9.-]+$|^\[[0-9a-fA-F:.]+\]$/.test(fromReq) ? fromReq : "");
+  return host || "localhost";
+}
+
+/** A preview's own port (`preview.ports`): plain http on the host the links name. */
+export const directOrigin = (app: App, port: number, reqHost?: string) => `http://${previewHost(app, reqHost)}:${port}`;
+
+/** `url` is `origin` + `base` (the preview's root there: `/pv/<id>/` or `/`) when there is one. */
+export type PreviewShare = { url: string | null; reason: string | null; via: "path" | "direct" | null; origin?: string; base?: string };
+
+/**
+ * The address others open preview `id` at (no ticket or key in it), or why there is none: by path on
+ * the preview port when its command sets the base path, else on its own port (`preview.ports`). Null
+ * when neither way is on (previews are the owner's alone, as before).
+ */
+export function previewShare(app: App, id: string, reqHost?: string): PreviewShare | null {
+  const origin = previewOrigin(app, reqHost);
+  const range = directRange(app);
+  if (!origin && !range) return null;
+  const r = previewRecord(app, id);
+  if (!r) return { url: null, reason: "没有这个预览", via: null };
+  if (r.base && origin) return { url: `${origin}${r.base}`, reason: null, via: "path", origin, base: r.base };
+  let live: PreviewView | null = null;
+  try {
+    live = getPreview(id, 0);
+  } catch {}
+  if (r.direct_port && range) {
+    const at = directOrigin(app, r.direct_port, reqHost);
+    return { url: `${at}/`, reason: live?.direct?.reason ?? null, via: "direct", origin: at, base: "/" };
+  }
+  if (live?.direct?.reason) return { url: null, reason: live.direct.reason, via: null };
+  if (range) return { url: null, reason: "这个预览是在开直通端口（preview.ports）之前开的，重新开一次就能经链接打开", via: null };
+  if (live && !usesPreviewBase(live.command)) return { url: null, reason: "预览命令没有用 OMEM_PREVIEW_BASE 设开发服务的基础路径，不能经链接打开；开发服务认不了基础路径时，在设置里开直通端口（preview.ports）", via: null };
+  return { url: null, reason: "这个预览是在配置预览端口之前开的，重新开一次就能经链接打开", via: null };
 }
 
 export function issueTicket(app: App, id: string, userId: string): string {
@@ -145,11 +186,15 @@ const sign = (app: App, body: string) => createHmac("sha256", secret(app)).updat
 
 type Claim = { p: string; u?: string; k?: string; e: number };
 
-/** `Set-Cookie` for this preview's path only: HttpOnly, SameSite=Lax, Secure when served over https. */
-export function previewCookie(app: App, id: string, viewer: PreviewViewer, secure: boolean): string {
+/**
+ * `Set-Cookie` for this preview only: HttpOnly, SameSite=Lax, Secure when served over https. `path`: the
+ * preview's path on the preview port; `/` on its own port, where only its name (with the preview's id)
+ * tells it from another preview's (cookies do not tell ports apart).
+ */
+export function previewCookie(app: App, id: string, viewer: PreviewViewer, secure: boolean, path = previewBasePath(id)): string {
   const claim: Claim = { p: id, ...("userId" in viewer ? { u: viewer.userId } : { k: viewer.keyId }), e: Date.now() + COOKIE_HOURS * 3600_000 };
   const body = Buffer.from(JSON.stringify(claim)).toString("base64url");
-  return `${previewCookieName(id)}=${body}.${sign(app, body)}; Path=${previewBasePath(id)}; Max-Age=${COOKIE_HOURS * 3600}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
+  return `${previewCookieName(id)}=${body}.${sign(app, body)}; Path=${path}; Max-Age=${COOKIE_HOURS * 3600}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
 }
 
 /** Recent answers, so a page's dozens of asset requests do not each ask the database. */
