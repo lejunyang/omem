@@ -701,6 +701,8 @@ type Finding = {
 
 转换是导出的纯函数（`probe.ts` 的 `figmaToProbe` / `fitProbes`，`tokens.ts` 的 `variablesToTokens` / `stylesToTokens`，`components.ts` 的 `componentCatalog`），对照检查和 Figma 插件复用。`ProbeNode` 为此加了三个可选字段：`name`（图层名）、`vars`、`more`。
 
+规范文件的文字作为材料长期查（已实现，2026-12-11）：同一个平台包的 `file` 读取器盯着时按页面存，每页一份 `figma:page/<key>:<页面 id>`，画框分节、文字按阅读顺序、带超链接和评论；读一页用 `page` 读取器。做法和上限见 docs/v2/connectors.md“Figma 按页面”。材料只有文字、链接和评论，尺寸颜色仍走 `figma_node`。
+
 插件上下文的 `ctx.saveArtifact({ name, data, caption })`（`src/plugins/artifacts.ts`）：有运行时存成这次运行的产物（`src/agents/artifacts.ts` 的 `attachBytes`，带 key 的地址），没有运行时（插件页、外部 Agent）存成调用者的存储文件（`/api/files/<名字>`，和对话里的附件同一处）。单个 20 MB，隔离运行的插件经 rpc 同样能用。
 
 ### 9.2 写评论和开发资源（已实现，2026-12-10）
