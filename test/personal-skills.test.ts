@@ -8,6 +8,7 @@ import { findSkill, listSkills, saveAgentSpec, saveSkill, splitFrontmatter } fro
 import { fileHistory } from "../src/core/git.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { createApiToken, createUser, OWNER } from "../src/core/users.ts";
+import { setAssist } from "../src/core/member-assist.ts";
 import { BROWSER_STEPS_FILE } from "../src/remote/browser-steps.ts";
 import { profilesRoot, renameProfile } from "../src/remote/profiles.ts";
 import { testApp } from "./helpers.ts";
@@ -18,6 +19,8 @@ const status = (status: number, message: string | RegExp) => ({ status, message:
 describe("personal skills", () => {
   it("keeps each person's files out of other personal catalogs and the team catalog", () => {
     const app = testApp();
+    createUser(app, { name: "小王", id: "xiaowang", role: "member" });
+    setAssist(app, { defaults: { skills: true } });
     const skill = savePersonalSkill(app, "xiaowang", { ...sample("weekly"), files: { "references/z.md": "乙", "references/checks/a.md": "甲" } }, "user");
     expect(skill).toEqual({ ...sample("weekly"), status: "active", userId: "xiaowang", files: ["references/checks/a.md", "references/z.md"], shadowed: false });
     expect(findPersonalSkill(app, "xiaowang", "weekly")).toEqual(skill);
