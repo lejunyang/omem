@@ -74,7 +74,7 @@ import { addRunEvent, answeringNow, getRun, ResumeRunAt, runUser, stoppedMeanwhi
 import type { CodingRecovery } from "./code-recovery.ts";
 import { SandboxStartError } from "./spawn.ts";
 import { canonical, runAccess, under } from "./own-sandbox.ts";
-import { ownRun } from "./own-run.ts";
+import { ownCommandWorkspace, ownRun } from "./own-run.ts";
 import { applyGrants } from "./sandbox-grants.ts";
 import { workspaceMounts } from "./workspaces.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
@@ -878,11 +878,7 @@ export function prepareRun(
   const commandWork = (): WorkspaceMounts => {
     // The executor shares the run's final mounts: card-approved folders go with it too. A run on a
     // borrowed login replaces this workspace with an empty one below, so those one-offs get none.
-    if (isolation.box) {
-      const work = isolation.box.plan.work;
-      return { ...work, ro: [...work.ro, ...(isolation.box.grantRo ?? [])], rw: [...work.rw, ...(isolation.box.grantRw ?? [])],
-        grants: isolation.box.grants };
-    }
+    if (isolation.box) return ownCommandWorkspace(isolation.box);
     const dir = canonical(cwd);
     const shareCwd = ![canonical(app.home), canonical(account!.home), "/tmp", "/"].some(root => under(root, dir));
     const read = guestTurn || !allowWrites || !!input.shadow;
