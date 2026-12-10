@@ -116,7 +116,7 @@ export async function diag(app: App) {
   const root = packageRoot();
   const count = (sql: string) => one<{ n: number }>(app.db, sql)?.n ?? 0;
   const kv = (k: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", k)?.value ?? null;
-  const [version, memory, eventLoop, counts, tools, schedules, recentFailures, lark, accounts, replay, health, commandGate] = await Promise.all([
+  const [version, memory, eventLoop, counts, tools, schedules, recentFailures, lark, accounts, replay, health, commandGate, conformance] = await Promise.all([
     part("版本", async () => codeVersion(await root)),
     // RSS minus V8 heap and buffers is native memory (the local embedding model's arena, SQLite).
     // spawner: the helper that starts short commands (core/spawner.ts): its pid, commands run, crashes.
@@ -159,6 +159,8 @@ export async function diag(app: App) {
     // The hourly health numbers and open alerts (core/health.ts): the same as the data page's 服务状态.
     part("服务状态", () => import("./health.ts").then((m) => { const r = m.healthReport(app); return { status: r.status, alerts: r.alerts, lastHours: r.hours.slice(-3), sources: r.sources.slice(0, 5), searchStages: r.searchStages.slice(0, 5) }; })),
     part("命令拦截", () => import("../agents/command-gate-watch.ts").then(m => m.commandGateCheck(app))),
+    // The sandbox conformance matrix's last result in one line (agents/sandbox-conformance.ts); each check is in `conformance` of GET /api/security/sandbox.
+    part("沙箱兼容矩阵", () => import("../agents/sandbox-conformance.ts").then(m => m.conformanceSummary(app))),
   ]);
   return {
     node: nodeId(app),
@@ -170,6 +172,7 @@ export async function diag(app: App) {
     eventLoop,
     health,
     commandGate,
+    conformance,
     now: new Date().toISOString(),
     home: app.home,
     baseUrl: app.baseUrl,

@@ -2,6 +2,7 @@ import { isAbsolute, win32 } from "node:path";
 import { commandGate } from "../agents/command-gate.ts";
 import { evaluationExecution } from "../agents/credential-execution.ts";
 import { credentialArgs, credentialCommand } from "../agents/credential-outcome.ts";
+import { credentialReadOnly, describeCall, noteOperationFactHit } from "../agents/operation-facts.ts";
 import { addRunEvent } from "../agents/runs.ts";
 import type { ToolContext } from "../agents/tools.ts";
 import { OWNER } from "../core/users.ts";
@@ -58,6 +59,10 @@ export async function liveCommand(ctx: ToolContext, call: { command: string; arg
   const age = Date.now() - Date.parse(view.asOf);
   if (!(age >= 0) || !command.readOnly?.some(matches) || !entry.command.replay.live.some(rule => age <= rule.days * 86400_000 && matches(rule.match))) return null;
 
+  const judgeCall = { command: call.command, argv: call.args, cwd: call.cwd, member: OWNER, runId };
+  const operation = await describeCall(app, entry, judgeCall);
+  if (operation?.lendable === false || !(await credentialReadOnly(app, entry, judgeCall, operation, false)).read) return null;
+
   // Every arm is checked even when another arm already ran the query. Never consume a grant or open a card.
   onQuery();
   const rules = app.config.security.operationRules, legacy = app.config.security.commandRules;
@@ -70,6 +75,7 @@ export async function liveCommand(ctx: ToolContext, call: { command: string; arg
     return execution && { at, execution };
   });
   if (!result || !eligible() || !active()) return null;
+  noteOperationFactHit(app, runId, operation);
   const used: TapeLiveCall = { name: command.name, args: call.args, at: result.at, code: result.execution.code };
   view.tape.live.push(used);
   addRunEvent(app, runId, "status", { text: `实时查询：${command.name}（可能包含提问之后的数据）`, liveCommand: { name: used.name, at: used.at, code: used.code } });

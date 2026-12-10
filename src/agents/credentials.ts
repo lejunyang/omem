@@ -221,6 +221,7 @@ function precheckSubject(app: App, user: string, kind: string) {
 const verdictSchema = z.object({
   action: z.enum(["allow", "approve", "deny", "log"]), title: z.string().max(300).optional(),
   reason: z.string().max(1000).optional(), approver: z.enum(["caller", "owner"]).optional(), key: z.string().min(1).max(1024).optional(),
+  askEffect: z.boolean().optional(),
   remember: z.object({ setting: z.string().min(1).max(64), value: z.string().min(1).max(300).regex(/^\S+$/), label: z.string().min(1).max(40).optional() }).strict().optional(),
 }).strict().nullable();
 
@@ -250,6 +251,14 @@ export async function memberCommandLogin(app: App, holder: string, method: Crede
   } catch {
     // Neither plugin exceptions nor rejected values belong in an audit, HTTP reply or run event.
     throw new Error("无法为这条命令提供持有人的登录凭据，未执行命令");
+  }
+}
+
+export async function describeCredential(app: App, method: CredentialMethod, describe: NonNullable<CredentialCommand["describe"]>, call: CommandJudgeCall) {
+  try {
+    return await timed(method, 3000, async signal => await describe(call, context(app, OWNER, method, signal, "check")));
+  } catch {
+    return null;
   }
 }
 
@@ -334,7 +343,7 @@ export function expireCommandCredential(app: App, id: string, m: CredentialMetho
  * service said no permission, send the application link. Never waits for them.
  */
 export function inviteCredential(app: App, id: string, m: CredentialMethod, reason: "none" | "unauthenticated" | "expired" | "denied",
-  detail: { command: string; applyUrl: string | null; covered: boolean; ownerDenied?: boolean; loggedIn?: boolean }) {
+  detail: { command: string; applyUrl: string | null; covered: boolean; ownerDenied?: boolean; loggedIn?: boolean; result?: string }) {
   if (m.signal.aborted || (id === OWNER ? reason === "denied" || !canStartLogin(app, id, m) : !member(app, id)) ||
       (reason === "denied" && !detail.applyUrl)) return;
   const hold = credentialHold(app, id, m.kind), today = day(app);
@@ -343,7 +352,7 @@ export function inviteCredential(app: App, id: string, m: CredentialMethod, reas
   if (hold.notified[key] === today) return;
   const kept = Object.entries(hold.notified).filter(([k, v]) => !(k === "invite" || k.startsWith("denied:")) || v === today);
   save(app, id, m.kind, { ...hold, notified: { ...Object.fromEntries(kept), [key]: today } });
-  const covered = detail.covered ? `这次先用${nameForOthers(app, OWNER)}的登录查了；` : "";
+  const covered = detail.covered ? `这次先用${nameForOthers(app, OWNER)}的登录查了；${detail.result ? `结果：${detail.result}；` : ""}` : "";
   if (reason === "denied" && detail.ownerDenied) {
     notify(app, { userId: id, title: `${m.name}：这个资源要申请权限`,
       body: `运行 ${detail.command} 时，用${nameForOthers(app, OWNER)}的账号也没有这个资源的权限。可前往 ${detail.applyUrl} 用你自己的账号申请` +
@@ -569,7 +578,8 @@ export function refreshCredential(app: App, id: string, kind: string) {
 function canCheck(id: string, state: Hold["state"]) {
   return id === OWNER || state !== "none";
 }
-export function checkCredential(app: App, id: string, kind: string) {
+export function checkCredential(app: App, id: string, kind: string,
+  opts: { remind?: boolean; timeoutMs?: number; onChecked?: (state: "missing" | "expired" | "logged-in") => void } = {}) {
   const m = requireCredential(kind);
   return serial(keyOf(app, id, kind), async () => {
     const s = credentialHold(app, id, kind);
@@ -579,10 +589,12 @@ export function checkCredential(app: App, id: string, kind: string) {
       return { ...s, checkedDay: day(app) };
     }
     try {
-      const result = checkResult.parse(await timed(m, 120_000, signal => m.check!(context(app, id, m, signal, "check"))));
+      const result = checkResult.parse(await timed(m, opts.timeoutMs ?? 120_000, signal => m.check!(context(app, id, m, signal, "check"))));
       const expiresAt = result.state === "missing" || result.expiresAt === null ? undefined : result.expiresAt ?? s.expiresAt;
       let state: Hold["state"] = result.state === "missing" ? "missing" : result.state === "expired" || expiresAt !== undefined && expiresAt <= Date.now() ? "expired" : "logged-in";
       if (state !== "logged-in" && renewableLogin(id, m, s)) {
+        // A command needs the check's actual verdict even while the hold stays usable for automatic renewal.
+        opts.onChecked?.(state);
         retryRefresh(app, id, m, { ...s, checkedDay: day(app) }, "检查发现访问令牌不可用", true);
         return credentialHold(app, id, kind);
       }
@@ -590,6 +602,7 @@ export function checkCredential(app: App, id: string, kind: string) {
       const unchanged = s.state === "expired" && (s.error === REFRESH_REJECTED ||
         s.error === COMMAND_EXPIRED && expiresAt === s.expiresAt && (result.user ?? s.user) === s.user);
       if (unchanged) state = "expired";
+      opts.onChecked?.(state);
       save(app, id, kind, { ...credentialHold(app, id, kind), state,
         suppliedBackends: id === OWNER ? m.provides.backends : s.suppliedBackends,
         user: result.state === "missing" && !unchanged ? undefined : result.user ?? s.user, expiresAt,
@@ -601,9 +614,9 @@ export function checkCredential(app: App, id: string, kind: string) {
       }
     } catch {
       save(app, id, kind, { ...credentialHold(app, id, kind), checkedAt: now(), checkedDay: day(app), error: s.error === REFRESH_REJECTED ? s.error : "检查失败，请稍后重试" });
-      if (!renewableLogin(id, m, s) && s.error !== REFRESH_REJECTED && !idleHold(id, s)) reminder(app, id, m, "failed");
+      if (opts.remind !== false && !renewableLogin(id, m, s) && s.error !== REFRESH_REJECTED && !idleHold(id, s)) reminder(app, id, m, "failed");
     }
-    remindHold(app, id, m);
+    if (opts.remind !== false) remindHold(app, id, m);
     return credentialHold(app, id, kind);
   });
 }

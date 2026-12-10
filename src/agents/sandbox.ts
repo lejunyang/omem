@@ -153,6 +153,8 @@ export type WorkspaceMounts = Pick<SandboxPlan, "ro" | "rw" | "links" | "pointer
    * where it leads): writable even inside the read-only tree, so a review can run its tests (workspaces.ts).
    */
   ignored?: string[];
+  /** Card-approved mounts merged into this plan (sandbox-grants.ts), so sandbox-access.ts can name them. */
+  grants?: import("./sandbox-grants.ts").AppliedGrant[];
 };
 
 /**

@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 274,
+  "sqliteVersion": 276,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1643,6 +1643,11 @@
       ]
     },
     {
+      "table": "operation_facts",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "outlet_deliveries",
       "column": "seq",
       "references": []
@@ -2033,6 +2038,11 @@
       ]
     },
     {
+      "table": "sandbox_grants",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "schedules",
       "column": "rowid",
       "references": []
@@ -2417,12 +2427,12 @@
     },
     {
       "file": "src/core/pull.ts",
-      "line": 181,
+      "line": 183,
       "sql": "select rowid as _rowid, * from ${…}"
     },
     {
       "file": "src/core/pull.ts",
-      "line": 183,
+      "line": 185,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {

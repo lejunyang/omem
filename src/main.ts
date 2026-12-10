@@ -258,6 +258,8 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   });
   if (opts.background !== false) {
     startMemoryWatch();
+    // The sandbox conformance matrix (agents/sandbox-conformance.ts): once a few minutes after startup when no run is going, again when its fingerprint moves.
+    void import("./agents/sandbox-conformance.ts").then(m => m.scheduleConformance(app)).catch(e => console.warn("[omem] 沙箱兼容矩阵没有排上：" + e.message));
     // diag.heapSampling: where the V8 heap goes, while the owner has it on (core/heap-sampling.ts).
     void import("./core/heap-sampling.ts").then((m) => m.startHeapSampling(app));
     startLoopMonitor();

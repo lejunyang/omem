@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { commandGateDir } from "../src/agents/command-gate.ts";
-import { createRun } from "../src/agents/runs.ts";
+import { setOperationFact } from "../src/agents/operation-facts.ts";
+import { createRun, runEvents } from "../src/agents/runs.ts";
 import { prepareRun, protectedCommandsNote } from "../src/agents/runner.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
@@ -18,7 +19,7 @@ let app: ReturnType<typeof testApp>, server: Awaited<ReturnType<typeof startServ
 let token: string, runId: string, home: string;
 
 beforeEach(async () => {
-  home = realpathSync(mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/var/tmp", "omem-protected-run-home-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "omem-protected-run-home-")));
   vi.stubEnv("HOME", home);
   vi.stubEnv("USERPROFILE", home);
   vi.stubEnv("OPENAI_API_KEY", "sk-not-for-commands");
@@ -133,5 +134,25 @@ posixIt("云端运行只跑插件登记为只读的调用：命中 readOnly 或 
       expect(out.text, out.text).toContain("云端运行经这个工具只能跑只读命令，没有执行");
       expect(out.text).not.toContain("ran ");
     }
+  } finally { drop(); }
+});
+
+
+posixIt("云端工具按本人认定放行只读调用，写认定覆盖静态只读声明", async () => {
+  const plugin = "fixture:remote", name = "remote-cli";
+  writeFileSync(join(app.home, "bin-fixtures", name), "#!/bin/sh\necho ran \"$@\"\n", { mode: 0o755 });
+  const drop = registerCredential("fixture", { id: "remote", name: "示例平台", login: async () => ({ user: "demo" }), provides: { commands: [{
+    name, readOnly: [{ subcommand: ["list"] }],
+    describe: call => ({ op: call.argv[0]!, effect: "unknown", lendable: !call.argv.includes("--profile") }),
+  }] } }, () => ({}), app);
+  const cloud = { ...toolContextForToken(app, token)!, via: "cloud-http" as const };
+  const call = (args: string[]) => callTool(cloud, "run_protected_command", { command: name, args });
+  try {
+    setOperationFact(app, "owner", { plugin, op: "query", effect: "read" });
+    setOperationFact(app, "owner", { plugin, op: "list", effect: "write" });
+    expect((await call(["query"])).text).toContain("ran query");
+    expect(JSON.stringify(runEvents(app, runId))).toContain("按本人的认定：只读（query）");
+    for (const args of [["list"], ["query", "--profile", "other"]])
+      expect((await call(args)).text).toContain("云端运行经这个工具只能跑只读命令，没有执行");
   } finally { drop(); }
 });

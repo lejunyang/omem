@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { describe, expect, it, vi } from "vitest";
+import { listOperationFacts, setOperationFact } from "../src/agents/operation-facts.ts";
 import { ownRun } from "../src/agents/own-run.ts";
 import { sandboxSupport } from "../src/agents/sandbox.ts";
 import { launch } from "../src/agents/spawn.ts";
@@ -61,7 +62,9 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       // Previews run on this device: what an id was started from and its key links (agents/preview-access.ts).
       "preview_records", "preview_keys",
       // What omem learned from failed commands (agents/command-learning.ts): this device's plugins, logins and repositories.
-      "command_trouble_reports", "learned_command_troubles", "command_trouble_proposals",
+      "command_trouble_reports", "learned_command_troubles", "command_trouble_proposals", "operation_facts",
+      // Card-approved sandbox mounts name paths on this machine's filesystem (agents/sandbox-grants.ts).
+      "sandbox_grants",
       // Who agreed to a rule using their identity (rules/run-as.ts): tied to this machine's members and their logins; a pulled copy asks again.
       "rule_run_as",
       // Each person's backend session in a conversation (agents/person-sessions.ts): this device's backends.
@@ -178,7 +181,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     }
   });
 
-  it("keeps Git signals and follow cursors on this device during snapshots, merges and overwrites", async () => {
+  it("keeps Git signals, follow cursors and operation facts on this device during pulls", async () => {
     const local = testApp(), remote = testApp();
     for (const [app, note] of [[local, "local observation"], [remote, "remote observation"]] as const)
       run(app.db, "insert into flow_signals(at,type,keys,item_id,stage_id,outcome) values(?,?,?,?,?,?)", "2026-11-15", "git.pushed", "[]", "demo", "push", note);
@@ -187,6 +190,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     for (const [app, commit] of [[local, "local_commit"], [remote, "remote_commit"]] as const)
       run(app.db, "insert into git_commit_cursors(space_id,branch,commit_id,updated_at,tip,tip_at) values('demo','main',?,'2026-11-15',?,'2026-11-15')", commit, commit);
     for (const [app, id] of [[local, "local"], [remote, "remote"]] as const) {
+      setOperationFact(app, "owner", { plugin: "acme:account", op: id, effect: "read" });
       run(app.db, "insert into pulled_repositories(space_id,checkout) values('personal',?)", id);
       const item = upsertItem(app, undefined, { title: "外部事项" });
       run(app.db, `insert into plugin_hook_deliveries(id,plugin,name,received_at,status,format,body,envelope,due_at)
@@ -201,6 +205,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     try {
       const copied = App.open(f.dbDir);
       expect(all(copied.db, "select * from pulled_repositories")).toEqual([]);
+      expect(listOperationFacts(copied, "owner")).toEqual([]);
       // Even a snapshot containing another device's checkout registrations confers no local grant.
       run(copied.db, "insert into pulled_repositories values('personal','foreign-copy')");
       expect(all(copied.db, "select id from plugin_hook_deliveries")).toEqual([]);
@@ -209,6 +214,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       try { expect(all(copied.db, "select * from flow_signals")).toEqual([]); expect(all(copied.db, "select * from item_follow_cursors")).toEqual([]); expect(all(copied.db, "select * from git_commit_cursors")).toEqual([]); }
       finally { copied.db.close(); }
       mergeLibrary(local, f);
+      expect(listOperationFacts(local, "owner").map(fact => fact.op)).toEqual(["local"]);
       expect(all(local.db, "select checkout from pulled_repositories")).toEqual([{ checkout: "local" }]);
       expect(all(local.db, "select id from plugin_hook_deliveries")).toEqual([{ id: "local" }]);
       expect(all(local.db, "select outcome from flow_signals")).toEqual([{ outcome: "local observation" }]);
@@ -217,6 +223,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       local.db.close(); localClosed = true;
       overwriteLocal(local.home, f);
       const after = App.open(local.home);
+      expect(listOperationFacts(after, "owner").map(fact => fact.op)).toEqual(["local"]);
       expect(all(after.db, "select * from pulled_repositories")).toEqual([]);
       expect(all(after.db, "select id,status from plugin_hook_deliveries")).toEqual([{ id: "local", status: "pending" }]);
       expect(all(after.db, "select id,cursor from item_provider_targets")).toEqual([{ id: "local", cursor: null }]);
