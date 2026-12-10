@@ -494,15 +494,35 @@ async function pushWorkBranch(root: string, wt: WorktreeRef, force: boolean, bef
     ? git(root, ["for-each-ref", "--contains", batchBase, "--format=%(refname)", `refs/remotes/origin/${wt.cutFrom ?? wt.targetBranch}`]).stdout.trim() : "";
   if (batchBase && (fetched.ok ? !known || !ancestor(root, batchBase, known) : !!known || !wt.newBranch || batchBase !== (wt.start ?? wt.base) || !publishedBase))
     throw new HttpError(409, `${wt.space} 的远端分支未包含这批的基线；先确认更早的检查点，或等整份交付`);
-  if (known && !ancestor(root, known, tip) && !force)
-    throw new HttpError(409, `origin/${wt.branch} 有本地没有的提交：先在分支面板“合并到”origin/${wt.branch}，或者确认要覆盖时选“强制推送”`);
-  const forced = !!known && !ancestor(root, known, tip);
+  const diverged = !!known && !ancestor(root, known, tip);
+  // A branch omem made whose pushed commits were only rewritten here (an amended message, a rebase onto the same changes)
+  // goes out over them: every remote-only commit has the same change locally, so nothing on origin is lost.
+  const rewritten = diverged && !force && wt.newBranch ? rewrittenOnly(root, tip, known) : 0;
+  if (diverged && !force && !rewritten) {
+    const extra = git(root, ["log", "--format=%h %s", "-5", `${tip}..${known}`]).stdout.trim().split("\n").filter(Boolean);
+    throw new HttpError(409, `origin/${wt.branch} 有本地没有的改动${extra.length ? `（${extra.join("；")}）` : ""}：先在分支面板“合并到”origin/${wt.branch}，或者确认要覆盖时选“强制推送”`);
+  }
+  const forced = diverged;
   const lease = batchBase || forced ? [`--force-with-lease=refs/heads/${wt.branch}:${known}`] : [];
   const r = await gitAsync(root, ["-c", "remote.origin.mirror=false", "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", ...lease, "origin", `${rev ?? `refs/heads/${wt.branch}`}:refs/heads/${wt.branch}`], { timeoutMs: 300_000 });
   if (!r.ok) throw new HttpError(409, `${before.length ? `${before.map((p) => p.branch).join("、")} 已推送；` : ""}推送 ${wt.space} 的 ${wt.branch} 失败：${(r.stderr || r.stdout).trim().slice(0, 800)}`);
   git(root, ["branch", `--set-upstream-to=origin/${wt.branch}`, wt.branch]);
-  return { space: wt.space, branch: wt.branch, at: new Date().toISOString(), head: tip, ...(forced ? { forced: true } : {}) };
+  return { space: wt.space, branch: wt.branch, at: new Date().toISOString(), head: tip, ...(forced ? { forced: true } : {}), ...(rewritten ? { rewritten } : {}) };
 }
+
+/**
+ * How many commits origin has that `tip` lacks, when each of them is only an older copy of a local one (same patch:
+ * amended message, author or date, or rebased unchanged); 0 when any carries a change of its own (merges always do).
+ */
+function rewrittenOnly(root: string, tip: string, known: string) {
+  const marks = git(root, ["rev-list", "--right-only", "--cherry-mark", `${tip}...${known}`]);
+  const lines = marks.ok ? marks.stdout.split("\n").filter(Boolean) : [];
+  return lines.length && lines.every((l) => l.startsWith("=")) ? lines.length : 0;
+}
+
+/** The confirmation's line for a push that went out over origin's older copies of the same commits. */
+export const rewrittenNote = (p: { space: string; branch: string; rewritten?: number }) =>
+  p.rewritten ? `${p.space}：origin/${p.branch} 上的 ${p.rewritten} 个提交是本地提交改写前的旧版本（改动一样，只是提交信息或哈希不同），已用本地版本覆盖` : "";
 
 /**
  * One confirmation or push per delegation at a time: with the network steps awaited, a second click (or a
@@ -551,7 +571,9 @@ async function deliverBranchWorkNow(app: App, runId: string, first: string, opts
     if (wt.pending && !rev) throw new HttpError(409, `${wt.space} 有一轮的提交没能放回分支 ${wt.branch}（${wt.pending.slice(0, 8)}，在工作区里）：等下一轮合并进来再推送`);
     const t = targetOf(app, runId, wt.space, { idle: !opts.heads });
     if (!git(t.root, ["remote", "get-url", "origin"]).ok) { notes.push(`${wt.space}：没有 origin，只在本地`); continue; }
-    pushed.push(await pushWorkBranch(t.root, wt, !!opts.force, pushed, rev, opts.bases?.[wt.space]));
+    const p = await pushWorkBranch(t.root, wt, !!opts.force, pushed, rev, opts.bases?.[wt.space]);
+    pushed.push(p);
+    if (p.rewritten) notes.push(rewrittenNote(p));
   }
   return { pushed, notes };
 }
@@ -673,7 +695,9 @@ async function confirmBranchRunNow(app: App, runId: string, opts: { squash?: str
       notes.push(`${wt.space}：${landLocally(t.root, wt, landingBranch(app, first, wt))}`);
       continue;
     }
-    pushed.push(await pushWorkBranch(t.root, wt, force, pushed));
+    const p = await pushWorkBranch(t.root, wt, force, pushed);
+    pushed.push(p);
+    if (p.rewritten) notes.push(rewrittenNote(p));
   }
   // Pushing took a while: a round queued meanwhile (a 续一轮 from the card) would code in a workspace about to go back.
   if (rounds(app, first).some((round) => round.status === "queued" || round.status === "running"))

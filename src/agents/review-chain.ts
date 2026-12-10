@@ -931,7 +931,7 @@ async function onDoneAnswer(app: App, ask: Ask, ctx: { codeRunId: string; labels
     const what = picked ?? FIX;
     const why = (e as Error).message;
     setAskResult(app, ask.id, `失败：没能${what}。${why}`);
-    notify(app, { userId: ask.userId, runId: run.id, title: `没能${what}：${name}`, body: `${round ? `${round}：` : ""}${why}\n\n${what === FIX ? "" : "改动还在工作区里，没有丢。"}处理后在交办页上再点一次。`, link, tone: "warning" });
+    notify(app, { userId: ask.userId, runId: run.id, title: `没能${what}：${name}`, body: `${round ? `${round}：` : ""}${why}\n\n${what === CONFIRM ? "提交都还在本地的工作分支上，没有丢。" : what === APPLY ? "改动还在交办自己的工作区里，没有丢。" : ""}处理后在交办页上再点一次。`, link, tone: "warning" });
   }
 }
 
