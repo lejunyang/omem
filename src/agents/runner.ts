@@ -887,7 +887,11 @@ export function prepareRun(
     const shareCwd = ![canonical(app.home), canonical(account!.home), "/tmp", "/"].some(root => under(root, dir));
     const read = guestTurn || !allowWrites || !!input.shadow;
     const work = workspace ?? { ro: read && shareCwd ? [dir] : [], rw: !read && shareCwd ? [dir] : [] };
-    return { ...work, rw: [...new Set([...work.rw, ...(input.inbox ? [canonical(input.inbox)] : [])])] };
+    return { ...work, rw: [...new Set([...work.rw, ...(input.inbox ? [canonical(input.inbox)] : [])])],
+      // Same host-selected paths as this member's Agent environment below. Borrowed one-offs
+      // replace the entire workspace, removing these directories and the grants together.
+      runDirs: { runDir: input.runId ? join(canonical(app.runsDir), input.runId, "scratch") : undefined,
+        artifactDir: input.inbox } };
   };
   const commandSandbox = isolation.box || account ? { profile, own: isolation.box, workspace: commandWork() } : undefined;
   const tmp = commandSandbox && acquireSandboxTmp(app, input.shadow || input.replay ? null : input.runId, userId, guestTurn, input.guestSenderId);

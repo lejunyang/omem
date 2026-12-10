@@ -22,6 +22,7 @@ import { homeStore, homeLayers, homeSubmounts, layersWork, overlaySupport } from
 import { addRunEvent, runUser } from "./runs.ts";
 import { defaultLoginPaths, canonical, normalizeSandbox, ownMounts, shortPath, under, type OwnSandbox } from "./own-sandbox.ts";
 import { applyGrants, grantCount } from "./sandbox-grants.ts";
+import { credentialMaskPlan, environmentLoginPaths } from "./mount-plan.ts";
 
 function backendState(profile: AgentProfile | undefined, profiles: AgentProfile[]) {
   const layout = profile && (profile.stateLayout ?? sourceOf(profile));
@@ -107,13 +108,9 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   const grant = (context.credentialState ?? []).map(rel => canonical(join(home, rel))).filter(path => declared.includes(path));
   const state = [...dirs, ...grant];
   const env = { ...process.env, ...profile?.env, ...context.env };
-  const loginFiles = ["SSH_AUTH_SOCK", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "GOOGLE_APPLICATION_CREDENTIALS",
-    "CLOUDSDK_CONFIG", "AZURE_CONFIG_DIR", "DOCKER_CONFIG", "GH_CONFIG_DIR", "GIT_CONFIG_GLOBAL", "GNUPGHOME"]
-    .flatMap(key => env[key] || []);
-  if (env.KUBECONFIG) loginFiles.push(...env.KUBECONFIG.split(":").filter(Boolean));
   const login = normalizeSandbox({ ...settings, writable: [], hidden: [...(settings.loginPaths ?? defaultLoginPaths),
-    ...loginFiles.filter(p => p.startsWith("/") && !p.startsWith("/dev/"))] }, home, data).hidden;
-  const masked = [...new Set([...login, ...declared])].filter(path => !grant.includes(path));
+    ...environmentLoginPaths(env)] }, home, data).hidden;
+  const masked = credentialMaskPlan({ login, declared, granted: grant, unique: true });
   const checked = normalizeSandbox({ ...config, writable: state }, home, data);
   for (const dir of checked.writable) checkStateDirectory(dir);
   // A keyed Codex / Claude Code points its config directory into the data directory, which the

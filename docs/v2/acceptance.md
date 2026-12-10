@@ -5863,3 +5863,9 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 撤销 | `DELETE /api/security/sandbox/grants/:id` 后下一轮不再挂载，审计有 `sandbox.grant.revoke`；成员会话调这两个接口 403 | 同上 |
 | 受限的运行 | 访客轮次报告沙箱挡路径直接被拒、不发卡；访客轮次和影子运行不带本人的授权挂载 | `test/command-trouble.test.ts` |
 | 设备间同步 | 全量快照和增量拉取都不带 `sandbox_grants`，覆盖本机数据后这张表保留本机的 | `test/pull-complete.test.ts` |
+| 判定表 | 每条出路至少一个正例，每个事实有“只改它就换出路”的例子；枚举 4608 种组合，写操作没有本人批准不走别人的登录、不能借的调用不走别人的登录、访客和出借关闭时没有借用出路 | `test/credential-route.test.ts` |
+| 借登录跑的命令交回文件 | 假命令在一次性目录里写普通文件、符号链接和顶层点文件：退出后只有普通文件出现在本轮 `/tmp/lent-output/<随机名>/`，权限 0600，输出末尾列出路径，运行事件记个数和字节；凭据状态文件和指向它的链接没有带回 | `test/lent-output.test.ts` |
+| 交回的限额和退路 | 超过 50 个、单个 20 MB、合计 100 MB 的跳过并说明有几个没交回；没开沙箱时放运行目录的 `scratch/lent-output/`；开了沙箱却拿不到本轮私有 `/tmp` 时保持“请用重定向”的提示 | 同上 |
+| 不能借的调用不重跑 | 插件 `describe` 标 `lendable: false`、命令又命中静态只读声明：成员的失败原因认不出时，结果上报不返回 `retryUnknown`，不用本人登录重跑 | 同上 |
+| 三类沙箱的挂载快照 | 五组固定的假目录输入（可写、只读、出网代理、授权挂载、命令状态目录）下，本人沙箱、成员账号沙箱、执行器生成的 bubblewrap 参数和环境与快照逐项相同；借登录的一次性空工作区不带本轮目录和授权 | `test/mount-plan-golden.test.ts` |
+| 执行器里用得到本轮目录 | 本人和成员的 Agent 分别进 `$OMEM_RUN_DIR`，经命令垫片和执行器写草稿与产物：执行器看到的两个路径和当前目录与 Agent 一致，Agent 和宿主都读得到写出的文件；兼容矩阵里执行器计划的 `run-dir`、`artifacts` 是 `ok` | `test/executor-run-dirs.test.ts`、`test/sandbox-conformance.test.ts` |

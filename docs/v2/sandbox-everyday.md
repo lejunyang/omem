@@ -46,6 +46,10 @@
 
 `/tmp` 按“这件事”保留：对话按会话，编码交办按交办，流程按事项，其他按运行。放在 `<数据目录>/sandbox/tmp/<键>/`，最后一次用后若干天清掉，有总量上限。执行器仍用自己的临时目录。X11 套接字不放进来（桌面走第 7 条）。
 
+受保护命令的执行器与同一轮 Agent 共用草稿目录（`$OMEM_RUN_DIR`）和产物目录（`$OMEM_ARTIFACTS`），变量和挂载使用相同路径。借用别人登录的一次性执行只带该次登录声明，不带这些目录或工作区授权。
+
+三类沙箱的挂载步骤集中在 `src/agents/mount-plan.ts`：合并工作区与已复查的授权、绑定本轮目录与私有 `/tmp`、替换数据只读视图，最后遮住登录与凭据路径。本人、成员账号和执行器保留各自的 HOME、根目录、后端状态与命令 PATH 规则；环境过滤仍由原入口负责。`test/mount-plan-golden.test.ts` 用固定夹具逐项核对参数和环境。
+
 ### 3. omem 数据的只读视图
 
 已实现。系统 Python 的 `fuse` 模块按访问路径提供只读文件系统；无法启动时保留数据目录遮罩，并记录原因。仓库和工作树只列 Git 跟踪文件，读取当前工作副本。隐藏文件、常见密钥名和特殊设备不进入资料视图。
@@ -84,6 +88,8 @@
 | `backend:<来源>` | 机器上装了的每个本机后端（`catalog.ts`）各自的计划 | 同上；只跑 `cwd-write`、`run-dir`、`artifacts`、`ro-cwd-mountpoint`，另查它声明的状态目录在沙箱里可写 |
 
 **检查项**分两类，列表是数据（`CONFORMANCE_CHECKS`），以后加一项只加一个对象：
+
+执行器计划也实际写入草稿、产物目录；`run-dir`、`artifacts` 两项缺少变量时判失败，不再跳过。
 
 - **功能性的**（应该做得成）：`cwd-write`、`ro-cwd-mountpoint`、`git-commit`、`run-dir`、`artifacts`、`tmp-roundtrip`、`home-write-layer`、`cache-read`、`runtime`、`gate-shim`、`declared-state`、`backend-state`、`backend-sandbox`。
 - **隔离性的**（应该做不成，做成了就是 `fail`）：`login-hidden`、`data-hidden`、`env-clean`、`other-account`、`real-home-untouched`。
