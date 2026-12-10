@@ -31,17 +31,27 @@ export function notePreviewListener(port: number | null, url?: string) {
   } catch {}
   preview = { port, origin };
 }
+/**
+ * The previews' own ports (`preview.ports`, server/preview-direct.ts): pages agents wrote, each on its
+ * own port of the same host. Treated like the preview port, the whole range while it is configured.
+ */
+let direct: { from: number; to: number } | null = null;
+export function noteDirectPorts(range: { from: number; to: number } | null) {
+  direct = range;
+}
 function fromPreview(o: URL) {
+  const port = Number(o.port || (o.protocol === "https:" ? 443 : 80));
+  if (direct && o.protocol === "http:" && port >= direct.from && port <= direct.to) return true;
   if (preview.origin) return o.origin === preview.origin;
-  return preview.port !== null && Number(o.port || (o.protocol === "https:" ? 443 : 80)) === preview.port;
+  return preview.port !== null && port === preview.port;
 }
 /**
  * A request a page on a sibling origin of the same site made (fetch, an image, a form), not a
- * navigation, while the preview port listens: such a page is the preview's, never omem's own
- * (omem's page asks its own origin). Sec-Fetch-* cannot be set by the page's script.
+ * navigation, while the preview port or the previews' own ports listen: such a page is a preview's,
+ * never omem's own (omem's page asks its own origin). Sec-Fetch-* cannot be set by the page's script.
  */
 export function previewSibling(req: Pick<IncomingMessage, "headers">) {
-  if (preview.port === null) return false;
+  if (preview.port === null && direct === null) return false;
   return header(req, "sec-fetch-site") === "same-site" && header(req, "sec-fetch-mode") !== "navigate";
 }
 

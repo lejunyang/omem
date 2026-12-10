@@ -3536,6 +3536,10 @@ export const migrations: readonly string[] = [
    );
    create index sandbox_grants_scope on sandbox_grants(scope_kind, scope_id, revoked_at);
    create index sandbox_grants_path on sandbox_grants(path);`,
+  // A preview's own port when it opens from `/` (`preview.ports`, server/preview-direct.ts): kept with the
+  // record so a restart under the same id keeps its address; the port is free again when the record goes.
+  `alter table preview_records add column direct_port integer;
+   create index preview_records_direct on preview_records(direct_port);`,
 ];
 
 /**

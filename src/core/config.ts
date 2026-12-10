@@ -101,6 +101,15 @@ export const workCalendarSchema = z.object({
   holidays: z.object({ sources: z.array(holidaySourceSchema).max(10), add: z.array(workDateSchema).max(1000), remove: z.array(workDateSchema).max(1000) }).strict(),
 }).strict();
 export type WorkCalendar = z.infer<typeof workCalendarSchema>;
+/** `preview.ports` read: `"4400-4419"` or one port; null when it is not a usable range (below 1024, reversed, over 1000 ports). */
+export function parsePortRange(raw: string | undefined | null): { from: number; to: number } | null {
+  const m = /^\s*(\d{1,5})(?:\s*-\s*(\d{1,5}))?\s*$/.exec(raw ?? "");
+  if (!m) return null;
+  const from = Number(m[1]), to = Number(m[2] ?? m[1]);
+  if (from < 1024 || to > 65535 || to < from || to - from >= 1000) return null;
+  return { from, to };
+}
+
 export function defaultWorkHours() {
   return { default: "duty", calendars: [
     { id: "duty", name: "值班时间", days: [1, 2, 3, 4, 5], hours: [{ from: "10:00", to: "21:00" }], breaks: [{ from: "12:00", to: "14:00", name: "午休" }, { from: "18:00", to: "19:00", name: "晚饭" }], holidays: { sources: [{ kind: "json" as const, url: "https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/{year}.json", format: "holiday-cn" as const }], add: [], remove: [] } },
@@ -1105,12 +1114,17 @@ export const configSchema = z.object({
    * has no omem API, so a previewed page cannot use its viewer's omem login. Unset: that way is off.
    * `host`: the host name in the links (else the one the omem page was reached by); `url`: the whole
    * address in front of `/pv/` when a reverse proxy serves the port (https, no port number). Read at start.
+   * `ports`: a range (`"4400-4419"`) from which each preview whose command does not set a base path gets a
+   * port of its own that forwards from `/` (server/preview-direct.ts), for projects that do not take a base
+   * path. Unset: off. Read at start.
    */
   preview: z.object({
     idleMinutes: z.number().int().min(1).max(24 * 60).default(30),
     port: z.number().int().min(1).max(65535).optional(),
     host: z.string().regex(/^[A-Za-z0-9.-]+$|^\[[0-9a-fA-F:]+\]$/, "只填主机名").optional(),
     url: z.string().url().optional(),
+    ports: z.string().trim().regex(/^\d{1,5}(\s*-\s*\d{1,5})?$/, "填一段端口，如 4400-4419")
+      .refine((v) => parsePortRange(v) !== null, "端口要在 1024–65535 之间，前小后大，最多 1000 个").optional(),
   }).default({ idleMinutes: 30 }),
   /**
    * Interface design (docs/v2/ui-design.md). `lintOnFinish`: when a coding task changed interface files
