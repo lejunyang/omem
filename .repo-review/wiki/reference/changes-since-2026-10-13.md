@@ -17,7 +17,7 @@ updated: 2026-12-11
 - **发现该晋升的**（`src/agents/skill-promote.ts`，设置 `agents.skillPromote`）：`read_skill` 读到个人技能时在 `kv` 里记用量；每晚提示用得多的（问他本人）、几个人写了相近的（告诉本人）、团队里已有相近的（告诉他），每条只说一次。统计接口 `GET /api/skills/personal-stats`。
 - **进化页和提议**：`profile_proposals` 多一种 `share`；`apply` 可以带改动，`reject` 可以带一句原因。技能提议的内容多了 `from` 和 `attach`。
 - **Agent 档案没有个人版**：个人化靠共用档案、按人的记忆和个人技能。
-- 没用真实模型跑过；library 跨设备同步是否带上 `_users/` 没核实。
+- 没用真实模型跑过；设备之间拉取合并的是整个 library，`_users/` 跟着走，没在两台真实设备之间试过。
 
 ## 2026-12-11：页面检查不查组件库自己的元素
 
