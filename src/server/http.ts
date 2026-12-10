@@ -1783,12 +1783,26 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     return setPersonalSkillStatus(app, userId, req.params.name, status, "user");
   });
   server.delete<{ Params: { name: string } }>("/api/my/skills/:name", async req => {
-    deletePersonalSkill(app, personalSkillEditor(req), req.params.name, "user");
+    const userId = personalSkillEditor(req);
+    // One their assistant wrote and they threw away: it is not written again by itself for a while (tools.ts save_skill scope=personal).
+    const own = readPersonalSkill(app, userId, req.params.name);
+    const byAgent = (await import("../agents/personal-skills.ts")).personalSkillByAgent(app, userId, req.params.name);
+    deletePersonalSkill(app, userId, req.params.name, "user");
+    if (byAgent) {
+      const { contentVersion, recordChoice } = await import("../items/choices.ts");
+      recordChoice(app, { userId, kind: "skill", target: `personal:${req.params.name}`, version: contentVersion(own.body.trim()), choice: "drop", via: "web" });
+    }
     return { ok: true };
   });
   server.get<{ Params: { name: string } }>("/api/my/skills/:name/file", async req => {
     const { path } = q(z.object({ path: z.string() }), req.query);
     return { raw: readPersonalSkillFile(app, who(req), req.params.name, path) };
+  });
+  // 数据页: who has skills of their own and how much they are used, what is worth offering to the team now, and what was offered.
+  server.get("/api/skills/personal-stats", async () => {
+    const m = await import("../agents/skill-promote.ts");
+    const shares = all<{ status: string; n: number }>(app.db, "select status, count(*) n from profile_proposals where kind = 'share' group by status");
+    return { people: m.personalSkillStats(app).filter((p) => p.skills > 0), hints: await m.promoteHints(app), shares: Object.fromEntries(shares.map((s) => [s.status, s.n])) };
   });
   server.post<{ Params: { name: string } }>("/api/skills/:name/take-back", async req => takeBackSkill(app, req.params.name));
   server.get<{ Params: { id: string } }>("/api/members/:id/skills", async req => ({ skills: personalSkillSummaries(req.params.id) }));

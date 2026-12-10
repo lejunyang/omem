@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { App } from "../core/app.ts";
 import { one, run } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
-import { accessibleSpaces, activeUser, listUsers, OWNER, personalSpaceId, userName } from "../core/users.ts";
+import { accessibleSpaces, activeUser, listUsers, nameForOthers, OWNER, personalSpaceId, userName } from "../core/users.ts";
 import { json, zonedParts } from "../core/util.ts";
 import { listPersonalSkills } from "./personal-skills.ts";
 import { GROUP_ID, loadSkillGroups, skillEnabled } from "./skill-groups.ts";
@@ -166,18 +166,21 @@ function noticeOf(app: App, hint: PromoteHint) {
     return {
       key: `personal-skill-alike:${createHash("sha1").update(ids.join("|")).digest("hex")}`, userId: OWNER, title,
       body: `${lines.join("\n")}\n\n你可以请其中一位提给团队，也可以先合成一份草稿，再请每个人确认。`,
+      link: "#/settings?tab=members",
     };
   }
   const { userId, name } = hint, id = identity(userId, name);
   if (hint.kind === "used") return {
     key: `personal-skill-asked:${id}`, userId,
     title: `你的技能「${name}」最近 ${app.config.agents.skillPromote.usedDays} 天用了 ${hint.runs} 次，要不要提给团队？`,
-    body: "本人或管理员采纳后，它就会变成团队技能。你可以在 Agent → 技能 → 我的 里点“提给团队”，也可以直接对助手说。",
+    body: `${nameForOthers(app, OWNER)}或管理员采纳后，它就会变成团队技能。你可以在 Agent → 技能 → 我的 里点“提给团队”，也可以直接对助手说。`,
+    link: `#/agents?tab=skills&mine=${name}`,
   };
   return {
     key: `personal-skill-team:${id}/${hint.team}`, userId,
     title: `团队里已经有和你的技能「${name}」相近的「${hint.team}」`,
-    body: "你可以直接用团队的技能。想改它的做法就对助手说，助手会留一条提议给本人看。",
+    body: `你可以直接用团队的技能。想改它的做法就对助手说，助手会留一条提议给${nameForOthers(app, OWNER)}看。`,
+    link: `#/agents?tab=skills&mine=${name}`,
   };
 }
 
