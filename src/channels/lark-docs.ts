@@ -140,12 +140,60 @@ const DOWNLOAD_SLOTS = 4;
 let downloading = 0;
 const downloadQueue: (() => void)[] = [];
 
-async function downloadMedia(app: App, token: string, type: "media" | "whiteboard"): Promise<string> {
+/**
+ * What the downloads are doing, for the diagnosis (a doc that takes an hour to read shows nowhere else):
+ * each one waiting or running with the doc it is for, and the docs whose media took long lately.
+ */
+type Flight = { token: string; doc: string; phase: "queued" | "download" | "preview"; since: number };
+const flights = new Set<Flight>();
+/** One doc's media as it was read: how many, how long they waited for a slot and ran, the slowest one. */
+export type MediaCost = { items: number; failed: number; queuedMs: number; runMs: number; slowest: { token: string; ms: number } | null };
+export const newMediaCost = (): MediaCost => ({ items: 0, failed: 0, queuedMs: 0, runMs: 0, slowest: null });
+type SlowDoc = { at: string; doc: string; seconds: number; items: number; failed: number; queuedSec: number; runSec: number; slowest: { token: string; seconds: number } | null };
+const slowDocs: SlowDoc[] = [];
+/** A doc whose media took this long is kept for the diagnosis and said in the log. */
+const SLOW_DOC_MS = 30_000;
+const shortToken = (t: string) => (t.length > 10 ? `${t.slice(0, 6)}…${t.slice(-3)}` : t);
+
+/** Note what a doc's media cost once it is read; a slow one goes to the log and the diagnosis. */
+export function noteMediaCost(doc: string, elapsedMs: number, cost: MediaCost) {
+  if (!cost.items || elapsedMs < SLOW_DOC_MS) return null;
+  const sec = (ms: number) => Math.round(ms / 100) / 10;
+  const row: SlowDoc = {
+    at: new Date().toISOString(), doc, seconds: sec(elapsedMs), items: cost.items, failed: cost.failed, queuedSec: sec(cost.queuedMs), runSec: sec(cost.runMs),
+    slowest: cost.slowest ? { token: shortToken(cost.slowest.token), seconds: sec(cost.slowest.ms) } : null,
+  };
+  slowDocs.push(row);
+  if (slowDocs.length > 30) slowDocs.splice(0, slowDocs.length - 30);
+  console.warn(`[omem] 飞书文档的素材读得慢：${doc} 用了 ${row.seconds} 秒，${row.items} 个素材（${row.failed} 个失败），等空位合计 ${row.queuedSec} 秒、下载合计 ${row.runSec} 秒${row.slowest ? `，最慢的 ${row.slowest.token} ${row.slowest.seconds} 秒` : ""}`);
+  return row;
+}
+
+/** The media downloads now (running and waiting, oldest first) and the docs whose media took long lately. */
+export function mediaDownloadState() {
+  const now = Date.now();
+  const list = [...flights].map((f) => ({ token: shortToken(f.token), doc: f.doc, phase: f.phase, seconds: Math.round((now - f.since) / 1000) })).sort((a, b) => b.seconds - a.seconds);
+  return { slots: DOWNLOAD_SLOTS, running: list.filter((f) => f.phase !== "queued"), queued: list.filter((f) => f.phase === "queued").length, oldestQueuedSec: list.find((f) => f.phase === "queued")?.seconds ?? 0, slowDocs: slowDocs.slice(-10) };
+}
+
+async function downloadMedia(app: App, token: string, type: "media" | "whiteboard", doc = "", cost?: MediaCost): Promise<string> {
+  const flight: Flight = { token, doc, phase: "queued", since: Date.now() };
+  flights.add(flight);
   if (downloading >= DOWNLOAD_SLOTS) await new Promise<void>((r) => downloadQueue.push(r));
   else downloading++;
+  const started = Date.now();
+  if (cost) cost.queuedMs += started - flight.since;
+  flight.phase = "download";
+  flight.since = started;
   try {
-    return await downloadMediaNow(app, token, type);
+    return await downloadMediaNow(app, token, type, flight);
   } finally {
+    flights.delete(flight);
+    const ms = Date.now() - started;
+    if (cost) {
+      cost.runMs += ms;
+      if (!cost.slowest || ms > cost.slowest.ms) cost.slowest = { token, ms };
+    }
     // The slot passes straight to the next waiter, so the count never drops below what is running.
     const next = downloadQueue.shift();
     if (next) next();
@@ -153,7 +201,7 @@ async function downloadMedia(app: App, token: string, type: "media" | "whiteboar
   }
 }
 
-async function downloadMediaNow(app: App, token: string, type: "media" | "whiteboard"): Promise<string> {
+async function downloadMediaNow(app: App, token: string, type: "media" | "whiteboard", flight?: Flight): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), "omem-doc-"));
   try {
     try {
@@ -161,6 +209,7 @@ async function downloadMediaNow(app: App, token: string, type: "media" | "whiteb
     } catch (e) {
       // Media the owner may view but not download (e.g. copied from a doc without download permission): the preview still works.
       if (type !== "media") throw e;
+      if (flight) flight.phase = "preview";
       await patient(["docs", "+media-preview", "--token", token, "--output", `./${token}`, "--as", "user"], 600_000, dir).catch((p) => {
         throw new Error(`${(e as Error).message}；预览也失败：${(p as Error).message}`);
       });
@@ -206,6 +255,8 @@ type Ctx = {
   tried: Set<string>;
   /** Content of other files written into this one (sheet tables, synced blocks): what the reader could see of them. */
   embeds: number;
+  /** What this read's media cost (noteMediaCost). */
+  cost?: MediaCost;
 };
 
 const PARALLEL_DOWNLOADS = 4;
@@ -243,11 +294,13 @@ async function media(ctx: Ctx, token: string, type: "media" | "whiteboard") {
   ctx.used.add(token);
   if (ctx.media[token] || ctx.tried.has(token)) return ctx.media[token] ?? "";
   ctx.tried.add(token);
+  if (ctx.cost) ctx.cost.items++;
   try {
-    ctx.media[token] = await downloadMedia(ctx.app, token, type);
+    ctx.media[token] = await downloadMedia(ctx.app, token, type, ctx.docUrl, ctx.cost);
   } catch (e) {
     console.warn(`[omem] 下载飞书文档素材失败 ${token}：${(e as Error).message}`);
     ctx.media[token] = "";
+    if (ctx.cost) ctx.cost.failed++;
   }
   return ctx.media[token];
 }
@@ -663,8 +716,10 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
     return { id: existing.id, status: "unchanged", related: [], missing: [] };
   }
 
-  const ctx: Ctx = { app, origin, docUrl: url, media: { ...(prev.media ?? {}) }, used: new Set(), maxBytes: cfg.docMediaMaxMB * 1024 * 1024, tried: new Set(), embeds: 0 };
+  const ctx: Ctx = { app, origin, docUrl: url, media: { ...(prev.media ?? {}) }, used: new Set(), maxBytes: cfg.docMediaMaxMB * 1024 * 1024, tried: new Set(), embeds: 0, cost: newMediaCost() };
+  const localizing = Date.now();
   let text = await localize(ctx, doc.content);
+  noteMediaCost(`${doc.title || "（无标题）"}（${url}）`, Date.now() - localizing, ctx.cost!);
 
   const related: string[] = [];
   const missing: LarkDocResult["missing"] = [];
