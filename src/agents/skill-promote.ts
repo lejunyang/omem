@@ -176,7 +176,7 @@ function noticeOf(app: App, hint: PromoteHint) {
   if (hint.kind === "used") return {
     key: `personal-skill-asked:${id}`, userId,
     title: `你的技能「${name}」最近 ${app.config.agents.skillPromote.usedDays} 天用了 ${hint.runs} 次，要不要提给团队？`,
-    body: `${nameForOthers(app, OWNER)}或管理员采纳后，它就会变成团队技能。你可以在 Agent → 技能 → 我的 里点“提给团队”，也可以直接对助手说。`,
+    body: `${nameForOthers(app, OWNER)}或管理员采纳后，它就会变成团队技能。你可以在技能页的“我的”里点“提给团队”，也可以直接对助手说。`,
     link: `#/agents?tab=skills&mine=${name}`,
   };
   return {

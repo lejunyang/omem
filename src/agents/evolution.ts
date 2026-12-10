@@ -122,7 +122,7 @@ function proposals(app: App, f: EvolutionFilter, since: string | undefined, id?:
     } satisfies EvolutionEntry;
     return {
       // Reviews are who mostly proposes (also the ones whose run is gone); another run's proposal says whose it is.
-      id: `proposal:${p.id}`, at: p.created_at, by: p.run_kind ? originOf(p.run_kind, p.via) : by("review"),
+      id: `proposal:${p.id}`, at: p.created_at, by: from ? by("owner", userName(app, from)) : p.run_kind ? originOf(p.run_kind, p.via) : by("review"),
       object: p.kind === "skill" ? { type: "skill", label: "技能", name: skill, link: targetLink("skill", skill) }
         : { type: "profile", label: p.kind === "prompt" ? "提示词" : "工具和技能的设置", name: p.target, link: targetLink(isBuiltinRole(p.target) ? "role" : "agent", p.target) },
       effect: p.kind === "skill" ? (from ? `${userName(app, from)} 提的改动：${oneline(p.title, 200)}` : `${oneline(p.title, 200)}（给 ${p.target} 用）`) : oneline(p.title, 200), reason: p.reason || null,
