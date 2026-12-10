@@ -55,7 +55,7 @@ description: 以本人身份读、改、新建飞书云文档（docx / wiki）�
 - 先按 `wiki-writing` 技能定内容：用户是谁、开头给结论、样本进表格。
 - `lark_doc_create` 的 `content` 默认是 Markdown；要用高亮块、分栏、彩色单元格、@人等，`format=xml` 写 DocxXML。完整文档以 `<title>` 开头，标题层级连续，不跳级。
 - 内容很长时先建出骨架和前几节，再用 `block_insert_after` 或 `append` 逐节补，每节写完核对一次。
-- 图片：公开 https 图片用 `<img href="URL"/>`；本机文件写绝对路径 `<img path="@/绝对路径/图.png"/>`（相对路径找不到）。
+- 图片：公开 https 图片用 `<img href="URL"/>`；本地文件用 `<img path="@路径"/>`，路径写你这一轮看得到的：在沙箱里是本轮 `/tmp`、工作区或 `$OMEM_ARTIFACTS` 下的文件（绝对路径，或相对工作区），不在沙箱时写绝对路径。omem 会把文件复制到正文旁边再交给飞书；画板的 `<whiteboard path="@…">` 同样。找不到或不在这些位置会直接报错，不会写进文档。
 - @人用 `<cite type="user" user-id="ou_…"/>`，必须是真实的 open_id；拿不到就写名字，不要编 id。
 
 ## 其他

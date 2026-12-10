@@ -61,7 +61,7 @@ import { checkFields, checkView, fieldsSchema, viewSchema } from "./ui-blocks.ts
 const PAGE_MAX_CHARS = 300_000;
 import { createHash, randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, extname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
@@ -7050,6 +7050,40 @@ async function docCitations(ctx: ToolContext, content: string | undefined, markd
   return out;
 }
 
+/**
+ * Local files the content names (`<img path="@…">`, `<whiteboard path="@…">`; `@@` is a literal @):
+ * lark-cli reads them only relative to the folder the host writes the content into, which the agent
+ * never sees. Each is looked up where this run sees it, as lark_send_file does (in a sandbox: this
+ * run's /tmp, workspace, $OMEM_ARTIFACTS), copied next to the content and named relative to it.
+ */
+async function docFiles(ctx: ToolContext, content: string | undefined) {
+  const at = /(\bpath\s*=\s*)(["'])@(?!@)([^"']+)\2/g;
+  if (!content || !content.match(at)) return { content, files: [] as import("../channels/lark-doc-write.ts").DocFile[] };
+  const { statSync } = await import("node:fs");
+  const files: import("../channels/lark-doc-write.ts").DocFile[] = [];
+  const named = new Map<string, string>();
+  for (const m of content.matchAll(at)) {
+    const ref = m[3];
+    if (named.has(ref)) continue;
+    const path = ref.trim();
+    let file: string;
+    try {
+      file = await runSendFile(ctx, path);
+      if (!isAbsolute(file)) throw new HttpError(400, "给文件的绝对路径");
+      if (!statSync(file).isFile()) throw new HttpError(400, "不是文件");
+    } catch (e) {
+      throw new HttpError(e instanceof HttpError ? e.status : 400, `文档里的本地文件 ${path}：${(e as Error).message.replace(/^ENOENT.*$/, "找不到这个文件")}`);
+    }
+    if (statSync(file).size > 20 * 1024 * 1024) throw new HttpError(400, `文档里的本地文件 ${path} 超过 20MB：压缩或缩小后再给`);
+    const ext = extname(file).replace(/[^\w.]+/g, "");
+    const stem = basename(file, extname(file)).replace(/[^\w.-]+/g, "_").replace(/^[._-]+|[._-]+$/g, "");
+    const name = `omem-files/${files.length + 1}-${stem || "file"}${ext}`;
+    files.push({ name, path: file });
+    named.set(ref, name);
+  }
+  return { content: content.replace(at, (_all, pre: string, q: string, ref: string) => `${pre}${q}@${named.get(ref)}${q}`), files };
+}
+
 def({
   name: "lark_doc_create",
   description:
@@ -7066,9 +7100,11 @@ def({
     ownerOnly(ctx, "doc-write");
     const w = await import("../channels/lark-doc-write.ts");
     const place = await w.placeFor(ctx.app, a.parent);
+    // A missing image fails here, before the owner is asked to approve.
+    const local = await docFiles(ctx, a.content);
     const wait = await ownerDocGate(ctx, "lark_doc_create", a, `在 ${place.label} 新建文档《${a.title}》。\n${a.summary ? "改动摘要" : "内容预览"}：${docPreview(a.summary ?? a.content)}`, place.personal, undefined, undefined, { operation: "create", targets: place.wiki ? [place.wiki] : [] });
     if (wait) return wait;
-    const r = await w.createDoc(ctx.app, { title: a.title, content: (await docCitations(ctx, a.content, a.format !== "xml"))!, format: a.format, place });
+    const r = await w.createDoc(ctx.app, { title: a.title, content: (await docCitations(ctx, local.content, a.format !== "xml"))!, format: a.format, place, files: local.files });
     return `已在 ${place.label} 新建《${a.title}》：${r.url || r.documentId}${r.warnings.length ? `\n飞书的提示：${truncate(JSON.stringify(r.warnings), 500)}` : ""}`;
   },
 });
@@ -7095,8 +7131,10 @@ def({
   }),
   handler: async (ctx, a) => {
     const w = await import("../channels/lark-doc-write.ts");
-    const edit = { doc: a.doc, command: a.command, content: a.content, pattern: a.pattern, format: a.format, blockId: a.block_id, startBlockId: a.start_block_id, endBlockId: a.end_block_id, srcBlockIds: a.src_block_ids, revisionId: a.revision_id };
+    const edit = { doc: a.doc, command: a.command, content: a.content, pattern: a.pattern, format: a.format, blockId: a.block_id, startBlockId: a.start_block_id, endBlockId: a.end_block_id, srcBlockIds: a.src_block_ids, revisionId: a.revision_id, files: [] as import("../channels/lark-doc-write.ts").DocFile[] };
     w.checkUpdate(edit);
+    // Local images and diagram files: copied next to the content (a missing one fails before any approval).
+    ({ content: edit.content, files: edit.files } = await docFiles(ctx, edit.content));
     // As omem's own bot: a doc someone shared with it. Not the owner's identity, so no owner approval; the
     // owner's access to the doc is not needed either.
     if (a.identity === "bot") {
