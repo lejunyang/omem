@@ -59,6 +59,10 @@ function saveLessonFloor(e: Event) {
 function saveSkillSuggest(patch: Record<string, unknown>) {
   void saveConfig({ agents: { skillSuggest: { ...config.value.agents.skillSuggest, ...patch } } }, "已保存技能说明的设置");
 }
+/** 提示该提给团队的个人技能 (src/agents/skill-promote.ts): the nightly look, how much use counts and how alike is alike. */
+function saveSkillPromote(patch: Record<string, unknown>) {
+  void saveConfig({ agents: { skillPromote: { ...config.value.agents.skillPromote, ...patch } } }, "已保存个人技能的提示设置");
+}
 function savePromptLog(patch: Record<string, unknown>) {
   void saveConfig({ agents: { promptLog: { ...config.value.agents.promptLog, ...patch } } }, "已保存提示词原文的设置");
 }
@@ -133,6 +137,20 @@ function removeCompare(i: number) {
       <SetRow label="每次最多带几个技能" hint="1–10" :off="!config.agents.skillSuggest.enabled">
         <input class="input set-num" type="number" min="1" max="10" aria-label="每次最多带几个技能" :value="config.agents.skillSuggest.limit" @change="(e) => saveSkillSuggest({ limit: intIn(e, 1, 10, 4) })" />
       </SetRow>
+      <template v-if="config.agents.skillPromote">
+        <SetRow label="提示该提给团队的个人技能" hint="每晚看一次：某人自己的技能用得多，问他要不要提给团队；几个人写了相近的，提醒你合成一份">
+          <UiCheckbox :model-value="config.agents.skillPromote.enabled" switch aria-label="提示该提给团队的个人技能" @change="(v) => saveSkillPromote({ enabled: v })" />
+        </SetRow>
+        <SetRow label="用了几次算多" hint="1–100；一个个人技能在这么多次运行里被读过，就问它的主人" :off="!config.agents.skillPromote.enabled">
+          <input class="input set-num" type="number" min="1" max="100" aria-label="用了几次算多" :value="config.agents.skillPromote.usedRuns" @change="(e) => saveSkillPromote({ usedRuns: intIn(e, 1, 100, 5) })" />
+        </SetRow>
+        <SetRow label="看最近几天" hint="1–60；只数这些天里的运行" :off="!config.agents.skillPromote.enabled">
+          <input class="input set-num" type="number" min="1" max="60" aria-label="看最近几天" :value="config.agents.skillPromote.usedDays" @change="(e) => saveSkillPromote({ usedDays: intIn(e, 1, 60, 14) })" />
+        </SetRow>
+        <SetRow label="个人技能的相似度门槛" hint="0.5–0.99；两个技能说明的相似度过了它，算写的是同一件事，越高提示得越少" :off="!config.agents.skillPromote.enabled">
+          <input class="input set-num" type="number" inputmode="decimal" min="0.5" max="0.99" step="0.01" aria-label="个人技能的相似度门槛" :value="config.agents.skillPromote.alike" @change="(e) => saveSkillPromote({ alike: num(e, 0.5, 0.99, 0.86) })" />
+        </SetRow>
+      </template>
       <SetRow label="保留提示词原文" hint="运行页“看提示词”要用；只存在这台机器上，同一份说明只存一次">
         <UiCheckbox :model-value="config.agents.promptLog.enabled" switch aria-label="保留提示词原文" @change="(v) => savePromptLog({ enabled: v })" />
       </SetRow>
