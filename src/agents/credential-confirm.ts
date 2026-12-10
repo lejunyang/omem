@@ -22,6 +22,14 @@ registerAskHandler(handler, async (_app, ask) => { signalDecision(ask); }, (_app
   if (answer.choice === null) throw new HttpError(400, "请选择是否同意");
 });
 
+/**
+ * Which conversation the run is in, by its title. The title is the conversation's first words, often
+ * about something else than this turn's command (a member's 写个 skill, then a database check):
+ * the label says it is the conversation's title, so the owner does not read it as the request.
+ */
+const threadLine = (thread: { title?: string | null; key?: string | null } | null) =>
+  thread ? "\n所在会话（标题）：" + (thread.title || thread.key || "网页会话") : "";
+
 const ownerWrite = "credential-owner-write";
 const ownerWriteOptions = ["用我的账号执行这一次", "不行"].map(label => ({ label }));
 
@@ -49,7 +57,7 @@ export async function confirmOwnerWrite(app: App, runId: string, requester: stri
   const thread = conversation ? findThread(app, conversation) : null;
   const expiresAt = new Date(Date.now() + timeout).toISOString();
   const ask = createAsk(app, { runId: null, userId: OWNER, allowText: false, options: ownerWriteOptions,
-    question: `${userName(app, requester)}要执行一条写操作，他自己的${methodName}没有权限。批准后用你的${methodName}执行这一次（记进审计），下次再要还会问你。\n任务：${title}${thread ? "\n来源会话：" + (thread.title || thread.key || "网页会话") : ""}\n命令：\n${line}`,
+    question: `${userName(app, requester)}要执行一条写操作，他自己的${methodName}没有权限。批准后用你的${methodName}执行这一次（记进审计），下次再要还会问你。\n任务：${title}${threadLine(thread)}\n命令：\n${line}`,
     // Its own head: the generic "X 的助手请你回答" said neither what nor whose account.
     ui: { head: { title: `用你的${methodName}替${userName(app, requester)}执行一条写操作？`, tag: { text: "10 分钟内有效", tone: "warning" } } },
     context: { handler: ownerWrite, askedBy: requester, fromRun: runId, expiresAt } });
@@ -95,7 +103,7 @@ export async function confirmCredential(app: App, runId: string, requester: stri
     const thread = conversation ? findThread(app, conversation) : null;
     const authorizationNote = authorization?.url ? `\n还需要登录${login!.name}${authorization.code ? `（验证码 ${authorization.code}）` : ""}。登录和同意都完成后才会执行。` : "";
     const ask = createAsk(app, { runId: null, userId: holder, allowText: false, options,
-      question: `${nameForOthers(app, requester)}想借用你的凭据读取 ${resource}。${authorizationNote}\n任务：${title}${thread ? "\n来源会话：" + (thread.title || thread.key || "网页会话") : ""}\n命令：\n${line}`,
+      question: `${nameForOthers(app, requester)}想借用你的凭据读取 ${resource}。${authorizationNote}\n任务：${title}${threadLine(thread)}\n命令：\n${line}`,
       ...(authorization?.url ? { ui: { links: [{ text: "登录授权", url: authorization.url }] } } : {}),
       context: { handler, askedBy: requester, fromRun: runId, expiresAt, lendingKey } });
     const answerPending = waitDecision(ask.id, Math.max(0, deadline - Date.now()), combined);

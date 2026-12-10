@@ -55,7 +55,7 @@ it.each([
   const waiting = confirmCredential(app, run.id, "owner", "holder", "sample:key", "project:A", "sample show 'project A'", controller.signal);
   try {
     const ask = listAsks(app, { userId: "holder", status: "pending" })[0];
-    expect(ask.question).toContain("来源会话：" + source);
+    expect(ask.question).toContain("所在会话（标题）：" + source);
     expect(ask.options.map(o => o.label)).toEqual(["这一次可以", "这次任务里都可以", "不行"]);
     await vi.waitFor(() => expect(dm).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ receive_id: openId }) })));
     if (groupCard) await vi.waitFor(() => expect(ephemeral).toHaveBeenCalledWith(expect.objectContaining({
