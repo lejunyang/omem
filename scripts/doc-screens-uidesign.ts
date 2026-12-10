@@ -1,6 +1,7 @@
 /**
  * Demo data for the 设计 pages (views/UiDesign*.vue), made up: 示例商城 · 退款改造. A team spec
- * `acme-base` (the repository's example spec) and the shop's `shop-web` on top of it, two proposals, a
+ * `acme-base` (the repository's example spec) and the shop's `shop-web` on top of it, a mobile spec
+ * `shop-h5` the shop uses for its H5 folders and pages (`uidesign.specs`), two proposals, a
  * brief from the design assistant, a prototype in the repository with two versions, scenes and comments,
  * two checks with findings; style patches on the prototype (one written back, one that could not be),
  * a second prototype already turned into production code with its comparisons (one with node pairs and
@@ -27,6 +28,7 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
   const specs = join(app.libraryDir, "_uidesign");
   mkdirSync(specs, { recursive: true });
   cpSync(fileURLToPath(new URL("../test/fixtures/uidesign/example-spec", import.meta.url)), join(specs, "acme-base"), { recursive: true });
+  cpSync(fileURLToPath(new URL("../test/fixtures/uidesign/example-spec-mobile", import.meta.url)), join(specs, "shop-h5"), { recursive: true });
   const shopWeb = join(specs, "shop-web");
   mkdirSync(join(shopWeb, "patterns"), { recursive: true });
   writeFileSync(join(shopWeb, "tokens.json"), JSON.stringify({ version: 1, color: { "refund-highlight": { light: "#FFF4E5", dark: "#3A2A12" }, primary: { light: "#1A5FD6", dark: "#4C8DFF" } } }, null, 2) + "\n");
@@ -75,7 +77,7 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
   updateSpace(app, o.space, { settings: {
     ...s.settings,
     previewCommands: [s.settings.previewCommands, "原型: pnpm dev:mock"].filter(Boolean).join("\n"),
-    uidesign: { spec: "shop-web", fixPaths: ["src/pages/**", "src/blocks/**", "src/styles/**"], repoProto: { command: "原型", sceneParam: "__mock=preset:{scene}", scenes: ["mock/scenes/**/*.ts"], paths: ["src/pages/refund/**", "mock/**"], quickCheck: "pnpm typecheck" } },
+    uidesign: { spec: "shop-web", specs: [{ spec: "shop-h5", label: "移动端 H5", paths: ["wap/**"], pages: ["/m/**"], maxWidth: 500 }], fixPaths: ["src/pages/**", "src/blocks/**", "src/styles/**"], repoProto: { command: "原型", sceneParam: "__mock=preset:{scene}", scenes: ["mock/scenes/**/*.ts"], paths: ["src/pages/refund/**", "mock/**"], quickCheck: "pnpm typecheck" } },
   } });
 
   // Two proposals: a spacing token the checks keep tripping on, and a rule's level.
