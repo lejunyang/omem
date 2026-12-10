@@ -26,7 +26,7 @@ export const settingSections = {
 export const sectionByPath: Record<string, Section> = {
   ...settingSections, "longTasks.auto": "assistant", "agents.accounts": "members", "agents.members": "members", "agents.accountsDefault": "security", "agents.accountIsolation": "members",
   "agents.progress": "assistant", "agents.design": "assistant", "agents.autoAdvance": "assistant", "agents.codeCi": "assistant",
-  "agents.workBoard": "assistant", "lark.capture": "knowledge", "lark.knowledge": "knowledge",
+  "agents.workBoard": "assistant", "agents.skillPromote": settingSections.agents, "lark.capture": "knowledge", "lark.knowledge": "knowledge",
   "lark.commands": "assistant", "lark.guests": "assistant", "lark.invite": "assistant", "sessions.others": "assistant",
   "agents.cloudTools": "security", "agents.ownSandbox": "security", "agents.fullAccess": "security", "agents.backendFullAccess": "security",
 };
