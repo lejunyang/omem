@@ -31,7 +31,8 @@ import { saveProbe } from "./probe-store.ts";
 import { ProbeError, probeFromResult } from "./probe-server.ts";
 import { readProto, type UiProto } from "./protos.ts";
 import { repoProtoOf } from "./repo-proto.ts";
-import { loadSpec, specNameFor, SpecError } from "./spec.ts";
+import { hasSpaceSpec, loadSpecNamed, pickSpaceSpec, spaceSpecs, specNameFor, SpecError, type SpaceSpec } from "./spec.ts";
+import { pageWhere } from "./spec-scope.ts";
 import type { Probe, ProbeNode, Spec } from "./types.ts";
 
 /** The collect result is at most this long as JSON text: the browser channel's budget for a probe. */
@@ -61,14 +62,17 @@ export type WalkFinding = {
   src?: string;
 };
 export type WalkCheck = { id: string; outcome: UiCheck["outcome"]; summary: CheckSummary };
+/** A spec the space can use (its `uidesign.specs` in order, then the default): what the person may pick instead. */
+export type WalkSpec = Omit<SpaceSpec, "from">;
 
 export type WalkAnswer =
   | { state: "choose-space"; reason: "none" | "many"; spaces: WalkSpace[]; message: string }
-  | { state: "no-spec"; space: WalkSpace; message: string }
-  | { state: "bad-spec"; space: WalkSpace; spec: string; message: string }
-  | { state: "ready"; space: WalkSpace; spec: string; scene: string | null; target: string; collect: CollectOptions; proto?: WalkProto }
+  | { state: "no-spec"; space: WalkSpace; specs: WalkSpec[]; message: string }
+  | { state: "bad-spec"; space: WalkSpace; spec: string; specs: WalkSpec[]; message: string }
+  | { state: "ready"; space: WalkSpace; spec: string; specs: WalkSpec[]; scene: string | null; target: string; collect: CollectOptions; proto?: WalkProto }
   | {
-    state: "done"; space: WalkSpace; spec: string; scene: string | null; target: string; url: string; nodes: number; probe: string;
+    /** `spec`: the one used (asked for, or by the page's address and viewport); `specs`: the ones the space can use. */
+    state: "done"; space: WalkSpace; spec: string; specs: WalkSpec[]; scene: string | null; target: string; url: string; nodes: number; probe: string;
     /** What the snapshot left out (a node or depth limit, a cross-origin frame). */
     note?: string;
     page: WalkCheck;
@@ -79,7 +83,8 @@ export type WalkAnswer =
     proto?: WalkProto;
   };
 
-export type WalkInput = { url: string; space?: string; baseline?: string; probe?: string };
+/** `spec`: check with this one of the space's specs; `width`: the viewport the extension reports (before the probe has one). */
+export type WalkInput = { url: string; space?: string; baseline?: string; probe?: string; spec?: string; width?: number };
 
 const spaceOf = (s: Pick<Space, "id" | "name">): WalkSpace => ({ id: s.id, name: s.name });
 
@@ -111,7 +116,7 @@ function specSpaces(app: App, readable: string[] | null): WalkSpace[] {
   for (const id of ids) {
     if (out.length >= 50) break;
     const s = findSpace(app, id);
-    if (s && s.kind !== "worktree" && specNameFor(app, id)) out.push(spaceOf(s));
+    if (s && s.kind !== "worktree" && hasSpaceSpec(app, id)) out.push(spaceOf(s));
   }
   return out;
 }
@@ -247,22 +252,34 @@ export async function walkPage(app: App, userId: string, input: WalkInput): Prom
     };
   }
   const space = spaceOf(where.space);
-  const which = specNameFor(app, where.space.id);
+  const all = spaceSpecs(app, where.space.id);
+  const specs: WalkSpec[] = all.map(({ from: _f, ...x }) => x);
+  // The spec: the one asked for, else by the page (a preview's page inside it) and the viewport. The
+  // probe's viewport is read first only when a spec goes by width.
+  let probe: Probe | null = null;
+  if (input.probe !== undefined && !input.spec?.trim() && all.some((s) => s.maxWidth)) probe = parseWalkProbe(input.probe, pageUrl(input.url).href, where.scene);
+  const preview = previewOfUrl(pageUrl(input.url).href);
+  const which = input.spec?.trim()
+    ? { name: pickSpaceSpec(app, where.space.id, input.spec).name }
+    : specNameFor(app, where.space.id, pageWhere(preview ? preview.path : input.url, probe?.viewport[0] ?? input.width));
   let spec: Spec | null;
   try {
-    spec = loadSpec(app, where.space.id);
+    spec = which ? loadSpecNamed(app, which.name) : null;
   } catch (e) {
     if (!(e instanceof SpecError)) throw e;
-    return { state: "bad-spec", space, spec: which?.name ?? "", message: `设计规范 ${which?.name ?? ""} 读不了：${e.message}` };
+    return { state: "bad-spec", space, spec: which?.name ?? "", specs, message: `设计规范 ${which?.name ?? ""} 读不了：${e.message}` };
   }
-  if (!spec || !which) return { state: "no-spec", space, message: `空间「${space.name}」还没有设计规范${which ? `（设置里写的 ${which.name} 不在规范库里）` : ""}` };
+  if (!spec || !which) {
+    const why = which ? `（设置里写的 ${which.name} 不在规范库里）` : all.length ? "（这个页面不在任何一份规范的范围里，可以指定用哪一份）" : "";
+    return { state: "no-spec", space, specs, message: `空间「${space.name}」还没有设计规范${why}` };
+  }
   const target = walkTarget(input.url, where.scene);
   const proto = where.proto ? protoOffer(app, userId, where.proto, where.scene) : undefined;
   if (input.probe === undefined) {
-    return { state: "ready", space, spec: which.name, scene: where.scene, target, collect: { components: compMatchers(spec) }, ...(proto ? { proto } : {}) };
+    return { state: "ready", space, spec: which.name, specs, scene: where.scene, target, collect: { components: compMatchers(spec) }, ...(proto ? { proto } : {}) };
   }
 
-  const probe = parseWalkProbe(input.probe, pageUrl(input.url).href, where.scene);
+  probe ??= parseWalkProbe(input.probe, pageUrl(input.url).href, where.scene);
   const probeId = saveProbe(app, null, probe, space.id);
   const base = { spaceId: space.id, runId: null, target, scene: where.scene, probeId, spec: which.name, by: userId };
   const r = checkProbe(probe, spec);
@@ -291,7 +308,7 @@ export async function walkPage(app: App, userId: string, input: WalkInput): Prom
     }
   }
   return {
-    state: "done", space, spec: which.name, scene: where.scene, target, url: probe.url, nodes: r.nodes, probe: probeId,
+    state: "done", space, spec: which.name, specs, scene: where.scene, target, url: probe.url, nodes: r.nodes, probe: probeId,
     ...(probe.note ? { note: probe.note } : {}), page: checkOf(page), ...(compare ? { compare } : {}), ...(compareError ? { compareError } : {}),
     findings: list, ...(proto ? { proto } : {}),
   };

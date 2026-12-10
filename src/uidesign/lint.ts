@@ -11,7 +11,7 @@ import { gitAsync } from "../core/git.ts";
 import { HttpError } from "../core/util.ts";
 import { lintSources, lintText, type LintFile, type LintResult } from "./check/source-lint.ts";
 import { fileKind } from "./check/scan.ts";
-import { loadSpec, SpecError } from "./spec.ts";
+import { loadSpec, loadSpecNamed, SpecError, spaceSpecs, specNameFor, type SpecWhere } from "./spec.ts";
 import type { Spec } from "./types.ts";
 
 /** A workspace to check: its directory, the space it is a checkout of, the commit its changes start from. */
@@ -27,6 +27,8 @@ let specOverride: ((app: App, space: string) => Spec | null) | null = null;
 export function setLintSpecForTests(fn: ((app: App, space: string) => Spec | null) | null) {
   specOverride = fn;
 }
+/** Whether tests gave a spec (then every check uses it, whatever the space's settings). */
+export const lintSpecOverridden = () => !!specOverride;
 
 function real(p: string): string | null {
   try {
@@ -138,19 +140,21 @@ function walk(abs: string, realDir: string, into: string[], parents = new Set<st
 
 type LintDirectoryArgs = { paths?: string[]; base?: string };
 type WorkspacePaths = { targets: Pick<Target<LintRoot>, "rel" | "abs">[] | null; prefix?: string };
+/** A file read for the check, and its path in the directory (what a spec's `paths` are matched against). */
+type Collected = { file: LintFile; rel: string };
 
-/** Check one directory without a run. The run adapter can pass paths it already assigned among workspaces. */
-export async function lintDirectory(spec: Spec, dir: string, args: LintDirectoryArgs = {}, workspace?: WorkspacePaths): Promise<LintResult> {
+/** The files of a kind the check reads: changed lines since `args.base`, or whole files under the paths. */
+async function collectFiles(dir: string, args: LintDirectoryArgs, workspace?: WorkspacePaths): Promise<Collected[]> {
   const realDir = workspace ? dir : real(dir);
   if (!realDir || !statSync(realDir).isDirectory()) throw new HttpError(400, `不是可读的目录：${dir}`);
   const targets = workspace ? workspace.targets : args.paths?.length ? resolveTargets([{ root: { dir }, realDir }], args.paths, false) : null;
-  const files: LintFile[] = [];
+  const files: Collected[] = [];
   const read = (abs: string, rel: string, lines?: [number, number][]) => {
     const p = real(abs);
     if (!p || !inside(realDir, p) || !fileKind(p)) return;
     const st = statSync(p);
     if (!st.isFile() || st.size > MAX_BYTES) return;
-    files.push({ path: workspace?.prefix ? `${workspace.prefix}/${rel}` : rel, text: readFileSync(p, "utf8"), ...(lines ? { lines } : {}) });
+    files.push({ rel, file: { path: workspace?.prefix ? `${workspace.prefix}/${rel}` : rel, text: readFileSync(p, "utf8"), ...(lines ? { lines } : {}) } });
   };
   if (args.base) {
     const changed = await changedLines(realDir, args.base, targets?.map((t) => t.rel || ".") ?? [], !!workspace);
@@ -166,20 +170,120 @@ export async function lintDirectory(spec: Spec, dir: string, args: LintDirectory
     for (const t of targets ?? [{ abs: realDir }]) walk(t.abs, realDir, all);
     for (const abs of all) read(abs, posix(relative(realDir, abs)));
   }
-  return lintSources(files, spec);
+  return files;
+}
+
+/** Check one directory without a run. The run adapter can pass paths it already assigned among workspaces. */
+export async function lintDirectory(spec: Spec, dir: string, args: LintDirectoryArgs = {}, workspace?: WorkspacePaths): Promise<LintResult> {
+  return lintSources((await collectFiles(dir, args, workspace)).map((c) => c.file), spec);
+}
+
+/** Which spec a file is checked with (by its path in the directory; null: none), and a spec by name (null: not in the library; throws SpecError). */
+export type SpecPicker = { pick: (rel: string) => { name: string; label?: string } | null; load: (name: string) => Spec | null };
+
+/** The files checked with one spec: how many, and why not when the spec did not read. */
+export type SpecGroup = { spec: string; label?: string; files: number; error?: string };
+export type GroupedLint = {
+  /** The groups' results together; null when no file had a spec that read. */
+  result: LintResult | null;
+  groups: (SpecGroup & { result?: LintResult })[];
+  /** Files no spec covers: not checked. */
+  unmatched: string[];
+};
+
+/** A space's specs as a picker: each file by `uidesign.specs`, else `uidesign.spec`. */
+export function spacePicker(app: App, space: string): SpecPicker {
+  return {
+    pick: (rel) => {
+      const c = specNameFor(app, space, { file: rel });
+      return c ? { name: c.name, ...(c.label ? { label: c.label } : {}) } : null;
+    },
+    load: (name) => loadSpecNamed(app, name),
+  };
+}
+
+const LEVEL_ORDER = { error: 0, warn: 1, design: 2 };
+
+/** Check files grouped by the spec each one is picked for; files no spec covers are left out and listed. */
+export function lintGrouped(files: Collected[], picker: SpecPicker): GroupedLint {
+  const byName = new Map<string, { label?: string; files: Collected[] }>();
+  const unmatched: string[] = [];
+  for (const c of files) {
+    const p = picker.pick(c.rel);
+    if (!p) {
+      unmatched.push(c.file.path);
+      continue;
+    }
+    const g = byName.get(p.name) ?? { ...(p.label ? { label: p.label } : {}), files: [] };
+    g.files.push(c);
+    byName.set(p.name, g);
+  }
+  const groups: GroupedLint["groups"] = [];
+  const merged: LintResult = { findings: [], files: 0, unchecked: [] };
+  let any = false;
+  for (const [name, g] of byName) {
+    const head: SpecGroup = { spec: name, ...(g.label ? { label: g.label } : {}), files: g.files.length };
+    let spec: Spec | null;
+    try {
+      spec = picker.load(name);
+    } catch (e) {
+      if (!(e instanceof SpecError)) throw e;
+      groups.push({ ...head, error: `设计规范读不了：${e.message}` });
+      continue;
+    }
+    if (!spec) {
+      groups.push({ ...head, error: `规范库里没有 ${name}` });
+      continue;
+    }
+    const result = lintSources(g.files.map((c) => c.file), spec);
+    any = true;
+    merged.findings.push(...result.findings);
+    merged.files += result.files;
+    for (const u of result.unchecked) if (!merged.unchecked.includes(u)) merged.unchecked.push(u);
+    groups.push({ ...head, result });
+  }
+  merged.findings.sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] || (a.file ?? "").localeCompare(b.file ?? "") || (a.line ?? 0) - (b.line ?? 0));
+  return { result: any ? merged : null, groups, unmatched };
+}
+
+/** The text of a grouped check: each spec's part under its own header, then the files no spec covers. */
+export function groupedText(g: GroupedLint, header: string): string {
+  const parts: string[] = [];
+  for (const x of g.groups) {
+    const head = `${header ? `${header}，` : ""}规范 ${x.spec}${x.label ? `（${x.label}）` : ""}`;
+    if (x.result) parts.push(lintText(x.result, { header: head }));
+    else parts.push(`${head}：${x.files} 个文件没有检查。${x.error ?? ""}`);
+  }
+  if (g.unmatched.length) {
+    const shown = g.unmatched.slice(0, 10).join("、");
+    parts.push(`${header ? `${header}：` : ""}另有 ${g.unmatched.length} 个文件没有对应的设计规范，没有查：${shown}${g.unmatched.length > 10 ? " 等" : ""}`);
+  }
+  if (!parts.length) parts.push(`${header ? `${header}：` : ""}没有要查的文件。`);
+  return parts.join("\n\n");
+}
+
+/** Check one directory with a picker (the CLI's `--space`): files grouped by their spec. */
+export async function lintDirectoryBy(picker: SpecPicker, dir: string, args: LintDirectoryArgs = {}): Promise<GroupedLint> {
+  return lintGrouped(await collectFiles(dir, args), picker);
 }
 
 /** The spec a space's check uses (what tests give, else loadSpec): null without one; throws SpecError when it does not read. */
-export function lintSpecOf(app: App, space: string): Spec | null {
-  return (specOverride ?? loadSpec)(app, space);
+export function lintSpecOf(app: App, space: string, where?: SpecWhere): Spec | null {
+  return specOverride ? specOverride(app, space) : loadSpec(app, space, where);
 }
 
-/** One workspace's result: `result` null when it was not checked (`note` says why: no spec, a spec that does not read). */
-export type RootLint = { space: string; result: LintResult | null; note?: "no-spec" | "spec-error" };
+/**
+ * One workspace's result: `result` null when it was not checked (`note` says why: no spec, a spec that
+ * does not read). `spec`: the spec (or specs, comma-joined) it was checked with; `groups` and `unmatched`
+ * when the space has specs for some folders (`uidesign.specs`) and the files were checked by them.
+ */
+export type RootLint = { space: string; result: LintResult | null; note?: "no-spec" | "spec-error"; spec?: string; groups?: SpecGroup[]; unmatched?: number };
 
 /**
  * Check the workspaces: changed lines since each one's base (or `args.base`), limited to `args.paths`
- * when given; with `args.all`, or without a base, whole files under `args.paths`.
+ * when given; with `args.all`, or without a base, whole files under `args.paths`. A space with specs
+ * for some folders (`uidesign.specs`) has each file checked with its own spec; files none covers are
+ * not checked, and said.
  */
 export async function lintWorkspaces(app: App, roots: LintRoot[], args: LintArgs): Promise<{ text: string; result: LintResult | null; roots: RootLint[] }> {
   if (!roots.length) throw new HttpError(400, "uidesign_lint 只能在带工作区的运行里用（交办编码、评审、原型）");
@@ -197,6 +301,25 @@ export async function lintWorkspaces(app: App, roots: LintRoot[], args: LintArgs
   for (const r of known) {
     const mine = targets?.filter((t) => t.root === r.root);
     if (targets && !mine!.length) continue;
+    const from = base ?? r.root.base ?? null;
+    const scope = from && !args.all ? `和 ${from.length > 12 && /^[0-9a-f]+$/.test(from) ? from.slice(0, 10) : from} 比的改动行` : "整个文件";
+    const lead = known.length > 1 ? `${r.root.space}，` : "";
+    const dirArgs = { base: args.all ? undefined : from ?? undefined };
+    const where = { targets: mine ?? null, prefix: known.length > 1 ? r.root.space : undefined };
+    // Specs for some folders: each file by its own (tests that give one spec keep to it).
+    if (!specOverride && spaceSpecs(app, r.root.space).some((s) => !s.default)) {
+      const g = lintGrouped(await collectFiles(r.realDir, dirArgs, where), spacePicker(app, r.root.space));
+      const errored = g.groups.filter((x) => x.error);
+      const used = g.groups.filter((x) => x.result).map((x) => x.spec);
+      done.push({
+        space: r.root.space, result: g.result, spec: (used.length ? used : g.groups.map((x) => x.spec)).join(","),
+        groups: g.groups.map(({ result: _r, ...x }) => x), unmatched: g.unmatched.length,
+        ...(!g.result ? { note: errored.length ? "spec-error" as const : "no-spec" as const } : {}),
+      });
+      if (g.result) last = g.result;
+      texts.push(groupedText(g, `${lead}${scope}`));
+      continue;
+    }
     let spec: Spec | null;
     try {
       spec = lintSpecOf(app, r.root.space);
@@ -212,15 +335,10 @@ export async function lintWorkspaces(app: App, roots: LintRoot[], args: LintArgs
       done.push({ space: r.root.space, result: null, note: "no-spec" });
       continue;
     }
-    const from = base ?? r.root.base ?? null;
-    const result = await lintDirectory(spec, r.realDir, { base: args.all ? undefined : from ?? undefined }, {
-      targets: mine ?? null,
-      prefix: known.length > 1 ? r.root.space : undefined,
-    });
+    const result = await lintDirectory(spec, r.realDir, dirArgs, where);
     last = result;
-    done.push({ space: r.root.space, result });
-    const scope = from && !args.all ? `和 ${from.length > 12 && /^[0-9a-f]+$/.test(from) ? from.slice(0, 10) : from} 比的改动行` : "整个文件";
-    texts.push(lintText(result, { header: `${known.length > 1 ? `${r.root.space}，` : ""}${scope}` }));
+    done.push({ space: r.root.space, result, spec: specNameFor(app, r.root.space)?.name ?? spec.name });
+    texts.push(lintText(result, { header: `${lead}${scope}` }));
   }
   if (!texts.length) throw new HttpError(400, "paths 不在任何一个工作区里");
   return { text: texts.join("\n\n"), result: known.length === 1 ? last : null, roots: done };
