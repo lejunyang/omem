@@ -78,7 +78,7 @@ Linux 本机沙箱的垫片把完整 argv 和 cwd 发给原来的命令闸门。
 
 - 本人可登记单个工具，无须编写凭据插件。用本人会话或本人 API 令牌访问 `GET /api/security/protected-commands` 读取清单，用 `PUT` 替换整份清单。例如 `{"commands":[{"name":"sample-cli","state":[".config/sample"],"loginEnv":["SAMPLE_TOKEN"]}]}`。`state` 是相对当前身份 HOME 的登录目录，`loginEnv` 只填变量名。配置保存在 `security.protectedCommands`，清空用 `{"commands":[]}`。重新启动 Agent 进程后，新沙箱会遮住这些登录目录，获准的命令经同身份执行器使用自己的目录和变量。本人登记的命令需连上宿主核对身份，借用本人 HOME 或经 `act_as` 换成成员时拒绝执行。命中同名凭据插件声明时按插件原有的子命令和身份策略处理。
 - 插件只要声明命令即可进入闸门。规则决定放行、审批、拒绝或记录。没有命中规则时放行并审计。执行器从宿主安装中定位程序，只挂回该声明的状态目录、本轮工作区和程序运行所需的文件。使用非标准登录路径的插件应在 `state` 声明相对 HOME 的路径。借用别人的登录继续按原有只读预检处理。
-- `git push/fetch/pull/clone/ls-remote`、`git remote update` 和 `git submodule update --remote` 经执行器使用当前身份的远端登录。`git status`、列出或增删 remote、未带 `--remote` 的子模块更新默认留在 Agent 沙箱；本地操作命中 Git 规则时仍询问闸门。私有仓库的地址与本地路径由 Git 解析，因此公开仓库的 clone 也走执行器。
+- `git push/fetch/pull/clone/ls-remote`、`git remote update`、`git submodule update --remote` 和带 `--remote` 的 `git archive`（IDL 下载工具按文件取远端仓库用它）经执行器使用当前身份的远端登录。`git status`、列出或增删 remote、未带 `--remote` 的子模块更新和 `git archive` 默认留在 Agent 沙箱；本地操作命中 Git 规则时仍询问闸门。私有仓库的地址与本地路径由 Git 解析，因此公开仓库的 clone 也走执行器。
 - 本人执行器启用出网隔离时，Git 的 OpenSSH 使用 ProxyCommand 连接本次代理允许的目标。SSH 握手和主机密钥验证仍由 OpenSSH 负责。SSH 目标应放在 TLS 解密名单之外，上游 HTTP 代理需要允许目标 SSH 端口。
 - 飞书 `lark-cli` 在同身份执行器里运行 omem 随包安装的 CLI，可读取和续签该账号的 `.lark-cli`、`.local/share/lark-cli`。Agent 默认看不到其中的凭据。插件可以登记与后端 `account.owns` 重合的命令状态目录。沙箱中的命令执行器按命令声明取用状态。
 - 本地 ACP 后端与它自行执行的工具共享挂载视图。本人或成员启动沙箱时，若后端状态与插件命令的登录路径相同或互为父子，宿主在启动进程前报告重合的路径。本人选「能用就用」也会收到该错误。可改用其他后端，或让插件分别供给权限独立的凭据并分开存放。同一令牌存成两份仍具有相同权限。

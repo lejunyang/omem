@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：`git archive --remote` 走执行器，用成员自己的 Git 登录
+
+成员的编码运行里，`pnpm gen-rpc` 按文件下载 IDL 时调用 `git archive --remote=git@<代码主机>:…`，连续报 “Host key verification failed”；同一轮里 `git clone`、`git ls-remote` 都成功。原因是宿主只把 push/fetch/pull/clone/ls-remote（以及 `remote update`、`submodule update --remote`）当远端操作交给执行器，`archive` 被当成本地命令留在 Agent 沙箱里直接跑，里面的 ssh 拿不到成员登录供给的 SSH 配置和 known_hosts。
+
+- `remoteGit`（`src/agents/git-command.ts`）：`archive` 带 `--remote` / `--remote=` 时算远端操作；`git archive HEAD` 仍是本地。
+- `remoteOnlyGit`（`src/agents/command-gate.ts`）认 `archive`：凭据插件只声明 `git archive` 等远端子命令时，本地 git 照旧在包装层直接放行，不逐条问宿主。
+- 文档：`docs/v2/command-gate.md`、状态表、验收第 20 条。
+
 ## 2026-12-10：成员没在用的登录，后台不再每天提醒
 
 有成员每天收到一条“Codebase Git 登录过期了”：那份持有是一次运行替他装命令行工具时发起的登录，他没完成，之后再没用过，每日检查却天天把它当过期来提醒。
