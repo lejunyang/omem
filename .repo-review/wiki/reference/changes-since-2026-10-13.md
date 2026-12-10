@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：凭据插件没加载上时，它声明的登录路径照样遮住
+
+链接的私有插件改用了新字段 `stateFiles`，常驻服务还是旧代码，校验报 `unrecognized_keys`，“跳过插件”。`reloadLinked` 先卸旧版再加载新版，结果插件整个没了：它的凭据和闸门垫片都不在，登录目录也不再遮住。这二十几分钟里，成员的一轮在沙箱里直接跑那个插件的内部命令行查“我是谁”，拿到的是本人的身份。
+
+- **遮住按存下的声明**（`credential-registry.ts` 的 `rememberedCredentialCommands`）：`credential_kinds` 里有、这一刻没登记的凭据，它的 `state` / `stateFiles` 仍进 `credentialStatePaths`（本人的沙箱）和 `credentialStateLayout`（成员账号目录的遮住路径）。只取登录路径，不恢复闸门、出借或回调。
+- **放开**：本人删掉插件才放开（`retireCredentialPlugin`：`removeInstalled`、`unlinkPlugin`，在 `kv` 记 `credential-retired:<插件>`）；插件再登记凭据时删掉这条。停用和撤销信任不放开。
+- **测试**：`test/credentials.test.ts` 的“插件的凭据没注册上时……”。
+
 ## 2026-12-10：豆包命令行和云端豆包经 omem 的工具运行受保护命令（`run_protected_command`）
 
 豆包命令行的终端在各会话共用的后台服务里执行，拿不到本轮令牌，受保护命令在里面一律被垫片拒绝（2.39.2 实测：ACP 声明 `terminal: true` 也不会走客户端终端）。现在给这类后端一个工具：
