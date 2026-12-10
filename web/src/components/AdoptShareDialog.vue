@@ -89,7 +89,7 @@ onBeforeUnmount(() => returnFocus?.focus?.());
 .ad-dialog { width: min(680px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-lg); padding: 18px 20px; display: grid; gap: 12px; min-width: 0; }
 .ad-dialog p { margin: 0; overflow-wrap: anywhere; }
 h3 { margin: 0; font-size: 16px; }
-.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
 .field { display: grid; gap: 4px; min-width: 0; }
 .field > span { font-size: 12px; color: var(--ink-2); }
 .body { min-height: 240px; max-height: 50vh; resize: vertical; font-size: 13px; line-height: 1.6; }
