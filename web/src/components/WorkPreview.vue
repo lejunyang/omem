@@ -14,8 +14,11 @@ const props = defineProps<{ runId: string }>();
 type Command = { name: string; command: string };
 type Target = { space: string; spaceName: string; folder: string; kind: "work" | "applied"; branch: string | null; commands: Command[] };
 type Port = { port: number; hosts: string[]; page: boolean | null; connections: number };
-/** `share`: the address others open on the preview port (`/pv/<id>/`), or why there is none; null when that port is off. */
-type Share = { url: string | null; reason: string | null };
+/**
+ * `share`: the address others open, or why there is none; null when neither way is on. `via`: `path` on
+ * the preview port (`/pv/<id>/`), `direct` on the preview's own port (`preview.ports`, from `/`).
+ */
+type Share = { url: string | null; reason: string | null; via?: "path" | "direct" | null };
 type Preview = { id: string; space: string; name: string; command: string; status: "preparing" | "starting" | "running" | "exited" | "stopped"; ports: Port[]; startedAt: string; endedAt: string | null; reason: string | null; hint: string | null; base?: string; share?: Share | null; log: string };
 type Data = { local: boolean; targets: Target[]; previews: Preview[] };
 type ForwardPort = { port: number; ok: boolean; error: string | null };
@@ -120,6 +123,8 @@ async function copyShare(p: Preview) {
   }
 }
 
+const portOf = (url: string) => URL.parse(url)?.port ?? "";
+
 /** Where this browser reaches a port: here directly, or through the local forward. */
 const forwardOf = (p: Preview, port: number) => fwd.value?.forwards?.find((f) => f.preview === p.id)?.ports.find((x) => x.port === port) ?? null;
 const reachable = (p: Preview, port: number) => !!data.value?.local || !!forwardOf(p, port)?.ok;
@@ -191,7 +196,8 @@ onBeforeUnmount(() => (open.value = false));
               <button class="btn sm" :disabled="!p.share.url || !!busy" :title="p.share.reason ?? undefined" @click="copyShare(p)">
                 <Icon name="link" :size="13" />复制给别人的链接
               </button>
-              <span v-if="!p.share.url" class="muted small grow">{{ p.share.reason }}</span>
+              <span v-if="!p.share.url || p.share.reason" class="muted small grow">{{ p.share.reason }}</span>
+              <span v-else-if="p.share.via === 'direct'" class="muted small grow">直通端口 {{ portOf(p.share.url) }}</span>
             </div>
             <p v-if="p.status === 'preparing'" class="muted small">这个工作区还没装依赖，先运行仓库的准备命令，装好后自动启动。</p>
             <p v-else-if="p.status === 'starting'" class="muted small">等它开始监听端口（大仓库可能要几分钟）。</p>

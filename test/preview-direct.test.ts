@@ -11,6 +11,7 @@ import { previewShare } from "../src/agents/preview-access.ts";
 import { sceneLink, sceneLinkHint } from "../src/uidesign/protos.ts";
 import { registerPreviewHtmlHook, registerPreviewRequestHook } from "../src/agents/preview-hooks.ts";
 import { createSession } from "../src/auth/sessions.ts";
+import { settingsPatch } from "../src/auth/settings-sections.ts";
 import { parsePortRange } from "../src/core/config.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
@@ -109,6 +110,11 @@ describe("rewriting a preview's own addresses", () => {
     expect(parsePortRange(" 4400 - 4401 ")).toEqual({ from: 4400, to: 4401 });
     expect(parsePortRange("4400")).toEqual({ from: 4400, to: 4400 });
     for (const bad of ["80-90", "4419-4400", "4000-5000", "x", "", undefined]) expect(parsePortRange(bad)).toBeNull();
+    // The settings card turns a way off with null or an empty value; the other keys stay.
+    const box = testApp();
+    box.config.preview = { ...box.config.preview, port: 4320, ports: "4400-4419", host: "omem.example.com" };
+    const next = settingsPatch(box.config, { preview: { ...box.config.preview, ports: null, host: "" } }) as { preview: Record<string, unknown> };
+    expect(next.preview).toEqual({ idleMinutes: 30, port: 4320 });
   });
 
   it("does not take a preview's own port for omem's origin, and gives its same-site requests no login", () => {
