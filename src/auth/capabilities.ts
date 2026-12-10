@@ -1,6 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { listRoles } from "./permissions.ts";
+import type { MemberAssist } from "../core/config.ts";
 
 import { sectionNames, sections, type Section } from "./settings-sections.ts";
 
@@ -43,6 +44,7 @@ const definitions = {
   "uidesign.proto": ["space", "发起原型", "在这个仓库空间发起原型、让处理者接着改、确认版本（成员发起的在沙箱里跑，只改原型约定里列的目录）"],
   "uidesign.fix": ["space", "只改样式的交办", "在这个仓库空间的开发分支上发起只改样式和组件属性的交办（成员发起的在沙箱里跑，只改 uidesign.fixPaths 列的路径，结果推到新的 fix/ 分支）"],
   "listen.own":["global", "观察自己的群", "建自己的关注：看自己采集的群和机器人也在的群，按他自己的身份和本人给的 AI 账号来源分诊和处理，回复只出草稿给他确认"],
+  "skills.own": ["global", "建自己的技能", "建只进他自己运行的个人技能（说明文字和参考资料，不带脚本），可以提给团队；别的成员看不到，本人看得到"],
 } as const;
 export type Capability = keyof typeof definitions;
 export const capabilityKeys = Object.keys(definitions) as Capability[];
@@ -64,8 +66,8 @@ export const legacyCapabilities: Record<string, Capability[]> = {
 const personal: Capability[] = ["ask.send", "conversations.view", "notifications.view", "runs.operate"];
 function presetGrants(role: string, permissions: string[], cap: Capability) {
   if (role === "owner") return true;
-  // 成员的观察: kept with the owner's other switches for members (`members.assist.listen`), not in roles.
-  if (cap === LISTEN_OWN) return false;
+  // 成员的观察 and 自己的技能: kept with the owner's other switches for members (`members.assist`), not in roles.
+  if (assistKey(cap)) return false;
   // A role that lists the capability itself (a custom role, permissions.ts validPermissions).
   if (permissions.includes(cap)) return true;
   if (cap === "agents.view") return role !== "observer";
@@ -77,25 +79,37 @@ function presetGrants(role: string, permissions: string[], cap: Capability) {
   return personal.includes(cap) || permissions.some(p => legacyCapabilities[p.replace(/@\*$/, "")]?.includes(cap));
 }
 /**
- * 成员的观察 (docs/v2/team-work.md 第 3 节) is the switch the owner keeps in `members.assist` (`listen`: a
- * default for every member, an override per member; core/member-assist.ts). The capability reads it and
- * the capability table writes it (auth/http.ts): one setting, shown in both places. The default reaches
- * ordinary people, not read-only observers; an override the owner set for someone holds whatever their preset.
+ * Capabilities that are switches the owner keeps in `members.assist` (a default for every member, an
+ * override per member; core/member-assist.ts) rather than grants of a role: 成员的观察 (`listen`,
+ * docs/v2/team-work.md 第 3 节) and 自己的技能 (`skills`, docs/v2/personal-skills.md 第 2 节). The capability
+ * reads the setting and the capability table writes it (auth/http.ts): one setting, shown in both places.
+ * The default reaches ordinary people, not read-only observers; an override the owner set for someone
+ * holds whatever their preset.
  */
 export const LISTEN_OWN = "listen.own" satisfies Capability;
-const listenDefaultFor = (role: string, kind: string | undefined) => kind === "person" && role !== "observer" && role !== "owner";
-function listenOverride(app: App, userId: string, role: string): Override[] {
-  const v = app.config.members.assist.people[userId]?.listen;
-  return typeof v === "boolean" && role !== "owner" ? [{ capability: LISTEN_OWN, scope_kind: "global", scope_id: "", effect: v ? "allow" : "deny" }] : [];
+export const SKILLS_OWN = "skills.own" satisfies Capability;
+export const ASSIST_CAPABILITIES = { [LISTEN_OWN]: "listen", [SKILLS_OWN]: "skills" } as const satisfies Partial<Record<Capability, keyof MemberAssist>>;
+type AssistCapability = keyof typeof ASSIST_CAPABILITIES;
+/** The `members.assist` switch behind a capability, or null for an ordinary one. */
+export const assistKey = (cap: string) => (Object.hasOwn(ASSIST_CAPABILITIES, cap) ? ASSIST_CAPABILITIES[cap as AssistCapability] : null);
+export const capabilityLabel = (cap: Capability) => definitions[cap][1];
+const assistDefaultFor = (role: string, kind: string | undefined) => kind === "person" && role !== "observer" && role !== "owner";
+function assistOverrides(app: App, userId: string, role: string): Override[] {
+  const own = role === "owner" ? undefined : app.config.members.assist.people[userId];
+  return (Object.keys(ASSIST_CAPABILITIES) as AssistCapability[]).flatMap((capability): Override[] => {
+    const v = own?.[ASSIST_CAPABILITIES[capability]];
+    return typeof v === "boolean" ? [{ capability, scope_kind: "global", scope_id: "", effect: v ? "allow" : "deny" }] : [];
+  });
 }
 
 export function capabilityCatalog(app: App) {
   const presets = listRoles(app, "global");
-  const listenDefault = app.config.members.assist.defaults.listen;
+  const assist = app.config.members.assist.defaults;
   return capabilityKeys.map(key => {
     const [scope, name, description] = definitions[key];
     const split = key.lastIndexOf(".");
-    const granted = key === LISTEN_OWN ? presets.filter(r => r.id === "owner" || (listenDefault && listenDefaultFor(r.id, "person"))) : presets.filter(r => presetGrants(r.id, r.permissions, key));
+    const sw = assistKey(key);
+    const granted = sw ? presets.filter(r => r.id === "owner" || (assist[sw] && assistDefaultFor(r.id, "person"))) : presets.filter(r => presetGrants(r.id, r.permissions, key));
     return { key, scope, name, description, area: key.slice(0, split), action: key === "settings.members" ? "manage" : key.slice(split + 1), presets: granted.map(r => r.id) };
   });
 }
@@ -113,8 +127,8 @@ export function capabilityAccess(app: App, userId: string, targetSpace?: string 
   const { preset, active } = profile;
   const grants = roles.get(preset) ?? [];
   const overrides = [
-    ...all<Override>(app.db, "select capability,scope_kind,scope_id,effect from member_capability_overrides where user_id=? and revoked=0", userId).filter(o => o.capability !== LISTEN_OWN),
-    ...listenOverride(app, userId, preset),
+    ...all<Override>(app.db, "select capability,scope_kind,scope_id,effect from member_capability_overrides where user_id=? and revoked=0", userId).filter(o => !assistKey(o.capability)),
+    ...assistOverrides(app, userId, preset),
   ];
   const spaces = targetSpace === null ? [] : all<{ id: string; kind: string; owner_id: string; mirror: number; parent_id: string }>(app.db,
     "select id,kind,owner_id,parent_id,json_extract(settings,'$.mirror') is not null mirror from spaces" + (targetSpace ? " where id=?" : ""), ...(targetSpace ? [targetSpace] : []));
@@ -141,7 +155,8 @@ export function capabilityAccess(app: App, userId: string, targetSpace?: string 
       const manage = source("settings.members");
       if (manage) return manage;
     }
-    if (cap === LISTEN_OWN) return app.config.members.assist.defaults.listen && listenDefaultFor(preset, profile.kind) ? "preset" : null;
+    const sw = assistKey(cap);
+    if (sw) return app.config.members.assist.defaults[sw] && assistDefaultFor(preset, profile.kind) ? "preset" : null;
     if (presetCaps.has(cap) || (own && ["items.view", "runs.view"].includes(cap))) return "preset";
     // Personal spaces have an automatic manager membership, including for read-only observers.
     if (!(preset === "observer" && byId.get(space ?? "")?.kind === "personal") && local.some(p => p === cap || legacyCapabilities[p]?.includes(cap))) return "spaceRole";

@@ -9,7 +9,8 @@ import { HttpError } from "./util.ts";
  *
  * - `routine`, `uses`, `perDay`: the routine work on a member's own lines and whose AI it runs on
  *   (items/member-routine.ts). They spend money and need permissions: the owner's alone.
- * - `listen`: the member's own 关注 (kept now, phase 2 uses it). The owner's alone too.
+ * - `listen`: the member's own 关注. The owner's alone too.
+ * - `skills`: the member's own skills, in their own runs only (agents/personal-skills.ts). The owner's alone too.
  * - `today` (+ `todayAt`): their morning card (items/today.ts); `push`: item notices the assistant starts
  *   by itself reach their Feishu (core/item-push.ts); `flowReview`: a notice with the review when a flow
  *   on one of their items ends (flows/review.ts).

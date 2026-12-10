@@ -113,7 +113,7 @@ describe("egress, cloud tools and the routine", () => {
   });
 
   it("成员的助手：每项跟默认还是单独设，账号来源的顺序和成员自己能关的两项", () => {
-    const defaults = { routine: false, uses: ["own", "shared"] as AccountUse[], perDay: 12, listen: false, today: true, todayAt: null, flowReview: false, push: false };
+    const defaults = { routine: false, uses: ["own", "shared"] as AccountUse[], perDay: 12, listen: false, skills: false, today: true, todayAt: null, flowReview: false, push: false };
     expect(choiceOf({}, "routine")).toBe("default");
     expect(choiceOf({ routine: false }, "routine")).toBe("off");
     expect(choiceOptions(defaults, "today").map((o) => o.label)).toEqual(["跟默认（开）", "开", "关"]);
