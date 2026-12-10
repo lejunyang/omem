@@ -16,7 +16,7 @@ import { actingAs } from "../rules/acting.ts";
 import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
 import { recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders } from "./credential-access.ts";
 import { borrowedAiLogin, clearDeniedWrite, commandResource, commandWords, credentialArgs, credentialCommand, credentialOutcome, deniedWrite, reportable, takeOwnerLent, type CommandTrouble } from "./credential-outcome.ts";
-import { credentialMethods } from "./credential-registry.ts";
+import { commandStateRels, credentialMethods } from "./credential-registry.ts";
 import { availableLogin, readOnlyCredentialCall, canStartLogin, credentialHold, credentialMemberEnv, memberCommandLogin, credentialRefreshPending, inviteCredential, startCredentialLogin, usableCredential } from "./credentials.ts";
 import { waitForCredential } from "./credential-wait.ts";
 import { launchRun } from "./egress-run.ts";
@@ -146,9 +146,9 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
   try {
     const login = command.memberCommandEnv ? await memberCommandLogin(app, holder, method, command, args, signal) : {};
     const account = owner ? undefined : { ...localAccount(app, holder, method.kind), masked: [], env: { ...credentialMemberEnv(app, holder, method), ...login },
-      borrowed: { state: command.state ?? [], dirs: [] } };
+      borrowed: { state: commandStateRels(command), dirs: [] } };
     const profile = { ...catalogProfile({ id: method.kind, name: method.name, command: command.name }), ownAccount: account };
-    const ownBox = owner && app.config.agents.ownSandbox.mode !== "off" ? ownRun(app, profile, cwd, false, undefined, { kind: null, credentialState: command.state }).box : undefined;
+    const ownBox = owner && app.config.agents.ownSandbox.mode !== "off" ? ownRun(app, profile, cwd, false, undefined, { kind: null, credentialState: commandStateRels(command) }).box : undefined;
     if (owner && app.config.agents.ownSandbox.mode !== "off" && !ownBox) return "unavailable";
     const child = await launchRun(profile, { app, runId, source: "executor", context: ctx, signal, ownSandbox: ownBox }, (sandbox, ownSandbox) => {
       start(cwd);
@@ -178,7 +178,7 @@ export async function evaluationExecution(ctx: Caller, entry: Entry, args: strin
     };
     let child: ChildProcess & Pick<ChildProcessWithoutNullStreams, "stdout" | "stderr">;
     if (app.config.agents.ownSandbox.mode !== "off") {
-      const own = ownRun(app, profile, cwd, false, undefined, { kind: null, credentialState: command.state }).box;
+      const own = ownRun(app, profile, cwd, false, undefined, { kind: null, credentialState: commandStateRels(command) }).box;
       if (!own) return null;
       const commandSandbox = { profile, own, workspace: { rw: [cwd], ro: [] } };
       child = (await collectedExecution({ ...ctx, commandSandbox }, { command: command.name, args, cwd }, command, method, signal, check)).child;

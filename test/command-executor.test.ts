@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, it, vi } from "vitest";
@@ -247,28 +247,35 @@ it.skipIf(!support.ok).each(["本人登记", "凭据插件"])("%s 的成员命�
   vi.stubEnv("HOME", home); vi.stubEnv("OMEM_DESKTOP_TOOLS", "off"); vi.stubEnv("PATH", bin + ":" + process.env.PATH);
   vi.stubEnv("SAMPLE_TOKEN", "owner"); vi.stubEnv("ALTERNATE_TOKEN", "owner");
   const sample = { name: "samplecli", state: [".fixture"], loginEnv: ["SAMPLE_TOKEN", "ALTERNATE_TOKEN"] };
-  const unregister = source === "凭据插件" ? registerCredential("fixture", {
-    id: "sample", name: "示例", login: async () => ({ user: "example" }), provides: { commands: [sample] },
+  // A plugin may declare a login file as well: mounted once it exists, never made as a folder.
+  const plugin = source === "凭据插件";
+  const unregister = plugin ? registerCredential("fixture", {
+    id: "sample", name: "示例", login: async () => ({ user: "example" }), provides: { commands: [{ ...sample, stateFiles: [".fixture-auth/auth.json"] }] },
   }) : undefined;
   if (source === "本人登记") app.config.security.protectedCommands = [sample];
   createUser(app, { id: "member", name: "示例成员", role: "member" });
   const member = ensureAccountHome(app, "member");
   writeFileSync(join(member, ".fixture", "login"), "member");
   writeFileSync(join(home, ".fixture", "login"), "owner");
-  writeFileSync(join(bin, "samplecli"), '#!/bin/sh -e\ntest "$SAMPLE_TOKEN" = member\ntest -z "${ALTERNATE_TOKEN+x}${OTHER_TOKEN+x}"\ncat "$HOME/.fixture/login"\n', { mode: 0o755 });
+  if (plugin) {
+    expect(statSync(join(member, ".fixture-auth")).isDirectory()).toBe(true);
+    expect(existsSync(join(member, ".fixture-auth", "auth.json"))).toBe(false);
+    writeFileSync(join(member, ".fixture-auth", "auth.json"), "+file");
+  }
+  writeFileSync(join(bin, "samplecli"), '#!/bin/sh -e\ntest "$SAMPLE_TOKEN" = member\ntest -z "${ALTERNATE_TOKEN+x}${OTHER_TOKEN+x}"\ncat "$HOME/.fixture/login"\nif [ -e "$HOME/.fixture-auth/auth.json" ]; then cat "$HOME/.fixture-auth/auth.json"; fi\n', { mode: 0o755 });
   const account = localAccount(app, "member", "fixture");
   account.env = { SAMPLE_TOKEN: "member", OTHER_TOKEN: "unrelated" };
   const profile = { ...agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh", env: { ALTERNATE_TOKEN: "shared-profile" } }), ownAccount: account };
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   const token = issueToolToken({ actor: "agent", userId: "member", commandHomeUser: "member", runId: null, spaceId: "", spaces: [], tools: null, commandSandbox: { profile, workspace: { ro: [], rw: [cwd] } } });
   try {
-    const child = launch("/bin/sh", ["-ec", 'test -z "${SAMPLE_TOKEN+x}${ALTERNATE_TOKEN+x}${OTHER_TOKEN+x}"; test ! -e "$HOME/.fixture/login"; test ! -e "$1/.fixture/login"; exec samplecli', "sh", home],
+    const child = launch("/bin/sh", ["-ec", 'test -z "${SAMPLE_TOKEN+x}${ALTERNATE_TOKEN+x}${OTHER_TOKEN+x}"; test ! -e "$HOME/.fixture/login"; test ! -e "$1/.fixture/login"; test ! -s "$HOME/.fixture-auth/auth.json"; exec samplecli', "sh", home],
       { cwd, sandbox: account, env: agentToolEnv(app.home, app.baseUrl, token, commandGateDir(app, true)) });
     child.stdin.end();
     let output = "";
     for (const stream of [child.stdout, child.stderr]) stream.on("data", b => output += b);
     expect((await once(child, "close"))[0], output).toBe(0);
-    expect(output).toBe("member");
+    expect(output).toBe(plugin ? "member+file" : "member");
   } finally {
     revokeToolToken(token); await server.close(); unregister?.(); vi.unstubAllEnvs();
     app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true });

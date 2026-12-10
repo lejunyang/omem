@@ -18,7 +18,7 @@ import type { AgentProfile } from "../core/config.ts";
 import { accountEntries, accountHome, accountStatePaths } from "./accounts.ts";
 import { borrowedAiLogin, credentialCommand, guestCredential } from "./credential-outcome.ts";
 import { credentialMemberEnv, memberCommandLogin, usableCredential } from "./credentials.ts";
-import { credentialMethods, declaredPaths, type CredentialCommand, type CredentialMethod } from "./credential-registry.ts";
+import { commandStateRels, credentialMethods, declaredPaths, type CredentialCommand, type CredentialMethod } from "./credential-registry.ts";
 import { launchRun } from "./egress-run.ts";
 import { canonical, gitLoginPaths, standardCommandLogins, under, type OwnSandbox } from "./own-sandbox.ts";
 import { currentRules, executableName } from "./operation-policy.ts";
@@ -152,14 +152,14 @@ function executorMounts(app: App, user: string, scope: CommandSandbox, call: Cal
     }
   }
   if (command) {
-    if (user !== OWNER) accountStatePaths(app, user, command.state ?? []);
+    if (user !== OWNER) accountStatePaths(app, user, commandStateRels(command));
     const declared = declaredPaths(app, [command]);
     if (declared.install.some(p => writable.some(dir => under(p.path, dir) || under(dir, p.path))))
       throw new Error("命令安装目录与 Agent 可写目录重叠");
     ro.push(...declared.install.map(p => p.path));
     const bins = (process.env.PATH ?? "").split(":").filter(dir => isAbsolute(dir) && declared.install.some(p => under(canonical(dir), p.path)));
     env.PATH = [env.PATH, ...bins.map(canonical)].join(":");
-    for (const rel of command.state ?? []) {
+    for (const rel of commandStateRels(command)) {
       const path = join(home, rel);
       if (canonical(path) !== path) throw new Error("命令状态目录含有符号链接");
       if (existsSync(path)) { rw.push(path); granted.add(path); }

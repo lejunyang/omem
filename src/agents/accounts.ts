@@ -1,8 +1,8 @@
 import { doubaoAuthorizationReason, doubaoTokenSource } from "./doubao-auth.ts";
 
-import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, normalize, sep } from "node:path";
+import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { App } from "../core/app.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
@@ -22,7 +22,7 @@ import { accountOf, omemInstallDir, sandboxSupport, type SandboxAccount } from "
 import { launch, stop } from "./spawn.ts";
 import { credentialMethod, credentialKindsForBackend } from "./credential-registry.ts";
 import { backendLoginReady } from "./credential-wait.ts";
-import { credentialUse, selectCredential, selectedCredential, credentialBackendLogin, credentialAccountView, suppliedCredentialKind, checkCredential, credentialInstallDirs, credentialStateRels, heldCredentialDeclarations, retainedCredentialPaths, removeAllCredentials, renewableLogin } from "./credentials.ts";
+import { credentialUse, selectCredential, selectedCredential, credentialBackendLogin, credentialAccountView, suppliedCredentialKind, checkCredential, credentialInstallDirs, credentialStateLayout, credentialStateRels, heldCredentialDeclarations, retainedCredentialPaths, removeAllCredentials, renewableLogin } from "./credentials.ts";
 
 /**
  * Each omem user's own AI accounts (docs/v2/agent-accounts.md). A member logs in to a backend once
@@ -136,6 +136,15 @@ function privateDir(base: string, rel: string) {
   }
   return made;
 }
+/**
+ * Until 2026-12-10 every declared login path was made as a folder, files too (`.acme/auth.json`), and the
+ * tool then failed with EISDIR. Such an empty folder at a declared file goes; one with anything in it stays.
+ */
+function clearFolderAtFile(path: string) {
+  try {
+    if (lstatSync(path).isDirectory() && !readdirSync(path).length) rmdirSync(path);
+  } catch {}
+}
 function isLink(p: string) {
   try {
     return lstatSync(p).isSymbolicLink();
@@ -152,7 +161,12 @@ function isLink(p: string) {
 export function ensureAccountHome(app: App, userId: string, entry?: AccountEntry) {
   const home = accountHome(app, userId);
   let made = privateDir(app.home, join("accounts", userId, "home"));
-  for (const d of [...(entry?.account.dirs ?? []), ...credentialStateRels(app)]) made = privateDir(home, d) || made;
+  const state = credentialStateLayout(app);
+  for (const d of [...(entry?.account.dirs ?? []), ...state.dirs]) made = privateDir(home, d) || made;
+  for (const f of state.files) {
+    if (dirname(f) !== ".") made = privateDir(home, dirname(f)) || made;
+    clearFolderAtFile(join(home, f));
+  }
   if (made && app.config.agentSkills.takeOver) {
     try {
       writeAccountEntries(app, [home]);

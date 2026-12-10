@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：插件声明的登录文件不再在成员账号目录里被建成空目录
+
+一位成员的助手跑 `flux collab auth status`，报 `EISDIR: illegal operation on a directory, open '…/accounts/<成员>/home/.agents/auth.json'`。准备成员账号目录时（`ensureAccountHome`），宿主把凭据插件命令声明的每条 `state` 都建成目录，好让执行器只挂已有的登录路径；可插件在 `state` 里写了几条登录文件，结果每个成员的账号目录里都多了同名的空目录，相关命令读登录时就出错。
+
+- SDK（`packages/plugin-sdk/credential.ts`）：命令声明加 `stateFiles`，写相对 HOME 的登录文件。`credential-registry.ts` 一样校验路径，`commandStateRels` 合起两类，遮住、出借、执行器挂载、登出清理、和后端状态的冲突检查都按两类算。
+- 账号目录（`src/agents/accounts.ts` 的 `ensureAccountHome`，`credentials.ts` 的 `credentialStateLayout`）：`state` 照旧建目录，`stateFiles` 只建所在目录；声明为文件的位置上是空目录时删掉，有东西的不动。
+- 成员 Agent 自己的 shell 里，登录文件被 `/dev/null` 盖住（存在、读出来是空的），和目录的遮法不同；执行器里成员的命令读得到自己的文件。
+- 文档：`docs/v2/plugins.md`、`agent-accounts.md`、`command-gate.md`；验收见 `acceptance.md` 的“插件凭据第二期 · 登录文件”。
+
 ## 2026-12-10：插件登记的受保护命令也算“需要内部命令行”
 
 持续跟进的一轮被排到了豆包命令行：它去跑一条内部命令行，被命令垫片以“没有 omem 运行的令牌”拒绝，最后回复说“已交给能执行的助手”，其实没有交办。原因是两处判断只看配置里的 `security.protectedCommands`（常驻服务器上是空的），凭据插件登记的命令没算进去：

@@ -35,6 +35,7 @@ const providesSchema = z.object({
     subcommand: z.array(z.string().min(1).max(100)).min(1).max(8).optional(),
     install: z.array(z.string().min(1).max(1024)).max(32).default([]),
     state: z.array(z.string().min(1).max(1024)).max(32).default([]),
+    stateFiles: z.array(z.string().min(1).max(1024)).max(32).default([]),
     loginEnv: loginEnvSchema.optional(),
     memberCommandEnv: z.custom<NonNullable<CredentialCommand["memberCommandEnv"]>>(v => typeof v === "function").optional(),
     judge: z.custom<NonNullable<CredentialCommand["judge"]>>(v => typeof v === "function").optional(),
@@ -50,6 +51,9 @@ const providesSchema = z.object({
       denied: z.array(outcome).optional(), applyUrl: z.union([z.string().startsWith("$."), z.array(z.string().startsWith("$.")).min(1).max(8)]).optional() }).strict().optional(),
   }).strict()).max(128).default([]),
 }).strict();
+/** A command's login state, folders and files: what is masked, mounted and cleared as its login. */
+export const commandStateRels = (c: Pick<CredentialCommand, "state" | "stateFiles">) => [...(c.state ?? []), ...(c.stateFiles ?? [])];
+
 /** Declarations use the same canonical path restrictions as the machine-login sandbox. */
 function stateRel(path: string) {
   if (isAbsolute(path) || win32.isAbsolute(path) || path.includes("\\") || path.split("/").includes("..") || /[\x00-\x1f]/.test(path) || !path || path === "." || path.startsWith("~"))
@@ -67,7 +71,7 @@ function containsDirectory(parent: string, child: string) {
 }
 export function declaredPaths(app: App, commands: CredentialCommand[]) {
   const home = process.platform === "win32" ? homedir() : canonical(homedir());
-  const state = commands.flatMap(c => (c.state ?? []).map(p => join(home, stateRel(p))));
+  const state = commands.flatMap(c => commandStateRels(c).map(p => join(home, stateRel(p))));
   const caches = cachePaths.map(rel => join(home, rel));
   for (const path of state) {
     const login = canonical(path);
@@ -121,7 +125,7 @@ export function protectedCommandLabels(configured: CredentialCommand[] = []): st
 export function checkBackendCommandState(backend: string, home: string, backendPaths: string[]) {
   const paths = [...new Set(backendPaths.map(canonical))];
   for (const command of commandDeclarations(configuredCommandsForHome(home))) {
-    for (const rel of command.state ?? []) {
+    for (const rel of commandStateRels(command)) {
       const login = canonical(join(home, rel));
       const conflict = paths.find(path => under(path, login) || under(login, path));
       if (conflict) throw new Error(
@@ -142,7 +146,7 @@ export function registerCredential(plugin: string, def: CredentialDef, settings 
     if (def[name] !== undefined && typeof def[name] !== "function") throw new Error(`凭据 ${name} 需要回调函数`);
   const provides = providesSchema.parse(def.provides);
   for (const [i, c] of provides.commands.entries()) {
-    for (const p of c.state) stateRel(p);
+    for (const p of [...c.state, ...c.stateFiles]) stateRel(p);
     // Zod objects enumerate fields in schema order. Outcome precedence belongs to the declaration.
     if (c.outcomes) {
       const validated = c.outcomes;
