@@ -57,6 +57,12 @@ export type OwnMountConfig = {
   workLayer?: string;
   data: string; home: string; state: string[]; stateFiles?: string[]; writable: string[]; hidden: string[];
   isolatedNetwork?: boolean; network?: SandboxNetwork; masked?: string[]; runtime: string[]; secretEnv: string[]; readOnly: boolean; snapshot?: string; runDir?: string; artifactDir?: string;
+  /** Folders the owner granted on a card (sandbox-grants.ts), re-validated when the run was planned. */
+  grantRo?: string[]; grantRw?: string[];
+  /** The grant records behind grantRo/grantRw, so sandbox-access.ts can name them in an answer. */
+  grants?: import("./sandbox-grants.ts").AppliedGrant[];
+  /** Granted folders missing on this machine: mentioned in the run's opening note instead of bound. */
+  grantMissing?: string[];
 };
 type Program = { file: string; prefix: string[] };
 export type OwnSandbox = OwnMountConfig & { guarded?: string; plan: ReturnType<typeof ownMounts> };
@@ -64,8 +70,10 @@ export type OwnSandbox = OwnMountConfig & { guarded?: string; plan: ReturnType<t
 /** Inputs are host-selected canonical paths. Extra hidden directories take precedence over every grant. */
 export function ownMounts(box: OwnMountConfig, cwd: string, workspace?: WorkspaceMounts, artifacts?: string, program?: Program | null): WorkspaceMounts & { hide: string[]; masked?: string[]; work: WorkspaceMounts } {
   const hide = [box.data, ...box.hidden, "/tmp"];
-  const ro = [...(workspace?.ro ?? [])];
-  const workRw = [...box.writable];
+  // Owner-approved grants (sandbox-grants.ts) ride alongside the settings' writable list; the bindable
+  // filters below drop anything hidden, and credential masks still land last in bwrapArgs.
+  const ro = [...(workspace?.ro ?? []), ...(box.grantRo ?? [])];
+  const workRw = [...box.writable, ...(box.grantRw ?? [])];
   if (box.runDir) workRw.push(box.runDir);
   if (artifacts && canonical(artifacts) === box.artifactDir) workRw.push(box.artifactDir);
   if (workspace) workRw.push(...workspace.rw);

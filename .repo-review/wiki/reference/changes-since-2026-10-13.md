@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-12-11
 ---
 
+## 2026-12-11：命令是读还是写由本人认定并记住，沙箱放行存成数据，认不出的失败用本人登录重跑，沙箱兼容矩阵
+
+沙箱和权限上的问题以前每遇到一类就改一次代码或插件。这一批把四处改成“判断留成数据”。
+
+- **操作认定**（`src/agents/operation-facts.ts`，表 `operation_facts`）：可信插件的 `describe` 给每次调用一个稳定的操作键和远端影响（`read` / `write` / `unknown`），可用 `lendable: false` 标这次调用不能借登录。插件不知道读写时，本人的审批卡多出“只读，以后这类直接跑”和“会改东西，这次可以”；选了就记下来，所有调用者共用。只读的判定顺序是本人的认定、命令声明的 `readOnly`、`describe`、旧的 `readOnlyCall`。认定只回答“这是读还是写”，按人授权、凭据分享和资源预检不变。`judge` 可返回 `askEffect` 让自己的审批卡也带这两个选项，`judge`、`readOnlyCall`、`outcome` 的入参带 `described`。接口 `GET/PUT /api/security/operation-facts` 只有本人能用。插件看 `api.supportsCommandDescribe` 决定注册不注册新字段。
+- **认不出的失败**（`credential-execution.ts`、`command-learning.ts`）：成员的只读命令非零退出、插件和已有例子都没认出原因时，用本人开放的可用登录原样重跑一次（同一次运行同一组参数一次，最多五条不同命令，像用法错误的不跑）。本人成功就是证据：交回结果，用插件的 `check` 核查成员登录后直接把这种输出学成 denied / expired / unauthenticated。攒够例子后提议改插件代码的流程停用。
+- **沙箱挂载授权**（`src/agents/sandbox-grants.ts`，表 `sandbox_grants`）：运行报告路径被沙箱挡住时，本人沙箱 HOME 里的目录仍发原来的“加进可写目录”卡；其余能放开的路径（成员账号沙箱里的、本人沙箱 HOME 外的）发授权卡，本人选只读或读写、给这个人还是这个空间，下一轮起挂载。`canGrantPath` 统一判断能不能授权（登录和凭据位置及其上下级、隐藏目录、数据目录、HOME 根、系统目录、主机 `/tmp` 不行），每轮挂载前再判一遍。本人沙箱、成员账号沙箱、受保护命令的执行器都带上；访客轮次、影子运行、借别人登录的一次性运行不带。`GET /api/security/sandbox/grants` 列出，`DELETE …/:id` 撤销。表只留在本机。
+- **沙箱兼容矩阵**（`sandbox-conformance.ts`）：一组固定的检查在本人沙箱、成员账号沙箱、命令执行器和每个已装后端的真实挂载计划里各跑一遍，不调用模型。指纹（版本、沙箱和出网设置、插件声明的登录路径）变了才重跑，结果在 `GET /api/security/sandbox` 的 `conformance` 和 `omem diag` 里，有失败时告诉本人一次。矩阵查出执行器的环境不带 `$OMEM_RUN_DIR` 和 `$OMEM_ARTIFACTS`，这次没有改，标成 `skipped`。
+
+网页上的认定管理页、授权列表和矩阵逐项结果还没做，命令审批卡在网页上只画“批准 / 拒绝”，新选项目前只在飞书卡片上。
 ## 2026-12-11：Figma 设计文件按页面读成材料
 
 Figma 平台包以前把一个文件整份拉下来（`GET /v1/files/<key>`）读成一份材料：几十个页面的规范文件 JSON 很大，在主进程里一次解析；检索和引用落不到具体那一页；文字按图层顺序列、还去重，表格的对应关系被打散；字号、超链接、画框 id 都丢了。现在按页面读（`plugins/figma/pages.ts`，说明在 `docs/v2/connectors.md`“Figma 按页面”）。

@@ -1,10 +1,8 @@
-import { existsSync, realpathSync } from "node:fs";
-import { relative, resolve } from "node:path";
 import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
-import { OWNER, nameForOthers } from "../core/users.ts";
+import { nameForOthers } from "../core/users.ts";
 import { HttpError, newId, now, truncate } from "../core/util.ts";
-import { createAsk, registerAskHandler } from "./asks.ts";
+import { cancelAsk } from "./asks.ts";
 import { applicationUrl } from "./credential-access.ts";
 import { addRunEvent } from "./runs.ts";
 
@@ -25,10 +23,9 @@ import { addRunEvent } from "./runs.ts";
  *   (credential-outcome.ts), or a failure of another command the wrapper saw (command-trouble.ts). Never on an
  *   exit code 0. A learned "no permission" that the other login then answers the same way twice is put away.
  * - **The owner** sees them on the plugin's card (or 设置 → 安全 for other commands) and may delete one: it is
- *   kept as a tombstone, so the same evidence does not bring it back; a fresh one, a day later, may.
- * - **A plugin's rules**: with three or more examples its code does not cover, the owner is asked once whether
- *   an agent should change the plugin (a coding run on its source repository, reviewed as usual, never merged
- *   or reloaded by omem); for a plugin without a writable repository only the examples are given as text.
+ *   kept as a tombstone, so new evidence never restores an example the owner deleted.
+ * - **Immediate proof**: an unrecognized read fails on the member's login and succeeds unchanged on the
+ *   owner's. A login check distinguishes access denial from an expired or missing login. No plugin changes.
  */
 
 export type LearnKind = "denied" | "expired" | "unauthenticated";
@@ -38,12 +35,11 @@ const DAY = 86_400_000;
 const RENEW_MS = 60_000, APPLY_MS = 10 * 60_000;
 /** Characters of meaning the excerpt needs once ids and generic words are taken out (a CJK character counts double). */
 const MIN_MEANING = 12;
-const PROPOSE_AT = 3;
 
 type Example = {
   id: string; plugin: string; program: string; words: string; kind: LearnKind; pattern: string; excerpt: string; apply_prefix: string | null;
   run_id: string | null; evidence: string; created_at: string; confirmed_at: string; hits: number; last_hit_at: string | null;
-  misses: number; disabled: number; disabled_at: string | null; covered_at: string | null; proposal_id: string | null;
+  misses: number; disabled: number; disabled_at: string | null; disabled_why: string | null; covered_at: string | null; proposal_id: string | null;
 };
 type Pending = { id: string; plugin: string; program: string; words: string; kind: LearnKind; pattern: string; excerpt: string;
   apply_prefix: string | null; args_hash: string; holder: string; run_id: string | null; why: string; created_at: string };
@@ -123,9 +119,13 @@ export function linkPrefix(url: string | null | undefined) {
 }
 function linkIn(output: string, prefix: string | null) {
   if (!prefix) return null;
+  return outputApplyUrl(output, prefix);
+}
+/** Application links from command output use the same extraction for new and learned evidence. */
+export function outputApplyUrl(output: string, prefix?: string) {
   for (const m of output.matchAll(/https?:\/\/[^\s"'`<>()（）[\]【】「」“”]+/gi)) {
     const url = m[0].replace(/[.,;，。；]+$/, "");
-    if (url.startsWith(prefix)) return applicationUrl(url);
+    if (!prefix || url.startsWith(prefix)) return applicationUrl(url);
   }
   return null;
 }
@@ -157,6 +157,19 @@ export function rememberReport(app: App, r: Report) {
       values(?,?,?,?,?,?,?,?,?,?,?,?,?)`, newId("ctr"), r.plugin, r.program, truncate(r.words, 200), r.kind, found.pattern, found.excerpt,
       r.kind === "denied" ? linkPrefix(r.applyUrl) : null, r.argsHash, r.holder, r.runId, truncate(r.why, 600), now());
   });
+}
+
+/** The owner reran the exact read successfully; the caller has checked which kind of trouble it proves. */
+export function learnOwnerFallback(app: App, r: Report & { stderr: string }) {
+  if (guestRun(app, r.runId)) return null;
+  const line = r.stderr.split("\n").map(l => l.trim()).filter(Boolean).at(-1) ?? "";
+  const relevant = r.output.slice(-8000).split("\n").map(l => l.trim()).filter(Boolean).reverse()
+    .find(l => Object.values(KEYWORDS).some(re => re.test(l))) ?? "";
+  const found = decisiveExcerpt(r.output, relevant, r.kind) ?? decisiveExcerpt(r.stderr, line, r.kind);
+  if (!found) return null;
+  return learn(app, { plugin: r.plugin, program: r.program, words: truncate(r.words, 200), kind: r.kind,
+    ...found, apply_prefix: r.kind === "denied" ? linkPrefix(r.applyUrl) : null, run_id: r.runId, created_at: now() },
+    "本人的登录原样重跑成功", r.runId);
 }
 
 type Seen = { plugin: string; program: string; argsHash: string; holder: string; runId: string };
@@ -191,17 +204,18 @@ export function commandFailedElsewhere(app: App, s: Seen, output: string) {
   for (const p of pending) if (text.includes(p.pattern)) run(app.db, "delete from command_trouble_reports where id=?", p.id);
 }
 
-/** Keep a proved report as an example; a deleted one comes back only on fresh evidence, a day after it was deleted. */
+/** Keep proved evidence as an example; owner deletions remain tombstones. */
 export function learn(app: App, p: Omit<Pending, "id" | "args_hash" | "holder" | "why"> & { id?: string }, evidence: string, confirmedBy?: string) {
   const at = now();
   const learned = withinTx(app.db, () => {
     if (p.id) run(app.db, "delete from command_trouble_reports where id=?", p.id);
     const old = one<Example>(app.db, "select * from learned_command_troubles where plugin=? and program=? and kind=? and pattern=?", p.plugin, p.program, p.kind, p.pattern);
     if (old && !old.disabled) {
-      run(app.db, "update learned_command_troubles set confirmed_at=?, evidence=? where id=?", at, truncate(evidence, 1000), old.id);
+      run(app.db, "update learned_command_troubles set confirmed_at=?, evidence=? where id=?", at, truncate([old.evidence, evidence].filter(Boolean).join("\n"), 1000), old.id);
       return null;
     }
     if (old) {
+      if (old.disabled_why === "本人删除") return null;
       const fresh = Date.parse(p.created_at) > Date.parse(old.disabled_at ?? at) && ago(old.disabled_at ?? at) >= DAY;
       if (!fresh) return null;
       run(app.db, `update learned_command_troubles set disabled=0, disabled_at=null, disabled_why=null, misses=0, confirmed_at=?, evidence=?, excerpt=?, apply_prefix=?,
@@ -216,7 +230,6 @@ export function learn(app: App, p: Omit<Pending, "id" | "args_hash" | "holder" |
   if (!learned) return null;
   if (confirmedBy) addRunEvent(app, confirmedBy, "status", { text: `omem 记下了一个例子：${p.program} 输出“${truncate(p.excerpt, 120)}”是${KIND_TEXT[p.kind]}，以后直接认出`,
     learnedTrouble: { id: learned, kind: p.kind, program: p.program } });
-  if (p.plugin) offerPluginChange(app, p.plugin).catch(() => { /* Asked again with the next example. */ });
   return learned;
 }
 
@@ -297,109 +310,9 @@ export function deleteExample(app: App, id: string) {
   return { ok: true };
 }
 
-// ------------------------------------------------------------------ changing the plugin's rules
-
-const HANDLER = "command-trouble-learned";
-const real = (x: string) => { try { return realpathSync(x); } catch { return resolve(x); } };
-
-/** Where the plugin's code lives as a Git repository omem may start a coding run on, or why there is none. */
-export async function pluginRepository(app: App, pluginId: string): Promise<{ repo: string; dir: string; name: string } | { repo: null; why: string; name: string }> {
-  const { findPlugin } = await import("../plugins/registry.ts");
-  const { installInfo } = await import("../plugins/install.ts");
-  const { git, isGitRepo } = await import("../core/git.ts");
-  const p = findPlugin(pluginId);
-  if (!p) return { repo: null, why: "这个插件现在没有加载", name: pluginId };
-  const name = p.manifest.name ?? pluginId;
-  if (p.source === "builtin") return { repo: null, why: "它是 omem 自带的插件", name };
-  const info = installInfo(p.dir);
-  const local = info?.source && !/^(npm:|github:)/.test(info.source) && existsSync(info.source) ? info.source : null;
-  if (info && !local) return { repo: null, why: `它是从 ${info.source} 装的，这台机器上没有它的源码仓库`, name };
-  const dir = local ?? p.dir;
-  if (!isGitRepo(dir)) return { repo: null, why: `它的目录（${dir}）不是 Git 仓库`, name };
-  const top = git(dir, ["rev-parse", "--show-toplevel"]).stdout.trim();
-  // The data directory's own history (the library) is no place for a coding run.
-  if (!top || real(top) === real(app.home)) return { repo: null, why: "它在 omem 数据目录的 Git 记录里，不是单独的仓库", name };
-  return { repo: real(top), dir: relative(real(top), real(dir)) || ".", name };
+/** Retire old plugin-change questions on startup, keeping proposals and examples for history. */
+export function cancelPluginChangeAsks(app: App) {
+  for (const a of all<{ id: string; context: string }>(app.db, "select id, context from asks where status='pending'"))
+    if (JSON.parse(a.context ?? "{}").handler === "command-trouble-learned")
+      cancelAsk(app, a.id, "学到的例子直接用于识别命令结果，不再提议修改插件代码");
 }
-
-function examplesText(examples: Example[]) {
-  return examples.map((e, i) => [
-    `${i + 1}. 程序 ${e.program}${e.words ? `，命令 ${e.words}` : ""}；原因：${KIND_TEXT[e.kind]}（${e.kind}）`,
-    `   关键输出（omem 把数字、id、链接和引号里的值当成可变的）：${e.excerpt}`,
-    ...(e.apply_prefix ? [`   申请链接：输出里第一个以 ${e.apply_prefix} 开头的链接`] : []),
-  ].join("\n")).join("\n");
-}
-
-/** Plugins whose question is being written (the repository lookup is async): one question at a time. */
-const offering = new Set<string>();
-
-/**
- * Three or more examples of one plugin its code does not cover and no proposal has included: ask the owner once.
- * Not again while that ask is open, and never again for the same examples. Resolves to the proposal's id, if any.
- */
-export async function offerPluginChange(app: App, kind: string) {
-  const pluginId = kind.split(":")[0]!;
-  const fresh = () => all<Example>(app.db, `select * from learned_command_troubles where substr(plugin, 1, length(?) + 1) = ? || ':' and disabled=0
-    and covered_at is null and proposal_id is null order by confirmed_at`, pluginId, pluginId);
-  const open = () => !!one(app.db, `select 1 from command_trouble_proposals p join asks a on a.id = p.ask_id
-    where p.plugin = ? and p.state = 'asked' and a.status = 'pending' limit 1`, pluginId);
-  if (offering.has(pluginId) || open() || fresh().length < PROPOSE_AT) return null;
-  offering.add(pluginId);
-  try {
-    const where = await pluginRepository(app, pluginId);
-    return withinTx(app.db, () => {
-      const list = fresh();
-      if (open() || list.length < PROPOSE_AT) return null;
-      const intro = `插件“${where.name}”的命令有 ${list.length} 种失败输出它的代码认不出，omem 已经从助手的报告和之后的结果里确认了原因，现在按学到的例子认：\n\n${examplesText(list)}\n\n`;
-      const question = "why" in where ? `${intro}${where.why}，omem 没法替它改代码。要把这些例子的文字给你，交给插件的作者吗？`
-        : `${intro}要让 Agent 改插件的规则（outcome 钩子）并加测试吗？会在它的仓库 ${where.repo} 上发起一次编码交办，改完照常交你评审，不会自动合并或重新加载。`;
-      const id = newId("ctp");
-      const ask = createAsk(app, { runId: null, conversationId: null, userId: OWNER, question,
-        options: [{ label: where.repo ? "让 Agent 改插件" : "给我例子的文字" }, { label: "不用" }], allowText: false,
-        context: { handler: HANDLER, proposal: id, plugin: pluginId } });
-      run(app.db, `insert into command_trouble_proposals(id,plugin,ask_id,run_id,examples,repo,state,created_at,updated_at) values(?,?,?,?,?,?,?,?,?)`,
-        id, pluginId, ask.id, null, JSON.stringify(list.map(e => e.id)), where.repo, "asked", now(), now());
-      for (const e of list) run(app.db, "update learned_command_troubles set proposal_id=? where id=?", id, e.id);
-      return id;
-    });
-  } finally { offering.delete(pluginId); }
-}
-
-/** The brief of the coding run that changes a plugin's rules. */
-export function changeBrief(name: string, pluginId: string, dir: string, examples: Example[]) {
-  return [`插件“${name}”（${pluginId}）的凭据命令有 ${examples.length} 种失败输出它的代码认不出。omem 从助手的报告和之后的结果里确认过原因，目前按学到的例子认。请改这个插件，让它的代码自己认出这些情况。`,
-    "", `插件目录：${dir}`, "", "例子：", examplesText(examples), "",
-    "要求：",
-    "- 改命令登记里的 outcome(call, ctx) 钩子（没有就加一个；说明在 @omem-ai/plugin-sdk 的 credential.ts 和 README 的“凭据”一节）：认出时返回 { reason, applyUrl? }，applyUrl 取这次输出里的申请链接；认不出返回 null，不要把别的失败认成这几种。",
-    "- 关键输出里的数字、id、链接和引号里的值会变，按形状认，不要写死。",
-    "- 每个例子加一个测试：照关键输出编一段输出，换几个数字和 id，断言 outcome 的结果；再加一个不相干的失败，断言返回 null。",
-    "- 只改这个插件，不动别的；不要合并、发布或重新加载，改完交本人评审。",
-  ].join("\n");
-}
-
-registerAskHandler(HANDLER, async (app, ask, context) => {
-  const id = String(context.proposal ?? "");
-  const p = one<{ plugin: string; examples: string }>(app.db, "select plugin, examples from command_trouble_proposals where id=?", id);
-  if (!p) return;
-  const set = (state: ProposalView["state"], result: string, runId: string | null = null) => {
-    run(app.db, "update command_trouble_proposals set state=?, run_id=?, updated_at=? where id=?", state, runId, now(), id);
-    run(app.db, "update asks set result = ? where id = ?", truncate(result, 4000), ask.id);
-  };
-  if (ask.choice !== 0) return set("declined", "不改插件；学到的例子照常用");
-  const ids = JSON.parse(p.examples) as string[];
-  const examples = all<Example>(app.db, `select * from learned_command_troubles where id in (${ids.map(() => "?").join(",")}) and disabled=0`, ...ids);
-  if (!examples.length) return set("declined", "这些例子都已经删了，没有要改的");
-  const where = await pluginRepository(app, p.plugin);
-  if (!where.repo) return set("text", `例子（交给插件的作者）：\n${examplesText(examples)}`);
-  const { createSpace, findSpace, listSpaces } = await import("../core/spaces.ts");
-  let space = listSpaces(app).find(s => s.rootPath && real(s.rootPath) === where.repo);
-  if (!space) {
-    let sid = `plugin-${p.plugin}`;
-    for (let i = 2; findSpace(app, sid); i++) sid = `plugin-${p.plugin}-${i}`;
-    space = createSpace(app, { id: sid, name: `插件 ${where.name} 的源码`, kind: "repo", rootPath: where.repo, description: `插件 ${where.name}（${p.plugin}）的源码仓库，omem 为改它认失败原因的规则建的空间。` });
-  }
-  const { queueCodeWork } = await import("./code-delegate.ts");
-  const r = queueCodeWork(app, { spaceId: space.id, title: truncate(`改插件 ${where.name} 认失败原因的规则`, 80), userId: OWNER,
-    input: { task: changeBrief(where.name, p.plugin, where.dir, examples), repos: [space.id] } });
-  set("running", `已在 ${where.repo} 上发起编码交办 ${r.id}，改完交你评审`, r.id);
-});
