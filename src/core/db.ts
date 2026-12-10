@@ -3536,6 +3536,27 @@ export const migrations: readonly string[] = [
    );
    create index sandbox_grants_scope on sandbox_grants(scope_kind, scope_id, revoked_at);
    create index sandbox_grants_path on sandbox_grants(path);`,
+  // omem's Figma plugin paired with a person (uidesign/figma-plugin/pairing.ts): a pairing code's hash
+  // until it is redeemed, then the plugin's token hash; what the plugin last said about itself.
+  `create table uidesign_figma_plugins (
+     id text primary key,
+     user_id text not null,
+     code_hash text,
+     code_expires_at text,
+     token_hash text,
+     label text not null default '',
+     created_at text not null,
+     paired_at text,
+     last_seen_at text,
+     file_key text,
+     file_name text,
+     page_name text,
+     version text,
+     revoked_at text
+   );
+   create unique index uidesign_figma_plugins_token on uidesign_figma_plugins(token_hash);
+   create unique index uidesign_figma_plugins_code on uidesign_figma_plugins(code_hash);
+   create index uidesign_figma_plugins_user on uidesign_figma_plugins(user_id, created_at);`,
 ];
 
 /**

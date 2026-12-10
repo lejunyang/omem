@@ -19,12 +19,21 @@ import { createRun, setRunOutput } from "../src/agents/runs.ts";
 import { recordCheck } from "../src/uidesign/checks.ts";
 import { pageKey, savePairs } from "../src/uidesign/compare-check.ts";
 import { saveProbe } from "../src/uidesign/probe-store.ts";
+import { createPairingCode, notePairingSeen, redeemPairingCode } from "../src/uidesign/figma-plugin/pairing.ts";
 import { proposeSpecChange } from "../src/uidesign/spec-proposals.ts";
 import type { Finding, Probe, ProbeNode } from "../src/uidesign/types.ts";
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 
+/** The owner's Figma plugin, paired once and last seen with the refund design open (账号页 → Figma 插件). */
+export function seedFigmaPlugin(app: App) {
+  const { code } = createPairingCode(app, "owner", "设计稿电脑");
+  const { pairingId } = redeemPairingCode(app, code);
+  notePairingSeen(app, pairingId, { fileName: "示例商城 · 退款改造", page: "退款详情", version: "0.1.0" });
+}
+
 export function seedUiDesign(app: App, o: { space: string; itemId?: string; designer: string; asker: string }) {
+  seedFigmaPlugin(app);
   const specs = join(app.libraryDir, "_uidesign");
   mkdirSync(specs, { recursive: true });
   cpSync(fileURLToPath(new URL("../test/fixtures/uidesign/example-spec", import.meta.url)), join(specs, "acme-base"), { recursive: true });
