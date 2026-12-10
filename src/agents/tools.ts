@@ -2040,6 +2040,19 @@ def({
 });
 
 def({
+  name: "borrow_browser_profile",
+  description: "借用别人登录过的浏览器资料，只在这次运行里用：发审批卡给资料的主人，主人选不借、只读、写请求逐条问他或这次运行一律放行。批准后用返回的名字 `aad omem-browser open <名字>` 打开（不要按别人的资料名直接打开，那会新建一份空资料）。借出的浏览器里按主人的操作规则判定、审批发给主人；出网仍按这一轮。同一份资料同一时间只能有一个浏览器在用。主人一时没回答时返回“还在等”，过一会儿用同样的参数再调用一次（不会重发卡片）。借自己的资料不用这个工具。",
+  schema: z.object({
+    owner: z.string().min(1).max(100).describe("资料的主人：名字、邮箱或成员 id；omem 的主人写“本人”"),
+    profile: z.string().min(1).max(40).describe("主人那边的资料名"),
+    reason: z.string().min(1).max(600).describe("为什么要借，主人在卡片上看到"),
+    sites: z.array(z.string().min(1).max(200)).min(1).max(10).describe("要去的网站（域名或网址）"),
+    access: z.enum(["read", "write"]).optional().describe("只要看就写 read（默认），要提交、修改写 write；最后借成什么由主人决定"),
+  }),
+  handler: async (ctx, a) => (await import("../remote/lending.ts")).borrowProfile(ctx, a),
+});
+
+def({
   name: "propose_operation_rule",
   description: "起草一条网页请求操作规则，由本人点启用后生效。本人说刚才某一步的接口要审批，先用 read_recording part=requests 找到那个请求，拿不准就问本人。默认由发起人（caller）批准。也可以直接指定方法、主机和路径。",
   write: true, schema: operationRuleProposal,

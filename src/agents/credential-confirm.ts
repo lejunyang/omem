@@ -27,7 +27,7 @@ registerAskHandler(handler, async (_app, ask) => { signalDecision(ask); }, (_app
  * about something else than this turn's command (a member's 写个 skill, then a database check):
  * the label says it is the conversation's title, so the owner does not read it as the request.
  */
-const threadLine = (thread: { title?: string | null; key?: string | null } | null) =>
+export const threadLine = (thread: { title?: string | null; key?: string | null } | null) =>
   thread ? "\n所在会话（标题）：" + (thread.title || thread.key || "网页会话") : "";
 
 const ownerWrite = "credential-owner-write";

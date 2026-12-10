@@ -10,7 +10,9 @@
 // its profiles), so cookies and logins stay between runs: log in once per account, not per task.
 // A profile renamed on the 远程 page still opens under its old name (<root>/.omem-aliases.json); the output
 // then says which profile it is now. --temp DAYS makes a new profile temporary: omem deletes it once it is
-// DAYS old and nothing uses it (<profile>/.omem-profile.json). A profile already open is reused (a new tab
+// DAYS old and nothing uses it (<profile>/.omem-profile.json). Someone else's profile lent to this run (omem's
+// borrow_browser_profile) opens under the name omem gave it (借-…, mounted at OMEM_BROWSER_LENT_ROOT); such a
+// name is never created here. A profile already open is reused (a new tab
 // when --url is given). Every launch:
 //   - blocks pages from opening other programs (custom-scheme links such as app deep links make
 //     Chrome ask "Open xdg-open?", a native dialog that also swallows page input);
@@ -48,8 +50,13 @@ const opt = (flag) => {
   return out;
 };
 const has = (flag) => rest.includes(flag);
+// Someone else's profile lent to this run by omem (borrow_browser_profile): mounted here under its own name.
+const lentRoot = process.env.OMEM_BROWSER_LENT_ROOT;
+const LENT = "借-";
 const dirOf = (n) => {
   if (!/^[\p{L}\p{N}_-]{1,40}$/u.test(n ?? "")) fail("profile name: letters, digits, _ and - (up to 40)");
+  if (lentRoot && existsSync(join(lentRoot, n))) return join(lentRoot, n);
+  if (n.startsWith(LENT)) fail(`[omem] 「${n}」是借来的资料名，这一轮没有借到它（借用只在批准的那次运行里有效）。要用别人的资料，先用 omem 工具 borrow_browser_profile 请资料的主人批准。`);
   // Renamed on the 远程 page: the old name leads to the new one.
   let aliases = {};
   try { aliases = JSON.parse(readFileSync(join(root, ".omem-aliases.json"), "utf8")); } catch { /* none */ }
@@ -300,6 +307,9 @@ async function list() {
     let meta = {};
     try { meta = JSON.parse(readFileSync(join(root, e.name, ".omem-profile.json"), "utf8")); } catch { /* none */ }
     out.push({ profile: e.name, port: await alive(join(root, e.name)), ...(meta.expiresAt ? { expiresAt: meta.expiresAt } : {}) });
+  }
+  if (lentRoot && existsSync(lentRoot)) for (const e of readdirSync(lentRoot, { withFileTypes: true })) {
+    if (e.isDirectory()) out.push({ profile: e.name, port: await alive(join(lentRoot, e.name)), lent: true });
   }
   console.log(JSON.stringify(out));
 }

@@ -23,6 +23,12 @@ export function httpWatch(app: App, ctx: ToolContext): { revision: string; watch
   return browserRuleWatch(app, r => ruleApplies(r, who));
 }
 
+/** What the gate's GET answers: the caller's own watch, and for a run with a lent browser profile (remote/lending.ts) its owner's rules and held writes. */
+export async function httpScope(app: App, ctx: ToolContext) {
+  const own = httpWatch(app, ctx);
+  return ctx.runId ? (await import("../remote/lending.ts")).lendWatch(app, ctx, own) : own;
+}
+
 export function browserRuleWatch(app: App, applies: (r: OperationRule) => boolean) {
   const rules = currentRules(app).filter(r => r.enabled && r.match.kind === "http" &&
     (!r.match.source || r.match.source === "browser") && r.action !== "allow" && applies(r));
@@ -52,6 +58,12 @@ export async function httpGate(app: App, ctx: ToolContext, req: HttpGateRequest,
   let url: URL;
   try { url = new URL(req.url); } catch { return { decision: "deny", message: "请求的地址不是有效的 URL，无法按规则判断" }; }
   if (!/^https?:$/.test(url.protocol)) return { decision: "allow" };
+  // The browser on a profile lent to this run is judged as its owner; the run's own browsers as before, except
+  // that what a lend made them pause and their own rules never named goes on at once.
+  if (ctx.runId) {
+    const lent = await (await import("../remote/lending.ts")).lendGate(app, ctx, req, httpWatch(app, ctx).watch);
+    if (lent) return lent;
+  }
   const page = [req.page?.title, req.page?.url].filter(Boolean).join(" · ");
   return gateOperation(app, ctx, { kind: "http", source: "browser", method: req.method.toUpperCase(), url: url.href, body: parsedBody(req) }, { page }, session ?? req.session);
 }

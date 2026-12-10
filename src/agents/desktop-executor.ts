@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { OWNER } from "../core/users.ts";
 import { runBrowserProfilesRoot } from "./accounts.ts";
-import { clearStaleLocks } from "../remote/profiles.ts";
+import { clearStaleLock, clearStaleLocks } from "../remote/profiles.ts";
 import { canonical, under } from "./own-sandbox.ts";
 import { launchRun, runDenials } from "./egress-run.ts";
 import { browserRefusalText, refusedBrowserUrl } from "./egress-policy.ts";
@@ -17,7 +17,12 @@ import { stop } from "./spawn.ts";
 import { onToolTokenRevoked, type ToolContext } from "./tools.ts";
 import { accountOf, egressRelayPath, type SandboxNetwork } from "./sandbox.ts";
 
-type Mounts = { home: string; ro: string[]; rw: string[]; file: string; env: NodeJS.ProcessEnv; masked: string[]; links: { path: string; target: string }[] };
+/** Where lent profiles show inside the executor (remote/lending.ts LENT_ROOT; kept here so this module loads without it). */
+const LENT_ROOT = "/tmp/.omem-lent";
+
+type Mounts = { home: string; ro: string[]; rw: string[]; file: string; env: NodeJS.ProcessEnv; masked: string[]; links: { path: string; target: string }[];
+  /** Profiles lent to this run (remote/lending.ts): each one directory, writable, at its alias under the executor's private /tmp. */
+  binds?: { source: string; path: string }[] };
 type Start = (mounts: Mounts, network: SandboxNetwork, args: string[], pointers: { source: string; path: string }[]) => ChildProcessWithoutNullStreams;
 type Call = { cwd: string; args: string[]; desktopPort?: number };
 export type DesktopViewer = { signal: AbortSignal; endpoint(port: number): Promise<string>; assist(args: string[]): ReturnType<typeof spawn> };
@@ -27,7 +32,7 @@ export function desktopViewer(token: string) { return sessions.get(token)?.viewe
 const sessions = new Map<string, Session>();
 export function closeDesktopExecutor(token: string) { sessions.get(token)?.close(); }
 
-function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Start): Session {
+function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Start, lent: { source: string; path: string }[]): Session {
   const { app, commandSandbox: scope, browserProfilesRoot } = ctx;
   const userId = ctx.userId ?? OWNER;
   const owner = userId === OWNER;
@@ -39,6 +44,13 @@ function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Sta
     throw new Error("桌面状态路径已改变");
   for (const path of [profiles, state]) mkdirSync(path, { recursive: true, mode: 0o700 });
   mounts.rw.push(profiles, state);
+  // Another person's profile, approved for this run: only that directory, and only inside this sandbox's mounts.
+  for (const bind of lent) {
+    if (canonical(bind.source) !== bind.source || !statSync(bind.source).isDirectory()) throw new Error("借来的浏览器资料路径已改变");
+    if (writable.some(root => under(bind.source, root) || under(root, bind.source))) throw new Error("借来的浏览器资料位于 Agent 可写目录");
+  }
+  mounts.binds = [...lent];
+  if (lent.length) mounts.env.OMEM_BROWSER_LENT_ROOT = LENT_ROOT;
   for (const rel of [".config/google-chrome", ".config/chromium", ".config/microsoft-edge", ".config/BraveSoftware", ".mozilla", ".config/mozilla"])
     mounts.masked.push(join(mounts.home, rel));
   for (const dir of ["/opt/google/chrome", "/opt/microsoft/msedge", "/opt/brave.com/brave"]) {
@@ -99,7 +111,7 @@ function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Sta
     sessions.delete(token);
     rmSync(dir, { recursive: true, force: true });
     // A browser that did not close in time died with the sandbox and left a lock naming one of its PIDs.
-    const sweep = () => setTimeout(() => void clearStaleLocks(profiles), 1000).unref();
+    const sweep = () => setTimeout(() => { void clearStaleLocks(profiles); for (const b of lent) void clearStaleLock(b.source).catch(() => {}); }, 1000).unref();
     if (!sandbox || sandbox.exitCode !== null || sandbox.signalCode !== null) sweep();
     else sandbox.once("close", sweep);
   }
@@ -188,7 +200,8 @@ const line = (fd: number, text: string) => JSON.stringify([fd, Buffer.from(text)
 
 export async function runDesktop(ctx: ToolContext, token: string, mounts: Mounts, call: Call, start: Start,
   input: IncomingMessage, output: ServerResponse, signal: AbortSignal) {
-  const refused = await refusedNavigation(ctx, call.args);
+  const lending = await import("../remote/lending.ts");
+  const refused = lending.refusedOpen(ctx, call.args) ?? await refusedNavigation(ctx, call.args);
   signal.throwIfAborted();
   if (refused) {
     if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "status", { text: "没有打开浏览器：" + refused, desktopRefused: navigationUrl(call.args) });
@@ -197,7 +210,10 @@ export async function runDesktop(ctx: ToolContext, token: string, mounts: Mounts
     return;
   }
   let session = sessions.get(token);
-  if (!session) { session = openDesktop(ctx, token, mounts, start); sessions.set(token, session); }
+  if (!session) {
+    session = openDesktop(ctx, token, mounts, start, lending.lentMounts(ctx.app, token).map(({ source, path }) => ({ source, path })));
+    sessions.set(token, session);
+  }
   const socketPath = await session.ready;
   signal.throwIfAborted();
   const header = Buffer.from(JSON.stringify({ args: call.args, cwd: call.cwd, port: call.desktopPort })).toString("base64");
