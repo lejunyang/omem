@@ -6,7 +6,7 @@ import { modelDisplayName } from "../core/ai-keys.ts";
 import { audit } from "../auth/permissions.ts";
 import { credentialSucceeded, mayUseCredential, selectedCredential } from "./credentials.ts";
 import { commandLoginNote } from "./credential-execution.ts";
-import { credentialMethods } from "./credential-registry.ts";
+import { credentialMethods, protectedCommandLabels } from "./credential-registry.ts";
 import { sceneWords, toolSections, UnknownScene, type InstructionScene } from "./instruction-sections.ts";
 import { dataActive } from "../data/definitions.ts";
 import type { RunKind } from "./run-kinds.ts";
@@ -831,7 +831,7 @@ export function prepareRun(
   // A key's model that reads text only (its listing says so): the agent says it cannot see an image instead of sending one.
   const inputs = profile.keyModels ? keyedModelInfo(profile)?.inputs : undefined;
   const textOnly = !!inputs && !inputs.includes("image") ? "\n- 这次用的模型只读文字、看不了图片：遇到图片（飞书消息里的、附件里的）不要用图片工具打开，直接说明这个模型看不了图，需要的话请对方用文字描述，或换一个能看图的模型再问" : "";
-  const unrunnable = capabilities.localTools && !capabilities.protectedCommands ? [...new Set(app.config.security.protectedCommands.map(c => c.name))] : [];
+  const unrunnable = capabilities.localTools && !capabilities.protectedCommands ? protectedCommandLabels(app.config.security.protectedCommands) : [];
   // A sandboxed run reaches browsers only through its desktop executor (desktop-executor.ts), which
   // runs the packaged script and puts the request gate in front of the page; the library copy of
   // the script may be an older one, and is not even visible inside the sandbox.

@@ -4,6 +4,7 @@ import { policyScope } from "../src/agents/ai-policy.ts";
 import { chooseAI } from "../src/agents/choose-ai.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { setDecisionFetchForTests } from "../src/core/decision.ts";
+import { protectedCommandLabels, registerCredential } from "../src/agents/credential-registry.ts";
 import { backendCapabilities, prefersProtectedCommands, protectedFirst, runsProtectedCommands } from "../src/agents/capabilities.ts";
 import { clearOutOfQuota, markOutOfQuota } from "../src/agents/capacity.ts";
 import { releaseAll, threadTurn } from "../src/agents/sessions.ts";
@@ -56,6 +57,25 @@ it("watching, a follow-up's turns and work handed on by such a backend prefer th
   run(app.db, "update runs set profile_id = 'local' where id = ?", parent.id);
   expect(prefersProtectedCommands(app, { classId: "agents", parentRunId: parent.id })).toBe(false);
   app.db.close();
+});
+
+it("commands only a credential plugin declares count too, a subcommand-only name as its subcommands", () => {
+  const app = setup(false);
+  const login = async () => ({ user: "demo" });
+  const drops = [
+    registerCredential("fixture", { id: "cloud", name: "云账号", login, provides: { commands: [{ name: "shopctl", state: [".shopctl"] }] } }, () => ({}), app),
+    registerCredential("fixture", { id: "remote-git", name: "代码库", login, provides: { commands: [{ name: "git", subcommand: ["push"] }, { name: "git", subcommand: ["fetch"] }] } }, () => ({}), app),
+  ];
+  try {
+    expect(app.config.security.protectedCommands).toEqual([]);
+    expect(prefersProtectedCommands(app, { classId: "watch" })).toBe(true);
+    expect(prefersProtectedCommands(app, { classId: "chat", situation: true })).toBe(true);
+    expect(protectedCommandLabels(app.config.security.protectedCommands)).toEqual(["shopctl", "git 的 push、fetch"]);
+    expect(protectedCommandLabels([{ name: "git", state: [], loginEnv: [] }])).toEqual(["shopctl", "git"]);
+  } finally {
+    for (const drop of drops) drop();
+    app.db.close();
+  }
 });
 
 it("tells a backend that cannot run them to hand the work on, not to try a browser", () => {
