@@ -17,9 +17,9 @@ import UiSegmented from "./UiSegmented.vue";
  * is in use now. The list (EvolutionFeed) owns the address (`?change=<entry>`) and the actions.
  */
 type Action = "undo" | "adopt" | "reject";
-type ProposalEntry = { id: string; object: { label: string; name: string }; effect: string; reason: string | null; state: string; actions: Action[]; revise: boolean };
+type ProposalEntry = { id: string; object: { type?: string; label: string; name: string }; by?: { name: string }; effect: string; reason: string | null; state: string; actions: Action[]; revise: boolean };
 const props = defineProps<{ id: string; busy?: boolean }>();
-const emit = defineEmits<{ close: []; changed: []; revise: [id: string]; act: [id: string, action: Action] }>();
+const emit = defineEmits<{ close: []; changed: []; revise: [id: string]; act: [id: string, action: Action]; adjust: [id: string] }>();
 
 const loading = ref(true);
 const error = ref("");
@@ -70,6 +70,9 @@ const width = computed(() => {
   return diffLayout.value === "split" && splitFits.value && files.some((f) => f.status === "changed") ? 1180 : 860;
 });
 const ACTION: Record<Action, string> = { undo: "撤回", adopt: "采纳", reject: "不要" };
+/** Someone's skill offered to the team (EvolutionFeed says the same): 改一下再采纳 beside 采纳, and 不采纳 with a word for them. */
+const share = computed(() => !!proposal.value && props.id.startsWith("proposal:") && proposal.value.entry.object.label === "提给团队的技能");
+const fromMember = computed(() => share.value || (proposal.value?.entry.object.type === "skill" && / 提的改动：/.test(proposal.value.entry.effect)));
 /** The list reads itself and this sheet again (`reload`). */
 const answered = () => emit("changed");
 </script>
@@ -89,7 +92,10 @@ const answered = () => emit("changed");
         <h1>{{ proposal.entry.effect }}</h1>
         <p v-if="proposal.entry.reason" class="why"><RichText :text="`为什么提：${proposal.entry.reason}`" breaks /></p>
         <div class="row acts">
-          <button v-for="a in proposal.entry.actions" :key="a" class="btn sm" :class="a === 'adopt' ? 'primary' : 'ghost'" :disabled="busy" @click="emit('act', id, a)">{{ ACTION[a] }}</button>
+          <template v-for="a in proposal.entry.actions" :key="a">
+            <button class="btn sm" :class="a === 'adopt' ? 'primary' : 'ghost'" :disabled="busy" @click="emit('act', id, a)">{{ a === "reject" && fromMember ? "不采纳" : ACTION[a] }}</button>
+            <button v-if="a === 'adopt' && share" class="btn sm ghost" :disabled="busy" @click="emit('adjust', id)">改一下再采纳</button>
+          </template>
           <button v-if="proposal.entry.revise" class="btn sm" :disabled="busy" @click="emit('revise', id)">接着改</button>
           <span v-if="proposal.entry.state === 'pending'" class="muted small">还没生效，等你定。</span>
           <span class="spacer" />
