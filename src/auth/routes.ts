@@ -633,6 +633,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/agent-registry": cap("settings.ai.view"),
   "GET /api/agents/load": cap("settings.ai.view"),
   // Values are kept per person (plugins/settings.ts): anyone saves their own, as a tool can with ctx.saveSettings.
+  // Offering one's own skill to the team (agents/skill-share.ts): the handler keeps each person to their own.
+  "POST /api/my/skills/:name/share": "self",
   "PUT /api/plugins/:id/settings": "self",
   "PUT /api/plugins/:id/telemetry": "owner",
   "POST /api/plugins/telemetry/reload": "owner",

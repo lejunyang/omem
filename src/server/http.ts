@@ -1627,8 +1627,13 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const p = req.params as { id: string; action: string };
     return (await import("../agents/evolution.ts")).actOnEvolution(app, p.id, z.enum(["undo", "adopt", "reject"]).parse(p.action));
   });
-  server.post("/api/profile-proposals/:id/apply", async (req) => applyProposal(app, (req.params as { id: string }).id));
-  server.post("/api/profile-proposals/:id/reject", async (req) => rejectProposal(app, (req.params as { id: string }).id));
+  // A person's skill offered to the team may be adopted with another name, text or place, and declined with a word for them.
+  server.post("/api/profile-proposals/:id/apply", async (req) => applyProposal(app, (req.params as { id: string }).id, "owner", (await import("../agents/proposals.ts")).shareChange.parse(req.body ?? {})));
+  server.post("/api/profile-proposals/:id/reject", async (req) => rejectProposal(app, (req.params as { id: string }).id, "owner", z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {}).reason));
+  server.post("/api/my/skills/:name/share", async (req) => {
+    const b = q(z.object({ to: z.string().min(1), name: z.string().optional(), description: z.string().optional(), body: z.string().optional(), note: z.string().max(500).optional() }), req.body);
+    return (await import("../agents/skill-share.ts")).proposeShare(app, who(req), { source: (req.params as { name: string }).name, ...b }, null);
+  });
   server.put("/api/agents/:name", async (req) => {
     const name = (req.params as { name: string }).name;
     const body = q(z.record(z.string(), z.unknown()), req.body);
@@ -1673,8 +1678,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     // `mark`: the assistant made or changed it and its text is still that (agents/behavior-changes.ts skillMarks). The owner's to see, as 进化 is.
     const marks = who(req) === OWNER ? (await import("../agents/behavior-changes.ts")).skillMarks(app) : null;
     // `builtin`: a skill omem ships; `files` are the ones that differ from this omem's version and stay as they are.
-    const { builtinSkillState } = await import("../agents/specs.ts"), root = (await import("../setup.ts")).packageRoot();
-    return listSkills(app, { includeDrafts: true }).map(({ body: _b, files: _f, ...s }) => {
+    const { builtinSkillState, skillsOutsideScope } = await import("../agents/specs.ts"), root = (await import("../setup.ts")).packageRoot();
+    // A skill mounted on spaces is listed for those who read one of them (and for whoever manages skills).
+    const outside = manage ? undefined : skillsOutsideScope(app, undefined, accessibleSpaces(app, who(req)));
+    return listSkills(app, { includeDrafts: true, exclude: outside }).map(({ body: _b, files: _f, ...s }) => {
       const builtin = builtinSkillState(app, root, s.name);
       return { ...s, canEdit: manage, canDelete: manage, group: groups.skills[s.name]?.group ?? null, purpose: groups.skills[s.name]?.purpose ?? "", enabled: skillEnabled(groups, s.name), replay: skillDisplayTally(app, s.name), ...(marks?.has(s.name) ? { mark: marks.get(s.name) } : {}), ...(builtin ? { builtin } : {}) };
     });
