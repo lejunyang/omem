@@ -3,8 +3,10 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { get, post } from "../api";
 import { compactDiff, diffLines } from "../lib/diff";
-import { confirmDialog } from "../lib/dialog";
-import { fmtTime, relTime, toast } from "../store";
+import { confirmDialog, promptDialog } from "../lib/dialog";
+import { placeText, type ShareContent } from "../lib/personal-skills";
+import { fmtTime, relTime, state, toast } from "../store";
+import AdoptShareDialog from "./AdoptShareDialog.vue";
 import EvalCollectButton from "./EvalCollectButton.vue";
 import EvolutionCompare from "./EvolutionCompare.vue";
 import Icon from "./Icon.vue";
@@ -36,7 +38,7 @@ type Entry = {
 };
 type Detail = {
   compare: unknown[] | null;
-  proposal: { kind: "prompt" | "skill" | "settings"; target: string; content: Record<string, unknown>; current: string | null } | null;
+  proposal: { kind: "prompt" | "skill" | "settings" | "share"; target: string; content: Record<string, unknown>; current: string | null } | null;
   runs: { id: string; title: string; kind: string }[];
   replays: { id: string; at: string; axis: string; verdict: string | null; question: string; baseRunId: string; baselineRunId: string | null; armRunId: string | null; reason: string | null }[];
 };
@@ -115,6 +117,15 @@ const STATE: Record<State, { text: string; tone: string }> = {
   "auto-undone": { text: "自动撤回", tone: "warn" }, expired: { text: "已过期", tone: "" }, rejected: { text: "没采用", tone: "" }, superseded: { text: "已有新版本", tone: "" },
 };
 const ACTION: Record<Action, string> = { undo: "撤回", adopt: "采纳", reject: "不要" };
+/**
+ * Someone's skill offered to the team (proposals of kind `share`, docs/v2/personal-skills.md 第 5 节) and a
+ * member's change to a team skill: declining them may carry a word for that person, and an offered skill
+ * may be taken in changed (改一下再采纳). The list knows the first by its label, the second by its detail.
+ */
+const isShare = (e: Pick<Entry, "id" | "object">) => e.id.startsWith("proposal:") && e.object.label === "提给团队的技能";
+const fromMember = (e: Pick<Entry, "id" | "object" | "effect">) => e.id.startsWith("proposal:") && e.object.type === "skill" && (isShare(e) || / 提的改动：/.test(e.effect) || !!(detailOf(e as Entry)?.proposal?.content.from));
+const actionLabel = (e: Entry, a: Action) => (a === "reject" && fromMember(e) ? "不采纳" : ACTION[a]);
+const shareOf = (d: Detail | null) => (d?.proposal?.kind === "share" ? (d.proposal.content as unknown as ShareContent) : null);
 const VERDICT: Record<string, string> = { win: "加上以后更好", loss: "加上以后更差", tie: "差不多", void: "作废", failed: "没跑完" };
 function note(e: Entry) {
   if (e.state === "applied" && e.daysLeft !== null) return e.daysLeft > 0 ? `还能撤回 ${e.daysLeft} 天` : "今天内还能撤回";
@@ -151,8 +162,9 @@ function settingsLines(c: Record<string, unknown>) {
 }
 
 const acting = ref("");
-async function act(e: Pick<Entry, "id" | "object">, action: Action) {
+async function act(e: Pick<Entry, "id" | "object" | "effect" | "by">, action: Action) {
   if (action === "undo" && !(await confirmDialog(`撤回这次改动？`, { message: `${e.object.label}「${e.object.name}」会恢复到改动之前。`, okText: "撤回", danger: true }))) return;
+  if (action === "reject" && fromMember(e)) return rejectWithWord(e);
   acting.value = e.id;
   try {
     await post(`/api/evolution/${encodeURIComponent(e.id)}/${action}`);
@@ -163,6 +175,38 @@ async function act(e: Pick<Entry, "id" | "object">, action: Action) {
   } finally {
     acting.value = "";
   }
+}
+/** 不采纳 with an optional word, passed on to whoever proposed it (POST /api/profile-proposals/:id/reject). */
+async function rejectWithWord(e: Pick<Entry, "id" | "object" | "by">) {
+  const reason = await promptDialog(`不采纳「${e.object.name}」？`, { message: `可以写一句原因，会转告${e.by.name}；不写也行。`, placeholder: "比如：团队里已经有 weekly-report，请直接提改那个", okText: "不采纳" });
+  if (reason === null) return;
+  acting.value = e.id;
+  try {
+    await post(`/api/profile-proposals/${encodeURIComponent(e.id.slice("proposal:".length))}/reject`, reason.trim() ? { reason: reason.trim() } : {});
+    toast(`已不采纳，告诉了${e.by.name}`, "ok");
+    await changed(e.id);
+  } catch (err) {
+    toast((err as Error).message, "error");
+  } finally {
+    acting.value = "";
+  }
+}
+/** 改一下再采纳: the dialog needs the proposal's content, from its detail. */
+const adjusting = ref<{ id: string; content: ShareContent; who: string } | null>(null);
+async function adjust(e: Pick<Entry, "id" | "by">) {
+  let d = details.value.get(e.id);
+  if (!d || typeof d !== "object") {
+    try { d = await get<Detail>(`/api/evolution/${encodeURIComponent(e.id)}`); }
+    catch (err) { return toast((err as Error).message, "error"); }
+    details.value = new Map(details.value).set(e.id, d);
+  }
+  const content = shareOf(d as Detail);
+  if (content) adjusting.value = { id: e.id, content, who: e.by.name };
+}
+async function adjusted() {
+  const id = adjusting.value!.id;
+  adjusting.value = null;
+  await changed(id);
 }
 /** Something about an entry changed (here or in the sheet): the list and what was opened of it are read again. */
 async function changed(id: string) {
@@ -197,6 +241,10 @@ function revise(e: Pick<Entry, "id" | "at" | "by" | "object" | "state">) {
 async function reviseById(id: string) {
   const e = entryOf(id) ?? (await get<{ entry: Entry }>(`/api/evolution/${encodeURIComponent(id)}`).catch(() => null))?.entry;
   if (e) revise(e);
+}
+async function adjustById(id: string) {
+  const e = entryOf(id) ?? (await get<{ entry: Entry }>(`/api/evolution/${encodeURIComponent(id)}`).catch(() => null))?.entry;
+  if (e) await adjust(e);
 }
 async function actById(id: string, action: Action) {
   const e = entryOf(id) ?? (await get<{ entry: Entry }>(`/api/evolution/${encodeURIComponent(id)}`).catch(() => null))?.entry;
@@ -275,7 +323,10 @@ watch([wanted, loading], async ([id, busy]) => {
               <p class="effect" :class="{ clamp: !open.has(e.id) }">{{ open.has(e.id) ? e.effect : e.effect.replace(/\s*\n+\s*/g, " ") }}</p>
             </div>
             <div v-if="e.actions.length || e.revise" class="acts">
-              <button v-for="a in e.actions" :key="a" class="btn sm" :class="a === 'adopt' ? 'primary' : 'ghost'" :disabled="acting === e.id" @click="act(e, a)">{{ ACTION[a] }}</button>
+              <template v-for="a in e.actions" :key="a">
+                <button class="btn sm" :class="a === 'adopt' ? 'primary' : 'ghost'" :disabled="acting === e.id" @click="act(e, a)">{{ actionLabel(e, a) }}</button>
+                <button v-if="a === 'adopt' && isShare(e)" class="btn sm ghost" :disabled="acting === e.id" title="改名字、说明、正文或落点后再采纳" @click="adjust(e)">改一下再采纳</button>
+              </template>
               <button v-if="e.revise" class="btn sm ghost" :disabled="acting === e.id" title="和助手说这条要怎么改" @click="revise(e)">接着改</button>
             </div>
           </div>
@@ -287,7 +338,22 @@ watch([wanted, loading], async ([id, busy]) => {
             <p v-else-if="detailError(e)" class="muted">{{ detailError(e) }}</p>
             <template v-else-if="detailOf(e)">
               <p v-if="detailOf(e)!.runs.length" class="refs"><span class="muted">来自：</span><router-link v-for="r in detailOf(e)!.runs" :key="r.id" :to="`/runs/${r.id}`">{{ r.title || r.id }}</router-link></p>
-              <template v-if="detailOf(e)!.proposal">
+              <div v-if="shareOf(detailOf(e))" class="share">
+                <p class="refs">
+                  <span><span class="muted">谁提的：</span>{{ e.by.name }}</span>
+                  <span><span class="muted">落点：</span>{{ placeText(shareOf(detailOf(e))!.to, state.spaces) }}</span>
+                  <span v-if="shareOf(detailOf(e))!.source !== shareOf(detailOf(e))!.name"><span class="muted">他那份叫：</span><code>{{ shareOf(detailOf(e))!.source }}</code></span>
+                </p>
+                <div class="team-copy">
+                  <p class="tc-head"><span class="muted">团队版</span> <code>{{ shareOf(detailOf(e))!.name }}</code> · {{ shareOf(detailOf(e))!.description }}</p>
+                  <Markdown :source="shareOf(detailOf(e))!.body" compact />
+                  <details v-for="(text, path) in shareOf(detailOf(e))!.references" :key="path" class="body ref">
+                    <summary><code>{{ path }}</code></summary>
+                    <Markdown :source="text" compact />
+                  </details>
+                </div>
+              </div>
+              <template v-else-if="detailOf(e)!.proposal">
                 <details v-if="detailOf(e)!.proposal!.kind === 'skill'" class="body">
                   <summary>提议的技能全文：{{ String(detailOf(e)!.proposal!.content.description ?? "") }}</summary>
                   <Markdown :source="String(detailOf(e)!.proposal!.content.body ?? '')" />
@@ -311,7 +377,7 @@ watch([wanted, loading], async ([id, busy]) => {
                   <span v-if="r.reason" class="muted reason">{{ r.reason }}</span>
                 </div>
               </div>
-              <p v-else-if="e.object.type === 'skill'" class="muted">还没有回放验证过这条。</p>
+              <p v-else-if="e.object.type === 'skill' && !isShare(e)" class="muted">还没有回放验证过这条。</p>
             </template>
             <p class="refs">
               <button v-if="e.compare || detailOf(e)?.compare?.length" type="button" class="link" @click="openCompare(e)">看完整对照</button>
@@ -323,7 +389,8 @@ watch([wanted, loading], async ([id, busy]) => {
     </VirtualList>
     <p v-if="more" class="small"><router-link :to="fullLink">还有 {{ more }} 条，去「进化」页看全部</router-link></p>
     <p v-else-if="narrowed && entries.length" class="small"><router-link :to="fullLink">在「进化」页看</router-link></p>
-    <EvolutionCompare v-if="compareId" ref="sheet" :id="compareId" :busy="acting === compareId" @close="closeCompare" @changed="changed(compareId)" @revise="reviseById" @act="actById" />
+    <EvolutionCompare v-if="compareId" ref="sheet" :id="compareId" :busy="acting === compareId" @close="closeCompare" @changed="changed(compareId)" @revise="reviseById" @act="actById" @adjust="adjustById" />
+    <AdoptShareDialog v-if="adjusting" :proposal="adjusting.id.slice('proposal:'.length)" :content="adjusting.content" :who="adjusting.who" @close="adjusting = null" @done="adjusted" />
   </div>
 </template>
 
@@ -349,6 +416,10 @@ watch([wanted, loading], async ([id, busy]) => {
 .body { min-width: 0; overflow-wrap: anywhere; }
 .body summary { cursor: pointer; color: var(--ink-2); }
 .plain { margin: 0; padding-left: 18px; }
+.share { display: grid; gap: 8px; min-width: 0; }
+.team-copy { display: grid; gap: 6px; min-width: 0; border-left: 2px solid var(--accent); padding: 4px 0 4px 12px; }
+.team-copy .tc-head { overflow-wrap: anywhere; }
+.team-copy .ref summary { color: var(--ink-2); }
 .diff { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; border-radius: 6px; background: var(--sunken); padding: 6px 0; }
 .diff > div { padding: 0 10px; }
 .diff .a { background: var(--ok-soft); }
