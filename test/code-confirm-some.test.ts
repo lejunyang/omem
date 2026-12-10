@@ -75,4 +75,34 @@ describe("confirming a delegation across repositories", () => {
     expect((await first as { pushed: { space: string }[] }).pushed.map((p) => p.space)).toEqual(["shop-web"]);
     await expect(applyCodeRun(app, r.id)).rejects.toThrow(/已经确认过/);
   });
+
+  // A commit pushed earlier (先推上去验证) and then amended here: origin only holds an older copy of the same change.
+  it("pushes over origin's older copies of amended commits on its own branch, and refuses real remote changes", async () => {
+    const app = testApp();
+    const web = repo(app, "shop-web");
+    sh(web.path, "push", "-q", "origin", "feat/refund");
+    sh(web.path, "commit", "-q", "--amend", "-m", "shop-web.txt\n\nOmem-Task: T1");
+    const r = createRun(app, { kind: "code", spaceId: "shop-web", title: "退款状态", input: { task: "退款状态" } });
+    setRunOutput(app, r.id, { worktrees: [web] });
+    run(app.db, "update runs set status = 'done' where id = ?", r.id);
+    const res = await applyCodeRun(app, r.id) as { pushed: { forced?: boolean; rewritten?: number }[]; notes: string[] };
+    expect(res.pushed[0]).toMatchObject({ forced: true, rewritten: 1 });
+    expect(res.notes.join("\n")).toMatch(/1 个提交是本地提交改写前的旧版本/);
+    expect(sh(join(app.home, "shop-web.git"), "rev-parse", "feat/refund")).toBe(sh(join(app.home, "shop-web"), "rev-parse", "feat/refund"));
+
+    // Someone else's commit on origin is a change the work branch lacks: still refused, and named.
+    const api = repo(app, "shop-api");
+    sh(api.path, "push", "-q", "origin", "feat/refund");
+    const other = join(app.home, "shop-api-other");
+    sh(app.home, "clone", "-q", "-b", "feat/refund", join(app.home, "shop-api.git"), other);
+    sh(other, "config", "user.name", "Example");
+    sh(other, "config", "user.email", "example@example.com");
+    commit(other, "colleague.txt");
+    sh(other, "push", "-q", "origin", "feat/refund");
+    sh(api.path, "commit", "-q", "--amend", "-m", "shop-api.txt\n\nOmem-Task: T1");
+    const r2 = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款接口", input: { task: "退款接口" } });
+    setRunOutput(app, r2.id, { worktrees: [api] });
+    run(app.db, "update runs set status = 'done' where id = ?", r2.id);
+    await expect(applyCodeRun(app, r2.id)).rejects.toThrow(/有本地没有的改动.*colleague\.txt/);
+  });
 });

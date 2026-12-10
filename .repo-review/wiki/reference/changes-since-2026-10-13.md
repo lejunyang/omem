@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：已推送的提交被 amend 后，确认推送不再卡住
+
+一次三仓库的交办先推上去给测试环境验证，之后规范评审报“某个提交缺 `Omem-Task` 行”（宿主其实已经按“一轮只有一项”把提交记到了那一项），评审负责人把它接受成修改项，让编码 Agent `git commit --amend` 补上。代码树没变，提交号变了；本人点“确认并推送”被拒（远端有本地没有的提交），失败通知还写着“改动还在工作区里，没有丢”，本人以为工作区里有没提交的东西。
+
+- `pushWorkBranch`（`src/agents/code-branch.ts`）：omem 自己建的分支（`newBranch`）上，远端多出的提交用 `git rev-list --right-only --cherry-mark` 比对，全部和本地某个提交同补丁时带租约推送，结果里加一行说明覆盖了几个（`rewrittenNote`，确认和“先推上去验证”两处都有）；有一个不同补丁（同事的提交、合并提交）就照旧拒绝，提示里列出远端多出的提交。
+- 确认失败的通知（`src/agents/review-chain.ts`）：工作分支上的交办写“提交都还在本地的工作分支上，没有丢”，旧式应用写“改动还在交办自己的工作区里”。
+- 角色：`review-style` 不报已有提交的提交信息，`review-lead` 驳回这类问题、修改单不要求 amend / 变基 / 压缩已有提交，`coder` 不改写这一轮之前的提交；`skills/omem/references/code.md` 同步一句。
+- 验收见 `acceptance.md` 的“确认并推送”项。
+
 ## 2026-12-10：持续跟进里本人已经回了，帮你回复不再弹卡片
 
 一个值班工单群里同事 @所有人 求助，本人一分钟后就在群里追问、又把机器人拉进群 @ 它查；持续跟进的规则在这之后（约三分钟后）才命中，帮你回复照样看了 35 秒，在群里弹了一张只有本人看得到的卡片。关注早有“这几条之后本人已经在群里回了 / 已经有回复发进了这个群”的让开检查，持续跟进这条路没有。
@@ -334,63 +343,3 @@ updated: 2026-12-10
 - **写契约**（`src/core/sql-driver/metadata.ts`、`sql-dialect`）：显式写了行号后经 `omem_compat.advance_identity` 推进序列；REPLACE 按 SQLite 语义（只有一个冲突键、没有触发器和指向它的外键时保留 DO UPDATE，否则删冲突行再插入），`columns.json` 加 `triggers` 和 `referencedBy`；REPLACE 两个分支都记插入历史；`exec` 脚本里的 INSERT 也更新 `lastInsertRowid`。修了 `credential_run_grants` 的 REPLACE 在行已存在时 changes 为 0（`credential-confirm.ts` 会误判授权没写进去）。
 - **Windows 上的临时 PostgreSQL**（`scripts/sql-pg-check.ts` 的 `withPostgres`）：只听 127.0.0.1、随机端口和密码，复制一份模板集群加快启动，脱离进程树的看守进程在测试进程消失后停库删目录。`OMEM_PG_BIN` 要指向 PostgreSQL 真正的 bin 目录（osdk 的垫片 Node 起不了）。`installDriver` 不再对盘符根目录 mkdir。
 - **测试**：`db-entry-postgres`、`sql-pg-write-contracts`（新）；本机 Windows 上 61 个相关文件 775 过、30 跳过；`sql-pg-diff-write` 的“段前快照缺少应用同步表”在 Windows 上超时，改动前同样超时。
-
-## 2026-12-09：跨标签页任务结束时恢复各页的文件选择框
-
-`chrome/src/background/actuator-service.ts` 在实际页面步骤调用前，把标签页记进任务的 `watchedTabs`。任务正常结束、失败或取消时，finally 逐个发送 clear，恢复之前切走页面上的 click / showPicker。重复进入同页只登记一次；已关闭或离开站点名单的页面沿用原注入边界跳过，单页清理失败不影响其余页。
-
-service / replay 定向测试覆盖切页、注入失败、取消、清理失败与名单边界。`chrome/e2e/actuator-upload.e2e.test.ts` 经假服务派任务给真实扩展，在实际 Chromium 页面核对包装恢复和用户点击后的原生文件选择框。检查命令与回执见 `chrome/docs/changes/bridge/validation.md` 的 T17 章节。
-
-## 2026-12-09：沙箱 iframe 不再阻止普通步骤和选择框续传
-
-sandbox 禁用页面脚本时，MAIN world 的 null 回包视为没有选择框，隔离执行器仍能填写和按 locator 上传。无定位上传扫描跳过失败帧，其他文档捕获的选择框继续可用；真正需要 MAIN world 交文件时说明脚本被禁用。
-
-从 `chrome/src/background/actuator-chooser.ts` 及 actuator-page.ts 的上传扫描读起。真实 sandbox 框架回归在 `chrome/e2e/actuator-upload-command.ts`，文件来源与请求闸使用测试替身。
-
-## 2026-12-09：坐标能进入 srcdoc 和无 src 的 iframe
-
-空白及 srcdoc 文档按浏览器枚举的父框架链继承站点名单，页面执行仍核对自身实际地址。坐标回包的地址为空或不可解析时，只进入当前父框架下唯一的空白 / srcdoc 文档；多个候选时说明改用元素定位。
-
-从 `chrome/src/background/actuator-page.ts` 的 frameScope / resolvePoint 和 `chrome/src/inject/dom-actuator.ts` 的地址检查读起。名单外父框架的空白后代不注入。
-
-## 2026-12-09：iframe 重定向后仍能按坐标操作
-
-坐标命中同源 iframe 时，页面侧读取实际文档地址；跨域读取被拒时回退 src。后台按父框架和地址核对文档，零匹配说明文档已变化，多个匹配说明歧义。
-
-从 `chrome/src/inject/actuator-actions.ts` 的 pointTarget 和 `chrome/src/background/actuator-page.ts` 的 resolvePoint 读起。验收包含同源内部路由变化后点击框架按钮。
-
-## 2026-12-09：坏 iframe 不再阻止整页浏览器操作
-
-框架加载失败、被拒绝嵌入或注入前被移除时，执行器跳过该子框架，其他框架继续定位、读取和截图。回包 message 保留遮盖后的框架地址与失败原因；主框架注入失败仍中止整页。
-
-从 `chrome/src/background/actuator-page.ts` 的 frameDocuments 读起；单测在 actuator-page.test.ts，真实扩展回归在 `chrome/e2e/actuator-reach-command.ts` 的拒绝嵌入页面。
-
-## 2026-12-09：合并执行器那一批（找元素会等、Shadow DOM 和 iframe、新动作、上传的页面一侧），接上文件来源和 CDP 可信输入
-
-- **执行器**（ljy1 交办 `feat/bridge-act-reach`，合并提交在 main）：定位缺失或禁用时在单步时限内重找；定位、读取、登录检测进 open / closed shadow root，`>>>` 写法；名单内框架都注入（`webNavigation.getAllFrames`，新权限 `webNavigation`），候选带 `frame`；新动作 hover、double_click、right_click、scroll、`point` 坐标、drag（pointer / html5）、upload（输入框、拖放区、任务内文件选择框 `inject/file-chooser.ts`）；截图带 `viewport`。从 `chrome/src/background/actuator-page.ts`、`inject/dom-actuator.ts`、`inject/actuator-actions.ts` 读起，验收在 `chrome/docs/changes/bridge/validation.md`。
-- **合并时我做的**：`background.ts` 把 `upload-source.ts` 作为 `UploadFileSource` 传入；上传合计上限统一为 20 MB（`src/remote/browser-files.ts`，和执行器交进页面的上限一致）；`browser_replay` 的上传步骤同样换成一次性地址；可信输入接线（step 命令带 `aim`、`TrustedDispatch`、`performAim`、`Page.setInterceptFileChooserDialog` 和 `Page.fileChooserOpened`）；被挡的跳转在新的框架枚举下报“主框架注入失败（框架加载失败）”时同样重试转成站点提问。
-- **测试**：e2e `bridge.e2e.test.ts` 加了上传全链路（票据 → 带令牌取 → 放进文件输入框，第二次取失败）和 CDP 下点击、填写 isTrusted 为真；执行器那一批自己的 `actuator-reach`、`actuator-upload` e2e 照过。
-
-## 2026-12-09：CDP 开着时助手也能操作浏览器，写请求多一道网络层的闸
-
-- **起因**：本人问“为什么 CDP 开启时不允许操作”。原来是保守做法：写请求判定只在页面钩子上验过，CDP 开着就整个拒绝任务。
-- **现在**：任务照常执行；页面钩子照旧判定（hook-state 带 `cdp: true`）；任务标签页由 `chrome/src/background.ts` 的 `taskTabs` 连调试器、`Fetch.enable` 请求阶段，`handleFetchPaused` 在 Mock 之前调 `bridge-gate.ts` 的 `networkAllows`：钩子批准过的同一笔放一次，钩子挂不住的写（beacon、同步 XHR、Worker）在这里判定，名单外的拦下记进 `blocked`，被拒的 `Fetch.failRequest`。钩子在 `cdp` 时不再拒 beacon 和同步 XHR。
-- **停下的情况**：任务中途开关 CDP（“CDP 开关变了”，`bridge-client.ts`）；调试连接被断开（`networkLost`）。任务结束按 Mock、模拟器的需要恢复 Fetch 或断开（`configureMockDebugger`、`maybeDetachDebugger` 认 `taskTabs`）。
-- **没做**：用 CDP 发可信的鼠标、键盘输入（等执行器的新动作合并后接）。
-- **测试**：`bridge-gate.test.ts`（网络层的四种情况）、`bridge-client.test.ts` / `bridge-service.test.ts` 改成新语义；e2e `bridge.e2e.test.ts`（CDP 下点击写请求只判定一次、beacon 在网络层判定后发出；换令牌同时开 CDP 后任务照常执行），Mock、模拟器、bridge 其余 e2e 照过。
-
-## 2026-12-09：助手操作浏览器时页面发起的上传不再被拒；上传文件从 omem 到扩展的通道
-
-- **起因**：本人问“触发了上传文件会怎样”。原来任务里带文件的表单、用过 XHR upload 的请求在发送前就被拒（“需要 CDP 增强”），fetch 的 FormData 虽然能发但判定看不到传了什么。
-- **页面钩子**（`chrome/src/shared/upload-summary.ts`、`inject/hook-gate.ts` 的 `gateBody`、`inject/gate-form.ts`、`inject/gate-bridge.ts`、`inject/hook-xhr.ts`）：带文件的 FormData、Blob、二进制交给判定时只给摘要（字段照写，文件写名字、字节、类型），标 `bodyTruncated`；带文件的原生表单等审批后原生提交；XHR upload 照常代发并补发 upload 进度事件。
-- **文件通道**（`src/remote/browser-files.ts`、`browser-bridge-http.ts` 的 `GET /api/browser/bridge/files/:token`、`browser-tools.ts`、扩展 `background/upload-source.ts`）：`browser_act` 里上传步骤的 `files[].ref` 按 `runSendFile` 解析（本轮运行看得到的文件），换成绑定浏览器、10 分钟、取一次作废的地址；单个和一次合计都最多 20 MB。扩展启动处把 `upload-source.ts` 作为执行器的 `UploadFileSource` 传入（合并执行器那一批时接上）。
-- **测试**：`test/browser-files.test.ts`、扩展 `upload-summary.test.ts`、`upload-source.test.ts`、e2e `bridge-xhr.e2e.test.ts` 的 upload（三种发法都到服务端、判定只见摘要）。
-
-## 2026-12-09：助手操作浏览器时，名单外的站点先问本人，第三方请求不再停任务
-
-- **起因**：本人反馈点一下按钮、页面去别的域名加载个脚本，任务就停了；名单外的站点直接失败，不给加名单的机会。查下来是三处：DNR 对名单外主机的所有资源类型都 BLOCK，`onErrorOccurred` 见到被挡就设 `lease.error`；页面钩子把名单外的读请求也送去判定，判定一拒就停；beacon 被当成“需要 CDP”停任务。
-- **网络闸**（`chrome/src/background/bridge-network-guard.ts`）：只挡名单外的 `main_frame` 和写方法；名单外的 GET / HEAD 子资源放行。启动保护不变。
-- **请求闸**（`bridge-gate.ts`、`inject/hook-gate.ts`、`inject/gate-bridge.ts`）：钩子只把写方法送判定；名单外的写由判定拒掉（`OffListWrite`，回复带 `quiet`，钩子不报回失败），和 beacon、被 DNR 挡下的名单外写一起记进结果的 `blocked`（`gate.blocked(taskId)`，最多 50 条，地址遮盖），不停任务；名单内被挡（启动保护）照旧停。
-- **名单外站点**（`actuator-service.ts` 的 `allow` / `waitSite`、`task-sites.ts`、`bridge-client.ts` 的 `answerSite` 和 `grewOnly`、`bridge-service.ts` 的 `omem-bridge:site`）：任务进 `phase: "site"` 等本人回答；once 记任务级临时名单，always 写进 `omem.assistant.sites`，deny 以 `reason: "site"` 失败；名单只增不减时重新登记但不停任务；放行后 `sitesChanged` 重装 DNR、重开被挡的跳转；等待时间加回单步时限。
-- **界面**：侧边栏「操作」页的暖色卡（`ActPanel.vue` 的 `act-site`）、横幅和导航计数（`shared/bridge-view.ts`）、页面顶部胶囊的 site 状态和「去侧边栏」（`inject/agent-capsule-view.ts`）。
-- **说明**：`skills/omem/references/browser.md` 写了 `site` 和 `blocked`；文档站 `site/features/chrome.md` 第 7 节补充说明。
