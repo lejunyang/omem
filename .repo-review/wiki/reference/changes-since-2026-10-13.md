@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-11
 ---
 
+## 2026-12-11：页面检查不查组件库自己的元素
+
+原型功能第一次在真实业务仓库里跑通后，页面检查每个场景报三十多条提醒，全落在组件库内部元素、应用壳子和开发工具的徽标上，没有一条来自那次改动。
+
+- **规范多一项** `rules.yaml` 的 `libraryClasses`（组件库的类名前缀，继承时合并；`Spec.libraryClasses`）。
+- **页面检查**（`check/page-rules.ts`、`values.ts` 的 `libraryOwner`）：元素自己的类以 `libraryClasses` 或某个组件库组件的 `code.classPrefix` 开头时，不查 `token-color`、`spacing-scale`、`font-scale`；它里面由页面放进去的元素照常查，别的规则不变。结果多一个 `library`（跳过了多少个），文字摘要里会说。
+- 规范页在容差下面显示这些前缀。覆盖组件库内部样式仍由源码检查的 `component-override` 报。
+
 ## 2026-12-11：操作认定、挂载授权和兼容矩阵在网页上能看能改，网页的命令审批画出卡片上的选项
 
 上一批只做了宿主一侧，这一批补网页。

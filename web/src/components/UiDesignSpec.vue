@@ -121,6 +121,7 @@ const tolerance = computed(() => {
   const t = spec.value?.tolerance;
   return t ? `长度 ±${t.length}px · 字号 ±${t.fontSize} · 行高 ±${t.lineHeight} · 圆角 ±${t.radius} · 颜色每通道 ±${t.color}` : "";
 });
+const libraryClasses = computed(() => (spec.value?.libraryClasses ?? []).join("、"));
 const showReadme = ref(false);
 watch(() => props.name, () => { openComp.value = null; openPattern.value = null; });
 </script>
@@ -256,6 +257,7 @@ watch(() => props.name, () => { openComp.value = null; openPattern.value = null;
             </li>
           </ul>
           <p class="small muted">对照时的容差：{{ tolerance }}</p>
+          <p v-if="libraryClasses" class="small muted">组件库的类名前缀：<code>{{ libraryClasses }}</code>。带这些类的元素是组件库自己的，页面检查不查它们的颜色、间距和字号。</p>
 
           <h3 class="ud-h">例外<span class="muted small"> · {{ exceptions.length }} 条</span></h3>
           <p v-if="!exceptions.length" class="muted small">没有例外。检查页里忽略一个问题时勾“记成例外”，会提议一条到这里。</p>
