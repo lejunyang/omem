@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { browserSitesSchema } from "../mocks/site-settings.ts";
 import { checkFixPaths, checkPlayground, checkRepoProto } from "../uidesign/repo-proto.ts";
+import { checkSpecScopes } from "../uidesign/spec-scope.ts";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { commitLibrary } from "./git.ts";
@@ -162,6 +163,18 @@ export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "na
       throw new HttpError(400, `只改样式的路径有误：${(e as Error).message}`);
     }
     patch = { ...patch, settings: { ...patch.settings, uidesign: { ...(patch.settings!.uidesign as object), fixPaths: clean } } };
+  }
+  // Other specs for some folders or pages (uidesign/spec.ts), checked when they change; a spec not in the library yet is let through.
+  const scopes = (v: unknown) => (v as { specs?: unknown } | undefined)?.specs;
+  const nextScopes = patch.settings ? scopes(patch.settings.uidesign) : undefined;
+  if (nextScopes !== undefined && nextScopes !== null && JSON.stringify(nextScopes) !== JSON.stringify(scopes(s.settings.uidesign))) {
+    let clean;
+    try {
+      clean = checkSpecScopes(nextScopes);
+    } catch (e) {
+      throw new HttpError(400, `按目录或页面用的设计规范有误：${(e as Error).message}`);
+    }
+    patch = { ...patch, settings: { ...patch.settings, uidesign: { ...(patch.settings!.uidesign as object), specs: clean } } };
   }
   const previewMock = (v: unknown) => (v as { previewMock?: unknown } | undefined)?.previewMock;
   const nextMock = previewMock(patch.settings?.uidesign);

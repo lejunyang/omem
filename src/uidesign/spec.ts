@@ -7,12 +7,14 @@ import { commitLibrary, git, gitAvailable } from "../core/git.ts";
 import { findSpace, listSpaces, type Space } from "../core/spaces.ts";
 import { accessibleSpaces } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
+import { SPEC_NAME, scopeTakes, spaceScopesSetting, type SpecScope, type SpecWhere } from "./spec-scope.ts";
 import { DEFAULT_TOLERANCE, type ComponentEntry, type Pattern, type RuleException, type RuleSetting, type Spec, type Tokens, type Tolerance } from "./types.ts";
 
 /**
  * Design specs (docs/v2/ui-design.md §4): one directory per spec under `library/_uidesign/<name>/`,
  * versioned with the library's Git, picked for a space by its setting `uidesign.spec` (a repository
- * space without one follows the business space it belongs to).
+ * space without one follows the business space it belongs to). `uidesign.specs` names other specs for
+ * some folders or pages of the same space (a repository with a desktop and a mobile front end).
  *
  * | file | holds |
  * | --- | --- |
@@ -27,7 +29,7 @@ import { DEFAULT_TOLERANCE, type ComponentEntry, type Pattern, type RuleExceptio
  */
 
 export const SPEC_DIR = "_uidesign";
-export const SPEC_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export { SPEC_NAME, checkSpecScopes, scopeTakes, spaceScopesSetting, type SpecScope, type SpecWhere } from "./spec-scope.ts";
 const PATTERN_ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const SAMPLE_FILE = /^patterns\/samples\/[a-z0-9][a-z0-9._-]{0,79}\.json$/;
 export const SPEC_FILES = { tokens: "tokens.json", components: "components.yaml", rules: "rules.yaml", readme: "README.md" } as const;
@@ -447,14 +449,16 @@ export function spaceSpecSetting(settings: Record<string, unknown> | undefined):
 }
 
 /**
- * The spec a space uses and the space whose setting names it: its own `uidesign.spec`; else, for a
- * repository, its business space's; for a branch or delegation index, its repository's.
+ * The space whose settings say which specs a space uses: the first with its own `uidesign.spec` or
+ * `uidesign.specs`, going from a branch or delegation index to its repository and from a repository
+ * to its business space. A space with either one does not mix in what the one above says.
  */
-export function specNameFor(app: App, spaceId: string): { name: string; from: string } | null {
+function specHolder(app: App, spaceId: string): { space: Space; spec: string | null; scopes: SpecScope[] } | null {
   let s: Space | null = findSpace(app, spaceId);
   for (let hops = 0; s && hops < 4; hops++) {
-    const own = spaceSpecSetting(s.settings);
-    if (own) return { name: own, from: s.id };
+    const spec = spaceSpecSetting(s.settings);
+    const scopes = spaceScopesSetting(s.settings);
+    if (spec || scopes.length) return { space: s, spec, scopes };
     const repo = s.kind === "worktree" ? (s.settings as { repo?: unknown }).repo : null;
     const next: string | null = typeof repo === "string" ? repo : s.parentId;
     s = next ? findSpace(app, next) : null;
@@ -462,38 +466,102 @@ export function specNameFor(app: App, spaceId: string): { name: string; from: st
   return null;
 }
 
+/** Which spec a space uses and the space whose setting names it; `scope` when an entry of `uidesign.specs` took the place. */
+export type SpecChoice = { name: string; from: string; label?: string; scope?: SpecScope };
+
 /**
- * The spec a space uses, with what it extends merged in; null when the space names none, or names one
- * that is not in the library. A spec whose files do not read throws SpecError (the file and field):
- * a checker should say so rather than pass everything.
+ * The spec a space uses and the space whose setting names it: its own `uidesign.spec` / `uidesign.specs`;
+ * else, for a repository, its business space's; for a branch or delegation index, its repository's.
+ * With `where`, the first entry of `uidesign.specs` that takes the place, else `uidesign.spec`; without
+ * it, `uidesign.spec` (the default one). null: no spec there.
  */
-export function loadSpec(app: App, spaceId: string): Spec | null {
-  const which = specNameFor(app, spaceId);
-  if (!which || !SPEC_NAME.test(which.name) || !specExists(app, which.name)) return null;
-  return readSpec(app, which.name);
+export function specNameFor(app: App, spaceId: string, where?: SpecWhere): SpecChoice | null {
+  const h = specHolder(app, spaceId);
+  if (!h) return null;
+  if (where) {
+    const e = h.scopes.find((x) => scopeTakes(x, where));
+    if (e) return { name: e.spec, from: h.space.id, ...(e.label ? { label: e.label } : {}), scope: e };
+  }
+  return h.spec ? { name: h.spec, from: h.space.id } : null;
 }
 
-/** The spaces whose own setting names each spec. */
-export function specSpaces(app: App): Map<string, { id: string; name: string }[]> {
-  const out = new Map<string, { id: string; name: string }[]>();
+/** One spec a space can use: an entry of `uidesign.specs` (in order), then the default (`uidesign.spec`). */
+export type SpaceSpec = { name: string; label?: string; paths?: string[]; pages?: string[]; maxWidth?: number; default: boolean; from: string };
+
+/** Every spec this space can use, as its settings (or the ones it follows) say: the scoped ones in order, then the default. */
+export function spaceSpecs(app: App, spaceId: string): SpaceSpec[] {
+  const h = specHolder(app, spaceId);
+  if (!h) return [];
+  const out: SpaceSpec[] = h.scopes.map((e) => ({ name: e.spec, ...(e.label ? { label: e.label } : {}), ...(e.paths ? { paths: e.paths } : {}), ...(e.pages ? { pages: e.pages } : {}), ...(e.maxWidth ? { maxWidth: e.maxWidth } : {}), default: false, from: h.space.id }));
+  if (h.spec) out.push({ name: h.spec, default: true, from: h.space.id });
+  return out;
+}
+
+/** Whether a space has any spec at all (the default one or a scoped one). */
+export const hasSpaceSpec = (app: App, spaceId: string) => !!specHolder(app, spaceId);
+
+/** What a scoped spec covers, for people: `移动端 H5：wap/**、/m/**、≤500px`. */
+export function scopeText(e: Pick<SpaceSpec, "label" | "paths" | "pages" | "maxWidth" | "default">): string {
+  if (e.default) return e.label ? `${e.label}（默认）` : "默认";
+  const parts = [...(e.paths ?? []), ...(e.pages ?? []), ...(e.maxWidth ? [`视口 ≤${e.maxWidth}px`] : [])];
+  return `${e.label ? `${e.label}：` : ""}${parts.join("、")}`;
+}
+
+/**
+ * A spec named by a person or an Agent for this space (a tool's `spec` parameter): it must be one the
+ * space can use. Throws 400 listing them otherwise.
+ */
+export function pickSpaceSpec(app: App, spaceId: string, name: string): SpaceSpec {
+  const list = spaceSpecs(app, spaceId);
+  const hit = list.find((s) => s.name === name.trim());
+  if (hit) return hit;
+  throw new HttpError(400, list.length
+    ? `规范 ${name} 不是这个空间能用的；可选：${list.map((s) => `${s.name}（${scopeText(s)}）`).join("、")}`
+    : `这个空间没有设计规范，不能指定 ${name}`);
+}
+
+/** A spec by name with what it extends merged in; null when it is not in the library. Throws SpecError when it does not read. */
+export function loadSpecNamed(app: App, name: string): Spec | null {
+  if (!SPEC_NAME.test(name) || !specExists(app, name)) return null;
+  return readSpec(app, name);
+}
+
+/**
+ * The spec a space uses, with what it extends merged in; null when the space names none, or names one
+ * that is not in the library. `where` picks among `uidesign.specs` as `specNameFor` does. A spec whose
+ * files do not read throws SpecError (the file and field): a checker should say so rather than pass everything.
+ */
+export function loadSpec(app: App, spaceId: string, where?: SpecWhere): Spec | null {
+  const which = specNameFor(app, spaceId, where);
+  return which ? loadSpecNamed(app, which.name) : null;
+}
+
+/** A space that uses a spec: by default (`uidesign.spec`) or for some folders or pages (`uidesign.specs`). */
+export type SpecUse = { id: string; name: string; default: boolean; label?: string; paths?: string[]; pages?: string[]; maxWidth?: number };
+
+/** The spaces whose own settings name each spec, by default or for a scope. */
+export function specSpaces(app: App): Map<string, SpecUse[]> {
+  const out = new Map<string, SpecUse[]>();
+  const add = (n: string, u: SpecUse) => out.set(n, [...(out.get(n) ?? []), u]);
   for (const s of listSpaces(app)) {
+    for (const e of spaceScopesSetting(s.settings)) add(e.spec, { id: s.id, name: s.name, default: false, ...(e.label ? { label: e.label } : {}), ...(e.paths ? { paths: e.paths } : {}), ...(e.pages ? { pages: e.pages } : {}), ...(e.maxWidth ? { maxWidth: e.maxWidth } : {}) });
     const n = spaceSpecSetting(s.settings);
-    if (n) out.set(n, [...(out.get(n) ?? []), { id: s.id, name: s.name }]);
+    if (n) add(n, { id: s.id, name: s.name, default: true });
   }
   return out;
 }
 
 /**
- * The specs this person may read: those a space they can read uses (by its setting or by following its
- * business space), and what those extend. null: every spec (the owner, or anyone who reads every space).
+ * The specs this person may read: those a space they can read uses (by default or for a scope, by its
+ * settings or by following its business space), and what those extend. null: every spec (the owner,
+ * or anyone who reads every space).
  */
 export function visibleSpecs(app: App, userId: string): Set<string> | null {
   const readable = accessibleSpaces(app, userId);
   if (readable === null) return null;
   const out = new Set<string>();
   for (const id of readable) {
-    const which = specNameFor(app, id);
-    if (which && SPEC_NAME.test(which.name) && specExists(app, which.name)) for (const n of specChain(app, which.name)) out.add(n);
+    for (const s of spaceSpecs(app, id)) if (SPEC_NAME.test(s.name) && specExists(app, s.name)) for (const n of specChain(app, s.name)) out.add(n);
   }
   return out;
 }

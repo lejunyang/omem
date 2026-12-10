@@ -17,7 +17,8 @@ import { userName } from "../core/users.ts";
 import { overlayScript } from "./comment-overlay.ts";
 import { addComment, commentView, listComments, protoByPreview, protoSceneOf, updateComment, versionScenes, type Commenter } from "./comments.ts";
 import { checkPatch, overlayTokens, type OverlayTokens, type StylePatch } from "./patches.ts";
-import { lintSpecOf } from "./lint.ts";
+import { lintSpecOf, lintSpecOverridden } from "./lint.ts";
+import { pageWhere } from "./spec-scope.ts";
 import { SpecError } from "./spec.ts";
 import type { UiProto } from "./protos.ts";
 
@@ -57,10 +58,13 @@ const parseBody = async (req: PreviewHookRequest): Promise<Record<string, unknow
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : undefined);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
-/** The spec's values for the overlay's style panel: null without a spec (free values only), with why when it does not read. */
-function tokensFor(app: App, p: UiProto): { tokens: OverlayTokens | null; tokensNote?: string } {
+/**
+ * The spec's values for the overlay's style panel: null without a spec (free values only), with why when
+ * it does not read. The spec for the page shown (`at`), when the repository has several (protos.ts `loadProtoSpec`).
+ */
+async function tokensFor(app: App, p: UiProto, at: string): Promise<{ tokens: OverlayTokens | null; tokensNote?: string }> {
   try {
-    const spec = lintSpecOf(app, p.repoSpaceId);
+    const spec = lintSpecOverridden() ? lintSpecOf(app, p.repoSpaceId) : await (await import("./protos.ts")).loadProtoSpec(app, p, { path: pageWhere(at).page ?? "/" });
     return spec ? { tokens: overlayTokens(spec) } : { tokens: null, tokensNote: "这个空间还没有设计规范：只能填任意值" };
   } catch (e) {
     if (!(e instanceof SpecError)) throw e;
@@ -92,7 +96,7 @@ export async function answerOverlay(app: App, req: PreviewHookRequest): Promise<
         viewer: "userId" in req.viewer ? { kind: "user", name: userName(app, req.viewer.userId) } : { kind: "guest", name: null },
         versions: versionScenes(app, p, `/pv/${req.preview}/`),
         comments,
-        ...tokensFor(app, p),
+        ...(await tokensFor(app, p, at)),
       });
     }
     if (path === "api/comments" && req.method === "POST") {

@@ -1,0 +1,6 @@
+# 示例商城移动端 H5 的硬规则（虚构）。
+rules:
+  - { id: token-color, level: error }
+  - { id: spacing-scale, level: error }
+  - { id: font-scale, level: error }
+  - { id: raw-control, level: warn }
