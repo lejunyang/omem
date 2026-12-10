@@ -3509,6 +3509,33 @@ export const migrations: readonly string[] = [
   // A style patch on a comment (uidesign/patches.ts): values tweaked on the preview page, kept as JSON
   // (selector, element text, each property's old and new value and token); the prototyper writes it back.
   `alter table uidesign_comments add column patch text;`,
+  `create table operation_facts (
+    plugin text not null, op text not null, effect text check(effect in ('read','write')),
+    label text, why text, source text, by text, ask_id text, run_id text,
+    seen integer not null default 0, last_seen_at text, hits integer not null default 0, last_hit_at text,
+    created_at text not null, updated_at text not null,
+    primary key (plugin, op)
+  );`,
+  // Folders the owner once decided a sandbox may mount (agents/sandbox-grants.ts): the answer to a
+  // "the sandbox blocked this path" report, kept as scoped data so the next run of the same user or
+  // space gets the mount without a code or config change. Device-local: the paths exist on this machine.
+  `create table sandbox_grants(
+     id text primary key,
+     scope_kind text not null check(scope_kind in ('user', 'space', 'all')),
+     scope_id text,
+     path text not null,
+     access text not null check(access in ('ro', 'rw')),
+     "by" text not null,
+     ask_id text,
+     run_id text,
+     reason text not null default '',
+     created_at text not null,
+     revoked_at text,
+     hits integer not null default 0,
+     last_hit_at text
+   );
+   create index sandbox_grants_scope on sandbox_grants(scope_kind, scope_id, revoked_at);
+   create index sandbox_grants_path on sandbox_grants(path);`,
 ];
 
 /**

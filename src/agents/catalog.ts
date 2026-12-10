@@ -58,6 +58,12 @@ export type CatalogEntry = {
    */
   extraWritable?: "codex-permissions";
   /**
+   * The backend runs one command in the sandbox of its own without a model: the arguments before the
+   * command (Codex-family `sandbox`). The conformance matrix (sandbox-conformance.ts) uses it to try the
+   * folders omem tells the backend are writable; a backend without it is left to a real session.
+   */
+  commandSandbox?: string[];
+  /**
    * How the plan's usage limits of the logged-in account can be read (agents/quota.ts):
    * `codex-app-server` asks `codex app-server` (account/rateLimits/read), `claude-usage` runs the
    * local `/usage` command in an ACP session; `antigravity-usage` reads the CLI's structured /usage.
@@ -111,12 +117,12 @@ const DEVICE_CODE = "\\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\\b";
 
 export const acpCatalog: CatalogEntry[] = [
   {
-    id: "codex", launchConfig: { env: "CODEX_CONFIG", model: "model", effort: "model_reasoning_effort" }, egressHosts: ["api.openai.com","chatgpt.com","auth.openai.com"], name: "Codex", command: "codex-acp", npm: "@agentclientprotocol/codex-acp", model: "gpt-6.1-sol", effort: "low", sessionHistory: { format: "codex-rollout", root: "~/.codex", env: "CODEX_HOME" }, quota: "codex-app-server", skills: { read: ["${CODEX_HOME:-~/.codex}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
+    id: "codex", commandSandbox: ["sandbox"], launchConfig: { env: "CODEX_CONFIG", model: "model", effort: "model_reasoning_effort" }, egressHosts: ["api.openai.com","chatgpt.com","auth.openai.com"], name: "Codex", command: "codex-acp", npm: "@agentclientprotocol/codex-acp", model: "gpt-6.1-sol", effort: "low", sessionHistory: { format: "codex-rollout", root: "~/.codex", env: "CODEX_HOME" }, quota: "codex-app-server", skills: { read: ["${CODEX_HOME:-~/.codex}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
     account: { cli: "codex", env: { CODEX_HOME: "{home}/.codex" }, dirs: [".codex"], owns: [".codex"], login: { args: ["login", "--device-auth"], url: LOGIN_URL, code: DEVICE_CODE, timeoutMs: 900_000 }, status: { args: ["login", "status"], user: "(?:as|account:?)\\s+([^\\s()]+@[^\\s()]+|[^\\s()]+)" }, logout: { args: ["logout"] } },
   },
   // headless_queue_status: traex reports the provider queue as session_info_update._meta.trae.queueStatus.
   {
-    id: "traex", statePaths: ["${TRAE_HOME:-~/.trae}"], name: "TraeX", command: "traex", args: ["acp", "serve", "-c", "features.headless_queue_status=true"], ownMemoryOff: { args: ["-c", "features.memories=false"] }, extraWritable: "codex-permissions", archiveArgs: ["archive"], previousArgs: [["acp", "serve"]], model: "gpt-6.1-sol", effort: "low", install: "安装 TraeX CLI", skills: { read: ["${TRAE_HOME:-~/.trae}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
+    id: "traex", statePaths: ["${TRAE_HOME:-~/.trae}"], name: "TraeX", command: "traex", args: ["acp", "serve", "-c", "features.headless_queue_status=true"], ownMemoryOff: { args: ["-c", "features.memories=false"] }, extraWritable: "codex-permissions", commandSandbox: ["sandbox", "linux"], archiveArgs: ["archive"], previousArgs: [["acp", "serve"]], model: "gpt-6.1-sol", effort: "low", install: "安装 TraeX CLI", skills: { read: ["${TRAE_HOME:-~/.trae}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
     quota: { command: "traex", args: ["debug", "models", "--remote"], soft: true, mapping: {
       items: ["models"], model: ["slug"], usedPercent: ["business_metadata", "internal_daily_usage", "usagePercent"],
       resetsAt: ["business_metadata", "internal_daily_usage", "resetTime"], windowMinutes: 1440, resetUnit: "seconds",

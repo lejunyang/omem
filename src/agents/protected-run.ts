@@ -4,8 +4,8 @@ import { isAbsolute, join, posix } from "node:path";
 import { getSpace, spaceDir } from "../core/spaces.ts";
 import { truncate } from "../core/util.ts";
 import { commandGateDir, gatePaths, withGatePath } from "./command-gate.ts";
-import { credentialArgs, credentialCommand } from "./credential-outcome.ts";
-import { readOnlyCredentialCall } from "./credentials.ts";
+import { credentialCommand } from "./credential-outcome.ts";
+import { credentialReadOnly, describeCall, noteOperationFactHit } from "./operation-facts.ts";
 import { OWNER } from "../core/users.ts";
 import { commandDeclarations, protectedCommandLabels } from "./credential-registry.ts";
 import { executableName } from "./operation-policy.ts";
@@ -43,10 +43,6 @@ export async function runProtectedCommand(ctx: ToolContext, a: Args) {
     const known = protectedCommandLabels(app.config.security.protectedCommands);
     return `${[command, ...a.args.slice(0, 2)].join(" ")} 不是 omem 登记的受保护命令，用你自己的终端运行。${known.length ? `经这个工具运行的是：${known.join("、")}。` : ""}`;
   }
-  // A cloud run calls back from outside this machine: only calls the plugin says only read (its readOnly
-  // declaration or readOnlyCall), never the owner's declarations, which say nothing about reads.
-  if (ctx.via === "cloud-http" && !await readOnly(ctx, command, a.args))
-    return `${[command, ...a.args.slice(0, 3)].join(" ")} 不是登记为只读的调用：云端运行经这个工具只能跑只读命令，没有执行。要写的操作交给本机的后端（run_agent），或在结果里写明该用哪条命令。`;
   const sandboxed = !!ctx.commandSandbox;
   const gateDir = commandGateDir(app, sandboxed);
   if (!gateDir) return "这台机器上没有准备好命令入口，执行不了。";
@@ -60,6 +56,11 @@ export async function runProtectedCommand(ctx: ToolContext, a: Args) {
   const cwd = asked ?? privateTmp ?? space.rootPath ?? spaceDir(app, space.id);
   if (!isAbsolute(cwd)) return "cwd 要写绝对路径。";
   try { if (!statSync(cwd).isDirectory()) return `cwd 不是目录：${cwd}`; } catch { return `cwd 不存在：${cwd}`; }
+  const entry = ctx.via === "cloud-http" ? credentialCommand(command, a.args) : null;
+  const call = { command, argv: a.args, cwd, member: ctx.userId ?? OWNER, runId: ctx.runId };
+  const operation = entry ? await describeCall(app, entry, call) : null;
+  if (ctx.via === "cloud-http" && (!entry || !(await credentialReadOnly(app, entry, { ...call, member: OWNER }, operation)).read))
+    return `${[command, ...a.args.slice(0, 3)].join(" ")} 不是登记为只读的调用：云端运行经这个工具只能跑只读命令，没有执行。要写的操作交给本机的后端（run_agent），或在结果里写明该用哪条命令。`;
   // A sandboxed run's wrapper is the one inside its sandbox (`isolated`): every allowed call runs in the
   // run's executor and streams back, nothing on this host directly.
   const script = sandboxed ? gatePaths(join(app.home, "bin", "sandbox")).script : gatePaths(app.home).script;
@@ -95,6 +96,7 @@ export async function runProtectedCommand(ctx: ToolContext, a: Args) {
       off();
       resolve({ code, signal, stdout, stderr, cutOut, cutErr, timedOut, ended, error });
     });
+    child.once("spawn", () => noteOperationFactHit(app, ctx.runId, operation));
     child.stdin.on("error", () => {});
     child.stdin.end(a.stdin ?? "");
   });
@@ -109,14 +111,6 @@ export async function runProtectedCommand(ctx: ToolContext, a: Args) {
   if (result.stderr) parts.push(`stderr${result.cutErr ? `（只保留最后 ${STDERR_LIMIT} 字）` : ""}：\n${result.stderr}`);
   if (!result.stdout && !result.stderr) parts.push("（没有输出）");
   return parts.join("\n\n");
-}
-
-async function readOnly(ctx: ToolContext, command: string, args: string[]) {
-  const entry = credentialCommand(command, args);
-  if (!entry) return false;
-  if (entry.command.readOnly?.some(credentialArgs(args).matches)) return true;
-  return !!entry.command.readOnlyCall && readOnlyCredentialCall(ctx.app, entry.method, entry.command.readOnlyCall,
-    { command: entry.command.name, argv: [...args], cwd: "", member: OWNER, runId: ctx.runId ?? null });
 }
 
 /** For a report about a protected command run in a terminal that cannot run them (command-trouble.ts). */

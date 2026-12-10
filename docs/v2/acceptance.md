@@ -5832,3 +5832,34 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 检查详情的只读字段 | `GET /api/uidesign/checks/:id` 带 `fix`（可读的仓库空间、能不能交和原因、分支），对照检查带 `compare`（基准、对应关系存在哪）；`?pairs=1` 再带人给的配对、用上的配对和“没找到”的基准节点 | `test/uidesign-stats.test.ts` |
 | 纯逻辑 | 对照问题分组、基准的说法和链接、配对的增删、“指给它”填什么、交给修复的可用判断、补丁的行和状态、统计的数和“还没有数据” | `test/web-uidesign.test.ts` |
 | 截图检查 | 对照检查（收起、展开对应关系、交给修复面板）、原型的两种补丁、转正后的原型、数据页的一块，1440 和 390 溢出检查没有问题 | 手动 |
+
+## 操作认定、认不出的失败用本人登录重跑、沙箱兼容矩阵（2026-12-11，docs/v2/credentials.md、command-gate.md、sandbox-everyday.md）
+
+| 场景 | 预期 | 怎么验 |
+| --- | --- | --- |
+| 替同事运行，插件说不知道读写 | 假插件对 `acme project inspect A` 和 `inspect B` 返回同一个操作键和 `unknown`：本人的卡上是“只读，以后这类直接跑”“会改东西，这次可以”“这次运行里都可以”“不行”。选只读后 A 放行，B 不再发卡，运行记录写“按本人的认定：只读”并累加命中次数 | `test/operation-facts.test.ts` |
+| 卡上其余三个选项 | “会改东西”只批准当前调用并记成写；“这次运行里都可以”只在本轮生效、不记认定；“不行”不执行 | 同上 |
+| 插件标了这次不能借登录 | 替同事运行时照旧发卡给本人，卡上没有“只读”选项，批准也不记认定；成员失败后的借用和本人兜底都不走 | 同上 |
+| 成员自己的登录没权限后重跑 | 本人的卡上选只读或写操作都用本人的登录执行这一次并记对应认定；选只读后同一操作键按普通只读出借处理，资源预检继续生效 | `test/credential-execution.test.ts` |
+| 插件的 `judge` 返回 `askEffect` | 审批人是本人时卡上多“只读，以后这类不用问”“是写操作”；成员收到的还是原有选项。本人把带 update 等写动词的键认定为读时，回执和运行事件都提醒核对 | `test/operation-facts.test.ts` |
+| 认定的接口 | 本人可查询、按插件和状态筛选、改、撤销，每次写 `operation.fact` 审计；成员会话和运行令牌读写都 403 | 同上 |
+| 只读命令失败原因认不出 | 成员的只读命令非零退出，插件 `outcome`、声明的 `outcomes`、学到的例子都没认出：用本人的登录原样重跑。成功就交回本人这次的输出并写明用了谁的登录，记运行事件和 `credentials.command` 审计 | `test/credential-execution.test.ts` |
+| 本人也失败 | 交回成员原来的输出和退出码；两边输出不同时只补一行“本人的登录也没查到”。不学习，不把成员登录标成过期 | 同上 |
+| 不重跑的情况 | 输出像用法错误（unknown option、usage:、缺少参数等）、退出码零、写操作、换了身份的规则运行、访客轮次、插件明确说 failed 或 ok；同一次运行同一组参数试过一次、已试满五条 | 同上 |
+| 重跑成功后学习 | 插件有 `check` 时核查成员登录：有效记 denied，过期记 expired，缺失记 unauthenticated，之后同形状的输出直接认出；本人删掉的例子不恢复 | `test/command-learning.test.ts` |
+| 执行器里的命令垫片 | 上报结果后收到 `retryUnknown`，回闸门重查；成功替换成本人的结果，失败保留成员原结果 | `test/credential-execution.test.ts` |
+| 不再提议改插件 | 一个插件攒够例子也不发提议、不发起编码交办；启动时取消还挂着的旧提议，例子的查看和删除接口保留 | `test/command-learning.test.ts` |
+| 兼容矩阵跑一遍 | 支持 bubblewrap、本人沙箱打开的机器上，服务启动 3 分钟后且没有运行在跑：`GET /api/security/sandbox` 的 `conformance` 里有 `own-rw`、`own-ro`、`account`、`executor` 和每个已装后端的计划，每项是 `ok`、`fail` 或带原因的 `skipped` | `test/sandbox-conformance.test.ts`；常驻服务器手动 |
+| 重跑的时机 | 改一项沙箱设置并保存，`conformance.stale` 先变 `true`，后台重跑后变回 `false`；升级后端或 bubblewrap 后下一次定时检查重跑；`POST /api/security/sandbox/conformance` 本人可手动重跑并写审计，成员 403 | 同上 |
+| 有一项失败 | 本人收到一条通知和问题记录，写明计划、检查项和原因；同一份指纹重跑不再通知 | `test/sandbox-conformance.test.ts` |
+| 不留痕迹 | 跑完后数据目录的 `sandbox/conformance/` 是空的，HOME 下没有 `.omem-conformance-*`，临时的产物目录和运行目录已删 | 同上 |
+| 机器不支持沙箱 | `conformance.available` 是 `false` 并带原因，`omem diag` 写“这台机器不能用” | 同上 |
+| 被挡的路径发授权卡 | 成员账号沙箱里的命令读工作区外的一个普通目录，报告 `report_command_trouble(kind=sandbox)`：本人收到卡，写明谁的运行、哪个程序、读还是写、路径。读的报告有“让他的运行可以读”“这个空间的运行都可以读”“不行”，写的报告多一项读写；本人自己的运行主语是“我” | `test/command-trouble.test.ts`、`test/sandbox-grants.test.ts` |
+| 同意之后 | `sandbox_grants` 多一条对应范围和权限的记录，审计有 `sandbox.grant`，原运行多一条事件。下一轮这个成员的运行挂上这个目录，再问同一路径时回答带“这是本人授权的目录”，命中次数每轮只加一次 | `test/sandbox-grants.test.ts` |
+| 不重复打扰 | 同一路径还在等回答时不再发卡；选“不行”后七天内不再发，过了七天再报告会重新问 | 同上 |
+| 不能授权的位置 | `~/.ssh` 这类登录位置和它的上级（`~/.config`）、下级，指向登录目录的符号链接，凭据插件的状态目录，隐藏目录，omem 数据目录和成员账号目录，HOME 根，`/`，`/proc`，主机 `/tmp`：不发卡，只说明原因。读写授权对 `/etc` 这类系统目录拒绝 | 同上 |
+| 授权后改了登录声明 | 把已授权的目录声明成登录路径，下一轮这条授权被跳过，记录还在、可以撤销 | 同上 |
+| 目录不存在 | 本轮不绑定也不报错，本人沙箱在运行开头说明、成员沙箱记一条运行事件；目录补建后下一轮挂上 | 同上 |
+| 撤销 | `DELETE /api/security/sandbox/grants/:id` 后下一轮不再挂载，审计有 `sandbox.grant.revoke`；成员会话调这两个接口 403 | 同上 |
+| 受限的运行 | 访客轮次报告沙箱挡路径直接被拒、不发卡；访客轮次和影子运行不带本人的授权挂载 | `test/command-trouble.test.ts` |
+| 设备间同步 | 全量快照和增量拉取都不带 `sandbox_grants`，覆盖本机数据后这张表保留本机的 | `test/pull-complete.test.ts` |

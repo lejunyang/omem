@@ -23,7 +23,7 @@ export type * from "./server";
 export type { PluginObject, PluginObjectAction, PluginObjectState, PluginObjectContext, PluginObjectApi, PluginConnection, PluginSignal, PluginHook, PluginHookRequest, PluginHookResult, PluginArtifact, PluginArtifactInput } from "./objects";
 export type * from "./hook.ts";
 export type { AgentLoginApi, AgentLoginContext, AgentLoginDef, AgentLoginResult } from "./agent-login";
-export type { CommandJudgeCall, CommandVerdict, CredentialApi, CredentialCommand, CredentialContext, CredentialDef, CredentialOutcome, CredentialPrompt, CredentialShow, CredentialStep } from "./credential";
+export type { CommandDescription, CommandJudgeCall, CommandVerdict, CredentialApi, CredentialCommand, CredentialContext, CredentialDef, CredentialOutcome, CredentialPrompt, CredentialShow, CredentialStep } from "./credential";
 
 export type Omem = {
   plugin: string;

@@ -327,6 +327,7 @@ export type PluginApi = import("../../packages/plugin-sdk/server.ts").ProcessApi
    * the data directory declares `permissions.credential: true`; only code trusted to run inside omem.
    */
   supportsMemberCommandEnv?: true;
+  supportsCommandDescribe?: true;
   acceptsCommandLoginEnv?(key: string): boolean;
   credential(def: import("../agents/credential-registry.ts").CredentialDef): void;
   /**
