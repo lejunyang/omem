@@ -12,6 +12,7 @@ import { withAgentPath } from "../core/tools.ts";
 import { canonical, ownSandboxEnv, under, type OwnSandbox } from "./own-sandbox.ts";
 import { bwrapArgs, privateTmpAlias, sandboxSupport, sandboxCommand, type SandboxAccount, type WorkspaceMounts } from "./sandbox.ts";
 import { HostedChild, prepareHostedSandbox, startHosted, type HostLaunch } from "./hosted.ts";
+import { commandPath } from "./mount-plan.ts";
 
 /**
  * Find an executable on PATH. On Windows npm installs `.cmd` shims, which
@@ -69,7 +70,7 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
   const guarded = opts.ownSandbox?.guarded ?? opts.sandbox?.guarded;
   const runEnv = guarded ? { ...opts.env, OMEM_COMMAND_GATE: guarded } : opts.env;
   const env = withAgentPath({ ...base, ...runEnv });
-  if (guarded) env.PATH = guarded + delimiter + (env.PATH ?? "");
+  if (guarded) env.PATH = commandPath(env.PATH, { gate: guarded });
   const resolved = resolveCommand(command, env);
   if (!resolved) throw new Error(`找不到命令 ${command}。请安装对应 Agent CLI 或在设置中修改命令。`);
   if (opts.directOnly && resolved.prefix.includes("/c")) throw new Error("命令需要经过 shell 才能启动");
