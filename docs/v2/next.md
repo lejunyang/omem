@@ -200,6 +200,7 @@ Chrome 扩展从“往 omem 送材料”变成助手在本人浏览器里的眼�
 | Pair：一轮对话里两个 Agent 一起跑（帮查、交卷检查、盯着、双答） | [pairing.md](pairing.md) | 方案，等本人定先做哪种 |
 | 外部服务：备份到对象存储、文件 / 向量 / 运行事件拆到可换的接口、数据库的几条路线 | [external-services.md](external-services.md) | 方案，等本人定目标 |
 | 界面设计协作：设计助理（群里先问清、告诉设计同学要定什么）、在业务仓库里直接改出带 Mock 场景的原型（也可独立页面或在 Figma 里画）、写代码时和走查时按规范检查、Figma 读写和插件 | [ui-design.md](ui-design.md) | 方案（2026-12-10 定稿），按第 12 节分包，第一批 A1–A5 在做；本人定的和还要核实的在第 13 节 |
+| 个人技能与晋升：成员和本人各有一层只进自己运行的技能，经提议晋升到某个空间或全库；Agent 档案不做个人版 | [personal-skills.md](personal-skills.md) | 方案（2026-12-11），第 9 节六项已定，三期在做 |
 | 外部搜索与调研 Agent：搜索提供方、`web_search` / `web_read` / `web_research`、`researcher` 角色、插件提供方 | [web-research.md](web-research.md) | 第 1、2 期已实现（2026-12-05），插件和网页入口未接；接口与字段见方案的网页接入清单 |
 
 ## 先后和依赖
