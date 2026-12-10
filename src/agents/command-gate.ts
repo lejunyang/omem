@@ -63,8 +63,11 @@ export function gatePaths(home: string) {
 /** A command name as rules and wrappers compare it (Windows does not tell case apart). */
 const norm = (name: string) => (win ? name.toLowerCase() : name);
 
-/** Git subcommands that only ever talk to a remote: what `remoteGit` counts, less the ones it decides by their options. */
-const REMOTE_GIT = new Set(["push", "fetch", "pull", "clone", "ls-remote"]);
+/**
+ * Git subcommands a remote-only declaration may name: those that only ever talk to a remote, and `archive`, which
+ * `remoteGit` counts only with `--remote` (a local archive stays local). Not `remote update` or `submodule update`.
+ */
+const REMOTE_GIT = new Set(["push", "fetch", "pull", "clone", "ls-remote", "archive"]);
 /**
  * A declaration of `git` that covers only calls to a remote (a credential that logs git in to some host): local
  * git (status, commit, diff) never needs a login, so the wrapper keeps running it on the spot without asking omem,

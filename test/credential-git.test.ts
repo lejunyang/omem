@@ -39,6 +39,7 @@ it("只登记 git 的远端子命令：远端调用归这份凭据，本地的�
   // The account page lists each one with its subcommand, not five times “git”.
   expect(myCredentials(app, "owner").credentials.find(c => c.kind === "fixture:git")?.commands).toEqual(REMOTE.map(w => `git ${w}`));
   expect(remoteOnlyGit({ subcommand: ["push"] })).toBe(true);
+  expect(remoteOnlyGit({ subcommand: ["archive"] })).toBe(true);
   expect(remoteOnlyGit({})).toBe(false);
   expect(remoteOnlyGit({ subcommand: ["commit"] })).toBe(false);
   expect(remoteOnlyGit({ subcommand: ["push"], judge: () => null })).toBe(false);
