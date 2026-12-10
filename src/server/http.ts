@@ -63,6 +63,7 @@ import { registerMockAssistRoute } from "../mocks/assist.ts";
 import { registerBrowserWatchRoutes } from "../browser/http.ts";
 import { registerMockRoutes } from "../mocks/http.ts";
 import { registerUiDesignSpecRoutes } from "../uidesign/http.ts";
+import { isFigmaPluginChannel, registerFigmaPluginRoutes } from "../uidesign/figma-plugin/http.ts";
 import { MockConflict } from "../mocks/store.ts";
 import { registerDesignRoutes } from "./design-http.ts";
 import { registerAgentAccountRoutes } from "./agent-accounts-http.ts";
@@ -245,6 +246,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     mark(`${req.method} ${route ?? req.url.split("?")[0]}`);
     if (route === RUN_GIT_ROUTE) return; // Run credentials only, including Basic; never a login session.
     if (route?.startsWith("/api/hooks/")) return;
+    // omem's Figma plugin: its own token only, never a login session (uidesign/figma-plugin/http.ts).
+    if (isFigmaPluginChannel(route)) return;
     const token = bearer(req);
     if (typeof token === "string" && token.startsWith("oct_") && !(req.headers.authorization?.startsWith("Bearer oct_") &&
       ((req.method === "GET" && route === "/api/tools") || (req.method === "POST" && route === "/api/tools/:name"))))
@@ -2550,6 +2553,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   (await import("../uidesign/walk-http.ts")).registerUiDesignWalkRoutes(server, app, who);
   // The data page's numbers of the design work (uidesign/stats.ts, §15).
   (await import("../uidesign/stats-http.ts")).registerUiDesignStatsRoutes(server, app, who);
+  // omem's Figma plugin: pairing on the account page, and the plugin's own task channel (§9.3).
+  registerFigmaPluginRoutes(server, app, who);
   registerLongTaskRoutes(server, app, who);
   registerStudyRoutes(server, app, who);
   attachPluginStreams(app, server.server);
