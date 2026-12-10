@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -183,8 +183,10 @@ it.skipIf(process.platform !== "linux")("假账号目录和执行器的登录夹
   } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); }
 });
 
-it.skipIf(!support.ok)("在真实的挂载计划里跑一遍 " + (support.reason ?? ""), async () => {
-  const home = mkdtempSync(join(tmpdir(), "conformance-home-"));
+it.skipIf(!support.ok).each([["HOME 是真实目录", false], ["HOME 是符号链接", true]] as const)("在真实的挂载计划里跑一遍：%s " + (support.reason ?? ""), async (_name, linked) => {
+  const real = mkdtempSync(join(tmpdir(), "conformance-home-"));
+  const home = linked ? real + "-link" : real;
+  if (linked) symlinkSync(real, home);
   vi.stubEnv("HOME", home);
   const app = testApp();
   try {
@@ -193,6 +195,8 @@ it.skipIf(!support.ok)("在真实的挂载计划里跑一遍 " + (support.reason
     expect(report.available).toBe(true);
     expect(report.plans.map(p => p.id).slice(0, 4)).toEqual(["own-rw", "own-ro", "account", "executor"]);
     for (const plan of report.plans) {
+      // The four plans omem builds itself must run here; a backend's plan may be unavailable on this machine.
+      if (["own-rw", "own-ro", "account", "executor"].includes(plan.id)) expect(plan.status, `${plan.id}：${plan.reason ?? ""}`).toBe("done");
       expect(["done", "unavailable", "error"], plan.id).toContain(plan.status);
       if (plan.status !== "done") continue;
       expect(plan.checks.map(c => c.id)).toEqual(conformancePlans(app).find(p => p.id === plan.id)!.checks);
@@ -205,5 +209,5 @@ it.skipIf(!support.ok)("在真实的挂载计划里跑一遍 " + (support.reason
     console.log(conformanceSummary(app).line);
     for (const plan of report.plans) for (const check of plan.checks ?? []) if (check.status !== "ok") console.log(`${plan.id} · ${check.id} · ${check.status}：${check.reason ?? ""}`);
     for (const plan of report.plans) if (plan.status !== "done") console.log(`${plan.id} · ${plan.status}：${plan.reason ?? ""}`);
-  } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); }
+  } finally { app.db.close(); if (linked) rmSync(home, { force: true }); rmSync(real, { recursive: true, force: true }); }
 }, 180_000);
