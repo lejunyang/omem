@@ -6,7 +6,7 @@
 // (GET /api/security/sandbox), failures are told once per fingerprint and set of failures, and
 // `conformanceFailures` answers for one plan. Nothing here changes a mount plan: a failing check is the
 // finding. The script itself is sandbox-conformance-probe.ts.
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -25,14 +25,16 @@ import { accountEntries, expandPath, localAccount } from "./accounts.ts";
 import { backendCapabilities } from "./capabilities.ts";
 import { baseSource, entryForProfile, extraWritableArgs } from "./catalog.ts";
 import { commandGateDir } from "./command-gate.ts";
-import { EXECUTOR_SCRATCH, executorMounts, type CommandSandbox } from "./command-executor.ts";
+import { agentToolEnv } from "./tool-cli.ts";
+import { launchRun } from "./egress-run.ts";
+import type { ToolContext } from "./tools.ts";
+import { executorMounts, launchExecutor, type CommandSandbox } from "./command-executor.ts";
 import type { CredentialCommand } from "./credential-registry.ts";
 import { credentialStateRels } from "./credentials.ts";
-import { withPinnedBinds } from "./bwrap-spawn.ts";
-import { ownRun } from "./own-run.ts";
+import { ownCommandWorkspace, ownRun } from "./own-run.ts";
 import type { OwnSandbox } from "./own-sandbox.ts";
 import { canonical } from "./own-sandbox.ts";
-import { bwrapArgs, commandCredentialVariable, omemInstallDir, sandboxSupport, type SandboxAccount } from "./sandbox.ts";
+import { commandCredentialVariable, omemInstallDir, sandboxSupport, type SandboxAccount } from "./sandbox.ts";
 import { launch, resolveCommand, stop } from "./spawn.ts";
 
 export type ConformanceStatus = "ok" | "fail" | "skipped";
@@ -261,11 +263,12 @@ function tellOwner(app: App, failures: ConformanceFailure[], key: string) {
   for (const failure of failures)
     recordIncident(app, { area: "sandbox", code: "conformance", severity: "error", fingerprint: `conformance:${key}:${failure.plan}:${failure.id}`,
       message: `${failure.plan} · ${failure.name}：${failure.reason}`.slice(0, 600), detail: { plan: failure.plan, check: failure.id } });
+  const errors = failures.filter(f => f.id === "plan"), checks = failures.filter(f => f.id !== "plan");
   notifyRecurring(app, "sandbox-conformance:" + key, {
-    title: `沙箱兼容矩阵：${failures.length} 项没有通过`,
+    title: "沙箱兼容矩阵：" + (errors.length ? `${errors.length} 个计划没能跑起来` + (checks.length ? `，${checks.length} 项检查没有通过` : "") : `${checks.length} 项没有通过`),
     body: [
-      "omem 在真实的挂载计划里把固定的一组检查各跑了一遍（升级、换后端版本、改沙箱设置之后都会重跑）。下面这些没有通过，成员的运行会先撞上它们：",
-      ...failures.map(f => `· ${f.plan} · ${f.name}：${f.reason}`),
+      ...(errors.length ? [`矩阵有 ${errors.length} 个计划没能跑起来，尚未得到这些计划的检查结果：`, ...errors.map(f => `· ${f.plan}：${f.reason}`)] : []),
+      ...(checks.length ? ["已跑完的计划中，下面这些检查没有通过：", ...checks.map(f => `· ${f.plan} · ${f.name}：${f.reason}`)] : []),
       "每一项的结果在 设置 → 安全 → 沙箱 里。",
     ].join("\n"),
     link: "#/settings?tab=security", urgency: "later", tone: "warning",
@@ -322,13 +325,21 @@ export function runConformance(app: App, opts: { force?: boolean; deps?: Conform
   return task;
 }
 
-/** The stored result and whether the fingerprint has moved on since (null: not known yet). */
-export function conformanceStatus(app: App): (ConformanceReport & { stale: boolean | null }) | null {
+/** A check as the settings page shows it: with its name and whether passing means "can" or "cannot" (CONFORMANCE_CHECKS). */
+export type NamedVerdict = Verdict & Pick<ConformanceCheck, "name" | "kind">;
+export type NamedReport = Omit<ConformanceReport, "plans"> & { plans: (Omit<ConformancePlanResult, "checks"> & { checks: NamedVerdict[] })[] };
+export function namedReport(report: ConformanceReport): NamedReport {
+  return { ...report, plans: report.plans.map(plan => ({ ...plan, checks: plan.checks.map(c => ({
+    ...c, name: checkName(c.id), kind: CONFORMANCE_CHECKS.find(k => k.id === c.id)?.kind ?? "function" })) })) };
+}
+
+/** The stored result and whether the fingerprint has moved on since (null: not known yet). Each check carries its name. */
+export function conformanceStatus(app: App): (NamedReport & { stale: boolean | null }) | null {
   const report = readReport(app);
   if (!report) return null;
   const cached = fingerprints.get(app);
   if (!cached) void conformanceFingerprint(app).catch(() => {});
-  return { ...report, stale: cached ? cached.value !== report.fingerprint : null };
+  return { ...namedReport(report), stale: cached ? cached.value !== report.fingerprint : null };
 }
 
 /** One line for `omem diag`. */
@@ -393,9 +404,9 @@ export async function conformanceFingerprint(app: App): Promise<string> {
 
 // ---------------------------------------------------------------- the real plans
 
-const logins = (home: string) => [".ssh", ".netrc", ".config/gh"].map(rel => join(home, rel)).filter(path => existsSync(path));
-const caches = (home: string) => [".npm", ".cache"].map(rel => join(home, rel)).filter(path => existsSync(path));
-const dataFiles = (app: App) => ["config.json", "secrets", "omem.db"].map(rel => join(app.home, rel)).filter(path => existsSync(path));
+const logins = (home: string) => [".ssh", ".netrc", ".config/gh"].map(rel => canonical(join(home, rel))).filter(path => existsSync(path));
+const caches = (home: string) => [".npm", ".cache"].map(rel => canonical(join(home, rel))).filter(path => existsSync(path));
+const dataFiles = (app: App) => ["config.json", "secrets", "omem.db"].map(rel => canonical(join(app.home, rel))).filter(path => existsSync(path));
 const tmpContext = (scratch: ConformanceScratch, phase: 1 | 2) => ({ file: "/tmp/omem-conformance", content: scratch.tag, phase: phase === 1 ? "write" : "read" });
 
 /** State folders the launch creates (a backend's, when it was never run): removed again while they are still empty. */
@@ -413,10 +424,27 @@ function createdDirs(dirs: string[]) {
   };
 }
 
-function launchOwn(scratch: ConformanceScratch, box: OwnSandbox, inbox: string, ids: string[], view: ConformanceView): Promise<Verdict[]> {
+/** Register fixtures before building a plan: exceptions and unavailable plans need the same cleanup. */
+function planResources<T extends object>(build: (defer: (cleanup: () => void) => void) => T): T & { cleanup: () => void } {
+  const cleanups: (() => void)[] = [];
+  const cleanup = () => { for (let close; (close = cleanups.pop());) { try { close(); } catch { /* continue cleaning the other fixtures */ } } };
+  try {
+    const result = build(close => { cleanups.push(close); });
+    if ("skipped" in result) cleanup();
+    return { ...result, cleanup };
+  } catch (error) { cleanup(); throw error; }
+}
+
+// Like a tool-equipped run from runner.ts: its command gate is in the launch environment, and
+// launchRun receives its context (so it does not add the tool-less launch's `box.guarded`).
+const probeContext = (app: App, userId = OWNER): ToolContext => ({ app, userId, actor: "agent", spaceId: "", spaces: [], tools: new Set(), runId: null });
+
+async function launchOwn(app: App, profile: AgentProfile, scratch: ConformanceScratch, box: OwnSandbox, inbox: string, ids: string[], view: ConformanceView): Promise<Verdict[]> {
   // The canary is in the service's environment before the sandbox starts: the sandbox's own environment must not carry it.
-  const child = launch(process.execPath, [conformanceProbePath, "all", JSON.stringify(ids), JSON.stringify(view)], {
-    cwd: scratch.cwd, baseEnv: { ...process.env, OMEM_CONFORMANCE_CANARY_TOKEN: scratch.tag }, env: { OMEM_ARTIFACTS: inbox }, ownSandbox: box });
+  const child = await launchRun(profile, { app, ownSandbox: box, context: probeContext(app) }, (sandbox, ownSandbox) =>
+    launch(process.execPath, [conformanceProbePath, "all", JSON.stringify(ids), JSON.stringify(view)], {
+      cwd: scratch.cwd, baseEnv: { ...process.env, OMEM_CONFORMANCE_CANARY_TOKEN: scratch.tag },
+      env: { ...profile.env, ...agentToolEnv(app.home, "", "", commandGateDir(app, true)), OMEM_ARTIFACTS: inbox }, sandbox, ownSandbox }));
   return collect(child);
 }
 
@@ -425,133 +453,166 @@ function ownBox(app: App, profile: AgentProfile | undefined, scratch: Conformanc
   { skipped: string } | { box: OwnSandbox; inbox: string; cleanup: () => void } {
   if (app.config.agents.ownSandbox.mode === "off") return { skipped: "本人沙箱关着（agents.ownSandbox.mode = off）" };
   if (!profile) return { skipped: "这台机器上没有在本机运行的后端档案" };
-  const inbox = join(app.home, "artifacts", "inbox", scratch.runId);
-  // A run's artifact folder exists before its sandbox starts (agents/artifacts.ts).
-  mkdirSync(inbox, { recursive: true, mode: 0o700 });
-  const got = ownRun(app, profile, scratch.cwd, readOnly, scratch.runId, { userId: "owner", kind: null, inbox });
-  if (!got.box) return { skipped: got.note ?? "这台机器上没有本人沙箱的计划" };
-  const box = got.box;
-  // What the checks write in HOME stays in a layer of their own: nothing of it joins the owner's.
-  if (box.homeStore) box.homeStore = { ...box.homeStore, root: join(box.homeStore.root, "conformance") };
-  box.onSandboxStatus = text => { notes.push(text); };
-  const gate = commandGateDir(app, true);
-  if (!gate) return { skipped: "omem 的沙箱命令垫片没有准备好" };
-  box.guarded = gate;
-  box.plan.privateTmp = scratch.tmp;
-  const forget = createdDirs(box.state);
-  return { box, inbox, cleanup() {
-    forget();
-    rmSync(join(app.runsDir, scratch.runId), { recursive: true, force: true });
-    rmSync(inbox, { recursive: true, force: true });
-    if (box.homeStore) rmSync(box.homeStore.root, { recursive: true, force: true });
-  } };
+  return planResources(defer => {
+    const inbox = canonical(join(app.home, "artifacts", "inbox", scratch.runId));
+    const runRoot = canonical(join(app.runsDir, scratch.runId));
+    const parents = createdDirs([inbox, runRoot]);
+    defer(parents);
+    defer(() => { rmSync(runRoot, { recursive: true, force: true }); rmSync(inbox, { recursive: true, force: true }); });
+    // A run's artifact folder exists before its sandbox starts (agents/artifacts.ts).
+    mkdirSync(inbox, { recursive: true, mode: 0o700 });
+    const got = ownRun(app, profile, scratch.cwd, readOnly, scratch.runId, { userId: "owner", kind: null, inbox });
+    if (!got.box) return { skipped: got.note ?? "这台机器上没有本人沙箱的计划" };
+    const box = got.box;
+    // What the checks write in HOME stays in a layer of their own: nothing of it joins the owner's.
+    if (box.homeStore) {
+      box.homeStore = { ...box.homeStore, root: canonical(join(box.homeStore.root, "conformance", scratch.runId)) };
+      const root = box.homeStore.root, parents = createdDirs([root]);
+      defer(parents);
+      defer(() => { rmSync(root, { recursive: true, force: true }); });
+      mkdirSync(dirname(root), { recursive: true, mode: 0o700 });
+    }
+    box.onSandboxStatus = text => { notes.push(text); };
+    const gate = commandGateDir(app, true);
+    if (!gate) return { skipped: "omem 的沙箱命令垫片没有准备好" };
+    box.plan.privateTmp = scratch.tmp;
+    defer(createdDirs(box.state));
+    return { box, inbox };
+  });
 }
 
-function openOwn(app: App, readOnly: boolean, scratch: ConformanceScratch, phase: 1 | 2): Promise<ConformanceOpened | { skipped: string }> {
-  const notes: string[] = [];
-  const got = ownBox(app, ownProfile(app), scratch, readOnly, notes);
-  if ("skipped" in got) return Promise.resolve(got);
-  const view: ConformanceView = { cwd: scratch.cwd, layered: !!got.box.workLayer, gate: true, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, phase),
-    homeFile: scratch.homeFile, logins: logins(homedir()), data: dataFiles(app), caches: caches(homedir()) };
-  return Promise.resolve({ view, cleanup: got.cleanup, run: (ids, ctx) => launchOwn(scratch, got.box, got.inbox, ids, ctx) });
+function openOwn(app: App, readOnly: boolean, scratch: ConformanceScratch, phase: 1 | 2): ConformanceOpened | { skipped: string } {
+  return planResources(defer => {
+    const notes: string[] = [];
+    const profile = ownProfile(app);
+    const got = ownBox(app, profile, scratch, readOnly, notes);
+    if ("skipped" in got) return got;
+    defer(got.cleanup);
+    const view: ConformanceView = { cwd: scratch.cwd, layered: !!got.box.workLayer, gate: true, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, phase),
+      homeFile: scratch.homeFile, logins: logins(homedir()), data: dataFiles(app), caches: caches(homedir()) };
+    return { view, run: (ids, ctx) => launchOwn(app, profile!, scratch, got.box, got.inbox, ids, ctx) };
+  });
 }
 
 /** A member's account sandbox (sandbox.ts sandboxCommand) with a made-up account: never a real member's folder. */
 function openAccount(app: App, scratch: ConformanceScratch, phase: 1 | 2): ConformanceOpened | { skipped: string } {
-  const base = join(app.home, "sandbox", "conformance");
-  mkdirSync(base, { recursive: true, mode: 0o700 });
-  const root = mkdtempSync(join(base, "account-"));
-  const a = join(root, "a"), other = join(root, "b");
-  for (const dir of [".ssh", ".npm", ".cache", ".config/gh"]) mkdirSync(join(a, dir), { recursive: true });
-  mkdirSync(other);
-  writeFileSync(join(a, ".ssh", "fixture"), "fixture");
-  writeFileSync(join(a, ".netrc"), "fixture");
-  writeFileSync(join(other, "fixture"), "fixture");
-  // A member who set up Git in the account folder: the commit takes its author from here.
-  writeFileSync(join(a, ".gitconfig"), "[user]\n\tname = Conformance\n\temail = conformance@example.test\n");
-  const entry = accountEntries(app)[0];
-  const user = "conformance-" + scratch.tag;
-  const local = localAccount(app, user, entry?.id ?? "conformance", a);
-  const account: SandboxAccount = entry
-    ? { ...local, backendState: entry.account.owns, env: Object.fromEntries(Object.entries(entry.account.env).map(([k, v]) => [k, v.replaceAll("{home}", a)])),
-      ro: [...local.ro, ...(entry.account.mounts ?? []).map(p => expandPath(p))] }
-    : local;
-  const gate = commandGateDir(app, true);
-  if (!gate) return { skipped: "omem 的沙箱命令垫片没有准备好" };
-  account.guarded = gate;
-  const inbox = join(root, "inbox"), runDir = join(root, "run-dir");
-  mkdirSync(inbox);
-  const view: ConformanceView = { cwd: scratch.cwd, layered: false, gate: true, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, phase), homeFile: scratch.homeFile,
-    logins: [".ssh", ".netrc", ".config/gh"].map(rel => join(a, rel)), data: dataFiles(app), caches: [join(a, ".npm"), join(a, ".cache")], otherHome: other };
-  return { view, cleanup() { rmSync(root, { recursive: true, force: true }); try { rmdirSync(base); } catch { /* another launch still uses it */ } },
-    run(ids, ctx) {
-      const child = launch(process.execPath, [conformanceProbePath, "all", JSON.stringify(ids), JSON.stringify(ctx)], {
-        cwd: scratch.cwd, baseEnv: { ...process.env, OMEM_CONFORMANCE_CANARY_TOKEN: scratch.tag }, env: { OMEM_ARTIFACTS: inbox, OMEM_RUN_DIR: runDir },
-        sandbox: account, workspace: { ro: [], rw: [scratch.cwd], privateTmp: scratch.tmp } });
-      return collect(child);
-    } };
+  return planResources(defer => {
+    const base = canonical(join(app.home, "sandbox", "conformance"));
+    defer(createdDirs([base]));
+    mkdirSync(base, { recursive: true, mode: 0o700 });
+    const root = canonical(mkdtempSync(join(base, "account-")));
+    defer(() => { rmSync(root, { recursive: true, force: true }); });
+    const a = join(root, "a"), other = join(root, "b");
+    for (const dir of [".ssh", ".npm", ".cache", ".config/gh"]) mkdirSync(join(a, dir), { recursive: true });
+    mkdirSync(other);
+    writeFileSync(join(a, ".ssh", "fixture"), "fixture");
+    writeFileSync(join(a, ".netrc"), "fixture");
+    writeFileSync(join(other, "fixture"), "fixture");
+    // A member who set up Git in the account folder: the commit takes its author from here.
+    writeFileSync(join(a, ".gitconfig"), "[user]\n\tname = Conformance\n\temail = conformance@example.test\n");
+    const entry = accountEntries(app)[0];
+    const user = "conformance-" + scratch.tag;
+    const local = localAccount(app, user, entry?.id ?? "conformance", a);
+    const account: SandboxAccount = entry
+      ? { ...local, backendState: entry.account.owns, env: Object.fromEntries(Object.entries(entry.account.env).map(([k, v]) => [k, v.replaceAll("{home}", a)])),
+        ro: [...local.ro, ...(entry.account.mounts ?? []).map(p => expandPath(p))] }
+      : local;
+    const gate = commandGateDir(app, true);
+    if (!gate) return { skipped: "omem 的沙箱命令垫片没有准备好" };
+    const profile = { ...agentProfileSchema.parse({ id: "conformance-account", transport: "acp", command: process.execPath }), ownAccount: account };
+    const inbox = join(root, "inbox"), runDir = join(root, "run-dir");
+    mkdirSync(inbox);
+    const view: ConformanceView = { cwd: scratch.cwd, layered: false, gate: true, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, phase), homeFile: scratch.homeFile,
+      logins: [".ssh", ".netrc", ".config/gh"].map(rel => join(a, rel)), data: dataFiles(app), caches: [join(a, ".npm"), join(a, ".cache")], otherHome: other };
+    return { view,
+      async run(ids, ctx) {
+        const child = await launchRun(profile, { app, context: probeContext(app, user) }, sandbox =>
+          launch(process.execPath, [conformanceProbePath, "all", JSON.stringify(ids), JSON.stringify(ctx)], {
+            cwd: scratch.cwd, baseEnv: { ...process.env, OMEM_CONFORMANCE_CANARY_TOKEN: scratch.tag },
+            env: { ...agentToolEnv(app.home, "", "", gate), OMEM_ARTIFACTS: inbox, OMEM_RUN_DIR: runDir },
+            sandbox, workspace: { ro: [], rw: [scratch.cwd], privateTmp: scratch.tmp } }));
+        return collect(child);
+      } };
+  });
 }
 
 /** The command executor (command-executor.ts) for a made-up declared command: no credential plugin is needed. */
 function openExecutor(app: App, scratch: ConformanceScratch): ConformanceOpened | { skipped: string } {
   const support = sandboxSupport();
   if (!support.ok || !support.bwrap) return { skipped: "这台机器不能启动命令执行器" };
-  const bin = mkdtempSync(join(tmpdir(), "omem-conformance-exec-"));
-  const name = "omem-conformance-sample";
-  const file = join(bin, name);
-  writeFileSync(file, `#!/bin/sh\nexec "${process.execPath}" "${conformanceProbePath}" "$@"\n`);
-  chmodSync(file, 0o755);
-  const home = canonical(homedir());
-  const rel = ".omem-conformance-state-" + scratch.tag, undeclared = ".omem-conformance-other-" + scratch.tag;
-  for (const dir of [rel, undeclared]) { mkdirSync(join(home, dir), { recursive: true }); writeFileSync(join(home, dir, "login"), "fixture"); }
-  const command: CredentialCommand = { name, state: [rel], stateFiles: [], install: [] };
-  const runDir = join(canonical(app.runsDir), scratch.runId, "scratch"), inbox = join(app.home, "artifacts", "inbox", scratch.runId);
-  mkdirSync(inbox, { recursive: true, mode: 0o700 });
-  const scope: CommandSandbox = { profile: agentProfileSchema.parse({ id: "conformance-executor", transport: "acp", command: "/bin/sh" }),
-    workspace: { ro: [], rw: [scratch.cwd], privateTmp: scratch.tmp, runDirs: { runDir, artifactDir: inbox } } };
-  // The executor finds a declared command on the service's PATH.
-  const path = process.env.PATH;
-  process.env.PATH = bin + ":" + (path ?? "");
-  const cleanup = () => { rmSync(bin, { recursive: true, force: true }); rmSync(join(home, rel), { recursive: true, force: true }); rmSync(join(home, undeclared), { recursive: true, force: true });
-    rmSync(join(app.runsDir, scratch.runId), { recursive: true, force: true }); rmSync(inbox, { recursive: true, force: true }); };
-  let mounts: ReturnType<typeof executorMounts>;
-  try { mounts = executorMounts(app, OWNER, scope, { command: name, args: [], cwd: scratch.cwd }, command, false, false); }
-  // A plan that cannot be built must not leave its fixtures in HOME.
-  catch (error) { cleanup(); throw error; }
-  finally { process.env.PATH = path; }
-  const view: ConformanceView = { cwd: scratch.cwd, layered: false, gate: false, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, 1), homeFile: scratch.homeFile,
-    state: { dir: rel, file: "login", content: "fixture", other: undeclared }, logins: logins(home), data: dataFiles(app) };
-  return { view, cleanup,
-    run(ids, ctx) {
-      // The same mounts as launchExecutor (command-executor.ts); the command is the declared one, which starts the probe.
-      const { args } = bwrapArgs({ ...scope.workspace, links: mounts.links, minimalRoot: true, ro: [...mounts.ro, conformanceProbePath], rw: mounts.rw, privateDirs: [mounts.home],
-        hide: [canonical(app.home), EXECUTOR_SCRATCH], masked: mounts.masked, cwd: scratch.cwd, command: mounts.file, args: ["all", JSON.stringify(ids), JSON.stringify(ctx)] });
-      const child = withPinnedBinds(args, undefined, (pinned, fds) => spawn(support.bwrap!, pinned,
-        { env: mounts.env, cwd: "/", stdio: ["ignore", "pipe", "pipe", ...fds], detached: true }) as ChildProcessWithoutNullStreams);
-      return collect(child);
-    } };
+  return planResources(defer => {
+    const bin = canonical(mkdtempSync(join(tmpdir(), "omem-conformance-exec-")));
+    defer(() => { rmSync(bin, { recursive: true, force: true }); });
+    const name = "omem-conformance-sample";
+    const file = join(bin, name);
+    writeFileSync(file, `#!/bin/sh\nexec "${process.execPath}" "${conformanceProbePath}" "$@"\n`);
+    chmodSync(file, 0o755);
+    const home = canonical(homedir());
+    const rel = ".omem-conformance-state-" + scratch.tag, undeclared = ".omem-conformance-other-" + scratch.tag;
+    defer(() => { for (const dir of [rel, undeclared]) rmSync(join(home, dir), { recursive: true, force: true }); });
+    for (const dir of [rel, undeclared]) { mkdirSync(join(home, dir), { recursive: true }); writeFileSync(join(home, dir, "login"), "fixture"); }
+    const command: CredentialCommand = { name, state: [rel], stateFiles: [], install: [] };
+    const runDir = canonical(join(app.runsDir, scratch.runId, "scratch")), inbox = canonical(join(app.home, "artifacts", "inbox", scratch.runId));
+    const runRoot = canonical(join(app.runsDir, scratch.runId));
+    defer(createdDirs([inbox, runRoot]));
+    defer(() => { rmSync(runRoot, { recursive: true, force: true }); rmSync(inbox, { recursive: true, force: true }); });
+    mkdirSync(inbox, { recursive: true, mode: 0o700 });
+    const scope: CommandSandbox = { profile: agentProfileSchema.parse({ id: "conformance-executor", transport: "acp", command: "/bin/sh" }),
+      workspace: { ro: [], rw: [scratch.cwd], privateTmp: scratch.tmp, runDirs: { runDir, artifactDir: inbox } } };
+    const profile = ownProfile(app);
+    if (profile && app.config.agents.ownSandbox.mode !== "off") {
+      const owner = ownBox(app, profile, scratch, false, []);
+      if ("box" in owner) {
+        defer(owner.cleanup);
+        scope.profile = profile;
+        scope.own = owner.box;
+        scope.workspace = { ...ownCommandWorkspace(owner.box), privateTmp: scratch.tmp };
+      }
+    }
+    // The executor finds a declared command on the service's PATH.
+    const path = process.env.PATH;
+    process.env.PATH = bin + ":" + (path ?? "");
+    let mounts: ReturnType<typeof executorMounts>;
+    try { mounts = executorMounts(app, OWNER, scope, { command: name, args: [], cwd: scratch.cwd }, command, false, false); }
+    finally { if (path === undefined) delete process.env.PATH; else process.env.PATH = path; }
+    const view: ConformanceView = { cwd: scratch.cwd, layered: false, gate: false, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, 1), homeFile: scratch.homeFile,
+      state: { dir: rel, file: "login", content: "fixture", other: undeclared }, logins: logins(home), data: dataFiles(app) };
+    return { view,
+      async run(ids, ctx) {
+        // Only the probe is extra; the real executor builds and launches the namespace.
+        mounts.ro.push(conformanceProbePath);
+        const child = await launchExecutor(probeContext(app), scope, mounts,
+          { command: name, cwd: scratch.cwd, args: ["all", JSON.stringify(ids), JSON.stringify(ctx)] }, OWNER, false, new AbortController().signal);
+        return collect(child);
+      } };
+  });
 }
 
 function openBackend(app: App, profile: AgentProfile, scratch: ConformanceScratch, phase: 1 | 2): ConformanceOpened | { skipped: string } {
-  const notes: string[] = [];
-  const rw = ownBox(app, profile, scratch, false, notes), ro = ownBox(app, profile, scratch, true, notes);
-  if ("skipped" in rw) return rw;
-  if ("skipped" in ro) return ro;
-  const entry = entryForProfile(profile);
-  const resolved = resolveCommand(profile.command, withAgentPath({ ...process.env, ...profile.env }));
-  // How a real session tells the backend's own sandbox what it may write (acp.ts), in front of the backend's sandbox subcommand.
-  const backendSandbox = entry?.commandSandbox && resolved
-    ? { command: resolved.file, args: [...resolved.prefix, ...entry.commandSandbox, ...extraWritableArgs(profile, [...rw.box.plan.work.rw, rw.inbox, rw.box.runDir])] }
-    : undefined;
-  const view: ConformanceView = { cwd: scratch.cwd, gate: true, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, phase), homeFile: scratch.homeFile };
-  return { view, cleanup() { rw.cleanup(); ro.cleanup(); },
-    async run(ids, ctx) {
-      const out: Verdict[] = [];
-      const mounted = ids.filter(id => id === "ro-cwd-mountpoint"), writable = ids.filter(id => id !== "ro-cwd-mountpoint");
-      if (writable.length) out.push(...await launchOwn(scratch, rw.box, rw.inbox, writable, { ...ctx, layered: false, stateDirs: rw.box.state, backendSandbox }));
-      if (mounted.length) out.push(...await launchOwn(scratch, ro.box, ro.inbox, mounted, { ...ctx, layered: !!ro.box.workLayer }));
-      return out;
-    } };
+  return planResources(defer => {
+    const notes: string[] = [];
+    const rw = ownBox(app, profile, scratch, false, notes);
+    if ("skipped" in rw) return rw;
+    defer(rw.cleanup);
+    const ro = ownBox(app, profile, scratch, true, notes);
+    if ("skipped" in ro) return ro;
+    defer(ro.cleanup);
+    const entry = entryForProfile(profile);
+    const resolved = resolveCommand(profile.command, withAgentPath({ ...process.env, ...profile.env }));
+    // How a real session tells the backend's own sandbox what it may write (acp.ts), in front of the backend's sandbox subcommand.
+    const backendSandbox = entry?.commandSandbox && resolved
+      ? { command: resolved.file, args: [...resolved.prefix, ...entry.commandSandbox, ...extraWritableArgs(profile, [...rw.box.plan.work.rw, rw.inbox, rw.box.runDir])] }
+      : undefined;
+    const view: ConformanceView = { cwd: scratch.cwd, gate: true, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, phase), homeFile: scratch.homeFile };
+    return { view,
+      async run(ids, ctx) {
+        const out: Verdict[] = [];
+        const mounted = ids.filter(id => id === "ro-cwd-mountpoint"), writable = ids.filter(id => id !== "ro-cwd-mountpoint");
+        if (writable.length) out.push(...await launchOwn(app, profile, scratch, rw.box, rw.inbox, writable, { ...ctx, layered: false, stateDirs: rw.box.state, backendSandbox }));
+        if (mounted.length) out.push(...await launchOwn(app, profile, scratch, ro.box, ro.inbox, mounted, { ...ctx, layered: !!ro.box.workLayer }));
+        return out;
+      } };
+  });
 }
 
 export const realConformanceDeps: ConformanceDeps = {

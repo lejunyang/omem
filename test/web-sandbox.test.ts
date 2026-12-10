@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkPath, defaultLabel, fmtBytes, fullAccessNote, grantLinks, hiddenLabel, kindOptions, layerRows, sandboxBody, splitDefaults, tilde } from "../web/src/lib/sandbox.ts";
+import { accessLabel, checkPath, conformanceCounts, conformanceLine, conformanceParts, conformancePlans, defaultLabel, fmtBytes, fmtDuration, grantScope, splitGrants, type SandboxGrant, fullAccessNote, grantLinks, hiddenLabel, kindOptions, layerRows, sandboxBody, splitDefaults, tilde } from "../web/src/lib/sandbox.ts";
 import { commandSummary, draftOf, parseCommand } from "../web/src/lib/protected-commands.ts";
 
 const home = "/home/xiaowang";
@@ -93,5 +93,46 @@ describe("commands the owner registers (web/src/lib/protected-commands.ts)", () 
   it("says where a command's login lives", () => {
     expect(commandSummary(sample)).toBe("登录目录 ~/.config/sample · 变量 SAMPLE_TOKEN");
     expect(commandSummary({ name: "x", state: [], loginEnv: [] })).toMatch(/执行器/);
+  });
+});
+
+describe("mount grants and the conformance matrix (web/src/lib/sandbox.ts)", () => {
+  const grant = (id: string, extra: Partial<SandboxGrant> = {}): SandboxGrant => ({ id, scopeKind: "user", scopeId: "owner", path: "/srv/data", access: "ro", by: "owner",
+    askId: null, runId: null, reason: "", createdAt: "2026-12-01T00:00:00.000Z", revokedAt: null, hits: 0, lastHitAt: null, ...extra });
+  it("says whose runs get the folder, by names the page knows", () => {
+    const users = { xiaolin: "小林" }, spaces = { shop: "示例商城" };
+    expect(grantScope({ scopeKind: "user", scopeId: "owner" }, users, spaces)).toBe("你的运行");
+    expect(grantScope({ scopeKind: "user", scopeId: "xiaolin" }, users, spaces)).toBe("小林的运行");
+    expect(grantScope({ scopeKind: "user", scopeId: "u_gone" }, users, spaces)).toBe("u_gone的运行");
+    expect(grantScope({ scopeKind: "space", scopeId: "shop" }, users, spaces)).toBe("空间「示例商城」的运行");
+    expect(grantScope({ scopeKind: "all", scopeId: null }, users, spaces)).toBe("所有运行");
+    expect(accessLabel("rw")).toBe("读写");
+  });
+  it("keeps active grants apart from revoked ones, the latest revoked first", () => {
+    const { active, revoked } = splitGrants([grant("a"), grant("b", { revokedAt: "2026-12-02T00:00:00.000Z" }), grant("c", { revokedAt: "2026-12-05T00:00:00.000Z" }), grant("d")]);
+    expect(active.map((g) => g.id)).toEqual(["a", "d"]);
+    expect(revoked.map((g) => g.id)).toEqual(["c", "b"]);
+  });
+  it("counts the checks and puts failing plans and checks first", () => {
+    const report = { plans: [
+      { id: "own-rw", name: "本人沙箱 · 可写工作目录", status: "done" as const, checks: [{ id: "cwd-write", status: "ok" as const }, { id: "runtime", status: "skipped" as const }] },
+      { id: "account", name: "成员账号沙箱", status: "done" as const, checks: [{ id: "cwd-write", status: "ok" as const }, { id: "runtime", status: "skipped" as const }, { id: "login-hidden", status: "fail" as const, reason: "读到了 ~/.ssh" }] },
+      { id: "backend:x", name: "后端 X 的计划", status: "unavailable" as const, reason: "这台没装", checks: [] },
+      { id: "executor", name: "命令执行器", status: "error" as const, reason: "超时", checks: [] },
+    ] };
+    expect(conformanceCounts(report)).toEqual({ ok: 2, fail: 1, skipped: 2, error: 1, unavailable: 1 });
+    expect(conformanceLine(report)).toBe("通过 2 · 失败 1 · 跳过 2 · 没跑完的计划 1 · 这台没有的计划 1");
+    const plans = conformancePlans(report);
+    expect(plans.map((p) => [p.id, p.trouble, p.failed])).toEqual([["account", true, 1], ["executor", true, 0], ["own-rw", false, 0], ["backend:x", false, 0]]);
+    expect(plans[0]!.checks.map((c) => c.id)).toEqual(["login-hidden", "cwd-write", "runtime"]);
+    expect(conformanceParts(report).filter((p) => p.bad).map((p) => p.text)).toEqual(["失败 1", "没跑完的计划 1"]);
+    expect(conformanceLine({ plans: [] })).toBe("通过 0 · 失败 0 · 跳过 0");
+    expect(conformanceParts({ plans: [] }).some((p) => p.bad)).toBe(false);
+  });
+  it("writes durations in the units people read", () => {
+    expect(fmtDuration(850)).toBe("850 毫秒");
+    expect(fmtDuration(48_200)).toBe("48 秒");
+    expect(fmtDuration(112_000)).toBe("1 分 52 秒");
+    expect(fmtDuration(120_000)).toBe("2 分");
   });
 });
