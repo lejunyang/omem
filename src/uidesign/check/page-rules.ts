@@ -1,6 +1,6 @@
 import type { Finding, Probe, ProbeNode, RuleId, RuleSetting, Spec } from "../types.ts";
 import { rawControlMatcher } from "./source-lint.ts";
-import { allowedLength, allowedPadding, colorDistance, colorOver, colorsIn, colorOverride, colorText, contrastRatio, enterSelectors, indexOverrides, nearest, overrideAllows, parsePaintColor, type Allows, type Rgba } from "./values.ts";
+import { allowedLength, allowedPadding, colorDistance, colorOver, colorsIn, colorOverride, colorText, contrastRatio, enterSelectors, indexOverrides, libraryOwner, nearest, overrideAllows, parsePaintColor, type Allows, type Rgba } from "./values.ts";
 
 /** The hard rules of a spec over computed styles, independent of how the probe was captured. */
 export type PageCheckOptions = {
@@ -10,7 +10,11 @@ export type PageCheckOptions = {
   perRule?: number;
 };
 
-export type PageCheckResult = { findings: Finding[]; more: Record<string, number>; nodes: number };
+export type PageCheckResult = {
+  findings: Finding[]; more: Record<string, number>; nodes: number;
+  /** Elements that are the component library's own (Spec.libraryClasses): their colors, spacing and font sizes were not checked. */
+  library?: number;
+};
 
 type Issue = Required<Pick<Finding, "expected" | "actual" | "delta" | "fix">>;
 type Add = (rule: RuleId, prop: string, issue: Issue) => void;
@@ -171,6 +175,10 @@ export function checkProbe(probe: Probe, spec: Spec, opts: PageCheckOptions = {}
   const scale = [0, ...spec.tokens.space, ...(rules.get("spacing-scale")?.allow ?? [])];
   const onScale = new Set(scale);
   const font = rules.has("font-scale");
+  // The library's own elements carry the library's values: a page cannot fix them, and an override of
+  // one is the source check's to report (component-override).
+  const owned = palette.length || spacing || font ? libraryOwner(spec) : null;
+  let library = 0;
   const contrast = rules.get("contrast");
   const controls = rules.has("raw-control") ? rawControls(spec) : undefined;
   const patterns = new Map(rules.has("pattern-consistency") ? spec.components.filter((c) => c.kind === "custom" && c.key).map((c) => {
@@ -220,9 +228,11 @@ export function checkProbe(probe: Probe, spec: Spec, opts: PageCheckOptions = {}
 
     // Only CSS foreground colors can be inherited; a Figma text fill belongs to its own node.
     const sameAsParent = probe.source !== "figma" && !!color && !!frame.fg && sameColor(color, frame.fg);
-    if (palette.length) checkColors(style, color, inherited || sameAsParent, palette, spec.tolerance.color, allows, add);
-    if (spacing) checkSpacing(style, scale, onScale, allows, add);
-    if (font && text) checkFont(style, spec.tokens.font, allows, add);
+    const mine = !owned?.(node.sel);
+    if (!mine) library++;
+    if (palette.length && mine) checkColors(style, color, inherited || sameAsParent, palette, spec.tolerance.color, allows, add);
+    if (spacing && mine) checkSpacing(style, scale, onScale, allows, add);
+    if (font && text && mine) checkFont(style, spec.tokens.font, allows, add);
     const raw = !node.comp && controls?.get(node.tag.toLowerCase());
     if (raw) add("raw-control", "tag", raw);
     if (rules.has("text-overflow") && node.clipped === true) add("text-overflow", "clipped", {
@@ -245,7 +255,7 @@ export function checkProbe(probe: Probe, spec: Spec, opts: PageCheckOptions = {}
     for (let i = node.children.length - 1; i >= 0; i--) stack.push({ node: node.children[i], bg, fg });
   }
   findings.sort((a, b) => DISPLAY_ORDER[a.level] - DISPLAY_ORDER[b.level]);
-  return { findings, more, nodes };
+  return { findings, more, nodes, ...(library ? { library } : {}) };
 }
 
 /** The Agent view can fold findings again without losing the counts omitted by the checker. */
@@ -253,7 +263,7 @@ export function pageCheckText(result: PageCheckResult, opts: { perRule?: number;
   const perRule = findingLimit(opts.perRule, 5);
   const total = result.findings.length + Object.values(result.more).reduce((n, more) => n + more, 0);
   const head = opts.header ? `${opts.header}：` : "";
-  const lines = [`${head}查了 ${result.nodes} 个节点，${total ? `${total} 处问题` : "没有发现问题"}。`];
+  const lines = [`${head}查了 ${result.nodes} 个节点，${total ? `${total} 处问题` : "没有发现问题"}。${result.library ? `其中 ${result.library} 个是组件库自己的元素，没有查颜色、间距和字号。` : ""}`];
   const groups = new Map<string, Finding[]>();
   for (const f of result.findings) {
     const list = groups.get(f.rule);

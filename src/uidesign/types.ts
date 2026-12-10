@@ -60,6 +60,12 @@ export type Spec = {
   patterns: Pattern[];
   rules: RuleSetting[];
   exceptions: RuleException[];
+  /**
+   * Class-name prefixes that belong to the component library (rules.yaml `libraryClasses`, plus each
+   * library component's `code.classPrefix`): a page element carrying one is the library's own, so the
+   * page check leaves its colors, spacing and font sizes alone.
+   */
+  libraryClasses?: string[];
   tolerance: Tolerance;
   /** README.md: scope, themes, the soft rules a model judges from a screenshot. */
   readme: string;

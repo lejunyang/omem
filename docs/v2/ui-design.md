@@ -121,6 +121,7 @@ rules:
   - { id: pattern-consistency, level: warn }   # 同一页面模式、同一种自有块的关键尺寸和样板不一致
 exceptions:
   - { rule: spacing-scale, page: "/refund/*", selector: ".timeline", reason: 时间轴刻度, by: u_lin, at: 2026-12-10 }
+libraryClasses: [acme-]       # 组件库的类名前缀：带这些类的页面元素是组件库自己的
 ```
 
 - **四层**：token、组件和自有块、页面模式、项目覆盖。项目覆盖就是另一份 `extends` 上一级的规范。空间用哪份由空间设置 `uidesign.spec` 指定，仓库空间不设时跟所属空间；一个仓库两端都有时用 `uidesign.specs` 按目录和页面另配几份（4.2）。
@@ -590,6 +591,8 @@ type Probe = { url: string; viewport: [number, number]; dpr: number; scene?: str
 树有三个来源，结构相同：设计同学自己浏览器里的扩展（登录态和真实数据都在）、宿主用无界面浏览器打开预览地址（没有人在场时）、Figma 的节点树（查画稿）。规则检查对三种来源是同一套代码。
 
 页面检查查 `rules.yaml` 的硬规则，再和同一页面模式、同一种自有块的样板比关键尺寸。组件上的样式和组件默认值不同、又在 `overrides` 里的不报；自己画的块只按 token 和档位查。
+
+**组件库自己的元素不查颜色、间距和字号**（2026-12-11）。组件库内部有自己的取值（弹出层内边距 6、单选按钮内边距 5 这类），页面改不了；第一次在真实页面上跑时，每个场景三十多条提醒全是这一类。判断办法：元素自己的类（选择器最后一段里的）以规范 `rules.yaml` 的 `libraryClasses` 或某个组件的 `code.classPrefix` 开头。`acme-` 这样以连字符结尾的前缀管所有以它开头的类，`acme-button` 这样的只管它自己和后面接 `-`、`_` 的（`acme-button__text`）。它里面由页面放进去的元素照常查；文字被裁、对比度、原生控件三条规则不受影响。覆盖组件库内部样式由源码检查的 `component-override` 报。检查结果带跳过了多少个（`library`）。选择器里一段最多带三个类，组件库的类排在后面时认不出，照常查。
 
 **页面快照的两个来源（已实现，2026-12-10，B1b）**：
 

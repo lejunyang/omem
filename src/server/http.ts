@@ -670,9 +670,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/security/sandbox", async () => ({ ...(await import("../agents/own-run.ts")).sandboxStatus(app),
     conformance: (await import("../agents/sandbox-conformance.ts")).conformanceStatus(app) }));
   server.post("/api/security/sandbox/conformance", async req => {
-    const report = await (await import("../agents/sandbox-conformance.ts")).runConformance(app, { force: true });
+    const { namedReport, runConformance } = await import("../agents/sandbox-conformance.ts");
+    const report = await runConformance(app, { force: true });
     audit(app, who(req), "sandbox.conformance.run", "security", { fingerprint: report.fingerprint, available: report.available });
-    return report;
+    // Just run on the current fingerprint: not stale.
+    return { ...namedReport(report), stale: false };
   });
   server.get("/api/security/sandbox/grants", async () => {
     const { listGrants } = await import("../agents/sandbox-grants.ts");

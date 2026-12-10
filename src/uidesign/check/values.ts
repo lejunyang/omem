@@ -328,6 +328,30 @@ export function enterSelectors(sel: string, selectors: ReadonlySet<string>, matc
   return added;
 }
 
+/**
+ * Whether a page element is the component library's own, by the classes in the last step of its
+ * selector: the spec's `libraryClasses` and every library component's `classPrefix`. A prefix that
+ * ends in `-` or `_` owns every class starting with it; any other owns the class itself and the ones
+ * that continue it after `-` or `_` (`acme-button` owns `acme-button__text`, not `acme-buttons`).
+ * Null when the spec names no prefix.
+ */
+export function libraryOwner(spec: Pick<import("../types.ts").Spec, "components" | "libraryClasses">): ((sel: string) => boolean) | null {
+  const prefixes = new Set(spec.libraryClasses ?? []);
+  for (const c of spec.components) if (c.kind !== "custom" && c.code?.classPrefix) prefixes.add(c.code.classPrefix);
+  if (!prefixes.size) return null;
+  const open: string[] = [];
+  const whole: string[] = [];
+  for (const p of prefixes) (/[-_]$/.test(p) ? open : whole).push(p);
+  const owns = (cls: string) => open.some((p) => cls.startsWith(p)) ||
+    whole.some((p) => cls.startsWith(p) && (cls.length === p.length || cls[p.length] === "-" || cls[p.length] === "_"));
+  return (sel) => {
+    const step = sel.slice(sel.lastIndexOf(" ") + 1);
+    if (!step.includes(".")) return false;
+    for (const m of step.matchAll(/\.(-?[A-Za-z_][\w-]*)/g)) if (owns(m[1])) return true;
+    return false;
+  };
+}
+
 export function allowedLength(allows: Allows, prop: string, value: number, style: ProbeStyle): boolean {
   return allows(prop, (raw) => {
     if (prop === "font-weight" && typeof raw === "string") {

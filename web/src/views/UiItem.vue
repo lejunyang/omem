@@ -64,6 +64,7 @@ onBeforeUnmount(off);
         <Markdown :source="item.ask.question" />
         <p class="muted small">{{ item.ask.status === "cancelled" ? "这个提问已经失效了" : "已回答" }}</p>
         <p v-if="item.ask.answer" class="answer">{{ item.ask.answer }}</p>
+        <p v-if="item.ask.handler && item.ask.result" class="answer small muted">{{ item.ask.result }}</p>
       </section>
     </template>
   </main>

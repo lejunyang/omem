@@ -117,7 +117,7 @@ uidesign:
 | `tokens.json` | 颜色（可按主题）、间距档、圆角、字号字重行高、阴影 |
 | `components.yaml` | 组件对照（Figma、代码、变体、什么时候用、`insteadOf`）、允许的样式覆盖 `overrides`、项目自有的块（`kind: custom`） |
 | `patterns/<id>.md` | 页面模式：frontmatter 写 `title`、`when`、`components`、`states`、`key`，正文写做法和软规则 |
-| `rules.yaml` | `extends`（继承另一份）、`rules`（开关和参数）、`exceptions`（例外）、`tolerance`（对照容差） |
+| `rules.yaml` | `extends`（继承另一份）、`rules`（开关和参数）、`exceptions`（例外）、`tolerance`（对照容差）、`libraryClasses`（组件库的类名前缀，如 `acme-`：带这些类的页面元素是组件库自己的，页面检查不查它们的颜色、间距和字号） |
 | `README.md` | 范围、主题、和上一级的差别、软规则 |
 
 **读**：先 `uidesign_spec`（默认 summary：token 档位、组件和自有块的名字、页面模式和状态、开着的规则），再按需读一部分：`part=tokens`、`part=components`（`name` 按组件名或 Figma 名筛）、`part=pattern:<id>`、`part=rules`、`part=readme`。读到的是合并过继承的结果。空间有几份时，不带参数的 summary 先列出这几份和各自管的范围，再给默认那份；`spec=<规范名>` 读其中一份，`for=<文件路径或页面地址>` 读那个位置对应的一份（改移动端页面前先 `uidesign_spec(for="wap/src/pages/refund.vue")`）。空间没有规范时工具会直说，这时按“规范没覆盖”处理，不要自己编规范。
