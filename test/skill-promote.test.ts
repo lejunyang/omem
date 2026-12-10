@@ -97,7 +97,7 @@ it("nominates a frequently read member skill at the threshold even without vecto
   expect(await promoteTick(app)).toEqual([]);
   expect(await promoteHints(app)).toEqual([used]);
   expect(kv(app, `personal-skill-asked:${wang}/weekly`)).toBeDefined();
-  expect(listNotifications(app, 50, wang)).toMatchObject([{ title: "你的技能「weekly」最近 14 天用了 5 次，要不要提给团队？", urgency: "later", link: null }]);
+  expect(listNotifications(app, 50, wang)).toMatchObject([{ title: "你的技能「weekly」最近 14 天用了 5 次，要不要提给团队？", urgency: "later", link: "#/agents?tab=skills&mine=weekly" }]);
   expect(listNotifications(app)).toEqual([]);
   expect(listNotifications(app, 50, lin)).toEqual([]);
 });
@@ -116,7 +116,7 @@ it("groups similar skills across people, but not skills held only by one person"
   expect(await promoteTick(app)).toEqual([]);
   const hash = createHash("sha1").update(`${lin}/weekly-lin|${wang}/weekly-wang`).digest("hex");
   expect(kv(app, `personal-skill-alike:${hash}`)).toBeDefined();
-  expect(listNotifications(app)).toMatchObject([{ title: "小林和小王各有一个相近的个人技能", body: expect.stringContaining("小林的「weekly-lin」：按项目整理周报"), urgency: "later", link: null }]);
+  expect(listNotifications(app)).toMatchObject([{ title: "小林和小王各有一个相近的个人技能", body: expect.stringContaining("小林的「weekly-lin」：按项目整理周报"), urgency: "later", link: "#/settings?tab=members" }]);
   expect(listNotifications(app)[0].body).toContain("小王的「weekly-wang」：按项目整理周报");
   expect(listNotifications(app, 50, wang)).toEqual([]);
   expect(listNotifications(app, 50, lin)).toEqual([]);
@@ -155,7 +155,7 @@ it("offers only the closest enabled team skill the member may see alongside the 
   ]);
   expect(await promoteTick(app)).toEqual([]);
   expect(kv(app, `personal-skill-team:${wang}/mine/team-near`)).toBeDefined();
-  expect(listNotifications(app, 50, wang)).toMatchObject([{ title: "团队里已经有和你的技能「mine」相近的「team-near」", urgency: "later", link: null }]);
+  expect(listNotifications(app, 50, wang)).toMatchObject([{ title: "团队里已经有和你的技能「mine」相近的「team-near」", urgency: "later", link: "#/agents?tab=skills&mine=mine" }]);
   expect(listNotifications(app)).toHaveLength(1);
 });
 
