@@ -58,6 +58,12 @@ function checkStateDirectory(path: string) {
 
 type MountContext = { userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: string[] };
 
+/** The command executor shares the run's final workspace, including its approved folders. */
+export function ownCommandWorkspace(box: OwnSandbox): WorkspaceMounts {
+  const work = box.plan.work;
+  return { ...work, ro: [...work.ro, ...(box.grantRo ?? [])], rw: [...work.rw, ...(box.grantRw ?? [])], grants: box.grants };
+}
+
 export function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: boolean, runId?: string | null, context: MountContext = {}): { box?: OwnSandbox; note?: string } {
   const settings = app.config.agents.ownSandbox;
   const local = !profile.peer && backendCapabilities(profile).where === "local";

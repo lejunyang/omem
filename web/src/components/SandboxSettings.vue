@@ -4,11 +4,13 @@ import { del, get, put } from "../api";
 import { toast } from "../store";
 import { confirmDialog } from "../lib/dialog";
 import { FULL_ACCESS, MODES, defaultLabel, fullAccessNote, grantLinks, hiddenLabel, kindOptions, layerRows, sandboxBody, splitDefaults, tilde, type FullAccessMode, type SandboxMode, type SandboxSettings, type SandboxStatus } from "../lib/sandbox";
-import { runKindLabel } from "../store";
+import { runKindLabel, state } from "../store";
 import { settingsContext } from "../views/settings/ctx";
 import Icon from "./Icon.vue";
 import MonoLine from "./MonoLine.vue";
 import ProtectedCommands from "./ProtectedCommands.vue";
+import SandboxConformance from "./SandboxConformance.vue";
+import SandboxGrants from "./SandboxGrants.vue";
 import SandboxPaths from "./SandboxPaths.vue";
 import SetCard from "./SetCard.vue";
 import SetRow from "./SetRow.vue";
@@ -110,6 +112,7 @@ const kinds = computed(() => kindOptions(runKindLabel, [...(status.value?.includ
 const kindNames = (list: string[]) => list.map((k) => runKindLabel[k] ?? k).join("、");
 const note = computed(() => (status.value ? fullAccessNote(status.value) : ""));
 const layers = computed(() => layerRows(status.value?.layers, names.value));
+const spaceNames = computed(() => Object.fromEntries(state.spaces.map((s) => [s.id, s.name])));
 </script>
 
 <template>
@@ -189,6 +192,12 @@ const layers = computed(() => layerRows(status.value?.layers, names.value));
         </SetRow>
         <SetRow label="要藏起来的目录" hint="你主目录里不想让运行读到的，比如 ~/.ssh" block :off="off">
           <SandboxPaths :items="status.hidden" :home="home" label="要藏起来的目录" placeholder="~/private" :save="listSaver('hidden')" />
+        </SetRow>
+        <SetRow id="set-sandbox-grants" label="挂载授权" hint="运行被挡在某个目录外时，你在卡片上同意开放的目录；从下一轮运行起挂进对应的沙箱，撤销后下一轮起不再挂" block :off="off">
+          <SandboxGrants :home="home" :users="names" :spaces="spaceNames" />
+        </SetRow>
+        <SetRow id="set-sandbox-conformance" label="兼容矩阵" hint="omem 在真实的挂载计划里跑一组固定检查；升级、换后端版本或改沙箱设置后会自己重跑，没通过的会通知你" block>
+          <SandboxConformance :report="status.conformance ?? null" @update="(r) => (status!.conformance = r)" />
         </SetRow>
       </template>
     </SetCard>

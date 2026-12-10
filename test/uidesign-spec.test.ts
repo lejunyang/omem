@@ -100,14 +100,14 @@ describe("设计规范库", () => {
       "components.yaml": "- name: Button\n  use: 主操作\n  code: { import: '@acme/ui', component: Button }\n  overrides:\n    - { where: '.a', props: { height: 28 } }\n- name: Table\n",
       "patterns/list.md": "---\ntitle: 基础列表\n---\n基础",
       "patterns/detail.md": "---\ntitle: 详情\n---\n",
-      "rules.yaml": "rules:\n  - { id: contrast, level: warn, min: 4.5 }\n  - { id: token-color, level: error }\nexceptions:\n  - { rule: contrast, selector: '.x', reason: 基础 }\ntolerance: { length: 3 }\n",
+      "rules.yaml": "rules:\n  - { id: contrast, level: warn, min: 4.5 }\n  - { id: token-color, level: error }\nexceptions:\n  - { rule: contrast, selector: '.x', reason: 基础 }\ntolerance: { length: 3 }\nlibraryClasses: [acme-]\n",
       "README.md": "基础规范",
     });
     put("child", {
       "tokens.json": JSON.stringify({ color: { primary: "#999" }, space: [0, 8, 16], font: { lineHeight: { title: 28 } } }),
       "components.yaml": "- name: Button\n  use: 一个区域一个主操作\n  overrides:\n    - { where: '.b', props: { fontSize: 12 } }\n- name: 数据卡片\n  kind: custom\n",
       "patterns/list.md": "---\ntitle: 退款列表\n---\n覆盖",
-      "rules.yaml": "extends: base\nrules:\n  - { id: contrast, level: error }\nexceptions:\n  - { rule: contrast, selector: '.y', reason: 子级 }\ntolerance: { color: 6 }\n",
+      "rules.yaml": "extends: base\nrules:\n  - { id: contrast, level: error }\nexceptions:\n  - { rule: contrast, selector: '.y', reason: 子级 }\ntolerance: { color: 6 }\nlibraryClasses: [kit-, acme-]\n",
       "README.md": "子级差别",
     });
     const s = readSpec(app, "child");
@@ -128,6 +128,8 @@ describe("设计规范库", () => {
     expect(s.rules.find((r) => r.id === "token-color")?.level).toBe("error");
     expect(s.exceptions.map((x) => x.reason)).toEqual(["基础", "子级"]);
     expect(s.tolerance).toMatchObject({ length: 3, color: 6, fontSize: 1 });
+    expect(s.libraryClasses).toEqual(["acme-", "kit-"]);
+    expect(readSpec(app, "base").libraryClasses).toEqual(["acme-"]);
     expect(s.readme.indexOf("基础规范")).toBeLessThan(s.readme.indexOf("子级差别"));
     // The base itself is unchanged by reading the child.
     expect(readSpec(app, "base").components.find((c) => c.name === "Button")!.overrides).toHaveLength(1);

@@ -12,6 +12,7 @@ import AuditTrail from "../components/AuditTrail.vue";
 const EgressSettings = defineAsyncComponent(() => import("../components/EgressSettings.vue"));
 const CloudToolsSettings = defineAsyncComponent(() => import("../components/CloudToolsSettings.vue"));
 const SandboxSettings = defineAsyncComponent(() => import("../components/SandboxSettings.vue"));
+const OperationFacts = defineAsyncComponent(() => import("../components/OperationFacts.vue"));
 const CredentialLending = defineAsyncComponent(() => import("../components/CredentialLending.vue"));
 const LearnedTroubles = defineAsyncComponent(() => import("../components/LearnedTroubles.vue"));
 
@@ -104,7 +105,7 @@ const CARDS: Record<string, Tab> = {
   "lark-docs": "connect", "lark-recent-docs": "connect", "lark-kb": "connect", "lark-capture": "connect", platforms: "connect", "source-parsers": "connect",
   timezone: "schedules",
   shortcuts: "commands", "ai-commands": "commands", "builtin-commands": "commands", "command-match": "commands", "command-conflicts": "commands",
-  "operation-rules": "security", "rule-packs": "security", sandbox: "security", "full-access": "security", "tool-approvals": "security", egress: "security", "cloud-tools": "security", credentials: "security", "learned-troubles": "security", trail: "security",
+  "operation-rules": "security", "rule-packs": "security", "operation-facts": "security", sandbox: "security", "sandbox-grants": "security", "sandbox-conformance": "security", "full-access": "security", "tool-approvals": "security", egress: "security", "cloud-tools": "security", credentials: "security", "learned-troubles": "security", trail: "security",
 };
 /** Cards that were renamed: the old link lands on the new card. */
 const RENAMED: Record<string, string> = { "network-conditions": "backends", "command-rules": "operation-rules", tiers: "ai-groups" };
@@ -234,6 +235,7 @@ onBeforeUnmount(() => {
         <section v-else-if="tab === 'security'" class="stack">
           <template v-if="owner">
             <OperationRulesSettings />
+            <OperationFacts />
             <SandboxSettings />
             <CredentialLending v-if="config" />
             <LearnedTroubles />

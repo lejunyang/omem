@@ -27,7 +27,7 @@ export type RawSpec = {
   tokens: Partial<Omit<Tokens, "font">> & { font?: Partial<Tokens["font"]> };
   components: ComponentEntry[];
   patterns: Pattern[];
-  rules: { extends?: string; rules?: RuleSetting[]; exceptions?: RuleException[]; tolerance?: Record<string, number> };
+  rules: { extends?: string; rules?: RuleSetting[]; exceptions?: RuleException[]; tolerance?: Record<string, number>; libraryClasses?: string[] };
   readme: string;
   files: string[];
 };
