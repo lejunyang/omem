@@ -5,6 +5,16 @@ kind: reference
 updated: 2026-12-11
 ---
 
+## 2026-12-11：omem 的 Figma 插件，助手能读选中、在画布上画图和标问题
+
+Figma 的 REST 改不了图层。新包 `packages/figma-plugin` 是 omem 自己的 Figma 插件：设计同学从菜单启动，开着的时候接任务，插件轮询 omem 取任务、交回结果（做法同浏览器扩展）。
+
+- **配对**：账号页“Figma 插件”生成配对码（十分钟、一次），粘进插件换成插件令牌；表 `uidesign_figma_plugins` 只存哈希，账号页能看最近一次连上的时间和开着的文件、能作废。每人配自己的，不能共享。
+- **通道**：`/api/uidesign/figma-plugin/{pair,hello,poll,presence,result}` 只认插件令牌，不认登录会话、API 令牌和本机来源；插件界面的来源是 `null`，只有这几个接口回 `Access-Control-Allow-Origin: *`。任务在内存里，只发给调用者自己的插件。
+- **工具**（分组 `figma-canvas`，主助手已带上）：`figma_canvas_status`、`figma_canvas_selection`（选中的图层存成 Figma 来源的页面快照，交给 `uidesign_check`）、`figma_canvas_draw`（声明式的图层描述，默认画在“AI 草稿”页、一步撤销，改已有图层要设计同学在插件里点“执行”）、`figma_canvas_annotate`（Figma 标注，不支持时退回“omem 标注”分组里的编号标签）、`figma_canvas_from_proto`（原型快照转图层：有 Figma key 的组件换实例，令牌有变量 key 的绑变量）。画和标注写审计和运行事件。
+- **规范**：`tokens.json` 加可选的 `figmaVars`（令牌 → Figma 变量 key），`figma_tokens` 从变量接口读出时顺带填上。
+- 不执行下发的脚本，不写变量。还没在真实 Figma 里跑过，验收见 docs/v2/acceptance.md“D1”。
+
 ## 2026-12-11：操作认定、挂载授权和兼容矩阵在网页上能看能改，网页的命令审批画出卡片上的选项
 
 上一批只做了宿主一侧，这一批补网页。
