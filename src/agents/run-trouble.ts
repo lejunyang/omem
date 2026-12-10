@@ -26,6 +26,8 @@ export function unmarkSandboxedRun(runId: string) { boxed.delete(runId); }
 const SANDBOX_LINE = /\bbwrap: (?!['"`{(])\S.*|Read-only file system|\bEROFS\b|这台机器不能按账号启动 Agent|数据只读视图不可用/;
 const DENIAL = /\b(?:HTTP|status(?:_code)?|errno|code)\W{0,3}(?:401|403)\b|unauthori[sz]ed|forbidden|permission denied|no permission|access denied|not authori[sz]ed|没有权限|无权限|权限不足|无访问权限/i;
 
+const OMEM_NOTICE = /\[omem\](?:(?!\\n).)*/g;
+
 export { troubleSignature } from "../core/incident-text.ts";
 
 function textOf(type: string, data: unknown): { text: string; command?: string } | null {
@@ -55,7 +57,9 @@ export function sandboxTrouble(runId: string, type: string, data: unknown): Trou
 
 /** A credential command failed with what reads as a refusal, but the plugin's outcomes did not call it one. */
 export function undeclaredDenial(commandName: string, words: string[], output: string): Trouble | null {
-  const line = output.split("\n").map(l => l.trim()).find(l => DENIAL.test(l));
+  // omem's own notices (a nested command's, which names "没有权限" among the reasons to report, sometimes quoted
+  // inside the outer command's JSON) say nothing about the command: drop each up to the next newline, escaped or not.
+  const line = output.split("\n").map(l => l.replace(OMEM_NOTICE, "").trim()).find(l => DENIAL.test(l));
   if (!line) return null;
   const command = [commandName, ...words].join(" ");
   return { area: "access", signature: `access:${command}`, line: truncate(line, 300), command };
