@@ -17,10 +17,16 @@ export async function registerAgentBrowser(app: App, opts: {
   viewer?: DesktopViewer; root: string; profile: string; pageId: string; userId: string; runId: string; spaceId: string;
   /** Called back when the run (its tool token) ends. */
   onRunEnd?: (release: () => void) => () => void;
+  /**
+   * Someone else's profile lent to this run (lending.ts): its real directory here, and where the executor
+   * shows it (what Chrome was started with).
+   */
+  lent?: { id: string; lender: string; mode: string; dir: string; launchDir: string };
 }) {
-  const dir = join(opts.root, opts.profile);
+  if (opts.lent && !opts.viewer) throw new HttpError(403, "借来的浏览器资料只能在沙箱执行器里打开");
+  const dir = opts.lent?.dir ?? join(opts.root, opts.profile);
   const file = join(dir, "DevToolsActivePort");
-  if (await realpath(file) !== join(await realpath(opts.root), opts.profile, "DevToolsActivePort"))
+  if (await realpath(file) !== (opts.lent ? join(opts.lent.dir, "DevToolsActivePort") : join(await realpath(opts.root), opts.profile, "DevToolsActivePort")))
     throw new HttpError(403, "浏览器资料必须属于这次运行");
   const f = await open(file, constants.O_RDONLY | constants.O_NONBLOCK);
   const buf = Buffer.alloc(512);
@@ -30,7 +36,7 @@ export async function registerAgentBrowser(app: App, opts: {
     const { bytesRead } = await f.read(buf);
     port = Number(buf.toString("utf8", 0, bytesRead).split("\n")[0]);
   } finally { await f.close(); }
-  const launchDir = opts.viewer ? await realpath(dir) : resolve(dir);
+  const launchDir = opts.lent ? opts.lent.launchDir : opts.viewer ? await realpath(dir) : resolve(dir);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new HttpError(409, "浏览器没有公布调试端口");
   const endpoint = await opts.viewer?.endpoint(port);
   const address = endpoint ? "ws+unix://" + endpoint + ":" : "ws://127.0.0.1:" + port;
@@ -65,7 +71,8 @@ export async function registerAgentBrowser(app: App, opts: {
     const guarded = opts.viewer ? opts.userId !== OWNER && launchArgs.includes("--proxy-bypass-list=<-loopback>")
       && launchArgs.some(arg => /^--proxy-server=http:\/\/127\.0\.0\.1:\d+$/.test(arg)) : await launchedGuarded(launchArgs);
     if (opts.userId !== OWNER && (!opts.viewer || !guarded)) throw new HttpError(403, "替别人跑的运行只能用沙箱执行器里开的浏览器：用 `aad omem-browser open` 重新打开（先关掉它）");
-    const { session, added } = await attachAgentPage(app, { ...opts, port, guarded, detach: () => socket.terminate() });
+    const lend = opts.lent && { id: opts.lent.id, lender: opts.lent.lender, mode: opts.lent.mode };
+    const { session, added } = await attachAgentPage(app, { ...opts, lend, port, guarded, detach: () => socket.terminate() });
     if (added) {
       sessionId = session.id;
       if (socket.readyState !== WebSocket.OPEN) {

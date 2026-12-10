@@ -10,6 +10,7 @@ import { HttpError } from "../core/util.ts";
 import { attachRecording, getDemo, listDemos, requireDemo, startDemo, stopDemo } from "./demos.ts";
 import { importRecording, importSchema } from "./import.ts";
 import { fromExtension, getRecording, listRecordings, markInterrupted, readRecording, updateRecording, type Recording } from "./recordings.ts";
+import { revokeLend, voidLendsAfterRestart } from "./lending.ts";
 import { browserProfiles, browserWindowAvailable, closeAll, closeSession, getSession, listSessions, mayBrowse, navigate, openBrowser, openDesktop, openProfiles, ownsAgentBrowser, restartViewer, screens, sessionView, startRecording, stopRecording, viewerAccess, viewerPath } from "./sessions.ts";
 import { deleteProfile, listProfiles, profilesRoot, renameProfile, setExpiry, sweepExpired } from "./profiles.ts";
 import { existsSync, readdirSync } from "node:fs";
@@ -55,6 +56,8 @@ async function organize(app: App, r: Recording, userId: string, conversationId?:
 export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   const browses = browsesFor(app);
   markInterrupted(app);
+  // Nothing lent to a run survives a restart (lending.ts).
+  voidLendsAfterRestart(app);
   // Temporary profiles past their date go once nothing uses them (profiles.ts).
   const sweep = () => void sweepExpired(app, openProfiles).then(gone => {
     if (gone.length) console.log(`[omem] 删除了到期的临时浏览器资料：${gone.join("、")}`);
@@ -161,6 +164,9 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
   server.post("/api/remote/sessions/:id/navigate", async (req) => navigate(app, (req.params as { id: string }).id, q(z.object({ url: z.string().min(1).max(2048) }), req.body).url, who(req)));
   server.delete("/api/remote/sessions/:id", async (req) => {
     const id = (req.params as { id: string }).id;
+    // The owner of a lent profile takes it back: the borrowing run's browsers close and the lend ends (lending.ts).
+    const lend = getSession(id).lend;
+    if (lend && lend.lender === who(req) && getSession(id).userId !== who(req)) { await revokeLend(app, lend.id, who(req)); return { ok: true }; }
     browses(who(req));
     getSession(id, who(req));
     await closeSession(app, id);

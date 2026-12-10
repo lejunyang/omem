@@ -628,10 +628,14 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const viewer = ctx.commandSandbox && (await import("../agents/desktop-executor.ts")).desktopViewer(bearer(req));
     if (ctx.commandSandbox && !viewer) throw new HttpError(409, "请先在本轮桌面执行器打开浏览器");
     const token = bearer(req);
+    // A profile someone lent to this run (remote/lending.ts) registers under its alias, from its owner's real directory.
+    const { lendForAlias, LENT_ROOT } = await import("../remote/lending.ts");
+    const lend = lendForAlias(ctx, b.profile);
+    const lent = lend && { id: lend.id, lender: lend.lender, mode: lend.mode, dir: lend.dir, launchDir: join(LENT_ROOT, lend.alias) };
     return registerAgentBrowser(app, { ...b, viewer, root: ctx.browserProfilesRoot, userId: ctx.userId ?? "owner", runId: ctx.runId, spaceId: ctx.spaceId,
-      onRunEnd: release => onToolTokenRevoked(token, release) });
+      onRunEnd: release => onToolTokenRevoked(token, release), ...(lent ? { lent } : {}) });
   });
-  server.get("/api/operation-gate/http", async (req) => (await import("../agents/http-gate.ts")).httpWatch(app, gateCaller(req)));
+  server.get("/api/operation-gate/http", async (req) => (await import("../agents/http-gate.ts")).httpScope(app, gateCaller(req)));
   server.post("/api/operation-gate/http", async (req) => {
     const ctx = gateCaller(req);
     const b = q(z.object({

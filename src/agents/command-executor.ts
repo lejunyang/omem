@@ -338,7 +338,7 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
         text: `这一轮的 AI 借用${nameForOthers(app, OWNER)}的登录；${call.command} 用${userName(app, user)}自己的${entry!.method.name}运行。` });
       if (desktop) {
         await runDesktop(ctx, token, { home, ro, rw, file, env, masked, links }, call, (mount, network, args, desktopPointers) => {
-          const { args: argv } = bwrapArgs({ minimalRoot: true, privateDirs: [home], network, ro: mount.ro, rw: mount.rw,
+          const { args: argv } = bwrapArgs({ minimalRoot: true, privateDirs: [home], network, ro: mount.ro, rw: mount.rw, binds: mount.binds,
             hide: [canonical(app.home)], masked, links, cwd: "/", command: mount.file, args,
             pointers: [...(scope.workspace.pointers ?? []), ...desktopPointers] });
           return withPinnedBinds(argv, undefined, (pinned, fds) => spawn(support.bwrap!, pinned,
