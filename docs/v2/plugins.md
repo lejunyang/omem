@@ -343,7 +343,7 @@ api.platform({
 ```
 
 - `features` 替换连接器原来的功能，各自申请自己的 scope。
-- `read` 把一项读成 Markdown。`changes` 列出容器里 `cursor` 之后改过的东西，按时间从旧到新，每项最好带上自己的位置。`c` 是这次用的人的连接（`ctx.connection` 的同一个对象）。
+- `read` 把一项读成 Markdown。`changes` 列出容器里 `cursor` 之后改过的东西，按时间从旧到新，每项最好带上自己的位置；可以带 `gone`（容器不再装着的东西，框架把盯着的空间里对应的材料标成删除）。交出的一项本身是容器时，框架按它现在装着的逐项读。`c` 是这次用的人的连接（`ctx.connection` 的同一个对象）。
 - 用户通过 `connect_read`、`connect_watch` 使用这些读取器，宿主负责定时同步和写材料（docs/v2/connectors.md）。
 - `api.text.html(html)` 把 HTML 转成 Markdown。
 
