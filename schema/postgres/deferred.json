@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 276,
+  "sqliteVersion": 277,
   "objects": [
     {
       "name": "chunks_fts",
@@ -2295,6 +2295,11 @@
     },
     {
       "table": "uidesign_comments",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "uidesign_figma_plugins",
       "column": "rowid",
       "references": []
     },
