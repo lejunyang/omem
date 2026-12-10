@@ -101,6 +101,9 @@ export const ownerControls: Record<string, string[]> = {
   "agents.ownSandbox": [
     "GET /api/security/sandbox",
     "PUT /api/security/sandbox",
+    "POST /api/security/sandbox/conformance",
+    "GET /api/security/sandbox/grants",
+    "DELETE /api/security/sandbox/grants/:id",
   ],
   "agents.fullAccess": [],
   "agents.backendFullAccess": [],

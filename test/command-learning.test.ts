@@ -1,22 +1,19 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CredentialDef } from "../packages/plugin-sdk/credential.ts";
-import { answerAsk, getAsk, listAsks } from "../src/agents/asks.ts";
+import { createAsk, getAsk, listAsks } from "../src/agents/asks.ts";
 import { accountHome } from "../src/agents/accounts.ts";
 import { commandGateDir } from "../src/agents/command-gate.ts";
-import { decisiveExcerpt, deleteExample, learn, learnedExamples, linkPrefix, normalizeOutput, rememberReport } from "../src/agents/command-learning.ts";
+import { cancelPluginChangeAsks, decisiveExcerpt, deleteExample, learn, learnOwnerFallback, learnedExamples, linkPrefix, normalizeOutput, rememberReport } from "../src/agents/command-learning.ts";
 import { knownAccess } from "../src/agents/credential-access.ts";
 import { credentialOutcome } from "../src/agents/credential-outcome.ts";
 import { registerCredential, stopCredentialLogins } from "../src/agents/credentials.ts";
-import { createRun, getRun } from "../src/agents/runs.ts";
+import { createRun } from "../src/agents/runs.ts";
 import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { getSpace } from "../src/core/spaces.ts";
 import { createUser } from "../src/core/users.ts";
-import { forgetPlugin, loadPlugins } from "../src/plugins/registry.ts";
 import { startServer } from "../src/server/http.ts";
 import { testApp } from "./helpers.ts";
 
@@ -85,7 +82,7 @@ it("excerpts: what the agent quoted, with ids, numbers and links blanked out; to
 
 it("报告没权限、本人的登录兜底成功：记成例子；之后同样形状、不同 id 的输出不用报告直接认出，申请链接取新输出里的", async () => {
   app.config.credentials.ownerFallback = true;
-  expect((await outcome(read, 1, denied(7781, "9f3a2b1c7d", 42))).reason).toBe("failed");
+  expect(await outcome(read, 1, denied(7781, "9f3a2b1c7d", 42))).toMatchObject({ retryUnknown: true });
   const out = await report(read, { apply_url: "https://apply.example.test/flow/form?id=42" });
   expect(out.isError, out.text).toBe(false);
   expect(out.text).toContain("\"ok\":true");
@@ -144,7 +141,7 @@ it("学到的没权限在别的登录上同样被拒两次就停用；本人删�
   expect(learned()).toMatchObject([{ misses: 2, disabled: 1 }]);
   expect((await outcome(read, 1, denied(3, "9f3a2b1c7d", 1))).reason).toBe("failed");
 
-  // A fresh confirmation the next day may learn it again; the owner's delete is a tombstone until then.
+  // An owner deletion stays a tombstone even on fresh evidence days later.
   run(app.db, "update learned_command_troubles set disabled=0, disabled_at=null, misses=0 where id=?", id);
   expect(learnedExamples(app, "fixture").examples).toHaveLength(1);
   deleteExample(app, id);
@@ -159,7 +156,7 @@ it("学到的没权限在别的登录上同样被拒两次就停用；本人删�
   await outcome(later, 1, denied(7781, "9f3a2b1c7d", 42));
   await report(later);
   await asOwner("{\"ok\":true}", 0, later);
-  expect(learned()[0]!.disabled).toBe(0);
+  expect(learned()[0]!.disabled).toBe(1);
 });
 
 it("访客的运行不提供证据，也不留报告", async () => {
@@ -175,56 +172,41 @@ it("访客的运行不提供证据，也不留报告", async () => {
   expect(learned()).toHaveLength(1);
 });
 
-it("同一个插件攒够三个例子：问本人一次；同意就在插件的仓库上发起编码交办，不合并", async () => {
-  const repo = realpathSync(mkdtempSync(join(tmpdir(), "command-learning-repo-")));
-  const dir = join(repo, "plugins", "learnplug");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "plugin.yaml"), "id: learnplug\nname: 示例插件\n");
-  spawnSync("git", ["init", "-q"], { cwd: repo });
-  spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "add", "-A"], { cwd: repo });
-  spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", "init"], { cwd: repo });
-  await loadPlugins(app, [{ dir: join(repo, "plugins"), source: "data" }]);
-  try {
-    const example = (i: number) => ({ plugin: "learnplug:acct", program: "plug-cli", words: `get ${i}`, kind: "denied" as const, pattern: `missing role number ${"x".repeat(i)}`,
-      excerpt: `missing role number ${i}`, apply_prefix: null, run_id: null, created_at: new Date().toISOString() });
-    learn(app, example(1), "测试");
-    learn(app, example(2), "测试");
-    expect(listAsks(app, { userId: "owner", status: "pending" })).toHaveLength(0);
-    learn(app, example(3), "测试");
-    let ask: ReturnType<typeof listAsks>[number] | undefined;
-    await vi.waitFor(() => { ask = listAsks(app, { userId: "owner", status: "pending" }).find(a => a.handler === "command-trouble-learned"); expect(ask).toBeTruthy(); });
-    expect(ask!.question).toContain(repo);
-    expect(ask!.options[0]!.label).toBe("让 Agent 改插件");
-    // Not again while it waits, and the next example alone is not enough for another.
-    learn(app, example(4), "测试");
-    await new Promise((r) => setTimeout(r, 50));
-    expect(listAsks(app, { userId: "owner", status: "pending" }).filter(a => a.handler === "command-trouble-learned")).toHaveLength(1);
-    expect(learnedExamples(app, "learnplug").proposal).toMatchObject({ state: "asked", examples: 3 });
-    await answerAsk(app, ask!.id, { by: "owner", choice: 0 });
-    await vi.waitFor(() => expect(learnedExamples(app, "learnplug").proposal?.state).toBe("running"));
-    const runIdOf = learnedExamples(app, "learnplug").proposal!.runId!;
-    const code = getRun(app, runIdOf);
-    expect(code.kind).toBe("code");
-    expect(getSpace(app, code.spaceId!).rootPath).toBe(repo);
-    expect(String(code.input.task)).toContain("plugins/learnplug");
-    expect(String(code.input.task)).toContain("missing role number 2");
-    expect(String(code.input.task)).toContain("不要合并");
-    expect(getAsk(app, ask!.id).result).toContain(runIdOf);
-  } finally {
-    forgetPlugin("learnplug");
-    rmSync(repo, { recursive: true, force: true });
-  }
-});
-
-it("插件没有能改的仓库：只给例子的文字", async () => {
-  for (let i = 1; i <= 3; i++)
+it("同一个插件攒够例子也不发提议，保留例子与历史提议", async () => {
+  for (let i = 1; i <= 5; i++)
     learn(app, { plugin: kind, program: name, words: "show", kind: "expired", pattern: `session ticket expired ${"y".repeat(i)}`, excerpt: `session ticket expired ${i}`,
       apply_prefix: null, run_id: null, created_at: new Date().toISOString() }, "测试");
-  let ask: ReturnType<typeof listAsks>[number] | undefined;
-  await vi.waitFor(() => { ask = listAsks(app, { userId: "owner", status: "pending" }).find(a => a.handler === "command-trouble-learned"); expect(ask).toBeTruthy(); });
-  expect(ask!.question).toContain("没有加载");
-  await answerAsk(app, ask!.id, { by: "owner", choice: 0 });
-  await vi.waitFor(() => expect(getAsk(app, ask!.id).result).toContain("session ticket expired 2"));
-  expect(learnedExamples(app, "fixture").proposal?.state).toBe("text");
-  expect(one(app.db, "select 1 from runs where kind = 'code'")).toBeUndefined();
+  expect(listAsks(app, { userId: "owner", status: "pending" })).toHaveLength(0);
+  expect(all(app.db, "select * from command_trouble_proposals")).toHaveLength(0);
+  expect(learnedExamples(app, "fixture").examples).toHaveLength(5);
+  expect(one(app.db, "select 1 from runs where kind='code'")).toBeUndefined();
+});
+
+it("启动取消挂着的旧提议，不删除历史数据或其他 ask", async () => {
+  const ask = createAsk(app, { runId: null, conversationId: null, userId: "owner", question: "修改插件？", options: [{ label: "同意" }], context: { handler: "command-trouble-learned" } });
+  const other = createAsk(app, { runId: null, conversationId: null, userId: "owner", question: "其他问题", options: [{ label: "同意" }], context: { handler: "other-question" } });
+  run(app.db, "insert into command_trouble_proposals(id,plugin,ask_id,examples,state,created_at,updated_at) values('old','fixture',?,'[]','asked',?,?)", ask.id, new Date().toISOString(), new Date().toISOString());
+  await server.close();
+  server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+  expect(getAsk(app, ask.id).status).toBe("cancelled");
+  expect(getAsk(app, other.id).status).toBe("pending");
+  expect(learnedExamples(app, "fixture").proposal).toMatchObject({ state: "asked", askId: ask.id });
+  cancelPluginChangeAsks(app);
+  expect(all(app.db, "select * from command_trouble_proposals")).toHaveLength(1);
+});
+
+it("本人重跑的证据沿用抽取和规范化，重复证据不重复插入，删除的墓碑不学回来", () => {
+  const r = { plugin: kind, program: name, words: "show", kind: "denied" as const, holder: "reader", argsHash: "same", runId,
+    why: "", output: "begin\nopaque service policy rejects viewer 123\n", stderr: "opaque service policy rejects viewer 123\n" };
+  learnOwnerFallback(app, r);
+  expect(learned()).toMatchObject([{ pattern: "opaque service policy rejects viewer <n>" }]);
+  learnOwnerFallback(app, { ...r, output: r.output.replace("123", "456"), stderr: r.stderr.replace("123", "456") });
+  expect(learned()).toHaveLength(1);
+  const id = learned()[0]!.id;
+  deleteExample(app, id);
+  run(app.db, "update learned_command_troubles set disabled_at=?", new Date(Date.now() - 2 * 86_400_000).toISOString());
+  learnOwnerFallback(app, r);
+  expect(learned()).toMatchObject([{ disabled: 1 }]);
+  learnOwnerFallback(app, { ...r, output: "failed\n", stderr: "failed\n" });
+  expect(learned()).toHaveLength(1);
 });

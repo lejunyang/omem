@@ -47,7 +47,7 @@ export type Ask = {
   answer: string | null;
   choice: number | null;
   approved: boolean | null;
-  /** What running the approved tool returned (approvals only). */
+  /** What the approved tool returned, or the host's receipt for its own decision. */
   result: string | null;
   /** The agent already has the answer (waited for it, or the owner's message carried it). */
   consumed: boolean;
@@ -493,15 +493,17 @@ let executor: Executor | null = null;
 type AskHandler = (app: App, ask: Ask, context: Record<string, unknown>) => Promise<void>;
 type AskGuard = (app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask) => void;
 type AnswerScope = (app: App, context: Record<string, unknown>, answer: () => Promise<Ask>) => Promise<Ask>;
-const askHandlers = new Map<string, { handle: AskHandler; guard?: AskGuard; scope?: AnswerScope }>();
+/** A small receipt or state change that must commit with the answer. The handler still delivers it. */
+type AnswerCommit = (app: App, ask: Ask, context: Record<string, unknown>) => string | undefined;
+const askHandlers = new Map<string, { handle: AskHandler; guard?: AskGuard; scope?: AnswerScope; commit?: AnswerCommit }>();
 /** Small deterministic actions commit with the answer, before acknowledging the click. */
 const askActions = new Map<string, (app: App, ask: Ask, context: Record<string, unknown>) => string>();
 export function registerAskAction(name: string, action: (app: App, ask: Ask, context: Record<string, unknown>) => string) {
   askActions.set(name, action);
 }
 export const isImmediateAsk = (ask: Ask) => !!ask.handler && askActions.has(ask.handler);
-export function registerAskHandler(name: string, handle: AskHandler, guard?: AskGuard, scope?: AnswerScope) {
-  askHandlers.set(name, { handle, guard, scope });
+export function registerAskHandler(name: string, handle: AskHandler, guard?: AskGuard, scope?: AnswerScope, commit?: AnswerCommit) {
+  askHandlers.set(name, { handle, guard, scope, commit });
 }
 
 export function setApprovalExecutor(e: Executor) {
@@ -556,7 +558,8 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
   const action = before.handler ? askActions.get(before.handler) : undefined;
   const changed = tx(app.db, () => {
     if (getAsk(app, id).status !== "pending") throw new HttpError(409, "这个提问已经处理过了");
-    const result = action?.(app, { ...before, status: "answered", answer, value, choice: option ? input.choice! : null, approved, answeredBy: input.by }, context);
+    const answered = { ...before, status: "answered" as const, answer, value, choice: option ? input.choice! : null, approved, answeredBy: input.by };
+    const result = action?.(app, answered, context) ?? handler?.commit?.(app, answered, context);
     return run(
       app.db,
       "update asks set status = 'answered', answer = ?, value = ?, choice = ?, approved = ?, answered_at = ?, answered_by = ?, consumed = ?, result = coalesce(?, result) where id = ? and status = 'pending'",

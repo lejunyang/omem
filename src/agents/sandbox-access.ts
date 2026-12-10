@@ -23,6 +23,8 @@ export type SandboxView = {
   homeLayer: boolean;
   /** Settings that hide folders on purpose (the owner's `agents.ownSandbox.hidden`). */
   hiddenBySetting: string[];
+  /** Folders mounted because the owner approved a sandbox grant card (sandbox-grants.ts). */
+  grants: { path: string; access: "ro" | "rw" }[];
 };
 
 export function sandboxView(scope: CommandSandbox | undefined): SandboxView | null {
@@ -30,13 +32,15 @@ export function sandboxView(scope: CommandSandbox | undefined): SandboxView | nu
   if (scope.own) {
     const own = scope.own, plan = own.plan;
     return { kind: "own", home: own.home, ro: plan.ro, rw: plan.rw, hide: plan.hide, masked: [...(plan.masked ?? []), ...(own.masked ?? [])],
-      minimalRoot: !!own.network, network: !!own.network, homeLayer: !!own.homeStore, hiddenBySetting: own.hidden };
+      minimalRoot: !!own.network, network: !!own.network, homeLayer: !!own.homeStore, hiddenBySetting: own.hidden,
+      grants: own.grants ?? [] };
   }
   const acct = accountOf(scope.profile);
   if (!acct) return null;
   const work = scope.workspace;
   return { kind: "account", home: acct.home, ro: [...acct.ro, ...work.ro], rw: [...(acct.borrowed ? [] : [acct.home]), ...work.rw],
-    hide: [...acct.hide, homedir()], masked: acct.masked ?? [], minimalRoot: !!acct.network, network: !!acct.network, homeLayer: false, hiddenBySetting: [] };
+    hide: [...acct.hide, homedir()], masked: acct.masked ?? [], minimalRoot: !!acct.network, network: !!acct.network, homeLayer: false, hiddenBySetting: [],
+    grants: work.grants ?? [] };
 }
 
 export type PathAccess = { access: "rw" | "ro" | "hidden" | "absent" | "tmp" | "layer"; by: string };
@@ -69,6 +73,13 @@ export function pathAccess(view: SandboxView, raw: string): PathAccess {
   if (best) return { access: best.kind === "hidden" ? "hidden" : "ro", by: best.at };
   if (view.minimalRoot) return SYSTEM.some(dir => under(path, dir)) ? { access: "ro", by: "/" } : { access: "absent", by: "" };
   return { access: "ro", by: "/" };
+}
+
+/** The card-approved grant covering `path`, if any (the deepest one wins). */
+export function grantAt(view: SandboxView, raw: string) {
+  const path = canonical(raw);
+  const covering = view.grants.filter(g => under(path, canonical(g.path)));
+  return covering.sort((a, b) => b.path.length - a.path.length)[0] ?? null;
 }
 
 /** A short list of where the run may write, for an answer to the agent. */

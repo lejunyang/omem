@@ -85,7 +85,8 @@ import { frontLane, workingTurn } from "../agents/inbox.ts";
 import { addRunEvent, cancelRun, countRuns, runsInLane, createRun, getRun, listRuns, reviewRounds, runAis, queueReason, runEvents, runUser } from "../agents/runs.ts";
 import { callTool, contextToolNames, mcpTools, onToolTokenRevoked, outsideCommandTurn, toolContextForToken, toolList } from "../agents/tools.ts";
 import type { App, AppEvent } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
+import { all, one, run, tx } from "../core/db.ts";
+import { clearOperationFact, listOperationFacts, operationEffectSchema, operationFactSchema, operationPluginSchema, setOperationFact } from "../agents/operation-facts.ts";
 import { forgetRelayErrors, keyPaused, relayRequest, relayStats } from "../core/ai-relay.ts";
 import { aiRateLimitStats } from "../core/ai-rate-limit.ts";
 import { useRelayBase } from "../core/ai-relay-addr.ts";
@@ -93,7 +94,7 @@ import { protectedCommandsSchema } from "../core/protected-commands.ts";
 import { declaredPaths } from "../agents/credential-registry.ts";
 import { allProfiles, keyBackendsOf, keyedProfiles, providerFormats, providerModels, legacyCommand, migrateCommands, operationRulesSchema, roleGroups, operationScopeSchema, commandRuleSchema, configSchema, egressSchema, ownSandboxSchema, fullAccessMode, networkPolicySchema, outletSettings, prepareConfigSave, saveConfig } from "../core/config.ts";
 import { sameCommandIdentity, executionPermit, pendingExecution } from "../agents/command-executor.ts";
-import { approvedExecution, credentialExecution, lendResource, memberExecution, ownerFallback } from "../agents/credential-execution.ts";
+import { approvedExecution, credentialExecution, lendResource, memberExecution, ownerFallback, prepareUnknownRetry, readOnlyCall } from "../agents/credential-execution.ts";
 import { borrowedAiLogin, credentialCommand, credentialOutcome, guestCredential, outcomeSchema, reportable } from "../agents/credential-outcome.ts";
 import { approverChoices, commandGate, commandGateDir, gateBurst } from "../agents/command-gate.ts";
 import { sawCommandGate } from "../agents/command-gate-watch.ts";
@@ -186,6 +187,7 @@ export async function drainToolCalls(ms: number) {
 }
 
 export async function startServer(app: App, opts: { port?: number; host?: string; quiet?: boolean; secure?: boolean } = {}) {
+  (await import("../agents/command-learning.ts")).cancelPluginChangeAsks(app);
   registerCloudLifecycle(app);
   await cleanStaleRunGit(app);
   const server = Fastify({ logger: false, bodyLimit: 50 * 1024 * 1024 });
@@ -481,7 +483,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (!ctx) throw new HttpError(401, "无效的运行令牌（服务重启后，重启前开的 Agent 会话要重新开始）");
     // The wrapper gives up within seconds on a host that says nothing: tell it now that this one is on it (rules, a plugin's judgement, an approval card).
     reply.raw.writeProcessing?.();
-    const b = q(z.object({ desktopPort: z.number().int().min(1).max(65535).optional(), stream: z.boolean().optional(), credentialExecution: z.boolean().optional(), retryDenied: z.boolean().optional(), command: z.string().min(1).max(200), args: z.array(z.string().max(100_000)).max(10_000).default([]), cwd: z.string().max(4000).default(""), approver: z.string().max(200).optional(), reason: z.string().max(2000).optional() }), req.body);
+    const b = q(z.object({ desktopPort: z.number().int().min(1).max(65535).optional(), stream: z.boolean().optional(), credentialExecution: z.boolean().optional(), retryDenied: z.boolean().optional(), retryUnknown: z.boolean().optional(), command: z.string().min(1).max(200), args: z.array(z.string().max(100_000)).max(10_000).default([]), cwd: z.string().max(4000).default(""), approver: z.string().max(200).optional(), reason: z.string().max(2000).optional() }), req.body);
     sawCommandGate(app, ctx.runId, b.command);
     const burst = gateBurst([ctx.runId ?? digest(bearer(req)), b.command, digest(b.args)].join("\n"));
     if (burst) {
@@ -532,7 +534,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const entry = credentialCommand(b.command, b.args);
     const runAs = ctx.runId && (b.credentialExecution || registered) ? await import("../rules/run-as.ts") : null;
     const member = runAs?.actingAs(ctx.runId);
-    if (b.retryDenied && (member || !entry || !b.credentialExecution || !(reportable(ctx) || borrowedAiLogin(ctx))))
+    if ((b.retryDenied || b.retryUnknown) && (member || !entry || !b.credentialExecution || !(reportable(ctx) || borrowedAiLogin(ctx))))
       return { decision: "deny", message: "这条命令不能借用别人的登录" };
     if (runAs && member && entry && b.credentialExecution && ctx.runId) {
       const runId = ctx.runId;
@@ -566,10 +568,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
             rules === app.config.security.operationRules && legacy === app.config.security.commandRules;
         };
         try {
-          const loan = await credentialExecution(ctx, entry, b.args, live, controller.signal, !!b.stream, b.cwd, b.retryDenied);
+          const loan = await credentialExecution(ctx, entry, b.args, live, controller.signal, !!b.stream, b.cwd, b.retryDenied, b.retryUnknown);
           if (!live()) return { decision: "deny", message: "运行或操作规则已变化，请重新执行" };
           if (loan && "decision" in loan && loan.decision === "deny") return { decision: loan.decision, message: loan.message };
-          const retryRead = (ctx.userId ?? OWNER) !== OWNER && app.config.credentials.lending !== "off" && !!lendResource(entry, b.args);
+          const retryRead = (ctx.userId ?? OWNER) !== OWNER && (app.config.credentials.lending !== "off" && !!await lendResource(ctx, entry, b.args, b.cwd) ||
+            ownerFallback(app, ctx) && (await readOnlyCall(ctx, entry, b.args, b.cwd)).read);
           // His own login in the run's executor: the wrapper reports the outcome, which counts as his.
           if (loan && "executor" in loan) return { ...decision, report: true, retryRead, permit: allowed() };
           const execution = loan && "execution" in loan ? loan.execution : undefined;
@@ -613,9 +616,13 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     // Run by the backend itself between turns: its failure says nothing about anyone's login.
     if (outsideCommandTurn(ctx)) return {};
     const result = await credentialOutcome(app, requester, ctx.runId, call);
+    const unknownEntry = credentialCommand(call.command, call.args);
+    if (unknownEntry && await prepareUnknownRetry({ ...ctx, runId: ctx.runId }, unknownEntry, call.args,
+      { execution: { code: call.code, stdout: call.stdout ?? "", stderr: call.stderr ?? Buffer.from(call.output).toString("base64") },
+        output: call.output, unrecognized: result.unrecognized })) return { ...result, retryUnknown: true };
     if (result.reason !== "denied" || app.config.credentials.lending === "off" || (await import("../rules/run-as.ts")).actingAs(ctx.runId)) return result;
     const entry = credentialCommand(call.command, call.args);
-    if (!entry || !lendResource(entry, call.args)) return result;
+    if (!entry || !await lendResource(ctx, entry, call.args, call.cwd)) return result;
     return requester === OWNER
       ? { ...result, notice: "需要继续查时，可原样再运行一次；omem 会按设置尝试借用有权限的登录。" }
       : { ...result, retryDenied: true };
@@ -658,7 +665,24 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     audit(app, who(req), "operation.pack.disable", id);
     return { ok: true };
   });
-  server.get("/api/security/sandbox", async () => (await import("../agents/own-run.ts")).sandboxStatus(app));
+  // conformance: the sandbox conformance matrix's last result (agents/sandbox-conformance.ts) and whether it is of the current fingerprint.
+  server.get("/api/security/sandbox", async () => ({ ...(await import("../agents/own-run.ts")).sandboxStatus(app),
+    conformance: (await import("../agents/sandbox-conformance.ts")).conformanceStatus(app) }));
+  server.post("/api/security/sandbox/conformance", async req => {
+    const report = await (await import("../agents/sandbox-conformance.ts")).runConformance(app, { force: true });
+    audit(app, who(req), "sandbox.conformance.run", "security", { fingerprint: report.fingerprint, available: report.available });
+    return report;
+  });
+  server.get("/api/security/sandbox/grants", async () => {
+    const { listGrants } = await import("../agents/sandbox-grants.ts");
+    return { grants: listGrants(app) };
+  });
+  server.delete("/api/security/sandbox/grants/:id", async req => {
+    const { id } = req.params as { id: string };
+    const { revokeGrant } = await import("../agents/sandbox-grants.ts");
+    const grant = revokeGrant(app, who(req), id);
+    return { grant };
+  });
   server.delete("/api/security/sandbox/layers/:identity", async req => {
     const { identity } = req.params as { identity: string };
     const { homeStore, clearHomeLayer } = await import("../agents/sandbox-home.ts");
@@ -694,7 +718,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     });
     Object.assign(app.config, next);
     audit(app, who(req), "sandbox.settings", "security", { ...next.agents.ownSandbox, fullAccess: next.agents.fullAccess });
-    return status;
+    // The sandbox settings are part of the conformance matrix's fingerprint: run it again for the new ones.
+    const conformance = await import("../agents/sandbox-conformance.ts");
+    void conformance.refreshConformance(app).catch(e => console.warn("[omem] 改沙箱设置后重跑兼容矩阵失败：" + e.message));
+    return { ...status, conformance: conformance.conformanceStatus(app) };
   });
   const requireProtectedCommandOwner = (req: FastifyRequest) => {
     if (who(req) !== OWNER || authOf(req)?.via === "local") throw new HttpError(403, "请以本人身份登录后登记受保护命令");
@@ -747,6 +774,23 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     audit(app, who(req), "operation.rules", "security", { count: rules.length });
     return rulesView();
   });
+  server.get("/api/security/operation-facts", async req => {
+    if (who(req) !== OWNER) throw new HttpError(403, "操作认定只有本人能查看");
+    const filters = q(z.object({ plugin: operationPluginSchema.optional(), effect: operationEffectSchema.or(z.literal("pending")).optional() }), req.query);
+    return { facts: listOperationFacts(app, who(req), filters) };
+  });
+  server.put("/api/security/operation-facts", async req => {
+    if (who(req) !== OWNER) throw new HttpError(403, "操作认定只有本人能修改");
+    const { facts } = q(z.object({ facts: z.array(operationFactSchema) }).strict(), req.body);
+    tx(app.db, () => {
+      for (const fact of facts) {
+        if (fact.effect === null) clearOperationFact(app, who(req), { plugin: fact.plugin, op: fact.op });
+        else setOperationFact(app, who(req), fact);
+      }
+    });
+    return { facts: listOperationFacts(app, who(req)) };
+  });
+
   // The command rules: the owner's own, never an agent's (no tool writes them).
   server.get("/api/security/command-rules", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "命令规则只有本人能看和改");

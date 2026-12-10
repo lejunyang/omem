@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { accountHome } from "../src/agents/accounts.ts";
 import { answerAsk, listAsks } from "../src/agents/asks.ts";
@@ -254,16 +254,36 @@ it("凭据插件也能登记自己的工具：成员可用的照常给成员，�
   } finally { revokeToolToken(member); }
 });
 
-posixIt("沙箱：成员的账号沙箱没有能加挂载的设置，挡住的写记给本人", async () => {
+posixIt("沙箱：成员账号沙箱挡住的可授权路径，给本人发挂载授权卡；登录路径不发", async () => {
   createUser(app, { id: "ann", name: "成员 A" });
   const work = join(home, "work"), acct = join(home, "accounts", "ann");
   mkdirSync(work); mkdirSync(acct, { recursive: true });
-  const profile = { env: {}, ownAccount: { userId: "ann", backend: "codex", home: acct, env: {}, hide: [realpathSync(app.home)], ro: [] } };
-  const ctx = { ...toolContextForToken(app, token)!, userId: "ann", commandHomeUser: "ann", commandSandbox: { profile, workspace: { ro: [], rw: [work] } } as never };
-  expect(pathAccess(sandboxView(ctx.commandSandbox)!, join(acct, "x")).access).toBe("rw");
-  const out = await report({ kind: "sandbox", target: "/srv/shared/out.txt", access: "write", why: "Read-only file system" }, ctx);
-  expect(out.text).toContain("确实不让写");
-  expect(out.text).toContain("~/work");
-  expect(out.text).toContain("没有能加挂载的设置");
-  expect(listAsks(app, { status: "pending" })).toHaveLength(0);
+  const shared = mkdtempSync(join(dirname(home), "omem-command-trouble-shared-"));
+  try {
+    const blocked = join(shared, "out.txt");
+    const profile = { env: {}, ownAccount: { userId: "ann", backend: "codex", home: acct, env: {}, hide: [realpathSync(app.home)], ro: [], masked: [join(acct, ".ssh")] } };
+    const ctx = { ...toolContextForToken(app, token)!, userId: "ann", commandHomeUser: "ann", commandSandbox: { profile, workspace: { ro: [], rw: [work] } } as never };
+    expect(pathAccess(sandboxView(ctx.commandSandbox)!, join(acct, "x")).access).toBe("rw");
+    const out = await report({ kind: "sandbox", target: blocked, access: "write", why: "Read-only file system" }, ctx);
+    expect(out.text).toContain("确实不让写");
+    expect(out.text).toContain("已请本人决定");
+    const [ask] = listAsks(app, { status: "pending" });
+    expect(ask.question).toContain(shared);
+    expect(ask.options.map(o => o.label)).toEqual(["让他的运行可以读", "让他的运行可以读写", "这个空间的运行都可以读", "不行"]);
+    // A login path stays a plain explanation: no card.
+    const login = await report({ kind: "sandbox", target: "~/.ssh/id_rsa", why: "denied" }, ctx);
+    expect(login.text).toContain("登录信息");
+    expect(listAsks(app, { status: "pending" })).toHaveLength(1);
+  } finally { rmSync(shared, { recursive: true, force: true }); }
+});
+
+posixIt("沙箱：访客轮次不发挂载授权卡，报告直接被拒", async () => {
+  const guest = issueToolToken({ actor: "agent", role: "guest", commandHomeUser: null, runId, spaceId: "personal", spaces: null, tools: new Set(["report_command_trouble"]) });
+  try {
+    const out = await callTool(toolContextForToken(app, guest)!, "report_command_trouble",
+      { command: tool, args: [], kind: "sandbox", target: "/srv/secret", access: "write", why: "denied" });
+    expect(out.isError).toBe(true);
+    expect(out.text).toContain("只有 omem 自己的运行");
+    expect(listAsks(app, { status: "pending" })).toHaveLength(0);
+  } finally { revokeToolToken(guest); }
 });
