@@ -263,6 +263,13 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   const listed = probes && known && !known.error ? probes.effortsFor(known, profile.model) : null;
   // A level the model does not have (a group set to medium, a model with none / low / high / max) would leave
   // the backend on its own default: the nearest level it has instead, stronger first. Not when it was named.
+  // A model the probe knows to have no levels at all (TraeX's Seed models) has nothing to set, named or not: a level
+  // that came along from a group or candidate entry is dropped instead of failing a run that required it.
+  const noLevels = !!profile.effort && !!listed && !listed.length && !entryForProfile(profile)?.launchConfig?.effort;
+  if (noLevels) {
+    emitSetup({ type: "status", text: `${modelDisplayName(profile.model) || "这个模型"} 没有思考强度设置，不用 ${profile.effort}，按它的默认` });
+    profile = { ...profile, effort: undefined };
+  }
   const fitted = listed && !opts.strictSelection?.effort ? probes!.fitEffort(profile.effort, listed) : profile.effort;
   if (fitted !== profile.effort) {
     emitSetup({ type: "status", text: `${modelDisplayName(profile.model) || "这个模型"} 没有思考强度 ${profile.effort}，改用 ${fitted}` });
