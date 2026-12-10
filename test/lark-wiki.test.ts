@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { answerAsk, listAsks } from "../src/agents/asks.ts";
@@ -29,12 +30,13 @@ type Node = { title: string; children?: string[]; space?: string; type?: string;
  * A fake lark-cli with a knowledge base: wiki nodes by token (their children listed by node-list),
  * docs fetched by the same token, the personal library, and doc writes recorded.
  */
-function fakeWiki(nodes: Record<string, Node>, opts: { denyList?: boolean; nodeError?: string; failUpdates?: number; fetchError?: () => string | null } = {}) {
+function fakeWiki(nodes: Record<string, Node>, opts: { denyList?: boolean; nodeError?: string; failUpdates?: number; fetchError?: () => string | null; onWrite?: (args: string[], cwd: string) => void } = {}) {
   const calls: string[][] = [];
   let updates = 0;
   setLarkCliForTests(async (args, cwd) => {
     // A doc write's content goes through a file: recorded in its place.
     calls.push(cwd && args.includes("@content.md") ? args.map((a) => (a === "@content.md" ? readFileSync(join(cwd, "content.md"), "utf8") : a)) : args);
+    if (cwd && (args[1] === "+update" || args[1] === "+create")) opts.onWrite?.(args, cwd);
     const flag = (name: string) => args[args.indexOf(name) + 1];
     const node = (token: string) => {
       const n = nodes[token];
@@ -321,6 +323,31 @@ describe("feishu docs written as the owner", () => {
     expect((await callTool(ctx, "lark_doc_update", edit)).text).toContain("需要本人批准");
     fakeWiki({ ...nodes, Cross: { title: "周报", space: "another-space", parent: "Root" }, Loop: { title: "环", parent: "Loop" }, Shortcut: { title: "快捷方式", parent: "Root", nodeType: "shortcut" } });
     for (const token of ["Cross", "Loop", "Shortcut"]) expect((await callTool(ctx, "lark_doc_update", { ...edit, doc: `${ORIGIN}/wiki/${token}` })).text).toContain("需要本人批准");
+  });
+
+  it("文档里的本地图片按这一轮看得到的位置找，复制到正文旁边，路径改成 lark-cli 认的相对路径", async () => {
+    const { app, ctx } = task();
+    const seen: { content: string; files: string[] }[] = [];
+    fakeWiki({ Root: { title: "周会" }, Report: { title: "周报", parent: "Root" } }, {
+      onWrite: (args, cwd) => seen.push({ content: readFileSync(join(cwd, "content.md"), "utf8"),
+        files: existsSync(join(cwd, "omem-files")) ? readdirSync(join(cwd, "omem-files")).map(f => readFileSync(join(cwd, "omem-files", f), "utf8")) : [] }),
+    });
+    await callTool(ctx, "lark_doc_authorize", { under: `${ORIGIN}/wiki/Root`, operations: ["edit"], summary: "更新周报" });
+    await answerAsk(app, listAsks(app)[0].id, { approved: true, by: "owner" });
+    // A sandboxed run: its /tmp is a folder of its own on the host, its workspace another.
+    const privateTmp = mkdtempSync(join(tmpdir(), "omem-doc-tmp-")), work = mkdtempSync(join(tmpdir(), "omem-doc-work-"));
+    writeFileSync(join(privateTmp, "趋势 图.png"), "tmp-image");
+    mkdirSync(join(work, "out")); writeFileSync(join(work, "out", "flow.mmd"), "graph TD; A-->B");
+    const boxed = { ...ctx, commandSandbox: { profile: {}, workspace: { ro: [], rw: [work], privateTmp } } } as never;
+    const content = `<p>见图</p><img path="@/tmp/趋势 图.png" caption="趋势"/><whiteboard type="mermaid" path='@${join(work, "out", "flow.mmd")}'></whiteboard><img path="@/tmp/趋势 图.png"/><p>@@literal path="@@x"</p>`;
+    expect((await callTool(boxed, "lark_doc_update", { doc: `${ORIGIN}/wiki/Report`, command: "block_insert_after", block_id: "-1", format: "xml", content })).text).toContain("已编辑");
+    expect(seen.at(-1)!.content).toBe(`<p>见图</p><img path="@omem-files/1-file.png" caption="趋势"/><whiteboard type="mermaid" path='@omem-files/2-flow.mmd'></whiteboard><img path="@omem-files/1-file.png"/><p>@@literal path="@@x"</p>`);
+    expect(seen.at(-1)!.files.sort()).toEqual(["graph TD; A-->B", "tmp-image"]);
+    // Outside what the run sees, or missing: refused before anything is written.
+    const writes = seen.length;
+    for (const bad of ["@/etc/hostname", "@/tmp/没有.png"])
+      expect((await callTool(boxed, "lark_doc_update", { doc: `${ORIGIN}/wiki/Report`, command: "append", content: `<img path="${bad}"/>` })).text).toContain(`文档里的本地文件 ${bad.slice(1)}`);
+    expect(seen).toHaveLength(writes);
   });
 
   it("for a colleague's doc, sends them a link once and then adds the bot as an editor with their grant", async () => {

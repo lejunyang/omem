@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：飞书文档正文里的本地图片能传上去了
+
+`lark_doc_update` 写 `<img path="@/tmp/图.png">`，批准后失败：`local image #1: file does not exist or its path is unsafe`。lark-cli 只认它当前目录下的相对路径，而宿主把正文写进一个 Agent 看不到的临时目录再在那里执行，所以无论绝对还是相对路径都对不上；沙箱里的 `/tmp` 在宿主上又是另一个目录。
+
+- **做法**（`src/agents/tools.ts` 的 `docFiles`）：`lark_doc_create`、`lark_doc_update`（本人和机器人身份）先找出正文里的 `path="@…"`（`@@` 是字面量），按 `runSendFile` 的口径定位（不在沙箱的本人运行用原路径；沙箱里是本轮 `/tmp`、工作区、`$OMEM_ARTIFACTS`），再由 `lark-doc-write.ts` 的 `withContent` 复制到正文旁边的 `omem-files/<序号>-<文件名>`，正文改成这个相对路径。
+- **先报错再批准**：找不到、越界或超过 20MB 的，在发批准卡之前就报“文档里的本地文件 …”。
+- **说明**：内置技能 `lark-docs`（SKILL.md、references/xml.md）原来写“本机文件写绝对路径”，改成上面的规则；`skills/omem/references/lark.md` 同步。
+- **测试**：`test/lark-wiki.test.ts` 的“文档里的本地图片……”。
+
 ## 2026-12-10：凭据插件没加载上时，它声明的登录路径照样遮住
 
 链接的私有插件改用了新字段 `stateFiles`，常驻服务还是旧代码，校验报 `unrecognized_keys`，“跳过插件”。`reloadLinked` 先卸旧版再加载新版，结果插件整个没了：它的凭据和闸门垫片都不在，登录目录也不再遮住。这二十几分钟里，成员的一轮在沙箱里直接跑那个插件的内部命令行查“我是谁”，拿到的是本人的身份。

@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { App } from "../core/app.ts";
 import { LARK_DOC_READ_SCOPE, LARK_LEGACY_DOC_SCOPE, LARK_LEGACY_WIKI_SCOPE, LARK_WIKI_COPY_SCOPE, LARK_WIKI_NODE_READ, LARK_WIKI_SPACE_READ } from "../auth/features.ts";
 import { needConnection } from "../auth/connect-wait.ts";
@@ -101,22 +101,32 @@ export async function docPlace(app: App, doc: string): Promise<Place & { token: 
   return { personal: mine, label: `${mine ? "我的" : "别人的"}云空间文档 ${token}`, parent: { token }, token, objToken: token, objType: type };
 }
 
+/**
+ * A local file the content names (`<img path="@…">`, `<whiteboard path="@…">`): lark-cli reads it only
+ * relative to the folder it runs in, so it is copied there under `name`, the path the content now uses.
+ */
+export type DocFile = { name: string; path: string };
+
 /** Content goes through a file: long Markdown on the command line breaks on quoting. */
-async function withContent<T>(content: string, fn: (ref: string, cwd: string) => Promise<T>) {
+async function withContent<T>(content: string, fn: (ref: string, cwd: string) => Promise<T>, files: DocFile[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "omem-docw-"));
   try {
     writeFileSync(join(dir, "content.md"), content);
+    for (const f of files) {
+      mkdirSync(dirname(join(dir, f.name)), { recursive: true });
+      copyFileSync(f.path, join(dir, f.name));
+    }
     return await fn("@content.md", dir);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-export async function createDoc(app: App, input: { title: string; content: string; format?: "markdown" | "xml"; place: Place }) {
+export async function createDoc(app: App, input: { title: string; content: string; format?: "markdown" | "xml"; place: Place; files?: DocFile[] }) {
   const parent = "position" in input.place.parent ? ["--parent-position", input.place.parent.position] : ["--parent-token", input.place.parent.token];
   const v = await withContent(input.content, (ref, cwd) =>
     asOwner(app, "以本人身份新建飞书文档", () => larkCliWrite(["docs", "+create", "--as", "user", "--title", input.title, "--doc-format", input.format ?? "markdown", "--content", ref, ...parent], 120_000, cwd), { feature: "doc-write", alternatives: ["docx:document:create", LARK_LEGACY_DOC_SCOPE] }),
-  );
+  input.files);
   const d = v?.data?.document ?? v?.data ?? {};
   return { url: String(d.url ?? ""), documentId: String(d.document_id ?? ""), warnings: (v?.data?.warnings ?? []) as unknown[] };
 }
@@ -162,6 +172,7 @@ export type UpdateInput = {
   endBlockId?: string;
   srcBlockIds?: string;
   revisionId?: number;
+  files?: DocFile[];
 };
 
 /** What each command needs (lark-cli checks the same; failing here keeps the error readable). */
@@ -220,7 +231,7 @@ export async function updateDoc(app: App, input: UpdateInput, opts: { asBot?: bo
     opts.asBot
       ? larkCliAsBot(ownBot(app), args(content, "bot"), 120_000, cwd).catch((e) => botDenied(app, e))
       : asOwner(app, "以本人身份编辑飞书文档", () => larkCliWrite(args(content, "user"), 120_000, cwd), { feature: "doc-write", alternatives: ["docx:document:write_only", LARK_LEGACY_DOC_SCOPE] });
-  const v = input.content !== undefined ? await withContent(input.content, (ref, cwd) => run(["--content", ref], cwd)) : await run([]);
+  const v = input.content !== undefined ? await withContent(input.content, (ref, cwd) => run(["--content", ref], cwd), input.files) : await run([]);
   const d = v?.data ?? {};
   return {
     revision: d.document?.revision_id ?? d.revision_id ?? null,
