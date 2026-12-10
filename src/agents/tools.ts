@@ -2192,7 +2192,7 @@ async function savePersonalFromTool(ctx: ToolContext, a: { name: string; descrip
   }
   const sk = savePersonalSkill(ctx.app, me, { name: a.name, description: a.description, body: a.body, files: a.files, status: "active" }, ctx.actor === "agent" ? "agent" : "user");
   if (byAgent) {
-    const body = [a.change_effect?.trim(), a.change_reason?.trim() && `原因：${a.change_reason.trim()}`, "只有为你跑的运行会用到它；在 Agent → 技能 → 我的 里可以改、停用或删除。"].filter(Boolean).join("\n");
+    const body = [a.change_effect?.trim(), a.change_reason?.trim() && `原因：${a.change_reason.trim()}`, "只有为你跑的运行会用到它；在技能页的“我的”里可以改、停用或删除。"].filter(Boolean).join("\n");
     notify(ctx.app, { userId: me, title: `${prev ? "改了" : "新建了"}你的个人技能「${sk.name}」`, body, link: `#/agents?tab=skills&mine=${sk.name}`, runId: ctx.runId, urgency: "silent", agentInitiated: true });
   }
   return `已存成${whose}自己的技能 ${sk.name}，已经生效：只有为${whose}跑的运行会用到，别的成员看不到。`;
