@@ -154,6 +154,8 @@ export type ToolContext = {
   browser?: BrowserOrigin;
   /** The request came from a sandbox with no access to this host's files. */
   via?: "cloud-http";
+  /** The token this context was looked up by: a tool that runs a protected command for the agent (run_protected_command) runs it as this run, through the command gate. */
+  token?: string;
   /** Host-only identity of the ACP prompt currently using this token and the command wrappers. */
   commandTurn?: string;
   /**
@@ -642,6 +644,19 @@ def({
     why: z.string().trim().min(2).max(400),
   }),
   handler: async (ctx, a) => (await import("./command-trouble.ts")).reportCommandTrouble(ctx, a),
+});
+
+def({
+  name: "run_protected_command", write: true,
+  description: "运行 omem 登记的受保护命令（插件或本人登记的内部命令行），给终端执行不了它们的后端用：omem 按这一轮的身份经命令规则、审批和登录执行，和终端里经 omem 运行一样，返回退出码和输出。command 是程序名，args 是参数数组（不经 shell：不能用管道、重定向、通配符和 $变量）；输出长时让命令自己写文件（例如 -o 到 cwd 下），再读文件。cwd 默认是这一轮的工作目录。等本人批准的命令会等到批准或超时。其余命令照常用你自己的终端。云端运行只能跑插件登记为只读的调用。",
+  schema: z.object({
+    command: z.string().trim().min(1).max(200),
+    args: z.array(z.string().max(100_000)).max(10_000).default([]),
+    cwd: z.string().trim().max(4000).optional().describe("绝对路径，必须是已有的目录"),
+    stdin: z.string().max(1_000_000).optional(),
+    timeout_sec: z.number().int().min(1).max(1800).default(600),
+  }),
+  handler: async (ctx, a) => (await import("./protected-run.ts")).runProtectedCommand(ctx, a),
 });
 
 def({
@@ -10549,6 +10564,8 @@ function memoryProblems(ctx: ToolContext, m: { spaceId: string; kind: MemoryKind
 const tokens = new Map<string, Omit<ToolContext, "app">>();
 export function issueToolToken(ctx: Omit<ToolContext, "app">) {
   const token = "ot_" + randomBytes(18).toString("base64url");
+  // A context copied from another token's lookup carries that token; this one is its own.
+  if ("token" in ctx) { const { token: _old, ...rest } = ctx; ctx = rest; }
   tokens.set(token, ctx);
   return token;
 }
@@ -10620,7 +10637,7 @@ export function forgetToolTokensForTests() {
 }
 export function toolContextForToken(app: App, token: string): ToolContext | null {
   const ctx = tokens.get(token);
-  if (ctx) return { app, ...ctx };
+  if (ctx) return { app, ...ctx, token };
   if (app.internalToken && sameSecret(token, app.internalToken)) return { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "user" };
   return null;
 }

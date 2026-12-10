@@ -103,7 +103,7 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `git` | 分支、工作区、Git 同步与提交、推送后的 CI | 同上 |
 | `code-handin` | 编码与评审角色交结果（只给对应角色） | 同上 |
 | `code-results` | 编码的验证结果：截图、报告与测试结果（只给编码、评审角色和设备的外部 Agent） | 同上 |
-| `commands` | 执行命令：经 omem 运行的命令失败时，报告是没登录、登录过期、没权限、被沙箱挡住还是找不到程序 | [references/commands.md](references/commands.md) |
+| `commands` | 执行命令：终端执行不了 omem 登记的命令时用 `run_protected_command` 经 omem 运行；经 omem 运行的命令失败时，报告是没登录、登录过期、没权限、被沙箱挡住还是找不到程序 | [references/commands.md](references/commands.md) |
 | `lark-msg` | 飞书消息、卡片、表情、文件，用机器人新建群（`lark_chat_create`，本人和成员都能用） | [references/lark.md](references/lark.md) |
 | `lark-docs` | 用自己的飞书连接读写文档，目录长期授权仅限本人 | 同上 |
 | `lark-owner` | 用自己的飞书连接读表格、多维表格、任务、日历、邮件、妙记等（`lark_read`），本人可按审批规则写表格、多维表格、幻灯片、Markdown 文件、任务和评论（`lark_write`），把人或机器人拉进本人的群（`lark_invite`，机器人在群里时由机器人拉；拉人经本人批准，成员也可以提出，拉进当前群的直接拉） | 同上 |

@@ -5,6 +5,17 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：豆包命令行和云端豆包经 omem 的工具运行受保护命令（`run_protected_command`）
+
+豆包命令行的终端在各会话共用的后台服务里执行，拿不到本轮令牌，受保护命令在里面一律被垫片拒绝（2.39.2 实测：ACP 声明 `terminal: true` 也不会走客户端终端）。现在给这类后端一个工具：
+
+- **工具**：`run_protected_command(command, args, cwd?, stdin?, timeout_sec=600)`，在 `commands` 组（`src/agents/protected-run.ts`）。宿主用本轮自己的令牌（`ToolContext.token`，`toolContextForToken` 带上）起本轮的命令垫片：有沙箱的运行用沙箱版垫片，放行的调用都在执行器里跑；没有沙箱的和终端能执行的后端一样在本机跑。命令规则、审批、登录、成员代办、录制、失败上报都走原来的入口，没有另写一份。命令拿到的环境去掉后端自己的密钥和 `OMEM_*`。返回退出码、stdout 前 40000 字、stderr 最后 10000 字（`[omem]` 的提示在末尾）；超时或这一轮结束时停掉命令。
+- **授给谁**：`prepareRun` 在登记了受保护命令时，给有本机工具、终端却执行不了受保护命令的后端（`localTools && !protectedCommands`，即豆包 CLI），以及本人的云端豆包到 L2（`omemAccess === "cloud-cli"`）。云端调用（`ctx.via === "cloud-http"`）只执行插件登记为只读的（`readOnly` 命中或 `readOnlyCall` 答是），本人在配置里登记的命令不带读写信息、一律不执行；成员的云端运行不授予。豆包 CLI 的运行说明改成让它用这个工具，不再让它交给别的 Agent。选后端时仍先排终端能直接执行的后端，落到豆包时状态行写“它的终端执行不了，改经 omem 的工具运行”。
+- **报错纠正**：在终端里被拒后报告成沙箱问题时，`report_command_trouble` 看 omem 没见过这次执行、命令又是登记的，就回答改用这个工具，不再说“omem 没有挡它”、也不记给本人。
+- **令牌不外泄**：`ToolContext.token` 不进后台会话的复用键（`background-sessions.ts`，否则每轮都新建会话）、不随云端 grant 存进数据库（`cloud-tools.ts` 的 `saveGrant`），`issueToolToken` 会去掉传入上下文里带的旧令牌。
+- **沙箱里的 cwd**：`/tmp` 下不是本轮工作区挂载的路径，按本轮私有 /tmp 换算到宿主上的位置。
+- **测试**：`test/protected-run.test.ts`（本机路径、失败与报告、规则拒绝、超时、不受理的调用、授予）、`test/protected-run-sandbox.test.ts`（沙箱运行交给执行器）。
+
 ## 2026-12-10：插件声明的登录文件不再在成员账号目录里被建成空目录
 
 一位成员的助手跑 `flux collab auth status`，报 `EISDIR: illegal operation on a directory, open '…/accounts/<成员>/home/.agents/auth.json'`。准备成员账号目录时（`ensureAccountHome`），宿主把凭据插件命令声明的每条 `state` 都建成目录，好让执行器只挂已有的登录路径；可插件在 `state` 里写了几条登录文件，结果每个成员的账号目录里都多了同名的空目录，相关命令读登录时就出错。
