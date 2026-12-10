@@ -38,6 +38,7 @@ export function testHome(config: Record<string, unknown> = {}, prefix = "omem-te
  * changes. Returns the directory.
  */
 export function readyHome(home: string) {
+  holdOffUnlessSet(home);
   if (pgMode) openHome(home).db.close();
   return home;
 }
@@ -51,6 +52,20 @@ export function writeHomeConfig(home: string, config: Record<string, unknown>) {
   const path = join(home, "config.json");
   const database = existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>).database : undefined;
   writeFileSync(path, JSON.stringify(database === undefined ? config : { ...config, database }));
+}
+
+/**
+ * Like testApp(), a home started with `boot(home)` runs turns without an agent host unless OMEM_TEST_HOSTED=1 or its
+ * config.json says otherwise: a host outlives the turn (that is its point), and a test that checks what happens right
+ * after a turn (session cleanup, a reset) would see its process still holding the session.
+ */
+function holdOffUnlessSet(home: string) {
+  const path = join(home, "config.json");
+  if (!existsSync(path)) return;
+  const config = JSON.parse(readFileSync(path, "utf8")) as { agents?: { restartHold?: unknown } };
+  if (config.agents?.restartHold !== undefined) return;
+  config.agents = { ...config.agents, restartHold: { enabled: process.env.OMEM_TEST_HOSTED === "1" } };
+  writeFileSync(path, JSON.stringify(config));
 }
 
 function openOn(home: string, backend: "sqlite" | "postgres") {

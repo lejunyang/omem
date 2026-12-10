@@ -112,8 +112,10 @@ function fingerprintChanges(r: Probe, p: AgentProfile): string {
 function noteLapse(app: App, p: AgentProfile, r: Probe, cause: string) {
   const mark = `cloud-tools:lapse-noted:${p.id}`;
   const value = `${r.id}|${cause}`;
-  if (one<{ value: string }>(app.db, "select value from kv where key=?", mark)?.value === value) return;
-  run(app.db, "insert or replace into kv(key,value) values(?,?)", mark, value);
+  const was = one<{ value: string }>(app.db, "select value from kv where key=?", mark);
+  if (was?.value === value) return;
+  if (was) run(app.db, "update kv set value=? where key=?", value, mark);
+  else run(app.db, "insert into kv(key,value) values(?,?)", mark, value);
   notify(app, { userId: OWNER, title: `${p.name ?? p.id} 的确认失效了，现在按 L0 用`,
     body: `你确认过的 L${r.level} 不再生效：${cause}。在 设置 → 安全 → 云端后端调工具 重新探测并确认后恢复。`, urgency: "normal" });
 }

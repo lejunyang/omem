@@ -205,7 +205,7 @@ describe.skipIf(!linux || !initialPidNamespace)("Chromium locks left by browsers
     expect(await clearStaleLock(away)).toMatch(/另一台机器/);
 
     const held = profile();
-    const browser = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)", `--user-data-dir=${held}`]);
+    const browser = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)", "--", `--user-data-dir=${held}`]);
     try {
       await new Promise((r) => setTimeout(r, 200));
       symlinkSync(`${hostname()}-${await exited()}`, join(held, "SingletonLock"));

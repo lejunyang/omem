@@ -576,7 +576,7 @@ describe("serve-web across omem restarts", () => {
     expect(fresh.recorded.pid).not.toBe(first.recorded.pid);
     expect(fresh.token).not.toBe(first.token);
     stopIdeWeb();
-    expect(alive(fresh.recorded.pid)).toBe(false);
+    await expect.poll(() => alive(fresh.recorded.pid)).toBe(false);
     expect(existsSync(ideProcessFile(app.home))).toBe(false);
   }, 60000);
 

@@ -210,17 +210,21 @@ export async function runDesktop(ctx: ToolContext, token: string, mounts: Mounts
     if (res.statusCode !== 200) throw new Error("桌面执行器拒绝调用");
     output.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
     output.flushHeaders();
-    // Hold the last line back: the exit code comes last, and what the proxy refused meanwhile goes before it.
-    let tail = "";
+    // Output lines go on as they come (`aad assist` prints its one line and keeps running); only the exit code
+    // (`[0, code]`, always last) is held back, so what the proxy refused meanwhile goes before it.
+    let tail = "", exit = "";
     for await (const chunk of res) {
       tail += chunk;
-      const cut = tail.lastIndexOf("\n", tail.length - 2) + 1;
+      const cut = tail.lastIndexOf("\n") + 1;
       if (!cut) continue;
-      const ready = tail.slice(0, cut);
+      let ready = tail.slice(0, cut);
       tail = tail.slice(cut);
-      if (!output.write(ready)) await once(output, "drain", { signal });
+      const at = ready.startsWith("[0,") ? 0 : ready.indexOf("\n[0,") + 1;
+      if (at > 0 || ready.startsWith("[0,")) { exit += ready.slice(at); ready = ready.slice(0, at); }
+      if (ready && !output.write(ready)) await once(output, "drain", { signal });
     }
-    output.end((tail.startsWith("[0,") ? refusedMeanwhile(ctx, session, started) : "") + tail);
+    exit += tail;
+    output.end((exit.startsWith("[0,") ? refusedMeanwhile(ctx, session, started) : "") + exit);
   } finally { input.unpipe(req); req.destroy(); }
 }
 

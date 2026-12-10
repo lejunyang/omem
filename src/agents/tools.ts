@@ -504,7 +504,8 @@ async function querySourceSpaces(ctx: ToolContext) {
   if (!ctx.runId) return undefined;
   const granted = embeddingSpaces(ctx.app, null);
   if (!granted) return null;
-  return readWatchOrigins(ctx.app, ctx.runId, granted, ctx.app.config.embeddings.timeoutMs);
+  // A database read in the read process: its own budget, not the embedder's (a short one timed out while the process started and searched without vectors).
+  return readWatchOrigins(ctx.app, ctx.runId, granted);
 }
 
 /**

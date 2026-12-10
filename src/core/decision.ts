@@ -1,7 +1,7 @@
 import type { App } from "./app.ts";
 import { classifyError, pauseFor } from "./ai-errors.ts";
 import { noteProviderError, resumeAt } from "./ai-relay.ts";
-import { AiRateLimitWaitExpired } from "./ai-rate-limit.ts";
+import { AI_MINUTE, AiRateLimitWaitExpired } from "./ai-rate-limit.ts";
 import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, settleAiUsage } from "./ai-request.ts";
 import type { Config } from "./config.ts";
 import { baseOf, categoryStatus, clefModel, decisionStatus, decisionStatuses, type CategoryStatus, type DecisionChoice, type DecisionMedia, keyOf } from "./ai-keys.ts";
@@ -166,6 +166,8 @@ async function post(url: string, headers: Record<string, string>, body: Record<s
     ? await requestWithAiLimit(rate.app, rate.provider, rate.model, () => estimatedAiTokens(encoded, body, 256), { signal, deadline: rate.deadline }, send)
     : { response: await send() };
   const text = errorText ?? await r.text();
+  // Refused for the minute with no minute left before the deadline: skipped like a wait that would not fit, not set aside.
+  if (!r.ok && minuteRetriesExhausted && rate && Date.now() + AI_MINUTE >= rate.deadline) throw new AiRateLimitWaitExpired();
   if (!r.ok) throw Object.assign(new Error(`决策模型返回 ${r.status}：${text.slice(0, 300)}`), { status: r.status, body: text, minuteRetriesExhausted });
   try {
     const payload = JSON.parse(text);
