@@ -124,7 +124,7 @@ const mockOptions = computed(() => {
 
     <div class="field">
       <span>按目录或页面用别的规范</span>
-      <span class="hint">一个仓库里两端都有时（比如 PC 端和移动端 H5）各配一份：源码按目录，页面按地址或视口宽度；从上往下先中的那行算数，都不中用上面那份。<template v-if="isRepo && parentId && !ud.spec && !rows.length && parentScopes">现在跟所属业务空间的 {{ parentScopes }} 行；这里加了就整个用这里的。</template></span>
+      <span class="hint">一个仓库里两端都有时（比如 PC 端和移动端 H5）各配一份：源码按目录（仓库里的相对路径），页面按地址或视口宽度；从上往下先中的那行算数，都不中用上面那份。<template v-if="isRepo && parentId && !ud.spec && !rows.length && parentScopes">现在跟所属业务空间的 {{ parentScopes }} 行；这里加了就整个用这里的。</template></span>
       <div v-for="(row, i) in rows" :key="row.key" class="scope">
         <div class="scope-head">
           <UiSelect class="scope-spec" :model-value="row.spec" :options="scopeSpecOptions(row.spec)" :aria-label="`第 ${i + 1} 行用的规范`" @update:model-value="(v) => editRow(i, 'spec', String(v))" />
@@ -132,10 +132,10 @@ const mockOptions = computed(() => {
           <button type="button" class="btn sm icon ghost" :aria-label="`去掉第 ${i + 1} 行`" title="去掉这一行" @click="removeRow(i)"><Icon name="x" :size="14" /></button>
         </div>
         <div class="grid2">
-          <label class="field"><span>目录（一行一个，仓库里的相对路径）</span><textarea :value="row.paths" class="textarea mono" rows="2" placeholder="wap/**&#10;libs/h5_lib" @change="editRow(i, 'paths', ($event.target as HTMLTextAreaElement).value)" /></label>
+          <label class="field"><span>目录（一行一个）</span><textarea :value="row.paths" class="textarea mono" rows="2" placeholder="wap/**&#10;libs/h5_lib" @change="editRow(i, 'paths', ($event.target as HTMLTextAreaElement).value)" /></label>
           <label class="field"><span>页面地址（一行一个）</span><textarea :value="row.pages" class="textarea mono" rows="2" placeholder="/m/**&#10;*.m.example.com/**" @change="editRow(i, 'pages', ($event.target as HTMLTextAreaElement).value)" /></label>
         </div>
-        <label class="scope-width"><span>视口宽度不超过</span><input :value="row.maxWidth" class="input set-num" type="number" min="1" step="1" placeholder="不限" @change="editRow(i, 'maxWidth', ($event.target as HTMLInputElement).value)" /><span>px 的页面也算这一份</span></label>
+        <label class="scope-width"><span>视口不超过</span><input :value="row.maxWidth" class="input set-num" type="number" min="1" step="1" placeholder="不限" aria-label="视口宽度上限（px）" @change="editRow(i, 'maxWidth', ($event.target as HTMLInputElement).value)" /><span>px 的页面也用它</span></label>
         <span v-if="!row.spec" class="hint warn">选了规范这一行才会保存。</span>
       </div>
       <div><button type="button" class="btn sm" @click="addRow"><Icon name="plus" :size="14" /> 加一行</button></div>
