@@ -592,6 +592,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "DELETE /api/my/skills/:name": "self",
   "GET /api/my/skills/:name/file": "self",
   "POST /api/skills/:name/take-back": "owner",
+  "GET /api/skills/personal-stats": "owner",
   "GET /api/members/:id/skills": "owner",
   "GET /api/members/:id/skills/:name": "owner",
 
