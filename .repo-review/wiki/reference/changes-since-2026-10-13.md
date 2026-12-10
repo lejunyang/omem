@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-10
 ---
 
+## 2026-12-10：TraeX 自己的沙箱也能写 omem 宣布可写的目录
+
+一位成员借本人的 TraeX 登录画图，omem 在运行开头说可写的有 `~/.omem/runs/<运行>/scratch`，Python 往那里存图却报 `Errno 30 Read-only file system`。外层的 bwrap 是可写挂载；挡住它的是 TraeX 给每条命令套的内层沙箱（`:workspace` 权限档案只放工作目录和 `/tmp`）。旧式 `-c sandbox_workspace_write.writable_roots=[…]` 在权限档案下不生效（`traex sandbox linux -P :workspace` 实测）。
+
+- **目录条目**（`src/agents/catalog.ts`）：新字段 `extraWritable`，TraeX 为 `codex-permissions`。`extraWritableArgs` 生成 `-c default_permissions="omem"`、`-c permissions.omem.extends=":workspace"`、`-c permissions.omem.filesystem={"<目录>"="write",…}`。
+- **哪些目录**（`acp.ts` 启动时）：本人沙箱计划的 `work.rw`（草稿、产物、工作区、本人开的可写目录，不含后端自己的状态目录），成员沙箱的工作区，加 `$OMEM_ARTIFACTS`、`$OMEM_RUN_DIR`。
+- **实测**（TraeX 0.219 的 ACP）：会话默认就是 `auto`，不切模式时档案生效；显式 `session/set_mode` 会换回内置档案（omem 只在模式不同时才切）；一个不带档案建的会话，在带档案的新进程里 `session/load` 后也能写。
+- **测试**：`test/catalog.test.ts`。
+
 ## 2026-12-10：飞书文档正文里的本地图片能传上去了
 
 `lark_doc_update` 写 `<img path="@/tmp/图.png">`，批准后失败：`local image #1: file does not exist or its path is unsafe`。lark-cli 只认它当前目录下的相对路径，而宿主把正文写进一个 Agent 看不到的临时目录再在那里执行，所以无论绝对还是相对路径都对不上；沙箱里的 `/tmp` 在宿主上又是另一个目录。

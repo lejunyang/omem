@@ -775,6 +775,7 @@
 20. 临时工作区中依次运行 `git status`、`git remote update` 和 `git submodule update --remote`。两条远端更新均使用模拟 Git 登录，逐条核对 `command.execute` 的完整 argv 与 cwd。`status`、查看和增删 remote、`--remote` 仅作为路径名的子模块更新保持本地判定。再运行 `git archive --remote=<远端> master 某文件`：同样经执行器、用成员自己的 Git 登录，不在 Agent 沙箱里直接起 ssh；`git archive HEAD` 留在本地。成员登录了一份会写 `~/.ssh/config` 的 Git 登录（SSH 密钥）后，在沙箱里运行一条不在清单里的远端操作（如 `git submodule update --init`、`git remote show origin`，地址是 SSH 形式）：内部的 `ssh` 经执行器运行，argv 前面多了 `-F <他的账号目录>/.ssh/config`，主机校验和密钥都用他的，不再报 Host key verification failed。把那条操作的地址换成同一主机的 HTTPS 形式再跑一遍：沙箱里的 `git ls-remote --get-url <HTTPS 地址>` 给出 SSH 形式，操作同样成功；带口令的改写（`user:口令@主机:`、`https://令牌@主机/`）不进沙箱。
 
 21. `includeKinds` 只放 `review`、完全访问为 `sandboxed` 时发起一次交办：编码轮记“本轮未列入本人沙箱的运行类型：code”，评审项和评审负责人记“在 omem 沙箱里”和后端的完全访问模式；评审在编码工作区跑 vitest 不再申请跳出沙箱。HOME 没有写时复制层时，评审在沙箱里跑 vitest 能写链到主检出的 `node_modules/.vite-temp` 和工作树里被忽略的 `dist/`，写被跟踪的源码报只读。评审经 ACP 申请写 `node_modules/.vite-temp` 下的文件放行，改被跟踪的源码拒绝。模拟 Agent 停在一个没结束的命令里超过空闲时限：报错写出命令，换后端接着做，但这个后端不记“刚出故障”。
+22. 自带沙箱的后端（2026-12-10）：TraeX 在本人沙箱里跑一轮，让它用 Python 往 `$OMEM_RUN_DIR` 写一张图：写成功，没有 `Read-only file system`；进程参数里有 `default_permissions="omem"` 和列出草稿目录的 `permissions.omem.filesystem`，没有 `~/.trae`。让它往 HOME 下别的目录写仍失败。成员用借来的本人登录、恢复上一轮的会话时同样能写本轮的草稿目录。
 
 自动验证见 `test/command-executor.test.ts`、`test/own-sandbox.test.ts`、`test/own-sandbox-linux.test.ts`、`test/own-run.test.ts`、`test/workspace-mounts.test.ts`、`test/doubao-cli.test.ts`、`test/full-access.test.ts` 和 `test/agent-accounts.test.ts`。
 
