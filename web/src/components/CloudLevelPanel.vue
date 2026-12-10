@@ -73,8 +73,11 @@ async function confirm() {
       <span class="badge cl-level" :class="levelTone(level)">L{{ level }}</span>
       <span class="cl-what">{{ LEVEL_TEXT[level] }}</span>
       <span class="spacer" />
-      <button v-if="canConfirm" class="btn sm primary" @click="confirm">确认</button>
-      <button class="btn ghost sm" :disabled="probing || !!probeBlocked" :title="probeBlocked || '让这个后端在云端跑一次固定脚本，约一两分钟'" @click="probe">{{ probing ? "探测中…" : "探测" }}</button>
+      <template v-if="!status.shared">
+        <button v-if="canConfirm" class="btn sm primary" @click="confirm">确认</button>
+        <button class="btn ghost sm" :disabled="probing || !!probeBlocked" :title="probeBlocked || '让这个后端在云端跑一次固定脚本，约一两分钟'" @click="probe">{{ probing ? "探测中…" : "探测" }}</button>
+      </template>
+      <span v-else class="small muted">由主人统一探测和确认</span>
     </div>
     <p v-if="status.reason" class="cl-reason small" :title="status.reason">现在：{{ status.reason }}</p>
     <div class="cl-cols">
@@ -88,7 +91,7 @@ async function confirm() {
         </dl>
         <p v-else class="small muted">还没确认过探测。</p>
       </section>
-      <section v-if="pending" class="cl-col pending" :aria-label="pendingTitle">
+      <section v-if="pending && !status.shared" class="cl-col pending" :aria-label="pendingTitle">
         <h5>{{ pendingTitle }}</h5>
         <dl class="cl-facts">
           <template v-for="f in probeFacts(pending)" :key="`p-${f.label}`">

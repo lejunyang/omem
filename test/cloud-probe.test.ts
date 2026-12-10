@@ -134,7 +134,7 @@ it("says why a confirmed probe stopped applying", async () => {
   confirmProbe(app, profile.id, probe.id);
   expect(cloudAccess(app, profile).level).toBe(1);
   profile.args = ["--other"];
-  expect(cloudAccess(app, profile)).toEqual({ reason: expect.stringContaining("启动配置") });
+  expect(cloudAccess(app, profile)).toEqual({ reason: expect.stringContaining("后端的启动配置（命令、参数或环境变量）变了") });
   profile.args = [];
   expect(cloudAccess(app, profile).level).toBe(1);
   app.config.webUrl = "https://8.8.4.4";

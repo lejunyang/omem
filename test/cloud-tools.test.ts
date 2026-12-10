@@ -11,6 +11,8 @@ import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { testApp } from "./helpers.ts";
+import { storeConnection } from "../src/auth/vault.ts";
+import { DOUBAO_SCOPES } from "../src/agents/doubao.ts";
 
 it.each(["header", "url"] as const)("binds %s grants to one member, scope and turn", async mode => {
   const app = testApp();
@@ -26,8 +28,9 @@ it.each(["header", "url"] as const)("binds %s grants to one member, scope and tu
   createSpace(app, { id: "team", name: "项目 A" });
   createUser(app, { id: "reader", name: "用户" });
   addMember(app, "team", "reader", "reader");
-  const memberProbe = await probeCloud(app, profile.id, async (_app, _p, req) => ({ text: fakeCloudReceipt(app, req.prompt.match(/challenge\/([\w-]+)/)![1], mode), agent: "test", stopReason: "end_turn" }), "reader");
-  confirmProbe(app, profile.id, memberProbe.id, "reader");
+  // The member authorized Doubao: the owner's confirmation applies to them (no probe of their own).
+  app.config.lark.appId = "demo";
+  storeConnection(app, { userId: "reader", provider: "lark", accountId: "reader", accountName: "示例成员", scopes: DOUBAO_SCOPES, accessToken: "reader-token", expiresIn: 7200 });
   const id = createRun(app, { kind: "ask", title: "测试", userId: "reader" }).id;
   run(app.db, "update runs set status='running' where id=?", id);
   const data = (spaceId: string) => upsertSource(app, { spaceId, kind: "doc", title: "材料", uri: "doc", text: "项目说明" }).id;

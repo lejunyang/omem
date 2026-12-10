@@ -22,16 +22,16 @@ describe("cloud levels", () => {
     expect(confirmable(base, null)).toBe(true);
   });
 
-  it("says when, whose identity until when, the environment, Git and the reason", () => {
+  it("says when, whose identity, the environment, Git and the reason, not the sample token's expiry", () => {
     const facts = Object.fromEntries(probeFacts(base, now).map((f) => [f.label, f]));
     expect(facts["级别"].text).toBe("L3");
     expect(facts["身份"].text).toBe("sample-login · sample");
-    expect(facts["有效期"].text).toMatch(/^到 12 月 13 日/);
+    expect(facts["有效期"]).toBeUndefined();
     expect(facts["环境"].text).toContain("git 2.43.0");
     expect(facts["命令"].text).toBe("sample-cli");
     expect(facts["Git 往返"]).toMatchObject({ text: "通过 · 01234567", tone: "ok" });
     const expired = Object.fromEntries(probeFacts({ ...base, identity: { ...base.identity!, expiresAt: "2026-12-01T00:00:00Z" }, environment: { ...base.environment!, cli: "" } }, now).map((f) => [f.label, f]));
-    expect(expired["有效期"].tone).toBe("warn");
+    expect(expired["有效期"]).toBeUndefined();
     expect(expired["环境"].text).toBe("缺 omem 轻量 CLI");
   });
 
