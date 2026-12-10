@@ -5,6 +5,20 @@ kind: reference
 updated: 2026-12-11
 ---
 
+## 2026-12-11：个人技能，和它怎么变成团队技能
+
+方案和各处的实际做法在 `docs/v2/personal-skills.md`。
+
+- **个人层**（`src/agents/personal-skills.ts`）：每个人的技能放在 `library/_users/<用户>/skills/<名>/`，只进他自己的运行。成员要有本人给的“建自己的技能”（能力 `skills.own`，存在 `members.assist` 的 `skills` 里），只能放 SKILL.md 和 `references/` 下的 Markdown，每人 30 个。个人技能不能和团队技能同名；之后出现同名的以团队为准。本人也有一层，团队技能可以收回成个人的（`POST /api/skills/:name/take-back`）。
+- **运行和工具**：运行开头多一节“自己的技能”。`list_skills`、`read_skill` 按调用者带上个人的；`save_skill` 加了 `scope`，没有管理权限的人默认存个人的，只在他自己的对话里存，存了通知他。他删掉的助手写的技能，一个月内助手不再自己存。
+- **提给团队**（`src/agents/skill-share.ts`，工具 `share_skill`，`POST /api/my/skills/:name/share`）：留成一条 `share` 提议，落点是某个空间或全库，正文引用的材料必须是落点读得到的。采纳时可以改名、改正文、改落点；采纳后个人副本删掉，采不采纳都通知提的人。自己能管技能的人提的直接生效。
+- **成员改团队技能**：没有管理权限的人 `save_skill(scope="team")` 改已有的团队技能时留成提议，不直接写。
+- **空间挂载的读过滤**：挂在空间上的技能，成员只在读得到那个空间时能列能读（工具和 `GET /api/skills`）。原来只对借设备和派单的运行这样做。
+- **发现该晋升的**（`src/agents/skill-promote.ts`，设置 `agents.skillPromote`）：`read_skill` 读到个人技能时在 `kv` 里记用量；每晚提示用得多的（问他本人）、几个人写了相近的（告诉本人）、团队里已有相近的（告诉他），每条只说一次。统计接口 `GET /api/skills/personal-stats`。
+- **进化页和提议**：`profile_proposals` 多一种 `share`；`apply` 可以带改动，`reject` 可以带一句原因。技能提议的内容多了 `from` 和 `attach`。
+- **Agent 档案没有个人版**：个人化靠共用档案、按人的记忆和个人技能。
+- 没用真实模型跑过；library 跨设备同步是否带上 `_users/` 没核实。
+
 ## 2026-12-11：用谁的登录跑一条命令收成一张判定表，借登录跑的命令把文件交回来
 
 - **判定表**（`src/agents/credential-route.ts`）：`credentialExecution` 里那串依赖顺序的条件改成纯函数 `routeCredentialCall`：输入是一组事实，输出是一条出路（不处理、本人批准的写、按已知没权限借用、本人兜底、用自己的登录、缺登录时借用、提醒登录、拒绝、认不出失败后的重查）。行为和原来一样，表写在 docs/v2/credentials.md，测试枚举四千多种组合检查几条安全性质。以后加一种情况是改表和表的测试。
