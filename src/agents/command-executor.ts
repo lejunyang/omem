@@ -85,6 +85,18 @@ function kubeconfigPaths(app: App, user: string, scope: CommandSandbox, value: s
   });
 }
 
+/**
+ * ssh reads its config, keys and known_hosts from the passwd home, never $HOME, and inside the executor that is not
+ * a member's account home. A member's ssh, scp or sftp therefore names his own ~/.ssh/config (mounted with ~/.ssh),
+ * unless the call names one itself. Whatever reaches ssh (any git subcommand, a submodule, an IDL download tool)
+ * gets the member's SSH login this way, not only the git calls the gate counts as remote.
+ */
+export function memberSshArgs(command: string, args: readonly string[], home: string, member: boolean) {
+  if (!member || !["ssh", "scp", "sftp"].includes(command) || args.some(arg => /^-[^-o]*F/.test(arg))) return [...args];
+  const config = join(home, ".ssh", "config");
+  return statSync(config, { throwIfNoEntry: false })?.isFile() && canonical(config) === config ? ["-F", config, ...args] : [...args];
+}
+
 function executorMounts(app: App, user: string, scope: CommandSandbox, call: Call, command: CredentialCommand | undefined, git: boolean, npm: boolean,
   method?: CredentialMethod) {
   if (!isAbsolute(call.cwd)) throw new Error("工作目录必须是绝对路径");
@@ -301,9 +313,9 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
         (asRequester && !(borrowedAiLogin(live) && usableCredential(app, user, entry!.method.kind)))) throw new Error("运行、身份或规则已变化，请重新执行");
     const executionScope = entry?.command.memberCommandEnv && user !== OWNER ? { ...scope, workspace: { ro: [], rw: [] } } : scope;
     const place = desktop ? { cwd: call.cwd, shared: true } : executorCwd(executionScope, call.cwd);
-    const run = { ...call, cwd: place.cwd };
-    const mounts = executorMounts(app, user, executionScope, run, command, git, npm, asRequester ? entry!.method : undefined);
+    const mounts = executorMounts(app, user, executionScope, { ...call, cwd: place.cwd }, command, git, npm, asRequester ? entry!.method : undefined);
     const { home, ro, rw, file, env, masked, links } = mounts;
+    const run = { ...call, cwd: place.cwd, args: memberSshArgs(call.command, call.args, home, user !== OWNER) };
     // The relay and its runtime are read-only. Do not mount the service checkout in the executor.
     const controller = new AbortController();
     const cancel = () => controller.abort();

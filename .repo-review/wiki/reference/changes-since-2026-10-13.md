@@ -11,6 +11,7 @@ updated: 2026-12-10
 
 - `remoteGit`（`src/agents/git-command.ts`）：`archive` 带 `--remote` / `--remote=` 时算远端操作；`git archive HEAD` 仍是本地。
 - `remoteOnlyGit`（`src/agents/command-gate.ts`）认 `archive`：凭据插件只声明 `git archive` 等远端子命令时，本地 git 照旧在包装层直接放行，不逐条问宿主。
+- **不靠枚举的那一层**（`memberSshArgs`，`src/agents/command-executor.ts`）：ssh 只从系统账户的家目录读配置、密钥和 known_hosts，不看 `$HOME`；执行器里那不是成员的账号目录。成员的 `ssh` / `scp` / `sftp` 经执行器运行时加上 `-F <账号目录>/.ssh/config`（自己带 `-F` 的不改）。沙箱里任何 git 子命令或工具最后走到 `ssh`，都用他自己的 SSH 登录；子命令清单只决定哪些 git 整条交给执行器。HTTPS 远端仍只认清单。
 - 文档：`docs/v2/command-gate.md`、状态表、验收第 20 条。
 
 ## 2026-12-10：成员没在用的登录，后台不再每天提醒
