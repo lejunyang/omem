@@ -23,7 +23,7 @@ import { fileKind } from "./check/scan.ts";
 import { all } from "../core/db.ts";
 import { carryStatus, checkFindings, checkText, getCheck, recordCheck, type CheckOutcome } from "./checks.ts";
 import { lintWorkspaces, type LintRoot } from "./lint.ts";
-import { specNameFor } from "./spec.ts";
+import { hasSpaceSpec } from "./spec.ts";
 import type { Finding } from "./types.ts";
 
 /** Held up this many times in a row, the next finish goes through (and is marked for the review). */
@@ -82,7 +82,7 @@ export async function lintFinishedTask(app: App, opts: { rootId: string; runId: 
   if (app.config.uidesign?.lintOnFinish === false) return NOTHING;
   const { rootId, runId, seq } = opts;
   // Spaces without a spec cost nothing: no Git, no files read.
-  const withSpec = opts.worktrees.filter((w) => specNameFor(app, w.space));
+  const withSpec = opts.worktrees.filter((w) => hasSpaceSpec(app, w.space));
   if (!withSpec.length) return NOTHING;
   const { workDirOf } = await import("../agents/workspaces.ts");
   const roots: (LintRoot & { files: string[] })[] = [];
@@ -101,10 +101,11 @@ export async function lintFinishedTask(app: App, opts: { rootId: string; runId: 
   const workSpace = getRun(app, rootId).spaceId;
   const space = roots.find((r) => r.space === workSpace)?.space ?? roots[0].space;
   const target = finishTarget(rootId, seq);
-  const specs = [...new Set(roots.map((r) => specNameFor(app, r.space)!.name))].join(",");
+  const used = new Set<string>();
   const findings: Finding[] = [];
   const unreadable: string[] = [];
   let files = 0;
+  let unmatched = 0;
   for (const r of roots) {
     let out: Awaited<ReturnType<typeof lintWorkspaces>>;
     try {
@@ -114,14 +115,19 @@ export async function lintFinishedTask(app: App, opts: { rootId: string; runId: 
       continue;
     }
     const one = out.roots[0];
+    // Several specs for one repository (uidesign.specs): the check keeps every one it used, comma-joined.
+    for (const n of (one?.spec ?? "").split(",").filter(Boolean)) used.add(n);
+    unmatched += one?.unmatched ?? 0;
     if (one?.note === "spec-error") unreadable.push(out.text);
+    else for (const g of one?.groups ?? []) if (g.error) unreadable.push(`${r.space}：规范 ${g.spec}：${g.error}`);
     if (!one?.result) continue;
     files += one.result.files;
     // Several repositories: their files say which one (as the lint text of one call over several would).
     for (const f of one.result.findings) findings.push(roots.length > 1 ? { ...f, file: `${r.space}/${f.file}`, id: f.id.replace(/^src:/, `src:${r.space}/`) } : f);
   }
   const by = opts.userId ?? OWNER;
-  const base = { spaceId: space, runId, workId: rootId, taskSeq: seq, kind: "source" as const, target, spec: specs, by };
+  const specs = [...used].join(",");
+  const base = { spaceId: space, runId, workId: rootId, taskSeq: seq, kind: "source" as const, target, spec: specs || null, by };
   if (!findings.length && unreadable.length && !files) {
     const note = `设计规范读不了，这一项没有查界面规范：${unreadable.join("；")}`;
     const c = recordCheck(app, { ...base, outcome: "unchecked", findings: [], summary: { files: 0, note } });
@@ -130,7 +136,10 @@ export async function lintFinishedTask(app: App, opts: { rootId: string; runId: 
   const carried = carryStatus(app, target, "source", findings);
   const errors = carried.filter((f) => f.status === "open" && f.level === "error").length;
   const warns = carried.filter((f) => f.status === "open" && f.level !== "error").length;
-  const spoken = unreadable.length ? `另外有的规范读不了，没查：${unreadable.join("；")}` : undefined;
+  const spoken = [
+    unreadable.length ? `另外有的规范读不了，没查：${unreadable.join("；")}` : "",
+    unmatched ? `另有 ${unmatched} 个界面文件没有对应的设计规范，没查` : "",
+  ].filter(Boolean).join("；") || undefined;
   const summary = { files, ...(spoken ? { note: spoken } : {}) };
   // The open findings of the kept check, as the coder reads them.
   const text = (id: string) => checkText(getCheck(app, id), checkFindings(app, id, "open"));

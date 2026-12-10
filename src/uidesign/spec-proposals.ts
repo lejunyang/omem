@@ -5,7 +5,7 @@ import { all, one, run } from "../core/db.ts";
 import { HttpError, newId, now, sha256 } from "../core/util.ts";
 import {
   checkSpecName, componentSchema, exceptionSchema, overrideSchema, patternSchema, patternText, readRawSpec, readSpec, readSpecFile, ruleSchema,
-  SPEC_FILES, specChain, specExists, specNameFor, writeSpecFile, type Overlay, type RawSpec,
+  scopeText, SPEC_FILES, spaceSpecs, specChain, specExists, specNameFor, writeSpecFile, type Overlay, type RawSpec, type SpecWhere,
 } from "./spec.ts";
 import type { ComponentEntry } from "./types.ts";
 
@@ -39,7 +39,7 @@ export const specChangeSchema = z.discriminatedUnion("kind", [
 export type SpecChange = z.infer<typeof specChangeSchema>;
 export const specProposalInput = z.strictObject({
   space: z.string().max(100).optional().describe("哪个空间的规范，默认当前空间"),
-  spec: z.string().max(64).optional().describe("改它继承链上的哪一份，默认空间直接用的那份"),
+  spec: z.string().max(64).optional().describe("改哪一份：这个空间能用的任意一份（按目录或页面用的也算）或它们继承链上的；不给时例外按它的 file / page 选，其余用默认那份"),
   change: specChangeSchema,
 });
 
@@ -157,20 +157,33 @@ const toProposal = (r: Row): SpecProposal => ({
   decidedBy: r.decided_by, decidedAt: r.decided_at, note: r.decision_note, commit: r.commit_hash,
 });
 
-/** Which spec a proposal from this space is for: the space's own, or one up its `extends` chain. */
-export function proposalSpec(app: App, spaceId: string, requested?: string) {
-  const which = specNameFor(app, spaceId);
-  if (!which) throw new HttpError(400, "这个空间还没有设计规范：请本人先在空间设置里指定 uidesign.spec");
-  checkSpecName(which.name);
-  if (!requested || requested === which.name) return which.name;
-  if (!specChain(app, which.name).includes(requested)) throw new HttpError(400, `规范 ${requested} 不在这个空间所用规范 ${which.name} 的继承链上`);
-  return requested;
+/**
+ * Which spec a proposal from this space is for: any one the space can use (`uidesign.spec`,
+ * `uidesign.specs`) or one up their `extends` chains. Not given: the one for `where` (an exception's
+ * file or page), else the default one; a space with only scoped specs and no place says to choose.
+ */
+export function proposalSpec(app: App, spaceId: string, requested?: string, where?: SpecWhere) {
+  const usable = spaceSpecs(app, spaceId);
+  if (!usable.length) throw new HttpError(400, "这个空间还没有设计规范：请本人先在空间设置里指定 uidesign.spec");
+  if (requested) {
+    if (usable.some((s) => s.name === requested)) return checkSpecName(requested);
+    if (!usable.some((s) => specChain(app, s.name).includes(requested)))
+      throw new HttpError(400, `规范 ${requested} 不是这个空间能用的规范，也不在它们的继承链上；能用的：${usable.map((s) => `${s.name}（${scopeText(s)}）`).join("、")}`);
+    return requested;
+  }
+  const which = (where ? specNameFor(app, spaceId, where) : null) ?? specNameFor(app, spaceId);
+  if (which) return checkSpecName(which.name);
+  const names = [...new Set(usable.map((s) => s.name))];
+  if (names.length === 1) return checkSpecName(names[0]);
+  throw new HttpError(400, `这个空间按目录或页面用几份规范、没有默认的那份：用 spec 指定改哪一份（${usable.map((s) => `${s.name}（${scopeText(s)}）`).join("、")}）`);
 }
 
 /** Record a proposal. The change must leave the spec readable now; it is not written. */
 export function proposeSpecChange(app: App, input: { space: string; spec?: string; change: SpecChange }, by: { userId: string; runId: string | null; conversationId: string | null }) {
   const change = specChangeSchema.parse(input.change);
-  const spec = proposalSpec(app, input.space, input.spec);
+  // An exception names its file or page: the spec that covers that place.
+  const where: SpecWhere | undefined = change.kind === "exception" ? (change.value.file ? { file: change.value.file } : change.value.page ? { page: change.value.page } : undefined) : undefined;
+  const spec = proposalSpec(app, input.space, input.spec, where);
   const next = nextFile(app, spec, change);
   readSpec(app, spec, new Map([[`${spec}/${next.file}`, next.content]]) as Overlay);
   const id = newId("usp");

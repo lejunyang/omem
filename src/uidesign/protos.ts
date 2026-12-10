@@ -34,7 +34,8 @@ import type { ViewComponent } from "../agents/ui-blocks.ts";
 import { checkProbe } from "./check/page-rules.ts";
 import { carryStatus, recordCheck } from "./checks.ts";
 import { inProtoPaths, repoProtoGaps, repoProtoOf, sceneAddress, type RepoProto } from "./repo-proto.ts";
-import { loadSpec, SpecError } from "./spec.ts";
+import { loadSpecNamed, SpecError, spaceSpecs, specNameFor, type SpecChoice } from "./spec.ts";
+import { folderProbe } from "./spec-scope.ts";
 import type { Finding, Probe, Spec } from "./types.ts";
 
 export const PROTOTYPER = "uidesign-prototyper";
@@ -224,8 +225,9 @@ export function listProtos(app: App, userId: string, opts: { spaceId?: string; s
 // ---- the screenshot and page check of a scene (B1b registers what takes them) -----------------
 
 export type SceneShot = { data: Uint8Array; name?: string };
-/** Open `url` (on this machine) as a page and read it: a screenshot, and the page as a tree with computed styles. */
-export type SceneCapture = (url: string, opts: { scene: string; protoId: string; version: number; viewport?: [number, number] }) => Promise<{ shot?: SceneShot; probe?: Probe }>;
+/** Open `url` (on this machine) as a page and read it: a screenshot, and the page as a tree with computed styles.
+ * `path`: the scene's page in the app (what picks a spec among `uidesign.specs`). */
+export type SceneCapture = (url: string, opts: { scene: string; protoId: string; version: number; viewport?: [number, number]; path?: string }) => Promise<{ shot?: SceneShot; probe?: Probe }>;
 let capture: SceneCapture | null = null;
 /** The headless page snapshot (B1b) registers here; without one, versions are kept without screenshots. */
 export function setSceneCapture(fn: SceneCapture | null) {
@@ -270,6 +272,33 @@ export async function protoConventions(app: App, p: Pick<UiProto, "id" | "carrie
   const { previewCommands } = await import("../agents/previews.ts");
   const { pageConventions, playgroundOfProto } = await import("./playground.ts");
   return pageConventions(p.id, playgroundOfProto(app, p), previewCommands(repo.settings));
+}
+
+/**
+ * The spec a prototype is checked with (its repository's specs, `uidesign.specs`): by the scene's page
+ * and viewport when a scoped spec covers it; else by the first of the prototype's folders
+ * (`repoProto.paths`, a standalone page's own folder) a scoped spec covers; else the default one.
+ */
+export async function protoSpecChoice(app: App, p: Pick<UiProto, "id" | "carrier" | "spaceId" | "repoSpaceId">, page?: { path: string; width?: number }): Promise<SpecChoice | null> {
+  if (page) {
+    const c = specNameFor(app, p.repoSpaceId, { page: page.path, ...(page.width ? { width: page.width } : {}) });
+    if (c?.scope) return c;
+  }
+  if (spaceSpecs(app, p.repoSpaceId).some((s) => !s.default)) {
+    const cfg = await protoConventions(app, p).catch(() => null);
+    for (const g of cfg?.paths ?? []) {
+      const f = folderProbe(g);
+      const c = f ? specNameFor(app, p.repoSpaceId, { file: f }) : null;
+      if (c?.scope) return c;
+    }
+  }
+  return specNameFor(app, p.repoSpaceId);
+}
+
+/** That spec read (null: none, or not in the library); throws SpecError when it does not read. */
+export async function loadProtoSpec(app: App, p: Pick<UiProto, "id" | "carrier" | "spaceId" | "repoSpaceId">, page?: { path: string; width?: number }): Promise<Spec | null> {
+  const c = await protoSpecChoice(app, p, page);
+  return c ? loadSpecNamed(app, c.name) : null;
 }
 
 /** May this person start a prototype in this repository, and work on one there. */
@@ -652,17 +681,16 @@ async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: SnapshotA
     await new Promise((r) => setTimeout(r, 500));
     route = previewRoute(app, p.previewId);
   }
-  let spec: Spec | null = null;
-  let specNote = "";
-  if (capture) {
+  // Each scene's spec by its page and the viewport it was taken at (a repository with a mobile spec for some pages).
+  const specFor = async (path: string, width?: number): Promise<{ spec: Spec | null; note: string }> => {
     try {
-      spec = loadSpec(app, p.repoSpaceId);
-      if (!spec) specNote = "这个空间还没有设计规范，没有页面检查";
+      const spec = await loadProtoSpec(app, p, { path, ...(width ? { width } : {}) });
+      return { spec, note: spec ? "" : "这个空间还没有设计规范，没有页面检查" };
     } catch (e) {
       if (!(e instanceof SpecError)) throw e;
-      specNote = `设计规范读不了，没有页面检查：${e.message}`;
+      return { spec: null, note: `设计规范读不了，没有页面检查：${e.message}` };
     }
-  }
+  };
   const out: ProtoScene[] = [];
   for (const s of list) {
     const scene: ProtoScene = { name: s.name, ...(s.title ? { title: s.title } : {}), path: s.path, url: null, opened: null };
@@ -680,7 +708,7 @@ async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: SnapshotA
     if (scene.opened && capture) {
       const host = route.hosts[0] === "::" ? "[::1]" : route.hosts[0]?.includes(":") ? `[${route.hosts[0]}]` : route.hosts[0] === "0.0.0.0" || !route.hosts[0] ? "127.0.0.1" : route.hosts[0];
       try {
-        const c = await capture(`http://${host}:${route.port}${address}`, { scene: s.name, protoId: p.id, version: seq });
+        const c = await capture(`http://${host}:${route.port}${address}`, { scene: s.name, protoId: p.id, version: seq, path: s.path });
         if (c.shot) {
           const { attachBytes } = await import("../agents/artifacts.ts");
           const art = await attachBytes(app, runId, c.shot.data, c.shot.name ?? `${p.id}-v${seq}-${s.name}.png`, { source: "check", by: "host", caption: `原型「${p.title}」第 ${seq} 版 · ${s.title ?? s.name}` });
@@ -691,6 +719,7 @@ async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: SnapshotA
           const probe = { ...c.probe, scene: s.name };
           const { saveProbe } = await import("./probe-store.ts");
           scene.probe = saveProbe(app, runId, probe, p.repoSpaceId);
+          const { spec, note: specNote } = await specFor(s.path, probe.viewport?.[0]);
           if (spec) scene.page = scenePageCheck(app, p, s.name, probe, scene.probe, spec, runId);
           else if (specNote) scene.note = specNote;
         }
