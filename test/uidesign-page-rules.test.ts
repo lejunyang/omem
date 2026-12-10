@@ -231,6 +231,40 @@ describe("page finding filters and text", () => {
     expect(checkProbe(p, s, { rules: [] })).toEqual({ nodes: 1, more: {}, findings: [] });
   });
 
+  it("leaves the library's own elements out of the color, spacing and font rules, but not what the page puts inside them", () => {
+    const s = spec();
+    s.libraryClasses = ["kit-"];
+    const off = { color: "#aaa", bg: "red", fontSize: 13, gap: 5, pad: [5, 5, 5, 5] as [number, number, number, number] };
+    const root = node("page", { sel: "#app", children: [
+      // A component of the spec, by its classPrefix: itself and its parts.
+      node("b", { sel: "#app > button.acme-btn.acme-btn-primary", tag: "button", text: "退款", comp: { name: "Button" }, style: off, children: [
+        node("b-text", { sel: "#app > button.acme-btn.acme-btn-primary > span.acme-btn__text", text: "退款", style: off }),
+      ] }),
+      // A library element the spec does not list, by rules.yaml libraryClasses; what the page puts in it is the page's.
+      node("pop", { sel: "#app > div.kit-popover:nth-of-type(2)", style: off, children: [
+        node("slot", { sel: "#app > div.kit-popover:nth-of-type(2) > div.refund-tip", text: "说明", style: off }),
+      ] }),
+      // Only a whole prefix or one continued after - or _ counts.
+      node("near", { sel: "#app > div.acme-btns", text: "按钮组", style: off }),
+      node("second", { sel: "#app > div.wrap.acme-input_inner", text: "输入", style: off }),
+    ] });
+    const r = checkProbe(probe(root), s, { rules: ["token-color", "spacing-scale", "font-scale"] });
+    expect([...new Set(r.findings.map((f) => f.node))]).toEqual(["#app > div.kit-popover:nth-of-type(2) > div.refund-tip", "#app > div.acme-btns"]);
+    expect(r.library).toBe(4);
+    expect(pageCheckText(r)).toContain("其中 4 个是组件库自己的元素，没有查颜色、间距和字号。");
+
+    // The other rules still look at them.
+    const faint = node("c", { sel: "#app > div.acme-input", text: "很浅的文字", style: off });
+    expect(checkProbe(probe(faint), s, { rules: ["token-color", "contrast"] }).findings.map((f) => f.rule)).toEqual(["contrast"]);
+
+    // A spec that names no prefix checks everything, and reports no count.
+    const none = spec();
+    for (const c of none.components) delete c.code?.classPrefix;
+    const all = checkProbe(probe(node("b", { sel: "#app > button.acme-btn", text: "退款", style: off })), none, { rules: ["token-color"] });
+    expect(all.findings.length).toBeGreaterThan(0);
+    expect(all.library).toBeUndefined();
+  });
+
   it("caps each rule independently, keeps stable ids, and folds counts again in the text", () => {
     const s = spec();
     s.rules.push({ id: "text-overflow", level: "error" });
