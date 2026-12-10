@@ -17,7 +17,7 @@ import type { Probe, Spec } from "./types.ts";
 
 export const NO_PROBE = "这台机器上还没有页面快照：没有装 ai-auto-desktop（aad），宿主打不开无界面浏览器。本人可以在 设置 → 设备 里安装，或运行 omem setup desktop；装好之前只能用本人浏览器里的扩展采页面（via=browser）";
 const ALERT_TITLE = "这台机器上还没有页面快照";
-const DEFAULT_VIEWPORT: [number, number] = [1440, 900];
+export const DEFAULT_VIEWPORT: [number, number] = [1440, 900];
 const DEFAULT_TIMEOUT_MS = 45_000;
 /** After the load event: a single-page app still renders its first screen. */
 const SETTLE_MS = 800;
@@ -273,15 +273,15 @@ export async function captureUrl(app: App, url: string, opts: CaptureOptions = {
 
 /**
  * What prototypes register (`setSceneCapture`, uidesign/protos.ts): a scene's page through
- * `captureUrl`, with the components of the repository's spec recognized.
+ * `captureUrl`, with the components of the repository's spec recognized (the one for the scene's page
+ * and viewport when the repository has several, protos.ts `protoSpecChoice`).
  */
 export function sceneCaptureFor(app: App) {
-  return async (url: string, opts: { scene: string; protoId: string; version: number; viewport?: [number, number] }) => {
+  return async (url: string, opts: { scene: string; protoId: string; version: number; viewport?: [number, number]; path?: string }) => {
     let spec: Spec | null = null;
     try {
-      const { getProto } = await import("./protos.ts");
-      const { loadSpec } = await import("./spec.ts");
-      spec = loadSpec(app, getProto(app, opts.protoId).repoSpaceId);
+      const { getProto, loadProtoSpec } = await import("./protos.ts");
+      spec = await loadProtoSpec(app, getProto(app, opts.protoId), opts.path ? { path: opts.path, width: (opts.viewport ?? DEFAULT_VIEWPORT)[0] } : undefined);
     } catch {
       spec = null; // no spec, or one that does not read: the page is read all the same, without components
     }

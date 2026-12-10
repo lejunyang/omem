@@ -15,6 +15,10 @@ export function registerUiDesignWalkRoutes(server: FastifyInstance, app: App, wh
     url: z.string().min(1).max(4000),
     space: z.string().min(1).max(100).optional(),
     baseline: z.string().min(1).max(2000).optional(),
+    // One of the space's specs instead of the one picked by the page's address and viewport (uidesign.specs).
+    spec: z.string().min(1).max(64).optional(),
+    // The viewport width the extension reports, for the first step (the probe carries its own).
+    width: z.number().int().min(1).max(20_000).optional(),
     // The extension's collect result as JSON text (the channel's 3 MB budget; walk.ts says why when it is over).
     probe: z.string().min(2).max(WALK_PROBE_CHARS + 1).optional(),
   });
