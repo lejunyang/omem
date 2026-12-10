@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { request } from "node:http";
 import { resolve } from "node:path";
 import type { App } from "../core/app.ts";
-import { one, run } from "../core/db.ts";
+import { all, one, run } from "../core/db.ts";
 import { scanPorts } from "../core/listening.ts";
 import { commandLine, killPid } from "../core/procs.ts";
 import { findSpace } from "../core/spaces.ts";
@@ -30,6 +30,8 @@ export type PreviewStatus = "preparing" | "starting" | "running" | "exited" | "s
  */
 export type PreviewEnd = "idle" | "omem" | "stopped" | "replaced" | "gone" | "exited" | "failed";
 const RESUMABLE: PreviewEnd[] = ["idle", "omem"];
+/** An ended preview's own port keeps answering (a page that says it stopped) this long. */
+export const DIRECT_LINGER_MS = 10 * 60_000;
 export type PreviewView = {
   id: string;
   run: string;
@@ -51,6 +53,12 @@ export type PreviewView = {
    * command uses OMEM_PREVIEW_BASE); the dev server serves under it. `/` otherwise.
    */
   base: string;
+  /**
+   * The preview's own port (`preview.ports`, server/preview-direct.ts) when it opens from `/` there: its
+   * number, or why it has none (the range is used up, the port is taken). Null when that way is off or
+   * the preview opens by path.
+   */
+  direct: { port: number | null; reason: string | null } | null;
   log: string;
 };
 
@@ -169,6 +177,7 @@ function end(app: App, p: Preview, status: PreviewStatus, reason: string | null,
   children.delete(p.id);
   remember(app);
   if (app.db.isOpen) run(app.db, "update preview_records set ended_at = ?, end_kind = ? where id = ?", p.endedAt, kind, p.id);
+  if (app.db.isOpen) changed(app);
   // Ended ones stay listed a while, so the page can say why; then they go.
   setTimeout(() => {
     if (previews.get(p.id) === p) previews.delete(p.id);
@@ -211,15 +220,23 @@ export function startPreview(app: App, b: { run: string; space: string; name?: s
   const setupAs = setup ? setupKey(target.folder, setup) : null;
   const now = Date.now();
   const base = pathPreviews(app) && usesPreviewBase(cmd.command) ? previewBasePath(id) : "/";
+  // Started again under the same id: it keeps its own port (its links name it).
+  const kept = previewRecord(app, id)?.direct_port ?? null;
   const p: Preview = {
     id, run: root, space: b.space, folder: target.folder, branch: target.branch, name: cmd.name, command: cmd.command,
-    status: setupAs ? "preparing" : "starting", ports: [], startedAt: new Date(now).toISOString(), endedAt: null, exitCode: null, reason: null, base,
+    status: setupAs ? "preparing" : "starting", ports: [], startedAt: new Date(now).toISOString(), endedAt: null, exitCode: null, reason: null, base, direct: null,
     pid: -1, current: "", log: "", idleSince: now, commandAt: now, everPorts: false, lastScan: 0, scanning: false, endKind: null,
   };
   previews.set(id, p);
   // Started again under the same id: the record is renewed (its key links stay).
   run(app.db, "delete from preview_records where id = ?", id);
   run(app.db, "insert into preview_records(id, run_id, space_id, name, base, started_at) values(?,?,?,?,?,?)", id, root, b.space, cmd.name, base === "/" ? "" : base, p.startedAt);
+  // Not opened by path: its own port, when that way is on.
+  if (base === "/" && directRange(app)) {
+    p.direct = allocateDirect(app, id, kept);
+    if (p.direct.port) run(app.db, "update preview_records set direct_port = ? where id = ?", p.direct.port, id);
+  }
+  changed(app);
   const go = () => {
     Object.assign(p, { status: "starting", commandAt: Date.now() });
     launch(app, p, cmd.command, (code) => {
@@ -324,7 +341,10 @@ async function scan(app: App, p: Preview) {
     const before = new Map(p.ports.map((x) => [x.port, x]));
     p.ports = s.listening.map((l) => ({ port: l.port, hosts: l.hosts, page: before.get(l.port)?.page ?? null, connections: s.connections.get(l.port) ?? 0 }));
     if (p.ports.length) p.everPorts = true;
-    if (p.ports.length && p.status === "starting") Object.assign(p, { status: "running", idleSince: Date.now() });
+    if (p.ports.length && p.status === "starting") {
+      Object.assign(p, { status: "running", idleSince: Date.now() });
+      changed(app);
+    }
     // A dev server can listen before its first build is done and answer 404 meanwhile: ask again for a while.
     for (const x of p.ports) if (x.page === null || (x.page === false && Date.now() - p.commandAt < 180_000)) x.page = await isPage(x.hosts[0], x.port, p.base);
     const now = Date.now();
@@ -377,11 +397,12 @@ export function previewDial(id: string, port: number): { hosts: string[]; opened
 
 // ---- opened by path on the preview port (server/preview-open.ts) ---------------------------------
 
-export type PreviewRecord = { id: string; run_id: string; space_id: string; name: string; base: string; started_at: string; ended_at: string | null; end_kind: PreviewEnd | null };
+export type PreviewRecord = { id: string; run_id: string; space_id: string; name: string; base: string; started_at: string; ended_at: string | null; end_kind: PreviewEnd | null; direct_port: number | null };
 
 /** What a preview id was started from: kept after it ends, so its link can start it again. */
 export function previewRecord(app: App, id: string): PreviewRecord | null {
-  return one<PreviewRecord>(app.db, "select id, run_id, space_id, name, base, started_at, ended_at, end_kind from preview_records where id = ?", id) ?? null;
+  const r = one<PreviewRecord>(app.db, "select id, run_id, space_id, name, base, started_at, ended_at, end_kind, direct_port from preview_records where id = ?", id);
+  return r ? { ...r, direct_port: r.direct_port == null ? null : Number(r.direct_port) } : null;
 }
 
 /** The space a preview belongs to, running or ended: who may open it is decided by this space. */
@@ -394,7 +415,7 @@ export function previewSpace(app: App, id: string): string | null {
  * main one: the first that answers with a web page, else the first.
  */
 export type PreviewRoute =
-  | { state: "running"; base: string; port: number; hosts: string[]; ports: number[]; opened: () => void }
+  | { state: "running"; base: string; port: number; hosts: string[]; ports: number[]; main: number; opened: () => void }
   | { state: "starting"; base: string }
   | { state: "ended"; reason: string | null; resumable: boolean }
   | { state: "unknown" };
@@ -403,12 +424,13 @@ export function previewRoute(app: App, id: string, port?: number): PreviewRoute 
   const p = previews.get(id);
   if (p && live(p)) {
     if (p.status !== "running" || !p.ports.length) return { state: "starting", base: p.base };
-    const x = (port ? p.ports.find((q) => q.port === port) : null) ?? p.ports.find((q) => q.page) ?? p.ports[0];
-    return { state: "running", base: p.base, port: x.port, hosts: x.hosts, ports: p.ports.map((q) => q.port), opened: () => (p.idleSince = Date.now()) };
+    const main = p.ports.find((q) => q.page) ?? p.ports[0];
+    const x = (port ? p.ports.find((q) => q.port === port) : null) ?? main;
+    return { state: "running", base: p.base, port: x.port, hosts: x.hosts, ports: p.ports.map((q) => q.port), main: main.port, opened: () => (p.idleSince = Date.now()) };
   }
   const r = previewRecord(app, id);
   if (!r) return p ? { state: "ended", reason: p.reason, resumable: false } : { state: "unknown" };
-  return { state: "ended", reason: p?.reason ?? null, resumable: !!r.end_kind && RESUMABLE.includes(r.end_kind) && !!r.base };
+  return { state: "ended", reason: p?.reason ?? null, resumable: !!r.end_kind && RESUMABLE.includes(r.end_kind) && (!!r.base || !!r.direct_port) };
 }
 
 /**
@@ -430,11 +452,98 @@ export function resumePreview(app: App, id: string): { ok: true } | { ok: false;
   if (!target) return { ok: false, reason: "这个预览已经停了，它的工作区也已经收回" };
   const cmd = target.commands.find((c) => c.name === r.name);
   if (!cmd) return { ok: false, reason: `这个预览已经停了：预览命令“${r.name}”已经不在空间设置里` };
-  if (!pathPreviews(app) || !usesPreviewBase(cmd.command)) return { ok: false, reason: "这个预览已经停了：它的预览命令没有用 OMEM_PREVIEW_BASE，不能经链接打开" };
+  const byPath = pathPreviews(app) && usesPreviewBase(cmd.command);
+  if (!byPath && !(r.direct_port && directRange(app))) return { ok: false, reason: "这个预览已经停了：它的预览命令没有用 OMEM_PREVIEW_BASE，不能经链接打开" };
   try {
     startPreview(app, { run: r.run_id, space: r.space_id, name: r.name }, id);
     return { ok: true };
   } catch (e) {
     return { ok: false, reason: (e as Error).message };
   }
+}
+
+// ---- a preview's own port (`preview.ports`, server/preview-direct.ts) ----------------------------
+
+/** The range read when the server started (null: off); the listeners follow `onPreviewsChanged`. */
+const directRanges = new WeakMap<App, { from: number; to: number } | null>();
+/** Ports of the range something else on this machine listens on: skipped when giving one out. */
+const busyPorts = new WeakMap<App, Set<number>>();
+const watchers = new Set<(app: App) => void>();
+
+export function useDirectRange(app: App, range: { from: number; to: number } | null) {
+  directRanges.set(app, range);
+  busyPorts.delete(app);
+}
+export const directRange = (app: App) => directRanges.get(app) ?? null;
+
+/** Called when a preview starts, comes up or ends (the direct listeners follow). */
+export function onPreviewsChanged(fn: (app: App) => void): () => void {
+  watchers.add(fn);
+  return () => void watchers.delete(fn);
+}
+function changed(app: App) {
+  for (const w of watchers) {
+    try {
+      w(app);
+    } catch (e) {
+      console.error(`[omem] 预览状态的监听出错：${(e as Error).message}`);
+    }
+  }
+}
+
+/** Something else listens on this port of the range: the preview that had it says why; the next ones skip it. */
+export function noteDirectBusy(app: App, id: string, port: number, why: string) {
+  let s = busyPorts.get(app);
+  if (!s) busyPorts.set(app, (s = new Set()));
+  s.add(port);
+  const p = previews.get(id);
+  if (p?.direct?.port === port) p.direct = { port, reason: `直通端口 ${port} 没能监听（${why}）：这台机器上可能有别的程序占着它` };
+}
+export function noteDirectListening(app: App, id: string, port: number) {
+  busyPorts.get(app)?.delete(port);
+  const p = previews.get(id);
+  if (p?.direct?.port === port && p.direct.reason) p.direct = { port, reason: null };
+}
+
+/**
+ * A port of the range for preview `id`: the one it had (started again under its id), else one no record
+ * holds, else the one of the longest-ended preview no live key link opens (that one's old link stops
+ * working). None left: why, and the preview runs on without one.
+ */
+function allocateDirect(app: App, id: string, kept: number | null): { port: number | null; reason: string | null } {
+  const range = directRange(app)!;
+  const busy = busyPorts.get(app) ?? new Set<number>();
+  if (kept && kept >= range.from && kept <= range.to) return { port: kept, reason: null };
+  const held = new Set(all<{ direct_port: number }>(app.db, "select direct_port from preview_records where direct_port between ? and ? and id <> ?", range.from, range.to, id).map((r) => Number(r.direct_port)));
+  for (let n = range.from; n <= range.to; n++) if (!held.has(n) && !busy.has(n)) return { port: n, reason: null };
+  const old = all<{ id: string; direct_port: number }>(app.db,
+    `select r.id, r.direct_port from preview_records r
+      where r.direct_port between ? and ? and r.ended_at is not null and r.id <> ?
+        and not exists (select 1 from preview_keys k where k.preview_id = r.id and k.revoked_at is null and k.expires_at > ?)
+      order by r.ended_at limit 50`, range.from, range.to, id, isoNow())
+    .find((r) => !busy.has(Number(r.direct_port)) && !(previews.has(r.id) && live(previews.get(r.id)!)));
+  if (old) {
+    run(app.db, "update preview_records set direct_port = null where id = ?", old.id);
+    return { port: Number(old.direct_port), reason: null };
+  }
+  return { port: null, reason: `直通端口（preview.ports ${range.from}-${range.to}）都被别的预览占着（开着的，或停了但还有没过期的钥匙链接）：这个预览只能本人看。作废用不着的钥匙链接，或在设置里放宽端口范围` };
+}
+
+/** The preview that holds this port of the range, or null. */
+export function previewByDirectPort(app: App, port: number): string | null {
+  return one<{ id: string }>(app.db, "select id from preview_records where direct_port = ? order by started_at desc limit 1", port)?.id ?? null;
+}
+
+/**
+ * The previews whose own port should listen now: running or starting ones, ones a link starts again
+ * (ended for being idle or with omem), and ones that ended a moment ago (their link says they stopped).
+ */
+export function directListeners(app: App): { id: string; port: number }[] {
+  const range = directRange(app);
+  if (!range || !app.db.isOpen) return [];
+  const linger = new Date(Date.now() - DIRECT_LINGER_MS).toISOString();
+  return all<{ id: string; direct_port: number; ended_at: string | null; end_kind: PreviewEnd | null }>(app.db,
+    "select id, direct_port, ended_at, end_kind from preview_records where direct_port between ? and ?", range.from, range.to)
+    .filter((r) => !r.ended_at || (!!r.end_kind && RESUMABLE.includes(r.end_kind)) || r.ended_at > linger)
+    .map((r) => ({ id: r.id, port: Number(r.direct_port) }));
 }

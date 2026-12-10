@@ -181,6 +181,8 @@ export const ownerControls: Record<string, string[]> = {
   "preview.port": [],
   "preview.host": [],
   "preview.url": [],
+  // Each preview's own port (server/preview-direct.ts): which ports of this machine open agent-written pages.
+  "preview.ports": [],
   "notify.outlets": [],
   "notify.outletAskGrants": [],
   "notify.itemPush": [],
