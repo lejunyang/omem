@@ -1,5 +1,5 @@
-import type { PlatformDoc, PluginApi, PluginConnection } from "../../src/plugins/types.ts";
-import { fileKey } from "./api.ts";
+import type { PluginApi, PluginConnection } from "../../src/plugins/types.ts";
+import { fileChanges, readFile, readPage } from "./pages.ts";
 import { registerReadTools } from "./read-tools.ts";
 import { registerWriteTools, WRITE_FEATURES } from "./write-tools.ts";
 
@@ -7,70 +7,18 @@ export { fileKey, nodeId } from "./api.ts";
 export { figmaColor, figmaToProbe, fitProbes } from "./probe.ts";
 export { stylesToTokens, variablesToTokens } from "./tokens.ts";
 export { componentCatalog } from "./components.ts";
+export { commentsText, readPage, renderPage, richText } from "./pages.ts";
 
 /**
- * Figma (docs/v2/connectors.md): a design file as text: its pages, the frames on each page with the
- * text in them and the components they hold, then the comments, placed on the frame they point at.
- * A project or a team is watched by the files in it that changed.
+ * Figma (docs/v2/connectors.md): a design file kept page by page (pages.ts): each page its frames
+ * with their text in reading order, links and components, then the comments pinned on it. A watched
+ * file yields its pages when it changed; a project or a team yields the files in it that changed.
  */
-type Node = { id: string; name: string; type: string; visible?: boolean; characters?: string; children?: Node[] };
-type File = { name: string; lastModified: string; version?: string; document: Node };
-type Comment = { id: string; message: string; created_at: string; resolved_at?: string | null; parent_id?: string; user?: { handle?: string }; client_meta?: { node_id?: string } };
-
 async function json<T>(c: PluginConnection, path: string): Promise<T> {
   const r = await c.fetch(path, { headers: { accept: "application/json" } });
   const t = await r.text();
   if (!r.ok) throw Object.assign(new Error(`Figma ${path.split("?")[0]}：HTTP ${r.status} ${t.slice(0, 200)}`), { status: r.status });
   return JSON.parse(t) as T;
-}
-
-const FRAMES = new Set(["FRAME", "SECTION", "COMPONENT", "COMPONENT_SET", "GROUP", "INSTANCE"]);
-
-/** The file's pages and frames with their text; `where` maps every node to its frame for placing comments. */
-export function outline(file: File) {
-  const lines: string[] = [];
-  const where = new Map<string, string>();
-  const texts = (n: Node, frame: string, out: string[], components: Set<string>) => {
-    if (n.visible === false) return;
-    where.set(n.id, frame);
-    if (n.type === "TEXT" && n.characters?.trim()) out.push(n.characters.trim().replace(/\n+/g, " / "));
-    if (n.type === "COMPONENT" || n.type === "COMPONENT_SET") components.add(n.name);
-    for (const c of n.children ?? []) texts(c, frame, out, components);
-  };
-  for (const page of file.document.children ?? []) {
-    if (page.visible === false) continue;
-    lines.push(`## ${page.name}`, "");
-    where.set(page.id, page.name);
-    const loose: string[] = [];
-    for (const n of page.children ?? []) {
-      if (!FRAMES.has(n.type)) {
-        texts(n, page.name, loose, new Set());
-        continue;
-      }
-      const out: string[] = [];
-      const components = new Set<string>();
-      texts(n, n.name, out, components);
-      if (!out.length && !components.size) continue;
-      lines.push(`### ${n.name}`, "");
-      for (const t of [...new Set(out)]) lines.push(`- ${t}`);
-      if (components.size) lines.push(`- 组件：${[...components].join("、")}`);
-      lines.push("");
-    }
-    if (loose.length) lines.push("### （画框以外的文字）", "", ...[...new Set(loose)].map((t) => `- ${t}`), "");
-  }
-  return { text: lines.join("\n").trim(), where };
-}
-
-export function commentsText(comments: Comment[], where: Map<string, string>) {
-  const top = comments.filter((c) => !c.parent_id).sort((a, b) => a.created_at.localeCompare(b.created_at));
-  const replies = (id: string) => comments.filter((c) => c.parent_id === id).sort((a, b) => a.created_at.localeCompare(b.created_at));
-  const line = (c: Comment) => `${c.user?.handle ?? "某人"} · ${c.created_at.slice(0, 16).replace("T", " ")}：${c.message.trim().replace(/\n+/g, " ")}`;
-  return top
-    .map((c) => {
-      const at = c.client_meta?.node_id ? where.get(c.client_meta.node_id) : undefined;
-      return [`- ${line(c)}${at ? `（在“${at}”）` : ""}${c.resolved_at ? "（已解决）" : ""}`, ...replies(c.id).map((r) => `  - ${line(r)}`)].join("\n");
-    })
-    .join("\n");
 }
 
 export default function register(api: PluginApi) {
@@ -89,26 +37,21 @@ export default function register(api: PluginApi) {
     syncMinutes: 120,
     // A connection may be shared with members, for reading and for comments and dev resources (auth/connection-sharing.ts).
     shareable: true,
-    guide: "file 的 id 是文件链接里 /file/ 或 /design/ 后面那段（直接给链接也行）；project、team 的 id 在 Figma 网页地址 …/team/<团队 id>/project/<项目 id> 里。\n读成材料的只有文字大纲和评论。要节点的尺寸、布局、颜色用 figma_node，渲染图用 figma_render，变量和样式整理成 token 用 figma_tokens，组件和变体用 figma_components；版本等别的接口用 connect_request（/v1/files/<key>/versions）。没打开对应功能时接口回 403，请在账号页打开。",
+    guide: "file 的 id 是文件链接里 /file/ 或 /design/ 后面那段（直接给链接也行）；page 写 <文件 key>:<页面 id>，或带 node-id 的链接；project、team 的 id 在 Figma 网页地址 …/team/<团队 id>/project/<项目 id> 里。\n盯着一个文件（connect_watch kind=file）是每个页面存一份材料，文件改了才重读；connect_read 读 file 是所有页面拼成一份（太长截断），读一页用 page。每页按顶层画框分节，画框里的文字按阅读顺序（同一行用 | 连起来），大字号是小标题，带超链接和回到 Figma 的链接，评论放在所在页面末尾。\n读成材料的只有文字、链接和评论。要节点的尺寸、布局、颜色用 figma_node，渲染图用 figma_render，变量和样式整理成 token 用 figma_tokens，组件和变体用 figma_components；版本等别的接口用 connect_request（/v1/files/<key>/versions）。没打开对应功能时接口回 403，请在账号页打开。",
     readers: [
       {
         kind: "file",
         label: "设计文件",
         id: "文件 key 或文件链接",
-        async read(c, id): Promise<PlatformDoc> {
-          const key = fileKey(id);
-          const file = await json<File>(c, `/v1/files/${encodeURIComponent(key)}`);
-          const { text, where } = outline(file);
-          let comments = "";
-          try {
-            const r = await json<{ comments: Comment[] }>(c, `/v1/files/${encodeURIComponent(key)}/comments`);
-            if (r.comments.length) comments = `\n\n## 评论\n\n${commentsText(r.comments, where)}`;
-          } catch (e) {
-            // Without the comments scope the file still reads.
-            if ((e as { status?: number }).status !== 403) throw e;
-          }
-          return { id: key, title: file.name, text: `${text || "（文件里没有文字）"}${comments}`, url: `https://www.figma.com/design/${key}`, updatedAt: file.lastModified };
-        },
+        // Read at once: every page in one text, up to FILE_CHARS. Watched: one source per page.
+        read: (c, id) => readFile(c, id),
+        changes: (c, id, cursor) => fileChanges(c, id, cursor),
+      },
+      {
+        kind: "page",
+        label: "设计文件的一个页面",
+        id: "<文件 key>:<页面 id>（如 K1:0:1），或带 node-id 的链接（不是页面的节点取它所在的页面）",
+        read: (c, id) => readPage(c, id),
       },
       {
         kind: "project",
