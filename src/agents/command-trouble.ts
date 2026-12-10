@@ -103,6 +103,11 @@ export async function reportCommandTrouble(ctx: ToolContext, a: TroubleReport) {
   const [last] = executedCommands(runId, a.command, a.args);
   if (last?.reported) throw new HttpError(409, "这次执行已经报告过了；原样再运行一次，omem 会按现在的情况处理");
   if (last && last.code === 0 && last.reason !== "denied") throw new HttpError(409, "这次执行成功了（退出码 0），不能报告成失败");
+  // Run in a terminal that cannot run the protected commands (no run token there): not a sandbox, not a login.
+  if (!last && ctx.tools?.has("run_protected_command")) {
+    const { protectedCall, useToolInstead } = await import("./protected-run.ts");
+    if (protectedCall(ctx, a.command, a.args)) return useToolInstead([a.command, ...a.args].join(" "));
+  }
   if (a.kind === "sandbox") return sandboxReport(ctx, runId, a, last);
   if (a.kind === "missing_tool") return missingTool(ctx, runId, a, last);
   if (!last) throw new HttpError(404, notSeen(runId));

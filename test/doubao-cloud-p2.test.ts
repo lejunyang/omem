@@ -3,7 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { all, run } from "../src/core/db.ts";
-import { createUser, updateUser } from "../src/core/users.ts";
+import { createUser, personalSpaceId, updateUser } from "../src/core/users.ts";
 import { loadPlugins, setPluginEnabled } from "../src/plugins/registry.ts";
 import { clearBearerCache } from "../src/auth/authenticators.ts";
 import { cloudWhoami } from "../src/auth/cloud-identity.ts";
@@ -291,4 +291,23 @@ it("derives role tools, default classes and read-only command candidates from th
   expect(selected?.order[0].id).toBe(profile.id);
   const write = await chooseAI(app, { scope: policyScope(app, "heartbeat"), scene: "tasks", task: "执行需要审批的写操作", who: "heartbeat", current: enabled, protectedCommands: true, protectedCommandWrite: true });
   expect(write?.order.some(p => p.transport === "doubao")).toBe(false);
+});
+
+it("gives the owner's L2 cloud runs run_protected_command for reads, and tells them so; not a member's, not without declared commands", async () => {
+  const { app, id } = await confirmedP2();
+  app.baseUrl = "http://127.0.0.1:4317";
+  app.config.lark.appId = "demo";
+  storeConnection(app, { userId: "other", provider: "lark", accountId: "other", accountName: "示例成员", scopes: DOUBAO_SCOPES, accessToken: "other-token", expiresIn: 7200 });
+  const memberRun = createRun(app, { kind: "ask", title: "示例成员的云端运行", userId: "other" }).id;
+  const prep = (userId?: string) => prepareRun(app, { actor: { role: "assistant" }, profileId: profile.id, runId: userId ? memberRun : id, spaceId: userId ? personalSpaceId(userId) : "personal", ...(userId ? { userId } : {}) });
+  expect(prep().tools.has("run_protected_command")).toBe(false);
+  app.config.security.protectedCommands = [{ name: "sample-cli", state: [], loginEnv: [] }];
+  const owner = prep();
+  expect(owner.capabilities.omemAccess).toBe("cloud-cli");
+  expect(owner.tools.has("run_protected_command")).toBe(true);
+  expect(owner.system).toContain("内部命令行（sample-cli）：用 omem 工具 run_protected_command 在 omem 所在的机器上运行");
+  expect(owner.system).toContain("只能跑插件登记为只读的调用");
+  const member = prep("other");
+  expect(member.capabilities.omemAccess).toBe("cloud-cli");
+  expect(member.tools.has("run_protected_command")).toBe(false);
 });
