@@ -11,6 +11,7 @@ import { setLarkClient } from "../src/channels/lark-send.ts";
 import { saveContext, type ListenKnobs } from "../src/channels/listen.ts";
 import { registerListenRoutes } from "../src/channels/listen-http.ts";
 import { all, one } from "../src/core/db.ts";
+import { createSpace } from "../src/core/spaces.ts";
 import { itemMaterials } from "../src/items/materials.ts";
 import { saveRule } from "../src/rules/store.ts";
 import { ruleInputSchema } from "../src/rules/types.ts";
@@ -158,6 +159,19 @@ describe("持续跟进这一次的群", () => {
     expect(await post(FIRST)).toMatchObject({ isError: true });
     expect(send).toHaveBeenCalledTimes(1);
     expect(await saveSituation(app, "owner", { id: context.id, note: "另写说明" })).toMatchObject({ context: { knobs: { reply: "none" } } });
+  });
+
+  it("本人用 save_situation 的 space 把持续跟进的规则放进业务空间，写不了的空间被拒", async () => {
+    const { app, ctx, context } = await setup();
+    createSpace(app, { id: "project-a", name: "退款改造" });
+    const thread = createThread(app, { spaceId: "personal", channel: "web" });
+    const messageId = addMessage(app, thread.id, "user", "把这条持续跟进放到退款改造空间");
+    const ownerRun = createRun(app, { kind: "ask", title: "设置持续跟进", lane: thread.id, input: { conversationId: thread.id, messageIds: [messageId] } });
+    const owner = { ...ctx, runId: ownerRun.id };
+    expect(await callTool({ ...owner, spaces: ["personal"], writable: ["personal"] }, "save_situation", { id: context.id, space: "project-a", owner_requested: true })).toMatchObject({ isError: true });
+    expect(requireSituation(app, "owner", context.id).spaceId).toBe("personal");
+    expect(await callTool(owner, "save_situation", { id: context.id, space: "project-a", owner_requested: true })).toMatchObject({ isError: false });
+    expect(requireSituation(app, "owner", context.id).spaceId).toBe("project-a");
   });
 
   it("网页设置经关注接口保存并读回回复档，不把群写成固定关注", async () => {
