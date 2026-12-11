@@ -265,11 +265,24 @@ export async function escalate(app: App, r: Run, input: FirstLookInput, messages
   return { runId: res.runId, detail: res.runId ? `交给关注的这一批，马上处理（${res.runId}）` : res.reply || "没有交出去" };
 }
 
+/** Tools a batch tells the owner something with. */
+const TOLD_OWNER = ["notify", "ask_user"];
+
+/**
+ * The batch that took messages from a first look ended: what it found goes where the first look's card
+ * went, so the card's 还在查 is followed up — the owner asked for it (接着查), or the first look said it
+ * was still looking (escalate). An escalated one whose batch already said something itself (in Feishu,
+ * a card, a notice to the owner) only has the card closed: those words are the follow-up.
+ */
 export async function deliverRequestedLooks(app: App, batch: Run, messages: { meta: Record<string, unknown> }[], answer: string | null) {
-  const ids = new Set(messages.map((message) => message.meta.firstLookRequested).filter((id): id is string => typeof id === "string"));
-  if (!ids.size) return;
+  const requested = new Set(messages.map((message) => message.meta.firstLookRequested).filter((id): id is string => typeof id === "string"));
+  const escalated = new Set(messages.map((message) => message.meta.firstLook).filter((id): id is string => typeof id === "string" && !requested.has(id)));
+  if (!requested.size && !escalated.size) return;
+  const spoke = !!one(app.db, "select 1 from lark_sent where run_id = ? limit 1", batch.id)
+    || !!one(app.db, "select 1 from card_interactions where run_id = ? limit 1", batch.id)
+    || TOLD_OWNER.some((tool) => !!one(app.db, "select 1 from run_events where run_id = ? and type = 'tool' and data like ? limit 1", batch.id, `%"title":"${tool}"%`));
   const { deliverDeep } = await import("../rules/first-look.ts");
-  for (const id of ids) await deliverDeep(app, batch, answer, id).catch((error: Error) => addRunEvent(app, batch.id, "status", { text: `深查结论没发出去：${truncate(error.message, 120)}` }));
+  for (const id of [...requested, ...escalated]) await deliverDeep(app, batch, requested.has(id) || !spoke ? answer : null, id).catch((error: Error) => addRunEvent(app, batch.id, "status", { text: `深查结论没发出去：${truncate(error.message, 120)}` }));
 }
 
 /** For the 关注 page: its recent first looks and how each went. */

@@ -6,7 +6,7 @@ import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { setOwnerInChatForTests } from "../src/channels/lark-guest.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { routeWatchedMessages } from "../src/channels/lark-watch.ts";
-import { deliverRequestedLooks, settle } from "../src/channels/listen-first-look.ts";
+import { deliverRequestedLooks, escalate, settle } from "../src/channels/listen-first-look.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { run } from "../src/core/db.ts";
 import { handlingOf } from "../src/core/handling.ts";
@@ -103,6 +103,28 @@ it("关注被拿空的批次另起，结论只回个人卡片", async () => {
   expect(sent.map((entry) => entry.op)).toEqual(["ephemeral", "ephemeral"]);
   expect(sent.at(-1)!.content).toContain("深查结论");
   expect(sent.at(-1)!.content).not.toContain("发给大家");
+});
+
+it("关注自己接着查的，查完把结论补到本人的卡片；这一批自己发过话的只收卡片", async () => {
+  const context = saveContext(app, { kind: "place", name: "项目 A", chats: [chat.id], knobs: { listen: "all", reply: "none", firstLook: true, firstTo: "ephemeral", perDay: 5 } });
+  const still: Outcome = { ...outcome, outcome: "escalate", text: "还要看导出日志，我继续核。" };
+  for (const [i, spoke] of [false, true].entries()) {
+    sent.length = 0;
+    await routeWatchedMessages(app, chat.id, chat.name, [{ id: `om_export_${i}`, time: String(Date.now()), sender: "小王", text: "导出失败" }]);
+    const look = listRuns(app, { kind: "first-look" }).find((r) => (r.input as unknown as FirstLookInput).messages.some((m) => m.id === `om_export_${i}`))!;
+    const input = look.input as unknown as FirstLookInput;
+    const delivered = await deliverFirst(app, look, input, input.messages, still);
+    const deep = await escalate(app, look, input, input.messages, delivered, [], { outcome: still, results: [] });
+    setRunOutput(app, look.id, { delivered, firstLookResult: still, outcome: still.outcome, deep: { runId: deep.runId } });
+    run(app.db, "update runs set status = 'done' where id = ?", look.id);
+    const batch = getRun(app, deep.runId!);
+    const messages = threadMessages(app, context.conversationId!).filter((message) => (batch.input.messageIds as string[]).includes(message.id));
+    if (spoke) run(app.db, "insert into lark_sent(message_id, chat_id, run_id, purpose, at) values (?, ?, ?, 'answer', ?)", "om_batch_reply", chat.id, batch.id, now());
+    await deliverRequestedLooks(app, batch, messages, "导出模板过期，已查到日志。");
+    expect(sent.map((entry) => entry.op)).toEqual(spoke ? ["ephemeral"] : ["ephemeral", "ephemeral"]);
+    if (!spoke) expect(sent.at(-1)!.content).toContain("导出模板过期");
+    expect(getRun(app, look.id).output.deepDelivered).toMatchObject({ runId: batch.id, quiet: spoke });
+  }
 });
 
 it("卡片只折叠能断句的长段，分享只发回复", async () => {
