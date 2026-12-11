@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { del, get, post } from "../api";
 import { followAdapterJob, jobElapsed, lastLine, type AdapterJob } from "../lib/adapter-job";
 import { confirmDialog } from "../lib/dialog";
-import { detectProbe, modelName, probes } from "../lib/probes";
+import { detectProbe, modelName, probes, reportsModels } from "../lib/probes";
 import { networkBlock } from "../lib/network-status";
 import { aiPolicy, effectiveGroups } from "../lib/ai-policy";
 import { loadFor, loadHint, loadText, softSpent, type QuotaView } from "../lib/quota-load";
@@ -44,7 +44,7 @@ const isOwner = computed(() => state.me?.role === "owner" || !state.me);
 const ids = computed(() => props.profiles.map((p) => p.id));
 /** ACP first: it reports its models and is what a new run picks. */
 const primary = computed(() => props.profiles[0]);
-const probeable = (p: Profile) => p.transport === "acp" || p.transport === "doubao-cli";
+const probeable = (p: Profile) => reportsModels(p.transport);
 const prober = computed(() => props.profiles.find(probeable));
 /** Someone who may only look (`canProbe: false`) sees the cached result settings sent along: nothing is asked. */
 const mayProbe = computed(() => prober.value?.canProbe !== false);
