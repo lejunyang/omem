@@ -102,7 +102,7 @@ describe("结构清单", () => {
     });
   });
 
-  it("OWNER 计入导入和使用，跳过注释、字符串、别的名字和允许文件", () => {
+  it("OWNER 只数使用处，跳过导入、注释、字符串、别的名字和允许文件", () => {
     const inventory = fixture({
       "src/core/users.ts": "export const OWNER = 'example'; OWNER;",
       "src/example/child/ref.ts": 'import { OWNER } from "../../core/users.ts";\nOWNER; // OWNER\nconst OWNER_ID = "OWNER";',
@@ -110,7 +110,7 @@ describe("结构清单", () => {
       "src/root.ts": "OWNER;",
       "test/example.ts": "OWNER;",
     });
-    expect(inventory.owner).toEqual({ total: 3, files: 2, byDir: { src: 1, "src/example": 2 } });
+    expect(inventory.owner).toEqual({ total: 2, files: 2, byDir: { src: 1, "src/example": 1 } });
   });
 
   it("OWNER 总数增加报错、减少提示下调，文件数变化不影响比较", () => {
