@@ -23,6 +23,7 @@ import { initRepository } from "./core/repositories.ts";
 import { listItems, upsertItem } from "./items/store.ts";
 import { listMemories } from "./memory/store.ts";
 import { decisionCommands } from "./cli-decision.ts";
+import { modulesCommands } from "./app/cli-modules.ts";
 import { asksBackfillCommand } from "./cli-asks.ts";
 import { memoriesCommand } from "./cli-memories.ts";
 import { clientName, remoteToolBackend, resolveRemote } from "./remote-client.ts";
@@ -60,6 +61,7 @@ async function loadImportFormats(app: App) {
 }
 
 decisionCommands(program, open);
+modulesCommands(program, open);
 program.command("web").description("外部搜索提供方").command("test <provider>")
   .description("用已填写的密钥搜一次或读取正文，计入用量")
   .action(async (provider: string) => {

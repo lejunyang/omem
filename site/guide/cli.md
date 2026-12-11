@@ -125,6 +125,8 @@ omem eval show <评测id> --compare A,B                    # 逐题对照两个�
 omem eval retrieval [--no-rerank] [--rerank-model <id>]  # 不起 Agent，只看当时引用的证据在现在的检索里排第几
 omem decision report [--days N]                         # 查看各决策场景的门槛表现与 AI 组选型完成率
 omem decision replay --scene <scene> --model <提供方>:<模型> # 用其他模型离线回放对比决策记录
+omem modules                                             # 列出内置模块和开关状态
+omem modules disable <id> / enable <id>                  # 关掉或打开一个内置模块（如 uidesign、mocks），重启服务后生效
 omem cloud-tools probe <后端档案>                        # 探测云端后端通过 HTTPS 调用本机只读工具的连通性
 ```
 

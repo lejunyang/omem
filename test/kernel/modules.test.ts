@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { CODE_STARTERS, CORE_TOOLS, ROLE_TOOLS, TOOL_GROUPS, expandTools } from "../../src/agents/tool-help.ts";
 import { callTool, contextToolNames, toolList, type ToolContext } from "../../src/agents/tools.ts";
+import { modulesText, setModule } from "../../src/app/cli-modules.ts";
 import { moduleList } from "../../src/app/module-list.ts";
+import { loadConfig } from "../../src/core/config.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { OWNER } from "../../src/core/users.ts";
 import { applyModuleSwitch, enabledModules, modules, orderModules, resolveDisabled } from "../../src/kernel/modules/host.ts";
@@ -60,6 +62,23 @@ describe("内置模块的清单和依赖", () => {
     expect(moduleOn({ config: {} }, "uidesign")).toBe(true);
     expect(moduleOn({ config: { modules: { disabled: ["uidesign"] } } }, "uidesign")).toBe(false);
     expect(moduleOn({ config: { modules: { disabled: ["uidesign"] } } }, "studies")).toBe(true);
+  });
+});
+
+describe("omem modules 命令", () => {
+  it("列出模块和状态；关掉、打开写进设置文件，重复操作不改，不认识的 id 报错", () => {
+    const app = testApp();
+    expect(modulesText(app)).toContain("uidesign\t界面设计\t开着");
+    expect(setModule(app, "uidesign", false)).toBe("模块 uidesign 已关闭。重启服务后生效。");
+    expect(loadConfig(app.home).modules.disabled).toEqual(["uidesign"]);
+    expect(modulesText(app)).toContain("uidesign\t界面设计\t关着");
+    expect(modulesText(app)).toContain("mocks\t浏览器 Mock\t开着");
+    expect(setModule(app, "uidesign", false)).toContain("本来就关着");
+    expect(setModule(app, "uidesign", true)).toBe("模块 uidesign 已打开。重启服务后生效。");
+    expect(loadConfig(app.home).modules.disabled).toEqual([]);
+    expect(() => setModule(app, "nope", false)).toThrow("没有内置模块 nope");
+    // Setting it does not switch anything in this process.
+    expect(moduleEnabled("uidesign")).toBe(true);
   });
 });
 
