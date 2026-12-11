@@ -14,7 +14,6 @@ import { dropWorktreeSpace, worktreeSpacesOf, type WorktreeRef } from "./worktre
 import { checkCommandOf, requireCheckEvidence } from "./code-check-state.ts";
 import { leaseWorkspace, releaseWorkspace, workDirOf } from "./workspaces.ts";
 import { extensions } from "../kernel/modules/host.ts";
-import "../loops/coding/extension-points.ts";
 
 /**
  * Delegations on a work branch (docs/v2/ide.md “工作分支与工作区”): each repository gets a branch
@@ -180,10 +179,9 @@ export function temporaryWorkBranch(wt: Pick<WorktreeRef, "branch" | "newBranch"
  * The lease can name any coding round. Protect the workspace while the delegation has coding or
  * review work underway, and keep an outside coder's workspace until confirmation or discard.
  */
-const idle = (app: App) => (id: string) => {
+export const workspaceIdle = (app: App) => (id: string) => {
   if (one(app.db, "select 1 from study_directions where workspace_run_id=?", id)) return false;
-  // A module still using it keeps it (a prototype being made or looked at: its workspace and dev server).
-  if (extensions("workspaceHolders").some((holds) => holds(app, id))) return false;
+  if (extensions("workspaceHolders").some((holds) => holds(app, id))) return false; // a module still uses it (a prototype being looked at)
   let rootId = id;
   try {
     const run = getRun(app, id);
@@ -220,7 +218,7 @@ export function branchWorktree(app: App, repo: Space, runId: string, path: strin
     ref.path = path;
     delete ref.slot;
     delete ref.inPlace;
-    const slot = leaseWorkspace(app, repo, runId, path, log, { idle: idle(app) });
+    const slot = leaseWorkspace(app, repo, runId, path, log, { idle: workspaceIdle(app) });
     if (slot) ref.slot = slot.path;
     else {
       git(root, ["worktree", "prune"]);

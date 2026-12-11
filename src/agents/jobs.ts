@@ -92,8 +92,6 @@ import "../wiki/corrections.ts";
 import { handedToMentions, mentionTools, runMentionHandling, type MentionInfo } from "../mentions/mentions.ts";
 // The Feishu channel of 有人找你 (runs queued before a restart find it registered).
 import "../channels/lark-mentions.ts";
-import { extensions } from "../kernel/modules/host.ts";
-import "../kernel/agent/agent-turns.ts";
 import { helpedCounts, replayDreamText } from "./replay.ts";
 
 registerHandler("tab-plan", async ctx => (await import("../remote/browser-tabs-plan.ts")).runTabPlan(ctx));
@@ -390,8 +388,7 @@ registerHandler("peer-work", async ctx => (await import("./peer-work.ts")).runIn
 
 registerHandler("agent", async (ctx) => {
   // A module's own turn, marked in the input (the design module's prototyper: its workspace, preview and session).
-  const turn = extensions("agentTurns").find((t) => ctx.run.input[t.inputKey]);
-  if (turn) return turn.run(ctx);
+  for (const t of (await import("../kernel/modules/host.ts")).extensions("agentTurns")) if (ctx.run.input[t.inputKey]) return t.run(ctx);
   // Someone looking for the owner, handled (mentions/mentions.ts): its time limit and the short reminder when it fails.
   if (ctx.run.input.mention) return runMentionHandling(ctx, runAgentTask);
   try { return await runAgentTask(ctx); }

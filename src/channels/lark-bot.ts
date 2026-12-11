@@ -50,8 +50,6 @@ import { DOC_EVENTS, onDocEvent } from "./lark-doc-events.ts";
 import { realMentions } from "./lark-people.ts";
 import { CHAT_GONE, larkErrorText, larkPrivateChat, setMentionResolver, setReplyFallback, type GoneReplyPlace } from "./lark-send.ts";
 import { extensions } from "../kernel/modules/host.ts";
-import type { ExtensionPoints } from "../kernel/modules/extension-points.ts";
-import "../kernel/channels/reply-claims.ts";
 
 /** Events apps often subscribe to that omem reads another way; seen on a real bot during meetings and group changes. */
 const QUIET_EVENTS = [
@@ -1263,28 +1261,24 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     }
   };
 
-  /** A reply a module claimed (one under a prototype version's message): its words, and its images when the module asks for them. */
-  const claimedReply = async (msg: { message_id: string; message_type: string; content: string }, m: Inbound & { parentId: string }, claim: ExtensionPoints["replyClaims"]) => {
-    const images = async () => {
-      const keys = msg.message_type === "image" ? [String((JSON.parse(msg.content || "{}") as { image_key?: string }).image_key ?? "")] : msg.message_type === "post" ? [...resourceKeys(msg.content).required] : [];
-      const out: { data: Uint8Array; name: string }[] = [];
-      for (const key of keys.filter((k) => k.startsWith("img_")).slice(0, 6)) {
-        const dir = await mkdtemp(join(tmpdir(), "omem-lark-"));
-        try {
-          const file = join(dir, `${key}.png`);
-          const res = await client.im.messageResource.get({ path: { message_id: msg.message_id, file_key: key }, params: { type: "image" } });
-          await res.writeFile(file);
-          out.push({ data: await readFile(file), name: `${key}.png` });
-        } catch (e) {
-          console.warn(`[omem] 回复里的飞书图片没取到：${(e as Error).message}`);
-        } finally {
-          await rm(dir, { recursive: true, force: true });
-        }
+  /** The images of a reply a module claimed (one under a prototype version's message), fetched when it asks. */
+  const replyImages = async (msg: { message_id: string; message_type: string; content: string }) => {
+    const keys = msg.message_type === "image" ? [String((JSON.parse(msg.content || "{}") as { image_key?: string }).image_key ?? "")] : msg.message_type === "post" ? [...resourceKeys(msg.content).required] : [];
+    const images: { data: Uint8Array; name: string }[] = [];
+    for (const key of keys.filter((k) => k.startsWith("img_")).slice(0, 6)) {
+      const dir = await mkdtemp(join(tmpdir(), "omem-lark-"));
+      try {
+        const file = join(dir, `${key}.png`);
+        const res = await client.im.messageResource.get({ path: { message_id: msg.message_id, file_key: key }, params: { type: "image" } });
+        await res.writeFile(file);
+        images.push({ data: await readFile(file), name: `${key}.png` });
+      } catch (e) {
+        console.warn(`[omem] 回复里的飞书图片没取到：${(e as Error).message}`);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
       }
-      return out;
-    };
-    const kept = await claim.take(app, { messageId: m.messageId, parentId: m.parentId, rootId: m.rootId, userId: who(m), senderName: m.senderName, text: m.text, images });
-    if (kept) await reactLark(m.messageId, "DONE").catch(() => {});
+    }
+    return images;
   };
 
   /** Everything after the acknowledgement: names, quotes and the turn may take seconds. */
@@ -1328,7 +1322,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     if (m.parentId && !fromApp && !m.mentionsBot && (m.chatType === "p2p" || keeps)) {
       for (const claim of extensions("replyClaims")) {
         if (!(await claim.owns(app, { parentId: m.parentId, rootId: m.rootId }))) continue;
-        await claimedReply(msg, { ...m, parentId: m.parentId }, claim).catch((e) => console.warn(`[omem] 回复没记下：${(e as Error).message}`));
+        await claim.take(app, { messageId: m.messageId, parentId: m.parentId, rootId: m.rootId, userId: who(m), senderName: m.senderName, text: m.text, images: () => replyImages(msg) }).then(async (kept) => kept && (await reactLark(m.messageId, "DONE").catch(() => {}))).catch((e) => console.warn(`[omem] 回复没记下：${(e as Error).message}`));
         if (m.chatType === "group") captureGroup(m);
         return;
       }
