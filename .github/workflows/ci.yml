@@ -67,15 +67,21 @@ jobs:
           git config --global user.email "ci@example.invalid"
       # The sandbox tests start real runs: bubblewrap for the sandbox (osdk.toml [sys.pkg]) and the
       # Python FUSE binding for the read-only data view (scripts/sandbox-view.py). Ubuntu 26.04 has no
-      # python3-fuse package, so the jobs stay on 24.04.
+      # python3-fuse package, so the jobs stay on 24.04, whose bubblewrap (0.9) has no --overlay: the
+      # writable HOME layer needs 0.10 or later, so 0.11 is built from source.
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq bubblewrap python3-fuse
+          sudo apt-get install -y -qq python3-fuse meson ninja-build libcap-dev pkg-config
+          git clone --quiet --depth 1 --branch v0.11.0 https://github.com/containers/bubblewrap "$RUNNER_TEMP/bubblewrap"
+          meson setup "$RUNNER_TEMP/bubblewrap/build" "$RUNNER_TEMP/bubblewrap" --prefix=/usr -Dman=disabled -Dtests=false
+          sudo ninja -C "$RUNNER_TEMP/bubblewrap/build" install
       # Ubuntu 24.04's AppArmor stops unprivileged user namespaces, so bubblewrap can't start and every
-      # sandbox test would be skipped. Allow them on this throwaway runner, then check that a sandbox starts.
+      # sandbox test would be skipped. Allow them on this throwaway runner, then check that a sandbox
+      # with an overlay starts.
       - run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          bwrap --ro-bind / / --dev /dev --proc /proc true
+          bwrap --version
+          bwrap --ro-bind / / --dev /dev --proc /proc --overlay-src /tmp --tmp-overlay /tmp true
       - run: pnpm exec vitest run --shard=${{ matrix.shard }}/4
 
   chrome:
