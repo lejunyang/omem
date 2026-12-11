@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { get, onServerEvent } from "../api";
+import { authUrl, get, onServerEvent } from "../api";
 import Icon from "../components/Icon.vue";
 import Markdown from "../components/Markdown.vue";
 import RichText from "../components/RichText.vue";
@@ -128,7 +128,7 @@ const designer = (b: UiBrief) => (b.designer === state.me?.id ? "你" : b.design
           <li v-for="(o, i) in open.options" :key="i" :class="{ picked: open.decision && plainLine(open.decision).includes(o.label) }">
             <strong>{{ o.label }}</strong>
             <RichText v-if="o.note" :text="o.note" :space="open.spaceId" tag="p" />
-            <img v-if="o.image" :src="o.image" :alt="`${o.label} 的示意图`" loading="lazy" />
+            <img v-if="o.image" :src="o.image.startsWith('/api/') ? authUrl(o.image) : o.image" :alt="`${o.label} 的示意图`" loading="lazy" />
             <a v-if="o.proto" :href="o.proto" target="_blank" rel="noopener" class="small">打开原型 <Icon name="external" :size="12" /></a>
           </li>
         </ol>
