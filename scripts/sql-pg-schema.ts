@@ -41,7 +41,9 @@ export function inspectSchema(db: Db): CheckSchema {
     const uniqueKeys = indexes.filter(i => i.unique && !i.partial && i.columns.every(c => c.name !== null)).map(i => i.columns.map(c => c.name!));
     tables.push({ name: row.name, columns: columnInfo.map(c => c.name), columnTypes: Object.fromEntries(columnInfo.map(c => [c.name, pgType(c.type)])), primaryKey, uniqueKeys, rowid: noRowid ? undefined : alias,
       sqliteSql: row.sql ?? "", columnInfo, indexes, foreignKeys: sqliteAll<ForeignKey>(db, `pragma foreign_key_list(${quoteName(row.name)})`), checks: checks(row.sql ?? ""), virtual });
-    for (const c of columnInfo) if (c.type.toLowerCase().includes("text") && ["'{}'", "'[]'"].includes(c.dflt_value ?? "")) jsonColumns.push({ table: row.name, column: c.name });
+    for (const c of columnInfo) if (isJsonColumn(row.name, c)) { jsonColumns.push({ table: row.name, column: c.name }); tables.at(-1)!.columnTypes![c.name] = "jsonb"; }
+    const jsonText = columnInfo.filter(c => JSON_TEXT_COLUMNS[row.name]?.[c.name]).map(c => c.name);
+    if (jsonText.length) tables.at(-1)!.jsonText = jsonText;
   }
   // REPLACE's translation depends on the table's triggers and on foreign keys pointing at it.
   for (const row of catalogue.filter(r => r.type === "trigger")) {
@@ -62,13 +64,37 @@ export function inspectSchema(db: Db): CheckSchema {
     const result = translate(row.sql!, "postgres", { tables: [...tables, ...schema.views] });
     schema.objects.push({ name: row.name, kind: "view", sql: result.sql, unsupported: result.unsupported.map(e => e.code) });
   }
-  notes.push("INTEGER→bigint，REAL/FLOAT/DOUBLE→double precision，BLOB→bytea，NUMERIC→numeric，TEXT→text；JSON 文本列保持 text。");
+  notes.push(`INTEGER→bigint，REAL/FLOAT/DOUBLE→double precision，BLOB→bytea，NUMERIC→numeric，TEXT→text；${jsonColumns.length} 个 JSON 列→jsonb（见 isJsonColumn）。`);
   notes.push("随机标识默认值使用去横线的 gen_random_uuid：保留 32 位十六进制格式，接受 122 位随机熵；用途是唯一同步标识，不是密钥。");
   notes.push("主键、NOT NULL、默认值、CHECK 和外键来自最终结构；SQLite 文本主键允许 NULL 与 PostgreSQL 的差别需迁移前审计。");
   notes.push("普通表隐含 rowid→同名 bigint identity 加唯一索引；INTEGER PRIMARY KEY 的 rowid 读别名由翻译层改写，WITHOUT ROWID 不补列。导入保留原 rowid 并校准 identity 序列。");
   notes.push("索引使用最终 sqlite_schema 定义，表达式/条件索引和视图走翻译；安装失败逐项保留，绝不补占位视图掩盖缺失。");
   notes.push("FTS5 虚拟表和影子表不建；80 个 AFTER 行级触发器由 triggers.sql 安装，完整来源与状态列入 deferred.json。检查不创建占位 FTS 表。");
   return schema;
+}
+/**
+ * JSON columns are jsonb on PostgreSQL. A TEXT column with a '{}' / '[]' default is one, as are the columns
+ * below that have no such default but only ever hold JSON (checked against the writing code and a real
+ * database: no value that is not JSON). Two JSON columns stay text (JSON_TEXT_COLUMNS): agent and tool output,
+ * which had the escapes jsonb refuses; writes into any JSON column take those out (driver `jsonbSafe`).
+ */
+export const JSON_COLUMNS_WITHOUT_DEFAULT: Readonly<Record<string, readonly string[]>> = {
+  archive_rules: ["body"], asks: ["args", "context", "ui", "value"], attention_rules: ["body"], code_checkpoints: ["heads"],
+  code_refs: ["bindings"], code_tasks: ["options"], design_revisions: ["body"], digest_jobs: ["body"],
+  item_changes: ["refs", "sources", "added"], item_flow_reviews: ["review"], item_flow_rounds: ["stages"], item_flows: ["definition"],
+  item_repairs: ["snapshot"], item_update_proposals: ["source_refs"], items: ["watch", "now"], metrics: ["view"],
+  plugin_records: ["data"], profile_proposals: ["body"], review_findings: ["revised", "external"], reviews: ["change_points"],
+  rules: ["trigger", "conditions", "actions", "temporary", "origin"], runs: ["ai", "scope", "trigger"], study_findings: ["trials"],
+  ui_views: ["components"], wiki_spaces: ["sample", "proposal"],
+};
+/** JSON in text on purpose, with the reason. */
+export const JSON_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  runs: { output: "回答和工具输出原样写进来，备份库里有 jsonb 拒收的 \\u0000；写入时已按 jsonbSafe 处理，列留 text，升级时不重写这张大表" },
+  run_events: { data: "工具输出原样写进来，备份库里有 jsonb 拒收的 \\u0000 和落单的代理项；写入时已按 jsonbSafe 处理，列留 text，升级时不重写这张最大的表" },
+};
+export function isJsonColumn(table: string, c: { name: string; type: string; dflt_value: string | null }): boolean {
+  if (!c.type.toLowerCase().includes("text") || JSON_TEXT_COLUMNS[table]?.[c.name]) return false;
+  return ["'{}'", "'[]'"].includes(c.dflt_value ?? "") || !!JSON_COLUMNS_WITHOUT_DEFAULT[table]?.includes(c.name);
 }
 export function pgType(type: string): string {
   const upper = type.toUpperCase();
@@ -78,12 +104,14 @@ export function pgType(type: string): string {
   if (/REAL|FLOA|DOUB/.test(upper)) return "double precision";
   return "numeric";
 }
-export function schemaObjects(schema: CheckSchema, jsonb = false): SchemaObject[] {
+/** `jsonb = false` renders the JSON columns as text: the static check's comparison (`sql-pg-check.ts --jsonb`). */
+export function schemaObjects(schema: CheckSchema, jsonb = true): SchemaObject[] {
   const objects: SchemaObject[] = [], { tables } = schema;
   for (const table of tables.filter(t => !t.virtual)) {
     const unsupported: string[] = [];
     const defs = table.columnInfo.map(c => {
-      const type = jsonb && schema.jsonColumns.some(j => j.table === table.name && j.column === c.name) ? "jsonb" : table.virtual ? "text" : pgType(c.type);
+      const json = schema.jsonColumns.some(j => j.table === table.name && j.column === c.name);
+      const type = json ? (jsonb ? "jsonb" : "text") : table.virtual ? "text" : pgType(c.type);
       const identity = table.rowid === c.name && table.primaryKey.length === 1 && type === "bigint";
       let def = `${quoteName(c.name)} ${type}${identity ? " generated by default as identity" : ""}${c.notnull ? " not null" : ""}`;
       if (c.dflt_value !== null && !identity) {
@@ -163,7 +191,7 @@ export function generateBaseline(root: string): Record<string, string> {
   const deferred = JSON.stringify({ sqliteVersion: schema.version, objects: schema.deferred.map(o => ({ ...o, ...deferredPurpose(o.name, o.table), status: schema.triggers.includes(o.name) ? 'implemented' : 'deferred', ...(schema.triggers.includes(o.name) ? { postgres: 'triggers.sql' } : {}) })), rowids,
     unresolvedRowidReferences: mapped.filter(e => e.unresolved).map(({ entry: e }) => ({ file: e.file, line: e.line, sql: e.sql })) }, null, 2) + "\n";
   // One relation per line: adding a column changes one line, and the file stays a third of the indented size.
-  const columns = "[\n" + [...schema.tables, ...(schema.views ?? [])].map(({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes, columnInfo, checks, indexes, triggers, referencedBy }) => JSON.stringify({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes,
+  const columns = "[\n" + [...schema.tables, ...(schema.views ?? [])].map(({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes, columnInfo, checks, indexes, triggers, referencedBy, jsonText }) => JSON.stringify({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes, ...(jsonText ? { jsonText } : {}),
     ...(columnInfo ? { columnInfo: columnInfo.map(({name,notnull}) => ({name,notnull})), checks } : {}),
     ...(indexes ? { indexes: indexes.map(({ unique, partial, columns, sql }) => ({ unique, partial, columns, ...(unique ? {sql} : {}) })) } : {}),
     ...(triggers?.length ? { triggers } : {}), ...(referencedBy?.length ? { referencedBy } : {}) })).join(",\n") + "\n]\n";

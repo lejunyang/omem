@@ -154,6 +154,8 @@ export function scalarProjections(sql: string): { sql: string; outputs: Record<n
   return { sql, outputs };
 }
 
+/** json_each_j is json_each with each value also as jsonb (the translation's json-each-value rule). */
+const EACH = new Set(["json_each", "json_each_j"]);
 /** json_each's type/fullkey/path describe the value independently of its text representation. */
 export function eachProjections(sql: string): { sql: string; outputs: Record<number, OutputContract> } {
   const tokens = tokenize(sql, "postgres").tokens.filter(isCode);
@@ -165,9 +167,9 @@ export function eachProjections(sql: string): { sql: string; outputs: Record<num
     if (tokens[i].text === "(") depth++;
     else if (tokens[i].text === ")") depth--;
     // A comma introduces a relation only before json_each here; select-list commas never precede a table function.
-    else if (!depth && (["from", "join"].includes(word(tokens[i])) || tokens[i].text === "," && word(tokens[i + 1]) === "omem_compat" && word(tokens[i + 3]) === "json_each")) {
+    else if (!depth && (["from", "join"].includes(word(tokens[i])) || tokens[i].text === "," && word(tokens[i + 1]) === "omem_compat" && EACH.has(word(tokens[i + 3])))) {
       relations++;
-      if (word(tokens[i + 1]) !== "omem_compat" || tokens[i + 2]?.text !== "." || word(tokens[i + 3]) !== "json_each") continue;
+      if (word(tokens[i + 1]) !== "omem_compat" || tokens[i + 2]?.text !== "." || !EACH.has(word(tokens[i + 3]))) continue;
       let end = i + 4, d = 0;
       do { if (tokens[end].text === "(") d++; else if (tokens[end].text === ")") d--; end++; } while (d && end < tokens.length);
       const alias = word(tokens[end]) === "as" ? tokens[end + 1] : tokens[end];

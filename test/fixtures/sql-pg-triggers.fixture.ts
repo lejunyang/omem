@@ -15,7 +15,8 @@ export function triggerCases(schema: CheckSchema): TriggerCase[] {
     const table = schema.tables.find(t => t.name === name)!;
     const fields: Record<string, SqlValue> = {};
     for (const c of table.columnInfo.filter(c => (c.notnull || c.pk) && c.dflt_value === null && c.name !== table.rowid)) {
-      fields[c.name] = /INT|REAL/i.test(c.type) ? 1 : /(?:_at|^at$)/.test(c.name) ? AT : '示例';
+      // A JSON column (jsonb on PostgreSQL) takes a JSON value.
+      fields[c.name] = /INT|REAL/i.test(c.type) ? 1 : schema.jsonColumns.some(j => j.table === name && j.column === c.name) ? '{}' : /(?:_at|^at$)/.test(c.name) ? AT : '示例';
     }
     Object.assign(fields, values);
     return `insert into ${name}(${Object.keys(fields).join(',')}) values(${Object.values(fields).map(literal).join(',')})`;

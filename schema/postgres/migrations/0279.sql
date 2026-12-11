@@ -1,0 +1,674 @@
+-- 手写（node scripts/sql-pg-migration.ts 推不出列类型的变化）：SQLite 迁移第 279 版的 PostgreSQL 升级脚本。
+-- omem setup database --migrate 在一个事务里执行它，并把结构版本记为 279。
+-- JSON 列从 text 改成 jsonb（哪些列见 scripts/sql-pg-schema.ts 的 isJsonColumn）。有一行不是 JSON（或含 jsonb 不收的
+-- \u0000、落单的代理项）时整个脚本失败、库不变；把那一行修好再跑。
+-- 视图和这些表上的索引先删、换完类型按基线重建；CHECK 和触发器函数由 PostgreSQL 按新类型重新解析。
+
+-- 视图
+drop view if exists "credential_task_runs";
+drop view if exists "file_refs_lark_messages";
+drop view if exists "file_refs_messages";
+drop view if exists "file_refs_run_events";
+drop view if exists "file_refs_sources";
+drop view if exists "route_decision_outcomes";
+-- 索引（这些表上建的索引；条件和表达式按 text 存的，换类型前先删，换完按基线重建）
+drop index if exists "agent_hosts_run";
+drop index if exists "work_task_run";
+drop index if exists "work_task_active";
+drop index if exists "archive_rules_sync";
+drop index if exists "asks_browser_pending";
+drop index if exists "supervised_pending_asks";
+drop index if exists "credential_ask_expiry";
+drop index if exists "asks_egress_pending";
+drop index if exists "asks_operation_expiry";
+drop index if exists "asks_operation_run";
+drop index if exists "asks_operation_target";
+drop index if exists "pending_user_asks";
+drop index if exists "asks_deferred";
+drop index if exists "asks_sync";
+drop index if exists "asks_pending";
+drop index if exists "asks_run";
+drop index if exists "asks_conversation";
+drop index if exists "attention_rules_sync";
+drop index if exists "audit_events_action_target";
+drop index if exists "card_ask_id";
+drop index if exists "pending_drafts";
+drop index if exists "card_interactions_msg";
+drop index if exists "cards_user";
+drop index if exists "cards_due";
+drop index if exists "chat_settings_sync";
+drop index if exists "code_refs_from";
+drop index if exists "code_refs_target";
+drop index if exists "code_refs_to";
+drop index if exists "code_tasks_sync";
+drop index if exists "conversation_sessions_person";
+drop index if exists "conversation_sessions_session";
+drop index if exists "conversation_children";
+drop index if exists "progress_thread_item";
+drop index if exists "conversations_user";
+drop index if exists "conversations_key";
+drop index if exists "credential_lenders";
+drop index if exists "credential_check_due";
+drop index if exists "credential_refresh_due";
+drop index if exists "data_queries_run";
+drop index if exists "data_queries_at";
+drop index if exists "decisions_ref";
+drop index if exists "decisions_pending";
+drop index if exists "decisions_at";
+drop index if exists "decisions_scene_at";
+drop index if exists "designs_work";
+drop index if exists "designs_space";
+drop index if exists "designs_item";
+drop index if exists "distill_leads_kind_settled";
+drop index if exists "distill_leads_kind_created";
+drop index if exists "distill_leads_open";
+drop index if exists "distill_leads_ref";
+drop index if exists "distill_nominations_target";
+drop index if exists "distill_nominations_finding";
+drop index if exists "distill_nominations_query";
+drop index if exists "distill_nominations_task";
+drop index if exists "distill_nominations_status";
+drop index if exists "eval_cases_run";
+drop index if exists "eval_cases_status";
+drop index if exists "eval_results_case";
+drop index if exists "eval_runs_at";
+drop index if exists "improve_one_running";
+drop index if exists "item_changes_source";
+drop index if exists "pending_changes";
+drop index if exists "item_changes_item_at";
+drop index if exists "item_checks_sync";
+drop index if exists "item_events_run";
+drop index if exists "item_events_item_at";
+drop index if exists "item_events_sync";
+drop index if exists "item_flow_reviews_flow";
+drop index if exists "item_flows_unfinished";
+drop index if exists "item_materials_sync";
+drop index if exists "item_materials_ref";
+drop index if exists "item_next_item";
+drop index if exists "item_people_user";
+drop index if exists "item_provider_targets_enabled";
+drop index if exists "item_stage_log_at";
+drop index if exists "item_stage_log_item_at";
+drop index if exists "person_stages";
+drop index if exists "flow_runner_deadlines";
+drop index if exists "doing_flow_stages";
+drop index if exists "pending_stages";
+drop index if exists "pending_updates";
+drop index if exists "item_update_proposals_sync";
+drop index if exists "items_parent";
+drop index if exists "items_user";
+drop index if exists "items_open";
+drop index if exists "lark_meetings_status";
+drop index if exists "lark_messages_sender";
+drop index if exists "lark_chat_human_time";
+drop index if exists "situation_owner_lark";
+drop index if exists "lark_messages_sync";
+drop index if exists "lark_messages_chat_cursor";
+drop index if exists "lark_messages_source";
+drop index if exists "lark_messages_chat";
+drop index if exists "listen_contexts_conversation";
+drop index if exists "listen_contexts_item";
+drop index if exists "long_tasks_source";
+drop index if exists "long_tasks_updated";
+drop index if exists "long_tasks_open_items";
+drop index if exists "long_tasks_user";
+drop index if exists "long_tasks_space";
+drop index if exists "memories_without_asks";
+drop index if exists "memories_embedded";
+drop index if exists "memories_unembedded";
+drop index if exists "memories_folder";
+drop index if exists "memories_review";
+drop index if exists "memories_space";
+drop index if exists "memory_rejections_at";
+drop index if exists "situation_owner_messages";
+drop index if exists "messages_conv";
+drop index if exists "metric_points_series_at";
+drop index if exists "pending_metrics";
+drop index if exists "metrics_item";
+drop index if exists "notifications_pushed_at";
+drop index if exists "notifications_lark_message";
+drop index if exists "notifications_pushed_message";
+drop index if exists "notifications_run";
+drop index if exists "notifications_user_at";
+drop index if exists "notifications_outcome_pending";
+drop index if exists "pages_without_asks";
+drop index if exists "pair_looks_watch";
+drop index if exists "pair_looks_at";
+drop index if exists "plugin_records_recent";
+drop index if exists "plugin_records_key";
+drop index if exists "profile_facts_item";
+drop index if exists "profile_facts_revises";
+drop index if exists "profile_facts_subject";
+drop index if exists "pending_profiles";
+drop index if exists "profile_proposals_sync";
+drop index if exists "profile_proposals_target";
+drop index if exists "quality_audits_level_review";
+drop index if exists "quality_audits_decision";
+drop index if exists "quality_audits_target";
+drop index if exists "quality_audits_pipeline";
+drop index if exists "remote_recordings_target";
+drop index if exists "remote_recordings_user";
+drop index if exists "replays_at";
+drop index if exists "replays_base";
+drop index if exists "reply_outcomes_unswept";
+drop index if exists "reply_outcomes_task";
+drop index if exists "reply_outcomes_chat";
+drop index if exists "reply_outcomes_at";
+drop index if exists "reply_outcomes_due";
+drop index if exists "reply_samples_context";
+drop index if exists "reply_samples_handle";
+drop index if exists "reply_samples_open";
+drop index if exists "reply_samples_chat";
+drop index if exists "reply_samples_asker";
+drop index if exists "reply_tasks_run";
+drop index if exists "reply_tasks_type";
+drop index if exists "reply_tasks_first";
+drop index if exists "reply_tasks_place";
+drop index if exists "repo_lessons_space_state";
+drop index if exists "req_nodes_tree";
+drop index if exists "req_status_node";
+drop index if exists "req_tests_work";
+drop index if exists "req_tests_run";
+drop index if exists "req_tests_node";
+drop index if exists "req_versions_node";
+drop index if exists "review_thread_object";
+drop index if exists "review_thread_due";
+drop index if exists "review_findings_checked_run";
+drop index if exists "review_findings_sync";
+drop index if exists "review_findings_review";
+drop index if exists "reviews_sync";
+drop index if exists "reviews_run";
+drop index if exists "rule_firings_event";
+drop index if exists "rule_firings_sync";
+drop index if exists "rule_firings_rule";
+drop index if exists "rules_full_access";
+drop index if exists "rules_by_space";
+drop index if exists "runs_routine";
+drop index if exists "runs_eval_conversation";
+drop index if exists "guest_run_sender_at";
+drop index if exists "runs_done_code_verdict";
+drop index if exists "supervised_code_rounds";
+drop index if exists "peer_work_attempt";
+drop index if exists "progress_board_item";
+drop index if exists "progress_runs_item";
+drop index if exists "runs_work_conversation";
+drop index if exists "runs_insights";
+drop index if exists "runs_code_history";
+drop index if exists "runs_trigger_by";
+drop index if exists "runs_parent";
+drop index if exists "runs_continue_from";
+drop index if exists "runs_quiet";
+drop index if exists "runs_lane";
+drop index if exists "runs_status";
+drop index if exists "search_log_hash_at";
+drop index if exists "search_log_at";
+drop index if exists "search_log_run";
+drop index if exists "shadow_writes_run";
+drop index if exists "shares_run";
+drop index if exists "shares_user";
+drop index if exists "situation_escalation_instance";
+drop index if exists "situation_escalation_due";
+drop index if exists "situation_escalation_pending";
+drop index if exists "situation_quiet_due";
+drop index if exists "situation_active_chat";
+drop index if exists "situation_active";
+drop index if exists "situation_context_started";
+drop index if exists "source_aliases_target";
+drop index if exists "source_findings_revises";
+drop index if exists "source_findings_chat";
+drop index if exists "source_findings_source";
+drop index if exists "source_findings_item";
+drop index if exists "source_moves_source";
+drop index if exists "source_moves_sync";
+drop index if exists "source_routes_verdict";
+drop index if exists "source_routes_sync";
+drop index if exists "sources_doc_token";
+drop index if exists "sources_definitions";
+drop index if exists "sources_page_url";
+drop index if exists "sources_uri_browser";
+drop index if exists "sources_recent_in_space";
+drop index if exists "sources_uri";
+drop index if exists "sources_agent_attention";
+drop index if exists "sources_wiki_space";
+drop index if exists "sources_wiki_parent";
+drop index if exists "sources_origin";
+drop index if exists "sources_attention";
+drop index if exists "sources_chat";
+drop index if exists "sources_space";
+drop index if exists "spaces_with_mock_sites";
+drop index if exists "spaces_with_skills";
+drop index if exists "spaces_parent";
+drop index if exists "study_directions_item";
+drop index if exists "study_findings_item";
+drop index if exists "study_trials_fix";
+drop index if exists "study_trials_round";
+drop index if exists "study_trials_item";
+drop index if exists "ui_views_run";
+drop index if exists "ui_views_conversation";
+drop index if exists "uidesign_comments_status";
+drop index if exists "uidesign_comments_seq";
+drop index if exists "uidesign_spec_proposals_space";
+drop index if exists "uidesign_spec_proposals_spec";
+drop index if exists "web_research_delivery";
+drop index if exists "web_research_run_delivery";
+drop index if exists "web_research_month";
+drop index if exists "web_research_user_created";
+drop index if exists "web_research_due";
+drop index if exists "wiki_questions_status";
+drop index if exists "wiki_questions_page";
+drop index if exists "wiki_spaces_status";
+
+-- 列
+alter table "agent_hosts" alter column "caps" drop default, alter column "caps" type jsonb using "caps"::jsonb, alter column "caps" set default '{}';
+alter table "agent_work_tasks" alter column "attempts" drop default, alter column "attempts" type jsonb using "attempts"::jsonb, alter column "attempts" set default '[]';
+alter table "archive_rules" alter column "body" type jsonb using "body"::jsonb;
+alter table "asks" alter column "options" drop default, alter column "options" type jsonb using "options"::jsonb, alter column "options" set default '[]', alter column "args" type jsonb using "args"::jsonb, alter column "context" type jsonb using "context"::jsonb, alter column "ui" type jsonb using "ui"::jsonb, alter column "value" type jsonb using "value"::jsonb;
+alter table "attention_rules" alter column "body" type jsonb using "body"::jsonb;
+alter table "audit_events" alter column "detail" drop default, alter column "detail" type jsonb using "detail"::jsonb, alter column "detail" set default '{}';
+alter table "card_interactions" alter column "allowed" drop default, alter column "allowed" type jsonb using "allowed"::jsonb, alter column "allowed" set default '[]', alter column "payload" drop default, alter column "payload" type jsonb using "payload"::jsonb, alter column "payload" set default '{}';
+alter table "cards" alter column "source_refs" drop default, alter column "source_refs" type jsonb using "source_refs"::jsonb, alter column "source_refs" set default '[]';
+alter table "chat_settings" alter column "settings" drop default, alter column "settings" type jsonb using "settings"::jsonb, alter column "settings" set default '{}';
+alter table "code_checkpoints" alter column "heads" type jsonb using "heads"::jsonb, alter column "tasks" drop default, alter column "tasks" type jsonb using "tasks"::jsonb, alter column "tasks" set default '[]';
+alter table "code_refs" alter column "bindings" type jsonb using "bindings"::jsonb;
+alter table "code_tasks" alter column "origin" drop default, alter column "origin" type jsonb using "origin"::jsonb, alter column "origin" set default '{}', alter column "options" type jsonb using "options"::jsonb, alter column "commits" drop default, alter column "commits" type jsonb using "commits"::jsonb, alter column "commits" set default '{}', alter column "notes" drop default, alter column "notes" type jsonb using "notes"::jsonb, alter column "notes" set default '[]';
+alter table "conversation_sessions" alter column "state" drop default, alter column "state" type jsonb using "state"::jsonb, alter column "state" set default '{}';
+alter table "conversations" alter column "settings" drop default, alter column "settings" type jsonb using "settings"::jsonb, alter column "settings" set default '{}';
+alter table "credential_holds" alter column "notified" drop default, alter column "notified" type jsonb using "notified"::jsonb, alter column "notified" set default '{}', alter column "supplied_backends" drop default, alter column "supplied_backends" type jsonb using "supplied_backends"::jsonb, alter column "supplied_backends" set default '[]';
+alter table "data_queries" alter column "sources" drop default, alter column "sources" type jsonb using "sources"::jsonb, alter column "sources" set default '[]';
+alter table "decisions" alter column "sources" drop default, alter column "sources" type jsonb using "sources"::jsonb, alter column "sources" set default '[]';
+alter table "design_revisions" alter column "body" type jsonb using "body"::jsonb;
+alter table "designs" alter column "sources" drop default, alter column "sources" type jsonb using "sources"::jsonb, alter column "sources" set default '[]', alter column "repos" drop default, alter column "repos" type jsonb using "repos"::jsonb, alter column "repos" set default '[]', alter column "body" drop default, alter column "body" type jsonb using "body"::jsonb, alter column "body" set default '{}', alter column "feedback" drop default, alter column "feedback" type jsonb using "feedback"::jsonb, alter column "feedback" set default '[]';
+alter table "digest_jobs" alter column "body" type jsonb using "body"::jsonb;
+alter table "distill_leads" alter column "miss" drop default, alter column "miss" type jsonb using "miss"::jsonb, alter column "miss" set default '{}';
+alter table "distill_nominations" alter column "refs" drop default, alter column "refs" type jsonb using "refs"::jsonb, alter column "refs" set default '[]', alter column "existing" drop default, alter column "existing" type jsonb using "existing"::jsonb, alter column "existing" set default '{}', alter column "result" drop default, alter column "result" type jsonb using "result"::jsonb, alter column "result" set default '[]';
+alter table "eval_cases" alter column "original" drop default, alter column "original" type jsonb using "original"::jsonb, alter column "original" set default '{}', alter column "rubric" drop default, alter column "rubric" type jsonb using "rubric"::jsonb, alter column "rubric" set default '[]', alter column "tags" drop default, alter column "tags" type jsonb using "tags"::jsonb, alter column "tags" set default '[]', alter column "missing" drop default, alter column "missing" type jsonb using "missing"::jsonb, alter column "missing" set default '[]', alter column "materials" drop default, alter column "materials" type jsonb using "materials"::jsonb, alter column "materials" set default '{}', alter column "turns" drop default, alter column "turns" type jsonb using "turns"::jsonb, alter column "turns" set default '[]';
+alter table "eval_pairs" alter column "judge" drop default, alter column "judge" type jsonb using "judge"::jsonb, alter column "judge" set default '{}';
+alter table "eval_results" alter column "points" drop default, alter column "points" type jsonb using "points"::jsonb, alter column "points" set default '[]', alter column "misses" drop default, alter column "misses" type jsonb using "misses"::jsonb, alter column "misses" set default '[]', alter column "frozen_used" drop default, alter column "frozen_used" type jsonb using "frozen_used"::jsonb, alter column "frozen_used" set default '[]', alter column "cost" drop default, alter column "cost" type jsonb using "cost"::jsonb, alter column "cost" set default '{}';
+alter table "eval_runs" alter column "case_ids" drop default, alter column "case_ids" type jsonb using "case_ids"::jsonb, alter column "case_ids" set default '[]', alter column "configs" drop default, alter column "configs" type jsonb using "configs"::jsonb, alter column "configs" set default '[]', alter column "judge" drop default, alter column "judge" type jsonb using "judge"::jsonb, alter column "judge" set default '{}', alter column "summary" drop default, alter column "summary" type jsonb using "summary"::jsonb, alter column "summary" set default '{}';
+alter table "flow_objects" alter column "fields" drop default, alter column "fields" type jsonb using "fields"::jsonb, alter column "fields" set default '[]';
+alter table "git_commit_cursors" alter column "processed" drop default, alter column "processed" type jsonb using "processed"::jsonb, alter column "processed" set default '[]';
+alter table "improve_goals" alter column "protect" drop default, alter column "protect" type jsonb using "protect"::jsonb, alter column "protect" set default '[]';
+alter table "invites" alter column "spaces" drop default, alter column "spaces" type jsonb using "spaces"::jsonb, alter column "spaces" set default '[]';
+alter table "item_changes" alter column "stages" drop default, alter column "stages" type jsonb using "stages"::jsonb, alter column "stages" set default '[]', alter column "refs" type jsonb using "refs"::jsonb, alter column "sources" type jsonb using "sources"::jsonb, alter column "added" type jsonb using "added"::jsonb;
+alter table "item_checks" alter column "findings" drop default, alter column "findings" type jsonb using "findings"::jsonb, alter column "findings" set default '[]';
+alter table "item_events" alter column "source_refs" drop default, alter column "source_refs" type jsonb using "source_refs"::jsonb, alter column "source_refs" set default '[]';
+alter table "item_flow_reviews" alter column "review" type jsonb using "review"::jsonb;
+alter table "item_flow_rounds" alter column "stages" type jsonb using "stages"::jsonb;
+alter table "item_flows" alter column "definition" type jsonb using "definition"::jsonb;
+alter table "item_materials" alter column "meta" drop default, alter column "meta" type jsonb using "meta"::jsonb, alter column "meta" set default '{}';
+alter table "item_next" alter column "refs" drop default, alter column "refs" type jsonb using "refs"::jsonb, alter column "refs" set default '[]';
+alter table "item_people" alter column "focus" drop default, alter column "focus" type jsonb using "focus"::jsonb, alter column "focus" set default '{}';
+alter table "item_provider_targets" alter column "subjects" drop default, alter column "subjects" type jsonb using "subjects"::jsonb, alter column "subjects" set default '{}';
+alter table "item_repairs" alter column "snapshot" type jsonb using "snapshot"::jsonb;
+alter table "item_stage_log" alter column "refs" drop default, alter column "refs" type jsonb using "refs"::jsonb, alter column "refs" set default '[]';
+alter table "item_stages" alter column "evidence" drop default, alter column "evidence" type jsonb using "evidence"::jsonb, alter column "evidence" set default '[]', alter column "control" drop default, alter column "control" type jsonb using "control"::jsonb, alter column "control" set default '{}';
+alter table "item_update_proposals" alter column "source_refs" type jsonb using "source_refs"::jsonb;
+alter table "items" alter column "watch" type jsonb using "watch"::jsonb, alter column "source_refs" drop default, alter column "source_refs" type jsonb using "source_refs"::jsonb, alter column "source_refs" set default '[]', alter column "now" type jsonb using "now"::jsonb;
+alter table "lark_cursors" alter column "last_ids" drop default, alter column "last_ids" type jsonb using "last_ids"::jsonb, alter column "last_ids" set default '[]';
+alter table "lark_meetings" alter column "participants" drop default, alter column "participants" type jsonb using "participants"::jsonb, alter column "participants" set default '[]', alter column "bots" drop default, alter column "bots" type jsonb using "bots"::jsonb, alter column "bots" set default '[]', alter column "answers" drop default, alter column "answers" type jsonb using "answers"::jsonb, alter column "answers" set default '{}';
+alter table "lark_messages" alter column "resources" drop default, alter column "resources" type jsonb using "resources"::jsonb, alter column "resources" set default '{}', alter column "reactions" drop default, alter column "reactions" type jsonb using "reactions"::jsonb, alter column "reactions" set default '[]', alter column "mentions" drop default, alter column "mentions" type jsonb using "mentions"::jsonb, alter column "mentions" set default '[]';
+alter table "listen_contexts" alter column "chats" drop default, alter column "chats" type jsonb using "chats"::jsonb, alter column "chats" set default '[]', alter column "settings" drop default, alter column "settings" type jsonb using "settings"::jsonb, alter column "settings" set default '{}';
+alter table "long_tasks" alter column "supplements" drop default, alter column "supplements" type jsonb using "supplements"::jsonb, alter column "supplements" set default '[]', alter column "notes" drop default, alter column "notes" type jsonb using "notes"::jsonb, alter column "notes" set default '[]', alter column "state" drop default, alter column "state" type jsonb using "state"::jsonb, alter column "state" set default '{}';
+alter table "memories" alter column "source_refs" drop default, alter column "source_refs" type jsonb using "source_refs"::jsonb, alter column "source_refs" set default '[]', alter column "tags" drop default, alter column "tags" type jsonb using "tags"::jsonb, alter column "tags" set default '[]', alter column "asks" drop default, alter column "asks" type jsonb using "asks"::jsonb, alter column "asks" set default '[]';
+alter table "memory_rejections" alter column "codes" drop default, alter column "codes" type jsonb using "codes"::jsonb, alter column "codes" set default '[]';
+alter table "messages" alter column "meta" drop default, alter column "meta" type jsonb using "meta"::jsonb, alter column "meta" set default '{}';
+alter table "metric_points" alter column "dims" drop default, alter column "dims" type jsonb using "dims"::jsonb, alter column "dims" set default '{}';
+alter table "metrics" alter column "settings" drop default, alter column "settings" type jsonb using "settings"::jsonb, alter column "settings" set default '{}', alter column "view" type jsonb using "view"::jsonb;
+alter table "notifications" alter column "context" drop default, alter column "context" type jsonb using "context"::jsonb, alter column "context" set default '{}';
+alter table "pages" alter column "asks" drop default, alter column "asks" type jsonb using "asks"::jsonb, alter column "asks" set default '[]';
+alter table "pair_looks" alter column "options" drop default, alter column "options" type jsonb using "options"::jsonb, alter column "options" set default '[]';
+alter table "plugin_records" alter column "data" type jsonb using "data"::jsonb;
+alter table "profile_facts" alter column "refs" drop default, alter column "refs" type jsonb using "refs"::jsonb, alter column "refs" set default '[]';
+alter table "profile_proposals" alter column "body" type jsonb using "body"::jsonb;
+alter table "quality_audits" alter column "findings" drop default, alter column "findings" type jsonb using "findings"::jsonb, alter column "findings" set default '[]';
+alter table "remote_recordings" alter column "summary" drop default, alter column "summary" type jsonb using "summary"::jsonb, alter column "summary" set default '{}';
+alter table "replays" alter column "variant" drop default, alter column "variant" type jsonb using "variant"::jsonb, alter column "variant" set default '{}', alter column "touched" drop default, alter column "touched" type jsonb using "touched"::jsonb, alter column "touched" set default '{}', alter column "checks" drop default, alter column "checks" type jsonb using "checks"::jsonb, alter column "checks" set default '{}', alter column "judge" drop default, alter column "judge" type jsonb using "judge"::jsonb, alter column "judge" set default '{}', alter column "cost" drop default, alter column "cost" type jsonb using "cost"::jsonb, alter column "cost" set default '{}';
+alter table "reply_outcomes" alter column "evidence" drop default, alter column "evidence" type jsonb using "evidence"::jsonb, alter column "evidence" set default '[]';
+alter table "reply_samples" alter column "message_ids" drop default, alter column "message_ids" type jsonb using "message_ids"::jsonb, alter column "message_ids" set default '[]';
+alter table "reply_tasks" alter column "topics" drop default, alter column "topics" type jsonb using "topics"::jsonb, alter column "topics" set default '[]';
+alter table "repo_lessons" alter column "evidence" drop default, alter column "evidence" type jsonb using "evidence"::jsonb, alter column "evidence" set default '[]';
+alter table "req_nodes" alter column "refs" drop default, alter column "refs" type jsonb using "refs"::jsonb, alter column "refs" set default '[]', alter column "tests" drop default, alter column "tests" type jsonb using "tests"::jsonb, alter column "tests" set default '[]';
+alter table "req_status" alter column "locations" drop default, alter column "locations" type jsonb using "locations"::jsonb, alter column "locations" set default '[]';
+alter table "req_tests" alter column "artifacts" drop default, alter column "artifacts" type jsonb using "artifacts"::jsonb, alter column "artifacts" set default '[]';
+alter table "req_versions" alter column "refs" drop default, alter column "refs" type jsonb using "refs"::jsonb, alter column "refs" set default '[]', alter column "tests" drop default, alter column "tests" type jsonb using "tests"::jsonb, alter column "tests" set default '[]', alter column "source_refs" drop default, alter column "source_refs" type jsonb using "source_refs"::jsonb, alter column "source_refs" set default '[]';
+alter table "review_findings" alter column "evidence" drop default, alter column "evidence" type jsonb using "evidence"::jsonb, alter column "evidence" set default '[]', alter column "revised" type jsonb using "revised"::jsonb, alter column "external" type jsonb using "external"::jsonb;
+alter table "reviews" alter column "change_points" type jsonb using "change_points"::jsonb;
+alter table "roles" alter column "permissions" drop default, alter column "permissions" type jsonb using "permissions"::jsonb, alter column "permissions" set default '[]';
+alter table "rule_firings" alter column "results" drop default, alter column "results" type jsonb using "results"::jsonb, alter column "results" set default '[]';
+alter table "rules" alter column "trigger" type jsonb using "trigger"::jsonb, alter column "conditions" type jsonb using "conditions"::jsonb, alter column "actions" type jsonb using "actions"::jsonb, alter column "temporary" type jsonb using "temporary"::jsonb, alter column "origin" type jsonb using "origin"::jsonb;
+alter table "runs" alter column "input" drop default, alter column "input" type jsonb using "input"::jsonb, alter column "input" set default '{}', alter column "ai" type jsonb using "ai"::jsonb, alter column "scope" type jsonb using "scope"::jsonb, alter column "trigger" type jsonb using "trigger"::jsonb;
+alter table "schedules" alter column "config" drop default, alter column "config" type jsonb using "config"::jsonb, alter column "config" set default '{}';
+alter table "search_log" alter column "results" drop default, alter column "results" type jsonb using "results"::jsonb, alter column "results" set default '[]', alter column "opened" drop default, alter column "opened" type jsonb using "opened"::jsonb, alter column "opened" set default '[]', alter column "cited" drop default, alter column "cited" type jsonb using "cited"::jsonb, alter column "cited" set default '[]';
+alter table "shadow_writes" alter column "args" drop default, alter column "args" type jsonb using "args"::jsonb, alter column "args" set default '{}';
+alter table "shares" alter column "items" drop default, alter column "items" type jsonb using "items"::jsonb, alter column "items" set default '[]';
+alter table "situation_escalations" alter column "targets" drop default, alter column "targets" type jsonb using "targets"::jsonb, alter column "targets" set default '[]', alter column "responders" drop default, alter column "responders" type jsonb using "responders"::jsonb, alter column "responders" set default '[]', alter column "steps" drop default, alter column "steps" type jsonb using "steps"::jsonb, alter column "steps" set default '[]';
+alter table "situation_instances" alter column "watch" drop default, alter column "watch" type jsonb using "watch"::jsonb, alter column "watch" set default '[]';
+alter table "source_aliases" alter column "detail" drop default, alter column "detail" type jsonb using "detail"::jsonb, alter column "detail" set default '{}';
+alter table "source_findings" alter column "refs" drop default, alter column "refs" type jsonb using "refs"::jsonb, alter column "refs" set default '[]', alter column "people" drop default, alter column "people" type jsonb using "people"::jsonb, alter column "people" set default '[]';
+alter table "source_moves" alter column "detail" drop default, alter column "detail" type jsonb using "detail"::jsonb, alter column "detail" set default '{}';
+alter table "source_routes" alter column "suggested" drop default, alter column "suggested" type jsonb using "suggested"::jsonb, alter column "suggested" set default '[]';
+alter table "sources" alter column "meta" drop default, alter column "meta" type jsonb using "meta"::jsonb, alter column "meta" set default '{}';
+alter table "space_relation_declines" alter column "signals" drop default, alter column "signals" type jsonb using "signals"::jsonb, alter column "signals" set default '[]';
+alter table "spaces" alter column "settings" drop default, alter column "settings" type jsonb using "settings"::jsonb, alter column "settings" set default '{}';
+alter table "study_directions" alter column "plan" drop default, alter column "plan" type jsonb using "plan"::jsonb, alter column "plan" set default '[]', alter column "removed" drop default, alter column "removed" type jsonb using "removed"::jsonb, alter column "removed" set default '[]', alter column "baseline" drop default, alter column "baseline" type jsonb using "baseline"::jsonb, alter column "baseline" set default '{}';
+alter table "study_findings" alter column "trials" type jsonb using "trials"::jsonb;
+alter table "study_scopes" alter column "repos" drop default, alter column "repos" type jsonb using "repos"::jsonb, alter column "repos" set default '[]', alter column "fix_ai" drop default, alter column "fix_ai" type jsonb using "fix_ai"::jsonb, alter column "fix_ai" set default '{}';
+alter table "study_trials" alter column "evidence" drop default, alter column "evidence" type jsonb using "evidence"::jsonb, alter column "evidence" set default '[]', alter column "findings" drop default, alter column "findings" type jsonb using "findings"::jsonb, alter column "findings" set default '[]', alter column "commits" drop default, alter column "commits" type jsonb using "commits"::jsonb, alter column "commits" set default '{}', alter column "features" drop default, alter column "features" type jsonb using "features"::jsonb, alter column "features" set default '[]';
+alter table "task_types" alter column "spaces" drop default, alter column "spaces" type jsonb using "spaces"::jsonb, alter column "spaces" set default '[]';
+alter table "ui_views" alter column "components" type jsonb using "components"::jsonb;
+alter table "uidesign_comments" alter column "images" drop default, alter column "images" type jsonb using "images"::jsonb, alter column "images" set default '[]';
+alter table "uidesign_spec_proposals" alter column "evidence" drop default, alter column "evidence" type jsonb using "evidence"::jsonb, alter column "evidence" set default '[]';
+alter table "users" alter column "settings" drop default, alter column "settings" type jsonb using "settings"::jsonb, alter column "settings" set default '{}';
+alter table "web_research_tasks" alter column "domains" drop default, alter column "domains" type jsonb using "domains"::jsonb, alter column "domains" set default '[]';
+alter table "wiki_questions" alter column "refs" drop default, alter column "refs" type jsonb using "refs"::jsonb, alter column "refs" set default '[]';
+alter table "wiki_spaces" alter column "sample" type jsonb using "sample"::jsonb, alter column "proposal" type jsonb using "proposal"::jsonb;
+
+-- 索引
+CREATE INDEX agent_hosts_run on agent_hosts(run_id, slot);
+CREATE INDEX work_task_run on agent_work_tasks(run_id);
+CREATE INDEX work_task_active on agent_work_tasks(deadline_at) where status in ('pending','running','rejected');
+CREATE UNIQUE INDEX archive_rules_sync on archive_rules(sync_key) where sync_key != '';
+CREATE INDEX asks_browser_pending on asks(omem_compat.json_extract(context,'$.browser.browserId'),created_at)
+    where status='pending' and omem_compat.json_type(context,'$.browser')='object';
+CREATE INDEX supervised_pending_asks on asks(omem_compat.json_extract(context,'$.supervisorTaskId'))
+     where status='pending' and omem_compat.json_extract(context,'$.supervisorTaskId') is not null;
+CREATE INDEX credential_ask_expiry on asks(omem_compat.json_extract(context,'$.expiresAt'))
+     where status='pending' and omem_compat.json_extract(context,'$.handler')='credential-confirm';
+CREATE INDEX asks_egress_pending on asks(created_at desc) where status='pending' and omem_compat.json_type(context,'$.egressFallback') is not null;
+CREATE INDEX asks_operation_expiry on asks(omem_compat.json_extract(context,'$.expiresAt')) where status='pending' and omem_compat.json_extract(context,'$.handler')='command-gate';
+CREATE INDEX asks_operation_run on asks(omem_compat.json_extract(context,'$.runKey'),status);
+CREATE INDEX asks_operation_target on asks(omem_compat.json_extract(context,'$.key'),omem_compat.json_extract(context,'$.chain'),status,answered_at desc);
+CREATE INDEX pending_user_asks on asks(user_id,created_at desc,id) where status='pending';
+CREATE INDEX asks_deferred on asks(omem_compat.json_extract(context,'$.deferredUntil')) where status='pending' and omem_compat.json_extract(context,'$.deferredUntil') is not null;
+CREATE UNIQUE INDEX asks_sync on asks(sync_key) where sync_key != '';
+CREATE INDEX asks_pending on asks(status, created_at);
+CREATE INDEX asks_run on asks(run_id);
+CREATE INDEX asks_conversation on asks(conversation_id, status);
+CREATE UNIQUE INDEX attention_rules_sync on attention_rules(sync_key) where sync_key != '';
+CREATE INDEX audit_events_action_target on audit_events(action,target,id);
+CREATE INDEX card_ask_id on card_interactions(omem_compat.json_extract(payload,'$.askId')) where purpose='ask';
+CREATE INDEX pending_drafts on card_interactions(created_at desc) where status='open' and purpose in ('draft','mention-reply','watch-draft','meeting-answer');
+CREATE INDEX card_interactions_msg on card_interactions(message_id);
+CREATE INDEX cards_user on cards(user_id, suspended, due_at);
+CREATE INDEX cards_due on cards(space_id, suspended, due_at);
+CREATE UNIQUE INDEX chat_settings_sync on chat_settings(sync_key) where sync_key != '';
+CREATE INDEX code_refs_from on code_refs(source_id, from_qname);
+CREATE INDEX code_refs_target on code_refs(to_source_id, to_qname);
+CREATE INDEX code_refs_to on code_refs(space_id, to_name);
+CREATE UNIQUE INDEX code_tasks_sync on code_tasks(sync_key) where sync_key != '';
+CREATE INDEX conversation_sessions_person on conversation_sessions(person);
+CREATE INDEX conversation_sessions_session on conversation_sessions(agent_session);
+CREATE INDEX conversation_children on conversations(parent_id) where parent_id is not null;
+CREATE INDEX progress_thread_item on conversations(omem_compat.json_extract(settings,'$.itemId')) where omem_compat.json_extract(settings,'$.itemId') is not null;
+CREATE INDEX conversations_user on conversations(user_id, updated_at);
+CREATE INDEX conversations_key on conversations(channel, external_id, status);
+CREATE INDEX credential_lenders on credential_holds(kind,state,last_used_at desc);
+CREATE INDEX credential_check_due on credential_holds(check_day,user_id,kind);
+CREATE INDEX credential_refresh_due on credential_holds(refresh_at) where state='logged-in';
+CREATE INDEX data_queries_run on data_queries(run_id);
+CREATE INDEX data_queries_at on data_queries(at);
+CREATE INDEX decisions_ref on decisions(ref);
+CREATE INDEX decisions_pending on decisions(next_label_at, at) where label is null and scene in ('heartbeat','triage');
+CREATE INDEX decisions_at on decisions(at);
+CREATE INDEX decisions_scene_at on decisions(scene, at);
+CREATE INDEX designs_work on designs(work_id);
+CREATE INDEX designs_space on designs(space_id, updated_at);
+CREATE INDEX designs_item on designs(item_id, updated_at);
+CREATE INDEX distill_leads_kind_settled on distill_leads(kind,settled_at);
+CREATE INDEX distill_leads_kind_created on distill_leads(kind,created_at);
+CREATE INDEX distill_leads_open on distill_leads(space_id, created_at) where outcome is null;
+CREATE UNIQUE INDEX distill_leads_ref on distill_leads(kind, ref_id);
+CREATE INDEX distill_nominations_target on distill_nominations(target) where target is not null;
+CREATE UNIQUE INDEX distill_nominations_finding on distill_nominations(finding_id) where finding_id is not null;
+CREATE UNIQUE INDEX distill_nominations_query on distill_nominations(query_id) where query_id is not null;
+CREATE INDEX distill_nominations_task on distill_nominations(task_id) where task_id is not null;
+CREATE INDEX distill_nominations_status on distill_nominations(status, space_id, kind);
+CREATE UNIQUE INDEX eval_cases_run on eval_cases(base_run_id) where kind = 'ask' and base_run_id is not null and status != 'deleted';
+CREATE INDEX eval_cases_status on eval_cases(user_id, status, created_at);
+CREATE INDEX eval_results_case on eval_results(case_id, at);
+CREATE INDEX eval_runs_at on eval_runs(user_id, created_at);
+CREATE UNIQUE INDEX improve_one_running on improve_goals(run_id) where state = 'running';
+CREATE UNIQUE INDEX item_changes_source on item_changes(item_id,type,source_key) where source_key is not null;
+CREATE INDEX pending_changes on item_changes(at desc) where status='asked';
+CREATE INDEX item_changes_item_at on item_changes(item_id,at);
+CREATE UNIQUE INDEX item_checks_sync on item_checks(sync_key) where sync_key != '';
+CREATE INDEX item_events_run on item_events(run_id);
+CREATE INDEX item_events_item_at on item_events(item_id, at);
+CREATE UNIQUE INDEX item_events_sync on item_events(sync_key) where sync_key != '';
+CREATE INDEX item_flow_reviews_flow on item_flow_reviews(flow_id,user_id,ended_at);
+CREATE INDEX item_flows_unfinished on item_flows(item_id) where ended_at is null;
+CREATE UNIQUE INDEX item_materials_sync on item_materials(sync_key) where sync_key != '';
+CREATE INDEX item_materials_ref on item_materials(kind, ref);
+CREATE INDEX item_next_item on item_next(item_id, status, created_at);
+CREATE INDEX item_people_user on item_people(user_id);
+CREATE INDEX item_provider_targets_enabled on item_provider_targets(enabled);
+CREATE INDEX item_stage_log_at on item_stage_log(at);
+CREATE INDEX item_stage_log_item_at on item_stage_log(item_id,at);
+CREATE INDEX person_stages on item_stages(assignee);
+CREATE INDEX flow_runner_deadlines on item_stages(omem_compat.json_extract(control,'$.runnerDeadline'))
+     where state='doing' and omem_compat.json_numeric(control,'$.reported') is distinct from  1;
+CREATE INDEX doing_flow_stages on item_stages(item_id,stage_id) where state='doing';
+CREATE INDEX pending_stages on item_stages(since) where state='gated' or waiting_on='owner' or (state='doing' and "by"='owner');
+CREATE INDEX pending_updates on item_update_proposals(user_id,created_at desc) where status='pending';
+CREATE UNIQUE INDEX item_update_proposals_sync on item_update_proposals(sync_key) where sync_key != '';
+CREATE INDEX items_parent on items(parent_id);
+CREATE INDEX items_user on items(user_id, status);
+CREATE INDEX items_open on items(status, remind_at);
+CREATE INDEX lark_meetings_status on lark_meetings(status, updated_at);
+CREATE INDEX lark_messages_sender on lark_messages(sender_id, chat_id, create_ms);
+CREATE INDEX lark_chat_human_time on lark_messages(chat_id,create_ms desc)
+    where sender_kind in ('owner','user');
+CREATE INDEX situation_owner_lark on lark_messages(create_ms,message_id) where sender_kind='owner';
+CREATE UNIQUE INDEX lark_messages_sync on lark_messages(sync_key) where sync_key != '';
+CREATE INDEX lark_messages_chat_cursor on lark_messages(chat_id,create_ms,message_id);
+CREATE INDEX lark_messages_source on lark_messages(source_id, line);
+CREATE INDEX lark_messages_chat on lark_messages(chat_id, create_ms);
+CREATE INDEX listen_contexts_conversation on listen_contexts(conversation_id);
+CREATE INDEX listen_contexts_item on listen_contexts(item_id);
+CREATE UNIQUE INDEX long_tasks_source on long_tasks(source_kind,source_id,source_generation) where source_kind is not null;
+CREATE INDEX long_tasks_updated on long_tasks(updated_at desc);
+CREATE INDEX long_tasks_open_items on long_tasks(item_id) where status in ('draft','active','paused');
+CREATE INDEX long_tasks_user on long_tasks(user_id, updated_at desc);
+CREATE INDEX long_tasks_space on long_tasks(space_id, updated_at desc);
+CREATE INDEX memories_without_asks on memories(space_id,valid_from,valid_to) where asks='[]' and status='active';
+CREATE INDEX memories_embedded on memories(status, space_id) where embedding is not null;
+CREATE INDEX memories_unembedded on memories(space_id) where status = 'active' and embedding is null;
+CREATE INDEX memories_folder on memories(space_id, folder);
+CREATE INDEX memories_review on memories(reviewed_at, status);
+CREATE INDEX memories_space on memories(space_id, status);
+CREATE INDEX memory_rejections_at on memory_rejections(at);
+CREATE INDEX situation_owner_messages on messages(created_at,id) where role='user';
+CREATE INDEX messages_conv on messages(conversation_id, created_at);
+CREATE INDEX metric_points_series_at on metric_points(metric_id,dims,at);
+CREATE INDEX pending_metrics on metrics(created_at desc) where status='proposed';
+CREATE INDEX metrics_item on metrics(item_id);
+CREATE INDEX notifications_pushed_at on notifications(user_id,omem_compat.json_extract(context,'$.pushed.channel'),omem_compat.json_extract(context,'$.pushed.at') desc)
+    where omem_compat.json_extract(context,'$.pushed.channel') is not null;
+CREATE INDEX notifications_lark_message on notifications(omem_compat.json_extract(context,'$.larkMessageId'));
+CREATE INDEX notifications_pushed_message on notifications(omem_compat.json_extract(context,'$.pushed.messageId'));
+CREATE INDEX notifications_run on notifications(omem_compat.json_extract(context, '$.runId'), at);
+CREATE INDEX notifications_user_at on notifications(user_id, at);
+CREATE INDEX notifications_outcome_pending on notifications(at) where outcome is null and user_id = 'owner'
+     and coalesce(omem_compat.json_extract(context, '$.urgency'), '') != 'silent'
+     and omem_compat.json_extract(context, '$.replacedBy') is null and omem_compat.json_extract(context, '$.bundle') is null;
+CREATE INDEX pages_without_asks on pages(space_id) where asks='[]';
+CREATE INDEX pair_looks_watch on pair_looks(watch_run_id);
+CREATE INDEX pair_looks_at on pair_looks(at);
+CREATE INDEX plugin_records_recent on plugin_records(plugin, user_id, collection, created_at);
+CREATE UNIQUE INDEX plugin_records_key on plugin_records(plugin, user_id, collection, key);
+CREATE INDEX profile_facts_item on profile_facts(item_id) where item_id is not null;
+CREATE INDEX profile_facts_revises on profile_facts(revises) where revises is not null;
+CREATE INDEX profile_facts_subject on profile_facts(subject, aspect, updated_at);
+CREATE INDEX pending_profiles on profile_proposals(created_at desc) where status='pending';
+CREATE UNIQUE INDEX profile_proposals_sync on profile_proposals(sync_key) where sync_key != '';
+CREATE INDEX profile_proposals_target on profile_proposals(target, status);
+CREATE INDEX quality_audits_level_review on quality_audits(space_id, target) where category = 'level' and verdict = 'wrong' and resolved_at is null;
+CREATE INDEX quality_audits_decision on quality_audits(space_id, target, written_at) where category = 'level';
+CREATE INDEX quality_audits_target on quality_audits(space_id, target, at);
+CREATE INDEX quality_audits_pipeline on quality_audits(pipeline, at);
+CREATE INDEX remote_recordings_target on remote_recordings(lower(target collate "C")  , skill, created_at, user_id) where skill is not null and skill != '';
+CREATE INDEX remote_recordings_user on remote_recordings(user_id, created_at);
+CREATE INDEX replays_at on replays(at);
+CREATE INDEX replays_base on replays(base_run_id, axis);
+CREATE INDEX reply_outcomes_unswept on reply_outcomes(at) where swept_at is null;
+CREATE INDEX reply_outcomes_task on reply_outcomes(task_id);
+CREATE INDEX reply_outcomes_chat on reply_outcomes(chat_id, at);
+CREATE INDEX reply_outcomes_at on reply_outcomes(at);
+CREATE INDEX reply_outcomes_due on reply_outcomes(due_at) where label is null;
+CREATE INDEX reply_samples_context on reply_samples(context_id, created_at);
+CREATE INDEX reply_samples_handle on reply_samples(handle_run) where handle_run is not null;
+CREATE INDEX reply_samples_open on reply_samples(created_at) where settled_at is null;
+CREATE INDEX reply_samples_chat on reply_samples(chat_id, created_at);
+CREATE INDEX reply_samples_asker on reply_samples(asker_id, created_at);
+CREATE INDEX reply_tasks_run on reply_tasks(run_id);
+CREATE INDEX reply_tasks_type on reply_tasks(type_id, first_at);
+CREATE INDEX reply_tasks_first on reply_tasks(first_at);
+CREATE INDEX reply_tasks_place on reply_tasks(place, last_at);
+CREATE INDEX repo_lessons_space_state on repo_lessons(space_id, state, hits desc, created_at desc);
+CREATE INDEX req_nodes_tree on req_nodes(space_id, parent_id, seq);
+CREATE INDEX req_status_node on req_status(node_id, at);
+CREATE INDEX req_tests_work on req_tests(work_id);
+CREATE INDEX req_tests_run on req_tests(run_id);
+CREATE INDEX req_tests_node on req_tests(node_id, at);
+CREATE INDEX req_versions_node on req_versions(node_id, version);
+CREATE INDEX review_thread_object on review_findings(omem_compat.json_extract(external,'$.object'),coalesce(omem_compat.json_extract(external,'$.checkedAt'),''),id)
+     where omem_compat.json_extract(external,'$.delivery')='published' and omem_compat.json_extract(external,'$.state') in ('open','replied');
+CREATE INDEX review_thread_due on review_findings(coalesce(omem_compat.json_extract(external,'$.checkedAt'),''),id)
+     where omem_compat.json_extract(external,'$.delivery')='published' and omem_compat.json_extract(external,'$.state') in ('open','replied');
+CREATE INDEX review_findings_checked_run on review_findings(checked_run) where checked_run is not null;
+CREATE UNIQUE INDEX review_findings_sync on review_findings(sync_key) where sync_key != '';
+CREATE INDEX review_findings_review on review_findings(review_id);
+CREATE UNIQUE INDEX reviews_sync on reviews(sync_key) where sync_key != '';
+CREATE INDEX reviews_run on reviews(code_run_id, round);
+CREATE INDEX rule_firings_event on rule_firings(event_key);
+CREATE UNIQUE INDEX rule_firings_sync on rule_firings(sync_key) where sync_key != '';
+CREATE INDEX rule_firings_rule on rule_firings(rule_id, at);
+CREATE INDEX rules_full_access on rules(id,name) where omem_compat.instr(omem_compat.json(actions), '"fullAccess":true') > 0;
+CREATE INDEX rules_by_space on rules(space_id,created_at);
+CREATE INDEX runs_routine on runs(user_id, created_at) where omem_compat.json_extract(input, '$.routine') is not null;
+CREATE INDEX runs_eval_conversation on runs(omem_compat.json_extract(input, '$.conversationId'), created_at);
+CREATE INDEX guest_run_sender_at on runs(omem_compat.json_extract(input,'$.senderId'),created_at) where kind='guest';
+CREATE INDEX runs_done_code_verdict on runs(omem_compat.json_extract(output,'$.verdict')) where kind='code' and status='done';
+CREATE INDEX supervised_code_rounds on runs(omem_compat.json_extract(input,'$.longTaskId'))
+     where kind='code' and omem_compat.json_extract(input,'$.longTaskId') is not null;
+CREATE UNIQUE INDEX peer_work_attempt on runs(omem_compat.json_extract(input,'$.pair'),omem_compat.json_extract(input,'$.request.key'))
+     where kind='peer-work';
+CREATE INDEX progress_board_item on runs(omem_compat.json_extract(output,'$.turnContext.item.id'),created_at desc) where omem_compat.json_extract(output,'$.turnContext.item.id') is not null;
+CREATE INDEX progress_runs_item on runs(omem_compat.json_extract(input,'$.itemId'),created_at desc) where omem_compat.json_extract(input,'$.itemId') is not null;
+CREATE INDEX runs_work_conversation on runs(omem_compat.json_extract(output,'$.agentWork.workConversationId'),created_at desc) where omem_compat.json_extract(output,'$.agentWork.workConversationId') is not null;
+CREATE INDEX runs_insights on runs(created_at, id, kind, status, space_id, user_id, trigger_by, profile_id, ai, started_at, finished_at, roles, quiet,
+     omem_compat.json_extract(input, '$.spec'), omem_compat.json_extract(trigger, '$.via'), omem_compat.json_extract(trigger, '$.where'), coalesce(omem_compat.json_extract(input, '$.lark.bot'), omem_compat.json_extract(input, '$.bot')),
+     omem_compat.json_extract(input, '$.continueFrom'), omem_compat.json_extract(output, '$.appliedAt'), omem_compat.json_extract(output, '$.discardedAt'),
+     omem_compat.json_extract(output, '$.verdict'), omem_compat.json_extract(output, '$.triage.action'), omem_compat.json_extract(output, '$.handleRun'),
+     omem_compat.json_extract(output, '$.joined'), omem_compat.json_extract(input, '$.waited'));
+CREATE INDEX runs_code_history on runs(space_id, created_at) where kind = 'code';
+CREATE INDEX runs_trigger_by on runs(trigger_by, created_at) where trigger_by is not null;
+CREATE INDEX runs_parent on runs(parent_id);
+CREATE INDEX runs_continue_from on runs(omem_compat.json_extract(input, '$.continueFrom'));
+CREATE INDEX runs_quiet on runs(quiet, created_at);
+CREATE INDEX runs_lane on runs(lane, status);
+CREATE INDEX runs_status on runs(status, created_at);
+CREATE INDEX search_log_hash_at on search_log(query_hash,at);
+CREATE INDEX search_log_at on search_log(at);
+CREATE INDEX search_log_run on search_log(run_id);
+CREATE INDEX shadow_writes_run on shadow_writes(parent_run_id, run_id);
+CREATE INDEX shares_run on shares(run_id);
+CREATE INDEX shares_user on shares(user_id, created_at);
+CREATE INDEX situation_escalation_instance on situation_escalations(instance_id,started_at);
+CREATE INDEX situation_escalation_due on situation_escalations(status,due_at);
+CREATE UNIQUE INDEX situation_escalation_pending on situation_escalations(instance_id) where status='waiting';
+CREATE INDEX situation_quiet_due on situation_instances(user_id,quiet_until) where status='active' and quiet_until is not null;
+CREATE INDEX situation_active_chat on situation_instances(chat_id,context_id,started_at desc)
+    where status='active' and chat_id is not null;
+CREATE INDEX situation_active on situation_instances(user_id,window_until) where status='active';
+CREATE INDEX situation_context_started on situation_instances(user_id,context_id,started_at desc);
+CREATE INDEX source_aliases_target on source_aliases(source_id);
+CREATE INDEX source_findings_revises on source_findings(revises) where revises is not null;
+CREATE INDEX source_findings_chat on source_findings(chat_id, created_at) where chat_id is not null;
+CREATE INDEX source_findings_source on source_findings(source_id, created_at);
+CREATE INDEX source_findings_item on source_findings(item_id, created_at) where item_id is not null;
+CREATE INDEX source_moves_source on source_moves(source_id, id);
+CREATE UNIQUE INDEX source_moves_sync on source_moves(sync_key) where sync_key != '';
+CREATE INDEX source_routes_verdict on source_routes(verdict) where verdict is not null;
+CREATE UNIQUE INDEX source_routes_sync on source_routes(sync_key) where sync_key != '';
+CREATE INDEX sources_doc_token on sources(omem_compat.json_extract(meta, '$.documentId')) where kind = 'doc' and deleted_at is null;
+CREATE INDEX sources_definitions on sources(space_id, captured_at, id, title)
+     where kind = 'work' and deleted_at is null and uri like 'work/数据/口径/%';
+CREATE INDEX sources_page_url on sources(lower(omem_compat.json_extract(meta, '$.pageUrl') collate "C")  , id, title, kind, space_id, updated_at, visibility) where deleted_at is null;
+CREATE INDEX sources_uri_browser on sources(lower(uri collate "C")  , id, title, kind, space_id, updated_at, visibility) where deleted_at is null;
+CREATE INDEX sources_recent_in_space on sources(space_id, updated_at desc) where deleted_at is null;
+CREATE INDEX sources_uri on sources(uri);
+CREATE INDEX sources_agent_attention on sources(space_id, attention_at) where attention_by = 'agent' and deleted_at is null;
+CREATE INDEX sources_wiki_space on sources(omem_compat.json_extract(meta, '$.wikiSpaceId'), space_id) where omem_compat.json_extract(meta, '$.wikiSpaceId') is not null;
+CREATE INDEX sources_wiki_parent on sources(omem_compat.json_extract(meta, '$.wikiParentNodeToken')) where omem_compat.json_extract(meta, '$.wikiParentNodeToken') is not null;
+CREATE INDEX sources_origin on sources(origin_key) where origin_key is not null;
+CREATE INDEX sources_attention on sources(space_id, attention) where attention is not null;
+CREATE INDEX sources_chat on sources(omem_compat.json_extract(meta, '$.chatId')) where omem_compat.json_extract(meta, '$.chatId') is not null;
+CREATE INDEX sources_space on sources(space_id, kind, updated_at);
+CREATE INDEX spaces_with_mock_sites on spaces(id) where omem_compat.json_type(settings,'$.sites')='array';
+CREATE INDEX spaces_with_skills on spaces(id) where omem_compat.instr(omem_compat.json_minify(settings), '"skills"') > 0;
+CREATE INDEX spaces_parent on spaces(parent_id) where parent_id is not null;
+CREATE INDEX study_directions_item on study_directions(item_id,state,round);
+CREATE INDEX study_findings_item on study_findings(item_id,state,created_at);
+CREATE INDEX study_trials_fix on study_trials(fix_of,work_id,seq);
+CREATE INDEX study_trials_round on study_trials(item_id,round,result);
+CREATE INDEX study_trials_item on study_trials(item_id,direction_id,state,seq);
+CREATE INDEX ui_views_run on ui_views(run_id);
+CREATE INDEX ui_views_conversation on ui_views(conversation_id, created_at);
+CREATE INDEX uidesign_comments_status on uidesign_comments(proto_id, status);
+CREATE UNIQUE INDEX uidesign_comments_seq on uidesign_comments(proto_id, seq);
+CREATE INDEX uidesign_spec_proposals_space on uidesign_spec_proposals(space_id, status, created_at);
+CREATE INDEX uidesign_spec_proposals_spec on uidesign_spec_proposals(spec, status, created_at);
+CREATE INDEX web_research_delivery on web_research_tasks(next_delivery_at,updated_at)
+     where delivered_at is null and delivery_cancelled_at is null and status in ('completed','failed','timeout');
+CREATE INDEX web_research_run_delivery on web_research_tasks(run_id,delivered_at);
+CREATE INDEX web_research_month on web_research_tasks(created_at);
+CREATE INDEX web_research_user_created on web_research_tasks(user_id,created_at);
+CREATE INDEX web_research_due on web_research_tasks(status,next_poll_at);
+CREATE INDEX wiki_questions_status on wiki_questions(space_id, status, importance);
+CREATE INDEX wiki_questions_page on wiki_questions(space_id, page, status);
+CREATE INDEX wiki_spaces_status on wiki_spaces(status) where discovered_at is not null;
+
+-- 视图
+CREATE VIEW credential_task_runs as
+     select r.id, r.status, r.title, (with recursive lineage("id","kind","parent","continued","depth") as (
+       select r.id,r.kind,r.parent_id,omem_compat.json_extract(r.input,'$.continueFrom') as "json_extract(r.input,'$.continueFrom')",0 as "0"
+       union all
+       select p.id,p.kind,p.parent_id,omem_compat.json_extract(p.input,'$.continueFrom') as "json_extract(p.input,'$.continueFrom')",l.depth+1 as "l.depth+1"
+       from lineage l join runs p on p.id=coalesce(l.continued,l.parent)
+       where l.depth<100 and (l.continued is not null or p.kind!='ask' or l.kind='ask')
+     ) select id from lineage order by depth desc limit 1) "root" from runs r;
+
+CREATE VIEW file_refs_lark_messages as select m.rowid "pos", m.message_id "ref", omem_compat.json_extract(r.jvalue,'$.file') "name", coalesce(omem_compat.json_extract(r.jvalue,'$.sourceId'),m.source_id,'') "target"
+           from lark_messages m, omem_compat.json_each_j(m.resources) r where r.type='object';
+
+CREATE VIEW file_refs_messages as select m.rowid "pos", m.id "ref", omem_compat.json_extract(a.jvalue,'$.name') "name", m.id "target"
+           from messages m, omem_compat.json_each_j(m.meta,'$.attachments') a where m.role='user' and a.type='object';
+
+CREATE VIEW file_refs_run_events as select rowid "pos", run_id || ':' || seq "ref", omem_compat.json_extract(data,'$.name') "name", run_id "target" from run_events where type='image';
+
+CREATE VIEW file_refs_sources as select s.rowid "pos", s.id "ref", omem_compat.json_extract(s.meta,'$.original') "name", s.id "target" from sources s where (omem_compat.json_extract(s.meta,'$.originKey') is null or omem_compat.json_extract(s.meta,'$.capturedBy') is null)
+           union all select s.rowid as "rowid", s.id, m.value, s.id from sources s, omem_compat.json_each(s.meta,'$.media') m
+           where (omem_compat.json_extract(s.meta,'$.originKey') is null or omem_compat.json_extract(s.meta,'$.capturedBy') is null) and m.type='text';
+
+CREATE VIEW route_decision_outcomes as
+     select d.id, d.at, d.ref, omem_compat.json_extract(d.route,'$.classId') "class_id", omem_compat.json_extract(d.route,'$.by') "ordering",
+       case
+         when omem_compat.json_extract(r.output,'$.replacedBy') is not null then 'rerun'
+         when exists (select 1 as "1" from feedback f where f.run_id=d.ref and f.actor_kind='owner'
+           and f.on_bot=1 and f.polarity='negative' and f.removed_at is null) then 'negative'
+         when exists (select 1 as "1" from run_events e where e.run_id=d.ref and e.at>=d.at and e.type='status'
+           and omem_compat.json_type(e.data,'$.failover')='object') then 'replaced'
+         when r.status='done' then 'completed'
+         when r.status='failed' then 'failed'
+       end "outcome"
+     from decisions d left join runs r on r.id=d.ref where d.scene='route';
+
+-- 触发器：检索记录的首次出现直接读 jsonb 元素（json_each_j），不再把元素打印成文本再解析
+create or replace function omem_compat.search_log_seen() returns trigger language plpgsql as $$
+begin
+  insert   into search_seen(ref, space_id, first_at)
+       select distinct omem_compat.json_extract(jvalue, '$.ref'), omem_compat.json_extract(jvalue, '$.space'), new.at from omem_compat.json_each_j(new.results)
+       where omem_compat.json_extract(jvalue, '$.space') is not null on conflict do nothing;
+  return null;
+end $$;
