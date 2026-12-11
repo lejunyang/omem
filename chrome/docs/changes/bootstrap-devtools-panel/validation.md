@@ -471,3 +471,13 @@
 - **storage**：没有新键。每个标签页上一次的结果只在侧边栏内存里（`use-walk.ts`），侧边栏关了就没了；页面变没变按地址和 `tabs.onUpdated` 的 `loading` 次数判断。
 - **e2e**：`walk.e2e.test.ts` 在测试页上真的采快照，假 omem 从采集结果里挑标题出一条问题，验证先问再交快照、页面上的框和元素位置对得上、忽略的请求、刷新后提示页面变了。
 - **没验的**：真实 Chrome 的侧边栏面板、真实 omem 和规范；关着的 Shadow root 和跨域 iframe 里的元素（找不到，清单里说明）；iframe 里的元素框的是 iframe 本身。
+
+## 2026-12-11 storage.local 只对扩展自己的页面开放
+
+- **为什么**：om_ 令牌存在 `chrome.storage.local` 的 `omem.connections`。local 默认对内容脚本开放，网页一旦借浏览器漏洞拿下渲染进程，就能顺着内容脚本读到令牌。
+- **Chrome API**：后台 service worker 每次启动在顶层调 `chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" })`（`background/storage-access.ts`）。local 的 `setAccessLevel` 从 Chrome 140 起才有，manifest 最低版本仍是 125：没有这个方法或调用失败时只在后台控制台记一条警告，扩展照常运行、维持默认。这个设置是否跨浏览器重启保留，文档没写，所以每次启动都设；浏览器刚启动、后台还没醒时已注册的内容脚本可能先跑，它们已经不读 storage。
+- **改成问后台的三处内容脚本**：`inject/diagnostic-bridge.ts`（诊断 console 开关：启动时发 `omem-diag:console` 问，管理页改了后台听 `storage.onChanged` 再向各标签页主文档发 `omem-diag:console-changed`）；`inject/recorder.ts`（控制条和红框开关：放进 `RecordPageState.overlay`，开始录、页面重新加载时随状态给，改了后台重推）；`inject/page-bridge.ts`（以前听 CDP 开关的变化重新问录制状态，现在由录制服务在开关变化时给被录的标签页发 `HOOK_RECORDING_SYNC`；只有被录的标签页会拿到要交正文，所以只发给它们）。构建后 `dist/inject/*.js` 里已没有 `chrome.storage` 的调用。
+- **storage**：没有新键、没改结构，不涉及迁移。
+- **单元测试**：`storage-access.test.ts`（支持时设成 TRUSTED_CONTEXTS、没有方法和调用失败都不抛）；`diagnostic-service.test.ts`（网页里的桥能问到开关，改了推给每个标签页的主文档，别的键和别的区域不推）；`recording-service.test.ts`（页面状态带浮层开关，改了重推，CDP 开关变了给被录页面发同步，别的键不发）。
+- **e2e**：没有新增，现有的 `record-overlay`、`diagnostic-*`、`record` e2e 都是在扩展页面里改 storage、看页面上的反应，正好走新的路径，应当照过。这次的环境里下载不了 Chromium，e2e 没有跑。
+- **没验的**：真实 Chrome 140 以上内容脚本读 local 确实被拒（`Access to storage is not allowed from this context`）、`storage.onChanged` 不再送到内容脚本；Chrome 125–139 上照常运行。

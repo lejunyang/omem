@@ -1,5 +1,6 @@
 import type { HookRecordingState } from "./page-hook-protocol.ts";
 import type { RecordedRequest, RecordingSession, StepAction } from "./recording";
+import type { RecordOverlaySettings } from "./record-overlay";
 
 // 录制的消息：侧栏 ↔ 后台、页面里的记录脚本 → 后台、DevTools 页面 → 后台。
 
@@ -11,11 +12,15 @@ export const RECORD_PAGE_STATE_MESSAGE = "omem-record:page-state-changed";
 /** 后台 → 被录页面里的记录脚本：要截这一步的图了，先把控制条和红框藏起来（hidden: false 时放回来）；藏好了才回复 */
 export const RECORD_CAPTURE_MESSAGE = "omem-record:capture";
 
-/** 页面上的控制条要的状态：在不在录、从什么时候开始、记了几步 */
+/**
+ * 页面上的控制条要的状态：在不在录、从什么时候开始、记了几步，以及控制条和红框开不开。
+ * overlay 由后台代读：storage.local 只对扩展自己的页面开放（令牌在里面，见 background/storage-access.ts），录制脚本读不到。
+ */
 export interface RecordPageState {
   recording: boolean;
   startedAt: number | null;
   steps: number;
+  overlay: RecordOverlaySettings;
 }
 
 export type RecordMessage =
