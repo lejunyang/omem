@@ -11,9 +11,7 @@ import { classSchema, specAiSchema } from "../core/ai-policy-schema.ts";
 import { proposalArgs, startPolicyDraft, submitPolicyDraft } from "./ai-policy-proposal.ts";
 import { listMockSets, getMockSet, getMockSpace } from "../mocks/store.ts";
 import { proposalInput, proposeMockChange } from "../mocks/proposals.ts";
-import { specProposalInput, proposeSpecChange } from "../uidesign/spec-proposals.ts";
-import { pickSpaceSpec, readSpec, scopeText, spaceSpecs, specExists, specNameFor } from "../uidesign/spec.ts";
-import { specText } from "../uidesign/spec-text.ts";
+import { scopeText } from "../uidesign/spec.ts";
 import { actTool, fetchTool, readTool, replayTool, tabsTool, waitTool, type BrowserOrigin } from "../remote/browser-tools.ts";
 import { tabsOverviewTool, tabsProposeTool } from "../remote/browser-tabs-tools.ts";
 import { submitTabPlanTool } from "../remote/browser-tabs-plan.ts";
@@ -58,6 +56,10 @@ import { briefSchema } from "./pre-check.ts";
 import { designBodySchema } from "../designs/types.ts";
 import { checkFields, checkView, fieldsSchema, viewSchema } from "./ui-blocks.ts";
 /** Kept in step with ui-pages.ts PAGE_MAX (imported lazily there). */
+import { def, tools, type Tool } from "../kernel/tools/registry.ts";
+import { canRead, codeSpace, inScope, runThread, space, writeSpace } from "../kernel/tools/scope.ts";
+// Tools that live with their module register themselves on import (docs/v2/restructure.md §4).
+import "../uidesign/tools/index.ts";
 const PAGE_MAX_CHARS = 300_000;
 import { createHash, randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -85,9 +87,6 @@ import { asLarkUser, asRuleLarkUser, canActOnLark } from "../auth/lark-user.ts";
 import { larkActor } from "../channels/lark-cli.ts";
 import { commandPath } from "../channels/lark-cli-tools.ts";
 import { actingFor, actingMember } from "../rules/acting.ts";
-import { briefArgs, submitBrief } from "../uidesign/briefs.ts";
-import { handoffArgs, snapshotArgs } from "../uidesign/proto-args.ts";
-import * as canvasArgs from "../uidesign/figma-plugin/args.ts";
 import { needConnection } from "../auth/connect-wait.ts";
 import { hiddenSourceIds, readableSourceIds, hitFilter, isRestricted, requireReadable, sourceReadable, visibleHits } from "../auth/visibility.ts";
 import { anchorItemEvent, anchorsOf, citedFooter, citedPassage, citeText, citeTranslate, refreshAnchors } from "../sources/cite-anchors.ts";
@@ -115,7 +114,7 @@ import { readProcess, readWatchOrigins } from "../search/read-process.ts";
 import { search, shadowedFiles, withOverlays, type HitType } from "../search/search.ts";
 import { terms } from "../search/tokenize.ts";
 import { codeVersion, codeVersions } from "../sources/code-index.ts";
-import { branchIndexes, indexBranch, overlayRepo, runOverlaySpaces } from "./worktree-index.ts";
+import { branchIndexes, indexBranch, runOverlaySpaces } from "./worktree-index.ts";
 import {
   addSourceNote, applyAttentionRulesToExisting, attentionRuleSchema, deleteAttentionRule, LEVEL_LABELS, LEVELS, listAttentionRules, NOTE_KINDS, NOTE_LABELS, notesOn, noteText,
   removeSourceNote, saveAttentionRule, selectSources, setAttention, setNodeLevel, sourceNotes, levelSql, type Level,
@@ -260,23 +259,6 @@ const SOURCED_ROLES = new Set(["ingest", "dreamer", "heartbeat", "curator"]);
 /** Tools with effects a shadow run must not have, beyond those flagged write. */
 const SHADOW_BLOCKED = new Set(["save_agent", "run_agent", "save_skill", "organize_skills"]);
 
-type Tool = {
-  name: string;
-  description: string;
-  schema: z.ZodObject;
-  /** The arguments as JSON Schema, when the tool checks them elsewhere (an isolated plugin's process). */
-  jsonSchema?: Record<string, unknown>;
-  /** Offered to a run only when this says so for its person (a platform tool, once they connected one). */
-  available?: (app: App, userId: string) => boolean;
-  write?: boolean;
-  handler: (ctx: ToolContext, args: any) => Promise<string | ImageToolOutput> | string;
-};
-
-const tools: Tool[] = [];
-const def = <S extends z.ZodObject>(t: { name: string; description: string; schema: S; write?: boolean; available?: (app: App, userId: string) => boolean; handler: (ctx: ToolContext, args: z.infer<S>) => Promise<string | ImageToolOutput> | string }) => {
-  tools.push(t as unknown as Tool);
-};
-
 def({
   name: "supervise_report", description: "长任务跟进每轮最后提交任务书建议、目标核对、决定及依据、进度和本人问题。",
   schema: supervisorReportSchema, write: true,
@@ -286,12 +268,6 @@ def({
   },
 });
 
-function space(ctx: ToolContext, requested?: string | null) {
-  const id = requested || ctx.spaceId;
-  if (!findSpace(ctx.app, id)) throw new HttpError(400, `没有空间 ${id}；用 list_spaces 查看`);
-  if (!canRead(ctx, id)) throw new HttpError(403, `本次任务不能访问空间 ${id}`);
-  return id;
-}
 /**
  * The member this run reads for, when their groups' chats and documents filed elsewhere count too
  * (auth/chat-readers.ts): a member's own run over their usual spaces, not the owner, a guest or a replay.
@@ -301,13 +277,7 @@ function readerOf(ctx: ToolContext) {
   if (!user || user === OWNER || ctx.view || ctx.role === "guest") return null;
   return !ctx.spaces || ctx.spaces.includes(personalSpaceId(user)) ? user : null;
 }
-/** In this run's read scope; a branch or delegation index goes with the repository it is over. */
-function canRead(ctx: ToolContext, id: string) {
-  if (!ctx.spaces || ctx.spaces.includes(id)) return true;
-  if (ctx.sourceSpaces) return false;
-  const repo = overlayRepo(ctx.app, id);
-  return !!repo && ctx.spaces.includes(repo);
-}
+
 /** A repository space and its index of `branch` (created or refreshed), to search the code as it is on that branch. */
 async function branchSpaces(ctx: ToolContext, requested: string | null | undefined, branch: string) {
   const repo = space(ctx, requested);
@@ -321,34 +291,7 @@ function codeVersionHead(ctx: ToolContext, hits: { type: string; sourceKind?: st
   const lines = codeVersions(ctx.app, hits.filter((h) => h.type === "symbol" || h.sourceKind === "code").map((h) => h.spaceId));
   return lines.length ? `代码来自：\n${lines.join("\n")}\n\n` : "";
 }
-/** Reject objects that live outside the spaces this caller may write. */
-function inScope(ctx: ToolContext, spaceId: string, what: string, permission: Capability | "wiki.write" | "memory.write" = "memory.write") {
-  if (!can(ctx.app, ctx.userId ?? OWNER, permission, spaceId)) throw new HttpError(403, `无权修改空间 ${spaceId}`);
-  const w = ctx.writable ?? ctx.spaces;
-  if (w && !w.includes(spaceId))
-    throw new HttpError(403, ctx.spaces && ctx.spaces.includes(spaceId) ? `空间 ${spaceId} 这次只能读，不能修改其中的${what}；写进当前空间 ${ctx.spaceId}` : `本次任务不能修改空间 ${spaceId} 中的${what}`);
-}
-/** A space to write into: readable and writable. */
-function writeSpace(ctx: ToolContext, requested?: string | null, permission: Capability | "wiki.write" | "memory.write" = "memory.write") {
-  const id = space(ctx, requested);
-  if (findSpace(ctx.app, id)!.kind === "worktree") throw new HttpError(403, `空间 ${id} 是交办工作区的临时索引，只能读；写进对应的仓库或项目空间`);
-  inScope(ctx, id, "内容", permission);
-  return id;
-}
-/**
- * A repository to delegate coding into: one this run may write, or a repository under a project
- * space it may write (a stage of an item in the project hands coding to that project's repos).
- */
-function codeSpace(ctx: ToolContext, requested: string) {
-  const id = space(ctx, requested);
-  const s = findSpace(ctx.app, id)!;
-  const w = ctx.writable ?? ctx.spaces;
-  if (s.kind === "repo" && s.parentId && w && !w.includes(id) && w.includes(s.parentId) && canWrite(ctx.app, ctx.userId ?? OWNER, id)) {
-    inScope(ctx, s.parentId, "内容");
-    return id;
-  }
-  return writeSpace(ctx, requested);
-}
+
 /** A space to write Wiki pages in: writable, and its person may write the Wiki there (src/auth/permissions.ts wiki.write). */
 function wikiSpace(ctx: ToolContext, requested?: string | null) {
   return writeSpace(ctx, requested, "wiki.write");
@@ -2039,51 +1982,6 @@ def({
     const target = writeSpace(ctx, a.setId ? getMockSpace(ctx.app, a.setId) : a.space, "sources.edit");
     if (a.space && a.space !== target) throw new HttpError(400, "集不在指定空间");
     return JSON.stringify(proposeMockChange(ctx.app, a, target, ctx.runId, runThread(ctx)));
-  },
-});
-
-// Design specs (docs/v2/ui-design.md §4, uidesign/spec.ts): read the space's spec, propose a change to it.
-def({
-  name: "uidesign_spec",
-  description: "读这个空间的界面设计规范（已合并继承）。part：summary（默认：token 档位、组件和自有块的名字、页面模式和它们的状态、开着的规则）、tokens、components（name 按名字筛）、pattern:<id>、rules（规则、例外、容差）、readme（范围、主题、软规则）。仓库空间没设时用所属业务空间的规范。空间按目录或页面用几份规范（比如 PC 端和移动端各一份）时，summary 先列出这几份和各自管的范围，再给默认那份；用 spec（规范名）或 for（一个文件路径或页面地址）读其中一份。",
-  schema: z.strictObject({
-    part: z.string().max(100).optional().describe("summary | tokens | components | pattern:<id> | rules | readme"),
-    space: z.string().max(100).optional().describe("默认当前空间"),
-    name: z.string().max(100).optional().describe("part=components 时按组件名或 Figma 名筛"),
-    spec: z.string().max(64).optional().describe("读这个空间能用的哪一份（规范名），默认按 for 选，再没有就是默认那份"),
-    for: z.string().max(2000).optional().describe("按这个位置选规范：仓库里的文件路径（如 wap/src/pages/refund.vue），或页面地址（https://… 或 /m/…）"),
-  }),
-  handler: (ctx, a) => {
-    const id = space(ctx, a.space);
-    const all = spaceSpecs(ctx.app, id);
-    if (!all.length) return `这个空间还没有设计规范（空间 ${id} 的设置 uidesign.spec 和 uidesign.specs 都没有指定，所属的业务空间也没有）。`;
-    const at = a.for?.trim();
-    const which = a.spec?.trim()
-      ? pickSpaceSpec(ctx.app, id, a.spec)
-      : at
-        ? (() => {
-          const c = specNameFor(ctx.app, id, /^https?:\/\//i.test(at) || at.startsWith("/") ? { page: at } : { file: at });
-          return c ? all.find((s) => s.name === c.name && (c.scope ? !s.default : s.default)) ?? null : null;
-        })()
-        : all.find((s) => s.default) ?? null;
-    const listed = all.length > 1 || !all[0].default
-      ? `这个空间能用 ${all.length} 份设计规范（靠前的先中，都不中用默认那份）：\n${all.map((s) => `- ${s.name}：${scopeText(s)}`).join("\n")}\n用 spec 或 for 读其中一份。`
-      : "";
-    if (!which) return [listed, at ? `${at} 没有对应的设计规范。` : "这个空间没有默认的那份规范。"].filter(Boolean).join("\n\n");
-    if (!specExists(ctx.app, which.name)) return [listed, `空间 ${which.from} 的设置指定了设计规范 ${which.name}，但知识库里还没有这份规范（library/_uidesign/${which.name}/）。`].filter(Boolean).join("\n\n");
-    const part = a.part ?? "summary";
-    const text = specText(readSpec(ctx.app, which.name), part, { from: which.from, name: a.name });
-    // The list only goes with the summary asked without a choice: a part of one spec is that spec alone.
-    return listed && part === "summary" && !a.spec && !at ? `${listed}\n\n下面是默认那份：\n\n${text}` : text;
-  },
-});
-def({
-  name: "uidesign_spec_propose", write: true, schema: specProposalInput,
-  description: "提议改这个空间的设计规范（不会直接改）：change.kind 是 component（组件对照）、custom-block（项目自有的块）、override（某组件允许的样式覆盖）、exception（规则例外）、pattern（页面模式）、rule（规则开关和参数）或 token（path 如 color.primary、space）。每条带 reason 和 evidence（材料引用）。有“改设计规范”权限的人接受后才写进规范文件并提交。",
-  handler: (ctx, a) => {
-    const id = space(ctx, a.space);
-    const p = proposeSpecChange(ctx.app, { space: id, spec: a.spec, change: a.change }, { userId: ctx.userId ?? OWNER, runId: ctx.runId, conversationId: runThread(ctx) });
-    return `已记下提议 ${p.id}：规范 ${p.spec} 的 ${p.file}（${p.target}）。等有“改设计规范”权限的人接受后才生效。`;
   },
 });
 
@@ -4747,14 +4645,6 @@ async function larkGuard(ctx: ToolContext, t: LarkTargetArgs) {
   return chat ?? null;
 }
 
-/** The thread a run belongs to (card callbacks come back there). */
-function runThread(ctx: ToolContext) {
-  if (!ctx.runId) return null;
-  const r = one<{ input: string }>(ctx.app.db, "select input from runs where id = ?", ctx.runId);
-  const input = r ? (JSON.parse(r.input) as { conversationId?: string; threadId?: string }) : {};
-  return input.conversationId ?? input.threadId ?? null;
-}
-
 /** The Feishu chat of the conversation this run belongs to, if it is one. */
 function runLarkChat(ctx: ToolContext) {
   const convId = runThread(ctx);
@@ -6676,166 +6566,6 @@ def({
     if (n.replaces && !a.replaces) return `这件事已经有一张本人还没处理的卡片，已把它更新成这次的内容（新 id ${n.id}），不另发。`;
     if (n.need === "result") return `已记下（id ${n.id}）：${n.urgency === "later" ? "和别的结果一起在固定时点发给本人" : n.urgency === "silent" ? "不单独推送，本人在网页的通知列表里能看到" : "已发给本人"}。`;
     return a.replaces ? `已更新通知 ${a.replaces}（新 id ${n.id}）` : `已通知（id ${n.id}；之后状态变了可传 replaces=${n.id} 更新这张卡片）`;
-  },
-});
-
-def({
-  name: "uidesign_brief",
-  description: "设计助理交简报：把群里一个界面问题问清楚、对照规范后交一次（docs/v2/ui-design.md 第 5 节）。covered=yes 规范覆盖，设计同学收到带“不对，我来看”的知会，你可以按 answer 在群里答；choice 给两到四种做法，设计同学在卡片上选；no 只整理背景，设计同学回复要定的那一点。设计同学是这次运行为谁做的那个人（为成员做的规则里是那位成员），他的选择或回复会回到这个会话，你再回群里。choice 时填 prototype_in（业务仓库的空间 id），宿主在那个仓库里把几种做法并排做成一个原型：做好后卡片换成带预览链接和截图的，这个会话收到一条 [原型] 消息，设计同学选定后原型收敛成那一种。同一件事改了再交，传同样的 title，旧的那张卡片会收回。",
-  write: true,
-  schema: briefArgs,
-  handler: async (ctx, a) => {
-    if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只在 Agent 的运行里交简报");
-    if (a.item_id) {
-      const item = requireItem(ctx.app, a.item_id, ctx.userId ?? OWNER, "read");
-      space(ctx, item.spaceId);
-    }
-    // The designer: the member a rule's run works for after act_as (runAsFor member), else the run's own person.
-    const requester = ctx.userId ?? OWNER;
-    const spaceId = space(ctx);
-    // The repository the ways are prototyped in: one this run may work in (the scope check), like uidesign_proto_start.
-    const protoRepo = a.prototype_in ? space(ctx, a.prototype_in) : undefined;
-    return submitBrief({ app: ctx.app, runId: ctx.runId, requester, designer: actingFor(ctx) ?? requester, spaceId, ...(protoRepo ? { protoRepo } : {}) }, a);
-  },
-});
-
-// Prototypes in a business repository (docs/v2/ui-design.md §6.1, uidesign/protos.ts).
-def({
-  name: "uidesign_proto_start",
-  description: "在业务仓库的真实页面上做一个原型：宿主从主干开分支 proto/<原型 id>，租工作区、用仓库的预览命令带 Mock 起开发服务，交给原型处理者（档案 uidesign-prototyper）去改。仓库空间要先在设置里配好原型约定（uidesign.repoProto），没配时会说缺什么。每交一版，结果和确认卡片回到这个会话。之后的修改要求用 uidesign_proto_continue，进度用 uidesign_proto_status。要比较几种做法时给 options（两到四种）：处理者把它们并排做在一个原型里，用地址参数切，版本消息按做法列出链接和截图；这样的一版不能确认，选定后用 uidesign_proto_continue 让处理者只留那一种。",
-  write: true,
-  schema: z.object({
-    repo_space: z.string().min(1).max(100).describe("业务仓库的空间 id"),
-    title: z.string().trim().min(1).max(120).describe("原型做什么，一句话（“退款详情页加撤回弹窗”）"),
-    brief: z.string().trim().max(6000).optional().describe("要做的内容：页面、入口、状态、文案；或设计助理交的简报 id（udb…），背景、链路、状态和设计同学的决定都从简报里取"),
-    item_id: z.string().max(80).optional().describe("关联的事项：确认后的交付包挂在它上面"),
-    from_branch: z.string().max(200).optional().describe("从哪个分支开；默认仓库的主干"),
-    options: z.array(z.object({ label: z.string().trim().min(1).max(40).describe("做法的名字"), note: z.string().trim().max(500).optional().describe("这种做法是什么，一两句") })).min(2).max(4).optional().describe("要并排做出来比较的几种做法；brief 是一份还在等设计同学选的简报时不用写，用简报里的选项"),
-    carrier: z.enum(["repo", "page"]).optional().describe("repo（默认）：在业务仓库的真实页面上改；page：和现有代码没关系的页面，做成原型工作区（空间设置 uidesign.playground）里 protos/<原型 id>/ 下的独立页面，数据写死、状态用地址参数切。page 时 repo_space 写设了 uidesign.playground 的空间"),
-  }),
-  handler: async (ctx, a) => {
-    const repo = space(ctx, a.repo_space);
-    if (a.item_id) requireItem(ctx.app, a.item_id, ctx.userId ?? OWNER, "read");
-    const { startProto } = await import("../uidesign/protos.ts");
-    const { proto, runId } = await startProto(ctx.app, { userId: ctx.userId ?? OWNER, repoSpace: repo, title: a.title, brief: a.brief, itemId: a.item_id, fromBranch: a.from_branch, conversationId: runThread(ctx), carrier: a.carrier, options: a.options });
-    return `已发起原型 ${proto.id}（分支 ${proto.branch}），处理者的运行 ${runId}。每交一版，场景链接、检查结果和“确认这一版”的卡片会发到这个会话；要改什么用 uidesign_proto_continue(proto="${proto.id}", request=…)，看进度用 uidesign_proto_status(proto="${proto.id}")。`;
-  },
-});
-def({
-  name: "uidesign_proto_continue",
-  description: "对一个原型提新的修改要求（“把按钮挪到右边”“加一个空态”）：交给同一个处理者的同一个会话，工作区和开发服务不关，改完交新一版。comments=true 是“按批注改”：把现在待改的批注作为一批交给处理者（request 可以补一句），这批标成“在改”，交新一版时改了的记在那一版上、没改的退回待改。处理者还在做上一个要求时会被拒，等它交了再提。",
-  write: true,
-  schema: z.object({
-    proto: z.string().min(1).max(80).describe("原型 id（udp…）"),
-    request: z.string().trim().max(6000).optional().describe("要改什么，写清哪个页面、哪个状态；comments=true 时是给这批批注的补充，可不写"),
-    comments: z.boolean().optional().describe("按批注改：把待改的批注作为一批交给处理者"),
-  }),
-  handler: async (ctx, a) => {
-    if (a.comments) {
-      const { handOffComments } = await import("../uidesign/comments.ts");
-      const r = handOffComments(ctx.app, ctx.userId ?? OWNER, a.proto, a.request);
-      return `已把 ${r.comments.length} 条批注（${r.comments.map((c) => `#${c.seq}`).join("、")}）作为一批交给原型「${r.proto.title}」的处理者（运行 ${r.runId}），改完会交第 ${r.proto.version + 1} 版，版本消息里会列出改了哪些、没改哪些。`;
-    }
-    if (!a.request) throw new HttpError(400, "写清要改什么（request），或者用 comments=true 按批注改");
-    const { continueProto } = await import("../uidesign/protos.ts");
-    const { proto, runId } = continueProto(ctx.app, ctx.userId ?? OWNER, a.proto, a.request);
-    return `已交给原型「${proto.title}」的处理者（运行 ${runId}），改完会交第 ${proto.version + 1} 版。`;
-  },
-});
-def({
-  name: "uidesign_proto_snapshot",
-  description: "原型处理者交一个版本：宿主提交工作区的改动、核对改动都在原型约定的目录里（越界的这一版不收，会列出文件）、跑仓库的快速检查、按场景拼出地址并确认打得开、跑源码检查，有页面快照时再截图和做页面检查，然后存成新版本、发到发起的会话等人确认。有没过的检查原样回给你，这一版仍然存下但标“有没过的检查”。",
-  write: true,
-  schema: snapshotArgs,
-  handler: async (ctx, a) => {
-    if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只在原型处理者的运行里交版本");
-    const { snapshotProto } = await import("../uidesign/protos.ts");
-    return snapshotProto(ctx.app, ctx.runId, a);
-  },
-});
-def({
-  name: "uidesign_proto_handoff",
-  description: "原型处理者交交付说明（确认前交一次，之后又改了再交）：做了什么、没做什么、原型假设的接口（请求和返回的样子）、和原始需求不一致的决定。确认时宿主把它和场景、改动的文件一起整理成交付包。",
-  write: true,
-  schema: handoffArgs,
-  handler: async (ctx, a) => {
-    if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只在原型处理者的运行里交交付说明");
-    const { handoffProto } = await import("../uidesign/protos.ts");
-    return handoffProto(ctx.app, ctx.runId, a);
-  },
-});
-def({
-  name: "uidesign_proto_comments",
-  description: "读一个原型的批注（预览页上点元素提的、浏览器扩展“提给原型”的、飞书里回复版本消息的、omem 网页提的）：编号、状态、谁提的、场景、选择器和元素的文字、正文、图片、处理者的回话。给 version 时只列那一版的（最新一版还带着之前没改完的），status 只列一种状态。原型处理者在自己那一轮里用 update 逐条交代：done（改好了，note 写一句怎么改的，交下一版时记在那一版上）或 ask（拿不准或不打算改，note 写问题或理由，留给提的人看）。",
-  schema: z.object({
-    proto: z.string().min(1).max(80).describe("原型 id（udp…）"),
-    version: z.number().int().min(1).optional(),
-    status: z.enum(["open", "doing", "done", "dropped"]).optional().describe("只列这种状态：open 待改、doing 这一批在改、done 改好了、dropped 关掉了"),
-    update: z.array(z.object({
-      comment: z.number().int().min(1).describe("批注的编号"),
-      status: z.enum(["done", "ask", "cannot"]),
-      note: z.string().trim().min(1).max(1000).describe("done：一句怎么改的；ask：问提的人的话，或不改的理由；cannot：样式补丁写不回的原因（找不到落点、要动结构），宿主把它退成普通批注"),
-    })).min(1).max(100).optional().describe("只给原型处理者：逐条交代这一批批注"),
-  }),
-  handler: async (ctx, a) => {
-    const comments = await import("../uidesign/comments.ts");
-    if (a.update) {
-      if (ctx.shadow) throw new HttpError(403, "对比运行不改批注");
-      if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只有原型处理者在原型的运行里能交代批注");
-      const lines = comments.prototyperUpdate(ctx.app, ctx.runId, a.proto, a.update);
-      addRunEvent(ctx.app, ctx.runId, "tool-write", { name: "uidesign_proto_comments", args: { update: a.update.map((u) => ({ comment: u.comment, status: u.status })) }, result: `${a.update.length} 条` });
-      return lines.join("\n");
-    }
-    return comments.commentsText(ctx.app, ctx.userId ?? OWNER, a.proto, { version: a.version, status: a.status });
-  },
-});
-def({
-  name: "uidesign_proto_status",
-  description: "看一个原型的进度：状态、每一版的说明、场景和链接、检查摘要、截图。能看这个空间的人都能读。key_link=true 时（只有发起人能要）另给一个没有账号的人也能开的钥匙链接。",
-  schema: z.object({ proto: z.string().min(1).max(80), key_link: z.boolean().optional() }),
-  handler: async (ctx, a) => {
-    const { protoStatusText } = await import("../uidesign/protos.ts");
-    return protoStatusText(ctx.app, ctx.userId ?? OWNER, a.proto, { keyLink: a.key_link });
-  },
-});
-def({
-  name: "uidesign_proto_promote",
-  description: "把一个已确认的仓库原型转成正式代码：发起一次普通的编码交办（完整的检查和评审）。任务书由宿主按交付包拼：确认的版本和场景、从最新主干新开分支只迁业务代码、拆掉演示依赖、接真实接口和权限（没确认的接口保留标明的 Mock 并列为“未接入”）、视觉以确认的版本为准、仓库配的转正技能和检查命令、原型转正检查表。交办评审通过后原型进“前端迁移完成”；“真实接口接入完成”“上线检查通过”由人确认。和 delegate_code 一样要有交办编码的权限；只在本人或发起人明确要转正式代码时用。",
-  write: true,
-  schema: z.object({
-    proto: z.string().min(1).max(80).describe("原型 id（udp…），要已确认最新一版"),
-    branch: z.string().trim().max(200).optional().describe("新工作分支的名字（本人指定了才传）；不传用临时名"),
-    note: z.string().trim().max(4000).optional().describe("本人的补充：先迁哪部分、真实接口的情况、哪些接口还没定"),
-  }),
-  handler: async (ctx, a) => {
-    if (ctx.peer) throw new HttpError(400, "设备的外部 Agent 不能发起原型转正");
-    const user = ctx.userId ?? OWNER;
-    if (user !== OWNER && !can(ctx.app, user, "code.delegate")) throw new HttpError(403, "没有交办编码的权限（code.delegate），转成正式代码是一次交办");
-    const { readProto } = await import("../uidesign/protos.ts");
-    codeSpace(ctx, readProto(ctx.app, user, a.proto).repoSpaceId);
-    const { promoteProto } = await import("../uidesign/promote.ts");
-    const { proto, runId } = await promoteProto(ctx.app, { userId: user, id: a.proto, branch: a.branch, note: a.note, parentRunId: ctx.runId });
-    return `已交办原型「${proto.title}」第 ${proto.promote!.version} 版的转正，运行 ${runId}${proto.promote!.checkCommand ? `，检查命令：${proto.promote!.checkCommand}` : ""}。评审通过后原型进“前端迁移完成”；后两档由人确认。进度用 read_run 或 uidesign_proto_status(proto="${proto.id}")。`;
-  },
-});
-def({
-  name: "uidesign_fix",
-  description: "在一个已有的开发分支上发起“只改样式”的交办（走查后的修复）：只改样式和组件的外观属性、不改逻辑；不做编码前检查、不写方案，评审用最轻的一档、整批只过一次。改动限定在仓库空间设置 uidesign.fixPaths 列的路径里，越界的那一轮宿主整轮回退、让编码 Agent 重做，连续两次就停下。结果放在从 branch 分出的新分支 fix/… 上，不进 branch，也不进主干；做完告诉发起的人分支名和改了什么，带了 findings 的重查一遍、过了的标“已改”。本人，和在这个仓库有“只改样式的交办”权限（uidesign.fix）的成员能用；成员发起的在沙箱里跑。",
-  write: true,
-  schema: z.object({
-    repo_space: z.string().min(1).max(100).describe("代码仓库空间 id（要配了 uidesign.fixPaths）"),
-    branch: z.string().trim().min(1).max(200).describe("要修的开发分支（本地或 origin 上的）；结果放在从它分出的 fix/… 分支上"),
-    request: z.string().trim().max(6000).optional().describe("要改什么：哪个页面、哪个元素、改成什么样，越具体越好"),
-    findings: z.array(z.string().min(1).max(80)).max(200).optional().describe("检查里的问题 id（uidesign_findings 列出的 ufd…）：宿主把文件、行、现在的值、期望和建议展开进任务书"),
-    item_id: z.string().max(80).optional().describe("这次修改所属的事项"),
-  }),
-  handler: async (ctx, a) => {
-    if (ctx.peer) throw new HttpError(400, "设备的外部 Agent 不能发起只改样式的交办");
-    const user = ctx.userId ?? OWNER;
-    const repo = space(ctx, a.repo_space);
-    const { startFix } = await import("../uidesign/fix.ts");
-    const r = await startFix(ctx.app, { userId: user, repoSpace: repo, branch: a.branch, request: a.request, findings: a.findings, itemId: a.item_id, parentRunId: ctx.runId });
-    return `已交办只改样式的修改，运行 ${r.runId}。工作分支 ${r.branch}（从 ${a.branch} 分出，不会动 ${a.branch} 和主干）。做完会通知发起的人分支名和改了什么${a.findings?.length ? `，并重查这 ${a.findings.length} 条问题` : ""}；进度用 read_run 查看。`;
   },
 });
 
@@ -9446,332 +9176,6 @@ def({
     const r = await art.attachPath(ctx.app, ctx.runId, a.path, await artifactRoots(ctx), { caption: a.caption, task, req: a.req ?? null, name: a.name, source: "agent", by: ctx.role ?? ctx.spec ?? "agent" });
     if (!r.made.length) throw new HttpError(400, r.skipped.length ? `没收下：${r.skipped.join("；")}` : `${a.path} 里没有可收的文件`);
     return art.takenText(r);
-  },
-});
-
-def({
-  name: "uidesign_lint",
-  description:
-    "按这个空间的界面设计规范查源码（不起浏览器，几秒出结果）：样式文件（CSS、Less、SCSS、Vue 的 <style>）和组件里的内联样式、样式对象中，颜色不是 token、间距和字号字重行高不在档位里、覆盖了组件库的样式又不在规范允许的覆盖里、手写了该用组件的原生控件。默认只查这次交办相对基线改动的行（没跟踪的新文件整份查）。改了界面文件，交之前先查一遍，按每行的建议改。空间按目录用几份规范（uidesign.specs，比如 PC 端和移动端各一份）时，每个文件按自己的路径用对应的那份、结果按规范分开写，哪份都不对应的文件不查并在末尾写明。只读，不改代码。",
-  schema: z.object({
-    paths: z.array(z.string().min(1).max(1000)).max(50).optional().describe("只查这些文件或目录（工作区里的相对路径）；不给时查全部改动的文件"),
-    base: z.string().max(200).optional().describe("和哪个提交、分支比，取改动的行；不给时用这次交办的基线"),
-    all: z.boolean().optional().describe("true：paths 里的文件整份查，不只改动的行"),
-    save: z.boolean().optional().describe("true：把结果存成一次检查（uidesign_findings 能读、改状态）；同一次交办再查时，忽略过的问题仍是忽略"),
-  }),
-  handler: async (ctx, a) => {
-    if (!ctx.runId) throw new HttpError(400, "uidesign_lint 只能在运行里用");
-    const art = await import("./artifacts.ts");
-    const me = getRun(ctx.app, ctx.runId);
-    const own = me.kind === "agent" ? (me.output.worktrees as import("./worktree-index.ts").WorktreeRef[] | undefined) : undefined;
-    const workId = own ? null : await art.workOf(ctx.app, ctx.runId);
-    const { worktreesOf } = await import("./code.ts");
-    const { workDirOf } = await import("./workspaces.ts");
-    const { changeBase } = await import("./code-branch.ts");
-    const wts = own ?? (workId ? worktreesOf(ctx.app, workId) : []);
-    const readable = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
-    const roots = wts.filter((w) => !readable || readable.includes(w.space)).map((w) => {
-      const dir = workDirOf(w);
-      let base: string | null = w.base || null;
-      try {
-        base = changeBase(dir, w) || base;
-      } catch {
-        // The base as recorded.
-      }
-      return { dir, space: w.space, base };
-    });
-    const { lintWorkspaces } = await import("../uidesign/lint.ts");
-    const { save, ...args } = a;
-    const out = await lintWorkspaces(ctx.app, roots, args);
-    if (!save || ctx.shadow) return out.text;
-    // Kept as checks: one per workspace checked, by the delegation (or this run) and the workspace.
-    const checks = await import("../uidesign/checks.ts");
-    const kept: string[] = [];
-    for (const r of out.roots) {
-      if (!r.result) continue;
-      const target = `${workId ? `work:${workId}` : `run:${ctx.runId}`}${out.roots.length > 1 ? `@${r.space}` : ""}`;
-      const findings = checks.carryStatus(ctx.app, target, "source", r.result.findings);
-      const open = findings.filter((f) => f.status === "open");
-      const c = checks.recordCheck(ctx.app, {
-        spaceId: r.space, runId: ctx.runId, workId, kind: "source", target, spec: r.spec || null, by: ctx.userId ?? OWNER, findings,
-        outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean", summary: { files: r.result.files, ...(r.unmatched ? { note: `另有 ${r.unmatched} 个文件没有对应的设计规范，没有查` } : {}) },
-      });
-      kept.push(`${c.id}${out.roots.length > 1 ? `（${r.space}）` : ""}${c.summary.ignored ? `，其中 ${c.summary.ignored} 条以前忽略过` : ""}`);
-    }
-    return kept.length ? `${out.text}\n\n已存成检查 ${kept.join("、")}。` : out.text;
-  },
-});
-
-// Checks kept as records (docs/v2/ui-design.md §8.5, uidesign/checks.ts): a page check of a probe, and the findings people work through.
-def({
-  name: "uidesign_check",
-  description: "对一个已经采好的页面快照（probe：uidesign_probe 或扩展给的句柄）按空间的界面设计规范跑页面检查，存成一次检查，返回紧凑的问题清单和检查 id（之后用 uidesign_findings 读、改状态）。给了 baseline 时再和基准逐层对照（组件、样式、布局关系、尺寸，不比像素），另存一次对照检查。基准可以是页面快照句柄、Figma 节点（figma:<文件 key>:<节点 id>，以你的 Figma 连接读）或确认过的原型版本的场景（proto:<原型 id>[:<版本>]:<场景>）。同一个对象再查时，忽略过的问题仍是忽略。空间按页面用几份规范（uidesign.specs，比如移动端 H5 单独一份）时按快照的页面地址和视口宽度选，结果第一行写用的是哪份；spec 可以指定其中一份。",
-  write: true,
-  schema: z.strictObject({
-    probe: z.string().max(80).optional().describe("页面快照的句柄（要检查、要和基准对照的那个页面）"),
-    target: z.string().max(2000).optional().describe("给这次检查的对象起名（哪个页面、哪个场景，如“退款详情 · 审核中”）；再查同一个对象时按它沿用忽略过的问题。不给时用页面地址和场景"),
-    baseline: z.string().max(2000).optional().describe("对照的基准：页面快照句柄 prb…；Figma 节点 figma:<文件 key>:<节点 id> 或带 node-id 的 Figma 链接；原型 proto:<原型 id>[:<版本>]:<场景>（不写版本是确认的那一版）"),
-    pairs: z.array(z.strictObject({
-      expected: z.string().min(1).max(2000).describe("基准里的节点：节点 id 或选择器（Figma 是节点 id）"),
-      actual: z.string().min(1).max(2000).describe("页面里的节点：节点 id 或选择器"),
-    })).max(200).optional().describe("对照时人配的对应关系，一般给区域的根；存下后同一个基准对同一个页面下次自动用上。不给时用存下的"),
-    rules: z.boolean().optional().describe("给了 baseline 时是否也跑页面规则检查，默认 true（两次检查各存一次）；false 只做对照"),
-    spec: z.string().max(64).optional().describe("用这个空间能用的哪一份规范（规范名）；不给时按快照的页面地址和视口宽度选（空间设置 uidesign.specs），都不中用默认那份"),
-  }),
-  handler: async (ctx, a) => {
-    if (!a.probe) throw new HttpError(400, "给 probe：页面快照的句柄（先用 uidesign_probe 采页面）");
-    if (a.pairs?.length && !a.baseline) throw new HttpError(400, "pairs 是对照用的：同时给 baseline");
-    const { probeInfo, readProbe } = await import("../uidesign/probe-store.ts");
-    const info = probeInfo(ctx.app, a.probe);
-    const probe = info && readProbe(ctx.app, a.probe);
-    if (!info || !probe) throw new HttpError(404, `没有页面快照 ${a.probe}`);
-    const id = space(ctx, info.space);
-    const checks = await import("../uidesign/checks.ts");
-    const { loadSpecNamed, SpecError } = await import("../uidesign/spec.ts");
-    const { pageWhere } = await import("../uidesign/spec-scope.ts");
-    const target = a.target?.trim() || (probe.scene ? `${probe.url}#scene=${probe.scene}` : probe.url);
-    const workId = ctx.runId ? await (await import("./artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
-    // The spec by the page's address and viewport (uidesign.specs), or the one asked for.
-    const chosen = a.spec?.trim() ? { name: pickSpaceSpec(ctx.app, id, a.spec).name, how: "指定的" } : (() => {
-      const c = specNameFor(ctx.app, id, pageWhere(probe.url, probe.viewport?.[0]));
-      return c ? { name: c.name, how: c.scope ? `按页面地址和视口宽度选的${c.label ? `（${c.label}）` : ""}` : "默认的" } : null;
-    })();
-    const specName = chosen?.name ?? null;
-    const base = { spaceId: id, runId: ctx.runId, workId, target, scene: probe.scene ?? null, probeId: a.probe, spec: specName, by: ctx.userId ?? OWNER };
-    const out: string[] = [];
-    if (chosen && spaceSpecs(ctx.app, id).length > 1) out.push(`用的是${chosen.how}规范 ${chosen.name}。`);
-    let spec: import("../uidesign/types.ts").Spec | null;
-    try {
-      spec = specName ? loadSpecNamed(ctx.app, specName) : null;
-    } catch (e) {
-      if (!(e instanceof SpecError)) throw e;
-      const c = checks.recordCheck(ctx.app, { ...base, kind: a.baseline ? "compare" : "page", ...(a.baseline ? { baseline: a.baseline.trim() } : {}), outcome: "unchecked", findings: [], summary: { note: `设计规范读不了：${e.message}` } });
-      return `设计规范读不了，没有检查（记为检查 ${c.id}）：${e.message}`;
-    }
-    if (!a.baseline || a.rules !== false) {
-      if (!spec) out.push(specName ? `规范库里没有 ${specName}，没有页面检查。` : `空间 ${id} 还没有设计规范${spaceSpecs(ctx.app, id).length ? "（这个页面不在任何一份的范围里）" : ""}，没有页面检查。`);
-      else {
-        const { checkProbe } = await import("../uidesign/check/page-rules.ts");
-        const r = checkProbe(probe, spec);
-        const findings = checks.carryStatus(ctx.app, target, "page", r.findings);
-        const open = findings.filter((f) => f.status === "open");
-        const more = Object.values(r.more).reduce((n, x) => n + x, 0);
-        const c = checks.recordCheck(ctx.app, {
-          ...base, kind: "page", findings, outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean",
-          summary: { nodes: r.nodes, ...(more ? { note: `另有 ${more} 处同类问题没有逐条列出` } : {}) },
-        });
-        out.push(checks.checkText(c, checks.checkFindings(ctx.app, c.id, "open")));
-      }
-    }
-    if (a.baseline) {
-      if (ctx.shadow) throw new HttpError(403, "对比运行不做对照检查");
-      const { compareAndRecord, resolveBaseline } = await import("../uidesign/compare-check.ts");
-      const scope = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
-      const baseline = await resolveBaseline(ctx.app, { userId: ctx.userId ?? OWNER, runId: ctx.runId, spaceId: id, canRead: (s) => !scope || scope.includes(s) }, a.baseline);
-      const r = compareAndRecord(ctx.app, { ...base, target: a.target?.trim() || `${target} 对照 ${baseline.key}`, actual: probe, actualId: a.probe, baseline, pairs: a.pairs, spec, specName });
-      out.push(r.text);
-    }
-    return out.join("\n\n");
-  },
-});
-
-// The caller's own Figma canvas, through the omem Figma plugin they paired and have open (docs/v2/ui-design.md §9.3, uidesign/figma-plugin/).
-{
-  const canvas = () => import("../uidesign/figma-plugin/tools.ts");
-  const args = canvasArgs;
-  def({
-    name: "figma_canvas_status",
-    description: "看你的 omem Figma 插件开没开着：开在哪个文件、哪一页，选中了什么（数量和名字），是不是在等设计同学确认。插件只在 Figma 里从菜单启动、开着的时候才接任务。",
-    schema: args.statusArgs,
-    handler: async (ctx) => (await canvas()).canvasStatus(ctx),
-  });
-  def({
-    name: "figma_canvas_selection",
-    description: "读 Figma 里当前选中的图层（经你自己开着的 omem 插件，不走 REST、不占限额）：节点树整理成页面快照（和 uidesign_probe 一样的结构，source=figma），返回快照句柄，能直接交给 uidesign_check 检查或当对照的 baseline；render=true 时同时导出渲染图存成运行产物。设计同学说“我选中的这个”时用它。",
-    schema: args.selectionArgs,
-    handler: async (ctx, a) => (await canvas()).canvasSelection(ctx, a, space(ctx, a.space)),
-  });
-  def({
-    name: "figma_canvas_draw",
-    description: "经你自己开着的 omem Figma 插件，在 Figma 画布上按声明式的图层描述画图（frame、text、rect、ellipse、按 key 放组件实例、内嵌 SVG；颜色和数值可写死或按 key 绑变量；不下发脚本）。默认画在“AI 草稿”页（没有就建），一次是一步撤销；返回新图层的链接和读回的快照句柄（用 uidesign_check 检查，有 error 就改，最多三轮）。changes 改已有图层时插件先列出会动哪些图层，设计同学点了“执行”才改，拒绝或超时就是没有执行。每次记审计。只画到你自己开着的文件里。",
-    write: true,
-    schema: args.drawArgs,
-    handler: async (ctx, a) => (await canvas()).canvasDraw(ctx, a, space(ctx, a.space)),
-  });
-  def({
-    name: "figma_canvas_annotate",
-    description: "把检查问题标到 Figma 画布上（经你自己开着的 omem 插件）：给 check（检查 id，检查的要是 Figma 稿）或 items（节点 id 和要标的话）。优先用 Figma 的标注，节点不支持时画成带编号的小标签，放在“omem 标注”分组里；clear=true 清掉 omem 以前标的。每次记审计。",
-    write: true,
-    schema: args.annotateArgs,
-    handler: async (ctx, a) => (await canvas()).canvasAnnotate(ctx, a),
-  });
-  def({
-    name: "figma_canvas_from_proto",
-    description: "按原型确认版本的页面快照在 Figma 里生成图层（经你自己开着的 omem 插件）：规范 components.yaml 里有 Figma key 的组件换成组件库实例，自有块和其余节点按样式画，颜色和间距对上规范令牌且 tokens.json 记了变量 key（figmaVars）的绑变量，其余写死。默认画在“AI 草稿”页，然后和 figma_canvas_draw 一样读回快照。",
-    write: true,
-    schema: args.fromProtoArgs,
-    handler: async (ctx, a) => (await canvas()).canvasFromProto(ctx, a, space(ctx, a.space)),
-  });
-}
-
-/** `uidesign_probe` given a prototype (`<id>[:<version>][:<scene>]`): the address of that scene on its preview. */
-async function protoSceneAddress(ctx: ToolContext, ref: string): Promise<{ url: string; scene: string; note: string }> {
-  const parts = ref.split(":");
-  const protoId = parts.shift()!;
-  const version = parts.length && /^\d+$/.test(parts[0]) ? Number(parts.shift()) : undefined;
-  const sceneName = parts.join(":").trim();
-  const { protoConventions, readProto } = await import("../uidesign/protos.ts");
-  const p = readProto(ctx.app, ctx.userId ?? OWNER, protoId);
-  space(ctx, canRead(ctx, p.repoSpaceId) ? p.repoSpaceId : p.spaceId);
-  const seq = version ?? p.version;
-  const v = p.versions.find((x) => x.seq === seq);
-  if (!v) throw new HttpError(404, p.version ? `原型 ${p.id} 没有第 ${seq} 版` : `原型 ${p.id} 还没有交过版本，没有场景可采`);
-  const scene = sceneName ? v.scenes.find((s) => s.name === sceneName) : v.scenes[0];
-  if (!scene) throw new HttpError(404, `原型 ${p.id} 第 ${seq} 版没有场景 ${sceneName}；有 ${v.scenes.map((s) => s.name).join("、") || "（没有）"}`);
-  if (!p.previewId) throw new HttpError(409, `原型 ${p.id} 还没有预览`);
-  const cfg = await protoConventions(ctx.app, p);
-  const { previewBasePath } = await import("./previews.ts");
-  const { sceneAddress, sceneValue } = await import("../uidesign/repo-proto.ts");
-  const note = seq !== p.version ? `（注意：预览跑的是最新的第 ${p.version} 版代码，不是第 ${seq} 版）` : "";
-  return { url: sceneAddress(previewBasePath(p.previewId), scene.path, sceneValue(scene), cfg?.sceneParam), scene: scene.name, note: `原型「${p.title}」第 ${seq} 版 · ${scene.title ?? scene.name}${note}：` };
-}
-
-// Page snapshots (docs/v2/ui-design.md §8.3): a page read as a tree with computed styles, kept for uidesign_check.
-def({
-  name: "uidesign_probe",
-  description: "把一个页面读成带计算样式的节点树（页面快照）并截一张可见区域的图，存下来交给 uidesign_check 做页面检查。via=browser：在本人自己的 Chrome 里（扩展，登录态和真实数据都在，页面要开着、站点在扩展名单里）；via=server：宿主用无界面浏览器打开（只能开 omem 的预览地址 /pv/<预览>/… 和本机开发服务）。不给 via 时，本人在场且扩展连着用 browser，否则 server。返回节点数、认出的组件、截图和快照句柄。",
-  schema: z.strictObject({
-    target: z.string().min(1).max(4000).describe("页面地址（预览可以只给 /pv/<预览>/… 路径），或原型：<原型 id>[:<版本>][:<场景>]（采那个原型预览里这个场景的页面；不写场景是第一个）"),
-    selector: z.string().max(500).optional().describe("只采这一块：CSS 选择器，默认 body"),
-    via: z.enum(["server", "browser"]).optional().describe("谁来打开页面"),
-    viewport: z.tuple([z.number().int().min(200).max(4000), z.number().int().min(200).max(4000)]).optional().describe("via=server 时的视口宽高，默认 [1440, 900]"),
-    tab: z.number().int().nonnegative().optional().describe("via=browser：采哪个标签页（browser_tabs 列出的 tabId），默认开着这个地址的那个"),
-    browser: z.string().max(128).optional().describe("via=browser：连着好几个浏览器时选哪个"),
-    space: z.string().max(100).optional().describe("快照算哪个空间的（认组件用它的规范），默认预览所在的空间或当前空间"),
-    spec: z.string().max(64).optional().describe("认组件用这个空间能用的哪一份规范（规范名）；不给时按页面地址和视口宽度选（空间设置 uidesign.specs），都不中用默认那份"),
-  }),
-  handler: async (ctx, a) => {
-    let pageUrl = a.target.trim();
-    let protoScene: string | undefined;
-    let protoNote = "";
-    if (/^udp[0-9a-z]+(:|$)/.test(pageUrl)) {
-      // A prototype: its preview, at one scene of a version (the dev server always runs the latest code).
-      if (a.via === "browser") throw new HttpError(400, "原型由宿主打开（via=server）：本人浏览器里要采的话给场景的地址");
-      const at = await protoSceneAddress(ctx, pageUrl);
-      pageUrl = at.url;
-      protoScene = at.scene;
-      protoNote = at.note;
-      a = { ...a, via: "server" };
-    }
-    const server = await import("../uidesign/probe-server.ts");
-    const browser = await import("../uidesign/probe-browser.ts");
-    const { loadSpecNamed, SpecError } = await import("../uidesign/spec.ts");
-    const { pageWhere } = await import("../uidesign/spec-scope.ts");
-    const userId = ctx.userId ?? OWNER;
-    const notes: string[] = [];
-    // The spec that recognizes components: the one asked for, else by the page's address and viewport (uidesign.specs).
-    const specOf = (id: string, width?: number) => {
-      try {
-        const name = a.spec?.trim() ? pickSpaceSpec(ctx.app, id, a.spec).name : specNameFor(ctx.app, id, pageWhere(pageUrl, width))?.name;
-        const s = name ? loadSpecNamed(ctx.app, name) : null;
-        if (!s) notes.push(name ? `规范库里没有 ${name}，没有认组件` : `空间 ${id} 没有设计规范，没有认组件`);
-        else if (spaceSpecs(ctx.app, id).length > 1) notes.push(`认组件用的是规范 ${s.name}`);
-        return s;
-      } catch (e) {
-        if (!(e instanceof SpecError)) throw e;
-        notes.push(`设计规范读不了，没有认组件：${e.message}`);
-        return null;
-      }
-    };
-    let via = a.via;
-    let target: import("../uidesign/probe-server.ts").ServerTarget | null = null;
-    const serverTarget = async () => (target ??= await server.resolveServerUrl(ctx.app, pageUrl, userId));
-    if (!via) via = await browser.probeBrowserReady(ctx) && /^https?:/i.test(pageUrl) ? "browser" : "server";
-    let probe: import("../uidesign/types.ts").Probe;
-    let shot: Uint8Array | null = null;
-    let id: string;
-    let tried = "";
-    if (via === "browser") {
-      id = space(ctx, a.space);
-      try {
-        const got = await browser.probeInBrowser(ctx, { url: pageUrl, tabId: a.tab, browserId: a.browser, selector: a.selector, spec: specOf(id) });
-        probe = got.probe;
-        shot = got.shot;
-        if (got.shotNote) notes.push(got.shotNote);
-      } catch (e) {
-        // Chosen by default and the page is not open in the browser: the host opens it when it may.
-        if (a.via || !(e instanceof server.ProbeError) || e.fault !== "open") throw e;
-        tried = `本人浏览器里没有开着这一页，改由宿主打开。`;
-        via = "server";
-      }
-    }
-    if (via === "server") {
-      const t = await serverTarget();
-      id = space(ctx, a.space ?? t.spaceId);
-      const got = await server.captureUrl(ctx.app, pageUrl, { selector: a.selector, viewport: a.viewport, spec: specOf(id, (a.viewport ?? server.DEFAULT_VIEWPORT)[0]), userId, ...(protoScene ? { scene: protoScene } : {}) });
-      probe = got.probe;
-      shot = got.shot?.data ?? null;
-    }
-    const { saveProbe } = await import("../uidesign/probe-store.ts");
-    const handle = saveProbe(ctx.app, ctx.runId, probe!, id!);
-    let shotLine = "没有截图";
-    if (shot && ctx.runId) {
-      const { attachBytes } = await import("./artifacts.ts");
-      const art = await attachBytes(ctx.app, ctx.runId, shot, `probe-${handle}.png`, { source: "check", by: "host", caption: `页面快照 ${probe!.url}` });
-      shotLine = `截图 ${art.url}`;
-    } else if (shot) shotLine = "截了图，但不在运行里，没有存";
-    const comps = new Map<string, number>();
-    let nodes = 0;
-    const walk = (n: import("../uidesign/types.ts").ProbeNode) => {
-      nodes++;
-      if (n.comp) comps.set(n.comp.name, (comps.get(n.comp.name) ?? 0) + 1);
-      n.children.forEach(walk);
-    };
-    walk(probe!.root);
-    const compLine = comps.size ? `认出的组件：${[...comps].sort((x, y) => y[1] - x[1]).slice(0, 12).map(([n, k]) => `${n} ×${k}`).join("、")}` : "没有认出组件";
-    return [
-      `${protoNote}${tried}页面快照 ${handle}（${via === "browser" ? "本人的浏览器" : "宿主的无界面浏览器"}，${probe!.url}，视口 ${probe!.viewport.join("×")}，${nodes} 个节点）。`,
-      `${compLine}；${shotLine}。`,
-      probe!.note ? `说明：${probe!.note}` : "",
-      notes.length ? notes.join("；") : "",
-      `用 uidesign_check(probe="${handle}") 跑页面检查。`,
-    ].filter(Boolean).join("\n");
-  },
-});
-
-def({
-  name: "uidesign_findings",
-  description: "读界面检查的问题清单，或批量改问题的状态。check 给检查 id 时列出那次的问题（每条带 [id]）；不给时列出这次交办（或空间）最近的检查。update 批量改状态：fixed（改好了）、ignored（不用改，note 写理由）、open（重新打开）；ignored 加 exception=true 会同时向规范提议一条例外（不直接改规范，等有“改设计规范”权限的人接受）。评审时只读，不改状态。",
-  schema: z.strictObject({
-    check: z.string().max(80).optional().describe("检查 id"),
-    space: z.string().max(100).optional().describe("不给 check 时：列哪个空间的检查，默认这次交办的检查或当前空间"),
-    status: z.enum(["open", "fixed", "ignored"]).optional().describe("给 check 时只列这种状态的问题，默认 open"),
-    update: z.array(z.strictObject({
-      id: z.string().min(1).max(80).describe("问题的 id（列表里方括号里的）"),
-      status: z.enum(["open", "fixed", "ignored"]),
-      note: z.string().max(1000).optional().describe("备注；ignored 写为什么不用改"),
-      exception: z.boolean().optional().describe("ignored 时同时提议把它记成规范的例外"),
-    })).min(1).max(200).optional(),
-  }),
-  handler: async (ctx, a) => {
-    const checks = await import("../uidesign/checks.ts");
-    const scope = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
-    if (a.update) {
-      if (ctx.shadow) throw new HttpError(403, "对比运行不改问题状态");
-      // A review check reads and reports (submit_review); what to fix or ignore is the people's call.
-      if (ctx.tools?.has("submit_review")) throw new HttpError(403, "评审只读问题清单，不改状态：要改的写进 submit_review");
-      const res = checks.updateFindings(ctx.app, { userId: ctx.userId ?? OWNER, runId: ctx.runId, conversationId: runThread(ctx) }, scope, a.update);
-      if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "tool-write", { name: "uidesign_findings", args: { update: a.update.map((u) => ({ id: u.id, status: u.status })) }, result: `${res.filter((r) => !r.error).length} 条已改` });
-      return res.map((r) => `- ${r.id}：${r.error ? `没改（${r.error}）` : `${r.status}${r.proposal ? `，已提议例外 ${r.proposal}` : ""}`}`).join("\n");
-    }
-    if (a.check) {
-      const c = checks.readCheck(ctx.app, scope, a.check);
-      return checks.checkText(c, checks.checkFindings(ctx.app, c.id, a.status ?? "open"));
-    }
-    const workId = !a.space && ctx.runId ? await (await import("./artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
-    const list = workId ? checks.listChecks(ctx.app, scope, { work: workId, limit: 20 }) : checks.listChecks(ctx.app, scope, { space: space(ctx, a.space), limit: 20 });
-    if (!list.length) return workId ? "这次交办还没有界面检查。" : "这个空间还没有界面检查。";
-    return list.map((c) => `- ${c.id} ${c.createdAt.slice(0, 16)} ${c.kind === "source" ? "源码" : c.kind === "page" ? "页面" : "对照"} ${truncate(c.target, 100)}${c.taskSeq ? `（T${c.taskSeq}）` : ""}：${c.outcome}，错误 ${c.summary.error}，提醒 ${c.summary.warn}${c.summary.ignored ? `，忽略 ${c.summary.ignored}` : ""}`).join("\n");
   },
 });
 
