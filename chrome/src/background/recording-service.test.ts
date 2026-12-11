@@ -2,22 +2,24 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRecordingService } from "./recording-service.ts";
 import type { RecordingSession } from "../shared/recording.ts";
 
-const store = vi.hoisted(() => ({ getSession: vi.fn(), recentRequests: vi.fn(), putSession: vi.fn(), clearRecording: vi.fn(), putRequest: vi.fn() }));
+const store = vi.hoisted(() => ({ getSession: vi.fn(), recentRequests: vi.fn(), putSession: vi.fn(), clearRecording: vi.fn(), putRequest: vi.fn(), listSteps: vi.fn() }));
 vi.mock("../shared/recording-store.ts", () => store);
 let mode: string;
+let overlay: unknown;
 let events: Record<string, (...args: any[]) => void>;
 let scripting: ReturnType<typeof vi.fn>;
 let messages: ReturnType<typeof vi.fn>;
 const stored: RecordingSession = { id: "r", goal: "示例", tabIds: [1], startedAt: 500, status: "recording", startUrl: "https://example.test", startTitle: "示例" };
 
 beforeEach(() => {
-  vi.useFakeTimers(); mode = "off"; events = {};
-  store.getSession.mockResolvedValue(null); store.recentRequests.mockResolvedValue([]);
+  vi.useFakeTimers(); mode = "off"; overlay = undefined; events = {};
+  store.getSession.mockResolvedValue(null); store.recentRequests.mockResolvedValue([]); store.listSteps.mockResolvedValue([]);
   store.putSession.mockResolvedValue(undefined); store.clearRecording.mockResolvedValue(undefined); store.putRequest.mockResolvedValue(undefined);
   scripting = vi.fn().mockResolvedValue([]); messages = vi.fn().mockResolvedValue({ ok: true });
   const event = (name: string) => ({ addListener: (fn: (...args: any[]) => void) => { events[name] = fn; } });
   vi.stubGlobal("chrome", {
-    storage: { local: { get: () => Promise.resolve({ "omem.cdpMode": mode }) } }, runtime: { sendMessage: vi.fn().mockResolvedValue(undefined) },
+    storage: { local: { get: () => Promise.resolve({ "omem.cdpMode": mode, "omem.record.overlay": overlay }) }, onChanged: event("storage") },
+    runtime: { sendMessage: vi.fn().mockResolvedValue(undefined) },
     permissions: { contains: vi.fn().mockResolvedValue(true) }, scripting: { executeScript: scripting },
     action: { setBadgeText: vi.fn().mockResolvedValue(undefined), setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined) },
     tabs: { get: vi.fn().mockResolvedValue({ url: "https://example.test", title: "示例" }), sendMessage: messages, onCreated: event("created"), onUpdated: event("updated") },
@@ -75,4 +77,23 @@ it("接着录的区间起点在 worker 重醒后保留", async () => {
   store.getSession.mockResolvedValue({ ...stored, bodyStartedAt: 1500 });
   const service = createRecordingService(); service.install();
   expect(await service.handleMessage({ type: "omem-record:hook-state" }, sender())).toMatchObject({ tapBodies: true, since: 1500 });
+});
+
+it("录制脚本读不到 storage.local：控制条开关随页面状态给，管理页改了重推；CDP 开关变了让被录页面的桥重问", async () => {
+  store.getSession.mockResolvedValue(structuredClone(stored)); store.listSteps.mockResolvedValue([{}, {}]);
+  overlay = { bar: false };
+  const service = createRecordingService(); service.install();
+  expect(await service.handleMessage({ type: "omem-record:page-state" }, sender())).toEqual({ ok: true, recording: true, startedAt: 500, steps: 2, overlay: { bar: false, frame: true } });
+  messages.mockClear();
+  overlay = { bar: true, frame: false };
+  events.storage({ "omem.record.overlay": { newValue: overlay } }, "local");
+  await vi.waitFor(() => expect(messages).toHaveBeenCalledWith(1, expect.objectContaining({ type: "omem-record:page-state-changed", overlay: { bar: true, frame: false } })));
+  messages.mockClear();
+  events.storage({ "omem.cdpMode": { newValue: "on" } }, "local");
+  await vi.waitFor(() => expect(messages).toHaveBeenCalledWith(1, { type: "omem-record:hook-sync" }));
+  messages.mockClear();
+  events.storage({ "omem.cdpMode": { newValue: "on" } }, "session");
+  events.storage({ "omem.other": { newValue: 1 } }, "local");
+  await vi.advanceTimersByTimeAsync(10);
+  expect(messages).not.toHaveBeenCalled();
 });

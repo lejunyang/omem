@@ -1,6 +1,5 @@
-import {
-  loadDiagnosticConsole, DIAGNOSTIC_READY, DIAGNOSTIC_CHANGED, DIAGNOSTIC_CONSOLE_ON, DIAGNOSTIC_CONSOLE_OFF, DIAGNOSTIC_CONSOLE_STORAGE_KEY
-} from "../shared/diagnostic-console";
+import { DIAGNOSTIC_READY, DIAGNOSTIC_CHANGED, DIAGNOSTIC_CONSOLE_ON, DIAGNOSTIC_CONSOLE_OFF } from "../shared/diagnostic-console";
+import { DIAGNOSTIC_CONSOLE_CHANGED } from "../shared/diagnostic-messages";
 
 declare global {
   interface Window { __omemDiagnosticBridge?: boolean }
@@ -26,13 +25,18 @@ if (!window.__omemDiagnosticBridge) {
     if (enabled !== undefined) document.dispatchEvent(new Event(enabled ? DIAGNOSTIC_CONSOLE_ON : DIAGNOSTIC_CONSOLE_OFF));
   };
   document.addEventListener(DIAGNOSTIC_READY, syncConsole);
-  void loadDiagnosticConsole().then(initial => {
-    enabled ??= initial; // onChanged 已经送达的新值优先。
-    syncConsole();
-  });
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local" || !(DIAGNOSTIC_CONSOLE_STORAGE_KEY in changes)) return;
-    enabled = changes[DIAGNOSTIC_CONSOLE_STORAGE_KEY].newValue === true;
+  // storage.local 只对扩展自己的页面开放（令牌在里面，见 background/storage-access.ts），这里不能直接读：
+  // 开始时问后台一次，之后管理页改了由后台推过来。
+  void chrome.runtime.sendMessage({ type: "omem-diag:console" })
+    .then((response: { enabled?: unknown } | undefined) => {
+      enabled ??= response?.enabled === true; // 后台推来的新值先到时以它为准。
+      syncConsole();
+    })
+    .catch(() => undefined);
+  chrome.runtime.onMessage.addListener((message: unknown) => {
+    const data = message as { type?: unknown; enabled?: unknown } | null;
+    if (data?.type !== DIAGNOSTIC_CONSOLE_CHANGED) return;
+    enabled = data.enabled === true;
     syncConsole();
   });
 }
