@@ -24,9 +24,9 @@ export type ModuleManifest = {
   toolGroups?: { id: string; label: string; capability: string; doc: string; tools: string[] }[];
   /** Tool names with a mark only core tools had: `handIn` a role's hand-in tools (listed directly, not given out with the group), `startsCode` starters of coding or review rounds; `review` (tools review checks may use) is not read yet. */
   toolMarks?: { handIn?: string[]; startsCode?: string[]; review?: string[] };
-  /** Capabilities, keys starting with `<id>.`; values as in auth/capabilities.ts. Not read yet. */
+  /** Capabilities, keys starting with `<id>.`; values as in auth/capabilities.ts. */
   capabilities?: Record<string, readonly ["global" | "space", string, string]>;
-  /** HTTP routes under `/api/<id>/` and their permission rules. Not read yet. */
+  /** HTTP routes under `/api/<id>/` and their permission rules. */
   routes?: { rules: Record<string, RouteRule>; register(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string): void | Promise<void> };
   /** Instance settings under the top-level key `<id>`. Not read yet. */
   config?: { schema: z.ZodObject; section: Section };
@@ -38,8 +38,8 @@ export type ModuleManifest = {
   pull?: { tables?: Table[]; device?: string[] };
   /** Handlers for the extension points of the core paths. */
   extends?: { [K in keyof ExtensionPoints]?: ExtensionPoints[K][] };
-  /** Called once after start-up, before runs begin; the returned function runs at shutdown. Not read yet. */
-  start?(ctx: { app: App; background: boolean }): void | (() => void);
+  /** Called once after start-up, before runs begin; awaited when asynchronous; the returned function runs at shutdown. */
+  start?(ctx: { app: App; background: boolean }): void | (() => void) | Promise<void | (() => void)>;
   /** Sub-commands of the omem command line. Not read yet. */
   cli?(program: Command, open: () => App): void;
 };

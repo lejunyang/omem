@@ -65,8 +65,6 @@ import { registerTabPlanRoutes } from "../remote/browser-tabs-plan.ts";
 import { registerMockAssistRoute } from "../mocks/assist.ts";
 import { registerBrowserWatchRoutes } from "../browser/http.ts";
 import { registerMockRoutes } from "../mocks/http.ts";
-import { registerUiDesignSpecRoutes } from "../uidesign/http.ts";
-import { isFigmaPluginChannel, registerFigmaPluginRoutes } from "../uidesign/figma-plugin/http.ts";
 import { MockConflict } from "../mocks/store.ts";
 import { registerDesignRoutes } from "./design-http.ts";
 import { registerAgentAccountRoutes } from "./agent-accounts-http.ts";
@@ -204,7 +202,6 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   let secure: SecureListener | null = null;
   // The preview port (server/preview-open.ts): previews opened by path, beside omem's own port.
   let previewPort: import("node:http").Server | null = null;
-  let stopPreviewMock: (() => void) | undefined;
   // Each preview's own port (server/preview-direct.ts, `preview.ports`).
   let directPorts: import("./preview-direct.ts").DirectPorts | null = null;
   server.addHook("onClose", async () => {
@@ -219,7 +216,6 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const dp = directPorts;
     directPorts = null;
     await dp?.stop();
-    stopPreviewMock?.();
   });
   // Every API route, for test/route-perms.test.ts: each must say what it needs (src/auth/routes.ts).
   server.addHook("onRoute", (r) => {
@@ -254,8 +250,6 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     mark(`${req.method} ${route ?? req.url.split("?")[0]}`);
     if (route === RUN_GIT_ROUTE) return; // Run credentials only, including Basic; never a login session.
     if (route?.startsWith("/api/hooks/")) return;
-    // omem's Figma plugin: its own token only, never a login session (uidesign/figma-plugin/http.ts).
-    if (isFigmaPluginChannel(route)) return;
     if (modulePublicRoutes.has(routeKey(req)) || modulePublicRoutes.has(`* ${route}`)) return;
     const token = bearer(req);
     if (typeof token === "string" && token.startsWith("oct_") && !(req.headers.authorization?.startsWith("Bearer oct_") &&
@@ -2590,7 +2584,6 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerArtifactRoutes(server, app, who);
   registerDesignRoutes(server, app, who);
   registerMockRoutes(server, app, who);
-  registerUiDesignSpecRoutes(server, app, who);
   registerBrowserBridge(server, app);
   registerBrowserWatchRoutes(server, app, who);
   registerSiteRoutes(server, app, who);
@@ -2607,24 +2600,6 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   (await import("../rules/probes-http.ts")).registerProbeRoutes(server, app, who);
   // Metrics (src/data/): an item's numbers, omem's own use.
   (await import("../data/http.ts")).registerMetricRoutes(server, app, who);
-  // The design assistant's briefs (uidesign/, docs/v2/ui-design.md §5).
-  (await import("../uidesign/briefs-http.ts")).registerUiDesignRoutes(server, app, who);
-  // Interface checks and their findings (uidesign/checks.ts, docs/v2/ui-design.md §8.5).
-  (await import("../uidesign/checks-http.ts")).registerUiDesignCheckRoutes(server, app, who);
-  // Prototypes in a business repository (uidesign/protos.ts, §6).
-  (await import("../uidesign/protos-http.ts")).registerUiDesignProtoRoutes(server, app, who);
-  // Comments on a prototype, and the overlay on its preview page (uidesign/comments.ts, §7).
-  (await import("../uidesign/comments-http.ts")).registerUiDesignCommentRoutes(server, app, who);
-  // Node pairs of comparison checks, and the comparison after a prototype is migrated (uidesign/compare-check.ts, §8.4).
-  (await import("../uidesign/compare-http.ts")).registerUiDesignCompareRoutes(server, app, who);
-  // The style-only delegation (uidesign/fix.ts, §7).
-  (await import("../uidesign/fix-http.ts")).registerUiDesignFixRoutes(server, app, who);
-  // “走查这一页” from the extension's side panel (uidesign/walk.ts, §8.6).
-  (await import("../uidesign/walk-http.ts")).registerUiDesignWalkRoutes(server, app, who);
-  // The data page's numbers of the design work (uidesign/stats.ts, §15).
-  (await import("../uidesign/stats-http.ts")).registerUiDesignStatsRoutes(server, app, who);
-  // omem's Figma plugin: pairing on the account page, and the plugin's own task channel (§9.3).
-  registerFigmaPluginRoutes(server, app, who);
   registerLongTaskRoutes(server, app, who);
   registerStudyRoutes(server, app, who);
   attachPluginStreams(app, server.server);
@@ -4920,8 +4895,6 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const own = [Number(url.port), app.config.preview.port].filter((p): p is number => !!p);
     directPorts = await (await import("./preview-direct.ts")).startPreviewDirect(app, host, own, opts.quiet);
   }
-  // The forwarding layer's mocks (uidesign/preview-mock.ts): on whichever way previews open to others.
-  if (previewPort || directPorts) stopPreviewMock = (await import("../uidesign/preview-mock.ts")).registerPreviewMock(app);
   // HTTPS (HTTP/2) for browsers beside the plain port (src/server/secure.ts). Not starting it does
   // not stop omem: the plain port is still there.
   const https = app.config.https;

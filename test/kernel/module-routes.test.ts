@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { testApp } from "../helpers.ts";
+import { testApp, testHome } from "../helpers.ts";
 import { callTool } from "../../src/agents/tools.ts";
 import { addTask, getTask, updateTask } from "../../src/agents/code-tasks.ts";
-import { createRun } from "../../src/agents/runs.ts";
+import { createRun, stopWorker } from "../../src/agents/runs.ts";
 import { capabilityCatalog, capabilityAccess, isCapability } from "../../src/auth/capabilities.ts";
 import { can } from "../../src/auth/permissions.ts";
 import { modulePublicRoutes, ROUTE_RULES } from "../../src/auth/routes.ts";
@@ -13,7 +13,8 @@ import { createApiToken, createUser } from "../../src/core/users.ts";
 import { extensions, modules, setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
 import type {} from "../../src/kernel/tools/module-hooks.ts";
-import { startServer } from "../../src/server/http.ts";
+import { boot } from "../../src/main.ts";
+import { registeredRoutes, startServer } from "../../src/server/http.ts";
 
 declare module "../../src/auth/capabilities.ts" {
   interface ModuleCapabilities { "sample.use": true }
@@ -101,6 +102,60 @@ describe("模块的权限、接口和工具扩展", () => {
       app.events.emit("close");
       app.db.close();
       rmSync(app.home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    }
+  });
+
+  it("关闭设计模块后接口与规则表仍相等，权限和两个扩展点一起撤掉", async () => {
+    const app = testApp();
+    syncModules({ modules: { disabled: ["uidesign"] } });
+    registeredRoutes.clear();
+    const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+    try {
+      expect(Object.keys(ROUTE_RULES).filter((key) => key.includes("/api/uidesign/"))).toEqual([]);
+      expect([...registeredRoutes].filter((key) => key.includes("/api/uidesign/"))).toEqual([]);
+      const listed = new Set(Object.keys(ROUTE_RULES));
+      expect([...registeredRoutes].filter((key) => {
+        const [method, url] = key.split(" ");
+        return !["HEAD", "OPTIONS"].includes(method) && !listed.has(key) && !listed.has(`* ${url}`);
+      })).toEqual([]);
+      const urls = new Set([...registeredRoutes].map((key) => key.split(" ")[1]));
+      expect([...listed].filter((key) => key.startsWith("* ") ? !urls.has(key.slice(2)) : !registeredRoutes.has(key))).toEqual([]);
+      expect(capabilityCatalog(app).filter((c) => c.key.startsWith("uidesign."))).toEqual([]);
+      for (const cap of ["uidesign.spec.edit", "uidesign.proto", "uidesign.fix"] as const) {
+        expect(isCapability(cap)).toBe(false);
+        expect(can(app, "owner", cap)).toBe(false);
+      }
+      expect(extensions("finishChecks")).toEqual([]);
+      expect(extensions("runToolGrants")).toEqual([]);
+      expect((await server.inject("/api/uidesign/specs")).statusCode).toBe(404);
+      expect((await server.inject("/api/modules")).json().some((m: { id: string }) => m.id === "uidesign")).toBe(false);
+    } finally {
+      await server.close();
+      app.db.close();
+      rmSync(app.home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    }
+  });
+
+  it.each([false, true])("boot 等待启用模块的异步 start 并在关闭时停止（disabled=%s）", async (disabled) => {
+    const stop = vi.fn();
+    const started: string[] = [];
+    setModulesForTests([...builtin, { id: "sample", label: "测试模块", async start() {
+      await Promise.resolve();
+      started.push("sample");
+      return stop;
+    } }]);
+    const home = testHome({ modules: { disabled: disabled ? ["sample"] : [] } });
+    const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
+    stopWorker();
+    try {
+      expect(started).toEqual(disabled ? [] : ["sample"]);
+      await server.close();
+      expect(stop).toHaveBeenCalledTimes(disabled ? 0 : 1);
+    } finally {
+      await server.close();
+      stopWorker();
+      app.db.close();
+      rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     }
   });
 
