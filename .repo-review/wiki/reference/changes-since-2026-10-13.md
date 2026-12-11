@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-11
 ---
 
+## 2026-12-11：PostgreSQL 上检索读进程改成只读连接
+
+- **只读**：读进程连 PostgreSQL 时带启动参数 `default_transaction_read_only=on`（重连也保留），经它发的写语句会被拒绝；全文检索要拿索引状态的 `FOR SHARE` 行锁、状态表可能要建，只有这一步单开 `set transaction read write` 的事务（`src/core/sql-driver/open.ts` 的 `readWrite`）。
+- **超时**：服务给每个读任务带上截止时间，读进程开始前设 `statement_timeout`（剩余时间加 1 秒，至少 1 秒），服务超时杀掉读进程后服务端的查询也会停；读进程先收到 57014 时报回检索超时。
+- **测试**：`search-process` 在 PostgreSQL 上验证写语句被拒、被杀的慢查询在服务端也停了。`db-entry-postgres` 的“缺少升级脚本”改用空的脚本目录（仓库已带真实升级脚本到 0278）；安装检查的表清单补了 `uidesign_figma_plugins`。
+
 ## 2026-12-11：借凭据不再拉人进群，确认卡上加“进入群聊”；机器人申请加人权限
 
 借凭据的确认卡发出时，宿主会让机器人把不在来源群里的持有人拉进群，好在群里给他一张临时卡。机器人应用没开通 `im:chat.members:write_only`，飞书回 400（99991672），运行事件只写了“Request failed with status code 400”。`lark-setup.ts` 的权限清单里注释写着机器人不往已有群加人，可 `lark_invite` 先由机器人拉、持续跟进的升级拉人都靠它：前者失败时不留记录直接改用本人身份，后者整步失败。

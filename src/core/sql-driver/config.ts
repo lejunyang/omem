@@ -23,7 +23,7 @@ export const databaseSchema = z.object({
   }).strict().optional(),
 }).strict().default({ backend: "sqlite" });
 export type DatabaseConfig = z.infer<typeof databaseSchema>;
-export type PostgresOptions = Omit<NonNullable<DatabaseConfig["postgres"]>, "deadlineMillis" | "passwordEnv" | "connectionTimeoutMillis" | "textRanking"> & { password?: string; connectionTimeoutMillis?: number };
+export type PostgresOptions = Omit<NonNullable<DatabaseConfig["postgres"]>, "deadlineMillis" | "passwordEnv" | "connectionTimeoutMillis" | "textRanking"> & { password?: string; connectionTimeoutMillis?: number; /** Startup `-c` settings (libpq `options`). */ options?: string };
 
 export function databaseSelection(config: DatabaseConfig, env: NodeJS.ProcessEnv = process.env): DatabaseConfig {
   const backend = env.OMEM_DATABASE_BACKEND;

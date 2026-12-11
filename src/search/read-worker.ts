@@ -1,5 +1,5 @@
 import { openSqliteFile, sqliteExec, all } from "../core/db.ts";
-import { openPostgresDb } from "../core/sql-driver/open.ts";
+import { openPostgres, readWrite } from "../core/sql-driver/open.ts";
 import type { DatabaseTarget } from "../core/database.ts";
 import { dirname, join } from "node:path";
 import type { App } from "../core/app.ts";
@@ -12,11 +12,20 @@ import type { TextIndexBackend } from "./text-index.ts";
 // The service's database: the SQLite file read-only, or its own PostgreSQL connection (DatabaseTarget JSON).
 const postgres = process.argv[2].startsWith("{") ? JSON.parse(process.argv[2]) as DatabaseTarget : undefined;
 const home = postgres ? postgres.home : dirname(process.argv[2]);
-const db = postgres ? openPostgresDb(postgres.home, postgres) : openSqliteFile(process.argv[2], { readOnly: true });
-// Not a read-only PostgreSQL session: the text query takes the index coordinator's share lock (FOR SHARE).
-// Jobs come only from the service process; none writes.
+// PostgreSQL: every transaction starts read-only, so SQL sent here cannot change data. The text query alone
+// runs in its own read-write transaction: it takes the index coordinator's share lock (FOR SHARE), and the
+// coordinator makes sure its state table exists.
+const pg = postgres ? openPostgres(postgres.home, postgres, { readOnly: true }) : undefined;
+const db = pg ? pg.db : openSqliteFile(process.argv[2], { readOnly: true });
 let text: TextIndexBackend | undefined;
 const textIndex = () => text ??= postgres ? new PostgresTextSwitch({ home } as App, db) : new SQLiteTextIndex(db);
+const textQuery = (job: Extract<ReadJob, { op: "text-query" }>) => pg ? readWrite(pg.driver, () => textIndex().query(job.kind, job.args)) : textIndex().query(job.kind, job.args);
+/**
+ * The service stops this process when a request runs past its deadline; PostgreSQL would go on running the
+ * query. Each job sets statement_timeout to what is left of its budget (and a second more), so the server
+ * stops too.
+ */
+const bound = (deadline?: number) => { if (pg && deadline) pg.driver.native(`set statement_timeout = ${Math.max(1000, Math.round(deadline - Date.now()) + 1000)}`); };
 // SQL reads do not load the vector engine. Its matrices are initialized only for vector jobs.
 let vectors: typeof import("./vectors.ts") | undefined;
 async function vectorEngine() {
@@ -64,7 +73,7 @@ let idle: ReturnType<typeof setTimeout>;
 let queue = Promise.resolve();
 const armIdle = () => { clearTimeout(idle); idle = setTimeout(() => process.exit(0), idleMs); idle.unref(); };
 process.on("disconnect", () => process.exit(0));
-process.on("message", (message: { id: number; job: ReadJob; op?: string; change?: VectorChange }) => {
+process.on("message", (message: { id: number; job: ReadJob; deadline?: number; op?: string; change?: VectorChange }) => {
   if (message.op === "invalidate") {
     // Chunk changes reach the matrices through vector_log; only a clear (model change) is sent.
     if (message.change?.op === "clear") vectors?.vectorIndex().clear();
@@ -80,13 +89,14 @@ process.on("message", (message: { id: number; job: ReadJob; op?: string; change?
       return result;
     };
     try {
+      bound(message.deadline);
       let result: unknown;
       if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => all(db, job.sql, ...job.params));
       else if (job.op === "scan-lines") {
         const { scanLines } = await import("./scan-lines.ts");
         result = await measure(`${job.stage ?? "scan"}.sql`, async () => scanLines(all(db, job.sql, ...job.params) as Parameters<typeof scanLines>[0], job));
       }
-      else if (job.op === "text-query") result = await measure(`${job.stage}.sql`, async () => textIndex().query(job.kind, job.args));
+      else if (job.op === "text-query") result = await measure(`${job.stage}.sql`, async () => textQuery(job));
       else if (job.op === "ask-vectors" || job.op === "memory-vectors") {
         const { scanAskVectors, scanMemoryVectors } = await import("./ask-vectors.ts");
         result = job.op === "ask-vectors" ? scanAskVectors(db, job.vector, job.options) : scanMemoryVectors(db, job.vector, job.sql, job.params, job.threshold, job.limit);
@@ -124,7 +134,11 @@ process.on("message", (message: { id: number; job: ReadJob; op?: string; change?
         }
       }
       process.send?.({ id, result, phases, stats: vectors?.vectorIndex().stats() ?? { spaces: 0, vectors: 0, bytes: 0 } });
-    } catch (e) { process.send?.({ id: message.id, error: `检索查询失败：${(e as Error).message.slice(0, 300)}` }); }
+    } catch (e) {
+      // statement_timeout: the job ran out of its budget (the service may not have noticed yet).
+      const timeout = (e as { sqlState?: string }).sqlState === "57014";
+      process.send?.({ id: message.id, error: `检索查询失败：${(e as Error).message.slice(0, 300)}`, timeout });
+    }
     finally { armIdle(); }
   });
 });
