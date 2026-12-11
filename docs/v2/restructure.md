@@ -421,4 +421,5 @@ src/
 - **计数的归属会变**：工具搬进模块后，它对别的环节的依赖从“工具注册引入编码环节”变成“设计模块引入编码环节”（19 → 23 处），这是如实的重新归属，基线跟着更新。
 - **模块宿主的骨架**（`src/kernel/modules/`）：`manifest.ts` 是模块清单的类型，`src/app/module-list.ts` 是全部内置模块的静态表（内核只在 `host.ts` 一处读它），`host.ts` 按依赖排序、检查成环，启动时 `applyModuleSwitch` 读设置 `modules.disabled`，把关着的模块和依赖它们的模块从进程级的表里撤掉；`extensions(point)` 给核心路径遍历模块登记的处理者。改开关要重启。
 - **工具跟着开关走**：模块的工具文件用 `moduleDef("<模块>")` 登记，启动时关着的离开登记表；不经启动流程打开数据的入口（命令行）靠“是否可用”的判断同样拦住。设计模块是第一个（`src/uidesign/module.ts`）。搬工具的脚本加了 `--module`。
+- **工具分组和标记进清单**：设计模块的四个分组（`uidesign`、`uidesign-proto`、`uidesign-fix`、`figma-canvas`）和交结果、开编码轮两种标记从 `src/agents/tool-help.ts` 搬到 `src/uidesign/module.ts`；`tool-help.ts` 引入时从模块表并进来，启动时经 `onModuleSwitch` 撤掉关着的模块的。`tools.ts` 之外的进程级表（权限项、接口规则）以后照这个办法接。
 - **还没做的**：清单里除依赖和扩展点以外的字段（工具分组和标记、权限项、接口、配置段、空间设置、迁移、拉取、启动、命令行）宿主还没读；没有设置界面和 `omem modules` 命令；`ToolContext` 类型还在 `tools.ts`；工具在列表里的先后顺序变了（搬出去的排到最前，跑过的测试没有依赖顺序的）。拆法见 `restructure/modules.md` 第四部分。

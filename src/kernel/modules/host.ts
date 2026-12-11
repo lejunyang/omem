@@ -45,6 +45,10 @@ export function resolveDisabled(list: readonly ModuleManifest[], disabled: reado
   return { off: out, unknown: disabled.filter((id) => !list.some((m) => m.id === id)) };
 }
 
+/** Tables kept outside the kernel (tool groups, capabilities, route rules) take the off modules' entries out through this. */
+const switchListeners: ((off: readonly ModuleManifest[]) => void)[] = [];
+export function onModuleSwitch(fn: (off: readonly ModuleManifest[]) => void) { switchListeners.push(fn); }
+
 let ordered: ModuleManifest[] | null = null;
 /** Every built-in module, a module after the ones it requires. */
 export const modules = (): readonly ModuleManifest[] => (ordered ??= orderModules(moduleList));
@@ -64,6 +68,8 @@ export function applyModuleSwitch(app: { config: { modules?: { disabled?: readon
   const { off, unknown } = resolveDisabled(list, app.config.modules?.disabled ?? []);
   setDisabledModules(off.keys());
   const tools = unregisterModuleTools(new Set(off.keys()));
+  const gone = list.filter((m) => off.has(m.id));
+  for (const fn of switchListeners) fn(gone);
   for (const id of unknown) console.warn(`[omem] 设置 modules.disabled 里的 ${id} 不是内置模块，忽略`);
   for (const [id, why] of off) console.log(`[omem] 模块 ${id} 已关闭${why.because ? `（它依赖的 ${why.because} 关着）` : ""}`);
   return { off: [...off].map(([id, why]) => ({ id, ...why })), unknown, tools };
