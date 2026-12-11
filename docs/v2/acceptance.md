@@ -5955,4 +5955,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 网页 | 设计模块关着：侧栏没有“设计”，直接打开 `#/uidesign/specs` 回到首页；`GET /api/me` 的 `modulesOff` 是 `["uidesign"]` | `test/web-caps.test.ts`、`test/kernel/modules.test.ts`；手动：全新数据目录 `omem modules disable uidesign` 后起开发服务看过 |
 | 核心路径的登记点 | 模块开着时登记的处理者被调到：带标记的 agent 运行交给模块、回收工作区前问占用者、评审事实有值且评审设置列出、飞书回复被认领后不交给助手、插件拿到 `saveProbe`、空间设置里模块的键交给 `normalize`；关着时这些路径照“没有模块”走，写着模块事实的评审条件照样能读、只是不成立 | `test/kernel/extension-points.test.ts`（用替身模块）；设计模块自己的处理者由 `test/uidesign-fix.test.ts`、`uidesign-protos`、`uidesign-comments`、`uidesign-checks`、`uidesign-spec-scopes`、`uidesign-playground`、`uidesign-probe`、`figma-tools` 照旧覆盖 |
 | 关着时改空间设置 | 设计模块关着：保存空间时 `uidesign` 的值没变照存，变了返回 400“模块已关闭”，原值不动 | 同上 |
+| SQLite 模块迁移 | 假模块第 1 版建表、第 2 版加列；新库到第 2 版，已有库从第 1 版升级，旧数据保留；关闭仍升级，依赖先跑；失败版回滚后可重试。既有核心库补版本表，核心版本不变、模块版本表为空 | `npx vitest run test/kernel/module-migrations.test.ts --maxWorkers=2` |
+| PostgreSQL 模块迁移 | 在真实 PostgreSQL 16 用假模块生成基线并初始化到第 2 版；已有库逐版执行生成脚本到第 2 版，核心版本不变。基线版本不符、缺脚本、数据库版本较新时拒绝；失败版回滚，补好脚本后接着升。没有模块迁移的既有库仍能启动，升级只补空的模块版本表 | `OMEM_TEST_DATABASE=postgres OMEM_SQL_DRIVER_DIR=<已安装驱动目录> npx vitest run test/kernel/module-migrations.test.ts test/db-entry-postgres.test.ts --maxWorkers=2` |
+| 模块数据拉取 | 设计七项规则和本机字段保持不变，关掉再打开不丢规则、不重复；假模块的表关闭时仍合并，本机表和 `omem_module_versions` 保留本地内容；所有业务表仍有明确归属 | `npx vitest run test/kernel/module-pull.test.ts test/pull-complete.test.ts --maxWorkers=2` |
 | 还没覆盖的 | 设计页、它的接口、设计助理档案和技能在模块关着时仍然在；关着时已经排进来的原型运行会被当普通助手轮跑（没有在 worker 处取消） | 手动，等这些搬进模块后再验 |
