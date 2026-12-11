@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync } from "node:fs";
+import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterAll, describe, expect, it } from "vitest";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
-import { previewRecord, stopPreview, useDirectRange } from "../src/agents/previews.ts";
+import { adoptDirectPort, previewRecord, previewRoute, resumePreview, stopPreview, useDirectRange } from "../src/agents/previews.ts";
 import { previewShare } from "../src/agents/preview-access.ts";
 import { sceneLink, sceneLinkHint } from "../src/uidesign/protos.ts";
 import { registerPreviewHtmlHook, registerPreviewRequestHook } from "../src/agents/preview-hooks.ts";
@@ -157,6 +157,98 @@ describe("prototype scene links", () => {
       box.config.preview = { ...box.config.preview, port: undefined };
       expect(previewShare(box, "pvpath0000001")).toBeNull();
       expect(sceneLinkHint(box, false)).toBe("这台 omem 没有开预览端口（preview.port），场景链接只能本人经 omem peer open 打开。");
+    } finally {
+      useDirectRange(box, null);
+    }
+  });
+});
+
+describe("a command that starts several dev servers", () => {
+  const closers: (() => Promise<unknown> | void)[] = [];
+  afterAll(async () => {
+    for (const c of closers.reverse()) await c();
+  });
+
+  // The sub application is up at once, the main one seconds later (its first build): as in a real monorepo.
+  const two = `
+    import { createServer } from "node:http";
+    const [main, sub] = process.argv.slice(2).map(Number);
+    const page = (title) => (req, res) => { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end("<!doctype html><title>" + title + "</title>"); };
+    createServer(page("sub")).listen(sub, "127.0.0.1");
+    setTimeout(() => createServer(page("main")).listen(main, "127.0.0.1"), 4000);
+  `;
+  // One omem for both cases (the previews' timer belongs to the omem that started the first one).
+  let env: { box: ReturnType<typeof testApp>; base: string } | null = null;
+  async function start(named: boolean) {
+    const work = mkdtempSync(join(tmpdir(), "omem-preview-main-"));
+    writeFileSync(join(work, "two.mjs"), two);
+    if (!env) {
+      const made = testApp();
+      made.config.token = "owner-secret";
+      const server = await startServer(made, { port: 0, host: "127.0.0.1", quiet: true });
+      closers.push(() => server.close());
+      env = { box: made, base: `http://127.0.0.1:${(server.server.address() as { port: number }).port}` };
+    }
+    const { box, base } = env;
+    // The sub application on the lower port: without a named port it is the first one that answers with a page.
+    const sub = await freeRange(2), main = sub + 1;
+    const repo = createSpace(box, { name: named ? "示例商城前端" : "示例商城管理台", kind: "repo" });
+    updateSpace(box, repo.id, { settings: { setupCommand: "none", previewCommands: `主站${named ? `@${main}` : ""}: "${process.execPath}" two.mjs ${main} ${sub}` } });
+    const r = createRun(box, { kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
+    setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
+    const auth = { authorization: "Bearer owner-secret", "content-type": "application/json" };
+    const p = (await (await fetch(`${base}/api/previews`, { method: "POST", headers: auth, body: JSON.stringify({ run: r.id, space: repo.id }) })).json()) as { id: string; name: string; mainPort: number | null };
+    closers.push(() => fetch(`${base}/api/previews/${p.id}`, { method: "DELETE", headers: auth }).catch(() => null));
+    return { box, p, main, sub };
+  }
+
+  it("named main port (名字@端口): nothing goes to the sub application while the main one is still coming up", async () => {
+    const { box, p, main, sub } = await start(true);
+    expect(p).toMatchObject({ name: "主站", mainPort: main });
+    // The sub application listens first: the preview is still “starting” for whoever opens it.
+    await until(async () => { const r = previewRoute(box, p.id, sub); return r.state === "starting" && (await refused(sub)) === false; });
+    expect(previewRoute(box, p.id).state).toBe("starting");
+    const route = await until(async () => { const r = previewRoute(box, p.id); return r.state === "running" ? r : null; });
+    expect(route).toMatchObject({ port: main, main });
+    expect(route.ports).toContain(sub);
+    // Its other port is still reachable by number (/~port/).
+    expect(previewRoute(box, p.id, sub)).toMatchObject({ state: "running", port: sub, main });
+  }, 90_000);
+
+  it("no named port: the first one that answers with a page, as before", async () => {
+    const { box, p, sub } = await start(false);
+    expect(p.mainPort).toBeNull();
+    const route = await until(async () => { const r = previewRoute(box, p.id); return r.state === "running" ? r : null; });
+    expect(route).toMatchObject({ port: sub, main: sub });
+  }, 90_000);
+});
+
+describe("a preview made before the previews' own ports were switched on", () => {
+  it("gets a port when its link is asked for, and starts again by it; one that was stopped does not", async () => {
+    const box = testApp();
+    const at = new Date().toISOString();
+    const from = await freeRange(3);
+    // Ended with omem (a restart) and for being idle: may start again. Stopped by a person: not.
+    run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind) values(?,?,?,?,?,?,?,?)", "pvold00000001", "r1", "shop-web", "原型", "", at, at, "omem");
+    run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind) values(?,?,?,?,?,?,?,?)", "pvold00000002", "r1", "shop-web", "原型", "", at, at, "stopped");
+    run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind) values(?,?,?,?,?,?,?,?)", "pvold00000003", "r1", "shop-web", "原型", "/pv/pvold00000003/", at, at, "idle");
+    try {
+      // The range off: nothing to give.
+      expect(adoptDirectPort(box, "pvold00000001")).toBeNull();
+      box.config.preview = { ...box.config.preview, host: "omem.example.com", ports: `${from}-${from + 2}` };
+      useDirectRange(box, parsePortRange(box.config.preview.ports));
+      expect(previewShare(box, "pvold00000001")).toMatchObject({ url: null, reason: expect.stringContaining("之前开的") });
+      expect(adoptDirectPort(box, "pvold00000001")).toBe(from);
+      expect(previewRecord(box, "pvold00000001")!.direct_port).toBe(from);
+      expect(previewShare(box, "pvold00000001")).toMatchObject({ url: `http://omem.example.com:${from}/`, via: "direct" });
+      // Asked again: the same port.
+      expect(adoptDirectPort(box, "pvold00000001")).toBe(from);
+      // Stopped by a person, or opened by path: none.
+      expect(adoptDirectPort(box, "pvold00000002")).toBeNull();
+      expect(adoptDirectPort(box, "pvold00000003")).toBeNull();
+      expect(previewRecord(box, "pvold00000002")!.direct_port).toBeNull();
+      // Its link no longer says “made before the ports”: what stands in the way now is its workspace (gone here).
+      expect(resumePreview(box, "pvold00000001")).toMatchObject({ ok: false, reason: expect.stringContaining("工作区") });
     } finally {
       useDirectRange(box, null);
     }

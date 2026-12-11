@@ -1,14 +1,17 @@
 import type { App } from "../core/app.ts";
 import { all } from "../core/db.ts";
 import { OWNER, canWrite } from "../core/users.ts";
-import { HttpError, sha256 } from "../core/util.ts";
+import { HttpError, sha256, stableJson } from "../core/util.ts";
 import { cancelAsk, createAsk, registerAskAction } from "../agents/asks.ts";
 import { getContext } from "../channels/listen.ts";
 import { getRule, persistRule, saveRule, type RuleSaveInput } from "./store.ts";
 import { OMEM_TYPE_LABEL, type Rule } from "./types.ts";
 import { describe } from "./conditions.ts";
 
-const revision = (rule: Rule) => sha256(JSON.stringify(rule));
+// Key order independent: the rule read back from the database may list its keys in another order.
+const revision = (rule: Rule) => sha256(stableJson(rule));
+// Confirmations asked before the revision ignored key order.
+const legacyRevision = (rule: Rule) => sha256(JSON.stringify(rule));
 
 /** Save from the rules page or save_rule, then request approval for the persisted revision. */
 export function saveRuleWithConfirmation(app: App, input: RuleSaveInput, actor: string, agent?: {
@@ -45,7 +48,7 @@ registerAskAction("rule-enable", (app, ask, context) => {
   if (ask.userId !== OWNER || ask.answeredBy !== OWNER) throw new HttpError(403, "只有本人可以确认启用规则");
   const rule = getRule(app, String(context.ruleId ?? ""));
   if (rule.spaceId && !canWrite(app, ask.userId, rule.spaceId)) throw new HttpError(403, "不能修改这个空间的规则");
-  if (revision(rule) !== context.revision) throw new HttpError(409, "规则已修改，请核对最新内容后再启用");
+  if (revision(rule) !== context.revision && legacyRevision(rule) !== context.revision) throw new HttpError(409, "规则已修改，请核对最新内容后再启用");
   if (ask.choice === 1) return `规则「${rule.name}」保持停用。`;
   if (ask.choice !== 0) throw new HttpError(400, "请选择是否启用规则");
   saveRule(app, { ...rule, temporary: rule.temporary ?? undefined, enabled: true }, "user", OWNER);

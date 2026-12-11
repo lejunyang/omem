@@ -4,7 +4,7 @@ import { all, one, run, withinTx } from "../core/db.ts";
 import { handlingOf } from "../core/handling.ts";
 import { canWrite, OWNER } from "../core/users.ts";
 import { itemFlowSpaces } from "./spaces.ts";
-import { HttpError, json, localStamp, now, truncate } from "../core/util.ts";
+import { HttpError, json, localStamp, now, truncate, sameJson } from "../core/util.ts";
 import { createAsk, getAsk, registerAskAction, registerAskHandler } from "../agents/asks.ts";
 import { ownerMoves } from "../agents/awareness.ts";
 import { createRun, getRun, runsInLane, runUser, registerHandler, ResumeAfterAiLogin, setRunOutput, type RunContext } from "../agents/runs.ts";
@@ -364,7 +364,7 @@ export function checkStepOperation(app: App, runId: string | null, user: string,
     const approval = one<{ status: string; choice: number; answered_by: string; context: string }>(app.db, "select status,choice,answered_by,context from asks where id=?", s.ask_id);
     const op = approval && json<{ operation?: StepOperation }>(approval.context, {}).operation;
     if (s.who !== "me-write" || !["approved", "submitted"].includes(s.state) || approval?.status !== "answered" || approval.choice !== 0 || approval.answered_by !== user
-      || op?.tool !== tool || JSON.stringify(op.args) !== JSON.stringify(args)) throw new HttpError(403, "只能执行本人已确认的原操作");
+      || op?.tool !== tool || !sameJson(op.args, args)) throw new HttpError(403, "只能执行本人已确认的原操作");
   }
   return a.c;
 }

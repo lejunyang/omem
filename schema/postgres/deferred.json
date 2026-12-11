@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 278,
+  "sqliteVersion": 279,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1264,7 +1264,7 @@
       "references": [
         {
           "file": "src/items/providers.ts",
-          "line": 73,
+          "line": 80,
           "static": true
         }
       ]
@@ -2439,6 +2439,16 @@
       "file": "src/core/pull.ts",
       "line": 185,
       "sql": "update ${…} set ${…} where rowid = ?"
+    },
+    {
+      "file": "src/core/sql-driver/import-sqlite.ts",
+      "line": 661,
+      "sql": "select min(rowid) as lo, max(rowid) as hi from ${…}"
+    },
+    {
+      "file": "src/core/sql-driver/import-sqlite.ts",
+      "line": 666,
+      "sql": "select rowid as k0, ${…} from ${…} where rowid >= ? order by rowid limit 1"
     },
     {
       "file": "src/items/provider-schema.ts",

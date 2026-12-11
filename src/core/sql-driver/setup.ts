@@ -41,6 +41,7 @@ export function checkPostgres(config: Pick<Config, "database">, home: string) {
 }
 export function describeSchemaState(state: SchemaState, required = requiredVersion()): string {
   if (state.kind === "empty") return "库是空的：运行 omem setup database --init 装表";
+  if (state.kind === "importing") return "正在从 SQLite 搬入，或上次没有搬完：运行 omem setup database --import-sqlite 接着搬";
   if (state.kind === "foreign") return `库里有 ${state.tables} 张表，但没有 omem 的结构版本记录；初始化只在空库上做`;
   if (state.version < required) return `结构版本 ${state.version}，这一版需要 ${required}：运行 omem setup database --migrate`;
   if (state.version > required) return `结构版本 ${state.version}，比这一版 omem（${required}）新：先升级 omem`;

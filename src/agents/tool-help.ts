@@ -105,7 +105,7 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "lark-capture", capability: "owner", label: "飞书采集设置", doc: "lark", tools: ["list_lark_chats", "set_chat_watch", "set_lark_backfill", "set_lark_capture_policy", "set_lark_subscription", "propose_knowledge_mapping", "submit_playbook", "listen_triage"] },
   { id: "learning", capability: "owner", label: "学习", doc: "learning", tools: ["create_card", "set_learning_goal", "learning_progress"] },
   { id: "data", capability: "memory.write", label: "数据：指标、采集和报表", doc: "data", tools: ["metric_define", "metric_record", "metric_read"] },
-  { id: "media", capability: "owner", label: "图片生成", doc: "media", tools: ["generate_image"] },
+  { id: "media", capability: "owner", label: "图片生成与二维码", doc: "media", tools: ["generate_image", "make_qr"] },
   { id: "plugins", capability: "owner", label: "插件", doc: "plugins", tools: ["plugin_query", "plugin_put"] },
   // Filled by the plugin of the same id when it loads (connect_list, connect_read…): roles name the group
   // before the plugin is there, and its tools come with it.

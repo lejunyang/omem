@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { createRun, getRun } from "../src/agents/runs.ts";
-import { all } from "../src/core/db.ts";
+import { all, dbBackend } from "../src/core/db.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { recordInteraction } from "../src/channels/lark-send.ts";
 import { testApp } from "./helpers.ts";
@@ -65,7 +65,10 @@ it("uses the matching current AI and keeps its field order when the rule is unch
   expect(next.input.execution).toEqual(expected);
   expect(next.input.fullAccess).toBeUndefined();
   const again = await click(app, { rule: { id: rule.id }, execution: expected, task: next.input.task });
-  expect(JSON.stringify(again.input.execution)).toBe(JSON.stringify(expected));
+  expect(again.input.execution).toEqual(expected);
+  // SQLite keeps the text as written; PostgreSQL's jsonb orders object keys its own way, and resuming
+  // compares executions by value (sameJson), so only SQLite checks the field order.
+  if (dbBackend(app.db) === "sqlite") expect(JSON.stringify(again.input.execution)).toBe(JSON.stringify(expected));
 });
 
 it("keeps full access only while the current action still grants it", async () => {

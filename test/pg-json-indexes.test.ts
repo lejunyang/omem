@@ -50,6 +50,9 @@ const probes: Record<string, Probe> = {
   progress_tokens: { from: "src/agents/peer-work.ts",
     sql: `select seq,json_extract(data,'$.input') input,json_extract(data,'$.output') output,json_extract(data,'$.cached') cached
     from run_events where run_id=? and type='usage' and json_type(data,'$.input')='integer' and json_type(data,'$.output')='integer' order by seq desc limit 1`, params: ["r1"] },
+  // settings is jsonb: the condition reads its compact text, in the index as in the query.
+  spaces_with_skills: { from: "src/agents/specs.ts", whole: true,
+    sql: `select id, settings from spaces where instr(settings, '"skills"') > 0`, params: [] },
   spaces_with_mock_sites: { from: "src/mocks/sites.ts", whole: true,
     sql: `select s.id space, rule.value->>'repo' repo
          from spaces s indexed by spaces_with_mock_sites, json_each(s.settings,'$.sites') rule

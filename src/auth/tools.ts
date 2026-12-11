@@ -41,6 +41,8 @@ const toolCapabilities: Record<string, ToolCapability> = {
   propose_item_update: "memory.write", resolve_item_proposal: "items.edit",
   // 整理结果与画像 (sources/findings.ts, sources/profiles.ts): reads filtered by what the reader may see, writes checked as the writer.
   record_findings: "memory.write", revise_source_finding: "memory.write", update_profile: "memory.write", read_findings: "sources.view", read_profile: "sources.view",
+  // A QR image of a text, kept on the run (nothing of a space is read): anyone who may use the assistant.
+  make_qr: "ask.send",
   peer_search: "owner", peer_read: "owner", suggest_next: "ask.send", say: "ask.send", show: "ask.send", withdraw_ask: "ask.send",
   scan: "search.use", find_symbol: "search.use", source_outline: "sources.view", list_sources: "sources.view",
   write_file: "sources.edit", save_note: "sources.edit", import_url: "sources.edit", annotate_source: "sources.edit", set_source_attention: "sources.edit",

@@ -2,7 +2,7 @@ import { findSpace } from "../core/spaces.ts";
 import type { App } from "../core/app.ts";
 import { all, withinTx } from "../core/db.ts";
 import { OWNER, canWrite } from "../core/users.ts";
-import { HttpError, newId, now, sha256 } from "../core/util.ts";
+import { HttpError, newId, now, sha256, sameJson, stableJson } from "../core/util.ts";
 import { cancelAsk, createAsk, registerAskAction } from "../agents/asks.ts";
 import { getContext, removeContext, saveContext, type ContextInput, type ListenContext } from "../channels/listen.ts";
 import { deleteRule, findRule, saveRule } from "../rules/store.ts";
@@ -28,7 +28,7 @@ export type SituationInput = Pick<ContextInput, "id" | "name" | "note" | "recogn
 type SituationOrigin = { kind: "situation"; contextId: string; name: string; manual?: boolean };
 const originOf = (r: Rule | null) => (r?.origin && "kind" in r.origin ? r.origin as SituationOrigin : null);
 const startOf = (r: StartRule): StartRule => ({ trigger: r.trigger, conditions: r.conditions ?? null, judge: r.judge, judgeWith: r.judgeWith });
-const sameStart = (a: StartRule, b: StartRule) => JSON.stringify(startOf(a)) === JSON.stringify(startOf(b));
+const sameStart = (a: StartRule, b: StartRule) => sameJson(startOf(a), startOf(b));
 const START_EVENTS = ["message", "doc", "object", "omem"];
 /** A start rule as the rule schema reads it, fixed to fire on each event without waiting or skipping. */
 function parseStart(rule: Partial<StartRule>): StartRule {
@@ -153,13 +153,16 @@ export function situationMember(app: App, contextId: string): string | null {
   return member && consented(app, situationRuleId(contextId), member) ? member : null;
 }
 
-const revision = (c: ListenContext) => sha256(JSON.stringify([c.name, c.note, c.recognize, c.spaceId, c.spec, c.status, c.knobs, c.expiresAt]));
+// Key order independent: knobs and spec read back from the database may list their keys in another order.
+const revision = (c: ListenContext) => sha256(stableJson([c.name, c.note, c.recognize, c.spaceId, c.spec, c.status, c.knobs, c.expiresAt]));
+// Confirmations asked before the revision ignored key order.
+const legacyRevision = (c: ListenContext) => sha256(JSON.stringify([c.name, c.note, c.recognize, c.spaceId, c.spec, c.status, c.knobs, c.expiresAt]));
 export const activeSituation = (c: ListenContext) => c.status === "active" && (!c.expiresAt || c.expiresAt > now());
 
 registerAskAction("situation-enable", (app, ask, ctx) => {
   if (ask.userId !== OWNER || ask.answeredBy !== OWNER) throw new HttpError(403, "只有本人可以启用持续跟进的规则");
   const c = requireSituation(app, OWNER, String(ctx.contextId));
-  if (revision(c) !== ctx.revision) throw new HttpError(409, "这条规则已经修改，请核对后再启用");
+  if (revision(c) !== ctx.revision && legacyRevision(c) !== ctx.revision) throw new HttpError(409, "这条规则已经修改，请核对后再启用");
   if (ask.choice === 1) return ctx.change ? "持续跟进保留原版。" : "持续跟进保持停用。";
   if (ask.choice !== 0) throw new HttpError(400, "请选择是否启用");
   if (ctx.change) {

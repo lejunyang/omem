@@ -86,7 +86,8 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
       ];
       const results = await checkEntries(pg, [...sql, ...additionalRules.map(r => r.sql)].map(s => entry(s)), schema);
       const categories = results.map(r => r.category);
-      expect(categories.slice(0, 4)).toEqual(["placeholders", "translated", "translated", "translated"]);
+      // label has a '{}' default, so it is jsonb: `label is ?` compares its compact text (jsonb-text, with a warning).
+      expect(categories.slice(0, 4)).toEqual(["placeholders", "translated", "translated", "semantic"]);
       expect(categories.slice(4, 15).every(c => c === "semantic")).toBe(true);
       expect(categories[15]).toBe("translated"); expect(categories[16]).toBe("semantic");
       expect(results[18].category).toBe("semantic"); expect(results[19].category).toBe("semantic");

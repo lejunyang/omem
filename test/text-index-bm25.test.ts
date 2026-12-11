@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { sqliteTestApp } from "./helpers.ts";
 import { all, exec, run, tx, type Db } from "../src/core/db.ts";
 import { SQLiteTextIndex } from "../src/search/sqlite-text-index.ts";
 import { PostgresBm25TextIndex } from "../src/search/postgres-bm25-text-index.ts";
-import { bm25Tables, bm25Schema } from "../src/search/postgres-bm25-schema.ts";
+import { bm25Tables, bm25Schema, BM25_TERM_CHARS } from "../src/search/postgres-bm25-schema.ts";
 import { reindexTextBatch } from "../src/search/text-reindex.ts";
 import { queryTerms, terms } from "../src/search/tokenize.ts";
 import type { TextKind, TextQuery } from "../src/search/text-index.ts";
@@ -112,6 +113,19 @@ describe.skipIf(!!reason).each(["maintained", "computed"] as const)("PostgreSQL 
       oracleApp.db.close(); rmSync(oracleApp.home, { recursive: true, force: true });
     }
   }, 30000);
+  it("indexes a word longer than a btree row holds and finds it again by the same word", () => {
+    exec(db, "create schema long_word; create table long_word.pages (like public.pages including all); set search_path=long_word,public;");
+    const index = new PostgresBm25TextIndex(db, statistics); index.create("page");
+    try {
+      // A run of letters and digits the tokenizer keeps whole (6,400 hex characters, which do not compress), past PostgreSQL's ~2.7 KB index row.
+      const long = Array.from({ length: 100 }, (_, i) => createHash("sha256").update(String(i)).digest("hex")).join("");
+      run(db, "insert into pages(id,space_id,slug,title,summary,body,asks,hash,updated_at) values('long','personal','long','','',?,'[]','','2026-01-01')", long);
+      expect(() => index.put("page", [{ id: "long", spaceId: "personal", titleTerms: [], bodyTerms: terms(long) }])).not.toThrow();
+      expect(all<{ n: number }>(db, "select max(length(term)) n from pages_bm25_terms")[0].n).toBeLessThanOrEqual(BM25_TERM_CHARS);
+      expect(index.query("page", { terms: queryTerms(long), limit: 5 }).map(r => r.id)).toEqual(["long"]);
+      expect(index.query("page", { terms: queryTerms("unrelated"), limit: 5 })).toEqual([]);
+    } finally { exec(db, "set search_path=public; drop schema long_word cascade;"); }
+  });
   it("compares 11 queries × seven profiles before truncation and reports top10/top60 overlap", () => {
     const profiles: { kinds: readonly TextKind[]; args: Partial<TextQuery> }[] = [
       { kinds, args: {} }, { kinds, args: { spaces: ["project-a"] } },
