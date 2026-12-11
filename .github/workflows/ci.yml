@@ -23,6 +23,7 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# Node is the version osdk.toml pins for development ([tools] node).
 jobs:
   typecheck:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
@@ -35,7 +36,7 @@ jobs:
           version: 11
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24.18.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter @omem-ai/app --filter omem-chrome
       - run: pnpm run typecheck
@@ -57,7 +58,7 @@ jobs:
           version: 11
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24.18.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter @omem-ai/app --filter omem-chrome
       # Many tests commit to throwaway git repositories, and the runner has no global identity.
@@ -88,7 +89,7 @@ jobs:
           version: 11
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24.18.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter @omem-ai/app --filter omem-chrome
       - run: pnpm --filter omem-chrome run check
