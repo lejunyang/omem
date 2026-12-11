@@ -7,14 +7,15 @@
 | 重复度 | `test` / 50 token | 2.986% | 2.192% | 558 | 原文件覆盖 4.441% |
 | 重复度 | `src` / 100 token | 0.161% | 0.154% | 36 | 原文件覆盖 0.273% |
 | 未使用文件 | Knip 首次 → 校准 | — | — | 21 → 0 | 随机 20 个，误报 20/20 |
-| 未使用导出 | Knip 首次 → 校准 | — | — | 1,444 → 1,421 | 随机 30 条，契约/框架误报 4/30 |
+| 未使用导出 | Knip 当前 HEAD 首次 → 校准 | — | — | 1,446 → 1,425 | 随机 30 条，保留导出 5/30 |
+| 未使用导出对照 | 扣除新合入脚本的 4 条导出 | — | — | 1,442 → 1,421 | 同种子 30 条，保留导出 6/30 |
 | 结构重复 | 五个专项 × 五类入口 | — | — | 5×5 行数表 | 注册与确认相似；insights 为只读结构 |
 
 后端的短片段重复较分散，100 token 门槛把克隆数从 241 降到 36。网页重复集中在列表编辑页的样式。迁移前值得先处理冗余导出，再收敛专项的注册与确认上下文形状；Knip 的动态入口校准结果为 0 个未使用文件。
 
 度量日期为 **2026-12-12（Asia/Shanghai）**。第 1 节重复度与第 3 节结构清单的原始扫描代码来自 `feat/restructure-measure` 的 `d31d4d100a6149edf263653266bb0912ef289655`。
 
-第 2 节 Knip 按修正后的入口在同日复跑，代码来自同分支的 `0e3bd4fbedc26ad5d3b6dc95545dff828c3fb4b8`。工具为 jscpd **5.4.3**、Knip **6.55.0**，环境为 Node **24.18.1**、pnpm **11.28.5**、Python **3.14.7**。
+第 2 节 Knip 按 Chrome 实际入口在同日复跑，代码来自同分支的 `bb9c060d70878c13381a2271a5fa67090cda6f4e`。工具为 jscpd **5.4.3**、Knip **6.55.0**，环境为 Node **24.18.1**、pnpm **11.28.5**、Python **3.14.7**。
 
 ## 1. 按词比对的重复度
 
@@ -171,9 +172,11 @@ Vue 会拆出 script、template、style，同时保留 Vue 文档本身。工具
 
 ## 2. 未使用文件与导出
 
-首次 Knip 扫描报出 **21 个文件候选、1,444 条导出候选**。随机抽查的 20 个文件都有真实入口，文件样本误报率为 **100%（20/20）**；剩下的向量构建 Worker 也有调用。补齐动态入口后复扫，未使用文件为 **0**，导出候选降到 **1,421**。
+首次 Knip 扫描报出 **21 个文件候选、1,446 条导出候选**。随机抽查的 20 个文件都有真实入口，文件样本误报率为 **100%（20/20）**；剩下的向量构建 Worker 也有调用。补齐动态入口后复扫，未使用文件为 **0**，导出候选降到 **1,425**。
 
-重新抽取的导出样本有 **4/30（13.3%）** 应保留：3 条公开 SDK 契约，1 条 VitePress 配置默认导出。其余 26 条中，23 条仍在本文件使用，1 条是多余的转发导出，2 条整个声明没查到引用。若把工具结果解释成“整段代码可删”，样本误报为 **28/30（93.3%）**。这两个口径分开报，不把样本比例套到全仓库。
+当前版本的 30 条导出样本中，**5/30（16.7%）** 应保留导出：3 条 SDK 公共契约、1 条插件默认入口、1 条由动态 Worker 消费。其余 25 条仍在本文件使用，声明应保留，可评估收窄导出。若把工具结果解释成“整段代码可删”，样本误报为 **30/30（100%）**。
+
+与评审版本对齐的范围为 **1,442 → 1,421 条导出**，差额是新合入脚本的 4 条导出。该范围用同一种子另抽 30 条，保留导出的误报为 **6/30（20%）**，整段删除误报为 **30/30（100%）**。两套样本各自计算，见第 2.4 节与附录 G。
 
 ### 2.1 入口与运行命令
 
@@ -185,13 +188,15 @@ Vue 会拆出 script、template、style，同时保留 Vue 文档本身。工具
 | `packages/cli` | `src/main.ts`、`vite.config.ts`；bin 对应构建出的单文件 |
 | `packages/plugin-sdk` | client、server、blocks、charts、service；发布文件里的 telemetry、otlp |
 | `packages/figma-plugin` | `src/code.ts`、`src/ui.ts`、`build.ts`、`run-tests.ts` |
-| `chrome` | Vite 的 HTML/background 入口、`src/inject/*.ts` 注入脚本、`scripts/*.mjs` 及 `e2e/**/*.ts` |
+| `chrome` | Vite 的 HTML/background 入口、构建脚本枚举的 19 个注入入口、`scripts/*.mjs`、`e2e/**/*.test.ts` 和 `vitest.e2e.config.ts` |
 | `vscode` | `src/extension.ts`、`test/run.mjs`、`test/suite.cjs`、`test/seed.mts`；project 同时包含 cjs、mts |
 | `site` | `.vitepress/config.mts`、`.vitepress/theme/index.ts` 和 Markdown 文档；project 包含 mts |
 
 内置插件没有 `plugins/*/index.ts`。`src/plugins/registry.ts:262` 和 `:271` 用内置 `server.ts`、构建后的 `server.js` 或清单声明的入口加载；有代码的内置插件都采用 `server.ts`。`plugins/*/web/index.html` 与构建脚本对齐。纯声明插件不虚构代码入口。
 
-Chrome 的注入入口在 `src/inject/`，没有 `src/content.ts` 或 `test/**/*.test.ts` 匹配文件。VS Code 的 `test/run.mjs:14` 用子进程启动 `test/seed.mts`，`:30` 将 `test/suite.cjs` 交给 extensionTestsPath 按路径加载。VitePress 加载 `.vitepress/config.mts` 的默认导出。以上入口均已核对存在，配置见附录 A。
+Chrome 的注入构建在 `chrome/scripts/build-inject.mjs:7–23` 枚举 19 个文件，逐个单独打包；首次 entry 仅列这 19 个注入入口。E2E 匹配 `chrome/vitest.e2e.config.ts:48` 的 `e2e/**/*.test.ts`，配置由 `chrome/scripts/run-e2e.mjs:24` 通过 `--config` 加载。project 仍包含完整注入和 E2E 源码范围，辅助文件由引用图判断。
+
+VS Code 的 `test/run.mjs:14` 用子进程启动 `test/seed.mts`，`:30` 将 `test/suite.cjs` 交给 extensionTestsPath 按路径加载。VitePress 加载 `.vitepress/config.mts` 的默认导出。以上入口均已核对存在，配置见附录 A。
 
 临时配置全文在附录 A。以下命令使用修正后的首次扫描配置；`MEASURE_DIR` 沿用第 1 节创建的临时目录。固定公开 npm 源，避免镜像尚未同步工具版本。
 
@@ -208,17 +213,24 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip.json" \
 
 修正配置后，首次与入口校准扫描都正常产出 JSON，退出码为 **1**：Knip 默认发现任意候选就返回 1，这是扫描结果，不是工具启动失败。未开启 `--fix`、缓存或 suppressions。`--include-entry-exports` 主动检查入口的导出，公开包 API 因此也会进入候选。
 
-修正入口新增 `vscode/test/suite.cjs:15` 的 `run` 和 `site/.vitepress/config.mts:6` 的 `default`，原代码版本的 1,438 条应为 1,440 条。此次同时纳入已合并的分支代码，候选再净增 4 条，得到 1,444 条。入口补齐贡献 2 条，分支变化贡献 4 条。
+版本对照按导出位置从两份新 JSON 中扣除 `scripts/owner-inventory.ts` 的 4 条候选。它们来自宿主合入的提交 `5a30fb9c1`，首次和校准扫描都存在：
 
-分支变化新增 `scripts/structure-layers.ts` 的 `renderLayers / Edge / Layer`、`src/core/sql-driver/import-sqlite.ts` 的 `jsonbSafe / serviceAnswering`、`src/core/sql-driver/schema.ts` 的 `IMPORT_COMMAND`；`INIT_COMMAND / SCHEMA_TABLE` 退出。另有 4 个导出只移动了行号。复扫后的 1,421 条也比原代码修正入口后的 1,417 条多 4 条。
+| 位置 | 导出名 | 类别 |
+| --- | --- | --- |
+| `scripts/owner-inventory.ts:6` | `CATEGORIES` | exports |
+| `scripts/owner-inventory.ts:305` | `OVERRIDES` | exports |
+| `scripts/owner-inventory.ts:7` | `Category` | types |
+| `scripts/owner-inventory.ts:8` | `GateKind` | types |
+
+这样得到与评审时的代码范围对齐的 **1,442 → 1,421**。这是新 JSON 的子集对照，扫描工具实际产出的总数仍是 **1,446 → 1,425**；临时配置没有忽略新脚本。收紧 Chrome 入口让 3 条 E2E 命令导出退出首次清单，显式加载测试配置又新增其默认导出，旧的 1,444 条净减 2 条。
 
 ### 2.2 按目录计数
 
-统计保留 `exports`、`nsExports`、`types`、`nsTypes` 四类，合并称为导出候选。按文件、名字、类别计数，首次的 1,444 条均对应不同导出位置。目录包含子目录；根目录文件合并单列。附录 C 保留首次完整清单，入口校准后退出的 25 条和新增的 2 条在附录 D。
+统计保留 `exports`、`nsExports`、`types`、`nsTypes` 四类，合并称为导出候选。按文件、名字、类别计数，首次的 1,446 条均对应不同导出位置。目录包含子目录；根目录文件合并单列。附录 C 分列对照范围的 1,442 条与新脚本的 4 条，合起来是首次完整清单；附录 D 给出校准后退出的 22 条和新增的 1 条。
 
 | 目录 | 文件 | 值导出 | 命名空间值 | 类型 | 命名空间类型 | 导出合计 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `chrome` | 1 | 76 | 0 | 52 | 0 | 128 |
+| `chrome` | 1 | 74 | 0 | 52 | 0 | 126 |
 | `packages/cli` | 0 | 1 | 0 | 0 | 0 | 1 |
 | `packages/figma-plugin` | 0 | 2 | 0 | 1 | 0 | 3 |
 | `packages/plugin-sdk` | 0 | 11 | 0 | 96 | 0 | 107 |
@@ -228,7 +240,7 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip.json" \
 | `plugins/github` | 0 | 11 | 0 | 2 | 0 | 13 |
 | `plugins/google` | 0 | 2 | 0 | 0 | 0 | 2 |
 | `plugins/telemetryexport` | 0 | 1 | 0 | 0 | 0 | 1 |
-| `scripts` | 1 | 15 | 0 | 10 | 0 | 25 |
+| `scripts` | 1 | 17 | 0 | 12 | 0 | 29 |
 | `site` | 0 | 2 | 0 | 0 | 0 | 2 |
 | `src/agents` | 4 | 154 | 24 | 44 | 2 | 224 |
 | `src/auth` | 0 | 10 | 0 | 2 | 0 | 12 |
@@ -260,12 +272,16 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip.json" \
 | `test` | 7 | 7 | 0 | 0 | 0 | 7 |
 | `vscode` | 0 | 10 | 0 | 3 | 0 | 13 |
 | `web/src` | 0 | 54 | 0 | 71 | 0 | 125 |
-| 首次合计 | 21 | 980 | 34 | 428 | 2 | 1444 |
-| 入口校准合计 | 0 | 962 | 31 | 426 | 2 | 1421 |
+| 首次合计 | 21 | 980 | 34 | 430 | 2 | 1446 |
+| 入口校准合计 | 0 | 964 | 31 | 428 | 2 | 1425 |
+| 评审版本对照：首次 | 21 | 978 | 34 | 428 | 2 | 1442 |
+| 评审版本对照：校准 | 0 | 962 | 31 | 426 | 2 | 1421 |
+
+对照范围的目录分布只有 `scripts` 一行不同：1 个文件、15 个值导出、10 个类型，导出合计 25 条；其他目录与上表相同。
 
 ### 2.3 随机文件抽查：20 个
 
-此次复跑的首次文件清单仍为原来的 21 个；先按文件名排序，再用 Python 3 的 `random.Random(20261212).sample(files, 20)` 无放回抽取。按原文件读入口行为，再查调用方；下面按抽取顺序列出。
+首次文件清单共 21 个，Chrome 的动态上传辅助入口取代原来的测试配置文件；先按文件名排序，再用 Python 3 的 `random.Random(20261212).sample(files, 20)` 无放回抽取。按原文件读入口行为，再查调用方；下面按抽取顺序列出。
 
 | 序号 | 文件 | 实际引用 | 判定 |
 | --- | --- | --- | --- |
@@ -279,7 +295,7 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip.json" \
 | 8 | `test/session-cleanup-child.ts` | `test/session-cleanup.test.ts:59` | 误报；`execFileSync` 执行测试子程序 |
 | 9 | `test/fake-session-archive.ts` | `test/background-sessions.test.ts:173` | 误报；archiveArgs 指向假归档程序 |
 | 10 | `test/fake-aad.ts` | `test/remote.test.ts:20` | 误报；工具解析器返回假程序的路径 |
-| 11 | `chrome/vitest.e2e.config.ts` | `chrome/scripts/run-e2e.mjs:24` | 误报；测试启动命令的 `--config` |
+| 11 | `chrome/e2e/actuator-upload-helper.ts` | `chrome/e2e/actuator-upload-command.ts:23`、`:32` | 误报；按字符串路径单独打包，再用 addScriptTag 注入 |
 | 12 | `scripts/bench/fetch.ts` | `docs/v2/evaluation.md:18`、脚本 `:4` | 误报；文档声明的手动命令；不经 import |
 | 13 | `src/agents/desktop-worker.ts` | `src/agents/desktop-executor.ts:134` | 误报；桌面执行器的条件 URL 路径 |
 | 14 | `test/fake-codex-cli.ts` | `test/cli-events.test.ts:8` | 误报；假后端命令参数 |
@@ -290,54 +306,58 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip.json" \
 | 19 | `src/agents/git-ssh-proxy.ts` | `src/agents/command-executor.ts:234` | 误报；SSH ProxyCommand 的程序路径 |
 | 20 | `src/sources/import-worker.ts` | `src/sources/import-process.ts:34`、`:35` | 误报；URL 转路径后 `fork` |
 
-没有抽中的 `src/search/vector-graph-worker.ts` 也由 `src/search/read-worker.ts:53` 选择路径并启动。首次 21 个文件都是动态进程入口、测试配置或文档命令；这一批可删除的完整文件为 **0**。按名字加载的角色、工具还核对了 `roles/*.md`、`skills/omem` 和插件清单，样本中的文件误报没有来自这类加载。
+没有抽中的 `src/search/vector-graph-worker.ts` 也由 `src/search/read-worker.ts:53` 选择路径并启动。首次 21 个文件都是动态进程入口、动态打包入口或文档命令；这一批可删除的完整文件为 **0**。按名字加载的角色、工具还核对了 `roles/*.md`、`skills/omem` 和插件清单，样本中的文件误报没有来自这类加载。
 
-### 2.4 随机导出抽查：30 条
+### 2.4 随机导出抽查：当前 HEAD 的 30 条
 
-从修正入口并纳入当前代码的 1,444 条首次候选中，按 `(file, category, name)` 排序，用新的 `random.Random(20261212).sample(exports, 30)` 抽取。**本地使用**表示导出没人从模块外消费，可以评估去掉 `export`，声明仍需保留；**公共契约/框架入口**是删除导出的实务误报；**无引用**才是整段删除候选。名字相同的其他模块不算该导出的消费者。
+从当前 HEAD 的 1,446 条首次候选中，按 `(file, category, name)` 排序，用新的 `random.Random(20261212).sample(exports, 30)` 抽取。**本地使用**表示导出无人从模块外消费，声明仍需保留；**公共契约/插件入口/动态消费者**表示导出应保留；**无引用**才是整段删除候选。名字相同的其他模块不算该导出的消费者。
 
 | 序号 | 位置 | 导出 | 核对结果 |
 | --- | --- | --- | --- |
-| 1 | `src/auth/http.ts:87` | `callbackUrl`（exports） | 本地使用；同文件 `:235`、`:249`、`:667` |
-| 2 | `src/channels/lark-messages.ts:58` | `fmtTime`（exports） | 本地使用；同文件 `:136`；网页同名 fmtTime 来自 store，不是此导出的消费者 |
-| 3 | `src/channels/lark-doc-events.ts:591` | `rowChanges`（exports） | 本地使用；同文件 `:387` |
-| 4 | `packages/plugin-sdk/otlp.ts:32` | `OtlpNumberDataPoint`（types） | 公共契约；误报；`packages/plugin-sdk/client.ts:8` 发布全部 OTLP 类型，`packages/plugin-sdk/README.md:47` 明确此契约 |
-| 5 | `site/.vitepress/config.mts:6` | `default`（exports） | 框架入口；误报；VitePress 配置默认导出，`site/package.json:7` 的 vitepress dev 加载 |
-| 6 | `web/src/lib/study.ts:63` | `resultWords`（exports） | 本地使用；同文件 `:70` |
-| 7 | `web/src/api.ts:19` | `UiField`（types） | 本地使用；同文件 `:16` 从 SDK 导入，`:193` 使用；可以移除这次类型转发，保留导入 |
-| 8 | `src/remote/browser-steps.ts:65` | `secretLabel`（exports） | 本地使用；同文件 `:97`、`:102`、`:142` |
-| 9 | `vscode/src/connection.ts:23` | `MODE_LABEL`（exports） | 无引用；整段删除候选；仅同文件 `:23` 声明；连接显示使用 `vscode/src/connection.ts:97` 的 describe，其他模块同名常量各有自己的定义 |
-| 10 | `src/sources/archive.ts:108` | `routedSource`（exports） | 本地使用；同文件 `:126` |
-| 11 | `src/uidesign/walk.ts:66` | `WalkSpec`（types） | 本地使用；同文件 `:70`、`:256` |
-| 12 | `web/src/components/AiKeyLimits.vue:11` | `MinuteLimits`（types） | 本地使用；同文件 `:12`、`:53`、`:81` |
-| 13 | `chrome/src/background/upload-source.ts:11` | `UPLOAD_TASK_LIMIT`（exports） | 本地使用；同文件 `:31` |
-| 14 | `packages/plugin-sdk/client.ts:23` | `PluginHookResult`（types） | 公共契约；误报；`packages/plugin-sdk/client.ts:23`、`packages/plugin-sdk/README.md:51` 明确发布的钩子结果类型 |
-| 15 | `plugins/figma/server.ts:10` | `commentsText`（exports） | 多余转发导出；定义在 `plugins/figma/pages.ts:411`，`:189`、`:245` 本地调用；没有消费 server 的这次转发 |
-| 16 | `src/core/sql-driver/import-sqlite.ts:134` | `serviceAnswering`（exports） | 本地使用；同文件 `:447` |
-| 17 | `src/plugins/hook-request.ts:11` | `HOOK_RATE_MAX`（exports） | 本地使用；同文件 `:35`、`:36` |
-| 18 | `src/agents/replay.ts:88` | `VERDICT_LABEL`（exports） | 本地使用；同文件 `:899`、`:956` |
-| 19 | `src/remote/demos.ts:52` | `goalFile`（exports） | 本地使用；同文件 `:56`、`:285` |
-| 20 | `src/core/voice.ts:30` | `VOICE_TOOLS`（exports） | 本地使用；同文件 `:63`、`:140`、`:145` |
-| 21 | `src/channels/lark-knowledge.ts:435` | `acceptProposal`（exports） | 本地使用；同文件 `:424`、`:553` |
-| 22 | `src/uidesign/checks-http.ts:71` | `FixTarget`（types） | 本地使用；同文件 `:78`、`:92`；网页同名类型是另一份声明 |
-| 23 | `packages/plugin-sdk/otlp.ts:29` | `OtlpLogRecord`（types） | 公共契约；误报；`packages/plugin-sdk/client.ts:8`、`packages/plugin-sdk/README.md:47` 发布 OTLP 类型 |
-| 24 | `src/rules/quiet-stats.ts:10` | `emptyQuietStats`（exports） | 本地使用；同文件 `:15` |
-| 25 | `src/items/lifecycle.ts:280` | `reopenLine`（exports） | 本地使用；同文件 `:627` |
-| 26 | `src/sources/chunk.ts:73` | `chunkChat`（exports） | 本地使用；同文件 `:159`；其他文件注释里的同名不算消费者 |
-| 27 | `src/remote/correlate.ts:60` | `RequestCorrelation`（types） | 本地使用；同文件 `:68`、`:202` |
-| 28 | `web/src/lib/credentials.ts:63` | `span`（exports） | 本地使用；同文件 `:74`；HTML 的 span 标签不是此函数的消费者 |
-| 29 | `src/agents/work-state.ts:20` | `SUMMARY_SECTION`（exports） | 本地使用；同文件 `:157` |
-| 30 | `src/core/ai-relay-addr.ts:14` | `relayBase`（exports） | 无引用；整段删除候选；仅同文件 `:14` 声明；地址使用者走同文件 `:17` 的 relayUrl，导入方未使用 relayBase |
+| 1 | `src/auth/connections.ts:102` | `connectionView`（exports） | 本地使用；同文件 `:117` 的 connectionsOf 调用 |
+| 2 | `src/channels/lark-message-action.ts:60` | `ActionMessage`（types） | 本地使用；同文件 `:72`、`:134`、`:192`、`:414`；网页同名类型是独立声明 |
+| 3 | `src/channels/lark-cli.ts:226` | `assertLarkResult`（exports） | 本地使用；同文件 `:90`、`:107`、`:132`、`:139` |
+| 4 | `packages/plugin-sdk/server.ts:2` | `CloudIdentity`（types） | 公共契约；误报；`packages/plugin-sdk/package.json:10` 发布 server，`packages/plugin-sdk/README.md:225` 明确从 server 导出此类型 |
+| 5 | `scripts/structure-layers.ts:11` | `Edge`（types） | 本地使用；同文件 `:12` 的 LayerInventory 引用；其他模块的 Edge 为不同类型 |
+| 6 | `web/src/lib/source-display.ts:26` | `linesOf`（exports） | 本地使用；同文件 `:33` 的 recordBody 调用；后端同名函数各自定义 |
+| 7 | `web/src/api.ts:267` | `ModelQuality`（types） | 本地使用；同文件 `:269`；后端同名类型独立定义 |
+| 8 | `src/remote/browser-steps.ts:9` | `MAX_BROWSER_STEPS_CHARS`（exports） | 本地使用；同文件 `:83` 的长度检查 |
+| 9 | `test/text-index-fixture.ts:7` | `words`（exports） | 本地使用；同文件 `:14`、`:15` 的夹具初始化；测试同名数组自行声明 |
+| 10 | `src/sources/archive.ts:78` | `archiveChannel`（exports） | 本地使用；同文件 `:96` 的归档条件匹配 |
+| 11 | `src/uidesign/walk.ts:46` | `WalkProto`（types） | 本地使用；同文件 `:72`、`:83`、`:167`；Chrome 同名类型来自 shared/walk |
+| 12 | `web/src/api.ts:19` | `ViewComponent`（types） | 本地使用；同文件 `:16` 导入，`:194`、`:212` 使用；可评估移除类型转发，保留导入 |
+| 13 | `chrome/src/background/watch-marks.ts:19` | `markFor`（exports） | 本地使用；同文件 `:72` 的 map 调用 |
+| 14 | `packages/plugin-sdk/client.ts:23` | `PluginObjectAction`（types） | 公共契约；误报；`packages/plugin-sdk/client.ts:23` 发布对象动作，`packages/plugin-sdk/README.md:103` 说明按钮契约 |
+| 15 | `plugins/figma/server.ts:24` | `default`（exports） | 插件入口；误报；`src/plugins/registry.ts:262`、`:266`、`:268` 按路径加载并返回默认注册函数 |
+| 16 | `src/core/sql-driver/dependencies.ts:55` | `hasOsdk`（exports） | 本地使用；同文件 `:57`、`:87` 探测安装工具 |
+| 17 | `src/plugins/fresh-import.ts:21` | `withVersion`（exports） | 本地使用；同文件 `:40` 的 registerHooks 解析器调用 |
+| 18 | `src/agents/replay-view.ts:30` | `MemoryFilter`（types） | 本地使用；同文件 `:34` 的 RunView 字段引用 |
+| 19 | `src/remote/correlate.ts:60` | `RequestCorrelation`（types） | 本地使用；同文件 `:68`、`:202` |
+| 20 | `src/core/tools.ts:223` | `toolVersion`（exports） | 本地使用；同文件 `:235` 的工具安装状态查询 |
+| 21 | `src/channels/lark-knowledge.ts:51` | `NEW_SPACE_KINDS`（exports） | 本地使用；同文件 `:56` 的空间创建校验 |
+| 22 | `src/uidesign/checks-http.ts:142` | `readBaseline`（exports） | 本地使用；同文件 `:164` 的 compareView 调用 |
+| 23 | `packages/plugin-sdk/otlp.ts:32` | `OtlpNumberDataPoint`（types） | 公共契约；误报；`packages/plugin-sdk/server.ts:3`、`client.ts:8` 发布 OTLP 类型，`packages/plugin-sdk/README.md:47` 说明出口契约 |
+| 24 | `src/rules/probes.ts:241` | `proposalCard`（exports） | 本地使用；同文件 `:269`、`:280`、`:284` 准备提议卡片 |
+| 25 | `src/items/lifecycle.ts:123` | `quietGuards`（exports） | 本地使用；同文件 `:447`、`:453`、`:563` 检查线的结束条件 |
+| 26 | `src/sources/chat-copies.ts:30` | `chatOfSource`（exports） | 本地使用；同文件 `:78`、`:203` 解析聊天材料 |
+| 27 | `src/remote/correlate.ts:4` | `RECORDING_LIMITS`（exports） | 动态消费者；误报；`src/remote/recording-worker.ts:7` 导入，`:76`、`:77`、`:78` 使用；Worker 由 `src/remote/recording-evidence.ts:38` 动态启动，校准后退出候选 |
+| 28 | `web/src/lib/cloud-tools.ts:10` | `CloudIdentity`（types） | 本地使用；同文件 `:18` 的 CloudProbe 字段引用；SDK 同名类型是另一份声明 |
+| 29 | `src/agents/work-state-job.ts:262` | `workStateTask`（exports） | 本地使用；同文件 `:318` 的 work-state 运行任务调用 |
+| 30 | `src/core/ai-relay-addr.ts:34` | `CONVERSATION_RELAY_WAIT_MS`（exports） | 本地使用；同文件 `:45` 的 answerRelay 使用；`:43` 是注释 |
 
-新样本的整段删除候选是 `vscode/src/connection.ts:23` 的 `MODE_LABEL` 和 `src/core/ai-relay-addr.ts:14` 的 `relayBase`。另对原样本中的 `src/remote/lending.ts:352` 的 `lendById` 补查，定义外仍没查到引用，继续作为候选；它没有计入这次 30 条的比例。
+这套样本的 25 条本地使用可评估收窄导出，4 条公共契约或插件入口保留。`RECORDING_LIMITS` 有真实动态消费者，加入 Worker 入口后退出静态候选；另外 29 条仍存在。保留导出的实务误报共 **5/30（16.7%）**，整段删除误报为 **30/30（100%）**，样本中没有整段删除候选。
 
-`plugins/figma/server.ts:10` 对 `commentsText` 的转发可评估删除，定义保留。23 条本地使用的样本可评估收窄导出；3 条 SDK 契约和 VitePress 配置默认导出保留。剩下的 1,414 条没有按随机抽查逐条复核，后续删除仍需查实际消费者。
+与评审版本对齐的 1,442 条范围用同一种子另抽 30 条，详见附录 G。两套抽样分别反映两个版本范围，不沿用旧清单的样本或比例，不把比例套到全仓库。
 
-无引用候选核对了 `src / web/src / chrome / vscode / packages / plugins / scripts / test` 的源码，以及 `roles/*.md`、`skills/omem` 和插件清单。按文件和导入关系区分同名声明；动态加载的模块仅说明模块会运行，不会让其中每个导出都成为入口。
+旧样本的 `vscode/src/connection.ts:23` 的 `MODE_LABEL`、`src/core/ai-relay-addr.ts:14` 的 `relayBase`，以及更早样本的 `src/remote/lending.ts:352` 的 `lendById`，定义外仍没查到引用，继续作为候选；它们没有计入新样本的比例。其他候选未逐条人工复核，删除前仍需查实际消费者。
+
+核对范围为 `src / web/src / chrome / vscode / packages / plugins / scripts / test` 的源码，以及 `roles/*.md`、`skills/omem` 和插件清单。按文件和导入关系区分同名声明；动态加载模块并不会让其中每个导出都成为入口。
 
 ### 2.5 动态入口校准
 
-把已查实的 21 个入口补进临时配置后复扫。下面只改工具的入口图；没有把候选写进 ignore，也没有把问题 suppress 掉。所有 30 条导出样本在复扫中仍存在。
+把已查实的 21 个入口补进临时配置后复扫，保留原 project 范围。Chrome 的 `actuator-upload-helper.ts` 根据 `actuator-upload-command.ts:23`、`:32` 的打包与注入调用加入校准 entry。
+
+两套样本各有 1 条因动态消费者被识别而退出复扫清单：当前样本的 `RECORDING_LIMITS`、对照样本的 `hookMetadata`。
 
 ```bash
 python3 - "$MEASURE_DIR" <<'PY'
@@ -495,9 +515,28 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
       "entry": [
         "src/*.html",
         "src/background.ts",
-        "src/inject/*.ts",
+        "src/inject/page-hook.ts",
+        "src/inject/page-hook-observer.ts",
+        "src/inject/page-bridge.ts",
+        "src/inject/dom-actuator.ts",
+        "src/inject/file-chooser.ts",
+        "src/inject/agent-capsule.ts",
+        "src/inject/browser-fetch.ts",
+        "src/inject/runtime-buffer.ts",
+        "src/inject/runtime-buffer-late.ts",
+        "src/inject/runtime-console.ts",
+        "src/inject/diagnostic-bridge.ts",
+        "src/inject/simulator-env.ts",
+        "src/inject/pick-overlay.ts",
+        "src/inject/watch.ts",
+        "src/inject/watch-marks.ts",
+        "src/inject/recorder.ts",
+        "src/inject/user-state-storage-hook.ts",
+        "src/inject/ui-probe.ts",
+        "src/inject/walk-marks.ts",
         "scripts/*.mjs",
-        "e2e/**/*.ts"
+        "e2e/**/*.test.ts",
+        "vitest.e2e.config.ts"
       ],
       "project": [
         "src/**/*.{ts,vue}",
@@ -547,6 +586,8 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 
 | 文件 |
 | --- |
+| `chrome/e2e/actuator-upload-helper.ts` |
+| `scripts/bench/fetch.ts` |
 | `src/agents/desktop-worker.ts` |
 | `src/agents/egress-relay.ts` |
 | `src/agents/git-ssh-proxy.ts` |
@@ -559,7 +600,6 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | `src/search/vector-graph-worker.ts` |
 | `src/server/ide-launch.ts` |
 | `src/sources/import-worker.ts` |
-| `scripts/bench/fetch.ts` |
 | `test/fake-aad.ts` |
 | `test/fake-claude-cli.ts` |
 | `test/fake-codex-cli.ts` |
@@ -567,17 +607,15 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | `test/fake-session-archive.ts` |
 | `test/fixture-mcp-server.ts` |
 | `test/session-cleanup-child.ts` |
-| `chrome/vitest.e2e.config.ts` |
 
 ## 附录 C. 首次未使用导出完整清单
 
-共 1,444 条。类型及命名空间类别保留原样；这些是静态候选，核对结果见第 2.4 节。位置按源码行号，转发导出的行号指向转发处。
+共 **1,446 条**，分成与评审版本对齐的 1,442 条和新合入脚本的 4 条。类型及命名空间类别保留原样；这些是静态候选，核对结果见第 2.4 节与附录 G。位置按源码行号，转发导出的行号指向转发处。
+
+### C.1 与评审版本对齐的 1,442 条
 
 | 位置 | 导出名 | 类别 |
 | --- | --- | --- |
-| `chrome/e2e/bridge-isolation.ts:5` | `isolateBridgeCommands` | exports |
-| `chrome/e2e/browser-commands.ts:152` | `bridgeCommands` | exports |
-| `chrome/e2e/browser-commands.ts:173` | `browserCommands` | exports |
 | `chrome/e2e/browser-commands.ts:701` | `setCdpModeForTest` | exports |
 | `chrome/e2e/diagnostic-panel-commands.ts:35` | `routeDiagnosticFixture` | exports |
 | `chrome/e2e/mock-ui-browser-commands.ts:43` | `DEMO_CONTENT` | exports |
@@ -703,6 +741,7 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | `chrome/src/sidepanel/use-walk.ts:23` | `WalkPhase` | types |
 | `chrome/src/sidepanel/use-walk.ts:271` | `WalkContext` | types |
 | `chrome/src/sidepanel/use-watch.ts:287` | `WatchContext` | types |
+| `chrome/vitest.e2e.config.ts:22` | `default` | exports |
 | `packages/cli/vite.config.ts:11` | `default` | exports |
 | `packages/figma-plugin/src/client.ts:9` | `API` | exports |
 | `packages/figma-plugin/src/executor.ts:286` | `exportNodes` | exports |
@@ -723,9 +762,9 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | `packages/plugin-sdk/client.ts:7` | `toOtlp` | exports |
 | `packages/plugin-sdk/client.ts:9` | `OmemEvent` | types |
 | `packages/plugin-sdk/client.ts:13` | `GENERIC_KINDS` | exports |
-| `packages/plugin-sdk/client.ts:13` | `renderView` | exports |
 | `packages/plugin-sdk/client.ts:13` | `UiField` | types |
 | `packages/plugin-sdk/client.ts:13` | `ViewComponent` | types |
+| `packages/plugin-sdk/client.ts:13` | `renderView` | exports |
 | `packages/plugin-sdk/client.ts:14` | `PluginSlot` | types |
 | `packages/plugin-sdk/client.ts:14` | `PluginSlotApi` | types |
 | `packages/plugin-sdk/client.ts:14` | `PluginSlotContext` | types |
@@ -894,9 +933,9 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | `scripts/sql-pg-schema.ts:228` | `writeBaseline` | exports |
 | `scripts/sql-pg-trigger-report.ts:43` | `renderTriggerComparison` | exports |
 | `scripts/sql-record-check.ts:39` | `CoveragePoint` | types |
-| `scripts/structure-layers.ts:192` | `renderLayers` | exports |
 | `scripts/structure-layers.ts:9` | `Layer` | types |
 | `scripts/structure-layers.ts:11` | `Edge` | types |
+| `scripts/structure-layers.ts:192` | `renderLayers` | exports |
 | `site/.vitepress/config.mts:6` | `default` | exports |
 | `site/.vitepress/theme/index.ts:8` | `default` | exports |
 | `src/agents/accounts.ts:57` | `AccountState` | nsTypes |
@@ -980,8 +1019,8 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | `src/agents/commands.ts:964` | `lastMessages` | exports |
 | `src/agents/commands.ts:979` | `parseModelArgs` | exports |
 | `src/agents/credential-execution.ts:246` | `ownerSaid` | exports |
-| `src/agents/credential-outcome.ts:223` | `executedCommands` | exports |
 | `src/agents/credential-outcome.ts:223` | `ExecutedCommand` | types |
+| `src/agents/credential-outcome.ts:223` | `executedCommands` | exports |
 | `src/agents/credential-registry.ts:13` | `CredentialContext` | types |
 | `src/agents/credentials.ts:38` | `CredentialSharing` | types |
 | `src/agents/credentials.ts:312` | `loginLink` | exports |
@@ -1312,9 +1351,9 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | `src/core/pull-data.ts:205` | `rewriteRefs` | exports |
 | `src/core/pull-held.ts:18` | `HeldState` | types |
 | `src/core/pull-transfer.ts:31` | `PullSelection` | types |
-| `src/core/pull.ts:27` | `filesStream` | exports |
 | `src/core/pull.ts:27` | `PullPart` | types |
 | `src/core/pull.ts:27` | `PullSelection` | types |
+| `src/core/pull.ts:27` | `filesStream` | exports |
 | `src/core/pull.ts:32` | `PullOptions` | types |
 | `src/core/run-trigger.ts:32` | `VIA_LABEL` | exports |
 | `src/core/shares.ts:36` | `ReviewShareFinding` | types |
@@ -1332,9 +1371,9 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | `src/core/sql-driver/open.ts:48` | `openPostgres` | exports |
 | `src/core/sql-driver/schema.ts:17` | `SCHEMA_MIGRATIONS_TABLE` | exports |
 | `src/core/sql-driver/schema.ts:22` | `MIGRATE_COMMAND` | exports |
+| `src/core/sql-driver/schema.ts:26` | `IMPORT_COMMAND` | exports |
 | `src/core/sql-driver/schema.ts:29` | `schemaDir` | exports |
 | `src/core/sql-driver/schema.ts:42` | `migrationPath` | exports |
-| `src/core/sql-driver/schema.ts:26` | `IMPORT_COMMAND` | exports |
 | `src/core/sql-driver/types.ts:20` | `TransportModule` | types |
 | `src/core/sql-driver/types.ts:21` | `TransportProvider` | types |
 | `src/core/sql-record.ts:10` | `SQL_RESULT_RECORDING` | exports |
@@ -1575,8 +1614,8 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | `src/remote/browser-steps.ts:112` | `recordedLocator` | exports |
 | `src/remote/browser-tabs-contract.ts:12` | `tabGroupColors` | exports |
 | `src/remote/browser-tabs-contract.ts:16` | `tabInfoSchema` | exports |
-| `src/remote/browser-tools.ts:15` | `actuatorStep` | exports |
 | `src/remote/browser-tools.ts:15` | `ActuatorStep` | types |
+| `src/remote/browser-tools.ts:15` | `actuatorStep` | exports |
 | `src/remote/browser-tools.ts:30` | `siteHint` | exports |
 | `src/remote/browser-tools.ts:31` | `allowed` | exports |
 | `src/remote/correlate.ts:4` | `RECORDING_LIMITS` | exports |
@@ -2020,20 +2059,26 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | `web/src/views/settings/ctx.ts:19` | `UnavailableBackend` | types |
 | `web/src/views/settings/ctx.ts:25` | `SaveResult` | types |
 
-## 附录 D. 动态入口校准后退出的导出
-
-首次清单减去下列 25 条，再加入后表的 2 条，即为复扫的 1,421 条完整清单。
+### C.2 新合入脚本的 4 条
 
 | 位置 | 导出名 | 类别 |
 | --- | --- | --- |
-| `chrome/e2e/bridge-isolation.ts:5` | `isolateBridgeCommands` | exports |
-| `chrome/e2e/browser-commands.ts:152` | `bridgeCommands` | exports |
-| `chrome/e2e/browser-commands.ts:173` | `browserCommands` | exports |
+| `scripts/owner-inventory.ts:6` | `CATEGORIES` | exports |
+| `scripts/owner-inventory.ts:7` | `Category` | types |
+| `scripts/owner-inventory.ts:8` | `GateKind` | types |
+| `scripts/owner-inventory.ts:305` | `OVERRIDES` | exports |
+
+## 附录 D. 动态入口校准后的导出变化
+
+首次完整清单减去下列 22 条，再加入后表的 1 条，即为新 JSON 的 **1,425 条**校准完整清单。对照范围按同样的进出项得到 **1,421 条**；C.2 的 4 条首次与校准扫描均存在。
+
+| 位置 | 导出名 | 类别 |
+| --- | --- | --- |
 | `src/core/message-origins.ts:88` | `watchRunSourceSpaces` | exports |
-| `src/core/sql-driver/open.ts:36` | `readWrite` | exports |
 | `src/core/sql-driver/open.ts:48` | `openPostgres` | exports |
-| `src/plugins/hooks.ts:21` | `validateHook` | exports |
+| `src/core/sql-driver/open.ts:36` | `readWrite` | exports |
 | `src/plugins/hooks.ts:28` | `hookMetadata` | exports |
+| `src/plugins/hooks.ts:21` | `validateHook` | exports |
 | `src/plugins/objects.ts:7` | `validateObject` | exports |
 | `src/remote/browser-steps.ts:112` | `recordedLocator` | exports |
 | `src/remote/correlate.ts:4` | `RECORDING_LIMITS` | exports |
@@ -2043,22 +2088,20 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | `src/search/ask-vectors.ts:48` | `scanMemoryVectors` | exports |
 | `src/search/browser-context-worker.ts:8` | `queryBrowserContext` | exports |
 | `src/search/embeddings.ts:343` | `embedLocally` | nsExports |
-| `src/search/rerank.ts:176` | `rerankLocally` | nsExports |
 | `src/search/rerank.ts:222` | `rerankLoadError` | nsExports |
-| `src/search/scan-lines.ts:9` | `ScanLinesRow` | types |
+| `src/search/rerank.ts:176` | `rerankLocally` | nsExports |
 | `src/search/scan-lines.ts:11` | `scanLines` | exports |
+| `src/search/scan-lines.ts:9` | `ScanLinesRow` | types |
 | `src/search/vector-graph-build.ts:14` | `buildThreads` | exports |
 | `src/search/vector-graph.ts:75` | `buildingFile` | exports |
 | `src/sources/import-process.ts:11` | `ImportMessage` | types |
 | `src/sources/import.ts:279` | `importDirectoryLocally` | exports |
 
-
-新增 2 条来自补成入口后开启的入口导出检查。
+新增 1 条来自补成入口后开启的入口导出检查。
 
 | 位置 | 导出名 | 类别 |
 | --- | --- | --- |
 | `src/mcp-bridge.ts:11` | `runBridge` | exports |
-| `chrome/vitest.e2e.config.ts:22` | `default` | exports |
 
 ## 附录 E. 汇总与抽样的重跑方法
 
@@ -2126,59 +2169,95 @@ python3 - "$MEASURE_DIR" <<'PY'
 import collections, json, random, re, sys
 from pathlib import Path
 r = Path(sys.argv[1])
-s = Path("docs/v2/restructure-measure.md").read_text()
-kinds = ["exports", "nsExports", "types", "nsTypes"]
+s = Path('docs/v2/restructure-measure.md').read_text()
+kinds = ['exports', 'nsExports', 'types', 'nsTypes']
 def read(name):
-    issues = json.loads((r / name).read_text())["issues"]
-    files = sorted(i["file"] for i in issues if i["files"])
-    exports = [dict(file=i["file"], category=k, **e)
+    issues = json.loads((r / name).read_text())['issues']
+    files = sorted(i['file'] for i in issues if i['files'])
+    exports = [dict(file=i['file'], category=k, **e)
                for i in issues for k in kinds for e in i[k]]
     return files, exports
-files, exports = read("knip-result.json")
-calfiles, calexports = read("knip-calibrated-result.json")
-key = lambda e: (e["file"], e["category"], e["name"], e["line"])
-pattern = r"^\| `([^:`]+):(\d+)` \| `([^`]+)` \| (exports|types|nsExports|nsTypes) \|$"
+files, exports = read('knip-result.json')
+calfiles, calexports = read('knip-calibrated-result.json')
+key = lambda e: (e['file'], e['category'], e['name'], e['line'])
+pattern = r'^\| `([^:`]+):(\d+)` \| `([^`]+)` \| (exports|types|nsExports|nsTypes) \|$'
 def rows(part):
     return {(f, k, n, int(line)) for f, line, n, k in re.findall(pattern, part, re.M)}
-c = s.split("## 附录 C.", 1)[1].split("## 附录 D.", 1)[0]
-d = s.split("## 附录 D.", 1)[1].split("## 附录 E.", 1)[0]
+c = s.split('## 附录 C.', 1)[1].split('## 附录 D.', 1)[0]
+d = s.split('## 附录 D.', 1)[1].split('## 附录 E.', 1)[0]
 a, b = set(map(key, exports)), set(map(key, calexports))
-assert len(exports) == len(a) == 1444 and rows(c) == a
-removed, added = d.split("新增 2 条", 1)
+assert len(exports) == len(a) == 1446 and rows(c) == a
+removed, added = d.split('新增 1 条', 1)
 assert rows(removed) == a - b and rows(added) == b - a
-assert len(a - b) == 25 and len(b - a) == 2
-assert len(calexports) == 1421 and not calfiles
-assert files == sorted(re.findall(r"^\| `([^`]+)` \|$", s.split("## 附录 B.", 1)[1].split("## 附录 C.", 1)[0], re.M))
-exports.sort(key=lambda e: (e["file"], e["category"], e["name"]))
-sample = random.Random(20261212).sample(exports, 30)
-part = s.split("### 2.4", 1)[1].split("### 2.5", 1)[0]
-sample_rows = re.findall(r"^\| (\d+) \| `([^:`]+):(\d+)` \| `([^`]+)`（([^）]+)） \| (.+) \|$", part, re.M)
-assert len(sample_rows) == 30
-for e, (_, file, line, name, category, proof) in zip(sample, sample_rows):
-    assert key(e) == (file, category, name, int(line))
-    assert key(e) in b
-    assert 1 <= e["line"] <= len(Path(file).read_text().splitlines())
-    assert proof
-assert sum("；误报；" in row[5] for row in sample_rows) == 4
-assert sum(row[5].startswith("无引用；") for row in sample_rows) == 2
-assert sum(row[5].startswith("本地使用；") for row in sample_rows) == 23
-assert sum(row[5].startswith("多余转发导出；") for row in sample_rows) == 1
-directory = lambda f: ("src（根目录）" if f.startswith("src/") and f.count("/") == 1
-    else "/".join(f.split("/")[:2]) if f.startswith(("src/", "web/", "plugins/", "packages/"))
-    else f.split("/")[0])
+assert len(a - b) == 22 and len(b - a) == 1
+assert len(calexports) == len(b) == 1425 and not calfiles
+assert (rows(c) - rows(removed)) | rows(added) == b
+base = [e for e in exports if e['file'] != 'scripts/owner-inventory.ts']
+calbase = [e for e in calexports if e['file'] != 'scripts/owner-inventory.ts']
+assert len(base) == 1442 and len(calbase) == 1421
+assert rows(c.split('### C.1', 1)[1].split('### C.2', 1)[0]) == set(map(key, base))
+assert rows(c.split('### C.2', 1)[1]) == a - set(map(key, base))
+assert a - set(map(key, base)) == b - set(map(key, calbase))
+assert files == sorted(re.findall(r'^\| `([^`]+)` \|$', s.split('## 附录 B.', 1)[1].split('## 附录 C.', 1)[0], re.M))
+filepart = s.split('### 2.3', 1)[1].split('### 2.4', 1)[0]
+file_rows = re.findall(r'^\| (\d+) \| `([^`]+)` \| (.+) \| (.+) \|$', filepart, re.M)
+assert [row[1] for row in file_rows] == random.Random(20261212).sample(files, 20)
+assert all('误报；' in row[3] for row in file_rows)
+def check_sample(candidates, part, false_count, local_count, transfer_count, exited):
+    candidates = sorted(candidates, key=lambda e: (e['file'], e['category'], e['name']))
+    sample = random.Random(20261212).sample(candidates, 30)
+    pattern = r'^\| (\d+) \| `([^:`]+):(\d+)` \| `([^`]+)`（([^）]+)） \| (.+) \|$'
+    sample_rows = re.findall(pattern, part, re.M)
+    assert len(sample_rows) == 30
+    for number, (e, row) in enumerate(zip(sample, sample_rows), 1):
+        n, file, line, name, category, proof = row
+        assert int(n) == number and key(e) == (file, category, name, int(line))
+        assert 1 <= e['line'] <= len(Path(file).read_text().splitlines()) and proof
+    assert {key(e) for e in sample if key(e) not in b} == exited
+    assert sum('；误报；' in row[5] for row in sample_rows) == false_count
+    assert sum(row[5].startswith('本地使用；') for row in sample_rows) == local_count
+    assert sum(row[5].startswith('多余转发导出；') for row in sample_rows) == transfer_count
+    assert not any(row[5].startswith('无引用；') for row in sample_rows)
+check_sample(exports, s.split('### 2.4', 1)[1].split('### 2.5', 1)[0], 5, 25, 0,
+             {('src/remote/correlate.ts', 'exports', 'RECORDING_LIMITS', 4)})
+check_sample(base, s.split('\n## 附录 G.', 1)[1].split('\n## 附录 H.', 1)[0], 6, 23, 1,
+             {('src/plugins/hooks.ts', 'exports', 'hookMetadata', 28)})
+directory = lambda f: ('src（根目录）' if f.startswith('src/') and f.count('/') == 1
+    else '/'.join(f.split('/')[:2]) if f.startswith(('src/', 'web/', 'plugins/', 'packages/'))
+    else f.split('/')[0])
 counts = collections.defaultdict(lambda: [0] * 6)
 for f in files:
     counts[directory(f)][0] += 1
 for e in exports:
-    counts[directory(e["file"])][1 + kinds.index(e["category"])] += 1
+    counts[directory(e['file'])][1 + kinds.index(e['category'])] += 1
 for values in counts.values():
     values[5] = sum(values[1:5])
-part = s.split("### 2.2", 1)[1].split("### 2.3", 1)[0]
+part = s.split('### 2.2', 1)[1].split('### 2.3', 1)[0]
 for f, values in counts.items():
-    assert "| `" + f + "` | " + " | ".join(map(str, values)) + " |" in part
-assert "| 首次合计 | 21 | 980 | 34 | 428 | 2 | 1444 |" in part
-assert "| 入口校准合计 | 0 | 962 | 31 | 426 | 2 | 1421 |" in part
-print("Knip: 21/1444 -> 0/1421; removed 25, added 2; samples 30; contracts/framework 4, no references 2")
+    assert '| `' + f + '` | ' + ' | '.join(map(str, values)) + ' |' in part
+for label, fs, es in [('首次合计', files, exports), ('入口校准合计', calfiles, calexports),
+                      ('评审版本对照：首次', files, base), ('评审版本对照：校准', calfiles, calbase)]:
+    values = [len(fs), *[sum(e['category'] == k for e in es) for k in kinds], len(es)]
+    assert '| ' + label + ' | ' + ' | '.join(map(str, values)) + ' |' in part
+cfg = json.loads((r / 'knip.json').read_text())
+assert cfg == json.loads(re.search(r'```json\n(.*?)\n```', s.split('## 附录 A.', 1)[1], re.S)[1])
+entries = json.loads(re.search(r'const entries = (\[.*?\]);', Path('chrome/scripts/build-inject.mjs').read_text())[1])
+chrome = cfg['workspaces']['chrome']
+assert len(entries) == 19
+assert [e for e in chrome['entry'] if e.startswith('src/inject/')] == [f'src/inject/{name}.ts' for name in entries]
+assert 'e2e/**/*.test.ts' in chrome['entry'] and 'vitest.e2e.config.ts' in chrome['entry']
+assert 'e2e/**/*.ts' not in chrome['entry'] and 'src/inject/*.ts' not in chrome['entry']
+assert 'src/**/*.{ts,vue}' in chrome['project'] and 'e2e/**/*.ts' in chrome['project']
+assert all(Path('chrome', f'src/inject/{name}.ts').exists() for name in entries)
+calcfg = json.loads((r / 'knip-calibrated.json').read_text())
+for workspace, ws in cfg['workspaces'].items():
+    added_entries = set(calcfg['workspaces'][workspace]['entry']) - set(ws['entry'])
+    expected = {f[7:] for f in files if f.startswith('chrome/')} if workspace == 'chrome' else {f for f in files if not f.startswith('chrome/')} if workspace == '.' else set()
+    assert added_entries == expected
+    assert calcfg['workspaces'][workspace]['project'] == ws['project']
+assert 'e2e/actuator-upload-helper.ts' not in chrome['entry']
+assert 'e2e/actuator-upload-helper.ts' in calcfg['workspaces']['chrome']['entry']
+print('Knip: 21/1446 -> 0/1425; comparison 1442 -> 1421; removed 22, added 1; file samples 20; export samples 30+30; false positives 5/30 and 6/30; whole-deletion false positives 30/30 in both')
 PY
 ```
 
@@ -2300,7 +2379,46 @@ for key, files in spans.items():
 PY
 ```
 
-## 附录 G. 回执与清理
+## 附录 G. 与评审版本对齐的 30 条固定样本
+
+从新首次 JSON 中仅扣除 C.2 的 4 条新脚本导出，得到 1,442 条范围。按 `(file, category, name)` 排序，用独立的 `random.Random(20261212).sample(exports, 30)` 抽取。此范围与附录 C.1 一致，与当前 HEAD 的 1,446 条抽样分开。
+
+| 序号 | 位置 | 导出 | 核对结果 |
+| --- | --- | --- | --- |
+| 1 | `src/auth/permissions.ts:48` | `BUILTIN_ROLES`（exports） | 本地使用；同文件 `:66`、`:73` |
+| 2 | `src/channels/lark-messages.ts:114` | `withoutOpenIds`（exports） | 本地使用；同文件 `:131`、`:136`、`:323`、`:427`、`:429` |
+| 3 | `src/channels/lark-doc-events.ts:290` | `CellValue`（types） | 本地使用；同文件 `:288`、`:473`、`:514` |
+| 4 | `packages/plugin-sdk/server.ts:2` | `CloudIdentity`（types） | 公共契约；误报；`packages/plugin-sdk/package.json:10` 发布 server，`packages/plugin-sdk/README.md:225` 明确从 server 导出此类型 |
+| 5 | `src/agents/accounts.ts:94` | `accountRoot`（nsExports） | 本地使用；同文件 `:99`、`:1098`、`:1127` |
+| 6 | `web/src/lib/telemetry.ts:27` | `DOMAIN_NAME`（exports） | 本地使用；同文件 `:30` 的 domains 映射 |
+| 7 | `web/src/components/AgentAiScope.vue:20` | `SpecAi`（types） | 本地使用；同文件 `:21` 的 props 与 `:22` 的事件类型 |
+| 8 | `src/remote/browser-tabs-contract.ts:16` | `tabInfoSchema`（exports） | 本地使用；同文件 `:37`、`:64` |
+| 9 | `vscode/src/extension.ts:20` | `activate`（exports） | 框架入口；误报；`vscode/package.json:15`、`:16` 声明扩展入口和激活事件，`vscode/test/suite.cjs:20` 经 ext.activate 调用 |
+| 10 | `src/sources/attention.ts:33` | `NOTE_WEIGHT`（exports） | 本地使用；同文件 `:538` 的材料权重计算 |
+| 11 | `src/web/types.ts:1` | `Purpose`（types） | 本地使用；同文件 `:3` 的 SearchInput 引用；登录模块的同名类型另行定义 |
+| 12 | `web/src/components/BehaviorChange.vue:3` | `ChangeBlock`（types） | 多余转发导出；同文件 `:2` 导入、`:3` 转发，没有本地使用；真正定义及消费者使用 `web/src/components/ChangeBlocks.vue:2` |
+| 13 | `chrome/src/background/watch-marks.ts:19` | `markFor`（exports） | 本地使用；同文件 `:72` 的 map 调用 |
+| 14 | `packages/plugin-sdk/client.ts:23` | `PluginObjectAction`（types） | 公共契约；误报；`packages/plugin-sdk/client.ts:23` 发布对象动作，`packages/plugin-sdk/README.md:103` 说明按钮契约 |
+| 15 | `plugins/figma/server.ts:24` | `default`（exports） | 插件入口；误报；`src/plugins/registry.ts:262`、`:266`、`:268` 按路径加载并返回默认注册函数 |
+| 16 | `src/core/sql-driver/open.ts:10` | `DatabaseStartError`（exports） | 本地使用；同文件 `:24`、`:27`、`:53`、`:55` 创建数据库错误 |
+| 17 | `src/plugins/hooks.ts:28` | `hookMetadata`（exports） | 动态消费者；误报；`src/plugins/sandbox-runner.ts:7` 导入、`:195` 调用；`src/plugins/sandbox.ts:29`、`:63` 按路径 fork，校准后退出候选 |
+| 18 | `src/agents/replay.ts:344` | `chooseAxis`（exports） | 本地使用；同文件 `:394`、`:834` |
+| 19 | `src/remote/http.ts:20` | `REMOTE_BASE`（exports） | 本地使用；同文件 `:19` 导入、`:238`、`:239` 使用；可评估移除 `:20` 的转发，保留导入；定义在 `src/remote/proxy.ts:13` |
+| 20 | `src/core/voice.ts:51` | `voiceInstructions`（exports） | 本地使用；同文件 `:84`、`:104` |
+| 21 | `src/channels/lark-knowledge.ts:821` | `digestBudget`（exports） | 本地使用；同文件 `:856`、`:1084` |
+| 22 | `src/uidesign/checks-http.ts:125` | `UsedPair`（types） | 本地使用；同文件 `:133`、`:239`、`:245`；网页同名类型独立定义 |
+| 23 | `packages/plugin-sdk/otlp.ts:32` | `OtlpNumberDataPoint`（types） | 公共契约；误报；`packages/plugin-sdk/server.ts:3`、`client.ts:8` 发布 OTLP 类型，`packages/plugin-sdk/README.md:47` 说明出口契约 |
+| 24 | `src/rules/script.ts:126` | `scriptCard`（exports） | 本地使用；同文件 `:148`、`:157`、`:160`、`:166`、`:169` |
+| 25 | `src/items/line-schemas.ts:8` | `focusSchema`（exports） | 本地使用；同文件 `:44` 的线模式校验 |
+| 26 | `src/sources/chunk.ts:66` | `chunkPlain`（exports） | 本地使用；同文件 `:157`、`:161` |
+| 27 | `src/remote/demos.ts:52` | `goalFile`（exports） | 本地使用；同文件 `:56`、`:285` |
+| 28 | `web/src/lib/designs.ts:62` | `CONCERN_LEVELS`（exports） | 本地使用；同文件 `:112`、`:123`；后端同名常量自行声明 |
+| 29 | `src/auth/audit-view.ts:19` | `AuditTone`（types） | 本地使用；同文件 `:30`、`:80`、`:147` |
+| 30 | `src/core/ai-relay.ts:37` | `RelayError`（types） | 本地使用；同文件 `:41`、`:88` 的错误记录 |
+
+5 条公共契约或框架/插件入口、1 条动态消费者应保留导出，误报率为 **6/30（20%）**。23 条仍在本文件使用，1 条是多余的类型转发；整段删除误报率为 **30/30（100%）**。`hookMetadata` 在动态入口校准后退出，其他 29 条仍在校准清单中。
+
+## 附录 H. 回执与清理
 
 原 jscpd 四次主扫描退出 0；这次按修正入口重跑 Knip 两次，均退出 1 并产出完整 JSON。报告中的克隆、文件、导出和结构区间都与原始结果或源码核对。按此次只度量的要求，测试、类型检查和构建均不运行。
 
@@ -2314,7 +2432,7 @@ pnpm dlx jscpd@5.4.3 src --summary --summary-top 100 --summary-by lines \
   --output "$MEASURE_DIR/src-summary" --no-colors --no-tips
 ```
 
-原度量已运行附录 E、F 的 Python 脚本。这次另运行 Knip 汇总与抽样段、附录 F 脚本并核对源码边界。附录 B 的 21 个文件、附录 C 的 1,444 条导出逐条对上工具 JSON；附录 F 的区间计数与 25 格表格一致。源码锚点均存在且行号在文件范围内，`git diff --check` 通过。
+附录 E 的 Knip 独立脚本核对了两份新 JSON：21 个文件、1,446 条首次导出、1,425 条校准导出，以及 1,442 → 1,421 的子集对照均一致。目录汇总、两套 30 条固定样本、22 条退出与 1 条新增均通过断言。附录 F 的区间计数与 25 格表格一致，`git diff --check` 通过。
 
 复跑后清理临时目录：
 
