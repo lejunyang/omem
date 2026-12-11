@@ -437,6 +437,7 @@ src/
 - **第二个模块**：Mock（`src/mocks/module.ts`，id `mocks`）：三个 Mock 集工具搬到 `src/mocks/tools/`，`link_site` 和分组 `mock` 一起归它。它的接口、拉取条目还在核心文件里，等接口和迁移那两件做完再搬。清单的形状对第二个模块够用，没有为它加字段。
 - **接缝清单和接口草案**在 `restructure/modules.md`：每种注册项现在怎么实现、设计模块和核心的每一处接缝、清单类型、开关语义、迁移兼容、第 1 期怎么拆。开头一节写了它和 main 上现状的出入，以及剩下的四件（接口和权限项、迁移和拉取、扩展点、配置和命令行）。
 - **命令行**：`omem modules` 列出模块和状态，`omem modules disable <id>` / `enable <id>` 改设置（`src/app/cli-modules.ts`）。
+- **M4 配置和命令行**：核心配置解析和设置保存保留模块的顶层键，`Config` 类型仍是核心严格结构；`moduleConfig` 用模块自己的 schema 读取并补缺省值（`src/kernel/modules/config.ts`）。设置分区按清单的 `config.section` 随启用集合重算，关闭模块的配置隐藏、修改返回 400，文件里的原值保留。设计模块的配置和 `uidesign lint` 搬到 `src/uidesign/module/data.ts`，全部模块的 CLI 在解析前登记，执行时统一检查开关。`setSceneCapture` 待 M1 合并后在 `module/start.ts` 补一行并从 `main.ts` 搬走。
 - **网页**：`GET /api/me` 带上 `modulesOff`（这个进程里关着的模块）；导航项标了 `module` 的在模块关着时不显示（本人也一样），直接打开它的页面回到首页（`web/src/App.vue`、`web/src/lib/caps.ts` 的 `moduleOn`）。设计页接了；设置卡、空间设置、账号页、数据页里设计模块的部分还没跟着隐藏。
 - **启动日志里看到的**：模块关着时它随带的插件（`plugins/uidesign`）仍然加载，并提示档案里写的工具不存在。清单的 `plugin` 字段接上之后才会跟着不加载。
-- **还没做的**：清单里除依赖和扩展点以外的字段（工具分组和标记、权限项、接口、配置段、空间设置、迁移、拉取、启动、命令行）宿主还没读；没有设置界面；`ToolContext` 类型还在 `tools.ts`；工具在列表里的先后顺序变了（搬出去的排到最前，跑过的测试没有依赖顺序的）。拆法见 `restructure/modules.md` 第四部分。
+- **还没做的**：清单里的权限项、接口、空间设置、迁移、拉取和启动宿主还没读；没有设置界面；`ToolContext` 类型还在 `tools.ts`；工具在列表里的先后顺序变了（搬出去的排到最前，跑过的测试没有依赖顺序的）。拆法见 `restructure/modules.md` 第四部分。
