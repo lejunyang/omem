@@ -36,7 +36,6 @@ import { retireRecordedSession } from "./session-cleanup.ts";
 import { linkRunToItem, materialSpaces, materialsBrief, workItem } from "../items/materials.ts";
 import { getItem } from "../items/store.ts";
 import { extensions } from "../kernel/modules/host.ts";
-import "../loops/coding/extension-points.ts";
 
 export function shell(command: string, cwd: string, signal: AbortSignal, timeoutMs = 20 * 60_000, env: Record<string, string> = {}): Promise<{ code: number; output: string; ms: number }> {
   const started = Date.now();
@@ -494,11 +493,8 @@ ${input.task}
       [conflictTask(wt, stopped.conflicts, stopped.label, input.task, true), ...conflictContext()].filter(Boolean).join("\n\n"),
   };
   const taskWork = !!getRun(app, rootRunId).input.taskMode && !input.branches && !input.peerCoder;
-  // A module's kind of delegation, marked in the root run's input (the design module's style-only one:
-  // each coding turn is held to the repository's fixPaths).
-  const rootInput = getRun(app, rootRunId).input;
-  const guards = extensions("codeTurnGuards").filter((g) => rootInput[g.inputKey]);
-  const reviewOnce = guards.flatMap((g) => (g.reviewOnce ? [g.reviewOnce] : []));
+  // A module's kind of delegation, marked in the root run's input (a style-only one holds each turn to fixPaths).
+  const rootInput = getRun(app, rootRunId).input, guards = extensions("codeTurnGuards").filter((g) => rootInput[g.inputKey]);
   const hasWork = taskWork && (await import("./code-tasks.ts")).listTasks(app, rootRunId).some(task => task.state === "todo" || task.state === "coding");
   const skipCoder = !!(input.moveToTarget || (input.syncOnly && !hasWork));
   const inlineSync = taskWork && !skipCoder && !input.syncResume ? input.sync : undefined;
@@ -943,8 +939,7 @@ ${input.task}
         moved = now !== mark;
         mark = now;
       }
-      // A guarded turn that went past the module's limits (files outside a style-only delegation's paths)
-      // has been undone: done again in the same session, or the round stops.
+      // A guarded turn that went past the module's limits (files outside fixPaths) was undone: done again, or the round stops.
       for (const { g, start } of marks) {
         while (!ctx.signal.aborted) {
           const verdict = await g.after(app, rootRunId, start);
@@ -1087,7 +1082,7 @@ ${input.task}
   } else if (input.peerReviewer) {
     // The outside Agent reviews and nobody here rules: no triage, no lead, no plan to confirm.
     plan = { ...plan, lead: false, confirmPlan: false, rotateModels: false, reasons: [...plan.reasons, `由设备 ${input.peerReviewer.caller} 的外部 Agent 评审`] };
-  } else if (!previousPlan && !reviewOnce.length) {
+  } else if (!previousPlan && !guards.some((g) => g.reviewOnce)) {
     // Triage after coding: the owner's words on tiers and checks, review-lead's estimate, and with a
     // lead one step lighter when the change turned out small. Weighed once, on the first round.
     const estimate = getRun(app, run.id).output.reviewEstimate as ReviewEstimate | undefined;
@@ -1098,7 +1093,7 @@ ${input.task}
     if (only.length) plan = { ...plan, checks: only, reasons: [...plan.reasons, `这一轮只复审要改的问题所在的评审项：${only.join("、")}（每 ${app.config.review.rereviewAllEvery} 轮全部重审）`] };
   }
   // A module's delegation reviewed once (a style-only one): the tier it was given, gone through once for the whole batch (no automatic second round).
-  if (reviewOnce.length) plan = { ...plan, maxRounds: 1, confirmPlan: false, reasons: [...plan.reasons, ...reviewOnce] };
+  if (guards.some((g) => g.reviewOnce)) plan = { ...plan, maxRounds: 1, confirmPlan: false, reasons: [...plan.reasons, ...guards.flatMap((g) => g.reviewOnce ?? [])] };
   ctx.output({ reviewPlan: plan });
   const { askPlan, reviewRound } = await import("./review-chain.ts");
   if (input.peerReviewer) {
@@ -1209,7 +1204,6 @@ export function reviewMetrics(worktrees: WorktreeRef[], results: RepoResult[], t
       paths.push(results.length > 1 ? `${r.space}/${file}` : file);
     }
   }
-  const changed = results.flatMap((r, i) => (r.diffBytes && worktrees[i] ? [worktrees[i].space] : []));
   return {
     "change.lines": lines,
     "change.codeLines": codeLines,
@@ -1218,7 +1212,7 @@ export function reviewMetrics(worktrees: WorktreeRef[], results: RepoResult[], t
     "change.paths": paths,
     "change.checksPassed": results.every((r) => !r.check || r.check.code === 0),
     // The modules' facts over the spaces of the repositories changed here (the design module's: one names a design spec, so the interface check may join).
-    ...(app ? Object.fromEntries(extensions("reviewFacts").map((f) => [f.key, f.compute(app, changed)])) : {}),
+    ...(app ? Object.fromEntries(extensions("reviewFacts").map((f) => [f.key, f.compute(app, results.flatMap((r, i) => (r.diffBytes && worktrees[i] ? [worktrees[i].space] : [])))])) : {}),
     "task.text": task,
   };
 }

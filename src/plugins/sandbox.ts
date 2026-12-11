@@ -7,7 +7,6 @@ import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { pluginConnectionFor } from "../auth/connection-sharing.ts";
 import { extensions } from "../kernel/modules/host.ts";
-import "../kernel/modules/plugin-probe.ts";
 import { registerTool, saveSourceFor, watchesFor, type ToolContext } from "../agents/tools.ts";
 import { OWNER } from "../core/users.ts";
 import { asActing } from "../rules/acting.ts";

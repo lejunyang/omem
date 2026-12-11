@@ -36,7 +36,7 @@
     "src/agents/code-branch.ts": 863,
     "src/agents/code-loop.ts": 1091,
     "src/agents/code-tasks.ts": 1221,
-    "src/agents/code.ts": 1767,
+    "src/agents/code.ts": 1764,
     "src/agents/command-gate.ts": 1723,
     "src/agents/commands.ts": 983,
     "src/agents/credential-execution.ts": 884,
