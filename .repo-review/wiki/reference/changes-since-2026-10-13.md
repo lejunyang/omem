@@ -2,8 +2,24 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-11
+updated: 2026-12-12
 ---
+
+## 2026-12-12：重构方案和结构守卫
+
+方案在 `docs/v2/restructure.md`：代码分成内核、context 种类、环节、适配四层，“本人”改成按人和空间的主体，提议与晋升并成一条通路，分七期做。第 0 期先加守卫，不改任何运行行为。
+
+- **依赖方向**（`scripts/structure-layers.ts`、`test/structure-layers.test.ts`）：`RULES` 给 `src` 下每个文件定层和模块；下层引入上层、环节之间或适配之间直接引入，按模块对计数，只减不增。新文件直接放进 `src/<kernel|context|loops|adapters>/<模块>/`，没有归属的文件报错。
+- **体量和写死的东西**（`scripts/structure-inventory.ts`、`test/structure-inventory.test.ts`）：目录直接文件数上限 25、源文件上限 800 行、`OWNER` 标识符总数、渠道之外引入渠道实现的文件清单，都带基线。
+- **要涨时**：两个脚本各有 `--update-baseline`，提交说明里写原因；`--report` 打印现状。基线数字记在方案第 14 节。
+- 从哪读起：方案第 3、9 节，再看两个脚本开头的注释。
+
+## 2026-12-11：PostgreSQL 能从已有的 SQLite 库搬入；JSON 列改用 jsonb
+
+- **搬家**：`omem setup database --import-sqlite` 把已有的 SQLite 库按批搬进刚 `--init` 的 PostgreSQL 库：派生触发器不重复写，中断后再运行接着搬，搬完推序列、比行数、抽查逐列核对，通过才写回版本，`--switch` 才改配置。说明在 `docs/v2/postgres-import.md`。常驻服务器那份 18 GB 的备份在本机搬到核对通过约 11 分钟。
+- **jsonb**：PostgreSQL 上 173 个 JSON 列改成原生 jsonb（`runs.output`、`run_events.data` 留 text）：翻译层按位置保持 jsonb 或转成紧凑文本，写入去掉 jsonb 不收的 `\u0000` 和落单代理项，兼容函数直接读 jsonb 并可内联；已有库由升级脚本 0279 转换。检索漏斗 5.2 → 1.5 秒，按种类展开的统计 8.7 → 0.8 秒。
+- **键顺序**：jsonb 会重排对象键，代码里比较、哈希读回的 JSON 改用 `sameJson` / `stableJson`（检查点、事项、规则和持续跟进的版本、接手批准的原操作、材料格式判断等十几处），旧的版本哈希照认。
+- **bm25 长词**：PostgreSQL 的 bm25 全文索引里词最长 200 个字符；真实数据里几千字符连在一起的字母数字串曾让建索引卡在同一个片段上反复失败（SQLSTATE 54000）。
 
 ## 2026-12-11：预览命令能写明主端口
 
