@@ -41,6 +41,8 @@ export const state = reactive({
     telemetry?: { name: string; level: "metrics" | "meta" | "content"; content: ("session" | "tool-io" | "messages")[] }[];
     /** Capabilities (src/auth/capabilities.ts, lib/caps.ts): the global ones, then where each space-scoped one holds ("*" = every space). Absent from an older server. */
     caps?: string[]; spaceCaps?: Record<string, string[] | "*">; ownSpaceCaps?: Record<string, string[] | "*">;
+    /** Built-in modules turned off on this server (src/kernel/modules). Absent from an older server. */
+    modulesOff?: string[];
   },
 });
 followMe(() => state.me);

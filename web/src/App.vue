@@ -12,7 +12,7 @@ import Icon from "./components/Icon.vue";
 import { get, setLiveEvents } from "./api";
 import { loadSpaces, refreshUnread, state } from "./store";
 import { spaceOptions } from "./lib/spaces";
-import { capAnywhere, hasCap, hasPerm, settingsAnywhere, settingsArea } from "./lib/caps";
+import { capAnywhere, hasCap, hasPerm, moduleOn, settingsAnywhere, settingsArea } from "./lib/caps";
 import { preloadRoute } from "./preload";
 import { setTimeZone } from "./lib/time";
 
@@ -39,7 +39,7 @@ const loadError = ref("");
 // Who gets an entry (lib/caps.ts): `cap` a global capability, `space` a space-scoped one held in any
 // space (`own`: the person's own items and runs count), `spaces` any of several such, `perm` an old
 // global permission, `member` anyone. An entry with none of these is the owner's.
-type NavEntry = { to: string; label: string; icon: string; exact?: boolean; member?: boolean; cap?: string; caps?: string[]; space?: string; spaces?: string[]; own?: boolean; perm?: string };
+type NavEntry = { to: string; label: string; icon: string; exact?: boolean; member?: boolean; cap?: string; caps?: string[]; space?: string; spaces?: string[]; own?: boolean; perm?: string; /** A built-in module's page: gone while the module is off (lib/caps.ts moduleOn). */ module?: string };
 const reviewEntry: NavEntry = { to: "/agents?tab=review", label: "评审设置", icon: "layers", cap: "settings.assistant.view" };
 const reviewTab = computed(() => route.path === "/agents" && route.query.tab === "review");
 /** The skill page for whoever reads the team's skills or has skills of their own (技能 → 我的), without managing agents. */
@@ -59,7 +59,7 @@ const nav = ref<NavEntry[]>([
   // 交办, 方案 and 需求 (components/CodeTabs.vue): for whoever may read any of them.
   { to: "/code", label: "编码", icon: "code", spaces: ["code.work.view", "designs.view", "requirements.view"], own: true },
   // 设计 (views/UiDesign*.vue): specs, briefs, prototypes and checks in the spaces the person may read; the server filters.
-  { to: "/uidesign", label: "设计", icon: "compass", member: true },
+  { to: "/uidesign", label: "设计", icon: "compass", member: true, module: "uidesign" },
   { to: "/memory", label: "记忆", icon: "brain", space: "memories.view" },
   { to: "/sources", label: "材料", icon: "file", space: "sources.view" },
   { to: "/learn", label: "学习", icon: "cap" },
@@ -122,7 +122,12 @@ const allowed = (n: NavEntry) =>
 // The owner finds the flow board on the work page (按阶段); everyone else in the nav.
 const shownNav = computed(() => nav.value
   .flatMap(n => n.to === "/agents" && !hasPerm("agents.manage") ? [skillsEntry, reviewEntry] : [n])
-  .filter(allowed).filter(n => !((n.to === "/board" || n.to === "/listen") && owner.value)));
+  .filter(allowed).filter(n => !n.module || moduleOn(n.module)).filter(n => !((n.to === "/board" || n.to === "/listen") && owner.value)));
+// A page of a module that is off (an old link, a bookmark) goes to the start page, for the owner too.
+const modulePage = computed(() => nav.value.find((n) => n.module && (route.path === n.to || route.path.startsWith(n.to + "/")))?.module);
+watch(() => !!modulePage.value && !!state.me && !moduleOn(modulePage.value), (off) => {
+  if (off) void router.replace("/");
+}, { immediate: true });
 // Pages someone other than the owner may open: the nav they see, a line's page under 工作, the graph (Wiki), their account.
 const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.value.some((n) => n.to === "/") ? ["/work"] : []), "/graph", "/account", ...(settingsEntry.value ? ["/settings"] : []),
   // 远程 joins the nav only after asking whether this machine has it: a link opened straight at it is judged before that.
