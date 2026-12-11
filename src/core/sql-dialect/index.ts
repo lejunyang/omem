@@ -9,11 +9,15 @@ export interface TableShape { name: string; columns: string[]; primaryKey: strin
   /** Events of the SQLite triggers on this table ("insert" / "update" / "delete"); REPLACE picks its translation from them. */
   triggers?: string[];
   /** Foreign keys pointing at this table; REPLACE deletes conflicting rows, so their ON DELETE actions apply. */
-  referencedBy?: Array<{ table: string; onDelete: string }> }
+  referencedBy?: Array<{ table: string; onDelete: string }>;
+  /** JSON columns kept as text (JSON expression indexes still read them as jsonb). */
+  jsonText?: string[] }
 /** Marks a translated REPLACE: both of its branches count as an insert in the connection's insert history. */
 export const REPLACE_MARKER = "/* omem:replace */";
 export interface TranslationContext { tables?: TableShape[] }
-export interface Parameter { postgres: number; sqlite: number; name?: string; encoding?: "json" }
+export interface Parameter { postgres: number; sqlite: number; name?: string; encoding?: "json";
+  /** Bound into a value written to a JSON column: the driver takes out the escapes jsonb refuses (`jsonbSafe`). */
+  jsonText?: true }
 export interface Rule { name: string; match: string; rewrite: string; semantic?: string }
 export interface Translation { sql: string; parameters: Parameter[]; rules: string[]; warnings: Array<{ rule: string; message: string }>; unsupported: Array<{ code: string; message: string; offset?: number }> }
 export const RULES: readonly Rule[] = [
@@ -698,7 +702,10 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
    * jsonb it already is (without the minified text); any other expression is converted with ::jsonb.
    */
   function jsonbWrites(p: Part[]) {
-    const edits: Array<[number, number]> = [];
+    const edits: Array<[number, number, "jsonb" | "text"]> = [];
+    const jsonTarget = (t: TableShape | undefined, name: string): "jsonb" | "text" | undefined => {
+      const c = columnOf(t, name); return !c ? undefined : t!.columnTypes?.[c] === "jsonb" ? "jsonb" : t!.jsonText?.includes(c) ? "text" : undefined;
+    };
     const tableAt = (n: number) => context.tables?.find(t => t.name.toLowerCase() === identifier(p[n]).toLowerCase());
     /** Depth-0 comma-separated ranges of p[from..to], inclusive. */
     const ranges = (from: number, to: number) => {
@@ -724,7 +731,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
       for (let n = at; n < p.length;) {
         if (!nameLike(p[n]) || p[n + 1]?.text !== "=") return;
         const end = expressionEnd(n + 2, ["where", "from", "returning"]);
-        if (jsonbIn(table, identifier(p[n]))) edits.push([n + 2, end]);
+        const kind = jsonTarget(table, identifier(p[n])); if (kind) edits.push([n + 2, end, kind]);
         if (p[end + 1]?.text !== ",") return;
         n = end + 2;
       }
@@ -743,7 +750,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
         ranges(from, stop - 1).forEach(([s, e], k) => {
           if (e - 1 > s && word(p[e - 1]) === "as") e -= 2;
           else if (e > s && ["identifier", "quoted"].includes(p[e].kind) && p[e - 1].text !== "." && (["identifier", "quoted", "string", "number", "parameter"].includes(p[e - 1].kind) || p[e - 1].text.endsWith(")"))) e -= 1;
-          if (columns[k] && jsonbIn(table, columns[k])) edits.push([s, e]);
+          const kind = columns[k] ? jsonTarget(table, columns[k]) : undefined; if (kind) edits.push([s, e, kind]);
         });
         // Further branches of a compound SELECT.
         depth = 0; n = stop;
@@ -778,16 +785,21 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
         if (word(p[n]) === "values") {
           for (let k = n + 1; p[k]?.text === "(";) {
             const close = closing(p, k); if (close < 0) break;
-            ranges(k + 1, close - 1).forEach(([s, e], c) => { if (columns[c] && jsonbIn(table, columns[c])) edits.push([s, e]); });
+            ranges(k + 1, close - 1).forEach(([s, e], c) => { const kind = columns[c] ? jsonTarget(table, columns[c]) : undefined; if (kind) edits.push([s, e, kind]); });
             if (p[close + 1]?.text !== ",") break;
             k = close + 2;
           }
         } else if (word(p[n]) === "select") selected(n, columns, table);
       }
     }
-    for (const [s, e] of edits.sort((a, b) => b[0] - a[0])) {
+    for (const [s, e, kind] of edits.sort((a, b) => b[0] - a[0])) {
       if (e < s) continue;
       const slice = p.slice(s, e + 1), text = render(slice).slice(slice[0].before.length).trim();
+      // Every parameter in a value written to a JSON column: jsonb refuses some escapes JSON allows (`jsonbSafe`).
+      for (const t of tokenize(text, "postgres").tokens) if (t.kind === "parameter" && /^\$\d+$/.test(t.text)) {
+        const parameter = result.parameters.find(x => x.postgres === Number(t.text.slice(1))); if (parameter) parameter.jsonText = true;
+      }
+      if (kind === "text") continue;
       if (slice.length === 1 && (["parameter", "string"].includes(slice[0].kind) || ["null", "default"].includes(word(slice[0])))) continue;
       if (slice.length === 3 && slice[1].text === "." && word(slice[0]) === "excluded") continue;
       const ref = jsonbRef(p, e); if (ref && ref[0] === s) continue;

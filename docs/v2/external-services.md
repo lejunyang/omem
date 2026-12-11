@@ -140,7 +140,7 @@ PostgreSQL 上 JSON 列用原生 jsonb，读 JSON 不用再把文本解析一遍
 | --- | ---: | --- |
 | 有 `'{}'` / `'[]'` 默认值的 TEXT 列 | 134 | 默认值说明它存 JSON；常驻服务器备份库里逐列查过，没有不是 JSON 的值 |
 | 没有默认值、只存 JSON 的列（`JSON_COLUMNS_WITHOUT_DEFAULT`） | 39 | 备份库前 300 行全是对象或数组，再全表查没有不是 JSON 的值，写入处都是 `JSON.stringify` |
-| 留 text（`JSON_TEXT_COLUMNS`） | 2 | `runs.output`、`run_events.data`：回答和工具输出原样写进来，备份库里有 `\u0000`（各 1 行和 103 行）和落单的代理项（`run_events.data` 30 行），jsonb 拒收 |
+| 留 text（`JSON_TEXT_COLUMNS`） | 2 | `runs.output`、`run_events.data`：回答和工具输出原样写进来，备份库里有 jsonb 拒收的 `\u0000`（各 1 行和 103 行）和落单的代理项（`run_events.data` 30 行）。写入已经按下面的“写入时去掉 jsonb 不收的转义”处理，留 text 是为了升级时不重写这两张大表（`run_events` 约七百万行） |
 
 `lark_messages.raw_content` 不算 JSON 列：备份库 24,212 个非空值里 9,210 个不是 JSON。
 
@@ -159,6 +159,8 @@ PostgreSQL 上 JSON 列用原生 jsonb，读 JSON 不用再把文本解析一遍
 
 **驱动**：jsonb 列读回的是紧凑的 JSON 文本（去掉 jsonb 文本形式在 `,` `:` 后加的空格），和 SQLite 一样是字符串。
 
+**写入时去掉 jsonb 不收的转义**：JSON 允许 `\u0000` 和落单的 UTF-16 代理项（`JSON.stringify` 遇到这种字符串就这样写），jsonb 不收，text 列上的 JSON 表达式索引也不收，整行写不进。翻译层把写进 JSON 列（jsonb 列和 `jsonText` 里留 text 的 JSON 列）的值里的参数标成 `jsonText`，驱动绑定前用 `jsonbSafe` 去掉 `\u0000`、把落单的代理项换成 `\ufffd`；`encoding: json` 的参数（`json_set` 等的值）编码后同样处理。和 SQLite 导入（`import-sqlite.ts`）的替换一致。只在 PostgreSQL 上改值，SQLite 照原样存。
+
 **键的顺序**：jsonb 按键长、再按字节排对象的键，去掉重复键（留最后一个），数字按 numeric 规范化。读回的对象和写进去的顺序可能不同，所以代码里拿读回的 JSON 和新构造的对象比时用 `sameJson`，要稳定文本（哈希、比对）时用 `stableJson`（键排好序）。
 
 **效果**：`test/search-log-insights.test.ts` 的夹具（六万条检索记录、每条 10 个结果），Windows 本机 PostgreSQL 16.16，三次取中位数；本机同时有别的测试在跑，数字偏大。
@@ -173,7 +175,7 @@ PostgreSQL 上 JSON 列用原生 jsonb，读 JSON 不用再把文本解析一遍
 
 检索漏斗仍过不了测试的 1 秒线：60 万个元素逐个展开，json_each 每行要走对象、数组、标量三个分支（还有一层 Memoize），`json_extract` 的取值和判类型比原生 `->>` 慢几倍；物化的 `logs` CTE 复制六万行 jsonb 约 160 ms。
 
-**已有的库**：升级脚本 `schema/postgres/migrations/0279.sql`（SQLite 第 279 版迁移只是占位）。先删依赖这些列的视图和这些表上的索引（索引条件是按 text 存的，换类型时 PostgreSQL 重新解析会遇到 `jsonb = text`），再 `alter column … type jsonb using …::jsonb`，最后按基线重建索引和视图，并更新检索记录的触发器。有一行不是 JSON（或含 `\u0000`、落单的代理项）时整个脚本失败、库不变。大库上要重写这些表，期间写入要等。
+**已有的库**：升级脚本 `schema/postgres/migrations/0279.sql`（SQLite 第 279 版迁移只是占位）。先删依赖这些列的视图和这些表上的索引（索引条件是按 text 存的，换类型时 PostgreSQL 重新解析会遇到 `jsonb = text`），再 `alter column … type jsonb using …::jsonb`，最后按基线重建索引和视图，并更新检索记录的触发器。有一行不是 JSON（或含 `\u0000`、落单的代理项；升级前写进 text 列的旧值可能有）时整个脚本失败、库不变。大库上要重写这些表，期间写入要等。
 
 ### 第 1 步的入口与保留项（2026-12-05）
 

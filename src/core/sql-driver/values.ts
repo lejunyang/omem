@@ -58,6 +58,21 @@ export function outputValue(value: WireValue, column: Column, contract: OutputCo
   if (column.oid === 1700 && contract !== "exact-numeric") return sqliteNumber(value as string);
   return value as null | string | number;
 }
+/**
+ * JSON text as jsonb takes it. JSON allows the escape \u0000 and lone UTF-16 surrogates (JSON.stringify writes
+ * both for such strings); jsonb refuses them, and so does every JSON expression index over a text column. The
+ * NUL escape is dropped and a lone surrogate becomes U+FFFD, the same as the SQLite import does; everything
+ * else, an escaped backslash before "u0000" and valid surrogate pairs included, stays as it is.
+ */
+export function jsonbSafe(text: string): string {
+  if (!text.includes("\\u")) return text;
+  return text.replace(/\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})|\\u([0-9a-fA-F]{4})|\\[\s\S]/g, (match, high: string | undefined, _low: string | undefined, single: string | undefined) => {
+    if (high || single === undefined) return match;
+    const code = parseInt(single, 16);
+    if (code === 0) return "";
+    return code >= 0xd800 && code <= 0xdfff ? "\\ufffd" : match;
+  });
+}
 export function reorderParameters(mapping: Parameter[], params: SqlParams): WireValue[] {
   const first = params[0], named = first !== null && typeof first === "object" && !ArrayBuffer.isView(first);
   const positional = named ? params.slice(1) as SQLInputValue[] : params as SQLInputValue[];
@@ -74,8 +89,9 @@ export function reorderParameters(mapping: Parameter[], params: SqlParams): Wire
     if (parameter.encoding === "json") {
       if (encoded instanceof Uint8Array) throw new SqlDriverError("type");
       if (typeof encoded === "number" && !Number.isFinite(encoded)) throw new SqlDriverError("range");
-      result[parameter.postgres - 1] = typeof encoded === "bigint" ? String(encoded) : JSON.stringify(encoded);
-    } else result[parameter.postgres - 1] = encoded as WireValue;
+      const text = typeof encoded === "bigint" ? String(encoded) : JSON.stringify(encoded);
+      result[parameter.postgres - 1] = typeof text === "string" ? jsonbSafe(text) : text;
+    } else result[parameter.postgres - 1] = parameter.jsonText && typeof encoded === "string" ? jsonbSafe(encoded) : encoded as WireValue;
   }
   return result;
 }

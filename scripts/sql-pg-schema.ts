@@ -42,6 +42,8 @@ export function inspectSchema(db: Db): CheckSchema {
     tables.push({ name: row.name, columns: columnInfo.map(c => c.name), columnTypes: Object.fromEntries(columnInfo.map(c => [c.name, pgType(c.type)])), primaryKey, uniqueKeys, rowid: noRowid ? undefined : alias,
       sqliteSql: row.sql ?? "", columnInfo, indexes, foreignKeys: sqliteAll<ForeignKey>(db, `pragma foreign_key_list(${quoteName(row.name)})`), checks: checks(row.sql ?? ""), virtual });
     for (const c of columnInfo) if (isJsonColumn(row.name, c)) { jsonColumns.push({ table: row.name, column: c.name }); tables.at(-1)!.columnTypes![c.name] = "jsonb"; }
+    const jsonText = columnInfo.filter(c => JSON_TEXT_COLUMNS[row.name]?.[c.name]).map(c => c.name);
+    if (jsonText.length) tables.at(-1)!.jsonText = jsonText;
   }
   // REPLACE's translation depends on the table's triggers and on foreign keys pointing at it.
   for (const row of catalogue.filter(r => r.type === "trigger")) {
@@ -73,8 +75,8 @@ export function inspectSchema(db: Db): CheckSchema {
 /**
  * JSON columns are jsonb on PostgreSQL. A TEXT column with a '{}' / '[]' default is one, as are the columns
  * below that have no such default but only ever hold JSON (checked against the writing code and a real
- * database: no value that is not JSON). Some JSON columns stay text because jsonb cannot hold what they
- * receive: it refuses the escape \u0000 and lone UTF-16 surrogates, which agent and tool output carries.
+ * database: no value that is not JSON). Two JSON columns stay text (JSON_TEXT_COLUMNS): agent and tool output,
+ * which had the escapes jsonb refuses; writes into any JSON column take those out (driver `jsonbSafe`).
  */
 export const JSON_COLUMNS_WITHOUT_DEFAULT: Readonly<Record<string, readonly string[]>> = {
   archive_rules: ["body"], asks: ["args", "context", "ui", "value"], attention_rules: ["body"], code_checkpoints: ["heads"],
@@ -87,8 +89,8 @@ export const JSON_COLUMNS_WITHOUT_DEFAULT: Readonly<Record<string, readonly stri
 };
 /** JSON in text on purpose, with the reason. */
 export const JSON_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  runs: { output: "回答和工具输出原样写进来，含 \\u0000（jsonb 拒收）" },
-  run_events: { data: "工具输出原样写进来，含 \\u0000 和落单的代理项（jsonb 拒收）" },
+  runs: { output: "回答和工具输出原样写进来，备份库里有 jsonb 拒收的 \\u0000；写入时已按 jsonbSafe 处理，列留 text，升级时不重写这张大表" },
+  run_events: { data: "工具输出原样写进来，备份库里有 jsonb 拒收的 \\u0000 和落单的代理项；写入时已按 jsonbSafe 处理，列留 text，升级时不重写这张最大的表" },
 };
 export function isJsonColumn(table: string, c: { name: string; type: string; dflt_value: string | null }): boolean {
   if (!c.type.toLowerCase().includes("text") || JSON_TEXT_COLUMNS[table]?.[c.name]) return false;
@@ -189,7 +191,7 @@ export function generateBaseline(root: string): Record<string, string> {
   const deferred = JSON.stringify({ sqliteVersion: schema.version, objects: schema.deferred.map(o => ({ ...o, ...deferredPurpose(o.name, o.table), status: schema.triggers.includes(o.name) ? 'implemented' : 'deferred', ...(schema.triggers.includes(o.name) ? { postgres: 'triggers.sql' } : {}) })), rowids,
     unresolvedRowidReferences: mapped.filter(e => e.unresolved).map(({ entry: e }) => ({ file: e.file, line: e.line, sql: e.sql })) }, null, 2) + "\n";
   // One relation per line: adding a column changes one line, and the file stays a third of the indented size.
-  const columns = "[\n" + [...schema.tables, ...(schema.views ?? [])].map(({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes, columnInfo, checks, indexes, triggers, referencedBy }) => JSON.stringify({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes,
+  const columns = "[\n" + [...schema.tables, ...(schema.views ?? [])].map(({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes, columnInfo, checks, indexes, triggers, referencedBy, jsonText }) => JSON.stringify({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes, ...(jsonText ? { jsonText } : {}),
     ...(columnInfo ? { columnInfo: columnInfo.map(({name,notnull}) => ({name,notnull})), checks } : {}),
     ...(indexes ? { indexes: indexes.map(({ unique, partial, columns, sql }) => ({ unique, partial, columns, ...(unique ? {sql} : {}) })) } : {}),
     ...(triggers?.length ? { triggers } : {}), ...(referencedBy?.length ? { referencedBy } : {}) })).join(",\n") + "\n]\n";
