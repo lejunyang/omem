@@ -139,7 +139,7 @@
 
 `src/uidesign` 有 12,338 行（含 `check/`、`probe/`、`figma-plugin/` 三个子目录）。它没有自己的内置角色、运行种类和定时任务：
 
-- **“角色”是插件档案**：设计助理、界面规范检查、原型处理者是内置插件 `plugins/uidesign` 的三个档案（`agents/assistant.md`、`checker.md`、`prototyper.md`），另带 5 个技能。这个插件没有服务端代码，清单 `tools:` 列了 20 个宿主工具名。
+- **“角色”是插件档案**：设计助理、界面规范检查、原型处理者是内置插件 `plugins/uidesign` 的三个档案（`agents/assistant.md`、`checker.md`、`prototyper.md`），另带 5 个技能。这个插件没有服务端代码，清单 `tools:` 列了 29 个宿主工具名，其中 10 个是 `uidesign_*`。
 - **运行**：原型处理者跑 `kind: "agent"`、`input.uidesignProto`（`uidesign/protos.ts` 约 412 行）；只改样式的交办跑 `kind: "code"`、`input.uidesignFix`；界面规范检查是评审项（档案 frontmatter 里条件 `change.uiSpec`）。
 
 ### 2.1 认识它的地方（`src/uidesign` 之外）
