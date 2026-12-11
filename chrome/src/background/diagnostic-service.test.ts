@@ -52,3 +52,27 @@ it("侧边栏列条目时取快照不截图，发送时才截；摘要报站点�
   const sent = await service.handleMessage({ type: "omem-diag:snapshot", tabId: 1 }, sender);
   expect(sent && "snapshot" in sent && sent.snapshot?.screenshot).toBe("data:image/png;base64,eA==");
 });
+
+it("页面里的诊断桥经后台读 console 开关，管理页改了推给各标签页的主文档", async () => {
+  let changed!: (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
+  const send = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("chrome", {
+    runtime: { getURL: () => "chrome-extension://sample/", lastError: undefined },
+    storage: {
+      local: { get: async () => ({ "omem.diagnostic.console": true }) },
+      onChanged: { addListener: (fn: typeof changed) => { changed = fn; } }
+    },
+    tabs: { query: async () => [{ id: 1 }, { id: 2 }, {}], sendMessage: send, onUpdated: { addListener: () => undefined }, onRemoved: { addListener: () => undefined } },
+    webRequest: Object.fromEntries(["onBeforeRequest", "onCompleted", "onErrorOccurred"].map(name => [name, { addListener: () => undefined }]))
+  });
+  const service = createDiagnosticService();
+  // 网页里的内容脚本（sender.url 是网页地址）也能问：只是一个开关，不含令牌。
+  expect(await service.handleMessage({ type: "omem-diag:console" }, { url: "https://sample.test/", tab: { id: 1 } as chrome.tabs.Tab })).toEqual({ ok: true, enabled: true });
+  service.install();
+  changed({ "omem.other": { newValue: 1 } }, "local");
+  changed({ "omem.diagnostic.console": { newValue: false } }, "session");
+  changed({ "omem.diagnostic.console": { newValue: false } }, "local");
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(send).toHaveBeenCalledWith(1, { type: "omem-diag:console-changed", enabled: false }, { frameId: 0 });
+  expect(send).toHaveBeenCalledWith(2, { type: "omem-diag:console-changed", enabled: false }, { frameId: 0 });
+});

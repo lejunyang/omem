@@ -2,7 +2,8 @@ import { captureVisible } from "./capture-visible.ts";
 import { createRecordingNetwork } from "./recording-network.ts";
 import { injectPageBridge } from "./page-hook-registration.ts";
 import { HOOK_RECORDING_SYNC } from "../shared/page-hook-protocol.ts";
-import { loadCdpMode } from "../shared/cdp-mode.ts";
+import { CDP_MODE_STORAGE_KEY, loadCdpMode } from "../shared/cdp-mode.ts";
+import { DEFAULT_RECORD_OVERLAY, loadRecordOverlay, RECORD_OVERLAY_STORAGE_KEY } from "../shared/record-overlay.ts";
 import {
   mergesWith, wantsBody, BODY_LIMIT,
   redactUrl,
@@ -79,11 +80,14 @@ export function createRecordingService() {
 
   // ---------- 页面上的控制条（inject/recorder.ts 画，设置在 shared/record-overlay.ts） ----------
 
-  /** 控制条要的状态：在不在录、开始时间、记了几步（步数读库，和侧边栏数的是同一份）。 */
+  /** 控制条要的状态：在不在录、开始时间、记了几步（步数读库，和侧边栏数的是同一份），连同管理页的控制条、红框开关。 */
   async function pageState(tabId?: number): Promise<RecordPageState> {
     const live = !!recording(tabId);
-    const steps = live ? (await store.listSteps().catch(() => [])).length : 0;
-    return { recording: live, startedAt: live ? session!.startedAt : null, steps };
+    const [steps, overlay] = await Promise.all([
+      live ? store.listSteps().then(list => list.length).catch(() => 0) : 0,
+      loadRecordOverlay(chrome.storage.local).catch(() => ({ ...DEFAULT_RECORD_OVERLAY }))
+    ]);
+    return { recording: live, startedAt: live ? session!.startedAt : null, steps, overlay };
   }
 
   /** 录制状态变了：推给每个被录的标签页（录制脚本没注入的页面收不到，忽略）。和侧边栏的通知一样 300 毫秒合一次。 */
@@ -385,6 +389,20 @@ export function createRecordingService() {
   /** 监听必须在 service worker 启动时同步注册，醒来时第一个事件才不会丢。 */
   function install(): void {
     network.install();
+    // storage.local 只对扩展自己的页面开放（storage-access.ts），页面里的脚本收不到它的 onChanged，由这里代听：
+    // CDP 开关决定页面钩子要不要交正文，变了让被录页面的桥重新问；控制条、红框的开关变了把整份状态重推给录制脚本。
+    // 只有被录的标签页会拿到 tapBodies 为真、只有它们注入了录制脚本，所以只发给 session.tabIds。
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local") return;
+      const cdp = CDP_MODE_STORAGE_KEY in changes;
+      const overlay = RECORD_OVERLAY_STORAGE_KEY in changes;
+      if (!cdp && !overlay) return;
+      whenReady(() => {
+        if (!session) return;
+        if (cdp) void Promise.all(session.tabIds.map(syncBodies));
+        if (overlay) void pushPageState();
+      });
+    });
     chrome.tabs.onUpdated.addListener((tabId, info) =>
       whenReady(() => {
         if (!recording(tabId)) return;

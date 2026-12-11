@@ -1,5 +1,8 @@
 import { injectDiagnosticBuffer } from "./page-hook-registration.ts";
-import { DIAGNOSTIC_CHANGED, type ClipDiagnostic, type DiagnosticMessage, type DiagnosticResponse } from "../shared/diagnostic-messages.ts";
+import {
+  DIAGNOSTIC_CHANGED, DIAGNOSTIC_CONSOLE_CHANGED, type ClipDiagnostic, type DiagnosticConsoleChanged, type DiagnosticConsoleResponse, type DiagnosticMessage, type DiagnosticResponse
+} from "../shared/diagnostic-messages.ts";
+import { DIAGNOSTIC_CONSOLE_STORAGE_KEY, loadDiagnosticConsole } from "../shared/diagnostic-console.ts";
 import { fitDiagnostic, parseBuffer, redactDiagnosticText } from "../shared/diagnostic-data.ts";
 import { redactUrl } from "../shared/recording.ts";
 import { captureVisible } from "./capture-visible.ts";
@@ -46,11 +49,13 @@ export function createDiagnosticService() {
   }
   const requests = createDiagnosticRequests(changed);
 
-  async function handleMessage(message: DiagnosticMessage, sender: chrome.runtime.MessageSender): Promise<DiagnosticResponse | void> {
+  async function handleMessage(message: DiagnosticMessage, sender: chrome.runtime.MessageSender): Promise<DiagnosticResponse | DiagnosticConsoleResponse | void> {
     if (message.type === "omem-diag:page-changed") {
       if (sender.tab?.id !== undefined && sender.frameId === 0) changed(sender.tab.id);
       return;
     }
+    // 诊断桥自己读不了 storage.local（只对扩展页面开放，见 storage-access.ts），由后台代读。只是一个开关，谁问都可以答。
+    if (message.type === "omem-diag:console") return { ok: true, enabled: await loadDiagnosticConsole() };
     // 只有扩展自己的页面能发起诊断，网页桥只能通知数字变了。
     if (!sender.url?.startsWith(chrome.runtime.getURL(""))) return { ok: false, error: "请从扩展里打开诊断。" };
     const tab = message.tabId === undefined ? (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0] : await chrome.tabs.get(message.tabId);
@@ -100,8 +105,20 @@ export function createDiagnosticService() {
     if (!screenshot && wantShot) missingPermissions.push("截图需要点击扩展图标或授权所有网站");
     return { ok: true, summary, snapshot: { diagnostic, ...(screenshot ? { screenshot } : {}) } };
   }
+  /** 开关改了推给已打开页面的诊断桥（桥只在主文档）；没有桥的标签页发不到，忽略。 */
+  async function pushConsoleSetting(enabled: boolean) {
+    const message: DiagnosticConsoleChanged = { type: DIAGNOSTIC_CONSOLE_CHANGED, enabled };
+    const tabs = await chrome.tabs.query({}).catch(() => [] as chrome.tabs.Tab[]);
+    for (const tab of tabs) {
+      if (tab.id !== undefined) void chrome.tabs.sendMessage(tab.id, message, { frameId: 0 }).catch(() => undefined);
+    }
+  }
   function install() {
     requests.install();
+    // 以前诊断桥自己听 storage.onChanged；local 关给内容脚本以后收不到了，改由后台听了再推。
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && DIAGNOSTIC_CONSOLE_STORAGE_KEY in changes) void pushConsoleSetting(changes[DIAGNOSTIC_CONSOLE_STORAGE_KEY].newValue === true);
+    });
     // 刷新或同站导航也会换掉页面缓冲，即使新文档一直没有报错，标签数字也要归零。
     chrome.tabs.onUpdated.addListener((tabId, change) => {
       if (change.status === "complete") changed(tabId);
