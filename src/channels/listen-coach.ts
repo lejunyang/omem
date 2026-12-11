@@ -2,7 +2,7 @@ import { beforeBehavior, noteBehavior } from "../agents/behavior-changes.ts";
 import { situationCases } from "../situations/instances.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { HttpError, now, truncate } from "../core/util.ts";
+import { HttpError, now, truncate, sameJson } from "../core/util.ts";
 import { createRun, registerHandler, runsInLane } from "../agents/runs.ts";
 import { writeWorkFile } from "../sources/work.ts";
 import { casesText, demoLessonsDir, demoLessonsOf, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
@@ -155,7 +155,7 @@ export async function submitPlaybook(app: App, runId: string | null, input: { sc
   noteBehavior(tracking, lessons, c.name, beforeLessons, { change_effect: input.change_effect, change_reason: input.change_reason ?? "整理了近期的案例" });
   let briefNote = "";
   if (input.brief && c.kind !== "default" && c.kind !== "situation") {
-    const same = c.brief && JSON.stringify([c.brief.handle, c.brief.skip, c.brief.valid]) === JSON.stringify([input.brief.handle, input.brief.skip, input.brief.valid]);
+    const same = c.brief && sameJson([c.brief.handle, c.brief.skip, c.brief.valid], [input.brief.handle, input.brief.skip, input.brief.valid]);
     if (!same) {
       const beforeWatch = beforeBehavior(tracking, watch);
       saveContext(app, { id: c.id, kind: c.kind, brief: { ...input.brief, at: now() } });
