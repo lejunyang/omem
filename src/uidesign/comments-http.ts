@@ -3,18 +3,15 @@ import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { HttpError } from "../core/util.ts";
 import { addComment, commentView, getComment, handOffComments, listComments, previewOfUrl, protoByPreview, protoSceneOf, storeCommentImage, updateComment, type Commenter } from "./comments.ts";
-import { registerPreviewCommentHooks } from "./comments-preview.ts";
 import { readProto } from "./protos.ts";
 
 /**
  * Comments on a prototype over omem's own API (docs/v2/ui-design.md §7): the list, adding one (from the
  * web without a place on the page, or from the browser extension with the element and its styles),
  * changing one, handing the open ones to the prototyper (“按批注改”), and finding the prototype a page
- * of the extension's tab belongs to. All keep to the spaces the person may read (comments.ts). Also
- * registers the preview page's overlay (comments-preview.ts).
+ * of the extension's tab belongs to. All keep to the spaces the person may read (comments.ts).
  */
 export function registerUiDesignCommentRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
-  registerPreviewCommentHooks(app);
   const parse = <T>(schema: z.ZodType<T>, v: unknown): T => {
     const r = schema.safeParse(v ?? {});
     if (!r.success) throw new HttpError(400, r.error.issues.map((i) => `${i.path.join(".")}：${i.message}`).join("；"));

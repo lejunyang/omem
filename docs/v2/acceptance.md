@@ -5956,4 +5956,6 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 模块权限和接口 | 假模块默认启用，权限目录列出它，成员授权生效，公开接口跳过登录；`GET /api/modules` 需登录且成员可读。关闭后权限目录和规则都撤掉，对成员和主人均返回 false，授权行保留，重新启动接口返回 404；再打开全部恢复 | `test/kernel/module-routes.test.ts` |
 | 交付检查 | 假模块的 `finishChecks` 可拦住交付，放行时说明进入任务时间线、回复进入工具结果；关闭后不再调用，重新打开恢复 | 同上，走真实 `callTool` 的 `finish_task` 入口 |
 | 命名空间 | 权限项必须以模块 id 加点开头，接口规则必须在 `/api/<模块id>/` 下，错误声明在启动同步时抛错 | 同上 |
-| 还没覆盖的 | 设计页、它的接口、设计助理档案和技能在模块关着时仍然在 | 手动，等这些搬进模块后再验 |
+| 设计模块迁移 | 默认启用时原接口、权限、Figma 插件通道、样式修复、走查、统计和预览 Mock 的行为保持；关闭时所有设计路由和权限撤掉，注册的路由与规则表相等，两项工具扩展为空 | `test/kernel/module-routes.test.ts`；`test/permissions.test.ts`、`test/uidesign-preview-mock.test.ts`、`test/figma-plugin-channel.test.ts`、`test/uidesign-walk.test.ts`、`test/uidesign-stats.test.ts`、`test/uidesign-fix.test.ts`、`test/uidesign-lint.test.ts` |
+| 启动和停止 | `boot` 在 worker 前等待启用模块的 `start`；独立 `startServer` 同样接起设计监听与预览钩子，两个入口只登记一次，关闭服务撤掉预览钩子 | `test/permissions.test.ts`（`boot`）；`test/uidesign-preview-mock.test.ts`、`test/uidesign-comments.test.ts`（独立服务器） |
+| 还没覆盖的 | 设计助理档案和技能的加载，以及其余运行扩展点仍待接入模块开关 | 等后续交办验收 |
