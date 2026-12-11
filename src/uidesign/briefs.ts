@@ -99,11 +99,12 @@ export const briefArgs = z.object({
     proto: link.optional().describe("原型或示意的链接"),
     image: link.optional().describe("示意图的地址"),
   })).max(4).optional().describe("covered=choice 时给两到四种做法，你推荐的放第一个"),
+  prototype_in: z.string().trim().min(1).max(100).optional().describe("covered=choice 时可填：业务仓库的空间 id。填了就在这个仓库里把几种做法并排做成一个原型，做好后设计同学的卡片换成带预览链接和截图的，他选定后原型收敛成那一种。几种做法要看了页面才好比较时填；只是文案怎么写、或规范里已有现成示意时不填"),
 });
 export type BriefArgs = z.infer<typeof briefArgs>;
 
 /** What the tool call knows of its run: whose run, whom it works for, where. */
-export type BriefCall = { app: App; runId: string; requester: string; designer: string; spaceId: string };
+export type BriefCall = { app: App; runId: string; requester: string; designer: string; spaceId: string; /** `prototype_in` as a space the run may work in (checked by the tool). */ protoRepo?: string };
 
 /** Keep one brief and put its card in front of the designer. */
 export async function submitBrief(call: BriefCall, a: BriefArgs) {
@@ -112,6 +113,8 @@ export async function submitBrief(call: BriefCall, a: BriefArgs) {
   if (a.covered !== "yes" && !a.decide) throw new HttpError(400, "covered=choice / no 时写 decide：要设计同学定的那一点");
   if (a.covered === "choice" && (a.options?.length ?? 0) < 2) throw new HttpError(400, "covered=choice 时给两到四种做法（options）");
   if (a.covered !== "choice" && a.options?.length) throw new HttpError(400, "只有 covered=choice 时给 options");
+  if (a.covered !== "choice" && a.prototype_in) throw new HttpError(400, "只有 covered=choice 时填 prototype_in：有几种做法才并排做原型");
+  if (a.options && new Set(a.options.map((o) => o.label)).size !== a.options.length) throw new HttpError(400, "options 里做法的名字不能重复");
   const { situationOfRun } = await import("../situations/chat.ts");
   const situation = situationOfRun(app, runId, requester);
   const conversationId = conversationOfRun(app, runId);
@@ -140,6 +143,18 @@ export async function submitBrief(call: BriefCall, a: BriefArgs) {
   });
   run(app.db, "update uidesign_briefs set ask_id = ? where id = ?", ask.id, id);
   const who = designer === OWNER ? "本人" : userName(app, designer);
+  // The ways made side by side in the repository (protos.ts): the card is replaced once they can be opened.
+  let proto = "";
+  if (call.protoRepo) {
+    try {
+      const { startProto } = await import("./protos.ts");
+      const started = await startProto(app, { userId: requester, repoSpace: call.protoRepo, title: a.title, brief: id, conversationId: null });
+      proto = `\n几种做法的原型已经发起（${started.proto.id}，运行 ${started.runId}）：做好后${who}的卡片会换成带预览链接和截图的，这个会话会收到一条 [原型] 开头的消息；${who}选定后原型自动收敛成那一种。`;
+    } catch (e) {
+      proto = `\n几种做法的原型没发起：${(e as Error).message}\n简报照常交了，${who}按文字选。`;
+    }
+  }
+  if (proto) return `简报 ${id} 已交给${who}（带选项的卡片）。先别替设计同学在群里答结论，可以告诉${a.askedBy}已经交给设计同学；${who}选了或回复后，结果会回到这个会话，你再到群里答复。${proto}`;
   return a.covered === "yes"
     ? `简报 ${id} 已记下，并知会了${who}（卡片上有“不对，我来看”）。规范已经覆盖：可以按 answer 在群里答复${a.askedBy}；${who}点了“不对，我来看”时会回到这个会话，那时先停下，在群里说设计同学会亲自看。`
     : `简报 ${id} 已交给${who}（${a.covered === "choice" ? "带选项的卡片" : "要他定的简报"}）。先别替设计同学在群里答结论，可以告诉${a.askedBy}已经交给设计同学；${who}选了或回复后，结果会回到这个会话，你再到群里答复。`;
@@ -161,7 +176,7 @@ function card(b: UiBrief): { question: string; options: AskOption[]; ui: { view:
     ui: { view: [{ type: "callout", tone: "info", title: "助手准备的答复", text: b.answer ?? "" }, ...context] },
   };
   if (b.covered === "choice") return {
-    question: `「${b.title}」有 ${b.options.length} 种合理做法，请选一种：${b.decide}`,
+    question: `「${b.title}」有 ${b.options.length} 种合理做法，请选一种：${b.decide}${b.options.some((o) => o.proto) ? "\n几种做法已经做成原型，点开每一项看实际页面。" : ""}`,
     options: b.options.map((o) => ({ label: o.label })),
     ui: { view: [
       { type: "list", title: "可选的做法", items: b.options.map((o) => ({ title: o.label, ...(o.note ? { text: o.note } : {}), ...(o.proto ? { url: o.proto } : {}) })) },
@@ -204,6 +219,87 @@ export function readBrief(app: App, userId: string, id: string): UiBrief {
   return b;
 }
 
+/** The ways a brief still waits on a choice between, by label (what a prototype's scenes name); null otherwise. */
+export function waitingOptions(app: App, id: string): string[] | null {
+  const r = one<Row>(app.db, "select * from uidesign_briefs where id = ?", id);
+  if (!r || r.covered !== "choice" || r.status !== "waiting") return null;
+  return toBrief(r).options.map((o) => o.label);
+}
+
+/** Into the conversation the brief came from: a 持续跟进's round (not screened out), else that conversation, else a notice. */
+async function tellRound(app: App, b: UiBrief, text: string, title: string) {
+  if (!b.conversationId) {
+    const { notify } = await import("../core/notify.ts");
+    notify(app, { userId: b.requester, title, body: text, link: b.runId ? `#/runs/${b.runId}` : null });
+    return;
+  }
+  const { instanceOfThread, deliverSituation } = await import("../situations/instances.ts");
+  const i = instanceOfThread(app, b.conversationId);
+  if (i && i.status === "active") {
+    const { getContext } = await import("../channels/listen.ts");
+    const c = getContext(app, i.contextId);
+    if (c && await deliverSituation(app, i, c, text, { attended: true, ...(i.chatId ? { chatId: i.chatId } : {}) })) return;
+  }
+  const { receive } = await import("../agents/inbox.ts");
+  await receive(app, { conversationId: b.conversationId, text, userId: b.requester, fromAsk: true });
+}
+
+/**
+ * A prototype made of a waiting brief handed in a version with its ways side by side (protos.ts): each
+ * option gets the link of its first scene that opens and a screenshot, the designer's card is replaced
+ * by one that carries them, and the round is told (the assistant may say so in the group; it does not pick).
+ */
+export async function protoOptionsReady(app: App, p: { id: string; title: string; briefId: string | null }, v: { seq: number; scenes: { option?: string; title?: string; name: string; url: string | null; opened: boolean | null; shot?: { url: string } | null }[] }) {
+  const r = p.briefId ? one<Row>(app.db, "select * from uidesign_briefs where id = ?", p.briefId) : null;
+  if (!r || r.covered !== "choice" || r.status !== "waiting") return;
+  const before = toBrief(r);
+  const options = before.options.map((o) => {
+    const mine = v.scenes.filter((s) => s.option === o.label);
+    const open = mine.find((s) => s.url && s.opened !== false);
+    const shot = mine.find((s) => s.shot)?.shot;
+    return { ...o, ...(open?.url ? { proto: open.url } : {}), ...(shot ? { image: shot.url } : {}) };
+  });
+  const made = options.filter((o, i) => o.proto !== before.options[i].proto || o.image !== before.options[i].image);
+  if (!made.length) return;
+  const at = now();
+  run(app.db, "update uidesign_briefs set body = ?, updated_at = ? where id = ?", JSON.stringify({ ...(JSON.parse(r.body) as Body), options }), at, r.id);
+  const b = getBrief(app, r.id);
+  if (r.ask_id) cancelAsk(app, r.ask_id, "几种做法的原型做好了，换成带预览的卡片");
+  const ask = createAsk(app, {
+    runId: b.runId, conversationId: b.conversationId, userId: b.designer, ...card(b), allowText: true,
+    context: { handler: HANDLER, briefId: b.id, ...(b.designer !== b.requester ? { askedBy: b.requester, toName: userName(app, b.designer) } : {}) },
+  });
+  run(app.db, "update uidesign_briefs set ask_id = ? where id = ?", ask.id, b.id);
+  const who = b.designer === OWNER ? "本人" : userName(app, b.designer);
+  const lines = options.map((o) => `- ${o.label}${o.proto ? `：${o.proto}` : "：这一种没做出能打开的场景"}`);
+  await tellRound(app, b, [
+    `[原型] 简报「${b.title}」的 ${options.length} 种做法已经并排做成原型（${p.id} 第 ${v.seq} 版）：`,
+    lines.join("\n"),
+    `${who}的卡片已经换成带预览链接和截图的，等他选。可以在群里告诉${b.askedBy}原型做好了、在等设计同学选（链接要登录 omem、能看这个仓库空间才打得开）；不要替设计同学选，也不要说哪一种更好。`,
+  ].join("\n"), `「${truncate(b.title, 40)}」的几种做法做成原型了`);
+}
+
+/**
+ * The designer picked: a prototype of this brief that still shows its ways side by side is narrowed to
+ * the one picked by its prototyper (a new version, which is then confirmed). A word on what happened.
+ */
+async function narrowProto(app: App, b: UiBrief, decision: string | null): Promise<string> {
+  if (b.covered !== "choice" || !decision) return "";
+  const { getProto, protoVersions, versionOptions, continueProto } = await import("./protos.ts");
+  const row = one<{ id: string }>(app.db, "select id from uidesign_protos where brief_id = ? and status in ('drafting','review') order by created_at desc limit 1", b.id);
+  if (!row) return "";
+  const p = getProto(app, row.id);
+  const latest = protoVersions(app, p.id).find((v) => v.seq === p.version);
+  if (latest && !versionOptions(latest).length) return "";
+  const who = b.designer === OWNER ? "本人" : userName(app, b.designer);
+  try {
+    continueProto(app, b.designer, p.id, `设计同学${who}定了：${decision}\n把原型收敛成这一种：去掉其余做法的代码和切做法的地址参数，场景只留这一种的（不用再写 option），把它该有的状态补全，再交一版给设计同学确认。`);
+    return `\n原型 ${p.id} 会按这个选择收敛成一种，做好后${who}会收到“确认这一版”的卡片。`;
+  } catch (e) {
+    return `\n原型 ${p.id} 还没能按这个选择收敛（${(e as Error).message}）：等处理者交了这一版，请本人或设计同学在原型页让它只留选定的那一种。`;
+  }
+}
+
 /** What the designer said, as the assistant reads it in its conversation. */
 function answerText(app: App, b: UiBrief, ask: Ask) {
   const who = b.designer === OWNER ? "本人" : userName(app, b.designer);
@@ -221,22 +317,9 @@ registerAskHandler(HANDLER, async (app, ask, context) => {
   const decision = ask.answer?.trim() || null;
   if (b.covered === "yes") run(app.db, "update uidesign_briefs set status = 'overturned', overturned = 1, decision = ?, decided_at = ?, updated_at = ? where id = ?", decision, at, at, b.id);
   else run(app.db, "update uidesign_briefs set status = 'decided', decision = ?, decided_at = ?, updated_at = ? where id = ?", decision, at, at, b.id);
-  const text = answerText(app, b, ask);
-  if (!b.conversationId) {
-    const { notify } = await import("../core/notify.ts");
-    notify(app, { userId: b.requester, title: `设计同学回复了「${truncate(b.title, 40)}」`, body: text, link: b.runId ? `#/runs/${b.runId}` : null });
-    return;
-  }
+  const text = answerText(app, b, ask) + await narrowProto(app, b, decision);
   // A 持续跟进's round: into that round, not screened out (situations/instances.ts deliverSituation).
-  const { instanceOfThread, deliverSituation } = await import("../situations/instances.ts");
-  const i = instanceOfThread(app, b.conversationId);
-  if (i && i.status === "active") {
-    const { getContext } = await import("../channels/listen.ts");
-    const c = getContext(app, i.contextId);
-    if (c && await deliverSituation(app, i, c, text, { attended: true, ...(i.chatId ? { chatId: i.chatId } : {}) })) return;
-  }
-  const { receive } = await import("../agents/inbox.ts");
-  await receive(app, { conversationId: b.conversationId, text, userId: b.requester, fromAsk: true });
+  await tellRound(app, b, text, `设计同学回复了「${truncate(b.title, 40)}」`);
 }, (_app, ask, _context, by) => {
   if (by !== ask.userId) throw new HttpError(403, "只有收到简报的设计同学能回答");
 });

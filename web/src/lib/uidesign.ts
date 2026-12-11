@@ -291,6 +291,8 @@ export type ProtoStatus = "drafting" | "review" | "confirmed" | "dropped";
 export type ProtoStage = "confirmed" | "migrated" | "integrated" | "gated";
 export type ProtoScene = {
   name: string; title?: string; path: string; url: string | null; opened: boolean | null; status?: number; note?: string;
+  /** Which of several ways made side by side this scene shows; `value`: what picks the scene in the address when it is not the name. */
+  option?: string; value?: string;
   shot?: { id: string; url: string } | null; page?: { errors: number; warns: number; nodes: number; top: string[]; check?: string } | null;
   /** The page probe kept of this scene: the baseline of a comparison once the version is confirmed. */
   probe?: string | null;
@@ -351,6 +353,15 @@ export function protoActions(p: Pick<UiProto, "status" | "version" | "confirmedV
     handOff: live && can.continue,
     handOffBusy: !!p.busy,
   };
+}
+
+/**
+ * The ways a version shows side by side (its scenes' `option`, in order); empty when it is one way. Such a
+ * version is picked from, not confirmed (src/uidesign/protos.ts versionOptions).
+ */
+export function versionOptions(v: Pick<ProtoVersion, "scenes"> | null | undefined): string[] {
+  const out = [...new Set((v?.scenes ?? []).map((s) => s.option).filter((o): o is string => !!o))];
+  return out.length > 1 ? out : [];
 }
 
 /** A scene's address with one more query parameter (a preview ticket `t`, a key `k`), keeping its fragment. */

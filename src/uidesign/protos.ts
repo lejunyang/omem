@@ -34,7 +34,7 @@ import { leasedTo, leaseWorkspace, releaseWorkspace, workDirOf } from "../agents
 import type { ViewComponent } from "../agents/ui-blocks.ts";
 import { checkProbe } from "./check/page-rules.ts";
 import { carryStatus, recordCheck } from "./checks.ts";
-import { inProtoPaths, repoProtoGaps, repoProtoOf, sceneAddress, type RepoProto } from "./repo-proto.ts";
+import { inProtoPaths, repoProtoGaps, repoProtoOf, sceneAddress, sceneValue, type RepoProto } from "./repo-proto.ts";
 import { loadSpecNamed, SpecError, spaceSpecs, specNameFor, type SpecChoice } from "./spec.ts";
 import { folderProbe } from "./spec-scope.ts";
 import type { Finding, Probe, Spec } from "./types.ts";
@@ -120,6 +120,10 @@ export type ProtoScene = {
   name: string;
   title?: string;
   path: string;
+  /** Which of several ways made side by side this scene shows (a brief's option, by its label); none: the prototype is one way. */
+  option?: string;
+  /** What goes into the address to pick the scene when it is not the name (ways sharing one mock scene). */
+  value?: string;
   /**
    * For people (the preview port, or the preview's own port with `preview.ports`, after logging in to
    * omem); null when this preview does not open by link here.
@@ -264,7 +268,34 @@ export type StartInput = {
   conversationId?: string | null;
   /** `repo` (default): on the business repository's real pages. `page`: a standalone page in the prototype workspace (`uidesign.playground`). */
   carrier?: "repo" | "page";
+  /** Two to four ways to make side by side for someone to pick from; a brief still waiting for its choice brings its own. */
+  options?: ProtoOption[];
 };
+export type ProtoOption = { label: string; note?: string };
+
+/**
+ * The ways a version shows side by side (its scenes' `option`, in the order they first appear); empty when
+ * it is one way. Such a version is picked from, not confirmed: the prototyper then narrows it to the one picked.
+ */
+export function versionOptions(v: Pick<ProtoVersion, "scenes">): string[] {
+  const out = [...new Set(v.scenes.map((s) => s.option).filter((o): o is string => !!o))];
+  return out.length > 1 ? out : [];
+}
+
+/** What the prototyper is told when several ways are wanted (part of the prototype's request). */
+function optionsTask(options: ProtoOption[]): string {
+  return [
+    "## 并排做出这几种做法",
+    options.map((o, i) => `${i + 1}. **${o.label}**${o.note ? `：${o.note}` : ""}`).join("\n"),
+    [
+      "这几种做法都做出来给人挑，不要自己先选一种。",
+      "- 同一个页面用一个地址参数切做法（如 ?variant=a、?variant=b）：页面读这个参数决定渲染哪一种，不带参数时是第一种。几种做法共用的部分只写一遍",
+      "- 每种做法先只做最能看出差别的一两个状态，不用把所有状态都铺开",
+      "- 交版本时每种做法的每个状态各一个场景：`option` 原样写上面那种做法的名字，`path` 带上切做法的参数；几种做法共用一个 Mock 场景时，`name` 各起各的，`value` 写共用的那个场景名",
+      "- 这一版不用确认，也先不交交付说明：选定一种后会再让你收敛成那一种，补全状态，那一版才确认",
+    ].join("\n"),
+  ].join("\n\n");
+}
 
 /**
  * The conventions a prototype's versions are checked by: the repository's `uidesign.repoProto`, or for a
@@ -342,14 +373,20 @@ export async function startProto(app: App, s: StartInput): Promise<{ proto: UiPr
   let briefId: string | null = null;
   let designer: string | null = null;
   let itemId = s.itemId ?? null;
+  let options = s.options ?? [];
   if (s.brief && /^udb[\w-]+$/.test(s.brief.trim())) {
     const { readBrief } = await import("./briefs.ts");
     const b = readBrief(app, s.userId, s.brief.trim());
     briefId = b.id;
     designer = b.designer;
     itemId ??= b.itemId;
-    request = [`背景：${b.background}`, `链路：${b.flow}`, b.states.length ? `状态：\n${b.states.map((x) => `- ${x}`).join("\n")}` : "", b.decision ? `设计同学的决定：${b.decision}` : "", b.answer ? `照规范的做法：${b.answer}` : ""].filter(Boolean).join("\n");
+    request = [`背景：${b.background}`, `链路：${b.flow}`, b.states.length ? `状态：\n${b.states.map((x) => `- ${x}`).join("\n")}` : "", b.decide ? `要定的那一点：${b.decide}` : "", b.decision ? `设计同学的决定：${b.decision}` : "", b.answer ? `照规范的做法：${b.answer}` : ""].filter(Boolean).join("\n");
+    // A brief still waiting for the designer's choice: its ways are made side by side for them to pick from.
+    if (!options.length && b.covered === "choice" && b.status === "waiting") options = b.options.map((o) => ({ label: o.label, ...(o.note ? { note: o.note } : {}) }));
   }
+  if (options.length === 1) throw new HttpError(400, "options 给两到四种做法；只有一种时不用写");
+  if (new Set(options.map((o) => o.label)).size !== options.length) throw new HttpError(400, "options 里的做法名字不能重复");
+  if (options.length) request = `${request}\n\n${optionsTask(options)}`;
   const id = newId("udp");
   const at = now();
   const space = home ?? repo.parentId ?? repo.id;
@@ -608,6 +645,15 @@ export async function snapshotProto(app: App, runId: string, a: SnapshotArgs): P
     if (names.has(s.name)) throw new HttpError(400, `场景 ${s.name} 写了两次`);
     names.add(s.name);
   }
+  // Several ways side by side: every scene says which one, by the names the brief's card offers.
+  const named = [...new Set(a.scenes.map((s) => s.option).filter((o): o is string => !!o))];
+  if (named.length && a.scenes.some((s) => !s.option)) throw new HttpError(400, "并排做几种做法时，每个场景都要写 option（演示的是哪一种）");
+  if (named.length && p.briefId) {
+    const { waitingOptions } = await import("./briefs.ts");
+    const offered = waitingOptions(app, p.briefId);
+    const unknown = offered ? named.filter((o) => !offered.includes(o)) : [];
+    if (unknown.length) throw new HttpError(400, `场景的 option 要原样写简报里做法的名字（${offered!.join("、")}），这几个对不上：${unknown.join("、")}`);
+  }
   // Commit what is there (the prototyper does not commit), then keep the branch at it.
   git(dir, ["add", "-A"]);
   const previous = p.version ? versionOf(app, p.id, p.version) : null;
@@ -664,13 +710,20 @@ export async function snapshotProto(app: App, runId: string, a: SnapshotArgs): P
   touch(app, p.id, { version: seq, status: "review" });
   const fresh = getProto(app, p.id);
   const version = versionOf(app, p.id, seq)!;
-  const asks = confirmCards(app, fresh, version);
+  // Several ways side by side are picked from, not confirmed: the version that keeps the one picked is.
+  const side = versionOptions(version);
+  const asks = side.length ? [] : confirmCards(app, fresh, version);
   run(app.db, "update uidesign_proto_versions set ask_ids = ?, updated_at = ? where id = ?", JSON.stringify(asks), now(), vid);
   // Comments (comments.ts): what the prototyper marked done is recorded at this version, the rest of its batch is open again.
   const comments = await import("./comments.ts");
   const batch = comments.settleCommentBatch(app, p.id, runId, seq);
   await say(app, fresh, [versionMessage(app, fresh, version), batch, comments.COMMENT_HINT].filter(Boolean).join("\n\n"), { uidesignProto: fresh.id, version: seq });
   comments.noteVersionMessage(app, fresh, seq);
+  if (side.length && fresh.briefId) {
+    // The designer's card of the brief now carries each way's link and screenshot (briefs.ts).
+    const { protoOptionsReady } = await import("./briefs.ts");
+    await protoOptionsReady(app, fresh, version).catch((e: Error) => console.warn(`[omem] 原型的几种做法没能挂到简报上：${e.message}`));
+  }
   return [versionText(fresh, version), batch].filter(Boolean).join("\n\n");
 }
 
@@ -698,14 +751,14 @@ async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: SnapshotA
   };
   const out: ProtoScene[] = [];
   for (const s of list) {
-    const scene: ProtoScene = { name: s.name, ...(s.title ? { title: s.title } : {}), path: s.path, url: null, opened: null };
-    scene.url = sceneLink(share, s.path, s.name, cfg.sceneParam);
+    const scene: ProtoScene = { name: s.name, ...(s.title ? { title: s.title } : {}), path: s.path, ...(s.option ? { option: s.option } : {}), ...(s.value && s.value !== s.name ? { value: s.value } : {}), url: null, opened: null };
+    scene.url = sceneLink(share, s.path, sceneValue(s), cfg.sceneParam);
     if (route.state !== "running") {
       scene.note = route.state === "starting" ? "预览还没起来，没有检查" : "预览没在跑，没有检查";
       out.push(scene);
       continue;
     }
-    const address = sceneAddress(route.base, s.path, s.name, cfg.sceneParam);
+    const address = sceneAddress(route.base, s.path, sceneValue(s), cfg.sceneParam);
     const got = await fetchLocal(route.hosts[0] ?? "127.0.0.1", route.port, address);
     scene.opened = !!got.status && got.status < 400;
     if (got.status) scene.status = got.status;
@@ -772,9 +825,12 @@ function versionText(p: UiProto, v: ProtoVersion): string {
   if (!("skipped" in c.lint) && (c.lint.errors || c.lint.warns)) lines.push(`## 源码检查\n\n${c.lint.text}`);
   const bad = v.scenes.filter((s) => s.opened === false || s.page?.errors);
   if (bad.length) lines.push(`## 场景\n\n${bad.map((s) => `- ${s.name}（${s.path}）：${s.note ?? ""}${s.page?.errors ? ` 页面检查 ${s.page.errors} 个错误${s.page.check ? `（检查 ${s.page.check}，uidesign_findings 能读、改状态）` : ""}：${s.page.top.join("；")}` : ""}`).join("\n")}`);
+  const side = versionOptions(v);
   lines.push(v.failing
     ? "有没过的检查：改不改由你决定（技能里的约定是自己最多改三轮）；改了就再交一版，确实要留的在下一版的 note 里写清理由。"
-    : "检查都过了。这一版已经发给发起人确认；确认之前记得用 uidesign_proto_handoff 交一次交付说明（做了什么、没做什么、假设的接口、和需求不一致的地方）。");
+    : side.length
+      ? `检查都过了。这一版并排放着 ${side.length} 种做法（${side.join("、")}），已经发出去等人选；选定后会再让你收敛成那一种，现在不用交交付说明，这一轮到此结束。`
+      : "检查都过了。这一版已经发给发起人确认；确认之前记得用 uidesign_proto_handoff 交一次交付说明（做了什么、没做什么、假设的接口、和需求不一致的地方）。");
   return lines.join("\n\n");
 }
 
@@ -801,15 +857,20 @@ function versionMessage(app: App, p: UiProto, v: ProtoVersion): string {
     const state = s.opened === false ? "：打不开" : s.page?.errors ? `：页面检查 ${s.page.errors} 个错误` : "";
     return `- ${s.url ? `[${label}](${s.url})` : `${label} · ${s.path}`}${state}`;
   };
-  const shots = v.scenes.filter((s) => s.shot).slice(0, 3).map((s) => `![${s.title ?? s.name}](${s.shot!.url})`);
+  const side = versionOptions(v);
+  // Side by side: each way's scenes together, and one screenshot of each way.
+  const shown = side.length ? side.map((o) => v.scenes.find((s) => s.option === o && s.shot)).filter((s): s is ProtoScene => !!s).slice(0, 4) : v.scenes.filter((s) => s.shot).slice(0, 3);
+  const shots = shown.map((s) => `![${side.length ? `${s.option} · ` : ""}${s.title ?? s.name}](${s.shot!.url})`);
   return [
     `**原型「${p.title}」第 ${v.seq} 版**${v.failing ? "（有没过的检查）" : ""}`,
     v.note,
-    `场景：\n${v.scenes.map(scene).join("\n")}`,
+    side.length ? side.map((o) => `**做法：${o}**\n${v.scenes.filter((s) => s.option === o).map(scene).join("\n")}`).join("\n\n") : `场景：\n${v.scenes.map(scene).join("\n")}`,
     `检查：${checksLine(v.checks)}`,
     sceneLinkHint(app, v.scenes.some((s) => s.url)),
     ...shots,
-    `确认这一版：在卡片上点“确认这一版”（发起人${p.designer && p.designer !== p.createdBy ? "或简报里的设计同学" : ""}）。`,
+    side.length
+      ? `这一版并排放着 ${side.length} 种做法，先选一种：${p.briefId ? "设计同学在简报的卡片上选" : "对助手说留哪一种"}。选定后处理者把原型收敛成那一种，那一版再确认。`
+      : `确认这一版：在卡片上点“确认这一版”（发起人${p.designer && p.designer !== p.createdBy ? "或简报里的设计同学" : ""}）。`,
   ].filter(Boolean).join("\n\n");
 }
 
@@ -865,6 +926,8 @@ export async function confirmProto(app: App, userId: string, id: string, version
   if (!v) throw new HttpError(404, p.version ? `没有第 ${seq} 版` : "还没有交过版本");
   if (seq !== p.version) throw new HttpError(409, `已经有更新的第 ${p.version} 版，确认最新的那一版`);
   if (v.confirmedAt) return { proto: p, version: v, package: null };
+  const side = versionOptions(v);
+  if (side.length) throw new HttpError(409, `这一版并排放着 ${side.length} 种做法（${side.join("、")}），不能当基准：先选一种（${p.briefId ? "设计同学在简报的卡片上选，或" : ""}让处理者只留一种），收敛后的那一版再确认`);
   const at = now();
   run(app.db, "update uidesign_proto_versions set confirmed_by = ?, confirmed_at = ?, updated_at = ? where id = ?", userId, at, at, v.id);
   touch(app, id, { status: "confirmed", confirmedVersion: seq });

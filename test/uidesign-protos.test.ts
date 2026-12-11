@@ -8,7 +8,7 @@ import Fastify from "fastify";
 import "../src/agents/jobs.ts";
 import { answerAsk, getAsk, listAsks } from "../src/agents/asks.ts";
 import { previewRoute } from "../src/agents/previews.ts";
-import { startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
+import { createRun, startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
 import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
 import { releaseAll } from "../src/agents/sessions.ts";
 import { createThread, threadMessages } from "../src/agents/threads.ts";
@@ -21,7 +21,8 @@ import { itemEvents, upsertItem } from "../src/items/store.ts";
 import { loadPlugins } from "../src/plugins/registry.ts";
 import { startServer } from "../src/server/http.ts";
 import { setLintSpecForTests } from "../src/uidesign/lint.ts";
-import { continueProto, dropProto, getProto, listProtos, protoVersions, setProtoWaitForTests, setSceneCapture, startProto } from "../src/uidesign/protos.ts";
+import { briefArgs, getBrief, listBriefs, submitBrief } from "../src/uidesign/briefs.ts";
+import { confirmProto, continueProto, dropProto, getProto, listProtos, protoVersions, setProtoWaitForTests, setSceneCapture, startProto, versionOptions } from "../src/uidesign/protos.ts";
 import { registerUiDesignProtoRoutes } from "../src/uidesign/protos-http.ts";
 import { inProtoPaths, sceneAddress } from "../src/uidesign/repo-proto.ts";
 import type { Spec } from "../src/uidesign/types.ts";
@@ -217,6 +218,81 @@ describe("仓库里的原型", () => {
     expect(previewRoute(app, p.previewId!).state).not.toBe("running");
     await expect(Promise.resolve().then(() => continueProto(app, "owner", proto.id, "再改"))).rejects.toThrow(/放弃/);
   }, 240_000);
+});
+
+describe("几种做法并排做", () => {
+  it("简报带 prototype_in → 一版里按做法分场景、不发确认卡 → 简报的卡片换成带链接和截图的 → 选定后收敛成一种 → 那一版才确认", async () => {
+    // The round the design assistant hands its brief in from (no conversation: what comes back is a notice).
+    const round = createRun(app, { kind: "agent", spaceId: "shop", userId: "owner", title: "设计助理的一轮", input: { task: "看一下这个界面问题" } });
+    await waitForRun(app, round.id);
+    const drawer = { name: "drawer-pending", value: "pending", title: "审核中", path: "/refund/1?variant=drawer", option: "抽屉" };
+    const modal = { name: "modal-pending", value: "pending", title: "审核中", path: "/refund/1?variant=modal", option: "弹窗" };
+    const first = script([
+      { write: "src/refund/confirm.css", text: ".confirm {\n  color: #1677ff;\n}\n" },
+      { call: "uidesign_proto_snapshot", args: { note: "两种做法", scenes: [{ ...drawer, option: "侧栏" }, modal] } },
+      { call: "uidesign_proto_snapshot", args: { note: "两种做法", scenes: [drawer, { name: "plain", path: "/refund/1" }] } },
+      { call: "uidesign_proto_snapshot", args: { note: "抽屉和弹窗各做了审核中这一个状态", scenes: [drawer, modal] } },
+    ]);
+    const said0 = await submitBrief({ app, runId: round.id, requester: "owner", designer: "owner", spaceId: "shop", protoRepo: "shop-web" }, briefArgs.parse({
+      title: "撤回前的确认用抽屉还是弹窗", askedBy: "小王", background: `退款详情页，撤回前要用户确认一次。${first}`, flow: "点撤回 → 确认 → 回到详情页", states: ["审核中"],
+      covered: "choice", decide: "确认这一步用抽屉还是弹窗", options: [{ label: "抽屉", note: "不挡住详情，能对照着看" }, { label: "弹窗", note: "和别处的二次确认一致" }], prototype_in: "shop-web",
+    }));
+    expect(said0).toContain("几种做法的原型已经发起");
+    const brief = listBriefs(app, "owner", { spaceId: "shop" }).find((b) => b.title === "撤回前的确认用抽屉还是弹窗")!;
+    const card0 = brief.askId!;
+    const proto = listProtos(app, "owner", { spaceId: "shop" }).find((x) => x.briefId === brief.id)!;
+    expect(proto).toMatchObject({ designer: "owner", conversationId: null, status: "drafting" });
+    expect(proto.request).toContain("## 并排做出这几种做法");
+    expect(proto.request).toContain("1. **抽屉**：不挡住详情，能对照着看");
+    const said = await saidBy(proto.runId!);
+    // A way the brief does not offer, and a scene that names none: refused.
+    expect(said.results[0]).toMatchObject({ isError: true });
+    expect(said.results[0].text).toContain("对不上：侧栏");
+    expect(said.results[1]).toMatchObject({ isError: true });
+    expect(said.results[1].text).toContain("每个场景都要写 option");
+    expect(said.results[2]).toMatchObject({ isError: false });
+    expect(said.results[2].text).toContain("并排放着 2 种做法（抽屉、弹窗）");
+    // The version: both ways share the mock scene (value), each with its own address; nobody is asked to confirm it.
+    const p = getProto(app, proto.id);
+    const [v1] = protoVersions(app, proto.id);
+    expect(versionOptions(v1)).toEqual(["抽屉", "弹窗"]);
+    expect(v1.askIds).toEqual([]);
+    expect(v1.scenes[0]).toMatchObject({ name: "drawer-pending", value: "pending", option: "抽屉", opened: true });
+    expect(v1.scenes[0].url).toBe(`http://localhost:${app.config.preview!.port}/pv/${p.previewId}/refund/1?variant=drawer&__mock=preset:pending`);
+    await expect(confirmProto(app, "owner", proto.id)).rejects.toThrow(/并排放着 2 种做法/);
+    // The designer's card is replaced by one that carries each way's link and screenshot.
+    const b1 = getBrief(app, brief.id);
+    expect(b1.options[0]).toMatchObject({ label: "抽屉", proto: v1.scenes[0].url });
+    expect(b1.options[1].proto).toContain("variant=modal");
+    expect(b1.options[0].image).toMatch(/^\/api\/artifacts\//);
+    expect(b1.askId).not.toBe(card0);
+    expect(getAsk(app, card0).status).toBe("cancelled");
+    const card1 = getAsk(app, b1.askId!);
+    expect(card1).toMatchObject({ userId: "owner", status: "pending", options: [{ label: "抽屉" }, { label: "弹窗" }] });
+    expect(card1.question).toContain("已经做成原型");
+
+    // The designer picks (in words here, which carry the next script): the same prototyper narrows it to that way.
+    const second = script([
+      { write: "src/refund/confirm.css", text: ".confirm {\n  color: #1677ff;\n  padding: 16px;\n}\n" },
+      { call: "uidesign_proto_snapshot", args: { note: "只留抽屉，补了撤回失败", scenes: [{ name: "pending", path: "/refund/1" }, { name: "failed", path: "/refund/1" }] } },
+    ]);
+    await answerAsk(app, card1.id, { text: `抽屉 ${second}`, by: "owner" });
+    expect(getBrief(app, brief.id)).toMatchObject({ status: "decided" });
+    await vi.waitFor(() => expect(getProto(app, proto.id).runId).not.toBe(proto.runId));
+    const said2 = await saidBy(getProto(app, proto.id).runId!);
+    expect(said2.resumed).toBe(true);
+    expect(said2.results[0]).toMatchObject({ isError: false });
+    const v2 = protoVersions(app, proto.id)[1];
+    expect(versionOptions(v2)).toEqual([]);
+    expect(v2.askIds.length).toBe(1);
+    expect(getAsk(app, v2.askIds[0])).toMatchObject({ userId: "owner", status: "pending", options: [{ label: "确认这一版" }] });
+    await dropProto(app, "owner", proto.id, "测试结束");
+  }, 240_000);
+
+  it("不经简报：发起时给 options，只给一种或重名被拒", async () => {
+    await expect(startProto(app, { userId: "owner", repoSpace: "shop-web", title: "试一下", options: [{ label: "抽屉" }] })).rejects.toThrow(/两到四种/);
+    await expect(startProto(app, { userId: "owner", repoSpace: "shop-web", title: "试一下", options: [{ label: "抽屉" }, { label: "抽屉" }] })).rejects.toThrow(/不能重复/);
+  });
 });
 
 describe("成员发起", () => {
