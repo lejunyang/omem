@@ -258,7 +258,10 @@ export function persistRule(app: App, input: RuleSaveInput, by: "user" | "agent"
   const at = now();
   const id = input.id ?? newId("rule");
   const prev = input.id ? one<Row>(app.db, "select * from rules where id = ?", input.id) : undefined;
-  const needsOwnerConfirmation = !prev?.enabled && actor !== undefined && !isOwner(app, actor);
+  // A member's new or stopped rule waits for the owner; so does an enabled one a member moves to another space
+  // (its runs then work in that space): the owner looks at it again before it runs there.
+  const moved = !!prev && (prev.space_id ?? null) !== (r.spaceId ?? null);
+  const needsOwnerConfirmation = (!prev?.enabled || moved) && actor !== undefined && !isOwner(app, actor);
   if (needsOwnerConfirmation) r.enabled = false;
   run(
     app.db,
