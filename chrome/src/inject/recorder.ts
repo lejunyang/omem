@@ -7,7 +7,7 @@
 // omem-record:capture 让这里藏起来），点在上面的也不记成本人的操作（isOverlayNode）。步骤序号气泡不画：会挡页面，还会被截进图里。
 import { brandSvg } from "../shared/brand";
 import { clipText, cssPath, type ElementLike } from "../shared/element-context";
-import { DEFAULT_RECORD_OVERLAY, formatElapsed, loadRecordOverlay, normalizeRecordOverlay, RECORD_OVERLAY_STORAGE_KEY, type RecordOverlaySettings } from "../shared/record-overlay";
+import { DEFAULT_RECORD_OVERLAY, formatElapsed, normalizeRecordOverlay, type RecordOverlaySettings } from "../shared/record-overlay";
 import { isSensitiveField, type StepAction, VALUE_LIMIT } from "../shared/recording";
 import { RECORD_CAPTURE_MESSAGE, RECORD_PAGE_STATE_MESSAGE, type RecordPageState } from "../shared/recording-messages";
 import { SIDEPANEL_OPEN_MESSAGE } from "../shared/sidepanel";
@@ -104,7 +104,7 @@ function createRecorder(): RecorderApi {
   const pendingInputs = new Map<Element, number>();
   let kit: Overlay | null = null;
   let settings: RecordOverlaySettings = { ...DEFAULT_RECORD_OVERLAY };
-  let state: RecordPageState = { recording: false, startedAt: null, steps: 0 };
+  let state: Omit<RecordPageState, "overlay"> = { recording: false, startedAt: null, steps: 0 };
   let clock = 0;
   let restoreTimer = 0;
   let restoreCapture: (() => void) | null = null;
@@ -245,7 +245,10 @@ function createRecorder(): RecorderApi {
 
   async function refreshState(): Promise<void> {
     const response = (await chrome.runtime.sendMessage({ type: "omem-record:page-state" }).catch(() => null)) as (RecordPageState & { ok?: boolean }) | null;
-    if (response?.ok) state = { recording: response.recording, startedAt: response.startedAt, steps: response.steps };
+    if (response?.ok) {
+      state = { recording: response.recording, startedAt: response.startedAt, steps: response.steps };
+      settings = normalizeRecordOverlay(response.overlay);
+    }
     renderChrome();
   }
 
@@ -372,6 +375,7 @@ function createRecorder(): RecorderApi {
     if (type === RECORD_PAGE_STATE_MESSAGE) {
       const next = message as RecordPageState;
       state = { recording: next.recording, startedAt: next.startedAt, steps: next.steps };
+      settings = normalizeRecordOverlay(next.overlay);
       renderChrome();
       return false;
     }
@@ -396,16 +400,8 @@ function createRecorder(): RecorderApi {
     }, 2000);
   }
 
-  // 管理页改了开关立刻生效
-  void loadRecordOverlay(chrome.storage.local).then((value) => {
-    settings = value;
-    renderChrome();
-  }).catch(() => undefined);
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local" || !(RECORD_OVERLAY_STORAGE_KEY in changes)) return;
-    settings = normalizeRecordOverlay(changes[RECORD_OVERLAY_STORAGE_KEY].newValue);
-    renderChrome();
-  });
+  // 控制条、红框的开关跟着录制状态一起来（refreshState 和 RECORD_PAGE_STATE_MESSAGE）：storage.local 只对扩展自己的页面开放，
+  // 这里读不到也收不到它的 onChanged；管理页改了开关，后台把状态重推一遍，照样立刻生效。
 
   const listeners: Array<[string, EventListener]> = [
     ["click", onPointClick as EventListener],

@@ -4,7 +4,6 @@ import { installGateBridge } from "./gate-bridge.ts";
 import { MOCK_ACK, MOCK_ENGINE_SYNC, MOCK_HIT, MOCK_SAMPLE, MOCK_SAMPLING, parseHit, parseScriptRequest, type MockEnginePayload } from "../shared/mock-hook-wire.ts";
 import { readProjectRuntime, reproductionParam } from "../shared/mock-session.ts";
 import { createMockScriptRequest } from "../shared/mock-script.ts";
-import { CDP_MODE_STORAGE_KEY } from "../shared/cdp-mode.ts";
 import {
   HOOK_EVENT_BODY,
   HOOK_EVENT_RECORDING,
@@ -134,9 +133,8 @@ function installBridge(): void {
       .catch((error: unknown) => reply({ id: request.id, ok: false, error: String(error) }));
   });
 
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && CDP_MODE_STORAGE_KEY in changes) void syncRecording();
-  });
+  // CDP 开关变了要重新问录制状态：以前这里自己听 storage.onChanged，storage.local 关给内容脚本以后
+  // 由后台的录制服务在开关变化时向被录的标签页发 HOOK_RECORDING_SYNC（见 recording-service.ts）。
 
   void loadEngine();
   void syncRecording();
