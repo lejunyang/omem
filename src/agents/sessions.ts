@@ -19,7 +19,7 @@ import { listTasks, waitingText } from "./code-tasks.ts";
 import { clearDown, downReason, excluded, holdForRun, ModelUnavailableError, pressureRank, queueProfileOf, queueUnavailableReason } from "./capacity.ts";
 import { aiLabel, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChooseResult, type OrderSource } from "./choose-ai.ts";
 import type { App } from "../core/app.ts";
-import { truncate, localStamp, now } from "../core/util.ts";
+import { truncate, localStamp, now, sameJson } from "../core/util.ts";
 import { OWNER, turnSpaceFor, userName } from "../core/users.ts";
 import { openAcp, runAcp, type AcpHandle } from "./acp.ts";
 import { retireSession, runBackend } from "./dispatch.ts";
@@ -602,11 +602,11 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     chosen = await chooseAI(app, { scope, runId: ctx.run.id, scene: "conversation", userId, task: messages.map((m) => m.text).join("\n"), who: label, current, accepts, signal: ctx.signal, onStatus: (text) => ctx.event("status", { text }), onRecord: (r) => ctx.event("status", choiceEvent(r)), protectedCommands: steerCommands, protectedCommandWrite: ctx.run.input.protectedCommandWrite === true });
     const pick = chosen?.pick;
     auto = pick ? { profile: pick.profile, model: pick.model, effort: pick.effort } : null;
-    if (previousAuto && auto && JSON.stringify(auto) !== JSON.stringify(previousAuto)) {
+    if (previousAuto && auto && !sameJson(auto, previousAuto)) {
       const why = classChanged ? "这一轮的类型变了" : keptWithoutCommands ? "这一轮需要内部命令行，原来的执行不了" : rolledOver ? `上一个 Agent 会话已满 ${maxTurns} 轮` : "没有能接着用的 Agent 会话";
       ctx.event("status", { text: `${who}在本会话用的 AI 从 ${aiLabel(previousAuto)} 换成 ${aiLabel(auto)}（${why}，重新选择）` });
     }
-    if (JSON.stringify(auto) !== JSON.stringify(previousAuto ?? null)) saveAuto(auto);
+    if (!sameJson(auto, previousAuto ?? null)) saveAuto(auto);
     if (t.channel === "listen" && t.settings.autoClass !== classNow) updateThread(app, threadId, { settings: { autoClass: classNow } });
     if (pick) own = current;
   } else if (pinned && !promptOverride && (!mine?.session || specified || turnAi)) {

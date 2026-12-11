@@ -4,7 +4,7 @@ import { requireReadableItem } from "../items/store.ts";
 import { messagePerson } from "./turn-others.ts";
 import { mayJoinTurn } from "./steer.ts";
 import { canWrite, OWNER, personalSpaceId, turnSpaceFor } from "../core/users.ts";
-import { HttpError, now, RUN_TITLE_MAX, truncate } from "../core/util.ts";
+import { HttpError, now, RUN_TITLE_MAX, truncate, sameJson } from "../core/util.ts";
 import { all, one, run } from "../core/db.ts";
 import { injectionScore } from "../sources/guard.ts";
 import type { CommandTask } from "./ai-command.ts";
@@ -318,8 +318,8 @@ export function queueTurn(app: App, thread: Thread, messages: Pick<ThreadMessage
   // A transfer is authorized for exactly the messages from its front run. Never mix it with direct input.
   const compatibleTransfer = !input.passedOn && !waiting?.input.passedOn;
   if (waiting && (workingRunId ? waitingUser === userId && waiting.input.frontPerson === messagePerson(messages)
-    && JSON.stringify(waiting.input.workingRunIds ?? [waiting.input.workingRunId]) === JSON.stringify(workingRunIds)
-    && JSON.stringify(waiting.input.turnAi ?? null) === JSON.stringify(input.turnAi ?? null)
+    && sameJson(waiting.input.workingRunIds ?? [waiting.input.workingRunId], workingRunIds)
+    && sameJson(waiting.input.turnAi ?? null, input.turnAi ?? null)
     : !input.turnAi && !waiting.input.turnAi && !waiting.input.itemStepApproval && !waiting.input.aiLoginWait
       && !(fromFront && (waiting.input.handoff || waiting.input.coordinate || waiting.input.wake)) && compatibleTransfer
       && mayJoinTurn(app, waitingUser, userId, messages, waiting.input.messageIds ?? [waiting.input.messageId]))) {

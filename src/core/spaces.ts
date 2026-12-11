@@ -7,7 +7,7 @@ import { checkSpecScopes } from "../uidesign/spec-scope.ts";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { commitLibrary } from "./git.ts";
-import { HttpError, json, now, slugify } from "./util.ts";
+import { HttpError, json, now, slugify, sameJson } from "./util.ts";
 
 /**
  * `worktree` spaces are temporary: the files a delegated coding run changed, indexed while its
@@ -122,7 +122,7 @@ export const previewMockSettingsSchema = z.strictObject({
 
 export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "name" | "description" | "settings" | "rootPath">>) {
   const s = getSpace(app, id);
-  if (patch.settings && "sites" in patch.settings && JSON.stringify(patch.settings.sites) !== JSON.stringify(s.settings.sites)) {
+  if (patch.settings && "sites" in patch.settings && !sameJson(patch.settings.sites, s.settings.sites)) {
     const parsed = browserSitesSchema.safeParse(patch.settings.sites);
     if (!parsed.success) throw new HttpError(400, `站点设置有误：${parsed.error.issues[0].message}`);
     for (const site of parsed.data) siteRepository(app, s, site.repo);
@@ -131,7 +131,7 @@ export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "na
   // A repository's prototype conventions (uidesign/repo-proto.ts), checked when they change.
   const proto = (v: unknown) => (v as { repoProto?: unknown } | undefined)?.repoProto;
   const nextProto = patch.settings ? proto(patch.settings.uidesign) : undefined;
-  if (nextProto !== undefined && nextProto !== null && JSON.stringify(nextProto) !== JSON.stringify(proto(s.settings.uidesign))) {
+  if (nextProto !== undefined && nextProto !== null && !sameJson(nextProto, proto(s.settings.uidesign))) {
     let clean;
     try {
       clean = checkRepoProto(nextProto);
@@ -143,7 +143,7 @@ export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "na
   // The prototype workspace for standalone pages (uidesign/playground.ts), checked when it changes.
   const ground = (v: unknown) => (v as { playground?: unknown } | undefined)?.playground;
   const nextGround = patch.settings ? ground(patch.settings.uidesign) : undefined;
-  if (nextGround !== undefined && nextGround !== null && nextGround !== "" && JSON.stringify(nextGround) !== JSON.stringify(ground(s.settings.uidesign))) {
+  if (nextGround !== undefined && nextGround !== null && nextGround !== "" && !sameJson(nextGround, ground(s.settings.uidesign))) {
     let clean;
     try {
       clean = checkPlayground(nextGround);
@@ -155,7 +155,7 @@ export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "na
   // Where a style-only delegation may change files (uidesign/fix.ts), checked when it changes.
   const fixPaths = (v: unknown) => (v as { fixPaths?: unknown } | undefined)?.fixPaths;
   const nextFix = patch.settings ? fixPaths(patch.settings.uidesign) : undefined;
-  if (nextFix !== undefined && nextFix !== null && JSON.stringify(nextFix) !== JSON.stringify(fixPaths(s.settings.uidesign))) {
+  if (nextFix !== undefined && nextFix !== null && !sameJson(nextFix, fixPaths(s.settings.uidesign))) {
     let clean;
     try {
       clean = checkFixPaths(nextFix);
@@ -167,7 +167,7 @@ export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "na
   // Other specs for some folders or pages (uidesign/spec.ts), checked when they change; a spec not in the library yet is let through.
   const scopes = (v: unknown) => (v as { specs?: unknown } | undefined)?.specs;
   const nextScopes = patch.settings ? scopes(patch.settings.uidesign) : undefined;
-  if (nextScopes !== undefined && nextScopes !== null && JSON.stringify(nextScopes) !== JSON.stringify(scopes(s.settings.uidesign))) {
+  if (nextScopes !== undefined && nextScopes !== null && !sameJson(nextScopes, scopes(s.settings.uidesign))) {
     let clean;
     try {
       clean = checkSpecScopes(nextScopes);
@@ -178,7 +178,7 @@ export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "na
   }
   const previewMock = (v: unknown) => (v as { previewMock?: unknown } | undefined)?.previewMock;
   const nextMock = previewMock(patch.settings?.uidesign);
-  if (nextMock != null && JSON.stringify(nextMock) !== JSON.stringify(previewMock(s.settings.uidesign))) {
+  if (nextMock != null && !sameJson(nextMock, previewMock(s.settings.uidesign))) {
     const parsed = previewMockSettingsSchema.safeParse(nextMock);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
