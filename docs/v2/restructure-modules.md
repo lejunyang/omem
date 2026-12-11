@@ -170,7 +170,8 @@
 | `agents/code.ts` 约 496、903–950 行 | `input.uidesignFix` 时每轮懒加载 `uidesign/fix.ts`，查改动有没有出 `fixPaths`、记违规 | 扩展点 | 编码环节开“编码轮守卫”登记（`codeTurnGuards`），按 `run.input` 的标记匹配 |
 | `agents/review.ts` 约 22、47、57、76 行 | `REVIEW_TOOLS` 里 5 个 `uidesign_*`；`change.uiSpec` 的名字、说明和 `ReviewMetrics` 字段 | 工具、扩展点 | `REVIEW_TOOLS` 改由工具标记 `review: true` 合并；`change.uiSpec` 的说明随 `reviewFacts` 登记 |
 | `agents/runner.ts` 约 85、747 行 | `FIX_RUN_TOOLS` / `fixRunTool` 给成员的只改样式交办保留交结果工具 | 扩展点 | `runToolGrants`（同 `tools.ts`） |
-| `agents/jobs.ts` 约 391 行 | `agent` 处理函数先看 `input.uidesignProto`，转给 `runProtoTurn` | 后台任务 | 运行变体登记（`agentTurns`：输入标记 → 处理函数）。已有运行的 `input` 不变，所以不能改成新的运行种类 |
+| `agents/jobs.ts` 约 391 行 | `agent` 处理函数先看 `input.uidesignProto`，转给 `runProtoTurn` | 后台任务 | 运行变体登记（`agentTurns`：输入标记 → 处理函数）。已有运行的 `input` 不变，所以不能改成新的运行种类。清单 `runInputKeys` 声明 `uidesignProto`、`uidesignFix`，关着时 worker 不跑 |
+| `agents/asks.ts` 的 `askHandlers`（约 498–506 行） | `uidesign/briefs.ts` 约 312 行登记 `uidesign-brief`（约 163 行），`protos.ts` 约 1088 行登记 `uidesign-proto-confirm`（约 907 行），都在被引入时执行 | 提问处理者 | 登记位置不动；清单 `askHandlers` 声明这两个名字，`answerAsk` 按声明判断开关 |
 | `agents/code-branch.ts` 约 184 行 | 直接查 `uidesign_protos` 判断工作区是否被原型占着 | 扩展点 | “工作区占用”登记（`workspaceHolders`） |
 | `channels/lark-bot.ts` 约 1264、1320 行 | 回复在原型版本消息下的群消息记成批注并 `return`，不交给助手 | 事件（可认领） | 渠道收到“回复某条消息”时依次问登记的认领者（`replyClaims`），认领了就停 |
 | `plugins/types.ts` 约 85–89 行 | `PluginContext.saveProbe?` 和它的参数类型 `uidesign/types.ts` 的 `Probe` | 插件上下文 | `Probe` / `ProbeNode` / `Tokens` 类型移到 `packages/plugin-sdk`（插件 `plugins/figma` 已经类型引入它们）；`saveProbe` 的实现由模块登记，模块关着时字段不给（`plugins/figma/read-tools.ts` 约 99 行已经处理没有它的情况） |
@@ -262,6 +263,10 @@ export type ModuleManifest = {
   requires?: string[];
   /** 随模块带的内置插件 id（plugins/<id>）：档案、技能等。模块关着时这个插件不加载。 */
   plugin?: string;
+  /** 模块登记的提问处理者名字（registerAskHandler 的第一个参数）。关着时这些卡片不能再回答（3.5）。 */
+  askHandlers?: string[];
+  /** 模块的运行在 run.input 里带的标记。关着时 worker 不跑带这些标记的运行（3.5）。 */
+  runInputKeys?: string[];
 
   tools?: ModuleTool[];
   toolGroups?: ModuleToolGroup[];
@@ -461,13 +466,21 @@ export interface ExtensionPoints {
 | 配置段 | `moduleConfig` 读 | 不读；`config.json` 里原样留着，保存其他设置时不丢（三方合并保留未改的键）；设置页不显示，`PUT /api/settings` 改这个键返回 400“模块已关闭” | 留着 |
 | 空间设置 | `normalize` 校验 | 这个键的值变了就拒绝（400），没变照存（网页保存空间时会把整个 `settings` 发回来） | 留着 |
 | 表 | 照用 | 不动：迁移照跑，表照建，拉取照带 | 全部留着 |
-| 扩展点 | 处理者生效 | `extensions()` 不含它，核心路径按“没有处理者”走：`finish_task` 不查界面规范，`agent` 运行里带 `uidesignProto` 的走普通助手路径（见下）；`workspaceHolders` 没了，原型占着的交办工作区会按普通规则回收 | 原型的分支和版本记录留着；工作区回收后再开模块要重新起预览（没确认 `protos.ts` 能否自己恢复） |
+| 扩展点 | 处理者生效 | `extensions()` 不含它，核心路径按“没有处理者”走：`finish_task` 不查界面规范；带 `uidesignProto` 的运行不会走到 `agent` 处理函数，在 worker 处就取消（下一行）；`workspaceHolders` 没了，原型占着的交办工作区会按普通规则回收 | 原型的分支和版本记录留着；工作区回收后再开模块要重新起预览（没确认 `protos.ts` 能否自己恢复） |
 | `serve`、`background` | 调 | 不调：不监听运行结束、不注册预览钩子、不接快照 | — |
+| 模块的运行 | 照跑 | worker 取到 `input` 带关着模块 `runInputKeys` 的运行时，标成 `cancelled`，错误写“模块 uidesign 已关闭”，不调处理函数 | 运行记录留着 |
+| 模块的提问卡 | 照常回答 | 回答时拒绝，卡片转成失效记录，写“模块已关闭”；启动时把还开着的一并转成失效 | 卡片和设计记录留着，能查 |
 | 命令行 | 能用 | 子命令还在，执行时拒绝 | — |
 
-关着时还在排队或进行中的模块运行：`kind="agent"` 带 `input.uidesignProto` 的运行没有了 `agentTurns` 处理者，会被当普通助手轮跑，这是错的。`applyModuleSwitch` 要把这类运行取消并写一条运行事件“模块已关闭”。识别办法是每个 `agentTurns` / `codeTurnGuards` 处理者声明的 `inputKey`：关着的模块的 `inputKey` 出现在 `queued` / `running` 运行的 `input` 里就取消。没确认：直接按 `json_extract(input, '$.uidesignProto')` 扫 `runs` 表要有索引或限在 `status in ('queued','running')`（这台机器上运行有几十万条）。
+**关着时的模块运行，在 worker 处拦**：`kind="agent"` 带 `input.uidesignProto` 的运行没有了 `agentTurns` 处理者，会被当普通助手轮跑；带 `input.uidesignFix` 的编码轮没有了 `codeTurnGuards`，会不受 `fixPaths` 限制。只在启动时扫一遍不够：启动之后还会有新排进来的（下面的提问卡就是一条路）。所以判断放在 worker 取运行的地方：`runs.ts` 的 `kick`（约 754–766 行）已经有“没有处理器就标失败”的一步，在它旁边加一步：`input` 带关着模块的 `runInputKeys` 就标 `cancelled`、写错误“模块 uidesign 已关闭”、发 `run` 事件。重启后进行中的运行也要重新经过 `kick`，同样被拦下。这一步只看取到的那一条，不用扫 `runs` 表。
 
-关着时还开着的提问卡：`briefs.ts`、`protos.ts` 在被引入时就 `registerAskHandler`，而清单为了参数 schema 会引入它们，所以关着时回答旧卡片照样执行。要严格关掉，就把这两处登记挪进 `start`；第 1 期建议保持现状，在说明里写清。
+**关着时的提问卡，在回答时拦**：`briefs.ts`、`protos.ts` 在被引入时就 `registerAskHandler`，清单为了参数 schema 会引入它们。`answerAsk` 按处理者名字从全局表取处理者，存下回答后直接执行（`asks.ts` 约 589–597 行）。所以关着时，接收人在旧卡片上选一种做法，`uidesign-brief` 的处理者照样更新 `uidesign_briefs`、调 `narrowProto`（`briefs.ts` 约 312–322 行），等待选择的原型再经 `continueProto` 新建一条带 `uidesignProto` 的运行（`briefs.ts` 约 286–297 行，`protos.ts` 约 401–417 行）。
+
+做法：
+
+- **回答边界**：`answerAsk`（约 521 行）取到提问后、执行 `scope` 和存回答之前，查 `context.handler` 是不是关着模块声明的 `askHandlers`。是就调现成的 `lapseAsk(app, id, "模块 uidesign 已关闭", "模块已关闭")`（约 404–414 行），再抛 409“模块 uidesign 已关闭，这张卡不能再回答”。`lapseAsk` 会让网页不再列它、飞书卡片变成没有按钮的失效记录。判断看的是清单里的静态声明，处理者有没有被引入都一样，本地命令行回答（`cli-asks.ts`）也经过这里。
+- **启动时一并转失效**：`ask-expiry.ts` 的 `sweepStaleAsks`（`main.ts` 约 222 行启动时调）加一类“模块已关闭”：`select id from asks where status='pending' and json_extract(context,'$.handler') in (...)`，先按 `asks_pending(status, created_at)` 索引缩到还开着的卡（`db.ts` 约 724 行），再逐张 `lapseAsk`。
+- **再开模块**：已经转失效的卡不恢复，设计记录和原型都在，可以从原型页重新发起。
 
 ### 3.6 迁移兼容
 
@@ -523,12 +536,13 @@ A0 宿主骨架 ──┬── A1 工具和接口的登记 ──┬── B1 �
               │                        └── B2 搬接口、权限项、预览钩子
               ├── A2 迁移、PostgreSQL、拉取 ─── B3 搬配置、拉取、启动、命令行
               ├── A3 扩展点和空间设置（核心路径改成登记点）
+              ├── A4 关着时的边界（运行、提问卡、档案）
               └──────────────── C 网页（等 A1 的 GET /api/modules）
-B1 + B2 + B3 + A3 ── E 关着启动的验收测试
+B1 + B2 + B3 + A3 + A4 ── E 关着启动的验收测试
 ```
 
 - **A0 必须先合**，只有半天到一天的改动，动的热点文件只有 `config.ts`、`main.ts`、`cli-main.ts`、`settings-sections.ts` 的几行。
-- **A1、A2、A3 并行**：三者改的文件不重叠（见 4.3）。
+- **A1、A2、A3、A4 并行**：四者改的文件不重叠（见 4.3）。
 - **B1、B2、B3、C 并行**：B 只做“搬”和“删”，`tools.ts`、`http.ts`、`routes.ts` 这三个最大的冲突源各只被一个 B 碰一次。
 - **冲突窗口**：从 A1 开始到 B1、B2 合进去，`tools.ts`、`http.ts`、`routes.ts`、`tool-help.ts`、`capabilities.ts` 不派别的交办（restructure.md 第 13 节“搬迁窗口里不派大的交办”）。A1 合进去后立刻派 B1、B2，两者都是机械搬移，预计一两天。
 
@@ -537,7 +551,7 @@ B1 + B2 + B3 + A3 ── E 关着启动的验收测试
 **A0 宿主骨架**（约 400–500 行，依赖：无）
 
 - **目标**：模块清单的类型、静态表、开关、配置段机制和命令行开关，就位但不接任何注册项。开关在 App 构造函数里定（3.3），不依赖各入口调 `boot`。
-- **动的文件**：新建 `src/core/modules.ts`（3.2 的类型和读法；`syncModules`、`onModuleSwitch`：算启用集合、依赖排序和环检查，调同步函数）、`src/core/extension-points.ts`（只有类型）、`src/module-list.ts`（列 `uidesign`）、`src/uidesign/module.ts`（清单，引入 `module/` 下 9 个暂时为空的部件文件：`tools.ts`、`tool-hooks.ts`、`http.ts`、`access.ts`、`serve.ts`、`background.ts`、`data.ts`、`extends.ts`、`space-settings.ts`；之后每个交办只填自己那几个，不再改 `module.ts`）、`src/cli-modules.ts`（`omem module list|enable|disable`，改配置，提示重启）；改 `config.ts`（加 `modules.disabled`；`loadConfig` / `prepareConfigSave` 改用 `.loose()` 解析保留模块键；`moduleConfig` 读法）、`auth/settings-sections.ts`（`modules: "system"`；`sectionOf`、`settingsPatch`、`settingsView` 认模块的配置键，关着的模块的键拒绝修改）、`core/app.ts`（构造函数末尾一行 `syncModules(config)`）、`main.ts`（`loadPlugins` 带 `include`）、`cli-main.ts`（一行挂 `cli-modules.ts`；对全部模块调 `cli(program, open)`，`open` 包一层查开关）；`docs/v2/plugins.md` 加“一方模块”一节，`restructure.md` 第 14 节记进度。
+- **动的文件**：新建 `src/core/modules.ts`（3.2 的类型和读法；`syncModules`、`onModuleSwitch`：算启用集合、依赖排序和环检查，调同步函数）、`src/core/extension-points.ts`（只有类型）、`src/module-list.ts`（列 `uidesign`）、`src/uidesign/module.ts`（清单，引入 `module/` 下 10 个暂时为空的部件文件：`tools.ts`、`tool-hooks.ts`、`http.ts`、`access.ts`、`serve.ts`、`background.ts`、`data.ts`、`extends.ts`、`space-settings.ts`、`owned.ts`；之后每个交办只填自己那几个，不再改 `module.ts`）、`src/cli-modules.ts`（`omem module list|enable|disable`，改配置，提示重启）；改 `config.ts`（加 `modules.disabled`；`loadConfig` / `prepareConfigSave` 改用 `.loose()` 解析保留模块键；`moduleConfig` 读法）、`auth/settings-sections.ts`（`modules: "system"`；`sectionOf`、`settingsPatch`、`settingsView` 认模块的配置键，关着的模块的键拒绝修改）、`core/app.ts`（构造函数末尾一行 `syncModules(config)`）、`main.ts`（`loadPlugins` 带 `include`）、`cli-main.ts`（一行挂 `cli-modules.ts`；对全部模块调 `cli(program, open)`，`open` 包一层查开关）；`docs/v2/plugins.md` 加“一方模块”一节，`restructure.md` 第 14 节记进度。
 - **验收**：`npm run typecheck`；新测试 `test/modules.test.ts`（清单校验：id、权限项前缀、接口前缀、依赖环；`modules.disabled` 读写；用两份配置先后构造 App，`moduleEnabled` 和登记的假同步函数跟着变，不经 `boot`；模块配置键在保存其他设置时不丢）；加上 `test/config-merge.test.ts`、`test/esm.test.ts`。
 
 **A1 工具和接口的登记**（约 450–600 行，依赖：A0）
@@ -555,9 +569,15 @@ B1 + B2 + B3 + A3 ── E 关着启动的验收测试
 **A3 扩展点**（约 450–600 行，依赖：A0，与 A1、A2 并行）
 
 - **目标**：3.4 里除 `finishChecks`、`runToolGrants`（归 A1）以外的 6 处核心路径改成遍历登记点，同一个交办里由 `uidesign` 的 `module/extends.ts` 登记原来的函数，行为不变。
-- **动的文件**：`agents/code.ts`（`codeTurnGuards`、`reviewFacts`）、`agents/review.ts`（`change.uiSpec` 的名字和说明改由 `reviewFacts` 提供；`REVIEW_TOOLS` 合并工具的 `review` 标记）、`agents/code-branch.ts`（`workspaceHolders`）、`agents/jobs.ts`（`agentTurns`）、`channels/lark-bot.ts`（`replyClaims`）、`plugins/types.ts`、`plugins/blocks.ts`、`plugins/sandbox.ts`（`pluginProbe`）、`packages/plugin-sdk`（`Probe`、`ProbeNode`、`Tokens` 类型移入）、`plugins/figma/*.ts`（改类型引入）、`core/app.ts`（`ModuleChangedEntities`）、`core/spaces.ts`（`updateSpace` 遍历模块的 `spaceSettings`，`uidesign` 的五个校验原样搬进 `src/uidesign/module/space-settings.ts`）、填 `src/uidesign/module/extends.ts`；`core/modules.ts` 的 `applyModuleSwitch` 补上取消关着模块的运行。
+- **动的文件**：`agents/code.ts`（`codeTurnGuards`、`reviewFacts`）、`agents/review.ts`（`change.uiSpec` 的名字和说明改由 `reviewFacts` 提供；`REVIEW_TOOLS` 合并工具的 `review` 标记）、`agents/code-branch.ts`（`workspaceHolders`）、`agents/jobs.ts`（`agentTurns`）、`channels/lark-bot.ts`（`replyClaims`）、`plugins/types.ts`、`plugins/blocks.ts`、`plugins/sandbox.ts`（`pluginProbe`）、`packages/plugin-sdk`（`Probe`、`ProbeNode`、`Tokens` 类型移入）、`plugins/figma/*.ts`（改类型引入）、`core/app.ts`（`ModuleChangedEntities`）、`core/spaces.ts`（`updateSpace` 遍历模块的 `spaceSettings`，`uidesign` 的五个校验原样搬进 `src/uidesign/module/space-settings.ts`）、填 `src/uidesign/module/extends.ts`。
 - **验收**：typecheck；`test/uidesign-fix.test.ts`、`uidesign-protos.test.ts`、`uidesign-comments.test.ts`、`uidesign-promote.test.ts`、`uidesign-spec-scopes.test.ts`、`uidesign-playground.test.ts`、`uidesign-probe.test.ts`、`figma-tools.test.ts` 不改通过，加上任务列的常用几个。
 - **注意**：`spaces.ts` 只有 A3 动（B3 不再碰），所以空间设置的搬移放在这里。
+
+**A4 关着时的边界**（约 250–400 行，依赖：A0，与 A1、A2、A3 并行）
+
+- **目标**：模块关着时，它留下的持久对象不再能把它“叫醒”：排队的运行、开着的提问卡（3.5）。
+- **动的文件**：`agents/runs.ts`（`kick` 里按 `runInputKeys` 取消）、`agents/asks.ts`（`answerAsk` 开头的判断）、`agents/ask-expiry.ts`（`sweepStaleAsks` 加“模块已关闭”一类）、填 `src/uidesign/module/owned.ts`（`askHandlers: ["uidesign-brief", "uidesign-proto-confirm"]`、`runInputKeys: ["uidesignProto", "uidesignFix"]`）。
+- **验收**：typecheck；`test/uidesign-briefs.test.ts`、`uidesign-protos.test.ts`、`uidesign-fix.test.ts` 不改通过；新测试用假模块：开着时登记的提问能回答、带标记的运行照跑；用关着的配置构造 App 后，回答返回 409、提问变成失效（`context.lapsedAs` 是“模块已关闭”）、处理者没有被调用，排队的带标记运行被取消且处理函数没有被调用，`sweepStaleAsks` 把剩下开着的卡转成失效。
 
 **B1 搬工具**（约 650–800 行，几乎全是移动，依赖：A1）
 
@@ -588,7 +608,7 @@ B1 + B2 + B3 + A3 ── E 关着启动的验收测试
 **E 关着启动的验收测试**（约 150–250 行，依赖：B1、B2、B3、A3）
 
 - **目标**：restructure.md 第 11 节第 1 期的验收写成测试。
-- **动的文件**：`agents/review.ts`（删 `REVIEW_TOOLS` 里已由标记提供的 5 个名字）；新建 `test/module-off.test.ts`（单独一个文件，靠 vitest 的按文件隔离不污染别的测试）：`modules.disabled: ["uidesign"]` 启动后，没有 `uidesign_*` / `figma_canvas_*` 工具和四个分组，`CORE_TOOLS` / `ROLE_TOOLS` / `CODE_STARTERS` 里没有它们，没有 `uidesign.*` 权限项，`GET /api/uidesign/briefs` 404 且 `ROUTE_RULES` 没有 `/api/uidesign/`，`registeredRoutes` 和规则表仍然相等，`uidesign-*` 档案不在，`/api/modules` 不含它；真实命令行入口（照 `test/omem-cli.test.ts` 的写法起子进程）：在 `modules.disabled: ["uidesign"]` 的数据目录上，本地 `omem tool help` 的输出不含 `uidesign`，`omem tool uidesign_lint ...` 退出码 1 且报没有这个工具，不带 `--url` 的 `omem mcp` 用 `StdioClientTransport` 列出的工具不含 `uidesign_*` / `figma_canvas_*`，`omem uidesign lint` 退出码 1 且说模块已关闭；`docs/v2/status.md`、`acceptance.md`、Wiki 变更记录按共同要求同步。
+- **动的文件**：`agents/review.ts`（删 `REVIEW_TOOLS` 里已由标记提供的 5 个名字）；新建 `test/module-off.test.ts`（单独一个文件，靠 vitest 的按文件隔离不污染别的测试）：`modules.disabled: ["uidesign"]` 启动后，没有 `uidesign_*` / `figma_canvas_*` 工具和四个分组，`CORE_TOOLS` / `ROLE_TOOLS` / `CODE_STARTERS` 里没有它们，没有 `uidesign.*` 权限项，`GET /api/uidesign/briefs` 404 且 `ROUTE_RULES` 没有 `/api/uidesign/`，`registeredRoutes` 和规则表仍然相等；先留旧卡再关闭：开着时交一份带两种做法的简报、让原型交出供选择的版本（照 `test/uidesign-briefs.test.ts` 用假 Agent），换成关着的配置重启后在旧卡上选一种做法，返回 409“模块已关闭”、卡片转成失效、`uidesign_briefs` 那一行没变、没有新的带 `uidesignProto` 的运行；`uidesign-*` 档案不在，`/api/modules` 不含它；真实命令行入口（照 `test/omem-cli.test.ts` 的写法起子进程）：在 `modules.disabled: ["uidesign"]` 的数据目录上，本地 `omem tool help` 的输出不含 `uidesign`，`omem tool uidesign_lint ...` 退出码 1 且报没有这个工具，不带 `--url` 的 `omem mcp` 用 `StdioClientTransport` 列出的工具不含 `uidesign_*` / `figma_canvas_*`，`omem uidesign lint` 退出码 1 且说模块已关闭；`docs/v2/status.md`、`acceptance.md`、Wiki 变更记录按共同要求同步。
 - **验收**：新测试通过；全部 `test/uidesign-*.test.ts`、`figma-*.test.ts` 和任务列的常用几个不改通过。
 
 ### 4.3 热点文件归属
@@ -611,9 +631,10 @@ B1 + B2 + B3 + A3 ── E 关着启动的验收测试
 | `cli-main.ts` | A0 | — | B3 |
 | `core/spaces.ts` | — | A3 | — |
 | `agents/runner.ts` | — | A1 | — |
+| `agents/runs.ts`、`asks.ts`、`ask-expiry.ts` | — | A4 | — |
 | `agents/code.ts`、`jobs.ts`、`review.ts`、`code-branch.ts`、`channels/lark-bot.ts`、`plugins/*` | — | A3 | E（只删 `REVIEW_TOOLS` 里重复的名字） |
 | `core/modules.ts` | A0 | — | — |
-| `src/uidesign/module/*` | A0 建空文件 | A1：`tool-hooks.ts`；A3：`extends.ts`、`space-settings.ts` | B1：`tools.ts`；B2：`http.ts`、`access.ts`、`serve.ts`；B3：`data.ts`、`background.ts` |
+| `src/uidesign/module/*` | A0 建空文件 | A1：`tool-hooks.ts`；A3：`extends.ts`、`space-settings.ts`；A4：`owned.ts` | B1：`tools.ts`；B2：`http.ts`、`access.ts`、`serve.ts`；B3：`data.ts`、`background.ts` |
 
 `core/modules.ts` 在 A0 里写完 `syncModules` 和 `onModuleSwitch`；第二波各张表在自己的文件末尾登记同步函数，不再回头改它。
 
@@ -634,7 +655,6 @@ B1 + B2 + B3 + A3 ── E 关着启动的验收测试
 - `scripts/structure-layers.ts` 还不存在，第二部分的“推断的层”要等第 0 期的分层清单核对，尤其是 `remote/`（浏览器桥、桌面控制）和 `channels/listen.ts`。
 - 清单引入链会不会形成循环：`module-list.ts` 由 `core/modules.ts` 引入，而 `tools.ts`、`capabilities.ts`、`pull-data.ts` 在引入时就读它。A0 要先用一个空清单验证引入顺序，再让 B1 把真正的工具放进去。
 - 关着时扩展和 Figma 插件收到 404 怎么提示；工作区被回收后原型能不能自己恢复预览。
-- 按 `input.uidesignProto` 取消关着模块的运行，在几十万条运行上要走索引或限在 `queued` / `running`。
 - 停用的插件的通用路由各返回什么，没有逐条核对。
 
 **对 restructure.md 的修改建议**
