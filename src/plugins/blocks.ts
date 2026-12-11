@@ -6,7 +6,6 @@ import { OWNER } from "../core/users.ts";
 import { HttpError, json, newId, now, truncate, webLink } from "../core/util.ts";
 import type { HostTool, ToolContext } from "../agents/tools.ts";
 import { extensions } from "../kernel/modules/host.ts";
-import "../kernel/modules/plugin-probe.ts";
 import { pluginStore } from "./store.ts";
 import { emitPluginSignal } from "./signals.ts";
 import type { BlockStatus, PluginBlock, PluginBlockState, PluginContext, PluginSettings } from "./types.ts";

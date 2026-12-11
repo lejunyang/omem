@@ -12,7 +12,6 @@ import { isBuiltinRole } from "./builtin-roles.ts";
 import { findAgentSpec, listAgentSpecs } from "./specs.ts";
 import { independence, type AI, type Independence } from "./families.ts";
 import { modules, onModuleSync } from "../kernel/modules/host.ts";
-import "../loops/coding/extension-points.ts";
 
 /**
  * Code review after a delegation (docs/v2/review.md, phase 1): ordered tiers pick which review
