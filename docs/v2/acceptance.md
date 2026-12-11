@@ -5955,6 +5955,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 模块配置 | 设计模块的旧配置读回不变；缺省时 `lintOnFinish`、`compareOnMigrated` 都开。保存别的设置和三方合并保留模块键及其他进程的改动；模块配置归清单声明的分区，错误类型和越权写入被拒 | `test/kernel/module-config.test.ts`（真实设置 HTTP 接口及配置读写） |
 | 其他设置入口保存 | 设计模块开着或关着时，保存成员助手设置后 `lintOnFinish: false`、`compareOnMigrated: false` 和扩展字段在内存、文件及重新读取时都保留；公共 schema 再解析后保存其他设置也保留全部模块键 | `test/kernel/module-config.test.ts`（真实成员设置 HTTP 接口及配置读写） |
 | 关闭模块的配置 | 关闭时设置接口不返回模块键，修改返回 400“模块已关闭”，混合请求全部拒绝；保存别的设置后文件原值仍在。重新打开后分区和配置恢复 | 同上 |
+| 关闭设计模块的交付 | `modules.disabled` 含 `uidesign`：交付检查返回放行且不读取模块配置；假 ACP Agent 经 `finish_task` 将一项标成 `done`，不产生设计检查。原型记录 `migrated` 后跳过自动对照、不启动预览、不产生挂钩警告 | `test/kernel/module-config.test.ts`（真实宿主交付链及 ACP/MCP 桥接，Agent 为假进程；原型阶段入口） |
 | 模块 CLI | 清单在解析前登记子命令；真实 `uidesign lint` 保持结果和退出码，关闭后退出 1 并提示“模块 uidesign 已关闭”；真实 `modules disable / enable` 只改 `modules.disabled`，模块设置保留 | 同上（真实 Node CLI 子进程）；`test/uidesign-lint-cli.test.ts` |
 | 启动接线待补 | `setSceneCapture` 待 M1 合并后迁入 `src/uidesign/module/start.ts`，当前仍在 `src/main.ts` | M1 合并后补一行再验 |
 | 网页 | 设计模块关着：侧栏没有“设计”，直接打开 `#/uidesign/specs` 回到首页；`GET /api/me` 的 `modulesOff` 是 `["uidesign"]` | `test/web-caps.test.ts`、`test/kernel/modules.test.ts`；手动：全新数据目录 `omem modules disable uidesign` 后起开发服务看过 |

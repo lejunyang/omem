@@ -439,6 +439,7 @@ src/
 - **命令行**：`omem modules` 列出模块和状态，`omem modules disable <id>` / `enable <id>` 改设置（`src/app/cli-modules.ts`）。
 - **M4 配置和命令行**：核心配置解析和设置保存保留模块的顶层键，`Config` 类型仍是核心严格结构；`moduleConfig` 用模块自己的 schema 读取并补缺省值（`src/kernel/modules/config.ts`）。设置分区按清单的 `config.section` 随启用集合重算，关闭模块的配置隐藏、修改返回 400，文件里的原值保留。设计模块的配置和 `uidesign lint` 搬到 `src/uidesign/module/data.ts`，全部模块的 CLI 在解析前登记，执行时统一检查开关。`setSceneCapture` 待 M1 合并后在 `module/start.ts` 补一行并从 `main.ts` 搬走。
 - **M4 配置保存修正**：公共 `configSchema` 保留模块顶层键，`Config` 仍按核心 schema 推导。成员助手等入口再次解析并保存配置时，设计模块的关闭选项和其他模块原值继续留在文件中；不再由各调用点单独放宽解析。
+- **M4 关闭设计模块的交付修正**：单项交付的界面规范检查、原型转正的自动对照先检查模块开关，关闭时跳过，保留普通任务交付和原型阶段记录。`test/kernel/module-config.test.ts` 覆盖检查跳过、转正无警告和假 ACP Agent 经 `finish_task` 把一项交到完成。
 - **网页**：`GET /api/me` 带上 `modulesOff`（这个进程里关着的模块）；导航项标了 `module` 的在模块关着时不显示（本人也一样），直接打开它的页面回到首页（`web/src/App.vue`、`web/src/lib/caps.ts` 的 `moduleOn`）。设计页接了；设置卡、空间设置、账号页、数据页里设计模块的部分还没跟着隐藏。
 - **启动日志里看到的**：模块关着时它随带的插件（`plugins/uidesign`）仍然加载，并提示档案里写的工具不存在。清单的 `plugin` 字段接上之后才会跟着不加载。
 - **还没做的**：清单里的权限项、接口、空间设置、迁移、拉取和启动宿主还没读；没有设置界面；`ToolContext` 类型还在 `tools.ts`；工具在列表里的先后顺序变了（搬出去的排到最前，跑过的测试没有依赖顺序的）。拆法见 `restructure/modules.md` 第四部分。
