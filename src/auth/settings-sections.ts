@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Config } from "../core/config.ts";
 import { HttpError } from "../core/util.ts";
 import { moduleConfig } from "../kernel/modules/config.ts";
-import { modules, onModuleSync } from "../kernel/modules/host.ts";
+import { modules, onModuleSync } from "../kernel/modules/sync.ts";
 import type { ModuleManifest } from "../kernel/modules/manifest.ts";
 import { moduleEnabled } from "../kernel/modules/switch.ts";
 

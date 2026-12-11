@@ -5,3 +5,5 @@ import "./checks.ts";
 import "./canvas.ts";
 // Handlers that register themselves for an extension point load with the tools.
 import "../fix-runs.ts";
+// The implementations behind the manifest's synchronous hooks (module/bound.ts).
+import "../module/bind.ts";
