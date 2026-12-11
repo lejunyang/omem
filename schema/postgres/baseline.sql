@@ -2273,3 +2273,4 @@ CREATE VIEW route_decision_outcomes as
      from decisions d left join runs r on r.id=d.ref where d.scene='route';
 
 commit;
+-- 模块结构版本 mocks=0,uidesign=0
