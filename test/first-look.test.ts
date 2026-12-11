@@ -260,9 +260,12 @@ describe("规则：帮你回复", () => {
       const look = await waitForRun(app, id);
       expect(look.status, look.error ?? "").toBe("done");
       expect(look.output).toMatchObject({ outcome: "escalate", stages: { look: { by: "host" } } });
-      // Nothing to say from the fast model: only the owner hears of it, never the group.
-      expect((look.output.delivered as { to: string }).to).toBe("ephemeral");
-      expect(listRuns(app, { parentId: id, kind: "agent" })).toHaveLength(1);
+      // Nothing to say from the fast model: no first message at all; a stronger model takes over with how far it got.
+      expect(look.output.delivered).toMatchObject({ to: "none", withheld: true });
+      const [deep] = listRuns(app, { parentId: id, kind: "agent" });
+      expect(deep.input.task).toContain("帮你回复（快模型）没有结论");
+      expect(deep.input.task).toContain("本人还没看到任何东西");
+      if (id === slow.runId) expect(deep.input.task).toContain("它最后的想法：先查名单库里有没有这个 UID");
     }
     expect(String((getRun(app, slow.runId!).output.stages as any).look.reason)).toMatch(/秒内没看完/);
     expect(String((getRun(app, fail.runId!).output.stages as any).look.reason)).toMatch(/快模型出错/);
