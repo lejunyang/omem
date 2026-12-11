@@ -4,11 +4,12 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { all, openDb, run, sqliteAll, stmt, sqliteRun, sqliteExec, exec, sqliteOne, one } from "./db.ts";
 import { now, sha256 } from "./util.ts";
 import { relocate } from "./pull-repos.ts";
+import { modules, onModuleSync } from "../kernel/modules/host.ts";
 
 export type Row = Record<string, SQLInputValue>;
 export type Table = { name: string; key: string[]; newer?: string; integer?: boolean; natural?: string[]; local?: string[] };
 /** Every business table belongs here. Search projections, credentials and capture/process state do not. */
-export const pullTables: Table[] = [
+const corePullTables: Table[] = [
   { name: "users", key: ["id"] },
   { name: "identities", key: ["channel", "external_id"] },
   { name: "space_members", key: ["space_id", "user_id"] },
@@ -110,18 +111,6 @@ export const pullTables: Table[] = [
   { name: "situation_instances", key: ["id"], newer: "coalesce(ended_at, started_at)", local: ["closing_run", "closing_deadline"] },
   // The problems each 关注 follows (channels/listen-problems.ts): where each stands, its last update wins.
   { name: "listen_problems", key: ["id"], newer: "updated_at" },
-  // The design assistant's briefs (uidesign/briefs.ts): the designer's latest answer wins.
-  { name: "uidesign_briefs", key: ["id"], newer: "updated_at" },
-  // Interface checks and their findings (uidesign/checks.ts): a check is written once; a finding's latest status wins.
-  { name: "uidesign_checks", key: ["id"] },
-  { name: "uidesign_findings", key: ["id"], newer: "updated_at" },
-  // Prototypes (uidesign/protos.ts): the latest state wins; versions are written once, then confirmed.
-  // The workspace, preview and session belong to the machine the prototyper runs on.
-  { name: "uidesign_protos", key: ["id"], newer: "updated_at", local: ["holder_run_id", "preview_id", "session_id"] },
-  { name: "uidesign_proto_versions", key: ["id"], newer: "updated_at" },
-  { name: "uidesign_comments", key: ["id"], newer: "updated_at" },
-  // Node pairs people gave between a baseline and a page (uidesign/compare-check.ts): the latest edit wins.
-  { name: "uidesign_pairs", key: ["id"], newer: "updated_at" },
   // Metrics (src/data/metrics.ts): definitions by their last change, points as recorded.
   { name: "metrics", key: ["id"], newer: "updated_at" },
   { name: "metric_points", key: ["metric_id", "at", "dims"], newer: "created_at" },
@@ -161,6 +150,12 @@ export const pullTables: Table[] = [
   ].map(([name, natural]) => ({ name: name as string, key: ["id"], newer: "sync_updated_at", integer: true, natural: natural as string[] })),
   { name: "code_task_run_history", key: ["work_id", "seq", "run_id"] },
 ];
+
+/** Pulls carry module data regardless of the switch; the same exported list is rebuilt on every sync. */
+export const pullTables: Table[] = [];
+onModuleSync(() => {
+  pullTables.splice(0, pullTables.length, ...corePullTables, ...modules().flatMap(m => m.pull?.tables ?? []));
+});
 
 export function columns(db: DatabaseSync, table: string, schema = "main") {
   return (sqliteAll(db, `pragma ${schema}.table_info(${table})`) as { name: string }[]).map((c) => c.name);
