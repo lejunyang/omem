@@ -6,7 +6,7 @@ import { catalogSourceChanged, watchCatalog } from "./catalog.ts";
 import { aliasTarget } from "./duplicates.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run, tx, stmt } from "../core/db.ts";
-import { HttpError, json, newId, now, sha256, sliceLines } from "../core/util.ts";
+import { HttpError, json, newId, now, sameJson, sha256, sliceLines } from "../core/util.ts";
 import { terms } from "../search/tokenize.ts";
 import { textIndex, type TextRecord } from "../search/text-index.ts";
 import { readProcess } from "../search/read-process.ts";
@@ -140,7 +140,7 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
     input.uri,
   );
   const parsed = input.meta?.parser || (existing && JSON.parse(existing.meta || "{}").parser);
-  const sameFormat = !parsed || (existing?.meta === JSON.stringify(input.meta ?? {}) && existing.title === input.title && existing.mime === (input.mime ?? null));
+  const sameFormat = !parsed || (!!existing && sameJson(json(existing.meta, {}), input.meta ?? {}) && existing.title === input.title && existing.mime === (input.mime ?? null));
   if (existing && existing.hash === hash && !existing.deleted_at && sameFormat) {
     if (prepared) finishArchive(app, existing.id, prepared);
     return { id: existing.id, status: "unchanged" };

@@ -3561,6 +3561,9 @@ export const migrations: readonly string[] = [
   // record so a restart under the same id keeps its address; the port is free again when the record goes.
   `alter table preview_records add column direct_port integer;
    create index preview_records_direct on preview_records(direct_port);`,
+  // SQLite keeps JSON as text. The version exists for PostgreSQL, where the JSON columns become jsonb
+  // (schema/postgres/migrations/0279.sql); scripts/sql-pg-schema.ts lists which columns those are.
+  `-- PostgreSQL 的 JSON 列改 jsonb；SQLite 不变`,
 ];
 
 /**

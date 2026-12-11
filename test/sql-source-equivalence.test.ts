@@ -32,6 +32,7 @@ const tables = `
  create table credential_run_grants(root text,requester text,holder text,kind text,resource text,primary key(root,requester,holder,kind,resource));
  create table lark_messages(message_id text,source_id text,line integer,create_ms integer);
  create table lark_message_lines(message_id text,source_id text,line integer);
+ create table kv(key text primary key,value text);
 `;
 interface Case { file: string; needle: string; before: string; seed: string; params: SqlParams; afterParams?: SqlParams; write?: string; unordered?: boolean }
 const cases: Case[] = [
@@ -49,6 +50,8 @@ const cases: Case[] = [
  { file: "src/agents/credential-confirm.ts", needle: "insert or replace into credential_run_grants", before: "insert or replace into credential_run_grants select ?,?,?,?,? where exists(select 1 from runs where id=? and status in ('running','queued'))", seed: "insert into runs(id,status) values('r','running'); insert into credential_run_grants values('r','u','h','k','x')", params: ["r", "u", "h", "k", "x", "r"], write: "select rowid,* from credential_run_grants" },
  { file: "src/flows/delivery.ts", needle: "partition by run_id", before: "select distinct run_id from item_events where item_id=? and kind='git-push' and at>? and at<=? order by id desc limit 8", seed: "insert into item_events values(1,'i','git-push','2026-02','a'),(2,'i','git-push','2026-01','b'),(3,'i','git-push','2026-03','a'),(4,'i','git-push','2026-01','c'),(5,'i','other','2026-02','x'),(6,'i','git-push','2026-04',null),(7,'i','git-push','2026-05',null)", params: ["i", "2026", "2027"] },
  { file: "src/channels/lark-messages.ts", needle: "select m.*, coalesce(l.line", before: "select m.*,coalesce(l.line,case when m.source_id=? then m.line end) line from lark_messages m left join lark_message_lines l on l.message_id=m.message_id and l.source_id=? where (l.source_id is not null or m.source_id=?) and (coalesce(l.line,case when m.source_id=? then m.line end) is null or coalesce(l.line,case when m.source_id=? then m.line end) between ? and ?) order by m.create_ms,line", seed: "insert into lark_messages values('a','old',20,1),('b','s',2,1),('c','s',null,1); insert into lark_message_lines values('a','s',1)", params: ["s", "s", "s", "s", "s", 1, 30] },
+ { file: "src/auth/grants.ts", needle: "delete from kv where key glob 'lark_grant:*'", before: "delete from kv where key glob 'lark_grant:*' and cast(json_extract(value, '$.at') as integer) < ?",
+   seed: `insert into kv values('lark_grant:a','{"at":100}'),('lark_grant:b','{"at":900}'),('lark_grant:c','{"at":"50"}'),('other','2026-12-11'),('plain','{"at":1}')`, params: [500], write: "select key from kv order by key" },
 ];
 describe("源 SQL SQLite 回归", () => {
  it.each([0,1])('引用合并的 stale 数字参数显式非零，flag=%s 时改前改后同结果', flag => {

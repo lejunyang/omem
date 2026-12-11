@@ -3,7 +3,7 @@ import { enqueuePluginEvent } from "../plugins/event-store.ts";
 import { lapseItemAsks } from "../agents/ask-expiry.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { scopeFor } from "../core/users.ts";
-import { HttpError, json, newId, now } from "../core/util.ts";
+import { HttpError, json, newId, now, sameJson } from "../core/util.ts";
 import { emitOmem } from "../rules/omem-events.ts";
 import { anchorItemEvent } from "../sources/cite-anchors.ts";
 import { noteAutoOutcome } from "./auto-cases.ts";
@@ -233,7 +233,7 @@ export function upsertItem(app: App, id: string | undefined, input: ItemInput, a
   if (revived) next.status = next.kind === "waiting" ? "waiting" : "open";
   const changes: string[] = [];
   for (const key of Object.keys(FIELD_LABEL) as (keyof Item)[])
-    if (input[key as keyof ItemInput] !== undefined && JSON.stringify(old[key]) !== JSON.stringify(next[key]))
+    if (input[key as keyof ItemInput] !== undefined && !sameJson(old[key], next[key]))
       changes.push(`${FIELD_LABEL[key]}：${fmt(old[key])} → ${fmt(next[key])}`);
   if (revived) changes.push(`状态：expired → ${next.status}（有新进展，重新打开）`);
   const closing = isClosed(next.status) && !isClosed(old.status);
