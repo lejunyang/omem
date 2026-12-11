@@ -31,6 +31,13 @@ it("kills a synchronous read on its deadline, keeps HTTP responsive, and restart
     expect(await reader.request({ op: "sql", sql: "select count(*) n from spaces", params: [] })).toEqual([{ n: 1 }]);
     await expect(reader.request({ op: "sql", sql: "delete from spaces", params: [] })).rejects.toThrow();
     expect(app.db.prepare("select count(*) n from spaces").get()).toMatchObject({ n: 1 });
+    if (dbBackend(app.db) === "postgres") {
+      // The killed read's query stops on the server too (statement_timeout), not only in the process.
+      const running = () => (app.db.prepare("select count(*) n from pg_stat_activity where state = 'active' and query like '%1000000000%' and pid <> pg_backend_pid()").get() as { n: number }).n;
+      const until = Date.now() + 10_000;
+      while (running() > 0 && Date.now() < until) await new Promise(r => setTimeout(r, 200));
+      expect(running()).toBe(0);
+    }
   } finally { reader.stop(); await server.close(); app.db.close(); }
 });
 
