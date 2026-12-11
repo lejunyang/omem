@@ -474,10 +474,18 @@ export interface ExtensionPoints {
 **推荐：模块各自一条迁移链，版本记在 `omem_module_versions`**
 
 - **已有的不动**：第 266–277 版的 `uidesign` 迁移留在核心链里。核心仍用 `pragma user_version` 和 PostgreSQL 的 `omem_schema_version`。
-- **模块的链**：清单 `migrations` 从第 1 版开始，只在末尾追加。版本记在新表 `omem_module_versions(module text primary key, version integer not null, updated_at text not null)`：SQLite 上由 `openDb` 在核心链跑完后 `create table if not exists`（不进核心迁移链，免得核心版本因模块的事变化），PostgreSQL 上是和 `omem_schema_version` 同类的原生表。
+- **模块的链**：清单 `migrations` 从第 1 版开始，只在末尾追加。版本记在新表 `omem_module_versions(module text primary key, version integer not null, updated_at text not null)`，表名作为常量 `MODULE_VERSIONS_TABLE` 从 `sql-driver/schema.ts` 导出（和 `SCHEMA_TABLE` 放一起），下面几处都用它。SQLite 上由 `openDb` 在核心链跑完后 `create table if not exists`（不进核心迁移链，免得核心版本因模块的事变化）。PostgreSQL 上是和 `omem_schema_version` 同类的原生表，不进基线正文。
+- **结构表不是数据**：`omem_module_versions` 记的是“这个库的结构到了哪一版”，在哪个库里就由那个库自己的初始化和升级写。多设备拉取、SQLite 导入 PostgreSQL 都不搬它。
 - **执行**：`openDb` 跑完核心链后，按 `modules()` 的顺序，对每个模块从记下的版本跑到 `migrations.length`，每版一个事务。不管模块开没开都跑（第 12 节第 9 条：表留着不影响使用）。
-- **PostgreSQL 基线**：`scripts/sql-pg-schema.ts` 的 `inspectSchema` 用的就是“全新 SQLite 跑完全部迁移”，模块迁移自然包含在内；要做的是自省时跳过 `omem_module_versions`，并在基线末尾写入每个模块的版本行。`checkSchemaVersion` 增加一条：每个模块的版本等于它 `migrations.length`。
-- **PostgreSQL 升级脚本**：`schema/postgres/modules/<模块>/<NNNN>.sql`，由 `node scripts/sql-pg-migration.ts --module <模块> <版本>` 生成（比较“核心全部 + 该模块到版本-1”和“到版本”的两个全新 SQLite）；`migrateSchema` 在核心脚本之后按模块执行，同样在写锁事务里改 `omem_module_versions`。
+- **PostgreSQL 基线**：`scripts/sql-pg-schema.ts` 的 `inspectSchema` 用的就是“全新 SQLite 跑完全部迁移”，模块迁移自然包含在内。要改两处：自省时跳过 `omem_module_versions`；头部在“SQLite 最终结构版本 N”（约 184 行）后面加一行“模块结构版本 a=1,b=2”。
+- **`--init`**：`initSchema`（`sql-driver/schema.ts` 约 99–126 行）像检查 `baselineVersion` 一样，把头部的模块版本和各模块的 `migrations.length` 比，对不上就拒绝（安装包不完整）。然后在建 `omem_schema_version` 的同一个事务里建 `omem_module_versions`，按头部写入每个模块的版本行。
+- **服务启动**：`checkSchemaVersion`（约 76 行）增加一条：每个模块的版本等于它的 `migrations.length`。表不存在或某个模块没有行，都按第 0 版算；只有某个模块要求的版本大于库里的才报错，提示运行 `--migrate`。第 1 期没有模块迁移，已有的 PostgreSQL 库不用先升级就能启动。
+- **PostgreSQL 升级脚本**：`schema/postgres/modules/<模块>/<NNNN>.sql`，由 `node scripts/sql-pg-migration.ts --module <模块> <版本>` 生成（比较“核心全部 + 该模块到版本-1”和“到版本”的两个全新 SQLite）。`migrateSchema`（约 176 行）在核心脚本之后按模块执行，和核心一样每版一个事务、先拿写锁（`WRITER_LOCK_KEY`）、`for update` 读当前版本再改 `omem_module_versions`。
+- **旧的 PostgreSQL 库第一次 `--migrate`**：在跑模块脚本之前，同样在写锁事务里 `create table if not exists omem_module_versions`。没有行的模块从第 0 版开始，逐版跑到要求的版本。这样是对的：模块的链和这张表在同一个版本里出现，旧库不可能已经跑过某个模块的迁移。
+- **SQLite 导入 PostgreSQL**（`omem setup database --import-sqlite`，`sql-driver/import-sqlite.ts`）：
+  - **不复制**：`readStructure`（约 250–266 行）枚举源表时跳过 `omem_module_versions`，理由写“结构版本，目标库 `--init` 时按自己的结构写好”；`targetShape`（约 407 行）像跳过 `IMPORT_PROGRESS_TABLE` 一样跳过它。这样 `startImport`（约 571–578 行）检查“目标表必须为空”时不会碰到 `--init` 写下的模块版本行，`INIT_SEED` 不用改。
+  - **先比版本**：现在导入前要求源文件的 `user_version` 等于 `migrations.length`（约 459–463 行）。照这条加一条：源文件里每个模块的版本（没有这张表或没有行算第 0 版）等于它的 `migrations.length`。源比要求旧时用同一句提示：先用这一版 omem 打开一次 SQLite，`openDb` 会把模块的链补齐，再搬。源比要求新时提示先升级 omem。
+  - **目标版本不动**：导入只搬业务数据，目标库的 `omem_module_versions` 保持 `--init` 时写下的值。
 - **拉取**：模块的 `pull.tables` 合进 `pullTables`，不分开关（数据随设备走）；`newer` 用的列名照旧要在 `pull.ts` 的正则里。`omem_module_versions` 是结构信息，不拉取，进 `test/pull-complete.test.ts` 的派生表清单。`pull.device` 由宿主并进测试读的清单；测试里现有的字面量（含两张 `uidesign` 表）先不删，重复无害，第 2 期再清。
 - **SQL 清单测试**：模块迁移里的 SQL 同样算进 `test/sql-inventory.test.ts`，SQLite 特有写法的计数照旧管着。
 
@@ -489,7 +497,16 @@ export interface ExtensionPoints {
 | 把已有的 `uidesign_*` 迁移挪出核心链，改由模块从第 1 版重放 | 违反第 12 节第 2 条；已有库的 `user_version` 已经算过它们，挪走要写一次性的版本换算，PostgreSQL 的 0266–0277 脚本也要重做 |
 | 模块关着时不跑它的迁移 | 第 12 节第 9 条已经定了先不做；而且会让 PostgreSQL 基线随开关变成多份 |
 
-第 1 期 `uidesign` 没有新迁移，这套机制用一个只在测试里登记的假模块验证（建一张表、加一列，SQLite 和 PostgreSQL 各跑一遍）。
+第 1 期 `uidesign` 没有新迁移，这套机制用一个只在测试里登记的假模块验证（建一张表、加一列，SQLite 和 PostgreSQL 各跑一遍）。验收场景：
+
+| 场景 | 期望 |
+| --- | --- |
+| 新 SQLite 库 | 两版都跑，`omem_module_versions` 里是 2 |
+| 已有 SQLite 库，模块在第 1 版 | 只跑第 2 版 |
+| 新 PostgreSQL 库 `--init` | 版本行按基线头部写成 2，服务能启动 |
+| 旧 PostgreSQL 库（没有 `omem_module_versions`）`--migrate` | 先建表，再跑模块第 1、2 版 |
+| `--init` 之后 `--import-sqlite` 一个已升级的 SQLite 文件 | 导入成功；目标的模块版本行还是 `--init` 写的值；报告里不把这张表算作“PostgreSQL 里没有”或“SQLite 里没有” |
+| 源 SQLite 的模块版本较旧（1），目标结构较新（2） | 复制前就拒绝，提示先用这一版 omem 打开一次 SQLite；打开后再导入成功，目标版本仍是 2 |
 
 ### 3.7 依赖和防止互相引入
 
@@ -532,8 +549,8 @@ B1 + B2 + B3 + A3 ── E 关着启动的验收测试
 **A2 迁移、PostgreSQL 和拉取**（约 450–650 行，依赖：A0，与 A1、A3 并行）
 
 - **目标**：3.6 的模块迁移链在 SQLite 和 PostgreSQL 上都能跑；拉取清单合并模块表。
-- **动的文件**：`core/db.ts`（`openDb` 末尾跑模块迁移、建 `omem_module_versions`）、`core/sql-driver/schema.ts`（`initSchema` 写模块版本、`checkSchemaVersion` 查模块版本、`migrateSchema` 跑模块脚本）、`scripts/sql-pg-schema.ts`（跳过版本表、基线写模块版本）、`scripts/sql-pg-migration.ts`（`--module`）、`core/pull-data.ts`（合并 `pull.tables`，导出合并后的 device 清单）、`test/pull-complete.test.ts`（只在 device 判断处并上宿主导出的清单，不删现有字面量）。
-- **验收**：typecheck；`test/pull-complete.test.ts`、`test/sql-inventory.test.ts`、PostgreSQL 的结构版本测试（按仓库现有的 PG 测试方式）；新测试：假模块的两版迁移在新库、已有库（从第 1 版升到第 2 版）、PostgreSQL 基线和升级脚本上各跑一遍。
+- **动的文件**：`core/db.ts`（`openDb` 末尾跑模块迁移、建 `omem_module_versions`）、`core/sql-driver/schema.ts`（`initSchema` 写模块版本、`checkSchemaVersion` 查模块版本、`migrateSchema` 跑模块脚本）、`scripts/sql-pg-schema.ts`（跳过版本表、基线写模块版本）、`scripts/sql-pg-migration.ts`（`--module`）、`core/sql-driver/import-sqlite.ts`（源和目标都跳过 `omem_module_versions`；导入前比较源文件的模块版本）、`core/pull-data.ts`（合并 `pull.tables`，导出合并后的 device 清单）、`test/pull-complete.test.ts`（只在 device 判断处并上宿主导出的清单，不删现有字面量）。
+- **验收**：typecheck；`test/pull-complete.test.ts`、`test/sql-inventory.test.ts`、`test/postgres-import.test.ts` 不改通过，PostgreSQL 的结构版本测试（按仓库现有的 PG 测试方式）；新测试 `test/module-migrations.test.ts` 覆盖 3.6 末尾那张表的六个场景，PostgreSQL 的四个照 `test/postgres-import.test.ts` 的方式只在有 PostgreSQL 时跑。
 
 **A3 扩展点**（约 450–600 行，依赖：A0，与 A1、A2 并行）
 
