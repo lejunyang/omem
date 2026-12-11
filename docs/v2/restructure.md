@@ -422,5 +422,6 @@ src/
 - **模块宿主的骨架**（`src/kernel/modules/`）：`manifest.ts` 是模块清单的类型，`src/app/module-list.ts` 是全部内置模块的静态表（内核只在 `host.ts` 一处读它），`host.ts` 按依赖排序、检查成环，启动时 `applyModuleSwitch` 读设置 `modules.disabled`，把关着的模块和依赖它们的模块从进程级的表里撤掉；`extensions(point)` 给核心路径遍历模块登记的处理者。改开关要重启。
 - **工具跟着开关走**：模块的工具文件用 `moduleDef("<模块>")` 登记，启动时关着的离开登记表；不经启动流程打开数据的入口（命令行）靠“是否可用”的判断同样拦住。设计模块是第一个（`src/uidesign/module.ts`）。搬工具的脚本加了 `--module`。
 - **工具分组和标记进清单**：设计模块的四个分组（`uidesign`、`uidesign-proto`、`uidesign-fix`、`figma-canvas`）和交结果、开编码轮两种标记从 `src/agents/tool-help.ts` 搬到它的清单（`src/uidesign/module.ts`，内容分在 `module/` 下六个部件文件里，一种注册项一个，并行的活各填各的）；`tool-help.ts` 引入时从模块表并进来，启动时经 `onModuleSwitch` 撤掉关着的模块的。`tools.ts` 之外的进程级表（权限项、接口规则）以后照这个办法接。
+- **第二个模块**：Mock（`src/mocks/module.ts`，id `mocks`）：三个 Mock 集工具搬到 `src/mocks/tools/`，`link_site` 和分组 `mock` 一起归它。它的接口、拉取条目还在核心文件里，等接口和迁移那两件做完再搬。清单的形状对第二个模块够用，没有为它加字段。
 - **接缝清单和接口草案**在 `restructure/modules.md`：每种注册项现在怎么实现、设计模块和核心的每一处接缝、清单类型、开关语义、迁移兼容、第 1 期怎么拆。开头一节写了它和 main 上现状的出入，以及剩下的四件（接口和权限项、迁移和拉取、扩展点、配置和命令行）。
 - **还没做的**：清单里除依赖和扩展点以外的字段（工具分组和标记、权限项、接口、配置段、空间设置、迁移、拉取、启动、命令行）宿主还没读；没有设置界面和 `omem modules` 命令；`ToolContext` 类型还在 `tools.ts`；工具在列表里的先后顺序变了（搬出去的排到最前，跑过的测试没有依赖顺序的）。拆法见 `restructure/modules.md` 第四部分。

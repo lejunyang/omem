@@ -9,16 +9,12 @@ import { plainAgentMarkupDeep } from "../core/agent-markup.ts";
 import { closeDesktopExecutor } from "./desktop-executor.ts";
 import { classSchema, specAiSchema } from "../core/ai-policy-schema.ts";
 import { proposalArgs, startPolicyDraft, submitPolicyDraft } from "./ai-policy-proposal.ts";
-import { listMockSets, getMockSet, getMockSpace } from "../mocks/store.ts";
-import { proposalInput, proposeMockChange } from "../mocks/proposals.ts";
 import { scopeText } from "../uidesign/spec.ts";
 import { actTool, fetchTool, readTool, replayTool, tabsTool, waitTool, type BrowserOrigin } from "../remote/browser-tools.ts";
 import { tabsOverviewTool, tabsProposeTool } from "../remote/browser-tabs-tools.ts";
 import { submitTabPlanTool } from "../remote/browser-tabs-plan.ts";
 import { loginProposeTool, loginStateTool, loginSwitchTool } from "../remote/browser-login-tools.ts";
 import type { ImageToolOutput } from "./mcp-server.ts";
-import { linkSiteTool } from "../mocks/sites.ts";
-import { siteQuerySchema } from "../mocks/hosts.ts";
 import { proposalSchema as operationRuleProposal, proposeOperationRule } from "../remote/operation-rule.ts";
 import { BROWSER_STEPS_FILE, browserStepsSchema, validateBrowserSteps } from "../remote/browser-steps.ts";
 import { groupPick, policyScope } from "./ai-policy.ts";
@@ -59,6 +55,7 @@ import { checkFields, checkView, fieldsSchema, viewSchema } from "./ui-blocks.ts
 import { def, tools, type Tool } from "../kernel/tools/registry.ts";
 import { canRead, codeSpace, inScope, runThread, space, writeSpace } from "../kernel/tools/scope.ts";
 // Tools that live with their module register themselves on import (docs/v2/restructure.md §4).
+import "../mocks/tools/index.ts";
 import "../uidesign/tools/index.ts";
 const PAGE_MAX_CHARS = 300_000;
 import { createHash, randomBytes } from "node:crypto";
@@ -1942,7 +1939,6 @@ def({
   handler: async (ctx, a) => (await import("../remote/recordings.ts")).readRecording(ctx.app, a.id, ctx.userId ?? OWNER, a),
 });
 
-def(linkSiteTool);
 def(tabsTool);
 def(tabsOverviewTool);
 def(tabsProposeTool);
@@ -1955,35 +1951,6 @@ def(loginStateTool);
 def(loginProposeTool);
 def(loginSwitchTool);
 def(replayTool);
-def({
-  name: "list_mock_sets", description: "按空间或站点查 Mock 集的场景概要。每页最多 100 项，用上一页最后的 id 传 after。",
-  schema: siteQuerySchema.extend({ space: z.string().max(100).optional() }),
-  handler: (ctx, a) => JSON.stringify(listMockSets(ctx.app, {
-    ...a, spaces: a.space ? [space(ctx, a.space)] : ctx.spaces,
-  })),
-});
-def({
-  name: "read_mock_set", description: "读取 Mock 集、其中一个接口（含变体）或一个场景。",
-  schema: z.strictObject({ id: z.string().max(80), interface: z.string().max(80).optional(), scene: z.string().max(80).optional() })
-    .refine(a => !(a.interface && a.scene), "一次选接口或场景中的一种"),
-  handler: (ctx, a) => {
-    space(ctx, getMockSpace(ctx.app, a.id));
-    const set = getMockSet(ctx.app, a.id);
-    if (!a.interface && !a.scene) return JSON.stringify(set);
-    const value = a.interface ? set.content.interfaces.find(v => v.id === a.interface) : set.content.scenes.find(v => v.id === a.scene);
-    if (!value) throw new HttpError(404, "集里找不到指定的接口或场景");
-    return JSON.stringify({ id: set.id, revision: set.revision, value });
-  },
-});
-def({
-  name: "propose_mock_change", write: true, schema: proposalInput,
-  description: "按顺序试套一组有出处和理由的小改动，交给用户预览和接受。新建集从 create 开始，其余条目按 id 添加或替换。",
-  handler: (ctx, a) => {
-    const target = writeSpace(ctx, a.setId ? getMockSpace(ctx.app, a.setId) : a.space, "sources.edit");
-    if (a.space && a.space !== target) throw new HttpError(400, "集不在指定空间");
-    return JSON.stringify(proposeMockChange(ctx.app, a, target, ctx.runId, runThread(ctx)));
-  },
-});
 
 def({
   name: "borrow_browser_profile",
