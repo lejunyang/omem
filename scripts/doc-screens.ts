@@ -211,8 +211,10 @@ upsertSource(app, { spaceId: "refund", kind: "chat", uri: "lark:oc_demo_dm", tit
 upsertSource(app, { spaceId: "refund", kind: "web", uri: "https://example.com/payments/refund-rounding", title: "退款金额的尾差处理", text: "尾差归最后一行是常见做法。", meta: { url: "https://example.com/payments/refund-rounding" } });
 upsertSource(app, { spaceId: "refund", kind: "meeting", uri: "lark:minutes:demo_weekly", title: "妙记：退款改造周会", text: "阿青：周四上线。", meta: { date: "2026-10-23" } });
 // A repository under the project: a folder of its catalog tree on the sources page.
-mkdirSync(join(home, "refund-web"));
-createSpace(app, { id: "refund-web", name: "退款前端", kind: "repo", rootPath: join(home, "refund-web"), parentId: "refund" });
+// A deep checkout path on purpose: long values are where rows push past their card (scripts/screens.ts checks it).
+const refundWeb = join(home, "repos", "refund-platform-monorepo-7f3c2a91d0be", "frontend", "packages", "refund-web-admin-console");
+mkdirSync(refundWeb, { recursive: true });
+createSpace(app, { id: "refund-web", name: "退款前端", kind: "repo", rootPath: refundWeb, parentId: "refund" });
 for (const uri of ["src/pages/RefundApply.vue", "src/pages/RefundRecords.vue", "src/api/refund.ts"]) upsertSource(app, { spaceId: "refund-web", kind: "code", uri, title: uri, text: `// ${uri}\nexport default {};\n` });
 setNodeLevel(app, "refund", "chat:oc_demo_alert", "ignore", "owner", { reason: "机器人通知" });
 setNodeLevel(app, "refund", "wn:wn_old", "reference", "agent", { reason: "已被 2026 年的方案取代" });
