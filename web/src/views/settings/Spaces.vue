@@ -482,9 +482,9 @@ onMounted(() => {
               <input v-model="editing.settings.setupCommand" class="input mono" placeholder="不填按锁文件自动选（pnpm / yarn / npm / bun）；填 none 不准备" />
             </label>
             <label v-if="editing.kind === 'repo'" class="field">
-              <span>预览命令（一行一个“名字: 命令”，只有一条可以不写名字）</span>
-              <textarea v-model="editing.settings.previewCommands" class="textarea mono" rows="3" placeholder="主站: pnpm --dir apps/main dev & pnpm --dir apps/sub dev & wait&#10;H5: pnpm --dir wap/h5 dev" />
-              <HelpText>在交办的工作区里起服务，从你的电脑打开看效果。端口不用填：omem 认出命令开的端口，按同样的端口号转到你电脑上（经 omem peer open 打开 omem 时），写死 localhost 端口的项目也能用。同一仓库同时只开一个，没人看 30 分钟后停掉。</HelpText>
+              <span>预览命令（一行一个“名字: 命令”，只有一条可以不写名字；一条命令起几个服务时写“名字@主端口: 命令”）</span>
+              <textarea v-model="editing.settings.previewCommands" class="textarea mono" rows="3" placeholder="主站@5555: pnpm --dir apps/main dev & pnpm --dir apps/sub dev & wait&#10;H5: pnpm --dir wap/h5 dev" />
+              <HelpText>在交办的工作区里起服务，从你的电脑打开看效果。端口不用填：omem 认出命令开的端口，按同样的端口号转到你电脑上（经 omem peer open 打开 omem 时），写死 localhost 端口的项目也能用。一条命令起了几个服务（主应用加子应用）时，在名字后面写“@主端口”，打开预览和原型截图都对着它；不写时 omem 取第一个返回网页的端口，谁先编译好就是谁。同一仓库同时只开一个，没人看 30 分钟后停掉。</HelpText>
             </label>
             <label v-if="editing.kind === 'repo'" class="field">
               <span>设备的外部 Agent 可以运行的命令（一行一个“名字: 命令”）</span>

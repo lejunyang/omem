@@ -674,7 +674,8 @@ export function previewNames(text: string | undefined): string[] {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
     const m = /^([^:：=/$'"`\s][^:：=/$'"`]*?)\s*[:：]\s*(\S.*)$/.exec(line);
-    out.push(m ? m[1].trim() : out.length ? `命令 ${out.length + 1}` : "预览");
+    // `名字@5555` names the command's main port (src/agents/previews.ts previewCommands): not part of its name.
+    out.push(m ? m[1].trim().replace(/\s*@\s*\d{2,5}$/, "") || m[1].trim() : out.length ? `命令 ${out.length + 1}` : "预览");
   }
   return out;
 }
