@@ -3,7 +3,7 @@
 这份文档给第 1 期（[restructure.md](restructure.md) 第 4、11 节）拆交办用：先写清每种注册项现在怎么实现，再列出 `src/uidesign` 和核心之间的每一处接缝，然后给出模块清单的类型草案，最后拆成可以并行的编码交办。
 
 - **依据**：2026-12-12 的 `docs/restructure-modules` 分支（基于 `9783a07d7`）。行号是大致位置，文件会变；函数名和常量名照实写。
-- **分层**：`scripts/structure-layers.ts`（任务里说的“每个文件归哪层”）在仓库和在途分支里都还不存在，第 0 期还没交。本文按 restructure.md 第 9 节的目录推断层次，推断的地方写明。
+- **分层**：每个文件归哪层按 `scripts/structure-layers.ts` 的 `RULES`（第 0 期，已合进本分支）；逆向和跨模块引入的计数按 `scripts/structure-layers-baseline.json`。
 
 ## 第一部分：每种注册项现在怎么实现
 
@@ -199,32 +199,31 @@
 
 ### 2.2 它向外依赖了谁
 
-按引入的目标文件统计（`src/uidesign` 下全部 `import` 和 `await import`，括号里是处数）。层次按 restructure.md 第 9 节推断。
+按引入的目标文件统计（`src/uidesign` 下全部 `import` 和 `await import`，括号里是处数）。层次按 `structure-layers.ts` 的 `RULES`，`uidesign/` 是 `loops:uidesign`。“基线”是 `structure-layers-baseline.json` 里这一对模块的引入处数。
 
-| 目标 | 文件 | 推断的层 | 是否允许 |
+| 目标 | 文件 | 层 | 是否允许 |
 | --- | --- | --- | --- |
 | `core` | `app`（35）、`util`（31）、`users`（24）、`db`（14）、`spaces`（13）、`git`（6）、`notify`（3）、`health`（2）、`tools`（1） | 内核 | 允许 |
 | `auth` | `permissions`（6）、`connection-sharing`（1） | 内核 | 允许 |
 | `items` | `store`（7）、`access`（2）、`materials`（2） | context | 允许 |
-| `agents`（运行时） | `runs`（7）、`artifacts`（5）、`sandbox`（3）、`asks`（2）、`ui-blocks`（2）、`specs`（2）、`inbox`（2）、`tools`（2，只引入 `ToolContext` 类型）、`threads`（1）、`runner`（1）、`types`（1） | 内核（agent、asks、tools） | 允许 |
-| `agents`（编码） | `code`（4）、`code-works`（3）、`code-delegate`（2）、`code-tasks`（2）、`code-check-state`（1）、`code-branch`（1）、`review`（1）、`review-fix`（1）、`workspaces`（3）、`worktree-index`（3） | 环节 `loops/coding` | **不允许** |
-| `agents`（预览） | `previews`（10）、`preview-access`（6）、`preview-hooks`（2） | 环节 `loops/coding/preview` | **不允许**（`preview-hooks` 本身是登记接口） |
-| `mocks` | `preview-mock.ts` 引 `match`、`schema`、`store`；`walk.ts` 引 `sites` | 环节 `loops/mocks` | **不允许** |
-| `situations` | `briefs.ts` 引 `chat`（`situationOfRun`）、`instances`（`deliverSituation`） | 环节 | **不允许** |
-| `channels/listen` | `briefs.ts` 引 `getContext` | 环节（采集与观察）；没确认 | **不允许** |
-| `remote` | `probe-browser.ts` 引 `browser-bridge`、`browser-tools`；`probe-server.ts` 引 `aad` | 第 9 节没写 `remote` 归哪层 | 没确认 |
-| 仓库根的 `plugins/figma` | `figma-probe.ts` 引 `api.ts`（`figmaJson` 等）、`probe.ts`（`figmaToProbe`）；`figma-plugin/tools.ts` 引 `probe.ts` | 内置插件的代码 | **不允许**（宿主代码运行时引入插件代码，而插件又类型引入宿主） |
+| `agents`（运行时） | `runs`（7）、`artifacts`（5）、`sandbox`（3）、`asks`（2）、`ui-blocks`（2）、`specs`（2）、`inbox`（2）、`tools`（2，只引入 `ToolContext` 类型）、`threads`（1）、`runner`（1）、`types`（1） | `kernel:agent`、`kernel:asks`、`kernel:tools` | 允许 |
+| `agents`（编码） | `code`（4）、`code-works`（3）、`code-delegate`（2）、`code-tasks`（2）、`code-check-state`（1）、`code-branch`（1）、`review`（1）、`review-fix`（1）、`workspaces`（3）、`worktree-index`（3） | `loops:coding` | **不允许**（基线 19） |
+| `agents`（预览） | `previews`（10）、`preview-access`（6）、`preview-hooks`（2） | `kernel:preview`（`agents/previews.ts agents/preview-*`） | 允许 |
+| `mocks` | `preview-mock.ts` 引 `match`、`schema`、`store`；`walk.ts` 引 `sites` | `loops:mocks` | **不允许**（基线 4） |
+| `situations` | `briefs.ts` 引 `chat`（`situationOfRun`）、`instances`（`deliverSituation`） | `loops:situations` | **不允许**（基线 2） |
+| `channels/listen` | `briefs.ts` 引 `getContext` | `loops:intake` | **不允许**（基线 1） |
+| `remote` | `probe-browser.ts` 引 `browser-bridge`、`browser-tools`；`probe-server.ts` 引 `aad` | `adapters:remote` | **不允许**（环节只能引入内核和 context，基线 3） |
+| 仓库根的 `plugins/figma` | `figma-probe.ts` 引 `api.ts`（`figmaJson` 等）、`probe.ts`（`figmaToProbe`）；`figma-plugin/tools.ts` 引 `probe.ts` | 不在 `src/` 下，分层测试不管 | **不该有**（宿主代码运行时引入插件代码，而插件又类型引入宿主） |
 
 不允许的几类，建议的解法：
 
 | 依赖 | 建议 | 理由 |
 | --- | --- | --- |
 | 编码（`code*`、`review*`、`workspaces`、`worktree-index`） | **承认依赖**：第 1 期把这些引入写进依赖方向测试的基线（编码还不是模块，不能写进 `requires`）；第 2 期编码变成模块后改成 `requires: ["coding"]`，只允许引入它的 `api.ts`（3.7）。反方向（`code.ts`、`code-branch.ts` 认识 `uidesign`）全部改成编码环节开的扩展点：`reviewFacts`、`codeTurnGuards`、`workspaceHolders` | 原型转正、只改样式的交办本来就是“发起一次交办”，经事件绕一圈只会更难懂。单向依赖加显式声明，比“L2 之间一律不引入”更符合实际 |
-| 预览（`previews`、`preview-access`） | 同上，算在 `coding` 依赖里（第 9 节把预览放在 `loops/coding/preview`） | 原型的预览就是交办的预览 |
 | `mocks` 的 `match` / `schema` / `store` | `preview-mock.ts` 不引入 `uidesign` 的任何东西，它是 Mock 功能放错了目录：搬到 `mocks`，由 Mock 模块登记预览钩子。它读的空间设置键 `uidesign.previewMock` 是数据路径，保持不变 | 关掉界面设计时，预览的 Mock 不该跟着没了 |
 | `mocks/sites` 的 `resolveBrowserSite` | “按网址认空间”上移到内核的空间（和 `site-settings.ts` 一起）。`core/spaces.ts` 现在就引入 `mocks/site-settings.ts`，本身也是内核引入环节 | 认站点被 `tools.ts`、`http.ts`、`spaces.ts`、`walk.ts` 共用，属于空间的设置。没确认：`sites.ts` 里“问本人这是哪个空间”的提问卡部分是否一起上移 |
 | `situations`、`channels/listen`、`inbox`（`briefs.ts` 把设计同学的回答投回提问的会话） | 经内核接口：内核提供“把一段话投回某个会话”（`deliverToConversation`），持续跟进在内核登记“这个会话归我投递”的处理者；`situationOfRun` 改成同一处的查询 | 投递回会话是内核（提问与通知）的事；`briefs.ts` 不该知道会话背后是持续跟进还是普通对话 |
-| `remote` | 等第 0 期的分层清单定归属。若归内核（浏览器桥和桌面控制是宿主能力），则允许 | 没确认 |
+| `remote`（浏览器桥、桌面控制） | **承认依赖**，留在基线里（`loops:uidesign>adapters:remote` 3 处）；以后由内核开“浏览器和桌面”的接口，`remote` 作为它的实现，和第 8 节渠道契约同一个思路 | 页面快照本来就要开浏览器和桌面；第 1 期验收不需要先拆这层 |
 | `plugins/figma` | 第 1 期：类型（`Probe`、`ProbeNode`、`Tokens`）移到 `packages/plugin-sdk`，消掉插件 → 宿主的引入；`figma-probe.ts` 对 `plugins/figma/api.ts`、`probe.ts` 的运行时引入进依赖方向测试的基线，写明“依赖内置插件的库代码”（3.7）。第 2 期再看能不能改成经 Figma 插件注册的读取器 | 两边都是仓库内代码，先把方向理成单向 |
 
 ## 第三部分：模块接口草案
@@ -596,7 +595,7 @@ export interface ExtensionPoints {
 
 - **声明**：`requires` 只写别的一方模块。宿主按它排序（有环就启动失败），被依赖的关着时依赖方一起关，`syncModules` 的日志里写明“uidesign 因为依赖的 X 关着而关闭”。
 - **还不是模块的环节**：`uidesign` 对编码、预览、Mock、持续跟进、仓库根 `plugins/figma` 的引入（2.2）不写进 `requires`，进第 0 期依赖方向测试的基线，每条带一句理由；只减不增。编码变成模块后改成 `requires: ["coding"]`，并只允许引入它的 `api.ts`。
-- **怎么防**：第 0 期的依赖方向测试按目录判断层，再加一条模块规则：`src/<模块>/` 下的文件只能引入内核、context 层、自己目录、以及 `requires` 里模块的 `api.ts`；内核里只有 `src/core/modules.ts` 可以引入 `src/module-list.ts`。反方向（核心认识模块）用同一个测试拦：内核、context 和其他环节的文件引入 `src/<模块>/` 一律算违规（基线里是第二部分列的那些，B、A3 交办之后应清零）。
+- **怎么防**：第 0 期的依赖方向测试按目录判断层，再加一条模块规则：`src/<模块>/` 下的文件只能引入内核、context 层、自己目录、以及 `requires` 里模块的 `api.ts`；内核里只有 `src/core/modules.ts` 可以引入 `src/module-list.ts`。反方向（核心认识模块）用同一个测试拦：内核、context 和其他环节的文件引入 `src/<模块>/` 一律算违规。现在的基线是 `kernel:tools` 23、`kernel:http` 11、`kernel:modules`（`src/plugins`）3、`kernel:identity` 2、`kernel:agent` 2、`loops:coding` 2、`adapters:channels/lark` 1，B、A3 交办之后应清零，每个交办合进去时用 `--update-baseline` 降下来。
 
 ## 第四部分：第 1 期怎么拆
 
@@ -732,7 +731,6 @@ B1 + B2 + B3 + A3 + A4 + A5 ── E 关着启动的验收测试
 
 **没确认**
 
-- `scripts/structure-layers.ts` 还不存在，第二部分的“推断的层”要等第 0 期的分层清单核对，尤其是 `remote/`（浏览器桥、桌面控制）和 `channels/listen.ts`。
 - 清单引入链会不会形成循环：`module-list.ts` 由 `core/modules.ts` 引入，而 `tools.ts`、`capabilities.ts`、`pull-data.ts` 在引入时就读它。A0 要先用一个空清单验证引入顺序，再让 B1 把真正的工具放进去。
 - 关着时扩展和 Figma 插件收到 404 怎么提示；工作区被回收后原型能不能自己恢复预览。
 - 停用的插件的通用路由各返回什么，没有逐条核对。
