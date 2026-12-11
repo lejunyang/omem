@@ -3,7 +3,7 @@ import { returnChildReport } from "./wakes.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { deliveryPlan, notify, type NotifyTone } from "../core/notify.ts";
-import { HttpError, now, webLink } from "../core/util.ts";
+import { HttpError, now, webLink, sameJson } from "../core/util.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "./asks.ts";
 import { confirmLongTaskBrief, changeLongTask, followAiLabel, getLongTask, longTaskName, saveLongTaskReport, type LongTask } from "./long-tasks.ts";
 import { addRunEvent, getRun } from "./runs.ts";
@@ -283,7 +283,7 @@ export function flushSupervisorPush(app: App, task: LongTask) {
 /** The same thing asked again: the task question it answers, or the same words, choices and deliveries. */
 const sameQuestion = (a: Report["askOwner"][number], b: Report["askOwner"][number]) =>
   a.questionId && b.questionId ? a.questionId === b.questionId
-    : a.question === b.question && JSON.stringify([a.options, a.deliveries ?? []]) === JSON.stringify([b.options, b.deliveries ?? []]);
+    : a.question === b.question && sameJson([a.options, a.deliveries ?? []], [b.options, b.deliveries ?? []]);
 
 function offerOwnerQuestions(app: App, task: LongTask, runId: string, asked: Report["askOwner"]) {
   // A round that still waits on the owner repeats its question: the card already sent stands, no second one.
