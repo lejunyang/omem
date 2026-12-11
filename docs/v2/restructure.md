@@ -429,6 +429,7 @@ src/
 
 - **M1 设计模块迁移**：十组路由注册和全部 41 条规则在 `src/uidesign/module/http.ts`，三项权限在 `module/access.ts`。修复与原型转正监听、预览批注和 Mock 钩子在 `module/start.ts`，按调用时动态加载；主程序在 worker 前等待启用模块的 `start`，清单允许异步返回停止函数。独立 `startServer` 经设计模块的路由登记接起同一个启动部件，两个入口只登记一次。核心 `server/http.ts`、`auth/routes.ts`、`auth/capabilities.ts` 不再引用设计模块。扩展点类型移入新内核文件后，对仍在编码环节的 `WorktreeRef` 多一处类型引入（32 → 33），依赖基线如实更新；宿主接口对设计模块的引入为 0，超限文件体量基线下调。
 - **M1 宿主登记**：权限项和接口规则由清单并入各自的表，用 `onModuleSync` 重算；模块权限关闭后对所有人失效，原授权行保留。核心路由后注册启用模块的接口，`GET /api/modules` 返回启用列表。交付检查和运行额外工具改走 `finishChecks`、`runToolGrants`，设计模块登记原处理函数。入口是 `src/auth/capabilities.ts`、`src/auth/routes.ts`、`src/kernel/tools/module-hooks.ts`；假模块的关闭与恢复见 `test/kernel/module-routes.test.ts`。同步处理者在 ESM 模块图尚未加载完时先登记，图加载完成后首次执行，避免同步扩展处理者经权限代码绕回宿主；原生入口回归在 `test/esm.test.ts`。
+- **M2：模块自己的迁移链和拉取清单**：`src/kernel/modules/migrations.ts` 在核心链后逐版事务升级，版本记在 `omem_module_versions`，关闭模块也跑，核心版本不变。PostgreSQL 基线记录模块版本，初始化核对，服务启动检查，升级脚本用 `node scripts/sql-pg-migration.ts --module <模块> <版本>` 生成。拉取合入全部模块的表；设计的七项规则和两张本机表在 `src/uidesign/module/data.ts`。
 
 - **登记表和范围函数进内核**：`src/kernel/tools/registry.ts`（`Tool`、`tools`、`def`）、`src/kernel/tools/scope.ts`（`space`、`canRead`、`inScope`、`writeSpace`、`codeSpace`、`runThread`）。`src/agents/tools.ts` 从这两个文件引入，别的模块的工具文件也从这里引入，不再需要写在 `tools.ts` 里。
 - **第一个模块的工具搬出去了**：`uidesign_*` 15 个和 `figma_canvas_*` 5 个到 `src/uidesign/tools/`（`spec.ts`、`protos.ts`、`checks.ts`、`canvas.ts`、`index.ts`）。`tools.ts` 从 10,961 行降到 10,365 行，工具注册引入设计模块从 23 处降到 4 处。
@@ -442,4 +443,4 @@ src/
 - **命令行**：`omem modules` 列出模块和状态，`omem modules disable <id>` / `enable <id>` 改设置（`src/app/cli-modules.ts`）。
 - **网页**：`GET /api/me` 带上 `modulesOff`（这个进程里关着的模块）；导航项标了 `module` 的在模块关着时不显示（本人也一样），直接打开它的页面回到首页（`web/src/App.vue`、`web/src/lib/caps.ts` 的 `moduleOn`）。设计页接了；设置卡、空间设置、账号页、数据页里设计模块的部分还没跟着隐藏。
 - **启动日志里看到的**：模块关着时它随带的插件（`plugins/uidesign`）仍然加载，并提示档案里写的工具不存在。清单的 `plugin` 字段接上之后才会跟着不加载。
-- **还没做的**：清单里的配置段、空间设置、迁移、拉取和命令行仍待接入；没有设置界面；`ToolContext` 类型还在 `tools.ts`；工具在列表里的先后顺序变了（搬出去的排到最前，跑过的测试没有依赖顺序的）。拆法见 `restructure/modules.md` 第四部分。
+- **还没做的**：清单里的配置段、空间设置和命令行仍待接入；没有设置界面；`ToolContext` 类型还在 `tools.ts`；工具在列表里的先后顺序变了（搬出去的排到最前，跑过的测试没有依赖顺序的）。拆法见 `restructure/modules.md` 第四部分。
