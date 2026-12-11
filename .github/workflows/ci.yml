@@ -1,0 +1,101 @@
+# Checks on every push and every pull request: the typecheck, the tests under test/, and the Chrome
+# extension's check (types, unit tests, build). A pull request from a branch of this repository is
+# already checked by the push, so pull_request runs only for pull requests from forks.
+# publish.yml calls this workflow (workflow_call) and publishes nothing unless it passes.
+# The root tests import code from chrome/ and the extension imports contracts from src/, so every job
+# installs both the app's and the extension's dependencies.
+# Not here: the extension's e2e tests (chrome/e2e) load the built extension into a real Chromium;
+# run them locally with `pnpm --filter omem-chrome run test:e2e`.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Called from publish.yml, github.workflow is "publish", so that run never cancels this one or is cancelled by it.
+  # A newer push to the same branch cancels the older run; on main every run finishes.
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# Node is the version osdk.toml pins for development ([tools] node).
+jobs:
+  typecheck:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.18.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @omem-ai/app --filter omem-chrome
+      - run: pnpm run typecheck
+
+  test:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    # The ~800 test files take about an hour on one 4-core runner, so they are split across four.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    name: test (${{ matrix.shard }}/4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.18.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @omem-ai/app --filter omem-chrome
+      # Many tests commit to throwaway git repositories, and the runner has no global identity.
+      - run: |
+          git config --global user.name "omem ci"
+          git config --global user.email "ci@example.invalid"
+      # The sandbox tests start real runs: bubblewrap for the sandbox (osdk.toml [sys.pkg]) and the
+      # Python FUSE binding for the read-only data view (scripts/sandbox-view.py). Ubuntu 26.04 has no
+      # python3-fuse package, so the jobs stay on 24.04, whose bubblewrap (0.9) has no --overlay: the
+      # writable HOME layer needs 0.10 or later, so 0.11 is built from source.
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-fuse meson ninja-build libcap-dev pkg-config
+          git clone --quiet --depth 1 --branch v0.11.0 https://github.com/containers/bubblewrap "$RUNNER_TEMP/bubblewrap"
+          meson setup "$RUNNER_TEMP/bubblewrap/build" "$RUNNER_TEMP/bubblewrap" --prefix=/usr -Dman=disabled -Dtests=false
+          sudo ninja -C "$RUNNER_TEMP/bubblewrap/build" install
+      # Ubuntu 24.04's AppArmor stops unprivileged user namespaces, so bubblewrap can't start and every
+      # sandbox test would be skipped. Allow them on this throwaway runner, then check that a sandbox
+      # with an overlay starts.
+      - run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --version
+          bwrap --ro-bind / / --dev /dev --proc /proc --overlay-src /tmp --tmp-overlay /tmp true
+      - run: pnpm exec vitest run --shard=${{ matrix.shard }}/4
+
+  chrome:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.18.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @omem-ai/app --filter omem-chrome
+      - run: pnpm --filter omem-chrome run check

@@ -54,7 +54,9 @@ describe("logging in", async () => {
   process.env.OMEM_TEST_LARK_SECRET = "test-secret";
   writeFileSync(join(home, "config.json"), JSON.stringify({ webUrl: "http://omem.test", lark: { appId: "cli_test", appSecretEnv: "OMEM_TEST_LARK_SECRET", ownerOpenId: "ou_owner" }, auth: { enabled: true } }));
   const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
-  afterAll(() => server.close());
+  // A response whose body the test never reads keeps its connection busy, and close() would wait for it
+  // (about 70 s, past the hook's 10 s): drop the test's connections first.
+  afterAll(() => { server.server.closeAllConnections(); return server.close(); });
   const base = app.baseUrl!;
 
   // From another machine: through a reverse proxy, so not this machine.

@@ -50,13 +50,19 @@ export async function runPluginStage(ctx: RunContext) {
   const item = getItem(app, itemId), entry = stageRunners.get(d.by.runner), by = { actor: d.by.runner, runId: r.id };
   const deadline = d.budget?.minutes === undefined ? Infinity : Date.parse(s.enteredAt!) + d.budget.minutes * 60_000;
   let result = r.output.runnerResult ? resultSchema.parse(r.output.runnerResult) : undefined;
+  // The timer set to the deadline can fire a millisecond before Date.now() reaches it (the
+  // monotonic loop clock and the wall clock round differently): it still means the deadline.
+  let expiry: AbortSignal | undefined;
+  const due = () => Date.now() >= deadline || !!expiry?.aborted;
   try {
     if (!entry || entry.spaces.length && !entry.spaces.includes(item.spaceId)) throw Error("当前空间的运行器不可用");
     if (!runnerApproved(app, f.definition, itemId)) throw Error("插件运行器需要本人确认");
     if (!result || result.status === "running") {
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw Error("已到阶段时限");
-      const signal = entry.context(app, item.userId, item.spaceId, AbortSignal.any([ctx.signal, AbortSignal.timeout(Math.min(5000, remaining))])).signal;
+      const timeout = AbortSignal.timeout(Math.min(5000, remaining));
+      if (remaining <= 5000) expiry = timeout;
+      const signal = entry.context(app, item.userId, item.spaceId, AbortSignal.any([ctx.signal, timeout])).signal;
       if (result && entry.def.check) {
         const ref = result.ref;
         result = resultSchema.parse(await untilAbort(signal, () => entry.def.check!(ref, signal)));
@@ -66,14 +72,14 @@ export async function runPluginStage(ctx: RunContext) {
           attempt: s.attempt, idempotencyKey: r.id }, signal)));
       }
       ctx.output({ runnerResult: result });
-      if (Date.now() >= deadline) throw Error("已到阶段时限");
+      if (due()) throw Error("已到阶段时限");
       if (result.status === "running") throw new ResumeRunAt(Math.min(deadline, Date.now() + 30_000));
     }
     if (result.status === "failed") throw Error(result.summary || "插件执行失败");
   } catch (e) {
     if (e instanceof ResumeRunAt) throw e;
-    const note = Date.now() >= deadline ? "已到阶段时限" : String(e);
-    if (!ctx.signal.aborted && Date.now() >= deadline) await cancelRunnerJob(app, getRun(app, r.id));
+    const note = due() ? "已到阶段时限" : String(e);
+    if (!ctx.signal.aborted && due()) await cancelRunnerJob(app, getRun(app, r.id));
     if (!ctx.signal.aborted) await reportStage(app, itemId, stageId, { state: "blocked", waitingOn: "owner", note,
       evidence: [r.id], pluginEvidence: result?.evidence }, by);
     throw Error(note);

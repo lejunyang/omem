@@ -244,6 +244,14 @@ export function privateTmpAlias(privateTmp?: string) {
   return p.startsWith("/") && !inside(p, "/tmp") ? p : undefined;
 }
 
+/** What `read` returns, or undefined when this user may not look (EACCES): such a path is out of a run's reach as well. */
+function unlessDenied<T>(read: () => T): T | undefined {
+  try { return read(); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EACCES") return undefined;
+    throw e;
+  }
+}
+
 export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   const pinned = new Set<string>();
   const rank = { dir: 0, tmpfs: 1, overlay: 2, ro: 3, layer: 4, rw: 5 } as const;
@@ -292,8 +300,12 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
     snapshots.set(parent, mount?.kind === "rw" ? "rw" : "ro");
   }
   for (const [parent, access] of [...snapshots].sort(([a], [b]) => depth(a) - depth(b))) {
+    // A parent this user may not list (/run/podman is root's 0700 where podman runs as a system service)
+    // cannot be projected; the run is the same user, so it cannot list it either. A login inside it the
+    // user can still reach is masked on its own below; one it cannot reach needs no mask.
+    const dir = unlessDenied(() => opendirSync(parent));
+    if (!dir) continue;
     ops.set(parent, { path: parent, kind: "tmpfs" });
-    const dir = opendirSync(parent);
     try {
       let count = 0;
       for (let entry; (entry = dir.readSync());) {
@@ -322,9 +334,9 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   const pointers = (plan.pointers ?? []).flatMap(p => ["--ro-bind", p.source, p.path]);
   const binds = (plan.binds ?? []).flatMap(p => ["--bind", p.source, p.path]);
   // Apply credential masks last, including inside writable caches or a mounted account HOME.
-  const configs = configFiles.filter(path => credentials.includes(path) && statSync(path, { throwIfNoEntry: false })?.isFile());
+  const configs = configFiles.filter(path => credentials.includes(path) && unlessDenied(() => statSync(path, { throwIfNoEntry: false }))?.isFile());
   const masks = credentials.filter(path => !configs.includes(path)).flatMap(path => {
-    const stat = statSync(path, { throwIfNoEntry: false });
+    const stat = unlessDenied(() => statSync(path, { throwIfNoEntry: false }));
     if (!stat) return [];
     return stat.isDirectory() ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path];
   });

@@ -48,6 +48,18 @@ updated: 2026-12-12
 - **场景链接按现在算**（`src/uidesign/protos.ts` 的 `withSceneLinks`）：版本里存的场景链接是交版本那天的（当时没有端口就是空的）。原型详情接口和 `uidesign_proto_status` 改成读的时候按预览现在的地址重算，地址用访问者进来的主机名。
 - 测试：`test/preview-direct.test.ts`。
 
+## 2026-12-11：每次推送都跑测试（CI），顺带修掉三处机器忙时才出现的问题
+
+新增 `.github/workflows/ci.yml`：每次推送和 PR 都跑类型检查、分四组的 vitest 和 Chrome 扩展检查，`publish.yml` 先跑它再发布。CI 固定在 ubuntu-24.04（26.04 没有 python3-fuse，数据视图起不来），装 python3-fuse，从源码装 bubblewrap 0.11（24.04 自带的 0.9 没有 `--overlay`，HOME 的可写层起不来），并放开 AppArmor 对非特权用户命名空间的限制。Node 用 `osdk.toml` 锁的版本。
+
+在 GitHub 的机器上跑出三处产品问题：
+
+- **挂载计划遇到读不了的目录**（`src/agents/mount-plan.ts`）：要快照的上级目录（比如属主 root、权限 0700 的 `/run/podman`）打不开时整个沙箱起不来。现在跳过读不了的目录，配置和遮蔽路径的 `stat` 同样。
+- **插件运行器到时限没取消外部作业**（`src/flows/plugin-runner.ts`）：按时限设的定时器可能比 `Date.now()` 早一毫秒到，处理器当成别的超时，阶段停下但外部作业没取消，备注是原样的 `TimeoutError`。现在时限定时器到了就算到时限。
+- **接收成员沙箱的提交偶尔失败**（`src/agents/member-git.ts` 的 `importPack`）：`git index-pack` 读到包尾校验和就退出，不等输入结束；线程池忙时文件流还没读到结尾，复制就报 “Premature close”，有效的提交被拒。现在以 index-pack 的退出码为准，复制的错误只在它也失败时才算。
+
+其余失败都是测试本身的问题（依赖本机环境、同一毫秒的先后、过期的夹具、没断开的连接），只改了测试；检索统计六万次查询的门槛从 1 秒放宽到 2 秒。
+
 ## 2026-12-11：斜杠命令可以连着写几个
 
 本人在飞书发 `/opus5.5 /topic`（用这个 AI、新开话题）时只有开头的一个命令生效，`/topic` 被当成给模型的话。
