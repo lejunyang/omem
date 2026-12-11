@@ -7,6 +7,8 @@ updated: 2026-12-12
 
 ## 2026-12-12：重构方案和结构守卫
 
+- **M4 关闭设计模块后仍可交付任务**：交付检查和原型转正监听先读模块开关，关闭时不读取模块配置、不查界面规范、不做自动对照。单项交付继续标成完成，原型阶段正常记录且不再产生模块关闭的挂钩警告。读实现从 `src/uidesign/finish-lint.ts`、`compare-migrated.ts` 开始；假 ACP 交付及阶段回归见 `test/kernel/module-config.test.ts`。
+
 - **M4 保存其他设置时保留模块配置**：公共 `configSchema` 改为保留顶层扩展键，`Config` 继续按核心严格结构推导。成员助手等保存入口再次解析配置时，设计模块的关闭选项及其他模块值不再被删除。读实现从 `src/core/config.ts` 开始；回归见 `test/kernel/module-config.test.ts` 的公共解析和成员设置 HTTP 用例。
 
 - **M4 模块配置和命令行**：实例配置的模块顶层键在解析和三方保存时保留，核心类型保持严格结构。模块用自己的 schema 读取缺省值，设置分区按清单和启用集合重算；关闭时不返回模块配置、拒绝修改，文件原值保留。设计模块的配置和 `uidesign lint` 移到 `src/uidesign/module/data.ts`，CLI 执行时由宿主统一检查开关。读实现从 `src/kernel/modules/config.ts`、`src/auth/settings-sections.ts` 和 `module/data.ts` 开始；验收见 `test/kernel/module-config.test.ts`。`setSceneCapture` 待 M1 合并后在 `module/start.ts` 补一行。

@@ -1,15 +1,28 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { join, resolve } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import "../../src/agents/jobs.ts";
+import { codeChainFor } from "../../src/agents/code-chain.ts";
+import { listTasks } from "../../src/agents/code-tasks.ts";
+import { __testHandlers, addRunEvent, createRun, getRun, setRunOutput } from "../../src/agents/runs.ts";
+import { releaseAll } from "../../src/agents/sessions.ts";
+import { createThread } from "../../src/agents/threads.ts";
 import { changedSettings, sectionByPath, settingsPatch, settingsView } from "../../src/auth/settings-sections.ts";
-import { configSchema, loadConfig, saveConfig } from "../../src/core/config.ts";
+import { agentProfileSchema, configSchema, loadConfig, saveConfig } from "../../src/core/config.ts";
+import { run } from "../../src/core/db.ts";
+import { createSpace } from "../../src/core/spaces.ts";
 import { moduleConfig } from "../../src/kernel/modules/config.ts";
 import { syncModules } from "../../src/kernel/modules/host.ts";
 import { startServer } from "../../src/server/http.ts";
 import { config as designConfig } from "../../src/uidesign/module/data.ts";
+import { listChecks } from "../../src/uidesign/checks.ts";
+import { setOpenProductionForTests, watchMigratedCompare } from "../../src/uidesign/compare-migrated.ts";
+import { lintFinishedTask } from "../../src/uidesign/finish-lint.ts";
+import { recordStage } from "../../src/uidesign/promote.ts";
+import { getProto } from "../../src/uidesign/protos.ts";
 import { testApp } from "../helpers.ts";
 
 const homes: string[] = [];
@@ -162,6 +175,70 @@ it("关闭模块后设置不返回它、修改被拒，保存其他设置仍留�
     expect((await server.inject({ url: "/api/settings?section=assistant" })).json().config.uidesign).toEqual({ lintOnFinish: false, compareOnMigrated: false });
   } finally { await server.close(); app.db.close(); }
 });
+
+it("关闭设计模块时交付检查直接跳过，不解析模块配置", async () => {
+  const app = testApp(homeWith({ modules: { disabled: ["uidesign"] }, uidesign: { lintOnFinish: "wrong" } }));
+  try {
+    expect(await lintFinishedTask(app, { rootId: "work", runId: "round", seq: 1, worktrees: [] }))
+      .toEqual({ hold: false, note: null, reply: null, check: null });
+    expect(listChecks(app, null)).toEqual([]);
+  } finally { app.db.close(); }
+});
+
+it("关闭设计模块时原型转正不自动对照，也不产生挂钩警告", async () => {
+  const app = testApp(homeWith({ modules: { disabled: ["uidesign"] } }));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const open = vi.fn(async () => ({ error: "不应启动预览" }));
+  setOpenProductionForTests(open);
+  watchMigratedCompare();
+  try {
+    const at = "2026-12-12T00:00:00Z";
+    run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,carrier,branch,status,version,confirmed_version,created_at,updated_at,stage,stages)
+      values(?,?,?,?,?,?,?,?,?,1,1,?,?,?,?)`, "udp-disabled", "personal", "personal", "示例原型", "迁移示例页面", "owner", "repo", "proto/example", "confirmed", at, at, "confirmed", "[]");
+    recordStage(app, "udp-disabled", "migrated", { kind: "host" }, { runId: "promotion", version: 1 });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(getProto(app, "udp-disabled").stage).toBe("migrated");
+    expect(open).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(listChecks(app, null)).toEqual([]);
+  } finally { setOpenProductionForTests(null); warn.mockRestore(); app.db.close(); }
+});
+
+it("关闭设计模块时假 ACP Agent 经 finish_task 仍能交付一项到 done", async () => {
+  const home = homeWith({ modules: { disabled: ["uidesign"] } });
+  const app = testApp(home);
+  const toolLog = join(home, "fake-tools.jsonl");
+  app.config.agents.profiles.push(agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath,
+    args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "tasks", FAKE_ONE_PER_TURN: "1", FAKE_TOOL_LOG: toolLog }, idleTimeoutMs: 60000 }));
+  app.config.agents.default = "fake";
+  const repo = join(home, "repo");
+  mkdirSync(repo);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8",
+    env: { ...process.env, GIT_AUTHOR_NAME: "test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "test", GIT_COMMITTER_EMAIL: "test@example.com" } });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(repo, "refund.ts"), "export const refund = 0;\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "初始示例");
+  createSpace(app, { id: "sample-web", name: "示例前端", kind: "repo", rootPath: repo });
+  const server = await startServer(app, { port: 0, quiet: true });
+  try {
+    const thread = createThread(app, { channel: "web", spaceId: "sample-web" });
+    const ask = createRun(app, { kind: "ask", spaceId: "sample-web", title: "交办", input: { conversationId: thread.id } });
+    const root = createRun(app, { kind: "code", spaceId: "sample-web", title: "示例退款", parentId: ask.id,
+      input: { task: "退款只按未发货的行计算", repos: ["sample-web"], taskMode: true } });
+    codeChainFor(app, root);
+    run(app.db, "update runs set status = 'running' where id = ?", root.id);
+    const out = await __testHandlers.get("code")!({ app, run: getRun(app, root.id), signal: new AbortController().signal,
+      event: (type, data) => addRunEvent(app, root.id, type, data), output: data => setRunOutput(app, root.id, data) });
+    setRunOutput(app, root.id, out ?? {});
+    const calls = readFileSync(toolLog, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    expect(calls.filter(call => call.name === "finish_task" && call.args.task === "T1")).toEqual([
+      expect.objectContaining({ args: expect.objectContaining({ task: "T1" }), error: null }),
+    ]);
+    expect(listTasks(app, root.id)[0]).toMatchObject({ seq: 1, state: "done" });
+    expect(listChecks(app, null)).toEqual([]);
+  } finally { releaseAll(); await server.close(); app.db.close(); }
+}, 120_000);
 
 it("真实 CLI：lint 保持输出和退出码，modules disable / enable 改开关且保留模块设置", () => {
   const value = { lintOnFinish: false, compareOnMigrated: false };
