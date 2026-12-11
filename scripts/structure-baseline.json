@@ -64,7 +64,7 @@
     "src/flows/follow.ts": 959,
     "src/mentions/mentions.ts": 916,
     "src/plugins/registry.ts": 1006,
-    "src/server/http.ts": 5018,
+    "src/server/http.ts": 5020,
     "src/server/ide-web.ts": 857,
     "src/setup.ts": 1043,
     "src/sources/catalog.ts": 1232,

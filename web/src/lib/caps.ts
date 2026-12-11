@@ -14,6 +14,8 @@ type Range = string[] | "*";
 export type Me = {
   role: string; perms: string[]; spaces: string[] | null;
   caps?: string[]; spaceCaps?: Record<string, Range>; ownSpaceCaps?: Record<string, Range>;
+  /** Built-in modules turned off on the server (src/kernel/modules). Absent from an older server: nothing is off. */
+  modulesOff?: string[];
 };
 type Who = Me | null | undefined;
 
@@ -24,6 +26,11 @@ export function followMe(get: () => Who) {
 }
 
 const isOwner = (me: Who) => !me || me.role === "owner";
+
+/** Is this built-in module on? Its nav entry, pages and settings cards show only then, for the owner too. */
+export function moduleOn(id: string, me: Who = current()) {
+  return !me?.modulesOff?.includes(id);
+}
 
 /** Before capabilities: what a member could open (the nav's `member: true` pages) and the old permissions. */
 function legacy(me: Me, cap: string, space?: string) {

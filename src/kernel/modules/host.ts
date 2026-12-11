@@ -52,6 +52,8 @@ export function onModuleSwitch(fn: (off: readonly ModuleManifest[]) => void) { s
 let ordered: ModuleManifest[] | null = null;
 /** Every built-in module, a module after the ones it requires. */
 export const modules = (): readonly ModuleManifest[] => (ordered ??= orderModules(moduleList));
+/** Ids of the modules that are off in this process. */
+export const disabledModuleIds = () => modules().filter((m) => !moduleEnabled(m.id)).map((m) => m.id);
 /** The modules that are on. */
 export const enabledModules = () => modules().filter((m) => moduleEnabled(m.id));
 
