@@ -17,7 +17,7 @@ it("正式基线与完整迁移后的元数据逐字节一致（无需 PostgreSQ
   for (const [file, expected] of Object.entries(generateBaseline(resolve(".")))) {
     expect(readFileSync(resolve("schema/postgres", file)).equals(Buffer.from(expected, "utf8")), `${file} 过期：运行 node scripts/sql-pg-schema.ts 重新生成`).toBe(true);
   }
-}, 30000);
+}, 120_000); // generateBaseline reads every migration and source statement: about 30 s on a 4-core runner
 describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` : ""}`, () => {
   it("大文本管道跨块保留 UTF-8 多字节字符", async () => {
     await withPostgres(tools!, async pg => {
