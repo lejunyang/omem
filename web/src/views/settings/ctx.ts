@@ -5,7 +5,7 @@ import { state, toast } from "../../store";
 import { setSettingsSections, settingsSections } from "../../lib/caps";
 import { saveRefusal, type SettingsSections } from "../../lib/settings-access";
 import { network } from "../../lib/network-status";
-import { detectProbe, modelName, probes as shared, seedProbe, type Probe } from "../../lib/probes";
+import { detectProbe, modelName, probes as shared, reportsModels, seedProbe, type Probe } from "../../lib/probes";
 
 /**
  * What the settings tabs share (views/Settings.vue provides it, each tab in views/settings/ injects it):
@@ -120,7 +120,7 @@ export function useBackends(profiles: Ref<Profile[]>) {
     return [{ value: "", label: "跟随默认" }, ...list.map((v) => ({ value: v, label: key === "model" ? modelName(probe, v) : v }))];
   }
   /** Backends that can report their models and effort levels. */
-  const probeable = (p: Profile) => p.transport === "acp" || p.transport === "doubao-cli";
+  const probeable = (p: Profile) => reportsModels(p.transport);
   /**
    * Read cached probes (or probe once) for every installed ACP agent so the dropdowns can fill. Someone
    * who may only look gets the cached results with the list (`canProbe: false`): nothing is asked.

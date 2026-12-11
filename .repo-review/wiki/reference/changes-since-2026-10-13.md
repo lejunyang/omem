@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-11
 ---
 
+## 2026-12-11：豆包 OpenAPI 在设置里列出可选模型
+
+宿主早已能给豆包 OpenAPI 列模型（应用读不了 `/v1/models` 时取本机豆包命令行的 `model list`，逐个建空会话核对，`src/agents/doubao.ts` 的 `doubaoModels`），但网页判断“哪些后端报得出模型”只认 ACP 和豆包 CLI，豆包 OpenAPI 的默认模型、按角色和按任务类别选模型的下拉只有“跟随默认”。
+
+- **一处判定**（`web/src/lib/probes.ts` 的 `reportsModels`）：ACP、豆包 CLI、豆包 OpenAPI；`AiBackend.vue`、`AiPickRow.vue`、`views/settings/ctx.ts` 都用它。豆包 OpenAPI 和豆包 CLI 是两组，默认模型各存各的（OpenAPI 存模型 id）。
+
 ## 2026-12-11：帮你回复的卡片能写方向接着查，@ 机器人时带上之前查到的
 
 本人反馈帮你回复的卡片只能点按钮，没法说往哪查；在话题里手动 @ 机器人，它又从头查一遍。
