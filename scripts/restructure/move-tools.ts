@@ -105,6 +105,9 @@ for (const st of picked) for (const id of references(st)) {
   if (decl) { if (PROVIDED[id]) needProvided.add(id); else missing.add(id); }
   else if (imports.has(id)) needImports.set(id, imports.get(id)!);
 }
+// `def` is imported by the old file since the registry moved to the kernel: a module's file takes moduleDef instead.
+const viaModule = !!moduleId && (needProvided.has("def") || needImports.has("def"));
+if (viaModule) { needProvided.delete("def"); needImports.set("def", { from: specifierFor(from, PROVIDED.def.from), type: false, kind: "named", original: undefined }); }
 if (missing.size) { console.error(`搬走的代码用到了留在 ${from} 顶层的名字，先让它们能被引入（加进 PROVIDED，或用 --with 一起搬）：${[...missing].join("、")}`); process.exit(1); }
 // A helper moved along must not be needed by what stays.
 const staying = sf.statements.filter((st) => !moved.has(st));
@@ -138,9 +141,9 @@ for (const [name, imp] of needImports) {
   const l = lineOf(spec);
   if (imp.kind === "namespace") { l.ns = name; l.typeOnlyNs = imp.type; }
   else if (imp.kind === "default") l.def = name;
-  else (imp.type ? l.types : l.values).push(imp.original ? `${imp.original} as ${name}` : name);
+  else (imp.type ? l.types : l.values).push(viaModule && name === "def" ? "moduleDef" : imp.original ? `${imp.original} as ${name}` : name);
 }
-for (const name of needProvided) { const p = PROVIDED[name]; (p.type ? lineOf(specifierFor(to, p.from)).types : lineOf(specifierFor(to, p.from)).values).push(name === "def" && moduleId ? "moduleDef" : name); }
+for (const name of needProvided) { const p = PROVIDED[name]; (p.type ? lineOf(specifierFor(to, p.from)).types : lineOf(specifierFor(to, p.from)).values).push(name); }
 const header: string[] = [];
 for (const [spec, l] of lines) {
   if (l.ns) header.push(`import ${l.typeOnlyNs ? "type " : ""}* as ${l.ns} from "${spec}";`);
@@ -150,7 +153,7 @@ for (const [spec, l] of lines) {
 }
 const body = picked.map(movedText).join("\n\n");
 const created = !existsSync(to);
-const target = created ? `${header.join("\n")}\n\n${moduleId && needProvided.has("def") ? `const def = moduleDef("${moduleId}");\n\n` : ""}${body}\n` : "";
+const target = created ? `${header.join("\n")}\n\n${viaModule ? `const def = moduleDef("${moduleId}");\n\n` : ""}${body}\n` : "";
 if (!created) { console.error(`${to} 已经存在：换一个文件名，或先手工合并`); process.exit(1); }
 
 // The old file without the moved statements, then without the imports nothing uses any more.

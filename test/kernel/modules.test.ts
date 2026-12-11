@@ -31,6 +31,12 @@ describe("内置模块的清单和依赖", () => {
     expect(designTools().filter((t) => !grouped.has(t.name))).toEqual([]);
   });
 
+  it("第二个模块：Mock 的四个工具和它的分组也跟着模块走", () => {
+    expect(modules().map((m) => m.id)).toContain("mocks");
+    expect(toolList().filter((t) => t.module === "mocks").map((t) => t.name).sort()).toEqual(["link_site", "list_mock_sets", "propose_mock_change", "read_mock_set"]);
+    expect(TOOL_GROUPS.find((g) => g.id === "mock")?.tools).toEqual(["list_mock_sets", "read_mock_set", "propose_mock_change", "link_site"]);
+  });
+
   it("被依赖的排在前面；id 不合法、重复、依赖不存在、成环都拒绝", () => {
     expect(orderModules([mod("b", ["aa"]), mod("aa"), mod("cc", ["b"])].map((m) => (m.id === "b" ? { ...m, id: "bb" } : m.requires?.includes("b") ? { ...m, requires: ["bb"] } : m))).map((m) => m.id)).toEqual(["aa", "bb", "cc"]);
     expect(() => orderModules([mod("Bad Id")])).toThrow("模块 id 不合法");
@@ -103,5 +109,8 @@ describe("内置模块的开关", () => {
     const off = await callTool(ctx, "uidesign_spec", {});
     expect(off.isError).toBe(true);
     expect((await callTool(ctx, "list_spaces", {})).isError).toBe(false);
+    // The other module stays as it was.
+    expect(toolList().filter((t) => t.module === "mocks").length).toBe(4);
+    expect(TOOL_GROUPS.some((g) => g.id === "mock")).toBe(true);
   });
 });
