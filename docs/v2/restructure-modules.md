@@ -134,3 +134,92 @@
 | 5 | 一批启动清理（归属判断、旧卡片、提问过期、技能草稿……） | 依赖库和服务 |
 | 6 | `startWorker(app)`：开始跑队列里的运行 | 必须在全部 `registerHandler` 之后（被引入即登记，所以只要引入过就行） |
 | 7 | 后台（`opts.background !== false`）：内存和 WAL、`setSceneCapture`（`uidesign/protos.ts` ← `probe-server.ts`，约 272 行）、`restartScheduler`、额度、多设备、插件目录监视、账号刷新、CI、Wiki 维护、各种 `setInterval`、Telegram / OneBot / 飞书机器人 | 仅备份模式（`backupOnly`）在 `startMesh` 之后提前返回 |
+
+## 第二部分：`uidesign` 的接缝
+
+`src/uidesign` 有 12,338 行（含 `check/`、`probe/`、`figma-plugin/` 三个子目录）。它没有自己的内置角色、运行种类和定时任务：
+
+- **“角色”是插件档案**：设计助理、界面规范检查、原型处理者是内置插件 `plugins/uidesign` 的三个档案（`agents/assistant.md`、`checker.md`、`prototyper.md`），另带 5 个技能。这个插件没有服务端代码，清单 `tools:` 列了 20 个宿主工具名。
+- **运行**：原型处理者跑 `kind: "agent"`、`input.uidesignProto`（`uidesign/protos.ts` 约 412 行）；只改样式的交办跑 `kind: "code"`、`input.uidesignFix`；界面规范检查是评审项（档案 frontmatter 里条件 `change.uiSpec`）。
+
+### 2.1 认识它的地方（`src/uidesign` 之外）
+
+“种类”指第一部分的哪种注册项；“扩展点”指本文第三部分 3.4 新设的登记式接口。
+
+| 位置 | 是什么 | 种类 | 搬的时候怎么处理 |
+| --- | --- | --- | --- |
+| `agents/tools.ts` 约 14–16、79、88–90 行 | 顶层引入 `spec-proposals`、`spec`、`spec-text`、`fix-runs`、`briefs`、`proto-args`、`figma-plugin/args` | 工具 | 随工具定义一起移走，`tools.ts` 不再引入 `uidesign/` |
+| `agents/tools.ts` 约 2046–2110、6682–6840、9452–9800 行 | 21 个工具：`uidesign_spec`、`_spec_propose`、`_brief`、`_proto_start` / `_continue` / `_snapshot` / `_handoff` / `_comments` / `_status` / `_promote`、`_fix`、`_lint`、`_check`、`_probe`、`_findings`、`figma_canvas_status` / `_selection` / `_draw` / `_annotate` / `_from_proto`；还有私有辅助函数 `protoSceneAddress` | 工具 | 搬进 `src/uidesign/tools/*.ts`，由模块清单 `tools` 注册。处理函数用到的 `tools.ts` 私有辅助函数 `space`、`canRead`、`runThread` 要先导出（见第四部分 A1） |
+| `agents/tools.ts` 约 9384 行（`finish_task`） | 交修改项时调 `uidesign/finish-lint.ts` 的 `lintFinishedTask` 查界面规范 | 扩展点 | `finish_task` 改为依次调登记的“交付前检查”（`finishChecks`），`uidesign` 登记 `lintFinishedTask` |
+| `agents/tools.ts` 约 10386、10584 行 | `contextToolNames`、`callTool` 用 `fixRunTool` 给成员的只改样式交办保留交结果工具 | 扩展点 | 改为查登记的“运行额外工具”（`runToolGrants`），和 `runner.ts` 同一处 |
+| `agents/tool-help.ts` 约 29 行 | `CODE_STARTERS` 里的 `uidesign_proto_promote`、`uidesign_fix` | 工具 | 工具声明上的标记 `startsCode: true`，宿主合进 `CODE_STARTERS` |
+| `agents/tool-help.ts` 约 46–51 行 | `uidesign_brief`、`uidesign_proto_snapshot`、`uidesign_proto_handoff` 进 `ROLE_TOOLS` 和 `CORE_TOOLS` | 工具 | 工具声明上的标记 `handIn: true`（等于进两张表） |
+| `agents/tool-help.ts` 约 86–89、121–122 行 | 分组 `uidesign`、`uidesign-proto`、`uidesign-fix`（权限项 `uidesign.fix`）、`figma-canvas` | 工具分组 | 由模块清单 `toolGroups` 声明。`figma`、`figma-write` 两个空分组（约 119–120 行）是内置插件 `plugins/figma` 的保留分组，`doc` 指向 `uidesign` 说明页，不随模块走 |
+| `auth/routes.ts` 约 45–90、249–254 行等 | 41 条 `/api/uidesign/*` 规则：29 条 `self`、6 条 `public`（Figma 插件通道）、5 条 `cap("uidesign.spec.edit")`、1 条 `CODE` | 接口规则 | 和路由写在同一个模块文件里，宿主在注册模块路由时合进 `ROUTE_RULES` |
+| `auth/capabilities.ts` 约 43–45 行 | 权限项 `uidesign.spec.edit`（全局）、`uidesign.proto`、`uidesign.fix`（空间） | 权限项 | 模块清单 `capabilities`，同样的三元组形状；默认只有本人有（`presetGrants` 里没有它们的规则） |
+| `core/db.ts` 第 266–277 版（数组下标 265–276） | 9 张表：`uidesign_spec_proposals`、`_briefs`、`_checks`、`_findings`、`_protos`、`_proto_versions`、`_comments`、`_pairs`、`_figma_plugins` | 表和迁移 | **不动**（restructure.md 第 12 节第 2 条）。之后的结构变化进模块自己的迁移（3.5） |
+| `server/http.ts` 约 66–67、2586、2603–2620 行 | `registerUiDesignSpecRoutes`、8 个懒加载的 `register*Routes`、`registerFigmaPluginRoutes` | 接口 | 模块清单 `routes.register`；`http.ts` 只剩一行“注册已启用模块的路由” |
+| `server/http.ts` 约 255 行 | `onRequest` 里 `isFigmaPluginChannel(route)` 跳过登录检查 | 接口 | 模块规则写 `public` 的路由由宿主统一跳过登录检查（3.3 的约定），`http.ts` 不再认识 Figma 插件 |
+| `server/http.ts` 约 4915 行 | 有预览端口时 `registerPreviewMock(app)`，关闭时撤掉 | 启动 | 进模块 `start`（`registerPreviewRequestHook` 本身是登记式的）。没确认：没有预览端口时登记它有没有副作用，搬的交办要核对 |
+| `core/pull-data.ts` 约 113–124 行 | 7 张表的拉取规则（`_briefs`、`_checks`、`_findings`、`_protos`（带 `local`）、`_proto_versions`、`_comments`、`_pairs`） | 拉取 | 模块清单 `pull.tables`，同一个 `Table` 形状 |
+| `test/pull-complete.test.ts` 约 58 行 | `device` 清单里的 `uidesign_spec_proposals`、`uidesign_figma_plugins` | 拉取 | 模块清单 `pull.device`；测试从宿主取合并后的清单 |
+| `core/spaces.ts` 约 5–6、117–121、131–188 行 | `updateSpace` 校验 `uidesign.repoProto` / `.playground` / `.fixPaths` / `.specs` / `.previewMock`；`previewMockSettingsSchema` 定义在 `spaces.ts` | 配置（空间） | 模块清单 `spaceSettings: { key: "uidesign", normalize }`，`updateSpace` 对每个登记的键调一次；`previewMockSettingsSchema` 随 `preview-mock.ts` 走 |
+| `core/config.ts` 约 1135–1144 行 | `uidesign: { lintOnFinish, compareOnMigrated }` | 配置 | 模块清单 `config`。只有两处读它（`finish-lint.ts` 约 82 行、`compare-migrated.ts` 约 155 行） |
+| `auth/settings-sections.ts` 约 24 行 | `uidesign: "assistant"` | 配置 | 模块清单 `config.section` |
+| `agents/code.ts` 约 12、1218 行 | `hasSpaceSpec` 算评审事实 `change.uiSpec`（检查档案的触发条件） | 扩展点 | 编码环节开“评审事实”登记（`reviewFacts`），`uidesign` 登记 `change.uiSpec` |
+| `agents/code.ts` 约 496、903–950 行 | `input.uidesignFix` 时每轮懒加载 `uidesign/fix.ts`，查改动有没有出 `fixPaths`、记违规 | 扩展点 | 编码环节开“编码轮守卫”登记（`codeTurnGuards`），按 `run.input` 的标记匹配 |
+| `agents/review.ts` 约 22、47、57、76 行 | `REVIEW_TOOLS` 里 5 个 `uidesign_*`；`change.uiSpec` 的名字、说明和 `ReviewMetrics` 字段 | 工具、扩展点 | `REVIEW_TOOLS` 改由工具标记 `review: true` 合并；`change.uiSpec` 的说明随 `reviewFacts` 登记 |
+| `agents/runner.ts` 约 85、747 行 | `FIX_RUN_TOOLS` / `fixRunTool` 给成员的只改样式交办保留交结果工具 | 扩展点 | `runToolGrants`（同 `tools.ts`） |
+| `agents/jobs.ts` 约 391 行 | `agent` 处理函数先看 `input.uidesignProto`，转给 `runProtoTurn` | 后台任务 | 运行变体登记（`agentTurns`：输入标记 → 处理函数）。已有运行的 `input` 不变，所以不能改成新的运行种类 |
+| `agents/code-branch.ts` 约 184 行 | 直接查 `uidesign_protos` 判断工作区是否被原型占着 | 扩展点 | “工作区占用”登记（`workspaceHolders`） |
+| `channels/lark-bot.ts` 约 1264、1320 行 | 回复在原型版本消息下的群消息记成批注并 `return`，不交给助手 | 事件（可认领） | 渠道收到“回复某条消息”时依次问登记的认领者（`replyClaims`），认领了就停 |
+| `plugins/types.ts` 约 85–89 行 | `PluginContext.saveProbe?` 和它的参数类型 `uidesign/types.ts` 的 `Probe` | 插件上下文 | `Probe` / `ProbeNode` / `Tokens` 类型移到 `packages/plugin-sdk`（插件 `plugins/figma` 已经类型引入它们）；`saveProbe` 的实现由模块登记，模块关着时字段不给（`plugins/figma/read-tools.ts` 约 99 行已经处理没有它的情况） |
+| `plugins/blocks.ts` 约 155、`plugins/sandbox.ts` 约 174 行 | 两处 `saveProbe` 的实现懒加载 `uidesign/probe-store.ts` | 插件上下文 | 同上 |
+| `plugins/registry.ts` 约 503、632 行 | `groupTools`、`unloadCode` 里为“插件和宿主分组同名（内置插件 `uidesign`）”留的特例 | 工具分组 | 模块和它的插件合并后，分组归模块，插件不再碰；特例保留但说明改写（逻辑本身是通用的同名保护） |
+| `core/app.ts` 约 23 行 | `AppEvent` 的 `changed` 里 `uidesign-spec` / `-spec-proposal` / `-check` | 事件 | 类型扩展：内核开 `interface ModuleChangedEntities`，模块用 `declare module` 补名字（只有类型，可擦除） |
+| `main.ts` 约 272 行 | 后台启动时 `setSceneCapture(sceneCaptureFor(app))` 接起原型和页面快照 | 启动 | 进模块 `start` |
+| `cli-main.ts` 约 1343 行 | `omem uidesign lint` | 命令行 | 模块清单 `cli(program, helpers)`，照 `decisionCommands(program, open)` 的写法 |
+| `remote/browser-bridge.ts` 约 48 行 | 只是注释（快照大小） | 无 | 不动 |
+| `roles/coder.md` 第 3、33 行 | `tools:` 写了 `uidesign_lint`、`uidesign_spec`；“界面规范”一节带 `<!-- tools: uidesign_lint -->` | 角色 | 不用改：模块关着时 `prepareRun` 删掉没注册的工具名，这一节随之去掉（`runner.ts` 约 722 行）。注意：这是核心角色写着模块工具名，第 2 期考虑改成模块向角色“追加工具”的声明 |
+| `plugins/uidesign/` | 三个档案、五个技能，清单列宿主工具名 | 角色（档案） | 模块清单 `plugin: "uidesign"`：模块关着时这个插件不加载（`loadPlugins` 已有 `include` 参数）。第 2 期把目录并进模块 |
+| `plugins/figma/read-tools.ts`、`probe.ts`、`tokens.ts` | 类型引入 `src/uidesign/types.ts` | 插件上下文 | 类型移到 `packages/plugin-sdk` 后改引入 |
+| `skills/omem/SKILL.md` 约 94–95、120–123 行，`references/uidesign.md`、`references/code.md` 约 218 行 | 分组表四行和说明页 | 说明 | 不动。`test/tool-help.test.ts` 只检查“存在的分组都有说明行”，分组不在时多出的说明行不报错 |
+| `web/src/main.ts` 约 45–50、102 行 | 四条路由、重定向、空闲预加载列表里的 `/uidesign` | 网页 | 进 `web/src/modules/uidesign/`，按启用的模块注册（3.3）。网页由别人整理中，单列交办 |
+| `web/src/App.vue` 约 35、61–62 行 | 换空间时的跳转、导航项 | 网页 | 导航项带 `module: "uidesign"`，按启用的模块过滤 |
+| `web/src/views/Settings.vue` 约 46、100 行，`settings/Advance.vue` 约 135 行 | `advance` 栏的 `uidesign` 键和卡片 | 网页 | 按模块贡献卡片；第 1 期至少按启用的模块隐藏 |
+| `web/src/views/settings/Spaces.vue` 约 16、513 行，`Account.vue` 约 9、493 行，`Insights.vue` 约 23、404 行 | 空间设置、Figma 插件配对、数据页的设计统计 | 网页 | 同上，模块关着时不画 |
+| `web/src/views/UiDesign*.vue`（4 个）、`components/UiDesign*.vue`（10 个）、`FigmaPluginPairing.vue`、`lib/uidesign.ts` | 页面和组件，合计 4,352 行 | 网页 | 第 2 期整体移到 `web/src/modules/uidesign/` |
+| `chrome/src`（`walk.ts`、`ui-probe.ts`、`pick-proto.ts`、侧栏 `WalkPanel.vue`……）、`packages/figma-plugin/src` | 调 `/api/uidesign/walk`、`/protos/…`、`/comment-target`、`/figma-plugin/*` | 外部客户端 | 接口不变。模块关着时这些请求得到 404，没确认扩展和 Figma 插件怎么提示 |
+| `test/` | 27 个 `uidesign-*` / `figma-*` 测试和 2 个夹具目录；`pull-complete.test.ts`；`fake-acp-agent.ts` 的 `FAKE_MODE=uidesign` / `uidesign-fix`；`preview-direct.test.ts` 引入 `sceneLink`；`prompt-budget.test.ts` 只是注释 | 测试 | 第 1 期不改（验收要求原有测试不改就过）；新增一个“关着启动”的测试 |
+| `scripts/doc-screens.ts` 约 73、2556 行，`doc-screens-uidesign.ts` | 文档截图的演示数据 | 脚本 | 不动；模块默认开着 |
+| `site/features/uidesign.md` 等、`docs/v2/ui-design.md` | 用户文档、设计文档 | 文档 | 不动 |
+
+### 2.2 它向外依赖了谁
+
+按引入的目标文件统计（`src/uidesign` 下全部 `import` 和 `await import`，括号里是处数）。层次按 restructure.md 第 9 节推断。
+
+| 目标 | 文件 | 推断的层 | 是否允许 |
+| --- | --- | --- | --- |
+| `core` | `app`（35）、`util`（31）、`users`（24）、`db`（14）、`spaces`（13）、`git`（6）、`notify`（3）、`health`（2）、`tools`（1） | 内核 | 允许 |
+| `auth` | `permissions`（6）、`connection-sharing`（1） | 内核 | 允许 |
+| `items` | `store`（7）、`access`（2）、`materials`（2） | context | 允许 |
+| `agents`（运行时） | `runs`（7）、`artifacts`（5）、`sandbox`（3）、`asks`（2）、`ui-blocks`（2）、`specs`（2）、`inbox`（2）、`tools`（2，只引入 `ToolContext` 类型）、`threads`（1）、`runner`（1）、`types`（1） | 内核（agent、asks、tools） | 允许 |
+| `agents`（编码） | `code`（4）、`code-works`（3）、`code-delegate`（2）、`code-tasks`（2）、`code-check-state`（1）、`code-branch`（1）、`review`（1）、`review-fix`（1）、`workspaces`（3）、`worktree-index`（3） | 环节 `loops/coding` | **不允许** |
+| `agents`（预览） | `previews`（10）、`preview-access`（6）、`preview-hooks`（2） | 环节 `loops/coding/preview` | **不允许**（`preview-hooks` 本身是登记接口） |
+| `mocks` | `preview-mock.ts` 引 `match`、`schema`、`store`；`walk.ts` 引 `sites` | 环节 `loops/mocks` | **不允许** |
+| `situations` | `briefs.ts` 引 `chat`（`situationOfRun`）、`instances`（`deliverSituation`） | 环节 | **不允许** |
+| `channels/listen` | `briefs.ts` 引 `getContext` | 环节（采集与观察）；没确认 | **不允许** |
+| `remote` | `probe-browser.ts` 引 `browser-bridge`、`browser-tools`；`probe-server.ts` 引 `aad` | 第 9 节没写 `remote` 归哪层 | 没确认 |
+| 仓库根的 `plugins/figma` | `figma-probe.ts` 引 `api.ts`（`figmaJson` 等）、`probe.ts`（`figmaToProbe`）；`figma-plugin/tools.ts` 引 `probe.ts` | 内置插件的代码 | **不允许**（宿主代码运行时引入插件代码，而插件又类型引入宿主） |
+
+不允许的几类，建议的解法：
+
+| 依赖 | 建议 | 理由 |
+| --- | --- | --- |
+| 编码（`code*`、`review*`、`workspaces`、`worktree-index`） | **承认依赖**：清单写 `requires: ["coding"]`，只允许引入编码环节对外的入口（第 1 期先把这些文件列为“编码的对外面”写进依赖清单测试的基线，第 2 期编码变成模块时收成一个 `api.ts`）。反方向（`code.ts`、`code-branch.ts` 认识 `uidesign`）全部改成编码环节开的扩展点：`reviewFacts`、`codeTurnGuards`、`workspaceHolders` | 原型转正、只改样式的交办本来就是“发起一次交办”，经事件绕一圈只会更难懂。单向依赖加显式声明，比“L2 之间一律不引入”更符合实际 |
+| 预览（`previews`、`preview-access`） | 同上，算在 `coding` 依赖里（第 9 节把预览放在 `loops/coding/preview`） | 原型的预览就是交办的预览 |
+| `mocks` 的 `match` / `schema` / `store` | `preview-mock.ts` 不引入 `uidesign` 的任何东西，它是 Mock 功能放错了目录：搬到 `mocks`，由 Mock 模块登记预览钩子。它读的空间设置键 `uidesign.previewMock` 是数据路径，保持不变 | 关掉界面设计时，预览的 Mock 不该跟着没了 |
+| `mocks/sites` 的 `resolveBrowserSite` | “按网址认空间”上移到内核的空间（和 `site-settings.ts` 一起）。`core/spaces.ts` 现在就引入 `mocks/site-settings.ts`，本身也是内核引入环节 | 认站点被 `tools.ts`、`http.ts`、`spaces.ts`、`walk.ts` 共用，属于空间的设置。没确认：`sites.ts` 里“问本人这是哪个空间”的提问卡部分是否一起上移 |
+| `situations`、`channels/listen`、`inbox`（`briefs.ts` 把设计同学的回答投回提问的会话） | 经内核接口：内核提供“把一段话投回某个会话”（`deliverToConversation`），持续跟进在内核登记“这个会话归我投递”的处理者；`situationOfRun` 改成同一处的查询 | 投递回会话是内核（提问与通知）的事；`briefs.ts` 不该知道会话背后是持续跟进还是普通对话 |
+| `remote` | 等第 0 期的分层清单定归属。若归内核（浏览器桥和桌面控制是宿主能力），则允许 | 没确认 |
+| `plugins/figma` | 第 1 期：类型（`Probe`、`ProbeNode`、`Tokens`）移到 `packages/plugin-sdk`，消掉插件 → 宿主的引入；`figma-probe.ts` 对 `plugins/figma/api.ts`、`probe.ts` 的运行时引入在清单里声明为对内置插件代码的依赖（`requires: ["plugin:figma"]` 一类写法，见 3.2）。第 2 期再看能不能改成经 Figma 插件注册的读取器 | 两边都是仓库内代码，先把方向理成单向 |
