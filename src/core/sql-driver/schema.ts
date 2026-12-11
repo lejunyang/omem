@@ -232,14 +232,12 @@ export function migrateSchema(driver: PostgresDriver, options: { dir?: string; r
     }
   }
   driver.tx(() => {
-    driver.native(`select pg_advisory_xact_lock(${WRITER_LOCK_KEY})`);
     driver.nativeScript(`create table if not exists ${MODULE_VERSIONS_TABLE} (module text primary key, version integer not null, updated_at text not null)`);
   });
   for (const m of modules()) {
     const chain = m.migrations ?? [];
     const from = Number(driver.native(`select version from ${MODULE_VERSIONS_TABLE} where module = $1`, [m.id])[0]?.version ?? 0);
     for (let version = from + 1; version <= chain.length; version++) driver.tx(() => {
-      driver.native(`select pg_advisory_xact_lock(${WRITER_LOCK_KEY})`);
       const current = Number(driver.native(`select version from ${MODULE_VERSIONS_TABLE} where module = $1 for update`, [m.id])[0]?.version ?? 0);
       if (current >= version) return;
       if (current !== version - 1) throw new DatabaseVersionError(`模块 ${m.id} 升级到第 ${version} 版前应为 ${version - 1}，实际是 ${current}`);
