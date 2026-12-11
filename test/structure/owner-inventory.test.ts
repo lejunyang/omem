@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { classifySource, collectInventory, estimateDefaultCalls, renderMarkdown, summarize } from "../scripts/owner-inventory.ts";
+import { classifySource, collectInventory, estimateDefaultCalls, renderMarkdown, summarize } from "../../scripts/owner-inventory.ts";
 
 const entries = (code: string) => classifySource(code, "src/example.ts", []);
 describe("OWNER 盘点", () => {
