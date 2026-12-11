@@ -436,10 +436,10 @@ export type WebModule = {
 | 引入 `tools.ts` / `tool-help.ts` / `capabilities.ts` / `routes.ts` | 各自在文件末尾 `onModuleSwitch(...)` 登记同步函数：按启用集合把模块的工具（`registerTool` / `unregisterTools`）、分组和三个标记、权限项、接口规则加进或撤出自己的表。还没有 App 时全部算开着，和今天一样 | 这时还不知道配置，先当开着 |
 | 引入 `pull-data.ts` | 合进全部模块的拉取规则 | 也合进来（数据随设备走，3.6） |
 | 引入 `builtin-roles.ts` / `runs.ts` / `scheduler.ts` | 同样登记同步函数：启用模块的角色追加进 `roleGroups` 对应的组和 `upkeepRoles`；启用模块的运行种类 `registerHandler`；启用模块的定时 `registerScheduleKind`。`instruction-sections.ts` 的场景词并进**全部**模块的运行种类 | 角色和处理函数不登记；场景词照样认（否则角色正文里写了它的 `<!-- when: -->` 会抛 `UnknownScene`） |
-| `boot` 第 2 步 `ensureDefaultSchedules` | 核心的 `DEFAULTS` 加上全部模块的 `schedules` 写进 `schedules` 表 | 也写（本人改过的时间和开关存在行里，再开时还在） |
-| `App.open` → `openDb` | 核心迁移链跑完后，按模块顺序跑每个模块的迁移（3.6） | 照跑：表总是在 |
 | `App.open` → `loadConfig` | 核心配置按严格结构校验；模块的顶层键原样留在对象里（解析时用 `.loose()`，`Config` 类型仍取严格结构） | 原样留着 |
+| `App.open` → `openDb` | 核心迁移链跑完后，按模块顺序跑每个模块的迁移（3.6） | 照跑：表总是在 |
 | `new App(...)` 末尾：`syncModules(app.config)` | 算出启用集合，调全部同步函数。服务、本地 `omem tool` / `omem mcp`、`omem uidesign lint`、脚本、测试都经过这里 | 从各张表撤掉；再开（同一进程里用开着的配置再构造一个 App）就加回来 |
+| `boot` 第 2 步 `ensureDefaultSchedules` | 核心的 `DEFAULTS` 加上全部模块的 `schedules` 写进 `schedules` 表 | 也写（本人改过的时间和开关存在行里，再开时还在） |
 | `loadPlugins(app, undefined, include)` | `include` 排除关着的模块随带的插件 | 插件不加载，档案和技能不出现 |
 | `startServer` | 核心路由之后，依次 `routes.register(...)`；规则为 `public` 的路由加进登录检查的跳过集合；新增 `GET /api/modules`（启用的模块 id 和名字，给网页）；然后 `await serveModules(app, server)`，完成后才 `listen`。`onClose` 里调各模块返回的停止函数 | 不注册，不调 `serve` |
 | `boot` 后台段、`startWorker` 之前 | `await backgroundModules(app)`：依次调 `background({ app })` | 不调 |
