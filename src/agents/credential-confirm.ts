@@ -120,13 +120,17 @@ export async function confirmCredential(app: App, runId: string, requester: stri
     const conversation = conversationOfRun(app, runId) ?? conversationOfRun(app, rootRun(app, runId, { user: OWNER }) ?? null);
     const thread = conversation ? findThread(app, conversation) : null;
     const authorizationNote = authorization?.url ? `\n还需要登录${login!.name}${authorization.code ? `（验证码 ${authorization.code}）` : ""}。登录和同意都完成后才会执行。` : "";
+    const { credentialChatOf, remindHolderInGroup } = await import("../channels/lark-credential-confirm.ts");
+    // The source group is offered, never forced: the holder presses 进入群聊 to be added (joinCredentialChat).
+    const chat = credentialChatOf(thread);
+    const ui = { ...(authorization?.url ? { links: [{ text: "登录授权", url: authorization.url }] } : {}),
+      ...(chat ? { actions: [{ text: "进入群聊", action: "credential:join" }] } : {}) };
     const ask = createAsk(app, { runId: null, userId: holder, allowText: false, options,
       question: `${nameForOthers(app, requester)}想借用你的凭据读取 ${resource}。${authorizationNote}\n任务：${title}${threadLine(thread)}\n命令：\n${line}`,
-      ...(authorization?.url ? { ui: { links: [{ text: "登录授权", url: authorization.url }] } } : {}),
-      context: { handler, askedBy: requester, fromRun: runId, expiresAt, lendingKey } });
+      ...(Object.keys(ui).length ? { ui } : {}),
+      context: { handler, askedBy: requester, fromRun: runId, expiresAt, lendingKey, ...(chat ? { chatThread: thread!.id } : {}) } });
     const answerPending = waitDecision(ask.id, Math.max(0, deadline - Date.now()), combined);
-    if (thread?.settings.group) void import("../channels/lark-credential-confirm.ts").then(({ remindHolderInGroup }) =>
-      remindHolderInGroup(app, ask, thread, runId)).catch((error: Error) =>
+    if (chat) void remindHolderInGroup(app, ask, thread!, runId).catch((error: Error) =>
       addRunEvent(app, runId, "status", { text: `群内确认提醒未送达：${error.message}`, askId: ask.id }));
     if (thread) void import("./inbox.ts").then(({ deliverToThread }) =>
       deliverToThread(app, thread.id, `已请 ${nameForOthers(app, holder)} 确认，等对方答复。`)).catch(() => {});

@@ -38,8 +38,11 @@ export const LARK_BOT_ADDONS = {
       "im:resource",
       "im:chat:read",
       "im:chat.members:read",
-      // A new group for whoever asks, with the people in it from the start (lark_chat_create); still no member writes in existing groups.
+      // A new group for whoever asks, with the people in it from the start (lark_chat_create).
       "im:chat:create",
+      // Adding people to a group the bot is in: lark_invite tries the bot first, a credential holder's 进入群聊,
+      // and the escalation steps of a follow-up (situations/escalations.ts).
+      "im:chat.members:write_only",
       "contact:user.base:readonly",
       "contact:contact.base:readonly",
       // To @ people seen in captured messages: user_id (tenant-wide, unlike open_id), email, and email → user_id.

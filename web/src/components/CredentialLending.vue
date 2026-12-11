@@ -54,7 +54,7 @@ function setDefault(v: AccountsDefault) {
       <SetRow label="查不到时用你的登录兜底" hint="成员跑只读命令时先用他自己的登录；没登录、过期或没权限，就提醒他去授权，同时用你的登录接着查，不等他。写操作他自己没权限时，会私聊发卡片问你要不要用你的登录执行那一条" :off="cred.lending !== 'auto'">
         <UiCheckbox :model-value="!!cred.ownerFallback" switch size="sm" :disabled="cred.lending !== 'auto'" aria-label="成员查不到时用你的登录兜底" @change="setFallback" />
       </SetRow>
-      <SetRow label="拉持有人进群" hint="持有人不在提问的群里、机器人又拉不进来时，用你的身份把他拉进群" :off="cred.lending === 'off'">
+      <SetRow label="拉持有人进群" hint="持有人在确认卡上点了“进入群聊”、机器人又拉不进来时，用你的身份把他拉进群" :off="cred.lending === 'off'">
         <UiCheckbox :model-value="cred.confirm.inviteAsOwner" switch size="sm" :disabled="cred.lending === 'off'" aria-label="用你的身份拉持有人进群" @change="setInvite" />
       </SetRow>
     </template>

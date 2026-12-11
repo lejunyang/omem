@@ -247,7 +247,7 @@ function botIdOf(app: App, bot: string, openId: string): { type: "open_id" | "us
  * Returns the lark-cli open_ids it added or left pending; the rest are for the owner's identity.
  */
 async function addPeopleAsBot(app: App, bot: string, chatId: string, people: Invitee[]): Promise<{ added: string[]; pending: string[] }> {
-  const { larkClientFor } = await import("./lark-send.ts");
+  const { botAddFailure, larkClientFor } = await import("./lark-send.ts");
   const out = { added: [] as string[], pending: [] as string[] };
   for (const type of ["open_id", "user_id"] as const) {
     const ids = new Map<string, string>();
@@ -260,8 +260,9 @@ async function addPeopleAsBot(app: App, bot: string, chatId: string, people: Inv
       let r: { code?: number; data?: { invalid_id_list?: string[]; not_existed_id_list?: string[]; pending_approval_id_list?: string[] } };
       try {
         r = await larkClientFor(bot).im.chatMembers.create({ path: { chat_id: chatId }, params: { member_id_type: type, succeed_type: 1 }, data: { id_list: batch } });
-      } catch {
+      } catch (error) {
         // Not in the group, no right to add members there, the bot not connected: the owner's identity takes over.
+        console.error(`[lark] 机器人拉人进群 ${chatId} 没成，改用本人身份：${botAddFailure(error)}`);
         return out;
       }
       if (r.code || !r.data) return out;
