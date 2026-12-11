@@ -1,12 +1,15 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
+import { changedSettings, sectionByPath, settingsPatch, settingsView } from "../../src/auth/settings-sections.ts";
 import { configSchema, loadConfig, saveConfig } from "../../src/core/config.ts";
 import { moduleConfig } from "../../src/kernel/modules/config.ts";
 import { syncModules } from "../../src/kernel/modules/host.ts";
 import { startServer } from "../../src/server/http.ts";
+import { config as designConfig } from "../../src/uidesign/module/data.ts";
 import { testApp } from "../helpers.ts";
 
 const homes: string[] = [];
@@ -73,4 +76,97 @@ it("PUT 保存其他设置时保留设计模块的键，以及文件里其他进
     expect(saved(home).uidesign).toEqual({ ...value, compareOnMigrated: true });
     expect(app.config).toHaveProperty("uidesign", { ...value, compareOnMigrated: true });
   } finally { await server.close(); app.db.close(); }
+});
+
+it("设计模块的已有配置读回不变，缺省值仍是两个开关都开", () => {
+  expect(configSchema.shape).not.toHaveProperty("uidesign");
+  const config = loadConfig(homeWith({}));
+  expect(moduleConfig({ config }, "uidesign", designConfig.schema)).toEqual({ lintOnFinish: true, compareOnMigrated: true });
+  expect(settingsView(config, s => s === "assistant", true)).toHaveProperty("uidesign", { lintOnFinish: true, compareOnMigrated: true });
+  const value = { lintOnFinish: false, compareOnMigrated: false };
+  const old = loadConfig(homeWith({ uidesign: value }));
+  expect(old).toHaveProperty("uidesign", value);
+  expect(moduleConfig({ config: old }, "uidesign", designConfig.schema)).toEqual(value);
+});
+
+it("模块配置归清单声明的分区，保存时按 schema 校验和分区权限处理", async () => {
+  const home = homeWith({});
+  const app = testApp(home);
+  const server = await startServer(app, { port: 0, quiet: true });
+  try {
+    expect(sectionByPath.uidesign).toBe("assistant");
+    expect((await server.inject({ url: "/api/settings?section=system" })).json().config).not.toHaveProperty("uidesign");
+    const invalid = await server.inject({ method: "PUT", url: "/api/settings", payload: { language: "en", uidesign: { lintOnFinish: "wrong" } } });
+    expect(invalid.statusCode).toBe(400);
+    expect(saved(home)).not.toHaveProperty("language", "en");
+    const next = configSchema.loose().parse(settingsPatch(app.config, { uidesign: { lintOnFinish: false } }));
+    expect(() => changedSettings(app.config, next, s => s === "system", false)).toThrow("没有修改设置 uidesign 的权限");
+    expect(changedSettings(app.config, next, s => s === "assistant", false)).toEqual({ assistant: ["uidesign"] });
+    const response = await server.inject({ method: "PUT", url: "/api/settings", payload: { uidesign: { lintOnFinish: false } } });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().config.uidesign).toEqual({ lintOnFinish: false, compareOnMigrated: true });
+    expect(saved(home).uidesign).toEqual({ lintOnFinish: false, compareOnMigrated: true });
+  } finally { await server.close(); app.db.close(); }
+});
+
+it("关闭模块后设置不返回它、修改被拒，保存其他设置仍留着原值，重新打开后恢复", async () => {
+  const value = { lintOnFinish: false, compareOnMigrated: false, future: { mode: "custom" } };
+  const home = homeWith({ modules: { disabled: ["uidesign"] }, uidesign: value });
+  const app = testApp(home);
+  const server = await startServer(app, { port: 0, quiet: true });
+  try {
+    expect(sectionByPath).not.toHaveProperty("uidesign");
+    expect(() => moduleConfig(app, "uidesign", designConfig.schema)).toThrow("模块 uidesign 已关闭");
+    for (const url of ["/api/settings", "/api/settings?section=assistant"]) {
+      const response = await server.inject({ url });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json().config).not.toHaveProperty("uidesign");
+    }
+    const refused = await server.inject({ method: "PUT", url: "/api/settings", payload: { language: "en", uidesign: { lintOnFinish: true } } });
+    expect(refused.statusCode).toBe(400);
+    expect(refused.body).toContain("模块已关闭");
+    expect(app.config.language).not.toBe("en");
+    expect(saved(home).uidesign).toEqual(value);
+    const response = await server.inject({ method: "PUT", url: "/api/settings", payload: { language: "en" } });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().config).not.toHaveProperty("uidesign");
+    expect(saved(home).uidesign).toEqual(value);
+    expect(loadConfig(home)).toHaveProperty("uidesign", value);
+    syncModules({});
+    expect(sectionByPath.uidesign).toBe("assistant");
+    expect((await server.inject({ url: "/api/settings?section=assistant" })).json().config.uidesign).toEqual({ lintOnFinish: false, compareOnMigrated: false });
+  } finally { await server.close(); app.db.close(); }
+});
+
+it("真实 CLI：lint 保持输出和退出码，modules disable / enable 改开关且保留模块设置", () => {
+  const value = { lintOnFinish: false, compareOnMigrated: false };
+  const home = homeWith({ uidesign: value });
+  testApp(home).db.close();
+  const specDir = join(home, "library", "_uidesign", "example-shop");
+  mkdirSync(specDir, { recursive: true });
+  writeFileSync(join(specDir, "tokens.json"), JSON.stringify({ color: { text: "#111" } }));
+  writeFileSync(join(specDir, "rules.yaml"), "rules:\n  - { id: token-color, level: error }\n");
+  writeFileSync(join(home, "card.css"), ".card { color: #abc; }\n");
+  const cli = (...args: string[]) => spawnSync(process.execPath, ["src/cli.ts", "--home", home, ...args], { encoding: "utf8", windowsHide: true, timeout: 15000 });
+  const lint = () => cli("uidesign", "lint", "card.css", "--dir", home, "--spec", "example-shop", "--json");
+  const bad = lint();
+  expect(bad.status, bad.stderr).toBe(1);
+  expect(JSON.parse(bad.stdout).findings).toEqual([expect.objectContaining({ rule: "token-color", level: "error" })]);
+  const disabled = cli("modules", "disable", "uidesign");
+  expect(disabled.status, disabled.stderr).toBe(0);
+  expect(disabled.stdout).toContain("模块 uidesign 已关闭");
+  expect(saved(home).modules.disabled).toEqual(["uidesign"]);
+  expect(saved(home).uidesign).toEqual(value);
+  const off = lint();
+  expect(off.status, off.stderr).toBe(1);
+  expect(off.stderr).toContain("模块 uidesign 已关闭");
+  expect(off.stdout).toBe("");
+  const enabled = cli("modules", "enable", "uidesign");
+  expect(enabled.status, enabled.stderr).toBe(0);
+  expect(saved(home).modules.disabled).toEqual([]);
+  expect(saved(home).uidesign).toEqual(value);
+  writeFileSync(join(home, "card.css"), ".card { color: var(--color-text); }\n");
+  const good = lint();
+  expect(good.status, good.stderr).toBe(0);
+  expect(JSON.parse(good.stdout).findings).toEqual([]);
 });

@@ -11,6 +11,8 @@
  * said as such, never thrown.
  */
 import type { App } from "../core/app.ts";
+import { moduleConfig } from "../kernel/modules/config.ts";
+import { config } from "./module/data.ts";
 import { OWNER } from "../core/users.ts";
 import { truncate } from "../core/util.ts";
 import { onProtoStage } from "./promote.ts";
@@ -152,7 +154,7 @@ export function watchMigratedCompare(app?: App) {
   if (watching) return;
   watching = true;
   onProtoStage(async (a, p, record) => {
-    if (record.stage !== "migrated" || a.config.uidesign?.compareOnMigrated === false) return;
+    if (record.stage !== "migrated" || !moduleConfig(a, "uidesign", config.schema).compareOnMigrated) return;
     try {
       await compareMigrated(a, p);
     } catch (e) {

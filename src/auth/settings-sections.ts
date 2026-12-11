@@ -25,7 +25,7 @@ export const settingSections = {
   replay: "assistant", items: "assistant", studies: "assistant", flows: "assistant", workLines: "assistant",
   workState: "assistant", media: "knowledge", diag: "system", onebot: "channels", ingest: "knowledge",
   firstLook: "assistant", longTasks: "assistant", workHours: "assistant", commands: "ai",
-  pairing: "assistant", members: "members", uidesign: "assistant", modules: "system",
+  pairing: "assistant", members: "members", modules: "system",
 } satisfies Record<keyof Config, Section>;
 export const sectionByPath: Record<string, Section> = {
   ...settingSections, "longTasks.auto": "assistant", "agents.accounts": "members", "agents.members": "members", "agents.accountsDefault": "security", "agents.accountIsolation": "members",
@@ -249,7 +249,9 @@ const splitRoots = new Set([...Object.keys(sectionByPath), ...ownerSettings].fil
 type Values = Record<string, unknown>;
 const object = (v: unknown): v is Values => !!v && typeof v === "object" && !Array.isArray(v);
 const sectionOf = (path: string) => sectionByPath[path] ?? sectionByPath[path.split(".")[0]];
-function entries(values: Values): [string, unknown][] {
+function entries(config: Config): [string, unknown][] {
+  const values: Values = { ...config };
+  for (const [id, setting] of moduleSettings) values[id] = moduleConfig({ config }, id, setting.schema);
   return Object.entries(values).flatMap(([key, val]): [string, unknown][] => splitRoots.has(key) && object(val)
     ? Object.entries(val).map(([child, v]) => [key + "." + child, v]) : [[key, val]]);
 }
@@ -268,9 +270,6 @@ export function settingsView(config: Config, visible: (s: Section) => boolean, o
     const section = sectionOf(path);
     if (section && visible(section) && path !== "token" && (owner || !ownerSettings.includes(path) || publicOwnerFields.has(path))) assign(result, path, value);
   }
-  for (const [id, setting] of moduleSettings) {
-    if (visible(setting.section)) result[id] = moduleConfig({ config }, id, setting.schema);
-  }
   return result;
 }
 export function settingsPatch(config: Config, body: unknown): Values {
@@ -278,7 +277,7 @@ export function settingsPatch(config: Config, body: unknown): Values {
   const result = { ...config };
   for (const [key, val] of Object.entries(body)) {
     if (modules().some(m => m.id === key && m.config) && !moduleEnabled(key)) throw new HttpError(400, `模块已关闭：${key}`);
-    if (!Object.hasOwn(sectionByPath, key)) throw new HttpError(400, `不认识的设置：${key}`);
+    if (!Object.hasOwn(settingSections, key) && !moduleSettings.has(key)) throw new HttpError(400, `不认识的设置：${key}`);
     const setting = moduleSettings.get(key);
     if (setting) {
       const parsed = setting.schema.safeParse(val);
