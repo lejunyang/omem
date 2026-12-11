@@ -427,6 +427,8 @@ src/
 
 ### 第 1 期进度（2026-12-12）
 
+- **M1 宿主登记**：权限项和接口规则由清单并入各自的表，用 `onModuleSync` 重算；模块权限关闭后对所有人失效，原授权行保留。核心路由后注册启用模块的接口，`GET /api/modules` 返回启用列表。交付检查和运行额外工具改走 `finishChecks`、`runToolGrants`，设计模块登记原处理函数。入口是 `src/auth/capabilities.ts`、`src/auth/routes.ts`、`src/kernel/tools/module-hooks.ts`；假模块的关闭与恢复见 `test/kernel/module-routes.test.ts`。同步处理者在 ESM 模块图尚未加载完时先登记，图加载完成后首次执行，避免同步扩展处理者经权限代码绕回宿主；原生入口回归在 `test/esm.test.ts`。
+
 - **登记表和范围函数进内核**：`src/kernel/tools/registry.ts`（`Tool`、`tools`、`def`）、`src/kernel/tools/scope.ts`（`space`、`canRead`、`inScope`、`writeSpace`、`codeSpace`、`runThread`）。`src/agents/tools.ts` 从这两个文件引入，别的模块的工具文件也从这里引入，不再需要写在 `tools.ts` 里。
 - **第一个模块的工具搬出去了**：`uidesign_*` 15 个和 `figma_canvas_*` 5 个到 `src/uidesign/tools/`（`spec.ts`、`protos.ts`、`checks.ts`、`canvas.ts`、`index.ts`）。`tools.ts` 从 10,961 行降到 10,365 行，工具注册引入设计模块从 23 处降到 4 处。
 - **搬工具的脚本**：`node scripts/restructure/move-tools.ts --from src/agents/tools.ts --to <新文件> --match <工具名正则> [--with 一起搬的函数]`。原样搬代码，生成新文件要的引入，改写动态引入的相对路径，清掉旧文件不再用的引入；搬走的代码用到了留在旧文件顶层的函数时拒绝执行并列出名字。

@@ -49,6 +49,10 @@ export function resolveDisabled(list: readonly ModuleManifest[], disabled: reado
 let ordered: ModuleManifest[] | null = null;
 /** Every built-in module, a module after the ones it requires. */
 export const modules = (): readonly ModuleManifest[] => (ordered ??= orderModules(moduleList));
+/** Replace the static list in tests; reset with no argument. Call syncModules after changing it. */
+export function setModulesForTests(list?: readonly ModuleManifest[]) {
+  ordered = list ? orderModules(list) : null;
+}
 /** Ids of the modules that are off in this process. */
 export const disabledModuleIds = () => modules().filter((m) => !moduleEnabled(m.id)).map((m) => m.id);
 /** The modules that are on. */
@@ -60,11 +64,13 @@ export function extensions<K extends keyof ExtensionPoints>(point: K): Extension
 }
 
 /** Tables kept outside the kernel (tool groups; capabilities, route rules) put themselves in step with the enabled modules through this. */
-const syncers: ((enabled: readonly ModuleManifest[]) => void)[] = [];
+// Hoisted so a manifest's synchronous hook may import a table that registers before this host finishes loading.
+var syncers: ((enabled: readonly ModuleManifest[]) => void)[] | undefined;
+var moduleTableReady: boolean | undefined;
 /** Register a table's sync and run it once now, so the table is right from its import on. */
 export function onModuleSync(fn: (enabled: readonly ModuleManifest[]) => void) {
-  syncers.push(fn);
-  fn(enabledModules());
+  (syncers ??= []).push(fn);
+  if (moduleTableReady) fn(enabledModules());
 }
 
 export type ModuleSwitch = { off: { id: string; because?: string }[]; unknown: string[]; tools: string[] };
@@ -82,6 +88,12 @@ export function syncModules(config: { modules?: { disabled?: readonly string[] }
   setDisabledModules(off.keys());
   const tools = syncModuleTools();
   const enabled = list.filter((m) => !off.has(m.id));
-  for (const fn of syncers) fn(enabled);
+  for (const fn of syncers ?? []) fn(enabled);
   return (last = { off: [...off].map(([id, why]) => ({ id, ...why })), unknown, tools });
 }
+
+// A module-list entry can still be evaluating above this host in the ESM graph. Sync after that graph finishes.
+queueMicrotask(() => {
+  moduleTableReady = true;
+  for (const fn of syncers ?? []) fn(enabledModules());
+});

@@ -1,3 +1,5 @@
+import { enabledModules } from "../kernel/modules/host.ts";
+import { modulePublicRoutes, routeKey } from "../auth/routes.ts";
 import { noteLiveToolInput } from "../agents/live-progress.ts";
 import { groupsSchema, policySchema } from "../core/ai-policy-schema.ts";
 import { policyBackends, policyUsage, validatePolicy } from "../agents/ai-policy.ts";
@@ -254,6 +256,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (route?.startsWith("/api/hooks/")) return;
     // omem's Figma plugin: its own token only, never a login session (uidesign/figma-plugin/http.ts).
     if (isFigmaPluginChannel(route)) return;
+    if (modulePublicRoutes.has(routeKey(req)) || modulePublicRoutes.has(`* ${route}`)) return;
     const token = bearer(req);
     if (typeof token === "string" && token.startsWith("oct_") && !(req.headers.authorization?.startsWith("Bearer oct_") &&
       ((req.method === "GET" && route === "/api/tools") || (req.method === "POST" && route === "/api/tools/:name"))))
@@ -285,11 +288,13 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.addHook("preHandler", async (req) => {
     const r = req as FastifyRequest & { auth?: RequestAuth; userId: string };
     if (!r.auth || !req.url.startsWith("/api/")) return;
+    if (!req.routeOptions.url?.startsWith("/api/")) throw new HttpError(404, "not found");
     await checkRoute(app, req, r.userId);
   });
   const who = (req: FastifyRequest) => (req as FastifyRequest & { userId?: string }).userId ?? OWNER;
   const authOf = (req: FastifyRequest) => (req as FastifyRequest & { auth?: RequestAuth }).auth ?? null;
   registerAuthRoutes(server, app, who, authOf);
+  server.get("/api/modules", async () => enabledModules().map(({ id, label, description }) => ({ id, label, description })));
   server.post("/api/auth/whoami", async (req, reply) => {
     reply.header("cache-control", "no-store");
     const body = z.object({ probe: z.string().uuid().optional() }).parse(req.body ?? {});
@@ -4898,6 +4903,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
       return reply.sendFile("index.html");
     });
   }
+
+  for (const m of enabledModules()) await m.routes?.register(server, app, who);
 
   const configured = opts.host ?? app.config.host;
   // "localhost" can resolve to ::1 only; listen on 127.0.0.1 so local clients always reach it.
