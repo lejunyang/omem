@@ -1,11 +1,38 @@
 import { describe, expect, it } from "vitest";
 import { createThread, findThread } from "../src/agents/threads.ts";
-import { normalizeModel, resolveModelOption, resolveRoleProfile } from "../src/agents/models.ts";
-import { fitEffort, saveProbe } from "../src/agents/probe.ts";
+import { normalizeModel, resolveModelOption, resolveRoleProfile, sameModel, similarModels } from "../src/agents/models.ts";
+import { cachedProbe, fitEffort, renamedModel, saveProbe } from "../src/agents/probe.ts";
 import { run } from "../src/core/db.ts";
 import { linkIdentity } from "../src/core/users.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { testApp } from "./helpers.ts";
+
+describe("renamed models", () => {
+  it("suggests a model under another name without taking word subsets as the same", () => {
+    const now = ["Seed-Code-UltraFast", "Seed-Evolving", "Seed-2.1-Pro-0915", "GPT-6.1-Sol", "Seed-Code"];
+    expect(similarModels("Doubao-Seed-Evolving", now)).toEqual(["Seed-Evolving"]);
+    expect(similarModels("Doubao-Seed-2.1-Pro", now)[0]).toBe("Seed-2.1-Pro-0915");
+    expect(similarModels("claude-opus", now)).toEqual([]);
+    expect(sameModel("gpt-6.1-sol", "GPT-6.1-Sol")).toBe(true);
+    expect(sameModel("Seed-Code", "Seed-Code-UltraFast")).toBe(false);
+  });
+
+  it("notes a rename when a probe lists a model's old display name as its ID, and keeps it across probes", () => {
+    const app = testApp();
+    const at = new Date().toISOString();
+    saveProbe(app, "traex", { at, agent: "traecli 0.219", models: ["Doubao-Seed-Evolving", "Doubao-Seed-Code", "gpt-6.1-sol"], efforts: [], modelNames: { "Doubao-Seed-Evolving": "Seed-Evolving", "Doubao-Seed-Code": "Seed-Code", "gpt-6.1-sol": "GPT-6.1-Sol" } });
+    expect(cachedProbe(app, "traex")?.renamed).toBeUndefined();
+    saveProbe(app, "traex", { at, agent: "traecli 0.221", models: ["Seed-Evolving", "Seed-Code", "Seed-Code-UltraFast", "GPT-6.1-Sol"], efforts: [] });
+    const probe = cachedProbe(app, "traex");
+    // Only a changed ID is a rename: gpt-6.1-sol → GPT-6.1-Sol already matches by case.
+    expect(probe?.renamed).toEqual({ "Doubao-Seed-Evolving": "Seed-Evolving", "Doubao-Seed-Code": "Seed-Code" });
+    expect(renamedModel(app, probe, "doubao-seed-evolving", probe!.models)).toBe("Seed-Evolving");
+    expect(renamedModel(app, probe, "gpt-6.1-sol", probe!.models)).toBeNull();
+    // A later probe that no longer names them keeps the renames; one whose new ID is gone drops it.
+    saveProbe(app, "traex", { at, agent: "traecli 0.222", models: ["Seed-Evolving", "GPT-6.1-Sol"], efforts: [] });
+    expect(cachedProbe(app, "traex")?.renamed).toEqual({ "Doubao-Seed-Evolving": "Seed-Evolving" });
+  });
+});
 
 describe("model name normalization", () => {
   it("matches case, separators and token order", () => {

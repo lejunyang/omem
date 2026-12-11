@@ -14,6 +14,7 @@ import { sessionCleanup } from "./session-cleanup.ts";
 import { accountFor } from "./accounts.ts";
 import { accountOf } from "./sandbox.ts";
 import { doubaoCliModelSource, doubaoModels } from "./doubao.ts";
+import { sameModel } from "./models.ts";
 
 /**
  * The models and effort levels an ACP backend actually offers. Probes open
@@ -36,6 +37,12 @@ export type ProbeInfo = {
   inputsByModel?: Record<string, string[]>;
   /** The agent's own words about each model (description, _meta), when it gives any. */
   modelNotes?: Record<string, string>;
+  /**
+   * Models that are gone under their old ID but still listed under another one: old ID → the ID listed now.
+   * Found when a probe replaces the last (saveProbe): the old ID's display name is a new ID (TraeX 0.221
+   * started listing its models by display name, so Doubao-Seed-Evolving became Seed-Evolving).
+   */
+  renamed?: Record<string, string>;
   error?: string;
 };
 
@@ -120,9 +127,52 @@ export function cachedProbeViews(app: App, ids: string[], userId: string) {
 }
 
 export function saveProbe(app: Pick<App, "db">, profileId: string, probe: ProbeInfo, userId?: string) {
+  const row = one<{ value: string }>(app.db, "select value from kv where key = ?", probeKey(profileId, userId));
+  let before: ProbeInfo | null = null;
+  try { before = row ? JSON.parse(row.value) as ProbeInfo : null; } catch {}
+  probe = withRenames(before, probe);
   run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", probeKey(profileId, userId), JSON.stringify(probe));
   rememberModelNames(probe.modelNames);
   if (probe.modelNames && Object.keys(probe.modelNames).length) nameRunModels(app, probe.modelNames);
+}
+
+/**
+ * The renames a new probe shows against the last one, added to those already known: a model the last probe
+ * listed that the new one does not, whose display name then is a model the new one lists. A rename whose
+ * new ID is gone again follows the next rename, or is dropped.
+ */
+function withRenames(before: ProbeInfo | null, probe: ProbeInfo): ProbeInfo {
+  if (probe.error || !probe.models.length) return probe;
+  const listed = (name: string) => probe.models.find((m) => sameModel(m, name));
+  const fresh: Record<string, string> = {};
+  if (before && !before.error)
+    for (const old of before.models) {
+      const name = before.modelNames?.[old];
+      const to = !listed(old) && name ? listed(name) : undefined;
+      if (to && !sameModel(to, old)) fresh[old] = to;
+    }
+  const renamed: Record<string, string> = {};
+  for (const [old, to] of Object.entries({ ...before?.renamed, ...probe.renamed })) {
+    const now = listed(to) ?? fresh[Object.keys(fresh).find((k) => sameModel(k, to)) ?? ""];
+    if (now && !listed(old) && !sameModel(now, old)) renamed[old] = now;
+  }
+  Object.assign(renamed, fresh);
+  return Object.keys(renamed).length ? { ...probe, renamed } : (({ renamed: _, ...rest }) => rest)(probe);
+}
+
+/**
+ * The ID `value` is listed under now when it was renamed: from the probe's renames, the display name the
+ * probe gave it, or the name a run once recorded for it (`run-model-names`), when that name is offered.
+ */
+export function renamedModel(app: Pick<App, "db">, known: ProbeInfo | null | undefined, value: string, offered: readonly string[]): string | null {
+  const recorded = (() => { try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = 'run-model-names'")?.value ?? "{}") as Record<string, string>; } catch { return {}; } })();
+  for (const map of [known?.renamed, known?.modelNames, recorded])
+    for (const [id, name] of Object.entries(map ?? {})) {
+      if (!sameModel(id, value)) continue;
+      const hit = offered.find((o) => sameModel(o, name));
+      if (hit && !sameModel(hit, value)) return hit;
+    }
+  return null;
 }
 
 /** Every probe's model names, for showing IDs as names from the start (main.ts, once at startup); `backfill` also names old runs. */

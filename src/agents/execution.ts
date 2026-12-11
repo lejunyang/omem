@@ -2,7 +2,7 @@ import { groupPick, policyScope, policyReason, type PolicyScope } from "./ai-pol
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { HttpError } from "../core/util.ts";
-import { effortsFor, probeFor, userProbe } from "./probe.ts";
+import { effortsFor, probeFor, renamedModel, userProbe } from "./probe.ts";
 import { isAiMember, memberAccountPlan } from "./accounts.ts";
 import { allProfiles, type AgentProfile } from "../core/config.ts";
 import { backendAvailable } from "./availability.ts";
@@ -25,7 +25,10 @@ function executionContext(app: App, backend: AgentProfile, e: Execution, userId?
   const candidate = { ...backend, model: e.model ?? backend.model };
   const plan = userId && isAiMember(app, userId) ? memberAccountPlan(app, userId, candidate, ownAccountOnly) : null;
   const probe = plan ? plan.kind === "ready" ? probeFor(app, plan.profile) : null : userProbe(app, userId, e.profile);
-  const model = e.model && probe?.models.length ? resolveModelOption(e.model, probe.models) : { matched: true, value: e.model };
+  const listed = e.model && probe?.models.length ? resolveModelOption(e.model, probe.models) : { matched: true, value: e.model };
+  // A model the backend has renamed since is listed under its new ID.
+  const renamed = !listed.matched && e.model && probe ? renamedModel(app, probe, e.model, probe.models) : null;
+  const model = renamed ? { matched: true, value: renamed } : listed;
   return { candidate, plan, probe, model };
 }
 

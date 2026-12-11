@@ -5,8 +5,9 @@ import { ClientSideConnection, ndJsonStream, type McpServer, type RequestPermiss
 import { Readable } from "node:stream";
 import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
+import type { ProbeInfo } from "./probe.ts";
 import { archiveSession } from "./session-archive.ts";
-import { resolveModelChoice, resolveModelOption } from "./models.ts";
+import { resolveModelChoice, resolveModelOption, sameModel, similarModels } from "./models.ts";
 import { entryForProfile, extraWritableArgs, launchConfigEnv, launchSwitches, requirePluginBackend } from "./catalog.ts";
 import { codexAcpEnv } from "./codex-launch.ts";
 import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from "./spawn.ts";
@@ -226,6 +227,45 @@ export function setCatalogRetryForTests(v: typeof catalogRetryMs) {
 }
 
 /**
+ * Detect a backend's models again because a session did not list the one a run asked for, and save what
+ * it lists now (probe.ts saveProbe, which notes renames). A list clearly shorter than the last is the same
+ * cut-down catalog the session got, not what the backend has: not saved, null, and the run waits as before.
+ * Runs missing a model at the same time share one detection; a saved one is reused for some minutes.
+ */
+const redetections = new WeakMap<App, Map<string, { at: number; done: Promise<ProbeInfo | null>; found?: boolean }>>();
+const REDETECT_REUSE_MS = 10 * 60_000, REDETECT_RETRY_MS = 60_000;
+async function redetectModels(app: App, profile: AgentProfile, emitSetup: (e: AgentEvent) => void): Promise<ProbeInfo | null> {
+  if (profile.keyModels || profile.transport !== "acp") return null;
+  const userId = accountOf(profile)?.userId;
+  const key = `${profile.id}@${userId ?? ""}`;
+  const mine = redetections.get(app) ?? new Map();
+  redetections.set(app, mine);
+  const last = mine.get(key);
+  if (last && (last.found === undefined || Date.now() - last.at < (last.found ? REDETECT_REUSE_MS : REDETECT_RETRY_MS))) return last.done;
+  emitSetup({ type: "status", text: `${profile.name ?? profile.id} 这次没有列出指定的模型，先重新检测它的模型列表` });
+  const entry: { at: number; done: Promise<ProbeInfo | null>; found?: boolean } = { at: Date.now(), done: Promise.resolve(null) };
+  entry.done = (async (): Promise<ProbeInfo | null> => {
+    const { probeProfile, saveProbe, cachedProbe } = await import("./probe.ts");
+    const before = cachedProbe(app, profile.id, userId);
+    const probe = await probeProfile({ ...profile, model: undefined, effort: undefined }, app);
+    if (probe.error || !probe.models.length) return null;
+    if (before && !before.error && probe.models.length < Math.ceil(distinctModels(before) * 0.8)) return null;
+    saveProbe(app, profile.id, probe, userId);
+    return cachedProbe(app, profile.id, userId);
+  })().catch(() => null).then((p) => { entry.found = !!p; return p; });
+  mine.set(key, entry);
+  return entry.done;
+}
+
+/** How many models a probe lists, counting once a model also listed under its display name (recordModelId adds those). */
+function distinctModels(p: ProbeInfo) {
+  const names = Object.entries(p.modelNames ?? {}).filter(([id, name]) => !sameModel(id, name)).map(([, name]) => name);
+  const kept: string[] = [];
+  for (const m of p.models) if (!kept.some((k) => sameModel(k, m)) && !names.some((n) => sameModel(n, m))) kept.push(m);
+  return kept.length;
+}
+
+/**
  * Open a session, and open a fresh one after a wait when the agent's list of models or thinking levels
  * came back cut down. An adapter that cannot fetch its model catalog at that moment (a flaky network, a
  * login being refreshed) serves a shorter built-in list without thinking levels; seen on a real machine,
@@ -237,12 +277,27 @@ export async function openAcp(profile: AgentProfile, opts: AcpOpenOptions, emitS
   profile = { ...profile, idleTimeoutMs: idleTimeoutFor(profile) };
   const named = !!(opts.strictSelection?.model || opts.strictSelection?.effort);
   const waits = named ? catalogRetryMs.named : catalogRetryMs.other;
+  let redetected = false;
   for (let attempt = 0; ; attempt++) {
     const last = attempt >= waits.length;
     try {
       return await openAcpOnce(profile, last && !named ? { ...opts, tolerateCatalog: true } : opts, emitSetup);
     } catch (e) {
-      if (!(e instanceof Error) || (e as { kind?: string }).kind !== "catalog" || last || opts.probe || opts.signal?.aborted) throw e;
+      if (!(e instanceof Error) || (e as { kind?: string }).kind !== "catalog" || opts.probe || opts.signal?.aborted) throw e;
+      // A model the session does not list: detect the backend's models again before waiting it out. Still there
+      // (the session only got a short catalog) or renamed: open again now. Gone: say so, with what is close.
+      const missing = (e as { missing?: { key: string; value: string } }).missing;
+      if (!redetected && missing?.key === "model" && opts.app) {
+        redetected = true;
+        const fresh = await redetectModels(opts.app, profile, emitSetup);
+        if (fresh) {
+          const { renamedModel } = await import("./probe.ts");
+          if (fresh.models.some((m) => sameModel(m, missing.value)) || renamedModel(opts.app, fresh, missing.value, fresh.models)) continue;
+          const close = similarModels(missing.value, fresh.models);
+          throw agentRunError(`指定的模型 ${missing.value} 不可用：刚重新检测过 ${fresh.agent}，它已经没有这个模型了${close.length ? `，最接近的是 ${close.join("、")}；在 设置 → AI 里把用到 ${missing.value} 的地方换成它` : `，现在列出 ${fresh.models.slice(0, 12).join("、")}；在 设置 → AI 里换一个`}`, "other", false, missing.value);
+        }
+      }
+      if (last) throw e;
       const wait = waits[attempt];
       emitSetup({ type: "status", text: `${e.message}；${Math.round(wait / 1000)} 秒后重开会话再试（第 ${attempt + 1} 次）` });
       await new Promise<void>((resolve, reject) => {
@@ -693,6 +748,17 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       } else await Promise.race([connection.setSessionMode({ sessionId, modeId: wanted }), failed]);
     }
     const agentName = init.agentInfo?.name ?? profile.command;
+    // A model asked for by an ID the backend has since renamed (the last probe's display name for it, or a
+    // rename a later probe saw) is the same model under its new ID: use that, and say so.
+    const pickModel = (value: string, values: string[], names: Map<string, string>) => {
+      const chosen = resolveModelChoice(value, values, names, opts.strictSelection?.excludedModels);
+      const to = chosen.matched || !probes ? null : probes.renamedModel(opts.app!, known, value, values);
+      if (!to) return { ...chosen, renamed: false };
+      const again = resolveModelChoice(to, values, names, opts.strictSelection?.excludedModels);
+      if (!again.matched) return { ...chosen, renamed: false };
+      emitSetup({ type: "status", text: `${agentName} 现在把模型 ${value} 叫作 ${again.value}（同一个模型改了名），这次按 ${again.value} 用；设置 → AI 里可以换成新名字` });
+      return { ...again, renamed: true };
+    };
     if (opts.probe) {
       const effortsByModel = await probeEfforts(connection, sessionId, options, failed);
       const modelOption = options.find(isModelOption);
@@ -738,7 +804,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       keepSession = resumed;
       const now = offered.length ? `这次只列出 ${offered.slice(0, 12).join("、")}` : key === "effort" ? "这次没有列出思考强度" : "这次没有列出模型";
       // Either it could not fetch its model catalog just now, or it no longer has this one and the probe is old: the same from here.
-      throw agentRunError(`指定的${key === "model" ? "模型" : "思考强度"} ${value} 这次不可用：${agentName} 上次检测时有它，${now}（多半是它这会儿没取到模型目录；一直这样就在 设置 → AI 里重新检测）`, "catalog");
+      throw Object.assign(agentRunError(`指定的${key === "model" ? "模型" : "思考强度"} ${value} 这次不可用：${agentName} 上次检测时有它，${now}（多半是它这会儿没取到模型目录；一直这样就在 设置 → AI 里重新检测）`, "catalog"), { missing: { key, value } });
     };
     for (const [key, value] of taken ? [] : [
       // A third party's key: the model went in at launch; the agent's own list has only its vendor's models.
@@ -787,7 +853,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       }
       if (!option && key === "model" && session.models?.availableModels?.length) {
         const ids = session.models.availableModels.map((m) => m.modelId);
-        const chosen = resolveModelChoice(value, ids, new Map(session.models.availableModels.flatMap(m => m.name ? [[m.name, m.modelId] as const] : [])), opts.strictSelection?.excludedModels);
+        const chosen = pickModel(value, ids, new Map(session.models.availableModels.flatMap(m => m.name ? [[m.name, m.modelId] as const] : [])));
         if (!chosen.matched) {
           cutDown("model", value, ids);
           if (opts.strictSelection?.model) throw new Error(`指定模型 ${value} 不可用，可选：${ids.join(", ")}`);
@@ -796,7 +862,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         }
         if (session.models.currentModelId !== chosen.value) await Promise.race([connection.extMethod("session/set_model", { sessionId, modelId: chosen.value }), failed]);
         selectedModel = chosen.value;
-        if (chosen.value !== value) emitSetup({ type: "status", text: `模型名按 ${value} 匹配为 ${chosen.value}` });
+        if (chosen.value !== value && !chosen.renamed) emitSetup({ type: "status", text: `模型名按 ${value} 匹配为 ${chosen.value}` });
         continue;
       }
       if (!option && key === "effort" && levelNow === value && (!profile.model || currentModel === ((options.find(isModelOption) as { currentValue?: string } | undefined)?.currentValue ?? currentModel))) {
@@ -811,7 +877,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         continue;
       }
       const values = optionValues(option);
-      const chosen = key === "model" ? resolveModelChoice(value, values, optionNames(option), opts.strictSelection?.excludedModels) : { value, matched: values.includes(value) };
+      const chosen = key === "model" ? pickModel(value, values, optionNames(option)) : { value, matched: values.includes(value) };
       if (!chosen.matched) {
         cutDown(key, value, values);
         if (opts.strictSelection?.[key]) throw new Error(`指定 ${key}=${value} 不可用，可选：${values.join(", ")}`);
