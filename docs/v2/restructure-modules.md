@@ -182,7 +182,8 @@
 | `cli-main.ts` 约 1343 行 | `omem uidesign lint` | 命令行 | 模块清单 `cli(program, helpers)`，照 `decisionCommands(program, open)` 的写法 |
 | `remote/browser-bridge.ts` 约 48 行 | 只是注释（快照大小） | 无 | 不动 |
 | `roles/coder.md` 第 3、33 行 | `tools:` 写了 `uidesign_lint`、`uidesign_spec`；“界面规范”一节带 `<!-- tools: uidesign_lint -->` | 角色 | 不用改：模块关着时 `prepareRun` 删掉没注册的工具名，这一节随之去掉（`runner.ts` 约 722 行）。注意：这是核心角色写着模块工具名，第 2 期考虑改成模块向角色“追加工具”的声明 |
-| `plugins/uidesign/` | 三个档案、五个技能，清单列宿主工具名 | 角色（档案） | 模块清单 `plugin: "uidesign"`：模块关着时这个插件不加载（`loadPlugins` 已有 `include` 参数）。第 2 期把目录并进模块 |
+| `plugins/uidesign/` | 三个档案、五个技能，清单列宿主工具名 | 角色（档案） | 模块清单 `plugin: "uidesign"`：模块关着时这个插件不加载（`loadPlugins` 已有 `include` 参数）。只排除加载不够：本人自定义过的副本在 `library/_agents`，见 3.5“档案和技能”。第 2 期把目录并进模块 |
+| `agents/specs.ts` 约 122–164、167、205 行 | `listAgentSpecs`、`findAgentSpec`、`readAgentSpec` 先读 `library/_agents` 的同名文件，不看它的 `plugin` 字段（约 79 行）所属的插件还在不在 | 角色（档案） | 三个读法按 `spec.plugin` 判断开关（3.5），`saveAgentSpec`、`deleteAgentSpec` 拒绝改被藏起来的档案 |
 | `plugins/figma/read-tools.ts`、`probe.ts`、`tokens.ts` | 类型引入 `src/uidesign/types.ts` | 插件上下文 | 类型移到 `packages/plugin-sdk` 后改引入 |
 | `skills/omem/SKILL.md` 约 94–95、120–123 行，`references/uidesign.md`、`references/code.md` 约 218 行 | 分组表四行和说明页 | 说明 | 不动。`test/tool-help.test.ts` 只检查“存在的分组都有说明行”，分组不在时多出的说明行不报错 |
 | `web/src/main.ts` 约 45–50、102 行 | 四条路由、重定向、空闲预加载列表里的 `/uidesign` | 网页 | 进 `web/src/modules/uidesign/`，按启用的模块注册（3.3）。网页由别人整理中，单列交办 |
@@ -462,7 +463,7 @@ export interface ExtensionPoints {
 | 权限项 | 成员页列出、可授 | 不列；`can()` 返回 false；改覆盖时 `isCapability` 拒绝 | `member_capability_overrides` 里的行留着，再开就生效 |
 | 接口 | 注册，规则合进 `ROUTE_RULES` | 不注册，Fastify 返回 404；规则也不在，`test/permissions.test.ts` 的“两边相等”照样成立 | — |
 | 网页 | `GET /api/modules` 列出，导航和页面显示 | 导航项、设置卡、空间设置、数据页卡片不画；直接打开 `#/uidesign` 跳回首页 | — |
-| 档案和技能（随带插件） | 加载 | 插件不加载，档案不出现；技能已播种在 `library/_skills`，留着 | 技能文件不删 |
+| 档案和技能（随带插件） | 加载 | 插件不加载，档案不出现，自定义过的副本也不出现（下面）；技能已播种在 `library/_skills`，留着 | 自定义副本、技能文件都不删，再开就回来 |
 | 配置段 | `moduleConfig` 读 | 不读；`config.json` 里原样留着，保存其他设置时不丢（三方合并保留未改的键）；设置页不显示，`PUT /api/settings` 改这个键返回 400“模块已关闭” | 留着 |
 | 空间设置 | `normalize` 校验 | 这个键的值变了就拒绝（400），没变照存（网页保存空间时会把整个 `settings` 发回来） | 留着 |
 | 表 | 照用 | 不动：迁移照跑，表照建，拉取照带 | 全部留着 |
@@ -471,6 +472,15 @@ export interface ExtensionPoints {
 | 模块的运行 | 照跑 | worker 取到 `input` 带关着模块 `runInputKeys` 的运行时，标成 `cancelled`，错误写“模块 uidesign 已关闭”，不调处理函数 | 运行记录留着 |
 | 模块的提问卡 | 照常回答 | 回答时拒绝，卡片转成失效记录，写“模块已关闭”；启动时把还开着的一并转成失效 | 卡片和设计记录留着，能查 |
 | 命令行 | 能用 | 子命令还在，执行时拒绝 | — |
+
+**自定义过的插件档案，在档案的读法里拦**：`loadPlugins` 的 `include` 只决定扫插件目录时调不调 `register`（`plugins/registry.ts` 约 859–883 行），管不到资料库里的文件。本人在 Agent 页自定义插件档案时，编辑器从 `specRaw` 起头，保留 `plugin` 字段（约 715–724 行），`saveAgentSpec` 把副本写进 `library/_agents`（`specs.ts` 约 167–202 行）。`listAgentSpecs`、`findAgentSpec`、`readAgentSpec` 都先读这个目录（约 132–164 行），所以关掉模块后自定义过的 `uidesign-*` 档案还会列出、还能按名字发起运行。
+
+做法：
+
+- **一个判断，三个读法都用**：`specs.ts` 加 `pluginOff(spec)`：`spec.plugin` 是关着模块的 `plugin`（按静态声明和 `moduleEnabled`，不依赖这个进程有没有加载插件），或者是已加载但停用的插件（`SpecSource` 加一个 `off(id)`，由 `registry.ts` 约 730 行的 `setPluginSpecSource` 提供）。`listAgentSpecs` 跳过这些，`findAgentSpec` 返回 null，`readAgentSpec` 抛 404“档案 X 所属的模块 uidesign 已关闭”。
+- **启动入口不用另改**：真正跑档案的地方都经 `readAgentSpec`：`jobs.ts` 约 435 行的 `agent()`、`run_agent`（`tools.ts` 约 1742、1864 行）。其余 80 多处调用经 `findAgentSpec` / `listAgentSpecs`。排队中的运行到了 `agent()` 会因 404 失败，错误里写明模块已关闭。
+- **不让藏起来的副本被覆盖**：`findAgentSpec` 返回 null 之后，`saveAgentSpec` 会当成新建、覆盖那个文件。所以 `saveAgentSpec` 和 `deleteAgentSpec`（约 205 行）遇到同名文件属于关着的模块时拒绝，提示“先打开模块 uidesign”。
+- **顺带**：普通插件在插件页停用后，自定义副本现在也还会出现，同一个判断一起修掉。
 
 **关着时的模块运行，在 worker 处拦**：`kind="agent"` 带 `input.uidesignProto` 的运行没有了 `agentTurns` 处理者，会被当普通助手轮跑；带 `input.uidesignFix` 的编码轮没有了 `codeTurnGuards`，会不受 `fixPaths` 限制。只在启动时扫一遍不够：启动之后还会有新排进来的（下面的提问卡就是一条路）。所以判断放在 worker 取运行的地方：`runs.ts` 的 `kick`（约 754–766 行）已经有“没有处理器就标失败”的一步，在它旁边加一步：`input` 带关着模块的 `runInputKeys` 就标 `cancelled`、写错误“模块 uidesign 已关闭”、发 `run` 事件。重启后进行中的运行也要重新经过 `kick`，同样被拦下。这一步只看取到的那一条，不用扫 `runs` 表。
 
@@ -575,9 +585,9 @@ B1 + B2 + B3 + A3 + A4 ── E 关着启动的验收测试
 
 **A4 关着时的边界**（约 250–400 行，依赖：A0，与 A1、A2、A3 并行）
 
-- **目标**：模块关着时，它留下的持久对象不再能把它“叫醒”：排队的运行、开着的提问卡（3.5）。
-- **动的文件**：`agents/runs.ts`（`kick` 里按 `runInputKeys` 取消）、`agents/asks.ts`（`answerAsk` 开头的判断）、`agents/ask-expiry.ts`（`sweepStaleAsks` 加“模块已关闭”一类）、填 `src/uidesign/module/owned.ts`（`askHandlers: ["uidesign-brief", "uidesign-proto-confirm"]`、`runInputKeys: ["uidesignProto", "uidesignFix"]`）。
-- **验收**：typecheck；`test/uidesign-briefs.test.ts`、`uidesign-protos.test.ts`、`uidesign-fix.test.ts` 不改通过；新测试用假模块：开着时登记的提问能回答、带标记的运行照跑；用关着的配置构造 App 后，回答返回 409、提问变成失效（`context.lapsedAs` 是“模块已关闭”）、处理者没有被调用，排队的带标记运行被取消且处理函数没有被调用，`sweepStaleAsks` 把剩下开着的卡转成失效。
+- **目标**：模块关着时，它留下的持久对象不再能把它“叫醒”：排队的运行、开着的提问卡、自定义过的插件档案（3.5）。
+- **动的文件**：`agents/runs.ts`（`kick` 里按 `runInputKeys` 取消）、`agents/asks.ts`（`answerAsk` 开头的判断）、`agents/ask-expiry.ts`（`sweepStaleAsks` 加“模块已关闭”一类）、`agents/specs.ts`（`pluginOff` 和三个读法、保存删除的拒绝）、`plugins/registry.ts`（`setPluginSpecSource` 加 `off`）、填 `src/uidesign/module/owned.ts`（`askHandlers: ["uidesign-brief", "uidesign-proto-confirm"]`、`runInputKeys: ["uidesignProto", "uidesignFix"]`）。
+- **验收**：typecheck；`test/uidesign-briefs.test.ts`、`uidesign-protos.test.ts`、`uidesign-fix.test.ts` 不改通过；新测试用假模块：开着时登记的提问能回答、带标记的运行照跑；用关着的配置构造 App 后，回答返回 409、提问变成失效（`context.lapsedAs` 是“模块已关闭”）、处理者没有被调用，排队的带标记运行被取消且处理函数没有被调用，`sweepStaleAsks` 把剩下开着的卡转成失效；假模块随带的插件档案先自定义一份，关着时 `listAgentSpecs` 不含、`findAgentSpec` 为 null、`readAgentSpec` 和 `agent()` 报模块已关闭、`saveAgentSpec` 同名拒绝，再开后副本原样回来；`test/agent.test.ts`、`test/plugins.test.ts` 不改通过。
 
 **B1 搬工具**（约 650–800 行，几乎全是移动，依赖：A1）
 
@@ -608,7 +618,7 @@ B1 + B2 + B3 + A3 + A4 ── E 关着启动的验收测试
 **E 关着启动的验收测试**（约 150–250 行，依赖：B1、B2、B3、A3）
 
 - **目标**：restructure.md 第 11 节第 1 期的验收写成测试。
-- **动的文件**：`agents/review.ts`（删 `REVIEW_TOOLS` 里已由标记提供的 5 个名字）；新建 `test/module-off.test.ts`（单独一个文件，靠 vitest 的按文件隔离不污染别的测试）：`modules.disabled: ["uidesign"]` 启动后，没有 `uidesign_*` / `figma_canvas_*` 工具和四个分组，`CORE_TOOLS` / `ROLE_TOOLS` / `CODE_STARTERS` 里没有它们，没有 `uidesign.*` 权限项，`GET /api/uidesign/briefs` 404 且 `ROUTE_RULES` 没有 `/api/uidesign/`，`registeredRoutes` 和规则表仍然相等；先留旧卡再关闭：开着时交一份带两种做法的简报、让原型交出供选择的版本（照 `test/uidesign-briefs.test.ts` 用假 Agent），换成关着的配置重启后在旧卡上选一种做法，返回 409“模块已关闭”、卡片转成失效、`uidesign_briefs` 那一行没变、没有新的带 `uidesignProto` 的运行；`uidesign-*` 档案不在，`/api/modules` 不含它；真实命令行入口（照 `test/omem-cli.test.ts` 的写法起子进程）：在 `modules.disabled: ["uidesign"]` 的数据目录上，本地 `omem tool help` 的输出不含 `uidesign`，`omem tool uidesign_lint ...` 退出码 1 且报没有这个工具，不带 `--url` 的 `omem mcp` 用 `StdioClientTransport` 列出的工具不含 `uidesign_*` / `figma_canvas_*`，`omem uidesign lint` 退出码 1 且说模块已关闭；`docs/v2/status.md`、`acceptance.md`、Wiki 变更记录按共同要求同步。
+- **动的文件**：`agents/review.ts`（删 `REVIEW_TOOLS` 里已由标记提供的 5 个名字）；新建 `test/module-off.test.ts`（单独一个文件，靠 vitest 的按文件隔离不污染别的测试）：`modules.disabled: ["uidesign"]` 启动后，没有 `uidesign_*` / `figma_canvas_*` 工具和四个分组，`CORE_TOOLS` / `ROLE_TOOLS` / `CODE_STARTERS` 里没有它们，没有 `uidesign.*` 权限项，`GET /api/uidesign/briefs` 404 且 `ROUTE_RULES` 没有 `/api/uidesign/`，`registeredRoutes` 和规则表仍然相等；先留旧卡再关闭：开着时交一份带两种做法的简报、让原型交出供选择的版本（照 `test/uidesign-briefs.test.ts` 用假 Agent），换成关着的配置重启后在旧卡上选一种做法，返回 409“模块已关闭”、卡片转成失效、`uidesign_briefs` 那一行没变、没有新的带 `uidesignProto` 的运行；`uidesign-*` 档案不在（先在开着时自定义一份 `uidesign-assistant`，关着时列表、按名查找、按名发起运行都不可用，再开后副本恢复），`/api/modules` 不含它；真实命令行入口（照 `test/omem-cli.test.ts` 的写法起子进程）：在 `modules.disabled: ["uidesign"]` 的数据目录上，本地 `omem tool help` 的输出不含 `uidesign`，`omem tool uidesign_lint ...` 退出码 1 且报没有这个工具，不带 `--url` 的 `omem mcp` 用 `StdioClientTransport` 列出的工具不含 `uidesign_*` / `figma_canvas_*`，`omem uidesign lint` 退出码 1 且说模块已关闭；`docs/v2/status.md`、`acceptance.md`、Wiki 变更记录按共同要求同步。
 - **验收**：新测试通过；全部 `test/uidesign-*.test.ts`、`figma-*.test.ts` 和任务列的常用几个不改通过。
 
 ### 4.3 热点文件归属
@@ -631,7 +641,7 @@ B1 + B2 + B3 + A3 + A4 ── E 关着启动的验收测试
 | `cli-main.ts` | A0 | — | B3 |
 | `core/spaces.ts` | — | A3 | — |
 | `agents/runner.ts` | — | A1 | — |
-| `agents/runs.ts`、`asks.ts`、`ask-expiry.ts` | — | A4 | — |
+| `agents/runs.ts`、`asks.ts`、`ask-expiry.ts`、`specs.ts`、`plugins/registry.ts` | — | A4 | — |
 | `agents/code.ts`、`jobs.ts`、`review.ts`、`code-branch.ts`、`channels/lark-bot.ts`、`plugins/*` | — | A3 | E（只删 `REVIEW_TOOLS` 里重复的名字） |
 | `core/modules.ts` | A0 | — | — |
 | `src/uidesign/module/*` | A0 建空文件 | A1：`tool-hooks.ts`；A3：`extends.ts`、`space-settings.ts`；A4：`owned.ts` | B1：`tools.ts`；B2：`http.ts`、`access.ts`、`serve.ts`；B3：`data.ts`、`background.ts` |
