@@ -1,8 +1,8 @@
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { collectStructure, compareStructure, createStructureBaseline, DIR_LIMIT, FILE_LIMIT } from "../scripts/structure-inventory.ts";
-import type { StructureBaseline } from "../scripts/structure-inventory.ts";
+import { collectStructure, compareStructure, createStructureBaseline, DIR_LIMIT, FILE_LIMIT } from "../../scripts/structure-inventory.ts";
+import type { StructureBaseline } from "../../scripts/structure-inventory.ts";
 
 function fixture(files: Record<string, string>, paths = Object.keys(files)) {
   const root = mkdtempSync(join(process.cwd(), ".structure-inventory-"));
@@ -24,7 +24,7 @@ const lines = (count: number) => "// line\n".repeat(count);
 
 describe("结构清单", () => {
   it("仓库里的超限目录、超限文件、OWNER 引用和渠道引入只减不增", () => {
-    const baseline = JSON.parse(readFileSync(new URL("../scripts/structure-baseline.json", import.meta.url), "utf8")) as StructureBaseline;
+    const baseline = JSON.parse(readFileSync(new URL("../../scripts/structure-baseline.json", import.meta.url), "utf8")) as StructureBaseline;
     const { errors, decreases } = compareStructure(collectStructure(), baseline);
     for (const note of decreases) console.warn(note);
     expect(errors, errors.join("\n")).toEqual([]);

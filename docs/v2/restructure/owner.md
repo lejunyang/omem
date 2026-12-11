@@ -1,6 +1,6 @@
 # “本人”的用法与专属接口盘点
 
-盘点日期：2026-12-12。代码来自 `feat/restructure-owner-inventory`，运行代码的快照为 `d31d4d100a6149edf263653266bb0912ef289655`。替换方向按 `restructure.md` 第 6 节；本文记录第 0 期的基线，代码片段均为第 3 期的示意。
+盘点日期：2026-12-12。代码来自 `feat/restructure-owner-inventory`，运行代码的快照为 `d31d4d100a6149edf263653266bb0912ef289655`。替换方向按 `docs/v2/restructure.md` 第 6 节；本文记录第 0 期的基线，代码片段均为第 3 期的示意。
 
 ## 1. 总数
 
