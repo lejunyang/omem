@@ -1,0 +1,29 @@
+// The extension points of a delegated coding run (src/agents/code.ts, code-branch.ts, review.ts):
+// where a module holds a coding turn to its own limits, adds a fact review checks can be chosen by, or
+// keeps a leased workspace from being taken back.
+import type { App } from "../../core/app.ts";
+import type { WorktreeRef } from "../../agents/worktree-index.ts";
+
+declare module "../../kernel/modules/extension-points.ts" {
+  interface ExtensionPoints {
+    /**
+     * A coding turn of a delegation whose root run's input has `inputKey`: `start` before each turn
+     * notes what `after` compares with once the turn is over. `after` returns null when the turn may
+     * stand; otherwise it has undone the turn, `status` is the line shown, and either `retry` goes back
+     * to the coding Agent in the same session or `stop` ends the round with that error.
+     */
+    codeTurnGuards: {
+      inputKey: string;
+      start(worktrees: WorktreeRef[]): Promise<unknown>;
+      after(app: App, rootRunId: string, start: unknown): Promise<{ status: string; retry: string } | { status: string; stop: string } | null>;
+    };
+    /**
+     * A fact review tiers and checks may be chosen by (`when` conditions): `key` is the condition's
+     * field, `label` and `help` what the review settings show, `compute` its value for the spaces of the
+     * repositories this change touched.
+     */
+    reviewFacts: { key: string; label: string; help: string; compute(app: App, spaces: string[]): boolean };
+    /** Whether a module still uses the workspace leased to this run (a prototype being looked at): then it is not taken back. */
+    workspaceHolders: (app: App, runId: string) => boolean;
+  }
+}

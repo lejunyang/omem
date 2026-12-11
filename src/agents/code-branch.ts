@@ -13,6 +13,8 @@ import { hasSyncStash, syncInProgress } from "./code-sync.ts";
 import { dropWorktreeSpace, worktreeSpacesOf, type WorktreeRef } from "./worktree-index.ts";
 import { checkCommandOf, requireCheckEvidence } from "./code-check-state.ts";
 import { leaseWorkspace, releaseWorkspace, workDirOf } from "./workspaces.ts";
+import { extensions } from "../kernel/modules/host.ts";
+import "../loops/coding/extension-points.ts";
 
 /**
  * Delegations on a work branch (docs/v2/ide.md “工作分支与工作区”): each repository gets a branch
@@ -180,8 +182,8 @@ export function temporaryWorkBranch(wt: Pick<WorktreeRef, "branch" | "newBranch"
  */
 const idle = (app: App) => (id: string) => {
   if (one(app.db, "select 1 from study_directions where workspace_run_id=?", id)) return false;
-  // A prototype being made or looked at keeps its workspace and dev server (uidesign/protos.ts).
-  if (one(app.db, "select 1 from uidesign_protos where holder_run_id=? and status in ('drafting','review')", id)) return false;
+  // A module still using it keeps it (a prototype being made or looked at: its workspace and dev server).
+  if (extensions("workspaceHolders").some((holds) => holds(app, id))) return false;
   let rootId = id;
   try {
     const run = getRun(app, id);
