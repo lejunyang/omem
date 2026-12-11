@@ -24,6 +24,16 @@ export const migrationSql = "create index partial on things(id) where id > 0;";
 export const migrations = [migrationSql, ["things"].map(table => \`create trigger t after insert on \${table} begin select json_each(new.data); end;\`).join("\\n")];`;
 
 describe("SQL AST 清点", () => {
+  it("模块迁移里的 SQL 同样计入方言基线", () => {
+    const inventory = fixture({ "src/core/db.ts": database,
+      "src/kernel/example/module.ts": `export const module = { id: "example", migrations: ["create index example_partial on things(id) where id > 0;"] };`,
+    });
+    expect(inventory.literals.filter(e => e.file === "src/kernel/example/module.ts")).toMatchObject([
+      { kind: "ddl", sqlite: ["partial-index"] },
+    ]);
+    const baseline = createBaseline(fixture({ "src/core/db.ts": database }));
+    expect(compareBaseline(inventory, baseline).errors.join("\n")).toContain("partial-index: 从 1 到 2");
+  });
   it("仓库的连接、直接调用、动态 SQL 和每种 SQLite 写法只减不增", () => {
     const inventory = collectInventory();
     const baseline = JSON.parse(readFileSync(new URL("../scripts/sql-baseline.json", import.meta.url), "utf8")) as Baseline;
