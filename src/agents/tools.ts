@@ -5834,18 +5834,22 @@ def({
 
 def({
   name: "list_rules",
-  description: "列出当前空间和全局的任务规则：原话、条件、动作、是否启用、命中次数。",
-  schema: z.object({}),
-  handler: async (ctx) => {
+  description: "列出任务规则：原话、条件、动作、是否启用、命中次数、所在空间。不给 space 时列当前空间和全局的；要改或挪别的空间里的规则，先用 space 找到它的 id。",
+  schema: z.object({ space: z.string().optional().describe("只列这个空间的规则（空间 id）；写 all 列这次能读的所有空间的规则") }),
+  handler: async (ctx, a) => {
     const { listRules } = await import("../rules/store.ts");
     const { describe } = await import("../rules/conditions.ts");
-    if (ctx.userId && ctx.userId !== OWNER && !can(ctx.app, ctx.userId, "rules.edit")) {
-      const spaces = new Set(scopeFor(ctx.app, ctx.userId, ctx.spaces));
-      return JSON.stringify(listRules(ctx.app).filter(r => !r.temporary && (!r.spaceId || r.spaceId === ctx.spaceId) && ruleVisible(r, spaces)).map(ruleSummary));
-    }
-    const rules = listRules(ctx.app).filter(r => !r.spaceId || r.spaceId === ctx.spaceId);
+    // Which spaces' rules: this conversation's (and global ones), one named space, or every space this run reads.
+    const one = a.space && a.space !== "all" ? space(ctx, a.space) : null;
+    const inScope = (r: { spaceId?: string }) => (a.space === "all" ? !r.spaceId || canRead(ctx, r.spaceId) : one ? r.spaceId === one : !r.spaceId || r.spaceId === ctx.spaceId);
+    // Anyone but the owner sees only rules of spaces they can open whose conditions name nothing outside them.
+    const mine = ctx.userId && ctx.userId !== OWNER ? new Set(scopeFor(ctx.app, ctx.userId, ctx.spaces)) : null;
+    if (mine && !can(ctx.app, ctx.userId!, "rules.edit"))
+      return JSON.stringify(listRules(ctx.app).filter(r => !r.temporary && inScope(r) && ruleVisible(r, mine)).map(ruleSummary));
+    const rules = listRules(ctx.app).filter(r => inScope(r) && (!mine || ruleVisible(r, mine)));
+    const where = (id?: string) => (id ? `空间 ${findSpace(ctx.app, id)?.name ?? id}（${id}）` : "全局");
     return rules.length
-      ? rules.map((r) => `- ${r.id} ${r.enabled ? "" : "（未启用）"}「${r.name}」${r.origin && "kind" in r.origin ? "（持续跟进的规则，用 save_situation 改）" : ""}：${r.description}\n  触发 ${r.trigger.event}${r.trigger.once === "chat" ? "（每群一次）" : ""} · 条件 ${describe(r.conditions)} · 判断 ${r.judge} · 动作 ${r.actions.map((a) => a.type + ("spec" in a ? `:${a.spec}` : "")).join("、")} · 命中 ${r.hits} 次`).join("\n")
+      ? rules.map((r) => `- ${r.id} ${r.enabled ? "" : "（未启用）"}「${r.name}」${r.origin && "kind" in r.origin ? "（持续跟进的规则，用 save_situation 改）" : ""}：${r.description}\n  ${where(r.spaceId)} · 触发 ${r.trigger.event}${r.trigger.once === "chat" ? "（每群一次）" : ""} · 条件 ${describe(r.conditions)} · 判断 ${r.judge} · 动作 ${r.actions.map((a) => a.type + ("spec" in a ? `:${a.spec}` : "")).join("、")} · 命中 ${r.hits} 次`).join("\n")
       : "还没有规则。";
   },
 });
