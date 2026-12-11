@@ -112,8 +112,8 @@
 
 - 新代码不要再加直接开数据库连接的地方；SQL 一律经 `src/core/db.ts` 的入口函数，不直接 `prepare` / `exec`。新的 SQL 尽量用标准写法；SQLite 特有写法的数量由 `test/sql-inventory.test.ts` 管着，原因见 `docs/v2/external-services.md`。
 - 重构期间的结构守卫（`docs/v2/restructure.md`），都是带基线的只减不增：
-  - **依赖方向**（`test/structure-layers.test.ts`）：`src` 下每个文件属于内核、context、环节、适配、组装里的一层和一个模块，下层不引入上层，环节之间、适配之间不直接引入。新文件直接放进 `src/<kernel|context|loops|adapters>/<模块>/`；旧目录里的文件归属写在 `scripts/structure-layers.ts` 的 `RULES`。
-  - **体量和写死的东西**（`test/structure-inventory.test.ts`）：一个目录直接放的源文件不超过 25 个，一个源文件不超过 800 行，`OWNER` 的引用数不增加（新代码写明为谁做、用谁的账号、谁能决定），渠道之外不直接引入某一家渠道的实现。
+  - **依赖方向**（`test/structure/layers.test.ts`）：`src` 下每个文件属于内核、context、环节、适配、组装里的一层和一个模块，下层不引入上层，环节之间、适配之间不直接引入。新文件直接放进 `src/<kernel|context|loops|adapters>/<模块>/`；旧目录里的文件归属写在 `scripts/structure-layers.ts` 的 `RULES`。
+  - **体量和写死的东西**（`test/structure/inventory.test.ts`）：一个目录直接放的源文件不超过 25 个，一个源文件不超过 800 行，`OWNER` 的引用数不增加（新代码写明为谁做、用谁的账号、谁能决定），渠道之外不直接引入某一家渠道的实现。
   - 确实要涨时用 `node scripts/structure-layers.ts --update-baseline` 或 `node scripts/structure-inventory.ts --update-baseline`，在提交说明里写原因；降了也顺手更新。
 - `pnpm run check`（类型、测试、构建）必须通过。test/fake-acp-agent.ts 走真实的 ACP + MCP 桥接路径（`FAKE_MODE=thread` 测会话，`FAKE_LEGACY=1` 测旧式模型接口），改 Agent 运行时后要保持它通过。飞书相关测试用假客户端和 `setLarkCliForTests`，不连真实账号。
 - 改检索后用 `scripts/eval-retrieval.ts` 在公开数据（如 T2Retrieval 子集）上对比 nDCG@10，报告实际数字和对照组，不要用少量自选问题代替；规模相关改动用 `scripts/bench-scale.ts`。
