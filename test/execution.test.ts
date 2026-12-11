@@ -8,6 +8,7 @@ import { createRun, getRun, listRuns, __testHandlers, addRunEvent, setRunOutput 
 import { startAgentWork, refreshWork, queueAgentRound, saveWork } from "../src/agents/agent-work.ts";
 import { codeChainFor, queueNextCodeRound } from "../src/agents/code-chain.ts";
 import { createThread } from "../src/agents/threads.ts";
+import { sameJson } from "../src/core/util.ts";
 import { cachedProbe, saveProbe } from "../src/agents/probe.ts";
 import { startServer } from "../src/server/http.ts";
 import { testApp } from "./helpers.ts";
@@ -69,7 +70,7 @@ describe("temporary AI choices", () => {
     expect(listRuns(app, { parentId: r.id })[0].input.execution).toEqual(choice);
     expect((await callTool(ctx, "run_agent", { name: "specialist", task: "分析", own_topic: true, execution: choice })).isError).toBe(false);
     const children = listRuns(app, { parentId: r.id });
-    expect(children.some((r) => r.input.agentWorkId && JSON.stringify(r.input.execution) === JSON.stringify(choice))).toBe(true);
+    expect(children.some((r) => r.input.agentWorkId && sameJson(r.input.execution, choice))).toBe(true);
     expect((await callTool(ctx, "run_agent", { work_id: r.id, task: "再核对", execution: { ...choice, model: "m2", effort: "low" } })).isError).toBe(false);
     expect(listRuns(app, { parentId: r.id }).some((r) => (r.input.execution as Execution)?.model === "m2")).toBe(true);
   });

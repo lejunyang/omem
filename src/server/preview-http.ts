@@ -3,7 +3,7 @@ import { connect, type Socket } from "node:net";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { createPreviewKey, issueTicket, listPreviewKeys, previewShare, requireViewPreview, revokePreviewKey } from "../agents/preview-access.ts";
-import { getPreview, listPreviews, previewDial, previewRecord, previewTargets, startPreview, stopAllPreviews, stopLeftovers, stopPreview, type PreviewView } from "../agents/previews.ts";
+import { adoptDirectPort, getPreview, listPreviews, previewDial, previewRecord, previewTargets, startPreview, stopAllPreviews, stopLeftovers, stopPreview, type PreviewView } from "../agents/previews.ts";
 import type { App } from "../core/app.ts";
 import { PREVIEW_TCP, splice } from "../core/peer-tunnel.ts";
 import { OWNER, userForToken } from "../core/users.ts";
@@ -38,6 +38,8 @@ export function registerPreviewRoutes(server: FastifyInstance, app: App, who: (r
   /** Where others open the preview, for a ticket or a key link; refused when it cannot be. */
   const openBase = (req: FastifyRequest, id: string) => {
     if (!previewRecord(app, id)) throw new HttpError(404, "没有这个预览");
+    // Made before the previews' own ports were switched on: it gets one now, so its link exists.
+    adoptDirectPort(app, id);
     const s = previewShare(app, id, reqHost(req));
     if (!s) throw new HttpError(409, "没有配置预览端口（preview.port）或直通端口（preview.ports），预览只能本人经 omem peer open 打开");
     if (!s.url) throw new HttpError(409, s.reason ?? "这个预览不能经链接打开");

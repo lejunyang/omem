@@ -6,6 +6,17 @@ export function bm25Shard(id: string): number {
   for (const char of id) hash = Math.imul(hash ^ char.codePointAt(0)!, 16777619);
   return (hash >>> 0) % BM25_SHARDS;
 }
+/**
+ * The posting key of a word: lower case, at most BM25_TERM_CHARS characters. A btree row holds about 2.7 KB,
+ * and the tokenizer keeps a run of letters and digits whole (a base64 blob, a minified line), so one long run
+ * would stop the whole index build (SQLSTATE 54000). Queries cut the same way, so such a word still finds
+ * itself; two long words sharing their first characters count as one.
+ */
+export const BM25_TERM_CHARS = 200;
+export function bm25Term(word: string): string {
+  const term = word.toLowerCase();
+  return term.length > BM25_TERM_CHARS ? [...term].slice(0, BM25_TERM_CHARS).join("") : term;
+}
 export const bm25Tables = { chunk: "chunks_bm25", page: "pages_bm25", memory: "memories_bm25", requirement: "reqs_bm25" } as const;
 /** Independent ranking tables, installed by the coordinator outside the baseline. */
 export function bm25Ddl(kind: TextKind): string {

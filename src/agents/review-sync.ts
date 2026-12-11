@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all, one, run, withinTx, stmt } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
-import { HttpError, now, sha256 } from "../core/util.ts";
+import { HttpError, now, sha256, sameJson } from "../core/util.ts";
 import { audit } from "../auth/permissions.ts";
 import { reviewProviders } from "../plugins/process-hooks.ts";
 import { pluginObjectKind } from "../plugins/objects.ts";
@@ -166,7 +166,7 @@ function saveThread(app: App, row: ThreadRow, ext: ReviewExternal, update: Parti
   const next = { ...ext, ...update, checkedAt: now() };
   return withinTx(app.db, () => {
     if (!run(app.db, "update review_findings set external=? where id=? and external=?", JSON.stringify(next), row.id, row.external!).changes) return false;
-    if (event && (next.state === "resolved" && ext.state !== "resolved" || next.reply && JSON.stringify(next.reply) !== JSON.stringify(ext.reply) ||
+    if (event && (next.state === "resolved" && ext.state !== "resolved" || next.reply && !sameJson(next.reply, ext.reply) ||
       next.state === "replied" && ext.state !== "replied")) {
       const data = { runId: row.origin, finding: row.id, object: ext.object, url: ext.url, state: next.state, reply: next.reply };
       enqueuePluginEvent(app, "finding.thread", row.space, () => ({ userId: row.runUser, entity: { kind: "finding", id: String(row.id) }, actor: { kind: "host" }, data }));

@@ -2,8 +2,50 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-11
+updated: 2026-12-12
 ---
+
+## 2026-12-12：重构方案和结构守卫
+
+方案在 `docs/v2/restructure.md`：代码分成内核、context 种类、环节、适配四层，“本人”改成按人和空间的主体，提议与晋升并成一条通路，分七期做。第 0 期先加守卫，不改任何运行行为。
+
+- **依赖方向**（`scripts/structure-layers.ts`、`test/structure-layers.test.ts`）：`RULES` 给 `src` 下每个文件定层和模块；下层引入上层、环节之间或适配之间直接引入，按模块对计数，只减不增。新文件直接放进 `src/<kernel|context|loops|adapters>/<模块>/`，没有归属的文件报错。
+- **体量和写死的东西**（`scripts/structure-inventory.ts`、`test/structure-inventory.test.ts`）：目录直接文件数上限 25、源文件上限 800 行、`OWNER` 标识符总数、渠道之外引入渠道实现的文件清单，都带基线。
+- **要涨时**：两个脚本各有 `--update-baseline`，提交说明里写原因；`--report` 打印现状。基线数字记在方案第 14 节。
+- 从哪读起：方案第 3、9 节，再看两个脚本开头的注释。
+
+## 2026-12-11：PostgreSQL 能从已有的 SQLite 库搬入；JSON 列改用 jsonb
+
+- **搬家**：`omem setup database --import-sqlite` 把已有的 SQLite 库按批搬进刚 `--init` 的 PostgreSQL 库：派生触发器不重复写，中断后再运行接着搬，搬完推序列、比行数、抽查逐列核对，通过才写回版本，`--switch` 才改配置。说明在 `docs/v2/postgres-import.md`。常驻服务器那份 18 GB 的备份在本机搬到核对通过约 11 分钟。
+- **jsonb**：PostgreSQL 上 173 个 JSON 列改成原生 jsonb（`runs.output`、`run_events.data` 留 text）：翻译层按位置保持 jsonb 或转成紧凑文本，写入去掉 jsonb 不收的 `\u0000` 和落单代理项，兼容函数直接读 jsonb 并可内联；已有库由升级脚本 0279 转换。检索漏斗 5.2 → 1.5 秒，按种类展开的统计 8.7 → 0.8 秒。
+- **键顺序**：jsonb 会重排对象键，代码里比较、哈希读回的 JSON 改用 `sameJson` / `stableJson`（检查点、事项、规则和持续跟进的版本、接手批准的原操作、材料格式判断等十几处），旧的版本哈希照认。
+- **bm25 长词**：PostgreSQL 的 bm25 全文索引里词最长 200 个字符；真实数据里几千字符连在一起的字母数字串曾让建索引卡在同一个片段上反复失败（SQLSTATE 54000）。
+
+## 2026-12-11：预览命令能写明主端口
+
+一条预览命令同时起主应用和子应用的仓库，omem 把“第一个回网页的端口”当主端口。子应用先编译好时，预览（和原型的直通端口）就转到了子应用，子应用单独打开会报错。
+
+- **写法**（`src/agents/previews.ts` 的 `previewCommands`）：名字后面加 `@端口`，如 `主站@5555: pnpm --dir apps/main dev & pnpm --dir apps/sub dev & wait`。名字仍是“主站”，原型约定等按名字引用的地方不用改。
+- **行为**（`previewRoute`）：写了的预览以它为主端口；它还没监听时预览算“还在起”，不转给别的端口。别的端口照旧经 `/~<端口>/` 打开。没写的照旧。预览的状态里多一项 `mainPort`。
+- **网页**：空间设置里预览命令的说明和示例加了这个写法；设计设置里按名字选预览命令的地方认得带 `@端口` 的行。
+- 测试：`test/preview.test.ts`（写法）、`test/preview-direct.test.ts`（子应用先起来时不转过去、起来后是主应用；不写时照旧）。
+
+## 2026-12-11：助手能把链接做成二维码图
+
+助手要把一个测试环境的页面地址发给人在手机上打开时，只能发文字。
+
+- **编码器**（`src/core/qr.ts`，不加依赖）：`encodeQr` 按 ISO/IEC 18004 的字节模式（UTF-8）编码，版本 1–40 取装得下的最小版本，纠错 L / M / Q / H（默认 M），Reed–Solomon 在 GF(256)（0x11D）上算，分块交织、格式信息和版本信息的 BCH、定位 / 对齐 / 时序图形、八种掩码按四条罚分选最优；容量、分块、对齐位置都是常量表。装不下时报“内容有 N 字节，超过二维码的容量：纠错等级 X 最多 M 字节”。`qrPng` 画 1 位灰度 PNG（`node:zlib` 压 IDAT，自己算 CRC32，默认每模块 8 像素、静区 4 模块），`qrSvg` 出 SVG。
+- **工具 `make_qr`**（分组 `media`，能力 `ask.send`，成员的助手也能用；同组的 `generate_image` 仍只给本人）：参数 `text`（≤2,000 字符）、`caption`、`level`。图存成这次运行的产物（`attachBytes`，宽至少约 340 像素），返回地址和三种用法；超过约 1,000 字节提醒码很密；只在运行里可用。
+- **产物地址能直接发和显示**（`tools.ts` 的 `runArtifactFile`）：`lark_send_file` 的 `path` 和 `show` / `ask_user` 的 image 块 `path` 认 `/api/artifacts/<id>.<key>/<文件>`，只限这次运行（或同一次交办）自己的产物，别的运行的即使带着钥匙也拒绝。网页回答里直接写 `![说明](地址)`（网页的 Markdown 本来就认这类地址）。
+- 测试：`test/qr.test.ts`（规范附录 I 和教程的 RS 样例、格式 / 版本信息表、40 × 4 的字节容量表、对齐位置与公式对照；测试里独立写的解码器把 160 种“版本 × 等级”各装满一次后读回，校验每块 RS 校验子全为零、八种掩码都走到；PNG 的 CRC 用 zlib 的 crc32 对照、解压后逐像素比对）。真机扫码没验。
+
+## 2026-12-11：开直通端口之前建的预览，从页面上也能打开
+
+本人开了 `preview.ports` 后在原型页点“打开预览”，被拒：“这个预览是在开直通端口之前开的，重新开一次就能经链接打开”。原型的预览一直用同一个 id，它的记录上没有端口；而“重新开一次”要让处理者再跑一轮。
+
+- **当场补分端口**（`src/agents/previews.ts` 的 `adoptDirectPort`）：取票、建钥匙链接（`preview-http.ts` 的 `openBase`）和读原型详情时，没有端口的预览从端口段里分一个记到 `preview_records.direct_port`。还开着的预览马上能经它打开；因闲置或 omem 重启停掉的，点开链接时照旧由 `resumePreview` 重新起来。被人停掉、被顶掉、按路径打开的不补。
+- **场景链接按现在算**（`src/uidesign/protos.ts` 的 `withSceneLinks`）：版本里存的场景链接是交版本那天的（当时没有端口就是空的）。原型详情接口和 `uidesign_proto_status` 改成读的时候按预览现在的地址重算，地址用访问者进来的主机名。
+- 测试：`test/preview-direct.test.ts`。
 
 ## 2026-12-11：每次推送都跑测试（CI），顺带修掉三处机器忙时才出现的问题
 

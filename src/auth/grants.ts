@@ -36,7 +36,8 @@ export function hasGrant(app: App, openId: string) {
 export function grantLink(app: App, who: { openId: string; name: string }) {
   const base = (app.config.webUrl || app.baseUrl || "").replace(/\/+$/, "");
   if (!/^https?:\/\//.test(base)) throw new HttpError(400, "没有配置 omem 的网页地址（设置 → 设备 → 网页地址），发不了授权链接");
-  run(app.db, "delete from kv where key glob 'lark_grant:*' and cast(json_extract(value, '$.at') as integer) < ?", Date.now() - GRANT_MS);
+  // Other kv values are not JSON, and PostgreSQL may test the conditions in either order: read the time only under the key.
+  run(app.db, "delete from kv where key glob 'lark_grant:*' and case when key glob 'lark_grant:*' then cast(json_extract(value, '$.at') as integer) end < ?", Date.now() - GRANT_MS);
   const ticket = randomBytes(18).toString("base64url");
   run(app.db, "insert into kv(key,value) values(?,?)", `lark_grant:${ticket}`, JSON.stringify({ openId: who.openId, name: who.name, at: Date.now() } satisfies Ticket));
   return `${base}/api/auth/lark/grant/${ticket}`;

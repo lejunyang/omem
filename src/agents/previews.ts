@@ -21,7 +21,8 @@ import { setupCommandFor, setupDone, setupKey, workDirOf } from "./workspaces.ts
  * workspace goes away, or when omem stops.
  */
 
-export type PreviewCommand = { name: string; command: string };
+/** `port`: the port people open, when the command says so (`名字@5555: 命令`): a command that starts several dev servers names its main one. */
+export type PreviewCommand = { name: string; command: string; port?: number };
 export type PreviewPort = { port: number; hosts: string[]; page: boolean | null; connections: number };
 export type PreviewStatus = "preparing" | "starting" | "running" | "exited" | "stopped";
 /**
@@ -53,6 +54,8 @@ export type PreviewView = {
    * command uses OMEM_PREVIEW_BASE); the dev server serves under it. `/` otherwise.
    */
   base: string;
+  /** The port people open, as the preview command names it (`名字@5555: 命令`); null: omem picks the first port that answers with a page. */
+  mainPort: number | null;
   /**
    * The preview's own port (`preview.ports`, server/preview-direct.ts) when it opens from `/` there: its
    * number, or why it has none (the range is used up, the port is taken). Null when that way is off or
@@ -92,8 +95,12 @@ export function previewCommands(settings: Record<string, unknown>): PreviewComma
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
     const m = /^([^:：=/$'"`\s][^:：=/$'"`]*?)\s*[:：]\s*(\S.*)$/.exec(line);
-    if (m) out.push({ name: m[1].trim(), command: m[2].trim() });
-    else out.push({ name: out.length ? `命令 ${out.length + 1}` : "预览", command: line });
+    if (m) {
+      // `名字@5555`: the main port, for a command that opens several.
+      const at = /^(.*?\S)\s*@\s*(\d{2,5})$/.exec(m[1].trim());
+      const port = at ? Number(at[2]) : 0;
+      out.push(at && port >= 1 && port <= 65535 ? { name: at[1], command: m[2].trim(), port } : { name: m[1].trim(), command: m[2].trim() });
+    } else out.push({ name: out.length ? `命令 ${out.length + 1}` : "预览", command: line });
   }
   return out;
 }
@@ -224,7 +231,7 @@ export function startPreview(app: App, b: { run: string; space: string; name?: s
   const kept = previewRecord(app, id)?.direct_port ?? null;
   const p: Preview = {
     id, run: root, space: b.space, folder: target.folder, branch: target.branch, name: cmd.name, command: cmd.command,
-    status: setupAs ? "preparing" : "starting", ports: [], startedAt: new Date(now).toISOString(), endedAt: null, exitCode: null, reason: null, base, direct: null,
+    status: setupAs ? "preparing" : "starting", ports: [], startedAt: new Date(now).toISOString(), endedAt: null, exitCode: null, reason: null, base, mainPort: cmd.port ?? null, direct: null,
     pid: -1, current: "", log: "", idleSince: now, commandAt: now, everPorts: false, lastScan: 0, scanning: false, endKind: null,
   };
   previews.set(id, p);
@@ -412,7 +419,8 @@ export function previewSpace(app: App, id: string): string | null {
 
 /**
  * Where a request for the preview goes. `port`: one of its ports (`/pv/<id>/~<port>/…`), else the
- * main one: the first that answers with a web page, else the first.
+ * main one: the port its command names (`名字@5555`; until that one listens the preview is still coming
+ * up, whatever else already listens), else the first that answers with a web page, else the first.
  */
 export type PreviewRoute =
   | { state: "running"; base: string; port: number; hosts: string[]; ports: number[]; main: number; opened: () => void }
@@ -424,7 +432,9 @@ export function previewRoute(app: App, id: string, port?: number): PreviewRoute 
   const p = previews.get(id);
   if (p && live(p)) {
     if (p.status !== "running" || !p.ports.length) return { state: "starting", base: p.base };
-    const main = p.ports.find((q) => q.page) ?? p.ports[0];
+    const main = p.mainPort ? p.ports.find((q) => q.port === p.mainPort) : p.ports.find((q) => q.page) ?? p.ports[0];
+    // The named main port is not up yet (its first build): nothing is sent to another server meanwhile.
+    if (!main) return { state: "starting", base: p.base };
     const x = (port ? p.ports.find((q) => q.port === port) : null) ?? main;
     return { state: "running", base: p.base, port: x.port, hosts: x.hosts, ports: p.ports.map((q) => q.port), main: main.port, opened: () => (p.idleSince = Date.now()) };
   }
@@ -527,6 +537,27 @@ function allocateDirect(app: App, id: string, kept: number | null): { port: numb
     return { port: Number(old.direct_port), reason: null };
   }
   return { port: null, reason: `直通端口（preview.ports ${range.from}-${range.to}）都被别的预览占着（开着的，或停了但还有没过期的钥匙链接）：这个预览只能本人看。作废用不着的钥匙链接，或在设置里放宽端口范围` };
+}
+
+/**
+ * A preview made before `preview.ports` was switched on has no port of its own, so no link: give it one
+ * now, kept on its record (a running one's listener follows; one that ended for being idle or with omem
+ * starts again when its link is opened). Its port, or null: it opens by path, ended for good, or none is left.
+ */
+export function adoptDirectPort(app: App, id: string): number | null {
+  if (!directRange(app) || !app.db.isOpen) return null;
+  const r = previewRecord(app, id);
+  if (!r || r.base) return null;
+  if (r.direct_port) return r.direct_port;
+  const p = previews.get(id);
+  const running = !!p && live(p);
+  if (!running && !(r.end_kind && RESUMABLE.includes(r.end_kind))) return null;
+  const got = allocateDirect(app, id, null);
+  if (!got.port) return null;
+  run(app.db, "update preview_records set direct_port = ? where id = ?", got.port, id);
+  if (running) p.direct = got;
+  changed(app);
+  return got.port;
 }
 
 /** The preview that holds this port of the range, or null. */
