@@ -70,6 +70,11 @@ jobs:
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq bubblewrap python3-fuse
+      # Ubuntu 24.04's AppArmor stops unprivileged user namespaces, so bubblewrap can't start and every
+      # sandbox test would be skipped. Allow them on this throwaway runner, then check that a sandbox starts.
+      - run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --ro-bind / / --dev /dev --proc /proc true
       - run: pnpm exec vitest run --shard=${{ matrix.shard }}/4
 
   chrome:
