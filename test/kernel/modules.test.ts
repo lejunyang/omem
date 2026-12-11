@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CODE_STARTERS, CORE_TOOLS, ROLE_TOOLS, TOOL_GROUPS, expandTools } from "../../src/agents/tool-help.ts";
 import { callTool, contextToolNames, toolList, type ToolContext } from "../../src/agents/tools.ts";
 import { moduleList } from "../../src/app/module-list.ts";
 import { createSpace } from "../../src/core/spaces.ts";
@@ -18,6 +19,16 @@ describe("内置模块的清单和依赖", () => {
     expect(designTools().length).toBe(20);
     expect(designTools().every((t) => t.module === "uidesign")).toBe(true);
     expect(toolList().find((t) => t.name === "list_spaces")?.module).toBeUndefined();
+  });
+
+  it("模块清单里的工具分组和标记并进核心的表", () => {
+    expect(TOOL_GROUPS.filter((g) => /^(uidesign|figma-canvas)/.test(g.id)).map((g) => g.id)).toEqual(["uidesign", "uidesign-proto", "uidesign-fix", "figma-canvas"]);
+    expect(expandTools(["group:uidesign-fix"])).toEqual(["uidesign_fix"]);
+    expect(CORE_TOOLS.has("uidesign_brief")).toBe(true);
+    expect(ROLE_TOOLS).toContain("uidesign_proto_handoff");
+    expect(CODE_STARTERS).toContain("uidesign_fix");
+    const grouped = new Set(TOOL_GROUPS.flatMap((g) => g.tools));
+    expect(designTools().filter((t) => !grouped.has(t.name))).toEqual([]);
   });
 
   it("被依赖的排在前面；id 不合法、重复、依赖不存在、成环都拒绝", () => {
@@ -83,6 +94,11 @@ describe("内置模块的开关", () => {
     expect(moduleEnabled("uidesign")).toBe(false);
     expect(enabledModules().some((m) => m.id === "uidesign")).toBe(false);
     expect(designTools()).toEqual([]);
+    expect(TOOL_GROUPS.filter((g) => /^(uidesign|figma-canvas)/.test(g.id))).toEqual([]);
+    expect(expandTools(["group:uidesign"])).toEqual([]);
+    expect(CORE_TOOLS.has("uidesign_brief")).toBe(false);
+    expect(ROLE_TOOLS.filter((t) => t.startsWith("uidesign_"))).toEqual([]);
+    expect(CODE_STARTERS).toEqual(["delegate_code", "review_branch", "continue_code_run", "settle_code_task"]);
     expect([...contextToolNames(ctx)].filter((n) => /^(uidesign_|figma_canvas_)/.test(n))).toEqual([]);
     const off = await callTool(ctx, "uidesign_spec", {});
     expect(off.isError).toBe(true);

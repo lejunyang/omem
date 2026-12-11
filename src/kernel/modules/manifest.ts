@@ -20,9 +20,9 @@ export type ModuleManifest = {
   requires?: string[];
   /** The bundled plugin (plugins/<id>) that carries its agent profiles and skills; not loaded while the module is off. Not read yet. */
   plugin?: string;
-  /** Tool groups of the module's tools (tool-help.ts TOOL_GROUPS). Not read yet. */
-  toolGroups?: { id: string; label: string; capability: string; doc: string }[];
-  /** Tool names with a mark only core tools had: hand-in tools, starters of coding rounds, tools review checks may use. Not read yet. */
+  /** The groups its tools are in (tool-help.ts TOOL_GROUPS): `capability` is a capability or permission name, `doc` the page skills/omem/references/<doc>.md. */
+  toolGroups?: { id: string; label: string; capability: string; doc: string; tools: string[] }[];
+  /** Tool names with a mark only core tools had: `handIn` a role's hand-in tools (listed directly, not given out with the group), `startsCode` starters of coding or review rounds; `review` (tools review checks may use) is not read yet. */
   toolMarks?: { handIn?: string[]; startsCode?: string[]; review?: string[] };
   /** Capabilities, keys starting with `<id>.`; values as in auth/capabilities.ts. Not read yet. */
   capabilities?: Record<string, readonly ["global" | "space", string, string]>;

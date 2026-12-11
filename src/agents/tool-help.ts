@@ -1,3 +1,4 @@
+import { modules, onModuleSwitch } from "../kernel/modules/host.ts";
 import { PAIR_LABELS } from "./pair-labels.ts";
 /**
  * How omem's tools are offered to agents. A run sees its frequently used tools as MCP tools
@@ -26,7 +27,7 @@ export const CORE_TOOLS = new Set([
  * assistant task, a hand-off, a lent run, a rule's or a mention's handling) are denied all of them.
  * A new tool that queues coding or review rounds goes here.
  */
-export const CODE_STARTERS = ["delegate_code", "review_branch", "continue_code_run", "settle_code_task", "uidesign_proto_promote", "uidesign_fix"];
+export const CODE_STARTERS = ["delegate_code", "review_branch", "continue_code_run", "settle_code_task"];
 
 /** Local conversation work. The writes require run_agent; none are lent to workers. */
 export const WORK_BOARD_TOOLS = ["dispatch_work", "work_status", "work_review", "work_cancel"];
@@ -43,12 +44,6 @@ CORE_TOOLS.add("sync_branch");
 // 整理 hands in what a batch said (docs/v2/source-findings.md); everything else reads them with read_findings.
 ROLE_TOOLS.push("record_findings");
 CORE_TOOLS.add("record_findings");
-// The design assistant hands in what it found out (uidesign/briefs.ts); only its profile names it.
-ROLE_TOOLS.push("uidesign_brief");
-CORE_TOOLS.add("uidesign_brief");
-// The prototyper hands in its versions and its delivery note (uidesign/protos.ts); only its profile names them.
-ROLE_TOOLS.push("uidesign_proto_snapshot", "uidesign_proto_handoff");
-for (const t of ["uidesign_proto_snapshot", "uidesign_proto_handoff"]) CORE_TOOLS.add(t);
 /**
  * A run allowed this few tools gets every one of them directly: a background role or profile
  * with an exact list just over the line otherwise spends a turn on omem_help for each tool it
@@ -83,10 +78,6 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "front", capability: "ask.send", label: "前台轮转交与停止", doc: "agents", tools: ["pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant", "use_owner_login"] },
   { id: "skills", capability: "agents.manage", label: "技能与档案", doc: "agents", tools: ["list_skills", "read_skill", "save_skill", "share_skill", "organize_skills", "save_agent", "propose_profile_change", "read_change", "revise_proposal"] },
   { id: "mock", capability: "sources.view", label: "浏览器 Mock 集与站点归属", doc: "mock", tools: ["list_mock_sets", "read_mock_set", "propose_mock_change", "link_site"] },
-  { id: "uidesign", capability: "sources.view", label: "界面设计：规范、检查与对照、简报", doc: "uidesign", tools: ["uidesign_spec", "uidesign_spec_propose", "uidesign_lint", "uidesign_probe", "uidesign_check", "uidesign_findings", "uidesign_brief"] },
-  { id: "uidesign-proto", capability: "sources.view", label: "界面设计：原型的发起、继续、批注、交版本和转正", doc: "uidesign", tools: ["uidesign_proto_start", "uidesign_proto_continue", "uidesign_proto_status", "uidesign_proto_comments", "uidesign_proto_snapshot", "uidesign_proto_handoff", "uidesign_proto_promote"] },
-  // The style-only delegation (uidesign/fix.ts): the owner, and members the owner gave uidesign.fix on a repository.
-  { id: "uidesign-fix", capability: "uidesign.fix", label: "界面设计：只改样式的交办", doc: "uidesign", tools: ["uidesign_fix"] },
   { id: "browser", capability: "owner", label: "本人的浏览器", doc: "browser", tools: ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait", "browser_replay", "browser_login_state", "browser_login_propose", "browser_login_switch", "browser_tabs_overview", "browser_tabs_propose", "submit_tab_plan"] },
   { id: "remote", capability: "owner", label: "远程操作的录制，借用别人的浏览器资料", doc: "remote", tools: ["list_recordings", "read_recording", "propose_operation_rule", "borrow_browser_profile"] },
   { id: "ask", capability: "owner", label: "问人与通知", doc: "owner", tools: ["ask_user", "ask_member_progress", "wait_answer", "withdraw_ask", "suggest_next", "say", "show", "ui_page", "notify", "stay_quiet", "mention_result"] },
@@ -118,12 +109,28 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   // The built-in Figma plugin's tools (plugins/figma), as the caller's Figma connection (or one shared with them).
   { id: "figma", capability: "owner", label: "Figma：读节点、渲染图、变量和组件", doc: "uidesign", tools: [] },
   { id: "figma-write", capability: "owner", label: "Figma：在节点上发评论、挂开发资源链接", doc: "uidesign", tools: [] },
-  // The caller's own canvas through the omem Figma plugin they paired and have open (uidesign/figma-plugin/): members use their own.
-  { id: "figma-canvas", capability: "sources.view", label: "Figma 画布：经自己开着的 omem 插件读选中、画图、标问题、按原型生成图层", doc: "uidesign", tools: ["figma_canvas_status", "figma_canvas_selection", "figma_canvas_draw", "figma_canvas_annotate", "figma_canvas_from_proto"] },
   // Filled by plugins whose object kinds declare actions (github_merge_pull_request…): the same tools as
   // the buttons on an item's object cards, each under its own approval rung (src/flows/object-actions.ts).
   { id: "object-actions", capability: "owner", label: "平台对象的动作（合并请求的合并……）", doc: "flows", tools: [] },
 ];
+
+// Built-in modules bring the groups and marks of their own tools (their manifest, kernel/modules/manifest.ts);
+// a module the settings turn off takes them away at start-up.
+for (const m of modules()) {
+  for (const g of m.toolGroups ?? []) TOOL_GROUPS.push({ ...g, capability: g.capability as ToolCapability });
+  for (const t of m.toolMarks?.handIn ?? []) { ROLE_TOOLS.push(t); CORE_TOOLS.add(t); }
+  CODE_STARTERS.push(...(m.toolMarks?.startsCode ?? []));
+}
+onModuleSwitch((off) => {
+  const without = <T>(list: T[], gone: (x: T) => boolean) => { for (let i = list.length - 1; i >= 0; i--) if (gone(list[i])) list.splice(i, 1); };
+  for (const m of off) {
+    const groups = new Set((m.toolGroups ?? []).map((g) => g.id)), handIn = new Set(m.toolMarks?.handIn ?? []), starters = new Set(m.toolMarks?.startsCode ?? []);
+    without(TOOL_GROUPS, (g) => groups.has(g.id));
+    without(ROLE_TOOLS, (t) => handIn.has(t));
+    without(CODE_STARTERS, (t) => starters.has(t));
+    for (const t of handIn) CORE_TOOLS.delete(t);
+  }
+});
 
 /**
  * Tools folded into another one with a parameter: a role, profile or approval list that still names the
