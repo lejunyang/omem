@@ -634,7 +634,7 @@ export const memberAssistOverride = z.object(memberAssistShape).partial();
 export type MemberAssist = z.infer<typeof memberAssistValues>;
 export type MemberAssistOverride = z.infer<typeof memberAssistOverride>;
 
-export const configSchema = z.object({
+const coreConfigSchema = z.object({
   database: databaseSchema,
   web: z.object({ search: webSearchSchema.default(() => webSearchSchema.parse({})) }).default(() => ({ search: webSearchSchema.parse({}) })),
   browserBridge: z.object({ timeoutSeconds: z.number().int().min(1).max(600).default(120) }).default({ timeoutSeconds: 120 }),
@@ -1132,19 +1132,8 @@ export const configSchema = z.object({
     ports: z.string().trim().regex(/^\d{1,5}(\s*-\s*\d{1,5})?$/, "填一段端口，如 4400-4419")
       .refine((v) => parsePortRange(v) !== null, "端口要在 1024–65535 之间，前小后大，最多 1000 个").optional(),
   }).default({ idleMinutes: 30 }),
-  /**
-   * Interface design (docs/v2/ui-design.md). `lintOnFinish`: when a coding task changed interface files
-   * in a space with a design spec, check the lines it changed at finish_task; open errors keep the task
-   * from counting as done (uidesign/finish-lint.ts). Off: never runs. `compareOnMigrated`: once a
-   * confirmed prototype became production code, open its scenes on the delegation's workspace and compare
-   * them with the confirmed version (uidesign/compare-migrated.ts). Off: not compared by itself.
-   */
   /** Built-in modules turned off on this instance (kernel/modules/switch.ts). */
   modules: modulesSchema,
-  uidesign: z.object({
-    lintOnFinish: z.boolean().default(true),
-    compareOnMigrated: z.boolean().default(true),
-  }).default({ lintOnFinish: true, compareOnMigrated: true }),
   /** This instance among its peers (`omem peer`): defaults to the host name. */
   node: z.object({
     id: z.string().optional(),
@@ -2050,7 +2039,8 @@ export const configSchema = z.object({
     })
     .default({ enabled: false, name: "QQ", defaultSpace: "personal", groupSpaces: {} }),
 });
-export type Config = z.infer<typeof configSchema>;
+export const configSchema = coreConfigSchema.loose();
+export type Config = z.infer<typeof coreConfigSchema>;
 
 /** Built-in profiles; users override or extend them in config.json. */
 const cliProfiles: AgentProfile[] = [
