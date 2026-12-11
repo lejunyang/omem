@@ -1,9 +1,13 @@
 // The core paths that walk an extension point (docs/v2/restructure/modules.md §3.4): with the module
 // that registers a handler on, the handler is called; with it off, the path goes on as if there were no
 // module. A stand-in module replaces the repository's list, so the paths are seen apart from the design module.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({
+const h = {
   turn: vi.fn(async () => ({ took: true })),
   holds: vi.fn(() => true),
   owns: vi.fn(async () => true),
@@ -11,37 +15,52 @@ const h = vi.hoisted(() => ({
   probe: vi.fn(async () => ({ id: "probe_1", space: "personal" })),
   fact: vi.fn(() => true),
   normalize: vi.fn((next: unknown) => ({ ...(next as object), clean: true })),
-}));
-
-vi.mock("../../src/app/module-list.ts", () => ({
-  moduleList: [{
-    id: "hooked",
-    label: "测试模块",
-    spaceSettings: { normalize: h.normalize },
-    extends: {
-      agentTurns: [{ inputKey: "hookedTurn", run: h.turn }],
-      workspaceHolders: [h.holds],
-      replyClaims: [{ owns: h.owns, take: h.take }],
-      pluginProbe: [h.probe],
-      reviewFacts: [{ key: "change.hooked", label: "测试事实", help: "测试模块算的事实。", compute: h.fact }],
-    },
-  }],
-}));
+  start: vi.fn(async (worktrees: unknown[]) => ({ trees: worktrees.length })),
+  after: vi.fn(async (): Promise<{ status: string; retry: string } | { status: string; stop: string } | null> => null),
+};
 
 import { workspaceIdle } from "../../src/agents/code-branch.ts";
+import { queueCodeWork } from "../../src/agents/code-delegate.ts";
 import { reviewMetrics } from "../../src/agents/code.ts";
 import "../../src/agents/jobs.ts";
 import { REVIEW_FIELDS, REVIEW_FIELD_HELP, matchesReview, reviewCondition, type ReviewMetrics } from "../../src/agents/review.ts";
-import { __testHandlers } from "../../src/agents/runs.ts";
+import { __testHandlers, getRun, startWorker, stopWorker, waitForRun } from "../../src/agents/runs.ts";
+import { releaseAll } from "../../src/agents/sessions.ts";
+import { callTool } from "../../src/agents/tools.ts";
 import { setupLarkBot } from "../../src/channels/lark-bot.ts";
 import { setLarkBotClient } from "../../src/channels/lark-send.ts";
 import type { App } from "../../src/core/app.ts";
+import { agentProfileSchema } from "../../src/core/config.ts";
 import { run } from "../../src/core/db.ts";
-import { getSpace, updateSpace } from "../../src/core/spaces.ts";
+import { createSpace, getSpace, updateSpace } from "../../src/core/spaces.ts";
 import { ASSIGNED_SWEEP_RULE } from "../../src/items/assigned-sweep.ts";
-import { syncModules } from "../../src/kernel/modules/host.ts";
+import { setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
+import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
 import { pluginContext, type PluginEnv } from "../../src/plugins/blocks.ts";
+import { forgetPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../../src/plugins/registry.ts";
+import { startServer } from "../../src/server/http.ts";
 import { testApp } from "../helpers.ts";
+
+// The stand-in for the repository's modules. The list is loaded before a test file runs (opening a
+// database migrates the modules), so it is replaced here, not mocked.
+const hooked: ModuleManifest = {
+  id: "hooked",
+  label: "测试模块",
+  spaceSettings: { normalize: h.normalize },
+  extends: {
+    agentTurns: [{ inputKey: "hookedTurn", run: h.turn }],
+    workspaceHolders: [h.holds],
+    replyClaims: [{ owns: h.owns, take: h.take }],
+    pluginProbe: [h.probe],
+    codeTurnGuards: [{ inputKey: "hookedFix", start: h.start, after: h.after }],
+    reviewFacts: [{ key: "change.hooked", label: "测试事实", help: "测试模块算的事实。", compute: h.fact }],
+  },
+};
+setModulesForTests([hooked]);
+afterAll(() => {
+  setModulesForTests(null);
+  syncModules({});
+});
 
 const off = () => syncModules({ modules: { disabled: ["hooked"] } });
 let app: App;
@@ -101,6 +120,19 @@ describe("reviewFacts：评审事实", () => {
     expect(Object.keys(REVIEW_FIELDS)).toContain("change.lines");
     expect(matchesReview(reviewCondition.parse(cond), m as ReviewMetrics)).toBe(false);
   });
+
+  it("关了再开：设置里重新列出，值重新算上", () => {
+    const fields = Object.keys(REVIEW_FIELDS);
+    off();
+    expect(REVIEW_FIELDS["change.hooked"]).toBeUndefined();
+    syncModules({});
+    expect(Object.keys(REVIEW_FIELDS)).toEqual(fields);
+    expect(REVIEW_FIELD_HELP["change.hooked"]).toBe("测试模块算的事实。");
+    const m = reviewMetrics([], [], "改一下", app);
+    expect(m["change.hooked"]).toBe(true);
+    expect(h.fact).toHaveBeenCalledTimes(1);
+    expect(matchesReview(reviewCondition.parse(cond), m)).toBe(true);
+  });
 });
 
 describe("workspaceHolders：模块占着的工作区不回收", () => {
@@ -130,6 +162,39 @@ describe("pluginProbe：插件的 saveProbe", () => {
     off();
     expect(pluginContext(app, env, call).saveProbe).toBeUndefined();
   });
+
+  // A data plugin run in its own process (sandbox.ts): its ctx always has saveProbe, which asks the host back.
+  const probe = { source: "figma", url: "figma://K1/1:2", viewport: [390, 800], dpr: 1, at: "2026-12-12T00:00:00Z", root: { id: "1", sel: "1:2", tag: "frame", box: [0, 0, 390, 800], style: {}, children: [] } };
+  const inSandbox = async (test: () => Promise<void>) => {
+    const dir = join(app.home, "plugins", "probesb");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "plugin.yaml"), "id: probesb\nname: 快照示例\n");
+    writeFileSync(join(dir, "server.mjs"), `export default (api) => api.tool({ name: "probesb_save", description: "存页面快照", schema: api.z.object({ probe: api.z.any() }), handler: async (ctx, input) => JSON.stringify(await ctx.saveProbe(input.probe)) });`);
+    await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]);
+    try {
+      expect((await trustPlugin(app, "probesb")).runMode).toBe("isolated");
+      await test();
+    } finally {
+      await untrustPlugin(app, "probesb");
+      forgetPlugin("probesb");
+    }
+  };
+  const save = () => callTool({ app, userId: "owner", actor: "agent", runId: null, spaceId: "personal", spaces: null, tools: null }, "probesb_save", { probe });
+
+  it("沙箱里开着：快照原样交给模块，结果原样回给插件", () => inSandbox(async () => {
+    const out = await save();
+    expect(out.isError, out.text).toBe(false);
+    expect(JSON.parse(out.text)).toEqual({ id: "probe_1", space: "personal" });
+    expect(h.probe).toHaveBeenCalledWith(app, { runId: null, spaceId: "personal" }, probe);
+  }), 60_000);
+
+  it("沙箱里关着：报模块没有打开，不调处理者", () => inSandbox(async () => {
+    off();
+    const out = await save();
+    expect(out.isError).toBe(true);
+    expect(out.text).toMatch(/保存页面快照的模块.*没有打开/);
+    expect(h.probe).not.toHaveBeenCalled();
+  }), 60_000);
 });
 
 describe("spaceSettings：空间设置里模块的键", () => {
@@ -188,4 +253,74 @@ describe("replyClaims：飞书里回复某条消息", () => {
     expect(h.owns).not.toHaveBeenCalled();
     expect(h.take).not.toHaveBeenCalled();
   });
+});
+
+describe("codeTurnGuards：编码轮的守卫", () => {
+  // The run worker is one per process and keeps the first app it was started with: one app for these rounds.
+  let codeApp: App;
+  let server: Awaited<ReturnType<typeof startServer>>;
+  /** The coder's turns: the first, then one per turn sent back (test/fake-acp-agent.ts, FAKE_MODE=uidesign-fix). */
+  const script = (...turns: unknown[][]) => `FIX_SCRIPT:${Buffer.from(JSON.stringify(turns)).toString("base64")}`;
+  const turn = [{ write: "src/a.css", text: "a { color: var(--text); }\n" }];
+
+  beforeAll(async () => {
+    codeApp = testApp();
+    codeApp.config.agents.default = "fake";
+    codeApp.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "uidesign-fix", FAKE_FIX_TAG: `${process.pid}-${Date.now()}-` } })];
+    codeApp.config.notify.quietStart = 0;
+    codeApp.config.notify.quietEnd = 0;
+    codeApp.config.review = { ...codeApp.config.review, tiers: [{ id: "light", name: "轻", guide: "", when: null, checks: ["reviewer"], maxRounds: 1, lead: false, confirmPlan: false }] } as never;
+    const repo = mkdtempSync(join(tmpdir(), "omem-guard-repo-"));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
+    writeFileSync(join(repo, "README.md"), "示例商城\n");
+    git("init", "-q", "-b", "main");
+    git("add", "-A");
+    git("commit", "-q", "-m", "init");
+    createSpace(codeApp, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repo });
+    updateSpace(codeApp, "shop-web", { settings: { setupCommand: "none" } });
+    // The coder reaches omem tools through the HTTP server.
+    server = await startServer(codeApp, { port: 0, quiet: true });
+    startWorker(codeApp);
+  }, 60_000);
+  afterAll(async () => {
+    stopWorker();
+    releaseAll();
+    await server?.close();
+  });
+
+  /** One delegated round marked for the guard, coded by the fake ACP coder, the lightest review once. */
+  const round = (n: number) => waitForRun(codeApp, queueCodeWork(codeApp, {
+    spaceId: "shop-web", title: `改撤回按钮的颜色 ${n}`,
+    input: { task: `撤回按钮的颜色用 token。${script(turn, turn)}`, repos: ["shop-web"], taskMode: false, preCheck: false, design: "never", reviewTier: "light", hookedFix: true },
+    userId: "owner",
+  }).id);
+
+  it("开着：每轮开始记、结束查，查出问题就在同一会话重做", async () => {
+    h.after.mockResolvedValueOnce({ status: "越界了，回退重做", retry: "这一轮作废了，再来一次" });
+    const done = await round(1);
+    expect(done.status, String(done.error ?? "")).toBe("done");
+    expect(h.start).toHaveBeenCalledTimes(1);
+    expect((h.start.mock.calls[0] as unknown as [unknown[]])[0]).toHaveLength(1);
+    expect(h.after).toHaveBeenCalledTimes(2);
+    expect(h.after).toHaveBeenNthCalledWith(1, codeApp, done.id, { trees: 1 });
+    expect(String(done.output.coderSummary)).toContain("回退后重做");
+  }, 180_000);
+
+  it("开着：守卫要停，这一轮带着它的话失败", async () => {
+    h.after.mockResolvedValueOnce({ status: "又越界了", stop: "连续越界，交办停下" });
+    const failed = await round(2);
+    expect(failed.status).toBe("failed");
+    expect(String(failed.error)).toContain("连续越界，交办停下");
+    expect(h.after).toHaveBeenCalledTimes(1);
+    expect(getRun(codeApp, failed.id).output.coderSummary).toBeUndefined();
+  }, 180_000);
+
+  it("关着：不记不查，按普通编码轮做完", async () => {
+    off();
+    const done = await round(3);
+    expect(done.status, String(done.error ?? "")).toBe("done");
+    expect(h.start).not.toHaveBeenCalled();
+    expect(h.after).not.toHaveBeenCalled();
+    expect(String(done.output.coderSummary)).not.toContain("回退后重做");
+  }, 180_000);
 });
