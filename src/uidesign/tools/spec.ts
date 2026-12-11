@@ -1,4 +1,4 @@
-import { def } from "../../kernel/tools/registry.ts";
+import { moduleDef } from "../../kernel/tools/registry.ts";
 import { z } from "zod";
 import { space, runThread } from "../../kernel/tools/scope.ts";
 import { all } from "../../core/db.ts";
@@ -6,6 +6,8 @@ import { spaceSpecs, pickSpaceSpec, specNameFor, scopeText, specExists, readSpec
 import { specText } from "../spec-text.ts";
 import { specProposalInput, proposeSpecChange } from "../spec-proposals.ts";
 import { OWNER } from "../../core/users.ts";
+
+const def = moduleDef("uidesign");
 
 // Design specs (docs/v2/ui-design.md §4, uidesign/spec.ts): read the space's spec, propose a change to it.
 def({

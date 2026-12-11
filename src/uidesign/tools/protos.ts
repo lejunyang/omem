@@ -1,4 +1,4 @@
-import { def } from "../../kernel/tools/registry.ts";
+import { moduleDef } from "../../kernel/tools/registry.ts";
 import { briefArgs, submitBrief } from "../briefs.ts";
 import { HttpError } from "../../core/util.ts";
 import { requireItem } from "../../items/access.ts";
@@ -9,6 +9,8 @@ import { z } from "zod";
 import { snapshotArgs, handoffArgs } from "../proto-args.ts";
 import { addRunEvent } from "../../agents/runs.ts";
 import { can } from "../../auth/permissions.ts";
+
+const def = moduleDef("uidesign");
 
 def({
   name: "uidesign_brief",

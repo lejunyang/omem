@@ -1,4 +1,5 @@
 import { telemetryGrant } from "../plugins/telemetry-schema.ts";
+import { modulesSchema } from "../kernel/modules/switch.ts";
 import { markSecretsChanged } from "./secret-revision.ts";
 import { databaseSchema, databaseSelection } from "./sql-driver/config.ts";
 import { jsonPathPattern } from "./json-path.ts";
@@ -1138,6 +1139,8 @@ export const configSchema = z.object({
    * confirmed prototype became production code, open its scenes on the delegation's workspace and compare
    * them with the confirmed version (uidesign/compare-migrated.ts). Off: not compared by itself.
    */
+  /** Built-in modules turned off on this instance (kernel/modules/switch.ts). */
+  modules: modulesSchema,
   uidesign: z.object({
     lintOnFinish: z.boolean().default(true),
     compareOnMigrated: z.boolean().default(true),

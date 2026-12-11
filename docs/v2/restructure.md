@@ -419,4 +419,5 @@ src/
 - **第一个模块的工具搬出去了**：`uidesign_*` 15 个和 `figma_canvas_*` 5 个到 `src/uidesign/tools/`（`spec.ts`、`protos.ts`、`checks.ts`、`canvas.ts`、`index.ts`）。`tools.ts` 从 10,961 行降到 10,365 行，工具注册引入设计模块从 23 处降到 4 处。
 - **搬工具的脚本**：`node scripts/restructure/move-tools.ts --from src/agents/tools.ts --to <新文件> --match <工具名正则> [--with 一起搬的函数]`。原样搬代码，生成新文件要的引入，改写动态引入的相对路径，清掉旧文件不再用的引入；搬走的代码用到了留在旧文件顶层的函数时拒绝执行并列出名字。
 - **计数的归属会变**：工具搬进模块后，它对别的环节的依赖从“工具注册引入编码环节”变成“设计模块引入编码环节”（19 → 23 处），这是如实的重新归属，基线跟着更新。
-- **还没做的**：模块的清单和开关（工具现在靠 `tools.ts` 引入模块的 `tools/index.ts` 登记，关不掉）、`ToolContext` 类型还在 `tools.ts`、工具在列表里的先后顺序变了（搬出去的排到最前，跑过的测试没有依赖顺序的）。
+- **模块的开关**：`src/kernel/modules/switch.ts` 的 `defineModule` 登记模块，设置 `modules.off` 列出关掉的模块；模块的工具文件用 `moduleDef("<模块>")` 登记，关着时不列出、调用被拒（借的是工具已有的“是否可用”判断，列表和调用两处都认）。设计模块是第一个（`src/uidesign/module.ts`）。搬工具的脚本加了 `--module`。
+- **还没做的**：开关只管工具，角色、接口、后台任务、页面、配置段还没跟着走；没有设置界面；`ToolContext` 类型还在 `tools.ts`；工具在列表里的先后顺序变了（搬出去的排到最前，跑过的测试没有依赖顺序的）；模块之间的依赖声明和装载顺序等接缝清单（`restructure/modules.md`）回来再定。
