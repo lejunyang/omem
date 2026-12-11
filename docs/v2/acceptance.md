@@ -5953,4 +5953,6 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 依赖 | 被依赖的模块关着，依赖它的一起关并写明原因；依赖成环、id 重复时启动失败 | 同上（用测试里的假模块） |
 | 命令行 | `omem modules` 列出每个模块开着还是关着；`omem modules disable uidesign` 把它写进 `config.json` 的 `modules.disabled` 并提示重启后生效，重复执行不改；不认识的 id 报错并列出可用的 | 同上；手动在临时数据目录跑过 |
 | 网页 | 设计模块关着：侧栏没有“设计”，直接打开 `#/uidesign/specs` 回到首页；`GET /api/me` 的 `modulesOff` 是 `["uidesign"]` | `test/web-caps.test.ts`、`test/kernel/modules.test.ts`；手动：全新数据目录 `omem modules disable uidesign` 后起开发服务看过 |
-| 还没覆盖的 | 设计页、它的接口、设计助理档案和技能在模块关着时仍然在 | 手动，等这些搬进模块后再验 |
+| 核心路径的登记点 | 模块开着时登记的处理者被调到：带标记的 agent 运行交给模块、回收工作区前问占用者、评审事实有值且评审设置列出、飞书回复被认领后不交给助手、插件拿到 `saveProbe`、空间设置里模块的键交给 `normalize`；关着时这些路径照“没有模块”走，写着模块事实的评审条件照样能读、只是不成立 | `test/kernel/extension-points.test.ts`（用替身模块）；设计模块自己的处理者由 `test/uidesign-fix.test.ts`、`uidesign-protos`、`uidesign-comments`、`uidesign-checks`、`uidesign-spec-scopes`、`uidesign-playground`、`uidesign-probe`、`figma-tools` 照旧覆盖 |
+| 关着时改空间设置 | 设计模块关着：保存空间时 `uidesign` 的值没变照存，变了返回 400“模块已关闭”，原值不动 | 同上 |
+| 还没覆盖的 | 设计页、它的接口、设计助理档案和技能在模块关着时仍然在；关着时已经排进来的原型运行会被当普通助手轮跑（没有在 worker 处取消） | 手动，等这些搬进模块后再验 |
