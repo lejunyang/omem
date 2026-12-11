@@ -14,7 +14,7 @@ updated: 2026-12-12
 - **要涨时**：两个脚本各有 `--update-baseline`，提交说明里写原因；`--report` 打印现状。基线数字记在方案第 14 节。
 - **“本人”的盘点**（`docs/v2/restructure/owner.md`、`scripts/owner-inventory.ts`）：`OWNER` 的每处引用分成缺省用户、直接传本人、决定权与实例管理、资源主人、收件人、额度六类，逐条列出全部缺省和后台任务里的直接传参；只给本人的 262 条接口规则逐条分成管理员、资源主人、可放开。只有盘点，运行代码没动。
 - **工具可以写在模块里了**：登记表在 `src/kernel/tools/registry.ts`（`def`、`tools`、`Tool`），空间范围函数在 `src/kernel/tools/scope.ts`；设计模块的 `uidesign_*`、`figma_canvas_*` 共 20 个工具搬到 `src/uidesign/tools/`，行为不变。新工具写在所属模块的 `tools/` 下；旧工具用 `scripts/restructure/move-tools.ts` 搬。`OWNER` 的守卫改成只数使用处，拆文件不影响它。
-- **内置模块能关**：设置 `modules.off`（如 `["uidesign"]`）关掉一个内置模块，它的工具不再列出、调用被拒。模块在自己的 `module.ts` 里用 `defineModule` 登记，工具文件用 `moduleDef("<模块>")`（`src/kernel/modules/switch.ts`、`src/kernel/tools/registry.ts`）。现在只有设计模块接了，且只管工具；没有界面。
+- **内置模块能关**：设置 `modules.disabled`（如 `["uidesign"]`）关掉一个内置模块，重启后它的工具离开登记表，依赖它的模块一起关。模块清单的类型在 `src/kernel/modules/manifest.ts`，全部模块列在 `src/app/module-list.ts`，宿主在 `src/kernel/modules/host.ts`（排序、成环检查、`applyModuleSwitch`、`extensions`）；工具文件用 `moduleDef("<模块>")`（`src/kernel/tools/registry.ts`）。现在只有设计模块接了，且只撤工具；没有界面。
 - 从哪读起：方案第 3、9 节，再看两个脚本开头的注释。
 
 ## 2026-12-11：PostgreSQL 能从已有的 SQLite 库搬入；JSON 列改用 jsonb

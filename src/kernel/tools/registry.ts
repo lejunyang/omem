@@ -34,3 +34,10 @@ export const moduleDef = (module: string): typeof def => (t) => {
   def({ ...t, available: (app, userId) => moduleOn(app, module) && (own ? own(app, userId) : true) });
   tools[tools.length - 1].module = module;
 };
+
+/** Start-up: the tools of the modules that are off leave the registry (kernel/modules/host.ts). Returns their names. */
+export function unregisterModuleTools(off: ReadonlySet<string>) {
+  const gone: string[] = [];
+  for (let i = tools.length - 1; i >= 0; i--) if (tools[i].module && off.has(tools[i].module!)) gone.push(...tools.splice(i, 1).map((t) => t.name));
+  return gone.reverse();
+}

@@ -149,6 +149,7 @@
     "kernel:modules>adapters:channels/lark": 1,
     "kernel:modules>adapters:remote": 1,
     "kernel:modules>adapters:web-search": 1,
+    "kernel:modules>app:app": 1,
     "kernel:modules>context:sources": 3,
     "kernel:modules>loops:flows": 7,
     "kernel:modules>loops:rules": 10,

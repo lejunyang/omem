@@ -1,0 +1,7 @@
+// Every built-in module of this repository (docs/v2/restructure.md §4). The kernel's module host reads
+// this one list, so no entry point can forget a module. Keep what a manifest imports thin: argument
+// schemas, constants and types; implementations are imported inside the handlers.
+import type { ModuleManifest } from "../kernel/modules/manifest.ts";
+import { uidesignModule } from "../uidesign/module.ts";
+
+export const moduleList: readonly ModuleManifest[] = [uidesignModule];

@@ -1,49 +1,91 @@
 import { describe, expect, it } from "vitest";
 import { callTool, contextToolNames, toolList, type ToolContext } from "../../src/agents/tools.ts";
+import { moduleList } from "../../src/app/module-list.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { OWNER } from "../../src/core/users.ts";
-import { defineModule, knownModules, moduleOn, modulesSchema } from "../../src/kernel/modules/switch.ts";
+import { applyModuleSwitch, enabledModules, modules, orderModules, resolveDisabled } from "../../src/kernel/modules/host.ts";
+import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
+import { moduleEnabled, moduleOn, modulesSchema } from "../../src/kernel/modules/switch.ts";
 import { testApp } from "../helpers.ts";
 
 const designTools = () => toolList().filter((t) => /^(uidesign_|figma_canvas_)/.test(t.name));
+const mod = (id: string, requires?: string[]): ModuleManifest => ({ id, label: id, requires });
 
-describe("内置模块的开关", () => {
-  it("设计模块登记了自己，它的工具都带模块名，别的工具不带", () => {
-    expect(knownModules().find((m) => m.id === "uidesign")?.title).toBe("界面设计");
+describe("内置模块的清单和依赖", () => {
+  it("仓库的模块表能排序，设计模块在里面，它的工具都带模块名", () => {
+    expect(modules().map((m) => m.id)).toEqual(orderModules(moduleList).map((m) => m.id));
+    expect(modules().find((m) => m.id === "uidesign")?.label).toBe("界面设计");
     expect(designTools().length).toBe(20);
     expect(designTools().every((t) => t.module === "uidesign")).toBe(true);
     expect(toolList().find((t) => t.name === "list_spaces")?.module).toBeUndefined();
   });
 
-  it("默认开着：工具列得出、调得动；关掉后既不列出也调不了，别的工具不受影响", async () => {
+  it("被依赖的排在前面；id 不合法、重复、依赖不存在、成环都拒绝", () => {
+    expect(orderModules([mod("b", ["aa"]), mod("aa"), mod("cc", ["b"])].map((m) => (m.id === "b" ? { ...m, id: "bb" } : m.requires?.includes("b") ? { ...m, requires: ["bb"] } : m))).map((m) => m.id)).toEqual(["aa", "bb", "cc"]);
+    expect(() => orderModules([mod("Bad Id")])).toThrow("模块 id 不合法");
+    expect(() => orderModules([mod("aa"), mod("aa")])).toThrow("登记了两次");
+    expect(() => orderModules([mod("aa", ["zz"])])).toThrow("依赖的 zz 不存在");
+    expect(() => orderModules([mod("aa", ["bb"]), mod("bb", ["cc"]), mod("cc", ["aa"])])).toThrow("模块依赖成环：aa → bb → cc → aa");
+  });
+
+  it("关掉一个模块，依赖它的一起关，并说明是被谁带下去的；不认识的 id 单列", () => {
+    const list = [mod("aa"), mod("bb", ["aa"]), mod("cc", ["bb"]), mod("dd")];
+    const r = resolveDisabled(list, ["aa", "nope"]);
+    expect([...r.off]).toEqual([["aa", {}], ["bb", { because: "aa" }], ["cc", { because: "bb" }]]);
+    expect(r.unknown).toEqual(["nope"]);
+    expect([...resolveDisabled(list, []).off]).toEqual([]);
+    expect([...resolveDisabled(list, ["cc"]).off.keys()]).toEqual(["cc"]);
+  });
+
+  it("配置里不写就是全开", () => {
+    expect(modulesSchema.parse(undefined)).toEqual({ disabled: [] });
+    expect(modulesSchema.parse({ disabled: ["uidesign"] })).toEqual({ disabled: ["uidesign"] });
+    expect(moduleOn({ config: {} }, "uidesign")).toBe(true);
+    expect(moduleOn({ config: { modules: { disabled: ["uidesign"] } } }, "uidesign")).toBe(false);
+    expect(moduleOn({ config: { modules: { disabled: ["uidesign"] } } }, "studies")).toBe(true);
+  });
+});
+
+// Last in the file: applying the switch takes tools out of this process's registry for good (vitest runs each file in its own process).
+describe("内置模块的开关", () => {
+  it("默认开着：工具列得出、调得动", async () => {
     const app = testApp();
     createSpace(app, { id: "shop", name: "示例商城" });
     const ctx: ToolContext = { app, userId: OWNER, runId: null, spaceId: "shop", spaces: null, actor: "agent", tools: null };
-    expect(app.config.modules).toEqual({ off: [] });
+    expect(app.config.modules).toEqual({ disabled: [] });
+    expect(applyModuleSwitch(app)).toEqual({ off: [], unknown: [], tools: [] });
     expect(contextToolNames(ctx).has("uidesign_spec")).toBe(true);
     const on = await callTool(ctx, "uidesign_spec", {});
     expect(on.isError).toBe(false);
     expect(on.text).toContain("还没有设计规范");
-
-    app.config.modules.off.push("uidesign");
-    const names = contextToolNames(ctx);
-    expect([...names].filter((n) => /^(uidesign_|figma_canvas_)/.test(n))).toEqual([]);
-    expect(names.has("list_spaces")).toBe(true);
-    const off = await callTool(ctx, "uidesign_spec", {});
-    expect(off.isError).toBe(true);
-    expect(off.text).toContain("不可用");
-    expect((await callTool(ctx, "list_spaces", {})).isError).toBe(false);
-
-    app.config.modules.off.length = 0;
-    expect(contextToolNames(ctx).has("uidesign_spec")).toBe(true);
   });
 
-  it("配置里不写就是全开；模块 id 要合法", () => {
-    expect(modulesSchema.parse(undefined)).toEqual({ off: [] });
-    expect(modulesSchema.parse({ off: ["uidesign"] })).toEqual({ off: ["uidesign"] });
-    expect(moduleOn({ config: {} }, "uidesign")).toBe(true);
-    expect(moduleOn({ config: { modules: { off: ["uidesign"] } } }, "uidesign")).toBe(false);
-    expect(moduleOn({ config: { modules: { off: ["uidesign"] } } }, "studies")).toBe(true);
-    expect(() => defineModule({ id: "Bad Id", title: "x" })).toThrow("模块 id 不合法");
+  it("只改设置、还没重启：不经启动流程打开数据的入口（命令行）也调不了", async () => {
+    const app = testApp();
+    createSpace(app, { id: "shop", name: "示例商城" });
+    const ctx: ToolContext = { app, userId: OWNER, runId: null, spaceId: "shop", spaces: null, actor: "agent", tools: null };
+    app.config.modules.disabled.push("uidesign");
+    expect(moduleEnabled("uidesign")).toBe(true);
+    expect(contextToolNames(ctx).has("uidesign_spec")).toBe(false);
+    expect((await callTool(ctx, "uidesign_spec", {})).isError).toBe(true);
+    expect(contextToolNames(ctx).has("list_spaces")).toBe(true);
+  });
+
+  it("启动时关掉：工具离开登记表，既不列出也调不了，别的工具不受影响", async () => {
+    const app = testApp();
+    createSpace(app, { id: "shop", name: "示例商城" });
+    const ctx: ToolContext = { app, userId: OWNER, runId: null, spaceId: "shop", spaces: null, actor: "agent", tools: null };
+    app.config.modules.disabled.push("uidesign", "nope");
+    const r = applyModuleSwitch(app);
+    expect(r.off).toEqual([{ id: "uidesign" }]);
+    expect(r.unknown).toEqual(["nope"]);
+    expect(r.tools.length).toBe(20);
+    expect(moduleEnabled("uidesign")).toBe(false);
+    expect(enabledModules().some((m) => m.id === "uidesign")).toBe(false);
+    expect(designTools()).toEqual([]);
+    expect([...contextToolNames(ctx)].filter((n) => /^(uidesign_|figma_canvas_)/.test(n))).toEqual([]);
+    const off = await callTool(ctx, "uidesign_spec", {});
+    expect(off.isError).toBe(true);
+    expect((await callTool(ctx, "list_spaces", {})).isError).toBe(false);
   });
 });
