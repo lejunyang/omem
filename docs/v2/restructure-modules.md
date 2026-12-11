@@ -160,7 +160,7 @@
 | `core/db.ts` 第 266–277 版（数组下标 265–276） | 9 张表：`uidesign_spec_proposals`、`_briefs`、`_checks`、`_findings`、`_protos`、`_proto_versions`、`_comments`、`_pairs`、`_figma_plugins` | 表和迁移 | **不动**（restructure.md 第 12 节第 2 条）。之后的结构变化进模块自己的迁移（3.5） |
 | `server/http.ts` 约 66–67、2586、2603–2620 行 | `registerUiDesignSpecRoutes`、8 个懒加载的 `register*Routes`、`registerFigmaPluginRoutes` | 接口 | 模块清单 `routes.register`；`http.ts` 只剩一行“注册已启用模块的路由” |
 | `server/http.ts` 约 255 行 | `onRequest` 里 `isFigmaPluginChannel(route)` 跳过登录检查 | 接口 | 模块规则写 `public` 的路由由宿主统一跳过登录检查（3.3 的约定），`http.ts` 不再认识 Figma 插件 |
-| `server/http.ts` 约 4915 行 | 有预览端口时 `registerPreviewMock(app)`，关闭时撤掉 | 启动 | 进模块 `start`（`registerPreviewRequestHook` 本身是登记式的）。没确认：没有预览端口时登记它有没有副作用，搬的交办要核对 |
+| `server/http.ts` 约 4915 行 | 有预览端口时 `registerPreviewMock(app)`，关闭时撤掉 | 启动 | 进模块 `serve`（`registerPreviewRequestHook` 本身是登记式的），条件照旧：配置了 `preview.port` 或 `preview.ports`。没有转发层时登记它只多一次 `listSpaces` 和一个 `changed` 事件监听，钩子不会被调到（`uidesign/preview-mock.ts` 约 104–125 行） |
 | `core/pull-data.ts` 约 113–124 行 | 7 张表的拉取规则（`_briefs`、`_checks`、`_findings`、`_protos`（带 `local`）、`_proto_versions`、`_comments`、`_pairs`） | 拉取 | 模块清单 `pull.tables`，同一个 `Table` 形状 |
 | `test/pull-complete.test.ts` 约 58 行 | `device` 清单里的 `uidesign_spec_proposals`、`uidesign_figma_plugins` | 拉取 | 模块清单 `pull.device`；测试从宿主取合并后的清单 |
 | `core/spaces.ts` 约 5–6、117–121、131–188 行 | `updateSpace` 校验 `uidesign.repoProto` / `.playground` / `.fixPaths` / `.specs` / `.previewMock`；`previewMockSettingsSchema` 定义在 `spaces.ts` | 配置（空间） | 模块清单 `spaceSettings.normalize`（键就是模块 id），`updateSpace` 对每个启用模块的键调一次；`previewMockSettingsSchema` 随 `preview-mock.ts` 走 |
@@ -177,7 +177,7 @@
 | `plugins/blocks.ts` 约 155、`plugins/sandbox.ts` 约 174 行 | 两处 `saveProbe` 的实现懒加载 `uidesign/probe-store.ts` | 插件上下文 | 同上 |
 | `plugins/registry.ts` 约 503、632 行 | `groupTools`、`unloadCode` 里为“插件和宿主分组同名（内置插件 `uidesign`）”留的特例 | 工具分组 | 模块和它的插件合并后，分组归模块，插件不再碰；特例保留但说明改写（逻辑本身是通用的同名保护） |
 | `core/app.ts` 约 23 行 | `AppEvent` 的 `changed` 里 `uidesign-spec` / `-spec-proposal` / `-check` | 事件 | 类型扩展：内核开 `interface ModuleChangedEntities`，模块用 `declare module` 补名字（只有类型，可擦除） |
-| `main.ts` 约 272 行 | 后台启动时 `setSceneCapture(sceneCaptureFor(app))` 接起原型和页面快照 | 启动 | 进模块 `start` |
+| `main.ts` 约 272 行 | 后台启动时 `setSceneCapture(sceneCaptureFor(app))` 接起原型和页面快照 | 启动 | 进模块 `background` |
 | `cli-main.ts` 约 1343 行 | `omem uidesign lint` | 命令行 | 模块清单 `cli(program, helpers)`，照 `decisionCommands(program, open)` 的写法 |
 | `remote/browser-bridge.ts` 约 48 行 | 只是注释（快照大小） | 无 | 不动 |
 | `roles/coder.md` 第 3、33 行 | `tools:` 写了 `uidesign_lint`、`uidesign_spec`；“界面规范”一节带 `<!-- tools: uidesign_lint -->` | 角色 | 不用改：模块关着时 `prepareRun` 删掉没注册的工具名，这一节随之去掉（`runner.ts` 约 722 行）。注意：这是核心角色写着模块工具名，第 2 期考虑改成模块向角色“追加工具”的声明 |
@@ -251,6 +251,9 @@ import type { ImageToolOutput } from "../agents/mcp-server.ts";
 import type { ToolCapability } from "../agents/tool-help.ts";
 import type { ExtensionPoints } from "./extension-points.ts";
 
+type Awaitable<T> = T | Promise<T>;
+type Stop = () => void;
+
 export type ModuleManifest = {
   /** 规则同插件 id（小写字母开头，`registry.ts` 的 ID）；配置键、权限项前缀、接口前缀 `/api/<id>/` 都用它。 */
   id: string;
@@ -273,8 +276,14 @@ export type ModuleManifest = {
   pull?: { tables?: Table[]; device?: string[] };
   /** 往核心路径的登记点里加处理者（3.4）。 */
   extends?: { [K in keyof ExtensionPoints]?: ExtensionPoints[K][] };
-  /** 启动后、开始跑运行之前调一次；返回的函数在关闭时调。 */
-  start?(ctx: { app: App; background: boolean }): void | (() => void);
+  /**
+   * 服务初始化：startServer 注册完模块路由、listen 之前 await 它。每个 App 只调一次（宿主记着，再调直接返回），
+   * 所以 boot 和直接调 startServer 的测试都会走到。挂预览钩子、听运行结束这类“服务在就要在”的事放这里。
+   * previews：配置了 preview.port 或 preview.ports。返回的函数在 server 关闭时调。
+   */
+  serve?(ctx: { app: App; previews: boolean }): Awaitable<Stop | void>;
+  /** 只在后台启动时调（boot 且 background !== false），startWorker 之前 await。返回的函数在退出时调。 */
+  background?(ctx: { app: App }): Awaitable<Stop | void>;
   /** 往 omem 命令行上挂子命令（写法同 cli-decision.ts 的 decisionCommands）。 */
   cli?(program: Command, open: () => App): void;
 };
@@ -351,7 +360,7 @@ declare module "../core/app.ts" {
 | `toolGroups` | `PluginTool.group` + `groupTools` 自动建组 | 模块要声明 `doc` 和 `capability`，插件的组没有说明页、权限固定 `owner` |
 | `config` | 清单 `settings`（平铺、按人） | 不复用：范围不同。`uidesign.lintOnFinish` 是实例级的本人选择 |
 | `pull` | 无（`plugin_records` 已在拉取里） | 用核心的 `Table` 形状 |
-| `start` 里订阅事件 | `api.subscribe`（插件事件 V1） | 模块直接用 `app.events`；插件事件只覆盖事项和评审，不够 |
+| `serve` 里订阅事件 | `api.subscribe`（插件事件 V1） | 模块直接用 `app.events`；插件事件只覆盖事项和评审，不够 |
 | 档案、技能、对象、平台包…… | 清单和 `api.*` | 完全复用：放进随带的内置插件 |
 
 **只给仓库内模块的能力**
@@ -373,8 +382,8 @@ declare module "../core/app.ts" {
 | `App.open` → `loadConfig` | 核心配置按严格结构校验；模块的顶层键原样留在对象里（解析时用 `.loose()`，`Config` 类型仍取严格结构） | 原样留着 |
 | `new App(...)` 末尾：`syncModules(app.config)` | 算出启用集合，调全部同步函数。服务、本地 `omem tool` / `omem mcp`、`omem uidesign lint`、脚本、测试都经过这里 | 从各张表撤掉；再开（同一进程里用开着的配置再构造一个 App）就加回来 |
 | `loadPlugins(app, undefined, include)` | `include` 排除关着的模块随带的插件 | 插件不加载，档案和技能不出现 |
-| `startServer` | 核心路由之后，依次 `routes.register(...)`；规则为 `public` 的路由加进登录检查的跳过集合；新增 `GET /api/modules`（启用的模块 id 和名字，给网页） | 不注册 |
-| `startWorker` 之前 | 依次调 `start({ app, background })` | 不调 |
+| `startServer` | 核心路由之后，依次 `routes.register(...)`；规则为 `public` 的路由加进登录检查的跳过集合；新增 `GET /api/modules`（启用的模块 id 和名字，给网页）；然后 `await serveModules(app, server)`，完成后才 `listen`。`onClose` 里调各模块返回的停止函数 | 不注册，不调 `serve` |
+| `boot` 后台段、`startWorker` 之前 | `await backgroundModules(app)`：依次调 `background({ app })` | 不调 |
 | 命令行 | `cli-main.ts` 对全部模块调 `cli(program, open)`（commander 在解析前登记，这时还没读配置）。传给模块的 `open` 由宿主包一层：打开 App（这一步定了启用集合）后查 `moduleEnabled`，关着就说“模块 uidesign 已关闭”并以 1 退出，模块自己不用写这个判断 | 命令在，执行时拒绝 |
 
 **为什么开关放在 App 构造函数**：只放在 `boot` 里不够。本地的 `omem tool`、不带远程地址的 `omem mcp` 经 `cli-main.ts` 的 `open()`（约 44 行）直接 `App.open`，再由 `externalToolContext`（约 1945 行）从全局工具表取可用清单，从不经过 `boot`（`omem mcp` 约 2017 行，`omem tool` 约 2048 行）。构造函数是这些入口唯一共同经过的地方。另一方面，25 个 `uidesign` / `figma` 测试里至少 6 个只用 `testApp()`、不经 `boot` 就 `callTool("uidesign_lint", …)` 这样调工具（`test/uidesign-lint.test.ts`、`uidesign-spec-scopes.test.ts`、`uidesign-probe.test.ts`、`uidesign-compare-wire.test.ts`、`figma-tools.test.ts`、`figma-pages.test.ts`）；`test/tool-help.test.ts` 在引入时就读分组。`testApp()` 也经过构造函数，默认配置下全部开着，这些测试不用改。
@@ -394,6 +403,10 @@ declare module "../core/app.ts" {
 注意：启用集合是进程级的，同一进程里以最后构造的 App 为准。现在同一进程开两个数据目录的只有 `cli-main.ts` 约 324 行的拉取（`App.open(to)` 打开目标目录），只搬数据、不用工具，不受影响。
 
 **为什么用一张静态表**：`App.open` / `loadConfig` 有约 20 个调用方（`main.ts`、`cli-main.ts`、`core/service.ts`、`core/pull.ts`、`plugins/http.ts`、十几个 `scripts/*.ts`）。迁移和配置都要在 `App.open` 里知道模块，若靠各入口先登记模块，漏一个就会少跑迁移。一张由内核读的静态表是唯一不靠入口自觉的办法。
+
+**为什么分 `serve` 和 `background` 两段**：`uidesign` 现在的三个监听都挂在路由注册函数里，直接调 `startServer` 就有。`registerUiDesignCommentRoutes` 开头就 `registerPreviewCommentHooks(app)`（`uidesign/comments-http.ts` 约 16–17 行），`fix-http.ts` 约 14 行 `watchFixes`，`protos-http.ts` 约 22 行 `watchPromotions`；预览 Mock 在 `startServer` 里登记（`http.ts` 约 4915 行）。`test/uidesign-comments.test.ts`（约 180–194 行）和 `test/uidesign-preview-mock.test.ts`（约 86–109 行）只调 `startServer`，不经 `boot`，随后断言预览页带批注脚本、预览请求被 Mock 接管。所以这些必须挂在 `startServer` 必经的一段上。只有 `setSceneCapture`（`main.ts` 约 272 行，原来就只在后台段）放 `background`。
+
+`serveModules` 用一个 `WeakSet<App>` 保证每个 App 只调一次，和 `watchFixes` 现在的写法一样（`uidesign/fix.ts` 约 354 行）。两段都允许返回 Promise：清单要“薄”，实现要 `await import`，宿主等它完成再 listen 或开始跑运行。和现在比的差别：预览 Mock 从 listen 之后挪到 listen 之前登记，条件从“转发层真的起来了”改成“配置了预览端口”。只在 `preview.port` 等于 omem 自己端口的错配置下多登记一份不会被调到的钩子。
 
 **清单要“薄”**：`src/module-list.ts` 被内核引入，模块的 `module.ts` 只能引入参数 schema、常量和类型，实现一律在处理函数里 `await import`（`tools.ts` 里已经大量这样写）。加一条测试：单独引入 `src/module-list.ts` 不得引入 `core/db.ts` 以外的运行时模块（具体清单在 A0 定）。没确认：现在 `tools.ts` 顶层引入的 `uidesign/briefs.ts`（为了 `briefArgs`）本身引入了 `agents/asks.ts`、`situations` 等，搬的时候要把 `briefArgs` 拆到单独的参数文件。
 
@@ -433,7 +446,7 @@ export interface ExtensionPoints {
 | `replyClaims` | `lark-bot.ts` 约 1320 行 | `comments.ts` 的 `versionOfLarkMessage` + 记批注 |
 | `pluginProbe` | `plugins/blocks.ts` 约 155、`plugins/sandbox.ts` 约 174 行 | `probe-store.ts` 的 `savePluginProbe` |
 
-事件不另设字段：模块在 `start` 里用 `app.events.on("event", …)`，返回的停止函数里 `off`。`uidesign` 现在的三个监听（`watchFixes`、`watchPromotions`、`registerPreviewCommentHooks`）藏在路由注册函数里，搬进 `start`。“材料入库”“事项变化”的订阅同样走总线；需要“认领”或“返回值”的（消息到达、交付检查）才用登记点。
+事件不另设字段：模块在 `serve` 里用 `app.events.on("event", …)`，返回的停止函数里 `off`。`uidesign` 现在的三个监听（`watchFixes`、`watchPromotions`、`registerPreviewCommentHooks`）藏在路由注册函数里，搬进 `serve`。“材料入库”“事项变化”的订阅同样走总线；需要“认领”或“返回值”的（消息到达、交付检查）才用登记点。
 
 ### 3.5 开关语义
 
@@ -449,7 +462,7 @@ export interface ExtensionPoints {
 | 空间设置 | `normalize` 校验 | 这个键的值变了就拒绝（400），没变照存（网页保存空间时会把整个 `settings` 发回来） | 留着 |
 | 表 | 照用 | 不动：迁移照跑，表照建，拉取照带 | 全部留着 |
 | 扩展点 | 处理者生效 | `extensions()` 不含它，核心路径按“没有处理者”走：`finish_task` 不查界面规范，`agent` 运行里带 `uidesignProto` 的走普通助手路径（见下）；`workspaceHolders` 没了，原型占着的交办工作区会按普通规则回收 | 原型的分支和版本记录留着；工作区回收后再开模块要重新起预览（没确认 `protos.ts` 能否自己恢复） |
-| `start` | 调 | 不调：不监听运行结束、不注册预览钩子 | — |
+| `serve`、`background` | 调 | 不调：不监听运行结束、不注册预览钩子、不接快照 | — |
 | 命令行 | 能用 | 子命令还在，执行时拒绝 | — |
 
 关着时还在排队或进行中的模块运行：`kind="agent"` 带 `input.uidesignProto` 的运行没有了 `agentTurns` 处理者，会被当普通助手轮跑，这是错的。`applyModuleSwitch` 要把这类运行取消并写一条运行事件“模块已关闭”。识别办法是每个 `agentTurns` / `codeTurnGuards` 处理者声明的 `inputKey`：关着的模块的 `inputKey` 出现在 `queued` / `running` 运行的 `input` 里就取消。没确认：直接按 `json_extract(input, '$.uidesignProto')` 扫 `runs` 表要有索引或限在 `status in ('queued','running')`（这台机器上运行有几十万条）。
@@ -507,14 +520,14 @@ B1 + B2 + B3 + A3 ── E 关着启动的验收测试
 **A0 宿主骨架**（约 400–500 行，依赖：无）
 
 - **目标**：模块清单的类型、静态表、开关、配置段机制和命令行开关，就位但不接任何注册项。开关在 App 构造函数里定（3.3），不依赖各入口调 `boot`。
-- **动的文件**：新建 `src/core/modules.ts`（3.2 的类型和读法；`syncModules`、`onModuleSwitch`：算启用集合、依赖排序和环检查，调同步函数）、`src/core/extension-points.ts`（只有类型）、`src/module-list.ts`（列 `uidesign`）、`src/uidesign/module.ts`（清单，引入 `module/` 下 8 个暂时为空的部件文件：`tools.ts`、`tool-hooks.ts`、`http.ts`、`access.ts`、`start.ts`、`data.ts`、`extends.ts`、`space-settings.ts`；之后每个交办只填自己那几个，不再改 `module.ts`）、`src/cli-modules.ts`（`omem module list|enable|disable`，改配置，提示重启）；改 `config.ts`（加 `modules.disabled`；`loadConfig` / `prepareConfigSave` 改用 `.loose()` 解析保留模块键；`moduleConfig` 读法）、`auth/settings-sections.ts`（`modules: "system"`；`sectionOf`、`settingsPatch`、`settingsView` 认模块的配置键，关着的模块的键拒绝修改）、`core/app.ts`（构造函数末尾一行 `syncModules(config)`）、`main.ts`（`loadPlugins` 带 `include`）、`cli-main.ts`（一行挂 `cli-modules.ts`；对全部模块调 `cli(program, open)`，`open` 包一层查开关）；`docs/v2/plugins.md` 加“一方模块”一节，`restructure.md` 第 14 节记进度。
+- **动的文件**：新建 `src/core/modules.ts`（3.2 的类型和读法；`syncModules`、`onModuleSwitch`：算启用集合、依赖排序和环检查，调同步函数）、`src/core/extension-points.ts`（只有类型）、`src/module-list.ts`（列 `uidesign`）、`src/uidesign/module.ts`（清单，引入 `module/` 下 9 个暂时为空的部件文件：`tools.ts`、`tool-hooks.ts`、`http.ts`、`access.ts`、`serve.ts`、`background.ts`、`data.ts`、`extends.ts`、`space-settings.ts`；之后每个交办只填自己那几个，不再改 `module.ts`）、`src/cli-modules.ts`（`omem module list|enable|disable`，改配置，提示重启）；改 `config.ts`（加 `modules.disabled`；`loadConfig` / `prepareConfigSave` 改用 `.loose()` 解析保留模块键；`moduleConfig` 读法）、`auth/settings-sections.ts`（`modules: "system"`；`sectionOf`、`settingsPatch`、`settingsView` 认模块的配置键，关着的模块的键拒绝修改）、`core/app.ts`（构造函数末尾一行 `syncModules(config)`）、`main.ts`（`loadPlugins` 带 `include`）、`cli-main.ts`（一行挂 `cli-modules.ts`；对全部模块调 `cli(program, open)`，`open` 包一层查开关）；`docs/v2/plugins.md` 加“一方模块”一节，`restructure.md` 第 14 节记进度。
 - **验收**：`npm run typecheck`；新测试 `test/modules.test.ts`（清单校验：id、权限项前缀、接口前缀、依赖环；`modules.disabled` 读写；用两份配置先后构造 App，`moduleEnabled` 和登记的假同步函数跟着变，不经 `boot`；模块配置键在保存其他设置时不丢）；加上 `test/config-merge.test.ts`、`test/esm.test.ts`。
 
 **A1 工具和接口的登记**（约 450–600 行，依赖：A0）
 
 - **目标**：工具、分组、标记、权限项、接口规则、路由从清单进宿主，关着时撤掉；`tools.ts` 的私有辅助函数可被模块使用。
-- **动的文件**：新建 `src/agents/tool-context.ts`（`ToolContext` 类型和 `space`、`canRead`、`readerOf`、`writeSpace`、`inScope`、`runThread` 等辅助函数，从 `tools.ts` 移出，`tools.ts` 改为引入）；改 `tools.ts`（末尾从 `modules()` 注册工具；`finish_task` 改遍历 `finishChecks`；`contextToolNames`、`callTool` 改查 `runToolGrants`；`uidesign` 的工具这一步还留在原处）、`agents/runner.ts`（约 747 行同样改查 `runToolGrants`）、填 `src/uidesign/module/tool-hooks.ts`（登记 `lintFinishedTask` 和 `fixRunTool`：改调用点和登记放在同一个交办里，中间不会有一段时间丢掉界面规范检查）、`tool-help.ts`（末尾合并模块分组和 `handIn` / `startsCode` 标记）、`auth/capabilities.ts`（合并模块权限项，`ModuleCapabilities`）、`auth/routes.ts`（合并模块规则，导出 `public` 跳过集合）、`server/http.ts`（注册启用模块的路由、登录检查跳过模块的 `public` 路由、`GET /api/modules` 及其规则 `self`）、`tools.ts`、`tool-help.ts`、`capabilities.ts`、`routes.ts` 各在末尾登记 `onModuleSwitch` 同步函数（加进启用的、撤掉关着的，可逆）。
-- **验收**：typecheck；`test/tool-help.test.ts`、`test/role-tools.test.ts`、`test/permissions.test.ts` 不改通过；新测试：一个测试用的假模块（工具、分组、权限项、一条接口），用开着的配置构造 App 时能用；用关着的配置构造 App 后，`toolList()`、`mcpTools(contextToolNames(ctx))`、`callTool`（含经 `omem_call`）、`TOOL_GROUPS`、`can()`、`ROUTE_RULES` 里都没有它；再用开着的配置构造一次又都回来。真实命令行入口的验收放在 E（假模块进不了子进程）。
+- **动的文件**：新建 `src/agents/tool-context.ts`（`ToolContext` 类型和 `space`、`canRead`、`readerOf`、`writeSpace`、`inScope`、`runThread` 等辅助函数，从 `tools.ts` 移出，`tools.ts` 改为引入）；改 `tools.ts`（末尾从 `modules()` 注册工具；`finish_task` 改遍历 `finishChecks`；`contextToolNames`、`callTool` 改查 `runToolGrants`；`uidesign` 的工具这一步还留在原处）、`agents/runner.ts`（约 747 行同样改查 `runToolGrants`）、填 `src/uidesign/module/tool-hooks.ts`（登记 `lintFinishedTask` 和 `fixRunTool`：改调用点和登记放在同一个交办里，中间不会有一段时间丢掉界面规范检查）、`tool-help.ts`（末尾合并模块分组和 `handIn` / `startsCode` 标记）、`auth/capabilities.ts`（合并模块权限项，`ModuleCapabilities`）、`auth/routes.ts`（合并模块规则，导出 `public` 跳过集合）、`server/http.ts`（注册启用模块的路由、登录检查跳过模块的 `public` 路由、`GET /api/modules` 及其规则 `self`；listen 之前 `await serveModules(app, server)`，`onClose` 调停止函数）、`core/modules.ts`（`serveModules`、`backgroundModules`）、`main.ts`（后台段 `startWorker` 之前一行 `await backgroundModules(app)`）、`tools.ts`、`tool-help.ts`、`capabilities.ts`、`routes.ts` 各在末尾登记 `onModuleSwitch` 同步函数（加进启用的、撤掉关着的，可逆）。
+- **验收**：typecheck；`test/tool-help.test.ts`、`test/role-tools.test.ts`、`test/permissions.test.ts` 不改通过；假模块的 `serve` 在只调 `startServer`、不经 `boot` 时被调且只调一次，`background` 不被调；新测试：一个测试用的假模块（工具、分组、权限项、一条接口），用开着的配置构造 App 时能用；用关着的配置构造 App 后，`toolList()`、`mcpTools(contextToolNames(ctx))`、`callTool`（含经 `omem_call`）、`TOOL_GROUPS`、`can()`、`ROUTE_RULES` 里都没有它；再用开着的配置构造一次又都回来。真实命令行入口的验收放在 E（假模块进不了子进程）。
 
 **A2 迁移、PostgreSQL 和拉取**（约 450–650 行，依赖：A0，与 A1、A3 并行）
 
@@ -538,14 +551,14 @@ B1 + B2 + B3 + A3 ── E 关着启动的验收测试
 **B2 搬接口、权限项和预览钩子**（约 300–400 行，依赖：A1）
 
 - **目标**：`http.ts`、`routes.ts`、`capabilities.ts` 不再认识 `uidesign`。
-- **动的文件**：`server/http.ts`（删 10 个路由注册调用、`isFigmaPluginChannel` 跳过、`registerPreviewMock`）、`auth/routes.ts`（删 41 条规则）、`auth/capabilities.ts`（删 3 项）、`src/uidesign/module/http.ts`（`routes.rules` 和 `register`，里面依次调现有的 10 个 `register*Routes`）、`src/uidesign/module/access.ts`（`capabilities`）、`src/uidesign/module/start.ts`（`watchFixes`、`watchPromotions`、`registerPreviewCommentHooks`、`registerPreviewMock` 从路由注册函数里挪进来；`setSceneCapture` 由 B3 追加）。
-- **验收**：typecheck；`test/permissions.test.ts`、`test/uidesign-preview-mock.test.ts`、`figma-plugin-channel.test.ts`、`uidesign-walk.test.ts`、`uidesign-stats.test.ts` 不改通过；`git grep uidesign src/server/http.ts src/auth/routes.ts src/auth/capabilities.ts` 为空。
-- **注意**：B3 也要往 `module/start.ts` 追加 `setSceneCapture` 一行。若想彻底不重叠，可让 B2 连 `setSceneCapture` 一起搬（它在 `main.ts`，属于 B3 的文件），二选一由派交办时定。
+- **动的文件**：`server/http.ts`（删 10 个路由注册调用、`isFigmaPluginChannel` 跳过、`registerPreviewMock`）、`auth/routes.ts`（删 41 条规则）、`auth/capabilities.ts`（删 3 项）、`src/uidesign/module/http.ts`（`routes.rules` 和 `register`，里面依次调现有的 10 个 `register*Routes`）、`src/uidesign/module/access.ts`（`capabilities`）、`src/uidesign/module/serve.ts`（`watchFixes`、`watchPromotions`、`registerPreviewCommentHooks` 从路由注册函数里挪进来，`registerPreviewMock` 从 `http.ts` 挪进来，条件是 `ctx.previews`）。
+- **验收**：typecheck；`test/permissions.test.ts`、`test/uidesign-comments.test.ts`、`test/uidesign-preview-mock.test.ts`（这两个只调 `startServer`，靠 `serve` 挂上批注脚本和 Mock）、`figma-plugin-channel.test.ts`、`uidesign-walk.test.ts`、`uidesign-stats.test.ts` 不改通过；`git grep uidesign src/server/http.ts src/auth/routes.ts src/auth/capabilities.ts` 为空。
+- **注意**：`serve` 由 A1 接进 `startServer`，B2 只是搬内容。`setSceneCapture` 归 B3 的 `module/background.ts`，两者不改同一个文件。
 
 **B3 搬配置、拉取、启动和命令行**（约 250–400 行，依赖：A0、A2）
 
 - **目标**：`config.ts`、`settings-sections.ts`、`pull-data.ts`、`main.ts`、`cli-main.ts` 不再认识 `uidesign`。
-- **动的文件**：`core/config.ts`（删 `uidesign` 段，两处读改成 `moduleConfig`）、`auth/settings-sections.ts`（删 `uidesign: "assistant"`，改由清单 `config.section`）、`core/pull-data.ts`（删 7 项）、`main.ts`（删 `setSceneCapture`）、`cli-main.ts`（删 `uidesign lint`）、`src/uidesign/module/data.ts`（`config`、`pull`、`cli`）、`module/start.ts`（加 `setSceneCapture`，仅后台）、`uidesign/finish-lint.ts`、`compare-migrated.ts`（读配置的两行）。
+- **动的文件**：`core/config.ts`（删 `uidesign` 段，两处读改成 `moduleConfig`）、`auth/settings-sections.ts`（删 `uidesign: "assistant"`，改由清单 `config.section`）、`core/pull-data.ts`（删 7 项）、`main.ts`（删 `setSceneCapture`）、`cli-main.ts`（删 `uidesign lint`）、`src/uidesign/module/data.ts`（`config`、`pull`、`cli`）、`module/background.ts`（`setSceneCapture`）、`uidesign/finish-lint.ts`、`compare-migrated.ts`（读配置的两行）。
 - **验收**：typecheck；`test/config-merge.test.ts`、`test/pull-complete.test.ts`、`test/uidesign-lint-cli.test.ts`、`uidesign-compare.test.ts`、`uidesign-protos.test.ts` 不改通过；已有 `config.json` 里的 `uidesign` 段读回来值不变。
 
 **C 网页**（约 250–350 行，依赖：A1 的 `GET /api/modules`；与 B 并行）
@@ -577,12 +590,13 @@ B1 + B2 + B3 + A3 ── E 关着启动的验收测试
 | `core/config.ts` | A0 | — | B3 |
 | `auth/settings-sections.ts` | A0 | — | B3 |
 | `core/app.ts` | A0（构造函数一行） | A3（`ModuleChangedEntities` 类型） | — |
-| `main.ts`、`cli-main.ts` | A0 | — | B3 |
+| `main.ts` | A0 | A1（后台段一行） | B3 |
+| `cli-main.ts` | A0 | — | B3 |
 | `core/spaces.ts` | — | A3 | — |
 | `agents/runner.ts` | — | A1 | — |
 | `agents/code.ts`、`jobs.ts`、`review.ts`、`code-branch.ts`、`channels/lark-bot.ts`、`plugins/*` | — | A3 | E（只删 `REVIEW_TOOLS` 里重复的名字） |
 | `core/modules.ts` | A0 | — | — |
-| `src/uidesign/module/*` | A0 建空文件 | A1：`tool-hooks.ts`；A3：`extends.ts`、`space-settings.ts` | B1：`tools.ts`；B2：`http.ts`、`access.ts`、`start.ts`；B3：`data.ts`、`start.ts` 追加 |
+| `src/uidesign/module/*` | A0 建空文件 | A1：`tool-hooks.ts`；A3：`extends.ts`、`space-settings.ts` | B1：`tools.ts`；B2：`http.ts`、`access.ts`、`serve.ts`；B3：`data.ts`、`background.ts` |
 
 `core/modules.ts` 在 A0 里写完 `syncModules` 和 `onModuleSwitch`；第二波各张表在自己的文件末尾登记同步函数，不再回头改它。
 
@@ -602,7 +616,7 @@ B1 + B2 + B3 + A3 ── E 关着启动的验收测试
 
 - `scripts/structure-layers.ts` 还不存在，第二部分的“推断的层”要等第 0 期的分层清单核对，尤其是 `remote/`（浏览器桥、桌面控制）和 `channels/listen.ts`。
 - 清单引入链会不会形成循环：`module-list.ts` 由 `core/modules.ts` 引入，而 `tools.ts`、`capabilities.ts`、`pull-data.ts` 在引入时就读它。A0 要先用一个空清单验证引入顺序，再让 B1 把真正的工具放进去。
-- 没有预览端口时登记 `registerPreviewMock` 有没有副作用；关着时扩展和 Figma 插件收到 404 怎么提示；工作区被回收后原型能不能自己恢复预览。
+- 关着时扩展和 Figma 插件收到 404 怎么提示；工作区被回收后原型能不能自己恢复预览。
 - 按 `input.uidesignProto` 取消关着模块的运行，在几十万条运行上要走索引或限在 `queued` / `running`。
 - 停用的插件的通用路由各返回什么，没有逐条核对。
 
