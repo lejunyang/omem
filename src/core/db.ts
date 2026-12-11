@@ -3720,7 +3720,7 @@ export function openDb(path: string, options: { through?: number } = {}): Db {
   exec(db, `create table if not exists omem_module_versions (
     module text primary key, version integer not null, updated_at text not null
   )`);
-  if (options.through === undefined) migrateModules(db);
+  if (options.through === undefined) try { migrateModules(db); } catch (error) { db.close(); throw error; } // no open handle left behind: the caller never got it
   migrateItemProviders(db);
   return db;
 }
