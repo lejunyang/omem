@@ -39,7 +39,7 @@ it('段前快照缺少应用同步表时保留导入错误并列范围外，不�
     expect(result).toHaveLength(1);
     expect(result[0]).toMatchObject({category:'out-of-scope',reason:'段前快照导入失败：Error: no such table: fixture_required'});
   }finally{if(db.isOpen)db.close();baseline.close();rmSync(dir,{recursive:true,force:true});}
-});
+},120_000); // diffWriteSegments first audits every lastInsertRowid in src/ (insertConsumers, ~20 s on 4 cores)
 const tools=findPostgres();
 describe.skipIf(!tools||process.getuid?.()===0)('实际双库分段写差分',()=>{
   async function replay(sqls:SqlInvocation[],ddl:string,seed='',mutatePg?:string,nextCalls?:SqlInvocation[],beforeReplayPg='') {
