@@ -1421,6 +1421,14 @@ ${JSON.stringify({ check, tools })}`);
       }
       // FAKE_STALL=slow-command: a command that prints nothing for FAKE_TOOL_MS, then finishes and the turn ends.
       // FAKE_TOOL_KIND changes the tool call's kind (a silent read is not a command).
+      // FAKE_STALL=late-input: like Claude's adapter, a call announced with rawInput {} whose arguments come in a later update.
+      if (stall === "late-input") {
+        await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call", toolCallId: "t-late", title: "omem: omem_call", kind: "other", status: "pending", rawInput: {} } });
+        await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "t-late", rawInput: { tool: "recall", args: { query: "差旅报销", note: "x".repeat(5000) } } } });
+        await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "t-late", status: "completed", rawOutput: "找到 2 条" } });
+        await say("查好了");
+        return { stopReason: "end_turn" };
+      }
       if (stall === "slow-command") {
         await say("构建一下。");
         await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call", toolCallId: "t-slow", title: "cargo build --release", kind: (process.env.FAKE_TOOL_KIND ?? "execute") as "execute", status: "in_progress" } });
