@@ -1,5 +1,5 @@
 import type { Db } from "../core/db.ts";
-import { bm25Ddl, bm25Tables, bm25Shard } from "./postgres-bm25-schema.ts";
+import { bm25Ddl, bm25Tables, bm25Shard, bm25Term } from "./postgres-bm25-schema.ts";
 import { all, one, run, exec, withinTx } from "../core/db.ts";
 import { postgresTextOwners, postgresTextRead, postgresTextMatches } from "./postgres-text-read.ts";
 import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextOwner, TextIndexBackend } from "./text-index.ts";
@@ -21,7 +21,7 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
         const frequencies = new Map<string, [number, number]>();
         [record.titleTerms, record.bodyTerms].forEach((field, column) => {
           for (const word of field) {
-            const term = word.toLowerCase(), tf = frequencies.get(term) ?? [0, 0];
+            const term = bm25Term(word), tf = frequencies.get(term) ?? [0, 0];
             tf[column]++; frequencies.set(term, tf);
           }
         });
@@ -69,7 +69,7 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
     if (!args.terms.length || args.spaces?.length === 0) return [];
     const { columns, join, filter, params, weights } = postgresTextRead(kind, args);
     const t = bm25Tables[kind];
-    const terms = [...new Set(args.terms.map(term => term.toLowerCase()))];
+    const terms = [...new Set(args.terms.map(bm25Term))];
     const placeholders = terms.map(() => "?").join(",");
     // FTS5 combines weighted field frequencies, but normalizes by the unweighted total length.
     // Its Robertson IDF floors ubiquitous terms at 1e-6; k1=1.2 and b=0.75 are fixed.
