@@ -15,7 +15,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { addMaterials } from "../src/items/materials.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { candidatesNote, itemPlaces } from "../src/items/places.ts";
-import { MENTION_DENY } from "../src/mentions/mentions.ts";
+import { mentionDeniedTools } from "../src/mentions/mentions.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
@@ -141,7 +141,7 @@ describe("runs that know about each other and about the owner", async () => {
 
   it("checks a handling's final answer when the owner replied to the message meanwhile; it may rewrite or stay quiet", async () => {
     const mention = (id: string) => ({ channel: "lark", from: "r_x", chatId: "oc_team", chatName: "项目 A 讨论群", chatKind: "group", topicId: null, messageIds: [id], lastMessageId: id, senderId: "ou_wang", senderName: "小王", refs: [], reply: "off", urgency: "normal", what: "问上线" });
-    const handle = (msg: string, w: string) => createRun(app, { kind: "agent", spaceId: "personal", title: "有人找你：小王", userId: OWNER, input: { spec: "assistant", assistantScope: { spaces: null, userId: OWNER, denyTools: MENTION_DENY, lark: { chats: [] } }, lark: { chats: [] }, task: `@wait ${w}`, mention: mention(msg) } });
+    const handle = (msg: string, w: string) => createRun(app, { kind: "agent", spaceId: "personal", title: "有人找你：小王", userId: OWNER, input: { spec: "assistant", assistantScope: { spaces: null, userId: OWNER, denyTools: mentionDeniedTools(), lark: { chats: [] } }, lark: { chats: [] }, task: `@wait ${w}`, mention: mention(msg) } });
 
     const w = gate();
     const r = handle("om_q1", w);

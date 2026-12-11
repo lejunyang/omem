@@ -248,6 +248,10 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       if (shortened) console.log(`[omem] ${shortened} 个关注案例的“查了什么”改成了简短摘要`);
     } catch (e) { console.warn(`[omem] 缩短关注案例的“查了什么”失败：${(e as Error).message}`); }
   }
+  for (const m of (await import("./kernel/modules/host.ts")).enabledModules()) {
+    const stop = await m.start?.({ app, background: opts.background !== false });
+    if (stop) server.server.once("close", stop);
+  }
   startWorker(app);
   // A backup-only instance (core/node-mode.ts) keeps the API, its paired devices and the backup; the rest stays off.
   const backup = backupOnly(app);

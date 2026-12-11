@@ -1,3 +1,4 @@
+import { modules, onModuleSync } from "../kernel/modules/host.ts";
 import { ownerControls } from "./settings-sections.ts";
 import { requireMemberAction, type MemberAction } from "./member-management.ts";
 import { capabilityAccess, spacesWithCapability, globalCapability, type Capability } from "./capabilities.ts";
@@ -40,53 +41,10 @@ const CODE = g("code.delegate");
 const USERS = g("users.manage");
 
 export const ROUTE_RULES: Record<string, RouteRule> = {
+  "GET /api/modules": "self",
   "GET /api/runs/:id/git/*": "public",
   "POST /api/runs/:id/git/*": "public",
   "GET /api/situations/:contextId/marks": "owner",
-  // The design assistant's briefs: the handler keeps to the spaces the person may read (uidesign/briefs.ts).
-  "GET /api/uidesign/briefs": "self",
-  "GET /api/uidesign/briefs/:id": "self",
-  // Interface checks and findings: lists and status changes keep to the spaces the person may read (uidesign/checks.ts).
-  "GET /api/uidesign/checks": "self",
-  "GET /api/uidesign/checks/:id": "self",
-  "GET /api/uidesign/findings": "self",
-  "POST /api/uidesign/findings/status": "self",
-  // Prototypes: read in the spaces the person may read; confirming and dropping check who started it (uidesign/protos.ts).
-  "GET /api/uidesign/protos": "self",
-  "GET /api/uidesign/protos/:id": "self",
-  "POST /api/uidesign/protos/:id/confirm": "self",
-  "POST /api/uidesign/protos/:id/drop": "self",
-  // Turning a confirmed prototype into production code is a delegation; completion stages are confirmed by the people involved (uidesign/promote.ts).
-  "POST /api/uidesign/protos/:id/promote": CODE,
-  "POST /api/uidesign/protos/:id/stage": "self",
-  // Comments on a prototype: read and added in the spaces the person may read; status changes by whoever wrote it, started the prototype, or the owner (uidesign/comments.ts).
-  "GET /api/uidesign/protos/:id/comments": "self",
-  "POST /api/uidesign/protos/:id/comments": "self",
-  "POST /api/uidesign/protos/:id/comments/hand-off": "self",
-  "POST /api/uidesign/comments/:id": "self",
-  "GET /api/uidesign/comment-target": "self",
-  // Node pairs of comparison checks: read, replaced and removed in the spaces the person may read (uidesign/compare-check.ts).
-  "GET /api/uidesign/pairs": "self",
-  "GET /api/uidesign/pairs/:id": "self",
-  "PUT /api/uidesign/pairs": "self",
-  "DELETE /api/uidesign/pairs/:id": "self",
-  // The style-only delegation: the owner, or a member with uidesign.fix on that repository (checked in uidesign/fix.ts startFix).
-  "POST /api/uidesign/fix": "self",
-  // Walking a page from the extension: the space must be readable, the checks keep to it (uidesign/walk.ts).
-  "POST /api/uidesign/walk": "self",
-  // Numbers of the design work for the data page: counted only in the spaces the person may read (uidesign/stats.ts).
-  "GET /api/uidesign/stats": "self",
-  // omem's Figma plugin (uidesign/figma-plugin/): each person pairs and revokes their own plugins; the
-  // plugin's channel takes only its own token (checked in the handler) and never a login session.
-  "GET /api/uidesign/figma-plugin/pairings": "self",
-  "POST /api/uidesign/figma-plugin/codes": "self",
-  "DELETE /api/uidesign/figma-plugin/pairings/:id": "self",
-  "OPTIONS /api/uidesign/figma-plugin/*": "public",
-  "POST /api/uidesign/figma-plugin/pair": "public",
-  "POST /api/uidesign/figma-plugin/hello": "public",
-  "GET /api/uidesign/figma-plugin/poll": "public",
-  "POST /api/uidesign/figma-plugin/presence": "public",
-  "POST /api/uidesign/figma-plugin/result": "public",
   "GET /api/tools/turn/:key": "public",
   "GET /api/tools/turn/:key/:name": "public",
   "POST /api/cloud-tools/challenge/:nonce": "public",
@@ -242,16 +200,6 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/mocks/:id/proposals": s("space.read", "mockDraft:p.id"),
   "POST /api/mocks/:id/proposals/:pid/accept": cap("sources.edit", "mockDraft:p.id"),
   "POST /api/mocks/:id/proposals/:pid/reject": cap("sources.edit", "mockDraft:p.id"),
-
-  // Design specs (uidesign/http.ts): reading is checked against the spaces a person can read in the handler.
-  "GET /api/uidesign/specs": "self",
-  "GET /api/uidesign/specs/:name": "self",
-  "PUT /api/uidesign/specs/:name/files/*": cap("uidesign.spec.edit"),
-  "DELETE /api/uidesign/specs/:name/files/*": cap("uidesign.spec.edit"),
-  "PUT /api/uidesign/specs/:name/tokens": cap("uidesign.spec.edit"),
-  "GET /api/uidesign/specs/:name/proposals": "self",
-  "POST /api/uidesign/specs/:name/proposals/:pid/accept": cap("uidesign.spec.edit"),
-  "POST /api/uidesign/specs/:name/proposals/:pid/reject": cap("uidesign.spec.edit"),
 
   // sources
   "GET /api/sources": cap("sources.view", "q.space"),
@@ -819,6 +767,27 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/access/audit": USERS,
   "GET /api/security/audit": USERS,
 };
+
+/** Only enabled modules' public routes bypass the login hook; core routes keep their own checks. */
+export const modulePublicRoutes = new Set<string>();
+const moduleRules = new Set<string>();
+onModuleSync((enabled) => {
+  for (const m of modules()) for (const key of Object.keys(m.routes?.rules ?? {})) {
+    if (!/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|\*) \S+$/.test(key) || !key.split(" ")[1].startsWith(`/api/${m.id}/`))
+      throw new Error(`模块 ${m.id} 的接口规则必须在 /api/${m.id}/ 下：${key}`);
+  }
+  for (const key of moduleRules) delete ROUTE_RULES[key];
+  moduleRules.clear();
+  modulePublicRoutes.clear();
+  for (const m of enabled) for (const [key, rule] of Object.entries(m.routes?.rules ?? {})) {
+    ROUTE_RULES[key] = rule;
+    moduleRules.add(key);
+    if (rule === "public") {
+      modulePublicRoutes.add(key);
+      if (key.startsWith("GET ")) modulePublicRoutes.add(key.replace(/^GET /, "HEAD "));
+    }
+  }
+});
 
 /** The space a rule's `at` points to for this request. */
 function locate(app: App, req: FastifyRequest, at: string): string | null {

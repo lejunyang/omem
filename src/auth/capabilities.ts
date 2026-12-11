@@ -1,3 +1,4 @@
+import { modules, onModuleSync } from "../kernel/modules/host.ts";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { listRoles } from "./permissions.ts";
@@ -10,7 +11,7 @@ const settingsDefinitions = Object.fromEntries(sections.flatMap(section =>
   (["view", "edit"] as const).map(action => [`settings.${section}.${action}`,
     ["global", `${action === "view" ? "查看" : "修改"}${sectionNames[section]}设置`, `${sectionNames[section]}区域的配置`]]))) as Record<SettingsCapability, ["global", string, string]>;
 
-const definitions = {
+const coreDefinitions = {
   ...settingsDefinitions,
   "work.view": ["space", "看工作线", "看本人的工作线、变化和下一步"],
   "items.view": ["space", "看事项", "看共享空间里其他人的事项和进展"],
@@ -40,16 +41,38 @@ const definitions = {
   "remote.operate": ["global", "操作远程会话", "操作授权给他的远程会话"],
   "remote.browser": ["global", "用自己的远程浏览器", "在远程页开自己的浏览器、保存自己的登录配置；不能连桌面，也访问不了运行 omem 的机器上的地址"],
   "settings.members": ["global", "管理成员权限", "修改成员的预设和能力覆盖"],
-  "uidesign.spec.edit": ["global", "改设计规范", "接受或拒绝对设计规范的提议，直接改规范文件和导入 token（只限他能看到的空间所用的规范）"],
-  "uidesign.proto": ["space", "发起原型", "在这个仓库空间发起原型、让处理者接着改、确认版本（成员发起的在沙箱里跑，只改原型约定里列的目录）"],
-  "uidesign.fix": ["space", "只改样式的交办", "在这个仓库空间的开发分支上发起只改样式和组件属性的交办（成员发起的在沙箱里跑，只改 uidesign.fixPaths 列的路径，结果推到新的 fix/ 分支）"],
   "listen.own":["global", "观察自己的群", "建自己的关注：看自己采集的群和机器人也在的群，按他自己的身份和本人给的 AI 账号来源分诊和处理，回复只出草稿给他确认"],
   "skills.own": ["global", "建自己的技能", "建只进他自己运行的个人技能（说明文字和参考资料，不带脚本），可以提给团队；别的成员看不到，本人看得到"],
 } as const;
-export type Capability = keyof typeof definitions;
+/** Modules augment this interface with their declared capability keys. */
+export interface ModuleCapabilities {}
+export type Capability = keyof typeof coreDefinitions | keyof ModuleCapabilities;
+type Definition = readonly ["global" | "space", string, string];
+const definitions: Record<string, Definition> = { ...coreDefinitions };
+const declaredDefinitions = new Map<string, Definition>(Object.entries(coreDefinitions));
 export const capabilityKeys = Object.keys(definitions) as Capability[];
+const moduleKeys = new Set<string>();
+onModuleSync((enabled) => {
+  declaredDefinitions.clear();
+  for (const [key, value] of Object.entries(coreDefinitions)) declaredDefinitions.set(key, value);
+  for (const m of modules()) for (const [key, value] of Object.entries(m.capabilities ?? {})) {
+    if (!key.startsWith(`${m.id}.`)) throw new Error(`模块 ${m.id} 的权限项必须以 ${m.id}. 开头：${key}`);
+    declaredDefinitions.set(key, value);
+  }
+  for (const key of moduleKeys) delete definitions[key];
+  moduleKeys.clear();
+  for (const m of enabled) for (const [key, value] of Object.entries(m.capabilities ?? {})) {
+    definitions[key] = value;
+    moduleKeys.add(key);
+  }
+  capabilityKeys.splice(0, capabilityKeys.length, ...Object.keys(definitions) as Capability[]);
+});
 export const isCapability = (key: string): key is Capability => Object.hasOwn(definitions, key);
-export const globalCapability = (key: Capability) => definitions[key][0] === "global";
+/** The definition used to validate saved grants, including modules that are off. */
+export const declaredCapability = (key: string) => declaredDefinitions.get(key);
+/** A declared module capability that the current enabled set has removed. */
+export const disabledModuleCapability = (key: string) => !isCapability(key) && !!declaredCapability(key);
+export const globalCapability = (key: Capability) => definitions[key]?.[0] === "global";
 export const legacyCapabilities: Record<string, Capability[]> = {
   "space.read": ["sources.view", "search.use", "wiki.view", "memories.view", "requirements.view", "designs.view", "flows.view", "metrics.view"],
   "source.write": ["sources.edit"],
@@ -137,7 +160,7 @@ export function capabilityAccess(app: App, userId: string, targetSpace?: string 
   const effects = new Map(overrides.map(o => [JSON.stringify([o.capability, o.scope_kind, o.scope_id]), o.effect]));
   const presetCaps = new Set(capabilityKeys.filter(c => presetGrants(preset, grants, c)));
   function source(cap: Capability, space?: string, own = false): string | null {
-    if (!active) return null;
+    if (!active || !isCapability(cap)) return null;
     if (byId.get(space ?? "")?.mirror && ["items.edit", "items.operate", "flows.operate", "sources.edit"].includes(cap)) return null;
     if (preset === "owner") return "preset";
     const local: string[] = [];
@@ -162,7 +185,7 @@ export function capabilityAccess(app: App, userId: string, targetSpace?: string 
     if (!(preset === "observer" && byId.get(space ?? "")?.kind === "personal") && local.some(p => p === cap || legacyCapabilities[p]?.includes(cap))) return "spaceRole";
     return null;
   }
-  const range = (cap: Capability, own = false) => active && preset === "owner" ? null : spaces.filter(s => source(cap, s.id, own)).map(s => s.id);
+  const range = (cap: Capability, own = false) => active && isCapability(cap) && preset === "owner" ? null : spaces.filter(s => source(cap, s.id, own)).map(s => s.id);
   return { ...profile, overrides, source, range, spaces };
 }
 export const spacesWithCapability = (app: App, userId: string, cap: Capability) => capabilityAccess(app, userId).range(cap);

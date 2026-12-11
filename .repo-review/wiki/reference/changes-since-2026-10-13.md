@@ -13,6 +13,11 @@ updated: 2026-12-12
 
 - **M4 模块配置和命令行**：实例配置的模块顶层键在解析和三方保存时保留，核心类型保持严格结构。模块用自己的 schema 读取缺省值，设置分区按清单和启用集合重算；关闭时不返回模块配置、拒绝修改，文件原值保留。设计模块的配置和 `uidesign lint` 移到 `src/uidesign/module/data.ts`，CLI 执行时由宿主统一检查开关。读实现从 `src/kernel/modules/config.ts`、`src/auth/settings-sections.ts` 和 `module/data.ts` 开始；验收见 `test/kernel/module-config.test.ts`。`setSceneCapture` 待 M1 合并后在 `module/start.ts` 补一行。
 
+- **T5 三条路径的编码限制**：“有人找你”的处理、`run_agent` 借工具和规则交办在调用时读取最新的编码启动与角色工具标记。设计模块开启、关闭、重开后，`uidesign_fix` 和 `uidesign_proto_promote` 均不能从这些路径启动编码轮。入口在 `src/mentions/mentions.ts`、`src/agents/tools.ts`，运行桩回归在 `test/kernel/module-code-boundaries.test.ts`；模块宿主初始化顺序保持。
+- **M1 关闭模块时仍可管理权限**：角色和成员覆盖按全部模块声明校验名称、全局与空间作用域。关闭模块后仍可保存原权限，权限目录和实际授权继续按启用集合生效。从 `src/auth/capabilities.ts` 的 `declaredCapability`、`src/auth/permissions.ts`、`src/auth/http.ts` 读起；回归在 `test/kernel/module-routes.test.ts`。
+- **M1 设计模块迁移**：设计模块的十组路由、41 条规则和三项权限搬到 `src/uidesign/module/http.ts`、`module/access.ts`；修复与转正监听、预览批注和 Mock 钩子搬到 `module/start.ts`。这些部件在调用时动态加载实现，核心三个文件不再引用设计模块。主程序在 worker 前等待模块启动；独立服务器使用同一个启动部件，预览行为保持。清单的 `start` 返回类型支持异步停止函数。
+- **M1 宿主接通模块声明**：权限项、接口规则按启用集合重算，权限关闭后对所有人失效而原授权保留；接口在核心路由之后登记，公开规则跳过登录。`GET /api/modules` 向登录用户返回启用模块。`finish_task` 和运行工具权限遍历模块声明的两个扩展点，设计模块登记原处理者。从 `src/auth/capabilities.ts`、`src/auth/routes.ts`、`src/kernel/tools/module-hooks.ts` 读起；关闭和恢复的入口测试在 `test/kernel/module-routes.test.ts`。
+
 方案在 `docs/v2/restructure.md`：代码分成内核、context 种类、环节、适配四层，“本人”改成按人和空间的主体，提议与晋升并成一条通路，分七期做。第 0 期先加守卫，不改任何运行行为。
 
 - **模块自己的迁移链和拉取清单（M2）**：从 `src/kernel/modules/migrations.ts` 读起，SQLite 在核心链后逐版事务升级，版本单独记录，关闭仍升级。PostgreSQL 的初始化、检查和升级在 `src/core/sql-driver/schema.ts`，生成器支持模块版本。`src/core/pull-data.ts` 合入全部模块的表；设计的七项拉取规则与两张本机表归到 `src/uidesign/module/data.ts`，结构版本表不拉取。

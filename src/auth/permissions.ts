@@ -1,7 +1,7 @@
 import { emitTelemetry } from "../plugins/telemetry.ts";
 import { runPredicate, type RunAudience } from "./run-scope.ts";
 import { sourceVisible } from "./visibility.ts";
-import { capabilityAccess, capabilityKeys, globalCapability, isCapability, type Capability } from "./capabilities.ts";
+import { capabilityAccess, declaredCapability, isCapability, disabledModuleCapability, type Capability } from "./capabilities.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError, json, now, slugify } from "../core/util.ts";
@@ -84,9 +84,11 @@ export function findRole(app: App, id: string): Role | null {
  * a space role those that apply within a space.
  */
 function validPermissions(scope: RoleScope, perms: string[]) {
-  const caps = capabilityKeys.filter((c) => scope === "global" || !globalCapability(c));
-  const ok = new Set<string>([...(scope === "space" ? SPACE_LIST : [...Object.keys(GLOBAL_PERMS), ...everySpace(SPACE_LIST)]), ...caps]);
-  const bad = perms.filter((p) => !ok.has(p));
+  const ok = new Set<string>(scope === "space" ? SPACE_LIST : [...Object.keys(GLOBAL_PERMS), ...everySpace(SPACE_LIST)]);
+  const bad = perms.filter((p) => {
+    const definition = declaredCapability(p);
+    return !ok.has(p) && !(definition && (scope === "global" || definition[0] === "space"));
+  });
   if (bad.length) throw new HttpError(400, `不认识的权限：${bad.join("、")}`);
   return [...new Set(perms)];
 }
@@ -134,6 +136,7 @@ const mirrored = (app: App, spaceId: string) => !!one<{ m: string | null }>(app.
 
 type Target = { kind: "run" | "item" | "source" | "design"; id: string } | { spaceId: string; userId: string; status?: string };
 export function can(app: App, userId: string, perm: Perm | Capability, target?: string | Target | null): boolean {
+  if (disabledModuleCapability(perm)) return false;
   if (target && typeof target === "object") {
     if (!isCapability(perm)) return false;
     if ("spaceId" in target) {
