@@ -49,6 +49,17 @@ function rawCandidates(app: ReturnType<typeof sqliteTestApp>) {
   });
 }
 
+/**
+ * bm25() after deletes from a contentless_delete table differs between SQLite builds (the one bundled with
+ * each Node version), though the index rows are the same: compare which rows are candidates, not their raw
+ * scores. The ranked search results keep their scores.
+ */
+function comparable(captured: unknown) {
+  return JSON.parse(JSON.stringify(captured), (key, value) => key === "raw"
+    ? (value as [string, ...{ id: number }[][]][]).map(([query, ...tables]) => [query, ...tables.map(rows => rows.map(r => r.id).sort((a, b) => a - b))])
+    : value);
+}
+
 async function results(app: ReturnType<typeof sqliteTestApp>) {
   const result = [];
   for (const query of queries) for (const options of profiles) result.push({ query, options, hits: (await search(app, query, { ...options, routes: { vector: false, symbol: false, plugins: false }, record: false })).map(h => ({ id: h.id, type: h.type, score: h.score })) });
@@ -129,7 +140,7 @@ describe("SQLite text index compatibility", () => {
         captured.pulled = { index: indexState(app), raw: rawCandidates(app), search: await results(app) };
       } finally { remote.db.close(); rmSync(remote.home, { recursive: true, force: true }); }
       if (process.env.TEXT_INDEX_CAPTURE_BASELINE === "1") writeFileSync(baselineFile, gzipSync(JSON.stringify(captured), { level: 9 }));
-      expect(captured).toEqual(JSON.parse(gunzipSync(readFileSync(baselineFile)).toString("utf8")));
+      expect(comparable(captured)).toEqual(comparable(JSON.parse(gunzipSync(readFileSync(baselineFile)).toString("utf8"))));
     } finally { closeReadProcess(app); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
   }, 90_000);
 });

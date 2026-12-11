@@ -37,13 +37,17 @@ export default function setup() {
  * machine: on a developer's machine that is whatever Agent they have, on a CI runner there is none and
  * those tests fail with “没有可用的 Agent”. A `claude` that only says it is a placeholder goes last on
  * PATH, so a machine without any Agent still finds Claude Code (CLI) and one with an Agent keeps using
- * it. Nothing should run it: a test that starts a real Agent uses test/fake-acp-agent.ts.
+ * it. `codex-acp` too: a key's backend (`codex@<key>`) and `/跟进 codex` take the built-in Codex entry,
+ * whose command a developer's machine usually has. Nothing should run them: a test that starts a real
+ * Agent uses test/fake-acp-agent.ts.
  */
 function placeholderAgent(root: string) {
   const bin = join(root, "placeholder-agent-bin");
   mkdirSync(bin, { recursive: true });
-  const say = "placeholder claude for omem tests: no Agent is installed on this machine";
-  if (process.platform === "win32") writeFileSync(join(bin, "claude.cmd"), `@echo ${say} 1>&2\r\n@exit /b 1\r\n`);
-  else writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "${say}" >&2\nexit 1\n`, { mode: 0o755 });
+  for (const name of ["claude", "codex-acp"]) {
+    const say = `placeholder ${name} for omem tests: no Agent is installed on this machine`;
+    if (process.platform === "win32") writeFileSync(join(bin, name + ".cmd"), `@echo ${say} 1>&2\r\n@exit /b 1\r\n`);
+    else writeFileSync(join(bin, name), `#!/bin/sh\necho "${say}" >&2\nexit 1\n`, { mode: 0o755 });
+  }
   process.env.PATH = [process.env.PATH, bin].filter(Boolean).join(delimiter);
 }
