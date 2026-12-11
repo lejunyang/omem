@@ -312,12 +312,38 @@ describe("doubao backend", () => {
         return ok({ uri: "file://prompt" });
       }
       if (init?.method === "POST") {
-        expect(JSON.parse(String(init.body)).initial_events[0].contents).toEqual([{ type: "file", uri: "file://prompt", name: "完整提示.md" }, { type: "text", text: "完整内容在附件 完整提示.md 里，请先读它。" }]);
+        const contents = JSON.parse(String(init.body)).initial_events[0].contents;
+        expect(contents[0]).toEqual({ type: "file", uri: "file://prompt", name: "完整提示.md" });
+        expect(contents[1].text).toContain("最后是这一轮要做的事");
+        expect(contents[1].text).toContain("不要问先做哪件");
         return ok({ id: "S1", messages: [{ id: "Q1" }] });
       }
       return stream([["message.completed", {}]]);
     });
     await runDoubao(profile, { cwd: app.home, prompt: text, system: "说明" }, () => {}, { home: app.home, app: botApp });
+  });
+
+  it("long instructions go in a file and the turn's own task stays in the message", async () => {
+    const app = authorizedApp();
+    const system = "说明".repeat(30_000);
+    const task = "查一下 UID 1 的私信入口";
+    setDoubaoFetchForTests(async (url, init) => {
+      if (String(url).endsWith("/files")) {
+        const form = init?.body as FormData;
+        expect(form.get("filename")).toBe("工作说明.md");
+        expect(await (form.get("file") as Blob).text()).toBe(system);
+        return ok({ uri: "file://rules" });
+      }
+      if (init?.method === "POST") {
+        const contents = JSON.parse(String(init.body)).initial_events[0].contents;
+        expect(contents[0]).toEqual({ type: "file", uri: "file://rules", name: "工作说明.md" });
+        expect(contents[1].text.endsWith(`---\n\n${task}`)).toBe(true);
+        expect(contents[1].text).toContain("不是要你汇报的材料");
+        return ok({ id: "S1", messages: [{ id: "Q1" }] });
+      }
+      return stream([["message.completed", {}]]);
+    });
+    await runDoubao(profile, { cwd: app.home, prompt: task, system }, () => {}, { home: app.home, app: botApp });
   });
 
   it.each([true, false])("without doubao:model:read takes the CLI's models the OpenAPI accepts (scope granted=%s)", async granted => {
