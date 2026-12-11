@@ -3569,6 +3569,15 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (req.params.id?.startsWith("situation:")) return (await import("../situations/settings.ts")).saveSituationAsRule(app, who(req), req.params.id.slice(10), (req.body ?? {}) as Record<string, unknown>);
     const { saveRuleWithConfirmation } = await import("../rules/confirmation.ts");
     const input = req.params.id ? { ...req.body, id: req.params.id } : req.body;
+    // A member (rules.edit is granted per person, not per space) changes rules only where they can open the
+    // space: neither a rule they cannot see, nor into a space they are not in (as save_rule checks).
+    const view = ruleView(req);
+    if (view.spaces) {
+      const { findRule } = await import("../rules/store.ts");
+      const prev = req.params.id ? findRule(app, req.params.id) : undefined;
+      if (prev && !view.visible(prev)) throw new HttpError(404, "没有这条规则");
+      if (input?.spaceId && !view.spaces.includes(input.spaceId)) throw new HttpError(403, `不能把规则放进空间 ${input.spaceId}：你不在这个空间里`);
+    }
     return saveRuleWithConfirmation(app, input, who(req)).rule;
   };
   server.post("/api/rules", saveWebRule);
