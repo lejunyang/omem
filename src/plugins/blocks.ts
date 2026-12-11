@@ -5,6 +5,8 @@ import { spacesWithCapability } from "../auth/capabilities.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError, json, newId, now, truncate, webLink } from "../core/util.ts";
 import type { HostTool, ToolContext } from "../agents/tools.ts";
+import { extensions } from "../kernel/modules/host.ts";
+import "../kernel/modules/plugin-probe.ts";
 import { pluginStore } from "./store.ts";
 import { emitPluginSignal } from "./signals.ts";
 import type { BlockStatus, PluginBlock, PluginBlockState, PluginContext, PluginSettings } from "./types.ts";
@@ -101,6 +103,8 @@ function presentBlock(app: App, env: PluginEnv, input: { kind: string; data: unk
 
 export function pluginContext(app: App, env: PluginEnv, c: { userId: string; spaceId: string; runId: string | null; actor: "agent" | "user"; conversationId?: string | null; sourceSpaces?: string[] | null }): PluginContext {
   const mine = (id: string) => one<Row>(app.db, "select * from plugin_blocks where id = ? and plugin = ? and user_id = ?", id, env.id, c.userId);
+  // Keeping a page probe is a module's (the design module's probe-store.ts); none on, no saveProbe.
+  const probeKeeper = extensions("pluginProbe")[0];
   const settings = () => {
     const values = env.settings(app, c.userId);
     const key = env.sourceSetting;
@@ -152,7 +156,7 @@ export function pluginContext(app: App, env: PluginEnv, c: { userId: string; spa
     // Their own connection, or one someone shared with them (auth/connection-sharing.ts).
     connection: async (provider) => (await import("../auth/connection-sharing.ts")).pluginConnectionFor(app, c.userId, provider),
     saveArtifact: async (input) => (await import("./artifacts.ts")).savePluginArtifact(app, { userId: c.userId, runId: c.runId, plugin: env.id }, input),
-    saveProbe: async (probe) => (await import("../uidesign/probe-store.ts")).savePluginProbe(app, { runId: c.runId, spaceId: c.spaceId }, probe),
+    ...(probeKeeper ? { saveProbe: (probe) => probeKeeper(app, { runId: c.runId, spaceId: c.spaceId }, probe) } : {}),
   };
 }
 
