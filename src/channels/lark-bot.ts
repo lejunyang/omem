@@ -49,6 +49,9 @@ import { markLarkSent, onLarkReaction, recordLarkSent } from "./lark-feedback.ts
 import { DOC_EVENTS, onDocEvent } from "./lark-doc-events.ts";
 import { realMentions } from "./lark-people.ts";
 import { CHAT_GONE, larkErrorText, larkPrivateChat, setMentionResolver, setReplyFallback, type GoneReplyPlace } from "./lark-send.ts";
+import { extensions } from "../kernel/modules/host.ts";
+import type { ExtensionPoints } from "../kernel/modules/extension-points.ts";
+import "../kernel/channels/reply-claims.ts";
 
 /** Events apps often subscribe to that omem reads another way; seen on a real bot during meetings and group changes. */
 const QUIET_EVENTS = [
@@ -1260,25 +1263,28 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     }
   };
 
-  /** A reply under a prototype version's message: its words and images become a comment on that version. */
-  const protoComment = async (msg: { message_id: string; message_type: string; content: string }, m: Inbound, comments: typeof import("../uidesign/comments.ts")) => {
-    const keys = msg.message_type === "image" ? [String((JSON.parse(msg.content || "{}") as { image_key?: string }).image_key ?? "")] : msg.message_type === "post" ? [...resourceKeys(msg.content).required] : [];
-    const images: { data: Uint8Array; name: string }[] = [];
-    for (const key of keys.filter((k) => k.startsWith("img_")).slice(0, 6)) {
-      const dir = await mkdtemp(join(tmpdir(), "omem-lark-"));
-      try {
-        const file = join(dir, `${key}.png`);
-        const res = await client.im.messageResource.get({ path: { message_id: msg.message_id, file_key: key }, params: { type: "image" } });
-        await res.writeFile(file);
-        images.push({ data: await readFile(file), name: `${key}.png` });
-      } catch (e) {
-        console.warn(`[omem] 批注里的飞书图片没取到：${(e as Error).message}`);
-      } finally {
-        await rm(dir, { recursive: true, force: true });
+  /** A reply a module claimed (one under a prototype version's message): its words, and its images when the module asks for them. */
+  const claimedReply = async (msg: { message_id: string; message_type: string; content: string }, m: Inbound & { parentId: string }, claim: ExtensionPoints["replyClaims"]) => {
+    const images = async () => {
+      const keys = msg.message_type === "image" ? [String((JSON.parse(msg.content || "{}") as { image_key?: string }).image_key ?? "")] : msg.message_type === "post" ? [...resourceKeys(msg.content).required] : [];
+      const out: { data: Uint8Array; name: string }[] = [];
+      for (const key of keys.filter((k) => k.startsWith("img_")).slice(0, 6)) {
+        const dir = await mkdtemp(join(tmpdir(), "omem-lark-"));
+        try {
+          const file = join(dir, `${key}.png`);
+          const res = await client.im.messageResource.get({ path: { message_id: msg.message_id, file_key: key }, params: { type: "image" } });
+          await res.writeFile(file);
+          out.push({ data: await readFile(file), name: `${key}.png` });
+        } catch (e) {
+          console.warn(`[omem] 回复里的飞书图片没取到：${(e as Error).message}`);
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
       }
-    }
-    const c = await comments.larkReplyComment(app, { messageId: m.messageId, parentId: m.parentId, rootId: m.rootId, userId: who(m), senderName: m.senderName, text: m.text, images });
-    if (c) await reactLark(m.messageId, "DONE").catch(() => {});
+      return out;
+    };
+    const kept = await claim.take(app, { messageId: m.messageId, parentId: m.parentId, rootId: m.rootId, userId: who(m), senderName: m.senderName, text: m.text, images });
+    if (kept) await reactLark(m.messageId, "DONE").catch(() => {});
   };
 
   /** Everything after the acknowledgement: names, quotes and the turn may take seconds. */
@@ -1317,12 +1323,12 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     // Images pasted into a rich-text message (often the same message that asks): kept like a group's own images.
     if (msg.message_type === "post" && m.chatType === "group" && keeps)
       for (const key of resourceKeys(msg.content).required) if (key.startsWith("img_")) saveResource(msg, m, key).catch((e) => console.warn("[omem] 飞书附件保存失败", e));
-    // A reply under a prototype version's message (uidesign/comments.ts) is a comment on that version, not
-    // a question for the assistant; one that @s the bot still asks it.
+    // A reply a module claims (one under a prototype version's message is a comment on that version) is
+    // not a question for the assistant; one that @s the bot still asks it.
     if (m.parentId && !fromApp && !m.mentionsBot && (m.chatType === "p2p" || keeps)) {
-      const comments = await import("../uidesign/comments.ts");
-      if (comments.versionOfLarkMessage(app, m.parentId, m.rootId)) {
-        await protoComment(msg, m, comments).catch((e) => console.warn(`[omem] 原型批注没记下：${(e as Error).message}`));
+      for (const claim of extensions("replyClaims")) {
+        if (!(await claim.owns(app, { parentId: m.parentId, rootId: m.rootId }))) continue;
+        await claimedReply(msg, { ...m, parentId: m.parentId }, claim).catch((e) => console.warn(`[omem] 回复没记下：${(e as Error).message}`));
         if (m.chatType === "group") captureGroup(m);
         return;
       }
