@@ -1,4 +1,4 @@
-import { capabilityAccess, globalCapability, isCapability } from "./capabilities.ts";
+import { capabilityAccess, capabilityLabel, globalCapability, isCapability } from "./capabilities.ts";
 import { nameForOthers, OWNER, scopeFor } from "../core/users.ts";
 import type { App } from "../core/app.ts";
 import { TOOL_GROUPS, type ToolCapability } from "../agents/tool-help.ts";
@@ -97,9 +97,14 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
   const writableInRun = (ids: string[]) => ids.filter(id => (!spaces || spaces.includes(id)) && (!scope.writable || scope.writable.includes(id)));
   const global = new Map<GlobalPerm, boolean>();
   const legacy = new Map<SpacePerm, string[]>();
+  let owner: string | undefined;
+  const ownerName = () => (owner ??= nameForOthers(app, OWNER));
   return (name: string): ToolScope | { deniedCapability: ToolCapability; reason: string } => {
     const cap = toolCapability(name);
-    const denied = { deniedCapability: cap, reason: "在本次范围内没有这项权限" };
+    // A capability granted per person (not per space): say where it is switched on (read only when refused).
+    const denied = { deniedCapability: cap, get reason() {
+      return `在本次范围内没有这项权限${isCapability(cap) && globalCapability(cap) ? `：要${ownerName()}在 设置 → 成员 打开“${capabilityLabel(cap)}”` : ""}`;
+    } };
     if (!access.active) return { ...denied, reason: "成员账号未启用" };
     if (name.startsWith("web_") && userId !== OWNER && (app.config.web.search.members === "off" || (name === "web_research" && app.config.web.search.members !== "all")))
       return { ...denied, reason: "外部搜索已对成员关闭" };
