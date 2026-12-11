@@ -6,7 +6,7 @@ import { callTool } from "../../src/agents/tools.ts";
 import { addTask, getTask, updateTask } from "../../src/agents/code-tasks.ts";
 import { createRun, stopWorker } from "../../src/agents/runs.ts";
 import { capabilityCatalog, capabilityAccess, isCapability } from "../../src/auth/capabilities.ts";
-import { can } from "../../src/auth/permissions.ts";
+import { can, saveRole } from "../../src/auth/permissions.ts";
 import { modulePublicRoutes, ROUTE_RULES } from "../../src/auth/routes.ts";
 import { one, run } from "../../src/core/db.ts";
 import { createApiToken, createUser } from "../../src/core/users.ts";
@@ -57,6 +57,7 @@ describe("模块的权限、接口和工具扩展", () => {
       expect(capabilityCatalog(app).some((c) => c.key === "sample.use")).toBe(true);
       expect(can(app, "member-test", "sample.use")).toBe(true);
       expect(can(app, "owner", "sample.use")).toBe(true);
+      saveRole(app, { id: "sample-role", name: "测试角色", scope: "global", permissions: ["sample.use"] });
       server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
       expect((await server.inject("/api/sample/ping")).json()).toEqual({ ok: true });
       expect((await server.inject({ method: "HEAD", url: "/api/sample/ping" })).statusCode).toBe(200);
@@ -86,6 +87,21 @@ describe("模块的权限、接口和工具扩展", () => {
       server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
       expect((await server.inject({ url: "/api/sample/ping", headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(404);
       expect((await server.inject({ url: "/api/modules", headers: { authorization: `Bearer ${token}` } })).json().some((m: { id: string }) => m.id === "sample")).toBe(false);
+      expect(saveRole(app, { id: "sample-role", name: "改名后的测试角色", scope: "global", permissions: ["sample.use"] }).permissions).toEqual(["sample.use"]);
+      expect(() => saveRole(app, { id: "sample-space-role", name: "测试空间角色", scope: "space", permissions: ["sample.use"] })).toThrow("不认识的权限");
+      expect(() => saveRole(app, { name: "未知权限角色", scope: "global", permissions: ["sample.unknown"] })).toThrow("不认识的权限");
+      const ownerToken = createApiToken(app, "owner", "test-owner");
+      const memberPath = "/api/members/member-test/capabilities";
+      const ownerHeaders = { authorization: `Bearer ${ownerToken}` };
+      const draft = (await server.inject({ url: memberPath, headers: ownerHeaders })).json();
+      expect(draft.overrides).toContainEqual({ capability: "sample.use", scope_kind: "global", scope_id: "", effect: "allow" });
+      const savedOverrides = [...draft.overrides, { capability: "ask.send", scope_kind: "global", scope_id: "", effect: "deny" }];
+      expect((await server.inject({ method: "PUT", url: memberPath, headers: ownerHeaders, payload: { preset: draft.preset, overrides: savedOverrides } })).statusCode).toBe(200);
+      expect((await server.inject({ url: memberPath, headers: ownerHeaders })).json().overrides).toEqual(expect.arrayContaining(savedOverrides));
+      expect(can(app, "member-test", "ask.send")).toBe(false);
+      expect((await server.inject({ method: "PUT", url: memberPath, headers: ownerHeaders, payload: { preset: draft.preset, overrides: [{ ...draft.overrides[0], scope_kind: "space", scope_id: "personal" }] } })).statusCode).toBe(400);
+      expect((await server.inject({ method: "PUT", url: memberPath, headers: ownerHeaders, payload: { preset: draft.preset, overrides: [{ ...draft.overrides[0], capability: "sample.unknown" }] } })).statusCode).toBe(400);
+      expect(can(app, "member-test", "sample.use")).toBe(false);
       await server.close(); server = undefined;
 
       syncModules({});
@@ -125,6 +141,9 @@ describe("模块的权限、接口和工具扩展", () => {
         expect(isCapability(cap)).toBe(false);
         expect(can(app, "owner", cap)).toBe(false);
       }
+      expect(saveRole(app, { id: "design-role", name: "设计角色", scope: "global", permissions: ["uidesign.spec.edit", "uidesign.fix"] }).permissions).toEqual(["uidesign.spec.edit", "uidesign.fix"]);
+      expect(saveRole(app, { id: "design-space-role", name: "设计空间角色", scope: "space", permissions: ["uidesign.fix"] }).permissions).toEqual(["uidesign.fix"]);
+      expect(() => saveRole(app, { name: "设计规范空间角色", scope: "space", permissions: ["uidesign.spec.edit"] })).toThrow("不认识的权限");
       expect(extensions("finishChecks")).toEqual([]);
       expect(extensions("runToolGrants")).toEqual([]);
       expect((await server.inject("/api/uidesign/specs")).statusCode).toBe(404);

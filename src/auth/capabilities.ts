@@ -49,11 +49,15 @@ export interface ModuleCapabilities {}
 export type Capability = keyof typeof coreDefinitions | keyof ModuleCapabilities;
 type Definition = readonly ["global" | "space", string, string];
 const definitions: Record<string, Definition> = { ...coreDefinitions };
+const declaredDefinitions = new Map<string, Definition>(Object.entries(coreDefinitions));
 export const capabilityKeys = Object.keys(definitions) as Capability[];
 const moduleKeys = new Set<string>();
 onModuleSync((enabled) => {
-  for (const m of modules()) for (const key of Object.keys(m.capabilities ?? {})) {
+  declaredDefinitions.clear();
+  for (const [key, value] of Object.entries(coreDefinitions)) declaredDefinitions.set(key, value);
+  for (const m of modules()) for (const [key, value] of Object.entries(m.capabilities ?? {})) {
     if (!key.startsWith(`${m.id}.`)) throw new Error(`模块 ${m.id} 的权限项必须以 ${m.id}. 开头：${key}`);
+    declaredDefinitions.set(key, value);
   }
   for (const key of moduleKeys) delete definitions[key];
   moduleKeys.clear();
@@ -64,8 +68,10 @@ onModuleSync((enabled) => {
   capabilityKeys.splice(0, capabilityKeys.length, ...Object.keys(definitions) as Capability[]);
 });
 export const isCapability = (key: string): key is Capability => Object.hasOwn(definitions, key);
+/** The definition used to validate saved grants, including modules that are off. */
+export const declaredCapability = (key: string) => declaredDefinitions.get(key);
 /** A declared module capability that the current enabled set has removed. */
-export const disabledModuleCapability = (key: string) => !isCapability(key) && modules().some((m) => Object.hasOwn(m.capabilities ?? {}, key));
+export const disabledModuleCapability = (key: string) => !isCapability(key) && !!declaredCapability(key);
 export const globalCapability = (key: Capability) => definitions[key]?.[0] === "global";
 export const legacyCapabilities: Record<string, Capability[]> = {
   "space.read": ["sources.view", "search.use", "wiki.view", "memories.view", "requirements.view", "designs.view", "flows.view", "metrics.view"],
