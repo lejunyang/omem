@@ -462,7 +462,10 @@ const commands: Record<string, Command> = {
     run: ({ app, thread, args }) => {
       if (!thread.key) return refuse("只有群聊和私聊会话可以设置。");
       const v = args.trim();
-      if (v !== "chat" && v !== "topic") return (v ? refuse : String)(`当前：${chatSettings(app, thread.channel, chatKey(thread)).mode ?? "默认（有话题时按话题）"}。用法：/mode chat 或 /mode topic`;
+      if (v !== "chat" && v !== "topic") {
+        const now = `当前：${chatSettings(app, thread.channel, chatKey(thread)).mode ?? "默认（有话题时按话题）"}。用法：/mode chat 或 /mode topic`;
+        return v ? refuse(now) : now;
+      }
       setChatSettings(app, thread.channel, chatKey(thread), { mode: v });
       return v === "topic" ? "此群的每个话题将各自是一个会话。" : "此群的所有消息（包括话题）将共用一个会话。";
     },
@@ -857,7 +860,7 @@ async function runChain(app: App, thread: Thread, steps: ChainStep[], task: stri
   const lastAi = steps.findLast(s => s.kind === "ai" && !s.save);
   const order = [...openers, ...steps.filter(s => !isOpener(s))];
   let current = thread;
-  let result: CommandTask | null = null;
+  let result = null as CommandTask | null;
   const lines: string[] = [];
   for (const [k, s] of order.entries()) {
     let r: CommandResult | Refusal;
