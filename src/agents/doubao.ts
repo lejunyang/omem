@@ -7,7 +7,7 @@ import type { App } from "../core/app.ts";
 import { audit } from "../auth/permissions.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { isAgentRunError } from "./types.ts";
-import { agentRunError, replyFromSegments, sessionPrompt, withInstructions, type AgentEvent, type AgentRequest, type AgentResult } from "./types.ts";
+import { agentRunError, replyFromSegments, sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult } from "./types.ts";
 
 /**
  * Doubao as a model backend, through the Doubao OpenAPI (Managed Agent: sessions, events,
@@ -348,16 +348,30 @@ async function doubaoProject(home: string, c: DoubaoCredential, name: string, em
   return work;
 }
 
-async function messageContents(token: string, text: string, signal?: AbortSignal) {
-  if ([...text].length <= 60_000) return [{ type: "text", text }];
-  const filename = "完整提示.md";
-  const form = new FormData();
-  form.append("file", new Blob([text], { type: "text/markdown" }), filename);
-  form.append("uuid", randomUUID());
-  form.append("filename", filename);
-  const { uri } = await api<{ uri: string }>(token, "POST", "/v1/files", form, signal);
-  return [{ type: "file", uri, name: filename }, { type: "text", text: `完整内容在附件 ${filename} 里，请先读它。` }];
+const INLINE_MAX = 60_000;
+
+/**
+ * The turn's text, with the standing instructions in front on a new session. Past what a message takes,
+ * the instructions go in an attached file and the turn's own task stays in the message — a prompt that
+ * was all attachment read as a dossier to report on, and the model asked what to do next instead of
+ * doing it. Only a task too long by itself goes into the file whole.
+ */
+async function messageContents(token: string, system: string | undefined, text: string, signal?: AbortSignal) {
+  const whole = system ? `${system}\n\n---\n\n${text}` : text;
+  if ([...whole].length <= INLINE_MAX) return [{ type: "text", text: whole }];
+  const upload = async (filename: string, body: string) => {
+    const form = new FormData();
+    form.append("file", new Blob([body], { type: "text/markdown" }), filename);
+    form.append("uuid", randomUUID());
+    form.append("filename", filename);
+    return { type: "file", uri: (await api<{ uri: string }>(token, "POST", "/v1/files", form, signal)).uri, name: filename };
+  };
+  const lead = `你的工作说明在附件 ${INSTRUCTIONS_FILE} 里，先读完它。附件是说明，不是要你汇报的材料：读完直接做下面这一轮要做的事，不要复述附件，也不要问先做哪件。`;
+  if (system && [...lead, ...text].length + 8 <= INLINE_MAX) return [await upload(INSTRUCTIONS_FILE, system), { type: "text", text: `${lead}\n\n---\n\n${text}` }];
+  return [await upload(WHOLE_FILE, whole), { type: "text", text: `这一轮的完整提示在附件 ${WHOLE_FILE} 里：前面是工作说明，最后是这一轮要做的事。读完直接照最后的要求做，不要复述附件，也不要问先做哪件。` }];
 }
+const INSTRUCTIONS_FILE = "工作说明.md";
+const WHOLE_FILE = "完整提示.md";
 
 /** Parse one SSE stream into (event, data) frames. */
 async function* sse(body: ReadableStream<Uint8Array>, signal: AbortSignal): AsyncGenerator<{ event: string; data: string; id?: string }> {
@@ -456,7 +470,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
   const agent_config = profile.model ? { model_config: { model: profile.model, ...(profile.effort && model?.reasoning_efforts.includes(profile.effort) ? { reasoning_effort: profile.effort } : {}) } } : undefined;
   // The standing instructions open a new session; a resumed one already has them. What went is
   // reported once the session is known (a resume that fails becomes a new session).
-  const userMessage = async (resumed: boolean) => ({ type: "user.message", contents: await messageContents(token, withInstructions({ resumed }, req.system, resumed ? req.prompt : req.freshPrompt ?? req.prompt), signal) });
+  const userMessage = async (resumed: boolean) => ({ type: "user.message", contents: await messageContents(token, resumed ? undefined : req.system, resumed ? req.prompt : req.freshPrompt ?? req.prompt, signal) });
   let bounded: AbortSignal | undefined;
   const totalSignal = () => bounded ??= deadline(Math.max(1, until - Date.now()), signal);
   let sessionId = req.doubaoTurn?.sessionId ?? req.resumeSessionId;
