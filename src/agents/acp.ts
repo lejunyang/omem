@@ -7,7 +7,7 @@ import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
 import { archiveSession } from "./session-archive.ts";
 import { resolveModelChoice, resolveModelOption } from "./models.ts";
-import { entryForProfile, extraWritableArgs, launchConfigEnv, ownMemoryOff, requirePluginBackend } from "./catalog.ts";
+import { entryForProfile, extraWritableArgs, launchConfigEnv, launchSwitches, requirePluginBackend } from "./catalog.ts";
 import { codexAcpEnv } from "./codex-launch.ts";
 import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from "./spawn.ts";
 import { commandProgressed, probeCommand, type CommandActivity } from "./command-activity.ts";
@@ -202,6 +202,8 @@ export type AcpHandle = {
    * `_session/steering`): "injected" when the turn took them; otherwise the caller keeps them for later.
    */
   steer(text: string): Promise<"injected" | "idle" | "unsupported" | "failed">;
+  /** A command the agent runs is under way in this turn (words steered in now can make the agent move it to the background). */
+  runningCommand?(): boolean;
   probe?: AgentProbe;
 };
 
@@ -294,7 +296,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   const env = { ...profile.env, ...overrides };
   const child = taken ? taken.child as unknown as ReturnType<typeof launch> : await (await import("./egress-run.ts")).launchRun(profile, { ...opts, hostLaunch: hostLaunch ?? undefined }, (sandbox, ownSandbox) => {
     requirePluginBackend(profile);
-    const memoryOff = ownMemoryOff(profile);
+    const memoryOff = launchSwitches(profile);
     const launchEnv = { ...memoryOff.env, ...profile.env, ...keyEnv(profile, relay?.token), ...overrides };
     // What omem's sandbox lets this run write, minus the backend's own state: its scratch and artifact folders, the workspace.
     const writable = extraWritableArgs(profile, [...(ownSandbox?.plan.work.rw ?? opts.workspace?.rw ?? []), launchEnv.OMEM_ARTIFACTS, launchEnv.OMEM_RUN_DIR]);
@@ -347,6 +349,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   /** The kind of the tool call in progress (`execute`: a command the agent runs) and when it began. */
   let inToolKind: string | undefined;
   let inToolSince = 0;
+  /** When the turn under way began: tool calls started before it belong to an earlier turn. */
+  let turnStartedAt = 0;
   // The last operation omem refused in the turn under way (codex-family agents end the turn on one).
   let refused: { message: string; files: boolean; at: number } | null = null;
   // Remember unknown session update kinds once per process (for OMEM_DEBUG_ACP).
@@ -837,6 +841,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       resumed,
       system: "systemPrompt" in system,
       alive: () => !dead,
+      runningCommand: () => busy && [...tools.values()].some((t) => t.kind === "execute" && (t.startedAt ?? 0) >= turnStartedAt && t.status !== "completed" && t.status !== "failed"),
       retargetHost: (runId, slot) => {
         if (hosted && child instanceof hosted.HostedChild) hosted.retargetHost(opts.app!, child, { runId, slot });
       },
@@ -870,6 +875,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         segments = [""];
         gotOutput = false;
         inTool = null;
+        turnStartedAt = Date.now();
         // A fresh failure channel for this turn: an earlier exit error has already been consumed.
         failed = new Promise<never>((_, reject) => (fail = reject));
         failed.catch(() => {});
@@ -1095,7 +1101,7 @@ function explain(error: unknown, profile: AgentProfile) {
 async function withAcpConnection<T>(profile: AgentProfile, cwd: string, env: Record<string, string> | undefined, signal: AbortSignal | undefined, work: (connection: ClientSideConnection, caps: { sessionCapabilities?: { delete?: unknown; list?: unknown } } | undefined) => Promise<T>, timeoutMs = 30_000): Promise<T> {
   if (signal?.aborted) throw new Error("CANCELLED");
   requirePluginBackend(profile);
-  const memoryOff = ownMemoryOff(profile);
+  const memoryOff = launchSwitches(profile);
   const child = launch(profile.command, [...profile.args, ...memoryOff.args], { cwd, env: codexAcpEnv(profile, { ...memoryOff.env, ...profile.env, ...keyEnv(profile), ...env }), sandbox: accountOf(profile) });
   const onAbort = () => stop(child);
   signal?.addEventListener("abort", onAbort, { once: true });

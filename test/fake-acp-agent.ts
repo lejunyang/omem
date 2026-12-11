@@ -1656,6 +1656,12 @@ ${JSON.stringify({ check, tools })}`);
             if (result.isError) throw new Error(JSON.stringify(result.content));
           } finally { await client.close(); }
           const sayGate = process.env.FAKE_THREAD_GATE;
+          // FAKE_THREAD_COMMAND=1: a command runs after the interim message until "<gate>.cmd" exists.
+          if (sayGate && process.env.FAKE_THREAD_COMMAND) {
+            await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call", toolCallId: "cmd-wait", title: "sample-cli job status", kind: "execute", status: "in_progress", rawInput: { command: "sample-cli job status" } } });
+            while (!existsSync(sayGate + ".cmd")) await new Promise((r) => setTimeout(r, 25));
+            await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "cmd-wait", status: "completed", rawOutput: "done" } });
+          }
           while (sayGate && !existsSync(sayGate)) await new Promise((r) => setTimeout(r, 25));
         }
         const part = prompt.slice(prompt.lastIndexOf("# 本人新消息"));
