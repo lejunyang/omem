@@ -3,7 +3,10 @@
 // file needs, re-points relative specifiers, and prunes the imports the old file no longer uses.
 //
 //   node scripts/restructure/move-tools.ts --from src/agents/tools.ts --to src/uidesign/tools/spec.ts \
-//     --match '^uidesign_spec' [--with helperA,helperB] [--dry]
+//     --match '^uidesign_spec' --module uidesign [--with helperA,helperB] [--dry]
+//
+// --module names the built-in module the tools now belong to: the new file gets `const def = moduleDef("<id>")`,
+// so the tools follow the module's switch (src/kernel/modules/switch.ts). Leave it out only for kernel tools.
 //
 // --with moves top-level helpers of the old file along (only when nothing left behind uses them).
 // A top-level name the moved code needs and that stays behind must be importable: add it to PROVIDED,
@@ -30,8 +33,9 @@ type Imported = { from: string; type: boolean; kind: "named" | "default" | "name
 
 const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
 const from = arg("from"), to = arg("to"), match = arg("match");
-if (!from || !to || !match) { console.error("用法：node scripts/restructure/move-tools.ts --from <文件> --to <新文件> --match <工具名正则> [--with 函数名,…] [--dry]"); process.exit(1); }
+if (!from || !to || !match) { console.error("用法：node scripts/restructure/move-tools.ts --from <文件> --to <新文件> --match <工具名正则> [--module 模块id] [--with 函数名,…] [--dry]"); process.exit(1); }
 const withNames = new Set((arg("with") ?? "").split(",").filter(Boolean));
+const moduleId = arg("module");
 const dry = process.argv.includes("--dry");
 const pattern = new RegExp(match);
 
@@ -136,7 +140,7 @@ for (const [name, imp] of needImports) {
   else if (imp.kind === "default") l.def = name;
   else (imp.type ? l.types : l.values).push(imp.original ? `${imp.original} as ${name}` : name);
 }
-for (const name of needProvided) { const p = PROVIDED[name]; (p.type ? lineOf(specifierFor(to, p.from)).types : lineOf(specifierFor(to, p.from)).values).push(name); }
+for (const name of needProvided) { const p = PROVIDED[name]; (p.type ? lineOf(specifierFor(to, p.from)).types : lineOf(specifierFor(to, p.from)).values).push(name === "def" && moduleId ? "moduleDef" : name); }
 const header: string[] = [];
 for (const [spec, l] of lines) {
   if (l.ns) header.push(`import ${l.typeOnlyNs ? "type " : ""}* as ${l.ns} from "${spec}";`);
@@ -146,7 +150,7 @@ for (const [spec, l] of lines) {
 }
 const body = picked.map(movedText).join("\n\n");
 const created = !existsSync(to);
-const target = created ? `${header.join("\n")}\n\n${body}\n` : "";
+const target = created ? `${header.join("\n")}\n\n${moduleId && needProvided.has("def") ? `const def = moduleDef("${moduleId}");\n\n` : ""}${body}\n` : "";
 if (!created) { console.error(`${to} 已经存在：换一个文件名，或先手工合并`); process.exit(1); }
 
 // The old file without the moved statements, then without the imports nothing uses any more.

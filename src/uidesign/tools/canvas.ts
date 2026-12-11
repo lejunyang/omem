@@ -1,7 +1,9 @@
 // The caller's own Figma canvas, through the omem Figma plugin they paired and have open (docs/v2/ui-design.md §9.3, figma-plugin/).
-import { def } from "../../kernel/tools/registry.ts";
+import { moduleDef } from "../../kernel/tools/registry.ts";
 import { space } from "../../kernel/tools/scope.ts";
 import * as args from "../figma-plugin/args.ts";
+
+const def = moduleDef("uidesign");
 
 const canvas = () => import("../figma-plugin/tools.ts");
 def({
