@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync } from "node:fs";
+import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterAll, describe, expect, it } from "vitest";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
-import { adoptDirectPort, previewRecord, resumePreview, stopPreview, useDirectRange } from "../src/agents/previews.ts";
+import { adoptDirectPort, previewRecord, previewRoute, resumePreview, stopPreview, useDirectRange } from "../src/agents/previews.ts";
 import { previewShare } from "../src/agents/preview-access.ts";
 import { sceneLink, sceneLinkHint } from "../src/uidesign/protos.ts";
 import { registerPreviewHtmlHook, registerPreviewRequestHook } from "../src/agents/preview-hooks.ts";
@@ -161,6 +161,66 @@ describe("prototype scene links", () => {
       useDirectRange(box, null);
     }
   });
+});
+
+describe("a command that starts several dev servers", () => {
+  const closers: (() => Promise<unknown> | void)[] = [];
+  afterAll(async () => {
+    for (const c of closers.reverse()) await c();
+  });
+
+  // The sub application is up at once, the main one seconds later (its first build): as in a real monorepo.
+  const two = `
+    import { createServer } from "node:http";
+    const [main, sub] = process.argv.slice(2).map(Number);
+    const page = (title) => (req, res) => { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end("<!doctype html><title>" + title + "</title>"); };
+    createServer(page("sub")).listen(sub, "127.0.0.1");
+    setTimeout(() => createServer(page("main")).listen(main, "127.0.0.1"), 4000);
+  `;
+  // One omem for both cases (the previews' timer belongs to the omem that started the first one).
+  let env: { box: ReturnType<typeof testApp>; base: string } | null = null;
+  async function start(named: boolean) {
+    const work = mkdtempSync(join(tmpdir(), "omem-preview-main-"));
+    writeFileSync(join(work, "two.mjs"), two);
+    if (!env) {
+      const made = testApp();
+      made.config.token = "owner-secret";
+      const server = await startServer(made, { port: 0, host: "127.0.0.1", quiet: true });
+      closers.push(() => server.close());
+      env = { box: made, base: `http://127.0.0.1:${(server.server.address() as { port: number }).port}` };
+    }
+    const { box, base } = env;
+    // The sub application on the lower port: without a named port it is the first one that answers with a page.
+    const sub = await freeRange(2), main = sub + 1;
+    const repo = createSpace(box, { name: named ? "示例商城前端" : "示例商城管理台", kind: "repo" });
+    updateSpace(box, repo.id, { settings: { setupCommand: "none", previewCommands: `主站${named ? `@${main}` : ""}: "${process.execPath}" two.mjs ${main} ${sub}` } });
+    const r = createRun(box, { kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
+    setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
+    const auth = { authorization: "Bearer owner-secret", "content-type": "application/json" };
+    const p = (await (await fetch(`${base}/api/previews`, { method: "POST", headers: auth, body: JSON.stringify({ run: r.id, space: repo.id }) })).json()) as { id: string; name: string; mainPort: number | null };
+    closers.push(() => fetch(`${base}/api/previews/${p.id}`, { method: "DELETE", headers: auth }).catch(() => null));
+    return { box, p, main, sub };
+  }
+
+  it("named main port (名字@端口): nothing goes to the sub application while the main one is still coming up", async () => {
+    const { box, p, main, sub } = await start(true);
+    expect(p).toMatchObject({ name: "主站", mainPort: main });
+    // The sub application listens first: the preview is still “starting” for whoever opens it.
+    await until(async () => { const r = previewRoute(box, p.id, sub); return r.state === "starting" && (await refused(sub)) === false; });
+    expect(previewRoute(box, p.id).state).toBe("starting");
+    const route = await until(async () => { const r = previewRoute(box, p.id); return r.state === "running" ? r : null; });
+    expect(route).toMatchObject({ port: main, main });
+    expect(route.ports).toContain(sub);
+    // Its other port is still reachable by number (/~port/).
+    expect(previewRoute(box, p.id, sub)).toMatchObject({ state: "running", port: sub, main });
+  }, 90_000);
+
+  it("no named port: the first one that answers with a page, as before", async () => {
+    const { box, p, sub } = await start(false);
+    expect(p.mainPort).toBeNull();
+    const route = await until(async () => { const r = previewRoute(box, p.id); return r.state === "running" ? r : null; });
+    expect(route).toMatchObject({ port: sub, main: sub });
+  }, 90_000);
 });
 
 describe("a preview made before the previews' own ports were switched on", () => {
