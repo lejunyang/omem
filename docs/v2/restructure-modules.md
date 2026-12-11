@@ -422,8 +422,12 @@ declare module "../core/app.ts" {
 
 ```ts
 export interface ExtensionPoints {
-  /** finish_task 交一项之前：返回 hold 就退回，note 记进时间线。 */
-  finishChecks: (app: App, at: { rootId: string; runId: string; seq: number; worktrees: WorktreeRef[]; userId?: string | null }) => Promise<{ hold?: boolean; text?: string; note?: string }>;
+  /**
+   * finish_task 交一项之前。形状同 uidesign/finish-lint.ts 的 FinishLint（约 33–39 行）少了 check：
+   * hold 时 text 退回给编码 Agent；放行时 note 记进这一项的时间线，reply 拼进工具的回答。
+   */
+  finishChecks: (app: App, at: { rootId: string; runId: string; seq: number; worktrees: WorktreeRef[]; userId?: string | null }) =>
+    Promise<{ hold: true; text: string } | { hold: false; note: string | null; reply: string | null }>;
   /** 这次运行额外留下的工具（成员的只改样式交办留交结果工具）。 */
   runToolGrants: (app: App, userId: string, runId: string | null | undefined, tool: string) => boolean;
   /** kind = "agent" 的运行按 input 里的标记分给模块。 */
@@ -443,7 +447,7 @@ export interface ExtensionPoints {
 
 | 登记点 | 调用方（改哪里） | `uidesign` 登记的 |
 | --- | --- | --- |
-| `finishChecks` | `tools.ts` 的 `finish_task`（约 9384 行） | `finish-lint.ts` 的 `lintFinishedTask` |
+| `finishChecks` | `tools.ts` 的 `finish_task`（约 9384–9407 行）：依次调，第一个 `hold` 就抛 409 带它的 `text`；全部放行后每个 `note` 各记一条时间线，`reply` 用“；”连起来，放在现在 `ui.reply` 的位置（约 9407 行）。只有一个处理者时，回答和今天逐字相同 | `finish-lint.ts` 的 `lintFinishedTask`，返回值原样交出（去掉 `check`） |
 | `runToolGrants` | `tools.ts` 的 `contextToolNames`、`callTool`，`runner.ts` 约 747 行 | `fix-runs.ts` 的 `fixRunTool` |
 | `agentTurns` | `jobs.ts` 约 391 行 | `{ inputKey: "uidesignProto", run: runProtoTurn }` |
 | `codeTurnGuards` | `code.ts` 约 496、903–950 行 | `fix.ts` 的 `turnStart` / `outsidePaths` / `strikeTurn` / `clearStrikes` 包一层 |
@@ -568,7 +572,7 @@ B1 + B2 + B3 + A3 + A4 ── E 关着启动的验收测试
 
 - **目标**：工具、分组、标记、权限项、接口规则、路由从清单进宿主，关着时撤掉；`tools.ts` 的私有辅助函数可被模块使用。
 - **动的文件**：新建 `src/agents/tool-context.ts`（`ToolContext` 类型和 `space`、`canRead`、`readerOf`、`writeSpace`、`inScope`、`runThread` 等辅助函数，从 `tools.ts` 移出，`tools.ts` 改为引入）；改 `tools.ts`（末尾从 `modules()` 注册工具；`finish_task` 改遍历 `finishChecks`；`contextToolNames`、`callTool` 改查 `runToolGrants`；`uidesign` 的工具这一步还留在原处）、`agents/runner.ts`（约 747 行同样改查 `runToolGrants`）、填 `src/uidesign/module/tool-hooks.ts`（登记 `lintFinishedTask` 和 `fixRunTool`：改调用点和登记放在同一个交办里，中间不会有一段时间丢掉界面规范检查）、`tool-help.ts`（末尾合并模块分组和 `handIn` / `startsCode` 标记）、`auth/capabilities.ts`（合并模块权限项，`ModuleCapabilities`）、`auth/routes.ts`（合并模块规则，导出 `public` 跳过集合）、`server/http.ts`（注册启用模块的路由、登录检查跳过模块的 `public` 路由、`GET /api/modules` 及其规则 `self`；listen 之前 `await serveModules(app, server)`，`onClose` 调停止函数）、`core/modules.ts`（`serveModules`、`backgroundModules`）、`main.ts`（后台段 `startWorker` 之前一行 `await backgroundModules(app)`）、`tools.ts`、`tool-help.ts`、`capabilities.ts`、`routes.ts` 各在末尾登记 `onModuleSwitch` 同步函数（加进启用的、撤掉关着的，可逆）。
-- **验收**：typecheck；`test/tool-help.test.ts`、`test/role-tools.test.ts`、`test/permissions.test.ts` 不改通过；假模块的 `serve` 在只调 `startServer`、不经 `boot` 时被调且只调一次，`background` 不被调；新测试：一个测试用的假模块（工具、分组、权限项、一条接口），用开着的配置构造 App 时能用；用关着的配置构造 App 后，`toolList()`、`mcpTools(contextToolNames(ctx))`、`callTool`（含经 `omem_call`）、`TOOL_GROUPS`、`can()`、`ROUTE_RULES` 里都没有它；再用开着的配置构造一次又都回来。真实命令行入口的验收放在 E（假模块进不了子进程）。
+- **验收**：typecheck；`test/tool-help.test.ts`、`test/role-tools.test.ts`、`test/permissions.test.ts`、`test/uidesign-checks.test.ts` 不改通过（后者断言只有提醒时 `finish_task` 的回答含“界面规范检查有 1 条提醒”，约 102–109 行）；`git grep finish-lint src/agents/tools.ts` 为空，证明这条断言是经 `finishChecks` 走通的；新测试里假模块登记一个只返回 `reply` 的 `finishChecks`，`finish_task` 的回答含这段话、时间线有它的 `note`，返回 `hold` 时任务不算完成；假模块的 `serve` 在只调 `startServer`、不经 `boot` 时被调且只调一次，`background` 不被调；新测试：一个测试用的假模块（工具、分组、权限项、一条接口），用开着的配置构造 App 时能用；用关着的配置构造 App 后，`toolList()`、`mcpTools(contextToolNames(ctx))`、`callTool`（含经 `omem_call`）、`TOOL_GROUPS`、`can()`、`ROUTE_RULES` 里都没有它；再用开着的配置构造一次又都回来。真实命令行入口的验收放在 E（假模块进不了子进程）。
 
 **A2 迁移、PostgreSQL 和拉取**（约 450–650 行，依赖：A0，与 A1、A3 并行）
 
