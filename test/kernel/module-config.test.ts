@@ -61,6 +61,31 @@ it("三方合并保留另一方改过的模块键，并更新保存对象", () =
   expect(config).toHaveProperty("futuremodule", { setting: 1 });
 });
 
+it("公共 schema 解析后保存仍保留模块键和原值", () => {
+  const value = { lintOnFinish: false, compareOnMigrated: false, future: { mode: "custom" } };
+  const home = homeWith({ uidesign: value, samplemodule: { active: false } });
+  const config = configSchema.parse(structuredClone(loadConfig(home)));
+  config.language = "en";
+  saveConfig(config, home);
+  expect(saved(home)).toMatchObject({ language: "en", uidesign: value, samplemodule: { active: false } });
+  expect(loadConfig(home)).toHaveProperty("uidesign", value);
+});
+
+it.each([false, true])("保存成员助手设置后保留设计模块的关闭选项（模块关闭：%s）", async (disabled) => {
+  const value = { lintOnFinish: false, compareOnMigrated: false, future: { mode: "custom" } };
+  const home = homeWith({ modules: { disabled: disabled ? ["uidesign"] : [] }, uidesign: value });
+  const app = testApp(home);
+  const server = await startServer(app, { port: 0, quiet: true });
+  try {
+    const response = await server.inject({ method: "PUT", url: "/api/members/assist", payload: { defaults: { today: false } } });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(app.config.members.assist.defaults.today).toBe(false);
+    expect(app.config).toHaveProperty("uidesign", value);
+    expect(saved(home).uidesign).toEqual(value);
+    expect(loadConfig(home)).toHaveProperty("uidesign", value);
+  } finally { await server.close(); app.db.close(); }
+});
+
 it("PUT 保存其他设置时保留设计模块的键，以及文件里其他进程的改动", async () => {
   const value = { lintOnFinish: false, compareOnMigrated: false };
   const home = homeWith({ uidesign: value });
@@ -99,7 +124,7 @@ it("模块配置归清单声明的分区，保存时按 schema 校验和分区�
     const invalid = await server.inject({ method: "PUT", url: "/api/settings", payload: { language: "en", uidesign: { lintOnFinish: "wrong" } } });
     expect(invalid.statusCode).toBe(400);
     expect(saved(home)).not.toHaveProperty("language", "en");
-    const next = configSchema.loose().parse(settingsPatch(app.config, { uidesign: { lintOnFinish: false } }));
+    const next = configSchema.parse(settingsPatch(app.config, { uidesign: { lintOnFinish: false } }));
     expect(() => changedSettings(app.config, next, s => s === "system", false)).toThrow("没有修改设置 uidesign 的权限");
     expect(changedSettings(app.config, next, s => s === "assistant", false)).toEqual({ assistant: ["uidesign"] });
     const response = await server.inject({ method: "PUT", url: "/api/settings", payload: { uidesign: { lintOnFinish: false } } });
