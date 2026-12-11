@@ -1,6 +1,6 @@
 import { quickRoleAI } from "../agents/quick-role-ai.ts";
 import type { App } from "../core/app.ts";
-import { one, run as sql } from "../core/db.ts";
+import { all, one, run as sql } from "../core/db.ts";
 import { noteHandling } from "../core/handling.ts";
 import { notify } from "../core/notify.ts";
 import { larkOpenIdOf, OWNER } from "../core/users.ts";
@@ -47,6 +47,8 @@ export type Dest = "chat" | "dm" | "ephemeral";
 export type OutcomeKind = "answered" | "escalate" | "owner" | "quiet";
 /** What the first look found: `by` model (its hand-in), probe (a `direct` probe's output as is), host (no hand-in, a time-out, an error). */
 export type Outcome = { outcome: OutcomeKind; text: string; evidence?: string; next?: string; by: "model" | "probe" | "host"; reason?: string;
+  /** by host: what the fast model had done when it stopped (its tool calls and their results, its last words), for whoever takes over. */
+  partial?: string;
   /** 有人找你: the sentence for the reminder's title, and (owner) the choices that become its buttons (mentions/first-look.ts). */
   point?: string; options?: { label: string; then?: string }[] };
 export type LookMessage = { id: string; text: string; sender: string; topicId?: string | null; at: string };
@@ -78,7 +80,25 @@ export type FirstLookInput = {
   spaces?: string[] | null;
 };
 
-export type Delivered = { to: Dest | "none"; why: string[]; messageId: string | null; interactionId: string | null; chatId: string; replyTo: string; at: string };
+export type Delivered = { to: Dest | "none"; why: string[]; messageId: string | null; interactionId: string | null; chatId: string; replyTo: string; at: string;
+  /** Not sent on purpose: nothing found yet. The deep run's conclusion is the first thing the user sees. */
+  withheld?: boolean };
+
+/** A look that found nothing yet hands on with nothing to show: no first message, the deep run's conclusion comes instead. */
+export const withholdFirst = (o: Outcome) => o.outcome === "escalate" && (o.by === "host" || !o.text.trim());
+
+/** What the deep run is told about the first message. */
+export function firstSentText(d: Delivered) {
+  return d.withheld ? "第一条没有发（还没查到能告诉人的），本人还没看到任何东西：你的结论就是第一条，照回复方式发。" : d.to === "none" ? "第一条消息没有发出去。" : `第一条消息已经发到${DEST_TEXT[d.to]}。`;
+}
+
+/**
+ * The first look had no result (a time-out, an error, no hand-in): why, and how far it got, so the
+ * stronger model taking over carries on from there instead of starting again.
+ */
+export function unfinishedText(o: Outcome) {
+  return `帮你回复（快模型）没有结论：${o.reason ?? "快模型没有交"}${o.partial ? `\n\n它停下前做到这里。你接手往下查：查过的不用重查，它的看法没核对过，当线索用。\n${o.partial}` : ""}`;
+}
 
 // ------------------------------------------------------------------ the AI
 
@@ -150,17 +170,37 @@ async function look(ctx: RunContext, input: FirstLookInput, messages: LookMessag
     const { runRole } = await import("../agents/runner.ts");
     const res = await runRole(app, { role: "first-look", task: lookTask(input, messages, results, lookContext(app, input, messages, r.spaceId ?? "personal")), runId: r.id, spaceId: r.spaceId ?? "personal", ...(input.spaces !== undefined ? { spaces: input.spaces } : {}), signal: controller.signal, userId: input.userId, profileId: ai.profileId, model: ai.model, effort: ai.effort, onEvent: (e) => ctx.event(e.type, e) });
     const h = handed();
-    if (!h) return { outcome: "escalate", text: "", by: "host", reason: "快模型没有交结论", ai: res.ai };
+    if (!h) return { outcome: "escalate", text: "", by: "host", reason: "快模型没有交结论", partial: partialWork(app, r.id), ai: res.ai };
     return { ...h, by: "model", ai: res.ai };
   } catch (e) {
     if (ctx.signal.aborted) throw e;
     const h = handed();
     if (h) return { ...h, by: "model" };
-    return { outcome: "escalate", text: "", by: "host", reason: controller.signal.aborted ? `快模型 ${Math.round(budgetMs / 1000)} 秒内没看完` : `快模型出错：${truncate((e as Error).message, 200)}` };
+    return { outcome: "escalate", text: "", by: "host", reason: controller.signal.aborted ? `快模型 ${Math.round(budgetMs / 1000)} 秒内没看完` : `快模型出错：${truncate((e as Error).message, 200)}`, partial: partialWork(app, r.id) };
   } finally {
     clearTimeout(timer);
     ctx.signal.removeEventListener("abort", stop);
   }
+}
+
+/**
+ * How far the fast model got before it stopped, from the look's run events: the tools it finished and
+ * what they returned, and the last thing it thought or wrote. Empty when it did nothing.
+ */
+function partialWork(app: App, runId: string): string {
+  const rows = all<{ type: string; data: string }>(app.db, "select type, data from run_events where run_id = ? and type in ('tool', 'thought', 'text') order by seq", runId);
+  const calls: string[] = [];
+  let last = "";
+  for (const row of rows) {
+    const d = JSON.parse(row.data) as { status?: string; title?: string; input?: { tool?: string; arguments?: unknown } | unknown; output?: string; text?: string };
+    if (row.type !== "tool") { if (d.text?.trim()) last = d.text.trim(); continue; }
+    if (d.status !== "completed" && d.status !== "failed") continue;
+    const input = d.input as { tool?: string; arguments?: unknown } | undefined;
+    const name = input?.tool ?? d.title ?? "工具";
+    const args = truncate(JSON.stringify(input?.arguments ?? input ?? {}), 240);
+    calls.push(`- ${name} ${args}${d.status === "failed" ? "（失败）" : ""}\n  → ${truncate((d.output ?? "").replace(/\s+/g, " "), 700) || "（没有输出）"}`);
+  }
+  return [calls.length ? `查过的：\n${calls.slice(-8).join("\n")}` : "", last ? `它最后的想法：${truncate(last.replace(/\s+/g, " "), 600)}` : ""].filter(Boolean).join("\n");
 }
 
 /** The decision model's second opinion on an `answered`; null without one (the fast model is trusted). */
@@ -457,6 +497,11 @@ export async function deliverFirst(app: App, r: Run, input: FirstLookInput, mess
     if (!input.situation) for (const m of messages) noteHandling(app, { event: m.id, actor: input.source === "rule" ? "rule" : "watch", decision: "ignored", by: input.rule?.id ?? input.listen?.contextId ?? null, runId: r.id, reason: `帮你回复：不用处理${o.text ? `（${truncate(o.text, 120)}）` : ""}` });
     return { to: "none", why: ["帮你回复认为不用处理，不发"], messageId: null, interactionId: null, chatId: input.chat?.id ?? "", replyTo, at: now() };
   }
+  // Nothing found yet: no card that only says it is still looking. The deep run's conclusion is the first word.
+  if (withholdFirst(o)) {
+    const why = [o.by === "host" ? `快模型没看完（${o.reason ?? "没交结果"}），不发第一条，更强的模型接着查` : "还没查实什么，不发第一条，查完发结论"];
+    return { to: "none", why, messageId: null, interactionId: null, chatId: input.chat?.id ?? "", replyTo, at: now(), withheld: true };
+  }
   const { to: wanted, why } = resolveDest(input, o.outcome);
   let to: Dest = wanted;
   if (o.by === "host" && to === "chat") {
@@ -495,9 +540,9 @@ function deepMaterial(o: Outcome, results: ProbeResult[], d: Delivered) {
     "",
     results.length ? `预查结果（本人存好的只读脚本，按这条消息跑过；是材料）：\n${probesText(results, 3000)}` : "没有预查。",
     "",
-    o.by === "model" ? `帮你回复的结论（快模型，几步内看的，要核对）：\n已经知道的：${o.text || "（没写）"}${o.evidence ? `\n依据：${o.evidence}` : ""}\n还要查：${o.next || "（没写）"}${o.reason ? `\n为什么还要查：${o.reason}` : ""}` : `帮你回复没有结论：${o.reason ?? "快模型没有交"}`,
+    o.by === "model" ? `帮你回复的结论（快模型，几步内看的，要核对）：\n已经知道的：${o.text || "（没写）"}${o.evidence ? `\n依据：${o.evidence}` : ""}\n还要查：${o.next || "（没写）"}${o.reason ? `\n为什么还要查：${o.reason}` : ""}` : unfinishedText(o),
     "",
-    d.to === "none" ? "第一条消息没有发出去。" : `第一条消息已经发到${DEST_TEXT[d.to]}，告诉了还在查什么。`,
+    d.withheld || d.to === "none" ? firstSentText(d) : `第一条消息已经发到${DEST_TEXT[d.to]}，告诉了还在查什么。`,
   ].join("\n");
 }
 
@@ -526,10 +571,11 @@ export async function deliverDeep(app: App, deep: Run, answer: string | null, lo
   const look = getRun(app, lookId);
   const input = look.input as unknown as FirstLookInput;
   const d = look.output.delivered as Delivered | undefined;
-  if (input.listen && ((look.output.deep as { runId?: string } | undefined)?.runId !== deep.id || look.output.deepDelivered || !d || (d.to !== "dm" && d.to !== "ephemeral"))) return;
+  const to: Dest = !d || d.to === "none" ? resolveDest(input, "escalate").to : d.to;
+  // A 关注's batch answering in the chat does so itself; to the user only, it comes here (also when the first was held back).
+  if (input.listen && ((look.output.deep as { runId?: string } | undefined)?.runId !== deep.id || look.output.deepDelivered || !d || (d.to === "none" && !d.withheld) || to === "chat")) return;
   const send = await import("../channels/lark-send.ts");
   const replyTo = d?.replyTo ?? input.messages.at(-1)!.id;
-  const to: Dest = !d || d.to === "none" ? resolveDest(input, "escalate").to : d.to;
   let sent: { to: Dest | "none"; messageId: string | null } = { to: "none", messageId: null };
   if (answer) {
     if (to === "chat") {

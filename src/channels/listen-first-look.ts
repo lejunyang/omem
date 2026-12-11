@@ -6,7 +6,7 @@ import { now, truncate } from "../core/util.ts";
 import { addRunEvent, cancelRun, createRun, queuedInLane, updateQueuedRun, type Run, type RunContext } from "../agents/runs.ts";
 import { addMessage } from "../agents/threads.ts";
 import { probesText, type ProbeResult } from "../rules/probes.ts";
-import { DEST_TEXT, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../rules/first-look.ts";
+import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../rules/first-look.ts";
 import { getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
 import { listenRunInput } from "./listen-member.ts";
@@ -252,8 +252,8 @@ export async function escalate(app: App, r: Run, input: FirstLookInput, messages
   const text = [
     requested ?? `帮你回复看了这 ${messages.length} 条（${messages.map((m) => `飞书消息 ${m.id}`).join("、")}），要接着查。`,
     results.length ? `预查结果：\n${probesText(results, 2500)}` : "",
-    !o ? "" : o.by === "model" ? `已经知道的：${o.text || "（没写）"}${o.evidence ? `\n依据：${o.evidence}` : ""}\n还要查：${o.next || "（没写）"}${o.reason ? `\n为什么还要查：${o.reason}` : ""}` : `帮你回复没有结论：${o.reason ?? ""}`,
-    d.to === "none" ? "第一条消息没有发出去。" : `第一条消息已经发到${DEST_TEXT[d.to]}${requested ? "；群里仍照这个关注的回复方式处理" : "，告诉了还在查什么；你的结论照这个关注的回复方式发"}。`,
+    !o ? "" : o.by === "model" ? `已经知道的：${o.text || "（没写）"}${o.evidence ? `\n依据：${o.evidence}` : ""}\n还要查：${o.next || "（没写）"}${o.reason ? `\n为什么还要查：${o.reason}` : ""}` : unfinishedText(o),
+    d.withheld || d.to === "none" ? firstSentText(d) : `第一条消息已经发到${DEST_TEXT[d.to]}${requested ? "；群里仍照这个关注的回复方式处理" : "，告诉了还在查什么；你的结论照这个关注的回复方式发"}。`,
   ].filter(Boolean).join("\n\n");
   const res = await receive(app, { conversationId: l.conversationId, channel: LISTEN_CHANNEL, userId: input.userId, speaker: "帮你回复", text, meta: { firstLook: r.id, ...(requested ? { firstLookRequested: r.id } : {}), addressed: true, chatId: input.chat!.id }, mergeMs: 0, fixedWindow: true, runInput: listenRunInput(app, input.userId) });
   if (res.runId) {

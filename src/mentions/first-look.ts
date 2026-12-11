@@ -4,7 +4,7 @@ import { noteHandling as noteLedger, noteYield } from "../core/handling.ts";
 import { notify } from "../core/notify.ts";
 import { OWNER } from "../core/users.ts";
 import { truncate } from "../core/util.ts";
-import type { FirstLookInput, LookMessage, Outcome } from "../rules/first-look.ts";
+import { unfinishedText, type FirstLookInput, type LookMessage, type Outcome } from "../rules/first-look.ts";
 import { probesText, type ProbeResult } from "../rules/probes.ts";
 import { mentionChannel, type MentionChannel, type MentionMessage } from "./channel.ts";
 import { cardLinks, mentionInfo, replyMode, ruleTook, startHandling, type MentionRunInput } from "./mentions.ts";
@@ -80,7 +80,7 @@ function lookedText(o: Outcome, results: ProbeResult[]) {
     "",
     o.by === "model"
       ? `已经知道的：${o.text || "（没写）"}${o.evidence ? `\n依据：${o.evidence}` : ""}\n还要查：${o.next || "（没写）"}${o.reason ? `\n为什么还要查：${o.reason}` : ""}`
-      : `帮你回复没有结论：${o.reason ?? "快模型没有交"}`,
+      : unfinishedText(o),
     results.length ? `\n预查结果：\n${probesText(results, 2500)}` : "",
   ].filter(Boolean).join("\n");
 }

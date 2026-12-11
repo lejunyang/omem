@@ -168,12 +168,14 @@ describe("持续跟进的规则", () => {
       try {
         const { instance: i, runId } = await startSituation(app, "owner", c.id, "练习超时 [slow]");
         const [look] = lookOf(i.conversationId);
-        expect((await waitForRun(app, look.id)).output).toMatchObject({ outcome: "escalate", stages: { look: { by: "host", reason: expect.stringContaining("秒内没看完") } }, delivered: { to: "dm" } });
+        expect((await waitForRun(app, look.id)).output).toMatchObject({ outcome: "escalate", stages: { look: { by: "host", reason: expect.stringContaining("秒内没看完") } }, delivered: { to: "none", withheld: true } });
         expect((await waitForRun(app, runId!)).status).toBe("done");
         const handler = promptsOf().find(p => p.includes(`# 持续跟进：${i.title}`))!;
         expect(handler).toContain("PROBE-OUT:situation-start");
-        expect(handler).toContain("帮你回复没有结论");
-        expect(sent.find(x => x.op === "create")?.args.data.receive_id).toBe("ou_owner");
+        expect(handler).toContain("帮你回复（快模型）没有结论");
+        expect(handler).toContain("先查名单库里有没有这个 UID");
+        // Nothing found yet: no card at all before the round's own result.
+        expect(sent.find(x => x.op === "create" && JSON.stringify(x.args).includes("帮你回复"))).toBeUndefined();
         expect(JSON.stringify(sent)).not.toContain("不用查了");
         expect(JSON.stringify(sent)).not.toContain('"action":"continue"');
         const second = await startSituation(app, "owner", c.id, "当天另一次");

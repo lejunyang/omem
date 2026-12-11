@@ -11,6 +11,15 @@ updated: 2026-12-11
 
 - **一处判定**（`web/src/lib/probes.ts` 的 `reportsModels`）：ACP、豆包 CLI、豆包 OpenAPI；`AiBackend.vue`、`AiPickRow.vue`、`views/settings/ctx.ts` 都用它。豆包 OpenAPI 和豆包 CLI 是两组，默认模型各存各的（OpenAPI 存模型 id）。
 
+## 2026-12-11：帮你回复没查到东西就不发卡片，快模型超时由更强的模型接着查
+
+一周 152 次帮你回复里，29 次快模型 90 秒没看完，本人仍收到一张只写“快模型没看完 / 还在查”的卡片；47 次“要接着查”里不少只是“我继续核”“有结果回你”这类许诺；确认和闲聊也被判成要接着查。
+
+- **不发空卡片**（`src/rules/first-look.ts` 的 `withholdFirst`）：快模型超时、出错、没交，或交了 `escalate` 但 `text` 为空时，第一条不发（`delivered.withheld`），深查的结论就是本人看到的第一条。关注这一批的结论照样送回本人（`deliverDeep` 认 `withheld`）。
+- **更强的模型接手**（`partialWork`、`unfinishedText`）：超时、出错时从这次运行的事件里取快模型完成的工具调用、返回和最后的想法，放进深查（规则的 Agent、关注这一批、有人找你的处理、持续跟进的首轮）的任务，写明接着往下查、查过的不重查。
+- **角色说明**（`roles/first-look.md`）：确认、闲聊、说给别人的算 `quiet`；给配置、给权限这类只能本人做的算 `owner`，说明里写了怎么处理的不再问“接不接”；`escalate` 的 `text` 只写查实的，没有就留空，`first_look_outcome` 允许它留空，其他结果仍要有字。
+- 测试：`test/first-look.test.ts`、`test/situations.test.ts`（假 Agent 的 `[slow]` 停下前先说一句，检查深查任务里带上了）。角色说明用 Haiku 在五条真实消息上重放过。
+
 ## 2026-12-11：帮你回复的卡片能写方向接着查，@ 机器人时带上之前查到的
 
 本人反馈帮你回复的卡片只能点按钮，没法说往哪查；在话题里手动 @ 机器人，它又从头查一遍。
