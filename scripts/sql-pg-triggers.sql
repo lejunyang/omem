@@ -259,8 +259,8 @@ end $$;
 create function omem_compat.search_log_seen() returns trigger language plpgsql as $$
 begin
   insert   into search_seen(ref, space_id, first_at)
-       select distinct omem_compat.json_extract(value, '$.ref'), omem_compat.json_extract(value, '$.space'), new.at from omem_compat.json_each(new.results)
-       where omem_compat.json_extract(value, '$.space') is not null on conflict do nothing;
+       select distinct omem_compat.json_extract(jvalue, '$.ref'), omem_compat.json_extract(jvalue, '$.space'), new.at from omem_compat.json_each_j(new.results)
+       where omem_compat.json_extract(jvalue, '$.space') is not null on conflict do nothing;
   return null;
 end $$;
 

@@ -76,20 +76,20 @@ it.skipIf(skip)('再入仅跳过当前触发器当前行；其他触发器、其
     for (const f of ['compat', 'baseline', 'triggers']) await pg.psql(readFileSync(`schema/postgres/${f}.sql`, 'utf8'), true);
     await pg.psql(`set statement_timeout='3s';
       create or replace function omem_compat.now_ms() returns text language sql stable as $$select '2026-01-01T00:00:00.001Z'::text$$;
-      insert into archive_rules(id,body,sync_key,sync_updated_at) values('a','before','explicit-a','2026-01-01T00:00:00.001Z'),('b','before','explicit-b','2026-01-01');
+      insert into archive_rules(id,body,sync_key,sync_updated_at) values('a','"before"','explicit-a','2026-01-01T00:00:00.001Z'),('b','"before"','explicit-b','2026-01-01');
       create table cascade_probe(id text);
       create function omem_compat.cascade_probe() returns trigger language plpgsql as $$begin
         insert into cascade_probe values(new.id);
         if new.id='a' then
-          update archive_rules set body='cascade' where id='b';
+          update archive_rules set body='"cascade"' where id='b';
         end if;
         return null;
       end$$;
       create trigger z_cascade after update of sync_updated_at on archive_rules for each row execute function omem_compat.cascade_probe();
       begin;
-      update archive_rules set body='cascade' where id='a';
+      update archive_rules set body='"cascade"' where id='a';
       rollback;
-      update archive_rules set body='cascade' where id='a';`, true);
+      update archive_rules set body='"cascade"' where id='a';`, true);
     expect((await pg.psql("select count(*) from archive_rules where sync_updated_at like '%T%Z'", true)).stdout.trim()).toBe('2');
     expect((await pg.psql('select string_agg(id,\',\' order by id) from cascade_probe', true)).stdout.trim()).toBe('a,b');
     expect((await pg.psql("select coalesce(nullif(current_setting('omem_compat.trigger_stack',true),''),'[]')", true)).stdout.trim()).toBe('[]');
@@ -99,15 +99,15 @@ it.skipIf(skip)('再入仅跳过当前触发器当前行；其他触发器、其
     expect(all(db, 'pragma recursive_triggers')[0].recursive_triggers).toBe(0);
     // The current SQLite switch suppresses the same trigger while it is active.
     // Enabling recursion makes equal-millisecond self-updates recurse forever.
-    exec(db, `insert into archive_rules(id,body,sync_key,sync_updated_at) values('a','before','explicit','2026-01-01'),('b','before','explicit-b','2026-01-01');
+    exec(db, `insert into archive_rules(id,body,sync_key,sync_updated_at) values('a','"before"','explicit','2026-01-01'),('b','"before"','explicit-b','2026-01-01');
       create trigger cascade_probe after update of sync_updated_at on archive_rules when new.id='a' begin
-        update archive_rules set body='cascade' where id='b';
+        update archive_rules set body='"cascade"' where id='b';
       end;
-      update archive_rules set body='after' where id='a';`);
+      update archive_rules set body='"after"' where id='a';`);
     expect(all(db, "select sync_updated_at from archive_rules where id='b'")).toEqual([{ sync_updated_at: '2026-01-01' }]);
     sqliteFunction(db, 'strftime', {varargs:true}, () => '2026-01-01T00:00:00.001Z');
     exec(db, "update archive_rules set sync_updated_at='2026-01-01T00:00:00.001Z';pragma recursive_triggers=on");
-    expect(() => exec(db, "update archive_rules set body='after'")).toThrow(/recursion/i);
+    expect(() => exec(db, `update archive_rules set body='"after"'`)).toThrow(/recursion/i);
   } finally { db.close(); }
 }, 30000);
 

@@ -395,13 +395,13 @@ export function renderReport(report: FullReport): string {
   lines.push("", "## 检查结构与第 3 步取舍", "", ...schema.notes.map(n => `- ${n}`), "",
     `读取 ${schema.tables.length} 个表的元数据，其中 FTS ${schema.tables.filter(t => t.virtual).length} 个不建表，最终触发器 ${schema.triggers.length} 个由 triggers.sql 另装。正式基线结构对象 ${report.schemaResults.length} 个，安装成功 ${report.schemaResults.filter(r => !r.error && !r.unsupported).length} 个。`, "", "| 安装问题 | 对象 | 处理办法 |", "| --- | --- | --- |");
   for (const r of report.schemaResults.filter(r => r.error || r.unsupported)) lines.push(`| ${escape(r.error?.message ?? r.unsupported!.join(","))} | ${r.object.kind}：${r.object.name} | ${r.error ? ACTIONS[errorKind(r.error)] ?? "正式结构需逐项决定" : "补翻译规则后重新导出"} |`);
-  if (report.jsonb) lines.push("", `JSONB 对照实验：将有 '{}' / '[]' 默认值的 ${report.jsonb.columns} 个 text 列改为 jsonb（只覆盖这些明确 JSON 列）。原 text 结构通过 ${report.jsonb.before}，jsonb 通过 ${report.jsonb.after}；新增通过 ${report.jsonb.gained}，减少通过 ${report.jsonb.lost}，结构安装错误 ${report.jsonb.schemaErrors}。其他无默认值的 JSON 列仍需第 3 步清点。兼容读函数提供 text/jsonb 边界重载；这份对照保持翻译器不变，用于揭示类型边界，不能外推到完整 JSONB 适配后的收益。`);
+  if (report.jsonb) lines.push("", `JSON 列对照：正式结构把 ${report.jsonb.columns} 个 JSON 列定为 jsonb（清单见 scripts/sql-pg-schema.ts 的 isJsonColumn），通过 ${report.jsonb.before}；同一批列改回 text、翻译器不变时通过 ${report.jsonb.after}；改回后新增通过 ${report.jsonb.gained}，减少通过 ${report.jsonb.lost}，结构安装错误 ${report.jsonb.schemaErrors}。翻译器按 columns.json 的列类型处理 jsonb 列，改回 text 的对照只说明类型边界。`);
   if (report.jsonb) {
     const success = (r: Result) => ["placeholders", "translated", "semantic"].includes(r.category);
     const lost = report.jsonb.results.filter((r, n) => !success(r) && success(results[n]));
-    lines.push("", "| JSONB 对照中减少通过的原因 | 条数 | 处理办法 |", "| --- | ---: | --- |");
+    lines.push("", "| 改回 text 后减少通过的原因 | 条数 | 处理办法 |", "| --- | ---: | --- |");
     for (const reason of [...new Set(lost.map(r => r.reason))].sort()) lines.push(`| ${reason} | ${lost.filter(r => r.reason === reason).length} | ${ACTIONS[reason] ?? unsupportedAction(reason)} |`);
-    lines.push("", "| JSONB 结构安装问题 | 对象 |", "| --- | --- |");
+    lines.push("", "| 改回 text 的结构安装问题 | 对象 |", "| --- | --- |");
     for (const r of report.jsonb.schemaResults.filter(r => r.error || r.unsupported)) lines.push(`| ${escape(r.error?.message.split("\n")[0] ?? r.unsupported!.join(","))} | ${r.object.kind}：${r.object.name} |`);
   }
   lines.push("", "## 规则与兼容函数的选择", "", "| 规则 | 匹配 | 做法 | 语义注意 |", "| --- | --- | --- | --- |");
@@ -442,7 +442,8 @@ export async function fullCheck(tools: PgTools, root: string, jsonbExperiment = 
     if (jsonbExperiment) {
       await pg.psql("create schema omem_jsonb_check;", true);
       pg.useSchema("omem_jsonb_check");
-      const objects = [...schemaObjects(schema, true), ...schema.objects.filter(o => o.kind === "view")];
+      // The formal structure has the JSON columns as jsonb; the comparison installs them as text.
+      const objects = [...schemaObjects(schema, false), ...schema.objects.filter(o => o.kind === "view")];
       const installed = await installSchema(pg, objects), alt = await checkEntries(pg, inventory.statements, schema, inventory);
       const success = (r: Result) => ["placeholders", "translated", "semantic"].includes(r.category);
       report.jsonb = { columns: schema.jsonColumns.length, before: results.filter(success).length, after: alt.filter(success).length,

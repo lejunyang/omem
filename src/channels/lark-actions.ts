@@ -3,7 +3,7 @@ import type { Execution } from "../agents/execution.ts";
 import { addMessage, findThread } from "../agents/threads.ts";
 import type { App } from "../core/app.ts";
 import { one, run, tx } from "../core/db.ts";
-import { json } from "../core/util.ts";
+import { json, sameJson } from "../core/util.ts";
 import { nameForOthers, OWNER, canWrite } from "../core/users.ts";
 import { markReadIds, notifyRecurring } from "../core/notify.ts";
 import { currentBot } from "../core/bot-context.ts";
@@ -476,7 +476,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
       const { getItem, upsertItem } = await import("../items/store.ts");
       const result = tx(app.db, (): { toast: { type: string; content: string }; title?: string } => {
         const current = interactionForMessage(app, messageId);
-        if (!current || current.id !== inter.id || current.status !== "open" || JSON.stringify(current.payload) !== JSON.stringify(inter.payload) || JSON.stringify(current.allowed) !== JSON.stringify(inter.allowed))
+        if (!current || current.id !== inter.id || current.status !== "open" || !sameJson(current.payload, inter.payload) || !sameJson(current.allowed, inter.allowed))
           return { toast: { type: "warning", content: "卡片已变化或失效，请使用更新后的卡片" } };
         if (id !== itemId || !["done", "cancel"].includes(op)) return { toast: { type: "error", content: "按钮与事项不匹配" } };
         const userId = operatorUser();
