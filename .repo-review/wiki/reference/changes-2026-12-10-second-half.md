@@ -1,0 +1,176 @@
+---
+title: 2026-12-10 后半的变化
+summary: 从最近变化页移出的记录，正文保持原样。
+kind: reference
+updated: 2026-12-11
+---
+
+## 2026-12-10：浏览器资料可以借给别人的一次运行
+
+成员要做的事常常要用本人（或别的成员）登录过的网站，以前只能自己再登录一遍。现在助手调 `borrow_browser_profile` 请资料的主人批准，主人在卡上选不借、只读、可写且写请求逐条问他、可写且这次运行一律放行；借用只管那一次运行，运行结束（或主人在远程页收回）就关掉浏览器、登录写回主人的资料，并告诉主人借了多久、写请求放行和拒绝各几次。
+
+- **挂载**（`src/remote/lending.ts`、`desktop-executor.ts`、`sandbox.ts` 的 `binds`）：批准后执行器重建，把主人那一份资料目录绑定到执行器私有 `/tmp/.omem-lent/<别名>`（`借-…`），只在沙箱的挂载命名空间里，宿主上不建链接也不复制；`browser.mjs` 经 `OMEM_BROWSER_LENT_ROOT` 找它，没借到的 `借-` 名字直接拒绝。
+- **分浏览器**（`http-gate.ts`、`lending.ts` 的 `lendGate`）：aad 闸门的每个请求带 `session`，是发请求的浏览器自己的 DevTools 标识；宿主经执行器问借出浏览器的 `/json/version` 认出它，按主人判定，借用者自己的浏览器照旧。闸门清单分不开浏览器，借用期间写请求被扣着时拦全部请求，借用者自己的浏览器里多拦的直接放行、不记审计。
+- **写请求**：只读直接拒绝（“借来的资料是只读的”）；逐条问经 `gateOperation` 的 `lend` 参数，主人的规则先判，没拦的换成临时规则 `lend/<id>` 发卡给主人，卡上可选“这次运行里一律放行”；一律放行只按主人的规则。都按主人记审计，主人的拒绝规则总是生效；出网仍按借用的那次运行。
+- **认不出时不放过**：借出生效时删掉资料里残留的 `DevToolsActivePort`；文件在却问不出标识时，写请求和主人规则盯着的请求一律拒绝，不当成借用者自己的。
+- **独占、远程页、重启**：同一份资料同一时间一个浏览器（开在别的运行执行器里的也算，看锁和握着目录的进程）；资料就在借用者本来能写的目录里时不发卡；主人在远程页看得到借出的浏览器并能收回；重启后未结束的借用作废并通知主人。
+- **说明**：`AGENTS.md` 渠道一节加了这条例外；`docs/v2/remote.md` 新节；`site/features/remote.md`；`skills/omem/references/remote.md`；内置技能 `desktop-control` 一句。
+- **测试**：`test/browser-lend.test.ts`；`test/desktop-executor.test.ts` 的“成员借另一位成员的浏览器资料……”。
+
+## 2026-12-10：成员运行里助手开的浏览器又能登记了
+
+12-08 起成员运行里 `aad omem-browser open` 每次都报 `remote registration failed (502): aad 没有按时开始`，浏览器开了，但网址没打开、远程页看不到。登记时宿主起一个 `aad assist`（它也持有页面的请求闸门，所以不能等有人看再起），它不带画面参数时把每个视频编码器都试一遍，本机的 libsvtav1 每次等满 15 秒不出帧；之前成功的几次本来就要 15–26 秒，再加上执行器里的开销就超过了宿主等它的 30 秒。
+
+- **做法**（`src/remote/sessions.ts` 的 `attachAgentPage`）：按这个人的远程画面设置和已有的视频编码检查（`cachedProbe`）生成参数，和远程页自己开会话一样点名编码器；还没检查过时只给图片编码，并在后台检查一次（`probeVideo`）。本机实测 assist 从 15.2 秒降到 0.25 秒。
+- **测试**：`test/agent-browser-assist-args.test.ts`，`test/remote-grants.test.ts` 改为区分查看器和一次性检查。
+
+## 2026-12-10：TraeX 自己的沙箱也能写 omem 宣布可写的目录
+
+一位成员借本人的 TraeX 登录画图，omem 在运行开头说可写的有 `~/.omem/runs/<运行>/scratch`，Python 往那里存图却报 `Errno 30 Read-only file system`。外层的 bwrap 是可写挂载；挡住它的是 TraeX 给每条命令套的内层沙箱（`:workspace` 权限档案只放工作目录和 `/tmp`）。旧式 `-c sandbox_workspace_write.writable_roots=[…]` 在权限档案下不生效（`traex sandbox linux -P :workspace` 实测）。
+
+- **目录条目**（`src/agents/catalog.ts`）：新字段 `extraWritable`，TraeX 为 `codex-permissions`。`extraWritableArgs` 生成 `-c default_permissions="omem"`、`-c permissions.omem.extends=":workspace"`、`-c permissions.omem.filesystem={"<目录>"="write",…}`。
+- **哪些目录**（`acp.ts` 启动时）：本人沙箱计划的 `work.rw`（草稿、产物、工作区、本人开的可写目录，不含后端自己的状态目录），成员沙箱的工作区，加 `$OMEM_ARTIFACTS`、`$OMEM_RUN_DIR`。
+- **实测**（TraeX 0.219 的 ACP）：会话默认就是 `auto`，不切模式时档案生效；显式 `session/set_mode` 会换回内置档案（omem 只在模式不同时才切）；一个不带档案建的会话，在带档案的新进程里 `session/load` 后也能写。
+- **测试**：`test/catalog.test.ts`。
+
+## 2026-12-10：飞书文档正文里的本地图片能传上去了
+
+`lark_doc_update` 写 `<img path="@/tmp/图.png">`，批准后失败：`local image #1: file does not exist or its path is unsafe`。lark-cli 只认它当前目录下的相对路径，而宿主把正文写进一个 Agent 看不到的临时目录再在那里执行，所以无论绝对还是相对路径都对不上；沙箱里的 `/tmp` 在宿主上又是另一个目录。
+
+- **做法**（`src/agents/tools.ts` 的 `docFiles`）：`lark_doc_create`、`lark_doc_update`（本人和机器人身份）先找出正文里的 `path="@…"`（`@@` 是字面量），按 `runSendFile` 的口径定位（不在沙箱的本人运行用原路径；沙箱里是本轮 `/tmp`、工作区、`$OMEM_ARTIFACTS`），再由 `lark-doc-write.ts` 的 `withContent` 复制到正文旁边的 `omem-files/<序号>-<文件名>`，正文改成这个相对路径。
+- **先报错再批准**：找不到、越界或超过 20MB 的，在发批准卡之前就报“文档里的本地文件 …”。
+- **说明**：内置技能 `lark-docs`（SKILL.md、references/xml.md）原来写“本机文件写绝对路径”，改成上面的规则；`skills/omem/references/lark.md` 同步。
+- **测试**：`test/lark-wiki.test.ts` 的“文档里的本地图片……”。
+
+## 2026-12-10：凭据插件没加载上时，它声明的登录路径照样遮住
+
+链接的私有插件改用了新字段 `stateFiles`，常驻服务还是旧代码，校验报 `unrecognized_keys`，“跳过插件”。`reloadLinked` 先卸旧版再加载新版，结果插件整个没了：它的凭据和闸门垫片都不在，登录目录也不再遮住。这二十几分钟里，成员的一轮在沙箱里直接跑那个插件的内部命令行查“我是谁”，拿到的是本人的身份。
+
+- **遮住按存下的声明**（`credential-registry.ts` 的 `rememberedCredentialCommands`）：`credential_kinds` 里有、这一刻没登记的凭据，它的 `state` / `stateFiles` 仍进 `credentialStatePaths`（本人的沙箱）和 `credentialStateLayout`（成员账号目录的遮住路径）。只取登录路径，不恢复闸门、出借或回调。
+- **放开**：本人删掉插件才放开（`retireCredentialPlugin`：`removeInstalled`、`unlinkPlugin`，在 `kv` 记 `credential-retired:<插件>`）；插件再登记凭据时删掉这条。停用和撤销信任不放开。
+- **测试**：`test/credentials.test.ts` 的“插件的凭据没注册上时……”。
+
+## 2026-12-10：豆包命令行和云端豆包经 omem 的工具运行受保护命令（`run_protected_command`）
+
+豆包命令行的终端在各会话共用的后台服务里执行，拿不到本轮令牌，受保护命令在里面一律被垫片拒绝（2.39.2 实测：ACP 声明 `terminal: true` 也不会走客户端终端）。现在给这类后端一个工具：
+
+- **工具**：`run_protected_command(command, args, cwd?, stdin?, timeout_sec=600)`，在 `commands` 组（`src/agents/protected-run.ts`）。宿主用本轮自己的令牌（`ToolContext.token`，`toolContextForToken` 带上）起本轮的命令垫片：有沙箱的运行用沙箱版垫片，放行的调用都在执行器里跑；没有沙箱的和终端能执行的后端一样在本机跑。命令规则、审批、登录、成员代办、录制、失败上报都走原来的入口，没有另写一份。命令拿到的环境去掉后端自己的密钥和 `OMEM_*`。返回退出码、stdout 前 40000 字、stderr 最后 10000 字（`[omem]` 的提示在末尾）；超时或这一轮结束时停掉命令。
+- **授给谁**：`prepareRun` 在登记了受保护命令时，给有本机工具、终端却执行不了受保护命令的后端（`localTools && !protectedCommands`，即豆包 CLI），以及本人的云端豆包到 L2（`omemAccess === "cloud-cli"`）。云端调用（`ctx.via === "cloud-http"`）只执行插件登记为只读的（`readOnly` 命中或 `readOnlyCall` 答是），本人在配置里登记的命令不带读写信息、一律不执行；成员的云端运行不授予。豆包 CLI 的运行说明改成让它用这个工具，不再让它交给别的 Agent。选后端时仍先排终端能直接执行的后端，落到豆包时状态行写“它的终端执行不了，改经 omem 的工具运行”。
+- **报错纠正**：在终端里被拒后报告成沙箱问题时，`report_command_trouble` 看 omem 没见过这次执行、命令又是登记的，就回答改用这个工具，不再说“omem 没有挡它”、也不记给本人。
+- **令牌不外泄**：`ToolContext.token` 不进后台会话的复用键（`background-sessions.ts`，否则每轮都新建会话）、不随云端 grant 存进数据库（`cloud-tools.ts` 的 `saveGrant`），`issueToolToken` 会去掉传入上下文里带的旧令牌。
+- **沙箱里的 cwd**：`/tmp` 下不是本轮工作区挂载的路径，按本轮私有 /tmp 换算到宿主上的位置。
+- **测试**：`test/protected-run.test.ts`（本机路径、失败与报告、规则拒绝、超时、不受理的调用、授予）、`test/protected-run-sandbox.test.ts`（沙箱运行交给执行器）。
+
+## 2026-12-10：插件声明的登录文件不再在成员账号目录里被建成空目录
+
+一位成员的助手跑 `flux collab auth status`，报 `EISDIR: illegal operation on a directory, open '…/accounts/<成员>/home/.agents/auth.json'`。准备成员账号目录时（`ensureAccountHome`），宿主把凭据插件命令声明的每条 `state` 都建成目录，好让执行器只挂已有的登录路径；可插件在 `state` 里写了几条登录文件，结果每个成员的账号目录里都多了同名的空目录，相关命令读登录时就出错。
+
+- SDK（`packages/plugin-sdk/credential.ts`）：命令声明加 `stateFiles`，写相对 HOME 的登录文件。`credential-registry.ts` 一样校验路径，`commandStateRels` 合起两类，遮住、出借、执行器挂载、登出清理、和后端状态的冲突检查都按两类算。
+- 账号目录（`src/agents/accounts.ts` 的 `ensureAccountHome`，`credentials.ts` 的 `credentialStateLayout`）：`state` 照旧建目录，`stateFiles` 只建所在目录；声明为文件的位置上是空目录时删掉，有东西的不动。
+- 成员 Agent 自己的 shell 里，登录文件被 `/dev/null` 盖住（存在、读出来是空的），和目录的遮法不同；执行器里成员的命令读得到自己的文件。
+- 文档：`docs/v2/plugins.md`、`agent-accounts.md`、`command-gate.md`；验收见 `acceptance.md` 的“插件凭据第二期 · 登录文件”。
+
+## 2026-12-10：插件登记的受保护命令也算“需要内部命令行”
+
+持续跟进的一轮被排到了豆包命令行：它去跑一条内部命令行，被命令垫片以“没有 omem 运行的令牌”拒绝，最后回复说“已交给能执行的助手”，其实没有交办。原因是两处判断只看配置里的 `security.protectedCommands`（常驻服务器上是空的），凭据插件登记的命令没算进去：
+
+- **选后端**：`prefersProtectedCommands`（`src/agents/capabilities.ts`）改按 `commandDeclarations(...)` 判断，巡检分诊、持续跟进、由执行不了的后端交出的运行重新把能执行的后端排在前面。
+- **运行说明**：执行不了的后端，说明里列出的命令改用 `protectedCommandLabels`（`src/agents/credential-registry.ts`）：插件和配置的都在，只登记了部分子命令的写成“git 的 push、fetch”。
+- **测试**：`test/protected-commands-routing.test.ts` 加一条只有插件登记命令的情况。
+- **实测（豆包 CLI 2.39.2）**：客户端在 ACP `initialize` 里声明 `terminal: true`，豆包也不调用 `terminal/create`，命令仍在它的共享服务 `doubao --type=service` 下执行；两个会话先后开时，后开的终端里看到的是先开那个进程的环境变量。所以豆包的终端仍然拿不到本轮令牌，受保护命令在里面执行不了。
+
+## 2026-12-10：整套测试里一直红着的 15 个文件修好，其中三处是产品问题
+
+`npx vitest run` 在这台机器上有 15 个文件失败，HEAD 上单独跑也一样。逐个查过：
+
+- **沙箱里登记浏览器查看器会卡住**（`runDesktop`，`src/agents/desktop-executor.ts`）：12-08 为了把“代理拒绝了什么”插在退出码前面，改成整行缓冲、总扣着最后一行；`aad assist` 只打一行就一直运行，这行永远发不出去，`/api/remote/agent-browser` 一直等。现在输出行到了就转发，只扣住 `[0, code]` 退出行。
+- **决策模型被上游按分钟拒绝时不再被搁一分钟**（`src/core/decision.ts`）：12-09 的限额排队改动让“再等一分钟会超时限”直接返回上游的 429，决策随即把这个模型暂停一分钟、改了顺序；按 `ai-models.md` 的约定，这种情况只跳过、下次仍按原顺序，现在抛 `AiRateLimitWaitExpired`。
+- **关注运行的向量搜索第一次被跳过**（`querySourceSpaces`，`src/agents/tools.ts`）：查本轮消息来源走只读子进程后，还用着向量模型的超时（测试里 300 毫秒），子进程冷启动就超时，返回 null 后插件拒绝向量化；改用只读进程自己的时限。
+- **同一毫秒写入的消息顺序**（`addMessage`，`src/agents/threads.ts`）：命令的回复和提问同一毫秒落库时按时间排序会颠倒；新消息的时间至少比会话里上一条晚 1 毫秒。
+- `cloud-probe.ts` 新加的 `insert or replace` 改成标准 SQL；`schema/postgres/deferred.json` 按行号重新生成。
+- 测试本身过时或写错的：`boot()` 自己写配置的测试默认开着 Agent 宿主（`test/helpers.ts` 的 `readyHome` 现在和 `testApp()` 一样默认关）；`rule-merge` 模拟重启时要清掉已保存的阶段结果；`node-mode` 的问答要带 `answer: true` 才算有人在等；`ide-web` 等进程退出要轮询；`remote-profiles` 假浏览器的参数前要加 `--`（Node 24 把它当成自己的选项退出）；`browser-bridge-gate` 的点击步骤要带 `locator`。
+- `sql-pg-diff-write`、`wiki-verify`、`instructions` 单独跑能过，整套并发时偶尔超时。
+
+## 2026-12-10：借用凭据的确认卡把会话标题标明是标题
+
+成员的一次运行在查数据库表结构时没有权限，宿主请本人批准用他的账号执行，卡片写着“来源会话：这次对表格的处理过程能写个skill么……”。那是会话的标题（成员在这个会话里最早说的话），这一轮其实在查别的事，本人读成了“成员要写技能，为什么让我批数据库命令”。
+
+- `src/agents/credential-confirm.ts`：本人代执行写操作和持有人借出凭据两张卡，这一行改成“所在会话（标题）：……”，“任务”仍是这次运行的标题。
+
+## 2026-12-10：已推送的提交被 amend 后，确认推送不再卡住
+
+一次三仓库的交办先推上去给测试环境验证，之后规范评审报“某个提交缺 `Omem-Task` 行”（宿主其实已经按“一轮只有一项”把提交记到了那一项），评审负责人把它接受成修改项，让编码 Agent `git commit --amend` 补上。代码树没变，提交号变了；本人点“确认并推送”被拒（远端有本地没有的提交），失败通知还写着“改动还在工作区里，没有丢”，本人以为工作区里有没提交的东西。
+
+- `pushWorkBranch`（`src/agents/code-branch.ts`）：omem 自己建的分支（`newBranch`）上，远端多出的提交用 `git rev-list --right-only --cherry-mark` 比对，全部和本地某个提交同补丁时带租约推送，结果里加一行说明覆盖了几个（`rewrittenNote`，确认和“先推上去验证”两处都有）；有一个不同补丁（同事的提交、合并提交）就照旧拒绝，提示里列出远端多出的提交。
+- 确认失败的通知（`src/agents/review-chain.ts`）：工作分支上的交办写“提交都还在本地的工作分支上，没有丢”，旧式应用写“改动还在交办自己的工作区里”。
+- 角色：`review-style` 不报已有提交的提交信息，`review-lead` 驳回这类问题、修改单不要求 amend / 变基 / 压缩已有提交，`coder` 不改写这一轮之前的提交；`skills/omem/references/code.md` 同步一句。
+- 验收见 `acceptance.md` 的“确认并推送”项。
+
+## 2026-12-10：持续跟进里本人已经回了，帮你回复不再弹卡片
+
+一个值班工单群里同事 @所有人 求助，本人一分钟后就在群里追问、又把机器人拉进群 @ 它查；持续跟进的规则在这之后（约三分钟后）才命中，帮你回复照样看了 35 秒，在群里弹了一张只有本人看得到的卡片。关注早有“这几条之后本人已经在群里回了 / 已经有回复发进了这个群”的让开检查，持续跟进这条路没有。
+
+- `chatAnsweredSince`（`src/channels/listen-first-look.ts`）：从关注的 `answeredMeanwhile` 拆出来，两边共用：触发消息之后本人在群里的发言（飞书时间），或从触发时起 omem 发进群里的回答（`lark_sent.purpose = 'answer'`）。
+- 持续跟进的帮你回复（`ownerTookItUp`，`src/situations/first-look.ts`；`src/rules/first-look.ts` 调用）在预查之后、快模型之前查一次，看完准备发卡片前再查一次；命中就不看或不发，处理记录写“帮你回复让开”，输出 `yielded`，首轮的材料写“本人已经在管这一次……不重复本人的话”。这一次的跟进照常进行。
+- 验收见 `acceptance.md` 的持续跟进帮你回复项。
+
+## 2026-12-10：转发脚本不再触发垫片的“循环启动”，omem 自己的提示不再被认成没权限
+
+12-08 至 12-10 常驻服务上“凭据插件没认出这是‘没权限’”的通知有 16 条，13 条是本人的运行；其中 9 条不是没权限。某个凭据命令的子命令内部调用 `lark-cli`，经垫片放行后找到的“真实程序”是机器上的一个转发脚本：它只跳过自己，`exec` PATH 上下一个 `lark-cli`，也就是垫片自己。垫片按 `OMEM_GATE_SPAWN` 认出“父进程是自己启动的”，报“循环启动”退出 126；这条失败后 omem 给的提示（列出没登录、登录过期、没有权限……）留在外层命令的输出里，`undeclaredDenial` 读到“没有权限”就发了通知。前后五天约 60 次这样的调用失败，几乎都在本人的运行里。
+
+- 垫片（`GATE_SCRIPT`，`src/agents/command-gate.ts`）：被自己启动的程序再启动、而父进程正是运行同一调用的垫片（读 `/proc/<ppid>/cmdline`，只在 Linux）时，不再拒绝，也不再问服务，跳过 `OMEM_GATE_TRIED` 里已经试过的程序，执行 PATH 上下一个。参数不同或读不到父进程时照旧报“循环启动”；深度上限不变。
+- `undeclaredDenial`（`src/agents/run-trouble.ts`）：先去掉每行里 `[omem]` 开头、到下一个换行（或转义的 `\n`）为止的内容，再找拒绝的字样。
+- 余下真的没权限、插件没声明的几种报错补在私有插件的 outcomes 里。
+- 验收见 `acceptance.md` 的命令垫片嵌套项和“凭据插件没认出”项。
+
+## 2026-12-10：豆包云端改由本人统一确认，确认失效时说清是哪一项
+
+本人的豆包云端 AI 在设置页显示 L0：12-07 确认的 L2 因为探测指纹对不上而失效（之后私有插件改过多次），页面上只写“启动配置、豆包授权或启用的插件变了”，也没通知。身份一栏还显示“已过期”，那是探测时拿到的两小时令牌样本。
+
+- **统一确认**（`src/agents/cloud-probe.ts`）：`cloudAccess` 对所有人都看本人的已确认记录；成员只要有自己的豆包授权（`doubaoTokenSource`），没有就返回“还没授权豆包云端 AI”。`probeCloud`、`confirmProbe` 只接受本人，成员的接口返回 403。`cloudBackendStatus` 给成员看本人的探测，带 `shared: true`。成员运行的失败不计入降级（`cloudFailure`）。运行时身份核对不变：每轮仍要本轮用户自己的有效身份。
+- **指纹**：去掉“谁的豆包授权”，版本改为 `http-probe-v6`；分项存进 `fingerprintParts`（启动配置的哈希、身份来源、启用的插件和信任级别）。确认失效时 `noteLapse` 通知本人一次（同一确认、同一原因不重复），写明哪一项变了、新增或去掉了什么；旧记录没有分项时写“比不出是哪一项”。
+- **身份样本**：探测和确认不再看样本的到期时间；`probeFacts` 不再列“有效期”。
+- **网页**：成员的“云端 AI 的级别”只读，写“由主人统一探测和确认”；请成员授权的通知去掉“授权后点一次探测并确认”。
+- 升级后已有的确认都要本人重新探测一次（指纹算法变了）。
+- 验收 12h9-doubao-shared。
+
+## 2026-12-10：没有思考强度的模型不再因“指定了强度”而失败
+
+成员的 AI 顺序都满了时，运行退到本人的候选里，选中 `traex · Doubao-Seed-Evolving · high`。成员运行按严格选择处理模型和强度（`strictSelection`），TraeX 的 Seed 系列没有思考强度，ACP 在设置 `high` 时等了一会儿后报“该 Agent 不支持设置 effort，无法使用指定值 high”，整轮失败。
+
+- `runAcp`（`src/agents/acp.ts`）：检测结果（probe 的 `effortsByModel`）里这个模型的强度列表为空，且后端不在启动时接收强度（`launchConfig.effort`）时，直接不设强度，状态写“X 没有思考强度设置，不用 high，按它的默认”；指定了也不算失败，也不再等强度选项出现。模型有强度但没有指定的那一档时照旧拒绝。
+- 测试：`test/stall.test.ts`。
+
+## 2026-12-10：模型风控拒答时换后端
+
+12-09 起常驻服务上 Claude Code 的 Sonnet 5.5 运行约五分之一（Opus 约 1%）（对话、有人找你、对账、流程阶段、整理）在第一次请求就被提供方风控拦下：claude-agent-acp 自己重试一次后以 `stopReason: "refusal"` 结束，正文是 `API Error: …safeguards flagged this message…` 和 “restrictions on developing competing model products”。原来这段报错被当成回答：对话把它发给了提问的人，对账因此“没有交对账结论”。
+
+- `safeguardRefusal`（`src/agents/acp.ts`）：`stopReason` 为 `refusal`，或最后一段里有一行以上述报错开头，抛 `agentRunError(…, "refused")`。只认行首，回答里引用这段报错不算。
+- `AgentFailureKind` 加 `refused`，`isRetryableAgentError` 认它：runRole 和对话都交给下一个候选后端。它不进 `noteBreakdown` / `noteQuota`，Claude 照常用于之后的运行。
+- 对话（`threadTurn` 的 `TurnResult.refused`，`jobs.ts`）：换后端答出来时，回答末尾加一句谁触发了风控、改由谁回答；访客轮不加。
+- 验收 12i-refusal。
+
+## 2026-12-10：服务启动慢时不再报失败
+
+常驻机器 12-09 重启后，开机自启的 `omem service start` 等了约两分钟网页还没响应（大数据目录冷启动），按失败退出，systemd 单元一直显示失败停止；PM2 早已把 omem 拉起来，之后正常运行。`upgrade.ts --restart` 偶尔打印“重启后台服务 失败”也是同一原因。
+
+- `stillStarting`（`src/core/service.ts`）：网页检查等不到回应，但 PM2 拉起的还是同一个进程、仍在运行、等待期间没重启过，就算“还在启动”：输出写“还在启动”，`service start` / `restart` 退出码 0。进程换了、重启过或不在运行时仍是 1。
+- 验收 31c。
+
+## 2026-12-10：`git archive --remote` 走执行器，用成员自己的 Git 登录
+
+成员的编码运行里，`pnpm gen-rpc` 按文件下载 IDL 时调用 `git archive --remote=git@<代码主机>:…`，连续报 “Host key verification failed”；同一轮里 `git clone`、`git ls-remote` 都成功。原因是宿主只把 push/fetch/pull/clone/ls-remote（以及 `remote update`、`submodule update --remote`）当远端操作交给执行器，`archive` 被当成本地命令留在 Agent 沙箱里直接跑，里面的 ssh 拿不到成员登录供给的 SSH 配置和 known_hosts。
+
+- `remoteGit`（`src/agents/git-command.ts`）：`archive` 带 `--remote` / `--remote=` 时算远端操作；`git archive HEAD` 仍是本地。
+- `remoteOnlyGit`（`src/agents/command-gate.ts`）认 `archive`：凭据插件只声明 `git archive` 等远端子命令时，本地 git 照旧在包装层直接放行，不逐条问宿主。
+- **不靠枚举的那一层**（`memberSshArgs`，`src/agents/command-executor.ts`）：ssh 只从系统账户的家目录读配置、密钥和 known_hosts，不看 `$HOME`；执行器里那不是成员的账号目录。成员的 `ssh` / `scp` / `sftp` 经执行器运行时加上 `-F <账号目录>/.ssh/config`（自己带 `-F` 的不改）。沙箱里任何 git 子命令或工具最后走到 `ssh`，都用他自己的 SSH 登录；子命令清单只决定哪些 git 整条交给执行器。
+- **HTTPS 地址**（`src/agents/sandbox-gitconfig.ts`）：沙箱的 Git 配置副本原来只留目标带协议头、不带用户的 `url.*.insteadOf`，插件写的 `[url "git@主机:"] insteadOf = https://主机/` 被丢掉，沙箱里的 git 遇到 HTTPS 地址就问用户名。现在改写目标可以是 SSH 形式（`用户@主机:`、`ssh://用户@主机/`，用户名不是口令，scp 形式写不进口令），带口令的照旧去掉。
+- 文档：`docs/v2/command-gate.md`、状态表、验收第 20 条。
+
+## 2026-12-10：成员没在用的登录，后台不再每天提醒
+
+有成员每天收到一条“Codebase Git 登录过期了”：那份持有是一次运行替他装命令行工具时发起的登录，他没完成，之后再没用过，每日检查却天天把它当过期来提醒。
+
+- **后台提醒只给在用的登录**（`src/agents/credentials.ts` 的 `idleHold`）：每日检查、续签之后、登录完成时发的“三天内到期 / 登录过期了 / 授权或检查失败”，只发给近两周用过这份登录的成员。“用过”指有命令用它成功跑过（`last_used_at`），或这期间登录过（登录完成时在 `notified.login` 记当天；不写 `last_used_at`，因为出借人按它排序）。
+- **要用时照旧当场处理**：运行里的命令报没登录或过期时发起登录（`expireCommandCredential`），只读命令按兜底提醒授权（`inviteCredential`），都不受影响。本人的本机登录照常提醒。
+- 文档：`docs/v2/credentials.md` 续签与检查一节、状态表、验收“插件凭据第一期”。

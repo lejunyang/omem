@@ -5,9 +5,10 @@ import { addMessage, createThread } from "../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { addMember, createUser, personalSpaceId, scopeFor } from "../src/core/users.ts";
+import { addMember, createApiToken, createUser, personalSpaceId, scopeFor } from "../src/core/users.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { getRule, listRules, saveRule } from "../src/rules/store.ts";
+import { startServer } from "../src/server/http.ts";
 import { testApp } from "./helpers.ts";
 
 const notice = { trigger: { event: "message" }, conditions: { field: "message.text", op: "contains", value: "退款" }, judge: "code", actions: [{ type: "notify" }] };
@@ -163,5 +164,59 @@ describe("成员让助手建规则", () => {
     await expect(answerAsk(app, ask.id, { choice: 0, by: id })).rejects.toThrow("只有本人");
     await answerAsk(app, ask.id, { choice: 0, by: "owner" });
     expect(getRule(app, rule.id).enabled).toBe(true);
+  });
+});
+
+describe("列规则和网页保存", () => {
+  it("list_rules：不给 space 只列当前空间和全局的；给空间或 all 能找到别的空间里的规则，带所在空间", async () => {
+    const app = fixture();
+    const inA = saveRule(app, { name: "退款改造的提醒", description: "a", ...notice, spaceId: "project-a" } as never);
+    const global = saveRule(app, { name: "全局的提醒", description: "g", ...notice } as never);
+    const ctx = ownerTurn(app);
+    const here = (await callTool(ctx, "list_rules", {})).text;
+    expect(here).toContain(global.id);
+    expect(here).not.toContain(inA.id);
+    const named = (await callTool(ctx, "list_rules", { space: "project-a" })).text;
+    expect(named).toContain(inA.id);
+    expect(named).toContain("空间 退款改造（project-a）");
+    expect(named).not.toContain(global.id);
+    const all = (await callTool(ctx, "list_rules", { space: "all" })).text;
+    expect(all).toContain(inA.id);
+    expect(all).toContain(global.id);
+  });
+
+  it("list_rules：有“改规则”的成员也只看得到他能访问的空间里的规则", async () => {
+    const app = fixture();
+    const inA = saveRule(app, { name: "退款改造的提醒", description: "a", ...notice, spaceId: "project-a" } as never);
+    const inB = saveRule(app, { name: "示例商城的提醒", description: "b", ...notice, spaceId: "project-b" } as never);
+    const { id, ctx } = memberTurn(app);
+    // 看规则 is its own switch: 改规则 alone does not list them.
+    expect((await callTool(ctx, "list_rules", { space: "all" })).text).toContain("看规则");
+    run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,'rules.view','global','','allow',current_timestamp,'owner',current_timestamp)", id);
+    const all = (await callTool(ctx, "list_rules", { space: "all" })).text;
+    expect(all).toContain(inA.id);
+    expect(all).not.toContain(inB.id);
+    expect((await callTool(ctx, "list_rules", { space: "project-b" })).isError).toBe(true);
+  });
+
+  it("成员经网页保存规则：放不进他不在的空间，也改不了那里的规则", async () => {
+    const app = fixture();
+    const { id } = memberTurn(app);
+    const inB = saveRule(app, { name: "示例商城的提醒", description: "b", ...notice, spaceId: "project-b" } as never);
+    const headers = { authorization: `Bearer ${createApiToken(app, id, "test")}` };
+    const server = await startServer(app, { port: 0, quiet: true });
+    try {
+      const payload = { name: "成员的提醒", description: "x", ...notice };
+      const outside = await server.inject({ method: "POST", url: "/api/rules", headers, payload: { ...payload, spaceId: "project-b" } });
+      expect(outside.statusCode).toBe(403);
+      const hidden = await server.inject({ method: "PUT", url: `/api/rules/${inB.id}`, headers, payload: { ...payload, spaceId: "project-a" } });
+      expect(hidden.statusCode).toBe(404);
+      expect(getRule(app, inB.id)).toMatchObject({ spaceId: "project-b", name: "示例商城的提醒" });
+      const inside = await server.inject({ method: "POST", url: "/api/rules", headers, payload: { ...payload, spaceId: "project-a" } });
+      expect(inside.statusCode).toBe(200);
+      expect(inside.json()).toMatchObject({ spaceId: "project-a", enabled: false });
+    } finally {
+      await server.close();
+    }
   });
 });
