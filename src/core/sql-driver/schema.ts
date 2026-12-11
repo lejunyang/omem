@@ -5,6 +5,9 @@ import { fileURLToPath } from "node:url";
 import { migrations } from "../db.ts";
 import type { PostgresDriver } from "./index.ts";
 import { WRITER_LOCK_KEY } from "./index.ts";
+import { modules } from "../../kernel/modules/host.ts";
+import { MODULE_VERSIONS_TABLE } from "../../kernel/modules/migrations.ts";
+export { MODULE_VERSIONS_TABLE } from "../../kernel/modules/migrations.ts";
 import type { TextRanking } from "../../search/postgres-text-ranking.ts";
 
 /**
@@ -38,6 +41,12 @@ export function baselineVersion(dir = schemaDir()): number {
   if (!match) throw new Error("schema/postgres/baseline.sql 缺少版本说明行");
   return Number(match[1]);
 }
+export function baselineModuleVersions(dir = schemaDir()): Record<string, number> {
+  const text = /^-- 模块结构版本 (.*)$/m.exec(readFileSync(join(dir, "baseline.sql"), "utf8"))?.[1];
+  return Object.fromEntries((text ? text.split(",") : []).map(entry => {
+    const [id, version] = entry.split("="); return [id, Number(version)];
+  }));
+}
 export const migrationName = (version: number) => `${String(version).padStart(4, "0")}.sql`;
 export function migrationPath(version: number, dir = schemaDir()) { return join(dir, "migrations", migrationName(version)); }
 /** Versions after the first baseline whose PostgreSQL script is missing. */
@@ -53,13 +62,17 @@ export type SchemaState =
   | { kind: "foreign"; tables: number }
   /** An import from SQLite started and has not finished: the version row comes back when it does. */
   | { kind: "importing" }
-  | { kind: "versioned"; version: number; baselineVersion: number; dialect: string };
+  | { kind: "versioned"; version: number; baselineVersion: number; dialect: string; moduleVersions: Record<string, number> };
 /** Catalog reads only; works on a read-only connection. */
 export function readSchemaState(driver: PostgresDriver): SchemaState {
   const present = driver.native(`select to_regclass('${SCHEMA_TABLE}') is not null as present`)[0].present;
   if (present) {
     const row = driver.native(`select version, baseline_version, dialect from ${SCHEMA_TABLE} where singleton = 1`)[0];
-    if (row) return { kind: "versioned", version: Number(row.version), baselineVersion: Number(row.baseline_version), dialect: String(row.dialect) };
+    if (row) {
+      const hasModules = driver.native(`select to_regclass('${MODULE_VERSIONS_TABLE}') is not null as present`)[0].present;
+      const moduleVersions = Object.fromEntries(hasModules ? driver.native(`select module, version from ${MODULE_VERSIONS_TABLE}`).map(r => [String(r.module), Number(r.version)]) : []);
+      return { kind: "versioned", version: Number(row.version), baselineVersion: Number(row.baseline_version), dialect: String(row.dialect), moduleVersions };
+    }
     if (driver.native(`select to_regclass('${IMPORT_PROGRESS_TABLE}') is not null as present`)[0].present) return { kind: "importing" };
   }
   const tables = Number(driver.native(`select count(*) as n from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
@@ -80,6 +93,15 @@ export function checkSchemaVersion(state: SchemaState, required = requiredVersio
   if (state.dialect !== "postgres") throw new DatabaseVersionError(`结构版本记录的方言是 ${state.dialect}，不是 postgres`);
   if (state.version < required) throw new DatabaseVersionError(`PostgreSQL 库的结构版本是 ${state.version}，这一版 omem 需要 ${required}`, MIGRATE_COMMAND);
   if (state.version > required) throw new DatabaseVersionError(`PostgreSQL 库的结构版本是 ${state.version}，比这一版 omem（${required}）新；先升级 omem`);
+  checkModuleVersions(state.moduleVersions);
+}
+
+function checkModuleVersions(versions: Record<string, number>, allowOlder = false) {
+  for (const m of modules()) {
+    const current = versions[m.id] ?? 0, required = m.migrations?.length ?? 0;
+    if (!allowOlder && current < required) throw new DatabaseVersionError(`PostgreSQL 模块 ${m.id} 的结构版本是 ${current}，这一版 omem 需要 ${required}`, MIGRATE_COMMAND);
+    if (current > required) throw new DatabaseVersionError(`PostgreSQL 模块 ${m.id} 的结构版本是 ${current}，比这一版 omem（${required}）新；先升级 omem`);
+  }
 }
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -98,6 +120,9 @@ insert into kv(key, value) values ('item_expiry_since', omem_compat.now_ms()), (
 export function initSchema(driver: PostgresDriver, ranking: TextRanking, dir = schemaDir()): { version: number } {
   const version = baselineVersion(dir), required = requiredVersion();
   if (version !== required) throw new DatabaseVersionError(`schema/postgres/baseline.sql 是第 ${version} 版，这一版 omem 需要 ${required}；安装包不完整，或开发时没有重新生成（node scripts/sql-pg-schema.ts）`);
+  const moduleVersions = baselineModuleVersions(dir);
+  for (const m of modules()) if ((moduleVersions[m.id] ?? 0) !== (m.migrations?.length ?? 0))
+    throw new DatabaseVersionError(`schema/postgres/baseline.sql 的模块 ${m.id} 版本与这一版 omem 不符；重新生成（node scripts/sql-pg-schema.ts）`);
   const files = ["compat.sql", "baseline.sql", "triggers.sql", "text-index-state.sql", ...textDdl[ranking]];
   const texts = files.map(file => readFileSync(join(dir, file), "utf8"));
   const baseline = texts[1];
@@ -122,8 +147,11 @@ export function initSchema(driver: PostgresDriver, ranking: TextRanking, dir = s
       installed_at text not null,
       updated_at text not null
     );
-    create table ${SCHEMA_MIGRATIONS_TABLE} (version integer primary key, sha256 text not null, applied_at text not null);`);
+    create table ${SCHEMA_MIGRATIONS_TABLE} (version integer primary key, sha256 text not null, applied_at text not null);
+    create table ${MODULE_VERSIONS_TABLE} (module text primary key, version integer not null, updated_at text not null);`);
     driver.native(`insert into ${SCHEMA_TABLE} values (1, 'postgres', $1, $1, $2, omem_compat.now_ms(), omem_compat.now_ms())`, [version, sha256(baseline)]);
+    for (const [id, version] of Object.entries(moduleVersions)) if (version > 0)
+      driver.native(`insert into ${MODULE_VERSIONS_TABLE} values ($1, $2, omem_compat.now_ms())`, [id, version]);
     driver.nativeScript("commit");
   } catch (error) {
     if (driver.inTx) try { driver.nativeScript("rollback"); } catch { /* The connection is retired. */ }
@@ -179,6 +207,7 @@ export function migrateSchema(driver: PostgresDriver, options: { dir?: string; r
   if (state.kind !== "versioned") checkSchemaVersion(state, required);
   const from = (state as Extract<SchemaState, { kind: "versioned" }>).version;
   if (from > required) checkSchemaVersion(state, required);
+  checkModuleVersions((state as Extract<SchemaState, { kind: "versioned" }>).moduleVersions, true);
   // Before the scripts, which may call a compat function this release added.
   refreshCompat(driver, dir);
   const applied: number[] = [];
@@ -201,6 +230,25 @@ export function migrateSchema(driver: PostgresDriver, options: { dir?: string; r
       if (driver.inTx) try { driver.nativeScript("rollback"); } catch { /* The connection is retired. */ }
       throw error;
     }
+  }
+  driver.tx(() => {
+    driver.native(`select pg_advisory_xact_lock(${WRITER_LOCK_KEY})`);
+    driver.nativeScript(`create table if not exists ${MODULE_VERSIONS_TABLE} (module text primary key, version integer not null, updated_at text not null)`);
+  });
+  for (const m of modules()) {
+    const chain = m.migrations ?? [];
+    const from = Number(driver.native(`select version from ${MODULE_VERSIONS_TABLE} where module = $1`, [m.id])[0]?.version ?? 0);
+    for (let version = from + 1; version <= chain.length; version++) driver.tx(() => {
+      driver.native(`select pg_advisory_xact_lock(${WRITER_LOCK_KEY})`);
+      const current = Number(driver.native(`select version from ${MODULE_VERSIONS_TABLE} where module = $1 for update`, [m.id])[0]?.version ?? 0);
+      if (current >= version) return;
+      if (current !== version - 1) throw new DatabaseVersionError(`模块 ${m.id} 升级到第 ${version} 版前应为 ${version - 1}，实际是 ${current}`);
+      const file = join(dir, "modules", m.id, migrationName(version));
+      if (!existsSync(file)) throw new DatabaseVersionError(`缺少 PostgreSQL 模块升级脚本 schema/postgres/modules/${m.id}/${migrationName(version)}；这份 omem 不完整`);
+      driver.nativeScript(body(readFileSync(file, "utf8")));
+      driver.native(`insert into ${MODULE_VERSIONS_TABLE}(module, version, updated_at) values ($1, $2, omem_compat.now_ms())
+        on conflict(module) do update set version = excluded.version, updated_at = excluded.updated_at`, [m.id, version]);
+    });
   }
   return { from, to: Math.max(from, required), applied };
 }
