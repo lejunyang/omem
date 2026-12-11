@@ -2,7 +2,8 @@ import { PAIR_LABELS, PAIR_COMMAND_ALIASES, pairUsage } from "./pair-labels.ts";
 import { doubleRequestAllowed } from "./pair-double-request.ts";
 import { stopPair } from "./pair-scout.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
-import { aiCommand, applyAiSpec, checkCommandPick, type CommandTask } from "./ai-command.ts";
+import { aiCommand, applyAiSpec, checkCommandPick, parseAiCommand, type CommandTask } from "./ai-command.ts";
+import type { AiSpec } from "./ai-spec.ts";
 import { parseAiSpec } from "./ai-spec.ts";
 import { effortsFor, userProbe, type ProbeInfo } from "./probe.ts";
 import { isAiMember } from "./accounts.ts";
@@ -57,9 +58,27 @@ export function stopConversationRuns(app: App, threadId: string, runId?: string)
  * /new and /topic can return a fresh conversation with a task for the model.
  * Unknown `/words` fall through to the assistant as ordinary text.
  */
-type Ctx = { app: App; thread: Thread; args: string; inb: Inbound };
+/** `chained`: one of several commands written together (`/opus5.5 /topic 问题`), see `runCommand`. */
+type Ctx = { app: App; thread: Thread; args: string; inb: Inbound; chained?: boolean };
 type CommandResult = string | CommandTask;
-type Command = { usage: string; help: string; card?: (c: Ctx) => Record<string, unknown> | Promise<Record<string, unknown>>; run: (c: Ctx) => CommandResult | Promise<CommandResult> };
+/** A command that did not do what it was asked: alone it reads like any reply; in a chain it stops the rest. */
+type Refusal = { refused: string };
+const refuse = (refused: string): Refusal => ({ refused });
+const isRefusal = (r: unknown): r is Refusal => typeof r === "object" && r !== null && "refused" in r;
+/**
+ * `chain`: how the command may be written together with others at the start of a message.
+ * - `opens` starts a new conversation or topic: it runs first, the others then act on what it opened, and
+ *   the words after the last command are its task.
+ * - `sets` changes how this conversation is answered (AI, space, answerer, mode): its own words are its
+ *   settings, and another command may follow them.
+ * - none (the default): it answers with a result or takes free text; it is used alone, and a `/word` after
+ *   it is its text. A new command lands here until it says otherwise.
+ */
+type Command = {
+  usage: string; help: string; chain?: "opens" | "sets";
+  card?: (c: Ctx) => Record<string, unknown> | Promise<Record<string, unknown>>;
+  run: (c: Ctx) => CommandResult | Refusal | Promise<CommandResult | Refusal>;
+};
 
 const chatKey = (t: Thread) => (t.key ?? "").split("#")[0];
 
@@ -86,6 +105,7 @@ const commands: Record<string, Command> = {
       ].join("\n"),
   },
   new: {
+    chain: "opens",
     usage: "/new [任务]",
     help: "开始新会话并立即执行后面的任务；不带任务只开空白会话（旧会话可用 /resume 找回）",
     run: async ({ app, thread, args, inb }) => {
@@ -97,22 +117,25 @@ const commands: Record<string, Command> = {
     },
   },
   topic: {
+    chain: "opens",
     usage: "/topic [后端或组名 模型 强度] <任务>",
     help: "把飞书群聊或机器人私聊中的本条消息作为话题根消息，在独立上下文中执行任务；话题内不接受此指令",
-    run: async ({ app, thread, args, inb }) => {
+    run: async ({ app, thread, args, inb, chained }) => {
       if (inb.topicId) return "已经在话题中，不能使用 /topic。请直接发送任务，或回到聊天主界面发起新话题。";
       if (inb.channel !== "lark" || !inb.chatId || !inb.openTopic) return "请在飞书群聊或机器人私聊的主界面发送 /topic 任务描述（群里需 @ 机器人）；其他渠道可用 /new 任务描述。";
-      if (!args) return "用法：/topic 任务描述";
+      // Written with other commands (`/opus5.5 /topic`), it may open the topic without a task yet.
+      if (!args && !chained) return "用法：/topic 任务描述";
       const parsed = parseAiSpec(app, args, { userId: inb.userId });
       if (parsed.unknown) return parsed.unknown;
       const task = parsed.rest;
-      if (!task) return "用法：/topic [AI] 任务描述";
+      if (!task && !chained) return "用法：/topic [AI] 任务描述";
       if (parsed.ai) checkCommandPick(app, thread, inb.userId ?? OWNER, parsed.ai, false);
       const topic = await inb.openTopic();
       const key = `${inb.chatId}#${topic.topicId}`;
       const t = createThread(app, { spaceId: thread.spaceId, channel: "lark", key, title: truncate(task.replace(/\s+/g, " "), 60), userId: inb.userId ?? OWNER,
         settings: { ...freshSettings(thread), isolatedTopic: true, lastMessageId: topic.messageId } });
-      return parsed.ai || parsed.ambiguous ? applyAiSpec(app, t, inb.userId ?? OWNER, parsed, "topic") : { thread: t, task };
+      if (parsed.ai || parsed.ambiguous) return applyAiSpec(app, t, inb.userId ?? OWNER, parsed, "topic");
+      return { thread: t, task, ...(task ? {} : { reply: "已开新话题，在话题里接着说要做什么。" }) };
     },
   },
   status: {
@@ -213,15 +236,16 @@ const commands: Record<string, Command> = {
     },
   },
   space: {
+    chain: "sets",
     usage: "/space [空间id]",
     help: "查看或切换本会话的空间（群里同时设为该群默认空间）",
     run: ({ app, thread, args, inb }) => {
       const id = args.trim();
       if (!id) return `当前空间：${thread.spaceId}\n可选：${listSpaces(app).map((s) => s.id).join(", ")}`;
-      if (thread.settings.conversationReview) return "复盘对话保存在个人空间；写知识时可明确指定领域空间。";
-      if (!findSpace(app, id)) return `没有空间 ${id}。可选：${listSpaces(app).map((s) => s.id).join(", ")}`;
+      if (thread.settings.conversationReview) return refuse("复盘对话保存在个人空间；写知识时可明确指定领域空间。");
+      if (!findSpace(app, id)) return refuse(`没有空间 ${id}。可选：${listSpaces(app).map((s) => s.id).join(", ")}`);
       const allowed = accessibleSpaces(app, inb.userId ?? OWNER);
-      if (allowed && !allowed.includes(id)) return `你不能访问空间 ${id}。`;
+      if (allowed && !allowed.includes(id)) return refuse(`你不能访问空间 ${id}。`);
       updateThread(app, thread.id, { spaceId: id });
       if (thread.key) setChatSettings(app, thread.channel, chatKey(thread), { spaceId: id });
       resetAgentSession(app, thread.id);
@@ -230,13 +254,19 @@ const commands: Record<string, Command> = {
     },
   },
   ai: {
+    chain: "sets",
     usage: "/ai off | save <后端或组名> [模型] [强度]",
     help: "恢复会话默认 AI，或保存这类任务的默认 AI",
     run: ({ app, thread, args, inb }) => {
-      if (args.toLowerCase() !== "off") return aiCommand(app, thread, "/ai " + args, inb)!;
+      if (args.toLowerCase() !== "off") {
+        const parsed = parseAiCommand(app, "/ai " + args, inb.userId);
+        if (!parsed || typeof parsed === "string") return refuse(parsed ?? "用法：/ai save 后端 模型 强度，或 /ai off。");
+        if (parsed.spec.unknown) return refuse(parsed.spec.unknown);
+        return aiCommand(app, thread, "/ai " + args, inb)!;
+      }
       const userId = inb.userId ?? OWNER;
       if (userId !== OWNER) {
-        if (!isAiMember(app, userId)) return "这个账号不能设置会话 AI。";
+        if (!isAiMember(app, userId)) return refuse("这个账号不能设置会话 AI。");
         setMemberThreadAi(app, thread.id, userId, { profile: undefined, model: undefined, effort: undefined });
       } else {
         updateThread(app, thread.id, { settings: { profile: undefined, model: null, effort: null, ownerNamedAi: undefined, auto: null } });
@@ -246,15 +276,16 @@ const commands: Record<string, Command> = {
     },
   },
   model: {
+    chain: "sets",
     card: (c) => modelCardCommand(c),
     usage: "/model [模型名] [effort=low|medium|high] | off | save <模型> [effort=…] | save off",
     help: "查看或更换会话模型及思考强度。成员用 save 保存个人默认，off 清除会话选择，save off 清除个人模型和强度",
-    run: async ({ app, thread, args, inb }) => {
+    run: async ({ app, thread, args, inb, chained }) => {
       const text = args.trim();
       const profiles = allProfiles(app.config);
       const userId = inb.userId ?? OWNER;
       if (userId !== OWNER) {
-        if (!isAiMember(app, userId)) return "这个账号不能设置会话模型。";
+        if (!isAiMember(app, userId)) return refuse("这个账号不能设置会话模型。");
         const personal = memberAi(app, userId);
         const local = memberThreadAi(app, thread, userId);
         const profile = resolveRunProfile(app, { actor: threadActor(app, thread).actor, profileId: local.profile ?? thread.settings.profile });
@@ -274,7 +305,7 @@ const commands: Record<string, Command> = {
         }
         const save = text.startsWith("save ");
         const { model, effort } = parseModelArgs(save ? text.slice(5) : text);
-        if (!model && !effort) return "用法：/model 模型名 effort=low|medium|high";
+        if (!model && !effort) return refuse("用法：/model 模型名 effort=low|medium|high");
         const target = save && personal.profile ? cachedProbeSync(app, personal.profile, userId) : probe;
         const named = model && target?.models.length ? resolveModelOption(model, target.models).value : model;
         if (save) setMemberAi(app, userId, { model: named ?? personal.model ?? "", effort: effort ?? "" });
@@ -285,8 +316,8 @@ const commands: Record<string, Command> = {
       const profile = profiles.find((p) => p.id === profileId);
       const probe = cachedProbeSync(app, profileId, thread.userId);
       if (!text) {
-        // In Feishu the bare command opens the interactive model card; elsewhere show text.
-        if (inb.channel === "lark") {
+        // In Feishu the bare command opens the interactive model card; elsewhere, and among other commands, text.
+        if (inb.channel === "lark" && !chained) {
           const card = await commands.model.card?.({ app, thread, args: "", inb });
           if (card) return JSON.stringify({ __omem_card: card });
         }
@@ -310,14 +341,14 @@ const commands: Record<string, Command> = {
       }
       const persist = text.startsWith("save ");
       const { model, effort } = parseModelArgs(persist ? text.slice(5) : text);
-      if (!model && !effort) return "没看出要改成什么。用法：/model 模型名 effort=low|medium|high";
+      if (!model && !effort) return refuse("没看出要改成什么。用法：/model 模型名 effort=low|medium|high");
       if (persist) {
         const { actor } = threadActor(app, thread);
         const prior = "spec" in actor ? actor.spec : app.config.agents.roleModels.assistant?.[profileId!];
         const target = resolveRunProfile(app, { actor, profileId: "spec" in actor ? undefined : profileId,
           model: model ?? prior?.model, effort: effort ?? prior?.effort });
         const conflict = policyReason(actorScope(app, actor, "ask"), target);
-        if (conflict) return conflict;
+        if (conflict) return refuse(conflict);
         // An agent spec answering here carries its own model/effort: save it on the spec, since
         // role defaults never apply to spec runs.
         const answering = "spec" in actor ? actor.spec : null;
@@ -343,6 +374,7 @@ const commands: Record<string, Command> = {
     },
   },
   agent: {
+    chain: "sets",
     usage: "/agent [后端id|default] | save <后端id|default>",
     help: "本会话使用哪个后端 Agent（codex、claude…）",
     run: ({ app, thread, args, inb }) => {
@@ -350,13 +382,13 @@ const commands: Record<string, Command> = {
       const profiles = allProfiles(app.config);
       const userId = inb.userId ?? OWNER;
       if (userId !== OWNER) {
-        if (!isAiMember(app, userId)) return "这个账号不能设置会话后端。";
+        if (!isAiMember(app, userId)) return refuse("这个账号不能设置会话后端。");
         const local = memberThreadAi(app, thread, userId);
         if (!id) return `当前：${local.profile ?? thread.settings.profile ?? "自动选择"}\n可选：${profiles.map(p => p.id).join("、")}\n用 /agent 后端id 指定本会话，或用 /agent save 后端id 保存个人默认。`;
         const save = id.startsWith("save ");
         const value = save ? id.slice(5).trim() : id;
         const available = profiles.filter(p => backendAvailable(p, app.home));
-        if (value !== "default" && !available.some(p => p.id === value)) return `后端 ${value} 不可用。可选：${available.map(p => p.id).join("、")}`;
+        if (value !== "default" && !available.some(p => p.id === value)) return refuse(`后端 ${value} 不可用。可选：${available.map(p => p.id).join("、")}`);
         if (save) {
           setMemberAi(app, userId, { profile: value === "default" ? "" : value, model: "", effort: "" });
           return value === "default" ? "已清除你的个人默认 AI。" : `已将 ${value} 保存为你的个人默认后端。`;
@@ -365,13 +397,14 @@ const commands: Record<string, Command> = {
         return value === "default" ? "已清除你在本会话的 AI 选择。" : `你在本会话将使用 ${value}。`;
       }
       if (!id) return `当前：${thread.settings.profile ?? "默认"}\n可选：${profiles.map((p) => `${p.id}${p.model ? `(${p.model})` : ""}`).join(", ")}`;
-      if (id !== "default" && !profiles.some((p) => p.id === id)) return `没有后端 ${id}。可选：${profiles.map((p) => p.id).join(", ")}`;
+      if (id !== "default" && !profiles.some((p) => p.id === id)) return refuse(`没有后端 ${id}。可选：${profiles.map((p) => p.id).join(", ")}`);
       updateThread(app, thread.id, { settings: { profile: id === "default" ? undefined : id, ownerNamedAi: id !== "default" || thread.settings.model || thread.settings.effort ? true : undefined } });
       releaseThreadSession(thread.id);
       return `本会话改用 ${id === "default" ? "默认后端" : id}。`;
     },
   },
   as: {
+    chain: "sets",
     usage: "/as <档案名|off> [任务]",
     help: "让某个 Agent 档案接管本会话；带任务时只交给它做这一件事",
     run: ({ app, thread, args }) => {
@@ -384,8 +417,8 @@ const commands: Record<string, Command> = {
         return "本会话恢复由助理回答。";
       }
       const spec = findAgentSpec(app, name);
-      if (!spec) return `没有档案 ${name}。可用：${listAgentSpecs(app).map((a) => a.name).join(", ") || "（还没有，可以让助理帮你建）"}`;
-      if (spec.status !== "active") return `档案 ${name} 还是草稿，先 /approve agent ${name}。`;
+      if (!spec) return refuse(`没有档案 ${name}。可用：${listAgentSpecs(app).map((a) => a.name).join(", ") || "（还没有，可以让助理帮你建）"}`);
+      if (spec.status !== "active") return refuse(`档案 ${name} 还是草稿，先 /approve agent ${name}。`);
       const task = rest.join(" ");
       if (task) {
         const r = createRun(app, { kind: "agent", spaceId: spec.space ?? thread.spaceId, title: `${spec.name}：${truncate(task, 50)}`, input: { spec: spec.name, task, threadId: thread.id } });
@@ -423,12 +456,13 @@ const commands: Record<string, Command> = {
     },
   },
   mode: {
+    chain: "sets",
     usage: "/mode [chat|topic]",
     help: "群里：整个群一个会话（chat），还是每个话题各自独立（topic）",
     run: ({ app, thread, args }) => {
-      if (!thread.key) return "只有群聊和私聊会话可以设置。";
+      if (!thread.key) return refuse("只有群聊和私聊会话可以设置。");
       const v = args.trim();
-      if (v !== "chat" && v !== "topic") return `当前：${chatSettings(app, thread.channel, chatKey(thread)).mode ?? "默认（有话题时按话题）"}。用法：/mode chat 或 /mode topic`;
+      if (v !== "chat" && v !== "topic") return (v ? refuse : String)(`当前：${chatSettings(app, thread.channel, chatKey(thread)).mode ?? "默认（有话题时按话题）"}。用法：/mode chat 或 /mode topic`;
       setChatSettings(app, thread.channel, chatKey(thread), { mode: v });
       return v === "topic" ? "此群的每个话题将各自是一个会话。" : "此群的所有消息（包括话题）将共用一个会话。";
     },
@@ -735,15 +769,150 @@ export function parseCommand(text: string): { name: string; args: string } | nul
   return name ? { name, args: `${word.slice(name.length)} ${args}`.trim() } : null;
 }
 
-/** Run a slash command; null when the text is not a known command. */
+type ChainStep =
+  | { kind: "command"; name: string; args: string; text: string }
+  | { kind: "ai"; spec: AiSpec; save: boolean; text: string };
+
+/** Commands people other than the user (guests, someone else's addition) may not use. */
+const othersMayNot = ["ai", "agent", "model", "topic"];
+
+/**
+ * The commands written together at the start of a message (`/opus5.5 /topic 问题`), with the words
+ * they leave for the task. A `/word` after the first command starts the next one only when it is a
+ * command that may be chained (`chain` set) or an AI name; any other `/word` (a path such as /tmp/a.txt,
+ * `/status`, an unknown word) stays in the words of the command before it. The chain ends at the first
+ * command that takes words as its task: a command without `chain`, `/new` or `/topic` with words of their
+ * own, an AI name followed by a question. Null when the text does not start with a command.
+ */
+export function parseCommandChain(app: App, text: string, userId?: string): { steps: ChainStep[]; task: string } | null {
+  const src = text.trim();
+  const starts = [...src.matchAll(/(?:^|\s)\//g)].map(m => m.index + m[0].length - 1);
+  if (starts[0] !== 0) return null;
+  const until = (k: number) => (k < starts.length ? starts[k] : src.length);
+  const headOf = (piece: string, first: boolean): { name: string } | { ai: true } | null => {
+    const p = parseCommand(piece);
+    if (p && Object.hasOwn(commands, p.name) && (first || commands[p.name].chain)) return { name: p.name };
+    const a = parseAiCommand(app, piece, userId);
+    return a && typeof a !== "string" ? { ai: true } : null;
+  };
+  const steps: ChainStep[] = [];
+  let task = "";
+  for (let i = 0; i < starts.length;) {
+    const head = headOf(src.slice(starts[i], until(i + 1)).trim(), i === 0);
+    if (!head) break;
+    const all = src.slice(starts[i]).trim();
+    if ("name" in head && !commands[head.name].chain) {
+      steps.push({ kind: "command", name: head.name, args: parseCommand(all)!.args, text: all });
+      break;
+    }
+    let j = i + 1;
+    while (j < starts.length && !headOf(src.slice(starts[j], until(j + 1)).trim(), false)) j++;
+    const own = src.slice(starts[i], until(j)).trim();
+    if ("ai" in head) {
+      const p = parseAiCommand(app, own, userId) as { spec: AiSpec; save: boolean };
+      if (p.spec.rest || p.spec.unknown) {
+        // A question (or words that do not name a model) after the AI: the rest of the message is its.
+        const whole = parseAiCommand(app, all, userId) as { spec: AiSpec; save: boolean };
+        steps.push({ kind: "ai", ...whole, text: all });
+        task = whole.spec.rest;
+        break;
+      }
+      steps.push({ kind: "ai", ...p, text: own });
+    } else {
+      const p = parseCommand(own)!;
+      if (commands[head.name].chain === "opens" && p.args) {
+        task = parseCommand(all)!.args;
+        steps.push({ kind: "command", name: head.name, args: task, text: all });
+        break;
+      }
+      steps.push({ kind: "command", name: head.name, args: p.args, text: own });
+    }
+    i = j;
+  }
+  return steps.length ? { steps, task } : null;
+}
+
+/**
+ * Several commands written together: `/new` or `/topic` first, then the others in the order written,
+ * acting on the conversation it opened; the task goes to the conversation that results. Everything is
+ * parsed and the AIs checked before anything runs; a command that does not take effect stops the rest,
+ * and the one reply says what took effect and what did not.
+ */
+async function runChain(app: App, thread: Thread, steps: ChainStep[], task: string, inb: Inbound): Promise<CommandResult> {
+  const userId = inb.userId ?? OWNER;
+  const isOpener = (s: ChainStep) => s.kind === "command" && commands[s.name].chain === "opens";
+  const openers = steps.filter(isOpener);
+  const none = "这条消息里的命令都没有执行。";
+  if (openers.length > 1) return `一条消息只能开一个新会话或话题：${openers.map(s => s.text.split(/\s/, 1)[0]).join("、")} 选一个。${none}`;
+  for (const s of steps) {
+    if (s.kind !== "ai") continue;
+    if (s.spec.unknown) return `${s.text}：${s.spec.unknown}\n${none}`;
+    if (s.spec.ambiguous) return `${s.text} 对得上几个模型（${s.spec.ambiguous.map(p => p.model).join("、")}），和别的命令连着写时请写完整的模型名。${none}`;
+    try {
+      checkCommandPick(app, thread, userId, s.spec.ai!, s.save);
+    } catch (e) {
+      return `${s.text}：${(e as Error).message}\n${none}`;
+    }
+  }
+  const lastAi = steps.findLast(s => s.kind === "ai" && !s.save);
+  const order = [...openers, ...steps.filter(s => !isOpener(s))];
+  let current = thread;
+  let result: CommandTask | null = null;
+  const lines: string[] = [];
+  for (const [k, s] of order.entries()) {
+    let r: CommandResult | Refusal;
+    try {
+      r = s.kind === "ai"
+        ? applyAiSpec(app, current, userId, { ...s.spec, rest: s === lastAi ? task : "" }, s.save ? "save" : "chat")
+        : await commands[s.name].run({ app, thread: current, args: isOpener(s) ? task : s.args, inb, chained: true });
+    } catch (e) {
+      r = refuse(`命令失败：${(e as Error).message}`);
+    }
+    // An opener answers in words only when it could not open anything.
+    if (isOpener(s) && typeof r === "string") r = refuse(r);
+    if (isRefusal(r)) {
+      const left = order.slice(k + 1).map(x => x.text.split(/\s/, 1)[0]);
+      const reply = [
+        ...lines,
+        `${s.text.split(/\s/, 1)[0]} 没有生效：${r.refused}`,
+        left.length ? `后面的 ${left.join("、")} 没有执行。` : "",
+        task ? "问题没有交给 AI，改好后再发一次。" : "",
+      ].filter(Boolean).join("\n");
+      return current.id === thread.id ? reply : { thread: current, task: "", reply };
+    }
+    if (typeof r === "string") lines.push(r);
+    else {
+      current = r.thread;
+      result = { ...result, ...r, notes: [...result?.notes ?? [], ...r.notes ?? []], turnAi: r.turnAi ?? result?.turnAi, pairDouble: r.pairDouble || result?.pairDouble };
+      if (r.reply) lines.push(r.reply);
+    }
+  }
+  if (!result) return lines.join("\n");
+  // With a task the receipts go with the turn (its steps), as for one command; without, they are the reply.
+  return task
+    ? { thread: current, task, turnAi: result.turnAi, pairDouble: result.pairDouble, notes: [...lines, ...result.notes ?? []] }
+    : { thread: current, task: "", reply: [...lines, ...result.notes ?? []].join("\n") };
+}
+
+/** Run a slash command, or several written together; null when the text is not a known command. */
 export async function runCommand(app: App, thread: Thread, text: string, inb: Inbound): Promise<CommandResult | null> {
   const p = parseCommand(text);
   const cmd = p && Object.hasOwn(commands, p.name) ? commands[p.name] : undefined;
+  const others = !!(inb.asker || inb.speaker || inb.fromAsk || inb.meta);
   try {
-    if (inb.asker || inb.speaker || inb.fromAsk || inb.meta) {
-      if (!cmd || ["ai", "agent", "model", "topic"].includes(p!.name)) return null;
+    const chain = parseCommandChain(app, text, inb.userId);
+    if (chain && chain.steps.length > 1) {
+      // Someone else's words: any command they may not use makes the whole message plain text.
+      if (others && chain.steps.some(s => s.kind === "ai" || othersMayNot.includes(s.name))) return null;
+      return await runChain(app, thread, chain.steps, chain.task, inb);
     }
-    if (cmd && p) return await cmd.run({ app, thread, args: p.args, inb });
+    if (others) {
+      if (!cmd || othersMayNot.includes(p!.name)) return null;
+    }
+    if (cmd && p) {
+      const r = await cmd.run({ app, thread, args: p.args, inb });
+      return isRefusal(r) ? r.refused : r;
+    }
     return aiCommand(app, thread, text, inb);
   } catch (e) {
     return `命令失败：${(e as Error).message}`;
