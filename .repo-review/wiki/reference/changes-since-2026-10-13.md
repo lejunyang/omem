@@ -7,6 +7,8 @@ updated: 2026-12-12
 
 ## 2026-12-12：重构方案和结构守卫
 
+- **M1 宿主接通模块声明**：权限项、接口规则按启用集合重算，权限关闭后对所有人失效而原授权保留；接口在核心路由之后登记，公开规则跳过登录。`GET /api/modules` 向登录用户返回启用模块。`finish_task` 和运行工具权限遍历模块声明的两个扩展点，设计模块登记原处理者。从 `src/auth/capabilities.ts`、`src/auth/routes.ts`、`src/kernel/tools/module-hooks.ts` 读起；关闭和恢复的入口测试在 `test/kernel/module-routes.test.ts`。
+
 方案在 `docs/v2/restructure.md`：代码分成内核、context 种类、环节、适配四层，“本人”改成按人和空间的主体，提议与晋升并成一条通路，分七期做。第 0 期先加守卫，不改任何运行行为。
 
 - **依赖方向**（`scripts/structure-layers.ts`、`test/structure/layers.test.ts`）：`RULES` 给 `src` 下每个文件定层和模块；下层引入上层、环节之间或适配之间直接引入，按模块对计数，只减不增。新文件直接放进 `src/<kernel|context|loops|adapters>/<模块>/`，没有归属的文件报错。

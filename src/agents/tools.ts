@@ -75,7 +75,7 @@ import type { ResolvedInvite } from "../channels/lark-invite.ts";
 import { studyPushSchema, proposalSchema, trialReportSchema, ledgerSchema, recordFindingSchema, followTrialSchema,closeDirectionSchema, reviseStudyFindingSchema, queueStudyFixesSchema } from "../studies/schema.ts";
 import { attachText, deleteArtifacts, evidenceTextSchema } from "./artifacts.ts";
 import { memberToolAccess, trimTools } from "../auth/tools.ts";
-import { fixRunTool } from "../uidesign/fix-runs.ts";
+import { extensions } from "../kernel/modules/host.ts";
 import { webRead, webReady, webSearch } from "../web/service.ts";
 import { featuresOff } from "../auth/connections.ts";
 import { featuresOf, larkDomainFeature } from "../auth/features.ts";
@@ -9071,21 +9071,21 @@ def({
     const seq = t.parseTaskRef(a.task);
     const task = t.getTask(ctx.app, rootId, seq);
     if (task.coderRun !== actor || task.state !== "coding") throw new HttpError(400, `${t.taskLabel(seq)} 不是你这一轮在做的项（现在：${t.TASK_STATE_LABEL[task.state]}）`);
-    // What it did not commit is this task's: one commit per task, also where the agent cannot commit.
     const { worktreesOf } = await import("./code.ts");
     const { identity } = await import("./code-branch.ts");
     const committed = await t.commitTask(ctx.app, actor, rootId, seq, worktrees ?? worktreesOf(ctx.app, rootId), identity);
-    // The round's own commits are on the work branch already (a helper's are picked there at the round's end).
     if (!helper) t.attributeCommits(ctx.app, rootId, worktreesOf(ctx.app, rootId), seq);
-    // Interface files changed in a space with a design spec: the lines the task changed are checked
-    // first; open errors keep it from counting as done (uidesign/finish-lint.ts, setting uidesign.lintOnFinish).
-    const ui = await (await import("../uidesign/finish-lint.ts")).lintFinishedTask(ctx.app, { rootId, runId: actor, seq, worktrees: worktrees ?? worktreesOf(ctx.app, rootId), userId: ctx.userId });
-    if (ui.hold) throw new HttpError(409, ui.text);
+    const checks = [];
+    for (const check of extensions("finishChecks")) {
+      const result = await check(ctx.app, { rootId, runId: actor, seq, worktrees: worktrees ?? worktreesOf(ctx.app, rootId), userId: ctx.userId });
+      if (result.hold) throw new HttpError(409, result.text);
+      checks.push(result);
+    }
     // Screenshots and reports it left in OMEM_ARTIFACTS while doing it are this task's.
     const art = await import("./artifacts.ts");
     const taken = await art.collectInbox(ctx.app, actor, { task: seq, source: "agent", by: "coder", keep: true });
     t.updateTask(ctx.app, rootId, seq, { state: task.verifier ? "verify" : "done" }, { by: "coder", kind: "coder", text: `${a.summary}${a.validation ? `\n验证：${a.validation}` : ""}` });
-    if (ui.note) t.updateTask(ctx.app, rootId, seq, {}, { by: "host", kind: "host", text: ui.note });
+    for (const result of checks) if (result.note) t.updateTask(ctx.app, rootId, seq, {}, { by: "host", kind: "host", text: result.note });
     // The round's own tasks are verified as they are finished, while it codes on (code-overlap.ts).
     const started = !helper && task.verifier ? (await import("./code-overlap.ts")).taskFinished(ctx.app, actor, seq) : false;
     const left = t.listTasks(ctx.app, rootId).filter((x) => x.coderRun === actor && x.state === "coding");
@@ -9101,7 +9101,7 @@ def({
       t.updateTask(ctx.app, rootId, seq, {}, { by: "coder", kind: "coder", text: [a.deviation?.trim() ? `偏差：${a.deviation.trim()}` : "", a.simpler?.trim() ? `更简单的做法：${a.simpler.trim()}` : ""].filter(Boolean).join("\n") });
     }
     const delivery = !helper ? (await import("./code-delivery.ts")).partialDeliveryHint(ctx.app, getRun(ctx.app, actor), rootId) : "";
-    return `已记下 ${t.taskLabel(seq)}${after}${ui.reply ? `；${ui.reply}` : ""}${committed.length ? "，工作区里没提交的改动已作为这一项提交" : ""}${taken.made.length || taken.skipped.length ? `；${art.takenText(taken)}` : ""}${task.verifier ? `，交给 ${task.verifier} 验证${started ? "（已经开始，你接着做别的项；没改好会在这一轮告诉你）" : ""}` : ""}。${left.length ? `这一轮还有：${left.map((x) => t.taskLabel(x.seq)).join("、")}` : "这一轮的项都做完了，写最后的说明。"}${delivery}`;
+    return `已记下 ${t.taskLabel(seq)}${after}${checks.flatMap((result) => result.reply ? [`；${result.reply}`] : []).join("")}${committed.length ? "，工作区里没提交的改动已作为这一项提交" : ""}${taken.made.length || taken.skipped.length ? `；${art.takenText(taken)}` : ""}${task.verifier ? `，交给 ${task.verifier} 验证${started ? "（已经开始，你接着做别的项；没改好会在这一轮告诉你）" : ""}` : ""}。${left.length ? `这一轮还有：${left.map((x) => t.taskLabel(x.seq)).join("、")}` : "这一轮的项都做完了，写最后的说明。"}${delivery}`;
   },
 });
 
@@ -9754,8 +9754,8 @@ export function dropUnavailable(app: App, userId: string, names: Set<string>) {
 
 export function contextToolNames(ctx: ToolContext) {
   const names = new Set(toolList(ctx.tools).map(tool => tool.name));
-  // A member's style-only delegation keeps the hand-in tools of coding and review (uidesign/fix-runs.ts).
-  const fixKept = ctx.userId && ctx.userId !== OWNER ? [...names].filter((t) => fixRunTool(ctx.app, ctx.userId!, ctx.runId, t)) : [];
+  // Modules may preserve hand-in tools for a member's specialized run.
+  const fixKept = ctx.userId && ctx.userId !== OWNER ? [...names].filter((t) => extensions("runToolGrants").some((grant) => grant(ctx.app, ctx.userId!, ctx.runId, t))) : [];
   trimTools(ctx.app, ctx.userId ?? OWNER, names, ctx);
   for (const t of fixKept) names.add(t);
   dropUnavailable(ctx.app, ctx.userId ?? OWNER, names);
@@ -9951,8 +9951,8 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   const caller = ctx.userId ?? OWNER;
   const listen = caller !== OWNER ? await import("../channels/listen-member.ts") : null;
   const ownWatch = !!listen && listen.OWN_WATCH_TOOLS.includes(name) && listen.ownWatchRun(ctx.app, caller, ctx.runId);
-  // A member's style-only delegation: its coding and review runs hand in as in any delegation (uidesign/fix-runs.ts).
-  const fixRun = caller !== OWNER && fixRunTool(ctx.app, caller, ctx.runId, name);
+  // A module may grant this run a tool within the caller's readable spaces.
+  const fixRun = caller !== OWNER && extensions("runToolGrants").some((grant) => grant(ctx.app, caller, ctx.runId, name));
   const scope = ownWatch || fixRun ? { spaces: scopeFor(ctx.app, caller, ctx.spaces) } : memberToolAccess(ctx.app, caller, ctx)(name);
   if ("deniedCapability" in scope) return {
     text: `工具 ${name} 不可用：${scope.reason}（${scope.deniedCapability}）。请勿重试。`,

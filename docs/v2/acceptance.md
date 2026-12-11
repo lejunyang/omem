@@ -5953,4 +5953,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 依赖 | 被依赖的模块关着，依赖它的一起关并写明原因；依赖成环、id 重复时启动失败 | 同上（用测试里的假模块） |
 | 命令行 | `omem modules` 列出每个模块开着还是关着；`omem modules disable uidesign` 把它写进 `config.json` 的 `modules.disabled` 并提示重启后生效，重复执行不改；不认识的 id 报错并列出可用的 | 同上；手动在临时数据目录跑过 |
 | 网页 | 设计模块关着：侧栏没有“设计”，直接打开 `#/uidesign/specs` 回到首页；`GET /api/me` 的 `modulesOff` 是 `["uidesign"]` | `test/web-caps.test.ts`、`test/kernel/modules.test.ts`；手动：全新数据目录 `omem modules disable uidesign` 后起开发服务看过 |
+| 模块权限和接口 | 假模块默认启用，权限目录列出它，成员授权生效，公开接口跳过登录；`GET /api/modules` 需登录且成员可读。关闭后权限目录和规则都撤掉，对成员和主人均返回 false，授权行保留，重新启动接口返回 404；再打开全部恢复 | `test/kernel/module-routes.test.ts` |
+| 交付检查 | 假模块的 `finishChecks` 可拦住交付，放行时说明进入任务时间线、回复进入工具结果；关闭后不再调用，重新打开恢复 | 同上，走真实 `callTool` 的 `finish_task` 入口 |
+| 命名空间 | 权限项必须以模块 id 加点开头，接口规则必须在 `/api/<模块id>/` 下，错误声明在启动同步时抛错 | 同上 |
 | 还没覆盖的 | 设计页、它的接口、设计助理档案和技能在模块关着时仍然在 | 手动，等这些搬进模块后再验 |

@@ -1,7 +1,7 @@
 import { emitTelemetry } from "../plugins/telemetry.ts";
 import { runPredicate, type RunAudience } from "./run-scope.ts";
 import { sourceVisible } from "./visibility.ts";
-import { capabilityAccess, capabilityKeys, globalCapability, isCapability, type Capability } from "./capabilities.ts";
+import { capabilityAccess, capabilityKeys, globalCapability, isCapability, disabledModuleCapability, type Capability } from "./capabilities.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError, json, now, slugify } from "../core/util.ts";
@@ -134,6 +134,7 @@ const mirrored = (app: App, spaceId: string) => !!one<{ m: string | null }>(app.
 
 type Target = { kind: "run" | "item" | "source" | "design"; id: string } | { spaceId: string; userId: string; status?: string };
 export function can(app: App, userId: string, perm: Perm | Capability, target?: string | Target | null): boolean {
+  if (disabledModuleCapability(perm)) return false;
   if (target && typeof target === "object") {
     if (!isCapability(perm)) return false;
     if ("spaceId" in target) {

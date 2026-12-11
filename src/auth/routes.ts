@@ -1,3 +1,4 @@
+import { modules, onModuleSync } from "../kernel/modules/host.ts";
 import { ownerControls } from "./settings-sections.ts";
 import { requireMemberAction, type MemberAction } from "./member-management.ts";
 import { capabilityAccess, spacesWithCapability, globalCapability, type Capability } from "./capabilities.ts";
@@ -40,6 +41,7 @@ const CODE = g("code.delegate");
 const USERS = g("users.manage");
 
 export const ROUTE_RULES: Record<string, RouteRule> = {
+  "GET /api/modules": "self",
   "GET /api/runs/:id/git/*": "public",
   "POST /api/runs/:id/git/*": "public",
   "GET /api/situations/:contextId/marks": "owner",
@@ -819,6 +821,27 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/access/audit": USERS,
   "GET /api/security/audit": USERS,
 };
+
+/** Only enabled modules' public routes bypass the login hook; core routes keep their own checks. */
+export const modulePublicRoutes = new Set<string>();
+const moduleRules = new Set<string>();
+onModuleSync((enabled) => {
+  for (const m of modules()) for (const key of Object.keys(m.routes?.rules ?? {})) {
+    if (!/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|\*) \S+$/.test(key) || !key.split(" ")[1].startsWith(`/api/${m.id}/`))
+      throw new Error(`模块 ${m.id} 的接口规则必须在 /api/${m.id}/ 下：${key}`);
+  }
+  for (const key of moduleRules) delete ROUTE_RULES[key];
+  moduleRules.clear();
+  modulePublicRoutes.clear();
+  for (const m of enabled) for (const [key, rule] of Object.entries(m.routes?.rules ?? {})) {
+    ROUTE_RULES[key] = rule;
+    moduleRules.add(key);
+    if (rule === "public") {
+      modulePublicRoutes.add(key);
+      if (key.startsWith("GET ")) modulePublicRoutes.add(key.replace(/^GET /, "HEAD "));
+    }
+  }
+});
 
 /** The space a rule's `at` points to for this request. */
 function locate(app: App, req: FastifyRequest, at: string): string | null {
