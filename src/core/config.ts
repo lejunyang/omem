@@ -2081,7 +2081,7 @@ export function loadConfig(home = omemHome()): Config {
   // keep it local now.
   if (raw.host === "127.0.0.1") delete raw.host;
   moveOldSettings(raw);
-  const config = configSchema.parse(raw);
+  const config = configSchema.loose().parse(raw);
   config.ai.decision.thresholds ??= decisionThresholdDefaults();
   if (process.env.OMEM_PORT) config.port = Number(process.env.OMEM_PORT);
   config.database = databaseSelection(config.database);
@@ -2187,7 +2187,7 @@ export function prepareConfigSave(config: Config, home: string) {
   let parsed: Config | undefined;
   if (merged !== config) {
     // A file another hand left unreadable for this version is overwritten as before, not merged.
-    const r = configSchema.safeParse((merged as { host?: string }).host === "127.0.0.1" ? { ...(merged as object), host: undefined } : merged);
+    const r = configSchema.loose().safeParse((merged as { host?: string }).host === "127.0.0.1" ? { ...(merged as object), host: undefined } : merged);
     if (r.success) parsed = r.data;
     else merged = config;
   }

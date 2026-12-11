@@ -1,6 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Config } from "../core/config.ts";
 import { HttpError } from "../core/util.ts";
+import { moduleConfig } from "../kernel/modules/config.ts";
+import { modules, onModuleSync } from "../kernel/modules/host.ts";
+import type { ModuleManifest } from "../kernel/modules/manifest.ts";
+import { moduleEnabled } from "../kernel/modules/switch.ts";
 
 export const sectionNames = {
   knowledge: "知识", assistant: "助手", ai: "AI", channels: "渠道与协作",
@@ -30,6 +34,17 @@ export const sectionByPath: Record<string, Section> = {
   "lark.commands": "assistant", "lark.guests": "assistant", "lark.invite": "assistant", "sessions.others": "assistant",
   "agents.cloudTools": "security", "agents.ownSandbox": "security", "agents.fullAccess": "security", "agents.backendFullAccess": "security",
 };
+
+const moduleSettings = new Map<string, NonNullable<ModuleManifest["config"]>>();
+onModuleSync((enabled) => {
+  for (const id of moduleSettings.keys()) delete sectionByPath[id];
+  moduleSettings.clear();
+  for (const m of enabled) {
+    if (!m.config) continue;
+    moduleSettings.set(m.id, m.config);
+    sectionByPath[m.id] = m.config.section;
+  }
+});
 
 // Identity, credentials, command execution and network destinations stay under the owner's control.
 export const ownerControls: Record<string, string[]> = {
@@ -250,7 +265,11 @@ export function settingsView(config: Config, visible: (s: Section) => boolean, o
     assign(result, "agents.accountsDefault", config.agents.accountsDefault);
   }
   for (const [path, value] of entries(config)) {
-    if (visible(sectionOf(path)) && path !== "token" && (owner || !ownerSettings.includes(path) || publicOwnerFields.has(path))) assign(result, path, value);
+    const section = sectionOf(path);
+    if (section && visible(section) && path !== "token" && (owner || !ownerSettings.includes(path) || publicOwnerFields.has(path))) assign(result, path, value);
+  }
+  for (const [id, setting] of moduleSettings) {
+    if (visible(setting.section)) result[id] = moduleConfig({ config }, id, setting.schema);
   }
   return result;
 }
@@ -258,7 +277,15 @@ export function settingsPatch(config: Config, body: unknown): Values {
   if (!object(body)) throw new HttpError(400, "设置必须是对象");
   const result = { ...config };
   for (const [key, val] of Object.entries(body)) {
-    if (!Object.hasOwn(settingSections, key)) throw new HttpError(400, `不认识的设置：${key}`);
+    if (modules().some(m => m.id === key && m.config) && !moduleEnabled(key)) throw new HttpError(400, `模块已关闭：${key}`);
+    if (!Object.hasOwn(sectionByPath, key)) throw new HttpError(400, `不认识的设置：${key}`);
+    const setting = moduleSettings.get(key);
+    if (setting) {
+      const parsed = setting.schema.safeParse(val);
+      if (!parsed.success) throw new HttpError(400, parsed.error.message);
+      Object.assign(result, { [key]: parsed.data });
+      continue;
+    }
     if (key === "pairing" && object(val)) {
       const merged: Values = { ...config.pairing, ...val };
       for (const part of ["scout", "check", "watch", "double"] as const) {
@@ -302,6 +329,7 @@ export function changedSettings(before: Config, after: Config, editable: (s: Sec
   for (const path of new Set([...old.keys(), ...next.keys()])) {
     if (isDeepStrictEqual(old.get(path), next.get(path))) continue;
     const section = sectionOf(path);
+    if (!section) continue;
     if (!owner && (!editable(section) || (ownerSettings.includes(path) || ownerSettings.includes(path.split(".")[0])))) throw new HttpError(403, `没有修改设置 ${path} 的权限`);
     (changes[section] ??= []).push(path);
   }
