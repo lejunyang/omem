@@ -19,7 +19,8 @@
 | 工具写进清单的 `tools`，宿主 `registerTool` | 工具文件自己用 `moduleDef("<模块>")` 登记，`src/agents/tools.ts` 引入模块的 `tools/index.ts`；清单里只有分组（`toolGroups`，带工具名）和标记（`toolMarks`） |
 | 宿主直接改各张表 | 内核不引入内核之外的表：`tool-help.ts` 这类文件用 `onModuleSync` 登记“按启用集合重算自己”；`syncModules` 在构造 `App` 时调（正文 3.1 的做法） |
 | 扩展点的处理者都写在清单的 `extends` 里 | 清单的 `extends` 只放调用时才加载实现的处理者；要同步回答的由实现文件自己 `extend(模块, 登记点, 处理者)`（`src/kernel/modules/extension-points.ts`），和工具一样随模块的 `tools/index.ts` 加载 |
-| 各张表从 `host.ts` 引入登记函数 | 登记函数在 `src/kernel/modules/sync.ts`（不引入任何东西），`host.ts` 只是再导出；宿主加载完同步跑一次，不延后到微任务 |
+| 各张表从宿主引入登记函数和模块表 | 各张表和核心路径不引入宿主，只引入 `src/kernel/modules/sync.ts`（模块表、`onModuleSync`）和 `extension-points.ts`（`extensions`、`extend`）；宿主只由组装处加载，模块表加载完后通知宿主（`announceModules`） |
+| 清单部件可以在“核心路径同步问”时静态引入实现 | 不可以：清单只引入类型。同步要用的实现在 `src/uidesign/module/bind.ts` 里绑定到 `bound.ts`，随 `src/app/module-code.ts` 加载（打开数据目录时一定带上） |
 | 清单拆成 `module/` 下 8 个部件 | 6 个：`tools.ts`、`http.ts`、`access.ts`、`data.ts`、`hooks.ts`（扩展点和空间设置）、`start.ts` |
 
 **已经做完的**：A0 的清单类型、模块表、排序和依赖、开关、启动时调用；A1 里的范围函数外移、工具分组和标记；B1 的 20 个工具搬迁。

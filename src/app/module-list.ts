@@ -2,7 +2,11 @@
 // this one list, so no entry point can forget a module. Keep what a manifest imports thin: argument
 // schemas, constants and types; implementations are imported inside the handlers.
 import type { ModuleManifest } from "../kernel/modules/manifest.ts";
+import { announceModules } from "../kernel/modules/sync.ts";
 import { mocksModule } from "../mocks/module.ts";
 import { uidesignModule } from "../uidesign/module.ts";
 
 export const moduleList: readonly ModuleManifest[] = [mocksModule, uidesignModule];
+
+// Whichever loads first, this list or the host: the host takes the list from here once both are loaded.
+announceModules(moduleList);

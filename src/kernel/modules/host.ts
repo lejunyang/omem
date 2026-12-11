@@ -2,10 +2,12 @@
 // by what each module needs. Opening a data directory (core/app.ts) works out which modules are on and
 // has every process-wide table (tools, tool groups; capabilities and route rules as they move) put
 // itself in step with that set. Entry points that never boot the service get the same set.
-import { hostReady, onModuleSync, runModuleSync } from "./sync.ts";
-import { moduleList } from "../../app/module-list.ts";
+import { hostReady, listenForModules, onModuleSync, runModuleSync, setKnownModules } from "./sync.ts";
+// Loaded for what it announces (sync.ts announceModules): a manifest may import code that reaches this
+// host before the list has finished loading, so the host never reads the list's binding directly.
+import "../../app/module-list.ts";
 import { syncModuleTools } from "../tools/registry.ts";
-import { registeredExtensions, type ExtensionPoints } from "./extension-points.ts";
+import { extensions } from "./extension-points.ts";
 import type { ModuleManifest } from "./manifest.ts";
 import { moduleEnabled, setDisabledModules } from "./switch.ts";
 
@@ -47,25 +49,22 @@ export function resolveDisabled(list: readonly ModuleManifest[], disabled: reado
   return { off: out, unknown: disabled.filter((id) => !list.some((m) => m.id === id)) };
 }
 
+let builtin: readonly ModuleManifest[] = [];
 let ordered: ModuleManifest[] | null = null;
 /** Every built-in module, a module after the ones it requires. */
-export const modules = (): readonly ModuleManifest[] => (ordered ??= orderModules(moduleList));
+export const modules = (): readonly ModuleManifest[] => ordered ?? [];
 /** Replace the static list in tests; reset with no argument or null. Call syncModules after changing it. */
 export function setModulesForTests(list?: readonly ModuleManifest[] | null) {
-  ordered = list ? orderModules(list) : null;
+  ordered = orderModules(list ?? builtin);
+  setKnownModules(ordered);
 }
 /** Ids of the modules that are off in this process. */
 export const disabledModuleIds = () => modules().filter((m) => !moduleEnabled(m.id)).map((m) => m.id);
 /** The modules that are on. */
 export const enabledModules = () => modules().filter((m) => moduleEnabled(m.id));
 
-/** The handlers the enabled modules registered for an extension point, in module order. */
-export function extensions<K extends keyof ExtensionPoints>(point: K): ExtensionPoints[K][] {
-  return [
-    ...enabledModules().flatMap((m) => (m.extends?.[point] ?? []) as ExtensionPoints[K][]),
-    ...registeredExtensions(point).filter((r) => moduleEnabled(r.module)).map((r) => r.handler),
-  ];
-}
+/** The handlers of the enabled modules for an extension point (extension-points.ts). */
+export { extensions };
 
 /** Tables kept outside the kernel put themselves in step with the enabled modules through this (sync.ts). */
 export { onModuleSync };
@@ -85,9 +84,14 @@ export function syncModules(config: { modules?: { disabled?: readonly string[] }
   setDisabledModules(off.keys());
   const tools = syncModuleTools();
   const enabled = list.filter((m) => !off.has(m.id));
-  runModuleSync(enabled);
+  runModuleSync(list, enabled);
   return (last = { off: [...off].map(([id, why]) => ({ id, ...why })), unknown, tools });
 }
 
-// The list has loaded: tables that registered while it was loading (through a manifest part's imports) sync now.
-hostReady(enabledModules);
+// The list, once it has loaded (now, or later when this host was reached from inside it): order it and let
+// the tables that registered meanwhile sync.
+listenForModules((raw) => {
+  builtin = raw;
+  ordered = orderModules(raw);
+  hostReady(modules(), enabledModules);
+});

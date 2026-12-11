@@ -4,7 +4,7 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { all, openDb, run, sqliteAll, stmt, sqliteRun, sqliteExec, exec, sqliteOne, one } from "./db.ts";
 import { now, sha256 } from "./util.ts";
 import { relocate } from "./pull-repos.ts";
-import { modules, onModuleSync } from "../kernel/modules/host.ts";
+import { modules, onModuleSync } from "../kernel/modules/sync.ts";
 
 export type Row = Record<string, SQLInputValue>;
 export type Table = { name: string; key: string[]; newer?: string; integer?: boolean; natural?: string[]; local?: string[] };

@@ -1,4 +1,4 @@
-import { modules, onModuleSync } from "../kernel/modules/host.ts";
+import { modules, onModuleSync } from "../kernel/modules/sync.ts";
 import { ownerControls } from "./settings-sections.ts";
 import { requireMemberAction, type MemberAction } from "./member-management.ts";
 import { capabilityAccess, spacesWithCapability, globalCapability, type Capability } from "./capabilities.ts";
