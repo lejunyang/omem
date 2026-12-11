@@ -9,6 +9,8 @@ import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { can } from "../auth/permissions.ts";
+import { extend } from "../kernel/modules/extension-points.ts";
+import type {} from "../kernel/tools/module-hooks.ts";
 
 /** What a coding round and its review checks hand in with (agents/code.ts, review-chain.ts). */
 export const FIX_RUN_TOOLS = ["sync_branch", "attach_artifact", "report_tests", "submit_design", "submit_review", "submit_change_points", "rule_review", "plan_review"];
@@ -39,3 +41,6 @@ export function fixRunTool(app: App, userId: string, runId: string | null | unde
   const repo = fixRepoOfRun(app, runId);
   return !!repo && can(app, userId, "uidesign.fix", repo);
 }
+
+// A member's style-only delegation keeps the hand-in tools of coding and review: asked synchronously wherever a run's tools are worked out.
+extend("uidesign", "runToolGrants", fixRunTool);

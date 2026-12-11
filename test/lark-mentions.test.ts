@@ -16,7 +16,7 @@ import { noteHandling as noteHandled } from "../src/core/handling.ts";
 import { OWNER } from "../src/core/users.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { queueMention } from "../src/channels/lark-mentions.ts";
-import { handedToMentions, MENTION_DENY, mentionTools, mentionUsage, replyToAsker, type MentionInfo } from "../src/mentions/mentions.ts";
+import { handedToMentions, mentionDeniedTools, mentionTools, mentionUsage, replyToAsker, type MentionInfo } from "../src/mentions/mentions.ts";
 import { persistChatMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
 import { decideMentionReply, draftMentionReply } from "../src/channels/mention-reply.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
@@ -411,7 +411,7 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
   }, 90000);
 
   it("a handling's tools: what the assistant reads with, without coding, rules or posting", () => {
-    const prep = prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", spaces: null, denyTools: MENTION_DENY, addTools: mentionTools({ reply: "draft" } as MentionInfo), userId: OWNER, runId: null, lark: { chats: [] } });
+    const prep = prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", spaces: null, denyTools: mentionDeniedTools(), addTools: mentionTools({ reply: "draft" } as MentionInfo), userId: OWNER, runId: null, lark: { chats: [] } });
     const tools = [...(toolContextForToken(app, prep.token)!.tools ?? [])];
     // notify stays (an Agent 档案 may still call it): in a handling it is taken as the hand-in.
     expect(tools).toEqual(expect.arrayContaining(["search", "read_source", "list_items", "upsert_item", "mention_result", "notify", "stay_quiet", "reply_to_asker", "stage_reopen"]));

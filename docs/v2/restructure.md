@@ -427,6 +427,10 @@ src/
 
 ### 第 1 期进度（2026-12-12）
 
+- **T5 编码启动边界**：“有人找你”、`run_agent` 借工具和规则交办在调用时从最新的 `CODE_STARTERS` / `ROLE_TOOLS` 计算限制清单，模块同步后新增的设计编码启动工具也受限制。修改收在 `src/mentions/mentions.ts` 和 `src/agents/tools.ts` 的使用点；模块宿主的首次同步顺序保持。运行桩回归经任务处理器、真实工具准备和 `callTool`，覆盖设计模块开启、关闭、重开。
+- **M1 关闭模块后的权限保存**：保存角色和成员能力时按全部模块的声明校验名称与作用域，关闭的权限仍可保存在原角色和覆盖项里；权限目录、`isCapability` 和实际授权仍只认启用集合。入口是 `src/auth/capabilities.ts` 的 `declaredCapability`，关闭、保存、再打开的回归在 `test/kernel/module-routes.test.ts`。
+- **M1 设计模块迁移**：十组路由注册和全部 41 条规则在 `src/uidesign/module/http.ts`，三项权限在 `module/access.ts`。修复与原型转正监听、预览批注和 Mock 钩子在 `module/start.ts`，按调用时动态加载；主程序在 worker 前等待启用模块的 `start`，清单允许异步返回停止函数。独立 `startServer` 经设计模块的路由登记接起同一个启动部件，两个入口只登记一次。核心 `server/http.ts`、`auth/routes.ts`、`auth/capabilities.ts` 不再引用设计模块。扩展点类型移入新内核文件后，对仍在编码环节的 `WorktreeRef` 多一处类型引入（32 → 33），依赖基线如实更新；宿主接口对设计模块的引入为 0，超限文件体量基线下调。
+- **M1 宿主登记**：权限项和接口规则由清单并入各自的表，用 `onModuleSync` 重算；模块权限关闭后对所有人失效，原授权行保留。核心路由后注册启用模块的接口，`GET /api/modules` 返回启用列表。交付检查和运行额外工具改走 `finishChecks`、`runToolGrants`，设计模块登记原处理函数。入口是 `src/auth/capabilities.ts`、`src/auth/routes.ts`、`src/kernel/tools/module-hooks.ts`；假模块的关闭与恢复见 `test/kernel/module-routes.test.ts`。同步处理者在 ESM 模块图尚未加载完时先登记，图加载完成后首次执行，避免同步扩展处理者经权限代码绕回宿主；原生入口回归在 `test/esm.test.ts`。
 - **M2：模块自己的迁移链和拉取清单**：`src/kernel/modules/migrations.ts` 在核心链后逐版事务升级，版本记在 `omem_module_versions`，关闭模块也跑，核心版本不变。PostgreSQL 基线记录模块版本，初始化核对，服务启动检查，升级脚本用 `node scripts/sql-pg-migration.ts --module <模块> <版本>` 生成。拉取合入全部模块的表；设计的七项规则和两张本机表在 `src/uidesign/module/data.ts`。
 
 - **登记表和范围函数进内核**：`src/kernel/tools/registry.ts`（`Tool`、`tools`、`def`）、`src/kernel/tools/scope.ts`（`space`、`canRead`、`inScope`、`writeSpace`、`codeSpace`、`runThread`）。`src/agents/tools.ts` 从这两个文件引入，别的模块的工具文件也从这里引入，不再需要写在 `tools.ts` 里。
@@ -444,4 +448,5 @@ src/
 - **M4 关闭设计模块的交付修正**：单项交付的界面规范检查、原型转正的自动对照先检查模块开关，关闭时跳过，保留普通任务交付和原型阶段记录。`test/kernel/module-config.test.ts` 覆盖检查跳过、转正无警告和假 ACP Agent 经 `finish_task` 把一项交到完成。
 - **网页**：`GET /api/me` 带上 `modulesOff`（这个进程里关着的模块）；导航项标了 `module` 的在模块关着时不显示（本人也一样），直接打开它的页面回到首页（`web/src/App.vue`、`web/src/lib/caps.ts` 的 `moduleOn`）。设计页接了；设置卡、空间设置、账号页、数据页里设计模块的部分还没跟着隐藏。
 - **启动日志里看到的**：模块关着时它随带的插件（`plugins/uidesign`）仍然加载，并提示档案里写的工具不存在。清单的 `plugin` 字段接上之后才会跟着不加载。
-- **还没做的**：清单里的权限项、接口、空间设置和启动宿主还没读；没有设置界面；`ToolContext` 类型还在 `tools.ts`；工具在列表里的先后顺序变了（搬出去的排到最前，跑过的测试没有依赖顺序的）。拆法见 `restructure/modules.md` 第四部分。
+- **清单保持纯数据，登记不怕引入环**：各张表经 `src/kernel/modules/sync.ts` 登记同步函数（这个文件不引入任何东西），宿主加载完模块表立即同步跑一次，不延后。要同步回答的扩展点处理者由实现文件自己登记（`src/kernel/modules/extension-points.ts` 的 `extend(模块, 登记点, 处理者)`，随模块的 `tools/index.ts` 加载）；清单的 `extends` 只放调用时才加载实现的处理者。原因：清单部件一旦静态引入要用权限模块的实现，从设置分区或权限文件进入时就成环。`test/esm.test.ts` 把这几张表的文件都列为原生加载的入口。
+- **还没做的**：清单里的空间设置和其余六个扩展点还没接（在做）；模块关着时它随带的插件档案仍然加载；没有设置界面；`ToolContext` 类型还在 `tools.ts`；工具在列表里的先后顺序变了（搬出去的排到最前，跑过的测试没有依赖顺序的）。拆法见 `restructure/modules.md` 第四部分。

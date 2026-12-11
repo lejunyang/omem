@@ -8,7 +8,7 @@ import { can } from "../auth/permissions.ts";
 import { findItem } from "../items/store.ts";
 // Loaded at startup: the confirm card's handler must be there when someone confirms after a restart.
 import { confirmProto, deliveryPackage, dropProto, listProtos, readProto, withSceneLinks, type UiProto } from "./protos.ts";
-import { promoteProto, protoStages, recordStage, settleProtoPromotion, watchPromotions } from "./promote.ts";
+import { promoteProto, protoStages, recordStage, settleProtoPromotion } from "./promote.ts";
 
 /**
  * Prototypes for the web (docs/v2/ui-design.md §6): the list and one prototype with its versions, only
@@ -18,8 +18,6 @@ import { promoteProto, protoStages, recordStage, settleProtoPromotion, watchProm
  * later package.
  */
 export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
-  // A promotion's delegation that passes review moves its prototype to `migrated` (uidesign/promote.ts).
-  watchPromotions(app);
   const parse = <T>(schema: z.ZodType<T>, v: unknown): T => {
     const r = schema.safeParse(v ?? {});
     if (!r.success) throw new HttpError(400, r.error.issues.map((i) => `${i.path.join(".")}：${i.message}`).join("；"));

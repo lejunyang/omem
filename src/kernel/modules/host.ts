@@ -2,9 +2,10 @@
 // by what each module needs. Opening a data directory (core/app.ts) works out which modules are on and
 // has every process-wide table (tools, tool groups; capabilities and route rules as they move) put
 // itself in step with that set. Entry points that never boot the service get the same set.
+import { hostReady, onModuleSync, runModuleSync } from "./sync.ts";
 import { moduleList } from "../../app/module-list.ts";
 import { syncModuleTools } from "../tools/registry.ts";
-import type { ExtensionPoints } from "./extension-points.ts";
+import { registeredExtensions, type ExtensionPoints } from "./extension-points.ts";
 import type { ModuleManifest } from "./manifest.ts";
 import { moduleEnabled, setDisabledModules } from "./switch.ts";
 
@@ -49,9 +50,9 @@ export function resolveDisabled(list: readonly ModuleManifest[], disabled: reado
 let ordered: ModuleManifest[] | null = null;
 /** Every built-in module, a module after the ones it requires. */
 export const modules = (): readonly ModuleManifest[] => (ordered ??= orderModules(moduleList));
-/** Replace the static list in tests; null restores the built-in modules. */
-export function setModulesForTests(list: readonly ModuleManifest[] | null) {
-  ordered = list === null ? null : orderModules(list);
+/** Replace the static list in tests; reset with no argument or null. Call syncModules after changing it. */
+export function setModulesForTests(list?: readonly ModuleManifest[] | null) {
+  ordered = list ? orderModules(list) : null;
 }
 /** Ids of the modules that are off in this process. */
 export const disabledModuleIds = () => modules().filter((m) => !moduleEnabled(m.id)).map((m) => m.id);
@@ -60,16 +61,14 @@ export const enabledModules = () => modules().filter((m) => moduleEnabled(m.id))
 
 /** The handlers the enabled modules registered for an extension point, in module order. */
 export function extensions<K extends keyof ExtensionPoints>(point: K): ExtensionPoints[K][] {
-  return enabledModules().flatMap((m) => (m.extends?.[point] ?? []) as ExtensionPoints[K][]);
+  return [
+    ...enabledModules().flatMap((m) => (m.extends?.[point] ?? []) as ExtensionPoints[K][]),
+    ...registeredExtensions(point).filter((r) => moduleEnabled(r.module)).map((r) => r.handler),
+  ];
 }
 
-/** Tables kept outside the kernel (tool groups; capabilities, route rules) put themselves in step with the enabled modules through this. */
-const syncers: ((enabled: readonly ModuleManifest[]) => void)[] = [];
-/** Register a table's sync and run it once now, so the table is right from its import on. */
-export function onModuleSync(fn: (enabled: readonly ModuleManifest[]) => void) {
-  syncers.push(fn);
-  fn(enabledModules());
-}
+/** Tables kept outside the kernel put themselves in step with the enabled modules through this (sync.ts). */
+export { onModuleSync };
 
 export type ModuleSwitch = { off: { id: string; because?: string }[]; unknown: string[]; tools: string[] };
 let last: ModuleSwitch = { off: [], unknown: [], tools: [] };
@@ -86,6 +85,9 @@ export function syncModules(config: { modules?: { disabled?: readonly string[] }
   setDisabledModules(off.keys());
   const tools = syncModuleTools();
   const enabled = list.filter((m) => !off.has(m.id));
-  for (const fn of syncers) fn(enabled);
+  runModuleSync(enabled);
   return (last = { off: [...off].map(([id, why]) => ({ id, ...why })), unknown, tools });
 }
+
+// The list has loaded: tables that registered while it was loading (through a manifest part's imports) sync now.
+hostReady(enabledModules);
