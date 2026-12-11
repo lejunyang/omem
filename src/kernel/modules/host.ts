@@ -1,8 +1,9 @@
-// The host of the built-in modules (docs/v2/restructure/modules.md §3.3): one static list, ordered by
-// what each module needs; at start-up the modules the settings turn off are taken out of the
-// process-wide tables. Today that is the tools; groups, capabilities, routes and runs follow.
+// The host of the built-in modules (docs/v2/restructure/modules.md §3.1, §3.3): one static list, ordered
+// by what each module needs. Opening a data directory (core/app.ts) works out which modules are on and
+// has every process-wide table (tools, tool groups; capabilities and route rules as they move) put
+// itself in step with that set. Entry points that never boot the service get the same set.
 import { moduleList } from "../../app/module-list.ts";
-import { unregisterModuleTools } from "../tools/registry.ts";
+import { syncModuleTools } from "../tools/registry.ts";
 import type { ExtensionPoints } from "./extension-points.ts";
 import type { ModuleManifest } from "./manifest.ts";
 import { moduleEnabled, setDisabledModules } from "./switch.ts";
@@ -45,10 +46,6 @@ export function resolveDisabled(list: readonly ModuleManifest[], disabled: reado
   return { off: out, unknown: disabled.filter((id) => !list.some((m) => m.id === id)) };
 }
 
-/** Tables kept outside the kernel (tool groups, capabilities, route rules) take the off modules' entries out through this. */
-const switchListeners: ((off: readonly ModuleManifest[]) => void)[] = [];
-export function onModuleSwitch(fn: (off: readonly ModuleManifest[]) => void) { switchListeners.push(fn); }
-
 let ordered: ModuleManifest[] | null = null;
 /** Every built-in module, a module after the ones it requires. */
 export const modules = (): readonly ModuleManifest[] => (ordered ??= orderModules(moduleList));
@@ -62,17 +59,29 @@ export function extensions<K extends keyof ExtensionPoints>(point: K): Extension
   return enabledModules().flatMap((m) => (m.extends?.[point] ?? []) as ExtensionPoints[K][]);
 }
 
+/** Tables kept outside the kernel (tool groups; capabilities, route rules) put themselves in step with the enabled modules through this. */
+const syncers: ((enabled: readonly ModuleManifest[]) => void)[] = [];
+/** Register a table's sync and run it once now, so the table is right from its import on. */
+export function onModuleSync(fn: (enabled: readonly ModuleManifest[]) => void) {
+  syncers.push(fn);
+  fn(enabledModules());
+}
+
+export type ModuleSwitch = { off: { id: string; because?: string }[]; unknown: string[]; tools: string[] };
+let last: ModuleSwitch = { off: [], unknown: [], tools: [] };
+/** What the last sync decided: for the start-up log and `omem modules`. */
+export const moduleSwitch = (): ModuleSwitch => last;
+
 /**
- * Start-up, once: read `modules.disabled`, work out what is off and take it out of the process-wide
- * tables. Changing the setting takes a restart.
+ * Called when a data directory is opened: read `modules.disabled`, work out what is off (a module's
+ * dependants with it) and bring every process-wide table in step. The process keeps the result;
+ * changing the setting takes a restart of the service.
  */
-export function applyModuleSwitch(app: { config: { modules?: { disabled?: readonly string[] } } }, list: readonly ModuleManifest[] = modules()) {
-  const { off, unknown } = resolveDisabled(list, app.config.modules?.disabled ?? []);
+export function syncModules(config: { modules?: { disabled?: readonly string[] } }, list: readonly ModuleManifest[] = modules()): ModuleSwitch {
+  const { off, unknown } = resolveDisabled(list, config.modules?.disabled ?? []);
   setDisabledModules(off.keys());
-  const tools = unregisterModuleTools(new Set(off.keys()));
-  const gone = list.filter((m) => off.has(m.id));
-  for (const fn of switchListeners) fn(gone);
-  for (const id of unknown) console.warn(`[omem] 设置 modules.disabled 里的 ${id} 不是内置模块，忽略`);
-  for (const [id, why] of off) console.log(`[omem] 模块 ${id} 已关闭${why.because ? `（它依赖的 ${why.because} 关着）` : ""}`);
-  return { off: [...off].map(([id, why]) => ({ id, ...why })), unknown, tools };
+  const tools = syncModuleTools();
+  const enabled = list.filter((m) => !off.has(m.id));
+  for (const fn of syncers) fn(enabled);
+  return (last = { off: [...off].map(([id, why]) => ({ id, ...why })), unknown, tools });
 }

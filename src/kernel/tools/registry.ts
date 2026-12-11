@@ -3,7 +3,7 @@ import type { z } from "zod";
 import type { App } from "../../core/app.ts";
 import type { ImageToolOutput } from "../../agents/mcp-server.ts";
 import type { ToolContext } from "../../agents/tools.ts";
-import { moduleOn } from "../modules/switch.ts";
+import { moduleEnabled } from "../modules/switch.ts";
 
 export type Tool = {
   name: string;
@@ -25,19 +25,20 @@ export const def = <S extends z.ZodObject>(t: { name: string; description: strin
   tools.push(t as unknown as Tool);
 };
 
-/**
- * The `def` of a built-in module: its tools are offered and callable only while the module is on
- * (the same gate as `available`, which listing and calling already honour).
- */
+/** Every tool a built-in module defined, whether its module is on or not. */
+const moduleTools: Tool[] = [];
+
+/** The `def` of a built-in module: its tools are in the registry only while the module is on (syncModuleTools). */
 export const moduleDef = (module: string): typeof def => (t) => {
-  const own = t.available;
-  def({ ...t, available: (app, userId) => moduleOn(app, module) && (own ? own(app, userId) : true) });
-  tools[tools.length - 1].module = module;
+  const tool = { ...(t as unknown as Tool), module };
+  moduleTools.push(tool);
+  if (moduleEnabled(module)) tools.push(tool);
 };
 
-/** Start-up: the tools of the modules that are off leave the registry (kernel/modules/host.ts). Returns their names. */
-export function unregisterModuleTools(off: ReadonlySet<string>) {
-  const gone: string[] = [];
-  for (let i = tools.length - 1; i >= 0; i--) if (tools[i].module && off.has(tools[i].module!)) gone.push(...tools.splice(i, 1).map((t) => t.name));
-  return gone.reverse();
+/** The registry by the modules that are on now (kernel/modules/host.ts syncModules). Returns the names left out. */
+export function syncModuleTools() {
+  for (let i = tools.length - 1; i >= 0; i--) if (tools[i].module) tools.splice(i, 1);
+  const out: string[] = [];
+  for (const t of moduleTools) if (moduleEnabled(t.module!)) tools.push(t); else out.push(t.name);
+  return out;
 }

@@ -187,8 +187,10 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   (await import("./rules/omem-events.ts")).attachOmemEvents(app);
   // A rule's run that failed or was cancelled gives the messages 有人找你 left to it back (mentions/rule-return.ts).
   (await import("./mentions/rule-return.ts")).attachRuleReturns(app);
-  // Built-in modules the settings turn off leave the process-wide tables before anything is served (kernel/modules/host.ts).
-  (await import("./kernel/modules/host.ts")).applyModuleSwitch(app);
+  // Which built-in modules are off was settled when the data directory was opened (kernel/modules/host.ts): say so once.
+  const switched = (await import("./kernel/modules/host.ts")).moduleSwitch();
+  for (const id of switched.unknown) console.warn(`[omem] 设置 modules.disabled 里的 ${id} 不是内置模块，忽略`);
+  for (const m of switched.off) console.log(`[omem] 模块 ${m.id} 已关闭${m.because ? `（它依赖的 ${m.because} 关着）` : ""}`);
   const { loadPlugins } = await import("./plugins/registry.ts");
   await loadPlugins(app);
   (await import("./plugins/notifier.ts")).startNotifierOutlets(app);

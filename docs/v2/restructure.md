@@ -431,9 +431,9 @@ src/
 - **第一个模块的工具搬出去了**：`uidesign_*` 15 个和 `figma_canvas_*` 5 个到 `src/uidesign/tools/`（`spec.ts`、`protos.ts`、`checks.ts`、`canvas.ts`、`index.ts`）。`tools.ts` 从 10,961 行降到 10,365 行，工具注册引入设计模块从 23 处降到 4 处。
 - **搬工具的脚本**：`node scripts/restructure/move-tools.ts --from src/agents/tools.ts --to <新文件> --match <工具名正则> [--with 一起搬的函数]`。原样搬代码，生成新文件要的引入，改写动态引入的相对路径，清掉旧文件不再用的引入；搬走的代码用到了留在旧文件顶层的函数时拒绝执行并列出名字。
 - **计数的归属会变**：工具搬进模块后，它对别的环节的依赖从“工具注册引入编码环节”变成“设计模块引入编码环节”（19 → 23 处），这是如实的重新归属，基线跟着更新。
-- **模块宿主的骨架**（`src/kernel/modules/`）：`manifest.ts` 是模块清单的类型，`src/app/module-list.ts` 是全部内置模块的静态表（内核只在 `host.ts` 一处读它），`host.ts` 按依赖排序、检查成环，启动时 `applyModuleSwitch` 读设置 `modules.disabled`，把关着的模块和依赖它们的模块从进程级的表里撤掉；`extensions(point)` 给核心路径遍历模块登记的处理者。改开关要重启。
-- **工具跟着开关走**：模块的工具文件用 `moduleDef("<模块>")` 登记，启动时关着的离开登记表；不经启动流程打开数据的入口（命令行）靠“是否可用”的判断同样拦住。设计模块是第一个（`src/uidesign/module.ts`）。搬工具的脚本加了 `--module`。
-- **工具分组和标记进清单**：设计模块的四个分组（`uidesign`、`uidesign-proto`、`uidesign-fix`、`figma-canvas`）和交结果、开编码轮两种标记从 `src/agents/tool-help.ts` 搬到它的清单（`src/uidesign/module.ts`，内容分在 `module/` 下六个部件文件里，一种注册项一个，并行的活各填各的）；`tool-help.ts` 引入时从模块表并进来，启动时经 `onModuleSwitch` 撤掉关着的模块的。`tools.ts` 之外的进程级表（权限项、接口规则）以后照这个办法接。
+- **模块宿主的骨架**（`src/kernel/modules/`）：`manifest.ts` 是模块清单的类型，`src/app/module-list.ts` 是全部内置模块的静态表（内核只在 `host.ts` 一处读它），`host.ts` 按依赖排序、检查成环。打开数据目录（构造 `App`）时 `syncModules` 读设置 `modules.disabled`，算出启用集合（被依赖的关着，依赖它的一起关），再让每张进程级的表按它重算；不经启动流程的入口（命令行、`omem mcp`）拿到的是同一个集合。`extensions(point)` 给核心路径遍历模块登记的处理者。服务运行中改设置不生效，要重启。
+- **工具跟着开关走**：模块的工具文件用 `moduleDef("<模块>")` 登记，登记表里只有开着的模块的工具。设计模块是第一个（`src/uidesign/module.ts`）。搬工具的脚本加了 `--module`。
+- **工具分组和标记进清单**：设计模块的四个分组（`uidesign`、`uidesign-proto`、`uidesign-fix`、`figma-canvas`）和交结果、开编码轮两种标记从 `src/agents/tool-help.ts` 搬到它的清单（`src/uidesign/module.ts`，内容分在 `module/` 下六个部件文件里，一种注册项一个，并行的活各填各的）；`tool-help.ts` 引入时从模块表并进来，用 `onModuleSync` 登记“按启用集合重算”，关着的模块的分组名仍算认识的名字（写着它的角色和档案照样能存，只是展开为空）。`tools.ts` 之外的进程级表（权限项、接口规则）以后照这个办法接。
 - **第二个模块**：Mock（`src/mocks/module.ts`，id `mocks`）：三个 Mock 集工具搬到 `src/mocks/tools/`，`link_site` 和分组 `mock` 一起归它。它的接口、拉取条目还在核心文件里，等接口和迁移那两件做完再搬。清单的形状对第二个模块够用，没有为它加字段。
 - **接缝清单和接口草案**在 `restructure/modules.md`：每种注册项现在怎么实现、设计模块和核心的每一处接缝、清单类型、开关语义、迁移兼容、第 1 期怎么拆。开头一节写了它和 main 上现状的出入，以及剩下的四件（接口和权限项、迁移和拉取、扩展点、配置和命令行）。
 - **命令行**：`omem modules` 列出模块和状态，`omem modules disable <id>` / `enable <id>` 改设置（`src/app/cli-modules.ts`）。
