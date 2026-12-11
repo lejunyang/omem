@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-11
 ---
 
+## 2026-12-11：Claude Code 不再结束一轮去等后台命令
+
+一次查数里，宿主每分钟注入的“中途说一声”提醒到达时，Claude Code 为了让模型收到它，把正在轮询查询结果的命令挪到了后台；模型随后结束这一轮等后台通知，omem 把它最后那句英文（“Still queued; I'll wait…”）当成回答发进了群，后台命令在两轮之间接着跑、没有登录。
+
+- **目录条目 `inTurnOnly`**（`src/agents/catalog.ts`，和 `ownMemoryOff` 一起由 `launchSwitches` 用在 ACP 与命令行兜底的每次启动）：Claude Code 带 `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`，既不能主动放后台，也不会因注入的消息把命令挪到后台。
+- **提醒避开命令**：`AcpHandle.runningCommand()` 报告这一轮有没有在跑的 `execute` 调用；`nudgeLiveTurns` 遇到时不注入，命令结束后的下一分钟或下一次 omem 工具结果再提醒。
+- **角色说明**：`roles/_common.md` 的“等一会再接着做”写明后台命令随本轮结束失效、长查询也用 `wake` 等。
+- 测试：`test/catalog.test.ts`、`test/say.test.ts`（fake 的 `FAKE_THREAD_COMMAND`）。没在真实 Claude Code 上重放过这一幕。
+
 ## 2026-12-11：运行记录里的工具参数不再是 {}
 
 Claude 的 ACP 适配器先报一个 `rawInput: {}` 的工具调用，参数在后面的 `tool_call_update` 里补上。`src/agents/acp.ts` 原来只给命令（`kind=execute`）在结束事件里带参数，其余工具（omem 的 MCP 工具、读写文件、ToolSearch……）的参数一直没进 `run_events`，网页运行页每一步都显示 `{}`，经 `omem_call` 的调用也认不出调的是哪个工具。现在结束事件对所有工具都带参数（`keptInput`：超过 2000 字的字符串截断，空对象不记）。测试在 `test/stall.test.ts`（`FAKE_STALL=late-input`）。

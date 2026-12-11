@@ -50,6 +50,14 @@ export type CatalogEntry = {
    */
   ownMemoryOff?: { args?: string[]; env?: Record<string, string> };
   /**
+   * Keeps the agent's work inside the turn, at every launch: no commands left running in the background
+   * after it answers, and no running command moved to the background when omem steers mid-turn. omem ends
+   * the run when the turn ends, so a turn that stops to wait for a background task hands its waiting words
+   * over as the answer, and the task goes on between turns without the run's logins. To wait, the agent sets
+   * a `wake`.
+   */
+  inTurnOnly?: { args?: string[]; env?: Record<string, string> };
+  /**
    * The agent runs the commands it starts in a sandbox of its own, writable only in its working folder and
    * /tmp: how it is told about the other folders omem lets the run write (its scratch and artifact folders,
    * the workspace, folders the owner opened), so what omem announces as writable is. `codex-permissions`:
@@ -133,7 +141,7 @@ export const acpCatalog: CatalogEntry[] = [
     account: { env: { TRAE_HOME: "{home}/.trae", XDG_RUNTIME_DIR: "{home}/.run", TMPDIR: "{home}/.tmp" }, dirs: [".trae", ".run", ".tmp"], owns: [".trae"], login: { args: ["login", "--sso-device"], url: LOGIN_URL, code: DEVICE_CODE, timeoutMs: 900_000 }, status: { args: ["login", "status"], user: "(?:as|user:?|account:?)\\s+([^\\s()]+)" }, logout: { args: ["logout"] } },
   },
   {
-    id: "claude", statePaths: ["${CLAUDE_CONFIG_DIR:-~/.claude}"], stateFiles: ["~/.claude.json"], egressHosts: ["api.anthropic.com","platform.claude.com"], name: "Claude Code", command: "claude-agent-acp", npm: "@agentclientprotocol/claude-agent-acp", ownMemoryOff: { env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } }, quota: "claude-usage", skills: { read: ["${CLAUDE_CONFIG_DIR:-~/.claude}/skills"], write: "${CLAUDE_CONFIG_DIR:-~/.claude}/skills" },
+    id: "claude", statePaths: ["${CLAUDE_CONFIG_DIR:-~/.claude}"], stateFiles: ["~/.claude.json"], egressHosts: ["api.anthropic.com","platform.claude.com"], name: "Claude Code", command: "claude-agent-acp", npm: "@agentclientprotocol/claude-agent-acp", ownMemoryOff: { env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } }, inTurnOnly: { env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" } }, quota: "claude-usage", skills: { read: ["${CLAUDE_CONFIG_DIR:-~/.claude}/skills"], write: "${CLAUDE_CONFIG_DIR:-~/.claude}/skills" },
     // `claude setup-token` prints a long-lived token on the person's own machine; pasted here, it goes in the vault.
     account: { cli: "claude", env: { CLAUDE_CONFIG_DIR: "{home}/.claude" }, dirs: [".claude"], owns: [".claude", ".claude.json"], tokenEnv: "CLAUDE_CODE_OAUTH_TOKEN", login: { args: ["auth", "login"], url: LOGIN_URL, input: "Paste code", timeoutMs: 900_000 }, status: { args: ["auth", "status"], user: "([^\\s\"]+@[^\\s\"]+)" } },
   },
@@ -309,6 +317,13 @@ export function entryForProfile(profile: Pick<AgentProfile, "source" | "id" | "c
 export function ownMemoryOff(profile: Pick<AgentProfile, "source" | "id" | "command">): { args: string[]; env: Record<string, string> } {
   const off = entryForProfile(profile)?.ownMemoryOff;
   return { args: off?.args ?? [], env: off?.env ?? {} };
+}
+
+/** Everything the catalog turns off at every launch: the agent's own memory (`ownMemoryOff`) and background work (`inTurnOnly`). */
+export function launchSwitches(profile: Pick<AgentProfile, "source" | "id" | "command">): { args: string[]; env: Record<string, string> } {
+  const memory = ownMemoryOff(profile);
+  const inTurn = entryForProfile(profile)?.inTurnOnly;
+  return { args: [...memory.args, ...(inTurn?.args ?? [])], env: { ...memory.env, ...inTurn?.env } };
 }
 
 /** Launch args that let the agent's own sandbox write the folders omem's lets this run write (extraWritable). */

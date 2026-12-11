@@ -133,7 +133,7 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
   const gate = join(home, "finish");
   writeFileSync(join(home, "config.json"), JSON.stringify({
     agents: { default: "fake", restartHold: { enabled: false }, profiles: [{ id: "fake", transport: "acp", command: process.execPath,
-      args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_THREAD_GATE: gate, FAKE_STEER: "1" } }] },
+      args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_THREAD_GATE: gate, FAKE_THREAD_COMMAND: "1", FAKE_STEER: "1" } }] },
     sessions: { mergeMs: 0 },
   }));
   const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
@@ -186,8 +186,12 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     const old = stamp(Date.now() - SAY_AGAIN_MS - 10_000);
     run(app.db, "update runs set started_at = ? where id = ?", old, runId);
     setRunOutput(app, runId, { said: { count: 1, lastAt: old } });
+    // Not while the agent runs a command (Claude Code moved it to the background to take the words).
+    await expect.poll(() => runEvents(app, runId).some(e => e.type === "tool" && (e.data as { kind?: string }).kind === "execute")).toBe(true);
     await nudgeLiveTurns(app);
-    expect(getRun(app, runId).output.sayNudgedAt).toEqual(expect.any(String));
+    expect(getRun(app, runId).output.sayNudgedAt).toBeUndefined();
+    writeFileSync(`${gate}.cmd`, "");
+    await expect.poll(async () => { await nudgeLiveTurns(app); return getRun(app, runId).output.sayNudgedAt; }, { timeout: 5_000 }).toEqual(expect.any(String));
     const ctx: ToolContext = { app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null };
     expect((await callTool(ctx, "list_spaces", {})).text).not.toContain(REMINDER);
 
