@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { openAcp, pickMode } from "../src/agents/acp.ts";
-import { accountOnlyCatalog, acpCatalog, extraWritableArgs, npxProfile, ownMemoryOff, platformKey, registryOptions, type RegistryAgent } from "../src/agents/catalog.ts";
+import { accountOnlyCatalog, acpCatalog, extraWritableArgs, launchSwitches, npxProfile, ownMemoryOff, platformKey, registryOptions, type RegistryAgent } from "../src/agents/catalog.ts";
 import { agentProfileSchema, builtinProfiles, allProfiles, configSchema } from "../src/core/config.ts";
 import { ownRun } from "../src/agents/own-run.ts";
 import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
@@ -32,6 +32,12 @@ describe("ACP agent catalog", () => {
     expect(ownMemoryOff({ id: "claude", command: "claude-agent-acp" }).env).toEqual({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
     expect(ownMemoryOff({ id: "claude-cli", source: "claude", command: "claude" }).env).toEqual({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
     expect(ownMemoryOff({ id: "gemini", command: "gemini" })).toEqual({ args: [], env: {} });
+  });
+
+  it("keeps Claude Code's work inside the turn: no background commands, at launch with the memory switch", () => {
+    for (const p of [{ id: "claude", command: "claude-agent-acp" }, { id: "claude-cli", source: "claude", command: "claude" }])
+      expect(launchSwitches(p).env).toEqual({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
+    expect(launchSwitches({ id: "traex", command: "traex" })).toEqual({ args: ["-c", "features.memories=false"], env: {} });
   });
 
   it("TraeX 自己的沙箱也能写 omem 让这一轮写的目录：一个继承 :workspace 的权限档案设为默认", () => {

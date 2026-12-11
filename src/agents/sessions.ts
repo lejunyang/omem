@@ -160,10 +160,15 @@ export async function steerLiveTurn(app: App, threadId: string) {
   return injectSteering(app, running.id, text => l.handle.steer(text), !!ctx && ctx.runId === running.id && sayAllowed(ctx));
 }
 
-/** Try the active ACP prompts on the worker's minute tick. Other backends get the note at a tool call. */
+/**
+ * Try the active ACP prompts on the worker's minute tick. Other backends get the note at a tool call.
+ * Not while the agent runs a command: words arriving then made Claude Code move the command to the
+ * background, and the turn later ended to wait on it. The next tick after the command, or the next omem
+ * tool result, carries the reminder instead.
+ */
 export async function nudgeLiveTurns(app: App) {
   await Promise.all([...live.values()].map(async l => {
-    if (!l.busy || !l.handle.alive()) return;
+    if (!l.busy || !l.handle.alive() || l.handle.runningCommand?.()) return;
     const ctx = toolContextForToken(app, l.token);
     if (ctx?.runId && sayAllowed(ctx)) await injectSayNudge(app, ctx.runId, text => l.handle.steer(text));
   }));
