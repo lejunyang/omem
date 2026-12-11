@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-11
 ---
 
+## 2026-12-11：PostgreSQL 能从已有的 SQLite 库搬入；JSON 列改用 jsonb
+
+- **搬家**：`omem setup database --import-sqlite` 把已有的 SQLite 库按批搬进刚 `--init` 的 PostgreSQL 库：派生触发器不重复写，中断后再运行接着搬，搬完推序列、比行数、抽查逐列核对，通过才写回版本，`--switch` 才改配置。说明在 `docs/v2/postgres-import.md`。常驻服务器那份 18 GB 的备份在本机搬到核对通过约 11 分钟。
+- **jsonb**：PostgreSQL 上 173 个 JSON 列改成原生 jsonb（`runs.output`、`run_events.data` 留 text）：翻译层按位置保持 jsonb 或转成紧凑文本，写入去掉 jsonb 不收的 `\u0000` 和落单代理项，兼容函数直接读 jsonb 并可内联；已有库由升级脚本 0279 转换。检索漏斗 5.2 → 1.5 秒，按种类展开的统计 8.7 → 0.8 秒。
+- **键顺序**：jsonb 会重排对象键，代码里比较、哈希读回的 JSON 改用 `sameJson` / `stableJson`（检查点、事项、规则和持续跟进的版本、接手批准的原操作、材料格式判断等十几处），旧的版本哈希照认。
+- **bm25 长词**：PostgreSQL 的 bm25 全文索引里词最长 200 个字符；真实数据里几千字符连在一起的字母数字串曾让建索引卡在同一个片段上反复失败（SQLSTATE 54000）。
+
 ## 2026-12-11：预览命令能写明主端口
 
 一条预览命令同时起主应用和子应用的仓库，omem 把“第一个回网页的端口”当主端口。子应用先编译好时，预览（和原型的直通端口）就转到了子应用，子应用单独打开会报错。

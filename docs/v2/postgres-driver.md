@@ -123,6 +123,9 @@ MySQL 以后可用相同的排序配置和状态记录思路；分片统计以�
 
 ### 值与错误
 
+**JSON 列是 jsonb（2026-12-11）**：基线里 173 个只存 JSON 的列（134 个带 `{}` / `[]` 默认值，39 个没有默认值、清单在 `scripts/sql-pg-schema.ts` 的 `JSON_COLUMNS_WITHOUT_DEFAULT`）是 jsonb；`runs.output`、`run_events.data` 仍是 text（直接收回答和工具输出，留 text 也免得升级时重写七百万行的表），`columns.json` 里记作 `jsonText`。读回时驱动把 jsonb 打成紧凑文本（`compactJson`），应用拿到的仍是 JSON 文本；jsonb 会重排对象键、去掉重复键，比较或算哈希读回的 JSON 要用 `sameJson` / `stableJson`（`src/core/util.ts`）。写 JSON 列的参数经 `jsonbSafe` 去掉 jsonb 不收的 `\u0000` 转义、把落单的代理项换成 U+FFFD（只在 PostgreSQL 上改值）。翻译层按位置决定 jsonb 列保持 jsonb（JSON 函数的参数、输出列、比较、分组排序）还是转成紧凑文本（`like`、`instr`、`length` 等），细节和对照见 `external-services.md`“JSON 列改 jsonb”。
+
+
 | 输出 | 处理 |
 | --- | --- |
 | int8/影响行数/内部 rowid | 安全范围转 number，越界报 `range` |
@@ -231,7 +234,7 @@ omem setup database --check      # 打印连接、表结构版本、全文排序
 - **兼容函数变了要重建索引**：JSON 表达式索引存的是兼容函数算出的值，换掉函数体不会重算，旧值留在索引里，按索引查就会漏行。所以重放前后各取一次每个函数的定义摘要，有任何一个变了，就在同一个事务里 `reindex` 所有用到 `omem_compat` 函数的索引（现在约 40 个）。不只重建直接写了那个函数的索引：SQL 函数体里调用的别的函数（`json_extract` 调 `json_scalar`、`json_path`）PostgreSQL 不记依赖。函数没变时什么都不做。重建期间这些表的写入要等，大库上可能要几分钟。
 - **守卫**：`test/db-entry-postgres.test.ts` 不需要 PostgreSQL 就检查两件事：基线版本等于 `migrations.length`，264 之后每版都有脚本。缺了就失败，信息里给出生成命令。
 
-现在基线是 264 版，等于 `migrations.length`，还没有升级脚本。
+第一份基线是 264 版；之后每一版都有升级脚本（`0265`–`0279`），其中 `0279` 是手写的：把 JSON 列改成 jsonb（先删这些表上的索引和视图、`alter column … type jsonb`、再按基线重建）。已有库里有不是 JSON 的旧值时它整体失败、库不变，不会自动清洗。
 
 ### 基线里的 JSON 表达式索引和外键
 
@@ -270,10 +273,14 @@ omem setup database --check      # 打印连接、表结构版本、全文排序
 
 ### 已知缺口
 
+- **已有 SQLite 库搬进来**：`omem setup database --import-sqlite`，见 [从 SQLite 搬到 PostgreSQL](postgres-import.md)。搬的过程中库处于 `importing` 状态（版本行暂存在 `omem_import_progress`），服务、`--init`、`--migrate` 都拒绝；搬完序列推过最大 id 和 `sqlite_sequence`（写契约二）。
+
 - **现有测试整套在 PostgreSQL 上跑**：夹具已有（`OMEM_TEST_DATABASE=postgres`，共享临时集群、模板库和库池），第一次全量有 315 条只在 PostgreSQL 上失败，已按原因归类，见 [PostgreSQL 全量测试报告](pg-suite-report.md)。翻译层、驱动值形状、compat 函数和少数产品 SQL 还要按类修。
 - **写契约**：显式主键后的序列水位、REPLACE 的删除再插入已对齐，见“事务与写入契约”；剩下的少数差别列在写契约一节的缺口里。
 - **目录枚举会看到派生表**：`omem_compat.catalogue()` 列出当前 schema 的全部表，包括全文索引表（`chunks_text`、`*_bm25*` 等，带 `space_id`）和版本表。空间内容统计（`spaceContent`）可能把索引表算进去、按表名显示；有材料片段时它们才有行，所以“空间是否为空”的判断不受影响。
 - **设备间拉取、占用扫描**：PostgreSQL 上只拒绝，没有对应的实现。
+- **jsonb 的分组和排序**：`group by` / `order by` 一个 jsonb 列时按 jsonb 的规则比较，和 SQLite 按文本排的先后不同；翻译层对 jsonb 列位置的判断靠写法规则，CTE 原样传出的 jsonb 列碰到 `like` / `length` 仍会报错（`instr`、`glob` 有 jsonb 版兜住）。
+- **检索统计的 1 秒线**：检索漏斗六万条在 PostgreSQL 上 1.5 秒（改 jsonb 前 5.2 秒，SQLite 0.8 秒），慢在 `json_each` 逐个展开六十万个元素和 `json_extract` 的判类型；要过得改用已拆开的表（`search_seen`）或在确定是字符串时直接用 `->>`。
 - ~~**检索读进程的连接**：不是只读会话，靠代码只发读任务。~~ 已改（2026-12-11）：读进程用启动参数 `default_transaction_read_only=on` 连库（重连也保留），经它发的写语句被 PostgreSQL 拒绝；只有全文检索那一步单开 `set transaction read write` 的事务（它要拿索引状态的 `FOR SHARE` 行锁，状态表可能要建）。每个任务开始前按剩余时间设 `statement_timeout`（剩余加 1 秒，至少 1 秒），服务因超时杀掉读进程后服务端的查询也会停；读进程收到 57014 时按检索超时报回。
 - **连接数**：服务一个连接，检索读进程每个通道一个，导入进程和附件引用线程用时各一个；没有连接池。
 
