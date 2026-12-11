@@ -9,7 +9,6 @@ import { killPid } from "../core/procs.ts";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { App } from "../core/app.ts";
-import { hasSpaceSpec } from "../uidesign/spec.ts";
 import { toolAllowed } from "../auth/tools.ts";
 import { audit } from "../auth/permissions.ts";
 import { all, one, withinTx } from "../core/db.ts";
@@ -36,6 +35,7 @@ import { OWNER } from "../core/users.ts";
 import { retireRecordedSession } from "./session-cleanup.ts";
 import { linkRunToItem, materialSpaces, materialsBrief, workItem } from "../items/materials.ts";
 import { getItem } from "../items/store.ts";
+import { extensions } from "../kernel/modules/extension-points.ts";
 
 export function shell(command: string, cwd: string, signal: AbortSignal, timeoutMs = 20 * 60_000, env: Record<string, string> = {}): Promise<{ code: number; output: string; ms: number }> {
   const started = Date.now();
@@ -493,8 +493,8 @@ ${input.task}
       [conflictTask(wt, stopped.conflicts, stopped.label, input.task, true), ...conflictContext()].filter(Boolean).join("\n\n"),
   };
   const taskWork = !!getRun(app, rootRunId).input.taskMode && !input.branches && !input.peerCoder;
-  // A style-only delegation (uidesign/fix.ts): each coding turn is held to the repository's fixPaths.
-  const fixing = !!getRun(app, rootRunId).input.uidesignFix;
+  // A module's kind of delegation, marked in the root run's input (a style-only one holds each turn to fixPaths).
+  const rootInput = getRun(app, rootRunId).input, guards = extensions("codeTurnGuards").filter((g) => rootInput[g.inputKey]);
   const hasWork = taskWork && (await import("./code-tasks.ts")).listTasks(app, rootRunId).some(task => task.state === "todo" || task.state === "coding");
   const skipCoder = !!(input.moveToTarget || (input.syncOnly && !hasWork));
   const inlineSync = taskWork && !skipCoder && !input.syncResume ? input.sync : undefined;
@@ -856,7 +856,7 @@ ${input.task}
       artifacts: true,
       onEvent: onCoderEvent,
       // A member's style-only delegation edits files only inside a sandbox (as a member's prototype does).
-      ...(fixing && owner !== OWNER ? { requireSandbox: true } : {}),
+      ...(guards.some((g) => g.memberSandbox) && owner !== OWNER ? { requireSandbox: true } : {}),
       });
       await goingAgain();
       ctx.output({ coderProgress: truncate(replyOf(result), 3500), ...(result.sessionId ? { coderAttempt: { ai: result.ai, sessionId: result.sessionId } } : {}) });
@@ -900,8 +900,7 @@ ${input.task}
     let reply: string;
     const closeBranchSync = openBranchSyncRound(branchSyncRound);
     const syncFirst = takeBranchSyncSteering(app, run.id);
-    const fix = fixing ? await import("../uidesign/fix.ts") : null;
-    const fixStart = fix?.turnStart(worktrees) ?? null;
+    const marks = await Promise.all(guards.map(async (g) => ({ g, start: await g.start(worktrees) })));
     try {
       coder = await runCoder([syncFirst, coderTask].filter(Boolean).join("\n\n"), resumeCoder, resumeAI, true);
       if (previousSession && coder.sessionId && previousSession !== coder.sessionId)
@@ -940,18 +939,16 @@ ${input.task}
         moved = now !== mark;
         mark = now;
       }
-      // A style-only delegation: a turn that changed files outside the paths is undone and done again; twice in a row, it stops.
-      while (fix && fixStart && !ctx.signal.aborted) {
-        const outside = fix.outsidePaths(fixStart, fix.fixOf(app, rootRunId)!.paths);
-        if (!outside.length) {
-          fix.clearStrikes(app, rootRunId);
-          break;
+      // A guarded turn that went past the module's limits (files outside fixPaths) was undone: done again, or the round stops.
+      for (const { g, start } of marks) {
+        while (!ctx.signal.aborted) {
+          const verdict = await g.after(app, rootRunId, start);
+          if (!verdict) break;
+          ctx.event("status", { phase: "coder", text: verdict.status });
+          if ("stop" in verdict) throw new Error(verdict.stop);
+          coder = await runCoder(verdict.retry, coder.sessionId, coder.ai);
+          reply = `${reply}\n\n## 回退后重做\n\n${replyOf(coder)}`;
         }
-        const strike = fix.strikeTurn(app, rootRunId, fixStart, outside);
-        ctx.event("status", { phase: "coder", text: `这一轮改了允许范围以外的文件（${outside.flatMap((o) => o.files).slice(0, 5).join("、")}），改动已回退${strike.stop ? "；连续越界，交办停下" : "，让编码 Agent 重做"}` });
-        if (strike.stop) throw new Error(strike.stop);
-        coder = await runCoder(strike.retry!, coder.sessionId, coder.ai);
-        reply = `${reply}\n\n## 回退后重做\n\n${replyOf(coder)}`;
       }
       await closeBranchSync();
       if (!activeBranchSync(app, rootRunId)) for (const wt of worktrees) await receiveMemberGit(app, run.id, wt.space, wt.path, run.title);
@@ -1085,7 +1082,7 @@ ${input.task}
   } else if (input.peerReviewer) {
     // The outside Agent reviews and nobody here rules: no triage, no lead, no plan to confirm.
     plan = { ...plan, lead: false, confirmPlan: false, rotateModels: false, reasons: [...plan.reasons, `由设备 ${input.peerReviewer.caller} 的外部 Agent 评审`] };
-  } else if (!previousPlan && !fixing) {
+  } else if (!previousPlan && !guards.some((g) => g.reviewOnce)) {
     // Triage after coding: the owner's words on tiers and checks, review-lead's estimate, and with a
     // lead one step lighter when the change turned out small. Weighed once, on the first round.
     const estimate = getRun(app, run.id).output.reviewEstimate as ReviewEstimate | undefined;
@@ -1095,8 +1092,8 @@ ${input.task}
     const only = plan.checks.filter((c) => input.reviewOnly!.includes(c));
     if (only.length) plan = { ...plan, checks: only, reasons: [...plan.reasons, `这一轮只复审要改的问题所在的评审项：${only.join("、")}（每 ${app.config.review.rereviewAllEvery} 轮全部重审）`] };
   }
-  // A style-only delegation: the tier it was given, gone through once for the whole batch (no automatic second round).
-  if (fixing) plan = { ...plan, maxRounds: 1, confirmPlan: false, reasons: [...plan.reasons, "只改样式的交办：最轻的一档，整批只评审一次"] };
+  // A module's delegation reviewed once (a style-only one): the tier it was given, gone through once for the whole batch (no automatic second round).
+  if (guards.some((g) => g.reviewOnce)) plan = { ...plan, maxRounds: 1, confirmPlan: false, reasons: [...plan.reasons, ...guards.flatMap((g) => g.reviewOnce ?? [])] };
   ctx.output({ reviewPlan: plan });
   const { askPlan, reviewRound } = await import("./review-chain.ts");
   if (input.peerReviewer) {
@@ -1214,8 +1211,8 @@ export function reviewMetrics(worktrees: WorktreeRef[], results: RepoResult[], t
     "change.repos": results.filter((r) => r.diffBytes).length,
     "change.paths": paths,
     "change.checksPassed": results.every((r) => !r.check || r.check.code === 0),
-    // A repository changed here whose space names a design spec, by default or for some folders (uidesign/spec.ts): the interface check may join.
-    ...(app ? { "change.uiSpec": results.some((r, i) => !!r.diffBytes && !!worktrees[i] && hasSpaceSpec(app, worktrees[i].space)) } : {}),
+    // The modules' facts over the spaces of the repositories changed here (the design module's: one names a design spec, so the interface check may join).
+    ...(app ? Object.fromEntries(extensions("reviewFacts").map((f) => [f.key, f.compute(app, results.flatMap((r, i) => (r.diffBytes && worktrees[i] ? [worktrees[i].space] : [])))])) : {}),
     "task.text": task,
   };
 }

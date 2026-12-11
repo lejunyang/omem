@@ -10,6 +10,7 @@ import { registerCommandHost } from "./protected-commands.ts";
 import { useKeyHome } from "./ai-keys.ts";
 import { recordIncident } from "./incidents.ts";
 import { syncModules } from "../kernel/modules/host.ts";
+import "../app/module-code.ts";
 
 export type AppEvent =
   | { type: "remote-grant-ended"; userId: string; sessionId: string; grantId: string; ended: "expired" | "revoked" | "closed" }

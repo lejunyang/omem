@@ -1,4 +1,4 @@
-import { modules, onModuleSync } from "../kernel/modules/host.ts";
+import { modules, onModuleSync } from "../kernel/modules/sync.ts";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { listRoles } from "./permissions.ts";

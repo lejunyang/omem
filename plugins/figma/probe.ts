@@ -1,4 +1,4 @@
-import type { ProbeNode } from "../../src/uidesign/types.ts";
+import type { ProbeNode } from "../../packages/plugin-sdk/probe.ts";
 
 /**
  * A Figma node tree as the same tree a page is read into (docs/v2/ui-design.md §8.3, `ProbeNode`), so

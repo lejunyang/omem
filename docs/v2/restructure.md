@@ -448,5 +448,11 @@ src/
 - **M4 关闭设计模块的交付修正**：单项交付的界面规范检查、原型转正的自动对照先检查模块开关，关闭时跳过，保留普通任务交付和原型阶段记录。`test/kernel/module-config.test.ts` 覆盖检查跳过、转正无警告和假 ACP Agent 经 `finish_task` 把一项交到完成。
 - **网页**：`GET /api/me` 带上 `modulesOff`（这个进程里关着的模块）；导航项标了 `module` 的在模块关着时不显示（本人也一样），直接打开它的页面回到首页（`web/src/App.vue`、`web/src/lib/caps.ts` 的 `moduleOn`）。设计页接了；设置卡、空间设置、账号页、数据页里设计模块的部分还没跟着隐藏。
 - **启动日志里看到的**：模块关着时它随带的插件（`plugins/uidesign`）仍然加载，并提示档案里写的工具不存在。清单的 `plugin` 字段接上之后才会跟着不加载。
-- **清单保持纯数据，登记不怕引入环**：各张表经 `src/kernel/modules/sync.ts` 登记同步函数（这个文件不引入任何东西），宿主加载完模块表立即同步跑一次，不延后。要同步回答的扩展点处理者由实现文件自己登记（`src/kernel/modules/extension-points.ts` 的 `extend(模块, 登记点, 处理者)`，随模块的 `tools/index.ts` 加载）；清单的 `extends` 只放调用时才加载实现的处理者。原因：清单部件一旦静态引入要用权限模块的实现，从设置分区或权限文件进入时就成环。`test/esm.test.ts` 把这几张表的文件都列为原生加载的入口。
-- **还没做的**：清单里的空间设置和其余六个扩展点还没接（在做）；模块关着时它随带的插件档案仍然加载；没有设置界面；`ToolContext` 类型还在 `tools.ts`；工具在列表里的先后顺序变了（搬出去的排到最前，跑过的测试没有依赖顺序的）。拆法见 `restructure/modules.md` 第四部分。
+- **谁引入谁（为了不怕引入环）**：
+  - 各张表（工具分组、权限项、接口规则、设置分区、拉取、空间设置、评审事实）和核心路径不引入宿主，只从两个不依赖别人的文件取东西：`src/kernel/modules/sync.ts`（模块表和“按启用集合重算”的登记）、`extension-points.ts`（`extensions(point)` 和 `extend`）。
+  - 宿主 `host.ts` 只由组装的地方加载：打开数据目录（`core/app.ts`）、数据库迁移、工具总表、启动、命令行。模块表 `src/app/module-list.ts` 加载完后通知宿主，谁先加载都行。
+  - 清单只引入类型、常量和参数结构。处理者在被调用时才加载实现；核心路径要同步问的（空间设置校验、评审事实、工作区占用、运行工具授权）由模块的实现在加载时绑定或登记，实现没加载就被调到会直接报错。
+  - 模块的实现（工具和上面这些绑定）列在 `src/app/module-code.ts`，打开数据目录和加载工具总表时都会带上。
+  - 验证办法：把内核、权限、插件宿主和各模块的近三百个文件逐个当入口原生加载；`test/esm.test.ts` 固定了其中几张表的文件。重构前就有的两处互相引入（`core/file-refs.ts`、`core/pull-repos.ts` 和 `db.ts`）没动。
+- **核心路径不再直接调设计模块**：六个登记点 `agentTurns`（`jobs.ts` 的 agent 运行按 input 标记分给模块）、`codeTurnGuards`（`code.ts` 的编码轮守卫，连带成员进沙箱、整批只评审一次）、`reviewFacts`（评审事实，`review.ts` 的字段表按启用模块重算）、`workspaceHolders`（`code-branch.ts` 回收工作区前问占用者）、`replyClaims`（`lark-bot.ts` 的回复认领）、`pluginProbe`（插件的 `saveProbe`），加上空间设置：`core/spaces.ts` 对每个声明了 `spaceSettings` 的模块，值变了才交给它的 `normalize`，模块关着时改值返回 400“模块已关闭”。登记点的类型各在走它的路径旁边（`src/kernel/agent/agent-turns.ts`、`src/loops/coding/extension-points.ts`、`src/kernel/channels/reply-claims.ts`、`src/kernel/modules/plugin-probe.ts`），设计模块的处理者在 `src/uidesign/module/hooks.ts`。`Probe`、`ProbeNode`、`Tokens` 移到 `packages/plugin-sdk/probe.ts`，`plugins/figma` 不再类型引入宿主。依赖方向里编码环节、身份、插件宿主、飞书对设计模块的引入清零。模块关着时进行中的原型运行不取消：已经排进来的带 `uidesignProto` 的运行会被当普通助手轮跑，在 worker 处拦下是另一件（`runInputKeys`）。
+- **还没做的**：模块关着时它随带的插件档案仍然加载，已经排进来的原型运行没有取消；没有设置界面，设置卡、空间设置页、账号页、数据页里设计模块的部分还显示；`ToolContext` 类型还在 `tools.ts`；工具在列表里的先后顺序变了（搬出去的排到最前，跑过的测试没有依赖顺序的）。拆法见 `restructure/modules.md` 第四部分。

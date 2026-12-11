@@ -82,7 +82,7 @@ import type { WorktreeRef } from "./worktree-index.ts";
 import { runAccount } from "./run-account.ts";
 import { accountOf, egressRequested, egressSupport, type WorkspaceMounts } from "./sandbox.ts";
 import { currentRules } from "./operation-policy.ts";
-import { extensions } from "../kernel/modules/host.ts";
+import { extensions } from "../kernel/modules/extension-points.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 

@@ -55,8 +55,7 @@ import { checkFields, checkView, fieldsSchema, viewSchema } from "./ui-blocks.ts
 import { def, tools, type Tool } from "../kernel/tools/registry.ts";
 import { canRead, codeSpace, inScope, runThread, space, writeSpace } from "../kernel/tools/scope.ts";
 // Tools that live with their module register themselves on import (docs/v2/restructure.md §4).
-import "../mocks/tools/index.ts";
-import "../uidesign/tools/index.ts";
+import "../app/module-code.ts";
 const PAGE_MAX_CHARS = 300_000;
 import { createHash, randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -75,7 +74,8 @@ import type { ResolvedInvite } from "../channels/lark-invite.ts";
 import { studyPushSchema, proposalSchema, trialReportSchema, ledgerSchema, recordFindingSchema, followTrialSchema,closeDirectionSchema, reviseStudyFindingSchema, queueStudyFixesSchema } from "../studies/schema.ts";
 import { attachText, deleteArtifacts, evidenceTextSchema } from "./artifacts.ts";
 import { memberToolAccess, trimTools } from "../auth/tools.ts";
-import { extensions } from "../kernel/modules/host.ts";
+import { extensions } from "../kernel/modules/extension-points.ts";
+import "../kernel/modules/host.ts";
 import { webRead, webReady, webSearch } from "../web/service.ts";
 import { featuresOff } from "../auth/connections.ts";
 import { featuresOf, larkDomainFeature } from "../auth/features.ts";

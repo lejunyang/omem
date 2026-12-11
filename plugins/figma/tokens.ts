@@ -1,4 +1,4 @@
-import type { Tokens } from "../../src/uidesign/types.ts";
+import type { Tokens } from "../../packages/plugin-sdk/probe.ts";
 import { figmaColor, type FigmaNode } from "./probe.ts";
 
 /**

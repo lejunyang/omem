@@ -1,0 +1,6 @@
+// The code of the built-in modules that registers itself when loaded: their tools, and the
+// implementations behind what their manifests are asked synchronously (a module's tools/index.ts).
+// Loaded wherever a data directory is opened (core/app.ts) and wherever the tools are (agents/tools.ts),
+// so the manifests themselves can stay thin (src/app/module-list.ts).
+import "../mocks/tools/index.ts";
+import "../uidesign/tools/index.ts";
