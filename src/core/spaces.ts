@@ -2,8 +2,8 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { browserSitesSchema } from "../mocks/site-settings.ts";
-import { checkFixPaths, checkPlayground, checkRepoProto } from "../uidesign/repo-proto.ts";
-import { checkSpecScopes } from "../uidesign/spec-scope.ts";
+import { modules } from "../kernel/modules/host.ts";
+import { moduleEnabled } from "../kernel/modules/switch.ts";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { commitLibrary } from "./git.ts";
@@ -128,63 +128,12 @@ export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "na
     for (const site of parsed.data) siteRepository(app, s, site.repo);
     patch = { ...patch, settings: { ...patch.settings, sites: parsed.data } };
   }
-  // A repository's prototype conventions (uidesign/repo-proto.ts), checked when they change.
-  const proto = (v: unknown) => (v as { repoProto?: unknown } | undefined)?.repoProto;
-  const nextProto = patch.settings ? proto(patch.settings.uidesign) : undefined;
-  if (nextProto !== undefined && nextProto !== null && !sameJson(nextProto, proto(s.settings.uidesign))) {
-    let clean;
-    try {
-      clean = checkRepoProto(nextProto);
-    } catch (e) {
-      throw new HttpError(400, `原型约定有误：${(e as Error).message}`);
-    }
-    patch = { ...patch, settings: { ...patch.settings, uidesign: { ...(patch.settings!.uidesign as object), repoProto: clean } } };
-  }
-  // The prototype workspace for standalone pages (uidesign/playground.ts), checked when it changes.
-  const ground = (v: unknown) => (v as { playground?: unknown } | undefined)?.playground;
-  const nextGround = patch.settings ? ground(patch.settings.uidesign) : undefined;
-  if (nextGround !== undefined && nextGround !== null && nextGround !== "" && !sameJson(nextGround, ground(s.settings.uidesign))) {
-    let clean;
-    try {
-      clean = checkPlayground(nextGround);
-    } catch (e) {
-      throw new HttpError(400, `原型工作区设置有误：${(e as Error).message}`);
-    }
-    patch = { ...patch, settings: { ...patch.settings, uidesign: { ...(patch.settings!.uidesign as object), playground: clean } } };
-  }
-  // Where a style-only delegation may change files (uidesign/fix.ts), checked when it changes.
-  const fixPaths = (v: unknown) => (v as { fixPaths?: unknown } | undefined)?.fixPaths;
-  const nextFix = patch.settings ? fixPaths(patch.settings.uidesign) : undefined;
-  if (nextFix !== undefined && nextFix !== null && !sameJson(nextFix, fixPaths(s.settings.uidesign))) {
-    let clean;
-    try {
-      clean = checkFixPaths(nextFix);
-    } catch (e) {
-      throw new HttpError(400, `只改样式的路径有误：${(e as Error).message}`);
-    }
-    patch = { ...patch, settings: { ...patch.settings, uidesign: { ...(patch.settings!.uidesign as object), fixPaths: clean } } };
-  }
-  // Other specs for some folders or pages (uidesign/spec.ts), checked when they change; a spec not in the library yet is let through.
-  const scopes = (v: unknown) => (v as { specs?: unknown } | undefined)?.specs;
-  const nextScopes = patch.settings ? scopes(patch.settings.uidesign) : undefined;
-  if (nextScopes !== undefined && nextScopes !== null && !sameJson(nextScopes, scopes(s.settings.uidesign))) {
-    let clean;
-    try {
-      clean = checkSpecScopes(nextScopes);
-    } catch (e) {
-      throw new HttpError(400, `按目录或页面用的设计规范有误：${(e as Error).message}`);
-    }
-    patch = { ...patch, settings: { ...patch.settings, uidesign: { ...(patch.settings!.uidesign as object), specs: clean } } };
-  }
-  const previewMock = (v: unknown) => (v as { previewMock?: unknown } | undefined)?.previewMock;
-  const nextMock = previewMock(patch.settings?.uidesign);
-  if (nextMock != null && !sameJson(nextMock, previewMock(s.settings.uidesign))) {
-    const parsed = previewMockSettingsSchema.safeParse(nextMock);
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      throw new HttpError(400, `预览 Mock 设置有误：uidesign.previewMock${issue.path.length ? "." + issue.path.join(".") : ""}：${issue.message}`);
-    }
-    patch = { ...patch, settings: { ...patch.settings, uidesign: { ...(patch.settings!.uidesign as object), previewMock: parsed.data } } };
+  // A module's key of the settings (the design module's `uidesign`): checked and cleaned by the module
+  // when its value changes; while the module is off, kept as it is and not to be changed.
+  for (const m of modules()) {
+    if (!m.spaceSettings || !patch.settings || sameJson(patch.settings[m.id], s.settings[m.id])) continue;
+    if (!moduleEnabled(m.id)) throw new HttpError(400, `模块已关闭：${m.label}（${m.id}）的空间设置不能修改`);
+    patch = { ...patch, settings: { ...patch.settings, [m.id]: m.spaceSettings.normalize(patch.settings[m.id], s.settings[m.id]) } };
   }
   run(
     app.db,
