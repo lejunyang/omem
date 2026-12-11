@@ -6,7 +6,7 @@ import { OWNER } from "../core/users.ts";
 import { notify } from "../core/notify.ts";
 import { audit } from "../auth/permissions.ts";
 import { withBot } from "../core/bot-context.ts";
-import { larkClientFor, sendLark } from "../channels/lark-send.ts";
+import { botAddFailure, larkClientFor, sendLark } from "../channels/lark-send.ts";
 import { resolveMention } from "../channels/lark-people.ts";
 import { requireInstance, updateSituation, type SituationInstance } from "./instances.ts";
 import { requireSituation } from "./settings.ts";
@@ -37,7 +37,8 @@ async function inviteTargets(app: App, i: SituationInstance, targets: Target[], 
   for (const type of ["open_id", "user_id"] as const) {
     const ids = targets.filter(p => p.id.startsWith("ou_") === (type === "open_id")).map(p => p.id);
     if (!ids.length) continue;
-    const r = await larkClientFor("main").im.chatMembers.create({ path: { chat_id: i.chatId! }, params: { member_id_type: type, succeed_type: 1 }, data: { id_list: ids } });
+    const r = await larkClientFor("main").im.chatMembers.create({ path: { chat_id: i.chatId! }, params: { member_id_type: type, succeed_type: 1 }, data: { id_list: ids } })
+      .catch((error: unknown) => { throw new Error(botAddFailure(error)); });
     audit(app, OWNER, "situation.invite", i.chatId!, { runId, people: targets, code: r.code ?? 0 });
     if (r.code || r.data?.invalid_id_list?.length || r.data?.not_existed_id_list?.length) throw new Error(r.msg ?? "群拒绝加入");
   }

@@ -33,7 +33,9 @@ describe("feishu bot setup", () => {
     expect(seen.addons.events.items.tenant).toContain("im.message.receive_v1");
     expect(seen.addons.callbacks.items).toContain("card.action.trigger");
     expect(seen.addons.scopes.tenant).toEqual(expect.arrayContaining(["im:message", "im:message:send_as_bot", "im:resource", "cardkit:card:write"]));
-    expect(LARK_BOT_ADDONS.scopes.tenant.some((s) => /permission|chat:delete|chat.members:write/.test(s))).toBe(false);
+    // Adding people to a group the bot is in, nothing wider: no group admin, deletion or permission scopes.
+    expect(LARK_BOT_ADDONS.scopes.tenant).toContain("im:chat.members:write_only");
+    expect(LARK_BOT_ADDONS.scopes.tenant.some((s) => /permission|chat:delete|^im:chat$|chat:update/.test(s))).toBe(false);
   });
 
   it("updates an existing app and refuses credentials for a different one", async () => {

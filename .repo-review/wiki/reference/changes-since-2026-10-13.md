@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-11
 ---
 
+## 2026-12-11：借凭据不再拉人进群，确认卡上加“进入群聊”；机器人申请加人权限
+
+借凭据的确认卡发出时，宿主会让机器人把不在来源群里的持有人拉进群，好在群里给他一张临时卡。机器人应用没开通 `im:chat.members:write_only`，飞书回 400（99991672），运行事件只写了“Request failed with status code 400”。`lark-setup.ts` 的权限清单里注释写着机器人不往已有群加人，可 `lark_invite` 先由机器人拉、持续跟进的升级拉人都靠它：前者失败时不留记录直接改用本人身份，后者整步失败。
+
+- **不自动拉人**（`src/channels/lark-credential-confirm.ts` 的 `remindHolderInGroup`）：只有持有人已在来源群时才发群内临时卡。
+- **“进入群聊”**（`joinCredentialChat`，`src/agents/credential-confirm.ts` 在来自飞书群的请求上加 `ui.actions` 的 `credential:join`，`src/channels/lark-actions.ts` 处理）：只有持有人能点，问题还开着时有效，点了不算回答；机器人拉不进且开了 `credentials.confirm.inviteAsOwner` 才用本人身份，同时通知本人。写 `credentials.confirm.join` 审计和运行事件。`hasUi` 把只有 `actions` 的 `ui` 也算上（原来会被丢掉）。
+- **权限和错误说明**：机器人权限清单加 `im:chat.members:write_only`；`src/channels/lark-send.ts` 的 `botAddFailure` 把飞书错误码写成人话（99991672 点名缺的权限），借凭据、`lark_invite`（写进错误日志）和升级拉人（`src/situations/escalations.ts`）都用它。
+- 测试：`test/lark-credential-confirm.test.ts`（在群、不在群、网页、私聊四种卡片；进入群聊的机器人拉进、缺权限、本人身份接手）。
+
 ## 2026-12-11：借登录只问确认有权限的人，同一资源一轮只借一次
 
 一位成员查一个网关 PSM 的日志没权限，本人的登录预检也说没有，宿主随后给两位从没开放过凭据的同事各发了一张“想借用你的凭据”卡片：候选人只是最近用过同一种凭据的人，卡片先发、同意后才预检（同意的那位预检出也没权限）；助手并行发的几条查询各自找人，45 秒内问了两个人；其中一条看到已有卡在等，返回的却是“持有人没同意”。

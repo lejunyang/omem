@@ -192,6 +192,15 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
     const by = operatorUser() ?? operator;
     // A button beside the answer (ui.actions): it does its own thing and the question stays open, card as it is.
     const side = /^long-task:(pause|resume):([^:]+)$/.exec(String(value?.action ?? ""));
+    if (String(value?.action ?? "") === "credential:join") {
+      // A credential question's 进入群聊: the holder asks to be added to the group the question came from.
+      const { joinCredentialChat } = await import("./lark-credential-confirm.ts");
+      try {
+        return { toast: { type: "success", content: await joinCredentialChat(app, String((inter.payload as { askId?: string }).askId ?? ""), operatorUser()) } };
+      } catch (e) {
+        return { toast: { type: "error", content: (e as Error).message.slice(0, 80) } };
+      }
+    }
     if (side) {
       const { longTaskCardAction } = await import("./long-task-card.ts");
       return { toast: (await longTaskCardAction(app, { taskId: side[2], op: side[1] as "pause" | "resume", askId: String((inter.payload as { askId?: string }).askId ?? ""), userId: operatorUser() })).toast };

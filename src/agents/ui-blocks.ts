@@ -188,7 +188,7 @@ export type AskUi = {
 export type Tone = "info" | "success" | "warning" | "danger" | "neutral";
 export type CardHead = { title?: string; subtitle?: string; tag?: { text: string; tone: Tone } };
 /** Whether a question's `ui` has anything to keep. */
-export const hasUi = (ui: AskUi | null | undefined) => !!ui && !!(ui.fields?.length || ui.view?.length || ui.head || ui.body || ui.links?.length);
+export const hasUi = (ui: AskUi | null | undefined) => !!ui && !!(ui.fields?.length || ui.view?.length || ui.head || ui.body || ui.links?.length || ui.actions?.length);
 
 /** Check a question's fields once, when the agent hands them in. */
 export function checkFields(fields: UiField[]) {
