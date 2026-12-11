@@ -7,6 +7,7 @@ updated: 2026-12-12
 
 ## 2026-12-12：重构方案和结构守卫
 
+- **M1 关闭模块时仍可管理权限**：角色和成员覆盖按全部模块声明校验名称、全局与空间作用域。关闭模块后仍可保存原权限，权限目录和实际授权继续按启用集合生效。从 `src/auth/capabilities.ts` 的 `declaredCapability`、`src/auth/permissions.ts`、`src/auth/http.ts` 读起；回归在 `test/kernel/module-routes.test.ts`。
 - **M1 设计模块迁移**：设计模块的十组路由、41 条规则和三项权限搬到 `src/uidesign/module/http.ts`、`module/access.ts`；修复与转正监听、预览批注和 Mock 钩子搬到 `module/start.ts`。这些部件在调用时动态加载实现，核心三个文件不再引用设计模块。主程序在 worker 前等待模块启动；独立服务器使用同一个启动部件，预览行为保持。清单的 `start` 返回类型支持异步停止函数。
 - **M1 宿主接通模块声明**：权限项、接口规则按启用集合重算，权限关闭后对所有人失效而原授权保留；接口在核心路由之后登记，公开规则跳过登录。`GET /api/modules` 向登录用户返回启用模块。`finish_task` 和运行工具权限遍历模块声明的两个扩展点，设计模块登记原处理者。从 `src/auth/capabilities.ts`、`src/auth/routes.ts`、`src/kernel/tools/module-hooks.ts` 读起；关闭和恢复的入口测试在 `test/kernel/module-routes.test.ts`。
 
