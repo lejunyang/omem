@@ -1,0 +1,461 @@
+import ts from "typescript";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+export const CATEGORIES = ["default", "literal", "gate", "owner-of", "recipient", "payer", "other", "pending"] as const;
+export type Category = typeof CATEGORIES[number];
+export type GateKind = "admin" | "decision";
+export interface Override {
+  file: string;
+  /** Restrict a reviewed exception to a function or source line; never override defaults/imports. */
+  function?: string;
+  line?: number;
+  column?: number;
+  /** Only refine unresolved entries unless an individual reviewed location is specified. */
+  from?: Category;
+  category: Category;
+  gateKind?: GateKind;
+  reason: string;
+}
+export interface Entry {
+  file: string;
+  line: number;
+  column: number;
+  function: string;
+  category: Category;
+  gateKind?: GateKind;
+  reason: string;
+  syntax: string;
+  background: boolean;
+  parameter?: { name: string; index: number; omittedCalls: number | null; explicitUndefinedCalls: number | null };
+}
+export interface Inventory {
+  filesScanned: number;
+  entries: Entry[];
+  counts: Record<Category, { references: number; files: number }>;
+  directories: Record<string, Record<Category, number>>;
+  gates: Record<GateKind | "pending", number>;
+}
+
+/** Positions reviewed against the phase-0 snapshot; new/shifted sites remain mechanically classified. */
+const REVIEWED: readonly { file: string; category: Category; gateKind?: GateKind; reason: string; positions: readonly [number, number][] }[] = [
+  { file: "src/agents/accounts.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[261, 43], [1161, 27], [1162, 93]] },
+  { file: "src/agents/ai-command.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[24, 18], [29, 18], [38, 31], [47, 20], [55, 20], [69, 18]] },
+  { file: "src/agents/ai-policy-proposal.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[229, 62], [273, 22]] },
+  { file: "src/agents/ai-spec.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[232, 18], [236, 31], [237, 45], [261, 20], [266, 55]] },
+  { file: "src/agents/approval-ladder.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[75, 41]] },
+  { file: "src/agents/assistants.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[149, 51]] },
+  { file: "src/agents/assistants.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[84, 107]] },
+  { file: "src/agents/assistants.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[74, 30], [76, 27], [110, 18], [133, 20]] },
+  { file: "src/agents/attachments.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[32, 18], [41, 20]] },
+  { file: "src/agents/behavior-changes.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[751, 14], [751, 38]] },
+  { file: "src/agents/behavior-changes.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[122, 32], [389, 47]] },
+  { file: "src/agents/behavior-changes.ts", category: "pending", reason: "筛选本人行为事件，受益人维护与全库维护的边界要在第 3 期明确", positions: [[120, 72]] },
+  { file: "src/agents/cloud-probe.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[201, 18], [350, 18]] },
+  { file: "src/agents/cloud-probe.ts", category: "owner-of", reason: "个人连接、探测缓存、演示或对话的归属", positions: [[138, 142], [321, 18]] },
+  { file: "src/agents/code-branch.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[862, 29]] },
+  { file: "src/agents/code-ci.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[448, 44], [465, 39]] },
+  { file: "src/agents/code-delivery.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[25, 32], [34, 31]] },
+  { file: "src/agents/code-loop.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[572, 14], [1036, 14]] },
+  { file: "src/agents/code-steer.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[73, 14]] },
+  { file: "src/agents/code-stops.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[217, 35]] },
+  { file: "src/agents/code-tasks.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[1123, 38]] },
+  { file: "src/agents/code.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[1745, 18], [1748, 94]] },
+  { file: "src/agents/code.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[859, 31]] },
+  { file: "src/agents/command-executor.ts", category: "owner-of", reason: "命令执行使用连接或凭据持有人的登录和个人目录", positions: [[105, 35], [149, 71], [151, 28], [163, 18], [185, 54], [195, 16], [233, 36], [254, 34], [259, 97], [300, 54], [300, 72], [318, 28], [322, 72], [334, 55]] },
+  { file: "src/agents/command-gate.ts", category: "gate", gateKind: "decision", reason: "命令审批、操作认定或代答授权的决定权", positions: [[644, 16], [656, 95], [876, 48], [1141, 43], [1346, 40], [1354, 80], [1658, 16], [1662, 68], [1667, 16], [1667, 40], [1671, 16], [1676, 37], [1691, 16], [1713, 56]] },
+  { file: "src/agents/command-gate.ts", category: "owner-of", reason: "命令执行使用连接或凭据持有人的登录和个人目录", positions: [[1070, 18], [1118, 19], [1120, 19]] },
+  { file: "src/agents/command-trouble.ts", category: "owner-of", reason: "命令执行使用连接或凭据持有人的登录和个人目录", positions: [[149, 72], [302, 56]] },
+  { file: "src/agents/commands.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[534, 26], [558, 37], [604, 39]] },
+  { file: "src/agents/commands.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[268, 22], [287, 22], [384, 22]] },
+  { file: "src/agents/commands.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[172, 63], [173, 32], [507, 48]] },
+  { file: "src/agents/commands.ts", category: "owner-of", reason: "个人连接、探测缓存、演示或对话的归属", positions: [[663, 37], [686, 37]] },
+  { file: "src/agents/conversation-review.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[63, 18], [143, 18]] },
+  { file: "src/agents/credential-confirm.ts", category: "gate", gateKind: "decision", reason: "命令审批、操作认定或代答授权的决定权", positions: [[40, 14]] },
+  { file: "src/agents/credential-execution.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[872, 18]] },
+  { file: "src/agents/credential-execution.ts", category: "owner-of", reason: "命令执行使用连接或凭据持有人的登录和个人目录", positions: [[125, 79], [236, 119], [238, 67], [246, 88], [393, 30], [410, 37], [424, 44], [440, 31], [463, 35], [490, 74], [491, 17], [586, 173], [604, 91], [611, 96], [624, 98], [777, 49], [799, 16], [809, 71], [809, 119], [845, 38]] },
+  { file: "src/agents/credential-outcome.ts", category: "owner-of", reason: "命令执行使用连接或凭据持有人的登录和个人目录", positions: [[43, 24], [43, 57]] },
+  { file: "src/agents/credential-registry.ts", category: "owner-of", reason: "命令执行使用连接或凭据持有人的登录和个人目录", positions: [[141, 59]] },
+  { file: "src/agents/credentials.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[757, 21], [760, 20]] },
+  { file: "src/agents/credentials.ts", category: "owner-of", reason: "命令执行使用连接或凭据持有人的登录和个人目录", positions: [[65, 87], [114, 18], [117, 27], [170, 23], [171, 14], [181, 22], [186, 38], [310, 84], [382, 50], [579, 17], [748, 14], [752, 24]] },
+  { file: "src/agents/desktop-executor.ts", category: "owner-of", reason: "命令执行使用连接或凭据持有人的登录和个人目录", positions: [[38, 28]] },
+  { file: "src/agents/doubao-auth.ts", category: "owner-of", reason: "命令执行使用连接或凭据持有人的登录和个人目录", positions: [[11, 18], [13, 18]] },
+  { file: "src/agents/egress-run.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[127, 49]] },
+  { file: "src/agents/evolution.ts", category: "gate", gateKind: "decision", reason: "命令审批、操作认定或代答授权的决定权", positions: [[282, 51]] },
+  { file: "src/agents/front-desk.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[55, 74], [55, 94]] },
+  { file: "src/agents/front-desk.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[70, 143]] },
+  { file: "src/agents/front-desk.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[248, 18], [319, 26]] },
+  { file: "src/agents/inbox.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[116, 57], [316, 108], [341, 73]] },
+  { file: "src/agents/inbox.ts", category: "owner-of", reason: "个人连接、探测缓存、演示或对话的归属", positions: [[250, 42]] },
+  { file: "src/agents/inbox.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[210, 42], [222, 134]] },
+  { file: "src/agents/jobs.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[1021, 27], [1432, 19], [1432, 67], [1436, 30], [1455, 16], [1504, 57], [1520, 138], [1524, 33]] },
+  { file: "src/agents/live-progress.ts", category: "gate", gateKind: "admin", reason: "后台工具标题含执行细节，按实例管理查看权限隔离", positions: [[40, 38]] },
+  { file: "src/agents/operation-facts.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[73, 14], [82, 14]] },
+  { file: "src/agents/own-run.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[131, 77]] },
+  { file: "src/agents/owner-now.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[236, 37]] },
+  { file: "src/agents/owner-now.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[77, 20]] },
+  { file: "src/agents/peer-agent.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[109, 18]] },
+  { file: "src/agents/peer-agent.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[155, 26], [156, 77]] },
+  { file: "src/agents/peer-agent.ts", category: "other", reason: "展示名字、来源标签或用户枚举", positions: [[153, 34]] },
+  { file: "src/agents/peer-work.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[27, 24], [58, 34]] },
+  { file: "src/agents/person-sessions.ts", category: "other", reason: "展示名字、来源标签或用户枚举", positions: [[52, 18]] },
+  { file: "src/agents/person-sessions.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[41, 48], [47, 58]] },
+  { file: "src/agents/personal-skills.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[36, 21], [134, 49], [150, 29]] },
+  { file: "src/agents/preview-access.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[33, 18], [150, 18]] },
+  { file: "src/agents/probe.ts", category: "owner-of", reason: "个人连接、探测缓存、演示或对话的归属", positions: [[117, 45], [122, 50], [122, 111], [233, 28]] },
+  { file: "src/agents/protected-run.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[62, 104]] },
+  { file: "src/agents/quiet-followup.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[40, 118]] },
+  { file: "src/agents/reply-outcomes.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[124, 73], [412, 152], [425, 28]] },
+  { file: "src/agents/review-sync.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[99, 14]] },
+  { file: "src/agents/run-account.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[29, 40]] },
+  { file: "src/agents/run-writes.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[107, 16], [118, 16]] },
+  { file: "src/agents/runner.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[597, 43], [733, 161], [748, 30], [753, 42], [766, 33], [780, 192], [785, 39], [816, 23], [863, 27], [878, 30], [916, 33], [951, 280], [1632, 54]] },
+  { file: "src/agents/runner.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[827, 116], [879, 45], [879, 1007]] },
+  { file: "src/agents/runner.ts", category: "owner-of", reason: "个人连接、探测缓存、演示或对话的归属", positions: [[455, 41]] },
+  { file: "src/agents/runner.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[581, 27]] },
+  { file: "src/agents/runner.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[756, 50]] },
+  { file: "src/agents/sandbox-grants.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[187, 17], [221, 17], [277, 29], [320, 80]] },
+  { file: "src/agents/sessions.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[397, 34], [408, 31]] },
+  { file: "src/agents/skill-promote.ts", category: "other", reason: "展示名字、来源标签或用户枚举", positions: [[130, 20]] },
+  { file: "src/agents/space-payer.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[81, 99]] },
+  { file: "src/agents/steer.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[167, 20], [174, 18]] },
+  { file: "src/agents/steer.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[110, 27]] },
+  { file: "src/agents/tools.ts", category: "gate", gateKind: "decision", reason: "命令审批、操作认定或代答授权的决定权", positions: [[10439, 52]] },
+  { file: "src/agents/tools.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[1402, 35], [2759, 35], [2867, 37], [3653, 35], [3662, 80], [3759, 78], [5482, 23], [5733, 35], [6381, 35], [6623, 45], [7071, 41], [7071, 76], [8728, 35], [8779, 35], [8849, 35], [8861, 35]] },
+  { file: "src/agents/tools.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[1185, 38], [1854, 37], [2150, 35], [5352, 37], [5717, 70], [6462, 33], [8452, 35], [8808, 49], [10387, 48]] },
+  { file: "src/agents/tools.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[3737, 100], [3737, 108], [4197, 75], [4889, 35], [5960, 17], [10540, 74]] },
+  { file: "src/agents/tools.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[301, 25], [458, 52], [1678, 62], [1890, 44], [2184, 24], [2323, 26], [2529, 75], [2593, 48], [2595, 33], [3727, 29], [3856, 15], [5121, 24], [5791, 16], [5900, 47], [6008, 90], [6813, 18], [7100, 28], [7106, 16], [7221, 33], [7242, 51], [7513, 46], [7792, 18], [10581, 29], [10584, 29]] },
+  { file: "src/agents/tools.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[1113, 35], [2108, 35], [2819, 49], [2819, 163], [4869, 49], [5756, 132], [5996, 45]] },
+  { file: "src/agents/turn-others.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[29, 35], [35, 83], [36, 135], [40, 78], [50, 93]] },
+  { file: "src/auth/audit-view.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[194, 159]] },
+  { file: "src/auth/chat-readers.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[45, 18], [164, 18], [197, 18], [214, 18]] },
+  { file: "src/auth/external-tools.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[49, 16]] },
+  { file: "src/auth/http.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[425, 98], [480, 22], [483, 16], [666, 33], [673, 25]] },
+  { file: "src/auth/http.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[54, 33], [263, 59], [470, 60]] },
+  { file: "src/auth/lark-user.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[70, 18]] },
+  { file: "src/auth/login.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[197, 50], [233, 185]] },
+  { file: "src/auth/member-management.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[31, 17]] },
+  { file: "src/auth/stored-files.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[27, 18]] },
+  { file: "src/browser/watches.ts", category: "gate", gateKind: "admin", reason: "实例设置、全库管理或管理权限的例外", positions: [[53, 16]] },
+  { file: "src/channels/common.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[63, 45]] },
+  { file: "src/channels/doubao-send.ts", category: "gate", gateKind: "decision", reason: "处理卡片、模型确认或通知反馈", positions: [[230, 11]] },
+  { file: "src/channels/lark-actions.ts", category: "gate", gateKind: "decision", reason: "处理卡片、模型确认或通知反馈", positions: [[410, 30], [490, 65], [525, 28]] },
+  { file: "src/channels/lark-actions.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[161, 37], [545, 29], [549, 27]] },
+  { file: "src/channels/lark-asks.ts", category: "recipient", reason: "选择私聊收件人、通知目标或草稿确认人", positions: [[242, 35], [247, 35], [265, 33]] },
+  { file: "src/channels/lark-bot.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[1401, 27]] },
+  { file: "src/channels/lark-bot.ts", category: "owner-of", reason: "采集身份、自己的聊天或关注资源的归属", positions: [[992, 52], [1022, 293], [1065, 16], [1070, 44], [1079, 80], [1337, 22]] },
+  { file: "src/channels/lark-bot.ts", category: "recipient", reason: "选择私聊收件人、通知目标或草稿确认人", positions: [[306, 22], [319, 22], [1130, 205]] },
+  { file: "src/channels/lark-bots.ts", category: "other", reason: "展示称呼、审计标签或用户枚举", positions: [[50, 44]] },
+  { file: "src/channels/lark-bots.ts", category: "owner-of", reason: "采集身份、自己的聊天或关注资源的归属", positions: [[151, 51]] },
+  { file: "src/channels/lark-credential-confirm.ts", category: "recipient", reason: "选择私聊收件人、通知目标或草稿确认人", positions: [[37, 29], [39, 55]] },
+  { file: "src/channels/lark-doc-filter.ts", category: "owner-of", reason: "采集身份、自己的聊天或关注资源的归属", positions: [[48, 28], [76, 83], [101, 44], [111, 212], [111, 317]] },
+  { file: "src/channels/lark-docs.ts", category: "owner-of", reason: "采集身份、自己的聊天或关注资源的归属", positions: [[979, 53], [995, 18], [1003, 21], [1050, 34], [1330, 22]] },
+  { file: "src/channels/lark-invite.ts", category: "owner-of", reason: "采集身份、自己的聊天或关注资源的归属", positions: [[292, 190], [324, 34]] },
+  { file: "src/channels/lark-invite.ts", category: "recipient", reason: "选择私聊收件人、通知目标或草稿确认人", positions: [[326, 52], [392, 26], [393, 33], [410, 35], [472, 132]] },
+  { file: "src/channels/lark-message-action.ts", category: "literal", reason: "审计中直接记录本人的动作", positions: [[499, 78]] },
+  { file: "src/channels/lark-message-action.ts", category: "owner-of", reason: "采集身份、自己的聊天或关注资源的归属", positions: [[205, 21], [248, 28], [288, 18], [313, 22], [477, 120], [494, 18]] },
+  { file: "src/channels/lark-message-action.ts", category: "recipient", reason: "选择私聊收件人、通知目标或草稿确认人", positions: [[392, 34], [393, 67], [522, 134]] },
+  { file: "src/channels/lark-watch.ts", category: "owner-of", reason: "采集身份、自己的聊天或关注资源的归属", positions: [[286, 26], [405, 200]] },
+  { file: "src/channels/listen-assist.ts", category: "recipient", reason: "选择私聊收件人、通知目标或草稿确认人", positions: [[97, 25], [163, 31]] },
+  { file: "src/channels/listen-http.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[163, 22], [171, 20]] },
+  { file: "src/channels/listen-http.ts", category: "owner-of", reason: "采集身份、自己的聊天或关注资源的归属", positions: [[118, 29], [177, 20], [208, 20], [216, 20], [261, 22], [293, 48], [300, 75], [309, 75], [347, 74], [347, 104]] },
+  { file: "src/channels/listen-member.ts", category: "owner-of", reason: "采集身份、自己的聊天或关注资源的归属", positions: [[116, 84], [142, 18], [167, 18], [192, 18]] },
+  { file: "src/channels/listen-triage.ts", category: "recipient", reason: "选择私聊收件人、通知目标或草稿确认人", positions: [[57, 51]] },
+  { file: "src/channels/listen.ts", category: "owner-of", reason: "采集身份、自己的聊天或关注资源的归属", positions: [[259, 106], [406, 142], [420, 84]] },
+  { file: "src/channels/mention-reply.ts", category: "recipient", reason: "选择私聊收件人、通知目标或草稿确认人", positions: [[327, 31], [354, 31]] },
+  { file: "src/channels/owner-notification-knowledge.ts", category: "recipient", reason: "选择私聊收件人、通知目标或草稿确认人", positions: [[94, 53]] },
+  { file: "src/channels/watch-trial.ts", category: "other", reason: "展示名字、来源标签或用户枚举", positions: [[104, 77]] },
+  { file: "src/channels/watch-trial.ts", category: "recipient", reason: "选择私聊收件人、通知目标或草稿确认人", positions: [[94, 18], [192, 32], [195, 98], [309, 48], [375, 26], [397, 20]] },
+  { file: "src/cli-main.ts", category: "other", reason: "用户映射、导入绑定、展示称呼或枚举顺序", positions: [[532, 29]] },
+  { file: "src/core/capture-space.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[50, 50]] },
+  { file: "src/core/capture-space.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[58, 18], [83, 18]] },
+  { file: "src/core/federation.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[57, 18]] },
+  { file: "src/core/member-assist.ts", category: "other", reason: "用户映射、导入绑定、展示称呼或枚举顺序", positions: [[141, 55]] },
+  { file: "src/core/member-assist.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[121, 18]] },
+  { file: "src/core/member-assist.ts", category: "recipient", reason: "按受益人选择日常通知、提问或摘要", positions: [[56, 18], [64, 21], [68, 70]] },
+  { file: "src/core/mesh-write.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[90, 33]] },
+  { file: "src/core/mesh.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[38, 46]] },
+  { file: "src/core/notify.ts", category: "other", reason: "用户映射、导入绑定、展示称呼或枚举顺序", positions: [[336, 27]] },
+  { file: "src/core/peer-acp.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[106, 40]] },
+  { file: "src/core/peer-back.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[92, 74]] },
+  { file: "src/core/peers.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[125, 49]] },
+  { file: "src/core/run-trigger.ts", category: "other", reason: "用户映射、导入绑定、展示称呼或枚举顺序", positions: [[37, 44], [87, 32]] },
+  { file: "src/core/users.ts", category: "other", reason: "用户映射、导入绑定、展示称呼或枚举顺序", positions: [[208, 49], [341, 71], [348, 29], [356, 28]] },
+  { file: "src/data/http.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[186, 52]] },
+  { file: "src/evals/live-command.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[53, 71], [62, 86]] },
+  { file: "src/flows/blocker-facts.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[105, 23]] },
+  { file: "src/flows/commits.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[46, 91]] },
+  { file: "src/flows/engine.ts", category: "gate", gateKind: "decision", reason: "审批、流程决定、采纳或确认权限", positions: [[1269, 44]] },
+  { file: "src/flows/engine.ts", category: "other", reason: "用户映射、导入绑定、展示称呼或枚举顺序", positions: [[1271, 63]] },
+  { file: "src/flows/follow.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[476, 33]] },
+  { file: "src/flows/follow.ts", category: "other", reason: "用户映射、导入绑定、展示称呼或枚举顺序", positions: [[182, 94], [183, 64], [183, 93]] },
+  { file: "src/flows/people.ts", category: "other", reason: "用户映射、导入绑定、展示称呼或枚举顺序", positions: [[88, 17]] },
+  { file: "src/flows/review.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[271, 18]] },
+  { file: "src/flows/takeover.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[121, 49]] },
+  { file: "src/insights/insights.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[185, 20], [503, 20], [525, 146], [535, 96], [559, 20], [644, 213]] },
+  { file: "src/insights/insights.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[90, 20], [91, 20], [92, 20], [216, 28], [238, 27], [318, 34], [362, 130], [431, 129]] },
+  { file: "src/items/access.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[14, 31]] },
+  { file: "src/items/assigned-sweep.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[37, 65]] },
+  { file: "src/items/assigned-sweep.ts", category: "owner-of", reason: "个人连接、探测缓存、演示或对话的归属", positions: [[93, 18]] },
+  { file: "src/items/chain.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[196, 90]] },
+  { file: "src/items/deadline-check.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[45, 24], [46, 21], [86, 31]] },
+  { file: "src/items/evidence.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[45, 65]] },
+  { file: "src/items/expiry.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[334, 44]] },
+  { file: "src/items/lifecycle.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[348, 62]] },
+  { file: "src/items/lines.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[157, 27]] },
+  { file: "src/items/lines.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[104, 26], [183, 47]] },
+  { file: "src/items/materials.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[183, 66], [187, 34], [189, 22]] },
+  { file: "src/items/member-progress.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[39, 23]] },
+  { file: "src/items/member-progress.ts", category: "recipient", reason: "按受益人选择日常通知、提问或摘要", positions: [[98, 65]] },
+  { file: "src/items/member-routine.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[81, 18], [112, 18], [121, 21], [126, 21], [155, 18]] },
+  { file: "src/items/member-work.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[53, 21], [61, 27], [88, 18], [295, 51], [302, 78], [303, 109]] },
+  { file: "src/items/pending.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[117, 31], [171, 18]] },
+  { file: "src/items/people.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[95, 18], [149, 121]] },
+  { file: "src/items/shared-lines.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[199, 36], [328, 18]] },
+  { file: "src/items/today.ts", category: "recipient", reason: "按受益人选择日常通知、提问或摘要", positions: [[141, 74], [141, 99], [208, 18], [216, 18], [261, 28]] },
+  { file: "src/items/work-http.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[299, 45], [305, 22], [409, 22]] },
+  { file: "src/items/work-http.ts", category: "other", reason: "用户映射、导入绑定、展示称呼或枚举顺序", positions: [[340, 37]] },
+  { file: "src/items/work-http.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[135, 18], [137, 22], [163, 29], [169, 73], [178, 75], [211, 58], [281, 56], [288, 25], [326, 61], [329, 22], [337, 22], [379, 20]] },
+  { file: "src/items/work-http.ts", category: "payer", reason: "选 AI 后端、账号或读取额度状态", positions: [[439, 49]] },
+  { file: "src/mentions/reply-ladder.ts", category: "gate", gateKind: "decision", reason: "审批、流程决定、采纳或确认权限", positions: [[206, 51]] },
+  { file: "src/mocks/assist.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[94, 47]] },
+  { file: "src/mocks/sites.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[83, 22], [96, 35], [123, 22], [129, 22]] },
+  { file: "src/plugins/blocks.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[134, 36]] },
+  { file: "src/plugins/http.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[59, 22], [104, 22], [123, 22], [128, 22], [319, 50], [322, 42]] },
+  { file: "src/plugins/objects.ts", category: "other", reason: "用户映射、导入绑定、展示称呼或枚举顺序", positions: [[111, 13]] },
+  { file: "src/plugins/telemetry-destinations.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[16, 18]] },
+  { file: "src/plugins/telemetry.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[88, 28]] },
+  { file: "src/plugins/telemetry.ts", category: "other", reason: "用户映射、导入绑定、展示称呼或枚举顺序", positions: [[116, 83]] },
+  { file: "src/remote/agent-browser.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[71, 51], [73, 25]] },
+  { file: "src/remote/browser-bridge-http.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[20, 66]] },
+  { file: "src/remote/browser-skill-rules.ts", category: "gate", gateKind: "decision", reason: "审批、流程决定、采纳或确认权限", positions: [[75, 22], [87, 24]] },
+  { file: "src/remote/browser-tabs-plan.ts", category: "owner-of", reason: "个人连接、探测缓存、演示或对话的归属", positions: [[31, 18]] },
+  { file: "src/remote/browser-tabs-tools.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[17, 33], [17, 80]] },
+  { file: "src/remote/demos.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[48, 18], [107, 18]] },
+  { file: "src/remote/grants.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[96, 17], [113, 73]] },
+  { file: "src/remote/http.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[29, 18], [83, 233]] },
+  { file: "src/remote/lending.ts", category: "other", reason: "用户映射、导入绑定、展示称呼或枚举顺序", positions: [[349, 38]] },
+  { file: "src/remote/lending.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[74, 49], [86, 18]] },
+  { file: "src/remote/operation-rule.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[63, 52]] },
+  { file: "src/remote/operation-rule.ts", category: "gate", gateKind: "decision", reason: "审批、流程决定、采纳或确认权限", positions: [[118, 22]] },
+  { file: "src/remote/profiles.ts", category: "other", reason: "用户映射、导入绑定、展示称呼或枚举顺序", positions: [[300, 33]] },
+  { file: "src/remote/profiles.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[26, 21], [292, 49]] },
+  { file: "src/remote/proxy.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[81, 119], [82, 14], [85, 14]] },
+  { file: "src/remote/sessions.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[76, 35], [77, 102], [84, 73], [93, 19], [102, 13], [252, 35]] },
+  { file: "src/rules/acting.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[14, 125]] },
+  { file: "src/rules/actions.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[293, 42], [406, 35]] },
+  { file: "src/rules/confirmation.ts", category: "gate", gateKind: "decision", reason: "审批、流程决定、采纳或确认权限", positions: [[45, 22]] },
+  { file: "src/rules/first-look.ts", category: "recipient", reason: "按受益人选择日常通知、提问或摘要", positions: [[376, 69], [449, 38], [463, 38], [464, 33], [468, 26]] },
+  { file: "src/rules/probes-http.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[34, 22]] },
+  { file: "src/rules/probes.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[84, 17], [94, 17], [204, 60]] },
+  { file: "src/rules/run-as.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[29, 18], [194, 55], [239, 35]] },
+  { file: "src/rules/store.ts", category: "gate", gateKind: "admin", reason: "全局管理、运行授权或实例策略的特例", positions: [[187, 81], [190, 34], [207, 31]] },
+  { file: "src/search/browser-context.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[52, 18]] },
+  { file: "src/search/providers.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[53, 18]] },
+  { file: "src/server/artifact-http.ts", category: "owner-of", reason: "个人资料、事项、工作线、会话或资源可见范围", positions: [[27, 22]] },
+  { file: "src/server/design-http.ts", category: "gate", gateKind: "decision", reason: "审批、流程决定、采纳或确认权限", positions: [[34, 18], [113, 117], [122, 105]] },
+  { file: "src/server/http.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[242, 91], [583, 55], [738, 22], [834, 83], [835, 22], [863, 50], [878, 95], [906, 47], [925, 22], [950, 22], [1010, 31], [1311, 22], [1500, 35], [1525, 50], [1532, 25], [1563, 25], [1585, 22], [1603, 22], [1609, 25], [1651, 22], [1690, 32], [1709, 31], [2215, 22], [2221, 22], [2400, 88], [2400, 151], [2400, 239], [2542, 22], [2661, 57], [2711, 22], [2721, 22], [3083, 22], [3090, 22], [3508, 34], [3520, 59], [3522, 22], [3558, 50], [3676, 57], [3684, 22], [3689, 25], [3728, 18], [3796, 33], [3823, 22], [3920, 35], [4013, 20], [4015, 20], [4023, 62], [4026, 20], [4040, 32], [4143, 22], [4161, 22], [4174, 22], [4177, 22], [4247, 22], [4253, 22], [4265, 22], [4280, 22], [4289, 22], [4296, 22], [4308, 22], [4312, 22], [4317, 22], [4542, 22], [4710, 22], [4735, 32]] },
+  { file: "src/server/http.ts", category: "gate", gateKind: "decision", reason: "连接主人试发、认定或启用提议的决定权", positions: [[3806, 22], [3810, 22], [4494, 112]] },
+  { file: "src/server/http.ts", category: "other", reason: "展示名字、来源标签或用户枚举", positions: [[1018, 82], [1031, 101], [1044, 95], [1060, 83]] },
+  { file: "src/server/http.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[996, 22], [1194, 29], [1239, 18], [1300, 18], [1494, 31], [1503, 51], [1824, 29], [1841, 29], [2474, 131], [2474, 169], [2481, 22], [2667, 22], [2668, 22], [2705, 22], [2739, 22], [3009, 22], [3241, 68], [3330, 38], [4963, 37]] },
+  { file: "src/server/http.ts", category: "payer", reason: "负载接口中的账号额度视图", positions: [[1135, 22]] },
+  { file: "src/server/ide-web.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[442, 80], [444, 38]] },
+  { file: "src/server/preview-http.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[23, 22], [108, 74]] },
+  { file: "src/server/preview-http.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[67, 18], [68, 39], [70, 21]] },
+  { file: "src/situations/awareness.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[72, 42]] },
+  { file: "src/situations/chat.ts", category: "gate", gateKind: "decision", reason: "连接主人试发、认定或启用提议的决定权", positions: [[30, 30]] },
+  { file: "src/situations/chat.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[52, 28]] },
+  { file: "src/situations/http.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[13, 18]] },
+  { file: "src/situations/instances.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[40, 18], [53, 18], [60, 24], [66, 41], [158, 64]] },
+  { file: "src/situations/marks.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[22, 18]] },
+  { file: "src/situations/settings.ts", category: "gate", gateKind: "decision", reason: "连接主人试发、认定或启用提议的决定权", positions: [[160, 22]] },
+  { file: "src/situations/settings.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[42, 73], [47, 18]] },
+  { file: "src/situations/teaching.ts", category: "gate", gateKind: "decision", reason: "连接主人试发、认定或启用提议的决定权", positions: [[130, 14], [130, 38]] },
+  { file: "src/situations/teaching.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[20, 23], [51, 86], [80, 71]] },
+  { file: "src/situations/teaching.ts", category: "recipient", reason: "结果或待确认的方案发给受益人", positions: [[139, 18]] },
+  { file: "src/situations/tools.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[34, 133], [34, 168], [38, 52], [71, 86], [81, 40]] },
+  { file: "src/sources/chat-copies.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[69, 121], [70, 47], [193, 50], [194, 28], [194, 47]] },
+  { file: "src/sources/clips.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[138, 30]] },
+  { file: "src/sources/code-index-http.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[28, 22], [70, 28]] },
+  { file: "src/sources/kb-home.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[74, 36]] },
+  { file: "src/sources/run-context.ts", category: "other", reason: "展示名字、动作来源或主体标签", positions: [[111, 33], [112, 37]] },
+  { file: "src/sources/run-context.ts", category: "recipient", reason: "结果或待确认的方案发给受益人", positions: [[155, 33]] },
+  { file: "src/studies/remote-host.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[104, 18], [132, 18]] },
+  { file: "src/studies/remote-host.ts", category: "other", reason: "展示名字、动作来源或主体标签", positions: [[91, 48]] },
+  { file: "src/studies/remote.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[57, 23]] },
+  { file: "src/uidesign/briefs.ts", category: "recipient", reason: "结果或待确认的方案发给受益人", positions: [[145, 28], [273, 30], [294, 30]] },
+  { file: "src/uidesign/checks-http.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[87, 18]] },
+  { file: "src/uidesign/comments.ts", category: "other", reason: "展示名字、动作来源或主体标签", positions: [[245, 57]] },
+  { file: "src/uidesign/comments.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[90, 18]] },
+  { file: "src/uidesign/fix-runs.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[38, 18]] },
+  { file: "src/uidesign/fix.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[58, 21], [119, 20]] },
+  { file: "src/uidesign/fix.ts", category: "other", reason: "展示名字、动作来源或主体标签", positions: [[145, 133]] },
+  { file: "src/uidesign/probe-server.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[100, 28]] },
+  { file: "src/uidesign/promote.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[211, 20]] },
+  { file: "src/uidesign/promote.ts", category: "other", reason: "展示名字、动作来源或主体标签", positions: [[39, 67]] },
+  { file: "src/uidesign/promote.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[55, 18]] },
+  { file: "src/uidesign/protos-http.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[38, 30]] },
+  { file: "src/uidesign/protos.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[341, 21], [367, 20], [515, 74]] },
+  { file: "src/uidesign/protos.ts", category: "other", reason: "展示名字、动作来源或主体标签", positions: [[536, 31], [976, 54], [1057, 37]] },
+  { file: "src/uidesign/protos.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[1022, 18], [1071, 46]] },
+  { file: "src/web/research.ts", category: "gate", gateKind: "admin", reason: "整机管理、受限配置或全库操作授权", positions: [[38, 28], [51, 24]] },
+  { file: "src/web/routes.ts", category: "owner-of", reason: "自己的运行、会话、资料或持续跟进资源的归属", positions: [[13, 115]] },
+];
+export const OVERRIDES: readonly Override[] = REVIEWED.flatMap(({ positions, ...rule }) => positions.map(([line, column]) => ({ ...rule, line, column })));
+
+const slash = (s: string) => s.replaceAll("\\", "/");
+const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en")).flatMap(e =>
+    e.isDirectory() ? sourceFiles(join(dir, e.name)) : e.name.endsWith(".ts") ? [join(dir, e.name)] : []);
+}
+function ancestors(node: ts.Node): ts.Node[] {
+  const result: ts.Node[] = [];
+  for (let p = node.parent; p; p = p.parent) result.push(p);
+  return result;
+}
+function unwrap(node: ts.Node): ts.Node {
+  while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node) || ts.isSatisfiesExpression(node)) node = node.expression;
+  return node;
+}
+function expressionOf(node: ts.Node): ts.Node {
+  while (node.parent && (ts.isParenthesizedExpression(node.parent) || ts.isAsExpression(node.parent) || ts.isNonNullExpression(node.parent) || ts.isSatisfiesExpression(node.parent)) && node.parent.expression === node) node = node.parent;
+  return node;
+}
+function functionName(node: ts.Node): string {
+  for (const p of ancestors(node)) {
+    if (!ts.isFunctionLike(p)) continue;
+    if ("name" in p && p.name) {
+      if (ts.isObjectLiteralExpression(p.parent)) {
+        const name = p.parent.properties.find(n => ts.isPropertyAssignment(n) && n.name.getText() === "name");
+        if (name && ts.isPropertyAssignment(name) && ts.isStringLiteral(name.initializer)) return `${name.initializer.text}.${p.name.getText()}`;
+      }
+      return p.name.getText();
+    }
+    if (ts.isVariableDeclaration(p.parent) || ts.isPropertyAssignment(p.parent)) {
+      if (ts.isPropertyAssignment(p.parent) && ts.isObjectLiteralExpression(p.parent.parent)) {
+        const name = p.parent.parent.properties.find(n => ts.isPropertyAssignment(n) && n.name.getText() === "name");
+        if (name && ts.isPropertyAssignment(name) && ts.isStringLiteral(name.initializer)) return `${name.initializer.text}.${p.parent.name.getText()}`;
+      }
+      return p.parent.name.getText();
+    }
+    // Tool objects and registered HTTP callbacks have useful names even when their arrows do not.
+    if (ts.isCallExpression(p.parent) && p.parent.arguments[0] && ts.isStringLiteral(p.parent.arguments[0])) return p.parent.expression.getText() + `(${p.parent.arguments[0].text})`;
+  }
+  return "<module>";
+}
+const recipient = /(?:notify|notification|askUser|createAsk|send.*(?:Card|Private|Direct)|private.*send|deliver.*(?:User|Owner)|outlet|recipient)/i;
+const payer = /(?:payer|quota|account|backendFor|selectBackend|chooseBackend|budget)/i;
+const resource = /(?:personalSpace|owner_id|ownerId|profile\.user|connection|credential|browserProfile|token\.user|identity|ownTokens)/i;
+const decision = /(?:approv|confirm|accept|adopt|settle|answer|proposal|nomination|decision|dismiss)/i;
+const admin = /(?:settings|config|manage|member|install|upgrade|updateUser|setUserRole|plugin.*trust|security|permission|isOwner)/i;
+
+export function classifySource(code: string, file = "src/example.ts", overrides: readonly Override[] = OVERRIDES): Entry[] {
+  file = slash(file);
+  const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+  const entries: Entry[] = [];
+  function visit(node: ts.Node) {
+    if (ts.isIdentifier(node) && node.text === "OWNER") {
+      const parents = ancestors(node), value = expressionOf(node), p = value.parent;
+      const pos = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+      const entry: Entry = { file, line: pos.line + 1, column: pos.character + 1, function: functionName(node), category: "pending", reason: "语法线索不足，待读上下文", syntax: node.parent.getText(sf).replace(/\s+/g, " "), background: /(?:^|\/)(?:jobs|scheduler|schedules|cron|[^/]+-jobs?|[^/]+-schedule)\.ts$/.test(file) };
+      const set = (category: Category, reason: string, gateKind?: GateKind) => Object.assign(entry, { category, reason, ...(gateKind ? { gateKind } : {}) });
+      if (parents.some(n => ts.isImportDeclaration(n) || ts.isExportDeclaration(n))) set("other", "导入或导出符号");
+      else if (parents.some(n => ts.isTypeNode(n))) set("other", "类型中的符号");
+      else if ((ts.isVariableDeclaration(node.parent) && node.parent.name === node) || (ts.isBindingElement(node.parent) && (node.parent.name === node || node.parent.propertyName === node)) || (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) || (ts.isPropertyAssignment(node.parent) && node.parent.name === node)) set("other", "声明或属性名字");
+      else if (ts.isParameter(p) && p.initializer === value) {
+        set("default", "形参缺省值");
+        entry.parameter = { name: p.name.getText(sf), index: (p.parent as ts.SignatureDeclaration).parameters.indexOf(p), omittedCalls: null, explicitUndefinedCalls: null };
+      } else if (ts.isBindingElement(p) && p.initializer === value) set("default", "解构缺省值");
+      else if (ts.isBinaryExpression(p) && p.right === value && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(p.operatorToken.kind)) set("default", "空值或假值回退");
+      else if (parents.some(n => ts.isParameter(n) && n.initializer && ts.isArrowFunction(n.initializer) && unwrap(n.initializer.body) === node)) set("default", "形参缺省的身份解析函数");
+      else {
+        const call = parents.find(ts.isCallExpression);
+        const callName = call?.expression.getText(sf) ?? "";
+        const context = `${entry.function} ${callName} ${p.getText(sf).slice(0, 350)}`;
+        const comparison = ts.isBinaryExpression(p) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(p.operatorToken.kind);
+        if (/userName|nameForOthers|wordingForOthers/.test(callName)) set("other", "展示名字");
+        else if (recipient.test(callName) || (ts.isPropertyAssignment(p) && /^(?:recipient|toUser|notifyUser)$/.test(p.name.getText(sf)))) set("recipient", "通知、提问或收件参数");
+        else if (payer.test(callName) || (comparison && payer.test(context))) set("payer", "账号选择或额度上下文");
+        else if (comparison && resource.test(context)) set("owner-of", "资源归属比较");
+        else if (comparison && decision.test(context)) set("gate", "审批、确认或采纳上下文", "decision");
+        else if (comparison && admin.test(context)) set("gate", "设置、成员或实例权限上下文", "admin");
+        else if (comparison) {
+          const branch = parents.find(ts.isIfStatement);
+          const branchText = branch && branch.expression.pos <= node.pos && node.end <= branch.expression.end ? branch.thenStatement.getText(sf) : "";
+          if (/\b(?:throw|return)\b/.test(branchText)) set("gate", "比较后退出或拒绝；子类待看");
+        } else if (ts.isCallExpression(p) && p.arguments.includes(value as ts.Expression)) set("literal", "直接实参");
+        else if (ts.isPropertyAssignment(p) && /^(?:userId|user|user_id)$/.test(p.name.getText(sf))) set("literal", "对象里直接指定用户");
+      }
+      const override = !["default", "other"].includes(entry.category) && overrides.find(o => o.file === file && (o.from === undefined || o.from === entry.category) && (o.line === undefined || o.line === entry.line) && (o.column === undefined || o.column === entry.column) && (o.function === undefined || o.function === entry.function));
+      if (override) { delete entry.gateKind; set(override.category, `人工复核：${override.reason}`, override.gateKind); }
+      entries.push(entry);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sf);
+  return entries;
+}
+
+export function summarize(entries: Entry[], filesScanned: number): Inventory {
+  const counts = Object.fromEntries(CATEGORIES.map(c => [c, { references: entries.filter(e => e.category === c).length, files: new Set(entries.filter(e => e.category === c).map(e => e.file)).size }])) as Inventory["counts"];
+  const directories: Inventory["directories"] = {};
+  const gates = { admin: 0, decision: 0, pending: 0 };
+  for (const e of entries) {
+    const dir = e.file.slice(4).includes("/") ? e.file.split("/")[1] : "(根文件)";
+    directories[dir] ??= Object.fromEntries(CATEGORIES.map(c => [c, 0])) as Record<Category, number>;
+    directories[dir][e.category]++;
+    if (e.category === "gate") gates[e.gateKind ?? "pending"]++;
+  }
+  return { filesScanned, entries, counts, directories, gates };
+}
+
+/** Name-based, static call estimate; aliases, dynamic calls and calls outside src are excluded. */
+export function estimateDefaultCalls(entries: Entry[], sources: readonly { file: string; code: string }[]) {
+  const calls = new Map<string, ts.CallExpression[]>();
+  const definitions = new Map<string, number>();
+  for (const { file, code } of sources) {
+    const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+    const visit = (n: ts.Node) => {
+      if (ts.isFunctionDeclaration(n) && n.name || ts.isVariableDeclaration(n) && n.initializer && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))) {
+        const name = (n as ts.FunctionDeclaration | ts.VariableDeclaration).name!.getText(sf);
+        definitions.set(name, (definitions.get(name) ?? 0) + 1);
+      }
+      if (ts.isCallExpression(n)) {
+        const expr = unwrap(n.expression);
+        const name = ts.isIdentifier(expr) ? expr.text : ts.isPropertyAccessExpression(expr) ? expr.name.text : null;
+        if (name) { const list = calls.get(name) ?? []; list.push(n); calls.set(name, list); }
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+  }
+  for (const e of entries) {
+    if (!e.parameter || e.function === "<module>" || /[.(]/.test(e.function)) continue;
+    if (definitions.get(e.function) !== 1) continue;
+    const matches = calls.get(e.function) ?? [];
+    // A spread may supply any number of arguments; an exact count would mislead.
+    if (matches.some(c => c.arguments.some(ts.isSpreadElement))) continue;
+    e.parameter.omittedCalls = matches.filter(c => c.arguments.length <= e.parameter!.index).length;
+    e.parameter.explicitUndefinedCalls = matches.filter(c => {
+      const arg = c.arguments[e.parameter!.index];
+      return arg && (ts.isIdentifier(arg) && arg.text === "undefined" || ts.isVoidExpression(arg));
+    }).length;
+  }
+}
+
+export function collectInventory(root = rootDir, overrides: readonly Override[] = OVERRIDES): Inventory {
+  const sources = sourceFiles(join(root, "src")).map(file => ({ file: slash(relative(root, file)), code: readFileSync(file, "utf8") }));
+  const entries = sources.flatMap(s => classifySource(s.code, s.file, overrides));
+  estimateDefaultCalls(entries, sources);
+  return summarize(entries, sources.length);
+}
+export function renderMarkdown(inventory: Inventory): string {
+  const { entries, counts, directories, gates } = inventory;
+  return ["# OWNER 盘点", "", `扫描 src/**/*.ts 共 ${inventory.filesScanned} 个文件；${entries.length} 处标识符，涉及 ${new Set(entries.map(e => e.file)).size} 个文件。排除注释和字符串；包含 import、类型和常量声明。`, "", "| 类别 | 处 | 文件 |", "| --- | ---: | ---: |", ...CATEGORIES.map(c => `| ${c} | ${counts[c].references} | ${counts[c].files} |`), "", `gate：实例管理 ${gates.admin}；决定权 ${gates.decision}；子类待看 ${gates.pending}。`, "", `| 目录 | ${CATEGORIES.join(" | ")} |`, `| --- | ${CATEGORIES.map(() => "---:").join(" | ")} |`, ...Object.entries(directories).sort(([a], [b]) => a.localeCompare(b, "en")).map(([d, cs]) => `| ${d} | ${CATEGORIES.map(c => cs[c]).join(" | ")} |`), "", "待看位置：", "", ...entries.filter(e => e.category === "pending" || e.category === "gate" && !e.gateKind).map(e => `- ${e.file}:${e.line}:${e.column} · ${e.function} · ${e.syntax.replaceAll("|", "\\|")}`), ""].join("\n");
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const inventory = collectInventory();
+  process.stdout.write(process.argv.includes("--json") ? JSON.stringify(inventory, null, 2) + "\n" : renderMarkdown(inventory));
+}
