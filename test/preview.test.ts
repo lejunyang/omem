@@ -156,6 +156,13 @@ describe("preview parsing", () => {
     // Colons inside a command (PATH=/a:/b, URLs) do not make a name.
     expect(previewCommands({ previewCommands: "PATH=/opt/node/bin:$PATH pnpm dev" })).toEqual([{ name: "预览", command: "PATH=/opt/node/bin:$PATH pnpm dev" }]);
     expect(previewCommands({})).toEqual([]);
+    // A command that starts several dev servers names the one people open: 名字@端口.
+    expect(previewCommands({ previewCommands: "主站@5555: pnpm --dir apps/main dev & pnpm --dir apps/sub dev & wait\nH5 @ 8080：pnpm --dir wap/h5 dev\n管理台@0: pnpm dev\n@5555: pnpm dev" })).toEqual([
+      { name: "主站", command: "pnpm --dir apps/main dev & pnpm --dir apps/sub dev & wait", port: 5555 },
+      { name: "H5", command: "pnpm --dir wap/h5 dev", port: 8080 },
+      { name: "管理台@0", command: "pnpm dev" },
+      { name: "@5555", command: "pnpm dev" },
+    ]);
   });
 });
 
