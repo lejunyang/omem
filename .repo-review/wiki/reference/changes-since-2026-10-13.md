@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-11
 ---
 
+## 2026-12-11：开直通端口之前建的预览，从页面上也能打开
+
+本人开了 `preview.ports` 后在原型页点“打开预览”，被拒：“这个预览是在开直通端口之前开的，重新开一次就能经链接打开”。原型的预览一直用同一个 id，它的记录上没有端口；而“重新开一次”要让处理者再跑一轮。
+
+- **当场补分端口**（`src/agents/previews.ts` 的 `adoptDirectPort`）：取票、建钥匙链接（`preview-http.ts` 的 `openBase`）和读原型详情时，没有端口的预览从端口段里分一个记到 `preview_records.direct_port`。还开着的预览马上能经它打开；因闲置或 omem 重启停掉的，点开链接时照旧由 `resumePreview` 重新起来。被人停掉、被顶掉、按路径打开的不补。
+- **场景链接按现在算**（`src/uidesign/protos.ts` 的 `withSceneLinks`）：版本里存的场景链接是交版本那天的（当时没有端口就是空的）。原型详情接口和 `uidesign_proto_status` 改成读的时候按预览现在的地址重算，地址用访问者进来的主机名。
+- 测试：`test/preview-direct.test.ts`。
+
 ## 2026-12-11：斜杠命令可以连着写几个
 
 本人在飞书发 `/opus5.5 /topic`（用这个 AI、新开话题）时只有开头的一个命令生效，`/topic` 被当成给模型的话。
