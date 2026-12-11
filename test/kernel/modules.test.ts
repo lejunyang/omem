@@ -6,7 +6,7 @@ import { moduleList } from "../../src/app/module-list.ts";
 import { loadConfig } from "../../src/core/config.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { OWNER } from "../../src/core/users.ts";
-import { applyModuleSwitch, enabledModules, modules, orderModules, resolveDisabled } from "../../src/kernel/modules/host.ts";
+import { applyModuleSwitch, disabledModuleIds, enabledModules, modules, orderModules, resolveDisabled } from "../../src/kernel/modules/host.ts";
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
 import { moduleEnabled, moduleOn, modulesSchema } from "../../src/kernel/modules/switch.ts";
 import { testApp } from "../helpers.ts";
@@ -90,6 +90,7 @@ describe("内置模块的开关", () => {
     const ctx: ToolContext = { app, userId: OWNER, runId: null, spaceId: "shop", spaces: null, actor: "agent", tools: null };
     expect(app.config.modules).toEqual({ disabled: [] });
     expect(applyModuleSwitch(app)).toEqual({ off: [], unknown: [], tools: [] });
+    expect(disabledModuleIds()).toEqual([]);
     expect(contextToolNames(ctx).has("uidesign_spec")).toBe(true);
     const on = await callTool(ctx, "uidesign_spec", {});
     expect(on.isError).toBe(false);
@@ -118,6 +119,7 @@ describe("内置模块的开关", () => {
     expect(r.tools.length).toBe(20);
     expect(moduleEnabled("uidesign")).toBe(false);
     expect(enabledModules().some((m) => m.id === "uidesign")).toBe(false);
+    expect(disabledModuleIds()).toEqual(["uidesign"]);
     expect(designTools()).toEqual([]);
     expect(TOOL_GROUPS.filter((g) => /^(uidesign|figma-canvas)/.test(g.id))).toEqual([]);
     expect(expandTools(["group:uidesign"])).toEqual([]);

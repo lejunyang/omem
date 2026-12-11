@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capAnywhere, capIn, followMe, hasCap, hasPerm, type Me } from "../web/src/lib/caps.ts";
+import { capAnywhere, capIn, followMe, hasCap, hasPerm, moduleOn, type Me } from "../web/src/lib/caps.ts";
 
 const person = (extra: Partial<Me> & Record<string, unknown> = {}): Me => ({ role: "observer", perms: [], spaces: ["shop", "personal-xiaozhou"], ...extra });
 
@@ -12,6 +12,16 @@ describe("what the page offers by capability (web/src/lib/caps.ts)", () => {
     expect(hasCap("rules.edit", owner)).toBe(true);
     expect(capAnywhere("work.view", {}, owner)).toBe(true);
     expect(hasPerm("code.delegate", owner)).toBe(true);
+  });
+
+  it("hides a built-in module that is off, for the owner too; an older server turns nothing off", () => {
+    followMe(() => null);
+    expect(moduleOn("uidesign")).toBe(true);
+    expect(moduleOn("uidesign", person())).toBe(true);
+    const owner = person({ role: "owner", modulesOff: ["uidesign"] });
+    expect(moduleOn("uidesign", owner)).toBe(false);
+    expect(moduleOn("mocks", owner)).toBe(true);
+    expect(moduleOn("uidesign", person({ modulesOff: [] }))).toBe(true);
   });
 
   it("follows the person the store hands over", () => {

@@ -323,7 +323,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     // What the page may offer: global permissions, and the spaces this person writes or manages.
     const { caps, spaceCaps, ownSpaceCaps } = memberCapabilities(app, u.id);
     const { memberTelemetry } = await import("../plugins/telemetry-members.ts");
-    return { ...u, telemetry: memberTelemetry(app, u.id), ownerName: nameForOthers(app, OWNER), caps, spaceCaps, ownSpaceCaps, spaces: accessibleSpaces(app, u.id), perms: globalPerms(app, u.id), writes: spacesWith(app, u.id, "memory.write"), wiki: spacesWith(app, u.id, "wiki.write"), manages: spacesWith(app, u.id, "space.manage"), via: authOf(req)?.via ?? "local", restricted: !!authOf(req)?.restricted, timezone: app.config.timezone };
+    // Built-in modules that are off here (kernel/modules): the page hides their entries.
+    const modulesOff = (await import("../kernel/modules/host.ts")).disabledModuleIds();
+    return { ...u, modulesOff, telemetry: memberTelemetry(app, u.id), ownerName: nameForOthers(app, OWNER), caps, spaceCaps, ownSpaceCaps, spaces: accessibleSpaces(app, u.id), perms: globalPerms(app, u.id), writes: spacesWith(app, u.id, "memory.write"), wiki: spacesWith(app, u.id, "wiki.write"), manages: spacesWith(app, u.id, "space.manage"), via: authOf(req)?.via ?? "local", restricted: !!authOf(req)?.restricted, timezone: app.config.timezone };
   });
 
   server.route({ method: ["GET", "POST"], url: "/api/cloud-tools/challenge/:nonce", handler: async (req, reply) => {
