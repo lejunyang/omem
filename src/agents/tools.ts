@@ -91,7 +91,7 @@ import * as canvasArgs from "../uidesign/figma-plugin/args.ts";
 import { needConnection } from "../auth/connect-wait.ts";
 import { hiddenSourceIds, readableSourceIds, hitFilter, isRestricted, requireReadable, sourceReadable, visibleHits } from "../auth/visibility.ts";
 import { anchorItemEvent, anchorsOf, citedFooter, citedPassage, citeText, citeTranslate, refreshAnchors } from "../sources/cite-anchors.ts";
-import { HttpError, json, newId, now, sameSecret, slugify, truncate, localStamp } from "../core/util.ts";
+import { HttpError, json, newId, now, sameSecret, slugify, truncate, localStamp, sameJson } from "../core/util.ts";
 import { checkBrief } from "./brief.ts";
 import { createCard } from "../learn/cards.ts";
 import { getGoal, goalSummary, listGoals, upsertGoal } from "../learn/goals.ts";
@@ -4250,7 +4250,7 @@ def({
     await updateLarkCard(inter.messageId, itemNotificationCard(ctx.app, { ...context, id: n.id, at: n.at, title: n.title, body: n.body, link: n.link, readAt: null, userId: n.user_id }));
     // A callback or another repair may have changed it while the request was in flight.
     const current = getInteraction(ctx.app, inter.id);
-    if (current?.status !== "expired" || JSON.stringify(current.payload) !== JSON.stringify(inter.payload)) {
+    if (current?.status !== "expired" || !sameJson(current.payload, inter.payload)) {
       run(ctx.app.db, "update card_interactions set status='expired' where id=?", inter.id);
       throw new HttpError(409, "交互已变化；卡片保持失效，请重试");
     }
@@ -4642,6 +4642,43 @@ def({
       `本机路径：${img.path}`,
       `网页地址：${img.url}（Markdown：![](${img.url})）`,
       img.revisedPrompt ? `模型实际使用的描述：${img.revisedPrompt}` : "",
+    ].filter(Boolean).join("\n");
+  },
+});
+
+def({
+  name: "make_qr",
+  description:
+    "把一段文字（多数是链接）做成二维码图，让人用手机扫：测试环境的页面、要在手机上打开的地址。图存成这次运行的产物，返回地址：" +
+    "发到飞书用 lark_send_file(path=地址)，网页回答里写 Markdown ![说明](地址)，show 的 image 块写 path=地址。只在运行里可用。",
+  write: true,
+  schema: z.object({
+    text: z.string().min(1).max(2000).describe("要放进二维码的文字，原样编码（链接写完整，带 https://）"),
+    caption: z.string().trim().max(200).optional().describe("图下的一句说明，比如“退款详情页（测试环境）”"),
+    level: z.enum(["L", "M", "Q", "H"]).optional().describe("纠错等级，默认 M；要印出来贴在会磨损的地方用 Q 或 H，内容很长时用 L 让码疏一点"),
+  }),
+  handler: async (ctx, a) => {
+    if (!ctx.runId) throw new HttpError(400, "make_qr 只在运行里可用：二维码图存成这次运行的产物");
+    const { encodeQr, qrPng } = await import("../core/qr.ts");
+    let qr: import("../core/qr.ts").QrCode;
+    try {
+      qr = encodeQr(a.text, { level: a.level });
+    } catch (e) {
+      throw new HttpError(400, `${(e as Error).message}。缩短内容（比如去掉链接里用不到的参数），或换纠错等级 L 再试`);
+    }
+    // At least ~340 px across, 8 px a module otherwise.
+    const png = qrPng(qr.modules, { scale: Math.max(8, Math.ceil(340 / (qr.size + 8))) });
+    const bytes = Buffer.byteLength(a.text, "utf8");
+    const { createHash } = await import("node:crypto");
+    const { attachBytes } = await import("./artifacts.ts");
+    const art = await attachBytes(ctx.app, ctx.runId, png, `qr-${createHash("sha256").update(a.text).digest("hex").slice(0, 10)}.png`, {
+      source: "agent", by: ctx.userId ?? OWNER, caption: a.caption || `二维码：${a.text.length > 80 ? `${a.text.slice(0, 80)}…` : a.text}`,
+    });
+    return [
+      `二维码已存成产物 ${art.id}（版本 ${qr.version}，${qr.size}×${qr.size} 模块，纠错 ${qr.level}，${bytes} 字节）。`,
+      `地址：${art.url}`,
+      `发到飞书：lark_send_file(path="${art.url}")；网页回答里写 ![${a.caption || "二维码"}](${art.url})；show 的 image 块用 path="${art.url}"。`,
+      bytes > 1000 ? "内容较长，二维码很密，手机可能要放大才扫得上：能缩短就先缩短（去掉用不到的参数）。" : "",
     ].filter(Boolean).join("\n");
   },
 });
@@ -5055,6 +5092,21 @@ def({
 });
 
 /**
+ * An artifact address (/api/artifacts/<id>.<key>/<file>, what make_qr and other tools return) as the file
+ * on this machine, when the artifact is this run's own or its delegation's; null when `path` is no such
+ * address. Someone else's artifact is refused even with its key: a run sends and shows only what it made.
+ */
+async function runArtifactFile(ctx: ToolContext, path: string): Promise<string | null> {
+  const m = /^(?:https?:\/\/[^/]+)?\/api\/artifacts\/([a-z0-9]+\.[\w-]+)\/([^?#\s]+)$/.exec(path.trim());
+  if (!m) return null;
+  const art = await import("./artifacts.ts");
+  const found = ctx.runId ? art.artifactFile(ctx.app, m[1], m[2]) : null;
+  const workId = found && ctx.runId ? await art.workOf(ctx.app, ctx.runId) : null;
+  if (!found || (found.artifact.runId !== ctx.runId && !(workId && found.artifact.workId === workId))) throw new HttpError(404, `找不到这次运行的产物 ${path}`);
+  return found.file;
+}
+
+/**
  * The host file lark_send_file's `path` names, as this run sees it. A run in a sandbox, or one for someone
  * other than the owner, reaches only what it can see: its work's folders and $OMEM_ARTIFACTS
  * (artifactRoots), its workspace, its private /tmp (a sandboxed /tmp/... is a folder of this run on the
@@ -5062,6 +5114,8 @@ def({
  * before the check. The owner's own runs outside a sandbox read this machine as before.
  */
 export async function runSendFile(ctx: ToolContext, path: string): Promise<string> {
+  const artifact = await runArtifactFile(ctx, path);
+  if (artifact) return artifact;
   const box = ctx.commandSandbox;
   const user = ctx.userId ?? OWNER;
   if (!box && user === OWNER) return path;
@@ -5095,7 +5149,7 @@ export async function runSendFile(ctx: ToolContext, path: string): Promise<strin
 
 def({
   name: "lark_send_file",
-  description: "用飞书机器人发送本地图片或文件（图片按图片消息发，其他按文件发，≤30MB）。path 写这次运行看得到的文件：在沙箱里就是沙箱里的路径（本轮 /tmp、工作区、$OMEM_ARTIFACTS 里的文件），也可以是 /api/files/ 下的文件。",
+  description: "用飞书机器人发送本地图片或文件（图片按图片消息发，其他按文件发，≤30MB）。path 写这次运行看得到的文件：在沙箱里就是沙箱里的路径（本轮 /tmp、工作区、$OMEM_ARTIFACTS 里的文件），也可以是 /api/files/ 下的文件，或这次运行的产物地址（/api/artifacts/…，make_qr 返回的）。",
   write: true,
   schema: larkTarget.extend({ path: z.string() }),
   handler: async (ctx, a) => {
@@ -6210,6 +6264,8 @@ function imageKind(head: Buffer): string | null {
  * of this run on the host, agents/sandbox-tmp.ts). Links are resolved first; nothing outside those.
  */
 async function runImageFile(ctx: ToolContext, path: string): Promise<string> {
+  const artifact = await runArtifactFile(ctx, path);
+  if (artifact) return artifact;
   const { realpathSync, statSync } = await import("node:fs");
   const { posix, relative, resolve: resolvePath, sep } = await import("node:path");
   const real = (p: string) => { try { return realpathSync(p); } catch { return null; } };

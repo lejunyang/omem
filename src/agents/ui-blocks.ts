@@ -110,7 +110,7 @@ const image = z.object({
     .refine((u) => !localOnlyUrl(u), "这是只有这台机器能打开的地址（127.0.0.1、localhost 之类），看的人打不开：本机生成的图改用 path 给文件路径，不要自己起 HTTP 服务")
     .optional()
     .describe("网上的图片地址（http/https，看的人能打开的）；本机生成的图用 path"),
-  path: z.string().min(1).max(1000).optional().describe("本机图片文件（png / jpg / gif / webp，≤10MB）：工作区里的相对路径、$OMEM_ARTIFACTS 或 /tmp 下的文件。宿主存下来，网页和飞书卡片里都能看。url 和 path 给一个"),
+  path: z.string().min(1).max(1000).optional().describe("本机图片文件（png / jpg / gif / webp，≤10MB）：工作区里的相对路径、$OMEM_ARTIFACTS 或 /tmp 下的文件，或这次运行的产物地址（/api/artifacts/…，make_qr 返回的）。宿主存下来，网页和飞书卡片里都能看。url 和 path 给一个"),
   alt: z.string().max(120).optional(),
   caption: z.string().max(200).optional().describe("图下的一句说明"),
 });

@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { withinTx } from "../core/db.ts";
 import { git } from "../core/git.ts";
-import { HttpError, newId } from "../core/util.ts";
+import { HttpError, newId, sameJson } from "../core/util.ts";
 import { projectMemberSync, receiveMemberGit } from "./member-git.ts";
 import { addRunEvent, getRun, setRunOutput, type Run } from "./runs.ts";
 import { conflictReport, dropSyncStash, finishSync, hasSyncStash, markedConflicts, pushSyncStash, rollbackSync, settleDiffBase, stageResolvedConflicts, syncInProgress, syncWorktree, unmerged, type Resolver, type SyncRequest, type SyncState, type SyncStep } from "./code-sync.ts";
@@ -49,7 +49,7 @@ export function queueBranchSync(app: App, round: Run, spaces: string[], sync: Sy
     const first = getRun(app, root);
     if (first.output.appliedAt || first.output.discardedAt || first.input.branches) throw new HttpError(409, "这次交办没有可同步的工作分支");
     const before = requests(app, root);
-    const added = spaces.filter(space => !before.some(x => x.space === space && JSON.stringify(x.sync) === JSON.stringify(request)))
+    const added = spaces.filter(space => !before.some(x => x.space === space && sameJson(x.sync, request)))
       .map(space => ({ id: newId("sync"), space, sync: request }));
     if (added.length) {
       setRunOutput(app, root, { branchSyncRequests: [...before, ...added] });

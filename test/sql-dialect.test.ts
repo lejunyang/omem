@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { translate, tokenize, RULES } from "../src/core/sql-dialect/index.ts";
-const tables = [{ name: "things", columns: ["id", "label", "count"], primaryKey: ["id"], uniqueKeys: [], rowid: "rowid", columnTypes: { id: "bigint", count: "bigint", label: "text" } }];
+import { translate, tokenize, RULES, type TableShape } from "../src/core/sql-dialect/index.ts";
+const tables: TableShape[] = [{ name: "things", columns: ["id", "label", "count"], primaryKey: ["id"], uniqueKeys: [], rowid: "rowid", columnTypes: { id: "bigint", count: "bigint", label: "text" } },
+  { name: "docs", columns: ["id", "body"], primaryKey: ["id"], uniqueKeys: [], rowid: "rowid", columnTypes: { id: "bigint", body: "jsonb" } }];
 const examples: Record<string, string> = {
   'cast-integer': 'select cast(label as integer) n from things',
   "boolean-context": "select id from things where json_extract(label,'$.on') and count>0",
@@ -38,7 +39,8 @@ const examples: Record<string, string> = {
   json_patch: "select json_patch(label,'{}') from things", json_insert: "select json_insert(label,'$.a',1) from things",
   json_object: "select json_object('a',1)", json_array: "select json_array(1,2)", json_group_array: "select json_group_array(id) from things",
   json_group_object: "select json_group_object(id,label) from things", json: "select json(label) from things",
-  "json-arrow": "select label->>'a' from things", rowid: "select rowid from things", "limit-negative": "select * from things limit -1", "boolean-arithmetic": "select 1 + (id in (1,2)) from things",
+  "json-arrow": "select label->>'a' from things", "jsonb-text": "select id from docs where body like '%a%'",
+  "jsonb-write": "update docs set body = json_set(body,'$.a',?) where id = ?", "json-each-value": "select json_extract(j.value,'$.a') from things, json_each(label) j", rowid: "select rowid from things", "limit-negative": "select * from things limit -1", "boolean-arithmetic": "select 1 + (id in (1,2)) from things",
   division: "select id / 2 from things", concat: "select id || label from things", "coalesce-types": "select coalesce(id,'') from things",
 };
 const expectedSql: Record<string, string> = {
@@ -100,7 +102,10 @@ const expectedSql: Record<string, string> = {
   "json_group_array": "select omem_compat.json_minify(coalesce(jsonb_agg(coalesce(to_jsonb(id),'null'::jsonb)), '[]'::jsonb)) as \"json_group_array(id)\" from things",
   "json_group_object": "select omem_compat.json_minify(coalesce(jsonb_object_agg((id)::text,coalesce(to_jsonb(label),'null'::jsonb)), '{}'::jsonb)) as \"json_group_object(id,label)\" from things",
   "json": "select omem_compat.json(label) as \"json(label)\" from things",
-  "json-arrow": "select omem_compat.json_extract((label)::text,'$.a') as \"label->>'a'\" from things",
+  "json-arrow": "select omem_compat.json_extract(label,'$.a') as \"label->>'a'\" from things",
+  "jsonb-text": "select id from docs where omem_compat.json_minify(body) like '%a%'",
+  "json-each-value": "select omem_compat.json_extract(j.jvalue,'$.a') as \"json_extract(j.value,'$.a')\" from things, omem_compat.json_each_j(label) j",
+  "jsonb-write": "update docs set body = omem_compat.json_mutate((body)::jsonb,('$.a')::text,($1)::jsonb,'set') where id = $2",
   "rowid": "select rowid as \"rowid\" from things",
   "limit-negative": "select \"things\".\"id\", \"things\".\"label\", \"things\".\"count\" from things limit all",
   "boolean-arithmetic": "select 1 + ((id in (1,2)))::integer as \"1 + (id in (1,2))\" from things",

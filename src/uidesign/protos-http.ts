@@ -7,7 +7,7 @@ import { HttpError } from "../core/util.ts";
 import { can } from "../auth/permissions.ts";
 import { findItem } from "../items/store.ts";
 // Loaded at startup: the confirm card's handler must be there when someone confirms after a restart.
-import { confirmProto, deliveryPackage, dropProto, listProtos, readProto, type UiProto } from "./protos.ts";
+import { confirmProto, deliveryPackage, dropProto, listProtos, readProto, withSceneLinks, type UiProto } from "./protos.ts";
 import { promoteProto, protoStages, recordStage, settleProtoPromotion, watchPromotions } from "./promote.ts";
 
 /**
@@ -53,8 +53,9 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
     };
   };
   /** One prototype with its versions and where its four completion stages stand. */
-  const view = (req: FastifyRequest) => {
-    const p = readProto(app, who(req), id(req));
+  const view = async (req: FastifyRequest) => {
+    // Scene links as they are now, by the address the viewer came in on (protos.ts withSceneLinks).
+    const p = await withSceneLinks(app, readProto(app, who(req), id(req)), String(req.headers["x-forwarded-host"] ?? req.headers.host ?? ""));
     const progress = protoStages(p);
     const named = progress.steps.map((s) => (s.record ? { ...s, record: { ...s.record, byName: s.record.by === "host" ? "宿主" : nameForOthers(app, s.record.by) } } : s));
     // The delivery package of the confirmed version, as the host writes it (also kept as the run's artifact).
@@ -77,7 +78,7 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
   server.post("/api/uidesign/protos/:id/confirm", async (req) => {
     const b = parse(z.object({ version: z.number().int().min(1).optional() }), req.body);
     const r = await confirmProto(app, who(req), id(req), b.version);
-    return { ...view(req), package: r.package };
+    return { ...(await view(req)), package: r.package };
   });
   server.post("/api/uidesign/protos/:id/drop", async (req) => {
     const b = parse(z.object({ reason: z.string().max(500).optional() }), req.body);
@@ -87,7 +88,7 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
   server.post("/api/uidesign/protos/:id/promote", async (req) => {
     const b = parse(z.object({ branch: z.string().trim().max(200).optional(), note: z.string().trim().max(4000).optional() }), req.body);
     const r = await promoteProto(app, { userId: who(req), id: id(req), branch: b.branch, note: b.note });
-    return { ...view(req), runId: r.runId };
+    return { ...(await view(req)), runId: r.runId };
   });
   server.post("/api/uidesign/protos/:id/stage", async (req) => {
     const b = parse(z.object({ stage: z.enum(["confirmed", "migrated", "integrated", "gated"]), note: z.string().trim().min(1).max(2000) }), req.body);
