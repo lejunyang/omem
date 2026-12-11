@@ -5948,8 +5948,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
 | 默认 | 配置里不写 `modules`：设计模块的 20 个工具照常列出、能调用 | `test/kernel/modules.test.ts` |
-| 关掉设计模块 | `modules.disabled` 含 `uidesign`，重启：`uidesign_*`、`figma_canvas_*` 不在登记表和运行的工具清单里，调用返回错误，四个工具分组和它在 `CORE_TOOLS` / `ROLE_TOOLS` / `CODE_STARTERS` 里的名字一起没了，别的工具不受影响；启动日志有“模块 uidesign 已关闭”，不认识的 id 有一行提醒 | 同上 |
-| 只改设置没重启 | 不经启动流程打开数据的入口（`omem tool`）同样调不了这些工具 | 同上 |
+| 关掉设计模块 | `modules.disabled` 含 `uidesign`，重启：`uidesign_*`、`figma_canvas_*` 不在登记表和运行的工具清单里，调用返回错误，四个工具分组和它在 `CORE_TOOLS` / `ROLE_TOOLS` / `CODE_STARTERS` 里的名字一起没了，别的工具不受影响；再用不含它的设置打开数据目录，这些都回来；启动日志有“模块 uidesign 已关闭”，不认识的 id 有一行提醒 | 同上 |
+| 只改设置没重启 | 这个进程里什么都不变（工具照常能用），不会一半生效；不经启动流程的入口（`omem tool`）每次打开数据目录都按设置来 | 同上 |
 | 依赖 | 被依赖的模块关着，依赖它的一起关并写明原因；依赖成环、id 重复时启动失败 | 同上（用测试里的假模块） |
 | 命令行 | `omem modules` 列出每个模块开着还是关着；`omem modules disable uidesign` 把它写进 `config.json` 的 `modules.disabled` 并提示重启后生效，重复执行不改；不认识的 id 报错并列出可用的 | 同上；手动在临时数据目录跑过 |
 | 网页 | 设计模块关着：侧栏没有“设计”，直接打开 `#/uidesign/specs` 回到首页；`GET /api/me` 的 `modulesOff` 是 `["uidesign"]` | `test/web-caps.test.ts`、`test/kernel/modules.test.ts`；手动：全新数据目录 `omem modules disable uidesign` 后起开发服务看过 |

@@ -1,4 +1,4 @@
-import { modules, onModuleSwitch } from "../kernel/modules/host.ts";
+import { modules, onModuleSync } from "../kernel/modules/host.ts";
 import { PAIR_LABELS } from "./pair-labels.ts";
 /**
  * How omem's tools are offered to agents. A run sees its frequently used tools as MCP tools
@@ -113,21 +113,21 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "object-actions", capability: "owner", label: "平台对象的动作（合并请求的合并……）", doc: "flows", tools: [] },
 ];
 
-// Built-in modules bring the groups and marks of their own tools (their manifest, kernel/modules/manifest.ts);
-// a module the settings turn off takes them away at start-up.
-for (const m of modules()) {
-  for (const g of m.toolGroups ?? []) TOOL_GROUPS.push({ ...g, capability: g.capability as ToolCapability });
-  for (const t of m.toolMarks?.handIn ?? []) { ROLE_TOOLS.push(t); CORE_TOOLS.add(t); }
-  CODE_STARTERS.push(...(m.toolMarks?.startsCode ?? []));
-}
-onModuleSwitch((off) => {
+// Built-in modules bring the groups and marks of their own tools (their manifest, kernel/modules/manifest.ts).
+// The tables hold those of the modules that are on: kept in step whenever a data directory is opened.
+onModuleSync((enabled) => {
   const without = <T>(list: T[], gone: (x: T) => boolean) => { for (let i = list.length - 1; i >= 0; i--) if (gone(list[i])) list.splice(i, 1); };
-  for (const m of off) {
-    const groups = new Set((m.toolGroups ?? []).map((g) => g.id)), handIn = new Set(m.toolMarks?.handIn ?? []), starters = new Set(m.toolMarks?.startsCode ?? []);
-    without(TOOL_GROUPS, (g) => groups.has(g.id));
-    without(ROLE_TOOLS, (t) => handIn.has(t));
-    without(CODE_STARTERS, (t) => starters.has(t));
-    for (const t of handIn) CORE_TOOLS.delete(t);
+  const all = modules();
+  const groups = new Set(all.flatMap((m) => (m.toolGroups ?? []).map((g) => g.id)));
+  const handIn = new Set(all.flatMap((m) => m.toolMarks?.handIn ?? [])), starters = new Set(all.flatMap((m) => m.toolMarks?.startsCode ?? []));
+  without(TOOL_GROUPS, (g) => groups.has(g.id));
+  without(ROLE_TOOLS, (x) => handIn.has(x));
+  without(CODE_STARTERS, (x) => starters.has(x));
+  for (const x of handIn) CORE_TOOLS.delete(x);
+  for (const m of enabled) {
+    for (const g of m.toolGroups ?? []) TOOL_GROUPS.push({ ...g, capability: g.capability as ToolCapability });
+    for (const x of m.toolMarks?.handIn ?? []) { ROLE_TOOLS.push(x); CORE_TOOLS.add(x); }
+    CODE_STARTERS.push(...(m.toolMarks?.startsCode ?? []));
   }
 });
 
@@ -166,7 +166,9 @@ export function expandTools(list: string[]): string[] {
 }
 
 /** `group:<id>` entries that name no group. */
-export const unknownGroups = (list: string[]) => list.filter((t) => /^group:/.test(t) && !TOOL_GROUPS.some((g) => g.id === t.slice(6)));
+/** A group of a module that is off is still a known name (it expands to nothing): roles and profiles that name it keep parsing and saving. */
+const moduleGroup = (id: string) => modules().some((m) => m.toolGroups?.some((g) => g.id === id));
+export const unknownGroups = (list: string[]) => list.filter((t) => /^group:/.test(t) && !TOOL_GROUPS.some((g) => g.id === t.slice(6)) && !moduleGroup(t.slice(6)));
 
 type ToolInfo = { name: string; description: string; inputSchema: Record<string, unknown> };
 
