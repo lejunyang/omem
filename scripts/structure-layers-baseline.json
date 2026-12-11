@@ -149,6 +149,7 @@
     "kernel:modules>adapters:channels/lark": 1,
     "kernel:modules>adapters:remote": 1,
     "kernel:modules>adapters:web-search": 1,
+    "kernel:modules>app:app": 1,
     "kernel:modules>context:sources": 3,
     "kernel:modules>loops:flows": 7,
     "kernel:modules>loops:rules": 10,
@@ -183,7 +184,7 @@
     "kernel:tools>context:wiki": 8,
     "kernel:tools>context:work": 4,
     "kernel:tools>loops:chat": 16,
-    "kernel:tools>loops:coding": 31,
+    "kernel:tools>loops:coding": 32,
     "kernel:tools>loops:designs": 6,
     "kernel:tools>loops:flows": 15,
     "kernel:tools>loops:improve": 10,
@@ -195,7 +196,7 @@
     "kernel:tools>loops:situations": 5,
     "kernel:tools>loops:studies": 7,
     "kernel:tools>loops:supervise": 7,
-    "kernel:tools>loops:uidesign": 23,
+    "kernel:tools>loops:uidesign": 4,
     "loops:chat>adapters:channels/lark": 9,
     "loops:chat>adapters:remote": 1,
     "loops:chat>adapters:web-search": 1,
@@ -269,9 +270,10 @@
     "loops:supervise>loops:rules": 2,
     "loops:supervise>loops:studies": 2,
     "loops:uidesign>adapters:remote": 3,
-    "loops:uidesign>loops:coding": 19,
+    "loops:uidesign>loops:coding": 23,
     "loops:uidesign>loops:intake": 1,
     "loops:uidesign>loops:mocks": 4,
+    "loops:uidesign>loops:rules": 1,
     "loops:uidesign>loops:situations": 2
   }
 }

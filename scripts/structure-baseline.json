@@ -20,7 +20,7 @@
     "src/rules": 27,
     "src/search": 43,
     "src/sources": 42,
-    "src/uidesign": 42,
+    "src/uidesign": 43,
     "test": 826,
     "web/src/components": 264,
     "web/src/lib": 86,
@@ -46,7 +46,7 @@
     "src/agents/runner.ts": 1811,
     "src/agents/runs.ts": 981,
     "src/agents/sessions.ts": 1235,
-    "src/agents/tools.ts": 10961,
+    "src/agents/tools.ts": 10365,
     "src/auth/routes.ts": 950,
     "src/channels/lark-bot.ts": 1447,
     "src/channels/lark-doc-events.ts": 891,
@@ -55,7 +55,7 @@
     "src/channels/lark-meetings.ts": 1416,
     "src/channels/lark-personal.ts": 871,
     "src/cli-main.ts": 2253,
-    "src/core/config.ts": 2412,
+    "src/core/config.ts": 2415,
     "src/core/db.ts": 3873,
     "src/core/peer-exec.ts": 896,
     "src/core/sql-dialect/index.ts": 1026,
@@ -96,8 +96,8 @@
     "web/src/views/settings/Spaces.vue": 861
   },
   "owner": {
-    "total": 2149,
-    "files": 280
+    "total": 1872,
+    "files": 283
   },
   "channelImports": [
     "src/agents/assistants.ts",
