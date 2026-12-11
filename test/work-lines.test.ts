@@ -205,6 +205,7 @@ describe("工作线：现状和下一步", () => {
 
   it("不用本人点头的下一步助手自己开始，做完不通知；要点头的才上卡，一句人话；只建议的线每步都等本人", async () => {
     const app = fresh();
+    app.config.timezone = "Asia/Shanghai";
     app.config.notify.laterTimes = ["09:30"];
     const a = upsertItem(app, undefined, { kind: "line", title: "项目 A" }, "user");
     const b = upsertItem(app, undefined, { kind: "line", title: "示例商城 · 退款改造" }, "user");

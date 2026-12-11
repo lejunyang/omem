@@ -30,6 +30,9 @@ vi.mock("../web/src/components/Markdown.vue", () => ({default:{render:()=>null}}
 vi.mock("../web/src/components/ProfileLearning.vue", () => ({ default: { render: () => "专属记忆" } }));
 vi.mock("../web/src/components/ImagePreview.vue", () => ({ default: { render: () => null } }));
 
+// Agents.vue loads the reader's own skills (技能 → 我的) on every visit.
+const mySkills = { skills: [], limits: { count: 30, bodyBytes: 20480, referenceBytes: 204800 }, allowed: false };
+
 afterEach(() => {
   vi.unstubAllGlobals();
   get.mockReset();
@@ -48,6 +51,7 @@ it.each([false, true])("opens review settings from the member's sidebar and tier
     "/api/review-settings": { tiers: [{ id: "basic", name: "基础档", checks: [], maxRounds: 1 }], checks: [], recent: {} },
     "/api/review-options": { fields: {}, descriptions: {}, ops: [] },
     "/api/settings?section=assistant": { agents: [] },
+    "/api/my/skills": mySkills,
   };
   get.mockImplementation(async url => {
     if (!(url in responses)) throw new Error("Unexpected request: " + url);
@@ -131,7 +135,7 @@ it("旧 agents.manage 成员可保存档案用途，打开内置角色只见摘�
   const responses: Record<string, unknown> = {
     "/api/agents": [summary], [detailUrl]: summary, "/api/roles": [role], "/api/skills": [],
     [roleUrl]: { ...role, defaults: { agent: "example-backend", byBackend: { "example-backend": { model: "review-model", effort: "high" } } } },
-    "/api/skill-groups": { groups: [] }, "/api/profile-options": {},
+    "/api/skill-groups": { groups: [] }, "/api/profile-options": {}, "/api/my/skills": mySkills,
   };
   get.mockImplementation(async url => {
     if (!(url in responses)) throw new Error("Unexpected request: " + url);

@@ -182,13 +182,19 @@ async function importPack(state: State, file: string) {
   });
   let error = "";
   proc.stderr.on("data", chunk => { error = (error + chunk).slice(-2048); });
-  await Promise.all([
+  // index-pack stops at the pack's trailing checksum without waiting for EOF on stdin, and Node
+  // destroys a child's stdin when it exits. If the file stream has not yet seen its end (a delayed
+  // EOF read on a busy threadpool), the copy then fails with a premature close although the pack
+  // was fully read and verified. The exit status is the verdict: a short or broken input cannot
+  // pass the checksum, so a copy error only matters when index-pack itself failed.
+  const [indexed] = await Promise.allSettled([
     new Promise<void>((ok, fail) => {
       proc.on("error", fail);
       proc.on("close", code => code === 0 ? ok() : fail(new Error(error.trim() || "成员提交的对象校验失败")));
     }),
     pipeline(createReadStream(file, { start: header.length }), proc.stdin),
   ]);
+  if (indexed.status === "rejected") throw indexed.reason;
   return tip;
 }
 

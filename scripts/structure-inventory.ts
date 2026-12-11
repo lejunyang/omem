@@ -73,8 +73,9 @@ export function collectStructure(root = process.cwd(), files?: string[]): Struct
     let hasChannelImport = false;
     const countOwner = !OWNER_ALLOW.has(file);
     const checkChannel = !file.startsWith("src/channels/") && !file.startsWith("src/adapters/channels/");
-    ts.forEachChild(ts.createSourceFile(file, text, ts.ScriptTarget.Latest), function visit(node) {
-      if (countOwner && ts.isIdentifier(node) && node.text === "OWNER") ownerCount++;
+    ts.forEachChild(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true), function visit(node) {
+      // Uses, not the import that brings the name in: splitting a file must not change the count.
+      if (countOwner && ts.isIdentifier(node) && node.text === "OWNER" && !ts.isImportSpecifier(node.parent)) ownerCount++;
       if (checkChannel && !hasChannelImport && importsChannel(node, dir)) hasChannelImport = true;
       ts.forEachChild(node, visit);
     });
