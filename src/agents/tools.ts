@@ -1425,8 +1425,8 @@ function assistantTaskScope(ctx: ToolContext, agent = "assistant") {
 const LEND_DENIED = new Set([
   "lark_write", "lark_invite", "lark_chat_create", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_doc_authorize",
   "lark_send", "lark_react", "lark_card", "request_command_approval", "lark_send_file", "reply_to_asker", "meeting_suggest", "say",
-  "run_agent", "ask_agent", ...WORK_BOARD_TOOLS, ...CODE_STARTERS,
-  "stay_quiet", "report_rule_failure", "act_as", ...ROLE_TOOLS,
+  "run_agent", "ask_agent", ...WORK_BOARD_TOOLS,
+  "stay_quiet", "report_rule_failure", "act_as",
 ]);
 const MAX_LENT_TOOLS = 12;
 
@@ -1442,7 +1442,7 @@ function lendTools(ctx: ToolContext, names: string[] | undefined): string[] {
   const known = new Set(toolList().map((t) => t.name));
   for (const n of wanted) {
     if (!known.has(n)) throw new HttpError(400, `没有工具 ${n}（用 omem_help 看本次能用的工具）`);
-    if (LEND_DENIED.has(n)) throw new HttpError(403, `${n} 不能借给别的 Agent（以本人身份写飞书、在群里发消息、再交办和角色专用的工具都不外借）：这一步你自己做，或让对方把要写的内容交回给你`);
+    if (LEND_DENIED.has(n) || CODE_STARTERS.includes(n) || ROLE_TOOLS.includes(n)) throw new HttpError(403, `${n} 不能借给别的 Agent（以本人身份写飞书、在群里发消息、再交办和角色专用的工具都不外借）：这一步你自己做，或让对方把要写的内容交回给你`);
     if (ctx.tools && !ctx.tools.has(n)) throw new HttpError(403, `你这次运行自己没有 ${n}，不能借出`);
   }
   return wanted;
@@ -1470,7 +1470,7 @@ function peerDispatch(ctx: ToolContext, spec: { name: string; space?: string }, 
 
 /** What a rule's run hands on: where it may answer, how, and on whose behalf the rule fired. */
 const RULE_DELIVERY = ["rule", "lark", "threadId", "replyAt", "silent", "hideThinking", "conversationId", "fullAccess"] as const;
-const HANDOFF_DENIED = ["run_agent", "ask_agent", ...WORK_BOARD_TOOLS, ...CODE_STARTERS, "save_rule", "set_chat_watch"];
+const HANDOFF_DENIED = ["run_agent", "ask_agent", ...WORK_BOARD_TOOLS, "save_rule", "set_chat_watch"];
 
 /**
  * run_agent inside a rule's run: the chosen agent takes this trigger over within the rule's limits —
@@ -1497,7 +1497,7 @@ function ruleHandoff(ctx: ToolContext, parent: Record<string, unknown>, spec: { 
       ...inherited,
       assistantScope, spaces: assistantScope.readScope,
       execution: execution ?? parent.execution,
-      denyTools: HANDOFF_DENIED,
+      denyTools: [...HANDOFF_DENIED, ...CODE_STARTERS],
       handoff: { from, runId: ctx.runId },
       task: [
         `# 规则「${rule.name}」触发，${from} 交给你处理`,
