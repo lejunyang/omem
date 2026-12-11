@@ -13,8 +13,8 @@ import { handlingOf } from "../src/core/handling.ts";
 import { OWNER } from "../src/core/users.ts";
 import { now } from "../src/core/util.ts";
 import { runActions } from "../src/rules/actions.ts";
-import { evidenceLines, splitFirstLookText } from "../src/rules/first-look-material.ts";
-import { deliverFirst, type FirstLookInput, type Outcome } from "../src/rules/first-look.ts";
+import { earlierLooksContext, evidenceLines, splitFirstLookText } from "../src/rules/first-look-material.ts";
+import { deliverDeep, deliverFirst, type FirstLookInput, type Outcome } from "../src/rules/first-look.ts";
 import { saveRule } from "../src/rules/store.ts";
 import { saveSituation } from "../src/situations/settings.ts";
 import { startSituation } from "../src/situations/instances.ts";
@@ -44,6 +44,7 @@ afterEach(() => {
 });
 
 const click = (messageId: string, action: string, who = "ou_owner") => handleCardAction(app, { operator: { open_id: who }, context: { open_message_id: messageId }, action: { value: { action } } });
+const submit = (messageId: string, direction: string, who = "ou_owner") => handleCardAction(app, { operator: { open_id: who }, context: { open_message_id: messageId }, action: { name: "submit", form_value: { direction } } });
 
 async function ruleLook(firstTo: "dm" | "ephemeral" | "chat", first: Outcome) {
   const rule = saveRule(app, { name: "核对导出", description: "导出失败先核对", enabled: true, trigger: { event: "message" }, conditions: { field: "message.text", op: "contains", value: "导出" }, judge: "code", actions: [{ type: "agent", spec: "assistant", reply: "auto", firstLook: true, firstTo }] } as never, "user", OWNER);
@@ -125,6 +126,47 @@ it("关注自己接着查的，查完把结论补到本人的卡片；这一批�
     if (!spoke) expect(sent.at(-1)!.content).toContain("导出模板过期");
     expect(getRun(app, look.id).output.deepDelivered).toMatchObject({ runId: batch.id, quiet: spoke });
   }
+});
+
+it("卡片上写方向接着查；正在查时补充给它，它没读到就带着方向再查一轮", async () => {
+  const { look, delivered } = await ruleLook("ephemeral", { ...outcome, outcome: "escalate" });
+  expect(sent[0].content).toContain("补充给它");
+  // The helper does not start the deep run escalate would: an empty box starts it.
+  expect((await submit(delivered.messageId!, "")).toast.content).toBe("已交给深查");
+  const [first] = listRuns(app, { parentId: look.id, kind: "agent" });
+  expect((await submit(delivered.messageId!, "")).toast.type).toBe("error");
+  const steered = await submit(delivered.messageId!, "查菜单接口的回包");
+  expect(steered.toast.content).toBe("已补充给正在查的这一轮");
+  expect(JSON.stringify(steered.card)).toContain("补充了方向：查菜单接口的回包");
+  expect(listRuns(app, { parentId: look.id, kind: "agent" })).toHaveLength(1);
+  // It ended without reading the words: the next round starts with them and what it found.
+  run(app.db, "update runs set status = 'done', output = ? where id = ?", JSON.stringify({ answer: "模板版本对得上。" }), first.id);
+  await deliverDeep(app, getRun(app, first.id), "模板版本对得上。");
+  const rounds = listRuns(app, { parentId: look.id, kind: "agent" });
+  expect(rounds).toHaveLength(2);
+  const next = rounds.find((r) => r.id !== first.id)!;
+  for (const part of ["查菜单接口的回包", "上一轮接着查", "模板版本对得上。", outcome.evidence!]) expect(next.input.task).toContain(part);
+  expect(sent.at(-1)!.content).toContain("深查结论");
+  expect(sent.at(-1)!.content).toContain("接着查");
+});
+
+it("答完的卡片写了方向，深查任务照这个方向", async () => {
+  const { look, delivered } = await ruleLook("dm", outcome);
+  const r = await submit(delivered.messageId!, "只看 12 月以后的导出");
+  expect(r.toast.content).toBe("已交给深查");
+  const [deep] = listRuns(app, { parentId: look.id, kind: "agent" });
+  expect(deep.input.task).toContain("在卡片上写了要查的方向：\n只看 12 月以后的导出");
+  expect(JSON.stringify(r.card)).toContain("让接着查：只看 12 月以后的导出");
+});
+
+it("有人在同一件事上 @ 机器人时带上帮你回复查到的，只给这件事的主人", async () => {
+  const { look } = await ruleLook("ephemeral", outcome);
+  const block = earlierLooksContext(app, chat.id, ["om_other", "om_export"], OWNER);
+  expect(block).toContain("这件事之前已经查过的");
+  expect(block).toContain(outcome.text);
+  expect(block).toContain(look.id);
+  expect(earlierLooksContext(app, chat.id, ["om_export"], "u_member")).toBe("");
+  expect(earlierLooksContext(app, "oc_elsewhere", ["om_export"], OWNER)).toBe("");
 });
 
 it("卡片只折叠能断句的长段，分享只发回复", async () => {
