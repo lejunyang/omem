@@ -7,7 +7,7 @@ import { isAbsolute, join, relative } from "node:path";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { fetchBranchAsync, git, resolveRef } from "../core/git.ts";
-import { HttpError, newId, now, truncate, localStamp } from "../core/util.ts";
+import { HttpError, newId, now, truncate, localStamp, sameJson } from "../core/util.ts";
 import { OWNER } from "../core/users.ts";
 import type { FindingRow, LeadResult } from "./review.ts";
 import { getRun, runUser, setRunOutput, type Run } from "./runs.ts";
@@ -284,7 +284,7 @@ export function updateTask(app: App, rootId: string, seq: number, patch: TaskPat
   const t = getTask(app, rootId, seq);
   const next = { ...t, ...patch };
   const supervised = longTaskForRun(app, rootId);
-  const newQuestion = next.state === "assistant" && (!next.origin.questionId || t.state !== "assistant" || next.question !== t.question || JSON.stringify(next.options) !== JSON.stringify(t.options));
+  const newQuestion = next.state === "assistant" && (!next.origin.questionId || t.state !== "assistant" || next.question !== t.question || !sameJson(next.options, t.options));
   if (supervised && newQuestion) next.origin = { ...next.origin, questionId: newId("q") };
   if (supervised && next.state !== t.state) {
     if (next.state === "coding" && !t.origin.startedAt) next.origin = { ...next.origin, startedAt: now() };
@@ -598,7 +598,7 @@ export function recordCheckpoint(app: App, rootId: string, worktrees: WorktreeRe
   if (!Object.keys(heads).length) return null;
   const previous = listCheckpoints(app, rootId);
   const last = previous.at(-1);
-  if (last && JSON.stringify(last.heads) === JSON.stringify(heads)) return last;
+  if (last && sameJson(last.heads, heads)) return last;
   const seq = (last?.seq ?? 0) + 1;
   run(app.db, "insert into code_checkpoints(work_id, seq, heads, tasks, by, label, created_at) values(?,?,?,?,?,?,?)", rootId, seq, JSON.stringify(heads), JSON.stringify(tasks), by, label, now());
   const task = longTaskForRun(app, rootId);
