@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
-import { detectProbe, modelName, probes, seedProbe, type Probe } from "../lib/probes";
+import { detectProbe, modelName, probes, reportsModels, seedProbe, type Probe } from "../lib/probes";
 import type { AiPick, PolicyBackend } from "../lib/ai-policy";
 import UiSelect from "./UiSelect.vue";
 
@@ -42,7 +42,7 @@ function set(key: keyof AiPick, v: string) {
   if (key === "model") delete next.effort;
   emit("update:modelValue", Object.fromEntries(Object.entries(next).filter(([, x]) => x)) as AiPick);
 }
-const probeable = (b: Backend) => b.transport === "acp" || b.transport === "doubao-cli";
+const probeable = (b: Backend) => reportsModels(b.transport);
 watch(() => backend.value?.id, () => {
   const b = backend.value;
   if (!b) return;

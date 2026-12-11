@@ -5,6 +5,12 @@ import { modelLabel } from "./model-names";
 /** The models and effort levels a backend offers (src/agents/probe.ts). */
 export type Probe = { agent?: string; models: string[]; efforts: string[]; effortsByModel?: Record<string, string[]>; modelNames?: Record<string, string>; inputsByModel?: Record<string, string[]>; modes?: string[]; error?: string; at?: string };
 
+/**
+ * Backends that report their models and effort levels: ACP agents, the Doubao CLI, and the Doubao OpenAPI
+ * (its list comes from the OpenAPI, or from this machine's Doubao CLI when the app cannot read it; agents/doubao.ts).
+ */
+export const reportsModels = (transport?: string) => transport === "acp" || transport === "doubao-cli" || transport === "doubao";
+
 /** What to show for a model: an endpoint ID (`ep-…`) as the model behind it. */
 export const modelName = (probe: { modelNames?: Record<string, string> } | null | undefined, m: string) => probe?.modelNames?.[m] ?? modelLabel(m);
 /** A hint for a model's option: what it reads besides text, by its key's listing. */
