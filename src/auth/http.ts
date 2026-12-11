@@ -1,6 +1,6 @@
 import { maybeSendCredentialOnboarding } from "../agents/credentials.ts";
 import { ownerOnlyMemberGrants, requireDelegableChanges, requireMemberSpaceGrant } from "./member-management.ts";
-import { capabilityAccess, capabilityCatalog, ASSIST_CAPABILITIES, assistKey, capabilityLabel, globalCapability, isCapability, memberCapabilities, type Capability, type Override } from "./capabilities.ts";
+import { capabilityAccess, capabilityCatalog, ASSIST_CAPABILITIES, assistKey, capabilityLabel, declaredCapability, isCapability, memberCapabilities, type Capability, type Override } from "./capabilities.ts";
 import { setAssist } from "../core/member-assist.ts";
 import { consumeProbeTicket } from "./cloud-probe-ticket.ts";
 import { grantScopes, guestUserId, readGrant } from "./grants.ts";
@@ -145,10 +145,11 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     const next = new Map<string, Override>();
     for (const o of overrides) {
       if (!isCapability(o.capability) && actor !== OWNER && o.effect === "allow" && ownerOnlyMemberGrants.has(o.capability)) throw new HttpError(403, `只有主人能授予 ${o.capability}`);
-      if (!isCapability(o.capability) || (o.scope_kind === "space" ? globalCapability(o.capability) || !findSpace(app, o.scope_id) : !!o.scope_id)) throw new HttpError(400, "能力或作用域有误");
+      const definition = declaredCapability(o.capability);
+      if (!definition || (o.scope_kind === "space" ? definition[0] === "global" || !findSpace(app, o.scope_id) : !!o.scope_id)) throw new HttpError(400, "能力或作用域有误");
       const key = keyOf(o);
       if (next.has(key)) throw new HttpError(400, "同一能力和作用域只能设置一次");
-      next.set(key, { ...o, capability: o.capability });
+      next.set(key, { ...o, capability: o.capability as Capability });
     }
     tx(app.db, () => {
       const current = capabilityAccess(app, id, null);

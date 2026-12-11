@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { HttpError } from "../core/util.ts";
-import { startFix, watchFixes } from "./fix.ts";
+import { startFix } from "./fix.ts";
 
 /**
  * The style-only delegation over omem's API (docs/v2/ui-design.md §7): what a check page's “改这些”
@@ -10,8 +10,6 @@ import { startFix, watchFixes } from "./fix.ts";
  * repository), the paths, the sandbox and the branch are checked in startFix.
  */
 export function registerUiDesignFixRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
-  // A style-only delegation that passes review gets its findings checked again and its starter told (uidesign/fix.ts).
-  watchFixes(app);
   server.post("/api/uidesign/fix", async (req) => {
     const r = z.object({
       repo_space: z.string().trim().min(1).max(100),
