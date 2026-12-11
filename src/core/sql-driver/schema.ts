@@ -21,6 +21,9 @@ export const requiredVersion = () => migrations.length;
 export const INIT_COMMAND = "omem setup database --init";
 export const MIGRATE_COMMAND = "omem setup database --migrate";
 export const MIGRATION_GENERATOR = "node scripts/sql-pg-migration.ts";
+/** Progress of `omem setup database --import-sqlite` (core/sql-driver/import-sqlite.ts); present only while an import is unfinished. */
+export const IMPORT_PROGRESS_TABLE = "omem_import_progress";
+export const IMPORT_COMMAND = "omem setup database --import-sqlite";
 
 /** Source checkout: <root>/schema/postgres; built package: dist/src/core/sql-driver → <root>/schema/postgres. */
 export function schemaDir(): string {
@@ -48,6 +51,8 @@ export function missingMigrationScripts(dir = schemaDir(), required = requiredVe
 export type SchemaState =
   | { kind: "empty" }
   | { kind: "foreign"; tables: number }
+  /** An import from SQLite started and has not finished: the version row comes back when it does. */
+  | { kind: "importing" }
   | { kind: "versioned"; version: number; baselineVersion: number; dialect: string };
 /** Catalog reads only; works on a read-only connection. */
 export function readSchemaState(driver: PostgresDriver): SchemaState {
@@ -55,6 +60,7 @@ export function readSchemaState(driver: PostgresDriver): SchemaState {
   if (present) {
     const row = driver.native(`select version, baseline_version, dialect from ${SCHEMA_TABLE} where singleton = 1`)[0];
     if (row) return { kind: "versioned", version: Number(row.version), baselineVersion: Number(row.baseline_version), dialect: String(row.dialect) };
+    if (driver.native(`select to_regclass('${IMPORT_PROGRESS_TABLE}') is not null as present`)[0].present) return { kind: "importing" };
   }
   const tables = Number(driver.native(`select count(*) as n from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
     where c.relkind in ('r','v','p') and (n.nspname = current_schema() or n.nspname = 'omem_compat')`)[0].n);
@@ -69,6 +75,7 @@ export class DatabaseVersionError extends Error {
 /** What the service needs before it may use the database; it never changes the structure itself. */
 export function checkSchemaVersion(state: SchemaState, required = requiredVersion()) {
   if (state.kind === "empty") throw new DatabaseVersionError("PostgreSQL 库是空的，还没有装 omem 的表", INIT_COMMAND);
+  if (state.kind === "importing") throw new DatabaseVersionError("PostgreSQL 库正在从 SQLite 搬入，或上次没有搬完", IMPORT_COMMAND);
   if (state.kind === "foreign") throw new DatabaseVersionError(`PostgreSQL 库里已有 ${state.tables} 张表，但没有 omem 的结构版本记录（${SCHEMA_TABLE}）；换一个空库，或确认它是 omem 的库后联系部署方处理`);
   if (state.dialect !== "postgres") throw new DatabaseVersionError(`结构版本记录的方言是 ${state.dialect}，不是 postgres`);
   if (state.version < required) throw new DatabaseVersionError(`PostgreSQL 库的结构版本是 ${state.version}，这一版 omem 需要 ${required}`, MIGRATE_COMMAND);
@@ -100,7 +107,8 @@ export function initSchema(driver: PostgresDriver, ranking: TextRanking, dir = s
     driver.native(`select pg_advisory_xact_lock(${WRITER_LOCK_KEY})`);
     const state = readSchemaState(driver);
     if (state.kind !== "empty") throw new DatabaseVersionError(state.kind === "versioned"
-      ? `PostgreSQL 库已经初始化过（结构版本 ${state.version}）；要升级用 ${MIGRATE_COMMAND}` : `PostgreSQL 库不是空的（已有 ${state.tables} 张表）；初始化只在空库上做`);
+      ? `PostgreSQL 库已经初始化过（结构版本 ${state.version}）；要升级用 ${MIGRATE_COMMAND}` : state.kind === "importing" ? `PostgreSQL 库里有一次没搬完的 SQLite 导入；接着搬用 ${IMPORT_COMMAND}`
+      : `PostgreSQL 库不是空的（已有 ${state.tables} 张表）；初始化只在空库上做`);
     if (ranking === "pg_textsearch") driver.nativeScript("create extension if not exists pg_textsearch");
     driver.nativeScript(texts.map(body).join("\n;\n"));
     driver.nativeScript(POSTGRES_SEED);
