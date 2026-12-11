@@ -229,8 +229,9 @@
 ### 3.1 要点
 
 - **一个模块 = 一份 TS 清单 + 一个可选的内置插件**。清单管插件做不了的：用宿主完整上下文的工具、表、接口、实例级配置段、权限项、扩展点、命令行、网页原生页面。插件已经能声明的（档案、技能、规则、对象、平台包、渠道、订阅……）由模块随带的内置插件声明，不在模块清单里重复一套（`plugin` 字段）。
-- **清单是静态表**：全部模块列在一个文件 `src/module-list.ts` 里，进程一引入就知道所有模块。注册在引入时发生，和今天的 `def(...)` 一样；开关在启动时按配置把关着的模块撤掉（和插件停用的 `unloadCode` 同一个思路）。原因见 3.3。
-- **开关只在启动时读**：`config.modules.disabled`，改了要重启。Fastify 在 listen 之后不能删路由，工具、权限项这些进程级的表也只在启动时裁一次，免得一半生效一半不生效。
+- **清单只是声明**：全部模块列在一个文件 `src/module-list.ts` 里，进程一引入就知道所有模块。工具表、分组、权限项、接口规则这些进程级的表各自向内核登记一个“同步函数”，按**启用集合**算出自己的有效内容。
+- **启用集合在 `App` 构造时定**：`new App(...)` 里调 `syncModules(config)`，读 `config.modules.disabled`，再让每张表同步一次。`App.open`（服务、全部本地命令、脚本、`testApp`）、导入工作线程、SQLite 导入器都经过这个构造函数（`core/app.ts` 约 47–77 行；`sources/import-worker.ts` 约 32 行；`sql-driver/import-sqlite.ts` 约 700 行），所以 `omem tool`、`omem mcp` 这类不经 `boot` 的入口也拿到同一个启用集合。构造函数里已经有同类的进程级登记 `registerCommandHost(this)`（约 61 行）。原因见 3.3。
+- **开关改了要重启**：Fastify 在 listen 之后不能删路由；工具、权限项也只在打开数据目录时同步一次，免得一个进程里一半生效一半不生效。
 
 ### 3.2 类型草案
 
@@ -313,11 +314,14 @@ export type ModuleSpaceSettings = { normalize(next: unknown, prev: unknown): unk
 宿主对外的读法（同一个文件）：
 
 ```ts
-export function modules(): readonly ModuleManifest[];            // 全部，按依赖排序
-export function moduleEnabled(id: string): boolean;               // 进程级，启动时定
+export function modules(): readonly ModuleManifest[];            // 全部声明，按依赖排序，不分开关
+export function moduleEnabled(id: string): boolean;               // 进程级；还没有 App 时全部算开着
 export function moduleConfig<S extends z.ZodObject>(app: App, id: string, schema: S): z.infer<S>;
 export function extensions<K extends keyof ExtensionPoints>(point: K): ExtensionPoints[K][]; // 只含启用的模块
-export function applyModuleSwitch(app: App): void;               // boot 调一次：撤掉关着的模块
+/** App 构造函数调：按 config.modules.disabled 算启用集合（被依赖的关了，依赖方一起关），再调每个同步函数。幂等，可逆。 */
+export function syncModules(config: Config): void;
+/** 进程级的表在被引入时登记；登记时立刻按当前启用集合同步一次。 */
+export function onModuleSwitch(sync: (enabled: ReadonlySet<string>) => void): void;
 ```
 
 类型上的扩展（只有类型，可擦除）：
@@ -363,16 +367,31 @@ declare module "../core/app.ts" {
 
 | 时机 | 做什么 | 关着的模块 |
 | --- | --- | --- |
-| 引入 `tools.ts` / `tool-help.ts` / `capabilities.ts` / `routes.ts` / `pull-data.ts` | 各自在文件末尾从 `modules()` 合进自己的表：工具 `registerTool`、分组和三个标记、权限项、接口规则、拉取规则 | 也合进来（这时还不知道配置） |
+| 引入 `tools.ts` / `tool-help.ts` / `capabilities.ts` / `routes.ts` | 各自在文件末尾 `onModuleSwitch(...)` 登记同步函数：按启用集合把模块的工具（`registerTool` / `unregisterTools`）、分组和三个标记、权限项、接口规则加进或撤出自己的表。还没有 App 时全部算开着，和今天一样 | 这时还不知道配置，先当开着 |
+| 引入 `pull-data.ts` | 合进全部模块的拉取规则 | 也合进来（数据随设备走，3.6） |
 | `App.open` → `openDb` | 核心迁移链跑完后，按模块顺序跑每个模块的迁移（3.6） | 照跑：表总是在 |
 | `App.open` → `loadConfig` | 核心配置按严格结构校验；模块的顶层键原样留在对象里（解析时用 `.loose()`，`Config` 类型仍取严格结构） | 原样留着 |
-| `boot` 开头：`applyModuleSwitch(app)` | 读 `modules.disabled`，算出启用集合（被依赖的关了，依赖它的一起关）；对关着的模块：`unregisterTools`、删分组和标记、删权限项、删接口规则 | 撤掉 |
+| `new App(...)` 末尾：`syncModules(app.config)` | 算出启用集合，调全部同步函数。服务、本地 `omem tool` / `omem mcp`、`omem uidesign lint`、脚本、测试都经过这里 | 从各张表撤掉；再开（同一进程里用开着的配置再构造一个 App）就加回来 |
 | `loadPlugins(app, undefined, include)` | `include` 排除关着的模块随带的插件 | 插件不加载，档案和技能不出现 |
 | `startServer` | 核心路由之后，依次 `routes.register(...)`；规则为 `public` 的路由加进登录检查的跳过集合；新增 `GET /api/modules`（启用的模块 id 和名字，给网页） | 不注册 |
 | `startWorker` 之前 | 依次调 `start({ app, background })` | 不调 |
-| 命令行 | `cli-main.ts` 对全部模块调 `cli(program, open)`（commander 在解析前登记，这时还没读配置）；动作开头查 `moduleEnabled`，关着就说“模块 uidesign 已关闭”并以 1 退出 | 命令在，执行时拒绝 |
+| 命令行 | `cli-main.ts` 对全部模块调 `cli(program, open)`（commander 在解析前登记，这时还没读配置）。传给模块的 `open` 由宿主包一层：打开 App（这一步定了启用集合）后查 `moduleEnabled`，关着就说“模块 uidesign 已关闭”并以 1 退出，模块自己不用写这个判断 | 命令在，执行时拒绝 |
 
-**为什么注册放在引入时**：25 个 `uidesign` / `figma` 测试里至少 6 个只用 `testApp()`、不经 `boot` 就 `callTool("uidesign_lint", …)` 这样调工具（`test/uidesign-lint.test.ts`、`uidesign-spec-scopes.test.ts`、`uidesign-probe.test.ts`、`uidesign-compare-wire.test.ts`、`figma-tools.test.ts`、`figma-pages.test.ts`）；`test/tool-help.test.ts` 在引入时就检查分组。注册若推迟到 `boot`，这些测试都要改，违反“原有测试不改就过”。引入时全部注册、启动时撤掉关着的，默认开着时和今天完全一样。
+**为什么开关放在 App 构造函数**：只放在 `boot` 里不够。本地的 `omem tool`、不带远程地址的 `omem mcp` 经 `cli-main.ts` 的 `open()`（约 44 行）直接 `App.open`，再由 `externalToolContext`（约 1945 行）从全局工具表取可用清单，从不经过 `boot`（`omem mcp` 约 2017 行，`omem tool` 约 2048 行）。构造函数是这些入口唯一共同经过的地方。另一方面，25 个 `uidesign` / `figma` 测试里至少 6 个只用 `testApp()`、不经 `boot` 就 `callTool("uidesign_lint", …)` 这样调工具（`test/uidesign-lint.test.ts`、`uidesign-spec-scopes.test.ts`、`uidesign-probe.test.ts`、`uidesign-compare-wire.test.ts`、`figma-tools.test.ts`、`figma-pages.test.ts`）；`test/tool-help.test.ts` 在引入时就读分组。`testApp()` 也经过构造函数，默认配置下全部开着，这些测试不用改。
+
+各入口拿到开关的方式：
+
+| 入口 | 经过 | 关着时 |
+| --- | --- | --- |
+| `omem serve`（`boot`） | `App.open` | 工具、路由、规则都没有 |
+| 本地 `omem tool help` / `omem tool <名>` | `open()` → `App.open` → `externalToolContext` 读同步后的工具表 | 不列；调用报“omem 没有这个工具”，退出码 1 |
+| 本地 `omem mcp` | 同上，`mcpTools(contextToolNames(ctx))` | `tools/list` 不含模块工具 |
+| `omem tool` / `omem mcp` 带 `--url`、`--remote`、`--peer` | 对方服务自己的进程 | 按对方的配置 |
+| `src/mcp-bridge.ts`（运行里的 Agent） | 转发到本机服务的 `/api/tools` | 按服务的配置 |
+| `omem uidesign lint` | 宿主包过的 `open` | 说“模块 uidesign 已关闭”，退出码 1 |
+| `scripts/*.ts`、`testApp()` | `App.open` | 按那个数据目录的配置 |
+
+注意：启用集合是进程级的，同一进程里以最后构造的 App 为准。现在同一进程开两个数据目录的只有 `cli-main.ts` 约 324 行的拉取（`App.open(to)` 打开目标目录），只搬数据、不用工具，不受影响。
 
 **为什么用一张静态表**：`App.open` / `loadConfig` 有约 20 个调用方（`main.ts`、`cli-main.ts`、`core/service.ts`、`core/pull.ts`、`plugins/http.ts`、十几个 `scripts/*.ts`）。迁移和配置都要在 `App.open` 里知道模块，若靠各入口先登记模块，漏一个就会少跑迁移。一张由内核读的静态表是唯一不靠入口自觉的办法。
 
@@ -420,7 +439,7 @@ export interface ExtensionPoints {
 
 | 项 | 开着 | 关着 | 已有数据 |
 | --- | --- | --- | --- |
-| 工具 | 注册、按分组授出 | 不在 `toolList()`，`omem_help` 不列，`omem_call` 报“omem 没有这个工具”；角色里写的名字被 `prepareRun` 删掉，对应小节一起去掉 | — |
+| 工具 | 注册、按分组授出 | 不在 `toolList()`，`omem_help` 不列，`omem_call` 报“omem 没有这个工具”；本地 `omem tool`、`omem mcp` 同样（3.3 的入口表）；角色里写的名字被 `prepareRun` 删掉，对应小节一起去掉 | — |
 | 工具分组和标记 | 在 `TOOL_GROUPS`、`CORE_TOOLS`、`ROLE_TOOLS`、`CODE_STARTERS`、`REVIEW_TOOLS` | 都不在；`group:uidesign` 在本人自定义的角色里写着也只是展开为空（`expandTools` 对不存在的组返回空）。注意：`setRoleTools` 保存时会拒绝不认识的分组，所以关着时在 Agent 页改带 `group:uidesign` 的角色会报错，要提示“模块关着” | 角色叠加设置原样留着 |
 | 权限项 | 成员页列出、可授 | 不列；`can()` 返回 false；改覆盖时 `isCapability` 拒绝 | `member_capability_overrides` 里的行留着，再开就生效 |
 | 接口 | 注册，规则合进 `ROUTE_RULES` | 不注册，Fastify 返回 404；规则也不在，`test/permissions.test.ts` 的“两边相等”照样成立 | — |
@@ -461,7 +480,7 @@ export interface ExtensionPoints {
 
 ### 3.7 依赖和防止互相引入
 
-- **声明**：`requires` 只写别的一方模块。宿主按它排序（有环就启动失败），被依赖的关着时依赖方一起关，`applyModuleSwitch` 的日志里写明“uidesign 因为依赖的 X 关着而关闭”。
+- **声明**：`requires` 只写别的一方模块。宿主按它排序（有环就启动失败），被依赖的关着时依赖方一起关，`syncModules` 的日志里写明“uidesign 因为依赖的 X 关着而关闭”。
 - **还不是模块的环节**：`uidesign` 对编码、预览、Mock、持续跟进、仓库根 `plugins/figma` 的引入（2.2）不写进 `requires`，进第 0 期依赖方向测试的基线，每条带一句理由；只减不增。编码变成模块后改成 `requires: ["coding"]`，并只允许引入它的 `api.ts`。
 - **怎么防**：第 0 期的依赖方向测试按目录判断层，再加一条模块规则：`src/<模块>/` 下的文件只能引入内核、context 层、自己目录、以及 `requires` 里模块的 `api.ts`；内核里只有 `src/core/modules.ts` 可以引入 `src/module-list.ts`。反方向（核心认识模块）用同一个测试拦：内核、context 和其他环节的文件引入 `src/<模块>/` 一律算违规（基线里是第二部分列的那些，B、A3 交办之后应清零）。
 
@@ -487,15 +506,15 @@ B1 + B2 + B3 + A3 ── E 关着启动的验收测试
 
 **A0 宿主骨架**（约 400–500 行，依赖：无）
 
-- **目标**：模块清单的类型、静态表、开关、配置段机制和命令行开关，就位但不接任何注册项。
-- **动的文件**：新建 `src/core/modules.ts`（3.2 的类型和读法、`applyModuleSwitch` 的骨架：算启用集合、依赖排序和环检查）、`src/core/extension-points.ts`（只有类型）、`src/module-list.ts`（列 `uidesign`）、`src/uidesign/module.ts`（清单，引入 `module/` 下 8 个暂时为空的部件文件：`tools.ts`、`tool-hooks.ts`、`http.ts`、`access.ts`、`start.ts`、`data.ts`、`extends.ts`、`space-settings.ts`；之后每个交办只填自己那几个，不再改 `module.ts`）、`src/cli-modules.ts`（`omem module list|enable|disable`，改配置，提示重启）；改 `config.ts`（加 `modules.disabled`；`loadConfig` / `prepareConfigSave` 改用 `.loose()` 解析保留模块键；`moduleConfig` 读法）、`auth/settings-sections.ts`（`modules: "system"`；`sectionOf`、`settingsPatch`、`settingsView` 认模块的配置键，关着的模块的键拒绝修改）、`main.ts`（`boot` 开头调 `applyModuleSwitch`，`loadPlugins` 带 `include`）、`cli-main.ts`（一行挂 `cli-modules.ts`）；`docs/v2/plugins.md` 加“一方模块”一节，`restructure.md` 第 14 节记进度。
-- **验收**：`npm run typecheck`；新测试 `test/modules.test.ts`（清单校验：id、权限项前缀、接口前缀、依赖环；`modules.disabled` 读写；模块配置键在保存其他设置时不丢）；加上 `test/config-merge.test.ts`、`test/esm.test.ts`。
+- **目标**：模块清单的类型、静态表、开关、配置段机制和命令行开关，就位但不接任何注册项。开关在 App 构造函数里定（3.3），不依赖各入口调 `boot`。
+- **动的文件**：新建 `src/core/modules.ts`（3.2 的类型和读法；`syncModules`、`onModuleSwitch`：算启用集合、依赖排序和环检查，调同步函数）、`src/core/extension-points.ts`（只有类型）、`src/module-list.ts`（列 `uidesign`）、`src/uidesign/module.ts`（清单，引入 `module/` 下 8 个暂时为空的部件文件：`tools.ts`、`tool-hooks.ts`、`http.ts`、`access.ts`、`start.ts`、`data.ts`、`extends.ts`、`space-settings.ts`；之后每个交办只填自己那几个，不再改 `module.ts`）、`src/cli-modules.ts`（`omem module list|enable|disable`，改配置，提示重启）；改 `config.ts`（加 `modules.disabled`；`loadConfig` / `prepareConfigSave` 改用 `.loose()` 解析保留模块键；`moduleConfig` 读法）、`auth/settings-sections.ts`（`modules: "system"`；`sectionOf`、`settingsPatch`、`settingsView` 认模块的配置键，关着的模块的键拒绝修改）、`core/app.ts`（构造函数末尾一行 `syncModules(config)`）、`main.ts`（`loadPlugins` 带 `include`）、`cli-main.ts`（一行挂 `cli-modules.ts`；对全部模块调 `cli(program, open)`，`open` 包一层查开关）；`docs/v2/plugins.md` 加“一方模块”一节，`restructure.md` 第 14 节记进度。
+- **验收**：`npm run typecheck`；新测试 `test/modules.test.ts`（清单校验：id、权限项前缀、接口前缀、依赖环；`modules.disabled` 读写；用两份配置先后构造 App，`moduleEnabled` 和登记的假同步函数跟着变，不经 `boot`；模块配置键在保存其他设置时不丢）；加上 `test/config-merge.test.ts`、`test/esm.test.ts`。
 
 **A1 工具和接口的登记**（约 450–600 行，依赖：A0）
 
 - **目标**：工具、分组、标记、权限项、接口规则、路由从清单进宿主，关着时撤掉；`tools.ts` 的私有辅助函数可被模块使用。
-- **动的文件**：新建 `src/agents/tool-context.ts`（`ToolContext` 类型和 `space`、`canRead`、`readerOf`、`writeSpace`、`inScope`、`runThread` 等辅助函数，从 `tools.ts` 移出，`tools.ts` 改为引入）；改 `tools.ts`（末尾从 `modules()` 注册工具；`finish_task` 改遍历 `finishChecks`；`contextToolNames`、`callTool` 改查 `runToolGrants`；`uidesign` 的工具这一步还留在原处）、`agents/runner.ts`（约 747 行同样改查 `runToolGrants`）、填 `src/uidesign/module/tool-hooks.ts`（登记 `lintFinishedTask` 和 `fixRunTool`：改调用点和登记放在同一个交办里，中间不会有一段时间丢掉界面规范检查）、`tool-help.ts`（末尾合并模块分组和 `handIn` / `startsCode` 标记）、`auth/capabilities.ts`（合并模块权限项，`ModuleCapabilities`）、`auth/routes.ts`（合并模块规则，导出 `public` 跳过集合）、`server/http.ts`（注册启用模块的路由、登录检查跳过模块的 `public` 路由、`GET /api/modules` 及其规则 `self`）、`core/modules.ts`（`applyModuleSwitch` 补上撤工具、分组、权限项、规则）。
-- **验收**：typecheck；`test/tool-help.test.ts`、`test/role-tools.test.ts`、`test/permissions.test.ts` 不改通过；新测试：一个测试用的假模块（工具、分组、权限项、一条接口）开着能用、`applyModuleSwitch` 后全部消失。
+- **动的文件**：新建 `src/agents/tool-context.ts`（`ToolContext` 类型和 `space`、`canRead`、`readerOf`、`writeSpace`、`inScope`、`runThread` 等辅助函数，从 `tools.ts` 移出，`tools.ts` 改为引入）；改 `tools.ts`（末尾从 `modules()` 注册工具；`finish_task` 改遍历 `finishChecks`；`contextToolNames`、`callTool` 改查 `runToolGrants`；`uidesign` 的工具这一步还留在原处）、`agents/runner.ts`（约 747 行同样改查 `runToolGrants`）、填 `src/uidesign/module/tool-hooks.ts`（登记 `lintFinishedTask` 和 `fixRunTool`：改调用点和登记放在同一个交办里，中间不会有一段时间丢掉界面规范检查）、`tool-help.ts`（末尾合并模块分组和 `handIn` / `startsCode` 标记）、`auth/capabilities.ts`（合并模块权限项，`ModuleCapabilities`）、`auth/routes.ts`（合并模块规则，导出 `public` 跳过集合）、`server/http.ts`（注册启用模块的路由、登录检查跳过模块的 `public` 路由、`GET /api/modules` 及其规则 `self`）、`tools.ts`、`tool-help.ts`、`capabilities.ts`、`routes.ts` 各在末尾登记 `onModuleSwitch` 同步函数（加进启用的、撤掉关着的，可逆）。
+- **验收**：typecheck；`test/tool-help.test.ts`、`test/role-tools.test.ts`、`test/permissions.test.ts` 不改通过；新测试：一个测试用的假模块（工具、分组、权限项、一条接口），用开着的配置构造 App 时能用；用关着的配置构造 App 后，`toolList()`、`mcpTools(contextToolNames(ctx))`、`callTool`（含经 `omem_call`）、`TOOL_GROUPS`、`can()`、`ROUTE_RULES` 里都没有它；再用开着的配置构造一次又都回来。真实命令行入口的验收放在 E（假模块进不了子进程）。
 
 **A2 迁移、PostgreSQL 和拉取**（约 450–650 行，依赖：A0，与 A1、A3 并行）
 
@@ -539,7 +558,7 @@ B1 + B2 + B3 + A3 ── E 关着启动的验收测试
 **E 关着启动的验收测试**（约 150–250 行，依赖：B1、B2、B3、A3）
 
 - **目标**：restructure.md 第 11 节第 1 期的验收写成测试。
-- **动的文件**：`agents/review.ts`（删 `REVIEW_TOOLS` 里已由标记提供的 5 个名字）；新建 `test/module-off.test.ts`（单独一个文件，靠 vitest 的按文件隔离不污染别的测试）：`modules.disabled: ["uidesign"]` 启动后，没有 `uidesign_*` / `figma_canvas_*` 工具和四个分组，`CORE_TOOLS` / `ROLE_TOOLS` / `CODE_STARTERS` 里没有它们，没有 `uidesign.*` 权限项，`GET /api/uidesign/briefs` 404 且 `ROUTE_RULES` 没有 `/api/uidesign/`，`registeredRoutes` 和规则表仍然相等，`uidesign-*` 档案不在，`/api/modules` 不含它，`omem uidesign lint` 拒绝；`docs/v2/status.md`、`acceptance.md`、Wiki 变更记录按共同要求同步。
+- **动的文件**：`agents/review.ts`（删 `REVIEW_TOOLS` 里已由标记提供的 5 个名字）；新建 `test/module-off.test.ts`（单独一个文件，靠 vitest 的按文件隔离不污染别的测试）：`modules.disabled: ["uidesign"]` 启动后，没有 `uidesign_*` / `figma_canvas_*` 工具和四个分组，`CORE_TOOLS` / `ROLE_TOOLS` / `CODE_STARTERS` 里没有它们，没有 `uidesign.*` 权限项，`GET /api/uidesign/briefs` 404 且 `ROUTE_RULES` 没有 `/api/uidesign/`，`registeredRoutes` 和规则表仍然相等，`uidesign-*` 档案不在，`/api/modules` 不含它；真实命令行入口（照 `test/omem-cli.test.ts` 的写法起子进程）：在 `modules.disabled: ["uidesign"]` 的数据目录上，本地 `omem tool help` 的输出不含 `uidesign`，`omem tool uidesign_lint ...` 退出码 1 且报没有这个工具，不带 `--url` 的 `omem mcp` 用 `StdioClientTransport` 列出的工具不含 `uidesign_*` / `figma_canvas_*`，`omem uidesign lint` 退出码 1 且说模块已关闭；`docs/v2/status.md`、`acceptance.md`、Wiki 变更记录按共同要求同步。
 - **验收**：新测试通过；全部 `test/uidesign-*.test.ts`、`figma-*.test.ts` 和任务列的常用几个不改通过。
 
 ### 4.3 热点文件归属
@@ -557,14 +576,15 @@ B1 + B2 + B3 + A3 ── E 关着启动的验收测试
 | `core/pull-data.ts` | — | A2 | B3 |
 | `core/config.ts` | A0 | — | B3 |
 | `auth/settings-sections.ts` | A0 | — | B3 |
+| `core/app.ts` | A0（构造函数一行） | A3（`ModuleChangedEntities` 类型） | — |
 | `main.ts`、`cli-main.ts` | A0 | — | B3 |
 | `core/spaces.ts` | — | A3 | — |
 | `agents/runner.ts` | — | A1 | — |
 | `agents/code.ts`、`jobs.ts`、`review.ts`、`code-branch.ts`、`channels/lark-bot.ts`、`plugins/*` | — | A3 | E（只删 `REVIEW_TOOLS` 里重复的名字） |
-| `core/modules.ts` | A0 | A1、A3 各补一段（不同函数） | — |
+| `core/modules.ts` | A0 | — | — |
 | `src/uidesign/module/*` | A0 建空文件 | A1：`tool-hooks.ts`；A3：`extends.ts`、`space-settings.ts` | B1：`tools.ts`；B2：`http.ts`、`access.ts`、`start.ts`；B3：`data.ts`、`start.ts` 追加 |
 
-`core/modules.ts` 在第二波被 A1、A3 同时补：A1 写“撤工具、分组、权限项、规则”，A3 写“取消关着模块的运行”，放在 `applyModuleSwitch` 里两个独立的函数调用，冲突可以接受；也可以让 A0 先把两个空函数写好。
+`core/modules.ts` 在 A0 里写完 `syncModules` 和 `onModuleSwitch`；第二波各张表在自己的文件末尾登记同步函数，不再回头改它。
 
 ### 4.4 第 1 期不做的
 
