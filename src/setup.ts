@@ -842,9 +842,12 @@ async function setupFfmpegSection(config: Config) {
  * `omem setup database`: choose SQLite or PostgreSQL, install the optional driver packages, and for
  * PostgreSQL check the connection and the structure version. `--init` installs the baseline into an
  * empty database; `--migrate` runs the scripts for later SQLite migrations. The service itself never
- * changes the PostgreSQL structure: it starts only when the version matches.
+ * changes the PostgreSQL structure: it starts only when the version matches. `--import-sqlite` copies a
+ * SQLite database into a PostgreSQL database `--init` just set up (core/sql-driver/import-sqlite.ts).
  */
-export async function setupDatabaseSection(config: Config, home: string, options: { installDriver?: boolean; check?: boolean; backend?: string; init?: boolean; migrate?: boolean; app?: App } = {}) {
+export async function setupDatabaseSection(config: Config, home: string, options: { installDriver?: boolean; check?: boolean; backend?: string; init?: boolean; migrate?: boolean; importSqlite?: string | boolean; restart?: boolean; switch?: boolean; app?: App } = {}) {
+  if (options.importSqlite) return importSqliteSection(config, home, { source: typeof options.importSqlite === "string" ? options.importSqlite : undefined, restart: options.restart, switch: options.switch });
+  if (options.restart || options.switch) throw new Error("--restart / --switch 只和 --import-sqlite 一起用");
   const noninteractive = options.installDriver || options.check || options.backend || options.init || options.migrate;
   const backend = options.backend ?? (options.installDriver ? "postgres" : noninteractive ? config.database.backend : await select({ message: "数据库", default: config.database.backend, choices: [{ value: "sqlite", name: "SQLite（默认，数据在数据目录的 omem.db）" }, { value: "postgres", name: "PostgreSQL（外部数据库：检测驱动、连接和表结构）" }] }));
   if (backend === "sqlite") {
@@ -894,10 +897,40 @@ export async function setupDatabaseSection(config: Config, home: string, options
     if (!noninteractive && result.schema.kind === "empty" && await confirm({ message: "现在在这个空库里装 omem 的表？", default: true })) {
       const init = initPostgres(config, home);
       out(`已初始化：结构版本 ${init.version}，全文排序 ${init.ranking.ranking}`);
+      if (existsSync(join(home, "omem.db"))) out("数据目录里还有 SQLite 的 omem.db：要把它搬进这个库，停掉服务后运行 omem setup database --import-sqlite");
       return true;
     }
     return result.schema.kind === "versioned" && result.schema.version === result.required &&!result.missingTables.length && !result.missingFunctions.length;
   }
+  return true;
+}
+
+/**
+ * `omem setup database --import-sqlite [file]`: copy the SQLite database into the configured PostgreSQL
+ * database. Ctrl-C stops after the batch in flight; the same command continues. The configuration changes
+ * only with `--switch`, after the check passed; the SQLite file is never touched.
+ */
+async function importSqliteSection(config: Config, home: string, options: { source?: string; restart?: boolean; switch?: boolean }) {
+  const { importSqlite, REPORT_FILE } = await import("./core/sql-driver/import-sqlite.ts");
+  const controller = new AbortController();
+  const stop = () => { out("\n收到中断：写完手上这一批就停，再运行同样的命令接着搬"); controller.abort(); };
+  process.once("SIGINT", stop);
+  let report: Awaited<ReturnType<typeof importSqlite>>;
+  try { report = await importSqlite({ home, config, source: options.source, restart: options.restart, signal: controller.signal, log: out }); }
+  finally { process.removeListener("SIGINT", stop); }
+  const rows = report.tables.reduce((sum, t) => sum + t.rows, 0);
+  out(`搬完并核对通过：${report.tables.length} 张表、${rows.toLocaleString()} 行，抽查 ${report.tables.reduce((sum, t) => sum + (t.sampled ?? 0), 0)} 行没有差别；报告在 ${join(home, REPORT_FILE)}`);
+  const changed = Object.entries(Object.fromEntries(report.tables.flatMap(t => Object.entries(t.columns).map(([column, c]) => [`${t.table}.${column}`, c]))));
+  for (const [column, c] of changed) {
+    const notes = [c.invalidJson && `${c.invalidJson} 个不是合法 JSON，按 JSON 字符串存`, c.nul && `${c.nul} 个含 NUL 字符，已去掉`, c.blobAsText && `${c.blobAsText} 个是二进制，按 UTF-8 转成文字`].filter(Boolean);
+    if (notes.length) out(`  ${column}：${notes.join("；")}`);
+  }
+  if (report.textIndex && !report.textIndex.done) out(`全文索引：${report.textIndex.note ?? "没建完"}`);
+  if (config.database.backend === "postgres") out("配置里选的已经是 PostgreSQL：启动服务就用这个库。SQLite 文件留着没动");
+  else if (options.switch) {
+    config.database = databaseSchema.parse({ ...config.database, backend: "postgres" });
+    out("已把 config.json 的 database.backend 改成 postgres；启动服务就用这个库。SQLite 文件留着没动，要退回去把它改回 sqlite");
+  } else out("要让服务改用 PostgreSQL：运行 omem setup database --backend postgres --check（只改 database.backend）。SQLite 文件留着没动");
   return true;
 }
 
