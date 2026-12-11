@@ -1,4 +1,5 @@
 import { createBridgeService } from "./background/bridge-service.ts";
+import { restrictToTrustedContexts } from "./background/storage-access.ts";
 import { createBridgeGate } from "./background/bridge-gate.ts";
 import { createUploadSource } from "./background/upload-source.ts";
 import { createCdpInput, performAim } from "./background/cdp-input.ts";
@@ -138,6 +139,9 @@ interface RawCdpInitiator {
     parent?: RawCdpInitiator["stack"];
   };
 }
+
+// 令牌（omem.connections）在 storage.local：每次 worker 启动先把它关给内容脚本，原因和版本边界见 storage-access.ts。
+void restrictToTrustedContexts();
 
 const DEBUGGER_VERSION = "1.3";
 const MOCK_OFFSCREEN_URL = "mock-offscreen.html";

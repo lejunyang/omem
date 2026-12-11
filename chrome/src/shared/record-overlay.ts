@@ -2,7 +2,8 @@ import { getStorageItems, type RuntimeLike, setStorageItems, type StorageAreaLik
 
 // 录制时页面上的两样东西（设计说明 docs/changes/surfaces/design.md 第 5、11 节）：右下角的控制条（计时、步数、加标记、停止）
 // 和视口四周很细的一圈红框。本人录的时候眼睛在页面上，不用回侧边栏也知道在录、能停。
-// 两样都可以在管理页「其他」里关掉，存在 omem.record.overlay；录制脚本（inject/recorder.ts）读它，改了立刻生效。
+// 两样都可以在管理页「其他」里关掉，存在 omem.record.overlay；录制脚本（inject/recorder.ts）读不到 storage.local，
+// 由后台随页面状态（RecordPageState.overlay）给它，改了后台重推，立刻生效。
 
 export const RECORD_OVERLAY_STORAGE_KEY = "omem.record.overlay";
 

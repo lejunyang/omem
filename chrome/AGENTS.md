@@ -61,7 +61,7 @@
 
 ## 连接 omem
 
-- 连接存在 `omem.connections`（`src/shared/connections.ts`），令牌只放扩展 storage。凭据一律是 Bearer `om_`（`omem login` 的确认页换来），不靠 cookie：omem 对带 cookie 的写请求要求同源，不要为扩展放开。
+- 连接存在 `omem.connections`（`src/shared/connections.ts`），令牌只放扩展 storage。后台每次启动把 `chrome.storage.local` 设成只对扩展自己的页面开放（`background/storage-access.ts` 的 `setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" })`，Chrome 140 起 local 才支持，老版本照常运行、维持默认），注入网页的内容脚本读不到令牌。凭据一律是 Bearer `om_`（`omem login` 的确认页换来），不靠 cookie：omem 对带 cookie 的写请求要求同源，不要为扩展放开。
 - 没有令牌的直连一律当作未登录：本机 omem 会把扩展不带 Origin 的读请求当成本机网页放行，读得到不代表写得进去。
 - 发给 omem 走 `POST /api/clips`（仓库的 `src/sources/clips.ts`）；改发送内容的格式先改 `src/shared/pick-clip.ts` 和它的单元测试，元素上下文的上限在 `src/shared/element-context.ts`。e2e `e2e/omem-send.e2e.test.ts` 会起一个真实 omem（需要先构建 omem 的网页 `web/dist`）。
 
@@ -120,8 +120,9 @@
   - `omem.watch.overlay`（观察的标记侧边栏关着时要不要也显示：`{ always }`，`shared/watch-overlay.ts`；没存过只在侧边栏开着时显示，管理页「这一页、诊断和观察」改）
   - `omem.watch.elsewhere`（`chrome.storage.session`：omem 上有、这台浏览器没有的观察任务（别的浏览器建的），`{ owner, tasks }`，对账时整份重写，只读）
   - `omem.watch.request`（`chrome.storage.session`：页面上点了标记的胶囊、「观察这里」时站点没授权，后台写、侧边栏「观察」页读，15 秒内有效）
-  - `omem.record.overlay`（录制时网页上的控制条和红框：`{ bar, frame }`，`shared/record-overlay.ts`；没存过两样都开，管理页「其他」改，录制脚本读）
+  - `omem.record.overlay`（录制时网页上的控制条和红框：`{ bar, frame }`，`shared/record-overlay.ts`；没存过两样都开，管理页「其他」改；录制脚本不读，后台放进 `RecordPageState.overlay` 给它，改了重推）
 - 读写 `chrome.storage.local` 必须走 `src/shared/extension-storage.ts`，不得在 UI 逻辑中裸调。
+- 注入网页的脚本（`src/inject/` 里的内容脚本、`executeScript` 的 `func`）不读 `chrome.storage`，也不听 `storage.onChanged`：local 只对扩展自己的页面开放（令牌在里面），这些调用在页面里会报错或收不到。要的设置经消息问后台，变化由后台听了再发给标签页（诊断 console 开关：`omem-diag:console` / `omem-diag:console-changed`；录制浮层开关：随 `RecordPageState` 给；CDP 开关变了由录制服务给被录页面发 `HOOK_RECORDING_SYNC`）。
 - 初始化读取时不得把缺失 key 无条件回写为空数组或空对象，避免关闭并重开 DevTools 后清空用户数据。
 - Chrome storage 或 DevTools 展示中可能出现 `{ "0": item }` 这种数字键对象，列表 normalizer 必须兼容。
 - 每次修改 storage 结构，必须新增或更新单元测试，覆盖旧结构迁移、数字键对象、空 key 不覆盖三类场景。

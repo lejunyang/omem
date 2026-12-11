@@ -54,7 +54,15 @@ export type DiagnosticMessage =
   | { type: "omem-diag:summary"; tabId?: number }
   /** screenshot 为 false 时不截图：侧边栏列条目时用（截图有每秒两次的配额，只在发送时截） */
   | { type: "omem-diag:snapshot"; tabId?: number; screenshot?: boolean }
-  | { type: "omem-diag:page-changed" };
+  | { type: "omem-diag:page-changed" }
+  /** 页面里的诊断桥问“要不要包装 console”：storage.local 只对扩展自己的页面开放，内容脚本不能自己读。 */
+  | { type: "omem-diag:console" };
+
+export interface DiagnosticConsoleResponse { ok: true; enabled: boolean }
+
+/** 后台 → 各标签页的诊断桥：管理页改了“包装 console”，已打开的页面立刻跟着开关。 */
+export const DIAGNOSTIC_CONSOLE_CHANGED = "omem-diag:console-changed";
+export interface DiagnosticConsoleChanged { type: typeof DIAGNOSTIC_CONSOLE_CHANGED; enabled: boolean }
 
 export const DIAGNOSTIC_CHANGED = "omem-diag:changed";
 export interface DiagnosticChanged { type: typeof DIAGNOSTIC_CHANGED; tabId: number }
@@ -64,5 +72,5 @@ export type DiagnosticResponse =
   | { ok: false; error: string };
 
 export function isDiagnosticMessageType(type: unknown): boolean {
-  return type === "omem-diag:summary" || type === "omem-diag:snapshot" || type === "omem-diag:page-changed";
+  return type === "omem-diag:summary" || type === "omem-diag:snapshot" || type === "omem-diag:page-changed" || type === "omem-diag:console";
 }
