@@ -373,8 +373,14 @@ input[type="number"].input::-webkit-outer-spin-button {
   min-height: 80px;
   line-height: 1.6;
 }
+/*
+ * One-column grids (.field, .stack) size their column `minmax(0, 1fr)`: with the implicit `auto` column a long
+ * unbreakable value inside (a path, a command on one line) widens the column, and every row of the form past its card.
+ */
 .field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 6px;
 }
 .field > span {
@@ -399,6 +405,8 @@ input[type="number"].input::-webkit-outer-spin-button {
 }
 .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 12px;
 }
 .muted {
