@@ -231,14 +231,14 @@
 
 ### 3.1 要点
 
-- **一个模块 = 一份 TS 清单 + 一个可选的内置插件**。清单管插件做不了的：用宿主完整上下文的工具、表、接口、实例级配置段、权限项、扩展点、命令行、网页原生页面。插件已经能声明的（档案、技能、规则、对象、平台包、渠道、订阅……）由模块随带的内置插件声明，不在模块清单里重复一套（`plugin` 字段）。
+- **一个模块 = 一份 TS 清单 + 一份网页清单 + 一个可选的内置插件**。清单管插件做不了的：用宿主完整上下文的工具、内置角色、运行种类、定时任务、表、接口、实例级配置段、权限项、扩展点、命令行；网页清单（`web/src/modules/<id>/index.ts`）管原生页面、导航项、设置卡。插件已经能声明的（档案、技能、规则、对象、平台包、渠道、订阅……）由模块随带的内置插件声明，不在模块清单里重复一套（`plugin` 字段）。
 - **清单只是声明**：全部模块列在一个文件 `src/module-list.ts` 里，进程一引入就知道所有模块。工具表、分组、权限项、接口规则这些进程级的表各自向内核登记一个“同步函数”，按**启用集合**算出自己的有效内容。
 - **启用集合在 `App` 构造时定**：`new App(...)` 里调 `syncModules(config)`，读 `config.modules.disabled`，再让每张表同步一次。`App.open`（服务、全部本地命令、脚本、`testApp`）、导入工作线程、SQLite 导入器都经过这个构造函数（`core/app.ts` 约 47–77 行；`sources/import-worker.ts` 约 32 行；`sql-driver/import-sqlite.ts` 约 700 行），所以 `omem tool`、`omem mcp` 这类不经 `boot` 的入口也拿到同一个启用集合。构造函数里已经有同类的进程级登记 `registerCommandHost(this)`（约 61 行）。原因见 3.3。
 - **开关改了要重启**：Fastify 在 listen 之后不能删路由；工具、权限项也只在打开数据目录时同步一次，免得一个进程里一半生效一半不生效。
 
 ### 3.2 类型草案
 
-放在 `src/core/modules.ts`（第 2 期随内核目录移到 `src/kernel/modules/`）。只列 `uidesign` 第 1 期要用的字段。
+放在 `src/core/modules.ts`（第 2 期随内核目录移到 `src/kernel/modules/`）。`uidesign` 用不到的三项（`roles`、`runKinds`、`schedules`）也在第 1 期定下形状和宿主语义，用测试里的假模块验收（第四部分 A5）；第二个模块来时不用再改核心的角色清单、运行种类表和调度表。
 
 ```ts
 import type { z } from "zod";
@@ -253,6 +253,8 @@ import type { ToolContext } from "../agents/tool-context.ts"; // 从 tools.ts �
 import type { ImageToolOutput } from "../agents/mcp-server.ts";
 import type { ToolCapability } from "../agents/tool-help.ts";
 import type { ExtensionPoints } from "./extension-points.ts";
+import type { RunContext } from "../agents/runs.ts";
+import type { Schedule } from "./scheduler.ts";
 
 type Awaitable<T> = T | Promise<T>;
 type Stop = () => void;
@@ -272,6 +274,15 @@ export type ModuleManifest = {
 
   tools?: ModuleTool[];
   toolGroups?: ModuleToolGroup[];
+  /**
+   * 内置角色。写法同 roles/*.md（frontmatter、<!-- tools: --> <!-- when: --> 小节），文件随模块放在 <模块>/roles/。
+   * 名字以 `<id>-` 开头；group 是 config.ts roleGroups 里一组的 id；upkeep 进 upkeepRoles。
+   */
+  roles?: { name: string; file: URL; group: string; upkeep?: boolean }[];
+  /** 新的运行种类：名字以 `<id>-` 开头，handler 同 registerHandler 的处理函数（实现 await import）。 */
+  runKinds?: { kind: string; handler: (ctx: RunContext) => Promise<unknown> }[];
+  /** 默认定时任务：同 scheduler.ts 的 DEFAULTS 一项（约 24 行），加上 registerScheduleKind 的 runner。 */
+  schedules?: { id: string; kind: string; cron: string; enabled: boolean; label: string; run(app: App, s: Schedule): unknown }[];
   /** 键必须以 `<id>.` 开头；值同 capabilities.ts 的 definitions。 */
   capabilities?: Record<string, readonly ["global" | "space", string, string]>;
   routes?: ModuleRoutes;
@@ -359,6 +370,46 @@ declare module "../core/app.ts" {
 }
 ```
 
+角色名和运行种类用同样的办法扩展类型：`config.ts` 的 `RoleName`（约 320 行）改成 `(typeof roleNames)[number] | keyof ModuleRoles`，`run-kinds.ts` 的 `RunKind`（约 13 行）改成 `(typeof runKinds)[number] | keyof ModuleRunKinds`，模块用 `declare module` 补自己的名字。
+
+**网页清单**（`web/src/modules/types.ts`；`web/src/modules/index.ts` 是静态列表，和服务端的 `src/module-list.ts` 一一对应）：
+
+```ts
+import type { Component } from "vue";
+import type { RouteLocationNormalized, RouteRecordRaw } from "vue-router";
+
+/** 外壳里留给模块放东西的位置：设置页每一栏、空间设置、账号页、数据页。 */
+export type ModulePlace = `settings:${SettingsTab}` | "space-settings" | "account" | "insights";
+
+export type WebModule = {
+  id: string;                                   // 和服务端清单的 id 相同
+  routes?: RouteRecordRaw[];                    // 用 main.ts 的 view(...) 写法；外壳给每条加 meta.module
+  nav?: (NavEntry & { after: string })[];       // NavEntry 同 App.vue 约 42 行；after：插在哪一项（to）后面
+  preload?: string[];                           // 空闲时预加载的路径（main.ts 约 102 行）
+  settingKeys?: { tab: SettingsTab; keys: string[] }[]; // 并进 Settings.vue 的 TAB_KEYS
+  slots?: { place: ModulePlace; component: () => Promise<Component> }[];
+  /** 换空间时这个模块的页面跳到哪（App.vue 约 35 行现在写死的那句）；null 表示不管。 */
+  spaceChange?(route: RouteLocationNormalized): string | null;
+};
+```
+
+外壳只认这张表：`main.ts` 把全部模块的路由加进路由表，守卫遇到 `meta.module` 关着的跳回首页；`App.vue` 按启用的模块拼导航；`Settings.vue` 按启用的模块并 `TAB_KEYS`；放模块内容的地方写 `<ModuleSlot place="…" />`（新组件 `components/ModuleSlot.vue`）。启用的模块从 `GET /api/modules` 读，存在 `store.ts`。外壳的这些文件里不再出现 `uidesign`。
+
+**清单字段和第一部分的对应**
+
+| 第一部分 | 清单字段 |
+| --- | --- |
+| 1 工具 | `tools`、`toolGroups`（三个标记在工具上） |
+| 2 角色 | `roles`（内置角色）；`plugin`（档案，随带插件） |
+| 3 表和迁移 | `migrations`、`pull` |
+| 4 配置 | `config`、`spaceSettings` |
+| 5 权限项和接口 | `capabilities`、`routes` |
+| 6 后台任务 | `runKinds`、`schedules`；借用 `agent` / `code` 的变体用扩展点 `agentTurns`、`codeTurnGuards`，关着时靠 `runInputKeys` 拦 |
+| 7 事件 | `serve` 里订阅 `app.events`；能认领、有返回值的走 `extends`（3.4）；提问处理者 `askHandlers` |
+| 8 网页 | 网页清单 `WebModule` |
+| 9 命令行 | `cli` |
+| 10 启动 | `serve`、`background` |
+
 **和插件接口的对照**
 
 | 清单项 | 插件里对应的 | 复用到什么程度 |
@@ -385,6 +436,8 @@ declare module "../core/app.ts" {
 | --- | --- | --- |
 | 引入 `tools.ts` / `tool-help.ts` / `capabilities.ts` / `routes.ts` | 各自在文件末尾 `onModuleSwitch(...)` 登记同步函数：按启用集合把模块的工具（`registerTool` / `unregisterTools`）、分组和三个标记、权限项、接口规则加进或撤出自己的表。还没有 App 时全部算开着，和今天一样 | 这时还不知道配置，先当开着 |
 | 引入 `pull-data.ts` | 合进全部模块的拉取规则 | 也合进来（数据随设备走，3.6） |
+| 引入 `builtin-roles.ts` / `runs.ts` / `scheduler.ts` | 同样登记同步函数：启用模块的角色追加进 `roleGroups` 对应的组和 `upkeepRoles`；启用模块的运行种类 `registerHandler`；启用模块的定时 `registerScheduleKind`。`instruction-sections.ts` 的场景词并进**全部**模块的运行种类 | 角色和处理函数不登记；场景词照样认（否则角色正文里写了它的 `<!-- when: -->` 会抛 `UnknownScene`） |
+| `boot` 第 2 步 `ensureDefaultSchedules` | 核心的 `DEFAULTS` 加上全部模块的 `schedules` 写进 `schedules` 表 | 也写（本人改过的时间和开关存在行里，再开时还在） |
 | `App.open` → `openDb` | 核心迁移链跑完后，按模块顺序跑每个模块的迁移（3.6） | 照跑：表总是在 |
 | `App.open` → `loadConfig` | 核心配置按严格结构校验；模块的顶层键原样留在对象里（解析时用 `.loose()`，`Config` 类型仍取严格结构） | 原样留着 |
 | `new App(...)` 末尾：`syncModules(app.config)` | 算出启用集合，调全部同步函数。服务、本地 `omem tool` / `omem mcp`、`omem uidesign lint`、脚本、测试都经过这里 | 从各张表撤掉；再开（同一进程里用开着的配置再构造一个 App）就加回来 |
@@ -467,7 +520,10 @@ export interface ExtensionPoints {
 | 工具分组和标记 | 在 `TOOL_GROUPS`、`CORE_TOOLS`、`ROLE_TOOLS`、`CODE_STARTERS`、`REVIEW_TOOLS` | 都不在 `TOOL_GROUPS` 里，但仍算“认识的分组”：`unknownGroups` 同时查全部模块声明的分组，所以 `roles/assistant.md` 和本人自定义的角色、档案里写的 `group:uidesign` 照样能解析和保存（`roleMetaSchema`、`setRoleTools`、`saveAgentSpec` 都经它），只是展开为空 | 角色叠加设置原样留着 |
 | 权限项 | 成员页列出、可授 | 不列；`can()` 返回 false；改覆盖时 `isCapability` 拒绝 | `member_capability_overrides` 里的行留着，再开就生效 |
 | 接口 | 注册，规则合进 `ROUTE_RULES` | 不注册，Fastify 返回 404；规则也不在，`test/permissions.test.ts` 的“两边相等”照样成立 | — |
-| 网页 | `GET /api/modules` 列出，导航和页面显示 | 导航项、设置卡、空间设置、数据页卡片不画；直接打开 `#/uidesign` 跳回首页 | — |
+| 网页 | `GET /api/modules` 列出，网页清单的路由、导航、设置键、卡槽都生效 | 外壳按启用集合过滤网页清单：导航项、设置卡、空间设置、账号页和数据页的卡不画；直接打开 `#/uidesign` 跳回首页 | — |
+| 内置角色 | 在 Agent 页、`roleGroups`、`listRoleStates` 里，宿主和 `run_agent` 能调 | 不列；`loadRole`、`jobs.ts` 的 `agent()` 拒绝并说“模块 X 已关闭”；`isBuiltinRole` 仍认得这个名字，所以不能建同名档案 | `library/_roles` 里的自定义副本、叠加设置、按角色记的记忆都留着 |
+| 运行种类 | 处理函数登记 | 处理函数不登记；worker 取到这类运行时标 `cancelled`、写“模块 X 已关闭”（和 `runInputKeys` 同一步，A4），不走现在“没有处理器”的失败 | 运行记录留着 |
+| 定时任务 | `registerScheduleKind`，设置页列出 | 不登记，`restartScheduler` 本来就跳过没有 runner 的种类（`scheduler.ts` 约 136–138 行）；`listSchedules` 不返回，设置页不列 | `schedules` 表里的行留着 |
 | 档案和技能（随带插件） | 加载 | 插件不加载，档案不出现，自定义过的副本也不出现（下面）；技能已播种在 `library/_skills`，留着 | 自定义副本、技能文件都不删，再开就回来 |
 | 配置段 | `moduleConfig` 读 | 不读；`config.json` 里原样留着，保存其他设置时不丢（三方合并保留未改的键）；设置页不显示，`PUT /api/settings` 改这个键返回 400“模块已关闭” | 留着 |
 | 空间设置 | `normalize` 校验 | 这个键的值变了就拒绝（400），没变照存（网页保存空间时会把整个 `settings` 发回来） | 留着 |
@@ -552,13 +608,14 @@ A0 宿主骨架 ──┬── A1 工具和接口的登记 ──┬── B1 �
               ├── A2 迁移、PostgreSQL、拉取 ─── B3 搬配置、拉取、启动、命令行
               ├── A3 扩展点和空间设置（核心路径改成登记点）
               ├── A4 关着时的边界（运行、提问卡、档案）
-              └──────────────── C 网页（等 A1 的 GET /api/modules）
-B1 + B2 + B3 + A3 + A4 ── E 关着启动的验收测试
+              └──────────────── C 网页清单（等 A1 的 GET /api/modules）
+A1 + A3 + A4 ── A5 角色、运行种类、定时任务的登记（和 B 同一波）
+B1 + B2 + B3 + A3 + A4 + A5 ── E 关着启动的验收测试
 ```
 
-- **A0 必须先合**，只有半天到一天的改动，动的热点文件只有 `config.ts`、`main.ts`、`cli-main.ts`、`settings-sections.ts` 的几行。
+- **A0 必须先合**，只有半天到一天的改动，动的热点文件只有 `config.ts`、`core/app.ts`、`main.ts`、`cli-main.ts`、`settings-sections.ts` 的几行。
 - **A1、A2、A3、A4 并行**：四者改的文件不重叠（见 4.3）。
-- **B1、B2、B3、C 并行**：B 只做“搬”和“删”，`tools.ts`、`http.ts`、`routes.ts` 这三个最大的冲突源各只被一个 B 碰一次。
+- **B1、B2、B3、C、A5 并行**：A5 改的是 A1、A3、A4 在第二波动过的 `runner.ts`、`jobs.ts`、`runs.ts`，所以放第三波；它和 B 不碰同一个文件。B 只做“搬”和“删”，`tools.ts`、`http.ts`、`routes.ts` 这三个最大的冲突源各只被一个 B 碰一次。
 - **冲突窗口**：从 A1 开始到 B1、B2 合进去，`tools.ts`、`http.ts`、`routes.ts`、`tool-help.ts`、`capabilities.ts` 不派别的交办（restructure.md 第 13 节“搬迁窗口里不派大的交办”）。A1 合进去后立刻派 B1、B2，两者都是机械搬移，预计一两天。
 
 ### 4.2 每个交办
@@ -566,7 +623,7 @@ B1 + B2 + B3 + A3 + A4 ── E 关着启动的验收测试
 **A0 宿主骨架**（约 400–500 行，依赖：无）
 
 - **目标**：模块清单的类型、静态表、开关、配置段机制和命令行开关，就位但不接任何注册项。开关在 App 构造函数里定（3.3），不依赖各入口调 `boot`。
-- **动的文件**：新建 `src/core/modules.ts`（3.2 的类型和读法；`syncModules`、`onModuleSwitch`：算启用集合、依赖排序和环检查，调同步函数）、`src/core/extension-points.ts`（只有类型）、`src/module-list.ts`（列 `uidesign`）、`src/uidesign/module.ts`（清单，引入 `module/` 下 10 个暂时为空的部件文件：`tools.ts`、`tool-hooks.ts`、`http.ts`、`access.ts`、`serve.ts`、`background.ts`、`data.ts`、`extends.ts`、`space-settings.ts`、`owned.ts`；之后每个交办只填自己那几个，不再改 `module.ts`）、`src/cli-modules.ts`（`omem module list|enable|disable`，改配置，提示重启）；改 `config.ts`（加 `modules.disabled`；`loadConfig` / `prepareConfigSave` 改用 `.loose()` 解析保留模块键；`moduleConfig` 读法）、`auth/settings-sections.ts`（`modules: "system"`；`sectionOf`、`settingsPatch`、`settingsView` 认模块的配置键，关着的模块的键拒绝修改）、`core/app.ts`（构造函数末尾一行 `syncModules(config)`）、`main.ts`（`loadPlugins` 带 `include`）、`cli-main.ts`（一行挂 `cli-modules.ts`；对全部模块调 `cli(program, open)`，`open` 包一层查开关）；`docs/v2/plugins.md` 加“一方模块”一节，`restructure.md` 第 14 节记进度。
+- **动的文件**：新建 `src/core/modules.ts`（3.2 的类型和读法；`syncModules`、`onModuleSwitch`：算启用集合、依赖排序和环检查，调同步函数）、`src/core/extension-points.ts`（只有类型）、`src/module-list.ts`（列 `uidesign`）、`src/uidesign/module.ts`（清单，引入 `module/` 下 10 个暂时为空的部件文件：`tools.ts`、`tool-hooks.ts`、`http.ts`、`access.ts`、`serve.ts`、`background.ts`、`data.ts`、`extends.ts`、`space-settings.ts`、`owned.ts`；之后每个交办只填自己那几个，不再改 `module.ts`）、`src/cli-modules.ts`（`omem module list|enable|disable`，改配置，提示重启）；改 `config.ts`（加 `modules.disabled`；`roleGroups`、`upkeepRoles` 的类型从只读改成可追加，`RoleName` 加 `keyof ModuleRoles`，免得 A5 再改这个文件；`loadConfig` / `prepareConfigSave` 改用 `.loose()` 解析保留模块键；`moduleConfig` 读法）、`auth/settings-sections.ts`（`modules: "system"`；`sectionOf`、`settingsPatch`、`settingsView` 认模块的配置键，关着的模块的键拒绝修改）、`core/app.ts`（构造函数末尾一行 `syncModules(config)`）、`main.ts`（`loadPlugins` 带 `include`）、`cli-main.ts`（一行挂 `cli-modules.ts`；对全部模块调 `cli(program, open)`，`open` 包一层查开关）；`docs/v2/plugins.md` 加“一方模块”一节，`restructure.md` 第 14 节记进度。
 - **验收**：`npm run typecheck`；新测试 `test/modules.test.ts`（清单校验：id、权限项前缀、接口前缀、依赖环；`modules.disabled` 读写；用两份配置先后构造 App，`moduleEnabled` 和登记的假同步函数跟着变，不经 `boot`；模块配置键在保存其他设置时不丢）；加上 `test/config-merge.test.ts`、`test/esm.test.ts`。
 
 **A1 工具和接口的登记**（约 450–600 行，依赖：A0）
@@ -591,7 +648,7 @@ B1 + B2 + B3 + A3 + A4 ── E 关着启动的验收测试
 **A4 关着时的边界**（约 250–400 行，依赖：A0，与 A1、A2、A3 并行）
 
 - **目标**：模块关着时，它留下的持久对象不再能把它“叫醒”：排队的运行、开着的提问卡、自定义过的插件档案（3.5）。
-- **动的文件**：`agents/runs.ts`（`kick` 里按 `runInputKeys` 取消）、`agents/asks.ts`（`answerAsk` 开头的判断）、`agents/ask-expiry.ts`（`sweepStaleAsks` 加“模块已关闭”一类）、`agents/specs.ts`（`pluginOff` 和三个读法、保存删除的拒绝）、`plugins/registry.ts`（`setPluginSpecSource` 加 `off`）、填 `src/uidesign/module/owned.ts`（`askHandlers: ["uidesign-brief", "uidesign-proto-confirm"]`、`runInputKeys: ["uidesignProto", "uidesignFix"]`）。
+- **动的文件**：`agents/runs.ts`（`kick` 里按 `runInputKeys` 和关着模块声明的 `runKinds` 取消）、`agents/asks.ts`（`answerAsk` 开头的判断）、`agents/ask-expiry.ts`（`sweepStaleAsks` 加“模块已关闭”一类）、`agents/specs.ts`（`pluginOff` 和三个读法、保存删除的拒绝）、`plugins/registry.ts`（`setPluginSpecSource` 加 `off`）、填 `src/uidesign/module/owned.ts`（`askHandlers: ["uidesign-brief", "uidesign-proto-confirm"]`、`runInputKeys: ["uidesignProto", "uidesignFix"]`）。
 - **验收**：typecheck；`test/uidesign-briefs.test.ts`、`uidesign-protos.test.ts`、`uidesign-fix.test.ts` 不改通过；新测试用假模块：开着时登记的提问能回答、带标记的运行照跑；用关着的配置构造 App 后，回答返回 409、提问变成失效（`context.lapsedAs` 是“模块已关闭”）、处理者没有被调用，排队的带标记运行被取消且处理函数没有被调用，`sweepStaleAsks` 把剩下开着的卡转成失效；假模块随带的插件档案先自定义一份，关着时 `listAgentSpecs` 不含、`findAgentSpec` 为 null、`readAgentSpec` 和 `agent()` 报模块已关闭、`saveAgentSpec` 同名拒绝，再开后副本原样回来；`test/agent.test.ts`、`test/plugins.test.ts` 不改通过。
 
 **B1 搬工具**（约 650–800 行，几乎全是移动，依赖：A1）
@@ -613,11 +670,17 @@ B1 + B2 + B3 + A3 + A4 ── E 关着启动的验收测试
 - **动的文件**：`core/config.ts`（删 `uidesign` 段，两处读改成 `moduleConfig`）、`auth/settings-sections.ts`（删 `uidesign: "assistant"`，改由清单 `config.section`）、`core/pull-data.ts`（删 7 项）、`main.ts`（删 `setSceneCapture`）、`cli-main.ts`（删 `uidesign lint`）、`src/uidesign/module/data.ts`（`config`、`pull`、`cli`）、`module/background.ts`（`setSceneCapture`）、`uidesign/finish-lint.ts`、`compare-migrated.ts`（读配置的两行）。
 - **验收**：typecheck；`test/config-merge.test.ts`、`test/pull-complete.test.ts`、`test/uidesign-lint-cli.test.ts`、`uidesign-compare.test.ts`、`uidesign-protos.test.ts` 不改通过；已有 `config.json` 里的 `uidesign` 段读回来值不变。
 
-**C 网页**（约 250–350 行，依赖：A1 的 `GET /api/modules`；与 B 并行）
+**A5 角色、运行种类、定时任务的登记**（约 300–450 行，依赖：A1、A3、A4；和 B 同一波）
 
-- **目标**：模块关着时导航项、路由、设置卡、空间设置、账号页的 Figma 配对、数据页的设计统计都不出现。
-- **动的文件**：`web/src/main.ts`（`/uidesign` 路由带 `meta.module`，守卫跳回首页；预加载列表过滤）、`App.vue`（`NavEntry` 加 `module`，按 `/api/modules` 过滤）、`views/Settings.vue`（`TAB_KEYS` 过滤关着模块的键）、`settings/Advance.vue`、`settings/Spaces.vue`、`Account.vue`、`Insights.vue`（各一个 `v-if`）、`web/src/store.ts` 或 `lib/caps.ts`（存启用的模块）。
-- **验收**：`test/web-uidesign.test.ts` 不改通过；`node scripts/screens.ts` 对演示数据截 1440 / 390 两种宽度，开着和关着各一张。
+- **目标**：清单的 `roles`、`runKinds`、`schedules` 在宿主里生效，关着时按 3.5 处理。`uidesign` 三样都没有，用测试里的假模块验收。
+- **动的文件**：`agents/builtin-roles.ts`（同步函数往 `roleGroups`、`upkeepRoles` 里加减模块角色；`isBuiltinRole` 认得全部声明过的模块角色，新增 `roleAvailable` 只认启用的；`roleSourceText`、`listRoleStates` 按角色找文件，模块角色读清单的 `file`）、`agents/runner.ts`（`loadRole` 约 125–140 行按同一个找文件的函数读，关着时拒绝）、`agents/jobs.ts`（`agent()` 约 433 行对关着模块的角色报“模块已关闭”）、`agents/run-kinds.ts`（`ModuleRunKinds`）、`agents/instruction-sections.ts`（场景词并进全部模块的运行种类）、`agents/runs.ts`（同步函数登记模块的处理函数）、`core/scheduler.ts`（`ensureDefaultSchedules` 并进模块的 `schedules`，同步函数登记 runner，`listSchedules` 不返回关着模块的）。
+- **验收**：typecheck；`test/role-groups.test.ts`、`test/role-tools.test.ts`、`test/instructions.test.ts` 不改通过；新测试 `test/module-roles.test.ts` 用一个假模块（一个角色文件放在测试夹具目录、一个运行种类、一个定时）：开着时角色在 `listRoleStates` 和 `roleGroups` 的指定组里、`loadRole` 能读、运行种类的处理函数被调、定时被 `restartScheduler` 建起来；关着时三样都不在，排队的这类运行被取消，角色正文里写这个种类的 `<!-- when: -->` 不抛错，同名档案仍不能建；再开都回来。
+
+**C 网页清单**（约 300–450 行，依赖：A1 的 `GET /api/modules`；与 B 并行）
+
+- **目标**：网页按 3.2 的网页清单注册模块的路由、导航、设置键和卡；`uidesign` 的网页入口全部进 `web/src/modules/uidesign/index.ts`。关着时只过滤这张表，外壳的文件里不再识别 `uidesign`。
+- **动的文件**：新建 `web/src/modules/types.ts`、`web/src/modules/index.ts`、`web/src/modules/uidesign/index.ts`（四条路由和重定向、`/uidesign` 导航项、预加载路径、`advance` 栏的 `uidesign` 键、四个卡槽：设置页 `advance` 栏的卡、空间设置的 `UiDesignSpaceSettings`、账号页的 `FigmaPluginPairing`、数据页的 `UiDesignInsights`，以及换空间的跳转）、`components/ModuleSlot.vue`；改 `web/src/main.ts`、`App.vue`、`views/Settings.vue`、`settings/Advance.vue`（卡片挪成组件）、`settings/Spaces.vue`、`Account.vue`、`Insights.vue`（各换成 `<ModuleSlot>`）、`store.ts`（存启用的模块）。
+- **验收**：`test/web-uidesign.test.ts` 不改通过；`git grep -i uidesign web/src/main.ts web/src/App.vue web/src/views/Settings.vue web/src/views/settings/Advance.vue web/src/views/settings/Spaces.vue web/src/views/Account.vue web/src/views/Insights.vue` 为空；`node scripts/screens.ts` 对演示数据截 1440 / 390 两种宽度，开着和关着各一张。
 - **注意**：`Settings.vue`、`Insights.vue` 在“不要动”的名单里（网页正在由别人整理）。这一项要本人和网页整理的人排期，或者等整理完再派。
 
 **E 关着启动的验收测试**（约 150–250 行，依赖：B1、B2、B3、A3）
@@ -630,7 +693,7 @@ B1 + B2 + B3 + A3 + A4 ── E 关着启动的验收测试
 
 每一波里一个热点文件只归一个交办。
 
-| 文件 | 第一波（A0） | 第二波（A1 / A2 / A3） | 第三波（B1 / B2 / B3 / C） |
+| 文件 | 第一波（A0） | 第二波（A1 / A2 / A3 / A4） | 第三波（B1 / B2 / B3 / C / A5） |
 | --- | --- | --- | --- |
 | `agents/tools.ts` | — | A1 | B1 |
 | `agents/tool-help.ts` | — | A1 | B1 |
@@ -645,9 +708,13 @@ B1 + B2 + B3 + A3 + A4 ── E 关着启动的验收测试
 | `main.ts` | A0 | A1（后台段一行） | B3 |
 | `cli-main.ts` | A0 | — | B3 |
 | `core/spaces.ts` | — | A3 | — |
-| `agents/runner.ts` | — | A1 | — |
-| `agents/runs.ts`、`asks.ts`、`ask-expiry.ts`、`specs.ts`、`plugins/registry.ts` | — | A4 | — |
-| `agents/code.ts`、`jobs.ts`、`review.ts`、`code-branch.ts`、`channels/lark-bot.ts`、`plugins/*` | — | A3 | E（只删 `REVIEW_TOOLS` 里重复的名字） |
+| `agents/runner.ts` | — | A1 | A5 |
+| `agents/runs.ts` | — | A4 | A5 |
+| `agents/asks.ts`、`ask-expiry.ts`、`specs.ts`、`plugins/registry.ts` | — | A4 | — |
+| `agents/builtin-roles.ts`、`run-kinds.ts`、`instruction-sections.ts`、`core/scheduler.ts` | — | — | A5 |
+| `agents/jobs.ts` | — | A3 | A5 |
+| `agents/code.ts`、`review.ts`、`code-branch.ts`、`channels/lark-bot.ts`、`plugins/*`（`registry.ts` 除外） | — | A3 | E（只删 `REVIEW_TOOLS` 里重复的名字） |
+| `web/src/main.ts`、`App.vue`、`Settings.vue` 等外壳文件 | — | — | C |
 | `core/modules.ts` | A0 | — | — |
 | `src/uidesign/module/*` | A0 建空文件 | A1：`tool-hooks.ts`；A3：`extends.ts`、`space-settings.ts`；A4：`owned.ts` | B1：`tools.ts`；B2：`http.ts`、`access.ts`、`serve.ts`；B3：`data.ts`、`background.ts` |
 
@@ -657,9 +724,7 @@ B1 + B2 + B3 + A3 + A4 ── E 关着启动的验收测试
 
 | 项 | 原因 | 以后的形状 |
 | --- | --- | --- |
-| 模块自带内置角色（进 `roleNames`、`roleGroups`） | `uidesign` 没有内置角色，它的三个“角色”是插件档案 | 清单加 `roles: { dir, group, upkeep? }`，`roleNames` 改成核心清单 + 模块清单的并集；`isBuiltinRole`、`role-groups` 测试跟着改 |
-| 模块的定时任务和运行种类 | `uidesign` 两样都没有 | 清单加 `schedules`（形状同 `scheduler.ts` 的 `DEFAULTS` 项加 `run`）、`runKinds`（并进 `runKinds` 和 `<!-- when: -->` 的场景词）。注意：运行种类一旦写进 `runs` 表就不能随模块消失，关着时要有“这类运行不再跑”的处理 |
-| 设置页按模块贡献分栏 | 网页整理中；第 1 期只做到关着时隐藏 | 网页侧 `web/src/modules/<模块>/index.ts` 导出路由、导航项、设置卡 |
+| 模块新增设置页分栏（不只是往已有栏里加键和卡） | `uidesign` 只往“高级”栏加一段 | 网页清单加 `settingsTabs` |
 | 把 `plugins/uidesign` 并进 `src/uidesign` | 只是搬目录，属于第 2 期 | 模块目录下 `plugin/`，`registry.ts` 的内置插件扫描加上模块目录 |
 | `preview-mock.ts` 搬到 Mock、认站点上移到内核、`briefs.ts` 改走 `deliverToConversation` | 第 1 期验收不需要；Mock 和持续跟进还不是模块 | 见 2.2 的建议。注意：在这之前关掉 `uidesign` 会连带关掉预览的 Mock |
 
@@ -678,8 +743,7 @@ B1 + B2 + B3 + A3 + A4 ── E 关着启动的验收测试
 | --- | --- | --- |
 | 第 3 节“L2 的模块之间不直接引入” | 一律不引入，只经内核接口和事件 | 改成“只能引入 `requires` 里声明的模块的 `api.ts`，单向”。`uidesign` 的原型转正、只改样式的交办就是发起一次交办，硬改成事件只会更绕（2.2） |
 | 第 4 节“关掉一个模块：……配置段不读” | 配置段不读 | 补一句：值留在 `config.json`，设置页不显示也不能改；空间设置同理（3.5） |
-| 第 4 节表格“角色：模块带自己的角色说明” | 第 1 期要补 | `uidesign` 没有内置角色，第 1 期用不到；推到第二个带角色的模块（4.4） |
 | 第 4 节表格“事件：模块订阅……事件” | 新设订阅接口 | 已有 `app.events` 总线就够订阅；真正缺的是“能认领、有返回值”的登记点（3.4），这一行改成“扩展点” |
 | 第 4 节模块目录形状 | `module.ts` 一个文件 | 第 1 期拆成 `module/` 下几个部件文件，为的是并行交办不改同一个文件（4.3）；第 2 期可以再合 |
-| 第 11 节第 1 期验收 | 关掉后“工具、角色、路由、导航都没了” | “角色”对 `uidesign` 应读作“随带插件的档案” |
+| 第 11 节第 1 期验收 | 关掉后“工具、角色、路由、导航都没了” | 补一句：`uidesign` 没有内置角色、运行种类和定时任务，它的“角色”是随带插件的档案；内置角色、运行种类、定时任务的关闭语义用假模块验收（A5） |
 | 第 12 节第 9 条 | 先不做“关着的模块连表都不建” | 同意，并据此定“模块迁移不分开关都跑”（3.6） |
