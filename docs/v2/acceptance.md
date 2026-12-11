@@ -5962,4 +5962,5 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | SQLite 模块迁移 | 假模块第 1 版建表、第 2 版加列；新库到第 2 版，已有库从第 1 版升级，旧数据保留；关闭仍升级，依赖先跑；失败版回滚后可重试。既有核心库补版本表，核心版本不变、模块版本表为空 | `npx vitest run test/kernel/module-migrations.test.ts --maxWorkers=2` |
 | PostgreSQL 模块迁移 | 在真实 PostgreSQL 16 用假模块生成基线并初始化到第 2 版；已有库逐版执行生成脚本到第 2 版，核心版本不变。基线版本不符、缺脚本、数据库版本较新时拒绝；失败版回滚，补好脚本后接着升。没有模块迁移的既有库仍能启动，升级只补空的模块版本表 | `OMEM_TEST_DATABASE=postgres OMEM_SQL_DRIVER_DIR=<已安装驱动目录> npx vitest run test/kernel/module-migrations.test.ts test/db-entry-postgres.test.ts --maxWorkers=2` |
 | 模块数据拉取 | 设计七项规则和本机字段保持不变，关掉再打开不丢规则、不重复；假模块的表关闭时仍合并，本机表和 `omem_module_versions` 保留本地内容；所有业务表仍有明确归属 | `npx vitest run test/kernel/module-pull.test.ts test/pull-complete.test.ts --maxWorkers=2` |
+| T5 编码启动边界 | 设计模块开启、关闭、重开：“有人找你”交给主助手或设计档案、规则交给设计档案时，任务处理器准备出的工具令牌不含 `uidesign_fix` / `uidesign_proto_promote`，直接调用也报错；`run_agent` 借这两个工具或 `uidesign_proto_handoff` 均失败，不创建下游运行 | `pnpm exec vitest run test/kernel/module-code-boundaries.test.ts --maxWorkers=2`；运行桩替代 Agent，真实任务处理器、`prepareRun` 和 `callTool` |
 | 还没覆盖的 | 设计助理档案和技能的加载，以及其余运行扩展点仍待接入模块开关 | 等后续交办验收 |

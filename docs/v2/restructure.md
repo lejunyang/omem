@@ -427,6 +427,7 @@ src/
 
 ### 第 1 期进度（2026-12-12）
 
+- **T5 编码启动边界**：“有人找你”、`run_agent` 借工具和规则交办在调用时从最新的 `CODE_STARTERS` / `ROLE_TOOLS` 计算限制清单，模块同步后新增的设计编码启动工具也受限制。修改收在 `src/mentions/mentions.ts` 和 `src/agents/tools.ts` 的使用点；模块宿主的首次同步顺序保持。运行桩回归经任务处理器、真实工具准备和 `callTool`，覆盖设计模块开启、关闭、重开。
 - **M1 关闭模块后的权限保存**：保存角色和成员能力时按全部模块的声明校验名称与作用域，关闭的权限仍可保存在原角色和覆盖项里；权限目录、`isCapability` 和实际授权仍只认启用集合。入口是 `src/auth/capabilities.ts` 的 `declaredCapability`，关闭、保存、再打开的回归在 `test/kernel/module-routes.test.ts`。
 - **M1 设计模块迁移**：十组路由注册和全部 41 条规则在 `src/uidesign/module/http.ts`，三项权限在 `module/access.ts`。修复与原型转正监听、预览批注和 Mock 钩子在 `module/start.ts`，按调用时动态加载；主程序在 worker 前等待启用模块的 `start`，清单允许异步返回停止函数。独立 `startServer` 经设计模块的路由登记接起同一个启动部件，两个入口只登记一次。核心 `server/http.ts`、`auth/routes.ts`、`auth/capabilities.ts` 不再引用设计模块。扩展点类型移入新内核文件后，对仍在编码环节的 `WorktreeRef` 多一处类型引入（32 → 33），依赖基线如实更新；宿主接口对设计模块的引入为 0，超限文件体量基线下调。
 - **M1 宿主登记**：权限项和接口规则由清单并入各自的表，用 `onModuleSync` 重算；模块权限关闭后对所有人失效，原授权行保留。核心路由后注册启用模块的接口，`GET /api/modules` 返回启用列表。交付检查和运行额外工具改走 `finishChecks`、`runToolGrants`，设计模块登记原处理函数。入口是 `src/auth/capabilities.ts`、`src/auth/routes.ts`、`src/kernel/tools/module-hooks.ts`；假模块的关闭与恢复见 `test/kernel/module-routes.test.ts`。同步处理者在 ESM 模块图尚未加载完时先登记，图加载完成后首次执行，避免同步扩展处理者经权限代码绕回宿主；原生入口回归在 `test/esm.test.ts`。
