@@ -187,6 +187,8 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   (await import("./rules/omem-events.ts")).attachOmemEvents(app);
   // A rule's run that failed or was cancelled gives the messages 有人找你 left to it back (mentions/rule-return.ts).
   (await import("./mentions/rule-return.ts")).attachRuleReturns(app);
+  // Built-in modules the settings turn off leave the process-wide tables before anything is served (kernel/modules/host.ts).
+  (await import("./kernel/modules/host.ts")).applyModuleSwitch(app);
   const { loadPlugins } = await import("./plugins/registry.ts");
   await loadPlugins(app);
   (await import("./plugins/notifier.ts")).startNotifierOutlets(app);

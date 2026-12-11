@@ -1,23 +1,20 @@
-// Built-in modules and whether they are on (docs/v2/restructure.md §4). A module that is off registers
-// nothing for anyone: today that covers its tools (kernel/tools/registry.ts `moduleDef`); roles, routes,
-// jobs and pages follow as they move into modules.
+// Whether a built-in module is on (docs/v2/restructure.md §4). The settings name the modules turned
+// off (`modules.disabled`); the host works out the full set once at start-up (host.ts applyModuleSwitch),
+// because routes and other process-wide tables cannot be taken back while the service runs.
 import { z } from "zod";
 
-/** `modules` in the settings: ids of the built-in modules turned off on this instance. */
-export const modulesSchema = z.object({ off: z.array(z.string().min(1).max(40)).max(100).default([]) }).default({ off: [] });
+/** `modules` in the settings: ids of the built-in modules turned off on this instance. Read at start-up. */
+export const modulesSchema = z.object({ disabled: z.array(z.string().min(1).max(40)).max(100).default([]) }).default({ disabled: [] });
 
-export type ModuleInfo = { id: string; title: string; description?: string };
+const off = new Set<string>();
 
-const known = new Map<string, ModuleInfo>();
-
-/** Announce a built-in module (its `module.ts`). The id is what `modules.off` names. */
-export function defineModule(m: ModuleInfo): ModuleInfo {
-  if (!/^[a-z][a-z0-9-]{0,39}$/.test(m.id)) throw new Error(`模块 id 不合法：${m.id}`);
-  known.set(m.id, m);
-  return m;
+/** Process-wide: what start-up decided, a module's dependants included. All on until the host says otherwise. */
+export const moduleEnabled = (id: string) => !off.has(id);
+/** The host's call at start-up (and tests'). */
+export function setDisabledModules(ids: Iterable<string>) {
+  off.clear();
+  for (const id of ids) off.add(id);
 }
 
-export const knownModules = (): ModuleInfo[] => [...known.values()];
-
-/** Only the settings are read, so this works with a full App and with a test's stand-in. */
-export const moduleOn = (app: { config: { modules?: { off?: readonly string[] } } }, id: string) => !app.config.modules?.off?.includes(id);
+/** What the settings say, for entry points that open the data without booting (the command line): only the settings are read. */
+export const moduleOn = (app: { config: { modules?: { disabled?: readonly string[] } } }, id: string) => moduleEnabled(id) && !app.config.modules?.disabled?.includes(id);
