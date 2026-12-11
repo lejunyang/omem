@@ -361,7 +361,7 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | --- | --- | --- | --- | --- | --- |
 | `src/uidesign` | 62 | 824 | 492 | 256 | 41 |
 | `src/studies` | 116 | 83 | 114 | 111 | 28 |
-| `src/mocks` | 18 | 121 | 54 | 185 | 6 |
+| `src/mocks` | 18 | 121 | 55 | 185 | 6 |
 | `src/insights` | 0 | 49 | 0 | 0 | 0 |
 | `src/designs` | 2 | 124 | 129 | 101 | 41 |
 
@@ -2174,7 +2174,7 @@ PY
 | mocks | 工具定义 | `src/agents/tools.ts:2015–2021` | 7 | list_mock_sets |
 | mocks | 工具定义 | `src/agents/tools.ts:2022–2034` | 13 | read_mock_set |
 | mocks | 工具定义 | `src/agents/tools.ts:2035–2043` | 9 | propose_mock_change |
-| mocks | 工具定义 | `src/mocks/sites.ts:91–115` | 25 |  |
+| mocks | 工具定义 | `src/mocks/sites.ts:90–115` | 26 | link_site |
 | mocks | 提议表与采纳入口 | `src/mocks/proposals.ts:1–178` | 178 |  |
 | mocks | 提议表与采纳入口 | `src/core/db.ts:2666–2671` | 6 |  |
 | mocks | 提议表与采纳入口 | `src/core/db.ts:2834–2834` | 1 |  |
