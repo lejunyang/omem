@@ -8,6 +8,7 @@ import { HOOK_BODY_HASH_MIGRATION, HOOK_INBOX_MIGRATION } from "../plugins/hook-
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type FunctionOptions } from "node:sqlite";
 import { noteSync, sqlName } from "./loop-monitor.ts";
 import { SQL_RECORDING, recordSql, recordCall, recordIterator } from "./sql-record.ts";
+import { migrateModules } from "../kernel/modules/migrations.ts";
 
 /**
  * One SQLite file holds everything that is not a human-readable file:
@@ -3716,6 +3717,10 @@ export function openDb(path: string, options: { through?: number } = {}): Db {
       throw error;
     }
   }
+  exec(db, `create table if not exists omem_module_versions (
+    module text primary key, version integer not null, updated_at text not null
+  )`);
+  if (options.through === undefined) migrateModules(db);
   migrateItemProviders(db);
   return db;
 }
