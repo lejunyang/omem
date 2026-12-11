@@ -11,9 +11,14 @@ declare module "../../kernel/modules/extension-points.ts" {
      * notes what `after` compares with once the turn is over. `after` returns null when the turn may
      * stand; otherwise it has undone the turn, `status` is the line shown, and either `retry` goes back
      * to the coding Agent in the same session or `stop` ends the round with that error.
+     * `memberSandbox`: a member's turns edit files only inside a sandbox. `reviewOnce`: the review is
+     * the tier the delegation was given, without triage, once for the whole batch; the text is the reason
+     * the plan shows.
      */
     codeTurnGuards: {
       inputKey: string;
+      memberSandbox?: boolean;
+      reviewOnce?: string;
       start(worktrees: WorktreeRef[]): Promise<unknown>;
       after(app: App, rootRunId: string, start: unknown): Promise<{ status: string; retry: string } | { status: string; stop: string } | null>;
     };
