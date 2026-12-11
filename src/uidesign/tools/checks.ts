@@ -1,4 +1,4 @@
-import { def } from "../../kernel/tools/registry.ts";
+import { moduleDef } from "../../kernel/tools/registry.ts";
 import { z } from "zod";
 import { HttpError, truncate } from "../../core/util.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
@@ -6,6 +6,8 @@ import { space, canRead, runThread } from "../../kernel/tools/scope.ts";
 import { getRun, addRunEvent } from "../../agents/runs.ts";
 import { pickSpaceSpec, specNameFor, spaceSpecs } from "../spec.ts";
 import type { ToolContext } from "../../agents/tools.ts";
+
+const def = moduleDef("uidesign");
 
 def({
   name: "uidesign_fix",
