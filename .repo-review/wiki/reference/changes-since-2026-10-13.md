@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-11
 ---
 
+## 2026-12-11：长路径不再把空间设置的“代码”一节撑出卡片
+
+仓库目录很深时，空间设置里“代码”一节的每一行都伸到卡片右边外面（截图里多出四百多像素）。原因是 `.field` 是不写列的 `display: grid`，默认的 `auto` 列按里面最长、不能断开的一串（`MonoLine` 里的路径）定宽。
+
+- **`web/src/styles.css`**：`.field`、`.stack` 写明 `grid-template-columns: minmax(0, 1fr)` 和 `min-width: 0`，用这两个类的表单都不会再被长值撑宽；路径照旧单行省略，悬停或“复制”看全。
+- **检查能看到这类问题**：演示数据里的“退款前端”仓库改成很深的目录（`scripts/doc-screens.ts`），`scripts/screens.ts` 的默认 `ROUTES` 加上它的空间设置；`scripts/overflow-check.ts` 不再把读屏用的隐藏文字（骨架屏的“加载中”）报成被裁掉。
+- `omem-design` 写明自己写的单列网格要带上同样的列宽，新页面在演示数据里放一个真会出现的长值。
+
 ## 2026-12-11：Claude Code 不再结束一轮去等后台命令
 
 一次查数里，宿主每分钟注入的“中途说一声”提醒到达时，Claude Code 为了让模型收到它，把正在轮询查询结果的命令挪到了后台；模型随后结束这一轮等后台通知，omem 把它最后那句英文（“Still queued; I'll wait…”）当成回答发进了群，后台命令在两轮之间接着跑、没有登录。

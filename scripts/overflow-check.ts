@@ -165,6 +165,9 @@ function scan(): OverflowIssue[] {
     if (!n.textContent?.trim()) continue;
     const parent = n.parentElement;
     if (!parent || isExcluded(parent)) continue;
+    // Text for screen readers only (a 1px clipped box, like Skeleton's 加载中) is hidden on purpose.
+    const pr = parent.getBoundingClientRect();
+    if (pr.width <= 1 && pr.height <= 1) continue;
     const box = boxOf(parent);
     if (!box || box === document.body || isScroller(box)) continue;
     range.selectNodeContents(n);

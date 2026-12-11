@@ -14,7 +14,7 @@ import { overflowIssues, overflowReport, reportOnly } from "./overflow-check.ts"
 const args = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const base = args[0] ?? "http://127.0.0.1:4317";
 const out = args[1] ?? "screens";
-const routes = (process.env.ROUTES ?? "/,/ask,/wiki/zustand,/wiki/zustand/flows/create-and-setstate,/items,/memory,/sources,/runs,/learn,/settings").split(",");
+const routes = (process.env.ROUTES ?? "/,/ask,/wiki/zustand,/wiki/zustand/flows/create-and-setstate,/items,/memory,/sources,/runs,/learn,/settings,/settings?tab=spaces&space=refund-web").split(",");
 const widths = (process.env.WIDTHS ?? "1440,390").split(",").map(Number);
 mkdirSync(out, { recursive: true });
 const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
