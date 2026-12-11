@@ -11,7 +11,7 @@ import { ensurePersonalSpace, createSpace, spaceContent } from "../src/core/spac
 import { closeReadProcess } from "../src/search/read-process.ts";
 import { refTables } from "../src/sources/duplicates.ts";
 import { postgresDriver } from "../src/core/sql-driver/open.ts";
-import { initPostgres, migratePostgres } from "../src/core/sql-driver/setup.ts";
+import { initPostgres } from "../src/core/sql-driver/setup.ts";
 import { baselineVersion, migrateSchema, missingMigrationScripts, POSTGRES_FIRST_VERSION, POSTGRES_SEED, readSchemaState, MIGRATION_GENERATOR } from "../src/core/sql-driver/schema.ts";
 import { importText } from "../src/sources/import.ts";
 import { upsertSource } from "../src/sources/store.ts";
@@ -170,11 +170,13 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     main.db.close();
     pg.psql(`update omem_schema_version set version = ${migrations.length - 1}`, db.entry);
     expect(() => App.open(mainHome)).toThrow(new RegExp(`结构版本是 ${migrations.length - 1}，这一版 omem 需要 ${migrations.length}.*omem setup database --migrate`));
-    expect(() => migratePostgres(loadConfig(mainHome), mainHome)).toThrow(/缺少 PostgreSQL 升级脚本/);
     const dir = mkdtempSync(join(tmpdir(), "omem-pg-scripts-")); homes.push(dir);
     mkdirSync(join(dir, "migrations"));
-    writeFileSync(join(dir, "migrations", `${String(migrations.length).padStart(4, "0")}.sql`), "begin;\ncreate table pg_entry_probe(id integer);\ncommit;\n");
     copyFileSync(new URL("../schema/postgres/compat.sql", import.meta.url), join(dir, "compat.sql"));
+    // The repository ships the real scripts; a directory without the one needed refuses to upgrade.
+    const bare = postgresDriver(mainHome, loadConfig(mainHome));
+    try { expect(() => migrateSchema(bare, { dir })).toThrow(/缺少 PostgreSQL 升级脚本/); } finally { bare.close(); }
+    writeFileSync(join(dir, "migrations", `${String(migrations.length).padStart(4, "0")}.sql`), "begin;\ncreate table pg_entry_probe(id integer);\ncommit;\n");
     // A database from an older release: a compat function this one added is missing, another has an old body.
     pg.psql("drop function omem_compat.truth(text); create or replace function omem_compat.now_ms() returns text language sql stable as $$ select 'old' $$;", db.entry);
     const driver = postgresDriver(mainHome, loadConfig(mainHome));

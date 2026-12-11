@@ -172,7 +172,7 @@ Q 类的真实原因和第 3 节写的不同：带偏移的时间本来换算对
 | 问题 | 在哪 | 说明 |
 | --- | --- | --- |
 | 检索统计六万条要 1 秒内：PostgreSQL 约 5.5 秒 | `search_log.results` 是文本存的 JSON | 光是 `jsonb_array_elements(results::jsonb)` 就要约 1.05 秒。要过只能把 JSON 列存成 jsonb，或者统计改用 `search_seen` 这类已拆开的表 |
-| 检索读进程在 PostgreSQL 上不是只读会话 | `src/search/read-worker.ts` | 全文检索要 `FOR SHARE`，只读事务里不许。经读进程发的写语句会真的执行（`search-process` 一条）；超时杀掉读进程后服务端的慢查询可能还在跑。要定：会话默认只读、全文检索那一步单开读写事务，以及 `statement_timeout` 或由服务进程取消 |
+| ~~检索读进程在 PostgreSQL 上不是只读会话~~ | `src/search/read-worker.ts` | 已改（2026-12-11）：读进程按只读连接打开，只有全文检索那一步单开读写事务；每个任务按剩余时间设 `statement_timeout`，见 `postgres-driver.md` 已知缺口 |
 | 研究“改后重跑”和修改队列的先后 | `tickFixQueue` | 两种库都有：评审一通过，修改队列就把发现标成已改好，之后重跑是 unclear / blocked 也不再打开；测试只在那次 tick 没赶上时过（`study-fix`，偶发）。是产品语义，要人定 |
 | JSON 值和数值列比较时 JSON 字符串 '4' | `json_compare` | SQLite 先把 '4' 当数字比，现在的 `json_compare` 一律按“字符串大于任何数字”。要翻译层告诉函数右边是列还是常量 |
 | 代码里约 34 处 `JSON.stringify(a) === JSON.stringify(b)` | 产品 | 比较的值如果经过 `json_set` / `json_patch` 写回，在 PostgreSQL 上会误判；这一轮只改了测试碰到的三处 |

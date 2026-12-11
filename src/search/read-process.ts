@@ -23,7 +23,7 @@ export type ReadJob =
   | { op: "vector"; query: string; spaces?: string[]; limit: number; config: Pick<Config, "embeddings">; vector?: Float32Array }
   | { op: "embed"; texts: string[]; kind: "query" | "passage"; config: Pick<Config, "embeddings"> }
   | { op: "rerank"; query: string; passages: string[]; config: Pick<Config, "rerank">; timeoutMs: number };
-type Reply = { id: number; result?: unknown; error?: string; phases?: Parameters<typeof searchPhases>[0]; stats?: { spaces: number; vectors: number; bytes: number } };
+type Reply = { id: number; result?: unknown; error?: string; timeout?: boolean; phases?: Parameters<typeof searchPhases>[0]; stats?: { spaces: number; vectors: number; bytes: number } };
 export class SearchTimeout extends Error {
   constructor() { super("检索通道超时"); this.name = "SearchTimeout"; }
 }
@@ -103,11 +103,11 @@ export class ReadProcess {
         const message = (m: Reply) => {
           if (m.id !== id) return;
           if (m.stats) this.stats = m.stats;
-          finish(m.error ? new Error(m.error) : undefined, m);
+          finish(m.timeout ? new SearchTimeout() : m.error ? new Error(m.error) : undefined, m);
         };
         this.active = { id, reject: (e) => finish(e) };
         child.on("message", message);
-        child.send({ id, job }, (e) => { if (e) finish(new Error("检索进程通信失败")); });
+        child.send({ id, job, deadline }, (e) => { if (e) finish(new Error("检索进程通信失败")); });
       });
     });
     this.tail = work.catch(() => {});
