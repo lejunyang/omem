@@ -5,7 +5,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readFileSync, rmSync } from "node:fs";
 import { all, one, run, type Db } from "../src/core/db.ts";
 import { translate } from "../src/core/sql-dialect/index.ts";
-import { compactJson } from "../src/core/sql-driver/values.ts";
+import { compactJson, jsonbSafe } from "../src/core/sql-driver/values.ts";
+import { addRunEvent, createRun } from "../src/agents/runs.ts";
+import { dbBackend } from "../src/core/db.ts";
 import { sameJson, stableJson } from "../src/core/util.ts";
 import columns from "../schema/postgres/columns.json" with { type: "json" };
 import { isJsonColumn, JSON_COLUMNS_WITHOUT_DEFAULT, JSON_TEXT_COLUMNS, schemaObjects, inspectSchema } from "../scripts/sql-pg-schema.ts";
@@ -103,6 +105,41 @@ describe("两种库同样的结果", () => {
     for (const db of dbs) expect(sameJson(JSON.parse(one<{ payload: string }>(db, "select payload from card_interactions where id='c2'")!.payload), { zz: 1, a: { yy: 2, b: 3 } })).toBe(true);
   });
 });
+
+describe("jsonb 不收的转义", () => {
+  it("jsonbSafe 去掉 \\u0000、落单的代理项换成 U+FFFD，其余不动", () => {
+    expect(jsonbSafe(String.raw`{"a":"x\u0000y","b":"\ud800","c":"\ud83d\ude00","d":"\\u0000","e":"\udc00z"}`))
+      .toBe(String.raw`{"a":"xy","b":"\ufffd","c":"\ud83d\ude00","d":"\\u0000","e":"\ufffdz"}`);
+    expect(jsonbSafe('{"a":1}')).toBe('{"a":1}');
+  });
+  it("写进 JSON 列的参数都标出来，留 text 的 JSON 列也算", () => {
+    const marked = (s: string) => translate(s, "postgres").parameters.filter(p => p.jsonText).map(p => p.sqlite);
+    expect(marked("insert into run_events(run_id,seq,type,data,at) values(?,?,?,?,?)")).toEqual([4]);
+    expect(marked("update search_log set results = coalesce(?, results), query = ? where id = ?")).toEqual([1]);
+    expect(marked("update runs set output = json_set(output, '$.a', ?) where id = ?")).toEqual([1]);
+    expect(marked("update runs set title = ? where id = ?")).toEqual([]);
+  });
+  it("带 \\u0000 和落单代理项的值能写进、读回；PostgreSQL 上它们被去掉或换成 U+FFFD", () => {
+    for (const db of dbs) {
+      const app = apps.find(a => a.db === db)!, pg = dbBackend(db) === "postgres";
+      // run_events.data stays text, but JSON expression indexes read it as jsonb.
+      const r = createRun(app, { kind: "ask", spaceId: "personal", title: "转义", input: {} });
+      addRunEvent(app, r.id, "tool", { text: "a\u0000b", lone: "x\ud800y", pair: "😀" });
+      const data = JSON.parse(one<{ data: string }>(db, "select data from run_events where run_id=? and type='tool'", r.id)!.data);
+      expect(data).toEqual({ text: pg ? "ab" : "a\u0000b", lone: pg ? "x\ufffdy" : "x\ud800y", pair: "😀" });
+      runJsonb(db, pg);
+    }
+  });
+});
+
+function runJsonb(db: Db, pg: boolean) {
+  run(db, "insert into search_log(id,at,run_id,user_id,purpose,query,query_hash,results,opened,cited) values('n1',?,'r','owner','answer','q','h',?,'[]','[]')", AT, JSON.stringify([{ ref: "a\u0000b" }]));
+  run(db, "update search_log set opened = json_insert(opened,'$[#]',?) where id='n1'", "x\ud800");
+  const row = one<{ results: string; opened: string }>(db, "select results, opened from search_log where id='n1'")!;
+  expect(JSON.parse(row.results)).toEqual([{ ref: pg ? "ab" : "a\u0000b" }]);
+  // A lone surrogate bound as text cannot be UTF-8: SQLite stores U+FFFD as well.
+  expect(JSON.parse(row.opened)).toEqual(["x\ufffd"]);
+}
 
 describe("比较和哈希不看键的顺序", () => {
   it("stableJson 排好键；sameJson 只比 JSON 值", () => {
