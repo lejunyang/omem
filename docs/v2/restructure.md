@@ -427,6 +427,8 @@ src/
 
 ### 第 1 期进度（2026-12-12）
 
+- **M2：模块自己的迁移链和拉取清单**：`src/kernel/modules/migrations.ts` 在核心链后逐版事务升级，版本记在 `omem_module_versions`，关闭模块也跑，核心版本不变。PostgreSQL 基线记录模块版本，初始化核对，服务启动检查，升级脚本用 `node scripts/sql-pg-migration.ts --module <模块> <版本>` 生成。拉取合入全部模块的表；设计的七项规则和两张本机表在 `src/uidesign/module/data.ts`。
+
 - **登记表和范围函数进内核**：`src/kernel/tools/registry.ts`（`Tool`、`tools`、`def`）、`src/kernel/tools/scope.ts`（`space`、`canRead`、`inScope`、`writeSpace`、`codeSpace`、`runThread`）。`src/agents/tools.ts` 从这两个文件引入，别的模块的工具文件也从这里引入，不再需要写在 `tools.ts` 里。
 - **第一个模块的工具搬出去了**：`uidesign_*` 15 个和 `figma_canvas_*` 5 个到 `src/uidesign/tools/`（`spec.ts`、`protos.ts`、`checks.ts`、`canvas.ts`、`index.ts`）。`tools.ts` 从 10,961 行降到 10,365 行，工具注册引入设计模块从 23 处降到 4 处。
 - **搬工具的脚本**：`node scripts/restructure/move-tools.ts --from src/agents/tools.ts --to <新文件> --match <工具名正则> [--with 一起搬的函数]`。原样搬代码，生成新文件要的引入，改写动态引入的相对路径，清掉旧文件不再用的引入；搬走的代码用到了留在旧文件顶层的函数时拒绝执行并列出名字。
@@ -439,4 +441,4 @@ src/
 - **命令行**：`omem modules` 列出模块和状态，`omem modules disable <id>` / `enable <id>` 改设置（`src/app/cli-modules.ts`）。
 - **网页**：`GET /api/me` 带上 `modulesOff`（这个进程里关着的模块）；导航项标了 `module` 的在模块关着时不显示（本人也一样），直接打开它的页面回到首页（`web/src/App.vue`、`web/src/lib/caps.ts` 的 `moduleOn`）。设计页接了；设置卡、空间设置、账号页、数据页里设计模块的部分还没跟着隐藏。
 - **启动日志里看到的**：模块关着时它随带的插件（`plugins/uidesign`）仍然加载，并提示档案里写的工具不存在。清单的 `plugin` 字段接上之后才会跟着不加载。
-- **还没做的**：清单里除依赖和扩展点以外的字段（工具分组和标记、权限项、接口、配置段、空间设置、迁移、拉取、启动、命令行）宿主还没读；没有设置界面；`ToolContext` 类型还在 `tools.ts`；工具在列表里的先后顺序变了（搬出去的排到最前，跑过的测试没有依赖顺序的）。拆法见 `restructure/modules.md` 第四部分。
+- **还没做的**：清单里除依赖和扩展点以外的字段（工具分组和标记、权限项、接口、配置段、空间设置、启动、命令行）宿主还没读；没有设置界面；`ToolContext` 类型还在 `tools.ts`；工具在列表里的先后顺序变了（搬出去的排到最前，跑过的测试没有依赖顺序的）。拆法见 `restructure/modules.md` 第四部分。
