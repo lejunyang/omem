@@ -1,0 +1,83 @@
+# Checks on every push and every pull request: the typecheck, the tests under test/, and the Chrome
+# extension's check (types, unit tests, build). A pull request from a branch of this repository is
+# already checked by the push, so pull_request runs only for pull requests from forks.
+# publish.yml calls this workflow (workflow_call) and publishes nothing unless it passes.
+# The root tests import code from chrome/ and the extension imports contracts from src/, so every job
+# installs both the app's and the extension's dependencies.
+# Not here: the extension's e2e tests (chrome/e2e) load the built extension into a real Chromium;
+# run them locally with `pnpm --filter omem-chrome run test:e2e`.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Called from publish.yml, github.workflow is "publish", so that run never cancels this one or is cancelled by it.
+  # A newer push to the same branch cancels the older run; on main every run finishes.
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  typecheck:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @omem-ai/app --filter omem-chrome
+      - run: pnpm run typecheck
+
+  test:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    # The ~800 test files take about an hour on one 4-core runner, so they are split across four.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    name: test (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @omem-ai/app --filter omem-chrome
+      # Many tests commit to throwaway git repositories, and the runner has no global identity.
+      - run: |
+          git config --global user.name "omem ci"
+          git config --global user.email "ci@example.invalid"
+      - run: pnpm exec vitest run --shard=${{ matrix.shard }}/4
+
+  chrome:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @omem-ai/app --filter omem-chrome
+      - run: pnpm --filter omem-chrome run check
