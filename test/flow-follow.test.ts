@@ -21,7 +21,7 @@ import { startFlow, stopFlow, flowView, flowReminders, ownerAction } from "../sr
 import { followContexts, followLimit, finishFollow, noteItemChange, recentChanges, settleChange } from "../src/flows/follow.ts";
 import { startServer } from "../src/server/http.ts";
 import { getStage } from "../src/flows/store.ts";
-import { MENTION_DENY, mentionTools, type MentionInfo } from "../src/mentions/mentions.ts";
+import { mentionDeniedTools, mentionTools, type MentionInfo } from "../src/mentions/mentions.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: App[] = [];
@@ -219,7 +219,7 @@ describe("流程上下文跟进", () => {
     const args = { item: t.item.id, stage: "code", reason: "附件保存后丢失，补齐保存并用验收样例复测", refs: [ref] };
     t.app.baseUrl = "http://127.0.0.1:1";
     const prep = runner.prepareRun(t.app, { actor: { role: "assistant" }, spaceId: "personal", runId: m.id,
-      denyTools: MENTION_DENY, addTools: mentionTools(info), lark: { chats: [] } });
+      denyTools: mentionDeniedTools(), addTools: mentionTools(info), lark: { chats: [] } });
     const ctx = toolContextForToken(t.app, prep.token)!;
     try {
       expect(ctx.tools?.has("stage_reopen")).toBe(true);
