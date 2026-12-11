@@ -1,8 +1,8 @@
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { allowed, collectLayers, compareLayers, createLayerBaseline, importsOf, placeOf } from "../scripts/structure-layers.ts";
-import type { LayerBaseline } from "../scripts/structure-layers.ts";
+import { allowed, collectLayers, compareLayers, createLayerBaseline, importsOf, placeOf } from "../../scripts/structure-layers.ts";
+import type { LayerBaseline } from "../../scripts/structure-layers.ts";
 
 function fixture(files: Record<string, string>) {
   const root = mkdtempSync(join(process.cwd(), ".structure-layers-"));
@@ -18,7 +18,7 @@ function fixture(files: Record<string, string>) {
 describe("分层与依赖方向", () => {
   it("仓库里逆向和跨模块的引入只减不增，src 下每个文件都有归属", () => {
     const inventory = collectLayers();
-    const baseline = JSON.parse(readFileSync(new URL("../scripts/structure-layers-baseline.json", import.meta.url), "utf8")) as LayerBaseline;
+    const baseline = JSON.parse(readFileSync(new URL("../../scripts/structure-layers-baseline.json", import.meta.url), "utf8")) as LayerBaseline;
     const comparison = compareLayers(inventory, baseline);
     for (const note of comparison.decreases) console.warn(note);
     expect(comparison.errors, comparison.errors.join("\n")).toEqual([]);
