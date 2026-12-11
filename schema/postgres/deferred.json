@@ -2397,32 +2397,32 @@
     },
     {
       "file": "src/core/pull-data.ts",
-      "line": 231,
+      "line": 226,
       "sql": "select rowid as _rowid, ${…} from ${…} where rowid > ? order by rowid limit ${…}"
     },
     {
       "file": "src/core/pull-data.ts",
-      "line": 315,
+      "line": 310,
       "sql": "select rowid as _rowid, * from ${…} where source_id is not null"
     },
     {
       "file": "src/core/pull-data.ts",
-      "line": 319,
+      "line": 314,
       "sql": "update ${…} set line = ?, sync_updated_at = sync_updated_at where rowid = ?"
     },
     {
       "file": "src/core/pull-data.ts",
-      "line": 322,
+      "line": 317,
       "sql": "update ${…} set line_start = ?, line_end = ? where rowid = ?"
     },
     {
       "file": "src/core/pull-data.ts",
-      "line": 347,
+      "line": 342,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
       "file": "src/core/pull-data.ts",
-      "line": 417,
+      "line": 412,
       "sql": "update ${…} set ${…} = ? where rowid = ?"
     },
     {

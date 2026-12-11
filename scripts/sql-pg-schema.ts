@@ -7,6 +7,8 @@ import { collectInventory } from "./sql-inventory.ts";
 import { translate, type TableShape } from "../src/core/sql-dialect/index.ts";
 import { tokenize, isCode, word, identifier } from "../src/core/sql-dialect/lexer.ts";
 import { generateTriggers } from './sql-pg-triggers.ts';
+import { modules } from "../src/kernel/modules/host.ts";
+import { MODULE_VERSIONS_TABLE } from "../src/kernel/modules/migrations.ts";
 export const quoteName = (name: string) => `"${name.replaceAll('"', '""')}"`;
 interface Column { name: string; type: string; notnull: number; dflt_value: string | null; pk: number }
 interface Index { name: string; unique: number; origin: string; partial: number; columns: Array<{ seqno: number; cid: number; name: string | null }>; sql: string | null }
@@ -29,7 +31,7 @@ export function inspectSchema(db: Db): CheckSchema {
   const catalogue = sqliteAll<{ type: string; name: string; tbl_name: string; sql: string | null }>(db, "select type,name,tbl_name,sql from sqlite_schema order by type,name");
   const kinds = sqliteAll<{ name: string; type: string }>(db, "pragma table_list");
   const tables: CheckTable[] = [], notes: string[] = [], jsonColumns: CheckSchema["jsonColumns"] = [];
-  for (const row of catalogue.filter(r => r.type === "table" && !r.name.startsWith("sqlite_") && kinds.find(k => k.name === r.name)?.type !== "shadow")) {
+  for (const row of catalogue.filter(r => r.type === "table" && r.name !== MODULE_VERSIONS_TABLE && !r.name.startsWith("sqlite_") && kinds.find(k => k.name === r.name)?.type !== "shadow")) {
     const columnInfo = sqliteAll<Column>(db, `pragma table_info(${quoteName(row.name)})`);
     const indexes = sqliteAll<Omit<Index, "columns" | "sql">>(db, `pragma index_list(${quoteName(row.name)})`).map(index => ({ ...index,
       columns: sqliteAll<Index["columns"][number]>(db, `pragma index_info(${quoteName(index.name)})`), sql: catalogue.find(r => r.name === index.name)?.sql ?? null,
@@ -182,7 +184,8 @@ export function generateBaseline(root: string): Record<string, string> {
   const unsupported = schema.objects.filter(o => o.unsupported.length);
   if (unsupported.length) throw new Error(`基线仍有未翻译对象：${JSON.stringify(unsupported)}`);
   const header = `-- 由 node scripts/sql-pg-schema.ts 生成；不要手改。\n-- SQLite 最终结构版本 ${schema.version}；PostgreSQL 16+。先安装 compat.sql。\n`;
-  const baseline = header + "begin;\n" + schema.objects.map(o => `\n-- ${o.kind}: ${o.name}\n${o.sql};\n`).join("") + "\ncommit;\n";
+  const baseline = header + "begin;\n" + schema.objects.map(o => `\n-- ${o.kind}: ${o.name}\n${o.sql};\n`).join("") + "\ncommit;\n"
+    + `-- 模块结构版本 ${modules().map(m => `${m.id}=${m.migrations?.length ?? 0}`).join(",")}\n`;
   const inventory = collectInventory(root);
   const uses = inventory.statements.filter(e => e.origin !== "migration" && e.kind !== "ddl" && e.sqlite.includes("rowid"));
   const mapped = uses.map(entry => ({ entry, ...rowidReferences(entry.sql, schema.tables) }));
