@@ -277,6 +277,7 @@
     "table_info",
     "catalogue",
     "glob",
+    "json_each_j",
     "typeof",
     "miss_knowledge_query"
   ]
