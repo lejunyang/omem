@@ -360,7 +360,7 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | 专项 | 设置段 | HTTP 接口 | 工具定义 | 提议表与采纳入口 | 飞书卡片业务内容 |
 | --- | --- | --- | --- | --- | --- |
 | `src/uidesign` | 62 | 824 | 492 | 256 | 41 |
-| `src/studies` | 120 | 83 | 114 | 111 | 28 |
+| `src/studies` | 116 | 83 | 114 | 111 | 28 |
 | `src/mocks` | 18 | 121 | 54 | 185 | 6 |
 | `src/insights` | 0 | 49 | 0 | 0 | 0 |
 | `src/designs` | 2 | 124 | 129 | 101 | 41 |
@@ -2144,7 +2144,7 @@ PY
 | uidesign | 提议表与采纳入口 | `src/core/db.ts:3277–3299` | 23 |  |
 | uidesign | 卡片业务内容 | `src/uidesign/briefs.ts:166–192` | 27 |  |
 | uidesign | 卡片业务内容 | `src/uidesign/protos.ts:910–923` | 14 |  |
-| studies | 设置段 | `src/core/config.ts:1963–1983` | 21 |  |
+| studies | 设置段 | `src/core/config.ts:1963–1979` | 17 |  |
 | studies | 设置段 | `src/studies/envs.ts:1–43` | 43 |  |
 | studies | 设置段 | `src/studies/scope.ts:1–56` | 56 |  |
 | studies | HTTP 接口 | `src/studies/http.ts:1–71` | 71 |  |
