@@ -8,10 +8,11 @@
 | 重复度 | `src` / 100 token | 0.161% | 0.154% | 36 | 原文件覆盖 0.273% |
 | 未使用文件 | Knip 首次 → 校准 | — | — | 21 → 0 | 随机 20 个，误报 20/20 |
 | 未使用导出 | Knip 首次 → 校准 | — | — | 1,438 → 1,415 | 随机 30 条，公共契约误报 3/30 |
+| 结构重复 | 五个专项 × 五类入口 | — | — | 5×5 行数表 | 注册与确认相似；insights 为只读结构 |
 
-后端的短片段重复较分散，100 token 门槛把克隆数从 241 降到 36。网页的重复主要集中在列表编辑页的样式，测试里的重复主要是相同契约的多实现验证。重复片段行数是定位线索，删减量还要按业务行为判断。
+后端的短片段重复较分散，100 token 门槛把克隆数从 241 降到 36。网页重复集中在列表编辑页的样式。迁移前值得先处理冗余导出，再收敛专项的注册与确认通路；Knip 的动态入口校准结果为 0 个未使用文件。
 
-度量日期为 **2026-12-12（Asia/Shanghai）**，扫描代码来自 `feat/restructure-measure` 的 `d31d4d100a6149edf263653266bb0912ef289655`。工具为 jscpd **5.4.3**、Knip **6.55.0**，环境为 Node **24.18.1**、pnpm **11.28.5**。
+度量日期为 **2026-12-12（Asia/Shanghai）**，扫描代码来自 `feat/restructure-measure` 的 `d31d4d100a6149edf263653266bb0912ef289655`。工具为 jscpd **5.4.3**、Knip **6.55.0**，环境为 Node **24.18.1**、pnpm **11.28.5**、Python **3.14.7**。
 
 ## 1. 按词比对的重复度
 
@@ -347,6 +348,62 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
   --reporter json --no-progress \
   > "$MEASURE_DIR/knip-calibrated-result.json" 2> "$MEASURE_DIR/knip-calibrated.log"
 ```
+
+## 3. 五个专项的结构重复
+
+**四个专项都有注册与确认流程，`insights` 以只读统计为主。** 结构重复最明显的是模块各自接入设置、HTTP、工具和确认入口；提议的业务载荷仍有差异。飞书的底层绘制和投递已共用 `src/channels/lark-asks.ts`，这里统计专项准备的内容与确认上下文。
+
+### 3.1 5×5 行数表
+
+计数为含首尾的物理行，包含选中范围内的空行、注释和 import。专项独立的 HTTP、设置、提议文件按整文件计；交织在大文件里的代码只取相关注册、函数和建表区间。每格对文件行号取并集，避免格内重复。卡片内容有时在工具或提议函数里，列间会重叠，五列不能相加当成可删代码量。
+
+| 专项 | 设置段 | HTTP 接口 | 工具定义 | 提议表与采纳入口 | 飞书卡片业务内容 |
+| --- | --- | --- | --- | --- | --- |
+| `src/uidesign` | 62 | 824 | 492 | 256 | 41 |
+| `src/studies` | 120 | 83 | 114 | 111 | 28 |
+| `src/mocks` | 18 | 121 | 54 | 185 | 6 |
+| `src/insights` | 0 | 49 | 0 | 0 | 0 |
+| `src/designs` | 2 | 124 | 129 | 101 | 41 |
+
+`uidesign` 工具列包含 15 个 `uidesign_*` 和 5 个 `figma_canvas_*` 定义。`studies` 为 9 个定义；`mocks` 为 3 个 Mock 定义加 `link_site`；`designs` 为提交、读取、评估、结算 4 个定义。schema 的深层解析、底层存储和通用权限工具不在工具注册列里重复计数。
+
+`insights` 的设置、工具、提议和卡片为 0：它使用请求过滤条件和现有事件数据，没有这四类专项实现。其 8 个 HTTP 注册占 49 行。`studies` 的提议存在 `study_directions` 状态中；`designs` 的确认存在方案与版本记录中，都没有另建名为 proposals 的表。
+
+### 3.2 写在哪里
+
+| 专项 | 设置 | 接口 | 工具 | 提议与采纳 | 卡片 |
+| --- | --- | --- | --- | --- | --- |
+| `uidesign` | `src/core/config.ts:1141` 与 `src/core/spaces.ts:131` | 10 个 HTTP 文件，含 Figma 插件配对 | `src/agents/tools.ts` 的 20 个定义 | `src/uidesign/spec-proposals.ts`、`src/core/db.ts:3277` | `briefs.ts` 的 `card`、`protos.ts` 的 `confirmCards` |
+| `studies` | `src/core/config.ts:1963`、`envs.ts`、`scope.ts` | `http.ts` 与 `remote-host.ts` 的 `registerPeerTrialRoutes` | `src/agents/tools.ts` 的 9 个定义 | `store.ts` 的方向写入/确认、`service.ts` 的提案与选定、`src/core/db.ts:2073` | `service.ts:48` 的选项与问题、`auto-follow.ts` 的 `studyGate` |
+| `mocks` | `site-settings.ts` 与 `src/core/spaces.ts:125` | `http.ts`、`sites.ts` 的 `registerSiteRoutes`、`assist.ts` 的 `registerMockAssistRoute` | `src/agents/tools.ts:2015`、`sites.ts` 的 `linkSiteTool` | `proposals.ts` 与 `src/core/db.ts:2666`、`:2834` | `sites.ts:107` 的站点归属审批内容 |
+| `insights` | 无独立设置段 | `src/server/http.ts:4474` 起的 8 个 insights 注册 | 无 | 无 | 无 |
+| `designs` | `src/core/config.ts:929`、`store.ts` 的 `designSettings` | `src/server/design-http.ts` | `src/agents/tools.ts:9899` 起的 4 个定义 | `store.ts` 的版本提交/确认入口、`src/core/db.ts:1706` | `work.ts` 的 `designConfirmation` |
+
+上表中未写目录的文件归各专项目录。精确区间、每段行数在附录 F；按那些区间取并集可重跑 5×5 表。通用飞书绘制、权限登记和数据库其他迁移不计入专项业务内容。
+
+### 3.3 同一件事写了几遍
+
+- **注册模块能力写了四套入口**：`registerUiDesignSpecRoutes`、`registerStudyRoutes`、`registerMockRoutes`、`registerDesignRoutes` 都接收 server、app 和调用者解析器。工具又在 `src/agents/tools.ts` 分四处定义，设置在 config 或空间更新中另接一次。可由模块声明集中贡献这些入口；接口内的业务校验仍归各模块。位置为 `src/uidesign/http.ts:18`、`src/studies/http.ts:16`、`src/mocks/http.ts:10`、`src/server/design-http.ts:20`。
+
+- **带旧值校验的提议采纳写了两遍**：`proposeSpecChange` / `decideSpecProposal` 与 `proposeMockChange` / `decideProposal` 都保存依据、变更内容、待处理状态和旧值 guard。接受时核对最新内容，再写入目标并更新 accepted/rejected。规范写 Git 文件，Mock 写版本化的集；可共用提议记录与状态转换，目标写入适配仍需分别保留。位置为 `src/uidesign/spec-proposals.ts:182`、`:218`、`src/mocks/proposals.ts:101`、`:147`。
+
+- **等待人确认再推进写了三套上下文**：研究的 `proposeDirections` / `chooseDirection`、原型的 `confirmCards` / `confirmProto`、技术方案的 `askOwner` / `decideDesign` 都记录确认对象，把回答转成状态和后续动作。它们分别使用 study-plan、uidesign-proto-confirm、design-confirm handler；失效和重问也各自衔接。可共用确认记录、受理和作废通路，研究选方向、原型定版本、方案改稿的取舍留给各自逻辑。位置为 `src/studies/service.ts:35`、`:208`、`src/uidesign/protos.ts:910`、`:934`、`src/designs/work.ts:206`、`src/designs/store.ts:410`。
+
+- **卡片上的问题与选项内容写了四处**：`briefs.card`、`confirmCards`、`designConfirmation` 和研究 `proposeDirections` 都把正文、选项、状态、上下文拼成 `createAsk` 能消费的描述。方案和简报还各自组织 list、markdown 与链接。这里可复用内容组织和确认模型；`lark-asks` 已经承担绘制与投递，不应再复制一层。位置为 `src/uidesign/briefs.ts:166`、`src/uidesign/protos.ts:910`、`src/designs/work.ts:231`、`src/studies/service.ts:48`。
+
+- **参数解析和可见性包装在接口里反复出现**：`registerUiDesignSpecRoutes`、`registerUiDesignCheckRoutes`、`registerDesignRoutes` 都在函数里定义 safeParse 包装，失败抛 400，再建立本专项的读取范围。`registerStudyRoutes` 逐接口重复 safeParse；Mock 已使用 `parseMock`。输入解析可收敛到现有请求边界，空间、事项和原型三种授权对象继续按业务区别。位置为 `src/uidesign/http.ts:20`、`:24`、`src/uidesign/checks-http.ts:30`、`src/server/design-http.ts:21`、`:26`、`src/studies/http.ts:24`、`src/mocks/http.ts:17`。
+
+### 3.4 相似到哪一步
+
+| 部分 | 相似程度 | 可共用的内容 | 需要保留的差异 |
+| --- | --- | --- | --- |
+| 设置 | 形状相似，字段不同 | 默认值、保存校验、模块是否启用的接入位置 | 研究环境/范围、站点绑定、原型约定各自的业务限制 |
+| 接口与工具 | 注册方式高度相似 | 描述、注册、运行范围与输入解析边界 | 授权对象、返回内容和具体动作 |
+| 提议与采纳 | 规范/Mock 高度相似，方向/方案部分相似 | 提议身份、依据、状态、确认和失效 | 旧值 guard、试验排程、版本确认、Git 或集的写入 |
+| 卡片 | 内容骨架相似；绘制已共用 | 问题、选项、状态、链接和确认上下文 | 选方向、选做法、确认版本、回答方案问题 |
+| 统计专项 | 结构不同 | 已有 HTTP 注册边界 | 只读事件聚合；无提议或确认流程 |
+
+本表是结构清单，不给相似程度编一个百分比。它支持第 0 期先收敛注册与提议通路的判断；具体删除多少行，要等模块搬迁和行为对照后再量。
 
 ## 附录 A. 首次 Knip 临时配置
 
@@ -1985,3 +2042,206 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | --- | --- | --- |
 | `src/mcp-bridge.ts:11` | `runBridge` | exports |
 | `chrome/vitest.e2e.config.ts:22` | `default` | exports |
+
+## 附录 E. 汇总与抽样的重跑方法
+
+检测结果来自工具 JSON，原文件行数来自源码。下面复算原文件覆盖率、目录分布、文件对排名、最长片段和 Knip 固定样本。三个范围之间不做交叉匹配；100 token 只作单独对照。Python 脚本通过源码文件和原始行号求并集，不使用额外依赖。
+
+```bash
+python3 - "$MEASURE_DIR" <<'PY'
+import collections, json, random, sys
+from pathlib import Path
+r = Path(sys.argv[1])
+pairs, clones = collections.defaultdict(lambda: [0, 0]), []
+for label, scope in [("src-50", "src"), ("web-src-50", "web/src"),
+                     ("test-50", "test"), ("src-100", "src")]:
+    data = json.loads((r / label / "jscpd-report.json").read_text())
+    spans = collections.defaultdict(set)
+    for clone in data["duplicates"]:
+        for side in ["firstFile", "secondFile"]:
+            file = clone[side]
+            spans[file["name"]].update(range(file["start"], file["end"] + 1))
+        if label != "src-100":
+            a, b = sorted(scope + "/" + clone[side]["name"]
+                          for side in ["firstFile", "secondFile"])
+            pairs[a, b][0] += 1
+            pairs[a, b][1] += clone["lines"]
+            clones.append((label, clone))
+    files = {str(p.relative_to(scope)): len(p.read_text().splitlines())
+             for p in Path(scope).rglob("*")
+             if p.suffix in [".ts", ".vue"] and not p.name.endswith(".d.ts")
+             and "fixtures" not in p.parts}
+    print(label, data["statistics"]["total"])
+    print("physical", len(files), sum(files.values()),
+          sum(len(lines) for lines in spans.values()))
+    if label == "src-50":
+        dirs = collections.defaultdict(lambda: [0, 0, 0, 0])
+        key = lambda f: f.split("/")[0] if "/" in f else "（根目录）"
+        for file, lines in files.items():
+            dirs[key(file)][0] += 1
+            dirs[key(file)][1] += lines
+            dirs[key(file)][2] += len(spans.get(file, []))
+        for clone in data["duplicates"]:
+            for directory in {key(clone[side]["name"])
+                              for side in ["firstFile", "secondFile"]}:
+                dirs[directory][3] += 1
+        print("directories", dict(dirs))
+print("top pairs", sorted(pairs.items(),
+      key=lambda x: (-x[1][0], -x[1][1], x[0]))[:30])
+print("longest", sorted(clones, key=lambda x: (-x[1]["lines"],
+      -x[1]["tokens"], x[0], x[1]["firstFile"]["name"],
+      x[1]["firstFile"]["start"]))[:20])
+issues = json.loads((r / "knip-result.json").read_text())["issues"]
+files = sorted(i["file"] for i in issues if i["files"])
+exports = [dict(file=i["file"], category=kind, **value)
+           for i in issues for kind in ["exports", "types", "nsExports", "nsTypes"]
+           for value in i[kind]]
+exports.sort(key=lambda e: (e["file"], e["category"], e["name"]))
+print("file sample", random.Random(20261212).sample(files, 20))
+print("export sample", random.Random(20261212).sample(exports, 30))
+PY
+```
+
+## 附录 F. 结构表的精确区间
+
+表中每行就是一个计数区间，范围含首尾；工具按一整个 `def(...)` 注册表达式计。单格内按 `(文件, 行号)` 去重得到第 3.1 节。HTTP 整文件包含辅助函数，提议列只列专项独立文件和交织文件里的流程入口，未沿调用图把共用 helper 全部摊入。
+
+| 专项 | 类别 | 区间 | 行数 | 工具名 |
+| --- | --- | --- | --- | --- |
+| uidesign | 设置段 | `src/core/config.ts:1141–1144` | 4 |  |
+| uidesign | 设置段 | `src/core/spaces.ts:131–188` | 58 |  |
+| uidesign | HTTP 接口 | `src/uidesign/briefs-http.ts:1–29` | 29 |  |
+| uidesign | HTTP 接口 | `src/uidesign/checks-http.ts:1–251` | 251 |  |
+| uidesign | HTTP 接口 | `src/uidesign/comments-http.ts:1–95` | 95 |  |
+| uidesign | HTTP 接口 | `src/uidesign/compare-http.ts:1–50` | 50 |  |
+| uidesign | HTTP 接口 | `src/uidesign/fix-http.ts:1–28` | 28 |  |
+| uidesign | HTTP 接口 | `src/uidesign/http.ts:1–106` | 106 |  |
+| uidesign | HTTP 接口 | `src/uidesign/protos-http.ts:1–98` | 98 |  |
+| uidesign | HTTP 接口 | `src/uidesign/stats-http.ts:1–20` | 20 |  |
+| uidesign | HTTP 接口 | `src/uidesign/walk-http.ts:1–34` | 34 |  |
+| uidesign | HTTP 接口 | `src/uidesign/figma-plugin/http.ts:1–113` | 113 |  |
+| uidesign | 工具定义 | `src/agents/tools.ts:2046–2079` | 34 | uidesign_spec |
+| uidesign | 工具定义 | `src/agents/tools.ts:2080–2088` | 9 | uidesign_spec_propose |
+| uidesign | 工具定义 | `src/agents/tools.ts:6682–6700` | 19 | uidesign_brief |
+| uidesign | 工具定义 | `src/agents/tools.ts:6703–6723` | 21 | uidesign_proto_start |
+| uidesign | 工具定义 | `src/agents/tools.ts:6724–6744` | 21 | uidesign_proto_continue |
+| uidesign | 工具定义 | `src/agents/tools.ts:6745–6755` | 11 | uidesign_proto_snapshot |
+| uidesign | 工具定义 | `src/agents/tools.ts:6756–6766` | 11 | uidesign_proto_handoff |
+| uidesign | 工具定义 | `src/agents/tools.ts:6767–6791` | 25 | uidesign_proto_comments |
+| uidesign | 工具定义 | `src/agents/tools.ts:6792–6800` | 9 | uidesign_proto_status |
+| uidesign | 工具定义 | `src/agents/tools.ts:6801–6820` | 20 | uidesign_proto_promote |
+| uidesign | 工具定义 | `src/agents/tools.ts:6821–6840` | 20 | uidesign_fix |
+| uidesign | 工具定义 | `src/agents/tools.ts:9452–9503` | 52 | uidesign_lint |
+| uidesign | 工具定义 | `src/agents/tools.ts:9506–9576` | 71 | uidesign_check |
+| uidesign | 工具定义 | `src/agents/tools.ts:9582–9587` | 6 | figma_canvas_status |
+| uidesign | 工具定义 | `src/agents/tools.ts:9588–9593` | 6 | figma_canvas_selection |
+| uidesign | 工具定义 | `src/agents/tools.ts:9594–9600` | 7 | figma_canvas_draw |
+| uidesign | 工具定义 | `src/agents/tools.ts:9601–9607` | 7 | figma_canvas_annotate |
+| uidesign | 工具定义 | `src/agents/tools.ts:9608–9614` | 7 | figma_canvas_from_proto |
+| uidesign | 工具定义 | `src/agents/tools.ts:9640–9740` | 101 | uidesign_probe |
+| uidesign | 工具定义 | `src/agents/tools.ts:9742–9776` | 35 | uidesign_findings |
+| uidesign | 提议表与采纳入口 | `src/uidesign/spec-proposals.ts:1–233` | 233 |  |
+| uidesign | 提议表与采纳入口 | `src/core/db.ts:3277–3299` | 23 |  |
+| uidesign | 卡片业务内容 | `src/uidesign/briefs.ts:166–192` | 27 |  |
+| uidesign | 卡片业务内容 | `src/uidesign/protos.ts:910–923` | 14 |  |
+| studies | 设置段 | `src/core/config.ts:1963–1983` | 21 |  |
+| studies | 设置段 | `src/studies/envs.ts:1–43` | 43 |  |
+| studies | 设置段 | `src/studies/scope.ts:1–56` | 56 |  |
+| studies | HTTP 接口 | `src/studies/http.ts:1–71` | 71 |  |
+| studies | HTTP 接口 | `src/studies/remote-host.ts:234–245` | 12 |  |
+| studies | 工具定义 | `src/agents/tools.ts:3481–3487` | 7 | propose_directions |
+| studies | 工具定义 | `src/agents/tools.ts:3488–3500` | 13 | trial_report |
+| studies | 工具定义 | `src/agents/tools.ts:3501–3508` | 8 | study_push |
+| studies | 工具定义 | `src/agents/tools.ts:3509–3515` | 7 | read_ledger |
+| studies | 工具定义 | `src/agents/tools.ts:3516–3535` | 20 | record_finding |
+| studies | 工具定义 | `src/agents/tools.ts:3536–3542` | 7 | record_follow_trial |
+| studies | 工具定义 | `src/agents/tools.ts:3555–3569` | 15 | revise_study_finding |
+| studies | 工具定义 | `src/agents/tools.ts:3570–3587` | 18 | queue_study_fixes |
+| studies | 工具定义 | `src/agents/tools.ts:3588–3606` | 19 | close_direction |
+| studies | 提议表与采纳入口 | `src/core/db.ts:2073–2079` | 7 |  |
+| studies | 提议表与采纳入口 | `src/studies/store.ts:43–51` | 9 |  |
+| studies | 提议表与采纳入口 | `src/studies/store.ts:52–64` | 13 |  |
+| studies | 提议表与采纳入口 | `src/studies/service.ts:35–99` | 65 |  |
+| studies | 提议表与采纳入口 | `src/studies/service.ts:208–224` | 17 |  |
+| studies | 卡片业务内容 | `src/studies/service.ts:48–61` | 14 |  |
+| studies | 卡片业务内容 | `src/studies/auto-follow.ts:66–79` | 14 |  |
+| mocks | 设置段 | `src/mocks/site-settings.ts:1–12` | 12 |  |
+| mocks | 设置段 | `src/core/spaces.ts:125–130` | 6 |  |
+| mocks | HTTP 接口 | `src/mocks/http.ts:1–56` | 56 |  |
+| mocks | HTTP 接口 | `src/mocks/sites.ts:117–136` | 20 |  |
+| mocks | HTTP 接口 | `src/mocks/assist.ts:55–99` | 45 |  |
+| mocks | 工具定义 | `src/agents/tools.ts:2015–2021` | 7 | list_mock_sets |
+| mocks | 工具定义 | `src/agents/tools.ts:2022–2034` | 13 | read_mock_set |
+| mocks | 工具定义 | `src/agents/tools.ts:2035–2043` | 9 | propose_mock_change |
+| mocks | 工具定义 | `src/mocks/sites.ts:91–115` | 25 |  |
+| mocks | 提议表与采纳入口 | `src/mocks/proposals.ts:1–178` | 178 |  |
+| mocks | 提议表与采纳入口 | `src/core/db.ts:2666–2671` | 6 |  |
+| mocks | 提议表与采纳入口 | `src/core/db.ts:2834–2834` | 1 |  |
+| mocks | 卡片业务内容 | `src/mocks/sites.ts:107–112` | 6 |  |
+| insights | HTTP 接口 | `src/server/http.ts:4474–4477` | 4 |  |
+| insights | HTTP 接口 | `src/server/http.ts:4482–4487` | 6 |  |
+| insights | HTTP 接口 | `src/server/http.ts:4488–4495` | 8 |  |
+| insights | HTTP 接口 | `src/server/http.ts:4496–4502` | 7 |  |
+| insights | HTTP 接口 | `src/server/http.ts:4503–4508` | 6 |  |
+| insights | HTTP 接口 | `src/server/http.ts:4509–4513` | 5 |  |
+| insights | HTTP 接口 | `src/server/http.ts:4515–4522` | 8 |  |
+| insights | HTTP 接口 | `src/server/http.ts:4523–4527` | 5 |  |
+| designs | 设置段 | `src/core/config.ts:929–929` | 1 |  |
+| designs | 设置段 | `src/designs/store.ts:236–236` | 1 |  |
+| designs | HTTP 接口 | `src/server/design-http.ts:1–124` | 124 |  |
+| designs | 工具定义 | `src/agents/tools.ts:9899–9927` | 29 | submit_design |
+| designs | 工具定义 | `src/agents/tools.ts:9929–9955` | 27 | read_design |
+| designs | 工具定义 | `src/agents/tools.ts:9957–9985` | 29 | assess_design |
+| designs | 工具定义 | `src/agents/tools.ts:9987–10030` | 44 | settle_design |
+| designs | 提议表与采纳入口 | `src/core/db.ts:1706–1732` | 27 |  |
+| designs | 提议表与采纳入口 | `src/designs/store.ts:245–264` | 20 |  |
+| designs | 提议表与采纳入口 | `src/designs/store.ts:270–276` | 7 |  |
+| designs | 提议表与采纳入口 | `src/designs/store.ts:369–375` | 7 |  |
+| designs | 提议表与采纳入口 | `src/designs/store.ts:377–385` | 9 |  |
+| designs | 提议表与采纳入口 | `src/designs/store.ts:410–440` | 31 |  |
+| designs | 卡片业务内容 | `src/designs/work.ts:231–271` | 41 |  |
+
+在仓库根目录运行下面的脚本验证这张表的计数。它同时核对每个区间没有越过源码末行。
+
+```bash
+python3 - <<'PY'
+import collections, re
+from pathlib import Path
+text = Path("docs/v2/restructure-measure.md").read_text().split("## 附录 F.")[1]
+spans = collections.defaultdict(lambda: collections.defaultdict(set))
+pattern = r"^\| (uidesign|studies|mocks|insights|designs) \| ([^|]+) \| `([^:]+):(\d+)–(\d+)` \| (\d+) \|"
+for module, category, file, start, end, count in re.findall(pattern, text, re.M):
+    start, end = int(start), int(end)
+    assert end - start + 1 == int(count)
+    assert 1 <= start <= end <= len(Path(file).read_text().splitlines())
+    spans[module, category.strip()][file].update(range(start, end + 1))
+for key, files in spans.items():
+    print(key, sum(len(lines) for lines in files.values()))
+PY
+```
+
+## 附录 G. 回执与清理
+
+jscpd 四次主扫描退出 0，Knip 两次扫描退出 1 并产出完整 JSON。报告中的克隆、文件、导出和结构区间都与原始结果或源码核对。按此次只度量的要求，测试、类型检查和构建均不运行。
+
+另跑了一次带 summary 的 `src` 辅助扫描，用于核对工具的原文件/格式统计，退出 0。它不并入四组主结果，命令如下：
+
+```bash
+pnpm dlx jscpd@5.4.3 src --summary --summary-top 100 --summary-by lines \
+  --min-tokens 50 --min-lines 5 --mode weak --ignore-identifiers=consistent \
+  --format typescript,vue --ignore "$IGNORE" --max-lines 100000 \
+  --max-size 10mb --workers 2 --reporters json \
+  --output "$MEASURE_DIR/src-summary" --no-colors --no-tips
+```
+
+文内附录 E、F 的 Python 脚本均已运行通过。附录 B 的 21 个文件、附录 C 的 1,438 条导出逐条对上工具 JSON；附录 F 的区间计数与 25 格表格一致。源码锚点均存在且行号在文件范围内，`git diff --check` 通过。
+
+复跑后清理临时目录：
+
+```bash
+rm -rf "$MEASURE_DIR"
+git diff --check
+git diff --name-only
+```
+
+交付文件只有 `docs/v2/restructure-measure.md`。项目依赖清单、锁文件和运行代码保持原样；不保留工具配置、原始 JSON 或输出目录。
