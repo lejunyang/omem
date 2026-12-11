@@ -24,6 +24,8 @@ import { listItems, upsertItem } from "./items/store.ts";
 import { listMemories } from "./memory/store.ts";
 import { decisionCommands } from "./cli-decision.ts";
 import { modulesCommands } from "./app/cli-modules.ts";
+import { modules } from "./kernel/modules/host.ts";
+import { moduleEnabled } from "./kernel/modules/switch.ts";
 import { asksBackfillCommand } from "./cli-asks.ts";
 import { memoriesCommand } from "./cli-memories.ts";
 import { clientName, remoteToolBackend, resolveRemote } from "./remote-client.ts";
@@ -62,6 +64,17 @@ async function loadImportFormats(app: App) {
 
 decisionCommands(program, open);
 modulesCommands(program, open);
+for (const m of modules()) {
+  m.cli?.(program, () => {
+    const app = open();
+    if (!moduleEnabled(m.id)) {
+      console.error(`模块 ${m.id} 已关闭`);
+      app.db.close();
+      process.exit(1);
+    }
+    return app;
+  });
+}
 program.command("web").description("外部搜索提供方").command("test <provider>")
   .description("用已填写的密钥搜一次或读取正文，计入用量")
   .action(async (provider: string) => {
@@ -1340,24 +1353,6 @@ space
     if (o.remove) removeMember(app, spaceId, userId);
     else addMember(app, spaceId, userId, o.edit ? "editor" : "reader");
     console.log("已更新");
-  });
-
-program.command("uidesign").description("界面设计规范")
-  .command("lint [paths...]")
-  .description("用本机的设计规范检查源码，不需要 Agent 运行")
-  .option("--spec <name>", "规范名（与 --space 二选一）")
-  .option("--space <id>", "使用这个空间的规范（与 --spec 二选一）")
-  .option("--dir <dir>", "要检查的目录，默认当前目录；paths 相对于该目录")
-  .option("--base <ref>", "只检查相对这个提交或分支改动的行")
-  .option("--json", "输出 JSON")
-  .option("--max-warnings <n>", "提醒超过 n 条时退出码为 1")
-  .exitOverride((err) => { if (err.exitCode !== 0) process.exit(2); })
-  .action(async (paths: string[], opts) => {
-    const { runLintCli } = await import("./uidesign/lint-cli.ts");
-    const result = await runLintCli(home(), { ...opts, paths });
-    if (result.exitCode === 2) console.error(result.stderr);
-    else console.log(result.stdout);
-    process.exitCode = result.exitCode;
   });
 
 const wiki = program.command("wiki").description("Wiki：规划、写作、检查");
