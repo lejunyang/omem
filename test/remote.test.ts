@@ -284,7 +284,11 @@ describe("remote operation", () => {
 
   it("waits for aad to release a persistent profile before closing, so it can be reopened", async () => {
     process.env.FAKE_AAD_CLOSE_MS = "3200";
+    // A window needs an X11 display on Linux (browserWindowAvailable); the fake aad opens none.
+    const display = process.env.DISPLAY;
+    process.env.DISPLAY ??= ":99";
     const opened = await api("POST", "/api/remote/sessions", { kind: "browser", profile: "reusable", visible: true });
+    if (display === undefined) delete process.env.DISPLAY;
     delete process.env.FAKE_AAD_CLOSE_MS;
     expect(opened.status).toBe(200);
     const lock = join(app.home, "remote", "profiles", "reusable", ".aad-recording.lock");
