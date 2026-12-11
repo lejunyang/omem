@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-11
 ---
 
+## 2026-12-11：运行记录里的工具参数不再是 {}
+
+Claude 的 ACP 适配器先报一个 `rawInput: {}` 的工具调用，参数在后面的 `tool_call_update` 里补上。`src/agents/acp.ts` 原来只给命令（`kind=execute`）在结束事件里带参数，其余工具（omem 的 MCP 工具、读写文件、ToolSearch……）的参数一直没进 `run_events`，网页运行页每一步都显示 `{}`，经 `omem_call` 的调用也认不出调的是哪个工具。现在结束事件对所有工具都带参数（`keptInput`：超过 2000 字的字符串截断，空对象不记）。测试在 `test/stall.test.ts`（`FAKE_STALL=late-input`）。
+
 ## 2026-12-11：个人技能，和它怎么变成团队技能
 
 方案和各处的实际做法在 `docs/v2/personal-skills.md`。

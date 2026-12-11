@@ -27,6 +27,16 @@ describe("agent stalls and provider queue", () => {
     expect(events.some((e) => e.type === "status" && /Model metadata for/.test(e.text))).toBe(true);
   }, 20_000);
 
+  it("keeps a tool call's arguments that arrive after the call was announced, cutting long strings", async () => {
+    const events: AgentEvent[] = [];
+    await runAcp(fake({ FAKE_STALL: "late-input" }, 4000), { cwd: process.cwd(), prompt: "hi" }, (e) => events.push(e));
+    const done = events.find((e) => e.type === "tool" && (e as { status?: string }).status === "completed") as { input?: { tool: string; args: { query: string; note: string } } } | undefined;
+    expect(done?.input?.tool).toBe("recall");
+    expect(done?.input?.args.query).toBe("差旅报销");
+    expect(done?.input?.args.note.length).toBeLessThan(2100);
+    expect(done?.input?.args.note).toMatch(/共 5000 字/);
+  }, 20_000);
+
   it("turns the CLI's startup warnings into status lines, keeping the real text sent in the same chunk", async () => {
     const events: AgentEvent[] = [];
     const r = await runAcp(fake({ FAKE_STALL: "notices" }, 4000), { cwd: process.cwd(), prompt: "hi" }, (e) => events.push(e));
