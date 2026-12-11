@@ -278,11 +278,11 @@ describe("转正后自动对照", () => {
     });
     setSceneCapture(async (url) => ({ probe: page({ ids: "z", url }) }));
     watchMigratedCompare();
-    app.config.uidesign = { ...app.config.uidesign, compareOnMigrated: false };
+    (app.config as Record<string, unknown>).uidesign = { compareOnMigrated: false };
     recordStage(app, "udpmig2", "migrated", { kind: "host" }, { runId: "rpromote2", version: 1 });
     await new Promise((r) => setTimeout(r, 200));
     expect(opened).toBe(0);
-    app.config.uidesign = { ...app.config.uidesign, compareOnMigrated: true };
+    (app.config as Record<string, unknown>).uidesign = { compareOnMigrated: true };
     seedProto("udpmig4", [{ name: "pending", probe: a }], { conversationId: conv.id, promoteRun: "rpromote4" });
     recordStage(app, "udpmig4", "migrated", { kind: "host" }, { runId: "rpromote4", version: 1 });
     await vi.waitFor(() => expect(listChecks(app, null, { target: "proto:udpmig4#scene=pending@code" })).toHaveLength(1));
