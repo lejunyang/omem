@@ -514,7 +514,10 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             const { startedAt, input, ...shown } = t;
             if (update.status === "completed" || update.status === "failed") {
               const output = toolOutput(update.content, update.rawOutput);
-              emit({ type: "tool", id: update.toolCallId, ...shown, ...(t.kind === "execute" && input !== undefined ? { input } : {}), ...(startedAt ? { ms: Date.now() - startedAt } : {}), ...(output ? { output } : {}) });
+              // The arguments: Claude's adapter announces a call with rawInput {} and fills it in a later update,
+              // so the finishing event carries them for every kind (long strings cut, e.g. a file being written).
+              const args = keptInput(input);
+              emit({ type: "tool", id: update.toolCallId, ...shown, ...(args !== undefined ? { input: args } : {}), ...(startedAt ? { ms: Date.now() - startedAt } : {}), ...(output ? { output } : {}) });
             }
             break;
           }
@@ -1254,6 +1257,19 @@ async function probeEfforts(connection: ClientSideConnection, sessionId: string,
 
 /** The end of what a finished tool call printed (its text content, else its raw output), at most OUTPUT_KEEP characters. */
 const OUTPUT_KEEP = 3000;
+const INPUT_STRING_KEEP = 2000;
+/** A tool call's arguments as kept in the run log: long strings cut (any depth), an empty object dropped. */
+export function keptInput(input: unknown): unknown {
+  const cut = (v: unknown, depth: number): unknown => {
+    if (typeof v === "string") return v.length > INPUT_STRING_KEEP ? `${v.slice(0, INPUT_STRING_KEEP)}…（共 ${v.length} 字）` : v;
+    if (depth > 6 || v === null || typeof v !== "object") return v;
+    if (Array.isArray(v)) return v.slice(0, 200).map((x) => cut(x, depth + 1));
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cut(x, depth + 1)]));
+  };
+  if (input === undefined || input === null) return undefined;
+  if (typeof input === "object" && !Array.isArray(input) && Object.keys(input).length === 0) return undefined;
+  return cut(input, 0);
+}
 export function toolOutput(content: unknown, raw: unknown): string {
   const parts: string[] = [];
   for (const c of Array.isArray(content) ? content : []) {
