@@ -320,7 +320,7 @@ async function pendingConfirmation() {
   return pending();
 }
 
-it.each([1, 2])("没权限时可问未开放且没有权限记录的持有人，任务里不重复发卡（选择 %s）", async choice => {
+it.each([1, 2])("没权限时先用发起人的登录预检未开放的持有人，有权才发卡，任务里不重复发卡（选择 %s）", async choice => {
   hold("reader", "self");
   setCredentialSharing(app, "owner", kind, { scope: "self" });
   verify.mockResolvedValue({ allowed: true, verifiedRead: true });
@@ -328,22 +328,52 @@ it.each([1, 2])("没权限时可问未开放且没有权限记录的持有人，
   const ask = await pendingConfirmation();
   expect(ask.question).toContain(resource);
   expect(ask.question).toContain([name, ...args].join(" "));
-  expect(verify).not.toHaveBeenCalled();
+  // Checked with the requester's own login, about the holder, before the card went out.
+  expect(verify.mock.calls.map(([ctx, req]) => [ctx.userId, req.user, !!req.command])).toEqual([["reader", "owner", false]]);
   await answerAsk(app, ask.id, { by: "owner", choice });
   if (choice === 1) {
     expect((await result).code).toBe(0);
     expect((await gate()).execution?.code).toBe(0);
-    expect(verify).toHaveBeenCalledTimes(2);
+    expect(verify).toHaveBeenCalledTimes(3);
   } else {
     const denied = await result;
     expect(denied.code).toBe(7);
     expect(denied.stderr.toString()).toContain("持有人没同意");
     expect(denied.stderr.toString()).toContain(url);
     expect(await gate()).toMatchObject({ decision: "deny", message: expect.stringContaining(url) });
-    expect(verify).not.toHaveBeenCalled();
+    expect(verify).toHaveBeenCalledTimes(1);
   }
   expect(listAsks(app, { userId: "owner" })).toHaveLength(1);
   expect(all(app.db, "select 1 from audit_events where action='credentials.confirm'")).toHaveLength(1);
+});
+
+it.each([false, null])("没权限时预检查不到持有人有权限（%s）就不发卡，说明里写没问他们", async allowed => {
+  hold("reader", "self");
+  setCredentialSharing(app, "owner", kind, { scope: "self" });
+  verify.mockResolvedValue({ allowed });
+  const result = await wrapper();
+  expect(result.code).toBe(7);
+  expect(result.stderr.toString()).toContain("没有发卡问他们");
+  expect(listAsks(app, { userId: "owner" })).toHaveLength(0);
+  expect(verify.mock.calls.map(([ctx, req]) => [ctx.userId, req.user])).toEqual([["reader", "owner"]]);
+  expect(knownAccess(app, kind, resource, "owner")?.allowed).toBe(allowed === false ? 0 : undefined);
+});
+
+it("同一轮里几条命令同时缺同一资源的权限只发一张卡，没借到时其余的直接结束", async () => {
+  hold("reader", "self");
+  recordAccess(app, kind, resource, "reader", false, runId, url);
+  setCredentialSharing(app, "owner", kind, { scope: "self" });
+  createUser(app, { id: "lender", name: "小林" }); hold("lender", "self");
+  // Only the owner can read it: 小林 is prechecked and left alone.
+  verify.mockImplementation(async (_ctx, req) => ({ allowed: req.user === "owner", verifiedRead: req.user === "owner" || undefined }));
+  const first = gate(), second = gate([...args, "--verbose"]);
+  const ask = await pendingConfirmation();
+  await answerAsk(app, ask.id, { by: "owner", choice: 2 });
+  const answers = await Promise.all([first, second]);
+  expect(answers.map(a => a.decision)).toEqual(["deny", "deny"]);
+  expect(answers.map(a => a.message).join("\n")).toContain("这一轮刚为同一资源");
+  // The holder asked first said no; the one that waited asked nobody else.
+  expect(listAsks(app, {}).filter(a => a.handler === "credential-confirm")).toHaveLength(1);
 });
 
 it.skipIf(!linuxSandbox)("成员和兜底的本人都被拒后，继续用第二位有权限的持有人", async () => {
