@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { pluginConnectionFor } from "../auth/connection-sharing.ts";
+import { extensions } from "../kernel/modules/host.ts";
+import "../kernel/modules/plugin-probe.ts";
 import { registerTool, saveSourceFor, watchesFor, type ToolContext } from "../agents/tools.ts";
 import { OWNER } from "../core/users.ts";
 import { asActing } from "../rules/acting.ts";
@@ -171,7 +173,10 @@ export async function startSandbox(
       }
       case "saveProbe": {
         const x = need();
-        return (await import("../uidesign/probe-store.ts")).savePluginProbe(app, { runId: x.runId, spaceId: x.spaceId }, a.probe);
+        // A module keeps probes (the design module's probe-store.ts); the sandbox's ctx always has the method, so say why it does nothing.
+        const keep = extensions("pluginProbe")[0];
+        if (!keep) throw new Error("这里存不了页面快照：保存页面快照的模块（界面设计）没有打开");
+        return keep(app, { runId: x.runId, spaceId: x.spaceId }, a.probe);
       }
       case "watches.add":
         return watchesFor(need()).add(a.input);
