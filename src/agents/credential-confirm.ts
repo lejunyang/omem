@@ -85,8 +85,12 @@ export async function confirmOwnerWrite(app: App, runId: string, requester: stri
 
 const pendingLoans = new WeakMap<App, Set<string>>();
 
+/**
+ * Asks the holder to lend their login for this task. "pending": a card for the same task, holder and
+ * resource is already waiting for them (another call asked first); false: no, or not now.
+ */
 export async function confirmCredential(app: App, runId: string, requester: string, holder: string, kind: string,
-  resource: string, line: string, signal: AbortSignal, login?: CredentialMethod, eligible = () => true) {
+  resource: string, line: string, signal: AbortSignal, login?: CredentialMethod, eligible = () => true): Promise<boolean | "pending"> {
   const task = one<{root: string; title: string}>(app.db, `select root,title from credential_task_runs
     where id=? and status in ('queued','running')`, runId);
   if (!task || signal.aborted || !eligible()) return false;
@@ -96,8 +100,11 @@ export async function confirmCredential(app: App, runId: string, requester: stri
   if (granted && !login) return true;
   const pending = pendingLoans.get(app) ?? new Set<string>();
   pendingLoans.set(app, pending);
-  if (pending.has(lendingKey) || one(app.db, `select 1 from asks where user_id=? and json_extract(context,'$.handler')=?
-      and json_extract(context,'$.lendingKey')=? and (status='pending' or choice=2 or result='持有人没同意')`, holder, handler, lendingKey)) return false;
+  const earlier = one<{ status: string }>(app.db, `select status from asks where user_id=? and json_extract(context,'$.handler')=?
+      and json_extract(context,'$.lendingKey')=? and (status='pending' or choice=2 or result='持有人没同意')
+      order by status='pending' desc limit 1`, holder, handler, lendingKey);
+  if (pending.has(lendingKey) || earlier?.status === "pending") return "pending";
+  if (earlier) return false;
   pending.add(lendingKey);
   const deadline = Date.now() + timeout, expiresAt = new Date(deadline).toISOString();
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeout);

@@ -726,10 +726,67 @@ function rememberMissingLogin({ app, userId = OWNER, runId }: Caller, { method }
 }
 
 type Loan = { execution?: Execution; notice?: string; decision?: "deny"; message?: string };
+type LendAttempt = { denied: boolean; last?: Execution; applyUrl?: string | null; skip?: string; limit?: number };
+
+/** Prechecks a lending may run to find someone worth asking, besides the holders it then tries. */
+const CARD_PRECHECKS = 4;
+const lendings = new WeakMap<App, Map<string, Promise<boolean>>>();
+
+/**
+ * One lending per run, requester and resource at a time. Calls the agent made in parallel for the same
+ * resource wait for the first: when it found nobody, they end with its answer instead of each asking
+ * further people; when it lent, they go on (a task-wide yes then needs no second card).
+ */
+async function lendExecution(ctx: Caller, entry: Entry, args: string[], resource: string, display: string,
+  live: () => boolean, runSignal: AbortSignal, attempt: LendAttempt): Promise<Loan> {
+  const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { kind } = entry.method;
+  const key = JSON.stringify([runId, requester, kind, resource]);
+  const inflight = lendings.get(app) ?? new Map<string, Promise<boolean>>();
+  lendings.set(app, inflight);
+  for (let prior; (prior = inflight.get(key));) {
+    const stopped = new Promise<"stopped">(resolve => runSignal.aborted ? resolve("stopped")
+      : runSignal.addEventListener("abort", () => resolve("stopped"), { once: true }));
+    const lent = await Promise.race([prior, stopped]);
+    if (lent === "stopped") return { execution: attempt.last };
+    if (lent) continue;
+    const applyUrl = attempt.applyUrl ?? recentApplicationUrl(app, kind, resource);
+    const why = `这一轮刚为同一资源（${resource}）找过人借登录，没借到${applyUrl ? `，可前往 ${applyUrl} 申请权限` : ""}`;
+    return attempt.last ? { execution: attempt.last, notice: why } : { decision: "deny", message: why };
+  }
+  let settle!: (lent: boolean) => void, lent = false;
+  inflight.set(key, new Promise<boolean>(resolve => { settle = resolve; }));
+  try {
+    const { lent: ok, ...loan } = await lendOnce(ctx, entry, args, resource, display, live, runSignal, attempt);
+    lent = !!ok;
+    return loan;
+  } finally {
+    inflight.delete(key);
+    settle(lent);
+  }
+}
+
+/**
+ * On a denied read, whether `holder` has the permission, before anyone asks them to lend: from a recent
+ * record, else prechecked with a login that needs nobody's consent (the requester's own, or the owner's
+ * when shared with him). Unknown counts as no: nobody gets a card for a login that may not read it either.
+ */
+async function holderCanRead(ctx: Caller, method: Entry["method"], resource: string, holder: string, budget: { left: number }) {
+  const { app, runId } = ctx, requester = ctx.userId ?? OWNER, { kind } = method;
+  const known = knownAccess(app, kind, resource, holder)?.allowed;
+  if (known !== undefined) return known === 1;
+  for (const checker of [...new Set([requester, OWNER])]) {
+    if (checker === holder || !availableLogin(app, checker, kind)) continue;
+    if (checker !== requester && !sharesWith(credentialHold(app, checker, kind), requester)) continue;
+    if (budget.left-- <= 0) return false;
+    const result = await checkAccess(app, requester, runId, method, checker, holder, resource);
+    if (typeof result?.allowed === "boolean") return result.allowed;
+  }
+  return false;
+}
 
 /** No login and no permission share the candidate/consent/execution path, but verify different readers. */
-async function lendExecution(ctx: Caller, entry: Entry, args: string[], resource: string, display: string,
-  live: () => boolean, runSignal: AbortSignal, attempt: { denied: boolean; last?: Execution; applyUrl?: string | null; skip?: string; limit?: number }): Promise<Loan> {
+async function lendOnce(ctx: Caller, entry: Entry, args: string[], resource: string, display: string,
+  live: () => boolean, runSignal: AbortSignal, attempt: LendAttempt): Promise<Loan & { lent?: true }> {
   const { app, runId } = ctx, requester = ctx.userId ?? OWNER;
   const { method, command } = entry, { kind } = method;
   const { denied, last } = attempt, mode = app.config.credentials.lending;
@@ -750,18 +807,29 @@ async function lendExecution(ctx: Caller, entry: Entry, args: string[], resource
   const holders = lendingHolders(app, requester, kind, resource).flatMap(({ id }) => candidate(id) ?? []);
   // The enabled owner fallback keeps the owner's open login first, but an eligible denied read still needs precheck.
   if (ownerFallback(app, ctx)) holders.sort((a, b) => Number(b.id === OWNER && b.shared && b.ready) - Number(a.id === OWNER && a.shared && a.ready));
-  let applyUrl = attempt.applyUrl, failure: Execution | undefined, confirmation = "";
-  for (const holder of holders.slice(0, attempt.limit ?? 2)) {
+  let applyUrl = attempt.applyUrl, failure: Execution | undefined, confirmation = "", used = 0, notAsked = 0;
+  const budget = { left: CARD_PRECHECKS };
+  for (const holder of holders) {
+    if (used >= (attempt.limit ?? 2)) break;
     const status = () => {
       if (!current()) return;
       const next = candidate(holder.id);
       if (next && (!holder.shared || next.shared)) return next;
     };
+    const card = mode === "confirm" || !holder.shared || !holder.ready;
+    // Only someone known to read it is asked: a card to a colleague who cannot read it either only bothers them.
+    if (card && denied && status() && !await holderCanRead(ctx, method, resource, holder.id, budget)) {
+      notAsked++;
+      continue;
+    }
+    used++;
     if (!status()) continue;
-    if (mode === "confirm" || !holder.shared || !holder.ready) {
-      if (!await confirmCredential(app, runId, requester, holder.id, kind, resource, commandLine(command.name, args), signal,
-        holder.ready ? undefined : method, () => !!status())) {
-        confirmation = holder.ready ? "持有人没同意" : "持有人没同意或没完成登录";
+    if (card) {
+      const answer = await confirmCredential(app, runId, requester, holder.id, kind, resource, commandLine(command.name, args), signal,
+        holder.ready ? undefined : method, () => !!status());
+      if (answer !== true) {
+        confirmation = answer === "pending" ? `已有一张借用卡在等${nameForOthers(app, holder.id)}答复`
+          : holder.ready ? "持有人没同意" : "持有人没同意或没完成登录";
         continue;
       }
     }
@@ -780,7 +848,7 @@ async function lendExecution(ctx: Caller, entry: Entry, args: string[], resource
     if (!ran || ran === "unavailable") continue;
     if (ran.aborted) return { execution: ran.execution, notice: text };
     const outcome = await credentialOutcome(app, holder.id, runId, { command: command.name, args, code: ran.execution.code, output: ran.output }, false);
-    if (!outcome.reason || outcome.reason === "failed") return { execution: ran.execution, notice: [text, outcome.notice].filter(Boolean).join(" ") };
+    if (!outcome.reason || outcome.reason === "failed") return { execution: ran.execution, notice: [text, outcome.notice].filter(Boolean).join(" "), lent: true };
     applyUrl ??= outcome.applyUrl;
     failure = ran.execution;
   }
@@ -788,7 +856,8 @@ async function lendExecution(ctx: Caller, entry: Entry, args: string[], resource
   if (current() && (denied || failure) && applyUrl)
     inviteCredential(app, requester, method, "denied", { command: display, applyUrl, covered: false });
   const link = applyUrl ? `，可前往 ${applyUrl} 申请权限` : "";
-  const explanation = denied ? "发起人没有这个资源的权限，未能借到可用的登录" : failure ? "出借人的登录也没能查到" : "";
+  const explanation = denied ? "发起人没有这个资源的权限，未能借到可用的登录" + (notAsked ? `（另有 ${notAsked} 位持有人没查到有这个权限，没有发卡问他们）` : "")
+    : failure ? "出借人的登录也没能查到" : "";
   const why = [explanation, confirmation].filter(Boolean).join("；");
   if (last || failure) return { execution: last ?? failure, notice: why + link };
   if (denied || confirmation) return { decision: "deny", message: why + link };
