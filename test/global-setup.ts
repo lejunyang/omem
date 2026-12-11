@@ -2,9 +2,9 @@
 // lands below it, and the whole root goes away when the run ends. Tests used to leave their homes,
 // repositories and snapshots in the system temp directory, a few hundred directories per run.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 const PREFIX = "omem-tests-";
 /** A root nobody added to for this long belongs to a run that was killed before it could clean up. */
@@ -28,5 +28,22 @@ export default function setup() {
   const root = mkdtempSync(join(base, PREFIX));
   // Workers are forked after this and inherit it; os.tmpdir() reads these.
   for (const name of process.platform === "win32" ? ["TEMP", "TMP"] : ["TMPDIR"]) process.env[name] = root;
+  placeholderAgent(root);
   return () => remove(root);
+}
+
+/**
+ * Many tests prepare a run without naming a backend, so profileFor() takes the first one installed on the
+ * machine: on a developer's machine that is whatever Agent they have, on a CI runner there is none and
+ * those tests fail with “没有可用的 Agent”. A `claude` that only says it is a placeholder goes last on
+ * PATH, so a machine without any Agent still finds Claude Code (CLI) and one with an Agent keeps using
+ * it. Nothing should run it: a test that starts a real Agent uses test/fake-acp-agent.ts.
+ */
+function placeholderAgent(root: string) {
+  const bin = join(root, "placeholder-agent-bin");
+  mkdirSync(bin, { recursive: true });
+  const say = "placeholder claude for omem tests: no Agent is installed on this machine";
+  if (process.platform === "win32") writeFileSync(join(bin, "claude.cmd"), `@echo ${say} 1>&2\r\n@exit /b 1\r\n`);
+  else writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "${say}" >&2\nexit 1\n`, { mode: 0o755 });
+  process.env.PATH = [process.env.PATH, bin].filter(Boolean).join(delimiter);
 }
