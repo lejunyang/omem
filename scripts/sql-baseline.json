@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 680,
+      "count": 687,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -121,7 +121,6 @@
         "src/agents/code-loop.ts": 2,
         "src/agents/code-works.ts": 9,
         "src/agents/command-gate.ts": 3,
-        "src/agents/command-learning.ts": 1,
         "src/agents/conversation-review.ts": 1,
         "src/agents/credential-access.ts": 2,
         "src/agents/credentials.ts": 2,
@@ -155,6 +154,7 @@
         "src/agents/runs.ts": 10,
         "src/agents/sandbox-data.ts": 2,
         "src/agents/session-cleanup.ts": 1,
+        "src/agents/skill-share.ts": 1,
         "src/agents/supervisor.ts": 5,
         "src/agents/task-types.ts": 1,
         "src/agents/threads.ts": 4,
@@ -206,6 +206,7 @@
         "src/core/shares.ts": 1,
         "src/core/space-candidates.ts": 1,
         "src/core/spaces.ts": 5,
+        "src/core/sql-driver/import-sqlite.ts": 7,
         "src/core/sql-driver/index.ts": 7,
         "src/core/sql-driver/setup.ts": 2,
         "src/core/sqlite-file.ts": 1,
@@ -1101,10 +1102,11 @@
       "files": {}
     },
     "typeof": {
-      "count": 3,
+      "count": 4,
       "files": {
         "src/core/file-refs.ts": 2,
-        "src/core/sql-dialect/index.ts": 1
+        "src/core/sql-dialect/index.ts": 1,
+        "src/core/sql-driver/import-sqlite.ts": 1
       }
     },
     "total": {
@@ -1359,7 +1361,7 @@
       }
     },
     "rowid": {
-      "count": 109,
+      "count": 112,
       "files": {
         "src/agents/code-auto-follow.ts": 2,
         "src/agents/code-chain.ts": 1,
@@ -1390,6 +1392,7 @@
         "src/core/pull-snapshot.ts": 1,
         "src/core/pull.ts": 2,
         "src/core/sql-dialect/lexer.ts": 1,
+        "src/core/sql-driver/import-sqlite.ts": 3,
         "src/designs/store.ts": 3,
         "src/evals/turns.ts": 1,
         "src/flows/follow.ts": 1,
@@ -1446,7 +1449,7 @@
       }
     },
     "pragma": {
-      "count": 17,
+      "count": 20,
       "files": {
         "src/auth/vault.ts": 1,
         "src/core/db.ts": 3,
@@ -1454,6 +1457,7 @@
         "src/core/pull-data.ts": 2,
         "src/core/pull-snapshot.ts": 3,
         "src/core/spaces.ts": 1,
+        "src/core/sql-driver/import-sqlite.ts": 3,
         "src/core/sqlite-file.ts": 4,
         "src/search/read-worker.ts": 1,
         "src/sources/profile-coverage.ts": 1
@@ -1560,7 +1564,7 @@
       }
     },
     "other-sqlite": {
-      "count": 104,
+      "count": 106,
       "files": {
         "src/agents/agent-skills.ts": 1,
         "src/agents/cloud-probe.ts": 1,
@@ -1584,6 +1588,7 @@
         "src/core/pull.ts": 2,
         "src/core/spaces.ts": 1,
         "src/core/sql-dialect/index.ts": 1,
+        "src/core/sql-driver/import-sqlite.ts": 2,
         "src/core/sql-driver/schema.ts": 1,
         "src/core/storage-scan.ts": 4,
         "src/core/storage.ts": 1,
