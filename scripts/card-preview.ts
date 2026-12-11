@@ -227,6 +227,15 @@ async function samples(): Promise<Record<string, Card>> {
       cards["item-legacy"] = item0({ title: "「退款改造」截止时间变了", body: `小王说改到周五\n截止时间：2026-12-03 → 2026-12-05\n原话：[1](${ref("om_demo2")}) 「修复周一上线了，两端都复测过，辛苦把这批账号加回白名单」`, plain: true, runId: undefined, link: `#/items/${item.id}` });
     }
 
+    // 帮你回复 (src/rules/first-look.ts): still looking, with the box to say which way; and answered.
+    {
+      const { firstLookCardSpec } = await import("../src/rules/first-look.ts");
+      const { buildCard } = await import("../src/channels/lark-send.ts");
+      const quote = { markdown: "**小王**：退款单 R2026120301 一直显示处理中，用户说钱没到，辛苦看下是卡在哪" };
+      cards["first-look-escalate"] = buildCard(firstLookCardSpec({ title: "帮你回复：还在查", subtitle: "群「项目 A 讨论群」 · 关注「退款值班」", color: "blue", blocks: [quote, { fold: { title: "背景和依据", markdown: "- 预查：退款单已提交到支付通道，状态 PROCESSING。\n- 还没看通道回调日志。" } }, { hr: true }, { markdown: "退款已经提交给支付通道，还没收到回调，我继续核。" }, { markdown: "**还在查**：查支付通道回调日志，看是没回调还是回调失败" }] }, { stop: true, dismiss: true, continueDeep: true }) as never);
+      cards["first-look-answered"] = buildCard(firstLookCardSpec({ title: "帮你回复", subtitle: "群「项目 A 讨论群」 · 关注「退款值班」", color: "green", blocks: [quote, { hr: true }, { markdown: "通道 12:05 回调失败（银行卡已注销），退款退回了余额，让用户在钱包里查。" }] }, { share: true, dismiss: true, continueDeep: true }, "小林 14:20 让接着查：再确认余额到账时间") as never);
+    }
+
     cards["form"] = askCard(app, createAsk(app, { runId: null, question: "上线安排还差几件事要你定。", allowText: true, ui: { fields: [
       { id: "when", type: "date", label: "哪天上线", required: true },
       { id: "scope", type: "choice", label: "先放多少流量", options: ["5%", "20%", "全量"], default: "5%", required: true },

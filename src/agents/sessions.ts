@@ -743,6 +743,11 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     ctx.output({ watchExperience: asked.picked });
     ctx.event("status", { text: `带上关注的经验：${asked.picked.cases.length} 个相近案例${asked.picked.playbook ? "、经验文件" : ""}${asked.picked.lessons ? `、本人最近 ${asked.picked.lessons} 次对回复的决定` : ""}（${asked.picked.why}）` });
   }
+  // The bot @-ed about messages 帮你回复 already looked at (the topic's, the quoted one): what it and the
+  // deep run after it found, for this person's own turn only.
+  const earlier = !watched && !coordinate && !handoff && !woken && !promptOverride && chatId && personalTurn && ctx.run.kind !== "guest"
+    ? (await import("../rules/first-look-material.ts")).earlierLooksContext(app, chatId, lookedAbout(app, chatId, messages), userId) : "";
+  if (earlier) ctx.event("status", { text: "带上帮你回复之前在这里查到的" });
   let sentFocus = false;
   const switched = ctx.run.input.ai as Execution | undefined;
   const addedTasks = handoff?.kind === "code-tasks" && handoff.workId && !messages.some(m => m.meta.codeTasks) &&
@@ -811,7 +816,7 @@ ${renderMessages(messages, app)}
 ${WAKE_NOTE}`
         : watched
         ? (withTools ? watchedText!.full : watchedText!.facts)
-        : `# ${userId === "owner" ? "本人新消息" : `${userName(app, userId)}的新消息`}\n\n${renderMessages(messages, app)}\n\n${withTools ? NEW_TURN_NOTE : "回答本人的新消息。"}${recalled ? `\n\n${recalled}` : ""}${briefNew ? `\n\n# 本人近况（会话开始后重新整理过）\n\n${currentBrief}` : ""}`) + (promptOverride ? "" : withTools ? awareness : awarenessNote(app, ctx.run.id, false, resolved, guestTurn)) + (sentFocus ? `\n\n${focus!.text}` : "") + (asked ? `\n\n${asked.text}` : "");
+        : `# ${userId === "owner" ? "本人新消息" : `${userName(app, userId)}的新消息`}\n\n${renderMessages(messages, app)}\n\n${withTools ? NEW_TURN_NOTE : "回答本人的新消息。"}${recalled ? `\n\n${recalled}` : ""}${briefNew ? `\n\n# 本人近况（会话开始后重新整理过）\n\n${currentBrief}` : ""}`) + (promptOverride ? "" : withTools ? awareness : awarenessNote(app, ctx.run.id, false, resolved, guestTurn)) + (sentFocus ? `\n\n${focus!.text}` : "") + (asked ? `\n\n${asked.text}` : "") + (earlier ? `\n\n${earlier}` : "");
     const context = doubleHistory !== undefined ? `# 最近对话（材料）\n${doubleHistory}\n\n` : fresh ? `# 会话背景\n\n${coldContext(app, getThread(app, threadId), messages[0], ownerCold(currentBrief), withTools)}\n\n---\n\n` : "";
     const reverts = promptOverride ? [] : all<{ text: string }>(app.db, `select text from messages where conversation_id = ? and json_extract(meta,'$.behaviorReverted') is not null
       and created_at >= coalesce((select max(started_at) from runs where id != ? and lane = ? and status = 'done'), '') order by created_at desc limit 6`, threadId, ctx.run.id, threadId);
@@ -1217,4 +1222,14 @@ ${WAKE_NOTE}`
   const answeredBy = curPrep.profile.name ?? curPrep.profile.id;
   // A guest is not told about the owner's backends.
   return { text: answer, agent: answeredBy, profileId: curPrep.profile.id, mode, ...(refused && !guestTurn ? { refused: `${refused}，这次改由 ${answeredBy} 回答` } : {}) };
+}
+
+/** Messages a turn in a Feishu group is about: its own, the one it quotes, its topic's root and the topic's other messages. */
+function lookedAbout(app: App, chatId: string, messages: { meta: Record<string, unknown> }[]): string[] {
+  const ids = new Set<string>();
+  for (const m of messages) {
+    for (const id of [m.meta.externalId, m.meta.topicRootId, (m.meta.quote as { messageId?: unknown } | undefined)?.messageId]) if (typeof id === "string") ids.add(id);
+    if (typeof m.meta.topicId === "string") for (const r of all<{ message_id: string }>(app.db, "select message_id from lark_messages where chat_id = ? and thread_id = ? order by create_ms limit 30", chatId, m.meta.topicId)) ids.add(r.message_id);
+  }
+  return [...ids];
 }

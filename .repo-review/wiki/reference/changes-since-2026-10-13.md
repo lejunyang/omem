@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-11
 ---
 
+## 2026-12-11：帮你回复的卡片能写方向接着查，@ 机器人时带上之前查到的
+
+本人反馈帮你回复的卡片只能点按钮，没法说往哪查；在话题里手动 @ 机器人，它又从头查一遍。
+
+- **卡片带输入框**（`src/rules/first-look.ts`）：只给本人的卡片（第一条和深查结论）底部是输入框和“接着查”。没在查时起一轮深查，任务里是帮你回复查到的、上一轮深查的结论和本人写的方向（`continuedMaterial`）；“要接着查”那种卡片按钮叫“补充给它”，写的话经 `queueRunSteering` 送进正在跑的那一轮，它没读到就结束的，发完结论再带着这些话起一轮（`output.directions`）。原来一张卡片只能接着查一次、只有答完和要本人定的才有，现在都能，次数受原来的每日上限管。
+- **表单提交**（`src/channels/lark-actions.ts`）：`first-look` 卡片的表单提交按 `continue` 处理，`direction` 是写的方向。
+- **@ 机器人时的上下文**（`src/agents/sessions.ts`、`src/rules/first-look-material.ts` 的 `earlierLooksContext`）：群里 @ 机器人的这一轮，说的是帮你回复看过的消息（话题根消息、话题里的消息、引用的那条）时，带上这个人最近一周的帮你回复结论、依据、待查点、预查输出和深查结论，最多三次；访客和替同事答的轮次不带。
+- 卡片样例加进 `scripts/card-preview.ts`（`first-look-escalate`、`first-look-answered`）。测试：`test/first-look-card.test.ts`。没在飞书上点过。
+
 ## 2026-12-11：关注接着查的结果回到本人的卡片
 
 值班群里有人 @ 本人问一个页面为什么少了一个标签页，帮你回复在只有本人看得到的卡片上写“还在查：……我继续核”，交给关注的这一批。之后卡片再没有动静：

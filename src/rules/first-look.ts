@@ -341,14 +341,21 @@ type Buttons = { share?: boolean; continueDeep?: boolean; stop?: boolean; dismis
 /** What a first-look card carries for its buttons (lark-actions.ts → decideCard). */
 export type CardPayload = { lookRunId: string; stage: "first" | "deep"; body: CardBody; buttons: Buttons; share: string; chatId: string; replyTo: string; bot?: string; ephemeral?: boolean; note?: string; source: FirstLookInput["source"] };
 
+/** The field on a first-look card where the user writes which way to look further (DIRECTION_FIELD in the form's value). */
+export const DIRECTION_FIELD = "direction";
+
+/**
+ * The card's buttons, then (when it can be continued) a box to say which way to look and 接着查: with
+ * the deep run going, what is written there reaches it; otherwise a deep run starts with it.
+ */
 function cardOf(body: CardBody, b: Buttons, note?: string) {
   const buttons = [
     ...(b.share ? [{ text: "发给大家", value: "share", style: "primary" }] : []),
-    ...(b.continueDeep ? [{ text: "接着查", value: "continue", style: "default" }] : []),
     ...(b.stop ? [{ text: "不用查了", value: "stop", style: "danger" }] : []),
     ...(b.dismiss ? [{ text: "不用了", value: "dismiss" }] : []),
   ];
-  return { ...body, blocks: [...body.blocks, ...(note ? [{ note }] : []), ...(buttons.length ? [{ buttons }] : [])] };
+  const form = b.continueDeep ? [{ form: { name: "continue", fields: [{ type: "input", name: DIRECTION_FIELD, placeholder: b.stop ? "正在接着查；要它换个方向或补查什么，写在这里" : "往哪个方向查、要查什么（可以不写）", multiline: true }], submit: b.stop ? "补充给它" : "接着查" } }] : [];
+  return { ...body, blocks: [...body.blocks, ...(note ? [{ note }] : []), ...(buttons.length ? [{ buttons }] : []), ...form] };
 }
 
 async function quoteBlock(input: FirstLookInput, messages: LookMessage[]) {
@@ -458,7 +465,7 @@ export async function deliverFirst(app: App, r: Run, input: FirstLookInput, mess
   }
   const body = await firstBody(app, input, messages, o);
   const share = o.text ? shareText(o) : "";
-  const continueDeep = to !== "chat" && (o.outcome === "answered" || o.outcome === "owner") && (input.source === "rule" ? !!input.rule : input.source === "listen" && !!input.listen);
+  const continueDeep = to !== "chat" && canContinue(input);
   const buttons: Buttons = { share: to === "ephemeral" && o.outcome !== "owner" && !!share && input.chat?.kind === "group", continueDeep, stop: !input.situation && o.outcome === "escalate", dismiss: to === "ephemeral" };
   const payload = { lookRunId: r.id, stage: "first" as const, share, chatId: input.chat?.id ?? "", replyTo, bot: input.bot, source: input.source };
   try {
@@ -533,7 +540,7 @@ export async function deliverDeep(app: App, deep: Run, answer: string | null, lo
       const { resolveCitationsSync } = await import("../channels/common.ts");
       const body: CardBody = { title: "深查结论", subtitle: `${input.chat!.kind === "p2p" ? "私聊" : "群"}「${input.chat!.name}」`, color: "green", blocks: [await quoteBlock(input, input.messages), { markdown: resolveCitationsSync(app, truncate(answer, 6000)) }] };
       const why: string[] = [];
-      const res = await sendTo(app, deep, input, to, body, { share: !input.listen && to === "ephemeral" && input.chat?.kind === "group", dismiss: to === "ephemeral" }, { lookRunId: look.id, stage: "deep", share: truncate(answer, 6000), chatId: input.chat!.id, replyTo, bot: input.bot, source: input.source }, why);
+      const res = await sendTo(app, deep, input, to, body, { share: !input.listen && to === "ephemeral" && input.chat?.kind === "group", dismiss: to === "ephemeral", continueDeep: canContinue(input) }, { lookRunId: look.id, stage: "deep", share: truncate(answer, 6000), chatId: input.chat!.id, replyTo, bot: input.bot, source: input.source }, why);
       sent = { to: res.to, messageId: res.messageId };
       if (why.length) addRunEvent(app, deep.id, "status", { text: why.join("；") });
     }
@@ -552,30 +559,64 @@ export async function deliverDeep(app: App, deep: Run, answer: string | null, lo
   }
   setRunOutput(app, look.id, { deepDelivered: { runId: deep.id, to: sent.to, messageId: sent.messageId, at: now(), quiet: !answer } });
   addRunEvent(app, deep.id, "status", { text: answer ? `深查结论发到${sent.to === "none" ? "（没发出去）" : DEST_TEXT[sent.to]}，和第一条同一个地方` : "深查没有更多要说的" });
+  // What the user wrote on the card while it ran and it ended before reading: the next round, with it.
+  const missed = directionsOf(getRun(app, look.id)).filter((x) => x.runId === deep.id && !x.delivered);
+  if (missed.length) {
+    await continueFirstLook(app, getRun(app, look.id), input, missed.at(-1)!.by, missed.map((x) => x.text).join("\n"), true)
+      .catch((e: Error) => addRunEvent(app, look.id, "status", { text: `本人补充的方向没能接着查：${truncate(e.message, 120)}` }));
+  }
 }
+
+/** A first-look card as it is drawn (scripts/card-preview.ts). */
+export const firstLookCardSpec = (body: CardBody, buttons: Buttons, note?: string) => cardOf(body, buttons, note);
 
 // ------------------------------------------------------------------ the buttons
 
-async function continueFirstLook(app: App, look: Run, input: FirstLookInput, interactionId: string, by: string) {
+/** Cards from a first look the user can continue from: a rule's or a 关注's, not a follow-up's (it carries on by itself). */
+function canContinue(input: FirstLookInput) {
+  return !input.situation && (input.source === "rule" ? !!input.rule : input.source === "listen" && !!input.listen);
+}
+
+type Direction = { by: string; at: string; text: string; runId: string; delivered?: boolean };
+const directionsOf = (look: Run) => (look.output.directions as Direction[] | undefined) ?? [];
+
+/**
+ * 接着查 on a first-look card, with what the user wrote in its box. The deep run still going: the words
+ * reach it at its next step (and start the next round if it ends without reading them). Otherwise a
+ * deep run starts with what the first look and the deep run before found, and the direction.
+ * `after`: called as a deep run ends, for words it never read.
+ */
+async function continueFirstLook(app: App, look: Run, input: FirstLookInput, by: string, direction: string, after = false): Promise<"steered" | "started"> {
   const delivered = look.output.delivered as Delivered | undefined;
-  if (look.kind !== "first-look" || !delivered || delivered.interactionId !== interactionId || delivered.to === "chat" || delivered.to === "none" || input.situation || !["answered", "owner"].includes(String(look.output.outcome))) throw new Error("这张卡片不能接着查");
-  if (look.output.deep || look.output.deepDelivered) throw new Error("已经交给深查，不再重复运行");
+  if (look.kind !== "first-look" || !delivered || delivered.to === "chat" || delivered.to === "none" || !canContinue(input)) throw new Error("这张卡片不能接着查");
   if (look.status !== "done") throw new Error("帮你回复还没结束，请稍后再点");
+  const running = after ? null : deepRunOf(app, look);
+  if (running) {
+    if (!direction) throw new Error("已经在接着查了；要补充方向，写在框里再提交");
+    const entry: Direction = { by, at: now(), text: direction, runId: running };
+    setRunOutput(app, look.id, { directions: [...directionsOf(look), entry] });
+    const { queueRunSteering } = await import("../agents/steer.ts");
+    queueRunSteering(app, running, `本人在帮你回复的卡片上补充了要查的方向：\n${direction}\n\n照这个方向调整接下来的排查；已经查到的不用重查。`, () => {
+      setRunOutput(app, look.id, { directions: directionsOf(getRun(app, look.id)).map((x) => (x.at === entry.at && x.text === entry.text ? { ...x, delivered: true } : x)) });
+      addRunEvent(app, running, "status", { text: `收到本人补充的方向：${truncate(direction, 120)}` });
+    });
+    addRunEvent(app, look.id, "status", { text: `${by} 补充了方向，交给正在查的 ${running}：${truncate(direction, 120)}` });
+    return "steered";
+  }
   const ids = look.output.lookedMessageIds as string[] | undefined;
   const messages = ids ? input.messages.filter((message) => ids.includes(message.id)) : input.messages;
   if (input.rule && ruleLooksToday(app, input.rule.id) >= RULE_FIRST_LOOKS_PER_DAY) throw new Error(`这条规则已到今天帮你回复的上限（${RULE_FIRST_LOOKS_PER_DAY} 次）`);
-  const material = continuedMaterial(app, look, input, messages);
+  const material = continuedMaterial(app, look, input, messages, direction);
   const deep = input.rule
     ? await deepRule(app, look, input, delivered, material, true)
-    : input.listen
-      ? await (await import("../channels/listen-first-look.ts")).escalate(app, look, input, messages, delivered, [], { requested: material })
-      : null;
+    : await (await import("../channels/listen-first-look.ts")).escalate(app, look, input, messages, delivered, [], { requested: material });
   if (!deep?.runId) throw new Error(deep?.detail ?? "没有可接手深查的 Agent");
   const at = now();
-  const detail = `${OWNER_CONTINUED}：${deep.detail}`;
-  setRunOutput(app, look.id, { deep: { runId: deep.runId }, stages: { ...(look.output.stages as Record<string, unknown> | undefined), deep: { runId: deep.runId, at, detail, by } } });
+  const detail = `${OWNER_CONTINUED}${direction ? `（方向：${truncate(direction, 60)}）` : ""}：${deep.detail}`;
+  setRunOutput(app, look.id, { deep: { runId: deep.runId }, deepDelivered: null, stages: { ...(look.output.stages as Record<string, unknown> | undefined), deep: { runId: deep.runId, at, detail, by } } });
   addRunEvent(app, look.id, "status", { text: `深查：${detail}` });
   for (const message of messages) noteHandling(app, { event: message.id, actor: input.rule ? "rule" : "watch", decision: "handed", by: input.rule?.id ?? input.listen?.contextId, runId: deep.runId, reason: `${OWNER_CONTINUED}，已交给深查`, stage: "deep" });
+  return "started";
 }
 
 /**
@@ -583,7 +624,7 @@ async function continueFirstLook(app: App, look: Run, input: FirstLookInput, int
  * the conclusion goes to the chat under the message; 不用查了: the deep run (a rule's agent, a 关注's
  * batch) is stopped; 不用了: the card is put away. Returns the card to show, and whether the card stays usable.
  */
-export async function decideCard(app: App, interactionId: string, payload: CardPayload, act: string, by: string): Promise<{ card: Record<string, unknown>; toast: string; keepOpen: boolean }> {
+export async function decideCard(app: App, interactionId: string, payload: CardPayload, act: string, by: string, direction = ""): Promise<{ card: Record<string, unknown>; toast: string; keepOpen: boolean }> {
   const send = await import("../channels/lark-send.ts");
   const look = getRun(app, payload.lookRunId);
   const input = look.input as unknown as FirstLookInput;
@@ -592,11 +633,12 @@ export async function decideCard(app: App, interactionId: string, payload: CardP
   let note: string;
   let toast: string;
   if (act === "continue") {
-    if (!buttons.continueDeep || payload.stage !== "first") throw new Error("这张卡片已不能接着查");
-    await continueFirstLook(app, look, input, interactionId, by);
-    buttons = { ...buttons, continueDeep: false, stop: !!deepRunOf(app, getRun(app, look.id)) };
-    note = `${by} ${at} 让接着查`;
-    toast = "已交给深查";
+    if (!buttons.continueDeep) throw new Error("这张卡片已不能接着查");
+    const how = await continueFirstLook(app, look, input, by, direction.trim().slice(0, 2000));
+    buttons = { ...buttons, continueDeep: true, stop: !!deepRunOf(app, getRun(app, look.id)) };
+    const said = direction.trim() ? `：${truncate(direction.trim().replace(/\s+/g, " "), 80)}` : "";
+    note = how === "steered" ? `${by} ${at} 补充了方向${said}` : `${by} ${at} 让接着查${said}`;
+    toast = how === "steered" ? "已补充给正在查的这一轮" : "已交给深查";
   } else if (act === "share" && buttons.share) {
     await send.sendLark({ replyTo: payload.replyTo, inThread: true, bot: payload.bot, runId: look.id, purpose: "answer" }, { markdown: payload.share });
     const { noteHandling } = await import("../core/handling.ts");
