@@ -28,7 +28,7 @@ import { excluded, downReason } from "./capacity.ts";
 import { quotaAvoid } from "./quota.ts";
 import type { Execution } from "./execution.ts";
 import { roundText, thirdFixText, workOwner, workRootOf, workTitle } from "./code-tasks.ts";
-import { createRun, getRun, registerHandler, runUser, setRunOutput, type Run } from "./runs.ts";
+import { createRun, getRun, registerHandler, reviveReviewedRun, runUser, setRunOutput, type Run } from "./runs.ts";
 import { readAgentSpec } from "./specs.ts";
 import { replyOf } from "./types.ts";
 import { reviewWorkspace, workDirOf } from "./workspaces.ts";
@@ -1088,9 +1088,12 @@ registerHandler("review", async (ctx) => {
     return { changePoints: true };
   }
   const { isTaskWork } = await import("./code-tasks.ts");
+  // The round failed only because its first review could not run: this review came through, so it is done again
+  // (its result card can be confirmed: code-branch.ts confirms only finished rounds).
+  const revived = <T,>(out: T) => { reviveReviewedRun(ctx.app, codeRunId); return out; };
   if (isTaskWork(ctx.app, codeRunId)) {
     const { taskReview } = await import("./code-loop.ts");
-    return taskReview(ctx.app, codeRunId, { runId: ctx.run.id, signal: ctx.signal, event: ctx.event });
+    return revived(await taskReview(ctx.app, codeRunId, { runId: ctx.run.id, signal: ctx.signal, event: ctx.event }));
   }
-  return reviewRound(ctx.app, codeRunId, { runId: ctx.run.id, signal: ctx.signal, event: ctx.event }, { note, only });
+  return revived(await reviewRound(ctx.app, codeRunId, { runId: ctx.run.id, signal: ctx.signal, event: ctx.event }, { note, only }));
 });

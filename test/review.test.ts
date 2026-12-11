@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import "../src/agents/jobs.ts";
 import { matchesReview, planReview, refineReviewPlan, reviewsOf, validateReviewSettings, type ReviewMetrics } from "../src/agents/review.ts";
-import { __testHandlers, addRunEvent, createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
+import { __testHandlers, addRunEvent, createRun, getRun, reviveReviewedRun, setRunOutput } from "../src/agents/runs.ts";
 import { saveAgentSpec } from "../src/agents/specs.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { codeChainFor, type CodeChain } from "../src/agents/code-chain.ts";
@@ -154,6 +154,22 @@ describe("review tiers and checks", () => {
       app.db.close();
     }
   }, 120000);
+
+  it("makes a round failed only by its review done again once a review came through, and nothing else", () => {
+    const app = testApp();
+    const mk = (error: string) => {
+      const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款金额", input: { task: "改退款" } });
+      run(app.db, "update runs set status = 'failed', error = ? where id = ?", error, r.id);
+      return r.id;
+    };
+    const reviewFailed = mk("评审没有完成（已自动重试一次，是否再试已发给本人）：功能：连不上");
+    const codingFailed = mk("编码 Agent 中途退出");
+    expect(reviveReviewedRun(app, reviewFailed)).toBe(true);
+    expect(getRun(app, reviewFailed)).toMatchObject({ status: "done", error: null });
+    expect(reviveReviewedRun(app, codingFailed)).toBe(false);
+    expect(getRun(app, codingFailed).status).toBe("failed");
+    app.db.close();
+  });
 
   it("retries a failed check once, then asks the owner whether to review again", async () => {
     setReviewRetryDelayForTests(0);

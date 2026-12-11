@@ -161,6 +161,16 @@ export function requeueRun(app: App, id: string, output: Record<string, unknown>
   return true;
 }
 
+/**
+ * A coding round marked failed only because none of its review checks could run (review-chain: “评审没有
+ *完成”): its code was finished, so once a retried review comes through it is done again and can be confirmed.
+ */
+export function reviveReviewedRun(app: App, id: string): boolean {
+  const changed = run(app.db, "update runs set status = 'done', error = null where id = ? and status = 'failed' and error like ?", id, "评审没有完成%").changes === 1;
+  if (changed) app.emit({ type: "run", runId: id, status: "done" });
+  return changed;
+}
+
 /** The run still waiting in a lane (for merging new messages into it), if any. */
 export function queuedInLane(app: App, lane: string, kind: RunKind): Run | null {
   const r = one<Row>(app.db, "select * from runs where lane = ? and kind = ? and status = 'queued' order by created_at desc limit 1", lane, kind);

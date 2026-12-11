@@ -8,7 +8,7 @@ import { findSpace, getSpace, type Space } from "../core/spaces.ts";
 import { HttpError } from "../core/util.ts";
 import { OWNER } from "../core/users.ts";
 import { cancelHostAsks, ROUND_ASKS } from "./asks.ts";
-import { getRun, runUser, setRunOutput } from "./runs.ts";
+import { getRun, reviveReviewedRun, runUser, setRunOutput } from "./runs.ts";
 import { hasSyncStash, syncInProgress } from "./code-sync.ts";
 import { dropWorktreeSpace, worktreeSpacesOf, type WorktreeRef } from "./worktree-index.ts";
 import { checkCommandOf, requireCheckEvidence } from "./code-check-state.ts";
@@ -647,7 +647,10 @@ export function confirmBranchRun(app: App, runId: string, opts: { squash?: strin
   return onePush(first, () => confirmBranchRunNow(app, runId, opts));
 }
 async function confirmBranchRunNow(app: App, runId: string, opts: { squash?: string; force?: boolean; push?: boolean; spaces?: string[] }) {
-  const run = getRun(app, runId);
+  let run = getRun(app, runId);
+  // Failed only because its first review could not run, and reviewed since (a review retried before
+  // review-chain revived such rounds itself): finished.
+  if (run.status === "failed" && run.output.verdict && run.output.reviewStage === "done" && reviveReviewedRun(app, run.id)) run = getRun(app, runId);
   const first = String(run.input.continueFrom ?? run.id);
   const firstRun = getRun(app, first);
   if (run.status !== "done") throw new HttpError(400, "只能确认已完成的交办");

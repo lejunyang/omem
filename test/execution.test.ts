@@ -8,7 +8,7 @@ import { createRun, getRun, listRuns, __testHandlers, addRunEvent, setRunOutput 
 import { startAgentWork, refreshWork, queueAgentRound, saveWork } from "../src/agents/agent-work.ts";
 import { codeChainFor, queueNextCodeRound } from "../src/agents/code-chain.ts";
 import { createThread } from "../src/agents/threads.ts";
-import { saveProbe } from "../src/agents/probe.ts";
+import { cachedProbe, saveProbe } from "../src/agents/probe.ts";
 import { startServer } from "../src/server/http.ts";
 import { testApp } from "./helpers.ts";
 
@@ -227,13 +227,22 @@ describe("temporary AI choices", () => {
         const result = await runRole(app, { role: "reviewer", spec, spaceId: "personal", task: "只回复选中的模型", runId: null, execution: choice, onEvent: (e) => { if (e.type === "text") events.push(e.text); } });
         expect(result.profileId).toBe("second"); expect(events.join("")).toContain("queued-ok m3");
       }
+      // The backend renamed a model: the last probe's display name for the old ID is what it lists now.
+      saveProbe(app, "second", { at: new Date().toISOString(), agent: "second", models: ["old-m3"], efforts: ["xhigh"], modelNames: { "old-m3": "m3" } });
+      const renamed: string[] = [];
+      await runRole(app, { role: "reviewer", spaceId: "personal", task: "只回复选中的模型", runId: null, execution: { ...choice, model: "old-m3" }, onEvent: (e) => { if (e.type === "text" || e.type === "status") renamed.push(e.text); } });
+      expect(renamed.join("\n")).toMatch(/现在把模型 old-m3 叫作 m3/);
+      expect(renamed.join("")).toContain("queued-ok m3");
       saveProbe(app, "second", { at: new Date().toISOString(), agent: "second", models: ["removed-model"], efforts: [] });
-      // The last probe listed a model the backend no longer has: a few fresh sessions are tried (it may only have
-      // failed to fetch its catalog), then the run fails saying the model is unavailable.
+      // The last probe listed a model the backend no longer has: its models are detected again at once, and
+      // the run fails saying the model is gone instead of waiting for a catalog that will not bring it back.
       const { setCatalogRetryForTests } = await import("../src/agents/acp.ts");
-      const waits = setCatalogRetryForTests({ named: [50, 50], other: [50] });
+      const waits = setCatalogRetryForTests({ named: [60_000], other: [60_000] });
       try {
-        await expect(runRole(app, { role: "reviewer", spaceId: "personal", task: "核对", runId: null, execution: { ...choice, model: "removed-model", effort: undefined } })).rejects.toThrow(/不可用/);
+        const started = Date.now();
+        await expect(runRole(app, { role: "reviewer", spaceId: "personal", task: "核对", runId: null, execution: { ...choice, model: "removed-model", effort: undefined } })).rejects.toThrow(/removed-model 不可用：刚重新检测过/);
+        expect(Date.now() - started).toBeLessThan(30_000);
+        expect(cachedProbe(app, "second")?.models).toContain("m3");
       } finally { setCatalogRetryForTests(waits); }
       saveProbe(app, "second", { at: new Date().toISOString(), agent: "second", models: ["m1", "m2", "m3"], efforts: ["xhigh"] });
       const result = await callTool({ app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" }, "ask_agent", { name: "specialist", question: "检查", execution: choice });
