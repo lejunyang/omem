@@ -138,6 +138,9 @@ export function checkPlayground(raw: unknown): Playground {
   return r.data;
 }
 
+/** What goes into the address to pick a scene: its own `value` when several scenes share one (side-by-side options), else its name. */
+export const sceneValue = (s: { name: string; value?: string }) => s.value ?? s.name;
+
 /** Where a scene opens: the page's path under the preview's base, with the scene put in by `sceneParam`. */
 export function sceneAddress(base: string, path: string, scene: string, sceneParam: string | undefined): string {
   const root = base.endsWith("/") ? base : base + "/";

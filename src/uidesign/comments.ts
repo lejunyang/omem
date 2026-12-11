@@ -21,7 +21,7 @@ import { all, one, run } from "../core/db.ts";
 import { getSpace } from "../core/spaces.ts";
 import { accessibleSpaces, OWNER, userName } from "../core/users.ts";
 import { HttpError, newId, now, truncate } from "../core/util.ts";
-import { repoProtoOf, sceneAddress } from "./repo-proto.ts";
+import { repoProtoOf, sceneAddress, sceneValue } from "./repo-proto.ts";
 import { continueProto, getProto, protoOfRun, protoVersions, say, type UiProto } from "./protos.ts";
 import { patchLines, patchSentence, type StylePatch } from "./patches.ts";
 
@@ -584,6 +584,6 @@ export function versionScenes(app: App, p: UiProto, base: string) {
   return protoVersions(app, p.id).slice(-20).map((v) => ({
     seq: v.seq,
     note: truncate(v.note.split("\n")[0], 80),
-    scenes: v.scenes.map((s) => ({ name: s.name, title: s.title ?? s.name, href: sceneAddress(base, s.path, s.name, param) })),
+    scenes: v.scenes.map((s) => ({ name: s.name, title: s.title ?? s.name, href: sceneAddress(base, s.path, sceneValue(s), param) })),
   }));
 }

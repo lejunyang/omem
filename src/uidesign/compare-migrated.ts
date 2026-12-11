@@ -35,7 +35,7 @@ export function setMigratedWaitForTests(ms: number | null) {
 const openProduction: OpenProduction = async (app, p) => {
   if (!p.promote) return { error: "没有转正交办" };
   const { getSpace } = await import("../core/spaces.ts");
-  const { repoProtoOf, sceneAddress } = await import("./repo-proto.ts");
+  const { repoProtoOf, sceneAddress, sceneValue } = await import("./repo-proto.ts");
   const cfg = repoProtoOf(getSpace(app, p.repoSpaceId));
   if (!cfg?.command) return { error: "仓库的原型约定里没有预览命令（uidesign.repoProto.command）" };
   const { previewRoute, startPreview, stopPreview } = await import("../agents/previews.ts");
@@ -65,7 +65,7 @@ const openProduction: OpenProduction = async (app, p) => {
   const h = route.hosts[0];
   const host = !h || h === "0.0.0.0" ? "127.0.0.1" : h === "::" ? "[::1]" : h.includes(":") ? `[${h}]` : h;
   const r = route;
-  return { address: (s) => `http://${host}:${r.port}${sceneAddress(r.base, s.path, s.name, cfg.sceneParam)}`, stop };
+  return { address: (s) => `http://${host}:${r.port}${sceneAddress(r.base, s.path, sceneValue(s), cfg.sceneParam)}`, stop };
 };
 
 /**

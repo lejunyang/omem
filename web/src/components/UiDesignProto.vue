@@ -5,7 +5,7 @@ import { authUrl, get, onServerEvent, post } from "../api";
 import { confirmDialog, promptDialog } from "../lib/dialog";
 import { fmt } from "../lib/time";
 import {
-  CARRIER, CHECK_KIND, migratedTarget, OUTCOME, paramOf, PROTO_STATUS, protoActions, stageCount, STAGES, udPath, withParam,
+  CARRIER, CHECK_KIND, migratedTarget, OUTCOME, paramOf, PROTO_STATUS, protoActions, stageCount, STAGES, udPath, versionOptions, withParam,
   type ProtoDetail, type ProtoScene, type ProtoVersion, type UiCheck,
 } from "../lib/uidesign";
 import { relTime, state, toast } from "../store";
@@ -61,7 +61,10 @@ const sceneName = computed<string | null>(() => {
 });
 const scene = computed<ProtoScene | null>(() => version.value?.scenes.find((s) => s.name === sceneName.value) ?? null);
 const pick = (v: number, s?: string | null) => void router.replace({ query: { ...route.query, v: String(v), ...(s ? { scene: s } : { scene: undefined }) } });
-const sceneOptions = computed(() => (version.value?.scenes ?? []).map((s) => ({ value: s.name, label: s.title || s.name, title: s.path })));
+const sceneLabel = (s: ProtoScene) => (s.option ? `${s.option} · ${s.title || s.name}` : s.title || s.name);
+const sceneOptions = computed(() => (version.value?.scenes ?? []).map((s) => ({ value: s.name, label: sceneLabel(s), title: s.path })));
+/** The latest version shows several ways side by side: it is picked from, not confirmed. */
+const sideOptions = computed(() => versionOptions(p.value?.versions.find((v) => v.seq === p.value!.version)));
 
 const acts = computed(() => (p.value ? protoActions(p.value, p.value.progress) : null));
 const stageLabel = (s: string) => STAGES.find((x) => x.stage === s)?.label ?? s;
@@ -214,7 +217,7 @@ const showPackage = ref(false);
         </p>
       </div>
       <div v-if="acts" class="row wrap ud-p-acts">
-        <button v-if="acts.confirm" class="btn primary sm" @click="confirmVersion">确认第 {{ p.version }} 版</button>
+        <button v-if="acts.confirm && !sideOptions.length" class="btn primary sm" @click="confirmVersion">确认第 {{ p.version }} 版</button>
         <button v-if="acts.promote" class="btn sm" @click="promote">转成正式代码</button>
         <button v-if="acts.stage" class="btn sm" @click="confirmStage">确认“{{ stageLabel(acts.stage) }}”</button>
         <button v-if="acts.drop" class="btn ghost sm danger" @click="drop">放弃</button>
@@ -274,10 +277,13 @@ const showPackage = ref(false);
         </li>
       </ol>
 
+      <p v-if="sideOptions.length && p.status !== 'dropped'" class="small ud-side-note">
+        <Icon name="layers" :size="13" />第 {{ p.version }} 版并排放着 {{ sideOptions.length }} 种做法（{{ sideOptions.join("、") }}），先选一种：{{ p.briefId ? "设计同学在简报的卡片上选" : "对助手说留哪一种" }}。选定后处理者收敛成那一种，那一版再确认。
+      </p>
       <div v-if="version" class="ud-ver-detail">
         <div class="row wrap ud-scene-pick">
           <UiSegmented v-if="sceneOptions.length > 1" :model-value="sceneName ?? ''" size="sm" :options="sceneOptions" aria-label="场景" @change="(s) => pick(version!.seq, s)" />
-          <span v-else-if="scene" class="small muted">场景：{{ scene.title || scene.name }}</span>
+          <span v-else-if="scene" class="small muted">场景：{{ sceneLabel(scene) }}</span>
           <span v-else class="small muted">这一版没有场景</span>
         </div>
 
@@ -430,6 +436,16 @@ const showPackage = ref(false);
   align-items: center;
   gap: 4px 10px;
   min-width: 0;
+}
+.ud-side-note {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  overflow-wrap: anywhere;
 }
 .ud-m-scene {
   min-width: 6em;

@@ -6590,7 +6590,7 @@ def({
 
 def({
   name: "uidesign_brief",
-  description: "设计助理交简报：把群里一个界面问题问清楚、对照规范后交一次（docs/v2/ui-design.md 第 5 节）。covered=yes 规范覆盖，设计同学收到带“不对，我来看”的知会，你可以按 answer 在群里答；choice 给两到四种做法，设计同学在卡片上选；no 只整理背景，设计同学回复要定的那一点。设计同学是这次运行为谁做的那个人（为成员做的规则里是那位成员），他的选择或回复会回到这个会话，你再回群里。同一件事改了再交，传同样的 title，旧的那张卡片会收回。",
+  description: "设计助理交简报：把群里一个界面问题问清楚、对照规范后交一次（docs/v2/ui-design.md 第 5 节）。covered=yes 规范覆盖，设计同学收到带“不对，我来看”的知会，你可以按 answer 在群里答；choice 给两到四种做法，设计同学在卡片上选；no 只整理背景，设计同学回复要定的那一点。设计同学是这次运行为谁做的那个人（为成员做的规则里是那位成员），他的选择或回复会回到这个会话，你再回群里。choice 时填 prototype_in（业务仓库的空间 id），宿主在那个仓库里把几种做法并排做成一个原型：做好后卡片换成带预览链接和截图的，这个会话收到一条 [原型] 消息，设计同学选定后原型收敛成那一种。同一件事改了再交，传同样的 title，旧的那张卡片会收回。",
   write: true,
   schema: briefArgs,
   handler: async (ctx, a) => {
@@ -6601,14 +6601,17 @@ def({
     }
     // The designer: the member a rule's run works for after act_as (runAsFor member), else the run's own person.
     const requester = ctx.userId ?? OWNER;
-    return submitBrief({ app: ctx.app, runId: ctx.runId, requester, designer: actingFor(ctx) ?? requester, spaceId: space(ctx) }, a);
+    const spaceId = space(ctx);
+    // The repository the ways are prototyped in: one this run may work in (the scope check), like uidesign_proto_start.
+    const protoRepo = a.prototype_in ? space(ctx, a.prototype_in) : undefined;
+    return submitBrief({ app: ctx.app, runId: ctx.runId, requester, designer: actingFor(ctx) ?? requester, spaceId, ...(protoRepo ? { protoRepo } : {}) }, a);
   },
 });
 
 // Prototypes in a business repository (docs/v2/ui-design.md §6.1, uidesign/protos.ts).
 def({
   name: "uidesign_proto_start",
-  description: "在业务仓库的真实页面上做一个原型：宿主从主干开分支 proto/<原型 id>，租工作区、用仓库的预览命令带 Mock 起开发服务，交给原型处理者（档案 uidesign-prototyper）去改。仓库空间要先在设置里配好原型约定（uidesign.repoProto），没配时会说缺什么。每交一版，结果和确认卡片回到这个会话。之后的修改要求用 uidesign_proto_continue，进度用 uidesign_proto_status。",
+  description: "在业务仓库的真实页面上做一个原型：宿主从主干开分支 proto/<原型 id>，租工作区、用仓库的预览命令带 Mock 起开发服务，交给原型处理者（档案 uidesign-prototyper）去改。仓库空间要先在设置里配好原型约定（uidesign.repoProto），没配时会说缺什么。每交一版，结果和确认卡片回到这个会话。之后的修改要求用 uidesign_proto_continue，进度用 uidesign_proto_status。要比较几种做法时给 options（两到四种）：处理者把它们并排做在一个原型里，用地址参数切，版本消息按做法列出链接和截图；这样的一版不能确认，选定后用 uidesign_proto_continue 让处理者只留那一种。",
   write: true,
   schema: z.object({
     repo_space: z.string().min(1).max(100).describe("业务仓库的空间 id"),
@@ -6616,13 +6619,14 @@ def({
     brief: z.string().trim().max(6000).optional().describe("要做的内容：页面、入口、状态、文案；或设计助理交的简报 id（udb…），背景、链路、状态和设计同学的决定都从简报里取"),
     item_id: z.string().max(80).optional().describe("关联的事项：确认后的交付包挂在它上面"),
     from_branch: z.string().max(200).optional().describe("从哪个分支开；默认仓库的主干"),
+    options: z.array(z.object({ label: z.string().trim().min(1).max(40).describe("做法的名字"), note: z.string().trim().max(500).optional().describe("这种做法是什么，一两句") })).min(2).max(4).optional().describe("要并排做出来比较的几种做法；brief 是一份还在等设计同学选的简报时不用写，用简报里的选项"),
     carrier: z.enum(["repo", "page"]).optional().describe("repo（默认）：在业务仓库的真实页面上改；page：和现有代码没关系的页面，做成原型工作区（空间设置 uidesign.playground）里 protos/<原型 id>/ 下的独立页面，数据写死、状态用地址参数切。page 时 repo_space 写设了 uidesign.playground 的空间"),
   }),
   handler: async (ctx, a) => {
     const repo = space(ctx, a.repo_space);
     if (a.item_id) requireItem(ctx.app, a.item_id, ctx.userId ?? OWNER, "read");
     const { startProto } = await import("../uidesign/protos.ts");
-    const { proto, runId } = await startProto(ctx.app, { userId: ctx.userId ?? OWNER, repoSpace: repo, title: a.title, brief: a.brief, itemId: a.item_id, fromBranch: a.from_branch, conversationId: runThread(ctx), carrier: a.carrier });
+    const { proto, runId } = await startProto(ctx.app, { userId: ctx.userId ?? OWNER, repoSpace: repo, title: a.title, brief: a.brief, itemId: a.item_id, fromBranch: a.from_branch, conversationId: runThread(ctx), carrier: a.carrier, options: a.options });
     return `已发起原型 ${proto.id}（分支 ${proto.branch}），处理者的运行 ${runId}。每交一版，场景链接、检查结果和“确认这一版”的卡片会发到这个会话；要改什么用 uidesign_proto_continue(proto="${proto.id}", request=…)，看进度用 uidesign_proto_status(proto="${proto.id}")。`;
   },
 });
@@ -9536,9 +9540,9 @@ async function protoSceneAddress(ctx: ToolContext, ref: string): Promise<{ url: 
   if (!p.previewId) throw new HttpError(409, `原型 ${p.id} 还没有预览`);
   const cfg = await protoConventions(ctx.app, p);
   const { previewBasePath } = await import("./previews.ts");
-  const { sceneAddress } = await import("../uidesign/repo-proto.ts");
+  const { sceneAddress, sceneValue } = await import("../uidesign/repo-proto.ts");
   const note = seq !== p.version ? `（注意：预览跑的是最新的第 ${p.version} 版代码，不是第 ${seq} 版）` : "";
-  return { url: sceneAddress(previewBasePath(p.previewId), scene.path, scene.name, cfg?.sceneParam), scene: scene.name, note: `原型「${p.title}」第 ${seq} 版 · ${scene.title ?? scene.name}${note}：` };
+  return { url: sceneAddress(previewBasePath(p.previewId), scene.path, sceneValue(scene), cfg?.sceneParam), scene: scene.name, note: `原型「${p.title}」第 ${seq} 版 · ${scene.title ?? scene.name}${note}：` };
 }
 
 // Page snapshots (docs/v2/ui-design.md §8.3): a page read as a tree with computed styles, kept for uidesign_check.
