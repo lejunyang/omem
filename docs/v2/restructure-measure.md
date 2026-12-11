@@ -10,7 +10,7 @@
 | 未使用导出 | Knip 首次 → 校准 | — | — | 1,438 → 1,415 | 随机 30 条，公共契约误报 3/30 |
 | 结构重复 | 五个专项 × 五类入口 | — | — | 5×5 行数表 | 注册与确认相似；insights 为只读结构 |
 
-后端的短片段重复较分散，100 token 门槛把克隆数从 241 降到 36。网页重复集中在列表编辑页的样式。迁移前值得先处理冗余导出，再收敛专项的注册与确认通路；Knip 的动态入口校准结果为 0 个未使用文件。
+后端的短片段重复较分散，100 token 门槛把克隆数从 241 降到 36。网页重复集中在列表编辑页的样式。迁移前值得先处理冗余导出，再收敛专项的注册与确认上下文形状；Knip 的动态入口校准结果为 0 个未使用文件。
 
 度量日期为 **2026-12-12（Asia/Shanghai）**，扫描代码来自 `feat/restructure-measure` 的 `d31d4d100a6149edf263653266bb0912ef289655`。工具为 jscpd **5.4.3**、Knip **6.55.0**，环境为 Node **24.18.1**、pnpm **11.28.5**、Python **3.14.7**。
 
@@ -387,7 +387,7 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 
 - **带旧值校验的提议采纳写了两遍**：`proposeSpecChange` / `decideSpecProposal` 与 `proposeMockChange` / `decideProposal` 都保存依据、变更内容、待处理状态和旧值 guard。接受时核对最新内容，再写入目标并更新 accepted/rejected。规范写 Git 文件，Mock 写版本化的集；可共用提议记录与状态转换，目标写入适配仍需分别保留。位置为 `src/uidesign/spec-proposals.ts:182`、`:218`、`src/mocks/proposals.ts:101`、`:147`。
 
-- **等待人确认再推进写了三套上下文**：研究的 `proposeDirections` / `chooseDirection`、原型的 `confirmCards` / `confirmProto`、技术方案的 `askOwner` / `decideDesign` 都记录确认对象，把回答转成状态和后续动作。它们分别使用 study-plan、uidesign-proto-confirm、design-confirm handler；失效和重问也各自衔接。可共用确认记录、受理和作废通路，研究选方向、原型定版本、方案改稿的取舍留给各自逻辑。位置为 `src/studies/service.ts:35`、`:208`、`src/uidesign/protos.ts:910`、`:934`、`src/designs/work.ts:206`、`src/designs/store.ts:410`。
+- **确认通路已共用，三处保留业务上下文和状态转换**：确认记录、受理和作废已由 `src/agents/asks.ts` 的 `createAsk`、`registerAskHandler`、`cancelAsk` 共用（`:176`、`:505`、`:388`）。三处剩下的是 context 载荷和回答后的状态转换，可收敛形状，handler 的业务分支保留。研究的 `study-plan` 使用 itemId/stageId/directions，原型的 `uidesign-proto-confirm` 使用 protoId/version，方案的 `design-confirm` 使用 designId/rootId；分别负责选方向、定版本和改稿。位置为 `src/studies/service.ts:66`、`src/uidesign/protos.ts:1088`、`src/designs/work.ts:292`。
 
 - **卡片上的问题与选项内容写了四处**：`briefs.card`、`confirmCards`、`designConfirmation` 和研究 `proposeDirections` 都把正文、选项、状态、上下文拼成 `createAsk` 能消费的描述。方案和简报还各自组织 list、markdown 与链接。这里可复用内容组织和确认模型；`lark-asks` 已经承担绘制与投递，不应再复制一层。位置为 `src/uidesign/briefs.ts:166`、`src/uidesign/protos.ts:910`、`src/designs/work.ts:231`、`src/studies/service.ts:48`。
 
@@ -399,7 +399,8 @@ pnpm dlx knip@6.55.0 --config "$MEASURE_DIR/knip-calibrated.json" \
 | --- | --- | --- | --- |
 | 设置 | 形状相似，字段不同 | 默认值、保存校验、模块是否启用的接入位置 | 研究环境/范围、站点绑定、原型约定各自的业务限制 |
 | 接口与工具 | 注册方式高度相似 | 描述、注册、运行范围与输入解析边界 | 授权对象、返回内容和具体动作 |
-| 提议与采纳 | 规范/Mock 高度相似，方向/方案部分相似 | 提议身份、依据、状态、确认和失效 | 旧值 guard、试验排程、版本确认、Git 或集的写入 |
+| 提议与采纳 | 规范/Mock 高度相似，方向/方案部分相似 | 提议身份、依据、状态和失效 | 旧值 guard、试验排程、版本确认、Git 或集的写入 |
+| 确认 | 记录、受理和作废已由 `src/agents/asks.ts` 共用 | context 载荷和回答后状态转换的形状 | handler 中选方向、定版本、改稿的业务分支 |
 | 卡片 | 内容骨架相似；绘制已共用 | 问题、选项、状态、链接和确认上下文 | 选方向、选做法、确认版本、回答方案问题 |
 | 统计专项 | 结构不同 | 已有 HTTP 注册边界 | 只读事件聚合；无提议或确认流程 |
 
