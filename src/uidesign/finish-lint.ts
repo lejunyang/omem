@@ -16,6 +16,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../core/app.ts";
 import { moduleConfig } from "../kernel/modules/config.ts";
+import { moduleEnabled } from "../kernel/modules/switch.ts";
 import { config } from "./module/data.ts";
 import { git } from "../core/git.ts";
 import { OWNER } from "../core/users.ts";
@@ -81,7 +82,7 @@ function holdsInARow(app: App, rootId: string, seq: number): number {
  * Throws only on programming errors; Git or the spec failing lets the task through with a note.
  */
 export async function lintFinishedTask(app: App, opts: { rootId: string; runId: string; seq: number; worktrees: WorktreeRef[]; userId?: string }): Promise<FinishLint> {
-  if (!moduleConfig(app, "uidesign", config.schema).lintOnFinish) return NOTHING;
+  if (!moduleEnabled("uidesign") || !moduleConfig(app, "uidesign", config.schema).lintOnFinish) return NOTHING;
   const { rootId, runId, seq } = opts;
   // Spaces without a spec cost nothing: no Git, no files read.
   const withSpec = opts.worktrees.filter((w) => hasSpaceSpec(app, w.space));
