@@ -1,0 +1,22 @@
+import { exec, one, run, tx, type Db } from "../../core/db.ts";
+import { modules } from "./host.ts";
+import type { ModuleManifest } from "./manifest.ts";
+
+export const MODULE_VERSIONS_TABLE = "omem_module_versions";
+
+/** Core migrations run first. Module tables always exist, even while their module is disabled. */
+export function migrateModules(db: Db, list: readonly ModuleManifest[] = modules()) {
+  for (const m of list) {
+    const chain = m.migrations ?? [];
+    const current = () => one<{ version: number }>(db, "select version from omem_module_versions where module = ?", m.id)?.version ?? 0;
+    const from = current();
+    if (from > chain.length) throw new Error(`模块 ${m.id} 的数据库版本 ${from} 比这一版 omem（${chain.length}）新`);
+    for (let version = from + 1; version <= chain.length; version++) tx(db, () => {
+      // Another opener may have applied this version while this one waited for the write lock.
+      if (current() >= version) return;
+      exec(db, chain[version - 1]);
+      run(db, `insert into omem_module_versions(module, version, updated_at) values (?, ?, ?)
+        on conflict(module) do update set version = excluded.version, updated_at = excluded.updated_at`, m.id, version, new Date().toISOString());
+    });
+  }
+}
