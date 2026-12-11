@@ -162,10 +162,12 @@ it("takes what nobody is sure of out of the page and asks nobody; an answer hand
   // Both became the page's open questions, outside the page; an agent looked and settled one itself, the other waits on the page.
   expect(readPage(app, "project", "overview").body).not.toMatch(/待确认|还没查清/);
   const qs = listQuestions(app, { spaceId: "project", page: "overview", status: ["open", "needs-owner", "asked", "answered", "resolved"] });
-  expect(qs.map((q) => [q.question, q.source, q.status]).sort()).toEqual([
-    ["A 业务的退款上限是多少？", "checker", "needs-owner"],
-    ["退款是原路退回还是退到余额？", "writer", "resolved"],
+  // Both are written in the same millisecond, so which one the investigation reads first (and settles) can be either.
+  expect(qs.map((q) => [q.question, q.source]).sort()).toEqual([
+    ["A 业务的退款上限是多少？", "checker"],
+    ["退款是原路退回还是退到余额？", "writer"],
   ]);
+  expect(qs.map((q) => q.status).sort()).toEqual(["needs-owner", "resolved"]);
   expect(g.resolveRunId).toBeTruthy();
   expect(g.report).toMatchObject({ resolvedByAgent: 1, questionsLeft: 1 });
   const n = lastNotice();
@@ -177,10 +179,11 @@ it("takes what nobody is sure of out of the page and asks nobody; an answer hand
   expect(all(app.db, "select id from asks where json_extract(context, '$.handler') = 'wiki-questions'")).toEqual([]);
   // Later someone who uses the page gets the answer (in a conversation, or from new material) and hands it in.
   const left = qs.find((q) => q.status === "needs-owner")!;
+  const settled = qs.find((q) => q.status === "resolved")!;
   const agent = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "project", spaces: null, tools: null, actor: "agent" }))!;
   const read = (await callTool(agent, "read_page", { page: "overview" })).text;
   expect(read).toContain("这页还有 1 个没查清的点");
-  expect(read).toContain(`- ${left.id}：A 业务的退款上限是多少？（查过，材料里没有答案）`);
+  expect(read).toContain(`- ${left.id}：${left.question}（查过，材料里没有答案）`);
   const before = listRuns(app, { kind: "wiki-write", limit: 100 }).length;
   const handed = await callTool(agent, "answer_wiki_question", { id: left.id, answer: "3000 元", from: "小王在项目 A 群里回复" });
   expect(handed.isError).toBe(false);
@@ -189,7 +192,7 @@ it("takes what nobody is sure of out of the page and asks nobody; an answer hand
   const instructions = String((getRun(app, after[0].id).input as { instructions?: string }).instructions);
   expect(instructions).toContain("小王在项目 A 群里回复");
   expect(instructions).toContain("答：3000 元");
-  expect(instructions).not.toContain("原路退回");
+  expect(instructions).not.toContain(settled.question);
   // Handed in once: a second time changes nothing.
   expect((await callTool(agent, "answer_wiki_question", { id: left.id, answer: "5000 元", from: "本人在对话里说" })).text).toContain("不用再交");
   // The page written with the answer closes the question, and the page no longer lists it.

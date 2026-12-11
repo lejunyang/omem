@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { loadRole, prepareRun, runRole, toolSections } from "../src/agents/runner.ts";
 import { remember } from "../src/memory/store.ts";
 import type { App } from "../src/core/app.ts";
+import { run as runSql } from "../src/core/db.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { agentProfileSchema, roleNames } from "../src/core/config.ts";
 import { startServer } from "../src/server/http.ts";
@@ -128,7 +129,11 @@ describe("what the instructions carry", () => {
     const turn = await setup({});
     const app = lastApp!;
     app.config.memory.review.enabled = false;
-    for (let i = 1; i <= 12; i++) remember(app, { spaceId: "personal", kind: "preference", subject: `偏好${i}`, content: `本人的第 ${i} 条偏好。`, createdBy: "user", userId: "owner" });
+    for (let i = 1; i <= 12; i++) {
+      const m = remember(app, { spaceId: "personal", kind: "preference", subject: `偏好${i}`, content: `本人的第 ${i} 条偏好。`, createdBy: "user", userId: "owner" });
+      // Written in a tight loop several share a millisecond; "newest" needs distinct times.
+      runSql(app.db, "update memories set updated_at = ? where id = ?", new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(), m.id);
+    }
     remember(app, { spaceId: "personal", kind: "experience", subject: "编码自己的", content: "改接口先跑契约测试。", createdBy: "user", agent: "coder" });
     const first = await turn("实现退款按钮");
     expect(first.prompt).toContain("改接口先跑契约测试。");

@@ -9,13 +9,26 @@ import { credentialMaskPlan, environmentLoginPaths } from "../src/agents/mount-p
 
 vi.hoisted(() => vi.resetModules());
 
+// bwrapArgs orders mounts by path depth, so where omem and Node are installed would move entries in the
+// snapshot. Both are pinned to invented paths of a fixed depth inside the fake filesystem below.
+const fixture = vi.hoisted(() => ({ install: "/mount-fixture/opt/a/b/c/install/omem", node: "/mount-fixture/opt/a/b/c/runtime/node/bin/node" }));
+vi.mock("node:url", async importOriginal => {
+  const url = await importOriginal<typeof import("node:url")>();
+  const agents = url.fileURLToPath(new URL("../src/agents/", import.meta.url));
+  return { ...url, fileURLToPath: (...a: Parameters<typeof url.fileURLToPath>) => {
+    const p = url.fileURLToPath(...a);
+    return p.startsWith(agents) ? fixture.install + "/src/agents/" + p.slice(agents.length) : p;
+  } };
+});
+
 // Only the invented filesystem is replaced. Runtime/install paths are normalized in the snapshot;
 // no account, login or directory from the machine is recorded or used as a fixture.
 vi.mock("node:fs", async importOriginal => {
   const fs = await importOriginal<typeof import("node:fs")>();
   const fake = (p: unknown) => String(p).startsWith("/mount-fixture");
   return { ...fs,
-    existsSync: (p: Parameters<typeof fs.existsSync>[0]) => fake(p) || fs.existsSync(p),
+    existsSync: (p: Parameters<typeof fs.existsSync>[0]) => fake(p)
+      ? !(String(p).startsWith(fixture.install + "/") && String(p).endsWith("/package.json") && String(p) !== fixture.install + "/package.json") : fs.existsSync(p),
     realpathSync: (p: Parameters<typeof fs.realpathSync>[0]) => fake(p) ? String(p) : fs.realpathSync(p),
     mkdirSync: (p: Parameters<typeof fs.mkdirSync>[0], o: Parameters<typeof fs.mkdirSync>[1]) => fake(p) ? undefined : fs.mkdirSync(p, o),
     accessSync: (p: Parameters<typeof fs.accessSync>[0], m: number) => fake(p) ? undefined : fs.accessSync(p, m),
@@ -58,8 +71,13 @@ beforeEach(() => {
   vi.stubEnv("HOME", home); vi.stubEnv("PATH", join(root, "bin")); vi.stubEnv("LANG", "C");
   vi.stubEnv("SSH_AUTH_SOCK", "");
   setSandboxSupportForTests({ ok: true, bwrap: "/fixture-bwrap" });
+  Object.defineProperty(process, "execPath", { value: fixture.node, configurable: true, writable: true });
 });
-afterEach(() => { vi.unstubAllEnvs(); setSandboxSupportForTests(undefined); });
+const realExecPath = process.execPath;
+afterEach(() => {
+  vi.unstubAllEnvs(); setSandboxSupportForTests(undefined);
+  Object.defineProperty(process, "execPath", { value: realExecPath, configurable: true, writable: true });
+});
 
 it.each(["rw", "ro", "proxy", "grants", "state"])("三种计划的参数与环境：%s", scenario => {
   const ro = scenario === "ro";
