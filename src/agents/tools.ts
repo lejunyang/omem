@@ -5882,6 +5882,29 @@ def({ name: "propose_situation", write: true, schema: proposeSituationArgs,
   description: "事项收尾时提议一条持续跟进的规则：三条以上本人教过的步骤、下次自主做到哪一步，再加名字、说明、一句话描述什么时候开始。只把提议交给本人，不直接启用。",
   handler: (ctx, a) => proposeFromSettle(ctx, a, sp => writeSpace(ctx, sp, "items.edit")) });
 
+/**
+ * A space a rule may be put in (or taken out of): readable and writable in this run, and its person may
+ * change rules there (rules.edit). Refused with the spaces that would do, or where to get the permission.
+ */
+function ruleSpace(ctx: ToolContext, requested: string) {
+  try {
+    return writeSpace(ctx, requested, "rules.edit");
+  } catch (e) {
+    if (!(e instanceof HttpError)) throw e;
+    const who = ctx.userId ?? OWNER;
+    const ok = (ctx.writable ?? ctx.spaces ?? listSpaces(ctx.app).map((s) => s.id)).filter((id) => {
+      const s = findSpace(ctx.app, id);
+      return !!s && s.kind !== "worktree" && canRead(ctx, id) && can(ctx.app, who, "rules.edit", id);
+    });
+    const names = ok.slice(0, 12).map((id) => `${findSpace(ctx.app, id)!.name}（${id}）`).join("、");
+    const hint = ok.length
+      ? `这次能放规则的空间：${names}${ok.length > 12 ? " 等" : ""}`
+      : who === OWNER ? "这次运行没有能写的空间：到能写那个空间的对话里再建"
+      : "你这次没有能放规则的空间：要系统主人在 设置 → 成员 给你打开“改规则”，并把你加进那个空间";
+    throw new HttpError(e.status, `规则不能放在空间 ${requested}：${e.message}。${hint}`);
+  }
+}
+
 def({
   name: "save_rule",
   description:
@@ -5893,6 +5916,7 @@ def({
     description: z.string().describe("本人的原话，写全：什么情况、做什么、回复方式"),
     name: z.string().optional(),
     enabled: z.boolean().optional().describe("成员可停用已启用的规则，启用须由系统主人确认"),
+    space: z.string().optional().describe("规则属于哪个空间（list_spaces 查 id）：管哪个业务的群、文档、仓库就建在那个业务空间，只和本人自己有关的建在个人空间。不填时改规则沿用原空间、新建用本会话的空间；改规则时填别的空间就是把它挪过去"),
     rule: z.record(z.string(), z.unknown()).optional().describe("可选：完整结构 {trigger, conditions, judge, actions}，格式见 docs/v2/rules.md；不填由模型生成"),
   }),
   handler: async (ctx, a) => {
@@ -5901,7 +5925,7 @@ def({
     const { describe } = await import("../rules/conditions.ts");
     requirePerm(ctx.app, ctx.userId ?? OWNER, "rules.edit");
     const current = a.id ? getRule(ctx.app, a.id) : undefined;
-    if (current?.spaceId) writeSpace(ctx, current.spaceId, "rules.edit");
+    if (current?.spaceId) ruleSpace(ctx, current.spaceId);
     let input: Record<string, unknown>;
     if (a.rule) input = { ...(current ?? {}), ...a.rule, description: a.description };
     else {
@@ -5911,8 +5935,12 @@ def({
       input = d.rule;
     }
     const origin = ctx.runId ? getRun(ctx.app, ctx.runId).input.conversationId as string | undefined : undefined;
-    input.spaceId = writeSpace(ctx, (input.spaceId as string | undefined) ?? current?.spaceId ?? ctx.spaceId, "rules.edit");
     const owner = (ctx.userId ?? OWNER) === OWNER;
+    // Which space: the parameter, else one written in the full rule, else the rule's own (a global rule stays
+    // global for the owner), else this conversation's. Every space named is one this caller may put rules in.
+    const named = a.space ?? (typeof a.rule?.spaceId === "string" ? a.rule.spaceId : undefined);
+    const keepGlobal = !!current && !current.spaceId && named === undefined && owner;
+    input.spaceId = keepGlobal ? undefined : ruleSpace(ctx, named ?? current?.spaceId ?? ctx.spaceId);
     if (input.conversationId === "current" && !runLarkChat(ctx)) throw new HttpError(400, "这个会话不是飞书会话，“发到这个群”无从指定：请本人在规则页选择发到哪个会话");
     const target = input.conversationId === "current" ? origin : input.conversationId;
     if (target != null && target !== current?.conversationId) {
@@ -5941,11 +5969,14 @@ def({
       ...input, id: a.id, name: a.name ?? (input.name as string), enabled: a.enabled ?? current?.enabled ?? false,
     } as never, ctx.userId ?? OWNER, { ownerAsked, runId: origin ? ctx.runId : null, ownerConversation });
     noteBehavior(ctx, { kind: "rule", id: saved.id }, saved.name, oldRule, a);
-    const summary = `已${current ? "更新" : "建好"}规则 ${saved.id}「${saved.name}」${saved.enabled ? "（已启用）" : "（未启用）"}：条件 ${describe(saved.conditions)}；判断 ${saved.judge}；动作 ${saved.actions.map((x) => x.type + ("spec" in x && x.spec ? `:${x.spec}` : "")).join("、")}。链接：#/rules?id=${saved.id}`;
+    const where = (id?: string) => (id ? `空间「${findSpace(ctx.app, id)?.name ?? id}」（${id}）` : "全局（不属于哪个空间）");
+    const placed = current && (current.spaceId ?? null) !== (saved.spaceId ?? null) ? `从${where(current.spaceId)}挪到了${where(saved.spaceId)}，它的工作文件一起挪过去` : `建在${where(saved.spaceId)}`;
+    const summary = `已${current ? "更新" : "建好"}规则 ${saved.id}「${saved.name}」${saved.enabled ? "（已启用）" : "（未启用）"}，${placed}：条件 ${describe(saved.conditions)}；判断 ${saved.judge}；动作 ${saved.actions.map((x) => x.type + ("spec" in x && x.spec ? `:${x.spec}` : "")).join("、")}。链接：#/rules?id=${saved.id}`;
     const confirmationNote = ownerConversation
       ? "回复送达后，本会话会展示启用确认卡片，主人可直接点击启用。"
       : "规则由系统主人确认启用，确认卡片会单独发给主人。";
     let result = summary;
+    if (current?.enabled && !saved.enabled && a.enabled !== false) result += "\n规则换了空间，要系统主人重新确认后才在新空间启用。";
     if (confirmation) result += `\n${confirmationNote}`;
     else if (!saved.enabled && !owner) result += "\n规则保持停用，系统主人可在规则页核对后启用。";
     // Rules that need Feishu permissions (meetings): what is missing, with the links to apply, for the owner.
