@@ -9,6 +9,7 @@ import { disableGitFsmonitor, ensureLibraryRepo } from "./git.ts";
 import { registerCommandHost } from "./protected-commands.ts";
 import { useKeyHome } from "./ai-keys.ts";
 import { recordIncident } from "./incidents.ts";
+import { syncModules } from "../kernel/modules/host.ts";
 
 export type AppEvent =
   | { type: "remote-grant-ended"; userId: string; sessionId: string; grantId: string; ended: "expired" | "revoked" | "closed" }
@@ -49,6 +50,8 @@ export class App {
     this.home = resolve(home);
     useKeyHome(this.home);
     this.config = config;
+    // Which built-in modules are on is settled here, for every entry point that opens the data (kernel/modules/host.ts).
+    syncModules(config);
     this.db = db;
     const close = db.close.bind(db);
     db.close = () => { close(); this.events.emit("close"); };
