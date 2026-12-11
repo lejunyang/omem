@@ -11,6 +11,8 @@ import { leafMatches } from "../rules/conditions.ts";
 import { isBuiltinRole } from "./builtin-roles.ts";
 import { findAgentSpec, listAgentSpecs } from "./specs.ts";
 import { independence, type AI, type Independence } from "./families.ts";
+import { modules, onModuleSync } from "../kernel/modules/host.ts";
+import "../loops/coding/extension-points.ts";
 
 /**
  * Code review after a delegation (docs/v2/review.md, phase 1): ordered tiers pick which review
@@ -37,43 +39,48 @@ export const SEVERITY_LABEL: Record<Severity, string> = { blocker: "阻断", maj
 
 // ---- conditions ---------------------------------------------------------------------------
 
-export const REVIEW_FIELDS = {
-  "change.lines": "改动行数",
-  "change.codeLines": "有效代码改动行数",
-  "change.files": "改动文件数",
-  "change.repos": "改动仓库数",
-  "change.paths": "改动路径",
-  "change.checksPassed": "检查全部通过",
-  "change.uiSpec": "仓库有界面设计规范",
-  "task.text": "任务原文",
-} as const;
-export const REVIEW_FIELD_HELP: Record<keyof typeof REVIEW_FIELDS, string> = {
-  "change.lines": "所有仓库新增加删除的行数之和。",
-  "change.codeLines": "只算源代码文件（按扩展名：ts、vue、go、java、py…）的增删行数，不算文档、锁文件、JSON/YAML 配置、样式和压缩文件。",
-  "change.files": "改动的文件数，几个仓库合计。",
-  "change.repos": "有改动的仓库数。",
-  "change.paths": "改动文件在仓库里的路径；“包含 auth”表示任一路径带 auth。",
-  "change.checksPassed": "配置了检查命令的仓库是否全部通过；没有检查命令算通过。",
-  "change.uiSpec": "有改动的仓库里，至少一个所在的空间指定了界面设计规范（空间设置 uidesign.spec 或按目录、页面的 uidesign.specs，仓库没设时看所属空间）。",
-  "task.text": "交办时的任务原文，可按关键词判断。",
+/** Facts every change has, with what each means; the task's text comes after the modules' facts. */
+const CHANGE_FIELDS: Record<string, [string, string]> = {
+  "change.lines": ["改动行数", "所有仓库新增加删除的行数之和。"],
+  "change.codeLines": ["有效代码改动行数", "只算源代码文件（按扩展名：ts、vue、go、java、py…）的增删行数，不算文档、锁文件、JSON/YAML 配置、样式和压缩文件。"],
+  "change.files": ["改动文件数", "改动的文件数，几个仓库合计。"],
+  "change.repos": ["改动仓库数", "有改动的仓库数。"],
+  "change.paths": ["改动路径", "改动文件在仓库里的路径；“包含 auth”表示任一路径带 auth。"],
+  "change.checksPassed": ["检查全部通过", "配置了检查命令的仓库是否全部通过；没有检查命令算通过。"],
 };
+const TASK_FIELDS: Record<string, [string, string]> = {
+  "task.text": ["任务原文", "交办时的任务原文，可按关键词判断。"],
+};
+/** What the review settings offer (GET /api/review/fields): the facts above and the enabled modules' (loops/coding/extension-points.ts `reviewFacts`), kept in step with the modules. */
+export const REVIEW_FIELDS: Record<string, string> = {};
+export const REVIEW_FIELD_HELP: Record<string, string> = {};
+onModuleSync((enabled) => {
+  for (const k of Object.keys(REVIEW_FIELDS)) delete REVIEW_FIELDS[k], delete REVIEW_FIELD_HELP[k];
+  const facts = enabled.flatMap((m) => m.extends?.reviewFacts ?? []).map((f): [string, [string, string]] => [f.key, [f.label, f.help]]);
+  for (const [k, [label, help]] of [...Object.entries(CHANGE_FIELDS), ...facts, ...Object.entries(TASK_FIELDS)]) {
+    REVIEW_FIELDS[k] = label;
+    REVIEW_FIELD_HELP[k] = help;
+  }
+});
+/** A field's name, a module's fact included while its module is off: a condition naming one still reads and is then never true. */
+const fieldLabel = (k: string) => CHANGE_FIELDS[k]?.[0] ?? TASK_FIELDS[k]?.[0] ?? modules().flatMap((m) => m.extends?.reviewFacts ?? []).find((f) => f.key === k)?.label ?? k;
 const NUMERIC = new Set(["change.lines", "change.codeLines", "change.files", "change.repos"]);
 export const REVIEW_OPS = ["gte", "lte", "equals", "contains", "startsWith", "endsWith", "in", "is"] as const;
-type Field = keyof typeof REVIEW_FIELDS;
-export type ReviewCondition = { field: Field; op: (typeof REVIEW_OPS)[number]; value: string | number | boolean | string[] } | { all: ReviewCondition[] } | { any: ReviewCondition[] } | { not: ReviewCondition };
+export type ReviewCondition = { field: string; op: (typeof REVIEW_OPS)[number]; value: string | number | boolean | string[] } | { all: ReviewCondition[] } | { any: ReviewCondition[] } | { not: ReviewCondition };
 export const reviewCondition: z.ZodType<ReviewCondition> = z.lazy(() => z.union([
-  z.object({ field: z.enum(Object.keys(REVIEW_FIELDS) as [Field, ...Field[]]), op: z.enum(REVIEW_OPS), value: z.union([z.string().max(500), z.number(), z.boolean(), z.array(z.string().max(500)).max(50)]) }).superRefine((c, ctx) => {
+  z.object({ field: z.enum([...Object.keys(CHANGE_FIELDS), ...modules().flatMap((m) => m.extends?.reviewFacts ?? []).map((f) => f.key), ...Object.keys(TASK_FIELDS)] as [string, ...string[]]), op: z.enum(REVIEW_OPS), value: z.union([z.string().max(500), z.number(), z.boolean(), z.array(z.string().max(500)).max(50)]) }).superRefine((c, ctx) => {
     const numeric = NUMERIC.has(c.field);
-    if (numeric && !["gte", "lte", "equals"].includes(c.op)) ctx.addIssue({ code: "custom", message: `${REVIEW_FIELDS[c.field]}只能比较大小` });
-    if (numeric && !Number.isFinite(Number(c.value))) ctx.addIssue({ code: "custom", path: ["value"], message: `${REVIEW_FIELDS[c.field]}要填数字` });
-    if (!numeric && ["gte", "lte"].includes(c.op)) ctx.addIssue({ code: "custom", message: `${REVIEW_FIELDS[c.field]}不能比较大小` });
+    if (numeric && !["gte", "lte", "equals"].includes(c.op)) ctx.addIssue({ code: "custom", message: `${fieldLabel(c.field)}只能比较大小` });
+    if (numeric && !Number.isFinite(Number(c.value))) ctx.addIssue({ code: "custom", path: ["value"], message: `${fieldLabel(c.field)}要填数字` });
+    if (!numeric && ["gte", "lte"].includes(c.op)) ctx.addIssue({ code: "custom", message: `${fieldLabel(c.field)}不能比较大小` });
   }),
   z.object({ all: z.array(reviewCondition).min(1).max(30) }),
   z.object({ any: z.array(reviewCondition).min(1).max(30) }),
   z.object({ not: reviewCondition }),
 ]));
 
-export type ReviewMetrics = { "change.lines": number; "change.codeLines": number; "change.files": number; "change.repos": number; "change.paths": string[]; "change.checksPassed": boolean; "change.uiSpec"?: boolean; "task.text": string };
+/** A change's facts; the enabled modules' facts by their keys. */
+export type ReviewMetrics = { "change.lines": number; "change.codeLines": number; "change.files": number; "change.repos": number; "change.paths": string[]; "change.checksPassed": boolean; "task.text": string; [fact: string]: number | string | string[] | boolean };
 
 export function matchesReview(c: ReviewCondition | null | undefined, m: ReviewMetrics): boolean {
   if (!c) return true;
