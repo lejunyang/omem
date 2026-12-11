@@ -4611,7 +4611,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (zone !== undefined && !validZone(zone)) throw new HttpError(400, `不认识的时区：${String(zone)}（填 IANA 名称，如 Asia/Shanghai、UTC）`);
     const parseNext = () => {
       // The global HTTP credential is managed in local configuration: one sent here is left out, not refused.
-      const parsed = configSchema.loose().safeParse({ ...settingsPatch(app.config, req.body), token: app.config.token });
+      const parsed = configSchema.safeParse({ ...settingsPatch(app.config, req.body), token: app.config.token });
       if (!parsed.success) throw new HttpError(400, parsed.error.message);
       return parsed.data;
     };
