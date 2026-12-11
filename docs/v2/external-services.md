@@ -105,8 +105,7 @@ PostgreSQL 接入原估约六到九周，包含触发器 A、B 期。两期已�
 
 | 取舍 | 基线做法与理由 |
 | --- | --- |
-| JSON 文本 | 保持 text，当前 132 个有 `{}` / `[]` 默认值的列（第一轮为 130）。上一轮直接改 jsonb 少通过 47 条；读写在兼容函数或显式转换处处理 |
-| 将来改 jsonb | 先清点所有读写边界，审计非法 JSON、重复键、数值范围与字面量格式；统一参数编码，完成同数据差分回归；证实索引/查询收益后再出数据转换脚本 |
+| JSON 列 | 2026-12-11 起是 jsonb：有 `{}` / `[]` 默认值的 TEXT 列，加上没有默认值但只存 JSON 的列，共 173 个；`runs.output`、`run_events.data` 留 text（见下面“JSON 列改 jsonb”）。清单在 `scripts/sql-pg-schema.ts` 的 `isJsonColumn`，`columns.json` 的 `columnTypes` 写 `jsonb` |
 | 整数、整数布尔 | INTEGER 用 bigint，含 0/1 标志；保留原 CHECK，不改 boolean，避免所有调用者重新编码 |
 | 实数与二进制 | REAL 用 double precision；BLOB 用 bytea；无声明类型按 BLOB 亲和性处理，当前普通表没有这种列。NUMERIC 亲和性预留 numeric |
 | 时间 | 文本时间保持 text，保留 UTC 字符串及原排序。兼容时间函数边界显式转换；不统一成 timestamptz |
@@ -130,6 +129,51 @@ JSON 的 NULL 安全数值比较约定：JSON 数字与布尔经 `json_numeric` 
 **启动核对的设计**：将来外部数据库用独立版本表记录方言、基线版本、基线摘要和已执行脚本编号。服务启动只读取并校验与应用所需版本相同、关键结构摘要一致，版本或结构不符时停止启动并给出所需脚本，不持有 DDL 权限。SQLite 仍按现有迁移运行。这一轮只交基线，不实现启动校验。
 
 **变更脚本的设计**：SQLite 迁移仍只追加；每次结构变化同时重新生成最终基线，另提供 PostgreSQL 的有序升级/数据搬迁脚本。脚本声明起止版本、校验前置状态，DDL 与版本更新在事务内执行。新库只装基线，旧 SQLite 历史迁移不在 PostgreSQL 重放。独立命令负责导出/执行，经部署方评审后使用；本轮不实现该命令。
+
+### JSON 列改 jsonb（2026-12-11）
+
+PostgreSQL 上 JSON 列用原生 jsonb，读 JSON 不用再把文本解析一遍。SQLite 不变，仍是 text。
+
+**哪些列**：173 个，清单在 `scripts/sql-pg-schema.ts` 的 `isJsonColumn`，生成器据此写基线和 `columns.json` 的 `columnTypes`。
+
+| 来源 | 列数 | 怎么定的 |
+| --- | ---: | --- |
+| 有 `'{}'` / `'[]'` 默认值的 TEXT 列 | 134 | 默认值说明它存 JSON；常驻服务器备份库里逐列查过，没有不是 JSON 的值 |
+| 没有默认值、只存 JSON 的列（`JSON_COLUMNS_WITHOUT_DEFAULT`） | 39 | 备份库前 300 行全是对象或数组，再全表查没有不是 JSON 的值，写入处都是 `JSON.stringify` |
+| 留 text（`JSON_TEXT_COLUMNS`） | 2 | `runs.output`、`run_events.data`：回答和工具输出原样写进来，备份库里有 `\u0000`（各 1 行和 103 行）和落单的代理项（`run_events.data` 30 行），jsonb 拒收 |
+
+`lark_messages.raw_content` 不算 JSON 列：备份库 24,212 个非空值里 9,210 个不是 JSON。
+
+**翻译层**（规则 `jsonb-text`、`jsonb-write`、`json-each-value`）：
+
+| 位置 | 做法 |
+| --- | --- |
+| JSON 函数的文档、输出列、和 JSON 值（参数、JSON 字面量、另一个 jsonb 列）比较、IS NULL、GROUP / ORDER BY、列清单 | 保持 jsonb。输出列由驱动转成紧凑文本 |
+| 其他位置（LIKE、instr、`||`、length、max、CASE 分支、`json_set` 的值、和普通 text 比较） | `omem_compat.json_minify(列)`：SQLite 那样的紧凑文本 |
+| 写进 jsonb 列（INSERT 的 VALUES / SELECT、UPDATE 和 DO UPDATE 的 SET） | 参数和常量由 PostgreSQL 按列类型解析；JSON 函数造出的值直接写 jsonb，不经紧凑文本；其他表达式 `(x)::jsonb` |
+| JSON 函数读 json_each 的 value（`json_extract(h.value, '$.ref')`） | 这个 json_each 换成 `json_each_j`，多给一列 jsonb 的 `jvalue`，函数读它，不再把元素打印成文本再解析 |
+
+列名按 SQL 的作用域解析：先看最内层 SELECT 的来源，来源里有 CTE、子查询或表函数又不是已知表时不当 jsonb；`excluded.x` 按 INSERT 的目标表。没有加全局的 text→jsonb 隐式转换。
+
+**兼容函数**：`json_extract` / `json_type` / `json_numeric` / `json_value` / `json_array_length` / `json_each` / `json_compare` / `json_text` / `json` 都有 jsonb 版，直接读 jsonb；text 版留给参数、json_each 的值和留 text 的列。`json_scalar`、`json_kind`、`json_extract`、`json_type` 和 jsonb 版的 `json_numeric`、`json_value`、`json_array_length` 改成不带 strict、函数体不带 FROM，PostgreSQL 会把它们内联进查询（strict 的 SQL 函数体里有 CASE 时每行都要调用一次），传 NULL 结果照旧是 NULL。
+
+**驱动**：jsonb 列读回的是紧凑的 JSON 文本（去掉 jsonb 文本形式在 `,` `:` 后加的空格），和 SQLite 一样是字符串。
+
+**键的顺序**：jsonb 按键长、再按字节排对象的键，去掉重复键（留最后一个），数字按 numeric 规范化。读回的对象和写进去的顺序可能不同，所以代码里拿读回的 JSON 和新构造的对象比时用 `sameJson`，要稳定文本（哈希、比对）时用 `stableJson`（键排好序）。
+
+**效果**：`test/search-log-insights.test.ts` 的夹具（六万条检索记录、每条 10 个结果），Windows 本机 PostgreSQL 16.16，三次取中位数；本机同时有别的测试在跑，数字偏大。
+
+| 查询 | 改前（text） | 改后（jsonb） | SQLite |
+| --- | ---: | ---: | ---: |
+| 检索漏斗 `searchFunnel` | 5,163 ms | 1,505 ms | 822 ms |
+| 未打开清单 `searchMisses` | 216 ms | 292 ms | 555 ms |
+| 展开结果按 kind 计数（json_each + json_extract + group by） | 8,700 ms | 832 ms | 784 ms |
+| 第一个结果的 ref（json_extract + like） | 941 ms | 61 ms | 143 ms |
+| 结果数求和（json_array_length） | 3,251 ms | 49 ms | 146 ms |
+
+检索漏斗仍过不了测试的 1 秒线：60 万个元素逐个展开，json_each 每行要走对象、数组、标量三个分支（还有一层 Memoize），`json_extract` 的取值和判类型比原生 `->>` 慢几倍；物化的 `logs` CTE 复制六万行 jsonb 约 160 ms。
+
+**已有的库**：升级脚本 `schema/postgres/migrations/0279.sql`（SQLite 第 279 版迁移只是占位）。先删依赖这些列的视图和这些表上的索引（索引条件是按 text 存的，换类型时 PostgreSQL 重新解析会遇到 `jsonb = text`），再 `alter column … type jsonb using …::jsonb`，最后按基线重建索引和视图，并更新检索记录的触发器。有一行不是 JSON（或含 `\u0000`、落单的代理项）时整个脚本失败、库不变。大库上要重写这些表，期间写入要等。
 
 ### 第 1 步的入口与保留项（2026-12-05）
 
@@ -185,9 +229,9 @@ SQLite 文件专用模块按用途圈定，以下路径均在 `src/` 下；完�
 
 - **纯词法转换**：字符串、引号标识符和注释不参与匹配。占位符按 SQLite 槽位映射为 PostgreSQL 连续参数；规则表写明语义提醒和拒绝原因，MySQL 明确返回未实现。
 - **兼容函数**：`instr`、`glob` 和 JSON 读取/展开用 `omem_compat`，便于处理 JSON 的实际形状；JSON 标量和展开值返回 text，数字比较、排序及布尔条件须核对类型。`json_patch` 用递归函数实现合并；其他 JSON 写入和时间用原生表达式。
-- **检查结构**：从迁移完成的全新 SQLite 库读目录和 pragma，保留主键、唯一键、外键、NOT NULL、默认值、CHECK、索引和视图。INTEGER 对应 bigint，BLOB 对应 bytea，JSON 文本列保留 text；1 个 JSON 数值条件索引编不过，原样记入报告。
+- **检查结构**：从迁移完成的全新 SQLite 库读目录和 pragma，保留主键、唯一键、外键、NOT NULL、默认值、CHECK、索引和视图。INTEGER 对应 bigint，BLOB 对应 bytea，JSON 文本列保留 text（第一轮；2026-12-11 起改 jsonb）；1 个 JSON 数值条件索引编不过，原样记入报告。
 - **rowid 与默认值**：普通表补同名 identity 列；整数主键的读别名改写为主键。迁入必须保留旧 rowid，序列从当前最大值续接。随机十六进制默认值检查时用去横线的 UUID，格式相同、随机位数不同，正式结构另定。
-- **JSONB 对照**：130 个有 JSON 默认值的列改成 jsonb 后，新增通过 0、减少 47；40 条类型不匹配、6 条函数类型不匹配、1 条常量转换失败。先补 JSONB 读写边界和空字符串约定，再决定改列类型。
+- **JSONB 对照**：130 个有 JSON 默认值的列改成 jsonb 后，新增通过 0、减少 47；40 条类型不匹配、6 条函数类型不匹配、1 条常量转换失败。先补 JSONB 读写边界和空字符串约定，再决定改列类型（已改，见“JSON 列改 jsonb”）。
 - **语义回归**：使用虚构数据，覆盖 JSON 数字/字符串/布尔/NULL/嵌套对象、空字符串、布尔聚合、整数除法、拼接、冲突和 rowid 游标。比较结果值、类型、排序和写后状态，最后再接驱动。
 
 
@@ -290,7 +334,7 @@ node scripts/sql-pg-check.ts --record <临时文件> --json <逐条输出>
 | REAL / double precision | number | 保留浮点与 NULL；NaN、正负无穷另行约定存储边界，不能编码成 JSON null 后当作一致 |
 | 布尔表达式 | number：0/1，NULL 仍为 null | `active`/`mirror` 与现有 numeric 字段契约一致，避免驱动有时返回 boolean |
 | NUMERIC | 契约明确为数值且可无损表示时为 number | 超精度不得自动截断或逐列猜测；需要精确十进制的字段使用显式文本契约 |
-| TEXT、时间文本、数据库中存的 JSON 文本 | string | 不凭字符串看起来像数字就转型；时间不转 Date、不改时区或精度，JSON 不自动变对象 |
+| TEXT、时间文本、数据库中存的 JSON 文本 | string | 不凭字符串看起来像数字就转型；时间不转 Date、不改时区或精度，JSON 不自动变对象。jsonb 列读回紧凑的 JSON 文本（驱动去掉 jsonb 文本形式里 `,` `:` 后的空格），对象键是 jsonb 的顺序 |
 | JSON 提取的数字/布尔 | number；JSON 字符串为 string，数组/对象为 JSON 文本，JSON null 为 null | 当前 json_extract 的 PG text 返回会丢失数字/字符串区别。驱动实现前需提供保留标量类型的结果通道或表达式类型描述，仅凭 text OID 无法恢复 |
 | JSON_each 的 key、value、atom、type、id、parent | 数组 key 为 number，对象 key 为 string；value/atom 沿用 JSON 标量约定；type 为 string，id/parent 为安全整数或 null | key 的类型需要容器信息；value/atom 需要每个 JSON 值的原类型，不能把对象键名“1”误转成数组下标。嵌套输出和 UNION 也要保留这些描述 |
 | JSON 箭头返回与 JSON 聚合 | `->` 返回 JSON 文本；`->>` 按标量类型；聚合数组/对象返回 JSON 文本 | 聚合中的布尔沿用 SQLite 0/1，JSON null 保留；数组成员次序只在已有消费证据明确为集合时单独判定，不全局排序 |

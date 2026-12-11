@@ -3,7 +3,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { metricProviders } from "../plugins/process-hooks.ts";
 import { canWrite, OWNER } from "../core/users.ts";
-import { HttpError, json, newId, now, truncate } from "../core/util.ts";
+import { HttpError, json, newId, now, truncate, sameJson } from "../core/util.ts";
 import { fingerprint, mayPropose, recordChoice } from "../items/choices.ts";
 
 /**
@@ -671,7 +671,7 @@ const providerPoint = z.object({
 function sameBinding(app: App, m: Metric) {
   const current = getMetric(app, m.id);
   return current && current.schedule !== "none" && COLLECTED.includes(current.status) && current.spaceId === m.spaceId && current.providerId === m.providerId &&
-    current.providerUserId === m.providerUserId && JSON.stringify(current.providerQuery) === JSON.stringify(m.providerQuery);
+    current.providerUserId === m.providerUserId && sameJson(current.providerQuery, m.providerQuery);
 }
 
 function collectionResult(app: App, m: Metric, at: string, error?: string) {

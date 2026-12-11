@@ -28,8 +28,15 @@ const pageSchema = z.object({
   })).max(500), cursor: z.string().max(8192).optional(), done: z.boolean(),
 });
 
+/**
+ * The connected accounts as one text, keys sorted: links store and match it as text, and the database may give
+ * the JSON back in another key order (PostgreSQL's jsonb sorts keys by length).
+ */
+const subjectsText = (subjects: Record<string, string>) => JSON.stringify(subjects, Object.keys(subjects).sort());
+const withSubjects = <T extends Target | undefined>(t: T): T => (t ? { ...t, subjects: subjectsText(JSON.parse(t.subjects || "{}")) } : t);
+
 function targetFor(app: App, user: string, id: string) {
-  const t = one<Target>(app.db, "select * from item_provider_targets where id=? and user_id=?", id, user);
+  const t = withSubjects(one<Target>(app.db, "select * from item_provider_targets where id=? and user_id=?", id, user));
   if (!t) throw new HttpError(404, "找不到该订阅");
   requirePerm(app, user, "space.read", t.space_id);
   requirePerm(app, user, "memory.write", t.space_id);
@@ -169,7 +176,7 @@ export function providerState(app: App, user: string, itemId: string) {
   const item = getItem(app, itemId);
   if (item.userId !== user) throw new HttpError(404, "找不到事项");
   requirePerm(app, user, "space.read", item.spaceId);
-  const target = one<Target>(app.db, "select * from item_provider_targets where id=? and user_id=?", link.target_id, user);
+  const target = withSubjects(one<Target>(app.db, "select * from item_provider_targets where id=? and user_id=?", link.target_id, user));
   if (!target) throw new HttpError(404, "找不到订阅");
   if (target.space_id !== item.spaceId) throw new HttpError(403, "事项空间已变化");
   return { target, syncedAt: link.synced_at, direction: link.direction, error: link.error, external: JSON.parse(link.snapshot) as ExternalItem, write: writeFor(app, itemId) ?? null };
@@ -300,7 +307,7 @@ export function syncTarget(app: App, user: string, id: string) {
         if (!current.enabled || current.import_mode !== t.import_mode || current.cursor !== cursor || itemProviders.get(t.provider) !== entry) throw new HttpError(409, "订阅或提供者已变化");
         if (!result.done && (!result.cursor || cursor === result.cursor)) throw new Error("分页游标没有推进");
         tx(app.db, () => {
-          const identity = JSON.stringify(subjects, Object.keys(subjects).sort());
+          const identity = subjectsText(subjects);
           if (identity !== t.subjects && (t.subjects !== "{}" || one(app.db, "select 1 from external_item_links where target_id=?", id)))
             throw new HttpError(409, "连接账号已变化，请核对订阅");
           t.subjects = identity;

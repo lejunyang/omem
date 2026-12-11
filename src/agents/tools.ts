@@ -91,7 +91,7 @@ import * as canvasArgs from "../uidesign/figma-plugin/args.ts";
 import { needConnection } from "../auth/connect-wait.ts";
 import { hiddenSourceIds, readableSourceIds, hitFilter, isRestricted, requireReadable, sourceReadable, visibleHits } from "../auth/visibility.ts";
 import { anchorItemEvent, anchorsOf, citedFooter, citedPassage, citeText, citeTranslate, refreshAnchors } from "../sources/cite-anchors.ts";
-import { HttpError, json, newId, now, sameSecret, slugify, truncate, localStamp } from "../core/util.ts";
+import { HttpError, json, newId, now, sameSecret, slugify, truncate, localStamp, sameJson } from "../core/util.ts";
 import { checkBrief } from "./brief.ts";
 import { createCard } from "../learn/cards.ts";
 import { getGoal, goalSummary, listGoals, upsertGoal } from "../learn/goals.ts";
@@ -4250,7 +4250,7 @@ def({
     await updateLarkCard(inter.messageId, itemNotificationCard(ctx.app, { ...context, id: n.id, at: n.at, title: n.title, body: n.body, link: n.link, readAt: null, userId: n.user_id }));
     // A callback or another repair may have changed it while the request was in flight.
     const current = getInteraction(ctx.app, inter.id);
-    if (current?.status !== "expired" || JSON.stringify(current.payload) !== JSON.stringify(inter.payload)) {
+    if (current?.status !== "expired" || !sameJson(current.payload, inter.payload)) {
       run(ctx.app.db, "update card_interactions set status='expired' where id=?", inter.id);
       throw new HttpError(409, "交互已变化；卡片保持失效，请重试");
     }

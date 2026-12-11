@@ -39,18 +39,24 @@ export function json<T>(text: string | null | undefined, fallback: T): T {
 }
 
 /**
+ * JSON text with every object's keys sorted, the same for the same value however its keys were ordered.
+ * Values read back from the database come in the database's key order (PostgreSQL's jsonb sorts keys by
+ * length, SQLite keeps the written order); use this to hash or compare them. Undefined for undefined.
+ */
+export function stableJson(v: unknown): string {
+  const sorted = (x: unknown): unknown =>
+    Array.isArray(x) ? x.map(sorted) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => (p < q ? -1 : p > q ? 1 : 0)).map(([k, w]) => [k, sorted(w)])) : x;
+  const s = JSON.stringify(v);
+  return s === undefined ? s as unknown as string : JSON.stringify(sorted(JSON.parse(s)));
+}
+
+/**
  * Whether two values are the same JSON, whatever the order of object keys. Values read back from the
  * database may have been rewritten by SQL JSON functions, and databases differ in the key order they
  * keep, so `JSON.stringify(a) === JSON.stringify(b)` can tell apart what is the same setting.
  */
 export function sameJson(a: unknown, b: unknown) {
-  const sorted = (v: unknown): unknown =>
-    Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([k, w]) => [k, sorted(w)])) : v;
-  const text = (v: unknown) => {
-    const s = JSON.stringify(v);
-    return s === undefined ? s : JSON.stringify(sorted(JSON.parse(s)));
-  };
-  return text(a) === text(b);
+  return stableJson(a) === stableJson(b);
 }
 
 /**

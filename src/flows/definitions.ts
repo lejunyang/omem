@@ -8,7 +8,7 @@ import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
 import { commitLibrary } from "../core/git.ts";
-import { HttpError } from "../core/util.ts";
+import { HttpError, stableJson } from "../core/util.ts";
 import type { Item } from "../items/store.ts";
 import { TOOL_GROUPS } from "../agents/tool-help.ts";
 import { pruneGateGrants } from "./gates.ts";
@@ -264,12 +264,13 @@ export function readFlow(app: App, id: string, visibleSpaces: ReadonlySet<string
   return f;
 }
 export const hasRunner = (f: FlowDefinition) => f.stages.some(s => typeof s.by === "object" && "runner" in s.by);
-const runnerGrant = (f: FlowDefinition) => createHash("sha256").update(JSON.stringify(f)).digest("hex");
+// Key order independent: a definition read back from the database may list its keys in another order.
+const runnerGrant = (f: FlowDefinition) => createHash("sha256").update(stableJson(f)).digest("hex");
+// Approvals saved before the grant ignored key order.
+const legacyRunnerGrant = (f: FlowDefinition) => createHash("sha256").update(JSON.stringify(f)).digest("hex");
 export function runnerApproved(app: App, f: FlowDefinition, itemId?: string) {
-  const hash = runnerGrant(f);
-  if (one(app.db, "select 1 from kv where key=? and value=?", "flow-runner:" + f.id, hash)) return true;
-  return !!itemId && !!one(app.db, "select 1 from kv where key=? or (key=? and value=?)",
-    "flow-runner-version:" + hash, "item-runner:" + itemId, hash);
+  return [runnerGrant(f), legacyRunnerGrant(f)].some(hash => !!one(app.db, "select 1 from kv where key=? and value=?", "flow-runner:" + f.id, hash)
+    || !!itemId && !!one(app.db, "select 1 from kv where key=? or (key=? and value=?)", "flow-runner-version:" + hash, "item-runner:" + itemId, hash));
 }
 export function retainItemRunnerGrant(app: App, itemId: string, f: FlowDefinition) {
   run(app.db, "insert or replace into kv(key,value) values(?,?)", "item-runner:" + itemId, runnerGrant(f));
