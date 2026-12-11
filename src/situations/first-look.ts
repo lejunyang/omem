@@ -5,7 +5,7 @@ import { createRun } from "../agents/runs.ts";
 import { chatAnsweredSince, looksToday } from "../channels/listen-first-look.ts";
 import { noteYield } from "../core/handling.ts";
 import type { ListenContext } from "../channels/listen.ts";
-import { DEST_TEXT, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../rules/first-look.ts";
+import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../rules/first-look.ts";
 import { PROBE_NO_MATCH, probesText, runProbes, type ProbeResult } from "../rules/probes.ts";
 import type { RuleEvent } from "../rules/types.ts";
 import type { SituationInstance } from "./instances.ts";
@@ -56,10 +56,10 @@ export function probeMaterial(results: ProbeResult[]) {
 }
 
 export function lookMaterial(o: Outcome, d: Delivered) {
-  return [o.by === "host" ? `帮你回复没有结论：${o.reason ?? "未交结果"}`
+  return [o.by === "host" ? unfinishedText(o)
     : `帮你回复的结论（供核对，仍须跟进这一次；${{ answered: "答完了", owner: "要本人定", escalate: "要接着查", quiet: "看来不用处理，没有发" }[o.outcome]}）：${o.text}`,
     o.evidence && `依据：${o.evidence}`, o.next && `还要查：${o.next}`,
-    d.to === "none" ? "第一条没有发出去。" : `第一条已发到${DEST_TEXT[d.to]}。`,
+    d.withheld || d.to === "none" ? firstSentText(d) : `第一条已发到${DEST_TEXT[d.to]}。`,
   ].filter(Boolean).join("\n");
 }
 

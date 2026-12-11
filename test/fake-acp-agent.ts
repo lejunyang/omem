@@ -1116,6 +1116,8 @@ ${JSON.stringify({ check, tools })}`);
         }
         if (prompt.includes("[fail]")) throw RequestError.internalError({ details: "fake first look failed" });
         if (prompt.includes("[slow]")) {
+          // How far it got is what a stronger model takes over from (rules/first-look.ts partialWork).
+          await say("先查名单库里有没有这个 UID");
           await new Promise((r) => setTimeout(r, 30_000));
           return { stopReason: "end_turn" as const };
         }
