@@ -49,6 +49,10 @@ export function resolveDisabled(list: readonly ModuleManifest[], disabled: reado
 let ordered: ModuleManifest[] | null = null;
 /** Every built-in module, a module after the ones it requires. */
 export const modules = (): readonly ModuleManifest[] => (ordered ??= orderModules(moduleList));
+/** Replace the static list in tests; null restores the built-in modules. */
+export function setModulesForTests(list: readonly ModuleManifest[] | null) {
+  ordered = list === null ? null : orderModules(list);
+}
 /** Ids of the modules that are off in this process. */
 export const disabledModuleIds = () => modules().filter((m) => !moduleEnabled(m.id)).map((m) => m.id);
 /** The modules that are on. */
