@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-11
 ---
 
+## 2026-12-11：后端的模型改了名照样能用，列不出指定模型时先重新检测；评审重试过的交办能确认推送
+
+TraeX 升到 0.221 后模型 ID 改成了显示名（`Doubao-Seed-Evolving` → `Seed-Evolving`），设置里还写旧 ID 的评审项每次都报“这次不可用，上次检测时有它”，等满四次重开会话后整轮评审失败；本人点了“重试评审”、评审通过后确认推送，又报“只能确认已完成的交办”。
+
+- **改名照用**（`src/agents/probe.ts` 的 `renamedModel`，`acp.ts` 的 `pickModel`，`execution.ts`）：会话里没有指定的 ID 时，看上次检测时它的显示名、检测记下的改名（`ProbeInfo.renamed`）和运行记过的名字（kv `run-model-names`），新列表里有这个名字就按新 ID 用，运行里写一句“现在把模型 X 叫作 Y”。`saveProbe` 拿新旧两次检测比，旧 ID 不在了而它的显示名是新 ID 的，记进 `renamed`，之后的检测保留到新 ID 也不在为止。
+- **先重新检测**（`acp.ts` 的 `redetectModels`）：会话没列出指定模型时，不再直接按“目录没取全”等着重开，先检测一次这个后端：列出了或认出改名就马上重开；列表和上次差不多长、确实没有这个模型时直接失败（不换别的后端，`other`），报错写“刚重新检测过……最接近的是 Y，在 设置 → AI 里换成它”（`models.ts` 的 `similarModels`）；列表明显比上次短（同样没取全）时不保存，照旧等着重开。同一后端同时缺模型的运行共用一次检测，保存了的十分钟内复用。
+- **评审重试后能确认**（`runs.ts` 的 `reviveReviewedRun`）：评审项全部没跑成时编码轮记为失败（“评审没有完成”）；重试的评审跑完后把它改回完成。确认推送时遇到已经评审过、只因这个原因失败的轮次也先改回（`code-branch.ts`），修之前卡住的那些能直接确认。
+- 测试：`test/models.test.ts`（相近名字、改名的记录与保留）、`test/execution.test.ts`（真实 ACP 下按旧 ID 跑到新 ID、缺模型时立即重新检测并失败）、`test/stall.test.ts`（目录没取全时照旧等）、`test/review.test.ts`（只改回评审失败的轮次）。
+
 ## 2026-12-11：PostgreSQL 上检索读进程改成只读连接
 
 - **只读**：读进程连 PostgreSQL 时带启动参数 `default_transaction_read_only=on`（重连也保留），经它发的写语句会被拒绝；全文检索要拿索引状态的 `FOR SHARE` 行锁、状态表可能要建，只有这一步单开 `set transaction read write` 的事务（`src/core/sql-driver/open.ts` 的 `readWrite`）。

@@ -65,6 +65,38 @@ function tokens(n: string) {
   return n.split(/[.-]/).filter(Boolean);
 }
 
+/** The same name up to case and separators: no guessing from shared words. */
+export function sameModel(a: string, b: string): boolean {
+  return a === b || normalizeModel(a) === normalizeModel(b) || loose(a) === loose(b);
+}
+
+/**
+ * Offered models that look like `value` under another name, best first: one name inside the other at
+ * its start or end (a vendor prefix dropped or added, Doubao-Seed-Evolving → Seed-Evolving), else
+ * the most shared words when at least half of all the words are shared. A suggestion, not a choice.
+ */
+export function similarModels(value: string, offered: readonly string[], max = 2): string[] {
+  const v = loose(value);
+  const inside = offered.filter((o) => {
+    const l = loose(o);
+    const [short, long] = l.length < v.length ? [l, v] : [v, l];
+    return short.length >= 5 && short !== long && (long.startsWith(short) || long.endsWith(short));
+  });
+  if (inside.length) return inside.slice(0, max);
+  const t = new Set(tokens(normalizeModel(value)));
+  return offered
+    .map((o) => {
+      const f = new Set(tokens(normalizeModel(o)));
+      const shared = [...t].filter((x) => f.has(x));
+      const words = shared.some((x) => /[a-z]/.test(x));
+      return { o, score: words ? shared.length / new Set([...t, ...f]).size : 0 };
+    })
+    .filter((x) => x.score >= 0.5)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, max)
+    .map((x) => x.o);
+}
+
 /**
  * Resolve a user-typed model against the values an agent actually offers.
  * Returns the offered spelling when matched (so the API gets what it expects),
