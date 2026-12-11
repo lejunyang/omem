@@ -529,6 +529,27 @@ function allocateDirect(app: App, id: string, kept: number | null): { port: numb
   return { port: null, reason: `直通端口（preview.ports ${range.from}-${range.to}）都被别的预览占着（开着的，或停了但还有没过期的钥匙链接）：这个预览只能本人看。作废用不着的钥匙链接，或在设置里放宽端口范围` };
 }
 
+/**
+ * A preview made before `preview.ports` was switched on has no port of its own, so no link: give it one
+ * now, kept on its record (a running one's listener follows; one that ended for being idle or with omem
+ * starts again when its link is opened). Its port, or null: it opens by path, ended for good, or none is left.
+ */
+export function adoptDirectPort(app: App, id: string): number | null {
+  if (!directRange(app) || !app.db.isOpen) return null;
+  const r = previewRecord(app, id);
+  if (!r || r.base) return null;
+  if (r.direct_port) return r.direct_port;
+  const p = previews.get(id);
+  const running = !!p && live(p);
+  if (!running && !(r.end_kind && RESUMABLE.includes(r.end_kind))) return null;
+  const got = allocateDirect(app, id, null);
+  if (!got.port) return null;
+  run(app.db, "update preview_records set direct_port = ? where id = ?", got.port, id);
+  if (running) p.direct = got;
+  changed(app);
+  return got.port;
+}
+
 /** The preview that holds this port of the range, or null. */
 export function previewByDirectPort(app: App, port: number): string | null {
   return one<{ id: string }>(app.db, "select id from preview_records where direct_port = ? order by started_at desc limit 1", port)?.id ?? null;

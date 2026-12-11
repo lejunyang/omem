@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterAll, describe, expect, it } from "vitest";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
-import { previewRecord, stopPreview, useDirectRange } from "../src/agents/previews.ts";
+import { adoptDirectPort, previewRecord, resumePreview, stopPreview, useDirectRange } from "../src/agents/previews.ts";
 import { previewShare } from "../src/agents/preview-access.ts";
 import { sceneLink, sceneLinkHint } from "../src/uidesign/protos.ts";
 import { registerPreviewHtmlHook, registerPreviewRequestHook } from "../src/agents/preview-hooks.ts";
@@ -157,6 +157,38 @@ describe("prototype scene links", () => {
       box.config.preview = { ...box.config.preview, port: undefined };
       expect(previewShare(box, "pvpath0000001")).toBeNull();
       expect(sceneLinkHint(box, false)).toBe("这台 omem 没有开预览端口（preview.port），场景链接只能本人经 omem peer open 打开。");
+    } finally {
+      useDirectRange(box, null);
+    }
+  });
+});
+
+describe("a preview made before the previews' own ports were switched on", () => {
+  it("gets a port when its link is asked for, and starts again by it; one that was stopped does not", async () => {
+    const box = testApp();
+    const at = new Date().toISOString();
+    const from = await freeRange(3);
+    // Ended with omem (a restart) and for being idle: may start again. Stopped by a person: not.
+    run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind) values(?,?,?,?,?,?,?,?)", "pvold00000001", "r1", "shop-web", "原型", "", at, at, "omem");
+    run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind) values(?,?,?,?,?,?,?,?)", "pvold00000002", "r1", "shop-web", "原型", "", at, at, "stopped");
+    run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind) values(?,?,?,?,?,?,?,?)", "pvold00000003", "r1", "shop-web", "原型", "/pv/pvold00000003/", at, at, "idle");
+    try {
+      // The range off: nothing to give.
+      expect(adoptDirectPort(box, "pvold00000001")).toBeNull();
+      box.config.preview = { ...box.config.preview, host: "omem.example.com", ports: `${from}-${from + 2}` };
+      useDirectRange(box, parsePortRange(box.config.preview.ports));
+      expect(previewShare(box, "pvold00000001")).toMatchObject({ url: null, reason: expect.stringContaining("之前开的") });
+      expect(adoptDirectPort(box, "pvold00000001")).toBe(from);
+      expect(previewRecord(box, "pvold00000001")!.direct_port).toBe(from);
+      expect(previewShare(box, "pvold00000001")).toMatchObject({ url: `http://omem.example.com:${from}/`, via: "direct" });
+      // Asked again: the same port.
+      expect(adoptDirectPort(box, "pvold00000001")).toBe(from);
+      // Stopped by a person, or opened by path: none.
+      expect(adoptDirectPort(box, "pvold00000002")).toBeNull();
+      expect(adoptDirectPort(box, "pvold00000003")).toBeNull();
+      expect(previewRecord(box, "pvold00000002")!.direct_port).toBeNull();
+      // Its link no longer says “made before the ports”: what stands in the way now is its workspace (gone here).
+      expect(resumePreview(box, "pvold00000001")).toMatchObject({ ok: false, reason: expect.stringContaining("工作区") });
     } finally {
       useDirectRange(box, null);
     }

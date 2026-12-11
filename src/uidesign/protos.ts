@@ -843,6 +843,21 @@ export function sceneLink(share: PreviewShare | null, path: string, scene: strin
   return share?.url && share.origin && share.base ? `${share.origin}${sceneAddress(share.base, path, scene, sceneParam)}` : null;
 }
 
+/**
+ * A prototype's versions with their scenes' links as they are now, for whoever reads it: the links kept
+ * with a version are those of the day it was handed in (no preview port then, another address since). A
+ * preview made before the previews' own ports were switched on gets its port here (previews.ts adoptDirectPort).
+ */
+export async function withSceneLinks<P extends UiProto & { versions: ProtoVersion[] }>(app: App, p: P, reqHost?: string): Promise<P> {
+  if (!p.previewId || p.status === "dropped") return p;
+  const { adoptDirectPort } = await import("../agents/previews.ts");
+  const { previewShare } = await import("../agents/preview-access.ts");
+  adoptDirectPort(app, p.previewId);
+  const share = previewShare(app, p.previewId, reqHost);
+  const cfg = await protoConventions(app, p).catch(() => null);
+  return { ...p, versions: p.versions.map((v) => ({ ...v, scenes: v.scenes.map((s) => ({ ...s, url: sceneLink(share, s.path, sceneValue(s), cfg?.sceneParam) })) })) };
+}
+
 /** The line under a version's scenes: who can open the links, or why there are none. */
 export function sceneLinkHint(app: App, linked: boolean): string {
   if (linked) return "场景链接要登录 omem、能看这个仓库空间才打得开；没有账号的人请发起人用 uidesign_proto_status 要一个钥匙链接。";
@@ -1038,7 +1053,7 @@ export async function protoStatusText(app: App, userId: string, id: string, opts
   readProto(app, userId, id);
   // A delegation to production code that has passed review and was not noticed yet (uidesign/promote.ts).
   await (await import("./promote.ts")).settleProtoPromotion(app, id);
-  const p = readProto(app, userId, id);
+  const p = await withSceneLinks(app, readProto(app, userId, id));
   const who = (u: string) => (u === OWNER ? "本人" : userName(app, u));
   const label: Record<ProtoStatus, string> = { drafting: "还在做第一版", review: "等确认", confirmed: `第 ${p.confirmedVersion} 版已确认`, dropped: "已放弃" };
   const { previewShare } = await import("../agents/preview-access.ts");
