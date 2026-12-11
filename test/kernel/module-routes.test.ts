@@ -1,0 +1,115 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { testApp } from "../helpers.ts";
+import { callTool } from "../../src/agents/tools.ts";
+import { addTask, getTask, updateTask } from "../../src/agents/code-tasks.ts";
+import { createRun } from "../../src/agents/runs.ts";
+import { capabilityCatalog, capabilityAccess, isCapability } from "../../src/auth/capabilities.ts";
+import { can } from "../../src/auth/permissions.ts";
+import { modulePublicRoutes, ROUTE_RULES } from "../../src/auth/routes.ts";
+import { one, run } from "../../src/core/db.ts";
+import { createApiToken, createUser } from "../../src/core/users.ts";
+import { extensions, modules, setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
+import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
+import type {} from "../../src/kernel/tools/module-hooks.ts";
+import { startServer } from "../../src/server/http.ts";
+
+declare module "../../src/auth/capabilities.ts" {
+  interface ModuleCapabilities { "sample.use": true }
+}
+
+const builtin = modules();
+afterEach(() => { setModulesForTests(); syncModules({}); });
+
+describe("模块的权限、接口和工具扩展", () => {
+  it.each(["./src/kernel/modules/host.ts", "./src/auth/capabilities.ts", "./src/agents/builtin-roles.ts", "./src/agents/runner.ts", "./src/main.ts"])("原生 Node 从 %s 入口加载时首次同步没有初始化环", (entry) => {
+    expect(execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(entry)}); console.log('loaded')`], { encoding: "utf8", windowsHide: true, timeout: 30_000 }).trim()).toBe("loaded");
+  });
+  it("假模块开着能用，关闭时撤掉三样且保留授权行，再打开恢复", async () => {
+    const app = testApp();
+    app.config.token = "test-token";
+    createUser(app, { id: "member-test", name: "测试成员" });
+    const token = createApiToken(app, "member-test", "test");
+    run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,revoked,created_by,created_at,updated_at) values(?,?,'global','','allow',0,'test',?,?)", "member-test", "sample.use", new Date().toISOString(), new Date().toISOString());
+    let hold = true;
+    const check = vi.fn(async () => hold ? { hold: true as const, text: "请修正测试项" } : { hold: false as const, note: "测试检查说明", reply: "测试检查通过" });
+    const fake: ModuleManifest = {
+      id: "sample", label: "测试模块", description: "用于模块开关验收",
+      capabilities: { "sample.use": ["global", "使用测试模块", "测试权限"] },
+      routes: { rules: { "GET /api/sample/ping": "public" }, register(server) { server.get("/api/sample/ping", async () => ({ ok: true })); } },
+      extends: { finishChecks: [check] },
+    };
+    setModulesForTests([...builtin, fake]);
+    syncModules({});
+    const round = createRun(app, { kind: "code", spaceId: "personal", title: "测试交办", input: { taskMode: true } });
+    run(app.db, "update runs set status='running' where id=?", round.id);
+    const task = addTask(app, round.id, { title: "测试修改项", kind: "build" }, "coder");
+    const ctx = { app, spaceId: "personal", spaces: null, actor: "agent" as const, role: "coder" as const, runId: round.id, userId: "owner", tools: new Set(["finish_task"]) };
+    const finish = async () => {
+      updateTask(app, round.id, task.seq, { state: "coding", coderRun: round.id });
+      return callTool(ctx, "finish_task", { task: task.seq, summary: "测试交付" });
+    };
+    let server: Awaited<ReturnType<typeof startServer>> | undefined;
+    try {
+      expect(isCapability("sample.use")).toBe(true);
+      expect(capabilityCatalog(app).some((c) => c.key === "sample.use")).toBe(true);
+      expect(can(app, "member-test", "sample.use")).toBe(true);
+      expect(can(app, "owner", "sample.use")).toBe(true);
+      server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+      expect((await server.inject("/api/sample/ping")).json()).toEqual({ ok: true });
+      expect((await server.inject({ method: "HEAD", url: "/api/sample/ping" })).statusCode).toBe(200);
+      expect((await server.inject("/api/modules")).statusCode).toBe(401);
+      expect((await server.inject({ url: "/api/modules", headers: { authorization: `Bearer ${token}` } })).json()).toContainEqual({ id: "sample", label: "测试模块", description: "用于模块开关验收" });
+      expect((await finish()).text).toContain("请修正测试项");
+      expect(getTask(app, round.id, task.seq).state).toBe("coding");
+      hold = false;
+      expect((await finish()).text).toContain("测试检查通过");
+      expect(getTask(app, round.id, task.seq).notes.some((n) => n.text === "测试检查说明")).toBe(true);
+      await server.close(); server = undefined;
+
+      syncModules({ modules: { disabled: ["sample"] } });
+      expect(isCapability("sample.use")).toBe(false);
+      expect(capabilityCatalog(app).some((c) => c.key === "sample.use")).toBe(false);
+      expect(can(app, "member-test", "sample.use")).toBe(false);
+      expect(can(app, "owner", "sample.use")).toBe(false);
+      expect(can(app, "owner", "ask.send")).toBe(true);
+      expect(capabilityAccess(app, "owner").source("sample.use")).toBeNull();
+      expect(ROUTE_RULES["GET /api/sample/ping"]).toBeUndefined();
+      expect(modulePublicRoutes.has("GET /api/sample/ping")).toBe(false);
+      expect(extensions("finishChecks")).not.toContain(check);
+      check.mockClear();
+      expect((await finish()).isError).toBeFalsy();
+      expect(check).not.toHaveBeenCalled();
+      expect(one(app.db, "select effect from member_capability_overrides where user_id=? and capability=?", "member-test", "sample.use")).toEqual({ effect: "allow" });
+      server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+      expect((await server.inject({ url: "/api/sample/ping", headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(404);
+      expect((await server.inject({ url: "/api/modules", headers: { authorization: `Bearer ${token}` } })).json().some((m: { id: string }) => m.id === "sample")).toBe(false);
+      await server.close(); server = undefined;
+
+      syncModules({});
+      expect(can(app, "member-test", "sample.use")).toBe(true);
+      expect(can(app, "owner", "sample.use")).toBe(true);
+      expect(isCapability("sample.use")).toBe(true);
+      expect(ROUTE_RULES["GET /api/sample/ping"]).toBe("public");
+      expect(extensions("finishChecks")).toContain(check);
+      server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+      expect((await server.inject("/api/sample/ping")).statusCode).toBe(200);
+      expect((await finish()).text).toContain("测试检查通过");
+    } finally {
+      await server?.close();
+      app.events.emit("close");
+      app.db.close();
+      rmSync(app.home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    }
+  });
+
+  it.each<Partial<ModuleManifest>>([
+    { capabilities: { "other.use": ["global", "测试", "测试"] as const } },
+    { routes: { rules: { "GET /api/other/ping": "self" as const }, register() {} } },
+    { routes: { rules: { "GET /api/sample": "self" as const }, register() {} } },
+  ])("启动同步拒绝模块命名空间之外的登记：%j", (part) => {
+    setModulesForTests([...builtin, { id: "sample", label: "测试模块", ...part }]);
+    expect(() => syncModules({ modules: { disabled: ["sample"] } })).toThrow(/模块 sample/);
+  });
+});
