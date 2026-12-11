@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 687,
+      "count": 688,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -252,6 +252,7 @@
         "src/items/tree.ts": 2,
         "src/items/work-http.ts": 3,
         "src/items/work.ts": 3,
+        "src/kernel/modules/migrations.ts": 1,
         "src/learn/cards.ts": 7,
         "src/learn/goals.ts": 1,
         "src/memory/folders.ts": 5,
@@ -1189,7 +1190,7 @@
       }
     },
     "on conflict": {
-      "count": 245,
+      "count": 247,
       "files": {
         "src/agents/accounts.ts": 2,
         "src/agents/approval-ladder.ts": 2,
@@ -1268,6 +1269,7 @@
         "src/core/spaces.ts": 2,
         "src/core/sql-dialect/index.ts": 6,
         "src/core/sql-dialect/lexer.ts": 1,
+        "src/core/sql-driver/schema.ts": 1,
         "src/core/users.ts": 3,
         "src/data/metrics.ts": 3,
         "src/data/omem-usage.ts": 2,
@@ -1297,6 +1299,7 @@
         "src/items/shared-lines.ts": 1,
         "src/items/tentative.ts": 1,
         "src/items/today.ts": 1,
+        "src/kernel/modules/migrations.ts": 1,
         "src/mentions/mentions.ts": 1,
         "src/mentions/reply-ladder.ts": 1,
         "src/mentions/reply-learn.ts": 1,

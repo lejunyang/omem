@@ -12,6 +12,8 @@ updated: 2026-12-12
 
 方案在 `docs/v2/restructure.md`：代码分成内核、context 种类、环节、适配四层，“本人”改成按人和空间的主体，提议与晋升并成一条通路，分七期做。第 0 期先加守卫，不改任何运行行为。
 
+- **模块自己的迁移链和拉取清单（M2）**：从 `src/kernel/modules/migrations.ts` 读起，SQLite 在核心链后逐版事务升级，版本单独记录，关闭仍升级。PostgreSQL 的初始化、检查和升级在 `src/core/sql-driver/schema.ts`，生成器支持模块版本。`src/core/pull-data.ts` 合入全部模块的表；设计的七项拉取规则与两张本机表归到 `src/uidesign/module/data.ts`，结构版本表不拉取。
+
 - **依赖方向**（`scripts/structure-layers.ts`、`test/structure/layers.test.ts`）：`RULES` 给 `src` 下每个文件定层和模块；下层引入上层、环节之间或适配之间直接引入，按模块对计数，只减不增。新文件直接放进 `src/<kernel|context|loops|adapters>/<模块>/`，没有归属的文件报错。
 - **体量和写死的东西**（`scripts/structure-inventory.ts`、`test/structure/inventory.test.ts`）：目录直接文件数上限 25、源文件上限 800 行、`OWNER` 标识符总数、渠道之外引入渠道实现的文件清单，都带基线。
 - **要涨时**：两个脚本各有 `--update-baseline`，提交说明里写原因；`--report` 打印现状。基线数字记在方案第 14 节。

@@ -20,6 +20,7 @@ import { git } from "../src/core/git.ts";
 import { cleanupFetched, fetchRemote, mergeLibrary, overwriteLocal, snapshotStream, type Fetched } from "../src/core/pull.ts";
 import { backfillPulledRepositories } from "../src/core/pull-repos.ts";
 import { pullTables } from "../src/core/pull-data.ts";
+import { modules } from "../src/kernel/modules/host.ts";
 import { createSpace, getSpace } from "../src/core/spaces.ts";
 import { remember } from "../src/memory/store.ts";
 import { appendToSource, upsertSource } from "../src/sources/store.ts";
@@ -55,7 +56,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const derived = new Set(["ask_vectors", "mock_set_sites", "stored_file_refs", "stored_file_backfill", "vector_log", "chunks", "symbols", "code_refs", "pages", "page_rowids", "page_links", "page_cites", "page_aliases", "memory_rowids", "req_rowids", "lark_message_lines", "source_viewers", "source_access"]);
     // Mock previews and pending decisions belong to this device. Accepted sets travel via pullTables.
     // Browser registrations belong to the extension connection on this device.
-    const device = new Set(["pair_doubles", "pair_looks", "pair_checks", "pair_notes", "incidents", "search_log", "search_seen", "browser_watches", "mock_proposals", "uidesign_spec_proposals", "uidesign_figma_plugins", "cloud_tool_usage", "egress_runs", "kv", "api_tokens", "lark_cursors", "pull_aliases", "pulled_repositories", "lark_meetings", "lark_meeting_lines", "shares", "source_note_hits", "lark_kb_reads", "lark_kb_pending", "lark_kb_failures", "auth_sessions", "peer_grants", "fed_outbox", "auth_states", "invites", "login_links", "cli_logins", "audit_events", "peer_shares", "change_log", "peer_subscriptions", "peer_aliases", "session_cleanup", "agent_hosts", "remote_recordings", "remote_grants", "lark_doc_subscriptions", "platform_watches", "run_artifacts", "req_tests",
+    const device = new Set(["pair_doubles", "pair_looks", "pair_checks", "pair_notes", "incidents", "search_log", "search_seen", "browser_watches", "mock_proposals", "cloud_tool_usage", "egress_runs", "kv", "api_tokens", "lark_cursors", "pull_aliases", "pulled_repositories", "lark_meetings", "lark_meeting_lines", "shares", "source_note_hits", "lark_kb_reads", "lark_kb_pending", "lark_kb_failures", "auth_sessions", "peer_grants", "fed_outbox", "auth_states", "invites", "login_links", "cli_logins", "audit_events", "peer_shares", "change_log", "peer_subscriptions", "peer_aliases", "session_cleanup", "agent_hosts", "remote_recordings", "remote_grants", "lark_doc_subscriptions", "platform_watches", "run_artifacts", "req_tests",
       "credential_kinds", "credential_holds", "credential_onboarding", "credential_access", "credential_run_grants",
       // Local provider keys and reservations: never replay external calls on a pulled device.
       "web_usage", "web_research_tasks",
@@ -101,7 +102,10 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       // Likewise which copy read each version of a document kept in several copies (sources/doc-copies.ts).
       "chat_reads", "source_reads",
       // PostgreSQL ranking metadata and rebuilding cursors belong to this device.
-      "text_index_state"]);
+      "text_index_state",
+      // Each database owns its structure versions; they never travel as business data.
+      "omem_module_versions",
+      ...modules().flatMap(m => m.pull?.device ?? [])]);
     const covered = new Set(["spaces", "sources", "lark_people", ...pullTables.map((t) => t.name)]);
     const tables = all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%_fts%' and name not like 'memory_fts%'");
     expect(tables.map((t) => t.name).filter((n) => !derived.has(n) && !device.has(n) && !covered.has(n))).toEqual([]);
