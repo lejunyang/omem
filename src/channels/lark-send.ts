@@ -518,6 +518,14 @@ export async function sendLark(to: Target, content: Content): Promise<{ messageI
 // ---- the message replied to is gone ----------------------------------------------
 
 /** What an error from Feishu says, wherever the SDK or `check` put it. */
+/** Why the bot could not add someone, in words the owner can act on: Feishu's code, and the scope when one is missing. */
+export function botAddFailure(error: unknown) {
+  const data = (error as { response?: { data?: { code?: number; msg?: string } } })?.response?.data;
+  const code = data?.code ?? (error as { code?: number })?.code;
+  if (code === 99991672) return "omem 的机器人缺“往群里加人”的权限（im:chat.members:write_only），请在飞书开放平台给应用开通并发布新版本";
+  return `飞书拒绝了（${code ?? (error as Error)?.message ?? "原因未知"}${data?.msg ? "：" + String(data.msg).slice(0, 80) : ""}）`;
+}
+
 export const larkErrorText = (e: unknown) =>
   `${(e as Error)?.message ?? ""} ${String((e as any)?.response?.data?.code ?? (e as any)?.code ?? "")} ${String((e as any)?.response?.data?.msg ?? "")}`;
 /** The chat or topic itself is gone for the bot (removed from it, disbanded): nothing to post there. */
