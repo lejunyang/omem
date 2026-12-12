@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { afterEach, expect, it } from "vitest";
-import { answerAsk, listAsks, waitForAnswer } from "../../../../src/kernel/asks/asks.ts";
+import { answerAsk, getAsk, listAsks, waitForAnswer } from "../../../../src/kernel/asks/asks.ts";
 import { callTool, registerTool, unregisterTools, type ToolContext } from "../../../../src/agents/tools.ts";
 import type { OperationRule } from "../../../../src/core/config.ts";
 import { all, run } from "../../../../src/core/db.ts";
@@ -77,7 +77,19 @@ it("runs the rule-approved call once and keeps the plugin's mandatory confirmati
   } finally { unregisterTools([name]); }
 });
 
-it.each(["revision", "member", "arguments", "expiry", "removal", "approver"])("rejects a stale approval after %s changes", async change => {
+it("refuses a different approver without consuming the original tool approval", async () => {
+  const { app, ctx, invoke } = setup("approve");
+  const member = createUser(app, { name: "测试成员" });
+  ctx.userId = member.id;
+  await invoke();
+  const [ask] = listAsks(app, { status: "pending" });
+  expect(ask.userId).toBe("owner");
+  await expect(answerAsk(app, ask.id, { approved: true, by: member.id })).rejects.toMatchObject({ status: 403 });
+  expect(getAsk(app, ask.id)).toMatchObject({ status: "pending", answeredBy: null, result: null });
+  expect(await answerAsk(app, ask.id, { approved: true, by: "owner" })).toMatchObject({ status: "answered", answeredBy: "owner" });
+});
+
+it.each(["revision", "member", "arguments", "expiry", "removal"])("rejects a stale approval after %s changes", async change => {
   const { app, ctx, rule, invoke } = setup("approve");
   const member = createUser(app, { name: "测试成员" });
   ctx.userId = member.id;
@@ -93,7 +105,7 @@ it.each(["revision", "member", "arguments", "expiry", "removal", "approver"])("r
   if (change === "member") run(app.db, "update users set disabled_at = 'now' where id = ?", member.id);
   if (change === "arguments") run(app.db, "update asks set args = ? where id = ?", JSON.stringify({ title: "changed", kind: "todo" }), ask.id);
   if (change === "expiry") run(app.db, "update asks set context = json_set(context,'$.operationGrant.expiresAt',0) where id = ?", ask.id);
-  const done = await answerAsk(app, ask.id, { approved: true, by: change === "approver" ? member.id : "owner" });
+  const done = await answerAsk(app, ask.id, { approved: true, by: "owner" });
   expect(done.result).toMatch(/^失败/);
 });
 
