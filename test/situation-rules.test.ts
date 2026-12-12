@@ -9,9 +9,9 @@ import { createApiToken, createUser } from "../src/core/users.ts";
 import { releaseAll } from "../src/agents/sessions.ts";
 import { startWorker, stopWorker } from "../src/agents/runs.ts";
 import { getContext } from "../src/channels/listen.ts";
-import { findRule, saveRule } from "../src/rules/store.ts";
-import { SITUATION_RULE_NAME_MIGRATION } from "../src/situations/schema.ts";
-import { requireSituation, saveSituation, situationRuleId } from "../src/situations/settings.ts";
+import { findRule, saveRule } from "../src/loops/rules/store.ts";
+import { SITUATION_RULE_NAME_MIGRATION } from "../src/loops/situations/schema.ts";
+import { requireSituation, saveSituation, situationRuleId } from "../src/loops/situations/settings.ts";
 
 /**
  * A 持续跟进 rule edited as a rule (docs/v2/situations.md): the rules page sets its trigger and conditions

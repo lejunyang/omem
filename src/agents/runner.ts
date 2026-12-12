@@ -38,9 +38,9 @@ import { memberOrderCandidates, memberRunOrder, QUIET_MEMBER_KINDS, routinePlan,
 import { payerCandidates, spaceWorkPayer } from "./space-payer.ts";
 import { aiLoginWait } from "./credential-wait.ts";
 import { addRunEvent, answeringNow, getRun, ResumeRunAt, runUser, stoppedMeanwhile } from "./runs.ts";
-import type { CodingRecovery } from "./code-recovery.ts";
+import type { CodingRecovery } from "../loops/coding/code-recovery.ts";
 import { SandboxStartError } from "./spawn.ts";
-import type { WorktreeRef } from "./worktree-index.ts";
+import type { WorktreeRef } from "../loops/coding/branch/worktree-index.ts";
 import { accountOf } from "./sandbox.ts";
 import { type LessonSet, ABOUT_CHARS, lessonsOfTask, type ReplayArm } from "../kernel/agent/run/lessons.ts";
 import { type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "../kernel/agent/run/profiles.ts";
@@ -152,7 +152,7 @@ export type RoleRunInput = {
 
 export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec; userId?: string }): Promise<AgentResult & { profileId: string; ai: { profile: string; model?: string; effort?: string } }> {
   if (!input.stageKey || !input.runId) return runRoleOnce(app, input);
-  const { stageResult } = await import("./stage-results.ts");
+  const { stageResult } = await import("../loops/coding/tasks/stage-results.ts");
   return stageResult({ app, run: getRun(app, input.runId), signal: input.signal ?? new AbortController().signal,
     event: (type, data) => input.onEvent ? input.onEvent({ ...data as AgentEvent, type } as AgentEvent) : addRunEvent(app, input.runId!, type, data),
   }, input.stageKey, input.spec?.name ?? input.role, () => runRoleOnce(app, { ...input, hostSlot: input.hostSlot ?? input.stageKey }));
@@ -230,7 +230,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
     // Coding named for a group none of whose members can run, at least one of them for a spent quota: a
     // stop on that quota like any other (code-stops.ts), with when the first of them is due back.
     const back = coding && requested && e instanceof HttpError ? groupProfiles(app, requested.profile).map(p => outOfQuotaUntil(app, p)).filter((t): t is string => !!t).sort()[0] : undefined;
-    if (back) throw new (await import("./code-recovery.ts")).CodingStopped((e as Error).message, e, back);
+    if (back) throw new (await import("../loops/coding/code-recovery.ts")).CodingStopped((e as Error).message, e, back);
     throw e;
   }
   input = { ...input, ...executionArgs(execution) };
@@ -239,7 +239,7 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
   const tiers = ["cheap", "standard", "strong"] as const;
   // Capability comes from every configured member, regardless of its current availability.
   const tierMembers = coding ? tiers.map(tier => groupProfiles(app, tier).filter(p => !policyReason(scope, p))) : [];
-  const recovery = coding ? await import("./code-recovery.ts") : null;
+  const recovery = coding ? await import("../loops/coding/code-recovery.ts") : null;
   const asked = coding ? resolveRunProfile(app, { ...input, actor }) : undefined;
   const meetsFloor = recovery && asked ? recovery.codingCandidateFloor(asked, tierMembers) : (_profile: AgentProfile) => true;
   const tierProfiles = coding ? tiers.map(tier => {
@@ -361,11 +361,11 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
   const inbox = input.artifacts && input.runId && !input.shadow ? artifactInbox(app, input.runId) : undefined;
   let reviewTrees: WorktreeRef[] | undefined;
   if (!input.worktrees && input.runId && (input.reviewCheck || input.reviewLead)) {
-    const { workRootOf } = await import("./code-tasks.ts");
-    const { worktreesOf } = await import("./code.ts");
+    const { workRootOf } = await import("../loops/coding/tasks/code-tasks.ts");
+    const { worktreesOf } = await import("../loops/coding/code.ts");
     reviewTrees = worktreesOf(app, workRootOf(app, input.runId));
   }
-  const { awarenessNote } = await import("./awareness.ts");
+  const { awarenessNote } = await import("../loops/chat/awareness.ts");
   const prepare = (profile: AgentProfile) => prepareRun(app, {
     ...input, actor, profile, reviewTrees, inbox, lessons, lessonIds: told.ids, recallNote: told.recallNote,
     scene: input.scene ?? { kind: runKind, chat: !internal && (runKind === "ask" || runKind === "guest" || runKind === "lark-command"), awareness: !internal && !!runInput.turnContext, data: runKind !== "guest" && dataActive(app, [input.spaceId, ...(input.spaces ?? []), ...(input.alsoRead ?? [])]) },

@@ -5,10 +5,10 @@ import { notify } from "../core/notify.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError, now, truncate } from "../core/util.ts";
 import { getRun, setRunOutput } from "../agents/runs.ts";
-import type { MentionInfo, Replied } from "../mentions/channel.ts";
-import { mentionOf } from "../mentions/mentions.ts";
-import { DROP_REASONS, noteDecision, noteOwnerAnswered, ownerAnswered, reasonLabel, REFUSALS } from "../mentions/reply-learn.ts";
-import { afterRefusal, endReplyRest, suggestReplyPromotion } from "../mentions/reply-ladder.ts";
+import type { MentionInfo, Replied } from "../loops/mentions/channel.ts";
+import { mentionOf } from "../loops/mentions/mentions.ts";
+import { DROP_REASONS, noteDecision, noteOwnerAnswered, ownerAnswered, reasonLabel, REFUSALS } from "../loops/mentions/reply-learn.ts";
+import { afterRefusal, endReplyRest, suggestReplyPromotion } from "../loops/mentions/reply-ladder.ts";
 import type { CardBlock, CardSpec } from "./lark-send.ts";
 
 /**
@@ -300,14 +300,14 @@ export async function sendMentionReply(app: App, runId: string, text: string, by
   let r: Replied;
   let note = "";
   if (m.chatKind === "group") {
-    const { targetChat } = await import("../rules/forward.ts");
+    const { targetChat } = await import("../loops/rules/forward.ts");
     note = (await targetChat(app, "有人找你", { chatId: m.chatId, name: m.chatName, kind: "group" })).note;
     const at = botIdOf(app, m.senderId);
     const sent = await sendLark({ replyTo: m.lastMessageId, inThread: true, runId, purpose: "answer" }, { markdown: atAsker(text, m.senderName, at) });
     r = { via: "group", by, at: new Date().toISOString(), messageId: sent.messageId, chatId: m.chatId, where: `在${whereOf(m)}里 ${m.senderName} 那条消息的话题里` };
     follow(app, runId, m.chatId, sent.threadId ?? m.topicId, m.chatName, sent.messageId, atAsker(text, m.senderName, null));
   } else if (app.config.mentions.reply.lark.p2pVia === "group") {
-    const { targetChat } = await import("../rules/forward.ts");
+    const { targetChat } = await import("../loops/rules/forward.ts");
     const person = cliIdOf(app, m.senderId);
     const t = await targetChat(app, "有人找你", { chatId: m.chatId, name: m.senderName, kind: "p2p" }, person ? { id: person, name: m.senderName } : undefined);
     note = t.note;

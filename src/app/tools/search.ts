@@ -10,7 +10,7 @@ import { OWNER } from "../../core/users.ts";
 import {
   cached, filterHits, visibleMemories, sourceRows, sourceHidden, TIME_CUT_KINDS, visibleLines, memoryWhere,
   asOfContent,
-} from "../../agents/replay-view.ts";
+} from "../../loops/improve/replay-view.ts";
 import { def } from "../../kernel/tools/registry.ts";
 import { space, canRead } from "../../kernel/tools/scope.ts";
 import { readerSources, readerAccess, readerAccessNow } from "../../auth/chat-readers.ts";

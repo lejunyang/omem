@@ -3,7 +3,7 @@ import { saveAgentSpec } from "../src/agents/specs.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { all } from "../src/core/db.ts";
 import { setDecisionFetchForTests } from "../src/core/decision.ts";
-import { triage } from "../src/mentions/triage.ts";
+import { triage } from "../src/loops/mentions/triage.ts";
 import { testApp } from "./helpers.ts";
 
 afterEach(() => setDecisionFetchForTests(null));

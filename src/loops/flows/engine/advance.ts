@@ -1,4 +1,4 @@
-import { autoFollowFor } from "../../../agents/auto-follow.ts";
+import { autoFollowFor } from "../../supervise/auto-follow.ts";
 import { askStudyNextRound, followStudyRound, continuing, idleRounds, isStudy, cancelTrials, isTrials, tickTrials, isFixes, tickFixes, cancelFixReruns, pushSummary } from "./studies.ts";
 import { finishStage } from "../plugins/gates.ts";
 import { pollFlowSignal } from "../plugins/signals.ts";

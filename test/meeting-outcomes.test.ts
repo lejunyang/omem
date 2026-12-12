@@ -9,7 +9,7 @@ import { addMaterials } from "../src/context/items/work/materials.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { answerAsk, createAsk, listAsks } from "../src/agents/asks.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { meetingLinks, outcomesTask } from "../src/agents/meeting-outcomes.ts";
+import { meetingLinks, outcomesTask } from "../src/loops/improve/meeting-outcomes.ts";
 import { resetMeetingsForTests, tickMeetings } from "../src/channels/lark-meetings.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { minutesSeen } from "../src/channels/lark-personal.ts";

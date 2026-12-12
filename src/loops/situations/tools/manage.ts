@@ -2,11 +2,11 @@ import { def } from "../../../kernel/tools/registry.ts";
 import {
   saveSituationArgs, saveFromChat, startSituationArgs, startFromChat, escalateSituationArgs, escalateFromTurn,
   updateSituationArgs, updateFromTurn, proposeSituationArgs, proposeFromSettle,
-} from "../../../situations/tools.ts";
+} from "../tools.ts";
 import { writeSpace, space } from "../../../kernel/tools/scope.ts";
 import { ownerAskedThisTurn, runLarkChat } from "../../../kernel/tools/turn.ts";
-import { readSituationReviewArgs, readSituationReview, markSituationArgs, markSituation } from "../../../situations/marks.ts";
-import { situationOfRun } from "../../../situations/chat.ts";
+import { readSituationReviewArgs, readSituationReview, markSituationArgs, markSituation } from "../marks.ts";
+import { situationOfRun } from "../chat.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 

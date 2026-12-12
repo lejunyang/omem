@@ -2,7 +2,7 @@ import { finishStage } from "../flows/plugins/gates.ts";
 import type { App } from "../../core/app.ts";
 import { all, run } from "../../core/db.ts";
 import { json, newId, now } from "../../core/util.ts";
-import { codeWork } from "../../agents/code-works.ts";
+import { codeWork } from "../coding/tasks/code-works.ts";
 import { cancelRun, getRun } from "../../agents/runs.ts";
 import type { Item } from "../../context/items/store.ts";
 import { studyStageCarrier, type FlowStage } from "../flows/definitions.ts";

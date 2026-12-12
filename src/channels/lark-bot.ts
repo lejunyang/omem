@@ -1,6 +1,6 @@
 import { recordIncident } from "../core/incidents.ts";
 import { parseAiCommand } from "../agents/ai-command.ts";
-import { commandNames, expandShortcut, parseCommand } from "../agents/commands.ts";
+import { commandNames, expandShortcut, parseCommand } from "../loops/chat/commands.ts";
 import { noteTopicRoot } from "../agents/home.ts";
 import { isApp, persistChatMessages, type LarkMessage } from "./lark-messages.ts";
 import { resourceKeys } from "./lark-resource-keys.ts";
@@ -34,7 +34,7 @@ import { chatRecordSpace, readChatHistory } from "./lark-bot-history.ts";
 import { larkAppSecret } from "./lark-setup.ts";
 import { answeredDirectly, routeWatchedMessages, watchPurpose } from "./lark-watch.ts";
 import { answersHumanGroupAsk, askAsGuest, guestApprovalCard, guestsAllowed, onGuestApproved, ownerInChat, waitGuest, type GuestApproval } from "./lark-guest.ts";
-import { claimedByRule, endJudging, markAddressed, startJudging } from "../rules/store.ts";
+import { claimedByRule, endJudging, markAddressed, startJudging } from "../loops/rules/store.ts";
 import { markLarkSent, onLarkReaction, recordLarkSent } from "./lark-feedback.ts";
 import { DOC_EVENTS, onDocEvent } from "./lark-doc-events.ts";
 import { realMentions } from "./lark-people.ts";
@@ -250,7 +250,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       ? m.senderUserId ? one<{ email: string | null }>(app.db, "select email from lark_people where user_id = ?", m.senderUserId) : undefined
       : one<{ email: string | null }>(app.db, "select email from lark_people where bot_open_id = ?", m.senderId))?.email ?? null;
     const owner = ownerOpenId();
-    await import("../rules/engine.ts")
+    await import("../loops/rules/engine.ts")
       .then(({ dispatchRuleEvent }) =>
         dispatchRuleEvent(app, {
           key: `lark:${m.messageId}`,
@@ -415,11 +415,11 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
         if (postedByOmem(m.messageId)) return;
         if (!m.fromApp) {
           personSpoke(m.chatId, m.topicId);
-          const { endSituationSignal } = await import("../situations/instances.ts");
+          const { endSituationSignal } = await import("../loops/situations/instances.ts");
           await endSituationSignal(app, { key: `lark:${m.messageId}`, kind: "message", at: new Date(Number(m.createTime) || Date.now()).toISOString(), via: "bot", chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" }, sender: { id: m.senderId, name: m.senderName, kind: who(m) === OWNER ? "owner" : "user" }, message: { id: m.messageId, text: m.text, type: m.type ?? "text", mentionsOwner: false, mentionsBot: !!asksBot } });
         }
         if (asksBot && !reviewCommand && !m.fromApp) {
-          const { claimSituationQuestion } = await import("../situations/chat.ts");
+          const { claimSituationQuestion } = await import("../loops/situations/chat.ts");
           if (await claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: who(m), text: spoken(m), topicId: m.topicId, bot: ref })) {
             markAddressed(app, `lark:${m.messageId}`);
             if (keeps) answeredDirectly(app, m.chatId, m.messageId);
@@ -734,13 +734,13 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     memberAdded: async (data: any) => {
       if (!data.chat_id) return {};
       const people = (data.users ?? []).map((p: any) => ({ id: p.user_id?.open_id ?? p.open_id ?? p.user_id?.user_id ?? "", name: p.name ?? "" })).filter((p: { id: string }) => p.id);
-      (await import("../situations/escalations.ts")).noteEscalationPresence(app, data.chat_id, people, Date.now(), true);
+      (await import("../loops/situations/escalations.ts")).noteEscalationPresence(app, data.chat_id, people, Date.now(), true);
       // Who may read the group's captured talk changed (auth/chat-readers.ts): list it again at the next batch.
       (await import("../auth/lark-readers-sync.ts")).chatMembersChanged(app, data.chat_id);
       return {};
     },
     chatEvent: async (data: any, event: "updated" | "disbanded") => {
-      const { dispatchRuleEvent } = await import("../rules/engine.ts");
+      const { dispatchRuleEvent } = await import("../loops/rules/engine.ts");
       if (!data.chat_id) return {};
       await dispatchRuleEvent(app, { kind: "chat-new", key: `chat:${data.chat_id}:${event}:${data.event_id ?? data.update_time ?? data.name ?? ""}`, at: new Date().toISOString(), via: "bot", bot: ref,
         chat: { id: data.chat_id, name: data.after_change?.name ?? data.name ?? groupName(data.chat_id), kind: "group", event } });

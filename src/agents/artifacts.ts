@@ -149,7 +149,7 @@ export function publishedArtifactLinks(app: App, ids: string[]) {
 /** The delegation a run belongs to (a round, a review of it, a helper of a round), or null. */
 export async function workOf(app: App, runId: string): Promise<string | null> {
   const r = getRun(app, runId);
-  const { workRootOf } = await import("./code-tasks.ts");
+  const { workRootOf } = await import("../loops/coding/tasks/code-tasks.ts");
   if (r.kind === "code" || r.kind === "review") return workRootOf(app, runId);
   const helperOf = (r.input as { helperOf?: unknown }).helperOf;
   return typeof helperOf === "string" ? workRootOf(app, helperOf) : null;
@@ -373,7 +373,7 @@ async function takeFolder(app: App, runId: string, dir: string, meta: Meta & { f
 /** Whether a task number is one of the delegation's. */
 async function taskCheck(app: App, workId: string | null): Promise<(seq: number) => boolean> {
   if (!workId) return () => false;
-  const { isTaskWork, listTasks } = await import("./code-tasks.ts");
+  const { isTaskWork, listTasks } = await import("../loops/coding/tasks/code-tasks.ts");
   if (!isTaskWork(app, workId)) return () => false;
   const seqs = new Set(listTasks(app, workId).map((t) => t.seq));
   return (seq) => seqs.has(seq);

@@ -6,7 +6,7 @@ import { createThread, threadMessages } from "../src/agents/threads.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { ANSWER_WAIT_MS, handleAskAction, askCard } from "../src/channels/lark-asks.ts";
 import { testApp } from "./helpers.ts";
-import { addTask, ownerQuestionText } from "../src/agents/code-tasks.ts";
+import { addTask, ownerQuestionText } from "../src/loops/coding/tasks/code-tasks.ts";
 
 /** A conversation with an agent run working in it (no real agent: the row is enough for asks). */
 function working(status = "running") {
@@ -191,7 +191,7 @@ describe("asking the owner", () => {
       const earlier = "r0abcdefgh0123456789";
       run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", earlier, "agent", "personal", "done", "小王问退款口径那次", "{}", new Date().toISOString());
       const { upsertItem } = await import("../src/context/items/store.ts");
-      const { saveRule } = await import("../src/rules/store.ts");
+      const { saveRule } = await import("../src/loops/rules/store.ts");
       const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "退款改造验收" }, "user");
       const rule = saveRule(app, { name: "合同到期提醒", description: "合同到期提醒", enabled: true, trigger: { event: "message" }, conditions: null, judge: "ai", actions: [{ type: "notify" }] });
       const ghost = "i0abcdefgh0123456789";

@@ -1,5 +1,5 @@
 import { def } from "../../../kernel/tools/registry.ts";
-import { outcomesSchema, submitOutcomes } from "../../../agents/meeting-outcomes.ts";
+import { outcomesSchema, submitOutcomes } from "../meeting-outcomes.ts";
 import { validateItemRefs } from "../../../context/items/work/evidence.ts";
 import { OWNER } from "../../../core/users.ts";
 import { runThread } from "../../../kernel/tools/scope.ts";

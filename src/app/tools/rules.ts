@@ -1,15 +1,15 @@
 import { z } from "zod";
 import { def } from "../../kernel/tools/registry.ts";
-import { changeWords, beforeBehavior, noteBehavior } from "../../agents/behavior-changes.ts";
+import { changeWords, beforeBehavior, noteBehavior } from "../../loops/improve/behavior-changes.ts";
 import { HttpError } from "../../core/util.ts";
 import { requirePerm } from "../../auth/permissions.ts";
 import { OWNER } from "../../core/users.ts";
 import { getRun } from "../../agents/runs.ts";
 import { findThread } from "../../agents/threads.ts";
 import { writeSpace } from "../../kernel/tools/scope.ts";
-import { currentChatIn } from "../../rules/conditions.ts";
+import { currentChatIn } from "../../loops/rules/conditions.ts";
 import { one } from "../../core/db.ts";
-import { saveRuleWithConfirmation } from "../../rules/confirmation.ts";
+import { saveRuleWithConfirmation } from "../../loops/rules/confirmation.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { ruleSpace } from "../../loops/rules/tools/manage.ts";
 import { runLarkChat, ownerAskedThisTurn } from "../../kernel/tools/turn.ts";
@@ -31,15 +31,15 @@ export function registerSaveRuleTool() {
     }),
     handler: async (ctx, a) => {
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "规则只能由主助手替本人设");
-      const { getRule } = await import("../../rules/store.ts");
-      const { describe } = await import("../../rules/conditions.ts");
+      const { getRule } = await import("../../loops/rules/store.ts");
+      const { describe } = await import("../../loops/rules/conditions.ts");
       requirePerm(ctx.app, ctx.userId ?? OWNER, "rules.edit");
       const current = a.id ? getRule(ctx.app, a.id) : undefined;
       if (current?.spaceId) ruleSpace(ctx, current.spaceId);
       let input: Record<string, unknown>;
       if (a.rule) input = { ...(current ?? {}), ...a.rule, description: a.description };
       else {
-        const { draftRule } = await import("../../rules/compile.ts");
+        const { draftRule } = await import("../../loops/rules/compile.ts");
         const d = await draftRule(ctx.app, a.description, current);
         if (!d.rule) throw new HttpError(422, d.error ?? "没能从原话生成规则");
         input = d.rule;
@@ -90,7 +90,7 @@ export function registerSaveRuleTool() {
       if (confirmation) result += `\n${confirmationNote}`;
       else if (!saved.enabled && !owner) result += "\n规则保持停用，系统主人可在规则页核对后启用。";
       // Rules that need Feishu permissions (meetings): what is missing, with the links to apply, for the owner.
-      const { rulePermissions, permissionText } = await import("../../rules/permissions.ts");
+      const { rulePermissions, permissionText } = await import("../../loops/rules/permissions.ts");
       const p = await rulePermissions(ctx.app, saved);
       return p.issues.length || p.notes.length ? `${result}\n\n${permissionText(p)}\n把缺的权限和申请链接原样告诉本人。` : result;
     },

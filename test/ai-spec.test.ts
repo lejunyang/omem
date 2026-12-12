@@ -5,12 +5,12 @@ import { parseAiCommand } from "../src/agents/ai-command.ts";
 import { answerAsk, listAsks } from "../src/agents/asks.ts";
 import { receive } from "../src/agents/inbox.ts";
 import { getRun } from "../src/agents/runs.ts";
-import { saveProbe } from "../src/agents/probe.ts";
+import { saveProbe } from "../src/loops/improve/probe.ts";
 import { createThread, getThread, updateThread } from "../src/agents/threads.ts";
 import { createUser } from "../src/core/users.ts";
 import { savePeers } from "../src/core/peers.ts";
 import { memberAi } from "../src/agents/member-ai.ts";
-import { takeSteering } from "../src/agents/steer.ts";
+import { takeSteering } from "../src/loops/chat/steer.ts";
 import { testApp } from "./helpers.ts";
 
 vi.mock("../src/agents/availability.ts", async load => ({

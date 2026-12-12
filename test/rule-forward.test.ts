@@ -2,10 +2,10 @@ import { afterEach, expect, it } from "vitest";
 import { one, run } from "../src/core/db.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { forgetChatBots } from "../src/rules/engine.ts";
-import { forwardAction } from "../src/rules/forward.ts";
-import { getRule, saveRule } from "../src/rules/store.ts";
-import type { RuleEvent } from "../src/rules/types.ts";
+import { forgetChatBots } from "../src/loops/rules/engine.ts";
+import { forwardAction } from "../src/loops/rules/forward.ts";
+import { getRule, saveRule } from "../src/loops/rules/store.ts";
+import type { RuleEvent } from "../src/loops/rules/types.ts";
 import { OWNER } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 
@@ -101,7 +101,7 @@ it("in the owner's own message in a group, the assistant may set a rule forwardi
     const said = addMessage(app, t.id, "user", "以后虚拟号通知私聊我的消息都转到这个群", null, {});
     const out = await callTool(turn([said]), "save_rule", rule);
     expect(out.isError).toBe(false);
-    const { listRules } = await import("../src/rules/store.ts");
+    const { listRules } = await import("../src/loops/rules/store.ts");
     expect(listRules(app)[0].actions[0]).toMatchObject({ type: "forward", to: { chatId: "oc_here", name: "值班群", kind: "group" } });
   } finally { app.db.close(); }
 });
@@ -110,8 +110,8 @@ it("“this group” in a rule's conditions becomes the Feishu chat the owner is
   const { callTool, issueToolToken, toolContextForToken } = await import("../src/agents/tools.ts");
   const { createRun } = await import("../src/agents/runs.ts");
   const { createThread } = await import("../src/agents/threads.ts");
-  const { listRules } = await import("../src/rules/store.ts");
-  const { currentChatIn } = await import("../src/rules/conditions.ts");
+  const { listRules } = await import("../src/loops/rules/store.ts");
+  const { currentChatIn } = await import("../src/loops/rules/conditions.ts");
   const app = testApp();
   try {
     const ctxIn = (channel: string, key: string) => {

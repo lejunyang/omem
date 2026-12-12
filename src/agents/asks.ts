@@ -663,7 +663,7 @@ async function deliverAnswer(app: App, ask: Ask) {
     const worker = getRun(app, ask.runId);
     const code = worker.input.helperOf ?? worker.input.codeRunId ?? (worker.kind === "code" ? worker.id : null);
     if (typeof code === "string" || worker.kind === "agent") {
-      const { workNote } = await import("./code-loop.ts");
+      const { workNote } = await import("../loops/coding/code-loop.ts");
       const { resumeAgentAfterSupervisorAnswer } = await import("../context/work/agent-work.ts");
       if (typeof code !== "string") {
         withinTx(app.db, () => {

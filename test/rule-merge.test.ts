@@ -5,12 +5,12 @@ import { __testHandlers, addRunEvent, flushRunText, getRun, setRunOutput } from 
 import { agentProfileSchema } from "../src/core/config.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { saveAgentSpec } from "../src/agents/specs.ts";
-import { takeSteering, triggerNote } from "../src/agents/steer.ts";
+import { takeSteering, triggerNote } from "../src/loops/chat/steer.ts";
 import { all, run } from "../src/core/db.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
-import { dispatchRuleEvent } from "../src/rules/engine.ts";
-import { listFirings, saveRule } from "../src/rules/store.ts";
-import type { RuleEvent } from "../src/rules/types.ts";
+import { dispatchRuleEvent } from "../src/loops/rules/engine.ts";
+import { listFirings, saveRule } from "../src/loops/rules/store.ts";
+import type { RuleEvent } from "../src/loops/rules/types.ts";
 import { testApp } from "./helpers.ts";
 import { recoverSessionCleanup } from "../src/agents/session-cleanup.ts";
 

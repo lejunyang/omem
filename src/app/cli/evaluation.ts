@@ -11,7 +11,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
     .description("状态（定时、replay-judge 的模型、上次结果）和最近的复盘")
     .option("--limit <n>", "最多几条", Number)
     .action(async (o) => {
-      const m = await import("../../agents/replay.ts");
+      const m = await import("../../loops/improve/replay.ts");
       const app = open();
       const s = m.replayStatus(app);
       console.log(`定时：${s.enabled ? `打开（${s.cron}）` : "关闭"} · 每晚 ${s.max} 题 · 评判：${s.judge ? [s.judge.profile, s.judge.model, s.judge.effort].filter(Boolean).join(" · ") : "未选"}${s.judge?.sameFamilyAsAssistant ? "（和主助手同一家，评判可能偏向同类回答）" : ""}`);
@@ -37,7 +37,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
       }
       const booted = await boot(home(), { port: 0, quiet: true, background: false });
       try {
-        const m = await import("../../agents/replay.ts");
+        const m = await import("../../loops/improve/replay.ts");
         const r = await m.scheduleReplays(booted.app, { runId: o.run, axis: o.axis });
         if (r.skipped) return void console.log(r.skipped);
         if (!r.runs.length) return void console.log("最近没有可以复盘的问题");
@@ -70,7 +70,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
     .option("--limit <n>", "最多几题", Number)
     .action(async (o) => {
       const app = open();
-      const [{ listCases }, { listEvals, evalStatus, summaryLine }] = await Promise.all([import("../../evals/cases.ts"), import("../../evals/run.ts")]);
+      const [{ listCases }, { listEvals, evalStatus, summaryLine }] = await Promise.all([import("../../loops/improve/evals/cases.ts"), import("../../loops/improve/evals/run.ts")]);
       const st = evalStatus(app);
       console.log(`题：${st.cases.active} 道在用${st.cases.stale ? `，${st.cases.stale} 道过期` : ""}${st.cases.byAssistant ? `（其中 ${st.cases.byAssistant} 道是助手挑的）` : ""} · 评判：${st.judge ? [st.judge.profile, st.judge.model].filter(Boolean).join(" · ") : "未选"}`);
       if (st.notice) console.log(st.notice);
@@ -93,7 +93,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
     .action(async (o) => {
       const local = open();
       const input = { scope: o.scope, from: o.from, to: o.to, reference: o.reference, rubric: o.point, tags: o.tag };
-      const { collectCase } = await import("../../evals/cases.ts");
+      const { collectCase } = await import("../../loops/improve/evals/cases.ts");
       const c = (await evalApi<Awaited<ReturnType<typeof collectCase>>>(local, "POST", "/api/evals/cases", { runId: o.run, ...input })) ?? await collectCase(local, o.run, { ...input, by: "owner" });
       console.log(`已收进评测集：${c.id} ${c.title}${c.kind === "session" ? `（${c.turns.length} 轮）` : ""}\n  冻结了 ${c.materials.sources} 份材料、${c.materials.memories} 条记忆、${c.materials.pages} 个页面；外部查询 ${c.materials.calls.outside + c.materials.calls.commands} 次${c.materials.calls.lost ? `（${c.materials.calls.lost} 次没录全）` : ""}`);
       for (const m of c.missing) console.log(`  · 材料不全：${m}`);
@@ -102,7 +102,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
     .command("case <id>")
     .description("看一道题：参考答案、评分要点、冻结了哪些材料和哪些调用、现在还稳不稳")
     .action(async (id: string) => {
-      const { caseMaterials } = await import("../../evals/cases.ts");
+      const { caseMaterials } = await import("../../loops/improve/evals/cases.ts");
       const m = caseMaterials(open(), id);
       const c = m.case;
       const standing = { live: "和库里一致", frozen: "库里变了，用冻结的", gone: "没有了" } as const;
@@ -127,7 +127,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
     .action(async (id: string, o) => {
       const local = open();
       const patch = { ...(o.reference !== undefined ? { reference: o.reference } : {}), ...(o.point ? { rubric: o.point } : {}), ...(o.tag ? { tags: o.tag } : {}), ...(o.pin ? { pinned: true } : o.unpin ? { pinned: false } : {}), ...(o.restore ? { status: "active" as const } : {}) };
-      const { updateCase } = await import("../../evals/cases.ts");
+      const { updateCase } = await import("../../loops/improve/evals/cases.ts");
       const c = (await evalApi<Awaited<ReturnType<typeof updateCase>>>(local, "PATCH", `/api/evals/cases/${id}`, patch)) ?? await updateCase(local, id, patch);
       console.log(`已更新 ${c.id}：${c.reference ? "有参考答案" : "没有参考答案"}，${c.rubric.length} 条评分要点${c.pinned ? "，已固定" : ""}`);
     });
@@ -136,7 +136,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
     .description("从评测集删掉一道题（冻结的材料一起删）")
     .action(async (id: string) => {
       const local = open();
-      if (!(await evalApi(local, "DELETE", `/api/evals/cases/${id}`))) (await import("../../evals/cases.ts")).deleteCase(local, id);
+      if (!(await evalApi(local, "DELETE", `/api/evals/cases/${id}`))) (await import("../../loops/improve/evals/cases.ts")).deleteCase(local, id);
       console.log("已删除");
     });
   evals
@@ -148,7 +148,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
     .option("--no-wait", "排上队就返回，不等结果")
     .action(async (o) => {
       const local = open();
-      const { parseConfig, summaryLine } = await import("../../evals/run.ts");
+      const { parseConfig, summaryLine } = await import("../../loops/improve/evals/run.ts");
       const configs = ((o.config as string[] | undefined) ?? [""]).map((c) => parseConfig(c));
       const body = { set: o.set, configs, title: o.title };
       type Started = { id: string; runId: string; cases: number; configs: { key: string; label: string }[] };
@@ -172,7 +172,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
       }
       const booted = await boot(home(), { port: 0, quiet: true, background: false });
       try {
-        const m = await import("../../evals/run.ts");
+        const m = await import("../../loops/improve/evals/run.ts");
         const started = m.startEval(booted.app, body);
         console.log(`评测 ${started.id}：${started.cases} 题 × ${started.configs.map((c) => `${c.key} ${c.label}`).join(" / ")}`);
         const done = await waitForRun(booted.app, started.runId);
@@ -188,7 +188,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
     .option("--json", "输出 JSON")
     .action(async (id: string, o) => {
       const app = open();
-      const m = await import("../../evals/run.ts");
+      const m = await import("../../loops/improve/evals/run.ts");
       if (o.compare) {
         const [a, b] = String(o.compare).split(/[,\s]+/);
         const c = m.compareConfigs(app, id, a, b);
@@ -222,7 +222,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
       // These only change this process's copy of the settings: the running service keeps its own.
       if (o.rerankModel) app.config.rerank = { ...app.config.rerank, enabled: true, model: o.rerankModel };
       if (o.rerankTop) app.config.rerank = { ...app.config.rerank, top: o.rerankTop };
-      const { evalRetrieval } = await import("../../evals/retrieval.ts");
+      const { evalRetrieval } = await import("../../loops/improve/evals/retrieval.ts");
       const routes = o.vector === false || o.fts === false ? { ...(o.vector === false ? { vector: false } : {}), ...(o.fts === false ? { fts: false, symbol: false } : {}) } : undefined;
       const r = await evalRetrieval(app, { set: o.set, rerank: o.rerank === false ? false : undefined, routes, ftsWeight: o.ftsWeight });
       if (o.json) return void console.log(JSON.stringify(r, null, 1));
@@ -234,7 +234,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
     .command("collect")
     .description("现在就按每晚的规则收一次题（被本人纠正过、得到负面表情的问答），并清掉过期的工具录像")
     .action(async () => {
-      const r = (await import("../../evals/cases.ts")).collectNightly(open());
+      const r = (await import("../../loops/improve/evals/cases.ts")).collectNightly(open());
       console.log(`收了 ${r.added.length} 题${r.added.length ? `：${r.added.join(" ")}` : ""}${r.retired ? `，淘汰 ${r.retired} 道最早的` : ""}${r.swept ? `，清掉 ${r.swept} 份过期的工具录像` : ""}`);
     });
 }

@@ -2,9 +2,9 @@ import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError, json } from "../../../core/util.ts";
-import { sumUsage, pairingSummary, type PairCost, type EvalUsage } from "../../../evals/pairing.ts";
-import type { RubricPoint } from "../../../evals/cases.ts";
-import type { TapeLiveCall } from "../../../evals/tape.ts";
+import { sumUsage, pairingSummary, type PairCost, type EvalUsage } from "./pairing.ts";
+import type { RubricPoint } from "./cases.ts";
+import type { TapeLiveCall } from "./tape.ts";
 import { type EvalConfig, evalJudge } from "./config.ts";
 import { type PointVerdict, scoringPoints } from "./scoring.ts";
 

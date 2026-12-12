@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { testApp, testHome } from "../helpers.ts";
 import { callTool } from "../../src/agents/tools.ts";
-import { addTask, getTask, updateTask } from "../../src/agents/code-tasks.ts";
+import { addTask, getTask, updateTask } from "../../src/loops/coding/tasks/code-tasks.ts";
 import { createRun, stopWorker } from "../../src/agents/runs.ts";
 import { capabilityCatalog, capabilityAccess, isCapability } from "../../src/auth/capabilities.ts";
 import { can, saveRole } from "../../src/auth/permissions.ts";

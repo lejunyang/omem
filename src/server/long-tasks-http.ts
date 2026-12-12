@@ -1,9 +1,9 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { changeLongTask, getLongTask, longTaskCommandSchema, startLongTask, startLongTaskSchema } from "../agents/long-tasks.ts";
-import { supervisorFacts, supervisorUsage } from "../agents/supervisor.ts";
-import { supervisorProgressText } from "../agents/supervisor-report.ts";
-import type { SupervisorReport } from "../agents/supervisor-schema.ts";
+import { changeLongTask, getLongTask, longTaskCommandSchema, startLongTask, startLongTaskSchema } from "../loops/supervise/long-tasks.ts";
+import { supervisorFacts, supervisorUsage } from "../loops/supervise/supervisor.ts";
+import { supervisorProgressText } from "../loops/supervise/supervisor-report.ts";
+import type { SupervisorReport } from "../loops/supervise/supervisor-schema.ts";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { personalSpaceId } from "../core/users.ts";

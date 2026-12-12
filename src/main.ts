@@ -2,13 +2,13 @@ import { scheduleAsksBackfill } from "./context/search/asks/asks-backfill.ts";
 import { recordIncident, installIncidentHandlers } from "./core/incidents.ts";
 import "./agents/jobs.ts";
 // Registers the run handler, so a review queued before a restart still runs.
-import "./agents/outcome-review.ts";
+import "./loops/improve/outcome-review.ts";
 import "./context/wiki/distill.ts";
-import "./evals/run.ts";
+import "./loops/improve/evals/run.ts";
 import { learningTick, scheduleMemoryOrganize, scheduleMemoryReview, scheduleNoteReview, itemDigestDue, sweepItems } from "./agents/jobs.ts";
 import { addRunEvent, createRun, listRuns, startWorker } from "./agents/runs.ts";
 import { startSessionCleanup } from "./agents/session-cleanup.ts";
-import { sweepWorktreeSpaces } from "./agents/worktree-index.ts";
+import { sweepWorktreeSpaces } from "./loops/coding/branch/worktree-index.ts";
 import { App } from "./core/app.ts";
 import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "./core/scheduler.ts";
 import { backupOnly } from "./core/node-mode.ts";
@@ -44,7 +44,7 @@ registerScheduleKind("memory-organize", (app) => scheduleMemoryOrganize(app));
 registerScheduleKind("item-sweep", (app) => {
   void sweepItems(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项收尾失败：", e.message); });
   // Coding work the owner finished outside its page (pushed by hand, or carried on by a newer delegation).
-  void import("./agents/code-branch.ts").then((m) => m.settleCodeWorks(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 编码收尾失败：", e.message); });
+  void import("./loops/coding/branch/code-branch.ts").then((m) => m.settleCodeWorks(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 编码收尾失败：", e.message); });
 });
 // What omem itself learned and changed since the last morning (insights/learning-digest.ts).
 registerScheduleKind("miss-scout", app => void import("./context/wiki/distill.ts").then(async m => {
@@ -62,19 +62,19 @@ registerScheduleKind("profile-review", (app) => {
   return reviews;
 });
 // Nightly replay, after the profile reviews (agents/replay.ts); nothing runs until replay-judge has an AI.
-registerScheduleKind("replay", (app) => void import("./agents/replay.ts").then((m) => m.scheduleReplays(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 夜间复盘排队失败：${(e as Error).message}`); }));
+registerScheduleKind("replay", (app) => void import("./loops/improve/replay.ts").then((m) => m.scheduleReplays(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 夜间复盘排队失败：${(e as Error).message}`); }));
 // The evaluation set's nightly collection (evals/cases.ts): no model, the questions the owner corrected or reacted badly to.
-registerScheduleKind("eval-collect", (app) => void import("./evals/cases.ts").then((m) => m.collectNightly(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 评测集收题失败：${(e as Error).message}`); }));
+registerScheduleKind("eval-collect", (app) => void import("./loops/improve/evals/cases.ts").then((m) => m.collectNightly(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 评测集收题失败：${(e as Error).message}`); }));
 // The nightly second reading of reply outcomes (agents/outcome-review.ts).
-registerScheduleKind("outcome-review", (app) => void import("./agents/outcome-review.ts").then((m) => m.scheduleOutcomeReview(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 复查回复结果排队失败：${(e as Error).message}`); }));
-registerScheduleKind("rule", (app, s) => import("./rules/engine.ts").then((m) => m.fireScheduledRule(app, String((s.config as { ruleId?: string }).ruleId))));
+registerScheduleKind("outcome-review", (app) => void import("./loops/improve/outcome-review.ts").then((m) => m.scheduleOutcomeReview(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 复查回复结果排队失败：${(e as Error).message}`); }));
+registerScheduleKind("rule", (app, s) => import("./loops/rules/engine.ts").then((m) => m.fireScheduledRule(app, String((s.config as { ruleId?: string }).ruleId))));
 registerScheduleKind("learn", (app) => learningTick(app));
 registerScheduleKind("activity", (app) => {
   import("./context/sources/activity.ts").then((m) => m.recordCodeActivity(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 记录代码活动失败：", e.message); });
 });
 registerScheduleKind("brief", (app) => createRun(app, { kind: "brief", spaceId: "personal", title: "简报" }));
 // The weekly report: the brief role on the week's material, written to a work file (agents/weekly-report.ts).
-registerScheduleKind("weekly-report", (app) => void import("./agents/weekly-report.ts").then((m) => m.scheduleWeeklyReport(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 周报排队失败：${(e as Error).message}`); }));
+registerScheduleKind("weekly-report", (app) => void import("./loops/supervise/weekly-report.ts").then((m) => m.scheduleWeeklyReport(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 周报排队失败：${(e as Error).message}`); }));
 registerScheduleKind("lark-curate", (app, s) => createRun(app, { kind: "curate", spaceId: "personal", title: "筛选值得关注的飞书群", input: { direction: (s.config as { direction?: string }).direction } }));
 // Who can see what in Feishu, so members read their chats and documents filed elsewhere (auth/lark-readers-sync.ts).
 registerScheduleKind("lark-readers", (app) => void import("./auth/lark-readers-sync.ts").then((m) => m.syncLarkReaders(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 同步飞书的阅读范围失败：", (e as Error).message); }));
@@ -117,7 +117,7 @@ registerScheduleKind("archive-sweep", (app) => {
   // Members' documents from before filing into team spaces was on (sources/member-homing.ts): a bounded batch a night.
   import("./context/sources/intake/member-homing.ts").then((m) => m.sweepMemberHoming(app)).catch((e) => console.warn("[omem] 成员文档归入团队空间的巡检失败：", e.message));
 });
-registerScheduleKind("review-thread-sync", app => void import("./agents/review-sync.ts").then(m => m.refreshThreads(app)).catch(e => console.warn("[omem] 讨论同步失败", e)));
+registerScheduleKind("review-thread-sync", app => void import("./loops/coding/review/review-sync.ts").then(m => m.refreshThreads(app)).catch(e => console.warn("[omem] 讨论同步失败", e)));
 registerScheduleKind("item-provider-sync", (app) => void import("./context/items/providers.ts").then(m => m.syncItemProviders(app)).catch(e => console.warn("[omem] 事项同步失败", e)));
 registerScheduleKind("platform-sync", (app) => void import("./plugins/platforms.ts").then((m) => m.syncWatches(app)).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
 registerScheduleKind("lark-kb-read", (app) => {
@@ -184,9 +184,9 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     if (routine) console.log(`[omem] 把 ${routine} 个成员的例行整理开关并进了 设置 → 成员 → 成员的助手`);
   } catch (e) { console.warn(`[omem] 迁移成员的例行整理开关失败：${(e as Error).message}`); }
   // omem's own events (runs, reviews, questions, items, flow stages, plugin signals) as rule triggers.
-  (await import("./rules/omem-events.ts")).attachOmemEvents(app);
+  (await import("./loops/rules/omem-events.ts")).attachOmemEvents(app);
   // A rule's run that failed or was cancelled gives the messages 有人找你 left to it back (mentions/rule-return.ts).
-  (await import("./mentions/rule-return.ts")).attachRuleReturns(app);
+  (await import("./loops/mentions/rule-return.ts")).attachRuleReturns(app);
   // Which built-in modules are off was settled when the data directory was opened (kernel/modules/host.ts): say so once.
   const switched = (await import("./kernel/modules/host.ts")).moduleSwitch();
   for (const id of switched.unknown) console.warn(`[omem] 设置 modules.disabled 里的 ${id} 不是内置模块，忽略`);
@@ -206,17 +206,17 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     if (adopted) console.log(`[omem] ${adopted} 份待判断归属的材料没有整理会读，交给归属判断`);
   }
   {
-    const { sweepRoundAsks } = await import("./agents/review-fix.ts");
+    const { sweepRoundAsks } = await import("./loops/coding/review/review-fix.ts");
     const n = sweepRoundAsks(app);
     if (n) console.log(`[omem] ${n} 个交办或评审已经有了新的一轮（或已应用、丢弃），关掉它们旧的待处理卡片`);
   }
   {
-    const { backfillAutoFollow } = await import("./agents/auto-follow.ts");
+    const { backfillAutoFollow } = await import("./loops/supervise/auto-follow.ts");
     await backfillAutoFollow(app);
-    const { sweepRepeatedQuestions } = await import("./agents/supervisor-report.ts");
+    const { sweepRepeatedQuestions } = await import("./loops/supervise/supervisor-report.ts");
     const repeated = sweepRepeatedQuestions(app);
     if (repeated) console.log(`[omem] 长任务：关掉 ${repeated} 张重复提问的旧卡片，同一个问题只留最新的一张`);
-    const { reconcileWaiting } = await import("./agents/code-loop.ts");
+    const { reconcileWaiting } = await import("./loops/coding/code-loop.ts");
     const r = reconcileWaiting(app);
     if (r.closed || r.woken || r.moved) console.log(`[omem] 修改项：关掉 ${r.closed} 张已经不等本人的卡片，为 ${r.woken} 个交办叫醒发起的助手，${r.moved} 个没有助手的交办交给本人`);
   }
@@ -227,7 +227,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     const s = sweepStaleAsks(app);
     if (s.message + s.work + s.item + s.stale + s.module) console.log(`[omem] 失效的提问：本人已接着说了别的 ${s.message}，交办已结束 ${s.work}，事项已关闭 ${s.item}，太久没回答 ${s.stale}，模块已关闭 ${s.module}`);
     // The assistant's own changes to its ways stand unless taken back in a week (agents/behavior-changes.ts).
-    const kept = (await import("./agents/behavior-changes.ts")).settleOldChanges(app);
+    const kept = (await import("./loops/improve/behavior-changes.ts")).settleOldChanges(app);
     if (kept) console.log(`[omem] ${kept} 条助手改动的通知过了撤回期，改动留下`);
     // Once: reviews' skill proposals still waiting take effect the way new ones do, told in one notice (agents/proposals.ts).
     try {
@@ -262,7 +262,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   });
   (await import("./plugins/event-delivery.ts")).startPluginDelivery(app, opts.background !== false && !backup);
   // Model IDs the backends' probes named (Doubao's numbers) show as names; old runs get the name written in a minute.
-  void import("./agents/probe.ts").then((m) => {
+  void import("./loops/improve/probe.ts").then((m) => {
     m.loadProbedModelNames(app, false);
     if (opts.background !== false) setTimeout(() => { try { m.loadProbedModelNames(app); } catch (e) { console.warn("[omem] 补写运行的模型名失败：", (e as Error).message); } }, 60_000).unref();
   });
@@ -311,7 +311,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       setInterval(tick, 60_000).unref();
     }
     // CI of pushed work branches (agents/code-ci.ts): watches left from before a restart carry on.
-    void import("./agents/code-ci.ts").then((m) => m.startCiWatch(app)).catch((e) => console.warn("[omem] 启动盯 CI 失败：", (e as Error).message));
+    void import("./loops/coding/checks/code-ci.ts").then((m) => m.startCiWatch(app)).catch((e) => console.warn("[omem] 启动盯 CI 失败：", (e as Error).message));
     // Wiki pages whose originals changed are checked, and loose pages sorted into folders (src/wiki/upkeep.ts).
     void import("./context/wiki/upkeep.ts").then((m) => m.startWikiUpkeep(app));
     // The agents' own skill folders (agents/agent-skills.ts): nothing while the takeover is off.
@@ -335,11 +335,11 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     }, 60_000).unref();
     // Rules set to check every minute (a login code someone asks for): the owner's search, not the capture.
     setInterval(() => {
-      import("./rules/fast.ts").then((m) => m.pollFastRules(app)).catch((e) => console.warn("[omem] 规则快速检查失败：", e.message));
+      import("./loops/rules/fast.ts").then((m) => m.pollFastRules(app)).catch((e) => console.warn("[omem] 规则快速检查失败：", e.message));
     }, 60_000).unref();
     setInterval(() => {
       mark("定时：持续跟进");
-      import("./situations/awareness.ts").then(m => m.tickSituations(app)).catch(e => console.warn("[omem] 持续跟进的检查失败：", e.message));
+      import("./loops/situations/awareness.ts").then(m => m.tickSituations(app)).catch(e => console.warn("[omem] 持续跟进的检查失败：", e.message));
     }, 15_000).unref();
     // Documents rules watch that the bot cannot subscribe to: checked on the rule's schedule instead.
     setInterval(() => {

@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { remoteKey } from "../src/core/repositories.ts";
-import { relinkRepoSpace } from "../src/agents/repo-relink.ts";
+import { relinkRepoSpace } from "../src/loops/coding/branch/repo-relink.ts";
 import { run as sql } from "../src/core/db.ts";
 import { getSpace, listSpaces } from "../src/core/spaces.ts";
 import { testApp } from "./helpers.ts";

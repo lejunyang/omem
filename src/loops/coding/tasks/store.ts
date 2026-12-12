@@ -1,16 +1,16 @@
-import { longTaskForRun, signalCodeWork } from "../../../agents/supervisor-code.ts";
-import { checkCheckpoint, checkTaskDuration } from "../../../agents/drift.ts";
+import { longTaskForRun, signalCodeWork } from "../../supervise/supervisor-code.ts";
+import { checkCheckpoint, checkTaskDuration } from "../../improve/drift.ts";
 import { commitWorktree } from "../../../agents/member-git.ts";
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { HttpError, newId, now, truncate, sameJson } from "../../../core/util.ts";
-import type { FindingRow, LeadResult } from "../../../agents/review.ts";
+import type { FindingRow, LeadResult } from "../review/review.ts";
 import { getRun, setRunOutput, type Run } from "../../../agents/runs.ts";
 import { lapseAsk } from "../../../agents/asks.ts";
-import type { WorktreeRef } from "../../../agents/worktree-index.ts";
-import { changeBase, withDiffBase } from "../../../agents/code-branch.ts";
+import type { WorktreeRef } from "../branch/worktree-index.ts";
+import { changeBase, withDiffBase } from "../branch/code-branch.ts";
 import { type TaskState, type TaskKind, type TaskNote, type CodeTask, type Checkpoint, TASK_STATE_LABEL, stateLabel, MAX_FOLLOW_DEPTH, MAX_ATTEMPTS, type WorkState } from "./state.ts";
 
 type Row = {

@@ -5,7 +5,7 @@ import { dropFailure, failWrites } from "./db-backends.ts";
 import { run } from "../src/core/db.ts";
 import { createThread, getThread, updateThread } from "../src/agents/threads.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
-import { codeChainFor, queueNextCodeRound } from "../src/agents/code-chain.ts";
+import { codeChainFor, queueNextCodeRound } from "../src/loops/coding/tasks/code-chain.ts";
 import { flushCodeProgress, retryCodeProgress, registerCodeProgress, settleCodeChain, startCodeProgress } from "../src/channels/lark-code-progress.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 let app: ReturnType<typeof testApp>;
@@ -146,7 +146,7 @@ it("leases creation across two app instances sharing the database", async () => 
 it("uses an ordinary reply for a private chat based on chat_mode", async () => {
   const { ask, chain } = fixture();
   const privateChain = { ...chain, larkKey: "oc_private" };
-  const { saveCodeChain } = await import("../src/agents/code-chain.ts");
+  const { saveCodeChain } = await import("../src/loops/coding/tasks/code-chain.ts");
   saveCodeChain(app, privateChain, ask.id, ...chain.rounds);
   setLarkClient({ im: { message: { reply, patch, list }, chat: { get: vi.fn().mockResolvedValue({ code: 0, data: { chat_mode: "p2p", chat_type: "private" } }) } } });
   await flushCodeProgress(app, ask.id);

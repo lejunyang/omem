@@ -76,7 +76,7 @@ it("runs planning and writing through ACP/MCP, preserving requirements, user and
 }, 60000);
 
 it("lets a checked distillation writer read the numbered query evidence over ACP/MCP", async () => {
-  const { recordCommand } = await import("../src/evals/tape.ts");
+  const { recordCommand } = await import("../src/loops/improve/evals/tape.ts");
   const evidence = createRun(app, { kind: "ask", spaceId: "materials", title: "查退款失败" });
   app.db.prepare("update runs set status = 'done' where id = ?").run(evidence.id);
   recordCommand(app, evidence.id, { command: "demo-cli", args: ["logs", "--since", "20m"], code: 0, stdout: "REFUND_IN_PROGRESS", stderr: "" });

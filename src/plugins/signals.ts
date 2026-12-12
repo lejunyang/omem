@@ -2,7 +2,7 @@ import type { App } from "../core/app.ts";
 import { run } from "../core/db.ts";
 import { now } from "../core/util.ts";
 import type { PluginSignal } from "./types.ts";
-import { emitOmem } from "../rules/omem-events.ts";
+import { emitOmem } from "../loops/rules/omem-events.ts";
 
 export function emitPluginSignal(app: App, plugin: string, signal: PluginSignal) {
   if (!/^[a-z][a-z0-9.-]*$/.test(signal.kind)) throw new Error("信号 kind 不合法");

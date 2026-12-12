@@ -8,14 +8,14 @@ import { OWNER } from "../../core/users.ts";
 import { HttpError, truncate, webLink } from "../../core/util.ts";
 import { createRun, getRun, setRunOutput } from "../../agents/runs.ts";
 import { noteYield } from "../../core/handling.ts";
-import { mentionChannel, MENTION_FOLLOW_MS, type MentionChannel, type MentionInfo, type MentionMessage, type Replied, type ReplyMode } from "../../mentions/channel.ts";
-import { localTime, PEOPLE_CHATS, type Triage } from "../../mentions/triage.ts";
-import { noteDraft, noteHandling, replyHabits, typicalReplyLength, wrongDrafts } from "../../mentions/reply-learn.ts";
-import { replyRest } from "../../mentions/reply-ladder.ts";
+import { mentionChannel, MENTION_FOLLOW_MS, type MentionChannel, type MentionInfo, type MentionMessage, type Replied, type ReplyMode } from "./channel.ts";
+import { localTime, PEOPLE_CHATS, type Triage } from "./triage.ts";
+import { noteDraft, noteHandling, replyHabits, typicalReplyLength, wrongDrafts } from "./reply-learn.ts";
+import { replyRest } from "./reply-ladder.ts";
 import { itemLessons } from "../../context/items/work/auto.ts";
 import { problemLine, problemsOf, type Problem } from "../../channels/listen-problems.ts";
 import { peopleChatsContext } from "../../context/sources/run-context.ts";
-import { mentionTitle, pointText } from "../../mentions/wording.ts";
+import { mentionTitle, pointText } from "./wording.ts";
 
 /**
  * Someone looking for the owner: a person @-ing them in a group, or writing to them one-to-one

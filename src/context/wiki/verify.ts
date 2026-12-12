@@ -15,7 +15,7 @@
  * The host's own checks on every write are in checks.ts. docs/v2/wiki-verify.md.
  */
 import { cleanAsks } from "../search/asks.ts";
-import { stageResult } from "../../agents/stage-results.ts";
+import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { kindBrief } from "../../plugins/formats.ts";
 import { modelDisplayName } from "../../core/ai-keys.ts";
 import type { App } from "../../core/app.ts";

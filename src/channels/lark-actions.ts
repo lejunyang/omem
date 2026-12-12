@@ -160,26 +160,26 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
   if (typeof notificationId === "string") markReadIds(app, [notificationId]);
   const opName = operatorUser() === OWNER ? "本人" : await quickName(nameOf, operator);
   if (inter.purpose === "supervisor") {
-    const { getLongTask } = await import("../agents/long-tasks.ts");
+    const { getLongTask } = await import("../loops/supervise/long-tasks.ts");
     const task = getLongTask(app, String(inter.payload.longTaskId));
     if (task.userId !== operatorUser() || !canWrite(app, task.userId, task.spaceId)) return { toast: { type: "error", content: "只有任务发起人可以操作" } };
     const action = String(value?.action ?? "");
     if (action === "detach") {
-      const { changeLongTask } = await import("../agents/long-tasks.ts");
+      const { changeLongTask } = await import("../loops/supervise/long-tasks.ts");
       await changeLongTask(app, task.id, { action: "detach" });
       return { toast: { type: "success", content: "已退出自动跟进" } };
     }
     if (action === "edit-brief") {
-      const { editAutoBrief } = await import("../agents/supervisor-report.ts");
+      const { editAutoBrief } = await import("../loops/supervise/supervisor-report.ts");
       editAutoBrief(app, task);
       return { toast: { type: "info", content: "在话题里的卡片上修改任务书" } };
     }
     if (action === "change-ai") {
-      (await import("../agents/supervisor-report.ts")).askFollowAi(app, task);
+      (await import("../loops/supervise/supervisor-report.ts")).askFollowAi(app, task);
       return { toast: { type: "info", content: "在话题里的卡片上选择跟进的 AI" } };
     }
     if (!["暂停", "继续", "结束", "加 3 小时"].includes(action)) return { toast: { type: "error", content: "未知的长任务操作" } };
-    const { runCommand } = await import("../agents/commands.ts");
+    const { runCommand } = await import("../loops/chat/commands.ts");
     const thread = findThread(app, task.threadId)!;
     const text = "/跟进 " + action;
     const reply = await runCommand(app, thread, text, { userId: task.userId, channel: thread.channel, text });
@@ -265,7 +265,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
   }
   if (inter.purpose === "rule-script") {
     // A rule's script waiting for its approver (rules/script.ts).
-    const { decideScript } = await import("../rules/script.ts");
+    const { decideScript } = await import("../loops/rules/script.ts");
     const approve = (value as { action?: string } | undefined)?.action === "approve";
     closeInteraction(app, inter.id, operator);
     try {
@@ -351,10 +351,10 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
     } else closeInteraction(app, inter.id, operator);
     try {
       if (inter.purpose === "probe-proposal") {
-        const card = await (await import("../rules/probes.ts")).decideProposal(app, inter.payload as never, act, opName);
+        const card = await (await import("../loops/rules/probes/probes.ts")).decideProposal(app, inter.payload as never, act, opName);
         return { toast: { type: "success", content: act === "save" ? "已保存" : "不要了" }, card: rawCard(buildCard(card as never)) };
       }
-      const r = await (await import("../rules/first-look.ts")).decideCard(app, inter.id, inter.payload as never, act, opName, direction);
+      const r = await (await import("../loops/rules/listen/first-look.ts")).decideCard(app, inter.id, inter.payload as never, act, opName, direction);
       if (r.keepOpen) run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", inter.id);
       return { toast: { type: "success", content: r.toast }, card: rawCard(r.card) };
     } catch (e) {
@@ -370,13 +370,13 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
     if (choice === "send") {
       try {
         if (p.situationChat) {
-          const { situationOfRun, situationChatScope, situationSendError } = await import("../situations/chat.ts");
+          const { situationOfRun, situationChatScope, situationSendError } = await import("../loops/situations/chat.ts");
           const situation = situationOfRun(app, inter.runId, OWNER);
           if (!situation || !situationChatScope(app, situation, true).chats.includes(p.situationChat) ||
               (await import("./listen.ts")).getContext(app, situation.contextId)?.knobs.reply === "shadow")
             throw new Error("这一次的群或回复档已改，请不要发这条草稿");
           const sent = await deliverLark(p.target, p.content, p.delivery).catch(error => { throw situationSendError(error); });
-          (await import("../situations/marks.ts")).recordSituationMark(app, situation, "first-response", { by: "bot", messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt) }, inter.runId);
+          (await import("../loops/situations/marks.ts")).recordSituationMark(app, situation, "first-response", { by: "bot", messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt) }, inter.runId);
         } else await deliverLark(p.target, p.content, p.delivery);
       } catch (e) {
         // Not sent: the buttons stay usable for another try.
@@ -409,7 +409,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
       if (!((inter.payload as { effectIds?: string[] }).effectIds ?? []).includes(id)) return { toast: { type: "error", content: "按钮与建议不匹配" } };
       if (operatorUser() !== OWNER) return { toast: { type: "error", content: `只有${nameForOthers(app, OWNER)}可以处理复盘建议` } };
       try {
-        const { resolveEffect } = await import("../agents/replay.ts");
+        const { resolveEffect } = await import("../loops/improve/replay.ts");
         const r = resolveEffect(app, id, op as "adopt" | "ignore");
         return { toast: { type: r.status === "pending" ? "info" : "success", content: r.message } };
       } catch (e) {
@@ -527,7 +527,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
     const r = applyModelCard(app, inter.conversationId, { value, formValue });
     if (r.probe) {
       const { allProfiles } = await import("../core/config.ts");
-      const { probeProfile, saveProbe } = await import("../agents/probe.ts");
+      const { probeProfile, saveProbe } = await import("../loops/improve/probe.ts");
       const t = findThread(app, inter.conversationId)!;
       const id = t.settings.profile ?? app.config.agents.default ?? allProfiles(app.config)[0]?.id;
       const p = allProfiles(app.config).find((x) => x.id === id);
@@ -566,8 +566,8 @@ async function resumeAgentFromCard(app: App, inter: { id: string; runId: string 
   let execution = oldExecution;
   let originalTask = input.task ?? "";
   if (input.rule) {
-    const { findRule } = await import("../rules/store.ts");
-    const { ruleAI } = await import("../rules/actions.ts");
+    const { findRule } = await import("../loops/rules/store.ts");
+    const { ruleAI } = await import("../loops/rules/actions.ts");
     const rule = findRule(app, input.rule.id);
     const action = rule?.actions.find(a => a.type === "agent" && a.spec === (input.handoff?.from ?? input.spec) && (a.reply === "silent") === !!input.silent);
     execution = rule && action?.type === "agent" ? ruleAI(rule, action).execution : undefined;

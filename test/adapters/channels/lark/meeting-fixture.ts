@@ -4,7 +4,7 @@ import { setLarkCliForTests } from "../../../../src/channels/lark-cli.ts";
 import { resetMeetingsForTests, setMeetingConsumerForTests } from "../../../../src/channels/lark-meetings.ts";
 import { setLarkClient } from "../../../../src/channels/lark-send.ts";
 import { resetMeetingAnswersForTests } from "../../../../src/channels/meeting-answers.ts";
-import type { Condition } from "../../../../src/rules/types.ts";
+import type { Condition } from "../../../../src/loops/rules/types.ts";
 import { testApp } from "../../../helpers.ts";
 
 export const apps: ReturnType<typeof testApp>[] = [];

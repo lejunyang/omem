@@ -7,7 +7,7 @@ import { revokeGate } from "../gates.ts";
 import { cancelTrials, isTrials, isFixes, cancelFixReruns } from "./studies.ts";
 import { asksBeforeStart, humanStage } from "../people.ts";
 import { changeStage, markProgress, getStage, itemFlow, ownerWait, type FlowActor, type ItemFlow, type StageRow, type StageControl } from "../store.ts";
-import { stopCodeWork } from "../../../agents/code-steer.ts";
+import { stopCodeWork } from "../../coding/code-steer.ts";
 import { withdrawReconcileAsks } from "../reconcile.ts";
 import { canResumeStage, externalRetry } from "../stages/retry.ts";
 import { host, definition, withdraw, withdrawStartGate, dropUpstream, stageName, stageRunActive, finishUsage } from "./state.ts";

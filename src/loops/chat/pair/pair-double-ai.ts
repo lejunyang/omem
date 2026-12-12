@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { independence } from "../../../agents/families.ts";
-import { codingTierRank } from "../../../agents/code-recovery.ts";
+import { codingTierRank } from "../../coding/code-recovery.ts";
 import { groupProfiles, groupItems, inHours, policyReason } from "../../../agents/ai-policy.ts";
 import { backendCapabilities } from "../../../agents/capabilities.ts";
 import { cloudAccess } from "../../../agents/cloud-probe.ts";

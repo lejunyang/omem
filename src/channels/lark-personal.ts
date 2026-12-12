@@ -17,7 +17,7 @@ import { OWNER } from "../core/users.ts";
 import { persistChatMessages, isApp, keepResources, learnPeople, mentionIds, messageText, quotedMessages, timeMs, type LarkMessage, type ResourceRef } from "./lark-messages.ts";
 import { routeWatchedMessages, type ChatMessage } from "./lark-watch.ts";
 import { queueMention } from "./lark-mentions.ts";
-import type { RuleEvent } from "../rules/types.ts";
+import type { RuleEvent } from "../loops/rules/types.ts";
 import { getSubscriptions, type ChatKind, type LarkChat, ownBotChat, listLarkChats, capturePolicyFor, setCapturePolicy, planBackfill, startBackfill, ownerOpenId } from "../adapters/channels/lark/personal/chats.ts";
 import { fetchMessages, cursor, saveCursor, newer, DOC_LINK } from "../adapters/channels/lark/personal/messages.ts";
 
@@ -210,7 +210,7 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
     // Mark the batch as judging before waking a mention found by search; do not wait for the rules.
     // Building the events may read a message through the bot (an @ of it), so they are ready first.
     const events = await ruleEvents(app, chat, messages, owner, !prev).catch(() => null);
-    if (events) await import("../rules/engine.ts").then(({ dispatchRuleEvents }) => {
+    if (events) await import("../loops/rules/engine.ts").then(({ dispatchRuleEvents }) => {
       void dispatchRuleEvents(app, events).catch(() => {});
     }).catch(() => {});
     if (kind === "p2p" || kind === "group" || kind === "topic") queueMention(app, { id: chat.chatId, name: chat.name, kind: kind === "p2p" ? "p2p" : "group" }, messages, owner);

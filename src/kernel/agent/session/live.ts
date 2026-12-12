@@ -8,7 +8,7 @@ import type { PreparedRun } from "../../../agents/runner.ts";
 import { createRun, runsInLane } from "../../../agents/runs.ts";
 import { findThread, type guestSender, threadMessages, type Thread } from "../../../agents/threads.ts";
 import { revokeToolToken, toolContextForToken } from "../../../agents/tools.ts";
-import { injectSayNudge, sayAllowed } from "../../../agents/say.ts";
+import { injectSayNudge, sayAllowed } from "../../../loops/chat/say.ts";
 import { personSessions, type PersonSession } from "../../../agents/person-sessions.ts";
 import { accountTag } from "../../../agents/sandbox.ts";
 
@@ -53,7 +53,7 @@ export async function steerLiveTurn(app: App, threadId: string) {
   if (!l?.busy || !l.handle.alive()) return false;
   const running = one<{ id: string }>(app.db, "select id from runs where lane = ? and kind = 'ask' and status = 'running' limit 1", threadId);
   if (!running) return false;
-  const { injectSteering } = await import("../../../agents/steer.ts");
+  const { injectSteering } = await import("../../../loops/chat/steer.ts");
   const ctx = toolContextForToken(app, l.token);
   return injectSteering(app, running.id, text => l.handle.steer(text), !!ctx && ctx.runId === running.id && sayAllowed(ctx));
 }

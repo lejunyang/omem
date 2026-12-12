@@ -17,7 +17,7 @@ export function registerArtifactRoutes(server: FastifyInstance, app: App, who: (
     const artifacts = await listArtifacts(app, id);
     const workId = await workOf(app, id);
     // Task titles for the groups (a task-driven delegation).
-    const { isTaskWork, listTasks } = await import("../agents/code-tasks.ts");
+    const { isTaskWork, listTasks } = await import("../loops/coding/tasks/code-tasks.ts");
     const tasks = workId && isTaskWork(app, workId) ? Object.fromEntries(listTasks(app, workId).map((t) => [t.seq, t.title])) : {};
     return { workId, artifacts, perTask: workId ? artifactCounts(app, workId) : {}, tasks };
   });

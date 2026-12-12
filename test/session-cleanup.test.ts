@@ -12,7 +12,7 @@ import { saveDoubaoToken, setDoubaoFetchForTests } from "../src/agents/doubao.ts
 import { saveLarkSecret } from "../src/channels/lark-setup.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 import { agentProfileSchema, saveConfig } from "../src/core/config.ts";
-import { keepSession } from "../src/agents/code-overlap.ts";
+import { keepSession } from "../src/loops/coding/branch/code-overlap.ts";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { upsertItem } from "../src/context/items/store.ts";
@@ -227,7 +227,7 @@ describe("unified ACP cleanup", () => {
     const cleanup = await sessionCleanup(app, profile, { cwd: app.home, runId: r.id, persistSession: true }, () => {});
     cleanup.created("waking-session"); setRunOutput(app, r.id, { sessionId: "waking-session" });
     run(app.db, "update runs set status='done' where id=?", r.id);
-    const { scheduleWake } = await import("../src/agents/wakes.ts");
+    const { scheduleWake } = await import("../src/loops/supervise/wakes.ts");
     const wake = scheduleWake(app, { at: new Date(Date.now() + 300_000).toISOString(), note: "五分钟后接着查", target: { spec: "assistant", resumeRunId: r.id }, setBy: { agent: "assistant", runId: r.id } });
     await recoverSessionCleanup(app, () => {});
     expect(deleted()).toEqual([]);

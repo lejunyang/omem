@@ -7,8 +7,8 @@ import { getSpace } from "../core/spaces.ts";
 import { HttpError, newId, now, truncate } from "../core/util.ts";
 import { redactUrl } from "../remote/redact.ts";
 import { normalizeBrowserUrl } from "../context/search/browser/browser-url.ts";
-import { deleteRule, findRule, saveRule } from "../rules/store.ts";
-import type { OmemFacts } from "../rules/types.ts";
+import { deleteRule, findRule, saveRule } from "../loops/rules/store.ts";
+import type { OmemFacts } from "../loops/rules/types.ts";
 import type { BrowserWatchResult } from "./watch-results.ts";
 
 const urlSchema = z.string().min(1).max(2000).refine(v => normalizeBrowserUrl(v) !== null, "地址必须是 http(s) URL").transform(redactUrl);

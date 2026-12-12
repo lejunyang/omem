@@ -84,7 +84,7 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
   server.post("/api/items-expiry/sweep", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能立即收尾");
     const { sweepItems } = await import("../../agents/jobs.ts");
-    const { settleCodeWorks } = await import("../../agents/code-branch.ts");
+    const { settleCodeWorks } = await import("../../loops/coding/branch/code-branch.ts");
     return { ...(await sweepItems(app)), code: await settleCodeWorks(app) };
   });
   server.post("/api/items/:id/keep", async (req) => {
@@ -128,7 +128,7 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
     const { autoInfo, creatorLabel } = await import("../../context/items/work/auto-cases.ts");
     const a = autoInfo(app, id);
     // One round of a 情境 (situations/instances.ts): the page says which and links to it.
-    const situation = mine ? (await import("../../situations/instances.ts")).instanceOfItem(app, who(req), id) : null;
+    const situation = mine ? (await import("../../loops/situations/instances.ts")).instanceOfItem(app, who(req), id) : null;
     return { can: { edit: itemAccess(app, who(req), item, "write"), operate: itemAccess(app, who(req), item, "operate") }, item, external, ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator), ...(a.follow ? { follow: a.follow } : {}) } } : {}), ...(situation ? { situation } : {}), events, excerpts, files, expiry: itemExpiry(app, item), materials: (await materialViews(app, id, who(req))).map(materialForPage(app, who(req))), places: mine ? itemPlaces(app, id, who(req)) : [], runs: itemRuns(app, id, who(req), !mine) };
   });
   // Requirement trees (items/requirements.ts, docs/v2/requirements.md): read by space, written as a
@@ -159,7 +159,7 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
     // The delegations and branch reviews done for the items this node belongs to (items/work.ts).
     const work = (await import("../../context/items/work/work.ts")).reqWork(app, d.node.id, who(req));
     // The same entries as the run page's “编码” view (src/agents/code-works.ts), with the item each was done for.
-    const works = (await import("../../agents/code-works.ts")).listCodeWorks(app, { roots: work.map((w) => w.rootId), ended: true, visibleTo: runAudience(app, who(req), "code.work.view") });
+    const works = (await import("../../loops/coding/tasks/code-works.ts")).listCodeWorks(app, { roots: work.map((w) => w.rootId), ended: true, visibleTo: runAudience(app, who(req), "code.work.view") });
     // Test results (items/req-tests.ts): the latest of each test, then earlier ones, with their kept artifacts.
     const rt = await import("../../context/items/work/req-tests.ts");
     const { artifactsByIds } = await import("../../agents/artifacts.ts");
@@ -192,7 +192,7 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
     const target = b.space ? getSpace(app, b.space).id : item.spaceId;
     readableSpace(req, target);
     if (!canWrite(app, who(req), target)) throw new HttpError(403, `无权修改空间 ${target}`);
-    const { startReqSplit } = await import("../../agents/req-split.ts");
+    const { startReqSplit } = await import("../../loops/coding/tasks/req-split.ts");
     return startReqSplit(app, { itemId: id, space: target, note: b.note, userId: who(req) });
   });
   server.get("/api/items/:id/objects", async (req) => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createThread, findThread } from "../src/agents/threads.ts";
 import { normalizeModel, resolveModelOption, resolveRoleProfile, sameModel, similarModels } from "../src/agents/models.ts";
-import { cachedProbe, fitEffort, renamedModel, saveProbe } from "../src/agents/probe.ts";
+import { cachedProbe, fitEffort, renamedModel, saveProbe } from "../src/loops/improve/probe.ts";
 import { run } from "../src/core/db.ts";
 import { linkIdentity } from "../src/core/users.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";

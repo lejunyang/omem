@@ -10,9 +10,9 @@ import { routeWatchedMessages } from "../src/channels/lark-watch.ts";
 import { chatListened, getContext, releaseAdopted, saveContext } from "../src/channels/listen.ts";
 import { followProblemMessages, problemsDue, problemsOf, problemsText, trackProblem } from "../src/channels/listen-problems.ts";
 import { coachTask } from "../src/channels/listen-coach.ts";
-import { runActions } from "../src/rules/actions.ts";
-import { saveRule } from "../src/rules/store.ts";
-import type { RuleEvent } from "../src/rules/types.ts";
+import { runActions } from "../src/loops/rules/actions.ts";
+import { saveRule } from "../src/loops/rules/store.ts";
+import type { RuleEvent } from "../src/loops/rules/types.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: App[] = [];

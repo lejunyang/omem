@@ -10,8 +10,8 @@ import { withBot } from "../src/core/bot-context.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { registerLarkAsks } from "../src/channels/lark-asks.ts";
 import { interactionForMessage, setLarkClient } from "../src/channels/lark-send.ts";
-import { confirmRule } from "../src/rules/confirmation.ts";
-import { getRule, listRules, saveRule } from "../src/rules/store.ts";
+import { confirmRule } from "../src/loops/rules/confirmation.ts";
+import { getRule, listRules, saveRule } from "../src/loops/rules/store.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

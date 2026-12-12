@@ -1,5 +1,5 @@
 import { replyAnchor } from "../../../../agents/home.ts";
-import { isMentionRun, mentionOf } from "../../../../mentions/mentions.ts";
+import { isMentionRun, mentionOf } from "../../../../loops/mentions/mentions.ts";
 import { cardImages, notificationCard } from "../../../../channels/item-notification.ts";
 import { setRunOutput } from "../../../../agents/runs.ts";
 import type { App } from "../../../../core/app.ts";

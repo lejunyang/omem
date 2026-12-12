@@ -12,12 +12,12 @@ import { all } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity } from "../src/core/users.ts";
 import { savePluginSettings, type SettingField } from "../src/plugins/settings.ts";
-import { asActing } from "../src/rules/acting.ts";
-import { setDiscussionForTests } from "../src/rules/context.ts";
-import { dispatchRuleEvent } from "../src/rules/engine.ts";
-import { consented, endActing, runAsForRun, runAsOf, switchIdentity } from "../src/rules/run-as.ts";
-import { saveRule } from "../src/rules/store.ts";
-import type { RuleEvent } from "../src/rules/types.ts";
+import { asActing } from "../src/loops/rules/acting.ts";
+import { setDiscussionForTests } from "../src/loops/rules/context.ts";
+import { dispatchRuleEvent } from "../src/loops/rules/engine.ts";
+import { consented, endActing, runAsForRun, runAsOf, switchIdentity } from "../src/loops/rules/run-as.ts";
+import { saveRule } from "../src/loops/rules/store.ts";
+import type { RuleEvent } from "../src/loops/rules/types.ts";
 import { testApp } from "./helpers.ts";
 
 let app: ReturnType<typeof testApp>, home: string;

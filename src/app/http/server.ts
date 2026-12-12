@@ -110,7 +110,7 @@ export async function drainToolCalls(ms: number) {
 }
 
 export async function startServer(app: App, opts: { port?: number; host?: string; quiet?: boolean; secure?: boolean } = {}) {
-  (await import("../../agents/command-learning.ts")).cancelPluginChangeAsks(app);
+  (await import("../../loops/improve/command-learning.ts")).cancelPluginChangeAsks(app);
   registerCloudLifecycle(app);
   await cleanStaleRunGit(app);
   const server = Fastify({ logger: false, bodyLimit: 50 * 1024 * 1024 });
@@ -268,7 +268,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // 「关注」(channels/listen-http.ts): 连接 → 飞书会话.
   (await import("../../channels/listen-http.ts")).registerListenRoutes(server, app, who);
   // 预查库 and 快速通道 (rules/probes-http.ts, docs/v2/first-look.md).
-  (await import("../../rules/probes-http.ts")).registerProbeRoutes(server, app, who);
+  (await import("../../loops/rules/probes/probes-http.ts")).registerProbeRoutes(server, app, who);
   // Metrics (src/data/): an item's numbers, omem's own use.
   (await import("../../context/metrics/http.ts")).registerMetricRoutes(server, app, who);
   registerLongTaskRoutes(server, app, who);

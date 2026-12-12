@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { codeRepos, homeSpace } from "../src/agents/code.ts";
+import { codeRepos, homeSpace } from "../src/loops/coding/code.ts";
 import { createRun, listRuns } from "../src/agents/runs.ts";
 import { can, spacesWith } from "../src/auth/permissions.ts";
 import { repoSuggestions } from "../src/core/space-repos.ts";

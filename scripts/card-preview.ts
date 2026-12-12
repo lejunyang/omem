@@ -28,13 +28,13 @@ import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { answerAsk, createAsk, getAsk, listAsks } from "../src/agents/asks.ts";
 import { askCard, viewCard } from "../src/channels/lark-asks.ts";
 import { designConfirmation } from "../src/loops/designs/work.ts";
-import { recordReview, type LeadResult } from "../src/agents/review.ts";
-import { askConfirm, askDone, reviewDigest } from "../src/agents/review-chain.ts";
+import { recordReview, type LeadResult } from "../src/loops/coding/review/review.ts";
+import { askConfirm, askDone, reviewDigest } from "../src/loops/coding/review/review-chain.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
-import { changeLongTask, getLongTask, startLongTask } from "../src/agents/long-tasks.ts";
-import { patchSupervisorState, wakeSupervisor } from "../src/agents/supervisor.ts";
-import { ownerNotice, submitSupervisorReport } from "../src/agents/supervisor-report.ts";
-import { reportSchema } from "../src/agents/supervisor-schema.ts";
+import { changeLongTask, getLongTask, startLongTask } from "../src/loops/supervise/long-tasks.ts";
+import { patchSupervisorState, wakeSupervisor } from "../src/loops/supervise/supervisor.ts";
+import { ownerNotice, submitSupervisorReport } from "../src/loops/supervise/supervisor-report.ts";
+import { reportSchema } from "../src/loops/supervise/supervisor-schema.ts";
 import { longTaskCard } from "../src/channels/long-task-card.ts";
 import { run } from "../src/core/db.ts";
 import { upsertItem } from "../src/context/items/store.ts";
@@ -173,9 +173,9 @@ async function samples(): Promise<Record<string, Card>> {
       const { notify } = await import("../src/core/notify.ts");
       const { notificationCard } = await import("../src/channels/item-notification.ts");
       const { answeredSpec, decideMentionReply, draftCard } = await import("../src/channels/mention-reply.ts");
-      const { askDecision } = await import("../src/mentions/decide.ts");
-      const { cardLinks } = await import("../src/mentions/mentions.ts");
-      const { mentionTitle } = await import("../src/mentions/wording.ts");
+      const { askDecision } = await import("../src/loops/mentions/decide.ts");
+      const { cardLinks } = await import("../src/loops/mentions/mentions.ts");
+      const { mentionTitle } = await import("../src/loops/mentions/wording.ts");
       const { resolveCitationsSync } = await import("../src/channels/common.ts");
       const { one, run } = await import("../src/core/db.ts");
       const earlier = { message_id: "om_demo1", chat_id: "oc_demo", msg_type: "text", content: "修复上线前先把这批测试账号退出白名单，免得漏消息。", create_time: String(Date.now() - 6 * 86400_000), sender: { id: "ou_wang", name: "小王", sender_type: "user" } };
@@ -229,7 +229,7 @@ async function samples(): Promise<Record<string, Card>> {
 
     // 帮你回复 (src/rules/first-look.ts): still looking, with the box to say which way; and answered.
     {
-      const { firstLookCardSpec } = await import("../src/rules/first-look.ts");
+      const { firstLookCardSpec } = await import("../src/loops/rules/listen/first-look.ts");
       const { buildCard } = await import("../src/channels/lark-send.ts");
       const quote = { markdown: "**小王**：退款单 R2026120301 一直显示处理中，用户说钱没到，辛苦看下是卡在哪" };
       cards["first-look-escalate"] = buildCard(firstLookCardSpec({ title: "帮你回复：还在查", subtitle: "群「项目 A 讨论群」 · 关注「退款值班」", color: "blue", blocks: [quote, { fold: { title: "背景和依据", markdown: "- 预查：退款单已提交到支付通道，状态 PROCESSING。\n- 还没看通道回调日志。" } }, { hr: true }, { markdown: "退款已经提交给支付通道，还没收到回调，我继续核。" }, { markdown: "**还在查**：查支付通道回调日志，看是没回调还是回调失败" }] }, { stop: true, dismiss: true, continueDeep: true }) as never);
@@ -249,7 +249,7 @@ async function samples(): Promise<Record<string, Card>> {
       const { submitLineState } = await import("../src/context/items/work/lines.ts");
       const { offerStep } = await import("../src/context/items/work/auto.ts");
       const { attachBrief, sendToday } = await import("../src/context/items/today.ts");
-      const { teachQuestion } = await import("../src/situations/teaching.ts");
+      const { teachQuestion } = await import("../src/loops/situations/teaching.ts");
       const { setParent } = await import("../src/context/items/parent.ts");
       const look = (lineState: string) => { const r = createRun(app, { kind: "agent", spaceId: "personal", title: "看线", input: { lineState } }); app.db.prepare("update runs set status = 'running' where id = ?").run(r.id); return r.id; };
       const a = upsertItem(app, undefined, { kind: "line", title: "示例商城 · 退款改造" }, "user");

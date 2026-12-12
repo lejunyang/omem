@@ -8,7 +8,7 @@ import { AI_MINUTE } from "../src/core/ai-rate-limit.ts";
 import { allProfiles, configSchema, keyedModelEnv, keyedProfiles, providerFormats } from "../src/core/config.ts";
 import { backendAvailable } from "../src/agents/availability.ts";
 import { backendHosts } from "../src/agents/egress-policy.ts";
-import { cachedProbe, probeProfile, saveProbe } from "../src/agents/probe.ts";
+import { cachedProbe, probeProfile, saveProbe } from "../src/loops/improve/probe.ts";
 import { testApp, readyHome } from "./helpers.ts";
 
 const servers: { close(): Promise<unknown> }[] = [];

@@ -9,9 +9,9 @@ import { scanPorts } from "../core/listening.ts";
 import { commandLine, killPid } from "../core/procs.ts";
 import { findSpace } from "../core/spaces.ts";
 import { HttpError, now as isoNow, stripAnsi } from "../core/util.ts";
-import { codeFolders, worktreesOf } from "./code.ts";
+import { codeFolders, worktreesOf } from "../loops/coding/code.ts";
 import { getRun } from "./runs.ts";
-import { setupCommandFor, setupDone, setupKey, workDirOf } from "./workspaces.ts";
+import { setupCommandFor, setupDone, setupKey, workDirOf } from "../loops/coding/branch/workspaces.ts";
 
 /**
  * Previews of a coding delegation's workspace (docs/v2/preview.md): the repository's preview

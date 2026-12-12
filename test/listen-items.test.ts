@@ -21,11 +21,11 @@ import { finishFollow, followAnchor, followContexts, noteItemChange } from "../s
 import { routeWatchedMessages } from "../src/channels/lark-watch.ts";
 import { chatListened, getContext, itemContext, saveContext } from "../src/channels/listen.ts";
 import { itemStateText, migrateItemContexts, setItemListening } from "../src/channels/listen-items.ts";
-import { runActions } from "../src/rules/actions.ts";
-import { confirmRule } from "../src/rules/confirmation.ts";
-import { getRule, saveRule } from "../src/rules/store.ts";
-import { ruleToContext } from "../src/rules/to-listen.ts";
-import type { RuleEvent } from "../src/rules/types.ts";
+import { runActions } from "../src/loops/rules/actions.ts";
+import { confirmRule } from "../src/loops/rules/confirmation.ts";
+import { getRule, saveRule } from "../src/loops/rules/store.ts";
+import { ruleToContext } from "../src/loops/rules/listen/to-listen.ts";
+import type { RuleEvent } from "../src/loops/rules/types.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: App[] = [];

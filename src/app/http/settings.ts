@@ -7,7 +7,7 @@ import { changedSettings, sectionByPath, sections, settingsPatch, settingsView, 
 import { capabilityAccess } from "../../auth/capabilities.ts";
 import { pollNetworkPolicies } from "../../agents/network-policy.ts";
 import { toolAlwaysApproves } from "../../agents/tools.ts";
-import { cachedProbeViews } from "../../agents/probe.ts";
+import { cachedProbeViews } from "../../loops/improve/probe.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { listAgentProfiles } from "../../agents/runner.ts";
@@ -65,7 +65,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     };
   });
   const { validateCommandNames } = await import("../../agents/ai-spec.ts");
-  const { commandNames } = await import("../../agents/commands.ts");
+  const { commandNames } = await import("../../loops/chat/commands.ts");
   server.put("/api/settings", async (req, reply) => {
     const zone = (req.body as { timezone?: unknown } | null)?.timezone;
     if (zone !== undefined && !validZone(zone)) throw new HttpError(400, `不认识的时区：${String(zone)}（填 IANA 名称，如 Asia/Shanghai、UTC）`);
@@ -190,7 +190,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
   // 设置 → 系统 → 命令: every slash command in one list. Changes go through PUT /api/settings (aliases
   // on agents.profiles, shortcuts on commands), which checks the names against each other.
   server.get("/api/commands", async (req) => {
-    const { builtinCommands } = await import("../../agents/commands.ts");
+    const { builtinCommands } = await import("../../loops/chat/commands.ts");
     const { commandConflicts } = await import("../../agents/ai-spec.ts");
     const configured = new Set(app.config.agents.profiles.map(p => p.id));
     const aliases = new Map(allProfiles(app.config).map(p => [p.id, p.aliases ?? []]));

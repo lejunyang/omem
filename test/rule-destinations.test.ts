@@ -3,9 +3,9 @@ import { testApp } from "./helpers.ts";
 import { all, run } from "../src/core/db.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { getRun } from "../src/agents/runs.ts";
-import { ruleGroups, ruleGroupConversation } from "../src/rules/destinations.ts";
-import { saveRule } from "../src/rules/store.ts";
-import { runActions } from "../src/rules/actions.ts";
+import { ruleGroups, ruleGroupConversation } from "../src/loops/rules/destinations.ts";
+import { saveRule } from "../src/loops/rules/store.ts";
+import { runActions } from "../src/loops/rules/actions.ts";
 
 const tick = { key: "tick", kind: "schedule" as const, at: new Date().toISOString(), via: "schedule" as const };
 const input = { name: "值班提醒", description: "每周在项目 A 群提醒", trigger: { event: "schedule" as const, cron: "0 11 * * 1" }, actions: [{ type: "agent" as const, reply: "auto" as const }] };

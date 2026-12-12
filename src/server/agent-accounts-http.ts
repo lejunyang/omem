@@ -41,10 +41,10 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
   server.get("/api/command-troubles/learned", async req => {
     const { plugin, host } = req.query as { plugin?: string; host?: string };
     if (!host && !plugin) throw new HttpError(400, "要给 plugin 或 host=1");
-    return (await import("../agents/command-learning.ts")).learnedExamples(app, host ? null : plugin!);
+    return (await import("../loops/improve/command-learning.ts")).learnedExamples(app, host ? null : plugin!);
   });
   server.delete("/api/command-troubles/learned/:id", async req =>
-    (await import("../agents/command-learning.ts")).deleteExample(app, (req.params as { id: string }).id));
+    (await import("../loops/improve/command-learning.ts")).deleteExample(app, (req.params as { id: string }).id));
   server.delete("/api/credentials/:user/:kind", async req => {
     const { user, kind } = req.params as { user: string; kind: string };
     if (!findUser(app, user) || user === OWNER) throw new HttpError(404, "没有这个成员");

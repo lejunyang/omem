@@ -6,10 +6,10 @@ import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { decide, decisionReady, judgeYesNo, setDecisionFetchForTests } from "../src/core/decision.ts";
-import { aiJudge } from "../src/rules/compile.ts";
+import { aiJudge } from "../src/loops/rules/compile.ts";
 import { decisionGate } from "../src/channels/lark-guest.ts";
 import type { App } from "../src/core/app.ts";
-import type { Rule, RuleEvent } from "../src/rules/types.ts";
+import type { Rule, RuleEvent } from "../src/loops/rules/types.ts";
 
 const servers: { close(): Promise<unknown> }[] = [];
 afterAll(async () => {

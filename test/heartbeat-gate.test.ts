@@ -3,7 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { setKey } from "../src/core/ai-keys.ts";
 import { one, run } from "../src/core/db.ts";
 import { setDecisionFetchForTests } from "../src/core/decision.ts";
-import { gateMaterial, heartbeatGate, keepSkipped, sweepDue, swept, type Fresh } from "../src/agents/heartbeat-gate.ts";
+import { gateMaterial, heartbeatGate, keepSkipped, sweepDue, swept, type Fresh } from "../src/loops/supervise/heartbeat-gate.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";

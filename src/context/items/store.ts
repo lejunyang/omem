@@ -4,7 +4,7 @@ import { lapseItemAsks } from "../../agents/ask-expiry.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { scopeFor } from "../../core/users.ts";
 import { HttpError, json, newId, now, sameJson } from "../../core/util.ts";
-import { emitOmem } from "../../rules/omem-events.ts";
+import { emitOmem } from "../../loops/rules/omem-events.ts";
 import { anchorItemEvent } from "../sources/links/cite-anchors.ts";
 import { noteAutoOutcome } from "./work/auto-cases.ts";
 
@@ -274,7 +274,7 @@ export function upsertItem(app: App, id: string | undefined, input: ItemInput, a
     }
   }
   // An item that ended gives back the workspaces its delegations still hold (their branches stay).
-  if (closing) void import("../../agents/code-branch.ts").then((m) => m.releaseItemWorkspaces(app, id)).catch(() => {});
+  if (closing) void import("../../loops/coding/branch/code-branch.ts").then((m) => m.releaseItemWorkspaces(app, id)).catch(() => {});
   // …and what its runs still ask lapses, its notifications count as read (agents/ask-expiry.ts).
   if (closing) lapseItemAsks(app, id);
   return getItem(app, id);

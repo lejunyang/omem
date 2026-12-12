@@ -5,7 +5,7 @@ import { testApp } from "../../helpers.ts";
 import { stagePlugin } from "./flow-plugin-fixture.ts";
 import { forgetPlugin, loadPlugins, trustPlugin } from "../../../src/plugins/registry.ts";
 import { createRun, registerHandler, getRun, startWorker, stopWorker, updateQueuedRun } from "../../../src/agents/runs.ts";
-import { itemProgress } from "../../../src/agents/progress.ts";
+import { itemProgress } from "../../../src/loops/chat/progress.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { flowView, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";

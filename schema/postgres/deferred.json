@@ -806,16 +806,6 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/agents/code-chain.ts",
-          "line": 353,
-          "static": false
-        },
-        {
-          "file": "src/agents/code-questions.ts",
-          "line": 75,
-          "static": true
-        },
-        {
           "file": "src/channels/lark-doc-approval.ts",
           "line": 32,
           "static": true
@@ -824,6 +814,16 @@
           "file": "src/channels/lark-doc-approval.ts",
           "line": 66,
           "static": true
+        },
+        {
+          "file": "src/loops/coding/code-questions.ts",
+          "line": 75,
+          "static": true
+        },
+        {
+          "file": "src/loops/coding/tasks/code-chain.ts",
+          "line": 353,
+          "static": false
         }
       ]
     },
@@ -903,22 +903,22 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/agents/code-ci.ts",
+          "file": "src/loops/coding/checks/code-ci.ts",
           "line": 51,
           "static": true
         },
         {
-          "file": "src/agents/code-ci.ts",
+          "file": "src/loops/coding/checks/code-ci.ts",
           "line": 231,
           "static": true
         },
         {
-          "file": "src/agents/code-ci.ts",
+          "file": "src/loops/coding/checks/code-ci.ts",
           "line": 404,
           "static": true
         },
         {
-          "file": "src/agents/code-ci.ts",
+          "file": "src/loops/coding/checks/code-ci.ts",
           "line": 447,
           "static": true
         }
@@ -1177,7 +1177,7 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/agents/improve.ts",
+          "file": "src/loops/improve/improve.ts",
           "line": 42,
           "static": true
         }
@@ -1397,12 +1397,12 @@
           "static": true
         },
         {
-          "file": "src/situations/watch.ts",
+          "file": "src/loops/situations/watch.ts",
           "line": 107,
           "static": true
         },
         {
-          "file": "src/situations/watch.ts",
+          "file": "src/loops/situations/watch.ts",
           "line": 108,
           "static": true
         }
@@ -1520,38 +1520,38 @@
           "static": true
         },
         {
-          "file": "src/agents/code-auto-follow.ts",
-          "line": 82,
-          "static": true
-        },
-        {
-          "file": "src/agents/conversation-review.ts",
-          "line": 36,
-          "static": true
-        },
-        {
-          "file": "src/agents/conversation-review.ts",
-          "line": 41,
-          "static": true
-        },
-        {
           "file": "src/agents/inbox.ts",
           "line": 414,
           "static": true
         },
         {
-          "file": "src/agents/live-progress.ts",
+          "file": "src/loops/chat/conversation-review.ts",
+          "line": 36,
+          "static": true
+        },
+        {
+          "file": "src/loops/chat/conversation-review.ts",
+          "line": 41,
+          "static": true
+        },
+        {
+          "file": "src/loops/chat/live-progress.ts",
           "line": 12,
           "static": true
         },
         {
-          "file": "src/agents/live-progress.ts",
+          "file": "src/loops/chat/live-progress.ts",
           "line": 77,
           "static": true
         },
         {
-          "file": "src/agents/say.ts",
+          "file": "src/loops/chat/say.ts",
           "line": 44,
+          "static": true
+        },
+        {
+          "file": "src/loops/coding/code-auto-follow.ts",
+          "line": 82,
           "static": true
         },
         {
@@ -1585,19 +1585,19 @@
           "static": true
         },
         {
-          "file": "src/remote/demos.ts",
-          "line": 269,
-          "static": true
-        },
-        {
-          "file": "src/situations/chat.ts",
+          "file": "src/loops/situations/chat.ts",
           "line": 43,
           "static": false
         },
         {
-          "file": "src/situations/teaching.ts",
+          "file": "src/loops/situations/teaching.ts",
           "line": 21,
           "static": false
+        },
+        {
+          "file": "src/remote/demos.ts",
+          "line": 269,
+          "static": true
         }
       ]
     },
@@ -1976,46 +1976,6 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/agents/code-auto-follow.ts",
-          "line": 59,
-          "static": true
-        },
-        {
-          "file": "src/agents/code-check-state.ts",
-          "line": 16,
-          "static": true
-        },
-        {
-          "file": "src/agents/code-recovery.ts",
-          "line": 103,
-          "static": true
-        },
-        {
-          "file": "src/agents/code-steer.ts",
-          "line": 50,
-          "static": true
-        },
-        {
-          "file": "src/agents/conversation-review.ts",
-          "line": 26,
-          "static": false
-        },
-        {
-          "file": "src/agents/front-desk.ts",
-          "line": 45,
-          "static": true
-        },
-        {
-          "file": "src/agents/improve.ts",
-          "line": 93,
-          "static": true
-        },
-        {
-          "file": "src/agents/outcome-review.ts",
-          "line": 186,
-          "static": true
-        },
-        {
           "file": "src/agents/runs.ts",
           "line": 391,
           "static": false
@@ -2031,8 +1991,48 @@
           "static": true
         },
         {
-          "file": "src/evals/turns.ts",
+          "file": "src/loops/chat/conversation-review.ts",
+          "line": 26,
+          "static": false
+        },
+        {
+          "file": "src/loops/chat/front-desk.ts",
+          "line": 45,
+          "static": true
+        },
+        {
+          "file": "src/loops/coding/checks/code-check-state.ts",
+          "line": 16,
+          "static": true
+        },
+        {
+          "file": "src/loops/coding/code-auto-follow.ts",
+          "line": 59,
+          "static": true
+        },
+        {
+          "file": "src/loops/coding/code-recovery.ts",
+          "line": 103,
+          "static": true
+        },
+        {
+          "file": "src/loops/coding/code-steer.ts",
+          "line": 50,
+          "static": true
+        },
+        {
+          "file": "src/loops/improve/evals/turns.ts",
           "line": 57,
+          "static": true
+        },
+        {
+          "file": "src/loops/improve/improve.ts",
+          "line": 93,
+          "static": true
+        },
+        {
+          "file": "src/loops/improve/outcome-review.ts",
+          "line": 186,
           "static": true
         }
       ]
@@ -2098,7 +2098,7 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/situations/instances.ts",
+          "file": "src/loops/situations/instances.ts",
           "line": 41,
           "static": false
         }
@@ -2386,11 +2386,6 @@
   ],
   "unresolvedRowidReferences": [
     {
-      "file": "src/agents/code-auto-follow.ts",
-      "line": 59,
-      "sql": "select coalesce(json_extract(c.input,'$.continueFrom'),c.id) id\n      from runs r join runs c on c.id=case r.kind when 'code' then r.id when 'review' then json_extract(r.input,'$.codeRunId')\n        when 'ask' then case json_extract(r.input,'$.handoff.kind') when 'code-tasks' then json_extract(r.input,'$.handoff.workId') end end\n      where r.status in ('queued','running') and c.kind='code'\n      union\n      select coalesce(json_extract(c.input,'$.continueFrom'),c.id) from runs c indexed by runs_done_code_verdict\n      where c.kind='code' and c.status='done' and json_extract(c.output,'$.verdict') in\n        ('awaiting-plan','awaiting-design','awaiting-owner','awaiting-assistant','awaiting-peer','awaiting-peer-code',\n         'paused','changes-requested','sync-conflict')\n      -- A previous round can still carry its waiting verdict after the work advanced or was discarded.\n      and not exists (select 1 from runs n where n.kind='code'\n        and json_extract(n.input,'$.continueFrom')=coalesce(json_extract(c.input,'$.continueFrom'),c.id)\n        and ((n.created_at,n.rowid)>(c.created_at,c.rowid)\n          or json_extract(n.output,'$.discardedAt') is not null or json_extract(n.output,'$.appliedAt') is not null))"
-    },
-    {
       "file": "src/agents/runs.ts",
       "line": 391,
       "sql": "select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)\n       and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null\n         or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?\n         or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))\n       and ${…}\n       and (${…})\n       and (not ${…} or coalesce(q.user_id, 'owner') not in (select value from json_each(?)))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'\n         and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))\n     order by ${…}, q.created_at limit 100"
@@ -2486,7 +2481,12 @@
       "sql": "select rowid as k0, ${…} from ${…} where rowid >= ? order by rowid limit 1"
     },
     {
-      "file": "src/situations/teaching.ts",
+      "file": "src/loops/coding/code-auto-follow.ts",
+      "line": 59,
+      "sql": "select coalesce(json_extract(c.input,'$.continueFrom'),c.id) id\n      from runs r join runs c on c.id=case r.kind when 'code' then r.id when 'review' then json_extract(r.input,'$.codeRunId')\n        when 'ask' then case json_extract(r.input,'$.handoff.kind') when 'code-tasks' then json_extract(r.input,'$.handoff.workId') end end\n      where r.status in ('queued','running') and c.kind='code'\n      union\n      select coalesce(json_extract(c.input,'$.continueFrom'),c.id) from runs c indexed by runs_done_code_verdict\n      where c.kind='code' and c.status='done' and json_extract(c.output,'$.verdict') in\n        ('awaiting-plan','awaiting-design','awaiting-owner','awaiting-assistant','awaiting-peer','awaiting-peer-code',\n         'paused','changes-requested','sync-conflict')\n      -- A previous round can still carry its waiting verdict after the work advanced or was discarded.\n      and not exists (select 1 from runs n where n.kind='code'\n        and json_extract(n.input,'$.continueFrom')=coalesce(json_extract(c.input,'$.continueFrom'),c.id)\n        and ((n.created_at,n.rowid)>(c.created_at,c.rowid)\n          or json_extract(n.output,'$.discardedAt') is not null or json_extract(n.output,'$.appliedAt') is not null))"
+    },
+    {
+      "file": "src/loops/situations/teaching.ts",
       "line": 21,
       "sql": "\n    with places as (\n      select c.id from item_materials im join conversations c on im.kind='conversation' and c.id=im.ref where im.item_id=? and c.user_id=?\n      union select c.id from item_materials im join sources s on im.kind='source' and s.id=im.ref\n        join conversations c on s.uri='lark:'||substr(c.external_id,1,instr(c.external_id||'#','#')-1)\n        where im.item_id=? and s.kind='chat' and c.user_id=? and (c.channel='lark' or c.channel glob 'lark:*')\n    ), turns as (\n      select r.id runId, m.id msgId, m.text said, m.created_at at,\n        (select a.text from messages a where a.run_id=r.id and a.role='assistant' and a.conversation_id=c.id order by a.rowid desc limit 1) did,\n        row_number() over(partition by r.id order by m.rowid desc) which\n      from runs r join messages m on m.run_id=r.id join conversations c on c.id=m.conversation_id\n      where r.kind='ask' and r.status='done' and coalesce(r.user_id,'owner')=? and c.user_id=? and m.created_at>=? and m.created_at<=?\n        and ${…} and length(trim(m.text))>0 and (c.id in (select id from places) or exists(select 1 from run_scope where run_id=r.id and kind='item' and key=?))\n    ) select runId,msgId,said,did,at,coalesce((select group_concat(name,'、') from (select distinct json_extract(data,'$.name') name from run_events\n      where run_id=runId and type in ('tool','tool-write') and json_extract(data,'$.name') not in ('omem_help','stay_quiet') limit 8)),'') actions\n    from turns where which=1 and did is not null and length(trim(did))>0 order by at desc limit 12"
     }

@@ -9,7 +9,7 @@ import { getRun } from "../../agents/runs.ts";
 import { flowItem, flowActor } from "../../context/items/tools/flow.ts";
 import { flowRefs } from "../../loops/designs/tools/objects.ts";
 import { evidenceTextSchema } from "../../agents/artifacts.ts";
-import { checkBrief } from "../../agents/brief.ts";
+import { checkBrief } from "../../loops/supervise/brief.ts";
 import { checkEvidencePaths } from "../../context/sources/tools/resolve.ts";
 import { reconcileResultSchema } from "../../loops/flows/reconcile-schema.ts";
 import { larkPost } from "./lark.ts";
@@ -68,8 +68,8 @@ export function registerFlowStageTools() {
     write: true, schema: z.object({ item: z.string(), stage: z.string(), reason: z.string().trim().min(1).max(4000), refs: z.array(z.string()).max(50).optional() }), handler: async (ctx, a) => {
       const item = flowItem(ctx, a.item, "flow"), refs = a.refs ?? [], by = flowActor(ctx);
       await flowRefs(ctx, refs, a.item);
-      const mention = ctx.runId ? getRun(ctx.app, ctx.runId).input.mention as import("../../mentions/channel.ts").MentionInfo | undefined : undefined;
-      if (mention) return JSON.stringify(await (await import("../../mentions/flow.ts")).reopenFromMention(ctx.app, item, a.stage, a.reason, refs, by, mention));
+      const mention = ctx.runId ? getRun(ctx.app, ctx.runId).input.mention as import("../../loops/mentions/channel.ts").MentionInfo | undefined : undefined;
+      if (mention) return JSON.stringify(await (await import("../../loops/mentions/flow.ts")).reopenFromMention(ctx.app, item, a.stage, a.reason, refs, by, mention));
       return JSON.stringify(await (await import("../../loops/flows/engine.ts")).reopenStage(ctx.app, a.item, a.stage, a.reason, refs, by));
     },
   });

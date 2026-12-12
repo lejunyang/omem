@@ -1,6 +1,6 @@
 // Module handlers invoked by tool delivery and by the runtime's tool permission gates.
 import type { App } from "../../core/app.ts";
-import type { WorktreeRef } from "../../agents/worktree-index.ts";
+import type { WorktreeRef } from "../../loops/coding/branch/worktree-index.ts";
 
 export type FinishCheckResult =
   | { hold: true; text: string }

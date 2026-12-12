@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createRun, getRun, listRuns, setRunOutput } from "../src/agents/runs.ts";
-import { claimSteering } from "../src/agents/steer.ts";
+import { claimSteering } from "../src/loops/chat/steer.ts";
 import { threadMessages } from "../src/agents/threads.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { setOwnerInChatForTests } from "../src/channels/lark-guest.ts";
@@ -12,13 +12,13 @@ import { run } from "../src/core/db.ts";
 import { handlingOf } from "../src/core/handling.ts";
 import { OWNER } from "../src/core/users.ts";
 import { now } from "../src/core/util.ts";
-import { runActions } from "../src/rules/actions.ts";
-import { earlierLooksContext, evidenceLines, splitFirstLookText } from "../src/rules/first-look-material.ts";
-import { deliverDeep, deliverFirst, type FirstLookInput, type Outcome } from "../src/rules/first-look.ts";
-import { saveRule } from "../src/rules/store.ts";
-import { saveSituation } from "../src/situations/settings.ts";
-import { startSituation } from "../src/situations/instances.ts";
-import type { RuleEvent } from "../src/rules/types.ts";
+import { runActions } from "../src/loops/rules/actions.ts";
+import { earlierLooksContext, evidenceLines, splitFirstLookText } from "../src/loops/rules/listen/first-look-material.ts";
+import { deliverDeep, deliverFirst, type FirstLookInput, type Outcome } from "../src/loops/rules/listen/first-look.ts";
+import { saveRule } from "../src/loops/rules/store.ts";
+import { saveSituation } from "../src/loops/situations/settings.ts";
+import { startSituation } from "../src/loops/situations/instances.ts";
+import type { RuleEvent } from "../src/loops/rules/types.ts";
 import { testApp } from "./helpers.ts";
 
 let app: ReturnType<typeof testApp>;

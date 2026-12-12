@@ -17,11 +17,11 @@ import { setDecisionFetchForTests } from "../src/core/decision.ts";
 import { handlingOf } from "../src/core/handling.ts";
 import { listNotifications } from "../src/core/notify.ts";
 import { OWNER } from "../src/core/users.ts";
-import { runActions } from "../src/rules/actions.ts";
-import { deliverFirst, resolveDest, RULE_FIRST_LOOKS_PER_DAY, setFirstLookBudgetForTests, type Delivered, type FirstLookInput } from "../src/rules/first-look.ts";
-import { getProbe, listProbes, matchProbe, runProbes, saveProbe } from "../src/rules/probes.ts";
-import { saveRule } from "../src/rules/store.ts";
-import type { RuleEvent } from "../src/rules/types.ts";
+import { runActions } from "../src/loops/rules/actions.ts";
+import { deliverFirst, resolveDest, RULE_FIRST_LOOKS_PER_DAY, setFirstLookBudgetForTests, type Delivered, type FirstLookInput } from "../src/loops/rules/listen/first-look.ts";
+import { getProbe, listProbes, matchProbe, runProbes, saveProbe } from "../src/loops/rules/probes/probes.ts";
+import { saveRule } from "../src/loops/rules/store.ts";
+import type { RuleEvent } from "../src/loops/rules/types.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

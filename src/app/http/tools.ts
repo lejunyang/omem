@@ -1,4 +1,4 @@
-import { noteLiveToolInput } from "../../agents/live-progress.ts";
+import { noteLiveToolInput } from "../../loops/chat/live-progress.ts";
 import { digest, executableName } from "../../agents/operation-policy.ts";
 import { shellToolRuns } from "../../agents/doubao-cli.ts";
 import { join } from "node:path";
@@ -15,9 +15,9 @@ import { approvedExecution, credentialExecution, lendResource, memberExecution, 
 import { borrowedAiLogin, credentialCommand, credentialOutcome, guestCredential, outcomeSchema, reportable } from "../../agents/credential-outcome.ts";
 import { commandGate, gateBurst } from "../../agents/command-gate.ts";
 import { sawCommandGate } from "../../agents/command-gate-watch.ts";
-import { isTaped, recordCommand } from "../../evals/tape.ts";
-import { TAPE_BODY_LIMIT, tapeFilesSchema } from "../../evals/tape-files.ts";
-import { liveCommand } from "../../evals/live-command.ts";
+import { isTaped, recordCommand } from "../../loops/improve/evals/tape.ts";
+import { TAPE_BODY_LIMIT, tapeFilesSchema } from "../../loops/improve/evals/tape-files.ts";
+import { liveCommand } from "../../loops/improve/evals/live-command.ts";
 import { COMMAND_OUTPUT_LIMIT, HttpError } from "../../core/util.ts";
 import { loopbackIp, viaProxy } from "../../server/origin.ts";
 import { bearerToken, bearerToken as bearer } from "../../auth/http.ts";
@@ -246,7 +246,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
     // A rule's run switched to a member who agreed (rules/run-as.ts): declared commands run on their login.
     const registered = app.config.security.protectedCommands.some(c => executableName(c.name) === executableName(b.command));
     const entry = credentialCommand(b.command, b.args);
-    const runAs = ctx.runId && (b.credentialExecution || registered) ? await import("../../rules/run-as.ts") : null;
+    const runAs = ctx.runId && (b.credentialExecution || registered) ? await import("../../loops/rules/run-as.ts") : null;
     const member = runAs?.actingAs(ctx.runId);
     if ((b.retryDenied || b.retryUnknown) && (member || !entry || !b.credentialExecution || !(reportable(ctx) || borrowedAiLogin(ctx))))
       return { decision: "deny", message: "这条命令不能借用别人的登录" };
@@ -334,7 +334,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
     if (unknownEntry && await prepareUnknownRetry({ ...ctx, runId: ctx.runId }, unknownEntry, call.args,
       { execution: { code: call.code, stdout: call.stdout ?? "", stderr: call.stderr ?? Buffer.from(call.output).toString("base64") },
         output: call.output, unrecognized: result.unrecognized })) return { ...result, retryUnknown: true };
-    if (result.reason !== "denied" || app.config.credentials.lending === "off" || (await import("../../rules/run-as.ts")).actingAs(ctx.runId)) return result;
+    if (result.reason !== "denied" || app.config.credentials.lending === "off" || (await import("../../loops/rules/run-as.ts")).actingAs(ctx.runId)) return result;
     const entry = credentialCommand(call.command, call.args);
     if (!entry || !await lendResource(ctx, entry, call.args, call.cwd)) return result;
     return requester === OWNER

@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { autoFollowFor, ensureAutoFollow } from "../src/agents/auto-follow.ts";
+import { autoFollowFor, ensureAutoFollow } from "../src/loops/supervise/auto-follow.ts";
 import { receive } from "../src/agents/inbox.ts";
-import { changeLongTask, getLongTask } from "../src/agents/long-tasks.ts";
-import { editAutoBrief, submitSupervisorReport } from "../src/agents/supervisor-report.ts";
+import { changeLongTask, getLongTask } from "../src/loops/supervise/long-tasks.ts";
+import { editAutoBrief, submitSupervisorReport } from "../src/loops/supervise/supervisor-report.ts";
 import { answerAsk, listAsks } from "../src/agents/asks.ts";
 import { settingsPatch } from "../src/auth/settings-sections.ts";
 import type { App } from "../src/core/app.ts";

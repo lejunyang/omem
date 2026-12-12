@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import "../src/channels/lark-mentions.ts";
 import { one as getOne, run } from "../src/core/db.ts";
-import { mentionChannel, type MentionMessage } from "../src/mentions/channel.ts";
-import { DROP_REASONS, habitLine, noteAsk, noteDecision, noteDraft, noteHandling, noteOwnerAnswered, ownerAnswered, replyHabits, replyStats, settleSamples, typicalReplyLength, wrongDrafts } from "../src/mentions/reply-learn.ts";
+import { mentionChannel, type MentionMessage } from "../src/loops/mentions/channel.ts";
+import { DROP_REASONS, habitLine, noteAsk, noteDecision, noteDraft, noteHandling, noteOwnerAnswered, ownerAnswered, replyHabits, replyStats, settleSamples, typicalReplyLength, wrongDrafts } from "../src/loops/mentions/reply-learn.ts";
 import { testApp } from "./helpers.ts";
 
 const HOUR = 3600_000;

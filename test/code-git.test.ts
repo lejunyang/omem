@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { actCodeGit, readCodeGit } from "../src/agents/code-git.ts";
+import { actCodeGit, readCodeGit } from "../src/loops/coding/branch/code-git.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { git } from "../src/core/git.ts";

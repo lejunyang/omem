@@ -1,5 +1,5 @@
-import { autoFollowFor } from "../../agents/auto-follow.ts";
-import { wakeSupervisor } from "../../agents/supervisor.ts";
+import { autoFollowFor } from "../../loops/supervise/auto-follow.ts";
+import { wakeSupervisor } from "../../loops/supervise/supervisor.ts";
 import { workAgentSpec, workCommand, type BoardDevice, type Destination } from "./work-device.ts";
 import type { WorkResult, WorkRequest } from "./peer-work.ts";
 import type { App } from "../../core/app.ts";

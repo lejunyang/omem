@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { openPairRecord, closePairRecord, finishPairWork, pairNotes, pairProgress, pairSummary, prunePairNotes, deliverLateNotes, observePairRevision } from "../../../../src/loops/chat/pair/pair-notes.ts";
 import { beginSearchLog, recordSearch, recordSearchOpen, recordSearchCites } from "../../../../src/context/search/search-log.ts";
 import { searchRun } from "../../../../src/context/search/trace.ts";
-import { takeSteering, injectSteering } from "../../../../src/agents/steer.ts";
+import { takeSteering, injectSteering } from "../../../../src/loops/chat/steer.ts";
 import { addRunEvent, createRun } from "../../../../src/agents/runs.ts";
 import { createThread } from "../../../../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";

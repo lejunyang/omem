@@ -13,12 +13,12 @@ import { registerListenRoutes } from "../src/channels/listen-http.ts";
 import { all, one } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { itemMaterials } from "../src/context/items/work/materials.ts";
-import { saveRule } from "../src/rules/store.ts";
-import { ruleInputSchema } from "../src/rules/types.ts";
+import { saveRule } from "../src/loops/rules/store.ts";
+import { ruleInputSchema } from "../src/loops/rules/types.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
-import { requireInstance, startSituation } from "../src/situations/instances.ts";
-import { situationPrompt } from "../src/situations/prompt.ts";
-import { requireSituation, saveSituation, situationRuleId } from "../src/situations/settings.ts";
+import { requireInstance, startSituation } from "../src/loops/situations/instances.ts";
+import { situationPrompt } from "../src/loops/situations/prompt.ts";
+import { requireSituation, saveSituation, situationRuleId } from "../src/loops/situations/settings.ts";
 
 const FIRST = "oc_testAlpha";
 const NEXT = "oc_testBeta";

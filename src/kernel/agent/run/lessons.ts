@@ -9,7 +9,7 @@ import { DEFAULT_SPEC_TOOLS, type AgentSpec } from "../../../agents/specs.ts";
 import { expandTools } from "../../../agents/tool-help.ts";
 import { askVectorMatches, memoryScore } from "../../../context/search/asks/ask-vectors.ts";
 import { embeddingSpaces, embedQuery } from "../../../context/search/vectors/embeddings.ts";
-import { asOfContent, memoryWhere, type RunView } from "../../../agents/replay-view.ts";
+import { asOfContent, memoryWhere, type RunView } from "../../../loops/improve/replay-view.ts";
 import { citeText } from "../../../context/sources/links/cite-anchors.ts";
 
 /**

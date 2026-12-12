@@ -24,7 +24,7 @@ import { dreamFolders, dreamFoldersText, markDreamFolders } from "../../../conte
 // 「关注」's lessons from its cases (channels/listen-coach.ts).
 import "../../../channels/listen-coach.ts";
 import "../../../channels/listen-problems.ts";
-import { helpedCounts, replayDreamText } from "../../../agents/replay.ts";
+import { helpedCounts, replayDreamText } from "../../../loops/improve/replay.ts";
 import { agent, quietOf } from "./role.ts";
 import { reviewMemories as reviewWithReplay } from "../../../context/memory/jobs/review.ts";
 
@@ -92,7 +92,7 @@ function itemsOfNote(ctx: RunContext) {
 export async function settleItems(ctx: RunContext) {
   if (typeof ctx.run.input.situationTeaching === "string") {
     const { findItem } = await import("../../../context/items/store.ts");
-    const { teachingTask } = await import("../../../situations/teaching.ts");
+    const { teachingTask } = await import("../../../loops/situations/teaching.ts");
     const item = findItem(ctx.app, ctx.run.input.situationTeaching);
     const task = item?.userId === OWNER && item.status === "done" ? teachingTask(ctx.app, item) : "";
     if (!item || !task) return { quiet: true };
@@ -142,9 +142,9 @@ export async function sendItemDigests(app: App, opts: { except?: string[] } = {}
   // `except`: people whose digest goes on another card (the owner's on 今天, items/today.ts), replays included.
   const skip = new Set(opts.except ?? []);
   // Last night's replays go to the owner's card as a section of their own (agents/replay.ts); none ran → no section.
-  let replays: ReturnType<typeof import("../../../agents/replay.ts").replayDigest> = null;
+  let replays: ReturnType<typeof import("../../../loops/improve/replay.ts").replayDigest> = null;
   if (!skip.has(OWNER)) {
-    const { replayDigest } = await import("../../../agents/replay.ts");
+    const { replayDigest } = await import("../../../loops/improve/replay.ts");
     const replaySince = one<{ value: string }>(app.db, "select value from kv where key = 'replay_digest_at'")?.value ?? new Date(Date.now() - 86400_000).toISOString();
     replays = replayDigest(app, replaySince);
     run(app.db, "insert into kv(key, value) values('replay_digest_at', ?) on conflict(key) do update set value = excluded.value", now());
@@ -228,7 +228,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   // Not awaited: each label asks the decision model, and the patrol does not wait for that.
   void labelReplies(app).catch((e: Error) => console.warn("[omem] 判断回复有没有用失败：", e.message));
   // The sweep reads answers a day old, one stretch at a time (agents/outcome-review.ts).
-  try { (await import("../../../agents/outcome-review.ts")).scheduleOutcomeReview(app); } catch (e) { console.warn("[omem] 回扫回答排队失败：", (e as Error).message); }
+  try { (await import("../../../loops/improve/outcome-review.ts")).scheduleOutcomeReview(app); } catch (e) { console.warn("[omem] 回扫回答排队失败：", (e as Error).message); }
   // What the sweep and settled items nominated is written in batches by the Wiki roles (wiki/distill.ts).
   try { await (await import("../../../context/wiki/distill.ts")).scheduleDistill(app); } catch (e) { console.warn("[omem] 沉淀提名排队失败：", (e as Error).message); }
   // Work files written before results and process records were told apart: filed once (sources/work.ts).
@@ -245,7 +245,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   run(app.db, "insert into kv(key,value) values('heartbeat_at', ?) on conflict(key) do update set value = excluded.value", started);
   // 3. The agent takes minutes and nearly always finds nothing to tell: the decision model screens the
   // new material first (heartbeat-gate.ts). What it screened out is looked at in the next sweep.
-  const gate = await import("../../../agents/heartbeat-gate.ts");
+  const gate = await import("../../../loops/supervise/heartbeat-gate.ts");
   const sweep = watching.length ? gate.sweepDue(app) : [];
   // A tick hands the agent 60 sources at most: what of the skipped ones does not fit waits for the next tick.
   let handed: typeof sweep = [];
@@ -268,15 +268,15 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
       return { quiet: true, reminders: due.length, summary: g.why, gated: true };
     }
   }
-  const owner = (await import("../../../agents/owner-now.ts")).ownerContextText(app, {
+  const owner = (await import("../../../loops/chat/owner-now.ts")).ownerContextText(app, {
     now: true,
     state: true,
     told: watching.map((i) => i.id),
     hints: { 本人此刻: "本人在场听到、看到的内容不用再提醒", "最近 24 小时已经告诉过本人的": "关于下面这些事项，最新的在前，括号里是本人的反应。说过的不再说；要再提，写清和上次相比变了什么", 本人近况: "本人这几周在推进的事：判断一条新材料和本人有没有关系、急不急时参照" },
   });
   // New chat lines, 整理's findings on them, and the chats and people the watched items involve (heartbeat-material.ts).
-  const patrol = (await import("../../../agents/heartbeat-material.ts")).patrolMaterial(app, fresh, last, watching.map((i) => i.id));
-  const toldTitles = new Set((await import("../../../agents/owner-now.ts")).toldOwner(app, watching.map((i) => i.id)).map((t) => `${t.at} ${t.title}`));
+  const patrol = (await import("../../../loops/supervise/heartbeat-material.ts")).patrolMaterial(app, fresh, last, watching.map((i) => i.id));
+  const toldTitles = new Set((await import("../../../loops/chat/owner-now.ts")).toldOwner(app, watching.map((i) => i.id)).map((t) => `${t.at} ${t.title}`));
   const others = sent.filter((n) => !toldTitles.has(`${n.at} ${n.title}`));
   const task = [
     owner,
@@ -382,7 +382,7 @@ export async function dream(ctx: RunContext) {
   // What the 关注, the assistant's own items, the rules and the metrics showed since (agents/proactive.ts):
   // material for proposals to the owner, read against what the owner works on these weeks.
   const { workStateBrief } = await import("../../../context/work/work-state.ts");
-  const proactive = (await import("../../../agents/proactive.ts")).dreamMaterial(app, since, workStateBrief(app, 1500));
+  const proactive = (await import("../../../loops/chat/proactive.ts")).dreamMaterial(app, since, workStateBrief(app, 1500));
   const relations = listSpaces(app).flatMap((s) => relatedSpaces(app, s.id).filter((r) => s.id < r.space).map((r) => `- ${s.id} ↔ ${r.space}${r.note ? `：${r.note}` : ""}`));
   const task = [
     `上次整理：${since}`,
@@ -438,7 +438,7 @@ async function finishDream(ctx: RunContext, task: string, consolidate: ReturnTyp
 
 export async function brief(ctx: RunContext, readsSince: (app: App, since: string) => string) {
   // The weekly report is the same role on the week's material (agents/weekly-report.ts).
-  if ((ctx.run.input as { mode?: string }).mode === "weekly") return (await import("../../../agents/weekly-report.ts")).weeklyReport(ctx);
+  if ((ctx.run.input as { mode?: string }).mode === "weekly") return (await import("../../../loops/supervise/weekly-report.ts")).weeklyReport(ctx);
   const app = ctx.app;
   const until = now();
   const since = one<{ value: string }>(app.db, "select value from kv where key = 'brief_at'")?.value ?? new Date(Date.now() - 86400_000).toISOString();

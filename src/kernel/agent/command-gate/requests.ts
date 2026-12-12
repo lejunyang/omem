@@ -311,7 +311,7 @@ export async function tellRun(app: App, ask: Ask, c: GateContext, note: string) 
   const target = conversationId ? { conversationId } : input.spec ? { spec: input.spec, resumeRunId: runId } : null;
   if (!target) return fallback();
   try {
-    const { fireWake } = await import("../../../agents/wakes.ts");
+    const { fireWake } = await import("../../../loops/supervise/wakes.ts");
     const w = fireWake(app, { note, target, setBy: { runId, agent: "命令审批" }, setAt: ask.createdAt });
     if (w.runId && ask.approved) run(app.db, "update asks set context=json_set(context,'$.retryRunId',?) where id=?", w.runId, ask.id);
     if (w.skipped) fallback();

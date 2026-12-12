@@ -7,7 +7,7 @@ import { addItemEvent, getItem, itemEvents, upsertItem } from "../src/context/it
 import { upsertSource } from "../src/context/sources/store.ts";
 import { persistChatMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
 import "../src/channels/lark-mentions.ts";
-import { handFound } from "../src/mentions/mentions.ts";
+import { handFound } from "../src/loops/mentions/mentions.ts";
 import { citationProblem } from "../src/context/items/notice.ts";
 import { itemNotificationCard, namedCitations } from "../src/channels/item-notification.ts";
 import { recordInteraction, setLarkClient } from "../src/channels/lark-send.ts";

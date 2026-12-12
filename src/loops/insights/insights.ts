@@ -10,7 +10,7 @@ import { runReadableSpaces } from "../../auth/permissions.ts";
 import { DECISION_SCENES } from "../../core/decision-scenes.ts";
 import { HttpError, json, localStamp, truncate } from "../../core/util.ts";
 import { distillStats, KIND_LABELS } from "../../context/wiki/distill.ts";
-import { askerOf, CLEAR_LABELS, replyOutcomes, USEFUL_LABELS } from "../../agents/reply-outcomes.ts";
+import { askerOf, CLEAR_LABELS, replyOutcomes, USEFUL_LABELS } from "../chat/reply-outcomes.ts";
 import { sceneOf, scenes, sceneTable } from "./scenes.ts";
 import type { Breakdown, Metric, RecordRef, Section, Report } from "./types.ts";
 

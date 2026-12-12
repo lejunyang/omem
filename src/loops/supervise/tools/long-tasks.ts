@@ -1,14 +1,14 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { reportSchema as supervisorReportSchema } from "../../../agents/supervisor-schema.ts";
+import { reportSchema as supervisorReportSchema } from "../supervisor-schema.ts";
 import { HttpError } from "../../../core/util.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { runThread, space, inScope, writeSpace } from "../../../kernel/tools/scope.ts";
-import { getLongTask, longTaskInThread, startLongTaskSchema, startLongTask, changeLongTask } from "../../../agents/long-tasks.ts";
+import { getLongTask, longTaskInThread, startLongTaskSchema, startLongTask, changeLongTask } from "../long-tasks.ts";
 import { OWNER, canWrite } from "../../../core/users.ts";
 import { itemAccess } from "../../../context/items/access.ts";
 import { findThread } from "../../../agents/threads.ts";
-import { longTaskText } from "../../../agents/supervisor-command.ts";
+import { longTaskText } from "../supervisor-command.ts";
 import { ownTurn } from "../../../kernel/tools/turn.ts";
 
 export function registerSuperviseReportTool() {
@@ -17,7 +17,7 @@ export function registerSuperviseReportTool() {
     schema: supervisorReportSchema, write: true,
     handler: async (ctx, report) => {
       if (ctx.role !== "supervisor" || !ctx.runId) throw new HttpError(403, "只有跟进角色可以交本轮报告");
-      return (await import("../../../agents/supervisor-report.ts")).submitSupervisorReport(ctx.app, ctx.runId, report);
+      return (await import("../supervisor-report.ts")).submitSupervisorReport(ctx.app, ctx.runId, report);
     },
   });
 }

@@ -3,10 +3,10 @@ import { saveConfig } from "../core/config.ts";
 import { all, one } from "../core/db.ts";
 import { captureSpace } from "../core/capture-space.ts";
 import { truncate } from "../core/util.ts";
-import { addressed } from "../rules/store.ts";
-import { handledKey, registerMentionChannel, type MentionChannel, type MentionChat, type MentionMessage } from "../mentions/channel.ts";
-import { queueMentions } from "../mentions/mentions.ts";
-import { LIMITS, localTime } from "../mentions/triage.ts";
+import { addressed } from "../loops/rules/store.ts";
+import { handledKey, registerMentionChannel, type MentionChannel, type MentionChat, type MentionMessage } from "../loops/mentions/channel.ts";
+import { queueMentions } from "../loops/mentions/mentions.ts";
+import { LIMITS, localTime } from "../loops/mentions/triage.ts";
 import { flattenReplies, isApp, mentionIds, messageText, timeMs, type LarkMessage } from "./lark-messages.ts";
 import { larkCli } from "./lark-cli.ts";
 import { ownerAlreadyHandled } from "./notify-gate.ts";
@@ -23,7 +23,7 @@ import { draftMentionReply, replyHow, sendMentionReply, settleAnsweredDrafts } f
  * read state, the talk around them, the sender), what else takes them here (a watched chat, the bot
  * answering an @ of itself), and how an answer to the asker goes out (mention-reply.ts).
  */
-export type { MentionChat } from "../mentions/channel.ts";
+export type { MentionChat } from "../loops/mentions/channel.ts";
 
 /** Messages older than this when first seen (a chat read for the first time) are history, not someone waiting. */
 const FRESH_MS = 6 * 3600_000;

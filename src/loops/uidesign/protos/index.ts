@@ -27,8 +27,8 @@ import { HttpError, newId, now, truncate } from "../../../core/util.ts";
 import { can } from "../../../auth/permissions.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "../../../agents/asks.ts";
 import { createRun, getRun, setRunOutput, type RunContext } from "../../../agents/runs.ts";
-import type { WorktreeRef } from "../../../agents/worktree-index.ts";
-import { leasedTo, leaseWorkspace, releaseWorkspace, workDirOf } from "../../../agents/workspaces.ts";
+import type { WorktreeRef } from "../../coding/branch/worktree-index.ts";
+import { leasedTo, leaseWorkspace, releaseWorkspace, workDirOf } from "../../coding/branch/workspaces.ts";
 import type { ViewComponent } from "../../../agents/ui-blocks.ts";
 import { inProtoPaths, repoProtoGaps, type RepoProto } from "./repo-proto.ts";
 import type { HandoffArgs, SnapshotArgs } from "./proto-args.ts";
@@ -369,7 +369,7 @@ export async function snapshotProto(app: App, runId: string, a: SnapshotArgs): P
   const previous = p.version ? versionOf(app, p.id, p.version) : null;
   const staged = git(dir, ["diff", "--cached", "--quiet"]);
   if (!staged.ok) {
-    const { identity } = await import("../../../agents/code-branch.ts");
+    const { identity } = await import("../../coding/branch/code-branch.ts");
     const seq = p.version + 1;
     const c = git(dir, [...identity(dir), "commit", "-q", "--no-verify", "-m", `原型 ${p.id} 第 ${seq} 版：${truncate(a.note.split("\n")[0], 72)}`]);
     if (!c.ok) throw new HttpError(500, `提交失败：${c.stderr.trim().slice(0, 300)}`);
@@ -382,7 +382,7 @@ export async function snapshotProto(app: App, runId: string, a: SnapshotArgs): P
   // The repository's quick check.
   let quick: ProtoChecks["quick"] = null;
   if (cfg.quickCheck) {
-    const { repositoryCommand } = await import("../../../agents/code.ts");
+    const { repositoryCommand } = await import("../../coding/code.ts");
     const c = await repositoryCommand(app, getRun(app, runId), wt, cfg.quickCheck, AbortSignal.timeout(QUICK_MS), QUICK_MS);
     quick = { command: cfg.quickCheck, ok: c.code === 0, code: c.code, ms: c.ms, tail: c.output.slice(-3000) };
   }

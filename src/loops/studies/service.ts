@@ -1,4 +1,4 @@
-import { autoFollowFor } from "../../agents/auto-follow.ts";
+import { autoFollowFor } from "../supervise/auto-follow.ts";
 import { checkStudyGate, studyGate } from "./auto-follow.ts";
 import { finishStage } from "../flows/plugins/gates.ts";
 import type { App } from "../../core/app.ts";
@@ -126,7 +126,7 @@ export async function reportTrial(app: App, report: TrialReport, by: FlowActor) 
  * written (or skipped) for this round runs again to merge it.
  */
 export async function recordFollowTrial(app: App, superviseRunId: string, a: FollowTrial) {
-  const { getLongTask } = await import("../../agents/long-tasks.ts");
+  const { getLongTask } = await import("../supervise/long-tasks.ts");
   const task = getLongTask(app, String(getRun(app, superviseRunId).input.longTaskId));
   if (task.sourceKind !== "study" || !task.sourceId) throw new HttpError(400, "只有跟进研究时才能把运行记成研究的试验");
   const itemId = task.sourceId, r = getRun(app, a.run);

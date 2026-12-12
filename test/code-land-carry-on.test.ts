@@ -2,13 +2,13 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { answerAsk, getAsk } from "../src/agents/asks.ts";
-import { behindLanding, confirmBranchRun, landingBranch } from "../src/agents/code-branch.ts";
-import { askConfirm } from "../src/agents/review-chain.ts";
+import { behindLanding, confirmBranchRun, landingBranch } from "../src/loops/coding/branch/code-branch.ts";
+import { askConfirm } from "../src/loops/coding/review/review-chain.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { run as sql } from "../src/core/db.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import type { WorktreeRef } from "../src/agents/worktree-index.ts";
+import type { WorktreeRef } from "../src/loops/coding/branch/worktree-index.ts";
 import { testApp } from "./helpers.ts";
 
 /**

@@ -12,8 +12,8 @@ import { createUser } from "../src/core/users.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { addMessage, createThread } from "../src/agents/threads.ts";
 import { recordLarkSent } from "../src/channels/lark-feedback.ts";
-import { askerOf, backfillReplies, labelReplies, noteReply, replyLine, replyOutcome, replyOutcomeText, reviseReply } from "../src/agents/reply-outcomes.ts";
-import { signalOf } from "../src/agents/replay.ts";
+import { askerOf, backfillReplies, labelReplies, noteReply, replyLine, replyOutcome, replyOutcomeText, reviseReply } from "../src/loops/chat/reply-outcomes.ts";
+import { signalOf } from "../src/loops/improve/replay.ts";
 import { clearInsightsCache, insights } from "../src/loops/insights/insights.ts";
 
 const apps: App[] = [];

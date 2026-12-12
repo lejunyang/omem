@@ -7,7 +7,7 @@ import { backendAvailable } from "./availability.ts";
 import { loadAvoid, loadOf, loadSettings, quotaAvoid, quotaOf, quotaPressure } from "./quota.ts";
 import { NetworkUnavailableError, networkReason } from "./network-policy.ts";
 import { accountOf } from "./sandbox.ts";
-import { probeFor } from "./probe.ts";
+import { probeFor } from "../loops/improve/probe.ts";
 import { resolveModelChoice } from "./models.ts";
 
 /**

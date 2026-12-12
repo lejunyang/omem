@@ -1,15 +1,15 @@
-import { abortBranchSync, activeBranchSync, checkSyncBranch, queueBranchSync, type BranchSync } from "../../../agents/code-round-sync.ts";
+import { abortBranchSync, activeBranchSync, checkSyncBranch, queueBranchSync, type BranchSync } from "../branch/code-round-sync.ts";
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
 import { all, withinTx } from "../../../core/db.ts";
 import { notify } from "../../../core/notify.ts";
 import { createAsk, getAsk, lapseAsk, registerAskHandler, setAskResult } from "../../../agents/asks.ts";
-import { abortSync, syncInProgress, unmerged } from "../../../agents/code-sync.ts";
-import type { CodeSyncConflict } from "../../../agents/code-chain.ts";
+import { abortSync, syncInProgress, unmerged } from "../branch/code-sync.ts";
+import type { CodeSyncConflict } from "../tasks/code-chain.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { getRun, runUser, setRunOutput, type Run } from "../../../agents/runs.ts";
-import type { WorktreeRef } from "../../../agents/worktree-index.ts";
-import { latestRound, roundStage } from "../../../agents/code-steer.ts";
+import type { WorktreeRef } from "../branch/worktree-index.ts";
+import { latestRound, roundStage } from "../code-steer.ts";
 import { OWNER } from "../../../core/users.ts";
 import { type CodeInput, isBranchReview } from "./request.ts";
 import { worktreesOf, codeRepos } from "./worktrees.ts";
@@ -95,8 +95,8 @@ function abortStoppedSync(app: App, r: Run, pending?: CodeSyncConflict[]) {
 
 /** Only the assistant of the exact stopped round can act, and only within the normal round budget. */
 export async function settleCodeSync(app: App, args: { runId: string; callerId: string | null; userId: string; action: "sync_abort" | "sync_retry" | "sync_owner"; note: string; resume?: boolean }, checkSpace: (id: string) => unknown) {
-  const { codeAssistantIn, maxCodeRounds, queueNextCodeRound, saveCodeChain } = await import("../../../agents/code-chain.ts");
-  const { isTaskWork, workState } = await import("../../../agents/code-tasks.ts");
+  const { codeAssistantIn, maxCodeRounds, queueNextCodeRound, saveCodeChain } = await import("../tasks/code-chain.ts");
+  const { isTaskWork, workState } = await import("../tasks/code-tasks.ts");
   const outcome = withinTx(app.db, () => {
     const r = getRun(app, args.runId);
     const target = codeAssistantIn(app, args.callerId, args.userId, r);
@@ -186,7 +186,7 @@ registerAskHandler("code-sync", async (app, ask, ctx) => {
 export async function queueMoveToTarget(app: App, runId: string, userId = OWNER, mode: "merge" | "rebase" = "merge") {
   const run = latestRound(app, runId);
   if (isBranchReview(run)) throw new HttpError(400, "分支评审没有要移动的改动");
-  const tasks = await import("../../../agents/code-tasks.ts");
+  const tasks = await import("../tasks/code-tasks.ts");
   if (tasks.isTaskWork(app, run.id) && (roundStage(run) !== "ended" || tasks.listTasks(app, tasks.workRootOf(app, run.id)).some(task => task.state === "todo" || tasks.stranded(app, task))))
     return requestCodeSync(app, run.id, { pull: true, mode }, userId);
   return queueGitRound(app, run, `${mode === "merge" ? "合并目标分支的最新提交，集中处理冲突" : "将改动变基到目标分支的最新提交"}（冲突交给编码 Agent，解决不了找本人）`, { moveToTarget: true, moveToTargetMode: mode }, userId);
@@ -208,12 +208,12 @@ export async function requestCodeSync(app: App, runId: string, sync: BranchSync,
   if (!selected.length) throw new HttpError(400, "space 只能指定这次交办里的仓库");
   for (const repo of selected) checkSyncBranch(repo.rootPath!, sync.onto);
   queueBranchSync(app, run, selected.map(repo => repo.id), sync);
-  const tasks = await import("../../../agents/code-tasks.ts");
+  const tasks = await import("../tasks/code-tasks.ts");
   const taskMode = !!first.input.taskMode;
   if (userId === OWNER && taskMode) tasks.renewBudget(app, root, Number(run.input.round ?? 1));
   if (roundStage(run) !== "ended") return getRun(app, run.id);
   if (taskMode && tasks.listTasks(app, root).some(task => task.state === "todo" || tasks.stranded(app, task))) {
-    const next = (await import("../../../agents/code-loop.ts")).advanceWork(app, root, { owner: userId === OWNER });
+    const next = (await import("../code-loop.ts")).advanceWork(app, root, { owner: userId === OWNER });
     if (next) return next;
     throw new HttpError(409, "已登记待同步请求，但交办目前不能继续编码");
   }
@@ -222,14 +222,14 @@ export async function requestCodeSync(app: App, runId: string, sync: BranchSync,
 
 /** A round of Git work in the same worktrees: in the delegation's conversation, or standalone (web, CLI). */
 async function queueGitRound(app: App, run: Run, task: string, extraInput: Record<string, unknown>, userId: string, resumeSessionId?: string) {
-  const { codeChainFor, queueNextCodeRound } = await import("../../../agents/code-chain.ts");
+  const { codeChainFor, queueNextCodeRound } = await import("../tasks/code-chain.ts");
   const chain = codeChainFor(app, run);
   if (chain) {
     const next = queueNextCodeRound(app, chain, task, { manual: true, extraInput, resumeSessionId });
     if (!next) throw new HttpError(409, "原交办记录不完整，无法继续");
     return next.run;
   }
-  const { queueStandaloneFix, workRuns } = await import("../../../agents/review-fix.ts");
+  const { queueStandaloneFix, workRuns } = await import("../review/review-fix.ts");
   const rootId = String(run.input.continueFrom ?? run.id);
   return queueStandaloneFix(app, rootId, workRuns(app, rootId).at(-1)!, task, userId, extraInput);
 }

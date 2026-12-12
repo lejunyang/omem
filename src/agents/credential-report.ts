@@ -12,7 +12,7 @@ import { applicationUrl } from "./credential-access.ts";
 import { commandWords, credentialCommand, pluginOutcome, type CommandTrouble } from "./credential-outcome.ts";
 import { reportedFailure } from "./credential-execution.ts";
 import { baseName, type ExecutedCommand } from "./command-record.ts";
-import { rememberReport } from "./command-learning.ts";
+import { rememberReport } from "../loops/improve/command-learning.ts";
 import { addRunEvent, getRun } from "./runs.ts";
 import { credentialMethod } from "./credential-registry.ts";
 import type { App } from "../core/app.ts";

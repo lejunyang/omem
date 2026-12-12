@@ -1,4 +1,4 @@
-import type { LongTask } from "../../../agents/long-tasks.ts";
+import type { LongTask } from "../../supervise/long-tasks.ts";
 import { studyGate, isTrials, isFixes } from "./studies.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";

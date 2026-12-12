@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { def } from "../../kernel/tools/registry.ts";
-import { changeWords } from "../../agents/behavior-changes.ts";
+import { changeWords } from "../../loops/improve/behavior-changes.ts";
 
 export function registerSubmitPlaybookTool() {
   def({

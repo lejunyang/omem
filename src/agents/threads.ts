@@ -2,7 +2,7 @@ import { emitTelemetry } from "../plugins/telemetry.ts";
 import { telemetryMessageScope } from "../plugins/telemetry-context.ts";
 import { captureSpace } from "../core/capture-space.ts";
 import { plainAgentMarkup } from "../core/agent-markup.ts";
-import { noteReply } from "./reply-outcomes.ts";
+import { noteReply } from "../loops/chat/reply-outcomes.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { CONVERSATION_TITLE_MAX, HttpError, json, newId, now, truncate, localStamp } from "../core/util.ts";
@@ -55,7 +55,7 @@ export type ThreadSettings = {
   /** /topic explicitly keeps this topic independent, even when the chat uses mode=chat. */
   isolatedTopic?: boolean;
   /** Original conversation and completed turns selected for the owner’s private review. */
-  conversationReview?: import("./conversation-review.ts").ConversationReview;
+  conversationReview?: import("../loops/chat/conversation-review.ts").ConversationReview;
   /** An in-chat review session (/review): the card being asked and whether its answer was shown. */
   review?: { cardId: string; stage: "front" | "rate"; goalId?: string; done: number } | null;
   /** Feishu chats this thread's agent may post into, and whether posts are drafts for the owner. */

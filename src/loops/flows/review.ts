@@ -5,7 +5,7 @@ import { json, localStamp, now, truncate } from "../../core/util.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
 import { flowReviewOn } from "../../core/member-assist.ts";
 import { createRun, registerHandler, runsInLane, runUser } from "../../agents/runs.ts";
-import { quietReason } from "../../agents/quiet.ts";
+import { quietReason } from "../chat/quiet.ts";
 import { getItem } from "../../context/items/store.ts";
 import { listFlows } from "./definitions.ts";
 import { gateGrants, gateStreak } from "./gates.ts";

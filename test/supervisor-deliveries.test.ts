@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { addRunEvent, createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { answerAsk, createAsk, getAsk, listAsks, registerAskHandler } from "../src/agents/asks.ts";
-import { getLongTask, startLongTask } from "../src/agents/long-tasks.ts";
-import { checkSupervisorTimer, patchSupervisorState, wakeSupervisor } from "../src/agents/supervisor.ts";
-import { deliveriesForOwner, submitSupervisorReport, supervisorProgressText } from "../src/agents/supervisor-report.ts";
-import { reportSchema } from "../src/agents/supervisor-schema.ts";
+import { getLongTask, startLongTask } from "../src/loops/supervise/long-tasks.ts";
+import { checkSupervisorTimer, patchSupervisorState, wakeSupervisor } from "../src/loops/supervise/supervisor.ts";
+import { deliveriesForOwner, submitSupervisorReport, supervisorProgressText } from "../src/loops/supervise/supervisor-report.ts";
+import { reportSchema } from "../src/loops/supervise/supervisor-schema.ts";
 import { all, run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";
 
@@ -32,7 +32,7 @@ describe("跟进和等本人推送的交付", () => {
   it("列出本任务评审通过的交付；本人在合成的问题上选确认，宿主逐个确认推送", async () => {
     // The real handler pushes the branch; here it only records which card was confirmed how.
     const pushed: { id: string; choice: number | null }[] = [];
-    await import("../src/agents/review-chain.ts");
+    await import("../src/loops/coding/review/review-chain.ts");
     registerAskHandler("review-done", async (_app, ask) => { pushed.push({ id: ask.id, choice: ask.choice ?? null }); });
     const { app, task, round } = await setup();
     const mine = createRun(app, { kind: "code", title: "改说明", input: { longTaskId: task.id }, userId: "owner" });
@@ -61,7 +61,7 @@ describe("跟进和等本人推送的交付", () => {
 
   it("本人选别的选项时不推送", async () => {
     const pushed: string[] = [];
-    await import("../src/agents/review-chain.ts");
+    await import("../src/loops/coding/review/review-chain.ts");
     registerAskHandler("review-done", async (_app, ask) => { pushed.push(ask.id); });
     const { app, task, round } = await setup();
     const mine = createRun(app, { kind: "code", title: "改说明", input: { longTaskId: task.id }, userId: "owner" });

@@ -216,7 +216,7 @@ export async function promoteProto(app: App, a: PromoteInput): Promise<{ proto: 
   const v = protoVersions(app, p.id).find((x) => x.seq === p.confirmedVersion);
   if (!v) throw new HttpError(409, `找不到确认的第 ${p.confirmedVersion} 版`);
   if (p.promote) {
-    const { codeWork } = await import("../../../agents/code-works.ts");
+    const { codeWork } = await import("../../coding/tasks/code-works.ts");
     const w = codeWork(app, p.promote.runId);
     if (w && w.stage.group !== "ended" && at(p.stage) < at("migrated")) throw new HttpError(409, `已经有一个转正交办在做：${p.promote.runId}（${w.stage.text}）。接着改用 continue_code_run`);
   }
@@ -224,7 +224,7 @@ export async function promoteProto(app: App, a: PromoteInput): Promise<{ proto: 
   if (!repo.rootPath) throw new HttpError(400, `仓库空间 ${repo.id} 没有关联目录`);
   const branch = a.branch?.trim() || undefined;
   if (branch) {
-    const { openDelegationOn } = await import("../../../agents/review-fix.ts");
+    const { openDelegationOn } = await import("../../coding/review/review-fix.ts");
     const open = openDelegationOn(app, [repo.id], branch, a.userId);
     if (open) throw new HttpError(409, `分支 ${branch} 上已有没确认的交办 ${open.id}（${open.title}）`);
   }
@@ -248,8 +248,8 @@ export async function promoteProto(app: App, a: PromoteInput): Promise<{ proto: 
   const checklist = await checklistText(app);
   const repoSkill = conv?.skill ? await skillText(app, conv.skill) : null;
   const task = promoteTask(app, { p, v, mainLine, start: start?.commit, checkCommand, promoteCheck: conv?.check, repoSkill: conv?.skill ? { name: conv.skill, body: repoSkill } : null, checklist, note: a.note });
-  const { homeSpace } = await import("../../../agents/code.ts");
-  const { queueCodeWork } = await import("../../../agents/code-delegate.ts");
+  const { homeSpace } = await import("../../coding/code.ts");
+  const { queueCodeWork } = await import("../../coding/code-delegate.ts");
   const r = queueCodeWork(app, {
     spaceId: homeSpace(app, undefined, itemId, [repo.id]),
     title: truncate(`转正：${p.title}`, 80),
@@ -318,7 +318,7 @@ export function promoteTask(app: App, o: { p: UiProto; v: ProtoVersion; mainLine
 export async function settleProtoPromotion(app: App, id: string): Promise<UiProto> {
   const p = getProto(app, id);
   if (!p.promote || at(p.stage) >= at("migrated") || !p.confirmedVersion || p.status === "dropped") return p;
-  const { codeWork } = await import("../../../agents/code-works.ts");
+  const { codeWork } = await import("../../coding/tasks/code-works.ts");
   const w = codeWork(app, p.promote.runId);
   if (!w) return p;
   const last = w.roundList.at(-1);
@@ -327,7 +327,7 @@ export async function settleProtoPromotion(app: App, id: string): Promise<UiProt
   if (!approved && !shipped) return p;
   let gate: ProtoPromote["gateCheck"];
   if (p.promote.promoteCheck && p.promote.checkCommand) {
-    const { checkHistoryOf } = await import("../../../agents/code-check-state.ts");
+    const { checkHistoryOf } = await import("../../coding/checks/code-check-state.ts");
     // A delegation by tasks keeps check evidence per commit; one by rounds keeps each round's check with its repositories.
     const ev = checkHistoryOf(app, w.rootId).find((e) => e.space === p.repoSpaceId && e.full === p.promote!.checkCommand && e.mode !== "skip");
     if (ev) gate = { command: p.promote.promoteCheck, ok: ev.passed, commit: ev.head, runId: w.latestId, at: now() };
@@ -366,7 +366,7 @@ export function watchPromotions(app: App) {
     const r = one<{ kind: string }>(app.db, "select kind from runs where id = ?", e.runId);
     if (r?.kind !== "code" && r?.kind !== "review") return;
     void (async () => {
-      const { workRootOf } = await import("../../../agents/code-tasks.ts");
+      const { workRootOf } = await import("../../coding/tasks/code-tasks.ts");
       const root = workRootOf(app, e.runId);
       for (const row of all<{ id: string }>(app.db, "select id from uidesign_protos where promote_run_id = ? limit 5", root)) await settleProtoPromotion(app, row.id);
     })().catch((err: Error) => console.warn(`[omem] 原型转正的交办收尾失败：${err.message}`));

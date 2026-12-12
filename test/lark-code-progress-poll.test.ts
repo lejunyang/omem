@@ -4,8 +4,8 @@ import { dropFailure, failWrites } from "./db-backends.ts";
 import { run } from "../src/core/db.ts";
 import { createThread, updateThread } from "../src/agents/threads.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
-import { codeChainFor } from "../src/agents/code-chain.ts";
-import { addTask } from "../src/agents/code-tasks.ts";
+import { codeChainFor } from "../src/loops/coding/tasks/code-chain.ts";
+import { addTask } from "../src/loops/coding/tasks/code-tasks.ts";
 import { registerCodeProgress } from "../src/channels/lark-code-progress.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 
@@ -16,8 +16,8 @@ vi.mock("../src/core/git.ts", async (orig) => {
   const m = await orig<typeof import("../src/core/git.ts")>();
   return { ...m, git: (...a: Parameters<typeof m.git>) => { counts.git++; return m.git(...a); } };
 });
-vi.mock("../src/agents/code-tasks.ts", async (orig) => {
-  const m = await orig<typeof import("../src/agents/code-tasks.ts")>();
+vi.mock("../src/loops/coding/tasks/code-tasks.ts", async (orig) => {
+  const m = await orig<typeof import("../src/loops/coding/tasks/code-tasks.ts")>();
   return { ...m, recordedTasks: (...a: Parameters<typeof m.recordedTasks>) => { counts.cards++; return m.recordedTasks(...a); } };
 });
 

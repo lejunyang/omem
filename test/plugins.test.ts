@@ -5,7 +5,7 @@ import { all, one, run } from "../src/core/db.ts";
 import { mergeLibrary } from "../src/core/pull.ts";
 import { prepareRun } from "../src/agents/runner.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
-import { listRules } from "../src/rules/store.ts";
+import { listRules } from "../src/loops/rules/store.ts";
 import { savePluginSettings } from "../src/plugins/settings.ts";
 import { createUser } from "../src/core/users.ts";
 import { createSpace, findSpace, relateSpaces, updateSpace } from "../src/core/spaces.ts";

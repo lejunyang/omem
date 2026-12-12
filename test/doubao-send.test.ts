@@ -10,7 +10,7 @@ import { saveLarkSecret } from "../src/channels/lark-setup.ts";
 import { rememberPerson } from "../src/channels/lark-people.ts";
 import { doubaoSelfTest, doubaoSendStatus, parseDoubaoReport, sendViaDoubao, setDoubaoVerifyDelaysForTests } from "../src/channels/doubao-send.ts";
 import { decideMentionReply } from "../src/channels/mention-reply.ts";
-import { replyToAsker, type MentionInfo } from "../src/mentions/mentions.ts";
+import { replyToAsker, type MentionInfo } from "../src/loops/mentions/mentions.ts";
 import { testApp } from "./helpers.ts";
 
 const ok = (data: unknown) => new Response(JSON.stringify({ code: 0, msg: "success", data }), { headers: { "content-type": "application/json" } });

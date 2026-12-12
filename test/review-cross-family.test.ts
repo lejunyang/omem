@@ -3,14 +3,14 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { testApp } from "./helpers.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
-import { reviewRound, crossFamilyExecution } from "../src/agents/review-chain.ts";
+import { reviewRound, crossFamilyExecution } from "../src/loops/coding/review/review-chain.ts";
 import { runBackend } from "../src/agents/dispatch.ts";
-import { recordReview, reviewFor, coderAI, independenceWarnings, defaultReviewSettings } from "../src/agents/review.ts";
-import { addTask, taskList, thirdFixText } from "../src/agents/code-tasks.ts";
+import { recordReview, reviewFor, coderAI, independenceWarnings, defaultReviewSettings } from "../src/loops/coding/review/review.ts";
+import { addTask, taskList, thirdFixText } from "../src/loops/coding/tasks/code-tasks.ts";
 import { run } from "../src/core/db.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { markDown } from "../src/agents/capacity.ts";
-import { saveProbe } from "../src/agents/probe.ts";
+import { saveProbe } from "../src/loops/improve/probe.ts";
 import type { Execution } from "../src/agents/execution.ts";
 
 const metrics = { "change.lines": 40, "change.codeLines": 40, "change.files": 1, "change.repos": 1, "change.paths": ["refund.ts"], "change.checksPassed": true, "task.text": "退款" };

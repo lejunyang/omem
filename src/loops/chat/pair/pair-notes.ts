@@ -8,8 +8,8 @@ import { can } from "../../../auth/permissions.ts";
 import { requireReadable } from "../../../auth/visibility.ts";
 import { readPage } from "../../../context/wiki/store.ts";
 import { observeSearchRun } from "../../../context/search/search-log.ts";
-import { trackLiveProgress } from "../../../agents/live-progress.ts";
-import { queueRunSteering } from "../../../agents/steer.ts";
+import { trackLiveProgress } from "../live-progress.ts";
+import { queueRunSteering } from "../steer.ts";
 import { prunePairChecks } from "./pair-checks.ts";
 import { PAIR_LABELS } from "./pair-labels.ts";
 

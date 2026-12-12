@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
-import { openDelegationOn } from "../src/agents/review-fix.ts";
+import { openDelegationOn } from "../src/loops/coding/review/review-fix.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { testApp } from "./helpers.ts";

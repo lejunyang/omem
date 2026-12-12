@@ -2,11 +2,11 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
-import { ignoredText, worktreesOf, type IgnoredFiles } from "../../../agents/code.ts";
-import { addTask, followDepth, getTask, listTasks, SIMPLIFY_LINES, retryTask, revertsCleanly, scheduleRevert, taskLabel, updateTask, workRootOf, TASK_STATE_LABEL, type CodeTask } from "../../../agents/code-tasks.ts";
-import { checkScope, verifyGroup } from "../../../agents/code-overlap.ts";
-import type { RoundContext } from "../../../agents/review-chain.ts";
-import { checkLabel } from "../../../agents/review.ts";
+import { ignoredText, worktreesOf, type IgnoredFiles } from "../code.ts";
+import { addTask, followDepth, getTask, listTasks, SIMPLIFY_LINES, retryTask, revertsCleanly, scheduleRevert, taskLabel, updateTask, workRootOf, TASK_STATE_LABEL, type CodeTask } from "../tasks/code-tasks.ts";
+import { checkScope, verifyGroup } from "../branch/code-overlap.ts";
+import type { RoundContext } from "../review/review-chain.ts";
+import { checkLabel } from "../review/review.ts";
 import type { Run } from "../../../agents/runs.ts";
 
 export const roundOf = (r: Run) => Number((r.input as { round?: number }).round ?? 1);

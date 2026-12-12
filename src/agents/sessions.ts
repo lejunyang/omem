@@ -5,9 +5,9 @@ import { pairSettings, checkSettings, watchSettings, doubleSettings, pairHistory
 import type { BrowserOrigin } from "../remote/browser-tools.ts";
 import { hasRoom } from "./capacity.ts";
 import { pickOf, policyReason, scopedProfiles, waitForPolicy } from "./ai-policy.ts";
-import { instanceOfThread } from "../situations/instances.ts";
-import { situationLookMaterial, situationPrompt } from "../situations/prompt.ts";
-import { setActing } from "../rules/acting.ts";
+import { instanceOfThread } from "../loops/situations/instances.ts";
+import { situationLookMaterial, situationPrompt } from "../loops/situations/prompt.ts";
+import { setActing } from "../loops/rules/acting.ts";
 import { contextOfConversation, getContext } from "../channels/listen.ts";
 import { credentialSucceeded } from "./credentials.ts";
 import { beginNetworkAttempt, networkEnvironment, networkProfile, refreshForRun } from "./network-policy.ts";
@@ -29,7 +29,7 @@ import { answeringNow, getRun, setRunOutput, stoppedMeanwhile, type RunContext }
 import { getThread, guestSender, updateThread, type Thread, type ThreadMessage } from "./threads.ts";
 import { retargetToolToken, revokeToolToken, toolContextForToken } from "./tools.ts";
 import { isAgentRunError, replyOf, sessionPrompt, type AgentEvent } from "./types.ts";
-import { WAKE_NOTE } from "./wakes.ts";
+import { WAKE_NOTE } from "../loops/supervise/wakes.ts";
 import { answerRelay } from "../core/ai-relay-addr.ts";
 import { sessionCleanup } from "./session-cleanup.ts";
 import { savePersonSession, type PersonSession } from "./person-sessions.ts";
@@ -42,7 +42,7 @@ import { accountOf } from "./sandbox.ts";
 import { afterTurn, loadAvoid, noteRateLimit, quotaPressure, refreshLoads } from "./quota.ts";
 import { workStateBrief, workStateStamp } from "../context/work/work-state.ts";
 import { peopleChatsContext, speakersOfChat } from "../context/sources/run-context.ts";
-import { awarenessNote } from "./awareness.ts";
+import { awarenessNote } from "../loops/chat/awareness.ts";
 import type { Execution } from "./execution.ts";
 import { type Live, live, liveFor, release, releaseAll, keepAlive, sessionForTurn, sessionKeys } from "../kernel/agent/session/live.ts";
 import { skillsForTurn, passiveForTurn, recalledForTurn } from "../kernel/agent/session/recall.ts";
@@ -105,7 +105,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   // A 持续跟进 that works for a member who agreed (knobs.forMember): the round works for them, like a
   // rule's run after act_as with runAsFor member (rules/acting.ts) — drafts, notices and cards go to them.
   if (situation) {
-    const { situationMember } = await import("../situations/settings.ts");
+    const { situationMember } = await import("../loops/situations/settings.ts");
     const member = situationMember(app, situation.contextId);
     if (member) setActing(ctx.run.id, member, true);
   }
@@ -319,7 +319,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     { heading: ownerTurn ? "## 这个群和常和本人打交道的人" : "## 这个群和常发言的人（整理记下的画像）", lines: false, maxChars: 1800 }) : "";
   const ownerCold = (brief: string) => [...(brief ? [`## 本人近况\n\n${brief}`] : []), ...(known ? [known] : [])];
   const review = ownerTurn && t.settings.conversationReview && !promptOverride
-    ? (await import("./conversation-review.ts")).conversationReviewContext(app, t.settings.conversationReview, userId, toolContextForToken(app, prep.token)?.spaces ?? null) : "";
+    ? (await import("../loops/chat/conversation-review.ts")).conversationReviewContext(app, t.settings.conversationReview, userId, toolContextForToken(app, prep.token)?.spaces ?? null) : "";
   const continuing = canResume || !!liveFor(threadId, person);
   const seenKey = `${threadId}\n${person ?? ""}`;
   const hits = await passiveForTurn(app, ctx.run.id, seenKey, prep, said, continuing);
@@ -332,7 +332,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   // The bot @-ed about messages 帮你回复 already looked at (the topic's, the quoted one): what it and the
   // deep run after it found, for this person's own turn only.
   const earlier = !watched && !coordinate && !handoff && !woken && !promptOverride && chatId && personalTurn && ctx.run.kind !== "guest"
-    ? (await import("../rules/first-look-material.ts")).earlierLooksContext(app, chatId, lookedAbout(app, chatId, messages), userId) : "";
+    ? (await import("../loops/rules/listen/first-look-material.ts")).earlierLooksContext(app, chatId, lookedAbout(app, chatId, messages), userId) : "";
   if (earlier) ctx.event("status", { text: "带上帮你回复之前在这里查到的" });
   let sentFocus = false;
   const switched = ctx.run.input.ai as Execution | undefined;

@@ -3,7 +3,7 @@ import { readLarkSecrets } from "../channels/lark-setup.ts";
 import { larkActor, larkCli, setLarkCredentials } from "../channels/lark-cli.ts";
 import { HttpError } from "../core/util.ts";
 import { OWNER, userName } from "../core/users.ts";
-import { consented } from "../rules/run-as.ts";
+import { consented } from "../loops/rules/run-as.ts";
 import { accessToken, featuresOff, staleToken } from "./connections.ts";
 import { findConnection } from "./vault.ts";
 import { larkCommandFeatures } from "./features.ts";

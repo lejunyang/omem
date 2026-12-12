@@ -10,7 +10,7 @@ import { backendAvailable } from "./availability.ts";
 import { excluded, hasRoom, limitOf, pressureRank, usedOf } from "./capacity.ts";
 import { automaticNames, backendProgram, commonBackendAliases, defaultModelFamilies, normalizeProgram } from "./backend-names.ts";
 import { pairedIn } from "../core/peers.ts";
-import { cachedProbe } from "./probe.ts";
+import { cachedProbe } from "../loops/improve/probe.ts";
 import { modelFamily } from "./families.ts";
 import { quotaPressure, quotaView } from "./quota.ts";
 import { runClass, runClasses, type RunClass } from "./run-classes.ts";

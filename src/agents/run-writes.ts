@@ -3,8 +3,8 @@ import { all, one } from "../core/db.ts";
 import { json } from "../core/util.ts";
 import { can } from "../auth/permissions.ts";
 import { accessibleSpaces, OWNER } from "../core/users.ts";
-import { findRule } from "../rules/store.ts";
-import { ruleSummary, ruleVisible } from "../rules/visibility.ts";
+import { findRule } from "../loops/rules/store.ts";
+import { ruleSummary, ruleVisible } from "../loops/rules/visibility.ts";
 import type { Run } from "./runs.ts";
 
 /** Where a write can be opened: an original, a memory, a Wiki page, an item, a rule. */

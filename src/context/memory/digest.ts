@@ -8,7 +8,7 @@ import { effectiveLevel, filterSql, LEVEL_LABELS, LEVELS, levelSql, nodeLevels, 
 import { catalog, nodePath, sourcesUnder } from "../sources/catalog.ts";
 import { chatFacts, factLine } from "../sources/intake/chat-brief.ts";
 import { executionSchema, type Execution } from "../../agents/execution.ts";
-import { quietReason } from "../../agents/quiet.ts";
+import { quietReason } from "../../loops/chat/quiet.ts";
 import { runRole } from "../../agents/runner.ts";
 import { createRun, getRun, registerHandler } from "../../agents/runs.ts";
 import { readAgentSpec } from "../../agents/specs.ts";

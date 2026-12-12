@@ -6,11 +6,11 @@ import { botInvitedToMeeting, groupMeetingStarted, meetingEnded, ownerJoinedMeet
 import { setLarkClient } from "../../../../src/channels/lark-send.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { addNotificationSink, listNotifications, notify, releaseLater } from "../../../../src/core/notify.ts";
-import { evaluate, eventReader } from "../../../../src/rules/conditions.ts";
-import { listFirings, saveRule, getRule } from "../../../../src/rules/store.ts";
-import { testRule } from "../../../../src/rules/engine.ts";
-import { meetingConfirmation } from "../../../../src/rules/meeting.ts";
-import type { Condition, RuleEvent } from "../../../../src/rules/types.ts";
+import { evaluate, eventReader } from "../../../../src/loops/rules/conditions.ts";
+import { listFirings, saveRule, getRule } from "../../../../src/loops/rules/store.ts";
+import { testRule } from "../../../../src/loops/rules/engine.ts";
+import { meetingConfirmation } from "../../../../src/loops/rules/listen/meeting.ts";
+import type { Condition, RuleEvent } from "../../../../src/loops/rules/types.ts";
 import { createThread } from "../../../../src/agents/threads.ts";
 
 describe("meeting rule conditions", () => {

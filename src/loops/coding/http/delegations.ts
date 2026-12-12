@@ -4,8 +4,8 @@ import { existsSync } from "node:fs";
 import { listAgentSpecs, readAgentSpec } from "../../../agents/specs.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { applyCodeRun, codeApplyTargets, codeRunsAt, codeRepos, discardCodeRun } from "../../../agents/code.ts";
-import { actCodeGit, codeGitActionSchema, readCodeGit } from "../../../agents/code-git.ts";
+import { applyCodeRun, codeApplyTargets, codeRunsAt, codeRepos, discardCodeRun } from "../code.ts";
+import { actCodeGit, codeGitActionSchema, readCodeGit } from "../branch/code-git.ts";
 import { resolveRunProfile } from "../../../agents/runner.ts";
 import type { RoleName } from "../../../core/config.ts";
 import { cancelRun, getRun, reviewRounds } from "../../../agents/runs.ts";
@@ -18,7 +18,7 @@ import { requestReviewAudience } from "../../../auth/routes.ts";
 import { audit, canAccessRun, canReadRun, requirePerm } from "../../../auth/permissions.ts";
 import { accessibleSpaces, OWNER, scopeFor } from "../../../core/users.ts";
 import { getItem } from "../../../context/items/store.ts";
-import { queueCodeWork } from "../../../agents/code-delegate.ts";
+import { queueCodeWork } from "../code-delegate.ts";
 import { workItem } from "../../../context/items/work/materials.ts";
 import { readRunFile, type RunFile } from "../../../agents/run-file.ts";
 import { q, who } from "../../../kernel/http/request.ts";
@@ -45,7 +45,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     // Stopping a coding round from the page is the owner's stop: no automatic round after it.
     const r = getRun(app, id);
     if (r.kind === "code" && ["queued", "running"].includes(r.status)) {
-      const { stopCodeWork } = await import("../../../agents/code-steer.ts");
+      const { stopCodeWork } = await import("../code-steer.ts");
       stopCodeWork(app, id, "本人在网页上停下");
       return getRun(app, id);
     }
@@ -59,7 +59,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   server.post("/api/runs/:id/code-here", async (req) => {
     const id = (req.params as { id: string }).id;
     ownRun(req, id);
-    return (await import("../../../agents/review-fix.ts")).codeHere(app, id, who(req));
+    return (await import("../review/review-fix.ts")).codeHere(app, id, who(req));
   });
   server.get("/api/runs/:id/apply-targets",async (req) => codeApplyTargets(app, (req.params as { id: string }).id));
   server.post("/api/runs/:id/apply", async (req) => {
@@ -72,13 +72,13 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const id = (req.params as { id: string }).id;
     const owner = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", id)?.user_id;
     if (who(req) !== OWNER && owner !== who(req)) throw new HttpError(404, "运行不存在");
-    return (await import("../../../agents/code-branch.ts")).branchStatus(app, id);
+    return (await import("../branch/code-branch.ts")).branchStatus(app, id);
   });
   server.post("/api/runs/:id/branch", async (req) => {
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ space: z.string().min(1), action: z.enum(["rename", "checkout", "squash"]), name: z.string().trim().max(200).optional(), message: z.string().trim().max(10000).optional() }), req.body);
     if (who(req) !== OWNER) throw new HttpError(403, "分支操作只对本人开放");
-    const m = await import("../../../agents/code-branch.ts");
+    const m = await import("../branch/code-branch.ts");
     if (b.action === "rename") return m.renameWorkBranch(app, id, b.space, b.name ?? "");
     if (b.action === "checkout") return m.checkoutInMain(app, id, b.space);
     return m.squashWorkBranch(app, id, b.space, b.message ?? "");
@@ -88,7 +88,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ onto: z.string().trim().min(1).max(200), mode: z.enum(["merge", "rebase"]).optional() }), req.body);
     if (who(req) !== OWNER) throw new HttpError(403, "分支操作只对本人开放");
-    return (await import("../../../agents/code.ts")).queueSyncRound(app, id, { onto: b.onto, mode: b.mode ?? "merge" }, who(req));
+    return (await import("../code.ts")).queueSyncRound(app, id, { onto: b.onto, mode: b.mode ?? "merge" }, who(req));
   });
   server.get("/api/runs/:id/git", async (req) => {
     const { space } = q(z.object({ space: z.string().min(1) }), req.query);
@@ -106,17 +106,17 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const id = (req.params as { id: string }).id;
     const owner = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", id)?.user_id;
     if (who(req) !== OWNER && owner !== who(req)) throw new HttpError(404, "运行不存在");
-    return (await import("../../../agents/code.ts")).queueMoveToTarget(app, id, who(req), body.mode);
+    return (await import("../code.ts")).queueMoveToTarget(app, id, who(req), body.mode);
   });
   // CI of what the delegation pushed (agents/code-ci.ts): its watches, and look again / stop / fix once more.
   server.get("/api/runs/:id/ci", async (req) => {
-    const m = await import("../../../agents/code-ci.ts");
+    const m = await import("../checks/code-ci.ts");
     const user = who(req);
     return { watches: m.ciWatchesFor(app, user, { runId: (req.params as { id: string }).id }, scopeFor(app, user, null)) };
   });
   server.post("/api/runs/:id/ci", async (req) => {
     const b = q(z.object({ action: z.enum(["recheck", "stop", "fix"]), watch: z.string().optional() }), req.body);
-    const m = await import("../../../agents/code-ci.ts");
+    const m = await import("../checks/code-ci.ts");
     const user = who(req);
     return m.ciAction(app, user, { runId: (req.params as { id: string }).id }, b.action, scopeFor(app, user, null), b.watch);
   });
@@ -127,7 +127,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   // ---- delegations driven by tasks (docs/v2/coding-loop.md; agents/code-tasks.ts, code-loop.ts)
   server.get("/api/runs/:id/tasks", async (req) => {
     const id = (req.params as { id: string }).id;
-    const t = await import("../../../agents/code-tasks.ts");
+    const t = await import("../tasks/code-tasks.ts");
     if (!t.isTaskWork(app, id)) return { taskMode: false };
     const rootId = t.workRootOf(app, id);
     if (!canAccessRun(app, who(req), rootId, "code.work.view")) throw new HttpError(404, "交办不存在");
@@ -143,11 +143,11 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const id = (req.params as { id: string }).id;
     ownRun(req, id);
     const b = q(z.object({ title: z.string().trim().min(1).max(200), detail: z.string().max(8000).optional() }), req.body);
-    const t = await import("../../../agents/code-tasks.ts");
+    const t = await import("../tasks/code-tasks.ts");
     if (!t.isTaskWork(app, id)) throw new HttpError(400, "这次交办不是按修改项推进的");
     const rootId = t.workRootOf(app, id);
     const task = t.addTask(app, rootId, { title: b.title, doneWhen: b.detail?.trim() ?? "", kind: "owner", origin: { note: b.detail?.trim() || b.title } }, who(req));
-    const next = await (await import("../../../agents/code-loop.ts")).advanceWork(app, rootId, { owner: true });
+    const next = await (await import("../code-loop.ts")).advanceWork(app, rootId, { owner: true });
     return { task, next: next?.id ?? null };
   });
   // Another stage review of a task-driven delegation, from a checkpoint (code-loop.ts reviewAgain).
@@ -155,17 +155,17 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const id = (req.params as { id: string }).id;
     ownRun(req, id);
     const b = q(z.object({ from: z.number().int().min(0).optional() }), req.body ?? {});
-    const t = await import("../../../agents/code-tasks.ts");
+    const t = await import("../tasks/code-tasks.ts");
     if (!t.isTaskWork(app, id)) throw new HttpError(400, "这次交办不是按修改项推进的");
-    const next = (await import("../../../agents/code-loop.ts")).reviewAgain(app, t.workRootOf(app, id), { from: b.from });
+    const next = (await import("../code-loop.ts")).reviewAgain(app, t.workRootOf(app, id), { from: b.from });
     return { next: next.id };
   });
   server.post("/api/runs/:id/tasks/:seq", async (req) => {
     const { id, seq: raw } = req.params as { id: string; seq: string };
     ownRun(req, id);
     const b = q(z.object({ action: z.enum(["answer", "skip", "reopen", "wontdo", "revert"]), choice: z.string().max(200).nullable().optional(), text: z.string().max(8000).optional(), redo: z.boolean().optional() }), req.body);
-    const t = await import("../../../agents/code-tasks.ts");
-    const loop = await import("../../../agents/code-loop.ts");
+    const t = await import("../tasks/code-tasks.ts");
+    const loop = await import("../code-loop.ts");
     if (!t.isTaskWork(app, id)) throw new HttpError(400, "这次交办不是按修改项推进的");
     const rootId = t.workRootOf(app, id);
     const seq = t.parseTaskRef(raw);
@@ -199,21 +199,21 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
       patch: z.object({ space: z.string().min(1), text: z.string().min(1).max(200_000) }).optional(),
       reason: z.string().max(4000).optional(),
     }), req.body);
-    const t = await import("../../../agents/code-tasks.ts");
+    const t = await import("../tasks/code-tasks.ts");
     if (!t.isTaskWork(app, id)) throw new HttpError(400, "这次交办不是按修改项推进的");
     const rootId = t.workRootOf(app, id);
-    const { worktreesOf } = await import("../../../agents/code.ts");
+    const { worktreesOf } = await import("../code.ts");
     const op = b.checkpoint !== undefined ? { checkpoint: b.checkpoint } : b.file ? { file: b.file } : b.patch ? { patch: b.patch } : null;
     if (!op) throw new HttpError(400, "要回退什么：检查点、文件或一段改动");
     t.scheduleWorkRevert(app, rootId, worktreesOf(app, rootId), { ...op, reason: b.reason } as never, who(req));
-    const next = await (await import("../../../agents/code-loop.ts")).advanceWork(app, rootId, { owner: true });
+    const next = await (await import("../code-loop.ts")).advanceWork(app, rootId, { owner: true });
     return { reverts: (t.workState(app, rootId).reverts ?? []).map(t.revertLabel), next: next?.id ?? null };
   });
   server.post("/api/runs/:id/work", async (req) => {
     const id = (req.params as { id: string }).id;
     ownRun(req, id);
     const b = q(z.object({ paused: z.boolean().optional(), viewed: z.number().int().min(0).optional() }), req.body);
-    const t = await import("../../../agents/code-tasks.ts");
+    const t = await import("../tasks/code-tasks.ts");
     if (!t.isTaskWork(app, id)) throw new HttpError(400, "这次交办不是按修改项推进的");
     const rootId = t.workRootOf(app, id);
     let next: { id: string } | null = null;
@@ -221,7 +221,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     if (b.paused === true) t.setWorkState(app, rootId, { paused: "owner" });
     if (b.paused === false) {
       t.setWorkState(app, rootId, { paused: null });
-      next = await (await import("../../../agents/code-loop.ts")).advanceWork(app, rootId, { owner: true });
+      next = await (await import("../code-loop.ts")).advanceWork(app, rootId, { owner: true });
     }
     return { work: t.workState(app, rootId), next: next?.id ?? null };
   });
@@ -230,8 +230,8 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const id = (req.params as { id: string }).id;
     ownRun(req, id);
     const o = q(z.object({ space: z.string().min(1), path: z.string().min(1).max(1000), rev: z.string().min(7).max(64) }), req.query);
-    const t = await import("../../../agents/code-tasks.ts");
-    const { worktreesOf } = await import("../../../agents/code.ts");
+    const t = await import("../tasks/code-tasks.ts");
+    const { worktreesOf } = await import("../code.ts");
     const bytes = t.fileAt(app, worktreesOf(app, t.workRootOf(app, id)), o.space, o.path, o.rev);
     if (!bytes) return { missing: true, text: "" };
     if (bytes.subarray(0, 8000).includes(0)) return { binary: true, text: "" };
@@ -241,7 +241,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   server.get("/api/runs/:id/task-diff", async (req) => {
     const id = (req.params as { id: string }).id;
     const o = q(z.object({ tasks: z.string().regex(/^[\dTt, ]+$/).optional(), from: z.coerce.number().int().min(0).optional(), to: z.coerce.number().int().min(0).optional(), since: z.enum(["viewed"]).optional(), base: z.string().max(200).regex(/^(?!-)[\w./-]+$/, "分支名不对").optional(), work: z.enum(["1"]).optional() }), req.query);
-    const t = await import("../../../agents/code-tasks.ts");
+    const t = await import("../tasks/code-tasks.ts");
     // Tasks and checkpoints only exist on a task-driven work; the whole change (`work`) and the branch
     // against another (`base`) are there for every delegation and branch review, also one an outside
     // Agent codes and has not handed in yet.
@@ -251,7 +251,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const rootId = t.workRootOf(app, id);
     if (!canAccessRun(app, who(req), rootId, "code.review.view")) throw new HttpError(404, "交办不存在");
     const tasks = o.tasks ? o.tasks.split(/[,\s]+/).filter(Boolean).map((x) => t.parseTaskRef(x)) : undefined;
-    const { worktreesOf } = await import("../../../agents/code.ts");
+    const { worktreesOf } = await import("../code.ts");
     const work = !o.base && (!!o.work || (!taskWork && !byTask));
     const allowed = spacesWithCapability(app,who(req),"code.review.view");
     const trees = worktreesOf(app,rootId).filter(w => !allowed || allowed.includes(w.space));
@@ -270,7 +270,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     // A new delegation gets a new branch; only one that works on an existing branch can meet another.
     const onBranch = b.fromBranch ?? b.branch;
     if (!b.parallel && onBranch) {
-      const { openDelegationOn } = await import("../../../agents/review-fix.ts");
+      const { openDelegationOn } = await import("../review/review-fix.ts");
       const open = openDelegationOn(app, repos, onBranch, userId);
       if (open) throw new HttpError(409, `分支 ${onBranch} 上已有没确认的交办「${open.title}」（${open.id}），在它上面接着改，或者先确认 / 丢弃它`);
     }
@@ -283,11 +283,11 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
 
   // ------------------------------------------------------------------- code review (docs/v2/review.md)
   server.get("/api/review-tiers", async () => {
-    const { reviewTiers } = await import("../../../agents/review.ts");
+    const { reviewTiers } = await import("../review/review.ts");
     return { tiers: reviewTiers(app).map(({ id, name, checks }) => ({ id, name, checkCount: checks.length })) };
   });
   server.get("/api/review-settings", async () => {
-    const { reviewChecks, reviewTiers } = await import("../../../agents/review.ts");
+    const { reviewChecks, reviewTiers } = await import("../review/review.ts");
     const checks = reviewChecks(app).map((c) => {
       let ai: { profile: string; model?: string; effort?: string } | null = null;
       try {
@@ -303,7 +303,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     return { tiers: reviewTiers(app), rereviewAllEvery: app.config.review.rereviewAllEvery, rotation: app.config.review.rotation ?? [], excludedModels: app.config.review.excludedModels ?? [], crossFamily: app.config.review.crossFamily ?? "prefer", checks, specs, recent: Object.fromEntries(recent.filter((r) => r.tier).map((r) => [r.tier, r.n])) };
   });
   server.put("/api/review-settings", async (req) => {
-    const { validateReviewSettings } = await import("../../../agents/review.ts");
+    const { validateReviewSettings } = await import("../review/review.ts");
     const settings = validateReviewSettings(app, req.body);
     const next = structuredClone(app.config);
     next.review = { ...settings, excludedModels: settings.excludedModels ?? app.config.review.excludedModels, lessons: app.config.review.lessons };
@@ -313,14 +313,14 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     return { ok: true };
   });
   server.get("/api/review-options", async () => {
-    const { REVIEW_FIELDS, REVIEW_FIELD_HELP, REVIEW_OPS } = await import("../../../agents/review.ts");
+    const { REVIEW_FIELDS, REVIEW_FIELD_HELP, REVIEW_OPS } = await import("../review/review.ts");
     return { fields: REVIEW_FIELDS, descriptions: REVIEW_FIELD_HELP, ops: REVIEW_OPS };
   });
   // Every round of the delegation a coding run belongs to, with each check's findings.
   server.get("/api/runs/:id/reviews", async (req) => {
     const r = getRun(app, (req.params as { id: string }).id);
     if (r.kind !== "code") throw new HttpError(400, "只有编码交办有评审");
-    const { checkLabel, lookName, reviewChecks, reviewsOf } = await import("../../../agents/review.ts");
+    const { checkLabel, lookName, reviewChecks, reviewsOf } = await import("../review/review.ts");
     const chain = (r.output as { codeChain?: { rounds: string[] } }).codeChain;
     const { rounds, children } = reviewRounds(app, chain?.rounds ?? [r.id], requestReviewAudience(app, req, who(req)));
     const checks = reviewChecks(app);
@@ -365,7 +365,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   server.get("/api/runs/:id/latest-state", async (req) => {
     const id = (req.params as { id: string }).id;
     ownRun(req, id);
-    const { fixedByInfo, newerWork, workRuns } = await import("../../../agents/review-fix.ts");
+    const { fixedByInfo, newerWork, workRuns } = await import("../review/review-fix.ts");
     const runs = workRuns(app, id);
     const marks = runs.map(() => "?").join(",");
     const by = all<{ b: string }>(app.db, `select distinct f.fixed_by b from review_findings f join reviews r on r.id = f.review_id where r.code_run_id in (${marks}) and f.fixed_by is not null`, ...runs).map((x) => x.b);
@@ -378,14 +378,14 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     if (who(req) !== OWNER && owner !== who(req)) throw new HttpError(404, "运行不存在");
   };
   const tierExists = async (tier: string) => {
-    const { reviewTiers } = await import("../../../agents/review.ts");
+    const { reviewTiers } = await import("../review/review.ts");
     if (!reviewTiers(app).some((t) => t.id === tier || t.name === tier)) throw new HttpError(400, `没有评审档位 ${tier}`);
   };
   server.put("/api/runs/:id/findings/:fid", async (req) => {
     const p = req.params as { id: string; fid: string };
     ownRun(req, p.id);
     const b = q(z.object({ decision: z.enum(["fix", "later", "wontfix"]).nullable(), note: z.string().max(2000).optional() }), req.body);
-    const { setFindingDecision } = await import("../../../agents/review-fix.ts");
+    const { setFindingDecision } = await import("../review/review-fix.ts");
     return setFindingDecision(app, p.id, Number(p.fid), b.decision, b.note);
   });
   // The owner's rewrite of a finding's suggestion (empty: back to the reviewer's).
@@ -393,21 +393,21 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const p = req.params as { id: string; fid: string };
     ownRun(req, p.id);
     const b = q(z.object({ text: z.string().max(8000) }), req.body);
-    const { setFindingSuggestion } = await import("../../../agents/review-fix.ts");
+    const { setFindingSuggestion } = await import("../review/review-fix.ts");
     return setFindingSuggestion(app, p.id, Number(p.fid), b.text);
   });
   // A round without a requirement split of its own borrows the latest one on its work or branch (review-fix.ts inheritedSplit).
   server.get("/api/runs/:id/inherited-split", async (req) => {
     const id = (req.params as { id: string }).id;
     ownRun(req, id);
-    return { split: (await import("../../../agents/review-fix.ts")).inheritedSplit(app, id, who(req)) };
+    return { split: (await import("../review/review-fix.ts")).inheritedSplit(app, id, who(req)) };
   });
   // The owner marks findings as taken on by later work on the branch (`by`: one of its rounds), or open again (null).
   server.put("/api/runs/:id/findings-fixed", async (req) => {
     const id = (req.params as { id: string }).id;
     ownRun(req, id);
     const b = q(z.object({ ids: z.array(z.number().int()).min(1).max(200), by: z.string().max(40).nullable() }), req.body);
-    const { markFindingsFixed } = await import("../../../agents/review-fix.ts");
+    const { markFindingsFixed } = await import("../review/review-fix.ts");
     return markFindingsFixed(app, id, b.ids, b.by, who(req));
   });
   // Split the requirement into change points for a review that has none (an earlier review), or
@@ -416,21 +416,21 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const id = (req.params as { id: string }).id;
     ownRun(req, id);
     const b = q(z.object({ note: z.string().max(20000).optional(), revise: z.boolean().optional() }), req.body ?? {});
-    const { requestSplit } = await import("../../../agents/review-chain.ts");
+    const { requestSplit } = await import("../review/review-chain.ts");
     return requestSplit(app, id, { ...b, userId: who(req) });
   });
   // Other unfinished delegations and branch reviews on the same branch, whose findings can be fixed together.
   server.get("/api/runs/:id/same-branch", async (req) => {
     const id = (req.params as { id: string }).id;
     ownRun(req, id);
-    return (await import("../../../agents/review-fix.ts")).sameBranchWork(app, id, who(req));
+    return (await import("../review/review-fix.ts")).sameBranchWork(app, id, who(req));
   });
   // Re-review a branch review (agents/rereview.ts): the branch moved, the author answered, the owner has more to say.
   server.post("/api/runs/:id/rereview", async (req) => {
     const id = (req.params as { id: string }).id;
     ownRun(req, id);
     const b = q(z.object({ note: z.string().max(8000).optional(), inputs: z.string().max(30000).optional() }), req.body ?? {});
-    const { startRereview } = await import("../../../agents/rereview.ts");
+    const { startRereview } = await import("../review/rereview.ts");
     const r = await startRereview(app, id, { note: b.note, inputs: b.inputs }, who(req));
     return { runId: r.id };
   });
@@ -438,39 +438,39 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   server.get("/api/runs/:id/prior", async (req) => {
     const id = (req.params as { id: string }).id;
     ownRun(req, id);
-    const { earlierReviews, judgedIn } = await import("../../../agents/rereview.ts");
+    const { earlierReviews, judgedIn } = await import("../review/rereview.ts");
     return { of: earlierReviews(app, id)[0] ?? null, findings: judgedIn(app, id) };
   });
   server.get("/api/runs/:id/review-sync", async req => {
     const { id } = req.params as { id: string };
     ownRun(req, id);
-    return (await import("../../../agents/review-sync.ts")).reviewSyncView(app, id, who(req));
+    return (await import("../review/review-sync.ts")).reviewSyncView(app, id, who(req));
   });
   server.post("/api/runs/:id/review-sync/publish", async req => {
     const { id } = req.params as { id: string };
     ownRun(req, id);
     if (who(req) !== OWNER) throw new HttpError(403, "须由本人发起发布");
     const b = q(z.object({ object: z.string().min(1).max(500), findings: z.array(z.number().int().positive()).min(1).max(500) }), req.body);
-    return (await import("../../../agents/review-sync.ts")).offerReviewPublish(app, id, b);
+    return (await import("../review/review-sync.ts")).offerReviewPublish(app, id, b);
   });
   server.post("/api/runs/:id/review-sync/resolve", async req => {
     const { id } = req.params as { id: string };
     ownRun(req, id);
     if (who(req) !== OWNER) throw new HttpError(403, "须由本人发起结束讨论");
     const b = q(z.object({ findings: z.array(z.number().int().positive()).min(1).max(500) }), req.body);
-    return (await import("../../../agents/review-sync.ts")).offerReviewResolve(app, id, b.findings);
+    return (await import("../review/review-sync.ts")).offerReviewResolve(app, id, b.findings);
   });
   server.post("/api/runs/:id/review-sync/refresh", async req => {
     const { id } = req.params as { id: string };
     ownRun(req, id);
-    return (await import("../../../agents/review-sync.ts")).refreshThreads(app, { runId: id, viewer: who(req) });
+    return (await import("../review/review-sync.ts")).refreshThreads(app, { runId: id, viewer: who(req) });
   });
   // The comment a finding was posted as on the platform the change is reviewed on, and its state.
   server.put("/api/runs/:id/findings/:fid/external", async (req) => {
     const { id, fid } = req.params as { id: string; fid: string };
     ownRun(req, id);
     const b = q(z.object({ url: z.string().url().max(1000), ref: z.string().max(200).optional(), object: z.string().max(200).optional(), state: z.enum(["open", "resolved", "replied", "outdated"]).default("open") }), req.body);
-    const { earlierReviews, setFindingExternal } = await import("../../../agents/rereview.ts");
+    const { earlierReviews, setFindingExternal } = await import("../review/rereview.ts");
     const runs = new Set([id, ...earlierReviews(app, id)]);
     return setFindingExternal(app, Number(fid), b, (codeRunId) => runs.has(codeRunId));
   });
@@ -490,7 +490,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     if (b.review?.tier) await tierExists(b.review.tier);
     const { validateExecution } = await import("../../../agents/execution.ts");
     const reviewExecution = b.reviewAi ? validateExecution(app, { ...b.reviewAi, source: "user", reason: "本人在网页上按评审修改时指定" }) : undefined;
-    const { startFix } = await import("../../../agents/review-fix.ts");
+    const { startFix } = await import("../review/review-fix.ts");
     // The owner picked the findings on the review's page: their own hand, also on a branch someone else wrote.
     return startFix(app, id, { findingIds: b.findingIds, text: b.text, review: b.review, reviewExecution, applyFirst: b.applyFirst, withSameBranch: b.withSameBranch, ownHand: true }, who(req));
   });
@@ -499,12 +499,12 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const id = (req.params as { id: string }).id;
     ownRun(req, id);
     const b = q(z.object({ text: z.string().min(1).max(20000) }), req.body);
-    const { isTaskWork } = await import("../../../agents/code-tasks.ts");
+    const { isTaskWork } = await import("../tasks/code-tasks.ts");
     if (isTaskWork(app, id)) {
-      const made = (await import("../../../agents/code-loop.ts")).ownerNote(app, id, b.text, who(req));
+      const made = (await import("../code-loop.ts")).ownerNote(app, id, b.text, who(req));
       if (made) return { runId: made.next?.id ?? id, stage: "task", task: made.task };
     }
-    const { addCodeNote } = await import("../../../agents/code-steer.ts");
+    const { addCodeNote } = await import("../code-steer.ts");
     return addCodeNote(app, id, b.text, who(req));
   });
   server.put("/api/runs/:id/round-review", async (req) => {
@@ -512,7 +512,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     ownRun(req, id);
     const b = q(z.object({ tier: z.string().optional(), checks: z.array(z.string()).optional(), split: z.boolean().optional(), rotate: z.boolean().optional() }), req.body);
     if (b.tier) await tierExists(b.tier);
-    const { setRoundReview } = await import("../../../agents/code-steer.ts");
+    const { setRoundReview } = await import("../code-steer.ts");
     return setRoundReview(app, id, b);
   });
 
@@ -549,7 +549,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     if (r.kind !== "code") throw new HttpError(400, "只有编码交办有文件");
     const allowed = accessibleSpaces(app, who(req));
     if (allowed && !allowed.includes(o.space)) throw new HttpError(404, `找不到文件 ${o.path}`);
-    const { worktreesOf } = await import("../../../agents/code.ts");
+    const { worktreesOf } = await import("../code.ts");
     const root = String(r.input.continueFrom ?? r.id);
     const wt = worktreesOf(app, root).find((w) => w.space === o.space);
     if (!wt && !((getRun(app, root).input as { repos?: string[] }).repos ?? []).includes(o.space)) throw new HttpError(404, `这次交办没有改 ${o.space}`);

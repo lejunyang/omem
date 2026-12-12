@@ -2,12 +2,12 @@ import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { truncate } from "../../../core/util.ts";
 import { jsonIn } from "../../../agents/oneshot.ts";
-import { combine, judgeCall, type ArmCheck } from "../../../agents/replay.ts";
+import { combine, judgeCall, type ArmCheck } from "../replay.ts";
 import type { RunContext } from "../../../agents/runs.ts";
-import type { PairCost, EvalUsage } from "../../../evals/pairing.ts";
-import type { EvalCase, RubricPoint } from "../../../evals/cases.ts";
-import type { EvalTurn } from "../../../evals/turns.ts";
-import type { TapeLiveCall, TapeMiss } from "../../../evals/tape.ts";
+import type { PairCost, EvalUsage } from "./pairing.ts";
+import type { EvalCase, RubricPoint } from "./cases.ts";
+import type { EvalTurn } from "./turns.ts";
+import type { TapeLiveCall, TapeMiss } from "./tape.ts";
 import { type EvalConfig, evalJudge } from "./config.ts";
 
 export type PointVerdict = { id: number; verdict: "met" | "partial" | "missed"; reason: string };

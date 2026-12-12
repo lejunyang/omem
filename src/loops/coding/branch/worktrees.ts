@@ -6,9 +6,9 @@ import { refreshDefaultBaseRef, fetchBranchAsync, git, gitAsync, resolveRef } fr
 import { findSpace, type Space } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun } from "../../../agents/runs.ts";
-import { hasSyncStash, syncInProgress } from "../../../agents/code-sync.ts";
-import type { WorktreeRef } from "../../../agents/worktree-index.ts";
-import { leaseWorkspace, workDirOf } from "../../../agents/workspaces.ts";
+import { hasSyncStash, syncInProgress } from "./code-sync.ts";
+import type { WorktreeRef } from "./worktree-index.ts";
+import { leaseWorkspace, workDirOf } from "./workspaces.ts";
 import { extensions } from "../../../kernel/modules/extension-points.ts";
 
 const ID = ["-c", "user.name=omem", "-c", "user.email=omem@localhost"];

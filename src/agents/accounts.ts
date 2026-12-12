@@ -86,7 +86,7 @@ export async function checkAccount(app: App, userId: string, backend: string): P
 /** Just logged in: what their account offers (models, quota) is read in the background. */
 function afterLogin(app: App, userId: string, backend: string) {
   backendLoginReady(app, userId, backend);
-  void import("./probe.ts").then((m) => m.probeAccount(app, userId, backend)).catch(() => {});
+  void import("../loops/improve/probe.ts").then((m) => m.probeAccount(app, userId, backend)).catch(() => {});
   for (const p of accountProfiles(app, userId, backend).filter((x) => quotaKind(x)).slice(0, 1)) void refreshQuota(app, p, 0).catch(() => {});
 }
 

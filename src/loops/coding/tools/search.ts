@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { space, canRead } from "../../../kernel/tools/scope.ts";
-import { indexBranch, runOverlaySpaces } from "../../../agents/worktree-index.ts";
+import { indexBranch, runOverlaySpaces } from "../branch/worktree-index.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 import { withOverlays, shadowedFiles } from "../../../context/search/search.ts";
 import { all } from "../../../core/db.ts";

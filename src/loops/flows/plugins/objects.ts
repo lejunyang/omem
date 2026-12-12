@@ -125,7 +125,7 @@ async function settle(app: App, r: ReadResult, extra: string[] = []) {
   await wake(app, [...r.changedItems, ...extra]);
   if (r.change) {
     await objectRuleEvent(app, r.id, r.change);
-    await (await import("../../../agents/review-sync.ts")).refreshThreads(app, { object: r.id });
+    await (await import("../../coding/review/review-sync.ts")).refreshThreads(app, { object: r.id });
   }
 }
 
@@ -140,7 +140,7 @@ async function objectRuleEvent(app: App, id: string, change: Change) {
     const readable = accessibleSpaces(app, OWNER);
     const items = linkedItems(app, id).map((x) => getItem(app, x)).filter((i) => !readable || readable.includes(i.spaceId));
     if (!items.length) return;
-    const { dispatchRuleEvent } = await import("../../../rules/engine.ts");
+    const { dispatchRuleEvent } = await import("../../rules/engine.ts");
     await dispatchRuleEvent(app, {
       key: `object:${id}:${change.updated ? "updated" : change.to}:${change.at}`,
       kind: "object",
@@ -199,7 +199,7 @@ export async function refreshObject(app: App, id: string, prefer?: string, opts?
     });
     if (!result) return false;
     await settle(app, result);
-    if (!result.change) await (await import("../../../agents/review-sync.ts")).refreshThreads(app, { object: id });
+    if (!result.change) await (await import("../../coding/review/review-sync.ts")).refreshThreads(app, { object: id });
     return true;
   } catch {
     return false;

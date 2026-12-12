@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
-import { recordReview, roundFindings } from "../src/agents/review.ts";
-import { codeHere, fixedByInfo, inheritedSplit, markFindingsFixed, newerWork, reviseFinding, sameBranchWork, setFindingSuggestion, startFix, sweepRoundAsks } from "../src/agents/review-fix.ts";
+import { recordReview, roundFindings } from "../src/loops/coding/review/review.ts";
+import { codeHere, fixedByInfo, inheritedSplit, markFindingsFixed, newerWork, reviseFinding, sameBranchWork, setFindingSuggestion, startFix, sweepRoundAsks } from "../src/loops/coding/review/review-fix.ts";
 import { createAsk, getAsk } from "../src/agents/asks.ts";
-import { listTasks, taskText } from "../src/agents/code-tasks.ts";
+import { listTasks, taskText } from "../src/loops/coding/tasks/code-tasks.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
@@ -205,7 +205,7 @@ describe("a delegation in another repository than the item's code", () => {
     addLocalMaterials(app, item.id, [{ kind: "req", ref: tree.keys.page }], OWNER, "user");
     const ctx: ToolContext = { app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
     const { workItem, materialsBrief, itemsOfRun } = await import("../src/context/items/work/materials.ts");
-    const { listCodeWorks } = await import("../src/agents/code-works.ts");
+    const { listCodeWorks } = await import("../src/loops/coding/tasks/code-works.ts");
 
     // No code of its own yet: any repository is the item's.
     expect(workItem(app, item.id, ["mock-tool"])).toEqual({ itemId: item.id });

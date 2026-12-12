@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { def } from "../../kernel/tools/registry.ts";
 import { refs } from "../../kernel/tools/refs.ts";
-import { actingFor } from "../../rules/acting.ts";
+import { actingFor } from "../../loops/rules/acting.ts";
 import { OWNER } from "../../core/users.ts";
 import { requireItem } from "../../context/items/access.ts";
 import { inScope } from "../../kernel/tools/scope.ts";
@@ -9,7 +9,7 @@ import { HttpError } from "../../core/util.ts";
 import { itemEvents } from "../../context/items/store.ts";
 import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { getRun } from "../../agents/runs.ts";
-import { isBackgroundNotification } from "../../agents/awareness.ts";
+import { isBackgroundNotification } from "../../loops/chat/awareness.ts";
 import { stageNotice, withoutBareIds, keepFlowCard } from "../../loops/flows/stages/notice.ts";
 import { nameIds, notify } from "../../core/notify.ts";
 import { one } from "../../core/db.ts";
@@ -42,7 +42,7 @@ export function registerNotifyTool() {
     handler: async (ctx, a) => {
       // A 有人找你 handling tells the owner through its hand-in (mention_result): a notify it calls all the same
       // is taken as that, so the reminder goes out once, on the handling's card (mentions.ts notifyAsResult).
-      const handedIn = (await import("../../mentions/mentions.ts")).notifyAsResult(ctx.app, ctx.runId, { title: a.title, body: a.body, later: a.urgency === "later" });
+      const handedIn = (await import("../../loops/mentions/mentions.ts")).notifyAsResult(ctx.app, ctx.runId, { title: a.title, body: a.body, later: a.urgency === "later" });
       if (handedIn) return handedIn;
       // In a rule working for the member it switched to (runAsFor member), that member gets it (their private chat).
       const to = actingFor(ctx) ?? ctx.userId ?? OWNER;
@@ -68,7 +68,7 @@ export function registerNotifyTool() {
         // Only the owner's: 有人找你 is the owner's flow; what 整理 reads for a member is told to that member.
         if (from?.kind === "ingest" && to === OWNER && (need === "decide" || need === "act")) {
           await notOwnersBusiness(ctx, a.source_refs ?? []);
-          const handed = await (await import("../../mentions/mentions.ts")).handFound(ctx.app, { refs: a.source_refs ?? [], what: a.ask ?? a.title, itemId: a.entity_id, by: ctx.runId! });
+          const handed = await (await import("../../loops/mentions/mentions.ts")).handFound(ctx.app, { refs: a.source_refs ?? [], what: a.ask ?? a.title, itemId: a.entity_id, by: ctx.runId! });
           if (handed && "run" in handed) return `没有直接提醒本人：已交给“有人找你”的处理先查清楚（运行 ${handed.run}）。它会分诊，值得的先查背景、能办的办掉，只把要本人定或做的发成一张卡片。你这边把事项和整理结果记好就行。`;
           if (handed) return `没有提醒本人：${handed.already}，由那边告诉本人。你读到的补充记到事项上即可。`;
         }

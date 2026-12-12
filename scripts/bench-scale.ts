@@ -56,8 +56,8 @@ if (process.argv.includes("--code-rounds")) {
   const { join } = await import("node:path");
   const { App } = await import("../src/core/app.ts");
   const { ensurePersonalSpace } = await import("../src/core/spaces.ts");
-  const { lastRound } = await import("../src/agents/code-tasks.ts");
-  const { codeChainRounds } = await import("../src/agents/code-chain.ts");
+  const { lastRound } = await import("../src/loops/coding/tasks/code-tasks.ts");
+  const { codeChainRounds } = await import("../src/loops/coding/tasks/code-chain.ts");
   const results = [];
   for (const indexed of [false, true]) {
     const home = mkdtempSync(join(tmpdir(), "omem-bench-rounds-"));

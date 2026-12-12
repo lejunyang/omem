@@ -7,7 +7,7 @@ import { policyReason } from "./ai-policy.ts";
 import { createAsk, registerAskHandler } from "./asks.ts";
 import { memberThreadAi, setMemberAi, setMemberThreadAi } from "./member-ai.ts";
 import { backendAvailable } from "./availability.ts";
-import { userProbe } from "./probe.ts";
+import { userProbe } from "../loops/improve/probe.ts";
 import { actorScope, resolveRunProfile } from "./runner.ts";
 import { releaseThreadSession, threadActor } from "./sessions.ts";
 import { saveAgentSpec } from "./specs.ts";

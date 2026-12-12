@@ -1,5 +1,5 @@
-import { registerSituationRoutes } from "../situations/http.ts";
-import { deleteSituation, saveSituation, situationRuleId } from "../situations/settings.ts";
+import { registerSituationRoutes } from "../loops/situations/http.ts";
+import { deleteSituation, saveSituation, situationRuleId } from "../loops/situations/settings.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../core/app.ts";
@@ -12,9 +12,9 @@ import { getItem } from "../context/items/store.ts";
 import { findThread } from "../agents/threads.ts";
 import { playbookOf, playbookPath } from "./listen-cases.ts";
 import { contextsOfChat, defaultContext, getContext, listContexts, removeContext, requireContext, saveContext, type ListenContext, type ListenKnobs } from "./listen.ts";
-import { escalationsSchema } from "../situations/escalation-schema.ts";
-import { conditionSchema } from "../rules/types.ts";
-import { HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../situations/limits.ts";
+import { escalationsSchema } from "../loops/situations/escalation-schema.ts";
+import { conditionSchema } from "../loops/rules/types.ts";
+import { HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../loops/situations/limits.ts";
 import { VERDICTS } from "./watch-trial.ts";
 
 /**
@@ -333,7 +333,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
   // A rule that watches groups with an Agent becomes a 关注 (rules/to-listen.ts).
   server.post("/api/rules/:id/to-listen", async (req) => {
     owner(req);
-    const { ruleToContext } = await import("../rules/to-listen.ts");
+    const { ruleToContext } = await import("../loops/rules/listen/to-listen.ts");
     return ruleToContext(app, (req.params as { id: string }).id);
   });
 

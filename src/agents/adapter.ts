@@ -6,7 +6,7 @@ import { adapterPackage, adapterPrefix, installedAdapter } from "../core/peer-in
 import { HttpError } from "../core/util.ts";
 import { forgetAvailability } from "./availability.ts";
 import { catalogEntry } from "./catalog.ts";
-import { probeProfile, saveProbe } from "./probe.ts";
+import { probeProfile, saveProbe } from "../loops/improve/probe.ts";
 import { listAgentProfiles } from "./runner.ts";
 import { commandExists } from "./spawn.ts";
 

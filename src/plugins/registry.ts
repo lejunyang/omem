@@ -23,7 +23,7 @@ import type { App } from "../core/app.ts";
 import { saveConfig } from "../core/config.ts";
 import { run } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
-import { asActing } from "../rules/acting.ts";
+import { asActing } from "../loops/rules/acting.ts";
 import { HttpError } from "../core/util.ts";
 import { setPluginSpecSource } from "../agents/specs.ts";
 import { CORE_TOOLS, TOOL_GROUPS } from "../agents/tool-help.ts";

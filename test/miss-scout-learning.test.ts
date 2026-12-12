@@ -9,7 +9,7 @@ import { writePage } from "../src/context/wiki/store.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { queueMissLeads, knowledgeGaps } from "../src/context/wiki/miss-leads.ts";
 import { learningDigest } from "../src/loops/insights/learning-digest.ts";
-import { listEvolution, evolutionDetail } from "../src/agents/evolution.ts";
+import { listEvolution, evolutionDetail } from "../src/loops/improve/evolution.ts";
 
 const apps: App[] = [];
 const YESTERDAY = "2026-12-04T02:00:00.000Z";

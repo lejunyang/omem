@@ -115,7 +115,7 @@ export async function submitBrief(call: BriefCall, a: BriefArgs) {
   if (a.covered !== "choice" && a.options?.length) throw new HttpError(400, "只有 covered=choice 时给 options");
   if (a.covered !== "choice" && a.prototype_in) throw new HttpError(400, "只有 covered=choice 时填 prototype_in：有几种做法才并排做原型");
   if (a.options && new Set(a.options.map((o) => o.label)).size !== a.options.length) throw new HttpError(400, "options 里做法的名字不能重复");
-  const { situationOfRun } = await import("../../situations/chat.ts");
+  const { situationOfRun } = await import("../situations/chat.ts");
   const situation = situationOfRun(app, runId, requester);
   const conversationId = conversationOfRun(app, runId);
   const runAt = one<{ created_at: string }>(app.db, "select created_at from runs where id = ?", runId)?.created_at ?? null;
@@ -233,7 +233,7 @@ async function tellRound(app: App, b: UiBrief, text: string, title: string) {
     notify(app, { userId: b.requester, title, body: text, link: b.runId ? `#/runs/${b.runId}` : null });
     return;
   }
-  const { instanceOfThread, deliverSituation } = await import("../../situations/instances.ts");
+  const { instanceOfThread, deliverSituation } = await import("../situations/instances.ts");
   const i = instanceOfThread(app, b.conversationId);
   if (i && i.status === "active") {
     const { getContext } = await import("../../channels/listen.ts");

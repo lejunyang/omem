@@ -21,7 +21,7 @@ import { config } from "./module/data.ts";
 import { git } from "../../core/git.ts";
 import { OWNER } from "../../core/users.ts";
 import { getRun } from "../../agents/runs.ts";
-import type { WorktreeRef } from "../../agents/worktree-index.ts";
+import type { WorktreeRef } from "../coding/branch/worktree-index.ts";
 import { fileKind } from "./check/scan.ts";
 import { all } from "../../core/db.ts";
 import { carryStatus, checkFindings, checkText, getCheck, recordCheck, type CheckOutcome } from "./checks.ts";
@@ -87,7 +87,7 @@ export async function lintFinishedTask(app: App, opts: { rootId: string; runId: 
   // Spaces without a spec cost nothing: no Git, no files read.
   const withSpec = opts.worktrees.filter((w) => hasSpaceSpec(app, w.space));
   if (!withSpec.length) return NOTHING;
-  const { workDirOf } = await import("../../agents/workspaces.ts");
+  const { workDirOf } = await import("../coding/branch/workspaces.ts");
   const roots: (LintRoot & { files: string[] })[] = [];
   for (const wt of withSpec) {
     const dir = workDirOf(wt);

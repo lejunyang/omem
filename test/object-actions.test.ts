@@ -29,7 +29,7 @@ import { packPlugin } from "../src/plugins/pack.ts";
 import { pluginStore } from "../src/plugins/store.ts";
 import type { PluginObject } from "../src/plugins/types.ts";
 import type { PluginObject as SdkObject } from "../packages/plugin-sdk/objects.ts";
-import { listFirings, listRules, saveRule } from "../src/rules/store.ts";
+import { listFirings, listRules, saveRule } from "../src/loops/rules/store.ts";
 import { saveAgentSpec } from "../src/agents/specs.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { mergePullRequest } from "../plugins/github/server.ts";

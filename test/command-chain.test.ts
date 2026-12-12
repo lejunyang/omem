@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolve } from "node:path";
-import { parseCommandChain, runCommand } from "../src/agents/commands.ts";
+import { parseCommandChain, runCommand } from "../src/loops/chat/commands.ts";
 import { receive } from "../src/agents/inbox.ts";
 import { getRun } from "../src/agents/runs.ts";
-import { saveProbe } from "../src/agents/probe.ts";
+import { saveProbe } from "../src/loops/improve/probe.ts";
 import { createThread, getThread, threadMessages } from "../src/agents/threads.ts";
 import { testApp } from "./helpers.ts";
 

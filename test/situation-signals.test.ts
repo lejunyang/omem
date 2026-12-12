@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { receive } from "../src/agents/inbox.ts";
 import { getRun } from "../src/agents/runs.ts";
-import { injectSteering, takeSteering } from "../src/agents/steer.ts";
+import { injectSteering, takeSteering } from "../src/loops/chat/steer.ts";
 import { threadMessages } from "../src/agents/threads.ts";
 import { setupLarkBot } from "../src/channels/lark-bot.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
@@ -11,13 +11,13 @@ import { setLarkClient } from "../src/channels/lark-send.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { handlingOf } from "../src/core/handling.ts";
 import { createUser, linkIdentity } from "../src/core/users.ts";
-import { dispatchRuleEvent } from "../src/rules/engine.ts";
-import { saveProbe } from "../src/rules/probes.ts";
-import { addressed } from "../src/rules/store.ts";
-import type { RuleEvent } from "../src/rules/types.ts";
-import { claimSituationQuestion } from "../src/situations/chat.ts";
-import { listSituations } from "../src/situations/instances.ts";
-import { saveSituation, situationRuleId } from "../src/situations/settings.ts";
+import { dispatchRuleEvent } from "../src/loops/rules/engine.ts";
+import { saveProbe } from "../src/loops/rules/probes/probes.ts";
+import { addressed } from "../src/loops/rules/store.ts";
+import type { RuleEvent } from "../src/loops/rules/types.ts";
+import { claimSituationQuestion } from "../src/loops/situations/chat.ts";
+import { listSituations } from "../src/loops/situations/instances.ts";
+import { saveSituation, situationRuleId } from "../src/loops/situations/settings.ts";
 import { testApp } from "./helpers.ts";
 
 vi.mock("../src/channels/common.ts", async importOriginal => ({

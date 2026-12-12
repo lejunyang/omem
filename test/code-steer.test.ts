@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { codeChainFor, queueNextCodeRound } from "../src/agents/code-chain.ts";
-import { addCodeNote, setRoundReview, stopCodeWork, takeCodeSteering } from "../src/agents/code-steer.ts";
-import { startFix } from "../src/agents/review-fix.ts";
+import { codeChainFor, queueNextCodeRound } from "../src/loops/coding/tasks/code-chain.ts";
+import { addCodeNote, setRoundReview, stopCodeWork, takeCodeSteering } from "../src/loops/coding/code-steer.ts";
+import { startFix } from "../src/loops/coding/review/review-fix.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { all, run } from "../src/core/db.ts";
@@ -109,7 +109,7 @@ describe("another model each review round", () => {
   it("keeps each check's own model in round 1, then walks the rotation, offset per check", async () => {
     const app = testApp();
     apps.push(app);
-    const { rotatedExecution, validateReviewSettings, defaultReviewSettings } = await import("../src/agents/review.ts");
+    const { rotatedExecution, validateReviewSettings, defaultReviewSettings } = await import("../src/loops/coding/review/review.ts");
     app.config.review.rotation = [{ profile: "codex", model: "m-a" }, { profile: "claude", model: "m-b" }, { profile: "codex", model: "m-c" }];
     expect(rotatedExecution(app, 1, 0, true)).toBeNull();
     expect(rotatedExecution(app, 2, 1, false)).toBeNull();

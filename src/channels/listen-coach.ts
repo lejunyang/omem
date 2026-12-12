@@ -1,5 +1,5 @@
-import { beforeBehavior, noteBehavior } from "../agents/behavior-changes.ts";
-import { situationCases } from "../situations/instances.ts";
+import { beforeBehavior, noteBehavior } from "../loops/improve/behavior-changes.ts";
+import { situationCases } from "../loops/situations/instances.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { HttpError, now, truncate, sameJson } from "../core/util.ts";

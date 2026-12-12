@@ -5,7 +5,7 @@ import { all, one } from "../core/db.ts";
 import { accessibleSpaces, getUser, OWNER, personalSpaceId, updateUser, userName } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { guestSpaces } from "../channels/lark-guest.ts";
-import { messagesById } from "./live-progress.ts";
+import { messagesById } from "../loops/chat/live-progress.ts";
 import { personOfMessage } from "./person-sessions.ts";
 import { runUser, type Run } from "./runs.ts";
 import { findThread, guestSender } from "./threads.ts";

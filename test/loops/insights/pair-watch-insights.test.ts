@@ -7,7 +7,7 @@ import { pairingInsights, pairingSql } from "../../../src/loops/insights/pairing
 import { closeReadProcess } from "../../../src/context/search/read-process.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
-import { workSnapshot } from "../../../src/agents/front-desk.ts";
+import { workSnapshot } from "../../../src/loops/chat/front-desk.ts";
 import { addMessage, createThread } from "../../../src/agents/threads.ts";
 import { createRun, getRun, setRunOutput } from "../../../src/agents/runs.ts";
 import { pairingLine } from "../../../src/loops/chat/pair/pair-labels.ts";

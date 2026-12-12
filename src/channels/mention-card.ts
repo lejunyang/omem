@@ -2,8 +2,8 @@ import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
 import type { Notification } from "../core/notify.ts";
 import { json, webLink } from "../core/util.ts";
-import type { MentionInfo } from "../mentions/channel.ts";
-import { mentionChannel } from "../mentions/channel.ts";
+import type { MentionInfo } from "../loops/mentions/channel.ts";
+import { mentionChannel } from "../loops/mentions/channel.ts";
 import { citationUrl, prefetchLarkPositions, resolveCitationsSync } from "./citations.ts";
 import { buildCard, type CardBlock, type CardButton } from "./lark-send.ts";
 

@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { createSpace } from "../src/core/spaces.ts";
 import { agentProfileSchema, roleNames, type RoleName } from "../src/core/config.ts";
 import type { RunKind } from "../src/agents/runs.ts";
-import { FRONT_TOOLS } from "../src/agents/front-desk.ts";
+import { FRONT_TOOLS } from "../src/loops/chat/front-desk.ts";
 import { DIRECT_ALL } from "../src/agents/tool-help.ts";
 import { prepareRun, type PreparedRun } from "../src/agents/runner.ts";
 import { seedBuiltinSkills } from "../src/agents/specs.ts";

@@ -56,7 +56,7 @@ export type PluginContext = {
    * as act_as judges it (`usable`) and their Feishu open_id of omem's bot. Null in any other call.
    * When the action works for the member (`forMember`), after act_as the call's `userId` is that member.
    */
-  runAs(): Promise<import("../rules/run-as.ts").RunAsView | null>;
+  runAs(): Promise<import("../loops/rules/run-as.ts").RunAsView | null>;
   /** Resolve source metadata in the material spaces this user granted to this call. */
   materialSources(ids: string[]): Map<string, { title: string; lines: number }>;
   /** One of this plugin's blocks for this user (null when missing or someone else's). */

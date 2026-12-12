@@ -5,8 +5,8 @@ import { notify } from "../../../../core/notify.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError, json, now } from "../../../../core/util.ts";
 import { findAgentSpec } from "../../../../agents/specs.ts";
-import { meetingConfirmation } from "../../../../rules/meeting.ts";
-import type { RuleAction, RuleEvent } from "../../../../rules/types.ts";
+import { meetingConfirmation } from "../../../../loops/rules/listen/meeting.ts";
+import type { RuleAction, RuleEvent } from "../../../../loops/rules/types.ts";
 import { larkCli } from "../../../../channels/lark-cli.ts";
 import { decidedBlocks, larkBotInfo } from "../../../../channels/lark-send.ts";
 import { type Person, type Row, str, resolveMeetingId, botCall, type NormEvent, fetchEvents, person, sample, log, findKey } from "./api.ts";
@@ -52,12 +52,12 @@ export function update(app: App, id: string, set: Partial<Record<keyof Row, stri
 
 /** Enabled rules that watch for the owner's meetings (a group's meeting the owner joins counts as theirs too). */
 export async function meetingRulesOn(app: App) {
-  const { listRules } = await import("../../../../rules/store.ts");
+  const { listRules } = await import("../../../../loops/rules/store.ts");
   return listRules(app, { enabledOnly: true }).some((r) => r.trigger.event === "meeting");
 }
 /** Enabled rules that look at meetings started in a group. */
 export async function groupMeetingRulesOn(app: App) {
-  const { listRules } = await import("../../../../rules/store.ts");
+  const { listRules } = await import("../../../../loops/rules/store.ts");
   return listRules(app, { enabledOnly: true }).some((r) => r.trigger.event === "meeting" && (r.trigger.meetingFrom ?? "joined") !== "joined");
 }
 
@@ -166,7 +166,7 @@ function eventOf(row: Row): RuleEvent {
 }
 
 export async function dispatchMeeting(app: App, id: string) {
-  const { dispatchRuleEvent } = await import("../../../../rules/engine.ts");
+  const { dispatchRuleEvent } = await import("../../../../loops/rules/engine.ts");
   await dispatchRuleEvent(app, eventOf(getRow(app, id)!));
 }
 
@@ -378,7 +378,7 @@ export async function botInvitedToMeeting(app: App, ref: string, data: Invite): 
     run(app.db, "insert into lark_meetings(meeting_id, meeting_no, topic, status, participants, started_at, updated_at) values(?,?,?,?,?,?,?)", id, no, str(data.meeting?.topic) ?? "", "passed", "null", at, at);
     row = getRow(app, id)!;
   }
-  const { listRules } = await import("../../../../rules/store.ts");
+  const { listRules } = await import("../../../../loops/rules/store.ts");
   const like = listRules(app, { enabledOnly: true }).filter((r) => r.trigger.event === "meeting").flatMap((r) => r.actions.filter((a) => a.type === "meeting-bot" && a.bots.includes(ref)).map((a) => ({ r, a: a as MeetingRequest })))[0];
   const base = like?.a ?? { type: "meeting-bot" as const, bots: [ref], confirm: true, record: true, spec: "", task: "", answer: true, answerFrom: "all" as const, answerMode: "draft" as const, answerMax: 5, answerSpoken: false, answerBy: "assistant" as const, answerNames: [], proactive: false, proactiveMax: 5, meetingKind: "auto" as const, importShared: true, leaveWithOwner: false, listen: "window" as const, listenEvery: 5, listenLines: 60, listenPrefilter: true, listenRollover: 8 };
   const plan: MeetingPlan = { ...base, bots: [ref], confirm: !byOwner, leaveWithOwner: false, ruleId: INVITED, ruleName: `${inviter}在会议里邀请了${botName(app, ref)}`, ruleDescription: `${inviter}在会议里邀请机器人入会${like ? `（按规则「${like.r.name}」的设置）` : ""}`, ...(like?.r.spaceId ? { ruleSpace: like.r.spaceId } : {}) };

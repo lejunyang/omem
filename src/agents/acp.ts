@@ -5,7 +5,7 @@ import { ClientSideConnection, ndJsonStream, type RequestPermissionRequest, type
 import { Readable } from "node:stream";
 import type { App } from "../core/app.ts";
 import type { AgentProfile } from "../core/config.ts";
-import type { ProbeInfo } from "./probe.ts";
+import type { ProbeInfo } from "../loops/improve/probe.ts";
 import { archiveSession } from "./session-archive.ts";
 import { resolveModelChoice, resolveModelOption, sameModel, similarModels } from "./models.ts";
 import { entryForProfile, extraWritableArgs, launchConfigEnv, launchSwitches, requirePluginBackend } from "./catalog.ts";
@@ -66,7 +66,7 @@ async function redetectModels(app: App, profile: AgentProfile, emitSetup: (e: Ag
   emitSetup({ type: "status", text: `${profile.name ?? profile.id} 这次没有列出指定的模型，先重新检测它的模型列表` });
   const entry: { at: number; done: Promise<ProbeInfo | null>; found?: boolean } = { at: Date.now(), done: Promise.resolve(null) };
   entry.done = (async (): Promise<ProbeInfo | null> => {
-    const { probeProfile, saveProbe, cachedProbe } = await import("./probe.ts");
+    const { probeProfile, saveProbe, cachedProbe } = await import("../loops/improve/probe.ts");
     const before = cachedProbe(app, profile.id, userId);
     const probe = await probeProfile({ ...profile, model: undefined, effort: undefined }, app);
     if (probe.error || !probe.models.length) return null;
@@ -112,7 +112,7 @@ export async function openAcp(profile: AgentProfile, opts: AcpOpenOptions, emitS
         redetected = true;
         const fresh = await redetectModels(opts.app, profile, emitSetup);
         if (fresh) {
-          const { renamedModel } = await import("./probe.ts");
+          const { renamedModel } = await import("../loops/improve/probe.ts");
           if (fresh.models.some((m) => sameModel(m, missing.value)) || renamedModel(opts.app, fresh, missing.value, fresh.models)) continue;
           const close = similarModels(missing.value, fresh.models);
           throw agentRunError(`指定的模型 ${missing.value} 不可用：刚重新检测过 ${fresh.agent}，它已经没有这个模型了${close.length ? `，最接近的是 ${close.join("、")}；在 设置 → AI 里把用到 ${missing.value} 的地方换成它` : `，现在列出 ${fresh.models.slice(0, 12).join("、")}；在 设置 → AI 里换一个`}`, "other", false, missing.value);
@@ -133,7 +133,7 @@ export async function openAcp(profile: AgentProfile, opts: AcpOpenOptions, emitS
 async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { tolerateCatalog?: boolean }, emitSetup: (e: AgentEvent) => void = () => {}): Promise<AcpHandle> {
   if (opts.signal?.aborted) throw new Error("CANCELLED");
   // What this backend listed the last time it was probed (probe.ts): what it is known to have.
-  const probes = opts.app && !opts.probe ? await import("./probe.ts") : null;
+  const probes = opts.app && !opts.probe ? await import("../loops/improve/probe.ts") : null;
   const known = probes ? probes.cachedProbe(opts.app!, profile.id, accountOf(profile)?.userId) : null;
   // The model and level go in at launch where the backend takes them (catalog.ts launchConfig): the session then
   // runs on them even while its catalog lists neither. A level the backend is known not to have for the model is left out.

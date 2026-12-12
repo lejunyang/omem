@@ -260,7 +260,7 @@ async function startGuest(app: App, row: Meeting, l: AnswerLine, via: "chat" | "
 async function startAssistant(app: App, row: Meeting, set: ReturnType<typeof answerSettings>, bot: Bot, l: AnswerLine, via: "chat" | "spoken", context: string): Promise<Started> {
   {
     const { createRun, waitForRun, getRun } = await import("../agents/runs.ts");
-    const { assistantScope } = await import("../rules/actions.ts");
+    const { assistantScope } = await import("../loops/rules/actions.ts");
     const scope = meetingScope(assistantScope("assistant", row.space_id ?? "personal", { chats: [], draft: false }));
     const task = [
       `# 会议里有人问你（会议「${row.topic || "无标题"}」）`,
@@ -305,7 +305,7 @@ async function startAssistant(app: App, row: Meeting, set: ReturnType<typeof ans
  * The assistant's reach for a meeting: everything the owner can read (the rule's run would be held to
  * one space), still without handing work on, changing code or rules (assistantScope's denials).
  */
-export function meetingScope(s: ReturnType<typeof import("../rules/actions.ts").assistantScope>) {
+export function meetingScope(s: ReturnType<typeof import("../loops/rules/actions.ts").assistantScope>) {
   if (!("assistantScope" in s) || !s.assistantScope) return s;
   const { spaces: _spaces, ...rest } = s.assistantScope;
   return { assistantScope: rest };

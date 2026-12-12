@@ -179,7 +179,7 @@ export async function readChat(chatId: string, verifyMembership = false): Promis
 export async function resolveInvites(app: App, invites: InviteSpec[], botsSeenIn: string[] = []): Promise<ResolvedInvite[]> {
   const problems: string[] = [];
   if (botsSeenIn.length) {
-    const { chatBots } = await import("../rules/engine.ts");
+    const { chatBots } = await import("../loops/rules/engine.ts");
     for (const id of botsSeenIn) {
       const bots = await chatBots(app, id);
       if (!bots) problems.push(`bots_seen_in：读不到群 ${id} 的机器人列表（本人要在群里）`);
@@ -317,7 +317,7 @@ export async function runInvites(app: App, resolved: ResolvedInvite[], opts: { r
       }
     }
     if (errors.length) o.error = errors.join("；");
-    if (r.bots.length) (await import("../rules/engine.ts")).forgetChatBots(r.chatId);
+    if (r.bots.length) (await import("../loops/rules/engine.ts")).forgetChatBots(r.chatId);
     const named = (ids: string[]) => ids.map((id) => label.get(id) ?? id);
     audit(app, opts.as ?? OWNER, "lark.invite", r.chatId, {
       runId: opts.runId ?? null,
@@ -516,7 +516,7 @@ export async function createChatAsBot(app: App, r: ResolvedNewChat, opts: { bot?
     failed: r.people.filter((p) => !isIn(p)).map(label),
     bots: r.bots.map((b) => b.name),
   };
-  (await import("../rules/engine.ts")).forgetChatBots(chatId);
+  (await import("../loops/rules/engine.ts")).forgetChatBots(chatId);
   auditIt(chatId, { result: { added: out.added, failed: out.failed } });
   return out;
 }
@@ -543,5 +543,5 @@ export async function inviteOwnBot(app: App, chatId: string) {
   const appId = app.config.lark.appId;
   if (!appId) throw new HttpError(400, "没有配置飞书机器人（lark.appId）");
   await addChatMembers(chatId, "app_id", [appId]);
-  (await import("../rules/engine.ts")).forgetChatBots(chatId);
+  (await import("../loops/rules/engine.ts")).forgetChatBots(chatId);
 }

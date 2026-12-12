@@ -15,7 +15,7 @@ function lowest(efforts: string[]) {
  */
 export async function quickRoleAI(app: App, role: "first-look" | "front-desk" | "tab-organizer" | "pair-scout" | "pair-checker"): Promise<{ profileId: string; model?: string; effort?: string; why: string }> {
   const { profileFor } = await import("../agents/runner.ts");
-  const { cachedProbe, effortsFor } = await import("../agents/probe.ts");
+  const { cachedProbe, effortsFor } = await import("../loops/improve/probe.ts");
   const a = app.config.agents;
   if (a.roles[role] || a.roleModels[role]) return { profileId: profileFor(app, role).id, why: "按设置里给角色指定的 AI" };
   const cheap = groupPick(app, "cheap", policyScope(app, role));

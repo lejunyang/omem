@@ -3,35 +3,35 @@ import { pairAnswered, pairForRun, finishPairAnswer, pairMeta } from "../loops/c
 import "../context/search/asks/asks-backfill.ts";
 import "../core/holidays.ts";
 import { mergeOrigins, summaryOrigins, watchSourceSpaces } from "../core/message-origins.ts";
-import { labelReplies, replyLine } from "./reply-outcomes.ts";
+import { labelReplies, replyLine } from "../loops/chat/reply-outcomes.ts";
 import { executionArgs, type Execution } from "./execution.ts";
 import type { App } from "../core/app.ts";
-import type { RuleTrigger } from "../rules/actions.ts";
+import type { RuleTrigger } from "../loops/rules/actions.ts";
 import { one, run } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
 import { sameJson, sha256, newId, truncate, localStamp } from "../core/util.ts";
 import { offerDeadlineChecks, queueDeadlineCheck } from "../context/items/changes/deadline-check.ts";
 import { ASSIGNED_SWEEP_RULE, isAssignedSweepRule, notifyAssignedSweep } from "../context/items/members/assigned-sweep.ts";
-import { runCodeTask } from "./code.ts";
+import { runCodeTask } from "../loops/coding/code.ts";
 import { deliverToThread, receive, replyAddress } from "./inbox.ts";
 import { homeFor } from "./home.ts";
 import { resolveRunProfile, runRole } from "./runner.ts";
 import { delegatableRole, isBuiltinRole } from "./builtin-roles.ts";
 import { replyOf } from "./types.ts";
-import { recheckAnswer } from "./awareness.ts";
-import { reviseHollow } from "./reply-check.ts";
-import { stageResult } from "./stage-results.ts";
+import { recheckAnswer } from "../loops/chat/awareness.ts";
+import { reviseHollow } from "../loops/chat/reply-check.ts";
+import { stageResult } from "../loops/coding/tasks/stage-results.ts";
 import { retireRecordedSession } from "./session-cleanup.ts";
 import { maybeSummarize, threadTurn } from "./sessions.ts";
 import { readAgentSpec } from "./specs.ts";
 import { addMessage, getThread, handedReportAgent, threadMessages, updateThread } from "./threads.ts";
 import { addRunEvent, getRun, registerRequeueHook, ResumeAfterAiLogin, runUser, registerHandler, setRunOutput, type RunContext } from "./runs.ts";
 import { aiLoginWait } from "./credential-wait.ts";
-import { expireTemporaryRules } from "./wakes.ts";
+import { expireTemporaryRules } from "../loops/supervise/wakes.ts";
 // Also registers the kb-scout handler (channels/lark-knowledge.ts).
 import { readsSince } from "../channels/lark-knowledge.ts";
 import "../context/profiles/profile-jobs.ts";
-import "./req-split.ts";
+import "../loops/coding/tasks/req-split.ts";
 // Assessing someone else's technical design (designs/assess.ts).
 import "../loops/designs/assess.ts";
 // A delegation's design: confirming it (the card's answer) and going on to code once it is (designs/work.ts).
@@ -39,7 +39,7 @@ import "../loops/designs/work.ts";
 // Wiki: investigating open questions (wiki-resolve) and the one-time move of old “还没查清” sections (wiki-migrate).
 import "../context/wiki/verify.ts";
 import "../context/wiki/migrate.ts";
-import "./supervisor-report.ts";
+import "../loops/supervise/supervisor-report.ts";
 import { foldQueuedIngest, runArchive, draftArchiveRule, runIngest, runIngestShadow } from "../context/sources/jobs/ingest.ts";
 // The nightly write-up of the owner's work state and person cards (agents/work-state-job.ts).
 import "../context/work/work-state-job.ts";
@@ -49,13 +49,13 @@ import { reviewMemories, settleItems, heartbeat, dream, brief } from "../kernel/
 import "../context/sources/quality/audit.ts";
 import "../context/wiki/corrections.ts";
 // Also registers the mention handler (someone looking for the owner: triage, then maybe a handling).
-import { handedToMentions, mentionTools, runMentionHandling, type MentionInfo } from "../mentions/mentions.ts";
+import { handedToMentions, mentionTools, runMentionHandling, type MentionInfo } from "../loops/mentions/mentions.ts";
 // The Feishu channel of 有人找你 (runs queued before a restart find it registered).
 import "../channels/lark-mentions.ts";
 // Review rounds after a confirmed plan, and the owner's answers to review asks.
-import "./review-chain.ts";
+import "../loops/coding/review/review-chain.ts";
 // Owner questions of task-driven delegations are answered through cards too.
-import "./code-loop.ts";
+import "../loops/coding/code-loop.ts";
 import { agent, quietOf, quietReason } from "../kernel/agent/jobs/role.ts";
 import { reviewNotes, organizeMemories } from "../context/memory/jobs/review.ts";
 import { planWiki, writeWiki, lintWiki, organizeWiki, syncSpace } from "../context/wiki/jobs/pages.ts";
@@ -70,7 +70,7 @@ export { learningTick } from "../loops/learn/jobs/cards.ts";
 
 registerHandler("tab-plan", async ctx => (await import("../remote/browser-tabs-plan.ts")).runTabPlan(ctx));
 
-registerHandler("supervise", async ctx => (await import("./supervisor.ts")).runSupervisor(ctx));
+registerHandler("supervise", async ctx => (await import("../loops/supervise/supervisor.ts")).runSupervisor(ctx));
 registerHandler("lark-resource-parse", async ctx => (await import("../channels/lark-resource-parse.ts")).parseLarkResource(ctx));
 
 // ---------------------------------------------------------------- conversations
@@ -96,7 +96,7 @@ export async function ask(app: App, input: { text: string; ownerText?: boolean; 
   return { conversationId: r.thread.id, messageId: r.messageId, runId: r.runId, reply: r.reply, merged: r.merged };
 }
 
-registerHandler("front", async (ctx) => (await import("./front-desk.ts")).runFrontDesk(ctx));
+registerHandler("front", async (ctx) => (await import("../loops/chat/front-desk.ts")).runFrontDesk(ctx));
 
 registerHandler("ask", async ctx => {
   if (ctx.run.input.itemStepApproval) return (await import("../loops/flows/takeover.ts")).runApprovedItemStep(ctx, runAsk);
@@ -108,7 +108,7 @@ registerHandler("ask", async ctx => {
   const { botOfChannel, withBot } = await import("../core/bot-context.ts");
   const { finishCot } = await import("../channels/lark-cot.ts");
   const { showThinking } = await import("../channels/lark-agent-cot.ts");
-  const { messagesById } = await import("./live-progress.ts");
+  const { messagesById } = await import("../loops/chat/live-progress.ts");
   const own = runUser(ctx.app, ctx.run.id) === "owner" && !messagesById(ctx.app, thread.id, ctx.run.input.messageIds).some(m => m.meta.asker);
   return withBot(botOfChannel(thread.channel), async () => {
     const progress = startReplyProgress(ctx.app, { chatId, messageId: thread.settings.lastMessageId!, inThread: true }, ctx.run.id,
@@ -128,7 +128,7 @@ async function answerTurn(ctx: RunContext) {
   const ids = input.messageIds ?? (input.messageId ? [input.messageId] : []);
   const all = threadMessages(ctx.app, input.conversationId, { limit: 400 });
   const msgs = all.filter((m) => ids.includes(m.id));
-  const instance = (await import("../situations/instances.ts")).instanceOfThread(ctx.app, input.conversationId);
+  const instance = (await import("../loops/situations/instances.ts")).instanceOfThread(ctx.app, input.conversationId);
   if (instance?.status === "ended") return { answer: "", quiet: true, skipped: "这一次跟进已结束" };
   if (!msgs.length) return { answer: "", skipped: "消息已不存在" };
   const passed = ctx.run.input.passedOn as { frontRunId: string } | undefined;
@@ -145,16 +145,16 @@ async function answerTurn(ctx: RunContext) {
   // A handoff queued before startup can belong to a work that was adopted during recovery.
   const queuedWork = coordinate?.workId ?? (handedOff?.kind === "code" || handedOff?.kind === "code-tasks" ? handedOff.workId : undefined);
   if (queuedWork && msgs.every(m => m.role === "assistant")) {
-    const { autoFollowFor } = await import("./auto-follow.ts");
+    const { autoFollowFor } = await import("../loops/supervise/auto-follow.ts");
     const task = autoFollowFor(ctx.app, coordinate ? "agentWork" : "code", queuedWork);
     if (task) {
-      const { wakeSupervisor } = await import("./supervisor.ts");
+      const { wakeSupervisor } = await import("../loops/supervise/supervisor.ts");
       wakeSupervisor(ctx.app, task.id, `接手此前排队的协调 ${ctx.run.id}：${ctx.run.title}。相关消息：${ids.join("、")}`);
       return { answer: "", quiet: true, supervisedBy: task.id };
     }
   }
   if (handedOff?.kind === "code") {
-    const { reportedSince } = await import("./code-chain.ts");
+    const { reportedSince } = await import("../loops/coding/tasks/code-chain.ts");
     const by = reportedSince(ctx.app, input.conversationId, handedOff, ctx.run.id);
     if (by) {
       ctx.event("status", { text: `这一轮的结果 ${by} 已经告诉本人了，不再汇报` });
@@ -194,7 +194,7 @@ async function answerTurn(ctx: RunContext) {
   run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   let answer = r.text.trim() || "（Agent 没有给出文字回答）";
   if (instance && msgs.some(m => m.meta.situationClose)) {
-    (await import("../situations/instances.ts")).finishSituation(ctx.app, instance.userId, instance.id, undefined, ctx.run.id);
+    (await import("../loops/situations/instances.ts")).finishSituation(ctx.app, instance.userId, instance.id, undefined, ctx.run.id);
     addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { replyTo: ids });
     return { answer, quiet: true, session: r.mode };
   }
@@ -249,7 +249,7 @@ async function answerTurn(ctx: RunContext) {
   const handoff = (ctx.run.input as { handoff?: { kind: string; workId?: string } }).handoff;
   if (handoff || ctx.run.input.fromAsk || passed || separated || posting) {
     // What the turn left unsettled is said where the owner reads it, not left as a silent wait.
-    const { listTasks, taskLabel } = await import("./code-tasks.ts");
+    const { listTasks, taskLabel } = await import("../loops/coding/tasks/code-tasks.ts");
     const left = handoff?.workId ? listTasks(ctx.app, handoff.workId).filter((t) => t.state === "assistant") : [];
     if ((handoff?.kind === "code-tasks" || handoff?.kind === "design" || handoff?.kind === "code") && quiet && !left.length) return { answer, quiet: true, session: r.mode };
     const note = left.length ? `\n\n（${left.map((t) => `${taskLabel(t.seq)}「${truncate(t.title, 40)}」`).join("、")} 交给了助手，这一轮还没处理，交办在这几项上停着。）` : "";
@@ -314,7 +314,7 @@ registerHandler("agent", async (ctx) => {
   try { return await runAgentTask(ctx); }
   catch (e) {
     if (ctx.run.input.rule && !ctx.signal.aborted && (e as Error).message !== "CANCELLED")
-      await (await import("../rules/failure.ts")).reportRuleFailure(ctx.app, ctx.run.id, (e as Error).message);
+      await (await import("../loops/rules/failure.ts")).reportRuleFailure(ctx.app, ctx.run.id, (e as Error).message);
     throw e;
   }
 });
@@ -348,8 +348,8 @@ async function runAgentTask(ctx: RunContext) {
   // A consultation runs inside the asking tool call (consult.ts); one picked up here was cut off by a
   // restart, and the asker is gone.
   if (consultOf !== undefined) throw new Error("请教在服务重启时中断，提问的一方已经结束");
-  if ((ctx.run.input as { helperOf?: string }).helperOf) return (await import("./code-helpers.ts")).resumeHelper(ctx);
-  if ((ctx.run.input as { secondLookOf?: string }).secondLookOf) return (await import("./code-overlap.ts")).resumeLook(ctx);
+  if ((ctx.run.input as { helperOf?: string }).helperOf) return (await import("../loops/coding/code-helpers.ts")).resumeHelper(ctx);
+  if ((ctx.run.input as { secondLookOf?: string }).secondLookOf) return (await import("../loops/coding/branch/code-overlap.ts")).resumeLook(ctx);
   if (isBuiltinRole(name) && !delegatableRole(name)) throw new Error("这个内置角色只用于宿主流程，不能作为独立任务运行");
   const role = delegatableRole(name) ? name : "assistant";
   const spec = isBuiltinRole(name) ? undefined : readAgentSpec(ctx.app, name);
@@ -359,7 +359,7 @@ async function runAgentTask(ctx: RunContext) {
   let resumeSessionId: string | undefined = resumeRule;
   let fullTask = task;
   if (triggers && (triggers.length + (moreTriggers ?? 0) > 1 || ctx.run.input.frontRuleContinuation)) {
-    const { markRuleFrontHandled, triggerNote } = await import("./steer.ts");
+    const { markRuleFrontHandled, triggerNote } = await import("../loops/chat/steer.ts");
     const separate = (rule as { mergeReply?: string } | undefined)?.mergeReply === "separate";
     markRuleFrontHandled(ctx.app, triggers, ctx.run.id);
     if (ctx.run.input.frontRuleContinuation) fullTask = `下方原规则任务只作背景；这次只处理文末的追加事件，不要重做原事件的操作。\n\n${fullTask}`;
@@ -487,14 +487,14 @@ async function runAgentTask(ctx: RunContext) {
     // Whatever it had to say it already posted (or told the owner); the text stays in the run.
   } else if (rule && quietReason(ctx.app, ctx.run.id)) {
     // A first look's deep run with nothing to add: its first message is told so (rules/first-look.ts).
-    if (ctx.run.input.firstLook) await (await import("../rules/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), null);
+    if (ctx.run.input.firstLook) await (await import("../loops/rules/listen/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), null);
     // Nothing more to say. When it already posted (lark_send, to @ someone) its bubble stays: it did
     // work; with nothing posted the bubble goes too.
     if (!one(ctx.app.db, "select 1 from lark_sent where run_id = ? limit 1", ctx.run.id)) return { answer, quiet: true, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
   } else if (rule) {
     // A rule's agent answers in the chat only when the rule says so; otherwise the owner gets it.
     // A first look's deep run: where the first message went (rules/first-look.ts).
-    if (ctx.run.input.firstLook) await (await import("../rules/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), answer);
+    if (ctx.run.input.firstLook) await (await import("../loops/rules/listen/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), answer);
     else if (threadId) await deliverToThread(ctx.app, threadId, answer, { runId: ctx.run.id, agent: name, rule: rule.id, ...topLevel });
     else if (replyAt) {
       const { sendLark } = await import("../channels/lark-send.ts");
@@ -505,7 +505,7 @@ async function runAgentTask(ctx: RunContext) {
   } else if (threadId && !agentWorkId && ctx.run.parentId && !(ctx.run.input as { wake?: boolean }).wake) {
     // A plain run_agent from an assistant turn: the report is material for that assistant, not a message (wakes.ts).
     // The owner's own "/as name task" has no parent turn and still answers in the thread.
-    (await import("./wakes.ts")).returnChildReport(ctx.app, { id: ctx.run.id, parentId: ctx.run.parentId ?? null }, threadId, name, task, answer);
+    (await import("../loops/supervise/wakes.ts")).returnChildReport(ctx.app, { id: ctx.run.id, parentId: ctx.run.parentId ?? null }, threadId, name, task, answer);
   } else if (threadId && !agentWorkId) await deliverToThread(ctx.app, threadId, `**${name}** 完成了「${truncate(task, 40)}」：\n\n${answer}`, { runId: ctx.run.id, agent: name, ...topLevel });
   return { answer, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
 }
@@ -591,21 +591,21 @@ registerHandler("code", runCodeTask);
 
 // A rule that waits to see whether anyone responds: its time is up (rules/engine.ts).
 registerHandler("rule-fire", async (ctx) => {
-  const { ruleId, key, event, actions, reason, discussion, outputs, wait, since } = ctx.run.input as { ruleId: string; key: string; event: import("../rules/types.ts").RuleEvent; actions?: import("../rules/types.ts").RuleAction[]; reason?: string; discussion?: string; outputs?: import("../rules/probes.ts").StepOutput[]; wait?: Extract<import("../rules/types.ts").RuleAction, { type: "wait-message" }>; since?: number };
+  const { ruleId, key, event, actions, reason, discussion, outputs, wait, since } = ctx.run.input as { ruleId: string; key: string; event: import("../loops/rules/types.ts").RuleEvent; actions?: import("../loops/rules/types.ts").RuleAction[]; reason?: string; discussion?: string; outputs?: import("../loops/rules/probes/probes.ts").StepOutput[]; wait?: Extract<import("../loops/rules/types.ts").RuleAction, { type: "wait-message" }>; since?: number };
   // A “wait for a message” step: read that chat until the message comes, then the actions after it.
-  if (wait) return (await import("../rules/fast.ts")).waitThenAct(ctx.app, { ruleId, key, event, wait, actions: actions ?? [], reason, since: since ?? Date.now() }, ctx.signal);
-  const { fireAfterWait } = await import("../rules/engine.ts");
+  if (wait) return (await import("../loops/rules/fast.ts")).waitThenAct(ctx.app, { ruleId, key, event, wait, actions: actions ?? [], reason, since: since ?? Date.now() }, ctx.signal);
+  const { fireAfterWait } = await import("../loops/rules/engine.ts");
   // `actions`: what followed a delay in the rule (rules/actions.ts); otherwise a wait for a response.
   return fireAfterWait(ctx.app, ruleId, key, event, actions ? { actions, reason, discussion, outputs } : undefined);
 });
 
 // A rule's script (rules/script.ts): approved on its card, or not needing approval.
-registerHandler("rule-script", async (ctx) => (await import("../rules/script.ts")).runScript(ctx.app, ctx.run, ctx.signal));
+registerHandler("rule-script", async (ctx) => (await import("../loops/rules/script.ts")).runScript(ctx.app, ctx.run, ctx.signal));
 
 // 快速通道 (rules/first-look.ts): probes, the fast first look, and a deep run only when it asks for one.
-registerHandler("first-look", async (ctx) => (await import("../rules/first-look.ts")).firstLookRun(ctx));
+registerHandler("first-look", async (ctx) => (await import("../loops/rules/listen/first-look.ts")).firstLookRun(ctx));
 // A probe runs inside its caller (rules/probes.ts); one a restart left queued just ends, its caller runs it again.
-registerHandler("probe", async (ctx) => (await import("../rules/probes.ts")).orphanProbe(ctx.run));
+registerHandler("probe", async (ctx) => (await import("../loops/rules/probes/probes.ts")).orphanProbe(ctx.run));
 
 // An outside Agent's session run (peer-agent.ts) is open while it is used and closed by a timer; one
 // left over from a restart is requeued by the worker and simply ends here.

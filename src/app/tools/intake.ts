@@ -13,7 +13,7 @@ export function registerStayQuietTool() {
       state: z.enum(["resolved", "nothing-new", "unresolved"]).default("nothing-new").describe("resolved 已解决或恢复；nothing-new 没有新情况（默认）；unresolved 已确认问题仍在，需有人继续跟"),
     }),
     handler: async (ctx, a) => {
-      const { mayStayQuiet } = await import("../../agents/quiet.ts");
+      const { mayStayQuiet } = await import("../../loops/chat/quiet.ts");
       const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
       if (!r || !mayStayQuiet(ctx.app, r)) throw new HttpError(409, "这一轮在回答别人的消息，不能不回：直接写回答。");
       setRunOutput(ctx.app, r.id, { stayQuiet: a.reason, stayQuietState: a.state });

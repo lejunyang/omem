@@ -59,7 +59,7 @@ export function workCommands(program: Command, { open, runJob }: CliRuntime) {
     .option("--no-fetch", "不先从 origin 拉取")
     .action(async (sp: string, branch: string, o) => {
       const repos = o.repos ? String(o.repos).split(",").map((s) => s.trim()).filter(Boolean) : [sp];
-      const { createBranchReview } = await import("../../agents/code.ts");
+      const { createBranchReview } = await import("../../loops/coding/code.ts");
       const r = await runJob((app) => createBranchReview(app, { space: sp, repos, branch, base: o.base, task: o.task, reviewTier: o.tier, fetch: o.fetch, readSpaces: o.read ? String(o.read).split(",").map((s) => s.trim()).filter(Boolean) : undefined }), { stream: false });
       const out = r.output as { diffStat?: string; review?: string; verdict?: string; reviewLead?: { summary?: string } };
       console.log(`${out.diffStat ?? ""}\n\n${out.review ?? ""}\n\n${out.reviewLead?.summary ? `负责人：${out.reviewLead.summary}\n` : ""}结论：${out.verdict ?? r.status}\n运行 id：${r.id}`);
@@ -108,7 +108,7 @@ export function workCommands(program: Command, { open, runJob }: CliRuntime) {
     .option("--drop <name>", "删掉一个分支的检索索引")
     .action(async (sp: string, o) => {
       const app = open();
-      const { branchIndexes, dropWorktreeSpace, indexBranch } = await import("../../agents/worktree-index.ts");
+      const { branchIndexes, dropWorktreeSpace, indexBranch } = await import("../../loops/coding/branch/worktree-index.ts");
       const { defaultBaseRef, fetchBranch, listBranches } = await import("../../core/git.ts");
       const root = getSpace(app, sp).rootPath;
       if (!root) throw new Error(`空间 ${sp} 没有关联 Git 仓库`);

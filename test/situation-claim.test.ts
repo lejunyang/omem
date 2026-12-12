@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { saveSituation } from "../src/situations/settings.ts";
-import { listSituations, routeSituation } from "../src/situations/instances.ts";
-import { claimSituationQuestion } from "../src/situations/chat.ts";
+import { saveSituation } from "../src/loops/situations/settings.ts";
+import { listSituations, routeSituation } from "../src/loops/situations/instances.ts";
+import { claimSituationQuestion } from "../src/loops/situations/chat.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { addMessage } from "../src/agents/threads.ts";

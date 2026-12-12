@@ -149,7 +149,7 @@ it("lets a run that may not change the workspace write what Git ignores, not wha
   expect(await ask("node_modules/.vite-temp/c.mjs", "a.ts")).toMatchObject({ optionId: "no" });
   expect(await ask("dist/kept.js")).toMatchObject({ optionId: "no" });
   // The same folders, as a read-only review's sandbox mounts them writable: a linked one by where it leads.
-  const { ignoredDirs } = await import("../src/agents/workspaces.ts");
+  const { ignoredDirs } = await import("../src/loops/coding/branch/workspaces.ts");
   const real = (p: string) => realpathSync(p);
   mkdirSync(join(repo, ".cache"));
   writeFileSync(join(repo, ".gitignore"), ["node_modules", "dist/", "*.log", ".cache/", ""].join("\n"));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ownerContextParts } from "../src/agents/owner-now.ts";
+import { ownerContextParts } from "../src/loops/chat/owner-now.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { peopleInChat } from "../src/context/work/work-state.ts";
 import { sharedFactLines } from "../src/context/work/work-state-job.ts";

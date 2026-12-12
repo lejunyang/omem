@@ -7,7 +7,7 @@ import { __testHandlers, cancelRun, createRun, listRuns, runUser, stopRun } from
 import { saveAgentSpec } from "../../src/agents/specs.ts";
 import { createThread } from "../../src/agents/threads.ts";
 import { revokeToolToken, toolContextForToken } from "../../src/agents/tools.ts";
-import { fireWake } from "../../src/agents/wakes.ts";
+import { fireWake } from "../../src/loops/supervise/wakes.ts";
 import { canReadRun } from "../../src/auth/permissions.ts";
 import { agentProfileSchema } from "../../src/core/config.ts";
 import { one, run } from "../../src/core/db.ts";

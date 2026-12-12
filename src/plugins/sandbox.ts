@@ -10,7 +10,7 @@ import { extensions } from "../kernel/modules/extension-points.ts";
 import { registerTool, saveSourceFor, watchesFor } from "../agents/tools.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";
 import { OWNER } from "../core/users.ts";
-import { asActing } from "../rules/acting.ts";
+import { asActing } from "../loops/rules/acting.ts";
 import { platformList, registerPlatform } from "./platforms.ts";
 import { registerObject, withObjectActions } from "./objects.ts";
 import { registerHook } from "./hooks.ts";
@@ -160,7 +160,7 @@ export async function startSandbox(
       }
       case "runAs": {
         const runId = need().runId;
-        return runId ? (await import("../rules/run-as.ts")).runAsForRun(app, runId) : null;
+        return runId ? (await import("../loops/rules/run-as.ts")).runAsForRun(app, runId) : null;
       }
       case "saveSource":
         return saveSourceFor(need(), a.input);
