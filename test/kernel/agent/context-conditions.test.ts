@@ -6,6 +6,7 @@ import type { Condition, ContextDeclaration, InjectionInput, InjectionPredicate,
 import { disabledModuleIds, modules, setModulesForTests, syncModules } from "../../../src/kernel/modules/host.ts";
 import { sceneWords, toolSections, UnknownScene as InstructionUnknownScene } from "../../../src/kernel/agent/prompt/instruction-sections.ts";
 import { prepareRun } from "../../../src/kernel/agent/run/runner.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { agentSpecSchema } from "../../../src/kernel/agent/prompt/specs.ts";
 import { revokeToolToken } from "../../../src/agents/tools.ts";
 import { confirmProbe, probeCloud } from "../../../src/kernel/agent/backends/cloud-probe.ts";
@@ -59,17 +60,17 @@ describe("角色小节解析和静态条件", () => {
     const declaration = kind("sample.entries");
     registerContext("samplectx", [declaration]);
     try {
-      setModulesForTests([...previous, { id: "samplectx", label: "示例", context: [declaration], runKinds: { "sample-check": async () => {} } }]);
+      setModulesForTests([...previous, { id: "samplectx", label: "示例", context: [declaration], runKinds: { "samplectx-check": async () => {} } }]);
       syncModules({ modules: { disabled: ["samplectx"] } });
       expect(disabledModuleIds()).toContain("samplectx");
-      const comments = "<!-- when: context:sample.entries -->\n<!-- when: sample-check -->\n";
+      const comments = "<!-- when: context:sample.entries -->\n<!-- when: samplectx-check -->\n";
       const conditions = parseContextConditions(comments);
-      expect(conditions).toEqual([{ when: [["context:sample.entries"], ["sample-check"]] }]);
+      expect(conditions).toEqual([{ when: [["context:sample.entries"], ["samplectx-check"]] }]);
       expect(toolSections(section(comments), new Set(), true, ["chat"])).toBe("");
       syncModules({});
       expect(disabledModuleIds()).not.toContain("samplectx");
       expect(matchesStaticCondition(conditions[0], input(["context:sample.entries"]))).toBe(true);
-      expect(toolSections(section(comments), new Set(), true, ["sample-check"])).toBe("## 条件\n正文");
+      expect(toolSections(section(comments), new Set(), true, ["samplectx-check"])).toBe("## 条件\n正文");
     } finally {
       setModulesForTests(previous);
       syncModules({});
@@ -130,13 +131,15 @@ describe("角色小节解析和静态条件", () => {
       prompt: "## 本地\n<!-- needs: local -->\n本地能力正文\n## 有工具\n<!-- needs: tools -->\n有工具正文\n"
         + "## 不可用\n<!-- tools: search -->\n调用 stage_report\n",
     };
+    const run = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "核对材料" });
     try {
       for (const enabled of [true, false]) {
         cfg.enabled = enabled;
-        const prep = prepareRun(app, { actor: { spec }, profileId: "doubao", spaceId: "personal", runId: null, scene: { chat: true } });
+        const prep = prepareRun(app, { actor: { spec }, profileId: "doubao", spaceId: "personal", runId: run.id, scene: { chat: true } });
         try {
           expect(prep.capabilities.localTools).toBe(false);
           expect(prep.capabilities.omemAccess).toBe(enabled ? "http" : "none");
+          expect(prep.tools.has("stage_report")).toBe(false);
           expect(prep.system).not.toContain("本地能力正文");
           expect(prep.system.includes("有工具正文")).toBe(enabled);
           expect(prep.system).not.toContain("调用 stage_report");
