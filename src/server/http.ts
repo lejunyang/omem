@@ -125,9 +125,9 @@ import { ACP_PATH, closeAcpServing, serveAcp, toolRelay } from "../core/peer-acp
 import { listShares, readShare, revokeShare } from "../core/shares.ts";
 import { accessibleSpaces, addMember, canWrite, findUser, getUser, nameForOthers, OWNER, personalSpaceId, scopeFor, userForToken, userName, wordingForOthers } from "../core/users.ts";
 import { browserContext, browserContextSchema } from "../search/browser-context.ts";
-import { getGoal, goalSummary, listGoals, upsertGoal } from "../learn/goals.ts";
+import { getGoal, goalSummary, listGoals, upsertGoal } from "../loops/learn/goals.ts";
 import { runWrites, visibleRunEvent, writeVisible } from "../agents/run-writes.ts";
-import { createCard, dueCards, listCards, reviewCard, studyStats, updateCard } from "../learn/cards.ts";
+import { createCard, dueCards, listCards, reviewCard, studyStats, updateCard } from "../loops/learn/cards.ts";
 import { refExcerpt } from "../items/evidence.ts";
 import { getItem, ITEM_KINDS, itemEvents, listItems, upsertItem } from "../items/store.ts";
 import { queueCodeWork } from "../agents/code-delegate.ts";

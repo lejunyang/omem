@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { callTool, contextToolNames } from "../src/agents/tools.ts";
-import { peerToolContext } from "../src/agents/peer-agent.ts";
-import { createUser } from "../src/core/users.ts";
-import { learningTick } from "../src/agents/jobs.ts";
-import { receive } from "../src/agents/inbox.ts";
-import { listRuns } from "../src/agents/runs.ts";
-import { run } from "../src/core/db.ts";
-import { listNotifications } from "../src/core/notify.ts";
-import { createCard, learningProgress, reviewCard, studyStats } from "../src/learn/cards.ts";
-import { getGoal, listGoals, upsertGoal } from "../src/learn/goals.ts";
-import { testApp } from "./helpers.ts";
+import { callTool, contextToolNames } from "../../../src/agents/tools.ts";
+import { peerToolContext } from "../../../src/agents/peer-agent.ts";
+import { createUser } from "../../../src/core/users.ts";
+import { learningTick } from "../../../src/agents/jobs.ts";
+import { receive } from "../../../src/agents/inbox.ts";
+import { listRuns } from "../../../src/agents/runs.ts";
+import { run } from "../../../src/core/db.ts";
+import { listNotifications } from "../../../src/core/notify.ts";
+import { createCard, learningProgress, reviewCard, studyStats } from "../../../src/loops/learn/cards.ts";
+import { getGoal, listGoals, upsertGoal } from "../../../src/loops/learn/goals.ts";
+import { testApp } from "../../helpers.ts";
 
 describe("learning goals", () => {
   it("restricts learning tools to the owner and to goals inside the run scope", async () => {

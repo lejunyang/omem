@@ -90,8 +90,8 @@ import { hiddenSourceIds, readableSourceIds, hitFilter, isRestricted, requireRea
 import { anchorItemEvent, anchorsOf, citedFooter, citedPassage, citeText, citeTranslate, refreshAnchors } from "../sources/cite-anchors.ts";
 import { HttpError, json, newId, now, sameSecret, slugify, truncate, localStamp, sameJson } from "../core/util.ts";
 import { checkBrief } from "./brief.ts";
-import { createCard } from "../learn/cards.ts";
-import { getGoal, goalSummary, listGoals, upsertGoal } from "../learn/goals.ts";
+import { createCard } from "../loops/learn/cards.ts";
+import { getGoal, goalSummary, listGoals, upsertGoal } from "../loops/learn/goals.ts";
 import { inAnsweredChat, validateItemRefs } from "../items/evidence.ts";
 import { readerAccess, readerAccessNow, readerChats, readerConversation, readerSeesLines, readerSources } from "../auth/chat-readers.ts";
 import { currentFinding, FINDING_KINDS, findingChain, listFindings, noteLocalRead, PERSON_ROLES, recordFinding, requireReadBefore, reviseFinding, type Finding, type ReadRange, type Writer as FindingWriter } from "../sources/findings.ts";
