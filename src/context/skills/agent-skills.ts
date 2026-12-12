@@ -2,14 +2,14 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import type { App } from "../core/app.ts";
-import { one, run } from "../core/db.ts";
-import { commitLibrary } from "../core/git.ts";
-import { HttpError } from "../core/util.ts";
-import { accountCatalog, acpCatalog } from "./catalog.ts";
+import type { App } from "../../core/app.ts";
+import { one, run } from "../../core/db.ts";
+import { commitLibrary } from "../../core/git.ts";
+import { HttpError } from "../../core/util.ts";
+import { accountCatalog, acpCatalog } from "../../agents/catalog.ts";
 import { GROUP_ID, groupTitle, loadSkillGroups, saveSkillGroups, skillEnabled, type SkillGroups } from "./skill-groups.ts";
-import { forgetSkillCache, listSkills, readSkill } from "./specs.ts";
-import { omemSkillDir } from "./tool-help.ts";
+import { forgetSkillCache, listSkills, readSkill } from "../../agents/specs.ts";
+import { omemSkillDir } from "../../agents/tool-help.ts";
 
 /**
  * Taking over the agents' own skill folders (docs/v2/agent-skills.md).
@@ -567,7 +567,7 @@ function markSeen(app: App, names: string[]) {
 }
 
 const organizerBusy = async (app: App) => {
-  const { listRuns } = await import("./runs.ts");
+  const { listRuns } = await import("../../agents/runs.ts");
   return listRuns(app, { kind: "skill-organize", status: "queued" }).length + listRuns(app, { kind: "skill-organize", status: "running" }).length > 0;
 };
 /** The last pass failed within the hour (no AI set up, say): the schedule waits instead of failing every minute. */
@@ -591,7 +591,7 @@ export async function scheduleSkillOrganize(app: App) {
 export async function queueSkillOrganize(app: App, opts: { group?: string } = {}) {
   if (await organizerBusy(app)) throw new HttpError(409, "已有整理技能分组的运行在进行");
   if (opts.group && !listSkillGroups(app).some((g) => g.id === opts.group)) throw new HttpError(404, `没有分组 ${opts.group}`);
-  const { createRun } = await import("./runs.ts");
+  const { createRun } = await import("../../agents/runs.ts");
   const n = opts.group ? 0 : pendingSkills(app).length;
   return createRun(app, { kind: "skill-organize", spaceId: "personal", title: opts.group ? `整理技能分组 ${opts.group}` : `整理技能分组（${n} 个技能）`, input: opts });
 }
@@ -710,7 +710,7 @@ export async function tickAgentSkills(app: App) {
     const r = sweepAgentSkills(app);
     if (r.removed || r.entries?.some((e) => e.written.length || e.removed.length)) rememberSweep(app, r);
     if (r.adopted.length && !app.config.agentSkills.autoOrganize) {
-      const { notify } = await import("../core/notify.ts");
+      const { notify } = await import("../../core/notify.ts");
       notify(app, { title: `收进了 ${r.adopted.length} 个 Agent 自带的技能`, body: `${r.adopted.slice(0, 30).join("、")}${r.adopted.length > 30 ? " 等" : ""}。已按名称归组，可在 Agent 页 → 技能里调整分组、用途和启用。`, link: "#/agents?tab=skills", urgency: "later" });
     }
     return r;

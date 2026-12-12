@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { App } from "../core/app.ts";
+import type { App } from "../../core/app.ts";
 
 /**
  * How skills are offered (docs/v2/agent-skills.md): which group a skill is in, whether it is switched

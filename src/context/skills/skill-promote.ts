@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
-import type { App } from "../core/app.ts";
-import { one, run } from "../core/db.ts";
-import { notify } from "../core/notify.ts";
-import { accessibleSpaces, activeUser, listUsers, nameForOthers, OWNER, personalSpaceId, userName } from "../core/users.ts";
-import { json, zonedParts } from "../core/util.ts";
+import type { App } from "../../core/app.ts";
+import { one, run } from "../../core/db.ts";
+import { notify } from "../../core/notify.ts";
+import { accessibleSpaces, activeUser, listUsers, nameForOthers, OWNER, personalSpaceId, userName } from "../../core/users.ts";
+import { json, zonedParts } from "../../core/util.ts";
 import { listPersonalSkills } from "./personal-skills.ts";
 import { GROUP_ID, loadSkillGroups, skillEnabled } from "./skill-groups.ts";
 import { skillTextVectors } from "./skill-suggest.ts";
-import { listSkills, skillsOutsideScope } from "./specs.ts";
+import { listSkills, skillsOutsideScope } from "../../agents/specs.ts";
 
 type Usage = { days: Record<string, number>; runs: string[]; last: string | null };
 const KEEP_DAYS = 60;

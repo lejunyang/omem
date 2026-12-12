@@ -9,7 +9,7 @@ import { actuatorStep } from "./browser-steps.ts";
 import { BROWSER_STEPS_FILE, validateBrowserSteps } from "./browser-steps.ts";
 import { replayArguments, replayInputs } from "./browser-replay.ts";
 import { readSkill, readSkillFile, skillsOutsideScope, skillUsable } from "../agents/specs.ts";
-import { loadSkillGroups, skillEnabled } from "../agents/skill-groups.ts";
+import { loadSkillGroups, skillEnabled } from "../context/skills/skill-groups.ts";
 import { HttpError } from "../core/util.ts";
 import { toolCommand } from "../core/tools.ts";
 export { actuatorStep, type ActuatorStep } from "./browser-steps.ts";

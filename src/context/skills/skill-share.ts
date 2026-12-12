@@ -1,14 +1,14 @@
-import type { App } from "../core/app.ts";
-import { one } from "../core/db.ts";
-import { notify } from "../core/notify.ts";
-import { findSpace } from "../core/spaces.ts";
-import { accessibleSpaces, OWNER, userName } from "../core/users.ts";
-import { HttpError } from "../core/util.ts";
-import { can } from "../auth/permissions.ts";
+import type { App } from "../../core/app.ts";
+import { one } from "../../core/db.ts";
+import { notify } from "../../core/notify.ts";
+import { findSpace } from "../../core/spaces.ts";
+import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
+import { HttpError } from "../../core/util.ts";
+import { can } from "../../auth/permissions.ts";
 import { readPersonalSkill, readPersonalSkillFile } from "./personal-skills.ts";
-import { applyProposalContent, createProposal, SHARE_ALL, shareWhere, type SkillShare } from "./proposals.ts";
+import { applyProposalContent, createProposal, SHARE_ALL, shareWhere, type SkillShare } from "../../agents/proposals.ts";
 import { loadSkillGroups } from "./skill-groups.ts";
-import { findSkill } from "./specs.ts";
+import { findSkill } from "../../agents/specs.ts";
 
 /**
  * A person's own skill offered to the team (docs/v2/personal-skills.md 第 5 节). What goes to the team is

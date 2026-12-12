@@ -130,8 +130,8 @@ import { say, sayAllowed, takeSayNudge } from "./say.ts";
 import { abortBranchSyncForBlock, assertBranchSyncIdle, checkSyncBranch, normalizeBranchSync, queueBranchSync, syncBranchTool, takeBranchSyncSteering, type BranchSync } from "./code-round-sync.ts";
 import { afterToolCall, isBackgroundNotification, ownerNews, preSendCheck } from "./awareness.ts";
 import { homeOf, moveHome, replyAnchor } from "./home.ts";
-import { findPersonalSkill, listPersonalSkills, mayOwnSkills, readPersonalSkillFile, savePersonalSkill } from "./personal-skills.ts";
-import { notePersonalSkillRead } from "./skill-promote.ts";
+import { findPersonalSkill, listPersonalSkills, mayOwnSkills, readPersonalSkillFile, savePersonalSkill } from "../context/skills/personal-skills.ts";
+import { notePersonalSkillRead } from "../context/skills/skill-promote.ts";
 import { findAgentSpec, findSkill, listAgentSpecs, listSkills, readSkillFile, skillsOutsideScope, skillUsable, readAgentSpec, readSkill, saveAgentSpec, saveSkill, skillEditedByOwner, skillHeld } from "./specs.ts";
 import { delegatableRole, isBuiltinRole, listRoleStates, updateRoleMeta } from "./builtin-roles.ts";
 import { describeThread, findThread, getThread, handedReportAgent, listThreads, threadMessages, updateThread } from "./threads.ts";
@@ -1762,8 +1762,8 @@ def({
   description: "列出技能（可复用的做法：步骤、格式、检查清单）。分组里的技能只列分组，group=分组名 列出这一组的技能、用途和是否启用。",
   schema: z.object({ include_drafts: z.boolean().optional(), group: z.string().optional().describe("列出这一组的全部技能（含停用的）") }),
   handler: async (ctx, a) => {
-    const { loadSkillGroups, skillEnabled } = await import("./skill-groups.ts");
-    const { listSkillGroups, readSkillGroup } = await import("./agent-skills.ts");
+    const { loadSkillGroups, skillEnabled } = await import("../context/skills/skill-groups.ts");
+    const { listSkillGroups, readSkillGroup } = await import("../context/skills/agent-skills.ts");
     const hidden = hiddenSkills(ctx);
     const state = loadSkillGroups(ctx.app, hidden);
     if (a.group) {
@@ -1787,8 +1787,8 @@ def({
     const hidden = hiddenSkills(ctx);
     if (hidden?.has(a.name)) throw new HttpError(404, `没有名为 ${a.name} 的技能`);
     if (!findSkill(ctx.app, a.name)) {
-      const { loadSkillGroups } = await import("./skill-groups.ts");
-      const { groupHub } = await import("./agent-skills.ts");
+      const { loadSkillGroups } = await import("../context/skills/skill-groups.ts");
+      const { groupHub } = await import("../context/skills/agent-skills.ts");
       const hub = groupHub(ctx.app, a.name, loadSkillGroups(ctx.app, hidden));
       if (hub) {
         const text = hub.files[a.file ?? "SKILL.md"];
@@ -1824,7 +1824,7 @@ def({
     groups: z.array(z.object({ id: z.string(), title: z.string().optional(), description: z.string().optional(), enabled: z.boolean().optional() })).max(50).optional(),
   }),
   handler: async (ctx, a) => {
-    const { organizeSkills } = await import("./agent-skills.ts");
+    const { organizeSkills } = await import("../context/skills/agent-skills.ts");
     const target = { kind: "skill-groups", id: "skill-groups" } as const;
     const before = beforeBehavior(ctx, target);
     const r = organizeSkills(ctx.app, { skills: a.skills, groups: a.groups }, ctx.role === "skill-organizer" ? "organizer" : ctx.actor);
@@ -2109,7 +2109,7 @@ def({
     if (!me) throw new HttpError(403, "这次运行不能提个人技能");
     const whose = me === OWNER ? "本人" : userName(ctx.app, me);
     if (!ownTurn(ctx)) throw new HttpError(403, `提给团队要${whose}在自己的对话里说。这次是后台运行：在回复或报告里建议他提`);
-    const { proposeShare } = await import("./skill-share.ts");
+    const { proposeShare } = await import("../context/skills/skill-share.ts");
     const r = proposeShare(ctx.app, me, { source: a.name, to: a.to, name: a.new_name, description: a.description, body: a.body, note: a.note }, ctx.runId ?? null);
     return r.applied ? `技能 ${r.name} 已经是${r.where}的团队技能，${whose}自己那份收掉了。`
       : `已把技能 ${r.name} 提给${r.where}（提议 ${r.id}）：等${nameForOthers(ctx.app, OWNER)}或管理员采纳，采不采纳都会通知${whose}；采纳前它还是${whose}自己的技能，照常能用。`;
