@@ -1,0 +1,146 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import ts from "typescript";
+import { describe, expect, it } from "vitest";
+import { collectIdentities, markdown } from "../../scripts/restructure/identity-inventory.ts";
+import { applyReviews, ownerSites } from "../../scripts/restructure/identity-reviews.ts";
+import { scanImplicit, sqlFindings } from "../../scripts/restructure/implicit-identity.ts";
+
+const file = "src/sample.ts";
+const parse = (code: string) => ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+const scan = (code: string) => scanImplicit(parse(code), file);
+const sites = (code: string, path = file) => ownerSites(parse(code), path);
+const rule = (site: ReturnType<typeof sites>[number], reason = "由资源主人决定") => ({
+  file: site.entry.file, line: site.entry.line, column: site.entry.column, reason,
+  category: "gate" as const, gateKind: "decision" as const,
+});
+
+describe("第 0 期人工复核", () => {
+  const code = "function read(u) { return u !== OWNER; }";
+
+  it("函数换文件、改缩进、加注释后仍能找到原判断，同一位置出现新逻辑不沿用", () => {
+    const old = sites(code);
+    const now = [...sites(code.replace("!==", "===")), ...sites("\nfunction read(u){ return u!== /* 注 */ OWNER }", "src/kernel/example.ts")];
+    const reviews = applyReviews(old, now, [rule(old[0])]);
+    expect(reviews).toEqual([{ status: "moved", before: { file, line: 1, column: old[0].entry.column },
+      after: { file: "src/kernel/example.ts", line: 2, column: now[1].entry.column } }]);
+    expect(now[0].entry.gateKind).toBeUndefined();
+    expect(now[1].entry).toMatchObject({ category: "gate", gateKind: "decision", reason: "人工复核：由资源主人决定" });
+  });
+
+  it("换了函数或条件就报缺失，出现多份副本时不能猜哪一份应继承", () => {
+    const old = sites(code);
+    for (const changed of [code.replace("read", "remove"), code.replace("!==", "===")]) {
+      expect(applyReviews(old, sites(changed), [rule(old[0])])[0].status).toBe("missing");
+    }
+    const now = [...sites(code), ...sites(code, "src/other.ts")];
+    expect(applyReviews(old, now, [rule(old[0])])[0]).toMatchObject({ status: "ambiguous", candidates: [{ file }, { file: "src/other.ts" }] });
+    expect(now.every(e => !e.entry.gateKind)).toBe(true);
+  });
+
+  it("相同语句在两份文件中分别复核，拆分后旧路径无法区分时留给人看", () => {
+    const old = [...sites(code), ...sites(code, "src/other.ts")];
+    const rules = [rule(old[0]), { ...rule(old[1]), gateKind: "admin" as const }];
+    const now = [...sites("\n" + code), ...sites(code, "src/other.ts")];
+    expect(applyReviews(old, now, rules).map(r => r.status)).toEqual(["moved", "unchanged"]);
+    expect(now.map(s => s.entry.gateKind)).toEqual(["decision", "admin"]);
+    const moved = [...sites(code, "src/new.ts"), ...sites(code, "src/newer.ts")];
+    expect(applyReviews(old, moved, rules).map(r => r.status)).toEqual(["ambiguous", "ambiguous"]);
+  });
+
+  it("一句里的多个位置各自匹配，默认值、类型和导入保持原分类", () => {
+    const text = "import { OWNER } from './users.ts'; type U = typeof OWNER; function a(u = OWNER) { send(OWNER, OWNER); }";
+    const old = sites(text), current = sites("\n\n" + text);
+    const result = applyReviews(old, current, old.map((s, i) => rule(s, String(i))));
+    expect(result.map(r => r.status)).toEqual(["protected", "protected", "protected", "moved", "moved"]);
+    expect(current.map(s => s.entry.category)).toEqual(["other", "other", "default", "gate", "gate"]);
+    expect(current.slice(3).map(s => s.entry.reason)).toEqual(["人工复核：3", "人工复核：4"]);
+  });
+
+  it("不能丢失原复核位置，也不能重复使用同一条复核", () => {
+    const old = sites(code), r = rule(old[0]);
+    expect(() => applyReviews(old, sites(code), [{ ...r, line: 3 }])).toThrow("不一致");
+    expect(() => applyReviews(old, sites(code), [r, r])).toThrow("重复复核");
+    const twice = sites("function check(u) { send(OWNER); send(OWNER); }");
+    const moved = sites("\nfunction check(u) { send(OWNER); send(OWNER); }");
+    const result = applyReviews(twice, moved, twice.map(s => rule(s)));
+    expect(result.map(r => r.before.column)).toEqual(twice.map(s => s.entry.column));
+  });
+});
+
+describe("创建运行时的调用者", () => {
+  it.each([
+    ["{input:{userId, parentId}}", "missing"],
+    ["{userId: undefined, parentId: null}", "missing"],
+    ["{userId: null, parentId: previous.id}", "parent"],
+    ["{parentId}", "parent"],
+    ["{...(enabled ? {trigger} : {}), parentId}", "parent"],
+    ["{userId: OWNER, ...(enabled ? {notBefore} : {})}", "user"],
+    ["{userId: undefined, ...input}", "dynamic"],
+    ["{...input, userId}", "user"],
+    ["{...{userId}, kind:'ask'}", "user"],
+    ['{["userId"]: person} as const', "user"],
+    ["{[key]: value}", "dynamic"],
+    ["{...(user ? {userId:user} : {}), kind:'ask'}", "dynamic"],
+    ["request", "dynamic"],
+  ])("%s → %s", (value, source) => {
+    expect(scan(`createRun(app, ${value});`).runs[0].source).toBe(source);
+  });
+
+  it("保留运行种类、用户、父运行和空间的表达式", () => {
+    const r = scan('createRun(app, {kind:"agent", userId: x ?? OWNER, parentId: r.id, spaceId: t.space});');
+    expect(r.runs).toEqual([{ file, line: 1, column: 1, source: "user", kind: "agent", userId: "x ?? OWNER", parentId: "r.id", spaceId: "t.space" }]);
+  });
+});
+
+describe("隐式身份线索", () => {
+  it("SQL 中区分值和注释、转义引号及列名，保留模板后的条件", () => {
+    const sql = "select \"owner\", 'role ''owner''', 'owner' from t /*'personal'*/ where role='owner' -- 'owner'";
+    expect(sqlFindings(sql).map(v => v.value)).toEqual(["owner", "owner"]);
+    const r = scan("const migrations = [\"alter table t add user_id text default 'owner'\"]; " +
+      "const query = `select ${fields} from t where kind='personal' and u='owner'`; " +
+      "// 'owner'\nconst label = \"显示 'owner'\";");
+    expect(r.findings.map(f => [f.type, f.migration])).toEqual([["sql-owner", true], ["sql-personal", false], ["sql-owner", false]]);
+  });
+
+  it("多行 SQL 的每个值都能回到源码行，模板插值和 Windows 换行不改变位置", () => {
+    const r = scan("const s = `select ${columns} from t\r\nwhere u = 'owner'\r\nand creator='owner' and space='personal'`;");
+    expect(r.findings.map(f => [f.line, f.column])).toEqual([[2, 11], [3, 13], [3, 31]]);
+    const escaped = scan("const s = 'select \\'owner\\' as u';");
+    expect(escaped.findings[0]).toMatchObject({ column: 11, type: "sql-owner" });
+  });
+
+  it("区分个人空间的值、种类和类型，缺省本人和指定用户分开计", () => {
+    const r = scan('type Space = "personal"; const s = {kind:"personal",spaceId:"personal",userId:"owner"}; ' +
+      'if (s.kind !== "personal") call(s.user ?? "owner"); function f(user = "owner") {}');
+    expect(r.findings.map(f => f.type)).toEqual(["personal-type", "personal-kind", "personal", "owner-user", "personal-kind", "owner-default", "owner-default"]);
+    expect(scan('const x = u ?? ("owner" as const); if ("personal" === (s?.kind)) f();').findings.map(f => f.type))
+      .toEqual(["owner-default", "personal-kind"]);
+  });
+
+  it("只扫 src。跟随重命名导入，区分局部同名函数、方法和传入的回调", () => {
+    const root = mkdtempSync(join(tmpdir(), "omem-identities-"));
+    try {
+      mkdirSync(join(root, "src"));
+      writeFileSync(join(root, "ignore.ts"), "createRun(app, {});");
+      writeFileSync(join(root, "src", "a.ts"), "export function isOwner(){} export function createRun(){}");
+      writeFileSync(join(root, "src", "b.ts"), [
+        'import {isOwner as check, createRun as enqueue} from "./a.ts";',
+        "check(); function local(check) { check(); }",
+        "const ownerOnly = () => true; ownerOnly(); register(x,ownerOnly);",
+        "provider.isOwner?.(); enqueue(app, {kind:'ask', userId: member});",
+        "// ownerOnly(); const name = 'personal';",
+      ].join("\n"));
+      const r = collectIdentities(root, true);
+      expect(r.files).toBe(2);
+      expect(r.runs).toHaveLength(1);
+      expect(r.findings.map(f => f.type)).toEqual(["isOwner", "ownerOnly", "callback", "isOwner"]);
+      expect(r.findings[0].definition?.file).toBe("src/a.ts");
+      expect(r.findings[1].definition?.file).toBe("src/b.ts");
+      expect(JSON.stringify(r)).not.toContain(root.replaceAll("\\", "/"));
+      expect(markdown(r)).toContain("| 有用户字段 | 1 |");
+      expect(markdown(r)).toContain("| isOwner 调用 | src/a.ts:1:17 | 1 |");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
