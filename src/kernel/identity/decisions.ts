@@ -1,4 +1,5 @@
 import { can, findRole } from "./permissions.ts";
+import type { Capability } from "./capabilities.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
@@ -9,7 +10,7 @@ import { activeAssignment } from "./run-subjects.ts";
 export type Decision =
   | { action: "identity.use"; ownerId: string }
   | { action: "tool.approve"; ownerId: string; runId: string | null; grantId?: string }
-  | { action: "code.delegate"; ownerId: string; spaces: string[] }
+  | { action: "code.delegate"; ownerId: string; spaces: string[]; limited?: { capability: Capability; repo: string } }
   | { action: "space.manage"; spaceId: string }
   | { action: "agents.manage" | "settings.manage" | "users.manage" | "peers.manage" };
 
@@ -23,8 +24,13 @@ export function decisionMakers(app: App, decision: Decision): string[] {
     const id = decision.ownerId;
     if (!person(findUser(app, id))) return [];
     if (decision.action === "tool.approve" && activeAssignment(decision.runId)?.grantId !== decision.grantId) return [];
-    if (decision.action === "code.delegate" &&
-      (!can(app, id, decision.action) || decision.spaces.some(space => !can(app, id, "space.read", space)))) return [];
+    if (decision.action === "code.delegate") {
+      if (decision.spaces.some(space => !can(app, id, "space.read", space))) return [];
+      const limit = decision.limited;
+      if (limit) {
+        if (!decision.spaces.includes(limit.repo) || !can(app, id, limit.capability, limit.repo)) return [];
+      } else if (!can(app, id, decision.action)) return [];
+    }
     return [id];
   }
   const users = listUsers(app).filter(person);
