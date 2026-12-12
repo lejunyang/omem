@@ -14,9 +14,11 @@ const loops = ["chat", "intake", "coding", "flows", "rules", "situations", "ment
 const context = ["sources", "wiki", "memory", "skills", "work", "search", "profiles", "items", "metrics"];
 const directories = [...loops.map(name => `loops/${name}`), ...context.map(name => `context/${name}`)];
 const kinds = ["sources", "chats", "pages", "definitions", "people", "memory", "metrics", "search", "items", "lines", "work", "asks", "flows", "requirements", "skills", "agents", "cases", "repo-lessons"];
+// 这两个目录已到 25 个文件的上限，声明放在子目录里。
+const subdirectory: Record<string, string> = { "loops/flows": "context/", "loops/uidesign": "module/" };
 const root = new URL("../../", import.meta.url);
 const declarations = await Promise.all(directories.map(async directory => {
-  const file = new URL(`src/${directory}/consumers.ts`, root);
+  const file = new URL(`src/${directory}/${subdirectory[directory] ?? ""}consumers.ts`, root);
   const { consumers } = await import(file.href) as { consumers: readonly ConsumerDeclaration[] };
   return { directory, file, consumers };
 }));

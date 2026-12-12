@@ -2,7 +2,7 @@
 // The manifest is put together from the parts in module/, one per kind of registration, so that work on
 // routes, settings or hooks does not meet in one file.
 import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
-import { consumers } from "./consumers.ts";
+import { consumers } from "./module/consumers.ts";
 import { access } from "./module/access.ts";
 import { data } from "./module/data.ts";
 import { hooks } from "./module/hooks.ts";
