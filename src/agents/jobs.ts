@@ -22,6 +22,7 @@ import { executionArgs, type Execution } from "./execution.ts";
 import type { App } from "../core/app.ts";
 import type { RoleName } from "../core/config.ts";
 import type { RuleTrigger } from "../rules/actions.ts";
+import { runBeneficiary } from "../kernel/identity/run-subjects.ts";
 import { all, one, run, tx, inTx } from "../core/db.ts";
 import { notify } from "../core/notify.ts";
 import { findSpace, getSpace, listSpaces, relatedIds, relatedSpaces, updateSpace } from "../core/spaces.ts";
@@ -407,7 +408,6 @@ async function runAgentTask(ctx: RunContext) {
     threadId?: string;
     agentWorkId?: string;
     consultOf?: string;
-    /** Started by a rule: it may post only where the rule allows, and reports to the owner otherwise. */
     rule?: { id: string; name: string; runAs?: string[]; runAsAnyone?: boolean };
     lark?: { chats: string[] | null; draft?: boolean; urgent?: boolean; private?: boolean; bot?: string };
     /** A rule's silent investigation: nothing is delivered; the agent posts itself when it decides to. */
@@ -571,8 +571,7 @@ async function runAgentTask(ctx: RunContext) {
     // work; with nothing posted the bubble goes too.
     if (!one(ctx.app.db, "select 1 from lark_sent where run_id = ? limit 1", ctx.run.id)) return { answer, quiet: true, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
   } else if (rule) {
-    // A rule's agent answers in the chat only when the rule says so; otherwise the owner gets it.
-    // A first look's deep run: where the first message went (rules/first-look.ts).
+    // Deliver to the rule's configured destination or notify the beneficiary privately.
     if (ctx.run.input.firstLook) await (await import("../rules/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), answer);
     else if (threadId) await deliverToThread(ctx.app, threadId, answer, { runId: ctx.run.id, agent: name, rule: rule.id, ...topLevel });
     else if (replyAt) {
@@ -580,7 +579,7 @@ async function runAgentTask(ctx: RunContext) {
       const { resolveCitations } = await import("../channels/common.ts");
       await sendLark({ replyTo: replyAt.messageId, inThread: replyAt.inThread !== false, bot: lark?.bot, runId: ctx.run.id }, { markdown: await resolveCitations(ctx.app, answer, { runId: ctx.run.id, chatId: replyAt.chatId }) });
     }
-    else notify(ctx.app, { title: `${name}（规则「${rule.name}」）`, body: truncate(answer, 3000), runId: ctx.run.id, link: `#/runs/${ctx.run.id}`, agentInitiated: true });
+    else notify(ctx.app, { userId: runBeneficiary(ctx.app, ctx.run.id), title: `${name}（规则「${rule.name}」）`, body: truncate(answer, 3000), runId: ctx.run.id, link: `#/runs/${ctx.run.id}`, agentInitiated: true });
   } else if (threadId && !agentWorkId && ctx.run.parentId && !(ctx.run.input as { wake?: boolean }).wake) {
     // A plain run_agent from an assistant turn: the report is material for that assistant, not a message (wakes.ts).
     // The owner's own "/as name task" has no parent turn and still answers in the thread.

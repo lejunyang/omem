@@ -32,6 +32,11 @@ const delegated = new Map<string, Assignment>();
 export const activeAssignment = (id: string | null | undefined): Readonly<Assignment> | undefined => id ? delegated.get(id) : undefined;
 export const releaseAssignment = (id: string) => delegated.delete(id);
 
+/** The recipient at delivery time, including a live rule switch made during this turn. */
+export function runBeneficiary(app: Pick<App, "db">, runId: string) {
+  return activeAssignment(runId)?.beneficiaryId ?? runUser(app, runId);
+}
+
 /** Called by rules and ongoing conversations after checking consent. A null identity ends a delegation. */
 export function assignRun(app: App, runId: string, identity: string | null, forMember = false) {
   const userId = runUser(app, runId);
