@@ -708,6 +708,10 @@ Content-Type: application/json
 
 内置的 GitHub 插件（`plugins/github/ci.ts`）合并 check runs 和 commit statuses，没有检查时看 `actions/runs?head_sha=` 有没有排队的运行；失败时读失败的 Actions 任务日志（接口 302 到的地址用宿主的 `api.fetch` 取，不带令牌），每个任务留失败步骤附近和末尾几十行。
 
+## 接入远程设备池
+
+在 `plugin.yaml` 声明 `permissions.deviceProvider: true`，经 `api.deviceProvider` 注册。宿主用 `插件 id:来源 id` 标记这个来源，以打开会话的用户调用插件。进程内和隔离运行都支持。方法签名见 SDK 的 [设备来源](../../packages/plugin-sdk/README.md#设备来源)，会话与租约的行为见 [远程操作](adapters/remote.md#设备接口与设备来源)。
+
 ## 接进检索
 
 在 `plugin.yaml` 中声明 `permissions.retriever: true` 或 `permissions.reranker: true`。召回、重排和向量提供者都支持进程内和隔离运行。注册方法及请求类型见 `@omem-ai/plugin-sdk/server`。下面以插件 `demo` 为例。

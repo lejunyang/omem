@@ -179,6 +179,7 @@ export const sourceFiles: Record<string, [string, string][]> = {
     ...group("agents", "kernel/tools", "mcp-server.ts", "tool-args.ts"),
   ],
   "foundation": [
+    ["src/kernel/identity/remote-routes.ts", "src/kernel/identity/routes/remote.ts"],
     ...group("auth", "kernel/identity",
       "audit-view.ts", "capabilities.ts", "chat-readers.ts", "external-tools.ts", "features.ts", "http.ts",
       "member-management.ts", "permissions.ts", "routes.ts", "run-scope.ts", "settings-sections.ts",
@@ -270,6 +271,7 @@ export const sourceFiles: Record<string, [string, string][]> = {
     ...group("remote", "adapters/remote/browser",
       "aad.ts", "agent-browser.ts", "browser-replay.ts", "browser-skill-rules.ts", "browser-steps.ts",
       "browser-tabs-contract.ts", "browser-tabs-plan.ts", "browser-tabs-tools.ts", "browser-tools.ts"),
+    ["src/remote/devices/", "src/adapters/remote/devices/"],
     ...group("remote", "adapters/remote/recording",
       "correlate.ts", "recording-evidence.ts", "recording-submissions.ts", "recording-worker.ts",
       "recordings.ts", "redact.ts", "requests.ts"),

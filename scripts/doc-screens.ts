@@ -3033,6 +3033,26 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await card.evaluate((el) => el.scrollIntoView({ block: "center" }));
     await p.waitForTimeout(300);
   } },
+  // The picker is entirely synthetic, including the attached devices and plugin pool.
+  { name: "remote-devices", path: "/remote", before: async (p) => {
+    await p.route("**/api/remote", r => r.fulfill({ json: {
+      available: false, version: null, desktop: true, mayBrowse: true, device: { available: true, version: "0.0.1" },
+      sessions: [], profiles: [], windowAvailable: false,
+    } }));
+    await p.route("**/api/remote/browser-profiles", r => r.fulfill({ json: [] }));
+    await p.route("**/api/remote/devices", r => r.fulfill({ json: {
+      devices: [
+        { serial: "demo-usb", model: "示例手机", state: "device", session: null },
+        { serial: "demo-pair", model: "测试平板", state: "unauthorized", session: null },
+      ],
+      providers: [{ id: "demo:pool", label: "示例商城 · 测试设备", offers: [
+        { key: "refund", label: "退款回归机", detail: "Android 15", held: true, expiresAt: new Date(Date.now() + 25 * 60_000).toISOString() },
+        { key: "spare", label: "备用手机", detail: "Android 14" },
+      ] }],
+    } }));
+  }, prepare: async p => {
+    await p.getByText("退款回归机", { exact: true }).waitFor();
+  } },
   // 远程 → 交给成员: 小林 already operates it; 小周 is handed it to watch for two hours through the sheet.
   { name: "remote-grants", path: "/remote", before: prepareRemoteDemo, prepare: async (p) => {
     await p.getByRole("button", { name: /交给成员/ }).click();

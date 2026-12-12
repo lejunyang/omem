@@ -30,6 +30,7 @@ export const testFiles: [string, string][] = [
     "ide-setup.test.ts", "ide-web.test.ts", "remote-browser-guard.test.ts", "remote-clients.test.ts",
     "remote-grants.test.ts", "remote-import.test.ts", "remote-profiles.test.ts", "remote.test.ts",
     "web-remote-grants.test.ts"),
+  ...group("adapters/remote/devices", "fake-aactl.ts", "remote-device.test.ts", "web-remote-devices.test.ts"),
   ...group("adapters/remote/browser",
     "agent-browser-assist-args.test.ts", "browser-act-steps.test.ts", "browser-bridge-fixture.test.ts",
     "browser-bridge-gate.test.ts", "browser-bridge-login.test.ts", "browser-bridge-redact.test.ts",

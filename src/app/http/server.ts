@@ -248,7 +248,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerRunRoutes(server, app);
 
   await registerIdeRoutes(server, app);
-  // Remote operation (docs/v2/adapters/remote.md): a browser page or the desktop of this machine through aad.
+  // Remote operation (docs/v2/adapters/remote.md): browsers, desktops and Android devices.
   await registerRemoteRoutes(server, app, who);
   attachRemoteUpgrade(app, server.server);
   server.addHook("onClose", async () => closeRemote(app));
