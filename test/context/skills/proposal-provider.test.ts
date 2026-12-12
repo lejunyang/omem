@@ -1,14 +1,15 @@
 import { afterEach, expect, it } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
+import { createSpace, getSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, removeMember } from "../../../src/core/users.ts";
 import { setAssist } from "../../../src/kernel/identity/member-assist.ts";
-import { findSkill } from "../../../src/kernel/agent/prompt/specs.ts";
+import { findAgentSpec, findSkill, saveAgentSpec, saveSkill, saveSkillFile, skillsOutsideScope, spaceSkillNames, skillIndex } from "../../../src/kernel/agent/prompt/specs.ts";
 import { applyProposal, rejectProposal, expireProposals } from "../../../src/kernel/proposals/proposals.ts";
 import { findProposalKind, registerProposalKind } from "../../../src/kernel/proposals/registry.ts";
 import { decodeProposalCursor } from "../../../src/kernel/proposals/repository.ts";
 import { skillShareProposalKind as sharing } from "../../../src/context/skills/proposals/provider.ts";
+import { skillPublishProposalKind as publishing } from "../../../src/context/skills/proposals/promotion.ts";
 import { offeredVersion, shareSchema } from "../../../src/context/skills/share/schema.ts";
 import { findPersonalSkill, savePersonalSkill } from "../../../src/context/skills/personal-skills.ts";
 import { proposeShare } from "../../../src/context/skills/skill-share.ts";
@@ -38,6 +39,104 @@ it("provider 只导出，由调用方登记", () => {
   expect(findProposalKind("skill.share")).toBeUndefined();
   registerProposalKind(null, sharing);
   expect(findProposalKind("skill.share")).toBe(sharing);
+  expect(findProposalKind("skill.publish")).toBeUndefined();
+  registerProposalKind(null, publishing);
+  expect(findProposalKind("skill.publish")).toBe(publishing);
+});
+
+async function publishingSetup() {
+  const { app, offer } = setup(), shareId = offer();
+  applyProposal(app, shareId, "lead");
+  createSpace(app, { id: "project-b", name: "项目 B" });
+  updateSpace(app, "project-b", { settings: { skills: ["weekly", "other-skill"], retained: "保留" } });
+  saveAgentSpec(app, { name: "helper", description: "示例助手", prompt: "协助整理", skills: ["weekly"] }, "user");
+  const proposal = await publishing.create!(app, { spaceId: "project-a", name: "weekly", reviewers: ["lead"] }, caller("writer"));
+  return { app, shareId, proposal };
+}
+
+it("空间发布确认前范围不变，有 agents.manage 的人确认后所有原空间仍能用", async () => {
+  const { app, shareId, proposal } = await publishingSetup();
+  const before = findSkill(app, "weekly"), profile = findAgentSpec(app, "helper");
+  expect(state(app, shareId)).toBe("applied");
+  expect(skillsOutsideScope(app, [], [])).toContain("weekly");
+  expect(skillsOutsideScope(app, [], ["project-a"])).not.toContain("weekly");
+  expect(skillsOutsideScope(app, [], ["project-b"])).not.toContain("weekly");
+  expect((await publishing.read(app, proposal.ref.id, caller("writer"))).actions).toEqual([]);
+  await expect(publishing.adopt!(app, proposal, caller("lead"))).rejects.toMatchObject({ status: 403 });
+  const review = await publishing.read(app, proposal.ref.id, caller("admin"));
+  expect(review.actions).toEqual(["adopt", "reject"]);
+  expect(review.proposal.decision).toEqual({ action: "agents.manage" });
+  expect(review.diff[0]).toMatchObject({ label: "技能使用范围", before: "project-a、project-b" });
+  await publishing.validate(app, proposal, caller("admin"));
+  const adopted = await publishing.adopt!(app, proposal, caller("admin"));
+  expect(adopted).toMatchObject({ state: "applied", nativeState: "applied", decided: { by: "admin" }, resultRefs: ["skill:weekly"] });
+  expect(adopted.version).not.toBe(proposal.version);
+  for (const space of [[], ["project-a"], ["project-b"], ["elsewhere"]]) expect(skillsOutsideScope(app, [], space)).not.toContain("weekly");
+  expect(skillIndex(app)).toContain("weekly");
+  expect(spaceSkillNames(getSpace(app, "project-a").settings)).toEqual([]);
+  expect(getSpace(app, "project-b").settings).toEqual({ skills: ["other-skill"], retained: "保留" });
+  expect(findSkill(app, "weekly")).toEqual(before);
+  expect(findAgentSpec(app, "helper")).toEqual(profile);
+  expect((await sharing.read(app, shareId, caller("writer"))).proposal.state).toBe("applied");
+});
+
+it("发布的错误版本、正文或附件变更返回 409，所有挂载与 pending 原样保留", async () => {
+  const { app, proposal } = await publishingSetup();
+  await expect(publishing.adopt!(app, { ...proposal, version: "wrong" }, caller("admin"))).rejects.toMatchObject({ status: 409 });
+  saveSkillFile(app, "weekly", "references/steps.md", "修改后的说明");
+  await expect(publishing.adopt!(app, proposal, caller("admin"))).rejects.toMatchObject({ status: 409 });
+  expect((await publishing.read(app, proposal.ref.id, caller("writer"))).proposal.state).toBe("pending");
+  expect(spaceSkillNames(getSpace(app, "project-a").settings)).toContain("weekly");
+  expect(spaceSkillNames(getSpace(app, "project-b").settings)).toContain("weekly");
+  const next = await publishing.create!(app, { spaceId: "project-a", name: "weekly" }, caller("writer"));
+  saveSkill(app, { name: "weekly", description: "新版说明", body: "新的正文" }, "user");
+  await expect(publishing.validate(app, next, caller("admin"))).rejects.toMatchObject({ status: 409 });
+});
+
+it("发布范围变更或过期也返回 409，拒绝仅更新新提议，不改变技能与旧 share", async () => {
+  const { app, proposal, shareId } = await publishingSetup();
+  createSpace(app, { id: "project-c", name: "项目 C" });
+  updateSpace(app, "project-c", { settings: { skills: ["weekly"] } });
+  await expect(publishing.adopt!(app, proposal, caller("admin"))).rejects.toMatchObject({ status: 409 });
+  const expired = await publishing.create!(app, { spaceId: "project-a", name: "weekly" }, caller("writer"));
+  run(app.db, "update proposals set expires_at=? where id=?", "2020-01-01T00:00:00.000Z", expired.ref.id);
+  expect((await publishing.read(app, expired.ref.id, caller("admin"))).actions).toEqual([]);
+  await expect(publishing.adopt!(app, expired, caller("admin"))).rejects.toMatchObject({ status: 409 });
+  expect((await publishing.reject!(app, proposal, caller("admin"), "暂不扩大范围")).state).toBe("rejected");
+  expect(state(app, shareId)).toBe("applied");
+  expect(skillsOutsideScope(app, [], [])).toContain("weekly");
+  await expect(publishing.adopt!(app, proposal, caller("admin"))).rejects.toMatchObject({ status: 409 });
+});
+
+it("发布只接受可读的空间技能，名单由宿主生成且失权或后来加入不能复用", async () => {
+  const { app, proposal } = await publishingSetup();
+  await expect(publishing.create!(app, { spaceId: "project-b", name: "weekly" }, caller("writer"))).rejects.toMatchObject({ status: 403 });
+  await expect(publishing.create!(app, { spaceId: "project-a", name: "missing" }, caller("writer"))).rejects.toMatchObject({ status: 409 });
+  const stored = proposal.change as { reviewers: string[] };
+  expect(stored.reviewers).toContain("admin");
+  expect(stored.reviewers).not.toContain("lead");
+  createUser(app, { id: "later-admin", name: "后来的管理者", role: "admin" });
+  await expect(publishing.read(app, proposal.ref.id, caller("later-admin"))).rejects.toMatchObject({ status: 403 });
+  run(app.db, "update users set role='member' where id='admin'");
+  await expect(publishing.adopt!(app, proposal, caller("admin"))).rejects.toMatchObject({ status: 403 });
+  expect((await publishing.list(app, { limit: 10 }, caller("admin"))).entries).toEqual([]);
+  expect((await publishing.list(app, { limit: 10 }, caller("writer"))).entries).toHaveLength(1);
+});
+
+it("新提议分页按原仓库游标，过滤调用者、空间、状态、种类且不混入旧 share", async () => {
+  const { app, proposal } = await publishingSetup();
+  const another = await publishing.create!(app, { spaceId: "project-a", name: "weekly" }, caller("writer"));
+  run(app.db, "update proposals set created_at=? where id=?", "2026-12-01T00:00:00.000Z", proposal.ref.id);
+  run(app.db, "update proposals set created_at=? where id=?", "2026-12-02T00:00:00.000Z", another.ref.id);
+  const first = await publishing.list(app, { limit: 1, space: "project-a" }, caller("admin"));
+  expect(first.entries.map(p => p.ref.id)).toEqual([another.ref.id]);
+  const second = await publishing.list(app, { limit: 1, space: "project-a", cursor: first.next! }, caller("admin"));
+  expect(second.entries.map(p => p.ref.id)).toEqual([proposal.ref.id]);
+  expect(second.next).toBeNull();
+  expect((await publishing.list(app, { limit: 10, kind: "skill.share" }, caller("admin"))).entries).toEqual([]);
+  expect((await publishing.list(app, { limit: 10, space: "project-b" }, caller("admin"))).entries).toEqual([]);
+  await publishing.reject!(app, another, caller("admin"), "暂缓");
+  expect((await publishing.list(app, { limit: 10, state: "pending" }, caller("admin"))).entries.map(p => p.ref.id)).toEqual([proposal.ref.id]);
 });
 
 it("旧入口采纳后 provider 读到同一条 applied，provider 采纳后旧表也为 applied", async () => {
