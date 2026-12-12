@@ -12,9 +12,9 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { commitLibrary } from "../../core/git.ts";
-import { OWNER } from "../../core/users.ts";
-import { HttpError, json, now } from "../../core/util.ts";
-import { createRun, registerHandler, runUser } from "../../kernel/agent/run/runs.ts";
+import { json, now } from "../../core/util.ts";
+import { createRun, registerHandler } from "../../kernel/agent/run/runs.ts";
+import { hostAccount, isLibraryJob, requireLibraryJob } from "../../kernel/identity/space-jobs.ts";
 import { addQuestions, refsIn } from "./questions.ts";
 import { pageExists, readPage, rewritePageBody } from "./store.ts";
 
@@ -108,8 +108,7 @@ export function migrateUnresolved(app: App, opts: { limit?: number; after?: stri
 }
 
 registerHandler("wiki-migrate", async (ctx) => {
-  const userId = runUser(ctx.app, ctx.run.id);
-  if (userId !== OWNER) throw new HttpError(403, "旧页面迁移只允许实例启动");
+  const { userId } = requireLibraryJob(ctx.app, ctx.run);
   const r = migrateUnresolved(ctx.app);
   // Not done yet: the next batch is its own run (a restart in between goes on from `last`).
   if (!r.done) createRun(ctx.app, { kind: "wiki-migrate", userId, title: "迁移旧页面的“还没查清”（续）", parentId: ctx.run.parentId ?? ctx.run.id });
@@ -119,10 +118,12 @@ registerHandler("wiki-migrate", async (ctx) => {
 /** At startup: queue the migration once (until it has been done), unless one is waiting already. */
 export function queueMigration(app: App) {
   if (migrateState(app)?.done) return null;
-  if (one(app.db, "select 1 from runs where kind = 'wiki-migrate' and status in ('queued','running')")) return null;
+  const account = hostAccount(app);
+  if (all<{ id: string }>(app.db, "select id from runs where kind = 'wiki-migrate' and status in ('queued','running')")
+    .some(job => isLibraryJob(app, job, account))) return null;
   if (!one(app.db, "select 1 from pages limit 1")) {
     saveState(app, { pages: 0, questions: 0, looked: 0, done: true, startedAt: now(), updatedAt: now() });
     return null;
   }
-  return createRun(app, { kind: "wiki-migrate", userId: OWNER, title: "迁移旧页面的“还没查清”到未决问题" });
+  return createRun(app, { kind: "wiki-migrate", userId: account.userId, title: "迁移旧页面的“还没查清”到未决问题" });
 }

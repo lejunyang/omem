@@ -4,7 +4,8 @@ import { json } from "../../../core/util.ts";
 import { userName } from "../../../core/users.ts";
 import { addRunEvent, getRun } from "../../../kernel/agent/run/runs.ts";
 import { canFile, ingestJudges, moveSource, prepareArchive, queueArchive, sourceRoute } from "./archive.ts";
-import { archiveEvidenceFor, noteJudged, previousJudgement, type Evidence } from "./homing.ts";
+import { archiveEvidenceFor, noteJudged, previousJudgement, visibleEvidence, type Evidence } from "./homing.ts";
+import { runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
 import { memberOfSpace, teamSpacesFor } from "./member-homing.ts";
 import { getSource, sourceText } from "../store.ts";
 
@@ -135,9 +136,11 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
   if (candidates.length) {
     // The facts the host has on where they belong (sources/homing.ts), for the whole batch at once.
     const evidence = archiveEvidenceFor(app, candidates.map((c) => c.id));
+    const spaces = runSpaceLimit(app, runId);
     for (const c of candidates) {
       const e = evidence.get(c.id)!;
-      const shown = compact(e);
+      if (spaces && c.allowed) c.allowed = c.allowed.filter(space => spaces.includes(space));
+      const shown = compact(visibleEvidence(e, spaces));
       if (Object.keys(shown).length) c.evidence = shown;
       noteJudged(app, c.id, e);
     }
