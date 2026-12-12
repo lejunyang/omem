@@ -272,4 +272,5 @@ it("真实 CLI：lint 保持输出和退出码，modules disable / enable 改开
   const good = lint();
   expect(good.status, good.stderr).toBe(0);
   expect(JSON.parse(good.stdout).findings).toEqual([]);
-});
+  // Five serial CLI processes each have a 15-second deadline, plus fixture setup.
+}, 120_000);

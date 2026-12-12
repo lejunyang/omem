@@ -207,7 +207,7 @@ describe("spreadsheet rows", () => {
     expect(String(r.input.task)).toContain("修改人 id ou_wang");
     expect(String(r.input.task)).toContain("reply_to");
     // What the agent does with it: a reply in the topic of that message, @-ing the editor by id.
-    const ctx = { ...toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_team"] } as never))!, runId: r.id };
+    const ctx = { ...toolContextForToken(app, issueToolToken({ userId: "owner", runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_team"] }))!, runId: r.id };
     const out = await callTool(ctx, "lark_send", { reply_to: "om_ask", in_thread: true, mentions: ["ou_wang"], text: "@小王 排期表里任务 B 记在你名下了" });
     expect(out.isError).toBe(false);
     expect(replies[0].path.message_id).toBe("om_ask");

@@ -138,7 +138,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
   const expanded = !selected && !inb.asker && !inb.speaker && !inb.fromAsk && !inb.meta && text.startsWith("/") ? expandShortcut(app, text) : null;
   if (expanded !== null) text = expanded;
   if (!selected && text.startsWith("/")) {
-    let reply = await runCommand(app, thread, text, inb);
+    let reply = await runCommand(app, thread, text, { ...inb, userId });
     if (reply !== null && typeof reply !== "string") {
       addMessage(app, thread.id, "user", text, null, { ...ownerOrigin, command: true });
       turnAi = reply.turnAi;

@@ -14,6 +14,7 @@ import { knownAccess } from "../../../../src/kernel/agent/credentials/credential
 import { credentialHold, registerCredential, setCredentialSharing } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
 import { all, run } from "../../../../src/core/db.ts";
 
@@ -164,15 +165,29 @@ it.skipIf(!linuxSandbox)("短期命令凭据只交给持有人的执行进程，
 });
 
 it.skipIf(!linuxSandbox)("成员借用本人 AI 登录、自己没登录时：对话里的写命令替他发起登录，授权后这段对话接着做", async () => {
-  setLogin(waitingLogin);
-  const chat = createRun(app, { userId: "reader", kind: "ask", spaceId: "personal-reader", title: "示例", input: { conversationId: "conversation-1" } }).id;
+  let finish: (() => void) | undefined;
+  setLogin(async (_ctx, show) => {
+    show({ url: "https://example.test/login" });
+    await new Promise<void>(resolve => { finish = resolve; });
+    return { user: "sample-reader" };
+  });
+  const thread = createThread(app, { userId: "reader", channel: "web", spaceId: "personal-reader" });
+  const chat = createRun(app, { userId: "reader", kind: "ask", spaceId: thread.spaceId, title: "示例", input: { conversationId: thread.id } }).id;
   const borrowed = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "owner", runId: chat, spaceId: "personal-reader", spaces: [], tools: new Set() });
   try {
     const result = await gate(["edit", "--project", "sample"], { stream: true }, borrowed);
     expect(result).toMatchObject({ decision: "deny" });
     expect(result.message).toContain("授权完成后这段对话会自动接着做");
-    expect(credentialWaits(app, "reader", kind)).toMatchObject([{ conversationId: "conversation-1", runId: chat, requester: "reader" }]);
+    expect(credentialWaits(app, "reader", kind)).toMatchObject([{ conversationId: thread.id, runId: chat, requester: "reader" }]);
     expect(credentialWaits(app, "owner", kind)).toEqual([]);
+    expect(result.execution).toBeUndefined();
+    expect(result.permit).toBeUndefined();
+    await expect.poll(() => !!finish).toBe(true);
+    finish!();
+    await expect.poll(() => all(app.db, "select conversation_id from messages where text like '[授权]%'"), { timeout: 15_000 })
+      .toEqual([{ conversation_id: thread.id }]);
+    expect(credentialWaits(app, "reader", kind)).toEqual([]);
+    expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
   } finally { revokeToolToken(borrowed); }
 });
 
