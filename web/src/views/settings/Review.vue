@@ -3,7 +3,7 @@ import { computed, watch } from "vue";
 import { toast } from "../../store";
 import { useBackends, useSettings } from "./ctx";
 import ReplaySettings from "../../components/ReplaySettings.vue";
-import PairSettings from "../../components/PairSettings.vue";
+import PairSettings from "../../modules/chat/components/PairSettings.vue";
 import SetGate from "../../components/SetGate.vue";
 import { hasPerm } from "../../lib/caps";
 import { state } from "../../store";

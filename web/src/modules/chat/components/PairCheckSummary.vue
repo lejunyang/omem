@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import RichText from "./RichText.vue";
+import RichText from "../../../components/RichText.vue";
 import { CHECK_ITEMS, CHECK_RESULT, secondsText, type CheckItem, type PairMetaAll } from "../lib/pairing";
 
 /**

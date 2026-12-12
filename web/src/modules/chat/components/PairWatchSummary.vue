@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import RichText from "./RichText.vue";
-import { fmtTime } from "../store";
+import RichText from "../../../components/RichText.vue";
+import { fmtTime } from "../../../store";
 import { pairDisplay, secondsText, type PairLook } from "../lib/pairing";
 
 /**

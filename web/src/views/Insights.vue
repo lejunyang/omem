@@ -19,7 +19,7 @@ import ServiceHealth from "../components/ServiceHealth.vue";
 import MetricFiles from "../components/MetricFiles.vue";
 import InsightDrawer from "../components/InsightDrawer.vue";
 import SearchFunnel from "../components/SearchFunnel.vue";
-import PairingInsights from "../components/PairingInsights.vue";
+import PairingInsights from "../modules/chat/components/PairingInsights.vue";
 import ModuleSlot from "../modules/ModuleSlot.vue";
 import PersonalSkillsInsights from "../components/PersonalSkillsInsights.vue";
 import type { ChartSpec, MetricItem } from "@omem-ai/plugin-sdk/charts";

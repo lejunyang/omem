@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from "vue";
-import { toast } from "../store";
-import { useBackends, useSettings } from "../views/settings/ctx";
-import { aiPolicy, loadAiPolicy, aiText, type AiPick } from "../lib/ai-policy";
+import { toast } from "../../../store";
+import { useBackends, useSettings } from "../../../views/settings/ctx";
+import { aiPolicy, loadAiPolicy, aiText, type AiPick } from "../../../lib/ai-policy";
 import { loadPairDisplay, pairDisplay, pairingChange, type PairingSettings } from "../lib/pairing";
-import { settingsArea } from "../lib/caps";
-import AiPickRow from "./AiPickRow.vue";
-import SetCard from "./SetCard.vue";
-import SetRow from "./SetRow.vue";
-import UiCheckbox from "./UiCheckbox.vue";
-import UiSegmented from "./UiSegmented.vue";
-import UiSelect from "./UiSelect.vue";
+import { settingsArea } from "../../../lib/caps";
+import AiPickRow from "../../../components/AiPickRow.vue";
+import SetCard from "../../../components/SetCard.vue";
+import SetRow from "../../../components/SetRow.vue";
+import UiCheckbox from "../../../components/UiCheckbox.vue";
+import UiSegmented from "../../../components/UiSegmented.vue";
+import UiSelect from "../../../components/UiSelect.vue";
 
 /**
  * 设置 → 助手 → 自检与复盘 → Pair (`pairing`, docs/v2/pairing.md): a second agent beside the answering

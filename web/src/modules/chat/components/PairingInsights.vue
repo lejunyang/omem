@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import type { MetricItem } from "@omem-ai/plugin-sdk/charts";
-import { get } from "../api";
-import HelpText from "./HelpText.vue";
-import Skeleton from "./Skeleton.vue";
-import MetricRow from "./charts/MetricRow.vue";
-import ShareChart from "./charts/ShareChart.vue";
+import { get } from "../../../api";
+import HelpText from "../../../components/HelpText.vue";
+import Skeleton from "../../../components/Skeleton.vue";
+import MetricRow from "../../../components/charts/MetricRow.vue";
+import ShareChart from "../../../components/charts/ShareChart.vue";
 import { CHECK_ITEMS, DOUBLE_REASON, PAIR_STATES, loadPairDisplay, pairDisplay, type DoubleReason, type PairState } from "../lib/pairing";
 
 /**
