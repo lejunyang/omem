@@ -17,6 +17,8 @@ import { enqueuePluginEvent } from "../plugins/event-store.ts";
 import { all, one, run, tx, withinTx } from "../core/db.ts";
 import { HttpError, json, newId, now, localStamp } from "../core/util.ts";
 import { scopeFor, userName } from "../core/users.ts";
+import { releaseAssignment, runUser } from "../kernel/identity/run-subjects.ts";
+export { runUser } from "../kernel/identity/run-subjects.ts";
 import { triggerFor, withFollowUp, type RunTrigger } from "../core/run-trigger.ts";
 import { offerReviewPublish } from "./review-sync.ts";
 import { emitOmem, runOutputFacts } from "../rules/omem-events.ts";
@@ -127,7 +129,7 @@ export function createRun(
   const trigger = triggerFor(app, { ...input, userId });
   run(
     app.db,
-    "insert into runs(id,kind,space_id,status,title,input,parent_id,created_at,lane,not_before,user_id,scope,trigger,trigger_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    "insert into runs(id,kind,space_id,status,title,input,parent_id,created_at,lane,not_before,user_id,beneficiary_id,identity_id,scope,trigger,trigger_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     id,
     input.kind,
     input.spaceId ?? null,
@@ -138,6 +140,8 @@ export function createRun(
     now(),
     input.lane ?? null,
     input.notBefore ?? null,
+    userId,
+    userId,
     userId,
     scope === null ? null : JSON.stringify(scope),
     trigger ? JSON.stringify(trigger) : null,
@@ -194,18 +198,6 @@ export function updateQueuedRun(app: App, id: string, patch: { input?: Record<st
 
 export function runsInLane(app: App, lane: string) {
   return all<Row>(app.db, "select * from runs where lane = ? and status in ('queued','running') order by created_at", lane).map(toRun);
-}
-
-/** Who a run was started for (the owner when nobody else was recorded). */
-export function runUser(app: App, id: string | null) {
-  if (!id) return "owner";
-  // Older children did not persist the inherited identity. Each step looks up a single primary key.
-  return one<{ user_id: string }>(app.db, `with recursive lineage(id) as (
-    values(?)
-    union
-    select case when r.kind='code' then coalesce(json_extract(r.input,'$.continueFrom'),r.parent_id) else r.parent_id end
-    from lineage l join runs r on r.id=l.id where r.user_id is null
-  ) select r.user_id from lineage l join runs r on r.id=l.id where r.user_id is not null limit 1`, id)?.user_id ?? "owner";
 }
 
 export function getRun(app: App, id: string): Run {
@@ -670,9 +662,9 @@ function claimRun(app: App, row: Row) {
   const input = JSON.parse(row.input);
   const at = now();
   if (!input.boardTaskId)
-    return run(app.db, "update runs set status='running',started_at=? where id=? and status='queued'", at, row.id).changes === 1;
+    return run(app.db, "update runs set status='running',started_at=?,beneficiary_id=user_id,identity_id=user_id where id=? and status='queued'", at, row.id).changes === 1;
   const claimed = tx(app.db, () => {
-    const changed = run(app.db, `update runs as q set status='running',started_at=?
+    const changed = run(app.db, `update runs as q set status='running',started_at=?,beneficiary_id=user_id,identity_id=user_id
       where id=? and status='queued' and ${boardSlot}`, at, row.id, app.config.agents.workBoard.concurrency, at).changes;
     if (!changed) return false;
     run(app.db, `update agent_work_tasks set status='running',updated_at=?,
@@ -784,7 +776,8 @@ function kick(app: App) {
     // A run is nobody's message handling: it speaks as the bot its conversation belongs to (tools
     // and channels decide), not as whichever bot's event happened to queue it.
     beginSearchLog(app, { ...r, userId: next.user_id ?? "owner" });
-    withBot("main", () => searchRun.run(r.id, () => handler(ctx)))
+    withBot("main", () => searchRun.run(r.id, async () => handler(ctx)))
+      .finally(() => releaseAssignment(r.id))
       .then((out) => {
         flushText(app, r.id);
         if (out) setRunOutput(app, r.id, out);

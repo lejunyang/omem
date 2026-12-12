@@ -3565,13 +3565,12 @@ export const migrations: readonly string[] = [
   // SQLite keeps JSON as text. The version exists for PostgreSQL, where the JSON columns become jsonb
   // (schema/postgres/migrations/0279.sql); scripts/sql-pg-schema.ts lists which columns those are.
   `-- PostgreSQL 的 JSON 列改 jsonb；SQLite 不变`,
+  `alter table runs add column beneficiary_id text;
+   alter table runs add column identity_id text;
+   alter table runs add column payer_id text;`,
 ];
 
-/**
- * The application's database handle. SQLite is `DatabaseSync` itself; an external database (PostgreSQL)
- * is an adapter with the same members the SQL entry below uses (`prepare`, `exec`, `isTransaction`,
- * `isOpen`, `close`). Modules never call either directly: they go through the entry functions.
- */
+/** SQLite or a compatible external adapter. Modules use the SQL entry functions below. */
 export type Db = DatabaseSync;
 export type DbBackend = "sqlite" | "postgres";
 /** The synchronous facade an external backend provides (core/sql-driver/index.ts). */

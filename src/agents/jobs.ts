@@ -817,7 +817,7 @@ function takeIngestBatch(ctx: RunContext): IngestInput {
     requirePerm(app, userId, "space.read", space);
     if (recorded === null) {
       const scope = scopeFor(app, userId, Array.isArray(ctx.run.input.spaces) ? ctx.run.input.spaces as string[] : null);
-      run(app.db, "update runs set user_id = ?, scope = ? where id = ?", userId, scope === null ? null : JSON.stringify(scope), id);
+      run(app.db, "update runs set user_id=?, beneficiary_id=?, identity_id=?, scope=? where id=?", userId, userId, userId, scope === null ? null : JSON.stringify(scope), id);
     }
     const input = getRun(app, id).input as IngestInput;
     const ids = input.sourceIds ?? [];

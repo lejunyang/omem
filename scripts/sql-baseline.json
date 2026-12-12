@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 688,
+      "count": 687,
       "files": {
         "src/agents/artifacts.ts": 4,
         "src/agents/ask-expiry.ts": 5,
@@ -150,7 +150,7 @@
         "src/agents/review-sync.ts": 3,
         "src/agents/review.ts": 2,
         "src/agents/run-scope.ts": 4,
-        "src/agents/runner.ts": 2,
+        "src/agents/runner.ts": 1,
         "src/agents/runs.ts": 10,
         "src/agents/sandbox-data.ts": 2,
         "src/agents/session-cleanup.ts": 1,
@@ -411,6 +411,7 @@
         "src/agents/meeting-outcomes.ts": 1,
         "src/agents/outcome-review.ts": 2,
         "src/agents/owner-now.ts": 3,
+        "src/kernel/identity/run-subjects.ts": 1,
         "src/loops/chat/pair/pair-scout.ts": 1,
         "src/agents/peer-agent.ts": 1,
         "src/agents/peer-code.ts": 1,
@@ -433,7 +434,7 @@
         "src/agents/run-scope.ts": 1,
         "src/agents/run-writes.ts": 1,
         "src/agents/runner.ts": 2,
-        "src/agents/runs.ts": 18,
+        "src/agents/runs.ts": 17,
         "src/agents/sandbox-data.ts": 1,
         "src/agents/say.ts": 1,
         "src/agents/session-cleanup.ts": 5,
