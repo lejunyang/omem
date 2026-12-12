@@ -18,7 +18,7 @@ function fixture(files: Record<string, string>, paths = Object.keys(files)) {
   }
 }
 
-const emptyBaseline = createStructureBaseline({ dirs: {}, files: {}, owner: { total: 0, files: 0, byDir: {} }, channelImports: [] });
+const emptyBaseline = createStructureBaseline({ dirs: {}, files: {}, owner: { total: 0, outsideIdentity: 0, files: 0, byDir: {} }, channelImports: [] });
 const docs = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`docs/v2/example/part-${i}.md`, "# 示例\n"]));
 const lines = (count: number) => "// line\n".repeat(count);
 
@@ -112,7 +112,15 @@ describe("结构清单", () => {
       "src/root.ts": "OWNER;",
       "test/example.ts": "OWNER;",
     });
-    expect(inventory.owner).toEqual({ total: 2, files: 2, byDir: { src: 1, "src/example": 1 } });
+    expect(inventory.owner).toEqual({ total: 2, outsideIdentity: 2, files: 2, byDir: { src: 1, "src/example": 1 } });
+  });
+
+  it("身份模块内减少的 OWNER 引用不能抵消外面新增的引用", () => {
+    const inside = fixture({ "src/kernel/identity/login/a.ts": "OWNER; OWNER;" });
+    const moved = fixture({ "src/kernel/identity/a.ts": "OWNER;", "src/kernel/identity-copy/b.ts": "OWNER;" });
+    expect(inside.owner.outsideIdentity).toBe(0);
+    expect(compareStructure(moved, createStructureBaseline(inside)).errors).toEqual([expect.stringContaining("之外的 OWNER")]);
+    expect(compareStructure(inside, createStructureBaseline(moved)).decreases).toEqual([expect.stringContaining("降到 0 次")]);
   });
 
   it("OWNER 总数增加报错、减少提示下调，文件数变化不影响比较", () => {
@@ -155,13 +163,13 @@ describe("结构清单", () => {
     const baseline = createStructureBaseline({
       dirs: { "src/z": 26, "src/ok": 25, "src/a": 27 },
       files: { "src/z.ts": 801, "src/ok.ts": 800, "src/a.ts": 802 },
-      owner: { total: 3, files: 2, byDir: { src: 3 } },
+      owner: { total: 3, outsideIdentity: 3, files: 2, byDir: { src: 3 } },
       channelImports: ["src/z.ts", "src/a.ts"],
     });
     expect(baseline).toEqual({
       dirLimit: 25, fileLimit: 800,
       dirs: { "src/a": 27, "src/z": 26 }, files: { "src/a.ts": 802, "src/z.ts": 801 },
-      owner: { total: 3, files: 2 }, channelImports: ["src/a.ts", "src/z.ts"],
+      owner: { total: 3, outsideIdentity: 3, files: 2 }, channelImports: ["src/a.ts", "src/z.ts"],
     });
     expect(Object.keys(baseline.dirs)).toEqual(["src/a", "src/z"]);
     expect(Object.keys(baseline.files)).toEqual(["src/a.ts", "src/z.ts"]);

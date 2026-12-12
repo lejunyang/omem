@@ -20,7 +20,7 @@ export interface StructureBaseline {
   fileLimit: number;
   dirs: Counts;
   files: Counts;
-  owner: { total: number; files: number };
+  owner: { total: number; outsideIdentity: number; files: number };
   channelImports: string[];
 }
 
@@ -50,7 +50,7 @@ function increment(counts: Counts, key: string, amount = 1) {
 
 export function collectStructure(root = process.cwd(), files?: string[]): StructureInventory {
   const paths = files ?? execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 }).split("\0").filter(Boolean);
-  const inventory: StructureInventory = { dirs: {}, files: {}, owner: { total: 0, files: 0, byDir: {} }, channelImports: [] };
+  const inventory: StructureInventory = { dirs: {}, files: {}, owner: { total: 0, outsideIdentity: 0, files: 0, byDir: {} }, channelImports: [] };
   for (const file of [...new Set(paths)].sort()) {
     const code = /\.(ts|vue|mjs)$/.test(file) && !file.endsWith(".d.ts") && CODE_DIRS.some(dir => file.startsWith(dir + "/"));
     const doc = file.endsWith(".md") && (DOC_DIRS.some(dir => file.startsWith(dir + "/")) || /^src\/(?:[^/]+\/)*roles\/[^/]+\.md$/.test(file));
@@ -81,6 +81,7 @@ export function collectStructure(root = process.cwd(), files?: string[]): Struct
     });
     if (ownerCount > 0) {
       inventory.owner.total += ownerCount;
+      if (!file.startsWith("src/kernel/identity/")) inventory.owner.outsideIdentity += ownerCount;
       inventory.owner.files++;
       increment(inventory.owner.byDir, dir.split("/").slice(0, 2).join("/"), ownerCount);
     }
@@ -99,7 +100,7 @@ export function createStructureBaseline(inventory: StructureInventory): Structur
     fileLimit: FILE_LIMIT,
     dirs: overLimit(inventory.dirs, DIR_LIMIT),
     files: overLimit(inventory.files, FILE_LIMIT),
-    owner: { total: inventory.owner.total, files: inventory.owner.files },
+    owner: { total: inventory.owner.total, outsideIdentity: inventory.owner.outsideIdentity, files: inventory.owner.files },
     channelImports: [...inventory.channelImports].sort(),
   };
 }
@@ -130,6 +131,14 @@ export function compareStructure(inventory: StructureInventory, baseline: Struct
     decreases.push(`src/ 的 OWNER 引用从基线 ${oldTotal} 次降到 ${total} 次，可更新基线`);
   }
 
+  // Removing a check inside the identity module cannot pay for a new one outside it.
+  const outside = inventory.owner.outsideIdentity, oldOutside = baseline.owner.outsideIdentity;
+  if (outside > oldOutside && total <= oldTotal) {
+    errors.push(`src/kernel/identity/ 之外的 OWNER 引用从基线 ${oldOutside} 次增到 ${outside} 次，请按资源或运行确定账号`);
+  } else if (outside < oldOutside && total >= oldTotal) {
+    decreases.push(`src/kernel/identity/ 之外的 OWNER 引用从基线 ${oldOutside} 次降到 ${outside} 次，可更新基线`);
+  }
+
   const oldImports = new Set(baseline.channelImports);
   const newImports = new Set(inventory.channelImports);
   for (const file of newImports) {
@@ -154,7 +163,7 @@ function renderReport(inventory: StructureInventory): string {
     "# 结构清单",
     `## 超限目录（共 ${Object.keys(dirs).length} 个；上限 ${DIR_LIMIT}）\n\n${ranked(dirs, "个文件", 20)}`,
     `## 超限文件（共 ${Object.keys(files).length} 个；上限 ${FILE_LIMIT} 行）\n\n${ranked(files, "行", 30)}`,
-    `## OWNER 引用（${inventory.owner.total} 次，涉及 ${inventory.owner.files} 个文件）\n\n${ranked(inventory.owner.byDir, "次")}`,
+    `## OWNER 引用（${inventory.owner.total} 次，涉及 ${inventory.owner.files} 个文件，其中身份模块外 ${inventory.owner.outsideIdentity} 次）\n\n${ranked(inventory.owner.byDir, "次")}`,
     `## 渠道引入（${inventory.channelImports.length} 个文件）\n\n${ranked(channels, "个文件")}`,
   ].join("\n\n");
 }

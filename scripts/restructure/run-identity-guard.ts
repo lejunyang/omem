@@ -9,17 +9,18 @@ const baseline = new URL("./run-identity-baseline.json", import.meta.url);
 type Counts = Record<string, number>;
 
 /** A move can change the file and line. Fixing one caller must not buy an omission in another. */
-const keyOf = (r: RunSite) => `${r.source} | ${r.caller ?? "<top>"} | ${r.kind}`;
+const keyOf = (r: RunSite) => `${r.userIssue ?? r.source} | ${r.caller ?? "<top>"} | ${r.kind}`;
 
 export function runGuard(sites: RunSite[], allowed: Counts) {
   const counts = new Map<string, number>();
   const errors: string[] = [];
   for (const site of sites) {
-    if (site.source === "user") continue;
+    if (site.source === "user" && !site.userIssue) continue;
     const key = keyOf(site);
     const n = (counts.get(key) ?? 0) + 1;
     counts.set(key, n);
-    if (n > (allowed[key] ?? 0)) errors.push(`${site.file}:${site.line}:${site.column}  ${key}  请在创建运行时写明 userId`);
+    const message = site.userIssue === "owner" ? "不能把 userId 写死或回退到本人" : "请在创建运行时写明非空 userId";
+    if (n > (allowed[key] ?? 0)) errors.push(`${site.file}:${site.line}:${site.column}  ${key}  ${message}`);
   }
   return { errors, counts: Object.fromEntries([...counts].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) };
 }

@@ -6,6 +6,7 @@ export type RunSite = Location & {
   kind: string;
   source: "missing" | "parent" | "user" | "dynamic";
   userId?: string;
+  userIssue?: "owner" | "empty";
   parentId?: string;
   spaceId?: string;
 };
@@ -62,12 +63,29 @@ function field(expr: ts.Expression, name: string): Field {
 
 const display = (field: Field) => field === "dynamic" ? "?" : field && show(field);
 
+// Inspect result expressions only. Comparing a user to OWNER does not select that account.
+function userIssue(expr: ts.Expression, owners: ReadonlySet<string>): RunSite["userIssue"] {
+  const value = unwrap(expr);
+  if (empty(value) || (ts.isStringLiteralLike(value) && !value.text.trim())) return "empty";
+  if ((ts.isStringLiteralLike(value) && value.text === "owner") ||
+      (ts.isIdentifier(value) && owners.has(value.text)) ||
+      (ts.isPropertyAccessExpression(value) && value.name.text === "OWNER") ||
+      (ts.isElementAccessExpression(value) && ts.isStringLiteralLike(value.argumentExpression) && value.argumentExpression.text === "OWNER")) return "owner";
+  if (ts.isConditionalExpression(value)) return userIssue(value.whenTrue, owners) ?? userIssue(value.whenFalse, owners);
+  if (ts.isBinaryExpression(value) && (value.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+      value.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
+    return userIssue(value.left, owners) === "owner" ? "owner" : userIssue(value.right, owners);
+  }
+}
+
 /** Only fields on the options object count. input.userId is part of the payload. */
-export function runFields(arg?: ts.Expression): Omit<RunSite, keyof Location> {
+export function runFields(arg?: ts.Expression, owners: ReadonlySet<string> = new Set(["OWNER"])): Omit<RunSite, keyof Location> {
   const obj = arg && unwrap(arg);
   if (!obj || !ts.isObjectLiteralExpression(obj)) return { kind: "?", source: "dynamic" };
   const kind = field(obj, "kind"), user = field(obj, "userId"), parent = field(obj, "parentId");
+  const issue = user && user !== "dynamic" && !empty(user) ? userIssue(user, owners) : undefined;
   return {
+    ...(issue && { userIssue: issue }),
     kind: !kind || kind === "dynamic" ? "?" : ts.isStringLiteralLike(kind) ? kind.text : show(kind),
     source: user === "dynamic" ? "dynamic" : user && !empty(user) ? "user"
       : parent === "dynamic" ? "dynamic" : parent && !empty(parent) ? "parent" : "missing",
@@ -146,9 +164,11 @@ function runCaller(node: ts.CallExpression) {
 export function scanImplicit(source: ts.SourceFile, file: string, checker?: ts.TypeChecker) {
   const findings: Finding[] = [], runs: RunSite[] = [];
   const names = new Set(["isOwner", "ownerOnly", "createRun"]);
+  const owners = new Set(["OWNER"]);
   for (const statement of source.statements) if (ts.isImportDeclaration(statement)) {
     const bindings = statement.importClause?.namedBindings;
     if (bindings && ts.isNamedImports(bindings)) for (const spec of bindings.elements) {
+      if (spec.propertyName?.text === "OWNER") owners.add(spec.name.text);
       if (spec.propertyName && names.has(spec.propertyName.text)) names.add(spec.name.text);
     }
   }
@@ -159,7 +179,7 @@ export function scanImplicit(source: ts.SourceFile, file: string, checker?: ts.T
   }
   function scanCall(node: ts.CallExpression) {
     const call = target(node.expression, names, checker);
-    if (call?.name === "createRun") runs.push({ ...location(node), caller: runCaller(node), ...runFields(node.arguments[1]) });
+    if (call?.name === "createRun") runs.push({ ...location(node), caller: runCaller(node), ...runFields(node.arguments[1], owners) });
     if (call?.name === "isOwner" || call?.name === "ownerOnly") {
       findings.push({ ...location(node), type: call.name, evidence: show(node), definition: call.definition && location(call.definition) });
     }
