@@ -8,7 +8,9 @@ import { addRunEvent, createRun, startWorker, waitForRun } from "../../../../src
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { agentProfileSchema, configPath, loadConfig, saveConfig } from "../../../../src/core/config.ts";
 import { one, run as sql } from "../../../../src/core/db.ts";
-import { createApiToken, createUser } from "../../../../src/core/users.ts";
+import { createApiToken, createUser, personalSpaceId } from "../../../../src/core/users.ts";
+import { startPolicyDraft } from "../../../../src/kernel/agent/prompt/ai-policy-proposal.ts";
+import { runUser } from "../../../../src/kernel/identity/run-subjects.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -54,7 +56,8 @@ it("设置接口通过强组和 MCP 起草，展开跨后端的排除并按类�
   expect(summary).toContain("近 7 天有 2 次");
   expect(summary).toContain("按费用自动报销");
   expect(readFileSync(configPath(app.home), "utf8")).toBe(before);
-  await expect(answerAsk(app, ask.id, { by: "member", choice: 0 })).rejects.toThrow("只有本人");
+  await expect(answerAsk(app, ask.id, { by: "member", choice: 0 })).rejects.toMatchObject({ status: 403 });
+  expect(getAsk(app, ask.id).status).toBe("pending");
   const refused = await post(`/api/asks/${ask.id}/answer`, { choice: 2 });
   expect(refused.statusCode, refused.body).toBe(200);
   expect(readFileSync(configPath(app.home), "utf8")).toBe(before);
@@ -89,7 +92,7 @@ it("确认旧卡时检测其他进程写入的配置，保留后来保存的规�
   expect(loadConfig(app.home).agents.policy.deny).toEqual(["backend:claude"]);
 }, 60000);
 
-it("只有本人能经对话发起草稿，主助手不能直接递交模型改动", async () => {
+it("未授权成员不能起草，主助手不能直接递交模型改动", async () => {
   const member = createUser(app, { id: "member", name: "成员", role: "member" });
   const token = createApiToken(app, member.id, "测试");
   const denied = await server.inject({ method: "POST", url: "/api/ai/policy/propose", headers: { authorization: "Bearer " + token }, payload: { text: "改规则" } });
@@ -104,6 +107,47 @@ it("只有本人能经对话发起草稿，主助手不能直接递交模型改�
   expect(done.status, done.error ?? "").toBe("done");
   expect(getAsk(app, String(done.output.askId)).options.map(o => o.label)).toEqual(["改一下", "不改"]);
 }, 60000);
+
+it("授权编辑者在自己的空间起草和修改，撤权后旧卡不能写设置", async () => {
+  const userId = "policy-editor";
+  createUser(app, { id: userId, name: "小林" });
+  const headers = { authorization: "Bearer " + createApiToken(app, userId, "测试") };
+  const send = (text: string) => server.inject({ method: "POST", url: "/api/ai/policy/propose", headers, payload: { text } });
+  const grant = (cap: string) => sql(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'global','','allow','0','owner')", userId, cap);
+  grant("settings.ai.view");
+  expect((await send("改一下规则")).statusCode).toBe(403);
+  grant("settings.ai.edit");
+  const before = readFileSync(configPath(app.home), "utf8");
+  const r = await send(sentence("整理不用 Gemini"));
+  expect(r.statusCode, r.body).toBe(200);
+  const job = await waitForRun(app, r.json().runId);
+  expect(job.status, job.error ?? "").toBe("done");
+  const spaceId = personalSpaceId(userId);
+  expect(job.spaceId).toBe(spaceId);
+  expect(job.input.spaces).toEqual([spaceId]);
+  expect(runUser(app, job.id)).toBe(userId);
+  const ask = getAsk(app, String(job.output.askId));
+  expect(ask.userId).toBe(userId);
+  expect(ask.answerers).toEqual([userId]);
+  await expect(answerAsk(app, ask.id, { by: "owner", choice: 0 })).rejects.toMatchObject({ status: 403 });
+  await answerAsk(app, ask.id, { by: userId, choice: 1 });
+  const edit = one<{ id: string }>(app.db, "select id from asks where run_id=? and user_id=? and status='pending'", job.id, userId)!;
+  await answerAsk(app, edit.id, { by: userId, value: { text: sentence("日常整理不用 Gemini") } });
+  const revised = one<{ id: string }>(app.db, "select id from runs where parent_id=?", job.id)!;
+  const child = await waitForRun(app, revised.id);
+  expect(child.status, child.error ?? "").toBe("done");
+  expect(runUser(app, child.id)).toBe(userId);
+  const askId = String(child.output.askId);
+  const revoke = (n: number) => sql(app.db, "update member_capability_overrides set revoked=? where user_id=? and capability='settings.ai.edit'", n, userId);
+  revoke(1);
+  await expect(answerAsk(app, askId, { by: userId, choice: 0 })).rejects.toMatchObject({ status: 403 });
+  expect(getAsk(app, askId).status).toBe("pending");
+  expect(readFileSync(configPath(app.home), "utf8")).toBe(before);
+  revoke(0);
+  expect(() => startPolicyDraft(app, "换人", "owner", job.id)).toThrow("自己的运行");
+  await answerAsk(app, askId, { by: userId, choice: 0 });
+  expect(one(app.db, "select actor from audit_events where action='settings.update' and json_extract(detail,'$.askId')=?", askId)).toEqual({ actor: userId });
+}, 90000);
 
 it("未知的组不会生成可保存的提案", async () => {
   const r = await propose(sentence("用一个没有配置的组", { changes: [{ class: "writing", addUse: ["unknown"] }] }));

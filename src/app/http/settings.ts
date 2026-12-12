@@ -267,7 +267,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
   server.post("/api/ai/policy/propose", async req => {
     const { startPolicyDraft, policyText } = await import("../../kernel/agent/prompt/ai-policy-proposal.ts");
     const { text } = q(z.object({ text: policyText }).strict(), req.body);
-    return { runId: startPolicyDraft(app, text).id };
+    return { runId: startPolicyDraft(app, text, who(req)).id };
   });
 
   // Settings → AI → 决策: try a question on the configured decision model.

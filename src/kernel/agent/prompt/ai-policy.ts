@@ -10,7 +10,8 @@ import { backendAvailable } from "../backends/availability.ts";
 import { excluded, hasRoom, limitOf, pressureRank, usedOf } from "../backends/capacity.ts";
 import { automaticNames, backendProgram, commonBackendAliases, defaultModelFamilies, normalizeProgram } from "../backends/backend-names.ts";
 import { pairedIn } from "../../peers/peers.ts";
-import { cachedProbe } from "../../../loops/improve/probe.ts";
+import { userProbe } from "../../../loops/improve/probe.ts";
+import { hostAccount } from "../../identity/space-jobs.ts";
 import { modelFamily } from "../backends/families.ts";
 import { quotaPressure, quotaView } from "../accounts/quota.ts";
 import { runClass, runClasses, type RunClass } from "../run/run-classes.ts";
@@ -103,9 +104,9 @@ export function roleGroupProfiles(app: App, role: string, userId?: string): Agen
   const group = app.config.agents.groups.find(g => g.id === id);
   return profilesFor(app, groupItems(app, id), allProfiles(app.config), !!group?.spread, userId).filter(x => x.available).map(x => x.p);
 }
-export function groupPick(app: App, id: string, scope?: PolicyScope, includeUnavailable = false, accepts?: (profile: AgentProfile) => boolean): PickAI | undefined {
+export function groupPick(app: App, id: string, scope?: PolicyScope, includeUnavailable = false, accepts?: (profile: AgentProfile) => boolean, userId?: string): PickAI | undefined {
   const group = app.config.agents.groups.find(g => g.name === id || g.id === id);
-  const found = profilesFor(app, groupItems(app, group?.id ?? id), allProfiles(app.config), !!group?.spread).find(x => (x.available || includeUnavailable) && !policyReason(scope, x.p) && (!accepts || accepts(x.p)));
+  const found = profilesFor(app, groupItems(app, group?.id ?? id), allProfiles(app.config), !!group?.spread, userId).find(x => (x.available || includeUnavailable) && !policyReason(scope, x.p) && (!accepts || accepts(x.p)));
   return found && pickOf(found.p);
 }
 export type PolicyScope = {
@@ -190,13 +191,14 @@ export function validatePolicy(app: Pick<App, "config">, policy: Policy, groups 
  * rule matches, the key a `key:` rule matches, the models known without asking the backend (its default,
  * a key's models, the last detection), and the command words it answers to besides its own aliases.
  */
-export function policyBackends(app: App, userId = "owner") {
+export function policyBackends(app: App, viewer?: string) {
+  const userId = viewer ?? hostAccount(app).userId;
   const devices = new Map(pairedIn(app.home).map(p => [p.id, p.back?.name]));
   const keys = new Map(app.config.ai.providers.map(p => [p.id, p.name || p.id]));
   return allProfiles(app.config).map(p => {
-    const probe = cachedProbe(app, p.id);
+    const probe = userProbe(app, userId, p.id);
     return {
-      id: p.id, name: p.name ?? p.id, program: backendProgram(p), installed: backendAvailable(p, app.home, app),
+      id: p.id, name: p.name ?? p.id, program: backendProgram(p), installed: backendAvailable(p, app.home, app, userId),
       allowClasses: backendAllowedClasses(p, app, userId), allowClassesDefault: p.transport === "doubao" && p.allowClasses === undefined,
       quota: quotaView(app, p),
       ...(p.keyRef ? { key: { id: p.keyRef, name: keys.get(p.keyRef) ?? p.keyRef } } : {}),
