@@ -350,7 +350,7 @@ export const peerCommands: Record<string, Command> = {
         ...(main.docs ? { docs: main.docs } : {}),
         others: bots.filter((b) => b.ref !== a.bot).map((b) => ({ ref: b.ref, name: b.name, error: b.error, missing: b.scopes.missing, eventsMissing: b.events.missing.map((e) => e.name) })),
       };
-      if (a.scan) out.scan = await updateLarkBotByScan(app, a.bot);
+      if (a.scan) out.scan = await updateLarkBotByScan(app, a.bot, hostAccount(app).userId);
       return out;
     },
   },

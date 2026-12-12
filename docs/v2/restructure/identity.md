@@ -414,6 +414,12 @@
 
 对应测试在 `test/loops/improve/behavior-changes.test.ts`、`test/loops/improve/evolution.test.ts`、`test/kernel/skill-share-review.test.ts` 和 `test/context/skills/personal-skills.test.ts`。
 
+### 谁能更新机器人的凭据
+
+`POST /api/lark/bot-check/:ref/scan` 按当前绑定决定。主机器人和未指定成员的机器人归实例主人。成员绑定的助手只接受该成员扫码，改 `open_id` 也要本人操作。管理实例和调整每日次数都不能代替这份授权。
+
+发出链接、扫码返回和写入密钥前，分别核对账号、机器人和应用。停用、移除或换绑后不写入。不同助手共用同一个 App ID 时也拒绝更新。通知只发给原来扫码的人。见 `test/adapters/channels/lark/bot-scan.test.ts`。
+
 ## 8. 后续验收
 
 | 场景 | 通过条件 |

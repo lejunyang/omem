@@ -3,6 +3,7 @@ import { saveConfig } from "../../core/config.ts";
 import { one } from "../../core/db.ts";
 import { OWNER, userName } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
+import { decisionMakers } from "../../kernel/identity/decisions.ts";
 import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 
 /**
@@ -113,11 +114,16 @@ function mine(app: App, userId: string, id: string) {
 
 export type NewAssistant = { name?: string; description?: string; agent?: string; appId: string; appSecret: string; ownerOpenId?: string; brand?: "feishu" | "lark" };
 
+function requireBinding(app: App, userId: string, appId: string) {
+  if (!decisionMakers(app, { action: "assistant.bind", ownerId: userId }).includes(userId)) throw new HttpError(403, "当前账号不能绑定助手");
+  if (appId === app.config.lark.appId || app.config.lark.bots.some(b => b.appId === appId)) throw new HttpError(409, "这个飞书应用已经绑定在一个助手上");
+}
+
 /** A new assistant for `userId`, on a Feishu bot app they give (or just created by scan). Its bot connects at once. */
 export async function createAssistant(app: App, userId: string, input: NewAssistant): Promise<Assistant> {
   if (!/^cli_[A-Za-z0-9]+$/.test(input.appId)) throw new HttpError(400, "App ID 形如 cli_xxx");
   if (!input.appSecret.trim()) throw new HttpError(400, "需要这个应用的 App Secret");
-  if (input.appId === app.config.lark.appId || app.config.lark.bots.some((b) => b.appId === input.appId)) throw new HttpError(409, "这个飞书应用已经绑定在一个助手上");
+  requireBinding(app, userId, input.appId);
   const agent = input.agent || "assistant";
   checkAgent(app, agent);
   const { checkLarkApp, saveLarkSecret } = await import("../../adapters/channels/lark/lark-setup.ts");
@@ -125,6 +131,9 @@ export async function createAssistant(app: App, userId: string, input: NewAssist
   const check = await checkLarkApp(input.appId, input.appSecret.trim()).catch((e) => {
     throw new HttpError(400, `飞书不认这组 App ID 和 Secret：${(e as Error).message.slice(0, 160)}`);
   });
+  if (check.error) throw new HttpError(400, "无法验证飞书应用，请检查 App ID、App Secret 和机器人权限");
+  // Another request may have bound this app while Feishu checked the secret.
+  requireBinding(app, userId, input.appId);
   saveLarkSecret(app.home, { appId: input.appId, appSecret: input.appSecret.trim(), ownerOpenId: input.ownerOpenId, brand: input.brand, name: check?.botName });
   const id = newId(app, input.name || check?.botName || "", input.appId);
   const bot: Bot = {
@@ -145,6 +154,8 @@ export async function createAssistant(app: App, userId: string, input: NewAssist
 /** Change an assistant: its owner may change what it is; only the node's owner sets the daily limit. */
 export async function updateAssistant(app: App, userId: string, id: string, patch: { name?: string; description?: string; agent?: string; enabled?: boolean; dailyRuns?: number | null; ownerOpenId?: string }) {
   const b = mine(app, userId, id);
+  if (patch.ownerOpenId !== undefined && !decisionMakers(app, { action: "assistant.bind", ownerId: ownerOf(b) }).includes(userId))
+    throw new HttpError(403, "只有助手的主人能更改飞书身份");
   if (patch.agent !== undefined) checkAgent(app, patch.agent);
   if (patch.dailyRuns !== undefined && userId !== OWNER) throw new HttpError(403, "每天的次数由这台 omem 的主人设置");
   const next: Bot = {

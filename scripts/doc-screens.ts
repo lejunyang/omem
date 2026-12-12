@@ -2355,7 +2355,7 @@ let evolutionCompare = "";
   const r2 = applyReviewSkill(actor("profile-review", "复盘 wiki-writer", { target: "wiki-writer" }), { target: "wiki-writer", title: "流程页先画时序再写文字", reason: "一次流程页被改写", content: { name: "flow-page-first", description: "写流程类页面的顺序", body: "先画时序图，再按图写文字。" },
     effect: "写流程类页面时先画时序图，再按图写文字。", why: "有一页流程你重写过" }, { quiet: true });
   ago(r2.askId, 5);
-  if (r2.askId) await actOnEvolution(app, `change:${r2.askId}`, "undo");
+  if (r2.askId) await actOnEvolution(app, `change:${r2.askId}`, "undo", "owner");
   const tried = createProposal(app, { target: "assistant", kind: "skill", title: "回答到账时间前先查渠道", reason: "三次被纠正：微信和银行卡的到账时间不一样", content: { name: "refund-eta", description: "回答退款多久到账", body: "先看退款渠道，再给对应的到账时间。" }, runId: actor("ask", "和助手的对话").runId });
   ago(tried, 2, "profile_proposals");
   for (const [verdict, question, reason] of [["win", "退款到银行卡要几天到账", "加上以后先分了渠道，给的时间对"], ["win", "微信退款多久到", "加上以后引了《退款改造需求》的到账说明"]] as const) {
