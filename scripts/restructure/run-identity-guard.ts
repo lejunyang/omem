@@ -31,6 +31,7 @@ export function checkRunIdentities(root: string) {
   const result = runGuard(runs, JSON.parse(readFileSync(baseline, "utf8")) as Counts);
   for (const site of findings) {
     const reason = site.type === "kernel-default" ? "内核函数不能缺省为本人"
+      : site.type === "parameter-default" ? "模块函数不能缺省为本人"
       : site.type === "caller-default" ? "不能把调用者回退到本人" : null;
     if (reason) result.errors.push(`${site.file}:${site.line}:${site.column}  ${reason}  ${site.evidence}`);
   }

@@ -120,7 +120,7 @@ export function applyReviews(previous: Candidate[], current: Candidate[], rules:
       for (const file of files) matchGroup(old.filter(e => e.file === file), found.filter(e => e.file === file));
     } else matchGroup(old, found);
   }
-  if (reviews.length !== rules.length) throw new Error("第 0 期复核表与代码快照不一致，请核对旧位置");
+  if (reviews.length !== rules.length) throw new Error("复核表与代码快照不一致，请核对旧位置");
   return reviews;
 }
 
@@ -145,24 +145,30 @@ function originalReviews(text: string) {
 }
 
 /** Read blobs without checking out or running historical code. */
+function git(root: string, args: string[], input?: string) {
+  return execFileSync("git", args, { cwd: root, input, maxBuffer: 64 * 1024 * 1024, stdio: ["pipe", "pipe", "pipe"] });
+}
+
 export function historicalReviews(root: string) {
-  const git = (args: string[], input?: string) =>
-    execFileSync("git", args, { cwd: root, input, maxBuffer: 64 * 1024 * 1024, stdio: ["pipe", "pipe", "pipe"] });
   let text: string;
-  try { text = git(["cat-file", "blob", table]).toString(); }
+  try { text = git(root, ["cat-file", "blob", table]).toString(); }
   catch { throw new Error("读不到第 0 期的 Git 历史。补全仓库历史后重试，或用 --implicit-only 只查当前代码。"); }
   const rules = originalReviews(text);
+  return { previous: frozenSites(root, snapshot, rules), rules };
+}
+
+export function frozenSites(root: string, revision: string, rules: readonly Override[]) {
   const files = [...new Set(rules.map(r => r.file))];
-  const data = git(["cat-file", "--batch"], files.map(file => `${snapshot}:${file}\n`).join(""));
+  const data = git(root, ["cat-file", "--batch"], files.map(file => `${revision}:${file}\n`).join(""));
   const previous: Candidate[] = [];
   let offset = 0;
   for (const file of files) {
     const start = data.indexOf(10, offset) + 1;
     const bytes = Number(data.toString("utf8", offset, start - 1).split(" ")[2]);
-    if (!Number.isInteger(bytes)) throw new Error(`读不到第 0 期的 ${file}，请补全 Git 历史或使用 --implicit-only`);
+    if (!Number.isInteger(bytes)) throw new Error(`读不到 ${revision} 的 ${file}，请补全 Git 历史或使用 --implicit-only`);
     const text = data.toString("utf8", start, start + bytes);
     previous.push(...ownerSites(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true), file));
     offset = start + bytes + 1;
   }
-  return { previous, rules };
+  return previous;
 }
