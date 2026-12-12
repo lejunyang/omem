@@ -1,10 +1,11 @@
 import type { App } from "../../core/app.ts";
-import { one } from "../../core/db.ts";
+import { all, one } from "../../core/db.ts";
+import { scopeFor } from "../../core/users.ts";
 import type { SpaceKind } from "../../core/spaces.ts";
 
 export type ContextLevel = "personal" | "space" | "library";
 const inSpace = ["personal", "space"] as const;
-const all = ["personal", "space", "library"] as const;
+const allLevels = ["personal", "space", "library"] as const;
 
 /** Where a copy lives. Being the author, the subject, or the account used
  * for a run does not confer ownership of the context it reads or produces. */
@@ -17,10 +18,10 @@ export const contextLevels = {
   memory: inSpace,
   item: inSpace,
   workLine: inSpace,
-  ask: all,
+  ask: allLevels,
   flowStage: inSpace,
   requirement: inSpace,
-  skill: all,
+  skill: allLevels,
   agentSpec: ["library"], // the default working space is not a separate copy
   rule: ["space", "library"], // running for a member does not give them a personal rule
   case: inSpace,
@@ -53,4 +54,27 @@ export function spaceContext<K extends ContextKind>(app: App, kind: K, spaceId: 
   const allowed: readonly ContextLevel[] = contextLevels[kind];
   if (!home || !allowed.includes(home.level)) return null;
   return home as ContextHome<K> & typeof home;
+}
+
+/** A personal summary uses the user's own space and shared work, even on a single-admin
+ * installation where that person can open other people's personal spaces for maintenance. */
+export function personalContextSpaces(app: App, userId: string) {
+  const ids = all<{ id: string }>(app.db, "select id from spaces where kind <> 'personal' or owner_id = ?", userId).map(s => s.id);
+  return scopeFor(app, userId, ids) ?? ids;
+}
+
+/** Same attribution as ownerMoves: synthetic instructions, wakes and other speakers are not
+ * the conversation owner's words. Used with aliases m (messages) and c (conversations). */
+export const OWNER_WORDS = `m.role='user' and coalesce(json_extract(m.meta,'$.userId'),'owner')=c.user_id
+  and json_extract(m.meta,'$.speaker') is null and json_extract(m.meta,'$.asker') is null and json_extract(m.meta,'$.wake') is null
+  and json_extract(m.meta,'$.command') is null and json_extract(m.meta,'$.agentReport') is null and json_extract(m.meta,'$.codeResult') is null and json_extract(m.meta,'$.itemStepApproval') is null
+  and json_extract(m.meta,'$.fromAsk') is null and json_extract(m.meta,'$.submission') is null`;
+
+export function recentUserMessages(app: App, userId: string, since: string, limit: number) {
+  return all<{ id: string; conversation_id: string; text: string; created_at: string }>(
+    app.db,
+    `select m.id, m.conversation_id, m.text, m.created_at from messages m join conversations c on c.id=m.conversation_id
+       where c.user_id=? and ${OWNER_WORDS} and m.created_at > ? order by m.created_at desc limit ?`,
+    userId, since, limit,
+  );
 }

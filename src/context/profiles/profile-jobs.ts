@@ -2,11 +2,15 @@ import { ownerCorrections } from "../items/work/requirements.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
-import { OWNER, personalSpaceId } from "../../core/users.ts";
+import { personalSpaceId } from "../../core/users.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { canAccessRun, canReadRun } from "../../kernel/identity/permissions.ts";
+import { OWNER_WORDS } from "../../kernel/identity/context-ownership.ts";
+import { visibleRuns } from "../../kernel/identity/run-scope.ts";
 import { HttpError, json, now, truncate, localStamp } from "../../core/util.ts";
 import { isBuiltinRole, listRoleStates, mergeRole, resolveRoleMerge, roleOverrideText, roleSourceText } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { askModel } from "../../kernel/agent/backends/oneshot.ts";
-import { canReadProfileDetails, profileDetail } from "./profiles.ts";
+import { canReadProfileDetails, profileDetail, profileReader, type ProfileReader } from "./profiles.ts";
 import { quietReason } from "../../loops/chat/quiet.ts";
 import { loadRole, runRole } from "../../kernel/agent/run/runner.ts";
 import { createRun, registerHandler, runsInLane, runUser } from "../../kernel/agent/run/runs.ts";
@@ -55,7 +59,7 @@ const ROLE_RUNS: Record<string, string[]> = {
   "listen-triage": ["listen-triage"],
 };
 
-type EvidenceRun = { id: string; kind: string; status: string; title: string; error: string | null; created_at: string; finished_at: string | null; input: string; output: string | null; lane?: string | null; quiet?: number };
+type EvidenceRun = { id: string; kind: string; status: string; title: string; error: string | null; created_at: string; finished_at: string | null; input: string; output: string | null; lane?: string | null; quiet?: number; corrected: number };
 
 const COLS = "id, kind, status, title, error, created_at, finished_at, input, output, lane, quiet";
 const NEGATIVE = "(select count(*) from feedback f where f.run_id = runs.id and f.polarity = 'negative' and f.removed_at is null and f.on_bot = 1)";
@@ -65,32 +69,38 @@ const CASE_SIGNAL = "exists (select 1 from reply_samples s where s.handle_run = 
 const LISTEN_LANE = "lane in (select id from conversations where channel = 'listen')";
 
 /**
- * Besides the owner's own asks, the assistant handles someone looking for the owner (mentions/: `agent`
- * runs with `input.mention`) and the messages of each 「关注」 (`ask` turns in its conversation). Those
- * get a share of their own, the ones whose case the owner corrected first; a quiet one counts when the
- * owner replied where it stayed quiet.
+ * Select only readable evidence before applying any quota. Reserve part of
+ * the assistant's sample for mentions and watched chats that needed a correction.
  */
-function assistantRuns(app: App, since: string, limit: number): EvidenceRun[] {
-  const share = Math.max(1, Math.ceil(limit / 4));
-  const order = `order by ${CASE_SIGNAL} desc, ${NEGATIVE} > 0 desc, created_at desc limit ?`;
-  const mentions = all<EvidenceRun>(app.db, `select ${COLS} from runs where kind = 'agent' and created_at > ? and json_extract(input, '$.mention') is not null and status in ('done','failed') and (quiet = 0 or ${CASE_SIGNAL}) ${order}`, since, share);
-  const listen = all<EvidenceRun>(app.db, `select ${COLS} from runs where kind = 'ask' and created_at > ? and ${LISTEN_LANE} and status in ('done','failed') and (quiet = 0 or ${CASE_SIGNAL}) ${order}`, since, share);
-  const asks = all<EvidenceRun>(app.db, `select ${COLS} from runs where kind = 'ask' and created_at > ? and not coalesce(${LISTEN_LANE}, 0) and status in ('done','failed') and quiet = 0 order by ${NEGATIVE} > 0 desc, created_at desc limit ?`, since, Math.max(1, limit - mentions.length - listen.length));
-  return [...asks, ...mentions, ...listen];
-}
-
-/**
- * The profile's runs since its last review (newest last). Runs someone reacted to negatively come
- * first when there are more than `limit` (lark-feedback.ts), then the newest.
- */
-function recentRuns(app: App, name: string, since: string, limit = 12): EvidenceRun[] {
-  const rows = name === "assistant"
-    ? assistantRuns(app, since, limit)
-    : isBuiltinRole(name)
-      ? (ROLE_RUNS[name] ?? []).length
-        ? all<EvidenceRun>(app.db, `select ${COLS} from runs where kind in (${ROLE_RUNS[name].map(() => "?").join(",")}) and created_at > ? and status in ('done','failed') and quiet = 0 order by ${NEGATIVE} > 0 desc, created_at desc limit ?`, ...ROLE_RUNS[name], since, limit)
-        : []
-      : all<EvidenceRun>(app.db, `select ${COLS} from runs where kind = 'agent' and json_extract(input, '$.spec') = ? and created_at > ? and status in ('done','failed') order by ${NEGATIVE} > 0 desc, created_at desc limit ?`, name, since, limit);
+function recentRuns(app: App, name: string, since: string, reader: ProfileReader, limit = 12): EvidenceRun[] {
+  const visible = visibleRuns(reader.audience);
+  const kinds = ROLE_RUNS[name] ?? [];
+  const handled = `(quiet = 0 or ${CASE_SIGNAL})`;
+  const filters = {
+    mentions: `kind = 'agent' and json_extract(input, '$.mention') is not null and ${handled}`,
+    listen: `kind = 'ask' and ${LISTEN_LANE} and ${handled}`,
+    asks: `kind = 'ask' and not coalesce(${LISTEN_LANE}, 0) and quiet = 0`,
+    role: `kind in (${kinds.map(() => "?").join(",")}) and quiet = 0`,
+    spec: "kind = 'agent' and json_extract(input, '$.spec') = ?",
+  };
+  function take(group: keyof typeof filters, count: number) {
+    if (group === "role" && !kinds.length) return [];
+    const args = group === "role" ? kinds : group === "spec" ? [name] : [];
+    const first = group === "mentions" || group === "listen" ? CASE_SIGNAL + " desc," : "";
+    return all<EvidenceRun>(app.db, `select ${COLS}, ${CASE_SIGNAL} corrected from runs where ${filters[group]} and created_at > ? and status in ('done','failed')
+      and ${visible.sql} order by ${first} ${NEGATIVE} > 0 desc, created_at desc limit ?`,
+      ...args, since, ...visible.params, count);
+  }
+  let rows: EvidenceRun[];
+  if (name === "assistant") {
+    const share = Math.max(1, Math.ceil(limit / 4));
+    const mentions = take("mentions", share);
+    const listen = take("listen", share);
+    const asks = take("asks", Math.max(1, limit - mentions.length - listen.length));
+    rows = [...asks, ...mentions, ...listen];
+  } else {
+    rows = take(isBuiltinRole(name) ? "role" : "spec", limit);
+  }
   return rows.sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 
@@ -112,11 +122,6 @@ function runCases(app: App, runId: string) {
   );
 }
 
-/** Whether a run's case shows the owner correcting it (a signal for the nightly pass, like a correction in chat). */
-function caseSignal(app: App, runId: string) {
-  return !!one(app.db, `select 1 from runs where id = ? and ${CASE_SIGNAL}`, runId);
-}
-
 /** What the run produced that this profile is answerable for. */
 function resultOf(name: string, r: EvidenceRun) {
   const out = (r.output ? JSON.parse(r.output) : {}) as Record<string, unknown>;
@@ -126,23 +131,25 @@ function resultOf(name: string, r: EvidenceRun) {
 }
 
 /** The conversation a run answered in, and what the owner said there afterwards. */
-function ownerAfter(app: App, r: EvidenceRun) {
+function ownerAfter(app: App, r: EvidenceRun, reader: ProfileReader) {
   const input = JSON.parse(r.input) as { conversationId?: string; threadId?: string };
   let conv = input.conversationId ?? input.threadId;
   if (!conv) {
-    const parent = one<{ input: string }>(app.db, "select p.input from runs c join runs p on p.id = c.parent_id where c.id = ?", r.id);
+    const parent = one<{ id: string; input: string }>(app.db, "select p.id, p.input from runs c join runs p on p.id = c.parent_id where c.id = ?", r.id);
+    if (parent && reader.audience && !canAccessRun(app, reader.userId, parent.id, "runs.view", reader.audience)) return [];
     conv = parent ? (JSON.parse(parent.input) as { conversationId?: string }).conversationId : undefined;
   }
   if (!conv || !r.finished_at) return [];
+  const thread = one<{ space_id: string; user_id: string }>(app.db, "select space_id,user_id from conversations where id=?", conv);
+  if (!thread || thread.user_id !== reader.userId || (reader.spaces && !reader.spaces.includes(thread.space_id))) return [];
   const until = new Date(Date.parse(r.finished_at) + 6 * 3600_000).toISOString();
   // A correction made in the same millisecond the run was marked done still counts (timestamps are
   // millisecond ISO strings; under load they can be equal even though the message came after).
   return all<{ id: string; text: string; created_at: string }>(
     app.db,
-    "select id, text, created_at from messages where conversation_id = ? and role = 'user' and created_at >= ? and created_at < ? and json_extract(meta, '$.command') is null order by created_at limit 4",
-    conv,
-    r.finished_at,
-    until,
+    `select m.id, m.text, m.created_at from messages m join conversations c on c.id=m.conversation_id
+      where m.conversation_id=? and m.created_at>=? and m.created_at<? and ${OWNER_WORDS} order by m.created_at limit 4`,
+    conv, r.finished_at, until,
   );
 }
 
@@ -154,10 +161,11 @@ function reqFixesText(app: App, runId: string) {
 }
 
 /** The task for the coach: who the profile is, what it knows, and the evidence since last time. */
-export function reviewTask(app: App, name: string, since: string) {
-  const d = profileDetail(app, name);
+export function reviewTask(app: App, name: string, since: string, reviewId?: string) {
+  const reader = profileReader(app, reviewId);
+  const d = profileDetail(app, name, reader);
   const identity = isBuiltinRole(name) ? (() => { const r = loadRole(name, app); return `内置角色 ${name}${r.customized ? "（本人自定义过）" : ""}：${r.description}\n工具：${r.tools.join(", ") || "无"}\n\n${r.body.trim()}`; })() : (() => { const s = readAgentSpec(app, name); return `Agent 档案 ${name}：${s.description}\n工具：${s.tools.join(", ") || "默认只读"}\n\n${s.prompt}`; })();
-  const runs = recentRuns(app, name, since);
+  const runs = recentRuns(app, name, since, reader);
   // The 关注 the assistant's runs worked for: their lessons go along once, to check the runs against.
   const contexts = new Set<string>();
   const evidence = runs.map((r) => {
@@ -165,7 +173,7 @@ export function reviewTask(app: App, name: string, since: string) {
     if (work?.contextId) contexts.add(work.contextId);
     // A 关注's conversation is the group's messages: what the owner made of the run is in its cases.
     const inGroup = !!work && work.contextId !== DEFAULT_CONTEXT_ID;
-    const said = inGroup ? [] : ownerAfter(app, r);
+    const said = inGroup ? [] : ownerAfter(app, r, reader);
     const cases = work ? runCases(app, r.id) : [];
     return [
       `### ${r.id}（${r.kind}/${r.status}${work ? ` · ${work.label}` : ""}，${localStamp(r.created_at, app.config.timezone)}）${r.title}`,
@@ -181,7 +189,7 @@ export function reviewTask(app: App, name: string, since: string) {
     ].filter(Boolean).join("\n");
   });
   // Nightly replay's single-variable comparisons on its questions (agents/replay.ts): reference, small samples.
-  const replayed = replayCoachText(app, name);
+  const replayed = replayCoachText(app, name, reader.audience);
   const lessons = [...contexts].slice(0, 4).flatMap((id) => {
     const c = getContext(app, id);
     if (!c) return [];
@@ -212,11 +220,12 @@ function privateProfileUser(app: App, runId: string) {
 
 registerHandler("profile-review", async (ctx) => {
   const userId = privateProfileUser(ctx.app, ctx.run.id);
+  if (!canReadRun(ctx.app, userId, ctx.run.id)) throw new HttpError(403, "档案复盘的读取权限已变化，请重新发起");
   const { target } = ctx.run.input as { target: string };
   const key = `profile_review_at:${target}`;
   const prepared = await stageResult(ctx, "profile/review/input", "档案复盘材料", async () => {
     const since = one<{ value: string }>(ctx.app.db, "select value from kv where key = ?", key)?.value ?? new Date(Date.now() - 14 * 86400_000).toISOString();
-    const { runs, task } = reviewTask(ctx.app, target, since);
+    const { runs, task } = reviewTask(ctx.app, target, since, ctx.run.id);
     return { runs, task, at: now() };
   });
   const { runs, task } = prepared;
@@ -237,8 +246,8 @@ registerHandler("profile-review", async (ctx) => {
 /** Queue a review of one profile (the page's button, or the nightly pass). */
 export function scheduleProfileReview(app: App, target: string) {
   const lane = `profile-review:${target}`;
-  const userId = OWNER;
-  const queued = runsInLane(app, lane).find(r => runUser(app, r.id) === userId);
+  const { userId } = hostAccount(app);
+  const queued = runsInLane(app, lane).find(r => runUser(app, r.id) === userId && canReadRun(app, userId, r.id));
   if (queued) return queued;
   return createRun(app, { kind: "profile-review", userId, spaceId: personalSpaceId(userId), title: `复盘 ${target}`, lane, input: { target } });
 }
@@ -249,13 +258,14 @@ export function scheduleProfileReview(app: App, target: string) {
  */
 export function nightlyProfileReviews(app: App) {
   const names = [...listAgentSpecs(app).map((s) => s.name), ...listRoleStates(app).map((r) => r.name).filter((n) => ROLE_RUNS[n])];
+  const reader = profileReader(app);
   let queued = 0;
   for (const name of names) {
     if (queued >= 3) break;
     const since = one<{ value: string }>(app.db, "select value from kv where key = ?", `profile_review_at:${name}`)?.value ?? new Date(Date.now() - 14 * 86400_000).toISOString();
-    const runs = recentRuns(app, name, since, 30);
+    const runs = recentRuns(app, name, since, reader, 30);
     if (runs.length < 3) continue;
-    if (!runs.some((r) => r.status === "failed" || ownerAfter(app, r).length || caseSignal(app, r.id) || runReactions(app, r.id).some((x) => x.actor_kind === "owner" && (x.polarity === "negative" || x.polarity === "positive")))) continue;
+    if (!runs.some((r) => r.status === "failed" || ownerAfter(app, r, reader).length || r.corrected || runReactions(app, r.id).some((x) => x.actor_kind === "owner" && (x.polarity === "negative" || x.polarity === "positive")))) continue;
     scheduleProfileReview(app, name);
     queued++;
   }
@@ -263,7 +273,7 @@ export function nightlyProfileReviews(app: App) {
 }
 
 export function scheduleRoleMerge(app: App, role: string) {
-  const userId = OWNER;
+  const { userId } = hostAccount(app);
   return createRun(app, { kind: "role-merge", userId, spaceId: personalSpaceId(userId), title: `合并内置角色 ${role} 的源码更新`, lane: `role-merge:${role}`, input: { role } });
 }
 

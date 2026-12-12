@@ -135,7 +135,7 @@ export function hasAllSpaces(app: App, userId: string) {
 }
 
 /** For lists that must apply permissions before counting or limiting. Empty means no rows. */
-export function spacePredicate(ids: readonly string[] | null, column: "space_id" | "p.space_id" | "sources.space_id" = "space_id") {
+export function spacePredicate(ids: readonly string[] | null, column: "space_id" | "p.space_id" | "sources.space_id" | "m.space_id" = "space_id") {
   if (!ids) return { sql: "1=1", params: [] };
   return { sql: ids.length ? `${column} in (${ids.map(() => "?").join(",")})` : "1=0", params: [...ids] };
 }

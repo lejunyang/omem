@@ -1,5 +1,10 @@
 /** The same SQL predicate serves indexed object lookups, lists, and related coding rounds. */
 export type RunAudience = { userId: string; spaces: string[]; ownSpaces?: string[]; empty?: boolean; ownUnscoped?: boolean; ownEmpty?: boolean };
+/** In a query that also serves unrestricted readers, keep one parameter order. */
+export function visibleRuns(viewer: RunAudience | undefined, alias = "runs") {
+  return viewer ? runPredicate(viewer, alias) : { sql: "1=1", params: [] };
+}
+
 export function runPredicate(viewer: RunAudience, alias = "runs") {
   const covered = (own: boolean) => {
     const scope = alias + ".scope";

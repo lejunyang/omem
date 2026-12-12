@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
 import { hostAccount, requireHostJob } from "../../kernel/identity/space-jobs.ts";
-import { personalContextSpaces } from "../../kernel/identity/personal-context.ts";
+import { personalContextSpaces } from "../../kernel/identity/context-ownership.ts";
 import { listItems } from "../items/store.ts";
 import { messageText } from "../../adapters/channels/lark/messages/lark-messages.ts";
 import { pageExists, readPage } from "../wiki/store.ts";

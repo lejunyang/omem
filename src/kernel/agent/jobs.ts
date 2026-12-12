@@ -1,6 +1,6 @@
 import { cardRunAccount, runBeneficiary } from "../identity/run-subjects.ts";
 import { requireHostJob } from "../identity/space-jobs.ts";
-import { personalContextSpaces } from "../identity/personal-context.ts";
+import { personalContextSpaces } from "../identity/context-ownership.ts";
 import { can } from "../identity/permissions.ts";
 // Side-effect imports and the registrations below keep their startup order.
 import { pairAnswered, pairForRun, finishPairAnswer, pairMeta } from "../../loops/chat/pair/pair-scout.ts";
