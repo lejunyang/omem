@@ -9,7 +9,7 @@ import { plainAgentMarkupDeep } from "../core/agent-markup.ts";
 import { closeDesktopExecutor } from "./desktop-executor.ts";
 import { classSchema, specAiSchema } from "../core/ai-policy-schema.ts";
 import { proposalArgs, startPolicyDraft, submitPolicyDraft } from "./ai-policy-proposal.ts";
-import { scopeText } from "../uidesign/spec.ts";
+import { scopeText } from "../loops/uidesign/spec.ts";
 import { actTool, fetchTool, readTool, replayTool, tabsTool, waitTool } from "../remote/browser-tools.ts";
 import { tabsOverviewTool, tabsProposeTool } from "../remote/browser-tabs-tools.ts";
 import { submitTabPlanTool } from "../remote/browser-tabs-plan.ts";

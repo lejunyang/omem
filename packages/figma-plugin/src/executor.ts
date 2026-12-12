@@ -10,7 +10,7 @@
  * - selection / read: the nodes as Figma's REST-shaped JSON, the bound variables' names, optional PNGs.
  * - annotate: Figma annotations on the nodes, or numbered labels in an “omem 标注” group.
  */
-import type { CanvasChange, CanvasDraw, CanvasLayer, CanvasNumber, CanvasPaint } from "../../../src/uidesign/canvas-layers.ts";
+import type { CanvasChange, CanvasDraw, CanvasLayer, CanvasNumber, CanvasPaint } from "../../../src/loops/uidesign/canvas-layers.ts";
 import type { BaseNode, ComponentNode, ComponentSetNode, FontName, PageNode, PluginAPI, SceneNode, SolidPaint, Variable } from "./figma-api.d.ts";
 import type { ChangeItem, Task, TaskResult } from "./protocol.ts";
 

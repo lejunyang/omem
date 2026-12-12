@@ -1,4 +1,4 @@
-import type { CollectOptions } from "../../../src/uidesign/probe/collect.ts";
+import type { CollectOptions } from "../../../src/loops/uidesign/probe/collect.ts";
 import type { ProtoCommentDraft } from "./pick-proto";
 
 // 侧边栏「选择」页的「走查」分段（仓库 docs/v2/ui-design.md §8.6）：在当前标签页采页面快照、交给 omem 的
